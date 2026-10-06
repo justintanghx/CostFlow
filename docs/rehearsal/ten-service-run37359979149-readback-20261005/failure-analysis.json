@@ -1,0 +1,83 @@
+{
+  "SDK_alarm_maximum_seconds": 60,
+  "SDK_capture_removed_evidenced": false,
+  "SDK_capture_rollback_executed": false,
+  "SDK_preparation_budget_recorded_seconds": 59,
+  "SDK_root_identity_preserved": true,
+  "SDK_timeout_finally_behavior": "only closes capture/sdk descriptors; no pending subtree rollback or deletion",
+  "billing": {
+    "artifact_zip_bytes": 2199,
+    "billing_owner": "parent unified ledger; no D inference from duration",
+    "charge_units": null,
+    "job_seconds": 99,
+    "run_wall_seconds": 107
+  },
+  "checkpoint_timing_source": "checkpoint-timeline.json: code-derived intervals from49 fixed log timestamps; labels are inference not direct telemetry",
+  "dominant_recorded_interval": "platforms first preflight44.0796754seconds",
+  "errno": null,
+  "exact_interrupted_system_call_observed": false,
+  "exception_type": "TimeoutError",
+  "fixed_reason": "early_capacity_inventory_deadline",
+  "fixed_stage": "capacity_preparation",
+  "last_child": {
+    "allocated_bytes": 2822385664,
+    "entries": 253339,
+    "maximum_depth": 4,
+    "metadata_rechecked_after_capture": true,
+    "name": "platforms",
+    "status": "removal_pending"
+  },
+  "last_successful_checkpoint": "platforms metadata rechecked after capture; status removal_pending",
+  "observed_checkpoint_timings": {
+    "SDK_identity_snapshot_to_final_timeout_record_seconds_decimal": "59.6307868",
+    "all_preflight_seconds_decimal": "50.9598448",
+    "first10_capture_validation_deletion_seconds_decimal": "4.9489236",
+    "first10_preflight_seconds_decimal": "6.8801694",
+    "mapping_actual_preterminal_checkpoint_count": 46,
+    "mapping_expected_preterminal_checkpoint_count": 46,
+    "platforms_capture_validation_seconds_decimal": "2.8049990",
+    "platforms_first_preflight_seconds_decimal": "44.0796754",
+    "platforms_last_removal_to_timeout_record_seconds_decimal": "0.9068244"
+  },
+  "observed_root_delta_bytes": 9110007808,
+  "observed_root_delta_is_exact_sdk_credit": false,
+  "pending_children": 1,
+  "preflight_complete": true,
+  "qualification": {
+    "all_SDK_content_cleanup_complete": false,
+    "cleanup_complete_scope": "no image or container mutation admitted",
+    "first10_deletions_evidenced": true,
+    "full_ten_service_runtime_executed": false,
+    "native_ten_service_qualified": false,
+    "production_calls": 0,
+    "production_recovery_qualified": false,
+    "streaming_preflight_completed_on_installed_SDK": true
+  },
+  "removed_children": 10,
+  "root_before_bytes": 13143973888,
+  "root_final_above_target_bytes": 712036352,
+  "root_final_bytes": 22253981696,
+  "run_id": 37359979149,
+  "schema": "costflow.ten_cloud.exact_failure_analysis.v1",
+  "scope": {
+    "Actions_mutations": 0,
+    "automatic_fix": false,
+    "automatic_retry": false,
+    "existing_tests_full_rerun": false,
+    "production_calls": 0
+  },
+  "target_bytes": 21541945344,
+  "timeout_localization": "after captured platforms metadata check, within final removal interval; no stack/syscall trace in sanitized evidence",
+  "verified_allocated_bytes": 11781824512,
+  "verified_entries": 311347,
+  "verified_first10": {
+    "allocated_bytes": 8959438848,
+    "conservative_reclaim_bytes": 8959406080,
+    "entries": 58008,
+    "observation_is_approval_to_change_cleanup_scope": false,
+    "predicted_root_available_bytes": 22103379968,
+    "predicted_target_margin_bytes": 561434624
+  },
+  "whole_chain_entry_seconds_remaining": 1407,
+  "whole_chain_seconds_required": 1170
+}

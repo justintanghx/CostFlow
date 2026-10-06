@@ -1,6 +1,110 @@
-# Cloud-chain development status — 2026-10-02
+# Cloud-chain development status — 2026-10-06
 
-## Current Linux milestone and remaining gates
+## Latest qualification: native ten-service synthetic chain
+
+[Run37412719979, attempt1](https://github.com/justintanghx/CostFlow/actions/runs/37412719979)
+**passed**, including main execution, first owned cleanup, evidence upload and
+terminal gate. Source S is `53044c1bd3c1dcb22df6f367e06d5e6de28e6fe2`, tree T
+`30918ba1fef008d296b4b1c761b3034cabc52230`; construction K is
+`b636370569fe572a29279fad7b61880199124396`. The job ran04:14:19–04:19:55UTC,
+336seconds. The original public summary and138-check read-only audit are retained
+in the [existing cleanup-wait evidence directory](rehearsal/ten-service-cleanup-wait-20261006/README.md#accepted-native-ten-service-run--2026-10-06).
+That record binds the exact run/job/artifact, raw bytes/hashes, public oracles,
+two concurrent ten-service snapshots, image/resource limits and positive cleanup.
+Private native receipt/proof contents were not uploaded or independently downloaded.
+
+This closes the bounded synthetic exact-image ten-service protocol/SQL/TLS,
+Admin/MFA/session, worker/import and retention gate. It does not qualify actual
+production backup coverage/custody, production images/configuration parity,
+real-data isolated application restore, migration, deployment or rollback.
+Those remaining actions use the [existing owner recovery page](../deployment/server-reference/OWNER_RECOVERY_SETUP.md#read-only-recovery-inventory--2026-10-06).
+The [current operations readback](../deployment/server-reference/OWNER_RECOVERY_SETUP.md#verified-existing-operations-routes--2026-10-06)
+also confirms the existing backup-command settings GET works; both execution
+ledgers retain terminal submissions. Backup is one-shot; host-report is hourly,
+so its old terminal record alone does not bar a newly authorized refresh. No
+current restore/file-execution route is verified.
+Its [next supported isolated step](../deployment/server-reference/OWNER_RECOVERY_SETUP.md#next-supported-isolated-recovery-step--2026-10-06)
+now uses the existing offline worksheet with unknown-preserving arithmetic and
+the retained local decode/component/oracle/cleanup path. Actual host/file/DB
+execution and remote-object download interfaces remain separately required;
+no production qualification or additional cloud run is inferred.
+The [one-approval same-host proposal](../deployment/server-reference/OWNER_RECOVERY_SETUP.md#one-conditional-approval-for-same-host-recovery--2026-10-06)
+now fixes the complete private serial batch, three PG/helper resource profiles,
+source-epoch independent oracle, hash derivation policy and exact failure cleanup.
+The retained helper now implements the offline serial batch and bounded source
+projection interface; the original36 checks remain historical proposal evidence. Historical
+October5 available RAM/swap fail even its smallest profile and require fresh
+measurement. The current50second TAT/90second client cannot execute the batch:
+the small fixed900second carrier/receiver extension and its hard-limit/cleanup
+proof remain required before a concrete executable acceptance. No new permission,
+TAT modification/invocation, backup read, host resource creation or data transfer
+occurred; actual production recovery/deployment remain unqualified.
+At11:31:33UTC the unchanged fixed host-report refresh returned local
+`ReportActivationBlocked`, with zero cloud calls and unchanged ledger. No fresh
+memory/disk/swap was obtained; historical values remain stale. The owner page's
+[refresh result and smallest next action](../deployment/server-reference/OWNER_RECOVERY_SETUP.md#host-only-refresh-stopped-at-the-current-activation-gate)
+distinguish the hourly report from consumed backup and list phase-specific
+memory/serial/disk alternatives plus the still-missing900second TAT carrier/private delivery.
+The next report prerequisite is explicit executor designation and actual
+state-continuity reconciliation; current instructions permit no report or
+activation. No backup, alternate identity, command/configuration/permission
+change or restore was attempted.
+The read-only root-cause audit found D loaded the deliberately inert published
+template, not a proven expired private worker activation. The parent's original
+history correction confirms October5 `inv-u9h4ru0nx7/invt-u9h4ru0nx8` was executed
+by D under a bounded one-report instruction; October3 task
+`01a1012d-4ad2-7008-a73f-5dae611d601c` has an older ledger and has stopped all new
+reports. There is no located formal handoff record between them, so the former
+"sole current worker" attribution is withdrawn. Current designation and
+continuity remain pending; preserve both original states and do not copy/reset
+ledgers, invoke or activate private/public configuration. The [owner page's
+provenance table](../deployment/server-reference/OWNER_RECOVERY_SETUP.md#host-only-refresh-stopped-at-the-current-activation-gate)
+records the exact original turn/result/instruction identifiers. A cancelled
+recovery-instruction delivery has no confirmed receipt and no execution authority.
+The [offline supervised-helper preparation](../deployment/server-reference/OWNER_RECOVERY_SETUP.md#offline-supervised-helper-preparation)
+adds opt-in cgroup controls, detached EOF/deadline cleanup, independent normal
+completion absence and closed terminal handling to the retained restore helper.
+Linux pre-entry page accounting requires an unmeasured conservative704MiB helper
+reserve, raising the smallest proposed memory gate to2304MiB; the old384MiB
+budget stops rather than being silently expanded. Native kernel enforcement,
+fixed900second carrier/delivery and real matching-capture inputs remain
+unqualified. Whole-batch observation/decode supervision and a closed monitored
+write manifest are implemented offline. The controller shares810+90seconds,
+retains the global lock through detached cleanup and rejects wrong-SHA/foreign
+files. The source-oracle interface binds all databases/six components to the
+independently expected capture and SQL/output/source hashes before decode.
+Owned local zstd/exec/fork fault tests use injected host/Docker facts and simulated
+controls; physical helper cgroups, Go-under-worker-limit and daemon/PGDATA peaks
+remain open. That504f7cc offline implementation operated no Tencent server or
+helper cgroup; production recovery/deployment remain unqualified.
+The [native Compose follow-up](SAME_HOST_RESTORE_DIAGNOSTIC_PREPARATION.md#native-compose-follow-up-and-current-executor--2026-10-06)
+closed the six explicit cached-image opt-in skips:6 passed in17.59seconds, all
+owned containers absent, no image acquisition and final daemon0containers/6images.
+This proves only shell/fail-stop and health ordering under the retained tiny
+container settings. The current cloud workspace's non-root, readonly/non-initial
+cgroup mount and missing pinned PG15 block the full native batch. The owner page
+now has one implemented manual<=10minute hosted control entry and one exact
+continuous on-site batch separating scoped permission from technical prerequisites.
+The existing native runner's `--batch-controls` uses synthetic processes/files and
+the unchanged helper limits/watch/cleanup; zero images/containers/databases,
+closed16KiB receipt and1day retention. The preparation branch reuses the already
+registered `native-minimum-diagnostic.yml` filename as a Linux branch variant;
+main's entry and accepted workflows remain unchanged. No dispatch occurred.
+Offline directed checks passed; native cgroup execution, full900second elapsed
+expiry, TAT carrier, production fit and capture/application/rollback qualification
+remain open. See the [implemented controls](SAME_HOST_RESTORE_DIAGNOSTIC_PREPARATION.md#implemented-manual-native-controls--preparation-only).
+The [independent-review corrections](SAME_HOST_RESTORE_DIAGNOSTIC_PREPARATION.md#independent-review-corrections--preparation-only)
+bind watcher signals to pidfd and guarantee finally attempts resume independently
+of controller wait; gate-bound nofollow report readback preserves the original
+cause and publishes a new safe copy. Six added regressions failed on9c33244e,
+then54 controls cases passed; the final related modules passed148 tests,0 skips.
+A real owned-child pidfd test passed on the existing
+system interpreter; root0600 readback could not run locally without sudo. Code
+checkpoint776b0ed8 is published; no dispatch or production operation occurred.
+No further ten-service rerun is requested or authorized. This file is the single
+latest qualification entry; the dated records below retain their own identities.
+
+## Retained Linux milestones and remaining gates
 
 The cache-independent Linux native service chain passed on a clean standard
 Ubuntu 24.04 GitHub runner in
@@ -16,11 +120,11 @@ It does not complete the full cloud qualification or a release.
 | Gate | Current evidence and boundary |
 | --- | --- |
 | Cache-independent Linux native auth/session chain | **Passed.** Ten PG checks, six provider/Admin/PostgREST/SQL component checks, all 15 shipping session checks, 69 auth migrations and six least-privilege roles. Five native services, the PG supervisor/foreground/group/detached workers, loopback listeners and owned PG/artifact roots were positively cleaned up. |
-| Exact Docker/Kong/Supabase stack | **Passed bounded synthetic four-container auth/session gate.** Frozen `ca10994e` ran all 15 real provider and shipping API/session checks in 9.652 seconds, exit0. Malformed bearer returned provider403/`bad_jwt` and shipping API401/`invalid_token`, with no identity/token and independent session absence before/after. Four owned processes, four containers, four loopback listeners, the internal network and private files were positively absent after cleanup. [Passing receipts](rehearsal/container-auth-qualified-20261002/README.md) and the [earlier failed full run plus passing compatibility probe](rehearsal/container-auth-20261002/README.md) retain distinct source bindings. This does not qualify the production ten-container stack, Supavisor, production permissions, TLS edge, performance or Windows release. |
+| Exact Docker/Kong/Supabase ten-service stack | **Passed bounded synthetic native ten-service gate** on exact S/T/K above:32 public oracle fields, all15 shipping session cases, TLS1.2/1.3, Supavisor metadata/tenant, Admin/MFA, bootstrap/import/provider totals and retention; two snapshots prove all ten simultaneously running with fixed identities/limits, no OOM or restarts, over25.765901seconds. First cleanup passed, removing55 owned images and preserving6 baseline images. [Original successful summary and safe audit](rehearsal/ten-service-cleanup-wait-20261006/README.md#accepted-native-ten-service-run--2026-10-06). The [earlier four-container pass](rehearsal/container-auth-qualified-20261002/README.md) and [failed compatibility history](rehearsal/container-auth-20261002/README.md) remain separate. Production parity, real-data recovery, persistent production TLS/permissions, performance and Windows release remain unqualified. |
 | Synthetic database restore and native API loopback TLS | **Passed on the existing owned PG cluster.** Frozen `aaee1dc` passed all15 session checks in13.989seconds, exit0. Its443,147-byte private custom dump restored143 auth/public tables,160 rows and74 migration ledger entries with strict logical schema, data, ownership/ACL/RLS, policies/functions/sequences, database/default settings and existing roles matching. Real provider/REST/SQL and shipping Business/Admin readback passed TLS1.2/1.3 plus certificate/plaintext/bearer rejection; final SQL proved restored-session revocation while the retained source stayed active. Six PIDs/listeners, four containers, one network and private files were absent after cleanup. [Failed and passed originals plus hash index](rehearsal/synthetic-restore-tls-20261002/README.md) remain distinct. This same-cluster receipt alone does not qualify fresh-cluster reconstruction; the separately qualified synthetic path is below. Production globals/restore remain unqualified. |
 | Fresh synthetic PG cluster reconstruction | **Passed bounded synthetic cold-image qualification.** [Run37082582776, attempt1](https://github.com/justintanghx/CostFlow/actions/runs/37082582776), activation `47c9943d`, frozen source `f83fe16b`/tree `940a1e88`, completed in132seconds. Four exact official images were initially absent, acquired once and removed; distinct source/target PG identities, all15 provider/shipping session checks, all17 fresh proofs and TLS1.2/1.3 passed. Ten tracked processes, eight containers, two networks, eight listeners, owned private files/directories and all four image references/IDs were positively absent. [Original four receipts and hash index](qualification/archive/2026-10-03-fresh-cluster-qualified/README.md). Earlier saved-executor resource block and first hosted setup failure remain separate failed evidence. This does not qualify a new physical server or production globals/backup. |
 | Production backup and isolated application restore | **Unqualified.** Earlier tiny synthetic API/worker, dump/restore and 086 rehearsals retain their own evidence. Actual backup provenance/coverage, approved isolated target, current expected BUSINESS manifest and executed application/rollback readback remain required by the existing restore gate. The production server rebuild definition remains inert and reference-only. |
-| Current signed Windows candidate and release | **Current release unqualified.** Historical run37075156076 completed55 provenance checks, native SignedCms and synthetic DPAPI seed/read. Native OS trust was false (`0x800b010a`); the retained SmartScreen process guard then blocked before Loopback/Setup/product UI. Visible prompt state is unknown. [Original45-record evidence](qualification/archive/2026-10-02-windows-historical-diagnostics/INDEX.json) preserves those narrower passes without qualifying current signing, interactive GUI/UAC, installation or upgrades. |
+| Current signed Windows candidate and release | **Current release unqualified.** Historical run37075156076 completed55 provenance checks, native SignedCms and synthetic DPAPI seed/read. Native OS trust was false (`0x800b010a`); the retained SmartScreen process guard then blocked before Loopback/Setup/product UI. Visible prompt state is unknown. [Original45-record evidence](qualification/archive/2026-10-02-windows-historical-diagnostics/INDEX.json) preserves those narrower passes without qualifying current signing, interactive GUI/UAC, installation or upgrades. The later [historical2.4.6 milestone](qualification/archive/2026-10-03-windows-historical-milestone/README.md) passed bounded Setup/two cold launches on exact source1cd42f80, with synthetic DPAPI and owned normal closure. Native cache-only trust remains false; current source, upgrade, BUSINESS, consumer and release remain unqualified. |
 
 The [synthetic restore and native API TLS continuation](rehearsal/REAL_AUTH_REHEARSAL.md#optional-synthetic-restore-and-native-api-tls-continuation)
 is now runtime accepted on frozen
@@ -1333,3 +1437,51 @@ visible.
 Signing preparation can proceed now, but the master plan places the formal
 performance gate before the final signed build. This handoff does not reorder
 that release sequence.
+
+
+## Qualified historical Windows milestone integration — 2026-10-03
+
+Run37155692769 attempt1 passed only the exact historical2.4.6 infrastructure lane
+on source `1cd42f80c3f3da4c38a29e965e726d5ba54ec44e`, tree
+`6caf4d4b9210ec32af4d875534ada92148962f28`. The
+[closed public archive](qualification/archive/2026-10-03-windows-historical-milestone/README.md)
+records independently verified metadata/receipt bindings and the remaining false
+qualification gates. Exact source identity, session and owned action requirements
+remain mandatory; nonmodal predicates only describe the bound target. Recovery
+retained qualified code bytes, ran focused offline contracts and preserved prior
+source/runtime, main, frozen docs/receipts and consumed host ledgers. CI remains
+disabled and activation ancestry is excluded. No native Windows rerun occurred.
+
+
+## Pack v5 and public Root v4 outcome integration — 2026-10-03
+
+The selected disabled Pack v5 source550d14fb passed run37156911118: real build,
+self-test, one pack and full/portable/Setup embedded readback. Its upload contains
+unsigned payload/source/provenance; generated package/installer bytes were not
+retained in the artifact. See the [immutable Pack outcome](unsigned-product-approval/run-37156911118.json)
+and [current pending acceptance](CLOUD_CHAIN_PENDING_20261003.md). Independent
+artifact bytes/CRC/all-member readback and later billing readback remain open.
+This success grants no installation, signing/intake, BUSINESS, consumer or release acceptance.
+
+The separate [Root v4 observation](signing-owner-approval/run-37156983831.public.json)
+shows the exact public CA confirmation with no consent. Native add did not return;
+owned-child termination proves only process stop. Store mutation/absence, baseline
+preservation, trust and cleanup remain unqualified. The safe public image and
+closed result are retained without raw native identifiers. No Root implementation,
+activation, trust change, key operation or native rerun is part of this integration.
+
+## Public Root normal-path outcome integration — 2026-10-04
+
+[Run37167446084 attempt1](signing-owner-approval/run-37167446084.public.json)
+passed one 39-second Windows job on source308e01f9/tree736d54b0: exact public-CA
+Add and owned-context Delete both returned success/error0; introduced absence,
+complete baseline preservation, store closure and normal cleanup passed. Recovery
+independently verified downloaded artifact bytes/CRC/five-member hashes, the
+original 605-byte receipt, both 18-condition confirmations and terminal results.
+Only the exact selected Root runtime/public CA bytes and disabled workflow were
+integrated; later B/C/D repairs and the earlier failed v4 record remain intact.
+The integration tree has no new native qualification. Raw native identities stay
+out of public summaries and the regression fixture. All preparation gates remain
+disabled/blank; v7 is consumed. Real signing/custody, publisher revocation, outside
+runner trust, installation/upgrade, abrupt loss and release remain unqualified.
+No new CI, activation, key or trust-store action occurred in this integration.

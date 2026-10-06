@@ -1,0 +1,27 @@
+{
+  "schema": "costflow.final_lf_wire_variant_native.v1",
+  "body_bytes": 11668,
+  "body_sha256": "9e7f628b321a0ba327cc132834de88cbdbde973fe6b7bff4a169261c5d8f5066",
+  "image_id": "sha256:9ad4e905a4b6d0906910e362f496e359b69498aa74ff1180b812d2b493dc8111",
+  "python": "3.10",
+  "network": "none",
+  "read_only_rootfs": true,
+  "memory_mib": 128,
+  "cpu": 1,
+  "pids": 32,
+  "capabilities": "all dropped",
+  "exit_code": 0,
+  "validated_output_schema": "costflow.same_host_restore_resource_observation.v1",
+  "restore_admitted": false,
+  "selected_paths": {
+    "backup_script": "blocked",
+    "root_cron": "blocked",
+    "selected_daily": "blocked",
+    "ubuntu_cron": "blocked",
+    "upload_script": "blocked"
+  },
+  "output_sha256": "8de814550335776d61d6238f57c1921cf012c2cab870512687dc56d8d4162f18",
+  "stderr_bytes": 0,
+  "production_or_TAT_execution_qualified": false,
+  "wire_variant_accepted": false
+}

@@ -1,0 +1,22 @@
+{
+  "dump_bytes": 3193,
+  "dump_sha256": "4205a668c80727dde0a19b9d6b01317e31b67873a9ef6a525684bdd9294d9cee",
+  "format_only_exact_name_substitution": {
+    "entry": "2; 3079 16390 EXTENSION - pg_graphql ",
+    "from": "hstore",
+    "repaired_count": 1,
+    "to": "pg_graphql"
+  },
+  "new_server_or_container_started": false,
+  "observed_fixed_synthetic_extension_entry": "2; 3079 16390 EXTENSION - hstore ",
+  "observed_owner_field_empty": true,
+  "pg_restore_list_returncode": 0,
+  "postgres_version": "postgres (PostgreSQL) 17.11 (Debian 17.11-0+deb13u1)",
+  "production_data_used": false,
+  "read_only_existing_private_dump": true,
+  "schema": "costflow.synthetic_extension_toc_owner_format.v1",
+  "source_evidence_commit": "b5781752336117cdaac9906da655a3a0a0be4b39",
+  "supabase15_pg_graphql_toc_observed": false,
+  "toc_bytes": 772,
+  "toc_sha256": "a688269987f9becc8e616403bea664090675ae556e20f534dd184ed0371e4e55"
+}

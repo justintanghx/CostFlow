@@ -1,0 +1,164 @@
+{
+  "schema": "costflow.same_host_native_path_attempt.v1",
+  "run_id": 37146137477,
+  "run_attempt": 1,
+  "status": "completed",
+  "conclusion": "success",
+  "html_url": "https://github.com/justintanghx/CostFlow/actions/runs/37146137477",
+  "activation_commit": "129f982e1296894aaf50bf475d5cb250d4dbf020",
+  "activation_tree": "a16d41015ffeed21f056c997ec8ffd7bcb6fde45",
+  "activation_branch": "cloud/same-host-recovery-path-qualify-20261003",
+  "source_commit": "900b738bbbf5b6d82a6e36a118c9b94ca3b59739",
+  "source_tree": "323d04356f4164050a25a61c1525974a0f913097",
+  "started_at": "2026-10-03T18:57:24Z",
+  "finished_observed_at": "2026-10-03T18:59:29Z",
+  "job": {
+    "id": 111270363295,
+    "name": "linux",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-10-03T18:57:28Z",
+    "completed_at": "2026-10-03T18:59:28Z",
+    "steps": [
+      {
+        "name": "Set up job",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 1
+      },
+      {
+        "name": "Check out parent-reviewed frozen source",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 2
+      },
+      {
+        "name": "Qualify one public image with synthetic data and owned cleanup",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 3
+      },
+      {
+        "name": "Validate the bounded synthetic receipt",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 4
+      },
+      {
+        "name": "Preserve only the public text receipt for one day",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 5
+      },
+      {
+        "name": "Post Check out parent-reviewed frozen source",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 10
+      },
+      {
+        "name": "Complete job",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 11
+      }
+    ]
+  },
+  "artifact": {
+    "id": 11281959731,
+    "name": "same-host-synthetic-text-receipt",
+    "zip_bytes": 3188,
+    "zip_sha256": "sha256:8046ba95cb6a8029eac1d66dcd0f9d603fe7082d29da3f66e6a8ffb192453f0c",
+    "created_at": "2026-10-03T18:59:26Z",
+    "expires_at": "2026-10-04T18:59:25Z",
+    "receipt_bytes": 28664,
+    "receipt_sha256": "9938c3dc763bab5b3730e4dda57f262f8e2fe57b5291993d3b3e067177a9a602"
+  },
+  "stages": {
+    "bounded_decode": {
+      "status": "passed",
+      "decoded_bytes": 3332,
+      "maximum_decoded_bytes": 16777216,
+      "decoded_sha256": "55d9fae36f34afabbfa88e7ddf7a0957e5cf1eddd312a76270373f6450387e46",
+      "raw_fixture_hash_matches": true
+    },
+    "target_restore": {
+      "status": "database_diagnostic_passed",
+      "controller_exit_code": 0,
+      "server_version_num": 150008,
+      "row_count": 37,
+      "table_count": 1,
+      "schema_count": 6,
+      "role_count": 24,
+      "extension_count": 2,
+      "cleanup": "passed"
+    },
+    "source_target_oracle": {
+      "status": "passed",
+      "exact_comparison": [
+        "server_version",
+        "rows",
+        "data_md5",
+        "owner",
+        "ACL",
+        "RLS",
+        "policy",
+        "sequence_value",
+        "extensions"
+      ]
+    },
+    "controller_loss": {
+      "status": "passed",
+      "controller_exit_code": -9,
+      "intrinsic_expiry_observed": true,
+      "expiry_not_oom": true,
+      "terminal_controller_result_expected_absent": true
+    },
+    "retained_loss_cleanup": {
+      "status": "owned_cleanup_passed",
+      "owned_decoded_file_removed": true
+    },
+    "final_owned_absence": {
+      "status": "passed",
+      "all_three_exact_run_names_absent": true
+    }
+  },
+  "guards_unchanged": true,
+  "additional_attempts_or_reruns": 0,
+  "production_access": false,
+  "new_paid_resources": false,
+  "production_paths_qualified": false,
+  "production_backup_restore_qualified": false,
+  "full_stack_qualified": false,
+  "fixture_parent": "/srv",
+  "fixture_parent_owner": 0,
+  "fixture_parent_mode": "0755",
+  "fixture_root_device": 2049,
+  "fixture_directories_mode": "0700",
+  "diagnostic_events_dropped": 119,
+  "diagnostic_event_disposal": "intended bounded rolling diagnostic history; explicit checks/helper summaries survive",
+  "github_timing": {
+    "billable": {
+      "UBUNTU": {
+        "total_ms": 0,
+        "jobs": 1,
+        "job_runs": [
+          {
+            "job_id": 111270363295,
+            "duration_ms": 0
+          }
+        ]
+      }
+    },
+    "run_duration_ms": 125000
+  },
+  "billing_note": "Provider timing reports zero Ubuntu billable milliseconds; this is not a fresh currency/billing review. Approved $0/Stop/1657.7-minute 30-hour reuse window preserved.",
+  "private_run_files_disposal": "ephemeral hosted VM teardown; teardown not observed; raw fixture/source/config files not uploaded",
+  "remaining": [
+    "actual production paths/backup archive/coverage and resource admission",
+    "full ten-container deployment/migration/rollback",
+    "owner-selected secure destination/encrypted offhost transfer/retention"
+  ],
+  "ordinary_output_expires": "2026-10-10",
+  "worktree_retirement": "within24hours after merge/archive; exact clean owned worktrees only"
+}

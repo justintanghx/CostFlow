@@ -135,6 +135,29 @@ def test_gate_accepts_fresh_exact_disk_backup_and_image_evidence() -> None:
     assert result["images"]["installed"] == [CURRENT, ROLLBACK]
 
 
+def test_ten_service_gate_requires_every_current_and_rollback_binding() -> None:
+    reference = json.loads((ROOT / "deployment/server-reference/runtime.reference.json").read_text())
+    inputs = sorted({service["image"]["input"] for service in reference["services"].values()})
+    current = {name: "sha256:" + f"{index:064x}" for index, name in enumerate(inputs, 1)}
+    rollback = {name: "sha256:" + f"{index:064x}" for index, name in enumerate(inputs, 101)}
+    services = {name: current[service["image"]["input"]] for name, service in reference["services"].items()}
+    old_services = {name: rollback[service["image"]["input"]] for name, service in reference["services"].items()}
+    payload = _payload()
+    payload.update(images={"current": list(current.values()), "rollback": list(rollback.values()),
+                           "installed": list(current.values()) + list(rollback.values())},
+                   service_images=services, rollback_service_images=dict(old_services))
+    arguments = {"expected_current_image_ids": current.values(), "expected_rollback_image_ids": rollback.values(),
+                 "required_service_images": services, "required_rollback_service_images": old_services,
+                 "expected_backup_target_sha256": BACKUP_TARGET, "now": NOW}
+    result = validate_production_deploy_gate(payload, **arguments)
+    assert len(result["service_images"]) == len(result["rollback_service_images"]) == 10
+    assert len(result["images"]["current"]) == len(result["images"]["rollback"]) == 8
+    assert services["business_api"] == services["projection_job_executor"] == services["diagnostics_retention"]
+    payload["rollback_service_images"].pop("supavisor")
+    with pytest.raises(ValueError, match="rollback service image binding mismatch: supavisor"):
+        validate_production_deploy_gate(payload, **arguments)
+
+
 def test_gate_accepts_separate_current_rollback_and_approved_candidate() -> None:
     payload = _payload()
     payload["images"]["candidate"] = [CANDIDATE]

@@ -1,0 +1,36 @@
+{
+  "Actions_dispatches": 0,
+  "bindings": [
+    {
+      "git_blob": "fc5ff590d12fdf838132a2578fb56cecc830bf4d",
+      "path": "scripts/ten_service_cloud_ci.py",
+      "sha256": "3e663e305380ae2991c0d2f181e2261c61bb48cb4eeaf6232ca0f055b47dc504"
+    },
+    {
+      "git_blob": "b2dd880d61fe1e1252d9c5c9f9638be03b270a1a",
+      "path": "tests/test_ten_service_recipes.py",
+      "sha256": "4c30d2485638adec207d394082399afa902488a3969297241891581b82d60c2d"
+    },
+    {
+      "git_blob": "17a1ee596db9c72acaaa0e700ba02d739e896fe6",
+      "path": "tests/test_ten_service_cloud_cleanup.py",
+      "sha256": "4f773f1b262305018e8f1ae8114a43fe5474e484b3f4702c86f2491e8c201199"
+    },
+    {
+      "git_blob": "fc7b09468b9a087ea94e36fe0ef5b413d8c4f4ad",
+      "path": ".github/workflows/ten-service-cloud-rehearsal.yml",
+      "sha256": "c5768603ca46a399dfbdb565b737646b781883d607c4e7081d34e7da3fe5f4c7"
+    },
+    {
+      "git_blob": "a7aa27efb65c09e041f266a3eaee2fa0e438a931",
+      "path": "scripts/storage_lifecycle_audit.py",
+      "sha256": "b9a43c05e9d8736d7f8072f12901a7351e9b523b21148a65b550c44e69520c30"
+    }
+  ],
+  "branch": "prep/cloud-ten-recipe-boundaries-20261005",
+  "candidate_base": "77a0ea82decc320dfe32beaf333e01d1f851488b",
+  "production_calls": 0,
+  "schema": "costflow.ten_cloud.recipe_boundary_byte_bindings.v1",
+  "source_commit": "ff1d62e24aefba6628045578da85ff3fa3c32a06",
+  "source_tree": "1ea7207212b1ebe3fd1a9e4b6695d3b59e11239a"
+}

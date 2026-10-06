@@ -1,0 +1,17 @@
+{
+  "schema": "costflow.same_host_decode_budget.v1",
+  "instance_id": "lhins-aj1j9uqu",
+  "accepted_decision_reference": null,
+  "precheck_sha256": null,
+  "source_dump_name": null,
+  "source_dump_sha256": null,
+  "source_bytes": null,
+  "decoder_sha256": null,
+  "maximum_decoded_bytes": null,
+  "timeout_seconds": null,
+  "production_memory_reserve_bytes": null,
+  "helper_memory_reserve_bytes": null,
+  "production_root_reserve_bytes": null,
+  "additional_root_peak_bytes": null,
+  "swap_free_floor_bytes": null
+}

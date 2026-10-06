@@ -1,0 +1,35 @@
+{
+  "source_kind": "source_rows",
+  "source_key": "speed_lark",
+  "base_revision": 0,
+  "import_mode": "incremental",
+  "rows": [
+    {
+      "record_key": "synthetic-D:1",
+      "request_no": "SYNTHETIC-D-1",
+      "amount": "32.78",
+      "flow_split_amount": "32.78",
+      "flow_type": "Speed Lark",
+      "payee": "Synthetic Vendor D",
+      "desc_project": "Synthetic Project D",
+      "sw_project_addr": "Synthetic Project D",
+      "sw_cost_code": "01-01-0010",
+      "status": "Approved",
+      "currency": "USD"
+    },
+    {
+      "record_key": "synthetic-D:2",
+      "request_no": "SYNTHETIC-D-2",
+      "amount": "17.22",
+      "flow_split_amount": "17.22",
+      "flow_type": "Speed Lark",
+      "payee": "Synthetic Vendor D",
+      "desc_project": "Synthetic Project D",
+      "sw_project_addr": "Synthetic Project D",
+      "sw_cost_code": "01-01-0010",
+      "status": "Approved",
+      "currency": "USD"
+    }
+  ],
+  "expected_dynamic_cost": "50.00"
+}

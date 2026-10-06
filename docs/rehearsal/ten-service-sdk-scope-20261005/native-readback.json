@@ -1,0 +1,402 @@
+{
+  "actions_dispatches": 0,
+  "ancestor_identities_after": {
+    "/": [
+      27,
+      262145,
+      65534,
+      65534,
+      16877
+    ],
+    "/workspace": [
+      27,
+      9223372036854775844,
+      1000,
+      1000,
+      16877
+    ],
+    "/workspace/costflow-sdk-scope-native-d2g7m9mc": [
+      27,
+      1746076,
+      1000,
+      1000,
+      16832
+    ],
+    "/workspace/costflow-sdk-scope-native-d2g7m9mc/android": [
+      27,
+      1746077,
+      1000,
+      1000,
+      16749
+    ],
+    "/workspace/costflow-sdk-scope-native-d2g7m9mc/android/sdk": [
+      27,
+      1746078,
+      1000,
+      1000,
+      16832
+    ]
+  },
+  "ancestor_identities_before": {
+    "/": [
+      27,
+      262145,
+      65534,
+      65534,
+      16877
+    ],
+    "/workspace": [
+      27,
+      9223372036854775844,
+      1000,
+      1000,
+      16877
+    ],
+    "/workspace/costflow-sdk-scope-native-d2g7m9mc": [
+      27,
+      1746076,
+      1000,
+      1000,
+      16832
+    ],
+    "/workspace/costflow-sdk-scope-native-d2g7m9mc/android": [
+      27,
+      1746077,
+      1000,
+      1000,
+      16749
+    ],
+    "/workspace/costflow-sdk-scope-native-d2g7m9mc/android/sdk": [
+      27,
+      1746078,
+      1000,
+      1000,
+      16832
+    ]
+  },
+  "capacity_preparation": {
+    "allocated_bytes": 1708032,
+    "candidates": [
+      {
+        "allocated_bytes": 241664,
+        "classification": "vendor_family",
+        "entries": 2,
+        "entry_allocated_bytes": 4096,
+        "identity": [
+          "",
+          "d",
+          27,
+          1746085,
+          1000,
+          1000,
+          16832
+        ],
+        "inventory_sha256": "6402a02475b86caa0310b1288802e33c327d1193d0a559a31997a1b2d96e55d2",
+        "links": 2,
+        "mode": "0o40700",
+        "name": ".temp",
+        "size": 4096,
+        "status": "removed"
+      },
+      {
+        "allocated_bytes": 245760,
+        "classification": "vendor_family",
+        "entries": 3,
+        "entry_allocated_bytes": 4096,
+        "identity": [
+          "",
+          "d",
+          27,
+          1746093,
+          1000,
+          1000,
+          16832
+        ],
+        "inventory_sha256": "06ecbc7e6c8a032fe31e7212772134ce4d95e01f13368f38f174bc02098ef4d1",
+        "links": 3,
+        "mode": "0o40700",
+        "name": "cmake",
+        "size": 4096,
+        "status": "removed"
+      },
+      {
+        "allocated_bytes": 245760,
+        "classification": "vendor_family",
+        "entries": 3,
+        "entry_allocated_bytes": 4096,
+        "identity": [
+          "",
+          "d",
+          27,
+          1746090,
+          1000,
+          1000,
+          16832
+        ],
+        "inventory_sha256": "d52ceeee9222d72d38bd204dff557e88dcb9de6c7921851ed5bdc48c0abc9a34",
+        "links": 3,
+        "mode": "0o40700",
+        "name": "cmdline-tools",
+        "size": 4096,
+        "status": "removed"
+      },
+      {
+        "allocated_bytes": 241664,
+        "classification": "vendor_family",
+        "entries": 2,
+        "entry_allocated_bytes": 4096,
+        "identity": [
+          "",
+          "d",
+          27,
+          1746079,
+          1000,
+          1000,
+          16832
+        ],
+        "inventory_sha256": "b2d0d5780858f1a49f2652941bee6cd11bc82d7a6b4bae0e6fbe97617efa2366",
+        "links": 2,
+        "mode": "0o40700",
+        "name": "emulator",
+        "size": 4096,
+        "status": "removed"
+      },
+      {
+        "allocated_bytes": 0,
+        "classification": "other_sdk_content",
+        "entries": 1,
+        "entry_allocated_bytes": 0,
+        "identity": [
+          "",
+          "l",
+          27,
+          1746098,
+          1000,
+          1000,
+          41471
+        ],
+        "inventory_sha256": "a031b4b0335ee04848fea85b353a0cedeec05f2d9f24ea37384e21f751866aa2",
+        "links": 1,
+        "mode": "0o120777",
+        "name": "literal-link",
+        "size": 56,
+        "status": "removed"
+      },
+      {
+        "allocated_bytes": 245760,
+        "classification": "vendor_family",
+        "entries": 3,
+        "entry_allocated_bytes": 4096,
+        "identity": [
+          "",
+          "d",
+          27,
+          1746087,
+          1000,
+          1000,
+          16832
+        ],
+        "inventory_sha256": "bb54b21faab0693825472167dc3a7681314e298e4e450694174bee30b60663c6",
+        "links": 3,
+        "mode": "0o40700",
+        "name": "ndk",
+        "size": 4096,
+        "status": "removed"
+      },
+      {
+        "allocated_bytes": 4096,
+        "classification": "other_sdk_content",
+        "entries": 1,
+        "entry_allocated_bytes": 4096,
+        "identity": [
+          "",
+          "f",
+          27,
+          1746096,
+          1000,
+          1000,
+          33152
+        ],
+        "inventory_sha256": "b1cebc583291cc685492055a3949c5146b29f4019c49a211b46cab533487b846",
+        "links": 1,
+        "mode": "0o100600",
+        "name": "ordinary-file",
+        "size": 18,
+        "status": "removed"
+      },
+      {
+        "allocated_bytes": 241664,
+        "classification": "other_sdk_content",
+        "entries": 2,
+        "entry_allocated_bytes": 4096,
+        "identity": [
+          "",
+          "d",
+          27,
+          1746083,
+          1000,
+          1000,
+          16832
+        ],
+        "inventory_sha256": "d516d84f5a22745311f6c3bf5cc35acc7d91e94b8f241145745ba87347e41482",
+        "links": 2,
+        "mode": "0o40700",
+        "name": "other-sdk-content",
+        "size": 4096,
+        "status": "removed"
+      },
+      {
+        "allocated_bytes": 241664,
+        "classification": "vendor_family",
+        "entries": 2,
+        "entry_allocated_bytes": 4096,
+        "identity": [
+          "",
+          "d",
+          27,
+          1746081,
+          1000,
+          1000,
+          16832
+        ],
+        "inventory_sha256": "1b48b53ca17841b312f67aaffb09a867f9235ad2db90e82d2b750a94ebb933b5",
+        "links": 2,
+        "mode": "0o40700",
+        "name": "tools",
+        "size": 4096,
+        "status": "removed"
+      }
+    ],
+    "capture_name": ".costflow-sdk-capture-123",
+    "capture_removed": true,
+    "children_count": 9,
+    "children_count_exact": true,
+    "conservative_reclaim_bytes": 1679360,
+    "entries": 19,
+    "identity_columns": [
+      "relative_path",
+      "kind",
+      "device",
+      "inode",
+      "uid",
+      "gid",
+      "mode"
+    ],
+    "observed_children": 9,
+    "observed_metadata_sha256": "90f21719d53164caa128f7681df58874dd15e502024e66d4d4562f51e49011bc",
+    "preflight_complete": true,
+    "removed_children": 9,
+    "root_ancestor_identities": {
+      "/": [
+        27,
+        262145,
+        65534,
+        65534,
+        16877
+      ],
+      "/workspace": [
+        27,
+        9223372036854775844,
+        1000,
+        1000,
+        16877
+      ],
+      "/workspace/costflow-sdk-scope-native-d2g7m9mc": [
+        27,
+        1746076,
+        1000,
+        1000,
+        16832
+      ],
+      "/workspace/costflow-sdk-scope-native-d2g7m9mc/android": [
+        27,
+        1746077,
+        1000,
+        1000,
+        16749
+      ],
+      "/workspace/costflow-sdk-scope-native-d2g7m9mc/android/sdk": [
+        27,
+        1746078,
+        1000,
+        1000,
+        16832
+      ]
+    },
+    "root_identity": {
+      "device": 27,
+      "effective_write_search": true,
+      "gid": 1000,
+      "inode": 1746078,
+      "mode": "0o40700",
+      "type": "d",
+      "uid": 1000
+    },
+    "root_preserved": true,
+    "sdk_root": "/workspace/costflow-sdk-scope-native-d2g7m9mc/android/sdk",
+    "selected": [
+      ".temp",
+      "cmake",
+      "cmdline-tools",
+      "emulator",
+      "literal-link",
+      "ndk",
+      "ordinary-file",
+      "other-sdk-content",
+      "tools"
+    ],
+    "snapshot_complete": true,
+    "snapshot_hash_scope": "recorded_direct_child_metadata"
+  },
+  "checked_at_utc": "2026-10-05T17:02:37.099970+00:00",
+  "controller_address_space_bytes": [
+    268435456,
+    268435456
+  ],
+  "controller_sha256": "cf9050b2a7f29aa08c3bf52f982d366bf208a0c5271c9906990eb9d449b06b04",
+  "deadline_seconds": 60,
+  "elapsed_seconds": 0.01589209900703281,
+  "euid": 1000,
+  "expires_after_utc": "2026-10-12T17:02:37.099994+00:00",
+  "external_symlink_target_preserved": true,
+  "external_target_device": 34,
+  "external_target_fixture": "/tmp/costflow-sdk-scope-target-oo07gvzk",
+  "fixture_path": "/workspace/costflow-sdk-scope-native-d2g7m9mc",
+  "models": [
+    "SDK_ROOT replaced with newly owned fixture",
+    "GitHub run identity",
+    "host available bytes around planning target"
+  ],
+  "native_ten_service_qualified": false,
+  "outside_sdk_sibling_preserved": true,
+  "peak_rss_bytes": 18706432,
+  "physical_root_after_bytes": 20812431360,
+  "physical_root_before_bytes": 20810723328,
+  "physical_root_delta_bytes": 1708032,
+  "production_calls": 0,
+  "production_recovery_qualified": false,
+  "real_layers": [
+    "UID1000",
+    "root-device directory",
+    "no-follow ancestor and literal child identities",
+    "unprivileged rmtree/unlink",
+    "nonwritable Android parent",
+    "all root modes/inodes retained",
+    "same-process hard256MiB address limit",
+    "60s signal deadline",
+    "regular files/directories/symlinks",
+    "different-device symlink target preserved",
+    "actual disk free readback"
+  ],
+  "root_identities_and_modes_preserved": true,
+  "schema": "costflow.sdk_scope_owned_native.v1",
+  "sdk_cap_max_serialized_bytes": 4381,
+  "sdk_device": 27,
+  "sdk_empty": true,
+  "sdk_parent_writable_before_after": [
+    false,
+    false
+  ],
+  "sdk_writable": true,
+  "snapshot_count": 39
+}

@@ -1,0 +1,17 @@
+{
+  "activated_workflow_sha256": "951130ea2a29a6489abddc9e4bc5e378c82ef3f5c4a26cee7295491051169140",
+  "activation_commit": "59373257785b6d706dce2c6c6801c19554b86675",
+  "activation_diff_sha256": "7b74952b7b950b12d22d54c6b2788ed7b93df442f4d286e226e5db3282bf3c9e",
+  "activation_ref": "refs/heads/cloud/same-host-components-repaired-20261004",
+  "activation_tree": "6a1cc8024570ce795e9be4be45c38734181f3b26",
+  "changed_files": [
+    ".github/workflows/same-host-components-synthetic.yml"
+  ],
+  "expires_at": "2026-10-11T09:33:00.687434+00:00",
+  "parent_authorization_sha256": "dc73bd1ca5574b70602ff4e30935a971caceffca2d302769b871a612d96f0033",
+  "ref_created": true,
+  "run_attempt": 1,
+  "run_id": 37192560292,
+  "source_commit": "68209153638ae31d018d8bfae7e7704eb3f8f9a9",
+  "source_tree": "d240176d66eef5c569d1adaf7d8b77907040df93"
+}

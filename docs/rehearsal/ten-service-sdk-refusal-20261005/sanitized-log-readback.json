@@ -1,0 +1,29 @@
+{
+  "schema": "costflow.ten-cloud.sanitized-log-readback.v1",
+  "run_id": 37341060200,
+  "job_id": 111867952107,
+  "raw_log_archived": false,
+  "source": "authorized GitHub connector decoded job logs",
+  "decoded_character_count": 73497,
+  "observed_input_environment": {
+    "CF_CONSTRUCTION_SHA": "ca202e437dd73aea188e0489dad638715f5a0729",
+    "CF_SOURCE_SHA": "ff1d62e24aefba6628045578da85ff3fa3c32a06",
+    "CF_SOURCE_TREE": "1ea7207212b1ebe3fd1a9e4b6695d3b59e11239a",
+    "CF_ZERO_SPEND_EVIDENCE_SHA256": "3e7fa2766269979d3a5eb9acb73da680cc42602bdd79bb613387606f6153a738",
+    "CF_BUDGET_REVIEWED_AT": "2026-10-05T16:22:09Z",
+    "CF_INCLUDED_MINUTES": "388",
+    "CF_INCLUDED_ARTIFACT_BYTES": "2097152",
+    "CF_ZERO_INCREMENTAL_SPEND": "true"
+  },
+  "whitelisted_runner_and_diagnostics": [
+    "﻿2026-10-05T16:28:13.0227248Z Current runner version: '2.337.0'",
+    "2026-10-05T16:28:13.0271392Z Image: ubuntu-24.04",
+    "2026-10-05T16:28:13.0272156Z Version: 20260927.320.1",
+    "2026-10-05T16:28:13.0273885Z Included Software: https://github.com/actions/runner-images/blob/ubuntu24/20260927.320/images/ubuntu/Ubuntu2404-Readme.md",
+    "2026-10-05T16:28:46.5005847Z CostFlow ten-service: status=blocked; stage=capacity_preparation; reason=sdk_unknown_child_rejected; cleanup=complete; root_available_bytes=13145153536; root_required_bytes=21541945344; root_deficit_bytes=8396791808; seconds_remaining=59",
+    "2026-10-05T16:28:46.5019461Z CostFlow ten-service: status=blocked; stage=capacity_preparation; reason=sdk_unknown_child_rejected; cleanup=complete; root_available_bytes=13145153536; root_required_bytes=21541945344; root_deficit_bytes=8396791808; seconds_remaining=59",
+    "2026-10-05T16:28:46.5140416Z ##[error]Process completed with exit code 1.",
+    "2026-10-05T16:28:46.8226754Z CostFlow ten-service: status=blocked; stage=capacity_preparation; reason=sdk_unknown_child_rejected; cleanup=complete; root_available_bytes=13145153536; root_required_bytes=21541945344; root_deficit_bytes=8396791808; seconds_remaining=59",
+    "2026-10-05T16:28:48.2680351Z ##[error]Process completed with exit code 1."
+  ]
+}

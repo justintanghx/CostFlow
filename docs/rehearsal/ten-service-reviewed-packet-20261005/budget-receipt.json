@@ -1,0 +1,87 @@
+{
+  "allowed_source_modes": [
+    "parent_consolidated_available_before_new_run",
+    "raw_same_snapshot_plus_reconciled_ledger"
+  ],
+  "calculation_source_mode": "parent_consolidated_available_before_new_run",
+  "construction_commit": "5467e4e05e3462951a3506787dc3ec5d88998f8b",
+  "evidence_file": "fresh-budget-evidence.json",
+  "evidence_sha256": "bd0d3e873fba9fa87f6090e55a2df7fc42efa9a715e8233e0d12cebb5969facc",
+  "formulas": {
+    "consolidated_mode_units": "available_pre = exact parent consolidated units; do not subtract any ledger row again",
+    "dispatch_minutes_input": "floor(available_pre) before current new reservation",
+    "new_reservation": "available_after = available_pre -25; artifact_available_after = artifact_available_pre -2097152; once only",
+    "posted_previous_D": "previousD contributes0 unposted if reflected in snapshot; otherwise2units/2429B once in aggregate totals; old25/2MiB contributes0",
+    "raw_mode_artifacts": "available_artifact_pre = included_limit - official_used - unposted_actual_bytes - other_pending_reserved_bytes",
+    "raw_mode_units": "available_pre = official_remaining_after_posted_usage - unposted_actual_total - other_pending_reservations"
+  },
+  "official_snapshot": {
+    "billing_period": "not separately reported; fresh billing read is source of truth",
+    "included_artifact_bytes_limit": null,
+    "included_units_remaining_after_posted_usage": "660.3",
+    "official_artifact_bytes_used": null,
+    "private_evidence_sha256": "bd0d3e873fba9fa87f6090e55a2df7fc42efa9a715e8233e0d12cebb5969facc",
+    "reviewed_at_utc": "2026-10-05T18:45:45Z",
+    "snapshot_identifier": "parent_read_20261005T184545Z_with_184604Z_usage_and_184616Z_budget",
+    "zero_dollar_hard_stop_confirmed": true
+  },
+  "parent_consolidated_available_before_new_run": {
+    "allocation_method": "parent-authorized conservative cap, not exact reconstructed balance",
+    "artifact_bytes": 2097152,
+    "includes_other_pending_usage_and_reservations": true,
+    "includes_previous_D_actual_and_released_reservation": true,
+    "official_remaining_units_decimal": "660.3",
+    "retained_producer_units": 80,
+    "retained_sign_units": 70,
+    "units_decimal": "350"
+  },
+  "prior_D_reconciliation": {
+    "artifact_bytes": 2429,
+    "charge_units": 2,
+    "current_ledger_status": "actual",
+    "job_id": 111901489319,
+    "job_seconds": 62,
+    "old_reservation_still_deducted": false,
+    "old_reserved_artifact_bytes": 2097152,
+    "old_reserved_units": 25,
+    "posted_in_new_provider_snapshot": null,
+    "posting_resolution": "not independently resolved; no repeated deduction under directly authorized conservative cap",
+    "release_is_not_provider_credit": true,
+    "replace_not_append": true,
+    "reservation_release_artifact_bytes": 2094723,
+    "reservation_release_units": 23,
+    "run_id": 37350993621
+  },
+  "raw_same_snapshot_plus_reconciled_ledger": {
+    "other_pending_reservation_artifact_bytes": null,
+    "other_pending_reservation_units_decimal": null,
+    "previous_D_actual_is_posted": null,
+    "previous_D_in_unposted_totals_artifact_bytes": null,
+    "previous_D_in_unposted_totals_units": null,
+    "unposted_actual_artifact_bytes": null,
+    "unposted_actual_charge_units_decimal": null
+  },
+  "result": {
+    "after_25_and_retained80_70_units_decimal": "175",
+    "available_artifact_bytes_after_single_new_reservation": 0,
+    "available_artifact_bytes_pre_new_run": 2097152,
+    "available_units_after_single_new_reservation_decimal": "325",
+    "available_units_pre_new_run_decimal": "350",
+    "dispatch_ready": true,
+    "dispatch_ready_scope": "budget packet ready; parent still rechecks ref and actual job-entry time",
+    "freshness_cutoff_utc": "2026-10-05T19:45:45Z",
+    "included_minutes_remaining_input": "350",
+    "latest_full_ceiling_actual_job_entry_utc": "2026-10-05T19:20:45Z",
+    "new_reservation_applied_in_this_document": false,
+    "reservation_execution_owner": "parent unified ledger; calculation only, do not append a second reservation from this receipt"
+  },
+  "schema": "costflow.ten_reviewed.budget_receipt.v1",
+  "scope": {
+    "cloud_actions": 0,
+    "new_user_permission_requested": false,
+    "provider_account_read_by_this_workstream": false
+  },
+  "source_commit": "ff1d62e24aefba6628045578da85ff3fa3c32a06",
+  "source_tree": "1ea7207212b1ebe3fd1a9e4b6695d3b59e11239a",
+  "state": "fresh parent official observations plus parent-authorized conservative allocation ceiling; no D dispatch"
+}

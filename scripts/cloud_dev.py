@@ -133,6 +133,48 @@ def check_locks() -> None:
             )
 
 
+def check_runtime() -> dict:
+    """Check the active locked distributions; never install or change the runtime."""
+    try:
+        from packaging.requirements import Requirement
+    except ImportError:
+        raise RuntimeError("Locked runtime dependency checker unavailable; run setup") from None
+    checked, mismatches = 0, 0
+    for name in ("cloud-build.lock", "cloud-dev.lock"):
+        for line in (ROOT / "requirements" / name).read_text().splitlines():
+            if not line or not line[0].isalnum():
+                continue
+            requirement = Requirement(line.removesuffix("\\").strip())
+            if requirement.marker and not requirement.marker.evaluate():
+                continue
+            checked += 1
+            try:
+                version = importlib.metadata.version(requirement.name)
+            except importlib.metadata.PackageNotFoundError:
+                mismatches += 1
+                continue
+            mismatches += not requirement.specifier.contains(version)
+    if not checked or mismatches:
+        raise RuntimeError(f"Locked runtime mismatch: {mismatches} of {checked} requirements")
+    for name in ("tencentcloud-sdk-python-common", "tencentcloud-sdk-python-lighthouse"):
+        try:
+            importlib.metadata.version(name)
+        except importlib.metadata.PackageNotFoundError:
+            continue
+        raise RuntimeError("Optional Tencent SDK must remain outside the application runtime")
+    try:
+        result = subprocess.run(
+            [sys.executable, "-I", "-m", "pip", "--isolated", "--disable-pip-version-check", "check"],
+            cwd=ROOT, capture_output=True, timeout=60, check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        raise RuntimeError("Runtime dependency consistency check failed") from None
+    if result.returncode != 0:
+        raise RuntimeError("Runtime dependency consistency check failed")
+    return {"active_locked_requirements": checked, "lock_mismatches": 0,
+            "optional_tencent_sdk_in_application_venv": False, "pip_check": "passed"}
+
+
 def git_preflight(repository: Path, *args: str, phase: str, env: dict | None = None) -> str:
     """Read local Git state without prompts, lazy fetches or unbounded pipe waits."""
     child_env = dict(os.environ if env is None else env)
@@ -422,11 +464,12 @@ def main() -> int:
         if name == "workload":
             child.add_argument("--rows", type=int, choices=(1000, 10000, 30000), default=1000)
     args = parser.parse_args()
-    if args.command == "doctor":
-        print(json.dumps(identity(), indent=2))
-        return 0
     check_python()
     check_locks()
+    if args.command == "doctor":
+        runtime = check_runtime()
+        print(json.dumps({**identity(), "runtime": runtime}, indent=2))
+        return 0
     if args.command == "prepare-signing-policy":
         if args.attempt != "1":
             raise RuntimeError("Only first-attempt preparation is supported")
@@ -470,7 +513,7 @@ def main() -> int:
             "-r",
             str(LOCK),
         )
-        run(str(python), "-m", "pip", "check")
+        run(str(python), "-I", "-B", str(ROOT / "scripts/cloud_dev.py"), "doctor")
         print(f"Use {python} for subsequent commands")
         return 0
     if args.command == "static":

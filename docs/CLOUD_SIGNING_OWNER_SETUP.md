@@ -161,3 +161,16 @@ release remain separate actions. No paid certificate or trust service is propose
 and internal-CA signatures do not establish public SmartScreen reputation.
 [Microsoft SmartScreen](https://learn.microsoft.com/en-us/windows/security/operating-system-security/virus-and-threat-protection/microsoft-defender-smartscreen/).
 [Technical evidence and preparation commands](CLOUD_SIGNING_HANDOFF.md).
+
+## Public Root normal-path evidence — October 4
+
+[Run37167446084](signing-owner-approval/run-37167446084.public.json) passed
+normal temporary public-CA Add, exact owned-context Delete, introduced absence,
+baseline preservation and store closure on source308e01f9/tree736d54b0. The
+original receipt and both CA-only images match independently reopened artifact
+bytes. This is disposable CurrentUser/Root evidence only. The disabled Root
+preparation is now present with blank implementation pins, approval/confirmation/
+zero-spend switches false and consumed v7 allocation. It supplies no owner-machine
+trust or private custody, Sign-mode, timestamp, product/release or abrupt-loss
+qualification. Existing real-signing workflow, policy and signer are unchanged.
+See the [current Root review](CLOUD_SIGNING_ROOT_REHEARSAL_REVIEW.md).

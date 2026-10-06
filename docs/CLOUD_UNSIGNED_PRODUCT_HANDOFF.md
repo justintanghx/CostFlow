@@ -1,6 +1,45 @@
 # Real CostFlow unsigned preparation — 2.4.7-rc.1
 
-## Latest actual result and next disabled repair — October 3
+Current status and later accepted runs are recorded in
+[CLOUD_CHAIN_PENDING_20261003.md](CLOUD_CHAIN_PENDING_20261003.md#current-terminal).
+The October 3 records below preserve their original qualification boundaries.
+
+## Latest bounded Pack v5 result — October 3
+
+[Run37156911118 attempt1](unsigned-product-approval/run-37156911118.json)
+passed on source `550d14fbfb4d90867b66c639fff75237c456020d`, tree
+`836b8ae9d03b987b198cbaef4976bde835dd3bcf`: real CostFlow build, existing frozen
+self-test, one pack and full/portable/Setup embedded payload readback succeeded.
+The3113-member,196,645,996-byte transport was reopened on the runner. Uploaded
+artifact11285802911 is196,646,150 bytes, SHA `05a78616…`, expiring2026-10-04T22:06:48Z.
+It contains unsigned payload, source archive and public provenance/metadata;
+generated installer/full/portable package bytes stayed ephemeral and were not uploaded.
+
+Independent artifact download, outer/inner CRC and every-member byte/hash readback
+remain pending. GitHub metadata and runner success do not replace those checks.
+Current-RC installer tests would require separately approved preparation that
+repackages this hash-bound payload with the locked producer and retains the
+required assets within its allocation; no new pack, download or native test is
+authorized here. Installer execution, signing/intake eligibility, Inno FullSetup,
+product acceptance, BUSINESS, upgrade, consumer and release remain unqualified.
+The v5 run/ref and historical allocation are consumed; no recreation or retry follows.
+All preparation workflow/approval gates remain disabled and source pins blank.
+
+Root v4 is a separate failed native observation: the
+[sanitized outcome](signing-owner-approval/run-37156983831.public.json) and
+[public CA confirmation image](signing-owner-approval/run-37156983831.dialog-add.png)
+show the exact CA common name and SHA1. No consent was sent; the add call did not
+return before owned-child timeout/termination. Trust, mutation absence, baseline
+preservation and store cleanup remain unqualified. No Root implementation or
+activation is integrated, and no trust/key operation occurs in Recovery.
+
+Integration keeps the current B bounded asset reader. A two-line caller adaptation
+supplies its fixed run-history stage and retry collection; offline real-reader
+contracts reproduce the prior API-signature failure and still reject a consumed
+allocation. This changed integration client has no new native or CI qualification.
+The earlier three final-readback repairs and all B/D guards remain present.
+
+## Historical v4 failure and the disabled v5 repair — October 3
 
 The parent-approved [run 37152993809](https://github.com/justintanghx/CostFlow/actions/runs/37152993809)
 used source `ddc4667d2df78daa095907c1435a6712ab7e3c75`, tree
@@ -10,7 +49,7 @@ content-type descriptors: no missing or extra extensions, exactly one duplicate
 `rels`, with the relationship MIME first and `application/octet` later.
 The [immutable outcome](unsigned-product-approval/run-37152993809.json)
 and [exact 4044-byte XML](unsigned-product-approval/run-37152993809.Content_Types.xml)
-retain this failure. Later package/portable/Setup readback remains unqualified.
+retain this failure. That attempt did not qualify later package/portable/Setup readback.
 
 The pinned [Velopack writer](https://github.com/velopack/velopack/blob/f2edcbcafb81da5b3c884aaea330e225ad91d8b6/src/vpk/Velopack.Packaging/PackageBuilder.cs)
 prepends a relationship descriptor and also emits every distinct payload
@@ -102,10 +141,24 @@ to the packer, stored in the transport, or returned in diagnostics.
    within free artifact storage. Upload a small public failure receipt instead
    if packaging fails; never upload a partial transport as success.
 
+Integration review also rechecks the transport against its measured hash after
+final source/payload reads and allocation verification. The Inno reader rereads
+extracted bytes after final tool/input checks, and the three-file binder rereads
+its original public inputs after the nested-package check. Three corrupted
+offline fixtures failed before these repairs. These checks do not qualify a
+real product build or any installation.
+
 `cloud_unsigned_product.py --packet` prints the disabled packet from a clean
 committed checkout. Source/tree and exact helper/recipe/lock hashes are pinned;
 the parent supplies separately reviewed billing evidence and activation approval.
 The tracked preparation cannot enable itself.
+
+The [integration pending record](CLOUD_CHAIN_PENDING_20261003.md) records that
+the earlier candidate had no actual CI/build acceptance; the separately frozen
+Pack v5 result below now supplies bounded unsigned build/pack evidence. Windows run `37134041139`
+failed before the click and never entered Setup; it supplies no installation
+acceptance. Historical extractor/fixture results remain tied to their original
+source and public samples.
 
 | Resource | Hard limit / required parent readback |
 | --- | --- |
@@ -229,7 +282,7 @@ extracted Inno output and original Setup/CA/script after the last nested checks.
 The owner-intake/root preparation is on a separate branch and is not part of
 this key-free experiment. The parent allocation is [recorded here](unsigned-product-approval/allocation-20261003.json).
 
-## Next bounded packaging candidate — v2, disabled
+## Historical bounded packaging candidate — v2, disabled
 
 The first real job [37141101369](https://github.com/justintanghx/CostFlow/actions/runs/37141101369)
 built the frozen application and passed its self-test, then failed the inventory

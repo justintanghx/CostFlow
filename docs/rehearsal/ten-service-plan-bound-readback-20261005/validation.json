@@ -1,0 +1,19 @@
+{
+  "arithmetic_verified": true,
+  "artifact_hash_verified": true,
+  "code_changed": false,
+  "evidence_sha256": {
+    "README.md": "2c7a3906cd5668a59ea5d1d2b0951e08bca5347b5fd17b425b5c7c5d0a5e34db",
+    "observed-run-summary.json": "b8b9bf166d2ba041a4b236a8a807b1a6228bb583fc9a6fc542565018dadbfc37",
+    "run-readback.json": "6fa69180752ed3ad8bf726bc24e692327eaed79eeefc5d019cab159c2eb972b7"
+  },
+  "exact_failed_size_subcondition_known": false,
+  "mutations_or_dispatches": 0,
+  "observed_run": 37324072993,
+  "schema": "costflow.ten_cloud_sdk_plan_refusal_readback.v1",
+  "source_tree": "1ea7207212b1ebe3fd1a9e4b6695d3b59e11239a",
+  "step_outcomes_verified": true,
+  "summary_original_bytes_verified": true,
+  "task_output_expiry": "2026-10-12",
+  "tests_rerun": false
+}

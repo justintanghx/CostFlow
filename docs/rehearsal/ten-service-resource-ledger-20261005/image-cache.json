@@ -1,0 +1,61 @@
+{
+  "containers": 0,
+  "driver": "vfs",
+  "images": 6,
+  "mutations": 0,
+  "private_config_empty": true,
+  "registry_requests": 0,
+  "rows": [
+    {
+      "exact_config_id_present": false,
+      "present": false,
+      "reference": "supabase/postgres@sha256:af083ef64d0408c8f098ee6f5c364a59b26f36fbc0f3a334a62c5c1d57362e9b",
+      "returncode": 1,
+      "service": "db"
+    },
+    {
+      "exact_config_id_present": false,
+      "present": false,
+      "reference": "supabase/gotrue@sha256:385184459f57569c54c25209f51f3b2be99ddd7c4ce9e3555b5d3eea8447b7cf",
+      "returncode": 1,
+      "service": "auth"
+    },
+    {
+      "exact_config_id_present": false,
+      "present": false,
+      "reference": "kong/kong@sha256:6addf50e6bd8d578314cb9ce4f2d2d1e3781d2edecef59f707e00c6e05d384f5",
+      "returncode": 1,
+      "service": "kong"
+    },
+    {
+      "exact_config_id_present": false,
+      "present": false,
+      "reference": "postgrest/postgrest@sha256:54000f24847d01a2c2302e0041cf0618b875c57fb48507d743cfa9aaa50bf43c",
+      "returncode": 1,
+      "service": "rest"
+    },
+    {
+      "exact_config_id_present": false,
+      "present": false,
+      "reference": "supabase/supavisor@sha256:31c2f05b13b11069660fdfae2f6cfd37b509748d2710aca121cfee8b16cb8b07",
+      "returncode": 1,
+      "service": "supavisor"
+    },
+    {
+      "exact_config_id_present": false,
+      "present": false,
+      "reference": "python@sha256:3dd7cc108ec1493442514f5c2a871af6af0ec31d768ff6e378a93340c3b3db5f",
+      "returncode": 1,
+      "service": "python_base"
+    },
+    {
+      "exact_config_id_present": false,
+      "present": false,
+      "reference": "python@sha256:02108f5d322dd89f1c9e552442c25acb0543dfdbc455693a5599624f20d9155d",
+      "returncode": 1,
+      "service": "python_base"
+    }
+  ],
+  "schema": "costflow.readonly_exact_image_cache.v1",
+  "scope": "existing managed local vfs daemon; not a future hosted runner"
+}

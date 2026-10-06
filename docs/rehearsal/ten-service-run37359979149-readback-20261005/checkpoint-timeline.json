@@ -1,0 +1,816 @@
+{
+  "candidate_plan_fact": {
+    "fresh_verification_required": true,
+    "historical_allocated_bytes": 8604323840,
+    "historical_conservative_reclaim_bytes": 8604311552,
+    "historical_entries": 49839,
+    "historical_order_hint_only": [
+      "ndk",
+      "build-tools",
+      "extras"
+    ],
+    "historical_predicted_root_available_bytes": 21748285440,
+    "historical_predicted_target_margin_bytes": 206340096,
+    "projection_is_not_new_run_timing_or_capacity_guarantee": true,
+    "sum_observed_selected_capture_validation_deletion_seconds_decimal": "4.2004872",
+    "sum_observed_selected_preflight_seconds_decimal": "4.9302886"
+  },
+  "capture_intervals": [
+    {
+      "candidate": ".knownPackages",
+      "captured_validation_seconds_decimal": "0.0016993",
+      "end_or_timeout_utc": "2026-10-05T18:59:55.2177507Z",
+      "last_interval_includes_guard_and_finalization_overhead": false,
+      "removal_completed": true,
+      "removal_interval_seconds_decimal": "0.0018432",
+      "start_utc": "2026-10-05T18:59:55.2142082Z",
+      "total_seconds_decimal": "0.0035425",
+      "verified_utc": "2026-10-05T18:59:55.2159075Z"
+    },
+    {
+      "candidate": ".temp",
+      "captured_validation_seconds_decimal": "0.0020082",
+      "end_or_timeout_utc": "2026-10-05T18:59:55.2228080Z",
+      "last_interval_includes_guard_and_finalization_overhead": false,
+      "removal_completed": true,
+      "removal_interval_seconds_decimal": "0.0016010",
+      "start_utc": "2026-10-05T18:59:55.2191988Z",
+      "total_seconds_decimal": "0.0036092",
+      "verified_utc": "2026-10-05T18:59:55.2212070Z"
+    },
+    {
+      "candidate": "build-tools",
+      "captured_validation_seconds_decimal": "0.0134153",
+      "end_or_timeout_utc": "2026-10-05T18:59:55.3322426Z",
+      "last_interval_includes_guard_and_finalization_overhead": false,
+      "removal_completed": true,
+      "removal_interval_seconds_decimal": "0.0945423",
+      "start_utc": "2026-10-05T18:59:55.2242850Z",
+      "total_seconds_decimal": "0.1079576",
+      "verified_utc": "2026-10-05T18:59:55.2377003Z"
+    },
+    {
+      "candidate": "cmake",
+      "captured_validation_seconds_decimal": "0.0471035",
+      "end_or_timeout_utc": "2026-10-05T18:59:56.0258356Z",
+      "last_interval_includes_guard_and_finalization_overhead": false,
+      "removal_completed": true,
+      "removal_interval_seconds_decimal": "0.6449168",
+      "start_utc": "2026-10-05T18:59:55.3338153Z",
+      "total_seconds_decimal": "0.6920203",
+      "verified_utc": "2026-10-05T18:59:55.3809188Z"
+    },
+    {
+      "candidate": "cmdline-tools",
+      "captured_validation_seconds_decimal": "0.0091141",
+      "end_or_timeout_utc": "2026-10-05T18:59:56.0541658Z",
+      "last_interval_includes_guard_and_finalization_overhead": false,
+      "removal_completed": true,
+      "removal_interval_seconds_decimal": "0.0180109",
+      "start_utc": "2026-10-05T18:59:56.0270408Z",
+      "total_seconds_decimal": "0.0271250",
+      "verified_utc": "2026-10-05T18:59:56.0361549Z"
+    },
+    {
+      "candidate": "extras",
+      "captured_validation_seconds_decimal": "0.1820365",
+      "end_or_timeout_utc": "2026-10-05T18:59:57.7805145Z",
+      "last_interval_includes_guard_and_finalization_overhead": false,
+      "removal_completed": true,
+      "removal_interval_seconds_decimal": "1.5429271",
+      "start_utc": "2026-10-05T18:59:56.0555509Z",
+      "total_seconds_decimal": "1.7249636",
+      "verified_utc": "2026-10-05T18:59:56.2375874Z"
+    },
+    {
+      "candidate": "licenses",
+      "captured_validation_seconds_decimal": "0.0016983",
+      "end_or_timeout_utc": "2026-10-05T18:59:57.7850721Z",
+      "last_interval_includes_guard_and_finalization_overhead": false,
+      "removal_completed": true,
+      "removal_interval_seconds_decimal": "0.0014963",
+      "start_utc": "2026-10-05T18:59:57.7818775Z",
+      "total_seconds_decimal": "0.0031946",
+      "verified_utc": "2026-10-05T18:59:57.7835758Z"
+    },
+    {
+      "candidate": "ndk",
+      "captured_validation_seconds_decimal": "0.1964511",
+      "end_or_timeout_utc": "2026-10-05T19:00:00.1538991Z",
+      "last_interval_includes_guard_and_finalization_overhead": false,
+      "removal_completed": true,
+      "removal_interval_seconds_decimal": "2.1711149",
+      "start_utc": "2026-10-05T18:59:57.7863331Z",
+      "total_seconds_decimal": "2.3675660",
+      "verified_utc": "2026-10-05T18:59:57.9827842Z"
+    },
+    {
+      "candidate": "packages-list.txt",
+      "captured_validation_seconds_decimal": "0.0010404",
+      "end_or_timeout_utc": "2026-10-05T19:00:00.1575681Z",
+      "last_interval_includes_guard_and_finalization_overhead": false,
+      "removal_completed": true,
+      "removal_interval_seconds_decimal": "0.0014029",
+      "start_utc": "2026-10-05T19:00:00.1551248Z",
+      "total_seconds_decimal": "0.0024433",
+      "verified_utc": "2026-10-05T19:00:00.1561652Z"
+    },
+    {
+      "candidate": "platform-tools",
+      "captured_validation_seconds_decimal": "0.0017591",
+      "end_or_timeout_utc": "2026-10-05T19:00:00.1631318Z",
+      "last_interval_includes_guard_and_finalization_overhead": false,
+      "removal_completed": true,
+      "removal_interval_seconds_decimal": "0.0025378",
+      "start_utc": "2026-10-05T19:00:00.1588349Z",
+      "total_seconds_decimal": "0.0042969",
+      "verified_utc": "2026-10-05T19:00:00.1605940Z"
+    },
+    {
+      "candidate": "platforms",
+      "captured_validation_seconds_decimal": "2.8049990",
+      "end_or_timeout_utc": "2026-10-05T19:00:03.8761921Z",
+      "last_interval_includes_guard_and_finalization_overhead": true,
+      "removal_completed": false,
+      "removal_interval_seconds_decimal": "0.9068244",
+      "start_utc": "2026-10-05T19:00:00.1643687Z",
+      "total_seconds_decimal": "3.7118234",
+      "verified_utc": "2026-10-05T19:00:02.9693677Z"
+    }
+  ],
+  "checkpoints": [
+    {
+      "at_utc": "2026-10-05T18:59:04.2454053Z",
+      "index": 1,
+      "operation": "SDK initial identity snapshot",
+      "terminal": false
+    },
+    {
+      "at_utc": "2026-10-05T18:59:04.2490491Z",
+      "index": 2,
+      "operation": "direct-child snapshot completed",
+      "terminal": false
+    },
+    {
+      "at_utc": "2026-10-05T18:59:04.2526115Z",
+      "candidate": ".knownPackages",
+      "index": 3,
+      "operation": "preflight start",
+      "terminal": false
+    },
+    {
+      "at_utc": "2026-10-05T18:59:04.2528613Z",
+      "candidate": ".temp",
+      "index": 4,
+      "operation": "preflight start",
+      "terminal": false
+    },
+    {
+      "at_utc": "2026-10-05T18:59:04.2551000Z",
+      "candidate": "build-tools",
+      "index": 5,
+      "operation": "preflight start",
+      "terminal": false
+    },
+    {
+      "at_utc": "2026-10-05T18:59:04.4203953Z",
+      "candidate": "cmake",
+      "index": 6,
+      "operation": "preflight start",
+      "terminal": false
+    },
+    {
+      "at_utc": "2026-10-05T18:59:05.9213086Z",
+      "candidate": "cmdline-tools",
+      "index": 7,
+      "operation": "preflight start",
+      "terminal": false
+    },
+    {
+      "at_utc": "2026-10-05T18:59:06.3647932Z",
+      "candidate": "extras",
+      "index": 8,
+      "operation": "preflight start",
+      "terminal": false
+    },
+    {
+      "at_utc": "2026-10-05T18:59:09.0740602Z",
+      "candidate": "licenses",
+      "index": 9,
+      "operation": "preflight start",
+      "terminal": false
+    },
+    {
+      "at_utc": "2026-10-05T18:59:09.0750224Z",
+      "candidate": "ndk",
+      "index": 10,
+      "operation": "preflight start",
+      "terminal": false
+    },
+    {
+      "at_utc": "2026-10-05T18:59:11.1307487Z",
+      "candidate": "packages-list.txt",
+      "index": 11,
+      "operation": "preflight start",
+      "terminal": false
+    },
+    {
+      "at_utc": "2026-10-05T18:59:11.1315006Z",
+      "candidate": "platform-tools",
+      "index": 12,
+      "operation": "preflight start",
+      "terminal": false
+    },
+    {
+      "at_utc": "2026-10-05T18:59:11.1327809Z",
+      "candidate": "platforms",
+      "index": 13,
+      "operation": "preflight start",
+      "terminal": false
+    },
+    {
+      "at_utc": "2026-10-05T18:59:55.2124563Z",
+      "index": 14,
+      "operation": "all preflight and conservative capacity plan complete",
+      "terminal": false
+    },
+    {
+      "at_utc": "2026-10-05T18:59:55.2142082Z",
+      "candidate": ".knownPackages",
+      "index": 15,
+      "operation": "capture pending",
+      "terminal": false
+    },
+    {
+      "at_utc": "2026-10-05T18:59:55.2159075Z",
+      "candidate": ".knownPackages",
+      "index": 16,
+      "operation": "captured metadata verified; removal pending",
+      "terminal": false
+    },
+    {
+      "at_utc": "2026-10-05T18:59:55.2177507Z",
+      "candidate": ".knownPackages",
+      "index": 17,
+      "operation": "removal completed",
+      "terminal": false
+    },
+    {
+      "at_utc": "2026-10-05T18:59:55.2191988Z",
+      "candidate": ".temp",
+      "index": 18,
+      "operation": "capture pending",
+      "terminal": false
+    },
+    {
+      "at_utc": "2026-10-05T18:59:55.2212070Z",
+      "candidate": ".temp",
+      "index": 19,
+      "operation": "captured metadata verified; removal pending",
+      "terminal": false
+    },
+    {
+      "at_utc": "2026-10-05T18:59:55.2228080Z",
+      "candidate": ".temp",
+      "index": 20,
+      "operation": "removal completed",
+      "terminal": false
+    },
+    {
+      "at_utc": "2026-10-05T18:59:55.2242850Z",
+      "candidate": "build-tools",
+      "index": 21,
+      "operation": "capture pending",
+      "terminal": false
+    },
+    {
+      "at_utc": "2026-10-05T18:59:55.2377003Z",
+      "candidate": "build-tools",
+      "index": 22,
+      "operation": "captured metadata verified; removal pending",
+      "terminal": false
+    },
+    {
+      "at_utc": "2026-10-05T18:59:55.3322426Z",
+      "candidate": "build-tools",
+      "index": 23,
+      "operation": "removal completed",
+      "terminal": false
+    },
+    {
+      "at_utc": "2026-10-05T18:59:55.3338153Z",
+      "candidate": "cmake",
+      "index": 24,
+      "operation": "capture pending",
+      "terminal": false
+    },
+    {
+      "at_utc": "2026-10-05T18:59:55.3809188Z",
+      "candidate": "cmake",
+      "index": 25,
+      "operation": "captured metadata verified; removal pending",
+      "terminal": false
+    },
+    {
+      "at_utc": "2026-10-05T18:59:56.0258356Z",
+      "candidate": "cmake",
+      "index": 26,
+      "operation": "removal completed",
+      "terminal": false
+    },
+    {
+      "at_utc": "2026-10-05T18:59:56.0270408Z",
+      "candidate": "cmdline-tools",
+      "index": 27,
+      "operation": "capture pending",
+      "terminal": false
+    },
+    {
+      "at_utc": "2026-10-05T18:59:56.0361549Z",
+      "candidate": "cmdline-tools",
+      "index": 28,
+      "operation": "captured metadata verified; removal pending",
+      "terminal": false
+    },
+    {
+      "at_utc": "2026-10-05T18:59:56.0541658Z",
+      "candidate": "cmdline-tools",
+      "index": 29,
+      "operation": "removal completed",
+      "terminal": false
+    },
+    {
+      "at_utc": "2026-10-05T18:59:56.0555509Z",
+      "candidate": "extras",
+      "index": 30,
+      "operation": "capture pending",
+      "terminal": false
+    },
+    {
+      "at_utc": "2026-10-05T18:59:56.2375874Z",
+      "candidate": "extras",
+      "index": 31,
+      "operation": "captured metadata verified; removal pending",
+      "terminal": false
+    },
+    {
+      "at_utc": "2026-10-05T18:59:57.7805145Z",
+      "candidate": "extras",
+      "index": 32,
+      "operation": "removal completed",
+      "terminal": false
+    },
+    {
+      "at_utc": "2026-10-05T18:59:57.7818775Z",
+      "candidate": "licenses",
+      "index": 33,
+      "operation": "capture pending",
+      "terminal": false
+    },
+    {
+      "at_utc": "2026-10-05T18:59:57.7835758Z",
+      "candidate": "licenses",
+      "index": 34,
+      "operation": "captured metadata verified; removal pending",
+      "terminal": false
+    },
+    {
+      "at_utc": "2026-10-05T18:59:57.7850721Z",
+      "candidate": "licenses",
+      "index": 35,
+      "operation": "removal completed",
+      "terminal": false
+    },
+    {
+      "at_utc": "2026-10-05T18:59:57.7863331Z",
+      "candidate": "ndk",
+      "index": 36,
+      "operation": "capture pending",
+      "terminal": false
+    },
+    {
+      "at_utc": "2026-10-05T18:59:57.9827842Z",
+      "candidate": "ndk",
+      "index": 37,
+      "operation": "captured metadata verified; removal pending",
+      "terminal": false
+    },
+    {
+      "at_utc": "2026-10-05T19:00:00.1538991Z",
+      "candidate": "ndk",
+      "index": 38,
+      "operation": "removal completed",
+      "terminal": false
+    },
+    {
+      "at_utc": "2026-10-05T19:00:00.1551248Z",
+      "candidate": "packages-list.txt",
+      "index": 39,
+      "operation": "capture pending",
+      "terminal": false
+    },
+    {
+      "at_utc": "2026-10-05T19:00:00.1561652Z",
+      "candidate": "packages-list.txt",
+      "index": 40,
+      "operation": "captured metadata verified; removal pending",
+      "terminal": false
+    },
+    {
+      "at_utc": "2026-10-05T19:00:00.1575681Z",
+      "candidate": "packages-list.txt",
+      "index": 41,
+      "operation": "removal completed",
+      "terminal": false
+    },
+    {
+      "at_utc": "2026-10-05T19:00:00.1588349Z",
+      "candidate": "platform-tools",
+      "index": 42,
+      "operation": "capture pending",
+      "terminal": false
+    },
+    {
+      "at_utc": "2026-10-05T19:00:00.1605940Z",
+      "candidate": "platform-tools",
+      "index": 43,
+      "operation": "captured metadata verified; removal pending",
+      "terminal": false
+    },
+    {
+      "at_utc": "2026-10-05T19:00:00.1631318Z",
+      "candidate": "platform-tools",
+      "index": 44,
+      "operation": "removal completed",
+      "terminal": false
+    },
+    {
+      "at_utc": "2026-10-05T19:00:00.1643687Z",
+      "candidate": "platforms",
+      "index": 45,
+      "operation": "capture pending",
+      "terminal": false
+    },
+    {
+      "at_utc": "2026-10-05T19:00:02.9693677Z",
+      "candidate": "platforms",
+      "index": 46,
+      "operation": "captured metadata verified; removal pending",
+      "terminal": false
+    }
+  ],
+  "controller_commit": "5467e4e05e3462951a3506787dc3ec5d88998f8b",
+  "controller_sha256": "fadd0aaddef32e93b87d3fdacf9c07371347a48e1ec4a080209b38ae75d8f1b7",
+  "operation_labels_are_direct_native_telemetry": false,
+  "preflight_intervals": [
+    {
+      "allocated_bytes": 4096,
+      "candidate": ".knownPackages",
+      "end_utc": "2026-10-05T18:59:04.2528613Z",
+      "entries": 1,
+      "seconds_decimal": "0.0002498",
+      "start_utc": "2026-10-05T18:59:04.2526115Z"
+    },
+    {
+      "allocated_bytes": 4096,
+      "candidate": ".temp",
+      "end_utc": "2026-10-05T18:59:04.2551000Z",
+      "entries": 1,
+      "seconds_decimal": "0.0022387",
+      "start_utc": "2026-10-05T18:59:04.2528613Z"
+    },
+    {
+      "allocated_bytes": 934473728,
+      "candidate": "build-tools",
+      "end_utc": "2026-10-05T18:59:04.4203953Z",
+      "entries": 1184,
+      "seconds_decimal": "0.1652953",
+      "start_utc": "2026-10-05T18:59:04.2551000Z"
+    },
+    {
+      "allocated_bytes": 178237440,
+      "candidate": "cmake",
+      "end_utc": "2026-10-05T18:59:05.9213086Z",
+      "entries": 7854,
+      "seconds_decimal": "1.5009133",
+      "start_utc": "2026-10-05T18:59:04.4203953Z"
+    },
+    {
+      "allocated_bytes": 154578944,
+      "candidate": "cmdline-tools",
+      "end_utc": "2026-10-05T18:59:06.3647932Z",
+      "entries": 295,
+      "seconds_decimal": "0.4434846",
+      "start_utc": "2026-10-05T18:59:05.9213086Z"
+    },
+    {
+      "allocated_bytes": 757932032,
+      "candidate": "extras",
+      "end_utc": "2026-10-05T18:59:09.0740602Z",
+      "entries": 20073,
+      "seconds_decimal": "2.7092670",
+      "start_utc": "2026-10-05T18:59:06.3647932Z"
+    },
+    {
+      "allocated_bytes": 8192,
+      "candidate": "licenses",
+      "end_utc": "2026-10-05T18:59:09.0750224Z",
+      "entries": 2,
+      "seconds_decimal": "0.0009622",
+      "start_utc": "2026-10-05T18:59:09.0740602Z"
+    },
+    {
+      "allocated_bytes": 6911918080,
+      "candidate": "ndk",
+      "end_utc": "2026-10-05T18:59:11.1307487Z",
+      "entries": 28582,
+      "seconds_decimal": "2.0557263",
+      "start_utc": "2026-10-05T18:59:09.0750224Z"
+    },
+    {
+      "allocated_bytes": 24576,
+      "candidate": "packages-list.txt",
+      "end_utc": "2026-10-05T18:59:11.1315006Z",
+      "entries": 1,
+      "seconds_decimal": "0.0007519",
+      "start_utc": "2026-10-05T18:59:11.1307487Z"
+    },
+    {
+      "allocated_bytes": 22257664,
+      "candidate": "platform-tools",
+      "end_utc": "2026-10-05T18:59:11.1327809Z",
+      "entries": 15,
+      "seconds_decimal": "0.0012803",
+      "start_utc": "2026-10-05T18:59:11.1315006Z"
+    },
+    {
+      "allocated_bytes": 2822385664,
+      "candidate": "platforms",
+      "end_utc": "2026-10-05T18:59:55.2124563Z",
+      "entries": 253339,
+      "seconds_decimal": "44.0796754",
+      "start_utc": "2026-10-05T18:59:11.1327809Z"
+    }
+  ],
+  "run_id": 37359979149,
+  "schema": "costflow.ten_cloud.fixed_checkpoint_timeline.v1",
+  "source": "fixed CostFlow ten-service log timestamps only; operation labels inferred from exact reviewed controller checkpoint order",
+  "summary": {
+    "SDK_identity_snapshot_to_final_timeout_record_seconds_decimal": "59.6307868",
+    "all_preflight_seconds_decimal": "50.9598448",
+    "first10_capture_validation_deletion_seconds_decimal": "4.9489236",
+    "first10_preflight_seconds_decimal": "6.8801694",
+    "mapping_actual_preterminal_checkpoint_count": 46,
+    "mapping_expected_preterminal_checkpoint_count": 46,
+    "platforms_capture_validation_seconds_decimal": "2.8049990",
+    "platforms_first_preflight_seconds_decimal": "44.0796754",
+    "platforms_last_removal_to_timeout_record_seconds_decimal": "0.9068244"
+  },
+  "timestamps": [
+    {
+      "at_utc": "2026-10-05T18:59:04.2454053Z",
+      "index": 1,
+      "terminal": false
+    },
+    {
+      "at_utc": "2026-10-05T18:59:04.2490491Z",
+      "index": 2,
+      "terminal": false
+    },
+    {
+      "at_utc": "2026-10-05T18:59:04.2526115Z",
+      "index": 3,
+      "terminal": false
+    },
+    {
+      "at_utc": "2026-10-05T18:59:04.2528613Z",
+      "index": 4,
+      "terminal": false
+    },
+    {
+      "at_utc": "2026-10-05T18:59:04.2551000Z",
+      "index": 5,
+      "terminal": false
+    },
+    {
+      "at_utc": "2026-10-05T18:59:04.4203953Z",
+      "index": 6,
+      "terminal": false
+    },
+    {
+      "at_utc": "2026-10-05T18:59:05.9213086Z",
+      "index": 7,
+      "terminal": false
+    },
+    {
+      "at_utc": "2026-10-05T18:59:06.3647932Z",
+      "index": 8,
+      "terminal": false
+    },
+    {
+      "at_utc": "2026-10-05T18:59:09.0740602Z",
+      "index": 9,
+      "terminal": false
+    },
+    {
+      "at_utc": "2026-10-05T18:59:09.0750224Z",
+      "index": 10,
+      "terminal": false
+    },
+    {
+      "at_utc": "2026-10-05T18:59:11.1307487Z",
+      "index": 11,
+      "terminal": false
+    },
+    {
+      "at_utc": "2026-10-05T18:59:11.1315006Z",
+      "index": 12,
+      "terminal": false
+    },
+    {
+      "at_utc": "2026-10-05T18:59:11.1327809Z",
+      "index": 13,
+      "terminal": false
+    },
+    {
+      "at_utc": "2026-10-05T18:59:55.2124563Z",
+      "index": 14,
+      "terminal": false
+    },
+    {
+      "at_utc": "2026-10-05T18:59:55.2142082Z",
+      "index": 15,
+      "terminal": false
+    },
+    {
+      "at_utc": "2026-10-05T18:59:55.2159075Z",
+      "index": 16,
+      "terminal": false
+    },
+    {
+      "at_utc": "2026-10-05T18:59:55.2177507Z",
+      "index": 17,
+      "terminal": false
+    },
+    {
+      "at_utc": "2026-10-05T18:59:55.2191988Z",
+      "index": 18,
+      "terminal": false
+    },
+    {
+      "at_utc": "2026-10-05T18:59:55.2212070Z",
+      "index": 19,
+      "terminal": false
+    },
+    {
+      "at_utc": "2026-10-05T18:59:55.2228080Z",
+      "index": 20,
+      "terminal": false
+    },
+    {
+      "at_utc": "2026-10-05T18:59:55.2242850Z",
+      "index": 21,
+      "terminal": false
+    },
+    {
+      "at_utc": "2026-10-05T18:59:55.2377003Z",
+      "index": 22,
+      "terminal": false
+    },
+    {
+      "at_utc": "2026-10-05T18:59:55.3322426Z",
+      "index": 23,
+      "terminal": false
+    },
+    {
+      "at_utc": "2026-10-05T18:59:55.3338153Z",
+      "index": 24,
+      "terminal": false
+    },
+    {
+      "at_utc": "2026-10-05T18:59:55.3809188Z",
+      "index": 25,
+      "terminal": false
+    },
+    {
+      "at_utc": "2026-10-05T18:59:56.0258356Z",
+      "index": 26,
+      "terminal": false
+    },
+    {
+      "at_utc": "2026-10-05T18:59:56.0270408Z",
+      "index": 27,
+      "terminal": false
+    },
+    {
+      "at_utc": "2026-10-05T18:59:56.0361549Z",
+      "index": 28,
+      "terminal": false
+    },
+    {
+      "at_utc": "2026-10-05T18:59:56.0541658Z",
+      "index": 29,
+      "terminal": false
+    },
+    {
+      "at_utc": "2026-10-05T18:59:56.0555509Z",
+      "index": 30,
+      "terminal": false
+    },
+    {
+      "at_utc": "2026-10-05T18:59:56.2375874Z",
+      "index": 31,
+      "terminal": false
+    },
+    {
+      "at_utc": "2026-10-05T18:59:57.7805145Z",
+      "index": 32,
+      "terminal": false
+    },
+    {
+      "at_utc": "2026-10-05T18:59:57.7818775Z",
+      "index": 33,
+      "terminal": false
+    },
+    {
+      "at_utc": "2026-10-05T18:59:57.7835758Z",
+      "index": 34,
+      "terminal": false
+    },
+    {
+      "at_utc": "2026-10-05T18:59:57.7850721Z",
+      "index": 35,
+      "terminal": false
+    },
+    {
+      "at_utc": "2026-10-05T18:59:57.7863331Z",
+      "index": 36,
+      "terminal": false
+    },
+    {
+      "at_utc": "2026-10-05T18:59:57.9827842Z",
+      "index": 37,
+      "terminal": false
+    },
+    {
+      "at_utc": "2026-10-05T19:00:00.1538991Z",
+      "index": 38,
+      "terminal": false
+    },
+    {
+      "at_utc": "2026-10-05T19:00:00.1551248Z",
+      "index": 39,
+      "terminal": false
+    },
+    {
+      "at_utc": "2026-10-05T19:00:00.1561652Z",
+      "index": 40,
+      "terminal": false
+    },
+    {
+      "at_utc": "2026-10-05T19:00:00.1575681Z",
+      "index": 41,
+      "terminal": false
+    },
+    {
+      "at_utc": "2026-10-05T19:00:00.1588349Z",
+      "index": 42,
+      "terminal": false
+    },
+    {
+      "at_utc": "2026-10-05T19:00:00.1605940Z",
+      "index": 43,
+      "terminal": false
+    },
+    {
+      "at_utc": "2026-10-05T19:00:00.1631318Z",
+      "index": 44,
+      "terminal": false
+    },
+    {
+      "at_utc": "2026-10-05T19:00:00.1643687Z",
+      "index": 45,
+      "terminal": false
+    },
+    {
+      "at_utc": "2026-10-05T19:00:02.9693677Z",
+      "index": 46,
+      "terminal": false
+    },
+    {
+      "at_utc": "2026-10-05T19:00:03.8761921Z",
+      "index": 47,
+      "terminal": true
+    },
+    {
+      "at_utc": "2026-10-05T19:00:03.8768473Z",
+      "index": 48,
+      "terminal": true
+    },
+    {
+      "at_utc": "2026-10-05T19:00:04.3013302Z",
+      "index": 49,
+      "terminal": true
+    }
+  ]
+}

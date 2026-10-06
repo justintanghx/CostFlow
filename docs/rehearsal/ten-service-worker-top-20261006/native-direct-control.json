@@ -1,0 +1,68 @@
+{
+  "schema": "costflow.synthetic_native_top_control.v1",
+  "docker_version": "28.4.0",
+  "cached_image_id": "sha256:cf0d1fdb2f10dac566e4d919f038aadd991711b149534893e33b34c9152dc2fa",
+  "maximum_containers": 1,
+  "memory_mib": 384,
+  "cpu_millicores": 200,
+  "maximum_seconds": 40,
+  "pulls": 0,
+  "published_ports": 0,
+  "DB_calls": 0,
+  "production_calls": 0,
+  "native_ten_service_qualified": false,
+  "generated_create_options_preserved": true,
+  "old_format": {
+    "ps_args": [
+      "-eo",
+      "args"
+    ],
+    "exit_code": 1,
+    "error_structure": {
+      "text": "Error response from daemon: Couldn't find PID field in ps output\n",
+      "truncated": false,
+      "limit_characters": 1024,
+      "scope": "owned_synthetic_docker_error"
+    }
+  },
+  "fixed_format": {
+    "ps_args": [
+      "-eo",
+      "pid,args"
+    ],
+    "exit_code": 0,
+    "columns": [
+      "PID",
+      "COMMAND"
+    ],
+    "actual_spawn_workers": 2,
+    "distinct_worker_PIDs": 2,
+    "raw_public_fixture_output_sha256": "dd47fcb94c9bba898a44633888f16a82ee150b3ad5da6f0161696a5780b5870a"
+  },
+  "adaptations": [
+    "Cached image and Python3.10 two-spawn fixture replace unavailable shipping image/deadline entrypoint/payload; all generated owner/resource/security/log/private-network options retained."
+  ],
+  "generated_create_argv_sha256": "9f8329766fbb34dadda0e776919de912c8b4a13a739dd0603c138ce0c8e350ac",
+  "cleanup": {
+    "complete": true,
+    "errors": [],
+    "resources": {
+      "processes": [],
+      "containers": [
+        {
+          "name": "cf-ten-21a12ab3a10845a3888e5b3fc46a2c39-ai_gateway",
+          "image_id": "sha256:cf0d1fdb2f10dac566e4d919f038aadd991711b149534893e33b34c9152dc2fa",
+          "absent": true,
+          "id": "9f9aa8c9ff302c9b89ce1663f1caee9506efdec65a1c92fb9d6231c102e09659"
+        }
+      ],
+      "network": {
+        "name": "cf-ten-21a12ab3a10845a3888e5b3fc46a2c39",
+        "absent": true,
+        "id": "de38d9fc8bde62f67855eb57ae3ba95d7350493ac5e74dbbc5d1df4333f1b286"
+      },
+      "ports": []
+    }
+  },
+  "elapsed_seconds": 1.4691111170104705
+}

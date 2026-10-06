@@ -1,0 +1,17 @@
+--- admin_service/Dockerfile@dbc01f7
++++ private/Dockerfile.build-environment
+@@ -1,10 +1,12 @@
+-FROM python:3.12-slim
++FROM python@sha256:02108f5d322dd89f1c9e552442c25acb0543dfdbc455693a5599624f20d9155d
++LABEL costflow.synthetic.run_id="admin-pypi-2cb84eb853d44609907a08c0a469f2d7" costflow.source.commit="3d810bc7bdf9b287e3812a9e800162094468a43a"
+ 
+ WORKDIR /app
+ COPY requirements.txt .
+ # Build-time approved public index only; never put credentials in build args.
+ ARG PIP_INDEX_URL=https://pypi.org/simple
+-RUN python -m pip install --no-cache-dir -r requirements.txt
++COPY .existing-public-build-ca.crt /tmp/costflow-build-ca.crt
++RUN PIP_CERT=/tmp/costflow-build-ca.crt PIP_RETRIES=0 PIP_VERBOSE=1 PIP_DEFAULT_TIMEOUT=15 PIP_DISABLE_PIP_VERSION_CHECK=1 python -m pip install --no-cache-dir -r requirements.txt
+ COPY app.py .
+ 
+ EXPOSE 8080

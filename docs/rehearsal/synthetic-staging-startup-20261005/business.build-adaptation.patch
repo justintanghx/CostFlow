@@ -1,0 +1,9 @@
+--- a/business_api/Dockerfile
++++ b/business_api/Dockerfile
+@@ -1 +1 @@
+-FROM python:3.13-slim
++FROM python@sha256:3dd7cc108ec1493442514f5c2a871af6af0ec31d768ff6e378a93340c3b3db5f
+@@ -8 +8,2 @@
+-RUN pip install --no-cache-dir -r /app/requirements.txt
++COPY .staging-build-ca.crt /tmp/costflow-build-ca.crt
++RUN pip install --cert /tmp/costflow-build-ca.crt --no-cache-dir -r /app/requirements.txt

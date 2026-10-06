@@ -1,0 +1,74 @@
+{
+  "actual_sdk_access": false,
+  "cases": {
+    "insufficient_capacity_model": {
+      "actual_owned_payload_preserved": true,
+      "free_bytes": 12884901888,
+      "modeled_only": true,
+      "reclaim_bytes": 7516192768,
+      "refused": true,
+      "required_bytes": 21474836480,
+      "rmtree_called": false
+    },
+    "nonwritable_parent": {
+      "destination_mode": 320,
+      "errno": 13,
+      "error_class": "PermissionError",
+      "existing_permissions_not_changed": true,
+      "real_rename_refused": true,
+      "rmtree_called": false,
+      "source_preserved": true
+    },
+    "ordinary_directory_replacement": {
+      "captured_payload_retained": true,
+      "expected_identity_mismatch": true,
+      "original_preserved": true,
+      "replacement_preserved": true,
+      "rmtree_called": false
+    },
+    "symlink_ancestor": {
+      "errno": 20,
+      "error_class": "NotADirectoryError",
+      "preflight_refused": true,
+      "rmtree_called": false,
+      "target_preserved": true
+    },
+    "unknown_top_child": {
+      "all_payloads_preserved": true,
+      "preflight_refused": true,
+      "rmtree_called": false
+    },
+    "valid_top_android": {
+      "allocated_bytes": 729088,
+      "apparent_regular_bytes": 9060826,
+      "entries": 17,
+      "errno": null,
+      "error_class": null,
+      "external_target_preserved": true,
+      "observed_free_increase_bytes": 729088,
+      "root_free_after_bytes": 20868210688,
+      "root_free_before_bytes": 20867481600,
+      "source_and_capture_absent": true,
+      "top_identity": {
+        "device": 27,
+        "gid": 1000,
+        "inode": 1738434,
+        "mode": 448,
+        "uid": 1000
+      }
+    }
+  },
+  "docker_mutations": 0,
+  "euid": 1000,
+  "expiry_date": "2026-10-12",
+  "fixture_base": "/workspace/costflow-android-root-owned-example-drx2r_qn",
+  "per_leaf_deletion_manifest": false,
+  "production_calls": 0,
+  "python": "3.13.7",
+  "qualification": false,
+  "rmtree_avoids_symlink_attacks": true,
+  "schema": "costflow.android-root.owned-example.v1",
+  "stdlib_source_sha256": "c9432be279d8c6c6fbde6c0a79a4ffa34e9788f5fc2d84d2f8a7b3109169bc87",
+  "sudo_calls": 0,
+  "synthetic_only": true
+}

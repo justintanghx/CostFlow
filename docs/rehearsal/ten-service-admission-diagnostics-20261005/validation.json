@@ -1,0 +1,51 @@
+{
+  "checks": {
+    "compile": "passed",
+    "diff_whitespace": "passed",
+    "manual_workflow_structure": "passed",
+    "ruff": "passed"
+  },
+  "focused_tests": {
+    "deselected": 40,
+    "failure": 0,
+    "passed": 183
+  },
+  "native_ten_service_qualified": false,
+  "preparation_actions": {
+    "docker_mutations": 0,
+    "github_dispatches": 0,
+    "incremental_usd": 0,
+    "integration_ref_mutations": 0,
+    "production_calls": 0,
+    "sdk_deletions": 0
+  },
+  "preparation_parent": "6e8f65b53411866f60542ac697e3e0ad36a58b96",
+  "production_recovery_qualified": false,
+  "python": "3.13.7",
+  "real_evidence": {
+    "artifact_id": 11344641124,
+    "cleanup_min_root_available_bytes": 13146099712,
+    "disk_deficit_bytes": 812544000,
+    "job_id": 111754037521,
+    "local_native_cli_guard_case": "passed",
+    "local_owned_elf_reaping_case": "passed",
+    "original_entry_measurements_recorded": false,
+    "required_root_available_bytes": 13958643712,
+    "run_id": 37307320026,
+    "zip_bytes": 888,
+    "zip_sha256": "2c427fc072e175c1c401b30214caa2d2e724cbfef31e36aebcfd6710b9da3081"
+  },
+  "schema": "costflow.ten_cloud_diagnostic_validation.v1",
+  "sha256": {
+    "deployment/server-reference/TEN_SERVICE_MANUAL_WORKFLOW.md": "503ab3ff42678126085a976096a1c8137a1b834ac79dedd2def5f04692b50b60",
+    "docs/rehearsal/ten-service-admission-diagnostics-20261005/README.md": "e79aec579c67142e4d9db29c86a28fdcc4432ad93a18e4e6714432b4e49ae6fc",
+    "docs/rehearsal/ten-service-admission-diagnostics-20261005/focused-junit.xml": "4fa7bdff1e4dfe40f7b24427f67ea1175453edf1ada5a25df8050b873ccd65ce",
+    "docs/rehearsal/ten-service-admission-diagnostics-20261005/observed-run-summary.json": "e9d5270a47173e28119f0babd2dc2f2c2ac1e96f2f3519c8bc9d7d5da3d53be0",
+    "scripts/ten_service_cloud_ci.py": "47f2c3e24ecbf0f40b67db94843d7e58d6925b42eeab0b650dd38a49bc67a004",
+    "tests/test_ten_service_cloud_ci.py": "dbb81f8e896fc9d636fa17fbcffd97316a5a588d1cf7cb618b3603782659db42",
+    "tests/test_ten_service_cloud_cleanup.py": "01358322257ffa9e3c5a733afc203fd5194ca0295432783068c06e020f6d9eb5"
+  },
+  "source_commit": "ff1d62e24aefba6628045578da85ff3fa3c32a06",
+  "source_tree": "1ea7207212b1ebe3fd1a9e4b6695d3b59e11239a",
+  "test_output_expires": "2026-10-12"
+}

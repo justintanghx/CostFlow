@@ -1,0 +1,138 @@
+{
+  "schema": "costflow.existing-ci-resource-readback.v1",
+  "read_date_utc": "2026-10-05",
+  "repository": "justintanghx/CostFlow",
+  "repository_visibility": "private",
+  "run_id": 37277861168,
+  "job": {
+    "id": 111658824844,
+    "name": "postgres-linux",
+    "status": "completed",
+    "conclusion": "cancelled",
+    "run_id": 37277861168,
+    "logs_url": null,
+    "steps": [
+      {
+        "name": "Set up job",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 1
+      },
+      {
+        "name": "Initialize containers",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 2
+      },
+      {
+        "name": "Run actions/checkout@v6",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 3
+      },
+      {
+        "name": "Run actions/setup-python@v6",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 4
+      },
+      {
+        "name": "Install dependencies",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 5
+      },
+      {
+        "name": "Prepare isolated pinned Tencent SDK test runtime",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 6
+      },
+      {
+        "name": "Create unprivileged test role",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 7
+      },
+      {
+        "name": "Prepare synthetic public baseline and real migrations",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 8
+      },
+      {
+        "name": "Pull the recovery test's fixed PostgreSQL image",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 9
+      },
+      {
+        "name": "Prepare checksum-bound Linux boundary fixtures",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 10
+      },
+      {
+        "name": "A Linux host and operational contracts",
+        "status": "completed",
+        "conclusion": "failure",
+        "number": 11
+      },
+      {
+        "name": "B Linux native encryption",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 12
+      },
+      {
+        "name": "C Linux server and Docker recovery partition",
+        "status": "completed",
+        "conclusion": "cancelled",
+        "number": 13
+      },
+      {
+        "name": "Bound and read back complete PostgreSQL evidence",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 14
+      },
+      {
+        "name": "Upload PostgreSQL evidence",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 15
+      },
+      {
+        "name": "Post Run actions/setup-python@v6",
+        "status": "completed",
+        "conclusion": "skipped",
+        "number": 28
+      },
+      {
+        "name": "Post Run actions/checkout@v6",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 29
+      },
+      {
+        "name": "Stop containers",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 30
+      },
+      {
+        "name": "Complete job",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 31
+      }
+    ]
+  },
+  "workflow_source_examined": "496184e3c614a442a3ec4809786f1a1796b07a9d",
+  "workflow_file_sha256": "429451f3d3050a08fc5dd5793b267d2b987ee804e7ddd4e769930ed8c7c2ab68",
+  "live_runner_driver_observed": false,
+  "live_runner_free_space_observed": false,
+  "included_minutes_observed": false,
+  "run_source_sha_independently_read_from_run_metadata": false,
+  "qualification": "Exact pull step succeeded; completed/cancelled ephemeral job cannot be accessed or reused now. Reuse its retained once-per-job pull in a future integration-owner-scheduled existing workflow stage."
+}

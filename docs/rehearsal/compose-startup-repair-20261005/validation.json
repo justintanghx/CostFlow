@@ -1,0 +1,327 @@
+{
+  "archive_hashes": {
+    "README.md": "575bf339f689acf5e9423b0b3050823f55c6d526194eb99cf8f4fb231235a9d6",
+    "baseline-rejections.json": "665738276c1cdee3fc4d84ad74576e2d4cd6cdaf83e879974db98b570e902df4",
+    "config-observations.json": "4044f6d89c1dadc51b598b4589b9258938f37b3d1ee32188e536c87ba36304af",
+    "native-shell.jsonl": "ddf56c64b20afbe9fa9ba5bda394e8ba496cf2fd38c4e51d2cf2c0db38fb1147"
+  },
+  "base_commit": "0bb8e50cf56fbae27d1b76d8dd289e560af80893",
+  "branch": "prep/cloud-compose-startup-20261005",
+  "captured_utc": "2026-10-05T01:45:52.035580+00:00",
+  "checks": {
+    "final": {
+      "bytes": 22935,
+      "private_path": "/workspace/costflow-compose-startup-20261005/final.xml",
+      "sha256": "fca3b9b8d0f60123c5fd6d4fffe1c304ace95e63098ccf2d8e624324ffa973e3",
+      "suites": [
+        {
+          "errors": "0",
+          "failures": "0",
+          "hostname": "5279accd4fee",
+          "name": "pytest",
+          "skipped": "0",
+          "tests": "137",
+          "time": "5.650",
+          "timestamp": "2026-10-05T01:41:42.461273+00:00"
+        }
+      ]
+    },
+    "focused": {
+      "bytes": 17316,
+      "private_path": "/workspace/costflow-compose-startup-20261005/focused.xml",
+      "sha256": "6a798f71f680e28f8caefd5775332b9b77a6039da13ef91a54ea5beb2177515d",
+      "suites": [
+        {
+          "errors": "0",
+          "failures": "3",
+          "hostname": "5279accd4fee",
+          "name": "pytest",
+          "skipped": "0",
+          "tests": "4",
+          "time": "3.082",
+          "timestamp": "2026-10-05T01:38:10.130010+00:00"
+        }
+      ]
+    },
+    "native-accepted": {
+      "bytes": 710,
+      "private_path": "/workspace/costflow-compose-startup-20261005/native-accepted.xml",
+      "sha256": "7308078c4b075cf679ddaaaa5bda1cffaf4d398e7ec6b88473af0dc44d545c78",
+      "suites": [
+        {
+          "errors": "0",
+          "failures": "0",
+          "hostname": "5279accd4fee",
+          "name": "pytest",
+          "skipped": "0",
+          "tests": "3",
+          "time": "3.219",
+          "timestamp": "2026-10-05T01:38:39.647254+00:00"
+        }
+      ]
+    },
+    "parser-and-gates": {
+      "bytes": 22473,
+      "private_path": "/workspace/costflow-compose-startup-20261005/parser-and-gates.xml",
+      "sha256": "2f2bd7d34f7c3d426e39cbf5e022b5dac0cd6596f9b3fb4f928fbaf3ce6c53f6",
+      "suites": [
+        {
+          "errors": "0",
+          "failures": "0",
+          "hostname": "5279accd4fee",
+          "name": "pytest",
+          "skipped": "0",
+          "tests": "134",
+          "time": "2.213",
+          "timestamp": "2026-10-05T01:39:43.049518+00:00"
+        }
+      ]
+    }
+  },
+  "frozen_source_hashes": {
+    "deployment/server-reference/STAGING_RESOLUTION.md": "43700cea0576451bdcafa390b1d5a5e2c02240b17cc4a4fb0e5b7ec38c6bc065",
+    "scripts/server_rebuild_reference.py": "be78bc7a361b27115a62f38c904deedd8f21435789c71748010eea5231b22aa8",
+    "tests/test_production_deploy_gate.py": "82942083c87ead66483bd84e29ae21867dcd436dc221d4d9e161ffc6456314c9",
+    "tests/test_server_rebuild_reference.py": "7acffa3ed965d97defc6da5a17d06f7c6a7abc49330aea75888103863fc089ec"
+  },
+  "independent_review": {
+    "agent": "/root/metadata_v2_independent_review",
+    "corrections_complete": true,
+    "final_binding": "passed",
+    "initial_findings": [
+      "Docker inspect error must not imply absence",
+      "read back resource bounds",
+      "update dollar contract docs"
+    ],
+    "readback_utc": "2026-10-05T01:48:41.203661+00:00",
+    "reviewed_validation_sha256": "67aaeeb4158b5b964a5cfc88c0dcffc410386f52e5eb22b256fd34ebc1f3bf0d",
+    "reviewer_mode": "read_only_no_tests_ci_or_server_actions",
+    "source_changes_after_review": false,
+    "summary": "No material blocker within preparation scope; final137checks and native0/7/9 results/resource/cleanup agree with hashes and limits. Actual full-service migration/health/physical mounts/rollback remain unfinished.",
+    "verified_archive_hashes": 4,
+    "verified_local_links": 12,
+    "verified_private_evidence_hashes": 19,
+    "verified_protected_hashes": 7,
+    "verified_source_hashes": 4
+  },
+  "native_fixture_cleanup_and_cache": {
+    "cached_image_ids_unchanged": [
+      "sha256:4292a4659d2a2f4727a87965f471a91eee916d2613db6cf32b7cb4fb0868e069",
+      "sha256:9ad4e905a4b6d0906910e362f496e359b69498aa74ff1180b812d2b493dc8111",
+      "sha256:cf0d1fdb2f10dac566e4d919f038aadd991711b149534893e33b34c9152dc2fa",
+      "sha256:e8df6c74f650ad385efe2e20103eca9b0ad50690fb3c63d49fa00762412bbf55"
+    ],
+    "captured_utc": "2026-10-05T01:45:52.001792+00:00",
+    "new_registry_pulls_or_builds": 0,
+    "nine_container_names_absent": [
+      {
+        "exact_name": "costflow-compose-shell-709c2bbb9f78",
+        "filtered_list_exit": 0,
+        "literal_fixture_file": "/tmp/cfcs-focused-20261005/test_native_compose_preserves_2/native-shell-compose.json",
+        "matching_containers": 0
+      },
+      {
+        "exact_name": "costflow-compose-shell-bb3fcde9c989",
+        "filtered_list_exit": 0,
+        "literal_fixture_file": "/tmp/cfcs-focused-20261005/test_native_compose_preserves_1/native-shell-compose.json",
+        "matching_containers": 0
+      },
+      {
+        "exact_name": "costflow-compose-shell-4e4f2f44ee7e",
+        "filtered_list_exit": 0,
+        "literal_fixture_file": "/tmp/cfcs-focused-20261005/test_native_compose_preserves_0/native-shell-compose.json",
+        "matching_containers": 0
+      },
+      {
+        "exact_name": "costflow-compose-shell-6cf1cb8bb3db",
+        "filtered_list_exit": 0,
+        "literal_fixture_file": "/tmp/cfcs-native-20261005/test_native_compose_preserves_2/native-shell-compose.json",
+        "matching_containers": 0
+      },
+      {
+        "exact_name": "costflow-compose-shell-0b61f123eac0",
+        "filtered_list_exit": 0,
+        "literal_fixture_file": "/tmp/cfcs-native-20261005/test_native_compose_preserves_1/native-shell-compose.json",
+        "matching_containers": 0
+      },
+      {
+        "exact_name": "costflow-compose-shell-f952af4ef501",
+        "filtered_list_exit": 0,
+        "literal_fixture_file": "/tmp/cfcs-native-20261005/test_native_compose_preserves_0/native-shell-compose.json",
+        "matching_containers": 0
+      },
+      {
+        "exact_name": "costflow-compose-shell-36242a1ee92d",
+        "filtered_list_exit": 0,
+        "literal_fixture_file": "/tmp/cfcs-final-20261005/test_native_compose_preserves_2/native-shell-compose.json",
+        "matching_containers": 0
+      },
+      {
+        "exact_name": "costflow-compose-shell-6c4bf908acbe",
+        "filtered_list_exit": 0,
+        "literal_fixture_file": "/tmp/cfcs-final-20261005/test_native_compose_preserves_1/native-shell-compose.json",
+        "matching_containers": 0
+      },
+      {
+        "exact_name": "costflow-compose-shell-d76d210687e3",
+        "filtered_list_exit": 0,
+        "literal_fixture_file": "/tmp/cfcs-final-20261005/test_native_compose_preserves_0/native-shell-compose.json",
+        "matching_containers": 0
+      }
+    ]
+  },
+  "operations": {
+    "ci_activation_or_new_runs": 0,
+    "main_integration_refs_modified": false,
+    "paid_resources_created": 0,
+    "permission_or_key_creation": 0,
+    "production_calls": 0,
+    "production_data_or_secrets_read": 0
+  },
+  "preserved": {
+    "active_worktrees": 4,
+    "integration_owner_thread": "01a1012e-82c7-7237-9fc5-085cac23f01f",
+    "python_version": "Python 3.13.7",
+    "saved_checkout_commit": "e7a82530ea6c2cbd1a886192da50636cb5bc23d9",
+    "source_thread": "01a0f1b4-69d1-736e-8a8e-63c9760ee02b"
+  },
+  "private_evidence_hashes": {
+    "baseline-readonly-reproduction.json": "510d1686f45278adbee1e468396a803682f1b4f72f1c5a857ce8e07d4d420ba6",
+    "baseline-rejection.json": "2f72968378e12623c52aaffdf69d49fa9656eef2494bc8dcf7881b75f2442b31",
+    "baseline-renderer.py": "053303c03afa3952e9a8c644ffc2d18241879b02fbcaded5874f429c5d8b6ca7",
+    "cached-images-before-final.json": "4e5d788c6cb22d5e21f9d98a4f61ceb7a1a4491a978a1ec87ac525ec9db6adb8",
+    "cli-report.json": "c2d7ba9dff32942a6d034a255767c24d8e5569e9904185e6e80ec1f2582baa73",
+    "compose-config-observations.json": "4044f6d89c1dadc51b598b4589b9258938f37b3d1ee32188e536c87ba36304af",
+    "config-no-env.json": "48bb2bc98ee75b68aea37e606d2e9e56c09f9201b83244a3301f18621708ae54",
+    "config-synthetic-env.json": "f0928ffb2817954859df3e85bc50bf3c5b6228ec9020d093f2e3ccbf4ff61ef2",
+    "final.xml": "fca3b9b8d0f60123c5fd6d4fffe1c304ace95e63098ccf2d8e624324ffa973e3",
+    "focused.xml": "6a798f71f680e28f8caefd5775332b9b77a6039da13ef91a54ea5beb2177515d",
+    "generated-compose.json": "364b6b2a17fcd91c208b3493630234084e2fc622dc9d5de759df971f8f7708d7",
+    "local-docker-final-readback.json": "910d3a2321ae1d0ff54688f95b8b91961e36c9475763a5fbc7b406f85b7c138c",
+    "native-accepted.xml": "7308078c4b075cf679ddaaaa5bda1cffaf4d398e7ec6b88473af0dc44d545c78",
+    "native-shell-accepted.jsonl": "ca709b16400592639d6154e33a6b044548cf2b603078b5c08e333d191bdd7f89",
+    "native-shell-final.jsonl": "ddf56c64b20afbe9fa9ba5bda394e8ba496cf2fd38c4e51d2cf2c0db38fb1147",
+    "native-shell.jsonl": "e04f3fdcff1d2f4143334045cc6b14b806c2c886c03a493dd975dbac4e419db3",
+    "parse-fixture-compose.json": "0e8cae1f66b572fb1bae220aa8f6d908e1a4f6a5798bab07839e985a24574b92",
+    "parser-and-gates.xml": "2f2bd7d34f7c3d426e39cbf5e022b5dac0cd6596f9b3fb4f928fbaf3ce6c53f6",
+    "synthetic-resolution.json": "7155fab9359726e2ff38fc4b68d0b3c3a41697fb3c856756a9bfbcaa6b7f078a"
+  },
+  "private_retention_inventory": [
+    {
+      "allocated_bytes": 294912,
+      "delete_authorized": false,
+      "expires_utc": "2026-10-12T01:37:01.950235+00:00",
+      "literal_root": "/workspace/costflow-compose-startup-20261005",
+      "mode": "0700",
+      "regular_bytes": 205929,
+      "regular_files": 29,
+      "regular_mode": "0600"
+    },
+    {
+      "allocated_bytes": 12288,
+      "delete_authorized": false,
+      "expires_utc": "2026-10-12T01:37:01.950235+00:00",
+      "literal_root": "/tmp/cfcs-focused-20261005",
+      "mode": "0700",
+      "regular_bytes": 4512,
+      "regular_files": 3,
+      "regular_mode": "0600"
+    },
+    {
+      "allocated_bytes": 12288,
+      "delete_authorized": false,
+      "expires_utc": "2026-10-12T01:37:01.950235+00:00",
+      "literal_root": "/tmp/cfcs-native-20261005",
+      "mode": "0700",
+      "regular_bytes": 4548,
+      "regular_files": 3,
+      "regular_mode": "0600"
+    },
+    {
+      "allocated_bytes": 819200,
+      "delete_authorized": false,
+      "expires_utc": "2026-10-12T01:37:01.950235+00:00",
+      "literal_root": "/tmp/cfcs-final-20261005",
+      "mode": "0700",
+      "regular_bytes": 733266,
+      "regular_files": 26,
+      "regular_mode": "0600"
+    }
+  ],
+  "protected_files_unchanged": {
+    "admin_service/backup.sh": "005b115ba5d04ca8cf553d5c55d4e4a42732df07675c2e12bd84c067b1c9b7d8",
+    "deployment/server-reference/runtime.reference.json": "05003ed80d17ae79bf06a030d73ff67dbd7d84f6a00d584faf90f7f8001fbf03",
+    "docs/rehearsal/components-delivery-native-attempt-20261004/delivery.json": "55773e317b10f6696a2f0897806a3560ffdedba058a1c4a09e44fc3db8002c40",
+    "docs/rehearsal/components-delivery-native-attempt-20261004/receipt.json": "a4ad590e023c1f8855dc29f18e104f871cb1b52fef45b5f516ca4f5e7746d973",
+    "scripts/phase9_local_dump_restore.py": "fc711eea950c71abf48ef681c891800df9bcc14c071ec2a08fbc2c8dc45a8114",
+    "scripts/phase9_shadow_gate.py": "6cdae8bcf8624a898a5f6332ee3d8afbd9197aae58b832df09e577938eac8b4b",
+    "scripts/production_deploy_gate.py": "81c69234f5b457bba1270f78fa47424968368f4c9823330715e8dc62a7c01cae"
+  },
+  "qualification": {
+    "actual_supavisor_or_sql_migrations": false,
+    "executable_rollback": false,
+    "formal_service_runtime": false,
+    "health_dependency_enforcement": false,
+    "native_cached_ubuntu_shell_chain": true,
+    "native_ten_service_compose_config": true,
+    "physical_pgdata_bind_or_backup_coverage": false,
+    "production_parity": false,
+    "synthetic_ten_service_rollback_metadata_gate": true
+  },
+  "schema": "costflow.compose_startup_preparation_validation.v1",
+  "static_checks": {
+    "changed_document_links": [
+      {
+        "source": "deployment/server-reference/STAGING_RESOLUTION.md",
+        "target": "../../docs/rehearsal/components-delivery-native-attempt-20261004/README.md"
+      },
+      {
+        "source": "deployment/server-reference/STAGING_RESOLUTION.md",
+        "target": "BACKUP_TERMINAL.md"
+      },
+      {
+        "source": "deployment/server-reference/STAGING_RESOLUTION.md",
+        "target": "../../docs/rehearsal/compose-startup-repair-20261005/README.md"
+      },
+      {
+        "source": "deployment/server-reference/STAGING_RESOLUTION.md",
+        "target": "RECOVERY_COMPONENTS.md"
+      },
+      {
+        "source": "deployment/server-reference/STAGING_RESOLUTION.md",
+        "target": "../../docs/rehearsal/components-sql-repair-20261004/README.md"
+      },
+      {
+        "source": "deployment/server-reference/STAGING_RESOLUTION.md",
+        "target": "OWNER_RECOVERY_SETUP.md"
+      },
+      {
+        "source": "deployment/server-reference/STAGING_RESOLUTION.md",
+        "target": "RECOVERY_COMPONENTS.md"
+      },
+      {
+        "source": "docs/rehearsal/compose-startup-repair-20261005/README.md",
+        "target": "baseline-rejections.json"
+      },
+      {
+        "source": "docs/rehearsal/compose-startup-repair-20261005/README.md",
+        "target": "config-observations.json"
+      },
+      {
+        "source": "docs/rehearsal/compose-startup-repair-20261005/README.md",
+        "target": "native-shell.jsonl"
+      },
+      {
+        "source": "docs/rehearsal/compose-startup-repair-20261005/README.md",
+        "target": "validation.json"
+      },
+      {
+        "source": "docs/rehearsal/compose-startup-repair-20261005/README.md",
+        "target": "../../../deployment/server-reference/STAGING_RESOLUTION.md"
+      }
+    ],
+    "git_diff_check": "passed",
+    "python_compile": "passed",
+    "ruff": "passed"
+  }
+}

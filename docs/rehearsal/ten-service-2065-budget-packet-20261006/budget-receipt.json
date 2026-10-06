@@ -1,0 +1,81 @@
+{
+  "construction_commit": "2065a01dc7f2bb6218c7ec291333aade9c2addf3",
+  "construction_tree": "c9fc6f72e2c34b999cea8f4c5d17a44013ee97c9",
+  "evidence_file": "fresh-budget-evidence.json",
+  "evidence_sha256": "0a7a7de348153c081ca3a9bb69e40eb5bee4edc5b020b8225758e3bd461e01fb",
+  "official_snapshot": {
+    "included_units_remaining_after_posted_usage": "633",
+    "provider_storage_free_bytes": null,
+    "reviewed_at_utc": "2026-10-06T00:33:33Z",
+    "zero_dollar_hard_stop_confirmed": true
+  },
+  "parent_allocation": {
+    "actual5_not_resubtracted_from_input200": true,
+    "ceiling_is_official_balance": false,
+    "included_artifact_allowance_bytes": 2097152,
+    "included_units_ceiling_decimal": "200",
+    "ledger_mutated_by_D": false,
+    "new_reservation_rows_created_by_D": 0,
+    "other_parent_ledger_reservations_not_recomputed_or_changed": true,
+    "projection_after_single_D_units": 175,
+    "projection_unassigned_cushion_units": 25,
+    "protected150_not_presubtracted_from_input200": true,
+    "retained_producer_units": 80,
+    "retained_sign_units": 70,
+    "single_new_D_reserved_artifact_bytes": 2097152,
+    "single_new_D_reserved_units": 25,
+    "source_mode": "parent_consolidated_available_before_new_run"
+  },
+  "prior_D_reconciliation": {
+    "actual5_not_resubtracted_from_alloc200": true,
+    "artifact_bytes": 3161,
+    "artifact_id": 11381050661,
+    "artifact_zip_sha256": "eb88c846e2ab80d8384cbc213e0c0240b9869365110bcd9b3b4acbb6559e7e82",
+    "charge_not_inferred_by_D_from_runtime_only": true,
+    "charge_units_parent_confirmed": 5,
+    "job_id": 112031423360,
+    "job_seconds": 296,
+    "old25_not_still_reserved": true,
+    "old_reserved_artifact_bytes": 2097152,
+    "old_reserved_units": 25,
+    "posting_in_new_provider_snapshot_independently_resolved": false,
+    "release_is_not_provider_credit": true,
+    "replace_not_append": true,
+    "reservation_release_artifact_bytes": 2093991,
+    "reservation_release_units": 20,
+    "run_id": 37389646787
+  },
+  "replaces_evidence_sha256": "572a570adaef648c324dbf1f9afbb39082d117d8558050a57f4efc73712e8506",
+  "result": {
+    "available_units_after_single_new_D_projection_decimal": "175",
+    "dispatch_ready": true,
+    "dispatch_ready_scope": "budget packet and parent-attested exact review only; parent must immediately recheck target, unified ledger and actual job entry",
+    "included_artifact_bytes_remaining_input": "2097152",
+    "included_minutes_remaining_input": "200",
+    "new_D25_row_must_not_be_duplicated": true,
+    "new_reservation_applied_in_this_document": false,
+    "old25_not_held_again_and_actual5_not_resubtracted": true,
+    "protected150_not_presubtracted_from200_input": true,
+    "unassigned_after_protected80_and70_projection_decimal": "25"
+  },
+  "schema": "costflow.ten_reviewed.budget_receipt.v1",
+  "scope": {
+    "D_actions_dispatches": 0,
+    "code_or_permission_changes": false,
+    "ledger_mutated_by_D": false,
+    "max_incremental_usd": 0,
+    "new_D_reservation_rows_created_by_D": 0,
+    "production_calls": 0,
+    "tests_repeated": false
+  },
+  "source_commit": "f350e35bc60ebcf440fa103e14789b09b71e0a0a",
+  "source_tree": "e186e6663ac335da14c78097587bcac6621428fa",
+  "state": "fresh conservative alloc200 for one future D25/2MiB; prior D25 replaced by actual5/3161B",
+  "time_gate": {
+    "budget_reviewed_at_utc": "2026-10-06T00:33:33Z",
+    "freshness_cutoff_utc": "2026-10-06T01:33:33Z",
+    "latest_full25minute_actual_job_entry_utc": "2026-10-06T01:08:33Z",
+    "review_clock_not_packet_creation_time": true,
+    "submission_is_not_actual_job_entry": true
+  }
+}

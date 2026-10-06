@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="2" skipped="0" tests="4" time="2.414" timestamp="2026-10-05T23:15:36.117604+00:00" hostname="5279accd4fee"><testcase classname="tests.test_review_pg_configuration_classification" name="test_actual_pg_config_failure_classification_survives_public_transport_without_private_text[FATAL: configuration file &quot;/private/private-secret.conf&quot; contains errors\n-True]" time="0.003"><failure message="AssertionError: assert ('postgres_configuration_failed' in ['postgres_fatal']) is True">raw = b'FATAL: configuration file "/private/private-secret.conf" contains errors\n'
+configuration_failed = True
+capsys = &lt;_pytest.capture.CaptureFixture object at 0x7f00b37e4980&gt;
+
+    @pytest.mark.parametrize('raw,configuration_failed', [
+        (b'FATAL: configuration file "/private/private-secret.conf" contains errors\n', True),
+        (b'LOG: syntax error in file "/private/private-secret.conf" line 4, near token "private-secret"\n'
+         b'FATAL: configuration file "/private/private-secret.conf" contains errors\n', True),
+        (b'FATAL: configuration file contains errors\n', True),
+        (b'FATAL: could not open configuration file "/private/private-secret.conf": No such file or directory\n', False),
+    ])
+    def test_actual_pg_config_failure_classification_survives_public_transport_without_private_text(raw, configuration_failed, capsys):
+        command = {'operation': 'start', 'exit_code': 1, **stack.docker_error_diagnostic(b'', raw)}
+&gt;       assert ('postgres_configuration_failed' in command['codes']) is configuration_failed
+E       AssertionError: assert ('postgres_configuration_failed' in ['postgres_fatal']) is True
+
+tests/test_review_pg_configuration_classification.py:20: AssertionError</failure></testcase><testcase classname="tests.test_review_pg_configuration_classification" name="test_actual_pg_config_failure_classification_survives_public_transport_without_private_text[LOG: syntax error in file &quot;/private/private-secret.conf&quot; line 4, near token &quot;private-secret&quot;\nFATAL: configuration file &quot;/private/private-secret.conf&quot; contains errors\n-True]" time="0.001"><failure message="AssertionError: assert ('postgres_configuration_failed' in ['postgres_fatal']) is True">raw = b'LOG: syntax error in file "/private/private-secret.conf" line 4, near token "private-secret"\nFATAL: configuration file "/private/private-secret.conf" contains errors\n'
+configuration_failed = True
+capsys = &lt;_pytest.capture.CaptureFixture object at 0x7f00b3320690&gt;
+
+    @pytest.mark.parametrize('raw,configuration_failed', [
+        (b'FATAL: configuration file "/private/private-secret.conf" contains errors\n', True),
+        (b'LOG: syntax error in file "/private/private-secret.conf" line 4, near token "private-secret"\n'
+         b'FATAL: configuration file "/private/private-secret.conf" contains errors\n', True),
+        (b'FATAL: configuration file contains errors\n', True),
+        (b'FATAL: could not open configuration file "/private/private-secret.conf": No such file or directory\n', False),
+    ])
+    def test_actual_pg_config_failure_classification_survives_public_transport_without_private_text(raw, configuration_failed, capsys):
+        command = {'operation': 'start', 'exit_code': 1, **stack.docker_error_diagnostic(b'', raw)}
+&gt;       assert ('postgres_configuration_failed' in command['codes']) is configuration_failed
+E       AssertionError: assert ('postgres_configuration_failed' in ['postgres_fatal']) is True
+
+tests/test_review_pg_configuration_classification.py:20: AssertionError</failure></testcase><testcase classname="tests.test_review_pg_configuration_classification" name="test_actual_pg_config_failure_classification_survives_public_transport_without_private_text[FATAL: configuration file contains errors\n-True]" time="1.069" /><testcase classname="tests.test_review_pg_configuration_classification" name="test_actual_pg_config_failure_classification_survives_public_transport_without_private_text[FATAL: could not open configuration file &quot;/private/private-secret.conf&quot;: No such file or directory\n-False]" time="1.046" /></testsuite></testsuites>

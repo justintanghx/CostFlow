@@ -204,7 +204,9 @@ class ReportTests(unittest.TestCase):
             self.assertNotIn(SECRET, output.getvalue() + error.getvalue())
 
     def test_activation_requires_exact_policy_ids_receipts_and_designated_task(self):
-        value = json.loads(tool.reader.TEMPLATE.read_text())
+        # Exercise the accepted report binding without changing D's disabled
+        # production connection proposal or importing its prior live ledger.
+        value = json.loads((SCRIPT.parents[1] / "tests/fixtures/tencent-fixed-report-activation.json").read_text())
         activation = value["pc_off_fixed_report_route_proposal"]["fixed_adapter_activation"]
         booleans = (
             "enabled",

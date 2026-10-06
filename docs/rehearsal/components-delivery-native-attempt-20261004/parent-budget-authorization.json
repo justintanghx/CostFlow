@@ -1,0 +1,41 @@
+{
+  "activation_ref": "refs/heads/cloud/same-host-components-delivery-20261004",
+  "budget": {
+    "artifact_reserved_maximum_bytes": 131072,
+    "artifact_retention_days": 1,
+    "budget_settings_changed": false,
+    "current_billing_api_read": false,
+    "existing_zero_usd_stop_usage_parent_reaffirmed": true,
+    "guard_minutes": "15",
+    "guard_minutes_semantics": "parent reaffirmed same unconsumed15minute reservation for corrected917d source; no current billing API snapshot",
+    "instantaneous_storage_measurement_performed": false,
+    "max_incremental_usd": 0,
+    "plan": "GitHubFree",
+    "storage_gb_hours_interpreted_as_free_bytes": false,
+    "this_run_reserved_minutes": "15"
+  },
+  "candidate_sha256": "72ecc44c11ab91f38e090a37aabcfa8b1f2329dd8a50ff220e8b969e611e6188",
+  "candidate_validation_sha256": "ce4f87d1e4e340580c70f01b240dfab77116f3f5711af20fb2106084dfc3994f",
+  "expires_at": "2026-10-11T11:23:56.419756+00:00",
+  "explicit_parent_approval_received": true,
+  "parent_instruction": "\u540c\u4e00\u672a\u6d88\u8017\u5355\u6b21\u6388\u6743\u66f4\u65b0\u81f3917d452001ea9d5643ebe1bb222ec4d7e584ce7d/tree48df02dad1e2e8194223452879ca7dd73ef0e4b7\u3001fresh ref cloud/same-host-components-delivery-20261004\u3002\u4e09\u4e2a\u5f15\u7528\u5b57\u9762\u91cf\u5fc5\u8981\u4fee\u6b63\u4e0e84\u68c0\u67e5\u5df2\u63a5\u6536\uff1b\u226415min128KiB1day/$0\u5355attempt\u4e0d\u53d8\u3002\u6838\u51c6\u540e\u6267\u884c\u5e76\u76d1\u63a7\u7ec8\u6001\uff0c\u4e0d\u518d\u4e3a\u540c\u6837ref\u7ed1\u5b9a\u9057\u6f0f\u53cd\u590d\u51c6\u5907\u3002",
+  "parent_source_thread": "01a0f1b4-69d1-736e-8a8e-63c9760ee02b",
+  "prior_exact_source_unconsumed": "3d10dbc400c259a4d6fdfea5037ab5a2dc4facf2",
+  "repository": "justintanghx/CostFlow",
+  "reviewed_at": "2026-10-04T11:23:56.419756+00:00",
+  "same_single_unconsumed_authorization_transferred": true,
+  "schema": "costflow.synthetic_components_ci_execution_authorization.v3",
+  "scope": {
+    "attempt": 1,
+    "maximum_job_minutes": 15,
+    "native_components_and_delivery_only": true,
+    "old_lane_rerun": false,
+    "production_inputs": false,
+    "rerun_authorized": false,
+    "server_actions": false,
+    "standard_ubuntu_24_04_only": true
+  },
+  "source_commit": "917d452001ea9d5643ebe1bb222ec4d7e584ce7d",
+  "source_tree": "48df02dad1e2e8194223452879ca7dd73ef0e4b7",
+  "workflow_proposal_sha256": "f2b7c3038b3e85d6d2c6a841ba26942f8b69c6e187f2a7a25802bac4c5d552df"
+}

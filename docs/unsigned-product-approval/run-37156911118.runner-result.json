@@ -1,0 +1,21 @@
+{
+  "schema": "costflow.unsigned_product_result.v1",
+  "passed": true,
+  "transport": {
+    "bytes": 196645996,
+    "sha256": "e643ffd2e8b28aca4632747c220923f38075ba79d3da58495dad3eb15d47adf2",
+    "files": 3113,
+    "all_members_reopened": true
+  },
+  "release_qualified": false,
+  "signed_qualified": false,
+  "real_signing_qualified": false,
+  "product_acceptance_qualified": false,
+  "inno_full_setup_qualified": false,
+  "installer_executed": false,
+  "trust_store_changed": false,
+  "key_operations_performed": false,
+  "signing_allowed": false,
+  "signing_intake_eligible": false,
+  "production_changed": false
+}

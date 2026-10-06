@@ -1,0 +1,169 @@
+{
+  "run": {
+    "id": 37324072993,
+    "url": "https://github.com/justintanghx/CostFlow/actions/runs/37324072993",
+    "head_sha": "3b54cb7e5ee3c17c2b5536aaf18382454f83d1d6",
+    "head_branch": "prep/cloud-ten-docker-entry-20261005",
+    "status": "completed",
+    "conclusion": "failure",
+    "run_attempt": 1,
+    "created_at": "2026-10-05T14:21:42Z",
+    "updated_at": "2026-10-05T14:22:07Z"
+  },
+  "jobs": [
+    {
+      "id": 111810210836,
+      "name": "postgres-linux",
+      "status": "completed",
+      "conclusion": "failure",
+      "started_at": "2026-10-05T14:21:46Z",
+      "completed_at": "2026-10-05T14:22:06Z",
+      "steps": [
+        {
+          "number": 1,
+          "name": "Set up job",
+          "status": "completed",
+          "conclusion": "success",
+          "started_at": "2026-10-05T14:21:48Z",
+          "completed_at": "2026-10-05T14:21:49Z"
+        },
+        {
+          "number": 2,
+          "name": "Gate hosted runner and fresh zero-cost allowance before checkout",
+          "status": "completed",
+          "conclusion": "success",
+          "started_at": "2026-10-05T14:21:49Z",
+          "completed_at": "2026-10-05T14:21:49Z"
+        },
+        {
+          "number": 3,
+          "name": "Check out immutable cloud construction code",
+          "status": "completed",
+          "conclusion": "success",
+          "started_at": "2026-10-05T14:21:49Z",
+          "completed_at": "2026-10-05T14:21:52Z"
+        },
+        {
+          "number": 4,
+          "name": "Check out immutable source separately",
+          "status": "completed",
+          "conclusion": "success",
+          "started_at": "2026-10-05T14:21:52Z",
+          "completed_at": "2026-10-05T14:21:55Z"
+        },
+        {
+          "number": 5,
+          "name": "Early resource check and bounded unused NDK reclamation before dependencies",
+          "status": "completed",
+          "conclusion": "failure",
+          "started_at": "2026-10-05T14:21:55Z",
+          "completed_at": "2026-10-05T14:22:02Z"
+        },
+        {
+          "number": 6,
+          "name": "Canonical Python 3.13.7 without dependency cache",
+          "status": "completed",
+          "conclusion": "skipped",
+          "started_at": "2026-10-05T14:22:02Z",
+          "completed_at": "2026-10-05T14:22:02Z"
+        },
+        {
+          "number": 7,
+          "name": "Install minimal source-backed native rehearsal dependencies",
+          "status": "completed",
+          "conclusion": "skipped",
+          "started_at": "2026-10-05T14:22:02Z",
+          "completed_at": "2026-10-05T14:22:02Z"
+        },
+        {
+          "number": 8,
+          "name": "Serial exact-image acquisition and current-run ten-service closed loop",
+          "status": "completed",
+          "conclusion": "skipped",
+          "started_at": "2026-10-05T14:22:02Z",
+          "completed_at": "2026-10-05T14:22:02Z"
+        },
+        {
+          "number": 9,
+          "name": "Preserve bounded diagnostics after every outcome",
+          "status": "completed",
+          "conclusion": "success",
+          "started_at": "2026-10-05T14:22:02Z",
+          "completed_at": "2026-10-05T14:22:03Z"
+        },
+        {
+          "number": 10,
+          "name": "Preserve explicit sanitized summary and SDK deletion manifest for one day",
+          "status": "completed",
+          "conclusion": "success",
+          "started_at": "2026-10-05T14:22:03Z",
+          "completed_at": "2026-10-05T14:22:03Z"
+        },
+        {
+          "number": 11,
+          "name": "Require terminal success after preserving diagnostics",
+          "status": "completed",
+          "conclusion": "failure",
+          "started_at": "2026-10-05T14:22:03Z",
+          "completed_at": "2026-10-05T14:22:03Z"
+        },
+        {
+          "number": 21,
+          "name": "Post Check out immutable source separately",
+          "status": "completed",
+          "conclusion": "success",
+          "started_at": "2026-10-05T14:22:03Z",
+          "completed_at": "2026-10-05T14:22:04Z"
+        },
+        {
+          "number": 22,
+          "name": "Post Check out immutable cloud construction code",
+          "status": "completed",
+          "conclusion": "success",
+          "started_at": "2026-10-05T14:22:04Z",
+          "completed_at": "2026-10-05T14:22:04Z"
+        },
+        {
+          "number": 23,
+          "name": "Complete job",
+          "status": "completed",
+          "conclusion": "success",
+          "started_at": "2026-10-05T14:22:04Z",
+          "completed_at": "2026-10-05T14:22:04Z"
+        }
+      ]
+    }
+  ],
+  "artifact": {
+    "id": 11351715131,
+    "name": "ten-service-cloud-summary-37324072993",
+    "archive_bytes": 1108,
+    "archive_sha256": "f747214a6c843b7f8f24d23cfca77995c9d2095c10493efb480c83737449df6e",
+    "members": [
+      {
+        "name": "summary.json",
+        "bytes": 2345,
+        "sha256": "b8b9bf166d2ba041a4b236a8a807b1a6228bb583fc9a6fc542565018dadbfc37"
+      }
+    ]
+  },
+  "qualification": {
+    "docker_info_real_success": true,
+    "sdk_inventory_real": true,
+    "sdk_delete_real": false,
+    "native_ten_service": false,
+    "production_recovery": false
+  },
+  "diagnostic_limits": {
+    "private_plan_bytes_recorded": false,
+    "compressed_worst_manifest_bytes_recorded": false,
+    "which_plan_bound_failed_known": false,
+    "full_cpu_memory_admission_reached": false
+  },
+  "actions_by_this_followup": {
+    "dispatches": 0,
+    "retries": 0,
+    "production_calls": 0,
+    "integration_ref_changes": 0
+  }
+}

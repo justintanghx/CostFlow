@@ -1,0 +1,45 @@
+{
+  "schema": "costflow.directed_synthetic_path_review.v1",
+  "reviewer": "/root/metadata_v2_independent_review",
+  "recorded_at": "2026-10-03T18:56:01.108757+00:00",
+  "base_commit": "5f25952ca973dca1384f8d258b34122c2d5bfc3e",
+  "status": "passed",
+  "material_blockers": [],
+  "scope": "read-only focused source/readback review; no edits or tests/Docker/CI/API/server calls by reviewer",
+  "corrected_findings": [
+    "bind final state/daily identities to their newly created inodes",
+    "report residue after root/child mkdir succeeds but identity read fails"
+  ],
+  "final_bootstrap_review": "catch covers attach/context entry only; fixed bounded facts use private stdout when state is unbound; closed parser suppresses arbitrary fields; actual retained operation remains outside catch",
+  "retained_production_guards_and_packets_unchanged": true,
+  "workflow_disabled": true,
+  "recorded_tests": {
+    "passed": 443,
+    "skipped": 0,
+    "failures": 0,
+    "errors": 0
+  },
+  "limitations": [
+    "real decoder unit uses modeled root ownership/device facts",
+    "cached root image has no zstd",
+    "native target restore/controller-loss expiry+cleanup and production recovery unqualified"
+  ],
+  "files": [
+    {
+      "path": "tests/synthetic_recovery_paths.py",
+      "sha256": "91a0c9683f9f29085723cd9af85e693620b9aec4da07ab2ce0334f9dcf1f1022"
+    },
+    {
+      "path": "tests/native_same_host_supabase_recovery.py",
+      "sha256": "02dbebb4352f5e44d6e03f5dd0235c6e918be3ce727f5e3555fd9f5d94212fb4"
+    },
+    {
+      "path": "tests/test_synthetic_recovery_paths.py",
+      "sha256": "7d3cbfbd7c9599f54d40bbfd4b74def74788da20473b5ce158271cfa132e9147"
+    },
+    {
+      "path": "tests/test_same_host_native_diagnostics.py",
+      "sha256": "01c669f958226f5b6a57e9768c7e47fd69530c78cafec35d3105a1ed5dd7093c"
+    }
+  ]
+}

@@ -1,0 +1,552 @@
+{
+  "schema": "costflow.ten_service_readonly_health_audit.v1",
+  "run_id": 37398563621,
+  "url": "https://github.com/justintanghx/CostFlow/actions/runs/37398563621",
+  "attempt": 1,
+  "workflow_ref": "prep/cloud-ten-seed-code-20261006",
+  "construction_commit": "d3c2f9abbfc8384acfd8015b54c6de7be42ce8cd",
+  "source_commit": "7734008073f6f17ae635a41310136186648213df",
+  "source_tree": "ec30963b7642064ab25d2e981066a370d016566d",
+  "job_id": 112060280612,
+  "job_started_at": "2026-10-06T01:19:26Z",
+  "job_completed_at": "2026-10-06T01:26:05Z",
+  "job_seconds": 399,
+  "job_conclusion": "failure",
+  "primary_failure": {
+    "exception_type": "SmokeFailure",
+    "reason": "ten_service_http_health_timeout",
+    "source_frames": [
+      {
+        "file": "scripts/phase9_synthetic_api_rehearsal.py",
+        "line": 1458
+      },
+      {
+        "file": "scripts/phase9_synthetic_api_rehearsal.py",
+        "line": 1266
+      },
+      {
+        "file": "scripts/phase9_synthetic_migration_rehearsal.py",
+        "line": 45
+      }
+    ],
+    "stage": "health_http"
+  },
+  "primary_sqlstate": null,
+  "primary_errno": null,
+  "native_health_successes_inferred_from_reached_source_stage": [
+    "db",
+    "rest",
+    "kong"
+  ],
+  "source_health_check_order": [
+    "auth:9999/health",
+    "kong:8000/auth/v1/health",
+    "business_api:8080/ready",
+    "admin_service:8080/health",
+    "ai_gateway:8080/ai/health",
+    "supavisor:4000/api/health"
+  ],
+  "services": [
+    {
+      "service": "db",
+      "probe_port": 5432,
+      "relative_route": null,
+      "contract_success_status_or_native_exit": 0,
+      "observed_http_status": null,
+      "source_expected_command_payload": [
+        "docker-entrypoint.sh",
+        "postgres",
+        "-D",
+        "/etc/postgresql"
+      ],
+      "command_binding": "Runtime source verifies Config.Entrypoint+Config.Cmd against the pinned shipping argv at container creation; exact lists were not serialized in failure artifact.",
+      "actual_image_id": "sha256:8613ba8eab946dff6674a2db6aab75b80aa101da39035fe20f62b0c7591ab35d",
+      "running_at_failure": true,
+      "exit_code_at_failure": 0,
+      "oom_killed": false,
+      "state_error": "",
+      "log_captured_bytes": 1912,
+      "log_codes": [
+        "unclassified_output"
+      ],
+      "static_route_listener_environment_audit": "Native pg_isready -U supabase_admin -h 127.0.0.1 -t 1; POSTGRES_DB=postgres; PGDATA owned tmpfs; source seed shadow DB already completed."
+    },
+    {
+      "service": "rest",
+      "probe_port": 3001,
+      "relative_route": null,
+      "contract_success_status_or_native_exit": 0,
+      "observed_http_status": null,
+      "source_expected_command_payload": [
+        "/bin/postgrest"
+      ],
+      "command_binding": "Runtime source verifies Config.Entrypoint+Config.Cmd against the pinned shipping argv at container creation; exact lists were not serialized in failure artifact.",
+      "actual_image_id": "sha256:f4cf0696ca63f31ea41adfe8f49fd2977ea8708a6153c218180713d64669586d",
+      "running_at_failure": true,
+      "exit_code_at_failure": 0,
+      "oom_killed": false,
+      "state_error": "",
+      "log_captured_bytes": 953,
+      "log_codes": [
+        "unclassified_output"
+      ],
+      "static_route_listener_environment_audit": "Native /bin/postgrest --ready; PGRST_SERVER_HOST=0.0.0.0, PGRST_SERVER_PORT=3000, PGRST_ADMIN_SERVER_PORT=3001; DB role authenticator/public schema; alias postgrest."
+    },
+    {
+      "service": "auth",
+      "probe_port": 9999,
+      "relative_route": "/health",
+      "contract_success_status_or_native_exit": 200,
+      "observed_http_status": null,
+      "source_expected_command_payload": [
+        "auth"
+      ],
+      "command_binding": "Runtime source verifies Config.Entrypoint+Config.Cmd against the pinned shipping argv at container creation; exact lists were not serialized in failure artifact.",
+      "actual_image_id": "sha256:369913f15697d0b2f41fd556ce39f6f979512649f40c2e2e1abf4ed03b5591e7",
+      "running_at_failure": true,
+      "exit_code_at_failure": 0,
+      "oom_killed": false,
+      "state_error": "",
+      "log_captured_bytes": 5413,
+      "log_codes": [
+        "unclassified_output"
+      ],
+      "static_route_listener_environment_audit": "GOTRUE_API_HOST=0.0.0.0; GOTRUE_API_PORT=9999; auth database namespace and supabase_auth_admin role; alias gotrue; GET health is public."
+    },
+    {
+      "service": "kong",
+      "probe_port": 8000,
+      "relative_route": "/auth/v1/health",
+      "contract_success_status_or_native_exit": 200,
+      "observed_http_status": null,
+      "source_expected_command_payload": [
+        "/entrypoint.sh",
+        "kong",
+        "docker-start"
+      ],
+      "command_binding": "Runtime source verifies Config.Entrypoint+Config.Cmd against the pinned shipping argv at container creation; exact lists were not serialized in failure artifact.",
+      "actual_image_id": "sha256:d2ccf3dc8b789c7afd999c1290e119a19a3ade5512586a6b1a83b2f0c4c6e62a",
+      "running_at_failure": true,
+      "exit_code_at_failure": 0,
+      "oom_killed": false,
+      "state_error": "",
+      "log_captured_bytes": 584,
+      "log_codes": [
+        "unclassified_output"
+      ],
+      "static_route_listener_environment_audit": "KONG_PROXY_LISTEN=0.0.0.0:8000; KONG_DATABASE=off; admin off; native kong health; key-auth requires generated anon apikey; strip_path routes to http://gotrue:9999/."
+    },
+    {
+      "service": "business_api",
+      "probe_port": 8080,
+      "relative_route": "/ready",
+      "contract_success_status_or_native_exit": 200,
+      "observed_http_status": null,
+      "source_expected_command_payload": [
+        "uvicorn",
+        "business_api.app:app",
+        "--host",
+        "0.0.0.0",
+        "--port",
+        "8080"
+      ],
+      "command_binding": "Runtime source verifies Config.Entrypoint+Config.Cmd against the pinned shipping argv at container creation; exact lists were not serialized in failure artifact.",
+      "actual_image_id": "sha256:e61c1c0061cb6428e560f47d9778eba0720d8bfd33bbe8b96d094e5a9474edb8",
+      "running_at_failure": true,
+      "exit_code_at_failure": 0,
+      "oom_killed": false,
+      "state_error": "",
+      "log_captured_bytes": 250,
+      "log_codes": [
+        "unclassified_output"
+      ],
+      "static_route_listener_environment_audit": "Uvicorn binds 0.0.0.0:8080; BUSINESS_API_ENVIRONMENT=development; SUPABASE_URL and SUPABASE_ANON_KEY supplied; ready is version-exempt; ok/configured must be true."
+    },
+    {
+      "service": "admin_service",
+      "probe_port": 8080,
+      "relative_route": "/health",
+      "contract_success_status_or_native_exit": 200,
+      "observed_http_status": null,
+      "source_expected_command_payload": [
+        "uvicorn",
+        "app:app",
+        "--host",
+        "0.0.0.0",
+        "--port",
+        "8080"
+      ],
+      "command_binding": "Runtime source verifies Config.Entrypoint+Config.Cmd against the pinned shipping argv at container creation; exact lists were not serialized in failure artifact.",
+      "actual_image_id": "sha256:8f8bee3361a16f7545212d74ba312bc6b7aa165fc81ad22c8b65b482249686b6",
+      "running_at_failure": true,
+      "exit_code_at_failure": 0,
+      "oom_killed": false,
+      "state_error": "",
+      "log_captured_bytes": 251,
+      "log_codes": [
+        "unclassified_output"
+      ],
+      "static_route_listener_environment_audit": "Uvicorn binds 0.0.0.0:8080; app:app loaded from /app; SUPABASE_URL and SERVICE_ROLE_KEY supplied; health has no auth dependency and returns ok/configured."
+    },
+    {
+      "service": "ai_gateway",
+      "probe_port": 8080,
+      "relative_route": "/ai/health",
+      "contract_success_status_or_native_exit": 200,
+      "observed_http_status": null,
+      "source_expected_command_payload": [
+        "uvicorn",
+        "ai_gateway.app:app",
+        "--host",
+        "0.0.0.0",
+        "--port",
+        "8080",
+        "--workers",
+        "2"
+      ],
+      "command_binding": "Runtime source verifies Config.Entrypoint+Config.Cmd against the pinned shipping argv at container creation; exact lists were not serialized in failure artifact.",
+      "actual_image_id": "sha256:11e1be06637c09196db18b10a29489a687f2ce36c623bec92f25270095d3dc80",
+      "running_at_failure": true,
+      "exit_code_at_failure": 0,
+      "oom_killed": false,
+      "state_error": "",
+      "log_captured_bytes": 413,
+      "log_codes": [
+        "unclassified_output"
+      ],
+      "static_route_listener_environment_audit": "Uvicorn binds 0.0.0.0:8080 with two workers; AI_GW_DSN supplied for schema-scoped role; health route has no token dependency. SQL and two-worker readbacks were not reached."
+    },
+    {
+      "service": "supavisor",
+      "probe_port": 4000,
+      "relative_route": "/api/health",
+      "contract_success_status_or_native_exit": 204,
+      "observed_http_status": null,
+      "source_expected_command_payload": [
+        "/usr/bin/tini",
+        "-s",
+        "-g",
+        "--",
+        "/app/limits.sh",
+        "/bin/sh",
+        "-c",
+        "/app/bin/migrate && /app/bin/supavisor eval \"$(cat /etc/pooler/pooler.exs)\" && /app/bin/server"
+      ],
+      "command_binding": "Runtime source verifies Config.Entrypoint+Config.Cmd against the pinned shipping argv at container creation; exact lists were not serialized in failure artifact.",
+      "actual_image_id": "sha256:992c366444f204bd97d05abbb0cc62d0c60bbe702dfeb2175e95cd2e46756b25",
+      "running_at_failure": true,
+      "exit_code_at_failure": 0,
+      "oom_killed": false,
+      "state_error": "",
+      "log_captured_bytes": 3300,
+      "log_codes": [
+        "unclassified_output"
+      ],
+      "static_route_listener_environment_audit": "PORT=4000; /app/bin/server starts PHX_SERVER; /api/health bypasses JWT auth; health returns204 when DB/ERPC checks pass and503 when unhealthy. Runtime/API status was not retained."
+    },
+    {
+      "service": "projection_job_executor",
+      "probe_port": null,
+      "relative_route": null,
+      "contract_success_status_or_native_exit": null,
+      "observed_http_status": null,
+      "source_expected_command_payload": [
+        "python",
+        "-m",
+        "business_api.compute_projection_jobs",
+        "--loop"
+      ],
+      "command_binding": "Runtime source verifies Config.Entrypoint+Config.Cmd against the pinned shipping argv at container creation; exact lists were not serialized in failure artifact.",
+      "actual_image_id": "sha256:e61c1c0061cb6428e560f47d9778eba0720d8bfd33bbe8b96d094e5a9474edb8",
+      "running_at_failure": true,
+      "exit_code_at_failure": 0,
+      "oom_killed": false,
+      "state_error": "",
+      "log_captured_bytes": 1094,
+      "log_codes": [
+        "unclassified_output"
+      ],
+      "static_route_listener_environment_audit": "No HTTP listener; BUSINESS_DB_DSN supplied; synthetic concurrency1; expected job/SQL bootstrap and import oracles follow health and were not reached."
+    },
+    {
+      "service": "diagnostics_retention",
+      "probe_port": null,
+      "relative_route": null,
+      "contract_success_status_or_native_exit": null,
+      "observed_http_status": null,
+      "source_expected_command_payload": [
+        "python",
+        "-m",
+        "business_api.diagnostics_retention_scheduler",
+        "--apply",
+        "--loop",
+        "--target",
+        "staging"
+      ],
+      "command_binding": "Runtime source verifies Config.Entrypoint+Config.Cmd against the pinned shipping argv at container creation; exact lists were not serialized in failure artifact.",
+      "actual_image_id": "sha256:e61c1c0061cb6428e560f47d9778eba0720d8bfd33bbe8b96d094e5a9474edb8",
+      "running_at_failure": true,
+      "exit_code_at_failure": 0,
+      "oom_killed": false,
+      "state_error": "",
+      "log_captured_bytes": 234,
+      "log_codes": [
+        "unclassified_output"
+      ],
+      "static_route_listener_environment_audit": "No HTTP listener; PHASE9_STAGING_DB_DSN supplied; staging apply/loop; bounded synthetic retention SQL oracle follows health and was not reached."
+    }
+  ],
+  "confirmed_source_contract_defect": {
+    "service": "supavisor",
+    "port": 4000,
+    "relative_route": "/api/health",
+    "healthy_provider_status": 204,
+    "executor_requires_status": 200,
+    "executor_source_line": 1257,
+    "final_oracle_requires_status": 200,
+    "final_oracle_source_line": 584,
+    "provider_unhealthy_status": 503,
+    "health_auth_bypassed": true,
+    "runtime_exact_last_endpoint_or_status_observed": false,
+    "is_healthy_supavisor_guaranteed_to_be_rejected": true
+  },
+  "provider_source_commits": {
+    "supavisor": "9cf7560b2b2d6e2f72711c1e2a131dc0b2ea6463",
+    "auth": "4fa66ba71d8c55b5c95cd5635766ed8bbae6d96a"
+  },
+  "provider_source_identity": {
+    "router": {
+      "sha256": "0e32683859045e50d339a23580519a9f73a685453f5f9feb4b260cd90e3498fa",
+      "git_blob": "fdeefbc50f4c2f9b27828d179c54304be8c443f7",
+      "bytes": 3428
+    },
+    "controller": {
+      "sha256": "8c161b3d65e025d6347c8476bdf683eb9e83c20b9b4b5c3d6f4dbc2ad9080bc0",
+      "git_blob": "821f63ba7dad6e3a87c4ab46cb4ebcc318a2ed2e",
+      "bytes": 11584
+    },
+    "runtime": {
+      "sha256": "7728279771aaa5bab4dab69756da48da15f8e3e6bda940d129d78cbc38197593",
+      "git_blob": "fe8f1822da363137af5e648d5e18ef76e7988872",
+      "bytes": 8233
+    },
+    "gotrue_api": {
+      "sha256": "8507d924edd948ea0638d0c0c37653c13f26aa21a92d7f1b670270585cb7f03d",
+      "git_blob": "e598501cb4283a343a1f0797a93acbd9c0962f1e",
+      "bytes": 15878
+    },
+    "health": {
+      "sha256": "283cc712796e8bc58e9f53b669d9e41615661f6a53cebdbca3ac86069dd06db2",
+      "git_blob": "ca14087f14d3a050e5c8aeff27e26e380ee89871",
+      "bytes": 2619
+    },
+    "server": {
+      "sha256": "ab6b78120eafcae8cc940bb2c27834e5adfd35ab84a94bcc81cac8bd9916681e",
+      "git_blob": "3e0eaaa8c6bade7be0eac982703819fb24e2ccd8",
+      "bytes": 79
+    }
+  },
+  "provider_source_urls": {
+    "supavisor_controller": "https://github.com/supabase/supavisor/blob/9cf7560b2b2d6e2f72711c1e2a131dc0b2ea6463/lib/supavisor_web/controllers/tenant_controller.ex#L235",
+    "supavisor_router": "https://github.com/supabase/supavisor/blob/9cf7560b2b2d6e2f72711c1e2a131dc0b2ea6463/lib/supavisor_web/router.ex",
+    "gotrue_health": "https://github.com/supabase/auth/blob/4fa66ba71d8c55b5c95cd5635766ed8bbae6d96a/internal/api/api.go#L469"
+  },
+  "isolated_model_reproduction": {
+    "scope": "Isolated healthy-response model, not actual-run HTTP telemetry",
+    "source_commit": "7734008073f6f17ae635a41310136186648213df",
+    "failure": "ten_service_http_health_timeout",
+    "stage": "health_http",
+    "model_native_successes": [
+      "db",
+      "rest",
+      "kong"
+    ],
+    "model_first_five_http_statuses": [
+      {
+        "port": 9999,
+        "route": "/health",
+        "status": 200
+      },
+      {
+        "port": 8000,
+        "route": "/auth/v1/health",
+        "status": 200
+      },
+      {
+        "port": 8080,
+        "route": "/ready",
+        "status": 200
+      },
+      {
+        "port": 8080,
+        "route": "/health",
+        "status": 200
+      },
+      {
+        "port": 8080,
+        "route": "/ai/health",
+        "status": 200
+      }
+    ],
+    "model_timeout_endpoint": {
+      "service": "supavisor",
+      "port": 4000,
+      "route": "/api/health",
+      "response_status": 204,
+      "executor_expected_status": 200
+    },
+    "model_supavisor_requests": 6,
+    "actual_database_connections": 0,
+    "actual_Docker_calls": 0,
+    "actual_HTTP_network_calls": 0
+  },
+  "diagnostic_gap": {
+    "actual_timeout_service_not_serialized": true,
+    "actual_response_status_not_serialized": true,
+    "prior_successful_endpoint_statuses_local_only": true,
+    "HTTPError_caught_and_discarded": true,
+    "provider_raw_logs_not_in_artifact": true,
+    "all_log_fixed_codes": [
+      "unclassified_output"
+    ],
+    "log_capture_secondary_AccessDenied_services": [
+      "db",
+      "rest",
+      "kong",
+      "projection_job_executor"
+    ]
+  },
+  "minimal_future_correction": [
+    "Use per-service exact expected status: Supavisor204, five other HTTP checks200; keep HTTPError, 503, failed-body and transport failures rejecting.",
+    "Store actual response.status_code rather than hardcoded200; update final oracle expected mapping to Supavisor204.",
+    "Retain bounded fixed service, relative route, port, expected/actual status, prior successful endpoint statuses and typed last transport error through every receipt reduction. Never emit generated credentials or raw URLs/headers.",
+    "Retain existing DB start/seed/native checks, timeout, resource budgets, image pins and owned cleanup. No larger timeout or new run in this read-only task."
+  ],
+  "final_cleanup": {
+    "complete": true,
+    "ephemeral_vm_teardown_observed": false,
+    "errors": [],
+    "failure_diagnostics": [],
+    "images": {
+      "baseline_preserved_count": 6,
+      "errors": [],
+      "plan_sha256": "64ad2aa5ccb061a5b403c97198a32a6ec1476c4175ce13b0a2202d521554b9e5",
+      "protected_shared_count": 0,
+      "removed_count": 52
+    },
+    "resource_sampling": {
+      "count": 67,
+      "elapsed_seconds": 32.991387,
+      "maximum_sample_gap_seconds": 0.5046759999999999,
+      "minimum_available_memory_bytes": 7083954176,
+      "minimum_root_available_bytes": 19627163648,
+      "sample_clock_order_valid": true,
+      "sample_readbacks_complete": true
+    },
+    "runtime_cleanup": {
+      "complete": true,
+      "errors": [],
+      "resources": {
+        "containers": [
+          {
+            "absent": true,
+            "image_id": "sha256:e61c1c0061cb6428e560f47d9778eba0720d8bfd33bbe8b96d094e5a9474edb8",
+            "name": "cf-ten-47776d949fdf4a4bbdf22ca23159b231-diagnostics_retention"
+          },
+          {
+            "absent": true,
+            "image_id": "sha256:e61c1c0061cb6428e560f47d9778eba0720d8bfd33bbe8b96d094e5a9474edb8",
+            "name": "cf-ten-47776d949fdf4a4bbdf22ca23159b231-projection_job_executor"
+          },
+          {
+            "absent": true,
+            "image_id": "sha256:11e1be06637c09196db18b10a29489a687f2ce36c623bec92f25270095d3dc80",
+            "name": "cf-ten-47776d949fdf4a4bbdf22ca23159b231-ai_gateway"
+          },
+          {
+            "absent": true,
+            "image_id": "sha256:8f8bee3361a16f7545212d74ba312bc6b7aa165fc81ad22c8b65b482249686b6",
+            "name": "cf-ten-47776d949fdf4a4bbdf22ca23159b231-admin_service"
+          },
+          {
+            "absent": true,
+            "image_id": "sha256:e61c1c0061cb6428e560f47d9778eba0720d8bfd33bbe8b96d094e5a9474edb8",
+            "name": "cf-ten-47776d949fdf4a4bbdf22ca23159b231-business_api"
+          },
+          {
+            "absent": true,
+            "image_id": "sha256:992c366444f204bd97d05abbb0cc62d0c60bbe702dfeb2175e95cd2e46756b25",
+            "name": "cf-ten-47776d949fdf4a4bbdf22ca23159b231-supavisor"
+          },
+          {
+            "absent": true,
+            "image_id": "sha256:d2ccf3dc8b789c7afd999c1290e119a19a3ade5512586a6b1a83b2f0c4c6e62a",
+            "name": "cf-ten-47776d949fdf4a4bbdf22ca23159b231-kong"
+          },
+          {
+            "absent": true,
+            "image_id": "sha256:f4cf0696ca63f31ea41adfe8f49fd2977ea8708a6153c218180713d64669586d",
+            "name": "cf-ten-47776d949fdf4a4bbdf22ca23159b231-rest"
+          },
+          {
+            "absent": true,
+            "image_id": "sha256:369913f15697d0b2f41fd556ce39f6f979512649f40c2e2e1abf4ed03b5591e7",
+            "name": "cf-ten-47776d949fdf4a4bbdf22ca23159b231-auth"
+          },
+          {
+            "absent": true,
+            "image_id": "sha256:8613ba8eab946dff6674a2db6aab75b80aa101da39035fe20f62b0c7591ab35d",
+            "name": "cf-ten-47776d949fdf4a4bbdf22ca23159b231-db"
+          }
+        ],
+        "network": {
+          "absent": true,
+          "name": "cf-ten-47776d949fdf4a4bbdf22ca23159b231"
+        },
+        "ports": [
+          {
+            "closed": true,
+            "host": "127.0.0.1",
+            "port": 57675,
+            "service": "db-relay"
+          }
+        ],
+        "processes": []
+      }
+    },
+    "stages": {
+      "images_containers": {
+        "complete": true,
+        "scope": "owned images and containers"
+      },
+      "sdk": {
+        "capture_absent": true,
+        "complete": true,
+        "pending_children": 0,
+        "recovery_boundary": "read_only_report_no_resume_or_unverified_deletion",
+        "remaining_namespace_verified": true,
+        "scope": "selected SDK candidates and owned capture; unselected direct identities preserved",
+        "status": "complete"
+      }
+    },
+    "status": "complete"
+  },
+  "previous_cleanup_errors": [
+    "baseline_inventory_changed",
+    "cleanup_command_timeout"
+  ],
+  "artifact": {
+    "id": 11383892820,
+    "name": "ten-service-cloud-summary-37398563621",
+    "archive_bytes": 3869,
+    "archive_sha256": "54080badcb50497d9fab0018125bfaf3ed1d43d34ffc8ded14cbd7250685461b",
+    "expires_at": "2026-10-07T01:26:00Z",
+    "summary_bytes": 23146,
+    "summary_sha256": "2b9477e9988c78ddad1d2dc90cfc7be5028f21b3b779da9b0ce29424cf9633ff"
+  },
+  "qualification": false,
+  "billing_actual_units_not_inferred_or_ledger_mutated": true,
+  "production_calls": 0,
+  "actions_retries": 0,
+  "code_or_ref_mutations": false
+}

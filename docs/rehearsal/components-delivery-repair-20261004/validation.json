@@ -1,0 +1,903 @@
+{
+  "base_source_commit": "3695525c0e1c88b9adfc2222948d5d0392e6ec39",
+  "base_source_tree": "d58c06cb0d571e7c98651dea9d9d5ddb931ee1a7",
+  "branch": "prep/cloud-recovery-zero-spend-20261003",
+  "candidate_files": [
+    {
+      "bytes": 62120,
+      "path": "tests/native_same_host_components_recovery.py",
+      "sha256": "846397814c310c9de0ed61476eacab603ed17b65c360d03e4e2bdec583284125"
+    },
+    {
+      "bytes": 3819,
+      "path": ".github/workflows/same-host-components-synthetic.yml",
+      "sha256": "5c40c935e49f55ad4fac2efadca567c79987fcb3f6bfac2fbf2f95283c4aaf32"
+    },
+    {
+      "bytes": 23756,
+      "path": "tests/test_native_components_ci_proposal.py",
+      "sha256": "3f6c5edeef431e14f0430b0dee9fa566a22e27762e718a45e47e01619bf84177"
+    },
+    {
+      "bytes": 25327,
+      "path": "tests/test_native_components_delivery.py",
+      "sha256": "4234358b56ff5b4a1cec3e30ccc1888220a01c50083ad02564ec832ec04e6c56"
+    },
+    {
+      "bytes": 13642,
+      "path": "docs/SAME_HOST_RESTORE_DIAGNOSTIC_PREPARATION.md",
+      "sha256": "e2bc65817125db1a15c5642a321f497286bef9e279dcee34243f786ec174e283"
+    },
+    {
+      "bytes": 5868,
+      "path": "docs/rehearsal/components-delivery-repair-20261004/README.md",
+      "sha256": "415017fd83c52e4e6825d57f77b42e881ab07b874f9c174957127f30987ad292"
+    }
+  ],
+  "delivery_scenarios": [
+    {
+      "byte_exact_within_limit": true,
+      "delivery": {
+        "bytes": 542,
+        "path": "/workspace/costflow-components-delivery-repair-20261004/pytest-final/test_complete_source_labels_an0/components-recovery-evidence/delivery.json",
+        "sha256": "ca9505d562cac5980a1df4ea0c1e3374be060c6d6ed26092e5406aaf8aaaac00"
+      },
+      "manifest": {
+        "captured_bytes": 29022,
+        "captured_sha256": "283ae8c5f6512db3021f20084275b0bec99e3b38d60c4ae4fb0a37e6f68ef26e",
+        "full_stack_qualified": false,
+        "native_components_qualified": true,
+        "original_bytes_observed": 29022,
+        "production_backup_restore_qualified": false,
+        "qualification_outcome": "success",
+        "receipt_available": true,
+        "receipt_status": "passed",
+        "receipt_truncated": false,
+        "receipt_validation": "passed",
+        "receipt_validation_outcome": "success",
+        "schema": "costflow.synthetic_components_delivery.v1",
+        "source_file_changed": false,
+        "source_identity_matches": true
+      },
+      "offline_zip": {
+        "bytes": 4271,
+        "path": "/workspace/costflow-components-delivery-repair-20261004/pytest-final/test_complete_source_labels_an0/offline-upload-path-roundtrip.zip",
+        "sha256": "724d467eb029492ed383524145c01f515b3b4e6027f8119c40108878b45f0a40"
+      },
+      "original_receipt": {
+        "bytes": 29022,
+        "path": "/workspace/costflow-components-delivery-repair-20261004/pytest-final/test_complete_source_labels_an0/components-recovery-receipt/receipt.json",
+        "sha256": "283ae8c5f6512db3021f20084275b0bec99e3b38d60c4ae4fb0a37e6f68ef26e"
+      },
+      "qualification_scope": "synthetic offline fixture contract only",
+      "raw_receipt": {
+        "bytes": 29022,
+        "path": "/workspace/costflow-components-delivery-repair-20261004/pytest-final/test_complete_source_labels_an0/components-recovery-evidence/receipt.json",
+        "sha256": "283ae8c5f6512db3021f20084275b0bec99e3b38d60c4ae4fb0a37e6f68ef26e"
+      },
+      "scenario": "success"
+    },
+    {
+      "byte_exact_within_limit": true,
+      "delivery": {
+        "bytes": 602,
+        "path": "/workspace/costflow-components-delivery-repair-20261004/pytest-final/test_actual_frozen_label_conta0/components-recovery-evidence/delivery.json",
+        "sha256": "903dac79006c85fd1df8e299cb5131d758c070b438ee1819452d40e8d9c5b523"
+      },
+      "manifest": {
+        "captured_bytes": 29030,
+        "captured_sha256": "4bf69b266216ea38360b78e87f11f1a80bfa0af55fcec9c36d35bbf6f723d628",
+        "full_stack_qualified": false,
+        "native_components_qualified": false,
+        "original_bytes_observed": 29030,
+        "production_backup_restore_qualified": false,
+        "qualification_outcome": "success",
+        "receipt_available": true,
+        "receipt_truncated": false,
+        "receipt_validation": "rejected",
+        "receipt_validation_outcome": "failure",
+        "schema": "costflow.synthetic_components_delivery.v1",
+        "source_file_changed": false,
+        "validation_error": {
+          "errno": null,
+          "error_code": "receipt_sql_operation_contract",
+          "exception_type": "RestoreFailure"
+        }
+      },
+      "offline_zip": {
+        "bytes": 4311,
+        "path": "/workspace/costflow-components-delivery-repair-20261004/pytest-final/test_actual_frozen_label_conta0/offline-upload-path-roundtrip.zip",
+        "sha256": "79339024a91ce7847a7d79029fa641eed034ced61a33ce104f83d291b0763a07"
+      },
+      "original_receipt": {
+        "bytes": 29030,
+        "path": "/workspace/costflow-components-delivery-repair-20261004/pytest-final/test_actual_frozen_label_conta0/components-recovery-receipt/receipt.json",
+        "sha256": "4bf69b266216ea38360b78e87f11f1a80bfa0af55fcec9c36d35bbf6f723d628"
+      },
+      "qualification_scope": "synthetic offline fixture contract only",
+      "raw_receipt": {
+        "bytes": 29030,
+        "path": "/workspace/costflow-components-delivery-repair-20261004/pytest-final/test_actual_frozen_label_conta0/components-recovery-evidence/receipt.json",
+        "sha256": "4bf69b266216ea38360b78e87f11f1a80bfa0af55fcec9c36d35bbf6f723d628"
+      },
+      "scenario": "actual_frozen_label0"
+    },
+    {
+      "byte_exact_within_limit": false,
+      "delivery": {
+        "bytes": 490,
+        "path": "/workspace/costflow-components-delivery-repair-20261004/pytest-final/test_failed_and_abnormal_recei0/components-recovery-evidence/delivery.json",
+        "sha256": "04dfa1b1b947340b1d784675d072489e0bb5398d04326f15d0259b1006358d5a"
+      },
+      "manifest": {
+        "capture_error": {
+          "errno": 2,
+          "exception_type": "FileNotFoundError"
+        },
+        "captured_bytes": 0,
+        "captured_sha256": null,
+        "full_stack_qualified": false,
+        "native_components_qualified": false,
+        "original_bytes_observed": null,
+        "production_backup_restore_qualified": false,
+        "qualification_outcome": "failure",
+        "receipt_available": false,
+        "receipt_truncated": false,
+        "receipt_validation": "unavailable",
+        "receipt_validation_outcome": "failure",
+        "schema": "costflow.synthetic_components_delivery.v1",
+        "source_file_changed": false
+      },
+      "offline_zip": {
+        "bytes": 383,
+        "path": "/workspace/costflow-components-delivery-repair-20261004/pytest-final/test_failed_and_abnormal_recei0/offline-upload-path-roundtrip.zip",
+        "sha256": "f3dbf9afb556924f2321a5646de381a077016faeac902c9d43ec18b7d720f36f"
+      },
+      "original_receipt": null,
+      "qualification_scope": "synthetic offline fixture contract only",
+      "raw_receipt": null,
+      "scenario": "missing"
+    },
+    {
+      "byte_exact_within_limit": true,
+      "delivery": {
+        "bytes": 577,
+        "path": "/workspace/costflow-components-delivery-repair-20261004/pytest-final/test_failed_and_abnormal_recei1/components-recovery-evidence/delivery.json",
+        "sha256": "c0c65e9c8d9519ea6e0c3b55ed40b4371b0f158962a3be1f42900d396288fdb7"
+      },
+      "manifest": {
+        "captured_bytes": 0,
+        "captured_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "full_stack_qualified": false,
+        "native_components_qualified": false,
+        "original_bytes_observed": 0,
+        "production_backup_restore_qualified": false,
+        "qualification_outcome": "failure",
+        "receipt_available": true,
+        "receipt_truncated": false,
+        "receipt_validation": "rejected",
+        "receipt_validation_outcome": "failure",
+        "schema": "costflow.synthetic_components_delivery.v1",
+        "source_file_changed": false,
+        "validation_error": {
+          "errno": null,
+          "error_code": "receipt_bound",
+          "exception_type": "RestoreFailure"
+        }
+      },
+      "offline_zip": {
+        "bytes": 542,
+        "path": "/workspace/costflow-components-delivery-repair-20261004/pytest-final/test_failed_and_abnormal_recei1/offline-upload-path-roundtrip.zip",
+        "sha256": "a5c467ab5658b82a6f362590862787351a457671e1dd08c9fcf1973a61423dcb"
+      },
+      "original_receipt": {
+        "bytes": 0,
+        "path": "/workspace/costflow-components-delivery-repair-20261004/pytest-final/test_failed_and_abnormal_recei1/components-recovery-receipt/receipt.json",
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "qualification_scope": "synthetic offline fixture contract only",
+      "raw_receipt": {
+        "bytes": 0,
+        "path": "/workspace/costflow-components-delivery-repair-20261004/pytest-final/test_failed_and_abnormal_recei1/components-recovery-evidence/receipt.json",
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "scenario": "empty"
+    },
+    {
+      "byte_exact_within_limit": true,
+      "delivery": {
+        "bytes": 613,
+        "path": "/workspace/costflow-components-delivery-repair-20261004/pytest-final/test_failed_and_abnormal_recei2/components-recovery-evidence/delivery.json",
+        "sha256": "a127db55d5954997ca754fe10179cc4b8e124731a91bd33f3cfca5e4a93a1dee"
+      },
+      "manifest": {
+        "captured_bytes": 31068,
+        "captured_sha256": "0f840a49036ee2440538e7c2252eb91e30eb00cdc1bbd9ff1770a78333fff191",
+        "full_stack_qualified": false,
+        "native_components_qualified": false,
+        "original_bytes_observed": 31068,
+        "production_backup_restore_qualified": false,
+        "qualification_outcome": "failure",
+        "receipt_available": true,
+        "receipt_truncated": false,
+        "receipt_validation": "rejected",
+        "receipt_validation_outcome": "failure",
+        "schema": "costflow.synthetic_components_delivery.v1",
+        "source_file_changed": false,
+        "validation_error": {
+          "errno": null,
+          "exception_type": "JSONDecodeError",
+          "json_column": 31037,
+          "json_line": 1,
+          "json_position": 31036
+        }
+      },
+      "offline_zip": {
+        "bytes": 4307,
+        "path": "/workspace/costflow-components-delivery-repair-20261004/pytest-final/test_failed_and_abnormal_recei2/offline-upload-path-roundtrip.zip",
+        "sha256": "6b3bba8445d16f3e289e2e31acd659db99c88082bb37b28e1d05bd4d2da9b0c6"
+      },
+      "original_receipt": {
+        "bytes": 31068,
+        "path": "/workspace/costflow-components-delivery-repair-20261004/pytest-final/test_failed_and_abnormal_recei2/components-recovery-receipt/receipt.json",
+        "sha256": "0f840a49036ee2440538e7c2252eb91e30eb00cdc1bbd9ff1770a78333fff191"
+      },
+      "qualification_scope": "synthetic offline fixture contract only",
+      "raw_receipt": {
+        "bytes": 31068,
+        "path": "/workspace/costflow-components-delivery-repair-20261004/pytest-final/test_failed_and_abnormal_recei2/components-recovery-evidence/receipt.json",
+        "sha256": "0f840a49036ee2440538e7c2252eb91e30eb00cdc1bbd9ff1770a78333fff191"
+      },
+      "scenario": "truncated_json"
+    },
+    {
+      "byte_exact_within_limit": true,
+      "delivery": {
+        "bytes": 584,
+        "path": "/workspace/costflow-components-delivery-repair-20261004/pytest-final/test_failed_and_abnormal_recei3/components-recovery-evidence/delivery.json",
+        "sha256": "9796de2bd5f7ec27a0a5ab9df9074eccf9f0a584d5311e263667c2bfa1c12ea6"
+      },
+      "manifest": {
+        "captured_bytes": 65536,
+        "captured_sha256": "0588c3d6f214315e6f998839a37d30294986dae892a73b4b3b991d0294be5662",
+        "full_stack_qualified": false,
+        "native_components_qualified": false,
+        "original_bytes_observed": 96641,
+        "production_backup_restore_qualified": false,
+        "qualification_outcome": "failure",
+        "receipt_available": true,
+        "receipt_truncated": true,
+        "receipt_validation": "rejected",
+        "receipt_validation_outcome": "failure",
+        "schema": "costflow.synthetic_components_delivery.v1",
+        "source_file_changed": false,
+        "validation_error": {
+          "errno": null,
+          "error_code": "receipt_bound",
+          "exception_type": "RestoreFailure"
+        }
+      },
+      "offline_zip": {
+        "bytes": 4474,
+        "path": "/workspace/costflow-components-delivery-repair-20261004/pytest-final/test_failed_and_abnormal_recei3/offline-upload-path-roundtrip.zip",
+        "sha256": "07cd1187b6ff4cd6cfc409bf27b088bb7f87e5d802ba229eeb07221a36721296"
+      },
+      "original_receipt": {
+        "bytes": 96641,
+        "path": "/workspace/costflow-components-delivery-repair-20261004/pytest-final/test_failed_and_abnormal_recei3/components-recovery-receipt/receipt.json",
+        "sha256": "3b043e0585e3aa4afde9742f35b7cb201365a5f21bf88d101345de543f2c0862"
+      },
+      "qualification_scope": "synthetic offline fixture contract only",
+      "raw_receipt": {
+        "bytes": 65536,
+        "path": "/workspace/costflow-components-delivery-repair-20261004/pytest-final/test_failed_and_abnormal_recei3/components-recovery-evidence/receipt.json",
+        "sha256": "0588c3d6f214315e6f998839a37d30294986dae892a73b4b3b991d0294be5662"
+      },
+      "scenario": "oversize"
+    },
+    {
+      "byte_exact_within_limit": true,
+      "delivery": {
+        "bytes": 554,
+        "path": "/workspace/costflow-components-delivery-repair-20261004/pytest-final/test_failed_and_abnormal_recei4/components-recovery-evidence/delivery.json",
+        "sha256": "d4382cea605b4a9ce669d6f3927107979ae6fc29d36d019ef0798dffc611e402"
+      },
+      "manifest": {
+        "captured_bytes": 18,
+        "captured_sha256": "6de48cb8ff5be1041e47b04ed468b9d0e9c8fe27ba8ae188f403ad242c85fab7",
+        "full_stack_qualified": false,
+        "native_components_qualified": false,
+        "original_bytes_observed": 18,
+        "production_backup_restore_qualified": false,
+        "qualification_outcome": "failure",
+        "receipt_available": true,
+        "receipt_truncated": false,
+        "receipt_validation": "rejected",
+        "receipt_validation_outcome": "failure",
+        "schema": "costflow.synthetic_components_delivery.v1",
+        "source_file_changed": false,
+        "validation_error": {
+          "errno": null,
+          "exception_type": "UnicodeDecodeError"
+        }
+      },
+      "offline_zip": {
+        "bytes": 552,
+        "path": "/workspace/costflow-components-delivery-repair-20261004/pytest-final/test_failed_and_abnormal_recei4/offline-upload-path-roundtrip.zip",
+        "sha256": "eef7d89a956031b86416c5299b314ff67e85cd74daf2849bd2cb65f332cc6b52"
+      },
+      "original_receipt": {
+        "bytes": 18,
+        "path": "/workspace/costflow-components-delivery-repair-20261004/pytest-final/test_failed_and_abnormal_recei4/components-recovery-receipt/receipt.json",
+        "sha256": "6de48cb8ff5be1041e47b04ed468b9d0e9c8fe27ba8ae188f403ad242c85fab7"
+      },
+      "qualification_scope": "synthetic offline fixture contract only",
+      "raw_receipt": {
+        "bytes": 18,
+        "path": "/workspace/costflow-components-delivery-repair-20261004/pytest-final/test_failed_and_abnormal_recei4/components-recovery-evidence/receipt.json",
+        "sha256": "6de48cb8ff5be1041e47b04ed468b9d0e9c8fe27ba8ae188f403ad242c85fab7"
+      },
+      "scenario": "invalid_utf8"
+    },
+    {
+      "byte_exact_within_limit": true,
+      "delivery": {
+        "bytes": 577,
+        "path": "/workspace/costflow-components-delivery-repair-20261004/pytest-final/test_failed_and_abnormal_recei5/components-recovery-evidence/delivery.json",
+        "sha256": "7708e0c6d95a82063423793a6bdd160087c098128e376449e96e658444ad6003"
+      },
+      "manifest": {
+        "captured_bytes": 3,
+        "captured_sha256": "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570",
+        "full_stack_qualified": false,
+        "native_components_qualified": false,
+        "original_bytes_observed": 3,
+        "production_backup_restore_qualified": false,
+        "qualification_outcome": "failure",
+        "receipt_available": true,
+        "receipt_truncated": false,
+        "receipt_validation": "rejected",
+        "receipt_validation_outcome": "failure",
+        "schema": "costflow.synthetic_components_delivery.v1",
+        "source_file_changed": false,
+        "validation_error": {
+          "errno": null,
+          "error_code": "receipt_scope",
+          "exception_type": "RestoreFailure"
+        }
+      },
+      "offline_zip": {
+        "bytes": 545,
+        "path": "/workspace/costflow-components-delivery-repair-20261004/pytest-final/test_failed_and_abnormal_recei5/offline-upload-path-roundtrip.zip",
+        "sha256": "ea9ccdb4326bac01f8ba3834303de0302f16ff7641e258e58204cb2503be5260"
+      },
+      "original_receipt": {
+        "bytes": 3,
+        "path": "/workspace/costflow-components-delivery-repair-20261004/pytest-final/test_failed_and_abnormal_recei5/components-recovery-receipt/receipt.json",
+        "sha256": "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570"
+      },
+      "qualification_scope": "synthetic offline fixture contract only",
+      "raw_receipt": {
+        "bytes": 3,
+        "path": "/workspace/costflow-components-delivery-repair-20261004/pytest-final/test_failed_and_abnormal_recei5/components-recovery-evidence/receipt.json",
+        "sha256": "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570"
+      },
+      "scenario": "not_object"
+    },
+    {
+      "byte_exact_within_limit": true,
+      "delivery": {
+        "bytes": 585,
+        "path": "/workspace/costflow-components-delivery-repair-20261004/pytest-final/test_failed_and_abnormal_recei6/components-recovery-evidence/delivery.json",
+        "sha256": "ffda82d4ed254181a2c103db2648b2ce07f46441e8bbd1c351d19ce9cafe8933"
+      },
+      "manifest": {
+        "captured_bytes": 31069,
+        "captured_sha256": "63498added34eb83475d9e6b0db03d5841bae3147e27bf8379750d034b3a4ae4",
+        "full_stack_qualified": false,
+        "native_components_qualified": false,
+        "original_bytes_observed": 31069,
+        "production_backup_restore_qualified": false,
+        "qualification_outcome": "failure",
+        "receipt_available": true,
+        "receipt_truncated": false,
+        "receipt_validation": "rejected",
+        "receipt_validation_outcome": "failure",
+        "schema": "costflow.synthetic_components_delivery.v1",
+        "source_file_changed": false,
+        "validation_error": {
+          "errno": null,
+          "error_code": "receipt_scope",
+          "exception_type": "RestoreFailure"
+        }
+      },
+      "offline_zip": {
+        "bytes": 4296,
+        "path": "/workspace/costflow-components-delivery-repair-20261004/pytest-final/test_failed_and_abnormal_recei6/offline-upload-path-roundtrip.zip",
+        "sha256": "6b7ab3a1d66798bd0bf2b8d99b6aae3d71e32936739b21acf4c9ad12c9e4c5ef"
+      },
+      "original_receipt": {
+        "bytes": 31069,
+        "path": "/workspace/costflow-components-delivery-repair-20261004/pytest-final/test_failed_and_abnormal_recei6/components-recovery-receipt/receipt.json",
+        "sha256": "63498added34eb83475d9e6b0db03d5841bae3147e27bf8379750d034b3a4ae4"
+      },
+      "qualification_scope": "synthetic offline fixture contract only",
+      "raw_receipt": {
+        "bytes": 31069,
+        "path": "/workspace/costflow-components-delivery-repair-20261004/pytest-final/test_failed_and_abnormal_recei6/components-recovery-evidence/receipt.json",
+        "sha256": "63498added34eb83475d9e6b0db03d5841bae3147e27bf8379750d034b3a4ae4"
+      },
+      "scenario": "bad_schema"
+    },
+    {
+      "byte_exact_within_limit": true,
+      "delivery": {
+        "bytes": 551,
+        "path": "/workspace/costflow-components-delivery-repair-20261004/pytest-final/test_failed_and_abnormal_recei7/components-recovery-evidence/delivery.json",
+        "sha256": "63c55b7d2d3492b1d48d057bed7491d655c35b7370a6779172a57005da7894ed"
+      },
+      "manifest": {
+        "captured_bytes": 31085,
+        "captured_sha256": "15e8332da8685ce586b6b6141c78da6685cf118b2ee3f3abe7171f948531a277",
+        "full_stack_qualified": false,
+        "native_components_qualified": false,
+        "original_bytes_observed": 31085,
+        "production_backup_restore_qualified": false,
+        "qualification_outcome": "failure",
+        "receipt_available": true,
+        "receipt_truncated": false,
+        "receipt_validation": "rejected",
+        "receipt_validation_outcome": "failure",
+        "schema": "costflow.synthetic_components_delivery.v1",
+        "source_file_changed": false,
+        "validation_error": {
+          "errno": null,
+          "exception_type": "TypeError"
+        }
+      },
+      "offline_zip": {
+        "bytes": 4281,
+        "path": "/workspace/costflow-components-delivery-repair-20261004/pytest-final/test_failed_and_abnormal_recei7/offline-upload-path-roundtrip.zip",
+        "sha256": "21cd19b2f8e0640479f5813cba74e33bc9761e38c39246e6b1403b9f8ae25990"
+      },
+      "original_receipt": {
+        "bytes": 31085,
+        "path": "/workspace/costflow-components-delivery-repair-20261004/pytest-final/test_failed_and_abnormal_recei7/components-recovery-receipt/receipt.json",
+        "sha256": "15e8332da8685ce586b6b6141c78da6685cf118b2ee3f3abe7171f948531a277"
+      },
+      "qualification_scope": "synthetic offline fixture contract only",
+      "raw_receipt": {
+        "bytes": 31085,
+        "path": "/workspace/costflow-components-delivery-repair-20261004/pytest-final/test_failed_and_abnormal_recei7/components-recovery-evidence/receipt.json",
+        "sha256": "15e8332da8685ce586b6b6141c78da6685cf118b2ee3f3abe7171f948531a277"
+      },
+      "scenario": "wrong_nested_type"
+    },
+    {
+      "byte_exact_within_limit": true,
+      "delivery": {
+        "bytes": 585,
+        "path": "/workspace/costflow-components-delivery-repair-20261004/pytest-final/test_failed_and_abnormal_recei8/components-recovery-evidence/delivery.json",
+        "sha256": "27dda196f20560be121ce9e285b4194f38c24aef692133b25d651799da2d7103"
+      },
+      "manifest": {
+        "captured_bytes": 31104,
+        "captured_sha256": "eb1d1d2716ef43e4c7ab2b688d9e5843fe4436f7044da627681970c348ac35bd",
+        "full_stack_qualified": false,
+        "native_components_qualified": false,
+        "original_bytes_observed": 31104,
+        "production_backup_restore_qualified": false,
+        "qualification_outcome": "failure",
+        "receipt_available": true,
+        "receipt_truncated": false,
+        "receipt_validation": "rejected",
+        "receipt_validation_outcome": "failure",
+        "schema": "costflow.synthetic_components_delivery.v1",
+        "source_file_changed": false,
+        "validation_error": {
+          "errno": null,
+          "error_code": "receipt_scope",
+          "exception_type": "RestoreFailure"
+        }
+      },
+      "offline_zip": {
+        "bytes": 4298,
+        "path": "/workspace/costflow-components-delivery-repair-20261004/pytest-final/test_failed_and_abnormal_recei8/offline-upload-path-roundtrip.zip",
+        "sha256": "79cdb2251f349ce60a6f148db3e942b1357f9f08fdfbf3bb4cc92d6b901c35a8"
+      },
+      "original_receipt": {
+        "bytes": 31104,
+        "path": "/workspace/costflow-components-delivery-repair-20261004/pytest-final/test_failed_and_abnormal_recei8/components-recovery-receipt/receipt.json",
+        "sha256": "eb1d1d2716ef43e4c7ab2b688d9e5843fe4436f7044da627681970c348ac35bd"
+      },
+      "qualification_scope": "synthetic offline fixture contract only",
+      "raw_receipt": {
+        "bytes": 31104,
+        "path": "/workspace/costflow-components-delivery-repair-20261004/pytest-final/test_failed_and_abnormal_recei8/components-recovery-evidence/receipt.json",
+        "sha256": "eb1d1d2716ef43e4c7ab2b688d9e5843fe4436f7044da627681970c348ac35bd"
+      },
+      "scenario": "production_scope"
+    },
+    {
+      "byte_exact_within_limit": true,
+      "delivery": {
+        "bytes": 555,
+        "path": "/workspace/costflow-components-delivery-repair-20261004/pytest-final/test_failed_and_abnormal_recei9/components-recovery-evidence/delivery.json",
+        "sha256": "d05026508522cbd09dbc99fe834188a850ef46a81e53e4b8f96d2de7a06b8bc2"
+      },
+      "manifest": {
+        "captured_bytes": 31118,
+        "captured_sha256": "c2d0672506e1a8b0f711ac464e40263d7a93c6ee376f6f74567fe54623ab1a83",
+        "full_stack_qualified": false,
+        "native_components_qualified": false,
+        "original_bytes_observed": 31118,
+        "production_backup_restore_qualified": false,
+        "qualification_outcome": "failure",
+        "receipt_available": true,
+        "receipt_status": "cleanup_incomplete",
+        "receipt_truncated": false,
+        "receipt_validation": "passed",
+        "receipt_validation_outcome": "success",
+        "schema": "costflow.synthetic_components_delivery.v1",
+        "source_file_changed": false,
+        "source_identity_matches": true
+      },
+      "offline_zip": {
+        "bytes": 4288,
+        "path": "/workspace/costflow-components-delivery-repair-20261004/pytest-final/test_failed_and_abnormal_recei9/offline-upload-path-roundtrip.zip",
+        "sha256": "4ac47f58b91bd7292dd60143024b68adb4e750a556c9b3c8e648a471201d17d0"
+      },
+      "original_receipt": {
+        "bytes": 31118,
+        "path": "/workspace/costflow-components-delivery-repair-20261004/pytest-final/test_failed_and_abnormal_recei9/components-recovery-receipt/receipt.json",
+        "sha256": "c2d0672506e1a8b0f711ac464e40263d7a93c6ee376f6f74567fe54623ab1a83"
+      },
+      "qualification_scope": "synthetic offline fixture contract only",
+      "raw_receipt": {
+        "bytes": 31118,
+        "path": "/workspace/costflow-components-delivery-repair-20261004/pytest-final/test_failed_and_abnormal_recei9/components-recovery-evidence/receipt.json",
+        "sha256": "c2d0672506e1a8b0f711ac464e40263d7a93c6ee376f6f74567fe54623ab1a83"
+      },
+      "scenario": "cleanup_incomplete"
+    },
+    {
+      "byte_exact_within_limit": true,
+      "delivery": {
+        "bytes": 544,
+        "path": "/workspace/costflow-components-delivery-repair-20261004/pytest-final/test_failed_and_abnormal_recei10/components-recovery-evidence/delivery.json",
+        "sha256": "2812644bcd6e7fc5c34ac2dbb167bc735cd5d7290cfb323e92f43593606764d5"
+      },
+      "manifest": {
+        "captured_bytes": 31107,
+        "captured_sha256": "291c6a71daa891568bbd787228b265e688ab04eb96a22b3eeee802688e55d17f",
+        "full_stack_qualified": false,
+        "native_components_qualified": false,
+        "original_bytes_observed": 31107,
+        "production_backup_restore_qualified": false,
+        "qualification_outcome": "failure",
+        "receipt_available": true,
+        "receipt_status": "blocked",
+        "receipt_truncated": false,
+        "receipt_validation": "passed",
+        "receipt_validation_outcome": "success",
+        "schema": "costflow.synthetic_components_delivery.v1",
+        "source_file_changed": false,
+        "source_identity_matches": true
+      },
+      "offline_zip": {
+        "bytes": 4279,
+        "path": "/workspace/costflow-components-delivery-repair-20261004/pytest-final/test_failed_and_abnormal_recei10/offline-upload-path-roundtrip.zip",
+        "sha256": "3726f94ae9f943612110319b24733df18d2700dcd558996175003e7774124112"
+      },
+      "original_receipt": {
+        "bytes": 31107,
+        "path": "/workspace/costflow-components-delivery-repair-20261004/pytest-final/test_failed_and_abnormal_recei10/components-recovery-receipt/receipt.json",
+        "sha256": "291c6a71daa891568bbd787228b265e688ab04eb96a22b3eeee802688e55d17f"
+      },
+      "qualification_scope": "synthetic offline fixture contract only",
+      "raw_receipt": {
+        "bytes": 31107,
+        "path": "/workspace/costflow-components-delivery-repair-20261004/pytest-final/test_failed_and_abnormal_recei10/components-recovery-evidence/receipt.json",
+        "sha256": "291c6a71daa891568bbd787228b265e688ab04eb96a22b3eeee802688e55d17f"
+      },
+      "scenario": "blocked"
+    }
+  ],
+  "full_stack_qualified": false,
+  "guards": {
+    "default_disabled": true,
+    "hard_job_timeout_runner_loss_delivery_guaranteed": false,
+    "incremental_spend_authorized_usd": 0,
+    "max_delivery_manifest_bytes": 4096,
+    "max_receipt_bytes": 65536,
+    "new_ci_run_started": false,
+    "one_standard_linux_job_minutes": 15,
+    "preserver_condition": "always()",
+    "reserved_artifact_bytes": 131072,
+    "retention_days": 1,
+    "six_authorization_fields_blank": true,
+    "upload_paths": "two success-only evidence step outputs, no fixed fallback/glob",
+    "uploader_condition": "always()"
+  },
+  "immutable_prior_archive_validations": [
+    {
+      "bytes": 7922,
+      "path": "docs/rehearsal/components-toc-repair-20261004/validation.json",
+      "sha256": "5561692415a45fa7ca3028b622026eaf6777454789844ea3568442ee1d885766"
+    },
+    {
+      "bytes": 3224,
+      "path": "docs/rehearsal/components-ownerless-toc-repair-20261004/validation.json",
+      "sha256": "bea494d5ad05224bb6409806d954a1d777019a0c4372667d4fdf7ffec34dca8b"
+    },
+    {
+      "bytes": 11156,
+      "path": "docs/rehearsal/components-template0-native-attempt-20261004/validation.json",
+      "sha256": "58d4e713d0ef8a1e0aad45c6e8e8e132d097b3efc18b9eec0688a290086e0aad"
+    }
+  ],
+  "independent_acceptance": {
+    "after_hashes": {
+      ".github/workflows/same-host-components-synthetic.yml": "5c40c935e49f55ad4fac2efadca567c79987fcb3f6bfac2fbf2f95283c4aaf32",
+      "deployment/server-reference/runtime.reference.json": "05003ed80d17ae79bf06a030d73ff67dbd7d84f6a00d584faf90f7f8001fbf03",
+      "scripts/phase9_local_dump_restore.py": "fc711eea950c71abf48ef681c891800df9bcc14c071ec2a08fbc2c8dc45a8114",
+      "tests/native_same_host_components_recovery.py": "846397814c310c9de0ed61476eacab603ed17b65c360d03e4e2bdec583284125",
+      "tests/native_same_host_supabase_recovery.py": "02dbebb4352f5e44d6e03f5dd0235c6e918be3ce727f5e3555fd9f5d94212fb4",
+      "tests/test_native_components_ci_proposal.py": "3f6c5edeef431e14f0430b0dee9fa566a22e27762e718a45e47e01619bf84177",
+      "tests/test_native_components_delivery.py": "4234358b56ff5b4a1cec3e30ccc1888220a01c50083ad02564ec832ec04e6c56"
+    },
+    "ancillary_lookup_correction": "First manual readback guessed a pytest-truncated directory name; corrected exact existing directory without code/test rerun",
+    "before_hashes": {
+      ".github/workflows/same-host-components-synthetic.yml": "5c40c935e49f55ad4fac2efadca567c79987fcb3f6bfac2fbf2f95283c4aaf32",
+      "deployment/server-reference/runtime.reference.json": "05003ed80d17ae79bf06a030d73ff67dbd7d84f6a00d584faf90f7f8001fbf03",
+      "scripts/phase9_local_dump_restore.py": "fc711eea950c71abf48ef681c891800df9bcc14c071ec2a08fbc2c8dc45a8114",
+      "tests/native_same_host_components_recovery.py": "846397814c310c9de0ed61476eacab603ed17b65c360d03e4e2bdec583284125",
+      "tests/native_same_host_supabase_recovery.py": "02dbebb4352f5e44d6e03f5dd0235c6e918be3ce727f5e3555fd9f5d94212fb4",
+      "tests/test_native_components_ci_proposal.py": "3f6c5edeef431e14f0430b0dee9fa566a22e27762e718a45e47e01619bf84177",
+      "tests/test_native_components_delivery.py": "4234358b56ff5b4a1cec3e30ccc1888220a01c50083ad02564ec832ec04e6c56"
+    },
+    "command": [
+      "/workspace/CostFlow-Recovery-venv/bin/python",
+      "-B",
+      "-m",
+      "pytest",
+      "-q",
+      "-p",
+      "no:cacheprovider",
+      "tests/test_native_components_delivery.py",
+      "--basetemp",
+      "/workspace/costflow-components-delivery-repair-20261004/independent-acceptance-43qfob95/pytest",
+      "--junitxml",
+      "/workspace/costflow-components-delivery-repair-20261004/independent-acceptance-43qfob95/junit.xml"
+    ],
+    "execution": {
+      "bytes": 2432,
+      "path": "/workspace/costflow-components-delivery-repair-20261004/independent-acceptance-43qfob95/execution.json",
+      "sha256": "5c28c8875c14b4c36dde53ae52147f056c70859f70babe62b34ed9795a17e83e"
+    },
+    "final_manifest_readback": {
+      "code_and_tests_changed_after_independent_acceptance": false,
+      "exact_hash_size_paths_checked": 72,
+      "git_base_and_unchanged_helper_runtime_base_archives_verified": true,
+      "local_links_checked": 16,
+      "minor_doc_precision_applied": "capture-size truncation replaces transport truncation; no interrupted transport test claimed",
+      "reviewed_manifest_sha256": "30b39c4974dd04dbd7892023853a6209bfe8db6b71901a7f05b042b6e6417c3e",
+      "scenario_original_zip_manifest_readbacks": 13,
+      "status": "PASS_before_annotation"
+    },
+    "junit": {
+      "bytes": 5910,
+      "path": "/workspace/costflow-components-delivery-repair-20261004/independent-acceptance-43qfob95/junit.xml",
+      "sha256": "371035298cb567dd455c76023047c6656ab7a42deef4cfd6589596bf9f5e40c2"
+    },
+    "junit_counts": {
+      "errors": 0,
+      "failures": 0,
+      "skipped": 0,
+      "tests": 36
+    },
+    "log": {
+      "bytes": 99,
+      "path": "/workspace/costflow-components-delivery-repair-20261004/independent-acceptance-43qfob95/pytest.log",
+      "sha256": "b400bf3c40146a934faf665d22704b14b0e94200ebded0a24e27d8304d6637d6"
+    },
+    "observations": [
+      {
+        "archive_bytes": 4271,
+        "archive_sha256": "d9ec179157060a8f4d7a5812922a0bbafcbdf4a195eab7d43af0fbf4f27f42e6",
+        "catalog_toc_cases_retained": true,
+        "delivery_bytes": 542,
+        "delivery_sha256": "ca9505d562cac5980a1df4ea0c1e3374be060c6d6ed26092e5406aaf8aaaac00",
+        "directory": "/workspace/costflow-components-delivery-repair-20261004/independent-acceptance-43qfob95/pytest/test_complete_source_labels_an0",
+        "error_code": null,
+        "expected_source_commit": "d173806ac892040542205d6d73c7b28f26150266",
+        "expected_source_tree": "a83eadc615438b40c8d3607c36c65ca39bc0c42e",
+        "externally_trusted_test_outcomes": {
+          "qualification": "success",
+          "validation": "success"
+        },
+        "independent_validation": "success",
+        "native_components_qualified_contract_only": true,
+        "original_bytes_retained": true,
+        "receipt_bytes": 29022,
+        "receipt_sha256": "283ae8c5f6512db3021f20084275b0bec99e3b38d60c4ae4fb0a37e6f68ef26e"
+      },
+      {
+        "archive_bytes": 4311,
+        "archive_sha256": "41ab8067bb68af0bc332b19641480b67c43ee22526966899868fa4d6c565fb01",
+        "catalog_toc_cases_retained": true,
+        "delivery_bytes": 602,
+        "delivery_sha256": "903dac79006c85fd1df8e299cb5131d758c070b438ee1819452d40e8d9c5b523",
+        "directory": "/workspace/costflow-components-delivery-repair-20261004/independent-acceptance-43qfob95/pytest/test_actual_frozen_label_conta0",
+        "error_code": "receipt_sql_operation_contract",
+        "expected_source_commit": "d173806ac892040542205d6d73c7b28f26150266",
+        "expected_source_tree": "a83eadc615438b40c8d3607c36c65ca39bc0c42e",
+        "externally_trusted_test_outcomes": {
+          "qualification": "success",
+          "validation": "failure"
+        },
+        "independent_validation": "failure",
+        "native_components_qualified_contract_only": false,
+        "original_bytes_retained": true,
+        "receipt_bytes": 29030,
+        "receipt_sha256": "4bf69b266216ea38360b78e87f11f1a80bfa0af55fcec9c36d35bbf6f723d628"
+      },
+      {
+        "directory": "/workspace/costflow-components-delivery-repair-20261004/independent-acceptance-43qfob95/pytest/test_preexisting_staging_never0",
+        "no_archive": true,
+        "no_outputs": true,
+        "partial_raw_retained": true
+      },
+      {
+        "directory": "/workspace/costflow-components-delivery-repair-20261004/independent-acceptance-43qfob95/pytest/test_partial_preservation_fail0",
+        "no_archive": true,
+        "no_outputs": true,
+        "partial_raw_retained": true
+      },
+      {
+        "directory": "/workspace/costflow-components-delivery-repair-20261004/independent-acceptance-43qfob95/pytest/test_failed_and_abnormal_recei0",
+        "missing_receipt_manifest_only": true,
+        "native_components_qualified": false
+      }
+    ],
+    "readback": {
+      "bytes": 3247,
+      "path": "/workspace/costflow-components-delivery-repair-20261004/independent-acceptance-43qfob95/independent-readback.json",
+      "sha256": "5c4be034e35c96566a5c1fb79fb003194c5c66feea15978897cf5d8ce7e50f90"
+    },
+    "real_actions_upload_download_executed": false,
+    "returncode": 0,
+    "reviewer_agent": "/root/metadata_v2_independent_review",
+    "source_unchanged": true,
+    "sql_docker_server_ci_invoked": false,
+    "status": "PASS_offline_delivery_contract"
+  },
+  "lifecycle": {
+    "automatic_cleanup_performed": false,
+    "expires_no_later_than": "2026-10-11T11:00:00+00:00",
+    "prep_worktree": "/workspace/CostFlow-recovery-d",
+    "private_output_root": "/workspace/costflow-components-delivery-repair-20261004",
+    "private_root_mode": "0700",
+    "retained_sticky_test_roots": [
+      "/tmp/costflow-delivery-sticky-dg76dmuv",
+      "/tmp/costflow-delivery-sticky-homtn8ms",
+      "/tmp/costflow-delivery-sticky-k_1can2u"
+    ],
+    "saved_e7a82530_preserved": true,
+    "saved_python_3_13_7_preserved": true
+  },
+  "new_native_components_qualification": false,
+  "observed_at": "2026-10-04T11:06:02.346419+00:00",
+  "offhost_transfer_performed": false,
+  "preserved_files": [
+    {
+      "bytes": 172495,
+      "path": "scripts/phase9_local_dump_restore.py",
+      "sha256": "fc711eea950c71abf48ef681c891800df9bcc14c071ec2a08fbc2c8dc45a8114"
+    },
+    {
+      "bytes": 103712,
+      "path": "deployment/server-reference/runtime.reference.json",
+      "sha256": "05003ed80d17ae79bf06a030d73ff67dbd7d84f6a00d584faf90f7f8001fbf03"
+    },
+    {
+      "bytes": 50235,
+      "path": "tests/native_same_host_supabase_recovery.py",
+      "sha256": "02dbebb4352f5e44d6e03f5dd0235c6e918be3ce727f5e3555fd9f5d94212fb4"
+    }
+  ],
+  "prior_consumed_run": {
+    "activation_ref": "refs/heads/cloud/same-host-components-template0-20261004",
+    "activation_ref_reuse_authorized": false,
+    "artifact_count": 0,
+    "attempt": 1,
+    "catalog_toc_sql_cleanup_values": "unavailable",
+    "run_id": 37195408031
+  },
+  "production_backup_restore_qualified": false,
+  "production_data_used": false,
+  "remaining_gates": [
+    "lost native receipt cannot be recovered from run with zero artifacts",
+    "real Actions upload/download and repaired native acceptance remain unexecuted and unapproved",
+    "any future native attempt needs unused exact ref/frozen repaired source/tree/fresh single-run authorization",
+    "owner-selected existing encrypted offhost destination/key custody/quota/retention",
+    "actual production backup coverage/resource/capacity/migration/deployment/rollback acceptance"
+  ],
+  "replay_scope": {
+    "actual_pg15_receipt_recovered": false,
+    "actual_pinned_github_upload_download_invoked": false,
+    "catalog": "retained PG17 hstore surrogate",
+    "frozen_native_label_observation": {
+      "bytes": 1988,
+      "path": "docs/rehearsal/components-template0-native-attempt-20261004/job-log-observation.json",
+      "sha256": "1fbba0bcc953276060206dcdd2969ab274fca8c1f60dbe83085ac994b96965c9"
+    },
+    "journal_events": 88,
+    "native_file_member_and_container_cleanup_fields": "explicit synthetic contract fixtures",
+    "qualification_true_in_success_sample": "offline fixture contract only; no native production or full-stack qualification",
+    "retained_pg17_fact_source": {
+      "bytes": 43917,
+      "path": "docs/rehearsal/components-toc-repair-20261004/local-sql-evidence.json",
+      "sha256": "315476dc3dbda4acee08bef518d24898ee4c9367ca425e4bfb0018a62665f505"
+    },
+    "source_target_injection_events": "producer contract fixtures; marked where added to retained PG17 case journals",
+    "three_case_sql_journals": "retained actual PG17 observations; no SQL rerun",
+    "transport": "actual local validator CLI and preservation workflow shell plus declared-path local ZIP roundtrip"
+  },
+  "schema": "costflow.components_delivery_offline_validation.v1",
+  "server_invoked": false,
+  "verification": {
+    "compile": "passed on three changed Python files",
+    "final_command": [
+      "/workspace/CostFlow-Recovery-venv/bin/python",
+      "-m",
+      "pytest",
+      "tests/test_native_components_ci_proposal.py",
+      "tests/test_native_components_delivery.py",
+      "-q",
+      "--basetemp=/workspace/costflow-components-delivery-repair-20261004/pytest-final",
+      "--junitxml=/workspace/costflow-components-delivery-repair-20261004/final.junit.xml"
+    ],
+    "final_log": {
+      "bytes": 180,
+      "path": "/workspace/costflow-components-delivery-repair-20261004/final-pytest.log",
+      "sha256": "7128b448a46e8ae94c57764c4d98f0de157c26a80ec13e82661ae2938cfc4aa3"
+    },
+    "final_pytest": {
+      "bytes": 85781,
+      "errors": 0,
+      "failures": 0,
+      "path": "/workspace/costflow-components-delivery-repair-20261004/final.junit.xml",
+      "sha256": "c4040a517fe911f3c07646247011b81c895cb46a695e5782f2dcc42643aa000a",
+      "skipped": 0,
+      "tests": 117
+    },
+    "first_failure": "Replay label coverage detected missing native injection labels; corrected with explicitly marked producer-contract events, not invented SQL observations",
+    "first_gate": {
+      "bytes": 87159,
+      "errors": 0,
+      "failures": 1,
+      "path": "/workspace/costflow-components-delivery-repair-20261004/first.junit.xml",
+      "sha256": "7e5685e6e4288e2fb1eb2096b7780907a97d360cbea703b993d8f9d90653c884",
+      "skipped": 0,
+      "tests": 114
+    },
+    "focused_after_repair": {
+      "bytes": 5910,
+      "errors": 0,
+      "failures": 0,
+      "path": "/workspace/costflow-components-delivery-repair-20261004/second.junit.xml",
+      "sha256": "f65509aa1fff2b4ef50f429d6ee0f5b39e182669975cdcf8065cccb0828dabca",
+      "skipped": 0,
+      "tests": 36
+    },
+    "full_product_gate_reason": "Only disabled synthetic delivery runner/workflow/test/docs changed; retained product and SQL helpers unchanged",
+    "full_product_gate_rerun": false,
+    "git_diff_check": "passed",
+    "new_delivery_checks": 36,
+    "python": "3.13.7",
+    "retained_component_checks": 81,
+    "ruff": "passed on three changed Python files",
+    "sql_rerun_performed": false
+  }
+}

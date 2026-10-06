@@ -1,0 +1,29 @@
+{
+  "artifact_count": 0,
+  "artifact_upload_step_conclusion": "skipped",
+  "catalog_and_toc_values_recovered": false,
+  "frozen_operation_label": "source_template0_baseline",
+  "frozen_source_native_sha256": "b6de5b2363422560f89d5182d3453a96ceb32cc98eb8f637c4aebcf30991ae59",
+  "full_job_log_bytes": 20011,
+  "full_job_log_private_literal": "/workspace/costflow-components-template0-native-attempt-20261004/job.log",
+  "full_job_log_sha256": "acc99fdcb615633489e026e9924e3fed005d43fae0da57bc5efc92cc2e6c3a50",
+  "job_id": 111416123573,
+  "offline_contract_reproduction_failed_with_same_error": true,
+  "qualification_stdout_contains_no_receipt_payload": true,
+  "qualification_step_conclusion": "success",
+  "run_id": 37195408031,
+  "runner_private_file_or_vm_teardown_independently_observed": false,
+  "schema": "costflow.components_native_job_log_observation.v1",
+  "terminal_api_evidence_private_literal": "/workspace/costflow-components-template0-native-attempt-20261004/terminal-api-evidence.json",
+  "terminal_api_evidence_sha256": "9231d7b1ee6d810186292e7ba87af100b338e12e561a2419ce588b92dd6b93ed",
+  "trace_excerpt": [
+    "2026-10-04T10:29:25.5648509Z   File \"/home/runner/work/CostFlow/CostFlow/tests/native_same_host_components_recovery.py\", line 814, in <module>",
+    "2026-10-04T10:29:25.5653030Z   File \"/home/runner/work/CostFlow/CostFlow/tests/native_same_host_components_recovery.py\", line 807, in main",
+    "2026-10-04T10:29:25.5655162Z   File \"/home/runner/work/CostFlow/CostFlow/tests/native_same_host_components_recovery.py\", line 439, in validate",
+    "2026-10-04T10:29:25.5656641Z     base.require(event.get(\"case\") in {\"source\",*plan()[\"cases\"]}",
+    "2026-10-04T10:29:25.5659956Z scripts.phase9_local_dump_restore.RestoreFailure: receipt_sql_operation_contract",
+    "2026-10-04T10:29:25.5819361Z ##[error]Process completed with exit code 1."
+  ],
+  "unchanged_validator_label_pattern": "[a-z_]{1,48}",
+  "validation_step_conclusion": "failure"
+}

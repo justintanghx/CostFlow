@@ -291,7 +291,8 @@ def task_payload(invocation_id):
 
 
 class Protocol:
-    def __init__(self):
+    def __init__(self, binding=None):
+        self.binding = binding
         self.action = None
         self.payload = None
         self.counts = {"DescribeCommands": 0, "InvokeCommand": 0, "DescribeInvocationTasks": 0}
@@ -305,7 +306,7 @@ class Protocol:
         self.within_deadline()
         if action not in self.counts:
             fail("ActionRejected")
-        expected = (
+        expected = self.binding.payload(action, payload) if self.binding is not None else (
             reader.payload_for()
             if action == "DescribeCommands"
             else invoke_payload()
@@ -418,7 +419,11 @@ def make_client(secret_id, secret_key, protocol):
 class Guard:
     """One permanent lock plus a durable ledger in the designated saved workspace."""
 
-    def __init__(self):
+    def __init__(self, *, state_dir=None, stem="host-report", schema="costflow.fixed_report_attempt.v1", lock_stem=None,
+                 allow_initialize=True):
+        self.state_dir, self.stem, self.schema = STATE_DIR if state_dir is None else state_dir, stem, schema
+        self.lock_stem = stem if lock_stem is None else lock_stem
+        self.allow_initialize = allow_initialize
         self.fds = []
         self.record = None
 
@@ -448,37 +453,41 @@ class Guard:
     def __enter__(self):
         try:
             # No caller path input, symlink or newly fabricated per-turn ledger.
-            for path in STATE_DIR.parents:
+            for path in self.state_dir.parents:
                 if not stat.S_ISDIR(path.lstat().st_mode):
                     fail("LedgerInvalid")
             initialize = False
-            try:
-                STATE_DIR.mkdir(mode=0o700)
-                initialize = True
-            except FileExistsError:
-                pass
+            if self.allow_initialize:
+                try:
+                    self.state_dir.mkdir(mode=0o700)
+                    initialize = True
+                except FileExistsError:
+                    pass
             if initialize:
-                parent = os.open(STATE_DIR.parent, os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+                parent = os.open(self.state_dir.parent, os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
                 try:
                     os.fsync(parent)  # Persist the new directory's name before dispatch.
                 finally:
                     os.close(parent)
-            self.directory = os.open(STATE_DIR, os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+            try:
+                self.directory = os.open(self.state_dir, os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+            except OSError:
+                fail("LedgerInvalid")
             self.fds.append(self.directory)
             info = os.fstat(self.directory)
             if info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o700:
                 fail("LedgerInvalid")
-            lock = self.file("host-report.lock", initialize=initialize)
+            lock = self.file(self.lock_stem + ".lock", initialize=initialize)
             if initialize:
                 os.fsync(lock)
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
                 fail("ReportAlreadyRunning")
-            self.state = self.file("host-report.state.json", initialize=initialize)
+            self.state = self.file(self.stem + ".state.json", initialize=initialize)
             if initialize:
                 self.record = {
-                    "schema": "costflow.fixed_report_attempt.v1",
+                    "schema": self.schema,
                     "submitted_at": None,
                     "invocation_id": None,
                     "task_id": None,
@@ -493,7 +502,7 @@ class Guard:
                 {"schema", "submitted_at", "invocation_id", "task_id", "terminal", "blocked"},
             )
             if (
-                self.record["schema"] != "costflow.fixed_report_attempt.v1"
+                self.record["schema"] != self.schema
                 or type(self.record["terminal"]) is not bool
                 or type(self.record["blocked"]) is not bool
             ):
@@ -501,7 +510,7 @@ class Guard:
             submitted = self.record["submitted_at"]
             if submitted is None:
                 if self.record != {
-                    "schema": "costflow.fixed_report_attempt.v1",
+                    "schema": self.schema,
                     "submitted_at": None,
                     "invocation_id": None,
                     "task_id": None,
@@ -640,8 +649,13 @@ def process_deadline():
         signal.signal(signal.SIGALRM, previous)
 
 
-def collect(client, models, protocol, guard, secrets=()):
+def collect(client, models, protocol, guard, secrets=(), *, binding=None):
     invocation_id = guard.record["invocation_id"]
+    target = COMMAND if binding is None else binding.COMMAND
+    body = reader.BODY if binding is None else binding.BODY
+    body_hash = reader.BODY_HASH if binding is None else binding.BODY_HASH
+    describe = reader.payload_for() if binding is None else binding.payload("DescribeCommands")
+    invoke = invoke_payload() if binding is None else binding.payload("InvokeCommand")
 
     def call(action, payload):
         protocol.expect(action, payload)
@@ -657,18 +671,20 @@ def collect(client, models, protocol, guard, secrets=()):
             and invocation_id is None
         ):
             fail("UnresolvedSubmission")
-        settings = reader.sanitize_response(call("DescribeCommands", reader.payload_for()))
+        sanitizer = reader.sanitize_response if binding is None else binding.sanitize_response
+        settings = sanitizer(call("DescribeCommands", describe))
         if settings["settings_accepted"] is not True:
             fail("SettingsRejected")
         if guard.record["terminal"]:
             guard.reserve()
-            response = call("InvokeCommand", invoke_payload())
+            response = call("InvokeCommand", invoke)
             invocation_id = identifier(response.InvocationId, secrets)
             guard.record["invocation_id"] = invocation_id
             guard.save()
         identifier(invocation_id, secrets)
         for index in range(MAX_POLLS):
-            response = call("DescribeInvocationTasks", task_payload(invocation_id))
+            poll = task_payload(invocation_id) if binding is None else binding.poll_payload(invocation_id)
+            response = call("DescribeInvocationTasks", poll)
             rows = response.InvocationTaskSet
             if (
                 type(response.TotalCount) is not int
@@ -681,7 +697,7 @@ def collect(client, models, protocol, guard, secrets=()):
                 task = rows[0]
                 if (
                     task.InvocationId != invocation_id
-                    or task.CommandId != COMMAND
+                    or task.CommandId != target
                     or task.InstanceId != INSTANCE
                 ):
                     fail("TaskRejected")  # Do not inspect unrelated command/output.
@@ -705,7 +721,7 @@ def collect(client, models, protocol, guard, secrets=()):
                         or document.Timeout != 50
                         or document.OutputCOSBucketUrl != ""
                         or document.OutputCOSKeyPrefix != ""
-                        or document.Content != base64.b64encode(reader.BODY).decode("ascii")
+                        or document.Content != base64.b64encode(body).decode("ascii")
                     ):
                         fail("SettingsRejected")
                     result = task.TaskResult
@@ -718,7 +734,8 @@ def collect(client, models, protocol, guard, secrets=()):
                         or result.OutputUploadCOSErrorInfo != ""
                     ):
                         fail("OutputRejected")
-                    report = validate_report(
+                    validator = validate_report if binding is None else binding.validate_report
+                    report = validator(
                         result.Output, guard.record["submitted_at"], time.time()
                     )
                     protocol.within_deadline()
@@ -726,7 +743,7 @@ def collect(client, models, protocol, guard, secrets=()):
                         "result": "success",
                         "invocation_id": invocation_id,
                         "task_id": task_id,
-                        "verified_command_sha256": reader.BODY_HASH,
+                        "verified_command_sha256": body_hash,
                         "report": report,
                         "RequestId": reader._retained._request_id(response.RequestId, secrets),
                     }

@@ -1,0 +1,146 @@
+{
+  "capacity_acceptance": {
+    "additional_over_three_observed_ndk_allocations_bytes": 1483931648,
+    "frozen_phase_assertions_unchanged": true,
+    "historical_post_bootstrap_root_bytes_for_scale_only": 13146099712,
+    "hypothetical_android9GiB_is_not_observed": true,
+    "hypothetical_android9GiB_margin_to_cleanup_target_bytes": 1267830784,
+    "hypothetical_android9GiB_projected_free_bytes": 22809776128,
+    "metadata_allowance_bytes": 67108864,
+    "minimum_root_at_pg_entry_bytes": 21474836480,
+    "minimum_root_immediately_after_cleanup_bytes": 21541945344,
+    "new_gate_is_stricter_environment_preparation_only": true,
+    "recommended_order": "finish canonical Python3.13.7 and native rehearsal dependencies, then whole Android read-only preflight/capture/reclaim, then exact PG",
+    "remaining_bootstrap_bytes_at_cleanup": 0,
+    "required_reclaim_at_historical_post_bootstrap_root_bytes": 8395845632
+  },
+  "floating_main_toolset_differs_from_installed_release": true,
+  "observations": {
+    "github_docs_passwordless_sudo_available": true,
+    "installed_image_inventory_records_allocated_size": false,
+    "installer_chmod_scope": "SDK_ROOT subtree, not the Android parent or /usr/local/lib",
+    "official_android_root": "/usr/local/lib/android",
+    "official_sdk_root": "/usr/local/lib/android/sdk"
+  },
+  "official_android_toolset": {
+    "additional_tools": [
+      "cmake;3.31.5",
+      "cmake;4.1.2"
+    ],
+    "addon_list": [],
+    "build_tools_min_version": "34.0.0",
+    "cmdline-tools": "commandlinetools-linux-11076708_latest.zip",
+    "extra_list": [
+      "android;m2repository",
+      "google;m2repository",
+      "google;google_play_services"
+    ],
+    "ndk": {
+      "default": "27",
+      "versions": [
+        "27",
+        "29",
+        "30"
+      ]
+    },
+    "platform_min_version": "34"
+  },
+  "project_unusedness": {
+    "frozen_source_commit": "ff1d62e24aefba6628045578da85ff3fa3c32a06",
+    "matching_code_or_config_files": [],
+    "method": "git grep -i -E -l with word-boundary Android/NDK and exact SDK variable/tool names",
+    "result": "no Android SDK/NDK references in selected runtime/build inputs",
+    "scope": "ten-service Linux rehearsal; existing CI capacity code/tests are SDK cleanup references",
+    "searched_paths": [
+      "business_api",
+      "costflow",
+      "admin_service",
+      "ai_gateway",
+      "pyproject.toml",
+      "requirements.txt",
+      "scripts/phase9_synthetic_api_rehearsal.py",
+      "scripts/real_auth_stack.py"
+    ]
+  },
+  "reviewed_image_release": {
+    "commit": "1275e33f5019b02660b81ecc5622fe196211fa89",
+    "image_version": "20260927.320.1",
+    "not_a_future_vm_identity_readback": true,
+    "tag": "ubuntu24/20260927.320"
+  },
+  "reviewed_release_android_toolset": {
+    "additional_tools": [
+      "cmake;3.31.5",
+      "cmake;4.1.2"
+    ],
+    "addon_list": [],
+    "build_tools_min_version": "34.0.0",
+    "cmdline-tools": "commandlinetools-linux-11076708_latest.zip",
+    "extra_list": [
+      "android;m2repository",
+      "google;m2repository",
+      "google;google_play_services"
+    ],
+    "ndk": {
+      "default": "27",
+      "versions": [
+        "27",
+        "28",
+        "29"
+      ]
+    },
+    "platform_min_version": "34"
+  },
+  "schema": "costflow.android-root.official-source-readback.v1",
+  "source_is_future_vm_stat": false,
+  "sources": [
+    {
+      "bytes": 5472,
+      "commit": "6df43a84a99f76801fac238d7b7ddb2bd5808251",
+      "path": "images/ubuntu/scripts/build/install-android-sdk.sh",
+      "repository": "actions/runner-images",
+      "sha256": "17c5823f6e9696a99bad3b3550808e858293d1d793c5df259b6cc3b7c17cdfe9",
+      "url": "https://github.com/actions/runner-images/blob/6df43a84a99f76801fac238d7b7ddb2bd5808251/images/ubuntu/scripts/build/install-android-sdk.sh"
+    },
+    {
+      "bytes": 16326,
+      "commit": "6df43a84a99f76801fac238d7b7ddb2bd5808251",
+      "path": "images/ubuntu/Ubuntu2404-Readme.md",
+      "repository": "actions/runner-images",
+      "sha256": "1d144c7fb063ac2fb905133160d96b18c2ce99a7de120242540e14f6c5ca31cd",
+      "url": "https://github.com/actions/runner-images/blob/6df43a84a99f76801fac238d7b7ddb2bd5808251/images/ubuntu/Ubuntu2404-Readme.md"
+    },
+    {
+      "bytes": 7613,
+      "commit": "6df43a84a99f76801fac238d7b7ddb2bd5808251",
+      "path": "images/ubuntu/toolsets/toolset-2404.json",
+      "repository": "actions/runner-images",
+      "sha256": "6ebf0669d768e4cc222d2ae25f9382c86c694e42dc1694db5f5cf50eca611264",
+      "url": "https://github.com/actions/runner-images/blob/6df43a84a99f76801fac238d7b7ddb2bd5808251/images/ubuntu/toolsets/toolset-2404.json"
+    },
+    {
+      "bytes": 5472,
+      "commit": "1275e33f5019b02660b81ecc5622fe196211fa89",
+      "path": "images/ubuntu/scripts/build/install-android-sdk.sh",
+      "repository": "actions/runner-images",
+      "sha256": "17c5823f6e9696a99bad3b3550808e858293d1d793c5df259b6cc3b7c17cdfe9",
+      "url": "https://github.com/actions/runner-images/blob/1275e33f5019b02660b81ecc5622fe196211fa89/images/ubuntu/scripts/build/install-android-sdk.sh"
+    },
+    {
+      "bytes": 16326,
+      "commit": "1275e33f5019b02660b81ecc5622fe196211fa89",
+      "path": "images/ubuntu/Ubuntu2404-Readme.md",
+      "repository": "actions/runner-images",
+      "sha256": "1d144c7fb063ac2fb905133160d96b18c2ce99a7de120242540e14f6c5ca31cd",
+      "url": "https://github.com/actions/runner-images/blob/1275e33f5019b02660b81ecc5622fe196211fa89/images/ubuntu/Ubuntu2404-Readme.md"
+    },
+    {
+      "bytes": 7613,
+      "commit": "1275e33f5019b02660b81ecc5622fe196211fa89",
+      "path": "images/ubuntu/toolsets/toolset-2404.json",
+      "repository": "actions/runner-images",
+      "sha256": "291c28ea606bdbf16ec8f11c1b60d54c97f1cf0496b23060771c05cbc1391414",
+      "url": "https://github.com/actions/runner-images/blob/1275e33f5019b02660b81ecc5622fe196211fa89/images/ubuntu/toolsets/toolset-2404.json"
+    }
+  ]
+}

@@ -1,0 +1,81 @@
+{
+  "construction_commit": "873481b319d0f02b986b75ecf31bfa91ad61b0ea",
+  "native_ten_service_qualified": false,
+  "production_recovery_qualified": false,
+  "rows": [
+    {
+      "evidence": "run-metadata.json; eight inputs parent-browser confirmation",
+      "gate": "exact manual run/head/ref/actor/attempt and eight inputs",
+      "result": "passed"
+    },
+    {
+      "evidence": "19:52:55Z actual entry; first step19:52:57Z; latest entry20:14:31Z",
+      "gate": "actual entry with full25-minute evidence freshness",
+      "result": "passed"
+    },
+    {
+      "evidence": "summary.capacity_preparation: removed3/pending0/capture absent/root preserved/remaining8 verified;49,839 entries selected",
+      "gate": "bootstrap capacity and final SDK selected cleanup",
+      "result": "passed"
+    },
+    {
+      "evidence": "summary.capacity_observations.entry numeric readbacks meet existing limits; this is entry scope",
+      "gate": "retained entry root/memory/CPU/1170s admission",
+      "result": "passed"
+    },
+    {
+      "evidence": "build_ai_gateway recipe rejects leading comment before Docker build; complete ten inventory proof absent",
+      "gate": "complete ten immutable-image/build/source/helper proof",
+      "result": "blocked"
+    },
+    {
+      "evidence": "frozen executor not reached; runtime/acceptance/snapshot evidence absent",
+      "gate": "two same-ID nonrestarted ten-service running snapshots across >=5s",
+      "result": "not_executed"
+    },
+    {
+      "evidence": "current-run frozen runtime schema_oracle/sql_readback proofs absent",
+      "gate": "PG15.8 schema/auth69/migration74/pooler/uuid/AI SQL oracles",
+      "result": "not_executed"
+    },
+    {
+      "evidence": "current-run auth_tls_protocol proof absent",
+      "gate": "15 auth/session cases, SQL revocation and TLS1.2/TLS1.3",
+      "result": "not_executed"
+    },
+    {
+      "evidence": "current-run HTTP/protocol readback absent",
+      "gate": "health/native exits/admin boundary/admin workflow and workers2",
+      "result": "not_executed"
+    },
+    {
+      "evidence": "current-run job_readback/retention_readback proofs absent",
+      "gate": "bootstrap/import jobs, provider/SQL50.00/protected hash/retention",
+      "result": "not_executed"
+    },
+    {
+      "evidence": "runtime receipt/samples/ten acceptance absent; acquisition/cleanup metadata cannot substitute",
+      "gate": "full runtime resource sampling and native proof-file hash verification",
+      "result": "not_executed"
+    },
+    {
+      "evidence": "summary.cleanup complete; both stages true/errors[]; prior errors are history;37 image removals/6 baseline preserved",
+      "gate": "final owned image/container and SDK scoped cleanup",
+      "result": "passed"
+    },
+    {
+      "evidence": "run/job/terminal step failure; summary native_ten_service_qualified=false",
+      "gate": "full hosted ten-service terminal qualification",
+      "result": "failed"
+    },
+    {
+      "evidence": "no production access or calls by D; production scope fields omitted by final recovery summary; no real data/host qualification",
+      "gate": "real production recovery/deployment/rollback",
+      "result": "unqualified"
+    }
+  ],
+  "run_id": 37365674103,
+  "schema": "costflow.ten_cloud.current_run_qualification_matrix.v1",
+  "source_commit": "ff1d62e24aefba6628045578da85ff3fa3c32a06",
+  "source_tree": "1ea7207212b1ebe3fd1a9e4b6695d3b59e11239a"
+}

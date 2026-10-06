@@ -1,0 +1,42 @@
+{
+  "code_ref": "prep/cloud-ten-cleanup-wait-code-20261006",
+  "controller_commit": "b636370569fe572a29279fad7b61880199124396",
+  "controller_tree": "9e1ba090e75415b5fbeaf240bde940a1cb189b2f",
+  "evidence_ref": "prep/cloud-ten-cleanup-wait-20261006",
+  "evidence_sha256": {
+    "README.md": "4449364b3198af972acd1356be59d8cc15c09d86505e527f4b62f636891414d7",
+    "construction-bindings.json": "63cbb9e12a8feae661946e3e654639761b300ec01945d03ea736a6e4f15fedc6",
+    "construction-junit.xml": "7e4e36dedfb2081e946dad57799b584f0e1843c9e393d1b577c0f2383811ff19",
+    "controller-junit.xml": "f91d69c8b3e6ac60dd099ff025da476a5dc53e1680da737e52533c7896440555",
+    "focused-junit.xml": "81dd94686db24c28d98d4aebc69f95161bd51914170478e6afcf1190179f5756",
+    "old-five-second-control.json": "0d536eee230238ca8222134fad6c1796b152f18234b9d074cfa5f98ce45e4bfd",
+    "retained-junit.xml": "99c28ca8bd14f67359c287c1ddcc84eb61662684de4beb21641a6b6de7f99c6a",
+    "run37409829347-api-observation.json": "7bf56a11833e6b8f5a2c482e19345f67fdb58eb71bf6132ae7b4d485c87ef1eb",
+    "run37409829347-readonly-audit.json": "07ade6e30c38eee8df24a0218d2bb09f64bd109a2b9112d73013196e1292fd41",
+    "run37409829347-summary.json": "4512f5cf8d07b8c002f9fc2eb7120a41271f116594dd5c6b2e32d71a7763623b",
+    "scope-audit.json": "cae08e115dc11640b57ff8ec1a91f4b0e636373a3732af695f54f1d0126ac5a9",
+    "test-results.json": "ea50e23db8cae759eeaf92cfd4d4ae3961827f8c6eaf6ad554a533eb2c5b3dc5"
+  },
+  "integration_owner": "01a1012e-82c7-7237-9fc5-085cac23f01f",
+  "no_automatic_CI": true,
+  "no_deploy_or_integration_main_change": true,
+  "no_new_grant_key_storage_paid_resource": true,
+  "no_production_or_server_call": true,
+  "required_next_steps": [
+    "independent review of exact S/T/K",
+    "owner fresh source-bound zero-spend billing/storage budget decision",
+    "separate explicit owner execution decision; no auto run"
+  ],
+  "review_scope": [
+    "exact 5 to30 image rm command bound; phase90/global/finalization cap unchanged",
+    "owned plan/reference/no-force/no-prune/baseline/final inventory/residual guards unchanged",
+    "safe existing runtime_metadata reuse before recovery cleanup",
+    "recovery retains failure/status/qualification; malformed receipt cleanup continues",
+    "old run source-order runtime qualification inference separated from final qualification false",
+    "98 distinct focused cases; three binding cases repeated on K"
+  ],
+  "schema": "costflow.ten_cleanup_wait_review_handoff.v1",
+  "source_base_commit": "3b3b57cf609f6c9eec3989de4abed0c485cdeb10",
+  "source_commit": "53044c1bd3c1dcb22df6f367e06d5e6de28e6fe2",
+  "source_tree": "30918ba1fef008d296b4b1c761b3034cabc52230"
+}

@@ -1,0 +1,32 @@
+{
+  "checks": [
+    "candidate_exact_runtime_blob:scripts/phase9_synthetic_api_rehearsal.py",
+    "candidate_exact_runtime_blob:scripts/real_auth_stack.py",
+    "candidate_exact_runtime_blob:scripts/ten_service_cloud_ci.py",
+    "negative_control_matches_missing_directory",
+    "only_directory_created_between_controls",
+    "unchanged_preload_list_native_readback",
+    "seven_positive_exit_zero_readbacks",
+    "all_owned_cleanup_complete",
+    "directory_to_regular_file_copy_rejection_exit1_22B",
+    "README_evidence_and_scope_consistent",
+    "supplement_only_new_evidence_directory"
+  ],
+  "dispatch_authority": false,
+  "evidence_sha256": {
+    "README.md": "4dae96d4ae5982c3ffe4536e155cf0c57f337a176b6ca3490f8d7bc1b0b5d9ea",
+    "candidate-impact.json": "dadd882373103ea495d262a8ad0afdaa912b049437ef4d1e2bc6c793f86d9314",
+    "cause-readback.json": "2d2ee66d9abf6c9f9170ebf63262e2ff264ea85f2d329cd8736565c41e66e96b",
+    "controlled-parser-repair.json": "7d4c8d9401a14ef4906066fa9b92ea8b56743e8c7357762bd2caec946653d87c",
+    "directory-copy-control.json": "25007b6b59e7da9423fd08ca4611d713879f7d394669516859aa8d5be7f64b92"
+  },
+  "exact_image_startup_qualified": false,
+  "ordinary_config_syntax_and_path_model_passed": true,
+  "runtime_candidate_unchanged": {
+    "construction_K": "a6f4039deefe8cbf05280a510d2c845577262780",
+    "construction_tree": "b3bd26b35236c5254f0b2135238065b558405b9d",
+    "source_S": "6cc0adcbb0135deb140d10f3490452a23a0b8b99",
+    "source_tree_T": "389d3c894cd4ca0f7762b8e20934735b05466270"
+  },
+  "status": "pass"
+}

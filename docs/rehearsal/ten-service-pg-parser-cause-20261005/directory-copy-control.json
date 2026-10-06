@@ -1,0 +1,19 @@
+{
+  "cleanup": {
+    "complete": true,
+    "errors": []
+  },
+  "copy_control": {
+    "captured_bytes": 22,
+    "classification": "directory_to_existing_regular_file_copy_rejected",
+    "exit_code": 1,
+    "fixed_message_match": true
+  },
+  "docker_start_called": false,
+  "elapsed_seconds": 3.046,
+  "image_id": "sha256:f5d14bcd5e0c590ecdb08b07284fb9470d3b94df5ee55da61964c3e88068fd1d",
+  "image_pull": false,
+  "native_server_started": false,
+  "scope": "owned_cached_directory_copy_control",
+  "status": "passed"
+}

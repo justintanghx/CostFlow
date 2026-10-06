@@ -34,10 +34,11 @@ _RUNTIME_DSN_ENV = "COSTFLOW_TEST_POSTGRES_DSN"
 _ADMIN_DSN_ENV = "COSTFLOW_TEST_POSTGRES_ADMIN_DSN"
 _TARGET_ENV = "COSTFLOW_TEST_POSTGRES_TARGET"
 _TARGET_DATABASES = {"shadow": "costflow_shadow", "staging": "costflow_staging"}
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def _schema_scoped_sql(path: str, schema: str) -> str:
-    return Path(path).read_text(encoding="utf-8").replace("public.", f'"{schema}".')
+    return (ROOT / path).read_text(encoding="utf-8").replace("public.", f'"{schema}".')
 
 
 def _run_async(coro):
@@ -401,6 +402,9 @@ async def _assert_postgres_ramp_idempotent_receipt(postgres_dsn: str) -> None:
 @pytest.fixture
 def postgres_dsn(request):
     migration_ceiling = getattr(request, "param", "077")
+    canonical_sessions = migration_ceiling.endswith("_uuid")
+    if canonical_sessions:
+        migration_ceiling = migration_ceiling.removesuffix("_uuid")
     production_occ = migration_ceiling in {"production_occ", "060_production_occ", "086_production_occ"}
     if production_occ:
         migration_ceiling = "077" if migration_ceiling == "production_occ" else migration_ceiling.split("_", 1)[0]
@@ -438,15 +442,18 @@ def postgres_dsn(request):
             conn.execute("set lock_timeout = '2s'")
             conn.execute("set statement_timeout = '15s'")
             conn.execute("set application_name = 'costflow-lane-a-tests'")
-            conn.execute(Path("business_api/sql/001_phase1_schema.sql").read_text(encoding="utf-8"))
+            if canonical_sessions:
+                conn.execute((ROOT / "admin_service/schema.sql").read_text(encoding="utf-8")
+                             .replace("public.", f'"{schema}".'))
+            conn.execute((ROOT / "business_api/sql/001_phase1_schema.sql").read_text(encoding="utf-8"))
             conn.execute(
-                Path("business_api/sql/003_data_source_meta.sql").read_text(encoding="utf-8")
+                (ROOT / "business_api/sql/003_data_source_meta.sql").read_text(encoding="utf-8")
             )
             conn.execute(
-                Path("business_api/sql/007_source_row_imports.sql").read_text(encoding="utf-8")
+                (ROOT / "business_api/sql/007_source_row_imports.sql").read_text(encoding="utf-8")
             )
             conn.execute(
-                Path("business_api/sql/010_business_mutation_write_contract.sql").read_text(
+                (ROOT / "business_api/sql/010_business_mutation_write_contract.sql").read_text(
                     encoding="utf-8"
                 )
             )
@@ -491,7 +498,7 @@ def postgres_dsn(request):
                     is_deleted integer not null default 0,deleted_at text,raw_json text,
                     primary key(org_id,source_project_token)
                 );
-                create table cloud_sessions(
+                create table if not exists cloud_sessions(
                     session_id text primary key, user_id text not null, revoked_at timestamptz
                 );
                 -- Retained desktop/cloud schema from costflow/db.py.
@@ -612,11 +619,16 @@ def postgres_dsn(request):
                   execute function cf_reject_stale_write();
                 insert into cloud_project_master(org_id, project_id) values ('local', 'project-1');
                 insert into cloud_vendor_master(org_id, vendor_id, vendor_name) values ('local', 'vendor-1', 'Acme');
-                insert into cloud_sessions(session_id, user_id) values
-                  ('session-1', 'user-1'),
-                  ('session-other', 'user-1');
                 """
             )
+            # UUID mode exercises the canonical Admin baseline. Existing tests
+            # retain their explicitly synthetic text IDs and session assertions.
+            sessions = [("session-1", "user-1"), ("session-other", "user-1")]
+            if canonical_sessions:
+                sessions = [("10000000-0000-0000-0000-000000000001", "20000000-0000-0000-0000-000000000001"),
+                            ("10000000-0000-0000-0000-000000000002", "20000000-0000-0000-0000-000000000001")]
+            for session_id, user_id in sessions:
+                conn.execute("insert into cloud_sessions(session_id,user_id) values (%s,%s)", (session_id, user_id))
             # Retained cutover tables predate the numbered business migrations.
             # Use their checked-in definitions so the schema-matrix Gate checks
             # the same baseline inside this disposable schema, never public.
@@ -625,7 +637,7 @@ def postgres_dsn(request):
                     "cloud_budget_import_batches", "cloud_filter_synonyms", "cloud_report_versions")),
                 ("costflow/db.py", ("cloud_vendor_mapping",)),
             ):
-                definitions = Path(source_path).read_text(encoding="utf-8")
+                definitions = (ROOT / source_path).read_text(encoding="utf-8")
                 for table in tables:
                     match = re.search(r"create table if not exists (?:public\.)?" + table
                                       + r"\s*\(.*?\n\s*\);", definitions, re.IGNORECASE | re.DOTALL)
@@ -662,7 +674,7 @@ def postgres_dsn(request):
             if production_occ:
                 from psycopg import sql
 
-                hardening = Path("admin_service/sync_hardening.sql").read_text(encoding="utf-8")
+                hardening = (ROOT / "admin_service/sync_hardening.sql").read_text(encoding="utf-8")
                 function = hardening.split("create or replace function public.cf_reject_stale_write()", 1)[1].split("$fn$;", 1)[0]
                 conn.execute("create or replace function cf_reject_stale_write()" + function + "$fn$;")
                 tables = hardening.split("handshake_tbls text[] := array[", 1)[1].split("];", 1)[0]
@@ -698,6 +710,46 @@ def postgres_dsn(request):
         if not precreated_schema:
             admin.execute(f'drop schema if exists "{schema}" cascade')
         admin.close()
+
+
+@pytest.mark.parametrize("postgres_dsn", ["086_uuid"], indirect=True)
+def test_postgres_canonical_admin_baseline_preserves_uuid_data_and_session_acl(postgres_dsn):
+    from psycopg import Connection, conninfo
+
+    schema = conninfo.conninfo_to_dict(postgres_dsn)["options"].split("search_path=", 1)[1]
+    admin_dsn = conninfo.make_conninfo(os.environ[_ADMIN_DSN_ENV], options=f"-c search_path={schema}")
+    with Connection.connect(admin_dsn) as admin:
+        before = admin.execute("select session_id,user_id,login_at from cloud_sessions order by session_id").fetchall()
+        schema_sql = (ROOT / "admin_service/schema.sql").read_text(encoding="utf-8").replace("public.", f'"{schema}".')
+        admin.execute(schema_sql)
+        admin.execute(schema_sql)
+        assert admin.execute("select session_id,user_id,login_at from cloud_sessions order by session_id").fetchall() == before
+        assert len(before) == 2 and all(isinstance(value, uuid.UUID) for row in before for value in row[:2])
+        assert admin.execute("select relrowsecurity from pg_class where oid='cloud_sessions'::regclass").fetchone() == (True,)
+        assert admin.execute("select has_table_privilege('costflow_business','cloud_sessions','INSERT'),"
+            "has_table_privilege('costflow_business','cloud_sessions','DELETE'),"
+            "has_column_privilege('costflow_business','cloud_sessions','user_id','UPDATE'),"
+            "has_column_privilege('costflow_business','cloud_sessions','revoked_at','UPDATE')").fetchone() == (False, False, False, True)
+    with Connection.connect(postgres_dsn) as runtime:
+        assert runtime.execute("select session_id,user_id,login_at,revoked_at from cloud_sessions").fetchall()
+        runtime.execute("update cloud_sessions set revoked_at=now() where session_id=%s", (before[0][0],))
+    with Connection.connect(admin_dsn) as admin:
+        assert admin.execute("select revoked_at is not null from cloud_sessions where session_id=%s", (before[0][0],)).fetchone() == (True,)
+
+
+@pytest.mark.parametrize("postgres_dsn", ["060"], indirect=True)
+def test_postgres_admin_baseline_rejects_legacy_text_ids_before_setup(postgres_dsn):
+    from psycopg import Connection, conninfo, errors
+
+    schema = conninfo.conninfo_to_dict(postgres_dsn)["options"].split("search_path=", 1)[1]
+    admin_dsn = conninfo.make_conninfo(os.environ[_ADMIN_DSN_ENV], options=f"-c search_path={schema}")
+    with Connection.connect(admin_dsn, autocommit=True) as admin:
+        before = admin.execute("select session_id,user_id from cloud_sessions order by session_id").fetchall()
+        assert admin.execute("select to_regclass(%s)", (f"{schema}.cloud_account_requests",)).fetchone() == (None,)
+        with pytest.raises(errors.DatatypeMismatch, match="Admin session baseline requires UUID"):
+            admin.execute((ROOT / "admin_service/schema.sql").read_text(encoding="utf-8").replace("public.", f'"{schema}".'))
+        assert admin.execute("select to_regclass(%s)", (f"{schema}.cloud_account_requests",)).fetchone() == (None,)
+        assert admin.execute("select session_id,user_id from cloud_sessions order by session_id").fetchall() == before
 
 
 def test_project_profile_roundtrip_and_logout_are_cloud_authoritative(postgres_dsn: str) -> None:

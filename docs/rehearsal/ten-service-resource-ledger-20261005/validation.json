@@ -1,0 +1,202 @@
+{
+  "artifact_sha256": {
+    "README.md": "79c458ab813b88634c0541a889577179f6301803a86b2bfe60608740c23f86e2",
+    "calculations.json": "c6492e9f8b9c86cec6a672f295e60a3d8980435c031d926381effc96fa04f214",
+    "image-cache.json": "951c2eeb9a63dc17c94ed62a73cbe3e1b150a96986252d50377f47773baf93bf",
+    "stdlib-example.json": "b83b57c696b801e21fcfff047837ed55f4e97824f281b7d7c6eb94bb75964bbb"
+  },
+  "branch": "prep/cloud-ten-resource-ledger-20261005",
+  "check_count": 51,
+  "checked_at_utc": "2026-10-05T15:00:29.412127+00:00",
+  "checks": [
+    "observed_initial_above13_arithmetic",
+    "historical_exact_supabase_whole_job_delta",
+    "cold_and_cached_completion_allowance_arithmetic",
+    "bootstrap_not_established_by_cross_runner_difference",
+    "single_NDK_27.3.13750724",
+    "single_NDK_28.2.13676358",
+    "single_NDK_29.0.14206865",
+    "all_three_capacity_and_conditional_scenarios",
+    "old_estimate_and_classification_only_arithmetic",
+    "fixed_image_existing_manifest_sums",
+    "source_sha256_docs/qualification/archive/2026-10-03-fresh-cluster-qualified/records/ci-receipt.json",
+    "source_sha256_docs/rehearsal/same-host-native-path-attempt-20261003/receipt.json",
+    "source_sha256_docs/rehearsal/synthetic-staging-startup-20261005/startup.evidence.json",
+    "source_sha256_docs/rehearsal/ten-service-plan-bound-readback-20261005/observed-run-summary.json",
+    "source_sha256_docs/rehearsal/ten-service-runner-admission-20261005/budget.json",
+    "source_sha256_docs/rehearsal/ten-service-runner-admission-20261005/image-metadata.json",
+    "source_sha256_scripts/phase9_synthetic_api_rehearsal.py",
+    "source_sha256_scripts/real_auth_stack.py",
+    "source_sha256_scripts/ten_service_cloud_ci.py",
+    "cache_readback_exact_refs_absent",
+    "stdlib_saved_version_and_source_hash",
+    "actual_owned_fixture_capacity_record",
+    "actual_owned_fixture_preservation_cases_still_present",
+    "observation_scope_no_sdk_or_production_or_docker_mutation",
+    "all_local_markdown_links_resolve",
+    "documentation_states_no_retry_qualification",
+    "unchanged_vs_ab9_scripts",
+    "unchanged_vs_ab9_tests",
+    "unchanged_vs_ab9_.github",
+    "frozen_source_bytes_scripts/phase9_synthetic_api_rehearsal.py",
+    "frozen_source_bytes_scripts/real_auth_stack.py",
+    "frozen_source_bytes_docs/rehearsal/ten-service-runner-admission-20261005/image-metadata.json",
+    "frozen_source_tree",
+    "saved_e7_checkout_clean_and_preserved",
+    "normal_prep_branch_only",
+    "push_branch_excludes_prep_ci.yml",
+    "push_branch_excludes_prep_cloud-foundation-first-run.yml",
+    "push_branch_excludes_prep_cloud-foundation.yml",
+    "push_branch_excludes_prep_cloud-perf-foundation-smoke.yml",
+    "push_branch_excludes_prep_cloud-signing-native-rehearsal.yml",
+    "push_branch_excludes_prep_cloud-signing-root-rehearsal.yml",
+    "push_branch_excludes_prep_cloud-unsigned-product.yml",
+    "push_branch_excludes_prep_cloud-velopack-fixture.yml",
+    "push_branch_excludes_prep_cloud-windows-acceptance.yml",
+    "push_branch_excludes_prep_cloud-windows-historical-diagnostic.yml",
+    "push_branch_excludes_prep_cloud-windows-targeted-diagnostic.yml",
+    "push_branch_excludes_prep_native-source-auth.yml",
+    "push_branch_excludes_prep_private-postgres-source.yml",
+    "push_branch_excludes_prep_same-host-components-synthetic.yml",
+    "push_branch_excludes_prep_same-host-recovery-synthetic.yml",
+    "push_branch_excludes_prep_synthetic-fresh-cluster.yml"
+  ],
+  "construction_base_commit": "ab9aabca235dfc81076d83d00bc00d9a207a418f",
+  "construction_base_tree": "b0a484bc0abb5b0f5f618a71ceac3d5e8141c866",
+  "frozen_source_commit": "ff1d62e24aefba6628045578da85ff3fa3c32a06",
+  "frozen_source_tree": "1ea7207212b1ebe3fd1a9e4b6695d3b59e11239a",
+  "prior_ab9_focused_results_reused": {
+    "deselected": 40,
+    "passed": 230,
+    "rerun": false
+  },
+  "push_workflow_branch_checks": [
+    {
+      "path": ".github/workflows/ci.yml",
+      "push_branches": [
+        "main",
+        "master"
+      ]
+    },
+    {
+      "path": ".github/workflows/cloud-foundation-first-run.yml",
+      "push_branches": [
+        "cloud/costflow-foundation-20261001"
+      ]
+    },
+    {
+      "path": ".github/workflows/cloud-foundation.yml",
+      "push_branches": [
+        "cloud/windows-unsigned-activation-20261002"
+      ]
+    },
+    {
+      "path": ".github/workflows/cloud-perf-foundation-smoke.yml",
+      "push_branches": [
+        "cloud/costflow-foundation-20261001"
+      ]
+    },
+    {
+      "path": ".github/workflows/cloud-signing-native-rehearsal.yml",
+      "push_branches": [
+        "cloud/signing-native-ownership-activation-v4"
+      ]
+    },
+    {
+      "path": ".github/workflows/cloud-signing-root-rehearsal.yml",
+      "push_branches": [
+        "cloud/signing-root-rehearsal-activation-v7"
+      ]
+    },
+    {
+      "path": ".github/workflows/cloud-unsigned-product.yml",
+      "push_branches": [
+        "cloud/unsigned-product-activation-v5"
+      ]
+    },
+    {
+      "path": ".github/workflows/cloud-velopack-fixture.yml",
+      "push_branches": [
+        "cloud/velopack-fixture-activation-v3"
+      ]
+    },
+    {
+      "path": ".github/workflows/cloud-windows-acceptance.yml",
+      "push_branches": [
+        "cloud/windows-unified-activation-20261002"
+      ]
+    },
+    {
+      "path": ".github/workflows/cloud-windows-historical-diagnostic.yml",
+      "push_branches": [
+        "cloud/windows-coherent-guard-activation-20261003"
+      ]
+    },
+    {
+      "path": ".github/workflows/cloud-windows-targeted-diagnostic.yml",
+      "push_branches": [
+        "cloud/windows-targeted-guard-activation-20261003"
+      ]
+    },
+    {
+      "path": ".github/workflows/native-source-auth.yml",
+      "push_branches": [
+        "cloud/native-source-auth-qualify-20261002"
+      ]
+    },
+    {
+      "path": ".github/workflows/private-postgres-source.yml",
+      "push_branches": [
+        "cloud/private-postgres-qualify-20261002"
+      ]
+    },
+    {
+      "path": ".github/workflows/same-host-components-synthetic.yml",
+      "push_branches": [
+        "cloud/same-host-components-delivery-20261004"
+      ]
+    },
+    {
+      "path": ".github/workflows/same-host-recovery-synthetic.yml",
+      "push_branches": [
+        "cloud/same-host-recovery-path-qualify-20261003"
+      ]
+    },
+    {
+      "path": ".github/workflows/synthetic-fresh-cluster.yml",
+      "push_branches": [
+        "cloud/synthetic-fresh-cluster-qualify-20261002"
+      ]
+    }
+  ],
+  "python": "3.13.7",
+  "remaining_unknowns": [
+    "same-run bootstrap growth B",
+    "exact Supabase cold retained allocation and pull/extraction peak",
+    "COW content/snapshotter download and build transient peak",
+    "actual fixed NDK permissions and physical free-space reclaim",
+    "available immutable image cache on an already-operated COW runner",
+    "exact complete ten-service memory/PGDATA/WAL/runtime and teardown qualification"
+  ],
+  "result": "passed",
+  "schema": "costflow.ten-service.resource-ledger.validation.v1",
+  "scope": {
+    "ab9_ready_for_retry": false,
+    "actions_dispatches": 0,
+    "actual_sdk_access": false,
+    "docker_mutations": 0,
+    "documentation_only": true,
+    "full_suite_rerun": false,
+    "local_example_already_executed": true,
+    "native_ten_service_qualified": false,
+    "production_calls": 0,
+    "registry_requests_this_resource_audit": 0,
+    "runtime_workflow_image_and_test_changes": false
+  },
+  "stdlib_source_hash_recipe": "sha256((inspect.getsource(shutil.rmtree) + inspect.getsource(shutil._rmtree_safe_fd)).encode())",
+  "temporary_fixture": {
+    "cleanup": "separate reviewed literal manifest; no automatic cleanup change",
+    "expiry_date": "2026-10-12",
+    "path": "/workspace/costflow-resource-ledger-owned-example-jep24t15"
+  }
+}

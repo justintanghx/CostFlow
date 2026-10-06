@@ -1,0 +1,224 @@
+{
+  "schema": "costflow.public_root_native_outcome_public.v1",
+  "run": {
+    "id": 37167446084,
+    "url": "https://github.com/justintanghx/CostFlow/actions/runs/37167446084",
+    "attempt": 1,
+    "event": "push",
+    "actor": "justintanghx",
+    "triggering_actor": "justintanghx",
+    "conclusion": "success",
+    "created_at": "2026-10-04T01:15:17Z",
+    "completed_readback_updated_at": "2026-10-04T01:16:00Z",
+    "run_elapsed_seconds": 43,
+    "job_id": 111333249776,
+    "job_elapsed_seconds": 39,
+    "runner_label": "windows-2025",
+    "runner_image": "windows-2025-vs2026",
+    "runner_image_version": "20260925.250.1",
+    "job_count": 1,
+    "final_history_count": 1
+  },
+  "implementation": {
+    "commit": "308e01f9fc38ce9d7d9c5716a96ab825b6eee562",
+    "tree": "736d54b0a0808aa691d7b6f844d1b830ec6ec6ff"
+  },
+  "activation": {
+    "commit": "a3af2abe1f4705fc3b4d93591d7c1add34b6be18",
+    "tree": "0ed609de67c35545f28fa34e8a5718faf33b6295",
+    "ref": "refs/heads/cloud/signing-root-rehearsal-activation-v7",
+    "created_with_nonforced_normal_push": true,
+    "prepush_ref_absent": true,
+    "prepush_run_count": 0,
+    "postpush_history_count": 1
+  },
+  "proposal_sha256": "e7ff2c9be4fd4fd7715060e5569ed1d9c1ddaa8476423a8da41804f6bbbe5edb",
+  "enabled_approval_sha256": "08a1bdd1be3cee9ebb956d9d4e7b08945a154bfc45a9332dd62d5a72cda93604",
+  "allocation_sha256": "135a71efd369468aa0ebb6337fdb3e65a96273ab36838422bd8cccce63dd341c",
+  "workflow_sha256": "4bdb3c7a6fc14037ac5949632091d2550dc401fd22f6471b15f2813d90ace226",
+  "resource_scope": {
+    "runner": "windows-2025",
+    "max_jobs": 1,
+    "max_attempts": 1,
+    "job_minutes": 10,
+    "artifact_cap_bytes": 131072,
+    "retention_days": 1,
+    "actions_product_budget_usd": 0,
+    "stop_usage": "Yes",
+    "reservation_weighted_minutes": 20,
+    "run_weighted_minutes_estimate": 2,
+    "known_scope_remaining_minutes_estimate_after_run": 1479.7,
+    "estimate_is_actual_provider_billing": false,
+    "unobserved_account_and_other_repository_usage_excluded": true,
+    "paid_or_larger_runner_or_new_certificate": false
+  },
+  "artifact": {
+    "artifact_id": 11290386141,
+    "outer_bytes": 44204,
+    "outer_sha256": "a146b31af314a6aaa81e33fe7efc249539087839bc5ddf9797ff9737cbebaa4e",
+    "inner_bytes": 44066,
+    "inner_sha256": "c422b3926238c6d38af46c1579a6d0fb99f48caaab3e40d0e033edce027a945f",
+    "crc_passed": true,
+    "member_allowlist_passed": true,
+    "caps_passed": true,
+    "members": [
+      {
+        "name": "costflow-root-rehearsal.json",
+        "bytes": 605,
+        "sha256": "fb232d85863ff1bbdc0e9560c4dafd63d9f72e258522920fd506a04aac9ccb4d"
+      },
+      {
+        "name": "dialog-add.png",
+        "bytes": 18249,
+        "sha256": "398daf76041bf379ea203cfb0fb9b087ddc44ffcc7ca3952eb36cf0a20ffa663"
+      },
+      {
+        "name": "dialog-delete.png",
+        "bytes": 13577,
+        "sha256": "d0bcca6a01a5eea0d4311616453ac4595488cb7b7fc4afa5e2ec023ede9ec121"
+      },
+      {
+        "name": "observation.json",
+        "bytes": 10296,
+        "sha256": "74263de86671894e0d1f051dbf69a35f0ccb871d034267f46fb31075f122fe76"
+      },
+      {
+        "name": "supervisor.json",
+        "bytes": 757,
+        "sha256": "c762824e8981b43d3cc284dc29c11b86c10101457319d8ccf43b7ef2b1d4e7d4"
+      }
+    ],
+    "receipt_shared_validator_passed": true,
+    "expires_at": "2026-10-05T01:15:52Z",
+    "pngs_personally_viewed": true,
+    "public_receipt_same_as_job_log": true
+  },
+  "public_identity": {
+    "sha1": "87734B6EF04C407D3DC2E14906C8ECBEEAEB8EC4",
+    "issuer": "CN=CostFlow Internal CA, O=CostFlow, C=CN",
+    "subject": "CN=CostFlow Internal CA, O=CostFlow, C=CN",
+    "common_name": "CostFlow Internal CA",
+    "sha256": "5D4E6BA6D3BB0AC2A39E270874F3EA6A9AFA3239C05CB9D706583B0CBD44E5A9"
+  },
+  "native_add": {
+    "preexisting": false,
+    "created": true,
+    "mutation_known": true,
+    "native_succeeded": true,
+    "native_error": 0,
+    "returned_new_context_der_compared_exactly": true,
+    "post_add_snapshot_required_before_owned_marker": true,
+    "fresh_decision_predicates_passed": 18,
+    "attempt_reservations": 1,
+    "targeted_message_attempts": 1,
+    "targeted_message_completed": true
+  },
+  "native_owned_delete": {
+    "owned_context_proved": true,
+    "native_succeeded": true,
+    "native_error": 0,
+    "exact_operation_question": "Do you want to DELETE the following certificate from the Root Store?",
+    "fresh_decision_predicates_passed": 18,
+    "attempt_reservations": 1,
+    "targeted_message_attempts": 1,
+    "targeted_message_completed": true,
+    "same_bound_importer_and_process_start": true
+  },
+  "terminal_readback": {
+    "receipt": {
+      "mode": "Rehearse",
+      "scope": "CurrentUser/Root",
+      "abrupt_termination_proved": false,
+      "store_closed": true,
+      "approval_sha256": "08a1bdd1be3cee9ebb956d9d4e7b08945a154bfc45a9332dd62d5a72cda93604",
+      "introduced_absent": true,
+      "schema": "costflow.current_user_root_result.v1",
+      "baseline_preserved": true,
+      "passed": true,
+      "cleanup_confirmed": true,
+      "preexisting": false,
+      "created": true,
+      "root_sha256": "5d4e6ba6d3bb0ac2a39e270874f3ea6a9afa3239c05cb9d706583b0cbd44e5a9",
+      "core_exit_code": 0,
+      "promotion_allowed": false,
+      "release_qualified": false,
+      "native_codes": {
+        "delete": true,
+        "add": true,
+        "delete_error": 0,
+        "add_error": 0
+      },
+      "mutation_known": true
+    },
+    "supervisor": {
+      "consent_sent": true,
+      "schema": "costflow.public_root_supervisor_result.v1",
+      "confirmation_count": 2,
+      "cleanup_qualified": true,
+      "importer_stopped": true,
+      "release_qualified": false,
+      "wrapper_exit_code": 0,
+      "observer_stopped": true,
+      "observer_exit_code": 0,
+      "observer_ready": true,
+      "actual_importer_exit_code": 0
+    },
+    "shared_root_receipt_validator_passed": true,
+    "introduced_exact_der_absent": true,
+    "baseline_sha256_multiset_preserved": true,
+    "native_store_closed": true,
+    "observer_does_not_supply_cleanup_proof": true,
+    "observer_cleanup_qualified_field": false,
+    "cleanup_authority": "Pinned crypt32 owned-context implementation and its final native receipt; supervisor independently accepts child and observer terminal results"
+  },
+  "qualification": {
+    "native_public_root_add_and_owned_delete": true,
+    "introduced_absent": true,
+    "baseline_preserved": true,
+    "store_closed": true,
+    "root_cleanup": true,
+    "disposable_runner_currentuser_root_only": true,
+    "installed_product_or_upgrade": false,
+    "real_signing_custody": false,
+    "real_key_or_pfx": false,
+    "signing_or_timestamp": false,
+    "publisher_chain_or_revocation": false,
+    "outside_runner_trust": false,
+    "public_smartscreen_reputation": false,
+    "abrupt_termination_cleanup": false,
+    "release": false,
+    "promotion": false,
+    "production": false
+  },
+  "limits_of_evidence": [
+    "The run exercised only the reviewed public CA in this disposable CurrentUser/Root store; no real private material or product signing/installation/upgrade was performed.",
+    "Exact introduced-absence and baseline comparison are native snapshot results from the frozen owner implementation; this independent readback reopens and validates their emitted evidence, not a new query of the disposed runner.",
+    "Observer records targeted consent only and intentionally does not itself claim cleanup; the successful final native receipt plus terminal supervisor qualifies cleanup.",
+    "Unknown UI, uncertain input and consumed ref/run are never retried."
+  ],
+  "consumed": {
+    "v7": true,
+    "v7_rerun_allowed": false,
+    "v6_rerun_allowed": false,
+    "automatic_next_activation_authorized": false
+  },
+  "source_files_changed_by_outcome": false,
+  "projection": {
+    "source_commit": "958720ce32381046f654e509fac7dfa32787a791",
+    "source_path": "docs/signing-owner-approval/run-37167446084.json",
+    "source_sha256": "63a00d41f77e0d3fc0890aaaf8005b5d47eed8d8459807c07778c076aff9fbff",
+    "raw_native_identities_omitted": true,
+    "original_main_observation_supervisor_not_copied": true
+  },
+  "recovery_independent_readback": {
+    "provider_job_success": true,
+    "outer_bytes_sha256": true,
+    "outer_and_inner_crc": true,
+    "exact_member_allowlist_caps_sha256": true,
+    "original_receipt_byte_identity": true,
+    "both_public_ca_images_viewed": true,
+    "native_confirmation_predicates_and_reservations_checked": true,
+    "disposed_runner_store_requeried": false,
+    "new_native_execution": false
+  }
+}

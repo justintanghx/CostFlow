@@ -1,0 +1,109 @@
+{
+  "check_count": 43,
+  "checks": [
+    "source_S_committed_before_K",
+    "source_T_actual_git_tree",
+    "source_parent_blocked_a2eab",
+    "normal_preparation_branch",
+    "C_patch_exact_SHA256",
+    "C_patch_exact_reverse_check_without_mutation",
+    "source_change_scope_exact_five_C_files",
+    "source_blob_exact_scripts/phase9_synthetic_api_rehearsal.py",
+    "construction_retains_source_scripts/phase9_synthetic_api_rehearsal.py",
+    "source_blob_exact_scripts/ten_service_cloud_ci.py",
+    "source_blob_exact_tests/test_phase9_synthetic_api_rehearsal.py",
+    "construction_retains_source_tests/test_phase9_synthetic_api_rehearsal.py",
+    "source_blob_exact_tests/test_review_failure_transport.py",
+    "construction_retains_source_tests/test_review_failure_transport.py",
+    "source_blob_exact_tests/test_ten_service_recipes.py",
+    "construction_retains_source_tests/test_ten_service_recipes.py",
+    "K_tuple_exact_new_S_and_actual_T",
+    "K_code_only_tuple_change_from_S",
+    "frozen_source_controller_helper_exact_runtime_evidence_diagnostics",
+    "frozen_source_controller_helper_exact_runtime_failure_metadata",
+    "frozen_source_controller_helper_exact_public_diagnostic",
+    "frozen_source_controller_helper_exact_run",
+    "S_receipt_exception_evidence_transport_present",
+    "S_reducer_and_public_helper_keep_receipt_diagnostic",
+    "unchanged_.github/workflows/ten-service-cloud-rehearsal.yml",
+    "unchanged_scripts/storage_lifecycle_audit.py",
+    "unchanged_scripts/real_auth_stack.py",
+    "unchanged_tests/test_ten_service_cloud_ci.py",
+    "unchanged_tests/test_ten_service_cloud_cleanup.py",
+    "unchanged_business_api/requirements.txt",
+    "unchanged_admin_service/requirements.txt",
+    "unchanged_ai_gateway/requirements.txt",
+    "evidence_copy_exact_reviewed.patch",
+    "evidence_copy_exact_source-validation.json",
+    "evidence_copy_exact_source-focused-junit.xml",
+    "evidence_copy_exact_construction-binding-junit.xml",
+    "zero_skip_passed_source-focused-junit.xml",
+    "zero_skip_passed_construction-binding-junit.xml",
+    "first_environment_failure_snapshot_preserved",
+    "root_device_test_directory_real",
+    "five_worktrees",
+    "saved_e7_preserved",
+    "Python3137_preserved"
+  ],
+  "construction_controller_sha256": "08b1ba7341de74ac62a648d67758ba6d2cdf134f7490d1da1bb9d1267645089a",
+  "construction_parent_S": "5f3e795c74d1c204962a1bcda9ef5355370b24f9",
+  "files": {
+    "README.md": {
+      "bytes": 4346,
+      "sha256": "eecb95fcca2643d31f9c0eca8133842f8f038724beee0efb30343258cabf5ac4"
+    },
+    "candidate-bindings.json": {
+      "bytes": 3500,
+      "sha256": "336df16d734559a1a9bc66b6c50765057c79c6a9e16a50f2566c0c3d18921b8f"
+    },
+    "construction-binding-junit.xml": {
+      "bytes": 7037,
+      "sha256": "190c0fd45ed8e72911421d64395b83988da23564d23cf56c2162eeb9b149920a"
+    },
+    "reviewed.patch": {
+      "bytes": 12145,
+      "sha256": "5935dbaa06997dddb2d17e46a723891ddceab8795be3c6595bbbf3dfaff81493"
+    },
+    "source-focused-junit.xml": {
+      "bytes": 30056,
+      "sha256": "748e7d81654134f30c44ae2422c09ebcaa56409b28b5c65a9d79cf217cc43b5d"
+    },
+    "source-validation.json": {
+      "bytes": 2135,
+      "sha256": "821dfad6cfa40f0f52830d97104676e6f05a6e145713060b7adbe875adcb6ea0"
+    }
+  },
+  "full_or_native_rerun": false,
+  "independent_review_pending": true,
+  "initial_environment_attempt": {
+    "errors": 0,
+    "failures": 6,
+    "passed": 139,
+    "reason": "tmpfs_fixture_target_refused_root_device_guard_before_tested_branches",
+    "skipped": 0,
+    "tests": 145
+  },
+  "native_ten_service_qualified": false,
+  "production_recovery_qualified": false,
+  "schema": "costflow.ten_cloud.C_transport_patch_seal.v1",
+  "source_commit_S": "5f3e795c74d1c204962a1bcda9ef5355370b24f9",
+  "source_tree_T": "d21f0ee058cd90bd3e2e12f04b772c1b24f4579a",
+  "tests": [
+    {
+      "deselected": 273,
+      "errors": 0,
+      "failures": 0,
+      "file": "source-focused-junit.xml",
+      "skipped": 0,
+      "tests": 145
+    },
+    {
+      "deselected": 0,
+      "errors": 0,
+      "failures": 0,
+      "file": "construction-binding-junit.xml",
+      "skipped": 0,
+      "tests": 17
+    }
+  ]
+}

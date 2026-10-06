@@ -1,0 +1,42 @@
+{
+  "python_version": "3.12.15",
+  "pip_version": "25.0.1",
+  "index_host": "pypi.org",
+  "path_category": "/simple/fastapi/",
+  "uri_has_userinfo_or_query": false,
+  "public_read_operation_attempts": 1,
+  "automatic_http_retries": 0,
+  "dns": [
+    {
+      "host": "proxy",
+      "port": 8080,
+      "resolved": false,
+      "error_class": "gaierror",
+      "errno": -3,
+      "category": "EAI_AGAIN"
+    }
+  ],
+  "http_status": null,
+  "certificate_validation_error": null,
+  "explicit_permission_rejection": false,
+  "actual_pip_index_host": "pypi.org",
+  "pip_extra_index_count": 0,
+  "pip_trusted_host_count": 0,
+  "pip_cert_path_exists": true,
+  "tls_check_hostname": true,
+  "tls_verify_mode": 2,
+  "status": "failed",
+  "error_class": "gaierror",
+  "stage": "dns",
+  "dns_error_errno": -3,
+  "dns_error_category": "EAI_AGAIN",
+  "output": "/workspace/costflow-admin-pypi-diagnosis-20261005-kohone23",
+  "container_name": "costflow-admin-pypi-probe-32a67ad7c8b74efda04f1b047caa206e",
+  "base_image_id": "sha256:414a398990af718f018ff9c23cea0e7489b7986eb54f2b1d7cc874c99ebc7364",
+  "base_digest": "python@sha256:02108f5d322dd89f1c9e552442c25acb0543dfdbc455693a5599624f20d9155d",
+  "ca_sha256": "43e169bf3454bc74c12d3df8c1403f0b4e7da135bf5959f8ab31eb634896bf73",
+  "expires": "2026-10-12",
+  "incremental_spending": 0,
+  "container_absent": true,
+  "volumes": 0
+}

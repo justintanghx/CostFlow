@@ -1,0 +1,46 @@
+{
+  "actions_mutation": false,
+  "base_construction": "4e345e8e35461290ef3a35ea44bb84bed2222692",
+  "construction_binding_tests": {
+    "deselected": 181,
+    "errors": 0,
+    "failed": 0,
+    "passed": 17,
+    "skipped": 0
+  },
+  "controls": {
+    ".github/workflows/ten-service-cloud-rehearsal.yml": "c5768603ca46a399dfbdb565b737646b781883d607c4e7081d34e7da3fe5f4c7",
+    "scripts/storage_lifecycle_audit.py": "b9a43c05e9d8736d7f8072f12901a7351e9b523b21148a65b550c44e69520c30"
+  },
+  "fixed_identifiers_tested_twice": 1860,
+  "focused_tests": {
+    "deselected": 329,
+    "errors": 0,
+    "failed": 0,
+    "passed": 189,
+    "skipped": 0
+  },
+  "independent_review": "pending_for_new_S_T_K",
+  "new_image_pull": false,
+  "paid_resource_created": false,
+  "production_call": false,
+  "python_version": "3.13.7",
+  "qualification": {
+    "complete_ten_service": false,
+    "exact_supabase_current_startup": false,
+    "real_production_recovery": false
+  },
+  "ruff": "passed",
+  "scratch_expiry_days": 7,
+  "source_S": "7fca13bec2bfec8629fcfbc04f9713c1c492601f",
+  "source_files": {
+    "scripts/phase9_synthetic_api_rehearsal.py": "2047acbd1f33198d86cd964c48fcdd30fed43306782c90855623fa624455a13e",
+    "scripts/real_auth_stack.py": "b123eab9994e287f7081c3c9216ffaaf79f7fa887be7ee9cb65222cd5caca416",
+    "scripts/ten_service_cloud_ci.py": "aae5b75113e928db67895aaca125bc120887d8d55765a6848a206beffdf60a9c",
+    "tests/test_phase9_synthetic_api_rehearsal.py": "834f04ee2ce8325f14201d7824f4d9b9ed17b4f50632c480eb97a3b8142d4352",
+    "tests/test_real_auth_stack.py": "46932674ab6f832e44fab709f13573c0f8f3991d446a42c06e3442313a2773b0",
+    "tests/test_ten_service_cloud_ci.py": "503416a8b6ed801d326d0c7e721c22fec2115f485cd4d6e6e8c754ea8233bd11"
+  },
+  "source_tree_T": "26ca03c0b67892af48601cc8fa452e28ad911af6",
+  "whitespace": "passed"
+}

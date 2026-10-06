@@ -1,0 +1,23 @@
+{
+  "activation_performed": false,
+  "approved": false,
+  "artifact_bytes_reservation": null,
+  "artifact_retention_days": 1,
+  "attempts_at_most": 1,
+  "budget_review_utc": null,
+  "consumed_refs_preserved": [
+    "refs/heads/cloud/same-host-components-qualify-20261004",
+    "refs/heads/cloud/same-host-components-repaired-20261004"
+  ],
+  "free_minutes_reservation": null,
+  "future_execution_requires_new_explicit_parent_acceptance": true,
+  "max_incremental_usd": 0,
+  "maximum_artifact_bytes": 131072,
+  "parent_review_sha256": null,
+  "production_inputs_allowed": false,
+  "proposed_activation_ref": "refs/heads/cloud/same-host-components-template0-20261004",
+  "schema": "costflow.synthetic_template0_components_approval_template.v1",
+  "source_commit": null,
+  "source_tree": null,
+  "timeout_minutes": 15
+}

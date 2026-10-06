@@ -1,0 +1,41 @@
+{
+  "actual_sdk_access": false,
+  "docker_mutations": 0,
+  "expiry_date": "2026-10-12",
+  "fixture_base": "/workspace/costflow-resource-ledger-owned-example-jep24t15",
+  "ordinary_replacement": {
+    "both_original_and_replacement_payloads_preserved": true,
+    "delete_called": false,
+    "failed_capture_is_retained_not_overwritten": true
+  },
+  "production_calls": 0,
+  "python": "3.13.7",
+  "qualification": false,
+  "rmtree_avoids_symlink_attacks": true,
+  "schema": "costflow.stdlib_owned_directory_example.v1",
+  "stdlib_rmtree_source_sha256": "c9432be279d8c6c6fbde6c0a79a4ffa34e9788f5fc2d84d2f8a7b3109169bc87",
+  "synthetic_only": true,
+  "top_symlink": {
+    "standard_rmtree_rejected": true,
+    "target_preserved": true
+  },
+  "valid_owned_directory": {
+    "apparent_regular_bytes": 21139184,
+    "entries": 11,
+    "external_symlink_target_preserved": true,
+    "identity": {
+      "device": 27,
+      "gid": 1000,
+      "inode": 1738414,
+      "mode": 448,
+      "uid": 1000
+    },
+    "measured_allocated_bytes": 4399104,
+    "observed_free_increase_bytes": 4399104,
+    "per_leaf_deletion_log": false,
+    "root_free_after_bytes": 20868370432,
+    "root_free_before_bytes": 20863971328,
+    "selected_and_captured_absent": true,
+    "selected_literal_version": "29.0.14206865"
+  }
+}

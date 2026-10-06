@@ -1,0 +1,59 @@
+{
+  "attempt_consumed": true,
+  "component_process_executed_successfully": true,
+  "control_flow_inferences": {
+    "all_named_check_flags_checked": true,
+    "basis": "Frozen main returns0 only for receipt.status=passed; reached validator line439 means preceding passed checks, clean baselines and metadata validation passed. Full receipt was not retrieved.",
+    "cases": {
+      "components_positive": {
+        "databases_checked": 2,
+        "exit_code_checked": 0,
+        "expectation_passed": true,
+        "file_members_checked": 6,
+        "owned_cleanup_and_reserve_checked": true,
+        "sequence_drift_injections_checked": 2
+      },
+      "corrupt_secondary_dump": {
+        "error_code_checked": "component_database_restore_failed",
+        "exit_code_checked": 2,
+        "expectation_passed": true,
+        "owned_cleanup_and_reserve_checked": true,
+        "successful_primary_target_only_checked": true
+      },
+      "late_primary_oracle_drift": {
+        "error_code_checked": "component_independent_oracle_mismatch",
+        "exit_code_checked": 2,
+        "expectation_passed": true,
+        "owned_cleanup_and_reserve_checked": true
+      }
+    },
+    "clean_fixture_graphql_counts_checked_zero": true,
+    "owned_container_cleanup_flag_checked": true,
+    "three_complete_bounded_toc_summaries_and_catalog_checked": true,
+    "two_template0_clean_baselines_checked": true
+  },
+  "direct_observations": [
+    "GitHub reports one standard ubuntu-24.04 job, attempt1,134seconds",
+    "qualification step succeeded",
+    "receipt validator reached SQL journal contract and failed",
+    "artifact upload skipped and artifact list empty"
+  ],
+  "full_stack_qualified": false,
+  "native_pipeline_or_evidence_acceptance_qualified": false,
+  "new_native_attempt_requires_separate_authorization": true,
+  "offhost_transfer_performed": false,
+  "old_run_rerun_performed": false,
+  "production_backup_restore_qualified": false,
+  "production_data_used": false,
+  "schema": "costflow.components_native_evidence_limits.v1",
+  "source_commit": "d173806ac892040542205d6d73c7b28f26150266",
+  "source_tree": "a83eadc615438b40c8d3607c36c65ca39bc0c42e",
+  "terminal_receipt_available": false,
+  "unavailable_actual_receipt_values": [
+    "bootstrap pg_graphql version/owner and wrapper membership/signature",
+    "actual three dump/TOC hashes,sizes,entry counts and selected bootstrap lines",
+    "actual per-step SQL/client returncodes,stderr and SQLSTATE",
+    "actual capacity/PGDATA/receipt-size values",
+    "full individual cleanup records"
+  ]
+}

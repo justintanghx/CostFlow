@@ -1,5 +1,11 @@
 # Dedicated Tencent read-only client
 
+The [current operations handoff](READ_ONLY_HOST_INVENTORY.md#latest-fixed-control-plane-read--2026-10-06)
+records the successful October6 fixed three-query read through the existing
+optional runtime. Its raw allowlisted response remains private outside Git.
+The implementation/setup evidence below retains its earlier no-live-call scope;
+the new read grants no DB, file, backup, TAT execution or OneDrive access.
+
 `scripts/tencent_readonly.py` preserves the previously verified SDK connection
 as standalone optional ops tooling. It does not import CostFlow or alter its
 application requirements, cloud locks, deployment scripts, firewall or policy.

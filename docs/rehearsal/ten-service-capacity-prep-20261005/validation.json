@@ -1,0 +1,65 @@
+{
+  "actual_owned_file_fixture": {
+    "confirmed_deleted_entries": 35,
+    "docker_source_and_root_free_inputs": "explicit_models",
+    "native_filesystem_operations": true,
+    "native_ten_service_qualified": false,
+    "pending_entries": 0
+  },
+  "checks": {
+    "actual_git_source_binding": "passed",
+    "actual_no_site_isolated_stdlib_startup": "passed",
+    "compile": "passed",
+    "deselected": 40,
+    "failures": 0,
+    "focused_passed": 205,
+    "ruff": "passed",
+    "same_device_bind_mount_refusal": "passed",
+    "whitespace": "passed",
+    "workflow_embedded_python": "passed",
+    "workflow_structure": "passed"
+  },
+  "diagnostic_parent": "2fd6cf518de17dfeef7768c519cef1a502de4596",
+  "hosted_preparation_limits": {
+    "address_space_bytes": 268435456,
+    "artifact_allowance_required_bytes": 2097152,
+    "metadata_allowance_bytes": 67108864,
+    "planning_target_bytes": 19864223744,
+    "retention_days": 1,
+    "root_admission_bytes": 13958643712,
+    "root_reserve_bytes": 8589934592,
+    "sdk_public_manifest_max_bytes": 524288,
+    "summary_max_bytes": 65536,
+    "work_seconds": 60
+  },
+  "native_ten_service_qualified": false,
+  "preparation_actions": {
+    "actual_docker_mutations": 0,
+    "dispatches": 0,
+    "hosted_sdk_deletions": 0,
+    "incremental_usd": 0,
+    "integration_ref_mutations": 0,
+    "production_calls": 0,
+    "sdk_measurement_only_jobs": 0
+  },
+  "production_recovery_qualified": false,
+  "python_312_validation": "syntax_only_hosted_interpreter_not_executed",
+  "python_saved": "3.13.7",
+  "python_system_actual": "3.13.5",
+  "schema": "costflow.ten_cloud_capacity_validation.v1",
+  "sha256": {
+    ".github/workflows/ten-service-cloud-rehearsal.yml": "049f31d930b5d0d0c147a155efb066c0f0b28d9563b666d9505c4c9a5949eca5",
+    "deployment/server-reference/TEN_SERVICE_MANUAL_WORKFLOW.md": "22162a1fd214bbe4453c2997c15a2aab9cc66d117fabf82febc2d7c0e7a25a2e",
+    "docs/rehearsal/ten-service-capacity-prep-20261005/README.md": "fe9752c29ef751c6774c3c8ef326e7ded0cbf001c2d57861193ede5c0c5b2ad3",
+    "docs/rehearsal/ten-service-capacity-prep-20261005/focused-junit.xml": "11c13246334f9045cb5611d18e7eb3ccbca9bbc9a56c80b339e7c86aa83654d9",
+    "docs/rehearsal/ten-service-capacity-prep-20261005/synthetic-host-model-owned-files-manifest.json.gz": "eb51562d3fb77979cbbafe5e4fa1d9a0feffe591ffc3ce0df14e459570ad65cf",
+    "docs/rehearsal/ten-service-capacity-prep-20261005/synthetic-host-model-owned-files-summary.json": "dd4bd31068e7098abc4b392027d8318ef41bcc40b4e644893da187ecfd47dd89",
+    "scripts/storage_lifecycle_audit.py": "0332d935a2afdc03af271481fe40e77adb48b9f6f8476b01126c6736ca075594",
+    "scripts/ten_service_cloud_ci.py": "19cf05e05ff958de7dd2e861161a71d2736c4bb1306822dcc6356a43a361a853",
+    "tests/test_ten_service_cloud_ci.py": "315c8e3606e2f1d8033382993897190d070df06764fa67bfa177f981187e5e6a",
+    "tests/test_ten_service_cloud_cleanup.py": "01358322257ffa9e3c5a733afc203fd5194ca0295432783068c06e020f6d9eb5"
+  },
+  "source_commit": "ff1d62e24aefba6628045578da85ff3fa3c32a06",
+  "source_tree": "1ea7207212b1ebe3fd1a9e4b6695d3b59e11239a",
+  "test_output_expires": "2026-10-12"
+}

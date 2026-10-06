@@ -1,0 +1,217 @@
+{
+  "actual_workflow_outcomes_external_binding": "passed",
+  "application_startup_or_migrations_run": false,
+  "bootstrap_graphql_catalog": {
+    "extension": {
+      "name": "pg_graphql",
+      "owner": "supabase_admin",
+      "version": "1.5.11"
+    },
+    "routine_count": 1,
+    "routines": [
+      {
+        "arguments": "\"operationName\" text, query text, variables jsonb, extensions jsonb",
+        "extension": "pg_graphql",
+        "owner": "supabase_admin"
+      }
+    ]
+  },
+  "cases": {
+    "components_positive": {
+      "cleanup": "passed",
+      "component_failure": null,
+      "components": {
+        "databases": 2,
+        "file_members": 6,
+        "plan_sha256": "6ff1fbbf4ff6b5633bd8400c5d02052170be03dc3b90dc6116013af889f1cbbf",
+        "startup_or_migrations_run": false,
+        "status": "components_restored_and_oracles_matched"
+      },
+      "errno": null,
+      "error_code": null,
+      "events": {
+        "late_oracle_drift_injected": false,
+        "observed_restored_pgdata_bytes": 56505844,
+        "sequence_drift_injections": 2,
+        "successful_restore_targets": [
+          "costflow_restore_postgres",
+          "costflow_restore_supabase"
+        ]
+      },
+      "exception_type": null,
+      "exit_code": 0,
+      "expectation": "passed",
+      "failure_stage": null,
+      "owned_cleanup_and_reserve_verified": true,
+      "status": "database_diagnostic_passed"
+    },
+    "corrupt_secondary_dump": {
+      "cleanup": "passed",
+      "component_failure": {
+        "database_ordinal": 2,
+        "operation": "restore_dump",
+        "returncode": 1,
+        "sqlstate": null,
+        "stage": "database",
+        "stderr_bytes": 60
+      },
+      "components": null,
+      "errno": null,
+      "error_code": "component_database_restore_failed",
+      "events": {
+        "late_oracle_drift_injected": false,
+        "sequence_drift_injections": 1,
+        "successful_restore_targets": [
+          "costflow_restore_postgres"
+        ]
+      },
+      "exception_type": "RestoreFailure",
+      "exit_code": 2,
+      "expectation": "passed",
+      "failure_stage": "restore_components",
+      "owned_cleanup_and_reserve_verified": true,
+      "status": "blocked"
+    },
+    "late_primary_oracle_drift": {
+      "cleanup": "passed",
+      "component_failure": {
+        "database_ordinal": 1,
+        "input_bytes": 1441,
+        "input_sha256": "610c334de9ccc04780f8c9ff9232ce7fa0d645f9288649c1b29b90a516965114",
+        "operation": "database_oracle_final",
+        "returncode": 0,
+        "sqlstate": null,
+        "stage": "final_readback",
+        "stderr_bytes": 0
+      },
+      "components": null,
+      "errno": null,
+      "error_code": "component_independent_oracle_mismatch",
+      "events": {
+        "late_oracle_drift_injected": true,
+        "sequence_drift_injections": 2,
+        "successful_restore_targets": [
+          "costflow_restore_postgres",
+          "costflow_restore_supabase"
+        ]
+      },
+      "exception_type": "RestoreFailure",
+      "exit_code": 2,
+      "expectation": "passed",
+      "failure_stage": "restore_components",
+      "owned_cleanup_and_reserve_verified": true,
+      "status": "blocked"
+    }
+  },
+  "checks": {
+    "exact_image_id": true,
+    "native_clean_template0_sources": true,
+    "native_files_and_final_tree": true,
+    "native_globals_oracle": true,
+    "native_late_oracle_failure_cleanup": true,
+    "native_pg_restore_failure_cleanup": true,
+    "native_sequence_replay_after_injected_drift": true,
+    "native_two_database_oracles": true
+  },
+  "diagnostic_event_count": 127,
+  "diagnostic_events_dropped": 133,
+  "diagnostic_limits": "redundant command/stage display bounded; strict SQL journal and required case/catalog/TOC/cleanup values retained",
+  "dump_toc_summaries": {
+    "_supabase": {
+      "dump_bytes": 3972,
+      "dump_sha256": "fc23fa79ec47ddadcd9d65fcf97584864d3f6ba9cb049a133620ae04c7c09e26",
+      "entry_count": 10,
+      "graphql_wrapper_acl_count": 0,
+      "graphql_wrapper_definition_count": 0,
+      "pg_graphql_extension_count": 0,
+      "selected_public_graphql_entries": [],
+      "sql_or_data_rows_recorded": false,
+      "toc_bytes": 897,
+      "toc_sha256": "34ab4f86d883de2fb9ff21270694c82796b7ed46b56766758acfdb3e8e613905"
+    },
+    "bootstrap": {
+      "dump_bytes": 81432,
+      "dump_sha256": "60c7bc98e7fe6be9ecc8bac2f1ac85fe9a84aa5567462fb4a7f16953515e27de",
+      "entry_count": 198,
+      "graphql_wrapper_acl_count": 1,
+      "graphql_wrapper_definition_count": 0,
+      "pg_graphql_extension_count": 1,
+      "selected_public_graphql_entries": [
+        "3655; 0 0 ACL graphql_public FUNCTION graphql(\"operationName\" text, query text, variables jsonb, extensions jsonb) supabase_admin",
+        "7; 3079 16673 EXTENSION - pg_graphql "
+      ],
+      "sql_or_data_rows_recorded": false,
+      "toc_bytes": 16048,
+      "toc_sha256": "8a93cf8f631b51be105cf3206e51b2a2a5b50f00634d48b1a96c97d14aabeac6"
+    },
+    "postgres": {
+      "dump_bytes": 3954,
+      "dump_sha256": "d2488e555a8a48af421f1302e6aa9a2a94e21d2c5c1e586221d869d9941e4a52",
+      "entry_count": 10,
+      "graphql_wrapper_acl_count": 0,
+      "graphql_wrapper_definition_count": 0,
+      "pg_graphql_extension_count": 0,
+      "selected_public_graphql_entries": [],
+      "sql_or_data_rows_recorded": false,
+      "toc_bytes": 895,
+      "toc_sha256": "2513ea5d77e50d8cfc8576f32333e734cdd7a38a9b842881f717e2b0c75b9a43"
+    }
+  },
+  "evidence": "actual bytes retrieved from artifact11302037026; no PG17 substitution",
+  "full_stack_qualified": false,
+  "native_components_qualified": true,
+  "native_raw_validator": "passed",
+  "observed_source_pgdata_bytes": 56552038,
+  "offhost_transfer_performed": false,
+  "owned_container_cleanup": true,
+  "private_files_disposal": "ephemeral VM teardown; teardown not observed",
+  "production_backup_restore_qualified": false,
+  "production_paths_qualified": false,
+  "schema": "costflow.synthetic_components_actual_observations.v1",
+  "source_and_tree_external_binding": "passed",
+  "source_fixture_baselines": {
+    "_supabase": {
+      "event_triggers": 0,
+      "extensions": [
+        "plpgsql"
+      ],
+      "relations": 0,
+      "routines": 0,
+      "schemas": [
+        "public"
+      ],
+      "types": 0
+    },
+    "postgres": {
+      "event_triggers": 0,
+      "extensions": [
+        "plpgsql"
+      ],
+      "relations": 0,
+      "routines": 0,
+      "schemas": [
+        "public"
+      ],
+      "types": 0
+    }
+  },
+  "sql_journal_event_count": 88,
+  "sql_journal_sha256": "cf389f9c06a9b2bd847256112ee24563e0aeac95fd1ac685259ab1a5ad19e1a0",
+  "sql_nonzero_events": [
+    {
+      "case": "corrupt_secondary_dump",
+      "database_ordinal": 2,
+      "operation": "restore_dump",
+      "returncode": 1,
+      "sqlstate": null,
+      "stage": "database",
+      "stderr": "pg_restore: error: unsupported version (0.0) in file header\n",
+      "stderr_bytes": 60,
+      "stderr_policy": "bounded_synthetic_allowlist",
+      "stderr_truncated": false,
+      "step": 62
+    }
+  ],
+  "sqlstate_observation": "all retained journal SQLSTATE values are null; do not invent a SQLSTATE for pg_restore archive-header rejection or successful-query oracle mismatch",
+  "vm_teardown_observed": false
+}

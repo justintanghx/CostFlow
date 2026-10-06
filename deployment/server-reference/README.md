@@ -1,17 +1,88 @@
 # Parameterized server rebuild reference
 
+The [single latest qualification entry](../../docs/CLOUD_FULL_PLAN_STATUS.md#latest-qualification-native-ten-service-synthetic-chain)
+now accepts native ten-service **synthetic** run37412719979, including current-run
+protocol/SQL/TLS/worker/retention oracles and first cleanup. No further rerun is
+planned. Earlier partial startup/CI-pending paragraphs below are dated history;
+they do not override this accepted result. Production reference flags stay inert.
+The [existing owner recovery page](OWNER_RECOVERY_SETUP.md#read-only-recovery-inventory--2026-10-06)
+records the successful fixed control-plane read, consumed TAT/OneDrive evidence,
+one repaired offline source-hash binding and the remaining real recovery inputs.
+
+Latest measured server facts are in the
+[2026-10-05 fixed host report and minimum recovery-gap analysis](../../docs/rehearsal/live-host-report-20261005/README.md),
+linked from the [single operations handoff](../../docs/READ_ONLY_HOST_INVENTORY.md#latest-accepted-on-demand-observation--2026-10-05).
+The existing fixed read route succeeded at **04:26:37 UTC** with ten running
+containers. Exact image IDs and resources are now inspectable; metadata coverage,
+RepoDigests/platform, configuration, DB/migration state and restore/deployment
+parity remain unverified. No production input or execution gate in the inert
+reference is populated by this observation. Its snapshot fails the existing full
+ten-service deployment floors (15 GiB free and at most 65% usage). Those floors
+do not gate read-only metadata or decide bounded single-database restore
+feasibility; that path uses measured decode/PGDATA peaks and memory load with
+accepted per-operation reserves, unchanged isolation and $0 new resource spend.
+
 This repository now carries the runtime definition inputs for the observed
 five-service Supabase core and CostFlow's Business, Admin, AI, projection and
 retention services. `runtime.reference.json` is an **inert definition**, not
 Compose and not a deployment command. All services are disabled; every external
 production parameter is null; production parity and execution readiness remain unverified.
 
-A complete executable Compose cannot yet be truthfully generated: the active
-source Compose/overlays, image digests, effective environment, persistent mounts,
+A production-equivalent Compose cannot yet be claimed: active source
+Compose/overlays, image digests, effective environment, persistent mounts,
 network/TLS policies, legacy schema baseline and resource constraints have not
-been read. The validator never renders or starts containers, connects to a DB,
-reads environment/credential stores, resolves secret locators or writes settings.
-Filling these inputs or placing this file on a server does not grant execution.
+been read. The default validator reads repository references only. The optional
+private offline resolver writes reviewed staging Compose without reading target
+env/config contents or invoking Docker, DB, credential stores or the server.
+Filling inputs or placing the output on a server grants no execution authority.
+
+The later [actual synthetic cloud startup record](../../docs/rehearsal/synthetic-staging-startup-20261005/README.md)
+qualifies eight canonical service processes across serial phases, using an
+explicitly different ordinary PG15.8 support DB. Supabase PG image acquisition
+and Admin's fixed package index remain blocked. It records real health, strict
+API readiness, Auth/pooler migrations, retention and partial projection results,
+plus exact cleanup and failed disk/PID1 deadline assumptions. Separate corrected
+deadline probes do not retroactively qualify the earlier service lifetimes or
+make the ten-service target ready. Production gates and reference flags remain
+unchanged.
+
+The separate [bounded projection fixture follow-up](../../docs/rehearsal/synthetic-projection-fixture-20261005/README.md)
+uses one cached ordinary PG15.8 and preserved native Python3.13.7. The retained
+empty-FLOW builder, four-job bootstrap and five real import jobs now complete;
+SQL and provider project-summary readback agree on50.00. This closes the fixture
+prerequisite only. Original image identities, Supabase/Admin blockers and failed
+deadline/disk assumptions remain distinct. All temporary resources were removed.
+
+An [authorized one-attempt Admin build using the portable official-PyPI default](../../docs/rehearsal/admin-pypi-startup-20261005/README.md)
+subsequently reached the dependency step but failed with an empty FastAPI
+candidate set. Its log does not identify an HTTP/policy/DNS/TLS cause. No retry,
+Admin process or acceptance followed; exact cleanup restored the baseline.
+The previous Tsinghua403 and this unclassified failure remain distinct. Source
+portability was implemented, while that attempt did not qualify Admin startup.
+
+The [bounded same-source diagnosis and corrected Admin startup](../../docs/rehearsal/admin-pypi-diagnosis-20261005/README.md)
+then identified Docker proxy-host DNS `EAI_AGAIN`, before CONNECT/TLS/HTTP.
+Per-build addressing used the normal native-resolved endpoint of that same
+approved proxy; no daemon/domain/trust policy changed. One corrected official
+PyPI build passed and the actual isolated synthetic Admin process returned
+health200, missing-authorization401 and docs/openapi404. Earlier failure records
+remain intact. Nine canonical service processes have now been observed across
+serial phases; exact Supabase PG remains unqualified. The new local image has
+no RepoDigest and was removed after checks. Full auth, simultaneous ten-service
+Compose/TLS, real-data recovery, production capacity and deploy/rollback gates
+remain unqualified; reference execution flags are unchanged.
+
+The [existing CI resource and ten-service acceptance plan](TEN_SERVICE_CI_ACCEPTANCE.md)
+now binds a successful exact PG pull in the retained Linux job to a proposed
+future serial acceptance stage. It adds read-only observation/snapshot and
+private-record consistency modes and an explicit current-run ten-service
+executor to the existing synthetic API rehearsal entry. The executor performs
+protocol/SQL/worker checks and retained owned cleanup; its native CI run remains
+pending. The [single-DB worksheet](SINGLE_DB_RESOURCE_PLAN.md) separately budgets
+the existing175MB object's retrieval, decode and one-DB diagnostic phases.
+The old CI job is completed/cancelled; fresh COW storage, free space, cgroup
+headroom, included minutes and current-run protocol/cleanup evidence remain
+required. No new CI stage was activated and no ten-service acceptance is claimed.
 
 ## What is defined and checked
 
@@ -37,7 +108,7 @@ from [Supabase commit 43ffe6b](https://github.com/supabase/supabase/tree/43ffe6b
 They supply reviewable DB role/settings and pooler initialization, pooler tenant
 configuration, Kong declarations/entrypoint, and Compose service/health examples.
 That upstream commit defaults to PG17/Envoy and newer Auth/REST/Kong/Supavisor;
-only its PG15 override matches the observed PostgreSQL tag. Compatibility of the
+only its PG15 override matches the observed PostgreSQL tag. Production compatibility of the
 other templates with the observed versions is unverified. **Do not run the
 archived Compose, initialization SQL, pooler eval or gateway entrypoint.** Its
 additional Studio/Storage/Realtime routes are examples, not a claim that those
@@ -49,6 +120,7 @@ Use the existing locked Python environment for this read-only contract check:
 ```bash
 python -B scripts/server_rebuild_reference.py
 python -B scripts/server_rebuild_reference.py --synthetic-plan
+python -B scripts/server_rebuild_reference.py --recovery-audit
 ```
 
 Exit 0 means the inert definition and repository file hashes are valid. The
@@ -57,7 +129,17 @@ result still says `ready=false`, `execution_supported=false` and
 `--synthetic-plan` shows nonsecret settings and generation recipes; it neither
 generates credentials nor runs the component or any service.
 Modified artifacts, missing references, cycles, enabled services, populated input
-values or acceptance claims fail closed. There is no `--apply` or renderer.
+values or acceptance claims fail closed. There is no `--apply`. The optional
+[private offline staging resolver](STAGING_RESOLUTION.md) derives an incomplete
+binding with `--staging-template` and writes reviewed ten-service Compose JSON
+with `--resolve-staging`; it invokes no Docker/server and grants no execution.
+The recovery audit lists source/build/dependency hashes, configuration and secret
+locator names, per-service migration prerequisites and the repository default
+backup route's gaps. It never reads installed scripts, credentials or the server.
+Use the [single deferred operator package](../../docs/rehearsal/daily-diagnostic-owner-update-proposal-20261003/README.md)
+for the preserved Content update and resource worksheet. The current
+[one-page owner setup](OWNER_RECOVERY_SETUP.md) consolidates actual-production
+barriers, exact future verification and what becomes autonomous after setup.
 
 ## Verified provider component and derived development defaults
 
@@ -106,7 +188,11 @@ this subsequent metadata/PATH change.
 
 ## Startup and recovery constraints
 
-Start with an approved distinct target and measured existing-resource/$0 budget.
+Start with the [scope-specific owner sequence](OWNER_RECOVERY_SETUP.md) and measured
+existing-resource/$0 budget: one same-host isolated DB restore first, then bounded
+component recovery where measured sizes fit; synthetic/sanitized ten-service
+rehearsal uses existing cloud CI. This full-stack resolver's distinct-target
+contract does not constrain the no-network same-host diagnostic.
 Choose **restore or empty initialization**, never run empty-volume init over a
 restored source volume. Capture the complete database scope: application
 `postgres`, Supavisor `_supabase`/`_supavisor`, any other discovered databases,
@@ -120,8 +206,15 @@ an established domain baseline. Restore that independently reviewed baseline or
 supply a reviewed definition before applying pending ascending migrations. Never
 substitute the synthetic 086 fixture, manufacture a ledger or replay changed
 already-applied SQL. On empty bootstrap, canonical Admin `schema.sql` creates
-UUID session/user IDs before 032 closes ACL/RLS; an incompatible restored table
-shape blocks rather than being dropped or recreated. FLOW cold initialization is
+UUID session/user IDs before 032 closes ACL/RLS. Existing non-UUID session/user
+IDs now fail the first Admin schema statement with SQLSTATE42804 before any
+setup DDL, rather than being dropped or recreated. Other restored columns,
+constraints and semantics still require the independent schema oracle.
+Actual local synthetic PG15.8
+checks confirm UUID preservation, session permissions, pending migrations through
+086 and unchanged checksum-drift rejection; see the
+[health/bootstrap preparation](../../docs/rehearsal/compose-health-bootstrap-20261005/README.md).
+This does not establish a production baseline. FLOW cold initialization is
 restricted to independently verified owned empty state.
 
 `ai_gateway_role.sql` is an inert source input containing a password placeholder;
@@ -171,7 +264,9 @@ secret values. No source server connection has been made in this task.
    and stop policy, retention ownership/schedule and measured recovery objectives.
    No additional host, storage, provider calls or paid operations are assumed.
 
-Only after that comparison and review should a separate task resolve the
-parameterized definition into executable configuration and rehearse it on the
-approved isolated target. This closes the missing checked-in definition boundary;
-it does not establish exact production reconstruction or parity.
+After that comparison and review the retained offline resolver can produce the
+target configuration. Its input assertions remain unverified until authorized
+live readback. A separate accepted operation must qualify complete restoration,
+startup writes, resource peaks and all detached-service lifetime/cleanup controls
+on the approved isolated target. Configuration output alone establishes neither
+exact production reconstruction nor parity.

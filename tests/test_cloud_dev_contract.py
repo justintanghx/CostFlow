@@ -2,6 +2,9 @@
 
 import json
 import os
+import subprocess
+import sys
+from types import SimpleNamespace
 
 import pytest
 
@@ -94,7 +97,8 @@ def test_recorded_lock_inputs_match():
     cloud_dev.check_locks()
 
 
-def test_changed_lock_rejected(tmp_path, monkeypatch):
+@pytest.mark.parametrize("command", ["locks", "doctor"])
+def test_changed_lock_rejected(tmp_path, monkeypatch, command):
     recorded = json.loads((cloud_dev.ROOT / "requirements/cloud-locks.json").read_text())
     for name in recorded["sha256"]:
         destination = tmp_path / name
@@ -104,5 +108,76 @@ def test_changed_lock_rejected(tmp_path, monkeypatch):
     with (tmp_path / "requirements.txt").open("a") as output:
         output.write("\n# changed input\n")
     monkeypatch.setattr(cloud_dev, "ROOT", tmp_path)
+    monkeypatch.setattr(cloud_dev, "check_python", lambda: None)
     with pytest.raises(RuntimeError, match="Dependency input/lock drift"):
-        cloud_dev.check_locks()
+        if command == "doctor":
+            monkeypatch.setattr(sys, "argv", ["cloud_dev.py", "doctor"])
+            cloud_dev.main()
+        else:
+            cloud_dev.check_locks()
+
+
+def test_doctor_rejects_wrong_python_before_reporting_identity(monkeypatch):
+    monkeypatch.setattr(sys, "argv", ["cloud_dev.py", "doctor"])
+    monkeypatch.setattr(sys, "version_info", (3, 12, 14))
+    monkeypatch.setattr(cloud_dev, "identity", lambda: pytest.fail("Wrong runtime reported success"))
+    with pytest.raises(RuntimeError, match="Use Python 3.13.7"):
+        cloud_dev.main()
+
+
+@pytest.fixture
+def locked_runtime(tmp_path, monkeypatch):
+    (tmp_path / "requirements").mkdir()
+    (tmp_path / "requirements/cloud-build.lock").write_text("pip==1.0 \\\n    --hash=sha256:synthetic\n")
+    (tmp_path / "requirements/cloud-dev.lock").write_text(
+        "numpy==2.3.3 \\\n    --hash=sha256:synthetic\n"
+        "appscript==1.4.0 ; sys_platform == 'never' \\\n    --hash=sha256:synthetic\n"
+    )
+    versions = {"pip": "1.0", "numpy": "2.3.3"}
+
+    def installed(name):
+        if name not in versions:
+            raise cloud_dev.importlib.metadata.PackageNotFoundError(name)
+        return versions[name]
+
+    monkeypatch.setattr(cloud_dev, "ROOT", tmp_path)
+    monkeypatch.setattr(cloud_dev.importlib.metadata, "version", installed)
+    monkeypatch.setattr(cloud_dev.subprocess, "run", lambda *_a, **_kw: SimpleNamespace(returncode=0))
+    return versions
+
+
+def test_runtime_honors_inactive_platform_dependency(locked_runtime):
+    report = cloud_dev.check_runtime()
+    assert report["active_locked_requirements"] == 2
+    assert report["lock_mismatches"] == 0 and report["pip_check"] == "passed"
+
+
+@pytest.mark.parametrize("replacement", [None, "2.3.4"])
+def test_runtime_missing_or_changed_distribution_cannot_pass(locked_runtime, replacement):
+    if replacement is None:
+        locked_runtime.pop("numpy")
+    else:
+        locked_runtime["numpy"] = replacement
+    with pytest.raises(RuntimeError, match="Locked runtime mismatch: 1 of 2 requirements"):
+        cloud_dev.check_runtime()
+
+
+def test_optional_host_sdk_stays_outside_application_runtime(locked_runtime):
+    locked_runtime["tencentcloud-sdk-python-lighthouse"] = "3.0"
+    with pytest.raises(RuntimeError, match="Optional Tencent SDK must remain outside"):
+        cloud_dev.check_runtime()
+
+
+@pytest.mark.parametrize("failure", ["conflict", "timeout"])
+def test_runtime_consistency_failure_is_bounded_and_sanitized(locked_runtime, monkeypatch, failure):
+    def invoke(args, **kwargs):
+        assert args == [sys.executable, "-I", "-m", "pip", "--isolated", "--disable-pip-version-check", "check"]
+        assert kwargs["timeout"] == 60 and kwargs["capture_output"] is True
+        if failure == "timeout":
+            raise subprocess.TimeoutExpired(args, 60, output=b"PRIVATE_DIAGNOSTIC_SENTINEL")
+        return SimpleNamespace(returncode=1, stdout=b"PRIVATE_DIAGNOSTIC_SENTINEL")
+
+    monkeypatch.setattr(cloud_dev.subprocess, "run", invoke)
+    with pytest.raises(RuntimeError) as error:
+        cloud_dev.check_runtime()
+    assert str(error.value) == "Runtime dependency consistency check failed"

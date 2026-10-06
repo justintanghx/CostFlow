@@ -7,10 +7,14 @@ database identity, row data, account UUIDs, MFA identities, or policy text to
 the sanitized evidence artifact.  The expected business-table set is derived
 from the frozen baseline plus the complete migration catalog through 042 and
 is itself hash-bound into the sanitized evidence.
+
+An optional ``--snapshot-id`` imports that database's exported PostgreSQL
+snapshot before the first query.  Its exporter must remain live through import.
 """
 
 from __future__ import annotations
 
+import argparse
 import csv
 import hashlib
 import ipaddress
@@ -30,6 +34,7 @@ from urllib.parse import urlsplit
 EXPECTED_MANIFEST_TYPE = "costflow.business_restore_expected.v1"
 CAPTURE_EVIDENCE_TYPE = "costflow.business_restore_expected_capture.v1"
 EXPECTED_ACTIVE_SOURCE_COUNT = 30_685
+_SNAPSHOT_ID_RE = re.compile(r"[0-9A-Fa-f]{8}-[0-9A-Fa-f]{8}-[1-9][0-9]{0,9}\Z")
 ROOT = Path(__file__).resolve().parents[1]
 EXPECTED_MIGRATION_VERSION = "042"
 BASELINE_BUSINESS_TABLES = (
@@ -538,6 +543,7 @@ class _Inputs:
     active_source_count: int
     manifest_out: Path
     evidence_out: Path
+    snapshot_id: str | None = None
 
 
 def _default_connector(dsn: str):
@@ -759,6 +765,12 @@ def _validate_ssh_capture_sql(sql: str) -> str:
         raise CaptureRuntimeError("ssh_admin_query_not_allowed")
     if lowered == "rollback":
         return "statement"
+    if re.fullmatch(
+        r"set transaction snapshot '[0-9a-f]{8}-[0-9a-f]{8}-[1-9][0-9]{0,9}'"
+        r"\s*/\* costflow:capture_snapshot_import \*/",
+        lowered,
+    ):
+        return "statement"
     if lowered.startswith("begin isolation level repeatable read read only"):
         if "costflow:capture_begin" not in lowered:
             raise CaptureRuntimeError("ssh_admin_query_not_allowed")
@@ -872,7 +884,17 @@ def _validate_spec(spec: CaptureSpec, release_version: str = "2.2.2") -> dict[st
     }
 
 
-def _load_inputs(environment: Mapping[str, str]) -> _Inputs:
+def _require_snapshot_id(value: object) -> str:
+    if not isinstance(value, str) or _SNAPSHOT_ID_RE.fullmatch(value) is None:
+        raise CaptureInputError("snapshot_id_invalid")
+    return value
+
+
+def _load_inputs(
+    environment: Mapping[str, str], snapshot_id: str | None = None,
+) -> _Inputs:
+    if snapshot_id is not None:
+        snapshot_id = _require_snapshot_id(snapshot_id)
     transport = _load_authority_transport(environment)
     dump_sha256 = _require_sha256(
         environment.get("COSTFLOW_AUTHORITY_DUMP_SHA256"),
@@ -938,6 +960,7 @@ def _load_inputs(environment: Mapping[str, str]) -> _Inputs:
         active_source_count=active_source_count,
         manifest_out=manifest_out,
         evidence_out=evidence_out,
+        snapshot_id=snapshot_id,
     )
 
 
@@ -1313,13 +1336,22 @@ def _database_identity(connection: Any) -> tuple[str, dict[str, str]]:
     return _contract_sha256(contract), contract
 
 
-def _begin_read_only_snapshot(connection: Any) -> None:
+def _begin_read_only_snapshot(connection: Any, snapshot_id: str | None = None) -> None:
+    if snapshot_id is not None:
+        snapshot_id = _require_snapshot_id(snapshot_id)
     connection.execute(
         """
         begin isolation level repeatable read read only
         /* costflow:capture_begin */
         """
     )
+    if snapshot_id is not None:
+        # SET TRANSACTION requires a literal; the validated exported-ID grammar
+        # also lets the fixed SSH adapter use the same statement safely.
+        connection.execute(
+            f"set transaction snapshot '{snapshot_id}' "
+            "/* costflow:capture_snapshot_import */"
+        )
     row = connection.execute(
         """
         select current_setting('transaction_read_only'),
@@ -1378,6 +1410,7 @@ def _publish_immutable_pair(
 
 def main(
     *,
+    argv: Sequence[str] | None = None,
     environ: Mapping[str, str] | None = None,
     connector: Callable[[str], Any] | None = None,
     ssh_connector: Callable[[SshAdminConfig], Any] | None = None,
@@ -1387,6 +1420,22 @@ def main(
     environment = os.environ if environ is None else environ
     output = sys.stdout if stdout is None else stdout
     try:
+        parser = argparse.ArgumentParser(
+            description=__doc__, exit_on_error=False, allow_abbrev=False,
+        )
+        parser.add_argument(
+            "--snapshot-id", "--snapshot", action="append", dest="snapshot_ids", metavar="ID",
+            help="Import a live exported PostgreSQL snapshot before the first query.",
+        )
+        try:
+            arguments, unknown = parser.parse_known_args([] if argv is None else argv)
+        except argparse.ArgumentError as exc:
+            raise CaptureInputError("capture_arguments_invalid") from exc
+        if unknown or len(arguments.snapshot_ids or ()) > 1:
+            raise CaptureInputError("capture_arguments_invalid")
+        snapshot_id = (
+            _require_snapshot_id(arguments.snapshot_ids[0]) if arguments.snapshot_ids else None
+        )
         release_version = str(environment.get("COSTFLOW_BUSINESS_RESTORE_RELEASE_VERSION") or "2.2.2")
         tables, table_manifest = restore_contract(release_version)
         if capture_spec is None:
@@ -1396,7 +1445,7 @@ def main(
                 schema_privileges=CAPTURE_SPEC.schema_privileges,
             )
         spec_contract = _validate_spec(capture_spec, release_version)
-        inputs = _load_inputs(environment)
+        inputs = _load_inputs(environment, snapshot_id)
     except CaptureInputError as exc:
         _write_error(output, str(exc))
         return 2
@@ -1414,7 +1463,7 @@ def main(
             if inputs.transport.dsn is None:
                 raise CaptureRuntimeError("authority_dsn_invalid")
             connection = (connector or _default_connector)(inputs.transport.dsn)
-        _begin_read_only_snapshot(connection)
+        _begin_read_only_snapshot(connection, inputs.snapshot_id)
         actual_identity_sha256, _identity = _database_identity(connection)
         if actual_identity_sha256 != inputs.expected_identity_sha256:
             raise CaptureRuntimeError(
@@ -1464,6 +1513,12 @@ def main(
         "expected_manifest_sha256": manifest_sha256,
         "source": source,
     }
+    snapshot_import = None
+    if inputs.snapshot_id is not None:
+        snapshot_import = {
+            "snapshot_id_sha256": hashlib.sha256(inputs.snapshot_id.encode("ascii")).hexdigest(),
+            "imported_before_first_query": True,
+        }
     if release_version == "2.4.6":
         source["release_version"] = release_version
     evidence = {
@@ -1504,6 +1559,8 @@ def main(
         },
         "summary": summary,
     }
+    if snapshot_import is not None:
+        evidence["snapshot_import"] = snapshot_import
     evidence_bytes = _artifact_bytes(evidence)
     try:
         _publish_immutable_pair(
@@ -1520,4 +1577,4 @@ def main(
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(main(argv=sys.argv[1:]))

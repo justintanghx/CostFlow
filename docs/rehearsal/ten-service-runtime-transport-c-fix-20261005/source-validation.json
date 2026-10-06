@@ -1,0 +1,42 @@
+{
+  "C_patch_sha256": "5935dbaa06997dddb2d17e46a723891ddceab8795be3c6595bbbf3dfaff81493",
+  "C_review_provenance": "parent_forwarded_complete_patch_and_197_pass_47_static_result; no access to C isolated review filesystem",
+  "base_commit": "a2eab03ba18d59faa70637ce5060a302a3920845",
+  "check_count": 19,
+  "checks": [
+    "C_patch_SHA256_exact",
+    "C_patch_git_apply_check_passed",
+    "C_patch_applied_without_extensions",
+    "compile_scripts/phase9_synthetic_api_rehearsal.py",
+    "compile_scripts/ten_service_cloud_ci.py",
+    "compile_tests/test_phase9_synthetic_api_rehearsal.py",
+    "compile_tests/test_ten_service_recipes.py",
+    "compile_tests/test_review_failure_transport.py",
+    "unchanged_.github/workflows/ten-service-cloud-rehearsal.yml",
+    "unchanged_scripts/storage_lifecycle_audit.py",
+    "unchanged_scripts/real_auth_stack.py",
+    "unchanged_tests/test_ten_service_cloud_ci.py",
+    "unchanged_tests/test_ten_service_cloud_cleanup.py",
+    "unchanged_business_api/requirements.txt",
+    "unchanged_admin_service/requirements.txt",
+    "unchanged_ai_gateway/requirements.txt",
+    "only_C_reviewed_definition_changes_scripts/phase9_synthetic_api_rehearsal.py",
+    "only_C_reviewed_definition_changes_scripts/ten_service_cloud_ci.py",
+    "five_worktrees_saved_e7_clean_Python3137_preserved"
+  ],
+  "files": {
+    "scripts/phase9_synthetic_api_rehearsal.py": "d64c4728c573004476bb5c41806a367f8214fcd96ace57acbc25a49275cdb5cd",
+    "scripts/ten_service_cloud_ci.py": "5842edc653814f9643d570fd39e909f1b9a8ec90515d06ad0566ebc86af113db",
+    "tests/test_phase9_synthetic_api_rehearsal.py": "d418c9cbface93059f9bb646e8e849d9ef216200ac55ac2d49223305aeb067f2",
+    "tests/test_review_failure_transport.py": "63f9908ccd5134d8bbafb22473caa0b5424ddf3ba0f054ba2d1b0ba23a1bf09e",
+    "tests/test_ten_service_recipes.py": "c0fae5a2d4b2f6ef34f1ec30618791a7c9e1e5dfc104d14650d8dd6047889451"
+  },
+  "schema": "costflow.ten_cloud.C_transport_patch_source_validation.v1",
+  "scope": {
+    "Actions_mutations": 0,
+    "image_pulls": 0,
+    "new_worktrees": 0,
+    "patch_scope_extensions": 0,
+    "production_calls": 0
+  }
+}

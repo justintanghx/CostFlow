@@ -141,7 +141,8 @@ def verify_run_once(context: dict) -> None:
             "https://api.github.com/repos/justintanghx/CostFlow/actions/runs?"
             "branch=cloud%2Funsigned-product-activation-v5&per_page=2",
             {"Authorization": "Bearer " + token, "Accept": "application/vnd.github+json",
-             "X-GitHub-Api-Version": "2022-11-28"}, time.monotonic() + 30)
+             "X-GitHub-Api-Version": "2022-11-28"}, time.monotonic() + 30,
+            stage="unsigned-run-history", retries=[])
     except Exception:
         raise ProductError("UNSIGNED_PRODUCT_RUN_HISTORY_UNAVAILABLE") from None
     items = runs.get("workflow_runs")

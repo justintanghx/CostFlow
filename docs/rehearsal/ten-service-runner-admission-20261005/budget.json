@@ -1,0 +1,83 @@
+{
+  "schema": "costflow.ten-service.planning-budget.v1",
+  "estimate_only": true,
+  "measured_ten_service_peak": false,
+  "cached_pg_acquisition_bytes_in_added_budget": 0,
+  "requires_cow_driver": true,
+  "components_bytes": {
+    "vendor4_and_python_bases": 1745036892,
+    "three_local_images_capped_at_512_mib": 1610612736,
+    "serial_download_scratch": 327072637,
+    "build_transient_ceiling": 536870912,
+    "tracked_source_context_ceiling": 134217728,
+    "synthetic_pgdata_and_runtime_ceiling": 536870912,
+    "logs_and_evidence_ceiling": 67108864,
+    "filesystem_metadata_ceiling": 134217728
+  },
+  "sum_bytes": 5092008409,
+  "acquisition_growth_ceiling_bytes": 5368709120,
+  "reserve_bytes": 8589934592,
+  "minimum_initial_free_bytes": 13958643712,
+  "minimum_runtime_free_bytes": 9663676416,
+  "runtime_growth_ceiling_bytes": 1073741824,
+  "per_service_limits": {
+    "db": {
+      "memory_mib": 512,
+      "cpu_millicores": 500,
+      "pids": 128
+    },
+    "auth": {
+      "memory_mib": 256,
+      "cpu_millicores": 200,
+      "pids": 128
+    },
+    "kong": {
+      "memory_mib": 256,
+      "cpu_millicores": 200,
+      "pids": 128
+    },
+    "rest": {
+      "memory_mib": 128,
+      "cpu_millicores": 100,
+      "pids": 128
+    },
+    "supavisor": {
+      "memory_mib": 512,
+      "cpu_millicores": 250,
+      "pids": 128
+    },
+    "business_api": {
+      "memory_mib": 384,
+      "cpu_millicores": 200,
+      "pids": 128
+    },
+    "admin_service": {
+      "memory_mib": 192,
+      "cpu_millicores": 100,
+      "pids": 128
+    },
+    "ai_gateway": {
+      "memory_mib": 384,
+      "cpu_millicores": 200,
+      "pids": 128
+    },
+    "projection_job_executor": {
+      "memory_mib": 512,
+      "cpu_millicores": 150,
+      "pids": 128
+    },
+    "diagnostics_retention": {
+      "memory_mib": 128,
+      "cpu_millicores": 100,
+      "pids": 128
+    }
+  },
+  "memory_total_mib": 3264,
+  "minimum_effective_available_memory_bytes": 4764729344,
+  "minimum_cpu_millicores": 2000,
+  "preparation_seconds": 210,
+  "runtime_seconds": 600,
+  "cleanup_seconds": 90,
+  "samples_max_gap_seconds": 2.1,
+  "ceiling_enforcement": "Live guard and bounded source/image/output sizes required. Build/transient/metadata ceilings are unmeasured proposals; a violation blocks, never enlarges or prunes the runner."
+}

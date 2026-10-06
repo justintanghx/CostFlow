@@ -1,0 +1,305 @@
+{
+  "activation_commit": "72bffa29479a5aa78fbc87182d7b7c6071bff0bf",
+  "activation_retirement": {
+    "archive_pushed_before_retirement": "875bebed0c05ab4682e34bb22fc988b9d250d60b",
+    "exact_cache_files_removed": 7,
+    "force_or_prune": false,
+    "historical_refs_preserved": true,
+    "normal_worktree_removal": true,
+    "readback_sha256": "5af1c06467b408583c689f687c9651e5424aac02f54f6ad7437693aa74457a13",
+    "status": "completed"
+  },
+  "actual_api_step_outcome_and_source_identity_binding": "passed",
+  "actual_binary_zip_digest_size_and_two_members": "passed",
+  "actual_native_synthetic_components_qualified": true,
+  "actual_passing_artifact_delivery_qualified": true,
+  "archive_utc": "2026-10-04T11:35:18.203486+00:00",
+  "diff_check": "passed",
+  "frozen_source_commit": "917d452001ea9d5643ebe1bb222ec4d7e584ce7d",
+  "frozen_source_tree": "48df02dad1e2e8194223452879ca7dd73ef0e4b7",
+  "full_product_pg17_or_old_native_lane_rerun": false,
+  "full_stack_qualified": false,
+  "hashes": {
+    ".github/workflows/same-host-components-synthetic.yml": "f2b7c3038b3e85d6d2c6a841ba26942f8b69c6e187f2a7a25802bac4c5d552df",
+    "deployment/server-reference/OWNER_RECOVERY_SETUP.md": "e925ef9d7b9251c22ce12acb71ee2b576d922f919eb5d758e8b24fdbb1a83a45",
+    "deployment/server-reference/RECOVERY_COMPONENTS.md": "17de6c65c3595808bbeed0f098a9df42ae0b91035c17387acb477449ecebcdbd",
+    "deployment/server-reference/runtime.reference.json": "05003ed80d17ae79bf06a030d73ff67dbd7d84f6a00d584faf90f7f8001fbf03",
+    "docs/SAME_HOST_RESTORE_DIAGNOSTIC_PREPARATION.md": "b3ec17fcdf6d1f9e5b38969dd7f0fca89b01ffe19aa05da24c6a8592761ad4c5",
+    "docs/rehearsal/components-delivery-fresh-ref-preflight-20261004/validation.json": "ce4f87d1e4e340580c70f01b240dfab77116f3f5711af20fb2106084dfc3994f",
+    "docs/rehearsal/components-delivery-native-attempt-20261004/README.md": "fc448da455c65502cc529091a076b9da592a2e9ed0b81fa1b2cc5cbdfc960c80",
+    "docs/rehearsal/components-delivery-native-attempt-20261004/activation-review.json": "c6bf4249822e24d6c5811a0756d8d8b8bba69b74a17967323577dfd1fbee71c1",
+    "docs/rehearsal/components-delivery-native-attempt-20261004/activation.diff": "7853143fb7a4fd2173ce790934b208d6d8b8f53774544e5ac70351316e953ea1",
+    "docs/rehearsal/components-delivery-native-attempt-20261004/activation.json": "bf0da40628723a2f95ab3bdd76d1fa54fdae11d045957e86d1dadd1881bcf45e",
+    "docs/rehearsal/components-delivery-native-attempt-20261004/delivery.json": "55773e317b10f6696a2f0897806a3560ffdedba058a1c4a09e44fc3db8002c40",
+    "docs/rehearsal/components-delivery-native-attempt-20261004/observations.json": "6ef82cac80662d6001ccf0bf4d5e66b0c57ad5ef4da8f097d9af49c9a7d26581",
+    "docs/rehearsal/components-delivery-native-attempt-20261004/parent-budget-authorization.json": "240c54caf5938c49afd8c5867c3bcc77c0dad7fd6a472595f4d45ee7a8b526cc",
+    "docs/rehearsal/components-delivery-native-attempt-20261004/preactivation.json": "0bfc3b4cf9628891d58a68a06a0ed23e92c9cd323771cd88e1a3eee5236bb67b",
+    "docs/rehearsal/components-delivery-native-attempt-20261004/receipt.json": "a4ad590e023c1f8855dc29f18e104f871cb1b52fef45b5f516ca4f5e7746d973",
+    "docs/rehearsal/components-delivery-native-attempt-20261004/retirement.json": "5af1c06467b408583c689f687c9651e5424aac02f54f6ad7437693aa74457a13",
+    "docs/rehearsal/components-delivery-native-attempt-20261004/run.json": "9308d3b3803d06a548c58257f4e0e56d448f64caf0c8fd044323a75d145365fc",
+    "docs/rehearsal/components-delivery-repair-20261004/validation.json": "b0517503068f60606af7260d5dedd3016149907e21c7fd799d34a3aaf594b108",
+    "docs/rehearsal/components-template0-native-attempt-20261004/validation.json": "58d4e713d0ef8a1e0aad45c6e8e8e132d097b3efc18b9eec0688a290086e0aad",
+    "scripts/phase9_local_dump_restore.py": "fc711eea950c71abf48ef681c891800df9bcc14c071ec2a08fbc2c8dc45a8114",
+    "tests/native_same_host_components_recovery.py": "72ecc44c11ab91f38e090a37aabcfa8b1f2329dd8a50ff220e8b969e611e6188",
+    "tests/native_same_host_supabase_recovery.py": "02dbebb4352f5e44d6e03f5dd0235c6e918be3ce727f5e3555fd9f5d94212fb4",
+    "tests/test_native_components_ci_proposal.py": "29e898686e258b9841d005f4974e6aaa1b96fad70fa35b27353c3ae3a2963d9e",
+    "tests/test_native_components_delivery.py": "4234358b56ff5b4a1cec3e30ccc1888220a01c50083ad02564ec832ec04e6c56"
+  },
+  "independent_review": {
+    "actual_artifact_and_raw_bytes_revalidated": true,
+    "actual_native_receipt_verdict": "PASS",
+    "archive_and_lifecycle_verdict": "PASS",
+    "conditional_cleanup_requires_pushed_clean_archive_and_fresh_identity_checks": true,
+    "limits": "native passing synthetic components and delivery; validator-rejection delivery offline only, old lost receipt unavailable, production/ten-service/offhost unqualified, VM/private-file teardown unobserved",
+    "performed_edits_removals_tests_sql_server_or_ci": false,
+    "recorded_utc": "2026-10-04T11:38:58.360773+00:00",
+    "reviewed_retirement_manifest_sha256": "49a2e0269b91572737e267ae84b506b5a0c75506047dd978f75e568a8ed0359c",
+    "reviewed_validation_sha256": "52c5c93ff88ebe3460cef096ef6e139b87d273f777cd868ab60f97973485d8da",
+    "reviewer": "/root/metadata_v2_independent_review",
+    "tracked_paths_inventory_nul_utf8_and_actual_sets_match": true,
+    "verified_archive_hashes": 23,
+    "verified_exact_ignored_caches": 7,
+    "verified_exact_tracked_paths": 2120,
+    "verified_links": 49
+  },
+  "local_links": {
+    "count": 50,
+    "links": [
+      [
+        "docs/rehearsal/components-delivery-native-attempt-20261004/README.md",
+        "run.json"
+      ],
+      [
+        "docs/rehearsal/components-delivery-native-attempt-20261004/README.md",
+        "../components-delivery-fresh-ref-preflight-20261004/README.md"
+      ],
+      [
+        "docs/rehearsal/components-delivery-native-attempt-20261004/README.md",
+        "receipt.json"
+      ],
+      [
+        "docs/rehearsal/components-delivery-native-attempt-20261004/README.md",
+        "delivery.json"
+      ],
+      [
+        "docs/rehearsal/components-delivery-native-attempt-20261004/README.md",
+        "observations.json"
+      ],
+      [
+        "docs/rehearsal/components-delivery-native-attempt-20261004/README.md",
+        "parent-budget-authorization.json"
+      ],
+      [
+        "docs/rehearsal/components-delivery-native-attempt-20261004/README.md",
+        "activation.json"
+      ],
+      [
+        "docs/rehearsal/components-delivery-native-attempt-20261004/README.md",
+        "activation.diff"
+      ],
+      [
+        "docs/rehearsal/components-delivery-native-attempt-20261004/README.md",
+        "activation-review.json"
+      ],
+      [
+        "docs/rehearsal/components-delivery-native-attempt-20261004/README.md",
+        "preactivation.json"
+      ],
+      [
+        "docs/rehearsal/components-delivery-native-attempt-20261004/README.md",
+        "validation.json"
+      ],
+      [
+        "docs/rehearsal/components-delivery-native-attempt-20261004/README.md",
+        "retirement.json"
+      ],
+      [
+        "docs/SAME_HOST_RESTORE_DIAGNOSTIC_PREPARATION.md",
+        "rehearsal/daily-diagnostic-owner-update-proposal-20261003/README.md"
+      ],
+      [
+        "docs/SAME_HOST_RESTORE_DIAGNOSTIC_PREPARATION.md",
+        "same_host_diagnostic_budget.template.json"
+      ],
+      [
+        "docs/SAME_HOST_RESTORE_DIAGNOSTIC_PREPARATION.md",
+        "rehearsal/same-host-recovery-ci-proposal-20261003/README.md"
+      ],
+      [
+        "docs/SAME_HOST_RESTORE_DIAGNOSTIC_PREPARATION.md",
+        "rehearsal/same-host-native-attempt-20261003/README.md"
+      ],
+      [
+        "docs/SAME_HOST_RESTORE_DIAGNOSTIC_PREPARATION.md",
+        "rehearsal/same-host-native-diagnostics-repair-20261003/README.md"
+      ],
+      [
+        "docs/SAME_HOST_RESTORE_DIAGNOSTIC_PREPARATION.md",
+        "rehearsal/same-host-native-diagnostic-attempt-20261003/README.md"
+      ],
+      [
+        "docs/SAME_HOST_RESTORE_DIAGNOSTIC_PREPARATION.md",
+        "rehearsal/same-host-synthetic-path-repair-20261003/README.md"
+      ],
+      [
+        "docs/SAME_HOST_RESTORE_DIAGNOSTIC_PREPARATION.md",
+        "rehearsal/same-host-native-path-attempt-20261003/README.md"
+      ],
+      [
+        "docs/SAME_HOST_RESTORE_DIAGNOSTIC_PREPARATION.md",
+        "same_host_decode_budget.template.json"
+      ],
+      [
+        "docs/SAME_HOST_RESTORE_DIAGNOSTIC_PREPARATION.md",
+        "rehearsal/components-template0-native-attempt-20261004/README.md"
+      ],
+      [
+        "docs/SAME_HOST_RESTORE_DIAGNOSTIC_PREPARATION.md",
+        "rehearsal/components-delivery-repair-20261004/README.md"
+      ],
+      [
+        "docs/SAME_HOST_RESTORE_DIAGNOSTIC_PREPARATION.md",
+        "rehearsal/components-delivery-fresh-ref-preflight-20261004/README.md"
+      ],
+      [
+        "docs/SAME_HOST_RESTORE_DIAGNOSTIC_PREPARATION.md",
+        "rehearsal/components-delivery-native-attempt-20261004/README.md"
+      ],
+      [
+        "deployment/server-reference/RECOVERY_COMPONENTS.md",
+        "../../docs/rehearsal/components-native-attempt-20261004/README.md"
+      ],
+      [
+        "deployment/server-reference/RECOVERY_COMPONENTS.md",
+        "../../docs/rehearsal/components-sql-repair-20261004/README.md"
+      ],
+      [
+        "deployment/server-reference/RECOVERY_COMPONENTS.md",
+        "../../docs/rehearsal/components-repaired-native-attempt-20261004/README.md"
+      ],
+      [
+        "deployment/server-reference/RECOVERY_COMPONENTS.md",
+        "../../docs/rehearsal/components-template0-proposal-20261004/README.md"
+      ],
+      [
+        "deployment/server-reference/RECOVERY_COMPONENTS.md",
+        "../../docs/rehearsal/components-toc-repair-20261004/README.md"
+      ],
+      [
+        "deployment/server-reference/RECOVERY_COMPONENTS.md",
+        "../../docs/rehearsal/components-template0-native-attempt-20261004/README.md"
+      ],
+      [
+        "deployment/server-reference/RECOVERY_COMPONENTS.md",
+        "../../docs/rehearsal/components-delivery-native-attempt-20261004/README.md"
+      ],
+      [
+        "deployment/server-reference/RECOVERY_COMPONENTS.md",
+        "../../docs/RESTORE_PORTABILITY_PREPARATION.md#bounded-consistent-coverage"
+      ],
+      [
+        "deployment/server-reference/RECOVERY_COMPONENTS.md",
+        "OWNER_RECOVERY_SETUP.md"
+      ],
+      [
+        "deployment/server-reference/OWNER_RECOVERY_SETUP.md",
+        "NEXT_READONLY_SAMPLE.md"
+      ],
+      [
+        "deployment/server-reference/OWNER_RECOVERY_SETUP.md",
+        "../../docs/rehearsal/daily-diagnostic-owner-update-proposal-20261003/README.md"
+      ],
+      [
+        "deployment/server-reference/OWNER_RECOVERY_SETUP.md",
+        "STAGING_RESOLUTION.md"
+      ],
+      [
+        "deployment/server-reference/OWNER_RECOVERY_SETUP.md",
+        "../../docs/RESTORE_PORTABILITY_PREPARATION.md#bounded-consistent-coverage"
+      ],
+      [
+        "deployment/server-reference/OWNER_RECOVERY_SETUP.md",
+        "../../docs/RESTORE_PORTABILITY_PREPARATION.md#coverageoracle-manifest-and-encrypted-private-transfer"
+      ],
+      [
+        "deployment/server-reference/OWNER_RECOVERY_SETUP.md",
+        "RECOVERY_COMPONENTS.md"
+      ],
+      [
+        "deployment/server-reference/OWNER_RECOVERY_SETUP.md",
+        "../../docs/rehearsal/components-sql-repair-20261004/README.md"
+      ],
+      [
+        "deployment/server-reference/OWNER_RECOVERY_SETUP.md",
+        "../../docs/rehearsal/components-native-attempt-20261004/README.md"
+      ],
+      [
+        "deployment/server-reference/OWNER_RECOVERY_SETUP.md",
+        "../../docs/rehearsal/components-repaired-native-attempt-20261004/README.md"
+      ],
+      [
+        "deployment/server-reference/OWNER_RECOVERY_SETUP.md",
+        "../../docs/rehearsal/components-template0-proposal-20261004/README.md"
+      ],
+      [
+        "deployment/server-reference/OWNER_RECOVERY_SETUP.md",
+        "../../docs/rehearsal/components-toc-repair-20261004/README.md"
+      ],
+      [
+        "deployment/server-reference/OWNER_RECOVERY_SETUP.md",
+        "../../docs/rehearsal/components-template0-native-attempt-20261004/README.md"
+      ],
+      [
+        "deployment/server-reference/OWNER_RECOVERY_SETUP.md",
+        "../../docs/rehearsal/components-delivery-native-attempt-20261004/README.md"
+      ],
+      [
+        "deployment/server-reference/OWNER_RECOVERY_SETUP.md",
+        "../../docs/rehearsal/same-host-native-path-attempt-20261003/README.md"
+      ],
+      [
+        "deployment/server-reference/OWNER_RECOVERY_SETUP.md",
+        "../../docs/qualification/archive/2026-10-03-fresh-cluster-qualified/README.md"
+      ],
+      [
+        "deployment/server-reference/OWNER_RECOVERY_SETUP.md",
+        "../../docs/rehearsal/components-delivery-native-attempt-20261004/README.md"
+      ]
+    ],
+    "status": "passed"
+  },
+  "native_attempt": 1,
+  "native_run_id": 37198736182,
+  "native_validator_rejection_delivery_evidence": "retained offline delivery replays only",
+  "native_validator_rejection_delivery_run_performed": false,
+  "new_account_key_grant_storage_or_paid_resource": false,
+  "offhost_transfer_performed": false,
+  "ordinary_output_expires_utc": "2026-10-11T11:23:56.419756+00:00",
+  "ordinary_output_literal": "/workspace/costflow-components-delivery-native-attempt-20261004",
+  "private_file_mode": "0600",
+  "private_root_mode": "0700",
+  "production_backup_restore_qualified": false,
+  "production_data_or_credentials_read": false,
+  "production_helper_runtime_and_accepted_base_unchanged": true,
+  "retirement_manifest_literal": "/workspace/costflow-components-delivery-native-attempt-20261004/retirement-manifest.json",
+  "retirement_manifest_sha256": "49a2e0269b91572737e267ae84b506b5a0c75506047dd978f75e568a8ed0359c",
+  "saved_python_version": "3.13.7",
+  "saved_source_commit": "e7a82530ea6c2cbd1a886192da50636cb5bc23d9",
+  "schema": "costflow.synthetic_components_native_archive_validation.v1",
+  "server_invoked": false,
+  "strict_downloaded_raw_revalidation": "passed",
+  "tool_download_ordinary_output": {
+    "bytes": 5742,
+    "deletion_authorized_by_this_record": false,
+    "expires_utc": "2026-10-11T11:23:56.419756+00:00",
+    "file_mode": "0600",
+    "later_cleanup_requires_exact_reviewed_literal_manifest": true,
+    "literal_file": "/workspace/attachments/c898348e-4562-491f-bb2d-f2e257796851/components-delivery-37198736182.zip",
+    "literal_parent": "/workspace/attachments/c898348e-4562-491f-bb2d-f2e257796851",
+    "parent_mode": "0700",
+    "retained_private_duplicate_literal": "/workspace/costflow-components-delivery-native-attempt-20261004/artifact.zip",
+    "schema": "costflow.synthetic_artifact_download_retention.v1",
+    "sha256": "6f48b51ed9f80c38dc386d51bcdc732978fac1f206b77d5cfb79548de0fc65ff"
+  },
+  "tool_download_retention_private_sha256": "61481061fd2093b4aca339230c4a07294743f06291bf56594b9f34a2b987d30d"
+}

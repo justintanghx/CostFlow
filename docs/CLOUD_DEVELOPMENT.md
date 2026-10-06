@@ -75,7 +75,11 @@ python scripts/cloud_dev.py setup --venv /tmp/costflow-task-venv
 Windows云端对应新目录 `D:\task\venv`，解释器路径为 `D:\task\venv\Scripts\python.exe`。
 setup拒绝覆盖已有虚拟环境；失败目录保留，选择新目录重试。输出目录必须新建且在仓库外。
 `requirements/cloud-locks.json`绑定输入及lock哈希；输入变化不重新锁定会拒绝执行。
-doctor仅报告版本/哈希/脏状态，不打印环境变量或DSN。
+setup结束前在新解释器执行同一个doctor。doctor先检查准确Python版本、七文件锁绑定、
+当前平台适用的全部锁定distribution版本、应用环境中的可选Tencent SDK隔离，以及有界
+`pip --isolated check`；通过才报告版本/哈希/脏状态，不打印环境变量或DSN。
+错误解释器、缺失/漂移包和依赖冲突均返回非零。新建checkout的当前运行顺序与
+最新独立验收边界统一见[云端开发交接](CLOUD_DEVELOPMENT_HANDOFF.md#当前启动入口与独立验收边界)。
 static是编译、新工具Ruff、生成文档和diff检查；不是所有产品源文件lint/完整gate。
 smoke是字段保护、编码、bundle和缓存定向测试，不是业务发布资格。
 
@@ -243,8 +247,17 @@ Pin `acquisition.json` by SHA-256 and choose `setup-245` or `staged-244-245`;
 `cloud_release_assets.example.json` is blocked until the final source is pinned.
 The adapter checks retained asset IDs, release/source/publication state, sizes
 and SHA-256 before any executable use. A single HTTPS redirect to the scoped
-GitHub release-asset origin receives no token. No retries, persistent credential,
-COS proxy bypass, signing, asset upload or new storage are introduced. Transfer
+GitHub release-asset origin receives no token. A completed GET/open may retry
+twice only for typed transient network errors or HTTP 429/500/502/503/504, using
+1/2-second backoff and a supported numeric Retry-After of at most thirty seconds
+within the original deadline. Unsupported or longer hints stop. HTTP 401/403/404,
+body reads, abandoned wall timeouts, metadata/identity/hash failures never retry;
+there is no automatic job rerun or alternate source. Failure stderr records fixed
+stage/type, observed HTTP status, GET attempt and cleanup states, without exception
+text, credentials or signed URL queries. Response close is requested asynchronously,
+not proved completed; failed close requests stop and preserve the first cause.
+No persistent credential, COS proxy bypass, signing, asset upload or new storage
+are introduced. Transfer
 is capped at 1GiB, a ten-minute network deadline and a thirty-second wall limit
 on each HTTP operation; filesystem/source checks remain under the job's
 forty-five-minute bound. A fresh
@@ -547,6 +560,19 @@ The source version is 2.4.6, but a version string does not identify an artifact.
 results are not current-integration acceptance. Preserve the public tag/feed
 and assets. Do not overwrite them or attempt a same-version 2.4.6 update.
 
+`scripts/cloud_release_assets.py --metadata-only --manifest <SOURCE_BOUND_JSON>
+--manifest-sha256 <SHA256>` can separately inspect the retained published
+immutable original assets without staging or binary transfer. For this private
+repository, add `--metadata-use-existing-token` to use the existing `GH_TOKEN`
+for fixed official metadata GETs only; anonymous mode never reads that token.
+It reuses the acquisition metadata validators and resolves the actual official
+tag to the pinned product commit, including up to four annotated tag objects.
+The dated observation requests cache revalidation but does not prove origin
+freshness, downloaded-byte integrity, tag signatures or Windows acceptance.
+It grants no execution authority; acquisition must read metadata again and
+verify bytes. Existing prepared Windows source/fixture pins are not rebound by
+this separate development check.
+
 Use the verified preceding **2.4.5** Setup/full package/feed and its exact
 installed Update.exe as the upgrade baseline for the existing 2.4.6 release
 tooling. Validate its actual hash, Valid Authenticode and continuity with the
@@ -658,7 +684,7 @@ checks and the public CA DER pinned by SHA-256
 This separate diagnostic reports public issuer signatures and native OS trust
 independently. It preserves the existing release acceptance requirement for native
 `Valid`; it never marks a current candidate, 2.4.5 baseline, upgrade or production
-release qualified. One Windows 2025 attempt, at most 45 minutes, performs one
+release qualified. One Windows 2025 attempt, at most 18 minutes, performs one
 ordinary Setup installation, two distinct cold native launches with read-only UIA
 username discovery, and real same-user DPAPI persistence in separate Python
 processes using a task-owned synthetic profile. Installer auto-launch is observed
@@ -666,8 +692,47 @@ separately. The local 2.4.6 feed is an explicitly new synthetic fixture.
 The package manifest must declare no runtime prerequisites before Setup runs;
 no prerequisite download or installation is permitted.
 
-Any security process/dialog, inaccessible or non-Default desktop, unknown window,
-ambiguous control, source/byte drift or timeout stops the diagnostic. There is no
+The reviewed historical window guard keeps security-process counts as telemetry;
+process presence alone does not establish an OS denial. Two complete bounded
+input-desktop snapshots bind session, PID/birth/path/hash and HWND/TID/class/owner
+identity. Visible security-associated and all unclassified baseline/new windows,
+unreadable/non-Default or disconnected desktops, identity drift, ambiguous
+controls, source/byte drift and timeout block. Baseline windows are not a benign
+allowlist. Silent installation rejects every visible installer/product window;
+the later explicit scope covers owned shipping splash/login visibility only.
+Interactive installer flow and full UI acceptance remain unsupported.
+
+The separate `--observe-preexisting-paging-notice` scope permits read-only UIA
+inspection of an exact hash/path/held-process-bound app root after successful
+root/owner/parent/type/provider-PID/provider-HWND checks. Its already-read
+nonmodal aggregate is informational: receipts retain each of its five predicates
+and fixed property/error states. Normal app login dialogs may be modal. Closing
+requires a fresh visible, nonpassword remembered-username control/value proof
+and a final native identity/session readback before `WM_CLOSE`; ownership alone
+does not authorize an action on an unknown confirmation or security warning.
+The broader baseline guard and existing step/observer/output budgets remain intact.
+
+The [2026-10-03 historical milestone receipt](qualification/archive/2026-10-03-windows-historical-milestone/run-37155692769/receipt.json)
+archives actual run `37155692769`, source `1cd42f80`, with Setup 2.4.6 exit 0,
+synthetic same-user DPAPI persistence, two distinct native cold launches and two
+normal owned `WM_CLOSE` completions without forced termination. The last sampled
+login root was dialog/modal with all six identity checks passing. Cached native
+trust remained `false / 0x800b010a`; broader qualification flags remain false.
+The receipt contains fixed states, counts and hashes, without private argv,
+selectors, native identifiers, screenshots or profile contents.
+
+Observation uses the verified base Python image with `-I -S -B` and the existing
+venv site-packages appended after stdlib, without executing `.pth` files or
+changing prefixes. Interpreter path overrides are rejected. The direct worker
+has a 15-second deadline plus at most five seconds to kill/reap that exact owned
+process; the internal observation budget is 12 seconds. Image reads reject
+remote/device/reparse paths and are capped at 256 MiB to admit the recorded
+184 MB Setup. Fixed failure stages, process lifecycle and exact direct startup
+method/argv/flags are retained; arbitrary captions/commandlines are omitted.
+Polling cannot establish warning absence elsewhere or rule out every transient
+or same-owner HWND recreation. No prior run is relabeled a false positive.
+Source preparation and archived results do not authorize future
+native execution or activation. There is no
 certificate import, FullSetup execution, unblocking, elevation, warning dismissal,
 policy change, authentication, or external application feed. Acquired binaries
 are used in place without stripping existing ADS/MOTW; this hosted API acquisition
@@ -690,7 +755,7 @@ limit. Its full checkout avoids the checkout action's implicit `blob:none` spars
 clone after temporary credentials have been removed. Missing objects or dirty
 state fail closed; no fixture or source identity assertion is relaxed.
 
-The next prepared historical lane uses `--provenance-only`: it verifies the
+The earlier separately prepared historical lane uses `--provenance-only`: it verifies the
 package, image, updater, Setup and embedded package without launching packaged
 code, creating a loopback feed, or reading/seeding DPAPI or a device profile.
 Its applied step is limited to three minutes; the full historical CLI mode
@@ -706,3 +771,16 @@ waits are limited to 30 seconds. Native WinVerifyTrust has no internal timeout;
 the enclosing step deadline may leave only the last-started log on cancellation.
 Every qualification flag stays false in this read-only mode. No further Actions
 trigger is authorized by the prepared workflow or by prior execution receipts.
+
+
+### Qualified historical 2.4.6 native milestone — 2026-10-03
+
+The exact historical source `1cd42f80…` passed run37155692769 attempt1: ordinary
+Setup exit0, installed image/updater/version,55 provenance checks, synthetic DPAPI,
+two distinct cold launches, expected username and two normal owned WM_CLOSE
+completions with no forced cleanup; three held handles closed. See the
+[source-bound public receipt](qualification/archive/2026-10-03-windows-historical-milestone/README.md).
+Native cache-only trust remains false (`0x800b010a`). Current candidate/source,
+upgrade, BUSINESS, consumer and release gates remain unqualified. Recovery copied
+only selected qualified preparation/dependencies and public inputs; all workflows
+remain disabled, no activation ancestry is merged, and no native rerun occurred.

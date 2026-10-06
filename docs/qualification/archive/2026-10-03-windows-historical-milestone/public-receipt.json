@@ -1,0 +1,127 @@
+{
+  "schema": "costflow.historical_windows_public_milestone.v1",
+  "scope": "Historical immutable 2.4.6 infrastructure diagnostic; no current product qualification",
+  "run": {
+    "id": 37155692769,
+    "attempt": 1,
+    "conclusion": "success",
+    "job_id": 111298496706,
+    "url": "https://github.com/justintanghx/CostFlow/actions/runs/37155692769"
+  },
+  "source": {
+    "commit": "1cd42f80c3f3da4c38a29e965e726d5ba54ec44e",
+    "tree": "6caf4d4b9210ec32af4d875534ada92148962f28"
+  },
+  "product_source": "095e488d85ac9c5540d8383992054922af42d2c0",
+  "fixture": {
+    "commit": "1a13c9ebe5d68a830b3b8dc8f68b17bb2d64ff23",
+    "tree": "4612bafed4601dc92157228956e54e0aa68731e3",
+    "blob": "4b0f338536c931115d5910177b2aba122a369057",
+    "sha256": "006e58d3b53e195806ab4be2f8d76630adb7249629b150f699af187216491808",
+    "freeze_sha256": "33c3caa8869599e0670c7ba1abccab84d1ee71450c04d687705ad86277649bb0",
+    "acquisition_sha256": "20291cdccb42f075a45659ebe1b818cb2eefd80d0d8dc19785cbef4094045c2c"
+  },
+  "activation": {
+    "commit": "9b70f47dc38dea976345bbbce72d01260b1dced2",
+    "read_only_comparison": true,
+    "merged": false
+  },
+  "checks": {
+    "ordinary_setup_exit": 0,
+    "installed_version": "2.4.6",
+    "installer_auto_launches": 0,
+    "public_provenance_complete": 55,
+    "synthetic_dpapi_writer_reader_passed": true,
+    "synthetic_dpapi_distinct_processes": true,
+    "synthetic_cache_equal": true,
+    "cold_native_launches_completed": 2,
+    "cold_processes_distinct": true,
+    "visible_expected_username_verified": true,
+    "owned_normal_wm_close_completions": 2,
+    "normal_close_count_basis": "Two completed cold launches and two close-timeout completions in the passed exact-source flow",
+    "forced_cleanup": false,
+    "owned_native_handles_closed": 3,
+    "source_final_readback_complete": true,
+    "held_identity_facts_required_and_complete": true,
+    "root_nonmodal": false,
+    "nonmodal_aggregate_is_diagnostic_only": true
+  },
+  "public_images": {
+    "image": {
+      "bytes": 32194136,
+      "sha256": "8931a9420e9c20abfade8d635f937377970491a1f43f32232cbc3834c4197b95",
+      "cms_signature_rechecked": true,
+      "native_cache_only_trusted": false,
+      "native_status": "0x800b010a"
+    },
+    "setup": {
+      "bytes": 184105920,
+      "sha256": "dce2316f36870ea002a5e7bd7c7b375ca763c6c2d08f88c91df766a58f58a001",
+      "cms_signature_rechecked": true,
+      "native_cache_only_trusted": false,
+      "native_status": "0x800b010a"
+    },
+    "updater": {
+      "bytes": 3874440,
+      "sha256": "3efb777551ccb3c9bdfbde6eadee65cfd35e9abaa1cdffd776242f139212ebde",
+      "cms_signature_rechecked": true,
+      "native_cache_only_trusted": false,
+      "native_status": "0x800b010a"
+    }
+  },
+  "qualification": {
+    "business_qualified": false,
+    "consumer_smartscreen_qualified": false,
+    "current_candidate_qualified": false,
+    "exact_245_baseline_qualified": false,
+    "interactive_flow_qualified": false,
+    "release_qualified": false,
+    "upgrade_qualified": false
+  },
+  "operation_boundaries": {
+    "private_key_used": false,
+    "trust_store_changed": false,
+    "global_input_sent": false,
+    "paging_invokes": 0,
+    "unknown_windows_operated": false,
+    "security_warning_absence_qualified": false,
+    "profile_scope": "Task-owned synthetic profile only; DPAPI process IDs and local paths omitted"
+  },
+  "private_evidence_binding": {
+    "receipt_bytes": 25452,
+    "receipt_sha256": "cc022348985bbbeb93b3838b667dab76de70cdc773dbce6bea05fed39db4c992",
+    "artifact_id": 11285467051,
+    "artifact_bytes": 25590,
+    "artifact_sha256": "ec2be4f61ac77905d7a7bec95dbab8b6587f5c7074ff30e72aed0231b7490df0",
+    "provider_expires_at": "2026-10-04T21:40:11Z",
+    "parent_reported_raw_expiry": "2026-10-04T21:36:26Z",
+    "earliest_reported_raw_expiry_is_retained": true,
+    "raw_receipt_or_zip_committed": false,
+    "raw_logs_or_screenshots_committed": false,
+    "local_raw_expiry_from_source_outcome": "2026-10-04T21:36:26Z"
+  },
+  "independent_readback": {
+    "provider_job_and_steps": true,
+    "provider_artifact_metadata": true,
+    "artifact_zip_sha256": true,
+    "private_receipt_source_and_closed_summary_predicates": true
+  },
+  "parent_reported_timing": {
+    "run_seconds": 235,
+    "native_seconds": 53,
+    "independently_timed_in_recovery": false
+  },
+  "execution_in_recovery": {
+    "native_windows_run": false,
+    "ci_activation": false,
+    "main_changed": false
+  },
+  "source_worker_public_outcome": {
+    "commit": "3c23548b19b0156293d685db49d06144d24a9e50",
+    "tree": "d52750c3b652b8bd60f776f5bc84891b7de77236",
+    "path": "docs/qualification/archive/2026-10-03-windows-historical-milestone/run-37155692769/receipt.json",
+    "sha256": "2f7a993e8013b00961d15c9c5023183fadc7405e3f4aafa52747403a316c4f3d",
+    "byte_identical": true,
+    "core_fields_compared_with_private_receipt_and_provider": true
+  }
+}

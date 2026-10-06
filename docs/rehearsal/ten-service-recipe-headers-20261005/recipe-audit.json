@@ -1,0 +1,157 @@
+{
+  "Actions_mutations": 0,
+  "all_shipping_builds_checked": 3,
+  "controller_only_changed_top_level_definition": [
+    "recipe"
+  ],
+  "documentation_base": "768b15a66dc6815fce2453dee365956c1fa41b99",
+  "image_metadata_scope": "offline exact frozen byte/config-ID and plan-shape checks; actual live pull/build/inspect remain required",
+  "not_qualified": [
+    "real Docker build or installed dependencies by this offline audit",
+    "ten-service runtime",
+    "production recovery"
+  ],
+  "production_calls": 0,
+  "recipes": [
+    {
+      "COPY_sources_tracked": [
+        "business_api/requirements.txt",
+        "business_api",
+        "costflow"
+      ],
+      "Dockerfile_git_blob": "d1208e2ebe1e0eef5c7d99a69408bec24e11fad4",
+      "Dockerfile_path": "business_api/Dockerfile",
+      "Dockerfile_sha256": "3a1e87636ed30b3889cba8f233d1f6ab01cfc981ae8767134aa6c0582eb38bf1",
+      "FROM_directive_count": 1,
+      "all_tracked_context_modes_regular": true,
+      "base_expected_config_id": "sha256:5bf8cf1bb031eb18d0ad53aa07efe45199a2c5818f152883ad80e1c45c64362d",
+      "base_immutable_ref": "python@sha256:3dd7cc108ec1493442514f5c2a871af6af0ec31d768ff6e378a93340c3b3db5f",
+      "base_slot": 0,
+      "bound_recipe_sha256_for_fixed_probe_run": "57471b3c5be34573d2383a68ba82ac8393049eab29a9f76d65efae5268513639",
+      "context_roots": [
+        "business_api",
+        "costflow"
+      ],
+      "declared_volume_instructions": 0,
+      "first_instruction": "FROM python:3.13-slim",
+      "old_accepted_output_byte_identical": true,
+      "old_recipe_accepted": true,
+      "prefix_utf8_bytes_preserved": true,
+      "requirements_sha256": "bc800778d7fd3dbbbf7d534428e6dc4f5696a2072ed5a0e5616691c7f9e5c1b1",
+      "service": "business_api",
+      "shipping_CMD": [
+        "uvicorn",
+        "business_api.app:app",
+        "--host",
+        "0.0.0.0",
+        "--port",
+        "8080"
+      ],
+      "shipping_entrypoint_instructions": 0,
+      "tail_utf8_bytes_preserved": true
+    },
+    {
+      "COPY_sources_tracked": [
+        "admin_service/requirements.txt",
+        "admin_service/app.py"
+      ],
+      "Dockerfile_git_blob": "e8a452ea1561c48af9fa178f40d799fc985d263d",
+      "Dockerfile_path": "admin_service/Dockerfile",
+      "Dockerfile_sha256": "57525b19ae5249b2527b9988269e44b8462d950b5d5b27870528214b2f11487c",
+      "FROM_directive_count": 1,
+      "all_tracked_context_modes_regular": true,
+      "base_expected_config_id": "sha256:414a398990af718f018ff9c23cea0e7489b7986eb54f2b1d7cc874c99ebc7364",
+      "base_immutable_ref": "python@sha256:02108f5d322dd89f1c9e552442c25acb0543dfdbc455693a5599624f20d9155d",
+      "base_slot": 1,
+      "bound_recipe_sha256_for_fixed_probe_run": "5d54f04d49c63ca66ffa45037c59adae2b27ff1784fa2b6af05373581004b09e",
+      "context_roots": [
+        "admin_service"
+      ],
+      "declared_volume_instructions": 0,
+      "first_instruction": "FROM python:3.12-slim",
+      "old_accepted_output_byte_identical": true,
+      "old_recipe_accepted": true,
+      "prefix_utf8_bytes_preserved": true,
+      "requirements_sha256": "9dfee7d27d7dfe892158abb5f1bb793151559e20a3b10edc5a641b4a85e269cd",
+      "service": "admin_service",
+      "shipping_CMD": [
+        "uvicorn",
+        "app:app",
+        "--host",
+        "0.0.0.0",
+        "--port",
+        "8080"
+      ],
+      "shipping_entrypoint_instructions": 0,
+      "tail_utf8_bytes_preserved": true
+    },
+    {
+      "COPY_sources_tracked": [
+        "ai_gateway/requirements.txt",
+        "ai_gateway"
+      ],
+      "Dockerfile_git_blob": "7f056c481468c002cf0d43b6b3fcfbb6952420ae",
+      "Dockerfile_path": "ai_gateway/Dockerfile",
+      "Dockerfile_sha256": "872a293bea579c26df1d2fc3000cfb691d09da97cc4ad895f6aeab70dc2efe4a",
+      "FROM_directive_count": 1,
+      "all_tracked_context_modes_regular": true,
+      "base_expected_config_id": "sha256:414a398990af718f018ff9c23cea0e7489b7986eb54f2b1d7cc874c99ebc7364",
+      "base_immutable_ref": "python@sha256:02108f5d322dd89f1c9e552442c25acb0543dfdbc455693a5599624f20d9155d",
+      "base_slot": 1,
+      "bound_recipe_sha256_for_fixed_probe_run": "1ba74d78429631661d7cec9c2832a323e0b124dee2405aff164da52bfafedd65",
+      "context_roots": [
+        "ai_gateway"
+      ],
+      "declared_volume_instructions": 0,
+      "first_instruction": "FROM python:3.12-slim",
+      "old_accepted_output_byte_identical": null,
+      "old_recipe_accepted": false,
+      "prefix_utf8_bytes_preserved": true,
+      "requirements_sha256": "c19cb9a5f1cb05eecfcace94864ec4f25d3178a7dde6bbe933c85e8a596252ce",
+      "service": "ai_gateway",
+      "shipping_CMD": [
+        "uvicorn",
+        "ai_gateway.app:app",
+        "--host",
+        "0.0.0.0",
+        "--port",
+        "8080",
+        "--workers",
+        "2"
+      ],
+      "shipping_entrypoint_instructions": 0,
+      "tail_utf8_bytes_preserved": true
+    }
+  ],
+  "reviewed_code_base": "873481b319d0f02b986b75ecf31bfa91ad61b0ea",
+  "schema": "costflow.ten_cloud.frozen_build_recipe_audit.v1",
+  "source_commit": "ff1d62e24aefba6628045578da85ff3fa3c32a06",
+  "source_metadata_sha256": "ac4e0d8fa568291285b95bed93267fd69e9101c54a536703b1ab0918b0346822",
+  "source_tree": "1ea7207212b1ebe3fd1a9e4b6695d3b59e11239a",
+  "unchanged_build_assumptions_verified": {
+    "actual_build_helper_and_image_readback_gates_retained": true,
+    "all_three_context_COPY_sources_tracked": true,
+    "build_cpu_millicores": 1000,
+    "build_memory_bytes": 1073741824,
+    "build_timeout_seconds": 180,
+    "built_image_max_bytes": 536870912,
+    "complete_ten_image_shape_and_shared_business_image": true,
+    "dependency_inventory_rows_max_exclusive": 512,
+    "identity_layer_no_RUN_and_baseline_from_run_owned_built_id": true,
+    "identity_layer_source_recipe_dependency_labels": [
+      "source_commit",
+      "source_tree",
+      "source_archive_sha256",
+      "build_recipe_sha256",
+      "dependency_inventory_sha256"
+    ],
+    "identity_layer_timeout_seconds": 30,
+    "only_tracked_frozen_context_no_untracked_runtime_credentials": true,
+    "python_immutable_base_slots_and_expected_config_ids": 2,
+    "retention_target": "staging",
+    "shipping_ai_workers": 2,
+    "source_archive_from_verified_frozen_checkout": true,
+    "vendor_immutable_refs_and_expected_config_ids": 5
+  },
+  "workflow_resource_cleanup_SDK_controller_changes": false
+}

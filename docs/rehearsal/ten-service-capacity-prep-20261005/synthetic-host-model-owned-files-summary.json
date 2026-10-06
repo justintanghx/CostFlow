@@ -1,0 +1,63 @@
+{
+  "capacity_observations": {
+    "entry": {
+      "root_available_bytes": 19864227840,
+      "root_deficit_bytes": 0,
+      "root_required_bytes": 13958643712,
+      "seconds_remaining": 59
+    }
+  },
+  "capacity_preparation": {
+    "candidates": [
+      {
+        "allocated_bytes": 83898368,
+        "entries": 35,
+        "owner_uid": 1000,
+        "revision": "27.3.13750724"
+      },
+      {
+        "present": false,
+        "revision": "28.2.13676358"
+      },
+      {
+        "present": false,
+        "revision": "29.0.14206865"
+      }
+    ],
+    "confirmed_deleted_entries": 35,
+    "effective_memory_cpu_admission": "deferred_to_retained_gate",
+    "existing_mnt": {
+      "available_bytes": 19864219648,
+      "same_root_device": true,
+      "used_for_root_admission": false
+    },
+    "host_memory_upper_bound_bytes": 17598468096,
+    "manifest_bytes": 1003,
+    "manifest_sha256": "eb51562d3fb77979cbbafe5e4fa1d9a0feffe591ffc3ce0df14e459570ad65cf",
+    "metadata_allowance_bytes": 67108864,
+    "pending_entries": 0,
+    "planning_target_bytes": 19864223744,
+    "root_after_bytes": 19864227840,
+    "root_before_bytes": 19864219648,
+    "root_final_bytes": 19864227840,
+    "schema": "costflow.ten_cloud_sdk_capacity.v1",
+    "selected": [
+      "27.3.13750724"
+    ]
+  },
+  "cleanup": {
+    "complete": true,
+    "scope": "no image or container mutation admitted",
+    "status": "complete"
+  },
+  "construction_commit": "cccccccccccccccccccccccccccccccccccccccc",
+  "failed_stage": "capacity_preparation",
+  "github_run_id": "123",
+  "native_ten_service_qualified": false,
+  "production_calls": 0,
+  "production_recovery_qualified": false,
+  "schema": "costflow.ten_cloud_public.v1",
+  "source_commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "source_tree": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "status": "prepared"
+}

@@ -19,6 +19,49 @@
   第一个管理员用启动名单 `ADMIN_USER_IDS` 兜底（角色还没写之前也能用）。
 - 不碰任何业务数据、不连数据库、不动 `cloud_*` 表 —— 只管账号。
 
+## 非生产镜像构建的依赖源
+
+Dockerfile 的 build-time `PIP_INDEX_URL` 默认是官方
+`https://pypi.org/simple`，不再把所有服务器固定到区域镜像。四个直接依赖的
+版本和 `requirements.txt` 字节保持不变。构建机必须先有获批的网络策略、
+代理和 CA 配置；声明默认地址不代表当前任务已获准访问或允许重试已拒绝的请求。
+
+确需另一已批准的**无凭据**索引时，通过
+`docker build --build-arg PIP_INDEX_URL=<approved-public-index> admin_service`
+传入。不要把账号、密码、token 放进 URL、ARG、ENV、Dockerfile 或日志；Docker
+build args 可能进入 history/provenance。需要认证的源另用已批准 builder 的
+secret mount，不能把凭据塞进此参数。这个参数不写入运行容器的 ENV。
+
+已有获批离线包集合可使用 pip 的 `--no-index --find-links=<existing-local-directory>`，
+但必须先在构建容器内提供完整、哈希验证且平台匹配的包集合。当前没有选定或验证
+Admin/Python3.12 的这种缓存，不宣称存在可立即替代的离线镜像构建路径。不要加
+自动镜像切换、extra-index、trusted-host 或跳过 TLS 验证来处理403。
+
+构建和启动、生产部署继续受既有门禁约束。源参数化最初只做静态/离线验证；
+后续[有界官方源构建与真实 Admin 健康检查](../docs/rehearsal/admin-pypi-diagnosis-20261005/README.md)
+已通过。该检查只使用合成配置、无网络运行容器，不资格化完整鉴权或生产部署。
+基础镜像 tag 和传递依赖尚未完全固定。
+
+### 已批准云构建中的代理别名诊断
+
+宿主机能解析的本地代理别名，可能不在 Docker bridge 的 DNS/hosts 中。
+本次一次只读请求在 `proxy` 的 DNS 阶段返回 `EAI_AGAIN`，尚未到 CONNECT/TLS/HTTP；
+pip 的空候选结果不能据此解释为版本不存在或索引403。
+只有确认此类普通配置缺口后，才在宿主机用正常解析器解析**既有获批的无凭据代理**，
+离线核对 scheme、端口和端点身份，并在本次 build 的代理参数中使用该解析地址。
+不改 daemon、DNS/hosts、代理服务或域名授权；已有解析正常时无需此步骤。
+
+基础镜像缺少既有获批 public CA 时，只在私有构建上下文提供该 CA，并用
+`PIP_CERT` 保持证书链和主机名验证；不复制私钥。采用零自动重试、有限 timeout 和
+verbose 日志，保存脱敏的 DNS/TLS/HTTP 阶段及状态，不输出代理 URL、认证、query
+或 token。明确401/403/407或工具/策略拒绝必须停止，不能换源/路由或跳过 TLS。
+实际[环境差异 patch](../docs/rehearsal/admin-pypi-diagnosis-20261005/build-environment.patch)
+与端点身份摘要可供复核；这不是固定 IP、镜像切换或网络授权操作。
+
+官方依据：[pip 索引和离线选项](https://pip.pypa.io/en/stable/cli/pip_install/)、
+[Docker build args](https://docs.docker.com/build/building/variables/)、
+[build secrets](https://docs.docker.com/build/building/secrets/)。
+
 ## 部署（一次 OrcaTerm 会话，约 10 分钟）
 
 > 下面命令在服务器上跑（OrcaTerm）。`<...>` 处按提示替换。把 `app.py` 等四个文件

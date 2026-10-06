@@ -1,0 +1,105 @@
+{
+  "C_observation_parent_attested": "live same-created child had argv and owner marker simultaneously empty; both complete 1ms later",
+  "C_patch_byte_equal": true,
+  "C_patch_runtime_insertions": 12,
+  "C_patch_sha256": "b3f425a73f93d0888b61829f1d041c4378e7d30bb8246bf9b7088534eeb0d415",
+  "C_patch_test_lines": 87,
+  "actions_started": 0,
+  "active_worktrees": 5,
+  "added_C_regressions": 10,
+  "all_log_bounds_pins_payloads_resources_migration_guards_unchanged": true,
+  "base_K": "d868ef549b90d55c7c16aaec3d6294e790e2ce2f",
+  "canonical_inventory_unchanged": true,
+  "cause_closed": "bounded dual-empty startup wait; fully populated and partial/foreign identities follow retained strict verification",
+  "complete_ten_service_qualified": false,
+  "construction_controller_sha256": "87903e5dc392e61be8395b466b7a81d6d3793560b2ac8d04c6c4d5322a3da260",
+  "evidence_sha256": {
+    "C-reviewed.patch": "b3f425a73f93d0888b61829f1d041c4378e7d30bb8246bf9b7088534eeb0d415",
+    "README.md": "b140c7b5a36a73d26322f01fa935fe8847ae353d2802edaf2885ddf5e5efb7c6",
+    "candidate-bindings.json": "26c84cbd887b63dd486fe7d043889a6edf48b2730f8fbcf15eba48cdfe13c683",
+    "construction-binding-junit.xml": "219e2b6f21ee5e415d053c168ad5fb43b412966ef67ab3c0cb2188112d4325d7",
+    "native-relay-50-junit.xml": "b69757b561997105a321f0a9d3931da809166756e55e1b1d50dbd8a813cb954c",
+    "native-relay-repeat.py": "9021727b0c1a5a657dac53751a1cfe87a8cf3ee336649670b258925bb8b7cf47",
+    "regression-after-junit.xml": "8527be2a9743d131e1ca8118a6aab7bdd8b2e3656d01d123248cc580acbedf6c",
+    "regression-before-junit.xml": "61c5a73fa1012d96886c10d43d0c6d4ddf2e88c03b3bdc475982be1e72a6d4bc",
+    "review-handoff.json": "f428f61bc7b5c1e6328da3b12e93f89e3abb8ad5d6ddf1a13bea29599b4c41c7",
+    "source-focused-junit.xml": "2f257e717d4ed6373164902739ae3307c5901dda269a149d4e01ca3990d124ff"
+  },
+  "exact_new_tuple_review": "pending",
+  "exact_supabase_qualified": false,
+  "full_product_gate_repeated": false,
+  "junit": {
+    "construction-binding-junit.xml": {
+      "errors": 0,
+      "failures": 0,
+      "skipped": 0,
+      "tests": 60,
+      "time_seconds": 2.695
+    },
+    "native-relay-50-junit.xml": {
+      "errors": 0,
+      "failures": 0,
+      "skipped": 0,
+      "tests": 50,
+      "time_seconds": 2.78
+    },
+    "regression-after-junit.xml": {
+      "errors": 0,
+      "failures": 0,
+      "skipped": 0,
+      "tests": 10,
+      "time_seconds": 0.012
+    },
+    "regression-before-junit.xml": {
+      "errors": 0,
+      "failures": 3,
+      "skipped": 0,
+      "tests": 10,
+      "time_seconds": 0.011
+    },
+    "source-focused-junit.xml": {
+      "errors": 0,
+      "failures": 0,
+      "skipped": 0,
+      "tests": 242,
+      "time_seconds": 82.279
+    }
+  },
+  "native_repeat_scope": "50 serial real loopback byte/half-close/identity/owned-cleanup fixtures, using retained test, no Docker/HTTP/PG/server calls; hard 60 seconds plus 5-second kill reserve",
+  "old_cached_logger_pair_repeated": false,
+  "old_relay_single_recheck_not_closure": true,
+  "owner_changed_methods": [
+    "owned_loopback_port"
+  ],
+  "owner_cleanup_methods_unchanged": true,
+  "production_calls": 0,
+  "production_recovery_qualified": false,
+  "python": "3.13.7",
+  "recorded_at_utc": "2026-10-06T00:27:30.371338+00:00",
+  "retained_cases": 232,
+  "ruff_passed": true,
+  "saved_e7_clean_exact": true,
+  "scratch_expiry_days": 7,
+  "source_S": "f350e35bc60ebcf440fa103e14789b09b71e0a0a",
+  "source_blobs": {
+    "docs/rehearsal/ten-service-runner-admission-20261005/image-metadata.json": "ac4e0d8fa568291285b95bed93267fd69e9101c54a536703b1ab0918b0346822",
+    "scripts/phase9_synthetic_api_rehearsal.py": "b0419309503e40ad5fb5db081d96fd02db63882668f9f0c0a77714e1d9e73934",
+    "scripts/phase9_synthetic_migration_rehearsal.py": "6b1abea07d94aba0af5434a03066db5c81191a846366a36b8163cf372da441b2",
+    "scripts/real_auth_recovery.py": "bb20f60ed04e45aa84024ceee97df28563e0f99d5f41c052b792a23d12881093",
+    "scripts/real_auth_rehearsal.py": "9ef60c894a9743155141444e9b09e82dfe461bc2b1cc81e105dfd4f03bd4c2f9",
+    "scripts/real_auth_stack.py": "d2d6906fd4f546672639e480a0684f4530783c6cc5c9ff41a9632a6d50b78f09",
+    "scripts/ten_service_cloud_ci.py": "a5e5a1a7a3375615230e836eb14a8184b408d6b0d9ec8276920c30157bc1ccc5",
+    "tests/test_review_relay_startup_metadata.py": "2adb568eb22709856e49fe80093d59282ba185f120ef51c9bdefe3bd1f0bb7d1",
+    "tests/test_ten_service_log_diagnostics.py": "597a4cb7bfd05d150a68cacaf2391a5264252044e4eb353dc8c20df678afab09"
+  },
+  "source_changed_files": [
+    "scripts/real_auth_stack.py",
+    "tests/test_review_relay_startup_metadata.py"
+  ],
+  "source_controller_equals_construction_except_tuple": true,
+  "source_tree_T": "e186e6663ac335da14c78097587bcac6621428fa",
+  "source_uninterrupted_clean_pass": true,
+  "status": "pass",
+  "verify_relays_identity_listener_guards_unchanged": true,
+  "workflow_unchanged": true
+}

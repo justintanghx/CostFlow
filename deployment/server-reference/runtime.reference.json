@@ -2259,7 +2259,7 @@
     "project_artifacts": [
       {
         "path": "admin_service/schema.sql",
-        "sha256": "fcaa72ab8122e49753ad745c557bd1a0b3248c2bdd065e2349a749b13e2647f9"
+        "sha256": "bf984548c8e92107e24340672d341b8d29c4d4befa512e5d10b1cfa0f6357bcb"
       },
       {
         "path": "business_api/sql/032_runtime_role_acl_closure.sql",
@@ -2295,11 +2295,11 @@
       },
       {
         "path": "scripts/phase9_local_dump_restore.py",
-        "sha256": "813863e7b6cc9c4f1eca8f5200438ea652ab88b7e7ef41ae70407fddbdce33d7"
+        "sha256": "8ddd4644946102bf39f4a9a27bd161cd2e1ad34523a1589f57eaf701cd1a9bb9"
       },
       {
         "path": "scripts/staging_restore_binding.py",
-        "sha256": "2b3f6c03303ce9ce0417bc54c0424d0688be490efd8bb82a8a22b63eb882cc3d"
+        "sha256": "17c4727a2ac5e5514dd13f0227a94fb39106402b6cd6c6e66427b31c0b9bb09e"
       },
       {
         "path": "business_api/Dockerfile",
@@ -2307,7 +2307,7 @@
       },
       {
         "path": "admin_service/Dockerfile",
-        "sha256": "074014d184cf423bf53bb64ff9ec06f347b7b6c94ec5891f9c2cba7bf8d331e6"
+        "sha256": "57525b19ae5249b2527b9988269e44b8462d950b5d5b27870528214b2f11487c"
       },
       {
         "path": "ai_gateway/Dockerfile",

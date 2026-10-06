@@ -1,0 +1,81 @@
+{
+  "schema": "costflow.ten_service_http_health_construction.v1",
+  "source_commit": "6c301ffcbcc78b826db91fa5543a28bd9452e94c",
+  "source_tree": "bfc5077198b3f2565526481e294fe50a5aa83624",
+  "construction_commit": "5bb179ce98d25f1f9bacc41201c0093205246c00",
+  "construction_tree": "9303aea738bb60259736094db8f4dc230138169c",
+  "construction_change": "Only SDK_UNUSED_SOURCE tuple differs from S",
+  "construction_checks": {
+    "passed": 26,
+    "failed": 0,
+    "errors": 0,
+    "skipped": 0,
+    "junit_sha256": "0770dff50c1b226903eb4144365217f94963dbd0a676e8f42218736157964f55"
+  },
+  "unique_focused_cases": 305,
+  "candidate_git_regular_input_count": 123,
+  "candidate_git_blob_hashes_match_scope_audit": true,
+  "source_scope_audit_sha256": "3c14012a789269b0e057e382f84cd3ad1da2e030949a64f38ee7b96b826f44d1",
+  "file_identities": {
+    "scripts/phase9_synthetic_api_rehearsal.py": {
+      "source_sha256": "f24c69d063cd4afbfd0d8fe1a67c0c266a4adf37926ce8bfc4ce64a169bd30e8",
+      "construction_sha256": "f24c69d063cd4afbfd0d8fe1a67c0c266a4adf37926ce8bfc4ce64a169bd30e8"
+    },
+    "scripts/ten_service_cloud_ci.py": {
+      "source_sha256": "c4a97c5c272ec8f9f7ee4602ebafbc0a303aa4057a192b907c471afd0dfc5323",
+      "construction_sha256": "6dc041759ab761946b1251c10ec31231fb659ea8959bec30459de9365cbbc58d"
+    },
+    "tests/test_ten_service_http_health.py": {
+      "source_sha256": "b83ca4554e945040ff45308285119d88ca3a934173f6a1086d7e55dfc4fe3ffb",
+      "construction_sha256": "b83ca4554e945040ff45308285119d88ca3a934173f6a1086d7e55dfc4fe3ffb"
+    },
+    "tests/test_phase9_synthetic_api_rehearsal.py": {
+      "source_sha256": "45ef5c295b0e48ffa0646d40db6d40b3dda737b6802c41bf6a1b05009a385030",
+      "construction_sha256": "45ef5c295b0e48ffa0646d40db6d40b3dda737b6802c41bf6a1b05009a385030"
+    },
+    "tests/test_business_api_postgres_roundtrip.py": {
+      "source_sha256": "2e75ee7faa841f6d3bfa8b1038742396184a9b5b2213f127310f99d3a875c5d9",
+      "construction_sha256": "2e75ee7faa841f6d3bfa8b1038742396184a9b5b2213f127310f99d3a875c5d9"
+    },
+    "scripts/real_auth_stack.py": {
+      "source_sha256": "d2d6906fd4f546672639e480a0684f4530783c6cc5c9ff41a9632a6d50b78f09",
+      "construction_sha256": "d2d6906fd4f546672639e480a0684f4530783c6cc5c9ff41a9632a6d50b78f09"
+    },
+    "scripts/real_auth_recovery.py": {
+      "source_sha256": "bb20f60ed04e45aa84024ceee97df28563e0f99d5f41c052b792a23d12881093",
+      "construction_sha256": "bb20f60ed04e45aa84024ceee97df28563e0f99d5f41c052b792a23d12881093"
+    },
+    "scripts/phase9_synthetic_migration_rehearsal.py": {
+      "source_sha256": "6b1abea07d94aba0af5434a03066db5c81191a846366a36b8163cf372da441b2",
+      "construction_sha256": "6b1abea07d94aba0af5434a03066db5c81191a846366a36b8163cf372da441b2"
+    },
+    "scripts/phase9_migration_rollback_reapply.py": {
+      "source_sha256": "8c14647aee482b017126e00297a3b633277c7a7f4bd1d6bb5d4d3911beb4dd41",
+      "construction_sha256": "8c14647aee482b017126e00297a3b633277c7a7f4bd1d6bb5d4d3911beb4dd41"
+    },
+    "scripts/phase9_local_dump_restore.py": {
+      "source_sha256": "ae337114e4de42feaeb42b30c2bcf2ce6c84667e42d1a7752c96e42ff1d51544",
+      "construction_sha256": "ae337114e4de42feaeb42b30c2bcf2ce6c84667e42d1a7752c96e42ff1d51544"
+    },
+    ".github/workflows/ten-service-cloud-rehearsal.yml": {
+      "source_sha256": "c5768603ca46a399dfbdb565b737646b781883d607c4e7081d34e7da3fe5f4c7",
+      "construction_sha256": "c5768603ca46a399dfbdb565b737646b781883d607c4e7081d34e7da3fe5f4c7"
+    },
+    "scripts/storage_lifecycle_audit.py": {
+      "source_sha256": "b9a43c05e9d8736d7f8072f12901a7351e9b523b21148a65b550c44e69520c30",
+      "construction_sha256": "b9a43c05e9d8736d7f8072f12901a7351e9b523b21148a65b550c44e69520c30"
+    }
+  },
+  "execution_ref": "prep/cloud-ten-health-code-20261006",
+  "remote_execution_ref_readback_equals_construction": true,
+  "documentation_ref": "prep/cloud-ten-health-contract-20261006",
+  "workflow_dispatch_performed": false,
+  "reviewed_budget_packet_renewed": false,
+  "sole_shared_ledger_changed": false,
+  "production_calls": 0,
+  "native_ten_service_qualification": false,
+  "saved_clean_checkout_commit": "e7a82530ea6c2cbd1a886192da50636cb5bc23d9",
+  "python_version": "3.13.7",
+  "active_worktrees": 5,
+  "focused_gate_only": true
+}

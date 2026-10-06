@@ -6,10 +6,66 @@ import json
 import signal
 import subprocess
 import sys
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from scripts import phase9_synthetic_migration_rehearsal as mod
+
+
+@pytest.mark.parametrize("ceiling", ["060_uuid", "086_uuid", "086_production_occ"])
+def test_retained_seed_reads_source_checkout_from_unrelated_cwd(monkeypatch, tmp_path, ceiling):
+    """Exercise all fixture file reads; database replies here prove only path binding."""
+    from psycopg import Connection, conninfo
+
+    from tests import test_business_api_postgres_roundtrip as seed
+
+    admin_dsn = "postgresql://admin:synthetic@127.0.0.1/costflow_shadow"
+    runtime_dsn = "postgresql://costflow_business:synthetic@127.0.0.1/costflow_shadow"
+    reads = set()
+    original_text, original_bytes = Path.read_text, Path.read_bytes
+
+    def read(path, method, *args, **kwargs):
+        assert path.is_absolute() and path.is_relative_to(mod.ROOT)
+        assert path.is_file() and not path.is_symlink()
+        reads.add(path.relative_to(mod.ROOT).as_posix())
+        return method(path, *args, **kwargs)
+
+    class FixtureConnection:
+        def __init__(self, dsn):
+            self.user = conninfo.conninfo_to_dict(dsn)["user"]
+        def __enter__(self):
+            return self
+        def __exit__(self, *_args):
+            pass
+        def execute(self, query, *_args):
+            self.row = (("costflow_shadow",) if query == "select current_database()" else
+                (self.user,) if query == "select current_user" else
+                (False,) if query == "select current_user = 'costflow_business'" else (True,))
+            return self
+        def fetchone(self):
+            return self.row
+        def close(self):
+            pass
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(Connection, "connect", lambda dsn, **_kw: FixtureConnection(dsn))
+    monkeypatch.setattr(seed, "_postgres_test_target", lambda *_a, **_kw: ("public", True))
+    monkeypatch.setenv("COSTFLOW_TEST_POSTGRES_DSN", runtime_dsn)
+    monkeypatch.setenv("COSTFLOW_TEST_POSTGRES_ADMIN_DSN", admin_dsn)
+    monkeypatch.setenv("COSTFLOW_TEST_POSTGRES_TARGET", "shadow")
+    monkeypatch.setattr(Path, "read_text", lambda p, *a, **kw: read(p, original_text, *a, **kw))
+    monkeypatch.setattr(Path, "read_bytes", lambda p, *a, **kw: read(p, original_bytes, *a, **kw))
+    lifecycle = seed.postgres_dsn.__wrapped__(SimpleNamespace(param=ceiling))
+    try:
+        assert conninfo.conninfo_to_dict(next(lifecycle))["dbname"] == "costflow_shadow"
+    finally:
+        lifecycle.close()
+    assert {"business_api/sql/001_phase1_schema.sql", "admin_service/cloud_sync_user_data.sql",
+        "costflow/db.py", "business_api/sql/086_flow_digest_check_cost.sql"} <= reads
+    assert ("admin_service/schema.sql" in reads) == ceiling.endswith("_uuid")
+    assert ("admin_service/sync_hardening.sql" in reads) == ceiling.endswith("production_occ")
 
 
 def test_default_dry_run_does_not_touch_docker_or_output(monkeypatch, tmp_path, capsys):

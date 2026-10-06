@@ -1,0 +1,207 @@
+{
+  "base": "5f8ccae294983562adfecd54023947d0140d06d8",
+  "chain": [
+    {
+      "entry": ".github/workflows/ci.yml",
+      "executed_this_task": false,
+      "order": [
+        "real disposable loopbackPG prepare",
+        "compile/Ruff/generated-doc checks",
+        "retained laneA",
+        "module-isolated laneB",
+        "CWindowspartition",
+        "PGstop and evidence"
+      ],
+      "scope": "Python3.13 Windows2025 offscreen product gates; not shipping installer qualification",
+      "stage": "retained full CI"
+    },
+    {
+      "entry": ".github/workflows/cloud-foundation.yml plus scripts/cloud_dev.py build-unsigned",
+      "executed_this_task": false,
+      "scope": "source/locked dependency/unsigned packaging only; no signing or install qualification",
+      "stage": "unsigned product build"
+    },
+    {
+      "rerun": false,
+      "run": 37155692769,
+      "scope": "ordinary246Setup, synthetic profile, separateDPAPIprobe,2coldnativeGUIreads; nativeOSpolicy0x800b010a remains untrusted; shipping UpdateNow not executed",
+      "source": {
+        "commit": "1cd42f80c3f3da4c38a29e965e726d5ba54ec44e",
+        "tree": "6caf4d4b9210ec32af4d875534ada92148962f28"
+      },
+      "stage": "qualified historical ordinary246 install"
+    },
+    {
+      "disabled": true,
+      "entry": ".github/workflows/cloud-windows-native-upgrade.yml",
+      "executed": false,
+      "fixture": "f2306118af04fbc88f2a30844f4a5b425a439399",
+      "implementation": "b6d50187bb857efc489ff96ccea556c2f8e80e60",
+      "new_metadata_source_not_rebound_into_frozen_workflow": true,
+      "order": [
+        "exact source/input/approval guards",
+        "four original asset acquisition",
+        "lockedPython/WinAppCLI",
+        "one temporarypublicRoot lease",
+        "all6packagePEchecks beforeprofile/Setup",
+        "separateDPAPIwriter/reader +244loopbackfeed",
+        "baseline244Setup",
+        "baseline2installedimage/updater nativechecks",
+        "1baselinecoldread andnormalownedexit",
+        "all baselineownedprocesses exit; no profile reseed",
+        "246Setup sameinstall",
+        "candidate2installedimage/updater nativechecks",
+        "switchloopbackfeed to246",
+        "2postupgradecoldreads andnormalownedexits",
+        "sourceaftercheck/ownedhandleclosures",
+        "exactRootcleanup + observerterminal + combinedseal"
+      ],
+      "shipping_update_now_qualified": false,
+      "stage": "prepared historical244-to246 ordinary in-place upgrade"
+    },
+    {
+      "entry": "costflow/views/login_update_panel.py + costflow/services/update_checker.py + costflow/services/velopack_bridge.py",
+      "executed_this_task": false,
+      "order": [
+        "show login before authentication; check version/floor",
+        "user clicks UpdateNow",
+        "UpdateDownloadWorker calls vp_download",
+        "verified full payload (or trusted delta reconstruction/full fallback)",
+        "prepare_update drains owner work",
+        "vp_spawn_apply(wait_pid=currentPID,silent=False)",
+        "1500ms ownedexit timer",
+        "Update.exe waits, replacescurrent and restarts"
+      ],
+      "scope": "read-only trace of retained code; mocked Python/Qt tests do not prove native shipping behavior",
+      "stage": "actual installed automatic update entry"
+    },
+    {
+      "disabled": true,
+      "entry": ".github/workflows/cloud-windows-acceptance.yml + scripts/cloud_windows_acceptance.py",
+      "executed": false,
+      "order": [
+        "exact signed source/assets/nativeTrustedChain/input freeze",
+        "syntheticDPAPIprofile/loopbackfeed",
+        "baselineordinarySetup and installedupdateridentity",
+        "realUIA Updatebutton invocation",
+        "observe exact Update.exe apply--waitPid child",
+        "oldprocess exit + newimagehash/sq.version",
+        "automaticrestart ancestry + update log",
+        "retainedprofile/UIA +2ndcoldlaunch",
+        "oldversionreinstall in freshroot"
+      ],
+      "scope": "exact245Setup or separately labelled staged244-to245delta baseline, then exact current signedcandidate; oldreinstall does not prove in-place rollback",
+      "stage": "signed shipping update acceptance"
+    },
+    {
+      "applicability": "Windows-only marker; leading comment claims CIskip but actual marker onlychecks platform",
+      "entry": "tests/test_update_apply_e2e_sandbox.py",
+      "executed_this_task": false,
+      "scope": "Windowscmd/tasklist/robocopy with fakefilebytes and fakePythonapp; older Inno/ZIPhelper, not VelopackUpdate.exe shipping qualification",
+      "stage": "legacyZIPswap helper sandbox"
+    }
+  ],
+  "changes": [
+    "scripts/cloud_release_assets.py additive --metadata-only, explicit existing GH_TOKEN option, shared release/token validation, bounded tag object reads and sanitized stages",
+    "tests/test_cloud_release_asset_metadata.py34new contract cases",
+    "docs/CLOUD_DEVELOPMENT.md existing input section only"
+  ],
+  "completed_independent_gap": "Bounded metadata-only inspection for exact original release assets using shared validators and actual tag commit resolution",
+  "connected_api_observation": {
+    "asset_metadata_and_tag_binding_only": true,
+    "binary_hash_verified": false,
+    "native_trust_qualified": false,
+    "origin_freshness_proved": false,
+    "original_assets": 4,
+    "path": "docs/qualification/windows-asset-metadata-20261004/observation.json",
+    "release_states": "244 and246 published non-draft immutable",
+    "repository_private": true,
+    "status": "matched at2026-10-04T22:37UTC via existing authorized connector; not new CLI success",
+    "tag_kind": "both annotated; peeled commits match fixed product sources"
+  },
+  "environment": {
+    "new_venv_or_installs": false,
+    "new_worktree": false,
+    "original_workspace_restored": true,
+    "python": "3.13.7",
+    "registered_worktrees": 5,
+    "reuse": [
+      ".python-version",
+      "requirements/cloud-locks.json",
+      "scripts/cloud_dev.py",
+      "existing HttpTransport/_NoRedirect/_json_response600second deadline30second bounded GET",
+      "existing official GitHub connector and GH_TOKEN"
+    ],
+    "venv": "/workspace/CostFlow-Recovery-venv",
+    "workspace": "/workspace/CostFlow-windows-release-path-20261002"
+  },
+  "evidence": {
+    "focused_xml_sha256": "7d49f3e6c05024fd7082aab861b01cff28aba79196b1e40fed8244383b0d0960",
+    "independent_review_sha256": "a9f120e17981dabed186de25e46ec7ecb6755d04f2f805e57ca0c7c09ba561cc",
+    "observation_sha256": "a81066f05ca5825151603e41f456660a2b48580db19fe6798ac9e53bfa17651f"
+  },
+  "live_metadata_cli": {
+    "attempts": 1,
+    "binary_bytes_read": 0,
+    "exit_code": 2,
+    "failure": {
+      "asset_id": 597402415,
+      "get_attempt": 1,
+      "http_status": null,
+      "kind": "network",
+      "response_close_request": "not-requested",
+      "schema": "costflow.cloud_release_asset_failure.v1",
+      "stage": "release-metadata-get",
+      "staging_cleanup": "not-created"
+    },
+    "gh_token_accessed_only_explicitly": true,
+    "manifest_ready": false,
+    "manifest_sha256": "37ad1578a2c75034ee60f6cdb7212e8996a5b3c189ecf0c063f120e90f633b3e",
+    "origin_http_status_observed": false,
+    "origin_received_authorization_proved": false,
+    "repo_absence_or_auth_failure_inferred": false,
+    "retries_or_credential_route_changes": false,
+    "source": {
+      "commit": "a347e7325177d43ae1ed9c632ea0997adaf296f7",
+      "tree": "3678b1732747675536808db006b49676129dd29c"
+    },
+    "staging_created": false
+  },
+  "preserved": {
+    "actions_started": 0,
+    "main": "1178b2ccca247d526ae3dd564d209f341b588ab3",
+    "native_workflow_and_approval_and_fixture_changed": false,
+    "production_or_tencent_or_backup_or_realDB_access": false,
+    "qualified086_rerun": false,
+    "recovery_commit": "e7a82530ea6c2cbd1a886192da50636cb5bc23d9",
+    "recovery_tree": "936007bd3197e0a53a49f9a8c580b6f67262cc17",
+    "root_grants_enabled": false,
+    "signed_artifact_operations": false,
+    "standalone246_rerun": false
+  },
+  "remaining_acceptance": [
+    "This new CLI metadata route needs existing executor network access to fixed official JSON GETs; no retry/bypass or new settings performed",
+    "Fresh observation does not grant download/nativeexecution; existing acquisition must re-read metadata and hash actual bytes",
+    "Exact separate temporaryRoot upgrade batch approval and parent unified zero-spend check remain required",
+    "Current candidate build/signature/provenance and exact245baseline or separately reviewed stagedprofile remain prerequisites for shippingUIA/auto-update acceptance",
+    "Real nativeWindowsUIA/DPAPI/install/update/rollback/business and fullcurrentcandidateGate remain unexecuted by this task"
+  ],
+  "schema": "costflow.windows_install_update_chain_audit.v1",
+  "source": {
+    "commit": "a347e7325177d43ae1ed9c632ea0997adaf296f7",
+    "tree": "3678b1732747675536808db006b49676129dd29c"
+  },
+  "validation": {
+    "diff_check": "passed",
+    "errors": 0,
+    "failures": 0,
+    "full_product_gate_rerun": false,
+    "generated_product_docs_required": false,
+    "independent_review": "clear",
+    "new_tests": 34,
+    "older_qualified_tests_rerun": false,
+    "product_code_changed": false,
+    "ruff": "passed",
+    "skipped": 0
+  }
+}

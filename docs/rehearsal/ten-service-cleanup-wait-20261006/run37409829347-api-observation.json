@@ -1,0 +1,222 @@
+{
+  "run": {
+    "id": 37409829347,
+    "status": "completed",
+    "conclusion": "failure",
+    "run_attempt": 1,
+    "head_sha": "fa50699e0ab06f03dfe846b0d2e537a167ba30d2",
+    "head_branch": "prep/cloud-ten-session-scope-code-20261006",
+    "created_at": "2026-10-06T03:37:07Z",
+    "updated_at": "2026-10-06T03:43:08Z",
+    "actor": "justintanghx",
+    "event": "workflow_dispatch"
+  },
+  "jobs": [
+    {
+      "id": 112095536182,
+      "name": "postgres-linux",
+      "status": "completed",
+      "conclusion": "failure",
+      "started_at": "2026-10-06T03:37:11Z",
+      "completed_at": "2026-10-06T03:43:07Z",
+      "steps": [
+        {
+          "number": 1,
+          "name": "Set up job",
+          "status": "completed",
+          "conclusion": "success",
+          "started_at": "2026-10-06T03:37:13Z",
+          "completed_at": "2026-10-06T03:37:14Z"
+        },
+        {
+          "number": 2,
+          "name": "Gate hosted runner and fresh zero-cost allowance before checkout",
+          "status": "completed",
+          "conclusion": "success",
+          "started_at": "2026-10-06T03:37:14Z",
+          "completed_at": "2026-10-06T03:37:14Z"
+        },
+        {
+          "number": 3,
+          "name": "Check out immutable cloud construction code",
+          "status": "completed",
+          "conclusion": "success",
+          "started_at": "2026-10-06T03:37:14Z",
+          "completed_at": "2026-10-06T03:37:17Z"
+        },
+        {
+          "number": 4,
+          "name": "Check out immutable source separately",
+          "status": "completed",
+          "conclusion": "success",
+          "started_at": "2026-10-06T03:37:17Z",
+          "completed_at": "2026-10-06T03:37:20Z"
+        },
+        {
+          "number": 5,
+          "name": "Canonical Python 3.13.7 without dependency cache",
+          "status": "completed",
+          "conclusion": "success",
+          "started_at": "2026-10-06T03:37:20Z",
+          "completed_at": "2026-10-06T03:37:30Z"
+        },
+        {
+          "number": 6,
+          "name": "Install minimal source-backed native rehearsal dependencies",
+          "status": "completed",
+          "conclusion": "success",
+          "started_at": "2026-10-06T03:37:30Z",
+          "completed_at": "2026-10-06T03:37:45Z"
+        },
+        {
+          "number": 7,
+          "name": "Post-bootstrap capacity and unprivileged unused SDK contents",
+          "status": "completed",
+          "conclusion": "success",
+          "started_at": "2026-10-06T03:37:45Z",
+          "completed_at": "2026-10-06T03:38:00Z"
+        },
+        {
+          "number": 8,
+          "name": "Serial exact-image acquisition and current-run ten-service closed loop",
+          "status": "completed",
+          "conclusion": "failure",
+          "started_at": "2026-10-06T03:38:00Z",
+          "completed_at": "2026-10-06T03:42:28Z"
+        },
+        {
+          "number": 9,
+          "name": "Preserve bounded diagnostics after every outcome",
+          "status": "completed",
+          "conclusion": "success",
+          "started_at": "2026-10-06T03:42:28Z",
+          "completed_at": "2026-10-06T03:43:03Z"
+        },
+        {
+          "number": 10,
+          "name": "Preserve explicit sanitized summary for one day",
+          "status": "completed",
+          "conclusion": "success",
+          "started_at": "2026-10-06T03:43:03Z",
+          "completed_at": "2026-10-06T03:43:04Z"
+        },
+        {
+          "number": 11,
+          "name": "Require terminal success after preserving diagnostics",
+          "status": "completed",
+          "conclusion": "failure",
+          "started_at": "2026-10-06T03:43:04Z",
+          "completed_at": "2026-10-06T03:43:04Z"
+        },
+        {
+          "number": 20,
+          "name": "Post Canonical Python 3.13.7 without dependency cache",
+          "status": "completed",
+          "conclusion": "skipped",
+          "started_at": "2026-10-06T03:43:04Z",
+          "completed_at": "2026-10-06T03:43:04Z"
+        },
+        {
+          "number": 21,
+          "name": "Post Check out immutable source separately",
+          "status": "completed",
+          "conclusion": "success",
+          "started_at": "2026-10-06T03:43:04Z",
+          "completed_at": "2026-10-06T03:43:05Z"
+        },
+        {
+          "number": 22,
+          "name": "Post Check out immutable cloud construction code",
+          "status": "completed",
+          "conclusion": "success",
+          "started_at": "2026-10-06T03:43:05Z",
+          "completed_at": "2026-10-06T03:43:05Z"
+        },
+        {
+          "number": 23,
+          "name": "Complete job",
+          "status": "completed",
+          "conclusion": "success",
+          "started_at": "2026-10-06T03:43:05Z",
+          "completed_at": "2026-10-06T03:43:05Z"
+        }
+      ]
+    }
+  ],
+  "artifacts": [
+    {
+      "id": 11388589242,
+      "name": "ten-service-cloud-summary-37409829347",
+      "size_in_bytes": 3323,
+      "expired": false,
+      "created_at": "2026-10-06T03:43:04Z",
+      "expires_at": "2026-10-07T03:43:04Z"
+    }
+  ],
+  "eight_inputs": {
+    "CF_SOURCE_SHA": {
+      "expected": "a52d9a58a1aaabda60d3baecd1ee683e9a98545b",
+      "distinct": [
+        "a52d9a58a1aaabda60d3baecd1ee683e9a98545b"
+      ],
+      "all_match": true
+    },
+    "CF_SOURCE_TREE": {
+      "expected": "ddee455387315abc0f05b19237259abe5997b13e",
+      "distinct": [
+        "ddee455387315abc0f05b19237259abe5997b13e"
+      ],
+      "all_match": true
+    },
+    "CF_CONSTRUCTION_SHA": {
+      "expected": "fa50699e0ab06f03dfe846b0d2e537a167ba30d2",
+      "distinct": [
+        "fa50699e0ab06f03dfe846b0d2e537a167ba30d2"
+      ],
+      "all_match": true
+    },
+    "CF_ZERO_SPEND_EVIDENCE_SHA256": {
+      "expected": "34d6d90203810d7c8968c24ce3cae967e2b69d85047509b977a51910c516a1cc",
+      "distinct": [
+        "34d6d90203810d7c8968c24ce3cae967e2b69d85047509b977a51910c516a1cc"
+      ],
+      "all_match": true
+    },
+    "CF_BUDGET_REVIEWED_AT": {
+      "expected": "2026-10-06T03:30:01Z",
+      "distinct": [
+        "2026-10-06T03:30:01Z"
+      ],
+      "all_match": true
+    },
+    "CF_INCLUDED_MINUTES": {
+      "expected": "200",
+      "distinct": [
+        "200"
+      ],
+      "all_match": true
+    },
+    "CF_INCLUDED_ARTIFACT_BYTES": {
+      "expected": "2097152",
+      "distinct": [
+        "2097152"
+      ],
+      "all_match": true
+    },
+    "CF_ZERO_INCREMENTAL_SPEND": {
+      "expected": "true",
+      "distinct": [
+        "true"
+      ],
+      "all_match": true
+    }
+  },
+  "public_diagnostic_lines": [
+    "2026-10-06T03:38:00.1951864Z CostFlow ten-service: status=prepared; stage=capacity_preparation; reason=none; cleanup=complete; root_available_bytes=21739331584; root_required_bytes=21541945344; root_deficit_bytes=0; seconds_remaining=1407; seconds_required=1170; available_memory_bytes=7320035328; required_memory_bytes=4764729344; host_cpu_millicores=2000; host_cpu_required_millicores=2000",
+    "2026-10-06T03:38:00.1972204Z CostFlow ten-service: status=prepared; stage=capacity_preparation; reason=none; cleanup=complete; root_available_bytes=21739331584; root_required_bytes=21541945344; root_deficit_bytes=0; seconds_remaining=1407; seconds_required=1170; available_memory_bytes=7320035328; required_memory_bytes=4764729344; host_cpu_millicores=2000; host_cpu_required_millicores=2000",
+    "2026-10-06T03:42:28.4012054Z CostFlow ten-service: status=failed; stage=owned_cleanup; reason=owned_cleanup_incomplete; cleanup=cleanup_incomplete; cleanup_reason=baseline_inventory_changed; cleanup_reason=cleanup_command_timeout; root_available_bytes=21739319296; root_required_bytes=21474836480; root_deficit_bytes=0; seconds_remaining=1392; seconds_required=1170; available_memory_bytes=7267758080; required_memory_bytes=4764729344; cpu_millicores=2000; required_cpu_millicores=2000; pg_acquisition_count=150; pg_acquisition_minimum_root_available_bytes=19397419008; pg_acquisition_minimum_available_memory_bytes=7126786048; pg_acquisition_elapsed_seconds=74.520; pg_acquisition_maximum_sample_gap_seconds=0.503; serial_acquisition_count=220; serial_acquisition_minimum_root_available_bytes=17056985088; serial_acquisition_minimum_available_memory_bytes=7021637632; serial_acquisition_elapsed_seconds=109.761; serial_acquisition_maximum_sample_gap_seconds=0.506; runtime_count=127; runtime_minimum_root_available_bytes=17156931584; runtime_minimum_available_memory_bytes=5826498560; runtime_elapsed_seconds=63.380; runtime_maximum_sample_gap_seconds=0.575; cleanup_count=38; cleanup_minimum_root_available_bytes=17156399104; cleanup_minimum_available_memory_bytes=6965870592; cleanup_elapsed_seconds=18.570; cleanup_maximum_sample_gap_seconds=0.527; acquisition_command_failure=docker_container; acquisition_command_failure_returncode=1; acquisition_command_failure_captured_bytes=111; acquisition_command_failure_output_limit_bytes=65536; cleanup_command_failure=docker_image; cleanup_command_failure_returncode=1; cleanup_command_failure_captured_bytes=116; cleanup_command_failure_output_limit_bytes=65536",
+    "2026-10-06T03:42:29.0418518Z CostFlow ten-service: status=failed; stage=owned_cleanup; reason=owned_cleanup_incomplete; cleanup=cleanup_incomplete; cleanup_reason=baseline_inventory_changed; cleanup_reason=cleanup_command_timeout; root_available_bytes=21739319296; root_required_bytes=21474836480; root_deficit_bytes=0; seconds_remaining=1392; seconds_required=1170; available_memory_bytes=7267758080; required_memory_bytes=4764729344; cpu_millicores=2000; required_cpu_millicores=2000; pg_acquisition_count=150; pg_acquisition_minimum_root_available_bytes=19397419008; pg_acquisition_minimum_available_memory_bytes=7126786048; pg_acquisition_elapsed_seconds=74.520; pg_acquisition_maximum_sample_gap_seconds=0.503; serial_acquisition_count=220; serial_acquisition_minimum_root_available_bytes=17056985088; serial_acquisition_minimum_available_memory_bytes=7021637632; serial_acquisition_elapsed_seconds=109.761; serial_acquisition_maximum_sample_gap_seconds=0.506; runtime_count=127; runtime_minimum_root_available_bytes=17156931584; runtime_minimum_available_memory_bytes=5826498560; runtime_elapsed_seconds=63.380; runtime_maximum_sample_gap_seconds=0.575; cleanup_count=38; cleanup_minimum_root_available_bytes=17156399104; cleanup_minimum_available_memory_bytes=6965870592; cleanup_elapsed_seconds=18.570; cleanup_maximum_sample_gap_seconds=0.527; acquisition_command_failure=docker_container; acquisition_command_failure_returncode=1; acquisition_command_failure_captured_bytes=111; acquisition_command_failure_output_limit_bytes=65536; cleanup_command_failure=docker_image; cleanup_command_failure_returncode=1; cleanup_command_failure_captured_bytes=116; cleanup_command_failure_output_limit_bytes=65536",
+    "2026-10-06T03:43:03.5394380Z CostFlow ten-service: status=failed; stage=owned_cleanup; reason=owned_cleanup_incomplete; cleanup=complete; root_available_bytes=21739319296; root_required_bytes=21474836480; root_deficit_bytes=0; seconds_remaining=1392; seconds_required=1170; available_memory_bytes=7267758080; required_memory_bytes=4764729344; cpu_millicores=2000; required_cpu_millicores=2000; cleanup_count=68; cleanup_minimum_root_available_bytes=19624583168; cleanup_minimum_available_memory_bytes=7085256704; cleanup_elapsed_seconds=33.271; cleanup_maximum_sample_gap_seconds=0.502; cleanup_command_failure=docker_image; cleanup_command_failure_returncode=1; cleanup_command_failure_captured_bytes=116; cleanup_command_failure_output_limit_bytes=65536"
+  ],
+  "monitor_poll_count": 11
+}

@@ -1,0 +1,127 @@
+{
+  "schema": "costflow.ten-service.image-metadata.v1",
+  "metadata_read_date_utc": "2026-10-05",
+  "layer_blobs_downloaded_this_turn": 0,
+  "metadata_registry_requests_performed": true,
+  "prior_size_source_sha256": "ab6ab95d7f811111db67fdb168b335f4b63f6f08fd339a19234b8faaa6e66c04",
+  "prior_size_source_scope": "Earlier cached image inspect; virtual image size, not current runner disk measurement.",
+  "images": [
+    {
+      "config_blob_bytes": 20164,
+      "config_sha256": "8613ba8eab946dff6674a2db6aab75b80aa101da39035fe20f62b0c7591ab35d",
+      "declared_volumes": [],
+      "default_user": "",
+      "service": "db",
+      "shipping_cmd": [
+        "postgres",
+        "-D",
+        "/etc/postgresql"
+      ],
+      "shipping_entrypoint": [
+        "docker-entrypoint.sh"
+      ],
+      "frozen_ref": "supabase/postgres@sha256:af083ef64d0408c8f098ee6f5c364a59b26f36fbc0f3a334a62c5c1d57362e9b",
+      "platform_manifest_sha256": "sha256:caae3d066f437332d593011e3e7ecf78ab005ce9b89378efd53f97f0410563ad",
+      "platform": "linux/amd64",
+      "manifest_readback_sha256": "7c4e9c0b884e737a8187790850480f4c8e542387ce7e8c06a0a6b8577727215a",
+      "layer_descriptor_count": 48,
+      "compressed_layer_descriptor_bytes": 680776146,
+      "prior_image_inspect_size_bytes": null
+    },
+    {
+      "config_blob_bytes": 2336,
+      "config_sha256": "369913f15697d0b2f41fd556ce39f6f979512649f40c2e2e1abf4ed03b5591e7",
+      "declared_volumes": [],
+      "default_user": "supabase",
+      "service": "auth",
+      "shipping_cmd": [
+        "auth"
+      ],
+      "shipping_entrypoint": null,
+      "frozen_ref": "supabase/gotrue@sha256:385184459f57569c54c25209f51f3b2be99ddd7c4ce9e3555b5d3eea8447b7cf",
+      "platform_manifest_sha256": "sha256:0a8557cbe0fd53a067726fe656f79eb1b03a1ab3cdde4b59907ce5a1e1a202ab",
+      "platform": "linux/amd64",
+      "manifest_readback_sha256": "6c2ae01fcfbaf5a6e05d630522c0dc74099607f32ef0adde0177663c7fda96cf",
+      "layer_descriptor_count": 6,
+      "compressed_layer_descriptor_bytes": 26259857,
+      "prior_image_inspect_size_bytes": 53580907
+    },
+    {
+      "config_blob_bytes": 5904,
+      "config_sha256": "d2ccf3dc8b789c7afd999c1290e119a19a3ade5512586a6b1a83b2f0c4c6e62a",
+      "declared_volumes": [],
+      "default_user": "kong",
+      "service": "kong",
+      "shipping_cmd": [
+        "kong",
+        "docker-start"
+      ],
+      "shipping_entrypoint": [
+        "/entrypoint.sh"
+      ],
+      "frozen_ref": "kong/kong@sha256:6addf50e6bd8d578314cb9ce4f2d2d1e3781d2edecef59f707e00c6e05d384f5",
+      "platform_manifest_sha256": "sha256:a8fa6117fbbb6f0c59616ead2e5d86729e2179fde4edafb2d345adfa0111c9f1",
+      "platform": "linux/amd64",
+      "manifest_readback_sha256": "f8e28c8f01b035d6b482e8451f12684722d05c4f76b820c95bb283a6cf095156",
+      "layer_descriptor_count": 3,
+      "compressed_layer_descriptor_bytes": 109433538,
+      "prior_image_inspect_size_bytes": 359784126
+    },
+    {
+      "config_blob_bytes": 485,
+      "config_sha256": "f4cf0696ca63f31ea41adfe8f49fd2977ea8708a6153c218180713d64669586d",
+      "declared_volumes": [],
+      "default_user": "1000",
+      "service": "rest",
+      "shipping_cmd": [
+        "/bin/postgrest"
+      ],
+      "shipping_entrypoint": null,
+      "frozen_ref": "postgrest/postgrest@sha256:54000f24847d01a2c2302e0041cf0618b875c57fb48507d743cfa9aaa50bf43c",
+      "platform_manifest_sha256": "sha256:560895fc1f6cb78f36ae64682c85bfc923c73da2d3a473ae2f55755fd7991ad1",
+      "platform": "linux/amd64",
+      "manifest_readback_sha256": "f4ce7f5813fa149b27d1ecdafd7ada2ff2543bae1ea69e61d901a19511fe7e24",
+      "layer_descriptor_count": 1,
+      "compressed_layer_descriptor_bytes": 6301482,
+      "prior_image_inspect_size_bytes": 21045456
+    },
+    {
+      "config_blob_bytes": 3521,
+      "config_sha256": "992c366444f204bd97d05abbb0cc62d0c60bbe702dfeb2175e95cd2e46756b25",
+      "declared_volumes": [],
+      "default_user": "",
+      "service": "supavisor",
+      "shipping_cmd": [
+        "/app/bin/server"
+      ],
+      "shipping_entrypoint": [
+        "/usr/bin/tini",
+        "-s",
+        "-g",
+        "--",
+        "/app/limits.sh"
+      ],
+      "frozen_ref": "supabase/supavisor@sha256:31c2f05b13b11069660fdfae2f6cfd37b509748d2710aca121cfee8b16cb8b07",
+      "platform_manifest_sha256": "sha256:4dd940610c0ef5c8284ef88a28530566d45b52f7d3de285497a67c169e00cec9",
+      "platform": "linux/amd64",
+      "manifest_readback_sha256": "f36467b40f46610205c61f24606bf20c516fbc86676803df149b98a619dbfe80",
+      "layer_descriptor_count": 7,
+      "compressed_layer_descriptor_bytes": 327072637,
+      "prior_image_inspect_size_bytes": 1056589100
+    }
+  ],
+  "python_base_images": [
+    {
+      "image_id": "sha256:5bf8cf1bb031eb18d0ad53aa07efe45199a2c5818f152883ad80e1c45c64362d",
+      "immutable_ref": "python@sha256:3dd7cc108ec1493442514f5c2a871af6af0ec31d768ff6e378a93340c3b3db5f",
+      "prior_image_inspect_size_bytes": 126455078,
+      "scope": "Prior linux/amd64 inspect. Recheck immutable cache identity/platform/size in the future selected runner; do not use the floating tag."
+    },
+    {
+      "image_id": "sha256:414a398990af718f018ff9c23cea0e7489b7986eb54f2b1d7cc874c99ebc7364",
+      "immutable_ref": "python@sha256:02108f5d322dd89f1c9e552442c25acb0543dfdbc455693a5599624f20d9155d",
+      "prior_image_inspect_size_bytes": 127582225,
+      "scope": "Prior linux/amd64 inspect. Recheck immutable cache identity/platform/size in the future selected runner; do not use the floating tag."
+    }
+  ]
+}

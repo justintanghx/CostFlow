@@ -1,0 +1,94 @@
+{
+  "binding": {
+    "construction_sha": "5467e4e05e3462951a3506787dc3ec5d88998f8b",
+    "construction_tree": "b8397c5e686b0b8e43f0309eaf58def4845d2a2f",
+    "dispatch_ref": "prep/cloud-ten-sdk-completeness-20261005",
+    "source_sha": "ff1d62e24aefba6628045578da85ff3fa3c32a06",
+    "source_tree": "1ea7207212b1ebe3fd1a9e4b6695d3b59e11239a"
+  },
+  "ledger_observation": {
+    "is_current_complete_repository_artifact_reread": false,
+    "phase_artifact_bytes": 47808106,
+    "previous_D_actual": {
+      "artifact_bytes": 2429,
+      "charge_units": 2,
+      "job_id": 111901489319,
+      "job_seconds": 62,
+      "replaces_old_reserved_artifact_bytes": 2097152,
+      "replaces_old_reserved_units": 25,
+      "run_id": 37350993621
+    },
+    "previous_actual_units_not_deducted_again": [
+      202,
+      4,
+      2
+    ],
+    "rolling_active_artifact_bytes": 56923631
+  },
+  "official_observations": [
+    {
+      "at_utc": "2026-10-05T18:45:45Z",
+      "billable_usd_decimal": "0",
+      "consumed_usd_decimal": "8.04",
+      "discounts_usd_decimal": "8.04",
+      "included_units_limit_decimal": "2000",
+      "included_units_remaining_decimal": "660.3",
+      "included_units_used_decimal": "1339.7",
+      "parent_reported_detail": "billable0 consumed/discounts8.04",
+      "source": "https://github.com/settings/billing"
+    },
+    {
+      "alarm_observed": false,
+      "all_SKUs_billed_usd_decimal": "0",
+      "at_utc": "2026-10-05T18:46:04Z",
+      "linux_units": 238,
+      "source": "https://github.com/settings/billing",
+      "storage_gb_hours_is_not_current_bytes": true,
+      "storage_usage_gb_hours_decimal": "5.73",
+      "windows_units": 661
+    },
+    {
+      "actions_budget_usd_decimal": "0",
+      "at_utc": "2026-10-05T18:46:16Z",
+      "source": "https://github.com/settings/billing/budgets",
+      "spent_usd_decimal": "0",
+      "stop_usage": true
+    }
+  ],
+  "parent_allocation_decision": {
+    "allocation_method": "conservative_ceiling_directly_authorized_by_parent",
+    "ceiling_is_official_balance": false,
+    "included_artifact_allowance_bytes": 2097152,
+    "included_units_ceiling_decimal": "350",
+    "new_D_artifact_bytes_to_reserve_once": 2097152,
+    "new_D_units_to_reserve_once": 25,
+    "no_historical_balance_arithmetic": true,
+    "old_D25_or_2MiB_reservation_deducted_again": false,
+    "ordinary_new_user_approval_required": false,
+    "previous202_4_2_actuals_deducted_again": false,
+    "reason": "Below previous378 and fresh official660.3; avoid releasing stale incomplete ledger reservations; retains coverage for80producer+70sign+25D",
+    "retained_producer_units": 80,
+    "retained_sign_units": 70,
+    "source_mode": "parent_consolidated_available_before_new_run"
+  },
+  "provenance": {
+    "D_independent_provider_read": false,
+    "provider_reads_performed_by": "parent",
+    "raw_private_pages_included": false,
+    "reported_to_D_at": "2026-10-05",
+    "source_thread": "01a0f1b4-69d1-736e-8a8e-63c9760ee02b"
+  },
+  "schema": "costflow.ten_reviewed.parent_fresh_official_evidence.v1",
+  "scope": {
+    "D_cloud_actions": 0,
+    "D_production_calls": 0,
+    "one_dispatch_by_parent_only": true,
+    "raw_page_private_credentials_or_business_data": false
+  },
+  "time_gate": {
+    "budget_reviewed_at_utc": "2026-10-05T18:45:45Z",
+    "freshness_cutoff_utc": "2026-10-05T19:45:45Z",
+    "latest_full25minute_actual_job_entry_utc": "2026-10-05T19:20:45Z",
+    "submission_is_not_actual_job_entry": true
+  }
+}

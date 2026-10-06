@@ -1,5 +1,13 @@
 # Restore portability preparation
 
+Latest qualification is recorded only in
+[CLOUD_FULL_PLAN_STATUS.md](CLOUD_FULL_PLAN_STATUS.md#latest-qualification-native-ten-service-synthetic-chain):
+native synthetic ten-service run37412719979 passed and is not to be repeated.
+The [current owner recovery inventory](../deployment/server-reference/OWNER_RECOVERY_SETUP.md#read-only-recovery-inventory--2026-10-06)
+separates usable fixed GETs from consumed TAT/OneDrive observations, actual backup
+gaps, missing private source oracle and fresh scope-specific resource admission.
+No production restore, business-row read, transfer or migration was performed.
+
 This preparation audit starts from integration commit
 `2c56322e67256647ccafb540c9e614921fdba4b3`, tree
 `cc3b9b1dcf2fbe2cf9c9df61159754c96d8e9130`. It concerns the retained
@@ -108,6 +116,12 @@ this preparation with synthetic fixtures.
 
 ## Complete recovery preparation — 2026-10-03
 
+The2026-10-04 [offline component refinement](rehearsal/recovery-components-offline-20261004/README.md)
+implements bounded globals/multi-DB/file restore through the retained helper,
+adds shared-snapshot oracle import, and corrects the minimum route to fresh
+same-host single-DB admission. It supersedes the earlier blanket maintenance
+freeze and distinct-host prerequisites below; production qualification is pending.
+
 Workstream D extends the retained entries on qualified source `de6d657c`, and
 coordinates with the owner's development integration `d0ccad1a` (tree
 `4ad3622179e61d775ba9bac4aa0cf6491643fe0e`). It does not change integration refs.
@@ -121,12 +135,22 @@ The owner-reported Shanghai Lighthouse `lhins-aj1j9uqu` has four CPUs, 4GB RAM,
 40GB root disk and 300GB/month traffic. The 05:38:28 UTC sample reports available
 memory1,774,362,624 bytes, root13,866,549,248 bytes and swap204,800 bytes free.
 Root space is about12.9GiB and fails the existing15GiB deployment floor. This
-single sample cannot admit a new staging stack or concurrent production load.
+single stale sample cannot admit a new staging stack or concurrent production load.
+A fresh, separately measured same-host single-DB diagnostic remains the minimum
+recovery route; the15GiB deploy floor must not be reused for that route.
 The UID/GID998 report and saved TAT `cmd-im4yg8hw` authorize neither backup nor
 database/files/credential access. Recovery actions below require a separately
 scoped owner operation through the existing administrative channel.
 
-### One bounded consistent capture
+### Bounded consistent coverage
+
+The consolidated [deferred operator package](rehearsal/daily-diagnostic-owner-update-proposal-20261003/README.md)
+reuses the existing restricted command with one Content-only update, prepares an
+inactive exact-body caller/version ledger, and includes a reproducible ten-service
+source audit, backup-gap repair proposal and measured-resource worksheet. It
+performs no production operation and requests no owner action during the resting
+window. All production coverage, image and capacity decisions remain private
+prerequisites; the accepted native synthetic lane is not rerun.
 
 Reuse the existing backup operator and destinations. The legacy no-argument
 `admin_service/backup.sh` remains the hourly single-`postgres` export and its
@@ -134,17 +158,51 @@ historical retention/transfer path. Its schedule, local file or success message
 does not prove complete recovery or encrypted off-host retention. Do not install
 this candidate, change cron, delete archives or increase backup frequency as part
 of this preparation.
+The [legacy terminal repair](../deployment/server-reference/BACKUP_TERMINAL.md)
+now requires a nonempty TOC-readable hourly export and makes missing/failed daily
+copy exit5 before any local rotation. It preserves local outputs and failed
+partials. This repairs an observable false-success condition; the existing
+encrypted-copy route is unchanged and complete production recovery remains open.
 
-The full logical capture is a reviewed maintenance window, at most60minutes,
-with one serial dump/transfer process. Freeze ingress, source imports, auth/user
-changes, pooler administration, all application/background writers and DDL;
-verify their literal identities stopped and that no unexpected writer sessions
-remain. A default read-only setting alone cannot stop privileged writes. Keep
-that freeze throughout every database/global/file/oracle capture and record
-start/end UTC plus a private quiescence-readback hash. Unexpected writes, a
-partial command, changing inventory, missing key custody or budget exhaustion
-invalidate the capture; preserve partial evidence and resume the previously
-verified services under the approved abort procedure.
+Prefer an online single-database dump and source oracle sharing one exported
+snapshot. Existing `phase9_capture_business_restore_expected.py --snapshot-id ID`
+(alias `--snapshot`) imports that snapshot after `BEGIN REPEATABLE READ READ ONLY`
+and before its first query, through either its existing DSN or fixed SSH adapter.
+Only a sanitized snapshot hash enters evidence. Use the matching database's
+`pg_dump -Fc --snapshot=ID`; do not derive the oracle from the restored target.
+[PG15 pg_dump](https://www.postgresql.org/docs/15/app-pgdump.html) supports this
+online consistent dump, and [SET TRANSACTION](https://www.postgresql.org/docs/15/sql-set-transaction.html)
+requires import before the first query. Keep the exporter open until both
+consumers have imported ([snapshot lifetime](https://www.postgresql.org/docs/15/functions-admin.html#FUNCTIONS-SNAPSHOT-SYNCHRONIZATION)).
+
+Complete coverage uses `capture.mode=coordinated_snapshots`: briefly fence/drain
+all ingress/application/auth/pooler/background writers, export **one separate
+snapshot per database**, capture globals/config/image identities under their
+metadata-write fence, capture sequence values and establish an immutable/versioned
+file epoch or existing file snapshot. A snapshot cannot be imported into another
+database ([PG15 implementation](https://github.com/postgres/postgres/blob/REL_15_STABLE/src/backend/utils/time/snapmgr.c)).
+Resume verified writers once this common boundary is established; serial dumps
+and independent oracle queries may continue online. Preserve exact per-consumer
+import/completion, exporter-close, common-boundary and control-plane/file epoch
+readback hashes. Measure and bound transaction age, WAL retention, serial I/O,
+production load and abort; a short writer fence does not remove dump costs.
+
+Sequence values are [outside MVCC snapshot isolation](https://www.postgresql.org/docs/15/transaction-iso.html).
+Capture every sequence's `last_value` and `is_called` during the common writer
+fence in a hash-bound `costflow.fenced_sequence_values.v1` artifact, then replay
+those accepted values **after** dump restoration and verify them before the
+independent oracle. Oracle expectations for these non-MVCC values must use that
+independently captured epoch. The coordinated record requires the per-database
+sequence artifact and `restore_fenced_values_after_dump` policy hash.
+
+If mutable files/control-plane changes cannot be tied to this epoch, the retained
+`maintenance_window` contract remains a reviewed fallback: all writers fenced
+through capture, positive quiescence readback and≤60minute maximum. This maximum
+is a rejection bound, not a default downtime requirement. Coordinated mode uses
+an explicitly reviewed `maximum_capture_seconds` bound≤26h instead, with both
+the common boundary and completed capture fresh≤26h. Unexpected writers during
+the boundary, missing epoch/sequence/key evidence, partial commands or resource
+exhaustion invalidate capture; preserve partials and follow the accepted abort.
 
 | Component | Required private recovery artifact and independent readback |
 | --- | --- |
@@ -154,15 +212,17 @@ verified services under the approved abort procedure.
 | Configuration | Active Compose plus every overlay, Kong/pooler rules, startup scripts, effective environment/secret references, external TLS and source/dependency identity. Values required for recovery stay encrypted/private; credential/decryption custody stays separately recoverable. |
 | Attachments | File/object inventory linked to database references and verified content; if genuinely absent, a nonempty independently reviewed absence inventory. Missing Storage/Realtime containers do not prove attachments absent. |
 | Images | Ten exact running container IDs → image IDs → registry digest/platform plus matching effective startup/mount/network/config identity; current and one verified rollback. Projection and retention use the Business image. Owner-observed tags are discovery inputs, not verified pins. |
-| Oracle | Existing `phase9_capture_business_restore_expected.py` with explicit current release identity and authorized source read-only transaction. Capture schema/data/account/RLS/permissions, migration hashes and canonical BUSINESS expectations while the source is frozen; never derive expected facts from the recovered target. |
+| Oracle | Existing `phase9_capture_business_restore_expected.py` with explicit current release identity and authorized source read-only transaction. Import the same database snapshot before queries; capture schema/data/account/RLS/permissions, migration hashes and canonical BUSINESS expectations independently. Capture non-MVCC sequence expectations under the short fence; never derive expected facts from the recovered target. |
 
 A serial PG15 custom dump and cluster globals are separate operations; the
-maintenance freeze supplies the common boundary across databases and files.
+coordinated boundary or accepted maintenance fallback binds databases and files.
 [PostgreSQL15 pg_dump](https://www.postgresql.org/docs/15/app-pgdump.html) covers
 one database and [pg_dumpall](https://www.postgresql.org/docs/15/app-pg-dumpall.html)
-covers globals. The existing one-database restore does not apply cluster globals,
-recover `_supabase`, attachments or file/config/key custody. These remain explicit
-owner execution/readback barriers rather than automatically granted scope.
+covers globals. The retained restore helper now has an explicit
+[bounded component mode](../deployment/server-reference/RECOVERY_COMPONENTS.md)
+which applies reviewed globals, serial mapped databases, sequence values and
+private file/config/attachment staging. Actual key custody and service startup
+still need private live readback; code/coverage validation does not grant scope.
 
 ### Coverage/oracle manifest and encrypted private transfer
 
@@ -190,7 +250,7 @@ python -B scripts/phase9_ops_backup_restore_monitoring.py \
 Exit0 means the record's contract/bindings pass; it explicitly reports
 `external_assertions_verified=false` and `production_restore_accepted=false`.
 It rejects incomplete components, omitted pooler metadata, floating image tags,
-nonquiescent/overlong captures, stale records, derived or mismatched oracles,
+unsupported or unbound consistency epochs, overlong captures, stale records, derived or mismatched oracles,
 plaintext transfer, collocated key custody, unverified readback/quota and
 unbounded retention. It cannot establish the truth of owner/provider assertions.
 
@@ -261,7 +321,9 @@ source/dump/canonical hashes must match the caller, and its BUSINESS-oracle hash
 must match the verifier's exact `--expected-manifest` bytes. Omitting this
 optional complete-coverage input preserves the historical single-database test
 path and cannot qualify whole-system recovery. The restored target's actual
-globals/files/pooler/attachments/config/key readback is still required.
+globals/files/pooler/attachments/config/key readback is still required. For the
+same-host diagnostic, use the component mode when its own measured budget fits;
+the loopback application helper and no-network diagnostic retain separate scopes.
 
 The restore entry defaults to1CPU/1024MiB, no swap,256 PIDs and json-file2MiB×1.
 Explicit `--cpus 1–2` and `--memory-mib 512–2048` are syntax checked before Docker.
@@ -278,7 +340,12 @@ database sizes, target data/WAL growth, images, raw and encrypted archives and
 temporary clone requirements; a1GiB compressed archive does not imply a1GiB
 target. The operator must supply a measured disk budget and stop on drift/OOM,
 timeout, loss of routing isolation or unavailable controls. No new ten-container
-target or restore load is admitted to production by its05:38 sample.
+target or restore load is admitted to production by its05:38 sample. A fresh
+accepted budget can admit one same-host isolated DB container without any new
+host; prefer that route. Only a measured scoped size/reserve failure justifies
+selecting another already available target. Do not start ten services there
+casually; synthetic/sanitized full-stack qualification uses existing cloud CI,
+with no real production backups or credentials and no activation in this task.
 
 Current restore uses `--release-version 2.4.6`, preserves owners/ACLs and requires
 the existing `current-snapshot-086` application/migration rehearsal. It is not a
@@ -314,10 +381,13 @@ uncertain rollback keeps ingress closed and retains both states for the owner.
    actual backup/provider coverage and measured resource/traffic/quota facts.
    The report-only UID998/TAT route is insufficient; create no grants/keys here.
 2. Select one existing private destination, existing encryption/decryption
-   custody, concrete retention byte/day budget and an existing isolated target.
+   custody and concrete retention byte/day budget. Evaluate the same-host
+   single-DB route with fresh measurements first; select another existing target
+   only if its measured scope cannot fit.
    Choose capture/abort window, measured RTO and acceptable RPO; the historical
    hourly schedule is not a verified SLA. No selection or copying has occurred.
-3. Approve one frozen serial capture using the inventoried source backup identity;
+3. Approve one coordinated online capture with the brief common boundary, or a
+   concrete maintenance fallback, using the inventoried source backup identity;
    privately read back every component and independently capture the source
    BUSINESS oracle. Encrypt the complete reviewed bundle, verify remote bytes,
    then record actual coverage/provenance; never upload a production dump to CI.
@@ -407,7 +477,7 @@ Repository facts establish why a current narrow read is needed:
 
 | Source | Existing declaration; not live discovery |
 |---|---|
-| `admin_service/backup.sh` | Default `onedrive:costflow-backups`; daily copy; configuration selected by `COSTFLOW_RCLONE_CONFIG`; missing/failed copy can still end in local backup success. |
+| `admin_service/backup.sh` | Default `onedrive:costflow-backups`; daily copy; configuration selected by `COSTFLOW_RCLONE_CONFIG`. Historical missing/failed copy ended in local success; the [repository candidate](../deployment/server-reference/BACKUP_TERMINAL.md) now exits5 and skips local rotation. Installed bytes/behavior remain unobserved. |
 | `admin_service/onedrive-upload.sh` | Default `onedrive:CostFlowBackups`; `/home/ubuntu/.config/rclone/rclone.conf` unless overridden; full backup-tree copy; deletes hourly objects older than 30 days and daily objects older than 180 days. |
 | [release transition evidence](RELEASE_2_4_0.md#applied-transition-readback) | Historical compressed backups, OneDrive download/hash receipts and unchanged hourly/daily/01:30 jobs; evidence of an operated route, not fresh account access or full recovery coverage. |
 
@@ -781,9 +851,16 @@ those fields describe that historical attempt.
 The parent subsequently reports saving the unchanged 49,035-byte program
 (SHA256 `1cf0f689d2c6be28f5474883f8c05f16181c33b664cc9fa6c13de002abda5339`)
 and unchanged instructions to Library, and requesting the exact one-time owner
-upload, staging, local check and owned-temporary cleanup approval. This is a
-forwarded delivery update; Library IDs and independent readback were not supplied
-to the integration task, so none are inferred.
+upload, staging, local check and owned-temporary cleanup approval. This was a
+forwarded delivery update. At the earlier integration, Library IDs and independent
+readback had not been supplied, so none were inferred. The later normalized
+archive below records parent-reported Library identities; independent readback
+is not claimed.
+
+### Actual owner V1 receipt: permission block, cleanup completed
+
+This subsection retains V1's result and historical diagnostic proposal. The
+subsequent V2/V3 history and latest partial observation are recorded below.
 
 The parent subsequently forwarded owner approval at `2026-10-03T12:08:49Z`
 and the actual attempt at `2026-10-03T12:13:36Z`, source
@@ -794,9 +871,386 @@ and inner `error=unsafe_ownership_or_mode`. Cleanup of all three owned temporary
 paths was confirmed. No backup metadata was obtained. This is forwarded status,
 not an independently observed host operation or a reconstructed raw receipt.
 
-The one-time approval attempt is **consumed**, rather than pending. The
-designated recovery worker is diagnosing the exact failed check; do not repeat
+The one-time approval attempt is **consumed**, rather than pending. At that point, the
+designated recovery worker was diagnosing the exact failed check; do not repeat
 server execution, staging or cleanup, change the frozen packet/probe bytes,
 activate repository tools or broaden the fixed report command from this receipt.
 Production backup/recovery acceptance remains unqualified. Any later attempt
 requires a reviewed exact diagnosis and new action-time authority.
+[Normalized receipt and diagnosis evidence](
+rehearsal/backup-metadata-permission-block-20261003/README.md) preserve the
+forwarded event and original packet binding.
+
+The source uses a root-only reader for interpreter/stdlib/ephemeral-entry
+preflight, then a collector reader allowing `{0, UID owning /home/ubuntu}`.
+An ordinary ubuntu-owned mode-0750 directory, mode-0755 script or private
+mode-0600 file is accepted when that UID was derived. There is no blanket
+root-only application-file assumption. Conversely, if `/home/ubuntu` itself is
+root-owned, that derivation supplies no nonzero ubuntu UID: another UID's files
+will be rejected. GID/group names are never used by this policy.
+
+Every ancestor is checked. General files/directories reject group/world write
+bits (`mode & 0022`); private rclone/config metadata leaves reject all
+group/world access (`mode & 0077`). These distinct causes share the same error:
+
+| Category in execution order | Possible rejected metadata |
+| --- | --- |
+| Runtime/ephemeral preflight | Non-root interpreter/stdlib/source ancestor, or group/world-writable ancestor; much of this was already checked by the successful outer delivery preflight. |
+| Script discovery before source reads | `/opt/costflow`, `/opt/supabase`, `/home/ubuntu`, selected depth-two project/scripts/admin_service/config directories or the three script basenames; mode 0775/0777 or a UID outside the derived allowlist. |
+| Cron | `/etc/cron.d` and matching entries; `/var/spool/cron/crontabs` ancestors plus root/ubuntu spool files. Mode 1730 is rejected on the spool directory before the optional leaf is tested. |
+| rclone configuration | Known/declaration-bounded config ancestors, or `rclone.conf` mode 0644/0640 or a disallowed owner UID. No config hash/content is returned. |
+| Backup metadata | Known/declared backup directory ancestors and matching final files/sidecars, including artifacts owned by a service UID such as 999 rather than root/derived ubuntu. |
+| Optional owner completion record | Existing `recovery-metadata.json` with group/world access or owner outside the allowlist, for example UID 998. |
+
+**Confirmed compatibility defect, actual first failing path still unknown:**
+the [official Ubuntu cron 3.0pl1-137ubuntu3 source package](
+https://archive.ubuntu.com/ubuntu/pool/main/c/cron/cron_3.0pl1-137ubuntu3.debian.tar.xz)
+sets the spool directory to root:crontab and **1730** in `debian/cron.postinst`.
+The original general-ancestor rule rejects its intentional group-write bit.
+An actual synthetic directory with that mode reproduces the same error even
+when no cron leaf files or matching scripts exist. Ubuntu's normal cron layout
+therefore cannot pass this part of the V1 collector. Earlier synthetic
+fixtures used private 0700 directories, so they did not cover this platform
+layout. This finding does not prove that cron was the first rejected path on
+the owner's host. Preserve system permissions while diagnosing it.
+
+The next proposed diagnostic at that stage was the
+[874-byte fixed stat command](ops_backup_permission_diagnostic.command.txt):
+one paste in the existing owner private console, no upload or staging. It
+executes only existing coreutils `stat` on **34 fixed known paths**, with a
+cleared C environment and ten-second timeout/two-second kill grace. Return
+requested path, numeric UID/GID, numeric mode and type only. No regular target
+file contents, source/config tokens, dumps, directory enumeration, account-name
+lookup, rclone, backup jobs or mutations are involved. Missing optional paths
+produce their normal fixed-path errors and stat exit 1; that is useful diagnostic
+information, not acceptance or a reason to retry the full probe.
+
+Stat reports a leaf symlink without printing its target. It may resolve an
+intermediate directory symlink, so these observations cannot establish the
+original descriptor-relative no-follow trust contract. The command also does
+not discover the nested project paths or declared extra config/backup paths.
+If a first-path distinction remains necessary after these fixed observations,
+prepare a separately reviewed, fixed-path metadata check for that exact path;
+do not expand this command into a recursive scan or read content through a
+failed trust boundary. A future corrected collector needs fresh reviewed bytes
+and execution approval; this diagnostic is not that correction or permission.
+
+### V2 after the owner's 12:33:17 UTC permissions report
+
+The owner-forwarded stat event `Sentinel_c37bef178d58819198417bbccd0b794e`
+reports `/var/spool/cron/crontabs` as numeric **0:112, mode 1730**, root's leaf
+as 0:112/0600 and ubuntu's as 1000:112/0600. The private rclone file is
+0:1000/0600 beneath ubuntu-owned ordinary directories; that file's GID is not
+an unsafe-access condition because its group permissions are zero. These are
+forwarded observations from a separate owner action, not a server invocation or
+independent no-follow verification by this workstream. The prior V1 receipt
+remains blocked, and its one execution approval remains consumed.
+
+The new [V2 collector](../scripts/ops_backup_metadata_v2.py) retains the ordinary
+reader's rejection of group/world-write paths. A separate **fixed stat-only**
+branch opens the cron directory through root-owned, nonwritable no-follow
+ancestors, requires exactly root UID 0, GID 112 and mode 1730, then stats only
+`root` and `ubuntu` leaves. Those must be single-link ordinary files with their
+observed UID, GID 112 and mode 0600. It never opens either crontab's contents.
+A changed identity, symlink, unexpected owner/group/mode or absent spool appears
+as optional metadata drift/absence. That cannot suppress useful core static
+metadata; a deadline still stops the operation. No production chmod/chown,
+blanket group-write exception or NSS name resolution is involved.
+
+Content scope is the three observed scripts, the one observed private rclone
+configuration, and bounded checksum sidecars within the three observed backup
+directories. It does not discover nested home/project directories or follow
+script-declared extra paths. It reads neither system-cron content nor an optional
+owner completion record. `matching_system_cron=[]`, the unread flags and
+`cron_job_routing_complete=false` make this incomplete routing evidence explicit.
+A result of `metadata_only` does not accept a backup, configuration credential,
+effective route, remote destination, full hash or production restore.
+
+Permission failures now include fixed stage/path-category/reason codes and
+numeric observed UID/GID/mode/link/type data. They omit arbitrary path input,
+exception text, configuration values, credentials, dump contents and unrelated
+remote names. No-follow I/O failures retain their stage/category too. A blocked
+child's diagnostic survives the delivery wrapper.
+
+The [versioned owner packet](ops_backup_metadata_owner_v2.scope.json) binds
+new source, package, launcher and [Chinese instructions](CostFlow-本机备份检查-V2-一次性操作说明-20261003.txt).
+The original six V1 artifacts stay byte-identical to commit `6237554c`.
+The V2 launcher remains two console chunks, **750 and 820 bytes**, beneath the
+observed 900-byte paste limit, with the original host binary pins and resource
+caps. It removes only its root-private staging source/directory. It preserves
+the uploaded program: a stat/unlink pair cannot guarantee deleting the same
+inode when its owner can replace the pathname between those calls. Accordingly,
+**one execution is an approval constraint, not a technical one-shot lock**.
+The instructions require one launch, no retry and fresh approval for any later
+execution; the owner may dispose of their own fresh upload through the existing
+file UI after the receipt.
+
+[Focused evidence](rehearsal/owner-backup-metadata-delivery-v2-20261003/README.md)
+qualifies the synthetic collector, permission diagnostics, sealed launcher,
+bounded child capture, staging cleanup and preservation race regression using
+project Python 3.13.7 and native Ubuntu 22.04 Python 3.10.12. The Ubuntu fixture
+uses the actual 0/1000/112 numeric identities in a network-disabled, read-only
+container with a private 16 MiB synthetic tmpfs, 256 MiB memory and one CPU.
+That container is in this execution workspace; it is not an additional stack on
+the Tencent server. Its Python package revision differs from the pinned host
+binary, so this is not live host preflight qualification.
+
+At V2 preparation, the next steps were exact Library delivery and fresh
+hash-bound owner approval. The later consumed V2 result is recorded below;
+these historical steps do not authorize another execution. Do not reuse
+V1's approval, TAT command, UID/GID 998 report access or earlier diagnostics as
+execution authority. Even after a useful V2 result, selecting the exact existing
+private OneDrive folder, encryption-material custody, retention limit and an
+authorized provider readback remains separate work. No keys, storage, account,
+production dump, deployment, migration or CI activation is created by this V2.
+
+### V3 proposal after the owner's V2 stat-observation block
+
+The parent forwarded owner event `Sentinel_d5fd88ba7a60819194ccdfdabae2d9d9`
+at **13:07:03 UTC**: V2 delivery/inner probe were blocked by
+`backup_metadata.backup_artifact.group_or_other_writable`, observed UID/GID
+1000:1000, mode 0664, ordinary file, one link, allowed UIDs `[0,1000]`.
+The receipt did not identify the file key/directory. It reported root-private
+probe/directory removal and upload preservation, not independently rechecked
+by this workstream. That V2 approval is consumed. Do not change host permissions
+or retry V2; no new production operation follows from this receipt.
+
+The mistake is treating a stat-only artifact observation as a content-trust
+check. [V3's reviewed proposal](rehearsal/owner-backup-metadata-delivery-v3-20261003/README.md)
+uses explicit **partial-observation schemas**, with coverage always unknown.
+Strict runtime/home identity and script/config content-read checks remain.
+Each optional script/config/directory receives an explicit absent, unsafe unread,
+unavailable or observed record, retaining useful independent observations.
+Backup/sidecar leaves use repeated no-follow stats; neither body is opened.
+Writable/foreign-owner/nonregular/link/race flags cannot authorize content access.
+Nonregular sizes do not become dump-byte totals. Sidecar hash assertions are
+not read in V3 and stay unknown. Config credentials remain redacted and unused.
+Cron, system-cron/completion/extra-path exclusions remain unchanged.
+
+The existing package/resource/stdout caps stay fixed. Per-file oversize and
+local directory observation limits become visible incomplete optional records;
+global resource/deadline/output failures still block. When necessary, omit only
+artifact detail rows with explicit counts, while preserving all fixed sections
+and aggregate warnings. Matching stat pairs do not imply an atomic snapshot,
+backup completeness, credential validity, routing, transfer or recovery.
+
+[The new scope](ops_backup_metadata_owner_v3.scope.json) and
+[Chinese proposal/instructions](CostFlow-本机备份检查-V3-修订方案及一次性操作说明-20261003.txt)
+are for parent review first. V1/V2 byte evidence is frozen. No V3 server execution,
+permission change, Library save, transfer, deployment or CI activation is
+performed by this preparation. At that point, exact Library delivery and fresh
+V3 owner approval were still required; the later result below records the
+separately approved, consumed attempt. Destination privacy, existing
+encryption custody/retention and real full-stack/data restore remain unqualified.
+
+### Owner-forwarded V3 result and existing OneDrive metadata proposal
+
+The parent forwarded owner event `Sentinel_6752a60c89b88191bb1a48f990db5565`,
+observed **13:33:13 UTC** on 2026-10-03 and received at **13:34 UTC**.
+[Sanitized result and provenance](rehearsal/owner-backup-metadata-v3-result-20261003/README.md)
+bind its reported probe SHA256 to the frozen V3 source at `9bff9acb`.
+The untruncated result reports `status=partial_observation`, `error=null`,
+and supplies three installed script
+hashes, declared `onedrive:CostFlowBackups`/config routing, selected config type
+and permissions, user-cron stat permissions, and four local artifact size/mtime
+observations. The latest reported hourly artifact is
+`costflow-20261003-210001.dump.zst`, **174718766 bytes**, mtime
+`2026-10-03T13:01:10Z`. That mtime is an untrusted stat observation, not a
+completed-capture time. The home artifact is mode 0664/untrusted. Sidecars were absent;
+no dump/sidecar contents, hash, completion, remote account, effective job routing,
+privacy or restore was verified. Bounded config bytes were read and credential
+fields discarded; no token was decoded, used for authentication or returned.
+Cleanup is owner-reported, not independently checked here. The one V3 approval
+is consumed. The earlier V3 proposal remains frozen preparation evidence, not
+the current execution history; this result grants no new operation.
+
+The new [existing OneDrive metadata review scope](rehearsal/onedrive-existing-metadata-proposal-20261003/README.md)
+selects that exact declared route and two known keys. It supersedes the earlier
+generic directory `lsjson --stat` command suggestion **for this next proposal**:
+upstream v1.60.1 can enumerate a directory or its parent, so use exact keys with
+`--stat --files-only --no-mimetype`, plus quota. This performs no root/sibling/
+children listing or content request. Client root-item/path bootstrap metadata
+must be explicitly within the final approval; a strict zero-root-item-metadata
+scope cannot use this rclone shape. The installed rclone path/hash/version,
+existing drive/region/override binding and enforceable memory boundary remain
+unknown. Those need a separately approved local identity step before any fresh
+remote packet/approval; workspace rclone is not a production identity.
+
+The revised proposal permits **existing authentication maintenance only after
+explicit new approval**, correcting the prior blanket no-renewal draft for this
+separately reviewed action. Ordinary refresh can use an existing stored grant,
+rewrite the existing config and create/remove auth temp/`.old` files; it never
+authorizes new login, consent, account, scope, credential export or backup-object
+deletion. Source review also found that config-save failure can be logged while
+the metadata call exits zero, and OAuth has its own bounded internal retry loop.
+The future packet must sanitize and surface these failures, enforce its reviewed
+envelope and stop without rerun, credential rollback or repair. No OneDrive
+account call, new runnable remote packet, server invocation, grant expansion,
+transfer, deletion, deployment or restore has occurred in this workstream.
+
+[Focused offline evidence](rehearsal/onedrive-existing-metadata-proposal-20261003/offline-checks.json)
+records four successful local synthetic CLI-shape checks, 18 byte-identical
+frozen artifacts, and a negative Go startup check under the old 128 MiB
+address-space cap. Do not treat that cap as a qualified rclone resident-memory
+limit. Official upstream source inputs have a [hash manifest](rehearsal/onedrive-existing-metadata-proposal-20261003/source-review.json).
+No product code changed or broad/full cluster rerun was performed. Remote
+quota/object metadata, privacy, encryption custody, retention, transfer and real
+production-data/ten-container restore remain separate unresolved gates.
+
+### 2026-10-03 15:21 UTC completed owner metadata observation
+
+The [bounded owner result](rehearsal/onedrive-metadata-owner-result-20261003/owner-forwarded-result.json)
+reports 234,397,840,179 bytes free (218.30 GiB), and the exact daily object at
+174,699,150 bytes / `2026-10-02T16:01:07Z`, matching forwarded local V3 stat.
+This is not full-hash identity, capture completeness or consistency evidence.
+The hourly key is `not_observed`, not a verified HTTP404: reviewed v1.74.3
+OneDrive `NewFs` can suppress a failed parent lookup, and files-only `StatJSON`
+can return null for absent/directory/excluded-root cases. Do not infer the
+hourly file was not uploaded or rule out every internal lookup failure.
+Config changed under approved existing-auth maintenance, reported safe after
+the call; stored-token persistence remains unproven and auth-temp files were
+not inventoried/cleaned. The one-attempt approval is consumed. No retry,
+config/token rollback, credential repair or additional remote check follows.
+Private destination, encryption custody/retention, transfer and complete real
+recovery remain separate. This workstream has not called the server/account.
+
+### 2026-10-03 15:39:46 UTC A/B approval and same-host TAT preparation
+
+The parent forwarded literal owner approval
+`Sentinel_647e19172f348191a2983f386a0767ff` for the limited fixed-operation
+channel/helper (A) and existing-backup same-host isolated trial (B). D does not
+interpret C. The [reviewed proposal and first fixed resource candidate](rehearsal/same-host-recovery-tat-proposal-20261003/README.md)
+preserve the report command and 15 GiB floor, constrain the existing exact target,
+and describe owner bootstrap/access, agent/override restrictions and remaining
+restore guards. No new grant, command, helper installation or host invocation
+has occurred in this workstream. Approval does not prove these controls exist.
+
+The candidate embeds a standalone Python3.10 local backup/resource helper into
+one parameter-disabled command. It reads bounded meminfo/root statvfs and only
+the exact dated daily file, two installed backup/upload scripts and root/ubuntu
+crontabs. It emits full SHA256/stable-file flags, a format enum and sanitized
+schedule/mention facts, with per-file visible failures and no payload/command/
+credential output or copy. It never admits or starts recovery; no full gate
+rerun. Exact size/hash and focused/native checks are bound in the proposal.
+Saved e7a82530/Python3.13.7 and the existing reporter remain unchanged.
+
+The 15 GiB / 65% / projected 12 GiB constants belong to production deployment; they are
+unchanged. The historic 12.91 GiB root sample fails deployment, but does not
+prohibit the read-only check or independently budgeted small diagnostic. Same-
+host recovery still needs a fresh complete archive/data/WAL/temp/Docker/production-
+reserve and memory/health budget, enforced limits and job non-overlap. Those
+measurements have not been accepted. The retained restore uses default Docker
+networking plus a loopback port, so it requires a tested no-network/no-port
+adapter before this trial. ID-scoped TAT Invoke permits user/cwd/timeout/COS override fields; no verified
+existing enforcement boundary or bootstrap capability is available here.
+One public pinned-image pull also failed on this workspace's Docker backing
+store capacity; no complete Supabase image, restore container or production
+payload was acquired. No retry, prune, platform change or data transfer followed.
+
+### Current integration handoff
+
+The parent reports that the exact local resource/backup preflight file was
+delivered to the owner for manual TAT command creation. No CommandId, API body
+or setting readback, associated permission or server execution has been
+reported. The embedded source and creation input remain the frozen preparation
+from `de35c420a206ea4d2c63c2046a25dd1cb9342a6c`; delivery does not qualify the
+saved command or admit recovery. Earlier runnable OneDrive-client preparation
+commits were not merged into this integration. The consumed owner result is
+archived as forwarded evidence, with pinned source links.
+
+See the [current pending acceptance record](CLOUD_CHAIN_PENDING_20261003.md)
+for the separate backup identity/coverage, resource, isolation, unsigned product,
+Windows and signing gates. These development changes keep policies and jobs
+disabled and authorize no command, permission, server or signing action.
+
+### 2026-10-03 new fixed command and actual settings readback
+
+The owner created `cmd-580w5nc8` and reported its separate exact-resource policy
+association (`Sentinel_cd9aa11973848191b686257c2b46da61`,
+`Sentinel_062e7c9652e081919f793572545c8e30`). Two authorized bounded TAT settings
+reads succeeded from this selected environment. All settings matched, but the
+saved body omitted only the final LF:11668B/`9e7f628b…` instead of the frozen
+11669B/`a579a1…`. **No Invoke was sent.** The frozen proposal/program/body remain
+unchanged. [Caller, exact readback and EOF comparison evidence](rehearsal/backup-check-client-readback-20261003/README.md)
+record the blocker and a successfully tested native Python3.10 EOF variant,
+whose embedded Python is byte-identical. Execution still requires exact body
+restoration or explicit acceptance of that bound wire variant.
+
+The new adapter reuses the accepted report transport and requires no additional
+mediator. It rejects all override fields and uses a separate designated one-shot
+ledger; old report state/approval are not reused. Record the current worker and
+state continuity, effective no-COS/custody and existing startup acceptance before
+live execution. Current private read activation does not enable execution.
+
+### 2026-10-03 16:41:33 UTC one bounded fixed backup check completed
+
+The parent explicitly accepted only the reviewed final-LF EOF serialization,
+without widening A/B scope or changing the frozen program. The adapter now
+accepts exactly11668B/`9e7f628b…`, reread all settings and invoked `cmd-580w5nc8`
+once using the existing new unconsumed D ledger. [Actual result and acceptance](rehearsal/backup-precheck-result-20261003/README.md)
+bind invocation `inv-w9f5wwgcvf`, task `invt-w9f5wwgcvg` and RequestId
+`8f8a56d1-ea9d-4c3f-b53d-b2eef0b69606`. Root available13.01GiB/usage66.86%,
+MemAvailable1.57GiB, SwapFree54.69MiB. Both installed script hashes and cron
+hashes were observed, but the selected daily returned
+`selected_file_unavailable_or_unsafe`; no daily SHA or readability was obtained.
+This does not diagnose absence/corruption or the effective schedule.
+
+The check explicitly refused recovery admission and created no container/DB.
+Its ledger is terminal/consumed, the private execution flag is disabled again,
+and no automatic retry, wider read, repair, restore or transfer follows. The
+exact EOF selector rejects every other body variation; frozen packet/helper,
+original policies and old report state remain unchanged.345 client checks pass;
+the independently budgeted real restore remains blocked on the stated facts.
+
+### Current integration addendum for bounded recovery preparation
+
+The above archived D settings/accepted EOF-wire result supersedes the earlier
+integration handoff's missing CommandId/readback status. It is source-worker
+evidence forwarded by the parent; this integration made no provider/host call.
+The consumed `cmd-580w5nc8` and its original frozen packet remain unchanged.
+The selected daily's generic unavailable/unsafe result has no established cause.
+
+D source `0b2739547f1bd790c7b5bb4ed7f923eebe85271d` prepares the new
+bounded current/previous Shanghai daily diagnostic and separate decode/DB stages.
+The [stage preparation](SAME_HOST_RESTORE_DIAGNOSTIC_PREPARATION.md) documents
+maximum decoded bytes, complete per-stage reserves, network-none/no-port mounts,
+cached image/startup pins and image-local expiry. Integration review also fixes
+admission of state/Docker storage outside the measured root filesystem. Source
+native fixtures remain historical evidence, not qualification for the modified
+helper, real PostgreSQL image/archive, or production ten-container stack.
+The new command is uncreated/uninvoked preparation here; no old command update,
+ledger reuse, diagnostic retry, grant, credential or activation action follows.
+
+### 2026-10-03 native synthetic recovery qualification integrated
+
+The parent-forwarded [passed native path attempt](rehearsal/same-host-native-path-attempt-20261003/README.md)
+supersedes the earlier missing target/controller-loss qualification only within
+its synthetic scope. Run `37146137477` attempt1 used frozen source
+`900b738bbbf5b6d82a6e36a118c9b94ca3b59739`, tree
+`323d04356f4164050a25a61c1525974a0f913097`: real bounded zstd decode, fresh
+pinned Supabase PostgreSQL150008 target restore of37 rows, exact source/target
+owner/ACL/RLS/policy/sequence/extensions oracle, actual controller SIGKILL−9,
+intrinsic expiry without OOM and retained exact-owned cleanup all passed.
+All three exact source/positive/loss container names were absent, and the owned
+decoded file was removed. Private fixture disposal still relies on ephemeral
+VM teardown, whose completion is not witnessed by that receipt.
+
+Integration selected preparation/evidence source
+`fcffc73a126fc8a9037667760a285b2a46990e25`, tree
+`9f26f13f64d553cb65df6dcb2b8710355fd3fd2b`. Restore helper, native harness,
+test-only path adapter and inert workflow match the qualified source bytes,
+including the earlier root-storage budget repair. Only an offline test's
+private directory was made workspace-relative. The actual runner used a safe
+root-owned `/srv` ancestor and newly bound0700 fixture directories; this does
+not qualify or alter production fixed paths. Previous failed attempts and frozen
+TAT/metadata packets remain unchanged. Activation ancestry was excluded; no native
+rerun, host call or deployment occurred in Recovery.
+
+The [deferred owner update](rehearsal/daily-diagnostic-owner-update-proposal-20261003/README.md)
+proposes Content-only replacement on existing `cmd-580w5nc8`, preserving settings.
+It is not host-applied or invoked. The old consumed ledger remains terminal,
+and the old caller intentionally rejects the new body until a separately reviewed
+body-version execution binding exists. All preparation workflows/policies remain
+disabled. Actual production archive/path/coverage, fresh host budgets, narrowly
+authorized wrapper, full ten-container recovery/migration/rollback and secure
+owner-selected offhost retention remain pending.

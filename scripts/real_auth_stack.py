@@ -68,6 +68,38 @@ def startup_codes(raw):
         "declarative_config_open_failed": b"could not open declarative config file",
         "lmdb_error": b"mdb_",
         "docker_start_rejected": b"error response from daemon:",
+        "docker_ps_pid_field_missing": b"couldn't find pid field in ps output",
+        "logging_driver_initialization_failed": b"failed to initialize logging driver",
+        "logging_compression_single_file_conflict": b"compression cannot be enabled when max file count is 1",
+        "oci_runtime_create_failed": b"oci runtime create failed",
+        "container_task_create_failed": b"failed to create task for container",
+        "container_process_start_failed": b"unable to start container process",
+        "mount_failed": b"error mounting",
+        "mount_configuration_invalid": b"invalid mount config",
+        "mount_type_mismatch": b"not a directory",
+        "cgroup_failed": b"cgroup",
+        "runtime_shim_failed": b"failed to create shim task",
+        "runtime_shim_start_failed": b"failed to start shim",
+        "runtime_shim_version_unsupported": b"unsupported shim version",
+        "runtime_path_resolution_failed": b"failed to resolve runtime path",
+        "runtime_not_implemented": b"not implemented",
+        "runtime_flag_invalid": b"unknown flag",
+        "runtime_task_address_missing": b"no address for task",
+        "namespace_create_failed": b"failed to create namespace",
+        "namespace_entry_failed": b"failed to enter namespace",
+        "runtime_unavailable": b"unknown or invalid runtime name",
+        "port_allocation_failed": b"port is already allocated",
+        "port_binding_failed": b"failed to bind host port",
+        "executable_format_invalid": b"exec format error",
+        "executable_not_found": b"executable file not found",
+        "container_user_not_found": b"unable to find user",
+        "seccomp_failed": b"error loading seccomp filter",
+        "resource_allocation_failed": b"cannot allocate memory",
+        "resource_temporarily_unavailable": b"resource temporarily unavailable",
+        "storage_io_failed": b"input/output error",
+        "storage_quota_exceeded": b"disk quota exceeded",
+        "device_not_found": b"no such device",
+        "invalid_argument": b"invalid argument",
         "file_not_found": b"no such file or directory",
         "ssl_certificate_load_failed": b"cannot load certificate",
         "ssl_key_load_failed": b"cannot load certificate key",
@@ -76,8 +108,19 @@ def startup_codes(raw):
         "upstream_dns_failed": b"host not found in upstream",
         "dns_resolution_failed": b"dns resolution failed",
         "name_resolution_failed": b"name or service not known",
+        "postgres_fatal": b"fatal:",
+        "postgres_panic": b"panic:",
+        "postgres_authentication_failed": b"password authentication failed",
+        "postgres_hba_rejected": b"no pg_hba.conf entry",
+        "postgres_connection_refused": b"connection refused",
+        "postgres_object_missing": b"does not exist",
+        "postgres_initdb_failed": b"initdb: error:",
+        "postgres_configuration_failed": b"configuration file contains errors",
+        "postgres_shutdown": b"database system is shut down",
     }
     result = [code for code, marker in markers.items() if marker in value]
+    if re.search(rb'\bconfiguration file "[^"\r\n]*" contains errors\b', value):
+        result.append("postgres_configuration_failed")
     # A path is useful only on a line with a recognized error marker. Neither
     # arbitrary paths nor any part of the actual line can leave this function.
     paths = {"declarative_file": b"/etc/kong/rehearsal.json",
@@ -88,6 +131,35 @@ def startup_codes(raw):
         if any(marker in line for marker in markers.values()):
             result.extend("path:" + code for code, path in paths.items() if path in line)
     return sorted(set(result)) or ["unclassified_output"]
+
+
+def docker_error_diagnostic(stdout, stderr, *, redactions=None, operation=None):
+    """Classify the original failed CLI result before its private text is lost."""
+    maximum = 16 * 1024
+    raw = bytearray()
+    truncated = False
+    # Docker's causal error is normally on stderr; a noisy stdout cannot hide it.
+    for output in (stderr, stdout):
+        if not isinstance(output, (str, bytes)):
+            continue
+        remaining = maximum - len(raw)
+        sample = output[:remaining + 1]
+        if isinstance(sample, str):
+            sample = sample.encode("utf-8", errors="replace")
+        raw.extend(sample[:remaining])
+        truncated |= len(sample) > remaining or len(output) > remaining + 1
+    numbers = sorted({int(match[1]) for match in re.finditer(
+        rb"(?i)\b(?:os error|errno)\s*(?:[:=]\s*)?\(?(\d{1,4})(?=[\s),;:]|$)", raw)
+        if not (truncated and match.end() == len(raw)) and 0 <= int(match[1]) <= 4095})[:8]
+    result = {"codes": startup_codes(raw), "os_error_numbers": numbers,
+            "classified_bytes": len(raw), "classification_limit_bytes": maximum,
+            "classification_truncated": truncated}
+    if operation is not None and operation != "start" and "docker_start_rejected" in result["codes"]:
+        result["codes"] = sorted((set(result["codes"]) - {"docker_start_rejected"}) | {"docker_daemon_rejected"})
+    if redactions is not None:
+        from scripts.ten_service_cloud_ci import redacted_docker_error
+        result["error_structure"] = redacted_docker_error(bytes(raw), redactions=redactions, truncated=truncated)
+    return result
 
 
 def startup_cause(raw, *, redactions, truncated=False):
@@ -148,11 +220,15 @@ def startup_cause(raw, *, redactions, truncated=False):
             "module_locations": modules, "scope": "redacted_synthetic_lua_startup_only"}
 
 
-def collect_startup(process, *, stop, redactions=()):
+def collect_startup(process, *, stop, redactions=(), maximum_seconds=None, maximum_bytes=None):
     """Bound an owned observer's private pipes; kill the CLI, never forward signals."""
+    maximum_seconds = STARTUP_SECONDS if maximum_seconds is None else maximum_seconds
+    maximum_bytes = STARTUP_BYTES if maximum_bytes is None else maximum_bytes
+    require(type(maximum_seconds) in (int, float) and 0 < maximum_seconds <= STARTUP_SECONDS
+            and type(maximum_bytes) is int and 0 < maximum_bytes <= STARTUP_BYTES, "startup:observer_limits")
     raw = bytearray()
     limited = None
-    deadline = time.monotonic() + STARTUP_SECONDS
+    deadline = time.monotonic() + maximum_seconds
     try:
         with selectors.DefaultSelector() as selector:
             for stream in (process.stdout, process.stderr):
@@ -164,12 +240,12 @@ def collect_startup(process, *, stop, redactions=()):
                     limited = "deadline"
                     break
                 for key, _ in selector.select(min(remaining, 0.1)):
-                    chunk = os.read(key.fd, min(4096, STARTUP_BYTES - len(raw)))
+                    chunk = os.read(key.fd, min(4096, maximum_bytes - len(raw)))
                     if not chunk:
                         selector.unregister(key.fileobj)
                     else:
                         raw.extend(chunk)
-                    if len(raw) == STARTUP_BYTES:
+                    if len(raw) == maximum_bytes:
                         limited = "byte_ceiling"
                         break
                 if limited:
@@ -178,6 +254,13 @@ def collect_startup(process, *, stop, redactions=()):
         with deferred_signals():
             try:
                 stop()
+            except BaseException as error:
+                # Preserve only fixed classifications if ownership verification
+                # fails. The observer still must be handled by retained cleanup.
+                error.costflow_startup_summary = {"codes": startup_codes(raw),
+                    "captured_bytes": len(raw), "capture_limit": limited,
+                    "observer_returncode": process.returncode, "observer_pid": process.pid}
+                raise
             finally:
                 for stream in (process.stdout, process.stderr):
                     stream.close()
@@ -275,6 +358,7 @@ def bounded_signals():
 
 
 class OwnedStack:
+    relay_endpoints = {("postgres", 5432), ("kong", 8000)}
     def __init__(self, image_ids, *, runner=subprocess.run):
         self.run_id = uuid4().hex
         self.network = "cf-auth-" + self.run_id
@@ -558,8 +642,12 @@ class OwnedStack:
             require(bool(listeners) and all(row.ip == "127.0.0.1" and row.port == relay["port"]
                     for row in listeners), "relay:owned_loopback_listener")
 
-    def owned_loopback_port(self, service, container_port):
-        require((service, container_port) in {("postgres", 5432), ("kong", 8000)}, "relay:service_port")
+    def owned_loopback_port(self, service, container_port, *, tls=None):
+        require((service, container_port) in self.relay_endpoints, "relay:service_port")
+        if tls is not None:
+            require(len(tls) == 2 and all(path in self.files and path.parent == self.private
+                    and path.is_file() and not path.is_symlink() and path.stat().st_mode & 0o777 == 0o600
+                    for path in tls), "tls:owned_private_files")
         destination = self.owned_endpoint(service)
         sock = socket.socket()
         self.sockets.append(sock)
@@ -570,6 +658,8 @@ class OwnedStack:
         self.on_change()
         env = clean_env() | {"COSTFLOW_AUTH_RUN_ID": self.run_id, "COSTFLOW_AUTH_FD": str(sock.fileno()),
             "COSTFLOW_RELAY_IP": destination["ip"], "COSTFLOW_RELAY_PORT": str(container_port)}
+        if tls is not None:
+            env |= {"COSTFLOW_AUTH_TLS_CERT": str(tls[0]), "COSTFLOW_AUTH_TLS_KEY": str(tls[1])}
         with deferred_signals():
             process = subprocess.Popen([sys.executable, "-I", "-B", "-c", LOOPBACK_RELAY_CHILD], env=env,
                 cwd=ROOT, pass_fds=(sock.fileno(),), start_new_session=True,
@@ -581,6 +671,18 @@ class OwnedStack:
             self.relays.append({"service": service, "destination": destination, "container_port": container_port,
                 "process": process, "create_time": created, "port": port})
             self.on_change()
+        # A new child can briefly expose empty /proc argv and environ after spawn.
+        # Wait only for that unreadable pair; every identity guard still follows.
+        finish = min(self.deadline or float("inf"), time.monotonic() + 1)
+        while time.monotonic() < finish:
+            require(process.poll() is None, "relay:process_exited")
+            identity = psutil.Process(process.pid)
+            require(identity.create_time() == created, "relay:process_identity")
+            argv, owner_id = identity.cmdline(), identity.environ().get("COSTFLOW_AUTH_RUN_ID")
+            if argv and owner_id is not None:
+                break
+            require(not argv and owner_id is None, "relay:process_identity")
+            time.sleep(min(0.01, max(0, finish - time.monotonic())))
         # The socket was bound/listening before spawn and belongs to both tracked
         # owner and child. Readback binds the actual child rather than a free-port probe.
         self.verify_relays()
@@ -650,13 +752,23 @@ class OwnedStack:
                 "startup_diagnostics": self.startup_diagnostics}
 
     def cleanup(self):
-        errors = []
+        errors, diagnostics = [], []
+        def note(error):
+            callback = getattr(self, "on_cleanup_failure", None)
+            if callable(callback) and len(diagnostics) < 16:
+                try:
+                    diagnostic = callback(error)
+                    if type(diagnostic) is dict:
+                        diagnostics.append(diagnostic)
+                except Exception:
+                    pass
         resources = {"processes": [], "containers": [], "network": None, "ports": []}
         with deferred_signals():
             for process, created in reversed(self.startup_observers):
                 try:
                     self.stop_startup_observer(process, created)
-                except Exception:
+                except Exception as error:
+                    note(error)
                     errors.append("startup_observer_cleanup_failed")
                 finally:
                     for stream in (process.stdout, process.stderr):
@@ -666,7 +778,8 @@ class OwnedStack:
             for process, created in reversed(self.processes):
                 try:
                     self.stop_native(process, created)
-                except Exception:
+                except Exception as error:
+                    note(error)
                     errors.append("process_cleanup_failed")
                 resources["processes"].append({"pid": process.pid, "create_time": created,
                     "port": self.process_ports.get(process.pid), "absent": not psutil.pid_exists(process.pid)})
@@ -692,7 +805,8 @@ class OwnedStack:
                     require(self.inspect("container", name, absent_ok=True) is None,
                             "cleanup:container_remains")
                     record["absent"] = True
-                except Exception:
+                except Exception as error:
+                    note(error)
                     errors.append("container_cleanup_failed")
             if self.network_pending:
                 resources["network"] = {"name": self.network, "absent": False}
@@ -708,18 +822,21 @@ class OwnedStack:
                     require(self.inspect("network", self.network, absent_ok=True) is None,
                             "cleanup:network_remains")
                     resources["network"]["absent"] = True
-                except Exception:
+                except Exception as error:
+                    note(error)
                     errors.append("network_cleanup_failed")
             # Exact task-generated private files only, never a recursive delete.
             for path in reversed(self.files):
                 try:
                     path.unlink()
-                except OSError:
+                except OSError as error:
+                    note(error)
                     errors.append("configuration_cleanup_failed")
             if self.private is not None:
                 try:
                     self.private.rmdir()
-                except OSError:
+                except OSError as error:
+                    note(error)
                     errors.append("configuration_directory_cleanup_failed")
             for service, port in sorted(set(self.ports)):
                 closed = port_closed(port)
@@ -727,7 +844,10 @@ class OwnedStack:
                                             "closed": closed})
                 if not closed:
                     errors.append("loopback_port_remains")
-        return {"complete": not errors, "errors": errors, "resources": resources}
+        result = {"complete": not errors, "errors": errors, "resources": resources}
+        if diagnostics:
+            result["failure_diagnostics"] = diagnostics
+        return result
 
 
 def port_closed(port):
@@ -781,7 +901,15 @@ async def relay(reader,writer):
                     pass
         active.discard(task)
 async def main():
-    server=await asyncio.start_server(relay,sock=socket.socket(fileno=int(os.environ['COSTFLOW_AUTH_FD'])))
+    options={}
+    if 'COSTFLOW_AUTH_TLS_CERT' in os.environ:
+        import ssl
+        context=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.minimum_version=ssl.TLSVersion.TLSv1_2
+        context.maximum_version=ssl.TLSVersion.TLSv1_3
+        context.load_cert_chain(os.environ['COSTFLOW_AUTH_TLS_CERT'],os.environ['COSTFLOW_AUTH_TLS_KEY'])
+        options={'ssl':context,'ssl_handshake_timeout':3,'ssl_shutdown_timeout':3}
+    server=await asyncio.start_server(relay,sock=socket.socket(fileno=int(os.environ['COSTFLOW_AUTH_FD'])),**options)
     async with server:
         await server.serve_forever()
 asyncio.run(main())

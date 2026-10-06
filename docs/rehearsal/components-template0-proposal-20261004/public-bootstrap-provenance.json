@@ -1,0 +1,156 @@
+{
+  "compressed_layer": {
+    "digest": "sha256:e12ac39a69ef202589460a6c1691e91ae3b54dfce550ed5bdeee25ec73829180",
+    "mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+    "size": 12944
+  },
+  "docker_pull_or_start_performed": false,
+  "image_config_sha256": "8613ba8eab946dff6674a2db6aab75b80aa101da39035fe20f62b0c7591ab35d",
+  "image_files": [
+    {
+      "git_blob_sha1": "71b6ab06a7d8fb05c0cfba13f41532e343a8bd36",
+      "path": "migrations/db/init-scripts/00000000000000-initial-schema.sql",
+      "reference": "https://github.com/supabase/postgres/blob/b2c91b0a29332cec79473ee8a6dfa0e205cd0aaa/migrations/db/init-scripts/00000000000000-initial-schema.sql",
+      "source_size": 2963
+    },
+    {
+      "git_blob_sha1": "0a84d1e6c462231fd3f2844ec37e49a92d9f5e9d",
+      "path": "migrations/db/migrate.sh",
+      "reference": "https://github.com/supabase/postgres/blob/b2c91b0a29332cec79473ee8a6dfa0e205cd0aaa/migrations/db/migrate.sh",
+      "source_size": 3027
+    },
+    {
+      "git_blob_sha1": "f542ccb11f4e5af59833037dc1073cfc03c91bbd",
+      "path": "migrations/db/migrations/20220317095840_pg_graphql.sql",
+      "reference": "https://github.com/supabase/postgres/blob/b2c91b0a29332cec79473ee8a6dfa0e205cd0aaa/migrations/db/migrations/20220317095840_pg_graphql.sql",
+      "source_size": 5619
+    },
+    {
+      "git_blob_sha1": "452901e8150b3fe7e2eebd0afe764bbfcf1a1a2a",
+      "path": "migrations/db/migrations/20220404205710_pg_graphql-on-by-default.sql",
+      "reference": "https://github.com/supabase/postgres/blob/b2c91b0a29332cec79473ee8a6dfa0e205cd0aaa/migrations/db/migrations/20220404205710_pg_graphql-on-by-default.sql",
+      "source_size": 4993
+    },
+    {
+      "git_blob_sha1": "915b1c0fea2fe460319c1b1a91032fc32c6f5f13",
+      "path": "migrations/db/migrations/20220613123923_pg_graphql-pg-dump-perms.sql",
+      "reference": "https://github.com/supabase/postgres/blob/b2c91b0a29332cec79473ee8a6dfa0e205cd0aaa/migrations/db/migrations/20220613123923_pg_graphql-pg-dump-perms.sql",
+      "source_size": 2712
+    },
+    {
+      "git_blob_sha1": "ca204bb3fc5eecc2d150561d702a479c24c873e1",
+      "path": "migrations/db/migrations/20231017062225_grant_pg_graphql_permissions_for_custom_roles.sql",
+      "reference": "https://github.com/supabase/postgres/blob/b2c91b0a29332cec79473ee8a6dfa0e205cd0aaa/migrations/db/migrations/20231017062225_grant_pg_graphql_permissions_for_custom_roles.sql",
+      "source_size": 2967
+    }
+  ],
+  "image_reference": "supabase/postgres@sha256:af083ef64d0408c8f098ee6f5c364a59b26f36fbc0f3a334a62c5c1d57362e9b",
+  "image_schema_owner_inference": "migrate.sh executes migrations as supabase_admin; actual native catalog not yet observed",
+  "layer_index": 39,
+  "native_graphql_membership_signature_owner_or_original_dump_toc_observed": false,
+  "pg_graphql_files": [
+    {
+      "git_blob_sha1": "e509d49db85724316c6462324b582bd5d1e7e952",
+      "path": "pg_graphql.control",
+      "reference": "https://github.com/supabase/pg_graphql/blob/2b68b46def702aa4ec94d20a951fa32f9fb85aa8/pg_graphql.control",
+      "reference_only_not_runtime_version_observation": true
+    },
+    {
+      "git_blob_sha1": "25b835b40abcf91e96a0c3b7bc4da336deccb95b",
+      "path": "sql/resolve.sql",
+      "reference": "https://github.com/supabase/pg_graphql/blob/2b68b46def702aa4ec94d20a951fa32f9fb85aa8/sql/resolve.sql",
+      "reference_only_not_runtime_version_observation": true
+    }
+  ],
+  "pg_graphql_reference_revision": "2b68b46def702aa4ec94d20a951fa32f9fb85aa8",
+  "pg_graphql_reference_tag": "v1.5.11",
+  "platform_manifest_sha256": "caae3d066f437332d593011e3e7ecf78ab005ce9b89378efd53f97f0410563ad",
+  "private_output_expires_utc": "2026-10-11T09:55:00.452458+00:00",
+  "production_access_performed": false,
+  "public_image_files": [
+    {
+      "bytes": 2963,
+      "gid": 0,
+      "git_blob_sha1": "71b6ab06a7d8fb05c0cfba13f41532e343a8bd36",
+      "image_and_tag_blob_match": true,
+      "image_path": "/docker-entrypoint-initdb.d/init-scripts/00000000000000-initial-schema.sql",
+      "mode": "0o644",
+      "path": "migrations/db/init-scripts/00000000000000-initial-schema.sql",
+      "reference": "https://github.com/supabase/postgres/blob/b2c91b0a29332cec79473ee8a6dfa0e205cd0aaa/migrations/db/init-scripts/00000000000000-initial-schema.sql",
+      "sha256": "02b75be81f69e8446fcc12864926b71f0c3de05009bfeab1a75cddede005b56a",
+      "source_size": 2963,
+      "uid": 0
+    },
+    {
+      "bytes": 3027,
+      "gid": 0,
+      "git_blob_sha1": "0a84d1e6c462231fd3f2844ec37e49a92d9f5e9d",
+      "image_and_tag_blob_match": true,
+      "image_path": "/docker-entrypoint-initdb.d/migrate.sh",
+      "mode": "0o755",
+      "path": "migrations/db/migrate.sh",
+      "reference": "https://github.com/supabase/postgres/blob/b2c91b0a29332cec79473ee8a6dfa0e205cd0aaa/migrations/db/migrate.sh",
+      "sha256": "30460eafacbd68fb012c7fb166e9d81a7672b459a7e5abdbe1cf7b0260bd06a5",
+      "source_size": 3027,
+      "uid": 0
+    },
+    {
+      "bytes": 5619,
+      "gid": 0,
+      "git_blob_sha1": "f542ccb11f4e5af59833037dc1073cfc03c91bbd",
+      "image_and_tag_blob_match": true,
+      "image_path": "/docker-entrypoint-initdb.d/migrations/20220317095840_pg_graphql.sql",
+      "mode": "0o644",
+      "path": "migrations/db/migrations/20220317095840_pg_graphql.sql",
+      "reference": "https://github.com/supabase/postgres/blob/b2c91b0a29332cec79473ee8a6dfa0e205cd0aaa/migrations/db/migrations/20220317095840_pg_graphql.sql",
+      "sha256": "e9b74b1950d48f3a61f2ec16e78e50d8b430aaa6b971e5f474411001914eb7f2",
+      "source_size": 5619,
+      "uid": 0
+    },
+    {
+      "bytes": 4993,
+      "gid": 0,
+      "git_blob_sha1": "452901e8150b3fe7e2eebd0afe764bbfcf1a1a2a",
+      "image_and_tag_blob_match": true,
+      "image_path": "/docker-entrypoint-initdb.d/migrations/20220404205710_pg_graphql-on-by-default.sql",
+      "mode": "0o644",
+      "path": "migrations/db/migrations/20220404205710_pg_graphql-on-by-default.sql",
+      "reference": "https://github.com/supabase/postgres/blob/b2c91b0a29332cec79473ee8a6dfa0e205cd0aaa/migrations/db/migrations/20220404205710_pg_graphql-on-by-default.sql",
+      "sha256": "02ef3e3e6c03032a6ccb828ef1e1b297d9b34ad1947a673756c3c95dd86a01d1",
+      "source_size": 4993,
+      "uid": 0
+    },
+    {
+      "bytes": 2712,
+      "gid": 0,
+      "git_blob_sha1": "915b1c0fea2fe460319c1b1a91032fc32c6f5f13",
+      "image_and_tag_blob_match": true,
+      "image_path": "/docker-entrypoint-initdb.d/migrations/20220613123923_pg_graphql-pg-dump-perms.sql",
+      "mode": "0o644",
+      "path": "migrations/db/migrations/20220613123923_pg_graphql-pg-dump-perms.sql",
+      "reference": "https://github.com/supabase/postgres/blob/b2c91b0a29332cec79473ee8a6dfa0e205cd0aaa/migrations/db/migrations/20220613123923_pg_graphql-pg-dump-perms.sql",
+      "sha256": "ab244687d0123859d9d9c6a79b34897e8cdd8f1698bdccd1bef7f7e0ced82334",
+      "source_size": 2712,
+      "uid": 0
+    },
+    {
+      "bytes": 2967,
+      "gid": 0,
+      "git_blob_sha1": "ca204bb3fc5eecc2d150561d702a479c24c873e1",
+      "image_and_tag_blob_match": true,
+      "image_path": "/docker-entrypoint-initdb.d/migrations/20231017062225_grant_pg_graphql_permissions_for_custom_roles.sql",
+      "mode": "0o644",
+      "path": "migrations/db/migrations/20231017062225_grant_pg_graphql_permissions_for_custom_roles.sql",
+      "reference": "https://github.com/supabase/postgres/blob/b2c91b0a29332cec79473ee8a6dfa0e205cd0aaa/migrations/db/migrations/20231017062225_grant_pg_graphql_permissions_for_custom_roles.sql",
+      "sha256": "1833af7170c97bc444cfe9f823be73d3ff3f9b18e47c2ee1181ff33a1fbbb673",
+      "source_size": 2967,
+      "uid": 0
+    }
+  ],
+  "public_layer_bytes_downloaded": 12944,
+  "read_utc": "2026-10-04T09:55:00.452429+00:00",
+  "reference_pg_graphql_runtime_version_observed": false,
+  "schema": "costflow.pinned_image_bootstrap_provenance.v1",
+  "supabase_postgres_revision": "b2c91b0a29332cec79473ee8a6dfa0e205cd0aaa",
+  "supabase_postgres_tag": "15.8.1.085"
+}

@@ -1,0 +1,35 @@
+{
+  "schema": "costflow.synthetic_seed_source_fix.v1",
+  "python": "3.13.7",
+  "checks": [
+    {
+      "command": "python -B -m pytest -q tests/test_phase9_synthetic_migration_rehearsal.py tests/test_ten_service_log_diagnostics.py",
+      "passed": 73,
+      "failed": 0,
+      "skipped": 0,
+      "junit_sha256": "a7c71664d17593873d1fc4d85d74eb0543a4b43f10f59b5e3979cf4c8e3a367b"
+    },
+    {
+      "command": "python -B -m pytest -q tests/test_ten_service_cloud_ci.py tests/test_phase9_synthetic_api_rehearsal.py -k 'runtime_reason or runtime_failure or runtime_structured or each_real_DB_prelude or real_TLS_callback'",
+      "passed": 26,
+      "failed": 0,
+      "skipped": 0,
+      "junit_sha256": "1535bc33bf8ace9dd5a50f1870bdbb8220ccbc88a49dc035ba92a677c5fd5083"
+    }
+  ],
+  "passed": 99,
+  "failed": 0,
+  "skipped": 0,
+  "ruff": "passed on all five changed Python files",
+  "diff_check": "passed",
+  "before_fix_reproduction": {
+    "fixture_mode": "060_uuid",
+    "cwd": "unrelated empty directory",
+    "exception_type": "FileNotFoundError",
+    "errno": 2,
+    "filename": "admin_service/schema.sql",
+    "source_file_exists": true,
+    "connections": "mocked; no network or DB"
+  },
+  "scope": "Offline source paths and diagnostic contract only. Mocked SQL replies do not qualify schema/migration execution. No Actions, production, image pulls or certificate generation."
+}

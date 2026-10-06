@@ -1,0 +1,183 @@
+{
+  "schema": "costflow.cached_pg_admin_sql_control.v1",
+  "cached_image_id": "sha256:f5d14bcd5e0c590ecdb08b07284fb9470d3b94df5ee55da61964c3e88068fd1d",
+  "maximum_containers": 1,
+  "memory_mib": 768,
+  "cpu_millicores": 1000,
+  "data_tmpfs_mib": 512,
+  "maximum_seconds": 300,
+  "controller_address_space_bytes": 1073741824,
+  "pulls": 0,
+  "published_ports": 0,
+  "production_calls": 0,
+  "provider_calls": 0,
+  "native_ten_service_qualified": false,
+  "production_recovery_qualified": false,
+  "exact_GoTrue_MFA_API_qualified_by_this_control": false,
+  "full_ancestor_memory_admission_unverified": true,
+  "source_script_sha256": {
+    "scripts/phase9_synthetic_api_rehearsal.py": "0868059c203cc3e0b300345fc2f0f13630272dd14c692e642fc27f480a61dc59",
+    "scripts/phase9_synthetic_migration_rehearsal.py": "6b1abea07d94aba0af5434a03066db5c81191a846366a36b8163cf372da441b2",
+    "tests/test_business_api_postgres_roundtrip.py": "2e75ee7faa841f6d3bfa8b1038742396184a9b5b2213f127310f99d3a875c5d9"
+  },
+  "same_ten_seed_and_all_74_migrations_executed": true,
+  "seed_migration_result": {
+    "already_applied": [
+      "013",
+      "015",
+      "016",
+      "017",
+      "019",
+      "025",
+      "026",
+      "027",
+      "028",
+      "031",
+      "032",
+      "033",
+      "034",
+      "035",
+      "036",
+      "037",
+      "038",
+      "039",
+      "040",
+      "041",
+      "042",
+      "043",
+      "044",
+      "045",
+      "046",
+      "047",
+      "048",
+      "049",
+      "050",
+      "051",
+      "052",
+      "053",
+      "054",
+      "055",
+      "056",
+      "057",
+      "058",
+      "059",
+      "060"
+    ]
+  },
+  "seed_sessions": {
+    "rows": 2,
+    "unrevoked_rows": 2,
+    "UUID_ID_columns": 2,
+    "nonnull_login_times": 2,
+    "ledger_rows": 74
+  },
+  "original_global_admin_SQL": {
+    "session_rows": 3,
+    "all_sessions_revoked": false,
+    "operator_users": 2,
+    "verified_totp_factors": 1,
+    "original_assertion_passed": false,
+    "failing_clauses": [
+      "session_rows_equals_1",
+      "all_sessions_revoked_true"
+    ]
+  },
+  "protocol_session_scope": {
+    "rows": 1,
+    "all_revoked": true
+  },
+  "retained_seed_sessions_after_protocol": {
+    "rows": 2,
+    "unrevoked_rows": 2
+  },
+  "session_time_and_type_checks": {
+    "nonnull_login_at": 3,
+    "nonnull_last_seen_at": 3,
+    "revocation_not_before_login": true,
+    "revocation_type": "timestamp with time zone"
+  },
+  "runtime_session_permissions": {
+    "select_session_id": true,
+    "select_user_id": true,
+    "select_login_at": true,
+    "update_revoked_at": true,
+    "insert": true,
+    "delete": false
+  },
+  "root_cause_reproduced": true,
+  "real_worker_flow": {
+    "bootstrap_jobs": 4,
+    "import_expected_jobs": 5,
+    "total_jobs": 9,
+    "all_job_statuses_succeeded": true,
+    "all_job_outputs_persisted": true,
+    "project_sql_total": "50.00",
+    "project_provider_total": "50.00",
+    "protected_before_sha256": "4f008b853f776979f3f6211a4652b107542480d2cbbad1e3e1f59272888baa6e",
+    "protected_after_sha256": "4f008b853f776979f3f6211a4652b107542480d2cbbad1e3e1f59272888baa6e",
+    "protected_state_unchanged": true,
+    "frozen_worker_flow_oracles_passed": true,
+    "execution": "same shipping bootstrap/lease/persisted-handler path, serial direct batches; no output/status fixture INSERTs"
+  },
+  "real_retention_scheduler": {
+    "status": "succeeded",
+    "deleted": 1,
+    "retention_days": 180,
+    "dry_run": false,
+    "started_at": "2026-10-06T02:55:34.312269+00:00",
+    "finished_at": "2026-10-06T02:55:34.331942+00:00",
+    "next_run_at": "2026-10-07T02:55:34.312269+00:00",
+    "error_code": ""
+  },
+  "retention_SQL_oracle": {
+    "old_remaining": 0,
+    "current_remaining": 1,
+    "deleted_audit": 1,
+    "target": "staging"
+  },
+  "status": "root_cause_and_following_SQL_oracles_verified",
+  "cleanup": {
+    "complete": true,
+    "errors": [],
+    "resources": {
+      "processes": [
+        {
+          "pid": 244586,
+          "create_time": 1791255331.73,
+          "port": 37841,
+          "absent": true
+        }
+      ],
+      "containers": [
+        {
+          "name": "cf-auth-fdbab976683e43c69bcf7222895c292e-postgres",
+          "image_id": "sha256:f5d14bcd5e0c590ecdb08b07284fb9470d3b94df5ee55da61964c3e88068fd1d",
+          "absent": true,
+          "id": "898360d9babe45b2210f305b490691fa3a241ba1f48ff08b71ca9b93d38b3b92"
+        }
+      ],
+      "network": {
+        "name": "cf-auth-fdbab976683e43c69bcf7222895c292e",
+        "absent": true,
+        "id": "6cc2634c6907e8043e196cf77f67b56805a2212124376d743c58ea4848b640c0"
+      },
+      "ports": [
+        {
+          "service": "postgres-relay",
+          "host": "127.0.0.1",
+          "port": 37841,
+          "closed": true
+        }
+      ]
+    }
+  },
+  "private_files_absent": true,
+  "elapsed_seconds": 6.599393559998134,
+  "stages_reached": [],
+  "adaptations": [
+    "Cached upstream PG15.8 replaces unavailable exact Supabase15.8 image; same retained OwnedStack bounds and private unpublished network.",
+    "Exact _ten_seed, retained UUID fixture and all numbered migrations executed unchanged.",
+    "Auth identity/MFA rows model completed provider writes using retained restore relation declarations plus raw_app_meta_data query column; this is SQL query reproduction, not native GoTrue/MFA API qualification.",
+    "Real shipping compute bootstrap/lease/handlers and retention scheduler run once serially on native cached PostgreSQL; original worker/retention assertions remain unchanged."
+  ]
+}

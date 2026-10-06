@@ -1,0 +1,15 @@
+{
+  "readonly_pgdata": {
+    "actual_database_runtime_started": false,
+    "baseline_pgdata_readonly_accepted": true,
+    "candidate_rejection": "resolution_mount_access"
+  },
+  "shell_command": {
+    "actual_error_code": "resolution_argv",
+    "baseline_commit": "0bb8e50cf56fbae27d1b76d8dd289e560af80893",
+    "baseline_renderer_sha256": "053303c03afa3952e9a8c644ffc2d18241879b02fbcaded5874f429c5d8b6ca7",
+    "docker_container_started": false,
+    "production_calls": 0,
+    "reproduction": "canonical Supavisor effective command rejected before Compose generation"
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "job_id": 111407645499,
+  "run_id": 37192560292,
+  "observed_excerpts": [
+    "﻿2026-10-04T09:33:54.1221727Z Current runner version: '2.337.0'",
+    "2026-10-04T09:33:54.1347861Z Included Software: https://github.com/actions/runner-images/blob/ubuntu24/20260927.320/images/ubuntu/Ubuntu2404-Readme.md",
+    "2026-10-04T09:35:42.7141867Z ##[error]Process completed with exit code 2.",
+    "2026-10-04T09:35:42.8551768Z synthetic components receipt validated",
+    "2026-10-04T09:35:43.6966930Z Uploaded bytes 3802",
+    "2026-10-04T09:35:43.7536435Z SHA256 digest of uploaded artifact zip is 3c9c901ba8e5fc2c42577fd0c565e190a4397bb65e6d2a60c4fb8f179184d490",
+    "2026-10-04T09:35:44.1365609Z Artifact synthetic-components-text-receipt has been successfully uploaded! Final size is 3802 bytes. Artifact ID is 11298529171",
+    "2026-10-04T09:35:44.4695222Z Cleaning up orphan processes"
+  ],
+  "full_log_archived": false,
+  "no_authorization_or_signed_download_urls_archived": true
+}
