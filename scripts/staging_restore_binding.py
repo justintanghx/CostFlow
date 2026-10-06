@@ -216,13 +216,15 @@ def validate_recovery_coverage(
     try:
         if raw_bytes is None:
             require(not path.is_symlink() and path.stat().st_size <= 1024 * 1024, "manifest")
-            raw = path.read_bytes()
+            with path.open("rb") as stream:
+                raw = stream.read(1024 * 1024 + 1)
+            require(len(raw) <= 1024 * 1024, "manifest")
         else:
             require(isinstance(raw_bytes, bytes) and len(raw_bytes) <= 1024 * 1024, "manifest")
             raw = raw_bytes
         digest(expected_sha256, "manifest_sha256")
         require(hashlib.sha256(raw).hexdigest() == expected_sha256, "manifest_sha256")
-        data = json.loads(raw)
+        data = _recovery_json(raw)
         require(
             isinstance(data, dict)
             and set(data)
@@ -515,5 +517,161 @@ def validate_recovery_coverage(
         }
     except StagingBindingError:
         raise
-    except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError) as exc:
         raise StagingBindingError("recovery_manifest_unreadable") from exc
+
+
+def _recovery_json(raw: bytes) -> dict:
+    """No duplicate keys or non-JSON numeric constants in source evidence."""
+    def unique(items):
+        result = {}
+        for key, value in items:
+            if key in result:
+                raise StagingBindingError("recovery_duplicate_json_key")
+            result[key] = value
+        return result
+
+    def constant(_value):
+        raise StagingBindingError("recovery_json_constant")
+
+    return json.loads(raw, object_pairs_hook=unique, parse_constant=constant)
+
+
+def recovery_capture_sha256(capture: dict) -> str:
+    """Canonical identity of the existing capture object, not capture proof."""
+    try:
+        if type(capture) is not dict:
+            raise TypeError
+        raw = json.dumps(capture, sort_keys=True, separators=(",", ":"),
+                         ensure_ascii=True, allow_nan=False).encode("ascii")
+        return hashlib.sha256(raw).hexdigest()
+    except (ValueError, TypeError, RecursionError) as exc:
+        raise StagingBindingError("recovery_capture_binding") from exc
+
+
+def validate_recovery_oracle_bindings(
+    path: Path,
+    *,
+    expected_sha256: str,
+    source_fingerprint_sha256: str,
+    dump_sha256: str,
+    canonical_snapshot_sha256: str,
+    business_manifest_sha256: str,
+    expected_capture_sha256: str,
+    expected_database_names: list[str] | tuple[str, ...],
+    artifact_bindings: dict,
+    source_oracle_projection: bytes,
+    expected_projection_sha256: str,
+    restore_oracles: dict,
+    now: datetime | None = None,
+    raw_bytes: bytes | None = None,
+) -> dict:
+    """Bind a restore's SQL expectations to independently referenced source facts.
+
+    The caller opens/identity-checks resident artifacts and supplies their exact
+    sha256/bytes summaries under {databases, components}. All existing coverage
+    components are mandatory, including absence inventories and BUSINESS.
+    restore_oracles is {globals, databases}, normalized from the actual retained
+    plan to {sql_sha256, expected_stdout_sha256, source_sha256} triples.
+
+    The bounded source projection is referenced by original capture evidence,
+    not synthesized from a target or accepted merely because it declares source
+    origin. Its closed fields are origin='source', independently_captured=True,
+    source_fingerprint_sha256, capture_sha256, globals and exact databases.
+    Each oracle triple also binds its source_globals_sha256 or dump_sha256.
+    The caller must obtain the expected projection/capture identities and exact
+    discovered DB set independently of the restored target/plan. This function
+    checks declarations/hash equalities, not capture authenticity, SQL semantics,
+    filesystem custody, or the contents of artifacts it never opens.
+    Both maintenance and coordinated coverage retain every existing safeguard.
+    """
+    def require(condition: bool, field: str) -> None:
+        if not condition:
+            raise StagingBindingError("recovery_oracle_" + field)
+
+    def digest(value: object, field: str) -> None:
+        require(type(value) is str and bool(HEX64.fullmatch(value)), field)
+
+    triple = {"sql_sha256", "expected_stdout_sha256", "source_sha256"}
+
+    def validate_triple(value, fields, field):
+        require(type(value) is dict and set(value) == fields, field)
+        for item in value.values():
+            digest(item, field)
+
+    try:
+        # Retain one immutable copy; the ordinary validator must not reopen it.
+        if raw_bytes is None:
+            require(not path.is_symlink(), "coverage")
+            with path.open("rb") as stream:
+                raw = stream.read(1024 * 1024 + 1)
+        else:
+            raw = raw_bytes
+        result = validate_recovery_coverage(path, expected_sha256=expected_sha256,
+            source_fingerprint_sha256=source_fingerprint_sha256, dump_sha256=dump_sha256,
+            canonical_snapshot_sha256=canonical_snapshot_sha256,
+            business_manifest_sha256=business_manifest_sha256, now=now, raw_bytes=raw)
+        coverage = _recovery_json(raw)
+        digest(expected_capture_sha256, "capture_binding")
+        actual_capture = recovery_capture_sha256(coverage["capture"])
+        require(actual_capture == expected_capture_sha256, "capture_binding")
+        require(type(expected_database_names) in (list, tuple)
+                and 2 <= len(expected_database_names) <= 16
+                and all(type(name) is str and bool(re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,62}", name))
+                        for name in expected_database_names)
+                and len(set(expected_database_names)) == len(expected_database_names)
+                and set(expected_database_names) == set(coverage["databases"]), "database_inventory")
+        require(type(artifact_bindings) is dict and set(artifact_bindings) == {"databases", "components"},
+                "artifact_inventory")
+        for group in ("databases", "components"):
+            observed = artifact_bindings[group]
+            require(type(observed) is dict and set(observed) == set(coverage[group]), "artifact_inventory")
+            for name, record in observed.items():
+                require(type(record) is dict and set(record) == {"sha256", "bytes"}, "artifact_binding")
+                digest(record["sha256"], "artifact_binding")
+                require(type(record["bytes"]) is int and record["bytes"] > 0
+                        and record == {key: coverage[group][name][key] for key in ("sha256", "bytes")},
+                        "artifact_binding")
+        require(type(source_oracle_projection) is bytes and 0 < len(source_oracle_projection) <= 16384,
+                "projection")
+        digest(expected_projection_sha256, "projection_binding")
+        require(hashlib.sha256(source_oracle_projection).hexdigest() == expected_projection_sha256,
+                "projection_binding")
+        source = _recovery_json(source_oracle_projection)
+        require(type(source) is dict and set(source) == {
+            "origin", "independently_captured", "source_fingerprint_sha256", "capture_sha256",
+            "globals", "databases"}, "projection")
+        require(source["origin"] == "source" and source["independently_captured"] is True
+                and source["source_fingerprint_sha256"] == source_fingerprint_sha256,
+                "source_origin")
+        require(source["capture_sha256"] == expected_capture_sha256, "capture_binding")
+        require(type(source["databases"]) is dict and set(source["databases"]) == set(coverage["databases"]),
+                "database_inventory")
+        require(type(restore_oracles) is dict and set(restore_oracles) == {"globals", "databases"}
+                and type(restore_oracles["databases"]) is dict
+                and set(restore_oracles["databases"]) == set(coverage["databases"]), "restore_inventory")
+        validate_triple(source["globals"], triple | {"source_globals_sha256"}, "globals")
+        require(source["globals"]["source_globals_sha256"] == coverage["components"]["globals"]["sha256"],
+                "globals_source")
+        validate_triple(restore_oracles["globals"], triple, "globals")
+        require(restore_oracles["globals"] == {key: source["globals"][key] for key in triple}, "globals_expectation")
+        for name, oracle in source["databases"].items():
+            validate_triple(oracle, triple | {"dump_sha256"}, "database")
+            require(oracle["dump_sha256"] == coverage["databases"][name]["sha256"], "database_source")
+            validate_triple(restore_oracles["databases"][name], triple, "database")
+            require(restore_oracles["databases"][name] == {key: oracle[key] for key in triple}, "database_expectation")
+            if name == "postgres":
+                require(oracle["source_sha256"] == business_manifest_sha256, "business_source")
+            if coverage["capture"]["mode"] == "coordinated_snapshots":
+                recorded = coverage["capture"]["coordinated"]["database_snapshots"][name]["oracle"]
+                require(oracle["source_sha256"] == recorded["artifact_sha256"], "snapshot_source")
+        return {**result, "capture_sha256": actual_capture,
+                "source_oracle_projection_sha256": expected_projection_sha256,
+                "database_oracle_count": len(source["databases"]),
+                "component_artifact_count": len(coverage["components"]),
+                "source_oracle_contract_validated": True, "capture_authenticity_verified": False,
+                "resident_artifact_contents_verified": False}
+    except StagingBindingError:
+        raise
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError) as exc:
+        raise StagingBindingError("recovery_oracle_binding_unreadable") from exc

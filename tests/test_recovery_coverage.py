@@ -15,7 +15,9 @@ import phase9_ops_backup_restore_monitoring as ops  # noqa: E402
 
 from scripts.staging_restore_binding import (  # noqa: E402
     StagingBindingError,
+    recovery_capture_sha256,
     validate_recovery_coverage,
+    validate_recovery_oracle_bindings,
 )
 
 NOW = datetime(2026, 10, 3, 10, tzinfo=UTC)
@@ -500,3 +502,264 @@ def test_offline_ops_validation_never_reads_env_or_contacts_server(tmp_path, mon
     assert json.loads(capsys.readouterr().out)["production_restore_accepted"] is False
     assert ops.main([*args, "--run-restore-drill"]) == 2
     assert ops.main(["--expected-dump-sha256", DUMP]) == 2
+
+
+def _sha(label):
+    return hashlib.sha256(label.encode("ascii")).hexdigest()
+
+
+def _oracle_inputs(tmp_path, mode):
+    coverage = _coverage() if mode == "maintenance_window" else _coordinated_coverage()
+    coverage["databases"]["_supabase"]["sha256"] = _sha("pooler_dump")
+    for name, value in coverage["components"].items():
+        value["sha256"] = _sha(name + "_artifact")
+    business = coverage["components"]["business_oracle"]["sha256"]
+    coverage["oracle"]["business_manifest_sha256"] = business
+    source_sha = {name: business if name == "postgres" else _sha(name + "_source_oracle")
+                  for name in coverage["databases"]}
+    if mode == "coordinated_snapshots":
+        facts = coverage["capture"]["coordinated"]
+        for name, snapshot in facts["database_snapshots"].items():
+            snapshot["dump"]["artifact_sha256"] = coverage["databases"][name]["sha256"]
+            snapshot["oracle"]["artifact_sha256"] = source_sha[name]
+        for name in ("globals", "configuration", "image_inventory"):
+            facts["globals_control_plane"][name + "_sha256"] = coverage["components"][name]["sha256"]
+        for name in ("files", "attachments"):
+            facts["files"][name + "_sha256"] = coverage["components"][name]["sha256"]
+    def oracle(name, source):
+        return dict(sql_sha256=_sha(name + "_sql"), expected_stdout_sha256=_sha(name + "_stdout"),
+                    source_sha256=source)
+    planned = {"globals": oracle("globals", _sha("globals_source_oracle")),
+               "databases": {name: oracle(name, source_sha[name]) for name in coverage["databases"]}}
+    projection = {"origin":"source", "independently_captured":True,
+                  "source_fingerprint_sha256":SOURCE,
+                  "capture_sha256":recovery_capture_sha256(coverage["capture"]),
+                  "globals":{**planned["globals"], "source_globals_sha256":coverage["components"]["globals"]["sha256"]},
+                  "databases":{name:{**value, "dump_sha256":coverage["databases"][name]["sha256"]}
+                               for name,value in planned["databases"].items()}}
+    artifact_bindings = {group:{name:{key:value[key] for key in ("sha256","bytes")}
+                               for name,value in coverage[group].items()}
+                         for group in ("databases","components")}
+    return dict(path=tmp_path / "coverage.json", coverage=coverage, projection=projection,
+                artifacts=artifact_bindings, planned=planned, capture_sha=projection["capture_sha256"],
+                business_sha=business, databases=sorted(coverage["databases"]))
+
+
+def _bind_oracles(inputs, *, coverage_raw=None, projection_raw=None, expected_projection_sha=None):
+    raw = json.dumps(inputs["coverage"]).encode() if coverage_raw is None else coverage_raw
+    source = json.dumps(inputs["projection"]).encode() if projection_raw is None else projection_raw
+    return validate_recovery_oracle_bindings(inputs["path"], expected_sha256=hashlib.sha256(raw).hexdigest(),
+        source_fingerprint_sha256=SOURCE, dump_sha256=DUMP, canonical_snapshot_sha256=ORACLE,
+        business_manifest_sha256=inputs["business_sha"], expected_capture_sha256=inputs["capture_sha"],
+        expected_database_names=inputs["databases"], artifact_bindings=inputs["artifacts"],
+        source_oracle_projection=source,
+        expected_projection_sha256=expected_projection_sha or hashlib.sha256(source).hexdigest(),
+        restore_oracles=inputs["planned"], now=NOW, raw_bytes=raw)
+
+
+@pytest.mark.parametrize("mode", ["maintenance_window", "coordinated_snapshots"])
+def test_source_oracle_preflight_binds_both_capture_modes_without_file_or_target_reads(tmp_path, monkeypatch, mode):
+    inputs = _oracle_inputs(tmp_path, mode)
+    def forbidden(*_args, **_kwargs):
+        raise AssertionError("preopened source bindings must not read artifacts or any target")
+    monkeypatch.setattr(Path, "open", forbidden)
+    monkeypatch.setattr(Path, "read_bytes", forbidden)
+    result = _bind_oracles(inputs)
+    assert result["source_oracle_contract_validated"] is True and result["coverage_contract_validated"] is True
+    assert result["database_oracle_count"] == 2 and result["component_artifact_count"] == 6
+    assert result["capture_sha256"] == inputs["capture_sha"]
+    assert all(result[field] is False for field in ("capture_authenticity_verified",
+               "resident_artifact_contents_verified", "external_assertions_verified", "production_restore_accepted"))
+    assert "sql_sha256" not in result and "databases" not in result
+
+
+@pytest.mark.parametrize("mode", ["maintenance_window", "coordinated_snapshots"])
+@pytest.mark.parametrize("case,field", [
+    ("wrong_capture", "capture_binding"), ("wrong_projection_epoch", "capture_binding"),
+    ("target_origin", "source_origin"), ("target_fingerprint", "source_origin"),
+    ("derived_projection", "source_origin"), ("integer_independence", "source_origin"),
+    ("missing_database", "database_inventory"), ("extra_database", "database_inventory"),
+    ("duplicate_discovered_database", "database_inventory"), ("omitted_discovery", "database_inventory"),
+    ("wrong_globals_artifact", "globals_source"), ("wrong_db_dump", "database_source"),
+    ("wrong_globals_sql", "globals_expectation"), ("wrong_globals_stdout", "globals_expectation"),
+    ("wrong_globals_source", "globals_expectation"), ("wrong_db_sql", "database_expectation"),
+    ("wrong_db_stdout", "database_expectation"), ("wrong_db_source", "database_expectation"),
+    ("missing_globals_oracle", "restore_inventory"), ("missing_db_oracle", "restore_inventory"),
+    ("missing_source_sql", "database"), ("wrong_business_source", "business_source"),
+    ("secret_extra_field", "projection"), ("projection_reference", "projection_binding")])
+def test_source_oracle_preflight_rejects_epoch_target_or_incomplete_expectations(tmp_path, mode, case, field):
+    inputs = _oracle_inputs(tmp_path, mode)
+    source, planned = inputs["projection"], inputs["planned"]
+    projection_sha = None
+    if case == "wrong_capture":
+        inputs["capture_sha"] = "f"*64
+    elif case == "wrong_projection_epoch":
+        source["capture_sha256"] = "f"*64
+    elif case == "target_origin":
+        source["origin"] = "restored_target"
+    elif case == "target_fingerprint":
+        source["source_fingerprint_sha256"] = "f"*64
+    elif case in {"derived_projection", "integer_independence"}:
+        source["independently_captured"] = False if case == "derived_projection" else 1
+    elif case == "missing_database":
+        source["databases"].pop("_supabase")
+    elif case == "extra_database":
+        source["databases"]["uncovered"] = source["databases"]["postgres"]
+    elif case == "duplicate_discovered_database":
+        inputs["databases"].append("postgres")
+    elif case == "omitted_discovery":
+        inputs["databases"] = ["postgres"]
+    elif case == "wrong_globals_artifact":
+        source["globals"]["source_globals_sha256"] = "f"*64
+    elif case == "wrong_db_dump":
+        source["databases"]["_supabase"]["dump_sha256"] = "f"*64
+    elif case.startswith("wrong_globals_"):
+        key = {"sql":"sql_sha256", "stdout":"expected_stdout_sha256", "source":"source_sha256"}[case.rsplit("_",1)[1]]
+        planned["globals"][key] = "f"*64
+    elif case.startswith("wrong_db_"):
+        key = {"sql":"sql_sha256", "stdout":"expected_stdout_sha256", "source":"source_sha256"}[case.rsplit("_",1)[1]]
+        planned["databases"]["_supabase"][key] = "f"*64
+    elif case == "missing_globals_oracle":
+        planned.pop("globals")
+    elif case == "missing_db_oracle":
+        planned["databases"].pop("_supabase")
+    elif case == "missing_source_sql":
+        source["databases"]["_supabase"].pop("sql_sha256")
+    elif case == "wrong_business_source":
+        source["databases"]["postgres"]["source_sha256"] = "f"*64
+        planned["databases"]["postgres"]["source_sha256"] = "f"*64
+    elif case == "secret_extra_field":
+        source["PRIVATE_SENTINEL_NEVER_PRINT"] = "private-value"
+    elif case == "projection_reference":
+        projection_sha = "f"*64
+    with pytest.raises(StagingBindingError, match="^recovery_oracle_"+field+"$") as caught:
+        _bind_oracles(inputs, expected_projection_sha=projection_sha)
+    assert "PRIVATE_SENTINEL" not in str(caught.value) and "private-value" not in str(caught.value)
+
+
+@pytest.mark.parametrize("mode", ["maintenance_window", "coordinated_snapshots"])
+@pytest.mark.parametrize("component", sorted({"globals","files","configuration","attachments","image_inventory","business_oracle"}))
+@pytest.mark.parametrize("change", ["missing", "sha256", "bytes"])
+def test_every_existing_component_requires_exact_observed_binding(tmp_path, mode, component, change):
+    inputs = _oracle_inputs(tmp_path, mode)
+    if change == "missing":
+        inputs["artifacts"]["components"].pop(component)
+    elif change == "sha256":
+        inputs["artifacts"]["components"][component]["sha256"] = "f"*64
+    else:
+        inputs["artifacts"]["components"][component]["bytes"] += 1
+    with pytest.raises(StagingBindingError, match="^recovery_oracle_artifact_(inventory|binding)$"):
+        _bind_oracles(inputs)
+
+
+def test_coordinated_nonbusiness_source_oracle_must_match_original_snapshot_artifact(tmp_path):
+    inputs = _oracle_inputs(tmp_path, "coordinated_snapshots")
+    for section in (inputs["planned"],inputs["projection"]):
+        section["databases"]["_supabase"]["source_sha256"] = "f"*64
+    with pytest.raises(StagingBindingError, match="^recovery_oracle_snapshot_source$"):
+        _bind_oracles(inputs)
+
+
+@pytest.mark.parametrize("record", ["coverage", "projection"])
+def test_source_evidence_duplicate_keys_never_take_last_value(tmp_path, record):
+    inputs = _oracle_inputs(tmp_path, "maintenance_window")
+    raw = json.dumps(inputs[record]).encode()
+    # Last-value JSON parsers would see a valid true value and miss the conflict.
+    raw = raw.replace(b'"independently_captured": true', b'"independently_captured": false, "independently_captured": true',1)
+    with pytest.raises(StagingBindingError, match="^recovery_duplicate_json_key$"):
+        _bind_oracles(inputs, **{record+"_raw":raw})
+
+
+def test_original_coverage_api_also_rejects_duplicate_keys(tmp_path):
+    data = _coverage()
+    raw = json.dumps(data).replace('"independently_captured": true',
+        '"independently_captured": false, "independently_captured": true').encode()
+    with pytest.raises(StagingBindingError, match="^recovery_duplicate_json_key$"):
+        validate_recovery_coverage(tmp_path / "not-opened", expected_sha256=hashlib.sha256(raw).hexdigest(),
+            source_fingerprint_sha256=SOURCE, dump_sha256=DUMP, canonical_snapshot_sha256=ORACLE,
+            now=NOW, raw_bytes=raw)
+
+
+def test_capture_identity_is_order_stable_but_changes_with_source_epoch(tmp_path):
+    data = _coordinated_coverage()["capture"]
+    assert recovery_capture_sha256(data) == recovery_capture_sha256(dict(reversed(list(data.items()))))
+    before = recovery_capture_sha256(data)
+    data["coordinated"]["common_epoch"]["id_sha256"] = "f"*64
+    assert recovery_capture_sha256(data) != before
+
+
+@pytest.mark.parametrize("database", ["postgres", "_supabase"])
+@pytest.mark.parametrize("change", ["missing", "sha256", "bytes", "boolean_bytes"])
+def test_exact_database_artifact_bindings_precede_all_oracle_admission(tmp_path, database, change):
+    inputs = _oracle_inputs(tmp_path, "maintenance_window")
+    if change == "missing":
+        inputs["artifacts"]["databases"].pop(database)
+    elif change == "sha256":
+        inputs["artifacts"]["databases"][database]["sha256"] = "f"*64
+    else:
+        inputs["artifacts"]["databases"][database]["bytes"] = True if change == "boolean_bytes" else 101
+    with pytest.raises(StagingBindingError, match="^recovery_oracle_artifact_(inventory|binding)$"):
+        _bind_oracles(inputs)
+
+
+@pytest.mark.parametrize("value", [b"", b"x"*16385, "text", bytearray(b"{}")])
+def test_source_projection_is_strictly_bounded_preopened_bytes(tmp_path, value):
+    inputs = _oracle_inputs(tmp_path, "maintenance_window")
+    with pytest.raises(StagingBindingError, match="^recovery_oracle_projection$"):
+        _bind_oracles(inputs, projection_raw=value, expected_projection_sha="f"*64)
+
+
+@pytest.mark.parametrize("record", ["coverage", "projection"])
+def test_nonfinite_json_in_original_source_records_cannot_derive_a_capture_binding(tmp_path, record):
+    inputs = _oracle_inputs(tmp_path, "maintenance_window")
+    raw = json.dumps(inputs[record]).encode()
+    if record == "coverage":
+        raw = raw.replace(b'"bytes": 100', b'"bytes": NaN', 1)
+    else:
+        raw = raw.replace(b'"independently_captured": true', b'"independently_captured": NaN', 1)
+    with pytest.raises(StagingBindingError, match="^recovery_json_constant$"):
+        _bind_oracles(inputs, **{record+"_raw":raw})
+
+
+def test_projection_binding_rejects_changed_source_bytes_even_if_parsed_values_match(tmp_path):
+    inputs = _oracle_inputs(tmp_path, "maintenance_window")
+    original = json.dumps(inputs["projection"]).encode()
+    with pytest.raises(StagingBindingError, match="^recovery_oracle_projection_binding$"):
+        _bind_oracles(inputs, projection_raw=original+b"\n", expected_projection_sha=hashlib.sha256(original).hexdigest())
+
+
+def test_source_artifact_declarations_cannot_claim_their_own_authenticity(tmp_path):
+    inputs = _oracle_inputs(tmp_path, "maintenance_window")
+    # Plausible declarations can still be fabricated: success must never promote
+    # filesystem reads, authentic capture or production readiness by itself.
+    result = _bind_oracles(inputs)
+    assert result["source_oracle_contract_validated"] is True
+    assert result["capture_authenticity_verified"] is False
+    assert result["resident_artifact_contents_verified"] is False
+    assert result["external_assertions_verified"] is False
+    assert result["production_restore_accepted"] is False
+
+
+def test_coverage_file_growth_cannot_bypass_the_existing_metadata_byte_cap(tmp_path, monkeypatch):
+    path = tmp_path / "coverage.json"
+    raw = b" "*(1024*1024+1)
+    path.write_bytes(raw)
+    original_stat = Path.stat
+    def stale_small_stat(item, *args, **kwargs):
+        if item == path:
+            return type("Snapshot", (), {"st_size":1})()
+        return original_stat(item, *args, **kwargs)
+    monkeypatch.setattr(Path, "stat", stale_small_stat)
+    # Bypass only the separate symlink query; the bounded read must still stop.
+    monkeypatch.setattr(Path, "is_symlink", lambda _path:False)
+    with pytest.raises(StagingBindingError, match="^recovery_manifest$"):
+        validate_recovery_coverage(path, expected_sha256=hashlib.sha256(raw).hexdigest(),
+            source_fingerprint_sha256=SOURCE, dump_sha256=DUMP, canonical_snapshot_sha256=ORACLE, now=NOW)
+
+
+def test_deep_source_metadata_is_a_field_only_failed_terminal(tmp_path):
+    raw = b"["*2000+b"0"+b"]"*2000
+    # Parsers may reject nesting or finish parsing and reject the root shape.
+    with pytest.raises(StagingBindingError, match="^recovery_(manifest_unreadable|shape)$"):
+        validate_recovery_coverage(tmp_path / "not-opened", expected_sha256=hashlib.sha256(raw).hexdigest(),
+            source_fingerprint_sha256=SOURCE, dump_sha256=DUMP, canonical_snapshot_sha256=ORACLE, now=NOW, raw_bytes=raw)

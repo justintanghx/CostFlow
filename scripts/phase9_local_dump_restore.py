@@ -1633,7 +1633,7 @@ def _diagnostic_file_identity(info):
             info.st_uid, info.st_gid, info.st_mode, info.st_nlink)
 
 
-def _diagnostic_run(command, *, private_dir, check_capacity, synthetic_observer=None, **kwargs):
+def _diagnostic_run(command, *, private_dir, check_capacity, synthetic_observer=None, helper_envelope=None, **kwargs):
     """Bound both output streams and watch reserves while a Docker client runs.
 
     Files are newly created, private, unlinked TemporaryFiles. Child limits
@@ -1647,6 +1647,8 @@ def _diagnostic_run(command, *, private_dir, check_capacity, synthetic_observer=
     def limits():
         resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
         resource.setrlimit(resource.RLIMIT_FSIZE, (65536, 65536))
+        if helper_envelope is not None:
+            helper_envelope.client_limits()
 
     finish = time.monotonic() + kwargs["timeout"]
     with tempfile.TemporaryFile(dir=private_dir) as out, tempfile.TemporaryFile(dir=private_dir) as err, tempfile.TemporaryFile(dir=private_dir) as source:
@@ -1656,8 +1658,12 @@ def _diagnostic_run(command, *, private_dir, check_capacity, synthetic_observer=
                 raise RestoreFailure("diagnostic_input_limit")
             source.write(input_data)
             source.seek(0)
-        process = subprocess.Popen(command, stdin=source if input_data is not None else subprocess.DEVNULL, stdout=out, stderr=err,
-                                   env=kwargs["env"], preexec_fn=limits, start_new_session=True)
+        try:
+            process = subprocess.Popen(command, stdin=source if input_data is not None else subprocess.DEVNULL, stdout=out, stderr=err,
+                                       env=kwargs["env"], preexec_fn=limits, start_new_session=True,
+                                       **({"pass_fds": (helper_envelope.worker_fd,)} if helper_envelope is not None else {}))
+        except (OSError, subprocess.SubprocessError):
+            raise RestoreFailure("diagnostic_client_process_start_failed") from None
         try:
             while process.poll() is None:
                 check_capacity()
@@ -1714,7 +1720,7 @@ def _diagnostic_record(path: Path, expected_hash: str | None = None) -> dict:
         if type(record) is not dict:
             raise ValueError
         return record
-    except (ValueError, TypeError, OSError):
+    except (ValueError, TypeError, OSError, RecursionError):
         raise RestoreFailure("diagnostic_record_rejected") from None
 
 
@@ -1867,7 +1873,7 @@ def _single_db_resource_main(argv, *, stdout):
         return 2
 
 
-def _diagnostic_budget(budget: dict, precheck: dict, *, now: datetime) -> dict:
+def _diagnostic_budget_definition(budget: dict) -> None:
     component_budget = budget.get("schema") == "costflow.same_host_components_budget.v1"
     keys = DIAGNOSTIC_BUDGET_FIELDS | ({"components_plan_sha256"} if component_budget else set())
     if set(budget) != keys or budget["schema"] not in {
@@ -1903,6 +1909,10 @@ def _diagnostic_budget(budget: dict, precheck: dict, *, now: datetime) -> dict:
         raise RestoreFailure("diagnostic_complete_budget_required")
     if component_budget and budget["additional_root_peak_bytes"] < budget["decoded_bytes"] + 20 * 1024**2:
         raise RestoreFailure("component_stdin_root_budget_required")
+
+
+def _diagnostic_budget(budget: dict, precheck: dict, *, now: datetime) -> dict:
+    _diagnostic_budget_definition(budget)
     try:
         observed = datetime.fromisoformat(precheck["observed_at"].replace("Z", "+00:00"))
         age = (now - observed).total_seconds()
@@ -2017,8 +2027,14 @@ def _verify_diagnostic_isolation(*, runner, container_id, dump_path, budget, tim
         raise RestoreFailure("diagnostic_isolation_mismatch") from None
 
 
+def _diagnostic_defaults_directory():
+    # Batch outputs are exclusively new siblings of the existing public inputs.
+    base = DIAGNOSTIC_STATE.parent if re.fullmatch(r"batch-[0-9a-f]{64}", DIAGNOSTIC_STATE.name) else DIAGNOSTIC_STATE
+    return base / "image-defaults"
+
+
 def _diagnostic_defaults_paths(image):
-    return {relative: DIAGNOSTIC_STATE / "image-defaults" / relative for relative in SUPABASE_IMAGE_DEFAULTS} if image == SUPABASE_DIAGNOSTIC_IMAGE else {}
+    return {relative: _diagnostic_defaults_directory() / relative for relative in SUPABASE_IMAGE_DEFAULTS} if image == SUPABASE_DIAGNOSTIC_IMAGE else {}
 
 
 def _diagnostic_image_defaults(image):
@@ -2028,7 +2044,7 @@ def _diagnostic_image_defaults(image):
     defaults = _diagnostic_defaults_paths(image)
     try:
         if defaults:
-            directory = DIAGNOSTIC_STATE / "image-defaults"
+            directory = _diagnostic_defaults_directory()
             info = directory.stat(follow_symlinks=False)
             if (directory.resolve() != directory or not stat.S_ISDIR(info.st_mode)
                     or info.st_uid != 0 or stat.S_IMODE(info.st_mode) != 0o700):
@@ -2067,6 +2083,22 @@ def _diagnostic_startup(*, runner, budget):
     # The accepted startup qualification must prove this exact image contains
     # GNU timeout and can start with its pinned original argv under these caps.
     return ["--signal=TERM", "--kill-after=5s", f"{budget['timeout_seconds']}s", *argv]
+
+
+def _diagnostic_cached_image(*, runner, budget):
+    image_id, _ = _image_provenance(runner=runner, image=budget["image"], timeout=10)
+    if image_id != budget["image_id"]:
+        raise RestoreFailure("diagnostic_image_id_mismatch")
+    volumes = _run(runner, ["docker", "image", "inspect", "--format", "{{json .Config.Volumes}}", budget["image"]], timeout=10)
+    try:
+        declared = json.loads(volumes.stdout or "")
+        if (volumes.returncode != 0 or declared is not None and
+                (type(declared) is not dict or not set(declared) <= {
+                    "/var/lib/postgresql/data", "/tmp", "/run", "/etc/postgresql-custom"})):
+            raise ValueError
+    except (ValueError, TypeError):
+        raise RestoreFailure("diagnostic_image_volume_unverified") from None
+    return image_id, _diagnostic_startup(runner=runner, budget=budget), _diagnostic_image_defaults(budget["image"])
 
 
 def _bounded_decode(source_fd, output_fd, *, binary_fd, maximum_bytes, timeout, check_capacity, synthetic_observer=None):
@@ -2131,7 +2163,7 @@ def _bounded_decode(source_fd, output_fd, *, binary_fd, maximum_bytes, timeout, 
             process.stderr.close()
 
 
-def _decode_budget(budget, precheck, *, now):
+def _decode_budget_definition(budget):
     keys = {"schema", "instance_id", "accepted_decision_reference", "precheck_sha256", "source_dump_name",
             "source_dump_sha256", "source_bytes", "decoder_sha256", "maximum_decoded_bytes",
             "timeout_seconds", "production_memory_reserve_bytes", "helper_memory_reserve_bytes",
@@ -2156,6 +2188,13 @@ def _decode_budget(budget, precheck, *, now):
                 or min(budget["production_memory_reserve_bytes"], budget["production_root_reserve_bytes"]) <= 0
                 or budget["additional_root_peak_bytes"] < budget["maximum_decoded_bytes"] + 4 * 1024**2):
             raise ValueError
+    except (ValueError, TypeError, KeyError, AttributeError):
+        raise RestoreFailure("diagnostic_decode_budget_or_precheck_rejected") from None
+
+
+def _decode_budget(budget, precheck, *, now):
+    _decode_budget_definition(budget)
+    try:
         captured = datetime.fromisoformat(precheck["observed_at"].replace("Z", "+00:00"))
         if not -60 <= (now - captured).total_seconds() <= 300:
             raise ValueError
@@ -2186,7 +2225,7 @@ def _decode_budget(budget, precheck, *, now):
             "maximum_decoded_bytes": budget["maximum_decoded_bytes"], "deployment_floors_used_as_restore_gate": False}
 
 
-def _decode_main(argv, *, stdout, synthetic_observer=None):
+def _decode_main(argv, *, stdout, synthetic_observer=None, helper_envelope=None, shared_lock_fd=None):
     from scripts import ops_backup_daily_diagnostics as daily
     from scripts.ops_same_host_restore_preflight import bounded_file
 
@@ -2230,7 +2269,8 @@ def _decode_main(argv, *, stdout, synthetic_observer=None):
             storage_binding = _diagnostic_storage_binding()
             record["root_storage_binding"] = storage_binding
             stage = "lock_acquire"
-            lock_fd = os.open(DIAGNOSTIC_STATE / "same-host-restore.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+            lock_fd = (os.dup(shared_lock_fd) if shared_lock_fd is not None else
+                       os.open(DIAGNOSTIC_STATE / "same-host-restore.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600))
             lock_info = os.fstat(lock_fd)
             if (not stat.S_ISREG(lock_info.st_mode) or lock_info.st_uid != 0 or lock_info.st_mode & 0o077 or lock_info.st_nlink != 1):
                 raise RestoreFailure("diagnostic_lock_rejected")
@@ -2238,6 +2278,8 @@ def _decode_main(argv, *, stdout, synthetic_observer=None):
             deadline = time.monotonic() + budget["timeout_seconds"]
 
             def capacity(initial=False):
+                if helper_envelope is not None:
+                    helper_envelope.check_work()
                 if _diagnostic_storage_binding() != storage_binding:
                     raise RestoreFailure("diagnostic_storage_binding_changed")
                 memory, disk, swap = _diagnostic_capacity()
@@ -2322,6 +2364,15 @@ def _decode_main(argv, *, stdout, synthetic_observer=None):
             decoded_path = DIAGNOSTIC_STATE / f"decoded-{args.expected_budget_sha256}.dump"
             stage = "decoded_file_create"
             decoded_fd = os.open(decoded_path, os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+            if helper_envelope is not None:
+                bound = {"state": "decoded_created", "identity": list(_diagnostic_file_identity(os.fstat(decoded_fd)))}
+                os.write(attempt_fd, (json.dumps(bound, sort_keys=True) + "\n").encode("ascii"))
+                os.fsync(attempt_fd)
+                directory = os.open(DIAGNOSTIC_STATE, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+                try:
+                    os.fsync(directory)
+                finally:
+                    os.close(directory)
             stage = "decode_process"
             _bounded_decode(source_fd, decoded_fd, binary_fd=binary_fd, maximum_bytes=budget["maximum_decoded_bytes"],
                             timeout=budget["timeout_seconds"], check_capacity=capacity, synthetic_observer=synthetic_observer)
@@ -2524,7 +2575,7 @@ def _component_archive(descriptor, *, maximum_bytes, check=lambda: None):
     return members, total
 
 
-def _component_plan(path, expected_sha256, *, budget, check=lambda: None):
+def _component_plan(path, expected_sha256, *, budget, check=lambda: None, deferred_primary=False):
     plan = _component_record(path, expected_sha256)
     required = {"schema", "coverage", "source_fingerprint_sha256", "canonical_snapshot_sha256",
                 "business_manifest_sha256", "globals", "databases", "archives", "file_inventory",
@@ -2581,7 +2632,17 @@ def _component_plan(path, expected_sha256, *, budget, check=lambda: None):
             raise RestoreFailure("component_database_mapping_rejected")
         targets.add(value["target"])
         bind(value["dump"], coverage["databases"][source])
-        if _component_read(value["dump"], maximum=4 * 1024**3, check=check)[0] != b"PGDMP":
+        if deferred_primary and source == "postgres":
+            # The batch has not decoded its immutable source yet. Bind its
+            # declared result here; the ordinary restore rehashes actual bytes.
+            descriptor = value["dump"]
+            if (type(descriptor) is not dict or set(descriptor) != {"path", "sha256", "bytes"}
+                    or type(descriptor["path"]) is not str
+                    or re.fullmatch(r"/[A-Za-z0-9_./-]+", descriptor["path"]) is None
+                    or descriptor["sha256"] != budget["decoded_dump_sha256"]
+                    or type(descriptor["bytes"]) is not int or descriptor["bytes"] != budget["decoded_bytes"]):
+                raise RestoreFailure("batch_primary_decode_binding_mismatch")
+        elif _component_read(value["dump"], maximum=4 * 1024**3, check=check)[0] != b"PGDMP":
             raise RestoreFailure("component_custom_dump_required")
         value["dump_location"] = f"/restore/components/{index}.dump"
         binds[value["dump_location"]] = Path(value["dump"]["path"])
@@ -2889,7 +2950,7 @@ def _helper_remove_group(path):
     path.rmdir()  # Kernel permits only an empty group; no recursive deletion.
 
 
-def _helper_address_limit(maximum):
+def _helper_address_limit(maximum, *, allow_client=False):
     import resource
 
     soft, hard = resource.getrlimit(resource.RLIMIT_AS)
@@ -2901,7 +2962,7 @@ def _helper_address_limit(maximum):
     if (len(fields) != 7 or any(not value.isdecimal() for value in fields)
             or int(fields[0]) * os.sysconf("SC_PAGE_SIZE") > cap):
         raise RestoreFailure("helper_existing_address_space_over_cap")
-    resource.setrlimit(resource.RLIMIT_AS, (cap, cap))
+    resource.setrlimit(resource.RLIMIT_AS, (cap, hard if allow_client else cap))
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
 
 
@@ -2937,7 +2998,8 @@ class _DiagnosticHelperEnvelope:
     The kernel path is not a CLI input. No image/source/capture authority is added.
     """
 
-    def __init__(self, budget_path, budget_sha256, *, inherited_fds=(), runner=None):
+    def __init__(self, budget_path, budget_sha256, *, inherited_fds=(), runner=None,
+                 work_deadline=None, batch=False, writes=None):
         self.budget_path, self.budget_sha256 = budget_path, budget_sha256
         self.inherited_fds, self.runner = inherited_fds, runner
         self.fds, self.groups, self.identities = [], [], {}
@@ -2946,6 +3008,31 @@ class _DiagnosticHelperEnvelope:
         self.receipt_fd = None
         self.reaped = False
         self.pipe_fds = set()
+        self.work_deadline, self.batch, self.writes = work_deadline, batch, writes
+
+    def check_work(self):
+        self.verify()
+        if time.monotonic() >= self.deadline:
+            raise RestoreFailure("helper_work_deadline")
+        if self.writes is not None:
+            self.writes.check()
+
+    def client_limits(self):
+        """Put the exact local CLI child in worker, including watchdog clients.
+
+        The worker/root cgroup binds resident/kernel memory. A separate larger
+        virtual-address ceiling permits Go's address reservation without raising
+        the Python controller's soft ceiling or the physical group limits.
+        """
+        import resource
+
+        _helper_join(self.worker_fd)
+        os.close(self.worker_fd)  # Never expose the cgroup control FD to exec.
+        _soft, hard = resource.getrlimit(resource.RLIMIT_AS)
+        cap = 8 * 1024**3 if hard == resource.RLIM_INFINITY else min(8 * 1024**3, hard)
+        if cap < 1024**3:
+            raise RestoreFailure("helper_client_virtual_limit_unavailable")
+        resource.setrlimit(resource.RLIMIT_AS, (cap, cap))
 
     def control(self, path):
         fd = os.open(path, os.O_WRONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
@@ -3029,7 +3116,16 @@ class _DiagnosticHelperEnvelope:
         # Also bound initialization/final bookkeeping outside the new cgroup.
         # Children in the worker subtree inherit this virtual-address ceiling.
         root, original = _helper_cgroup_root()
-        _helper_address_limit(HELPER_WORKER_BYTES)
+        if self.batch:
+            import resource
+
+            _soft, hard = resource.getrlimit(resource.RLIMIT_FSIZE)
+            if hard != resource.RLIM_INFINITY and hard < 4 * 1024**3:
+                raise RestoreFailure("batch_file_limit_unavailable")
+            # Controller/watch metadata and anonymous stdin have one native
+            #16MiB file ceiling. Only the decoder child raises its own soft cap.
+            resource.setrlimit(resource.RLIMIT_FSIZE, (16 * 1024**2, hard))
+        _helper_address_limit(HELPER_WORKER_BYTES, allow_client=True)
         receipt = DIAGNOSTIC_STATE / ("helper-terminal-" + self.budget_sha256 + ".json")
         self.receipt_fd = os.open(receipt, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
         self.root = root / ("costflow-recovery-" + self.budget_sha256)
@@ -3056,14 +3152,16 @@ class _DiagnosticHelperEnvelope:
                 os.write(fd, b"+cpu +memory +pids")
         self.verify()
         self.original_fd = self.control(original / "cgroup.procs")
-        worker_fd = self.control(worker / "cgroup.procs")
+        worker_fd = self.worker_fd = self.control(worker / "cgroup.procs")
         watchdog_fd = self.control(watchdog / "cgroup.procs")
         self.worker_kill = self.control(worker / "cgroup.kill")
         self.watchdog_kill = self.control(watchdog / "cgroup.kill")
         read_fd, self.pipe = os.pipe()
         ready_read, ready_write = os.pipe()
         self.pipe_fds.update((read_fd, self.pipe, ready_read, ready_write))
-        self.deadline = time.monotonic() + HELPER_WORK_SECONDS
+        self.deadline = self.work_deadline if self.work_deadline is not None else time.monotonic() + HELPER_WORK_SECONDS
+        if not time.monotonic() < self.deadline <= time.monotonic() + HELPER_WORK_SECONDS:
+            raise RestoreFailure("helper_work_deadline_rejected")
         self.pid = os.fork()
         if self.pid == 0:
             self.close_pipe(self.pipe)
@@ -3076,7 +3174,7 @@ class _DiagnosticHelperEnvelope:
                 for fd in (0, 1, 2):
                     os.dup2(null, fd)
                 os.close(null)
-                _helper_address_limit(HELPER_WATCHDOG_BYTES)
+                _helper_address_limit(HELPER_WATCHDOG_BYTES, allow_client=True)
                 _helper_join(watchdog_fd)
                 if _helper_current_group(root) != watchdog:
                     raise RestoreFailure("helper_watchdog_membership_unverified")
@@ -3130,7 +3228,8 @@ class _DiagnosticHelperEnvelope:
             os._exit(2)
 
         signal.signal(signal.SIGALRM, expired)
-        signal.setitimer(signal.ITIMER_REAL, HELPER_CLEANUP_SECONDS)
+        signal.setitimer(signal.ITIMER_REAL, max(0.001, min(HELPER_CLEANUP_SECONDS,
+            self.deadline + HELPER_CLEANUP_SECONDS - time.monotonic())))
         try:
             _helper_kill(self.worker_kill)
             empty_deadline = time.monotonic() + 5
@@ -3139,21 +3238,24 @@ class _DiagnosticHelperEnvelope:
                     raise RestoreFailure("helper_owned_processes_remain")
                 time.sleep(0.05)
             attempt = DIAGNOSTIC_STATE / ("attempt-" + self.budget_sha256 + ".json")
-            if attempt.exists():
+            if self.batch:
+                result = _batch_cleanup(self.budget_path, self.budget_sha256, runner=self.runner, helper_envelope=self)
+            elif attempt.exists():
                 sink = StringIO()
                 cleanup_output = DIAGNOSTIC_STATE / ("helper-cleanup-" + self.budget_sha256 + ".json")
                 code = _diagnostic_cleanup_main([
                     "--budget-json", str(self.budget_path), "--expected-budget-sha256", self.budget_sha256,
                     "--json-out", str(cleanup_output), "--supervised-terminal"],
-                    runner=self.runner, stdout=sink)
+                    runner=self.runner, stdout=sink, helper_envelope=self)
                 result = {"status": "passed" if code == 0 else "blocked", "cleanup_exit_code": code}
             else:
                 result = {"status": "passed", "cleanup": "no_reserved_container"}
+            _helper_kill(self.worker_kill)  # Any cleanup CLI descendants remain in worker, never watchdog.
             _helper_join(self.original_fd)
             _helper_kill(self.watchdog_kill)  # Kill only any leftover owned clients, after leaving it.
             self.release_groups()
             result.update(reason=reason, helper_groups_absent=True, instance_id="lhins-aj1j9uqu")
-        except (RestoreFailure, OSError, ValueError):
+        except (RestoreFailure, OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError):
             result = {"status": "blocked", "reason": reason, "helper_groups_absent": False}
         finally:
             signal.setitimer(signal.ITIMER_REAL, 0)
@@ -3176,7 +3278,10 @@ class _DiagnosticHelperEnvelope:
             except BrokenPipeError:
                 # The watcher may already be completing a detected drift/expiry.
                 pass
-            status = self.wait_owned_child(HELPER_CLEANUP_SECONDS + 5)
+            seconds = HELPER_CLEANUP_SECONDS + 5
+            if self.batch:
+                seconds = max(0, min(seconds, self.deadline + HELPER_CLEANUP_SECONDS - time.monotonic()))
+            status = self.wait_owned_child(seconds)
             if status != 0:
                 self.release_groups()
                 raise RestoreFailure("helper_watchdog_failed")
@@ -3190,7 +3295,8 @@ class _DiagnosticHelperEnvelope:
                 os.close(fd)
 
 
-def _diagnostic_main(argv, *, runner, run_id_factory, secret_factory, sleeper, environ, stdout, synthetic_component_observer=None):
+def _diagnostic_main(argv, *, runner, run_id_factory, secret_factory, sleeper, environ, stdout,
+                     synthetic_component_observer=None, external_envelope=None, shared_lock_fd=None):
     parser = argparse.ArgumentParser(description="Private decoded-dump diagnostic; no network or production writes")
     parser.add_argument("--dump", type=Path, required=True)
     parser.add_argument("--budget-json", type=Path, required=True)
@@ -3220,11 +3326,11 @@ def _diagnostic_main(argv, *, runner, run_id_factory, secret_factory, sleeper, e
     stage = "input_validation"
     storage_binding = None
     components = None
-    helper_envelope = None
+    helper_envelope = external_envelope
 
     def check_capacity():
         if helper_envelope is not None:
-            helper_envelope.verify()
+            helper_envelope.check_work()
         if time.monotonic() >= deadline:
             raise RestoreFailure("diagnostic_deadline")
         if storage_binding is not None and _diagnostic_storage_binding(include_docker=True) != storage_binding:
@@ -3241,7 +3347,8 @@ def _diagnostic_main(argv, *, runner, run_id_factory, secret_factory, sleeper, e
         kwargs["timeout"] = max(0.1, min(kwargs["timeout"], deadline - time.monotonic()))
         kwargs["env"] = {"PATH": "/usr/bin:/bin", "LANG": "C", "LC_ALL": "C"}
         if runner is None:
-            return _diagnostic_run(argv, private_dir=output.parent, check_capacity=check_capacity, **kwargs)
+            return _diagnostic_run(argv, private_dir=output.parent, check_capacity=check_capacity,
+                                   helper_envelope=helper_envelope, **kwargs)
         result = command_runner(argv, **kwargs)
         check_capacity()
         return result
@@ -3266,6 +3373,8 @@ def _diagnostic_main(argv, *, runner, run_id_factory, secret_factory, sleeper, e
         deadline = time.monotonic() + budget["timeout_seconds"]
         evidence["budget_sha256"] = args.expected_budget_sha256
         if args.supervised:
+            if external_envelope is not None:
+                raise RestoreFailure("helper_nested_envelope_rejected")
             if not args.apply:
                 raise RestoreFailure("helper_complete_reserve_required")
             evidence["helper_policy"] = _supervised_budget(budget, precheck)
@@ -3283,7 +3392,7 @@ def _diagnostic_main(argv, *, runner, run_id_factory, secret_factory, sleeper, e
             stage = "components_preflight"
             components = _component_plan(args.restore_components, args.expected_restore_components_sha256,
                                          budget=budget, check=check_capacity)
-            if args.supervised and components["file_tmpfs_mib"] > 16:
+            if helper_envelope is not None and components["file_tmpfs_mib"] > 16:
                 raise RestoreFailure("helper_fixed_file_tmpfs_required")
             evidence["components_plan_sha256"] = args.expected_restore_components_sha256
         evidence["status"] = "planned"
@@ -3301,7 +3410,8 @@ def _diagnostic_main(argv, *, runner, run_id_factory, secret_factory, sleeper, e
             docker_config = tempfile.TemporaryDirectory(prefix="docker-config-", dir=DIAGNOSTIC_STATE)
             # The private directory and persistent lock inode must survive attempts.
             stage = "lock_acquire"
-            lock_fd = os.open(output.parent / "same-host-restore.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+            lock_fd = (os.dup(shared_lock_fd) if shared_lock_fd is not None else
+                       os.open(output.parent / "same-host-restore.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600))
             info = os.fstat(lock_fd)
             if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_nlink != 1 or info.st_mode & 0o077:
                 raise RestoreFailure("diagnostic_lock_rejected")
@@ -3344,22 +3454,7 @@ def _diagnostic_main(argv, *, runner, run_id_factory, secret_factory, sleeper, e
             if root.returncode != 0 or (root.stdout or "").strip() != budget["docker_root_dir"]:
                 raise RestoreFailure("diagnostic_docker_root_unverified")
             stage = "cached_image_identity"
-            image_id, _ = _image_provenance(runner=guarded, image=budget["image"], timeout=10)
-            if image_id != budget["image_id"]:
-                raise RestoreFailure("diagnostic_image_id_mismatch")
-            volumes = _run(guarded, ["docker", "image", "inspect", "--format", "{{json .Config.Volumes}}", budget["image"]], timeout=10)
-            try:
-                declared = json.loads(volumes.stdout or "")
-                if (volumes.returncode != 0 or declared is not None and
-                        (type(declared) is not dict or not set(declared) <= {
-                            "/var/lib/postgresql/data", "/tmp", "/run", "/etc/postgresql-custom"})):
-                    raise ValueError
-            except (ValueError, TypeError):
-                raise RestoreFailure("diagnostic_image_volume_unverified") from None
-            stage = "pinned_startup"
-            startup = _diagnostic_startup(runner=guarded, budget=budget)
-            stage = "public_defaults"
-            image_defaults = _diagnostic_image_defaults(budget["image"])
+            image_id, startup, image_defaults = _diagnostic_cached_image(runner=guarded, budget=budget)
             password = (secret_factory or _default_secret)()
             if not password or any(c in password for c in "\n\r"):
                 raise RestoreFailure("generated_secret_invalid")
@@ -3465,7 +3560,8 @@ def _diagnostic_main(argv, *, runner, run_id_factory, secret_factory, sleeper, e
             argv = ["docker", "--config", docker_config.name, "--host", "unix:///var/run/docker.sock", *command[1:]]
             kwargs["env"] = {"PATH": "/usr/bin:/bin", "LANG": "C", "LC_ALL": "C"}
             if runner is None:
-                return _diagnostic_run(argv, private_dir=output.parent, check_capacity=lambda: None, **kwargs)
+                return _diagnostic_run(argv, private_dir=output.parent, check_capacity=lambda: None,
+                                       helper_envelope=helper_envelope, **kwargs)
             return command_runner(argv, **kwargs)
 
         if creation_attempted and (container_id is None or not identity_verified):
@@ -3519,7 +3615,7 @@ def _diagnostic_main(argv, *, runner, run_id_factory, secret_factory, sleeper, e
                 os.close(attempt_fd)
         if docker_config is not None:
             docker_config.cleanup()
-        if helper_envelope is not None:
+        if helper_envelope is not None and external_envelope is None:
             try:
                 evidence["helper_supervision"] = helper_envelope.close()
             except (RestoreFailure, OSError) as error:
@@ -3534,7 +3630,7 @@ def _diagnostic_main(argv, *, runner, run_id_factory, secret_factory, sleeper, e
     return 0 if evidence["status"] in ("planned", "database_diagnostic_passed") else 2
 
 
-def _diagnostic_cleanup_main(argv, *, runner, stdout):
+def _diagnostic_cleanup_main(argv, *, runner, stdout, helper_envelope=None, shared_lock_fd=None):
     """Recover one reserved owned attempt after controller loss; no broad sweep."""
     import fcntl
 
@@ -3572,7 +3668,8 @@ def _diagnostic_cleanup_main(argv, *, runner, stdout):
                 or type(budget.get("decoded_bytes")) is not int or not 0 < budget["decoded_bytes"] <= 4 * 1024**3):
             raise RestoreFailure("diagnostic_cleanup_budget_rejected")
         stage = "cleanup_lock"
-        lock_fd = os.open(DIAGNOSTIC_STATE / "same-host-restore.lock", os.O_RDWR | os.O_NOFOLLOW)
+        lock_fd = (os.dup(shared_lock_fd) if shared_lock_fd is not None else
+                   os.open(DIAGNOSTIC_STATE / "same-host-restore.lock", os.O_RDWR | os.O_NOFOLLOW))
         info = os.fstat(lock_fd)
         if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o077 or info.st_nlink != 1:
             raise RestoreFailure("diagnostic_lock_rejected")
@@ -3634,7 +3731,8 @@ def _diagnostic_cleanup_main(argv, *, runner, stdout):
             kwargs["timeout"] = min(kwargs["timeout"], remaining)
             arguments = ["docker", "--config", config.name, "--host", "unix:///var/run/docker.sock", *command[1:]]
             kwargs["env"] = {"PATH": "/usr/bin:/bin", "LANG": "C", "LC_ALL": "C"}
-            return (_diagnostic_run(arguments, private_dir=DIAGNOSTIC_STATE, check_capacity=lambda: None, **kwargs)
+            return (_diagnostic_run(arguments, private_dir=DIAGNOSTIC_STATE, check_capacity=lambda: None,
+                                    helper_envelope=helper_envelope, **kwargs)
                     if runner is None else runner(arguments, **kwargs))
 
         name = CONTAINER_PREFIX + attempt["run_id"]
@@ -3720,6 +3818,533 @@ def _diagnostic_cleanup_main(argv, *, runner, stdout):
     return 0 if evidence["status"] == "owned_cleanup_passed" else 2
 
 
+BATCH_FIELDS = {"schema", "instance_id", "accepted_decision_reference", "decode_budget", "restore_budget",
+                "components", "oracle_projection", "capture_artifacts", "expected_capture_sha256",
+                "expected_database_names", "docker_metadata_peak_bytes", "docker_metadata_qualification_reference"}
+
+
+def _batch_bytes(record):
+    return (json.dumps(record, sort_keys=True, separators=(",", ":")) + "\n").encode("ascii")
+
+
+def _batch_put(name, record, *, maximum=16384):
+    raw = _batch_bytes(record)
+    if len(raw) > maximum:
+        raise RestoreFailure("batch_record_size_exceeded")
+    path = DIAGNOSTIC_STATE / name
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    try:
+        remaining = memoryview(raw)
+        while remaining:
+            count = os.write(fd, remaining)
+            if count <= 0:
+                raise RestoreFailure("batch_record_write_failed")
+            remaining = remaining[count:]
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    directory = os.open(DIAGNOSTIC_STATE, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)
+    return path, hashlib.sha256(raw).hexdigest()
+
+
+def _batch_policy(record):
+    from scripts.staging_restore_binding import RECOVERY_COMPONENTS
+
+    decode_fields = {"schema", "instance_id", "accepted_decision_reference", "source_dump_name", "source_dump_sha256",
+        "source_bytes", "decoder_sha256", "maximum_decoded_bytes", "timeout_seconds", "production_memory_reserve_bytes",
+        "helper_memory_reserve_bytes", "production_root_reserve_bytes", "additional_root_peak_bytes", "swap_free_floor_bytes"}
+    if (type(record) is not dict or set(record) != BATCH_FIELDS or record["schema"] != "costflow.same_host_recovery_batch.v1"
+            or record["instance_id"] != "lhins-aj1j9uqu"
+            or type(record["accepted_decision_reference"]) is not str
+            or not 1 <= len(record["accepted_decision_reference"]) <= 256
+            or type(record["decode_budget"]) is not dict or set(record["decode_budget"]) != decode_fields
+            or type(record["restore_budget"]) is not dict
+            or set(record["restore_budget"]) != (DIAGNOSTIC_BUDGET_FIELDS | {"components_plan_sha256"}) - {"precheck_sha256"}
+            or type(record["capture_artifacts"]) is not dict or set(record["capture_artifacts"]) != RECOVERY_COMPONENTS
+            or type(record["expected_database_names"]) is not list or not 2 <= len(record["expected_database_names"]) <= 16
+            or any(type(name) is not str or DATABASE_RE.fullmatch(name) is None for name in record["expected_database_names"])
+            or len(set(record["expected_database_names"])) != len(record["expected_database_names"])
+            or not {"postgres", "_supabase"} <= set(record["expected_database_names"])
+            or re.fullmatch(r"[0-9a-f]{64}", str(record["expected_capture_sha256"])) is None
+            or type(record["docker_metadata_peak_bytes"]) is not int
+            or not 0 < record["docker_metadata_peak_bytes"] <= 128 * 1024**2
+            or type(record["docker_metadata_qualification_reference"]) is not str
+            or not 1 <= len(record["docker_metadata_qualification_reference"]) <= 256):
+        raise RestoreFailure("batch_policy_rejected")
+    for reference, maximum in ((record["components"], 512 * 1024), (record["oracle_projection"], 16384),
+                               *((value, 16 * 1024**2) for value in record["capture_artifacts"].values())):
+        if (type(reference) is not dict or set(reference) != {"path", "sha256", "bytes"}
+                or type(reference["path"]) is not str or re.fullmatch(r"/[A-Za-z0-9_./-]+", reference["path"]) is None
+                or type(reference["bytes"]) is not int or not 0 < reference["bytes"] <= maximum
+                or re.fullmatch(r"[0-9a-f]{64}", str(reference["sha256"])) is None):
+            raise RestoreFailure("batch_private_reference_rejected")
+    decode, restore = record["decode_budget"], record["restore_budget"]
+    # Reuse the retained phase definitions before observation or side effects.
+    _decode_budget_definition({**decode, "precheck_sha256": "0" * 64})
+    _diagnostic_budget_definition({**restore, "precheck_sha256": "0" * 64})
+    if type(decode["source_dump_name"]) is not str or re.fullmatch(r"costflow-\d{8}\.dump\.zst", decode["source_dump_name"]) is None:
+        raise RestoreFailure("batch_source_name_rejected")
+    for budget in (decode, restore):
+        if (budget["instance_id"] != record["instance_id"]
+                or budget["accepted_decision_reference"] != record["accepted_decision_reference"]
+                or budget["helper_memory_reserve_bytes"] != HELPER_RESERVE_BYTES
+                or budget["production_memory_reserve_bytes"] != 1088 * 1024**2
+                or budget["production_root_reserve_bytes"] != 8 * 1024**3
+                or budget["additional_root_peak_bytes"] != 4 * 1024**3 + 256 * 1024**2
+                or budget["swap_free_floor_bytes"] != 32 * 1024**2):
+            raise RestoreFailure("batch_fixed_reserves_required")
+    if (decode["schema"] != "costflow.same_host_decode_budget.v1"
+            or restore["schema"] != "costflow.same_host_components_budget.v1"
+            or decode["timeout_seconds"] != 180 or restore["timeout_seconds"] != 300
+            or decode["maximum_decoded_bytes"] != 4 * 1024**3
+            or decode["source_dump_sha256"] != restore["source_dump_sha256"]
+            or restore["components_plan_sha256"] != record["components"]["sha256"]
+            or restore["image"] != SUPABASE_DIAGNOSTIC_IMAGE
+            or (restore["memory_mib"], restore["pgdata_tmpfs_mib"]) not in {(512, 192), (768, 384), (1024, 512)}):
+        raise RestoreFailure("batch_fixed_phase_policy_required")
+    return {"work_seconds": 810, "cleanup_seconds": 90, "total_seconds": 900,
+            "helper_reserve_bytes": HELPER_RESERVE_BYTES, "owned_write_ceiling_bytes": 4 * 1024**3 + 64 * 1024**2,
+            "external_docker_metadata_declared_bytes": record["docker_metadata_peak_bytes"],
+            "native_aggregate_disk_quota": False, "site_measurements_verified": False}
+
+
+def _batch_oracle_preflight(record, *, check=lambda: None):
+    from scripts.staging_restore_binding import validate_recovery_oracle_bindings
+
+    _component_read(record["components"], maximum=512 * 1024, check=check)
+    parsed = _component_plan(Path(record["components"]["path"]), record["components"]["sha256"],
+        budget=record["restore_budget"], check=check, deferred_primary=True)
+    if parsed["file_tmpfs_mib"] > 16:
+        raise RestoreFailure("helper_fixed_file_tmpfs_required")
+    # Retain the original declarative shape, without derived private SQL bytes.
+    plan = _component_record(Path(record["components"]["path"]), record["components"]["sha256"])
+    coverage_ref = plan["coverage"]
+    _coverage, coverage_raw = _component_record(Path(coverage_ref["path"]), coverage_ref["sha256"], return_raw=True)
+    projection = _component_read(record["oracle_projection"], maximum=16384, collect=True, check=check)[1]
+    artifacts = {"components": {}, "databases": {}}
+    for name, descriptor in record["capture_artifacts"].items():
+        _component_read(descriptor, maximum=16 * 1024**2, check=check)
+        artifacts["components"][name] = {key: descriptor[key] for key in ("sha256", "bytes")}
+    restore_oracles = {"globals": {}, "databases": {}}
+    for name, descriptor in {"globals": plan["globals"]["raw"], **plan["archives"]}.items():
+        if {key: descriptor[key] for key in ("sha256", "bytes")} != artifacts["components"][name]:
+            raise RestoreFailure("batch_capture_component_mismatch")
+    for name, item, is_global in [("globals", plan["globals"], True),
+                                 *((name, item, False) for name, item in plan["databases"].items())]:
+        oracle = item["oracle"]
+        sql = _component_sql(oracle["sql"], kind="oracle", check=check)
+        triple = {"sql_sha256": hashlib.sha256(sql).hexdigest(),
+                  "expected_stdout_sha256": oracle["expected_stdout_sha256"], "source_sha256": oracle["source_sha256"]}
+        if is_global:
+            restore_oracles["globals"] = triple
+        else:
+            restore_oracles["databases"][name] = triple
+            dump = item["dump"]
+            artifacts["databases"][name] = {key: dump[key] for key in ("sha256", "bytes")}
+            if name == "postgres":
+                if dump["sha256"] != record["restore_budget"]["decoded_dump_sha256"] or dump["bytes"] != record["restore_budget"]["decoded_bytes"]:
+                    raise RestoreFailure("batch_primary_decode_binding_mismatch")
+            elif _component_read(dump, maximum=4 * 1024**3, check=check)[0] != b"PGDMP":
+                raise RestoreFailure("component_custom_dump_required")
+    return plan, validate_recovery_oracle_bindings(Path(coverage_ref["path"]),
+        expected_sha256=coverage_ref["sha256"], source_fingerprint_sha256=plan["source_fingerprint_sha256"],
+        dump_sha256=record["restore_budget"]["decoded_dump_sha256"], canonical_snapshot_sha256=plan["canonical_snapshot_sha256"],
+        business_manifest_sha256=plan["business_manifest_sha256"], expected_capture_sha256=record["expected_capture_sha256"],
+        expected_database_names=record["expected_database_names"], artifact_bindings=artifacts,
+        source_oracle_projection=projection, expected_projection_sha256=record["oracle_projection"]["sha256"],
+        restore_oracles=restore_oracles, raw_bytes=coverage_raw)
+
+
+def _batch_capacity(packet):
+    budget = packet["restore_budget"]
+    memory, disk, swap = _diagnostic_capacity()
+    required_memory = budget["memory_mib"] * 1024**2 + HELPER_RESERVE_BYTES + 1088 * 1024**2
+    required_disk = 8 * 1024**3 + 4 * 1024**3 + 256 * 1024**2
+    if (any(type(value) is not int or value < 0 for value in (memory, disk, swap))
+            or memory < required_memory or disk < required_disk or swap < 32 * 1024**2):
+        raise RestoreFailure("batch_initial_headroom_insufficient")
+
+
+class _BatchWrites:
+    """Closed private operation directory and bounded owned descriptor set.
+
+    Native per-file limits plus these fixed file/count bounds cover helper writes.
+    This is not a filesystem quota on the external Docker daemon or root disk.
+    """
+    def __init__(self, directory, *, outer_lock_fd=None, outer_directory=None):
+        self.directory = directory
+        self.identity = _diagnostic_file_identity(directory.stat())[:2]
+        self.peak = 0
+        self.file_identities = {}
+        match = re.fullmatch(r"batch-([0-9a-f]{64})", directory.name)
+        self.batch_sha256 = match[1] if match else None
+        self.outer_lock_fd, self.outer_directory = outer_lock_fd, outer_directory
+        self.outer_identity = (_diagnostic_file_identity(outer_directory.stat())[:2]
+                               if outer_directory is not None else None)
+
+    def check(self):
+        if (self.directory.resolve() != self.directory or self.directory.is_symlink()
+                or _diagnostic_file_identity(self.directory.stat())[:2] != self.identity):
+            raise RestoreFailure("batch_write_directory_changed")
+        if self.outer_lock_fd is not None:
+            info = self.outer_directory.stat(follow_symlinks=False)
+            lock = self.outer_directory / "same-host-restore.lock"
+            held = os.fstat(self.outer_lock_fd)
+            if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid()
+                    or stat.S_IMODE(info.st_mode) != 0o700
+                    or _diagnostic_file_identity(info)[:2] != self.outer_identity
+                    or not stat.S_ISREG(held.st_mode) or held.st_uid != os.geteuid()
+                    or held.st_nlink != 1 or stat.S_IMODE(held.st_mode) != 0o600
+                    or _diagnostic_file_identity(held) !=
+                       _diagnostic_file_identity(lock.stat(follow_symlinks=False))):
+                raise RestoreFailure("batch_outer_lock_binding_changed")
+        regular = {"batch.json": 16384, "precheck.json": 8192, "decode-budget.json": 16384,
+                   "decode-result.json": 16384, "restore-budget.json": 16384, "restore-result.json": 16384,
+                   "components.json": 512 * 1024, "batch-result.json": 8192, "cleanup-result.json": 16384,
+                   "same-host-restore.lock": 0}
+        total, families, entries, inodes, family_names = 0, set(), 0, set(), {}
+        for path in self.directory.iterdir():
+            entries += 1
+            if entries > 24:
+                raise RestoreFailure("batch_write_count_exceeded")
+            info = path.lstat()
+            if (info.st_uid != os.geteuid() or info.st_nlink != 1 and not stat.S_ISDIR(info.st_mode)
+                    or info.st_mode & 0o077 or path.is_symlink()):
+                raise RestoreFailure("batch_write_identity_rejected")
+            if stat.S_ISDIR(info.st_mode):
+                if re.fullmatch(r"(?:docker-config|cleanup-docker-config)-[a-z0-9_]{8}", path.name) is None or any(path.iterdir()):
+                    raise RestoreFailure("batch_unexpected_write_directory")
+                total += max(info.st_size, info.st_blocks * 512)
+                continue
+            if not stat.S_ISREG(info.st_mode):
+                raise RestoreFailure("batch_unexpected_write_type")
+            identity = (info.st_dev, info.st_ino)
+            if self.file_identities.setdefault(path.name, identity) != identity:
+                raise RestoreFailure("batch_write_file_replaced")
+            maximum = regular.get(path.name)
+            if maximum is None:
+                match = re.fullmatch(r"(decoded|decode-attempt|attempt|flight|helper-terminal|helper-cleanup)-([0-9a-f]{64})\.(dump|json)", path.name)
+                if not match or (match[1] == "decoded") != (match[3] == "dump") or match[1] in families:
+                    raise RestoreFailure("batch_unexpected_write_path")
+                families.add(match[1])
+                family_names[match[1]] = match[2]
+                maximum = 4 * 1024**3 if match[1] == "decoded" else 16384
+            if info.st_size > maximum:
+                raise RestoreFailure("batch_write_file_ceiling")
+            total += max(info.st_size, info.st_blocks * 512)
+            inodes.add((info.st_dev, info.st_ino))
+        if self.batch_sha256 is not None:
+            _diagnostic_record(self.directory / "batch.json", self.batch_sha256)
+            for family, suffix in family_names.items():
+                expected = self.batch_sha256 if family == "helper-terminal" else None
+                if family in {"decoded", "decode-attempt"} and (self.directory / "decode-budget.json").exists():
+                    expected = _sha256_file(self.directory / "decode-budget.json")
+                elif family in {"attempt", "flight"} and (self.directory / "restore-budget.json").exists():
+                    expected = _sha256_file(self.directory / "restore-budget.json")
+                if suffix != expected:
+                    raise RestoreFailure("batch_write_family_binding_failed")
+        # Anonymous stdlib spool files are private, unlinked, at most three,
+        # bounded by the retained16MiB stdin and native CLI64KiB stdout/stderr.
+        anonymous = 0
+        for leaf in Path("/proc/self/fd").iterdir():
+            try:
+                target = os.readlink(leaf)
+                info = os.stat(leaf)
+            except OSError:
+                continue
+            if target.startswith(str(self.directory) + "/") and target.endswith(" (deleted)") and stat.S_ISREG(info.st_mode):
+                identity = (info.st_dev, info.st_ino)
+                if identity in inodes:
+                    continue
+                inodes.add(identity)
+                anonymous += 1
+                if anonymous > 3 or info.st_size > 16 * 1024**2 or info.st_nlink != 0 or info.st_uid != os.geteuid():
+                    raise RestoreFailure("batch_anonymous_write_ceiling")
+                total += max(info.st_size, info.st_blocks * 512)
+        if total > 4 * 1024**3 + 64 * 1024**2:
+            raise RestoreFailure("batch_total_owned_write_ceiling")
+        self.peak = max(self.peak, total)
+        return total
+
+
+def _batch_cleanup(batch_path, batch_sha256, *, runner, helper_envelope):
+    """Reconcile only this new batch directory; never production/source state."""
+    from io import StringIO
+
+    from scripts.server_rebuild_reference import unique_object
+
+    record = _diagnostic_record(batch_path, batch_sha256)
+    _batch_policy(record)
+    result = {"status": "blocked", "decoded_cleanup": "retained", "container_cleanup": "not_reserved"}
+    helper_envelope.writes.check()
+    # Derived records grant no independent cleanup authority. Bind them back to
+    # the immutable packet and its one allowed primary-path adaptation.
+    precheck = DIAGNOSTIC_STATE / "precheck.json"
+    precheck_sha = _sha256_file(precheck) if precheck.exists() else None
+    if precheck_sha is not None:
+        _diagnostic_record(precheck, precheck_sha)
+    decode_budget = {**record["decode_budget"], "precheck_sha256": precheck_sha}
+    decode_sha = hashlib.sha256(_batch_bytes(decode_budget)).hexdigest()
+    decode = DIAGNOSTIC_STATE / "decode-budget.json"
+    if decode.exists() and (precheck_sha is None or _diagnostic_record(decode) != decode_budget
+                            or _sha256_file(decode) != decode_sha):
+        raise RestoreFailure("batch_derived_decode_binding_failed")
+    restore = DIAGNOSTIC_STATE / "restore-budget.json"
+    if restore.exists():
+        budget = _diagnostic_record(restore)
+        sha = _sha256_file(restore)
+        original = _component_record(Path(record["components"]["path"]), record["components"]["sha256"])
+        original["databases"]["postgres"]["dump"]["path"] = str(DIAGNOSTIC_STATE / ("decoded-" + decode_sha + ".dump"))
+        component_sha = hashlib.sha256(_batch_bytes(original)).hexdigest()
+        component = DIAGNOSTIC_STATE / "components.json"
+        expected = {**record["restore_budget"], "precheck_sha256": precheck_sha, "components_plan_sha256": component_sha}
+        if (not decode.exists() or precheck_sha is None or budget != expected
+                or sha != hashlib.sha256(_batch_bytes(expected)).hexdigest()
+                or _component_record(component, component_sha) != original):
+            raise RestoreFailure("batch_derived_restore_binding_failed")
+        attempt = DIAGNOSTIC_STATE / ("attempt-" + sha + ".json")
+        if attempt.exists():
+            sink = StringIO()
+            code = _diagnostic_cleanup_main(["--budget-json", str(restore), "--expected-budget-sha256", sha,
+                "--json-out", str(DIAGNOSTIC_STATE / "cleanup-result.json"), "--supervised-terminal"],
+                runner=runner, stdout=sink, helper_envelope=helper_envelope)
+            if code != 0:
+                return result
+            result["container_cleanup"] = "verified_owned_target_absent"
+        elif (DIAGNOSTIC_STATE / ("flight-" + sha + ".json")).exists():
+            raise RestoreFailure("batch_container_reservation_missing")
+    if decode.exists():
+        budget, sha = decode_budget, decode_sha
+        path = DIAGNOSTIC_STATE / ("decoded-" + sha + ".dump")
+        if path.exists() or path.is_symlink():
+            attempt = DIAGNOSTIC_STATE / ("decode-attempt-" + sha + ".json")
+            with os.fdopen(os.open(attempt, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
+                info = os.fstat(stream.fileno())
+                if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077
+                        or info.st_nlink != 1 or not 0 < info.st_size <= 16384):
+                    raise RestoreFailure("batch_decode_ownership_unverified")
+                raw = stream.read(16385)
+                if (len(raw) != info.st_size or not raw.endswith(b"\n")
+                        or any(_diagnostic_file_identity(value) != _diagnostic_file_identity(info) for value in
+                               (os.fstat(stream.fileno()), attempt.stat(follow_symlinks=False)))):
+                    raise RestoreFailure("batch_decode_ownership_unverified")
+                def invalid(_):
+                    raise RestoreFailure("batch_decode_ownership_unverified")
+                rows = [json.loads(line, object_pairs_hook=unique_object, parse_constant=invalid) for line in raw.splitlines()]
+            if (not 2 <= len(rows) <= 3 or rows[0] != {"state": "reserved_before_decode"}
+                    or type(rows[1]) is not dict
+                    or set(rows[1]) != {"state", "identity"} or rows[1]["state"] != "decoded_created"
+                    or type(rows[1]["identity"]) is not list or len(rows[1]["identity"]) != 9
+                    or any(type(value) is not int or value < 0 for value in rows[1]["identity"])
+                    or rows[1]["identity"][2] != 0 or rows[1]["identity"][5] != os.geteuid()
+                    or not stat.S_ISREG(rows[1]["identity"][7])
+                    or stat.S_IMODE(rows[1]["identity"][7]) != 0o600 or rows[1]["identity"][8] != 1
+                    or len(rows) == 3 and (type(rows[2]) is not dict or set(rows[2]) != {"state", "status", "cleanup"}
+                        or rows[2]["state"] != "terminal" or rows[2]["status"] != "decoded_source_bound"
+                        or rows[2]["cleanup"] != "not_needed")):
+                raise RestoreFailure("batch_decode_ownership_unverified")
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            try:
+                current = os.fstat(fd)
+                if (not stat.S_ISREG(current.st_mode) or current.st_nlink != 1 or current.st_uid != os.geteuid()
+                        or stat.S_IMODE(current.st_mode) != 0o600 or current.st_size > budget["maximum_decoded_bytes"]
+                        or (current.st_dev, current.st_ino) != tuple(rows[1]["identity"][:2])
+                        or _diagnostic_file_identity(current) != _diagnostic_file_identity(path.stat(follow_symlinks=False))):
+                    raise RestoreFailure("batch_decode_ownership_unverified")
+                path.unlink()
+                result["decoded_cleanup"] = "verified_owned_decoded_removed"
+            finally:
+                os.close(fd)
+    elif any(path.name.startswith(("decoded-", "decode-attempt-")) for path in DIAGNOSTIC_STATE.iterdir()):
+        raise RestoreFailure("batch_decode_ownership_unverified")
+    helper_envelope.writes.check()
+    result["status"] = "passed"
+    return result
+
+
+def _batch_main(argv, *, runner, run_id_factory, secret_factory, sleeper, environ, stdout,
+                synthetic_decode_observer=None, synthetic_component_observer=None):
+    started = time.monotonic()
+    import fcntl
+    import signal
+    from io import StringIO
+
+
+    parser = argparse.ArgumentParser(description="One fixed private observation/decode/component-restore batch")
+    parser.add_argument("--batch-json", type=Path, required=True)
+    parser.add_argument("--expected-batch-sha256", required=True)
+    parser.add_argument("--apply", action="store_true")
+    args = parser.parse_args(argv)
+    original_state, original_bytecode = DIAGNOSTIC_STATE, sys.dont_write_bytecode
+    record = {"schema": "costflow.same_host_recovery_batch_result.v1", "status": "blocked", "phase": "input",
+              "production_modified": False, "offhost_transfer": False, "complete_recovery_qualified": False,
+              "application_restore_qualified": False, "native_qualification_inferred": False}
+    envelope = None
+    global_lock = local_lock = None
+    previous_handler = None
+    previous_timer = None
+    operation = None
+    previous_file_limit = None
+    try:
+        packet = _diagnostic_record(args.batch_json, args.expected_batch_sha256)
+        record["policy"] = _batch_policy(packet)
+        if hashlib.sha256(_batch_bytes(packet)).hexdigest() != args.expected_batch_sha256:
+            raise RestoreFailure("batch_canonical_bytes_required")
+        if not args.apply:
+            record.update(status="planned", restore_admitted=False)
+        else:
+            if not sys.dont_write_bytecode:
+                raise RestoreFailure("batch_no_bytecode_launcher_required")
+            from scripts import ops_backup_daily_diagnostics as daily
+            from scripts.ops_same_host_restore_preflight import observe
+
+            if (os.getuid() != 0 or os.geteuid() != 0 or args.batch_json.absolute().parent != original_state
+                    or original_state.resolve() != original_state or original_state.stat().st_uid != 0
+                    or stat.S_IMODE(original_state.stat().st_mode) != 0o700
+                    or any((os.environ if environ is None else environ).get(key) for key in
+                           ("DOCKER_HOST", "DOCKER_CONTEXT", "PGSERVICE", "PGSERVICEFILE", "PGHOSTADDR", "PGOPTIONS"))):
+                raise RestoreFailure("batch_private_root_route_required")
+            def expired(_signum, _frame):
+                raise RestoreFailure("batch_phase_deadline")
+            previous_handler = signal.signal(signal.SIGALRM, expired)
+            previous_timer = signal.setitimer(signal.ITIMER_REAL, max(0.001, started + 810 - time.monotonic()))
+            sys.dont_write_bytecode = True
+            import resource
+
+            previous_file_limit = resource.getrlimit(resource.RLIMIT_FSIZE)
+            record["phase"] = "live_headroom"
+            _batch_capacity(packet)
+            _diagnostic_storage_binding(include_docker=True)
+            global_lock = os.open(original_state / "same-host-restore.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+            info = os.fstat(global_lock)
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o077 or info.st_nlink != 1:
+                raise RestoreFailure("diagnostic_lock_rejected")
+            fcntl.flock(global_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            operation = original_state / ("batch-" + args.expected_batch_sha256)
+            operation.mkdir(mode=0o700)  # New exclusive directory; no adoption/reset/retry.
+            globals()["DIAGNOSTIC_STATE"] = operation
+            storage_binding = _diagnostic_storage_binding(include_docker=True)
+            batch_path = _batch_put("batch.json", packet)[0]
+            # Keep the caller's immutable exact bytes/hash, not a re-encoded authority.
+            if _sha256_file(batch_path) != args.expected_batch_sha256:
+                raise RestoreFailure("batch_canonical_bytes_required")
+            local_lock = os.open(operation / "same-host-restore.lock", os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+            fcntl.flock(local_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            writes = _BatchWrites(operation, outer_lock_fd=global_lock, outer_directory=original_state)
+            envelope = _DiagnosticHelperEnvelope(batch_path, args.expected_batch_sha256,
+                inherited_fds=(local_lock,), runner=runner, work_deadline=started + 810, batch=True, writes=writes).start()
+            record["phase"] = "source_oracles"
+            def source_capacity():
+                envelope.check_work()
+                _batch_capacity(packet)
+                if _diagnostic_storage_binding(include_docker=True) != storage_binding:
+                    raise RestoreFailure("diagnostic_storage_binding_changed")
+            plan, oracle = _batch_oracle_preflight(packet, check=source_capacity)
+            record["oracle_contract"] = oracle
+            record["phase"] = "cached_image"
+            _diagnostic_image_defaults(packet["restore_budget"]["image"])
+            with tempfile.TemporaryDirectory(prefix="docker-config-", dir=operation) as image_config:
+                def image_runner(command, **kwargs):
+                    source_capacity()
+                    arguments = ["docker", "--config", image_config, "--host", "unix:///var/run/docker.sock", *command[1:]]
+                    kwargs["env"] = {"PATH": "/usr/bin:/bin", "LANG": "C", "LC_ALL": "C"}
+                    kwargs["timeout"] = max(0.001, min(kwargs["timeout"], envelope.deadline-time.monotonic()))
+                    result = (_diagnostic_run(arguments, private_dir=operation, check_capacity=source_capacity,
+                        helper_envelope=envelope, **kwargs) if runner is None else runner(arguments, **kwargs))
+                    source_capacity()
+                    return result
+                active = _run(image_runner, ["docker", "ps", "-aq", "--filter", "label=costflow.restore.same_host=true"], timeout=10)
+                if active.returncode or (active.stdout or "").strip():
+                    raise RestoreFailure("diagnostic_owned_flight_present_or_unverified")
+                root = _run(image_runner, ["docker", "info", "--format", "{{.DockerRootDir}}"], timeout=10)
+                if root.returncode or (root.stdout or "").strip() != packet["restore_budget"]["docker_root_dir"]:
+                    raise RestoreFailure("diagnostic_docker_root_unverified")
+                _diagnostic_cached_image(runner=image_runner, budget=packet["restore_budget"])
+            record["phase"] = "observation"
+            signal.setitimer(signal.ITIMER_REAL, max(0.001, min(50, envelope.deadline - time.monotonic())))
+            observed = datetime.now(UTC)
+            precheck = {"schema": "costflow.backup_daily_diagnostic.v1", "observed_at": observed.isoformat(),
+                "host_resources": observe(), "daily": daily.diagnose(observed), "restore_admitted": False}
+            envelope.check_work()
+            precheck_path, precheck_sha = _batch_put("precheck.json", precheck, maximum=8192)
+            decode_budget = {**packet["decode_budget"], "precheck_sha256": precheck_sha}
+            restore_budget = {**packet["restore_budget"], "precheck_sha256": precheck_sha}
+            _decode_budget(decode_budget, precheck, now=datetime.now(UTC))
+            _diagnostic_budget(restore_budget, precheck, now=datetime.now(UTC))
+            _supervised_budget(restore_budget, precheck)
+            record["phase"] = "decode"
+            signal.setitimer(signal.ITIMER_REAL, max(0.001, min(180, envelope.deadline - time.monotonic())))
+            decode_path, decode_sha = _batch_put("decode-budget.json", decode_budget)
+            sink = StringIO()
+            code = _decode_main(["--budget-json", str(decode_path), "--expected-budget-sha256", decode_sha,
+                "--precheck-json", str(precheck_path), "--json-out", str(operation / "decode-result.json"), "--apply"],
+                stdout=sink, synthetic_observer=synthetic_decode_observer, helper_envelope=envelope, shared_lock_fd=local_lock)
+            decoded = _diagnostic_record(operation / "decode-result.json")
+            if (code != 0 or decoded["status"] != "decoded_source_bound"
+                    or decoded["decoded_sha256"] != restore_budget["decoded_dump_sha256"]
+                    or decoded["decoded_bytes"] != restore_budget["decoded_bytes"]):
+                raise RestoreFailure("batch_decode_source_binding_failed")
+            decoded_path = operation / decoded["decoded_basename"]
+            plan["databases"]["postgres"]["dump"]["path"] = str(decoded_path)
+            component_path, component_sha = _batch_put("components.json", plan, maximum=512 * 1024)
+            restore_budget["components_plan_sha256"] = component_sha
+            restore_path, restore_sha = _batch_put("restore-budget.json", restore_budget)
+            record["phase"] = "restore"
+            signal.setitimer(signal.ITIMER_REAL, max(0.001, min(300, envelope.deadline - time.monotonic())))
+            code = _diagnostic_main(["--dump", str(decoded_path), "--budget-json", str(restore_path),
+                "--expected-budget-sha256", restore_sha, "--precheck-json", str(precheck_path), "--json-out",
+                str(operation / "restore-result.json"), "--restore-components", str(component_path),
+                "--expected-restore-components-sha256", component_sha, "--apply"], runner=runner,
+                run_id_factory=run_id_factory, secret_factory=secret_factory, sleeper=sleeper, environ=environ,
+                stdout=StringIO(), synthetic_component_observer=synthetic_component_observer,
+                external_envelope=envelope, shared_lock_fd=local_lock)
+            if code != 0:
+                raise RestoreFailure("batch_component_restore_blocked")
+            envelope.check_work()
+            record.update(status="components_restored_and_oracles_matched", phase="cleanup")
+    except (RestoreFailure, StagingBindingError, OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError) as error:
+        record.update(status="blocked", error_code=getattr(error, "error_code", "batch_local_operation_failed"))
+    except (KeyboardInterrupt, SystemExit):
+        record.update(status="blocked", error_code="batch_interrupted")
+    finally:
+        if previous_handler is not None:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+        if local_lock is not None:
+            os.close(local_lock)
+        if envelope is not None:
+            try:
+                record["cleanup"] = envelope.close()
+                record["owned_write_peak_observed_bytes"] = envelope.writes.peak
+            except (RestoreFailure, OSError) as error:
+                record.update(status="blocked", error_code=getattr(error, "error_code", "batch_cleanup_unverified"))
+        if global_lock is not None:
+            os.close(global_lock)
+        raw = _batch_bytes(record)
+        if len(raw) > 8192:
+            record = {"schema": "costflow.same_host_recovery_batch_result.v1", "status": "blocked", "error_code": "batch_safe_output_limit"}
+            raw = _batch_bytes(record)
+        if operation is not None:
+            try:
+                _batch_put("batch-result.json", record, maximum=8192)
+            except (RestoreFailure, OSError):
+                record.update(status="blocked", error_code="batch_terminal_persist_failed")
+                raw = _batch_bytes(record)
+        globals()["DIAGNOSTIC_STATE"] = original_state
+        sys.dont_write_bytecode = original_bytecode
+        if previous_file_limit is not None:
+            resource.setrlimit(resource.RLIMIT_FSIZE, previous_file_limit)
+        if previous_handler is not None:
+            signal.signal(signal.SIGALRM, previous_handler)
+            if previous_timer is not None and previous_timer[0] > 0:
+                signal.setitimer(signal.ITIMER_REAL, max(0.001, previous_timer[0] - (time.monotonic() - started)), previous_timer[1])
+        stdout.write(raw.decode("ascii"))
+    return 0 if record["status"] in {"planned", "components_restored_and_oracles_matched"} else 2
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dump", type=Path, required=True)
@@ -3771,6 +4396,10 @@ def main(
     arguments = sys.argv[1:] if argv is None else argv
     if arguments and arguments[0] == "--single-db-resource-plan":
         return _single_db_resource_main(arguments[1:], stdout=stdout or sys.stdout)
+    if arguments and arguments[0] == "--same-host-batch":
+        return _batch_main(arguments[1:], runner=runner, run_id_factory=run_id_factory,
+            secret_factory=secret_factory, sleeper=sleeper, environ=environ, stdout=stdout or sys.stdout,
+            synthetic_decode_observer=synthetic_decode_observer, synthetic_component_observer=synthetic_component_observer)
     if arguments and arguments[0] == "--same-host-cleanup":
         return _diagnostic_cleanup_main(arguments[1:], runner=runner, stdout=stdout or sys.stdout)
     if arguments and arguments[0] == "--same-host-decode":

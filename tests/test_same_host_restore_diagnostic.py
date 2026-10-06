@@ -834,7 +834,7 @@ def helper_kernel(inputs, monkeypatch):
         path.rmdir()
 
     monkeypatch.setattr(os, "lstat", lstat)
-    monkeypatch.setattr(mod, "_helper_address_limit", lambda *_args: None)
+    monkeypatch.setattr(mod, "_helper_address_limit", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(mod, "_helper_cgroup_root", lambda: (kernel, original))
     monkeypatch.setattr(mod, "_helper_make_group", make)
     monkeypatch.setattr(mod, "_helper_join", join)
@@ -1214,3 +1214,577 @@ def test_controller_loss_watchdog_reuses_owned_cleanup_and_reaps_every_synthetic
                 except (ChildProcessError, ProcessLookupError):
                     pass
         assert libc.prctl(36, previous.value, 0, 0, 0) == 0
+
+
+@pytest.fixture
+def batch_inputs(components, monkeypatch):
+    """Real local zstd; injected host/image/cgroup/client, never production data."""
+    from scripts import ops_backup_daily_diagnostics as daily
+    from scripts import ops_same_host_restore_preflight as preflight
+    from scripts.staging_restore_binding import recovery_capture_sha256
+
+    inputs = components["inputs"]
+    state = inputs["state"]
+    monkeypatch.setattr(mod.os, "getuid", lambda: 0)
+    monkeypatch.setattr(mod.sys, "dont_write_bytecode", True)
+    monkeypatch.setattr(mod, "SUPABASE_DIAGNOSTIC_IMAGE", IMAGE)
+    monkeypatch.setattr(mod, "_diagnostic_image_defaults", lambda _image: {})
+    monkeypatch.setattr(mod, "_diagnostic_defaults_paths", lambda _image: {})
+    monkeypatch.setattr(mod, "_diagnostic_capacity", lambda: (3*1024**3, 14*1024**3, 64*MIB))
+    daily_dir = Path(tempfile.mkdtemp(prefix="costflow-batch-fixture-", dir=mod.ROOT.parent))
+    source_name = daily.allowed_names(datetime.now(UTC))[0]
+    source = daily_dir / source_name
+    payload = inputs["dump"].read_bytes()
+    compressed = subprocess.run(["/usr/bin/zstd", "--compress", "--stdout", "--quiet"], input=payload,
+                                capture_output=True, check=True, timeout=5).stdout
+    source.write_bytes(compressed)
+    source.chmod(0o644)
+    monkeypatch.setattr(daily, "COMPONENTS", tuple(daily_dir.parts[1:]))
+    original_open = os.open
+    def open_file(name, flags, *args, **kwargs):
+        if name in ("zstd", "/usr/bin/zstd"):
+            flags &= ~os.O_NOATIME
+        return original_open(name, flags, *args, **kwargs)
+    monkeypatch.setattr(os, "open", open_file)
+    host = {"schema": "costflow.same_host_restore_resource_observation.v1", "status": "resource_observation",
+            "root": {"available_bytes": 14*1024**3}, "memory_bytes": {"MemAvailable": 3*1024**3, "SwapFree": 64*MIB}}
+    monkeypatch.setattr(preflight, "observe", lambda: copy.deepcopy(host))
+    restore = {key: value for key, value in inputs["budget"].items() if key != "precheck_sha256"}
+    restore.update(source_dump_sha256=hashlib.sha256(compressed).hexdigest(), memory_mib=512, pgdata_tmpfs_mib=192,
+        helper_memory_reserve_bytes=704*MIB, production_memory_reserve_bytes=1088*MIB,
+        production_root_reserve_bytes=8*1024**3, additional_root_peak_bytes=4*1024**3+256*MIB,
+        swap_free_floor_bytes=32*MIB, timeout_seconds=300)
+    decode = {key: restore[key] for key in ("instance_id", "accepted_decision_reference", "source_dump_sha256",
+        "helper_memory_reserve_bytes", "production_memory_reserve_bytes", "production_root_reserve_bytes",
+        "additional_root_peak_bytes", "swap_free_floor_bytes")}
+    decode.update(schema="costflow.same_host_decode_budget.v1", source_dump_name=source_name, source_bytes=len(compressed),
+        decoder_sha256=hashlib.sha256(Path("/usr/bin/zstd").read_bytes()).hexdigest(),
+        maximum_decoded_bytes=4*1024**3, timeout_seconds=180)
+    plan = components["plan"]
+    capture_sha = recovery_capture_sha256(components["coverage"]["capture"])
+    def triple(value):
+        return {"sql_sha256": value["sql"]["sha256"], "expected_stdout_sha256": value["expected_stdout_sha256"],
+                "source_sha256": value["source_sha256"]}
+    projection = {"origin": "source", "independently_captured": True,
+        "source_fingerprint_sha256": plan["source_fingerprint_sha256"], "capture_sha256": capture_sha,
+        "globals": {**triple(plan["globals"]["oracle"]), "source_globals_sha256": plan["globals"]["raw"]["sha256"]},
+        "databases": {name: {**triple(value["oracle"]), "dump_sha256": value["dump"]["sha256"]}
+                      for name, value in plan["databases"].items()}}
+    projection_path = state / "source-projection.json"
+    private_json(projection_path, projection)
+    def descriptor(path):
+        return {"path": str(path), "sha256": hashlib.sha256(path.read_bytes()).hexdigest(), "bytes": path.stat().st_size}
+    packet = {"schema": "costflow.same_host_recovery_batch.v1", "instance_id": "lhins-aj1j9uqu",
+        "accepted_decision_reference": restore["accepted_decision_reference"], "decode_budget": decode, "restore_budget": restore,
+        "components": descriptor(components["path"]), "oracle_projection": descriptor(projection_path),
+        "capture_artifacts": {**plan["archives"], "globals": plan["globals"]["raw"],
+                              "image_inventory": descriptor(state / "images.json"),
+                              "business_oracle": descriptor(state / "business-oracle.json")},
+        "expected_capture_sha256": capture_sha, "expected_database_names": sorted(plan["databases"]),
+        "docker_metadata_peak_bytes": MIB, "docker_metadata_qualification_reference": "synthetic-declared-not-measured"}
+    packet_path = state / "batch-input.json"
+    def save():
+        packet_path.write_bytes(mod._batch_bytes(packet))
+        packet_path.chmod(0o600)
+        return hashlib.sha256(packet_path.read_bytes()).hexdigest()
+    yield {**components, "packet": packet, "packet_path": packet_path, "packet_sha": save(), "save": save,
+           "source": source, "source_bytes": compressed, "projection": projection, "projection_path": projection_path}
+    source.unlink()
+    daily_dir.rmdir()
+
+
+class BatchDocker(ComponentDocker):
+    def __call__(self, command, **kwargs):
+        state = mod.DIAGNOSTIC_STATE
+        if (state / "restore-budget.json").exists():
+            self.inputs["budget"] = mod._diagnostic_record(state / "restore-budget.json")
+            self.components["path"] = state / "components.json"
+            self.components["sha"] = self.inputs["budget"]["components_plan_sha256"]
+            self.components["plan"] = mod._component_record(self.components["path"], self.components["sha"])
+            self.inputs["dump"] = Path(self.components["plan"]["databases"]["postgres"]["dump"]["path"])
+        if "inspect" in command and mod.IDENTITY_FORMAT in command and not self.created:
+            return subprocess.CompletedProcess(command, 1, stdout="", stderr="")
+        result = super().__call__(command, **kwargs)
+        if "inspect" in command and "{{json .}}" in command:
+            result.stdout = result.stdout.replace("size=128m", "size=192m").replace('"60s"', '"300s"')
+        if "rm" in command:
+            self.created = False
+        return result
+
+
+def run_batch(data, *, apply=True, runner=None):
+    sink = io.StringIO()
+    args = ["--same-host-batch", "--batch-json", str(data["packet_path"]), "--expected-batch-sha256", data["packet_sha"]]
+    if apply:
+        args.append("--apply")
+    code = mod.main(args, runner=runner, run_id_factory=lambda: RUN_ID, secret_factory=lambda: "fixture-secret",
+                    sleeper=lambda _: None, environ={}, stdout=sink)
+    return code, json.loads(sink.getvalue())
+
+
+def test_batch_real_local_decode_retained_component_oracles_and_independent_cleanup(batch_inputs, helper_kernel):
+    original = batch_inputs["inputs"]["dump"]
+    docker = BatchDocker(batch_inputs)
+    code, record = run_batch(batch_inputs, runner=docker)
+    assert code == 0 and record["status"] == "components_restored_and_oracles_matched", record
+    assert record["cleanup"]["status"] == "passed" and record["cleanup"]["helper_groups_absent"] is True
+    assert record["cleanup"]["decoded_cleanup"] == "verified_owned_decoded_removed"
+    assert not batch_inputs["inputs"]["dump"].exists() and original.exists()
+    assert batch_inputs["source"].read_bytes() == batch_inputs["source_bytes"]
+    assert record["policy"]["total_seconds"] == 900 and record["complete_recovery_qualified"] is False
+    assert record["oracle_contract"]["source_oracle_contract_validated"] is True
+    assert record["oracle_contract"]["capture_authenticity_verified"] is False
+    assert "synthetic-private-content" not in json.dumps(record)
+    assert not docker.created and docker.oracle_counts == {"globals": 2, "postgres": 2, "supabase": 2}
+    assert run_batch(batch_inputs, runner=docker)[0] == 2, "exclusive operation is never adopted/replayed"
+
+
+@pytest.mark.parametrize("change", ["oracle", "capture", "databases", "files", "tmpfs", "extra_plan"])
+def test_batch_bad_source_bindings_block_before_decode_or_target(batch_inputs, helper_kernel, monkeypatch, change):
+    packet, plan = batch_inputs["packet"], batch_inputs["plan"]
+    if change == "oracle":
+        batch_inputs["projection"]["databases"]["_supabase"]["expected_stdout_sha256"] = "0"*64
+        private_json(batch_inputs["projection_path"], batch_inputs["projection"])
+        packet["oracle_projection"].update(sha256=hashlib.sha256(batch_inputs["projection_path"].read_bytes()).hexdigest(),
+                                          bytes=batch_inputs["projection_path"].stat().st_size)
+    elif change == "capture":
+        packet["expected_capture_sha256"] = "0"*64
+    elif change == "databases":
+        packet["expected_database_names"].append("missing_extra")
+    elif change == "files":
+        packet["capture_artifacts"]["files"]["sha256"] = "0"*64
+    else:
+        plan.update({"file_tmpfs_mib": 17} if change == "tmpfs" else {"unexpected": True})
+        sha = private_json(batch_inputs["path"], plan)
+        packet["components"].update(sha256=sha, bytes=batch_inputs["path"].stat().st_size)
+        packet["restore_budget"]["components_plan_sha256"] = sha
+    batch_inputs["packet_sha"] = batch_inputs["save"]()
+    monkeypatch.setattr(mod, "_bounded_decode", lambda *a, **kw: pytest.fail("invalid source starts decoder"))
+    docker = BatchDocker(batch_inputs)
+    code, record = run_batch(batch_inputs, runner=docker)
+    assert code == 2 and record["phase"] == "source_oracles" and record["cleanup"]["status"] == "passed", record
+    assert not docker.calls
+    assert batch_inputs["source"].read_bytes() == batch_inputs["source_bytes"]
+
+
+@pytest.mark.parametrize("change", ["missing", "boolean_memory", "bad_image_id", "missing_startup", "bad_source_name",
+                                  "empty_projection", "extra_artifact", "oversize_metadata", "missing_postgres"])
+def test_batch_closed_definition_rejects_before_kernel_io(batch_inputs, monkeypatch, change):
+    packet = batch_inputs["packet"]
+    if change == "missing":
+        packet.pop("accepted_decision_reference")
+    elif change == "boolean_memory":
+        packet["restore_budget"]["memory_mib"] = True
+    elif change == "bad_image_id":
+        packet["restore_budget"]["image_id"] = "tag"
+    elif change == "missing_startup":
+        packet["restore_budget"]["isolated_image_startup_qualification_reference"] = ""
+    elif change == "bad_source_name":
+        packet["decode_budget"]["source_dump_name"] = "../../other"
+    elif change == "empty_projection":
+        packet["oracle_projection"]["bytes"] = 0
+    elif change == "extra_artifact":
+        packet["capture_artifacts"]["extra"] = packet["capture_artifacts"]["files"]
+    elif change == "oversize_metadata":
+        packet["docker_metadata_peak_bytes"] = 128*MIB+1
+    else:
+        packet["expected_database_names"] = ["_supabase"]
+    batch_inputs["packet_sha"] = batch_inputs["save"]()
+    monkeypatch.setattr(mod, "_helper_cgroup_root", lambda: pytest.fail("invalid packet reaches kernel"))
+    code, record = run_batch(batch_inputs)
+    assert code == 2 and record["phase"] == "input"
+    assert not (batch_inputs["inputs"]["state"] / ("batch-"+batch_inputs["packet_sha"])).exists()
+
+
+def test_batch_plan_opens_no_source_or_kernel(batch_inputs, monkeypatch):
+    monkeypatch.setattr(mod, "_helper_cgroup_root", lambda: pytest.fail("plan reaches kernel"))
+    monkeypatch.setattr(mod, "_component_read", lambda *a, **kw: pytest.fail("plan reads capture artifact"))
+    code, record = run_batch(batch_inputs, apply=False)
+    assert code == 0 and record["restore_admitted"] is False and record["policy"]["site_measurements_verified"] is False
+
+
+@pytest.mark.parametrize("resource_index", [0, 1, 2])
+def test_batch_live_headroom_blocks_before_kernel_or_capture_reads(batch_inputs, monkeypatch, resource_index):
+    values = [2304*MIB, 8*1024**3+4*1024**3+256*MIB, 32*MIB]
+    values[resource_index] -= 1
+    monkeypatch.setattr(mod, "_diagnostic_capacity", lambda: tuple(values))
+    monkeypatch.setattr(mod, "_helper_cgroup_root", lambda: pytest.fail("failed headroom reaches cgroup"))
+    monkeypatch.setattr(mod, "_component_read", lambda *a, **kw: pytest.fail("failed headroom reads capture"))
+    code, record = run_batch(batch_inputs)
+    assert code == 2 and record["error_code"] == "batch_initial_headroom_insufficient"
+    assert not (batch_inputs["inputs"]["state"] / ("batch-"+batch_inputs["packet_sha"])).exists()
+
+
+def prepared_batch_cleanup(data, monkeypatch, *, with_restore=False):
+    operation = data["inputs"]["state"] / ("batch-"+data["packet_sha"])
+    operation.mkdir(mode=0o700)
+    monkeypatch.setattr(mod, "DIAGNOSTIC_STATE", operation)
+    packet_path, packet_sha = mod._batch_put("batch.json", data["packet"])
+    _, precheck_sha = mod._batch_put("precheck.json", {"synthetic": True})
+    decode = {**data["packet"]["decode_budget"], "precheck_sha256": precheck_sha}
+    decode_path, decode_sha = mod._batch_put("decode-budget.json", decode)
+    decoded = operation / ("decoded-"+decode_sha+".dump")
+    fd = os.open(decoded, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o600)
+    identity = list(mod._diagnostic_file_identity(os.fstat(fd)))
+    os.write(fd, b"partial-owned-data")
+    os.close(fd)
+    attempt = operation / ("decode-attempt-"+decode_sha+".json")
+    attempt.write_bytes(b'{"state":"reserved_before_decode"}\n'+mod._batch_bytes({"state": "decoded_created", "identity": identity}))
+    attempt.chmod(0o600)
+    if with_restore:
+        plan = copy.deepcopy(data["plan"])
+        plan["databases"]["postgres"]["dump"]["path"] = str(decoded)
+        _, sha = mod._batch_put("components.json", plan, maximum=512*1024)
+        mod._batch_put("restore-budget.json", {**data["packet"]["restore_budget"],
+            "precheck_sha256": precheck_sha, "components_plan_sha256": sha})
+    guard = mod._BatchWrites(operation)
+    return {"operation": operation, "packet_path": packet_path, "packet_sha": packet_sha,
+            "decode_path": decode_path, "decoded": decoded, "attempt": attempt, "identity": identity,
+            "helper": SimpleNamespace(writes=guard)}
+
+
+@pytest.mark.parametrize("change", ["decode_budget", "restore_budget", "precheck", "components", "foreign_inode",
+                                  "missing_identity", "failed_terminal", "hardlink"])
+def test_batch_cleanup_rejects_forgery_and_preserves_unknown_file(batch_inputs, monkeypatch, change):
+    data = prepared_batch_cleanup(batch_inputs, monkeypatch, with_restore=True)
+    operation = data["operation"]
+    if change in {"decode_budget", "restore_budget", "precheck", "components"}:
+        leaf = {"decode_budget": "decode-budget.json", "restore_budget": "restore-budget.json",
+                "precheck": "precheck.json", "components": "components.json"}[change]
+        path = operation / leaf
+        value = json.loads(path.read_bytes())
+        value["unknown_authority"] = True
+        private_json(path, value)
+    elif change == "foreign_inode":
+        foreign = operation / "foreign"
+        foreign.write_bytes(b"keep foreign")
+        foreign.chmod(0o600)
+        foreign.replace(data["decoded"])
+    elif change == "missing_identity":
+        data["attempt"].write_bytes(b'{"state":"reserved_before_decode"}\n')
+    elif change == "failed_terminal":
+        with data["attempt"].open("ab") as stream:
+            stream.write(mod._batch_bytes({"state": "terminal", "status": "blocked", "cleanup": "unverified_partial_retained"}))
+    else:
+        os.link(data["decoded"], batch_inputs["inputs"]["state"] / "foreign-alias")
+    before = data["decoded"].read_bytes()
+    with pytest.raises(mod.RestoreFailure):
+        mod._batch_cleanup(data["packet_path"], data["packet_sha"], runner=lambda *a, **kw: pytest.fail("forged cleanup calls Docker"),
+                           helper_envelope=data["helper"])
+    assert data["decoded"].read_bytes() == before and batch_inputs["source"].exists()
+
+
+def test_batch_cleanup_removes_only_durably_bound_owned_partial(batch_inputs, monkeypatch):
+    data = prepared_batch_cleanup(batch_inputs, monkeypatch)
+    result = mod._batch_cleanup(data["packet_path"], data["packet_sha"], runner=lambda *a, **kw: pytest.fail("no target reserved"),
+                               helper_envelope=data["helper"])
+    assert result["status"] == "passed" and not data["decoded"].exists()
+    assert batch_inputs["source"].read_bytes() == batch_inputs["source_bytes"] and batch_inputs["inputs"]["dump"].exists()
+
+
+@pytest.mark.parametrize("change", ["oversize", "symlink", "hardlink", "replacement", "extra", "directory", "anonymous"])
+def test_batch_owned_disk_bounds_reject_unsafe_writes(tmp_path, change):
+    directory = tmp_path / "new-operation"
+    directory.mkdir(mode=0o700)
+    guard = mod._BatchWrites(directory)
+    path = directory / "batch.json"
+    path.touch(mode=0o600)
+    guard.check()
+    files = []
+    try:
+        if change == "oversize":
+            with path.open("wb") as stream:
+                stream.truncate(16385)
+        elif change == "symlink":
+            path.unlink()
+            path.symlink_to(tmp_path / "outside")
+        elif change == "hardlink":
+            os.link(path, tmp_path / "alias")
+        elif change == "replacement":
+            replacement = directory / "replacement"
+            replacement.touch(mode=0o600)
+            replacement.replace(path)
+        elif change == "extra":
+            (directory / "unknown").touch(mode=0o600)
+        elif change == "directory":
+            (directory / "docker-config-abcdefgh").mkdir(mode=0o700)
+            (directory / "docker-config-abcdefgh" / "unknown").touch(mode=0o600)
+        else:
+            files = [tempfile.TemporaryFile(dir=directory) for _ in range(4)]
+        with pytest.raises(mod.RestoreFailure):
+            guard.check()
+    finally:
+        for stream in files:
+            stream.close()
+
+
+def test_native_cli_child_virtual_limit_and_closed_worker_control_fd(tmp_path, monkeypatch):
+    # Real RLIMITs and exec only; simulated join is not native cgroup proof.
+    fd = os.open(tmp_path / "worker-control", os.O_RDWR | os.O_CREAT, 0o600)
+    helper = mod._DiagnosticHelperEnvelope(tmp_path / "unused", "0"*64)
+    helper.worker_fd = fd
+    monkeypatch.setattr(mod, "_helper_join", lambda control: os.write(control, str(os.getpid()).encode()))
+    before = resource.getrlimit(resource.RLIMIT_AS)
+    try:
+        result = mod._diagnostic_run(["/usr/bin/python3", "-c", "import json,os,resource; "
+            "print(json.dumps({'as':resource.getrlimit(resource.RLIMIT_AS),'file':resource.getrlimit(resource.RLIMIT_FSIZE),"
+            "'worker_open':os.path.exists('/proc/self/fd/"+str(fd)+"')}))"], private_dir=tmp_path,
+            check_capacity=lambda: None, helper_envelope=helper, timeout=5, env={})
+        value = json.loads(result.stdout)
+        expected = 8*1024**3 if before[1] == resource.RLIM_INFINITY else min(8*1024**3, before[1])
+        assert value == {"as": [expected, expected], "file": [65536, 65536], "worker_open": False}
+        assert (tmp_path / "worker-control").read_bytes().isdigit() and resource.getrlimit(resource.RLIMIT_AS) == before
+    finally:
+        os.close(fd)
+
+
+@pytest.mark.parametrize("family", ["decoded", "decode-attempt", "attempt", "flight", "helper-terminal", "helper-cleanup"])
+def test_batch_cleanup_rejects_wrong_family_digest_without_deleting(batch_inputs, monkeypatch, family):
+    data = prepared_batch_cleanup(batch_inputs, monkeypatch)
+    wrong = data["operation"] / (family+"-"+"a"*64+(".dump" if family=="decoded" else ".json"))
+    if family == "decoded":
+        data["decoded"].replace(wrong)
+    elif family == "decode-attempt":
+        data["attempt"].replace(wrong)
+    else:
+        wrong.write_bytes(b"foreign-reservation")
+        wrong.chmod(0o600)
+    before = wrong.read_bytes()
+    with pytest.raises(mod.RestoreFailure, match="binding_failed"):
+        mod._batch_cleanup(data["packet_path"], data["packet_sha"], runner=lambda *a, **kw: pytest.fail("unknown family invokes Docker"),
+                           helper_envelope=data["helper"])
+    assert wrong.read_bytes() == before and batch_inputs["source"].exists()
+
+
+@pytest.mark.parametrize("loss", ["sigkill", "deadline", "limit_drift"])
+def test_batch_detached_watchdog_cleans_partial_and_holds_global_lock(batch_inputs, helper_kernel, monkeypatch, loss):
+    import fcntl
+
+    # Own all children through a temporary subreaper; no real cgroup mutation.
+    libc = ctypes.CDLL(None)
+    previous = ctypes.c_int()
+    assert libc.prctl(37, ctypes.byref(previous), 0, 0, 0) == 0
+    assert libc.prctl(36, 1, 0, 0, 0) == 0
+    state = batch_inputs["inputs"]["state"]
+    ready, cleanup_waiting, release = state / "batch-controller-ready", state / "cleanup-waiting", state / "release-cleanup"
+    real_cleanup = mod._batch_cleanup
+    real_start = mod._DiagnosticHelperEnvelope.start
+    def shortened(self):
+        if loss == "deadline":
+            self.work_deadline = time.monotonic()+0.8
+        return real_start(self)
+    def hold_cleanup(*args, **kwargs):
+        cleanup_waiting.write_text(str(os.getpid()))
+        end = time.monotonic()+5
+        while not release.exists() and time.monotonic() < end:
+            time.sleep(0.02)
+        return real_cleanup(*args, **kwargs)
+    def decode(_source, decoded, **_kwargs):
+        os.write(decoded, b"synthetic-owned-partial")
+        # Simulate an unresponsive native decoder/controller. The independently
+        # owned watchdog must stop it even if the controller alarm is ignored.
+        signal.signal(signal.SIGALRM, signal.SIG_IGN)
+        if loss == "limit_drift":
+            group = helper_kernel["kernel"] / ("costflow-recovery-"+batch_inputs["packet_sha"])
+            (group / "cpu.max").write_text("max 100000")
+        ready.write_text("durably-created")
+        while True:
+            time.sleep(0.02)
+    monkeypatch.setattr(mod._DiagnosticHelperEnvelope, "start", shortened)
+    monkeypatch.setattr(mod, "_batch_cleanup", hold_cleanup)
+    monkeypatch.setattr(mod, "_bounded_decode", decode)
+    controller = os.fork()
+    if controller == 0:
+        try:
+            run_batch(batch_inputs, runner=BatchDocker(batch_inputs))
+        finally:
+            os._exit(2)
+    watchdog = lock = None
+    try:
+        end = time.monotonic()+5
+        while not ready.exists() and not cleanup_waiting.exists() and time.monotonic() < end:
+            time.sleep(0.02)
+        assert ready.exists() or loss == "limit_drift"
+        if loss == "sigkill":
+            os.kill(controller, signal.SIGKILL)
+        assert os.waitpid(controller, 0)[1] == signal.SIGKILL
+        while not cleanup_waiting.exists() and time.monotonic() < end:
+            time.sleep(0.02)
+        assert cleanup_waiting.exists()
+        watchdog = int(cleanup_waiting.read_text())
+        lock = os.open(state / "same-host-restore.lock", os.O_RDWR)
+        with pytest.raises(BlockingIOError):
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        release.touch()
+        assert os.waitpid(watchdog, 0)[1] == 0
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        operation = state / ("batch-"+batch_inputs["packet_sha"])
+        result = json.loads((operation / ("helper-terminal-"+batch_inputs["packet_sha"]+".json")).read_bytes())
+        assert result["status"] == "passed" and result["helper_groups_absent"] is True, result
+        assert result["reason"] == {"sigkill": "controller_loss", "deadline": "helper_work_deadline",
+                                    "limit_drift": "helper_control_changed"}[loss]
+        assert not list(operation.glob("decoded-*")) and batch_inputs["source"].exists()
+    finally:
+        if lock is not None:
+            os.close(lock)
+        if watchdog is None and cleanup_waiting.exists():
+            watchdog = int(cleanup_waiting.read_text())
+        for pid in (controller, watchdog):
+            if pid:
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                    os.waitpid(pid, 0)
+                except (ChildProcessError, ProcessLookupError):
+                    pass
+        assert libc.prctl(36, previous.value, 0, 0, 0) == 0
+
+
+def test_batch_outer_lock_replacement_is_blocked(tmp_path):
+    outer = tmp_path / "private"
+    outer.mkdir(mode=0o700)
+    lock_path = outer / "same-host-restore.lock"
+    fd = os.open(lock_path, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o600)
+    operation = outer / "new-operation"
+    operation.mkdir(mode=0o700)
+    guard = mod._BatchWrites(operation, outer_lock_fd=fd, outer_directory=outer)
+    try:
+        guard.check()
+        replacement = outer / "new-lock"
+        replacement.touch(mode=0o600)
+        replacement.replace(lock_path)
+        with pytest.raises(mod.RestoreFailure, match="outer_lock_binding_changed"):
+            guard.check()
+    finally:
+        os.close(fd)
+
+
+def test_batch_lost_container_reservation_cannot_claim_cleanup(batch_inputs, monkeypatch):
+    data = prepared_batch_cleanup(batch_inputs, monkeypatch, with_restore=True)
+    budget_path = data["operation"] / "restore-budget.json"
+    (data["operation"] / ("flight-"+hashlib.sha256(budget_path.read_bytes()).hexdigest()+".json")).touch(mode=0o600)
+    with pytest.raises(mod.RestoreFailure, match="container_reservation_missing"):
+        mod._batch_cleanup(data["packet_path"], data["packet_sha"], runner=lambda *a, **kw: pytest.fail("missing reservation"),
+                           helper_envelope=data["helper"])
+    assert data["decoded"].exists()
+
+
+def test_batch_noncanonical_packet_rejected_before_operation(batch_inputs):
+    batch_inputs["packet_sha"] = private_json(batch_inputs["packet_path"], batch_inputs["packet"])
+    code, record = run_batch(batch_inputs, apply=False)
+    assert code == 2 and record["error_code"] == "batch_canonical_bytes_required"
+    assert not (batch_inputs["inputs"]["state"] / ("batch-"+batch_inputs["packet_sha"])).exists()
+
+
+def test_batch_storage_or_bytecode_prerequisite_blocks_before_kernel(batch_inputs, monkeypatch):
+    monkeypatch.setattr(mod.sys, "dont_write_bytecode", False)
+    monkeypatch.setattr(mod, "_helper_cgroup_root", lambda: pytest.fail("unmet prerequisites reach cgroup"))
+    code, record = run_batch(batch_inputs)
+    assert code == 2 and record["error_code"] == "batch_no_bytecode_launcher_required"
+    monkeypatch.setattr(mod.sys, "dont_write_bytecode", True)
+    def bad_storage(**_kwargs):
+        raise mod.RestoreFailure("diagnostic_storage_not_bound_to_root_budget")
+    monkeypatch.setattr(mod, "_diagnostic_storage_binding", bad_storage)
+    code, record = run_batch(batch_inputs)
+    assert code == 2 and record["error_code"] == "diagnostic_storage_not_bound_to_root_budget"
+    assert not (batch_inputs["inputs"]["state"] / ("batch-"+batch_inputs["packet_sha"])).exists()
+
+
+def test_batch_remaining_wait_uses_absolute_cleanup_deadline(monkeypatch, tmp_path):
+    # Do not wait in real time or adopt a process; prove no extra95s is granted.
+    envelope = mod._DiagnosticHelperEnvelope(tmp_path / "unused", "0"*64, batch=True)
+    envelope.pid, envelope.pipe, envelope.original_fd = 123, 5, 6
+    envelope.deadline = 100
+    monkeypatch.setattr(mod.time, "monotonic", lambda: 180)
+    monkeypatch.setattr(mod, "_helper_join", lambda _fd: None)
+    monkeypatch.setattr(mod.os, "write", lambda *_args: 1)
+    monkeypatch.setattr(envelope, "close_pipe", lambda _fd: None)
+    seen = []
+    def wait(seconds):
+        seen.append(seconds)
+        raise mod.RestoreFailure("helper_watchdog_unresolved")
+    monkeypatch.setattr(envelope, "wait_owned_child", wait)
+    with pytest.raises(mod.RestoreFailure, match="watchdog_unresolved"):
+        envelope.close()
+    assert seen == [10]
+
+
+def test_batch_public_defaults_use_private_parent_and_exact_vendor_bytes(inputs, monkeypatch):
+    state = Path(tempfile.mkdtemp(prefix="costflow-batch-defaults-", dir=mod.ROOT.parent))
+    operation = state / ("batch-"+"a"*64)
+    operation.mkdir(mode=0o700)
+    directory = state / "image-defaults"
+    directory.mkdir(mode=0o700)
+    vendor = mod.ROOT / "deployment/server-reference/vendor/supabase/pg15-image-defaults"
+    created = []
+    try:
+        for relative in mod.SUPABASE_IMAGE_DEFAULTS:
+            path = directory / relative
+            path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            path.write_bytes((vendor / relative).read_bytes())
+            path.chmod(0o644)
+            created.append(path)
+        monkeypatch.setattr(mod, "DIAGNOSTIC_STATE", operation)
+        observed = mod._diagnostic_image_defaults(mod.SUPABASE_DIAGNOSTIC_IMAGE)
+        assert observed and all(path.is_relative_to(directory) for path in observed.values())
+        assert not list(operation.iterdir())
+        (directory / "wal-g.conf").write_text("CHANGED-PUBLIC-INPUT")
+        with pytest.raises(mod.RestoreFailure, match="defaults_unverified"):
+            mod._diagnostic_image_defaults(mod.SUPABASE_DIAGNOSTIC_IMAGE)
+    finally:
+        for path in created:
+            path.unlink()
+        for path in sorted((p for p in directory.rglob("*") if p.is_dir()), key=lambda p: len(p.parts), reverse=True):
+            path.rmdir()
+        directory.rmdir()
+        operation.rmdir()
+        state.rmdir()
+
+
+@pytest.mark.parametrize("failure", ["image_id", "volume", "startup", "root", "flight", "defaults"])
+def test_batch_cached_image_and_public_defaults_fail_before_decode(batch_inputs, helper_kernel, monkeypatch, failure):
+    docker = BatchDocker(batch_inputs)
+    def image(command, **kwargs):
+        result = docker(command, **kwargs)
+        if failure == "image_id" and "{{.Id}}" in command:
+            result.stdout = "sha256:"+"f"*64
+        elif failure == "volume" and "{{json .Config.Volumes}}" in command:
+            result.stdout = '{"/unbudgeted":{}}'
+        elif failure == "startup" and "{{json .Config}}" in command:
+            result.stdout = '{"Entrypoint":["sh"],"Cmd":["-c","different"]}'
+        elif failure == "root" and "info" in command:
+            result.stdout = "/unmeasured-disk"
+        elif failure == "flight" and "ps" in command:
+            result.stdout = CID
+        return result
+    if failure == "defaults":
+        def missing(_image):
+            raise mod.RestoreFailure("diagnostic_image_defaults_unverified")
+        monkeypatch.setattr(mod, "_diagnostic_image_defaults", missing)
+    monkeypatch.setattr(mod, "_bounded_decode", lambda *a, **kw: pytest.fail("image admission started decode"))
+    code, record = run_batch(batch_inputs, runner=image)
+    assert code == 2 and record["phase"] == "cached_image" and record["cleanup"]["status"] == "passed", record
+    assert not any(call[1] in {"run", "exec", "rm"} for call in docker.calls)
+    assert batch_inputs["source"].read_bytes() == batch_inputs["source_bytes"]
+
+
+def test_fixed_source_package_namespace_imports_without_cache_or_execution(batch_inputs, tmp_path):
+    package = tmp_path / "helper-source"
+    scripts = package / "scripts"
+    scripts.mkdir(parents=True, mode=0o700)
+    for name in ("ops_backup_daily_diagnostics.py", "ops_same_host_restore_preflight.py", "phase9_local_dump_restore.py",
+                 "staging_restore_binding.py", "server_rebuild_reference.py"):
+        (scripts / name).write_bytes((mod.ROOT / "scripts" / name).read_bytes())
+    packet = copy.deepcopy(batch_inputs["packet"])
+    packet["restore_budget"]["image"] = "supabase/postgres@sha256:af083ef64d0408c8f098ee6f5c364a59b26f36fbc0f3a334a62c5c1d57362e9b"
+    packet_path = tmp_path / "packet.json"
+    packet_path.write_bytes(mod._batch_bytes(packet))
+    packet_path.chmod(0o600)
+    foreign = tmp_path / "foreign-pythonpath" / "scripts"
+    foreign.mkdir(parents=True)
+    (foreign / "__init__.py").write_text("raise RuntimeError('foreign scripts package must never load')\n")
+    result = subprocess.run([mod.sys.executable, "-I", "-B", "-S", str(scripts / "phase9_local_dump_restore.py"), "--same-host-batch",
+        "--batch-json", str(packet_path), "--expected-batch-sha256", hashlib.sha256(packet_path.read_bytes()).hexdigest()],
+        cwd=package, env={"PATH": "/usr/bin:/bin", "PYTHONPATH": str(foreign.parent)}, capture_output=True, timeout=10, check=True)
+    record = json.loads(result.stdout)
+    assert record["status"] == "planned" and record["restore_admitted"] is False
+    assert not list(package.rglob("__pycache__")) and not list(tmp_path.glob("batch-*"))

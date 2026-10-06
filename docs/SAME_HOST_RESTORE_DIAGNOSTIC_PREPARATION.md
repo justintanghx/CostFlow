@@ -230,3 +230,120 @@ has not been applied or invoked on the host. `cmd-580w5nc8` remains consumed,
 and its old caller rejects the proposed new body. Historical proposal approvals
 and activation instructions do not authorize another run. Production fixed paths,
 real archive coverage and ten-container acceptance remain open.
+
+## Offline serial batch implementation — 2026-10-06
+
+The existing `phase9_local_dump_restore.py --same-host-batch` now connects the
+retained local observer, bounded decoder, component restore and exact cleanup.
+See the [owner policy and remaining execution barriers](../deployment/server-reference/OWNER_RECOVERY_SETUP.md#offline-supervised-helper-preparation).
+Plan validates definitions only; it opens no capture source, Docker client or
+cgroup and does not admit restore. A future fixed private launcher must use
+Python `-I -B -S`, an existing independently accepted unused operation and the exact
+reviewed source package. Its fixed future layout is private
+`state/helper-source/scripts/<five files>` with `state/batch-<sha>` as a sibling
+output: private output must stay outside the helper's computed source root.
+The unchanged17 public vendor-default files (57,645bytes) are separate read-only
+inputs under `state/image-defaults`, private0700 directories and0644 files.
+The five helper sources plus those public inputs total418,277bytes before
+packaging, below1MiB. No live production configuration is substituted. Native
+image checks run before decoding and repeat before target creation; missing or
+changed public defaults block. No launcher, TAT update, activation or execution
+is published by this implementation.
+
+Its private canonical JSON record has schema `costflow.same_host_recovery_batch.v1`
+and exactly these fields:
+
+- `schema`, `instance_id`, `accepted_decision_reference`.
+- `decode_budget`: retained decode definition without `precheck_sha256`;
+  compressed source identity/bytes, decoder SHA and maximum decoded bytes are
+  independently known before execution. No compression multiplier is guessed.
+- `restore_budget`: retained component budget without `precheck_sha256`;
+  it includes independently expected decoded SHA/bytes, current immutable image
+  ID/digest/startup binding, fixed resource profile and qualification references.
+- `components` and `oracle_projection`: private `{path,sha256,bytes}` descriptors,
+  limited to512KiB and16KiB respectively.
+- `capture_artifacts`: exactly globals/files/configuration/attachments/image
+  inventory/business oracle descriptors, each <=16MiB, already resident privately.
+- `expected_capture_sha256`, `expected_database_names`: independently supplied
+  capture digest and exact discovered database set (2..16, including `postgres`
+  and `_supabase`). These cannot come from the restored target.
+- `docker_metadata_peak_bytes` and `docker_metadata_qualification_reference`:
+  independent evidence of a measured existing-daemon peak<=128MiB; a declaration
+  is checked for bounds, not independently authenticated by the batch.
+
+Canonical bytes are sorted compact JSON followed by one newline. The accepted
+packet SHA binds the new private `batch-<sha>` directory and helper cgroup; an
+existing directory/reservation is never adopted or reset. The fresh daily report
+SHA derives both phase budgets. The original component plan may change only the
+primary `postgres.dump.path` to this newly decoded private file. All derived SHA
+values are checked privately; cleanup reconciles them against the original
+packet before selecting any target. Inputs, SQL, expected output and raw client
+streams stay private. The batch result is a closed <=8KiB safe projection of
+phase/status, bounded policy, oracle counts/hashes and owned cleanup. It never
+contains database rows, raw globals, SQL, target output, credentials or DSNs.
+
+Before decode, the existing component-plan validator checks schema, reviewed
+SQL, archives/file inventory, image identity, combined PGDATA/file tmpfs bounds,
+coverage and every resident non-primary database dump. Only the primary file is
+deferred until the retained decoder binds its actual PGDMP bytes/hash. The new
+`validate_recovery_oracle_bindings` interface then binds all six component and
+all database SHA/bytes plus each planned SQL/expected-output/source triple to a
+bounded independently captured source projection. `recovery_capture_sha256`
+hashes the existing capture object for either capture mode. The projection has
+`origin=source`, `independently_captured=true`, source fingerprint/capture SHA,
+globals `{source_globals_sha256,sql_sha256,expected_stdout_sha256,source_sha256}`,
+and exact database mappings `{dump_sha256,sql_sha256,expected_stdout_sha256,source_sha256}`.
+Neither matching declarations nor hash equalities prove capture authenticity,
+complete discovery, true writer fences, destination custody or the provenance
+of the supplied expected projection. Missing/mismatched evidence blocks; a
+maintenance window declaration alone cannot substitute for independent oracles.
+
+One absolute deadline starts at batch-function entry: work<=810seconds, final
+cleanup<=90seconds, total<=900seconds. The detached watcher owns the same deadline
+and host-wide flock after controller loss. Source preflight, daily observation,
+decode and restore share this lifetime; the watcher kills only its owned worker
+subtree and reconciles the literal attempt. Final waiting uses only the remaining
+absolute cleanup window. This does not implement the external TAT carrier,
+startup/polling/settings restoration or delivery; they need their own reviewed
+900second lifetime and native proof. Uninterruptible kernel I/O/receiver loss can
+leave cleanup unconfirmed. A kill between decoded creation and durable inode
+binding preserves the uncertain file and blocks; no name-only deletion is allowed.
+
+The implementation has native per-file ceilings and a closed monitored private
+write set, including directory allocations and at most three anonymous spools.
+It rejects changed inode/link/mode, extra entries, wrong phase digest and lost
+container reservation. It does not enforce an aggregate root filesystem quota
+or the external Docker daemon's metadata peak. Physical helper/PG limits, Linux
+pre-entry page accounting, actual Go CLI startup, combined PGDATA and daemon
+peaks, fresh resource recovery and carrier output remain unmeasured on the host.
+
+The final Python3.13.7 scoped run passed **780 tests**, with **6 native Compose
+checks skipped**. It includes retained local/application restore, daily/resource
+observation, recovery coverage and rebuild-reference contracts. Batch tests use
+real local zstd, Python exec/RLIMITs and owned fork/EOF/SIGKILL, with injected
+Docker/host facts and simulated cgroup/AS controls. They verify source-oracle
+mismatch stops before decode/target, exact resource boundaries, canonical and
+derived-budget rejection, bounded disk paths, foreign-file preservation,
+deadline/control-drift loss cleanup and watchdog flock continuity. An isolated
+five-file `-I -B -S` package plan verifies stdlib namespace import/no bytecode output;
+real vendor-default readback verifies the private parent layout. The launcher
+ignores an injected foreign `scripts` package on PYTHONPATH with `-I` and avoids
+site-package/.pth loading with `-S`; these flags are separately required future
+carrier provenance, not inferred from the mutable in-process bytecode setting. Independent
+final review passed59 selected batch/client/package cases. Ruff, Python3.10 AST/compile
+and diff checks pass. This is offline implementation evidence, not native PG15,
+real backup, cgroup/OOM, ten-container or production recovery acceptance.
+
+The five reviewed helper dependencies total **360,632bytes** before packaging:
+
+| Source | SHA-256 |
+| --- | --- |
+| `ops_backup_daily_diagnostics.py` | `309b3420c3e4fd013ae8c15f97eccc62be038aecef2a03b7973c516a3bfb816d` |
+| `ops_same_host_restore_preflight.py` | `aa7130aa09365e28568077f8dbfc4e22c9eaf4b7dacf4b681584af2d55c307ae` |
+| `phase9_local_dump_restore.py` | `8ddd4644946102bf39f4a9a27bd161cd2e1ad34523a1589f57eaf701cd1a9bb9` |
+| `staging_restore_binding.py` | `17c4727a2ac5e5514dd13f0227a94fb39106402b6cd6c6e66427b31c0b9bb09e` |
+| `server_rebuild_reference.py` | `2672320b5e2ca7323e6a7919bc8025eaac161937f4554483f8691da551ab0173` |
+
+Only the two changed helper-source pins in the inert runtime reference were
+refreshed. Published activation/connection/backup templates, archived receipts,
+report ledgers, the saved e7a82530 checkout and Python3.13.7 remain unchanged.

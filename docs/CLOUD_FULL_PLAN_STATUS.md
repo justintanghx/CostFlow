@@ -31,7 +31,8 @@ no production qualification or additional cloud run is inferred.
 The [one-approval same-host proposal](../deployment/server-reference/OWNER_RECOVERY_SETUP.md#one-conditional-approval-for-same-host-recovery--2026-10-06)
 now fixes the complete private serial batch, three PG/helper resource profiles,
 source-epoch independent oracle, hash derivation policy and exact failure cleanup.
-It reuses existing restore code;36 offline boundary checks passed. Historical
+The retained helper now implements the offline serial batch and bounded source
+projection interface; the original36 checks remain historical proposal evidence. Historical
 October5 available RAM/swap fail even its smallest profile and require fresh
 measurement. The current50second TAT/90second client cannot execute the batch:
 the small fixed900second carrier/receiver extension and its hard-limit/cleanup
@@ -43,7 +44,7 @@ At11:31:33UTC the unchanged fixed host-report refresh returned local
 memory/disk/swap was obtained; historical values remain stale. The owner page's
 [refresh result and smallest next action](../deployment/server-reference/OWNER_RECOVERY_SETUP.md#host-only-refresh-stopped-at-the-current-activation-gate)
 distinguish the hourly report from consumed backup and list phase-specific
-memory/serial/disk alternatives plus the missing900second implementation.
+memory/serial/disk alternatives plus the still-missing900second TAT carrier/private delivery.
 The next report prerequisite is explicit executor designation and actual
 state-continuity reconciliation; current instructions permit no report or
 activation. No backup, alternate identity, command/configuration/permission
@@ -66,9 +67,14 @@ completion absence and closed terminal handling to the retained restore helper.
 Linux pre-entry page accounting requires an unmeasured conservative704MiB helper
 reserve, raising the smallest proposed memory gate to2304MiB; the old384MiB
 budget stops rather than being silently expanded. Native kernel enforcement,
-whole-batch observation/decode supervision, fixed900second carrier/delivery,
-disk/write manifest and real matching-capture inputs remain unqualified. Tests
-use owned synthetic processes and simulated controls; no server or actual
+fixed900second carrier/delivery and real matching-capture inputs remain
+unqualified. Whole-batch observation/decode supervision and a closed monitored
+write manifest are implemented offline. The controller shares810+90seconds,
+retains the global lock through detached cleanup and rejects wrong-SHA/foreign
+files. The source-oracle interface binds all databases/six components to the
+independently expected capture and SQL/output/source hashes before decode.
+Owned local zstd/exec/fork fault tests use injected host/Docker facts and simulated
+controls; physical cgroups, actual Go CLI and daemon/PGDATA peaks remain open; no server or actual
 cgroup was operated and production recovery/deployment remain unqualified.
 No further ten-service rerun is requested or authorized. This file is the single
 latest qualification entry; the dated records below retain their own identities.
