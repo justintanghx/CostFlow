@@ -82,9 +82,12 @@ jobs:
           assert all(re.fullmatch('[0-9]{1,18}',e[k]) for k in ('CF_INCLUDED_MINUTES','CF_INCLUDED_ARTIFACT_BYTES'))
           assert int(e['CF_INCLUDED_MINUTES'])>=10 and int(e['CF_INCLUDED_ARTIFACT_BYTES'])>=1048576
           output=pathlib.Path(e['RUNNER_TEMP'])/'costflow-helper-controls'
-          assert not output.exists() and not output.is_symlink()
+          assert output.resolve()==output and not output.exists() and not output.is_symlink()
+          output.mkdir(mode=0o700)
+          info=output.lstat()
           with open(e['GITHUB_ENV'],'a') as f:
               f.write('CF_CONTROLS_DEADLINE='+str(time.monotonic()+540)+'\n')
+              f.write('CF_REPORT_DIRECTORY_IDENTITY='+':'.join(str(v) for v in (info.st_dev,info.st_ino,info.st_uid,info.st_gid))+'\n')
           PY
       - name: Checkout only the reviewed immutable implementation
         id: source
@@ -111,6 +114,7 @@ jobs:
             CF_ZERO_SPEND_EVIDENCE_SHA256="$CF_ZERO_SPEND_EVIDENCE_SHA256" \
             CF_BUDGET_REVIEWED_AT="$CF_BUDGET_REVIEWED_AT" CF_INCLUDED_MINUTES="$CF_INCLUDED_MINUTES" \
             CF_INCLUDED_ARTIFACT_BYTES="$CF_INCLUDED_ARTIFACT_BYTES" CF_ZERO_INCREMENTAL_SPEND="$CF_ZERO_INCREMENTAL_SPEND" \
+            CF_REPORT_DIRECTORY_IDENTITY="$CF_REPORT_DIRECTORY_IDENTITY" \
             CF_CONTROLS_DEADLINE="$CF_CONTROLS_DEADLINE" \
             timeout --signal=TERM --kill-after=95s 430s /usr/bin/python3 -I -B -S \
             "$GITHUB_WORKSPACE/source/tests/native_same_host_supabase_recovery.py" --batch-controls \
@@ -124,33 +128,45 @@ jobs:
         env:
           CONTROLS_OUTCOME: ${{ steps.controls.outcome }}
         run: |
-          /usr/bin/python3 -I -B -S - <<'PY'
+          sudo --non-interactive env -i PATH=/usr/bin:/bin LANG=C LC_ALL=C \
+            RUNNER_TEMP="$RUNNER_TEMP" GITHUB_WORKSPACE="$GITHUB_WORKSPACE" GITHUB_OUTPUT="$GITHUB_OUTPUT" \
+            CONTROLS_OUTCOME="$CONTROLS_OUTCOME" CF_REPORT_DIRECTORY_IDENTITY="${CF_REPORT_DIRECTORY_IDENTITY:-}" \
+            CF_REPORT_OWNER_UID="$(id -u)" CF_REPORT_OWNER_GID="$(id -g)" \
+            /usr/bin/python3 -I -B -S - <<'PY'
           import json,os,pathlib,stat
           out=pathlib.Path(os.environ['RUNNER_TEMP'])/'costflow-helper-controls'
-          if not out.exists(): out.mkdir(mode=0o700)
-          path=out/'receipt.json'
-          if not path.exists():
-              path.write_text(json.dumps({'schema':'costflow.native_batch_controls_receipt.v1','status':'blocked',
-                'real_900second_elapsed_verified':False,'production_restore_accepted':False,'production_data_used':False,
-                'failure':{'error_code':'controls_entry_or_executor_incomplete'},'cases':{},'checks':{}})+'\n')
-          assert not out.is_symlink() and set(p.name for p in out.iterdir())=={'receipt.json'}
-          info=path.lstat()
-          assert stat.S_ISREG(info.st_mode) and info.st_nlink==1 and 0 < info.st_size <=16384
-          record=json.loads(path.read_bytes())
+          public=out.parent/'costflow-helper-controls-public'
+          assert out.resolve()==out and not out.is_symlink()
           source=pathlib.Path(os.environ['GITHUB_WORKSPACE'])/'source'
           if (source/'tests/native_same_host_batch_controls.py').is_file():
               import sys
               sys.path.insert(0,str(source))
-              from tests.native_same_host_batch_controls import validate
-              validate(record)
-          assert record['schema']=='costflow.native_batch_controls_receipt.v1'
-          assert all(record[k] is False for k in ('real_900second_elapsed_verified','production_restore_accepted','production_data_used'))
-          if os.environ['CONTROLS_OUTCOME']!='success':
-              record['status']='blocked'
-              record['failure']={'error_code':'controls_workflow_step_incomplete'}
+              from tests.native_same_host_batch_controls import preserve_report
+              record=preserve_report(out,public,expected_identity=os.environ.get('CF_REPORT_DIRECTORY_IDENTITY'),
+                outcome=os.environ['CONTROLS_OUTCOME'])
+          else:
+              # No checked-out reader: create a new fixed safe fallback only.
+              # Never inspect/chmod/chown/adopt a source report or directory.
+              assert public.resolve()==public and not public.exists() and not public.is_symlink()
+              record={'schema':'costflow.native_batch_controls_receipt.v1','status':'blocked',
+                'real_900second_elapsed_verified':False,'production_restore_accepted':False,'production_data_used':False,
+                'failure':{'error_code':'controls_entry_or_executor_incomplete'},'cases':{},'checks':{},
+                'workflow_outcome':os.environ['CONTROLS_OUTCOME']}
               raw=(json.dumps(record,sort_keys=True,separators=(',',':'))+'\n').encode()
               assert len(raw)<=16384
-              path.write_bytes(raw)
+              public.mkdir(mode=0o700)
+              directory=os.open(public,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+              try:
+                  assert os.fstat(directory).st_uid==os.geteuid() and not os.listdir(directory)
+                  uid,gid=int(os.environ['CF_REPORT_OWNER_UID']),int(os.environ['CF_REPORT_OWNER_GID'])
+                  os.fchown(directory,uid,gid)
+                  fd=os.open('receipt.json',os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600,dir_fd=directory)
+                  try:
+                      os.fchmod(fd,0o644);os.fchown(fd,uid,gid)
+                      assert os.write(fd,raw)==len(raw)
+                      os.fsync(fd)
+                  finally: os.close(fd)
+              finally: os.close(directory)
           with open(os.environ['GITHUB_OUTPUT'],'a') as f: f.write('passed='+str(record['status']=='passed').lower()+'\n')
           PY
       - name: Upload only the safe16KiB receipt for one day
@@ -163,7 +179,7 @@ jobs:
           compression-level: 9
           if-no-files-found: error
           overwrite: false
-          path: ${{ runner.temp }}/costflow-helper-controls/receipt.json
+          path: ${{ runner.temp }}/costflow-helper-controls-public/receipt.json
       - name: Require all directed controls after receipt preservation
         if: always()
         shell: bash

@@ -71,6 +71,8 @@ def reviewed(environment, now=None):
                      "controls_included_allowance_required")
     base.require(re.fullmatch("[1-9][0-9]{0,19}", environment.get("GITHUB_RUN_ID", "")),
                  "controls_run_identity_required")
+    base.require(re.fullmatch(r"[0-9]{1,20}:[0-9]{1,20}:[0-9]{1,20}:[0-9]{1,20}",
+                             environment.get("CF_REPORT_DIRECTORY_IDENTITY", "")), "controls_report_directory_binding")
     return {"reviewed_at": stamp.isoformat(), "zero_spend_evidence_sha256": environment["CF_ZERO_SPEND_EVIDENCE_SHA256"],
             "included_minutes": int(environment["CF_INCLUDED_MINUTES"]),
             "included_artifact_bytes": int(environment["CF_INCLUDED_ARTIFACT_BYTES"]),
@@ -127,6 +129,21 @@ def lock_blocked(path):
         return False
     finally:
         os.close(fd)
+
+
+def bind_watchdog(ready):
+    base.require(callable(getattr(os, "pidfd_open", None)) and callable(getattr(signal, "pidfd_send_signal", None)),
+                 "controls_native_pidfd_required")
+    pid, birth = ready["watchdog_pid"], ready["watchdog_start"]
+    base.require(type(pid) is int and pid > 0 and type(birth) is int and birth > 0
+                 and start_ticks(pid) == birth, "controls_watchdog_identity")
+    fd = os.pidfd_open(pid, 0)
+    try:
+        base.require(start_ticks(pid) == birth, "controls_watchdog_identity")
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise
 
 
 def probe(envelope, state, program, timeout):
@@ -292,6 +309,7 @@ def run_case(paths, case, deadline):
                "raise SystemExit(code)\n")
     child, out, err = base.spawn_controller(program, state, file_limit=16 * base.MIB)
     ready = None
+    watch_fd = None
     watch_paused = False
     case_deadline = min(deadline, time.monotonic() + CASES[case] + 95)
     lock_during_loss = False
@@ -304,9 +322,11 @@ def run_case(paths, case, deadline):
         base.require(ready["group_name"] == "costflow-recovery-" + digest
                      and lock_blocked(state / (case + "-lock")), "controls_initial_lock_or_group")
         if case == "controller-loss":
-            base.require(start_ticks(ready["watchdog_pid"]) == ready["watchdog_start"], "controls_watchdog_identity")
-            os.kill(ready["watchdog_pid"], signal.SIGSTOP)
+            watch_fd = bind_watchdog(ready)
+            # Arm before the syscall: an exception after delivered STOP must
+            # still resume the original kernel task via this retained handle.
             watch_paused = True
+            signal.pidfd_send_signal(watch_fd, signal.SIGSTOP)
             pause_deadline = time.monotonic() + 2
             while not stopped(ready["watchdog_pid"]):
                 base.require(time.monotonic() < pause_deadline, "controls_watchdog_pause_failed")
@@ -315,10 +335,10 @@ def run_case(paths, case, deadline):
             child.wait(timeout=2)
             lock_during_loss = lock_blocked(state / (case + "-lock"))
             base.require(lock_during_loss, "controls_lock_lost_with_controller")
-            os.kill(ready["watchdog_pid"], signal.SIGCONT)
+            signal.pidfd_send_signal(watch_fd, signal.SIGCONT)
             watch_paused = False
         else:
-            os.kill(child.pid, signal.SIGCONT)
+            child.send_signal(signal.SIGCONT)  # Exact unreaped Popen child.
         terminal_path = state / ("helper-terminal-" + digest + ".json")
         while True:
             child.poll()
@@ -353,16 +373,30 @@ def run_case(paths, case, deadline):
                 pass
         raise
     finally:
-        if child.poll() is None:
-            child.kill()  # This exact unreaped Popen child; watcher owns subtree cleanup.
-            child.wait(timeout=5)
-        if watch_paused and start_ticks(ready["watchdog_pid"]) == ready["watchdog_start"]:
-            os.kill(ready["watchdog_pid"], signal.SIGCONT)
-        end = min(deadline, time.monotonic() + 90)
-        while Path("/sys/fs/cgroup", "costflow-recovery-" + digest).exists() and time.monotonic() < end:
-            time.sleep(.05)
-        out.close()
-        err.close()
+        # Resume is independent of kill/wait, including timeout/failure there.
+        try:
+            if watch_paused:
+                try:
+                    signal.pidfd_send_signal(watch_fd, signal.SIGCONT)
+                except ProcessLookupError:
+                    pass  # Original task exited; never signal a reused PID.
+        finally:
+            try:
+                if child.poll() is None:
+                    child.kill()
+                    child.wait(timeout=5)
+            finally:
+                try:
+                    end = min(deadline, time.monotonic() + 90)
+                    while Path("/sys/fs/cgroup", "costflow-recovery-" + digest).exists() and time.monotonic() < end:
+                        time.sleep(.05)
+                finally:
+                    if watch_fd is not None:
+                        os.close(watch_fd)
+                    try:
+                        out.close()
+                    finally:
+                        err.close()
 
 
 def remove_fixture(paths):
@@ -408,11 +442,13 @@ def remove_fixture(paths):
 def validate(record):
     base.require(type(record) is dict and set(record) <= {"schema", "status", "plan", "source_commit", "source_tree", "entry_commit",
         "run_id", "run_attempt", "allowance", "initial_resources", "final_resources", "cases", "checks", "failure",
-        "real_900second_elapsed_verified", "production_restore_accepted", "production_data_used"}, "controls_closed_receipt")
+        "real_900second_elapsed_verified", "production_restore_accepted", "production_data_used", "workflow_outcome"}, "controls_closed_receipt")
     base.require(record.get("schema") == "costflow.native_batch_controls_receipt.v1"
                  and record.get("status") in {"blocked", "passed"}
                  and all(record.get(key) is False for key in ("real_900second_elapsed_verified", "production_restore_accepted", "production_data_used"))
                  and len(json.dumps(record).encode()) <= REPORT_MAX, "controls_receipt_scope")
+    if "workflow_outcome" in record:
+        base.require(record["workflow_outcome"] in {"success", "failure", "cancelled", "skipped", ""}, "controls_workflow_outcome")
     if record["status"] == "passed":
         base.require(set(record["cases"]) == set(CASES) and set(record["checks"]) == set(CHECKS)
                      and all(value is True for value in record["checks"].values()), "controls_receipt_complete")
@@ -448,25 +484,116 @@ def validate(record):
     return record
 
 
-def read_report(path):
-    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+def report_directory(path, expected_identity=None):
+    base.require(path.is_absolute() and path.resolve() == path, "controls_report_directory_link")
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
     try:
+        info = os.fstat(fd)
+        base.require(stat.S_ISDIR(info.st_mode) and stat.S_IMODE(info.st_mode) == 0o700
+                     and info.st_uid in {0, ROOT.stat().st_uid, os.geteuid()}
+                     and (info.st_dev, info.st_ino) == (path.lstat().st_dev, path.lstat().st_ino), "controls_report_directory_identity")
+        if expected_identity:
+            base.require(re.fullmatch(r"[0-9]{1,20}:[0-9]{1,20}:[0-9]{1,20}:[0-9]{1,20}", expected_identity)
+                and tuple(map(int, expected_identity.split(":"))) == (info.st_dev, info.st_ino, info.st_uid, info.st_gid)
+                and (info.st_uid, info.st_gid) == (ROOT.stat().st_uid, ROOT.stat().st_gid), "controls_report_directory_binding")
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+def read_report(path, *, expected_directory_identity=None):
+    directory = report_directory(path.parent, expected_directory_identity)
+    fd = None
+    try:
+        fd = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
         before = os.fstat(fd)
-        base.require(stat.S_ISREG(before.st_mode) and before.st_nlink == 1 and before.st_uid in {0, os.geteuid()}
+        base.require(stat.S_ISREG(before.st_mode) and before.st_nlink == 1 and before.st_uid in {0, ROOT.stat().st_uid, os.geteuid()}
                      and 0 < before.st_size <= REPORT_MAX, "controls_report_identity")
         raw = os.read(fd, REPORT_MAX + 1)
         base.require(len(raw) == before.st_size and restore._diagnostic_file_identity(before)
                      == restore._diagnostic_file_identity(os.fstat(fd))
                      == restore._diagnostic_file_identity(path.lstat()), "controls_report_changed")
+        base.require((os.fstat(directory).st_dev, os.fstat(directory).st_ino)
+                     == (path.parent.lstat().st_dev, path.parent.lstat().st_ino), "controls_report_directory_changed")
         return validate(json.loads(raw))
+    finally:
+        if fd is not None:
+            os.close(fd)
+        os.close(directory)
+
+
+def write_report(directory, record):
+    raw = (json.dumps(validate(record), sort_keys=True, separators=(",", ":")) + "\n").encode("ascii")
+    fd = os.open("receipt.json", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=directory)
+    try:
+        os.fchmod(fd, 0o644)
+        os.fchown(fd, ROOT.stat().st_uid, ROOT.stat().st_gid)
+        remaining = memoryview(raw)
+        while remaining:
+            count = os.write(fd, remaining)
+            base.require(count > 0, "controls_report_write")
+            remaining = remaining[count:]
+        os.fsync(fd)
     finally:
         os.close(fd)
 
 
+def new_report_directory(path):
+    base.require(path.is_absolute() and path.resolve() == path and not path.exists()
+                 and not path.is_symlink() and not path.is_relative_to(ROOT), "controls_new_public_report")
+    path.mkdir(mode=0o700)
+    identity = path.lstat()
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    try:
+        info = os.fstat(fd)
+        base.require(info.st_uid == os.geteuid() and (info.st_dev, info.st_ino) == (identity.st_dev, identity.st_ino)
+                     and not os.listdir(fd), "controls_new_report_directory_identity")
+        os.fchown(fd, ROOT.stat().st_uid, ROOT.stat().st_gid)
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+def preserve_report(output, evidence_output, *, expected_identity, outcome):
+    """Read only the gate-bound source; publish a new safe copy, never repair it."""
+    base.require(output.is_absolute() and output.resolve() == output, "controls_report_directory_link")
+    base.require(evidence_output.parent == output.parent and evidence_output.name == "costflow-helper-controls-public"
+                 and evidence_output.resolve() == evidence_output and not evidence_output.exists(), "controls_new_public_report")
+    record = {"schema": "costflow.native_batch_controls_receipt.v1", "status": "blocked",
+              "real_900second_elapsed_verified": False, "production_restore_accepted": False, "production_data_used": False,
+              "failure": {"error_code": "controls_entry_or_executor_incomplete"}, "cases": {}, "checks": {}}
+    if output.exists():
+        if expected_identity:
+            try:
+                record = read_report(output / "receipt.json", expected_directory_identity=expected_identity)
+            except FileNotFoundError:
+                pass
+            except json.JSONDecodeError:
+                record["failure"] = {"error_code": "controls_report_incomplete"}
+        else:
+            record["failure"] = {"error_code": "controls_report_binding_unavailable"}
+    record["workflow_outcome"] = outcome
+    if outcome != "success":
+        record["status"] = "blocked"
+        record.setdefault("failure", {"error_code": "controls_workflow_step_incomplete"})
+    directory = new_report_directory(evidence_output)
+    try:
+        write_report(directory, record)
+    finally:
+        os.close(directory)
+    return record
+
+
 def run(args):
     output = args.output.absolute()
-    base.require(output.resolve() == output and not output.exists() and not output.is_relative_to(ROOT), "controls_new_output")
-    output.mkdir(mode=0o700)
+    base.require(output.resolve() == output and not output.is_relative_to(ROOT), "controls_new_output")
+    identity = os.environ.get("CF_REPORT_DIRECTORY_IDENTITY")
+    report_fd = report_directory(output, identity) if identity else new_report_directory(output)
+    if os.listdir(report_fd):
+        os.close(report_fd)
+        raise restore.RestoreFailure("controls_unused_report_directory")
     record = {"schema": "costflow.native_batch_controls_receipt.v1", "status": "blocked", "plan": plan(),
               "real_900second_elapsed_verified": False, "production_restore_accepted": False,
               "production_data_used": False, "cases": {}, "checks": {}}
@@ -489,6 +616,8 @@ def run(args):
         deadline = float(os.environ["CF_CONTROLS_DEADLINE"])
         base.require(time.monotonic() + 130 < deadline <= time.monotonic() + 540, "controls_absolute_deadline")
         restore._helper_cgroup_root()  # Read-only: never reconfigure an ancestor.
+        base.require(callable(getattr(os, "pidfd_open", None)) and callable(getattr(signal, "pidfd_send_signal", None)),
+                     "controls_native_pidfd_required")
         base.require(len(os.sched_getaffinity(0)) >= 2 and Path("/usr/bin/docker").is_file(), "controls_native_tools")
         record["initial_resources"] = capacity()
         restore._helper_address_limit(restore.HELPER_WORKER_BYTES, allow_client=True)
@@ -514,9 +643,10 @@ def run(args):
                 record["checks"]["owned_fixture_absent"] = remove_fixture(paths)
             except (OSError, restore.RestoreFailure, base.FixturePathRejected):
                 record["checks"]["owned_fixture_absent"] = False
-        validate(record)
-        base.write_private(output / "receipt.json", record)
-        os.chmod(output / "receipt.json", 0o644)
-        os.chown(output / "receipt.json", ROOT.stat().st_uid, ROOT.stat().st_gid)
-        os.chown(output, ROOT.stat().st_uid, ROOT.stat().st_gid)
+        try:
+            base.require((os.fstat(report_fd).st_dev, os.fstat(report_fd).st_ino)
+                         == (output.lstat().st_dev, output.lstat().st_ino), "controls_report_directory_changed")
+            write_report(report_fd, record)
+        finally:
+            os.close(report_fd)
     return 0 if record["status"] == "passed" else 2

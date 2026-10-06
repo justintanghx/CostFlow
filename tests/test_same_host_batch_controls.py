@@ -2,9 +2,11 @@
 
 import copy
 import json
+import os
 import signal
 import subprocess
 import sys
+import tempfile
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -24,7 +26,7 @@ def environment():
         "CF_SOURCE_SHA": "b" * 40, "CF_SOURCE_TREE": "c" * 40, "CF_ENTRY_SHA": "a" * 40,
         "CF_ZERO_SPEND_EVIDENCE_SHA256": "d" * 64, "CF_ZERO_INCREMENTAL_SPEND": "true",
         "CF_BUDGET_REVIEWED_AT": "2026-10-06T14:00:00Z", "CF_INCLUDED_MINUTES": "10",
-        "CF_INCLUDED_ARTIFACT_BYTES": "1048576"}
+        "CF_INCLUDED_ARTIFACT_BYTES": "1048576", "CF_REPORT_DIRECTORY_IDENTITY": "1:2:1000:1000"}
 
 
 @pytest.mark.parametrize("key,value", [("GITHUB_EVENT_NAME", "push"), ("GITHUB_RUN_ATTEMPT", "2"),
@@ -260,16 +262,20 @@ def test_workflow_always_preserves_failure_and_never_reuses_a_pass(tmp_path, mon
     program = code.split("<<'PY'\n", 1)[1].rsplit("\nPY", 1)[0]
     out = tmp_path / "costflow-helper-controls"
     if have_receipt:
-        out.mkdir()
+        out.mkdir(mode=0o700)
         (out / "receipt.json").write_text(json.dumps(receipt()))
     for key, value in {"RUNNER_TEMP": str(tmp_path), "GITHUB_WORKSPACE": str(tmp_path),
-                       "GITHUB_OUTPUT": str(tmp_path / "output"), "CONTROLS_OUTCOME": "failure"}.items():
+                       "GITHUB_OUTPUT": str(tmp_path / "output"), "CONTROLS_OUTCOME": "failure",
+                       "CF_REPORT_OWNER_UID": str(os.getuid()), "CF_REPORT_OWNER_GID": str(os.getgid())}.items():
         monkeypatch.setenv(key, value)
     exec(compile(program, "manual_reports", "exec"), {})
-    result = controls.read_report(out / "receipt.json")
+    public = tmp_path / "costflow-helper-controls-public"
+    result = controls.read_report(public / "receipt.json")
     assert result["status"] == "blocked" and not result["production_restore_accepted"]
     assert (tmp_path / "output").read_text() == "passed=false\n"
-    assert set(path.name for path in out.iterdir()) == {"receipt.json"}
+    assert set(path.name for path in public.iterdir()) == {"receipt.json"}
+    if have_receipt:
+        assert controls.read_report(out / "receipt.json")["status"] == "passed"
 
 
 def test_legacy_controller_cap_and_pg_entry_stay_unchanged():
@@ -277,3 +283,167 @@ def test_legacy_controller_cap_and_pg_entry_stay_unchanged():
     assert controls.restore.HELPER_WORK_SECONDS == 810 and controls.restore.HELPER_CLEANUP_SECONDS == 90
     assert controls.plan()["image_pulls"] == controls.plan()["containers"] == controls.plan()["databases"] == 0
     assert controls.plan()["report_bytes"] == 16384
+
+
+@pytest.fixture
+def loss_fault(tmp_path, monkeypatch):
+    """Owned-process simulation only: never signal a real PID or write /sys."""
+    state = {"paused": False, "reuse": False, "after_stop": False, "wait_fault": False,
+             "raw_signals": [], "handle_signals": [], "handles_closed": []}
+    watch_pid, pidfd = 888811, 987654
+    class Child:
+        pid = 999922
+        returncode = None
+        killed = False
+
+        def poll(self):
+            return self.returncode
+
+        def kill(self):
+            self.killed = True
+
+        def wait(self, timeout):
+            if state["wait_fault"]:
+                raise subprocess.TimeoutExpired("synthetic-child", timeout)
+            self.returncode = -signal.SIGKILL
+            return self.returncode
+
+    child = Child()
+    paths = SimpleNamespace(root=tmp_path, state=tmp_path, recheck=lambda: None,
+                            record=lambda: {"schema": "synthetic-signal-test-only"})
+    streams = (tempfile.TemporaryFile(dir=tmp_path), tempfile.TemporaryFile(dir=tmp_path))
+    monkeypatch.setattr(controls.base, "spawn_controller", lambda *_a, **_k: (child, *streams))
+    monkeypatch.setattr(controls, "capacity", lambda: {})
+    monkeypatch.setenv("GITHUB_RUN_ID", "123")
+    monkeypatch.setenv("CF_SOURCE_SHA", "a" * 40)
+    monkeypatch.setattr(controls, "stopped", lambda pid: pid == child.pid or state["paused"])
+    monkeypatch.setattr(controls, "start_ticks", lambda pid: (43 if state["reuse"] else 42) if pid == watch_pid else None)
+    monkeypatch.setattr(controls.os, "pidfd_open", lambda pid, _flags=0: pidfd if pid == watch_pid else pytest.fail("foreign PID"), raising=False)
+    original_close = controls.os.close
+    def close(fd):
+        if fd == pidfd:
+            state["handles_closed"].append(fd)
+        else:
+            original_close(fd)
+    monkeypatch.setattr(controls.os, "close", close)
+    def deliver(sig):
+        if sig == signal.SIGSTOP:
+            state["paused"] = True
+            state["reuse"] = True
+            if state["after_stop"]:
+                raise RuntimeError("synthetic exception after delivered stop")
+        if sig == signal.SIGCONT:
+            state["paused"] = False
+    def raw(pid, sig):
+        state["raw_signals"].append((pid, sig))
+        deliver(sig)
+    def bound(fd, sig, *_args):
+        assert fd == pidfd
+        state["handle_signals"].append((fd, sig))
+        deliver(sig)
+    monkeypatch.setattr(controls.os, "kill", raw)
+    monkeypatch.setattr(controls.signal, "pidfd_send_signal", bound, raising=False)
+    monkeypatch.setattr(controls.restore, "_helper_read", lambda _: str(watch_pid) + "\n")
+    lock_reads = []
+    def lock(_path):
+        lock_reads.append(True)
+        return len(lock_reads) <= 2
+    monkeypatch.setattr(controls, "lock_blocked", lock)
+    missing = tmp_path / "no-simulated-cgroup"
+    monkeypatch.setattr(controls, "Path", lambda *parts: missing if parts[0] == "/sys/fs/cgroup" else Path(*parts))
+    def private(path, _limit):
+        digest = controls.restore._sha256_file(tmp_path / "controller-loss-budget.json")
+        if path.name.endswith("-ready.json"):
+            (tmp_path / ("helper-terminal-" + digest + ".json")).write_text("{}")
+            return {"watchdog_pid": watch_pid, "watchdog_start": 42, "group_name": "costflow-recovery-" + digest,
+                    "descendant_pid": None, "descendant_start": None, "initial": observations()}
+        if path.name.startswith("helper-terminal-"):
+            return {"status": "passed", "helper_groups_absent": True, "reason": "controller_loss"}
+        return observations()
+    monkeypatch.setattr(controls.base, "read_private", private)
+    yield paths, state, child
+    for stream in streams:
+        stream.close()
+
+
+def test_watchdog_signals_stay_on_bound_handle_after_numeric_pid_reuse(loss_fault):
+    paths, state, _child = loss_fault
+    controls.run_case(paths, "controller-loss", controls.time.monotonic() + 200)
+    assert state["raw_signals"] == []
+    assert [sig for _fd, sig in state["handle_signals"]] == [signal.SIGSTOP, signal.SIGCONT]
+    assert state["handles_closed"] == [987654]
+
+
+def test_paused_watchdog_is_resumed_when_controller_wait_raises(loss_fault):
+    paths, state, _child = loss_fault
+    state["wait_fault"] = True
+    with pytest.raises(subprocess.TimeoutExpired):
+        controls.run_case(paths, "controller-loss", controls.time.monotonic() + 200)
+    assert state["paused"] is False
+    assert (987654, signal.SIGCONT) in state["handle_signals"]
+    assert state["handles_closed"] == [987654]
+
+
+def test_resume_guard_is_armed_before_stop_delivery_can_raise(loss_fault):
+    paths, state, _child = loss_fault
+    state["after_stop"] = True
+    with pytest.raises(RuntimeError, match="after delivered stop"):
+        controls.run_case(paths, "controller-loss", controls.time.monotonic() + 200)
+    assert state["paused"] is False
+    assert (987654, signal.SIGCONT) in state["handle_signals"]
+
+
+def execute_report_step(tmp_path, monkeypatch, record=None):
+    workflow = yaml.safe_load((controls.ROOT / ".github/workflows/native-minimum-diagnostic.yml").read_text())
+    step = next(step for step in workflow["jobs"]["linux_controls"]["steps"] if step.get("id") == "reports")
+    program = step["run"].split("<<'PY'\n", 1)[1].rsplit("\nPY", 1)[0]
+    out = tmp_path / "costflow-helper-controls"
+    if not out.exists():
+        out.mkdir(mode=0o700)
+    if record is not None:
+        (out / "receipt.json").write_text(json.dumps(record))
+    info = out.stat()
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    (workspace / "source").symlink_to(controls.ROOT, target_is_directory=True)
+    for key, value in {"RUNNER_TEMP": str(tmp_path), "GITHUB_WORKSPACE": str(workspace),
+        "GITHUB_OUTPUT": str(tmp_path / "output"), "CONTROLS_OUTCOME": "failure",
+        "CF_REPORT_DIRECTORY_IDENTITY": f"{info.st_dev}:{info.st_ino}:{info.st_uid}:{info.st_gid}",
+        "CF_REPORT_OWNER_UID": str(os.getuid()), "CF_REPORT_OWNER_GID": str(os.getgid())}.items():
+        monkeypatch.setenv(key, value)
+    return step, program, out
+
+
+def test_report_step_keeps_the_native_failure_cause(tmp_path, monkeypatch):
+    original = {"schema": "costflow.native_batch_controls_receipt.v1", "status": "blocked",
+        "real_900second_elapsed_verified": False, "production_restore_accepted": False, "production_data_used": False,
+        "cases": {}, "checks": {}, "failure": {"error_code": "helper_initial_cgroup_unverified", "case": "limits"}}
+    _step, program, out = execute_report_step(tmp_path, monkeypatch, original)
+    exec(compile(program, "reviewed_reports", "exec"), {})
+    staged = tmp_path / "costflow-helper-controls-public" / "receipt.json"
+    result = json.loads((staged if staged.exists() else out / "receipt.json").read_bytes())
+    assert result["failure"] == original["failure"]
+
+
+def test_hard_kill_report_reader_is_elevated_and_uses_nofollow_fds(tmp_path, monkeypatch):
+    step, program, out = execute_report_step(tmp_path, monkeypatch, receipt())
+    (out / "receipt.json").chmod(0o600)
+    assert "sudo --non-interactive env -i" in step["run"]
+    original = Path.read_bytes
+    def no_path_read(path):
+        assert path != out / "receipt.json", "source report must use its bound nofollow descriptor"
+        return original(path)
+    monkeypatch.setattr(Path, "read_bytes", no_path_read)
+    exec(compile(program, "reviewed_reports", "exec"), {})
+    assert (tmp_path / "costflow-helper-controls-public" / "receipt.json").is_file()
+
+
+def test_linked_report_directory_is_rejected_before_writing_a_foreign_leaf(tmp_path, monkeypatch):
+    foreign = tmp_path / "foreign"
+    foreign.mkdir()
+    out = tmp_path / "costflow-helper-controls"
+    out.symlink_to(foreign, target_is_directory=True)
+    _step, program, _out = execute_report_step(tmp_path, monkeypatch)
+    with pytest.raises((AssertionError, OSError, controls.restore.RestoreFailure)):
+        exec(compile(program, "reviewed_reports", "exec"), {})
+    assert not (foreign / "receipt.json").exists()
