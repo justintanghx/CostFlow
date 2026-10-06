@@ -281,6 +281,27 @@ def test_lost_invoke_response_never_reinvokes_or_observes_unknown_id(tmp_path, c
         assert sum(action == "InvokeCommand" for action, _ in client.calls) == 1
 
 
+@pytest.mark.parametrize("field", ["invocation", "task", "output"])
+def test_credential_values_cannot_enter_identifiers_or_published_result(tmp_path, clock, field):
+    binding = adapter.FixedBinding(private_binding())
+    secret = "SYNTHETIC_PRIVATE_KEY"
+    response = task(binding)
+    if field == "task":
+        response.InvocationTaskSet[0].InvocationTaskId = secret
+    if field == "output":
+        secret = binding.hashes["input_sha256"]  # Even coincidental substring disclosure blocks.
+    with adapter.OneShotGuard(binding, state_dir=tmp_path / "ledger") as guard:
+        p = protocol(binding)
+        client = Client(binding, p, [response])
+        if field == "invocation":
+            client.invoke_response = NS(InvocationId=secret)
+        with pytest.raises(adapter.report.ReportError) as error:
+            adapter.collect(client, MODELS, p, guard, binding, secrets=(secret,))
+        assert secret not in json.dumps(adapter.report.safe_error(error.value, (secret,)))
+        if field in {"invocation", "task"}:
+            assert secret not in json.dumps(guard.record)
+
+
 def test_900_second_pending_is_unknown_and_cannot_get_new_budget(tmp_path, clock):
     binding = adapter.FixedBinding(private_binding())
     with adapter.OneShotGuard(binding, state_dir=tmp_path / "ledger") as guard:
