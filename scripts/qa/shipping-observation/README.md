@@ -47,3 +47,31 @@ QA job 使用 Windows 2025，最多 20 分钟/40 免费单位；首步骤计时�
 原始 binding/安装计划冻结 Signing run `37449626136` / attempt 1 / artifact `11406935685`、外层/内层 transport、payload、13 份 receipt、2.4.6 Setup/full 和工具锁身份，均不重建或重签。artifact 到期 `2026-10-07T10:28:57Z`；过期或原字节获取失败则阻断，不延长留存或替代输入。
 
 诊断 CLI 的功能结果仍为 `passed=false`/exit 1。只有专用 observed checker 可在精确窗口绑定、其余守卫及清理无实际债务时完成观察目标；自然非零退出、安全/基础设施失败或不完整清理仍阻断。安全回执可保留失败事实，不把失败改为成功。本模板不授予窗口内容契约、无安全警告、公信任、安装器签名或正式 release 资格；Linux 合同测试不算 native Windows 验收。
+
+## 可迁移的连续一次协调入口
+
+`scripts/cloud_shipping_observation.py` 将上述已审顺序放在一次调用中；沿用原始材料 commit `41792446b23cf23bd4696b4ec96ab0a2f719d332`、模板 SHA256 `62812d141decf472030fc88c87a3e45491263cc0a9fc8346f84758c0c3135bff`，不更改原模板或安装计划字节。Signing base commit/tree 固定为 `181cc0703fece4a6dbe187c068a3945497b437bc` / `7e41ee01d2d6cf33d8513e2038b8bdfe5fd8d9ae`。该入口是源代码准备，当前没有真实 Signing 调用、tag 或 dispatch，现有云 API GET 404 阻断仍待解决。
+
+先完成 checkout、现有锁定 Python 3.13.7 环境和独立审核，用交付中**已发布的协调代码 commit/tree**填入 `TASK_SOURCE_SHA/TASK_SOURCE_TREE`。先执行本地准备，不读 credential、不建 API client、不做网络请求：
+
+```bash
+python scripts/cloud_shipping_observation.py --source-commit "$TASK_SOURCE_SHA" --source-tree "$TASK_SOURCE_TREE"
+```
+
+得到 `ready_for_fresh_budget=true` 后，再由 owner 取得真实无秘密预算 JSON。沿用 `install-plan.json.resource_admission_required_schema` 的全部字段；`checked_utc/fresh_free_units_remaining/artifact_existing_bytes` 必须来自此次真实回读。另需以下五个字段：`official_billable_usd=0`、`official_budget_usd=0`、`official_stop_usage="Yes"`、`unledgered_conservative_reserve_units_kept=252.7`、`this_observation_units_reserved_once=40`。金额允许数值 `0`/`0.0`，计数/分钟/bytes 仍须整数，布尔字段须 true；不允许附加字段、重复 key、非有限数值或秘密。不得释放 252.7 旧保守预留或重复扣 40；实际余额须覆盖两者。入口验证真实当前 UTC 的 0–300 秒年龄，不改时间，也不补造预算。JSON 仅紧凑编码以防 YAML 折叠换行，原始文件 hash 和实际注入字节 hash 分别记录。
+
+取得单次安装/tag/dispatch 授权后，使用**现有** `GITHUB_TOKEN` Network Secret。值作为不透明 Bearer 原样交给正常 API/既有代理；不检查 token 前缀或格式、不清空 proxy、不读取 credential 文件、不建新 secret 或扩权限。指定 `TASK_BUDGET_PATH` 为真实预算文件，`TASK_RECEIPT_PATH` 为 checkout 外的**绝对、无 `..`/UNC/link、尚不存在**的文件路径，然后连续调用一次：
+
+```bash
+python scripts/cloud_shipping_observation.py --source-commit "$TASK_SOURCE_SHA" --source-tree "$TASK_SOURCE_TREE" --budget "$TASK_BUDGET_PATH" --receipt "$TASK_RECEIPT_PATH" --confirm 'INSTALL ONE ISOLATED QA TAG AND DISPATCH ONCE' --apply
+```
+
+入口连续完成 owner/仓库/源身份、全部旧 refs、工作流及队列、原 artifact 的只读前置；每次 POST 前复核 source、预算年龄和旧 refs。只创建 prepared 路径 blob、基于冻结 tree 的单路径 tree、无 ref 更新的隔离 commit、唯一新 tag，再回读确认；仅向 ID 373900761 dispatch 一次，并始终观察唯一匹配的同一 run ID。当前 API 的 200 响应直接绑定 run ID；204、超时或响应不明只允许 GET 发现，零匹配等待、有多个匹配阻断，不再 POST。明确的 400/401/403/404/409/422 拒绝保持阻断并保留 HTTP 状态，即使出现匹配 run 也不能转为成功。每个 POST 的 intent 在发送前 fsync 到同一个 journal；不重试，不更新 main/旧 refs/Secrets，不重签或重新执行既有签名，不调用取消/rerun API。
+
+任一中断或不明写入结果后，**不得重新调用 apply、改 receipt 路径规避或删除 journal**。同一路径重复 apply 会在网络前拒绝。若 journal 已记录 dispatch intent，恢复仅允许下面的远端 GET 观察；它可更新本地 journal，不能发送任何 POST：
+
+```bash
+python scripts/cloud_shipping_observation.py --source-commit "$TASK_SOURCE_SHA" --source-tree "$TASK_SOURCE_TREE" --receipt "$TASK_RECEIPT_PATH" --observe-only
+```
+
+在 blob/tree/commit/tag 阶段中断则停止交由 owner 回读，不自动恢复写链。跨机器继续观察须携带同一 journal；这不是分布式锁，不支持并发启动或创建第二个执行 journal。退出 0 只表示协调观察目标完成；回执的 `functional_passed/formal_trust_acceptance_qualified/release_qualified` 始终 false。真实失败、身份/refs 漂移、多个 run 或缺失 goal/safe-summary 步骤都不能成为 observed 成功。测试仅用 synthetic API/Git 对象/时钟且禁止真实 socket 连接；没有真实预算、Signed bytes、注册 dispatch 或 Windows 资格证据。

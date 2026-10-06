@@ -181,8 +181,12 @@ class HttpTransport:
         self._opener = urllib.request.build_opener(_NoRedirect())
 
     def open(self, url: str, headers: dict, timeout: float):
+        return self.request("GET", url, headers, timeout)
+
+    def request(self, method: str, url: str, headers: dict, timeout: float, data=None):
+        """One request through the existing proxy/TLS/no-redirect opener; no retry."""
         try:
-            return self._opener.open(urllib.request.Request(url, headers=headers), timeout=timeout)
+            return self._opener.open(urllib.request.Request(url, data=data, headers=headers, method=method), timeout=timeout)
         except urllib.error.HTTPError as response:
             # Return the response without ever formatting its possibly signed URL.
             return response
