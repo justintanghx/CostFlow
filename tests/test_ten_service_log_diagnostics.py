@@ -17,6 +17,27 @@ LOG_ERROR = ("Error response from daemon: failed to create task for container: "
     "failed to initialize logging driver: compression cannot be enabled when max file count is 1")
 
 
+@pytest.mark.parametrize("absolute", [False, True])
+def test_public_missing_seed_path_survives_repeated_receipt_reduction(absolute):
+    name = "admin_service/schema.sql"
+    error = FileNotFoundError(2, "private error text", str(ROOT / name) if absolute else name)
+    value = runtime._ten_failure(error, "db_seed_schema")
+    assert value["source_path"] == name and value["errno"] == 2
+    for _ in range(3):
+        value = controller.runtime_failure_metadata(ROOT, value)
+        assert value["source_path"] == name
+    assert "private error text" not in json.dumps(value)
+
+
+@pytest.mark.parametrize("name", ["/srv/private/schema.sql", "../admin_service/schema.sql",
+    "admin_service/../admin_service/schema.sql", "admin_service/private.sql", "requirements.txt",
+    "business_api/sql/999_private.sql", "admin_service/schema.sql?token=private", ["private"]])
+def test_source_path_diagnostic_rejects_private_untracked_or_escaped_paths(name):
+    value = controller.runtime_failure_metadata(ROOT, {"stage": "db_seed_schema",
+        "exception_type": "FileNotFoundError", "source_path": name})
+    assert "source_path" not in value
+
+
 @pytest.mark.parametrize("service", sorted(runtime.TEN_LIMITS))
 def test_every_service_creation_preserves_single_file_bound_and_disables_compression(ten_model, tmp_path, service):
     owner = runtime.TenServiceStack(ten_plan(ten_model))

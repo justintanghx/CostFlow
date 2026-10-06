@@ -34,10 +34,11 @@ _RUNTIME_DSN_ENV = "COSTFLOW_TEST_POSTGRES_DSN"
 _ADMIN_DSN_ENV = "COSTFLOW_TEST_POSTGRES_ADMIN_DSN"
 _TARGET_ENV = "COSTFLOW_TEST_POSTGRES_TARGET"
 _TARGET_DATABASES = {"shadow": "costflow_shadow", "staging": "costflow_staging"}
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def _schema_scoped_sql(path: str, schema: str) -> str:
-    return Path(path).read_text(encoding="utf-8").replace("public.", f'"{schema}".')
+    return (ROOT / path).read_text(encoding="utf-8").replace("public.", f'"{schema}".')
 
 
 def _run_async(coro):
@@ -442,17 +443,17 @@ def postgres_dsn(request):
             conn.execute("set statement_timeout = '15s'")
             conn.execute("set application_name = 'costflow-lane-a-tests'")
             if canonical_sessions:
-                conn.execute(Path("admin_service/schema.sql").read_text(encoding="utf-8")
+                conn.execute((ROOT / "admin_service/schema.sql").read_text(encoding="utf-8")
                              .replace("public.", f'"{schema}".'))
-            conn.execute(Path("business_api/sql/001_phase1_schema.sql").read_text(encoding="utf-8"))
+            conn.execute((ROOT / "business_api/sql/001_phase1_schema.sql").read_text(encoding="utf-8"))
             conn.execute(
-                Path("business_api/sql/003_data_source_meta.sql").read_text(encoding="utf-8")
+                (ROOT / "business_api/sql/003_data_source_meta.sql").read_text(encoding="utf-8")
             )
             conn.execute(
-                Path("business_api/sql/007_source_row_imports.sql").read_text(encoding="utf-8")
+                (ROOT / "business_api/sql/007_source_row_imports.sql").read_text(encoding="utf-8")
             )
             conn.execute(
-                Path("business_api/sql/010_business_mutation_write_contract.sql").read_text(
+                (ROOT / "business_api/sql/010_business_mutation_write_contract.sql").read_text(
                     encoding="utf-8"
                 )
             )
@@ -636,7 +637,7 @@ def postgres_dsn(request):
                     "cloud_budget_import_batches", "cloud_filter_synonyms", "cloud_report_versions")),
                 ("costflow/db.py", ("cloud_vendor_mapping",)),
             ):
-                definitions = Path(source_path).read_text(encoding="utf-8")
+                definitions = (ROOT / source_path).read_text(encoding="utf-8")
                 for table in tables:
                     match = re.search(r"create table if not exists (?:public\.)?" + table
                                       + r"\s*\(.*?\n\s*\);", definitions, re.IGNORECASE | re.DOTALL)
@@ -673,7 +674,7 @@ def postgres_dsn(request):
             if production_occ:
                 from psycopg import sql
 
-                hardening = Path("admin_service/sync_hardening.sql").read_text(encoding="utf-8")
+                hardening = (ROOT / "admin_service/sync_hardening.sql").read_text(encoding="utf-8")
                 function = hardening.split("create or replace function public.cf_reject_stale_write()", 1)[1].split("$fn$;", 1)[0]
                 conn.execute("create or replace function cf_reject_stale_write()" + function + "$fn$;")
                 tables = hardening.split("handshake_tbls text[] := array[", 1)[1].split("];", 1)[0]
@@ -719,7 +720,7 @@ def test_postgres_canonical_admin_baseline_preserves_uuid_data_and_session_acl(p
     admin_dsn = conninfo.make_conninfo(os.environ[_ADMIN_DSN_ENV], options=f"-c search_path={schema}")
     with Connection.connect(admin_dsn) as admin:
         before = admin.execute("select session_id,user_id,login_at from cloud_sessions order by session_id").fetchall()
-        schema_sql = Path("admin_service/schema.sql").read_text(encoding="utf-8").replace("public.", f'"{schema}".')
+        schema_sql = (ROOT / "admin_service/schema.sql").read_text(encoding="utf-8").replace("public.", f'"{schema}".')
         admin.execute(schema_sql)
         admin.execute(schema_sql)
         assert admin.execute("select session_id,user_id,login_at from cloud_sessions order by session_id").fetchall() == before
@@ -746,7 +747,7 @@ def test_postgres_admin_baseline_rejects_legacy_text_ids_before_setup(postgres_d
         before = admin.execute("select session_id,user_id from cloud_sessions order by session_id").fetchall()
         assert admin.execute("select to_regclass(%s)", (f"{schema}.cloud_account_requests",)).fetchone() == (None,)
         with pytest.raises(errors.DatatypeMismatch, match="Admin session baseline requires UUID"):
-            admin.execute(Path("admin_service/schema.sql").read_text(encoding="utf-8").replace("public.", f'"{schema}".'))
+            admin.execute((ROOT / "admin_service/schema.sql").read_text(encoding="utf-8").replace("public.", f'"{schema}".'))
         assert admin.execute("select to_regclass(%s)", (f"{schema}.cloud_account_requests",)).fetchone() == (None,)
         assert admin.execute("select session_id,user_id from cloud_sessions order by session_id").fetchall() == before
 

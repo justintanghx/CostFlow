@@ -109,6 +109,12 @@ def _ten_failure(error, stage, owner=None):
         "sqlstate": getattr(error, "sqlstate", None)}
     if isinstance(error, httpx.HTTPStatusError):
         value["http_status"] = error.response.status_code
+    if isinstance(error, OSError) and type(error.filename) is str:
+        path = Path(error.filename)
+        if not path.is_absolute():
+            value["source_path"] = path.as_posix()
+        elif path.is_relative_to(ROOT):
+            value["source_path"] = path.relative_to(ROOT).as_posix()
     if not isinstance(error, (smoke.SmokeFailure, auth_stack.contract.RehearsalBlocked)):
         value["reason"] = ("database_exception" if isinstance(error, psycopg.Error) else
             "http_exception" if isinstance(error, httpx.HTTPError) else

@@ -65,7 +65,10 @@ PUBLIC_EXCEPTION_TYPES = frozenset({"Blocked", "SmokeFailure", "RehearsalBlocked
     "NotNullViolation", "CheckViolation", "SerializationFailure", "DeadlockDetected", "QueryCanceled"})
 RUNTIME_FRAME_FILES = frozenset({"phase9_synthetic_api_rehearsal.py", "phase9_local_dump_restore.py",
     "phase9_synthetic_migration_rehearsal.py", "real_auth_stack.py", "real_auth_recovery.py",
-    "real_auth_rehearsal.py", "server_rebuild_reference.py"})
+    "real_auth_rehearsal.py", "server_rebuild_reference.py", "tests/test_business_api_postgres_roundtrip.py"})
+PUBLIC_SEED_PATHS = frozenset({"admin_service/schema.sql", "admin_service/cloud_sync_user_data.sql",
+    "admin_service/audit_sync.sql", "admin_service/sync_hardening.sql", "costflow/db.py",
+    "tests/fixtures/synthetic_migration_086_legacy.sql"})
 
 
 def public_exception_type(value):
@@ -224,6 +227,15 @@ def runtime_failure_metadata(source, value):
             result[key] = value[key]
     if type(value.get("sqlstate")) is str and re.fullmatch(r"[A-Z0-9]{5}", value["sqlstate"]):
         result["sqlstate"] = value["sqlstate"]
+    name = value.get("source_path")
+    if type(name) is str and (name in PUBLIC_SEED_PATHS or re.fullmatch(
+            r"business_api/sql/[0-9]{3}_[a-z0-9_]+\.sql", name)):
+        try:
+            if subprocess.run(["git", "-C", str(source), "ls-files", "--error-unmatch", "--", name],
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2).returncode == 0:
+                result["source_path"] = name
+        except (OSError, subprocess.SubprocessError):
+            pass
     frames = value.get("source_frames")
     if type(frames) is list:
         result["source_frames"] = []
