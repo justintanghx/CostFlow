@@ -2,16 +2,227 @@
 
 import copy
 import hashlib
+import io
 import json
+import zipfile
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
+from scripts import cloud_release_assets as acquisition
 from scripts import cloud_velopack_fixture as packer
 from scripts import cloud_windows_acceptance as qa
 from scripts import cloud_windows_historical_diagnostic as historical
 from scripts import cloud_windows_signature as signatures
+
+
+@pytest.fixture
+def synthetic_intake(tmp_path, monkeypatch):
+    """Tiny fake owner/transport records; none of these bytes is executable."""
+    actual = qa.payload_qa_binding(Path(qa.__file__).with_name("cloud_windows_payload_qa_binding.json"),
+                                   qa.PAYLOAD_QA_BINDING_SHA256)
+    def build(change=None):
+        binding = copy.deepcopy(actual)
+        blobs = {"CostFlow.exe": b"synthetic signed main", "_internal/module.dat": b"synthetic unchanged data",
+                 "_internal/_baked_version.txt": b"2.4.7-rc.1"}
+        rows = [{"path": name, "bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest()}
+                for name, raw in blobs.items()]
+        unsigned = copy.deepcopy(rows)
+        unsigned[0].update(bytes=1, sha256="1" * 64)
+        if change == "other_signed_target":
+            unsigned[1]["sha256"] = "2" * 64
+        source = binding["source"]
+        documents = {name: {"schema": row[2]} if row[2] else {} for name, row in qa.PAYLOAD_QA_RECEIPTS.items()}
+        def encode(value):
+            return json.dumps(value, sort_keys=True).encode()
+        def sha(name):
+            return hashlib.sha256(encode(documents[name])).hexdigest()
+        for name in ("readback.json", "unsigned-manifest.json", "normalized-input.json", "result.json", "request-policy.json"):
+            documents[name]["source"] = source
+        for name in ("unsigned-manifest.json", "normalized-input.json"):
+            documents[name].update(files=unsigned, sign_targets=["CostFlow.exe"])
+        binding["unsigned_build_request"]["inventory_sha256"] = qa.payload_canonical_sha256(unsigned)
+        documents["request.json"] = binding["unsigned_build_request"]
+        unsigned_sha = sha("unsigned-manifest.json")
+        documents["approval.json"].update(internal_manifest_sha256=unsigned_sha,
+                                          payload_inventory_sha256=binding["unsigned_build_request"]["inventory_sha256"])
+        documents["request-policy.json"]["signer"] = packer.signing.SIGNER
+        documents["readback.json"].update(files=rows, unsigned_manifest_sha256=unsigned_sha,
+            verification_policy="internal-disposable-test-v1", signatures=[{"path": "CostFlow.exe",
+                "signer": packer.signing.SIGNER, "internal_verification": {"status": "Valid"},
+                "timestamp": {"verified": True, "authority_certificate_sha256":
+                    "2da09da7f4131f9fe72db6c5e6e9c9656755af043f1ea742cc0d2120e141ebfc"}}])
+        documents["result.json"].update(unsigned_manifest_sha256=unsigned_sha, readback_sha256=sha("readback.json"),
+            approval_sha256=sha("approval.json"), succeeded=True, release_qualified=False, promotion_allowed=False)
+        documents["root-result.json"].update(passed=True, cleanup_confirmed=True)
+        documents["supervisor.json"]["cleanup_qualified"] = True
+        if change == "promotion":
+            documents["result.json"]["promotion_allowed"] = True
+        raw_documents = {name: encode(value) for name, value in documents.items()}
+        if change == "duplicate_json":
+            raw_documents["private-diagnostic.json"] = b'{"schema":"costflow.signing_private_diagnostic.v1","duplicate":1,"duplicate":2}'
+        index = {name: (len(raw), hashlib.sha256(raw).hexdigest(), qa.PAYLOAD_QA_RECEIPTS[name][2])
+                 for name, raw in raw_documents.items()}
+        monkeypatch.setattr(qa, "PAYLOAD_QA_RECEIPTS", index)
+        receipts = [{"path": "receipts/success/" + name, "bytes": value[0], "sha256": value[1]}
+                    for name, value in index.items()]
+        binding.update(payload_file_count=len(rows), payload_total_file_bytes=sum(row["bytes"] for row in rows),
+            payload_files_canonical_sha256=qa.payload_canonical_sha256(rows), signed_executable=rows[0],
+            success_receipts_canonical_sha256=qa.payload_canonical_sha256(receipts),
+            success_receipts_total_bytes=sum(row["bytes"] for row in receipts))
+        inner = io.BytesIO()
+        with zipfile.ZipFile(inner, "w") as archive:
+            for name, raw in raw_documents.items():
+                archive.writestr(("receipts/success/" if change == "receipt_path" else "") + name, raw)
+            for name, raw in blobs.items():
+                archive.writestr("payload/" + name, raw)
+        binding["transport"].update(inner_archive_bytes=len(inner.getvalue()),
+                                     inner_archive_sha256=hashlib.sha256(inner.getvalue()).hexdigest())
+        archive_path = tmp_path / "synthetic-outer.zip"
+        with zipfile.ZipFile(archive_path, "w") as archive:
+            archive.writestr("costflow-fixed-result.zip", inner.getvalue())
+        binding["artifact"].update(archive_bytes=archive_path.stat().st_size, verified_download_sha256=qa.digest(archive_path),
+                                  expiry_utc=(datetime.now(UTC) + timedelta(days=1)).isoformat())
+        baselines = []
+        for asset_id, name in ((598034903, "synthetic-old.exe"), (598034912, "synthetic-old.nupkg")):
+            path = tmp_path / name
+            path.write_bytes(b"synthetic old asset never executed")
+            monkeypatch.setitem(acquisition.KNOWN_ASSETS, asset_id, {"bytes": path.stat().st_size, "sha256": qa.digest(path)})
+            baselines.append(path)
+        return binding, archive_path, baselines
+    return build
+
+
+def test_actual_owner_binding_and_receipt_index_are_exact_and_read_only():
+    path = Path(qa.__file__).with_name("cloud_windows_payload_qa_binding.json")
+    before = path.read_bytes()
+    binding = qa.payload_qa_binding(path, qa.PAYLOAD_QA_BINDING_SHA256)
+    assert binding["signed_targets"] == ["CostFlow.exe"] and binding["success_receipts_count"] == 13
+    rows = [{"path": "receipts/success/" + name, "bytes": row[0], "sha256": row[1]} for name, row in qa.PAYLOAD_QA_RECEIPTS.items()]
+    assert qa.payload_canonical_sha256(rows) == binding["success_receipts_canonical_sha256"]
+    assert sum(row["bytes"] for row in rows) == binding["success_receipts_total_bytes"]
+    assert path.read_bytes() == before
+
+
+def test_two_zip_intake_reads_all_fake_receipts_and_complete_payload(synthetic_intake, tmp_path):
+    binding, archive, baseline = synthetic_intake()
+    context = qa.prepare_payload_context(binding, archive, tmp_path / "intake", *baseline, started=qa.time.monotonic())
+    assert len(context["inventory"]) == 3
+    assert packer.signing.inventory_rows(context["payload"]) == context["inventory"]
+    assert not list((tmp_path / "intake").glob("*.json"))
+    assert (context["payload"] / "CostFlow.exe").read_bytes() == b"synthetic signed main"
+
+
+@pytest.mark.parametrize("change", ["other_signed_target", "promotion", "duplicate_json", "receipt_path"])
+def test_authenticated_but_incompatible_fake_intake_blocks_before_extract(synthetic_intake, tmp_path, change):
+    binding, archive, baseline = synthetic_intake(change)
+    with pytest.raises((RuntimeError, ValueError)):
+        qa.prepare_payload_context(binding, archive, tmp_path / "intake", *baseline, started=qa.time.monotonic())
+    assert not (tmp_path / "intake").exists()
+
+
+@pytest.mark.parametrize("change", ["outer_bytes", "inner_hash", "expired"])
+def test_transport_drift_and_expiry_block_before_extract(synthetic_intake, tmp_path, change):
+    binding, archive, baseline = synthetic_intake()
+    if change == "outer_bytes":
+        archive.write_bytes(archive.read_bytes() + b"synthetic drift")
+    elif change == "inner_hash":
+        binding["transport"]["inner_archive_sha256"] = "0" * 64
+    else:
+        binding["artifact"]["expiry_utc"] = "2020-01-01T00:00:00Z"
+    with pytest.raises(RuntimeError):
+        qa.prepare_payload_context(binding, archive, tmp_path / "intake", *baseline, started=qa.time.monotonic())
+    assert not (tmp_path / "intake").exists()
+
+
+@pytest.mark.parametrize("name", ["../entry", "Entry", "unapproved/entry", "entry:stream"])
+def test_zip_member_paths_cannot_escape_or_alias_the_owner_set(name):
+    body = io.BytesIO()
+    with zipfile.ZipFile(body, "w") as archive:
+        archive.writestr("entry", b"synthetic")
+        archive.writestr(name, b"synthetic")
+    with zipfile.ZipFile(io.BytesIO(body.getvalue())) as archive, pytest.raises(RuntimeError):
+        qa._payload_zip_members(archive, {"entry"}, 100)
+
+
+def test_blocked_native_fact_is_retained_without_cms_or_execution(tmp_path, monkeypatch):
+    path = tmp_path / "synthetic.exe"
+    path.write_bytes(b"synthetic never executed")
+    monkeypatch.setattr(signatures, "_native_trust", lambda _: native("0x80096010"))
+    monkeypatch.setattr(signatures, "_cms_payload", lambda _: pytest.fail("No CMS after blocked native result"))
+    readings = []
+    with pytest.raises(RuntimeError, match="blocked"):
+        qa.observe_functional_pe(path, {"bytes": path.stat().st_size, "sha256": qa.digest(path)}, qa.SIGNER, readings=readings)
+    qa.write_functional_summary(tmp_path / "summary.json", {"commit": "a" * 40, "tree": "b" * 40},
+        {"owner_binding_sha256": "c" * 64}, {"payload_readback": "blocked"}, readings)
+    reading = json.loads((tmp_path / "summary.json").read_bytes())["pe_readbacks"][0]
+    assert reading["native_os_trust"]["status"] == "0x80096010" and not reading["cms_assessed"]
+
+
+def test_cms_child_never_starts_when_shared_work_budget_is_insufficient(tmp_path, monkeypatch):
+    path = tmp_path / "synthetic.exe"
+    path.write_bytes(b"synthetic never executed")
+    monkeypatch.setattr(signatures, "_native_trust", lambda _: native())
+    monkeypatch.setattr(signatures, "_cms_payload", lambda _: b"synthetic cms")
+    monkeypatch.setattr(signatures, "_cms_assessment", lambda _: pytest.fail("No CMS child"))
+    budgets = iter((40, 34))
+    readings = []
+    with pytest.raises(RuntimeError, match="CMS child budget"):
+        qa.observe_functional_pe(path, {"bytes": path.stat().st_size, "sha256": qa.digest(path)}, qa.SIGNER,
+                                 readings=readings, timeout=lambda: next(budgets))
+    assert len(readings) == 1 and not readings[0]["cms_assessed"]
+
+
+def test_shared_pack_deadline_blocks_before_any_tool_or_output(tmp_path, monkeypatch):
+    monkeypatch.setattr(packer.time, "monotonic", lambda: 100)
+    monkeypatch.setattr(packer, "download_tool", lambda *_a, **_k: pytest.fail("No download"))
+    with pytest.raises(packer.signing.PreparationError, match="deadline"):
+        packer.pack_verified_payload(tmp_path / "missing", "2.4.7-rc.1", tmp_path / "output", [], deadline=100)
+    assert not (tmp_path / "output").exists()
+
+
+def test_startup_exemption_cannot_hide_unready_qt_dialog(tmp_path):
+    from test_cloud_windows_window_guard import SOURCE, payload, snapshot
+
+    value = historical.validate_window_observation(payload(snapshot(tmp_path, name="CostFlow.exe", hwnd=True, visible=True)), SOURCE)
+    owner = {key: value["processes"]["10"][key] for key in ("pid", "created", "path", "sha256")}
+    owner.update(binding={}, kind="login-candidate", deadline=qa.time.monotonic() + 90)
+    with pytest.raises(RuntimeError, match="Unknown startup"):
+        qa.functional_window_policy(value, value, {}, Path(owner["path"]), {"sha256": owner["sha256"]}, {}, startup_windows={20: owner})
+
+
+def test_owner_certificate_mismatch_blocks_even_with_matching_thumbprint(tmp_path, monkeypatch):
+    from cryptography.hazmat.primitives.serialization import pkcs7
+
+    path = tmp_path / "synthetic.exe"
+    path.write_bytes(b"synthetic never executed")
+    monkeypatch.setattr(signatures, "_native_trust", lambda _: native())
+    monkeypatch.setattr(signatures, "_cms_payload", lambda _: b"synthetic cms")
+    monkeypatch.setattr(signatures, "_cms_assessment", lambda _: {
+        "cms_signature": True, "code_signing_eku": True, "signer_thumbprint": qa.SIGNER})
+    key = SimpleNamespace(public_bytes=lambda *_: b"synthetic mismatched SPKI")
+    certificate = SimpleNamespace(fingerprint=lambda _: bytes.fromhex(qa.SIGNER),
+        public_bytes=lambda _: b"synthetic mismatched certificate", public_key=lambda: key)
+    monkeypatch.setattr(pkcs7, "load_der_pkcs7_certificates", lambda _: [certificate])
+    with pytest.raises(RuntimeError, match="certificate or SPKI"):
+        qa.observe_functional_pe(path, {"bytes": path.stat().st_size, "sha256": qa.digest(path)}, qa.SIGNER,
+                                 bind_owner_certificate=True)
+
+
+def test_retained_native_exit_filetime_proves_lifetime_without_image_query():
+    def times(_handle, creation, exit_time, *_args):
+        creation._obj.low = 100
+        exit_time._obj.low, exit_time._obj.high = 3, 2
+        return True
+    def code(_handle, value):
+        value._obj.value = 0
+        return True
+    api = SimpleNamespace(GetProcessId=lambda _: 7, GetProcessTimes=times, GetExitCodeProcess=code,
+                          QueryFullProcessImageNameW=lambda *_: pytest.fail("No exited image read"))
+    value = historical.read_owned_handle(api, 7, include_image=False, exit_times=True)
+    assert value == {"pid": 7, "creation": 100, "exit_code": 0, "exited": True, "exit_filetime": (2 << 32) | 3}
 
 
 def native(status="0x800b010a", **changes):
@@ -21,6 +232,7 @@ def native(status="0x800b010a", **changes):
 
 @pytest.fixture
 def hosted(tmp_path, monkeypatch):
+    monkeypatch.delenv("QT_QPA_PLATFORM", raising=False)
     for key, value in {"GITHUB_ACTIONS": "true", "RUNNER_OS": "Windows",
         "RUNNER_ENVIRONMENT": "github-hosted", "GITHUB_RUN_ATTEMPT": "1", "RUNNER_TEMP": str(tmp_path)}.items():
         monkeypatch.setenv(key, value)
@@ -355,3 +567,344 @@ def test_original_strict_signature_still_refuses_untrusted(monkeypatch):
     monkeypatch.setattr(qa, "command", lambda *_a, **_k: '{"status":"NotTrusted","signer":"' + qa.SIGNER + '"}')
     with pytest.raises(RuntimeError, match="Native Authenticode"):
         qa.signature(Path("synthetic.exe"))
+
+
+@pytest.fixture
+def native_flow_simulation(tmp_path, monkeypatch):
+    """Controller contract against fake native objects, with no OS child execution."""
+    import os
+    import shutil
+
+    import psutil
+    from test_cloud_windows_historical_diagnostic import element
+
+    root = tmp_path / "flow"
+    packages = root / "pack/packages"
+    packages.mkdir(parents=True)
+    candidate_files = {"CostFlow.exe": b"candidate main", "Squirrel.exe": b"generated update",
+        "CostFlow_ExecutionStub.exe": b"generated stub", "sq.version": b"<package><version>2.4.7-rc.1</version></package>"}
+    baseline_files = {"CostFlow.exe": b"historical main", "Squirrel.exe": b"historical update",
+        "sq.version": b"<package><version>2.4.6</version></package>"}
+    full = packages / "CostFlow-2.4.7-rc.1-full.nupkg"
+    baseline_full = tmp_path / "baseline.nupkg"
+    for package, blobs in ((full, candidate_files), (baseline_full, baseline_files)):
+        with zipfile.ZipFile(package, "w") as archive:
+            for name, raw in blobs.items():
+                archive.writestr("lib/app/" + name, raw)
+    baseline_setup = tmp_path / "baseline-Setup.exe"
+    baseline_setup.write_bytes(b"fake historical Setup")
+    setup = packages / "CostFlow-win-Setup.exe"
+    setup.write_bytes(b"fake generated Setup")
+    (packages / "releases.win.json").write_text(json.dumps({"Assets": [{"FileName": full.name}]}))
+    context = {"version": "2.4.7-rc.1", "baseline": {"setup": baseline_setup, "full": baseline_full}}
+    source = {"commit": "a" * 40, "tree": "b" * 40}
+    packed = {"pack_calls": 1, "patch_calls": 0, "installer_executed": False,
+              "packages": packer.signing.inventory_rows(packages)}
+    stages = dict.fromkeys(("candidate_first_install", "baseline_for_setup", "ordinary_setup_upgrade",
+        "baseline_for_shipping", "shipping_update_now", "updater_progress", "automatic_restart",
+        "second_cold_gui", "profile_preserved"), "not-executed")
+    stages["cleanup"] = "passed"
+    real_inventory, real_digest = packer.signing.inventory_rows, qa.digest
+    legacy = {b"historical main": (32194136, "8931a9420e9c20abfade8d635f937377970491a1f43f32232cbc3834c4197b95"),
+              b"historical update": (3874440, "3efb777551ccb3c9bdfbde6eadee65cfd35e9abaa1cdffd776242f139212ebde")}
+    def inventory(path):
+        rows = real_inventory(path)
+        for row in rows:
+            raw = (path / row["path"]).read_bytes()
+            if raw in legacy:
+                row["bytes"], row["sha256"] = legacy[raw]
+        return rows
+    def digest(path):
+        raw = path.read_bytes()
+        return legacy[raw][1] if raw in legacy else real_digest(path)
+    def bound(path, size, sha):
+        if path == baseline_setup:
+            assert size == 184105920
+            assert sha == "dce2316f36870ea002a5e7bd7c7b375ca763c6c2d08f88c91df766a58f58a001"
+        else:
+            row = next(row for row in inventory(path.parent) if row["path"] == path.name)
+            assert (row["bytes"], row["sha256"]) == (size, sha)
+    monkeypatch.setattr(packer.signing, "inventory_rows", inventory)
+    monkeypatch.setattr(qa, "digest", digest)
+    monkeypatch.setattr(historical.signatures, "_bound_file", bound)
+    monkeypatch.setenv("APPDATA", str(tmp_path / "fake-profile"))
+    monkeypatch.setenv("GITHUB_TOKEN", "synthetic must never reach a child")
+    monkeypatch.setenv("COSTFLOW_SOURCE_READ_TOKEN", "synthetic must never reach a child")
+    clock = [0.0]
+    monkeypatch.setattr(qa.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(qa.time, "sleep", lambda _: clock.__setitem__(0, clock[0] + 20))
+    class Thread:
+        def __init__(self, *args, **kwargs):
+            self.ident, self.alive = None, False
+        def start(self):
+            self.ident, self.alive = 1, True
+        def join(self, **kwargs):
+            self.alive = False
+        def is_alive(self):
+            return self.alive
+    monkeypatch.setattr(qa.threading, "Thread", Thread)
+    processes, launches, probes, handles, readings = {}, [], [], [], []
+    mode, transition, native_clock = [None], {}, [1000]
+    def tick():
+        native_clock[0] += 100
+        return native_clock[0]
+    class Process:
+        def __init__(self, path, parent, args=(), *, pid=None):
+            self.pid = pid if pid is not None else 100 + len(processes)
+            self.path, self.parent, self.args = Path(path).resolve(), parent, list(args)
+            self.creation, self.exit_filetime, self.returncode = tick(), 0, None
+            self.held = False
+            processes[self.pid] = self
+        @property
+        def info(self):
+            return {"pid": self.pid, "ppid": self.parent, "exe": str(self.path),
+                    "name": self.path.name, "cmdline": self.args}
+        def create_time(self):
+            return self.creation / 100
+        def exe(self):
+            return str(self.path)
+        def ppid(self):
+            return self.parent
+        def exit(self, code=0):
+            self.exit_filetime, self.returncode = tick(), code
+        def poll(self):
+            if "Setup.exe" in self.path.name and self.returncode is None:
+                self.exit()
+            return self.returncode
+        def terminate(self):
+            self.exit(1)
+        def wait(self, timeout):
+            assert timeout > 0 and self.returncode is not None
+            return self.returncode
+    controller = Process(Path(qa.sys.executable), 0, pid=os.getpid())
+    def popen(args, **kwargs):
+        assert not any("TOKEN" in key or "PFX" in key for key in kwargs["env"])
+        path = Path(args[0])
+        proc = Process(path, controller.pid, args)
+        launches.append(proc)
+        if "Setup.exe" in path.name:
+            install = Path(args[args.index("--installto") + 1])
+            blobs = baseline_files if path == baseline_setup else candidate_files
+            current = install / "current"
+            current.mkdir(parents=True, exist_ok=True)
+            for name, raw in blobs.items():
+                (current / name).write_bytes(raw)
+            if path == baseline_setup:
+                (install / "Update.exe").write_bytes(b"historical update")
+        return proc
+    monkeypatch.setattr(qa.subprocess, "Popen", popen)
+    monkeypatch.setattr(psutil, "process_iter", lambda *_: list(processes.values()))
+    def get_process(pid):
+        proc = processes[pid]
+        if mode[0] == "adoption_failure" and proc is not controller:
+            raise RuntimeError("synthetic lookup failed")
+        return proc
+    monkeypatch.setattr(psutil, "Process", get_process)
+    def hold(pid, path, launcher=None):
+        proc = processes[pid]
+        proc.held = True
+        assert proc.path == path
+        return {"api": None, "handle": proc, "identity": {"pid": pid, "path": path, "creation": proc.creation}}
+    monkeypatch.setattr(historical, "hold_owned_handle", hold)
+    monkeypatch.setattr(historical, "close_owned_handle", lambda binding: handles.append(binding["handle"].pid))
+    monkeypatch.setattr(historical, "bind_owned_process", lambda _ps, p, path, proof, parent, *_:
+        bound(path, proof["bytes"], proof["sha256"]) if p.parent == parent else pytest.fail("Parent differs"))
+    def apply_if_ready():
+        if not transition or transition["applied"] or not transition["updater"].held or mode[0] == "progress":
+            return
+        old, updater, install = transition["old"], transition["updater"], transition["install"]
+        old.exit()
+        for name, raw in candidate_files.items():
+            (install / "current" / name).write_bytes(raw)
+        if mode[0] != "missing_restart":
+            new = Process(install / "current/CostFlow.exe", updater.pid)
+            transition["new"] = new
+        updater.exit()
+        if mode[0] == "parent_lifetime":
+            transition["new"].creation = updater.exit_filetime + 1
+        transition["applied"] = True
+    def read(_api, proc, *, include_image=True, exit_times=False):
+        apply_if_ready()
+        if include_image:
+            return {"pid": proc.pid, "creation": proc.creation, "path": proc.path}
+        return {"pid": proc.pid, "creation": proc.creation, "exit_code": proc.returncode or 0,
+                "exited": proc.returncode is not None, **({"exit_filetime": proc.exit_filetime} if exit_times else {})}
+    monkeypatch.setattr(historical, "read_owned_handle", read)
+    monkeypatch.setattr(historical, "python_ownership", lambda: {})
+    def probe(*args, **kwargs):
+        assert kwargs["role"] == "probe" and type(kwargs["timeout"]) is int and kwargs["timeout"] > 0
+        probes.append(args[args.index("--probe") + 1])
+        return {"cache_canonical_hash": "d" * 64}
+    monkeypatch.setattr(historical, "run_json", probe)
+    monkeypatch.setattr(historical, "valid_probe_receipt", lambda _: True)
+    monkeypatch.setattr(historical, "bind_gui_target", lambda hwnd, pid, *_a, **_k: (pid, hwnd, "c" * 64))
+    monkeypatch.setattr(historical, "gui_target_native_identity", lambda hwnd, pid, *_a: (pid, hwnd, "c" * 64))
+    monkeypatch.setattr(historical, "window_kind", lambda *_: "login-candidate")
+    def snapshot(*_args, **_kwargs):
+        live = [proc for proc in processes.values() if proc.returncode is None and proc.path.name == "CostFlow.exe"]
+        if mode[0] == "progress" and transition:
+            live.append(transition["updater"])
+        return {"windows": {str(p.pid): {"hwnd": p.pid + 1000, "pid": p.pid, "visible": True} for p in live},
+                "processes": {}, "active": True, "desktop": "WinSta0/Default", "session_id": 1, "security": {}}
+    monkeypatch.setattr(historical, "observe_windows", snapshot)
+    def policy(current, _baseline, logins, *_args, **kwargs):
+        assert not kwargs["startup_windows"]
+        assert {w["hwnd"] for w in current["windows"].values()} == set(logins)
+    monkeypatch.setattr(qa, "functional_window_policy", policy)
+    user = element(selector="actual-runtime-username", isPassword=False)
+    def uia(verb, pid, *args, **kwargs):
+        assert not any("TOKEN" in key or "PFX" in key for key in kwargs["env"])
+        hwnd = pid + 1000
+        assert kwargs["window"] == hwnd
+        if verb == "inspect":
+            return {"windows": [{"hwnd": hwnd, "elements": [user]}]}
+        if verb == "get-property":
+            return {"elementId": args[0], "element": user}
+        assert verb == "get-value"
+        return {"elementId": args[0], "text": qa.USERNAME}
+    monkeypatch.setattr(qa, "uia", uia)
+    def close(proc, **kwargs):
+        kwargs["before_close"](kwargs["window"])
+        proc.exit()
+    monkeypatch.setattr(qa, "native_close", close)
+    def invoke(old, image, proof, _username, update, guard, **kwargs):
+        assert update == "立即更新" and callable(kwargs["timeout"])
+        guard()
+        install = image.parent.parent
+        package = install / "packages" / full.name
+        package.parent.mkdir()
+        shutil.copyfile(full, package)
+        args = [str(install / "Update.exe"), "--verbose", "--log", str(tmp_path / "fake-profile/CostFlow/velopack.log"),
+                "apply", "--package", str(package), "--waitPid", str(old.pid)]
+        updater = Process(install / "Update.exe", old.pid, args)
+        transition.update(old=old, updater=updater, install=install, applied=False)
+        kwargs["on_invoked"]()
+        guard()
+    monkeypatch.setattr(qa, "invoke_functional_update", invoke)
+    def pe(_path, proof, _signer, **kwargs):
+        kwargs["readings"].append({"sha256": proof["sha256"], "bytes": proof["bytes"]})
+    monkeypatch.setattr(qa, "observe_functional_pe", pe)
+    server = SimpleNamespace(server_port=12345)
+    monkeypatch.setattr(historical, "loopback_server", lambda _: server)
+    for name in ("start_loopback", "loopback_selfcheck", "loopback_health", "stop_loopback"):
+        monkeypatch.setattr(historical, name, lambda *_a, **_k: None)
+    def run(chosen=None):
+        mode[0] = chosen
+        qa.functional_native_flow(context, packed, root, source, 0.0, stages, readings)
+    return SimpleNamespace(run=run, stages=stages, launches=launches, probes=probes, processes=processes,
+        handles=handles, packed=packed, setup=setup, root=root, transition=transition)
+
+
+def test_full_fake_flow_reaches_three_install_paths_restart_and_one_profile(native_flow_simulation):
+    sim = native_flow_simulation
+    sim.run()
+    assert all(state == "passed" for name, state in sim.stages.items() if name != "updater_progress")
+    assert sim.stages["updater_progress"] == "not-executed"
+    setups = [p for p in sim.launches if "Setup.exe" in p.path.name]
+    assert len(setups) == 4
+    assert [Path(p.args[p.args.index("--installto") + 1]).name for p in setups] == [
+        "first", "ordinary", "ordinary", "shipping"]
+    assert sim.probes.count("seed") == 1 and sim.probes.count("read") == 7
+    manual_shipping = [p for p in sim.launches if p.path == sim.root / "shipping/current/CostFlow.exe"]
+    assert len(manual_shipping) == 2  # old GUI plus second cold launch; no restart fallback
+    assert all(p.returncode == 0 for p in sim.launches)
+    assert sim.transition["new"].pid in sim.handles
+
+
+@pytest.mark.parametrize("mode,blocked", [("progress", "updater_progress"),
+    ("missing_restart", "automatic_restart"), ("parent_lifetime", "updater_progress"),
+    ("adoption_failure", "candidate_first_install")])
+def test_fake_native_failures_remain_blocked_with_no_acceptance_fallback(native_flow_simulation, mode, blocked):
+    sim = native_flow_simulation
+    with pytest.raises(RuntimeError):
+        sim.run(mode)
+    assert sim.stages[blocked] == "blocked"
+    assert sim.stages["profile_preserved"] == "not-executed"
+    if mode == "progress":
+        assert sim.stages["shipping_update_now"] == "passed"
+    if mode in {"progress", "parent_lifetime", "adoption_failure"}:
+        assert sim.stages["cleanup"] == "failed"
+    assert all(p.returncode is not None for p in sim.launches)
+
+
+def test_pack_output_drift_blocks_before_native_launch(native_flow_simulation):
+    sim = native_flow_simulation
+    sim.setup.write_bytes(b"synthetic post-pack mutation")
+    with pytest.raises(RuntimeError, match="pack output changed"):
+        sim.run()
+    assert not sim.launches
+
+
+@pytest.mark.parametrize("scenario", ["passed", "visible_progress", "native_bad_digest"])
+def test_unified_entry_fake_intake_pack_flow_and_sanitized_terminal(synthetic_intake, tmp_path, monkeypatch, hosted, scenario):
+    binding, archive, baseline = synthetic_intake()
+    source = {"commit": "a" * 40, "tree": "b" * 40}
+    monkeypatch.setenv("GITHUB_REPOSITORY", "justintanghx/CostFlow-Signing")
+    monkeypatch.setenv("GITHUB_TOKEN", "synthetic credential must be cleared")
+    monkeypatch.setenv("COSTFLOW_SOURCE_READ_TOKEN", "synthetic credential must be cleared")
+    monkeypatch.setattr(qa, "sys", SimpleNamespace(platform="win32"))
+    checks, packs = [], []
+    monkeypatch.setattr(qa.cloud_dev, "check_source", lambda **values: checks.append(values) if values == source else pytest.fail("Wrong controls source"))
+    if scenario == "native_bad_digest":
+        monkeypatch.setattr(signatures, "_native_trust", lambda _: native("0x80096010"))
+    else:
+        def pe(_path, proof, _signer, **kwargs):
+            assert kwargs["bind_owner_certificate"] is True and kwargs["timeout"]() > 0
+            assert "GITHUB_TOKEN" not in qa.os.environ and "COSTFLOW_SOURCE_READ_TOKEN" not in qa.os.environ
+            kwargs["readings"].append({"sha256": proof["sha256"], "bytes": proof["bytes"], "native_os_trust": native(),
+                "cms_signature": True, "cms_assessed": True, "signer_thumbprint": qa.SIGNER, "unsigned_pack_generated": False})
+        monkeypatch.setattr(qa, "observe_functional_pe", pe)
+    def pack(payload, version, output, inventory, **kwargs):
+        assert scenario != "native_bad_digest"
+        assert packer.signing.inventory_rows(payload) == inventory
+        assert version == "2.4.7-rc.1" and 0 < kwargs["deadline"] - qa.time.monotonic() <= 1170
+        packs.append(output)
+        return {"synthetic": True}
+    monkeypatch.setattr(packer, "pack_verified_payload", pack)
+    def flow(context, packed, root, controls, started, stages, readings):
+        assert context["inventory"] and packed == {"synthetic": True} and controls == source
+        assert qa.functional_time_remaining(started) <= 1200
+        for name in ("candidate_first_install", "baseline_for_setup", "ordinary_setup_upgrade", "baseline_for_shipping", "shipping_update_now"):
+            stages[name] = "passed"
+        if scenario == "visible_progress":
+            stages["updater_progress"] = "blocked"
+            raise RuntimeError("synthetic private observer body never published")
+        for name in ("automatic_restart", "second_cold_gui", "profile_preserved"):
+            stages[name] = "passed"
+    monkeypatch.setattr(qa, "functional_native_flow", flow)
+    output = tmp_path / "entry"
+    result = qa.run_payload_functional(binding, archive, *baseline, str(output), source, qa.PAYLOAD_QA_CONFIRM,
+                                      datetime.now(UTC).isoformat())
+    report = json.loads((output / "reports/summary.json").read_bytes())
+    assert result["passed"] == (scenario == "passed")
+    assert result["release_qualified"] is False and result["binary_upload"] is False
+    assert report["formal_trust_acceptance_qualified"] is False and report["trust_store_changed"] is False
+    assert checks == [source, source]
+    assert len(packs) == (0 if scenario == "native_bad_digest" else 1)
+    assert report["required_retention_days"] == 1 and result["summary"]["bytes"] <= 2097152
+    assert "private observer body" not in (output / "reports/summary.json").read_text()
+    if scenario == "visible_progress":
+        assert report["stages"]["shipping_update_now"] == "passed"
+        assert report["stages"]["updater_progress"] == "blocked" and report["stages"]["automatic_restart"] == "not-executed"
+    if scenario == "native_bad_digest":
+        assert report["stages"]["payload_readback"] == "blocked"
+        assert report["pe_readbacks"][0]["native_os_trust"]["status"] == "0x80096010"
+
+
+@pytest.mark.parametrize("boundary", ["wrong_repository", "expired_job_clock", "wrong_confirmation"])
+def test_unified_entry_refuses_execution_boundary_before_inputs_or_output(tmp_path, monkeypatch, hosted, boundary):
+    monkeypatch.setenv("GITHUB_REPOSITORY", "justintanghx/CostFlow-Signing")
+    monkeypatch.setattr(qa, "sys", SimpleNamespace(platform="win32"))
+    monkeypatch.setattr(qa, "prepare_payload_context", lambda *_a, **_k: pytest.fail("No intake"))
+    start = datetime.now(UTC)
+    confirmation = qa.PAYLOAD_QA_CONFIRM
+    if boundary == "wrong_repository":
+        monkeypatch.setenv("GITHUB_REPOSITORY", "justintanghx/CostFlow")
+    elif boundary == "expired_job_clock":
+        start -= timedelta(minutes=20)
+    else:
+        confirmation = "wrong"
+    with pytest.raises(RuntimeError):
+        qa.run_payload_functional({}, tmp_path / "absent", tmp_path / "old.exe", tmp_path / "old.nupkg",
+            str(tmp_path / "entry"), {}, confirmation, start.isoformat())
+    assert not (tmp_path / "entry").exists()

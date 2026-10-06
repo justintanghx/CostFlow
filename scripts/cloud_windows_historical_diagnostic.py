@@ -3433,7 +3433,7 @@ def observe_windows(checks: dict, source: dict, *, direct_baseline=False, failur
     return observed
 
 
-def read_owned_handle(api, handle, *, include_image=True):
+def read_owned_handle(api, handle, *, include_image=True, exit_times=False):
     class FileTime(ctypes.Structure):
         _fields_ = [("low", ctypes.c_uint32), ("high", ctypes.c_uint32)]
     api.GetProcessId.argtypes, api.GetProcessId.restype = [ctypes.c_void_p], ctypes.c_uint32
@@ -3453,7 +3453,10 @@ def read_owned_handle(api, handle, *, include_image=True):
         code = ctypes.c_uint32()
         observer_require("owned.handle.times", bool(observer_call("owned.handle.times", lambda: api.GetExitCodeProcess(handle, ctypes.byref(code)))))
         exited = ((int(times[1].high) << 32) | int(times[1].low)) > 0
-        return {"pid": pid, "creation": creation, "exit_code": int(code.value), "exited": exited}
+        result = {"pid": pid, "creation": creation, "exit_code": int(code.value), "exited": exited}
+        if exit_times:
+            result["exit_filetime"] = (int(times[1].high) << 32) | int(times[1].low)
+        return result
     text, count = ctypes.create_unicode_buffer(1024), ctypes.c_uint32(1024)
     observer_require("owned.handle.image", bool(observer_call("owned.handle.image", lambda:
         api.QueryFullProcessImageNameW(handle, 0, text, ctypes.byref(count)))) and 0 < count.value < 1024)
@@ -3842,12 +3845,15 @@ def start_loopback(server):
     server._costflow_thread = thread
 
 
-def loopback_selfcheck(server, payloads: dict[str, bytes], checks: dict):
+def loopback_selfcheck(server, payloads: dict[str, bytes], checks: dict, *, timeout=None):
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     for route in ("/manifest.json", "/velopack/releases.win.json"):
         request = urllib.request.Request(f"http://127.0.0.1:{server.server_port}{route}?_t=synthetic",
                                           headers={"X-CostFlow-Diagnostic-Selfcheck": "1"})
-        with opener.open(request, timeout=2) as response:
+        seconds = 2 if timeout is None else min(2, timeout())
+        if not 0 < seconds <= 2:
+            raise RuntimeError("Loopback selfcheck budget exhausted")
+        with opener.open(request, timeout=seconds) as response:
             actual = response.read(65537)
             require_infrastructure(checks, "loopback.selfcheck", response.status == 200 and actual == payloads[route],
                                    payload_bytes=len(actual), hash_matches=actual == payloads[route], bound_loopback=True)
