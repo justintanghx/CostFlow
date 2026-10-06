@@ -507,11 +507,15 @@ guards. Another already available private target is possible only with its own
 explicit data-movement scope; CI/developer executors cannot receive real backups
 under this approval. Do not add an instance, storage, grant or paid resource.
 
-Offline verification on Python3.13.7 passed36 checks against the **unchanged**
-worksheet/decode/component-budget validators: all three exact thresholds,
+**Historical proposal evidence:** Python3.13.7 passed36 offline checks against
+the90630da runtime and c1624877 proposal, whose helper reserve was384MiB and
+memory thresholds were1984/2240/2496MiB. Its worksheet/decode/component-budget
+validators were unchanged: those three exact thresholds,
 one-byte-below memory/root/swap rejection, stale/unknown/oversize/source-change
-blocks and decode ceilings. All five runtime dependencies parse as Python3.10
-and total290,787bytes. These are arithmetic/schema checks, not host, cgroup,
+blocks and decode ceilings. Those five baseline dependencies parse as Python3.10
+and total290,787bytes. This retained receipt does not verify the revised
+704MiB reserve or2304/2560/2816MiB table; the current493-test suite is recorded
+above. These are arithmetic/schema checks, not host, cgroup,
 I/O, PostgreSQL or real-backup qualification. The private safe receipt SHA is
 `9ff48462bc430bb040e208f04db063d80de616a40c49b7af3e9e5df7be2db27f`;
 `approval_received`, `execution_performed`, `restore_admitted` and receiver/
