@@ -1,0 +1,436 @@
+{
+  "admission": {
+    "SDK_and_images_container_cleanup_stages_both_required": true,
+    "SDK_capacity_deadline_expression": "min(capacity_started+110, existing_absolute_deadline-1170-10)",
+    "SDK_capacity_finalizer_readonly_no_resume": true,
+    "SDK_capacity_shared_deadline_max_seconds": 110,
+    "SDK_cleanup_types": [
+      "directory",
+      "regular_single_link_file",
+      "literal_single_link_symlink"
+    ],
+    "SDK_current_stat_and_diskusage_required": true,
+    "SDK_deletion": "existing_symlink_resistant_shutil_rmtree_dir_fd_or_literal_unlink",
+    "SDK_expected_remaining_direct_namespace_required": true,
+    "SDK_family_names_are_classification_only": true,
+    "SDK_finalization_reserve_seconds": 10,
+    "SDK_historical_sizes_are_credit": false,
+    "SDK_metadata_scan": "stdlib_fwalk_stat_only_with_fresh_namespace_and_directory_count_completeness",
+    "SDK_no_whole_tree_identity_or_FD_inventory": true,
+    "SDK_pending_capture_blocks_runtime_and_terminal_success": true,
+    "SDK_root_enumeration_max_entries_including_capture": 66,
+    "SDK_snapshot_direct_children_limit": 64,
+    "SDK_snapshot_metadata_bytes": 16384,
+    "SDK_snapshot_reserved_tail_bytes": 2048,
+    "SDK_streaming_maximum_depth": 128,
+    "SDK_subset_ordering_hint": [
+      "ndk",
+      "build-tools",
+      "extras"
+    ],
+    "SDK_unselected_recursive_traversal": false,
+    "SDK_unused_source_commit": "53044c1bd3c1dcb22df6f367e06d5e6de28e6fe2",
+    "SDK_unused_source_tree": "30918ba1fef008d296b4b1c761b3034cabc52230",
+    "actual_postcleanup_readback_required": true,
+    "android_and_sdk_roots_preserved": true,
+    "before_pg_required_root_bytes": 21474836480,
+    "before_pg_required_seconds_remaining": 1170,
+    "canonical_inventory_only_tool_limits_unchanged": {
+      "maximum_entries": 30000,
+      "pending_FDs": 256
+    },
+    "capacity_runs_after_bootstrap": true,
+    "cleanup_path_argument": false,
+    "complete_cpu_hierarchy_required": true,
+    "effective_cpu_required_millicores": 2000,
+    "effective_memory_required_bytes": 4764729344,
+    "native_test_kernel_limits": {
+      "address_space_bytes": 268435456,
+      "alarm_seconds": 60,
+      "open_fds": 256
+    },
+    "no_core_permission_device_mount_type_identity_bypass": true,
+    "post_bootstrap_target_bytes": 21541945344,
+    "post_pg_root_required_bytes": 13958643712,
+    "predelete_conservative_prediction_required": true,
+    "python": "3.13.7",
+    "root_floor_bytes": 8589934592,
+    "runtime_root_required_bytes": 9663676416,
+    "sdk_controller_hard_address_space_bytes": 268435456,
+    "sdk_path": "/usr/local/lib/android/sdk",
+    "separate_phase_growth_gib": [
+      5,
+      5,
+      1,
+      1
+    ],
+    "successful_bootstrap_marker": "CF_BOOTSTRAP_COMPLETED=true",
+    "sufficient_capacity_skips_all_sdk_access": true,
+    "workflow_capacity_timeout_minutes": 2
+  },
+  "budget": {
+    "allocation_is_official_balance": false,
+    "automatic30_unit_ceiling_reduction_per_attempt": false,
+    "budget_evidence_sha256": "327ffc2f040da3465fcd672d80bff667cc8bce8b315665050c94500cefca14c2",
+    "budget_receipt_sha256": "f45be0223dfd969c0ac7b1f6931b2439d4acb7a797dec6be774e28e167952d9c",
+    "budget_reviewed_at_utc": "2026-10-06T04:07:12Z",
+    "completed_actuals": [
+      {
+        "already_counted_in_parent_shared_ledger": true,
+        "artifact_bytes": 3910,
+        "job_seconds": 367,
+        "parent_supplied_actual_units": 7,
+        "replaces_prior_reserved_artifact_bytes_once": 2097152,
+        "replaces_prior_reserved_units_once": 25,
+        "result": "failure",
+        "run_id": 37405593456,
+        "workstream": "D"
+      },
+      {
+        "already_counted_in_parent_shared_ledger": true,
+        "artifact_bytes": 197132509,
+        "job_seconds": 512,
+        "parent_supplied_actual_units": 18,
+        "replaces_prior_reserved_artifact_bytes_once": 249561088,
+        "replaces_prior_reserved_units_once": 80,
+        "result": "success",
+        "run_id": 37404489708,
+        "runner_os": "Windows",
+        "workstream": "V5"
+      },
+      {
+        "already_counted_in_parent_shared_ledger": true,
+        "artifact_bytes": 3323,
+        "job_seconds": 356,
+        "parent_supplied_actual_units": 6,
+        "replaces_prior_reserved_artifact_bytes_once": 2097152,
+        "replaces_prior_reserved_units_once": 25,
+        "result": "failure",
+        "run_id": 37409829347,
+        "workstream": "D"
+      }
+    ],
+    "freshness_cutoff_utc": "2026-10-06T05:07:12Z",
+    "future_V5_producer_reserved_artifact_bytes": 0,
+    "future_V5_producer_reserved_units": 0,
+    "included_artifact_allowance_bytes": 2097152,
+    "included_units_ceiling_decimal": "200",
+    "latest_full25minute_actual_job_entry_utc": "2026-10-06T04:42:12Z",
+    "ledger_mutated_by_D": false,
+    "new_reservation_rows_created_by_D": 0,
+    "official_remaining_units_decimal": "569.3",
+    "other_parent_ledger_rows_not_recomputed_or_changed": true,
+    "posted_usage_historical_actuals_not_subtracted_again_from_input200": true,
+    "projection_after_single_future_D_units": 175,
+    "projection_protected_sign_units": 70,
+    "projection_unassigned_cushion_units": 105,
+    "prospective_D_reservation_count": 1,
+    "prospective_D_reserved_artifact_bytes": 2097152,
+    "prospective_D_reserved_units": 25,
+    "protected_sign70_not_presubtracted_from_input200": true,
+    "retained_sign_reservation_count": 1,
+    "retained_sign_units": 70,
+    "review_clock_not_packet_creation_time": true,
+    "sole_parent_ledger_is_authority": true,
+    "sole_parent_ledger_must_be_rechecked_immediately_before_launch": true,
+    "source_mode": "parent-reconciled completed D356s/6 units/3323B replaces preceding D25/2MiB once; older D/V5 actuals already accounted once; one prospective D25/2MiB plus one retained sign70; no future producer80; alloc200 unchanged",
+    "submission_is_not_actual_job_entry": true
+  },
+  "budget_receipt_file": "budget-receipt.json",
+  "cleanup_contract": {
+    "absolute_gate_deadline_seconds": 1440,
+    "cleanup_phase_seconds": 90,
+    "command_finish_expression": "min(shared_cleanup_deadline - 4, now + 30)",
+    "job_timeout_seconds": 1500,
+    "literal_owned_plan_owner_reference_child_order_and_baseline_residual_assertions_unchanged": true,
+    "no_force_no_prune": true,
+    "nonzero_conflict_not_retried": true,
+    "per_command_finalization_reserve_seconds": 4,
+    "per_owned_image_rm_seconds": 30,
+    "recovery_complete_does_not_promote_failed_status": true,
+    "recovery_uses_existing_bounded_safe_runtime_metadata": true
+  },
+  "construction_bindings": [
+    {
+      "commit": "b636370569fe572a29279fad7b61880199124396",
+      "git_blob": "fc7b09468b9a087ea94e36fe0ef5b413d8c4f4ad",
+      "path": ".github/workflows/ten-service-cloud-rehearsal.yml",
+      "sha256": "c5768603ca46a399dfbdb565b737646b781883d607c4e7081d34e7da3fe5f4c7"
+    },
+    {
+      "commit": "b636370569fe572a29279fad7b61880199124396",
+      "git_blob": "8b54e336599f29cd68a5fd2d089ab3254d4f3708",
+      "path": "scripts/ten_service_cloud_ci.py",
+      "sha256": "5284c74c78a1fb542c5eaf0d56009d5909c1a332df275a3e2eb5c20d64001ed5"
+    },
+    {
+      "commit": "b636370569fe572a29279fad7b61880199124396",
+      "git_blob": "a7aa27efb65c09e041f266a3eaee2fa0e438a931",
+      "path": "scripts/storage_lifecycle_audit.py",
+      "sha256": "b9a43c05e9d8736d7f8072f12901a7351e9b523b21148a65b550c44e69520c30"
+    }
+  ],
+  "construction_commit": "b636370569fe572a29279fad7b61880199124396",
+  "construction_tree": "9e1ba090e75415b5fbeaf240bde940a1cb189b2f",
+  "created_at_utc": "2026-10-06T04:09:07.059193+00:00",
+  "dispatch_from_documentation_branch": false,
+  "dispatch_full_ref": "refs/heads/prep/cloud-ten-cleanup-wait-code-20261006",
+  "dispatch_ref": "prep/cloud-ten-cleanup-wait-code-20261006",
+  "documentation_branch": "prep/cloud-ten-b636-budget-packet-20261006",
+  "external_images": [
+    {
+      "expected_config_id": "sha256:8613ba8eab946dff6674a2db6aab75b80aa101da39035fe20f62b0c7591ab35d",
+      "immutable_ref": "supabase/postgres@sha256:af083ef64d0408c8f098ee6f5c364a59b26f36fbc0f3a334a62c5c1d57362e9b",
+      "platform": "linux/amd64",
+      "service": "db"
+    },
+    {
+      "expected_config_id": "sha256:369913f15697d0b2f41fd556ce39f6f979512649f40c2e2e1abf4ed03b5591e7",
+      "immutable_ref": "supabase/gotrue@sha256:385184459f57569c54c25209f51f3b2be99ddd7c4ce9e3555b5d3eea8447b7cf",
+      "platform": "linux/amd64",
+      "service": "auth"
+    },
+    {
+      "expected_config_id": "sha256:d2ccf3dc8b789c7afd999c1290e119a19a3ade5512586a6b1a83b2f0c4c6e62a",
+      "immutable_ref": "kong/kong@sha256:6addf50e6bd8d578314cb9ce4f2d2d1e3781d2edecef59f707e00c6e05d384f5",
+      "platform": "linux/amd64",
+      "service": "kong"
+    },
+    {
+      "expected_config_id": "sha256:f4cf0696ca63f31ea41adfe8f49fd2977ea8708a6153c218180713d64669586d",
+      "immutable_ref": "postgrest/postgrest@sha256:54000f24847d01a2c2302e0041cf0618b875c57fb48507d743cfa9aaa50bf43c",
+      "platform": "linux/amd64",
+      "service": "rest"
+    },
+    {
+      "expected_config_id": "sha256:992c366444f204bd97d05abbb0cc62d0c60bbe702dfeb2175e95cd2e46756b25",
+      "immutable_ref": "supabase/supavisor@sha256:31c2f05b13b11069660fdfae2f6cfd37b509748d2710aca121cfee8b16cb8b07",
+      "platform": "linux/amd64",
+      "service": "supavisor"
+    },
+    {
+      "expected_config_id": "sha256:5bf8cf1bb031eb18d0ad53aa07efe45199a2c5818f152883ad80e1c45c64362d",
+      "immutable_ref": "python@sha256:3dd7cc108ec1493442514f5c2a871af6af0ec31d768ff6e378a93340c3b3db5f",
+      "platform": "linux/amd64",
+      "service": "python_base_1"
+    },
+    {
+      "expected_config_id": "sha256:414a398990af718f018ff9c23cea0e7489b7986eb54f2b1d7cc874c99ebc7364",
+      "immutable_ref": "python@sha256:02108f5d322dd89f1c9e552442c25acb0543dfdbc455693a5599624f20d9155d",
+      "platform": "linux/amd64",
+      "service": "python_base_2"
+    }
+  ],
+  "fresh_budget_evidence_file": "fresh-budget-evidence.json",
+  "health_contract": {
+    "actual_status_recorded_not_fabricated": true,
+    "arbitrary_2xx_accepted": false,
+    "diagnostics_survive_receipt_recovery_and_stdout": true,
+    "last_http_status_preserved_after_transport_failure": true,
+    "other_five_exact_success": 200,
+    "public_probe_identity": "fixed check/service/port/relative route from bound source literal",
+    "supavisor_exact_success": 204,
+    "typed_last_transport_exception_without_text": true
+  },
+  "helper_byte_bindings": {
+    "busybox": "f3547b3d78d08a028a4833ddb83b77cf012838c078bfd2b76355f53d1d8bba62",
+    "ld-musl-x86_64.so.1": "99eab0629ed5e6bc258bea735a128d1de30c5a8b52f39eed4919452d03c6c4ee"
+  },
+  "independent_review": {
+    "C70_not_added_to_D98_as_unique_new_cases": true,
+    "C_failed": 0,
+    "C_independent_focused_passed": 70,
+    "C_skipped": 0,
+    "D_binding_repeated_cases_passed": 3,
+    "D_passing_case_executions": 101,
+    "D_sealed_failed": 0,
+    "D_sealed_skipped": 0,
+    "D_sealed_unique_cases_passed": 98,
+    "D_tests_not_repeated_for_packet": true,
+    "absolute_gate_deadline_seconds": 1440,
+    "all_contract_ref_and_S_T_K_checks_passed": true,
+    "cleanup_phase_seconds": 90,
+    "command_finish_expression": "min(shared_cleanup_deadline - 4, now + 30)",
+    "construction_commit": "b636370569fe572a29279fad7b61880199124396",
+    "construction_tree": "9e1ba090e75415b5fbeaf240bde940a1cb189b2f",
+    "evidence_sha256": "0fd80625635c1e42f335955c8828381e38c37243f880ae1b59784c7d89006c6c",
+    "foreign_reference_baseline_and_remaining_assertions_preserved": true,
+    "job_timeout_seconds": 1500,
+    "new_packet_not_full_native_runtime_qualification": true,
+    "parent_confirmed": true,
+    "recovery_complete_does_not_promote_failed_qualification": true,
+    "review_file_read_by_D": false,
+    "review_not_repeated": true,
+    "source_commit": "53044c1bd3c1dcb22df6f367e06d5e6de28e6fe2",
+    "source_tree": "30918ba1fef008d296b4b1c761b3034cabc52230"
+  },
+  "inputs_file": "inputs.json",
+  "output_caps": {
+    "artifact_compression_level": 9,
+    "artifact_payload_files": [
+      "summary.json"
+    ],
+    "artifact_reserved_included_bytes": 2097152,
+    "artifact_retention_days": 1,
+    "bootstrap_job_logs_are_not_subject_to_artifact64KiB_cap": true,
+    "early_docker_stderr_bytes": 65536,
+    "early_docker_stdout_bytes": 65536,
+    "final_public_payload_bytes": 65536,
+    "git_archive_private_output_strictly_below_bytes": 67108864,
+    "ordinary_docker_combined_private_output_strictly_below_bytes": 65536,
+    "original_Docker_error_structure_max_characters": 1024,
+    "owned_State_Error_structure_max_characters": 1024,
+    "production_dump_or_sdk_leaf_manifest_allowed": false,
+    "public_receipt_writer_bytes": 49152
+  },
+  "qualification": {
+    "native_exact_image_qualified": false,
+    "native_ten_service_qualified": false,
+    "production_recovery_qualified": false
+  },
+  "remaining_owner_items": [
+    "Use sole parent ledger: completed latest D356s/6 units/3323B replaces preceding25/2MiB reservation once; older D/V5 actuals already accounted. Do not debit actuals again.",
+    "Keep exactly one prospective D25/2MiB and one retained sign70 inside alloc200; no future V5 producer80/238MiB row.",
+    "Use prep/cloud-ten-cleanup-wait-code-20261006 whose remote HEAD and construction_sha equal b636370569fe572a29279fad7b61880199124396; documentation branch is evidence only.",
+    "Immediately recheck sole ledger, exact remote ref/head/tree, unchanged workflow and actual job-entry clock before any existing-authority owner launch.",
+    "Actual job entry must be at or before 2026-10-06T04:42:12Z; submission time alone is insufficient.",
+    "Evidence expires 2026-10-06T05:07:12Z; retain full25-minute window.",
+    "Retain conservative stage244973077/active254088602 plus historical31846224; active-plus-history upper bound285934826, no expired/deleted release credit. Stage is a subset of active.",
+    "Sign189MiB is an unexecuted draft; not current active storage and not stacked with legacy240MiB."
+  ],
+  "repository": "justintanghx/CostFlow",
+  "repository_artifact_observation": {
+    "D_enumeration_performed": false,
+    "GB_hours_not_current_bytes": true,
+    "all_completed_D_and_V5_artifacts_already_inside_rolling_totals": true,
+    "completed_actual_artifacts_not_added_again": true,
+    "conservative_active_plus_historical_upper_bound_bytes": 285934826,
+    "conservative_rolling_active_bytes_retained": 254088602,
+    "conservative_rolling_stage_bytes_retained": 244973077,
+    "expired_or_deleted_history_not_release_or_provider_credit": true,
+    "fresh_full_enumeration_supplied_for_this_packet": false,
+    "future_sign_draft_not_current_active_bytes": true,
+    "future_sign_output_draft_bytes": 198180864,
+    "future_sign_output_draft_executed": false,
+    "latest_D356s_6units_3323B_already_inside_rolling_totals": true,
+    "legacy_sign_240MiB_not_added_as_second_reservation": true,
+    "lower_fresh_enumeration_not_released_or_credited": true,
+    "no_future_V5_238MiB_reservation": true,
+    "official_storage_free_bytes_not_invented": true,
+    "older_deletion_history_upper_bound_bytes": 31846224,
+    "parent_supplied": true,
+    "prospective_D_artifact_allowance_bytes": 2097152,
+    "rolling_totals_source": "parent latest conservative ledger totals after completed run37409829347; no fresh enumeration count/time supplied",
+    "stage_is_subset_of_active": true
+  },
+  "runner": {
+    "absolute_deadline_seconds_from_existing_gate": 1440,
+    "arch": "X64",
+    "attempt": 1,
+    "concurrency_group": "costflow-manual-ten-service-cloud",
+    "environment": "github-hosted",
+    "event": "workflow_dispatch",
+    "job": "postgres-linux",
+    "job_timeout_minutes": 25,
+    "label": "ubuntu-24.04",
+    "max_incremental_usd": 0,
+    "os": "Linux"
+  },
+  "schema": "costflow.ten_reviewed.single_dispatch_packet.v1",
+  "scope": {
+    "actions_dispatches_by_D": 0,
+    "code_or_workflow_changes": false,
+    "dispatch_owner": "Parent through existing owner browser; packet does not execute or create new dispatch authority",
+    "ledger_mutated_by_D": false,
+    "main_or_integration_refs_modified": false,
+    "new_D_reservation_rows_created_by_D": 0,
+    "new_user_permission_requested": false,
+    "permission_changes": false,
+    "production_calls": 0,
+    "tests_repeated": false
+  },
+  "session_contract": {
+    "all11_seed_session_columns_unchanged": true,
+    "canonical_RLS_and_two_policy_definitions_verified": true,
+    "current_protocol_session_revoked": true,
+    "current_protocol_session_rows": 1,
+    "new7_session_final_assertion_operands_required": true,
+    "operator_users_minimum": 2,
+    "original11_protocol_final_assertion_operands_preserved": true,
+    "private_owned_current_protocol_user_session_binding_required": true,
+    "public_SQL_diagnostics_fixed_bounded_counts_and_boolean_only": true,
+    "runtime_revocation_UPDATE_and_required_SELECT_allowed": true,
+    "runtime_session_INSERT_DELETE_identity_UPDATE_denied": true,
+    "seed_session_rows": 2,
+    "total_session_rows": 3,
+    "verified_totp_factors": 1
+  },
+  "source_bindings": [
+    {
+      "commit": "53044c1bd3c1dcb22df6f367e06d5e6de28e6fe2",
+      "git_blob": "8088054eda7476d957c6c1a5b161979f1fa1bcc0",
+      "path": "scripts/phase9_synthetic_api_rehearsal.py",
+      "sha256": "695f061bf242e165de32c910a44d41ac6e8c2022e5063bcec7a5f64d1d44d55e"
+    },
+    {
+      "commit": "53044c1bd3c1dcb22df6f367e06d5e6de28e6fe2",
+      "git_blob": "c29c4a25021fcf0d0db0dda9b0337245a669d70f",
+      "path": "scripts/real_auth_recovery.py",
+      "sha256": "bb20f60ed04e45aa84024ceee97df28563e0f99d5f41c052b792a23d12881093"
+    },
+    {
+      "commit": "53044c1bd3c1dcb22df6f367e06d5e6de28e6fe2",
+      "git_blob": "4341e6969cd0aef7c515e19f03ebc5be34a97107",
+      "path": "scripts/real_auth_stack.py",
+      "sha256": "c6546e3ae69010808d26aa58287c9710f630df5f6f06d658cabb5da83ad2a9b4"
+    },
+    {
+      "commit": "53044c1bd3c1dcb22df6f367e06d5e6de28e6fe2",
+      "git_blob": "509fc78ca84f33bd1b932b57b963fab2dee5cbfa",
+      "path": "scripts/real_auth_rehearsal.py",
+      "sha256": "9ef60c894a9743155141444e9b09e82dfe461bc2b1cc81e105dfd4f03bd4c2f9"
+    },
+    {
+      "commit": "53044c1bd3c1dcb22df6f367e06d5e6de28e6fe2",
+      "git_blob": "312edfe1820e763cd0ba20d2281614c2dee0ed58",
+      "path": "scripts/phase9_synthetic_migration_rehearsal.py",
+      "sha256": "6b1abea07d94aba0af5434a03066db5c81191a846366a36b8163cf372da441b2"
+    },
+    {
+      "commit": "53044c1bd3c1dcb22df6f367e06d5e6de28e6fe2",
+      "git_blob": "59ee8417d7f9617ece027c7fa10612af56c9cfe7",
+      "path": "scripts/ten_service_cloud_ci.py",
+      "sha256": "5122d8d365b855fcf11b09257a55f41c3680b1f65e3fd7eb047d5f8707ce3a7e"
+    },
+    {
+      "commit": "53044c1bd3c1dcb22df6f367e06d5e6de28e6fe2",
+      "git_blob": "e8636bc6eeebc28d8c877a999ed6223e0e217f6f",
+      "path": "docs/rehearsal/ten-service-runner-admission-20261005/image-metadata.json",
+      "sha256": "ac4e0d8fa568291285b95bed93267fd69e9101c54a536703b1ab0918b0346822"
+    },
+    {
+      "commit": "53044c1bd3c1dcb22df6f367e06d5e6de28e6fe2",
+      "git_blob": "7decb25793f7b4eb8da9075fae6bc10b3a080898",
+      "path": "tests/test_business_api_postgres_roundtrip.py",
+      "sha256": "2e75ee7faa841f6d3bfa8b1038742396184a9b5b2213f127310f99d3a875c5d9"
+    },
+    {
+      "commit": "53044c1bd3c1dcb22df6f367e06d5e6de28e6fe2",
+      "git_blob": "7856df8d06881efef0e4f0292d1e206fddc8b054",
+      "path": "admin_service/schema.sql",
+      "sha256": "bf984548c8e92107e24340672d341b8d29c4d4befa512e5d10b1cfa0f6357bcb"
+    }
+  ],
+  "source_commit": "53044c1bd3c1dcb22df6f367e06d5e6de28e6fe2",
+  "source_tree": "30918ba1fef008d296b4b1c761b3034cabc52230",
+  "worker_retention_contract": {
+    "SQL_and_provider_total": "50.00",
+    "retention_old_current_audit": [
+      0,
+      1,
+      1
+    ],
+    "strict_AI_workers": 2,
+    "unchanged": true
+  }
+}
