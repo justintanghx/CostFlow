@@ -676,7 +676,13 @@ def prepare_payload_context(binding: dict, archive_path: Path, destination: Path
         if unsigned['source'] != binding['source']:
             raise PayloadReadbackError("receipt-binding", 'Signing source/request/cross-hash scope differs',
                                        receipt_check='RB05-02', receipt_role='unsigned_manifest')
-        if normalized['source'] != binding['source']:
+        # The fixed-signing inventory has the producer's exact two-field source;
+        # the other authenticated receipts retain the complete runtime profile.
+        if (type(normalized.get("source")) is not dict
+                or set(normalized["source"]) != {"commit", "tree"}
+                or any(type(value) is not str or re.fullmatch(r"[0-9a-f]{40}", value) is None
+                       for value in normalized["source"].values())
+                or normalized["source"] != {key: binding["source"][key] for key in ("commit", "tree")}):
             raise PayloadReadbackError("receipt-binding", 'Signing source/request/cross-hash scope differs',
                                        receipt_check='RB05-03', receipt_role='normalized_input')
         if policy['source'] != binding['source']:

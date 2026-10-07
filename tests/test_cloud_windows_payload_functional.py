@@ -44,6 +44,9 @@ def synthetic_intake(tmp_path, monkeypatch):
             return hashlib.sha256(encode(documents[name])).hexdigest()
         for name in ("readback.json", "unsigned-manifest.json", "normalized-input.json", "result.json", "request-policy.json"):
             documents[name]["source"] = source
+        # Original fixed V6 normalized_inventory contract (owner's immutable
+        # browser source readback): only commit/tree, unlike the runtime profile.
+        documents["normalized-input.json"]["source"] = {key: source[key] for key in ("commit", "tree")}
         for name in ("unsigned-manifest.json", "normalized-input.json"):
             documents[name].update(files=unsigned, sign_targets=["CostFlow.exe"])
         binding["unsigned_build_request"]["inventory_sha256"] = qa.payload_canonical_sha256(unsigned)

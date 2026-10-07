@@ -42,7 +42,7 @@ def sha(raw):
     return hashlib.sha256(raw).hexdigest()
 
 
-def mutate(entry, check, role, monkeypatch):
+def mutate(entry, check, role, monkeypatch, *, change_documents=None):
     """Rebind only fake byte indexes, preserving all preceding synthetic predicates."""
     binding = entry.binding
     if check.startswith("RB01"):
@@ -87,6 +87,8 @@ def mutate(entry, check, role, monkeypatch):
     elif check in {"RB06-08", "RB06-09", "RB06-10"}:
         field = {"RB06-08": "passed", "RB06-09": "cleanup_confirmed", "RB06-10": "cleanup_qualified"}[check]
         docs[name][field] = READBACK_SECRET
+    if change_documents is not None:
+        change_documents(docs)
     unsigned_sha = sha(encode(docs["unsigned-manifest.json"]))
     for target, field, skip in (("readback.json", "unsigned_manifest_sha256", "RB05-07"),
                               ("result.json", "unsigned_manifest_sha256", "RB05-08"),
