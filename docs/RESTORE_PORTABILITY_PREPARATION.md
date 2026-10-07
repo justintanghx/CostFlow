@@ -1,5 +1,18 @@
 # Restore portability preparation
 
+Current-source migration status and evidence are in the
+[single acceptance checklist](CLOUD_CHAIN_PENDING_20261003.md#migration-acceptance-checklist).
+For `b882265acc430ed379bfb044cc3cc3f8bac5f5e0`, product is `2.4.7-rc.1`, but
+the retained restore CLI, application gate and staging binding accept only
+`2.2.2`/`2.4.6` and default to `2.2.2`. **Current-product application restore
+is blocked by that identity gap.** Do not relabel the product or reuse a
+historical release binding to bypass it. The
+[source-pinned operating page](https://github.com/justintanghx/CostFlow/blob/b882265acc430ed379bfb044cc3cc3f8bac5f5e0/docs/RESTORE_PORTABILITY_PREPARATION.md)
+and the historical contracts below do not constitute current restore acceptance.
+Reviewed identity support, actual complete backup/source oracle, isolated target
+and real application readback remain required; this docs task performs none of
+those operations.
+
 This preparation audit starts from integration commit
 `2c56322e67256647ccafb540c9e614921fdba4b3`, tree
 `cc3b9b1dcf2fbe2cf9c9df61159754c96d8e9130`. It concerns the retained
@@ -18,11 +31,11 @@ production rollback procedure. See the recovery section of
 [CLOUD_REGRESSION_RESTORE_NEXT.md](CLOUD_REGRESSION_RESTORE_NEXT.md) and
 [CLOUD_QUALIFICATION_NEXT.md](CLOUD_QUALIFICATION_NEXT.md#p2打包安装升级和恢复).
 
-The current release path requires explicit `--release-version 2.4.6`, the existing
-isolated-target binding, and `--migration-rehearsal current-snapshot-086` on the
+The historical 2.4.6 release path requires explicit `--release-version 2.4.6`,
+the existing isolated-target binding, and `--migration-rehearsal current-snapshot-086` on the
 application gate. The restore CLI still defaults to historical 2.2.2; omitting
-the current identity cannot qualify a current restore. Leave the existing
-binding, owner/ACL preservation and current application gate checks intact.
+the explicit historical identity cannot qualify that historical restore. Leave
+the existing binding, owner/ACL preservation and application gate checks intact.
 
 ## Inputs that must be ready before a real restore
 
@@ -288,7 +301,7 @@ target. The operator must supply a measured disk budget and stop on drift/OOM,
 timeout, loss of routing isolation or unavailable controls. No new ten-container
 target or restore load is admitted to production by its05:38 sample.
 
-Current restore uses `--release-version 2.4.6`, preserves owners/ACLs and requires
+Historical 2.4.6 restore uses `--release-version 2.4.6`, preserves owners/ACLs and requires
 the existing `current-snapshot-086` application/migration rehearsal. It is not a
 generic schema downgrade. Production deploy reuses `phase9_business_api_deploy.py`
 and `production_deploy_gate.py`: fresh≤10minute live evidence;15GiB root free,
@@ -311,7 +324,7 @@ and preceding images, prove old readiness, then restore approved ingress last.
 After public writes resume, automatic DB cutback is forbidden: preserve the
 current database and use reviewed forward repair or a separately approved
 reconciliation. The historical `phase9_production_rollback_binding.py` emits a
-2.2.2 binding and must not be reused as current2.4.6 rollback authority. The
+2.2.2 binding and must not be reused as historical2.4.6 rollback authority. The
 current deploy entry's release-specific rollback is the retained path. Any
 uncertain rollback keeps ingress closed and retains both states for the owner.
 

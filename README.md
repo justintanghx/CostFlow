@@ -46,6 +46,14 @@ python -m costflow
 
 ## 开发
 
+For the current cloud migration, start with the
+[source-pinned rebuild route and acceptance checklist](docs/CLOUD_CHAIN_PENDING_20261003.md#migration-acceptance-checklist).
+The `docs/cloud-construction-handoff-20261006` branch carries the handoff;
+rebuild source is fixed at `b882265acc430ed379bfb044cc3cc3f8bac5f5e0` on
+`cloud/unqualified-tat-linux-a-integration-20261006`. Use its locked setup and
+doctor, rather than the older runtime files colocated with this docs branch.
+The generic developer commands below retain their original scope.
+
 安装开发依赖、启用 git 提交前检查，并运行一键质量门：
 
 ```bash
@@ -69,7 +77,10 @@ git add docs/SYMBOLS.md docs/DEVELOPMENT.md
 4. `gen_docs --check`：确认自动文档与当前代码一致（过期则失败，需先运行上一条命令）
 5. `ruff`（advisory）：报告仓库其余历史 lint 债务
 
-Push 到 GitHub 时，[`.github/workflows/ci.yml`](.github/workflows/ci.yml) 会跑相同检查。pre-commit 与 CI 的配置在仓库内，换 IDE 或 AI 模型仍然有效。
+CI runs only for events/branches selected by the
+[source-pinned workflow](https://github.com/justintanghx/CostFlow/blob/b882265acc430ed379bfb044cc3cc3f8bac5f5e0/.github/workflows/ci.yml).
+Publication of this docs branch does not match its push filters. The retained
+pre-commit and CI configuration remain in Git.
 
 测试默认以无头模式运行（`QT_QPA_PLATFORM=offscreen`，在 `tests/conftest.py` 中设置），并对 Playwright / 网络 / xlwings / keyring 做 mock，因此不会真正打开浏览器或访问网络。
 

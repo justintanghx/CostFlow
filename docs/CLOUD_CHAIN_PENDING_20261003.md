@@ -4,6 +4,67 @@
 
 ## Current terminal — 2026-10-06
 
+<a id="migration-acceptance-checklist"></a>
+
+### Migration handoff: exact rebuild entry and remaining acceptance
+
+The source for this handoff is
+[`b882265acc430ed379bfb044cc3cc3f8bac5f5e0`](https://github.com/justintanghx/CostFlow/tree/b882265acc430ed379bfb044cc3cc3f8bac5f5e0),
+tree `d6fc1ae9301c76e221a048baaad35c4e4d17c302`, on
+`cloud/unqualified-tat-linux-a-integration-20261006`. Remote Git readback still
+matches it. The documentation line extends `e3a8cf32` on the existing
+`docs/cloud-construction-handoff-20261006` branch; its colocated older runtime
+files are **not the rebuild source**. Read the source-pinned operating pages
+below instead of executing old commands from this documentation checkout.
+
+For a separately authorized fresh Linux task with Python **3.13.7**, use fresh
+checkout, venv and output paths. The following is the supported source selection
+and setup route, not a record that this task performed a cold install:
+
+```sh
+set -eu
+git clone --single-branch --branch cloud/unqualified-tat-linux-a-integration-20261006 https://github.com/justintanghx/CostFlow.git /workspace/CostFlow-migration-task
+cd /workspace/CostFlow-migration-task
+git rev-parse HEAD HEAD^{tree}
+test "$(git rev-parse HEAD)" = b882265acc430ed379bfb044cc3cc3f8bac5f5e0
+test "$(git rev-parse 'HEAD^{tree}')" = d6fc1ae9301c76e221a048baaad35c4e4d17c302
+test -z "$(git status --porcelain)"
+python -I -B scripts/cloud_dev.py setup --venv /workspace/CostFlow-migration-venv
+/workspace/CostFlow-migration-venv/bin/python -I -B scripts/cloud_dev.py doctor
+```
+
+Stop if a pin differs; do not reset an existing checkout or reuse an occupied
+venv/output directory. Setup verifies downloaded distribution hashes and ends
+with doctor. See the exact
+[development entry](https://github.com/justintanghx/CostFlow/blob/b882265acc430ed379bfb044cc3cc3f8bac5f5e0/docs/CLOUD_DEVELOPMENT.md)
+and [implementation](https://github.com/justintanghx/CostFlow/blob/b882265acc430ed379bfb044cc3cc3f8bac5f5e0/scripts/cloud_dev.py).
+Neither Git publication nor this command example advances the saved e7 workspace,
+its runtime/helper, or the published cloud environment.
+
+Acceptance is scoped to each row. File existence, a valid template and a
+successful offline audit do not supply an execution result.
+
+| Acceptance item | Concrete evidence and its limit | Minimum remaining gap |
+| --- | --- | --- |
+| GitHub source and handoff | Remote source head/tree above verified; original docs head `e3a8cf32` verified. All 162 relative file links in the eight audited source entry/operating pages resolve in that exact Git tree. | A new task must record its as-found source/tree/dirty state before repair; the command pin must match. This documentation checkout is not a runtime snapshot. |
+| Application dependencies | All seven SHA256 bindings in the [source lock manifest](https://github.com/justintanghx/CostFlow/blob/b882265acc430ed379bfb044cc3cc3f8bac5f5e0/requirements/cloud-locks.json) match. Development lock SHA256 `f9b3e560dcd1f62a1ddde8c8f61447a1dd33944b3c9725b8a3e249fa19163477`; build lock `bf8824b83da90e76b9bd4854d756d08ba3e85f934ffe13ca9ae529e83d500002`. Actual doctor on clean `b882265a` exits0: Python3.13.7,113 active locked requirements, zero mismatches, optional SDK absent, pip check passed. | On the new machine: exact Python/OS prerequisites, sufficient temporary disk, fresh hash-locked setup and doctor. This existing-venv check did not prove fresh downloads, package-file integrity or a cold install. |
+| Linux rebuild and startup | Combined `b882265a` already passed48 affected cases; the source A run passed902 parents plus193 subtests, as separately bound below. Archived Start at `95fda64d` passed53, with CPython reused. | New-machine setup/doctor plus the existing bounded smoke entry, with source-bound output and exit code. No current-source cold rebuild or automatic platform startup receipt exists; the old Start cannot qualify either. Do not repeat the complete CI for this docs correction. |
+| Server definition and deployment | [Runtime reference](https://github.com/justintanghx/CostFlow/blob/b882265acc430ed379bfb044cc3cc3f8bac5f5e0/deployment/server-reference/runtime.reference.json) SHA256 `a222a2af885b8270efe08ccca86eb0ccc6ab0ee0aa08ebded0e36e3176b0fd80`; offline validator exits0, `definition_valid=true`, `ready=false`, `execution_supported=false`, `production_parity=unverified`. Reference and recovery checks ran in retained `f3a99800`; all relevant script/reference inputs are byte-identical to `b882265a`. | Exact accepted prebuilt images/platform and source provenance, target configuration/mount mapping, measured capacity, then isolated startup/readback and rollback. Development container bases and production Dockerfiles still float; Admin/AI installation lacks complete transitive hash locks. The app lock does not close those image build paths. |
+| Backup coverage and custody | [Retained backup terminal](https://github.com/justintanghx/CostFlow/blob/b882265acc430ed379bfb044cc3cc3f8bac5f5e0/deployment/server-reference/BACKUP_TERMINAL.md) describes bounded failure/retention rules. Offline recovery audit exits0, covers10 services and reports `production_recovery_qualified=false`, `production_script_contents_observed=false`. Its existing eight private-evidence groups remain unresolved. | Actual accepted backup completion, source fingerprint/time/scope, all databases plus globals and non-database files, protected off-host bytes/hash readback and independently retained evidence. Repository plaintext single-database daily-copy behavior is not complete protected backup coverage. Reuse the existing external backup process; no second stack. |
+| Restore identity and execution | [Restore CLI](https://github.com/justintanghx/CostFlow/blob/b882265acc430ed379bfb044cc3cc3f8bac5f5e0/scripts/phase9_local_dump_restore.py) and [application gate](https://github.com/justintanghx/CostFlow/blob/b882265acc430ed379bfb044cc3cc3f8bac5f5e0/scripts/phase9_application_restore_gate.py) accept only `2.2.2`/`2.4.6`, default `2.2.2`; the [binding validator](https://github.com/justintanghx/CostFlow/blob/b882265acc430ed379bfb044cc3cc3f8bac5f5e0/scripts/staging_restore_binding.py) has the same boundary. Current product is `2.4.7-rc.1`. Synthetic ten-service success and carrier47/SDK31/tooling20 checks below remain scoped software/synthetic evidence. | Reviewed support and exact identity binding for the intended product before any current-product application restore; never relabel it `2.4.6`. Then an accepted source dump/full-coverage inventory, independent BUSINESS oracle, exact isolated target/budget and actual restore/readback/cleanup. No real restore passed in this task. |
+| Windows | B preparation `803086143880fc86c70a45ff360202067dacf42b` is visible at `cloud/windows-receipt-binding-v7-preparation-20261007`; it remains outside `b882265a`. Historical hosted tests/signing qualify only their recorded sources and payloads. | B retains its preparation. Current-source native Windows GUI, installation, upgrade/update, cancellation and rollback need actual source/asset-bound terminal observations. No cherry-pick, Windows-file edit or new Windows acceptance here. |
+| Rollback and migration | Archived synthetic migration rollback/reapply and exact owned cleanup retain their original source bindings. [Restore operating boundaries](https://github.com/justintanghx/CostFlow/blob/b882265acc430ed379bfb044cc3cc3f8bac5f5e0/docs/RESTORE_PORTABILITY_PREPARATION.md) describe the retained historical contracts. | Independently reviewed previous images/config/data checkpoint and compatibility, measured recovery result and application readback. Container cleanup and migration rollback are insufficient for service/data rollback acceptance. |
+| Portable evidence | Exact original source/run/JUnit/artifact hashes and reported expiry times remain below. No historical result was rerun or rebound. | Verify original raw evidence and binary custody before dependent acceptance; a source tree or digest cannot recreate expired artifact bytes. This task did not query current artifact availability or transfer custody. |
+
+The current-source offline server tool is SHA256
+`7d134ff38d1e0e5c7e9cd43f8b5903fe644cc74bd523fe0d76304a66ff10d5c7`.
+Its read-only definition/recovery checks perform no service startup or restore.
+Documentation fixes stay on the original docs line, with no new material
+directory, runtime/lock/workflow/policy change or activation merge. Existing
+workflow push filters exclude that docs branch. Main and all frozen source
+branches remain unchanged; no Actions, PR, release or production operation was
+performed. Windows, server deployment and real recovery are still unaccepted.
+
 ### Reviewed Linux A repair integrated — preparation source published
 
 The prepared descendant is published on

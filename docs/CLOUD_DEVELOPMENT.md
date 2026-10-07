@@ -1,5 +1,16 @@
 # GitHub 优先、仅云端执行的开发基础
 
+Current migration starts at the
+[exact rebuild entry and acceptance checklist](CLOUD_CHAIN_PENDING_20261003.md#migration-acceptance-checklist).
+Its selected source is `b882265acc430ed379bfb044cc3cc3f8bac5f5e0`, tree
+`d6fc1ae9301c76e221a048baaad35c4e4d17c302`; use the
+[source-pinned version of this operating page](https://github.com/justintanghx/CostFlow/blob/b882265acc430ed379bfb044cc3cc3f8bac5f5e0/docs/CLOUD_DEVELOPMENT.md).
+The separate docs branch contains earlier runtime files and the body below
+retains earlier development snapshots. In the selected source, setup ends with
+strict doctor: exact Python3.13.7, seven lock bindings,113 applicable locked
+requirements, optional SDK isolation and pip check. Old main identities,
+dependency descriptions and startup results below are not current-source proof.
+
 当前隔离基础状态以 [性能栈交接](CLOUD_PERFORMANCE_FOUNDATION.md) 和
 `.devcontainer/perf/foundation.json` 为准：run36858782580已通过真实Linux容器
 1k源行/1.5k叶行/四编辑器场景，75项计算任务全部成功，无跳过。

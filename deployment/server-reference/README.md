@@ -1,5 +1,18 @@
 # Parameterized server rebuild reference
 
+For the current migration, use the
+[single acceptance checklist](../../docs/CLOUD_CHAIN_PENDING_20261003.md#migration-acceptance-checklist)
+and the
+[source-pinned server operating page](https://github.com/justintanghx/CostFlow/blob/b882265acc430ed379bfb044cc3cc3f8bac5f5e0/deployment/server-reference/README.md).
+The corresponding
+[owner recovery page](https://github.com/justintanghx/CostFlow/blob/b882265acc430ed379bfb044cc3cc3f8bac5f5e0/deployment/server-reference/OWNER_RECOVERY_SETUP.md)
+exists in the source tree; it is absent from this older docs checkout and is not
+duplicated here. The body below is the earlier definition snapshot.
+Current source's offline validator and recovery audit both exit0, while
+`ready=false`, `execution_supported=false`, `production_parity=unverified` and
+`production_recovery_qualified=false` remain explicit. Synthetic startup does
+not qualify actual deployment, complete backup coverage or real restore.
+
 This repository now carries the runtime definition inputs for the observed
 five-service Supabase core and CostFlow's Business, Admin, AI, projection and
 retention services. `runtime.reference.json` is an **inert definition**, not
