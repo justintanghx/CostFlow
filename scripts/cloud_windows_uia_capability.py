@@ -47,6 +47,20 @@ CODES = {"host-rejected", "source-rejected", "runtime-rejected", "tool-rejected"
 REPORT_CAP = 16 * 1024  # Reserve the rest of the <=1 MiB artifact for its transport wrapper.
 BOOTSTRAP = ("import runpy,sys;sys.path.append(sys.argv.pop(1));sys.argv.pop(0);"
              "runpy.run_path(sys.argv[0],run_name='__main__')")
+# Fixed public, redirected-console output of WinAppCli v0.7.0, commit 2fdd020c.
+# BannerHelper / FirstRunService / TextWriterLogger; never an arbitrary log prefix.
+WINAPP_FIRST_RUN = r"""
+           _                                 _ _
+ __      _(_)_ __   __ _ _ __  _ __      ___| (_)
+ \ \ /\ / / | '_ \ / _` | '_ \| '_ \    / __| | |
+  \ V  V /| | | | | (_| | |_) | |_) |  | (__| | |
+   \_/\_/ |_|_| |_|\__,_| .__/| .__/    \___|_|_|
+                        |_|   |_|
+ Windows App Development CLI - Version 0.7.0
+ Welcome to the Windows App Development CLI! By using this tool, you agree to the collection of anonymous usage data to help improve the product. You can read the full privacy policy at https://go.microsoft.com/fwlink/?LinkId=521839
+ You can opt out of telemetry by setting the WINAPP_CLI_TELEMETRY_OPTOUT environment variable to '1'.
+ For more information, please visit: https://aka.ms/winappcli-telemetry-optout
+"""
 
 
 class Refusal(RuntimeError):
@@ -64,6 +78,20 @@ def remaining(deadline):
     seconds = deadline - time.monotonic()
     require("timed-out", seconds > 0)
     return min(12, seconds)
+
+
+def tool_version_output(raw):
+    """Accept the exact version, optionally after the fixed v0.7.0 first-run notice."""
+    require("tool-rejected", type(raw) is str and 0 < len(raw.encode("utf-8")) <= 4096)
+    lines = raw.strip().splitlines()
+    require("tool-rejected", bool(lines))
+    version = lines[-1].strip()
+    require("tool-rejected", re.fullmatch(r"(?:v)?0\.7\.0(?:\+[0-9a-f]{7,40})?", version) is not None)
+    # Spectre.Console may wrap the fixed public message for the captured console width.
+    # Only whitespace changes are permitted; unknown messages/control sequences fail.
+    require("tool-rejected", len(lines) == 1
+            or " ".join("\n".join(lines[:-1]).split()) == " ".join(WINAPP_FIRST_RUN.split()))
+    return version
 
 
 def bounded_source_check(commit, tree, deadline):
@@ -473,8 +501,7 @@ def execute(commit, tree, output, confirmation):
         require("tool-rejected", tool is not None and Path(tool).suffix.lower() == ".exe")
         tool = native.local_image_path(tool).resolve(strict=True)
         tool_proof = native.python_image(str(tool))
-        version = qa.command(str(tool), "--version", env=environment, timeout=command_budget()).strip()
-        require("tool-rejected", re.fullmatch(r"(?:v)?0\.7\.0(?:\+[0-9a-f]{7,40})?", version) is not None)
+        tool_version_output(qa.command(str(tool), "--version", env=environment, timeout=command_budget()))
         report["checks"]["tool_version"] = True
         base = native.local_image_path(sys._base_executable).resolve(strict=True)
         site = native.local_image_path(sysconfig.get_path("purelib")).resolve(strict=True)

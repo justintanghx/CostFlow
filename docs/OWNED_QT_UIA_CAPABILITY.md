@@ -19,6 +19,13 @@ existing hash locks, extracting only those four runtime distributions. Winapp
 v0.7.0 reuses setup action SHA `07e45eaf0aaadc0334d061257805477991612ce6`.
 The executable's observed SHA-256 is bound before/after each UIA call; it is an
 observed runtime hash, not a previously acquired release-binary hash assertion.
+The captured `--version` output accepts the exact 0.7.0 version, optionally
+following only the fixed official v0.7.0 redirected-console first-run banner
+and privacy notice (source commit `2fdd020c5b7db093e8b3e317b22bdd8135a47e89`).
+Unknown prefixes, extra output and conflicting versions fail; no arbitrary
+version substring search or alternate tool-path fallback is used. This fixes
+a source-proven first-run format incompatibility. It does not identify the
+actual rejection in run 37613727989 without its existing log evidence.
 
 The frozen script launches one direct base-Python child with the locked venv
 site path, avoiding the Windows venv redirector. Retained process handle,
