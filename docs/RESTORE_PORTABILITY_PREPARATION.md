@@ -44,19 +44,63 @@ BUSINESS data, rollback/reapply, no-op and original-timestamp preservation.
 SQL transport is a test adapter; production PostgreSQL and a real dump restore
 were not executed. The original native receipts keep their exact sources.
 
-**D entry coordination remains required.** `phase9_local_dump_restore.py`,
-`same_host_restore_carrier.py`, `tencent_tat_restore.py`,
-`server_rebuild_reference.py`, `staging_restore_binding.py` and the existing
-carrier/reference materials remain byte-identical to `b882265a`. Consequently
-the full dump CLI and staging/verifier binding still admit only2.2.2/2.4.6;
-this shared-contract repair does not claim that native entry is ready for rc.
-The minimum coordinated delta is explicit rc selection in its plan/CLI,
-staging-only and exact verifier/rehearsal predicates for that product, and the
-same reviewed schema pin before formal restore mutation. Retain diagnostic-only
-carrier scope, all ownership/isolation/budget/cleanup guards and default-disabled
-inputs. Its code-only package is not a complete product/SQL archive; D must bind
-any necessary complete source and regenerate affected inert code materials.
-Do not replace this with a permissive version range or installer-baseline value.
+**Complete-dump/staging integration — offline preparation, not native acceptance.**
+The follow-up branch `prep/rc-dump-integration-20261007` retains complete product
+`b882265a`, includes shared-contract source `ec44a246`, and takes only D code
+commit `f83c90054f56fbe648dd576731cc90a57af2a28a` from D publication
+`b0de6a7d0f224f193328abac66adcc243cd186b2`, tree
+`15ee82b282b6926e4fad57bd24d80d184503f96d`. The two entry modules are
+byte-identical to that D code source. The merged test module also retains the
+product candidate's pre-existing LF/CRLF receipt rejection case.
+
+The full dump CLI now admits explicit `2.4.7-rc.1` only in staging. Before
+its first Docker call it reuses the shared SQL/schema, expected-manifest and
+formal BUSINESS/source-archive contracts. All eleven BUSINESS identity fields
+are retained in the plan and must match the terminal application receipt.
+The recovered product commit/tree/archive and corresponding genuine oracle
+inputs must be independently selected; an adapter commit, installed baseline
+or old native receipt cannot substitute. This repairs the software admission
+gap; it does not supply actual recovery inputs or a real restore result.
+
+The complete SQL catalog still contains86 files and matches the pin above.
+One directed six-module test run passed **430 cases**, zero failures/errors/skips,
+10.59s. JUnit SHA256
+`2cdd80ee7586831301bb1df5d3ed0d61f22a03ed311abf9c96428716608db1ea`.
+The checks include the complete dump→gate→owned cleanup path using adapters,
+pre-Docker SQL/schema/source/producer rejection, all BUSINESS identities and
+retained rollback/reapply invariants. Isolated `-I -B -S` import of the six-file
+code-only packet passed without product/SQL dependencies. Compilation and Ruff
+cover only affected Python files. No complete CI, Linux12, native helper or
+production/real PostgreSQL restore was run.
+
+Offline deterministic packaging of this exact integration produced389120 bytes,
+SHA256 `601dbace411af3d814a4060f53b8f38747c24cc6d26ad3527b0ad5b7fe60a766`,
+manifest SHA256
+`4cc23394aab5f27cb7832d980cce0ae98921d528ac5430e104b0fc87e91662fd`.
+Only the two entry files differ from the retained candidate packet. This packet
+also differs from D's `d8862ffc` packet: the complete product candidate preserves
+its existing `server_rebuild_reference.py` source SHA256
+`7d134ff38d1e0e5c7e9cd43f8b5903fe644cc74bd523fe0d76304a66ff10d5c7`
+instead of D's older reference-script bytes. Do not substitute D's package hash
+or its offline result for this integration's package.
+
+**The retained runtime reference is source-incompatible.** The existing
+`runtime.reference.json`, historical code manifest/fixed command and accepted
+receipts remain unchanged. Offline validation against these new entry hashes
+rejects with `artifact_changed`. Native Linux12 qualification remains attached
+only to the original61713a source/package; neither it nor the old candidate
+packet qualifies this new packet, an actual900second TAT execution or rc
+production recovery. Local new packet material is retained as bounded audit
+output; no old material was regenerated or rebound. Its existing policy remains
+apply=false, all-zero input hash and native TAT qualification=false.
+
+A future authorized execution requires a separately reviewed source-compatible
+reference/private input and packet, plus complete product/SQL source binding,
+accepted backup coverage/dump, independent actual BUSINESS oracle, exact isolated
+target/resource budget and real restore/readback/rollback. The code-only packet
+cannot execute the formal product lane. Product2.4.7-rc.1, all existing B files,
+locks, workflows and deployment definitions remain unchanged; latest Windows
+preparation stays with B. No activation, main, PR or production operation occurs.
 
 ### Independent standard-entry rebuild attempt
 
