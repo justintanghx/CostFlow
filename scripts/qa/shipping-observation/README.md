@@ -8,6 +8,8 @@
 | 当前准入 policy、冻结输入与 dispatch 合同 | `scripts/qa/shipping-observation/dispatch-plan.json` |
 | 当前共享客户端/runner 准入引擎 | `scripts/cloud_shipping_admission.py` |
 | 同操作者本地合并校验与意图持久化入口 | `scripts/qa/shipping-observation/prepare_inputs.py` |
+| 真实官方读数待填表 | `scripts/qa/shipping-observation/official-readback.pending.json` |
+| 真实UI核对待填表 | `scripts/qa/shipping-observation/ui-pre-click.pending.json` |
 | 历史内嵌预算模板（不再安装或执行） | `scripts/qa/shipping-observation/signing-shipping-observed-unqualified.yml` |
 | 历史安装方案与 owner 回读证据 | `scripts/qa/shipping-observation/install-plan.json` |
 | 原始 owner binding，单一副本 | `scripts/cloud_windows_payload_qa_binding.json` |
@@ -22,7 +24,7 @@
 
 旧 v1 branch/head `52b9c6004bee521943589d52290593f2c6f4ad69` 已由唯一 UI run `37560214001` / job `112595547190` 消费：父线程实际日志确认多值 Application Source 导致 Python 启动前失败，未 checkout、未诊断、无 artifact。不得更新旧 QA branch、重试或 rerun。旧 v2 branch/head `29d7ac480976fd938a0f46882cc2f653c00a9ad7` 已由 run `37562285388` / job `112602039986` 消费：准入、checkout 和锁定 Python 已通过，但在 HTTP 前因 binding checkout 换行导致 `manifest-file/hash` 失败。旧 v3 branch/head `6e384c73003eddc0e130f7b00aaa64e54107c28d` 已由 run `37564573983` / job `112609264402` 消费：manifest/hash/source-clean 已通过，但首个 Actions artifact ZIP locator 返回 `binary-api-get/415`（3m19s），未进入 release binary 下载或 shipping observation。实际 provider 响应正文未记录，不能断言其 message；已确认旧请求的 octet-stream Accept 不符合文档示例的 Actions JSON 合同，合同差异与 415 一致。旧 v4 branch/head `4d37101d011d19b9225fe171b6732685e112ecfd` 已由 run `37567103511` 消费：Exact immutable read 成功，owner_binding pass、payload_readback blocked，pack/install/GUI 未执行，原始原因未知；仅新增940 B安全ZIP。旧 v5 branch/head `359487c56435b9bb4f6aaf6fdb11de1d5ac7a799` 已由 run `37573988089` / job `112638671153` 消费：用户回报仅首步 admission-age 失败（总13秒/job8秒），source checkout、下载及产品均未开始，0artifact。预算读数经跨浏览器/协调后才点击消耗近300秒；不再沿用该最后阶段的跨操作者流程。v1/v2/v3/v4/v5 branch、永久单次意图及证据均保留，禁止修改、重试或 rerun。本准备使用全新 v6 branch；安装、单次意图、实际保留账本与 fresh 预算必须重新核对，不释放旧预留或沿用旧 JSON/SHA。
 
-v6 helper 保留不同 reservation ID 的 `252.7 +44 +2 +6 +8 +8 +40(v5未结算保留) +40(v6一次) =400.7`。v5的40未收到官方扣账/释放证据前全额保留，不据8秒自行改为2或释放。policy已有保留最低360.7。artifact floor仍为470096535 B：v4仅940 B安全ZIP，v5为0；加2MiB预留为472193687 B，小于486539264 B。新HEAD/fresh字段仍待核对，未生成新实际预算输入或意图。
+v6 helper 保留不同 reservation ID 的 `252.7 +44 +2 +6 +8 +8 +2(v5未归因保留) +40(v6一次) =362.7`。原400.7暂将v5的20分钟最大运行预留40全额带入；这不是实际扣账。用户确认v5已终止且仅8秒准入失败、0artifact，并明确批准保守保留2未归因单位，因此同一尚未安装/触发的v6同步重冻结policy，已有保留最低322.7。2不是官方核实扣账；实际费用仍待官方回读，旧v5意图、输入及消费事实不修改。artifact floor仍为470096535 B：v4仅940 B安全ZIP，v5为0；加2MiB预留为472193687 B，小于486539264 B。新HEAD/fresh字段仍待核对，未生成新实际预算输入或意图。
 
 HTTP 合同已由 `44546040` 的207项聚焦测试覆盖，其中19项为真实 loopback HTTP；v6复用该证据并补检身份/材料，不再全量重复。Actions ZIP locator 使用 JSON Accept，release binary 使用 octet-stream，redirect 仅转发 octet-stream。独审拒绝泛化输出 provider `message`：键名白名单、长度限制和删除 URL 查询不足以排除凭据回显，继续保留固定 stage/kind/status/attempt/close/cleanup 安全诊断。
 
@@ -75,7 +77,9 @@ QA job 使用 Windows 2025，最多 20 分钟/40 免费单位；首步骤计时�
 
 现有v5 helper的已有意图拒绝、history=0及只读恢复合同不支持“纯准入失败后再次提交”。不能换路径伪装第一次，也不能把37573988089抹掉；当前最小独立campaign为v6，仅换固定ref/controls/policy绑定，复用诊断和原准入引擎。
 
-1. **预算刷新之前**由同一操作者完成源/template/checker哈希、实际HEAD/main/旧refs、唯一父/完整diff、目标history/active=0、表单空inputs、唯一操作者与观察权限核对。解压已冻结的本地工具包，使用会话已有Python；将新实装HEAD在helper中预填并核对后冻结其哈希。UI gate记录真实核对UTC且仍须<=300秒。运行环境、路径、账本、两份official页面与目标提交表单全部预置；此阶段不启动finance窗口。
+仓库交付只需六份文件：helper及两份pending表放同一目录；engine、dispatch-plan、静态模板按原仓库相对路径放在该目录的 `frozen-materials/` 下。由现有授权CostFlow connector按材料commit取原始字节并核hash；不依赖任务私有ZIP、READY或新的传输服务。两份表均无实际HEAD/fresh值，分别复制为actual表后按真实证据填写。
+
+1. **预算刷新之前**由同一操作者完成源/template/checker哈希、实际HEAD/main/旧refs、唯一父/完整diff、目标history/active=0、表单空inputs、唯一操作者与观察权限核对。按上述六文件组装并核对冻结材料，使用会话已有Python；将新实装HEAD在helper中预填并核对后冻结其哈希。UI gate记录真实核对UTC且仍须<=300秒。运行环境、路径、账本、两份official页面与目标提交表单全部预置；此阶段不启动finance窗口。
 2. 保持同一已授权云端浏览器/terminal会话。**最后**刷新official usage和budget；`checked_utc`保留两项实际读数中较早时间，不填生成时间，不搬旧余额。输入真实余额/费用/StopUsage与完整账本后，由这一个操作者直接调用已准备的`prepare-once`，无需再把读数交给另一个线程/B操作者。
 3. `python prepare_inputs.py prepare-once official-readback.actual.json ui-pre-click.actual.json` 使用原引擎校验原300秒policy、生成单行JSON/SHA，调用原exclusive intent/fsync/readback并再校验；只有这些全部通过才一次输出两个input字段。更严格的本地输出窗口要求读数到输出<30秒，不改变runner300秒。
 4. 同一操作者立即将两字段原样填入已打开的同一目标表单，在实际checked_utc+60秒前直接点击；期望给队列/runner首步留至少240秒。若超过60秒尚未点击、HEAD/inputs漂移或提交结果不明，停止；不改真实时间、不删除/重建意图、不自动重试。队列余量是目标，不能保证调度时延。
@@ -105,7 +109,7 @@ Control 只需要 Signing Actions read/write 与 Metadata read；**实时 Git pr
 
 安装、权限与源准备完成后，owner 才取得真实新预算。v2 admission 精确包含 policy 的 15 个固定字段和 `checked_utc/fresh_free_units_remaining/artifact_existing_bytes/reservation_ledger` 四个变量；计数/bytes/分钟必须为整数，布尔必须为 JSON boolean，USD 允许有限数值 0/0.0，其余数值必须有限。拒绝重复键、额外字段、非 UTF-8、超 8KiB、来源不符和假 UTC。使用此次实际官方余量、billable $0、budget $0、StopUsage Yes；不抄历史余额、不改真实时间。
 
-reservation ledger 的来源为 `owner-reviewed-actual-ledger`，owner 为 justintanghx，`checked_utc` 与预算相同，`basis=official-remaining-before-reservations`。每项仅含唯一 `reservation_id`、正有限 `free_units` 和 `purpose`；本 QA branch 的 campaign reservation ID 必须且只能有一项 `this-observation=40`，其他项只能为 `approved-existing-work`。本次 policy 的已有保留最低360.7是 **2026-10-07 v6 campaign 的已审约束**，不是未来余额常量；真实其他保留可增加，必须全部保留，官方剩余需覆盖实际账本总和，不再额外扣第二个 40。降低本次最低约束或换 campaign 需新的已审 policy，不能通过预算 JSON 放宽。artifact 实际 bytes 加 2MiB 不得超过 464MiB，原 signed artifact 到期时间 `2026-10-07T10:28:57Z` 不延长。QA 不请求 unsigned artifact `11387335504` 或独立 manifest artifact `11387235747`；unsigned request 身份只与 signed ZIP 内已校验的 13 receipts 比较。下载后的 payload preparation 仍检查 signed 到期，因此只提前 dispatch/下载不足，必须在到期前跨过该闸；不因 unsigned/manifest 到期重跑构建。
+reservation ledger 的来源为 `owner-reviewed-actual-ledger`，owner 为 justintanghx，`checked_utc` 与预算相同，`basis=official-remaining-before-reservations`。每项仅含唯一 `reservation_id`、正有限 `free_units` 和 `purpose`；本 QA branch 的 campaign reservation ID 必须且只能有一项 `this-observation=40`，其他项只能为 `approved-existing-work`。本次 policy 的已有保留最低322.7是 **2026-10-07 v6 campaign 的已审约束**，不是未来余额常量；真实其他保留可增加，必须全部保留，官方剩余需覆盖实际账本总和，不再额外扣第二个 40。降低本次最低约束或换 campaign 需新的已审 policy，不能通过预算 JSON 放宽。artifact 实际 bytes 加 2MiB 不得超过 464MiB，原 signed artifact 到期时间 `2026-10-07T10:28:57Z` 不延长。QA 不请求 unsigned artifact `11387335504` 或独立 manifest artifact `11387235747`；unsigned request 身份只与 signed ZIP 内已校验的 13 receipts 比较。下载后的 payload preparation 仍检查 signed 到期，因此只提前 dispatch/下载不足，必须在到期前跨过该闸；不因 unsigned/manifest 到期重跑构建。
 
 在明确单次执行授权下，使用 checkout 外全新、绝对、无 `..`/UNC/link 的 receipt：
 

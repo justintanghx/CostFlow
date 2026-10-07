@@ -404,10 +404,10 @@ def test_v6_pins_diagnostic_code_and_preserves_complete_consumed_ledger(prepared
         'consumed-v2-pending-official-charge-37562285388': 6,
         'consumed-v3-pending-official-charge-37564573983': 8,
         'consumed-v4-pending-official-charge-37567103511': 8,
-        'consumed-v5-reserve-pending-official-charge-37573988089': 40}
-    assert math.fsum(units.values()) == plan['admission_policy']['existing_reservations_floor_units'] == 360.7
+        'consumed-v5-reserve-pending-official-charge-37573988089': 2}
+    assert math.fsum(units.values()) == plan['admission_policy']['existing_reservations_floor_units'] == 322.7
     assert ledger['new_observation_units_reserved_once'] == 40
-    assert ledger['total_units_including_new_observation'] == 400.7
+    assert ledger['total_units_including_new_observation'] == 362.7
     assert ledger['artifact_cumulative_floor_bytes'] == 470096535
     assert plan['consumed_v4_observation']['new_artifact_bytes'] == 940
     assert plan['consumed_v4_observation']['repeat_or_branch_update_allowed'] is False
@@ -415,6 +415,8 @@ def test_v6_pins_diagnostic_code_and_preserves_complete_consumed_ledger(prepared
     assert plan['diagnostic_goal']['root_cause_fix_claimed'] is False
     assert plan['consumed_v5_observation']['failure'] == 'admission-age'
     assert plan['consumed_v5_observation']['new_artifact_bytes'] == 0
+    assert plan['consumed_v5_observation']['pending_unattributed_reserve_units'] == 2
+    assert plan['consumed_v5_observation']['official_actual_charge_units'] is None
     assert plan['consumed_v5_observation']['repeat_or_branch_update_allowed'] is False
     assert plan['same_operator_admission']['existing_runner_maximum_age_seconds'] == 300
     assert plan['same_operator_admission']['same_v5_resubmission_supported'] is False
@@ -477,7 +479,7 @@ def test_same_operator_emits_exact_inputs_after_intent_fsync(same_operator_check
     assert result['intent_sha256'] == hashlib.sha256(c.helper.INTENT.read_bytes()).hexdigest()
     assert result['ui_submission_observed'] is False and result['control_qualified'] is False
     value = c.engine.validate(raw, c.now[0], c.policy)
-    assert math.fsum(row['free_units'] for row in value['reservation_ledger']['entries']) == 400.7
+    assert math.fsum(row['free_units'] for row in value['reservation_ledger']['entries']) == 362.7
 
 
 @pytest.mark.parametrize('age', [-1, 30, 300, 301])
@@ -496,6 +498,18 @@ def test_same_operator_prior_run_is_not_reclassified_as_first(same_operator_chec
     c.gate['qa_history_run_count'] = 1
     c.gate_path.write_text(json.dumps(c.gate))
     with pytest.raises(RuntimeError, match='ui-history-or-active-runs'):
+        c.run()
+    assert not capsys.readouterr().out and not c.helper.INTENT.exists()
+
+
+@pytest.mark.parametrize('units', [0, 40])
+def test_same_operator_v5_pending_reserve_matches_reviewed_policy(same_operator_checker, capsys, units):
+    c = same_operator_checker
+    for entry in c.form['approved_existing_reservations']:
+        if entry['reservation_id'] == c.helper.V5_PENDING_CHARGE_ID:
+            entry['free_units'] = units
+    c.official.write_text(json.dumps(c.form))
+    with pytest.raises(RuntimeError, match='consumed-v5-pending-reserve-must-be-two-units'):
         c.run()
     assert not capsys.readouterr().out and not c.helper.INTENT.exists()
 

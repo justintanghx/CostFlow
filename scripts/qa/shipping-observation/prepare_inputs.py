@@ -32,11 +32,11 @@ REQUIRED_EXISTING_RESERVATIONS = {
     V2_PENDING_CHARGE_ID: 6,
     V3_PENDING_CHARGE_ID: 8,
     V4_PENDING_CHARGE_ID: 8,
-    V5_PENDING_CHARGE_ID: 40,  # No unofficial refund of the consumed v5 reservation.
+    V5_PENDING_CHARGE_ID: 2,  # User-approved unattributed reserve after terminal admission-only failure; not official charge.
 }
 HEAD = None  # Fill the new verified installed HEAD during slow preparation, then freeze this checker before refreshing finance.
 MAIN = '181cc0703fece4a6dbe187c068a3945497b437bc'
-TEMPLATE = '8cdb715b85293bdbd3f883ce05d6bb42435dd22a417bbc5ec85f11f4dd329604'
+TEMPLATE = 'a83bd84b6cc1151cedf4e51c0b258a065cffae2aa68303eebcdb8c8e2ffca61b'
 ARTIFACT_FLOOR = 470096535
 INTENT = BASE / 'manual-ui-once-intent.json'
 
@@ -58,7 +58,7 @@ def encode(value):
 def load_materials():
     engine_path = ROOT / 'scripts/cloud_shipping_admission.py'
     plan_raw = (ROOT / 'scripts/qa/shipping-observation/dispatch-plan.json').read_bytes()
-    require(sha(plan_raw) == '8229562a463c7cb848e789402550ab4394756589686674ec70c092887485b2a9', 'plan-drift')
+    require(sha(plan_raw) == '92bb03bdc731f707db9d9b702ec5ea6631941c18e19f686f0a3da7be5290805f', 'plan-drift')
     require(sha(engine_path.read_bytes()) == '79859ff8ad00e7f62dd2c2d939ea80f2520f95bdd3ae2e19ed4085bb16d284bd', 'engine-drift')
     require(sha((ROOT / 'scripts/qa/shipping-observation/signing-shipping-dispatch-only.yml').read_bytes()) == TEMPLATE, 'template-drift')
     spec = importlib.util.spec_from_file_location('frozen_admission_engine', engine_path)
@@ -117,7 +117,7 @@ def build_admission(engine, policy, form):
         if entry['reservation_id'] == V4_PENDING_CHARGE_ID:
             require(entry['free_units'] == 8, 'consumed-v4-pending-reserve-must-be-eight-units')
         if entry['reservation_id'] == V5_PENDING_CHARGE_ID:
-            require(entry['free_units'] == 40, 'consumed-v5-reserve-not-released')
+            require(entry['free_units'] == 2, 'consumed-v5-pending-reserve-must-be-two-units')
     value = dict(fixed)
     value.update(checked_utc=form['checked_utc'], fresh_free_units_remaining=form['fresh_free_units_remaining'],
                  artifact_existing_bytes=form['artifact_existing_bytes'], reservation_ledger={

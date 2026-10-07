@@ -1,0 +1,50 @@
+{
+  "checked_utc": null,
+  "fresh_free_units_remaining": null,
+  "artifact_existing_bytes": null,
+  "official_billable_usd": null,
+  "official_budget_usd": null,
+  "official_stop_usage": null,
+  "owner_reviewed": null,
+  "old_signing_triggers_disjoint": null,
+  "approved_existing_reservations": [
+    {
+      "reservation_id": "approved-existing-other-reservations-20261006",
+      "free_units": 252.7,
+      "purpose": "approved-existing-work"
+    },
+    {
+      "reservation_id": "signing-retained-22-windows-minutes-20261006",
+      "free_units": 44,
+      "purpose": "approved-existing-work"
+    },
+    {
+      "reservation_id": "consumed-v1-pending-official-charge-37560214001",
+      "free_units": 2,
+      "purpose": "approved-existing-work"
+    },
+    {
+      "reservation_id": "consumed-v2-pending-official-charge-37562285388",
+      "free_units": 6,
+      "purpose": "approved-existing-work"
+    },
+    {
+      "reservation_id": "consumed-v3-pending-official-charge-37564573983",
+      "free_units": 8,
+      "purpose": "approved-existing-work"
+    },
+    {
+      "reservation_id": "consumed-v4-pending-official-charge-37567103511",
+      "free_units": 8,
+      "purpose": "approved-existing-work"
+    },
+    {
+      "reservation_id": "consumed-v5-reserve-pending-official-charge-37573988089",
+      "free_units": 2,
+      "purpose": "approved-existing-work"
+    }
+  ],
+  "signing_44_covered_by_reservation_ids": [
+    "signing-retained-22-windows-minutes-20261006"
+  ]
+}
