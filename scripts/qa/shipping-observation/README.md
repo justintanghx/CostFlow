@@ -14,12 +14,12 @@
 | 诊断、安全回执校验 CLI | `scripts/cloud_windows_acceptance.py` |
 | 精确既有资产读取 CLI | `scripts/cloud_release_assets.py` |
 
-模板执行控制代码 commit `adf388554f30d4f2e709c225b797a822726f6074` / tree `334079aba7a12990b61afd5325e7ad3d5f752834`。相对 f239，该 controls 提交只将资产 intake 身份改为新的 `qa-shipping-observed-unqualified-20261007-v2`；旧 v1 branch 在网络和输出前拒绝。manual event、owner、attempt1、相等的 workflow/target SHA、2.4.6 release tag、原输入和凭证隔离仍保留。旧 `32d1aaf` controls 与 f239 材料保留为已消费 v1 的历史证据。
+模板执行控制代码 commit `ddd262e9561bab4d516fa18dba0463868b555a7b` / tree `be116e78b5c37f528cdd890d5cdfc6aa216ddd0b`。该 controls 纳入 `4c09c0d0` 的 LF checkout 修复，并将资产 intake 身份固定为新的 `qa-shipping-observed-unqualified-20261007-v3`；旧 v1/v2 branch 均在网络和输出前拒绝。原始 owner binding、输入、凭证隔离、签名/功能校验、Python 3.13.7 和准入引擎字节保持。
 
-源发布按两个连续提交冻结：先提交 controls 身份，再提交引用其 SHA 的 branch v2 材料，避免静态模板自引用其所在提交 SHA。前向整合使用 `f2395560c9d3dfa0fe765b4723c2c17de7f65064..当前材料 commit` 的完整 delta，不能只 cherry-pick 第二个材料提交而遗漏 intake 改动。材料 commit 可继续前进而不自动重锁已审 controls；目录仍是唯一 handoff，不产生第二份 runbook。
+源发布先提交 controls 身份，再提交引用其 SHA 的 branch v3 材料，避免静态模板自引用其所在提交 SHA。前向整合须保留 LF 修复、controls 身份与材料的完整 delta，不能只 cherry-pick 材料而遗漏 `.gitattributes` 或 intake 改动。材料 commit 可继续前进而不自动重锁已审 controls；目录仍是唯一 handoff，不产生第二份 runbook。
 
 
-旧 v1 branch/head `52b9c6004bee521943589d52290593f2c6f4ad69` 已由唯一 UI run `37560214001` / job `112595547190` 消费：父线程实际日志确认多值 Application Source 导致 Python 启动前失败，未 checkout、未诊断、无 artifact。不得更新旧 QA branch、重试或 rerun。本准备使用全新 v2 branch；安装、单次意图、实际保留账本与 fresh 预算必须重新核对，不释放旧预留或沿用旧 JSON/SHA。
+旧 v1 branch/head `52b9c6004bee521943589d52290593f2c6f4ad69` 已由唯一 UI run `37560214001` / job `112595547190` 消费：父线程实际日志确认多值 Application Source 导致 Python 启动前失败，未 checkout、未诊断、无 artifact。不得更新旧 QA branch、重试或 rerun。旧 v2 branch/head `29d7ac480976fd938a0f46882cc2f653c00a9ad7` 已由 run `37562285388` / job `112602039986` 消费：准入、checkout 和锁定 Python 已通过，但在 HTTP 前因 binding checkout 换行导致 `manifest-file/hash` 失败。v1/v2 branch、意图及证据均保留，禁止修改、重试或 rerun。本准备使用全新 v3 branch；安装、单次意图、实际保留账本与 fresh 预算必须重新核对，不释放旧预留或沿用旧 JSON/SHA。
 
 首步骤按 PATH 顺序选择 hosted tool cache/Python 下一个普通 executable，明确排除 WindowsApps，随后仍由原字节准入引擎检查 Python>=3.11 和全部预算约束。source 缺失时 always 步骤仅将固定首因码与 false 资格写入 job summary，不执行产品 checker、不上传未校验产品摘要。真实 PowerShell 的合成 PATH 验证仅证明调用语义；Windows 产品诊断尚未执行。
 
@@ -32,9 +32,9 @@
 | `.github/workflows/cloud-signing-fixed.yml` | 374600393 / active | 仅 workflow_dispatch；owner/attempt1/fixed-v4/workflow-SHA guard；签名 job 为旧的 30 分钟入口 |
 | `.github/workflows/cloud-signing-prepared.yml` | 373900761 / active | 仅 workflow_dispatch；现有 job guard 以 false 开头 |
 
-C 指定复用 **ID 373900761 / `.github/workflows/cloud-signing-prepared.yml`** 的既有 main 注册，在唯一独立 QA branch `qa-shipping-observed-unqualified-20261007-v2`（`refs/heads/qa-shipping-observed-unqualified-20261007-v2`）内将同一路径定义为独立的 QA job。**main 和所有旧 ref 的文件及签名 authority 不变**。模板仅声明 `workflow_dispatch`，没有 push/create/workflow_run/workflow_call 入口；网页创建 branch/提交与手动执行是独立动作；不创建 tag、PR 或 release。
+C 指定复用 **ID 373900761 / `.github/workflows/cloud-signing-prepared.yml`** 的既有 main 注册，在唯一独立 QA branch `qa-shipping-observed-unqualified-20261007-v3`（`refs/heads/qa-shipping-observed-unqualified-20261007-v3`）内将同一路径定义为独立的 QA job。**main 和所有旧 ref 的文件及签名 authority 不变**。模板仅声明 `workflow_dispatch`，没有 push/create/workflow_run/workflow_call 入口；网页创建 branch/提交与手动执行是独立动作；不创建 tag、PR 或 release。
 
-GitHub 要求手动入口的文件存在于默认分支；dispatch API 接受 workflow ID 和目标 branch/tag ref。这里使用 owner/C 已确认的既有注册路径，不能把仅存在于 QA branch 的新文件名当成已注册入口，也不能 dispatch fixed ID、main 或旧签名 tag。[GitHub 事件规则](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_dispatch)、[dispatch API](https://docs.github.com/en/rest/actions/workflows#create-a-workflow-dispatch-event)。该注册路径已经用于已消费的 v1；新的 `20261007-v2` branch 尚未实际 dispatch，其注册可用性与目标内容需在执行前回读。
+GitHub 要求手动入口的文件存在于默认分支；dispatch API 接受 workflow ID 和目标 branch/tag ref。这里使用 owner/C 已确认的既有注册路径，不能把仅存在于 QA branch 的新文件名当成已注册入口，也不能 dispatch fixed ID、main 或旧签名 tag。[GitHub 事件规则](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_dispatch)、[dispatch API](https://docs.github.com/en/rest/actions/workflows#create-a-workflow-dispatch-event)。该注册路径已经用于已消费的 v1；新的 `20261007-v3` branch 尚未安装或实际 dispatch，其注册可用性与目标内容需在执行前回读。
 
 owner 已确认 repository secret **`COSTFLOW_FIXED_SOURCE_READ_TOKEN`** 存在，模板两处都使用此准确名称。QA 不引用另外两个 PFX secret，不选 job environment，不建立 token/secret，不扩 scope，不读取或输出 secret 值。Signing 自身 `${{ github.token }}` 仅用于读取步骤的 `actions:read`。本 worker 之前 connector 的目录 GET 404 是历史记录；它不再表示文件名或 SourceRead 名称未知。本 worker 未独立读取 owner 的原始 YAML、blob hash 或默认 tree，C 使用已返回的 owner 包，不需重复名称查询。
 
@@ -75,16 +75,16 @@ python scripts/cloud_shipping_observation.py --source-commit "$TASK_SOURCE_SHA" 
 owner 后续获准安装时，使用既有已登录的云浏览器 owner 会话，按以下顺序操作（无需本地 gh 或 Git 写 PAT）：
 
 1. 安装前回读 Signing main 必须仍为 `181cc0703fece4a6dbe187c068a3945497b437bc` / tree `7e41ee01d2d6cf33d8513e2038b8bdfe5fd8d9ae`，完整 refs 中该 QA branch 和同名 tag 均不存在；保存原 refs hash。实际 workflow closure 必须只有既有两份、均仅手动触发，prepared job guard 仍为 false。确认新 branch 的既有规则允许 owner 直接提交；不改规则。
-2. GitHub 仓库 Branches → New branch，Source 选择刚验证的 main，名称精确为 `qa-shipping-observed-unqualified-20261007-v2`。这是唯一新 ref，不能另建安装分支。
+2. GitHub 仓库 Branches → New branch，Source 选择刚验证的 main，名称精确为 `qa-shipping-observed-unqualified-20261007-v3`。这是唯一新 ref，不能另建安装分支。
 3. 切换到该 QA branch，编辑 `.github/workflows/cloud-signing-prepared.yml`，粘贴当前静态模板完整原始字节，选择 Commit directly to 当前 QA branch，提交一次即停止。不要点击 Create pull request，不创建 tag/release，不提交 main。
 4. Control 以 Signing Contents read 实时回读 installed commit/tree/blob、完整 refs。提交必须且只能有原 base 一个 parent；除 prepared path 和祖先 tree 外，其余路径/hash/mode 完全相等。workflow blob 必须逐字节等于模板；QA branch object type 为 commit 且 SHA 为该安装提交；同名 tag 一律拒绝。任何漂移先阻断，不自动补提交或重建 ref。
 5. 填写下述无秘密 installation binding；安装及 readback 全部完成后才取得 fresh 官方预算，随后按另行授权发出唯一 dispatch。网页创建/提交本身不执行 QA。[网页 branch](https://docs.github.com/en/pull-requests/how-tos/commit-changes/managing-branches-within-your-repository)、[网页编辑提交](https://docs.github.com/en/repositories/working-with-files/managing-files/editing-files)。
 
-installation binding 精确字段为 `schema=costflow.shipping_observation_installation.v2`、`repository=justintanghx/CostFlow-Signing`、`workflow_id=373900761`、`ref_type=branch`、`ref_name=qa-shipping-observed-unqualified-20261007-v2`、`ref=refs/heads/qa-shipping-observed-unqualified-20261007-v2`、精确 `base_commit/base_tree/source_commit/source_tree/template_sha256`、`owner_reviewed=true`、实际 `installed_commit/installed_tree/installed_blob`、`old_refs_sha256` 和 `input_registration_one_attempt_approved=true`，没有 `tag` 字段。source pin 是当前材料/协调器发布 commit/tree；controls pin 是模板内另行冻结的执行代码 commit/tree。
+installation binding 精确字段为 `schema=costflow.shipping_observation_installation.v2`、`repository=justintanghx/CostFlow-Signing`、`workflow_id=373900761`、`ref_type=branch`、`ref_name=qa-shipping-observed-unqualified-20261007-v3`、`ref=refs/heads/qa-shipping-observed-unqualified-20261007-v3`、精确 `base_commit/base_tree/source_commit/source_tree/template_sha256`、`owner_reviewed=true`、实际 `installed_commit/installed_tree/installed_blob`、`old_refs_sha256` 和 `input_registration_one_attempt_approved=true`，没有 `tag` 字段。source pin 是当前材料/协调器发布 commit/tree；controls pin 是模板内另行冻结的执行代码 commit/tree。
 
 `old_refs_sha256` 必须等于安装前原 refs，也等于安装后实时完整 refs 仅排除该 QA branch 后的 hash。映射为 `{full_ref: [object_type, object_sha]}`，使用 `sha256(json.dumps(refs_without_exact_new_qa_branch, sort_keys=True).encode("utf-8")).hexdigest()`，保留 Python 默认 `ensure_ascii=True` 和带空格 separators，禁止忽略其他 ref。批准字段仅表示 owner 同意一次尚未证明的 branch 输入注册尝试，不表示 API 已接受；main 同路径注册不改，422 则停止并保留拒绝，不重 POST。
 
-Control 只需要 Signing Actions read/write 与 Metadata read；**实时 Git preflight 还需要 Signing Contents read**。`ReadOnlyPreflightApi` 是必需前置，GET 每次真实回读 branch/commit/tree/blob 和全 refs。CLI 沿用现有 `GITHUB_TOKEN`，不增加 secret、scope、仓库或 token；当前 Actions-only token 会在第一次 Git GET 拒绝时 fail closed，零 POST，owner 的旧 receipt 不能替代该请求。历史 2026-10-06 交接约定后续准备 Signing Contents read + Actions read/write + Metadata read 的 Control；当前 v2 材料不创建或扩权凭据，自动协调器仍必须成功实时 GET 后才可执行。代码也允许显式注入既有获准只读 adapter，但没有自动发现、换凭据或备用网络路线。正常 Bearer 值与既有 proxy 原样保留。
+Control 只需要 Signing Actions read/write 与 Metadata read；**实时 Git preflight 还需要 Signing Contents read**。`ReadOnlyPreflightApi` 是必需前置，GET 每次真实回读 branch/commit/tree/blob 和全 refs。CLI 沿用现有 `GITHUB_TOKEN`，不增加 secret、scope、仓库或 token；当前 Actions-only token 会在第一次 Git GET 拒绝时 fail closed，零 POST，owner 的旧 receipt 不能替代该请求。历史 2026-10-06 交接约定后续准备 Signing Contents read + Actions read/write + Metadata read 的 Control；当前 v3 材料不创建或扩权凭据，自动协调器仍必须成功实时 GET 后才可执行。代码也允许显式注入既有获准只读 adapter，但没有自动发现、换凭据或备用网络路线。正常 Bearer 值与既有 proxy 原样保留。
 
 安装、权限与源准备完成后，owner 才取得真实新预算。v2 admission 精确包含 policy 的 15 个固定字段和 `checked_utc/fresh_free_units_remaining/artifact_existing_bytes/reservation_ledger` 四个变量；计数/bytes/分钟必须为整数，布尔必须为 JSON boolean，USD 允许有限数值 0/0.0，其余数值必须有限。拒绝重复键、额外字段、非 UTF-8、超 8KiB、来源不符和假 UTC。使用此次实际官方余量、billable $0、budget $0、StopUsage Yes；不抄历史余额、不改真实时间。
 
