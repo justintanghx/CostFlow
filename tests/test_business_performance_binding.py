@@ -208,14 +208,26 @@ def _current_binding(scenario: Path, gate: Path, **overrides):
     )
 
 
-def test_current_version_preserves_all_fields_and_rehashed_producer_files(tmp_path: Path) -> None:
-    scenario, gate, identity = _business_inputs(tmp_path, release_version="2.4.6")
-    result = _current_binding(scenario, gate)
+@pytest.mark.parametrize("release_version", ["2.4.6", "2.4.7-rc.1"])
+def test_current_version_preserves_all_fields_and_rehashed_producer_files(tmp_path: Path, release_version) -> None:
+    scenario, gate, identity = _business_inputs(tmp_path, release_version=release_version)
+    result = _current_binding(scenario, gate, expected_release_version=release_version)
     assert result["binding"] == identity
     assert len(result["binding"]) == 11
     assert len(result["host_validation"]["producer_files"]) == 9
     with pytest.raises(BusinessPerformanceBindingError, match="business_release_identity_invalid"):
         load_business_performance_binding(scenario, gate)
+
+
+@pytest.mark.parametrize("recovered_version,evidence_version", [
+    ("2.4.7-rc.1", "2.4.6"), ("2.4.6", "2.4.7-rc.1"),
+])
+def test_equal_schema_does_not_make_product_evidence_versions_interchangeable(
+    tmp_path, recovered_version, evidence_version,
+):
+    scenario, gate, _identity = _business_inputs(tmp_path, release_version=evidence_version)
+    with pytest.raises(BusinessPerformanceBindingError, match="business_release_identity_invalid"):
+        _current_binding(scenario, gate, expected_release_version=recovered_version)
 
 
 @pytest.mark.parametrize(
@@ -243,30 +255,33 @@ def test_current_version_requires_explicit_supported_version_and_source(
      "migration_ledger_hash", "canonical_snapshot_sha256", "fixture_manifest_sha256",
      "runtime_manifest_sha256", "oracle_profile_hash", "database_fingerprint"],
 )
-def test_current_version_rejects_each_missing_binding_field(tmp_path: Path, field: str) -> None:
-    scenario, gate, _identity = _business_inputs(tmp_path, release_version="2.4.6")
+@pytest.mark.parametrize("release_version", ["2.4.6", "2.4.7-rc.1"])
+def test_current_version_rejects_each_missing_binding_field(tmp_path: Path, field: str, release_version) -> None:
+    scenario, gate, _identity = _business_inputs(tmp_path, release_version=release_version)
     payload = json.loads(scenario.read_text())
     del payload["release_identity"][field]
     scenario.write_text(json.dumps(payload))
     with pytest.raises(BusinessPerformanceBindingError, match="business_release_identity_invalid"):
-        _current_binding(scenario, gate)
+        _current_binding(scenario, gate, expected_release_version=release_version)
 
 
 @pytest.mark.parametrize(
     "label", ["canonical_raw", "source_archive", "canonical_snapshot", "migration_ledger",
               "fixture_manifest", "runtime_manifest"]
 )
-def test_current_version_rehashes_every_required_input(tmp_path: Path, label: str) -> None:
-    scenario, gate, _identity = _business_inputs(tmp_path, release_version="2.4.6")
+@pytest.mark.parametrize("release_version", ["2.4.6", "2.4.7-rc.1"])
+def test_current_version_rehashes_every_required_input(tmp_path: Path, label: str, release_version) -> None:
+    scenario, gate, _identity = _business_inputs(tmp_path, release_version=release_version)
     payload = json.loads(scenario.read_text())
     Path(payload["producer_inputs"][label]["path"]).write_bytes(b"changed fixture input")
     with pytest.raises(BusinessPerformanceBindingError, match=f"producer_file_descriptor_mismatch:{label}"):
-        _current_binding(scenario, gate)
+        _current_binding(scenario, gate, expected_release_version=release_version)
 
 
 @pytest.mark.parametrize("mutation", ["red_gate", "gate_identity", "forged_hash", "missing_input", "oracle_hash"])
-def test_current_version_rejects_red_forged_and_incomplete_evidence(tmp_path: Path, mutation: str) -> None:
-    scenario, gate, _identity = _business_inputs(tmp_path, release_version="2.4.6")
+@pytest.mark.parametrize("release_version", ["2.4.6", "2.4.7-rc.1"])
+def test_current_version_rejects_red_forged_and_incomplete_evidence(tmp_path: Path, mutation: str, release_version) -> None:
+    scenario, gate, _identity = _business_inputs(tmp_path, release_version=release_version)
     payload = json.loads(scenario.read_text())
     gate_payload = json.loads(gate.read_text())
     if mutation == "red_gate":
@@ -283,7 +298,7 @@ def test_current_version_rejects_red_forged_and_incomplete_evidence(tmp_path: Pa
     scenario.write_text(json.dumps(payload))
     gate.write_text(json.dumps(gate_payload))
     with pytest.raises(BusinessPerformanceBindingError):
-        _current_binding(scenario, gate)
+        _current_binding(scenario, gate, expected_release_version=release_version)
 
 
 def test_current_product_binding_producer_and_revalidator_do_not_execute_acceptance(

@@ -1,5 +1,96 @@
 # Restore portability preparation
 
+## Product restore contract repair — 2026-10-07 preparation
+
+This independent preparation descends from product integration
+`b882265acc430ed379bfb044cc3cc3f8bac5f5e0`, tree
+`d6fc1ae9301c76e221a048baaad35c4e4d17c302`. The recovered product version is
+distinct from the version of an installed upgrade/rollback baseline. Neither
+an installed 2.4.6 client nor a 2.4.6 BUSINESS receipt identifies recovered
+product `2.4.7-rc.1`.
+
+The complete `business_api/sql` tree is **identical** in public 2.4.6 source
+`095e488d85ac9c5540d8383992054922af42d2c0`, initial current-restore support
+`b6aeab4f2469a904ec95182a8f458157782033a1`, and `b882265a`: Git subtree
+`032874a94a00a93c5cf9514519d44544466e7f2a`,86 SQL files,001–086. No new
+migration or schema conversion is justified by this comparison. The existing
+current BUSINESS inventory remains119 tables, including the retired worker
+table rename; the historical 2.2.2/042 profile remains separate.
+
+The shared capture/verifier/application/migration contracts now support explicit
+`2.4.7-rc.1`. Its full normalized SQL filename/content catalog must match SHA256
+`7beea7fa219d5940093107c84c90adfffa92db58681279fc1e6b3712c4c90077`.
+SQL changes, additions, removals or renames reject this profile before child
+execution or a migration connection. The BUSINESS table-manifest SHA256 remains
+`ec336dde06d3ad864843436ec85d83ad2677a362a134d4ac6f6d833758b795cf`.
+The exact recovered version, commit/tree/source archive and all eleven BUSINESS
+identity fields remain mandatory; identical schema does not allow an older
+product's evidence to substitute. Unreviewed final/next/prerelease versions
+remain unsupported. No application version or SQL file was changed.
+
+Use the existing `phase9_application_restore_gate.py` with explicit
+`--release-version 2.4.7-rc.1` and `--migration-rehearsal current-snapshot-086`,
+together with its existing complete inputs. It retains isolated staging routing,
+independent expected-manifest/BUSINESS producer checks, PG15.8, exact078/086
+sources, full013–086 ledger, real 086 execution, data/schema/ledger hash pairs
+and outer rollback. Capture and BUSINESS verification select the same explicit
+recovered version; the migration child receives it from its parent. Defaults
+remain historical and do not select the current product automatically.
+
+Focused offline tests passed **249 cases**, zero failures/errors/skips. They
+retain all179 original parent cases and add70: both product profiles, SQL and
+source/version drift, missing/unexecuted evidence, routing, ledger, constraint,
+BUSINESS data, rollback/reapply, no-op and original-timestamp preservation.
+SQL transport is a test adapter; production PostgreSQL and a real dump restore
+were not executed. The original native receipts keep their exact sources.
+
+**D entry coordination remains required.** `phase9_local_dump_restore.py`,
+`same_host_restore_carrier.py`, `tencent_tat_restore.py`,
+`server_rebuild_reference.py`, `staging_restore_binding.py` and the existing
+carrier/reference materials remain byte-identical to `b882265a`. Consequently
+the full dump CLI and staging/verifier binding still admit only2.2.2/2.4.6;
+this shared-contract repair does not claim that native entry is ready for rc.
+The minimum coordinated delta is explicit rc selection in its plan/CLI,
+staging-only and exact verifier/rehearsal predicates for that product, and the
+same reviewed schema pin before formal restore mutation. Retain diagnostic-only
+carrier scope, all ownership/isolation/budget/cleanup guards and default-disabled
+inputs. Its code-only package is not a complete product/SQL archive; D must bind
+any necessary complete source and regenerate affected inert code materials.
+Do not replace this with a permissive version range or installer-baseline value.
+
+### Independent standard-entry rebuild attempt
+
+A separate complete checkout of exact `b882265a` used the unchanged
+`scripts/cloud_dev.py setup --venv <new task directory>` entry and fresh venvs.
+The existing CPython3.13.7, host OS and local Git objects were reused; this is
+not a full cold machine or a fresh GitHub clone. The saved e7 checkout, original
+application runtime, SDK runtime and all dependency locks were preserved.
+
+Setup did **not complete**. The first attempt failed resolution after native
+transport variables were omitted; that harness issue was corrected. Two online
+attempts each downloaded109 distributions without HTTP-cache hits and stopped
+at the task's temporary-disk reserve. Merely offering local package links did
+not make the second of those attempts use them. The final bounded offline
+attempt required the lock-hash-checked local package cache:109 local processing
+messages, zero downloads. It also stopped during installation, before doctor,
+after30.534s; minimum remaining temporary space49,524,736 bytes. No setup,
+doctor, smoke or cold-rebuild success is claimed. Task-owned failed venv/build
+scratch was retired from literal per-node inventories; failure logs and hashes
+remain retained outside the repository.
+
+The final setup log SHA256 is
+`3cef0839cb7172fc6c82aa275d4eb88b327d8b76c6b056198d4fe755fbdb47a2`.
+A complete standard-entry setup/doctor and bounded smoke still require an
+independent directory with capacity for the venv, locked package files,
+installation/unpack transient files and a disk reserve. These attempts bind
+only the unchanged `b882265a` setup/lock inputs, not a restore execution or a
+new product qualification. No full CI was rerun.
+
+All remaining backup coverage, independent actual BUSINESS oracle, protected
+artifact custody, exact target/image/configuration and real recovery/rollback
+readbacks below remain required. Windows work stays in B. This preparation
+does not alter main, workflows, activation inputs or production.
+
 Latest qualification is recorded only in
 [CLOUD_FULL_PLAN_STATUS.md](CLOUD_FULL_PLAN_STATUS.md#latest-qualification-native-ten-service-synthetic-chain):
 native synthetic ten-service run37412719979 passed and is not to be repeated.
@@ -26,7 +117,7 @@ production rollback procedure. See the recovery section of
 [CLOUD_REGRESSION_RESTORE_NEXT.md](CLOUD_REGRESSION_RESTORE_NEXT.md) and
 [CLOUD_QUALIFICATION_NEXT.md](CLOUD_QUALIFICATION_NEXT.md#p2打包安装升级和恢复).
 
-The current release path requires explicit `--release-version 2.4.6`, the existing
+The retained 2.4.6 qualification path requires explicit `--release-version 2.4.6`, the existing
 isolated-target binding, and `--migration-rehearsal current-snapshot-086` on the
 application gate. The restore CLI still defaults to historical 2.2.2; omitting
 the current identity cannot qualify a current restore. Leave the existing
@@ -347,7 +438,7 @@ selecting another already available target. Do not start ten services there
 casually; synthetic/sanitized full-stack qualification uses existing cloud CI,
 with no real production backups or credentials and no activation in this task.
 
-Current restore uses `--release-version 2.4.6`, preserves owners/ACLs and requires
+The retained 2.4.6 restore recipe uses `--release-version 2.4.6`, preserves owners/ACLs and requires
 the existing `current-snapshot-086` application/migration rehearsal. It is not a
 generic schema downgrade. Production deploy reuses `phase9_business_api_deploy.py`
 and `production_deploy_gate.py`: fresh≤10minute live evidence;15GiB root free,

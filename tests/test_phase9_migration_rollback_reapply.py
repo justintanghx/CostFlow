@@ -558,3 +558,33 @@ def test_current_rehearsal_rejects_changed_sql_bytes(tmp_path):
         stream.write("\nselect 1;\n")
     with pytest.raises(mod.GateFailure, match="current_rehearsal_source_changed"):
         mod.current_rehearsal_contract(tmp_path)
+
+
+@pytest.mark.parametrize("mutation", ["changed_013", "missing_001", "added_087"])
+def test_release_candidate_migration_checks_complete_root_before_connect(tmp_path, mutation):
+    import shutil
+
+    from test_phase9_restore_business_verify import _manifest_payload
+
+    root = tmp_path / "source"
+    sql = root / "business_api/sql"
+    shutil.copytree(ROOT / "business_api/sql", sql)
+    if mutation == "changed_013":
+        path = sorted(sql.glob("013_*.sql"))[0]
+        path.write_text(path.read_text() + "\n-- unreviewed SQL change\n")
+    elif mutation == "missing_001":
+        sorted(sql.glob("001_*.sql"))[0].unlink()
+    else:
+        (sql / "087_unreviewed.sql").write_text("select 1;\n")
+    manifest = tmp_path / "expected.json"
+    manifest.write_text(json.dumps(_manifest_payload("2.4.7-rc.1")))
+    database = "costflow_staging_current01"
+    args = _args(database=database) + ["--mode", mod.CURRENT_SNAPSHOT_MODE,
+        "--approve-disposable-target", database, "--expected-manifest", str(manifest),
+        "--expected-manifest-sha256", hashlib.sha256(manifest.read_bytes()).hexdigest()]
+    environment = {"TEST_MIGRATION_DSN": f"postgresql://admin:unit@127.0.0.1:55432/{database}",
+                   "COSTFLOW_BUSINESS_RESTORE_RELEASE_VERSION": "2.4.7-rc.1"}
+    output = StringIO()
+    assert mod.main(args, root=root, environ=environment,
+        connector=lambda _dsn: pytest.fail("unreviewed SQL must not connect"), stdout=output) == mod.EXIT_CONFIG
+    assert json.loads(output.getvalue())["status"] == "failed"

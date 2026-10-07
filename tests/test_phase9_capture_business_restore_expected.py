@@ -78,28 +78,59 @@ def _capture_spec(
     )
 
 
-def test_current_capture_selects_complete_086_inventory_and_rename(tmp_path):
+@pytest.mark.parametrize("release_version", ["2.4.6", "2.4.7-rc.1"])
+def test_current_capture_selects_complete_086_inventory_and_rename(tmp_path, release_version):
     dump, digest = _dump(tmp_path)
-    tables, manifest = mod.restore_contract("2.4.6")
+    tables, manifest = mod.restore_contract(release_version)
     assert len(tables) == 119
     assert manifest["migration_last"] == "086"
     assert "business_retired_worker_master" in tables and "cloud_worker_master" not in tables
     spec = mod.CaptureSpec(tables, manifest, mod.CAPTURE_SPEC.role,
                            mod.CAPTURE_SPEC.table_privileges, mod.CAPTURE_SPEC.schema_privileges)
     connection = _Connection(spec=spec)
-    env = {**_environ(tmp_path, dump, digest), "COSTFLOW_BUSINESS_RESTORE_RELEASE_VERSION": "2.4.6"}
+    env = {**_environ(tmp_path, dump, digest), "COSTFLOW_BUSINESS_RESTORE_RELEASE_VERSION": release_version}
     assert mod.main(environ=env, connector=lambda _: connection, stdout=StringIO()) == 0
     expected = json.loads((tmp_path / "expected.json").read_text())
     assert expected["business_table_manifest"] == manifest
     assert tuple(row["name"] for row in expected["business_tables"]) == tables
+    receipt = json.loads((tmp_path / "capture-evidence.json").read_text())
+    assert receipt["source"]["release_version"] == release_version
+    assert receipt["binding"]["source"]["release_version"] == release_version
 
 
-def test_current_capture_rejects_old_schema_spec_before_connection(tmp_path):
+@pytest.mark.parametrize("release_version", ["2.4.6", "2.4.7-rc.1"])
+def test_current_capture_rejects_old_schema_spec_before_connection(tmp_path, release_version):
     dump, digest = _dump(tmp_path)
-    env = {**_environ(tmp_path, dump, digest), "COSTFLOW_BUSINESS_RESTORE_RELEASE_VERSION": "2.4.6"}
+    env = {**_environ(tmp_path, dump, digest), "COSTFLOW_BUSINESS_RESTORE_RELEASE_VERSION": release_version}
     assert mod.main(environ=env, capture_spec=mod.CAPTURE_SPEC,
                     connector=lambda _: (_ for _ in ()).throw(AssertionError("must not connect")),
                     stdout=StringIO()) == 2
+
+
+@pytest.mark.parametrize("mutation", ["changed_sql", "added_sql", "missing_sql", "renamed_sql"])
+def test_release_candidate_requires_reviewed_complete_sql_catalog(tmp_path, mutation):
+    import shutil
+
+    sql = tmp_path / "business_api/sql"
+    shutil.copytree(ROOT / "business_api/sql", sql)
+    if mutation == "changed_sql":
+        # Select an actual migration; a harmless comment must still invalidate provenance.
+        path = sorted(sql.glob("013_*.sql"))[0]
+        path.write_text(path.read_text() + "\n-- unreviewed SQL change\n")
+    elif mutation == "added_sql":
+        (sql / "087_unreviewed.sql").write_text("select 1;\n")
+    elif mutation == "missing_sql":
+        (sql / "086_flow_digest_check_cost.sql").unlink()
+    else:
+        (sql / "086_flow_digest_check_cost.sql").rename(sql / "086_renamed.sql")
+    with pytest.raises(mod.CaptureInputError, match="restore_migration_catalog_changed"):
+        mod.restore_contract("2.4.7-rc.1", root=tmp_path)
+
+
+@pytest.mark.parametrize("version", ["2.4.5", "2.4.7", "2.4.7-rc.2", "2.4.8"])
+def test_installer_baseline_and_unreviewed_product_versions_are_not_restore_profiles(version):
+    with pytest.raises(mod.CaptureInputError, match="restore_release_version_unsupported"):
+        mod.restore_contract(version)
 
 
 def _dump(tmp_path: Path) -> tuple[Path, str]:

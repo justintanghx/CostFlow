@@ -42,6 +42,7 @@ from business_api.performance_evidence_binding import (  # noqa: E402
     load_business_performance_binding,
 )
 from scripts.phase9_capture_business_restore_expected import (  # noqa: E402
+    CURRENT_RESTORE_VERSIONS,
     restore_contract,
 )
 from scripts.phase9_migration_rollback_reapply import (  # noqa: E402
@@ -416,7 +417,7 @@ def main(
 ) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--apply", action="store_true")
-    parser.add_argument("--release-version", choices=("2.2.2", "2.4.6"), default="2.2.2")
+    parser.add_argument("--release-version", choices=("2.2.2", *CURRENT_RESTORE_VERSIONS), default="2.2.2")
     parser.add_argument("--migration-rehearsal", choices=(CURRENT_SNAPSHOT_MODE,))
     parser.add_argument("--expected-manifest", type=Path, required=True)
     parser.add_argument("--expected-database", required=True)
@@ -436,7 +437,7 @@ def main(
     try:
         if not args.apply:
             raise GateInputError("apply_confirmation_required")
-        if args.release_version == "2.4.6" and args.migration_rehearsal != CURRENT_SNAPSHOT_MODE:
+        if args.release_version in CURRENT_RESTORE_VERSIONS and args.migration_rehearsal != CURRENT_SNAPSHOT_MODE:
             raise GateInputError("current_snapshot_rehearsal_confirmation_required")
         if args.release_version == "2.2.2" and args.migration_rehearsal is not None:
             raise GateInputError("historical_restore_current_rehearsal_forbidden")
@@ -449,7 +450,7 @@ def main(
         if not dsn:
             raise GateInputError("restore_dsn_missing")
         target = _target(dsn, args.expected_database)
-        if args.release_version == "2.4.6":
+        if args.release_version in CURRENT_RESTORE_VERSIONS:
             if not re.fullmatch(r"costflow_staging_[a-z0-9_]{8,40}", target["database"]):
                 raise GateInputError("current_restore_requires_isolated_staging_database")
             if (urlsplit(dsn).query or urlsplit(dsn).fragment
@@ -462,7 +463,7 @@ def main(
         if not expected_manifest.is_file():
             raise GateInputError("expected_manifest_invalid")
         expected_manifest_digest = hashlib.sha256(expected_manifest.read_bytes()).hexdigest()
-        if args.release_version == "2.4.6":
+        if args.release_version in CURRENT_RESTORE_VERSIONS:
             try:
                 _, expected_manifest_digest = _load_expected_manifest(str(expected_manifest), args.release_version)
             except ExpectedManifestError as exc:
@@ -573,7 +574,7 @@ def main(
         "--expected-source-archive-sha256",
         expected_source["source_archive_sha256"],
     ]
-    if args.release_version == "2.4.6":
+    if args.release_version in CURRENT_RESTORE_VERSIONS:
         migration_argv.extend([
             "--mode", CURRENT_SNAPSHOT_MODE,
             "--approve-disposable-target", target["database"],
@@ -680,7 +681,7 @@ def main(
         "child_outcomes": child_outcomes,
         "checks": checks,
     }
-    if args.release_version == "2.4.6":
+    if args.release_version in CURRENT_RESTORE_VERSIONS:
         evidence["execution_performed"] = True
         evidence["migration_rehearsal"] = CURRENT_SNAPSHOT_MODE
     _emit(evidence, stdout=output, json_out=combined_path)

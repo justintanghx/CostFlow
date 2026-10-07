@@ -667,7 +667,19 @@ def main(
             rehearsal = current_rehearsal_contract(root)
             if not args.expected_manifest or not _HEX64_RE.fullmatch(str(args.expected_manifest_sha256 or "")):
                 raise GateFailure("current_snapshot_manifest_pin_required", EXIT_CONFIG)
-            expected, manifest_sha256 = _load_expected_manifest(str(args.expected_manifest), "2.4.6")
+            # The parent supplies the recovered product version; 2.4.6 preserves
+            # the standalone historical current-snapshot entry's default.
+            release_version = str(current_env.get("COSTFLOW_BUSINESS_RESTORE_RELEASE_VERSION") or "2.4.6")
+            from phase9_capture_business_restore_expected import (
+                CURRENT_RESTORE_VERSIONS,
+                restore_contract,
+            )
+
+            if release_version not in CURRENT_RESTORE_VERSIONS:
+                raise GateFailure("current_snapshot_release_version_unsupported", EXIT_CONFIG)
+            if release_version == "2.4.7-rc.1":
+                restore_contract(release_version, root=root)
+            expected, manifest_sha256 = _load_expected_manifest(str(args.expected_manifest), release_version)
             if manifest_sha256 != args.expected_manifest_sha256:
                 raise GateFailure("current_snapshot_manifest_changed", EXIT_CONFIG)
         elif any((args.approve_disposable_target, args.expected_manifest, args.expected_manifest_sha256)):
