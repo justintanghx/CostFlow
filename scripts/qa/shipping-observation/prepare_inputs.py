@@ -12,17 +12,19 @@ from pathlib import Path
 
 BASE = Path(__file__).resolve().parent
 ROOT = BASE / 'frozen-materials'  # Portable local bundle; hashes below authenticate these files.
-BRANCH = 'qa-shipping-observed-unqualified-20261007-v6'
+BRANCH = 'qa-shipping-observed-unqualified-20261007-v7'
 CONSUMED_BRANCHES = {'qa-shipping-observed-unqualified-20261006-v1',
                      'qa-shipping-observed-unqualified-20261007-v2',
                      'qa-shipping-observed-unqualified-20261007-v3',
                      'qa-shipping-observed-unqualified-20261007-v4',
-                     'qa-shipping-observed-unqualified-20261007-v5'}
+                     'qa-shipping-observed-unqualified-20261007-v5',
+                     'qa-shipping-observed-unqualified-20261007-v6'}
 V1_PENDING_CHARGE_ID = 'consumed-v1-pending-official-charge-37560214001'
 V2_PENDING_CHARGE_ID = 'consumed-v2-pending-official-charge-37562285388'
 V3_PENDING_CHARGE_ID = 'consumed-v3-pending-official-charge-37564573983'
 V4_PENDING_CHARGE_ID = 'consumed-v4-pending-official-charge-37567103511'
 V5_PENDING_CHARGE_ID = 'consumed-v5-reserve-pending-official-charge-37573988089'
+V6_PENDING_CHARGE_ID = 'consumed-v6-pending-official-charge-37579063865'
 # Frozen parent-approved retained ledger. Release/change requires an explicit
 # parent-confirmed update before any new intent; omission in a form is refused.
 REQUIRED_EXISTING_RESERVATIONS = {
@@ -32,12 +34,13 @@ REQUIRED_EXISTING_RESERVATIONS = {
     V2_PENDING_CHARGE_ID: 6,
     V3_PENDING_CHARGE_ID: 8,
     V4_PENDING_CHARGE_ID: 8,
+    V6_PENDING_CHARGE_ID: 8,  # User-approved temporary unattributed reserve after terminal v6; not official charge.
     V5_PENDING_CHARGE_ID: 2,  # User-approved unattributed reserve after terminal admission-only failure; not official charge.
 }
 HEAD = None  # Fill the new verified installed HEAD during slow preparation, then freeze this checker before refreshing finance.
 MAIN = '181cc0703fece4a6dbe187c068a3945497b437bc'
-TEMPLATE = 'a83bd84b6cc1151cedf4e51c0b258a065cffae2aa68303eebcdb8c8e2ffca61b'
-ARTIFACT_FLOOR = 470096535
+TEMPLATE = 'd733056b6ae7238ec05ac1e0f4a9365b799674e7fd46b174efe0c8e8ae647770'
+ARTIFACT_FLOOR = 470097516
 INTENT = BASE / 'manual-ui-once-intent.json'
 
 
@@ -58,7 +61,7 @@ def encode(value):
 def load_materials():
     engine_path = ROOT / 'scripts/cloud_shipping_admission.py'
     plan_raw = (ROOT / 'scripts/qa/shipping-observation/dispatch-plan.json').read_bytes()
-    require(sha(plan_raw) == '92bb03bdc731f707db9d9b702ec5ea6631941c18e19f686f0a3da7be5290805f', 'plan-drift')
+    require(sha(plan_raw) == '0cbe0922f9377019ad14734f2c39b3e22afc666e0b6caeb84a66cc9ed62ab2cc', 'plan-drift')
     require(sha(engine_path.read_bytes()) == '79859ff8ad00e7f62dd2c2d939ea80f2520f95bdd3ae2e19ed4085bb16d284bd', 'engine-drift')
     require(sha((ROOT / 'scripts/qa/shipping-observation/signing-shipping-dispatch-only.yml').read_bytes()) == TEMPLATE, 'template-drift')
     spec = importlib.util.spec_from_file_location('frozen_admission_engine', engine_path)
@@ -118,6 +121,8 @@ def build_admission(engine, policy, form):
             require(entry['free_units'] == 8, 'consumed-v4-pending-reserve-must-be-eight-units')
         if entry['reservation_id'] == V5_PENDING_CHARGE_ID:
             require(entry['free_units'] == 2, 'consumed-v5-pending-reserve-must-be-two-units')
+        if entry['reservation_id'] == V6_PENDING_CHARGE_ID:
+            require(entry['free_units'] == 8, 'consumed-v6-pending-reserve-must-be-eight-units')
     value = dict(fixed)
     value.update(checked_utc=form['checked_utc'], fresh_free_units_remaining=form['fresh_free_units_remaining'],
                  artifact_existing_bytes=form['artifact_existing_bytes'], reservation_ledger={

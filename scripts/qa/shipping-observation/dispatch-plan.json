@@ -3,13 +3,13 @@
   "status": "offline-prepared-not-installed-not-dispatched",
   "controls": {
     "acquisition_entrypoint": "scripts/cloud_release_assets.py",
-    "commit": "31656826409bb37715adff5573c347f42446e73d",
+    "commit": "983b798062b1b46ed56e946feefb0c22d72cc3e0",
     "entrypoint": "scripts/cloud_windows_acceptance.py",
     "material_commit_may_advance_without_repinning_controls": true,
     "qualification_scope": "shipping-observation",
-    "ref": "refs/heads/cloud/windows-same-operator-admission-v6-20261007",
+    "ref": "refs/heads/cloud/windows-receipt-binding-v7-preparation-20261007",
     "repository": "justintanghx/CostFlow",
-    "tree": "77a27fb58290c4584866b04b9b5b78a5c325e665"
+    "tree": "2f88d524a9439244750fd3246e1ba301713b5d47"
   },
   "frozen_existing_inputs": {
     "Signing_attempt": 1,
@@ -100,11 +100,11 @@
     "destination_repository": "justintanghx/CostFlow-Signing",
     "destination_path": ".github/workflows/cloud-signing-prepared.yml",
     "registered_workflow_id": 373900761,
-    "sha256": "a83bd84b6cc1151cedf4e51c0b258a065cffae2aa68303eebcdb8c8e2ffca61b",
+    "sha256": "d733056b6ae7238ec05ac1e0f4a9365b799674e7fd46b174efe0c8e8ae647770",
     "bytes": 19433,
     "ref_type": "branch",
-    "ref_name": "qa-shipping-observed-unqualified-20261007-v6",
-    "ref": "refs/heads/qa-shipping-observed-unqualified-20261007-v6"
+    "ref_name": "qa-shipping-observed-unqualified-20261007-v7",
+    "ref": "refs/heads/qa-shipping-observed-unqualified-20261007-v7"
   },
   "admission_engine": {
     "path": "scripts/cloud_shipping_admission.py",
@@ -118,9 +118,9 @@
     "artifact_reserve_bytes": 2097152,
     "artifact_expiry_utc": "2026-10-07T10:28:57Z",
     "owner_login": "justintanghx",
-    "observation_reservation_id": "qa-shipping-observed-unqualified-20261007-v6",
-    "existing_reservations_floor_units": 322.7,
-    "review_scope": "2026-10-07 v6 preparation only; fresh reviewed budget and new one-shot intent required",
+    "observation_reservation_id": "qa-shipping-observed-unqualified-20261007-v7",
+    "existing_reservations_floor_units": 330.7,
+    "review_scope": "2026-10-07 v7 preparation only; fresh reviewed budget and new one-shot intent required",
     "fixed_fields": {
       "artifact_cumulative_cap_bytes": 486539264,
       "incremental_monetary_budget_usd": 0,
@@ -143,7 +143,7 @@
     "resource_admission_json",
     "resource_admission_sha256"
   ],
-  "registration": "same registered ID/path; new v6 branch not installed or dispatched",
+  "registration": "same registered ID/path; new v7 branch not installed or dispatched",
   "permissions": {
     "control": [
       "Signing Actions read/write",
@@ -227,15 +227,21 @@
         "reservation_id": "consumed-v5-reserve-pending-official-charge-37573988089",
         "free_units": 2,
         "purpose": "approved-existing-work"
+      },
+      {
+        "reservation_id": "consumed-v6-pending-official-charge-37579063865",
+        "free_units": 8,
+        "purpose": "approved-existing-work"
       }
     ],
     "new_observation_units_reserved_once": 40,
-    "total_units_including_new_observation": 362.7,
-    "artifact_cumulative_floor_bytes": 470096535,
+    "total_units_including_new_observation": 370.7,
+    "artifact_cumulative_floor_bytes": 470097516,
     "consumed_v1_v2_v3_new_artifact_bytes": 0,
     "actual_head_and_fresh_budget_pending": true,
     "consumed_v4_new_artifact_bytes": 940,
-    "consumed_v5_new_artifact_bytes": 0
+    "consumed_v5_new_artifact_bytes": 0,
+    "consumed_v6_new_artifact_bytes": 981
   },
   "consumed_v4_observation": {
     "ref": "refs/heads/qa-shipping-observed-unqualified-20261007-v4",
@@ -255,11 +261,19 @@
     ],
     "public_field": "payload_readback_diagnostic",
     "unknown_failure_code": "operation-failed",
-    "goal": "Capture a fixed payload_readback checkpoint/code in validated safe summary and stdout when failure recurs; the real v4 cause is unknown.",
+    "goal": "Identify the first exact receipt predicate and fixed role in validated safe summary/stdout if rejection recurs; actual v6 failed predicate and root cause remain unknown.",
     "root_cause_fix_claimed": false,
     "observed_checker_not_relaxed": true,
     "blocked_payload_diagnostic_does_not_qualify_functional_or_shipping_success": true,
-    "diagnostic_contract_evidence_reused": "384 Linux synthetic tests at 68acd28; affected material/intake/CRLF/PowerShell checks are additional."
+    "diagnostic_contract_evidence_reused": "384 Linux synthetic contracts at 68acd28; unchanged HTTP 207 and full CRLF/PowerShell evidence retained; affected exact predicate/projection/intake/material tests additional.",
+    "receipt_predicate_fix_commit": "983b798062b1b46ed56e946feefb0c22d72cc3e0",
+    "receipt_predicate_count": 37,
+    "receipt_role_count": 13,
+    "fixed_predicate_role_failure_code_count": 97,
+    "receipt_code_format": "receipt-binding-rbNN-NN-fixed_role-rejected",
+    "receipt_set_role": "receipt_set",
+    "actual_13_receipt_raw_bytes_present": false,
+    "reconstructed_request_is_actual_blob": false
   },
   "consumed_v5_observation": {
     "ref": "refs/heads/qa-shipping-observed-unqualified-20261007-v5",
@@ -301,6 +315,37 @@
       "exact target historical run count zero",
       "fixed campaign/ref"
     ],
-    "no_root_cause_fix_claim": true
+    "no_root_cause_fix_claim": true,
+    "same_v6_resubmission_supported": false
+  },
+  "consumed_v6_observation": {
+    "ref": "refs/heads/qa-shipping-observed-unqualified-20261007-v6",
+    "head": null,
+    "run_id": 37579063865,
+    "job_id": 112654381288,
+    "evidence_source": "user-reported terminal result and byte/hash metadata; no new API read or real blob obtained here",
+    "total_seconds": 241,
+    "job_seconds": 236,
+    "admission_passed": true,
+    "exact_immutable_read_passed": true,
+    "checkpoint": "receipt-binding",
+    "failure_code": "receipt-binding-rejected",
+    "owner_binding": "passed",
+    "cleanup": "passed",
+    "pack_install_GUI_executed": false,
+    "repeat_or_branch_update_allowed": false,
+    "new_artifact_bytes": 981,
+    "pending_unattributed_reserve_units": 8,
+    "official_actual_charge_units": null,
+    "reserve_adjustment_basis": "User-approved conservative 8 units after terminal receipt-binding failure; not an official charge readback; pre-run maximum 40 is not carried forward.",
+    "safe_summary": {
+      "bytes": 1794,
+      "sha256": "e679578e0548f5ec3caab7b98eb163596f7d6001a2d72e9a1282cd7861af30cc"
+    },
+    "artifact": {
+      "id": 11463568950,
+      "bytes": 981,
+      "sha256": "a4d66cf28634cd1e4b94ff4006465b317b9f1b4393a60ae8de14f9ac26dffb9c"
+    }
   }
 }

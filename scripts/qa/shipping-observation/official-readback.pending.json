@@ -42,6 +42,11 @@
       "reservation_id": "consumed-v5-reserve-pending-official-charge-37573988089",
       "free_units": 2,
       "purpose": "approved-existing-work"
+    },
+    {
+      "reservation_id": "consumed-v6-pending-official-charge-37579063865",
+      "free_units": 8,
+      "purpose": "approved-existing-work"
     }
   ],
   "signing_44_covered_by_reservation_ids": [

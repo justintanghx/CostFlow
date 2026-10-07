@@ -386,16 +386,16 @@ def test_static_template_uses_identical_admission_engine_before_checkout(prepare
     assert 'refs/tags/' not in guard and 'github.workflow_sha == github.sha' in guard
 
 
-def test_v6_pins_diagnostic_code_and_preserves_complete_consumed_ledger(prepared):
+def test_v7_pins_diagnostic_code_and_preserves_complete_consumed_ledger(prepared):
     plan = prepared.plan
-    assert qa.BRANCH == 'qa-shipping-observed-unqualified-20261007-v6'
+    assert qa.BRANCH == 'qa-shipping-observed-unqualified-20261007-v7'
     controls = plan['controls']
     workflow = yaml.load(prepared.template, Loader=yaml.BaseLoader)
     env = workflow['jobs']['observed_unqualified']['env']
     assert env['FROZEN_SOURCE_SHA'] == controls['commit'] and env['FROZEN_SOURCE_TREE'] == controls['tree']
     diagnostic_commit = '68acd28b14f438219d27017eb4775cf1c0d3cdbd'
-    assert controls['commit'] == '31656826409bb37715adff5573c347f42446e73d'
-    assert controls['tree'] == '77a27fb58290c4584866b04b9b5b78a5c325e665'
+    assert controls['commit'] == '983b798062b1b46ed56e946feefb0c22d72cc3e0'
+    assert controls['tree'] == '2f88d524a9439244750fd3246e1ba301713b5d47'
     ledger = plan['retained_ledger_preparation']
     units = {entry['reservation_id']: entry['free_units'] for entry in ledger['entries']}
     assert units == {'approved-existing-other-reservations-20261006': 252.7,
@@ -404,11 +404,12 @@ def test_v6_pins_diagnostic_code_and_preserves_complete_consumed_ledger(prepared
         'consumed-v2-pending-official-charge-37562285388': 6,
         'consumed-v3-pending-official-charge-37564573983': 8,
         'consumed-v4-pending-official-charge-37567103511': 8,
-        'consumed-v5-reserve-pending-official-charge-37573988089': 2}
-    assert math.fsum(units.values()) == plan['admission_policy']['existing_reservations_floor_units'] == 322.7
+        'consumed-v5-reserve-pending-official-charge-37573988089': 2,
+        'consumed-v6-pending-official-charge-37579063865': 8}
+    assert math.fsum(units.values()) == plan['admission_policy']['existing_reservations_floor_units'] == 330.7
     assert ledger['new_observation_units_reserved_once'] == 40
-    assert ledger['total_units_including_new_observation'] == 362.7
-    assert ledger['artifact_cumulative_floor_bytes'] == 470096535
+    assert ledger['total_units_including_new_observation'] == 370.7
+    assert ledger['artifact_cumulative_floor_bytes'] == 470097516
     assert plan['consumed_v4_observation']['new_artifact_bytes'] == 940
     assert plan['consumed_v4_observation']['repeat_or_branch_update_allowed'] is False
     assert plan['diagnostic_goal']['source_fix_commit'] == diagnostic_commit
@@ -418,6 +419,13 @@ def test_v6_pins_diagnostic_code_and_preserves_complete_consumed_ledger(prepared
     assert plan['consumed_v5_observation']['pending_unattributed_reserve_units'] == 2
     assert plan['consumed_v5_observation']['official_actual_charge_units'] is None
     assert plan['consumed_v5_observation']['repeat_or_branch_update_allowed'] is False
+    assert plan['diagnostic_goal']['receipt_predicate_fix_commit'] == controls['commit']
+    assert plan['diagnostic_goal']['receipt_predicate_count'] == 37
+    assert plan['diagnostic_goal']['fixed_predicate_role_failure_code_count'] == 97
+    assert plan['consumed_v6_observation']['new_artifact_bytes'] == 981
+    assert plan['consumed_v6_observation']['pending_unattributed_reserve_units'] == 8
+    assert plan['consumed_v6_observation']['official_actual_charge_units'] is None
+    assert plan['consumed_v6_observation']['repeat_or_branch_update_allowed'] is False
     assert plan['same_operator_admission']['existing_runner_maximum_age_seconds'] == 300
     assert plan['same_operator_admission']['same_v5_resubmission_supported'] is False
 
@@ -442,7 +450,7 @@ def same_operator_checker(prepared, tmp_path):
     clock_module = SimpleNamespace(datetime=Clock, UTC=dt.UTC, timedelta=dt.timedelta)
     helper.dt = engine.dt = clock_module
     form = {'checked_utc': (now[0] - dt.timedelta(seconds=10)).isoformat().replace('+00:00', 'Z'),
-        'fresh_free_units_remaining': 521.7, 'artifact_existing_bytes': 470096535,
+        'fresh_free_units_remaining': 521.7, 'artifact_existing_bytes': 470097516,
         'official_billable_usd': 0, 'official_budget_usd': 0, 'official_stop_usage': 'Yes',
         'owner_reviewed': True, 'old_signing_triggers_disjoint': True,
         'approved_existing_reservations': prepared.plan['retained_ledger_preparation']['entries'],
@@ -479,7 +487,7 @@ def test_same_operator_emits_exact_inputs_after_intent_fsync(same_operator_check
     assert result['intent_sha256'] == hashlib.sha256(c.helper.INTENT.read_bytes()).hexdigest()
     assert result['ui_submission_observed'] is False and result['control_qualified'] is False
     value = c.engine.validate(raw, c.now[0], c.policy)
-    assert math.fsum(row['free_units'] for row in value['reservation_ledger']['entries']) == 362.7
+    assert math.fsum(row['free_units'] for row in value['reservation_ledger']['entries']) == 370.7
 
 
 @pytest.mark.parametrize('age', [-1, 30, 300, 301])
@@ -817,3 +825,25 @@ def test_dispatch_process_interrupt_resumes_only_gets(prepared, tmp_path):
     resumed = qa.resume_dispatch(prepared, api, receipt, git_api=qa.ReadOnlyPreflightApi(api), clock=clock)
     assert resumed['status'] == 'completed' and all(method == 'GET' for method, _, _ in api.calls[before:])
     assert len(api.posts) == 1
+
+
+@pytest.mark.parametrize('units', [0, 2, 40])
+def test_same_operator_v6_temporary_reserve_matches_reviewed_policy(same_operator_checker, capsys, units):
+    c = same_operator_checker
+    for entry in c.form['approved_existing_reservations']:
+        if entry['reservation_id'] == c.helper.V6_PENDING_CHARGE_ID:
+            entry['free_units'] = units
+    c.official.write_text(json.dumps(c.form))
+    with pytest.raises(RuntimeError, match='consumed-v6-pending-reserve-must-be-eight-units'):
+        c.run()
+    assert not capsys.readouterr().out and not c.helper.INTENT.exists()
+
+
+def test_same_operator_cannot_carry_consumed_v6_campaign_as_an_existing_forty(same_operator_checker, capsys):
+    c = same_operator_checker
+    c.form['approved_existing_reservations'].append({'reservation_id': 'qa-shipping-observed-unqualified-20261007-v6',
+                                                   'free_units': 40, 'purpose': 'approved-existing-work'})
+    c.official.write_text(json.dumps(c.form))
+    with pytest.raises(RuntimeError, match='existing-ledger-must-exclude-this-observation'):
+        c.run()
+    assert not capsys.readouterr().out and not c.helper.INTENT.exists()
