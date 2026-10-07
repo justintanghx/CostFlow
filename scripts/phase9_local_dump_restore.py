@@ -34,6 +34,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from scripts.staging_restore_binding import (  # noqa: E402
+    CURRENT_RESTORE_VERSIONS,
     StagingBindingError,
     validate_recovery_coverage,
     validate_verifier,
@@ -371,7 +372,7 @@ def _validated_request(
         raise RestoreFailure("binding_canonical_snapshot_invalid")
     if binding["active_source_count"] != 30_685:
         raise RestoreFailure("binding_active_source_count_invalid")
-    if release_version not in {"2.2.2", "2.4.6"}:
+    if release_version not in {"2.2.2", *CURRENT_RESTORE_VERSIONS}:
         raise RestoreFailure("binding_release_version_invalid")
     try:
         dump_path = dump.expanduser().resolve(strict=True)
@@ -565,14 +566,13 @@ def _validate_application_restore_evidence(
         or evidence.get("ready") is not True
     ):
         raise RestoreFailure("application_restore_evidence_invalid")
-    if expected_binding is not None and expected_binding["release_version"] == "2.4.6":
+    if expected_binding is not None and expected_binding["release_version"] in CURRENT_RESTORE_VERSIONS:
         binding = evidence.get("binding")
         checks = evidence.get("checks")
         target = evidence.get("target")
         outcomes = evidence.get("child_outcomes")
         if (not isinstance(binding, dict) or any(binding.get(key) != expected_binding[key]
-                for key in ("release_version", "commit", "tree", "source_archive_sha256",
-                            "canonical_snapshot_sha256"))
+                for key in expected_binding if key != "active_source_count")
                 or not isinstance(checks, dict) or not all(checks.get(key) is True for key in (
                     "business_verify_passed", "migration_rollback_succeeded",
                     "migration_reapply_succeeded", "migration_contract_pairs_equal", "same_instance"))
@@ -4355,7 +4355,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--dump", type=Path, required=True)
     parser.add_argument("--expected-sha256", required=True)
     parser.add_argument("--image", required=True)
-    parser.add_argument("--release-version", choices=("2.2.2", "2.4.6"), default="2.2.2")
+    parser.add_argument("--release-version", choices=("2.2.2", *CURRENT_RESTORE_VERSIONS), default="2.2.2")
     parser.add_argument("--environment", choices=("development", "staging"), default="development")
     parser.add_argument("--staging-manifest", type=Path)
     parser.add_argument("--recovery-coverage-manifest", type=Path)
@@ -4446,7 +4446,7 @@ def main(
             raise RestoreFailure("resource_budget_invalid")
         if bool(args.recovery_coverage_manifest) != bool(args.expected_recovery_coverage_sha256):
             raise RestoreFailure("recovery_coverage_path_and_hash_required")
-        if args.release_version == "2.4.6" and args.environment != "staging":
+        if args.release_version in CURRENT_RESTORE_VERSIONS and args.environment != "staging":
             raise RestoreFailure("current_restore_requires_staging_environment")
         if args.environment == "staging":
             if any(environment.get(name) for name in (
@@ -4462,13 +4462,16 @@ def main(
                 source_archive_sha256=args.expected_source_archive_sha256,
                 release_version=args.release_version,
             )
-            validate_verifier(
+            product_preflight = validate_verifier(
                 args.verify_command, python=sys.executable, root=ROOT, database=args.database,
                 commit=args.expected_commit, tree=args.expected_tree,
                 archive=args.expected_source_archive_sha256,
                 output=args.application_restore_evidence_out,
                 release_version=args.release_version,
+                canonical_snapshot_sha256=args.expected_canonical_snapshot_sha256,
             )
+            if product_preflight is not None:
+                staging["product_preflight"] = product_preflight
         elif args.staging_manifest is not None:
             raise RestoreFailure("staging_manifest_requires_staging_environment")
         manifest, dump_path, application_restore_evidence_out = _validated_request(
@@ -4501,6 +4504,8 @@ def main(
         )
         if staging is not None:
             manifest["staging_binding"] = staging
+            if "product_preflight" in staging:
+                manifest["binding"].update(staging["product_preflight"]["business_identity"])
             manifest["environment"] = "staging"
         manifest["resource_budget"] = {
             "memory_mib": args.memory_mib,

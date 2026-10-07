@@ -10,6 +10,9 @@ from pathlib import Path, PurePosixPath
 
 UTC = timezone.utc  # noqa: UP017 -- retained server Python3.10 has no datetime.UTC alias.
 SCHEMA = "costflow.staging_restore_binding.v1"
+# Keep diagnostic code-only packets importable without the full product/SQL tree.
+# Formal current restores also invoke the shared restore_contract below.
+CURRENT_RESTORE_VERSIONS = ("2.4.6", "2.4.7-rc.1")
 HEX64 = re.compile(r"[0-9a-f]{64}\Z")
 RECOVERY_SCHEMA = "costflow.recovery_coverage.v1"
 RECOVERY_SERVICES = frozenset(
@@ -81,7 +84,7 @@ def validate(
             "commit": commit, "tree": tree, "archive_sha256": source_archive_sha256,
         }
         if release_version != "2.2.2":
-            _require(release_version == "2.4.6", "release_version")
+            _require(release_version in CURRENT_RESTORE_VERSIONS, "release_version")
             expected_source["release_version"] = release_version
         _require(data["source"] == expected_source, "source_identity")
         target = data["target"]
@@ -137,7 +140,8 @@ def validate(
 
 def validate_verifier(command: list[str], *, python: str, root: Path, database: str,
                       commit: str, tree: str, archive: str, output: Path | None,
-                      release_version: str = "2.2.2") -> None:
+                      release_version: str = "2.2.2",
+                      canonical_snapshot_sha256: str | None = None) -> dict | None:
     """Staging must run the retained gate, never a caller-supplied shell script."""
     if command and command[0] == "--":
         command = command[1:]
@@ -155,7 +159,7 @@ def validate_verifier(command: list[str], *, python: str, root: Path, database: 
         if "--release-version" in flags or release_version != "2.2.2":
             _require(flags.pop("--release-version", None) == release_version, "verifier_release")
             pairs = [(key, value) for key, value in pairs if key != "--release-version"]
-        if release_version == "2.4.6":
+        if release_version in CURRENT_RESTORE_VERSIONS:
             _require(flags.pop("--migration-rehearsal", None) == "current-snapshot-086",
                      "verifier_rehearsal")
             pairs = [(key, value) for key, value in pairs if key != "--migration-rehearsal"]
@@ -169,6 +173,48 @@ def validate_verifier(command: list[str], *, python: str, root: Path, database: 
                  and flags["--expected-source-archive-sha256"] == archive, "verifier_identity")
         _require(output is not None and Path(flags["--json-out"]).resolve() == output.resolve(),
                  "verifier_output")
+        if release_version in CURRENT_RESTORE_VERSIONS:
+            # Reuse the gate's pure input contracts before any Docker/restore call.
+            # These imports intentionally require a complete reviewed checkout
+            # only in the formal product lane, never in the diagnostic packet.
+            try:
+                from scripts.phase9_application_restore_gate import (
+                    _formal_business_binding,
+                    load_business_performance_binding,
+                )
+                from scripts.phase9_capture_business_restore_expected import (
+                    CURRENT_RESTORE_SQL_SHA256,
+                    restore_contract,
+                )
+                from scripts.phase9_restore_business_verify import _load_expected_manifest
+
+                _, schema = restore_contract(release_version, root=root)
+                expected, manifest_sha = _load_expected_manifest(flags["--expected-manifest"], release_version)
+                _require(expected["business_table_manifest"] == schema, "verifier_schema")
+                formal = load_business_performance_binding(
+                    Path(flags["--business-scenario"]), Path(flags["--business-gate"]),
+                    expected_release_version=release_version,
+                    expected_source={"commit": commit, "tree": tree},
+                )
+                binding, _, _ = _formal_business_binding(
+                    formal, expected_source={"commit": commit, "tree": tree,
+                                             "source_archive_sha256": archive},
+                    release_version=release_version,
+                )
+                _require(binding["canonical_snapshot_sha256"] == canonical_snapshot_sha256,
+                         "verifier_canonical_snapshot")
+                result = {"release_version": release_version,
+                          "expected_manifest_sha256": manifest_sha,
+                          "business_table_manifest": schema,
+                          "business_identity": binding}
+                if release_version == "2.4.7-rc.1":
+                    result["complete_sql_catalog_sha256"] = CURRENT_RESTORE_SQL_SHA256
+                return result
+            except StagingBindingError:
+                raise
+            except (ImportError, OSError, ValueError) as exc:
+                raise StagingBindingError("staging_verifier_product_inputs_invalid") from exc
+        return None
     except (IndexError, OSError, TypeError) as exc:
         raise StagingBindingError("staging_verifier") from exc
 
