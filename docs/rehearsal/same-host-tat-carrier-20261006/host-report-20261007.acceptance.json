@@ -1,0 +1,74 @@
+{
+  "MemAvailable_MiB": 1644.5234375,
+  "SwapFree_MiB": 1.046875,
+  "actions_calls": 0,
+  "admission_checks": {
+    "memory_available": false,
+    "root_available": true,
+    "swap_free": false
+  },
+  "admission_profile": "existing single-PG 512MiB/192MiB profile; all other source/limit/identity checks still required",
+  "approved_scope": "one existing fixed report; same-server capture/isolated restore remain conditional",
+  "automatic_invocation_retries": 0,
+  "backup_capture_performed": false,
+  "backup_execution_enabled": false,
+  "isolated_restore_resource_admitted": false,
+  "memory_shortfall_bytes": 691511296,
+  "minimum_resource_bytes": {
+    "MemAvailable": 2415919104,
+    "SwapFree": 33554432,
+    "root_available": 13153337344
+  },
+  "native_controls_rerun": false,
+  "new_commands_or_grants": false,
+  "observation": "host-report-20261007.observation.json",
+  "observation_sha256": "a878aa8d352ccc025ce6de23cb8e2d4244e2b660c74a3057c8b012c2e5204d6d",
+  "observed_at": "2026-10-07T08:41:50Z",
+  "observed_at_user_timezone": "2026-10-07T01:41:50-07:00",
+  "observed_resource_bytes": {
+    "MemAvailable": 1724407808,
+    "SwapFree": 1097728,
+    "root_available": 13925289984
+  },
+  "oct6_settings_read_provenance": {
+    "RequestId": "df7e9214-e436-4bba-8627-a7dd0393f521",
+    "message": "msg_03d18aaf6cd3d6f7016ac547c8ff9087d09388d2b02b11e87d",
+    "source": "user supplied original history; not repeated",
+    "turn": "01a1129f-1ef0-7232-9157-db0bfd9236da"
+  },
+  "old_task_exit_provenance": {
+    "message": "msg_0943fb0eb24988fe016ac4ea3ca73887d2bb96446ad1406e50",
+    "source": "user supplied original history",
+    "turn": "01a11132-e97c-724a-ba27-779894474912"
+  },
+  "original_D_lock_and_ledger_preserved": true,
+  "original_lock_exclusive_available_before_call": true,
+  "owner_uid": 1000,
+  "preserved_rc_execution_source": "f83c90054f56fbe648dd576731cc90a57af2a28a",
+  "private_activation_scope": "cmd-580w5nc8 settings read; not a report/capture/restore permission substitute",
+  "private_output_retention_days": 7,
+  "production_configuration_changed": false,
+  "protected_file_sha256_after": {
+    "backup_ledger": "284c73d0bc5bc2fb8eeef620a94b8d97d76b48a632144ee53dc51787d8f01ab6",
+    "private_activation": "5968cc9f577b2e0ab2eec249b7a16bf0a8001fd45d0824edf8df065286b104b2",
+    "report_ledger": "4cd96cba2b257a60d63f3726d1cd8c31f576daa990d7aa9f12450b1a027e2d59"
+  },
+  "recovery_coverage_verified": false,
+  "report_ledger_new_submission_recorded_normally": true,
+  "report_only_capability_does_not_prove_existing_admin_DB_dump_file_Docker_write_access": true,
+  "request_counts": {
+    "DescribeCommands": 1,
+    "DescribeInvocationTasks": 2,
+    "InvokeCommand": 1
+  },
+  "restore_or_migration_performed": false,
+  "root_available_GiB": 12.968936920166016,
+  "route": "existing pinned private SDK + original D report Guard(allow_initialize=False)/collect; explicit one-report approval; published template unmodified",
+  "same_workspace_original_D_state": true,
+  "schema": "costflow.fixed_host_report_validation.v1",
+  "sdk_pins": {
+    "tencentcloud-sdk-python-common": "3.1.177",
+    "tencentcloud-sdk-python-tat": "3.1.106"
+  },
+  "swap_shortfall_bytes": 32456704
+}

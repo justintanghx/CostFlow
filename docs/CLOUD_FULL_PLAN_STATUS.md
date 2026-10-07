@@ -1,4 +1,26 @@
-# Cloud-chain development status — 2026-10-06
+# Cloud-chain development status — 2026-10-07
+
+## Current same-server observation — 2026-10-07
+
+The bounded private-directory audit reconciled D's October5 original owned
+lock/ledger, saved successful fixed-report observation and pinned private SDK
+with the user's original old-task-exit/October6 connection evidence. Published
+template false flags did not establish absence of the private connection.
+Under the new explicit one-report approval, existing `cmd-im4yg8hw` succeeded
+once at08:41:50Z (October7 01:41:50 PDT): invocation`inv-u9k0m50nrf`,
+task`invt-u9k0m50nrg`. DescribeCommands1/InvokeCommand1/task reads2, retries0;
+the original D report ledger advanced normally to terminal=true/blocked=false.
+Private activation, consumed580 ledger, all public flags and server/IAM settings
+remain unchanged. No new command/ledger, Secrets output, Actions or native rerun.
+
+Fresh Tencent MemAvailable1644.5234375MiB and SwapFree1.046875MiB fail the retained
+2304MiB/32MiB minimum; root12.9689369202GiB passes12.25GiB. All10 containers run.
+This blocks isolated restore at resource admission. Actual complete backup
+coverage/source oracle/consistency and existing administrator capture/restore
+capability remain unproven; capture/restore/migration were not run.
+[Original observation and exact continuity/admission](../deployment/server-reference/OWNER_RECOVERY_SETUP.md#2026-10-07-approved-same-server-scope-and-current-route-check)
+supersede the earlier public-template-only/current-executor inference below.
+This one-report authority is consumed, not permission for automatic repeats.
 
 ## Latest qualification: native ten-service synthetic chain
 
@@ -41,15 +63,15 @@ Native hard-limit/cleanup proof, private staging and authentic capture/oracle in
 remain required before a concrete executable acceptance. No new permission,
 TAT modification/invocation, backup read, host resource creation or data transfer
 occurred; actual production recovery/deployment remain unqualified.
-At11:31:33UTC the unchanged fixed host-report refresh returned local
+Historically, at2026-10-06T11:31:33Z the unchanged fixed host-report refresh returned local
 `ReportActivationBlocked`, with zero cloud calls and unchanged ledger. No fresh
 memory/disk/swap was obtained; historical values remain stale. The owner page's
 [refresh result and smallest next action](../deployment/server-reference/OWNER_RECOVERY_SETUP.md#host-only-refresh-stopped-at-the-current-activation-gate)
 distinguish the hourly report from consumed backup and list phase-specific
 memory/serial/disk alternatives. The900second software candidate now exists;
 native carrier qualification and private delivery remain missing.
-The next report prerequisite is explicit executor designation and actual
-state-continuity reconciliation; current instructions permit no report or
+At that point the next report prerequisite was explicit executor designation and actual
+state-continuity reconciliation; those instructions permitted no report or
 activation. No backup, alternate identity, command/configuration/permission
 change or restore was attempted.
 The read-only root-cause audit found D loaded the deliberately inert published
@@ -59,8 +81,8 @@ by D under a bounded one-report instruction; October3 task
 `01a1012d-4ad2-7008-a73f-5dae611d601c` has an older ledger and has stopped all new
 reports. There is no located formal handoff record between them, so the former
 "sole current worker" attribution is withdrawn. Current designation and
-continuity remain pending; preserve both original states and do not copy/reset
-ledgers, invoke or activate private/public configuration. The [owner page's
+continuity were still pending then. Preserve the original states and do not copy/reset
+ledgers or activate private/public configuration. The [owner page's
 provenance table](../deployment/server-reference/OWNER_RECOVERY_SETUP.md#host-only-refresh-stopped-at-the-current-activation-gate)
 records the exact original turn/result/instruction identifiers. A cancelled
 recovery-instruction delivery has no confirmed receipt and no execution authority.

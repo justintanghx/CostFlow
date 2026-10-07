@@ -304,34 +304,62 @@ server; no production database overwrite, paid resource, new TAT command, IAM
 or long-term permission/configuration expansion follows. This supersedes the
 earlier documentation-only authority below, without manufacturing route evidence.
 
-At2026-10-07T08:20:08Z the existing entry was checked locally, without calling
-`--live-report`: it still loads the published disabled
-`ops.connection.template.json`, SHA256
-`3d665621aee636124545f4effcafd4455b62640b468170c3a63f741e3eb3189b`.
-All five activation flags are false and all four evidence references absent.
-`require_activation()` returned `ReportActivationBlocked` before SDK, credential
-value access or ledger mutation. The pinned executor remains historical
-`01a1012d-4ad2-7008-a73f-5dae611d601c`; the current sole executor/private activation
-handoff is unproven. SDK and the two credential environment names are present;
-presence alone does not prove grant/network/state continuity.
+The08:20Z [local template check](../../docs/rehearsal/same-host-tat-carrier-20261006/rc-host-route-continuity.json)
+observed the public inert `ops.connection.template.json` gate only. Its false
+flags do **not** establish that the existing private connection is absent.
+That incomplete inference is superseded by the bounded private-directory audit
+and successful fixed report below; the historical check remains unmodified.
 
-The existing report ledger is unchanged SHA256
-`93f8a36746f51f511c46d0313357f4bb30e45c70d7680fc7e732ba1682cf7926`,
-terminal=true, blocked=false, retaining `inv-u9h4ru0nx7`/`invt-u9h4ru0nx8`.
-Its elapsed hourly interval does not resolve executor/activation custody.
-[Safe route check](../../docs/rehearsal/same-host-tat-carrier-20261006/rc-host-route-continuity.json)
-records zero cloud requests/submissions/state writes. No current Tencent host
-resource observation was obtained; October5 or hosted Linux figures cannot be
-used for today's admission. Consumed580/old activation and all ledgers stay intact.
+The user's original history proves the old October3 task stopped executing,
+modifying or copying its ledger (turn`01a11132-e97c-724a-ba27-779894474912`,
+message`msg_0943fb0eb24988fe016ac4ea3ca73887d2bb96446ad1406e50`). D's October5
+state belongs to its original `/workspace/.costflow-ops` lock/ledger. The supplied
+October6 readback (turn`01a1129f-1ef0-7232-9157-db0bfd9236da`,
+message`msg_03d18aaf6cd3d6f7016ac547c8ff9087d09388d2b02b11e87d`,
+DescribeCommands RequestId`df7e9214-e436-4bba-8627-a7dd0393f521`) is historical
+connection evidence, not a new report or expanded permission.
 
-The next executable operation remains the existing fixed host report, once the
-actual current sole executor and already-authorized private activation/shared
-ledger route are verified. It requires no new command or IAM expansion. Then
-read the existing completed private bundle/coverage and source oracles through
-an already-authorized administrator connection. Report UID/GID998 does not
-provide DB/dump/globals/files/capture/Docker write permissions. Those access paths
-are not demonstrated by the mounted report connection, so capture/restore stop
-here independently of the user's now-received approval.
+Only `/workspace/costflow-host-read-20261005`, the two known D state directories
+and existing private activation file were inspected. All are owned by UID1000;
+directories0700, private records/locks0600, no symlink or owner change. The original
+locks were available for nonblocking exclusive acquisition. The saved October5
+observation's authority/source/command/body and ledger exactly match the D state.
+SDK remains common3.1.177/TAT3.1.106. The private activation is
+`costflow.fixed_backup_check_activation.v1`, still bound to580 settings-read with
+execution=false; it is **not** promoted into report/capture/restore authority.
+Report authority is the fresh explicit one-report instruction and supplied
+same-workspace D/old-task-exit history, using the existing private SDK and retained
+fixed collector/Guard. No public/private flag, task binding, grant or command changed.
+
+**One fixed report succeeded:** host observation at2026-10-07T08:41:50Z
+(October7 01:41:50 PDT), invocation`inv-u9k0m50nrf`, task`invt-u9k0m50nrg`,
+RequestId`2ff0e0fd-4330-4744-9c24-10f6c865cafc`. Retained `Guard(allow_initialize=False)`
+held the original D lock and ledger; DescribeCommands1, InvokeCommand1,
+DescribeInvocationTasks2, invocation retries0. Body/settings/target/output were
+validated by the retained strict contracts. All10 containers are running;
+5 declare healthy and5 have no healthcheck. This observes resource/image IDs,
+not RepoDigests, complete configuration or real backup coverage.
+[Safe original observation](../../docs/rehearsal/same-host-tat-carrier-20261006/host-report-20261007.observation.json)
+SHA256`a878aa8d352ccc025ce6de23cb8e2d4244e2b660c74a3057c8b012c2e5204d6d`
+and [acceptance/admission](../../docs/rehearsal/same-host-tat-carrier-20261006/host-report-20261007.acceptance.json)
+are archived in the existing directory. No secrets, token, environment values or
+business data were recorded. Original October5 private records remain unchanged.
+
+The original report ledger was normally advanced once, never reset/copied:
+before SHA256`93f8a36746f51f511c46d0313357f4bb30e45c70d7680fc7e732ba1682cf7926`,
+after`4cd96cba2b257a60d63f3726d1cd8c31f576daa990d7aa9f12450b1a027e2d59`,
+terminal=true, blocked=false. Private activation SHA256`5968cc9f…104b2` and
+consumed backup ledger SHA256`284c73d0…f01ab6` remain unchanged. No580 invocation,
+old-task revival, new activation/ledger, IAM or server configuration change occurred.
+
+**Fresh resource admission failed:** MemAvailable1724407808B=1644.5234375MiB
+versus minimum2304MiB (short659.4765625MiB); SwapFree1097728B=1.046875MiB versus
+minimum32MiB (short30.953125MiB). Root available13925289984B=12.9689369202GiB passes
+12.25GiB. Do not start the isolated PG/helper or reduce these gates. Backup coverage
+remains `not_supplied`/false. Report UID/GID998 does not establish the separate
+existing administrator DB/dump/globals/files/capture/Docker capability or a source
+consistency fence; no capture/restore was attempted. The one-report instruction
+has been consumed; do not automatically send another report.
 
 Fresh report needs MemAvailable, SwapFree and available root bytes; the next
 admin read must also prove current cgroup/daemon/limit support, cached exact image

@@ -1,0 +1,174 @@
+{
+  "RequestId": "2ff0e0fd-4330-4744-9c24-10f6c865cafc",
+  "authority": "current_explicit_delegation_one_existing_fixed_report_only",
+  "automatic_invocation_retries": 0,
+  "backup_ledger_unchanged": true,
+  "command_id": "cmd-im4yg8hw",
+  "continuity_basis": "same_owned_private_sdk_directory_original_D_lock_and_ledger_and_verified_Oct5_observation",
+  "finished_at": "2026-10-07T08:41:52.708632+00:00",
+  "instance_id": "lhins-aj1j9uqu",
+  "invocation_id": "inv-u9k0m50nrf",
+  "no_backup_command_called": true,
+  "observation_only": true,
+  "old_task_exit_reference": "msg_0943fb0eb24988fe016ac4ea3ca73887d2bb96446ad1406e50",
+  "owner_approval_reference": "Sentinel_bc75eb50ef208191b9931171f9239250",
+  "preparation_source_commit": "b0de6a7d0f224f193328abac66adcc243cd186b2",
+  "private_activation_unchanged": true,
+  "published_activation_unchanged": true,
+  "region": "ap-shanghai",
+  "report": {
+    "containers": [
+      {
+        "cpu_percent": 0.72,
+        "health": "none",
+        "image_id": "sha256:5583bf034e379bb7c4edca3eda4f15d36ea64307167d366ca441ec156ea25763",
+        "memory_bytes": {
+          "limit": 3564822855,
+          "used": 112931635
+        },
+        "name": "costflow-projection-job-executor",
+        "status": "running"
+      },
+      {
+        "cpu_percent": 0.0,
+        "health": "none",
+        "image_id": "sha256:5583bf034e379bb7c4edca3eda4f15d36ea64307167d366ca441ec156ea25763",
+        "memory_bytes": {
+          "limit": 3564822855,
+          "used": 11576279
+        },
+        "name": "costflow-diagnostics-retention",
+        "status": "running"
+      },
+      {
+        "cpu_percent": 0.13,
+        "health": "none",
+        "image_id": "sha256:5583bf034e379bb7c4edca3eda4f15d36ea64307167d366ca441ec156ea25763",
+        "memory_bytes": {
+          "limit": 3564822855,
+          "used": 176999628
+        },
+        "name": "costflow-business-api",
+        "status": "running"
+      },
+      {
+        "cpu_percent": 0.14,
+        "health": "none",
+        "image_id": "sha256:86a477d8877164b85dfa0c05fa3846ebeb84a60efa06a16be0673816e9782025",
+        "memory_bytes": {
+          "limit": 3564822855,
+          "used": 44858081
+        },
+        "name": "costflow-admin",
+        "status": "running"
+      },
+      {
+        "cpu_percent": 0.39,
+        "health": "none",
+        "image_id": "sha256:bd30c9a1f7e0d39ad3a899eb694f763cbf283c414af61416d3e4c20570217f64",
+        "memory_bytes": {
+          "limit": 3564822855,
+          "used": 14260633
+        },
+        "name": "ai-gateway",
+        "status": "running"
+      },
+      {
+        "cpu_percent": 0.0,
+        "health": "healthy",
+        "image_id": "sha256:369913f15697d0b2f41fd556ce39f6f979512649f40c2e2e1abf4ed03b5591e7",
+        "memory_bytes": {
+          "limit": 3564822855,
+          "used": 13610516
+        },
+        "name": "supabase-auth",
+        "status": "running"
+      },
+      {
+        "cpu_percent": 0.71,
+        "health": "healthy",
+        "image_id": "sha256:d2ccf3dc8b789c7afd999c1290e119a19a3ade5512586a6b1a83b2f0c4c6e62a",
+        "memory_bytes": {
+          "limit": 3564822855,
+          "used": 362492723
+        },
+        "name": "supabase-kong",
+        "status": "running"
+      },
+      {
+        "cpu_percent": 3.35,
+        "health": "healthy",
+        "image_id": "sha256:f4cf0696ca63f31ea41adfe8f49fd2977ea8708a6153c218180713d64669586d",
+        "memory_bytes": {
+          "limit": 3564822855,
+          "used": 57787023
+        },
+        "name": "supabase-rest",
+        "status": "running"
+      },
+      {
+        "cpu_percent": 0.66,
+        "health": "healthy",
+        "image_id": "sha256:992c366444f204bd97d05abbb0cc62d0c60bbe702dfeb2175e95cd2e46756b25",
+        "memory_bytes": {
+          "limit": 3564822855,
+          "used": 65651343
+        },
+        "name": "supabase-pooler",
+        "status": "running"
+      },
+      {
+        "cpu_percent": 100.57,
+        "health": "healthy",
+        "image_id": "sha256:8613ba8eab946dff6674a2db6aab75b80aa101da39035fe20f62b0c7591ab35d",
+        "memory_bytes": {
+          "limit": 3564822855,
+          "used": 437780480
+        },
+        "name": "supabase-db",
+        "status": "running"
+      }
+    ],
+    "host": {
+      "cpu_count": 4,
+      "cpu_percent": 26.633,
+      "cpu_sample_seconds": 1,
+      "memory_bytes": {
+        "MemAvailable": 1724407808,
+        "MemTotal": 3564593152,
+        "SwapFree": 1097728,
+        "SwapTotal": 2147479552
+      },
+      "root_disk_bytes": {
+        "available": 13925289984,
+        "total": 42156257280
+      },
+      "uptime_seconds": 3593427.7
+    },
+    "instance_id": "lhins-aj1j9uqu",
+    "observed_at": "2026-10-07T08:41:50Z",
+    "recovery_metadata": {
+      "coverage_verified": false,
+      "status": "not_supplied"
+    },
+    "routine_sha256": "13d581e1267786686892eb89667334473622715cf587fd4f2770191d78c02f6e",
+    "schema": "costflow.read_only_host_inventory.v2",
+    "status": "observed"
+  },
+  "report_ledger_after_sha256": "4cd96cba2b257a60d63f3726d1cd8c31f576daa990d7aa9f12450b1a027e2d59",
+  "report_ledger_before_sha256": "93f8a36746f51f511c46d0313357f4bb30e45c70d7680fc7e732ba1682cf7926",
+  "report_ledger_blocked": false,
+  "report_ledger_terminal": true,
+  "request_counts": {
+    "DescribeCommands": 1,
+    "DescribeInvocationTasks": 2,
+    "InvokeCommand": 1
+  },
+  "restoration_acceptance": false,
+  "result": "success",
+  "schema": "costflow.fixed_host_report_observation.v1",
+  "source_sha256": "6f0b4e20a067ca52420f258d2d9d7f7ac03f452e854941bd3f55d1a5f48fbc89",
+  "started_at": "2026-10-07T08:41:44.113880+00:00",
+  "task_id": "invt-u9k0m50nrg",
+  "verified_command_sha256": "5d1e40859ed3c4bef70117c0a9925b59c13a79268f8cc64de4b32c86ba3e0320"
+}
