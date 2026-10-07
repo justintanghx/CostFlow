@@ -3,13 +3,13 @@
   "status": "offline-prepared-not-installed-not-dispatched",
   "controls": {
     "acquisition_entrypoint": "scripts/cloud_release_assets.py",
-    "commit": "983b798062b1b46ed56e946feefb0c22d72cc3e0",
+    "commit": "df94d805876e97a8a7213353871e989175dda5ff",
     "entrypoint": "scripts/cloud_windows_acceptance.py",
     "material_commit_may_advance_without_repinning_controls": true,
     "qualification_scope": "shipping-observation",
-    "ref": "refs/heads/cloud/windows-receipt-binding-v7-preparation-20261007",
+    "ref": "refs/heads/cloud/windows-normalized-source-v8-preparation-20261007",
     "repository": "justintanghx/CostFlow",
-    "tree": "2f88d524a9439244750fd3246e1ba301713b5d47"
+    "tree": "d919603608f4575e32dd29c2ef9365fe3b5d1d70"
   },
   "frozen_existing_inputs": {
     "Signing_attempt": 1,
@@ -100,11 +100,11 @@
     "destination_repository": "justintanghx/CostFlow-Signing",
     "destination_path": ".github/workflows/cloud-signing-prepared.yml",
     "registered_workflow_id": 373900761,
-    "sha256": "d733056b6ae7238ec05ac1e0f4a9365b799674e7fd46b174efe0c8e8ae647770",
+    "sha256": "3ecbde33f79d5501c8494f84b41db82a814b1e1c4400882966ff90b6484a3a78",
     "bytes": 19433,
     "ref_type": "branch",
-    "ref_name": "qa-shipping-observed-unqualified-20261007-v7",
-    "ref": "refs/heads/qa-shipping-observed-unqualified-20261007-v7"
+    "ref_name": "qa-shipping-observed-unqualified-20261007-v8",
+    "ref": "refs/heads/qa-shipping-observed-unqualified-20261007-v8"
   },
   "admission_engine": {
     "path": "scripts/cloud_shipping_admission.py",
@@ -118,9 +118,9 @@
     "artifact_reserve_bytes": 2097152,
     "artifact_expiry_utc": "2026-10-07T10:28:57Z",
     "owner_login": "justintanghx",
-    "observation_reservation_id": "qa-shipping-observed-unqualified-20261007-v7",
-    "existing_reservations_floor_units": 330.7,
-    "review_scope": "2026-10-07 v7 preparation only; fresh reviewed budget and new one-shot intent required",
+    "observation_reservation_id": "qa-shipping-observed-unqualified-20261007-v8",
+    "existing_reservations_floor_units": 336.7,
+    "review_scope": "2026-10-07 v8 preparation only; fresh reviewed budget and new one-shot intent required",
     "fixed_fields": {
       "artifact_cumulative_cap_bytes": 486539264,
       "incremental_monetary_budget_usd": 0,
@@ -143,7 +143,7 @@
     "resource_admission_json",
     "resource_admission_sha256"
   ],
-  "registration": "same registered ID/path; new v7 branch not installed or dispatched",
+  "registration": "same registered ID/path; new v8 branch not installed or dispatched",
   "permissions": {
     "control": [
       "Signing Actions read/write",
@@ -232,16 +232,22 @@
         "reservation_id": "consumed-v6-pending-official-charge-37579063865",
         "free_units": 8,
         "purpose": "approved-existing-work"
+      },
+      {
+        "reservation_id": "consumed-v7-pending-official-charge-37582703968",
+        "free_units": 6,
+        "purpose": "approved-existing-work"
       }
     ],
     "new_observation_units_reserved_once": 40,
-    "total_units_including_new_observation": 370.7,
-    "artifact_cumulative_floor_bytes": 470097516,
+    "total_units_including_new_observation": 376.7,
+    "artifact_cumulative_floor_bytes": 470098512,
     "consumed_v1_v2_v3_new_artifact_bytes": 0,
     "actual_head_and_fresh_budget_pending": true,
     "consumed_v4_new_artifact_bytes": 940,
     "consumed_v5_new_artifact_bytes": 0,
-    "consumed_v6_new_artifact_bytes": 981
+    "consumed_v6_new_artifact_bytes": 981,
+    "consumed_v7_new_artifact_bytes": 996
   },
   "consumed_v4_observation": {
     "ref": "refs/heads/qa-shipping-observed-unqualified-20261007-v4",
@@ -261,19 +267,66 @@
     ],
     "public_field": "payload_readback_diagnostic",
     "unknown_failure_code": "operation-failed",
-    "goal": "Identify the first exact receipt predicate and fixed role in validated safe summary/stdout if rejection recurs; actual v6 failed predicate and root cause remain unknown.",
-    "root_cause_fix_claimed": false,
+    "goal": "Fix the proven RB05-03 normalized two-field source contract mismatch; retain exact safe diagnostics for any later rejection. No complete pipeline or product success claim.",
+    "root_cause_fix_claimed": true,
     "observed_checker_not_relaxed": true,
     "blocked_payload_diagnostic_does_not_qualify_functional_or_shipping_success": true,
-    "diagnostic_contract_evidence_reused": "384 Linux synthetic contracts at 68acd28; unchanged HTTP 207 and full CRLF/PowerShell evidence retained; affected exact predicate/projection/intake/material tests additional.",
-    "receipt_predicate_fix_commit": "983b798062b1b46ed56e946feefb0c22d72cc3e0",
+    "diagnostic_contract_evidence_reused": "384 Linux synthetic diagnostic contracts at 68acd28; unchanged HTTP 207 and full CRLF/PowerShell evidence retained; new producer-contract source tests and affected receipt/entry/intake/material tests additional.",
+    "receipt_predicate_fix_commit": "df94d805876e97a8a7213353871e989175dda5ff",
     "receipt_predicate_count": 37,
     "receipt_role_count": 13,
     "fixed_predicate_role_failure_code_count": 97,
     "receipt_code_format": "receipt-binding-rbNN-NN-fixed_role-rejected",
     "receipt_set_role": "receipt_set",
     "actual_13_receipt_raw_bytes_present": false,
-    "reconstructed_request_is_actual_blob": false
+    "reconstructed_request_is_actual_blob": false,
+    "root_cause_fix_scope": "RB05-03 normalized_input source projection only",
+    "complete_pipeline_or_product_fix_claimed": false,
+    "actual_v8_Windows_reverified": false,
+    "original_receipt_predicate_diagnostics_commit": "983b798062b1b46ed56e946feefb0c22d72cc3e0",
+    "normalized_source_contract_fix_commit": "df94d805876e97a8a7213353871e989175dda5ff",
+    "normalized_source_contract": "exact dict; exact commit/tree keys; exact strings/lowercase40hex; equality to owner binding source projection",
+    "other_four_source_roles": "readback,unsigned_manifest,request_policy,result: unchanged full five-field source equality",
+    "producer_contract_evidence": {
+      "method": "user-provided cloud browser read-only immutable Signing source contract; no local raw code/receipt acquisition",
+      "Signing_commit": "babb3fda020b33530317882a6459a8e2d353383e",
+      "Signing_tree": "febc197622ed6ebc71ded4122606f5014a9e78fb",
+      "sources": [
+        {
+          "path": "scripts/cloud_fixed_signing_runtime.py",
+          "lines": "344-350,484-489",
+          "contract": "normalized source exact {commit,tree} projection of policy source"
+        },
+        {
+          "path": "scripts/cloud_fixed_signing.py",
+          "lines": "246-250",
+          "contract": "exact two keys, lowercase40hex, commit=request.source_commit"
+        },
+        {
+          "path": "scripts/fixed_signing_runtime/source_contract.py",
+          "lines": "539-545",
+          "contract": "derive_profile complete5fields"
+        },
+        {
+          "path": "scripts/cloud_fixed_signing_runtime.py",
+          "lines": "526-529,846-847",
+          "contract": "unsigned/input_policy.source and request-policy/derived_profile full5"
+        },
+        {
+          "path": "Invoke-PreparedSigning.ps1",
+          "lines": "653-659,706-722",
+          "contract": "readback and result source=policy.source full5"
+        }
+      ],
+      "original_controller_raw_hash_verified": false,
+      "original_controller_49716_bytes_received": false,
+      "real_normalized_input_or13receipt_bytes_received": false,
+      "fixed_normalized_input_anchor": {
+        "bytes": 446994,
+        "sha256": "eca736bac998544335a1a7f2f30668f8b5ef3c987e2e0ecc05aa3e01a8e1e222"
+      },
+      "producer_faithful_objects_are_synthetic": true
+    }
   },
   "consumed_v5_observation": {
     "ref": "refs/heads/qa-shipping-observed-unqualified-20261007-v5",
@@ -315,8 +368,9 @@
       "exact target historical run count zero",
       "fixed campaign/ref"
     ],
-    "no_root_cause_fix_claim": true,
-    "same_v6_resubmission_supported": false
+    "same_v6_resubmission_supported": false,
+    "no_complete_product_fix_claim": true,
+    "same_v7_resubmission_supported": false
   },
   "consumed_v6_observation": {
     "ref": "refs/heads/qa-shipping-observed-unqualified-20261007-v6",
@@ -346,6 +400,34 @@
       "id": 11463568950,
       "bytes": 981,
       "sha256": "a4d66cf28634cd1e4b94ff4006465b317b9f1b4393a60ae8de14f9ac26dffb9c"
+    }
+  },
+  "consumed_v7_observation": {
+    "ref": "refs/heads/qa-shipping-observed-unqualified-20261007-v7",
+    "head": null,
+    "run_id": 37582703968,
+    "job_id": 112665791927,
+    "evidence_source": "user-reported terminal result and byte/hash metadata; no new API read or real blob obtained here",
+    "total_seconds": 169,
+    "job_seconds": 163,
+    "checkpoint": "receipt-binding",
+    "failure_code": "receipt-binding-rb05-03-normalized_input-rejected",
+    "owner_binding": "passed",
+    "pack_install_GUI_executed": false,
+    "repeat_or_branch_update_allowed": false,
+    "new_artifact_bytes": 996,
+    "pending_unattributed_reserve_units": 6,
+    "official_actual_charge_units": null,
+    "reserve_adjustment_basis": "User-approved conservative 6 units after terminal RB05-03 failure; not an official charge readback; pre-run maximum 40 is not carried forward.",
+    "safe_summary": {
+      "bytes": 1819,
+      "sha256": "7ac349f0ab993314fd0c385b0df944c801014a71b6a55861bb3eb1ec3a576ad7"
+    },
+    "artifact": {
+      "id": 11465271679,
+      "bytes": 996,
+      "sha256": null,
+      "sha256_status": "not supplied; not inferred from summary"
     }
   }
 }
