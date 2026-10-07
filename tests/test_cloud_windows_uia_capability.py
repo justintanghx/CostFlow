@@ -33,6 +33,7 @@ def synthetic_summary():
     return {"source": {"commit": COMMIT, "tree": TREE}, "status": "passed", "checkpoint": "completed",
             "failure_code": None, "checks": dict.fromkeys(probe.CHECKS, True),
             "target_root": dict.fromkeys(probe.ROOT_FACTS, True),
+            "tool_diagnostic": {"resolved_expected_exe": True, "stdout_shape": "bare", "version_matches": True, "returncode": 0},
             "hashes": dict.fromkeys(("script", "python_image", "winapp_image"), "c" * 64)}
 
 

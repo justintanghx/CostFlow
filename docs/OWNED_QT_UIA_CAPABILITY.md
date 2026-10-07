@@ -26,6 +26,17 @@ Unknown prefixes, extra output and conflicting versions fail; no arbitrary
 version substring search or alternate tool-path fallback is used. This fixes
 a source-proven first-run format incompatibility. It does not identify the
 actual rejection in run 37613727989 without its existing log evidence.
+The v2 safe report includes only four `tool_diagnostic` fields:
+`resolved_expected_exe` and `version_matches` are exact booleans;
+`stdout_shape` is `bare`, `fixed-welcome`, `other`, or null before output is obtained;
+`returncode` is null unless available, otherwise an integer in [-2^31, 2^32).
+Resolution records the existing PATH/.exe predicate, not official binary provenance.
+`bare` means one line of the supported version syntax; `version_matches` records
+whether the bounded final version line equals the allowed 0.7.0 contract, even if
+the prefix or process exit rejects. Nonzero exit retains its original failure.
+No raw stdout, path or exception is included. Before a Qt child is launched,
+`cleanup_passed=false` means cleanup was not executed and does not replace the
+tool failure. The older v1 reports remain bound to their original source.
 
 The frozen script launches one direct base-Python child with the locked venv
 site path, avoiding the Windows venv redirector. Retained process handle,

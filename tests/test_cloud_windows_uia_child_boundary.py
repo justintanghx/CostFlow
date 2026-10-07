@@ -43,6 +43,7 @@ def test_real_transport_accepts_exact_root_shape_and_all_false_is_not_native_pas
     report = {"source": BINDING["source"], "target_root": value["facts"], "receipt": value,
               "checks": dict.fromkeys(probe.CHECKS, True),
               "hashes": dict.fromkeys(("script", "python_image", "winapp_image"), "c" * 64),
+              "tool_diagnostic": {"resolved_expected_exe": True, "stdout_shape": "bare", "version_matches": True, "returncode": 0},
               "status": "passed", "checkpoint": "completed"}
     assert probe.safe_summary(report)["native_capability_passed"]  # Synthetic validator input only.
     value["facts"] = dict.fromkeys(probe.ROOT_FACTS, False)

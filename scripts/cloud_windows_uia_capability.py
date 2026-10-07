@@ -25,7 +25,7 @@ from scripts import cloud_windows_acceptance as qa  # noqa: E402
 from scripts import cloud_windows_historical_diagnostic as native  # noqa: E402
 from scripts import cloud_windows_signature as signatures  # noqa: E402
 
-SCHEMA = "costflow.owned_qt_uia_capability.v1"
+SCHEMA = "costflow.owned_qt_uia_capability.v2"
 CONFIRM = "RUN ONE OWNED QT UIA CAPABILITY CHECK"
 BRANCH = "cloud/windows-uia-capability-preparation-20261007"
 WINAPP_ACTION = "07e45eaf0aaadc0334d061257805477991612ce6"
@@ -80,18 +80,48 @@ def remaining(deadline):
     return min(12, seconds)
 
 
-def tool_version_output(raw):
+def public_tool_diagnostic(value):
+    value = value if type(value) is dict else {}
+    shape, code = value.get("stdout_shape"), value.get("returncode")
+    return {"resolved_expected_exe": value.get("resolved_expected_exe") is True,
+            "stdout_shape": shape if type(shape) is str and shape in {"bare", "fixed-welcome", "other"} else None,
+            "version_matches": value.get("version_matches") is True,
+            "returncode": code if type(code) is int and -(2 ** 31) <= code < 2 ** 32 else None}
+
+
+def tool_version_output(raw, diagnostic=None):
     """Accept the exact version, optionally after the fixed v0.7.0 first-run notice."""
+    if diagnostic is not None:
+        diagnostic.update(stdout_shape="other", version_matches=False)
     require("tool-rejected", type(raw) is str and 0 < len(raw.encode("utf-8")) <= 4096)
     lines = raw.strip().splitlines()
     require("tool-rejected", bool(lines))
     version = lines[-1].strip()
-    require("tool-rejected", re.fullmatch(r"(?:v)?0\.7\.0(?:\+[0-9a-f]{7,40})?", version) is not None)
+    matches = re.fullmatch(r"(?:v)?0\.7\.0(?:\+[0-9a-f]{7,40})?", version) is not None
     # Spectre.Console may wrap the fixed public message for the captured console width.
     # Only whitespace changes are permitted; unknown messages/control sequences fail.
-    require("tool-rejected", len(lines) == 1
-            or " ".join("\n".join(lines[:-1]).split()) == " ".join(WINAPP_FIRST_RUN.split()))
+    known_prefix = len(lines) == 1 or " ".join("\n".join(lines[:-1]).split()) == " ".join(WINAPP_FIRST_RUN.split())
+    if diagnostic is not None:
+        bare = len(lines) == 1 and re.fullmatch(r"(?:v)?[0-9]+\.[0-9]+\.[0-9]+(?:\+[0-9a-f]{7,40})?", version) is not None
+        diagnostic.update(version_matches=matches, stdout_shape="bare" if bare else
+                          "fixed-welcome" if len(lines) > 1 and known_prefix else "other")
+    require("tool-rejected", matches)
+    require("tool-rejected", known_prefix)
     return version
+
+
+def tool_version_command(tool, environment, timeout, diagnostic):
+    try:
+        raw = qa.command(tool, "--version", env=environment, timeout=timeout)
+    except subprocess.CalledProcessError as error:
+        diagnostic["returncode"] = public_tool_diagnostic({"returncode": error.returncode})["returncode"]
+        try:
+            tool_version_output(error.stdout, diagnostic)
+        except Exception:
+            pass  # Observation cannot replace the original nonzero-exit failure.
+        raise
+    diagnostic["returncode"] = 0  # qa.command uses subprocess.run(check=True).
+    return tool_version_output(raw, diagnostic)
 
 
 def bounded_source_check(commit, tree, deadline):
@@ -193,16 +223,19 @@ def safe_summary(value):
     root = value.get("target_root", {})
     root = root if type(root) is dict else {}
     root = {key: root.get(key) if type(root.get(key)) is bool else None for key in sorted(ROOT_FACTS)}
+    tool = public_tool_diagnostic(value.get("tool_diagnostic"))
     stage = value.get("checkpoint")
     stage = stage if type(stage) is str and stage in STAGES else "preflight"
     code = value.get("failure_code")
     passed = value.get("status") == "passed" and stage == "completed" and code is None and all(checks.values())
     forced = value.get("forced_cleanup") is True
     passed = passed and not forced and all(hashes.values()) and all(v is True for v in root.values())
+    passed = (passed and tool["resolved_expected_exe"] and tool["version_matches"]
+              and tool["stdout_shape"] in {"bare", "fixed-welcome"} and tool["returncode"] == 0)
     return {"schema": SCHEMA, "source": source, "runtime": dict(RUNTIME), "winapp_setup_action": WINAPP_ACTION,
             "status": "passed" if passed else "failed", "checkpoint": stage,
             "failure_code": None if passed else code if type(code) is str and code in CODES else "operation-failed",
-            "checks": checks, "hashes": hashes, "target_root": root, "forced_cleanup": forced,
+            "checks": checks, "hashes": hashes, "target_root": root, "tool_diagnostic": tool, "forced_cleanup": forced,
             "native_capability_passed": passed, "native_trust_qualified": False,
             "public_release_qualified": False, "product_acceptance_qualified": False,
             "global_input_used": False}
@@ -216,6 +249,14 @@ def validate_summary(value):
             and set(value["hashes"]) == {"script", "python_image", "winapp_image"}
             and set(value["target_root"]) == ROOT_FACTS
             and all(v is None or type(v) is bool for v in value["target_root"].values()))
+    tool = value["tool_diagnostic"]
+    require("operation-failed", type(tool) is dict
+            and set(tool) == {"resolved_expected_exe", "stdout_shape", "version_matches", "returncode"}
+            and all(type(tool[k]) is bool for k in ("resolved_expected_exe", "version_matches"))
+            and (tool["stdout_shape"] is None or type(tool["stdout_shape"]) is str
+                 and tool["stdout_shape"] in {"bare", "fixed-welcome", "other"})
+            and (tool["returncode"] is None or type(tool["returncode"]) is int
+                 and -(2 ** 31) <= tool["returncode"] < 2 ** 32))
     # Python equality considers 0/False and 1/True equal; these fields require exact bools.
     require("operation-failed", all(type(value[k]) is bool for k in ("forced_cleanup", "native_capability_passed",
             "native_trust_qualified", "public_release_qualified", "product_acceptance_qualified", "global_input_used")))
@@ -468,7 +509,8 @@ def native_guard(child, binding, hwnd, identity, image_proof, script_proof, argv
 def execute(commit, tree, output, confirmation):
     source = {"commit": commit, "tree": tree}
     # Reject invalid source before creating any file or process.
-    report = {"source": source, "checks": {}, "hashes": {}, "checkpoint": "preflight", "status": "failed"}
+    report = {"source": source, "checks": {}, "hashes": {}, "checkpoint": "preflight", "status": "failed",
+              "tool_diagnostic": public_tool_diagnostic(None)}
     safe_summary(report)
     destination = Path(output)
     require("host-rejected", destination == Path(os.environ.get("RUNNER_TEMP", "")) / "costflow-uia-capability")
@@ -498,10 +540,11 @@ def execute(commit, tree, output, confirmation):
         environment = {**native.environment(), "QT_QPA_PLATFORM": "windows"}
         checkpoint("tool")
         tool = shutil.which("winapp", path=environment.get("PATH", environment.get("Path")))
+        report["tool_diagnostic"]["resolved_expected_exe"] = tool is not None and Path(tool).suffix.lower() == ".exe"
         require("tool-rejected", tool is not None and Path(tool).suffix.lower() == ".exe")
         tool = native.local_image_path(tool).resolve(strict=True)
         tool_proof = native.python_image(str(tool))
-        tool_version_output(qa.command(str(tool), "--version", env=environment, timeout=command_budget()))
+        tool_version_command(str(tool), environment, command_budget(), report["tool_diagnostic"])
         report["checks"]["tool_version"] = True
         base = native.local_image_path(sys._base_executable).resolve(strict=True)
         site = native.local_image_path(sysconfig.get_path("purelib")).resolve(strict=True)
