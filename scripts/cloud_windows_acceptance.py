@@ -33,6 +33,7 @@ from scripts.cloud_windows_stage_diagnostics import (
     default_stage_diagnostics,
     public_stage_diagnostics,
     safe_failure,
+    safe_observer_failure,
 )
 
 SCHEMA = "costflow.hosted_windows_freeze.v1"
@@ -993,6 +994,11 @@ def check_shipping_observed_summary(path: Path, expected_sha256: str, source: di
         raise RuntimeError("Exact diagnostic entry and original block required")
     if public_stages["updater_progress"]["failure_code"] != "updater-window-observed":
         raise RuntimeError("Exact typed updater observation diagnostic required")
+    cleanup = public_stages["cleanup"]
+    if stage["cleanup"] == "failed" and (cleanup["checkpoint"] != "cleanup-forced-stop"
+            or cleanup["failure_code"] != "owned-forced-stop" or cleanup["observer_failure"] is not None
+            or cleanup["secondary_observer_failures"]):
+        raise RuntimeError("Only the existing owned forced stop may complete the observation")
     diagnostic, windows = value["diagnostic"], value["updater_windows"]
     if (type(diagnostic) is not dict or type(windows) is not dict or set(diagnostic) != set(diagnostic_state())
             or any(diagnostic[key] is not True for key in
@@ -1363,8 +1369,17 @@ def invoke_functional_update(process, image: Path, identity: dict, username: str
         return {"invoked": True, "native_window_observed": True,
                 "username_prefill_observed": True, "global_input_used": False,
                 "formal_acceptance_qualified": False}
+    except Exception as error:
+        if stage_diagnostics is not None:
+            stage_diagnostics.failed(error)
+        raise
     finally:
-        historical.close_owned_handle(binding)
+        try:
+            historical.close_owned_handle(binding)
+        except Exception as error:
+            if stage_diagnostics is not None:
+                stage_diagnostics.failed(error)
+            raise
 
 
 def uia(verb: str, target: int, *arguments: str, env: dict | None = None,
@@ -1403,13 +1418,13 @@ def functional_native_flow(context: dict, packed: dict, root: Path, source: dict
     progress.enter(phase, "native-preparation")
     owner_thread = threading.get_ident()
     watcher_checkpoint = ["process-discovery"]
-    def refusal(checkpoint, code, message):
+    def refusal(checkpoint, code, message, *, observer_failure=None):
         if threading.get_ident() == owner_thread:
             role = progress.rows[progress.stage]["role"] if progress.rows[progress.stage]["checkpoint"] == checkpoint else None
             progress.advance(checkpoint, role=role)
         else:
             watcher_checkpoint[0] = checkpoint
-        return FunctionalStageError(checkpoint, code, message)
+        return FunctionalStageError(checkpoint, code, message, observer_failure=observer_failure)
 
     import uuid
     import xml.etree.ElementTree as ET
@@ -1532,8 +1547,14 @@ def functional_native_flow(context: dict, packed: dict, root: Path, source: dict
                 raise refusal('process-binding', 'native-flow-nf10-rejected', 'Duplicate or excessive owned process identity')
             tracked[process.pid] = {"process": process, "path": path, "created": created,
                                     "proof": proof, "binding": binding, "parent": parent_pid, "launcher": launcher}
-        except Exception:
+        except Exception as error:
             stages["cleanup"] = "failed"  # an unbound descendant cannot be assumed gone
+            if threading.get_ident() == owner_thread:
+                progress.failed(error)
+            else:
+                watcher_failure.append((watcher_checkpoint[0], safe_failure(error, watcher_checkpoint[0],
+                    payload_error_type=PayloadReadbackError, infrastructure_error_type=historical.InfrastructureFailure),
+                    safe_observer_failure(error)))
             if binding is not None:
                 historical.close_owned_handle(binding)
             raise
@@ -1582,7 +1603,8 @@ def functional_native_flow(context: dict, packed: dict, root: Path, source: dict
                 discover()
             except Exception as error:
                 watcher_failure.append((watcher_checkpoint[0], safe_failure(error, watcher_checkpoint[0],
-                    payload_error_type=PayloadReadbackError, infrastructure_error_type=historical.InfrastructureFailure)))
+                    payload_error_type=PayloadReadbackError, infrastructure_error_type=historical.InfrastructureFailure),
+                    safe_observer_failure(error)))
                 return
             stop.wait(0.05)
 
@@ -1625,8 +1647,8 @@ def functional_native_flow(context: dict, packed: dict, root: Path, source: dict
         progress.advance("process-discovery")
         discover()
         if watcher_failure:
-            checkpoint, code = watcher_failure[0]
-            raise refusal(checkpoint, code, "Owned descendant watcher failed")
+            checkpoint, code, observer = watcher_failure[0]
+            raise refusal(checkpoint, code, "Owned descendant watcher failed", observer_failure=observer)
         with lock:
             rows = dict(tracked)
         for pid, row in rows.items():
@@ -1957,7 +1979,10 @@ def functional_native_flow(context: dict, packed: dict, root: Path, source: dict
         except Exception as error:
             cleanup_failure(error)
         if watcher_failure:
-            cleanup_failure()
+            _checkpoint, code, observer = watcher_failure[0]
+            cleanup_failure(FunctionalStageError("cleanup-discovery", "operation-failed", "Watcher failure", observer_failure=observer))
+            for _checkpoint, _code, extra in list(watcher_failure)[1:65]:
+                progress.failed(FunctionalStageError("cleanup-discovery", "operation-failed", "Watcher cleanup", observer_failure=extra), stage="cleanup")
         progress.advance("cleanup-watcher")
         stop.set()
         if thread.ident is not None:
@@ -1965,7 +1990,10 @@ def functional_native_flow(context: dict, packed: dict, root: Path, source: dict
             if thread.is_alive():
                 cleanup_failure(FunctionalStageError("cleanup-watcher", "watcher-not-stopped", "Watcher cleanup"))
         if watcher_failure:
-            cleanup_failure()
+            _checkpoint, code, observer = watcher_failure[0]
+            cleanup_failure(FunctionalStageError("cleanup-watcher", "operation-failed", "Watcher failure", observer_failure=observer))
+            for _checkpoint, _code, extra in list(watcher_failure)[1:65]:
+                progress.failed(FunctionalStageError("cleanup-watcher", "operation-failed", "Watcher cleanup", observer_failure=extra), stage="cleanup")
         if server is not None:
             try:
                 progress.advance("cleanup-loopback")

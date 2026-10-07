@@ -448,3 +448,399 @@ def test_pack_command_failure_reaches_entry_projection_without_body(readback_ent
     result, report = readback_entry.run()
     fact = stage_api.row("pack-call", "command-timeout" if timeout else "command-nonzero-exit")
     assert result["stage_diagnostics"]["pack_readback"] == report["stage_diagnostics"]["pack_readback"] == fact
+
+
+@pytest.mark.parametrize(
+    "variant,primitive",
+    [
+        ("approved", None),
+        ("trust-booleans", "passive.role.contract03.p02"),
+        ("foreground-helper", "passive.role.contract10.p03"),
+        ("baseline-metadata-absent", "passive.role.contract01.p02"),
+    ],
+)
+def test_background_four_fixtures_distinguish_normal_log_summary_and_stdout(
+    readback_entry, monkeypatch, variant, primitive
+):
+    from test_cloud_windows_passive import scoped_fixture
+
+    before = scoped_fixture()
+    current = copy.deepcopy(before)
+    if variant == "trust-booleans":
+        for value in (before, current):
+            del value["passive"]["signers"]["10"]
+    elif variant == "foreground-helper":
+        for value in (before, current):
+            value["passive"]["windows"]["350"]["foreground"] = True
+    elif variant == "baseline-metadata-absent":
+        del before["windows"]["350"]
+        del before["passive"]["windows"]["350"]
+    monkeypatch.setattr(packer, "pack_verified_payload", lambda *_a, **_k: {})
+
+    def flow(_context, _packed, _root, _source, _started, stages, _readings, **kwargs):
+        progress = kwargs["stage_diagnostics"]
+        progress.infrastructure_error_type = historical.InfrastructureFailure
+        progress.enter("baseline_for_shipping", "window-policy")
+        try:
+            qa.functional_window_policy(
+                current, before, {}, historical.Path("CostFlow.exe"), {}, {}
+            )
+        except Exception as error:
+            stages["baseline_for_shipping"] = "blocked"
+            progress.failed(error)
+            raise
+        stages["baseline_for_shipping"] = "passed"
+
+    monkeypatch.setattr(qa, "functional_native_flow", flow)
+    result, summary = readback_entry.run(allow_historical_logs=True)
+    row = summary["stage_diagnostics"]["baseline_for_shipping"]
+    assert row == result["stage_diagnostics"]["baseline_for_shipping"]
+    failures = [item for item in readback_entry.public_logs if item["state"] == "failed"]
+    if primitive is None:
+        assert row == stage_api.row("completed") and not failures
+    else:
+        assert row["failure_code"] == "historical-guard.new_owner"
+        assert row["observer_failure"]["observer_primitive"] == primitive
+        assert failures[-1]["observer_failure"] == row["observer_failure"]
+        assert row["observer_failure"]["conditions"]["owner_tracked"] is False
+        assert "pid" not in row["observer_failure"]["conditions"]
+
+
+@pytest.mark.parametrize("stage", stage_api.STAGES)
+@pytest.mark.parametrize(
+    "kind", ["infrastructure-child", "observer", "passive", "pack", "pe", "cms"]
+)
+def test_all_stages_keep_existing_nested_fixed_reason_in_real_entry(
+    readback_entry, monkeypatch, stage, kind
+):
+    signatures = historical.signatures
+    errors = {
+        "infrastructure-child": historical.InfrastructureFailure(
+            "guard.observe",
+            {},
+            historical.HistoricalChildFailure(
+                "child.observation_failed",
+                {
+                    "observer_primitive": "snapshot.window.owner",
+                    "observer_stage": "snapshot-first",
+                    "exception_kind": "PermissionError",
+                    "os_error": 5,
+                    "exit_code": 1,
+                    "worker_image_path": READBACK_SECRET,
+                },
+            ),
+        ),
+        "observer": historical.ObserverPrimitiveFailure("owned.handle.close"),
+        "passive": historical.passive.PassivePredicateFailure(
+            "passive.role.contract03.p02", READBACK_SECRET
+        ),
+        "pack": packer.signing.PreparationError(READBACK_SECRET, "FIXTURE_COMMAND_EXIT_REJECTED"),
+        "pe": signatures.SignatureFormatError("pe.format", READBACK_SECRET),
+        "cms": signatures.SignatureDiagnosticError(
+            "cms.child_exit", {"exit_code": 23, "stderr": READBACK_SECRET}
+        ),
+    }
+    error = errors[kind]
+    expected = stage_api.safe_observer_failure(error)
+    error.api_body = error.raw_receipt = READBACK_SECRET
+
+    def pack(*_a, **_k):
+        if stage == "pack_readback":
+            raise error
+        return {}
+
+    monkeypatch.setattr(packer, "pack_verified_payload", pack)
+
+    def flow(_context, _packed, _root, _source, _started, stages, _readings, **kwargs):
+        progress = kwargs["stage_diagnostics"]
+        progress.infrastructure_error_type = historical.InfrastructureFailure
+        progress.enter(stage, "cleanup-discovery" if stage == "cleanup" else "window-policy")
+        stages[stage] = "failed" if stage == "cleanup" else "blocked"
+        progress.failed(error)
+        if stage != "cleanup":
+            raise error
+
+    monkeypatch.setattr(qa, "functional_native_flow", flow)
+    result, summary = readback_entry.run()
+    assert result["stage_diagnostics"][stage]["observer_failure"] == expected
+    assert summary["stage_diagnostics"][stage]["observer_failure"] == expected
+    if kind == "infrastructure-child":
+        child = expected["child_process"]
+        assert child["observer_primitive"] == "snapshot.window.owner"
+        assert child["os_error"] == 5 and child["exception_kind"] == "PermissionError"
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "enum",
+        "number",
+        "bool-number",
+        "float",
+        "extra",
+        "missing",
+        "child-path",
+        "condition-type",
+        "condition-key",
+        "structured-text",
+        "observed-contradiction",
+    ],
+)
+def test_observer_projection_strict_public_negative(observed_receipt, change):
+    path, source = observed_receipt
+    value = json.loads(path.read_bytes())
+    error = historical.InfrastructureFailure(
+        "guard.new_owner",
+        {"owner_tracked": False},
+        historical.ObserverPrimitiveFailure("passive.role.contract03.p02"),
+    )
+    observer = stage_api.safe_observer_failure(error)
+    value["stages"]["baseline_for_shipping"] = "blocked"
+    item = stage_api.row("window-policy", "historical-guard.new_owner", observer_failure=observer)
+    value["stage_diagnostics"]["baseline_for_shipping"] = item
+    if change == "enum":
+        observer["observer_primitive"] = READBACK_SECRET
+    elif change == "number":
+        observer["os_error"] = 2**32
+    elif change == "bool-number":
+        observer["os_error"] = True
+    elif change == "float":
+        observer["os_error"] = 5.0
+    elif change == "extra":
+        observer["api_body"] = READBACK_SECRET
+    elif change == "missing":
+        del observer["exception_kind"]
+    elif change == "child-path":
+        observer["child_process"] = {"worker_image_path": READBACK_SECRET}
+    elif change == "condition-type":
+        observer["conditions"]["owner_tracked"] = 1
+    elif change == "condition-key":
+        observer["conditions"][READBACK_SECRET] = True
+    elif change == "structured-text":
+        observer["target_root_facts"] = {"title": READBACK_SECRET}
+    else:
+        value["stages"]["baseline_for_shipping"] = "passed"
+        value["stage_diagnostics"]["baseline_for_shipping"] = stage_api.row("completed")
+        value["stage_diagnostics"]["updater_progress"]["observer_failure"] = observer
+    path.write_text(json.dumps(value))
+    with pytest.raises(RuntimeError):
+        qa.check_safe_functional_summary(path, qa.digest(path), source)
+    with pytest.raises(RuntimeError):
+        qa.check_shipping_observed_summary(path, qa.digest(path), source, 1)
+
+
+def test_fixed_projection_unknown_sensitive_alias_and_later_mutation():
+    error = historical.InfrastructureFailure(
+        "guard.new_owner",
+        {"owner_tracked": False},
+        historical.ObserverPrimitiveFailure("passive.role.contract03.p02"),
+    )
+    error.receipt.update(
+        observer_primitive=READBACK_SECRET,
+        exception_kind=READBACK_SECRET,
+        os_error=True,
+        title=READBACK_SECRET,
+        path=READBACK_SECRET,
+        command_line=READBACK_SECRET,
+        SID=READBACK_SECRET,
+        api_body=READBACK_SECRET,
+        check_states={"guard.new_owner": {"state": "failed", "attempts": 1}},
+    )
+    public = stage_api.safe_observer_failure(error)
+    assert public["observer_primitive"] == public["exception_kind"] == "unknown"
+    assert public["os_error"] is None
+    error.receipt["check_states"]["guard.new_owner"]["state"] = READBACK_SECRET
+    assert public["check_states"]["guard.new_owner"]["state"] == "failed"
+    assert READBACK_SECRET not in json.dumps(public)
+
+    class Alias(historical.InfrastructureFailure):
+        pass
+
+    assert stage_api.safe_observer_failure(Alias("guard.new_owner", {})) is None
+    assert stage_api.safe_observer_failure(RuntimeError(READBACK_SECRET)) is None
+    assert stage_api.public_observer_failure(public) == public
+
+
+def test_first_observer_and_secondary_cleanup_reasons_are_distinct():
+    progress = stage_api.FunctionalStageDiagnostics()
+    progress.infrastructure_error_type = historical.InfrastructureFailure
+    progress.enter("cleanup", "cleanup-process")
+    first = historical.ObserverPrimitiveFailure("owned.handle.image")
+    second = historical.ObserverPrimitiveFailure("owned.handle.close")
+    progress.failed(first)
+    progress.failed(second)
+    progress.failed(second)
+    row = progress.public({"cleanup": "failed"})["cleanup"]
+    assert row["observer_failure"]["observer_primitive"] == "owned.handle.image"
+    assert [v["observer_primitive"] for v in row["secondary_observer_failures"]] == [
+        "owned.handle.close"
+    ]
+
+
+def test_every_existing_primitive_is_finite_projected_enum():
+    for code in historical.OBSERVER_PRIMITIVES:
+        public = stage_api.safe_observer_failure(historical.ObserverPrimitiveFailure(code))
+        assert public["observer_primitive"] == code
+        assert stage_api.public_observer_failure(public) == public
+
+
+def test_projection_does_not_execute_mapping_or_hostile_key_callbacks():
+    class HostileKey:
+        def __hash__(self):
+            return hash("observer_primitive")
+
+        def __eq__(self, other):
+            pytest.fail("Private key equality executed")
+
+    class PrivateMapping(dict):
+        def items(self):
+            pytest.fail("Mapping subclass executed")
+
+        def get(self, *args):
+            pytest.fail("Mapping subclass executed")
+
+    error = historical.InfrastructureFailure("guard.new_owner", {})
+    error.receipt = {HostileKey(): READBACK_SECRET}
+    assert stage_api.safe_observer_failure(error)["observer_primitive"] == "unknown"
+    assert (
+        stage_api.safe_failure(
+            error, "window-policy", infrastructure_error_type=historical.InfrastructureFailure
+        )
+        == "operation-failed"
+    )
+    error.receipt = PrivateMapping(observer_primitive=READBACK_SECRET)
+    assert stage_api.safe_observer_failure(error)["observer_primitive"] == "unknown"
+    assert (
+        stage_api.safe_failure(
+            error, "window-policy", infrastructure_error_type=historical.InfrastructureFailure
+        )
+        == "operation-failed"
+    )
+
+
+def test_all_existing_pack_and_signature_fixed_codes_are_preserved():
+    for code in stage_api.PACK_CODES:
+        value = stage_api.safe_observer_failure(
+            packer.signing.PreparationError(READBACK_SECRET, code)
+        )
+        assert value["preparation_code"] == code
+        assert stage_api.public_observer_failure(value) == value
+    for code in historical.signatures.PE_ERROR_CODES | historical.signatures.CMS_ERROR_CODES:
+        error = (
+            historical.signatures.SignatureFormatError(code, READBACK_SECRET)
+            if code in historical.signatures.PE_ERROR_CODES
+            else historical.signatures.SignatureDiagnosticError(code, {"hresult": "0x80070005"})
+        )
+        assert stage_api.safe_observer_failure(error)["signature_code"] == code
+    value = stage_api.safe_observer_failure(
+        packer.signing.PreparationError(READBACK_SECRET, READBACK_SECRET)
+    )
+    assert value["preparation_code"] == "unknown"
+    assert READBACK_SECRET not in json.dumps(value)
+
+
+def test_watcher_retains_observer_failure_without_foreground_mutation(
+    native_flow_simulation, monkeypatch
+):
+    import psutil
+
+    sim = native_flow_simulation
+    identity, pending = [1], []
+    monkeypatch.setattr(qa.threading, "get_ident", lambda: identity[0])
+    original = psutil.process_iter
+
+    class Thread:
+        def __init__(self, *, target, **_):
+            self.target, self.ident = target, None
+
+        def start(self):
+            self.ident = 2
+            pending.append(self.target)
+
+        def join(self, **_):
+            pass
+
+        def is_alive(self):
+            return False
+
+    poll = sim.Process.poll
+
+    def terminal(process):
+        if pending:
+            before = copy.deepcopy(sim.progress.rows)
+            identity[0] = 2
+            try:
+                pending.pop()()
+            finally:
+                identity[0] = 1
+            assert sim.progress.rows == before
+        return poll(process)
+
+    def discovery(*args):
+        if identity[0] == 2:
+            raise historical.ObserverPrimitiveFailure("owned.handle.image")
+        return original(*args)
+
+    monkeypatch.setattr(qa.threading, "Thread", Thread)
+    monkeypatch.setattr(psutil, "process_iter", discovery)
+    monkeypatch.setattr(sim.Process, "poll", terminal)
+    with pytest.raises(RuntimeError, match="watcher failed"):
+        sim.run(scope="shipping-observation")
+    rows = sim.progress.public(sim.stages)
+    assert (
+        rows["baseline_for_shipping"]["observer_failure"]["observer_primitive"]
+        == "owned.handle.image"
+    )
+    assert rows["cleanup"]["observer_failure"]["observer_primitive"] == "owned.handle.image"
+
+
+@pytest.mark.parametrize("change", ["primary", "secondary", "different-code"])
+def test_expected_forced_stop_cannot_hide_existing_security_or_infrastructure_reason(
+    observed_receipt, change
+):
+    path, source = observed_receipt
+    value = json.loads(path.read_bytes())
+    value["stages"]["cleanup"] = "failed"
+    value["diagnostic"]["forced_owned_stops"] = 1
+    item = stage_api.row("cleanup-forced-stop", "owned-forced-stop")
+    observer = stage_api.safe_observer_failure(
+        historical.InfrastructureFailure("guard.security", {})
+    )
+    if change == "primary":
+        item["observer_failure"] = observer
+    elif change == "secondary":
+        item["secondary_observer_failures"] = [observer]
+    else:
+        item = stage_api.row("cleanup-discovery", "historical-guard.security")
+    value["stage_diagnostics"]["cleanup"] = item
+    path.write_text(json.dumps(value))
+    assert qa.check_safe_functional_summary(path, qa.digest(path), source)["safe_public_summary"]
+    with pytest.raises(RuntimeError):
+        qa.check_shipping_observed_summary(path, qa.digest(path), source, 1)
+
+
+def test_existing_safe_inventory_reason_and_signature_numbers_without_paths():
+    error = packer.signing._inventory_path_error(READBACK_SECRET, "windows_device_name")
+    error.public_inventory_diagnostic.update(relative_path=READBACK_SECRET, SID=READBACK_SECRET)
+    value = stage_api.safe_observer_failure(error)
+    assert value["inventory_reason"] == "windows_device_name" and READBACK_SECRET not in json.dumps(
+        value
+    )
+    error = historical.signatures.SignatureFormatError(
+        "pe.format", READBACK_SECRET, {"file_bytes": 32, "path": READBACK_SECRET}
+    )
+    assert stage_api.safe_observer_failure(error)["file_bytes"] == 32
+
+
+def test_normal_log_retains_exact_local_class_when_worker_loaded_independently(capsys):
+    import runpy
+
+    worker = runpy.run_path(historical.__file__, run_name="costflow_synthetic_worker")
+
+    def reject():
+        raise worker["ObserverPrimitiveFailure"]("passive.role.contract03.p02")
+
+    with pytest.raises(worker["InfrastructureFailure"]):
+        worker["infrastructure_check"]({}, "guard.new_owner", reject, owner_tracked=False)
+    rows = [json.loads(line) for line in capsys.readouterr().err.splitlines()]
+    assert rows[-1]["observer_failure"]["observer_primitive"] == "passive.role.contract03.p02"

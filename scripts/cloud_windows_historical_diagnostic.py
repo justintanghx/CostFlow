@@ -1468,24 +1468,33 @@ def infrastructure_check(checks: dict, code: str, action, **conditions):
     checks[code] = row
     if attempts == 1:
         print(json.dumps({"historical_infrastructure": code, "state": "start"}), file=sys.stderr, flush=True)
+    def log_failure(failure):
+        from scripts.cloud_windows_stage_diagnostics import safe_historical_receipt
+        attributes = failure.__dict__ if type(failure) is InfrastructureFailure else None
+        attributes = {key: value for key, value in attributes.items() if type(key) is str} if type(attributes) is dict else {}
+        print(json.dumps({"historical_infrastructure": code, "state": "failed",
+                          "observer_failure": safe_historical_receipt(attributes.get("receipt"))}), file=sys.stderr, flush=True)
     try:
         value = action()
     except LookupError:
         if code != "app.select":
             row["state"] = "failed"
-            raise InfrastructureFailure(code, conditions, LookupError()) from None
+            failure = InfrastructureFailure(code, conditions, LookupError())
+            log_failure(failure)
+            raise failure from None
         row.update(state="not_ready", conditions={"lookup_not_ready": True})
         raise
     except InfrastructureFailure as exc:
         row.update(state="failed", **exc.receipt)
         checks[code] = row
+        log_failure(exc)
         raise
     except Exception as exc:
         observed = {**conditions, **checks.get(code, {}).get("conditions", {})}
         failure = InfrastructureFailure(code, observed, exc)
         row.update(state="failed", **failure.receipt)
         checks[code] = row
-        print(json.dumps({"historical_infrastructure": code, "state": "failed"}), file=sys.stderr, flush=True)
+        log_failure(failure)
         raise failure from None
     row["state"] = "complete"
     return value

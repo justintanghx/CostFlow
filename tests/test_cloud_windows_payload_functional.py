@@ -1130,7 +1130,8 @@ def readback_entry(synthetic_intake, tmp_path, monkeypatch, hosted, capsys):
     monkeypatch.setattr(packer, "pack_verified_payload", lambda *_a, **_k: pytest.fail("No pack after blocked readback"))
     monkeypatch.setattr(qa, "functional_native_flow", lambda *_a, **_k: pytest.fail("No install or GUI"))
 
-    def run():
+    public_logs = []
+    def run(allow_historical_logs=False):
         monkeypatch.setattr(sys, "argv", ["acceptance", "--profile", "payload-247", "--apply",
             "--freeze", str(Path(qa.__file__).with_name("cloud_windows_payload_qa_binding.json")),
             "--freeze-sha256", qa.PAYLOAD_QA_BINDING_SHA256, "--signed-archive", str(archive),
@@ -1140,7 +1141,11 @@ def readback_entry(synthetic_intake, tmp_path, monkeypatch, hosted, capsys):
             "--payload-scope", "shipping-observation"])
         assert qa.main() == 1
         printed = capsys.readouterr()
-        assert not printed.err
+        if allow_historical_logs:
+            public_logs[:] = [json.loads(line) for line in printed.err.splitlines()]
+            assert all(set(line) <= {"historical_infrastructure", "state", "observer_failure"} for line in public_logs)
+        else:
+            assert not printed.err
         result = json.loads(printed.out)
         path = output / "reports/summary.json"
         report = json.loads(path.read_bytes())
@@ -1148,7 +1153,7 @@ def readback_entry(synthetic_intake, tmp_path, monkeypatch, hosted, capsys):
         assert result["passed"] is False and report["functional_passed"] is False
         assert all(report[key] is False for key in ("release_qualified", "formal_trust_acceptance_qualified",
                                                    "trust_store_changed", "private_key_used"))
-        assert all(marker not in printed.out + path.read_text() for marker in (
+        assert all(marker not in printed.out + printed.err + path.read_text() for marker in (
             READBACK_SECRET, "PRIVATE_TOKEN", "synthetic-private", "PRIVATE_RECEIPT_BODY", "PRIVATE_API_BODY",
             "PRIVATE_EXCEPTION_NAME"))
         assert "GITHUB_TOKEN" not in qa.os.environ
@@ -1156,7 +1161,7 @@ def readback_entry(synthetic_intake, tmp_path, monkeypatch, hosted, capsys):
         return result, report
 
     return SimpleNamespace(run=run, binding=binding, archive=archive, baseline=baseline,
-                           output=output, pkcs7=pkcs7)
+                           output=output, pkcs7=pkcs7, public_logs=public_logs)
 
 
 @pytest.mark.parametrize("checkpoint", list(qa.PAYLOAD_READBACK_FAILURES))
