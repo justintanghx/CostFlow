@@ -1,0 +1,56 @@
+{
+  "before": {
+    "head": "90d14165ca0aafc156b0bcae61abe34287daea6b",
+    "tree": "8cdbb2e4ddd1a68805b6fed635939a63f0b4f6c7",
+    "status": ""
+  },
+  "python": "3.13.7 (main, Sep 18 2025, 19:47:49) [Clang 20.1.4 ]",
+  "socket_preflight": {
+    "passed": true,
+    "connected": 0,
+    "closed_refusal": 111
+  },
+  "selected_nodes": [
+    "tests/test_native_postgres_cleanup.py::test_real_cli_preserves_positive_and_negative_cleanup[occupied]",
+    "tests/test_native_postgres_cleanup.py::test_real_cli_preserves_positive_and_negative_cleanup[pid_present]",
+    "tests/test_native_postgres_cleanup.py::test_real_cli_preserves_positive_and_negative_cleanup[stop_failed]",
+    "tests/test_native_postgres_cleanup.py::test_real_cli_preserves_positive_and_negative_cleanup[closed]",
+    "tests/test_native_postgres_cleanup.py::test_source_readback_failure_persists_socket_observation",
+    "tests/test_native_postgres_cleanup.py::test_actual_stop_control_flow_preserves_unowned_paths[False-True-0-ci.yml-Stop task PostgreSQL-costflow-ci-postgres]",
+    "tests/test_native_postgres_cleanup.py::test_actual_stop_control_flow_preserves_unowned_paths[False-True-0-native-minimum-diagnostic.yml-Shared bounded stop and positive PID and port readback-costflow-native-cleanup-postgres]",
+    "tests/test_native_postgres_cleanup.py::test_actual_stop_control_flow_preserves_unowned_paths[True-True-1-ci.yml-Stop task PostgreSQL-costflow-ci-postgres]",
+    "tests/test_native_postgres_cleanup.py::test_actual_stop_control_flow_preserves_unowned_paths[True-True-1-native-minimum-diagnostic.yml-Shared bounded stop and positive PID and port readback-costflow-native-cleanup-postgres]",
+    "tests/test_native_postgres_cleanup.py::test_actual_stop_control_flow_preserves_unowned_paths[True-False-0-ci.yml-Stop task PostgreSQL-costflow-ci-postgres]",
+    "tests/test_native_postgres_cleanup.py::test_actual_stop_control_flow_preserves_unowned_paths[True-False-0-native-minimum-diagnostic.yml-Shared bounded stop and positive PID and port readback-costflow-native-cleanup-postgres]",
+    "tests/test_native_postgres_cleanup.py::test_actual_start_caller_retains_process_codes_and_readonly_acl_observations[initdb_failed-7-expected_codes0]",
+    "tests/test_native_postgres_cleanup.py::test_actual_start_caller_retains_process_codes_and_readonly_acl_observations[start_failed-11-expected_codes1]",
+    "tests/test_native_postgres_cleanup.py::test_actual_start_caller_retains_process_codes_and_readonly_acl_observations[psql_failed-13-expected_codes2]",
+    "tests/test_native_postgres_cleanup.py::test_actual_start_caller_retains_process_codes_and_readonly_acl_observations[success-0-expected_codes3]",
+    "tests/test_native_postgres_cleanup.py::test_actual_start_caller_retains_process_codes_and_readonly_acl_observations[acl_read_denied-0-expected_codes4]",
+    "tests/test_native_postgres_cleanup.py::test_actual_start_caller_retains_process_codes_and_readonly_acl_observations[initdb_failed_write_denied-7-expected_codes5]",
+    "tests/test_native_postgres_cleanup.py::test_actual_start_caller_retains_process_codes_and_readonly_acl_observations[start_failed_write_denied-11-expected_codes6]",
+    "tests/test_native_postgres_cleanup.py::test_actual_start_caller_retains_process_codes_and_readonly_acl_observations[success_write_denied-1-expected_codes7]"
+  ],
+  "pytest_exit_code": 0,
+  "after": {
+    "head": "90d14165ca0aafc156b0bcae61abe34287daea6b",
+    "tree": "8cdbb2e4ddd1a68805b6fed635939a63f0b4f6c7",
+    "status": ""
+  },
+  "candidate_unchanged": true,
+  "cleanup-19.log_sha256": "d0583071f683afc853d307e236f1463fb03a7ccfee6ac044b5ca225e40668224",
+  "cleanup-19.xml_sha256": "b8f0f5159235c3bfbe9093c4602161cba8859f9f12a0297f8b2cc70bb0aa94d2",
+  "suites": [
+    {
+      "name": "pytest",
+      "errors": "0",
+      "failures": "0",
+      "skipped": "0",
+      "tests": "19",
+      "time": "11.893",
+      "timestamp": "2026-10-07T17:16:00.568067+00:00",
+      "hostname": "f98185f5ee7e"
+    }
+  ],
+  "evidence_expires": "2026-10-14"
+}

@@ -1,0 +1,41 @@
+{"git_preflight": "identity.files", "state": "start"}
+{"git_preflight": "identity.files", "state": "complete"}
+{"git_preflight": "identity.commit", "state": "start"}
+{"git_preflight": "identity.commit", "state": "complete"}
+{"git_preflight": "identity.tree", "state": "start"}
+{"git_preflight": "identity.tree", "state": "complete"}
+{"git_preflight": "identity.clean", "state": "start"}
+{"git_preflight": "identity.clean", "state": "complete"}
+{
+  "python": "3.13.7",
+  "platform": "linux",
+  "required_python": "3.13.7",
+  "lock_sha256": {
+    "cloud-build.lock": "bf8824b83da90e76b9bd4854d756d08ba3e85f934ffe13ca9ae529e83d500002",
+    "cloud-dev.lock": "f9b3e560dcd1f62a1ddde8c8f61447a1dd33944b3c9725b8a3e249fa19163477"
+  },
+  "source_content_sha256": "008016213d41839306bfe14789c656e33b093db88134ebe5b2842f89e32e61ee",
+  "source_file_count": 2676,
+  "scripts_sha256": {
+    "cloud_dev.py": "202482f4aa8bba10cf21b41922095f20015916c366efb2e216b90ee5ea99298c",
+    "cloud_workload.py": "128c876441ef4652543db352c9bc0dcb58c0fc35785da5be8f57e81d464e0bd5"
+  },
+  "head": "90d14165ca0aafc156b0bcae61abe34287daea6b",
+  "tree": "8cdbb2e4ddd1a68805b6fed635939a63f0b4f6c7",
+  "dirty": false,
+  "packages": {
+    "psycopg": "3.2.3",
+    "psycopg-pool": "3.3.3",
+    "fastapi": "0.115.6",
+    "starlette": "0.41.3",
+    "anyio": "4.15.1",
+    "pytest": "9.1.1"
+  },
+  "release_qualified": false,
+  "runtime": {
+    "active_locked_requirements": 113,
+    "lock_mismatches": 0,
+    "optional_tencent_sdk_in_application_venv": false,
+    "pip_check": "passed"
+  }
+}
