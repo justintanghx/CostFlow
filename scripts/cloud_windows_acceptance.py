@@ -453,49 +453,120 @@ def _payload_zip_members(archive: zipfile.ZipFile, expected: set[str], max_bytes
     return members
 
 
+PAYLOAD_READBACK_FAILURES = {
+    "intake": "intake-rejected", "receipt-binding": "receipt-binding-rejected",
+    "inventory": "inventory-rejected", "extraction": "extraction-rejected",
+    "baseline": "baseline-rejected", "native-call": "native-call-rejected",
+    "native-policy": "native-policy-blocked", "cms": "cms-rejected",
+    "owner-certificate": "owner-certificate-rejected",
+    "final-file-readback": "final-file-readback-rejected",
+}
+
+
+class PayloadReadbackError(RuntimeError):
+    """An explicit local guard refusal; exception text never enters public output."""
+
+    def __init__(self, checkpoint: str, message: str):
+        if type(checkpoint) is not str or checkpoint not in PAYLOAD_READBACK_FAILURES:
+            raise RuntimeError("Unknown payload readback checkpoint")
+        super().__init__(message)
+        self.checkpoint = checkpoint
+
+
+class PayloadReadbackDiagnostic:
+    """Local progress through readback only; no exception/body/path metadata."""
+
+    def __init__(self):
+        self.checkpoint = "not-executed"
+        self.failure_code = None
+
+    def advance(self, checkpoint: str):
+        if type(checkpoint) is not str or checkpoint not in {*PAYLOAD_READBACK_FAILURES, "completed"}:
+            raise RuntimeError("Unknown payload readback checkpoint")
+        self.checkpoint = checkpoint
+
+    def failed(self, error: Exception):
+        # Do not inspect args, class names or arbitrary attached diagnostics.
+        checkpoint = error.__dict__.get("checkpoint") if type(error) is PayloadReadbackError else None
+        self.failure_code = (PAYLOAD_READBACK_FAILURES[self.checkpoint]
+                             if type(error) is PayloadReadbackError
+                             and type(checkpoint) is str and checkpoint == self.checkpoint
+                             and self.checkpoint in PAYLOAD_READBACK_FAILURES else "operation-failed")
+
+    def public(self, stage):
+        return public_payload_readback({"checkpoint": self.checkpoint,
+                                        "failure_code": self.failure_code}, stage)
+
+
+def public_payload_readback(value, stage) -> dict:
+    """Exact two-field projection, consistent with the enclosing stage outcome."""
+    if stage is not None and (type(stage) is not str or stage not in {"passed", "blocked", "failed", "not-executed"}):
+        raise RuntimeError("Public payload readback stage invalid")
+    if (type(value) is not dict or set(value) != {"checkpoint", "failure_code"}
+            or type(value["checkpoint"]) is not str
+            or value["checkpoint"] not in {*PAYLOAD_READBACK_FAILURES, "not-executed", "completed"}):
+        raise RuntimeError("Public payload readback fields invalid")
+    checkpoint, code = value["checkpoint"], value["failure_code"]
+    if (stage == "passed" and (checkpoint != "completed" or code is not None)
+            or stage in {None, "not-executed"} and (checkpoint != "not-executed" or code is not None)
+            or stage in {"blocked", "failed"} and (checkpoint == "completed" or type(code) is not str
+                or code not in {"operation-failed", PAYLOAD_READBACK_FAILURES.get(checkpoint)})):
+        raise RuntimeError("Public payload readback outcome invalid")
+    return {"checkpoint": checkpoint, "failure_code": code}
+
+
 def prepare_payload_context(binding: dict, archive_path: Path, destination: Path,
-                            baseline_setup: Path, baseline_full: Path, *, started: float) -> dict:
+                            baseline_setup: Path, baseline_full: Path, *, started: float,
+                            readback_diagnostic: PayloadReadbackDiagnostic | None = None) -> dict:
     """Read authenticated two-ZIP bytes and all 13 receipts; no packaged code."""
     from scripts import cloud_release_assets as acquisition
     from scripts import release_signing_preflight as signing
 
+    if readback_diagnostic is not None:
+        readback_diagnostic.advance("intake")
     functional_time_remaining(started)
     if datetime.now(UTC) >= datetime.fromisoformat(binding["artifact"]["expiry_utc"].replace("Z", "+00:00")):
-        raise RuntimeError("Signed artifact expired; no rebuild, retention extension or re-signing")
+        raise PayloadReadbackError("intake", "Signed artifact expired; no rebuild, retention extension or re-signing")
     signing._ordinary(archive_path)
     if (archive_path.stat().st_size != binding["artifact"]["archive_bytes"]
             or digest(archive_path) != binding["artifact"]["verified_download_sha256"]):
-        raise RuntimeError("Signed outer ZIP identity differs")
+        raise PayloadReadbackError("intake", "Signed outer ZIP identity differs")
     if destination.exists() or any(p.is_symlink() or p.is_junction() for p in (destination, *destination.parents)):
-        raise RuntimeError("Fresh ordinary payload preparation output required")
+        raise PayloadReadbackError("intake", "Fresh ordinary payload preparation output required")
+    if readback_diagnostic is not None:
+        readback_diagnostic.advance("receipt-binding")
     receipt_rows = [{"path": "receipts/success/" + name, "bytes": row[0], "sha256": row[1]}
                     for name, row in PAYLOAD_QA_RECEIPTS.items()]
     if (payload_canonical_sha256(receipt_rows) != binding["success_receipts_canonical_sha256"]
             or sum(row["bytes"] for row in receipt_rows) != binding["success_receipts_total_bytes"]
             or sorted(PAYLOAD_QA_RECEIPTS) != binding["transport"]["inner_success_receipt_names"]):
-        raise RuntimeError("Fixed receipt index differs from owner binding")
+        raise PayloadReadbackError("receipt-binding", "Fixed receipt index differs from owner binding")
+    if readback_diagnostic is not None:
+        readback_diagnostic.advance("intake")
     with zipfile.ZipFile(archive_path) as outer:
         members = _payload_zip_members(outer, set(binding["transport"]["outer_exact_members"]),
                                        binding["transport"]["inner_archive_bytes"])
         inner_name = binding["transport"]["outer_exact_members"][0]
         if members[inner_name].file_size != binding["transport"]["inner_archive_bytes"]:
-            raise RuntimeError("Signed inner ZIP length differs")
+            raise PayloadReadbackError("intake", "Signed inner ZIP length differs")
         inner = outer.read(inner_name)
     if hashlib.sha256(inner).hexdigest() != binding["transport"]["inner_archive_sha256"]:
-        raise RuntimeError("Signed inner ZIP hash differs")
+        raise PayloadReadbackError("intake", "Signed inner ZIP hash differs")
     receipts = {}
+    if readback_diagnostic is not None:
+        readback_diagnostic.advance("receipt-binding")
     with zipfile.ZipFile(io.BytesIO(inner)) as archive:
         for name, (size, sha, schema) in PAYLOAD_QA_RECEIPTS.items():
             entries = [entry for entry in archive.infolist() if entry.filename == name]
             if len(entries) != 1 or entries[0].file_size != size:
-                raise RuntimeError("Fixed signing receipt unavailable")
+                raise PayloadReadbackError("receipt-binding", "Fixed signing receipt unavailable")
             raw = archive.read(entries[0])
             if hashlib.sha256(raw).hexdigest() != sha:
-                raise RuntimeError("Fixed signing receipt hash differs")
+                raise PayloadReadbackError("receipt-binding", "Fixed signing receipt hash differs")
             value = json.loads(raw.decode("utf-8-sig"), object_pairs_hook=signing._unique_object,
                                parse_constant=signing._nonfinite_json)
             if not isinstance(value, dict) or value.get("schema") != schema:
-                raise RuntimeError("Fixed signing receipt schema differs")
+                raise PayloadReadbackError("receipt-binding", "Fixed signing receipt schema differs")
             receipts[name] = value
         readback, unsigned = receipts["readback.json"], receipts["unsigned-manifest.json"]
         normalized, result = receipts["normalized-input.json"], receipts["result.json"]
@@ -513,7 +584,9 @@ def prepare_payload_context(binding: dict, archive_path: Path, destination: Path
                 or result["promotion_allowed"] is not False or policy["signer"] != signing.SIGNER
                 or unsigned["sign_targets"] != ["CostFlow.exe"] or normalized["sign_targets"] != ["CostFlow.exe"]
                 or readback["verification_policy"] != "internal-disposable-test-v1"):
-            raise RuntimeError("Signing source/request/cross-hash scope differs")
+            raise PayloadReadbackError("receipt-binding", "Signing source/request/cross-hash scope differs")
+        if readback_diagnostic is not None:
+            readback_diagnostic.advance("inventory")
         declared = signing._declared_inventory(readback["files"])
         unsigned_rows = signing._declared_inventory(unsigned["files"])
         normalized_rows = signing._declared_inventory(normalized["files"])
@@ -524,7 +597,9 @@ def prepare_payload_context(binding: dict, archive_path: Path, destination: Path
                 or payload_canonical_sha256(list(declared.values())) != binding["payload_files_canonical_sha256"]
                 or payload_canonical_sha256(list(unsigned_rows.values())) != binding["unsigned_build_request"]["inventory_sha256"]
                 or declared["CostFlow.exe"] != binding["signed_executable"]):
-            raise RuntimeError("Complete signed payload or sole signing target inventory differs")
+            raise PayloadReadbackError("inventory", "Complete signed payload or sole signing target inventory differs")
+        if readback_diagnostic is not None:
+            readback_diagnostic.advance("receipt-binding")
         signatures = readback["signatures"]
         if (not isinstance(signatures, list) or len(signatures) != 1
                 or signatures[0].get("path") != "CostFlow.exe" or signatures[0].get("signer") != signing.SIGNER
@@ -534,12 +609,16 @@ def prepare_payload_context(binding: dict, archive_path: Path, destination: Path
                 or receipts["root-result.json"].get("passed") is not True
                 or receipts["root-result.json"].get("cleanup_confirmed") is not True
                 or receipts["supervisor.json"].get("cleanup_qualified") is not True):
-            raise RuntimeError("Authenticated signing/public identity/cleanup receipt differs")
+            raise PayloadReadbackError("receipt-binding", "Authenticated signing/public identity/cleanup receipt differs")
+        if readback_diagnostic is not None:
+            readback_diagnostic.advance("inventory")
         expected = {"payload/" + name for name in declared} | set(PAYLOAD_QA_RECEIPTS)
         members = _payload_zip_members(archive, expected, binding["payload_total_file_bytes"]
                                        + binding["success_receipts_total_bytes"])
         if any(members["payload/" + name].file_size != row["bytes"] for name, row in declared.items()):
-            raise RuntimeError("Signed payload ZIP member length differs")
+            raise PayloadReadbackError("inventory", "Signed payload ZIP member length differs")
+        if readback_diagnostic is not None:
+            readback_diagnostic.advance("extraction")
         destination.mkdir()
         payload = destination / "payload"
         payload.mkdir()
@@ -551,13 +630,17 @@ def prepare_payload_context(binding: dict, archive_path: Path, destination: Path
                 while chunk := incoming.read(1024 * 1024):
                     functional_time_remaining(started)
                     outgoing.write(chunk)
+        if readback_diagnostic is not None:
+            readback_diagnostic.advance("inventory")
         signing._inventory(list(declared.values()), payload)
+    if readback_diagnostic is not None:
+        readback_diagnostic.advance("baseline")
     baselines = {}
     for role, asset_id, path in (("setup", 598034903, baseline_setup), ("full", 598034912, baseline_full)):
         row = acquisition.KNOWN_ASSETS[asset_id]
         signing._ordinary(path)
         if path.stat().st_size != row["bytes"] or digest(path) != row["sha256"]:
-            raise RuntimeError("Original 2.4.6 release asset differs")
+            raise PayloadReadbackError("baseline", "Original 2.4.6 release asset differs")
         baselines[role] = path
     functional_time_remaining(started)
     return {"binding": binding, "payload": payload, "inventory": sorted(declared.values(), key=lambda row: row["path"]),
@@ -578,7 +661,8 @@ def diagnostic_state() -> dict:
 
 def write_functional_summary(path: Path, source: dict, bindings: dict, stages: dict,
                              pe_readbacks: list[dict], *, updater_observations: list | None = None,
-                             scope="full", diagnostic=None, functional_passed=False, validate_only=False) -> dict:
+                             scope="full", diagnostic=None, payload_readback=None,
+                             functional_passed=False, validate_only=False) -> dict:
     """Only fixed public metadata is eligible for the <=2MiB, one-day report.
 
     Raw logs, desktop snapshots, API bodies, manifests and binaries remain on the
@@ -636,10 +720,16 @@ def write_functional_summary(path: Path, source: dict, bindings: dict, stages: d
             or any(type(diagnostic[key]) is not int or not 0 <= diagnostic[key] <= 128
                    for key in ("cleanup_failures", "forced_owned_stops"))):
         raise RuntimeError("Public diagnostic completion fields invalid")
+    if payload_readback is None:
+        state = stages.get("payload_readback")
+        payload_readback = {"checkpoint": "completed" if state == "passed" else "not-executed",
+                            "failure_code": "operation-failed" if state in {"blocked", "failed"} else None}
+    readback = public_payload_readback(payload_readback, stages.get("payload_readback"))
     value = {"schema": "costflow.windows_payload_functional_summary.v1", "scope": scope, "source": source,
              "functional_passed": functional_passed,
              "bindings": bindings, "stages": stages, "pe_readbacks": readings,
              "diagnostic": dict(diagnostic),
+             "payload_readback_diagnostic": readback,
              "updater_windows": {"policy": "exact-owned-read-only-capture-before-block", "observations": observations,
                  "content_classification": "unclassified", "unclassified": True, "window_contract_qualified": False,
                  "security_warning_absence_qualified": False, "input_sent": False},
@@ -671,9 +761,13 @@ def check_safe_functional_summary(path: Path, expected_sha256: str, source: dict
     value = json.loads(raw, object_pairs_hook=signing._unique_object, parse_constant=signing._nonfinite_json)
     if type(value) is not dict or value.get("source") != source:
         raise RuntimeError("Frozen public summary source required")
+    if type(value["stages"]) is not dict:
+        raise RuntimeError("Public summary stages required")
+    readback = public_payload_readback(value["payload_readback_diagnostic"], value["stages"].get("payload_readback"))
     projected = write_functional_summary(path, source, value["bindings"], value["stages"], value["pe_readbacks"],
         updater_observations=value["updater_windows"]["observations"], scope=value["scope"],
-        diagnostic=value["diagnostic"], functional_passed=value["functional_passed"], validate_only=True)
+        diagnostic=value["diagnostic"], payload_readback=readback,
+        functional_passed=value["functional_passed"], validate_only=True)
     if json.dumps(projected, sort_keys=True, allow_nan=False) != json.dumps(value, sort_keys=True, allow_nan=False):
         raise RuntimeError("Unreviewed public summary fields refused")
     cloud_dev.check_source(**source)
@@ -693,7 +787,7 @@ def check_shipping_observed_summary(path: Path, expected_sha256: str, source: di
 
     value = json.loads(raw, object_pairs_hook=signing._unique_object, parse_constant=signing._nonfinite_json)
     expected_keys = {"schema", "scope", "source", "functional_passed", "bindings", "stages", "pe_readbacks",
-        "diagnostic", "updater_windows", "release_qualified", "formal_trust_acceptance_qualified",
+        "diagnostic", "payload_readback_diagnostic", "updater_windows", "release_qualified", "formal_trust_acceptance_qualified",
         "trust_store_changed", "private_key_used", "required_retention_days", "max_report_bytes"}
     if (type(value) is not dict or set(value) != expected_keys or value["source"] != source
             or value["schema"] != "costflow.windows_payload_functional_summary.v1"
@@ -706,6 +800,9 @@ def check_shipping_observed_summary(path: Path, expected_sha256: str, source: di
         "manifest_sha256": PAYLOAD_QA_RECEIPTS["unsigned-manifest.json"][1],
         "receipt_aggregate_sha256": "13774dfabf4e6386adf390d61ab008823d1f5f9837255ebd7725896109f08420"}
     stage = value["stages"]
+    if type(stage) is not dict:
+        raise RuntimeError("Unqualified shipping observation stages required")
+    public_payload_readback(value["payload_readback_diagnostic"], stage.get("payload_readback"))
     if (type(stage) is not dict or value["bindings"] != expected_bindings or any(stage.get(key) != "passed" for key in
             ("owner_binding", "payload_readback", "pack_readback", "baseline_for_shipping", "login_update_preflight", "shipping_update_now"))
             or stage.get("updater_progress") != "blocked"
@@ -787,12 +884,13 @@ def functional_native_policy(native: dict, *, unsigned_generated: bool = False) 
             or native.get("policy") != "cache-only-no-revocation"
             or type(native.get("trusted")) is not bool
             or native["trusted"] != (native["status"] == "0x00000000")):
-        raise RuntimeError("Functional native policy blocked; no trust or protection changes permitted")
+        raise PayloadReadbackError("native-policy", "Functional native policy blocked; no trust or protection changes permitted")
 
 
 def observe_functional_pe(path: Path, identity: dict, expected_signer: str | None, *,
                           unsigned_generated: bool = False, bind_owner_certificate: bool = False,
-                          readings: list | None = None, timeout=None) -> dict:
+                          readings: list | None = None, timeout=None,
+                          readback: PayloadReadbackDiagnostic | None = None) -> dict:
     """Read exact byte-bound PE/CMS/native facts; no packaged code execution.
 
     The signing/archive adapter must independently authenticate PE-image proofs.
@@ -800,6 +898,8 @@ def observe_functional_pe(path: Path, identity: dict, expected_signer: str | Non
     """
     from scripts import cloud_windows_signature as signatures
 
+    if readback is not None:
+        readback.advance("native-call")
     if expected_signer is not None and re.fullmatch(r"[0-9A-F]{40}", expected_signer) is None:
         raise RuntimeError("Exact public signer required")
     if expected_signer is None and not unsigned_generated:
@@ -810,7 +910,7 @@ def observe_functional_pe(path: Path, identity: dict, expected_signer: str | Non
         raise RuntimeError("Only the exact received public owner certificate is supported")
     signatures._bound_file(path, identity["bytes"], identity["sha256"])
     if timeout is not None and _functional_timeout(timeout) < 35:
-        raise RuntimeError("Native/CMS inspection budget unavailable")
+        raise PayloadReadbackError("native-call", "Native/CMS inspection budget unavailable")
     native = signatures._native_trust(path)
     result = {"sha256": identity["sha256"], "bytes": identity["bytes"], "native_os_trust": native,
               "cms_signature": False, "cms_assessed": False, "signer_thumbprint": None,
@@ -820,20 +920,26 @@ def observe_functional_pe(path: Path, identity: dict, expected_signer: str | Non
               "private_key_used": False}
     if readings is not None:
         readings.append(result)
+    if readback is not None:
+        readback.advance("native-policy")
     functional_native_policy(native, unsigned_generated=unsigned_generated)
     cms = None
     if native["status"] != "0x800b0100":
+        if readback is not None:
+            readback.advance("cms")
         payload = signatures._cms_payload(path)
         if timeout is not None and _functional_timeout(timeout) < 35:
-            raise RuntimeError("CMS child budget unavailable")
+            raise PayloadReadbackError("cms", "CMS child budget unavailable")
         cms = signatures._cms_assessment(payload)
         result["cms_assessed"] = True
         result["cms_signature"] = cms.get("cms_signature") is True
         result["signer_thumbprint"] = cms.get("signer_thumbprint")
         if (cms.get("cms_signature") is not True or cms.get("code_signing_eku") is not True
                 or expected_signer is not None and cms.get("signer_thumbprint") != expected_signer):
-            raise RuntimeError("Functional CMS/signer binding differs")
+            raise PayloadReadbackError("cms", "Functional CMS/signer binding differs")
         if bind_owner_certificate:
+            if readback is not None:
+                readback.advance("owner-certificate")
             from cryptography.hazmat.primitives import hashes, serialization
             from cryptography.hazmat.primitives.asymmetric import rsa
             from cryptography.hazmat.primitives.serialization import pkcs7
@@ -841,7 +947,7 @@ def observe_functional_pe(path: Path, identity: dict, expected_signer: str | Non
             certificates = [cert for cert in pkcs7.load_der_pkcs7_certificates(payload)
                             if cert.fingerprint(hashes.SHA1()).hex().upper() == SIGNER]
             if len(certificates) != 1:
-                raise RuntimeError("Exact public owner certificate unavailable")
+                raise PayloadReadbackError("owner-certificate", "Exact public owner certificate unavailable")
             certificate = certificates[0]
             der = certificate.public_bytes(serialization.Encoding.DER)
             key = certificate.public_key()
@@ -849,9 +955,11 @@ def observe_functional_pe(path: Path, identity: dict, expected_signer: str | Non
             if (len(der) != 1396 or hashlib.sha256(der).hexdigest() != "7b250c5ba84981a81d2077fb3a5392be0d6610903c3e7bf6557e34e426b3e19e"
                     or len(spki) != 550 or hashlib.sha256(spki).hexdigest() != "0dfc38d9cae8e1648b1c3076c5204956a55f9dcf6a4575265fbf501903265c87"
                     or not isinstance(key, rsa.RSAPublicKey) or key.key_size != 4096 or key.public_numbers().e != 65537):
-                raise RuntimeError("Public certificate or SPKI identity differs")
+                raise PayloadReadbackError("owner-certificate", "Public certificate or SPKI identity differs")
     elif not unsigned_generated:
         raise RuntimeError("Signed role cannot be unsigned")
+    if readback is not None:
+        readback.advance("final-file-readback")
     signatures._bound_file(path, identity["bytes"], identity["sha256"])
     if timeout is not None:
         _functional_timeout(timeout)
@@ -1678,18 +1786,23 @@ def run_payload_functional(binding: dict, archive: Path, baseline_setup: Path, b
     stages["cleanup"] = "passed"
     readings, updater_observations, active = [], [], "owner_binding"
     diagnostic = diagnostic_state()
+    readback = PayloadReadbackDiagnostic()
     bindings = {"owner_binding_sha256": PAYLOAD_QA_BINDING_SHA256,
                 "manifest_sha256": PAYLOAD_QA_RECEIPTS["unsigned-manifest.json"][1],
                 "receipt_aggregate_sha256": binding["success_receipts_canonical_sha256"]}
     try:
         stages["owner_binding"] = "passed"
         active = "payload_readback"
-        context = prepare_payload_context(binding, archive, root / "intake", baseline_setup, baseline_full, started=started)
+        readback.advance("intake")
+        context = prepare_payload_context(binding, archive, root / "intake", baseline_setup, baseline_full,
+                                          started=started, readback_diagnostic=readback)
+        readback.advance("native-call")
         if functional_time_remaining(started) < 60:
-            raise RuntimeError("Signature/readback budget unavailable")
+            raise PayloadReadbackError("native-call", "Signature/readback budget unavailable")
         image = context["payload"] / "CostFlow.exe"
         observe_functional_pe(image, binding["signed_executable"], SIGNER, bind_owner_certificate=True, readings=readings,
-                              timeout=lambda: functional_time_remaining(started) - 30)
+                              timeout=lambda: functional_time_remaining(started) - 30, readback=readback)
+        readback.advance("completed")
         stages[active] = "passed"
         active = "pack_readback"
         from scripts import cloud_velopack_fixture as packer
@@ -1700,7 +1813,9 @@ def run_payload_functional(binding: dict, archive: Path, baseline_setup: Path, b
         active = "baseline_for_shipping" if scope == "shipping-observation" else "candidate_first_install"
         functional_native_flow(context, packed, root, source, started, stages, readings,
                                updater_observations=updater_observations, scope=scope, diagnostic=diagnostic)
-    except Exception:
+    except Exception as error:
+        if active == "payload_readback":
+            readback.failed(error)
         if stages[active] != "passed":
             stages[active] = "blocked"
     try:
@@ -1714,9 +1829,11 @@ def run_payload_functional(binding: dict, archive: Path, baseline_setup: Path, b
         "ordinary_setup_upgrade", "login_update_preflight", "shipping_update_now",
         "automatic_restart", "second_cold_gui", "profile_preserved", "cleanup"))
     summary = write_functional_summary(report_directory / "summary.json", source, bindings, stages, readings,
-        updater_observations=updater_observations, scope=scope, diagnostic=diagnostic, functional_passed=passed)
+        updater_observations=updater_observations, scope=scope, diagnostic=diagnostic,
+        payload_readback=readback.public(stages["payload_readback"]), functional_passed=passed)
     return {"passed": passed, "scope": scope, "summary": summary, "stages": stages, "release_qualified": False,
-            "formal_trust_acceptance_qualified": False, "binary_upload": False, "retention_days_required": 1}
+            "formal_trust_acceptance_qualified": False, "binary_upload": False, "retention_days_required": 1,
+            "payload_readback_diagnostic": readback.public(stages["payload_readback"])}
 
 
 def execute(context: dict, output: str, confirmation: str) -> dict:

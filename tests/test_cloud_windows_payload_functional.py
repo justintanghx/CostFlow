@@ -4,6 +4,8 @@ import copy
 import hashlib
 import io
 import json
+import socket
+import sys
 import zipfile
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -1064,6 +1066,299 @@ def test_unified_entry_fake_intake_pack_flow_and_sanitized_terminal(synthetic_in
     if scenario == "native_bad_digest":
         assert report["stages"]["payload_readback"] == "blocked"
         assert report["pe_readbacks"][0]["native_os_trust"]["status"] == "0x80096010"
+        assert result["payload_readback_diagnostic"] == {
+            "checkpoint": "native-policy", "failure_code": "native-policy-blocked"}
+    else:
+        assert result["payload_readback_diagnostic"] == {"checkpoint": "completed", "failure_code": None}
+    assert result["payload_readback_diagnostic"] == report["payload_readback_diagnostic"]
+
+
+READBACK_SECRET = 'Bearer SYNTHETIC_PRIVATE_TOKEN; C:\\synthetic-private\\profile; {"receipt":"PRIVATE_RECEIPT_BODY"}; https://example.invalid/api?secret=PRIVATE_API_BODY'
+
+
+@pytest.fixture
+def readback_entry(synthetic_intake, tmp_path, monkeypatch, hosted, capsys):
+    """Real entry/projection with fake receipts, public certificate and native adapters."""
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from cryptography.hazmat.primitives.serialization import pkcs7
+
+    binding, archive, baseline = synthetic_intake()
+    source = {"commit": "a" * 40, "tree": "b" * 40}
+    output = tmp_path / "diagnostic-run"
+    monkeypatch.setattr(socket.socket, "connect", lambda *_: pytest.fail("No network in readback tests"))
+    monkeypatch.setenv("GITHUB_REPOSITORY", "justintanghx/CostFlow-Signing")
+    monkeypatch.setenv("GITHUB_TOKEN", "SYNTHETIC_PRIVATE_TOKEN")
+    monkeypatch.setattr(qa, "sys", SimpleNamespace(platform="win32"))
+    monkeypatch.setattr(qa.cloud_dev, "check_source", lambda **values: None)
+    monkeypatch.setattr(qa, "payload_qa_binding", lambda *_: binding)
+    monkeypatch.setattr(signatures, "_native_trust", lambda _: native())
+    monkeypatch.setattr(signatures, "_cms_payload", lambda _: b"synthetic CMS never executed")
+    monkeypatch.setattr(signatures, "_cms_assessment", lambda _: {
+        "cms_signature": True, "code_signing_eku": True, "signer_thumbprint": qa.SIGNER})
+    # No private key: a synthetic public RSA value and explicit in-memory DER/hash
+    # substitutes exercise the owner-check boundary, not real cryptographic acceptance.
+    key = rsa.RSAPublicNumbers(65537, (1 << 4095) + 123).public_key()
+    der = b"synthetic-owner-certificate".ljust(1396, b"x")
+    spki = key.public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
+    certificate = SimpleNamespace(fingerprint=lambda _: bytes.fromhex(qa.SIGNER),
+                                  public_bytes=lambda _: der, public_key=lambda: key)
+    original_sha = hashlib.sha256
+
+    def synthetic_owner_hash(data=b"", *args, **kwargs):
+        if data == der:
+            return SimpleNamespace(hexdigest=lambda: "7b250c5ba84981a81d2077fb3a5392be0d6610903c3e7bf6557e34e426b3e19e")
+        if data == spki:
+            return SimpleNamespace(hexdigest=lambda: "0dfc38d9cae8e1648b1c3076c5204956a55f9dcf6a4575265fbf501903265c87")
+        return original_sha(data, *args, **kwargs)
+
+    monkeypatch.setattr(hashlib, "sha256", synthetic_owner_hash)
+    monkeypatch.setattr(pkcs7, "load_der_pkcs7_certificates", lambda _: [certificate])
+    monkeypatch.setattr(packer, "pack_verified_payload", lambda *_a, **_k: pytest.fail("No pack after blocked readback"))
+    monkeypatch.setattr(qa, "functional_native_flow", lambda *_a, **_k: pytest.fail("No install or GUI"))
+
+    def run():
+        monkeypatch.setattr(sys, "argv", ["acceptance", "--profile", "payload-247", "--apply",
+            "--freeze", str(Path(qa.__file__).with_name("cloud_windows_payload_qa_binding.json")),
+            "--freeze-sha256", qa.PAYLOAD_QA_BINDING_SHA256, "--signed-archive", str(archive),
+            "--baseline-setup", str(baseline[0]), "--baseline-full", str(baseline[1]),
+            "--output", str(output), "--source-commit", source["commit"], "--source-tree", source["tree"],
+            "--confirm", qa.PAYLOAD_QA_CONFIRM, "--batch-started-utc", datetime.now(UTC).isoformat(),
+            "--payload-scope", "shipping-observation"])
+        assert qa.main() == 1
+        printed = capsys.readouterr()
+        assert not printed.err
+        result = json.loads(printed.out)
+        path = output / "reports/summary.json"
+        report = json.loads(path.read_bytes())
+        assert result["payload_readback_diagnostic"] == report["payload_readback_diagnostic"]
+        assert result["passed"] is False and report["functional_passed"] is False
+        assert all(report[key] is False for key in ("release_qualified", "formal_trust_acceptance_qualified",
+                                                   "trust_store_changed", "private_key_used"))
+        assert all(marker not in printed.out + path.read_text() for marker in (
+            READBACK_SECRET, "PRIVATE_TOKEN", "synthetic-private", "PRIVATE_RECEIPT_BODY", "PRIVATE_API_BODY",
+            "PRIVATE_EXCEPTION_NAME"))
+        assert "GITHUB_TOKEN" not in qa.os.environ
+        assert qa.check_safe_functional_summary(path, qa.digest(path), source)["safe_public_summary"]
+        return result, report
+
+    return SimpleNamespace(run=run, binding=binding, archive=archive, baseline=baseline,
+                           output=output, pkcs7=pkcs7)
+
+
+@pytest.mark.parametrize("checkpoint", list(qa.PAYLOAD_READBACK_FAILURES))
+@pytest.mark.parametrize("known", [True, False])
+def test_readback_each_operation_failure_reaches_safe_summary_and_stdout(readback_entry, monkeypatch, checkpoint, known):
+    entry = readback_entry
+    error = (qa.PayloadReadbackError(checkpoint, READBACK_SECRET) if known else
+             type("PRIVATE_EXCEPTION_NAME", (Exception,), {})(READBACK_SECRET))
+    error.raw_receipt = READBACK_SECRET
+    error.api_body = READBACK_SECRET
+    fired = []
+
+    def inject(owner, name, predicate=lambda *_a, **_k: True):
+        original = getattr(owner, name)
+
+        def operation(*args, **kwargs):
+            if not fired and predicate(*args, **kwargs):
+                fired.append(checkpoint)
+                raise error
+            return original(*args, **kwargs)
+
+        monkeypatch.setattr(owner, name, operation)
+
+    if checkpoint == "intake":
+        inject(packer.signing, "_ordinary", lambda path, **_: path == entry.archive)
+    elif checkpoint == "receipt-binding":
+        inject(packer.signing, "_unique_object")
+    elif checkpoint == "inventory":
+        inject(packer.signing, "_declared_inventory")
+    elif checkpoint == "extraction":
+        inject(zipfile.ZipFile, "open", lambda _zip, member, *_a, **_k:
+               isinstance(member, zipfile.ZipInfo) and member.filename.startswith("payload/"))
+    elif checkpoint == "baseline":
+        inject(packer.signing, "_ordinary", lambda path, **_: path in entry.baseline)
+    elif checkpoint == "native-call":
+        inject(signatures, "_native_trust")
+    elif checkpoint == "native-policy":
+        inject(qa, "functional_native_policy")
+    elif checkpoint == "cms":
+        inject(signatures, "_cms_assessment")
+    elif checkpoint == "owner-certificate":
+        inject(entry.pkcs7, "load_der_pkcs7_certificates")
+    else:
+        calls = []
+
+        def final_call(*_):
+            calls.append(True)
+            return len(calls) == 2
+
+        inject(signatures, "_bound_file", final_call)
+    result, report = entry.run()
+    assert fired == [checkpoint]
+    assert result["payload_readback_diagnostic"] == {
+        "checkpoint": checkpoint,
+        "failure_code": qa.PAYLOAD_READBACK_FAILURES[checkpoint] if known else "operation-failed"}
+    assert report["stages"]["owner_binding"] == "passed" and report["stages"]["payload_readback"] == "blocked"
+    assert all(report["stages"][stage] == "not-executed" for stage in (
+        "pack_readback", "candidate_first_install", "ordinary_setup_upgrade", "shipping_update_now"))
+
+
+@pytest.mark.parametrize("change,checkpoint,code", [
+    ("outer", "intake", "intake-rejected"),
+    ("receipt", "receipt-binding", "receipt-binding-rejected"),
+    ("inventory", "inventory", "inventory-rejected"),
+    ("baseline", "baseline", "baseline-rejected"),
+    ("native-policy", "native-policy", "native-policy-blocked"),
+    ("cms", "cms", "cms-rejected"),
+    ("owner-certificate", "owner-certificate", "owner-certificate-rejected"),
+])
+def test_readback_actual_guard_refusals_keep_fail_closed(readback_entry, monkeypatch, change, checkpoint, code):
+    entry = readback_entry
+    if change == "outer":
+        entry.archive.write_bytes(entry.archive.read_bytes() + b"synthetic drift")
+    elif change == "receipt":
+        entry.binding["success_receipts_total_bytes"] += 1
+    elif change == "inventory":
+        entry.binding["payload_file_count"] += 1
+    elif change == "baseline":
+        entry.baseline[0].write_bytes(b"synthetic drift")
+    elif change == "native-policy":
+        monkeypatch.setattr(signatures, "_native_trust", lambda _: native("0x80096010"))
+    elif change == "cms":
+        monkeypatch.setattr(signatures, "_cms_assessment", lambda _: {
+            "cms_signature": False, "code_signing_eku": False, "signer_thumbprint": None})
+    else:
+        monkeypatch.setattr(entry.pkcs7, "load_der_pkcs7_certificates", lambda _: [])
+    result, report = entry.run()
+    assert result["payload_readback_diagnostic"] == {"checkpoint": checkpoint, "failure_code": code}
+    assert report["stages"]["payload_readback"] == "blocked" and report["stages"]["pack_readback"] == "not-executed"
+
+
+def test_readback_success_is_not_overwritten_by_later_pack_failure(readback_entry, monkeypatch):
+    def block_pack(*_args, **_kwargs):
+        raise RuntimeError(READBACK_SECRET)
+
+    monkeypatch.setattr(packer, "pack_verified_payload", block_pack)
+    result, report = readback_entry.run()
+    assert result["payload_readback_diagnostic"] == {"checkpoint": "completed", "failure_code": None}
+    assert report["stages"]["payload_readback"] == "passed" and report["stages"]["pack_readback"] == "blocked"
+
+
+def test_readback_final_file_drift_still_blocks_after_cms(readback_entry, monkeypatch):
+    original = signatures._cms_assessment
+
+    def mutate_after_assessment(payload):
+        value = original(payload)
+        (readback_entry.output / "intake/payload/CostFlow.exe").write_bytes(b"synthetic final drift")
+        return value
+
+    monkeypatch.setattr(signatures, "_cms_assessment", mutate_after_assessment)
+    result, report = readback_entry.run()
+    assert result["payload_readback_diagnostic"] == {
+        "checkpoint": "final-file-readback", "failure_code": "operation-failed"}
+    assert report["stages"]["payload_readback"] == "blocked" and report["stages"]["pack_readback"] == "not-executed"
+
+
+@pytest.mark.parametrize("budgets,checkpoint,code", [
+    ([34], "native-call", "native-call-rejected"), ([40, 34], "cms", "cms-rejected")])
+def test_readback_original_native_and_cms_budgets_remain_blocking(readback_entry, monkeypatch, budgets, checkpoint, code):
+    remaining = iter(budgets)
+    monkeypatch.setattr(qa, "_functional_timeout", lambda _: next(remaining))
+    result, report = readback_entry.run()
+    assert result["payload_readback_diagnostic"] == {"checkpoint": checkpoint, "failure_code": code}
+    assert report["stages"]["payload_readback"] == "blocked" and report["stages"]["pack_readback"] == "not-executed"
+
+
+@pytest.mark.parametrize("kind", ["subclass", "wrong-checkpoint", "tampered-checkpoint", "missing-checkpoint", "foreign-error"])
+def test_readback_unmapped_or_spoofed_error_is_operation_failed(readback_entry, monkeypatch, kind):
+    error = qa.PayloadReadbackError("intake", READBACK_SECRET)
+    if kind == "subclass":
+        error = type("PRIVATE_EXCEPTION_NAME", (qa.PayloadReadbackError,), {})("intake", READBACK_SECRET)
+    elif kind == "wrong-checkpoint":
+        error.checkpoint = "cms"
+    elif kind == "tampered-checkpoint":
+        error.checkpoint = READBACK_SECRET
+    elif kind == "missing-checkpoint":
+        del error.checkpoint
+    elif kind == "foreign-error":
+        error = RuntimeError(READBACK_SECRET)
+        error.checkpoint = "intake"
+    error.failure_code = READBACK_SECRET
+
+    def reject(*_args, **_kwargs):
+        raise error
+
+    monkeypatch.setattr(qa, "prepare_payload_context", reject)
+    result, _ = readback_entry.run()
+    assert result["payload_readback_diagnostic"] == {"checkpoint": "intake", "failure_code": "operation-failed"}
+
+
+@pytest.mark.parametrize("value", [
+    {"checkpoint": "cms", "failure_code": "operation-failed", "raw_receipt": READBACK_SECRET},
+    {"checkpoint": READBACK_SECRET, "failure_code": "operation-failed"},
+    {"checkpoint": "cms", "failure_code": READBACK_SECRET},
+    {"checkpoint": "cms", "failure_code": "baseline-rejected"},
+    {"checkpoint": "cms", "failure_code": None},
+    {"checkpoint": "cms", "failure_code": False},
+    {"checkpoint": "cms", "failure_code": 0},
+    {"checkpoint": "cms", "failure_code": []},
+    {"checkpoint": False, "failure_code": "operation-failed"},
+    {"checkpoint": [READBACK_SECRET], "failure_code": "operation-failed"},
+    {"checkpoint": "completed", "failure_code": "operation-failed"},
+    {"checkpoint": "completed", "failure_code": None},
+    {"checkpoint": "not-executed", "failure_code": None},
+    {"checkpoint": "cms"},
+    [READBACK_SECRET],
+])
+def test_readback_strict_writer_refuses_unknown_sensitive_and_inconsistent_fields(tmp_path, value):
+    path = tmp_path / "must-not-exist.json"
+    with pytest.raises(RuntimeError):
+        qa.write_functional_summary(path, {"commit": "a" * 40, "tree": "b" * 40},
+            {"owner_binding_sha256": "c" * 64}, {"payload_readback": "blocked"}, [], payload_readback=value)
+    assert not path.exists()
+
+
+@pytest.mark.parametrize("change", ["extra", "checkpoint", "code", "bool", "missing", "null", "duplicate", "completed-failure", "blocked-completed"])
+def test_readback_both_summary_validators_refuse_unreviewed_projection(observed_receipt, change):
+    path, source = observed_receipt
+    value = json.loads(path.read_bytes())
+    public = value["payload_readback_diagnostic"]
+    if change == "extra":
+        public["private_path"] = READBACK_SECRET
+    elif change == "checkpoint":
+        public["checkpoint"] = READBACK_SECRET
+    elif change == "code":
+        public["failure_code"] = READBACK_SECRET
+    elif change == "bool":
+        public["failure_code"] = False
+    elif change == "missing":
+        del value["payload_readback_diagnostic"]
+    elif change == "null":
+        value["payload_readback_diagnostic"] = None
+    elif change == "completed-failure":
+        public["failure_code"] = "operation-failed"
+    elif change == "blocked-completed":
+        value["stages"]["payload_readback"] = "blocked"
+    raw = json.dumps(value)
+    if change == "duplicate":
+        raw = raw.replace('"checkpoint": "completed"', '"checkpoint": "completed", "checkpoint": ' + json.dumps(READBACK_SECRET))
+    path.write_text(raw)
+    for checker in (lambda: qa.check_safe_functional_summary(path, qa.digest(path), source),
+                    lambda: qa.check_shipping_observed_summary(path, qa.digest(path), source, 1)):
+        with pytest.raises((RuntimeError, ValueError, KeyError)):
+            checker()
+
+
+@pytest.mark.parametrize("field,value", [("checkpoint", READBACK_SECRET), ("failure_code", READBACK_SECRET),
+                                         ("checkpoint", False), ("failure_code", 0)])
+def test_readback_mutated_state_cannot_publish_sensitive_or_alias_values(field, value):
+    state = qa.PayloadReadbackDiagnostic()
+    state.advance("cms")
+    state.failed(RuntimeError(READBACK_SECRET))
+    setattr(state, field, value)
+    with pytest.raises(RuntimeError):
+        state.public("blocked")
 
 
 @pytest.mark.parametrize("boundary", ["wrong_repository", "expired_job_clock", "wrong_confirmation"])
