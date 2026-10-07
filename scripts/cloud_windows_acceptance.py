@@ -27,6 +27,14 @@ except ImportError:
 if str(cloud_dev.ROOT) not in sys.path:
     sys.path.insert(0, str(cloud_dev.ROOT))
 
+from scripts.cloud_windows_stage_diagnostics import (
+    FunctionalStageDiagnostics,
+    FunctionalStageError,
+    default_stage_diagnostics,
+    public_stage_diagnostics,
+    safe_failure,
+)
+
 SCHEMA = "costflow.hosted_windows_freeze.v1"
 SIGNER = "91BBE2E6D18AB05DBF80BC02DDE18C358D58E896"
 ROLES = {"baseline_setup", "baseline_full", "candidate_setup", "candidate_full", "feed",
@@ -830,7 +838,7 @@ def diagnostic_state() -> dict:
 
 def write_functional_summary(path: Path, source: dict, bindings: dict, stages: dict,
                              pe_readbacks: list[dict], *, updater_observations: list | None = None,
-                             scope="full", diagnostic=None, payload_readback=None,
+                             scope="full", diagnostic=None, payload_readback=None, stage_diagnostics=None,
                              functional_passed=False, validate_only=False) -> dict:
     """Only fixed public metadata is eligible for the <=2MiB, one-day report.
 
@@ -894,11 +902,13 @@ def write_functional_summary(path: Path, source: dict, bindings: dict, stages: d
         payload_readback = {"checkpoint": "completed" if state == "passed" else "not-executed",
                             "failure_code": "operation-failed" if state in {"blocked", "failed"} else None}
     readback = public_payload_readback(payload_readback, stages.get("payload_readback"))
+    stage_diagnostics = default_stage_diagnostics(stages) if stage_diagnostics is None else stage_diagnostics
+    public_stages = public_stage_diagnostics(stage_diagnostics, stages)
     value = {"schema": "costflow.windows_payload_functional_summary.v1", "scope": scope, "source": source,
              "functional_passed": functional_passed,
              "bindings": bindings, "stages": stages, "pe_readbacks": readings,
              "diagnostic": dict(diagnostic),
-             "payload_readback_diagnostic": readback,
+             "payload_readback_diagnostic": readback, "stage_diagnostics": public_stages,
              "updater_windows": {"policy": "exact-owned-read-only-capture-before-block", "observations": observations,
                  "content_classification": "unclassified", "unclassified": True, "window_contract_qualified": False,
                  "security_warning_absence_qualified": False, "input_sent": False},
@@ -935,7 +945,7 @@ def check_safe_functional_summary(path: Path, expected_sha256: str, source: dict
     readback = public_payload_readback(value["payload_readback_diagnostic"], value["stages"].get("payload_readback"))
     projected = write_functional_summary(path, source, value["bindings"], value["stages"], value["pe_readbacks"],
         updater_observations=value["updater_windows"]["observations"], scope=value["scope"],
-        diagnostic=value["diagnostic"], payload_readback=readback,
+        diagnostic=value["diagnostic"], payload_readback=readback, stage_diagnostics=value["stage_diagnostics"],
         functional_passed=value["functional_passed"], validate_only=True)
     if json.dumps(projected, sort_keys=True, allow_nan=False) != json.dumps(value, sort_keys=True, allow_nan=False):
         raise RuntimeError("Unreviewed public summary fields refused")
@@ -956,7 +966,7 @@ def check_shipping_observed_summary(path: Path, expected_sha256: str, source: di
 
     value = json.loads(raw, object_pairs_hook=signing._unique_object, parse_constant=signing._nonfinite_json)
     expected_keys = {"schema", "scope", "source", "functional_passed", "bindings", "stages", "pe_readbacks",
-        "diagnostic", "payload_readback_diagnostic", "updater_windows", "release_qualified", "formal_trust_acceptance_qualified",
+        "diagnostic", "payload_readback_diagnostic", "stage_diagnostics", "updater_windows", "release_qualified", "formal_trust_acceptance_qualified",
         "trust_store_changed", "private_key_used", "required_retention_days", "max_report_bytes"}
     if (type(value) is not dict or set(value) != expected_keys or value["source"] != source
             or value["schema"] != "costflow.windows_payload_functional_summary.v1"
@@ -972,6 +982,7 @@ def check_shipping_observed_summary(path: Path, expected_sha256: str, source: di
     if type(stage) is not dict:
         raise RuntimeError("Unqualified shipping observation stages required")
     public_payload_readback(value["payload_readback_diagnostic"], stage.get("payload_readback"))
+    public_stages = public_stage_diagnostics(value["stage_diagnostics"], stage)
     if (type(stage) is not dict or value["bindings"] != expected_bindings or any(stage.get(key) != "passed" for key in
             ("owner_binding", "payload_readback", "pack_readback", "baseline_for_shipping", "login_update_preflight", "shipping_update_now"))
             or stage.get("updater_progress") != "blocked"
@@ -980,6 +991,8 @@ def check_shipping_observed_summary(path: Path, expected_sha256: str, source: di
                     "automatic_restart", "second_cold_gui", "profile_preserved"))
             or stage.get("cleanup") not in {"failed", "passed"}):
         raise RuntimeError("Exact diagnostic entry and original block required")
+    if public_stages["updater_progress"]["failure_code"] != "updater-window-observed":
+        raise RuntimeError("Exact typed updater observation diagnostic required")
     diagnostic, windows = value["diagnostic"], value["updater_windows"]
     if (type(diagnostic) is not dict or type(windows) is not dict or set(diagnostic) != set(diagnostic_state())
             or any(diagnostic[key] is not True for key in
@@ -1150,11 +1163,11 @@ def functional_window_policy(current: dict, baseline: dict, login_windows: dict,
     from scripts import cloud_windows_historical_diagnostic as historical
 
     if current.get("desktop") != "WinSta0/Default" or current.get("active") is not True:
-        raise RuntimeError("Functional diagnostic requires the active default desktop")
+        raise FunctionalStageError('window-policy', 'wp-01-rejected', 'Functional diagnostic requires the active default desktop')
     startup_windows = {} if startup_windows is None else startup_windows
     updater_windows = {} if updater_windows is None else updater_windows
     if (set(login_windows) & set(startup_windows) or set(updater_windows) & (set(login_windows) | set(startup_windows))):
-        raise RuntimeError("Overlapping functional window roles")
+        raise FunctionalStageError('window-policy', 'wp-02-rejected', 'Overlapping functional window roles')
     owners = {**login_windows, **startup_windows}
     remaining = {**current, "windows": dict(current["windows"])}
     pending_updater = set()
@@ -1168,15 +1181,15 @@ def functional_window_policy(current: dict, baseline: dict, login_windows: dict,
                 or process is None or process.get("created") != owner["created"]
                 or process.get("path") != owner["path"] or process.get("sha256") != owner["sha256"]
                 or process.get("session_id") != current["session_id"]):
-            raise RuntimeError("Functional login window identity changed")
+            raise FunctionalStageError('window-policy', 'wp-03-rejected', 'Functional login window identity changed')
         if any(owner["pid"] in pids for pids in current["security"].values()):
-            raise RuntimeError("Security process cannot be a functional login target")
+            raise FunctionalStageError('window-policy', 'wp-04-rejected', 'Security process cannot be a functional login target')
         if hwnd in updater_windows:
             proof = {"bytes": 3874440, "sha256": "3efb777551ccb3c9bdfbde6eadee65cfd35e9abaa1cdffd776242f139212ebde"}
             if (owner.get("role") != "shipping-updater" or Path(owner["path"]).name != "Update.exe"
                     or owner["sha256"] != proof["sha256"] or owner.get("proof") != proof or "binding" not in owner
                     or any(w["hwnd"] == hwnd for w in baseline["windows"].values())):
-                raise RuntimeError("Exact fresh shipping updater required for readonly capture")
+                raise FunctionalStageError('window-policy', 'wp-05-rejected', 'Exact fresh shipping updater required for readonly capture')
             native = historical.gui_target_native_identity(hwnd, owner["pid"],
                 (owner["created"], Path(owner["path"])), proof, owner["binding"], checks)
             metadata = current.get("passive", {}).get("windows", {}).get(str(hwnd), {})
@@ -1189,20 +1202,20 @@ def functional_window_policy(current: dict, baseline: dict, login_windows: dict,
                     or native != (row["tid"], owner["pid"], row["class_sha256"])
                     or native != historical.gui_target_native_identity(hwnd, owner["pid"],
                         (owner["created"], Path(owner["path"])), proof, owner["binding"], checks)):
-                raise RuntimeError("Held updater window readback differs")
+                raise FunctionalStageError('window-policy', 'wp-06-rejected', 'Held updater window readback differs')
             if updater_observations is not None:
                 observed = {key: uia_root.get(key) for key in ("control_type_id", "is_dialog", "is_modal", "window_pattern")}
                 observed.update(class_sha256=row["class_sha256"], window_identity_sha256=hashlib.sha256(
                     json.dumps([hwnd, owner["pid"], owner["created"], native], sort_keys=True).encode()).hexdigest())
                 if observed not in updater_observations:
                     if len(updater_observations) >= 64:
-                        raise RuntimeError("Owned updater observation cap exceeded")
+                        raise FunctionalStageError('window-policy', 'wp-07-rejected', 'Owned updater observation cap exceeded')
                     updater_observations.append(observed)
             pending_updater.add(keys[0])
             continue
         if (image.name != "CostFlow.exe" or Path(owner["path"]) != image.resolve()
                 or owner["sha256"] != identity["sha256"] or "binding" not in owner):
-            raise RuntimeError("Manifest-bound owned CostFlow login target required")
+            raise FunctionalStageError('window-policy', 'wp-08-rejected', 'Manifest-bound owned CostFlow login target required')
         options = {} if timeout is None else {"deadline": time.monotonic() + _functional_timeout(timeout)}
         if hwnd not in startup_windows:
             historical.bind_gui_target(hwnd, owner["pid"], (owner["created"], image.resolve()),
@@ -1212,7 +1225,7 @@ def functional_window_policy(current: dict, baseline: dict, login_windows: dict,
             # nonmodal contract and held native identity. This is read-only
             # startup waiting; it never authorizes close or invocation.
             if owner.get("kind") != "shipping-splash" or historical.window_kind(hwnd, checks) != "shipping-splash":
-                raise RuntimeError("Unknown startup window kind")
+                raise FunctionalStageError('window-policy', 'wp-09-rejected', 'Unknown startup window kind')
             native = historical.gui_target_native_identity(hwnd, owner["pid"], (owner["created"], image.resolve()),
                                                             identity, owner["binding"], checks)
             metadata = current.get("passive", {}).get("windows", {}).get(str(hwnd), {}).get("uia", {})
@@ -1220,10 +1233,10 @@ def functional_window_policy(current: dict, baseline: dict, login_windows: dict,
                     or metadata.get("native_hwnd") != hwnd
                     or native != historical.gui_target_native_identity(hwnd, owner["pid"],
                         (owner["created"], image.resolve()), identity, owner["binding"], checks)):
-                raise RuntimeError("Startup splash passive/native identity differs")
+                raise FunctionalStageError('window-policy', 'wp-10-rejected', 'Startup splash passive/native identity differs')
         if hwnd in startup_windows:
             if type(owner.get("deadline")) not in (int, float) or not time.monotonic() < owner["deadline"]:
-                raise RuntimeError("Read-only native startup wait exhausted")
+                raise FunctionalStageError('window-policy', 'wp-11-rejected', 'Read-only native startup wait exhausted')
         del remaining["windows"][keys[0]]
     background = {**baseline, "windows": {
         key: row for key, row in baseline["windows"].items() if row["hwnd"] not in owners}}
@@ -1236,40 +1249,52 @@ def functional_window_policy(current: dict, baseline: dict, login_windows: dict,
 
 
 def invoke_functional_update(process, image: Path, identity: dict, username: str | None, update: str,
-                             warning_guard, *, timeout: float = 60, on_invoked=None, inspect_only=False) -> dict:
+                             warning_guard, *, timeout: float = 60, on_invoked=None, inspect_only=False, stage_diagnostics=None) -> dict:
     """One reviewed Update Now control; read authorization alone never invokes it.
 
     The batch supplies its strict global warning guard. No global input, warning
     confirmation, focus change or elevation is performed here.
     """
+    def checkpoint(value):
+        if stage_diagnostics is not None:
+            stage_diagnostics.advance(value)
+    def refusal(cp, code, message):
+        checkpoint(cp)
+        return FunctionalStageError(cp, code, message)
+    checkpoint("update-readiness")
     from scripts import cloud_windows_historical_diagnostic as historical
 
     if type(inspect_only) is not bool:
-        raise RuntimeError("Explicit readonly update mode required")
+        raise refusal('update-readiness', 'ui-01-rejected', 'Explicit readonly update mode required')
     deadline = time.monotonic() + min(20, _functional_timeout(timeout))
     def budget():
         left = deadline - time.monotonic()
         if left <= 0:
-            raise RuntimeError("Readonly update readiness deadline exhausted")
+            raise refusal('update-readiness', 'ui-02-rejected', 'Readonly update readiness deadline exhausted')
         return min(left, _functional_timeout(timeout))
     environment = functional_environment()
     checks = {}
+    checkpoint("update-rebind")
     binding = historical.hold_owned_handle(process.pid, image.resolve())
     try:
         warning_guard()
+        checkpoint("update-controls")
         tree = uia("inspect", process.pid, env=environment, timeout=budget())
         windows = [int(str(row.get("hwnd", 0)), 0) for row in tree["windows"]]
         if len(windows) != 1 or not windows[0]:
-            raise RuntimeError("Exactly one owned native login root required for update")
+            raise refusal('update-readiness', 'ui-03-rejected', 'Exactly one owned native login root required for update')
         hwnd = windows[0]
         owner = (process.create_time(), image.resolve())
         options = {"deadline": time.monotonic() + min(12, budget())}
+        checkpoint("update-rebind")
         before = historical.bind_gui_target(hwnd, process.pid, owner, identity, binding, checks, **options)
         def read(verb, selector):
+            checkpoint("update-controls")
             value = uia(verb, process.pid, selector, env=environment, window=hwnd, timeout=budget())
             if value.get("elementId") != selector:
-                raise RuntimeError("UIA runtime control identity changed")
+                raise refusal('update-readiness', 'ui-04-rejected', 'UIA runtime control identity changed')
             return value
+        checkpoint("update-controls")
         scoped_tree = uia("inspect", process.pid, env=environment, window=hwnd, timeout=budget())
         selected = historical.select_username(scoped_tree, lambda selector, _: read("get-value", selector), checks)
         selector_matches = (username is None or uia("search", process.pid, username, "--type", "Edit", env=environment,
@@ -1277,13 +1302,15 @@ def invoke_functional_update(process, image: Path, identity: dict, username: str
         user = read("get-property", selected["selector"])["element"]
         if (selected["hwnd"] != hwnd or not selector_matches
                 or user.get("isPassword") is not False or not historical.visible_element(user)):
-            raise RuntimeError("Visible nonpassword remembered username required")
+            raise refusal('update-readiness', 'ui-05-rejected', 'Visible nonpassword remembered username required')
         while True:
             budget()
             warning_guard()
+            checkpoint("update-rebind")
             if historical.gui_target_native_identity(hwnd, process.pid, owner, identity, binding, checks) != before:
-                raise RuntimeError("Native target changed during readonly readiness wait")
+                raise refusal('update-readiness', 'ui-06-rejected', 'Native target changed during readonly readiness wait')
             try:
+                checkpoint("update-controls")
                 matches = uia("search", process.pid, update, "--type", "Button", env=environment,
                     window=hwnd, timeout=budget(), allow_zero=True)["matches"]
             except LookupError:
@@ -1293,40 +1320,43 @@ def invoke_functional_update(process, image: Path, identity: dict, username: str
             selector = matches[0].get("selector")
             if (not isinstance(selector, str) or not selector or len(selector) > 256
                     or matches[0].get("name") != update):
-                raise RuntimeError("Exact reviewed runtime update selector required")
+                raise refusal('update-readiness', 'ui-07-rejected', 'Exact reviewed runtime update selector required')
             button = read("get-property", selector)["element"]
             if (button.get("type") != "Button" or button.get("isInvokable") is not True
                     or type(button.get("isEnabled")) is not bool):
-                raise RuntimeError("Reviewed update button contract is unavailable")
+                raise refusal('update-readiness', 'ui-08-rejected', 'Reviewed update button contract is unavailable')
             if button["isEnabled"] is False:
                 # Only this exact rendered runtime-bound disabled control is retryable.
                 if not historical.visible_element({**button, "isEnabled": True}):
-                    raise RuntimeError("Reviewed update button is not rendered")
+                    raise refusal('update-readiness', 'ui-09-rejected', 'Reviewed update button is not rendered')
                 warning_guard()
                 time.sleep(min(0.1, budget()))
                 continue
             if not historical.visible_element(button):
-                raise RuntimeError("Reviewed visible update button is unavailable")
+                raise refusal('update-readiness', 'ui-10-rejected', 'Reviewed visible update button is unavailable')
             break
         refreshed = read("get-property", selector)["element"]
         if refreshed != button or read("get-value", selected["selector"]).get("text") != USERNAME:
-            raise RuntimeError("Update control or remembered username changed before invoke")
+            raise refusal('update-readiness', 'ui-11-rejected', 'Update control or remembered username changed before invoke')
         warning_guard()
         options = {"deadline": time.monotonic() + min(12, budget())}
+        checkpoint("update-rebind")
         if historical.bind_gui_target(hwnd, process.pid, owner, identity, binding, checks, **options) != before:
-            raise RuntimeError("Native target changed before update")
+            raise refusal('update-readiness', 'ui-12-rejected', 'Native target changed before update')
         warning_guard()
+        checkpoint("update-rebind")
         if historical.gui_target_native_identity(hwnd, process.pid, owner, identity, binding, checks) != before:
-            raise RuntimeError("Native target changed immediately before update")
+            raise refusal('update-readiness', 'ui-13-rejected', 'Native target changed immediately before update')
         if inspect_only:
             budget()
             return {"invoked": False, "native_window_observed": True, "username_prefill_observed": True,
                     "update_control_observed": True, "global_input_used": False, "formal_acceptance_qualified": False}
+        checkpoint("update-invoke")
         invoked = uia("invoke", process.pid, selector, "--action", "invoke", env=environment, window=hwnd, timeout=budget())
         if (invoked.get("elementId") != selector or invoked.get("hwnd") != hwnd
                 or invoked.get("requestedAction") != "invoke" or invoked.get("performedAction") != "invoke"
                 or invoked.get("pattern") != "InvokePattern"):
-            raise RuntimeError("Exact reviewed InvokePattern action was not observed")
+            raise refusal('update-invoke', 'ui-14-rejected', 'Exact reviewed InvokePattern action was not observed')
         if on_invoked is not None:
             on_invoked()
         warning_guard()
@@ -1366,8 +1396,21 @@ def uia(verb: str, target: int, *arguments: str, env: dict | None = None,
 
 def functional_native_flow(context: dict, packed: dict, root: Path, source: dict,
                            started: float, stages: dict, readings: list, *, updater_observations=None,
-                           scope="full", diagnostic=None) -> None:
+                           scope="full", diagnostic=None, stage_diagnostics=None) -> None:
     """Three owned installation roots and the real shipping action; no fallback launch."""
+    progress = FunctionalStageDiagnostics(payload_error_type=PayloadReadbackError) if stage_diagnostics is None else stage_diagnostics
+    phase = "baseline_for_shipping" if scope == "shipping-observation" else "candidate_first_install"
+    progress.enter(phase, "native-preparation")
+    owner_thread = threading.get_ident()
+    watcher_checkpoint = ["process-discovery"]
+    def refusal(checkpoint, code, message):
+        if threading.get_ident() == owner_thread:
+            role = progress.rows[progress.stage]["role"] if progress.rows[progress.stage]["checkpoint"] == checkpoint else None
+            progress.advance(checkpoint, role=role)
+        else:
+            watcher_checkpoint[0] = checkpoint
+        return FunctionalStageError(checkpoint, code, message)
+
     import uuid
     import xml.etree.ElementTree as ET
 
@@ -1376,6 +1419,7 @@ def functional_native_flow(context: dict, packed: dict, root: Path, source: dict
     from scripts import cloud_windows_historical_diagnostic as historical
     from scripts import release_signing_preflight as signing
 
+    progress.infrastructure_error_type = historical.InfrastructureFailure
     if scope not in {"full", "shipping-observation"}:
         raise RuntimeError("Explicit functional scope required")
     execution_scope = scope
@@ -1383,30 +1427,34 @@ def functional_native_flow(context: dict, packed: dict, root: Path, source: dict
     def budget(cap=30):
         left = functional_time_remaining(started) - 30  # cleanup/report reserve
         if left <= 0:
-            raise RuntimeError("Functional work deadline exhausted")
+            raise refusal('work-budget', 'native-flow-nf01-rejected', 'Functional work deadline exhausted')
         return min(cap, left)
 
+    progress.advance("pack-output")
     packages = root / "pack/packages"
     full = packages / f"CostFlow-{context['version']}-full.nupkg"
     setup = packages / "CostFlow-win-Setup.exe"
     if (packed.get("pack_calls") != 1 or packed.get("patch_calls") != 0
             or packed.get("installer_executed") is not False
             or signing.inventory_rows(packages) != packed["packages"]):
-        raise RuntimeError("Verified pack output changed before native flow")
+        raise refusal('pack-output', 'native-flow-nf02-rejected', 'Verified pack output changed before native flow')
     package_rows = {row["path"]: row for row in packed["packages"]}
     full_proof, setup_proof = package_rows[full.name], package_rows[setup.name]
     templates = {}
     for key, package in (("baseline", context["baseline"]["full"]), ("candidate", full)):
         budget()
+        progress.advance("template-extraction")
         image = extract_app(package, root / (key + "-template"))
         templates[key] = signing.inventory_rows(image.parent)
+    progress.advance("baseline-proof")
     baseline_image = next(row for row in templates["baseline"] if row["path"] == "CostFlow.exe")
     baseline_updater = next(row for row in templates["baseline"] if row["path"] == "Squirrel.exe")
     if ((baseline_image["bytes"], baseline_image["sha256"]) !=
             (32194136, "8931a9420e9c20abfade8d635f937377970491a1f43f32232cbc3834c4197b95")
             or (baseline_updater["bytes"], baseline_updater["sha256"]) !=
             (3874440, "3efb777551ccb3c9bdfbde6eadee65cfd35e9abaa1cdffd776242f139212ebde")):
-        raise RuntimeError("Historical embedded executable/updater proof differs")
+        raise refusal('baseline-proof', 'native-flow-nf03-rejected', 'Historical embedded executable/updater proof differs')
+    pe_roles = iter(("baseline-setup", "baseline-image", "baseline-updater", "candidate-setup", "candidate-stub", "candidate-updater"))
     for path, proof, signer, generated in (
             (context["baseline"]["setup"], {"bytes": 184105920, "sha256": "dce2316f36870ea002a5e7bd7c7b375ca763c6c2d08f88c91df766a58f58a001"}, SIGNER, False),
             (root / "baseline-template/CostFlow.exe", baseline_image, SIGNER, False),
@@ -1415,12 +1463,13 @@ def functional_native_flow(context: dict, packed: dict, root: Path, source: dict
             *((root / "candidate-template" / name,
                next(row for row in templates["candidate"] if row["path"] == name), None, True)
               for name in ("CostFlow_ExecutionStub.exe", "Squirrel.exe"))):
-        observe_functional_pe(path, proof, signer, unsigned_generated=generated, readings=readings, timeout=lambda: budget(60))
+        observe_functional_pe(path, proof, signer, unsigned_generated=generated, readings=readings, timeout=lambda: budget(60), readback=progress.pe_progress(next(pe_roles)))
 
+    progress.advance("profile-preparation")
     data = Path(os.environ["APPDATA"]) / "CostFlow"
     if data.exists() or any((p.info["name"] or "").casefold() == "costflow.exe"
                             for p in psutil.process_iter(["name"])):
-        raise RuntimeError("Fresh VM and absent synthetic profile required")
+        raise refusal('profile-preparation', 'native-flow-nf04-rejected', 'Fresh VM and absent synthetic profile required')
     ownership = root / "profile-ownership.json"
     owner = {"source": source, "parent_pid": os.getpid(), "data": str(data),
              "challenge": uuid.uuid4().hex, "python_identity": historical.python_ownership()}
@@ -1430,22 +1479,22 @@ def functional_native_flow(context: dict, packed: dict, root: Path, source: dict
     def cold(seed=False):
         timeout = int(budget(35))
         if timeout < 1:
-            raise RuntimeError("Owned cold profile probe budget unavailable")
+            raise refusal('profile-probe', 'native-flow-nf05-rejected', 'Owned cold profile probe budget unavailable')
         value = historical.run_json(sys.executable, str(Path(historical.__file__).resolve()),
             "--probe", "seed" if seed else "read", "--data", str(data),
             "--source-commit", source["commit"], "--source-tree", source["tree"],
             "--ownership", str(ownership), "--ownership-sha256", ownership_sha,
             role="probe", timeout=timeout)
         if not historical.valid_probe_receipt(value):
-            raise RuntimeError("Owned cold profile/DPAPI receipt failed")
+            raise refusal('profile-probe', 'native-flow-nf06-rejected', 'Owned cold profile/DPAPI receipt failed')
         return value["cache_canonical_hash"]
 
+    progress.advance("profile-seed")
     profile_sha = cold(True)
     checks, tracked, logins, startups, launches = {}, {}, {}, {}, []
     lock, stop = threading.RLock(), threading.Event()
     watcher_failure = []
     active_install, active_role, old_gui = None, None, None
-    phase = "baseline_for_shipping" if execution_scope == "shipping-observation" else "candidate_first_install"
     updater_pid, updater_deadline = None, None
     server = None
 
@@ -1454,7 +1503,7 @@ def functional_native_flow(context: dict, packed: dict, root: Path, source: dict
                                              include_image=False, exit_times=True)
         native = row["binding"]["identity"]
         if value["pid"] != native["pid"] or value["creation"] != native["creation"]:
-            raise RuntimeError("Held process object identity changed")
+            raise refusal('process-binding', 'native-flow-nf07-rejected', 'Held process object identity changed')
         return value
 
     def track(process, proof, parent_pid, launcher=None):
@@ -1473,14 +1522,14 @@ def functional_native_flow(context: dict, packed: dict, root: Path, source: dict
                 birth = binding["identity"]["creation"]
                 if (process.ppid() != parent_pid or birth < parent_state["creation"]
                         or parent_state["exited"] and birth > parent_state["exit_filetime"]):
-                    raise RuntimeError("Child is outside the held parent process lifetime")
+                    raise refusal('process-binding', 'native-flow-nf08-rejected', 'Child is outside the held parent process lifetime')
                 signing._require(Path(process.exe()).resolve() == path, "Child image changed")
                 historical.signatures._bound_file(path, proof["bytes"], proof["sha256"])
                 if (process.create_time() != created or process.ppid() != parent_pid
                         or historical.read_owned_handle(binding["api"], binding["handle"]) != binding["identity"]):
-                    raise RuntimeError("Child process binding changed")
+                    raise refusal('process-binding', 'native-flow-nf09-rejected', 'Child process binding changed')
             if process.pid in tracked or len(tracked) >= 64:
-                raise RuntimeError("Duplicate or excessive owned process identity")
+                raise refusal('process-binding', 'native-flow-nf10-rejected', 'Duplicate or excessive owned process identity')
             tracked[process.pid] = {"process": process, "path": path, "created": created,
                                     "proof": proof, "binding": binding, "parent": parent_pid, "launcher": launcher}
         except Exception:
@@ -1498,7 +1547,7 @@ def functional_native_flow(context: dict, packed: dict, root: Path, source: dict
                               if row["path"] == "CostFlow.exe"}
             processes = list(psutil.process_iter(["pid", "ppid", "exe", "cmdline"]))
             if len(processes) > 512:
-                raise RuntimeError("Process discovery cap exceeded")
+                raise refusal('process-discovery', 'native-flow-nf11-rejected', 'Process discovery cap exceeded')
             for process in processes:
                 parent_pid = process.info["ppid"]
                 if process.pid in tracked or parent_pid not in tracked:
@@ -1507,57 +1556,61 @@ def functional_native_flow(context: dict, packed: dict, root: Path, source: dict
                 if path == (active_install / "current/CostFlow.exe").resolve():
                     sha = digest(path)
                     if sha not in allowed_images:
-                        raise RuntimeError("Unbound owned GUI descendant")
+                        raise refusal('process-discovery', 'native-flow-nf12-rejected', 'Unbound owned GUI descendant')
                     track(process, allowed_images[sha], parent_pid)
                 elif path == (active_install / "Update.exe").resolve():
                     if old_gui is None or parent_pid != old_gui.pid:
-                        raise RuntimeError("Unexpected owned updater descendant")
+                        raise refusal('process-discovery', 'native-flow-nf13-rejected', 'Unexpected owned updater descendant')
                     expected_package = active_install / "packages" / full.name
                     expected = [str(path), "--verbose", "--log", str(data / "velopack.log"),
                                 "apply", "--package", str(expected_package), "--waitPid", str(old_gui.pid)]
                     if process.info["cmdline"] != expected:
-                        raise RuntimeError("Shipping apply argument contract differs")
+                        raise refusal('process-discovery', 'native-flow-nf14-rejected', 'Shipping apply argument contract differs')
                     historical.signatures._bound_file(expected_package, full_proof["bytes"], full_proof["sha256"])
                     track(process, baseline_updater, parent_pid)
                     if updater_pid is not None:
-                        raise RuntimeError("Multiple shipping updater children")
+                        raise refusal('process-discovery', 'native-flow-nf15-rejected', 'Multiple shipping updater children')
                     updater_pid = process.pid
                 else:
-                    raise RuntimeError("Unknown owned descendant image")
+                    raise refusal('process-discovery', 'native-flow-nf16-rejected', 'Unknown owned descendant image')
 
     def watcher():
         while not stop.is_set():
             try:
+                watcher_checkpoint[0] = "process-discovery"
                 budget()
                 discover()
-            except Exception:
-                watcher_failure.append(True)
+            except Exception as error:
+                watcher_failure.append((watcher_checkpoint[0], safe_failure(error, watcher_checkpoint[0],
+                    payload_error_type=PayloadReadbackError, infrastructure_error_type=historical.InfrastructureFailure)))
                 return
             stop.wait(0.05)
 
     def snapshot():
         if budget(15) < 15:
-            raise RuntimeError("Fixed source-bound observer budget unavailable")
+            raise refusal('window-snapshot', 'native-flow-nf17-rejected', 'Fixed source-bound observer budget unavailable')
         return historical.observe_windows(checks, source)
 
+    progress.advance("initial-window")
     baseline = snapshot()
 
     def login(row, hwnd):
         # A hash-bound descendant is not enough to exempt its dialogs. Prove
         # one actual remembered, nonpassword login control on this exact HWND.
         pid = row["process"].pid
+        progress.advance("login-binding")
         tree = uia("inspect", pid, env=environment, window=hwnd, timeout=budget(15))
         selected = historical.select_username(tree, lambda selector, window:
             uia("get-value", pid, selector, env=environment, window=window, timeout=budget(15)), checks)
         if selected["hwnd"] != hwnd:
-            raise RuntimeError("Remembered login HWND differs")
+            raise refusal('login-binding', 'native-flow-nf18-rejected', 'Remembered login HWND differs')
         before = historical.bind_gui_target(hwnd, pid, (row["created"], row["path"]),
             row["proof"], row["binding"], checks, deadline=time.monotonic() + budget(12))
         property_value = uia("get-property", pid, selected["selector"], env=environment,
                             window=hwnd, timeout=budget(15))
         if (property_value.get("elementId") != selected["selector"]
                 or property_value["element"].get("isPassword") is not False):
-            raise RuntimeError("Remembered nonpassword runtime username differs")
+            raise refusal('login-binding', 'native-flow-nf19-rejected', 'Remembered nonpassword runtime username differs')
         return {"pid": pid, "created": row["created"], "path": str(row["path"]),
                 "sha256": row["proof"]["sha256"], "binding": row["binding"],
                 "selected": selected, "native_identity": before}
@@ -1569,9 +1622,11 @@ def functional_native_flow(context: dict, packed: dict, root: Path, source: dict
 
     def guard():
         budget()
+        progress.advance("process-discovery")
         discover()
         if watcher_failure:
-            raise RuntimeError("Owned descendant watcher failed")
+            checkpoint, code = watcher_failure[0]
+            raise refusal(checkpoint, code, "Owned descendant watcher failed")
         with lock:
             rows = dict(tracked)
         for pid, row in rows.items():
@@ -1584,9 +1639,10 @@ def functional_native_flow(context: dict, packed: dict, root: Path, source: dict
             historical.signatures._bound_file(row["path"], row["proof"]["bytes"], row["proof"]["sha256"])
             process = psutil.Process(pid)
             if (process.create_time(), Path(process.exe()).resolve()) != (row["created"], row["path"]):
-                raise RuntimeError("Live owned process identity changed")
+                raise refusal('process-binding', 'native-flow-nf20-rejected', 'Live owned process identity changed')
         # Never hold the discovery lock during the external observer/UIA reads:
         # it must retain the updater/new GUI objects while the old GUI exits.
+        progress.advance("window-snapshot")
         current = snapshot()
         discover()
         with lock:
@@ -1594,13 +1650,13 @@ def functional_native_flow(context: dict, packed: dict, root: Path, source: dict
         if (updater_deadline is not None and stages["automatic_restart"] != "passed"
                 and time.monotonic() >= updater_deadline):
             stages["updater_progress"] = "blocked"
-            raise RuntimeError("Owned updater diagnostic deadline exhausted")
+            raise refusal('update-deadline', 'native-flow-nf21-rejected', 'Owned updater diagnostic deadline exhausted')
         updater_windows = {}
         for window in current["windows"].values():
             if window["visible"] and window["pid"] == updater_pid:
                 row = rows.get(updater_pid)
                 if row is None or state(row)["exited"] or updater_deadline is None:
-                    raise RuntimeError("Live held shipping updater required")
+                    raise refusal('process-discovery', 'native-flow-nf22-rejected', 'Live held shipping updater required')
                 updater_windows[window["hwnd"]] = {"pid": updater_pid, "created": row["created"],
                     "path": str(row["path"]), "sha256": row["proof"]["sha256"],
                     "proof": {key: row["proof"][key] for key in ("bytes", "sha256")},
@@ -1609,9 +1665,10 @@ def functional_native_flow(context: dict, packed: dict, root: Path, source: dict
             row = rows.get(window["pid"])
             if window["visible"] and row is not None and row["path"].name == "CostFlow.exe":
                 if state(row)["exited"]:
-                    raise RuntimeError("Observed login exited during guard")
+                    raise refusal('login-binding', 'native-flow-nf23-rejected', 'Observed login exited during guard')
                 hwnd = window["hwnd"]
                 if hwnd not in logins:
+                    progress.advance("login-binding")
                     kind = historical.window_kind(hwnd, checks)
                     if kind == "login-candidate":
                         try:
@@ -1619,9 +1676,9 @@ def functional_native_flow(context: dict, packed: dict, root: Path, source: dict
                             startups.pop(hwnd, None)
                             continue
                         except LookupError as exc:
-                            raise RuntimeError("Remembered native login readiness unproven") from exc
+                            raise refusal('login-binding', 'native-flow-nf24-rejected', 'Remembered native login readiness unproven') from exc
                     elif kind != "shipping-splash":
-                        raise RuntimeError("Unknown owned startup window")
+                        raise refusal('login-binding', 'native-flow-nf25-rejected', 'Unknown owned startup window')
                     startups.setdefault(hwnd, {"pid": window["pid"], "created": row["created"],
                         "path": str(row["path"]), "sha256": row["proof"]["sha256"], "binding": row["binding"],
                         "kind": kind, "deadline": time.monotonic() + budget(90)})
@@ -1629,10 +1686,10 @@ def functional_native_flow(context: dict, packed: dict, root: Path, source: dict
         for hwnd in set(startups) - visible_hwnds:
             del startups[hwnd]
         if len(logins) > 1:
-            raise RuntimeError("Multiple native login roots")
+            raise refusal('login-binding', 'native-flow-nf26-rejected', 'Multiple native login roots')
         owners = {**startups, **logins}
         if len({(row["pid"], row["path"], row["sha256"]) for row in owners.values()}) > 1:
-            raise RuntimeError("Overlapping native GUI generations")
+            raise refusal('login-binding', 'native-flow-nf27-rejected', 'Overlapping native GUI generations')
         if owners:
             owner_row = next(iter(owners.values()))
             image = Path(owner_row["path"])
@@ -1642,6 +1699,7 @@ def functional_native_flow(context: dict, packed: dict, root: Path, source: dict
         if server is not None:
             historical.loopback_health(server, checks)
         try:
+            progress.advance("window-policy")
             functional_window_policy(current, baseline, dict(logins), image, proof, checks,
                 timeout=lambda: budget(12), startup_windows=dict(startups), updater_windows=updater_windows,
                 updater_observations=updater_observations)
@@ -1651,23 +1709,27 @@ def functional_native_flow(context: dict, packed: dict, root: Path, source: dict
             raise
 
     def installed(role):
+        progress.advance("installed-inventory")
         inventory = signing.inventory_rows(active_install / "current")
         if inventory != templates[role]:
-            raise RuntimeError("Complete installed inventory differs")
+            raise refusal('installed-inventory', 'native-flow-nf28-rejected', 'Complete installed inventory differs')
         version = "2.4.6" if role == "baseline" else context["version"]
+        progress.advance("installed-version")
         version_file = active_install / "current/sq.version"
         if version_file.stat().st_size > 65536 or ET.parse(version_file).findtext(".//{*}version") != version:
-            raise RuntimeError("Installed sq.version differs")
+            raise refusal('installed-version', 'native-flow-nf29-rejected', 'Installed sq.version differs')
         return active_install / "current/CostFlow.exe"
 
     def witness(image, launch):
         if launch:
+            progress.advance("gui-launch")
             child = subprocess.Popen([str(image)], cwd=image.parent, env=environment,
                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             launches.append(child)  # original Popen handle survives a failed track()
             with lock:
                 track(psutil.Process(child.pid), next(row for row in templates[active_role] if row["path"] == "CostFlow.exe"),
                       os.getpid(), child)
+        progress.advance("gui-witness")
         deadline = time.monotonic() + budget(90)
         while time.monotonic() < deadline:
             guard()
@@ -1679,58 +1741,70 @@ def functional_native_flow(context: dict, packed: dict, root: Path, source: dict
                         found.append((row["process"], owner_row["selected"], owner_row["native_identity"]))
             if len(found) == 1:
                 guard()
+                progress.advance("profile-readback")
                 if cold() != profile_sha:
-                    raise RuntimeError("Cold synthetic profile changed")
+                    raise refusal('profile-readback', 'native-flow-nf30-rejected', 'Cold synthetic profile changed')
                 return found[0]
             if len(found) > 1:
-                raise RuntimeError("Multiple native GUI targets")
+                raise refusal('gui-witness', 'native-flow-nf31-rejected', 'Multiple native GUI targets')
             time.sleep(0.1)
-        raise RuntimeError("Visible owned remembered-login GUI was not observed")
+        raise refusal('gui-witness', 'native-flow-nf32-rejected', 'Visible owned remembered-login GUI was not observed')
 
     def close_gui(witness_value):
         process, selected, before = witness_value
         row = tracked[process.pid]
         def before_close(hwnd):
             if hwnd != selected["hwnd"]:
-                raise RuntimeError("Unexpected GUI close HWND")
+                raise refusal('gui-close', 'native-flow-nf33-rejected', 'Unexpected GUI close HWND')
             guard()
+            progress.advance("gui-close")
             value = uia("get-value", process.pid, selected["selector"], env=environment,
                         window=hwnd, timeout=budget(15))
             if value.get("elementId") != selected["selector"] or value.get("text") != USERNAME:
-                raise RuntimeError("Remembered control changed before close")
+                raise refusal('gui-close', 'native-flow-nf34-rejected', 'Remembered control changed before close')
             if historical.bind_gui_target(hwnd, process.pid, (row["created"], row["path"]), row["proof"],
                     row["binding"], checks, deadline=time.monotonic() + budget(12)) != before:
-                raise RuntimeError("Owned GUI target changed before close")
+                raise refusal('gui-close', 'native-flow-nf35-rejected', 'Owned GUI target changed before close')
             guard()
+            progress.advance("gui-close")
             if historical.gui_target_native_identity(hwnd, process.pid, (row["created"], row["path"]),
                     row["proof"], row["binding"], checks) != before:
-                raise RuntimeError("Owned GUI target changed immediately before close")
+                raise refusal('gui-close', 'native-flow-nf36-rejected', 'Owned GUI target changed immediately before close')
+        progress.advance("gui-close")
         native_close(process, env=environment, window=selected["hwnd"], before_close=before_close, timeout=lambda: budget(30))
         terminal = state(row)
         if not terminal["exited"] or terminal["exit_code"] != 0:
-            raise RuntimeError("Ordinary GUI close exit not observed")
+            raise refusal('gui-close', 'native-flow-nf37-rejected', 'Ordinary GUI close exit not observed')
         guard()
 
     def install(role):
         setup_path = context["baseline"]["setup"] if role == "baseline" else setup
         proof = ({"bytes": 184105920, "sha256": "dce2316f36870ea002a5e7bd7c7b375ca763c6c2d08f88c91df766a58f58a001"}
                  if role == "baseline" else setup_proof)
+        progress.advance("setup-file-readback", role="baseline-setup" if role == "baseline" else "candidate-setup")
         historical.signatures._bound_file(setup_path, proof["bytes"], proof["sha256"])
         guard()
+        progress.advance("setup-launch", role="baseline-setup" if role == "baseline" else "candidate-setup")
         child = subprocess.Popen([str(setup_path), "--silent", "--installto", str(active_install),
             "--log", str(root / f"setup-{active_install.name}-{role}.log")], cwd=setup_path.parent,
             env=environment, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         launches.append(child)
+        progress.advance("setup-binding")
         with lock:
             track(psutil.Process(child.pid), proof, os.getpid(), child)
         deadline = time.monotonic() + budget(180)
+        progress.advance("setup-wait")
         while child.poll() is None:
             guard()
+            progress.advance("setup-wait")
             if time.monotonic() >= deadline:
-                raise RuntimeError("Owned Setup timeout")
+                raise refusal('setup-wait', 'native-flow-nf38-rejected', 'Owned Setup timeout')
             time.sleep(0.1)
+            progress.advance("setup-wait")
+        progress.setup_returncode(child.returncode)
+        progress.advance("setup-exit", role="baseline-setup" if role == "baseline" else "candidate-setup")
         if child.returncode != 0:
-            raise RuntimeError("Owned Setup failed")
+            raise refusal('setup-exit', 'native-flow-nf39-rejected', 'Owned Setup failed')
         image = installed(role)
         guard()
         existing = any(row["path"] == image.resolve() and not state(row)["exited"] for row in tracked.values())
@@ -1740,6 +1814,7 @@ def functional_native_flow(context: dict, packed: dict, root: Path, source: dict
     thread = threading.Thread(target=watcher, daemon=True)
     try:
         guard()
+        progress.advance("loopback")
         row = json.loads((packages / "releases.win.json").read_text())["Assets"][0]
         payloads = {"/manifest.json": json.dumps({"latest_version": context["version"]}).encode(),
                     "/velopack/releases.win.json": json.dumps({"Assets": [row]}).encode(),
@@ -1756,52 +1831,64 @@ def functional_native_flow(context: dict, packed: dict, root: Path, source: dict
             stages["candidate_first_install"] = "passed"
 
             phase = "baseline_for_setup"
+            progress.enter(phase, 'stage-entry')
             scope(root / "ordinary", "baseline")
             close_gui(install("baseline"))
             stages["baseline_for_setup"] = "passed"
             phase = "ordinary_setup_upgrade"
+            progress.enter(phase, 'stage-entry')
             scope(active_install, "candidate")
             upgraded = install("candidate")
             close_gui(upgraded)
             stages["ordinary_setup_upgrade"] = "passed"
 
         phase = "baseline_for_shipping"
+        progress.enter(phase, 'stage-entry')
         scope(root / "shipping", "baseline")
         baseline_gui = install("baseline")
         with lock:
             old_gui = baseline_gui[0]
         stages["baseline_for_shipping"] = "passed"
+        phase = "login_update_preflight"
+        progress.enter(phase, "installed-inventory")
         image = installed("baseline")
         proof = next(row for row in templates["baseline"] if row["path"] == "CostFlow.exe")
         readiness_deadline = time.monotonic() + budget(20)
         def update_read_budget():
             left = readiness_deadline - time.monotonic()
             if left <= 0:
-                raise RuntimeError("Shared login update readiness deadline exhausted")
+                raise refusal('update-readiness', 'native-flow-nf40-rejected', 'Shared login update readiness deadline exhausted')
             return min(left, budget(20))
-        phase = "login_update_preflight"
-        invoke_functional_update(old_gui, image, proof, None, "立即更新", guard, timeout=update_read_budget, inspect_only=True)
+        def update_guard():
+            guard()
+            progress.advance("update-readiness" if phase == "login_update_preflight" else "update-invoke")
+        progress.advance("update-readiness")
+        invoke_functional_update(old_gui, image, proof, None, "立即更新", update_guard, timeout=update_read_budget, inspect_only=True, stage_diagnostics=progress)
         stages["login_update_preflight"] = "passed"
         phase = "shipping_update_now"
+        progress.enter(phase, 'update-invoke')
         def invoked():
             nonlocal phase, updater_deadline
             stages["shipping_update_now"] = "passed"
             phase = "updater_progress"
+            progress.enter(phase, 'update-deadline')
             updater_deadline = time.monotonic() + budget(180)
-        invoke_functional_update(old_gui, image, proof, None, "立即更新", guard, timeout=update_read_budget,
-            on_invoked=invoked)
+        invoke_functional_update(old_gui, image, proof, None, "立即更新", update_guard, timeout=update_read_budget,
+            on_invoked=invoked, stage_diagnostics=progress)
         phase = "automatic_restart"
+        progress.enter(phase, 'old-gui-exit')
         deadline = time.monotonic() + budget(180)
         while not state(tracked[old_gui.pid])["exited"]:
             guard()
             if time.monotonic() >= deadline:
-                raise RuntimeError("Old GUI exit after real Update Now not observed")
+                raise refusal('old-gui-exit', 'native-flow-nf41-rejected', 'Old GUI exit after real Update Now not observed')
             time.sleep(0.1)
         old_terminal = state(tracked[old_gui.pid])
+        progress.advance("old-gui-exit")
         if old_terminal["exit_code"] != 0:
-            raise RuntimeError("Old GUI update exit failed")
+            raise refusal('old-gui-exit', 'native-flow-nf42-rejected', 'Old GUI update exit failed')
         if updater_pid is None:
-            raise RuntimeError("Exact shipping apply child not observed")
+            raise refusal('updater-binding', 'native-flow-nf43-rejected', 'Exact shipping apply child not observed')
         scope(active_install, "candidate")
         deadline = time.monotonic() + budget(180)
         while time.monotonic() < deadline:
@@ -1812,113 +1899,134 @@ def functional_native_flow(context: dict, packed: dict, root: Path, source: dict
                 guard()
                 time.sleep(0.1)
         else:
-            raise RuntimeError("Shipping update inventory did not reach candidate")
+            raise refusal('candidate-inventory', 'native-flow-nf44-rejected', 'Shipping update inventory did not reach candidate')
+        progress.advance("restart-provenance")
         restarted = witness(image, False)
         if tracked[restarted[0].pid]["binding"]["identity"]["creation"] < old_terminal["exit_filetime"]:
-            raise RuntimeError("Restart preceded the old GUI exit")
+            raise refusal('restart-provenance', 'native-flow-nf45-rejected', 'Restart preceded the old GUI exit')
         pid = restarted[0].pid
         ancestry = []
         while pid in tracked and len(ancestry) < 8:
             ancestry.append(pid)
             pid = tracked[pid]["parent"]
         if updater_pid not in ancestry:
-            raise RuntimeError("Automatic restart held-parent provenance missing")
+            raise refusal('restart-provenance', 'native-flow-nf46-rejected', 'Automatic restart held-parent provenance missing')
+        progress.advance("updater-exit")
         deadline = time.monotonic() + budget(30)
         while not state(tracked[updater_pid])["exited"]:
             guard()
             if time.monotonic() >= deadline:
-                raise RuntimeError("Owned shipping updater exit not observed")
+                raise refusal('updater-exit', 'native-flow-nf47-rejected', 'Owned shipping updater exit not observed')
             time.sleep(0.1)
         if state(tracked[updater_pid])["exit_code"] != 0:
-            raise RuntimeError("Owned shipping updater failed")
+            raise refusal('updater-exit', 'native-flow-nf48-rejected', 'Owned shipping updater failed')
         stages["automatic_restart"] = "passed"
-        close_gui(restarted)
         phase = "second_cold_gui"
+        progress.enter(phase, 'gui-close')
+        close_gui(restarted)
+        progress.advance("gui-witness")
         close_gui(witness(image, True))
         stages["second_cold_gui"] = "passed"
         phase = "profile_preserved"
+        progress.enter(phase, 'profile-readback')
         if cold() != profile_sha:
-            raise RuntimeError("Final cold synthetic profile differs")
+            raise refusal('profile-readback', 'native-flow-nf49-rejected', 'Final cold synthetic profile differs')
         guard()
         stages["profile_preserved"] = "passed"
     except Exception as exc:
         if type(exc) is UpdaterWindowObserved and execution_scope == "shipping-observation":
             diagnostic["expected_window_observed"] = True
             diagnostic["other_window_guards_passed"] = True
+        if type(exc) is UpdaterWindowObserved and phase == "updater_progress" and execution_scope == "shipping-observation":
+            progress.advance("window-policy")
+            progress.failed(FunctionalStageError("window-policy", "updater-window-observed", "Fixed observed stop"))
+        else:
+            progress.failed(exc, stage=phase)
         if stages[phase] != "passed":
             stages[phase] = "blocked"
         raise
     finally:
         cleanup_deadline = min(started + 1195, time.monotonic() + 25)
-        def cleanup_failure():
+        progress.enter("cleanup", "cleanup-discovery")
+        def cleanup_failure(error=None):
+            progress.failed(error, stage="cleanup")
             stages["cleanup"] = "failed"
             diagnostic["cleanup_failures"] += 1
         try:
             discover()
-        except Exception:
-            cleanup_failure()
+        except Exception as error:
+            cleanup_failure(error)
         if watcher_failure:
             cleanup_failure()
+        progress.advance("cleanup-watcher")
         stop.set()
         if thread.ident is not None:
             thread.join(timeout=2)
             if thread.is_alive():
-                cleanup_failure()
+                cleanup_failure(FunctionalStageError("cleanup-watcher", "watcher-not-stopped", "Watcher cleanup"))
         if watcher_failure:
             cleanup_failure()
         if server is not None:
             try:
+                progress.advance("cleanup-loopback")
                 historical.stop_loopback(server, checks)
-            except Exception:
-                cleanup_failure()
+            except Exception as error:
+                cleanup_failure(error)
         forced_pids = set()
         for row in reversed(list(tracked.values())):
             try:
+                progress.advance("cleanup-process")
                 initial_state = state(row)
                 if initial_state["exited"] and initial_state["exit_code"] != 0:
-                    raise RuntimeError("Owned process naturally failed before cleanup")
+                    raise refusal('cleanup-process', 'native-flow-nf50-rejected', 'Owned process naturally failed before cleanup')
                 if not initial_state["exited"]:
                     process = row["process"]
                     if (process.create_time(), Path(process.exe()).resolve()) != (row["created"], row["path"]):
-                        raise RuntimeError("Cleanup process identity changed")
+                        raise refusal('cleanup-process', 'native-flow-nf51-rejected', 'Cleanup process identity changed')
                     left = cleanup_deadline - time.monotonic()
                     if left <= 0:
-                        raise RuntimeError("Owned cleanup deadline exhausted")
+                        raise refusal('cleanup-process', 'native-flow-nf52-rejected', 'Owned cleanup deadline exhausted')
                     forced = historical.stop_owned_handle(row["binding"], min(5, left))
                     if type(forced) is not bool:
-                        raise RuntimeError("Retained owned stop classification unavailable")
+                        raise refusal('cleanup-process', 'native-flow-nf53-rejected', 'Retained owned stop classification unavailable')
                     if forced:
                         stages["cleanup"] = "failed"  # any forced exit prevents successful acceptance
+                        progress.advance("cleanup-forced-stop")
+                        progress.failed(FunctionalStageError("cleanup-forced-stop", "owned-forced-stop", "Owned stop"))
                         diagnostic["forced_owned_stops"] += 1
                         forced_pids.add(row["process"].pid)
                 if not state(row)["exited"]:
-                    raise RuntimeError("Owned cleanup terminal unproven")
-            except Exception:
-                cleanup_failure()
+                    raise refusal('cleanup-process', 'native-flow-nf54-rejected', 'Owned cleanup terminal unproven')
+            except Exception as error:
+                cleanup_failure(error)
             finally:
                 try:
+                    progress.advance("cleanup-handle")
                     historical.close_owned_handle(row["binding"])
-                except Exception:
-                    cleanup_failure()
+                except Exception as error:
+                    cleanup_failure(error)
         for child in launches:
             if tracked.get(child.pid, {}).get("launcher") is not child:
                 cleanup_failure()
             try:
+                progress.advance("cleanup-launcher")
                 child_exit = child.poll()
                 if child_exit is not None and child_exit != 0 and child.pid not in forced_pids:
-                    raise RuntimeError("Owned launcher naturally failed before cleanup")
+                    raise refusal('cleanup-process', 'native-flow-nf55-rejected', 'Owned launcher naturally failed before cleanup')
                 if child_exit is None:
                     # Windows Popen terminates/waits its original native handle,
                     # never a newly looked-up process with a reused PID.
                     child.terminate()
                     stages["cleanup"] = "failed"
+                    progress.advance("cleanup-forced-stop")
+                    progress.failed(FunctionalStageError("cleanup-forced-stop", "owned-forced-stop", "Owned launcher stop"))
                     diagnostic["forced_owned_stops"] += 1
                     left = cleanup_deadline - time.monotonic()
                     if left <= 0:
-                        raise RuntimeError("Launched cleanup deadline exhausted")
+                        raise refusal('cleanup-process', 'native-flow-nf56-rejected', 'Launched cleanup deadline exhausted')
                     child.wait(timeout=min(5, left))
-            except Exception:
-                cleanup_failure()
+            except Exception as error:
+                cleanup_failure(error)
         diagnostic["owned_cleanup_completed"] = diagnostic["cleanup_failures"] == 0 and not watcher_failure
 
 
@@ -1956,6 +2064,7 @@ def run_payload_functional(binding: dict, archive: Path, baseline_setup: Path, b
     readings, updater_observations, active = [], [], "owner_binding"
     diagnostic = diagnostic_state()
     readback = PayloadReadbackDiagnostic()
+    progress = FunctionalStageDiagnostics(payload_error_type=PayloadReadbackError)
     bindings = {"owner_binding_sha256": PAYLOAD_QA_BINDING_SHA256,
                 "manifest_sha256": PAYLOAD_QA_RECEIPTS["unsigned-manifest.json"][1],
                 "receipt_aggregate_sha256": binding["success_receipts_canonical_sha256"]}
@@ -1974,6 +2083,7 @@ def run_payload_functional(binding: dict, archive: Path, baseline_setup: Path, b
         readback.advance("completed")
         stages[active] = "passed"
         active = "pack_readback"
+        progress.enter(active, "pack-call")
         from scripts import cloud_velopack_fixture as packer
 
         packed = packer.pack_verified_payload(context["payload"], context["version"], root / "pack", context["inventory"],
@@ -1981,16 +2091,21 @@ def run_payload_functional(binding: dict, archive: Path, baseline_setup: Path, b
         stages[active] = "passed"
         active = "baseline_for_shipping" if scope == "shipping-observation" else "candidate_first_install"
         functional_native_flow(context, packed, root, source, started, stages, readings,
-                               updater_observations=updater_observations, scope=scope, diagnostic=diagnostic)
+                               updater_observations=updater_observations, scope=scope, diagnostic=diagnostic, stage_diagnostics=progress)
     except Exception as error:
         if active == "payload_readback":
             readback.failed(error)
+        if active != "payload_readback" and stages[active] != "passed":
+            progress.failed(error, stage=active)
         if stages[active] != "passed":
             stages[active] = "blocked"
     try:
+        progress.enter("cleanup", "cleanup-source")
         cloud_dev.check_source(**source)
+        progress.advance("cleanup-deadline")
         functional_time_remaining(started)
-    except Exception:
+    except Exception as error:
+        progress.failed(error, stage="cleanup")
         stages["cleanup"] = "failed"
         diagnostic["cleanup_failures"] += 1
         diagnostic["owned_cleanup_completed"] = False
@@ -1999,10 +2114,11 @@ def run_payload_functional(binding: dict, archive: Path, baseline_setup: Path, b
         "automatic_restart", "second_cold_gui", "profile_preserved", "cleanup"))
     summary = write_functional_summary(report_directory / "summary.json", source, bindings, stages, readings,
         updater_observations=updater_observations, scope=scope, diagnostic=diagnostic,
-        payload_readback=readback.public(stages["payload_readback"]), functional_passed=passed)
+        payload_readback=readback.public(stages["payload_readback"]), stage_diagnostics=progress.public(stages), functional_passed=passed)
     return {"passed": passed, "scope": scope, "summary": summary, "stages": stages, "release_qualified": False,
             "formal_trust_acceptance_qualified": False, "binary_upload": False, "retention_days_required": 1,
-            "payload_readback_diagnostic": readback.public(stages["payload_readback"])}
+            "payload_readback_diagnostic": readback.public(stages["payload_readback"]),
+            "stage_diagnostics": progress.public(stages)}
 
 
 def execute(context: dict, output: str, confirmation: str) -> dict:

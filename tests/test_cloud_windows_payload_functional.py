@@ -530,7 +530,14 @@ def test_bound_updater_root_is_captured_but_never_exempted(tmp_path, monkeypatch
     with pytest.raises(RuntimeError) as failure:
         qa.functional_window_policy(current, baseline, {}, tmp_path / "CostFlow.exe", {}, {},
             updater_windows={20: owner}, updater_observations=observations)
-    assert type(failure.value) is (qa.UpdaterWindowObserved if change is None else RuntimeError)
+    expected_type = (qa.UpdaterWindowObserved if change is None else
+                     RuntimeError if change == "foreign_guard" else qa.FunctionalStageError)
+    assert type(failure.value) is expected_type
+    if expected_type is qa.FunctionalStageError:
+        assert failure.value.checkpoint == "window-policy"
+        code = {"pid": "wp-03-rejected", "path": "wp-03-rejected", "sha256": "wp-03-rejected",
+                "session": "wp-03-rejected", "security": "wp-04-rejected", "preexisting": "wp-05-rejected"}
+        assert failure.value.failure_code == code.get(change, "wp-06-rejected")
     assert len(observations) == (1 if change in {None, "foreign_guard"} else 0)
     if observations:
         assert observations[0]["is_modal"] is modal
@@ -921,11 +928,14 @@ def native_flow_simulation(tmp_path, monkeypatch):
     for name in ("start_loopback", "loopback_selfcheck", "loopback_health", "stop_loopback"):
         monkeypatch.setattr(historical, name, lambda *_a, **_k: None)
     diagnostic = qa.diagnostic_state()
+    progress = qa.FunctionalStageDiagnostics(payload_error_type=qa.PayloadReadbackError)
     def run(chosen=None, scope="full"):
         mode[0] = chosen
-        qa.functional_native_flow(context, packed, root, source, 0.0, stages, readings, scope=scope, diagnostic=diagnostic)
+        qa.functional_native_flow(context, packed, root, source, 0.0, stages, readings, scope=scope, diagnostic=diagnostic,
+                                  stage_diagnostics=progress)
     return SimpleNamespace(run=run, stages=stages, launches=launches, probes=probes, processes=processes,
-        handles=handles, packed=packed, setup=setup, root=root, transition=transition, diagnostic=diagnostic)
+        handles=handles, packed=packed, setup=setup, root=root, transition=transition, diagnostic=diagnostic,
+        progress=progress, Process=Process)
 
 
 def test_full_fake_flow_reaches_three_install_paths_restart_and_one_profile(native_flow_simulation):
@@ -1403,8 +1413,11 @@ def observed_receipt(tmp_path, monkeypatch):
     root = {'window_identity_sha256': 'c' * 64, 'class_sha256': 'd' * 64, 'control_type_id': 50032,
             'is_dialog': None, 'is_modal': None, 'window_pattern': None}
     path = tmp_path / 'summary.json'
+    stage_diagnostics = qa.default_stage_diagnostics(stages)
+    stage_diagnostics['updater_progress'].update(checkpoint='window-policy', failure_code='updater-window-observed')
+    stage_diagnostics['cleanup'].update(checkpoint='cleanup-forced-stop', failure_code='owned-forced-stop')
     qa.write_functional_summary(path, source, bindings, stages, [reading], scope='shipping-observation', diagnostic=diagnostic,
-                                updater_observations=[root])
+                                updater_observations=[root], stage_diagnostics=stage_diagnostics)
     return path, source
 
 

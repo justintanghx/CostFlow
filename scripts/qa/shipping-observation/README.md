@@ -1,6 +1,6 @@
 # Shipping observation QA handoff
 
-本目录是唯一可迁移的 QA 准备入口，随 CostFlow 普通开发源分支发布，位于 `.github/workflows` 之外。当前为固定独立 QA branch 的 **prepared / uninstalled / untriggered / unqualified**；本材料不授予 Signing 安装、branch 创建或 Actions 执行权限。
+本目录保存随 CostFlow 普通开发源分支发布的固定 QA 材料，位于 `.github/workflows` 之外。v8 已按用户回报由 run `37587065078` 消费，仍 **unqualified**；下列模板/controls 为原 v8 固定绑定，本轮仅准备后续源码诊断，不修改模板、旧意图或创建新 campaign。本材料不授予 Signing 安装、branch 创建或 Actions 执行权限。
 
 | 材料 | 仓库相对路径 |
 | --- | --- |
@@ -38,6 +38,10 @@ v7（`qa-shipping-observed-unqualified-20261007-v7`）已由用户回报run `375
 实际qa.main合成反例逐97组合验证safe-summary/validator/stdout及阻断，无网络/native/产品执行；未知/属性篡改/敏感原值另有负例。复用384、HTTP207及完整CRLF/原始LinuxPS证据；追加受影响checkout/准入policy/PS上传闸。历史TAG测试仍核对历史install-plan自身固定tag，当前branch独立拒绝旧tag，不隐藏阻塞测试。
 
 首步骤按 PATH 顺序选择 hosted tool cache/Python 下一个普通 executable，明确排除 WindowsApps，随后仍由原字节准入引擎检查 Python>=3.11 和全部预算约束。source 缺失时 always 步骤仅将固定首因码与 false 资格写入 job summary，不执行产品 checker、不上传未校验产品摘要。真实 PowerShell 的合成 PATH 验证仅证明调用语义；此处Linux合成检查不构成Windows产品验收；已消费v6的真实失败事实按用户回报单独保留。
+
+后续源码诊断准备（2026-10-07）：用户回报 v8 run `37587065078` / job `112679552442` 已通过 payload/pack readback，阻塞于 baseline_for_shipping；未取得该次实际 summary/log blob，不能确定其首因。旧入口的外层 catch 只保留 blocked，Setup stdout/stderr 为 DEVNULL，自然退出码未公开。正常日志已有固定 `historical_infrastructure` 与 `state=start/failed`；safe summary 已有 diagnostic 五字段、PE 的 bytes/hash/native/CMS 事实和 updater observations，可在原 v8 controls 上只读核对。
+
+独立源码准备新增严格 `stage_diagnostics`：pack、四个安装阶段、login readiness、Update Now、updater、自动重启、第二次冷 GUI、profile 和 cleanup 共十二项；每项只有固定 checkpoint/failure_code/role 与 Setup 实际自然退出码或 null。六个 PE role、81 个原拒绝 guard 和现有固定 infrastructure code 均从代码枚举投影；未知仅 operation-failed。首个失败不可覆盖，cleanup 独立，已记录失败不能投影成 passed/not-executed。原安装、信任、退出码和资格条件保持；safe-summary、两验证器及 stdout 使用同一严格投影。此新增字段只属于后续源码准备，不回改已消费 v8 controls/template/intent，也不替代其原版本 summary 验证器；本轮不新建 campaign。
 
 ## 已完成的 owner 回读和入口选择
 
