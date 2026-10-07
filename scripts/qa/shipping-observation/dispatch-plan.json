@@ -3,13 +3,13 @@
   "status": "offline-prepared-not-installed-not-dispatched",
   "controls": {
     "acquisition_entrypoint": "scripts/cloud_release_assets.py",
-    "commit": "9a66ed29ec462bfb9dd93a843e76d2b0285f7e9c",
+    "commit": "a329ca08e151e491cdaa859d4f5df772fd648768",
     "entrypoint": "scripts/cloud_windows_acceptance.py",
     "material_commit_may_advance_without_repinning_controls": true,
     "qualification_scope": "shipping-observation",
-    "ref": "refs/heads/cloud/windows-shipping-v4-preparation-20261007",
+    "ref": "refs/heads/cloud/windows-shipping-v5-preparation-20261007",
     "repository": "justintanghx/CostFlow",
-    "tree": "bfe4f18cc3824760842a73fa291666617a978920"
+    "tree": "5c5752d83a70c64df19e18d34fd7fdecc4137ea5"
   },
   "frozen_existing_inputs": {
     "Signing_attempt": 1,
@@ -100,11 +100,11 @@
     "destination_repository": "justintanghx/CostFlow-Signing",
     "destination_path": ".github/workflows/cloud-signing-prepared.yml",
     "registered_workflow_id": 373900761,
-    "sha256": "7fcdb6f1f22dfc51483ac7a3da91ddf9dc49278ab8ed2995f283c5b701e67c5f",
+    "sha256": "57d4e7f0c85da373dba97df4df620627c0926b0f17663c5bb17767deea0d2b69",
     "bytes": 19433,
     "ref_type": "branch",
-    "ref_name": "qa-shipping-observed-unqualified-20261007-v4",
-    "ref": "refs/heads/qa-shipping-observed-unqualified-20261007-v4"
+    "ref_name": "qa-shipping-observed-unqualified-20261007-v5",
+    "ref": "refs/heads/qa-shipping-observed-unqualified-20261007-v5"
   },
   "admission_engine": {
     "path": "scripts/cloud_shipping_admission.py",
@@ -118,9 +118,9 @@
     "artifact_reserve_bytes": 2097152,
     "artifact_expiry_utc": "2026-10-07T10:28:57Z",
     "owner_login": "justintanghx",
-    "observation_reservation_id": "qa-shipping-observed-unqualified-20261007-v4",
-    "existing_reservations_floor_units": 252.7,
-    "review_scope": "2026-10-07 v4 preparation only; fresh reviewed budget and new one-shot intent required",
+    "observation_reservation_id": "qa-shipping-observed-unqualified-20261007-v5",
+    "existing_reservations_floor_units": 320.7,
+    "review_scope": "2026-10-07 v5 preparation only; fresh reviewed budget and new one-shot intent required",
     "fixed_fields": {
       "artifact_cumulative_cap_bytes": 486539264,
       "incremental_monetary_budget_usd": 0,
@@ -143,7 +143,7 @@
     "resource_admission_json",
     "resource_admission_sha256"
   ],
-  "registration": "same registered ID/path; fresh v4 branch installation/input acceptance not yet executed",
+  "registration": "same registered ID/path; fresh v5 branch installation/input acceptance not yet executed",
   "permissions": {
     "control": [
       "Signing Actions read/write",
@@ -217,12 +217,42 @@
         "reservation_id": "consumed-v3-pending-official-charge-37564573983",
         "free_units": 8,
         "purpose": "approved-existing-work"
+      },
+      {
+        "reservation_id": "consumed-v4-pending-official-charge-37567103511",
+        "free_units": 8,
+        "purpose": "approved-existing-work"
       }
     ],
     "new_observation_units_reserved_once": 40,
-    "total_units_including_new_observation": 352.7,
-    "artifact_cumulative_floor_bytes": 470095595,
+    "total_units_including_new_observation": 360.7,
+    "artifact_cumulative_floor_bytes": 470096535,
     "consumed_v1_v2_v3_new_artifact_bytes": 0,
-    "actual_head_and_fresh_budget_pending": true
+    "actual_head_and_fresh_budget_pending": true,
+    "consumed_v4_new_artifact_bytes": 940
+  },
+  "consumed_v4_observation": {
+    "ref": "refs/heads/qa-shipping-observed-unqualified-20261007-v4",
+    "head": "4d37101d011d19b9225fe171b6732685e112ecfd",
+    "run_id": 37567103511,
+    "parent_reported_result": "Exact immutable intake succeeded; owner_binding passed; payload_readback blocked without a reason; pack/install/GUI not executed; actual cause unknown",
+    "repeat_or_branch_update_allowed": false,
+    "new_artifact_bytes": 940,
+    "artifact_classification": "parent-reported safety-only ZIP, no binary",
+    "pending_charge_reserve_units": 8
+  },
+  "diagnostic_goal": {
+    "source_fix_commit": "68acd28b14f438219d27017eb4775cf1c0d3cdbd",
+    "expected_payload_failure_fields": [
+      "checkpoint",
+      "failure_code"
+    ],
+    "public_field": "payload_readback_diagnostic",
+    "unknown_failure_code": "operation-failed",
+    "goal": "Capture a fixed payload_readback checkpoint/code in validated safe summary and stdout when failure recurs; the real v4 cause is unknown.",
+    "root_cause_fix_claimed": false,
+    "observed_checker_not_relaxed": true,
+    "blocked_payload_diagnostic_does_not_qualify_functional_or_shipping_success": true,
+    "diagnostic_contract_evidence_reused": "384 Linux synthetic tests at 68acd28; affected material/intake/CRLF/PowerShell checks are additional."
   }
 }

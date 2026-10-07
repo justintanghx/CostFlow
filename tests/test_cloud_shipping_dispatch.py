@@ -3,6 +3,7 @@ import base64
 import copy
 import datetime as dt
 import json
+import math
 import re
 import socket
 import subprocess
@@ -30,12 +31,15 @@ def prepared(monkeypatch):
 def budget(prepared, **changes):
     value = dict(prepared.plan['admission_policy']['fixed_fields'])
     value.update(checked_utc=prior.NOW.strftime('%Y-%m-%dT%H:%M:%SZ'),
-                 fresh_free_units_remaining=541.7, artifact_existing_bytes=470095595,
+                 fresh_free_units_remaining=541.7,
+                 artifact_existing_bytes=prepared.plan['retained_ledger_preparation']['artifact_cumulative_floor_bytes'],
                  reservation_ledger={'schema': 'costflow.resource_reservation_ledger.v1',
                      'source': 'owner-reviewed-actual-ledger', 'owner_login': qa.OWNER,
                      'checked_utc': prior.NOW.strftime('%Y-%m-%dT%H:%M:%SZ'),
                      'basis': 'official-remaining-before-reservations',
-                     'entries': [{'reservation_id': 'synthetic-approved-reservation', 'free_units': 252.7, 'purpose': 'approved-existing-work'},
+                     'entries': [{'reservation_id': 'synthetic-approved-reservation',
+                                  'free_units': prepared.plan['admission_policy']['existing_reservations_floor_units'],
+                                  'purpose': 'approved-existing-work'},
                                  {'reservation_id': qa.BRANCH, 'free_units': 40, 'purpose': 'this-observation'}]})
     value.update(changes)
     return json.dumps(value, indent=2).encode()
@@ -177,7 +181,8 @@ def test_ref_drift_after_uncertain_post_never_redispatches(prepared, tmp_path, f
 
 
 @pytest.mark.parametrize(('field', 'value'), [('schema', 'costflow.shipping_observation_installation.v1'),
-    ('ref_type', 'tag'), ('ref', qa.TAG_REF), ('ref', 'refs/heads/main'), ('ref_name', 'other')])
+    ('ref_type', 'tag'), ('ref', qa.TAG_REF), ('ref', 'refs/heads/main'), ('ref_name', 'other'),
+    ('ref', 'refs/heads/qa-shipping-observed-unqualified-20261007-v4')])
 def test_old_or_other_ref_installation_binding_rejected_without_requests(prepared, tmp_path, field, value):
     clock = prior.Clock()
     api = InstalledApi(prepared, clock)
@@ -192,7 +197,7 @@ def test_old_or_other_ref_installation_binding_rejected_without_requests(prepare
     assert state['failure'] == 'installation' and api.calls == []
 
 
-@pytest.mark.parametrize('fault', ['legacy-tag', 'tag-ref', 'main-ref', 'other-name'])
+@pytest.mark.parametrize('fault', ['legacy-tag', 'tag-ref', 'main-ref', 'consumed-v4', 'other-name'])
 def test_old_or_other_ref_receipt_rejected_before_get(prepared, tmp_path, fault):
     _, api, receipt = run(prepared, tmp_path)
     value = json.loads(receipt.read_bytes())
@@ -205,6 +210,8 @@ def test_old_or_other_ref_receipt_rejected_before_get(prepared, tmp_path, fault)
         value['ref'] = qa.TAG_REF
     elif fault == 'main-ref':
         value['ref'] = 'refs/heads/main'
+    elif fault == 'consumed-v4':
+        value['ref'] = 'refs/heads/qa-shipping-observed-unqualified-20261007-v4'
     else:
         value['ref_name'] = 'other'
     raw = json.dumps(value).encode()
@@ -216,7 +223,8 @@ def test_old_or_other_ref_receipt_rejected_before_get(prepared, tmp_path, fault)
 
 
 @pytest.mark.parametrize(('field', 'value'), [('path', qa.PREPARED_PATH + '@' + qa.TAG_REF),
-    ('path', qa.PREPARED_PATH + '@refs/heads/main'), ('head_branch', 'main'), ('head_branch', 'other')])
+    ('path', qa.PREPARED_PATH + '@refs/heads/main'), ('head_branch', 'main'), ('head_branch', 'other'),
+    ('head_branch', 'qa-shipping-observed-unqualified-20261007-v4')])
 def test_tag_or_other_branch_run_identity_cannot_qualify(prepared, tmp_path, field, value):
     clock = prior.Clock()
     api = InstalledApi(prepared, clock)
@@ -375,6 +383,34 @@ def test_static_template_uses_identical_admission_engine_before_checkout(prepare
     assert 'refs/tags/' not in guard and 'github.workflow_sha == github.sha' in guard
 
 
+def test_v5_pins_diagnostic_code_and_preserves_complete_consumed_ledger(prepared):
+    plan = prepared.plan
+    assert qa.BRANCH == 'qa-shipping-observed-unqualified-20261007-v5'
+    controls = plan['controls']
+    workflow = yaml.load(prepared.template, Loader=yaml.BaseLoader)
+    env = workflow['jobs']['observed_unqualified']['env']
+    assert env['FROZEN_SOURCE_SHA'] == controls['commit'] and env['FROZEN_SOURCE_TREE'] == controls['tree']
+    diagnostic_commit = '68acd28b14f438219d27017eb4775cf1c0d3cdbd'
+    assert controls['commit'] == 'a329ca08e151e491cdaa859d4f5df772fd648768'
+    assert controls['tree'] == '5c5752d83a70c64df19e18d34fd7fdecc4137ea5'
+    ledger = plan['retained_ledger_preparation']
+    units = {entry['reservation_id']: entry['free_units'] for entry in ledger['entries']}
+    assert units == {'approved-existing-other-reservations-20261006': 252.7,
+        'signing-retained-22-windows-minutes-20261006': 44,
+        'consumed-v1-pending-official-charge-37560214001': 2,
+        'consumed-v2-pending-official-charge-37562285388': 6,
+        'consumed-v3-pending-official-charge-37564573983': 8,
+        'consumed-v4-pending-official-charge-37567103511': 8}
+    assert math.fsum(units.values()) == plan['admission_policy']['existing_reservations_floor_units'] == 320.7
+    assert ledger['new_observation_units_reserved_once'] == 40
+    assert ledger['total_units_including_new_observation'] == 360.7
+    assert ledger['artifact_cumulative_floor_bytes'] == 470096535
+    assert plan['consumed_v4_observation']['new_artifact_bytes'] == 940
+    assert plan['consumed_v4_observation']['repeat_or_branch_update_allowed'] is False
+    assert plan['diagnostic_goal']['source_fix_commit'] == diagnostic_commit
+    assert plan['diagnostic_goal']['root_cause_fix_claimed'] is False
+
+
 def embedded_validator(prepared):
     gate = yaml.load(prepared.template, Loader=yaml.BaseLoader)['jobs']['observed_unqualified']['steps'][0]
     code = base64.b64decode(re.search(r"FromBase64String\('([^']+)'\)", gate['run'])[1])
@@ -417,7 +453,7 @@ def test_live_ledger_cannot_double_count_or_reduce_retained_floor(prepared, faul
     elif fault == 'double-observation':
         entries[1]['free_units'] = 80
     elif fault == 'below-floor':
-        entries[0]['free_units'] = 252.6
+        entries[0]['free_units'] = prepared.plan['admission_policy']['existing_reservations_floor_units'] - 0.1
     elif fault == 'bool-units':
         entries[0]['free_units'] = True
     elif fault == 'extra-entry-field':
@@ -436,11 +472,12 @@ def test_live_ledger_cannot_double_count_or_reduce_retained_floor(prepared, faul
 
 def test_real_ledger_can_increase_reservations_without_historical_balance_constant(prepared):
     value = json.loads(budget(prepared))
-    value['reservation_ledger']['entries'][0]['free_units'] = 300
-    value['fresh_free_units_remaining'] = 340
+    increased = prepared.plan['admission_policy']['existing_reservations_floor_units'] + 47.3
+    value['reservation_ledger']['entries'][0]['free_units'] = increased
+    value['fresh_free_units_remaining'] = increased + 40
     raw = json.dumps(value).encode()
     assert admission.validate(raw, prior.NOW, prepared.plan['admission_policy']) == value
-    value['fresh_free_units_remaining'] = 339.9
+    value['fresh_free_units_remaining'] = increased + 39.9
     with pytest.raises(admission.AdmissionError, match='admission-budget'):
         admission.validate(json.dumps(value).encode(), prior.NOW, prepared.plan['admission_policy'])
 
