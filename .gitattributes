@@ -69,3 +69,6 @@
 /scripts/cloud_signing_trust.py text eol=lf
 /scripts/public/*.cer -text
 /scripts/cloud_signing_root_rehearsal_approval.json text eol=lf
+
+# Hash-bound upstream stdout reconstruction: preserve bytes and literal banner spaces.
+tests/fixtures/cloud_windows_uia_tool_version/v070-first-run-source-reconstructed.stdout.txt -text whitespace=-blank-at-eol
