@@ -1028,16 +1028,19 @@ def valid_root_receipt(value, binding) -> bool:
             and all(type(v) is bool for v in value["facts"].values()))
 
 
-def run_json(*args: str, timeout: int = 30, role: str = "uia", gui_target=None, root_binding=None) -> dict:
+def run_json(*args: str, timeout: int = 30, role: str = "uia", gui_target=None, root_binding=None, product_role=None) -> dict:
     if role == "root" and not valid_root_binding(root_binding) or role != "root" and root_binding is not None:
         raise ValueError("Exact source-bound owned root request required")
     if gui_target is not None and (role != "observation" or not valid_gui_target(gui_target)):
         raise ValueError("Exact read-only GUI target required")
+    if product_role is not None and (gui_target is None or type(product_role) is not str
+                                    or product_role not in {"login", "splash"}):
+        raise ValueError("Exact owned product role required")
     if role not in {"probe", "uia", "observation", "root"} or type(timeout) is not int or not 1 <= timeout <= 120:
         raise ValueError("Bounded historical child role and timeout required")
     if role == "observation":
         source = {"commit": args[-3], "tree": args[-1]} if len(args) == 13 else {}
-        if (timeout != 15 or set(source) != {"commit", "tree"}
+        if ((timeout != 15 if product_role is None else not 1 <= timeout <= 15) or set(source) != {"commit", "tree"}
                 or any(re.fullmatch(r"[0-9a-f]{40}", x) is None for x in source.values())
                 or tuple(args) != (observation_command(source, selfcheck=True) if args[8] == "--observer-selfcheck-worker"
                     else observation_command(source, targeted=True) if args[8] == "--targeted-windows-worker"
@@ -1071,7 +1074,12 @@ def run_json(*args: str, timeout: int = 30, role: str = "uia", gui_target=None, 
     with tempfile.TemporaryFile() as outgoing, tempfile.TemporaryFile() as errors:
         try:
             if role == "observation":
-                observation_process(args, metadata, outgoing, errors, gui_target=gui_target) if gui_target is not None else observation_process(args, metadata, outgoing, errors)
+                if product_role is not None:
+                    observation_process(args, metadata, outgoing, errors, gui_target=gui_target, product_role=product_role)
+                elif gui_target is not None:
+                    observation_process(args, metadata, outgoing, errors, gui_target=gui_target)
+                else:
+                    observation_process(args, metadata, outgoing, errors)
             else:
                 result = subprocess.run(args, cwd=ROOT, env=environment(), check=False, stdin=subprocess.DEVNULL,
                                         stdout=outgoing, stderr=errors, timeout=timeout)
@@ -1198,7 +1206,9 @@ def run_json(*args: str, timeout: int = 30, role: str = "uia", gui_target=None, 
                     or value["passed"] is not True or value["source"] != source):
                 blocked("child.json_invalid")
         elif gui_target is not None:
-            if not valid_gui_binding(value, source, gui_target):
+            valid = (valid_product_gui_binding(value, source, gui_target, product_role) if product_role is not None
+                     else valid_gui_binding(value, source, gui_target))
+            if not valid:
                 metadata["observer_primitive"] = "snapshot.json.envelope"
                 blocked("child.json_invalid")
         elif set(value) != ({"schema", "source", "capture"} if args[8] == "--targeted-windows-worker"
@@ -1754,7 +1764,7 @@ def observer_path_overrides(base: Path) -> bool:
                          any(p.name.casefold().endswith("._pth") for directory in directories for p in directory.iterdir()))
 
 
-def observation_process(args, metadata: dict, outgoing, errors, *, gui_target=None) -> None:
+def observation_process(args, metadata: dict, outgoing, errors, *, gui_target=None, product_role=None) -> None:
     """Keep the proven owned-Popen lifecycle; verify the exact direct Python worker."""
     deadline = time.monotonic() + metadata["timeout_seconds"]
     barrier = observer_call("barrier.create", lambda: tempfile.TemporaryDirectory(prefix="costflow-observer-barrier-"))
@@ -1768,7 +1778,11 @@ def observation_process(args, metadata: dict, outgoing, errors, *, gui_target=No
         if gui_target is not None:
             if not valid_gui_target(gui_target) or len(args) != 13 or args[8] != "--observe-direct-baseline":
                 raise ValueError("Exact direct GUI target required")
-            env["COSTFLOW_OBSERVER_GUI_TARGET"] = json.dumps({"source": {"commit": args[-3], "tree": args[-1]}, "target": gui_target}, sort_keys=True)
+            request = {"source": {"commit": args[-3], "tree": args[-1]}, "target": gui_target}
+            if product_role is not None:
+                observer_require("snapshot.json.envelope", product_role in {"login", "splash"})
+                request["product_role"] = product_role
+            env["COSTFLOW_OBSERVER_GUI_TARGET"] = json.dumps(request, sort_keys=True)
         child = observer_call("worker.start", lambda: subprocess.Popen(
             args, cwd=ROOT, env=env, shell=False, stdin=subprocess.DEVNULL, stdout=outgoing, stderr=errors))
         _verify_observation_process(child, args, metadata, deadline, ready, ack, nonce)
@@ -2106,15 +2120,20 @@ def execute_window_observer(source: dict, *, selfcheck: bool = False, direct_bas
             raw_request = os.environ["COSTFLOW_OBSERVER_GUI_TARGET"]
             observer_require("snapshot.json.envelope", len(raw_request) <= 8192)
             request = observer_call("snapshot.json.envelope", lambda: json.loads(raw_request))
-            observer_require("snapshot.json.envelope", type(request) is dict and set(request) == {"source", "target"}
+            observer_require("snapshot.json.envelope", type(request) is dict
+                and set(request) in ({"source", "target"}, {"source", "target", "product_role"})
+                and ("product_role" not in request or type(request["product_role"]) is str
+                     and request["product_role"] in {"login", "splash"})
                 and request["source"] == source and valid_gui_target(request["target"]))
             target = request["target"]
             binding = hold_owned_handle(target["pid"], Path(target["path"]))
             primary = None
             try:
                 observer_require("owned.handle.binding", binding["identity"]["creation"] == target["native_creation_filetime"])
-                native_binding = bind_gui_target(target["hwnd"], target["pid"], (target["created"], Path(target["path"])),
-                    {"bytes": target["bytes"], "sha256": target["sha256"]}, binding, checks, deadline=deadline)
+                bind = bind_product_gui_target if "product_role" in request else bind_gui_target
+                options = {"product_role": request["product_role"]} if "product_role" in request else {}
+                native_binding = bind(target["hwnd"], target["pid"], (target["created"], Path(target["path"])),
+                    {"bytes": target["bytes"], "sha256": target["sha256"]}, binding, checks, deadline=deadline, **options)
             except Exception as exc:
                 primary = exc
                 raise
@@ -2127,10 +2146,13 @@ def execute_window_observer(source: dict, *, selfcheck: bool = False, direct_bas
                     record_observer_cleanup(primary, cleanup.code)
             observer_call("snapshot.source.after", lambda: selfcheck_source(source))
             observation_budget(deadline)
-            return {"schema": "costflow.bound_gui_target.v1", "source": source, "target": target,
+            result = {"schema": "costflow.bound_gui_target.v1", "source": source, "target": target,
                     "native_binding": list(native_binding), "bound": True,
                     "target_root_facts": {key: checks["guard.passive"]["conditions"][key] for key in TARGET_ROOT_FACTS},
                     "target_nonmodal_diagnostics": checks["guard.passive"]["target_nonmodal_diagnostics"]}
+            if "product_role" in request:
+                result.update(schema="costflow.bound_product_target.v1", product_role=request["product_role"])
+            return result
         stage = "snapshot-first"
         if context is not None:
             context["stage"] = stage
@@ -3681,6 +3703,26 @@ def valid_gui_binding(value, source, target, *, runtime=False):
             and re.fullmatch(r"[0-9a-f]{64}", native[2]) is not None)
 
 
+def valid_product_gui_binding(value, source, target, product_role, *, runtime=False):
+    """A separate product receipt; it never substitutes for the Qt fixture root."""
+    if (type(product_role) is not str or product_role not in {"login", "splash"}
+            or not valid_gui_target(target) or type(value) is not dict
+            or value.get("schema") != "costflow.bound_product_target.v1"
+            or value.get("product_role") != product_role):
+        return False
+    projected = {key: item for key, item in value.items() if key != "product_role"}
+    projected["schema"] = "costflow.bound_gui_target.v1"
+    if not valid_gui_binding(projected, source, target, runtime=runtime):
+        return False
+    facts = value["target_root_facts"]
+    diagnostic = value["target_nonmodal_diagnostics"]
+    properties = diagnostic["properties"]
+    return (diagnostic["unknown_property_error"] is False and diagnostic["property_errors"] == {}
+            and properties["window_pattern"] == "true"
+            and all(properties[key] in {"true", "false"} for key in ("is_modal", "is_dialog"))
+            and (product_role == "login" or facts["root_nonmodal"] is True))
+
+
 def gui_target_native_identity(hwnd, pid, identity, proof, binding, checks):
     from ctypes import wintypes
 
@@ -3740,6 +3782,35 @@ def bind_gui_target(hwnd, pid, identity, proof, binding, checks, *, deadline=Non
     default_desktop(checks)
     require_infrastructure(checks, "guard.session", context == desktop_context(), hwnd=hwnd, pid=pid)
 
+    return before
+
+
+def bind_product_gui_target(hwnd, pid, identity, proof, binding, checks, *, deadline, product_role):
+    if product_role == "login":
+        return bind_gui_target(hwnd, pid, identity, proof, binding, checks, deadline=deadline)
+    observer_require("snapshot.json.envelope", product_role == "splash")
+    default_desktop(checks)
+    context = desktop_context()
+    observer_require("owned.handle.binding", context.get("session_query_succeeded") is True
+        and context.get("session_id") == local_process_session(pid) == local_process_session(os.getpid())
+        and local_session_active(context.get("session_id")) is True and all(context.get(key) is True for key in
+        ("station_available", "station_is_winsta0", "thread_desktop_available", "thread_desktop_is_default")))
+    observer_require("owned.handle.binding", window_kind(hwnd, checks) == "shipping-splash")
+    before = gui_target_native_identity(hwnd, pid, identity, proof, binding, checks)
+    metadata = passive.native_window(hwnd, deadline=deadline)
+    uia = metadata.get("uia", {})
+    diagnostics = target_nonmodal_diagnostics(uia)
+    facts = {"root_read_succeeded": "error" not in metadata and "error" not in uia,
+             "root_owner_matches": metadata.get("root_owner_hwnd") == hwnd,
+             "root_parent_zero": metadata.get("parent_hwnd") == 0,
+             "root_is_window": uia.get("control_type_id") == 50032,
+             "root_nonmodal": diagnostics["root_nonmodal"],
+             "root_pid_matches": uia.get("pid") == pid, "root_hwnd_matches": uia.get("native_hwnd") == hwnd}
+    observer_require("owned.handle.binding", all(facts.values()))
+    checks["guard.passive"] = {"conditions": facts, "target_nonmodal_diagnostics": diagnostics}
+    observer_require("owned.handle.binding", before == gui_target_native_identity(hwnd, pid, identity, proof, binding, checks))
+    default_desktop(checks)
+    observer_require("owned.handle.binding", context == desktop_context())
     return before
 
 

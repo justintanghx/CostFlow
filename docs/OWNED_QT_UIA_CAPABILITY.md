@@ -122,3 +122,71 @@ unchanged. The old61713a Linux qualification remains attached only to its origin
 source/package; the new recovery packet retains its known incompatible old
 runtime reference and remains unqualified for actual recovery. shipping-observation
 remains historical and cannot supply product or capability acceptance.
+
+## Product matrix adapter preparation
+
+The separately reported native capability run 37702304196 used frozen source
+`6b04d69de340f57473b4175c8938b91d6d175ee5`: eleven checks and nine root facts
+passed, one InvokePattern changed the owned Qt counter from 0 to 1, cleanup was
+true and global input false. Its 158-second job proves the basic hosted UIA
+capability. It supplies no product installation, upgrade or native trust result.
+This preparation does not repeat that run.
+
+The product candidate remains 2.4.7-rc.1, commit
+`90d14165ca0aafc156b0bcae61abe34287daea6b`, tree
+`8cdbb2e4ddd1a68805b6fed635939a63f0b4f6c7`. The existing
+`functional_native_flow` has an explicit programmatic `owned-product` scope;
+the historical `full` and `shipping-observation` entrypoints retain their
+contracts. The old acquisition CLI does not enable this new scope.
+
+The small `cloud_windows_owned_product.py` adapter reuses the fixed winapp 0.7.0
+CLI and held-process machinery. Every read/action identifies an already bound
+PID/HWND and unique runtime control, with image/tool hashes and native creation
+time reread. A separate `costflow.bound_product_target.v1` child receipt binds
+the exact source, target and `login` or `splash` role. A known login may be its
+source-defined dialog; unknown root properties, extra owned roots and foreign
+target-linked windows still refuse. Splash roots must satisfy the existing
+shipping-splash class and nonmodal facts. There is no fixture-root or DPAPI
+receipt substitution, background UIA-body scan, desktop geometry/count equality,
+publisher exemption, global keyboard/mouse input or elevation.
+
+At action boundaries scalar HWND ownership and root/owner/parent PID links,
+held process identity, active Default desktop/session and security-process
+checks remain mandatory. An unresolved relation, UAC/SmartScreen process,
+unknown target popup, source/image/control drift, absent InvokePattern or
+expired deadline refuses. Tool hashes are checked after CLI execution as well
+as before it. Target observer children have integer timeouts of 1..15 seconds,
+bounded by the caller and the existing product batch deadline; less than one
+remaining second starts no child. The existing product batch budget is retained,
+independently of the basic capability probe's 100-second budget.
+
+| Matrix path | Required terminal facts |
+| --- | --- |
+| Candidate first install | Setup naturally exits 0, exact candidate inventory and owned remembered-login control, ordinary close 0. |
+| 2.4.6 setup upgrade | Exact baseline then candidate inventory, ordinary Setup exit 0, unchanged synthetic profile and same-user DPAPI readback. |
+| Application Update Now | Exactly one scoped InvokePattern, original GUI natural exit 0, verified updater ancestry/lifetime and exit 0, installed replacement, automatic restart descended from that updater. |
+| Cold startup | A fresh owned process, exact installed image and login control, natural close 0, unchanged synthetic profile/DPAPI readback. |
+
+A new v2 safe summary can assert `functional_passed=true` only after all fourteen
+existing matrix stages pass and owned cleanup completes naturally with no
+cleanup failure or forced stop. Formal trust and public release qualification
+remain false. A CLI receipt without application effect, reused PID, ambiguous
+control, missing restart or forced cleanup cannot satisfy that contract.
+
+This source is deliberately preparation-only. `PRODUCT_INPUT_BINDING_SHA256`
+is unset, so self-asserted candidate/version/expiry fields cannot start any
+native product. Activation requires a separately verified, newly valid immutable
+source-to-signed-input binding and corresponding strict intake preparation;
+there is no caller boolean override. The historical intake still binds its old
+product source and expired Signing material, and its normalized-source contract
+is not silently repurposed for this candidate. Assets expired at
+2026-10-07 10:28:57 UTC are unusable.
+
+The fixed updater source permits a visible progress surface, but no complete
+reviewed target/control contract for that surface is available here. Such an
+unknown visible updater window continues to block rather than being exempted.
+That exact contract is an additional activation prerequisite. Offline tests use
+actual Python child/JSON and CLI transport with synthetic lower Win32/COM facts,
+modeled matrix lifecycle and QtTest product logic; none constitutes a real
+Windows product, signature-trust or business pass. No new workflow, campaign,
+Signing input, artifact acquisition or external product run is provided.

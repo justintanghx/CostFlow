@@ -920,7 +920,56 @@ def native_flow_simulation(tmp_path, monkeypatch):
         mode[0] = chosen
         qa.functional_native_flow(context, packed, root, source, 0.0, stages, readings, scope=scope, diagnostic=diagnostic)
     return SimpleNamespace(run=run, stages=stages, launches=launches, probes=probes, processes=processes,
-        handles=handles, packed=packed, setup=setup, root=root, transition=transition, diagnostic=diagnostic)
+        handles=handles, packed=packed, setup=setup, root=root, transition=transition, diagnostic=diagnostic,
+        context=context, source=source)
+
+
+@pytest.mark.parametrize("mode", [None, "progress", "missing_restart", "parent_lifetime", "ui_preflight", "no-effect", "cleanup"])
+def test_owned_scope_reuses_matrix_and_rejects_missing_terminals(native_flow_simulation, monkeypatch, mode):
+    # Synthetic controller/Win32 integration only. The separate owned-product
+    # test module exercises actual driver -> child CLI -> JSON -> consumer.
+    from scripts import cloud_windows_owned_product as owned
+
+    sim = native_flow_simulation
+    sim.context.update(product_source=dict(owned.PRODUCT_SOURCE), input_binding_sha256="d"*64,
+                       valid_until_utc=(datetime.now(UTC)+timedelta(minutes=30)).isoformat())
+    monkeypatch.setattr(owned, "PRODUCT_INPUT_BINDING_SHA256", "d"*64)  # Test-only pin; published gate stays None.
+    monkeypatch.setattr(qa.cloud_dev, "check_source", lambda **_:None)
+    class Driver:
+        tool = Path("/synthetic/winapp.exe")
+        def __init__(self, *_):
+            pass
+        def check_tool(self):
+            pass
+        def uia(self, verb, pid, *args, **kwargs):
+            assert type(kwargs["window"]) is int
+            return qa.uia(verb,pid,*args,**kwargs)
+        def bind(self, hwnd,pid,identity,proof,binding,checks,**kwargs):
+            return historical.gui_target_native_identity(hwnd,pid,identity,proof,binding,checks)
+        def snapshot(self, checks, _tracked):
+            value = historical.observe_windows(checks, sim.source)
+            value["windows"] = {row["hwnd"]:row for row in value["windows"].values()}
+            value["relations"] = {hwnd:(hwnd,0,0,True) for hwnd in value["windows"]}
+            value["related_pids"] = {hwnd:{row["pid"]} for hwnd,row in value["windows"].items()}
+            value["security"] = {name:[] for name in historical.SECURITY_PROCESSES}
+            return value
+    monkeypatch.setattr(owned, "OwnedProductUIA", Driver)
+    if mode == "no-effect":
+        def no_effect(*_args,**kwargs):
+            if not kwargs.get("inspect_only"):
+                kwargs["on_invoked"]()
+        monkeypatch.setattr(qa,"invoke_functional_update",no_effect)
+    elif mode == "cleanup":
+        monkeypatch.setattr(historical,"close_owned_handle",lambda *_:(_ for _ in ()).throw(RuntimeError("synthetic close failed")))
+    if mode not in {None,"cleanup"}:
+        with pytest.raises(RuntimeError):
+            sim.run(mode,scope="owned-product")
+        assert sim.stages["profile_preserved"] == "not-executed"
+    else:
+        sim.run(scope="owned-product")
+        assert all(state=="passed" for name,state in sim.stages.items() if name!="cleanup")
+        assert (sim.stages["cleanup"] == "passed") == (mode is None)
+    assert all(p.returncode is not None for p in sim.launches)
 
 
 def test_full_fake_flow_reaches_three_install_paths_restart_and_one_profile(native_flow_simulation):
