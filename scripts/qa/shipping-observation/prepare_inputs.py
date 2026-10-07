@@ -12,7 +12,7 @@ from pathlib import Path
 
 BASE = Path(__file__).resolve().parent
 ROOT = BASE / 'frozen-materials'  # Portable local bundle; hashes below authenticate these files.
-BRANCH = 'qa-shipping-observed-unqualified-20261007-v9'
+BRANCH = 'qa-shipping-observed-unqualified-20261007-v10'
 CONSUMED_BRANCHES = {'qa-shipping-observed-unqualified-20261006-v1',
                      'qa-shipping-observed-unqualified-20261007-v2',
                      'qa-shipping-observed-unqualified-20261007-v3',
@@ -20,7 +20,8 @@ CONSUMED_BRANCHES = {'qa-shipping-observed-unqualified-20261006-v1',
                      'qa-shipping-observed-unqualified-20261007-v5',
                      'qa-shipping-observed-unqualified-20261007-v6',
                      'qa-shipping-observed-unqualified-20261007-v7',
-                     'qa-shipping-observed-unqualified-20261007-v8'}
+                     'qa-shipping-observed-unqualified-20261007-v8',
+                     'qa-shipping-observed-unqualified-20261007-v9'}
 V1_PENDING_CHARGE_ID = 'consumed-v1-pending-official-charge-37560214001'
 V2_PENDING_CHARGE_ID = 'consumed-v2-pending-official-charge-37562285388'
 V3_PENDING_CHARGE_ID = 'consumed-v3-pending-official-charge-37564573983'
@@ -31,6 +32,8 @@ V7_PENDING_CHARGE_ID = 'consumed-v7-pending-official-charge-37582703968'
 # Frozen parent-approved retained ledger. Release/change requires an explicit
 # parent-confirmed update before any new intent; omission in a form is refused.
 REQUIRED_EXISTING_RESERVATIONS = {
+    'approved-background-second-attempt-20261007': 40,
+    'consumed-v9-pending-official-charge-37599327693': 14,
     'consumed-v8-pending-official-charge-37587065078': 12,
     'consumed-linux-success-24s-pending-official-charge-20261007': 1,
     V7_PENDING_CHARGE_ID: 6,  # User-approved temporary unattributed reserve after terminal v7; not official charge.
@@ -45,8 +48,8 @@ REQUIRED_EXISTING_RESERVATIONS = {
 }
 HEAD = None  # Fill the new verified installed HEAD during slow preparation, then freeze this checker before refreshing finance.
 MAIN = '181cc0703fece4a6dbe187c068a3945497b437bc'
-TEMPLATE = 'f7cbbdb47ccae8316dc60686883c086a954fc749abfc06432781fdb2a5a297cd'
-ARTIFACT_FLOOR = 470101833
+TEMPLATE = '60420f310742427f9307afe0d758fad8c75c3f8985429539e09e9a4ed2d4734c'
+ARTIFACT_FLOOR = 470103957
 INTENT = BASE / 'manual-ui-once-intent.json'
 
 
@@ -67,7 +70,7 @@ def encode(value):
 def load_materials():
     engine_path = ROOT / 'scripts/cloud_shipping_admission.py'
     plan_raw = (ROOT / 'scripts/qa/shipping-observation/dispatch-plan.json').read_bytes()
-    require(sha(plan_raw) == 'dc2cc750c7ebdc363bd7a721bb1f2b2390b4ab992d86d253d98ab5fcf516098d', 'plan-drift')
+    require(sha(plan_raw) == '6882e0ee98d3c37c2983c795b041eecc1d1c93707a2645b29bd3017a7ab7d109', 'plan-drift')
     require(sha(engine_path.read_bytes()) == '79859ff8ad00e7f62dd2c2d939ea80f2520f95bdd3ae2e19ed4085bb16d284bd', 'engine-drift')
     require(sha((ROOT / 'scripts/qa/shipping-observation/signing-shipping-dispatch-only.yml').read_bytes()) == TEMPLATE, 'template-drift')
     spec = importlib.util.spec_from_file_location('frozen_admission_engine', engine_path)

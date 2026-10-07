@@ -62,6 +62,16 @@
       "reservation_id": "consumed-linux-success-24s-pending-official-charge-20261007",
       "free_units": 1,
       "purpose": "approved-existing-work"
+    },
+    {
+      "reservation_id": "consumed-v9-pending-official-charge-37599327693",
+      "free_units": 14,
+      "purpose": "approved-existing-work"
+    },
+    {
+      "reservation_id": "approved-background-second-attempt-20261007",
+      "free_units": 40,
+      "purpose": "approved-existing-work"
     }
   ],
   "signing_44_covered_by_reservation_ids": [

@@ -386,17 +386,17 @@ def test_static_template_uses_identical_admission_engine_before_checkout(prepare
     assert 'refs/tags/' not in guard and 'github.workflow_sha == github.sha' in guard
 
 
-def test_v9_pins_observer_diagnostics_and_preserves_complete_consumed_ledger(prepared):
+def test_v10_pins_background_components_and_preserves_complete_consumed_ledger(prepared):
     plan = prepared.plan
-    assert qa.BRANCH == 'qa-shipping-observed-unqualified-20261007-v9'
+    assert qa.BRANCH == 'qa-shipping-observed-unqualified-20261007-v10'
     controls = plan['controls']
     workflow = yaml.load(prepared.template, Loader=yaml.BaseLoader)
     env = workflow['jobs']['observed_unqualified']['env']
     assert workflow['concurrency']['group'] == 'costflow-' + qa.BRANCH.removeprefix('qa-')
     assert env['FROZEN_SOURCE_SHA'] == controls['commit'] and env['FROZEN_SOURCE_TREE'] == controls['tree']
     diagnostic_commit = '68acd28b14f438219d27017eb4775cf1c0d3cdbd'
-    assert controls['commit'] == '4cf74409c33533a66beb0415a653dde3b2e537f1'
-    assert controls['tree'] == '7d1f46cd50b64151e7c313509d14b1a12cbcaf27'
+    assert controls['commit'] == 'a07083f9275605bcd8255b79ded4334518ca0092'
+    assert controls['tree'] == 'd94435214182b07e9651479b5c1716b29eff750f'
     ledger = plan['retained_ledger_preparation']
     units = {entry['reservation_id']: entry['free_units'] for entry in ledger['entries']}
     assert units == {'approved-existing-other-reservations-20261006': 252.7,
@@ -409,11 +409,20 @@ def test_v9_pins_observer_diagnostics_and_preserves_complete_consumed_ledger(pre
         'consumed-v6-pending-official-charge-37579063865': 8,
         'consumed-v7-pending-official-charge-37582703968': 6,
         'consumed-v8-pending-official-charge-37587065078': 12,
-        'consumed-linux-success-24s-pending-official-charge-20261007': 1}
-    assert math.fsum(units.values()) == plan['admission_policy']['existing_reservations_floor_units'] == 349.7
+        'consumed-linux-success-24s-pending-official-charge-20261007': 1,
+        'consumed-v9-pending-official-charge-37599327693': 14,
+        'approved-background-second-attempt-20261007': 40}
+    assert math.fsum(units.values()) == plan['admission_policy']['existing_reservations_floor_units'] == 403.7
     assert ledger['new_observation_units_reserved_once'] == 40
-    assert ledger['total_units_including_new_observation'] == 389.7
-    assert ledger['artifact_cumulative_floor_bytes'] == 470101833
+    assert ledger['total_units_including_new_observation'] == 443.7
+    assert ledger['artifact_cumulative_floor_bytes'] == 470103957
+    authorization = plan['future_observation_authorization']
+    assert authorization['maximum_attempts'] == 2
+    assert authorization['windows_minutes_per_attempt_cap'] == 20
+    assert authorization['total_free_units_cap'] == 80
+    assert authorization['executed_attempts'] == 0
+    assert authorization['second_campaign'] is None and authorization['second_intent'] is None
+    assert authorization['automatic_second_attempt_allowed'] is False
     assert plan['consumed_v4_observation']['new_artifact_bytes'] == 940
     assert plan['consumed_v4_observation']['repeat_or_branch_update_allowed'] is False
     assert plan['diagnostic_goal']['source_fix_commit'] == diagnostic_commit
@@ -448,10 +457,23 @@ def test_v9_pins_observer_diagnostics_and_preserves_complete_consumed_ledger(pre
     assert plan['same_operator_admission']['existing_runner_maximum_age_seconds'] == 300
     assert plan['same_operator_admission']['same_v5_resubmission_supported'] is False
 
-    assert plan['diagnostic_goal']['observer_projection_fix_commit'] == controls['commit']
+    assert plan['diagnostic_goal']['observer_projection_fix_commit'] == '4cf74409c33533a66beb0415a653dde3b2e537f1'
+    assert plan['diagnostic_goal']['background_component_fix_commit'] == controls['commit']
+    assert plan['diagnostic_goal']['background_component_fix_tree'] == controls['tree']
+    assert plan['diagnostic_goal']['background_fields'] == ['background_candidate', 'failed_component', 'background_property_errors', 'background_error']
+    assert plan['diagnostic_goal']['background_component_count'] == 89
+    assert plan['diagnostic_goal']['legal_policy_component_coverage_count'] == 76
+    assert plan['diagnostic_goal']['upstream_or_short_circuit_unreachable_count'] == 13
+    assert plan['diagnostic_goal']['all_helper_inner_disjuncts_independently_covered'] is False
+    assert plan['diagnostic_goal']['actual_windows_root_cause'] == 'unknown'
     assert plan['diagnostic_goal']['stage_count'] == 12
     assert plan['diagnostic_goal']['observer_primitive_count'] == 565
-    assert plan['diagnostic_goal']['actual_v9_Windows_executed'] is False
+    assert plan['diagnostic_goal']['actual_v9_Windows_executed'] is True
+    assert plan['diagnostic_goal']['actual_v10_Windows_executed'] is False
+    assert plan['consumed_v9_observation']['run_id'] == 37599327693
+    assert plan['consumed_v9_observation']['job_id'] == 112719568160
+    assert plan['consumed_v9_observation']['new_artifact_bytes'] is None
+    assert plan['same_operator_admission']['same_v9_resubmission_supported'] is False
     assert plan['same_operator_admission']['same_v8_resubmission_supported'] is False
     assert plan['consumed_v8_observation']['historical_failure'] == {'historical_infrastructure': 'guard.new_owner', 'state': 'failed'}
     assert plan['consumed_v8_observation']['new_artifact_bytes'] == 1505
@@ -479,7 +501,7 @@ def same_operator_checker(prepared, tmp_path):
     clock_module = SimpleNamespace(datetime=Clock, UTC=dt.UTC, timedelta=dt.timedelta)
     helper.dt = engine.dt = clock_module
     form = {'checked_utc': (now[0] - dt.timedelta(seconds=10)).isoformat().replace('+00:00', 'Z'),
-        'fresh_free_units_remaining': 521.7, 'artifact_existing_bytes': 470101833,
+        'fresh_free_units_remaining': 521.7, 'artifact_existing_bytes': 470103957,
         'official_billable_usd': 0, 'official_budget_usd': 0, 'official_stop_usage': 'Yes',
         'owner_reviewed': True, 'old_signing_triggers_disjoint': True,
         'approved_existing_reservations': prepared.plan['retained_ledger_preparation']['entries'],
@@ -516,7 +538,7 @@ def test_same_operator_emits_exact_inputs_after_intent_fsync(same_operator_check
     assert result['intent_sha256'] == hashlib.sha256(c.helper.INTENT.read_bytes()).hexdigest()
     assert result['ui_submission_observed'] is False and result['control_qualified'] is False
     value = c.engine.validate(raw, c.now[0], c.policy)
-    assert math.fsum(row['free_units'] for row in value['reservation_ledger']['entries']) == 389.7
+    assert math.fsum(row['free_units'] for row in value['reservation_ledger']['entries']) == 443.7
 
 
 @pytest.mark.parametrize('age', [-1, 30, 300, 301])
@@ -898,3 +920,40 @@ def test_same_operator_cannot_carry_consumed_v7_campaign_as_an_existing_forty(sa
     with pytest.raises(RuntimeError, match='existing-ledger-must-exclude-this-observation'):
         c.run()
     assert not capsys.readouterr().out and not c.helper.INTENT.exists()
+
+
+@pytest.mark.parametrize('mutation', ['missing', 'old-forty', 'consumed-campaign-id'])
+def test_same_operator_v10_retains_v9_fourteen_without_old_reserve(same_operator_checker, mutation):
+    c = same_operator_checker
+    entries = c.form['approved_existing_reservations']
+    entry = next(row for row in entries if row['reservation_id'] == 'consumed-v9-pending-official-charge-37599327693')
+    expected = 'frozen-retained-ledger-missing-or-changed'
+    if mutation == 'missing':
+        entry['reservation_id'] = 'synthetic-replacement-cannot-release-v9'
+    elif mutation == 'old-forty':
+        entry['free_units'] = 40
+    else:
+        entry['reservation_id'] = 'qa-shipping-observed-unqualified-20261007-v9'
+        expected = 'existing-ledger-must-exclude-this-observation'
+    c.official.write_text(json.dumps(c.form))
+    with pytest.raises(RuntimeError, match=expected):
+        c.run()
+    assert not c.helper.INTENT.exists()
+    assert not (c.helper.BASE / 'resource_admission.json').exists()
+
+
+@pytest.mark.parametrize('mutation', ['missing', 'lowered'])
+def test_same_operator_v10_cannot_release_second_attempt_reserve(same_operator_checker, mutation):
+    c = same_operator_checker
+    entries = c.form['approved_existing_reservations']
+    entry = next(row for row in entries if row['reservation_id'] == 'approved-background-second-attempt-20261007')
+    if mutation == 'missing':
+        entry['reservation_id'] = 'synthetic-substitute-cannot-release-second'
+    else:
+        entry['free_units'] = 39
+        entries.append({'reservation_id': 'synthetic-one-unit-compensation', 'free_units': 1, 'purpose': 'approved-existing-work'})
+    c.official.write_text(json.dumps(c.form))
+    with pytest.raises(RuntimeError, match='frozen-retained-ledger-missing-or-changed'):
+        c.run()
+    assert not c.helper.INTENT.exists()
+    assert not (c.helper.BASE / 'resource_admission.json').exists()

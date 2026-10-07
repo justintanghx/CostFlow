@@ -1,15 +1,15 @@
 {
   "schema": "costflow.shipping_observation_dispatch_plan.v2",
-  "status": "prepared v9 fixed observer diagnostics only; no Signing installation or execution; actual head/fresh official readback pending",
+  "status": "prepared v10 fixed background component diagnostics only; no Signing installation or execution; actual head/fresh official readback pending",
   "controls": {
     "acquisition_entrypoint": "scripts/cloud_release_assets.py",
-    "commit": "4cf74409c33533a66beb0415a653dde3b2e537f1",
+    "commit": "a07083f9275605bcd8255b79ded4334518ca0092",
     "entrypoint": "scripts/cloud_windows_acceptance.py",
     "material_commit_may_advance_without_repinning_controls": true,
     "qualification_scope": "shipping-observation",
-    "ref": "refs/heads/cloud/windows-stage-diagnostics-v9-preparation-20261007",
+    "ref": "refs/heads/cloud/windows-background-diagnostics-v10-preparation-20261007",
     "repository": "justintanghx/CostFlow",
-    "tree": "7d1f46cd50b64151e7c313509d14b1a12cbcaf27"
+    "tree": "d94435214182b07e9651479b5c1716b29eff750f"
   },
   "frozen_existing_inputs": {
     "Signing_attempt": 1,
@@ -100,11 +100,11 @@
     "destination_repository": "justintanghx/CostFlow-Signing",
     "destination_path": ".github/workflows/cloud-signing-prepared.yml",
     "registered_workflow_id": 373900761,
-    "sha256": "f7cbbdb47ccae8316dc60686883c086a954fc749abfc06432781fdb2a5a297cd",
-    "bytes": 19433,
+    "sha256": "60420f310742427f9307afe0d758fad8c75c3f8985429539e09e9a4ed2d4734c",
+    "bytes": 19498,
     "ref_type": "branch",
-    "ref_name": "qa-shipping-observed-unqualified-20261007-v9",
-    "ref": "refs/heads/qa-shipping-observed-unqualified-20261007-v9"
+    "ref_name": "qa-shipping-observed-unqualified-20261007-v10",
+    "ref": "refs/heads/qa-shipping-observed-unqualified-20261007-v10"
   },
   "admission_engine": {
     "path": "scripts/cloud_shipping_admission.py",
@@ -118,9 +118,9 @@
     "artifact_reserve_bytes": 2097152,
     "artifact_expiry_utc": "2026-10-07T10:28:57Z",
     "owner_login": "justintanghx",
-    "observation_reservation_id": "qa-shipping-observed-unqualified-20261007-v9",
-    "existing_reservations_floor_units": 349.7,
-    "review_scope": "2026-10-07 v9 preparation only; fresh reviewed budget and new one-shot intent required",
+    "observation_reservation_id": "qa-shipping-observed-unqualified-20261007-v10",
+    "existing_reservations_floor_units": 403.7,
+    "review_scope": "2026-10-07 v10 preparation only; fresh reviewed budget and new one-shot intent required; approved two-attempt cap, second attempt separately frozen",
     "fixed_fields": {
       "artifact_cumulative_cap_bytes": 486539264,
       "incremental_monetary_budget_usd": 0,
@@ -143,7 +143,7 @@
     "resource_admission_json",
     "resource_admission_sha256"
   ],
-  "registration": "same registered ID/path; new v9 branch not installed or dispatched",
+  "registration": "same registered ID/path; new v10 branch not installed or dispatched",
   "permissions": {
     "control": [
       "Signing Actions read/write",
@@ -247,11 +247,21 @@
         "reservation_id": "consumed-linux-success-24s-pending-official-charge-20261007",
         "free_units": 1,
         "purpose": "approved-existing-work"
+      },
+      {
+        "reservation_id": "consumed-v9-pending-official-charge-37599327693",
+        "free_units": 14,
+        "purpose": "approved-existing-work"
+      },
+      {
+        "reservation_id": "approved-background-second-attempt-20261007",
+        "free_units": 40,
+        "purpose": "approved-existing-work"
       }
     ],
     "new_observation_units_reserved_once": 40,
-    "total_units_including_new_observation": 389.7,
-    "artifact_cumulative_floor_bytes": 470101833,
+    "total_units_including_new_observation": 443.7,
+    "artifact_cumulative_floor_bytes": 470103957,
     "consumed_v1_v2_v3_new_artifact_bytes": 0,
     "actual_head_and_fresh_budget_pending": true,
     "consumed_v4_new_artifact_bytes": 940,
@@ -279,7 +289,7 @@
     ],
     "public_field": "payload_readback_diagnostic",
     "unknown_failure_code": "operation-failed",
-    "goal": "Project existing fixed observer reasons for every major stage, especially guard.new_owner; no actual Windows root cause or functional repair claim.",
+    "goal": "Project evaluated fixed background candidate/component/property-error/error diagnostics without additional native reads; actual Windows root cause and source functional result remain unknown.",
     "root_cause_fix_claimed": false,
     "observed_checker_not_relaxed": true,
     "blocked_payload_diagnostic_does_not_qualify_functional_or_shipping_success": true,
@@ -356,9 +366,24 @@
     "preparation_fixed_code_count": 116,
     "unknown_observer_enum": "unknown",
     "unknown_numeric": null,
-    "actual_v9_Windows_executed": false,
+    "actual_v9_Windows_executed": true,
     "actual_v8_observer_primitive_obtained": false,
-    "previous_normalized_fix_real_v8_payload_and_pack_passed": true
+    "previous_normalized_fix_real_v8_payload_and_pack_passed": true,
+    "actual_v10_Windows_executed": false,
+    "background_component_fix_commit": "a07083f9275605bcd8255b79ded4334518ca0092",
+    "background_component_fix_tree": "d94435214182b07e9651479b5c1716b29eff750f",
+    "background_fields": [
+      "background_candidate",
+      "failed_component",
+      "background_property_errors",
+      "background_error"
+    ],
+    "background_component_count": 89,
+    "legal_policy_component_coverage_count": 76,
+    "upstream_or_short_circuit_unreachable_count": 13,
+    "all_helper_inner_disjuncts_independently_covered": false,
+    "actual_windows_root_cause": "unknown",
+    "source_functional_result": "unknown"
   },
   "consumed_v5_observation": {
     "ref": "refs/heads/qa-shipping-observed-unqualified-20261007-v5",
@@ -403,7 +428,8 @@
     "same_v6_resubmission_supported": false,
     "no_complete_product_fix_claim": true,
     "same_v7_resubmission_supported": false,
-    "same_v8_resubmission_supported": false
+    "same_v8_resubmission_supported": false,
+    "same_v9_resubmission_supported": false
   },
   "consumed_v6_observation": {
     "ref": "refs/heads/qa-shipping-observed-unqualified-20261007-v6",
@@ -508,5 +534,38 @@
     "official_actual_charge_units": null,
     "repeat_allowed": false,
     "reserve_basis": "user-approved conservative one unit replaces the prior ten; no second ten or prior forty retained"
+  },
+  "consumed_v9_observation": {
+    "ref": "refs/heads/qa-shipping-observed-unqualified-20261007-v9",
+    "run_id": 37599327693,
+    "job_id": 112719568160,
+    "evidence_source": "user-reported terminal observation; no new Actions/API read",
+    "total_seconds": 402,
+    "job_seconds": 397,
+    "observer_primitive": "passive.role.operation",
+    "exception_kind": "RuntimeError",
+    "conditions": {
+      "owner_tracked": false
+    },
+    "actual_root_cause": "unknown",
+    "pending_unattributed_reserve_units": 14,
+    "official_actual_charge_units": null,
+    "new_artifact_bytes": null,
+    "new_artifact_bytes_status": "not supplied; cumulative floor only, not inferred",
+    "repeat_or_branch_update_allowed": false
+  },
+  "future_observation_authorization": {
+    "authority": "user-approved maximum two further attempts; conservative reservation, not official charge",
+    "maximum_attempts": 2,
+    "windows_minutes_per_attempt_cap": 20,
+    "total_free_units_cap": 80,
+    "incremental_monetary_budget_usd": 0,
+    "executed_attempts": 0,
+    "second_campaign": null,
+    "second_intent": null,
+    "automatic_second_attempt_allowed": false,
+    "second_reservation_id": "approved-background-second-attempt-20261007",
+    "second_free_units": 40,
+    "old_campaigns_or_intents_modified": false
   }
 }
