@@ -4,8 +4,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
 
 WORKDIR /app
-COPY business_api/requirements.txt /app/requirements.txt
-RUN pip install --no-cache-dir -r /app/requirements.txt
+COPY business_api/requirements.txt business_api/requirements.lock /app/
+RUN python -m pip install --no-cache-dir --require-hashes --only-binary=:all: -r /app/requirements.lock
 
 # Source identity must not invalidate the unchanged dependency layer.
 ARG COSTFLOW_SOURCE_COMMIT=""

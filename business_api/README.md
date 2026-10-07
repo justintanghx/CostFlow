@@ -205,3 +205,44 @@ The 2.2.2 desktop must fail closed when the session or manifest cannot be
 validated. It may not display unverified business cache data or fall back to a
 local business write. Edits go through this API with an expected granular
 revision; the API rejects stale writes before accepting a mutation.
+
+
+## Hash-locked Business dependency preparation
+
+The ten direct requirements remain byte-for-byte unchanged. `requirements.constraints`
+selects 35 compatible versions from the frozen application `cloud-dev.lock`; that
+application lock is not copied into the Docker context. `requirements.lock` contains
+the complete exact, hash-bound closure, including standard uvicorn and psycopg binary/
+pool extras and platform markers (35 distributions, 34 active on Linux CPython).
+All generated package/version/hash sets are subsets of that frozen lock.
+
+`requirements.lock.json` binds input/constraint/lock SHA256, uv0.12.19 and official
+PyPI generation source. Business targets Linux amd64 **CPython3.13.16**, as observed
+in the existing partial startup record; Admin/AI still target **3.12.15**. The partial
+startup package list is not a complete lock. No dependency version was upgraded.
+
+From repository root, regenerate only after explicit review of input/constraint changes:
+
+```sh
+uv --cache-dir /tmp/costflow-service-lock-cache-20261007 pip compile business_api/requirements.txt --constraint business_api/requirements.constraints --universal --python-version 3.13.16 --generate-hashes --only-binary :all: --index-url https://pypi.org/simple --no-python-downloads --no-config --output-file business_api/requirements.lock
+```
+
+The Dockerfile preserves FROM and source ARG/ENV/LABEL order, the dependency layer
+before source identity and source copies, both Business/costflow contexts and CMD.
+Projection and retention retain the same Business image and existing entry modules.
+The application seven-input manifest, historical runtime reference and receipts are
+unchanged; this changed Dockerfile intentionally returns `artifact_changed` against
+the old artifact binding. Historical native/base/image qualification is not inherited.
+
+[Bounded development verification and retained failure](requirements.lock.validation.json):
+8 Business lock/mutation/extras/Docker/reference contracts passed; 3 explicit service
+target checks passed (including rejection of the Admin Python target for Business).
+A new owned venv on existing CPython3.13.7/x86_64 installed the original lock with
+require-hashes and wheel-only flags (exit0), pip check passed, all34 active versions
+matched, and actual Business/projection/retention entries imported (exit0). The first
+import command used a nonexistent projection module name and failed; that command
+error was retained, corrected to `business_api.compute_projection_jobs`, and only the
+source import was repeated. All owned venv/scratch files were individually inventoried
+and removed. No shipping3.13.16 runtime acquisition was attempted. These observations
+prove development compatibility only, not a Docker build, base image, real worker/DB
+execution, full product gate or native ten-service qualification.

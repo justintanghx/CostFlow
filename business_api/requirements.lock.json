@@ -1,0 +1,70 @@
+{
+  "schema": "costflow.service_dependency_lock.v1",
+  "service": "business_api",
+  "target": {
+    "os": "linux",
+    "architecture": "amd64",
+    "implementation": "CPython",
+    "python": "3.13.16"
+  },
+  "generator": {
+    "name": "uv",
+    "version": "0.12.19",
+    "executable_sha256": "242e462a63f5a3c0421d68557006193ecbfb61321cba0fe8542213ac62d92563",
+    "index": "https://pypi.org/simple",
+    "resolution": "universal; platform markers retained; wheel-only metadata resolution",
+    "requested_python": "3.13.16",
+    "target_installation_verified": false
+  },
+  "sha256": {
+    "requirements.txt": "bc800778d7fd3dbbbf7d534428e6dc4f5696a2072ed5a0e5616691c7f9e5c1b1",
+    "requirements.constraints": "3112006697b4a4ed233941e54932df60bfca761b5769fc129db7a867ee3bb347",
+    "requirements.lock": "9bc894785d8c235e56d50ef5da78982e6d4aa7dc3da6d35d93835c9bac07fc5a"
+  },
+  "packages": {
+    "annotated-types": "0.8.0",
+    "anyio": "4.15.1",
+    "certifi": "2026.7.22",
+    "click": "8.5.0",
+    "colorama": "0.4.6",
+    "et-xmlfile": "2.0.0",
+    "fastapi": "0.115.6",
+    "h11": "0.16.0",
+    "httpcore": "1.0.9",
+    "httptools": "0.8.0",
+    "httpx": "0.28.1",
+    "idna": "3.20",
+    "numpy": "2.5.3",
+    "openpyxl": "3.1.5",
+    "orjson": "3.12.0",
+    "pandas": "2.2.3",
+    "psycopg": "3.2.3",
+    "psycopg-binary": "3.2.3",
+    "psycopg-pool": "3.3.3",
+    "pydantic": "2.10.4",
+    "pydantic-core": "2.27.2",
+    "python-dateutil": "2.9.0.post0",
+    "python-dotenv": "1.2.3",
+    "python-multipart": "0.0.20",
+    "pytz": "2026.4",
+    "pyyaml": "6.0.3",
+    "rapidfuzz": "3.14.5",
+    "six": "1.17.0",
+    "starlette": "0.41.3",
+    "typing-extensions": "4.16.0",
+    "tzdata": "2026.4",
+    "uvicorn": "0.34.0",
+    "uvloop": "0.22.1",
+    "watchfiles": "1.3.0",
+    "websockets": "15.0.1"
+  },
+  "provenance": {
+    "constraint_source": "requirements/cloud-dev.lock",
+    "constraint_source_sha256": "f9b3e560dcd1f62a1ddde8c8f61447a1dd33944b3c9725b8a3e249fa19163477",
+    "target_source": "docs/rehearsal/synthetic-staging-startup-20261005/startup.evidence.json",
+    "target_source_sha256": "26ebd3a7004a3d8377807c403b9b6b4be0bac941b8fe7c39e8a9676d21cee039",
+    "partial_startup_inventory_is_not_a_lock": true,
+    "development_runtime": "CPython 3.13.7; not target shipping runtime",
+    "qualification": "Preparation only; no Docker base/build or native ten-service qualification; historical reference/receipt not refreshed"
+  }
+}
