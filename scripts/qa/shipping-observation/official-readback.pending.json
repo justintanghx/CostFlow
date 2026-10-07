@@ -52,6 +52,16 @@
       "reservation_id": "consumed-v7-pending-official-charge-37582703968",
       "free_units": 6,
       "purpose": "approved-existing-work"
+    },
+    {
+      "reservation_id": "consumed-v8-pending-official-charge-37587065078",
+      "free_units": 12,
+      "purpose": "approved-existing-work"
+    },
+    {
+      "reservation_id": "consumed-linux-success-24s-pending-official-charge-20261007",
+      "free_units": 1,
+      "purpose": "approved-existing-work"
     }
   ],
   "signing_44_covered_by_reservation_ids": [

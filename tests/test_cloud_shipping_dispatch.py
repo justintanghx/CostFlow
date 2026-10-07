@@ -386,17 +386,17 @@ def test_static_template_uses_identical_admission_engine_before_checkout(prepare
     assert 'refs/tags/' not in guard and 'github.workflow_sha == github.sha' in guard
 
 
-def test_v8_pins_normalized_source_fix_and_preserves_complete_consumed_ledger(prepared):
+def test_v9_pins_observer_diagnostics_and_preserves_complete_consumed_ledger(prepared):
     plan = prepared.plan
-    assert qa.BRANCH == 'qa-shipping-observed-unqualified-20261007-v8'
+    assert qa.BRANCH == 'qa-shipping-observed-unqualified-20261007-v9'
     controls = plan['controls']
     workflow = yaml.load(prepared.template, Loader=yaml.BaseLoader)
     env = workflow['jobs']['observed_unqualified']['env']
     assert workflow['concurrency']['group'] == 'costflow-' + qa.BRANCH.removeprefix('qa-')
     assert env['FROZEN_SOURCE_SHA'] == controls['commit'] and env['FROZEN_SOURCE_TREE'] == controls['tree']
     diagnostic_commit = '68acd28b14f438219d27017eb4775cf1c0d3cdbd'
-    assert controls['commit'] == 'df94d805876e97a8a7213353871e989175dda5ff'
-    assert controls['tree'] == 'd919603608f4575e32dd29c2ef9365fe3b5d1d70'
+    assert controls['commit'] == '4cf74409c33533a66beb0415a653dde3b2e537f1'
+    assert controls['tree'] == '7d1f46cd50b64151e7c313509d14b1a12cbcaf27'
     ledger = plan['retained_ledger_preparation']
     units = {entry['reservation_id']: entry['free_units'] for entry in ledger['entries']}
     assert units == {'approved-existing-other-reservations-20261006': 252.7,
@@ -407,19 +407,21 @@ def test_v8_pins_normalized_source_fix_and_preserves_complete_consumed_ledger(pr
         'consumed-v4-pending-official-charge-37567103511': 8,
         'consumed-v5-reserve-pending-official-charge-37573988089': 2,
         'consumed-v6-pending-official-charge-37579063865': 8,
-        'consumed-v7-pending-official-charge-37582703968': 6}
-    assert math.fsum(units.values()) == plan['admission_policy']['existing_reservations_floor_units'] == 336.7
+        'consumed-v7-pending-official-charge-37582703968': 6,
+        'consumed-v8-pending-official-charge-37587065078': 12,
+        'consumed-linux-success-24s-pending-official-charge-20261007': 1}
+    assert math.fsum(units.values()) == plan['admission_policy']['existing_reservations_floor_units'] == 349.7
     assert ledger['new_observation_units_reserved_once'] == 40
-    assert ledger['total_units_including_new_observation'] == 376.7
-    assert ledger['artifact_cumulative_floor_bytes'] == 470098512
+    assert ledger['total_units_including_new_observation'] == 389.7
+    assert ledger['artifact_cumulative_floor_bytes'] == 470101833
     assert plan['consumed_v4_observation']['new_artifact_bytes'] == 940
     assert plan['consumed_v4_observation']['repeat_or_branch_update_allowed'] is False
     assert plan['diagnostic_goal']['source_fix_commit'] == diagnostic_commit
-    assert plan['diagnostic_goal']['root_cause_fix_claimed'] is True
-    assert plan['diagnostic_goal']['root_cause_fix_scope'] == 'RB05-03 normalized_input source projection only'
+    assert plan['diagnostic_goal']['root_cause_fix_claimed'] is False
+    assert plan['diagnostic_goal']['root_cause_fix_scope'] is None
     assert plan['diagnostic_goal']['complete_pipeline_or_product_fix_claimed'] is False
     assert plan['diagnostic_goal']['actual_v8_Windows_reverified'] is False
-    assert plan['diagnostic_goal']['normalized_source_contract_fix_commit'] == controls['commit']
+    assert plan['diagnostic_goal']['normalized_source_contract_fix_commit'] == 'df94d805876e97a8a7213353871e989175dda5ff'
     producer = plan['diagnostic_goal']['producer_contract_evidence']
     assert producer['Signing_commit'] == 'babb3fda020b33530317882a6459a8e2d353383e'
     assert producer['original_controller_raw_hash_verified'] is False
@@ -429,7 +431,7 @@ def test_v8_pins_normalized_source_fix_and_preserves_complete_consumed_ledger(pr
     assert plan['consumed_v5_observation']['pending_unattributed_reserve_units'] == 2
     assert plan['consumed_v5_observation']['official_actual_charge_units'] is None
     assert plan['consumed_v5_observation']['repeat_or_branch_update_allowed'] is False
-    assert plan['diagnostic_goal']['receipt_predicate_fix_commit'] == controls['commit']
+    assert plan['diagnostic_goal']['receipt_predicate_fix_commit'] == 'df94d805876e97a8a7213353871e989175dda5ff'
     assert plan['diagnostic_goal']['receipt_predicate_count'] == 37
     assert plan['diagnostic_goal']['fixed_predicate_role_failure_code_count'] == 97
     assert plan['consumed_v6_observation']['new_artifact_bytes'] == 981
@@ -445,6 +447,16 @@ def test_v8_pins_normalized_source_fix_and_preserves_complete_consumed_ledger(pr
     assert plan['same_operator_admission']['same_v7_resubmission_supported'] is False
     assert plan['same_operator_admission']['existing_runner_maximum_age_seconds'] == 300
     assert plan['same_operator_admission']['same_v5_resubmission_supported'] is False
+
+    assert plan['diagnostic_goal']['observer_projection_fix_commit'] == controls['commit']
+    assert plan['diagnostic_goal']['stage_count'] == 12
+    assert plan['diagnostic_goal']['observer_primitive_count'] == 565
+    assert plan['diagnostic_goal']['actual_v9_Windows_executed'] is False
+    assert plan['same_operator_admission']['same_v8_resubmission_supported'] is False
+    assert plan['consumed_v8_observation']['historical_failure'] == {'historical_infrastructure': 'guard.new_owner', 'state': 'failed'}
+    assert plan['consumed_v8_observation']['new_artifact_bytes'] == 1505
+    assert plan['consumed_linux_observation']['new_artifact_bytes'] == 1816
+    assert plan['consumed_linux_observation']['run_id'] is None
 
 
 @pytest.fixture
@@ -467,7 +479,7 @@ def same_operator_checker(prepared, tmp_path):
     clock_module = SimpleNamespace(datetime=Clock, UTC=dt.UTC, timedelta=dt.timedelta)
     helper.dt = engine.dt = clock_module
     form = {'checked_utc': (now[0] - dt.timedelta(seconds=10)).isoformat().replace('+00:00', 'Z'),
-        'fresh_free_units_remaining': 521.7, 'artifact_existing_bytes': 470098512,
+        'fresh_free_units_remaining': 521.7, 'artifact_existing_bytes': 470101833,
         'official_billable_usd': 0, 'official_budget_usd': 0, 'official_stop_usage': 'Yes',
         'owner_reviewed': True, 'old_signing_triggers_disjoint': True,
         'approved_existing_reservations': prepared.plan['retained_ledger_preparation']['entries'],
@@ -504,7 +516,7 @@ def test_same_operator_emits_exact_inputs_after_intent_fsync(same_operator_check
     assert result['intent_sha256'] == hashlib.sha256(c.helper.INTENT.read_bytes()).hexdigest()
     assert result['ui_submission_observed'] is False and result['control_qualified'] is False
     value = c.engine.validate(raw, c.now[0], c.policy)
-    assert math.fsum(row['free_units'] for row in value['reservation_ledger']['entries']) == 376.7
+    assert math.fsum(row['free_units'] for row in value['reservation_ledger']['entries']) == 389.7
 
 
 @pytest.mark.parametrize('age', [-1, 30, 300, 301])

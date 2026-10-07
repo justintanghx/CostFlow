@@ -634,9 +634,9 @@ def validate_resume_state(value, prepared, *, expected_state=None, stages=STAGES
     return result
 
 
-STATIC_PLAN_SHA256 = "46e96f11dfd985ed7c789d0b35328c7b57e20f94de298b90346309a3e761bfbe"
-STATIC_TEMPLATE_SHA256 = "3ecbde33f79d5501c8494f84b41db82a814b1e1c4400882966ff90b6484a3a78"
-BRANCH = "qa-shipping-observed-unqualified-20261007-v8"
+STATIC_PLAN_SHA256 = "dc2cc750c7ebdc363bd7a721bb1f2b2390b4ab992d86d253d98ab5fcf516098d"
+STATIC_TEMPLATE_SHA256 = "f7cbbdb47ccae8316dc60686883c086a954fc749abfc06432781fdb2a5a297cd"
+BRANCH = "qa-shipping-observed-unqualified-20261007-v9"
 BRANCH_REF = "refs/heads/" + BRANCH
 DISPATCH_CONFIRM = "DISPATCH ONE INSTALLED QA BRANCH ONCE"
 DISPATCH_SCHEMA = "costflow.shipping_observation_dispatch.v2"
