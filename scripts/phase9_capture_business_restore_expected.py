@@ -289,11 +289,30 @@ EXPECTED_BUSINESS_TABLES, EXPECTED_BUSINESS_TABLE_MANIFEST = (
 )
 
 
-def restore_contract(release_version: str = "2.2.2") -> tuple[tuple[str, ...], dict[str, Any]]:
+CURRENT_RESTORE_VERSIONS = ("2.4.6", "2.4.7-rc.1")
+# Reviewed 001–086 SQL is identical in public 2.4.6 and product b882265a.
+# This pin covers filenames and every normalized SQL byte, including new files.
+CURRENT_RESTORE_SQL_SHA256 = "7beea7fa219d5940093107c84c90adfffa92db58681279fc1e6b3712c4c90077"
+
+
+def restore_contract(
+    release_version: str = "2.2.2", *, root: Path = ROOT,
+) -> tuple[tuple[str, ...], dict[str, Any]]:
+    """Select the recovered product's schema, independently of installer baselines."""
     if release_version == "2.2.2":
         return EXPECTED_BUSINESS_TABLES, dict(EXPECTED_BUSINESS_TABLE_MANIFEST)
-    if release_version == "2.4.6":
-        return discover_business_table_manifest(migration_last="086")
+    if release_version in CURRENT_RESTORE_VERSIONS:
+        if release_version == "2.4.7-rc.1":
+            catalog = []
+            try:
+                for path in sorted((root / "business_api/sql").glob("*.sql")):
+                    sql = path.read_text(encoding="utf-8").replace("\r\n", "\n").replace("\r", "\n")
+                    catalog.append({"filename": path.name, "sha256": hashlib.sha256(sql.encode()).hexdigest()})
+            except (OSError, UnicodeError) as exc:
+                raise CaptureInputError("restore_migration_catalog_changed") from exc
+            if _manifest_contract_sha256(catalog) != CURRENT_RESTORE_SQL_SHA256:
+                raise CaptureInputError("restore_migration_catalog_changed")
+        return discover_business_table_manifest(root, migration_last="086")
     raise CaptureInputError("restore_release_version_unsupported")
 
 
@@ -1519,7 +1538,7 @@ def main(
             "snapshot_id_sha256": hashlib.sha256(inputs.snapshot_id.encode("ascii")).hexdigest(),
             "imported_before_first_query": True,
         }
-    if release_version == "2.4.6":
+    if release_version in CURRENT_RESTORE_VERSIONS:
         source["release_version"] = release_version
     evidence = {
         "schema_version": 1,

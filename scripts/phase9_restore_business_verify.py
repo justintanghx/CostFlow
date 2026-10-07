@@ -19,14 +19,15 @@ if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
 from phase9_capture_business_restore_expected import (  # noqa: E402
+    CURRENT_RESTORE_VERSIONS,
+    CaptureInputError,
+    restore_contract,
+)
+from phase9_capture_business_restore_expected import (  # noqa: E402
     EXPECTED_BUSINESS_TABLE_MANIFEST as EXPECTED_BUSINESS_TABLE_MANIFEST,
 )
 from phase9_capture_business_restore_expected import (  # noqa: E402
     EXPECTED_BUSINESS_TABLES as EXPECTED_BUSINESS_TABLES,
-)
-from phase9_capture_business_restore_expected import (  # noqa: E402
-    CaptureInputError,
-    restore_contract,
 )
 
 EXPECTED_MANIFEST_TYPE = "costflow.business_restore_expected.v1"
@@ -158,7 +159,10 @@ def _exact_keys(value: Mapping[str, Any], expected: set[str]) -> None:
 
 
 def _normalize_business_table_manifest(raw: Any, release_version: str = "2.2.2") -> dict[str, Any]:
-    _, expected_manifest = restore_contract(release_version)
+    try:
+        _, expected_manifest = restore_contract(release_version)
+    except CaptureInputError as exc:
+        raise ExpectedManifestError("business_table_manifest_invalid") from exc
     if not isinstance(raw, Mapping):
         raise ExpectedManifestError("business_table_manifest_invalid")
     expected_keys = {
@@ -970,7 +974,7 @@ def main(
     if not _is_loopback_dsn(dsn):
         return _write_error(output, "restore_target_not_loopback")
     release_version = str(environment.get("COSTFLOW_BUSINESS_RESTORE_RELEASE_VERSION") or "2.2.2")
-    if release_version == "2.4.6":
+    if release_version in CURRENT_RESTORE_VERSIONS:
         if not re.fullmatch(r"/costflow_staging_[a-z0-9_]{8,40}", unquote(urlsplit(dsn).path)):
             return _write_error(output, "current_restore_requires_isolated_staging_database")
         if (urlsplit(dsn).query or urlsplit(dsn).fragment

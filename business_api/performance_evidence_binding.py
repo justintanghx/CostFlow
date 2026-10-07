@@ -25,7 +25,7 @@ RELEASE_IDENTITY_FIELDS = (
     "oracle_profile_hash",
     "database_fingerprint",
 )
-SUPPORTED_RELEASE_VERSIONS = ("2.2.2", "2.4.6")
+SUPPORTED_RELEASE_VERSIONS = ("2.2.2", "2.4.6", "2.4.7-rc.1")
 _FILE_INPUTS = (
     "canonical_raw",
     "source_archive",

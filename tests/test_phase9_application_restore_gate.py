@@ -139,14 +139,14 @@ def _environment() -> dict[str, str]:
     return {"COSTFLOW_RESTORE_DSN": DSN}
 
 
-def _current_case(tmp_path, *, mutation=None):
+def _current_case(tmp_path, *, mutation=None, release_version="2.4.6"):
     from test_business_performance_binding import _business_inputs
     from test_phase9_restore_business_verify import _manifest_payload
 
-    scenario, gate, identity = _business_inputs(tmp_path, release_version="2.4.6")
+    scenario, gate, identity = _business_inputs(tmp_path, release_version=release_version)
     expected = tmp_path / "expected.json"
-    expected.write_text(json.dumps(_manifest_payload("2.4.6")))
-    args = _args(tmp_path) + ["--release-version", "2.4.6",
+    expected.write_text(json.dumps(_manifest_payload(release_version)))
+    args = _args(tmp_path) + ["--release-version", release_version,
                               "--migration-rehearsal", "current-snapshot-086"]
     for flag, value in (
         ("--expected-database", "costflow_staging_current01"),
@@ -176,8 +176,9 @@ def _current_case(tmp_path, *, mutation=None):
 
 @pytest.mark.parametrize("mutation", ["old_schema", "unexecuted", "source_mismatch", "production",
                                       "query_routing", "service_routing"])
-def test_current_adapter_rejects_wrong_or_unexecuted_inputs_before_children(tmp_path, mutation):
-    args, environment, _ = _current_case(tmp_path, mutation=mutation)
+@pytest.mark.parametrize("release_version", ["2.4.6", "2.4.7-rc.1"])
+def test_current_adapter_rejects_wrong_or_unexecuted_inputs_before_children(tmp_path, mutation, release_version):
+    args, environment, _ = _current_case(tmp_path, mutation=mutation, release_version=release_version)
 
     def forbidden(*_args, **_kwargs):
         raise AssertionError("current input rejection must precede any DB runner")
@@ -188,8 +189,9 @@ def test_current_adapter_rejects_wrong_or_unexecuted_inputs_before_children(tmp_
     assert json.loads(output.getvalue())["ready"] is False
 
 
-def test_current_restore_requires_explicit_rehearsal_before_children(tmp_path):
-    args, environment, _ = _current_case(tmp_path)
+@pytest.mark.parametrize("release_version", ["2.4.6", "2.4.7-rc.1"])
+def test_current_restore_requires_explicit_rehearsal_before_children(tmp_path, release_version):
+    args, environment, _ = _current_case(tmp_path, release_version=release_version)
     index = args.index("--migration-rehearsal")
     del args[index:index + 2]
 
@@ -203,16 +205,43 @@ def test_current_restore_requires_explicit_rehearsal_before_children(tmp_path):
     assert json.loads(output.getvalue())["error_code"] == "current_snapshot_rehearsal_confirmation_required"
 
 
+def test_release_candidate_sql_drift_blocks_application_gate_before_children(tmp_path, monkeypatch):
+    import shutil
+
+    import phase9_capture_business_restore_expected as capture
+    import phase9_restore_business_verify as verify
+
+    args, environment, _ = _current_case(tmp_path, release_version="2.4.7-rc.1")
+    changed_root = tmp_path / "source"
+    sql = changed_root / "business_api/sql"
+    shutil.copytree(ROOT / "business_api/sql", sql)
+    path = sorted(sql.glob("013_*.sql"))[0]
+    path.write_text(path.read_text() + "\n-- unreviewed SQL change\n")
+    monkeypatch.setattr(verify, "restore_contract",
+                        lambda version: capture.restore_contract(version, root=changed_root))
+
+    def forbidden(*_args, **_kwargs):
+        pytest.fail("SQL provenance drift must precede all child execution")
+
+    output = io.StringIO()
+    assert mod.main(args, environ=environment, business_runner=forbidden,
+                    migration_runner=forbidden, stdout=output) == mod.EXIT_CONFIG
+    result = json.loads(output.getvalue())
+    assert result["error_code"] == "current_expected_manifest_invalid"
+    assert result["ready"] is False
+
+
 @pytest.mark.parametrize("mutation", [None, "rollback_failed", "legacy_catalog", "business_hash_changed",
     "forged_noop", "unexecuted_rehearsal", "missing_snapshot", "equal_apply_contracts",
     "wrong_rehearsal_mode", "snapshot_ledger_drift"])
-def test_current_adapter_pins_real_business_loader_and_all_child_invariants(tmp_path, mutation):
-    args, environment, identity = _current_case(tmp_path)
-    _, contract = mod.restore_contract("2.4.6")
+@pytest.mark.parametrize("release_version", ["2.4.6", "2.4.7-rc.1"])
+def test_current_adapter_pins_real_business_loader_and_all_child_invariants(tmp_path, mutation, release_version):
+    args, environment, identity = _current_case(tmp_path, release_version=release_version)
+    _, contract = mod.restore_contract(release_version)
     manifest_digest = hashlib.sha256((tmp_path / "expected.json").read_bytes()).hexdigest()
 
     def business_runner(*, environ, stdout):
-        assert environ["COSTFLOW_BUSINESS_RESTORE_RELEASE_VERSION"] == "2.4.6"
+        assert environ["COSTFLOW_BUSINESS_RESTORE_RELEASE_VERSION"] == release_version
         payload = _business_payload()
         payload["expected_manifest"].update({"sha256": manifest_digest,
             "migration_last": "086", "business_table_count": contract["business_table_count"],
@@ -266,7 +295,7 @@ def test_current_adapter_pins_real_business_loader_and_all_child_invariants(tmp_
     payload = json.loads(output.getvalue())
     assert result == (0 if mutation is None else mod.EXIT_CHILD)
     assert payload["ready"] is (mutation is None)
-    assert payload["binding"]["release_version"] == "2.4.6"
+    assert payload["binding"]["release_version"] == release_version
     assert payload["binding"]["commit"] == identity["commit"]
     if mutation is None:
         assert payload["execution_performed"] is True
@@ -276,13 +305,14 @@ def test_current_adapter_pins_real_business_loader_and_all_child_invariants(tmp_
 @pytest.mark.parametrize("fault", [None, "missing_ledger", "wrong_ledger", "extra_ledger",
     "constraint_drift", "initial_data", "rollback_drift", "reapply_drift",
     "reapply_data_drift", "outer_timestamp_drift", "postgres_version", "apply_noop"])
-def test_current_restore_composes_real_snapshot_rehearsal_and_preserves_original(tmp_path, monkeypatch, fault):
+@pytest.mark.parametrize("release_version", ["2.4.6", "2.4.7-rc.1"])
+def test_current_restore_composes_real_snapshot_rehearsal_and_preserves_original(tmp_path, monkeypatch, fault, release_version):
     import phase9_migration_rollback_reapply as migration
     import test_phase9_restore_business_verify as business_tests
     from test_phase9_migration_rollback_reapply import _SnapshotConnection
 
-    args, environment, _ = _current_case(tmp_path)
-    table_names, _ = mod.restore_contract("2.4.6")
+    args, environment, _ = _current_case(tmp_path, release_version=release_version)
+    table_names, _ = mod.restore_contract(release_version)
     monkeypatch.setattr(business_tests, "TABLE_NAMES", table_names)
     selected = migration.discover_migrations(ROOT)
     connection = _SnapshotConnection(fault=fault)

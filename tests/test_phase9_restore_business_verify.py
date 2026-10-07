@@ -605,14 +605,15 @@ def test_manifest_with_drifted_migration_table_hash_fails_before_connecting(
     assert json.loads(output.getvalue())["error_code"] == "expected_manifest_invalid"
 
 
-def test_current_expected_schema_keeps_all_business_invariants(tmp_path, monkeypatch):
-    tables, contract = mod.restore_contract("2.4.6")
+@pytest.mark.parametrize("release_version", ["2.4.6", "2.4.7-rc.1"])
+def test_current_expected_schema_keeps_all_business_invariants(tmp_path, monkeypatch, release_version):
+    tables, contract = mod.restore_contract(release_version)
     assert contract["migration_last"] == "086"
     assert "business_retired_worker_master" in tables
     assert "cloud_worker_master" not in tables
     monkeypatch.setitem(globals(), "TABLE_NAMES", tables)
-    manifest = _write_manifest(tmp_path, _manifest_payload("2.4.6"))
-    env = {**_environ(manifest), "COSTFLOW_BUSINESS_RESTORE_RELEASE_VERSION": "2.4.6"}
+    manifest = _write_manifest(tmp_path, _manifest_payload(release_version))
+    env = {**_environ(manifest), "COSTFLOW_BUSINESS_RESTORE_RELEASE_VERSION": release_version}
     env["COSTFLOW_RESTORE_DSN"] = "postgresql://restore:unit@127.0.0.1:54321/costflow_staging_current01"
     output = StringIO()
     assert mod.main(environ=env, connector=lambda _: _Connection(), stdout=output) == 0
@@ -626,9 +627,10 @@ def test_current_expected_schema_keeps_all_business_invariants(tmp_path, monkeyp
     assert mod.main(environ=env, connector=lambda _: _Connection(runtime_permission_allowed=False), stdout=output) != 0
 
 
-def test_current_release_rejects_historical_schema_before_connection(tmp_path):
+@pytest.mark.parametrize("release_version", ["2.4.6", "2.4.7-rc.1"])
+def test_current_release_rejects_historical_schema_before_connection(tmp_path, release_version):
     manifest = _write_manifest(tmp_path)
-    env = {**_environ(manifest), "COSTFLOW_BUSINESS_RESTORE_RELEASE_VERSION": "2.4.6"}
+    env = {**_environ(manifest), "COSTFLOW_BUSINESS_RESTORE_RELEASE_VERSION": release_version}
     env["COSTFLOW_RESTORE_DSN"] = "postgresql://restore:unit@127.0.0.1:54321/costflow_staging_current01"
     assert mod.main(environ=env, connector=lambda _: (_ for _ in ()).throw(
         AssertionError("must not connect")), stdout=StringIO()) == 2
