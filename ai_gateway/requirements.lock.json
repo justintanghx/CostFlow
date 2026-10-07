@@ -1,0 +1,92 @@
+{
+  "schema": "costflow.service_dependency_lock.v1",
+  "service": "ai_gateway",
+  "target": {
+    "os": "linux",
+    "architecture": "amd64",
+    "implementation": "CPython",
+    "python": "3.12.15"
+  },
+  "generator": {
+    "name": "uv",
+    "version": "0.12.19",
+    "executable_sha256": "242e462a63f5a3c0421d68557006193ecbfb61321cba0fe8542213ac62d92563",
+    "index": "https://pypi.org/simple",
+    "resolution": "universal; platform markers retained; only-binary metadata resolution",
+    "requested_python": "3.12.15",
+    "available_resolution_interpreter": "3.12.14",
+    "target_installation_verified": false
+  },
+  "sha256": {
+    "requirements.txt": "e2c2228c9546fa2d213ba85621c5f9bc3fbadc8c6186fac14117bbb3a1e42d91",
+    "requirements.constraints": "6002c0ef71ce2b827800ce91dd756b8f11482d2c4f4292910036e43abc206305",
+    "requirements.lock": "baba16a068074c988959e8a42af43ce45a238c151e1540950fc4f85e2d226ffa"
+  },
+  "packages": {
+    "annotated-types": "0.8.0",
+    "anyio": "4.15.1",
+    "certifi": "2026.7.22",
+    "click": "8.5.0",
+    "colorama": "0.4.6",
+    "fastapi": "0.115.14",
+    "h11": "0.16.0",
+    "httpcore": "1.0.9",
+    "httptools": "0.8.0",
+    "httpx": "0.27.2",
+    "idna": "3.20",
+    "psycopg": "3.2.13",
+    "psycopg-binary": "3.2.13",
+    "psycopg-pool": "3.2.8",
+    "pydantic": "2.10.4",
+    "pydantic-core": "2.27.2",
+    "python-dotenv": "1.2.4",
+    "pyyaml": "6.0.3",
+    "sniffio": "1.3.1",
+    "starlette": "0.41.3",
+    "typing-extensions": "4.16.0",
+    "tzdata": "2026.4",
+    "uvicorn": "0.32.1",
+    "uvloop": "0.23.0",
+    "watchfiles": "1.3.0",
+    "websockets": "17.2"
+  },
+  "provenance": {
+    "direct_versions": "Admin fixed input; AI package/version mapping from docs/rehearsal/synthetic-staging-startup-20261005/startup.evidence.json",
+    "constraints": "Admin recorded non-pip distribution versions reused where compatible; additional sniffio 1.3.1 and conditional colorama 0.4.6 / tzdata 2026.4 explicitly pinned",
+    "qualification": "Generated lock only; no transfer of historical startup, image, reference or native qualification"
+  },
+  "verification": {
+    "lock_contracts": {
+      "suite": [
+        {
+          "name": "pytest",
+          "errors": "0",
+          "failures": "0",
+          "skipped": "0",
+          "tests": "16",
+          "time": "0.930",
+          "timestamp": "2026-10-07T23:31:06.267427+00:00",
+          "hostname": "f98185f5ee7e"
+        }
+      ],
+      "junit_sha256": "530245eef9c48d66e16e9518649ce57b50440049418358d1cb1efa650ff11fee",
+      "scope": "Python 3.13.7 existing test runtime; not target installation"
+    },
+    "admin_and_historical_recipes": {
+      "suite": [
+        {
+          "name": "pytest",
+          "errors": "0",
+          "failures": "0",
+          "skipped": "0",
+          "tests": "54",
+          "time": "1.863",
+          "timestamp": "2026-10-07T23:30:08.131486+00:00",
+          "hostname": "f98185f5ee7e"
+        }
+      ],
+      "junit_sha256": "781cf00cdd7a9a89086bff18d4e32c48ceb5b25f359d0ac179ccdb3b5d62c989",
+      "scope": "Python 3.13.7 existing test runtime; not target installation"
+    }
+  }
+}

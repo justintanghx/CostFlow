@@ -122,3 +122,51 @@ pip install -r requirements.txt
 SUPABASE_URL=http://localhost:8000 SERVICE_ROLE_KEY=<key> \
   ADMIN_USER_IDS=<id> uvicorn app:app --port 8080
 ```
+
+
+## Hash-locked service dependencies
+
+`requirements.txt` is the direct input; `requirements.constraints` retains reviewed
+compatible distribution versions; `requirements.lock` is the complete exact closure
+with official PyPI distribution SHA256 hashes. `requirements.lock.json` binds both
+inputs, the generated lock, generator and intended Linux amd64 / CPython 3.12.15
+target. This lock has 21 distributions (20 active on that target), including extras
+and conditional platform dependencies. pip itself is not a service dependency.
+
+Regenerate with the existing **uv 0.12.19** from repository root:
+
+```sh
+uv --cache-dir /tmp/costflow-service-lock-cache-20261007 pip compile admin_service/requirements.txt --constraint admin_service/requirements.constraints --universal --python-version 3.12.15 --generate-hashes --only-binary :all: --index-url https://pypi.org/simple --no-python-downloads --no-config --output-file admin_service/requirements.lock
+```
+
+Review input/constraint changes and refresh this service's manifest hashes explicitly.
+The Dockerfile retains its original Python tag, build context and application entry;
+installation reads the lock using `--require-hashes --only-binary=:all:`. The existing
+ten-service recipe remains responsible for the approved base-image digest adaptation.
+Do not add these inputs to the application's exact seven-file `cloud-locks.json`.
+
+Admin's existing 21-distribution inventory (including pip) supplies compatibility
+constraints, not hashes. AI's five direct versions match the package names and
+Python 3.12.15 in `docs/rehearsal/synthetic-staging-startup-20261005/startup.evidence.json`;
+shared transitive constraints are compatible reviewed versions, not a claim that all
+AI startup transitive versions were independently recorded. All 29 distinct package/
+version hash sets across the locks were checked against official PyPI JSON records.
+
+Generation requested Python 3.12.15, but uv reported that only 3.12.14 was locally
+available. Wheel-only metadata resolution performed no dependency source builds.
+The target interpreter is still unavailable: target wheel installation and pip check
+were **not executed**. Existing Python 3.13.7 was used only for the bounded tests.
+No Docker pull/build, full product gate, Business dependency qualification or native
+ten-service execution was performed.
+
+The frozen `deployment/server-reference/runtime.reference.json` intentionally remains
+unchanged. Both changed Dockerfiles now fail its exact artifact binding with
+`artifact_changed`; an older source may already fail other artifacts first. Historical
+reference/startup/native receipts and `SDK_UNUSED_SOURCE` are not refreshed or inherited.
+
+Verification: 16 service binding/negative/extras/recipe/reference contracts; 54 existing
+Admin security and historical recipe cases. The first combined test attempt completed
+the 16 lock cases but stalled at the first Admin TestClient under denied sockets and
+was terminated (exit143). The remaining 54 cases passed with only command-scoped
+network access (pytest exit0, 1.86 seconds). The locks then received a separate bounded
+completion/JUnit check. No application or security implementation changed.
