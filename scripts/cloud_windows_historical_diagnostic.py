@@ -869,9 +869,15 @@ def observer_call(code: str, action):
         raise ObserverPrimitiveFailure(code, exc) from None
 
 
-def observer_require(code: str, condition: bool) -> None:
+def observer_require(code: str, condition: bool, *, background=None) -> None:
     if not condition:
-        raise ObserverPrimitiveFailure(code)
+        failure = ObserverPrimitiveFailure(code)
+        if type(background) is dict:
+            from scripts.cloud_windows_stage_diagnostics import safe_historical_receipt
+            projected = safe_historical_receipt(background)
+            for field in ("background_candidate", "failed_component", "background_property_errors", "background_error"):
+                failure.receipt[field] = projected[field]
+        raise failure
 
 
 def measure_observer_output(metadata, outgoing, errors):
@@ -3584,7 +3590,7 @@ def guard_window_scope(current: dict, baseline: dict, scope: str, tracked: dict,
             continue
         pid = w["pid"]
         infrastructure_check(checks, "guard.new_owner", lambda classification=classification, pid=pid: observer_require(
-            classification.get("predicate", "snapshot.guard.untracked"), pid in tracked),
+            classification.get("predicate", "snapshot.guard.untracked"), pid in tracked, background=classification),
             owner_tracked=pid in tracked, pid=pid, hwnd=w["hwnd"])
         p = current["processes"][str(pid)]
         birth, path = tracked[pid]

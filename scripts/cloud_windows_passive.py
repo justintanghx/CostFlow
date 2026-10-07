@@ -310,24 +310,25 @@ def canonical_unknown(uia, key):
             and not error.get("cleanup") and error.get("hresult") == "0x00000000")
 
 
-def root_nonmodal(uia, *, allow_unsupported=False, allow_nonwindow_unknown=False):
+def root_nonmodal(uia, *, allow_unsupported=False, allow_nonwindow_unknown=False, diagnostics=None):
     nonwindow = (type(uia.get("control_type_id")) is int and 50000 <= uia["control_type_id"] <= 50040
                  and uia["control_type_id"] != 50032
                  and (uia.get("window_pattern") is False or canonical_unknown(uia, "window_pattern")))
     unknown_dialog = allow_unsupported and allow_nonwindow_unknown and nonwindow and canonical_unknown(uia, "is_dialog")
-    if "error" in uia or not (uia.get("is_dialog") is False or unknown_dialog):
+    if (background_component(diagnostics, "root-uia-error", "error" in uia, reject=True)
+            or background_component(diagnostics, "root-dialog", not (uia.get("is_dialog") is False or unknown_dialog), reject=True)):
         return False
     allowed = {"window_pattern", "is_modal", "offscreen"}
     if nonwindow and allow_nonwindow_unknown:
         allowed |= {"is_dialog", "native_hwnd"}
     permitted = ({key for key in allowed if canonical_unknown(uia, key)} if allow_unsupported else set())
-    if set(uia.get("property_errors", {})) - permitted:
+    if background_component(diagnostics, "root-property-errors", set(uia.get("property_errors", {})) - permitted, reject=True):
         return False
     pattern, modal = uia.get("window_pattern"), uia.get("is_modal")
     if pattern is True:
-        return modal is False
-    return (pattern is False or allow_unsupported and canonical_unknown(uia, "window_pattern")) and (
-            modal is False or allow_unsupported and canonical_unknown(uia, "is_modal"))
+        return background_component(diagnostics, "root-modal", modal is False)
+    return background_component(diagnostics, "root-window-pattern", (pattern is False or allow_unsupported and canonical_unknown(uia, "window_pattern"))) and background_component(
+            diagnostics, "root-modal", (modal is False or allow_unsupported and canonical_unknown(uia, "is_modal")))
 
 
 def validate_descendant_scan(value):
@@ -341,18 +342,20 @@ def validate_descendant_scan(value):
         raise PassivePredicateFailure("passive.descendants.schema")
 
 
-def clear_descendants(uia, *, operation_scope=None):
+def clear_descendants(uia, *, operation_scope=None, diagnostics=None):
     try:
         validate_descendant_scan(uia.get("descendant_scan"))
     except PassivePredicateFailure:
+        background_component(diagnostics, "descendant-schema", False)
         return False
-    if uia["descendant_scan"]["warning"] is not False:
+    if background_component(diagnostics, "descendant-warning", uia["descendant_scan"]["warning"] is not False, reject=True):
         return False
     if operation_scope in NO_GLOBAL_INPUT_SCOPES:
         body = uia.get("body", {})
-        return (uia["descendant_scan"].get("input_policy") == "no-global-input"
-                and body.get("complete") is True and body.get("warning_text") is False)
-    return "input_policy" not in uia["descendant_scan"]
+        return (background_component(diagnostics, "descendant-input-policy", uia["descendant_scan"].get("input_policy") == "no-global-input")
+                and background_component(diagnostics, "body-incomplete", body.get("complete") is True)
+                and background_component(diagnostics, "body-warning", body.get("warning_text") is False))
+    return background_component(diagnostics, "descendant-input-policy", "input_policy" not in uia["descendant_scan"])
 
 
 def bounded_private_text(text):
@@ -458,36 +461,39 @@ def scoped_geometry_unknown(row, owner_pid, baseline_role):
             and not any(facts[k] for k in ("dialog_true", "modal_true", "window_control")))
 
 
-def partial_baseline_coverage(uia, owner_pid, baseline_role):
+def partial_baseline_coverage(uia, owner_pid, baseline_role, *, diagnostics=None):
     """Classify canonical nonapplicability, never complete an uncaptured suffix.
 
     Called only after finite root identity/trust checks for no-global-input work.
     Original partial body/errors remain telemetry; visible top-level roots and
     secure desktop are checked independently. No claim of unseen warning absence.
     """
-    if baseline_role not in {"desktop", "taskbar", "terminal"}:
+    if background_component(diagnostics, "coverage-role", baseline_role not in {"desktop", "taskbar", "terminal"}, reject=True):
         return False
     body = uia.get("body", {})
     rows, error = body.get("rows"), body.get("error")
-    if (body.get("complete") is not False or body.get("baseline_role") != baseline_role
-            or body.get("warning_text") is not False or type(rows) is not list or not rows
-            or uia.get("descendant_scan", {}).get("warning") is True
-            or error not in [{"kind": "NativeFailure", "hresult": "0x00000000", "predicate": code}
-                             for code in ("passive.body.name", "passive.body.geometry")]
-            or uia.get("error") != error):
+    if (background_component(diagnostics, "coverage-partial-body", body.get("complete") is not False, reject=True)
+            or background_component(diagnostics, "coverage-baseline-role", body.get("baseline_role") != baseline_role, reject=True)
+            or background_component(diagnostics, "coverage-warning", body.get("warning_text") is not False, reject=True)
+            or background_component(diagnostics, "coverage-rows-type", type(rows) is not list, reject=True)
+            or background_component(diagnostics, "coverage-rows-empty", not rows, reject=True)
+            or background_component(diagnostics, "coverage-descendant-warning", uia.get("descendant_scan", {}).get("warning") is True, reject=True)
+            or background_component(diagnostics, "coverage-canonical-error", error not in [{"kind": "NativeFailure", "hresult": "0x00000000", "predicate": code}
+                             for code in ("passive.body.name", "passive.body.geometry")], reject=True)
+            or background_component(diagnostics, "coverage-uia-error-binding", uia.get("error") != error, reject=True)):
         return False
     for row in rows:
         facts = descendant_rejection_facts(row["properties"] | {"property_errors": row["property_errors"]},
                                            owner_pid, operation_scope="read-only")
-        if (not all(facts[k] for k in ("owner_valid", "owner_matches", "control_known", "nonmodal"))
-                or any(facts[k] for k in ("dialog_true", "modal_true", "window_control"))
-                or not (row["name"].get("state") == "measured" and not warning_text(row["name"]["text"])
-                        or scoped_name_unknown(row, owner_pid, baseline_role))
-                or not (row["geometry"].get("state") == "measured" or scoped_geometry_unknown(row, owner_pid, baseline_role))):
+        if (not all(background_component(diagnostics, "coverage-" + k.replace("_", "-"), facts[k]) for k in ("owner_valid", "owner_matches", "control_known", "nonmodal"))
+                or any(background_component(diagnostics, "coverage-" + k.replace("_", "-"), facts[k], reject=True) for k in ("dialog_true", "modal_true", "window_control"))
+                or background_component(diagnostics, "coverage-name", not (row["name"].get("state") == "measured" and not warning_text(row["name"]["text"])
+                        or scoped_name_unknown(row, owner_pid, baseline_role)), reject=True)
+                or background_component(diagnostics, "coverage-geometry", not (row["geometry"].get("state") == "measured" or scoped_geometry_unknown(row, owner_pid, baseline_role)), reject=True)):
             return False
     last = rows[-1]
-    return (scoped_name_unknown(last, owner_pid, baseline_role) if error["predicate"] == "passive.body.name"
-            else scoped_geometry_unknown(last, owner_pid, baseline_role))
+    return (background_component(diagnostics, "coverage-last-name", scoped_name_unknown(last, owner_pid, baseline_role)) if error["predicate"] == "passive.body.name"
+            else background_component(diagnostics, "coverage-last-geometry", scoped_geometry_unknown(last, owner_pid, baseline_role)))
 
 
 def validate_private_body(uia, owner_pid, error):
@@ -589,12 +595,14 @@ def validate_private_body(uia, owner_pid, error):
             require(set(witness) == {"state", "error"} and error(witness["error"]))
 
 
-def benign_performance_body(uia):
+def benign_performance_body(uia, *, diagnostics=None):
     """A measured settings profile, never caption/path/signature or no-warning alone."""
     body, name = uia.get("body", {}), uia.get("private_name", {})
-    if body.get("complete") is not True or body.get("warning_text") is not False or name.get("state") != "measured":
+    if (background_component(diagnostics, "performance-body-complete", body.get("complete") is not True, reject=True)
+            or background_component(diagnostics, "performance-body-warning", body.get("warning_text") is not False, reject=True)
+            or background_component(diagnostics, "performance-name-measured", name.get("state") != "measured", reject=True)):
         return False
-    if name.get("text") not in {"Performance Options", "System Properties"}:
+    if background_component(diagnostics, "performance-name-profile", name.get("text") not in {"Performance Options", "System Properties"}, reject=True):
         return False
     rows = body.get("rows", [])
     radio = {"Let Windows choose what's best for my computer", "Adjust for best appearance",
@@ -620,17 +628,19 @@ def benign_performance_body(uia):
                 continue  # Container Name contributes no positive content/label proof.
             # This profile is a text assertion, unlike ordinary baseline traversal.
             # Unknown action/item/text labels do not qualify its finite positive content.
+            background_component(diagnostics, "performance-label-measured", False)
             return False
         kind, text = row["properties"]["control_type_id"], row["name"]["text"].replace("&", "").strip()
-        if text not in allowed.get(kind, set()) or row["geometry"].get("state") != "measured":
+        if (background_component(diagnostics, "performance-label-profile", text not in allowed.get(kind, set()), reject=True)
+                or background_component(diagnostics, "performance-label-geometry", row["geometry"].get("state") != "measured", reject=True)):
             return False
-        if text and (row["geometry"]["rect"][2] <= 0 or row["geometry"]["rect"][3] <= 0):
+        if text and background_component(diagnostics, "performance-label-dimensions", (row["geometry"]["rect"][2] <= 0 or row["geometry"]["rect"][3] <= 0), reject=True):
             return False
         labels.add((kind, text))
-    return ({(50000, "OK"), (50000, "Cancel"), (50000, "Apply"), (50019, "Visual Effects"),
-             (50019, "Advanced"), (50019, "Data Execution Prevention")} <= labels
-            and {(50013, text) for text in radio} <= labels
-            and len({text for kind, text in labels if kind in {50002, 50007}}) >= 8)
+    return (background_component(diagnostics, "performance-required-controls", {(50000, "OK"), (50000, "Cancel"), (50000, "Apply"), (50019, "Visual Effects"),
+             (50019, "Advanced"), (50019, "Data Execution Prevention")} <= labels)
+            and background_component(diagnostics, "performance-required-radio", {(50013, text) for text in radio} <= labels)
+            and background_component(diagnostics, "performance-required-effects", len({text for kind, text in labels if kind in {50002, 50007}}) >= 8))
 
 
 
@@ -1467,12 +1477,83 @@ def no_dialog(uia):
                  and uia.get("is_modal") is False))
 
 
+BACKGROUND_CANDIDATES = {"desktop", "taskbar", "explorer-helper", "terminal", "pseudoconsole", "performance", "unknown"}
+# These identify rejected components, never grant a background exemption.
+BACKGROUND_COMPONENTS = {
+    "catalog-missing", "catalog-changed", "catalog-error", "geometry-errors", "geometry-incomplete", "root-owner-missing",
+    "root-hwnd-binding", "root-pid-binding", "root-control-type", "root-uia-error", "root-dialog", "root-property-errors",
+    "root-window-pattern", "root-modal", "root-focus", "explorer-image", "shell-owner", "explorer-control-type",
+    "desktop-shell-hwnd", "taskbar-count", "helper-foreground", "helper-focus", "helper-cloak", "helper-empty",
+    "helper-offscreen", "helper-count", "package-root", "package-family", "terminal-image", "terminal-class",
+    "terminal-control-type", "terminal-window-pattern", "terminal-modal", "terminal-owner", "terminal-root-owner",
+    "pseudoconsole-image", "pseudoconsole-class", "pseudoconsole-empty", "pseudoconsole-offscreen", "pseudoconsole-foreground",
+    "pseudoconsole-focus", "performance-image", "performance-class", "performance-scope", "performance-control-type",
+    "performance-dialog", "performance-window-pattern", "performance-modal", "performance-cloak", "performance-onscreen",
+    "performance-root-owner", "performance-body", "descendant-schema", "descendant-warning", "descendant-input-policy",
+    "body-incomplete", "body-warning", "unrecognized-candidate",
+    "performance-body-complete", "performance-body-warning", "performance-name-measured", "performance-name-profile",
+    "performance-label-measured", "performance-label-profile", "performance-label-geometry", "performance-label-dimensions",
+    "performance-required-controls", "performance-required-radio", "performance-required-effects",
+    "coverage-role", "coverage-partial-body", "coverage-baseline-role", "coverage-warning", "coverage-rows-type",
+    "coverage-rows-empty", "coverage-descendant-warning", "coverage-canonical-error", "coverage-uia-error-binding",
+    "coverage-owner-valid", "coverage-owner-matches", "coverage-control-known", "coverage-nonmodal", "coverage-dialog-true",
+    "coverage-modal-true", "coverage-window-control", "coverage-name", "coverage-geometry", "coverage-last-name", "coverage-last-geometry",
+}
+
+
+def _background_error(value):
+    if type(value) is not dict:
+        return None
+    value = {k: v for k, v in value.items() if type(k) is str}
+    predicate, hresult = value.get("predicate"), value.get("hresult")
+    cleanup = value.get("cleanup", [])
+    return {"predicate": predicate if type(predicate) is str and predicate in PREDICATES else "unknown",
+            "hresult": hresult if type(hresult) is str and len(hresult) == 10 and re.fullmatch(r"0x[0-9a-fA-F]{8}", hresult) else None,
+            "cleanup_reported": len(cleanup) > 0 if type(cleanup) is list else None}
+
+
+def _background_diagnostics(diagnostics, metadata):
+    if type(diagnostics) is not dict:
+        return
+    diagnostics.pop("_coverage_component", None)
+    metadata = metadata if type(metadata) is dict else {}
+    name = metadata.get("class")
+    candidate = {"Progman": "desktop", "Shell_TrayWnd": "taskbar", "DummyDWMListenerWindow": "explorer-helper",
+                 "EdgeUiInputTopWndClass": "explorer-helper", "CASCADIA_HOSTING_WINDOW_CLASS": "terminal",
+                 "PseudoConsoleWindow": "pseudoconsole", "#32770": "performance"}.get(name, "unknown") if type(name) is str else "unknown"
+    uia = metadata.get("uia", {})
+    uia = uia if type(uia) is dict else {}
+    errors = uia.get("property_errors", {})
+    errors = {k: v for k, v in errors.items() if type(k) is str} if type(errors) is dict else {}
+    body = uia.get("body", {})
+    body = body if type(body) is dict else {}
+    diagnostics.update(background_candidate=candidate, failed_component=None,
+                       background_property_errors=[{"property": key, **_background_error(errors[key])}
+                                                   for key in PROPERTIES if key in errors and type(errors[key]) is dict],
+                       background_error=_background_error(metadata.get("error", uia.get("error", body.get("error")))))
+
+
+def background_component(diagnostics, component, value, *, candidates=None, reject=False, replace=False):
+    """Return the original operand, recording only this already-evaluated component.
+
+    No action/callback, additional native read, or evaluation of a skipped operand.
+    Exact builtin truth facts avoid invoking arbitrary __bool__ for diagnostics.
+    """
+    if type(diagnostics) is dict and (candidates is None or diagnostics.get("background_candidate") in candidates):
+        truth = value if type(value) is bool else False if value is None else (
+            len(value) > 0 if type(value) in {dict, list, tuple, str, set} else value != 0 if type(value) is int else None)
+        if truth is reject and (replace or diagnostics.get("failed_component") is None):
+            diagnostics["failed_component"] = diagnostics.get("_coverage_component", component) if component == "root-uia-error" else component
+    return value
+
+
 def role_condition(code, action, diagnostics, *, reject):
     value = native_call(code, action)
     if diagnostics is not None and bool(value) is reject:
         diagnostics.setdefault("predicates", []).append(code)
         diagnostics.setdefault("first_by_contract", {}).setdefault(code.rsplit(".", 1)[0], code)
         diagnostics["predicate"] = code
+        diagnostics["failed_component"] = code
     return value
 
 
@@ -1485,6 +1566,7 @@ def background_role(current, baseline, window, diagnostics=None, *, operation_sc
     metadata, before = evidence.get("windows", {}).get(key), old.get("windows", {}).get(key)
     process, previous = current["processes"].get(pid), baseline["processes"].get(pid)
     context = evidence.get("context", {})
+    _background_diagnostics(diagnostics, metadata)
     if (role_condition('passive.role.contract01.p01', lambda: (not metadata), diagnostics, reject=True)
             or role_condition('passive.role.contract01.p02', lambda: (not before), diagnostics, reject=True)
             or role_condition('passive.role.contract01.p03', lambda: ("error" in metadata), diagnostics, reject=True)
@@ -1508,7 +1590,7 @@ def background_role(current, baseline, window, diagnostics=None, *, operation_sc
             and trust.get("status") == "0x800b0100" and trust.get("state_closed") is True
             and trust.get("trusted") is False and "error" not in trust):
         current_catalog, previous_catalog = evidence.get("catalogs", {}).get(pid), old.get("catalogs", {}).get(pid)
-        if not current_catalog or current_catalog != previous_catalog or "error" in current_catalog:
+        if background_component(diagnostics, 'catalog-missing', (not current_catalog), reject=True, replace=True) or background_component(diagnostics, 'catalog-changed', (current_catalog != previous_catalog), reject=True, replace=True) or background_component(diagnostics, 'catalog-error', ("error" in current_catalog), reject=True, replace=True):
             return None
         trust, previous_trust = current_catalog.get("trust", {}), previous_catalog.get("trust", {})
     # Missing evidence uses the same comparison default; the trust gate below still rejects it.
@@ -1524,11 +1606,11 @@ def background_role(current, baseline, window, diagnostics=None, *, operation_sc
     shell = current["windows"].get(str(context["shell_hwnd"]))
     same_shell_owner = (shell and shell["pid"] == window["pid"]
                         and evidence["windows"].get(str(shell["hwnd"]), {}).get("class") == "Progman")
-    root_binding = (uia.get("native_hwnd") == window["hwnd"] and uia.get("pid") == window["pid"])
-    if metadata.get("geometry_errors") or any(metadata.get(k) is None for k in
-            ("rect", "cloaked", "dpi_awareness", "screen_intersects")):
+    root_binding = (background_component(diagnostics, 'root-hwnd-binding', (uia.get("native_hwnd") == window["hwnd"])) and background_component(diagnostics, 'root-pid-binding', (uia.get("pid") == window["pid"])))
+    if background_component(diagnostics, 'geometry-errors', (metadata.get("geometry_errors")), reject=True, replace=True) or background_component(diagnostics, 'geometry-incomplete', (any(metadata.get(k) is None for k in
+            ("rect", "cloaked", "dpi_awareness", "screen_intersects"))), reject=True, replace=True):
         return None
-    if not metadata.get("root_owner_hwnd"):
+    if background_component(diagnostics, 'root-owner-missing', (not metadata.get("root_owner_hwnd")), reject=True, replace=True):
         return None
     performance = path == PureWindowsPath(context["windows_directory"]) / "System32" / "SystemPropertiesPerformance.exe"
     if (allow_preexisting_paging_notice is True and operation_scope in {"silent-install", "login-visibility"}
@@ -1540,50 +1622,63 @@ def background_role(current, baseline, window, diagnostics=None, *, operation_sc
             target = None
         if target is not None and target["window"] == window:
             return "preexisting-paging-notice-read-only"
-    if (performance and name == "#32770" and operation_scope in NO_GLOBAL_INPUT_SCOPES
-            and root_binding and uia.get("control_type_id") == 50032 and uia.get("is_dialog") is True
-            and uia.get("window_pattern") is True and uia.get("is_modal") is False
-            and metadata["cloaked"] == 0 and metadata["screen_intersects"] is True
-            and metadata["root_owner_hwnd"] == window["hwnd"]
-            and benign_performance_body(uia) and clear_descendants(uia, operation_scope=operation_scope)):
+    if (background_component(diagnostics, 'performance-image', (performance), candidates={'performance'})
+            and background_component(diagnostics, 'performance-class', (name == "#32770"), candidates={'performance'})
+            and background_component(diagnostics, 'performance-scope', (operation_scope in NO_GLOBAL_INPUT_SCOPES), candidates={'performance'})
+            and background_component(diagnostics, 'root-hwnd-binding', (root_binding), candidates={'performance'})
+            and background_component(diagnostics, 'performance-control-type', (uia.get("control_type_id") == 50032), candidates={'performance'})
+            and background_component(diagnostics, 'performance-dialog', (uia.get("is_dialog") is True), candidates={'performance'})
+            and background_component(diagnostics, 'performance-window-pattern', (uia.get("window_pattern") is True), candidates={'performance'})
+            and background_component(diagnostics, 'performance-modal', (uia.get("is_modal") is False), candidates={'performance'})
+            and background_component(diagnostics, 'performance-cloak', (metadata["cloaked"] == 0), candidates={'performance'})
+            and background_component(diagnostics, 'performance-onscreen', (metadata["screen_intersects"] is True), candidates={'performance'})
+            and background_component(diagnostics, 'performance-root-owner', (metadata["root_owner_hwnd"] == window["hwnd"]), candidates={'performance'})
+            and background_component(diagnostics, 'performance-body', (benign_performance_body(uia, diagnostics=diagnostics)), candidates={'performance'})
+            and clear_descendants(uia, operation_scope=operation_scope, diagnostics=diagnostics)):
         return "preexisting-performance-options"
     # Unknown applies only when CheckNotSupported established it, without cleanup/read failure.
     baseline_role = baseline_body_role(name, process["path"], context)
+    coverage_diagnostics = {} if type(diagnostics) is dict else None
     partial_coverage = (operation_scope in NO_GLOBAL_INPUT_SCOPES
-                        and partial_baseline_coverage(uia, process["pid"], baseline_role))
+                        and partial_baseline_coverage(uia, process["pid"], baseline_role, diagnostics=coverage_diagnostics))
+    if (type(diagnostics) is dict and type(uia.get("error")) is dict
+            and uia["error"].get("predicate") in {"passive.body.name", "passive.body.geometry"}
+            and baseline_role in {"desktop", "taskbar", "terminal"}
+            and coverage_diagnostics.get("failed_component") is not None):
+        diagnostics["_coverage_component"] = coverage_diagnostics["failed_component"]
     # Exclude only the proven inapplicable body error from root-property logic;
     # the captured error, completeFalse and unknown text/geometry are unchanged.
     root_properties = {k: v for k, v in uia.items() if k != "error"} if partial_coverage else uia
-    safe_root = (root_binding and uia.get("control_type_id") in {50032, 50033}
-                 and root_nonmodal(root_properties, allow_unsupported=True, allow_nonwindow_unknown=operation_scope in NO_GLOBAL_INPUT_SCOPES)
-                 and (type(uia.get("keyboard_focus")) is bool if operation_scope in NO_GLOBAL_INPUT_SCOPES
-                      else uia.get("keyboard_focus") is False))
-    if explorer and same_shell_owner and safe_root and uia.get("control_type_id") == 50033:
-        if name == "Progman" and window["hwnd"] == context["shell_hwnd"] and (partial_coverage or clear_descendants(uia, operation_scope=operation_scope)):
+    safe_root = (root_binding and background_component(diagnostics, 'root-control-type', (uia.get("control_type_id") in {50032, 50033}))
+                 and root_nonmodal(root_properties, allow_unsupported=True, allow_nonwindow_unknown=operation_scope in NO_GLOBAL_INPUT_SCOPES, diagnostics=diagnostics)
+                 and background_component(diagnostics, 'root-focus', (type(uia.get("keyboard_focus")) is bool if operation_scope in NO_GLOBAL_INPUT_SCOPES
+                      else uia.get("keyboard_focus") is False)))
+    if background_component(diagnostics, 'explorer-image', (explorer), candidates={'explorer-helper', 'taskbar', 'desktop'}) and background_component(diagnostics, 'shell-owner', (same_shell_owner), candidates={'explorer-helper', 'taskbar', 'desktop'}) and safe_root and background_component(diagnostics, 'explorer-control-type', (uia.get("control_type_id") == 50033), candidates={'explorer-helper', 'taskbar', 'desktop'}):
+        if name == "Progman" and background_component(diagnostics, 'desktop-shell-hwnd', (window["hwnd"] == context["shell_hwnd"]), candidates={'desktop'}) and (partial_coverage or clear_descendants(uia, operation_scope=operation_scope, diagnostics=diagnostics)):
             return "desktop"
-        if name == "Shell_TrayWnd" and sum(w.get("class") == name for w in evidence["windows"].values()) == 1 and (partial_coverage or clear_descendants(uia, operation_scope=operation_scope)):
+        if name == "Shell_TrayWnd" and background_component(diagnostics, 'taskbar-count', (sum(w.get("class") == name for w in evidence["windows"].values()) == 1), candidates={'taskbar'}) and (partial_coverage or clear_descendants(uia, operation_scope=operation_scope, diagnostics=diagnostics)):
             return "taskbar"
         empty = metadata["rect"][0] == metadata["rect"][2] or metadata["rect"][1] == metadata["rect"][3]
         if (name in {"DummyDWMListenerWindow", "EdgeUiInputTopWndClass"}
-                and metadata["foreground"] is False and uia.get("keyboard_focus") is False
-                and metadata["cloaked"] == 1
-                and (name != "DummyDWMListenerWindow" or empty and metadata["screen_intersects"] is False)
-                and sum(w.get("class") == "DummyDWMListenerWindow" for w in evidence["windows"].values()) == 5):
+                and background_component(diagnostics, 'helper-foreground', (metadata["foreground"] is False), candidates={'explorer-helper'}) and background_component(diagnostics, 'helper-focus', (uia.get("keyboard_focus") is False), candidates={'explorer-helper'})
+                and background_component(diagnostics, 'helper-cloak', (metadata["cloaked"] == 1), candidates={'explorer-helper'})
+                and (name != "DummyDWMListenerWindow" or background_component(diagnostics, 'helper-empty', (empty), candidates={'explorer-helper'}) and background_component(diagnostics, 'helper-offscreen', (metadata["screen_intersects"] is False), candidates={'explorer-helper'}))
+                and background_component(diagnostics, 'helper-count', (sum(w.get("class") == "DummyDWMListenerWindow" for w in evidence["windows"].values()) == 5), candidates={'explorer-helper'})):
             return "passive-explorer-helper"
     package = path.parent.name
     expected_root = PureWindowsPath(context["program_files"]) / "WindowsApps"
-    package_ok = (path.parent.parent == expected_root and re.fullmatch(
-        r"Microsoft\.WindowsTerminal_\d+\.\d+\.\d+\.\d+_x64__8wekyb3d8bbwe", package, re.IGNORECASE) is not None)
-    if (package_ok and path.name.casefold() == "windowsterminal.exe"
-            and name == "CASCADIA_HOSTING_WINDOW_CLASS" and safe_root
-            and uia.get("control_type_id") == 50032 and uia.get("window_pattern") is True
-            and uia.get("is_modal") is False and window["owner_hwnd"] == 0
-            and metadata["root_owner_hwnd"] == window["hwnd"] and (partial_coverage or clear_descendants(uia, operation_scope=operation_scope))):
+    package_ok = (background_component(diagnostics, 'package-root', (path.parent.parent == expected_root), candidates={'pseudoconsole', 'terminal'}) and background_component(diagnostics, 'package-family', (re.fullmatch(
+        r"Microsoft\.WindowsTerminal_\d+\.\d+\.\d+\.\d+_x64__8wekyb3d8bbwe", package, re.IGNORECASE) is not None), candidates={'pseudoconsole', 'terminal'}))
+    if (package_ok and background_component(diagnostics, 'terminal-image', (path.name.casefold() == "windowsterminal.exe"), candidates={'terminal'})
+            and background_component(diagnostics, 'terminal-class', (name == "CASCADIA_HOSTING_WINDOW_CLASS"), candidates={'terminal'}) and safe_root
+            and background_component(diagnostics, 'terminal-control-type', (uia.get("control_type_id") == 50032), candidates={'terminal'}) and background_component(diagnostics, 'terminal-window-pattern', (uia.get("window_pattern") is True), candidates={'terminal'})
+            and background_component(diagnostics, 'terminal-modal', (uia.get("is_modal") is False), candidates={'terminal'}) and background_component(diagnostics, 'terminal-owner', (window["owner_hwnd"] == 0), candidates={'terminal'})
+            and background_component(diagnostics, 'terminal-root-owner', (metadata["root_owner_hwnd"] == window["hwnd"]), candidates={'terminal'}) and (partial_coverage or clear_descendants(uia, operation_scope=operation_scope, diagnostics=diagnostics))):
         return "preexisting-runner-terminal"
     empty = metadata["rect"][0] == metadata["rect"][2] or metadata["rect"][1] == metadata["rect"][3]
-    if (package_ok and path.name.casefold() == "openconsole.exe" and name == "PseudoConsoleWindow"
-            and empty and metadata["screen_intersects"] is False and metadata["foreground"] is False
-            and safe_root and uia.get("keyboard_focus") is False):
+    if (package_ok and background_component(diagnostics, 'pseudoconsole-image', (path.name.casefold() == "openconsole.exe"), candidates={'pseudoconsole'}) and background_component(diagnostics, 'pseudoconsole-class', (name == "PseudoConsoleWindow"), candidates={'pseudoconsole'})
+            and background_component(diagnostics, 'pseudoconsole-empty', (empty), candidates={'pseudoconsole'}) and background_component(diagnostics, 'pseudoconsole-offscreen', (metadata["screen_intersects"] is False), candidates={'pseudoconsole'}) and background_component(diagnostics, 'pseudoconsole-foreground', (metadata["foreground"] is False), candidates={'pseudoconsole'})
+            and safe_root and background_component(diagnostics, 'pseudoconsole-focus', (uia.get("keyboard_focus") is False), candidates={'pseudoconsole'})):
         # This binds one measured nonpresent HWND; it makes no message-only/console association claim.
         return "preexisting-empty-pseudoconsole"
     if diagnostics is not None:
@@ -1591,4 +1686,6 @@ def background_role(current, baseline, window, diagnostics=None, *, operation_sc
                      "passive.role.contract10.p04" if name in {"DummyDWMListenerWindow", "EdgeUiInputTopWndClass"} and uia.get("keyboard_focus") is not False else
                      "passive.role.contract05.p05" if explorer and uia.get("control_type_id") != 50033 else "passive.role.operation")
         diagnostics["predicate"] = predicate
+        if diagnostics.get("failed_component") is None:
+            diagnostics["failed_component"] = "unrecognized-candidate" if diagnostics.get("background_candidate") == "unknown" else None
     return None

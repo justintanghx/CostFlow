@@ -1010,7 +1010,7 @@ def test_artifact_redirect_cannot_expand_credential_origin(redirect):
         assets._validate_artifact_redirect(redirect)
 
 
-@pytest.mark.parametrize('boundary', ['repository', 'ref', 'tag', 'main', 'other_branch', 'consumed_branch', 'consumed_v2_branch', 'consumed_v3_branch', 'consumed_v4_branch', 'consumed_v5_branch', 'consumed_v6_branch', 'consumed_v7_branch', 'consumed_v8_branch', 'attempt', 'source', 'actor', 'triggering_actor',
+@pytest.mark.parametrize('boundary', ['repository', 'ref', 'tag', 'main', 'other_branch', 'consumed_branch', 'consumed_v2_branch', 'consumed_v3_branch', 'consumed_v4_branch', 'consumed_v5_branch', 'consumed_v6_branch', 'consumed_v7_branch', 'consumed_v8_branch', 'consumed_v9_branch', 'attempt', 'source', 'actor', 'triggering_actor',
     'workflow_path', 'push', 'workflow_call', 'missing_sha', 'malformed_sha', 'workflow_sha',
     'expired_clock', 'missing_token', 'same_token', 'outside_temp'])
 def test_signing_qa_intake_blocks_before_any_network_or_output(tmp_path, monkeypatch, boundary):
@@ -1031,7 +1031,7 @@ def test_signing_qa_intake_blocks_before_any_network_or_output(tmp_path, monkeyp
         'missing_sha': 'GITHUB_SHA', 'workflow_sha': 'GITHUB_WORKFLOW_SHA', 'missing_token': 'GITHUB_TOKEN'}
     if boundary in keys:
         env[keys[boundary]] = ''
-    if boundary in {'tag', 'main', 'other_branch', 'consumed_branch', 'consumed_v2_branch', 'consumed_v3_branch', 'consumed_v4_branch', 'consumed_v5_branch', 'consumed_v6_branch', 'consumed_v7_branch', 'consumed_v8_branch'}:
+    if boundary in {'tag', 'main', 'other_branch', 'consumed_branch', 'consumed_v2_branch', 'consumed_v3_branch', 'consumed_v4_branch', 'consumed_v5_branch', 'consumed_v6_branch', 'consumed_v7_branch', 'consumed_v8_branch', 'consumed_v9_branch'}:
         env['GITHUB_REF'] = {'tag': 'refs/tags/' + assets.PAYLOAD_QA_BRANCH,
                              'main': 'refs/heads/main', 'other_branch': 'refs/heads/other',
                              'consumed_branch': 'refs/heads/qa-shipping-observed-unqualified-20261006-v1',
@@ -1041,7 +1041,8 @@ def test_signing_qa_intake_blocks_before_any_network_or_output(tmp_path, monkeyp
                              'consumed_v5_branch': 'refs/heads/qa-shipping-observed-unqualified-20261007-v5',
                              'consumed_v6_branch': 'refs/heads/qa-shipping-observed-unqualified-20261007-v6',
                              'consumed_v7_branch': 'refs/heads/qa-shipping-observed-unqualified-20261007-v7',
-                             'consumed_v8_branch': 'refs/heads/qa-shipping-observed-unqualified-20261007-v8'}[boundary]
+                             'consumed_v8_branch': 'refs/heads/qa-shipping-observed-unqualified-20261007-v8',
+                             'consumed_v9_branch': 'refs/heads/qa-shipping-observed-unqualified-20261007-v9'}[boundary]
         env['GITHUB_WORKFLOW_REF'] = 'justintanghx/CostFlow-Signing/' + assets.PAYLOAD_QA_WORKFLOW_PATH + '@' + env['GITHUB_REF']
     if boundary in {'push', 'workflow_call'}:
         env['GITHUB_EVENT_NAME'] = boundary

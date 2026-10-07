@@ -288,12 +288,45 @@ def _plain(value, depth=0):
         return False
     if type(value) is dict:
         return all(type(k) is str and _plain(v, depth + 1) for k, v in value.items())
+    if type(value) is list:
+        return len(value) <= 9 and all(_plain(v, depth + 1) for v in value)
     return type(value) in (str, int, bool, type(None))
 
 
 def _fixed_dict(value):
     # Iterate only exact dicts; no Mapping callbacks or hostile key equality on fixed lookups.
     return {key: item for key, item in value.items() if type(key) is str} if type(value) is dict else {}
+
+
+def _background_fields(value):
+    from scripts import cloud_windows_passive as p
+    value = _fixed_dict(value)
+
+    def error_fields(error):
+        error = _fixed_dict(error)
+        predicate, hresult, cleanup = (error.get(key) for key in ("predicate", "hresult", "cleanup_reported"))
+        return {"predicate": predicate if type(predicate) is str and predicate in p.PREDICATES else "unknown",
+                "hresult": hresult if type(hresult) is str and len(hresult) == 10
+                and re.fullmatch(r"0x[0-9A-Fa-f]{8}", hresult) else None,
+                "cleanup_reported": cleanup if type(cleanup) is bool else None}
+
+    candidate, component = value.get("background_candidate"), value.get("failed_component")
+    errors, root_error = value.get("background_property_errors"), value.get("background_error")
+    result = {"background_candidate": candidate if type(candidate) is str
+              and candidate in p.BACKGROUND_CANDIDATES else "unknown",
+              "failed_component": None if component is None else component if type(component) is str
+              and component in p.BACKGROUND_COMPONENTS | p.PREDICATES else "unknown",
+              "background_property_errors": [],
+              "background_error": error_fields(root_error) if type(root_error) is dict else None}
+    if type(errors) is list:
+        by_property = {}
+        for item in errors[:9]:
+            item = _fixed_dict(item)
+            prop = item.get("property")
+            if type(prop) is str and prop in p.PROPERTIES and prop not in by_property:
+                by_property[prop] = {"property": prop, **error_fields(item)}
+        result["background_property_errors"] = [by_property[prop] for prop in p.PROPERTIES if prop in by_property]
+    return result
 
 
 def _historical_fields(value):
@@ -306,6 +339,7 @@ def _historical_fields(value):
     result.update({key: value[key] if type(value.get(key)) is bool else None for key in booleans})
     hresult = value.get("hresult")
     result["hresult"] = hresult if type(hresult) is str and re.fullmatch(r"0x[0-9A-Fa-f]{8}", hresult) else None
+    result.update(_background_fields(value))
     # These existing contracts contain only fixed enum keys/values, booleans and bounded numbers.
     for key, valid in (("name_scan", h.valid_name_scan), ("check_states", h.valid_check_states),
                       ("target_root_facts", h.valid_target_root_facts),
