@@ -1,8 +1,10 @@
 """Bounded, read-only GitHub asset acquisition; dry preparation never reads a token.
 
-Official API permits a direct 200 or a 302 for octet-stream asset downloads:
+Actions' JSON request resolves a ZIP download with a 302:
+https://docs.github.com/en/rest/actions/artifacts#download-an-artifact
+Release assets permit a direct 200 or a 302 for octet-stream requests:
 https://docs.github.com/en/rest/releases/assets#get-a-release-asset
-The only redirected origin accepted here is documented for hosted runners:
+The allowed redirected origins are documented for hosted runners:
 https://docs.github.com/en/actions/reference/runners/github-hosted-runners
 No executable is invoked, no credential is persisted, and receipts contain no
 binary content or signed download URLs. This does not qualify native trust.
@@ -631,7 +633,9 @@ def acquire_payload_qa_inputs(binding: dict, source: dict, staging: Path, batch_
         directory, identity = _fresh_staging(staging)
         outer = {"asset_id": artifact["artifact_id"], "name": "signed-outer.zip", "bytes": artifact["archive_bytes"],
                  "sha256": artifact["verified_download_sha256"]}
-        _download(transport, outer, {**own_headers, "Accept": "application/octet-stream"}, directory, identity,
+        # Actions resolves a ZIP locator with the JSON media type; release assets
+        # below select binary content with octet-stream. Their contracts differ.
+        _download(transport, outer, own_headers, directory, identity,
                   owned, deadline, retries, signing_artifact=True)
         for row in rows:
             _download(transport, row, {**source_headers, "Accept": "application/octet-stream"}, directory, identity, owned, deadline, retries)

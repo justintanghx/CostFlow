@@ -989,13 +989,17 @@ def test_signing_qa_exact_intake_separates_tokens_and_preserves_raw_outer(tmp_pa
     assert len(checks) == 2 and not transport.responses
     assert any('/git/ref/tags/v2.4.6' in url for url, _, _ in transport.calls)
     assert all('/artifacts/11387335504' not in url and '/artifacts/11387235747' not in url for url, _, _ in transport.calls)
-    for url, headers, _ in transport.calls:
+    for index, (url, headers, _) in enumerate(transport.calls):
         if '.blob.core.windows.net' in url:
-            assert 'Authorization' not in headers
+            assert headers == {'Accept': 'application/octet-stream'}
         elif '/CostFlow-Signing/' in url:
             assert headers['Authorization'] == 'Bearer synthetic-own-token'
+            assert headers['Accept'] == 'application/vnd.github+json'
+            assert headers['X-GitHub-Api-Version'] == '2026-03-10'
         else:
             assert headers['Authorization'] == 'Bearer synthetic-source-token'
+            assert headers['Accept'] == ('application/octet-stream' if index >= len(transport.calls) - 2
+                                         else 'application/vnd.github+json')
 
 
 @pytest.mark.parametrize('redirect', ['http://synthetic.blob.core.windows.net/a?sig=x', 'https://evil.example/a?sig=x',
