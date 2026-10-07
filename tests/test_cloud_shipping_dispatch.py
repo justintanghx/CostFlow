@@ -2,12 +2,15 @@
 import base64
 import copy
 import datetime as dt
+import hashlib
+import importlib.util
 import json
 import math
 import re
 import socket
 import subprocess
 import sys
+from types import SimpleNamespace
 
 import pytest
 import test_cloud_shipping_observation as prior
@@ -383,16 +386,16 @@ def test_static_template_uses_identical_admission_engine_before_checkout(prepare
     assert 'refs/tags/' not in guard and 'github.workflow_sha == github.sha' in guard
 
 
-def test_v5_pins_diagnostic_code_and_preserves_complete_consumed_ledger(prepared):
+def test_v6_pins_diagnostic_code_and_preserves_complete_consumed_ledger(prepared):
     plan = prepared.plan
-    assert qa.BRANCH == 'qa-shipping-observed-unqualified-20261007-v5'
+    assert qa.BRANCH == 'qa-shipping-observed-unqualified-20261007-v6'
     controls = plan['controls']
     workflow = yaml.load(prepared.template, Loader=yaml.BaseLoader)
     env = workflow['jobs']['observed_unqualified']['env']
     assert env['FROZEN_SOURCE_SHA'] == controls['commit'] and env['FROZEN_SOURCE_TREE'] == controls['tree']
     diagnostic_commit = '68acd28b14f438219d27017eb4775cf1c0d3cdbd'
-    assert controls['commit'] == 'a329ca08e151e491cdaa859d4f5df772fd648768'
-    assert controls['tree'] == '5c5752d83a70c64df19e18d34fd7fdecc4137ea5'
+    assert controls['commit'] == '31656826409bb37715adff5573c347f42446e73d'
+    assert controls['tree'] == '77a27fb58290c4584866b04b9b5b78a5c325e665'
     ledger = plan['retained_ledger_preparation']
     units = {entry['reservation_id']: entry['free_units'] for entry in ledger['entries']}
     assert units == {'approved-existing-other-reservations-20261006': 252.7,
@@ -400,15 +403,199 @@ def test_v5_pins_diagnostic_code_and_preserves_complete_consumed_ledger(prepared
         'consumed-v1-pending-official-charge-37560214001': 2,
         'consumed-v2-pending-official-charge-37562285388': 6,
         'consumed-v3-pending-official-charge-37564573983': 8,
-        'consumed-v4-pending-official-charge-37567103511': 8}
-    assert math.fsum(units.values()) == plan['admission_policy']['existing_reservations_floor_units'] == 320.7
+        'consumed-v4-pending-official-charge-37567103511': 8,
+        'consumed-v5-reserve-pending-official-charge-37573988089': 40}
+    assert math.fsum(units.values()) == plan['admission_policy']['existing_reservations_floor_units'] == 360.7
     assert ledger['new_observation_units_reserved_once'] == 40
-    assert ledger['total_units_including_new_observation'] == 360.7
+    assert ledger['total_units_including_new_observation'] == 400.7
     assert ledger['artifact_cumulative_floor_bytes'] == 470096535
     assert plan['consumed_v4_observation']['new_artifact_bytes'] == 940
     assert plan['consumed_v4_observation']['repeat_or_branch_update_allowed'] is False
     assert plan['diagnostic_goal']['source_fix_commit'] == diagnostic_commit
     assert plan['diagnostic_goal']['root_cause_fix_claimed'] is False
+    assert plan['consumed_v5_observation']['failure'] == 'admission-age'
+    assert plan['consumed_v5_observation']['new_artifact_bytes'] == 0
+    assert plan['consumed_v5_observation']['repeat_or_branch_update_allowed'] is False
+    assert plan['same_operator_admission']['existing_runner_maximum_age_seconds'] == 300
+    assert plan['same_operator_admission']['same_v5_resubmission_supported'] is False
+
+
+@pytest.fixture
+def same_operator_checker(prepared, tmp_path):
+    path = qa.cloud_dev.ROOT / 'scripts/qa/shipping-observation/prepare_inputs.py'
+    spec = importlib.util.spec_from_file_location('synthetic_same_operator_checker', path)
+    helper = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(helper)
+    helper.BASE = tmp_path / 'synthetic-local-seal'
+    helper.BASE.mkdir()
+    helper.ROOT = qa.cloud_dev.ROOT
+    helper.INTENT = helper.BASE / 'synthetic-intent.json'
+    helper.HEAD = '1' * 40
+    engine, policy = helper.load_materials()
+    now = [dt.datetime(2026, 10, 7, 5, 0, 0, tzinfo=dt.UTC)]
+    class Clock(dt.datetime):
+        @classmethod
+        def now(cls, _tz=None):
+            return now[0]
+    clock_module = SimpleNamespace(datetime=Clock, UTC=dt.UTC, timedelta=dt.timedelta)
+    helper.dt = engine.dt = clock_module
+    form = {'checked_utc': (now[0] - dt.timedelta(seconds=10)).isoformat().replace('+00:00', 'Z'),
+        'fresh_free_units_remaining': 521.7, 'artifact_existing_bytes': 470096535,
+        'official_billable_usd': 0, 'official_budget_usd': 0, 'official_stop_usage': 'Yes',
+        'owner_reviewed': True, 'old_signing_triggers_disjoint': True,
+        'approved_existing_reservations': prepared.plan['retained_ledger_preparation']['entries'],
+        'signing_44_covered_by_reservation_ids': ['signing-retained-22-windows-minutes-20261006']}
+    gate = {'checked_utc': (now[0] - dt.timedelta(seconds=60)).isoformat().replace('+00:00', 'Z'),
+        'target_head': helper.HEAD, 'main_head': helper.MAIN, 'template_sha256': helper.TEMPLATE,
+        'qa_history_run_count': 0, 'qa_active_run_count': 0, 'sole_operator_confirmed': True,
+        'observation_access_confirmed': True, 'evidence_reference': 'synthetic only, no actual UI/finance authority'}
+    official_path, gate_path = helper.BASE / 'synthetic-official.json', helper.BASE / 'synthetic-gate.json'
+    official_path.write_text(json.dumps(form))
+    gate_path.write_text(json.dumps(gate))
+    return SimpleNamespace(helper=helper, engine=engine, policy=policy, now=now,
+        form=form, gate=gate, official=official_path, gate_path=gate_path,
+        run=lambda: helper.prepare_once(engine, policy, official_path, gate_path))
+
+
+def test_same_operator_emits_exact_inputs_after_intent_fsync(same_operator_checker, monkeypatch, capsys):
+    c = same_operator_checker
+    fsync = c.helper.os.fsync
+    calls = []
+    def trace(fd):
+        calls.append(fd)
+        return fsync(fd)
+    monkeypatch.setattr(c.helper.os, 'fsync', trace)
+    c.run()
+    lines = capsys.readouterr().out.splitlines()
+    assert len(calls) == 2 and len(lines) == 3
+    raw = lines[0].removeprefix('resource_admission_json=').encode()
+    assert lines[1] == 'resource_admission_sha256=' + hashlib.sha256(raw).hexdigest()
+    result = json.loads(lines[2])
+    assert result['local_intent_fsync_and_readback'] is True and result['read_to_local_output_seconds'] == 10
+    assert result['manual_click_target_before_utc'] == '2026-10-07T05:00:50Z'
+    assert result['unchanged_runner_admission_deadline_utc'] == '2026-10-07T05:04:50Z'
+    assert result['intent_sha256'] == hashlib.sha256(c.helper.INTENT.read_bytes()).hexdigest()
+    assert result['ui_submission_observed'] is False and result['control_qualified'] is False
+    value = c.engine.validate(raw, c.now[0], c.policy)
+    assert math.fsum(row['free_units'] for row in value['reservation_ledger']['entries']) == 400.7
+
+
+@pytest.mark.parametrize('age', [-1, 30, 300, 301])
+def test_same_operator_refuses_old_or_future_reading_before_writes(same_operator_checker, capsys, age):
+    c = same_operator_checker
+    c.form['checked_utc'] = (c.now[0] - dt.timedelta(seconds=age)).isoformat().replace('+00:00', 'Z')
+    c.official.write_text(json.dumps(c.form))
+    with pytest.raises(RuntimeError, match='same-session-local-output-window'):
+        c.run()
+    assert not capsys.readouterr().out and not c.helper.INTENT.exists()
+    assert not (c.helper.BASE / 'resource_admission.json').exists()
+
+
+def test_same_operator_prior_run_is_not_reclassified_as_first(same_operator_checker, capsys):
+    c = same_operator_checker
+    c.gate['qa_history_run_count'] = 1
+    c.gate_path.write_text(json.dumps(c.gate))
+    with pytest.raises(RuntimeError, match='ui-history-or-active-runs'):
+        c.run()
+    assert not capsys.readouterr().out and not c.helper.INTENT.exists()
+
+
+def test_same_operator_existing_intent_cannot_be_replaced(same_operator_checker, capsys):
+    c = same_operator_checker
+    c.run()
+    capsys.readouterr()
+    before = c.helper.INTENT.read_bytes()
+    with pytest.raises(RuntimeError, match='campaign-intent-already-exists-no-repeat'):
+        c.run()
+    assert c.helper.INTENT.read_bytes() == before and not capsys.readouterr().out
+
+
+@pytest.mark.parametrize('after', ['late', 'changed-input', 'fsync-failure'])
+def test_same_operator_failure_keeps_intent_and_emits_no_fields(same_operator_checker, monkeypatch, capsys, after):
+    c = same_operator_checker
+    original = c.helper.record_intent
+    if after == 'fsync-failure':
+        def fail(_fd):
+            raise RuntimeError('synthetic private body must not be emitted')
+        monkeypatch.setattr(c.helper.os, 'fsync', fail)
+    else:
+        def change(*args):
+            intent_raw = original(*args)
+            if after == 'late':
+                c.now[0] += dt.timedelta(seconds=21)
+            else:
+                c.official.write_text('synthetic private body must not be emitted')
+            return intent_raw
+        monkeypatch.setattr(c.helper, 'record_intent', change)
+    with pytest.raises(RuntimeError):
+        c.run()
+    assert c.helper.INTENT.exists() and not capsys.readouterr().out
+
+
+def test_same_operator_last_intent_read_failure_emits_no_fields(same_operator_checker, monkeypatch, capsys):
+    c = same_operator_checker
+    checked = []
+    original_check = c.helper.check_existing_intent
+    original_read = type(c.helper.INTENT).read_bytes
+    def check(*args):
+        result = original_check(*args)
+        checked.append(True)
+        return result
+    def read(path):
+        if checked and path == c.helper.INTENT:
+            raise RuntimeError('synthetic final intent read failure')
+        return original_read(path)
+    monkeypatch.setattr(c.helper, 'check_existing_intent', check)
+    monkeypatch.setattr(type(c.helper.INTENT), 'read_bytes', read)
+    with pytest.raises(RuntimeError, match='synthetic final intent read failure'):
+        c.run()
+    assert c.helper.INTENT.exists() and not capsys.readouterr().out
+
+
+def test_same_operator_transient_form_drift_cannot_seal_other_proof(same_operator_checker, monkeypatch, capsys):
+    c = same_operator_checker
+    original = c.helper.generate
+    def drift(*args):
+        initial = c.official.read_bytes()
+        different = dict(c.form, fresh_free_units_remaining=600)
+        c.official.write_text(json.dumps(different))
+        original(*args)
+        c.official.write_bytes(initial)
+    monkeypatch.setattr(c.helper, 'generate', drift)
+    with pytest.raises(RuntimeError, match='sealed-input-changed'):
+        c.run()
+    assert c.helper.INTENT.exists() and not capsys.readouterr().out
+
+
+def test_same_operator_last_intent_content_drift_emits_no_fields(same_operator_checker, monkeypatch, capsys):
+    c = same_operator_checker
+    original = c.helper.check_existing_intent
+    changed = []
+    def drift(*args):
+        result = original(*args)
+        changed.append(c.helper.INTENT.read_bytes() + b' ')
+        c.helper.INTENT.write_bytes(changed[-1])
+        return result
+    monkeypatch.setattr(c.helper, 'check_existing_intent', drift)
+    with pytest.raises(RuntimeError, match='intent-readback-mismatch'):
+        c.run()
+    assert c.helper.INTENT.read_bytes() == changed[-1] and not capsys.readouterr().out
+
+
+def test_same_operator_transient_gate_drift_cannot_seal_other_gate(same_operator_checker, monkeypatch, capsys):
+    c = same_operator_checker
+    original = c.helper.record_intent
+    def drift(*args):
+        initial = c.gate_path.read_bytes()
+        different = dict(c.gate, evidence_reference='synthetic alternate evidence')
+        c.gate_path.write_text(json.dumps(different))
+        intent_raw = original(*args)
+        c.gate_path.write_bytes(initial)
+        return intent_raw
+    monkeypatch.setattr(c.helper, 'record_intent', drift)
+    with pytest.raises(RuntimeError, match='sealed-input-changed'):
+        c.run()
+    assert c.helper.INTENT.exists() and not capsys.readouterr().out
 
 
 def embedded_validator(prepared):

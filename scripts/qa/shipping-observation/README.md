@@ -7,6 +7,7 @@
 | 当前静态 Signing 单 job 模板 | `scripts/qa/shipping-observation/signing-shipping-dispatch-only.yml` |
 | 当前准入 policy、冻结输入与 dispatch 合同 | `scripts/qa/shipping-observation/dispatch-plan.json` |
 | 当前共享客户端/runner 准入引擎 | `scripts/cloud_shipping_admission.py` |
+| 同操作者本地合并校验与意图持久化入口 | `scripts/qa/shipping-observation/prepare_inputs.py` |
 | 历史内嵌预算模板（不再安装或执行） | `scripts/qa/shipping-observation/signing-shipping-observed-unqualified.yml` |
 | 历史安装方案与 owner 回读证据 | `scripts/qa/shipping-observation/install-plan.json` |
 | 原始 owner binding，单一副本 | `scripts/cloud_windows_payload_qa_binding.json` |
@@ -14,18 +15,18 @@
 | 诊断、安全回执校验 CLI | `scripts/cloud_windows_acceptance.py` |
 | 精确既有资产读取 CLI | `scripts/cloud_release_assets.py` |
 
-模板执行控制代码 commit `a329ca08e151e491cdaa859d4f5df772fd648768` / tree `5c5752d83a70c64df19e18d34fd7fdecc4137ea5`。该 controls 纳入 `4c09c0d0` 的 LF checkout 修复与 `44546040` 的 Actions artifact JSON Accept 合同修复，并将资产 intake 身份固定为新的 `qa-shipping-observed-unqualified-20261007-v5`；旧 v1/v2/v3/v4 branch 均在网络和输出前拒绝。controls 完整包含 `68acd28b14f438219d27017eb4775cf1c0d3cdbd` 的固定 payload_readback checkpoint/failure_code、严格 safe-summary/validator 与 stdout 投影；未知异常只有 operation-failed，不猜测真实失败原因。原始 owner binding、输入、凭证隔离、签名/功能校验、Python 3.13.7 和准入引擎字节保持。
+模板执行控制代码 commit `31656826409bb37715adff5573c347f42446e73d` / tree `77a27fb58290c4584866b04b9b5b78a5c325e665`。该 controls 纳入 `4c09c0d0` 的 LF checkout 修复与 `44546040` 的 Actions artifact JSON Accept 合同修复，并将资产 intake 身份固定为新的 `qa-shipping-observed-unqualified-20261007-v6`；旧 v1/v2/v3/v4/v5 branch 均在网络和输出前拒绝。controls 完整包含 `68acd28b14f438219d27017eb4775cf1c0d3cdbd` 的固定 payload_readback checkpoint/failure_code、严格 safe-summary/validator 与 stdout 投影；未知异常只有 operation-failed，不猜测真实失败原因。原始 owner binding、输入、凭证隔离、签名/功能校验、Python 3.13.7 和准入引擎字节保持。
 
-源发布先提交 controls 身份，再提交引用其 SHA 的 branch v5 材料，避免静态模板自引用其所在提交 SHA。前向整合须保留 LF 修复、controls 身份与材料的完整 delta，不能只 cherry-pick 材料而遗漏 `.gitattributes` 或 intake 改动。材料 commit 可继续前进而不自动重锁已审 controls；目录仍是唯一 handoff，不产生第二份 runbook。
+源发布先提交 controls 身份，再提交引用其 SHA 的 branch v6 材料，避免静态模板自引用其所在提交 SHA。前向整合须保留 LF 修复、controls 身份与材料的完整 delta，不能只 cherry-pick 材料而遗漏 `.gitattributes` 或 intake 改动。材料 commit 可继续前进而不自动重锁已审 controls；目录仍是唯一 handoff，不产生第二份 runbook。
 
 
-旧 v1 branch/head `52b9c6004bee521943589d52290593f2c6f4ad69` 已由唯一 UI run `37560214001` / job `112595547190` 消费：父线程实际日志确认多值 Application Source 导致 Python 启动前失败，未 checkout、未诊断、无 artifact。不得更新旧 QA branch、重试或 rerun。旧 v2 branch/head `29d7ac480976fd938a0f46882cc2f653c00a9ad7` 已由 run `37562285388` / job `112602039986` 消费：准入、checkout 和锁定 Python 已通过，但在 HTTP 前因 binding checkout 换行导致 `manifest-file/hash` 失败。旧 v3 branch/head `6e384c73003eddc0e130f7b00aaa64e54107c28d` 已由 run `37564573983` / job `112609264402` 消费：manifest/hash/source-clean 已通过，但首个 Actions artifact ZIP locator 返回 `binary-api-get/415`（3m19s），未进入 release binary 下载或 shipping observation。实际 provider 响应正文未记录，不能断言其 message；已确认旧请求的 octet-stream Accept 不符合文档示例的 Actions JSON 合同，合同差异与 415 一致。旧 v4 branch/head `4d37101d011d19b9225fe171b6732685e112ecfd` 已由 run `37567103511` 消费：Exact immutable read 成功，owner_binding pass、payload_readback blocked，pack/install/GUI 未执行，原始原因未知；仅新增940 B安全ZIP。v1/v2/v3/v4 branch、永久单次意图及证据均保留，禁止修改、重试或 rerun。本准备使用全新 v5 branch；安装、单次意图、实际保留账本与 fresh 预算必须重新核对，不释放旧预留或沿用旧 JSON/SHA。
+旧 v1 branch/head `52b9c6004bee521943589d52290593f2c6f4ad69` 已由唯一 UI run `37560214001` / job `112595547190` 消费：父线程实际日志确认多值 Application Source 导致 Python 启动前失败，未 checkout、未诊断、无 artifact。不得更新旧 QA branch、重试或 rerun。旧 v2 branch/head `29d7ac480976fd938a0f46882cc2f653c00a9ad7` 已由 run `37562285388` / job `112602039986` 消费：准入、checkout 和锁定 Python 已通过，但在 HTTP 前因 binding checkout 换行导致 `manifest-file/hash` 失败。旧 v3 branch/head `6e384c73003eddc0e130f7b00aaa64e54107c28d` 已由 run `37564573983` / job `112609264402` 消费：manifest/hash/source-clean 已通过，但首个 Actions artifact ZIP locator 返回 `binary-api-get/415`（3m19s），未进入 release binary 下载或 shipping observation。实际 provider 响应正文未记录，不能断言其 message；已确认旧请求的 octet-stream Accept 不符合文档示例的 Actions JSON 合同，合同差异与 415 一致。旧 v4 branch/head `4d37101d011d19b9225fe171b6732685e112ecfd` 已由 run `37567103511` 消费：Exact immutable read 成功，owner_binding pass、payload_readback blocked，pack/install/GUI 未执行，原始原因未知；仅新增940 B安全ZIP。旧 v5 branch/head `359487c56435b9bb4f6aaf6fdb11de1d5ac7a799` 已由 run `37573988089` / job `112638671153` 消费：用户回报仅首步 admission-age 失败（总13秒/job8秒），source checkout、下载及产品均未开始，0artifact。预算读数经跨浏览器/协调后才点击消耗近300秒；不再沿用该最后阶段的跨操作者流程。v1/v2/v3/v4/v5 branch、永久单次意图及证据均保留，禁止修改、重试或 rerun。本准备使用全新 v6 branch；安装、单次意图、实际保留账本与 fresh 预算必须重新核对，不释放旧预留或沿用旧 JSON/SHA。
 
-v5 helper 保留不同 reservation ID 的 `252.7 +44 +2 +6 +8 +8 +40 =360.7`：base、Signing44、v1暂2、v2暂6、v3暂8、v4暂8 加本次40一次，任何缺失、降低或合并均拒绝。policy 的既有保留最低为320.7；累计 artifact floor 为470096535 B（旧470095595加v4安全ZIP940），加2MiB预留为472193687 B，仍小于486539264 B，不释放未确认扣账预留。helper 新 installed HEAD、fresh UTC/余额和官方费用字段留空，未生成预算输入或新意图。
+v6 helper 保留不同 reservation ID 的 `252.7 +44 +2 +6 +8 +8 +40(v5未结算保留) +40(v6一次) =400.7`。v5的40未收到官方扣账/释放证据前全额保留，不据8秒自行改为2或释放。policy已有保留最低360.7。artifact floor仍为470096535 B：v4仅940 B安全ZIP，v5为0；加2MiB预留为472193687 B，小于486539264 B。新HEAD/fresh字段仍待核对，未生成新实际预算输入或意图。
 
-HTTP 合同已由 `44546040` 的207项聚焦测试覆盖，其中19项为真实 loopback HTTP；v5复用该证据并补检身份/材料，不再全量重复。Actions ZIP locator 使用 JSON Accept，release binary 使用 octet-stream，redirect 仅转发 octet-stream。独审拒绝泛化输出 provider `message`：键名白名单、长度限制和删除 URL 查询不足以排除凭据回显，继续保留固定 stage/kind/status/attempt/close/cleanup 安全诊断。
+HTTP 合同已由 `44546040` 的207项聚焦测试覆盖，其中19项为真实 loopback HTTP；v6复用该证据并补检身份/材料，不再全量重复。Actions ZIP locator 使用 JSON Accept，release binary 使用 octet-stream，redirect 仅转发 octet-stream。独审拒绝泛化输出 provider `message`：键名白名单、长度限制和删除 URL 查询不足以排除凭据回显，继续保留固定 stage/kind/status/attempt/close/cleanup 安全诊断。
 
-v5目标是失败重现时取得 `payload_readback_diagnostic.checkpoint/failure_code`；不保证修复未知根因。十个指定边界及 completed/not-executed 哨兵只发布固定枚举，safe_report 在失败后仍以真实源绑定校验固定投影。payload blocked 会继续阻断 pack/install/GUI，不把安全诊断证据算作 observed、功能或信任成功。384项诊断合成测试复用；v5补检完整CRLF checkout、真实Linux PowerShell原始步骤、summary上传闸和intake固定源。历史 TAG 测试现核对历史 install-plan 自身的固定tag，当前branch流程有独立拒绝测试，不排除该测试。
+v6目标是失败重现时取得 `payload_readback_diagnostic.checkpoint/failure_code`；不保证修复未知根因。十个指定边界及 completed/not-executed 哨兵只发布固定枚举，safe_report 在失败后仍以真实源绑定校验固定投影。payload blocked 会继续阻断 pack/install/GUI，不把安全诊断证据算作 observed、功能或信任成功。384项诊断合成测试复用；v5补检完整CRLF checkout、真实Linux PowerShell原始步骤、summary上传闸和intake固定源。历史 TAG 测试现核对历史 install-plan 自身的固定tag，当前branch流程有独立拒绝测试，不排除该测试。
 
 首步骤按 PATH 顺序选择 hosted tool cache/Python 下一个普通 executable，明确排除 WindowsApps，随后仍由原字节准入引擎检查 Python>=3.11 和全部预算约束。source 缺失时 always 步骤仅将固定首因码与 false 资格写入 job summary，不执行产品 checker、不上传未校验产品摘要。真实 PowerShell 的合成 PATH 验证仅证明调用语义；Windows 产品诊断尚未执行。
 
@@ -38,9 +39,9 @@ v5目标是失败重现时取得 `payload_readback_diagnostic.checkpoint/failure
 | `.github/workflows/cloud-signing-fixed.yml` | 374600393 / active | 仅 workflow_dispatch；owner/attempt1/fixed-v4/workflow-SHA guard；签名 job 为旧的 30 分钟入口 |
 | `.github/workflows/cloud-signing-prepared.yml` | 373900761 / active | 仅 workflow_dispatch；现有 job guard 以 false 开头 |
 
-C 指定复用 **ID 373900761 / `.github/workflows/cloud-signing-prepared.yml`** 的既有 main 注册，在唯一独立 QA branch `qa-shipping-observed-unqualified-20261007-v5`（`refs/heads/qa-shipping-observed-unqualified-20261007-v5`）内将同一路径定义为独立的 QA job。**main 和所有旧 ref 的文件及签名 authority 不变**。模板仅声明 `workflow_dispatch`，没有 push/create/workflow_run/workflow_call 入口；网页创建 branch/提交与手动执行是独立动作；不创建 tag、PR 或 release。
+C 指定复用 **ID 373900761 / `.github/workflows/cloud-signing-prepared.yml`** 的既有 main 注册，在唯一独立 QA branch `qa-shipping-observed-unqualified-20261007-v6`（`refs/heads/qa-shipping-observed-unqualified-20261007-v6`）内将同一路径定义为独立的 QA job。**main 和所有旧 ref 的文件及签名 authority 不变**。模板仅声明 `workflow_dispatch`，没有 push/create/workflow_run/workflow_call 入口；网页创建 branch/提交与手动执行是独立动作；不创建 tag、PR 或 release。
 
-GitHub 要求手动入口的文件存在于默认分支；dispatch API 接受 workflow ID 和目标 branch/tag ref。这里使用 owner/C 已确认的既有注册路径，不能把仅存在于 QA branch 的新文件名当成已注册入口，也不能 dispatch fixed ID、main 或旧签名 tag。[GitHub 事件规则](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_dispatch)、[dispatch API](https://docs.github.com/en/rest/actions/workflows#create-a-workflow-dispatch-event)。该注册路径已经用于已消费的 v1；新的 `20261007-v5` branch 尚未安装或实际 dispatch，其注册可用性与目标内容需在执行前回读。
+GitHub 要求手动入口的文件存在于默认分支；dispatch API 接受 workflow ID 和目标 branch/tag ref。这里使用 owner/C 已确认的既有注册路径，不能把仅存在于 QA branch 的新文件名当成已注册入口，也不能 dispatch fixed ID、main 或旧签名 tag。[GitHub 事件规则](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_dispatch)、[dispatch API](https://docs.github.com/en/rest/actions/workflows#create-a-workflow-dispatch-event)。该注册路径已经用于已消费的 v1；新的 `20261007-v6` branch 尚未安装或实际 dispatch，其注册可用性与目标内容需在执行前回读。
 
 owner 已确认 repository secret **`COSTFLOW_FIXED_SOURCE_READ_TOKEN`** 存在，模板两处都使用此准确名称。QA 不引用另外两个 PFX secret，不选 job environment，不建立 token/secret，不扩 scope，不读取或输出 secret 值。Signing 自身 `${{ github.token }}` 仅用于读取步骤的 `actions:read`。本 worker 之前 connector 的目录 GET 404 是历史记录；它不再表示文件名或 SourceRead 名称未知。本 worker 未独立读取 owner 的原始 YAML、blob hash 或默认 tree，C 使用已返回的 owner 包，不需重复名称查询。
 
@@ -68,7 +69,17 @@ QA job 使用 Windows 2025，最多 20 分钟/40 免费单位；首步骤计时�
 
 ## 当前入口：owner 静态安装，Control 单次 dispatch
 
-旧 `install-plan.json`、原预算内嵌模板及已发布 41792446/62812d 材料保留为历史证据。已审 996e 的 tag 版本保留为历史；当前 branch v5 不接受它的 installation binding 或 receipt。旧一体安装 `--apply` 和旧 tag `--observe-only` CLI 已在 credential/API 构造前拒绝；当前规范材料为 [dispatch-plan.json](dispatch-plan.json)、[静态模板](signing-shipping-dispatch-only.yml)、共享 [准入引擎](../../cloud_shipping_admission.py)。修改引擎或已审 policy 必须同步模板中相同字节与全部 hash，再独立审核；不能跳过冻结检查。
+旧 `install-plan.json`、原预算内嵌模板及已发布 41792446/62812d 材料保留为历史证据。已审 996e 的 tag 版本保留为历史；当前 branch v6 不接受它的 installation binding 或 receipt。旧一体安装 `--apply` 和旧 tag `--observe-only` CLI 已在 credential/API 构造前拒绝；当前规范材料为 [dispatch-plan.json](dispatch-plan.json)、[静态模板](signing-shipping-dispatch-only.yml)、共享 [准入引擎](../../cloud_shipping_admission.py)。修改引擎或已审 policy 必须同步模板中相同字节与全部 hash，再独立审核；不能跳过冻结检查。
+
+### 同操作者最后准入（只准备；安装和点击仍需另行明确授权）
+
+现有v5 helper的已有意图拒绝、history=0及只读恢复合同不支持“纯准入失败后再次提交”。不能换路径伪装第一次，也不能把37573988089抹掉；当前最小独立campaign为v6，仅换固定ref/controls/policy绑定，复用诊断和原准入引擎。
+
+1. **预算刷新之前**由同一操作者完成源/template/checker哈希、实际HEAD/main/旧refs、唯一父/完整diff、目标history/active=0、表单空inputs、唯一操作者与观察权限核对。解压已冻结的本地工具包，使用会话已有Python；将新实装HEAD在helper中预填并核对后冻结其哈希。UI gate记录真实核对UTC且仍须<=300秒。运行环境、路径、账本、两份official页面与目标提交表单全部预置；此阶段不启动finance窗口。
+2. 保持同一已授权云端浏览器/terminal会话。**最后**刷新official usage和budget；`checked_utc`保留两项实际读数中较早时间，不填生成时间，不搬旧余额。输入真实余额/费用/StopUsage与完整账本后，由这一个操作者直接调用已准备的`prepare-once`，无需再把读数交给另一个线程/B操作者。
+3. `python prepare_inputs.py prepare-once official-readback.actual.json ui-pre-click.actual.json` 使用原引擎校验原300秒policy、生成单行JSON/SHA，调用原exclusive intent/fsync/readback并再校验；只有这些全部通过才一次输出两个input字段。更严格的本地输出窗口要求读数到输出<30秒，不改变runner300秒。
+4. 同一操作者立即将两字段原样填入已打开的同一目标表单，在实际checked_utc+60秒前直接点击；期望给队列/runner首步留至少240秒。若超过60秒尚未点击、HEAD/inputs漂移或提交结果不明，停止；不改真实时间、不删除/重建意图、不自动重试。队列余量是目标，不能保证调度时延。
+5. 本工具不请求API、不带credential、也不点击或宣称控制器qualified。新run唯一ID由操作者回读后另存证据；本次只准备包，actualHEAD/fresh仍为空。
 
 先完成已发布 commit/tree 的干净 checkout、现有 Python 3.13.7 锁定环境和审核，再离线检查：
 
@@ -81,20 +92,20 @@ python scripts/cloud_shipping_observation.py --source-commit "$TASK_SOURCE_SHA" 
 owner 后续获准安装时，使用既有已登录的云浏览器 owner 会话，按以下顺序操作（无需本地 gh 或 Git 写 PAT）：
 
 1. 安装前回读 Signing main 必须仍为 `181cc0703fece4a6dbe187c068a3945497b437bc` / tree `7e41ee01d2d6cf33d8513e2038b8bdfe5fd8d9ae`，完整 refs 中该 QA branch 和同名 tag 均不存在；保存原 refs hash。实际 workflow closure 必须只有既有两份、均仅手动触发，prepared job guard 仍为 false。确认新 branch 的既有规则允许 owner 直接提交；不改规则。
-2. GitHub 仓库 Branches → New branch，Source 选择刚验证的 main，名称精确为 `qa-shipping-observed-unqualified-20261007-v5`。这是唯一新 ref，不能另建安装分支。
+2. GitHub 仓库 Branches → New branch，Source 选择刚验证的 main，名称精确为 `qa-shipping-observed-unqualified-20261007-v6`。这是唯一新 ref，不能另建安装分支。
 3. 切换到该 QA branch，编辑 `.github/workflows/cloud-signing-prepared.yml`，粘贴当前静态模板完整原始字节，选择 Commit directly to 当前 QA branch，提交一次即停止。不要点击 Create pull request，不创建 tag/release，不提交 main。
 4. Control 以 Signing Contents read 实时回读 installed commit/tree/blob、完整 refs。提交必须且只能有原 base 一个 parent；除 prepared path 和祖先 tree 外，其余路径/hash/mode 完全相等。workflow blob 必须逐字节等于模板；QA branch object type 为 commit 且 SHA 为该安装提交；同名 tag 一律拒绝。任何漂移先阻断，不自动补提交或重建 ref。
 5. 填写下述无秘密 installation binding；安装及 readback 全部完成后才取得 fresh 官方预算，随后按另行授权发出唯一 dispatch。网页创建/提交本身不执行 QA。[网页 branch](https://docs.github.com/en/pull-requests/how-tos/commit-changes/managing-branches-within-your-repository)、[网页编辑提交](https://docs.github.com/en/repositories/working-with-files/managing-files/editing-files)。
 
-installation binding 精确字段为 `schema=costflow.shipping_observation_installation.v2`、`repository=justintanghx/CostFlow-Signing`、`workflow_id=373900761`、`ref_type=branch`、`ref_name=qa-shipping-observed-unqualified-20261007-v5`、`ref=refs/heads/qa-shipping-observed-unqualified-20261007-v5`、精确 `base_commit/base_tree/source_commit/source_tree/template_sha256`、`owner_reviewed=true`、实际 `installed_commit/installed_tree/installed_blob`、`old_refs_sha256` 和 `input_registration_one_attempt_approved=true`，没有 `tag` 字段。source pin 是当前材料/协调器发布 commit/tree；controls pin 是模板内另行冻结的执行代码 commit/tree。
+installation binding 精确字段为 `schema=costflow.shipping_observation_installation.v2`、`repository=justintanghx/CostFlow-Signing`、`workflow_id=373900761`、`ref_type=branch`、`ref_name=qa-shipping-observed-unqualified-20261007-v6`、`ref=refs/heads/qa-shipping-observed-unqualified-20261007-v6`、精确 `base_commit/base_tree/source_commit/source_tree/template_sha256`、`owner_reviewed=true`、实际 `installed_commit/installed_tree/installed_blob`、`old_refs_sha256` 和 `input_registration_one_attempt_approved=true`，没有 `tag` 字段。source pin 是当前材料/协调器发布 commit/tree；controls pin 是模板内另行冻结的执行代码 commit/tree。
 
 `old_refs_sha256` 必须等于安装前原 refs，也等于安装后实时完整 refs 仅排除该 QA branch 后的 hash。映射为 `{full_ref: [object_type, object_sha]}`，使用 `sha256(json.dumps(refs_without_exact_new_qa_branch, sort_keys=True).encode("utf-8")).hexdigest()`，保留 Python 默认 `ensure_ascii=True` 和带空格 separators，禁止忽略其他 ref。批准字段仅表示 owner 同意一次尚未证明的 branch 输入注册尝试，不表示 API 已接受；main 同路径注册不改，422 则停止并保留拒绝，不重 POST。
 
-Control 只需要 Signing Actions read/write 与 Metadata read；**实时 Git preflight 还需要 Signing Contents read**。`ReadOnlyPreflightApi` 是必需前置，GET 每次真实回读 branch/commit/tree/blob 和全 refs。CLI 沿用现有 `GITHUB_TOKEN`，不增加 secret、scope、仓库或 token；当前 Actions-only token 会在第一次 Git GET 拒绝时 fail closed，零 POST，owner 的旧 receipt 不能替代该请求。历史 2026-10-06 交接约定后续准备 Signing Contents read + Actions read/write + Metadata read 的 Control；当前 v5 材料不创建或扩权凭据，自动协调器仍必须成功实时 GET 后才可执行。代码也允许显式注入既有获准只读 adapter，但没有自动发现、换凭据或备用网络路线。正常 Bearer 值与既有 proxy 原样保留。
+Control 只需要 Signing Actions read/write 与 Metadata read；**实时 Git preflight 还需要 Signing Contents read**。`ReadOnlyPreflightApi` 是必需前置，GET 每次真实回读 branch/commit/tree/blob 和全 refs。CLI 沿用现有 `GITHUB_TOKEN`，不增加 secret、scope、仓库或 token；当前 Actions-only token 会在第一次 Git GET 拒绝时 fail closed，零 POST，owner 的旧 receipt 不能替代该请求。历史 2026-10-06 交接约定后续准备 Signing Contents read + Actions read/write + Metadata read 的 Control；当前 v6 材料不创建或扩权凭据，自动协调器仍必须成功实时 GET 后才可执行。代码也允许显式注入既有获准只读 adapter，但没有自动发现、换凭据或备用网络路线。正常 Bearer 值与既有 proxy 原样保留。
 
 安装、权限与源准备完成后，owner 才取得真实新预算。v2 admission 精确包含 policy 的 15 个固定字段和 `checked_utc/fresh_free_units_remaining/artifact_existing_bytes/reservation_ledger` 四个变量；计数/bytes/分钟必须为整数，布尔必须为 JSON boolean，USD 允许有限数值 0/0.0，其余数值必须有限。拒绝重复键、额外字段、非 UTF-8、超 8KiB、来源不符和假 UTC。使用此次实际官方余量、billable $0、budget $0、StopUsage Yes；不抄历史余额、不改真实时间。
 
-reservation ledger 的来源为 `owner-reviewed-actual-ledger`，owner 为 justintanghx，`checked_utc` 与预算相同，`basis=official-remaining-before-reservations`。每项仅含唯一 `reservation_id`、正有限 `free_units` 和 `purpose`；本 QA branch 的 campaign reservation ID 必须且只能有一项 `this-observation=40`，其他项只能为 `approved-existing-work`。本次 policy 的已有保留最低320.7是 **2026-10-07 v5 campaign 的已审约束**，不是未来余额常量；真实其他保留可增加，必须全部保留，官方剩余需覆盖实际账本总和，不再额外扣第二个 40。降低本次最低约束或换 campaign 需新的已审 policy，不能通过预算 JSON 放宽。artifact 实际 bytes 加 2MiB 不得超过 464MiB，原 signed artifact 到期时间 `2026-10-07T10:28:57Z` 不延长。QA 不请求 unsigned artifact `11387335504` 或独立 manifest artifact `11387235747`；unsigned request 身份只与 signed ZIP 内已校验的 13 receipts 比较。下载后的 payload preparation 仍检查 signed 到期，因此只提前 dispatch/下载不足，必须在到期前跨过该闸；不因 unsigned/manifest 到期重跑构建。
+reservation ledger 的来源为 `owner-reviewed-actual-ledger`，owner 为 justintanghx，`checked_utc` 与预算相同，`basis=official-remaining-before-reservations`。每项仅含唯一 `reservation_id`、正有限 `free_units` 和 `purpose`；本 QA branch 的 campaign reservation ID 必须且只能有一项 `this-observation=40`，其他项只能为 `approved-existing-work`。本次 policy 的已有保留最低360.7是 **2026-10-07 v6 campaign 的已审约束**，不是未来余额常量；真实其他保留可增加，必须全部保留，官方剩余需覆盖实际账本总和，不再额外扣第二个 40。降低本次最低约束或换 campaign 需新的已审 policy，不能通过预算 JSON 放宽。artifact 实际 bytes 加 2MiB 不得超过 464MiB，原 signed artifact 到期时间 `2026-10-07T10:28:57Z` 不延长。QA 不请求 unsigned artifact `11387335504` 或独立 manifest artifact `11387235747`；unsigned request 身份只与 signed ZIP 内已校验的 13 receipts 比较。下载后的 payload preparation 仍检查 signed 到期，因此只提前 dispatch/下载不足，必须在到期前跨过该闸；不因 unsigned/manifest 到期重跑构建。
 
 在明确单次执行授权下，使用 checkout 外全新、绝对、无 `..`/UNC/link 的 receipt：
 

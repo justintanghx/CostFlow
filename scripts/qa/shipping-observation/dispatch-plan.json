@@ -3,13 +3,13 @@
   "status": "offline-prepared-not-installed-not-dispatched",
   "controls": {
     "acquisition_entrypoint": "scripts/cloud_release_assets.py",
-    "commit": "a329ca08e151e491cdaa859d4f5df772fd648768",
+    "commit": "31656826409bb37715adff5573c347f42446e73d",
     "entrypoint": "scripts/cloud_windows_acceptance.py",
     "material_commit_may_advance_without_repinning_controls": true,
     "qualification_scope": "shipping-observation",
-    "ref": "refs/heads/cloud/windows-shipping-v5-preparation-20261007",
+    "ref": "refs/heads/cloud/windows-same-operator-admission-v6-20261007",
     "repository": "justintanghx/CostFlow",
-    "tree": "5c5752d83a70c64df19e18d34fd7fdecc4137ea5"
+    "tree": "77a27fb58290c4584866b04b9b5b78a5c325e665"
   },
   "frozen_existing_inputs": {
     "Signing_attempt": 1,
@@ -100,11 +100,11 @@
     "destination_repository": "justintanghx/CostFlow-Signing",
     "destination_path": ".github/workflows/cloud-signing-prepared.yml",
     "registered_workflow_id": 373900761,
-    "sha256": "57d4e7f0c85da373dba97df4df620627c0926b0f17663c5bb17767deea0d2b69",
+    "sha256": "8cdb715b85293bdbd3f883ce05d6bb42435dd22a417bbc5ec85f11f4dd329604",
     "bytes": 19433,
     "ref_type": "branch",
-    "ref_name": "qa-shipping-observed-unqualified-20261007-v5",
-    "ref": "refs/heads/qa-shipping-observed-unqualified-20261007-v5"
+    "ref_name": "qa-shipping-observed-unqualified-20261007-v6",
+    "ref": "refs/heads/qa-shipping-observed-unqualified-20261007-v6"
   },
   "admission_engine": {
     "path": "scripts/cloud_shipping_admission.py",
@@ -118,9 +118,9 @@
     "artifact_reserve_bytes": 2097152,
     "artifact_expiry_utc": "2026-10-07T10:28:57Z",
     "owner_login": "justintanghx",
-    "observation_reservation_id": "qa-shipping-observed-unqualified-20261007-v5",
-    "existing_reservations_floor_units": 320.7,
-    "review_scope": "2026-10-07 v5 preparation only; fresh reviewed budget and new one-shot intent required",
+    "observation_reservation_id": "qa-shipping-observed-unqualified-20261007-v6",
+    "existing_reservations_floor_units": 360.7,
+    "review_scope": "2026-10-07 v6 preparation only; fresh reviewed budget and new one-shot intent required",
     "fixed_fields": {
       "artifact_cumulative_cap_bytes": 486539264,
       "incremental_monetary_budget_usd": 0,
@@ -143,7 +143,7 @@
     "resource_admission_json",
     "resource_admission_sha256"
   ],
-  "registration": "same registered ID/path; fresh v5 branch installation/input acceptance not yet executed",
+  "registration": "same registered ID/path; new v6 branch not installed or dispatched",
   "permissions": {
     "control": [
       "Signing Actions read/write",
@@ -222,14 +222,20 @@
         "reservation_id": "consumed-v4-pending-official-charge-37567103511",
         "free_units": 8,
         "purpose": "approved-existing-work"
+      },
+      {
+        "reservation_id": "consumed-v5-reserve-pending-official-charge-37573988089",
+        "free_units": 40,
+        "purpose": "approved-existing-work"
       }
     ],
     "new_observation_units_reserved_once": 40,
-    "total_units_including_new_observation": 360.7,
+    "total_units_including_new_observation": 400.7,
     "artifact_cumulative_floor_bytes": 470096535,
     "consumed_v1_v2_v3_new_artifact_bytes": 0,
     "actual_head_and_fresh_budget_pending": true,
-    "consumed_v4_new_artifact_bytes": 940
+    "consumed_v4_new_artifact_bytes": 940,
+    "consumed_v5_new_artifact_bytes": 0
   },
   "consumed_v4_observation": {
     "ref": "refs/heads/qa-shipping-observed-unqualified-20261007-v4",
@@ -254,5 +260,44 @@
     "observed_checker_not_relaxed": true,
     "blocked_payload_diagnostic_does_not_qualify_functional_or_shipping_success": true,
     "diagnostic_contract_evidence_reused": "384 Linux synthetic tests at 68acd28; affected material/intake/CRLF/PowerShell checks are additional."
+  },
+  "consumed_v5_observation": {
+    "ref": "refs/heads/qa-shipping-observed-unqualified-20261007-v5",
+    "head": "359487c56435b9bb4f6aaf6fdb11de1d5ac7a799",
+    "run_id": 37573988089,
+    "job_id": 112638671153,
+    "evidence_source": "user-reported first-step-only admission-age failure; no new API read",
+    "failure": "admission-age",
+    "total_seconds": 13,
+    "job_seconds": 8,
+    "source_checkout_started": false,
+    "downloads_started": false,
+    "product_started": false,
+    "new_artifact_bytes": 0,
+    "repeat_or_branch_update_allowed": false,
+    "reserved_units_not_released_without_official_charge_readback": 40
+  },
+  "same_operator_admission": {
+    "client": "prepare_inputs.py prepare-once",
+    "controller_or_dispatcher_created": false,
+    "existing_runner_maximum_age_seconds": 300,
+    "budget_read_to_local_output_maximum_seconds": 30,
+    "budget_read_to_manual_click_target_seconds": 60,
+    "minimum_queue_margin_at_target_seconds": 240,
+    "slow_checks_before_official_refresh": true,
+    "operator_must_run_fixed_python_checker_in_same_existing_cloud_session": true,
+    "cross_operator_relay_after_refresh": false,
+    "both_official_budget_and_usage_are_refreshed_last": true,
+    "checked_utc_remains_actual_earliest_official_readback_time": true,
+    "head_main_old_refs_zero_history_active_and_UI_evidence_age_limit_seconds": 300,
+    "intent_fsync_readback_before_input_emission": true,
+    "late_or_ambiguous_state_preserves_intent_and_blocks_new_submission": true,
+    "same_v5_resubmission_supported": false,
+    "binding_blocks": [
+      "existing once intent",
+      "exact target historical run count zero",
+      "fixed campaign/ref"
+    ],
+    "no_root_cause_fix_claim": true
   }
 }
