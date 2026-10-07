@@ -1,0 +1,63 @@
+# Owned Qt UIA capability preparation
+
+This branch implements only the credential-free capability prerequisite. It
+does not consume a Signing campaign, old intent, expired signed asset or prior
+background-observation run authorization. Preparation is not execution approval.
+
+The existing registered `.github/workflows/native-minimum-diagnostic.yml` path
+has a branch-specific, manual-only entry. Select
+`cloud/windows-uia-capability-preparation-20261007`; supply its complete
+`source_commit` and `source_tree`. `confirmation` defaults to empty. Only after
+separate resource/run approval supply `RUN ONE OWNED QT UIA CAPABILITY CHECK`.
+Commit must equal the workflow commit; tree and a clean checkout are read back.
+Only `justintanghx`, hosted Windows 2025 and attempt 1 are accepted. Sparse source
+checkout excludes old campaign data, fixture assets and product application files. Moving the
+branch requires new source review. Reruns and old runs are not this prerequisite.
+
+Python 3.13.7, PyQt6 6.11.0, Qt 6.11.2, sip 13.12.0 and psutil 7.2.2 reuse the
+existing hash locks, extracting only those four runtime distributions. Winapp
+v0.7.0 reuses setup action SHA `07e45eaf0aaadc0334d061257805477991612ce6`.
+The executable's observed SHA-256 is bound before/after each UIA call; it is an
+observed runtime hash, not a previously acquired release-binary hash assertion.
+
+The frozen script launches one direct base-Python child with the locked venv
+site path, avoiding the Windows venv redirector. Retained process handle,
+creation time, image hash, exact argv/script bytes, parent binding and HWND-PID
+checks protect the target. Each UIA query uses `-w HWND` and actual runtime
+selectors. One explicit `--action invoke` must return InvokePattern and the
+same element/HWND. The readonly counter must expose Value/IsReadOnly and read
+`0` then `1`; CLI exit zero alone is insufficient. There is no retry invoke,
+focus, click, global input, title selection or fallback launch.
+
+Action guards require the active Default input desktop/session. At each check
+boundary visible security processes, extra owned roots, disabled/modal target
+or foreign target-linked popup block. Target-local root UIA properties are read
+in an existing timeout-bounded worker; no incomplete/unknown modal value passes.
+These point-in-time checks do not prove absence of transient prompts between
+observations. Other desktop windows receive no UIA-body scan or static equality
+requirement. No publisher exemption is introduced. Normal success requires
+natural exit 0 after exact owned WM_CLOSE; retained-handle failure termination
+never converts an incomplete action into success. Secrets are excluded from
+children and signing/download credential configuration is rejected.
+
+One Windows job is capped at 10 minutes (20 weighted free units using the prior
+Windows factor 2), with a three-minute probe step, 100-second internal action
+budget, per-command <=12 seconds and <=5-second retained cleanup waits. The Qt
+child has an independent 120-second exit timer. No workflow cache or binary
+upload is configured. Exactly one strictly projected <=16 KiB JSON report is
+uploaded for one day, leaving ample room within the <=1 MiB report-artifact cap.
+The final transport byte count and real usage remain measured run facts.
+
+`passed` proves this measured hosted session can discover the unique owned
+Qt control, execute one native InvokePattern, read its effect and clean up.
+It does not prove installation, upgrades, DPAPI, authentication, consumer UAC,
+SmartScreen or public signature trust. Native trust, product acceptance and
+public release qualification stay false. Linux QtTest and simulated refusal
+tests are only offline evidence, never a native pass.
+
+The later four product matrix paths may reuse the target/action/cleanup facts:
+first installation adds Setup exit and candidate inventory; 2.4.6 setup upgrade
+adds version replacement and synthetic configuration/DPAPI preservation; app
+Update Now adds verified updater ancestry, exit/replacement and automatic
+restart; cold startup adds a fresh owned process and preserved configuration.
+Those paths require separate implementation and real acceptance authorization.
