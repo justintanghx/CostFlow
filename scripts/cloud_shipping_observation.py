@@ -634,9 +634,9 @@ def validate_resume_state(value, prepared, *, expected_state=None, stages=STAGES
     return result
 
 
-STATIC_PLAN_SHA256 = "682f34a749ced39d510fb95a98c66aa4f8bdfdb3797ae5146ef8e341ec968e2e"
-STATIC_TEMPLATE_SHA256 = "f4aa8b639f4f00cf227f5ffbf88152e751f6fc4ec562d1acdd7013c62bdd8cda"
-BRANCH = "qa-shipping-observed-unqualified-20261006-v1"
+STATIC_PLAN_SHA256 = "e945afad30803bf7918a80e8c6b90dc01bf7ad769d88be646fc3291da4f46ec3"
+STATIC_TEMPLATE_SHA256 = "d0512fe88e6211b513700d2fab4ddc8e69564e742c8ab1b7f86cb53f28a3a170"
+BRANCH = "qa-shipping-observed-unqualified-20261007-v2"
 BRANCH_REF = "refs/heads/" + BRANCH
 DISPATCH_CONFIRM = "DISPATCH ONE INSTALLED QA BRANCH ONCE"
 DISPATCH_SCHEMA = "costflow.shipping_observation_dispatch.v2"
@@ -738,7 +738,7 @@ class ReadOnlyPreflightApi:
 class DispatchCoordinator(Coordinator):
     ref_name = BRANCH
     ref_full = BRANCH_REF
-    forbidden_ref = TAG_REF
+    forbidden_ref = "refs/tags/" + BRANCH
 
     def __init__(self, prepared, budget_raw, api, journal, clock=None, *, git_api):
         require(isinstance(git_api, ReadOnlyPreflightApi), "git-read-adapter-required")

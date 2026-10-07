@@ -73,7 +73,9 @@ class InstalledApi(prior.FakeApi):
             assert qa.sha256(raw) == body['inputs']['resource_admission_sha256']
             self.sent_inputs = copy.deepcopy(body['inputs'])
             try:
-                return super().request(method, path, {'ref': qa.BRANCH, 'inputs': {}}, allowed)
+                # The retained legacy fixture consumes its historical tag shape.
+                # The real new branch and exact inputs were asserted above.
+                return super().request(method, path, {'ref': qa.TAG, 'inputs': {}}, allowed)
             finally:
                 self.calls[-1] = (method, path, copy.deepcopy(body))
         return super().request(method, path, body, allowed)
@@ -133,7 +135,7 @@ def test_exact_branch_and_all_old_refs_required_before_post(prepared, tmp_path, 
     elif fault == 'moved-branch':
         api.refs[qa.BRANCH_REF] = ('commit', 'a' * 40)
     elif fault == 'same-name-tag':
-        api.refs[qa.TAG_REF] = ('commit', prior.NEW_COMMIT)
+        api.refs['refs/tags/' + qa.BRANCH] = ('commit', prior.NEW_COMMIT)
         # Even a binding that counted the ambiguous tag cannot permit it.
         value = json.loads(binding)
         value['old_refs_sha256'] = qa.sha256(json.dumps({k: v for k, v in api.refs.items() if k != qa.BRANCH_REF}, sort_keys=True).encode())
@@ -160,7 +162,7 @@ def test_ref_drift_after_uncertain_post_never_redispatches(prepared, tmp_path, f
             elif fault == 'branch-deleted':
                 api.refs.pop(qa.BRANCH_REF, None)
             else:
-                api.refs[qa.TAG_REF] = ('commit', prior.NEW_COMMIT)
+                api.refs['refs/tags/' + qa.BRANCH] = ('commit', prior.NEW_COMMIT)
         return original(method, path, *a, **k)
 
     api.request = request

@@ -3,13 +3,13 @@
   "status": "offline-prepared-not-installed-not-dispatched",
   "controls": {
     "acquisition_entrypoint": "scripts/cloud_release_assets.py",
-    "commit": "32d1aaf99743b2e4513363893ab92ad80c6cb7b6",
+    "commit": "adf388554f30d4f2e709c225b797a822726f6074",
     "entrypoint": "scripts/cloud_windows_acceptance.py",
     "material_commit_may_advance_without_repinning_controls": true,
     "qualification_scope": "shipping-observation",
-    "ref": "refs/heads/cloud/windows-payload-functional-controls-20261006",
+    "ref": "refs/heads/cloud/windows-python-admission-fix-20261007",
     "repository": "justintanghx/CostFlow",
-    "tree": "09a79782d6e348b6f64731b0e193c8e5777b64b8"
+    "tree": "334079aba7a12990b61afd5325e7ad3d5f752834"
   },
   "frozen_existing_inputs": {
     "Signing_attempt": 1,
@@ -100,11 +100,11 @@
     "destination_repository": "justintanghx/CostFlow-Signing",
     "destination_path": ".github/workflows/cloud-signing-prepared.yml",
     "registered_workflow_id": 373900761,
-    "sha256": "f4aa8b639f4f00cf227f5ffbf88152e751f6fc4ec562d1acdd7013c62bdd8cda",
-    "bytes": 17166,
+    "sha256": "d0512fe88e6211b513700d2fab4ddc8e69564e742c8ab1b7f86cb53f28a3a170",
+    "bytes": 19433,
     "ref_type": "branch",
-    "ref_name": "qa-shipping-observed-unqualified-20261006-v1",
-    "ref": "refs/heads/qa-shipping-observed-unqualified-20261006-v1"
+    "ref_name": "qa-shipping-observed-unqualified-20261007-v2",
+    "ref": "refs/heads/qa-shipping-observed-unqualified-20261007-v2"
   },
   "admission_engine": {
     "path": "scripts/cloud_shipping_admission.py",
@@ -118,9 +118,9 @@
     "artifact_reserve_bytes": 2097152,
     "artifact_expiry_utc": "2026-10-07T10:28:57Z",
     "owner_login": "justintanghx",
-    "observation_reservation_id": "qa-shipping-observed-unqualified-20261006-v1",
+    "observation_reservation_id": "qa-shipping-observed-unqualified-20261007-v2",
     "existing_reservations_floor_units": 252.7,
-    "review_scope": "2026-10-06 shipping observation only; new campaign requires new review",
+    "review_scope": "2026-10-07 v2 preparation only; fresh reviewed budget and new one-shot intent required",
     "fixed_fields": {
       "artifact_cumulative_cap_bytes": 486539264,
       "incremental_monetary_budget_usd": 0,
@@ -143,7 +143,7 @@
     "resource_admission_json",
     "resource_admission_sha256"
   ],
-  "registration": "same ID/path/default-branch registration; branch input acceptance unproven; owner must approve one attempt",
+  "registration": "same registered ID/path; fresh v2 branch installation/input acceptance not yet executed",
   "permissions": {
     "control": [
       "Signing Actions read/write",
@@ -159,5 +159,13 @@
     "functional_passed": false,
     "formal_trust_acceptance_qualified": false,
     "release_qualified": false
+  },
+  "consumed_previous_observation": {
+    "ref": "refs/heads/qa-shipping-observed-unqualified-20261006-v1",
+    "head": "52b9c6004bee521943589d52290593f2c6f4ad69",
+    "run_id": 37560214001,
+    "job_id": 112595547190,
+    "parent_reported_result": "failed before Python admission/checkout; multiple Application Source values; no product diagnostic or artifact",
+    "repeat_or_branch_update_allowed": false
   }
 }
