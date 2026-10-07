@@ -2,7 +2,61 @@
 
 <a id="current-terminal"></a>
 
-## Current terminal — 2026-10-06
+## Current terminal — 2026-10-07
+
+<a id="restore-product-contract-follow-up"></a>
+
+### Restore product contract follow-up — shared preparation, native entry pending
+
+The independent preparation is
+[`ec44a2467c249d13aa8dcb06e268a256f19bdd1d`](https://github.com/justintanghx/CostFlow/tree/ec44a2467c249d13aa8dcb06e268a256f19bdd1d),
+tree `333a46fd6c4a7d422ee2699c19ede0ab9d4544a0`, on
+`prep/restore-product-contract-20261007`, directly descending from `b882265a`.
+It changes five shared capture/verifier/application/migration/BUSINESS-binding
+modules, their five existing test modules and the existing
+[restore operating page](https://github.com/justintanghx/CostFlow/blob/ec44a2467c249d13aa8dcb06e268a256f19bdd1d/docs/RESTORE_PORTABILITY_PREPARATION.md#product-restore-contract-repair--2026-10-07-preparation).
+The recovered product identity is separate from an installed upgrade/rollback
+baseline. Do not relabel recovered `2.4.7-rc.1` as an installed `2.4.6` baseline.
+
+The complete86-file SQL tree001–086 is identical in public 2.4.6 source
+`095e488d85ac9c5540d8383992054922af42d2c0`, original current-restore support
+`b6aeab4f2469a904ec95182a8f458157782033a1` and `b882265a`: Git subtree
+`032874a94a00a93c5cf9514519d44544466e7f2a`. This proves no source-schema
+conversion is needed between those reviewed sources. The shared rc profile
+requires normalized SQL filename/content SHA256
+`7beea7fa219d5940093107c84c90adfffa92db58681279fc1e6b3712c4c90077`,
+unchanged119-table BUSINESS manifest and exact rc/source/eleven-field BUSINESS
+identity. Added, changed, removed or renamed SQL and older-product evidence
+fail before children/connection. Unreviewed product versions remain unsupported.
+
+Focused checks passed249 cases, zero failures/errors/skips,8.38s: all179 parent
+cases retained plus70. JUnit SHA256
+`64b8a0bc84a0bb6dc287fb614528ba81d89272be684e09415ee97dfc5a56fd38`;
+ten changed Python files compile and Ruff passes. SQL transport was a test
+adapter. No real PostgreSQL, dump restore or full CI was executed.
+
+**Minimum remaining native delta:** D's dump plan/CLI and staging/exact-verifier
+hooks still accept only2.2.2/2.4.6. They and D's carrier/reference materials are
+byte-identical to `b882265a`; B Windows files were not touched. Coordinate explicit
+rc identity, the same reviewed SQL pin before formal mutation, staging and
+current-snapshot rehearsal predicates, and complete product/SQL source binding.
+The diagnostic carrier's code-only package does not supply that full archive.
+Then the accepted actual dump/backup coverage, independent BUSINESS oracle,
+isolated target/budget and real restore/readback/rollback remain necessary.
+This shared repair does not qualify or activate the full native entry.
+
+The unchanged standard setup entry was also attempted on a separate complete
+`b882265a` checkout and fresh venvs, reusing host CPython/OS/local Git objects.
+Setup did not complete. After a corrected transport omission and disk-bounded
+online attempts, a final offline attempt processed109 local locked packages,
+zero downloads, and stopped during installation at the temporary-disk reserve
+(30.534s; minimum free49,524,736 bytes). Log SHA256
+`3cef0839cb7172fc6c82aa275d4eb88b327d8b76c6b056198d4fe755fbdb47a2`.
+No doctor/smoke or cold-rebuild success exists. Failed task-owned venv/build
+scratch was retired by per-node inventories; logs were retained. Sufficient
+independent temporary disk for a complete setup/doctor/bounded smoke remains
+the environment gap. Saved e7, original runtimes, locks, main, Actions, activation
+inputs and production remain unchanged.
 
 <a id="migration-acceptance-checklist"></a>
 
@@ -41,17 +95,20 @@ and [implementation](https://github.com/justintanghx/CostFlow/blob/b882265acc430
 Neither Git publication nor this command example advances the saved e7 workspace,
 its runtime/helper, or the published cloud environment.
 
-Acceptance is scoped to each row. File existence, a valid template and a
-successful offline audit do not supply an execution result.
+The table retains its exact `b882265a` rebuild source. The independent shared
+restore follow-up above supersedes only the stated shared-contract gap; it does
+not rebind historical execution evidence. Acceptance is scoped to each row.
+File existence, a valid template and a successful offline audit do not supply
+an execution result.
 
 | Acceptance item | Concrete evidence and its limit | Minimum remaining gap |
 | --- | --- | --- |
 | GitHub source and handoff | Remote source head/tree above verified; original docs head `e3a8cf32` verified. All 162 relative file links in the eight audited source entry/operating pages resolve in that exact Git tree. | A new task must record its as-found source/tree/dirty state before repair; the command pin must match. This documentation checkout is not a runtime snapshot. |
 | Application dependencies | All seven SHA256 bindings in the [source lock manifest](https://github.com/justintanghx/CostFlow/blob/b882265acc430ed379bfb044cc3cc3f8bac5f5e0/requirements/cloud-locks.json) match. Development lock SHA256 `f9b3e560dcd1f62a1ddde8c8f61447a1dd33944b3c9725b8a3e249fa19163477`; build lock `bf8824b83da90e76b9bd4854d756d08ba3e85f934ffe13ca9ae529e83d500002`. Actual doctor on clean `b882265a` exits0: Python3.13.7,113 active locked requirements, zero mismatches, optional SDK absent, pip check passed. | On the new machine: exact Python/OS prerequisites, sufficient temporary disk, fresh hash-locked setup and doctor. This existing-venv check did not prove fresh downloads, package-file integrity or a cold install. |
-| Linux rebuild and startup | Combined `b882265a` already passed48 affected cases; the source A run passed902 parents plus193 subtests, as separately bound below. Archived Start at `95fda64d` passed53, with CPython reused. | New-machine setup/doctor plus the existing bounded smoke entry, with source-bound output and exit code. No current-source cold rebuild or automatic platform startup receipt exists; the old Start cannot qualify either. Do not repeat the complete CI for this docs correction. |
+| Linux rebuild and startup | Combined `b882265a` already passed48 affected cases; source A passed902 parents plus193 subtests, as bound below. Archived Start at `95fda64d` passed53, with CPython reused. This follow-up attempted the unchanged setup entry in fresh venvs on exact `b882265a`; the final cache-assisted attempt processed109 locked local packages/zero downloads but stopped at the temporary-disk reserve before doctor. | Sufficient independent temporary capacity, completed setup/doctor and the existing bounded smoke entry, with source/output/exit binding. No current-source cold rebuild or automatic startup receipt exists; the old Start and interrupted setup cannot qualify either. No full CI repeated. |
 | Server definition and deployment | [Runtime reference](https://github.com/justintanghx/CostFlow/blob/b882265acc430ed379bfb044cc3cc3f8bac5f5e0/deployment/server-reference/runtime.reference.json) SHA256 `a222a2af885b8270efe08ccca86eb0ccc6ab0ee0aa08ebded0e36e3176b0fd80`; offline validator exits0, `definition_valid=true`, `ready=false`, `execution_supported=false`, `production_parity=unverified`. Reference and recovery checks ran in retained `f3a99800`; all relevant script/reference inputs are byte-identical to `b882265a`. | Exact accepted prebuilt images/platform and source provenance, target configuration/mount mapping, measured capacity, then isolated startup/readback and rollback. Development container bases and production Dockerfiles still float; Admin/AI installation lacks complete transitive hash locks. The app lock does not close those image build paths. |
 | Backup coverage and custody | [Retained backup terminal](https://github.com/justintanghx/CostFlow/blob/b882265acc430ed379bfb044cc3cc3f8bac5f5e0/deployment/server-reference/BACKUP_TERMINAL.md) describes bounded failure/retention rules. Offline recovery audit exits0, covers10 services and reports `production_recovery_qualified=false`, `production_script_contents_observed=false`. Its existing eight private-evidence groups remain unresolved. | Actual accepted backup completion, source fingerprint/time/scope, all databases plus globals and non-database files, protected off-host bytes/hash readback and independently retained evidence. Repository plaintext single-database daily-copy behavior is not complete protected backup coverage. Reuse the existing external backup process; no second stack. |
-| Restore identity and execution | [Restore CLI](https://github.com/justintanghx/CostFlow/blob/b882265acc430ed379bfb044cc3cc3f8bac5f5e0/scripts/phase9_local_dump_restore.py) and [application gate](https://github.com/justintanghx/CostFlow/blob/b882265acc430ed379bfb044cc3cc3f8bac5f5e0/scripts/phase9_application_restore_gate.py) accept only `2.2.2`/`2.4.6`, default `2.2.2`; the [binding validator](https://github.com/justintanghx/CostFlow/blob/b882265acc430ed379bfb044cc3cc3f8bac5f5e0/scripts/staging_restore_binding.py) has the same boundary. Current product is `2.4.7-rc.1`. Synthetic ten-service success and carrier47/SDK31/tooling20 checks below remain scoped software/synthetic evidence. | Reviewed support and exact identity binding for the intended product before any current-product application restore; never relabel it `2.4.6`. Then an accepted source dump/full-coverage inventory, independent BUSINESS oracle, exact isolated target/budget and actual restore/readback/cleanup. No real restore passed in this task. |
+| Restore identity and execution | Base `b882265a` [full dump CLI](https://github.com/justintanghx/CostFlow/blob/b882265acc430ed379bfb044cc3cc3f8bac5f5e0/scripts/phase9_local_dump_restore.py) and [staging binding](https://github.com/justintanghx/CostFlow/blob/b882265acc430ed379bfb044cc3cc3f8bac5f5e0/scripts/staging_restore_binding.py) retain only2.2.2/2.4.6, default2.2.2. The independent [shared application gate](https://github.com/justintanghx/CostFlow/blob/ec44a2467c249d13aa8dcb06e268a256f19bdd1d/scripts/phase9_application_restore_gate.py) now admits explicit2.4.7-rc.1 with exact SQL/schema/source/producer binding;249 offline contract cases passed. | D must coordinate the full CLI/staging hooks and pre-mutation schema pin/full product archive binding described above. Then an accepted full-coverage dump, independent BUSINESS oracle, exact isolated target/budget and actual restore/readback/cleanup remain necessary. Baseline installation version cannot substitute for recovered product identity. No real restore passed. |
 | Windows | B preparation `803086143880fc86c70a45ff360202067dacf42b` is visible at `cloud/windows-receipt-binding-v7-preparation-20261007`; it remains outside `b882265a`. Historical hosted tests/signing qualify only their recorded sources and payloads. | B retains its preparation. Current-source native Windows GUI, installation, upgrade/update, cancellation and rollback need actual source/asset-bound terminal observations. No cherry-pick, Windows-file edit or new Windows acceptance here. |
 | Rollback and migration | Archived synthetic migration rollback/reapply and exact owned cleanup retain their original source bindings. [Restore operating boundaries](https://github.com/justintanghx/CostFlow/blob/b882265acc430ed379bfb044cc3cc3f8bac5f5e0/docs/RESTORE_PORTABILITY_PREPARATION.md) describe the retained historical contracts. | Independently reviewed previous images/config/data checkpoint and compatibility, measured recovery result and application readback. Container cleanup and migration rollback are insufficient for service/data rollback acceptance. |
 | Portable evidence | Exact original source/run/JUnit/artifact hashes and reported expiry times remain below. No historical result was rerun or rebound. | Verify original raw evidence and binary custody before dependent acceptance; a source tree or digest cannot recreate expired artifact bytes. This task did not query current artifact availability or transfer custody. |

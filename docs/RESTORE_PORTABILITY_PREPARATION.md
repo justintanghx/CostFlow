@@ -1,17 +1,25 @@
 # Restore portability preparation
 
-Current-source migration status and evidence are in the
-[single acceptance checklist](CLOUD_CHAIN_PENDING_20261003.md#migration-acceptance-checklist).
-For `b882265acc430ed379bfb044cc3cc3f8bac5f5e0`, product is `2.4.7-rc.1`, but
-the retained restore CLI, application gate and staging binding accept only
-`2.2.2`/`2.4.6` and default to `2.2.2`. **Current-product application restore
-is blocked by that identity gap.** Do not relabel the product or reuse a
-historical release binding to bypass it. The
-[source-pinned operating page](https://github.com/justintanghx/CostFlow/blob/b882265acc430ed379bfb044cc3cc3f8bac5f5e0/docs/RESTORE_PORTABILITY_PREPARATION.md)
-and the historical contracts below do not constitute current restore acceptance.
-Reviewed identity support, actual complete backup/source oracle, isolated target
-and real application readback remain required; this docs task performs none of
-those operations.
+Current-source migration status and evidence are in the existing
+[single acceptance checklist](CLOUD_CHAIN_PENDING_20261003.md#migration-acceptance-checklist)
+and its [shared restore follow-up](CLOUD_CHAIN_PENDING_20261003.md#restore-product-contract-follow-up).
+Base `b882265acc430ed379bfb044cc3cc3f8bac5f5e0` is product `2.4.7-rc.1`;
+its full dump CLI and staging binding retain only2.2.2/2.4.6. The independent
+preparation `ec44a2467c249d13aa8dcb06e268a256f19bdd1d`, tree
+`333a46fd6c4a7d422ee2699c19ede0ab9d4544a0`, fixes the shared product/schema
+contract with249 offline tests. It requires exact rc/source/BUSINESS identity
+and the reviewed complete SQL catalog; an installed baseline or older receipt
+cannot substitute. Its
+[source-pinned operating page](https://github.com/justintanghx/CostFlow/blob/ec44a2467c249d13aa8dcb06e268a256f19bdd1d/docs/RESTORE_PORTABILITY_PREPARATION.md#product-restore-contract-repair--2026-10-07-preparation)
+records the unchanged schema and exact guards.
+
+**Full native entry remains pending D coordination.** D entry/carrier/reference
+files and B Windows files are unchanged. Native rc selection, staging/verifier
+hooks, pre-mutation schema pin and full product/SQL source binding remain needed,
+then actual accepted backup/source oracle, isolated target and real application
+restore/readback/rollback. Fresh setup attempts stopped at the temporary-disk
+reserve before doctor; no cold-rebuild or real restore success is claimed.
+The historical contracts below retain their original qualification scope.
 
 This preparation audit starts from integration commit
 `2c56322e67256647ccafb540c9e614921fdba4b3`, tree
