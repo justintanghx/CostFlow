@@ -185,7 +185,16 @@ def _staging_request(tmp_path: Path, release_version: str = "2.2.2"):
     target = {"id": "costflow-staging-unit0001", "database": "costflow_staging_unit0001",
               "fingerprint_sha256": "1" * 64, "source_fingerprint_sha256": "2" * 64}
     source = {"commit": COMMIT, "tree": TREE, "archive_sha256": SOURCE_ARCHIVE_SHA256}
+    canonical_sha = CANONICAL_SNAPSHOT_SHA256
     if release_version != "2.2.2":
+        from test_business_performance_binding import _business_inputs
+        from test_phase9_restore_business_verify import _manifest_payload
+
+        _scenario, _gate, identity = _business_inputs(tmp_path, release_version=release_version)
+        source.update(commit=identity["commit"], tree=identity["tree"],
+                      archive_sha256=identity["source_archive_sha256"])
+        canonical_sha = identity["canonical_snapshot_sha256"]
+        (tmp_path / "expected.json").write_text(json.dumps(_manifest_payload(release_version)))
         source["release_version"] = release_version
     backup = {"schema": "costflow.backup_provenance.v1", "complete": True,
               "readback_verified": True, "source_fingerprint_sha256": "2" * 64,
@@ -208,8 +217,8 @@ def _staging_request(tmp_path: Path, release_version: str = "2.2.2"):
     path.write_text(json.dumps(payload))
     application_out = tmp_path / "application.json"
     command = [sys.executable, str(ROOT / "scripts/phase9_application_restore_gate.py"), "--apply",
-               "--expected-database", target["database"], "--expected-commit", COMMIT,
-               "--expected-tree", TREE, "--expected-source-archive-sha256", SOURCE_ARCHIVE_SHA256,
+               "--expected-database", target["database"], "--expected-commit", source["commit"],
+               "--expected-tree", source["tree"], "--expected-source-archive-sha256", source["archive_sha256"],
                "--expected-manifest", str(tmp_path / "expected.json"),
                "--business-scenario", str(tmp_path / "scenario.json"),
                "--business-gate", str(tmp_path / "gate.json"),
@@ -224,21 +233,33 @@ def _staging_request(tmp_path: Path, release_version: str = "2.2.2"):
         "--staging-manifest", str(path), "--application-restore-evidence-out", str(application_out),
         "--verify-command", *command,
     ]
+    for flag, value in (("--expected-commit", source["commit"]), ("--expected-tree", source["tree"]),
+                        ("--expected-source-archive-sha256", source["archive_sha256"]),
+                        ("--expected-canonical-snapshot-sha256", canonical_sha)):
+        args[args.index(flag) + 1] = value
     return args, path, payload
 
 
-def test_explicit_current_plan_pins_parent_provenance_and_verifier_release(tmp_path):
-    args, _, _ = _staging_request(tmp_path, "2.4.6")
+@pytest.mark.parametrize("release_version", mod.CURRENT_RESTORE_VERSIONS)
+def test_explicit_current_plan_pins_parent_provenance_and_verifier_release(tmp_path, release_version):
+    args, _, _ = _staging_request(tmp_path, release_version)
     assert mod.main(args, runner=_no_external_calls, stdout=StringIO(), environ={}) == 0
     receipt = json.loads((tmp_path / "restore.json").read_text())
-    assert receipt["binding"]["release_version"] == "2.4.6"
+    assert receipt["binding"]["release_version"] == release_version
     assert receipt["status"] == "planned"
     assert receipt["staging_binding"]["external_assertions_verified"] is False
+    preflight = receipt["staging_binding"]["product_preflight"]
+    assert preflight["release_version"] == release_version
+    assert preflight["business_table_manifest"]["migration_last"] == "086"
+    assert len(preflight["business_identity"]) == 11
+    assert preflight["business_identity"]["source_archive_sha256"] == receipt["binding"]["source_archive_sha256"]
+    assert preflight["expected_manifest_sha256"] == hashlib.sha256((tmp_path / "expected.json").read_bytes()).hexdigest()
 
 
 @pytest.mark.parametrize("mutation", ["missing", "wrong"])
-def test_current_staging_verifier_requires_exact_rehearsal_mode_before_external_calls(tmp_path, mutation):
-    args, _, _ = _staging_request(tmp_path, "2.4.6")
+@pytest.mark.parametrize("release_version", mod.CURRENT_RESTORE_VERSIONS)
+def test_current_staging_verifier_requires_exact_rehearsal_mode_before_external_calls(tmp_path, mutation, release_version):
+    args, _, _ = _staging_request(tmp_path, release_version)
     index = args.index("--migration-rehearsal")
     if mutation == "missing":
         del args[index:index + 2]
@@ -248,12 +269,16 @@ def test_current_staging_verifier_requires_exact_rehearsal_mode_before_external_
 
 
 @pytest.mark.parametrize("mutation", [None, "unexecuted", "missing_execution", "legacy_release",
-    "source_mismatch", "canonical_mismatch", "rollback_missing", "wrong_target", "child_failed",
+    "other_current_release", "source_mismatch", "canonical_mismatch", "runtime_mismatch", "rollback_missing", "wrong_target", "child_failed",
     "unverified_status", "missing_rehearsal"])
-def test_current_terminal_receipt_cannot_promote_legacy_or_unverified_restore(tmp_path, mutation):
-    binding = {"release_version": "2.4.6", "commit": COMMIT, "tree": TREE,
+@pytest.mark.parametrize("release_version", mod.CURRENT_RESTORE_VERSIONS)
+def test_current_terminal_receipt_cannot_promote_legacy_or_unverified_restore(tmp_path, mutation, release_version):
+    binding = {"release_version": release_version, "commit": COMMIT, "tree": TREE,
                "source_archive_sha256": SOURCE_ARCHIVE_SHA256,
-               "canonical_snapshot_sha256": CANONICAL_SNAPSHOT_SHA256}
+               "canonical_snapshot_sha256": CANONICAL_SNAPSHOT_SHA256,
+               "source_archive_path": str(tmp_path / "source.tar"),
+               **{key: "1" * 64 for key in ("migration_ledger_hash", "fixture_manifest_sha256",
+                   "runtime_manifest_sha256", "oracle_profile_hash", "database_fingerprint")}}
     receipt = json.loads(APPLICATION_RESTORE_OUTPUT)
     receipt.update({"execution_performed": True, "binding": dict(binding),
         "migration_rehearsal": "current-snapshot-086",
@@ -267,10 +292,14 @@ def test_current_terminal_receipt_cannot_promote_legacy_or_unverified_restore(tm
         receipt.pop("execution_performed")
     elif mutation == "legacy_release":
         receipt["binding"]["release_version"] = "2.2.2"
+    elif mutation == "other_current_release":
+        receipt["binding"]["release_version"] = next(v for v in mod.CURRENT_RESTORE_VERSIONS if v != release_version)
     elif mutation == "source_mismatch":
         receipt["binding"]["commit"] = "0" * 40
     elif mutation == "canonical_mismatch":
         receipt["binding"]["canonical_snapshot_sha256"] = "0" * 64
+    elif mutation == "runtime_mismatch":
+        receipt["binding"]["runtime_manifest_sha256"] = "0" * 64
     elif mutation == "rollback_missing":
         receipt["checks"].pop("migration_rollback_succeeded")
     elif mutation == "wrong_target":
@@ -295,6 +324,103 @@ def test_current_terminal_receipt_cannot_promote_legacy_or_unverified_restore(tm
 
 def _no_external_calls(*_args, **_kwargs):
     raise AssertionError("binding failures and plan mode must not invoke Docker or gates")
+
+
+@pytest.mark.parametrize("mutation", ["old_product", "source", "archive", "canonical",
+                                     "producer", "missing_expected", "old_schema"])
+@pytest.mark.parametrize("apply", [False, True])
+def test_rc_product_inputs_fail_before_any_docker_or_restore(tmp_path, mutation, apply):
+    from test_phase9_restore_business_verify import _manifest_payload
+
+    args, _, _ = _staging_request(tmp_path, "2.4.7-rc.1")
+    if mutation == "old_product":
+        for name in ("scenario.json", "gate.json"):
+            path = tmp_path / name
+            data = json.loads(path.read_text())
+            data["release_identity"]["release_version"] = "2.4.6"
+            path.write_text(json.dumps(data))
+    elif mutation in {"source", "archive", "canonical"}:
+        path = tmp_path / "scenario.json"
+        data = json.loads(path.read_text())
+        field = {"source": "commit", "archive": "source_archive_sha256",
+                 "canonical": "canonical_snapshot_sha256"}[mutation]
+        data["release_identity"][field] = "0" * (40 if mutation == "source" else 64)
+        path.write_text(json.dumps(data))
+    elif mutation == "producer":
+        (tmp_path / "runtime_manifest.json").write_text("tampered")
+    elif mutation == "missing_expected":
+        (tmp_path / "expected.json").unlink()
+    else:
+        (tmp_path / "expected.json").write_text(json.dumps(_manifest_payload("2.2.2")))
+    if apply:
+        args.insert(args.index("--verify-command"), "--apply")
+    assert mod.main(args, runner=_no_external_calls, stdout=StringIO(), environ={}) == 2
+    receipt = json.loads((tmp_path / "restore.json").read_text())
+    assert receipt["error_code"] == "staging_verifier_product_inputs_invalid"
+    assert receipt["cleanup"]["status"] == "not_needed"
+
+
+@pytest.mark.parametrize("mutation", ["changed", "missing", "added", "renamed", "crlf"])
+def test_rc_full_sql_catalog_checked_before_restore(tmp_path, monkeypatch, mutation):
+    import shutil
+
+    args, _, _ = _staging_request(tmp_path, "2.4.7-rc.1")
+    source = tmp_path / "source"
+    sql = source / "business_api/sql"
+    shutil.copytree(ROOT / "business_api/sql", sql)
+    gate = source / "scripts/phase9_application_restore_gate.py"
+    gate.parent.mkdir()
+    gate.write_text("# path assertion only; no child executes\n")
+    args[args.index("--verify-command") + 2] = str(gate)
+    monkeypatch.setattr(mod, "ROOT", source)
+    path = sorted(sql.glob("013_*.sql"))[0]
+    if mutation == "changed":
+        path.write_text(path.read_text() + "\n-- unreviewed\n")
+    elif mutation == "missing":
+        path.unlink()
+    elif mutation == "added":
+        (sql / "unreviewed.sql").write_text("select 1;\n")
+    elif mutation == "renamed":
+        path.rename(path.with_name("013_unreviewed.sql"))
+    else:
+        path.write_bytes(path.read_bytes().replace(b"\n", b"\r\n"))
+    result = mod.main(args, runner=_no_external_calls, stdout=StringIO(), environ={})
+    receipt = json.loads((tmp_path / "restore.json").read_text())
+    assert result == (0 if mutation == "crlf" else 2)
+    if mutation != "crlf":
+        assert receipt["error_code"] == "staging_verifier_product_inputs_invalid"
+
+
+@pytest.mark.parametrize("release_version", mod.CURRENT_RESTORE_VERSIONS)
+def test_current_mocked_complete_dump_carries_all_identity_fields_and_cleanup(tmp_path, monkeypatch, release_version):
+    args, _, staging = _staging_request(tmp_path, release_version)
+    args.insert(0, "--apply")
+    identity = json.loads((tmp_path / "scenario.json").read_text())["release_identity"]
+    terminal = json.loads(APPLICATION_RESTORE_OUTPUT)
+    terminal.update({"execution_performed": True, "binding": identity,
+        "migration_rehearsal": "current-snapshot-086",
+        "target": {"database": staging["target"]["database"], "transport": "loopback", "same_instance": True},
+        "child_outcomes": {"business_verify": {"returncode": 0}, "migration_rollback_reapply": {"returncode": 0}},
+        "checks": {key: True for key in ("business_verify_passed", "migration_rollback_succeeded",
+            "migration_reapply_succeeded", "migration_contract_pairs_equal", "same_instance")}})
+    raw = json.dumps(terminal)
+    fake = SuccessfulDocker(dump_sha256=args[args.index("--expected-sha256") + 1],
+        metadata={"server_version": "15.8", "server_version_num": 150008})
+
+    def runner(command, **kwargs):
+        if command[0] == sys.executable:
+            assert any("pg_restore" in argv for argv, _ in fake.calls)
+            assert command[command.index("--release-version") + 1] == release_version
+            (tmp_path / "application.json").write_text(raw)
+            return _completed(command, stdout=raw)
+        assert command[:3] == ["docker", "--host", "unix:///var/run/docker.sock"]
+        return fake(["docker", *command[3:]], **kwargs)
+
+    assert _run_portability(args, runner, monkeypatch) == 0
+    receipt = json.loads((tmp_path / "restore.json").read_text())
+    assert receipt["status"] == receipt["cleanup"]["status"] == "passed"
+    assert {key: receipt["binding"][key] for key in identity} == identity
+    assert receipt["staging_binding"]["external_assertions_verified"] is False
 
 
 def test_staging_plan_binds_relative_backup_and_approval_without_execution(tmp_path):
@@ -324,12 +450,11 @@ def test_recovery_coverage_binds_current_restore_before_any_docker_call(tmp_path
             descriptor.update(sha256="3" * 64, bytes=100, readback_verified=True)
     data["databases"]["postgres"]["sha256"] = args[args.index("--expected-sha256") + 1]
     expected = tmp_path / "expected.json"
-    expected.write_text('{"synthetic_plan_only":true}')
     oracle_digest = hashlib.sha256(expected.read_bytes()).hexdigest()
     data["components"]["business_oracle"]["sha256"] = oracle_digest
     data["oracle"].update(
         independently_captured=True,
-        canonical_snapshot_sha256=CANONICAL_SNAPSHOT_SHA256,
+        canonical_snapshot_sha256=args[args.index("--expected-canonical-snapshot-sha256") + 1],
         business_manifest_sha256=oracle_digest,
     )
     for service in data["services"].values():
@@ -365,7 +490,7 @@ def test_recovery_coverage_binds_current_restore_before_any_docker_call(tmp_path
     else:
         assert result == 2
         assert report["error_code"] == (
-            "recovery_business_oracle_binding" if case == "oracle_drift" else "recovery_dump"
+            "staging_verifier_product_inputs_invalid" if case == "oracle_drift" else "recovery_dump"
         )
 
 
