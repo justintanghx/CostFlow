@@ -6,3 +6,11 @@
 /requirements/cloud-build.in text eol=lf
 /requirements/cloud-dev.lock text eol=lf
 /requirements/cloud-build.lock text eol=lf
+
+# Shipping observation binds the original Git blob bytes on Windows too.
+/requirements/cloud-locks.json text eol=lf
+/scripts/cloud_windows_payload_qa_binding.json text eol=lf
+/scripts/cloud_velopack_tool_lock.json text eol=lf
+/scripts/cloud_shipping_admission.py text eol=lf
+/scripts/qa/shipping-observation/*.json text eol=lf
+/scripts/qa/shipping-observation/*.yml text eol=lf
