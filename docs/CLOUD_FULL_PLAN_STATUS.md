@@ -22,6 +22,15 @@ capability remain unproven; capture/restore/migration were not run.
 supersede the earlier public-template-only/current-executor inference below.
 This one-report authority is consumed, not permission for automatic repeats.
 
+The [lower-resource streaming review](../deployment/server-reference/SINGLE_DB_RESOURCE_PLAN.md#lower-resource-streaming-review--2026-10-07)
+keeps the current gates intact. Its30k/45k synthetic codec-only experiment measured
+170362618B compressed/229012780B decoded,0.904s complete decode and10.04MiB child
+lifetime peak RSS; truncated input and64MiB output limit rejected, owned fixtures
+absent. Full PG/concurrent-cgroup/disk-quota/I/O/time qualification remains missing;
+the current executor has no PG binaries, Docker read-connect EPERM and a read-only
+non-initial cgroup view. No Actions, server call or administrator operation was
+made. Codec RSS cannot qualify a smaller same-host restore profile.
+
 ## Latest qualification: native ten-service synthetic chain
 
 [Run37412719979, attempt1](https://github.com/justintanghx/CostFlow/actions/runs/37412719979)

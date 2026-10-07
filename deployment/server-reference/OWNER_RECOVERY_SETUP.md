@@ -361,6 +361,13 @@ existing administrator DB/dump/globals/files/capture/Docker capability or a sour
 consistency fence; no capture/restore was attempted. The one-report instruction
 has been consumed; do not automatically send another report.
 
+The [October7 lower-resource streaming review](SINGLE_DB_RESOURCE_PLAN.md#lower-resource-streaming-review--2026-10-07)
+explains the192MiB tmpfs ceiling and derived2304MiB/32MiB policy, preserves those
+runtime gates, and records the170362618-byte synthetic codec experiment with
+truncation/output-limit rejection. No low-cap PG, aggregate quota/I/O or real
+900s qualification is inferred. The actual DB/complete-backup read-only facts
+and exact remaining free-cloud measurement sequence are listed there.
+
 Fresh report needs MemAvailable, SwapFree and available root bytes; the next
 admin read must also prove current cgroup/daemon/limit support, cached exact image
 ID/digest/platform/startup identity and Docker/state/backup filesystem placement.
