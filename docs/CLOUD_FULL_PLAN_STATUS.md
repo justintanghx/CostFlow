@@ -35,8 +35,10 @@ The retained helper now implements the offline serial batch and bounded source
 projection interface; the original36 checks remain historical proposal evidence. Historical
 October5 available RAM/swap fail even its smallest profile and require fresh
 measurement. The current50second TAT/90second client cannot execute the batch:
-the small fixed900second carrier/receiver extension and its hard-limit/cleanup
-proof remain required before a concrete executable acceptance. No new permission,
+the [fixed900second carrier/receiver software candidate](../deployment/server-reference/OWNER_RECOVERY_SETUP.md#fixed900second-tat-carrier--offline-software-candidate)
+is now implemented and hash-bound in `61713a2d477a2c6e813b3bc3114fc4c0e851537f`.
+Native hard-limit/cleanup proof, private staging and authentic capture/oracle inputs
+remain required before a concrete executable acceptance. No new permission,
 TAT modification/invocation, backup read, host resource creation or data transfer
 occurred; actual production recovery/deployment remain unqualified.
 At11:31:33UTC the unchanged fixed host-report refresh returned local
@@ -44,7 +46,8 @@ At11:31:33UTC the unchanged fixed host-report refresh returned local
 memory/disk/swap was obtained; historical values remain stale. The owner page's
 [refresh result and smallest next action](../deployment/server-reference/OWNER_RECOVERY_SETUP.md#host-only-refresh-stopped-at-the-current-activation-gate)
 distinguish the hourly report from consumed backup and list phase-specific
-memory/serial/disk alternatives plus the still-missing900second TAT carrier/private delivery.
+memory/serial/disk alternatives. The900second software candidate now exists;
+native carrier qualification and private delivery remain missing.
 The next report prerequisite is explicit executor designation and actual
 state-continuity reconciliation; current instructions permit no report or
 activation. No backup, alternate identity, command/configuration/permission
@@ -103,6 +106,14 @@ system interpreter; root0600 readback could not run locally without sudo. Code
 checkpoint776b0ed8 is published; no dispatch or production operation occurred.
 No further ten-service rerun is requested or authorized. This file is the single
 latest qualification entry; the dated records below retain their own identities.
+
+Code and coverage reuse `61713a` and `a42c085`; the
+[current narrow validation plan](../deployment/server-reference/OWNER_RECOVERY_SETUP.md#current-next-validation--61713aa42c085)
+separates the Actions-only native-controls entry, authentic capture, independent
+source oracle and installed-agent900second proof. Sixteen focused offline checks
+passed; no implementation defect was found, so executable source was unchanged.
+No accepted six-Compose/086/ten-service suite was rerun. These local checks do not
+close any production qualification or grant execution authority.
 
 ## Retained Linux milestones and remaining gates
 

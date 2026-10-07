@@ -412,8 +412,13 @@ confirmed the1,728MiB phase-helper arithmetic, equal memory admission for
 128/192MiB PGDATA, PG511MiB rejection and historical-memory failure. They do
 not measure real helper peaks or qualify that smaller helper profile.
 
-The900second batch below remains a **design**, not an executable permission
-request. Complete these narrow changes in the existing caller/helper first:
+The following table records the earlier900second implementation gaps. The
+[fixed carrier candidate](#fixed900second-tat-carrier--offline-software-candidate)
+now implements the code-only package, fixed caller and inherited batch deadline.
+Use the [current validation plan](#current-next-validation--61713aa42c085) for
+remaining proof. In particular, any historical proposal to modify the consumed
+backup command is superseded by a **new separate** restore command; neither route
+has current execution permission.
 
 | Implementation before concrete acceptance | Required proof / fixed boundary |
 | --- | --- |
@@ -433,8 +438,9 @@ with the unchanged fail-stop policy below; it need not become one question per h
 The existing [restore helper](../../scripts/phase9_local_dump_restore.py) now also
 implements `--same-host-batch`, plan by default, with a closed hash-bound private
 operator record. Its ordinary decode, restore, worksheet and opt-in diagnostic
-lanes retain their contracts. This is offline source preparation; the900second
-TAT carrier, private activation and execution authority do not exist here.
+lanes retain their contracts. This is offline source preparation; the
+[900second carrier software candidate](#fixed900second-tat-carrier--offline-software-candidate)
+now exists, while private activation and execution authority remain absent.
 
 The batch checks the fixed profiles/reserves below and fresh local memory/root/
 swap plus root/Docker filesystem binding **before** creating metadata/cgroups or
@@ -615,11 +621,11 @@ Necessary permission and technical eligibility are separate:
 | Necessary scoped permission | Technical prerequisite; permission alone does not supply it |
 | --- | --- |
 | One named existing private administrator executor may read the completed capture/index and these fixed resource paths, create only the new helper cgroup/private attempt/isolated target, and perform its exact cleanup. UID998 host-report rights are insufficient. No live production DB/config/business read or production write is included. | Authentic already-completed matching-capture DB/globals/files/config/attachments/images/oracles, reviewed mappings and combined PGDATA peak; one unused packet; existing interpreter/decoder/cached image/defaults; native controls qualified; fresh profile memory, root>=12.25GiB and swap>=32MiB. Missing capture stays a blocker, not an implicit new dump/fence. |
-| If the fixed TAT route is selected, approve the exact new Content/Timeout900 version and one invocation plus restoration of the original settings, with named executor and actual state continuity. Preserve old ledgers; no broad TAT/CAM/account grant. | Implemented/hash-reviewed900second carrier, bounded polling, `-I -B -S` package launcher, detached cleanup and <=8KiB private-safe delivery; current50second command/90second caller cannot perform it. Hosted helper proof does not supply this carrier. |
+| If the fixed TAT route is selected later, approve a **new separate** fixed Content/Timeout900 restore command and one invocation, with named executor and actual state continuity. Never modify/reuse the consumed backup command or its ledgers; no broad TAT/CAM/account grant. | Reuse the implemented/hash-reviewed900second carrier, bounded polling, `-I -B -S` package launcher and closed private-safe delivery. Native installed-agent termination/cleanup qualification, private staging and fresh gates remain required; hosted helper proof alone does not supply them. |
 | Only if ciphertext is needed, the owner supplies the existing selected private destination and separate existing decrypt custody; no new key/storage/grant or CI dump transfer. | Completed private encrypted transfer/readback/retention evidence and existing $0 quota/traffic fit. This restore batch does not create a backup, transfer or destination. |
 
 The executable sequence is: **verify fixed launcher/source/defaults and unused
-state/settings restoration hook → fresh RAM/root/swap/storage gate → private
+separate-command state/settings → fresh RAM/root/swap/storage gate → private
 capture/component/oracle binding → cached image/owned-flight checks → stable daily
 observation<=50s → bounded decode<=180s → refreshed admission and one component
 restore/oracles<=300s → detached exact cleanup<=90s → source/settings/absence/
@@ -636,6 +642,9 @@ application target; do not silently add them to this bounded operation.
 ## One conditional approval for same-host recovery — 2026-10-06
 
 **Proposal only; no new permission, command update or host execution has occurred.**
+The original carrier row below is retained as historical proposal evidence. It is
+superseded by the [new separate fixed-command candidate](#fixed900second-tat-carrier--offline-software-candidate):
+do not modify, replay or restore settings on the consumed backup command.
 One acceptance can cover the complete serial batch below, rather than separate
 approvals for metadata, every derived hash and restoration. Acceptance is for
 one attempt on `ap-shanghai/lhins-aj1j9uqu`, using an existing completed local
@@ -983,6 +992,52 @@ and [synthetic components/delivery run37198736182](../../docs/rehearsal/componen
 Those earlier receipts do not qualify production data, real source paths or the
 ten-service stack. The separately accepted synthetic ten-service result is linked
 from the single current qualification entry above; production remains unqualified.
+
+## Current next validation — 61713a/a42c085
+
+This audit reuses carrier source
+`61713a2d477a2c6e813b3bc3114fc4c0e851537f` and the source-backed coverage inventory
+in `a42c08535dfbac37919d7a4a06c73927bf6f60d3`. Executable source is unchanged.
+The existing six-Compose,086 and ten-service synthetic qualifications remain
+accepted within their recorded scope; repeating them would not close these gaps.
+No Windows lane is a prerequisite for the following server-component checks.
+
+| Remaining validation | Existing entry/evidence | Exact current blocker |
+| --- | --- | --- |
+| Native helper controls | `tests/native_same_host_supabase_recovery.py --batch-controls`; `tests/native_same_host_batch_controls.py` supplies limits, controller-loss, short-deadline and worker-OOM cases using no images/containers/DBs. | Its reviewed gate requires a GitHub-hosted manual Actions run; no reviewed non-Actions execution profile exists. Current instructions prohibit Actions. This executor is also UID1000, has a read-only cgroup mount and no sudo. The preserved Python3.13.7 lacks both pidfd APIs; system Python3.13.5 has them but supplies no root/cgroup eligibility. No guard bypass or privilege change is permitted. |
+| Authentic complete recovery capture | The [coverage inventory](#read-only-recovery-inventory--2026-10-06) and retained component/batch inputs cover DBs, globals, files/config/attachments and image identity in one source epoch. | No authentic completed private bundle/positive-absence evidence has been handed over. `admin_service/backup.sh` alone produces the primary postgres dump, not the full bundle. The inventory's14 categories remain unknown; metadata validation cannot close them. Obtaining a new capture or reading production needs separate authority. |
+| Independent source oracle | `scripts/phase9_capture_business_restore_expected.py` supports importing the dump's exported snapshot before its first read-only query; `scripts/staging_restore_binding.py` binds the per-DB/component source/SQL/output hashes. | Actual matching source values and provenance are absent. For086, explicitly select `COSTFLOW_BUSINESS_RESTORE_RELEASE_VERSION=2.4.6` (119 BUSINESS tables); the retained default is2.2.2. BUSINESS capture alone does not supply nonpublic/per-DB/global/file oracles. Passing declarations retains `capture_authenticity_verified=false`. Do not derive expectations from the restore target or run the live producer under this scope. |
+| Native900second carrier | The [existing packet](../../docs/rehearsal/same-host-tat-carrier-20261006/validation.json), package builder and fixed caller are implemented and reproducible; apply/native qualification defaults are false. | Actual installed-agent parent-clock/TERM/forced-kill/controller-loss behavior, detached watchdog survival, full elapsed budget and positive owned container/file/process/group absence remain unqualified. The candidate blocks unqualified native execution; it does not provide a separate synthetic TAT qualification entry. Private staging and fresh resource/image readback are absent. A shorter helper probe or TAT success label does not prove this. No command creation, invocation or settings change is allowed now. |
+
+The shortest remaining order is:
+
+1. Keep the existing software packet frozen. Its code-only package, manifest and
+   inert fixed definition reproduce the recorded hashes; the three old
+   activation/ledger hashes are unchanged. Sixteen directed local checks passed
+   for086 inventory, snapshot-before-query/fail-stop, both source-oracle modes,
+   non-authenticity, private defaults and inert/native-gated launch. The tiny
+   native timeout-parent clock probe passed without restore; it does not qualify
+   cgroups or installed-agent termination. No code defect requires a patch.
+2. Before any host mutation, arrange only the missing prerequisites: an existing
+   eligible and separately authorized native executor/entry, plus an authentic
+   already-completed private capture and independently bound source oracles.
+   They may be prepared independently; this is not permission to obtain data,
+   create a target or widen the Actions-only gate. If encrypted transfer is
+   needed, select an existing $0 private destination and existing separate decrypt
+   custody/quota/retention first. No new keys/storage/grants or Git/CI dump copy.
+3. After separate authority exists, first review the still-missing non-Actions
+   native/agent qualification entry and its synthetic-only staging; qualify the
+   native helper and actual-agent carrier before enabling real-capture input.
+   Then stage the exact code/private inputs and unused attempt. Recheck
+   fresh resources, cached image/startup identities and measured decode/PGDATA/
+   metadata peaks; reject stale or oversized inputs. Use the existing serial
+   component restore and final independent oracles, then exact owned cleanup.
+   A TAT route requires a new separate fixed command; preserve consumed ledgers.
+   Production migration/deployment/rollback remain later unqualified layers.
+
+No production API, server command, Actions, new credentials/IAM/storage, capture,
+image acquisition, restore or deployment was used in this audit. Native proof and
+authentic private inputs remain blockers, not inferred permissions.
 
 ## Fixed900second TAT carrier — offline software candidate
 
