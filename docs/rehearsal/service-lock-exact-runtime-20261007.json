@@ -1,0 +1,90 @@
+{
+  "source": {
+    "head": "7227362f8cd8a793747350c7aa669fc8bb5d8646",
+    "tree": "f1d324940b67388b81ce3eb0375d3e12631319dd",
+    "status": ""
+  },
+  "source_file_sha256": {
+    "admin_service/requirements.txt": "9dfee7d27d7dfe892158abb5f1bb793151559e20a3b10edc5a641b4a85e269cd",
+    "admin_service/requirements.constraints": "3db2006708b3a3395caebd0028e44da2ef54758ac6b547d27e98f7349bab1974",
+    "admin_service/requirements.lock": "20b6abe11eaf22bc07f581bfc04742ed92f0384c5bfb2f27978f5764272f41fc",
+    "admin_service/requirements.lock.json": "472a9bc3c7b6e94be228e5f72eaaeb01fe1761c4452bc02dc12e4d4717af19d5",
+    "ai_gateway/requirements.txt": "e2c2228c9546fa2d213ba85621c5f9bc3fbadc8c6186fac14117bbb3a1e42d91",
+    "ai_gateway/requirements.constraints": "6002c0ef71ce2b827800ce91dd756b8f11482d2c4f4292910036e43abc206305",
+    "ai_gateway/requirements.lock": "baba16a068074c988959e8a42af43ce45a238c151e1540950fc4f85e2d226ffa",
+    "ai_gateway/requirements.lock.json": "5224ce17e98a68051724f9bc05d942ebfd4176b8dbb8582d94223bf1cc63ea60"
+  },
+  "independent_review": {
+    "attribution": "owner-reported independent read-only review",
+    "scope": "candidate 7227362f / f1d32494; no blocking findings reported",
+    "does_not_qualify_target_runtime": true
+  },
+  "official_observations": {
+    "access_route": "web read of official release asset page, tagged metadata and current tool documentation; no host archive bytes verified",
+    "uv_release": "https://github.com/astral-sh/uv/releases/expanded_assets/0.12.22",
+    "uv_archive_url": "https://releases.astral.sh/github/uv/releases/download/0.12.22/uv-x86_64-unknown-linux-gnu.tar.gz",
+    "uv_archive_expected_sha256": "b9980552309f09c15172b8be828555e375097f16deb459795ce7bfd200380f0b",
+    "metadata": "https://raw.githubusercontent.com/astral-sh/uv/0.12.22/crates/uv-python/download-metadata.json",
+    "runtime_key": "cpython-3.12.15-linux-x86_64-gnu",
+    "build": "20261001",
+    "runtime_archive_expected_sha256": "7bb1659e3235077b7f63d5b6eb6ce653c6fcd6c5041e9d5f73b42ce10421464d",
+    "distribution": "Astral python-build-standalone; not PSF official binary or Docker base image",
+    "environment_docs": "https://docs.astral.sh/uv/reference/environment/",
+    "cli_docs": "https://docs.astral.sh/uv/reference/cli/#uv-python-install"
+  },
+  "resource_observation": {
+    "tmp_free_bytes_before": 9154953216,
+    "cgroup_memory_max_bytes": 17179869184,
+    "cgroup_memory_current_bytes": 1092071424,
+    "limits_planned": {
+      "bootstrap_download_bytes": 83886080,
+      "bootstrap_seconds": 120,
+      "scratch_growth_bytes": 2147483648,
+      "minimum_free_bytes": 2147483648
+    },
+    "actual_download_bytes": 0,
+    "runtime_installation_footprint_bytes": 0
+  },
+  "failed_host_operations": [
+    {
+      "stage": "official release API read",
+      "url": "https://api.github.com/repos/astral-sh/uv/releases/tags/0.12.22",
+      "exit_code": 1,
+      "seconds": 0.019994744,
+      "error": "URLError: Tunnel connection failed: 403 Forbidden",
+      "uv_archive_download_attempted": false
+    },
+    {
+      "stage": "official distribution checksum read",
+      "url": "https://releases.astral.sh/github/uv/releases/download/0.12.22/uv-x86_64-unknown-linux-gnu.tar.gz.sha256",
+      "exit_code": 1,
+      "seconds": 0.079689068,
+      "error_type": "URLError",
+      "error": "<urlopen error Tunnel connection failed: 403 Forbidden>",
+      "uv_archive_download_attempted": false
+    }
+  ],
+  "execution_counts": {
+    "temporary_uv_executions": 0,
+    "runtime_installations": 0,
+    "service_venv_creations": 0,
+    "hash_locked_service_installs": 0,
+    "pip_checks": 0,
+    "imports": 0,
+    "dependency_sensitive_tests": 0
+  },
+  "cleanup": {
+    "literal_root": "/tmp/costflow-service-exact-runtime-20261007",
+    "inventory": [
+      {
+        "path": "/tmp/costflow-service-exact-runtime-20261007/download-blocker.json",
+        "bytes": 287,
+        "sha256": "89ec4aa2e13ff864c9091c231d00b28e9a6e9f4ca3dee358ccb970eb43bce6aa"
+      }
+    ],
+    "all_listed_objects_removed": true,
+    "owned_root_absent": true,
+    "temporary_free_bytes_after": 9154600960
+  },
+  "boundary": "No source/lock regeneration, Docker pull/build, complete tests, operational action or historical reference refresh. Actual exact-runtime/service installation remains unverified."
+}

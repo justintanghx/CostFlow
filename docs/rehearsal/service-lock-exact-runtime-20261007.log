@@ -1,0 +1,5 @@
+Official release API read: exit1; URLError: Tunnel connection failed: 403 Forbidden.
+Official distribution checksum read: exit1; URLError: Tunnel connection failed: 403 Forbidden.
+Archive download/extraction/execution not reached. Zero downloaded archive bytes.
+Exact CPython 3.12.15 installation and both service validations were not executed.
+No alternate source, proxy/TLS change or insecure-host option attempted.

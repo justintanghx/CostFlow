@@ -916,3 +916,31 @@ Only public evidence and exact qualified Root code were selected from
 outcome958720ce; unrelated signing/owner preparation and raw native identities
 were excluded. Earlier failures and all later C/D/B repairs remain unchanged.
 Workflow/policy gates remain disabled; no further native execution is authorized.
+
+
+### Admin/AI hash-lock preparation and exact runtime boundary (October 7)
+
+Preparation branch `prep/service-dependency-locks-20261007` was normally published
+and precisely read back at `7227362f8cd8a793747350c7aa669fc8bb5d8646`, tree
+`f1d324940b67388b81ce3eb0375d3e12631319dd`, parent fixed product `90d14165`.
+Admin's 21-distribution lock has 20 active Linux CPython requirements; AI's
+26-distribution lock has 24. The 29 distinct package/version hash sets were checked
+against official PyPI records. Dockerfiles consume these locks with require-hashes
+and wheel-only installation, preserving FROM tags and entry/context.
+The application seven-input lock list, SDK_UNUSED_SOURCE, and historical runtime
+reference/receipts are unchanged. Changed Dockerfiles intentionally do not match
+the historical reference. The owner reports independent read-only review of this
+candidate found no blocking issue; this is not target-runtime acceptance.
+
+The authorized temporary uv0.12.22/CPython3.12.15 source investigation recognized
+the official release asset hash and tagged runtime metadata/build20261001 through
+official web reads. Current disk/memory admission passed. Actual host release API
+and distribution checksum reads both failed with proxy CONNECT403, exit1, before
+archive acquisition. No tool was executed and no runtime/venv was installed.
+Only the inventoried task-owned failure file and empty root were removed.
+[Source hashes, resource bounds, failed operations and cleanup](rehearsal/service-lock-exact-runtime-20261007.json)
+and [safe failure log](rehearsal/service-lock-exact-runtime-20261007.log) retain
+the exact boundary. No source or lock was regenerated. The target installations,
+pip checks/imports and dependency-sensitive tests remain not executed. Astral
+python-build-standalone is not a PSF official binary or the Docker base image;
+Docker build/base-image and native ten-service qualification remain separate.
