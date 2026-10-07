@@ -1,25 +1,27 @@
 # Restore portability preparation
 
-Current-source migration status and evidence are in the existing
-[single acceptance checklist](CLOUD_CHAIN_PENDING_20261003.md#migration-acceptance-checklist)
-and its [shared restore follow-up](CLOUD_CHAIN_PENDING_20261003.md#restore-product-contract-follow-up).
-Base `b882265acc430ed379bfb044cc3cc3f8bac5f5e0` is product `2.4.7-rc.1`;
-its full dump CLI and staging binding retain only2.2.2/2.4.6. The independent
-preparation `ec44a2467c249d13aa8dcb06e268a256f19bdd1d`, tree
-`333a46fd6c4a7d422ee2699c19ede0ab9d4544a0`, fixes the shared product/schema
-contract with249 offline tests. It requires exact rc/source/BUSINESS identity
-and the reviewed complete SQL catalog; an installed baseline or older receipt
-cannot substitute. Its
-[source-pinned operating page](https://github.com/justintanghx/CostFlow/blob/ec44a2467c249d13aa8dcb06e268a256f19bdd1d/docs/RESTORE_PORTABILITY_PREPARATION.md#product-restore-contract-repair--2026-10-07-preparation)
-records the unchanged schema and exact guards.
+Current-source migration status is in the existing
+[single checklist](CLOUD_CHAIN_PENDING_20261003.md#migration-acceptance-checklist)
+and [complete-dump integration follow-up](CLOUD_CHAIN_PENDING_20261003.md#complete-dump-integration-follow-up).
+Independent `prep/rc-dump-integration-20261007` at
+`aea48842ffb3beb0ea4f5ded6022695512a52fa6`, tree
+`dc1b3e09a4cf0b91e43fd15745001fb9ad6a2d41`, retains full product `b882265a`,
+shared `ec44a246` and only D code `f83c900`. The complete dump/staging software
+now supports explicit2.4.7-rc.1 with pre-Docker SQL/schema and complete BUSINESS
+source/archive identity checks.430 directed adapter cases passed; compilation,
+Ruff and isolated packet import passed. Product and B files remain unchanged.
+See the [source-pinned operating page](https://github.com/justintanghx/CostFlow/blob/aea48842ffb3beb0ea4f5ded6022695512a52fa6/docs/RESTORE_PORTABILITY_PREPARATION.md).
 
-**Full native entry remains pending D coordination.** D entry/carrier/reference
-files and B Windows files are unchanged. Native rc selection, staging/verifier
-hooks, pre-mutation schema pin and full product/SQL source binding remain needed,
-then actual accepted backup/source oracle, isolated target and real application
-restore/readback/rollback. Fresh setup attempts stopped at the temporary-disk
-reserve before doctor; no cold-rebuild or real restore success is claimed.
-The historical contracts below retain their original qualification scope.
+**New packet remains unqualified for native execution.** The retained runtime
+reference and old packet materials are unchanged and source-incompatible:
+validation rejects `artifact_changed`. The exact new packet differs from D's
+packet because the full candidate retains its reference-script repair. Original
+61713a/Linux12 qualification belongs only to that original source/package. A
+reviewed compatible reference/private input, complete source/archive binding,
+accepted actual backup/dump and independent BUSINESS oracle/isolated target
+remain required before real restore/readback/rollback. No full CI, Linux12,
+Actions, PR, native helper or real recovery execution was performed here.
+Historical contracts below retain their original qualification scope.
 
 This preparation audit starts from integration commit
 `2c56322e67256647ccafb540c9e614921fdba4b3`, tree
