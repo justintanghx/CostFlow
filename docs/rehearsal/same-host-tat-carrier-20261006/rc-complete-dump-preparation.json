@@ -8,7 +8,12 @@
   "code_manifest": "rc-code-manifest.json",
   "complete_sql_catalog_sha256": "7beea7fa219d5940093107c84c90adfffa92db58681279fc1e6b3712c4c90077",
   "complete_sql_files": 86,
+  "current_entry_source_sha256": {
+    "scripts/phase9_local_dump_restore.py": "6d4541adc49e0c06bee348e4f901d6713ad2e27e690246138f0f0734ee0618e9",
+    "scripts/staging_restore_binding.py": "4ca87c54f13ef1ec99a53953712981c789f15c5b16f1b6d51beef7f8fbe0d390"
+  },
   "deterministic_second_build_equal": true,
+  "diagnostic_and_batch_ast_changed": false,
   "fixed_command_hashes": {
     "base64_bytes": 1100,
     "content_bytes": 823,
@@ -18,6 +23,10 @@
     "manifest_sha256": "f4e30ee0ddcf5545bc6c87143a3206fe55ea361c8e63a2a4858390635cda2d17"
   },
   "fixed_command_timeout_seconds": 900,
+  "formal_entry_ast_changed": [
+    "_parser",
+    "main"
+  ],
   "implementation_source_commit": "f83c90054f56fbe648dd576731cc90a57af2a28a",
   "implementation_source_tree": "6e37793b743ea895b7ddf5355ddc50f76d849254",
   "input_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
@@ -42,6 +51,12 @@
     "passed": 127,
     "scope": "current complete dump/staging + shared application adapters + inert code packet; no native rerun",
     "skipped": 0
+  },
+  "retained_runtime_reference_modified": false,
+  "retained_runtime_reference_source_compatible": false,
+  "retained_runtime_reference_source_pins": {
+    "scripts/phase9_local_dump_restore.py": "a153b4074bf7f71d3c50ed6b496f53aeae8b6c429f59d4413287244ec65b559a",
+    "scripts/staging_restore_binding.py": "17c4727a2ac5e5514dd13f0227a94fb39106402b6cd6c6e66427b31c0b9bb09e"
   },
   "ruff_passed": true,
   "schema": "costflow.same_host_restore_carrier_offline_validation.v1",

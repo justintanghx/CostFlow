@@ -89,6 +89,13 @@ It is incompatible with the original61713a packet identity. The original native
 12 checks remain accepted only for their exact61713a source; they do not qualify
 this new package, real900second TAT execution or rc production recovery. This
 candidate keeps apply=false, input hash all-zero and native TAT qualification=false.
+The retained `runtime.reference.json` still binds the original entry/staging
+source hashes and is deliberately unchanged: it is incompatible with these two
+new module hashes. A future diagnostic batch must bind a separately reviewed
+reference/private input to its selected complete source and packet; do not use
+the saved61713a batch/reference as approval for this candidate. AST comparison
+also confirms all diagnostic/batch definitions unchanged, apart from the formal
+`_parser`/`main`; this is static compatibility evidence, not a new native run.
 Formal rc restore requires the complete reviewed product checkout and genuine
 BUSINESS/oracle inputs; the code-only diagnostic packet cannot run that lane.
 
