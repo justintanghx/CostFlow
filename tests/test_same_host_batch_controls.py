@@ -239,7 +239,7 @@ def test_serialized_controller_program_compiles_before_any_native_probe(tmp_path
 
 
 def test_manual_branch_variant_is_one_ten_minute_job_without_old_matrix_or_secrets():
-    path = controls.ROOT / ".github/workflows/synthetic-helper-controls-diagnostic.yml"
+    path = controls.ROOT / ".github/workflows/native-linux-helper-controls.yml"
     raw = path.read_text()
     workflow = yaml.safe_load(raw)
     assert set(workflow["on"]) == {"workflow_dispatch"} and workflow["permissions"] == {"contents": "read"}
@@ -257,7 +257,7 @@ def test_manual_branch_variant_is_one_ten_minute_job_without_old_matrix_or_secre
 
 @pytest.mark.parametrize("have_receipt", [False, True])
 def test_workflow_always_preserves_failure_and_never_reuses_a_pass(tmp_path, monkeypatch, have_receipt):
-    workflow = yaml.safe_load((controls.ROOT / ".github/workflows/synthetic-helper-controls-diagnostic.yml").read_text())
+    workflow = yaml.safe_load((controls.ROOT / ".github/workflows/native-linux-helper-controls.yml").read_text())
     code = next(step["run"] for step in workflow["jobs"]["linux_controls"]["steps"] if step.get("id") == "reports")
     program = code.split("<<'PY'\n", 1)[1].rsplit("\nPY", 1)[0]
     out = tmp_path / "costflow-helper-controls"
@@ -394,7 +394,7 @@ def test_resume_guard_is_armed_before_stop_delivery_can_raise(loss_fault):
 
 
 def execute_report_step(tmp_path, monkeypatch, record=None):
-    workflow = yaml.safe_load((controls.ROOT / ".github/workflows/synthetic-helper-controls-diagnostic.yml").read_text())
+    workflow = yaml.safe_load((controls.ROOT / ".github/workflows/native-linux-helper-controls.yml").read_text())
     step = next(step for step in workflow["jobs"]["linux_controls"]["steps"] if step.get("id") == "reports")
     program = step["run"].split("<<'PY'\n", 1)[1].rsplit("\nPY", 1)[0]
     out = tmp_path / "costflow-helper-controls"

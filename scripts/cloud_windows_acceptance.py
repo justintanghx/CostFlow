@@ -330,7 +330,7 @@ def _functional_timeout(timeout) -> float:
     return value
 
 
-def native_close(process, *, env=None, window=None, before_close=None, timeout=30) -> None:
+def native_close(process, *, env=None, window=None, before_close=None, timeout=30, uia_executable=None) -> None:
     """Close owned native windows; forced termination belongs to failure cleanup only."""
     import ctypes
     from ctypes import wintypes
@@ -339,7 +339,8 @@ def native_close(process, *, env=None, window=None, before_close=None, timeout=3
     ctypes.windll.user32.GetWindowThreadProcessId.restype = wintypes.DWORD
     ctypes.windll.user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
     ctypes.windll.user32.PostMessageW.restype = wintypes.BOOL
-    windows = uia("inspect", process.pid, env=env, window=window, timeout=_functional_timeout(timeout))["windows"]
+    options = {} if uia_executable is None else {"executable": uia_executable}
+    windows = uia("inspect", process.pid, env=env, window=window, timeout=_functional_timeout(timeout), **options)["windows"]
     closed = 0
     for window in windows:
         hwnd = int(str(window.get("hwnd", 0)), 0)
@@ -1062,11 +1063,13 @@ def invoke_functional_update(process, image: Path, identity: dict, username: str
 
 
 def uia(verb: str, target: int, *arguments: str, env: dict | None = None,
-        window: int | None = None, timeout: float = 60, allow_zero=False) -> dict:
+        window: int | None = None, timeout: float = 60, allow_zero=False, executable: str | None = None) -> dict:
     if type(allow_zero) is not bool or allow_zero and verb != "search":
         raise RuntimeError("Explicit exact-zero search mode required")
+    if executable is not None and (type(executable) is not str or not Path(executable).is_absolute()):
+        raise RuntimeError("Explicit absolute UIA executable required")
     scope = ("-a", str(target)) if window is None else ("-w", str(window))
-    result = json.loads(command("winapp", "ui", verb, *arguments, *scope, "--json", env=env, timeout=timeout))
+    result = json.loads(command("winapp" if executable is None else executable, "ui", verb, *arguments, *scope, "--json", env=env, timeout=timeout))
     if not isinstance(result, dict):
         raise RuntimeError("Native UIA result envelope invalid")
     if verb == "inspect" and not result.get("windows"):

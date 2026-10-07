@@ -1,6 +1,6 @@
 # Branch-scoped Linux variant of the already registered manual path.
 # main's Windows105-case entry and all accepted ten-service workflows stay intact.
-name: Manual synthetic helper control diagnostic
+name: Native Linux helper controls (synthetic fixtures)
 run-name: CostFlow helper controls source ${{ inputs.source_commit }} attempt ${{ github.run_attempt }}
 'on':
   workflow_dispatch:

@@ -681,6 +681,9 @@ def environment() -> dict:
 
 
 PROBE_SCHEMA = "costflow.historical_native_probe.v1"
+ROOT_CAPABILITY_SCHEMA = "costflow.owned_qt_uia_root.v1"
+ROOT_CAPABILITY_FACTS = {"readable", "root_owner", "pid_matches", "hwnd_matches", "window_type", "window_pattern",
+                         "nonmodal", "non_dialog", "visible"}
 PROBE_PHASES = {"python", "locks", "host", "ownership_before", "source_before", "imports", "seed_settings",
                 "cache_open", "cache_protect", "cache_unprotect", "settings_readback", "marker",
                 "source_after", "ownership_after", "complete"}
@@ -964,7 +967,7 @@ class HistoricalChildFailure(RuntimeError):
             raise ValueError("Fixed child diagnostic code required")
         clean = {}
         for key, value in receipt.items():
-            if ((key == "role" and value in ("probe", "uia", "observation"))
+            if ((key == "role" and value in ("probe", "uia", "observation", "root"))
                     or (key == "available" and type(value) is bool)
                     or (key == "operation" and isinstance(value, str) and value in UIA_OPERATIONS)
                     or (key == "uia_error_code" and isinstance(value, str) and value in UIA_ERROR_CODES)
@@ -1004,10 +1007,33 @@ class HistoricalChildFailure(RuntimeError):
         super().__init__(code)
 
 
-def run_json(*args: str, timeout: int = 30, role: str = "uia", gui_target=None) -> dict:
+def valid_root_binding(value) -> bool:
+    if type(value) is not dict or set(value) != {"source", "target"}:
+        return False
+    source, target = value["source"], value["target"]
+    return (type(source) is dict and set(source) == {"commit", "tree"}
+            and all(type(v) is str and re.fullmatch(r"[0-9a-f]{40}", v) is not None for v in source.values())
+            and type(target) is dict and set(target) == {"pid", "hwnd", "creation"}
+            and all(type(target[k]) is int and 0 < target[k] < 2 ** (32 if k == "pid" else 64) for k in target))
+
+
+def valid_root_receipt(value, binding) -> bool:
+    """Private request binding; nine measured booleans are still required by the action guard."""
+    return (valid_root_binding(binding) and type(value) is dict
+            and set(value) == {"schema", "source", "target", "facts"}
+            and value["schema"] == ROOT_CAPABILITY_SCHEMA
+            and valid_root_binding({"source": value["source"], "target": value["target"]})
+            and value["source"] == binding["source"] and value["target"] == binding["target"]
+            and type(value["facts"]) is dict and set(value["facts"]) == ROOT_CAPABILITY_FACTS
+            and all(type(v) is bool for v in value["facts"].values()))
+
+
+def run_json(*args: str, timeout: int = 30, role: str = "uia", gui_target=None, root_binding=None) -> dict:
+    if role == "root" and not valid_root_binding(root_binding) or role != "root" and root_binding is not None:
+        raise ValueError("Exact source-bound owned root request required")
     if gui_target is not None and (role != "observation" or not valid_gui_target(gui_target)):
         raise ValueError("Exact read-only GUI target required")
-    if role not in {"probe", "uia", "observation"} or type(timeout) is not int or not 1 <= timeout <= 120:
+    if role not in {"probe", "uia", "observation", "root"} or type(timeout) is not int or not 1 <= timeout <= 120:
         raise ValueError("Bounded historical child role and timeout required")
     if role == "observation":
         source = {"commit": args[-3], "tree": args[-1]} if len(args) == 13 else {}
@@ -1162,6 +1188,8 @@ def run_json(*args: str, timeout: int = 30, role: str = "uia", gui_target=None) 
             metadata["observer_primitive"] = "snapshot.json.envelope"
         blocked("child.json_invalid")
     if role == "probe" and not valid_probe_receipt(value):
+        blocked("child.json_invalid")
+    if role == "root" and not valid_root_receipt(value, root_binding):
         blocked("child.json_invalid")
     if role == "observation":
         selfcheck = args[8] == "--observer-selfcheck-worker"
