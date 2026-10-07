@@ -544,7 +544,7 @@ def _validate_redirect(location) -> str:
     return location
 
 
-PAYLOAD_QA_BRANCH = "qa-shipping-observed-unqualified-20261007-v3"
+PAYLOAD_QA_BRANCH = "qa-shipping-observed-unqualified-20261007-v4"
 PAYLOAD_QA_WORKFLOW_PATH = ".github/workflows/cloud-signing-prepared.yml"
 
 
