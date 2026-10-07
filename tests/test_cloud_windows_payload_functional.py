@@ -1691,7 +1691,9 @@ def test_portable_qa_plan_keeps_budget_ledgers_and_owner_read_scope_distinct():
     activation = plan['manual_activation']
     assert activation['event'] == 'workflow_dispatch' and activation['registered_workflow_id'] == 373900761
     assert activation['registered_default_branch_path'] == acquisition.PAYLOAD_QA_WORKFLOW_PATH
-    assert activation['exact_ref'] == 'refs/tags/' + acquisition.PAYLOAD_QA_TAG
+    # This immutable historical tag plan predates the current branch intake.
+    assert plan['template']['new_tag'] == 'qa-shipping-observed-unqualified-20261006-v1'
+    assert activation['exact_ref'] == 'refs/tags/' + plan['template']['new_tag']
     assert activation['automatic_push_or_create_triggers'] is False and activation['tag_creation_is_not_execution'] is True
     assert activation['execution_authority_granted_here'] is False and activation['installed_or_dispatched_here'] is False
     assert activation['pre_dispatch_exact_tag_previous_run_count_required'] == 0
