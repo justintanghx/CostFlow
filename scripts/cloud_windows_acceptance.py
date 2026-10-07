@@ -463,14 +463,90 @@ PAYLOAD_READBACK_FAILURES = {
 }
 
 
+# These public roles and predicate IDs are frozen code metadata, never receipt values.
+PAYLOAD_RECEIPT_ROLES = {
+    'approval.json': 'approval',
+    'authority.json': 'authority',
+    'context.json': 'context',
+    'normalized-input.json': 'normalized_input',
+    'private-diagnostic.json': 'private_diagnostic',
+    'readback.json': 'readback',
+    'request-policy.json': 'request_policy',
+    'request.json': 'request',
+    'result.json': 'result',
+    'root-result.json': 'root_result',
+    'supervisor.json': 'supervisor',
+    'synthetic-profile.json': 'synthetic_profile',
+    'unsigned-manifest.json': 'unsigned_manifest',
+}
+PAYLOAD_RECEIPT_CHECK_ROLES = {
+    'RB01-01': ('receipt_set',),
+    'RB01-02': ('receipt_set',),
+    'RB01-03': ('receipt_set',),
+    'RB02-01': tuple(PAYLOAD_RECEIPT_ROLES.values()),
+    'RB02-02': tuple(PAYLOAD_RECEIPT_ROLES.values()),
+    'RB03-01': tuple(PAYLOAD_RECEIPT_ROLES.values()),
+    'RB04-01': tuple(PAYLOAD_RECEIPT_ROLES.values()),
+    'RB04-02': tuple(PAYLOAD_RECEIPT_ROLES.values()),
+    'RB05-01': ('readback',),
+    'RB05-02': ('unsigned_manifest',),
+    'RB05-03': ('normalized_input',),
+    'RB05-04': ('request_policy',),
+    'RB05-05': ('result',),
+    'RB05-06': ('request',),
+    'RB05-07': ('readback',),
+    'RB05-08': ('result',),
+    'RB05-09': ('approval',),
+    'RB05-10': ('approval',),
+    'RB05-11': ('result',),
+    'RB05-12': ('result',),
+    'RB05-13': ('result',),
+    'RB05-14': ('result',),
+    'RB05-15': ('result',),
+    'RB05-16': ('request_policy',),
+    'RB05-17': ('unsigned_manifest',),
+    'RB05-18': ('normalized_input',),
+    'RB05-19': ('readback',),
+    'RB06-01': ('readback',),
+    'RB06-02': ('readback',),
+    'RB06-03': ('readback',),
+    'RB06-04': ('readback',),
+    'RB06-05': ('readback',),
+    'RB06-06': ('readback',),
+    'RB06-07': ('readback',),
+    'RB06-08': ('root_result',),
+    'RB06-09': ('root_result',),
+    'RB06-10': ('supervisor',),
+}
+PAYLOAD_RECEIPT_FAILURE_CODES = frozenset(
+    f"receipt-binding-{check.lower()}-{role}-rejected"
+    for check, roles in PAYLOAD_RECEIPT_CHECK_ROLES.items() for role in roles
+)
+
+
+def _payload_readback_failure_codes(checkpoint):
+    if checkpoint == "receipt-binding":
+        return PAYLOAD_RECEIPT_FAILURE_CODES
+    return {PAYLOAD_READBACK_FAILURES.get(checkpoint)}
+
+
 class PayloadReadbackError(RuntimeError):
     """An explicit local guard refusal; exception text never enters public output."""
 
-    def __init__(self, checkpoint: str, message: str):
+    def __init__(self, checkpoint: str, message: str, *, receipt_check=None, receipt_role=None):
         if type(checkpoint) is not str or checkpoint not in PAYLOAD_READBACK_FAILURES:
             raise RuntimeError("Unknown payload readback checkpoint")
         super().__init__(message)
         self.checkpoint = checkpoint
+        self.receipt_check = receipt_check
+        self.receipt_role = receipt_role
+        self.failure_code = PAYLOAD_READBACK_FAILURES[checkpoint] if checkpoint != "receipt-binding" else None
+        if receipt_check is not None or receipt_role is not None:
+            if (checkpoint != "receipt-binding" or type(receipt_check) is not str
+                    or type(receipt_role) is not str
+                    or receipt_role not in PAYLOAD_RECEIPT_CHECK_ROLES.get(receipt_check, ())):
+                raise RuntimeError("Unknown receipt predicate or role")
+            self.failure_code = f"receipt-binding-{receipt_check.lower()}-{receipt_role}-rejected"
 
 
 class PayloadReadbackDiagnostic:
@@ -487,11 +563,20 @@ class PayloadReadbackDiagnostic:
 
     def failed(self, error: Exception):
         # Do not inspect args, class names or arbitrary attached diagnostics.
-        checkpoint = error.__dict__.get("checkpoint") if type(error) is PayloadReadbackError else None
-        self.failure_code = (PAYLOAD_READBACK_FAILURES[self.checkpoint]
-                             if type(error) is PayloadReadbackError
-                             and type(checkpoint) is str and checkpoint == self.checkpoint
-                             and self.checkpoint in PAYLOAD_READBACK_FAILURES else "operation-failed")
+        attrs = error.__dict__ if type(error) is PayloadReadbackError else None
+        attrs = attrs if type(attrs) is dict else {}
+        checkpoint, code = attrs.get("checkpoint"), attrs.get("failure_code")
+        if type(checkpoint) is str and checkpoint == "receipt-binding":
+            check = attrs.get("receipt_check")
+            role = attrs.get("receipt_role")
+            if (type(check) is not str or type(role) is not str
+                    or role not in PAYLOAD_RECEIPT_CHECK_ROLES.get(check, ())
+                    or type(code) is not str
+                    or code != f"receipt-binding-{check.lower()}-{role}-rejected"):
+                code = None
+        self.failure_code = (code if type(checkpoint) is str and checkpoint == self.checkpoint
+                             and self.checkpoint in PAYLOAD_READBACK_FAILURES and type(code) is str
+                             and code in _payload_readback_failure_codes(self.checkpoint) else "operation-failed")
 
     def public(self, stage):
         return public_payload_readback({"checkpoint": self.checkpoint,
@@ -510,7 +595,7 @@ def public_payload_readback(value, stage) -> dict:
     if (stage == "passed" and (checkpoint != "completed" or code is not None)
             or stage in {None, "not-executed"} and (checkpoint != "not-executed" or code is not None)
             or stage in {"blocked", "failed"} and (checkpoint == "completed" or type(code) is not str
-                or code not in {"operation-failed", PAYLOAD_READBACK_FAILURES.get(checkpoint)})):
+                or code not in ({"operation-failed"} | _payload_readback_failure_codes(checkpoint)))):
         raise RuntimeError("Public payload readback outcome invalid")
     return {"checkpoint": checkpoint, "failure_code": code}
 
@@ -537,10 +622,15 @@ def prepare_payload_context(binding: dict, archive_path: Path, destination: Path
         readback_diagnostic.advance("receipt-binding")
     receipt_rows = [{"path": "receipts/success/" + name, "bytes": row[0], "sha256": row[1]}
                     for name, row in PAYLOAD_QA_RECEIPTS.items()]
-    if (payload_canonical_sha256(receipt_rows) != binding["success_receipts_canonical_sha256"]
-            or sum(row["bytes"] for row in receipt_rows) != binding["success_receipts_total_bytes"]
-            or sorted(PAYLOAD_QA_RECEIPTS) != binding["transport"]["inner_success_receipt_names"]):
-        raise PayloadReadbackError("receipt-binding", "Fixed receipt index differs from owner binding")
+    if payload_canonical_sha256(receipt_rows) != binding['success_receipts_canonical_sha256']:
+        raise PayloadReadbackError("receipt-binding", 'Fixed receipt index differs from owner binding',
+                                   receipt_check='RB01-01', receipt_role='receipt_set')
+    if sum(row['bytes'] for row in receipt_rows) != binding['success_receipts_total_bytes']:
+        raise PayloadReadbackError("receipt-binding", 'Fixed receipt index differs from owner binding',
+                                   receipt_check='RB01-02', receipt_role='receipt_set')
+    if sorted(PAYLOAD_QA_RECEIPTS) != binding['transport']['inner_success_receipt_names']:
+        raise PayloadReadbackError("receipt-binding", 'Fixed receipt index differs from owner binding',
+                                   receipt_check='RB01-03', receipt_role='receipt_set')
     if readback_diagnostic is not None:
         readback_diagnostic.advance("intake")
     with zipfile.ZipFile(archive_path) as outer:
@@ -558,33 +648,85 @@ def prepare_payload_context(binding: dict, archive_path: Path, destination: Path
     with zipfile.ZipFile(io.BytesIO(inner)) as archive:
         for name, (size, sha, schema) in PAYLOAD_QA_RECEIPTS.items():
             entries = [entry for entry in archive.infolist() if entry.filename == name]
-            if len(entries) != 1 or entries[0].file_size != size:
-                raise PayloadReadbackError("receipt-binding", "Fixed signing receipt unavailable")
+            if len(entries) != 1:
+                raise PayloadReadbackError("receipt-binding", 'Fixed signing receipt unavailable',
+                                           receipt_check='RB02-01', receipt_role=PAYLOAD_RECEIPT_ROLES[name])
+            if entries[0].file_size != size:
+                raise PayloadReadbackError("receipt-binding", 'Fixed signing receipt unavailable',
+                                           receipt_check='RB02-02', receipt_role=PAYLOAD_RECEIPT_ROLES[name])
             raw = archive.read(entries[0])
             if hashlib.sha256(raw).hexdigest() != sha:
-                raise PayloadReadbackError("receipt-binding", "Fixed signing receipt hash differs")
+                raise PayloadReadbackError("receipt-binding", 'Fixed signing receipt hash differs',
+                                           receipt_check='RB03-01', receipt_role=PAYLOAD_RECEIPT_ROLES[name])
             value = json.loads(raw.decode("utf-8-sig"), object_pairs_hook=signing._unique_object,
                                parse_constant=signing._nonfinite_json)
-            if not isinstance(value, dict) or value.get("schema") != schema:
-                raise PayloadReadbackError("receipt-binding", "Fixed signing receipt schema differs")
+            if not isinstance(value, dict):
+                raise PayloadReadbackError("receipt-binding", 'Fixed signing receipt schema differs',
+                                           receipt_check='RB04-01', receipt_role=PAYLOAD_RECEIPT_ROLES[name])
+            if value.get('schema') != schema:
+                raise PayloadReadbackError("receipt-binding", 'Fixed signing receipt schema differs',
+                                           receipt_check='RB04-02', receipt_role=PAYLOAD_RECEIPT_ROLES[name])
             receipts[name] = value
         readback, unsigned = receipts["readback.json"], receipts["unsigned-manifest.json"]
         normalized, result = receipts["normalized-input.json"], receipts["result.json"]
         approval, policy = receipts["approval.json"], receipts["request-policy.json"]
-        if (readback["source"] != binding["source"] or unsigned["source"] != binding["source"]
-                or normalized["source"] != binding["source"] or policy["source"] != binding["source"]
-                or result["source"] != binding["source"] or receipts["request.json"] != binding["unsigned_build_request"]
-                or readback["unsigned_manifest_sha256"] != PAYLOAD_QA_RECEIPTS["unsigned-manifest.json"][1]
-                or result["unsigned_manifest_sha256"] != PAYLOAD_QA_RECEIPTS["unsigned-manifest.json"][1]
-                or approval["internal_manifest_sha256"] != PAYLOAD_QA_RECEIPTS["unsigned-manifest.json"][1]
-                or approval["payload_inventory_sha256"] != binding["unsigned_build_request"]["inventory_sha256"]
-                or result["readback_sha256"] != PAYLOAD_QA_RECEIPTS["readback.json"][1]
-                or result["approval_sha256"] != PAYLOAD_QA_RECEIPTS["approval.json"][1]
-                or result["succeeded"] is not True or result["release_qualified"] is not False
-                or result["promotion_allowed"] is not False or policy["signer"] != signing.SIGNER
-                or unsigned["sign_targets"] != ["CostFlow.exe"] or normalized["sign_targets"] != ["CostFlow.exe"]
-                or readback["verification_policy"] != "internal-disposable-test-v1"):
-            raise PayloadReadbackError("receipt-binding", "Signing source/request/cross-hash scope differs")
+        if readback['source'] != binding['source']:
+            raise PayloadReadbackError("receipt-binding", 'Signing source/request/cross-hash scope differs',
+                                       receipt_check='RB05-01', receipt_role='readback')
+        if unsigned['source'] != binding['source']:
+            raise PayloadReadbackError("receipt-binding", 'Signing source/request/cross-hash scope differs',
+                                       receipt_check='RB05-02', receipt_role='unsigned_manifest')
+        if normalized['source'] != binding['source']:
+            raise PayloadReadbackError("receipt-binding", 'Signing source/request/cross-hash scope differs',
+                                       receipt_check='RB05-03', receipt_role='normalized_input')
+        if policy['source'] != binding['source']:
+            raise PayloadReadbackError("receipt-binding", 'Signing source/request/cross-hash scope differs',
+                                       receipt_check='RB05-04', receipt_role='request_policy')
+        if result['source'] != binding['source']:
+            raise PayloadReadbackError("receipt-binding", 'Signing source/request/cross-hash scope differs',
+                                       receipt_check='RB05-05', receipt_role='result')
+        if receipts['request.json'] != binding['unsigned_build_request']:
+            raise PayloadReadbackError("receipt-binding", 'Signing source/request/cross-hash scope differs',
+                                       receipt_check='RB05-06', receipt_role='request')
+        if readback['unsigned_manifest_sha256'] != PAYLOAD_QA_RECEIPTS['unsigned-manifest.json'][1]:
+            raise PayloadReadbackError("receipt-binding", 'Signing source/request/cross-hash scope differs',
+                                       receipt_check='RB05-07', receipt_role='readback')
+        if result['unsigned_manifest_sha256'] != PAYLOAD_QA_RECEIPTS['unsigned-manifest.json'][1]:
+            raise PayloadReadbackError("receipt-binding", 'Signing source/request/cross-hash scope differs',
+                                       receipt_check='RB05-08', receipt_role='result')
+        if approval['internal_manifest_sha256'] != PAYLOAD_QA_RECEIPTS['unsigned-manifest.json'][1]:
+            raise PayloadReadbackError("receipt-binding", 'Signing source/request/cross-hash scope differs',
+                                       receipt_check='RB05-09', receipt_role='approval')
+        if approval['payload_inventory_sha256'] != binding['unsigned_build_request']['inventory_sha256']:
+            raise PayloadReadbackError("receipt-binding", 'Signing source/request/cross-hash scope differs',
+                                       receipt_check='RB05-10', receipt_role='approval')
+        if result['readback_sha256'] != PAYLOAD_QA_RECEIPTS['readback.json'][1]:
+            raise PayloadReadbackError("receipt-binding", 'Signing source/request/cross-hash scope differs',
+                                       receipt_check='RB05-11', receipt_role='result')
+        if result['approval_sha256'] != PAYLOAD_QA_RECEIPTS['approval.json'][1]:
+            raise PayloadReadbackError("receipt-binding", 'Signing source/request/cross-hash scope differs',
+                                       receipt_check='RB05-12', receipt_role='result')
+        if result['succeeded'] is not True:
+            raise PayloadReadbackError("receipt-binding", 'Signing source/request/cross-hash scope differs',
+                                       receipt_check='RB05-13', receipt_role='result')
+        if result['release_qualified'] is not False:
+            raise PayloadReadbackError("receipt-binding", 'Signing source/request/cross-hash scope differs',
+                                       receipt_check='RB05-14', receipt_role='result')
+        if result['promotion_allowed'] is not False:
+            raise PayloadReadbackError("receipt-binding", 'Signing source/request/cross-hash scope differs',
+                                       receipt_check='RB05-15', receipt_role='result')
+        if policy['signer'] != signing.SIGNER:
+            raise PayloadReadbackError("receipt-binding", 'Signing source/request/cross-hash scope differs',
+                                       receipt_check='RB05-16', receipt_role='request_policy')
+        if unsigned['sign_targets'] != ['CostFlow.exe']:
+            raise PayloadReadbackError("receipt-binding", 'Signing source/request/cross-hash scope differs',
+                                       receipt_check='RB05-17', receipt_role='unsigned_manifest')
+        if normalized['sign_targets'] != ['CostFlow.exe']:
+            raise PayloadReadbackError("receipt-binding", 'Signing source/request/cross-hash scope differs',
+                                       receipt_check='RB05-18', receipt_role='normalized_input')
+        if readback['verification_policy'] != 'internal-disposable-test-v1':
+            raise PayloadReadbackError("receipt-binding", 'Signing source/request/cross-hash scope differs',
+                                       receipt_check='RB05-19', receipt_role='readback')
         if readback_diagnostic is not None:
             readback_diagnostic.advance("inventory")
         declared = signing._declared_inventory(readback["files"])
@@ -601,15 +743,36 @@ def prepare_payload_context(binding: dict, archive_path: Path, destination: Path
         if readback_diagnostic is not None:
             readback_diagnostic.advance("receipt-binding")
         signatures = readback["signatures"]
-        if (not isinstance(signatures, list) or len(signatures) != 1
-                or signatures[0].get("path") != "CostFlow.exe" or signatures[0].get("signer") != signing.SIGNER
-                or not isinstance(signatures[0].get("internal_verification"), dict)
-                or signatures[0].get("timestamp", {}).get("verified") is not True
-                or signatures[0]["timestamp"].get("authority_certificate_sha256") != "2da09da7f4131f9fe72db6c5e6e9c9656755af043f1ea742cc0d2120e141ebfc"
-                or receipts["root-result.json"].get("passed") is not True
-                or receipts["root-result.json"].get("cleanup_confirmed") is not True
-                or receipts["supervisor.json"].get("cleanup_qualified") is not True):
-            raise PayloadReadbackError("receipt-binding", "Authenticated signing/public identity/cleanup receipt differs")
+        if not isinstance(signatures, list):
+            raise PayloadReadbackError("receipt-binding", 'Authenticated signing/public identity/cleanup receipt differs',
+                                       receipt_check='RB06-01', receipt_role='readback')
+        if len(signatures) != 1:
+            raise PayloadReadbackError("receipt-binding", 'Authenticated signing/public identity/cleanup receipt differs',
+                                       receipt_check='RB06-02', receipt_role='readback')
+        if signatures[0].get('path') != 'CostFlow.exe':
+            raise PayloadReadbackError("receipt-binding", 'Authenticated signing/public identity/cleanup receipt differs',
+                                       receipt_check='RB06-03', receipt_role='readback')
+        if signatures[0].get('signer') != signing.SIGNER:
+            raise PayloadReadbackError("receipt-binding", 'Authenticated signing/public identity/cleanup receipt differs',
+                                       receipt_check='RB06-04', receipt_role='readback')
+        if not isinstance(signatures[0].get('internal_verification'), dict):
+            raise PayloadReadbackError("receipt-binding", 'Authenticated signing/public identity/cleanup receipt differs',
+                                       receipt_check='RB06-05', receipt_role='readback')
+        if signatures[0].get('timestamp', {}).get('verified') is not True:
+            raise PayloadReadbackError("receipt-binding", 'Authenticated signing/public identity/cleanup receipt differs',
+                                       receipt_check='RB06-06', receipt_role='readback')
+        if signatures[0]['timestamp'].get('authority_certificate_sha256') != '2da09da7f4131f9fe72db6c5e6e9c9656755af043f1ea742cc0d2120e141ebfc':
+            raise PayloadReadbackError("receipt-binding", 'Authenticated signing/public identity/cleanup receipt differs',
+                                       receipt_check='RB06-07', receipt_role='readback')
+        if receipts['root-result.json'].get('passed') is not True:
+            raise PayloadReadbackError("receipt-binding", 'Authenticated signing/public identity/cleanup receipt differs',
+                                       receipt_check='RB06-08', receipt_role='root_result')
+        if receipts['root-result.json'].get('cleanup_confirmed') is not True:
+            raise PayloadReadbackError("receipt-binding", 'Authenticated signing/public identity/cleanup receipt differs',
+                                       receipt_check='RB06-09', receipt_role='root_result')
+        if receipts['supervisor.json'].get('cleanup_qualified') is not True:
+            raise PayloadReadbackError("receipt-binding", 'Authenticated signing/public identity/cleanup receipt differs',
+                                       receipt_check='RB06-10', receipt_role='supervisor')
         if readback_diagnostic is not None:
             readback_diagnostic.advance("inventory")
         expected = {"payload/" + name for name in declared} | set(PAYLOAD_QA_RECEIPTS)

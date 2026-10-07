@@ -1198,7 +1198,7 @@ def test_readback_each_operation_failure_reaches_safe_summary_and_stdout(readbac
     assert fired == [checkpoint]
     assert result["payload_readback_diagnostic"] == {
         "checkpoint": checkpoint,
-        "failure_code": qa.PAYLOAD_READBACK_FAILURES[checkpoint] if known else "operation-failed"}
+        "failure_code": qa.PAYLOAD_READBACK_FAILURES[checkpoint] if known and checkpoint != "receipt-binding" else "operation-failed"}
     assert report["stages"]["owner_binding"] == "passed" and report["stages"]["payload_readback"] == "blocked"
     assert all(report["stages"][stage] == "not-executed" for stage in (
         "pack_readback", "candidate_first_install", "ordinary_setup_upgrade", "shipping_update_now"))
@@ -1206,7 +1206,7 @@ def test_readback_each_operation_failure_reaches_safe_summary_and_stdout(readbac
 
 @pytest.mark.parametrize("change,checkpoint,code", [
     ("outer", "intake", "intake-rejected"),
-    ("receipt", "receipt-binding", "receipt-binding-rejected"),
+    ("receipt", "receipt-binding", "receipt-binding-rb01-02-receipt_set-rejected"),
     ("inventory", "inventory", "inventory-rejected"),
     ("baseline", "baseline", "baseline-rejected"),
     ("native-policy", "native-policy", "native-policy-blocked"),
