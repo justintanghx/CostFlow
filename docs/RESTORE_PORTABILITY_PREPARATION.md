@@ -44,19 +44,53 @@ BUSINESS data, rollback/reapply, no-op and original-timestamp preservation.
 SQL transport is a test adapter; production PostgreSQL and a real dump restore
 were not executed. The original native receipts keep their exact sources.
 
-**D entry coordination remains required.** `phase9_local_dump_restore.py`,
-`same_host_restore_carrier.py`, `tencent_tat_restore.py`,
-`server_rebuild_reference.py`, `staging_restore_binding.py` and the existing
-carrier/reference materials remain byte-identical to `b882265a`. Consequently
-the full dump CLI and staging/verifier binding still admit only2.2.2/2.4.6;
-this shared-contract repair does not claim that native entry is ready for rc.
-The minimum coordinated delta is explicit rc selection in its plan/CLI,
-staging-only and exact verifier/rehearsal predicates for that product, and the
-same reviewed schema pin before formal restore mutation. Retain diagnostic-only
-carrier scope, all ownership/isolation/budget/cleanup guards and default-disabled
-inputs. Its code-only package is not a complete product/SQL archive; D must bind
-any necessary complete source and regenerate affected inert code materials.
-Do not replace this with a permissive version range or installer-baseline value.
+**D complete-dump/staging integration is prepared, not executed.** Ordinary
+branch `prep/rc-complete-dump-staging-20261007` starts from the retained native
+acceptance/doc source `35e53c3f` and copies only shared-contract commit
+`ec44a2467c249d13aa8dcb06e268a256f19bdd1d` (local cherry-pick `0044d058`).
+The D-only implementation is `f83c90054f56fbe648dd576731cc90a57af2a28a`, tree
+`6e37793b743ea895b7ddf5355ddc50f76d849254`: two entry modules plus focused tests.
+An integration already containing `ec44a246` needs only that D-only code commit;
+no Windows/product-controller changes from `b882265a` were copied into this branch.
+
+`phase9_local_dump_restore.py` now admits explicit rc identity and requires
+staging, exact retained verifier/rehearsal, preserved owner/ACL and local routing.
+For both current profiles, before the first Docker call, `validate_verifier`
+reuses the shared schema/expected-manifest/BUSINESS loader and formal gate
+binding. Rc additionally pins the entire normalized SQL catalog above. Missing
+119-table oracle, schema drift, older product evidence, source/archive or any
+producer-file hash drift reject before restore. All eleven BUSINESS identity
+fields and the schema/oracle hashes are recorded in `staging_binding.product_preflight`;
+all eleven identity fields must also match the terminal child receipt. Same
+schema cannot promote a 2.4.6 receipt into rc. Default selection remains2.2.2.
+
+The **recovered product** commit/tree/archive hash must come from the operator's
+selected complete rc source and newly matched BUSINESS inputs. This D adapter
+branch is not the complete `b882265a` product candidate: its source identity must
+not be substituted for the recovered product, nor inferred from the installed
+2.4.6 baseline. The adapter source above identifies execution code; it does not
+authenticate a real production capture. No old acceptance receipt was rewritten.
+
+[Offline integration evidence](rehearsal/same-host-tat-carrier-20261006/rc-complete-dump-preparation.json)
+records127 focused cases, zero failures/errors/skips, Ruff and a separate isolated
+`-I -B -S` import of the six-file packet without product/SQL dependencies. Tests
+use synthetic records and subprocess/SQL adapters, including bounded complete
+dump→gate→owned cleanup and pre-Docker rejection. No PostgreSQL/native control
+rerun, production capture, Actions or TAT invocation occurred.
+
+Only `phase9_local_dump_restore.py` and `staging_restore_binding.py` change inside
+the inert code packet. Carrier launcher, watchdog/resource/cleanup bodies,
+TAT caller, server reference and all prior packet/evidence files remain unchanged.
+The [new inert manifest](rehearsal/same-host-tat-carrier-20261006/rc-code-manifest.json)
+binds package389120B, SHA256
+`d8862ffcf2697fa60c6fee3361f00eb97e741ae267832d9cb7efef77f3aef795`,
+manifest SHA256`f4e30ee0ddcf5545bc6c87143a3206fe55ea361c8e63a2a4858390635cda2d17`.
+It is incompatible with the original61713a packet identity. The original native
+12 checks remain accepted only for their exact61713a source; they do not qualify
+this new package, real900second TAT execution or rc production recovery. This
+candidate keeps apply=false, input hash all-zero and native TAT qualification=false.
+Formal rc restore requires the complete reviewed product checkout and genuine
+BUSINESS/oracle inputs; the code-only diagnostic packet cannot run that lane.
 
 ### Independent standard-entry rebuild attempt
 

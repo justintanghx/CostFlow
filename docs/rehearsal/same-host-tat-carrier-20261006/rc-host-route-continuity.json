@@ -1,0 +1,41 @@
+{
+  "activation_check": "ReportActivationBlocked",
+  "activation_executor": "01a1012d-4ad2-7008-a73f-5dae611d601c",
+  "activation_flags": {
+    "designated_state_continuity_confirmed": false,
+    "enabled": false,
+    "grant_association_confirmed": false,
+    "network_route_confirmed": false,
+    "owner_approval_confirmed": false
+  },
+  "activation_reference_present": {
+    "grant_confirmation_reference": false,
+    "network_confirmation_reference": false,
+    "owner_approval_reference": false,
+    "state_confirmation_reference": false
+  },
+  "capture_or_restore_performed": false,
+  "checked_at": "2026-10-07T08:20:08.067570+00:00",
+  "cloud_requests": 0,
+  "configured_executor": "01a1012d-4ad2-7008-a73f-5dae611d601c",
+  "credential_environment_presence_only": {
+    "TENCENTCLOUD_SECRET_ID": true,
+    "TENCENTCLOUD_SECRET_KEY": true
+  },
+  "current_sole_executor_authenticated": false,
+  "invocation_submissions": 0,
+  "ledger": {
+    "blocked": false,
+    "invocation_id": "inv-u9h4ru0nx7",
+    "schema": "costflow.fixed_report_attempt.v1",
+    "submitted_at": 1791174392,
+    "task_id": "invt-u9h4ru0nx8",
+    "terminal": true
+  },
+  "ledger_path": "/workspace/.costflow-ops/host-report.state.json",
+  "ledger_sha256": "93f8a36746f51f511c46d0313357f4bb30e45c70d7680fc7e732ba1682cf7926",
+  "public_template_path": "/workspace/CostFlow-health-bootstrap/deployment/server-reference/ops.connection.template.json",
+  "public_template_sha256": "3d665621aee636124545f4effcafd4455b62640b468170c3a63f741e3eb3189b",
+  "sdk_interpreter_exists": true,
+  "state_writes": 0
+}

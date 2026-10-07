@@ -294,6 +294,57 @@ before calling that operation. No persistent broker or new backup framework is
 proposed. The current old metadata body and settings-read API cannot run this
 operation, copy an archive or supply its independent source oracle.
 
+### 2026-10-07 approved same-server scope and current route check
+
+The user's supplied original approval now permits bounded resource/backup reads,
+one consistent capture if needed, and one isolated temporary restore/readback with
+owned cleanup, **only** through an existing connection whose permissions cover
+the step and after fresh resource/consistency admission. Data stays on this
+server; no production database overwrite, paid resource, new TAT command, IAM
+or long-term permission/configuration expansion follows. This supersedes the
+earlier documentation-only authority below, without manufacturing route evidence.
+
+At2026-10-07T08:20:08Z the existing entry was checked locally, without calling
+`--live-report`: it still loads the published disabled
+`ops.connection.template.json`, SHA256
+`3d665621aee636124545f4effcafd4455b62640b468170c3a63f741e3eb3189b`.
+All five activation flags are false and all four evidence references absent.
+`require_activation()` returned `ReportActivationBlocked` before SDK, credential
+value access or ledger mutation. The pinned executor remains historical
+`01a1012d-4ad2-7008-a73f-5dae611d601c`; the current sole executor/private activation
+handoff is unproven. SDK and the two credential environment names are present;
+presence alone does not prove grant/network/state continuity.
+
+The existing report ledger is unchanged SHA256
+`93f8a36746f51f511c46d0313357f4bb30e45c70d7680fc7e732ba1682cf7926`,
+terminal=true, blocked=false, retaining `inv-u9h4ru0nx7`/`invt-u9h4ru0nx8`.
+Its elapsed hourly interval does not resolve executor/activation custody.
+[Safe route check](../../docs/rehearsal/same-host-tat-carrier-20261006/rc-host-route-continuity.json)
+records zero cloud requests/submissions/state writes. No current Tencent host
+resource observation was obtained; October5 or hosted Linux figures cannot be
+used for today's admission. Consumed580/old activation and all ledgers stay intact.
+
+The next executable operation remains the existing fixed host report, once the
+actual current sole executor and already-authorized private activation/shared
+ledger route are verified. It requires no new command or IAM expansion. Then
+read the existing completed private bundle/coverage and source oracles through
+an already-authorized administrator connection. Report UID/GID998 does not
+provide DB/dump/globals/files/capture/Docker write permissions. Those access paths
+are not demonstrated by the mounted report connection, so capture/restore stop
+here independently of the user's now-received approval.
+
+Fresh report needs MemAvailable, SwapFree and available root bytes; the next
+admin read must also prove current cgroup/daemon/limit support, cached exact image
+ID/digest/platform/startup identity and Docker/state/backup filesystem placement.
+Reuse the serial profile gates below: minimum512MiB PG profile needs2304MiB
+MemAvailable,32MiB SwapFree and12.25GiB root availability; helper704MiB plus
+production1088MiB reserves and actual192MiB PGDATA peak must hold. Larger
+profiles and all decode/temp/external-Docker budgets remain unchanged. Complete
+capture scope, source epoch/quiescence fence and independent DB/global/file oracle
+must be proven; a primary postgres dump or BUSINESS-only manifest is insufficient.
+Failure stops the corresponding step. No threshold reduction, extra stack or
+offhost data transfer is authorized by this same-server approval.
+
 ### Host-only refresh stopped at the current activation gate
 
 At **2026-10-06T11:31:33.306194Z–11:31:33.372343Z**, the unchanged fixed

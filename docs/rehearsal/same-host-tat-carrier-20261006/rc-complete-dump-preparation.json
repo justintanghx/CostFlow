@@ -1,0 +1,51 @@
+{
+  "actions_calls": 0,
+  "apply_enabled": false,
+  "changed_package_files": [
+    "scripts/phase9_local_dump_restore.py",
+    "scripts/staging_restore_binding.py"
+  ],
+  "code_manifest": "rc-code-manifest.json",
+  "complete_sql_catalog_sha256": "7beea7fa219d5940093107c84c90adfffa92db58681279fc1e6b3712c4c90077",
+  "complete_sql_files": 86,
+  "deterministic_second_build_equal": true,
+  "fixed_command_hashes": {
+    "base64_bytes": 1100,
+    "content_bytes": 823,
+    "content_sha256": "d679e2f5f0b9db73c6b8ecfea2868b09ce12ca148a7b4d47dd81022bc51b41db",
+    "input_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "launcher_sha256": "8c607a00f1e2a468019afbccf1803e9679d32de27cea0811df66f13780b20e7e",
+    "manifest_sha256": "f4e30ee0ddcf5545bc6c87143a3206fe55ea361c8e63a2a4858390635cda2d17"
+  },
+  "fixed_command_timeout_seconds": 900,
+  "implementation_source_commit": "f83c90054f56fbe648dd576731cc90a57af2a28a",
+  "implementation_source_tree": "6e37793b743ea895b7ddf5355ddc50f76d849254",
+  "input_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+  "isolated_code_only_import_passed": true,
+  "native_helper_rerun": false,
+  "native_tat_qualified": false,
+  "original_evidence_modified": false,
+  "package_bytes": 389120,
+  "package_sha256": "d8862ffcf2697fa60c6fee3361f00eb97e741ae267832d9cb7efef77f3aef795",
+  "private_package_retention_days": 7,
+  "product_source_binding": "Operator-selected recovered product commit/tree/archive and all eleven BUSINESS identity fields; preparation adapter is not the current product source",
+  "production_calls": 0,
+  "production_restore_accepted": false,
+  "protected_local_state_sha256": {
+    "/workspace/.costflow-ops-backup-check.activation.json": "5968cc9f577b2e0ab2eec249b7a16bf0a8001fd45d0824edf8df065286b104b2",
+    "/workspace/.costflow-ops-backup-check/backup-check.state.json": "284c73d0bc5bc2fb8eeef620a94b8d97d76b48a632144ee53dc51787d8f01ab6",
+    "/workspace/.costflow-ops/host-report.state.json": "93f8a36746f51f511c46d0313357f4bb30e45c70d7680fc7e732ba1682cf7926"
+  },
+  "pytest": {
+    "deselected": 166,
+    "junit_sha256": "191359cdd45b4554d9e0a429e893787b43af00bc126465d407136423ffc699a6",
+    "passed": 127,
+    "scope": "current complete dump/staging + shared application adapters + inert code packet; no native rerun",
+    "skipped": 0
+  },
+  "ruff_passed": true,
+  "schema": "costflow.same_host_restore_carrier_offline_validation.v1",
+  "shared_contract_source_commit": "ec44a2467c249d13aa8dcb06e268a256f19bdd1d",
+  "shared_contract_source_tree": "333a46fd6c4a7d422ee2699c19ede0ab9d4544a0",
+  "sql_subtree": "032874a94a00a93c5cf9514519d44544466e7f2a"
+}
