@@ -255,6 +255,55 @@ def test_manual_branch_variant_is_one_ten_minute_job_without_old_matrix_or_secre
             compile(step["run"].split("<<'PY'\n", 1)[1].rsplit("\nPY", 1)[0], str(path), "exec")
 
 
+def test_manual_controls_entry_pins_source_branch_and_receipt_only():
+    workflow = yaml.safe_load((controls.ROOT / ".github/workflows/native-minimum-diagnostic.yml").read_text())
+    job = workflow["jobs"]["linux_controls"]
+    source = "61713a2d477a2c6e813b3bc3114fc4c0e851537f"
+    tree = "917a1803bab53c2a1744493efb409d35e8f0a812"
+    assert "github.ref == 'refs/heads/prep/native-helper-controls-ui-20261007'" in job["if"]
+    for name, expected in (("source_commit", source), ("source_tree", tree)):
+        assert workflow["on"]["workflow_dispatch"]["inputs"][name]["default"] == expected
+        assert f"inputs.{name} == '{expected}'" in job["if"]
+    assert job["env"]["CF_SOURCE_SHA"] == source and job["env"]["CF_SOURCE_TREE"] == tree
+    checkout = next(step for step in job["steps"] if step.get("id") == "source")
+    assert checkout["with"]["ref"] == source and checkout["with"]["persist-credentials"] is False
+    uploads = [step for step in job["steps"] if step.get("uses", "").startswith("actions/upload-artifact@")]
+    assert len(uploads) == 1 and uploads[0]["with"]["retention-days"] == 1
+    assert uploads[0]["with"]["path"] == "${{ runner.temp }}/costflow-helper-controls-public/receipt.json"
+    assert not any(step.get("uses", "").startswith("actions/cache") for step in job["steps"])
+
+
+@pytest.mark.parametrize("fault", [None, "CF_SOURCE_SHA", "CF_SOURCE_TREE", "expired_budget"])
+def test_fixed_manual_gate_rejects_drift_before_any_report_or_fixture(tmp_path, monkeypatch, fault):
+    workflow = yaml.safe_load((controls.ROOT / ".github/workflows/native-minimum-diagnostic.yml").read_text())
+    step = next(step for step in workflow["jobs"]["linux_controls"]["steps"] if step.get("id") == "gate")
+    program = step["run"].split("<<'PY'\n", 1)[1].rsplit("\nPY", 1)[0]
+    now = datetime.now(UTC)
+    facts = {**environment(), "CF_SOURCE_SHA": "61713a2d477a2c6e813b3bc3114fc4c0e851537f",
+             "CF_SOURCE_TREE": "917a1803bab53c2a1744493efb409d35e8f0a812",
+             "CF_BUDGET_REVIEWED_AT": now.isoformat(), "RUNNER_TEMP": str(tmp_path),
+             "GITHUB_ENV": str(tmp_path / "github-env")}
+    if fault == "expired_budget":
+        facts["CF_BUDGET_REVIEWED_AT"] = (now - timedelta(hours=2)).isoformat()
+    elif fault:
+        facts[fault] = "f" * 40
+    for name, value in facts.items():
+        monkeypatch.setenv(name, value)
+    if fault:
+        with pytest.raises(AssertionError):
+            exec(compile(program, "manual_gate", "exec"), {})
+        assert list(tmp_path.iterdir()) == []
+    else:
+        exec(compile(program, "manual_gate", "exec"), {})
+        report = tmp_path / "costflow-helper-controls"
+        assert report.is_dir() and list(report.iterdir()) == []
+        info = report.stat()
+        fields = dict(row.split("=", 1) for row in (tmp_path / "github-env").read_text().splitlines())
+        assert fields["CF_REPORT_DIRECTORY_IDENTITY"] == ":".join(str(value) for value in
+                                                                 (info.st_dev, info.st_ino, info.st_uid, info.st_gid))
+        assert float(fields["CF_CONTROLS_DEADLINE"]) > controls.time.monotonic()
+
+
 @pytest.mark.parametrize("have_receipt", [False, True])
 def test_workflow_always_preserves_failure_and_never_reuses_a_pass(tmp_path, monkeypatch, have_receipt):
     workflow = yaml.safe_load((controls.ROOT / ".github/workflows/native-minimum-diagnostic.yml").read_text())

@@ -115,6 +115,14 @@ passed; no implementation defect was found, so executable source was unchanged.
 No accepted six-Compose/086/ten-service suite was rerun. These local checks do not
 close any production qualification or grant execution authority.
 
+The [2026-10-07 fixed-source native-controls UI contract](SAME_HOST_RESTORE_DIAGNOSTIC_PREPARATION.md#implemented-manual-native-controls--preparation-only)
+now reuses the verified default-branch manual path on
+`prep/native-helper-controls-ui-20261007`, with source61713a/tree917a1803 fixed
+before checkout. Fresh budget, parent entry review and one UI submission remain
+pending; no Actions was triggered. Local cgroup ineligibility is not a blocker
+for this separately prepared temporary GitHub Linux runner. Production/TAT/
+capture authority and actual900second qualification remain unchanged.
+
 ## Retained Linux milestones and remaining gates
 
 The cache-independent Linux native service chain passed on a clean standard

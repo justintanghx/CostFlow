@@ -1,4 +1,4 @@
-# Branch-scoped Linux variant of the already registered manual path.
+# Branch-scoped Linux variant of main916c85b8's verified workflow_dispatch path.
 # main's Windows105-case entry and all accepted ten-service workflows stay intact.
 name: Manual synthetic helper control diagnostic
 run-name: CostFlow helper controls source ${{ inputs.source_commit }} attempt ${{ github.run_attempt }}
@@ -6,12 +6,14 @@ run-name: CostFlow helper controls source ${{ inputs.source_commit }} attempt ${
   workflow_dispatch:
     inputs:
       source_commit:
-        description: Independently reviewed full immutable implementation SHA
+        description: Fixed reviewed implementation61713a; other source is rejected
         required: true
+        default: '61713a2d477a2c6e813b3bc3114fc4c0e851537f'
         type: string
       source_tree:
-        description: Exact immutable implementation tree
+        description: Fixed implementation tree; other tree is rejected
         required: true
+        default: '917a1803bab53c2a1744493efb409d35e8f0a812'
         type: string
       approved_entry_sha:
         description: Reviewed full workflow commit on the selected preparation branch
@@ -49,15 +51,17 @@ jobs:
       github.repository == 'justintanghx/CostFlow' &&
       github.event_name == 'workflow_dispatch' && github.run_attempt == 1 &&
       github.actor == 'justintanghx' && github.triggering_actor == 'justintanghx' &&
-      startsWith(github.ref, 'refs/heads/prep/') &&
+      github.ref == 'refs/heads/prep/native-helper-controls-ui-20261007' &&
+      inputs.source_commit == '61713a2d477a2c6e813b3bc3114fc4c0e851537f' &&
+      inputs.source_tree == '917a1803bab53c2a1744493efb409d35e8f0a812' &&
       github.workflow_sha == github.sha && github.workflow_sha == inputs.approved_entry_sha &&
       inputs.confirm_zero_incremental_spend == true
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
       PYTHONDONTWRITEBYTECODE: '1'
-      CF_SOURCE_SHA: ${{ inputs.source_commit }}
-      CF_SOURCE_TREE: ${{ inputs.source_tree }}
+      CF_SOURCE_SHA: '61713a2d477a2c6e813b3bc3114fc4c0e851537f'
+      CF_SOURCE_TREE: '917a1803bab53c2a1744493efb409d35e8f0a812'
       CF_ENTRY_SHA: ${{ inputs.approved_entry_sha }}
       CF_ZERO_SPEND_EVIDENCE_SHA256: ${{ inputs.zero_spend_evidence_sha256 }}
       CF_BUDGET_REVIEWED_AT: ${{ inputs.budget_reviewed_at }}
@@ -75,6 +79,7 @@ jobs:
           e=os.environ
           assert e['RUNNER_ENVIRONMENT']=='github-hosted' and e['RUNNER_OS']=='Linux' and e['RUNNER_ARCH']=='X64'
           assert all(re.fullmatch('[0-9a-f]{40}',e[k]) for k in ('CF_SOURCE_SHA','CF_SOURCE_TREE','CF_ENTRY_SHA'))
+          assert (e['CF_SOURCE_SHA'],e['CF_SOURCE_TREE'])==('61713a2d477a2c6e813b3bc3114fc4c0e851537f','917a1803bab53c2a1744493efb409d35e8f0a812')
           assert e['CF_ENTRY_SHA']==e['GITHUB_WORKFLOW_SHA']==e['GITHUB_SHA']
           assert e['CF_ZERO_INCREMENTAL_SPEND']=='true' and re.fullmatch('[0-9a-f]{64}',e['CF_ZERO_SPEND_EVIDENCE_SHA256'])
           stamp=datetime.datetime.fromisoformat(e['CF_BUDGET_REVIEWED_AT'].replace('Z','+00:00'))
@@ -94,7 +99,7 @@ jobs:
         timeout-minutes: 1
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
-          ref: ${{ inputs.source_commit }}
+          ref: '61713a2d477a2c6e813b3bc3114fc4c0e851537f'
           path: source
           fetch-depth: 1
           persist-credentials: false

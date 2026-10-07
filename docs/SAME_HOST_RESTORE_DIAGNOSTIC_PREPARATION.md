@@ -400,6 +400,78 @@ ten-service synthetic evidence and do not repeat its unrelated matrix.
 
 ### Implemented manual native controls — preparation only
 
+**Current fixed-source UI preparation — 2026-10-07:** the normal CostFlow GitHub
+read-only connection re-read main
+`916c85b88e7fe1d364d134a846fb624272cb1c58` and its
+[native-minimum definition](https://github.com/justintanghx/CostFlow/blob/916c85b88e7fe1d364d134a846fb624272cb1c58/.github/workflows/native-minimum-diagnostic.yml).
+That exact file declares `workflow_dispatch: {}`; Git blob
+`81ed601b732538ea721be92e49cae39a84f8d5be`, file SHA-256
+`0d5ac9fe710d76972336e7c9d9c1d3062408610d31b9b2591765af337dbf80e4`.
+The existing default-branch path is therefore available for the Linux branch
+variant; no new broker or main registration is needed. A direct workflow-ID/state
+GET was unavailable on the read route. This is file/trigger proof, not a claim
+that the current UI button or Actions enabled state was observed.
+
+The only implementation selection is source
+`61713a2d477a2c6e813b3bc3114fc4c0e851537f`, tree
+`917a1803bab53c2a1744493efb409d35e8f0a812`. Both input defaults, the job condition,
+the pre-check gate, environment and checkout bind these literals. The existing
+native runner, four cases, helper/watchdog/cleanup implementation and admission
+floors are unchanged. Only branch
+`prep/native-helper-controls-ui-20261007` can run this Linux job; its reviewed
+workflow commit must equal `GITHUB_SHA`, `GITHUB_WORKFLOW_SHA` and the entry input.
+No branch/source substitution, first-run authority for production or budget
+inference is introduced.
+
+**Manual UI contract for the parent, not a dispatch instruction now:** after one
+fresh budget review, open the existing native-minimum workflow, select this exact
+preparation branch and require the eight Linux inputs below. The default-branch
+sidebar may retain its Windows name; confirm the filename, selected branch and
+input schema before submission. GitHub documents
+[selecting a branch for a registered manual workflow](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow).
+If the button or exact schema is unavailable, stop; do not select main, try a
+different workflow or dispatch through an API fallback.
+
+| Input | Exact value or remaining fresh owner fact |
+| --- | --- |
+| `source_commit` | `61713a2d477a2c6e813b3bc3114fc4c0e851537f` |
+| `source_tree` | `917a1803bab53c2a1744493efb409d35e8f0a812` |
+| `approved_entry_sha` | The parent's independently reviewed full published HEAD of `prep/native-helper-controls-ui-20261007`; re-read branch HEAD immediately before the single submission. |
+| `zero_spend_evidence_sha256` | SHA-256 of the parent's fresh private included-allowance and zero-dollar Stop-Usage review; no raw account/billing evidence is uploaded. |
+| `budget_reviewed_at` | That review's timezone-aware UTC timestamp, age0–3600seconds. |
+| `included_minutes_remaining` | Existing included standard Linux minutes, at least10. |
+| `included_artifact_bytes_remaining` | Existing included artifact allowance, at least1048576bytes for one day. |
+| `confirm_zero_incremental_spend` | Defaultsfalse; parent sets true only when all fresh facts support the one attempt. |
+
+The job uses ubuntu-24.04 and existing stdlib/system Docker CLI under temporary
+runner sudo only. One job has `timeout-minutes: 10`, no matrix, production route,
+Secrets reference, install, image pull, cache or binary upload. Only the fixed
+safe `receipt.json` (<=16KiB) is uploaded; reserve<=1MiB for one day. The consumed
+production ledgers, backup paths and credentials are not inputs. The report keeps
+`real_900second_elapsed_verified=false` and `production_restore_accepted=false`.
+All four cases and12 checks, final resource floors and positive owned cleanup
+must pass; a skipped/missing/failed job or absent report is not accepted. Do not
+rerun an attempt or queue a second run after failure; retain that first result.
+
+Preparation is publishable without an Actions run: the workflow has only
+`workflow_dispatch`, all16 existing push workflows exclude this `prep/` branch,
+and the commit uses `[skip ci]`. Fresh budget and the parent's single UI action
+remain pending. Local cgroup eligibility is not the reason to block the hosted
+entry. The retained accepted six-Compose/086/ten-service lanes are not rerun.
+
+Directed preparation validation: **27 passed,0 skipped in0.43seconds**; source/
+tree drift and expired allowance fail before report/fixture creation. Report
+failures, root/nofollow readback, foreign-link rejection and the retained actor/
+attempt/allowance gates remain covered. Ruff, Python3.12 AST, four Bash step syntax
+checks and literal source/checkout/receipt-only upload checks passed. The normal
+repository read also confirms source61713a's exact tree; eight retained runner/
+helper files and the389120byte carrier package remain byte-identical. JUnit is
+temporary task evidence, SHA-256
+`514ca05f3734a18e2ba63e40f43fa841649a2a450eaca288daa84a6a85fb5590`.
+These are offline checks, not hosted native results or fresh billing evidence.
+
+Earlier implementation evidence follows; it retains its original source/counts.
+
 The ordinary preparation branch contains a Linux variant of the already
 registered `.github/workflows/native-minimum-diagnostic.yml` filename. Default
 branch main916c85b8 has the manual Windows diagnostic at that path; it was read
