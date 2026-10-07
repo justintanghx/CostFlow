@@ -33,6 +33,12 @@ Action guards require the active Default input desktop/session. At each check
 boundary visible security processes, extra owned roots, disabled/modal target
 or foreign target-linked popup block. Target-local root UIA properties are read
 in an existing timeout-bounded worker; no incomplete/unknown modal value passes.
+That worker uses the independent `costflow.owned_qt_uia_root.v1` receipt and
+`root` child role, with exact source and PID/HWND/native-creation request binding.
+The worker verifies the retained native creation time before measuring facts;
+all nine facts must be true. A valid all-false refusal envelope is not a pass.
+The original `probe` role remains exclusively the historical DPAPI contract.
+Private binding identifiers are excluded from the public safe summary/stdout.
 These point-in-time checks do not prove absence of transient prompts between
 observations. Other desktop windows receive no UIA-body scan or static equality
 requirement. No publisher exemption is introduced. Normal success requires
@@ -42,8 +48,11 @@ children and signing/download credential configuration is rejected.
 
 One Windows job is capped at 10 minutes (20 weighted free units using the prior
 Windows factor 2), with a three-minute probe step, 100-second internal action
-budget, per-command <=12 seconds and <=5-second retained cleanup waits. The Qt
-child has an independent 120-second exit timer. No workflow cache or binary
+budget, per-command <=12 seconds and <=5-second retained cleanup waits. The
+source checks use a probe-local Git launcher with the same exact commit/tree/clean
+predicates, no lazy fetch or credentials, and the remaining internal deadline.
+Source-after and final cleanup cannot report passed after the 100-second budget.
+Qt child has an independent 120-second exit timer. No workflow cache or binary
 upload is configured. Exactly one strictly projected <=16 KiB JSON report is
 uploaded for one day, leaving ample room within the <=1 MiB report-artifact cap.
 The final transport byte count and real usage remain measured run facts.

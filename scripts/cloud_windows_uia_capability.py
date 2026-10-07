@@ -36,8 +36,7 @@ RUNTIME = {"python": "3.13.7", "PyQt6": "6.11.0", "PyQt6-Qt6": "6.11.2",
 CHECKS = {"source_bound", "runtime_locked", "tool_version", "child_bound", "window_bound",
           "unique_controls", "invoke_pattern", "counter_zero", "explicit_invoke", "counter_one",
           "cleanup_passed"}
-ROOT_FACTS = {"readable", "root_owner", "pid_matches", "hwnd_matches", "window_type", "window_pattern",
-              "nonmodal", "non_dialog", "visible"}
+ROOT_FACTS = native.ROOT_CAPABILITY_FACTS
 STAGES = {"preflight", "tool", "launch", "ownership", "selection", "properties", "counter-before",
           "invoke", "counter-after", "cleanup", "source-after", "completed"}
 CODES = {"host-rejected", "source-rejected", "runtime-rejected", "tool-rejected", "ready-rejected",
@@ -59,6 +58,43 @@ class Refusal(RuntimeError):
 def require(code, condition):
     if condition is not True:
         raise Refusal(code)
+
+
+def remaining(deadline):
+    seconds = deadline - time.monotonic()
+    require("timed-out", seconds > 0)
+    return min(12, seconds)
+
+
+def bounded_source_check(commit, tree, deadline):
+    """The existing exact source predicates with a probe-local command/deadline cap."""
+    require("source-rejected", all(type(v) is str and re.fullmatch(r"[0-9a-f]{40}", v) for v in (commit, tree)))
+    environment = {**native.environment(), "GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never",
+                   "GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": "", "GIT_PAGER": "cat"}
+    prefix = ("git", "--no-pager", "-c", "credential.helper=", "-c", "core.askPass=",
+              "-c", "core.fsmonitor=false", "-c", "core.autocrlf=false", "-C", str(ROOT))
+    values = []
+    for arguments in (("rev-parse", "HEAD"), ("rev-parse", "HEAD^{tree}"),
+                      ("status", "--porcelain", "--untracked-files=all")):
+        with tempfile.TemporaryFile() as output, tempfile.TemporaryFile() as errors:
+            process = subprocess.run((*prefix, *arguments), env=environment, stdin=subprocess.DEVNULL,
+                                     stdout=output, stderr=errors, timeout=remaining(deadline), check=False)
+            remaining(deadline)  # A late exit zero cannot become source-bound success.
+            require("source-rejected", process.returncode == 0)
+            output.seek(0)
+            raw = output.read(cloud_dev.GIT_PREFLIGHT_OUTPUT_LIMIT + 1)
+            require("source-rejected", len(raw) <= cloud_dev.GIT_PREFLIGHT_OUTPUT_LIMIT)
+            values.append(raw.decode("utf-8"))
+    require("source-rejected", values[0].strip() == commit and values[1].strip() == tree and values[2] == "")
+    remaining(deadline)
+
+
+def complete_source_check(report, commit, tree, deadline):
+    report["checks"]["source_bound"] = False
+    bounded_source_check(commit, tree, deadline)
+    remaining(deadline)
+    report["checks"]["source_bound"] = True
+    report.update(status="passed", checkpoint="completed", failure_code=None)
 
 
 def make_window():
@@ -255,10 +291,14 @@ def root_target_contract(parent, target, base_proof, argv, parent_argv, expected
             and parent_argv[9:] == ["--confirm", CONFIRM])
 
 
-def root_worker(pid, hwnd, site, source):
+def root_worker(pid, hwnd, creation, site, source):
     # Target-only COM work lives in the existing bounded subprocess launcher.
+    # This target is the request binding, not an assertion that it was observed.
+    target_binding = {"pid": pid, "hwnd": hwnd, "creation": creation}
+    require("ownership-rejected", native.valid_root_binding({"source": source, "target": target_binding}))
     facts = dict.fromkeys(root_facts({}, pid, hwnd), False)
     binding = None
+    deadline = time.monotonic() + 10  # Inside the parent's <=12-second child cap.
     try:
         import psutil
 
@@ -267,7 +307,7 @@ def root_worker(pid, hwnd, site, source):
         require("host-rejected", sys.platform == "win32" and os.name == "nt" and os.environ.get("GITHUB_ACTIONS") == "true"
                 and os.environ.get("GITHUB_SHA") == source["commit"] and os.environ.get("GITHUB_RUN_ATTEMPT") == "1")
         cloud_dev.check_python()
-        cloud_dev.check_source(source["commit"], source["tree"])
+        bounded_source_check(source["commit"], source["tree"], deadline)
         site = native.local_image_path(site).resolve(strict=True)
         require("runtime-rejected", site.is_dir())
         base = native.local_image_path(sys._base_executable).resolve(strict=True)
@@ -279,14 +319,16 @@ def root_worker(pid, hwnd, site, source):
         root_target_contract(parent, target, proof, psutil.Process(pid).cmdline(), psutil.Process(parent["pid"]).cmdline(),
                              expected, site, source, output)
         binding = native.hold_owned_handle(pid, base)
+        require("ownership-rejected", binding["identity"]["creation"] == creation)
         identity, checks = (target["created"], base), {}
         before = native.gui_target_native_identity(hwnd, pid, identity, proof, binding, checks)
-        measured = root_facts(passive.native_window(hwnd, deadline=time.monotonic() + 10), pid, hwnd)
+        measured = root_facts(passive.native_window(hwnd, deadline=deadline), pid, hwnd)
         require("ownership-rejected", native.gui_target_native_identity(hwnd, pid, identity, proof, binding, checks) == before
                 and native.python_process(parent["pid"]) == parent and native.python_process(pid) == target)
-        cloud_dev.check_source(source["commit"], source["tree"])
+        bounded_source_check(source["commit"], source["tree"], deadline)
         native.close_owned_handle(binding)
         binding = None
+        remaining(deadline)
         facts = measured
     except Exception:
         pass
@@ -296,7 +338,8 @@ def root_worker(pid, hwnd, site, source):
                 native.close_owned_handle(binding)
             except Exception:
                 facts = dict.fromkeys(facts, False)
-    print(json.dumps(facts), flush=True)
+    print(json.dumps({"schema": native.ROOT_CAPABILITY_SCHEMA, "source": source, "target": target_binding,
+                      "facts": facts}), flush=True)
     return 0
 
 
@@ -374,8 +417,15 @@ def native_guard(child, binding, hwnd, identity, image_proof, script_proof, argv
         if root:
             source = report["source"]
             command = (*argv[:-1], "root-check", "--target-pid", str(child.pid), "--target-hwnd", str(hwnd),
+                       "--target-creation", str(binding["identity"]["creation"]),
                        "--fixture-site", argv[6], "--source-commit", source["commit"], "--source-tree", source["tree"])
-            facts = native.run_json(*command, role="probe", timeout=max(1, min(12, int(deadline - time.monotonic()))))
+            root_binding = {"source": source, "target": {"pid": child.pid, "hwnd": hwnd,
+                                                       "creation": binding["identity"]["creation"]}}
+            timeout = int(remaining(deadline))
+            require("timed-out", timeout >= 1)  # run_json requires whole seconds; never round up the remaining budget.
+            receipt = native.run_json(*command, role="root", root_binding=root_binding,
+                                      timeout=timeout)
+            facts = receipt["facts"]
             report["target_root"] = facts
             require("target-popup-rejected", set(facts) == ROOT_FACTS and all(v is True for v in facts.values()))
             require("ownership-rejected", native.gui_target_native_identity(hwnd, child.pid, identity, image_proof, binding, checks) == observed
@@ -401,9 +451,8 @@ def execute(commit, tree, output, confirmation):
     deadline = started + 100  # Also bounded by a three-minute workflow step.
     def checkpoint(stage):
         report["checkpoint"] = stage
-    def remaining():
-        require("timed-out", time.monotonic() < deadline)
-        return min(12, deadline - time.monotonic())
+    def command_budget():
+        return remaining(deadline)
     try:
         require("host-rejected", confirmation == CONFIRM and sys.platform == "win32" and os.name == "nt"
                 and os.environ.get("GITHUB_ACTIONS") == "true" and os.environ.get("RUNNER_OS") == "Windows"
@@ -411,7 +460,7 @@ def execute(commit, tree, output, confirmation):
                 and os.environ.get("GITHUB_SHA") == commit)
         require("host-rejected", not any("PFX" in key.upper() or key.upper().startswith("SIGNING_")
                 or key in {"GH_TOKEN", "GITHUB_TOKEN", "COSTFLOW_SOURCE_READ_TOKEN"} for key in os.environ))
-        cloud_dev.check_source(commit, tree)
+        bounded_source_check(commit, tree, deadline)
         report["checks"]["source_bound"] = True
         cloud_dev.check_python()
         cloud_dev.check_locks()
@@ -424,7 +473,7 @@ def execute(commit, tree, output, confirmation):
         require("tool-rejected", tool is not None and Path(tool).suffix.lower() == ".exe")
         tool = native.local_image_path(tool).resolve(strict=True)
         tool_proof = native.python_image(str(tool))
-        version = qa.command(str(tool), "--version", env=environment, timeout=remaining()).strip()
+        version = qa.command(str(tool), "--version", env=environment, timeout=command_budget()).strip()
         require("tool-rejected", re.fullmatch(r"(?:v)?0\.7\.0(?:\+[0-9a-f]{7,40})?", version) is not None)
         report["checks"]["tool_version"] = True
         base = native.local_image_path(sys._base_executable).resolve(strict=True)
@@ -440,7 +489,7 @@ def execute(commit, tree, output, confirmation):
             child = subprocess.Popen(argv, cwd=ROOT, env=environment, shell=False, stdin=subprocess.DEVNULL, stdout=stdout, stderr=stderr)
             binding = native.hold_owned_handle(child.pid, base, child, terminate_owned=True)
             identity = (native.python_process(child.pid)["created"], base)
-            ready_deadline = time.monotonic() + min(15, remaining())
+            ready_deadline = time.monotonic() + min(15, command_budget())
             while True:
                 require("ready-rejected", child.poll() is None)
                 require("timed-out", time.monotonic() < ready_deadline)
@@ -462,7 +511,7 @@ def execute(commit, tree, output, confirmation):
                 guard(root=verb == "invoke")
                 signatures._bound_file(tool, tool_proof["bytes"], tool_proof["sha256"])
                 try:
-                    value = qa.uia(verb, child.pid, *arguments, env=environment, window=hwnd, timeout=remaining(), executable=str(tool))
+                    value = qa.uia(verb, child.pid, *arguments, env=environment, window=hwnd, timeout=command_budget(), executable=str(tool))
                 except subprocess.TimeoutExpired:
                     raise Refusal("timed-out") from None
                 signatures._bound_file(tool, tool_proof["bytes"], tool_proof["sha256"])
@@ -474,17 +523,14 @@ def execute(commit, tree, output, confirmation):
                 require("cleanup-failed", observed_hwnd == hwnd)
                 guard(root=True)
             signatures._bound_file(tool, tool_proof["bytes"], tool_proof["sha256"])
-            qa.native_close(child, env=environment, window=hwnd, before_close=before_close, timeout=remaining, uia_executable=str(tool))
+            qa.native_close(child, env=environment, window=hwnd, before_close=before_close, timeout=command_budget, uia_executable=str(tool))
             signatures._bound_file(tool, tool_proof["bytes"], tool_proof["sha256"])
             terminal = native.read_owned_handle(binding["api"], binding["handle"], include_image=False)
             require("cleanup-failed", terminal["exited"] is True and terminal["exit_code"] == 0
                     and (terminal["pid"], terminal["creation"]) == (binding["identity"]["pid"], binding["identity"]["creation"]))
             report["checks"]["cleanup_passed"] = True
         checkpoint("source-after")
-        report["checks"]["source_bound"] = False
-        cloud_dev.check_source(commit, tree)
-        report["checks"]["source_bound"] = True
-        report.update(status="passed", checkpoint="completed", failure_code=None)
+        complete_source_check(report, commit, tree, deadline)
     except Exception as error:
         report["failure_code"] = (error.code if isinstance(error, Refusal) else "timed-out" if isinstance(error, subprocess.TimeoutExpired)
                                   else "cleanup-failed" if report["checkpoint"] == "cleanup" else "operation-failed")
@@ -497,6 +543,8 @@ def execute(commit, tree, output, confirmation):
                 report.update(status="failed", checkpoint="cleanup", failure_code="cleanup-failed")
         if report.get("forced_cleanup") is True and report.get("status") == "passed":
             report.update(status="failed", checkpoint="cleanup", failure_code="cleanup-failed")
+        if report.get("status") == "passed" and time.monotonic() >= deadline:
+            report.update(status="failed", checkpoint="source-after", failure_code="timed-out")
     return write_summary(destination, report)
 
 
@@ -509,12 +557,14 @@ def main():
     parser.add_argument("--confirm", default="")
     parser.add_argument("--target-pid", type=int)
     parser.add_argument("--target-hwnd", type=int)
+    parser.add_argument("--target-creation", type=int)
     parser.add_argument("--fixture-site")
     args = parser.parse_args()
     if args.mode == "fixture":
         return fixture()
     if args.mode == "root-check":
-        return root_worker(args.target_pid, args.target_hwnd, args.fixture_site, {"commit": args.source_commit, "tree": args.source_tree})
+        return root_worker(args.target_pid, args.target_hwnd, args.target_creation, args.fixture_site,
+                           {"commit": args.source_commit, "tree": args.source_tree})
     if args.mode == "prepare-lock":
         prepare_lock(args.output)
         return 0
