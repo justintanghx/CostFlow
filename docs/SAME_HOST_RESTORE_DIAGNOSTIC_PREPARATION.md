@@ -400,6 +400,50 @@ ten-service synthetic evidence and do not repeat its unrelated matrix.
 
 ### Implemented manual native controls — preparation only
 
+**Accepted native helper controls — 2026-10-07:**
+[run37587491964, attempt1](https://github.com/justintanghx/CostFlow/actions/runs/37587491964)
+and job112680920941 succeeded. Entry is
+`de355eb5fcdb044c061cfd4bf4588464f49eec2e`; implementation source/tree remain
+`61713a2d477a2c6e813b3bc3114fc4c0e851537f` /
+`917a1803bab53c2a1744493efb409d35e8f0a812`. The normal CostFlow connector read
+the run, sole job/all successful steps and artifact metadata, then downloaded
+the original safe ZIP; the retained strict reader accepted its sole receipt.
+Registered workflow ID is now independently read back as `375069873`.
+
+The existing [carrier evidence directory](rehearsal/same-host-tat-carrier-20261006/validation.json)
+now also references the [acceptance](rehearsal/same-host-tat-carrier-20261006/native-controls-37587491964.acceptance.json)
+and [byte-preserved safe receipt](rehearsal/same-host-tat-carrier-20261006/native-controls-37587491964.receipt.json).
+No additional directory, binary Git archive, rerun or execution was needed.
+Artifact11467216711 is1816bytes, SHA-256
+`f665921f22eec425eb86a187f6030dbca61747941fc99feac050ab768d81ce25`;
+receipt8516bytes, SHA-256
+`c3603faf35303b280ec005f4335785f12830f5e8d53ac5dfee6c202771566fe3`.
+The run lasted30seconds, job24seconds (07:28:10–07:28:34UTC); controls step16seconds.
+The one-day artifact expires2026-10-08T07:28:31Z; the archived safe JSON preserves
+the evidence beyond temporary Actions delivery.
+
+All12 checks are true: native control readback, Go startup, CPU throttling, PID
+exhaustion, sparse-file bound, controller SIGKILL/held lock, shorter native expiry,
+worker-group OOM, watcher survival and positive owned group/process/fixture absence.
+All four cases completed; worker OOM peak is335544320bytes, watchdog OOM kills0;
+every reported group was unpopulated before positive removal. This closes the
+hosted native synthetic helper-controls qualification gap for this frozen source.
+It does not qualify PG/decoded-file cleanup, complete real-data batch composition,
+Tencent installed-agent behavior, actual900second elapsed expiry or server fit.
+The three receipt flags for actual900, production acceptance and production data
+remain false. Do not repeat the accepted controls/Compose/086/ten-service lanes.
+
+Initial/final hosted MemAvailable were7209488384/7025946624bytes, root available
+14334025728/14334038016bytes and SwapFree3221221376bytes. These are GitHub-runner
+measurements, **not fresh Tencent4C4G readings**. The704MiB helper reserve and
+existing same-host admission floors are unchanged. The
+[next real-component scope](../deployment/server-reference/OWNER_RECOVERY_SETUP.md#smallest-next-real-recovery-operation-after-native-controls-acceptance)
+separates an existing report refresh, private capture handoff/creation and isolated
+restore writes; no host/DB/TAT authority is obtained from this accepted run.
+
+The UI preparation/contract below is historical and its one attempt is consumed;
+it is not a request to submit again.
+
 **Current fixed-source UI preparation — 2026-10-07:** the normal CostFlow GitHub
 read-only connection re-read main
 `916c85b88e7fe1d364d134a846fb624272cb1c58` and its

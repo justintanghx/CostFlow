@@ -603,8 +603,10 @@ remaining. At most64 helper tasks plus one coordinator are planned. Literal fixt
 two anonymous controller spool files each have a16MiB ceiling and are never
 uploaded. There is no Docker-daemon/container/image peak to measure in this lane.
 
-Offline gates/readback tests and a real tiny sparse RLIMIT test passed; full
-native cgroup probes remain unexecuted because this executor is ineligible.
+The earlier local executor could run only offline/readback and tiny sparse
+RLIMIT checks. The targeted hosted controls have now passed on the reviewed
+source in run37587491964; see the
+[accepted native evidence](../../docs/SAME_HOST_RESTORE_DIAGNOSTIC_PREPARATION.md#implemented-manual-native-controls--preparation-only).
 A successful future entry can prove the shorter native deadline/kill/cleanup
 wiring. It cannot observe a literal900second wall-clock expiry; that needs at
 least15minutes. Keep
@@ -704,8 +706,9 @@ reserve or raise a cap to make a failed precheck pass.
   2,048MiB during decode. No whole-batch receiver is qualified yet.
 - Hard CPU ceilings are1CPU for the helper group and1CPU for PG: <=2CPU in
   aggregate on the4CPU host. Helper group<=64PIDs; PG<=256PIDs. The helper group
-  opt-in cgroup/deadline source exists above, but the complete receiver and
-  native enforcement remain unqualified. Missing controllers or unverified effective
+  opt-in cgroup/deadline source is now qualified by hosted synthetic controls;
+  the complete real-data receiver and effective Tencent controls remain unqualified.
+  Missing controllers or unverified effective
   limits block before decoding/container creation. No swapoff, cache dropping,
   production pause/restart or competing staging operation to manufacture room.
 - Keep at least8GiB root available for production. Additional persistent writes
@@ -731,7 +734,7 @@ reserve or raise a cap to make a failed precheck pass.
   bounded supervisor after controller loss; TAT timeout alone is not that proof.
   Expiry never authorizes retry or a fresh attempt ledger.
 
-The latest actual resource report is **historical, 2026-10-05T04:26:37Z**:
+The retained earlier resource report is **historical, 2026-10-05T04:26:37Z**:
 MemTotal3,564,593,152bytes (~3.32GiB), **MemAvailable1,743,695,872bytes**
 (~1.62GiB), root available13,888,229,376bytes and SwapFree266,240bytes.
 “About3.3GiB” is total RAM, not available RAM. That old observation fails
@@ -1004,7 +1007,7 @@ No Windows lane is a prerequisite for the following server-component checks.
 
 | Remaining validation | Existing entry/evidence | Exact current blocker |
 | --- | --- | --- |
-| Native helper controls | `tests/native_same_host_supabase_recovery.py --batch-controls`; `tests/native_same_host_batch_controls.py` supplies limits, controller-loss, short-deadline and worker-OOM cases using no images/containers/DBs. The [fixed-source UI contract](../../docs/SAME_HOST_RESTORE_DIAGNOSTIC_PREPARATION.md#implemented-manual-native-controls--preparation-only) reuses main916c85b8's verified manual path on `prep/native-helper-controls-ui-20261007`, pinning source61713a/tree917a1803. | The existing GitHub-hosted Linux entry is now prepared. Fresh included/zero-dollar budget, parent-reviewed entry HEAD and one parent UI submission remain pending; no native result is inferred. This workspace's UID1000/read-only cgroup does not block that separate temporary-runner route. It supplies no production-root/TAT/capture permission. |
+| Native helper controls — **closed** | [Accepted run37587491964](../../docs/SAME_HOST_RESTORE_DIAGNOSTIC_PREPARATION.md#implemented-manual-native-controls--preparation-only), entryde355eb5/source61713a/tree917a1803; original ZIP/receipt hashes,12checks and four positive cleanup cases verified. | No hosted-controls rerun is required. Server effective controllers/limits still need on-site prerequisites; hosted measurements are not server capacity. Tencent agent/full900second and real capture/restore remain separate open gates. |
 | Authentic complete recovery capture | The [coverage inventory](#read-only-recovery-inventory--2026-10-06) and retained component/batch inputs cover DBs, globals, files/config/attachments and image identity in one source epoch. | No authentic completed private bundle/positive-absence evidence has been handed over. `admin_service/backup.sh` alone produces the primary postgres dump, not the full bundle. The inventory's14 categories remain unknown; metadata validation cannot close them. Obtaining a new capture or reading production needs separate authority. |
 | Independent source oracle | `scripts/phase9_capture_business_restore_expected.py` supports importing the dump's exported snapshot before its first read-only query; `scripts/staging_restore_binding.py` binds the per-DB/component source/SQL/output hashes. | Actual matching source values and provenance are absent. For086, explicitly select `COSTFLOW_BUSINESS_RESTORE_RELEASE_VERSION=2.4.6` (119 BUSINESS tables); the retained default is2.2.2. BUSINESS capture alone does not supply nonpublic/per-DB/global/file oracles. Passing declarations retains `capture_authenticity_verified=false`. Do not derive expectations from the restore target or run the live producer under this scope. |
 | Native900second carrier | The [existing packet](../../docs/rehearsal/same-host-tat-carrier-20261006/validation.json), package builder and fixed caller are implemented and reproducible; apply/native qualification defaults are false. | Actual installed-agent parent-clock/TERM/forced-kill/controller-loss behavior, detached watchdog survival, full elapsed budget and positive owned container/file/process/group absence remain unqualified. The candidate blocks unqualified native execution; it does not provide a separate synthetic TAT qualification entry. Private staging and fresh resource/image readback are absent. A shorter helper probe or TAT success label does not prove this. No command creation, invocation or settings change is allowed now. |
@@ -1025,10 +1028,11 @@ The shortest remaining order is:
    create a target or widen the Actions-only gate. If encrypted transfer is
    needed, select an existing $0 private destination and existing separate decrypt
    custody/quota/retention first. No new keys/storage/grants or Git/CI dump copy.
-3. After separate authority exists, use the prepared hosted synthetic controls
-   entry for helper qualification; a separate actual-agent qualification entry
-   and its synthetic-only staging still need review. Qualify the native helper
-   and actual-agent carrier before enabling real-capture input.
+3. Hosted synthetic helper qualification is complete; retain its accepted source
+   and evidence. A separate actual-agent qualification entry and its synthetic-only
+   staging still need review if TAT is selected. Qualify that carrier before enabling
+   its real-capture input; a named existing administrator route instead needs its
+   own reviewed deadline/controller-loss/cleanup contract.
    Then stage the exact code/private inputs and unused attempt. Recheck
    fresh resources, cached image/startup identities and measured decode/PGDATA/
    metadata peaks; reject stale or oversized inputs. Use the existing serial
@@ -1036,9 +1040,59 @@ The shortest remaining order is:
    A TAT route requires a new separate fixed command; preserve consumed ledgers.
    Production migration/deployment/rollback remain later unqualified layers.
 
-No production API, server command, Actions, new credentials/IAM/storage, capture,
-image acquisition, restore or deployment was used in this audit. Native proof and
-authentic private inputs remain blockers, not inferred permissions.
+The evidence-only follow-up downloaded the already successful native artifact;
+it did not execute Actions, production APIs/server commands, create credentials/
+IAM/storage, capture, acquire images, restore or deploy. The remaining agent and
+authentic private-input gates do not imply permission.
+
+## Smallest next real recovery operation after native controls acceptance
+
+**4C4G feasibility remains conditional, with no added spend.** Reuse one serial
+isolated PG target and the retained batch/component restore, not another ten-service
+stack. Profile A is admissible only with fresh MemAvailable>=2304MiB
+(2415919104bytes), root available>=12.25GiB (13153337344bytes) and SwapFree>=32MiB
+(33554432bytes), plus measured combined PGDATA<=192MiB and expanded files<=16MiB.
+Its PG512MiB/1CPU plus helper704MiB conservative reserve and1088MiB production
+reserve remain unchanged. Decode separately requires2048MiB; helper/PG hard CPU
+ceilings total2CPU on the4CPU host. Hosted synthetic peaks do not lower reserves
+or supply real dump/WAL/index/temp peaks. Larger B/C remain the existing profiles,
+never an automatic cap increase. This design fits the advertised host in principle;
+there is **no fresh admission result** for the actual server or production data.
+
+The retained root gate reserves8GiB for production and4.25GiB for additional batch
+writes (decoded dump<=4GiB, code/receipts/spool/logs and declared Docker metadata).
+Source/component artifacts must already be resident. Creating a fresh full capture
+is a separate workload and disk budget; it is not hidden inside that allowance.
+No new staging VM/volume/key/storage/image acquisition or paid destination is
+needed for a resident-capture operation. If actual sizes or existing cache fail,
+stop and retain evidence instead of buying capacity or weakening admission.
+
+| Next operation | Concrete bounded executable scope | Exact authority/input gap |
+| --- | --- | --- |
+| **R0: one fresh host-only report** | Named current report executor reuses `scripts/tencent_tat_report.py --live-report`, existing cmd-im4yg8hw and installed UID/GID998 report tool. Read only its fixed meminfo/root-statvfs report, returning bounded safe metrics; no backup/DB/image/config read or restore. | Designate the current executor and reconcile existing activation/ledger continuity. The hourly report may refresh after its guard permits; do not reset/copy/replay its old invocation or the permanently consumed backup ledger. Existing report permission supplies only this scope. This is the smallest already-implemented server operation after a separate explicit one-report instruction; no call is made by this task. |
+| **R1: private completed-capture handoff and target facts** | Existing private administrator supplies the authentic completed bundle/index/source-oracles and performs only the fixed read-only target prerequisites: cgroup/tool/cache/startup/defaults, Docker-root filesystem and owned-flight/volume facts. Bind sanitized hashes/numbers; actual data stays private on the host. | UID998 report rights do not cover these private/daemon reads. Need one named existing administrator and exact allowed paths/identities; no persistent IAM/OS/DB grant is required merely to let that owner perform a bounded operation. No complete authentic bundle has yet been handed over; the14 coverage categories remain unknown. |
+| **C only if no matching capture exists** | Separately authorize production capture: discover all DBs/globals plus files/config/attachments/image identities, use the reviewed source-epoch/snapshot/fence protocol and independently capture BUSINESS/nonpublic/per-DB/global/file oracles. The retained BUSINESS producer must explicitly select2.4.6/086 and import the same exported snapshot before its first query. | This includes real source/private configuration reads and private backup writes; any maintenance/fence must be explicitly included. `admin_service/backup.sh` alone is not the full bundle and the BUSINESS producer alone is not a whole-stack capture producer. A report refresh or existing primary dump supplies no capture permission, consistency proof or capture resource budget. Do not claim an unimplemented complete producer is directly runnable. |
+| **R2: one isolated component restore and exact cleanup** | After R1 and fresh gates pass, a named existing administrator binds source61713a, coverage/plan/oracle hashes, cached PG digest/ID, private mappings and one unused durable attempt. Run the retained `--same-host-batch`/component path: observation<=50s, decode<=180s, one PG/components/final independent oracles<=300s within810s work+90s cleanup. Only new owned private files/cgroups and one network-none/read-only-root PG container are written; no live production DB/volume, service activation, migration, ingress, retention or deployment write. | Explicit one-operation OS/Docker/isolated-DB write and cleanup permission is necessary; host-report or completed-capture read permission is insufficient. An already available administrator route can execute this bounded packet without a new TAT command or persistent caller grant, after its own deadline/cleanup route is verified. That route is not yet verified here. |
+| **TAT only if selected for R2** | Owner creates a **new separate** fixed root/cwd `/`/Timeout900/parameters-off/COS-off restore command, stages exact code/private inputs, reads back Content/settings and submits one bound invocation via the retained caller. | A new command is needed for this route; report/Timeout50 and consumed backup cannot carry it. Actual installed-agent termination/controller-loss/full-budget proof and private staging remain missing; apply/native gates stay false. Existing owner custody or an already operated fixed-call mediator can handle the one operation; no new persistent broad execution/CAM grant, credential or storage is necessary. Mediator/admin availability and effective rights remain unverified, not assumed. |
+
+Fresh server evidence must be<=5minutes old and re-read immediately before decode/
+PG start and during work: MemAvailable/SwapFree, root and actual Docker filesystem
+available bytes/device, active owned recovery absence and competing work, effective
+initial cgroup controls, interpreter/decoder/cache/image ID/platform/startup/default
+hashes. Separately bind stable compressed/decoded hashes/sizes (the selected daily
+primary dump<=256MiB compressed, decoded<=4GiB), capture epoch/age<=26h,
+all component presence/positive absence, combined DB/WAL/index/temp/file peaks and
+the declared external Docker metadata peak<=128MiB. R0 reports only the memory/
+root/swap subset; it does not measure those restore prerequisites. Newly generated
+capture completion must precede fresh restore admission. No October5 memory/swap
+number or this GitHub-runner report is treated as current server capacity.
+
+Keep real source data, raw SQL/oracles, secrets and ciphertext off Git/CI/TAT public
+output. Resident capture avoids transfer; if transfer is needed, the owner first
+selects an existing $0 private destination/quota/retention and separate existing
+decrypt custody. No new keys/grants/storage are implied. Unknown resource, source,
+route or cleanup facts block subsequent work and never authorize a retry. Real
+application recovery/migrations/deployment/rollback stay unqualified after R2.
 
 ## Fixed900second TAT carrier — offline software candidate
 

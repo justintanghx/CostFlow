@@ -1,0 +1,80 @@
+{
+  "schema": "costflow.native_helper_controls_acceptance.v1",
+  "qualified_scope": "hosted_linux_synthetic_helper_controls",
+  "accepted": true,
+  "source_commit": "61713a2d477a2c6e813b3bc3114fc4c0e851537f",
+  "source_tree": "917a1803bab53c2a1744493efb409d35e8f0a812",
+  "entry_commit": "de355eb5fcdb044c061cfd4bf4588464f49eec2e",
+  "run": {
+    "id": 37587491964,
+    "url": "https://github.com/justintanghx/CostFlow/actions/runs/37587491964",
+    "event": "workflow_dispatch",
+    "attempt": 1,
+    "workflow_id": 375069873,
+    "workflow_path": ".github/workflows/native-minimum-diagnostic.yml",
+    "branch": "prep/native-helper-controls-ui-20261007",
+    "head_sha": "de355eb5fcdb044c061cfd4bf4588464f49eec2e",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-10-07T07:28:05Z",
+    "finished_at": "2026-10-07T07:28:35Z",
+    "elapsed_seconds": 30
+  },
+  "job": {
+    "id": 112680920941,
+    "name": "linux_controls",
+    "attempt": 1,
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-10-07T07:28:10Z",
+    "finished_at": "2026-10-07T07:28:34Z",
+    "elapsed_seconds": 24,
+    "runner_labels": [
+      "ubuntu-24.04"
+    ],
+    "all_steps_success": true
+  },
+  "artifact": {
+    "id": 11467216711,
+    "name": "costflow-helper-controls-37587491964-attempt1",
+    "zip_bytes": 1816,
+    "zip_sha256": "f665921f22eec425eb86a187f6030dbca61747941fc99feac050ab768d81ce25",
+    "created_at": "2026-10-07T07:28:31Z",
+    "expires_at": "2026-10-08T07:28:31Z",
+    "safe_member": "receipt.json",
+    "receipt_bytes": 8516,
+    "receipt_sha256": "c3603faf35303b280ec005f4335785f12830f5e8d53ac5dfee6c202771566fe3",
+    "receipt_archive": "native-controls-37587491964.receipt.json"
+  },
+  "validation": {
+    "connector_zip_download": true,
+    "single_regular_zip_member": true,
+    "byte_lengths_and_both_hashes_match": true,
+    "retained_strict_reader_passed": true,
+    "exact_source_entry_run_attempt": true,
+    "twelve_checks_all_true": true,
+    "four_cases_complete": true,
+    "owned_groups_processes_fixture_absent": true,
+    "watchdog_survived_all_cases": true,
+    "controller_loss_lock_preserved": true,
+    "workflow_outcome_success": true
+  },
+  "not_qualified": {
+    "real_900second_elapsed_verified": false,
+    "native_tat_termination_qualified": false,
+    "production_restore_accepted": false,
+    "production_data_used": false,
+    "tencent_host_resources_observed": false,
+    "real_capture_oracle_verified": false,
+    "production_deploy_rollback_qualified": false
+  },
+  "execution_boundary": {
+    "new_actions_runs": 0,
+    "reruns": 0,
+    "production_api_calls": 0,
+    "tat_calls": 0,
+    "iam_mutations": 0,
+    "persistent_grants_created": 0
+  },
+  "temporary_artifact_retention_days": 1
+}

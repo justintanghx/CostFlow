@@ -92,10 +92,12 @@ The existing native runner's `--batch-controls` uses synthetic processes/files a
 the unchanged helper limits/watch/cleanup; zero images/containers/databases,
 closed16KiB receipt and1day retention. The preparation branch reuses the already
 registered `native-minimum-diagnostic.yml` filename as a Linux branch variant;
-main's entry and accepted workflows remain unchanged. No dispatch occurred.
-Offline directed checks passed; native cgroup execution, full900second elapsed
-expiry, TAT carrier, production fit and capture/application/rollback qualification
-remain open. See the [implemented controls](SAME_HOST_RESTORE_DIAGNOSTIC_PREPARATION.md#implemented-manual-native-controls--preparation-only).
+main's entry and accepted workflows remain unchanged. Original preparation did
+not dispatch; the one approved hosted-controls attempt is now accepted below.
+Offline directed checks passed, and hosted native cgroup controls are now closed.
+Full900second elapsed expiry, TAT carrier, production fit and capture/application/
+rollback qualification remain open. See the
+[implemented controls and accepted evidence](SAME_HOST_RESTORE_DIAGNOSTIC_PREPARATION.md#implemented-manual-native-controls--preparation-only).
 The [independent-review corrections](SAME_HOST_RESTORE_DIAGNOSTIC_PREPARATION.md#independent-review-corrections--preparation-only)
 bind watcher signals to pidfd and guarantee finally attempts resume independently
 of controller wait; gate-bound nofollow report readback preserves the original
@@ -118,10 +120,17 @@ close any production qualification or grant execution authority.
 The [2026-10-07 fixed-source native-controls UI contract](SAME_HOST_RESTORE_DIAGNOSTIC_PREPARATION.md#implemented-manual-native-controls--preparation-only)
 now reuses the verified default-branch manual path on
 `prep/native-helper-controls-ui-20261007`, with source61713a/tree917a1803 fixed
-before checkout. Fresh budget, parent entry review and one UI submission remain
-pending; no Actions was triggered. Local cgroup ineligibility is not a blocker
-for this separately prepared temporary GitHub Linux runner. Production/TAT/
-capture authority and actual900second qualification remain unchanged.
+before checkout. That one approved attempt has now **passed**:
+[run37587491964/job112680920941](https://github.com/justintanghx/CostFlow/actions/runs/37587491964),
+entryde355eb5,12checks true and positive owned cleanup, run30s/job24s.
+The [accepted controls and original safe-byte archive](SAME_HOST_RESTORE_DIAGNOSTIC_PREPARATION.md#implemented-manual-native-controls--preparation-only)
+close the hosted native synthetic helper-controls gap. This evidence-only follow-up
+downloaded and validated the original artifact; no rerun/new Actions was triggered.
+Do not leave that satisfied gate pending or repeat it. Tencent installed-agent/
+actual900second behavior, authentic capture/source oracle, fresh server fit,
+real-data component/application recovery and deployment/rollback remain open.
+The [smallest next real-component scope](../deployment/server-reference/OWNER_RECOVERY_SETUP.md#smallest-next-real-recovery-operation-after-native-controls-acceptance)
+retains the4C4G serial candidate and separates report, capture and restore rights.
 
 ## Retained Linux milestones and remaining gates
 
