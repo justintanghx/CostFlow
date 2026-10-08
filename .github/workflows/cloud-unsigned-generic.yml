@@ -16,7 +16,7 @@ permissions:
   actions: read
   pull-requests: read
 concurrency:
-  group: costflow-unsigned-generic-v5
+  group: costflow-unsigned-generic-v6
   cancel-in-progress: false
 jobs:
   unsigned_product:
@@ -24,7 +24,7 @@ jobs:
       github.repository == 'justintanghx/CostFlow' &&
       github.event_name == 'workflow_dispatch' && github.actor == 'justintanghx' &&
       github.triggering_actor == 'justintanghx' && github.run_attempt == 1 &&
-      github.ref == 'refs/tags/costflow-unsigned-generic-v5' &&
+      github.ref == 'refs/tags/costflow-unsigned-generic-v6' &&
       github.workflow_sha == github.sha
     runs-on: windows-2025
     timeout-minutes: 40
