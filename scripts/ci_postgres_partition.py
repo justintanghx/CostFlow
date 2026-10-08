@@ -10,6 +10,8 @@ import stat
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
+from collections.abc import Mapping
+from io import BytesIO
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -104,6 +106,248 @@ REPORT_INPUTS = {
     "linux": ("costflow-c-linux", "costflow-lane-a-linux", "costflow-lane-b-linux",
               "linux-test-prerequisites.json"),
 }
+NODE_SCHEMA = "costflow.ci_partition.v2"
+
+
+def _sha(raw: bytes) -> str:
+    return hashlib.sha256(raw).hexdigest()
+
+
+def _node_bytes(nodes: list[str]) -> bytes:
+    return ("\n".join(nodes) + ("\n" if nodes else "")).encode("utf-8")
+
+
+def _selection(receipt: dict, nodes: list[str]) -> list[str]:
+    platform, lane = receipt["platform"], receipt.get("lane", "c")
+    part = receipt.get("partition", "whole")
+    return [node for node in nodes if node_platform(node, lane) == platform
+            and (part == "whole" or node_partition(node, platform, lane) == part)]
+
+
+def _write_partition(path: Path, receipt: dict) -> None:
+    """Store one canonical collection; bind derived selections by count and SHA."""
+    nodes, selected = receipt["all_nodeids"], receipt["selected_nodeids"]
+    canonical = path.parent / "nodeids.txt"
+    raw = _node_bytes(nodes)
+    if not canonical.exists():
+        with canonical.open("xb") as stream:
+            stream.write(raw)
+    assert canonical.read_bytes() == raw, "Canonical collection changed"
+    assert selected == _selection(receipt, nodes), "Selection differs from platform partition"
+    value = {**receipt, "schema": NODE_SCHEMA,
+             "all_nodeids": {"path": "nodeids.txt", "count": len(nodes), "sha256": _sha(raw)},
+             "selected_nodeids": {"selector": "platform_partition", "count": len(selected),
+                                  "sha256": _sha(_node_bytes(selected))}}
+    path.write_text(json.dumps(value, separators=(",", ":")), encoding="utf-8")
+
+
+def _report_file(root: Path, name: str) -> Path:
+    relative = Path(name)
+    if (relative.is_absolute() or "\\" in name or not relative.parts
+            or any(part in {".", ".."} or part.startswith(".") for part in relative.parts)
+            or relative.as_posix() != name):
+        raise ValueError("Unsafe CI report reference")
+    path = root / relative
+    if any(p.is_symlink() or p.is_junction() for p in (root, path, *path.parents)):
+        raise ValueError("Aliased CI report reference")
+    if not path.is_file():
+        raise ValueError("Missing CI report reference")
+    return path
+
+
+def read_partition(path: Path) -> dict:
+    """Read old receipts without granting them new qualification, or verify v2 refs."""
+    receipt = json.loads(path.read_text(encoding="utf-8"))
+    if "schema" not in receipt:
+        assert isinstance(receipt["all_nodeids"], list)
+        assert isinstance(receipt["selected_nodeids"], list)
+        return receipt
+    assert receipt["schema"] == NODE_SCHEMA, "Unknown partition schema"
+    reference = receipt["all_nodeids"]
+    assert reference["path"] == "nodeids.txt", "Unknown canonical collection"
+    raw = _report_file(path.parent, reference["path"]).read_bytes()
+    assert _sha(raw) == reference["sha256"], "Canonical collection hash differs"
+    nodes = raw.decode("utf-8").splitlines()
+    assert _node_bytes(nodes) == raw and nodes == sorted(set(nodes)), "Invalid canonical nodes"
+    assert len(nodes) == reference["count"], "Canonical collection count differs"
+    selected = _selection(receipt, nodes)
+    reference = receipt["selected_nodeids"]
+    assert reference["selector"] == "platform_partition", "Unknown selection reference"
+    assert len(selected) == reference["count"], "Selected count differs"
+    assert _sha(_node_bytes(selected)) == reference["sha256"], "Selected hash differs"
+    return {**receipt, "all_nodeids": nodes, "selected_nodeids": selected}
+
+
+def _merged_junit(raw_reports) -> bytes:
+    """Match the retained lane merger, including all suite diagnostics and failures."""
+    root = ET.Element("testsuites")
+    totals = dict.fromkeys(("tests", "failures", "errors", "skipped"), 0)
+    for raw in raw_reports:
+        source = ET.fromstring(raw)
+        suites = [source] if source.tag == "testsuite" else list(source.findall("testsuite"))
+        if not suites:
+            raise ValueError("JUnit contains no suite")
+        for suite in suites:
+            root.append(suite)
+            for name in totals:
+                totals[name] += int(suite.get(name, "0"))
+    for name, value in totals.items():
+        root.set(name, str(value))
+    ET.indent(root)
+    stream = BytesIO()
+    ET.ElementTree(root).write(stream, encoding="utf-8", xml_declaration=True)
+    return stream.getvalue()
+
+
+def _compact_report(files: Mapping[str, bytes], *, cap: int | None = None) -> dict[str, bytes]:
+    """Only replace provably redundant representations; retain originals at source."""
+    packed, references, contexts = {}, {}, {}
+    for receipt_name in files:
+        if not receipt_name.endswith("partition.json"):
+            continue
+        try:
+            receipt = json.loads(files[receipt_name])
+        except (ValueError, UnicodeError):
+            continue  # Failed/incomplete legacy output is still evidence.
+        if not isinstance(receipt, dict) or receipt.get("schema") != NODE_SCHEMA:
+            continue
+        prefix = receipt_name.removesuffix("partition.json")
+        canonical_name = prefix + "nodeids.txt"
+        canonical = files[canonical_name]
+        assert _sha(canonical) == receipt["all_nodeids"]["sha256"], "Canonical hash differs"
+        nodes = canonical.decode("utf-8").splitlines()
+        assert receipt["all_nodeids"]["path"] == "nodeids.txt"
+        assert _node_bytes(nodes) == canonical and nodes == sorted(set(nodes))
+        selected = _selection(receipt, nodes)
+        assert len(nodes) == receipt["all_nodeids"]["count"]
+        assert len(selected) == receipt["selected_nodeids"]["count"]
+        assert _sha(_node_bytes(selected)) == receipt["selected_nodeids"]["sha256"]
+        assert receipt["selected_nodeids"]["selector"] == "platform_partition"
+        indices = {node: index for index, node in enumerate(nodes)}
+        binding = {"path": canonical_name, "sha256": _sha(canonical), "count": len(nodes)}
+        contexts[prefix] = (canonical_name, nodes, selected, indices, binding)
+    total = 0
+    for name in files:
+        original = files[name]
+        packed[name] = original
+        candidates = [prefix for prefix in contexts if name.startswith(prefix)]
+        if candidates:
+            prefix = max(candidates, key=len)
+            canonical_name, nodes, selected, indices, binding = contexts[prefix]
+            relative = name[len(prefix):]
+            recipe = None
+            if name == canonical_name:
+                relative = "canonical"
+            if relative.endswith("nodeids.txt") or relative.endswith("collected-nodeids.json"):
+                subset = selected
+                if "/shard-" in relative:
+                    # The original explicit selection binds the subset; every line
+                    # must be one of this partition's selected canonical identities.
+                    subset = original.decode("utf-8").splitlines()
+                    if len(subset) != len(set(subset)) or not set(subset).issubset(selected):
+                        subset = selected
+                for newline in ("\n", "\r\n"):
+                    text = _node_bytes(subset).decode("utf-8").replace("\n", newline).encode("utf-8")
+                    array = (json.dumps(subset, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+                    if original == text or original == array:
+                        recipe = {"kind": "nodes", "indices": [indices[n] for n in subset],
+                                  "format": "json" if original == array else "text", "newline": newline}
+                        packed.pop(name)
+                        break
+            elif relative in {"collection.stdout.txt", "lane-b/pytest.stdout.txt"}:
+                diagnostics, replaced = [], []
+                for position, line in enumerate(original.splitlines(keepends=True)):
+                    text = line.rstrip(b"\r\n")
+                    node = text.decode("utf-8", errors="replace")
+                    if node in indices:
+                        replaced.append([position, indices[node], line[len(text):].decode("ascii")])
+                    else:
+                        diagnostics.append(line)
+                if replaced:
+                    packed[name] = b"".join(diagnostics)
+                    recipe = {"kind": "stdout", "nodes": replaced, "count": len(replaced),
+                              "diagnostics_sha256": _sha(packed[name])}
+            elif relative == "lane-b/pytest.junit.xml":
+                shards = sorted(n for n in files if n.startswith(prefix + "lane-b/shard-")
+                                and n.endswith(".junit.xml"))
+                shard_bytes = 0
+
+                def shard_reports(names=shards):
+                    nonlocal shard_bytes
+                    for shard in names:
+                        raw = files[shard]
+                        shard_bytes += len(raw)
+                        # Original shards remain indispensable, so their aggregate
+                        # alone exceeding the unchanged cap cannot be repaired.
+                        if cap is not None and shard_bytes > cap:
+                            raise ValueError("CI report exceeds byte cap; nothing is uploaded")
+                        yield raw
+
+                try:
+                    merged = _merged_junit(shard_reports()) if shards else None
+                except (ET.ParseError, ValueError):
+                    if cap is not None and shard_bytes > cap:
+                        raise
+                    merged = None  # Preserve malformed/partial failure evidence verbatim.
+                if merged == original:
+                    recipe = {"kind": "junit", "shards": [
+                        {"path": n, "sha256": _sha(files[n])} for n in shards]}
+                    packed.pop(name)
+            if recipe is not None:
+                references[name] = {**recipe, "canonical": binding,
+                                    "bytes": len(original), "sha256": _sha(original)}
+
+        total += len(packed.get(name, b""))
+        if cap is not None and total > cap:
+            raise ValueError("CI report exceeds byte cap; nothing is uploaded")
+    if references:
+        assert "report-references.json" not in files, "Report references already exist"
+        packed["report-references.json"] = json.dumps(
+            {"schema": "costflow.ci_report_references.v1", "files": references},
+            separators=(",", ":")).encode("utf-8")
+    return packed
+
+
+def reconstruct_report_file(root: Path, name: str) -> bytes:
+    """Losslessly restore a duplicate representation and verify every referenced byte."""
+    manifest = json.loads(_report_file(root, "report-references.json").read_bytes())
+    assert manifest["schema"] == "costflow.ci_report_references.v1"
+    recipe = manifest["files"][name]
+    binding = recipe["canonical"]
+    canonical = _report_file(root, binding["path"]).read_bytes()
+    assert _sha(canonical) == binding["sha256"], "Canonical reference hash differs"
+    nodes = canonical.decode("utf-8").splitlines()
+    assert len(nodes) == binding["count"] and _node_bytes(nodes) == canonical
+    if recipe["kind"] == "nodes":
+        subset = [nodes[index] for index in recipe["indices"]]
+        raw = ((json.dumps(subset, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+               if recipe["format"] == "json" else _node_bytes(subset).replace(
+                   b"\n", recipe["newline"].encode("ascii")))
+    elif recipe["kind"] == "stdout":
+        diagnostics = _report_file(root, name).read_bytes()
+        assert _sha(diagnostics) == recipe["diagnostics_sha256"], "Diagnostic hash differs"
+        lines = iter(diagnostics.splitlines(keepends=True))
+        replacements = {pos: (index, newline) for pos, index, newline in recipe["nodes"]}
+        assert len(replacements) == recipe["count"] == len(recipe["nodes"])
+        output = []
+        for position in range(len(diagnostics.splitlines(keepends=True)) + len(replacements)):
+            if position in replacements:
+                index, newline = replacements[position]
+                output.append(nodes[index].encode("utf-8") + newline.encode("ascii"))
+            else:
+                output.append(next(lines))
+        raw = b"".join(output)
+    elif recipe["kind"] == "junit":
+        reports = []
+        for shard in recipe["shards"]:
+            data = _report_file(root, shard["path"]).read_bytes()
+            assert _sha(data) == shard["sha256"], "JUnit shard hash differs"
+            reports.append(data)
+        raw = _merged_junit(reports)
+    else:
+        raise ValueError("Unknown report reconstruction")
+    assert len(raw) == recipe["bytes"] and _sha(raw) == recipe["sha256"], "Reconstruction hash differs"
+    return raw
 
 
 def node_platform(node: str, lane: str) -> str:
@@ -125,79 +369,149 @@ def node_partition(node: str, platform: str, lane: str) -> str:
     return "whole"
 
 
+def _report_category(name: str) -> str:
+    if name.endswith(".xml"):
+        return "junit"
+    if "nodeids" in name or name.endswith("partition.json") or name.endswith("report-references.json"):
+        return "node_accounting"
+    if name.endswith(".stdout.txt") or name.endswith(".stderr.txt") or name.endswith(".log"):
+        return "diagnostics"
+    return "other"
+
+
 def stage_report(platform: str, root: Path, destination: Path) -> dict:
-    """Snapshot complete existing reports; oversize or aliased evidence fails CI.
+    """Bound the uncompressed snapshot, with safe counts even on every failure.
 
-    Keep one MiB for ZIP headers/deflate overhead within the service reservation.
-    Missing inputs on a failed test job are allowed; no existing file is truncated.
+    Source files remain untouched. Only byte-proven duplicate representations
+    become hash references. ZIP reservation, file and inventory caps are unchanged.
     """
-    for path in (root, destination, *root.parents, *destination.parents):
-        if path.is_symlink() or path.is_junction():
-            raise ValueError("CI report path is aliased")
-    root = root.resolve(strict=True)
-    destination = destination.absolute()
-    if not root.is_dir() or destination.exists() or destination.parent != root:
-        raise ValueError("CI report destination must be a new direct child")
     cap = REPORT_LIMITS[platform] - 1024 * 1024
-    files = []
-    pending = [root / name for name in REPORT_INPUTS[platform] if (root / name).exists()
-               or (root / name).is_symlink()]
-    visited = total = 0
-    while pending:
-        path = pending.pop()
-        visited += 1
-        if visited > 512 or path.is_symlink() or path.is_junction():
-            raise ValueError("CI report entry is aliased or inventory exceeds cap")
-        mode = path.lstat().st_mode
-        if stat.S_ISDIR(mode):
-            pending.extend(path.iterdir())
-            continue
-        relative = path.relative_to(root)
-        # Linux download's existing partition.json location is unchanged.
-        if platform == "linux" and relative.parts[0] == "costflow-c-linux":
-            relative = Path(*relative.parts[1:])
-        if (not stat.S_ISREG(mode) or len(relative.as_posix().encode("utf-8")) > 240
-                or any(part.startswith(".") for part in relative.parts)):
-            raise ValueError("CI report entry is not an ordinary visible file")
-        total += path.stat().st_size
-        files.append((path, relative))
-        if total > cap or len(files) > 256:
+    metrics = {
+        "schema": "costflow.ci_report_inventory.v1", "platform": platform, "status": "failed",
+        "inventory_complete": False, "entries": 0, "input_files": 0, "input_bytes": 0,
+        "category_bytes": dict.fromkeys(("junit", "node_accounting", "diagnostics", "other"), 0),
+        "raw_byte_cap": cap, "file_cap": 256, "entry_cap": 512,
+        "exceeded_flags": {"bytes": False, "files": False, "entries": False},
+    }
+    try:
+        for path in (root, destination, *root.parents, *destination.parents):
+            if path.is_symlink() or path.is_junction():
+                raise ValueError("CI report path is aliased")
+        root = root.resolve(strict=True)
+        destination = destination.absolute()
+        if not root.is_dir() or destination.exists() or destination.parent != root:
+            raise ValueError("CI report destination must be a new direct child")
+        files = {}
+        pending = [root / name for name in REPORT_INPUTS[platform] if (root / name).exists()
+                   or (root / name).is_symlink()]
+        while pending:
+            path = pending.pop()
+            metrics["entries"] += 1
+            if metrics["entries"] > 512:
+                metrics["exceeded_flags"]["entries"] = True
+                raise ValueError("CI report inventory exceeds cap")
+            if path.is_symlink() or path.is_junction():
+                raise ValueError("CI report entry is aliased")
+            info = path.lstat()
+            if stat.S_ISDIR(info.st_mode):
+                pending.extend(path.iterdir())
+                continue
+            relative = path.relative_to(root)
+            # Existing Linux download/partition.json location remains unchanged.
+            if platform == "linux" and relative.parts[0] == "costflow-c-linux":
+                relative = Path(*relative.parts[1:])
+            name = relative.as_posix()
+            if (not stat.S_ISREG(info.st_mode) or len(name.encode("utf-8")) > 240
+                    or any(part.startswith(".") for part in relative.parts)):
+                raise ValueError("CI report entry is not an ordinary visible file")
+            if name in files:
+                raise ValueError("CI report output names collide")
+            files[name] = path
+            metrics["input_files"] += 1
+            metrics["input_bytes"] += info.st_size
+            metrics["category_bytes"][_report_category(name)] += info.st_size
+            metrics["exceeded_flags"].update(
+                bytes=metrics["input_bytes"] > cap, files=len(files) > 256)
+        metrics["inventory_complete"] = True
+        metrics["exceeded_flags"]["files"] = len(files) > 256
+        if len(files) > 256:
+            metrics["exceeded_flags"]["bytes"] = metrics["input_bytes"] > cap
             raise ValueError("CI report exceeds byte/file cap; nothing is uploaded")
-    if not files:
-        raise ValueError("CI report is empty")
+        if not files:
+            raise ValueError("CI report is empty")
 
-    def file_digest(path: Path) -> bytes:
-        digest = hashlib.sha256()
-        read = 0
-        with path.open("rb") as stream:
-            while chunk := stream.read(65536):
-                read += len(chunk)
-                if read > cap:
-                    raise ValueError("CI report readback exceeds byte cap")
-                digest.update(chunk)
-        return digest.digest()
+        def read_file(path: Path) -> bytes:
+            if any(p.is_symlink() or p.is_junction() for p in (path, *path.parents)):
+                raise ValueError("CI report changed during snapshot/readback")
+            with path.open("rb") as stream:
+                raw = stream.read(cap + 1)
+            if len(raw) > cap:
+                metrics["exceeded_flags"]["bytes"] = True
+                raise ValueError("CI report readback exceeds byte cap")
+            return raw
 
-    destination.mkdir(exist_ok=False)
-    copied = 0
-    for source, relative in sorted(files, key=lambda item: item[1].as_posix()):
-        target = destination / relative
-        target.parent.mkdir(parents=True, exist_ok=True)
-        digest = hashlib.sha256()
-        with source.open("rb") as original, target.open("xb") as staged:
-            while chunk := original.read(65536):
-                copied += len(chunk)
-                if copied > cap:
-                    raise ValueError("CI report grew beyond byte cap")
-                digest.update(chunk)
-                staged.write(chunk)
-        if (source.is_symlink() or source.is_junction()
-                or file_digest(source) != digest.digest()
-                or file_digest(target) != digest.digest()):
-            raise ValueError("CI report changed during snapshot/readback")
-    result = {"platform": platform, "files": len(files), "bytes": copied,
-              "artifact_bytes_reserved": REPORT_LIMITS[platform], "retention_days": 1}
-    print(json.dumps(result, sort_keys=True))
-    return result
+        digests = {}
+
+        class OriginalFiles(Mapping):
+            def __iter__(self):
+                return iter(files)
+
+            def __len__(self):
+                return len(files)
+
+            def __getitem__(self, name):
+                raw = read_file(files[name])
+                digest = _sha(raw)
+                if name in digests and digests[name] != digest:
+                    raise ValueError("CI report changed during snapshot/readback")
+                digests[name] = digest
+                return raw
+
+        originals = OriginalFiles()
+        try:
+            packed = _compact_report(originals, cap=cap)
+        except ValueError as error:
+            if "byte cap" in str(error):
+                metrics["exceeded_flags"]["bytes"] = True
+            raise
+        total = sum(len(raw) for raw in packed.values())
+        metrics["bytes"] = total
+        metrics["files"] = len(packed)
+        metrics["packed_category_bytes"] = {
+            category: sum(len(raw) for name, raw in packed.items()
+                          if _report_category(name) == category)
+            for category in metrics["category_bytes"]}
+        metrics["exceeded_flags"].update(bytes=total > cap, files=len(packed) > 256)
+        if any(metrics["exceeded_flags"].values()):
+            raise ValueError("CI report exceeds byte/file cap; nothing is uploaded")
+        # Re-read every original, including omitted duplicates, before publishing.
+        for name, path in files.items():
+            if _sha(read_file(path)) != digests[name]:
+                raise ValueError("CI report changed during snapshot/readback")
+        destination.mkdir(exist_ok=False)
+        for name, raw in sorted(packed.items()):
+            target = destination / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with target.open("xb") as stream:
+                stream.write(raw)
+            if read_file(target) != raw:
+                raise ValueError("CI report changed during snapshot/readback")
+        if "report-references.json" in packed:
+            manifest = json.loads(packed["report-references.json"])
+            for name in manifest["files"]:
+                if _sha(reconstruct_report_file(destination, name)) != digests[name]:
+                    raise ValueError("CI report reconstruction differs")
+        for name, path in files.items():
+            if _sha(read_file(path)) != digests[name]:
+                raise ValueError("CI report changed during snapshot/readback")
+        result = {"platform": platform, "files": len(packed), "bytes": total,
+                  "artifact_bytes_reserved": REPORT_LIMITS[platform], "retention_days": 1}
+        metrics["status"] = "passed"
+        print(json.dumps(result, sort_keys=True), flush=True)
+        return result
+    finally:
+        # Fixed categories only: never filenames, node parameters, paths or env.
+        print(json.dumps(metrics, sort_keys=True), flush=True)
 
 
 def git(*args: str) -> str:
@@ -274,7 +588,7 @@ def run_partition(platform: str, output: Path, *, collect_only: bool,
         "passed": False,
     }
     destination = output / "partition.json"
-    destination.write_text(json.dumps(receipt, indent=2), encoding="utf-8")
+    _write_partition(destination, receipt)
     selection_file = output / "selected-nodeids.txt"
     selection_file.write_text("\n".join(selected) + ("\n" if selected else ""), encoding="utf-8")
     if collect_only:
@@ -283,7 +597,7 @@ def run_partition(platform: str, output: Path, *, collect_only: bool,
         # No test execution is claimed. The union gate must prove the other
         # platform executed the complete lane from this same collection.
         receipt["selection_empty"] = True
-        destination.write_text(json.dumps(receipt, indent=2), encoding="utf-8")
+        _write_partition(destination, receipt)
         return 0
     assert (os.name == "nt") == (platform == "windows"), "Wrong execution platform"
     assert os.environ.get("COSTFLOW_TEST_POSTGRES_DSN")
@@ -305,7 +619,7 @@ def run_partition(platform: str, output: Path, *, collect_only: bool,
         summary = {key: value for key, value in result.items()
                    if key not in {"lane_universe", "collected_nodeids", "unexecuted_nodeids"}}
         (output / "pytest-lanes.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
-        destination.write_text(json.dumps(receipt, indent=2), encoding="utf-8")
+        _write_partition(destination, receipt)
         print(json.dumps({
             "schema": "costflow.ci_partition_result.v1", "platform": platform, "lane": lane,
             "partition": partition, "passed": receipt["passed"],
@@ -353,7 +667,7 @@ def run_partition(platform: str, output: Path, *, collect_only: bool,
             and not any(counts[key] for key in ("failures", "errors", "skipped"))
             and all(coverage_checks.values())
         )
-    destination.write_text(json.dumps(receipt, indent=2), encoding="utf-8")
+    _write_partition(destination, receipt)
     print(json.dumps({
         "schema": "costflow.ci_partition_result.v1", "platform": platform, "lane": lane,
         "partition": partition, "passed": receipt["passed"],
@@ -365,7 +679,7 @@ def run_partition(platform: str, output: Path, *, collect_only: bool,
 
 
 def verify(paths: list[Path]) -> None:
-    receipts = [json.loads(path.read_text(encoding="utf-8")) for path in paths]
+    receipts = [read_partition(path) for path in paths]
     lanes = {"c"} if len(receipts) == 2 else {"a", "b", "c"}
     keys = [(r["platform"], r.get("lane", "c"), r.get("partition", "whole")) for r in receipts]
     whole = {(platform, lane, "whole") for platform in ("windows", "linux") for lane in lanes}
@@ -449,7 +763,13 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if args.stage_report:
         assert args.platform and args.output and args.report_root and not args.verify
-        stage_report(args.platform, args.report_root, args.output)
+        try:
+            stage_report(args.platform, args.report_root, args.output)
+        except Exception:
+            # Inventory JSON already gives safe fixed counters. Tracebacks from
+            # filesystem/JSON errors could disclose paths or private parameters.
+            print("CI report staging failed; nothing is uploaded", file=sys.stderr)
+            raise SystemExit(1) from None
     elif args.verify:
         verify(args.verify)
     else:
