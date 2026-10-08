@@ -2295,11 +2295,11 @@
       },
       {
         "path": "scripts/phase9_local_dump_restore.py",
-        "sha256": "a153b4074bf7f71d3c50ed6b496f53aeae8b6c429f59d4413287244ec65b559a"
+        "sha256": "6d4541adc49e0c06bee348e4f901d6713ad2e27e690246138f0f0734ee0618e9"
       },
       {
         "path": "scripts/staging_restore_binding.py",
-        "sha256": "17c4727a2ac5e5514dd13f0227a94fb39106402b6cd6c6e66427b31c0b9bb09e"
+        "sha256": "4ca87c54f13ef1ec99a53953712981c789f15c5b16f1b6d51beef7f8fbe0d390"
       },
       {
         "path": "business_api/Dockerfile",
