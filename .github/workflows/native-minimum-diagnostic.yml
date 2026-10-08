@@ -115,7 +115,8 @@ jobs:
         assert not git('status', '--porcelain', '--untracked-files=all').decode().strip()
         ci = root / '.github/workflows/ci.yml'
         assert ci.is_file() and not ci.is_symlink() and not ci.is_junction()
-        assert hashlib.sha256(ci.read_bytes()).hexdigest() == e['CF_CI_SHA256']
+        ci_blob = git('show', 'HEAD:.github/workflows/ci.yml')
+        assert hashlib.sha256(ci_blob).hexdigest() == e['CF_CI_SHA256']
         entry_workflow = git('show', e['CF_ENTRY_COMMIT'] + ':.github/workflows/native-minimum-diagnostic.yml')
         record = {'schema':'costflow.windows_a_diagnostic.v1','diagnostic_only':True,
                   'full_product_gate':False,'release_qualified':False,'source_verified':True,
@@ -179,7 +180,7 @@ jobs:
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         python scripts/gen_docs.py --check
     - name: Retained lane A
-      if: ${{ !cancelled() }}
+      if: ${{ !cancelled() && steps.source.outcome == 'success' }}
       shell: pwsh
       run: python scripts/ci_postgres_partition.py --lane a --workers 2 --platform windows --job-started-file "$env:RUNNER_TEMP/costflow-windows-a-start.json"
         --output "$env:RUNNER_TEMP/costflow-lane-a"
