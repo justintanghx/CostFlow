@@ -110,6 +110,24 @@ def test_archived_evidence_deletion_is_rejected(tmp_path, mode, operation):
     assert f"Frozen archived evidence deleted: {name}" in result.stderr
 
 
+@pytest.mark.parametrize("mode", ["staged", "candidate"])
+@pytest.mark.parametrize("operation", ["delete", "rename"])
+def test_archive_removed_after_introduction_is_rejected_with_pre_archive_baseline(tmp_path, mode, operation):
+    repo = tmp_path / "repo"
+    base = _fixture(repo)
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", "introduce archives after selected base")
+    name = next(iter(lint.FROZEN_EVIDENCE_PYTHON))
+    if operation == "delete":
+        _git(repo, "rm", name)
+    else:
+        _git(repo, "mv", name, "docs/rehearsal/renamed.py")
+    _git(repo, "commit", "-qm", "remove archive after introduction")
+    result = _cli(repo, mode, base, tmp_path / "removed-after-introduction.json")
+    assert result.returncode != 0
+    assert f"Frozen archived evidence missing from selected snapshot: {name}" in result.stderr
+
+
 def test_original_archive_hashes_are_bound_by_their_historical_manifests():
     root = lint.ROOT / "docs/rehearsal"
     daily = json.loads((root / "daily-file-diagnostic-preparation-20261003/INDEX.json").read_text())
@@ -125,3 +143,20 @@ def test_original_archive_hashes_are_bound_by_their_historical_manifests():
         expected = session["evidence_files"][name]
         path = "docs/rehearsal/ten-service-session-scope-20261006/" + name
         assert lint.FROZEN_EVIDENCE_PYTHON[path] == (expected["bytes"], expected["sha256"])
+
+
+def test_autocrlf_checkout_preserves_only_the_exact_frozen_archive_bytes(tmp_path):
+    repo = tmp_path / "repo"
+    _fixture(repo)
+    shutil.copyfile(lint.ROOT / ".gitattributes", repo / ".gitattributes")
+    (repo / "maintained-control.py").write_bytes(b"value = 1\n")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", "archive checkout attributes")
+    checkout = tmp_path / "autocrlf-checkout"
+    subprocess.run(["git", "-c", "core.autocrlf=true", "clone", "-q",
+                    str(repo), str(checkout)], check=True, capture_output=True)
+    # Real Git conversion on this host; no native Windows qualification claimed.
+    assert (checkout / "maintained-control.py").read_bytes() == b"value = 1\r\n"
+    for name in lint.FROZEN_EVIDENCE_PYTHON:
+        assert lint._frozen_evidence(name, (checkout / name).read_bytes())
+        assert _git(checkout, "check-attr", "text", "--", name).endswith(": text: unset")

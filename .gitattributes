@@ -72,3 +72,9 @@
 
 # Hash-bound upstream stdout reconstruction: preserve bytes and literal banner spaces.
 tests/fixtures/cloud_windows_uia_tool_version/v070-first-run-source-reconstructed.stdout.txt -text whitespace=-blank-at-eol
+
+# Immutable archived Python evidence: preserve exact blob bytes on all checkouts.
+/docs/rehearsal/daily-file-diagnostic-preparation-20261003/daily-diagnostic.standalone.py -text
+/docs/rehearsal/ten-service-relay-exec-metadata-20261006/native-relay-repeat.py -text
+/docs/rehearsal/ten-service-session-scope-20261006/costflow-admin-sql-control-20261006.py -text
+/docs/rehearsal/ten-service-session-scope-20261006/native-session-scope-reproduction.py -text

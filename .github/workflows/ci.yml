@@ -43,10 +43,18 @@ jobs:
         with:
           python-version: "3.13.7"
       - name: Install dependencies and browser
+        timeout-minutes: 8
         run: |
-          pip install -r requirements-dev.txt -r business_api/requirements.txt
+          $appVenv = Join-Path $env:RUNNER_TEMP 'costflow-ci-app'
+          python -B scripts/cloud_dev.py setup --venv $appVenv
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -m playwright install chromium
+          $appPython = Join-Path $appVenv 'Scripts/python.exe'
+          Add-Content -LiteralPath $env:GITHUB_PATH -Value (Join-Path $appVenv 'Scripts') -Encoding utf8
+          Add-Content -LiteralPath $env:GITHUB_ENV -Value "COSTFLOW_TEST_APPLICATION_PYTHON=$appPython" -Encoding utf8
+          & $appPython -B scripts/cloud_dev.py doctor
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $appPython -m playwright install chromium
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Verify real Bash and retained SDK dependencies
         run: |
           & $env:COSTFLOW_TEST_BASH --version
@@ -166,21 +174,47 @@ jobs:
         with:
           python-version: "3.13.7"
       - name: Install dependencies
+        timeout-minutes: 8
         run: |
           sudo apt-get update
           sudo apt-get install -y libegl1 libgl1 libglib2.0-0 libxkbcommon-x11-0 libxcb-cursor0 rclone
-          pip install -r requirements-dev.txt -r business_api/requirements.txt
+          appVenv="$RUNNER_TEMP/costflow-ci-app"
+          python -B scripts/cloud_dev.py setup --venv "$appVenv"
+          appPython="$appVenv/bin/python"
+          printf '%s\n' "$appVenv/bin" >> "$GITHUB_PATH"
+          printf 'COSTFLOW_TEST_APPLICATION_PYTHON=%s\n' "$appPython" >> "$GITHUB_ENV"
+          "$appPython" -B scripts/cloud_dev.py doctor
       - name: Prepare isolated pinned Tencent SDK test runtime
         if: ${{ matrix.partition == 'server' }}
+        timeout-minutes: 2
         run: |
+          "$COSTFLOW_TEST_APPLICATION_PYTHON" -B scripts/cloud_dev.py doctor
           python - <<'PY'
           import os, sys
           with open(os.environ["GITHUB_ENV"], "a") as output:
               output.write(f"COSTFLOW_TEST_APPLICATION_PYTHON={sys.executable}\n")
           PY
-          python -m venv --system-site-packages "$RUNNER_TEMP/costflow-ci-sdk"
+          if [ -e "$RUNNER_TEMP/costflow-ci-sdk" ] || [ -L "$RUNNER_TEMP/costflow-ci-sdk" ]; then
+            printf '%s\n' 'CF_SDK_PATH_EXISTS' >&2
+            exit 2
+          fi
+          python -m venv "$RUNNER_TEMP/costflow-ci-sdk"
+          python - <<'PY'
+          import os, subprocess, sysconfig
+          from pathlib import Path
+          sdk = Path(os.environ["RUNNER_TEMP"]) / "costflow-ci-sdk" / "bin" / "python"
+          site = Path(subprocess.check_output(
+              [str(sdk), "-I", "-B", "-c", "import sysconfig; print(sysconfig.get_path('purelib'))"],
+              text=True, timeout=10).strip())
+          application_sites = sorted({sysconfig.get_path("purelib"), sysconfig.get_path("platlib")})
+          assert all(Path(path).is_dir() and "\n" not in path and "\r" not in path
+                     for path in application_sites)
+          with (site / "costflow_application.pth").open("x", encoding="utf-8") as output:
+              output.write("\n".join(application_sites) + "\n")
+          PY
           "$RUNNER_TEMP/costflow-ci-sdk/bin/python" -m pip install --no-cache-dir --no-deps tencentcloud-sdk-python-common==3.1.177 tencentcloud-sdk-python-lighthouse==3.1.177 tencentcloud-sdk-python-tat==3.1.106
           "$RUNNER_TEMP/costflow-ci-sdk/bin/python" -m pip check
+          "$COSTFLOW_TEST_APPLICATION_PYTHON" -B scripts/cloud_dev.py doctor
       - name: Create unprivileged test role
         run: >-
           python -c "import psycopg; c=psycopg.connect('postgresql://postgres@127.0.0.1:55439/costflow_shadow',autocommit=True); c.execute('CREATE ROLE costflow_business LOGIN NOSUPERUSER NOBYPASSRLS'); c.close()"

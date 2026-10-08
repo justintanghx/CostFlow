@@ -47,6 +47,21 @@ def _frozen_evidence(relative: str, content: bytes) -> bool:
     return True
 
 
+def _check_frozen_snapshot(revision: str | None, *, worktree: bool = False) -> None:
+    """Validate every archive even when it predates neither diff endpoint."""
+    for relative in FROZEN_EVIDENCE_PYTHON:
+        selected = f"{revision}:{relative}" if revision is not None else f":{relative}"
+        content = _run(["git", "show", selected], text=False)
+        if content.returncode:
+            raise RuntimeError(f"Frozen archived evidence missing from selected snapshot: {relative}")
+        _frozen_evidence(relative, content.stdout)
+        if worktree:
+            path = ROOT / relative
+            if not path.is_file() or path.is_symlink():
+                raise RuntimeError(f"Frozen archived evidence missing or aliased in worktree: {relative}")
+            _frozen_evidence(relative, path.read_bytes())
+
+
 def _reject_deleted_evidence(*diff_args: str) -> None:
     # Restrict the diff to original paths so a move outside the archive is also
     # observed as removal, rather than inheriting debt at an unrelated new path.
@@ -329,6 +344,7 @@ def _write_json(path: Path, payload: dict[str, object]) -> None:
 def _check_staged() -> int:
     """Apply the retained source-debt rule to exact index bytes at commit time."""
     _reject_deleted_evidence("--cached")
+    _check_frozen_snapshot(None)
     touched = _git_text(
         "diff", "--cached", "--name-only", "--diff-filter=ACMR", "--", "*.py"
     ).splitlines()
@@ -390,6 +406,7 @@ def main() -> int:
     base = _resolve_commit(args.base)
     head = _resolve_commit(args.head)
     _reject_deleted_evidence(f"{base}...{head}")
+    _check_frozen_snapshot(head, worktree=True)
     touched = _changed_python_files(base, head)
     current_paths = [ROOT / path for path in touched]
     missing = [str(path) for path in current_paths if not path.is_file()]
