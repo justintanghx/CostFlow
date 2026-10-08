@@ -3,7 +3,15 @@ import subprocess
 from scripts import check_touched_ruff
 
 
+def _include_frozen_archives(repo):
+    for name in check_touched_ruff.FROZEN_EVIDENCE_PYTHON:
+        target = repo / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes((check_touched_ruff.ROOT / name).read_bytes())
+
+
 def test_staged_lint_uses_index_and_rejects_new_errors(tmp_path, monkeypatch):
+    _include_frozen_archives(tmp_path)
     monkeypatch.setattr(check_touched_ruff, "ROOT", tmp_path)
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
     (tmp_path / "pyproject.toml").write_text('[tool.ruff.lint]\nselect = ["F"]\n')
@@ -37,6 +45,7 @@ def test_staged_lint_uses_index_and_rejects_new_errors(tmp_path, monkeypatch):
 
 
 def test_staged_tests_never_inherit_legacy_lint_waiver(tmp_path, monkeypatch):
+    _include_frozen_archives(tmp_path)
     monkeypatch.setattr(check_touched_ruff, "ROOT", tmp_path)
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
     (tmp_path / "pyproject.toml").write_text('[tool.ruff.lint]\nselect = ["F"]\n')

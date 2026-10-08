@@ -1,0 +1,68 @@
+{
+  "budget": {
+    "cpu_millicores": 100,
+    "memory_mib": 32,
+    "network": "none",
+    "published_ports": 0,
+    "pull": "never",
+    "seconds": 30
+  },
+  "cleanup": {
+    "complete": true,
+    "errors": [],
+    "resources": {
+      "containers": [
+        {
+          "absent": true,
+          "id": "bd9f0b93582c7ba838d5a9f3d7e14917b6cbf8f04c605f0440195c6e988bc933",
+          "image_id": "sha256:e8df6c74f650ad385efe2e20103eca9b0ad50690fb3c63d49fa00762412bbf55",
+          "name": "cf-ten-75766a2dc0924ffd8bc36c8b188ebb75-db"
+        }
+      ],
+      "network": null,
+      "ports": [],
+      "processes": []
+    }
+  },
+  "container_state": {
+    "ExitCode": 128,
+    "OOMKilled": false,
+    "Running": false
+  },
+  "elapsed_seconds": 0.9717924330034293,
+  "exact_supabase_qualification": false,
+  "failure_diagnostic": {
+    "command": {
+      "captured_bytes": 257,
+      "classification_limit_bytes": 16384,
+      "classification_truncated": false,
+      "classified_bytes": 257,
+      "codes": [
+        "container_task_create_failed",
+        "docker_start_rejected"
+      ],
+      "exit_code": 1,
+      "operation": "start",
+      "os_error_numbers": []
+    },
+    "exception_type": "RehearsalBlocked",
+    "reason": "docker_command_rejected",
+    "source_frames": [
+      {
+        "file": "scripts/phase9_synthetic_api_rehearsal.py",
+        "line": 649
+      },
+      {
+        "file": "scripts/real_auth_stack.py",
+        "line": 384
+      }
+    ],
+    "stage": "db_start"
+  },
+  "historical_OCI_cause_established": false,
+  "image_id": "sha256:e8df6c74f650ad385efe2e20103eca9b0ad50690fb3c63d49fa00762412bbf55",
+  "initial_expected_file_not_found_assertion_passed": false,
+  "intended_missing_entrypoint_cause_established": false,
+  "probe_source_provenance": "working snapshot before final explicit-errno truncation guard; not exact-S native qualification",
+  "scope": "owned_synthetic_cached_ubuntu_missing_entrypoint_control"
+}

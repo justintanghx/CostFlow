@@ -1,0 +1,9 @@
+bringing up nodes...
+bringing up nodes...
+
+.                                                                        [100%]
+============================= slowest 10 durations =============================
+0.09s call     tests/test_architecture_boundaries.py::test_allowlist_covers_current_direct_sql_baseline
+
+(2 durations < 0.05s hidden.)
+1 passed in 0.70s

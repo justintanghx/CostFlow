@@ -1,0 +1,72 @@
+{
+  "V3_reconciliation": {
+    "actual4_not_debited_again_by_D": true,
+    "already_reconciled_in_parent_unified_ledger": true,
+    "artifact_bytes": 0,
+    "charge_units_parent_conservative": 4,
+    "job_seconds": 89,
+    "old80_not_retained_as_additional_reservation": true,
+    "old_reserved_artifact_bytes": 249561088,
+    "old_reserved_units": 80,
+    "posting_attribution": "not independently mapped to provider counters; alloc230 held unchanged",
+    "replace_not_append": true,
+    "run_id": 37387698992,
+    "runner": "Windows"
+  },
+  "construction_commit": "38a7156cb82e9c34673f9291924c4a0be4afeaae",
+  "construction_tree": "9007fa7265e8a62875f826ab3b5d4ea8d1171fc3",
+  "evidence_file": "fresh-budget-evidence.json",
+  "evidence_sha256": "572a570adaef648c324dbf1f9afbb39082d117d8558050a57f4efc73712e8506",
+  "official_snapshot": {
+    "included_units_remaining_after_posted_usage": "638",
+    "provider_storage_free_bytes": null,
+    "reviewed_at_utc": "2026-10-05T23:31:23Z",
+    "zero_dollar_hard_stop_confirmed": true
+  },
+  "parent_allocation": {
+    "D_existing_reserved_artifact_bytes": 2097152,
+    "D_existing_reserved_units": 25,
+    "D_reservation_already_in_unified_parent_ledger": true,
+    "V3_actual4_not_subtracted_again": true,
+    "V3_old80_replaced_with_actual4_once": true,
+    "V3_release_not_added_to_alloc230": true,
+    "additional_D_reservation_applied": false,
+    "allocation_method": "same parent-authorized conservative alloc230; not official638 or reconstructed account balance",
+    "ceiling_is_official_balance": false,
+    "included_artifact_allowance_bytes": 2097152,
+    "included_units_ceiling_decimal": "230",
+    "new_reservation_rows_created_by_D": 0,
+    "old_V3_reserved_units_still_held": 0,
+    "other_parent_ledger_reservations_not_recomputed_or_changed": true,
+    "retained_sign_units": 70,
+    "source_mode": "parent_consolidated_available_before_new_run"
+  },
+  "replaces_evidence_sha256": "8c5cc9d9d768ac5a68bfadd908d12aad1afdd65972aa344d8541246d59a90fda",
+  "result": {
+    "additional_D_reservation_applied": false,
+    "dispatch_ready": true,
+    "dispatch_ready_scope": "budget refresh only; parent must immediately recheck exact target and actual entry",
+    "included_artifact_bytes_remaining_input": "2097152",
+    "included_minutes_remaining_input": "230",
+    "prior_V3_80unit_reservation_kept_again": false
+  },
+  "schema": "costflow.ten_reviewed.budget_receipt.v1",
+  "scope": {
+    "D_actions_dispatches": 0,
+    "code_or_permission_changes": false,
+    "max_incremental_usd": 0,
+    "new_D_reservation_rows": 0,
+    "production_calls": 0,
+    "tests_repeated": false
+  },
+  "source_commit": "7df871b0c5a6a3bef1042006cb8711fa150bb7c2",
+  "source_tree": "599e302dafbea4ad5c3d84ef0de48c3251fc0f39",
+  "state": "refresh of the same existing D25/2MiB reservation; prior23:00packet not dispatched",
+  "time_gate": {
+    "budget_reviewed_at_utc": "2026-10-05T23:31:23Z",
+    "freshness_cutoff_utc": "2026-10-06T00:31:23Z",
+    "latest_full25minute_actual_job_entry_utc": "2026-10-06T00:06:23Z",
+    "review_clock_not_packet_creation_time": true,
+    "submission_is_not_actual_job_entry": true
+  }
+}

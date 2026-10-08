@@ -1,0 +1,333 @@
+{
+  "schema": "costflow.private_postgres_source.v1",
+  "mode": "official-source-runtime",
+  "source": {
+    "commit": "0b2f1de6520535a0178df559c0f889a55c26757b",
+    "tree": "36a55b191003c8c72b891947985dbf21a7d64c43",
+    "provisioner_sha256": "26c5aca1d35fe258e45d86b423ea468357239362d0a405271b3a9cc4c337854b"
+  },
+  "official_source": {
+    "url": "https://ftp.postgresql.org/pub/source/v15.8/postgresql-15.8.tar.bz2",
+    "sha256": "4403515f9a69eeb3efebc98f30b8c696122bfdf895e92b3b23f5b8e769edcb6a",
+    "tag": "REL_15_8",
+    "tag_commit_metadata": "3cc5e51ab4507b33acc82684b7d79ac43b8a6b5d"
+  },
+  "supabase_image_parity": false,
+  "production_parity": false,
+  "auth_integration_qualified": false,
+  "status": "source_runtime_passed",
+  "task_nonce": "d676647e686d42bd80a32df0a54e04b8",
+  "jobs": 2,
+  "max_incremental_usd": 0,
+  "ci_budget": {
+    "reviewed_utc": "2026-10-02T17:44:00+00:00",
+    "free_minutes": 1818,
+    "free_storage_mib": 476,
+    "worst_job_minutes": 30,
+    "text_max_bytes": 2097152,
+    "retention_days": 1,
+    "max_incremental_usd": 0,
+    "stop_usage_zero_usd": true,
+    "account_settings_verified_by_parent": true,
+    "live_billing_api_queried": false
+  },
+  "resource_limits": {
+    "per_process_address_space_bytes": 2147483648,
+    "per_process_cpu_seconds": 1200,
+    "core_dump_bytes": 0,
+    "cpu_affinity_count": 2,
+    "aggregate_memory_limit": false
+  },
+  "stage": "synthetic_sql",
+  "commands": [
+    {
+      "stage": "inventory_gcc",
+      "argv": [
+        "/usr/bin/gcc",
+        "--version"
+      ],
+      "returncode": 0,
+      "seconds": 0.03,
+      "log_sha256": "8497f84b2b8334c413d9c6166bd39d009ba55d2ff60a8f23e66dfa5819c2b048",
+      "tail": "gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0\nCopyright (C) 2023 Free Software Foundation, Inc.\nThis is free software; see the source for copying conditions.  There is NO\nwarranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.\n\n"
+    },
+    {
+      "stage": "inventory_make",
+      "argv": [
+        "/usr/bin/make",
+        "--version"
+      ],
+      "returncode": 0,
+      "seconds": 0.03,
+      "log_sha256": "8ee498ee2fc27e8dcdf99191b454077df95e3840d841ec94321748b6d7f36819",
+      "tail": "GNU Make 4.3\nBuilt for x86_64-pc-linux-gnu\nCopyright (C) 1988-2020 Free Software Foundation, Inc.\nLicense GPLv3+: GNU GPL version 3 or later <http://gnu.org/licenses/gpl.html>\nThis is free software: you are free to change and redistribute it.\nThere is NO WARRANTY, to the extent permitted by law.\n"
+    },
+    {
+      "stage": "inventory_perl",
+      "argv": [
+        "/usr/bin/perl",
+        "--version"
+      ],
+      "returncode": 0,
+      "seconds": 0.03,
+      "log_sha256": "f531407cdb67e534abb9ce96fb0183fce0a7872d84e7650a29884f593f1c2e56",
+      "tail": "\nThis is perl 5, version 38, subversion 2 (v5.38.2) built for x86_64-linux-gnu-thread-multi\n(with 67 registered patches, see perl -V for more detail)\n\nCopyright 1987-2023, Larry Wall\n\nPerl may be copied only under the terms of either the Artistic License or the\nGNU General Public License, which may be found in the Perl 5 source kit.\n\nComplete documentation for Perl, including FAQ lists, should be found on\nthis system using \"man perl\" or \"perldoc perl\".  If you have access to the\nInternet, point your browser at https://www.perl.org/, the Perl Home Page.\n\n"
+    },
+    {
+      "stage": "inventory_openssl",
+      "argv": [
+        "/usr/bin/pkg-config",
+        "--modversion",
+        "openssl"
+      ],
+      "returncode": 0,
+      "seconds": 0.03,
+      "log_sha256": "69cb5b2652867269b790b5c613ff9e0141f3b4103558c7f19a42240e85b97d03",
+      "tail": "3.0.13\n"
+    },
+    {
+      "stage": "inventory_zlib",
+      "argv": [
+        "/usr/bin/pkg-config",
+        "--modversion",
+        "zlib"
+      ],
+      "returncode": 0,
+      "seconds": 0.04,
+      "log_sha256": "b6403da9b22abe355ad17208a336e658322c5d1d7ff646ca7b9229237ba4aef4",
+      "tail": "1.3\n"
+    },
+    {
+      "stage": "inventory_link",
+      "argv": [
+        "/usr/bin/pkg-config",
+        "--cflags",
+        "--libs",
+        "openssl",
+        "zlib"
+      ],
+      "returncode": 0,
+      "seconds": 0.04,
+      "log_sha256": "4c483294ffeac30f544bce4057e0afa369f3f164bd14db333e1a87408669537c",
+      "tail": "-lssl -lcrypto -lz \n"
+    },
+    {
+      "stage": "compiler_headers_link",
+      "argv": [
+        "/usr/bin/gcc",
+        "-x",
+        "c",
+        "-",
+        "-o",
+        "/home/runner/work/_temp/cf-pg-owned-37047075696/tool-check",
+        "-lssl",
+        "-lcrypto",
+        "-lz"
+      ],
+      "returncode": 0,
+      "seconds": 0.52,
+      "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "tail": ""
+    },
+    {
+      "stage": "compiler_execute",
+      "argv": [
+        "/home/runner/work/_temp/cf-pg-owned-37047075696/tool-check"
+      ],
+      "returncode": 0,
+      "seconds": 0.04,
+      "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "tail": ""
+    },
+    {
+      "stage": "configure",
+      "argv": [
+        "/home/runner/work/_temp/cf-pg-owned-37047075696/postgresql-15.8/configure",
+        "--prefix=/home/runner/work/_temp/cf-pg-owned-37047075696/prefix",
+        "--without-readline",
+        "--with-openssl"
+      ],
+      "returncode": 0,
+      "seconds": 12.4,
+      "log_sha256": "3d0404b3673421e4aab08663ed1e11afdca6234679ee7312b7aad458bd9fe0ca",
+      "tail": "py is declared... yes\nchecking whether strnlen is declared... yes\nchecking whether preadv is declared... yes\nchecking whether pwritev is declared... yes\nchecking whether F_FULLFSYNC is declared... no\nchecking whether RTLD_GLOBAL is declared... yes\nchecking whether RTLD_NOW is declared... yes\nchecking for struct sockaddr_in6... yes\nchecking for PS_STRINGS... no\nchecking for dlopen... yes\nchecking for explicit_bzero... yes\nchecking for fls... no\nchecking for getopt... yes\nchecking for getpeereid... no\nchecking for getrusage... yes\nchecking for inet_aton... yes\nchecking for link... yes\nchecking for mkdtemp... yes\nchecking for pread... yes\nchecking for pwrite... yes\nchecking for strlcat... yes\nchecking for strlcpy... yes\nchecking for strnlen... yes\nchecking for strtof... yes\nchecking for pthread_barrier_wait... yes\nchecking for setenv... yes\nchecking for unsetenv... yes\nchecking for getaddrinfo... yes\nchecking for getopt_long... yes\nchecking for syslog... yes\nchecking syslog.h usability... yes\nchecking syslog.h presence... yes\nchecking for syslog.h... yes\nchecking for opterr... yes\nchecking for optreset... no\nchecking for strtoll... yes\nchecking for strtoull... yes\nchecking whether strtoll is declared... yes\nchecking whether strtoull is declared... yes\nchecking test program... ok\nchecking whether long int is 64 bits... yes\nchecking for __builtin_mul_overflow... yes\nchecking size of void *... 8\nchecking size of size_t... 8\nchecking size of long... 8\nchecking alignment of short... 2\nchecking alignment of int... 4\nchecking alignment of long... 8\nchecking alignment of double... 8\nchecking for int8... no\nchecking for uint8... no\nchecking for int64... no\nchecking for uint64... no\nchecking for __int128... yes\nchecking for __int128 alignment bug... ok\nchecking alignment of PG_INT128_TYPE... 16\nchecking for builtin __sync char locking functions... yes\nchecking for builtin __sync int32 locking functions... yes\nchecking for builtin __sync int32 atomic operations... yes\nchecking for builtin __sync int64 atomic operations... yes\nchecking for builtin __atomic int32 atomic operations... yes\nchecking for builtin __atomic int64 atomic operations... yes\nchecking for __get_cpuid... yes\nchecking for __cpuid... no\nchecking for _mm_crc32_u8 and _mm_crc32_u32 with CFLAGS=... no\nchecking for _mm_crc32_u8 and _mm_crc32_u32 with CFLAGS=-msse4.2... yes\nchecking for __crc32cb, __crc32ch, __crc32cw, and __crc32cd with CFLAGS=... no\nchecking for __crc32cb, __crc32ch, __crc32cw, and __crc32cd with CFLAGS=-march=armv8-a+crc... no\nchecking which CRC-32C implementation to use... SSE 4.2 with runtime check\nchecking for library containing sem_init... none required\nchecking which semaphore API to use... unnamed POSIX\nchecking which random number source to use... OpenSSL\nchecking for xmllint... no\nchecking for xsltproc... no\nchecking for fop... no\nchecking for dbtoepub... no\nchecking whether gcc supports -Wl,--as-needed... yes\nconfigure: using compiler=gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0\nconfigure: using CFLAGS=-Wall -Wmissing-prototypes -Wpointer-arith -Wdeclaration-after-statement -Werror=vla -Wendif-labels -Wmissing-format-attribute -Wimplicit-fallthrough=3 -Wcast-function-type -Wformat-security -fno-strict-aliasing -fwrapv -fexcess-precision=standard -Wno-format-truncation -Wno-stringop-truncation -O2\nconfigure: using CPPFLAGS= -D_GNU_SOURCE \nconfigure: using LDFLAGS=  -Wl,--as-needed\nconfigure: creating ./config.status\nconfig.status: creating GNUmakefile\nconfig.status: creating src/Makefile.global\nconfig.status: creating src/include/pg_config.h\nconfig.status: creating src/include/pg_config_ext.h\nconfig.status: creating src/interfaces/ecpg/include/ecpg_config.h\nconfig.status: linking src/backend/port/tas/dummy.s to src/backend/port/tas.s\nconfig.status: linking src/backend/port/posix_sema.c to src/backend/port/pg_sema.c\nconfig.status: linking src/backend/port/sysv_shmem.c to src/backend/port/pg_shmem.c\nconfig.status: linking src/include/port/linux.h to src/include/pg_config_os.h\nconfig.status: linking src/makefiles/Makefile.linux to src/Makefile.port\n"
+    },
+    {
+      "stage": "build",
+      "argv": [
+        "make",
+        "-j2"
+      ],
+      "returncode": 0,
+      "seconds": 184.24,
+      "log_sha256": "691e9daf6561af968f0017909be849e08bffd0999130d84b884f6b127cec9176",
+      "tail": "=3 -Wcast-function-type -Wformat-security -fno-strict-aliasing -fwrapv -fexcess-precision=standard -Wno-format-truncation -Wno-stringop-truncation -O2 -I. -I. -I../../../src/interfaces/libpq -I./../regress -I../../../src/include  -D_GNU_SOURCE   -c -o isolationtester.o isolationtester.c\nmake[4]: Entering directory '/home/runner/work/_temp/cf-pg-owned-37047075696/postgresql-15.8/src/common'\nmake[4]: Nothing to be done for 'all'.\nmake[4]: Leaving directory '/home/runner/work/_temp/cf-pg-owned-37047075696/postgresql-15.8/src/common'\nmake[3]: Leaving directory '/home/runner/work/_temp/cf-pg-owned-37047075696/postgresql-15.8/src/interfaces/libpq'\ngcc -Wall -Wmissing-prototypes -Wpointer-arith -Wdeclaration-after-statement -Werror=vla -Wendif-labels -Wmissing-format-attribute -Wimplicit-fallthrough=3 -Wcast-function-type -Wformat-security -fno-strict-aliasing -fwrapv -fexcess-precision=standard -Wno-format-truncation -Wno-stringop-truncation -O2 -I. -I. -I../../../src/interfaces/libpq -I./../regress -I../../../src/include  -D_GNU_SOURCE   -c -o specparse.o specparse.c\ngcc -Wall -Wmissing-prototypes -Wpointer-arith -Wdeclaration-after-statement -Werror=vla -Wendif-labels -Wmissing-format-attribute -Wimplicit-fallthrough=3 -Wcast-function-type -Wformat-security -fno-strict-aliasing -fwrapv -fexcess-precision=standard -Wno-format-truncation -Wno-stringop-truncation -O2 -I. -I. -I../../../src/interfaces/libpq -I./../regress -I../../../src/include  -D_GNU_SOURCE   -c -o isolation_main.o isolation_main.c\nmake -C ../../../src/test/regress pg_regress.o\nmake[3]: Entering directory '/home/runner/work/_temp/cf-pg-owned-37047075696/postgresql-15.8/src/test/regress'\nmake -C ../../../src/port all\nmake[4]: Entering directory '/home/runner/work/_temp/cf-pg-owned-37047075696/postgresql-15.8/src/port'\nmake[4]: Nothing to be done for 'all'.\nmake[4]: Leaving directory '/home/runner/work/_temp/cf-pg-owned-37047075696/postgresql-15.8/src/port'\nmake -C ../../../src/common all\nmake[4]: Entering directory '/home/runner/work/_temp/cf-pg-owned-37047075696/postgresql-15.8/src/common'\nmake[4]: Nothing to be done for 'all'.\nmake[4]: Leaving directory '/home/runner/work/_temp/cf-pg-owned-37047075696/postgresql-15.8/src/common'\nmake[3]: Leaving directory '/home/runner/work/_temp/cf-pg-owned-37047075696/postgresql-15.8/src/test/regress'\ngcc -Wall -Wmissing-prototypes -Wpointer-arith -Wdeclaration-after-statement -Werror=vla -Wendif-labels -Wmissing-format-attribute -Wimplicit-fallthrough=3 -Wcast-function-type -Wformat-security -fno-strict-aliasing -fwrapv -fexcess-precision=standard -Wno-format-truncation -Wno-stringop-truncation -O2 isolationtester.o specparse.o -L../../../src/common -lpgcommon -L../../../src/port -lpgport -L../../../src/interfaces/libpq -lpq -L../../../src/port -L../../../src/common   -Wl,--as-needed -Wl,-rpath,'/home/runner/work/_temp/cf-pg-owned-37047075696/prefix/lib',--enable-new-dtags  -lpgcommon -lpgport -lssl -lcrypto -lz -lm  -o isolationtester\nrm -f pg_regress.o && ln -s ../../../src/test/regress/pg_regress.o .\ngcc -Wall -Wmissing-prototypes -Wpointer-arith -Wdeclaration-after-statement -Werror=vla -Wendif-labels -Wmissing-format-attribute -Wimplicit-fallthrough=3 -Wcast-function-type -Wformat-security -fno-strict-aliasing -fwrapv -fexcess-precision=standard -Wno-format-truncation -Wno-stringop-truncation -O2 isolation_main.o pg_regress.o -L../../../src/port -L../../../src/common   -Wl,--as-needed -Wl,-rpath,'/home/runner/work/_temp/cf-pg-owned-37047075696/prefix/lib',--enable-new-dtags  -lpgcommon -lpgport -lssl -lcrypto -lz -lm  -o pg_isolation_regress\nmake[2]: Leaving directory '/home/runner/work/_temp/cf-pg-owned-37047075696/postgresql-15.8/src/test/isolation'\nmake -C test/perl all\nmake[2]: Entering directory '/home/runner/work/_temp/cf-pg-owned-37047075696/postgresql-15.8/src/test/perl'\nmake[2]: Nothing to be done for 'all'.\nmake[2]: Leaving directory '/home/runner/work/_temp/cf-pg-owned-37047075696/postgresql-15.8/src/test/perl'\nmake[1]: Leaving directory '/home/runner/work/_temp/cf-pg-owned-37047075696/postgresql-15.8/src'\n"
+    },
+    {
+      "stage": "install_private",
+      "argv": [
+        "make",
+        "install"
+      ],
+      "returncode": 0,
+      "seconds": 1.57,
+      "log_sha256": "9283fb73c685667bbaf9fee6880b703f9f880b437dd69047fd2601be74ce39d0",
+      "tail": "mp/cf-pg-owned-37047075696/postgresql-15.8/contrib/spi'\n/usr/bin/mkdir -p '/home/runner/work/_temp/cf-pg-owned-37047075696/prefix/lib/postgresql/pgxs/src/test/regress'\n/usr/bin/install -c  pg_regress '/home/runner/work/_temp/cf-pg-owned-37047075696/prefix/lib/postgresql/pgxs/src/test/regress/pg_regress'\nmake[2]: Leaving directory '/home/runner/work/_temp/cf-pg-owned-37047075696/postgresql-15.8/src/test/regress'\nmake -C test/isolation install\nmake[2]: Entering directory '/home/runner/work/_temp/cf-pg-owned-37047075696/postgresql-15.8/src/test/isolation'\nmake -C ../../../src/interfaces/libpq all\nmake[3]: Entering directory '/home/runner/work/_temp/cf-pg-owned-37047075696/postgresql-15.8/src/interfaces/libpq'\nmake -C ../../../src/port all\nmake[4]: Entering directory '/home/runner/work/_temp/cf-pg-owned-37047075696/postgresql-15.8/src/port'\nmake[4]: Nothing to be done for 'all'.\nmake[4]: Leaving directory '/home/runner/work/_temp/cf-pg-owned-37047075696/postgresql-15.8/src/port'\nmake -C ../../../src/common all\nmake[4]: Entering directory '/home/runner/work/_temp/cf-pg-owned-37047075696/postgresql-15.8/src/common'\nmake[4]: Nothing to be done for 'all'.\nmake[4]: Leaving directory '/home/runner/work/_temp/cf-pg-owned-37047075696/postgresql-15.8/src/common'\nmake[3]: Leaving directory '/home/runner/work/_temp/cf-pg-owned-37047075696/postgresql-15.8/src/interfaces/libpq'\nmake -C ../../../src/port all\nmake[3]: Entering directory '/home/runner/work/_temp/cf-pg-owned-37047075696/postgresql-15.8/src/port'\nmake[3]: Nothing to be done for 'all'.\nmake[3]: Leaving directory '/home/runner/work/_temp/cf-pg-owned-37047075696/postgresql-15.8/src/port'\nmake -C ../../../src/common all\nmake[3]: Entering directory '/home/runner/work/_temp/cf-pg-owned-37047075696/postgresql-15.8/src/common'\nmake[3]: Nothing to be done for 'all'.\nmake[3]: Leaving directory '/home/runner/work/_temp/cf-pg-owned-37047075696/postgresql-15.8/src/common'\n/usr/bin/mkdir -p '/home/runner/work/_temp/cf-pg-owned-37047075696/prefix/lib/postgresql/pgxs/src/test/isolation'\n/usr/bin/install -c  pg_isolation_regress '/home/runner/work/_temp/cf-pg-owned-37047075696/prefix/lib/postgresql/pgxs/src/test/isolation/pg_isolation_regress'\n/usr/bin/install -c  isolationtester '/home/runner/work/_temp/cf-pg-owned-37047075696/prefix/lib/postgresql/pgxs/src/test/isolation/isolationtester'\nmake[2]: Leaving directory '/home/runner/work/_temp/cf-pg-owned-37047075696/postgresql-15.8/src/test/isolation'\nmake -C test/perl install\nmake[2]: Entering directory '/home/runner/work/_temp/cf-pg-owned-37047075696/postgresql-15.8/src/test/perl'\nmake[2]: Nothing to be done for 'install'.\nmake[2]: Leaving directory '/home/runner/work/_temp/cf-pg-owned-37047075696/postgresql-15.8/src/test/perl'\n/usr/bin/mkdir -p '/home/runner/work/_temp/cf-pg-owned-37047075696/prefix/lib/postgresql/pgxs/src'\n/usr/bin/install -c -m 644 Makefile.global '/home/runner/work/_temp/cf-pg-owned-37047075696/prefix/lib/postgresql/pgxs/src/Makefile.global'\n/usr/bin/install -c -m 644 Makefile.port '/home/runner/work/_temp/cf-pg-owned-37047075696/prefix/lib/postgresql/pgxs/src/Makefile.port'\n/usr/bin/install -c -m 644 ./Makefile.shlib '/home/runner/work/_temp/cf-pg-owned-37047075696/prefix/lib/postgresql/pgxs/src/Makefile.shlib'\n/usr/bin/install -c -m 644 ./nls-global.mk '/home/runner/work/_temp/cf-pg-owned-37047075696/prefix/lib/postgresql/pgxs/src/nls-global.mk'\nmake[1]: Leaving directory '/home/runner/work/_temp/cf-pg-owned-37047075696/postgresql-15.8/src'\nmake -C config install\nmake[1]: Entering directory '/home/runner/work/_temp/cf-pg-owned-37047075696/postgresql-15.8/config'\n/usr/bin/mkdir -p '/home/runner/work/_temp/cf-pg-owned-37047075696/prefix/lib/postgresql/pgxs/config'\n/usr/bin/install -c -m 755 ./install-sh '/home/runner/work/_temp/cf-pg-owned-37047075696/prefix/lib/postgresql/pgxs/config/install-sh'\n/usr/bin/install -c -m 755 ./missing '/home/runner/work/_temp/cf-pg-owned-37047075696/prefix/lib/postgresql/pgxs/config/missing'\nmake[1]: Leaving directory '/home/runner/work/_temp/cf-pg-owned-37047075696/postgresql-15.8/config'\n"
+    },
+    {
+      "stage": "build_pgcrypto",
+      "argv": [
+        "make",
+        "-j2"
+      ],
+      "returncode": 0,
+      "seconds": 2.33,
+      "log_sha256": "e2ad0a640d6ebbd78a33d6c76ab4bed856283e2f338be61f290083d1dac1e884",
+      "tail": "rmat-attribute -Wimplicit-fallthrough=3 -Wcast-function-type -Wformat-security -fno-strict-aliasing -fwrapv -fexcess-precision=standard -Wno-format-truncation -Wno-stringop-truncation -O2 -fPIC -I. -I. -I../../src/include  -D_GNU_SOURCE   -c -o pgp-pgsql.o pgp-pgsql.c\ngcc -Wall -Wmissing-prototypes -Wpointer-arith -Wdeclaration-after-statement -Werror=vla -Wendif-labels -Wmissing-format-attribute -Wimplicit-fallthrough=3 -Wcast-function-type -Wformat-security -fno-strict-aliasing -fwrapv -fexcess-precision=standard -Wno-format-truncation -Wno-stringop-truncation -O2 -fPIC -I. -I. -I../../src/include  -D_GNU_SOURCE   -c -o pgp-pubdec.o pgp-pubdec.c\ngcc -Wall -Wmissing-prototypes -Wpointer-arith -Wdeclaration-after-statement -Werror=vla -Wendif-labels -Wmissing-format-attribute -Wimplicit-fallthrough=3 -Wcast-function-type -Wformat-security -fno-strict-aliasing -fwrapv -fexcess-precision=standard -Wno-format-truncation -Wno-stringop-truncation -O2 -fPIC -I. -I. -I../../src/include  -D_GNU_SOURCE   -c -o pgp-pubenc.o pgp-pubenc.c\ngcc -Wall -Wmissing-prototypes -Wpointer-arith -Wdeclaration-after-statement -Werror=vla -Wendif-labels -Wmissing-format-attribute -Wimplicit-fallthrough=3 -Wcast-function-type -Wformat-security -fno-strict-aliasing -fwrapv -fexcess-precision=standard -Wno-format-truncation -Wno-stringop-truncation -O2 -fPIC -I. -I. -I../../src/include  -D_GNU_SOURCE   -c -o pgp-pubkey.o pgp-pubkey.c\ngcc -Wall -Wmissing-prototypes -Wpointer-arith -Wdeclaration-after-statement -Werror=vla -Wendif-labels -Wmissing-format-attribute -Wimplicit-fallthrough=3 -Wcast-function-type -Wformat-security -fno-strict-aliasing -fwrapv -fexcess-precision=standard -Wno-format-truncation -Wno-stringop-truncation -O2 -fPIC -I. -I. -I../../src/include  -D_GNU_SOURCE   -c -o pgp-s2k.o pgp-s2k.c\ngcc -Wall -Wmissing-prototypes -Wpointer-arith -Wdeclaration-after-statement -Werror=vla -Wendif-labels -Wmissing-format-attribute -Wimplicit-fallthrough=3 -Wcast-function-type -Wformat-security -fno-strict-aliasing -fwrapv -fexcess-precision=standard -Wno-format-truncation -Wno-stringop-truncation -O2 -fPIC -I. -I. -I../../src/include  -D_GNU_SOURCE   -c -o pgp.o pgp.c\ngcc -Wall -Wmissing-prototypes -Wpointer-arith -Wdeclaration-after-statement -Werror=vla -Wendif-labels -Wmissing-format-attribute -Wimplicit-fallthrough=3 -Wcast-function-type -Wformat-security -fno-strict-aliasing -fwrapv -fexcess-precision=standard -Wno-format-truncation -Wno-stringop-truncation -O2 -fPIC -I. -I. -I../../src/include  -D_GNU_SOURCE   -c -o px-crypt.o px-crypt.c\ngcc -Wall -Wmissing-prototypes -Wpointer-arith -Wdeclaration-after-statement -Werror=vla -Wendif-labels -Wmissing-format-attribute -Wimplicit-fallthrough=3 -Wcast-function-type -Wformat-security -fno-strict-aliasing -fwrapv -fexcess-precision=standard -Wno-format-truncation -Wno-stringop-truncation -O2 -fPIC -I. -I. -I../../src/include  -D_GNU_SOURCE   -c -o px-hmac.o px-hmac.c\ngcc -Wall -Wmissing-prototypes -Wpointer-arith -Wdeclaration-after-statement -Werror=vla -Wendif-labels -Wmissing-format-attribute -Wimplicit-fallthrough=3 -Wcast-function-type -Wformat-security -fno-strict-aliasing -fwrapv -fexcess-precision=standard -Wno-format-truncation -Wno-stringop-truncation -O2 -fPIC -I. -I. -I../../src/include  -D_GNU_SOURCE   -c -o px.o px.c\ngcc -Wall -Wmissing-prototypes -Wpointer-arith -Wdeclaration-after-statement -Werror=vla -Wendif-labels -Wmissing-format-attribute -Wimplicit-fallthrough=3 -Wcast-function-type -Wformat-security -fno-strict-aliasing -fwrapv -fexcess-precision=standard -Wno-format-truncation -Wno-stringop-truncation -O2 -fPIC -shared -o pgcrypto.so  crypt-blowfish.o crypt-des.o crypt-gensalt.o crypt-md5.o mbuf.o openssl.o pgcrypto.o pgp-armor.o pgp-cfb.o pgp-compress.o pgp-decrypt.o pgp-encrypt.o pgp-info.o pgp-mpi.o pgp-mpi-openssl.o pgp-pgsql.o pgp-pubdec.o pgp-pubenc.o pgp-pubkey.o pgp-s2k.o pgp.o px-crypt.o px-hmac.o px.o -L../../src/port -L../../src/common    -Wl,--as-needed -Wl,-rpath,'/home/runner/work/_temp/cf-pg-owned-37047075696/prefix/lib',--enable-new-dtags   -lcrypto -lz\n"
+    },
+    {
+      "stage": "install_pgcrypto_private",
+      "argv": [
+        "make",
+        "install"
+      ],
+      "returncode": 0,
+      "seconds": 0.07,
+      "log_sha256": "354ea3a06407024bc72d36c81ae6644258cb9b917ea1bf0efa57a1a7f9b5ef48",
+      "tail": "make -C ../../src/backend generated-headers\nmake[1]: Entering directory '/home/runner/work/_temp/cf-pg-owned-37047075696/postgresql-15.8/src/backend'\nmake -C catalog distprep generated-header-symlinks\nmake[2]: Entering directory '/home/runner/work/_temp/cf-pg-owned-37047075696/postgresql-15.8/src/backend/catalog'\nmake[2]: Nothing to be done for 'distprep'.\nmake[2]: Nothing to be done for 'generated-header-symlinks'.\nmake[2]: Leaving directory '/home/runner/work/_temp/cf-pg-owned-37047075696/postgresql-15.8/src/backend/catalog'\nmake -C utils distprep generated-header-symlinks\nmake[2]: Entering directory '/home/runner/work/_temp/cf-pg-owned-37047075696/postgresql-15.8/src/backend/utils'\nmake[2]: Nothing to be done for 'distprep'.\nmake[2]: Nothing to be done for 'generated-header-symlinks'.\nmake[2]: Leaving directory '/home/runner/work/_temp/cf-pg-owned-37047075696/postgresql-15.8/src/backend/utils'\nmake[1]: Leaving directory '/home/runner/work/_temp/cf-pg-owned-37047075696/postgresql-15.8/src/backend'\n/usr/bin/mkdir -p '/home/runner/work/_temp/cf-pg-owned-37047075696/prefix/lib/postgresql'\n/usr/bin/mkdir -p '/home/runner/work/_temp/cf-pg-owned-37047075696/prefix/share/postgresql/extension'\n/usr/bin/mkdir -p '/home/runner/work/_temp/cf-pg-owned-37047075696/prefix/share/postgresql/extension'\n/usr/bin/install -c -m 755  pgcrypto.so '/home/runner/work/_temp/cf-pg-owned-37047075696/prefix/lib/postgresql/pgcrypto.so'\n/usr/bin/install -c -m 644 ./pgcrypto.control '/home/runner/work/_temp/cf-pg-owned-37047075696/prefix/share/postgresql/extension/'\n/usr/bin/install -c -m 644 ./pgcrypto--1.3.sql ./pgcrypto--1.2--1.3.sql ./pgcrypto--1.1--1.2.sql ./pgcrypto--1.0--1.1.sql  '/home/runner/work/_temp/cf-pg-owned-37047075696/prefix/share/postgresql/extension/'\n"
+    },
+    {
+      "stage": "server_binary_version",
+      "argv": [
+        "/home/runner/work/_temp/cf-pg-owned-37047075696/prefix/bin/postgres",
+        "--version"
+      ],
+      "returncode": 0,
+      "seconds": 0.03,
+      "log_sha256": "9d8115bd7e9c9aef71fd572e5d8d1132a75cb9b95102165d7cae9c5b567efe98",
+      "tail": "postgres (PostgreSQL) 15.8\n"
+    },
+    {
+      "stage": "initdb",
+      "argv": [
+        "/home/runner/work/_temp/cf-pg-owned-37047075696/prefix/bin/initdb",
+        "-D",
+        "/home/runner/work/_temp/cf-pg-owned-37047075696/data",
+        "-U",
+        "postgres",
+        "--auth-local=trust",
+        "--auth-host=reject",
+        "--encoding=UTF8",
+        "--locale=C",
+        "--no-instructions"
+      ],
+      "returncode": 0,
+      "seconds": 0.57,
+      "log_sha256": "996440e0bb704ead93206dfc101dc155df347964f1d8a2299d03aa5a74deebe8",
+      "tail": "The files belonging to this database system will be owned by user \"runner\".\nThis user must also own the server process.\n\nThe database cluster will be initialized with locale \"C\".\nThe default text search configuration will be set to \"english\".\n\nData page checksums are disabled.\n\ncreating directory /home/runner/work/_temp/cf-pg-owned-37047075696/data ... ok\ncreating subdirectories ... ok\nselecting dynamic shared memory implementation ... posix\nselecting default max_connections ... 100\nselecting default shared_buffers ... 128MB\nselecting default time zone ... Etc/UTC\ncreating configuration files ... ok\nrunning bootstrap script ... ok\nperforming post-bootstrap initialization ... ok\nsyncing data to disk ... ok\n"
+    },
+    {
+      "stage": "createdb",
+      "argv": [
+        "/home/runner/work/_temp/cf-pg-owned-37047075696/prefix/bin/createdb",
+        "-h",
+        "/home/runner/work/_temp/cf-pg-owned-37047075696/socket",
+        "-p",
+        "33499",
+        "-U",
+        "postgres",
+        "costflow_shadow"
+      ],
+      "returncode": 0,
+      "seconds": 0.07,
+      "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "tail": ""
+    },
+    {
+      "stage": "synthetic_sql",
+      "argv": [
+        "/home/runner/work/_temp/cf-pg-owned-37047075696/prefix/bin/psql",
+        "-X",
+        "-q",
+        "-A",
+        "-t",
+        "-v",
+        "ON_ERROR_STOP=1",
+        "-h",
+        "/home/runner/work/_temp/cf-pg-owned-37047075696/socket",
+        "-p",
+        "33499",
+        "-U",
+        "postgres",
+        "-d",
+        "costflow_shadow"
+      ],
+      "returncode": 0,
+      "seconds": 0.04,
+      "log_sha256": "76ea7c92e3ec691b7e943f6caebdad6d4dc774b0df80b272044bce3db28a60f6",
+      "tail": "150008\ncostflow_shadow|postgres\nba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\nt\nsynthetic\nt\n"
+    }
+  ],
+  "prerequisites": {
+    "gcc": "gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
+    "make": "GNU Make 4.3",
+    "perl": "This is perl 5, version 38, subversion 2 (v5.38.2) built for x86_64-linux-gnu-thread-multi",
+    "openssl": "3.0.13",
+    "zlib": "1.3",
+    "source_distribution": "release package: pregenerated parsers; no Flex/Bison required",
+    "optional_disabled": [
+      "readline",
+      "ICU",
+      "LDAP",
+      "PAM",
+      "LLVM",
+      "PL/Python"
+    ]
+  },
+  "archive_bytes": 23119460,
+  "configure_flags": [
+    "--prefix=/home/runner/work/_temp/cf-pg-owned-37047075696/prefix",
+    "--without-readline",
+    "--with-openssl"
+  ],
+  "binary_sha256": {
+    "postgres": "211d05f19011f15bc9703c0f24e3ebbb523bec05aa7e7f3135e49f45f5c4a1a0",
+    "initdb": "ba0c76c9d5c1557eabef5089fc0409651ef2b524847b38197f922fbe3a99f646",
+    "pg_ctl": "66f97df75b1efd5659b7bb5e34bca2bfec14b5e5c13955ab8538db3509fd22b5",
+    "psql": "793a1a1802a757110d771ae33dd9cdb23508ec9e6ec61650956aad2138f2f560"
+  },
+  "database": {
+    "data": "/home/runner/work/_temp/cf-pg-owned-37047075696/data",
+    "port": 33499,
+    "bind": "127.0.0.1",
+    "host_auth": "reject",
+    "pid": 12194,
+    "foreground": true,
+    "proc_start_ticks": "24598"
+  },
+  "runtime_checks": [
+    "exact_pg15_8_binary",
+    "synthetic_initdb",
+    "owned_pid_executable_data",
+    "sole_ipv4_loopback_listener",
+    "server_version_num_150008",
+    "synthetic_database_identity",
+    "pgcrypto_sha256",
+    "builtin_uuid",
+    "auth_schema_sql_persistence",
+    "auth_role_no_elevated_flags"
+  ],
+  "postgres_stopped": true,
+  "owned_processes_absent": true,
+  "owned_process_groups_absent": true,
+  "owned_detached_processes_absent": true,
+  "observed_owned_process_count": 6,
+  "cleanup": {
+    "complete": true,
+    "files": 12177,
+    "directories": 687,
+    "literal_deletion_manifest_sha256": "2a7dc99e3c2c1321918d3eb526f4e6d7a427f575be05052fdb19ff965206a038",
+    "task_absent": true
+  },
+  "seconds": 213.6
+}

@@ -1,0 +1,163 @@
+{
+  "schema": "costflow.shipping_observation_dispatch_plan.v2",
+  "status": "offline-prepared-not-installed-not-dispatched",
+  "controls": {
+    "acquisition_entrypoint": "scripts/cloud_release_assets.py",
+    "commit": "32d1aaf99743b2e4513363893ab92ad80c6cb7b6",
+    "entrypoint": "scripts/cloud_windows_acceptance.py",
+    "material_commit_may_advance_without_repinning_controls": true,
+    "qualification_scope": "shipping-observation",
+    "ref": "refs/heads/cloud/windows-payload-functional-controls-20261006",
+    "repository": "justintanghx/CostFlow",
+    "tree": "09a79782d6e348b6f64731b0e193c8e5777b64b8"
+  },
+  "frozen_existing_inputs": {
+    "Signing_attempt": 1,
+    "Signing_commit": "babb3fda020b33530317882a6459a8e2d353383e",
+    "Signing_repository": "justintanghx/CostFlow-Signing",
+    "Signing_run_id": 37449626136,
+    "artifact": {
+      "archive_bytes": 186898300,
+      "artifact_id": 11406935685,
+      "artifact_name": "costflow-fixed-signed-11387335504-37449626136",
+      "creation_utc": "2026-10-06T10:29:01Z",
+      "expired_at_usage_check": false,
+      "expiry_utc": "2026-10-07T10:28:57Z",
+      "last_update_utc": "2026-10-06T10:29:01Z",
+      "observed_creation_to_expiry_seconds": 86396.0,
+      "retention_days": 1,
+      "verified_download_sha256": "266ece23a8bb80125691c0f407f64b3d6d0e2e997cea1c1a378aedee0b3d1c32"
+    },
+    "baseline_assets": [
+      {
+        "asset_id": 598034903,
+        "bytes": 184105920,
+        "name": "CostFlow-win-Setup-2.4.6.exe",
+        "sha256": "dce2316f36870ea002a5e7bd7c7b375ca763c6c2d08f88c91df766a58f58a001"
+      },
+      {
+        "asset_id": 598034912,
+        "bytes": 179636019,
+        "name": "CostFlow-2.4.6-1666f93cd34c-full.nupkg",
+        "sha256": "1666f93cd34c6aa7de09b2015dfc7625070e8f20791faa0d96bbfe4c65f9b814"
+      }
+    ],
+    "baseline_release_id": 399073136,
+    "baseline_source": "095e488d85ac9c5540d8383992054922af42d2c0",
+    "inputs_downloaded_here": false,
+    "owner_binding_raw_sha256": "59128844693cc764d4daa3945034f4b74b61e6b39d0135ce089942a2a42082c8",
+    "payload_canonical_sha256": "f1674e089bdfb9221563cfb7f3631fd7e61cd53ed334bb1617ec4803ff45fb83",
+    "payload_file_bytes": 421705442,
+    "payload_file_count": 3106,
+    "product_source": {
+      "commit": "be96ac2128ad6cb3553d969e201a1de88d501ae5",
+      "lock_manifest_sha256": "0cdf6ccf7022ca3345ab4d28c58c3aac7596ae4ec41f69bfc7c65c3523475f01",
+      "python": "3.13.7",
+      "release_version": "2.4.7-rc.1",
+      "tree": "c4ad329de3aba79d2972c484eba53dbb10407a09"
+    },
+    "receipt_canonical_sha256": "13774dfabf4e6386adf390d61ab008823d1f5f9837255ebd7725896109f08420",
+    "receipt_count": 13,
+    "signed_executable": {
+      "bytes": 30113304,
+      "path": "CostFlow.exe",
+      "sha256": "7ff5f9db4a627d733cc8497e6bcdd752be4df6b8bde78ab676d1f444e1c6ed28"
+    },
+    "signed_payload_rebuilt_or_resigned": false,
+    "signed_target_count": 1,
+    "transport": {
+      "format": "github-outer-zip-with-one-inner-zip",
+      "inner_archive_bytes": 186898136,
+      "inner_archive_sha256": "967dfa1f5e345f8abf9cd793e367bb3e0ca3cc9d4acfaa35297574f86ce2cf0a",
+      "inner_payload_directory": "payload/",
+      "inner_success_receipt_names": [
+        "approval.json",
+        "authority.json",
+        "context.json",
+        "normalized-input.json",
+        "private-diagnostic.json",
+        "readback.json",
+        "request-policy.json",
+        "request.json",
+        "result.json",
+        "root-result.json",
+        "supervisor.json",
+        "synthetic-profile.json",
+        "unsigned-manifest.json"
+      ],
+      "outer_exact_members": [
+        "costflow-fixed-result.zip"
+      ]
+    },
+    "vpk_lock_path": "scripts/cloud_velopack_tool_lock.json"
+  },
+  "base": {
+    "commit": "181cc0703fece4a6dbe187c068a3945497b437bc",
+    "tree": "7e41ee01d2d6cf33d8513e2038b8bdfe5fd8d9ae"
+  },
+  "template": {
+    "path": "scripts/qa/shipping-observation/signing-shipping-dispatch-only.yml",
+    "destination_repository": "justintanghx/CostFlow-Signing",
+    "destination_path": ".github/workflows/cloud-signing-prepared.yml",
+    "registered_workflow_id": 373900761,
+    "sha256": "f4aa8b639f4f00cf227f5ffbf88152e751f6fc4ec562d1acdd7013c62bdd8cda",
+    "bytes": 17166,
+    "ref_type": "branch",
+    "ref_name": "qa-shipping-observed-unqualified-20261006-v1",
+    "ref": "refs/heads/qa-shipping-observed-unqualified-20261006-v1"
+  },
+  "admission_engine": {
+    "path": "scripts/cloud_shipping_admission.py",
+    "sha256": "79859ff8ad00e7f62dd2c2d939ea80f2520f95bdd3ae2e19ed4085bb16d284bd",
+    "bytes": 5963
+  },
+  "admission_policy": {
+    "schema": "costflow.shipping_admission_policy.v1",
+    "maximum_bytes": 8192,
+    "maximum_age_seconds": 300,
+    "artifact_reserve_bytes": 2097152,
+    "artifact_expiry_utc": "2026-10-07T10:28:57Z",
+    "owner_login": "justintanghx",
+    "observation_reservation_id": "qa-shipping-observed-unqualified-20261006-v1",
+    "existing_reservations_floor_units": 252.7,
+    "review_scope": "2026-10-06 shipping observation only; new campaign requires new review",
+    "fixed_fields": {
+      "artifact_cumulative_cap_bytes": 486539264,
+      "incremental_monetary_budget_usd": 0,
+      "observation_free_units_required": 40,
+      "observation_windows_minutes_cap": 20,
+      "old_signing_triggers_disjoint": true,
+      "owner_reviewed": true,
+      "schema": "costflow.shipping_observation_resource_admission.v2",
+      "signing_minutes_cap": 35,
+      "signing_minutes_reserved": 22,
+      "signing_minutes_used": 13,
+      "spending_hard_stop_usd": 0,
+      "official_billable_usd": 0,
+      "official_budget_usd": 0,
+      "official_stop_usage": "Yes",
+      "usage_source": "owner-official-usage-readback"
+    }
+  },
+  "dispatch_inputs": [
+    "resource_admission_json",
+    "resource_admission_sha256"
+  ],
+  "registration": "same ID/path/default-branch registration; branch input acceptance unproven; owner must approve one attempt",
+  "permissions": {
+    "control": [
+      "Signing Actions read/write",
+      "Signing Metadata read"
+    ],
+    "live_git_preflight": [
+      "Signing Contents read"
+    ],
+    "installation": "owner existing repository write authority; no Git-write credential passed to coordinator"
+  },
+  "owner_installation": "owner web UI creates one exact QA branch from verified main/base, then directly commits only prepared path; sole parent base; main and all old refs unchanged; no tag, PR or release",
+  "acceptance": {
+    "functional_passed": false,
+    "formal_trust_acceptance_qualified": false,
+    "release_qualified": false
+  }
+}

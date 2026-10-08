@@ -275,6 +275,82 @@ def test_apply_requires_exact_confirmation_before_creating_test_root(
     assert not inputs["test_root"].exists()
 
 
+@pytest.mark.parametrize("witness", ["setup", "image", "both"])
+@pytest.mark.parametrize("boundary", ["runner", "stored_receipt"])
+def test_upgrade_rejects_other_valid_baseline_signers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, witness: str, boundary: str,
+) -> None:
+    """Synthetic contracts: correct hashes and Valid alone cannot rotate signer."""
+    inputs = _fixture(tmp_path, monkeypatch)
+
+    def change_signer(evidence: dict[str, Any]) -> dict[str, Any]:
+        if witness in {"setup", "both"}:
+            evidence["baseline_setup"]["signer_thumbprint"] = "B" * 40
+        if witness in {"image", "both"}:
+            evidence["shipping_update"]["baseline_image"]["signer_thumbprint"] = "B" * 40
+        return evidence
+
+    if boundary == "runner":
+        with pytest.raises(canary.CanaryError, match="signer continuity mismatch"):
+            canary.run_canary(
+                **_run_kwargs(inputs), output_path=inputs["output"], apply=True,
+                confirmation=canary.APPLY_CONFIRMATION,
+                runner=lambda context: change_signer(_runner_evidence(context)),
+            )
+        assert not inputs["output"].exists()
+    else:
+        receipt = canary.run_canary(
+            **_run_kwargs(inputs), apply=True, confirmation=canary.APPLY_CONFIRMATION,
+            runner=_runner_evidence,
+        )
+        change_signer(receipt["runner_evidence"])
+        with pytest.raises(ValueError, match="signer continuity mismatch"):
+            canary.validate_shipping_canary_receipt(receipt, prepared=inputs["prepared"])
+
+
+def test_upgrade_signer_continuity_normalizes_thumbprint_case(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    inputs = _fixture(tmp_path, monkeypatch)
+
+    def lowercase_baseline(context: dict[str, Any]) -> dict[str, Any]:
+        evidence = _runner_evidence(context)
+        evidence["baseline_setup"]["signer_thumbprint"] = SIGNER.lower()
+        evidence["shipping_update"]["baseline_image"]["signer_thumbprint"] = SIGNER.lower()
+        return evidence
+
+    receipt = canary.run_canary(
+        **_run_kwargs(inputs), apply=True, confirmation=canary.APPLY_CONFIRMATION,
+        runner=lowercase_baseline,
+    )
+    canary.validate_shipping_canary_receipt(receipt, prepared=inputs["prepared"])
+
+
+def test_windows_signer_guards_precede_build_install_and_baseline_launch() -> None:
+    """Static ordering only; PowerShell/Authenticode remain Windows-unverified."""
+    release = (canary.ROOT / "scripts" / "release.ps1").read_text(encoding="utf-8-sig")
+    current_build = release.split("function Invoke-ProductRecoveryBuild {", 1)[1].split(
+        "if ($productRecoveryRelease) {", 1
+    )[0]
+    assert current_build.index("release baseline preflight failed") < current_build.index(
+        "$baselineSignature = Get-AuthenticodeSignature -LiteralPath $baselineExeTemp"
+    ) < current_build.index("baseline executable signer continuity mismatch") < current_build.index(
+        "python -m PyInstaller"
+    )
+    assert '$baselineSignature.Status -ne "Valid" -or' in current_build
+    assert "$baselineSignature.SignerCertificate.Thumbprint -ne $thumbprint" in current_build
+    assert "$baselineEntries.Count -ne 1 -or $baselineEntries[0].Length -le 0" in current_build
+    powershell = canary._SANDBOX_POWERSHELL
+    assert powershell.index("baseline Setup signer continuity mismatch") < powershell.index(
+        "$setupProcess = Start-Process"
+    )
+    assert powershell.index("baseline executable signer continuity mismatch") < powershell.index(
+        "$baselineProcess = Start-Process"
+    )
+    assert "$setupSignature.SignerCertificate.Thumbprint -ne [string]$canaryInput.signer_thumbprint" in powershell
+    assert "$baselineSignature.SignerCertificate.Thumbprint -ne $setupSignature.SignerCertificate.Thumbprint" in powershell
+
+
 def test_successful_runner_emits_tail_compatible_receipt(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -730,6 +806,7 @@ def test_sandbox_appx_launcher_exit_keeps_waiting_for_its_exact_remote_session(
     other = {**own, "pid": 5678, "command_line": subprocess.list2cmdline([remote_exe, str(tmp_path / "other.wsb")])}
     sessions = [own, other]
     stopped = []
+    monkeypatch.setattr(canary, "sys", SimpleNamespace(platform="win32"))
     monkeypatch.setattr(canary, "DEFAULT_SANDBOX_EXE", inputs["updater"])
     monkeypatch.setattr(canary.subprocess, "Popen", lambda *_a, **_kw: SimpleNamespace(
         poll=lambda: 0, wait=lambda **_kw: 0,
@@ -769,6 +846,7 @@ def test_sandbox_timeout_closes_only_the_matching_config_session(
     sessions = [own, other]
     stopped = []
     ticks = [0.0]
+    monkeypatch.setattr(canary, "sys", SimpleNamespace(platform="win32"))
     monkeypatch.setattr(canary, "DEFAULT_SANDBOX_EXE", inputs["updater"])
     monkeypatch.setattr(canary.subprocess, "Popen", lambda *_a, **_kw: SimpleNamespace(poll=lambda: 0, wait=lambda **_kw: 0))
     monkeypatch.setattr(canary.time, "monotonic", lambda: ticks[0])

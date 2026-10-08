@@ -1,0 +1,163 @@
+{
+  "schema": "costflow.owner_forwarded_v3_partial_observation.v1",
+  "provenance": {
+    "kind": "parent_forwarded_owner_result",
+    "event_id": "Sentinel_6752a60c89b88191bb1a48f990db5565",
+    "observed_at": "2026-10-03T13:33:13Z",
+    "received_at_precision": "minute",
+    "received_at": "2026-10-03T13:34Z",
+    "representation": "sanitized normalization of facts forwarded by parent; not a verbatim console transcript",
+    "independent_cloud_response_or_console_obtained": false,
+    "cleanup_independently_reverified": false,
+    "instance_identity_independently_observed": false,
+    "intended_owner_selected_instance_id": "lhins-aj1j9uqu",
+    "workstream_invoked_server": false
+  },
+  "binding": {
+    "prepared_commit": "9bff9acbd7f72ecd2319ddaaf7612fbe744312a2",
+    "prepared_tree": "36916a3edb83a0f1195c620af7183720ea0c60f8",
+    "reported_probe_sha256": "1beb99571918d13d5e7f1c717c03f5e802857533eabe6f68596f53f1608d56ec",
+    "probe_repository_path": "scripts/ops_backup_metadata_v3.py",
+    "prepared_probe_bytes": 42429,
+    "prepared_package_sha256": "58c4a486accc65fa2b9af7f91780e342fe272437044119e0f8bdff88f9bbc48e",
+    "prepared_package_bytes": 64448,
+    "prepared_scope_sha256": "daa2c83480136938ac333ffab56b762ae6cf9f8a029e720a174c08a6520e01b5",
+    "probe_hash_matches_prepared_bytes": true,
+    "executed_package_hash_independently_reported": false,
+    "prepared_package_hash_is_not_an_execution_observation": true,
+    "owner_v3_execution_approval_consumed": true,
+    "future_server_or_remote_execution_approved": false
+  },
+  "reported_observation": {
+    "delivery_schema": "costflow.local_backup_metadata_delivery.v3",
+    "probe_schema": "costflow.local_backup_metadata.v3",
+    "status": "partial_observation",
+    "errors_reported": [],
+    "coverage": "unknown",
+    "output_detail_truncated": false,
+    "scripts": [
+      {
+        "path": "/opt/costflow/backup.sh",
+        "owner_class_reported": "root",
+        "mode": "0755",
+        "sha256": "67892ba789ed7bb5a8d7db828f7f913888ccc8c970de6d3a0289626022df6621",
+        "declared_backup_root": "/opt/costflow/backups"
+      },
+      {
+        "path": "/opt/costflow/onedrive-upload.sh",
+        "owner_class_reported": "root",
+        "mode": "0755",
+        "sha256": "3af85ba4f7821de4967ffb20970d1338c33491fe7ac5c0019165bf40935aac75",
+        "declared_remote": "onedrive:CostFlowBackups",
+        "declared_config": "/home/ubuntu/.config/rclone/rclone.conf",
+        "effective_job_route_verified": false
+      },
+      {
+        "path": "/home/ubuntu/cf-backup.sh",
+        "owner_class_reported": "ubuntu",
+        "mode": "0755",
+        "sha256": "aa1c41a3d8071000eefcbb2d361135925fd9c0a496e0d1b745fb31fe868e5c08"
+      }
+    ],
+    "config": {
+      "path": "/home/ubuntu/.config/rclone/rclone.conf",
+      "uid": 0,
+      "gid": 1000,
+      "mode": "0600",
+      "selected_alias": "onedrive",
+      "selected_backend_type": "onedrive",
+      "encrypted_configuration": false,
+      "credential_values_returned": false,
+      "credential_values_used_for_authentication": false,
+      "bounded_config_bytes_read_for_allowlisted_alias_type": true,
+      "token_fields_decoded": false,
+      "rclone_version_or_binary_hash_observed": false,
+      "drive_id_region_endpoint_overrides_observed": false
+    },
+    "user_cron": {
+      "content_read": false,
+      "parent_uid": 0,
+      "parent_gid": 112,
+      "parent_mode": "1730",
+      "root_leaf_mode": "0600",
+      "ubuntu_leaf_mode": "0600",
+      "job_routing_complete": false
+    },
+    "backup_directories": [
+      {
+        "directory": "/home/ubuntu/backups",
+        "entries_scanned": 6,
+        "matching_artifacts": 1,
+        "latest_artifacts": [
+          {
+            "name": "costflow-20261003-030001.sql.zst",
+            "bytes": 173417146,
+            "mtime": "2026-10-02T19:01:38Z",
+            "uid": 1000,
+            "mode": "0664",
+            "flags": ["untrusted_stat_only", "not_atomic_snapshot", "group_or_other_writable"]
+          }
+        ]
+      },
+      {
+        "directory": "/opt/costflow/backups/daily",
+        "entries_scanned": 1,
+        "matching_artifacts": 1,
+        "latest_artifacts": [
+          {
+            "name": "costflow-20261003.dump.zst",
+            "bytes": 174699150,
+            "mtime": "2026-10-02T16:01:07Z",
+            "owner_class_reported": "root",
+            "mode": "0644",
+            "flags": ["untrusted_stat_only", "not_atomic_snapshot"]
+          }
+        ]
+      },
+      {
+        "directory": "/opt/costflow/backups/hourly",
+        "entries_scanned": 2,
+        "matching_artifacts": 2,
+        "latest_artifacts": [
+          {
+            "name": "costflow-20261003-210001.dump.zst",
+            "bytes": 174718766,
+            "mtime": "2026-10-03T13:01:10Z",
+            "flags": ["untrusted_stat_only", "not_atomic_snapshot"]
+          },
+          {
+            "name": "costflow-20261003-200001.dump.zst",
+            "bytes": 174708053,
+            "mtime": "2026-10-03T12:01:07Z",
+            "flags": ["untrusted_stat_only", "not_atomic_snapshot"]
+          }
+        ]
+      }
+    ],
+    "all_checksum_sidecars_reported_absent": true,
+    "dump_contents_read": false,
+    "sidecar_contents_read": false,
+    "full_artifact_hash_verified": false,
+    "capture_completion_verified": false,
+    "remote_access_performed": false,
+    "transfer_performed": false,
+    "private_destination_verified": false,
+    "production_restore_accepted": false,
+    "entries_scanned": 9,
+    "text_bytes_read": 4105,
+    "cleanup": {
+      "probe": "removed_owned_file",
+      "directory": "removed_owned_directory",
+      "upload": "preserved_fresh_upload"
+    }
+  },
+  "normalization_limits": [
+    "No unforwarded inode, group, owner, stat-pair or installed runtime details were invented.",
+    "Flags here retain the reviewed meaning of stat-only observations; they are not a reconstructed raw result.",
+    "Config metadata extraction reads bounded file bytes and discards credential fields; it is not a claim that credential-bearing bytes never entered memory.",
+    "No raw config, token, dump, cron, endpoint, account identity or remote metadata is archived.",
+    "No-error partial_observation does not prove freshness, consistency, complete coverage, installed job routing or recoverability.",
+    "A filename date and mtime are not a backup capture completion time.",
+    "The delivery wrapper created and removed its own root-private staging; local-only probe scope does not mean the entire owner action made zero writes."
+  ]
+}

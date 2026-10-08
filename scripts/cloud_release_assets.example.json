@@ -1,0 +1,38 @@
+{
+  "schema": "costflow.cloud_release_assets.v1",
+  "ready": false,
+  "repository": "justintanghx/CostFlow",
+  "source": {
+    "commit": "",
+    "tree": ""
+  },
+  "assets": [
+    {
+      "asset_id": 597830626,
+      "release_id": 399001741,
+      "tag": "v2.4.5",
+      "source_sha": "336b9983e44f358c4497cf3879104ee278a688bf",
+      "name": "CostFlow-2.4.5-cc104445ebf9-delta.nupkg",
+      "bytes": 1555570,
+      "sha256": "cc104445ebf943bd09548ab755328b5b42b52504a3a4100a22f9f9249613a5ae"
+    },
+    {
+      "asset_id": 597402411,
+      "release_id": 398856699,
+      "tag": "v2.4.4",
+      "source_sha": "fe1c1d3d5046abc653b5dee7af5b77a6c87ea2bc",
+      "name": "CostFlow-2.4.4-64e904f09cdf-full.nupkg",
+      "bytes": 179632019,
+      "sha256": "64e904f09cdfe28910886f9fe0649b0c58b5bdf811c0d6c3e8066e4e7897f213"
+    },
+    {
+      "asset_id": 597402415,
+      "release_id": 398856699,
+      "tag": "v2.4.4",
+      "source_sha": "fe1c1d3d5046abc653b5dee7af5b77a6c87ea2bc",
+      "name": "CostFlow-win-Setup-2.4.4.exe",
+      "bytes": 184101920,
+      "sha256": "d5ab07af7fd3193ec98c085751b8cad99c46efa9a9d796923d27cfec98e4b11a"
+    }
+  ]
+}

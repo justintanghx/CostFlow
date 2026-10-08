@@ -31,6 +31,9 @@ from urllib.parse import urlsplit
 
 PLAN_SCHEMA = "costflow.signed_gui_acceptance.plan.v1"
 PROCESS_RECEIPT_SCHEMA = "costflow.signed_gui_process_receipt.v1"
+CURRENT_PLAN_SCHEMA = "costflow.signed_gui_acceptance.plan.v2"
+CURRENT_PROCESS_RECEIPT_SCHEMA = "costflow.signed_gui_process_receipt.v2"
+CURRENT_RELEASE_VERSION = "2.4.6"
 CANDIDATE_SCHEMA = "costflow.product_candidate_behavior.report.v1"
 ENTRY_INVENTORY_SCHEMA = "costflow.product_behavior_entry_inventory.v1"
 RUNTIME_MANIFEST_SCHEMA = "costflow.product_behavior_runtime_required.v1"
@@ -220,7 +223,9 @@ def _json_object(path: Path, *, label: str) -> dict[str, Any]:
     return payload
 
 
-def _normalized_binding(value: Any, *, label: str) -> dict[str, str]:
+def _normalized_binding(
+    value: Any, *, label: str, release_version: str = RELEASE_VERSION
+) -> dict[str, str]:
     if not isinstance(value, Mapping):
         raise SignedGuiAcceptanceError(f"{label}_missing")
     binding = {field: str(value.get(field) or "").strip() for field in RELEASE_BINDING_FIELDS}
@@ -228,7 +233,7 @@ def _normalized_binding(value: Any, *, label: str) -> dict[str, str]:
     binding["tree"] = binding["tree"].lower()
     for field in RELEASE_BINDING_FIELDS[4:]:
         binding[field] = binding[field].lower()
-    if binding["release_version"] != RELEASE_VERSION:
+    if release_version not in {RELEASE_VERSION, CURRENT_RELEASE_VERSION} or binding["release_version"] != release_version:
         raise SignedGuiAcceptanceError(f"{label}_release_version_invalid")
     if not _HEX40.fullmatch(binding["commit"]):
         raise SignedGuiAcceptanceError(f"{label}_commit_invalid")
@@ -265,6 +270,54 @@ def _validated_descriptor(value: Any, *, label: str) -> tuple[dict[str, Any], di
         raise SignedGuiAcceptanceError(f"{label}_sha256_mismatch")
     descriptor = {"path": str(path), "size": actual_size, "sha256": actual_sha}
     return descriptor, _json_object(path, label=label)
+
+
+def load_current_signed_gui_binding(
+    *, signed_build_path: Path, business_scenario_path: Path,
+    business_gate_path: Path, expected_source: Mapping[str, str],
+) -> dict[str, Any]:
+    """Reopen the signed asset set and executed BUSINESS inputs for 2.4.6.
+
+    This validates prerequisites only. The distinct unverified binding artifact
+    is never a substitute for an executed BUSINESS scenario and GREEN Gate.
+    """
+    from business_api.performance_evidence_binding import (
+        BusinessPerformanceBindingError,
+        load_business_performance_binding,
+    )
+    from scripts.release_226_tail import _validate_signed_build
+
+    try:
+        signed, source, assets, asset_set_sha256 = _validate_signed_build(signed_build_path)
+        if dict(expected_source) != {field: source[field] for field in ("commit", "tree")}:
+            raise SignedGuiAcceptanceError("current_signed_build_source_mismatch")
+        if signed["full_gate"]["status"] != "passed":
+            raise SignedGuiAcceptanceError("current_signed_build_full_gate_not_passed")
+        formal = load_business_performance_binding(
+            business_scenario_path, business_gate_path,
+            expected_release_version=CURRENT_RELEASE_VERSION, expected_source=expected_source,
+        )
+    except (BusinessPerformanceBindingError, ValueError, OSError) as exc:
+        if isinstance(exc, SignedGuiAcceptanceError):
+            raise
+        raise SignedGuiAcceptanceError(f"current_signed_gui_prerequisite_invalid:{exc}") from None
+    binding = _normalized_binding(
+        formal["binding"], label="current_business_binding", release_version=CURRENT_RELEASE_VERSION
+    )
+    if any(binding[field] != source[field] for field in source):
+        raise SignedGuiAcceptanceError("current_signed_build_business_source_mismatch")
+    evidence = formal["business_evidence"]
+    inputs = {}
+    for label, descriptor in (
+        ("signed_build", signed), ("business_scenario", evidence["scenario"]),
+        ("business_gate", evidence["gate"]),
+    ):
+        inputs[label] = {"path": descriptor["path"], "size": descriptor["bytes"], "sha256": descriptor["sha256"]}
+    return {
+        "binding": binding, "assets": assets, "signed_build": signed,
+        "asset_set_sha256": asset_set_sha256, "inputs": inputs,
+        "business_evidence": evidence,
+    }
 
 
 def _loopback_url(value: Any, *, label: str) -> str:
@@ -832,16 +885,43 @@ def load_plan(
         raise SignedGuiAcceptanceError("challenge_invalid")
     payload = _json_object(resolved, label="plan")
     _assert_no_inline_secrets(payload)
-    if payload.get("schema") != PLAN_SCHEMA:
+    schema = payload.get("schema")
+    versions = {PLAN_SCHEMA: RELEASE_VERSION, CURRENT_PLAN_SCHEMA: CURRENT_RELEASE_VERSION}
+    if schema not in versions:
         raise SignedGuiAcceptanceError("plan_schema_invalid")
-    if payload.get("release_version") != RELEASE_VERSION:
+    release_version = versions[schema]
+    if payload.get("release_version") != release_version:
         raise SignedGuiAcceptanceError("plan_release_version_invalid")
+    if bool(getattr(sys, "frozen", False)):
+        from costflow import __version__
+
+        if __version__ != release_version:
+            raise SignedGuiAcceptanceError(
+                "current_packaged_version_mismatch"
+                if schema == CURRENT_PLAN_SCHEMA else "historical_packaged_version_mismatch"
+            )
     if (
         str(payload.get("challenge_sha256") or "").strip().lower()
         != hashlib.sha256(clean_challenge.encode("ascii")).hexdigest()
     ):
         raise SignedGuiAcceptanceError("challenge_binding_mismatch")
-    binding = _normalized_binding(payload.get("binding"), label="plan_binding")
+    binding = _normalized_binding(payload.get("binding"), label="plan_binding", release_version=release_version)
+    if schema == CURRENT_PLAN_SCHEMA:
+        current_inputs = payload.get("current_candidate_inputs")
+        if not isinstance(current_inputs, Mapping) or set(current_inputs) != {"signed_build", "business_scenario", "business_gate"}:
+            raise SignedGuiAcceptanceError("current_candidate_inputs_incomplete")
+        current_paths = {}
+        for label, descriptor in current_inputs.items():
+            actual, _ = _validated_descriptor(descriptor, label=f"current_{label}")
+            current_paths[label] = Path(actual["path"])
+        current = load_current_signed_gui_binding(
+            signed_build_path=current_paths["signed_build"],
+            business_scenario_path=current_paths["business_scenario"],
+            business_gate_path=current_paths["business_gate"],
+            expected_source={field: binding[field] for field in ("commit", "tree")},
+        )
+        if current["binding"] != binding:
+            raise SignedGuiAcceptanceError("current_business_binding_mismatch")
 
     endpoint_raw = payload.get("candidate_endpoint")
     if not isinstance(endpoint_raw, Mapping):
@@ -898,12 +978,22 @@ def load_plan(
         or candidate.get("evidence_type") != "candidate_behavior"
         or candidate.get("status") != "GREEN"
         or candidate.get("candidate_behavior_ready") is not True
+        or candidate.get("execution_performed") is False
+        or str(candidate.get("acceptance_status") or "").casefold() == "unverified"
+        or str(candidate.get("terminal_status") or "").casefold() == "unverified"
     ):
         raise SignedGuiAcceptanceError("candidate_behavior_not_green")
+    if schema == CURRENT_PLAN_SCHEMA and (
+        candidate.get("ready") is not True
+        or candidate.get("release_version") != release_version
+        or candidate.get("business_evidence") != current["business_evidence"]
+    ):
+        raise SignedGuiAcceptanceError("current_candidate_business_evidence_mismatch")
     if (
         _normalized_binding(
             candidate.get("release_binding"),
             label="candidate_behavior_binding",
+            release_version=release_version,
         )
         != binding
     ):
@@ -2274,8 +2364,8 @@ def _process_receipt(
     }
     challenge_response = _canonical_sha256(response_payload)
     return {
-        "schema": PROCESS_RECEIPT_SCHEMA,
-        "release_version": RELEASE_VERSION,
+        "schema": CURRENT_PROCESS_RECEIPT_SCHEMA if plan.binding["release_version"] == CURRENT_RELEASE_VERSION else PROCESS_RECEIPT_SCHEMA,
+        "release_version": plan.binding["release_version"],
         "ready": True,
         "binding": dict(plan.binding),
         "challenge": plan.challenge,

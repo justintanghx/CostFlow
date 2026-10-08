@@ -1,0 +1,109 @@
+{
+  "actions_mutations_by_D": 0,
+  "billing_ledger_mutations": 0,
+  "changed_code_scope": [
+    "private current-protocol owned user/session binding after retained TLS readbacks",
+    "strict scoped SQL plus all-column two-seed unchanged guard and exact total3",
+    "unchanged canonical Admin schema reapplied only in newly created owned synthetic database",
+    "actual session INSERT denial/revocation UPDATE/expected RLS policy guard",
+    "fixed bounded public SQL counts/boolean reducer and final summary whitelist",
+    "new strict unit failures and same native PG worker/retention negatives",
+    "construction source tuple binding only"
+  ],
+  "controller_commit": "fa50699e0ab06f03dfe846b0d2e537a167ba30d2",
+  "controller_tree": "86ca87ffc9ca9dffd833cc36d02180d9dd367229",
+  "current_barriers": [
+    "new exact-tuple independent review",
+    "fresh source-bound budget and separate owner decision for any hosted full run",
+    "full native ten-service terminal qualification",
+    "owner-selected no-added-cost secure offhost backup destination/access and real production restore/deploy prerequisites"
+  ],
+  "evidence_files": {
+    "README.md": {
+      "bytes": 12306,
+      "sha256": "5a7d105e4f6078f31b6e06b989db903f9d3b533801e82ff137cf78fe2fb95cc7"
+    },
+    "archived-fixture-cleanup.json": {
+      "bytes": 1159,
+      "sha256": "a275171608c12099a60d2933e5eeaf13149f36606d58804c12272a53b1ae3957"
+    },
+    "construction-bindings.json": {
+      "bytes": 28625,
+      "sha256": "40514fab93a42585ed330912b80f253b0aedee933f15220af8bd93c3cec4988a"
+    },
+    "construction-junit.xml": {
+      "bytes": 10566,
+      "sha256": "62d7c7cd6d6e2fa2e3747ed73e54d4628b500c54fc2c0f220eba9a31d23f11fb"
+    },
+    "costflow-admin-sql-control-20261006.py": {
+      "bytes": 13268,
+      "sha256": "aa79da360693c4199aaf86f238c72a0d245139bdfd04c3f0cabb26b425d96e38"
+    },
+    "costflow-run37405593456-admin-sql-control.json": {
+      "bytes": 5514,
+      "sha256": "00f3098dd84c4557f20bcc87a69f3d3fa594a65cb0914d3771a16fd22511bd7d"
+    },
+    "costflow-run37405593456-root-cause.json": {
+      "bytes": 5275,
+      "sha256": "376c5cbaba45bc3d44e8b6d5b1d8454a51990339b5b584796e3d65e8138ddc03"
+    },
+    "costflow-run37405593456-summary.json": {
+      "bytes": 22610,
+      "sha256": "6441fe444d42ce78675927f2688945cb47a6b3289d5cfcfa60c9a320d185239a"
+    },
+    "diagnostics-junit.xml": {
+      "bytes": 9626,
+      "sha256": "2fd02d87c130d12440e93da4a3574ec2b4ca5be6d42d0088a4260bcd90dac931"
+    },
+    "final-fixture-cleanup.json": {
+      "bytes": 942,
+      "sha256": "56c489843134ff0730d89edff5a75f281023cc36679d917959b7db3e1905459c"
+    },
+    "native-initial-harness-attempt.json": {
+      "bytes": 5165,
+      "sha256": "2da1ce6f22a3b68eab2d5e0ed82015bc687ff186b37eabdfdf6e0f3931621de8"
+    },
+    "native-session-scope-control.json": {
+      "bytes": 21054,
+      "sha256": "22a9a7b6e51f6614c8fb6edcad29481a4f38f58b881c6bdd0b1ab3870e7691a3"
+    },
+    "native-session-scope-reproduction.py": {
+      "bytes": 21453,
+      "sha256": "3ab1c820d31064673f1d6ee1e326dea8875e7f2049555b75fa67fd4d2a1018c4"
+    },
+    "run-readonly-audit.json": {
+      "bytes": 3670,
+      "sha256": "8f79b62b73dc5b4e80e5e7dc4168161f047a2036a26b25a1abca7549ab90bab2"
+    },
+    "source-junit.xml": {
+      "bytes": 47089,
+      "sha256": "0186a637cc0a9ab1dad74e29e94ff624dedce27329e2da0c5f5de81a6e86eb90"
+    },
+    "source-scope-audit.json": {
+      "bytes": 68494,
+      "sha256": "1581856d958f7e416b8a0f5ad0fdc1df991bc04f8470058782e33900bb00a613"
+    },
+    "validation.json": {
+      "bytes": 4627,
+      "sha256": "624dc8edad62e002aeb696e8b21a21949eb0a5d4a67f303dea654b0cb593c7d4"
+    }
+  },
+  "evidence_mode": "source-bound focused units and one corrected cached native PG SQL/handler control with modeled auth writes; no full GoTrue/MFA/TLS/ten-container rerun",
+  "evidence_ref": "prep/cloud-ten-session-scope-20261006",
+  "hosted_native_ten_service_and_production_recovery_qualified": false,
+  "immutable_code_ref": "prep/cloud-ten-session-scope-code-20261006",
+  "integration_main_refs_mutated_by_D": false,
+  "native_SQL_report_sha256": "22a9a7b6e51f6614c8fb6edcad29481a4f38f58b881c6bdd0b1ab3870e7691a3",
+  "native_negative_controls": 19,
+  "new_independent_review_completed": false,
+  "prior_C_worker_top_review_sha256": "689d720e108a7d3dd150a305aa466ac47f68d89f9db8082ebeb3511d0cd60031",
+  "prior_review_does_not_cover_new_tuple": true,
+  "runtime_byte_sha256": "695f061bf242e165de32c910a44d41ac6e8c2022e5063bcec7a5f64d1d44d55e",
+  "schema": "costflow.ten_service_session_scope_handoff.v1",
+  "server_production_calls": 0,
+  "source_commit": "a52d9a58a1aaabda60d3baecd1ee683e9a98545b",
+  "source_tree": "ddee455387315abc0f05b19237259abe5997b13e",
+  "status": "tested_and_published_code_awaiting_independent_review",
+  "tests_distinct": 326,
+  "tests_errors_failures_skipped": 0
+}

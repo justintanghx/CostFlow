@@ -1,0 +1,17 @@
+{
+  "activated_workflow_sha256": "5f1767b3719971ece340a7e56d87b40d41bf0f8a31d35d1b15cbc17ef6c321a2",
+  "activation_commit": "b803d33365b5723cfcfbbd1fac177510bafa397f",
+  "activation_diff_sha256": "8d8acc750018964523d923337372c170aac3a1f4bd95014e840c1f816151c51d",
+  "activation_ref": "refs/heads/cloud/same-host-components-qualify-20261004",
+  "activation_tree": "50c61878a7116acb27e1b16120eeea7003029a0c",
+  "changed_files": [
+    ".github/workflows/same-host-components-synthetic.yml"
+  ],
+  "expires_at": "2026-10-11T08:53:42.148521+00:00",
+  "parent_authorization_sha256": "f7b616fec80495099bbbe7b563cc5a76614bf0fd15d6f6d17c0a166d5edb1097",
+  "ref_created": true,
+  "run_attempt": 1,
+  "run_id": 37190411989,
+  "source_commit": "03adcbfe508fb9515005ac0a564813a2eaefb20e",
+  "source_tree": "c442c31bd4d927999975137b60720f9ed78ad6f1"
+}

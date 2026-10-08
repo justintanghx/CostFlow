@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       construction_sha:
-        description: Reviewed immutable cloud construction commit (40 hex)
+        description: Reviewed immutable construction and unprivileged unused SDK-content preparation (40 hex)
         required: true
         type: string
       source_sha:
@@ -95,6 +95,7 @@ jobs:
           PY
 
       - name: Check out immutable cloud construction code
+        id: control_checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           ref: ${{ inputs.construction_sha }}
@@ -103,6 +104,7 @@ jobs:
           persist-credentials: false
 
       - name: Check out immutable source separately
+        id: source_checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           ref: ${{ inputs.source_sha }}
@@ -111,6 +113,7 @@ jobs:
           persist-credentials: false
 
       - name: Canonical Python 3.13.7 without dependency cache
+        id: python_setup
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
         with:
           python-version: '3.13.7'
@@ -131,12 +134,33 @@ jobs:
           python -m pip install --disable-pip-version-check --no-cache-dir --only-binary=:all: \
             --index-url https://pypi.org/simple --retries 0 --timeout 15 \
             -r "$GITHUB_WORKSPACE/source/business_api/requirements.txt" pytest==8.4.2 psutil==7.0.0 packaging==25.0
+          echo 'CF_BOOTSTRAP_COMPLETED=true' >> "$GITHUB_ENV"
+
+      - name: Post-bootstrap capacity and unprivileged unused SDK contents
+        id: capacity
+        timeout-minutes: 2
+        shell: bash
+        run: |
+          python -B "$GITHUB_WORKSPACE/control/scripts/ten_service_cloud_ci.py" --prepare-capacity \
+            --source-dir "$GITHUB_WORKSPACE/source" \
+            --private-dir "$CF_PRIVATE_DIR" --public-dir "$CF_PUBLIC_DIR"
 
       - name: Serial exact-image acquisition and current-run ten-service closed loop
         id: rehearsal
         timeout-minutes: 20
         shell: bash
         run: |
+          python - <<'PY'
+          import json,os,pathlib
+          record=json.loads((pathlib.Path(os.environ['CF_PUBLIC_DIR'])/'summary.json').read_bytes())
+          assert record['status'] == 'prepared' and record['github_run_id'] == os.environ['GITHUB_RUN_ID']
+          cap=record['capacity_preparation']
+          assert cap['sdk_cleanup']['complete'] is True and cap.get('pending_children',0) == 0
+          assert cap['root_after_bytes'] >= 20*1024**3+64*1024**2
+          if cap['reclamation_required']:
+              assert cap['root_preserved'] is True and cap['capture_removed'] is True
+              assert cap['sdk_cleanup']['capture_absent'] is True
+          PY
           python -B "$GITHUB_WORKSPACE/control/scripts/ten_service_cloud_ci.py" --execute \
             --source-dir "$GITHUB_WORKSPACE/source" \
             --private-dir "$CF_PRIVATE_DIR" --public-dir "$CF_PUBLIC_DIR"
@@ -147,13 +171,22 @@ jobs:
         timeout-minutes: 2
         shell: bash
         env:
+          GATE_OUTCOME: ${{ steps.gate.outcome }}
+          CONTROL_CHECKOUT_OUTCOME: ${{ steps.control_checkout.outcome }}
+          SOURCE_CHECKOUT_OUTCOME: ${{ steps.source_checkout.outcome }}
+          PYTHON_SETUP_OUTCOME: ${{ steps.python_setup.outcome }}
+          CAPACITY_OUTCOME: ${{ steps.capacity.outcome }}
           BOOTSTRAP_OUTCOME: ${{ steps.bootstrap.outcome }}
           REHEARSAL_OUTCOME: ${{ steps.rehearsal.outcome }}
         run: |
           if [ -f "$GITHUB_WORKSPACE/control/scripts/ten_service_cloud_ci.py" ] && [ -n "${CF_PRIVATE_DIR:-}" ]; then
-            python -B "$GITHUB_WORKSPACE/control/scripts/ten_service_cloud_ci.py" --recover \
-              --source-dir "$GITHUB_WORKSPACE/source" --private-dir "$CF_PRIVATE_DIR" \
-              --public-dir "$CF_PUBLIC_DIR" || true
+            python3 -B "$GITHUB_WORKSPACE/control/scripts/ten_service_cloud_ci.py" --capacity-report \
+              --private-dir "$CF_PRIVATE_DIR" --public-dir "$CF_PUBLIC_DIR" || true
+            if [ "$REHEARSAL_OUTCOME" != skipped ]; then
+              python -B "$GITHUB_WORKSPACE/control/scripts/ten_service_cloud_ci.py" --recover \
+                --source-dir "$GITHUB_WORKSPACE/source" --private-dir "$CF_PRIVATE_DIR" \
+                --public-dir "$CF_PUBLIC_DIR" || true
+            fi
           fi
           python3 - <<'PY'
           import json, os, pathlib
@@ -166,9 +199,18 @@ jobs:
                 'code':'checkout_or_bootstrap_failed','native_ten_service_qualified':False})+'\n')
           record = json.loads(path.read_bytes())
           allowed = {'success','failure','cancelled','skipped',''}
-          outcomes = {k:os.environ[k] for k in ('BOOTSTRAP_OUTCOME','REHEARSAL_OUTCOME')}
+          outcomes = {k:os.environ[k] for k in ('GATE_OUTCOME','CONTROL_CHECKOUT_OUTCOME','SOURCE_CHECKOUT_OUTCOME',
+            'PYTHON_SETUP_OUTCOME','BOOTSTRAP_OUTCOME','CAPACITY_OUTCOME','REHEARSAL_OUTCOME')}
           assert all(v in allowed for v in outcomes.values())
           record['workflow_outcomes'] = outcomes
+          if record.get('code') in {'preflight_incomplete','checkout_or_bootstrap_failed'}:
+              phases = (('GATE_OUTCOME','hosted_and_budget_gate'),('CONTROL_CHECKOUT_OUTCOME','construction_checkout'),
+                ('SOURCE_CHECKOUT_OUTCOME','source_checkout'),('PYTHON_SETUP_OUTCOME','python_setup'),
+                ('BOOTSTRAP_OUTCOME','bootstrap'),('CAPACITY_OUTCOME','capacity_preparation'),
+                ('REHEARSAL_OUTCOME','current_ten_service_runtime'))
+              stage = next((stage for key,stage in phases if outcomes[key] != 'success'), 'workflow_finalization')
+              record['failed_stage'] = stage
+              record['code'] = stage + '_failed'
           if outcomes['REHEARSAL_OUTCOME'] != 'success':
               record['native_ten_service_qualified'] = False
               record['status'] = 'failed'
@@ -177,7 +219,7 @@ jobs:
           assert path.stat().st_size <= 65536
           PY
 
-      - name: Preserve only explicit sanitized summary for one day
+      - name: Preserve explicit sanitized summary for one day
         if: always() && steps.evidence.outcome == 'success'
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
@@ -185,7 +227,8 @@ jobs:
           retention-days: 1
           compression-level: 9
           if-no-files-found: error
-          path: ${{ runner.temp }}/costflow-ten-public/summary.json
+          path: |
+            ${{ runner.temp }}/costflow-ten-public/summary.json
 
       - name: Require terminal success after preserving diagnostics
         if: always() && steps.evidence.outcome == 'success'
@@ -196,4 +239,11 @@ jobs:
           record=json.loads((pathlib.Path(os.environ['RUNNER_TEMP'])/'costflow-ten-public/summary.json').read_bytes())
           assert record.get('status') == 'passed' and record.get('native_ten_service_qualified') is True
           assert record.get('cleanup',{}).get('complete') is True
+          assert set(record['workflow_outcomes'].values()) == {'success'}
+          cap = record['capacity_preparation']
+          assert cap['sdk_cleanup']['complete'] is True
+          assert cap['bootstrap_completed'] is True and cap['root_after_bytes'] >= 20*1024**3+64*1024**2
+          assert cap.get('pending_children',0) == 0
+          if cap['reclamation_required']:
+              assert cap['root_preserved'] is True and cap['capture_removed'] is True
           PY

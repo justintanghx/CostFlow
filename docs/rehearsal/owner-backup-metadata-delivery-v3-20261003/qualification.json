@@ -1,0 +1,164 @@
+{
+  "schema": "costflow.owner_backup_metadata_v3_proposal.v1",
+  "source_parent_commit": "06f54d93d9b2b90775b5b93cf9cb2d7d755bd001",
+  "v1_and_v2_approved_artifacts_unchanged": true,
+  "v2_approval_consumed": true,
+  "files": [
+    {
+      "path": "scripts/ops_backup_metadata_v3.py",
+      "bytes": 42429,
+      "sha256": "1beb99571918d13d5e7f1c717c03f5e802857533eabe6f68596f53f1608d56ec"
+    },
+    {
+      "path": "scripts/ops_backup_metadata_delivery_v3.py",
+      "bytes": 20823,
+      "sha256": "4661432afac68086fb519d564dc5bf090640a97dd23ed1dc6ec3bfbfd2412b1c"
+    },
+    {
+      "path": "tests/test_ops_backup_metadata_v3.py",
+      "bytes": 22488,
+      "sha256": "6c123b11725a3dafe6950c44e5e03a14ff5e77ead46fdc76df080466588f3270"
+    },
+    {
+      "path": "tests/test_ops_backup_metadata_delivery_v3.py",
+      "bytes": 24458,
+      "sha256": "29677968f99eff568c24b0f0dd5d48fd550b5a2f2ad627bddf960d9e8a8b28ef"
+    },
+    {
+      "path": "docs/RESTORE_PORTABILITY_PREPARATION.md",
+      "bytes": 68368,
+      "sha256": "7502b981be2cc8164443345bab31a46cdafa48db5002e2a821283c9bdabce422"
+    },
+    {
+      "path": "docs/ops_backup_metadata_owner_v3.scope.json",
+      "bytes": 8064,
+      "sha256": "daa2c83480136938ac333ffab56b762ae6cf9f8a029e720a174c08a6520e01b5"
+    },
+    {
+      "path": "docs/ops_backup_metadata_owner_v3.command.txt",
+      "bytes": 1570,
+      "sha256": "d59e28f2fc46f6ed73178359977540d4507974d028107f7629126fb2e5cb7047"
+    },
+    {
+      "path": "docs/CostFlow-\u672c\u673a\u5907\u4efd\u68c0\u67e5-V3-\u4fee\u8ba2\u65b9\u6848\u53ca\u4e00\u6b21\u6027\u64cd\u4f5c\u8bf4\u660e-20261003.txt",
+      "bytes": 4202,
+      "sha256": "f77bf1c5d0928a5eab7193a8d1007c55452ca84a682907db6085c656c7ba1d2e"
+    },
+    {
+      "path": "docs/rehearsal/owner-backup-metadata-delivery-v3-20261003/README.md",
+      "bytes": 8323,
+      "sha256": "8c4ddf6adcbb2bb14e36ebe4c47fa41564620660f0ae79f8b3b112162400b936"
+    },
+    {
+      "path": "docs/rehearsal/owner-backup-metadata-delivery-v3-20261003/costflow-backup-metadata-owner-v3-20261003.py",
+      "bytes": 64448,
+      "sha256": "58c4a486accc65fa2b9af7f91780e342fe272437044119e0f8bdff88f9bbc48e"
+    },
+    {
+      "path": "docs/rehearsal/owner-backup-metadata-delivery-v3-20261003/focused-tests.xml",
+      "bytes": 9366,
+      "sha256": "d9d8b00351ec5d1ec881cf8ef37e91fd97aa13b2b36d6d52fdff7018dafbc72b"
+    },
+    {
+      "path": "docs/rehearsal/owner-backup-metadata-delivery-v3-20261003/independent-review.json",
+      "bytes": 2578,
+      "sha256": "cf3cb724597bdea5a91cf7609e789f8a347b79019ebfc65702b8c5b28d5a38c3"
+    },
+    {
+      "path": "docs/rehearsal/owner-backup-metadata-delivery-v3-20261003/native-ubuntu310-tests.log",
+      "bytes": 5903,
+      "sha256": "5ff323ae8a984e19ea5db8e7550d6953e799a74e906bfe147d6acbd76dc30de4"
+    },
+    {
+      "path": "docs/rehearsal/owner-backup-metadata-delivery-v3-20261003/owner-forwarded-v2-receipt.json",
+      "bytes": 1766,
+      "sha256": "f17bf91c6d1c3665444bd94e8655dc1794388fc95ccf9f97601adb5b1321cc61"
+    },
+    {
+      "path": "docs/rehearsal/owner-backup-metadata-delivery-v3-20261003/ubuntu-test-environment.json",
+      "bytes": 6194,
+      "sha256": "e418295aba824cd954cdeaabd44f8f9e2be01b9a379dd23ea7c2263ebbc34735"
+    }
+  ],
+  "tests": {
+    "project_python": "3.13.7",
+    "passed_methods": 59,
+    "skipped_foreign_uid_method": 1,
+    "successful_subtests": 11,
+    "junit_cases": 71,
+    "failures": 0,
+    "errors": 0,
+    "seconds": 0.669,
+    "native_ubuntu_os": "22.04",
+    "native_python": "3.10.12",
+    "native_passed_methods": 60,
+    "native_skips": 0,
+    "native_uid_gid_fixtures": [
+      0,
+      1000,
+      112,
+      999
+    ]
+  },
+  "independent_review": {
+    "status": "passed",
+    "independent_native_checks_passed": 4,
+    "evidence_path": "docs/rehearsal/owner-backup-metadata-delivery-v3-20261003/independent-review.json"
+  },
+  "checks": {
+    "ruff_py310": "passed",
+    "format": "passed",
+    "immutable_embedded_source": "passed",
+    "scope_hashes": "passed",
+    "bash_syntax": "passed",
+    "documentation_consistency": "passed",
+    "git_diff_check": "passed",
+    "package_bytes": 64448,
+    "package_limit_unchanged": 65536,
+    "console_chunks": [
+      750,
+      820
+    ],
+    "stdout_limit_unchanged": 8192
+  },
+  "policy": {
+    "inner_and_outer_completed_status": "partial_observation",
+    "coverage": "unknown",
+    "mandatory_runtime_ancestor_code_config_trust_preserved": true,
+    "backup_and_sidecar_leafs_stat_only": true,
+    "optional_failures_explicit": true,
+    "nonregular_stat_sizes_excluded_from_regular_totals": true,
+    "stat_pairs_are_not_atomic_snapshot": true,
+    "global_resource_caps_mandatory": true,
+    "detail_omissions_explicit_and_warning_counts_retained": true
+  },
+  "operations": {
+    "production_server_invoked": false,
+    "production_retry": false,
+    "host_permission_changes": false,
+    "credentials_used_or_returned": false,
+    "new_keys_accounts_storage_spend": false,
+    "backup_body_read_transfer": false,
+    "ci_activated": false,
+    "integration_refs_modified": false,
+    "main_merged": false,
+    "library_v3_upload_attempted": false,
+    "v3_execution_approved": false
+  },
+  "qualification": {
+    "synthetic_metadata_delivery": true,
+    "live_host_preflight": false,
+    "production_backup_integrity": false,
+    "production_configuration_or_credentials": false,
+    "real_ten_container_data_restore": false,
+    "actual_private_offhost_destination": false
+  },
+  "pending": [
+    "parent acceptance of reviewed V3 proposal before owner prompt",
+    "exact ordered two-file Library delivery through working parent route",
+    "fresh V3 owner approval",
+    "owner-only single console execution and bounded partial receipt",
+    "existing private destination/encryption custody/retention decisions",
+    "real full-stack/data recovery qualification"
+  ]
+}

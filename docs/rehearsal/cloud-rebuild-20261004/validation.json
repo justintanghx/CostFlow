@@ -1,0 +1,656 @@
+{
+  "additional_contract_negatives": [
+    "Doctor rejects changed lock before reporting identity",
+    "Missing or wrong package version",
+    "Inactive platform requirement skipped correctly",
+    "Optional host SDK cannot enter application venv",
+    "pip conflict/timeout fixed sanitized failure"
+  ],
+  "checked_utc": "2026-10-04T22:43:44.293525+00:00",
+  "doctor": {
+    "dirty": false,
+    "head": "065608cf2fae3b1520f0d5d2d55d6dcf0ca8db55",
+    "lock_sha256": {
+      "cloud-build.lock": "bf8824b83da90e76b9bd4854d756d08ba3e85f934ffe13ca9ae529e83d500002",
+      "cloud-dev.lock": "f9b3e560dcd1f62a1ddde8c8f61447a1dd33944b3c9725b8a3e249fa19163477"
+    },
+    "packages": {
+      "anyio": "4.15.1",
+      "fastapi": "0.115.6",
+      "psycopg": "3.2.3",
+      "psycopg-pool": "3.3.3",
+      "pytest": "9.1.1",
+      "starlette": "0.41.3"
+    },
+    "platform": "linux",
+    "python": "3.13.7",
+    "release_qualified": false,
+    "required_python": "3.13.7",
+    "runtime": {
+      "active_locked_requirements": 113,
+      "lock_mismatches": 0,
+      "optional_tencent_sdk_in_application_venv": false,
+      "pip_check": "passed"
+    },
+    "scripts_sha256": {
+      "cloud_dev.py": "5eb10d026aaf1ee1aa85416834092f3bc3ef7718a88b81e65e86bbf1bd7bb964",
+      "cloud_workload.py": "128c876441ef4652543db352c9bc0dcb58c0fc35785da5be8f57e81d464e0bd5"
+    },
+    "source_content_sha256": "cc1597ea1598b0b8a6b0ddcfde4689017f8000e7091da9daf405482d6f910e6b",
+    "source_file_count": 2186,
+    "tree": "8822e92b4ef385f6b1f9933e9b7744f8fb3ea12a"
+  },
+  "exact_commands_and_results": [
+    {
+      "args": [
+        "/workspace/costflow-cloud-rebuild-20261004-evidence/clean-venv/bin/python",
+        "-B",
+        "scripts/cloud_dev.py",
+        "doctor"
+      ],
+      "cwd": "/workspace/costflow-cloud-rebuild-20261004-evidence/clean-checkout",
+      "exit_code": 0,
+      "seconds": 0.694,
+      "stage": "doctor",
+      "stderr_bytes": 444,
+      "stdout_bytes": 1109
+    },
+    {
+      "args": [
+        "/workspace/costflow-cloud-rebuild-20261004-evidence/clean-venv/bin/python",
+        "-B",
+        "scripts/cloud_dev.py",
+        "static"
+      ],
+      "cwd": "/workspace/costflow-cloud-rebuild-20261004-evidence/clean-checkout",
+      "exit_code": 0,
+      "seconds": 7.215,
+      "stage": "static",
+      "stderr_bytes": 0,
+      "stdout_bytes": 138
+    },
+    {
+      "args": [
+        "/workspace/costflow-cloud-rebuild-20261004-evidence/clean-venv/bin/python",
+        "-B",
+        "scripts/cloud_dev.py",
+        "smoke",
+        "--output",
+        "/workspace/costflow-cloud-rebuild-20261004-evidence/smoke"
+      ],
+      "cwd": "/workspace/costflow-cloud-rebuild-20261004-evidence/clean-checkout",
+      "exit_code": 0,
+      "seconds": 18.719,
+      "stage": "smoke",
+      "stderr_bytes": 1836,
+      "stdout_bytes": 988
+    },
+    {
+      "args": [
+        "/workspace/costflow-cloud-rebuild-20261004-evidence/clean-venv/bin/python",
+        "-B",
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_cloud_dev_contract.py",
+        "tests/test_cloud_environment_bootstrap.py",
+        "tests/test_cloud_unsigned_packaging.py",
+        "tests/test_fresh_cluster_ci.py",
+        "--junitxml=/workspace/costflow-cloud-rebuild-20261004-evidence/contracts.xml",
+        "--basetemp=/workspace/costflow-cloud-rebuild-20261004-evidence/contracts-material"
+      ],
+      "cwd": "/workspace/costflow-cloud-rebuild-20261004-evidence/clean-checkout",
+      "exit_code": 0,
+      "seconds": 3.277,
+      "stage": "contracts",
+      "stderr_bytes": 0,
+      "stdout_bytes": 271
+    },
+    {
+      "args": [
+        "/workspace/costflow-cloud-rebuild-20261004-evidence/clean-venv/bin/python",
+        "-B",
+        "scripts/cloud_dev.py",
+        "build-unsigned",
+        "--output",
+        "/workspace/costflow-cloud-rebuild-20261004-evidence/must-not-create-windows-build"
+      ],
+      "cwd": "/workspace/costflow-cloud-rebuild-20261004-evidence/clean-checkout",
+      "exit_code": 1,
+      "seconds": 0.083,
+      "stage": "linux-build-guard",
+      "stderr_bytes": 79,
+      "stdout_bytes": 0
+    },
+    {
+      "args": [
+        "python",
+        "-B",
+        "/workspace/CostFlow-Recovery-bootstrap-e7a82530.py",
+        "verify"
+      ],
+      "cwd": "/workspace/CostFlow-Recovery-task-e7a82530",
+      "exit_code": 0,
+      "seconds": 0.597,
+      "stage": "saved-e7-as-found-verify",
+      "stderr_bytes": 0,
+      "stdout_bytes": 985
+    }
+  ],
+  "execution_boundaries": {
+    "activation_refs_merged": false,
+    "existing_workflow_files_changed": false,
+    "main_changes": false,
+    "new_actions_dispatches": 0,
+    "new_cloud_resources": 0,
+    "new_signing_runs": 0,
+    "production_server_or_grant_changes": false,
+    "runtime_hash_locks_changed": false,
+    "secrets_read_or_changed": false,
+    "signing_connector_calls": 0,
+    "signing_policies_changed": false,
+    "signing_v3_installation": false,
+    "synthetic_native_qualifications_extended": false
+  },
+  "expired_signing_input": {
+    "artifact_id": "11285802911",
+    "consumed_by_this_task": false,
+    "future_required": "Fresh supported producer/artifact API availability and complete byte verification with current authority; never reuse expired input",
+    "live_metadata_readback_verified": false,
+    "metadata_read_route": "GitHub Fetch rejected direct artifact endpoint as unsupported; no alternate access or Signing call attempted",
+    "owner_reported_expired": true,
+    "recorded_expiry_utc": "2026-10-04T22:06:48Z"
+  },
+  "gates": {
+    "contracts": {
+      "bytes": 24412,
+      "errors": 0,
+      "failures": 0,
+      "passed": 161,
+      "path": "/workspace/costflow-cloud-rebuild-20261004-evidence/contracts.xml",
+      "seconds": 2.499,
+      "sha256": "84b33a3ac0e9e0d2468c7bab2ec23ef28b7c9b2ec325c156a5826a9759a5d4b4",
+      "skipped": 1,
+      "skipped_cases": [
+        {
+          "classname": "tests.test_cloud_dev_contract",
+          "name": "test_real_cloud_windows_dpapi_roundtrip",
+          "reason": "Real Windows DPAPI required"
+        }
+      ],
+      "started_utc": "2026-10-04T22:41:52.468712+00:00",
+      "tests": 162
+    },
+    "final_passed_total": 469,
+    "final_skipped_total": 1,
+    "focused": {
+      "bytes": 24408,
+      "errors": 0,
+      "failures": 0,
+      "passed": 161,
+      "path": "/workspace/costflow-cloud-rebuild-20261004-evidence/focused.xml",
+      "seconds": 2.685,
+      "sha256": "86cd73facddf5f9458479cda618d094f63ac6c3ebd745ba516126323408c9e87",
+      "skipped": 1,
+      "skipped_cases": [
+        {
+          "classname": "tests.test_cloud_dev_contract",
+          "name": "test_real_cloud_windows_dpapi_roundtrip",
+          "reason": "Real Windows DPAPI required"
+        }
+      ],
+      "started_utc": "2026-10-04T22:37:36.782217+00:00",
+      "tests": 162
+    },
+    "only_skip": "Real Windows DPAPI required",
+    "retained_full_product_windows_postgres_gate_qualified": false,
+    "smoke": {
+      "bytes": 45932,
+      "errors": 0,
+      "failures": 0,
+      "passed": 308,
+      "path": "/workspace/costflow-cloud-rebuild-20261004-evidence/smoke/junit.xml",
+      "seconds": 16.73,
+      "sha256": "04eafc03a490d8e9213e13b27964ae406174c690bddc442fe6be4743d76013fd",
+      "skipped": 0,
+      "skipped_cases": [],
+      "started_utc": "2026-10-04T22:41:33.978689+00:00",
+      "tests": 308
+    },
+    "static_exit_code": 0,
+    "warning": "One retained AnyIO BlockingPortal deprecation in locked Starlette; not hidden"
+  },
+  "independent_deliverable": "Real clean-checkout hash-locked runtime startup using the existing cloud_dev entry; independent of signing",
+  "linux_build": {
+    "actual_command_executed": true,
+    "artifact_produced": false,
+    "exit_code": 1,
+    "expected_reason": "Windows cloud runner required; no cross-build qualification",
+    "output_created": false,
+    "windows_build_qualified": false
+  },
+  "negative_actual_processes": [
+    {
+      "case": "wrong-python-after",
+      "exit_code": 1,
+      "files": [
+        {
+          "bytes": 0,
+          "path": "/workspace/costflow-cloud-rebuild-20261004-evidence/wrong-python-after.stdout",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "bytes": 87,
+          "path": "/workspace/costflow-cloud-rebuild-20261004-evidence/wrong-python-after.stderr",
+          "sha256": "19965292813bc71dcaadd373b3511f2018239b549e38a9861e76d4af35d650e5"
+        }
+      ],
+      "stderr": "Cloud task failed: Use Python 3.13.7; actual 3.12.14. No automatic interpreter change.\n",
+      "stdout_bytes": 0
+    },
+    {
+      "case": "unprepared-python-after",
+      "exit_code": 1,
+      "files": [
+        {
+          "bytes": 0,
+          "path": "/workspace/costflow-cloud-rebuild-20261004-evidence/unprepared-python-after.stdout",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "bytes": 76,
+          "path": "/workspace/costflow-cloud-rebuild-20261004-evidence/unprepared-python-after.stderr",
+          "sha256": "904fce2dc5be4e76d0955987518c3d6f620bb9f396190fb7ffc70da7c483cddc"
+        }
+      ],
+      "stderr": "Cloud task failed: Locked runtime dependency checker unavailable; run setup\n",
+      "stdout_bytes": 0
+    }
+  ],
+  "preserved_source_files": [
+    {
+      "path": ".github/workflows/ci.yml",
+      "sha256": "de16ed9d516ff863c1be60b0d30f860addd24c728428c0c917ab9763d503e2c2",
+      "unchanged_from_integration_base": true
+    },
+    {
+      "path": ".github/workflows/cloud-foundation-first-run.yml",
+      "sha256": "ca59789beca0cbb1deaffb64db8d19816ef7b8e9328887bd644fa9a47425c8f7",
+      "unchanged_from_integration_base": true
+    },
+    {
+      "path": ".github/workflows/cloud-foundation.yml",
+      "sha256": "75b88a21f60d03b6ee3dd1411d130147dd508b56ae6362f18aa9bd8eba8c16d8",
+      "unchanged_from_integration_base": true
+    },
+    {
+      "path": ".github/workflows/cloud-perf-foundation-smoke.yml",
+      "sha256": "1753168e9b2ecfef67943e1b8362eb757222f1e97746457ea4f618f66188e965",
+      "unchanged_from_integration_base": true
+    },
+    {
+      "path": ".github/workflows/cloud-signing-native-rehearsal.yml",
+      "sha256": "e015b589a990ba3385f41e869ceb862762da1e73c1dfdc51c1f90a58780a7150",
+      "unchanged_from_integration_base": true
+    },
+    {
+      "path": ".github/workflows/cloud-signing-prepared.yml",
+      "sha256": "a05bf358c1754850b864eea21db3b0b484f6915789f06ce7b63d31c04db960ba",
+      "unchanged_from_integration_base": true
+    },
+    {
+      "path": ".github/workflows/cloud-signing-root-rehearsal.yml",
+      "sha256": "2f6cb4112debcf7e6300e94519b6a66e375bd1a68cfbb067c565c86c17963542",
+      "unchanged_from_integration_base": true
+    },
+    {
+      "path": ".github/workflows/cloud-unsigned-product.yml",
+      "sha256": "3a80451e91f32a092028765190671d43a540319bf72ef74b5696ba7f8179d4e4",
+      "unchanged_from_integration_base": true
+    },
+    {
+      "path": ".github/workflows/cloud-velopack-fixture.yml",
+      "sha256": "716bb1499d33f17c1c8663096085f8be446df687a1f95893a4af7de89c7f1dd5",
+      "unchanged_from_integration_base": true
+    },
+    {
+      "path": ".github/workflows/cloud-windows-acceptance.yml",
+      "sha256": "ceb0cb05ba4f7be9c6847e55acb84d3c291a250fb61250e987760719f0e031e6",
+      "unchanged_from_integration_base": true
+    },
+    {
+      "path": ".github/workflows/cloud-windows-historical-diagnostic.yml",
+      "sha256": "7a9850761452b66962c3d1dc411e199774a2c5ee58c5db765f1ffc0076a75597",
+      "unchanged_from_integration_base": true
+    },
+    {
+      "path": ".github/workflows/cloud-windows-targeted-diagnostic.yml",
+      "sha256": "3862e809bd0fdcbb3fb359e6908a4a6581f430c9cfce3543e94d465d38efcb77",
+      "unchanged_from_integration_base": true
+    },
+    {
+      "path": ".github/workflows/native-source-auth.yml",
+      "sha256": "b0052d478ea7fcdea4a4310deb8ef99114ff436887ecf3d95a62d984fcce9062",
+      "unchanged_from_integration_base": true
+    },
+    {
+      "path": ".github/workflows/private-postgres-source.yml",
+      "sha256": "f89fb3c72359078baff2c55861d35d1604a927b804a5365372e87a7d5be1a676",
+      "unchanged_from_integration_base": true
+    },
+    {
+      "path": ".github/workflows/same-host-components-synthetic.yml",
+      "sha256": "f2b7c3038b3e85d6d2c6a841ba26942f8b69c6e187f2a7a25802bac4c5d552df",
+      "unchanged_from_integration_base": true
+    },
+    {
+      "path": ".github/workflows/same-host-recovery-synthetic.yml",
+      "sha256": "3cfcfe842baaa0404c3ea949b4d87979c302a911711b25d27838a42bb301851a",
+      "unchanged_from_integration_base": true
+    },
+    {
+      "path": ".github/workflows/synthetic-fresh-cluster.yml",
+      "sha256": "103644ec217b0f9bb31c742fefc4d4f964ed7eec95f04085f58f7f20cdefd7a5",
+      "unchanged_from_integration_base": true
+    },
+    {
+      "path": ".python-version",
+      "sha256": "3ce16e94590543a327d3e5ae412e663206e0ed1b46628ed3dd5ad29caa1ff5ac",
+      "unchanged_from_integration_base": true
+    },
+    {
+      "path": "requirements/cloud-build.in",
+      "sha256": "39793f2f3170b095d5129f2596b76eb365f073fce4241682724bb1c45a2e3ae3",
+      "unchanged_from_integration_base": true
+    },
+    {
+      "path": "requirements/cloud-build.lock",
+      "sha256": "bf8824b83da90e76b9bd4854d756d08ba3e85f934ffe13ca9ae529e83d500002",
+      "unchanged_from_integration_base": true
+    },
+    {
+      "path": "requirements/cloud-dev.in",
+      "sha256": "edf168f639c9d9c54263e8970cebcdb9703b254435a5f49c53667718dc775905",
+      "unchanged_from_integration_base": true
+    },
+    {
+      "path": "requirements/cloud-dev.lock",
+      "sha256": "f9b3e560dcd1f62a1ddde8c8f61447a1dd33944b3c9725b8a3e249fa19163477",
+      "unchanged_from_integration_base": true
+    },
+    {
+      "path": "requirements/cloud-locks.json",
+      "sha256": "0cdf6ccf7022ca3345ab4d28c58c3aac7596ae4ec41f69bfc7c65c3523475f01",
+      "unchanged_from_integration_base": true
+    },
+    {
+      "path": "requirements/tencent-readonly-sdk.txt",
+      "sha256": "8e1bbb6b092321d87c4905add37a539644af72398a277c6a9f9176d0678b24a9",
+      "unchanged_from_integration_base": true
+    },
+    {
+      "path": "requirements/tencent-tat-readonly-sdk.txt",
+      "sha256": "70a170d59650e652c3ef971f32ab6da601f46749989ea212e70071525faadac2",
+      "unchanged_from_integration_base": true
+    },
+    {
+      "path": "scripts/Invoke-BoundedPublicRootRehearsal.ps1",
+      "sha256": "8f9a57cce4ca9039e84b21c9852311999da6fdc9cc398a75e880b1ed062e0026",
+      "unchanged_from_integration_base": true
+    },
+    {
+      "path": "scripts/Invoke-CostFlowCurrentUserRoot.ps1",
+      "sha256": "28a96a40cd8dde9cc9ad6ccf12e53456518ed03bad3a59d9276d8eeef761dbe6",
+      "unchanged_from_integration_base": true
+    },
+    {
+      "path": "scripts/Invoke-PreparedSigning.ps1",
+      "sha256": "75708a00651288266ce35a3c2ae75edda2002043b6960e0441d7dba21e76770e",
+      "unchanged_from_integration_base": true
+    },
+    {
+      "path": "scripts/cloud_environment_bootstrap.py",
+      "sha256": "c6513488dd999875d02d7e3d615deb188017162f82cc562b80886552f0549bda",
+      "unchanged_from_integration_base": true
+    },
+    {
+      "path": "scripts/cloud_signing_approval.json",
+      "sha256": "0ba17f84b1a714466a8df5542ee68019f32eaaf0da5be18e048fe95c7a02f37d",
+      "unchanged_from_integration_base": true
+    },
+    {
+      "path": "scripts/cloud_signing_native_approval.json",
+      "sha256": "996168d2d1538622d705170f8e405723084061f3dac51de678f0c76e224b215f",
+      "unchanged_from_integration_base": true
+    },
+    {
+      "path": "scripts/cloud_signing_policy.json",
+      "sha256": "a6cb3d16e8b2d0aacc4640842d68ed35d58c29802b69df7f95c9cbee7018d84b",
+      "unchanged_from_integration_base": true
+    },
+    {
+      "path": "scripts/cloud_signing_root_rehearsal_approval.json",
+      "sha256": "b84a0bd2734ec8522a8d21b9c1c53910412c4a149a48978804c05710c217b881",
+      "unchanged_from_integration_base": true
+    },
+    {
+      "path": "scripts/cloud_unsigned_product_approval.json",
+      "sha256": "5b550f311c2aca0a441f7fe6b07f0e910746860e86cd37b67f65fa09d5611cf2",
+      "unchanged_from_integration_base": true
+    },
+    {
+      "path": "scripts/cloud_velopack_fixture_approval.json",
+      "sha256": "72540ccf889f80c795070cd96a9033b965c107a3a851d097714b51057a4e75af",
+      "unchanged_from_integration_base": true
+    },
+    {
+      "path": "scripts/cloud_windows_historical_diagnostic.py",
+      "sha256": "2a3633e4d739a5a247367f2f3841961af605d511c18bd61e3dff5ae648d40b19",
+      "unchanged_from_integration_base": true
+    },
+    {
+      "path": "scripts/cloud_windows_paging_ack.py",
+      "sha256": "50747090f9a4b7cd3b8c7cd9b31074a9b4cac8ff97fc92bf1f77b57ac6ff0bed",
+      "unchanged_from_integration_base": true
+    },
+    {
+      "path": "scripts/cloud_windows_passive.py",
+      "sha256": "b77022071771ff69ea81376208a8434eee5735c3140a0c5a2218790d4adf9b53",
+      "unchanged_from_integration_base": true
+    }
+  ],
+  "remaining_authoritative_terminals": [
+    "Owner environment SETUP/Republish and fresh as-found inheritance of any newer snapshot; saved e7 remains valid and unchanged",
+    "Actual current hosted Windows unsigned build/native signing/consumer install-upgrade-rollback; no new run authorized here",
+    "Full retained product gate, real PostgreSQL/ten-service/TLS/application acceptance and resource fit",
+    "Exact host command API settings readback and read-grant association; backup coverage false until proved",
+    "Real full backup/capture/global/config/file coverage, independent oracle, private destination/custody, quota/retention and production recovery"
+  ],
+  "root_cause": {
+    "before_doctor_exit_code": 0,
+    "before_evidence": [
+      {
+        "bytes": 934,
+        "path": "/workspace/costflow-cloud-rebuild-20261004-evidence/old-doctor-wrong-python.stdout",
+        "sha256": "19b28dfe2f5f643e4967edecd47bd26533c7cb30a919c8ef54379ae2dc80be89"
+      },
+      {
+        "bytes": 444,
+        "path": "/workspace/costflow-cloud-rebuild-20261004-evidence/old-doctor-wrong-python.stderr",
+        "sha256": "e8c673bae0c26c5c0d35acd1e4f4175ee70aa330cd160a781e33b8d2bd9aeadf"
+      }
+    ],
+    "before_missing_packages": [
+      "psycopg",
+      "psycopg-pool",
+      "pytest"
+    ],
+    "before_real_interpreter": "3.12.14",
+    "fix": "doctor now enforces interpreter, unchanged seven-input locks, active locked package versions, optional host SDK isolation and bounded isolated pip check before reporting identity; setup invokes that doctor in the newly created interpreter",
+    "required_interpreter": "3.13.7"
+  },
+  "runtime_code_unchanged_after_final_gate": true,
+  "saved_e7_as_found": {
+    "actual_verify_exit_code": 0,
+    "new_environment_published": false,
+    "repinned": false,
+    "result": {
+      "mode": "verify",
+      "runtime": {
+        "active_locked_requirements": 113,
+        "dependencies_installed": false,
+        "executable": "/workspace/CostFlow-Recovery-venv/bin/python",
+        "lock_mismatches": 0,
+        "optional_tencent_sdk_in_application_venv": false,
+        "pip_check": "passed",
+        "prefix": "/workspace/CostFlow-Recovery-venv",
+        "python_version": "3.13.7"
+      },
+      "source": {
+        "branch": "detached",
+        "checkout": "/workspace/CostFlow-Recovery-task-e7a82530",
+        "commit": "e7a82530ea6c2cbd1a886192da50636cb5bc23d9",
+        "git_status": "",
+        "lock_sha256": {
+          "requirements/cloud-build.lock": "bf8824b83da90e76b9bd4854d756d08ba3e85f934ffe13ca9ae529e83d500002",
+          "requirements/cloud-dev.lock": "f9b3e560dcd1f62a1ddde8c8f61447a1dd33944b3c9725b8a3e249fa19163477",
+          "requirements/cloud-locks.json": "0cdf6ccf7022ca3345ab4d28c58c3aac7596ae4ec41f69bfc7c65c3523475f01"
+        },
+        "tree": "936007bd3197e0a53a49f9a8c580b6f67262cc17"
+      },
+      "status": "passed"
+    },
+    "standalone_helper": {
+      "bytes": 14001,
+      "path": "/workspace/CostFlow-Recovery-bootstrap-e7a82530.py",
+      "sha256": "7930b5796d12243d21507a3cd5565107e37927dbc6206851eec421169d9933e9"
+    },
+    "start_skill_changed": false
+  },
+  "schema": "costflow.cloud_rebuild_runtime_validation.v1",
+  "setup": {
+    "all_original_hash_locked_install_flags_preserved": true,
+    "build_backend_locked": true,
+    "cache_hit_log_entries": 0,
+    "download_log_entries": 109,
+    "exit_code": 0,
+    "logs": [
+      {
+        "bytes": 34212,
+        "path": "/workspace/costflow-cloud-rebuild-20261004-evidence/setup.stdout",
+        "sha256": "89540d78ff73f61a2d009efae4107748688e2fa0fa25dc3ad525b7c30d6d0935"
+      },
+      {
+        "bytes": 1804,
+        "path": "/workspace/costflow-cloud-rebuild-20261004-evidence/setup.stderr",
+        "sha256": "79e078926e7f39041d760a8759e43e5cf4f8fb08e01ea1be2cfc5be8fae3be65"
+      }
+    ],
+    "new_venv": "/workspace/costflow-cloud-rebuild-20261004-evidence/clean-venv",
+    "only_crcmod_source_build_allowed": true,
+    "reused_saved_site_packages": false,
+    "system_site_packages": false,
+    "terminal_doctor": {
+      "dirty": false,
+      "head": "065608cf2fae3b1520f0d5d2d55d6dcf0ca8db55",
+      "lock_sha256": {
+        "cloud-build.lock": "bf8824b83da90e76b9bd4854d756d08ba3e85f934ffe13ca9ae529e83d500002",
+        "cloud-dev.lock": "f9b3e560dcd1f62a1ddde8c8f61447a1dd33944b3c9725b8a3e249fa19163477"
+      },
+      "packages": {
+        "anyio": "4.15.1",
+        "fastapi": "0.115.6",
+        "psycopg": "3.2.3",
+        "psycopg-pool": "3.3.3",
+        "pytest": "9.1.1",
+        "starlette": "0.41.3"
+      },
+      "platform": "linux",
+      "python": "3.13.7",
+      "release_qualified": false,
+      "required_python": "3.13.7",
+      "runtime": {
+        "active_locked_requirements": 113,
+        "lock_mismatches": 0,
+        "optional_tencent_sdk_in_application_venv": false,
+        "pip_check": "passed"
+      },
+      "scripts_sha256": {
+        "cloud_dev.py": "5eb10d026aaf1ee1aa85416834092f3bc3ef7718a88b81e65e86bbf1bd7bb964",
+        "cloud_workload.py": "128c876441ef4652543db352c9bc0dcb58c0fc35785da5be8f57e81d464e0bd5"
+      },
+      "source_content_sha256": "cc1597ea1598b0b8a6b0ddcfde4689017f8000e7091da9daf405482d6f910e6b",
+      "source_file_count": 2186,
+      "tree": "8822e92b4ef385f6b1f9933e9b7744f8fb3ea12a"
+    },
+    "venv_configuration": {
+      "bytes": 336,
+      "include_system_site_packages": false,
+      "path": "/workspace/costflow-cloud-rebuild-20261004-evidence/clean-venv/pyvenv.cfg",
+      "sha256": "2b5c420fafdf871f4c1f2157c428bfa0c010c1027ebbee6507c7a18e0df408c9"
+    }
+  },
+  "source_authority": {
+    "already_integrated_sources": [
+      {
+        "already_in_integration_ancestry": true,
+        "commit": "e7a82530ea6c2cbd1a886192da50636cb5bc23d9",
+        "repeated_cherry_pick": false
+      },
+      {
+        "already_in_integration_ancestry": true,
+        "commit": "0c155cba62b6c969de62f313dcca9dd62fbe34ae",
+        "repeated_cherry_pick": false
+      },
+      {
+        "already_in_integration_ancestry": true,
+        "commit": "84e2fa227350dc613d213e96af105ca282171c32",
+        "repeated_cherry_pick": false
+      },
+      {
+        "already_in_integration_ancestry": true,
+        "commit": "effdf7362a82e4a7b1b22d1198abf0f786cd42be",
+        "repeated_cherry_pick": false
+      },
+      {
+        "already_in_integration_ancestry": true,
+        "commit": "3929121cfe6cab85e0ae2f24b8863c5da973788f",
+        "repeated_cherry_pick": false
+      },
+      {
+        "already_in_integration_ancestry": true,
+        "commit": "098283b459d1af6398f4c5c3a599226631bd789e",
+        "repeated_cherry_pick": false
+      },
+      {
+        "already_in_integration_ancestry": true,
+        "commit": "77c25ac92919d160a3f6fbbf7afc12de33d7b06d",
+        "repeated_cherry_pick": false
+      }
+    ],
+    "checkout_clean_before_and_after": true,
+    "checkout_transport": "new local Git clone of the committed candidate; published development refs require exact remote tree/body readback",
+    "integration_base_commit": "f24723401114199b5a34f500d48c3516f133a71e",
+    "integration_base_tree": "c69ff45e8037872635eb56f10f4f381451df59fe",
+    "main_commit": "1178b2ccca247d526ae3dd564d209f341b588ab3",
+    "main_tree": "79a1d5df0d5bfd1a542adad41cdba45186e1af50",
+    "tested_commit": "065608cf2fae3b1520f0d5d2d55d6dcf0ca8db55",
+    "tested_tree": "8822e92b4ef385f6b1f9933e9b7744f8fb3ea12a"
+  },
+  "temporary_evidence_retention_days": 7,
+  "tested_runtime_and_test_bytes": [
+    {
+      "path": "scripts/cloud_dev.py",
+      "sha256": "5eb10d026aaf1ee1aa85416834092f3bc3ef7718a88b81e65e86bbf1bd7bb964"
+    },
+    {
+      "path": "tests/test_cloud_dev_contract.py",
+      "sha256": "8538c9da11c96d6b05f565c3077f78d88c0e152801506d27f93ea313cc73e86c"
+    }
+  ],
+  "workflow_trigger_review": {
+    "bytes": 12503,
+    "path": "/workspace/costflow-cloud-rebuild-20261004-evidence/unchanged-workflow-trigger-review.json",
+    "sha256": "edd898a7f82a06e2823249739204fdf18fbdfb705c61b7c166384030bf24b2d5"
+  }
+}

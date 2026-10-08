@@ -1,0 +1,105 @@
+{
+  "schema": "costflow.local_candidate_producer_compatibility.v1",
+  "created_utc": "2026-10-02T01:18:46.585019+00:00",
+  "repository": "/workspace/CostFlow-qualification",
+  "branch": "local/costflow-regression-restore-20261001",
+  "commit": "bcd839db1f731cc040de7e5794b01a63f6f75cae",
+  "tree": "fdc93588d7fdf716fbe05bf0945c5a1ea0a8cd41",
+  "parent": "23cf4d936ac58aefe215091b19db87d60991eed1",
+  "changed_paths": [
+    "business_api/performance_evidence_binding.py",
+    "docs/CLOUD_FULL_PLAN_STATUS.md",
+    "scripts/phase9_product_behavior_parity.py",
+    "scripts/phase9_product_behavior_runner.py",
+    "scripts/phase9_semantic_parity_cloud_adapter.py",
+    "tests/test_candidate_release_compatibility.py",
+    "tests/test_current_signed_gui_adapter.py",
+    "tests/test_product_behavior_parity.py",
+    "tests/test_product_behavior_runner.py"
+  ],
+  "budget_limit_usd_incremental": 0,
+  "scope": "Bounded release/source selection and evidence revalidation for candidate producer chain; historical 2.2.2 defaults preserved.",
+  "implementation": [
+    "Explicit collect/evaluate release-version selector; unsupported/current wrong-phase selections rejected.",
+    "Current collector preserves exact clean checkout; current evaluator requires explicit commit/tree matching resolved current ref.",
+    "BUSINESS full binding and byte descriptors propagated and freshly revalidated; report retains input release identity without relabeling.",
+    "Loopback contract validator and candidate child process receive explicit matching version/source; historical defaults retained.",
+    "Unverified/nonexecuted BUSINESS and runner evidence remains rejected, including uppercase unverified status."
+  ],
+  "test_result": {
+    "tests": 34,
+    "failures": 0,
+    "errors": 0,
+    "skips": 0
+  },
+  "junit": {
+    "path": "/workspace/qualification-evidence/candidate-producer-compatibility-20261002/focused.xml",
+    "role": "final focused unit contract result",
+    "exists": true,
+    "bytes": 6028,
+    "sha256": "38666fa81f73b2df3e370eaa7c17cabcc10e2e5dd45338b4185c8c97abe34198"
+  },
+  "verified_contracts": [
+    "Historical collector/report defaults and explicit current positive paths",
+    "Version/source mismatch, unsupported release and wrong phase",
+    "Nonexecuted/unverified receipt and binding-only artifact rejection",
+    "Changed producer bytes and incomplete coverage",
+    "Missing synthetic oracle tag remains RED",
+    "Synthetic full producer to report to v2 GUI plan binding, 11 identity fields and 11 import fixtures",
+    "Existing v2 host template retains unverified/manual pending acceptance gates"
+  ],
+  "unit_fixture_boundary": {
+    "synthetic_only": true,
+    "mocked": [
+      "PG connections/content proofs, API/driver process observations and cleanup in unit collector fixture",
+      "checkout observation for synthetic source history",
+      "static inventory in full unit chain"
+    ],
+    "validators_real": [
+      "BUSINESS hash/identity validation",
+      "runtime contract validation",
+      "runtime manifest generation and revalidation",
+      "scenario/operation coverage and report evaluation",
+      "signed-build manifest asset hash validation",
+      "v2 GUI plan binding and full action/import validation"
+    ],
+    "real_signed_image_verified": false,
+    "real_windows_execution": false,
+    "real_postgres_execution": false
+  },
+  "static_checks": {
+    "ruff": "passed",
+    "py_compile": "passed",
+    "gen_docs_check": "passed",
+    "git_diff_check": "passed"
+  },
+  "documentation": {
+    "updated": "docs/CLOUD_FULL_PLAN_STATUS.md",
+    "generated_documentation_written": false,
+    "reason": "No costflow module shape changed; generated consistency check passed."
+  },
+  "operational_blockers": [
+    "The prior read-only origin lookup found no v2.2.0-phase9 tag; shipped oracle parity remains blocked and was not rerun or rewritten.",
+    "Actual current-candidate BUSINESS/runtime execution, signed bytes/signer availability, and interactive Windows/install/update/manual acceptance remain unverified.",
+    "Cloud-chain resource/account/isolation and zero incremental-charge prerequisites remain unverified; compatibility completion is not full cloud-chain completion.",
+    "Independent review remains unavailable after the recorded read-only app-server startup failure; no retry or filesystem bypass performed."
+  ],
+  "preservation": {
+    "unrelated_note": "docs/CLOUD_BUNDLE_PROFILE_NEXT.md",
+    "dirty_status": [
+      " M docs/CLOUD_BUNDLE_PROFILE_NEXT.md"
+    ],
+    "remote_push_or_transfer": false
+  },
+  "activities": {
+    "dependency_install": false,
+    "full_abc": false,
+    "performance_run": false,
+    "ci_trigger": false,
+    "signing_or_trust_store": false,
+    "production_or_deployment": false,
+    "push_or_pr": false,
+    "new_paid_resource": false,
+    "independent_review_retry": false
+  }
+}

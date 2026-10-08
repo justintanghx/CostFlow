@@ -1,0 +1,123 @@
+{
+  "schema": "costflow.historical_phase_repair_activation_execution.v1",
+  "activation": "2dd22d2c038fabb59365c956e4228fccceb15d6c",
+  "activation_tree": "bbee8e28239be302c1d386baffd06c8c053589f7",
+  "parent": "679bf7389fa9cab59e045b96906f99df9050f920",
+  "source": {
+    "commit": "3f42af32047dfbf724c103d889d7ff67a3505921",
+    "tree": "b22cc1f697a5216127ee104da62a265970294a9f"
+  },
+  "fixture": {
+    "commit": "c15178e87eef5175e49b409fd0ed572c495d3471",
+    "tree": "4abbf4f0b8fc2f6ba6e9de3ba2e432d795daeda5",
+    "blob": "87063e7dd5a2619b2955a1917a79c3d9be43fdce",
+    "sha256": "6ac9ec911ad0d7d8d832cb2217e3902b0f5603fa623640eb1191f2243dcd3262",
+    "bytes": 38568,
+    "branch": "cloud/windows-historical-phase-input-20261002",
+    "path": "tests/fixtures/cloud_windows_historical_246/inputs.zip"
+  },
+  "authorized": true,
+  "one_direct_nonforced_existing_ref_transition_authorized": true,
+  "no_prepublication_candidate_branch": true,
+  "standing_authorization": {
+    "transcript_id": "Sentinel_067c5036dfbc8191911d9911263e0755",
+    "utc": "2026-10-02T14:58:00Z",
+    "scope": "\u5408\u7406\u9636\u6bb5\u505a\u5b8c\u6574\u6d4b\u8bd5...\u6240\u6709\u76f8\u5173\u7684\u6388\u6743\u6211\u5168\u90e8\u6279\u51c6"
+  },
+  "parent_authorization": "one exact reviewed2dd22d2c activation from679bf738; parent2026-10-02 reaffirmed22:03UTC zero-stop guard; no retries/FullSetup/CA/security bypass/production login",
+  "budget_attestation": {
+    "read_utc": "2026-10-02T22:03:00Z",
+    "reaffirmed_by_parent": true,
+    "freshness_preflight_utc": "2026-10-02T22:56:41.566940+00:00",
+    "freshness_seconds": 3221.56694,
+    "plan": "GitHub Free",
+    "used_minutes": 240.7,
+    "limit_minutes": 2000,
+    "display_remaining_minutes": 1759.3,
+    "storage_gb_display": 0,
+    "storage_limit_gb": 0.5,
+    "consumed_usd": 1.44,
+    "discount_usd": 1.44,
+    "billable_usd": 0,
+    "Actions_accountwide_budget_usd": 0,
+    "stop_usage": true,
+    "lag_and_storage_rounding_acknowledged": true
+  },
+  "caps": {
+    "job_minutes": 18,
+    "full_step_minutes": 12,
+    "fixture_binding_minutes": 2,
+    "artifact_retention_days": 1
+  },
+  "preflight": "source/tree/clean/fixture/blob/zip/8pins/parent/workflowhash/ref guards verified",
+  "run": {
+    "id": 37075156076,
+    "html_url": "https://github.com/justintanghx/CostFlow/actions/runs/37075156076",
+    "head_sha": "2dd22d2c038fabb59365c956e4228fccceb15d6c",
+    "head_branch": "cloud/windows-historical-activation-20261002",
+    "run_attempt": 1,
+    "event": "push",
+    "status": "completed",
+    "conclusion": "failure",
+    "created_at": "2026-10-02T22:56:55Z",
+    "updated_at": "2026-10-02T23:00:11Z",
+    "run_started_at": "2026-10-02T22:56:55Z",
+    "path": ".github/workflows/cloud-windows-historical-diagnostic.yml"
+  },
+  "native_trust_qualified": false,
+  "current_candidate_qualified": false,
+  "release_qualified": false,
+  "exact_commit_run_count": 1,
+  "direct_transition_completed": true,
+  "activation_published": true,
+  "activation_utc_observed": "2026-10-02T22:57:24.823198+00:00",
+  "actual_terminal": {
+    "job_seconds": 192.0,
+    "provenance_checks_complete": 55,
+    "cms_roles_verified": [
+      "image",
+      "setup",
+      "updater"
+    ],
+    "native_trust_all_false_status": "0x800b010a",
+    "native_trust_gate": "not-evaluated",
+    "DPAPI_seed_read_passed": true,
+    "writer_pid": 1140,
+    "reader_pid": 2252,
+    "failure": {
+      "conditions": {
+        "condition": false,
+        "consent_count": 0,
+        "logonui_count": 0,
+        "security_count": 1,
+        "securityhealthhost_count": 0,
+        "smartscreen_count": 1
+      },
+      "exception_kind": "RuntimeError",
+      "infrastructure_code": "guard.security",
+      "os_error": null,
+      "step": "desktop_preparation",
+      "type": "InfrastructureFailure"
+    },
+    "desktop_conditions": {
+      "buffer_bytes": 512,
+      "condition": true,
+      "name_is_default": true,
+      "name_query_succeeded": true,
+      "needed_bytes": 16,
+      "session_error": 0,
+      "session_id": 2,
+      "session_query_succeeded": true,
+      "station_available": true,
+      "station_is_winsta0": true,
+      "thread_desktop_available": true,
+      "thread_desktop_is_default": true,
+      "win32_error": 0
+    },
+    "baseline_visible_windows": 10,
+    "loopback_Setup_UI_reached": false,
+    "source_after_check": "complete",
+    "release_business_upgrade_qualified": false
+  },
+  "terminal_evidence": "/workspace/costflow-component-provenance-evidence-20261002/historical-phase-repair-terminal-evidence.json"
+}

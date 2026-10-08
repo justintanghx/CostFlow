@@ -1,0 +1,2 @@
+tests/test_financial_ledger_desktop_postgres.py::test_file_mapping_private_reopen_then_accounting_reaches_postgres[40000-438-projects-086]
+tests/test_financial_ledger_desktop_postgres.py::test_real_qt_private_decisions_preview_atomic_accounting_and_display[086]

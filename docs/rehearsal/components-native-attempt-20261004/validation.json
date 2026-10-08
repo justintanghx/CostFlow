@@ -1,0 +1,33 @@
+{
+  "CI_result_bytes_under_128KiB": true,
+  "archive_bytes_before_validation": 26148,
+  "artifact_zip_bytes": 2238,
+  "artifact_zip_digest_and_single_member_verified": true,
+  "artifact_zip_sha256": "1daf6f64e48dbfb7717faf0a55b930b3c98cb77434a5748ee64d83fddced6be9",
+  "automatic_rerun_performed": false,
+  "controller_and_helper_exit_code": 2,
+  "exact_sql_statement_or_sqlstate": null,
+  "independent_archive_static_review": {
+    "connection_container_client_failure_excluded": false,
+    "performed_tests_or_external_calls": false,
+    "precise_SQL_root_cause_established": false,
+    "verdict": "PASS"
+  },
+  "json_files_checked": 4,
+  "local_links_and_anchors_checked": 19,
+  "native_qualification": false,
+  "negative_cases_executed": false,
+  "owned_cleanup_readback": true,
+  "parent_authorization_and_activation_diff_hash_verified": true,
+  "production_data_used": false,
+  "python": "3.13.7",
+  "receipt_bytes": 11323,
+  "receipt_sha256": "c594fb279b2c6614d1bad18b04a322076931006c30486da44e63dba77c16c902",
+  "retained_receipt_validation_exit_code": 0,
+  "saved_e7a82530_preserved": true,
+  "schema": "costflow.components_native_terminal_readback_validation.v1",
+  "server_invoked": false,
+  "source_workflow_helper_and_prior_evidence_unchanged": true,
+  "sql_failure_diagnostic_gap_preserved": true,
+  "sql_subprocess_exit_code": null
+}

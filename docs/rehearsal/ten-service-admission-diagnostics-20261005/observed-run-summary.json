@@ -1,0 +1,48 @@
+{
+  "artifact_retention_days": 1,
+  "capacity_observations": {},
+  "cleanup": {
+    "complete": true,
+    "ephemeral_vm_teardown_observed": false,
+    "errors": [],
+    "images": {
+      "baseline_preserved_count": null,
+      "errors": [],
+      "protected_shared_count": 0,
+      "removed_count": 0,
+      "scope": "no image mutation admitted"
+    },
+    "resource_sampling": {
+      "count": 2,
+      "elapsed_seconds": 0.001538,
+      "maximum_sample_gap_seconds": 0.0014470000000000002,
+      "minimum_available_memory_bytes": 7229636608,
+      "minimum_root_available_bytes": 13146099712,
+      "sample_clock_order_valid": true,
+      "sample_readbacks_complete": true
+    },
+    "runtime_cleanup": null,
+    "status": "complete"
+  },
+  "construction_commit": "6e8f65b53411866f60542ac697e3e0ad36a58b96",
+  "exception_type": "Blocked",
+  "failed_stage": "preflight",
+  "failure": "initial_disk_or_time_budget_insufficient",
+  "github_run_id": "37307320026",
+  "max_incremental_usd": 0,
+  "native_ten_service_qualified": false,
+  "production_calls": 0,
+  "production_recovery_qualified": false,
+  "public_limit_bytes": 65536,
+  "run_id": "eafda0143b4e45e5acef882c1a8dc553",
+  "runtime": null,
+  "runtime_evidence": null,
+  "schema": "costflow.ten_cloud_public.v1",
+  "source_commit": "ff1d62e24aefba6628045578da85ff3fa3c32a06",
+  "source_tree": "1ea7207212b1ebe3fd1a9e4b6695d3b59e11239a",
+  "status": "failed",
+  "workflow_outcomes": {
+    "BOOTSTRAP_OUTCOME": "success",
+    "REHEARSAL_OUTCOME": "failure"
+  }
+}

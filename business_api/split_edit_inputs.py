@@ -266,3 +266,30 @@ async def prepare_split_input(cur, body, user):
             sql.SQL(",").join(sql.SQL("{}=%s").format(sql.Identifier(key)) for key in values),
         ), (*values.values(), user.org_id, body.entity_id),
     )
+
+
+AMOUNT_OVERRIDE_KEY = "__split_amount_manual_v1"
+
+def amount_override_mode(row):
+    """Unknown historical intent stays protected; only a boolean is authoritative."""
+    if not row.get("is_user_modified"):
+        return False
+    overrides = row.get("leaf_overrides_json") or {}
+    if isinstance(overrides, str):
+        try:
+            overrides = json.loads(overrides)
+        except (TypeError, ValueError):
+            return None
+    if not isinstance(overrides, dict):
+        return None
+    mode = overrides.get(AMOUNT_OVERRIDE_KEY)
+    return mode if type(mode) is bool else None
+
+def record_amount_override_mode(row, field):
+    """Initialize provenance only from a known automatic materialization."""
+    overrides = json.loads(row.get("leaf_overrides_json") or "{}")
+    if field == "split_amount":
+        overrides[AMOUNT_OVERRIDE_KEY] = True
+    elif automatic_materialization(row):
+        overrides[AMOUNT_OVERRIDE_KEY] = False
+    return json.dumps(overrides, ensure_ascii=False, sort_keys=True)

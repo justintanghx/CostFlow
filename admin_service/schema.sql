@@ -9,6 +9,22 @@
 -- applicants submit through the helper's POST /account-requests endpoint, never
 -- here directly.
 
+-- CREATE TABLE IF NOT EXISTS cannot reconcile a restored legacy text-ID table.
+-- Check before any DDL, so incompatible baselines stop without partial setup.
+do $baseline$
+begin
+  if to_regclass('public.cloud_sessions') is not null and (
+    select count(*) from pg_attribute
+    where attrelid = to_regclass('public.cloud_sessions')
+      and attname in ('session_id', 'user_id') and not attisdropped
+      and atttypid = 'uuid'::regtype
+  ) <> 2 then
+    raise exception using errcode = '42804',
+      message = 'Admin session baseline requires UUID session_id and user_id';
+  end if;
+end
+$baseline$;
+
 create table if not exists public.cloud_account_requests (
     id           uuid primary key default gen_random_uuid(),
     username     text not null,

@@ -1,0 +1,46 @@
+{
+  "VM_and_private_file_teardown_observed": false,
+  "actual_failure_each": {
+    "database_ordinal": 1,
+    "missing_function": "graphql_public.graphql(text,text,jsonb,jsonb)",
+    "operation": "restore_dump",
+    "returncode": 1,
+    "sqlstate": null,
+    "stage": "database",
+    "stderr_bytes": 653,
+    "stderr_untruncated": true
+  },
+  "archive_members": [
+    "receipt.json"
+  ],
+  "attempt": 1,
+  "case_cleanup_passed_each": true,
+  "case_owned_cleanup_and_reserve_verified_each": true,
+  "cases_read_independently": [
+    "components_positive",
+    "corrupt_secondary_dump",
+    "late_primary_oracle_drift"
+  ],
+  "completed_pg_restore_targets": 0,
+  "conclusion": "failure",
+  "connected_job_steps_read_independently": true,
+  "final_owned_container_cleanup": true,
+  "globals_executor_oracle_and_createdb_rc_zero_each": true,
+  "intended_negative_boundaries_reached": false,
+  "job_id": 111407645499,
+  "journal_compact_bytes": 10847,
+  "journal_events": 33,
+  "partial_restore_before_exit_on_error_not_excluded": true,
+  "performed_tests_or_CI_controls": false,
+  "production_recovery_qualified": false,
+  "receipt_bytes": 39046,
+  "receipt_sha256": "bf75e549fb57382d5e74b572ddcb8fa19ccfbd8ca02a8afd7702221b760e07f9",
+  "run_id": 37192560292,
+  "schema": "costflow.native_components_terminal_review.v1",
+  "source": "metadata_v2_independent_review read-only receipt,zip and connected job/step readback",
+  "status": "completed",
+  "supabase_components_qualified": false,
+  "verdict": "READBACK_PASS_QUALIFICATION_BLOCKED",
+  "zip_bytes": 3802,
+  "zip_sha256": "3c9c901ba8e5fc2c42577fd0c565e190a4397bb65e6d2a60c4fb8f179184d490"
+}

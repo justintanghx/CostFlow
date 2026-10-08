@@ -1,0 +1,109 @@
+{
+  "scope": "local synthetic health/bootstrap preparation only",
+  "base_commit": "25aaf10b9bd309e1052664950133f777de7f9a86",
+  "saved_wip_commit": "9e740b059e468a36391d176983a06834fc1444af",
+  "branch": "prep/cloud-compose-health-bootstrap-20261005",
+  "files": {
+    "admin_service/schema.sql": "bf984548c8e92107e24340672d341b8d29c4d4befa512e5d10b1cfa0f6357bcb",
+    "scripts/server_rebuild_reference.py": "2672320b5e2ca7323e6a7919bc8025eaac161937f4554483f8691da551ab0173",
+    "scripts/phase9_synthetic_migration_rehearsal.py": "6b1abea07d94aba0af5434a03066db5c81191a846366a36b8163cf372da441b2",
+    "tests/test_server_rebuild_reference.py": "b963808d9be3bfa64b27a013845c6c19bfcaf543b222865360c8bdc20ce1e701",
+    "tests/test_business_api_postgres_roundtrip.py": "292037ab6c37e795a9243b3d8e76a3441be4ec597bb17b4ca2337bcebcf77235",
+    "deployment/server-reference/runtime.reference.json": "963b0dcc0fa33281599fc8086152c6135a04f0147421c28c356b0ef8ef3d01c1"
+  },
+  "evidence": {
+    "focused-final.xml": {
+      "sha256": "c5e7252e7d16459b8ff2e0967d8f801aacbfa50dd3968e9411b59bee3f5b22d9",
+      "suites": [
+        {
+          "tests": "175",
+          "failures": "0",
+          "errors": "0",
+          "skipped": "0",
+          "time": "20.691"
+        }
+      ]
+    },
+    "scope-type.xml": {
+      "sha256": "c9a4163a4916440d3ef3c675f24ee846fdcdbf07dda2d17995e3c6d6cb7cafde",
+      "suites": [
+        {
+          "tests": "11",
+          "failures": "0",
+          "errors": "0",
+          "skipped": "0",
+          "time": "0.515"
+        }
+      ]
+    },
+    "attempt3/native-pg.xml": {
+      "sha256": "821b2b4a405a11ffe2936400a8c7583e78323596980f67eb325ecd01ea55c27f",
+      "suites": [
+        {
+          "tests": "2",
+          "failures": "0",
+          "errors": "0",
+          "skipped": "0",
+          "time": "1.701"
+        }
+      ]
+    },
+    "native-compose-final.jsonl": {
+      "sha256": "3db56bf0e1fd99eff889a9bd85ff27e2f03c52cad07841fb73e5fc84c9f69645"
+    },
+    "attempt3/native-pg.json": {
+      "sha256": "039423ee9825acd63eeec360262e246db8d0e39a86771a79eb4e6841d2b0f805"
+    }
+  },
+  "numbered_migration_inventory_unchanged": true,
+  "numbered_migration_files": 86,
+  "native_pg_ledger_rows": 74,
+  "native_pg_version": "15.8",
+  "native_pg_complete_supabase_oci_qualified": false,
+  "native_pg_checksum_drift_rejected": true,
+  "cleanup": {
+    "owned_container_count": 21,
+    "owned_ids": [
+      "bd1313a7c25495de7ab519cbade3d4ce4dd7f9833e769b08aec579700c03e599",
+      "c95d3e5bb32e1d89ea6fa22cb9a3221e03b2f29c984fb9f9763b4664d78e0cc2",
+      "34bfe6fb64bbeb78d73b3ea05f2a0a9f816daceddb1e1fc72b5395e494d1ca7c",
+      "a09d3d5c79d8db7e4b3d3ae77d4e889ffa2d762ea45247c452a8a88ba3bea257",
+      "ac5929d3b51617ab5312fd59da623d1bbb6419a1bfec2c0bb835007238ed4f5d",
+      "96410044d07a4275623744c83b3a96b6b6e5c0aabe736b9b7c98f89902769ee7",
+      "e6cfe505485cc5abe8f42c239275adfbec149986967e5b184afeae34f053e028",
+      "025744045b5965cd24d480beb3fea3ceabd7e3f13708819f4f6eb0dda6b52e24",
+      "ef8b51f1b570bc92979550f789e6356eabf83397eab9503d5d0c02e634e3f9d5",
+      "b5fb6a9d68d61a1576fab717cfeb41049fa294c779d56b1c4470b7b1d94b0833",
+      "cf3bf4a400537d45c72cd726fe2b59fb0075e8b8a9306313a89deaa3f2b5ca24",
+      "9f13dbbbdda55fa718cab41382a47d8c78b0254ee6a8b692a8598f9e6121a383",
+      "403b4f28079fb5b1c7c08fbd4d7f2a3859ff8b908acfb770dd1a27a7ed57af6e",
+      "e3f9cd466ee9f7cda0c05c0cd1002b11db0ce9d824d8d394a4c20da0eccd3bff",
+      "f84a0edbdd1ad00f14e44de4223a5e567c1a32d7ea06db3328ee2f0f1705eb56",
+      "da91eddf778254f5fcb644ae7c9c81f00f9590a7b4aa72e3f576840dd9aea24f",
+      "d0b2c535e3b08c33b5d4dc5392cd3db939ececcaf2c9f219bdef9a00df484d84",
+      "b439457eaadaf81a7ab1850362fb0f36b2f6f45b154bbf5a3bd33003c4734b20",
+      "824ef05a79935a5c7fe645bbde58a521a08f9f2f55deba3f83e9ad10cbf99e4c",
+      "13510e7e3d459d36bea828e65a5511f05c5649c7d61e4a43e1270f43c0ab208b",
+      "ceb36f3a03d4d90e4cea90b5b289c059bf7f0f95cb9a5b4d5b0447329f67931b"
+    ],
+    "actual_absence_readback": true,
+    "no_remaining_docker_volumes": true
+  },
+  "excluded_qualification": [
+    "ten-service runtime",
+    "GoTrue and Supavisor migrations/tenant writes",
+    "vendor-image health probes",
+    "production baseline or data",
+    "TLS, live restore or deployment",
+    "detached all-service controller-loss handling"
+  ],
+  "no_production_calls": true,
+  "no_ci_activation_or_run": true,
+  "unchanged_delivered_ci_commit": "515a9f9a608c24dc1a15965ed0277e0116191dc0",
+  "python_version": "Python 3.13.7",
+  "private_test_output_expiry": "2026-10-12T02:30:39.986884+00:00",
+  "no_new_production_keys_or_grants": true,
+  "no_new_cloud_resources": true,
+  "no_added_spend": true,
+  "independent_review": "PASS: read-only code and evidence review; scoped synthetic qualification only"
+}

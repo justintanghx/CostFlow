@@ -1,0 +1,17 @@
+{
+  "activation_commit": "72bffa29479a5aa78fbc87182d7b7c6071bff0bf",
+  "activation_tree": "87b0d4711adcf13704a6174b3f05074d72940a6a",
+  "hashes": {
+    "activation.diff": "7853143fb7a4fd2173ce790934b208d6d8b8f53774544e5ac70351316e953ea1",
+    "parent-budget-authorization.json": "240c54caf5938c49afd8c5867c3bcc77c0dad7fd6a472595f4d45ee7a8b526cc"
+  },
+  "performed_control_changes": false,
+  "performed_tests": false,
+  "recorded_at": "2026-10-04T11:26:08.516124+00:00",
+  "reviewer_task": "/root/metadata_v2_independent_review",
+  "schema": "costflow.components_delivery_activation_review.v1",
+  "scope": "read-only exact7line activation with parent15min/128KiB1day/$0 reservation; actualref/created-event/attempt1 and always delivery intact",
+  "source_commit": "917d452001ea9d5643ebe1bb222ec4d7e584ce7d",
+  "source_tree": "48df02dad1e2e8194223452879ca7dd73ef0e4b7",
+  "verdict": "PASS"
+}

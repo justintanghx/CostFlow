@@ -1,0 +1,180 @@
+{
+  "consumed_observations": {
+    "accepted_host_TAT_replay_allowed": false,
+    "existing_Content_only_observer_proposal_applied": false,
+    "new_ledger_grant_key_storage_or_resource_created": false,
+    "old_OneDrive_metadata_retry_authority": false,
+    "old_backup_TAT_replay_allowed": false
+  },
+  "deployment_or_migration_or_rollback_executed": false,
+  "existing_backup_and_OneDrive": {
+    "all_DB_globals_files_config_attachment_coverage_verified": false,
+    "daily_modified_at": "2026-10-02T16:01:07Z",
+    "daily_object_bytes": 174699150,
+    "effective_schedule_verified": false,
+    "existing_remote_routes_proven_equivalent": false,
+    "fresh_quota": false,
+    "full_object_hash_or_independent_payload_readback_verified": false,
+    "hourly_observation": "not_observed; absence unproven",
+    "installed_backup_script_byte_parity_verified": false,
+    "metadata_source": "docs/rehearsal/onedrive-metadata-owner-result-20261003/owner-forwarded-result.json",
+    "observed_at": "2026-10-03T15:21:06Z",
+    "privacy_encryption_decrypt_custody_token_persistence_verified": false,
+    "repository_default_complete_recovery_qualified": false,
+    "then_quota_free_bytes": 234397840179
+  },
+  "fixed_lighthouse_live_read": {
+    "IAM_exclusivity_verified": false,
+    "OneDrive_or_rclone_calls": 0,
+    "TAT_calls": 0,
+    "business_rows_read": false,
+    "container_state_counts": {
+      "running": 10
+    },
+    "existing_optional_runtime_reused": true,
+    "five_vendor_tags_match_declared_inventory": {
+      "auth": true,
+      "db": true,
+      "kong": true,
+      "rest": true,
+      "supavisor": true
+    },
+    "host_capacity_refreshed": false,
+    "image_digest_platform_source_config_provenance_verified": false,
+    "new_installation": false,
+    "private_receipt_bytes": 14510,
+    "private_receipt_mode": "0600",
+    "private_receipt_sha256": "51e65774ff5039915f2579417b5392a1d1bd5f51ca653adf7057c4f975cffddd",
+    "python": "3.13.7",
+    "raw_receipt_published": false,
+    "reads": [
+      {
+        "action": "DescribeDockerContainers",
+        "items": 10,
+        "pages": 1,
+        "pagination_complete_for_api": true,
+        "reported_total": 10,
+        "result": "success",
+        "utc": "2026-10-06T04:29:03.255555Z"
+      },
+      {
+        "action": "DescribeFirewallRules",
+        "items": 13,
+        "pages": 1,
+        "pagination_complete_for_api": true,
+        "reported_total": 13,
+        "result": "success",
+        "utc": "2026-10-06T04:29:05.059261Z"
+      },
+      {
+        "action": "DescribeInstancesTrafficPackages",
+        "items": 1,
+        "pages": 1,
+        "pagination_complete_for_api": true,
+        "reported_total": 1,
+        "result": "success",
+        "utc": "2026-10-06T04:29:05.609099Z"
+      }
+    ],
+    "request_count": 3,
+    "script_or_cron_reads": 0,
+    "sdk_common_lighthouse": "3.1.177",
+    "source_sha256": "855efda9cf1158495aceb7457400d72063c7bb31b2e31eabba148d2e6ac72f3e",
+    "source_tool": "scripts/tencent_readonly.py"
+  },
+  "integration_or_main_refs_changed": false,
+  "latest_actual_host_capacity": {
+    "fresh_operation_preflight": false,
+    "full_deployment_floor_passed": false,
+    "memory_available_bytes": 1743695872,
+    "observed_at": "2026-10-05T04:26:37Z",
+    "recovery_metadata_supplied": false,
+    "root_available_bytes": 13888229376,
+    "single_DB_restore_fit_determined": false,
+    "source": "docs/rehearsal/live-host-report-20261005/README.md",
+    "swap_free_bytes": 266240
+  },
+  "minimum_owner_private_inputs": [
+    "one completed real archive, installed/effective backup route and existing private destination/decrypt custody decision",
+    "actual all-DB/global/file/config/image/migration coverage and independent capture-bound source oracle",
+    "one existing isolated target, fresh measured reserves and decode/PGDATA peaks, bounded private operation and cleanup"
+  ],
+  "new_paid_resource_spend": 0,
+  "offline_recovery_reference": {
+    "business_oracle_capture_run": false,
+    "cause": "restore script gained the reviewed network-free single-DB worksheet in ad1f0dbee31aff1d24df917035d5cba718fa5ec1; inert reference retained previous source hash",
+    "command": "python scripts/server_rebuild_reference.py --recovery-audit",
+    "current_script_sha256": "ae337114e4de42feaeb42b30c2bcf2ce6c84667e42d1a7752c96e42ff1d51544",
+    "definition_sha256": "d57cf4e70cc57ac2ebcf69e812b04f1c5bb59231819843322c0550727de74a13",
+    "execution_supported": false,
+    "final_exit_code": 0,
+    "final_stdout_bytes": 14856,
+    "final_stdout_sha256": "f80ee8569ecdd7448cbfee68bde71e87a81d1cbfd709aa1ea40d8f5d3ece85e6",
+    "initial_error_code": "artifact_changed",
+    "initial_exit_code": 2,
+    "only_binding_changed": "scripts/phase9_local_dump_restore.py",
+    "previous_script_sha256": "fc711eea950c71abf48ef681c891800df9bcc14c071ec2a08fbc2c8dc45a8114",
+    "production_parameters_populated": false,
+    "production_parity": "unverified",
+    "ready": false,
+    "referenced_artifact_hashes_checked": 112,
+    "script_SQL_service_image_changes": false,
+    "unknown_budget_values_guessed": false
+  },
+  "owner_operation_entry": "deployment/server-reference/OWNER_RECOVERY_SETUP.md#read-only-recovery-inventory--2026-10-06",
+  "preparation_base_commit": "81c680368777b282cafd1fd56bf7a510bc59145c",
+  "preparation_base_tree": "e3d38de29f71cc0a845be286429d577c60e0bf41",
+  "preparation_static_review": {
+    "base_commit": "81c680368777b282cafd1fd56bf7a510bc59145c",
+    "branch": "prep/cloud-ten-qualified-recovery-handoff-20261006",
+    "check_count": 17,
+    "checks": [
+      "normal_preparation_branch_exact",
+      "preparation_base_exact",
+      "no_script_SQL_product_workflow_change",
+      "inert_reference_exactly_one_source_hash_changed",
+      "four_original_public_files_byte_exact",
+      "qualification_flags_exact",
+      "138_prior_readback_checks_preserved_not_rerun",
+      "gap_audit_has_actual_read_and_nonqualification",
+      "safe_API_container_and_tag_counts",
+      "public_JSON_secret_email_and_private_UUID_patterns_absent",
+      "raw_cloud_ID_firewall_mount_fields_not_published",
+      "all_new_local_links_and_heading_anchors_exist:36",
+      "preparation_branch_matches_no_push_filter:16",
+      "git_diff_check_passed",
+      "five_worktree_limit_preserved",
+      "saved_e7_commit_tree_clean_preserved",
+      "Python_3_13_7_preserved"
+    ],
+    "mode": "focused_static_review_no_test_or_native_rerun",
+    "private_native_proof_contents_read_or_published": false,
+    "production_business_rows_read": false,
+    "production_execution": false,
+    "single_DB_resource_template_run": false
+  },
+  "prepared_date": "2026-10-06",
+  "production_recovery_qualified": false,
+  "qualification_entry": "docs/CLOUD_FULL_PLAN_STATUS.md",
+  "remaining_actual_terminals": [
+    "accepted exact private object transfer and ciphertext bytes/hash readback",
+    "bounded decryption/decode and real isolated restore with independent source oracle",
+    "complete all-DB/global/file/config/image coverage and application/migration/security readback",
+    "fresh production deployment prerequisites and accepted maintenance rollback/cutover"
+  ],
+  "schema": "costflow.production_recovery_gap_audit.v1",
+  "scope": "existing-source and fixed control-plane metadata only; no business rows or production execution",
+  "synthetic_ten_service": {
+    "attempt": 1,
+    "construction_commit": "b636370569fe572a29279fad7b61880199124396",
+    "native_reruns_in_this_preparation": 0,
+    "private_native_receipt_or_proof_contents_published": false,
+    "production_recovery_qualified": false,
+    "qualified": true,
+    "read_only_check_count": 138,
+    "run_id": 37412719979,
+    "source_commit": "53044c1bd3c1dcb22df6f367e06d5e6de28e6fe2",
+    "source_tree": "30918ba1fef008d296b4b1c761b3034cabc52230",
+    "summary_original_sha256": "c0188b036cfcaf52b6fe87b4b3d379354f61ce8711f5e4846e8368cf52854893"
+  }
+}

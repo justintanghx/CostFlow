@@ -7,10 +7,14 @@ database identity, row data, account UUIDs, MFA identities, or policy text to
 the sanitized evidence artifact.  The expected business-table set is derived
 from the frozen baseline plus the complete migration catalog through 042 and
 is itself hash-bound into the sanitized evidence.
+
+An optional ``--snapshot-id`` imports that database's exported PostgreSQL
+snapshot before the first query.  Its exporter must remain live through import.
 """
 
 from __future__ import annotations
 
+import argparse
 import csv
 import hashlib
 import ipaddress
@@ -30,6 +34,7 @@ from urllib.parse import urlsplit
 EXPECTED_MANIFEST_TYPE = "costflow.business_restore_expected.v1"
 CAPTURE_EVIDENCE_TYPE = "costflow.business_restore_expected_capture.v1"
 EXPECTED_ACTIVE_SOURCE_COUNT = 30_685
+_SNAPSHOT_ID_RE = re.compile(r"[0-9A-Fa-f]{8}-[0-9A-Fa-f]{8}-[1-9][0-9]{0,9}\Z")
 ROOT = Path(__file__).resolve().parents[1]
 EXPECTED_MIGRATION_VERSION = "042"
 BASELINE_BUSINESS_TABLES = (
@@ -91,6 +96,10 @@ _DROP_TABLE_RE = re.compile(
     r"\bdrop\s+table\s+(?:if\s+exists\s+)?"
     r"(?:(?:public)\.)?\"?(?P<table>[a-z_][a-z0-9_]*)\"?",
     re.IGNORECASE,
+)
+_RENAME_TABLE_RE = re.compile(
+    r'\balter\s+table\s+(?:public\.)?"?(?P<old>[a-z_][a-z0-9_]*)"?'
+    r'\s+rename\s+to\s+"?(?P<new>[a-z_][a-z0-9_]*)"?', re.IGNORECASE,
 )
 _FUNCTION_RE = re.compile(r"[a-z_][a-z0-9_]*(\([^;]*\))?")
 _SSH_USER_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]{0,63}")
@@ -200,8 +209,12 @@ def discover_business_table_manifest(
     root: Path = ROOT,
     *,
     baseline_tables: Sequence[str] = BASELINE_BUSINESS_TABLES,
+    migration_last: str = EXPECTED_MIGRATION_VERSION,
 ) -> tuple[tuple[str, ...], dict[str, Any]]:
-    """Derive the expected business table set from migrations through 042."""
+    """Derive one explicit historical/current catalog, including table renames."""
+
+    if migration_last not in {"042", "086"}:
+        raise CaptureInputError("migration_table_manifest_invalid")
 
     normalized_baseline = tuple(sorted({str(item) for item in baseline_tables}))
     if (
@@ -218,9 +231,9 @@ def discover_business_table_manifest(
         if match is None:
             continue
         version = match.group("version")
-        if version <= EXPECTED_MIGRATION_VERSION:
+        if version <= migration_last:
             migration_files.append((version, path))
-    expected_versions = tuple(f"{number:03d}" for number in range(1, 43))
+    expected_versions = tuple(f"{number:03d}" for number in range(1, int(migration_last) + 1))
     actual_versions = tuple(version for version, _path in migration_files)
     if actual_versions != expected_versions:
         raise CaptureInputError("migration_table_manifest_invalid")
@@ -237,6 +250,13 @@ def discover_business_table_manifest(
         drops = sorted(match.group("table").lower() for match in _DROP_TABLE_RE.finditer(sql))
         tables.update(creates)
         tables.difference_update(drops)
+        renames = [(match.group("old").lower(), match.group("new").lower())
+                   for match in _RENAME_TABLE_RE.finditer(sql)]
+        for old, new in renames:
+            if old not in tables or new in tables:
+                raise CaptureInputError("migration_table_manifest_invalid")
+            tables.remove(old)
+            tables.add(new)
         catalog.append(
             {
                 "version": version,
@@ -246,13 +266,15 @@ def discover_business_table_manifest(
                 "drops": drops,
             }
         )
+        if migration_last == "086":
+            catalog[-1]["renames"] = renames
 
     table_names = tuple(sorted(tables))
     if not table_names or any(_IDENTIFIER_RE.fullmatch(name) is None for name in table_names):
         raise CaptureInputError("migration_table_manifest_invalid")
     migration_catalog_sha256 = _manifest_contract_sha256(catalog)
     contract = _canonical_table_manifest_payload(
-        migration_last=EXPECTED_MIGRATION_VERSION,
+        migration_last=migration_last,
         migration_catalog_sha256=migration_catalog_sha256,
         business_tables=table_names,
     )
@@ -265,6 +287,33 @@ def discover_business_table_manifest(
 EXPECTED_BUSINESS_TABLES, EXPECTED_BUSINESS_TABLE_MANIFEST = (
     discover_business_table_manifest()
 )
+
+
+CURRENT_RESTORE_VERSIONS = ("2.4.6", "2.4.7-rc.1")
+# Reviewed 001–086 SQL is identical in public 2.4.6 and product b882265a.
+# This pin covers filenames and every normalized SQL byte, including new files.
+CURRENT_RESTORE_SQL_SHA256 = "7beea7fa219d5940093107c84c90adfffa92db58681279fc1e6b3712c4c90077"
+
+
+def restore_contract(
+    release_version: str = "2.2.2", *, root: Path = ROOT,
+) -> tuple[tuple[str, ...], dict[str, Any]]:
+    """Select the recovered product's schema, independently of installer baselines."""
+    if release_version == "2.2.2":
+        return EXPECTED_BUSINESS_TABLES, dict(EXPECTED_BUSINESS_TABLE_MANIFEST)
+    if release_version in CURRENT_RESTORE_VERSIONS:
+        if release_version == "2.4.7-rc.1":
+            catalog = []
+            try:
+                for path in sorted((root / "business_api/sql").glob("*.sql")):
+                    sql = path.read_text(encoding="utf-8").replace("\r\n", "\n").replace("\r", "\n")
+                    catalog.append({"filename": path.name, "sha256": hashlib.sha256(sql.encode()).hexdigest()})
+            except (OSError, UnicodeError) as exc:
+                raise CaptureInputError("restore_migration_catalog_changed") from exc
+            if _manifest_contract_sha256(catalog) != CURRENT_RESTORE_SQL_SHA256:
+                raise CaptureInputError("restore_migration_catalog_changed")
+        return discover_business_table_manifest(root, migration_last="086")
+    raise CaptureInputError("restore_release_version_unsupported")
 
 
 @dataclass(frozen=True)
@@ -513,6 +562,7 @@ class _Inputs:
     active_source_count: int
     manifest_out: Path
     evidence_out: Path
+    snapshot_id: str | None = None
 
 
 def _default_connector(dsn: str):
@@ -734,6 +784,12 @@ def _validate_ssh_capture_sql(sql: str) -> str:
         raise CaptureRuntimeError("ssh_admin_query_not_allowed")
     if lowered == "rollback":
         return "statement"
+    if re.fullmatch(
+        r"set transaction snapshot '[0-9a-f]{8}-[0-9a-f]{8}-[1-9][0-9]{0,9}'"
+        r"\s*/\* costflow:capture_snapshot_import \*/",
+        lowered,
+    ):
+        return "statement"
     if lowered.startswith("begin isolation level repeatable read read only"):
         if "costflow:capture_begin" not in lowered:
             raise CaptureRuntimeError("ssh_admin_query_not_allowed")
@@ -795,16 +851,17 @@ def _new_output_path(value: Any, error_code: str) -> Path:
     return path
 
 
-def _validate_spec(spec: CaptureSpec) -> dict[str, Any]:
+def _validate_spec(spec: CaptureSpec, release_version: str = "2.2.2") -> dict[str, Any]:
+    expected_tables, expected_manifest = restore_contract(release_version)
     business_tables = tuple(str(item) for item in spec.business_tables)
     if (
-        business_tables != EXPECTED_BUSINESS_TABLES
+        business_tables != expected_tables
         or tuple(sorted(set(business_tables))) != business_tables
         or any(_IDENTIFIER_RE.fullmatch(name) is None for name in business_tables)
     ):
         raise CaptureInputError("capture_spec_invalid")
     table_manifest = dict(spec.business_table_manifest)
-    if table_manifest != EXPECTED_BUSINESS_TABLE_MANIFEST:
+    if table_manifest != expected_manifest:
         raise CaptureInputError("capture_spec_invalid")
     manifest_contract = {
         key: table_manifest.get(key)
@@ -819,8 +876,8 @@ def _validate_spec(spec: CaptureSpec) -> dict[str, Any]:
         table_manifest.get("sha256") != _contract_sha256(manifest_contract)
         or manifest_contract
         != _canonical_table_manifest_payload(
-            migration_last=EXPECTED_MIGRATION_VERSION,
-            migration_catalog_sha256=EXPECTED_BUSINESS_TABLE_MANIFEST[
+            migration_last=expected_manifest["migration_last"],
+            migration_catalog_sha256=expected_manifest[
                 "migration_catalog_sha256"
             ],
             business_tables=business_tables,
@@ -846,7 +903,17 @@ def _validate_spec(spec: CaptureSpec) -> dict[str, Any]:
     }
 
 
-def _load_inputs(environment: Mapping[str, str]) -> _Inputs:
+def _require_snapshot_id(value: object) -> str:
+    if not isinstance(value, str) or _SNAPSHOT_ID_RE.fullmatch(value) is None:
+        raise CaptureInputError("snapshot_id_invalid")
+    return value
+
+
+def _load_inputs(
+    environment: Mapping[str, str], snapshot_id: str | None = None,
+) -> _Inputs:
+    if snapshot_id is not None:
+        snapshot_id = _require_snapshot_id(snapshot_id)
     transport = _load_authority_transport(environment)
     dump_sha256 = _require_sha256(
         environment.get("COSTFLOW_AUTHORITY_DUMP_SHA256"),
@@ -912,6 +979,7 @@ def _load_inputs(environment: Mapping[str, str]) -> _Inputs:
         active_source_count=active_source_count,
         manifest_out=manifest_out,
         evidence_out=evidence_out,
+        snapshot_id=snapshot_id,
     )
 
 
@@ -1287,13 +1355,22 @@ def _database_identity(connection: Any) -> tuple[str, dict[str, str]]:
     return _contract_sha256(contract), contract
 
 
-def _begin_read_only_snapshot(connection: Any) -> None:
+def _begin_read_only_snapshot(connection: Any, snapshot_id: str | None = None) -> None:
+    if snapshot_id is not None:
+        snapshot_id = _require_snapshot_id(snapshot_id)
     connection.execute(
         """
         begin isolation level repeatable read read only
         /* costflow:capture_begin */
         """
     )
+    if snapshot_id is not None:
+        # SET TRANSACTION requires a literal; the validated exported-ID grammar
+        # also lets the fixed SSH adapter use the same statement safely.
+        connection.execute(
+            f"set transaction snapshot '{snapshot_id}' "
+            "/* costflow:capture_snapshot_import */"
+        )
     row = connection.execute(
         """
         select current_setting('transaction_read_only'),
@@ -1352,17 +1429,42 @@ def _publish_immutable_pair(
 
 def main(
     *,
+    argv: Sequence[str] | None = None,
     environ: Mapping[str, str] | None = None,
     connector: Callable[[str], Any] | None = None,
     ssh_connector: Callable[[SshAdminConfig], Any] | None = None,
-    capture_spec: CaptureSpec = CAPTURE_SPEC,
+    capture_spec: CaptureSpec | None = None,
     stdout: TextIO | None = None,
 ) -> int:
     environment = os.environ if environ is None else environ
     output = sys.stdout if stdout is None else stdout
     try:
-        spec_contract = _validate_spec(capture_spec)
-        inputs = _load_inputs(environment)
+        parser = argparse.ArgumentParser(
+            description=__doc__, exit_on_error=False, allow_abbrev=False,
+        )
+        parser.add_argument(
+            "--snapshot-id", "--snapshot", action="append", dest="snapshot_ids", metavar="ID",
+            help="Import a live exported PostgreSQL snapshot before the first query.",
+        )
+        try:
+            arguments, unknown = parser.parse_known_args([] if argv is None else argv)
+        except argparse.ArgumentError as exc:
+            raise CaptureInputError("capture_arguments_invalid") from exc
+        if unknown or len(arguments.snapshot_ids or ()) > 1:
+            raise CaptureInputError("capture_arguments_invalid")
+        snapshot_id = (
+            _require_snapshot_id(arguments.snapshot_ids[0]) if arguments.snapshot_ids else None
+        )
+        release_version = str(environment.get("COSTFLOW_BUSINESS_RESTORE_RELEASE_VERSION") or "2.2.2")
+        tables, table_manifest = restore_contract(release_version)
+        if capture_spec is None:
+            capture_spec = CaptureSpec(
+                business_tables=tables, business_table_manifest=table_manifest,
+                role=CAPTURE_SPEC.role, table_privileges=CAPTURE_SPEC.table_privileges,
+                schema_privileges=CAPTURE_SPEC.schema_privileges,
+            )
+        spec_contract = _validate_spec(capture_spec, release_version)
+        inputs = _load_inputs(environment, snapshot_id)
     except CaptureInputError as exc:
         _write_error(output, str(exc))
         return 2
@@ -1380,7 +1482,7 @@ def main(
             if inputs.transport.dsn is None:
                 raise CaptureRuntimeError("authority_dsn_invalid")
             connection = (connector or _default_connector)(inputs.transport.dsn)
-        _begin_read_only_snapshot(connection)
+        _begin_read_only_snapshot(connection, inputs.snapshot_id)
         actual_identity_sha256, _identity = _database_identity(connection)
         if actual_identity_sha256 != inputs.expected_identity_sha256:
             raise CaptureRuntimeError(
@@ -1430,6 +1532,14 @@ def main(
         "expected_manifest_sha256": manifest_sha256,
         "source": source,
     }
+    snapshot_import = None
+    if inputs.snapshot_id is not None:
+        snapshot_import = {
+            "snapshot_id_sha256": hashlib.sha256(inputs.snapshot_id.encode("ascii")).hexdigest(),
+            "imported_before_first_query": True,
+        }
+    if release_version in CURRENT_RESTORE_VERSIONS:
+        source["release_version"] = release_version
     evidence = {
         "schema_version": 1,
         "evidence_type": CAPTURE_EVIDENCE_TYPE,
@@ -1468,6 +1578,8 @@ def main(
         },
         "summary": summary,
     }
+    if snapshot_import is not None:
+        evidence["snapshot_import"] = snapshot_import
     evidence_bytes = _artifact_bytes(evidence)
     try:
         _publish_immutable_pair(
@@ -1484,4 +1596,4 @@ def main(
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(main(argv=sys.argv[1:]))

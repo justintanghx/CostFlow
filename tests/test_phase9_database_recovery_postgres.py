@@ -93,6 +93,29 @@ class RecoveryCluster:
             )
         return deploy._parse_database_recovery_identity(result.stdout)
 
+    def wait_workers(self):
+        """Wait for this fixture's two configured workers, then bind fresh IDs.
+
+        Clone fencing terminates them; reopening connections permits asynchronous
+        restart. Capturing an empty/partial list would race the exact SQL guard.
+        Unknown connections and replication state still fail immediately.
+        """
+        expected = {("pg_cron launcher", "pg_cron scheduler"),
+                    ("pg_net 0.14.0 worker", "pg_net 0.14.0")}
+        user_oid = int(self.sql(
+            f"select oid from pg_roles where rolname='{restore.RESTORE_ROLE}';"
+        ).stdout.strip())
+        deadline = time.monotonic() + 12
+        while True:
+            identity = self.identity()
+            workers = identity["workers"]
+            assert all(worker["usesysid"] == user_oid for worker in workers), "private PG15 worker user changed"
+            if {(worker["backend_type"], worker["application_name"]) for worker in workers} == expected:
+                return identity
+            if time.monotonic() >= deadline:
+                pytest.fail("private PG15 must run both real pg_cron and pg_net workers")
+            time.sleep(0.2)
+
     def wait_ready(self):
         def wait_unless_exited(seconds):
             running = restore._run(
@@ -216,14 +239,7 @@ def recovery_db(recovery_cluster):
     """,
         database="postgres",
     )
-    deadline = time.monotonic() + 12
-    while True:
-        workers = cluster.identity()["workers"]
-        if len(workers) == 2:
-            break
-        if time.monotonic() >= deadline:
-            pytest.fail("private PG15 must run both real pg_cron and pg_net workers")
-        time.sleep(0.2)
+    cluster.wait_workers()
     yield cluster, token
     # Successful cutback deliberately retains the failed database. Test cleanup
     # is limited to the two names generated for this test in our verified server.
@@ -288,7 +304,7 @@ def _clone(cluster, token):
 
 @pytest.mark.parametrize("explicit_acl", [False, True])
 def test_real_pg15_clone_cutback_preserves_metadata_data_and_pre056_schema(
-    recovery_db, explicit_acl
+    recovery_db, explicit_acl, record_property
 ):
     cluster, token = recovery_db
     secret_sql = FAKE_SECRET.replace("'", "''")
@@ -319,7 +335,8 @@ def test_real_pg15_clone_cutback_preserves_metadata_data_and_pre056_schema(
     cluster.sql("begin;\n" + migration + "\ncommit;", database="postgres")
     cluster.sql("update business_retired_worker_master set amount=1500;", database="postgres")
     cluster.sql("alter database postgres set costflow.fake_secret to 'post-migration-change';")
-    current = cluster.identity()
+    current = cluster.wait_workers()
+    record_property("post_reopen_workers", json.dumps(current["workers"], sort_keys=True))
     script = deploy._database_cutback_sql(
         run_token=token,
         source_identity=source,
@@ -361,6 +378,31 @@ def test_real_pg15_clone_cutback_preserves_metadata_data_and_pre056_schema(
     assert logs.returncode == 0
     if any(value in logs.stdout + logs.stderr for value in (FAKE_SECRET, secret_sql)):
         pytest.fail("replayed database setting appeared in the private PostgreSQL log")
+
+
+def test_real_pg15_worker_restart_invalidates_capture_without_fencing(recovery_db, record_property):
+    cluster, token = recovery_db
+    stale = cluster.wait_workers()
+    worker = next(worker for worker in stale["workers"] if worker["backend_type"] == "pg_net 0.14.0 worker")
+    # Terminate only the exact fixture-owned worker. pg_net restarts itself;
+    # this is not a replacement for the recovery helper's unknown-backend gate.
+    bound = json.dumps([worker]).replace("'", "''")
+    result = cluster.sql(f"select pg_terminate_backend(a.pid,10000) from pg_stat_activity a "
+                         f"where a.datid={stale['oid']} and '{bound}'::jsonb @> "
+                         f"jsonb_build_array({deploy._database_worker_json_sql()});")
+    assert result.stdout.strip() == "t"
+    fresh = cluster.wait_workers()
+    restarted = next(worker for worker in fresh["workers"] if worker["backend_type"] == "pg_net 0.14.0 worker")
+    assert (restarted["pid"], restarted["backend_start"]) != (worker["pid"], worker["backend_start"])
+    result = cluster.sql(deploy._database_clone_sql(run_token=token, source_identity=stale), ok=False)
+    assert result.returncode != 0 and "unknown backend" in result.stderr
+    after = cluster.identity()
+    assert after == fresh and after["datallowconn"]
+    rollback, _ = deploy._database_recovery_names(token)
+    assert cluster.sql(f"select count(*) from pg_database where datname='{rollback}';").stdout.strip() == "0"
+    record_property("restarted_worker", json.dumps({"before": worker, "after": restarted}, sort_keys=True))
+    # A fresh capture can proceed, without permitting stale/unknown identities.
+    _clone(cluster, token)
 
 
 def test_real_pg15_second_rename_failure_rolls_back_first_rename(recovery_db):

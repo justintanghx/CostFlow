@@ -1,0 +1,70 @@
+{
+  "base_preparation_commit": "b27d700cbea065994daf6a9e71db4c7503f33400",
+  "billing_api_read": false,
+  "compile_files": 2,
+  "container_started": false,
+  "current_free_allowance_verified": false,
+  "full_stack_qualified": false,
+  "hashes": {
+    ".github/workflows/same-host-components-synthetic.yml": "f6a854785fe68a51d2cf34f6e037a3921e423b4569b5213bf57b661d0c1a719f",
+    "deployment/server-reference/runtime.reference.json": "074c0cc0e6d82e50fa481380a2f284d5e743f22ccd1927b544cee5133f3a134d",
+    "docs/rehearsal/components-native-ci-proposal-20261004/approval.template.json": "2695915a62ca6674147ac7987f3634dbd26d1c74acf70b6098e6a94eb8e99204",
+    "docs/rehearsal/components-native-ci-proposal-20261004/plan.json": "ac11e557add1cbbc18beb27decad4adf996ed46e3d718cb00b25efe238708c2f",
+    "scripts/phase9_capture_business_restore_expected.py": "1dfef29a77adf78a5b2b28f097455249005bd0de93a024a8d39e025e17c6d40e",
+    "scripts/phase9_local_dump_restore.py": "7fc6913f5b67393dd789009a2f3d666c6580634478298622b900348936e8236f",
+    "scripts/server_rebuild_reference.py": "9f2772c6f23245235e1d3c0adc357f4594be754cc1ecf4d1e303093d84fd7181",
+    "scripts/staging_restore_binding.py": "1b3b56877955d4ebc8ddacb273d4dc07c88f891e42982aa1d83ffe33f3ed82cd",
+    "tests/native_same_host_components_recovery.py": "8e948da897c99ac9c6773e7238c57d68e26d2c8b8a5453afda9f4ec251cc8303",
+    "tests/native_same_host_supabase_recovery.py": "02dbebb4352f5e44d6e03f5dd0235c6e918be3ce727f5e3555fd9f5d94212fb4",
+    "tests/test_native_components_ci_proposal.py": "e35ad6868978a8d80b9e89b42408399e591749a9bb806a16f20e6a1b138ad8e1"
+  },
+  "historical_native_lane_rerun": false,
+  "image_pulled": false,
+  "incremental_spend_usd": 0,
+  "independent_static_review": {
+    "native_qualification": false,
+    "performed_tests": false,
+    "source_hashes": {
+      ".github/workflows/same-host-components-synthetic.yml": "f6a854785fe68a51d2cf34f6e037a3921e423b4569b5213bf57b661d0c1a719f",
+      "tests/native_same_host_components_recovery.py": "8e948da897c99ac9c6773e7238c57d68e26d2c8b8a5453afda9f4ec251cc8303",
+      "tests/test_native_components_ci_proposal.py": "e35ad6868978a8d80b9e89b42408399e591749a9bb806a16f20e6a1b138ad8e1"
+    },
+    "verdict": "PASS"
+  },
+  "local_links_and_anchors_checked": 27,
+  "native_run_performed": false,
+  "offline_output": {
+    "cleanup_requires_literal_reviewed_manifest": true,
+    "directory_mode": "0700",
+    "expires_at": "2026-10-11T08:47:49.492658+00:00",
+    "file_mode": "0600",
+    "private_directory": "/workspace/costflow-components-native-proposal-20261004",
+    "scope": "synthetic-only focused offline test output; no dumps, credentials or production data"
+  },
+  "parent_approval_received": false,
+  "production_backup_restore_qualified": false,
+  "production_credentials_used": false,
+  "production_data_used": false,
+  "pytest": {
+    "errors": 0,
+    "exit_code": 0,
+    "failed": 0,
+    "passed": 216,
+    "skipped": 0
+  },
+  "python": "3.13.7",
+  "receipt_hashes": {
+    "junit.xml": "7ac1a2d43495ec0cfd9bee05e60bc242afc38b221fcdd0082ba09fb100b40ada",
+    "lifecycle.json": "bfa793da5a783a25c33647644366db23639dad27e2db2e8529cd0dd1a14e7384",
+    "ruff.log": "82b3e6a6c090a57601d22943bd23fca9218d1031dbe5a7b754092f9a156b4f18",
+    "static-validation.json": "f6a0318ddeef72f17e7b86bfb36c9d2863a0bdb65ac15e9105d2b98e434210ee"
+  },
+  "retained_helper_and_adapters_unchanged": true,
+  "ruff_exit_code": 0,
+  "saved_e7a82530_preserved": true,
+  "schema": "costflow.components_native_ci_offline_validation.v1",
+  "scope": "offline candidate guards, private synthetic component plan and retained fake-Docker regressions; native candidate not executed",
+  "server_invoked": false,
+  "validated_at": "2026-10-04T08:48:46.206061+00:00",
+  "workflow_enabled": false
+}

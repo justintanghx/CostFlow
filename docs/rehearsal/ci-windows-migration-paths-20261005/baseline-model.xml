@@ -1,0 +1,112 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="2" skipped="0" tests="6" time="0.277" timestamp="2026-10-05T08:05:16.023162+00:00" hostname="5279accd4fee"><testcase classname="tests.test_server_rebuild_reference" name="test_windows_migration_paths_keep_exact_inventory_and_bytes[None-None]" time="0.014"><failure message="server_rebuild_reference.ReferenceError: migration_paths">reference = {'schema': 'costflow.server_rebuild_reference.v2', 'mode': 'parameterized-definition-only', 'ready': False, 'production_parity': 'unverified', ...}
+tmp_path = PosixPath('/tmp/pytest-of-agent/pytest-114/test_windows_migration_paths_k0')
+monkeypatch = &lt;_pytest.monkeypatch.MonkeyPatch object at 0x7fd0248aa190&gt;
+mutation = None, code = None
+
+    @pytest.mark.parametrize("mutation,code", [
+        (None, None), ("missing_file", "migration_paths"),
+        ("extra_file", "migration_paths"), ("backslash", "migration_paths"),
+        ("reordered_paths", "migration_paths"), ("changed_bytes", "artifact_changed"),
+    ])
+    def test_windows_migration_paths_keep_exact_inventory_and_bytes(reference, tmp_path, monkeypatch,
+                                                                  mutation, code):
+        # Real source files and hash checks; only the relative-path representation
+        # models Windows. This does not claim native Windows execution on Linux.
+        rows = reference["migrations"]["numbered_business"]
+        for row in reference["upstream"]["files"] + rows + reference["migrations"]["project_artifacts"]:
+            destination = tmp_path / row["path"]
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(ROOT / row["path"], destination)
+        sql = tmp_path / "business_api/sql"
+        if mutation == "missing_file":
+            (tmp_path / rows[0]["path"]).unlink()
+        elif mutation == "extra_file":
+            (sql / "087_unlisted_fixture.sql").write_bytes(b"-- inert extra fixture\n")
+        elif mutation == "backslash":
+            rows[0]["path"] = rows[0]["path"].replace("/", "\\")
+        elif mutation == "reordered_paths":
+            rows[0]["path"], rows[1]["path"] = rows[1]["path"], rows[0]["path"]
+        elif mutation == "changed_bytes":
+            path = tmp_path / rows[0]["path"]
+            path.write_bytes(path.read_bytes() + b"\n-- fixture-only drift\n")
+        path_type = type(tmp_path)
+        native_relative, native_glob = path_type.relative_to, path_type.glob
+        def windows_relative(path, other):
+            relative = native_relative(path, other)
+            return PureWindowsPath(relative.as_posix()) if path.parent == sql and other == tmp_path else relative
+        def reversed_glob(path, pattern):
+            found = native_glob(path, pattern)
+            return iter(reversed(list(found))) if path == sql else found
+        monkeypatch.setattr(path_type, "relative_to", windows_relative)
+        monkeypatch.setattr(path_type, "glob", reversed_glob)
+        assert "\\" in str((sql / "001_probe.sql").relative_to(tmp_path))
+        if code:
+            with pytest.raises(mod.ReferenceError, match=code):
+                mod.validate(reference, root=tmp_path)
+        else:
+&gt;           result = mod.validate(reference, root=tmp_path)
+                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/test_server_rebuild_reference.py:76: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+scripts/server_rebuild_reference.py:209: in validate
+    require([row.get("path") for row in rows] == [str(path.relative_to(root)) for path
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+ok = False, code = 'migration_paths'
+
+    def require(ok, code):
+        if not ok:
+&gt;           raise ReferenceError(code)
+E           server_rebuild_reference.ReferenceError: migration_paths
+
+scripts/server_rebuild_reference.py:57: ReferenceError</failure></testcase><testcase classname="tests.test_server_rebuild_reference" name="test_windows_migration_paths_keep_exact_inventory_and_bytes[missing_file-migration_paths]" time="0.010" /><testcase classname="tests.test_server_rebuild_reference" name="test_windows_migration_paths_keep_exact_inventory_and_bytes[extra_file-migration_paths]" time="0.009" /><testcase classname="tests.test_server_rebuild_reference" name="test_windows_migration_paths_keep_exact_inventory_and_bytes[backslash-migration_paths]" time="0.010" /><testcase classname="tests.test_server_rebuild_reference" name="test_windows_migration_paths_keep_exact_inventory_and_bytes[reordered_paths-migration_paths]" time="0.009" /><testcase classname="tests.test_server_rebuild_reference" name="test_windows_migration_paths_keep_exact_inventory_and_bytes[changed_bytes-artifact_changed]" time="0.010"><failure message="AssertionError: Regex pattern did not match.&#10;  Expected regex: 'artifact_changed'&#10;  Actual message: 'migration_paths'">reference = {'schema': 'costflow.server_rebuild_reference.v2', 'mode': 'parameterized-definition-only', 'ready': False, 'production_parity': 'unverified', ...}
+tmp_path = PosixPath('/tmp/pytest-of-agent/pytest-114/test_windows_migration_paths_k5')
+monkeypatch = &lt;_pytest.monkeypatch.MonkeyPatch object at 0x7fd022418d50&gt;
+mutation = 'changed_bytes', code = 'artifact_changed'
+
+    @pytest.mark.parametrize("mutation,code", [
+        (None, None), ("missing_file", "migration_paths"),
+        ("extra_file", "migration_paths"), ("backslash", "migration_paths"),
+        ("reordered_paths", "migration_paths"), ("changed_bytes", "artifact_changed"),
+    ])
+    def test_windows_migration_paths_keep_exact_inventory_and_bytes(reference, tmp_path, monkeypatch,
+                                                                  mutation, code):
+        # Real source files and hash checks; only the relative-path representation
+        # models Windows. This does not claim native Windows execution on Linux.
+        rows = reference["migrations"]["numbered_business"]
+        for row in reference["upstream"]["files"] + rows + reference["migrations"]["project_artifacts"]:
+            destination = tmp_path / row["path"]
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(ROOT / row["path"], destination)
+        sql = tmp_path / "business_api/sql"
+        if mutation == "missing_file":
+            (tmp_path / rows[0]["path"]).unlink()
+        elif mutation == "extra_file":
+            (sql / "087_unlisted_fixture.sql").write_bytes(b"-- inert extra fixture\n")
+        elif mutation == "backslash":
+            rows[0]["path"] = rows[0]["path"].replace("/", "\\")
+        elif mutation == "reordered_paths":
+            rows[0]["path"], rows[1]["path"] = rows[1]["path"], rows[0]["path"]
+        elif mutation == "changed_bytes":
+            path = tmp_path / rows[0]["path"]
+            path.write_bytes(path.read_bytes() + b"\n-- fixture-only drift\n")
+        path_type = type(tmp_path)
+        native_relative, native_glob = path_type.relative_to, path_type.glob
+        def windows_relative(path, other):
+            relative = native_relative(path, other)
+            return PureWindowsPath(relative.as_posix()) if path.parent == sql and other == tmp_path else relative
+        def reversed_glob(path, pattern):
+            found = native_glob(path, pattern)
+            return iter(reversed(list(found))) if path == sql else found
+        monkeypatch.setattr(path_type, "relative_to", windows_relative)
+        monkeypatch.setattr(path_type, "glob", reversed_glob)
+        assert "\\" in str((sql / "001_probe.sql").relative_to(tmp_path))
+        if code:
+&gt;           with pytest.raises(mod.ReferenceError, match=code):
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E           AssertionError: Regex pattern did not match.
+E             Expected regex: 'artifact_changed'
+E             Actual message: 'migration_paths'
+
+tests/test_server_rebuild_reference.py:73: AssertionError</failure></testcase></testsuite></testsuites>

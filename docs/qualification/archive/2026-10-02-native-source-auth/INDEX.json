@@ -1,0 +1,40 @@
+{
+  "schema": "costflow.qualification_evidence_index.v1",
+  "created_utc": "2026-10-02T19:37:00.920578Z",
+  "scope": "Bounded official-source PG15.8 plus official-native GoTrue2.189.0/PostgREST14.12 shipping session protocol; no Kong, fullstack, image, production, release or Windows qualification.",
+  "run_id": 37054229004,
+  "run_url": "https://github.com/justintanghx/CostFlow/actions/runs/37054229004",
+  "run_attempt": 1,
+  "activation_commit": "84cb31c09a4ea9b8c0e23d59c04c6e017325a5c0",
+  "activation_tree": "2b7f682e756a8e92ae7245f44099b5fd10b509c8",
+  "implementation_commit": "1df303c5f864471b5d1881a930b42fe0f2d462e7",
+  "implementation_tree": "1f13d825fae96ba5847c81d11f59a951db2b6c87",
+  "github_artifact_id": 11247846615,
+  "github_artifact_zip_sha256": "d1019e6d1eec70771b34daaa0199edf10ba9928a5d064b29e7ef69f23b632eef",
+  "github_artifact_zip_bytes": 10587,
+  "original_runtime_receipts_raw_bytes": 41716,
+  "record_count": 4,
+  "records": [
+    {
+      "path": "records/owned-resources.json",
+      "bytes": 1178,
+      "sha256": "176ad323a69fe277c6e4c238030a314466538f3b3921ae3eee5a2d756e71089a"
+    },
+    {
+      "path": "records/postgres.json",
+      "bytes": 29415,
+      "sha256": "2d613b88b3fbbd1d1df4c624105cf30215c6402c55696d8e11cfbcd0b8542847"
+    },
+    {
+      "path": "records/result.json",
+      "bytes": 11123,
+      "sha256": "3f302a2ea2c4aab557125267d8a3a8eed620d404a0c6caf6238f8a6de6d980db"
+    },
+    {
+      "path": "records/run-evidence.json",
+      "bytes": 6305,
+      "sha256": "8e0af8b90ca7bf39c62831917718c1c52964d1e75f32f32f5e39314f89b46552"
+    }
+  ],
+  "preservation": "Original three sanitized JSON receipts preserved byte-for-byte; fourth record is sanitized connector-derived run/artifact/timing identity. No binaries, credentials, signed download URLs, source/database trees or raw provider logs. Historical paths/PIDs are metadata, not reusable resource inputs. Do not rewrite original receipts."
+}

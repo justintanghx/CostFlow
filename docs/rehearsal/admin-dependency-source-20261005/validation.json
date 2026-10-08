@@ -1,0 +1,149 @@
+{
+  "schema": "costflow.admin-dependency-source-offline.v1",
+  "status": "offline_verified_candidate",
+  "base_commit": "be931ecfa0ce0bf0f67017d332d2d301544daeb6",
+  "base_tree": "153517438950054516185102e163456b8ca9f660",
+  "branch": "prep/admin-dependency-source-20261005",
+  "source_hashes": {
+    "admin_service/Dockerfile": "57525b19ae5249b2527b9988269e44b8462d950b5d5b27870528214b2f11487c",
+    "admin_service/requirements.txt": "9dfee7d27d7dfe892158abb5f1bb793151559e20a3b10edc5a641b4a85e269cd",
+    "deployment/server-reference/runtime.reference.json": "9ef2b0200548c0f4e7eca2c90c0a3cfa7aa88e2b83a3943253396ca1fadd2087"
+  },
+  "dockerfile_before_sha256": "074014d184cf423bf53bb64ff9ec06f347b7b6c94ec5891f9c2cba7bf8d331e6",
+  "requirements_bytes_unchanged": true,
+  "direct_pins": {
+    "fastapi": "0.115.6",
+    "uvicorn[standard]": "0.34.0",
+    "httpx": "0.28.1",
+    "pydantic": "2.10.4"
+  },
+  "change": {
+    "removed_forced_index_host": "pypi.tuna.tsinghua.edu.cn",
+    "build_arg": "PIP_INDEX_URL",
+    "default": "https://pypi.org/simple",
+    "pip_command": "python -m pip install --no-cache-dir -r requirements.txt",
+    "runtime_env_added": false,
+    "credentialed_arg_allowed": false,
+    "credential_policy": "public credential-free approved index only; future authenticated builder needs separately approved secret mount",
+    "offline_cache_selected_or_verified": false,
+    "base_image_and_transitive_pins_changed": false
+  },
+  "offline_parser": {
+    "pip_version": "25.2",
+    "installed_parser_offline_only": true,
+    "network_connect_forbidden": true,
+    "default_and_placeholder_override": [
+      {
+        "index_url": "https://pypi.org/simple",
+        "extra_index_urls": [],
+        "requirements": [
+          "requirements.txt"
+        ],
+        "trusted_hosts": []
+      },
+      {
+        "index_url": "https://approved-source.invalid/simple",
+        "extra_index_urls": [],
+        "requirements": [
+          "requirements.txt"
+        ],
+        "trusted_hosts": []
+      }
+    ]
+  },
+  "offline_resolver": {
+    "python": "3.13.7",
+    "pip": "25.2",
+    "command": "python -I -B -m pip --isolated install --dry-run --no-index --disable-pip-version-check --no-cache-dir -r admin_service/requirements.txt --report <private-output>/offline-install.json",
+    "exit_code": 0,
+    "install_plan_entries": 0,
+    "network_or_install_attempts": 0,
+    "scope": "existing native installed dependencies only; not a Python3.12 fresh container/cache qualification"
+  },
+  "reference_verification": {
+    "stale_artifact_guard": "artifact_changed before one declared artifact hash refresh",
+    "only_artifact_hash_changed": true,
+    "definition_valid_after": true,
+    "ready": false,
+    "execution_supported": false,
+    "production_parity": "unverified",
+    "tests": 130,
+    "passed": 124,
+    "skipped": 6,
+    "errors": 0,
+    "failures": 0,
+    "seconds": 3.65,
+    "skips": [
+      {
+        "node": "test_native_compose_preserves_pooler_shell_and_stops_failed_stages[0-0-0]",
+        "reason": "existing cached synthetic image not explicitly selected"
+      },
+      {
+        "node": "test_native_compose_preserves_pooler_shell_and_stops_failed_stages[7-0-7]",
+        "reason": "existing cached synthetic image not explicitly selected"
+      },
+      {
+        "node": "test_native_compose_preserves_pooler_shell_and_stops_failed_stages[0-9-9]",
+        "reason": "existing cached synthetic image not explicitly selected"
+      },
+      {
+        "node": "test_native_compose_waits_for_health_and_blocks_dependents_on_failure[delayed]",
+        "reason": "existing cached synthetic image not explicitly selected"
+      },
+      {
+        "node": "test_native_compose_waits_for_health_and_blocks_dependents_on_failure[unhealthy]",
+        "reason": "existing cached synthetic image not explicitly selected"
+      },
+      {
+        "node": "test_native_compose_waits_for_health_and_blocks_dependents_on_failure[exited]",
+        "reason": "existing cached synthetic image not explicitly selected"
+      }
+    ]
+  },
+  "observed_403": {
+    "index_host": "pypi.tuna.tsinghua.edu.cn",
+    "path_category": "/simple/fastapi/",
+    "package": "fastapi",
+    "version": "0.115.6",
+    "stage": "existing proxy HTTPS CONNECT",
+    "proxy_status": 403,
+    "origin_http_status": null,
+    "tool_approval_policy_rejection": false,
+    "specific_host_allowlist_rule_observed": false,
+    "specific_rejection_reason": "unknown; no proxy policy/log/header/body inventory available",
+    "existing_pip_retry_warning_count": 5,
+    "operator_retries_after_known_denial": 0,
+    "new_network_probe_build_or_source_retry": false,
+    "raw_build_log_sha256": "69091adba4d50ea3ab75b65115066a79cb8e32b80c321b89473f2ace4aa49596"
+  },
+  "formal_network_process": {
+    "official_documentation": "https://learn.chatgpt.com/docs/environments/cloud-environments",
+    "supported_route": "authorized owner edits environment allowed domains; applicable workspace Agent Security administrator review; setup save/publish and fresh task verification as documented",
+    "documented_package_managers_preset_contains": [
+      "pypi.org",
+      "files.pythonhosted.org"
+    ],
+    "actual_environment_policy_read": false,
+    "current_preset_or_host_rule": "unknown",
+    "setting_or_secret_changed": false,
+    "denied_host_added_or_authorized": false,
+    "operator_permission_to_edit_network": "not granted by this offline task"
+  },
+  "authoritative_sources": [
+    "https://pip.pypa.io/en/stable/cli/pip_install/",
+    "https://docs.docker.com/build/building/variables/",
+    "https://docs.docker.com/build/building/secrets/",
+    "https://learn.chatgpt.com/docs/environments/cloud-environments"
+  ],
+  "private_output": "/tmp/costflow-admin-source-offline-20261005-do5v8_8t",
+  "private_hashes": {
+    "reference-tests.xml": "782c1931414f6e57cb82ef43e4ea86f60630afc2637ba7529d42e45148d75583",
+    "pip-parser-readback.json": "385b6d518df7a40d51459170d20f9339a3f2d9d18c2e6189d2e62e34470003e1",
+    "offline-install.json": "e9b2cda53b782c026f6a24babb70349b6a8934822628f2f3676434c0693f607e"
+  },
+  "incremental_spending": 0,
+  "expires": "2026-10-12",
+  "online_build_qualified": false,
+  "admin_runtime_qualified": false,
+  "production_mutation_or_ci_activation": false
+}

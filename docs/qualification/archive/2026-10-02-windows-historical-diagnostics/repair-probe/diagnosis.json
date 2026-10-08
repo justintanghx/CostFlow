@@ -1,0 +1,63 @@
+{
+  "schema": "costflow.historical_native_probe_repair.v1",
+  "actual_failure": {
+    "run_id": 37067389782,
+    "activation": "ccc4beaafba9c689d0be75cc258193dfbb254ce4",
+    "source": "b1d9106b985945284ecc0fa3508bb72cfe50577a",
+    "step": "dpapi_cold_persistence",
+    "exception_kind": "CalledProcessError",
+    "provenance_completed_checks": 55,
+    "seed_or_reader_failure": "unknown",
+    "DPAPI_completion_proved": false,
+    "profile_accessed_is_attempt_flag": true,
+    "Setup_reached": false,
+    "UIA_reached": false,
+    "native_trust_evaluated_for_images": 3,
+    "native_trust_status": "0x800b010a",
+    "native_trust_accepted": false,
+    "OS_security_prompt_observed": false
+  },
+  "documented_compatibility_issue": {
+    "source": "https://raw.githubusercontent.com/python/cpython/v3.13.7/PC/venvlauncher.c",
+    "behavior": "Windows venv redirector launches base interpreter using original command line and waits; immediate parent can be redirector rather than controller",
+    "old_receipt_proves_actual_cause": false
+  },
+  "repair": [
+    "Only exact Windows3.13.7 single venv redirector with controller/launcher/base image hashes, PID/birth, argument and live identity binding",
+    "Native path rejects legacy four-field ownership; source and ownership identities rechecked before/after synthetic access",
+    "Fixed child phases, whitelisted exception kinds/numeric OS error, returncode/timeout/output counts; no raw command, path or stderr",
+    "Regular stdout/stderr handles prevent descendant-held pipe drain; accepted/readoutput cap256KiB perstream; temporary disk growth remains bounded only by process/job timeouts",
+    "Seed witness stored before reader launch; controller identity capture inside receipt-protected block",
+    "Exact successful probe schema rejects truthy flags, unknown fields, invalid hashes or ownership witnesses"
+  ],
+  "focused_tests": {
+    "passed": 233,
+    "failures": 0,
+    "errors": 0,
+    "skips": 0,
+    "seconds": 1.87,
+    "junit": "focused.xml",
+    "ruff": "passed",
+    "diff_check": "passed",
+    "qualified_086_rerun": false,
+    "retained_full_product_gate_rerun": false
+  },
+  "code": {
+    "scripts/cloud_windows_historical_diagnostic.py": {
+      "bytes": 68865,
+      "sha256": "5603c4127ff5c4fcdb5eaff85546a4d0bd5336dc4908e1513975c12a82ec085a"
+    },
+    "tests/test_cloud_windows_probe_diagnostics.py": {
+      "bytes": 16254,
+      "sha256": "70a676d7ce20cc2b46db5076f433454660387411fe914ee5bb554546323a4a29"
+    }
+  },
+  "windows_repair_executed": false,
+  "CI_activated_after_failed_run": false,
+  "release_qualified": false,
+  "remaining": [
+    "Independent final review then freeze/publish source and fixture preparation only",
+    "Parent disposition of exact next activation candidate and current included budget before any additional native CI",
+    "Actual native DPAPI, ordinary installation and two cold prelogin UIA checks remain unaccepted"
+  ]
+}

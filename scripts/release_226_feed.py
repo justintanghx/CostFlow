@@ -22,6 +22,14 @@ _SAFE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\Z")
 _SEMVER = re.compile(r"([0-9]+)\.([0-9]+)\.([0-9]+)\Z")
 
 
+class FeedReadbackError(ValueError):
+    """Preserve a fixed readback predicate code for sanitized callers."""
+
+    def __init__(self, message: str, code: str) -> None:
+        super().__init__(message)
+        self.code = code
+
+
 def _digest(path: Path, algorithm: str) -> str:
     hasher = hashlib.new(algorithm)
     with path.open("rb") as handle:
@@ -30,28 +38,33 @@ def _digest(path: Path, algorithm: str) -> str:
     return hasher.hexdigest()
 
 
-def _load_feed(path: Path, *, label: str) -> list[dict[str, Any]]:
+def _load_feed(path: Path, *, label: str, preserve_rows: bool = False,
+               package_id: str = "CostFlow") -> list[dict[str, Any]]:
     resolved = Path(path).resolve()
     if not resolved.is_file():
-        raise ValueError(f"{label} is missing")
+        raise FeedReadbackError(f"{label} is missing", "FEED_FILE_MISSING")
     try:
         payload = json.loads(resolved.read_text(encoding="utf-8-sig"))
     except (OSError, UnicodeError, json.JSONDecodeError) as exc:
-        raise ValueError(f"{label} is unreadable") from exc
+        raise FeedReadbackError(f"{label} is unreadable", "FEED_FILE_UNREADABLE") from exc
     rows = payload.get("Assets") if isinstance(payload, Mapping) else None
     if not isinstance(rows, list) or not rows:
-        raise ValueError(f"{label} has no assets")
-    normalized = [_validate_asset(row, label=f"{label} Assets[{index}]") for index, row in enumerate(rows)]
+        raise FeedReadbackError(f"{label} has no assets", "FEED_ASSETS_REQUIRED")
+    normalized = [_validate_asset(row, label=f"{label} Assets[{index}]", package_id=package_id)
+                  for index, row in enumerate(rows)]
     names = [row["FileName"] for row in normalized]
     identities = [(row["Version"], row["Type"]) for row in normalized]
-    if len(names) != len(set(names)) or len(identities) != len(set(identities)):
-        raise ValueError(f"{label} contains duplicate assets")
-    return normalized
+    if len(names) != len(set(names)):
+        raise FeedReadbackError(f"{label} contains duplicate assets", "FEED_DUPLICATE_NAMES")
+    if len(identities) != len(set(identities)):
+        raise FeedReadbackError(f"{label} contains duplicate assets", "FEED_DUPLICATE_IDENTITIES")
+    return [dict(row) for row in rows] if preserve_rows else normalized
 
 
-def _validate_asset(value: object, *, label: str) -> dict[str, Any]:
+def _validate_asset(value: object, *, label: str, package_id: str = "CostFlow",
+                    candidate_prerelease: bool = False) -> dict[str, Any]:
     if not isinstance(value, Mapping):
-        raise ValueError(f"{label} must be an object")
+        raise FeedReadbackError(f"{label} must be an object", "FEED_ASSET_OBJECT_REQUIRED")
     row = dict(value)
     name = str(row.get("FileName") or "")
     version = str(row.get("Version") or "")
@@ -59,18 +72,18 @@ def _validate_asset(value: object, *, label: str) -> dict[str, Any]:
     sha1 = str(row.get("SHA1") or "")
     sha256 = str(row.get("SHA256") or "")
     size = row.get("Size")
-    if (
-        row.get("PackageId") != "CostFlow"
-        or _SEMVER.fullmatch(version) is None
-        or package_type not in {"Full", "Delta"}
-        or _SAFE_NAME.fullmatch(name) is None
-        or Path(name).name != name
-        or _HEX40.fullmatch(sha1) is None
-        or _HEX64.fullmatch(sha256) is None
-        or type(size) is not int
-        or size <= 0
+    for condition, code in (
+        (row.get("PackageId") == package_id, "FEED_PACKAGE_ID_REJECTED"),
+        (_SEMVER.fullmatch(version) is not None or (candidate_prerelease is True
+          and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+-rc\.[1-9][0-9]*", version) is not None), "FEED_VERSION_REJECTED"),
+        (package_type in {"Full", "Delta"}, "FEED_TYPE_REJECTED"),
+        (_SAFE_NAME.fullmatch(name) is not None and Path(name).name == name, "FEED_NAME_REJECTED"),
+        (_HEX40.fullmatch(sha1) is not None, "FEED_SHA1_FORMAT_REJECTED"),
+        (_HEX64.fullmatch(sha256) is not None, "FEED_SHA256_FORMAT_REJECTED"),
+        (type(size) is int and size > 0, "FEED_SIZE_REJECTED"),
     ):
-        raise ValueError(f"{label} is invalid")
+        if not condition:
+            raise FeedReadbackError(f"{label} is invalid", code)
     return {
         **row,
         "FileName": name,
@@ -89,10 +102,20 @@ def _version_key(value: str) -> tuple[int, int, int]:
     return tuple(int(part) for part in matched.groups())  # type: ignore[return-value]
 
 
+def release_versions(release_version: str | None = None,
+                     previous_version: str | None = None) -> tuple[str, str]:
+    """Explicit local preparation versions; historical promotion stays frozen."""
+    current = RELEASE_VERSION if release_version is None else release_version
+    previous = PREVIOUS_VERSION if previous_version is None else previous_version
+    if _version_key(current) <= _version_key(previous):
+        raise ValueError("release version must be greater than the baseline version")
+    return current, previous
+
+
 def _local_identity(path: Path) -> dict[str, Any]:
     resolved = Path(path).resolve()
     if not resolved.is_file() or resolved.stat().st_size <= 0:
-        raise ValueError(f"release package is missing: {resolved}")
+        raise FeedReadbackError(f"release package is missing: {resolved}", "FEED_LOCAL_FILE_REJECTED")
     return {
         "path": resolved,
         "Size": resolved.stat().st_size,
@@ -111,25 +134,29 @@ def _require_matching_row(
 ) -> dict[str, Any]:
     matches = [row for row in rows if row["Version"] == version and row["Type"] == package_type]
     if len(matches) != 1:
-        raise ValueError(f"feed must contain one {version} {package_type} asset")
+        raise FeedReadbackError(f"feed must contain one {version} {package_type} asset", "FEED_MATCH_COUNT_REJECTED")
     row = matches[0]
     if expected_name is not None and row["FileName"] != expected_name:
-        raise ValueError(f"generated {package_type} package name mismatch")
-    if any(row[field] != local[field] for field in ("Size", "SHA1", "SHA256")):
-        raise ValueError(f"{version} {package_type} package bytes do not match the feed")
+        raise FeedReadbackError(f"generated {package_type} package name mismatch", "FEED_MATCH_NAME_REJECTED")
+    for field, code in (("Size", "FEED_MATCH_SIZE_REJECTED"), ("SHA1", "FEED_MATCH_SHA1_REJECTED"),
+                        ("SHA256", "FEED_MATCH_SHA256_REJECTED")):
+        if row[field] != local[field]:
+            raise FeedReadbackError(f"{version} {package_type} package bytes do not match the feed", code)
     return row
 
 
 def validate_release_baseline(
-    *, previous_feed_path: Path, baseline_full_nupkg_path: Path
+    *, previous_feed_path: Path, baseline_full_nupkg_path: Path,
+    previous_version: str | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Validate the prior public feed before generating or signing release bytes."""
+    previous_version = PREVIOUS_VERSION if previous_version is None else previous_version
     previous = _load_feed(previous_feed_path, label="previous public feed")
-    if max(_version_key(row["Version"]) for row in previous) != _version_key(PREVIOUS_VERSION):
-        raise ValueError(f"previous public feed latest version must equal {PREVIOUS_VERSION}")
+    if max(_version_key(row["Version"]) for row in previous) != _version_key(previous_version):
+        raise ValueError(f"previous public feed latest version must equal {previous_version}")
     baseline = _local_identity(baseline_full_nupkg_path)
     _require_matching_row(
-        previous, version=PREVIOUS_VERSION, package_type="Full", local=baseline
+        previous, version=previous_version, package_type="Full", local=baseline
     )
     return previous, baseline
 
@@ -141,26 +168,34 @@ def prepare_release_feed(
     baseline_full_nupkg_path: Path,
     full_nupkg_path: Path,
     delta_nupkg_path: Path,
+    release_version: str | None = None,
+    previous_version: str | None = None,
 ) -> dict[str, Path]:
     """Preserve history and content-address only the newly generated packages."""
 
-    previous, baseline = validate_release_baseline(
+    release_version, previous_version = release_versions(release_version, previous_version)
+    previous_sha256 = _digest(Path(previous_feed_path), "sha256")
+    _, baseline = validate_release_baseline(
         previous_feed_path=previous_feed_path,
         baseline_full_nupkg_path=baseline_full_nupkg_path,
+        previous_version=previous_version,
     )
+    previous_raw = _load_feed(previous_feed_path, label="previous public feed", preserve_rows=True)
+    if _digest(Path(previous_feed_path), "sha256") != previous_sha256:
+        raise ValueError("previous public feed changed during preparation")
     generated = _load_feed(generated_feed_path, label="generated feed")
     full = _local_identity(full_nupkg_path)
     delta = _local_identity(delta_nupkg_path)
     _require_matching_row(
         generated,
-        version=PREVIOUS_VERSION,
+        version=previous_version,
         package_type="Full",
         local=baseline,
         expected_name=Path(baseline_full_nupkg_path).name,
     )
     current_full = _require_matching_row(
         generated,
-        version=RELEASE_VERSION,
+        version=release_version,
         package_type="Full",
         local=full,
         expected_name=Path(full_nupkg_path).name,
@@ -170,19 +205,19 @@ def prepare_release_feed(
     current_full["ContentDigest"] = package_content_digest(full_nupkg_path)
     current_delta = _require_matching_row(
         generated,
-        version=RELEASE_VERSION,
+        version=release_version,
         package_type="Delta",
         local=delta,
         expected_name=Path(delta_nupkg_path).name,
     )
-    if any(row["Version"] not in {PREVIOUS_VERSION, RELEASE_VERSION} for row in generated):
+    if any(row["Version"] not in {previous_version, release_version} for row in generated):
         raise ValueError("generated feed contains an unexpected version")
 
     full_target = full["path"].with_name(
-        f"CostFlow-{RELEASE_VERSION}-{str(full['SHA256']).lower()[:12]}-full.nupkg"
+        f"CostFlow-{release_version}-{str(full['SHA256']).lower()[:12]}-full.nupkg"
     )
     delta_target = delta["path"].with_name(
-        f"CostFlow-{RELEASE_VERSION}-{str(delta['SHA256']).lower()[:12]}-delta.nupkg"
+        f"CostFlow-{release_version}-{str(delta['SHA256']).lower()[:12]}-delta.nupkg"
     )
     for target in (full_target, delta_target):
         if target.exists():
@@ -193,7 +228,7 @@ def prepare_release_feed(
     merged = [
         {**current_full, "FileName": full_target.name},
         {**current_delta, "FileName": delta_target.name},
-        *previous,
+        *previous_raw,
     ]
     with next_feed.open("x", encoding="utf-8", newline="\n") as handle:
         json.dump({"Assets": merged}, handle, ensure_ascii=False, separators=(",", ":"))
@@ -216,11 +251,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--baseline-full-nupkg", type=Path, required=True)
     parser.add_argument("--full-nupkg", type=Path)
     parser.add_argument("--delta-nupkg", type=Path)
+    parser.add_argument("--release-version", help="Explicit local preparation only")
+    parser.add_argument("--previous-version", help="Explicit local preparation baseline")
     args = parser.parse_args(argv)
     if args.validate_baseline_only:
         validate_release_baseline(
             previous_feed_path=args.previous_feed,
             baseline_full_nupkg_path=args.baseline_full_nupkg,
+            previous_version=args.previous_version,
         )
         print("RELEASE_BASELINE_OK")
         return 0
@@ -232,6 +270,8 @@ def main(argv: list[str] | None = None) -> int:
         baseline_full_nupkg_path=args.baseline_full_nupkg,
         full_nupkg_path=args.full_nupkg,
         delta_nupkg_path=args.delta_nupkg,
+        release_version=args.release_version,
+        previous_version=args.previous_version,
     )
     print(result["feed"])
     return 0

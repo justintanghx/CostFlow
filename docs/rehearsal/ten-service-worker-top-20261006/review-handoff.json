@@ -1,0 +1,71 @@
+{
+  "schema": "costflow.ten_service_worker_top_review_handoff.v1",
+  "source_commit": "4dac4b1f12c56360b63e0e4c78af70c384ac231c",
+  "source_tree": "e9b6f6cac40dfe64f395359c14418d9c6c4aefcb",
+  "controller_commit": "c29c461784be536569f352e2334c09ed3b5c8810",
+  "controller_tree": "7041526d06b97983251185bdb30e59aaa4046374",
+  "code_ref": "prep/cloud-ten-worker-top-code-20261006",
+  "evidence_ref": "prep/cloud-ten-worker-top-20261006",
+  "tests_distinct": 381,
+  "errors": 0,
+  "failures": 0,
+  "skipped": 0,
+  "changed_code_scope": [
+    "PID-bearing docker top format",
+    "operation-aware bounded Docker cause classification",
+    "top observation metadata"
+  ],
+  "review_required": true,
+  "native_full_stack_qualified": false,
+  "production_recovery_qualified": false,
+  "evidence_files": {
+    "README.md": {
+      "bytes": 8979,
+      "sha256": "5184e48b66347dbb877609649b8faceb8152bbf2e6e9eaf4ec871af2b8489782"
+    },
+    "construction-bindings.json": {
+      "bytes": 26286,
+      "sha256": "bff24e3f797ad651c61ac379aa548899663bbe50eb3ef23247706c5cccc5ce48"
+    },
+    "construction-junit.xml": {
+      "bytes": 10403,
+      "sha256": "d6a6efca7ec53d8bbbf7a8802323df94828f29f1ddcbb5187fb964b8bcaeb36b"
+    },
+    "controller-junit.xml": {
+      "bytes": 3619,
+      "sha256": "920ff8ddd7c9b9f0f32d89c153d4c650edfc3203990c5f67db7c49575c1cf487"
+    },
+    "native-direct-control.json": {
+      "bytes": 2089,
+      "sha256": "ca65917972327d03cf669ad6ad54a3d86f427d99b52c459db35d62cd15297fb0"
+    },
+    "native-wrapper-control.json": {
+      "bytes": 4010,
+      "sha256": "170dbebe10601563b40c2b306ecbfdb7ad69857998794e515c3588a1fe5014f9"
+    },
+    "process-final-junit.xml": {
+      "bytes": 2661,
+      "sha256": "385d5c43e7decb71627287603c79a9a021b78aafdf653a1cb487f6089ae3bd98"
+    },
+    "readonly-contracts.json": {
+      "bytes": 45989,
+      "sha256": "5086137916294e24e89a670fb500f7a277a372e45e08782e4a44c974a350f2b2"
+    },
+    "run37402258506-readonly-audit.json": {
+      "bytes": 2061,
+      "sha256": "60729c735ffce9de3a2f6d02dcdf035495d126b579a7b06b68737c5e3b24c8c5"
+    },
+    "run37402258506-summary.json": {
+      "bytes": 24470,
+      "sha256": "6a85643c229995942ff0b13882273dc09a629f07b22e4b8b8819070b5eccacf9"
+    },
+    "source-original-junit.xml": {
+      "bytes": 55514,
+      "sha256": "9e3f5defeb1c24d25c6ed77d4be633615f6a80d5d3fe6716ec6eadcc20342d4f"
+    },
+    "validation.json": {
+      "bytes": 2212,
+      "sha256": "9ba05a13ec4f4389fa358d4299bc0030083b7188af5bfd9c3a030b7b429d8e1d"
+    }
+  }
+}

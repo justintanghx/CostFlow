@@ -1,0 +1,1531 @@
+{
+  "schema": "costflow.local_preservation_inventory.v1",
+  "created_utc": "2026-10-02T00:52:40.125553+00:00",
+  "mode": "metadata only; no transfer, deletion, or raw data copies",
+  "primary_repository": "/workspace/CostFlow-qualification",
+  "branch": "local/costflow-regression-restore-20261001",
+  "published_development_base": "a32b1b99c91da55323f38f2711ade2e0c3400616",
+  "preserved_head": "bcd839db1f731cc040de7e5794b01a63f6f75cae",
+  "tree": "fdc93588d7fdf716fbe05bf0945c5a1ea0a8cd41",
+  "base_is_ancestor": true,
+  "all_local_commits_beyond_published_base": [
+    {
+      "commit": "b3641290c8a0dd895ad40a5d27d52f4f19199131",
+      "tree": "70609ad0540a64d2a81e04bc6f9be3fa80596f73",
+      "parents": "a32b1b99c91da55323f38f2711ade2e0c3400616",
+      "authored_at": "2026-10-01T12:45:21Z",
+      "subject": "Profile DEFAULT bundle traversal locally and retain rejected bounded probe",
+      "changed_paths": [
+        "docs/CLOUD_BUNDLE_PROFILE_NEXT.md",
+        "scripts/profile_flow_bundle.py"
+      ]
+    },
+    {
+      "commit": "5aa8328926ce3b1076210d16fbb5e494945e9e4c",
+      "tree": "a07b1323b4e28ea4243c01c4aa2d7973009ba7f1",
+      "parents": "b3641290c8a0dd895ad40a5d27d52f4f19199131",
+      "authored_at": "2026-10-01T13:13:46Z",
+      "subject": "Exercise DEFAULT observer transport locally and profile 45k traversal",
+      "changed_paths": [
+        "docs/CLOUD_BUNDLE_PROFILE_NEXT.md",
+        "scripts/cloud_workload.py",
+        "scripts/profile_flow_bundle.py",
+        "tests/test_cloud_workload_observers.py"
+      ]
+    },
+    {
+      "commit": "5b8bbe5803e92a3fa319f582e0dd8d61503ede1d",
+      "tree": "f6b609117dce5eafae41b76febd342458f6f030a",
+      "parents": "5aa8328926ce3b1076210d16fbb5e494945e9e4c",
+      "authored_at": "2026-10-01T13:30:55Z",
+      "subject": "Prepare read-only full cloud plan evidence preflight",
+      "changed_paths": [
+        "docs/CLOUD_FULL_PLAN_STATUS.md",
+        "docs/cloud_full_plan_manifest.template.json",
+        "scripts/cloud_full_plan_preflight.py",
+        "tests/test_cloud_full_plan_preflight.py"
+      ]
+    },
+    {
+      "commit": "1cade5395a9a95220e1df44717890fc697f625e0",
+      "tree": "201b04c7ea662453dd8feca796f5a802783521d9",
+      "parents": "5b8bbe5803e92a3fa319f582e0dd8d61503ede1d",
+      "authored_at": "2026-10-01T13:36:07Z",
+      "subject": "Bind full cloud plan preparation to zero incremental cost",
+      "changed_paths": [
+        "docs/CLOUD_FULL_PLAN_STATUS.md",
+        "docs/cloud_full_plan_manifest.template.json",
+        "scripts/cloud_full_plan_preflight.py",
+        "tests/test_cloud_full_plan_preflight.py"
+      ]
+    },
+    {
+      "commit": "aff7db430b63a08b1de9271e3cf1034c75f22044",
+      "tree": "9c58f2e76ce644263627a90129e44ec560e30dad",
+      "parents": "1cade5395a9a95220e1df44717890fc697f625e0",
+      "authored_at": "2026-10-01T18:27:18Z",
+      "subject": "Keep cloud evidence preflight nonauthorizing",
+      "changed_paths": [
+        "docs/CLOUD_FULL_PLAN_STATUS.md",
+        "scripts/cloud_full_plan_preflight.py",
+        "tests/test_cloud_full_plan_preflight.py"
+      ]
+    },
+    {
+      "commit": "b2679dc93038296a0ef8793daff48a0e39a57cc5",
+      "tree": "32a0e51ac68aac6ec0ef9ef335ec49935defd703",
+      "parents": "aff7db430b63a08b1de9271e3cf1034c75f22044",
+      "authored_at": "2026-10-02T00:20:49Z",
+      "subject": "Support explicitly pinned 2.4.6 BUSINESS evidence bindings",
+      "changed_paths": [
+        "business_api/performance_evidence_binding.py",
+        "scripts/phase9_product_behavior_runner.py",
+        "tests/test_business_performance_binding.py"
+      ]
+    },
+    {
+      "commit": "43079ddd455bbd62b39ec9ef356ebe8cf82cc5c9",
+      "tree": "9306c17955febf6dd919104c82c5d5242bc4e941",
+      "parents": "b2679dc93038296a0ef8793daff48a0e39a57cc5",
+      "authored_at": "2026-10-02T00:39:14Z",
+      "subject": "Add full 2.4.6 signed GUI evidence adapter with unverified execution gates",
+      "changed_paths": [
+        "business_api/performance_evidence_binding.py",
+        "costflow/app/signed_gui_acceptance.py",
+        "docs/DEVELOPMENT.md",
+        "docs/SYMBOLS.md",
+        "scripts/phase9_product_behavior_runner.py",
+        "scripts/phase9_windows_sandbox_config.py",
+        "tests/test_current_signed_gui_adapter.py",
+        "tests/test_product_behavior_runner.py"
+      ]
+    },
+    {
+      "commit": "23cf4d936ac58aefe215091b19db87d60991eed1",
+      "tree": "3ff7c8191cd35c63b95f5dd1972fc1488b1c10ae",
+      "parents": "43079ddd455bbd62b39ec9ef356ebe8cf82cc5c9",
+      "authored_at": "2026-10-02T00:51:14Z",
+      "subject": "Reject contradictory and unverified signed GUI evidence",
+      "changed_paths": [
+        "business_api/performance_evidence_binding.py",
+        "costflow/app/signed_gui_acceptance.py",
+        "docs/SYMBOLS.md",
+        "scripts/phase9_product_behavior_runner.py",
+        "scripts/phase9_windows_sandbox_config.py",
+        "tests/test_current_signed_gui_adapter.py"
+      ]
+    },
+    {
+      "commit": "bcd839db1f731cc040de7e5794b01a63f6f75cae",
+      "tree": "fdc93588d7fdf716fbe05bf0945c5a1ea0a8cd41",
+      "parents": "23cf4d936ac58aefe215091b19db87d60991eed1",
+      "authored_at": "2026-10-02T01:17:31Z",
+      "subject": "Bind current candidate collection and reports to explicit release identity",
+      "changed_paths": [
+        "business_api/performance_evidence_binding.py",
+        "docs/CLOUD_FULL_PLAN_STATUS.md",
+        "scripts/phase9_product_behavior_parity.py",
+        "scripts/phase9_product_behavior_runner.py",
+        "scripts/phase9_semantic_parity_cloud_adapter.py",
+        "tests/test_candidate_release_compatibility.py",
+        "tests/test_current_signed_gui_adapter.py",
+        "tests/test_product_behavior_parity.py",
+        "tests/test_product_behavior_runner.py"
+      ]
+    }
+  ],
+  "all_refs_unpublished_commits": [
+    "bcd839db1f731cc040de7e5794b01a63f6f75cae",
+    "23cf4d936ac58aefe215091b19db87d60991eed1",
+    "43079ddd455bbd62b39ec9ef356ebe8cf82cc5c9",
+    "b2679dc93038296a0ef8793daff48a0e39a57cc5",
+    "aff7db430b63a08b1de9271e3cf1034c75f22044",
+    "1cade5395a9a95220e1df44717890fc697f625e0",
+    "5b8bbe5803e92a3fa319f582e0dd8d61503ede1d",
+    "5aa8328926ce3b1076210d16fbb5e494945e9e4c",
+    "b3641290c8a0dd895ad40a5d27d52f4f19199131"
+  ],
+  "dirty_status": [
+    " M docs/CLOUD_BUNDLE_PROFILE_NEXT.md"
+  ],
+  "worktree_porcelain": [
+    "worktree /workspace/CostFlow-qualification",
+    "HEAD bcd839db1f731cc040de7e5794b01a63f6f75cae",
+    "branch refs/heads/local/costflow-regression-restore-20261001",
+    "",
+    "worktree /workspace/costflow-focused-orchestration-check",
+    "HEAD 09dc39e5123c5ee050d1aac38b2a29b9cddd1dea",
+    "detached",
+    "",
+    "worktree /workspace/costflow-orchestration-check",
+    "HEAD ed1f2c3c5195e054f063146082daeec83758964e",
+    "detached"
+  ],
+  "checkouts": [
+    {
+      "path": "/workspace/CostFlow-qualification",
+      "head": "bcd839db1f731cc040de7e5794b01a63f6f75cae",
+      "tree": "fdc93588d7fdf716fbe05bf0945c5a1ea0a8cd41",
+      "branch": "local/costflow-regression-restore-20261001",
+      "status_porcelain": [
+        " M docs/CLOUD_BUNDLE_PROFILE_NEXT.md"
+      ]
+    },
+    {
+      "path": "/workspace/CostFlow",
+      "head": "1178b2ccca247d526ae3dd564d209f341b588ab3",
+      "tree": "79a1d5df0d5bfd1a542adad41cdba45186e1af50",
+      "branch": "work",
+      "status_porcelain": []
+    },
+    {
+      "path": "/workspace/costflow-focused-orchestration-check",
+      "head": "09dc39e5123c5ee050d1aac38b2a29b9cddd1dea",
+      "tree": "39113b167f55df1d10faa66fa2f49780d7b0b23c",
+      "branch": "detached",
+      "status_porcelain": []
+    },
+    {
+      "path": "/workspace/costflow-orchestration-check",
+      "head": "ed1f2c3c5195e054f063146082daeec83758964e",
+      "tree": "7183f7bbf24a9343f953186a36ffe060934b2f95",
+      "branch": "detached",
+      "status_porcelain": []
+    },
+    {
+      "path": "/workspace/costflow-perf-foundation-20261001/fresh-checkout",
+      "head": "730773aea05d975e23c8375117562f1f321ed5b8",
+      "tree": "71649b49ffb2a7c2ccd4b09edd97841deeddd2bd",
+      "branch": "local/costflow-regression-restore-20261001",
+      "status_porcelain": []
+    }
+  ],
+  "files": [
+    {
+      "path": "/workspace/qualification-evidence/approval-preparation.patch",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 79845,
+      "sha256": "3c5b648224f6918f1b33a806a159c77b2f72959bc34e8fb4a2e1c2110c0dfe6a",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/qualification-evidence/c-linux/partition.json",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 102468,
+      "sha256": "57070f416c47ab7493819516a111205e3d11281c84579f0be2638882ff6a94e6",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/qualification-evidence/c-linux.log",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/qualification-evidence/c-prerequisites-collection.log",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 95869,
+      "sha256": "f61a9e5215ba93ffe4c61f40e1c2c06ddbbefbc69997e1925760c179ad73cb83",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/qualification-evidence/c-prerequisites.json",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 541839,
+      "sha256": "34b5190255fed1365725dd33c238adc339bc1c3af74b9221f6747cd3ba6a94f3",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/qualification-evidence/c-windows/partition.json",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 199331,
+      "sha256": "a819ec66caa41d8b7e3d762cd28e92d2d0b8c5e60827b4b7e3f566ab412720a2",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/qualification-evidence/c-windows.log",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/qualification-evidence/contracts-final.log",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 110,
+      "sha256": "5932d8c6874c3d6e5b26c3721144c33cb7349ea7f65f9e05ca5e50952e483431",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/qualification-evidence/contracts-final.xml",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 7058,
+      "sha256": "9ada33aee490d4b9a521f600ed870c8f8481951074e9166595b0cd814d943517",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/qualification-evidence/contracts-verified.log",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 110,
+      "sha256": "648ae6b8f49b428cd1baf17cad22b9cb6123aaafbf6036ada06617d00d25f521",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/qualification-evidence/contracts-verified.xml",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 7058,
+      "sha256": "9907ef329c3a8c3f0e205a63eaea8bab0e33232bd70ff55e3f266ba084a40354",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/qualification-evidence/contracts.log",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 110,
+      "sha256": "cb93a97b76a378b8573fa783d6442adf8f05c7beca2184e335aa7cd6827f5c9c",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/qualification-evidence/contracts.xml",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 6796,
+      "sha256": "01046a2037981f370a40657aa5416d14fbae98acd4f308d943ec45b71f7d3471",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/qualification-evidence/final-identity.json",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 889,
+      "sha256": "e1189441a8a610078dfd3bb68892e57c6b92e85730ace756bf6900b0da9c3ade",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/qualification-evidence/final-receipt.json",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 1073,
+      "sha256": "8aae675ab380c2ec6fae2c7014169c8771a6a0038a2bdf1ef72a76857db3a755",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/qualification-evidence/followup-contracts.log",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 110,
+      "sha256": "8bc504aeb377f47875e898d4e281fafbbd7d525e7df64a416032e27978308966",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/qualification-evidence/followup-contracts.xml",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 8074,
+      "sha256": "511df28a8af3a3b847ca39b69fb35d097b722ba409f66f16557eeebdd44e5c31",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/qualification-evidence/followup-receipt.json",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 1918,
+      "sha256": "198e9e7aa4e0ef033d74694e127e64f7ab71d9076ae49e1e7d975e21c6a22110",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/qualification-evidence/identity.json",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 888,
+      "sha256": "76980318ee24bc044d51faf7c5c91c0a2b326816ef80919a92bc007aac934b50",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/qualification-evidence/inventory-before-new-tests.json",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 1758827,
+      "sha256": "4e9afd0f0a6a259aca2eb6b65a6458680663b38bfc774dfb46fbfdbec26ed7b0",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/qualification-evidence/inventory-f030d7d5.json",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 1761036,
+      "sha256": "1673b81b3841e9f6152ff5a5043e4afd01eb5a8d081504e07614a71c0fc03787",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/qualification-evidence/inventory.json",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 1762500,
+      "sha256": "76af0181f073e6220bc4622093a79874b284a516b6c68c641a94ea42ef16cff4",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/qualification-evidence/preparation.patch",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 32127,
+      "sha256": "feaf256b71ef17609a013753948930dcd752d483aebe1a4e3e02ff934d614a34",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/qualification-evidence/recovery-image-manifest.json",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/qualification-evidence/restore-contracts.log",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 99,
+      "sha256": "6d86ffd21538b8279a68048f92473bac44e27141fa3c60a6b10c8a2ac7a51fcb",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/qualification-evidence/restore-contracts.xml",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 5306,
+      "sha256": "4e7d75a63946c34179658643c69081300e86f08c90c56f24483fdd9879c39187",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/qualification-evidence/retained-ruff.log",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 19,
+      "sha256": "82b3e6a6c090a57601d22943bd23fca9218d1031dbe5a7b754092f9a156b4f18",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/qualification-evidence/signed-gui-adapter-20261002/baseline-proof.json",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 1677,
+      "sha256": "a23268f936a9c26ff6180ac0f6c54a3e5ac23003474451ba198674d2707719c2",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/qualification-evidence/signed-gui-adapter-20261002/baseline.log",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 1839,
+      "sha256": "3e399c17fa93882a58bf3bef0a13b7a3a2a7c1a055e1d943f921b027c55fa0d6",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/qualification-evidence/signed-gui-adapter-20261002/baseline.xml",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 2182,
+      "sha256": "1a2883fd763564d7778d2ff9b1cdd4f5bbef44e05219432a7f9e9931f8d7f22c",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/qualification-evidence/signed-gui-adapter-20261002/focused.xml",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 12084,
+      "sha256": "db7579d2f044c68441d32be6ae9818aafa7bf168382686e092653dd059518b60",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/qualification-evidence/signed-gui-adapter-20261002/qualification-result.json",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 11450,
+      "sha256": "e389b859524be380aff1ba63bd69134a31a8fa4632d37bdfa3ef0269cb69294a",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/qualification-evidence/signed-gui-adapter-20261002/remaining-baseline.xml",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 811,
+      "sha256": "917245684b3b5742496c4e4d214e0fac3cc3e7a9b3b4e7d7611b84ec9e5eeb14",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/qualification-evidence/signed-gui-adapter-20261002/review-negatives.xml",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 3888,
+      "sha256": "e8d48f464d148a5c0243b1fd56b73e87c2344645e651523a5b1d53fc1e87c96c",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/qualification-evidence/signed-gui-adapter-20261002/tag-lookup-parity.xml",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 811,
+      "sha256": "7b45ac5da36f69eb07c348b595dde080465bf7f3c91a819021eb30dd98237597",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/qualification-evidence/signed-gui-adapter-20261002/validated.xml",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 12084,
+      "sha256": "5f36e70f25b0537921f10dddf8c14764731a1521155c623dd598370feca612fd",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/qualification-evidence/static.log",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 138,
+      "sha256": "270b40388f924a21e243f0b69ee60d760682e9dbecf0fa2c4ea8dd893f3d0d70",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/qualification-evidence/touched-source-ruff.json",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 1285,
+      "sha256": "75f7ca5f83e321d361e0405e67cb0fbb09a7afda7047e08616accf4eecbf7a18",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/qualification-evidence/touched-source-ruff.log",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 56,
+      "sha256": "984f9be6dcb95236dc4b4c9e7c32c557fe7ac7c6b950e63844c124086d56dd32",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/qualification-evidence/workflow-simulation/aggregate-missing_artifact/verified-windows/junit.xml",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 113113,
+      "sha256": "87544547efdd7531d50030449e4ef2d72032dff96ee146d96745ca392fe84872",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/qualification-evidence/workflow-simulation/aggregate-missing_artifact/verified-windows/partition.json",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 193832,
+      "sha256": "5b1d391ebb851c02811e37e70806e4e1ed18df2450b1768315833164315a2da8",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/qualification-evidence/workflow-simulation/aggregate-none/aggregate/summary.json",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 153,
+      "sha256": "273d3d159ace8a83d3f56d890896d79c720ae5a0fa43fa132f8182ee23b5d1c0",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/qualification-evidence/workflow-simulation/aggregate-none/verified-linux/junit.xml",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 2131,
+      "sha256": "332fcfb7020d6555fa0a41de194035cd2c273fcde08c4240a6ee3b0ba67f4d56",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/qualification-evidence/workflow-simulation/aggregate-none/verified-linux/partition.json",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 99793,
+      "sha256": "db77ab8f4887168974094f8edd03c3858f4ec278523b5667161628976b1b7508",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/qualification-evidence/workflow-simulation/aggregate-none/verified-windows/junit.xml",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 113113,
+      "sha256": "87544547efdd7531d50030449e4ef2d72032dff96ee146d96745ca392fe84872",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/qualification-evidence/workflow-simulation/aggregate-none/verified-windows/partition.json",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 193832,
+      "sha256": "5b1d391ebb851c02811e37e70806e4e1ed18df2450b1768315833164315a2da8",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/qualification-evidence/workflow-simulation/aggregate-skipped_child/verified-linux/junit.xml",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 2151,
+      "sha256": "29baf911bbf18d25d26c75ddecf8f9a91ca784f17eed1338038e7d9bd08ab609",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/qualification-evidence/workflow-simulation/aggregate-skipped_child/verified-linux/partition.json",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 99793,
+      "sha256": "db77ab8f4887168974094f8edd03c3858f4ec278523b5667161628976b1b7508",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/qualification-evidence/workflow-simulation/aggregate-skipped_child/verified-windows/junit.xml",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 113113,
+      "sha256": "87544547efdd7531d50030449e4ef2d72032dff96ee146d96745ca392fe84872",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/qualification-evidence/workflow-simulation/aggregate-skipped_child/verified-windows/partition.json",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 193832,
+      "sha256": "5b1d391ebb851c02811e37e70806e4e1ed18df2450b1768315833164315a2da8",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/qualification-evidence/workflow-simulation/aggregate-tamper/verified-windows/junit.xml",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 113113,
+      "sha256": "87544547efdd7531d50030449e4ef2d72032dff96ee146d96745ca392fe84872",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/qualification-evidence/workflow-simulation/aggregate-tamper/verified-windows/partition.json",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 193832,
+      "sha256": "5b1d391ebb851c02811e37e70806e4e1ed18df2450b1768315833164315a2da8",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/qualification-evidence/workflow-simulation/checks.json",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 581,
+      "sha256": "c7b96e8efcde55b6e7d1925f110b19d63066789eaf6e9cd1fe0783dc837c0bfd",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/qualification-evidence/workflow-simulation/linux/costflow-c/junit.xml",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 2131,
+      "sha256": "332fcfb7020d6555fa0a41de194035cd2c273fcde08c4240a6ee3b0ba67f4d56",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/qualification-evidence/workflow-simulation/linux/costflow-c/partition.json",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 99793,
+      "sha256": "db77ab8f4887168974094f8edd03c3858f4ec278523b5667161628976b1b7508",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/qualification-evidence/workflow-simulation/windows/costflow-c/junit.xml",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 113113,
+      "sha256": "87544547efdd7531d50030449e4ef2d72032dff96ee146d96745ca392fe84872",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/qualification-evidence/workflow-simulation/windows/costflow-c/partition.json",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 193832,
+      "sha256": "5b1d391ebb851c02811e37e70806e4e1ed18df2450b1768315833164315a2da8",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/costflow-bundle-profile-20261001/baseline-complete-1500/product.prof",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 23924,
+      "sha256": "8b07d76c495d297f3da85783b93f695d8e11858b0a9a0510a2e74a9eb36610cd",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/costflow-bundle-profile-20261001/baseline-complete-1500/profile.json",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 48575,
+      "sha256": "20144712c70c5f844651828d3878fff259856bab011ddaac2fe0fb42d849f52b",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/costflow-bundle-profile-20261001/baseline-final-1500/product.prof",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 23924,
+      "sha256": "25e4dcbc728244fbcfb81c78f31b2cbf479ecce6bb9c0593b8c45a3f61cb52d4",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/costflow-bundle-profile-20261001/baseline-final-1500/profile.json",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 45760,
+      "sha256": "a0990ff6bf5fd4d302da1c3fb60152ce459669d7def61e5a00c41764c1a9ddc1",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/costflow-bundle-profile-20261001/bundle-guards.xml",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 30707,
+      "sha256": "a00b26fe67bf78a9bf05b864821f708fba9ce0c546675ef60495ee2b03afd2fa",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/costflow-bundle-profile-20261001/cloud-plan-stop-checkpoint.json",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 853,
+      "sha256": "c1a7469af0375302db75edef96ff681d9317bc411e547af4a587bd9dd1872a8a",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/costflow-bundle-profile-20261001/cloud-plan-stop-uncommitted.patch",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 2704,
+      "sha256": "54ea4668de3d48356bf4045d2bc3dbf5b773fe1f6515edaef75e90d8149c2ec4",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/costflow-bundle-profile-20261001/completion.json",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 4851,
+      "sha256": "8c8120bdf17fc691386c2d1e58ebdfda0efb8e9221221a9db572dcc08b462b6c",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/costflow-bundle-profile-20261001/default-45k/product.prof",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 6140,
+      "sha256": "4103d192a736e50f6b51d142e3505b8580079b336a830b114deb50087a12f087",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/costflow-bundle-profile-20261001/default-45k/profile.json",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 28647,
+      "sha256": "0587548e340674ebfbb33ce821757ad9c5e26cbe4ecf2829cba2ffe4f2d27b40",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/costflow-bundle-profile-20261001/default-network-local.xml",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 901,
+      "sha256": "ebba77fae3dfbb764c05ae9ac9ffbd7c4e66354d1296cac1b1b43dae5e388cc1",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/costflow-bundle-profile-20261001/final-1500/product.prof",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 23924,
+      "sha256": "152d535adeaecb1d1fc939349edbdaaac817f09fbdae397c464197fd9785e444",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/costflow-bundle-profile-20261001/final-1500/profile.json",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 50833,
+      "sha256": "e1342fb0ebf4430a2362ff9b8b1c019d0a2b720cefceb6f42b64cd6141c85731",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/costflow-bundle-profile-20261001/final-harness-100/product.prof",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 23924,
+      "sha256": "17a0cd3ff986d2e84d739d65e31842f347a3f59ccc991ac561806bb5265b62ca",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/costflow-bundle-profile-20261001/final-harness-100/profile.json",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 50813,
+      "sha256": "cb8eb9fee892aeea9f6db344fed2521b339c24c21ce67de5fb6a65521abce576",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/costflow-bundle-profile-20261001/final-network-checks.xml",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 2046,
+      "sha256": "8f52fe86fa7f52a648916b4a08e46e23e202343e3aa5b63aeadbb4839ba4969f",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/costflow-bundle-profile-20261001/hash-callers.json",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 1445,
+      "sha256": "e56b8932c3da5a5fdd5396c3ee7c72bf7416122202c5de9f23ff39039665d1e5",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/costflow-bundle-profile-20261001/independent-harness-100/product.prof",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 23924,
+      "sha256": "6aa267bc4adb3eb19cf4702e95e9d5a3d37805ab4fbb77df496e57cd70da162d",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/costflow-bundle-profile-20261001/independent-harness-100/profile.json",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 47506,
+      "sha256": "8aaeca9a427add81db2ed76e841efb2f12a909579b25b33ed671189d2fd87f6f",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/costflow-bundle-profile-20261001/owned-fact-45k.json",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 3086,
+      "sha256": "6e7d20cc9c1fe080e4f723dc2247d577636c946956215f0a47964e31cfe5c697",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/costflow-bundle-profile-20261001/owned-fact-negatives.json",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 495,
+      "sha256": "bd5365dcda650cbb682242568f4ca358fec29dd0bd85d29a26b6e22cfa7bd3c3",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/costflow-bundle-profile-20261001/probe-experiment-bounded-4500.json",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 1255,
+      "sha256": "0ab733da756193a6fadbef7036a6ae2c7e49a6bbc64ef68fe65f46c8ea6758e9",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/costflow-bundle-profile-20261001/probe-experiment-bounded.json",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 1242,
+      "sha256": "ffc460708b23a3bdc175d602c9a81a0aee93c0e6deb5acd1155bb24d23c1f77f",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/costflow-bundle-profile-20261001/probe-experiment.json",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 1245,
+      "sha256": "0c3be339bde68a3f464ffdca7fbd948a041e528ad941eb60935290a9e6e43131",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/costflow-bundle-profile-20261001/probe-negative-checks.json",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 380,
+      "sha256": "5280b79d47cf1f6d1312e3c54949daaecb12640cf186fc62d1b135a3f70b385d",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/costflow-ab-audit-20261001/accessible-failure-ledger.json",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 29387,
+      "sha256": "111860e93e95121cdb866bc02a790c425a945be5c81eda5c8bb1c23197303c3b",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/costflow-ab-audit-20261001/cache-synthetic.xml",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 1283,
+      "sha256": "fd0ae83b34edd58c70d297a445f07443705e25e2599dfb08b030f97043f39678",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/costflow-ab-audit-20261001/collection-committed.log",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 919906,
+      "sha256": "e11ab1c5db8aa988d02cd8e5725829432ea427d58d9c41f4f74fb9eb6bd25a9a",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/costflow-ab-audit-20261001/collection-final.log",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 919906,
+      "sha256": "6620fad22fbb3c00f29e4c5322aaedca0bcb143f58245606e58646d0465b7728",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/costflow-ab-audit-20261001/collection.log",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 919145,
+      "sha256": "7f7acfc9606698b11644f08af12aae645ca02649040f1c88e33759631e884e24",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/costflow-ab-audit-20261001/doctor-final.json",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 889,
+      "sha256": "5923c8de5e7858e8aecb0e407bf9235152a5e299e8332d155f34e3aee811d3d8",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/costflow-ab-audit-20261001/final-preparation-receipt.json",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 3777,
+      "sha256": "05cb089215e6a90ce001f450e52b5baa49aa8d7cda0bbcde41b7b97ca82e53b1",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/costflow-ab-audit-20261001/fresh-clone-check.json",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 931,
+      "sha256": "84653ce23154262797192460a4a45bc49c1cc53042b3b0a4f900a85df2bb0cfa",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/costflow-ab-audit-20261001/fresh-source-contracts.xml",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 1249,
+      "sha256": "1d2fa6babc7129c85c2ba49a001bd3be238a1af3e6724564f6aa4767a7a837cf",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/costflow-ab-audit-20261001/inventory.json",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 3414321,
+      "sha256": "1ff045ce42ebd6826a5274ad7fc3a480462268aa8d501e332bbcbe7a65006f88",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/costflow-ab-audit-20261001/local-contracts.xml",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 4666,
+      "sha256": "71eca44d7bc7dc48aef76168184d44751daa4131fb96faf52c39542314596ac8",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/costflow-ab-audit-20261001/partition-accounting.json",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 458,
+      "sha256": "c8d43b2278c0bc4d92c517dedc610d2305267c5ab4e604c6c772004197168fdb",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/costflow-ab-audit-20261001/runner-a/lane-a/collected-nodeids.json",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 97,
+      "sha256": "86388a74cee9526a506fafd45687c4a626b06cf420b5e8f9be15b3581db63ce2",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/costflow-ab-audit-20261001/runner-a/lane-a/lane-universe.json",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 756878,
+      "sha256": "9183a0d88ac4caee5b516fe7cbca04af00d6c43047ccffde9c2eb1a6176dd093",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/costflow-ab-audit-20261001/runner-a/lane-a/pytest.junit.xml",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 377,
+      "sha256": "9bfbdddda527cf8d5df282af909045ae28c8af838bf284436502f9a5fee50c63",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/costflow-ab-audit-20261001/runner-a/pytest-lanes.json",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 1598714,
+      "sha256": "acbac4eb0813e642aa54ae11d71395f1d31a3aa71570977bbf52729f97e82428",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/costflow-ab-audit-20261001/runner-a.log",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 357,
+      "sha256": "24d58d00be84bfd1a511247312297662a3f6979ac900d425f6b0b16b91ef72f5",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/costflow-ab-audit-20261001/runner-b/lane-b/collected-nodeids.json",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 249,
+      "sha256": "cf0b03042e38e9b204937b527a54f5f211301003f49d18dfb655546cb5c6d878",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/costflow-ab-audit-20261001/runner-b/lane-b/lane-universe.json",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 106548,
+      "sha256": "69add14107b31e330f12aa5ea5540d7e6c2dcb2da547572212b5bcce5684e0bb",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/costflow-ab-audit-20261001/runner-b/lane-b/pytest.junit.xml",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 608,
+      "sha256": "dad8e369d59cf2351f7e3896c217f56318d8533b55beefb740660a3aa16787ed",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/costflow-ab-audit-20261001/runner-b/lane-b/shard-01-test_cloud_view_authority.junit.xml",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 564,
+      "sha256": "87fb8f271a4e69518e62f6e24b5f967748d1e308d2d1f5769029f9518b6bdd4d",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/costflow-ab-audit-20261001/runner-b/pytest-lanes.json",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 226567,
+      "sha256": "7f1019b0aedbd1bd5f17d82666e2b831a0fe8bcd8c5d3e79fe9053d0b7b8646a",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/costflow-ab-audit-20261001/runner-b.log",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 102734,
+      "sha256": "0a82b9404b24b28e3e91b5e7a3f98d4cdbe90b0a838d8c0d3ce0e5739bcfc94f",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/costflow-perf-foundation-20261001/committed-identity.json",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 889,
+      "sha256": "2f67b725abd2f42163200378ccb9080559e725cf5ad315f6ccb851ca95d83b41",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/costflow-perf-foundation-20261001/container-environment.json",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 3013,
+      "sha256": "2db90867346b80a0d9e201e969591dd635fe2a86ab1784fbd38f7263961c45cf",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/costflow-perf-foundation-20261001/final-receipt.json",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 4388,
+      "sha256": "9e6179fb624e525435253d789facf639bb2ee7c07ff82f239cff7701eff04e6e",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/costflow-perf-foundation-20261001/fresh-checkout-guards.xml",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 3467,
+      "sha256": "d02ff5ba178bacc235451584b06822b23c9b20ce7c054633ee629ef2357005b5",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/costflow-perf-foundation-20261001/fresh-clone.log",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 78,
+      "sha256": "409ae6e5e360e3e5f06db87075edfa49427c4a12449c1e826532ae3f717dff15",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/costflow-perf-foundation-20261001/fresh-guards.xml",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 3467,
+      "sha256": "591007c4734d776ce77bf531bee3f913f3a61622bdf2c5aa5c255bfec44265bd",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/costflow-perf-foundation-20261001/guards-final.xml",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 3467,
+      "sha256": "c562cf7b330a17be7aea6963b09fc38f019ebe12b3cd6b14a739e0fc2c47ae08",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/costflow-perf-foundation-20261001/guards.xml",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 2529,
+      "sha256": "7a5b37e2f5c14856d794afe2870f077c26cb227feab42bc40e0b347d794191ff",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/costflow-perf-foundation-20261001/initdb.log",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 1019,
+      "sha256": "ba3dee447b6eff772566f4aee3e908787e87158c7a3efefb8202295c331503a3",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/costflow-perf-foundation-20261001/missing-image-refusal.log",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 2098,
+      "sha256": "c93620a8595c9a2ff8e4633b265df7fcecc22c459cb85ca3a2fce9a13e877cc9",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/costflow-perf-foundation-20261001/postgres.log",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 3070,
+      "sha256": "05b4fc96c41281613a021360225672e922c5af76738a5e74f29647f43e3158b5",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/costflow-perf-foundation-20261001/smoke-086/identity.json",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 1053,
+      "sha256": "6f3eed70491dcad4f027d72738182ab80dfe9ccd99f002c31e25f0d43e863f81",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/costflow-perf-foundation-20261001/smoke-086/junit.xml",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 368,
+      "sha256": "bacc224fd92debd481b6d961444cabd87c964c9f85fff7099c43914d87e92a98",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/costflow-perf-foundation-20261001/smoke-086/result-1000.json",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 1070738,
+      "sha256": "30e3d6c8ad63ffc330a2c6ce6667e2f0fc1d40065ee261d04f2c4be5eaa0c66e",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/costflow-perf-foundation-20261001/smoke-086.log",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 641,
+      "sha256": "ef6413d176c93d2ec62b1928905525b91a4daa39641ff7b17dea72434669207c",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/costflow-perf-foundation-20261001/smoke-utf8/identity.json",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 1053,
+      "sha256": "577a303d8bec3c5bf9c57fef704ef84093180b4810d6230edea17645ab5eb892",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/costflow-perf-foundation-20261001/smoke-utf8/junit.xml",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 368,
+      "sha256": "3bd7f3d9e1da7bd682881dac5c8179a0298e763c0ca8739ed4c1095221b37d21",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/costflow-perf-foundation-20261001/smoke-utf8/result-1000.json",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 1072424,
+      "sha256": "0deb08fbb0ae4b50fe3f51391131766ee5d44f8cd9324549568de482790edb9f",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/costflow-perf-foundation-20261001/smoke-utf8.log",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 641,
+      "sha256": "8b0555621d7b3de19f0e00ad27adfb9f0c79e92f99f9423f41fb58895c8a045d",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/costflow-perf-foundation-20261001/smoke.log",
+      "role": "local qualification or synthetic profiling evidence; metadata only",
+      "exists": true,
+      "bytes": 1389,
+      "sha256": "022f442698ce93cb6b2b51dc3f0749431fc9178401673ab79da8397d5efc8750",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/CostFlow-qualification/requirements/cloud-locks.json",
+      "role": "required source/dependency or preserved task note",
+      "exists": true,
+      "bytes": 806,
+      "sha256": "0cdf6ccf7022ca3345ab4d28c58c3aac7596ae4ec41f69bfc7c65c3523475f01",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/CostFlow-qualification/requirements/cloud-build.lock",
+      "role": "required source/dependency or preserved task note",
+      "exists": true,
+      "bytes": 914,
+      "sha256": "bf8824b83da90e76b9bd4854d756d08ba3e85f934ffe13ca9ae529e83d500002",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/CostFlow-qualification/requirements/cloud-dev.lock",
+      "role": "required source/dependency or preserved task note",
+      "exists": true,
+      "bytes": 185751,
+      "sha256": "f9b3e560dcd1f62a1ddde8c8f61447a1dd33944b3c9725b8a3e249fa19163477",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/CostFlow-qualification/scripts/product_behavior_oracle_2_2_0.json",
+      "role": "required source/dependency or preserved task note",
+      "exists": true,
+      "bytes": 459,
+      "sha256": "9f7f2fb8cf46f1a27ec7a43152a9f2a3019160be4ba391e6b839c04abad193c4",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/CostFlow-qualification/docs/CLOUD_BUNDLE_PROFILE_NEXT.md",
+      "role": "required source/dependency or preserved task note",
+      "exists": true,
+      "bytes": 15854,
+      "sha256": "8d46bde2f7747ad083d84f7af593e2953256c37984f87bdf3b0b2a32e449e0c8",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/CostFlow-qualification/docs/CLOUD_AB_STAGED_QUALIFICATION.md",
+      "role": "required source/dependency or preserved task note",
+      "exists": true,
+      "bytes": 17149,
+      "sha256": "73610673603c775189aa5a43cc315eca2e67842b7e68c49e41539ed1d5f65cb4",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/CostFlow-qualification/docs/CLOUD_REGRESSION_RESTORE_NEXT.md",
+      "role": "required source/dependency or preserved task note",
+      "exists": true,
+      "bytes": 24712,
+      "sha256": "b82bcc68810de71ceadd7cac58e83a77b9a4d0f756397f6e03d62b5178458acc",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/CostFlow-qualification/docs/CLOUD_FULL_PLAN_STATUS.md",
+      "role": "required source/dependency or preserved task note",
+      "exists": true,
+      "bytes": 10142,
+      "sha256": "9125bd7f42b6e204657dfeb01b59fce2c9b1beb3971a60c46cb01797e9fc124a",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/qualification-evidence/cloud-preservation-20261002/review-result.json",
+      "role": "compatibility review and remote provenance receipt",
+      "exists": true,
+      "bytes": 3562,
+      "sha256": "72088a26112ec85e9b582b07ec4c4ccd33dec36b2f6fb2f8a58e282959b63616",
+      "snapshot_head": "23cf4d936ac58aefe215091b19db87d60991eed1"
+    },
+    {
+      "path": "/workspace/CostFlow-qualification/business_api/performance_evidence_binding.py",
+      "role": "committed candidate compatibility source/documentation",
+      "exists": true,
+      "bytes": 21977,
+      "sha256": "bdc100471fd5c6edf0230fec8189588d7a1cd5a298411fb01396601b5acbffc3",
+      "snapshot_head": "bcd839db1f731cc040de7e5794b01a63f6f75cae"
+    },
+    {
+      "path": "/workspace/CostFlow-qualification/docs/CLOUD_FULL_PLAN_STATUS.md",
+      "role": "committed candidate compatibility source/documentation",
+      "exists": true,
+      "bytes": 11803,
+      "sha256": "71c99655540cc1d24f5fdbc2d515f12cb466ed6d052f252f7a15d896cd524b5b",
+      "snapshot_head": "bcd839db1f731cc040de7e5794b01a63f6f75cae"
+    },
+    {
+      "path": "/workspace/CostFlow-qualification/scripts/phase9_product_behavior_parity.py",
+      "role": "committed candidate compatibility source/documentation",
+      "exists": true,
+      "bytes": 107273,
+      "sha256": "c7b914202988e960b7b33f723f509f933637a5dd235b5144d80efd7824cd3582",
+      "snapshot_head": "bcd839db1f731cc040de7e5794b01a63f6f75cae"
+    },
+    {
+      "path": "/workspace/CostFlow-qualification/scripts/phase9_product_behavior_runner.py",
+      "role": "committed candidate compatibility source/documentation",
+      "exists": true,
+      "bytes": 165858,
+      "sha256": "c18d5fb7a9ab4ffc750f864775660b91b3ac5a79420bc85ce98c8fa7494d8deb",
+      "snapshot_head": "bcd839db1f731cc040de7e5794b01a63f6f75cae"
+    },
+    {
+      "path": "/workspace/CostFlow-qualification/scripts/phase9_semantic_parity_cloud_adapter.py",
+      "role": "committed candidate compatibility source/documentation",
+      "exists": true,
+      "bytes": 202555,
+      "sha256": "2540384138bc1990067d3cea4c873e88f16815ba6376f7b62e203084076c9586",
+      "snapshot_head": "bcd839db1f731cc040de7e5794b01a63f6f75cae"
+    },
+    {
+      "path": "/workspace/CostFlow-qualification/tests/test_candidate_release_compatibility.py",
+      "role": "committed candidate compatibility source/documentation",
+      "exists": true,
+      "bytes": 16299,
+      "sha256": "0fd6b89729ff5fd78c0dc5e947b2c31b0b07e37d98c8ea9d6d28d74df0682b7f",
+      "snapshot_head": "bcd839db1f731cc040de7e5794b01a63f6f75cae"
+    },
+    {
+      "path": "/workspace/CostFlow-qualification/tests/test_current_signed_gui_adapter.py",
+      "role": "committed candidate compatibility source/documentation",
+      "exists": true,
+      "bytes": 18452,
+      "sha256": "cb268f73c24c085a907f153b641a6d8741ab9c2b0c27932eb7f323cd0be8046a",
+      "snapshot_head": "bcd839db1f731cc040de7e5794b01a63f6f75cae"
+    },
+    {
+      "path": "/workspace/CostFlow-qualification/tests/test_product_behavior_parity.py",
+      "role": "committed candidate compatibility source/documentation",
+      "exists": true,
+      "bytes": 80708,
+      "sha256": "93bf6afc2f5df5bc8eb4eadeb42f8627aa39334ecc17d99feffe7f059a6cf66c",
+      "snapshot_head": "bcd839db1f731cc040de7e5794b01a63f6f75cae"
+    },
+    {
+      "path": "/workspace/CostFlow-qualification/tests/test_product_behavior_runner.py",
+      "role": "committed candidate compatibility source/documentation",
+      "exists": true,
+      "bytes": 69379,
+      "sha256": "d5ec43da32c8015577df3fddf8ce331a1ac4a59a88cf6c23686915b2a8f6afb6",
+      "snapshot_head": "bcd839db1f731cc040de7e5794b01a63f6f75cae"
+    },
+    {
+      "path": "/workspace/qualification-evidence/candidate-producer-compatibility-20261002/focused.xml",
+      "role": "final focused unit evidence",
+      "exists": true,
+      "bytes": 6028,
+      "sha256": "38666fa81f73b2df3e370eaa7c17cabcc10e2e5dd45338b4185c8c97abe34198"
+    },
+    {
+      "path": "/workspace/qualification-evidence/candidate-producer-compatibility-20261002/qualification-result.json",
+      "role": "candidate compatibility completion receipt",
+      "exists": true,
+      "bytes": 4884,
+      "sha256": "2c4ea48566008f05b38da37f68268e59e9d3c68f1ca509a52c6fbf480b25f84d"
+    }
+  ],
+  "excluded_contents": [
+    "database/WAL/SHM/dumps",
+    "credentials/keys/certificates",
+    "browser profiles",
+    "production raw data",
+    "binaries/archives",
+    "dependency install caches",
+    "compose resolved credentials"
+  ],
+  "environment": {
+    "python_executable": "/workspace/qualification-venv/bin/python",
+    "python_version": "3.13.7",
+    "dependencies_installed_this_review": false
+  },
+  "remote_provenance": {
+    "origin": "https://github.com/justintanghx/CostFlow.git",
+    "legacy_tag_queries": [
+      {
+        "ref": "refs/tags/v2.2.0-phase9 (+ peeled)",
+        "exit_code": 0,
+        "result": "absent"
+      },
+      {
+        "ref": "refs/tags/*2.2.0*",
+        "exit_code": 0,
+        "result": "absent"
+      }
+    ],
+    "access_control_observations": {
+      "refs/heads/main": "1178b2ccca247d526ae3dd564d209f341b588ab3",
+      "refs/heads/cloud/costflow-foundation-20261001": "a32b1b99c91da55323f38f2711ade2e0c3400616",
+      "refs/tags/v2.4.6": "1b03f1173239b27f833b4521fbe532b53a722fec"
+    },
+    "expected_legacy_provenance": {
+      "tag": "v2.2.0-phase9",
+      "commit": "265c93fef12035a72bce302b5893c74e7985a879",
+      "tree": "bf7be04e6233a6638cdacbd2206dafef0a1e9759"
+    },
+    "tag_created_or_rewritten": false,
+    "fetch_performed": false,
+    "parity_check": {
+      "path": "/workspace/qualification-evidence/signed-gui-adapter-20261002/tag-lookup-parity.xml",
+      "tests": 1,
+      "failures": 1,
+      "errors": 0,
+      "skips": 0
+    },
+    "parity_blocker": "product feature baseline tag cannot be resolved"
+  },
+  "consolidation_status": "Metadata inventory appended only. Nine local commits are unpublished; no transfer, push, or deletion performed.",
+  "file_records_are_versioned_snapshots": true,
+  "preservation_updates": [
+    {
+      "created_utc": "2026-10-02T01:18:46.585019+00:00",
+      "previous_head": "23cf4d936ac58aefe215091b19db87d60991eed1",
+      "previous_tree": "3ff7c8191cd35c63b95f5dd1972fc1488b1c10ae",
+      "previous_inventory_sha256": "871980119976a4e1ecf69c764dc597836bf11c79ef59f7b7b98030b5128b244d",
+      "new_head": "bcd839db1f731cc040de7e5794b01a63f6f75cae",
+      "new_tree": "fdc93588d7fdf716fbe05bf0945c5a1ea0a8cd41",
+      "appended_commit": {
+        "commit": "bcd839db1f731cc040de7e5794b01a63f6f75cae",
+        "tree": "fdc93588d7fdf716fbe05bf0945c5a1ea0a8cd41",
+        "parents": "23cf4d936ac58aefe215091b19db87d60991eed1",
+        "authored_at": "2026-10-02T01:17:31Z",
+        "subject": "Bind current candidate collection and reports to explicit release identity",
+        "changed_paths": [
+          "business_api/performance_evidence_binding.py",
+          "docs/CLOUD_FULL_PLAN_STATUS.md",
+          "scripts/phase9_product_behavior_parity.py",
+          "scripts/phase9_product_behavior_runner.py",
+          "scripts/phase9_semantic_parity_cloud_adapter.py",
+          "tests/test_candidate_release_compatibility.py",
+          "tests/test_current_signed_gui_adapter.py",
+          "tests/test_product_behavior_parity.py",
+          "tests/test_product_behavior_runner.py"
+        ]
+      },
+      "appended_file_records": [
+        {
+          "path": "/workspace/CostFlow-qualification/business_api/performance_evidence_binding.py",
+          "role": "committed candidate compatibility source/documentation",
+          "exists": true,
+          "bytes": 21977,
+          "sha256": "bdc100471fd5c6edf0230fec8189588d7a1cd5a298411fb01396601b5acbffc3",
+          "snapshot_head": "bcd839db1f731cc040de7e5794b01a63f6f75cae"
+        },
+        {
+          "path": "/workspace/CostFlow-qualification/docs/CLOUD_FULL_PLAN_STATUS.md",
+          "role": "committed candidate compatibility source/documentation",
+          "exists": true,
+          "bytes": 11803,
+          "sha256": "71c99655540cc1d24f5fdbc2d515f12cb466ed6d052f252f7a15d896cd524b5b",
+          "snapshot_head": "bcd839db1f731cc040de7e5794b01a63f6f75cae"
+        },
+        {
+          "path": "/workspace/CostFlow-qualification/scripts/phase9_product_behavior_parity.py",
+          "role": "committed candidate compatibility source/documentation",
+          "exists": true,
+          "bytes": 107273,
+          "sha256": "c7b914202988e960b7b33f723f509f933637a5dd235b5144d80efd7824cd3582",
+          "snapshot_head": "bcd839db1f731cc040de7e5794b01a63f6f75cae"
+        },
+        {
+          "path": "/workspace/CostFlow-qualification/scripts/phase9_product_behavior_runner.py",
+          "role": "committed candidate compatibility source/documentation",
+          "exists": true,
+          "bytes": 165858,
+          "sha256": "c18d5fb7a9ab4ffc750f864775660b91b3ac5a79420bc85ce98c8fa7494d8deb",
+          "snapshot_head": "bcd839db1f731cc040de7e5794b01a63f6f75cae"
+        },
+        {
+          "path": "/workspace/CostFlow-qualification/scripts/phase9_semantic_parity_cloud_adapter.py",
+          "role": "committed candidate compatibility source/documentation",
+          "exists": true,
+          "bytes": 202555,
+          "sha256": "2540384138bc1990067d3cea4c873e88f16815ba6376f7b62e203084076c9586",
+          "snapshot_head": "bcd839db1f731cc040de7e5794b01a63f6f75cae"
+        },
+        {
+          "path": "/workspace/CostFlow-qualification/tests/test_candidate_release_compatibility.py",
+          "role": "committed candidate compatibility source/documentation",
+          "exists": true,
+          "bytes": 16299,
+          "sha256": "0fd6b89729ff5fd78c0dc5e947b2c31b0b07e37d98c8ea9d6d28d74df0682b7f",
+          "snapshot_head": "bcd839db1f731cc040de7e5794b01a63f6f75cae"
+        },
+        {
+          "path": "/workspace/CostFlow-qualification/tests/test_current_signed_gui_adapter.py",
+          "role": "committed candidate compatibility source/documentation",
+          "exists": true,
+          "bytes": 18452,
+          "sha256": "cb268f73c24c085a907f153b641a6d8741ab9c2b0c27932eb7f323cd0be8046a",
+          "snapshot_head": "bcd839db1f731cc040de7e5794b01a63f6f75cae"
+        },
+        {
+          "path": "/workspace/CostFlow-qualification/tests/test_product_behavior_parity.py",
+          "role": "committed candidate compatibility source/documentation",
+          "exists": true,
+          "bytes": 80708,
+          "sha256": "93bf6afc2f5df5bc8eb4eadeb42f8627aa39334ecc17d99feffe7f059a6cf66c",
+          "snapshot_head": "bcd839db1f731cc040de7e5794b01a63f6f75cae"
+        },
+        {
+          "path": "/workspace/CostFlow-qualification/tests/test_product_behavior_runner.py",
+          "role": "committed candidate compatibility source/documentation",
+          "exists": true,
+          "bytes": 69379,
+          "sha256": "d5ec43da32c8015577df3fddf8ce331a1ac4a59a88cf6c23686915b2a8f6afb6",
+          "snapshot_head": "bcd839db1f731cc040de7e5794b01a63f6f75cae"
+        },
+        {
+          "path": "/workspace/qualification-evidence/candidate-producer-compatibility-20261002/focused.xml",
+          "role": "final focused unit evidence",
+          "exists": true,
+          "bytes": 6028,
+          "sha256": "38666fa81f73b2df3e370eaa7c17cabcc10e2e5dd45338b4185c8c97abe34198"
+        },
+        {
+          "path": "/workspace/qualification-evidence/candidate-producer-compatibility-20261002/qualification-result.json",
+          "role": "candidate compatibility completion receipt",
+          "exists": true,
+          "bytes": 4884,
+          "sha256": "2c4ea48566008f05b38da37f68268e59e9d3c68f1ca509a52c6fbf480b25f84d"
+        }
+      ],
+      "no_transfer_or_delete": true
+    }
+  ]
+}

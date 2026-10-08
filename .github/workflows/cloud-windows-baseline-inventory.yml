@@ -1,0 +1,53 @@
+name: Disabled read-only Windows baseline inventory
+on:
+  push:
+    branches: [cloud/windows-baseline-inventory-activation-20261003]
+permissions:
+  contents: read
+jobs:
+  inventory:
+    if: >-
+      false && github.repository == 'justintanghx/CostFlow' &&
+      github.event_name == 'push' && github.event.created == true &&
+      github.event.deleted == false &&
+      github.event.before == '0000000000000000000000000000000000000000' &&
+      github.ref == 'refs/heads/cloud/windows-baseline-inventory-activation-20261003' &&
+      github.run_attempt == 1
+    runs-on: windows-2025
+    timeout-minutes: 5
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: source
+    env:
+      PYTHONUTF8: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+      FROZEN_SOURCE_SHA: ''
+      FROZEN_SOURCE_TREE: ''
+    steps:
+      - name: Require exact reviewed inventory source
+        shell: pwsh
+        working-directory: ${{ github.workspace }}
+        run: |
+          if ($env:FROZEN_SOURCE_SHA -cnotmatch '^[0-9a-f]{40}$' -or $env:FROZEN_SOURCE_TREE -cnotmatch '^[0-9a-f]{40}$' -or $env:GITHUB_RUN_ATTEMPT -ne '1') { throw 'Exact one-attempt source required' }
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ env.FROZEN_SOURCE_SHA }}
+          path: source
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version-file: source/.python-version
+      - name: Capture one read-only baseline inventory
+        timeout-minutes: 2
+        run: |
+          python scripts/cloud_windows_baseline_inventory.py --source-commit "$env:FROZEN_SOURCE_SHA" --source-tree "$env:FROZEN_SOURCE_TREE" --powershell-executable "$PSHOME/pwsh.exe" --output "$env:RUNNER_TEMP/costflow-baseline-inventory"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always()
+        with:
+          name: windows-baseline-inventory-${{ github.run_id }}-attempt1
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+          path: ${{ runner.temp }}/costflow-baseline-inventory/receipt.json

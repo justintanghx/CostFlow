@@ -17,20 +17,28 @@ MAX_BYTES = 4 * 1024**3
 _RESERVED = re.compile(r"(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\..*)?", re.IGNORECASE)
 
 
+class PackageContentError(ValueError):
+    """Retain a fixed predicate code without exposing package member names."""
+
+    def __init__(self, message: str, code: str) -> None:
+        super().__init__(message)
+        self.code = code
+
+
 def _safe_member(info):
     if info.orig_filename != info.filename:
-        raise ValueError("package member path was normalized by ZIP decoding")
+        raise PackageContentError("package member path was normalized by ZIP decoding", "PACKAGE_PATH_NORMALIZED")
     name = info.filename.rstrip("/") if info.is_dir() else info.filename
     parts = name.split("/")
     if (not name or "\\" in name or ":" in name or "\x00" in name
             or any(not part or part in {".", ".."} or part.endswith((".", " "))
                    or _RESERVED.fullmatch(part) for part in parts)):
-        raise ValueError("package contains an unsafe Windows path")
+        raise PackageContentError("package contains an unsafe Windows path", "PACKAGE_PATH_UNSAFE")
     file_type = stat.S_IFMT(info.external_attr >> 16)
     if info.create_system == 3 and file_type not in {0, stat.S_IFREG, stat.S_IFDIR}:
-        raise ValueError("package contains a special filesystem entry")
+        raise PackageContentError("package contains a special filesystem entry", "PACKAGE_ENTRY_SPECIAL")
     if info.flag_bits & 1:
-        raise ValueError("encrypted package members are unsupported")
+        raise PackageContentError("encrypted package members are unsupported", "PACKAGE_MEMBER_ENCRYPTED")
     return name
 
 
@@ -46,21 +54,21 @@ def package_content_digest(path) -> dict:
     with zipfile.ZipFile(path) as archive:
         members = archive.infolist()
         if len(members) > MAX_FILES:
-            raise ValueError("package has too many members")
+            raise PackageContentError("package has too many members", "PACKAGE_MEMBER_COUNT_CAP")
         names = {}
         for info in members:
             name = _safe_member(info)
             key = name.casefold()
             if key in names:
-                raise ValueError("package has colliding member paths")
+                raise PackageContentError("package has colliding member paths", "PACKAGE_PATH_COLLISION")
             names[key] = info.is_dir()
             total += info.file_size
             if total > MAX_BYTES or info.file_size < 0:
-                raise ValueError("package exceeds the unpacked size bound")
+                raise PackageContentError("package exceeds the unpacked size bound", "PACKAGE_UNPACKED_BYTES_CAP")
         for key in names:
             parts = key.split("/")
             if any(names.get("/".join(parts[:index])) is False for index in range(1, len(parts))):
-                raise ValueError("package file collides with a directory")
+                raise PackageContentError("package file collides with a directory", "PACKAGE_FILE_DIRECTORY_COLLISION")
         for info in sorted(members, key=lambda item: item.filename):
             if info.is_dir():
                 continue
@@ -70,10 +78,10 @@ def package_content_digest(path) -> dict:
                 while chunk := stream.read(1024 * 1024):
                     size += len(chunk)
                     if size > info.file_size:
-                        raise ValueError("package member size changed")
+                        raise PackageContentError("package member size changed", "PACKAGE_MEMBER_SIZE_CHANGED")
                     digest.update(chunk)
             if size != info.file_size:
-                raise ValueError("package member is incomplete")
+                raise PackageContentError("package member is incomplete", "PACKAGE_MEMBER_INCOMPLETE")
             entries.append({"path": info.filename, "size": size, "sha256": digest.hexdigest()})
     encoded = json.dumps({"schema_version": SCHEMA_VERSION, "files": entries},
                          ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")

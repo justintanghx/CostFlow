@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import sys
 from contextlib import AbstractContextManager
@@ -97,6 +98,107 @@ class _Connection:
 
     def close(self) -> None:
         self.closed = True
+
+
+class _SnapshotTransaction(_Transaction):
+    def __enter__(self):
+        self.times = dict(self.connection.ledger_times)
+        self.changed_table = self.connection.business.changed_table
+        return super().__enter__()
+
+    def __exit__(self, exc_type, exc, traceback):
+        result = super().__exit__(exc_type, exc, traceback)
+        if exc_type is not None:
+            self.connection.ledger_times = self.times
+            self.connection.business.changed_table = self.changed_table
+        if exc_type is mod._RollbackProbe and self.connection.fault == "rollback_drift":
+            self.connection.schema_state = "rollback-drift"
+        if exc_type is mod._SnapshotRollback and self.connection.fault == "outer_timestamp_drift":
+            self.connection.ledger_times["086"] = "changed-original-timestamp"
+        return result
+
+
+class _SnapshotConnection(_Connection):
+    """Mock SQL transport; migration runner, apply logic and business verifier are real."""
+
+    def __init__(self, *, fault=None, database="costflow_staging_current01"):
+        from test_phase9_restore_business_verify import _Connection as BusinessConnection
+
+        super().__init__(database=database)
+        self.business = BusinessConnection()
+        self.fault = fault
+        self.schema_state = "current-086"
+        self.selected = mod.discover_migrations(ROOT)
+        self.ledger = {item.version: (item.filename, item.sha256) for item in self.selected}
+        self.ledger_times = {item.version: "original-timestamp" for item in self.selected}
+        self.preparation_calls = 0
+        if fault == "missing_ledger":
+            self.ledger.clear()
+        elif fault == "wrong_ledger":
+            self.ledger["086"] = (self.selected[-1].filename, "0" * 64)
+        elif fault == "extra_ledger":
+            self.ledger["999"] = ("999_forged.sql", "f" * 64)
+        elif fault == "initial_data":
+            self.business.changed_table = "business_flow_content_nodes"
+
+    def transaction(self):
+        return _SnapshotTransaction(self)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_args):
+        return None
+
+    def execute(self, sql, params=None):
+        normalized = " ".join(sql.split())
+        if normalized == "select current_database() as database_name":
+            return _Result([(self.database,)])
+        if "as restricted_role" in normalized:
+            return _Result([(False, True)])
+        if normalized == "select current_setting('server_version_num')::int":
+            return _Result([(150008 if self.fault != "postgres_version" else 170011,)])
+        if "pg_try_advisory_xact_lock" in normalized:
+            return _Result([(True,)])
+        if normalized.startswith(("set ", "lock table ", "create table if not exists public.phase9_shadow_migrations")):
+            return _Result([])
+        if "costflow:current_constraint" in sql:
+            expression = mod.CURRENT_CONSTRAINT_EXPR if self.fault != "constraint_drift" else "true"
+            return _Result([(True, False, False, False, expression)])
+        if "costflow:current_full_ledger" in sql:
+            return _Result([(version, *entry, self.ledger_times[version]) for version, entry in sorted(self.ledger.items())])
+        if normalized == "select migration_version, filename, sha256 from public.phase9_shadow_migrations order by migration_version":
+            return _Result([(version, *entry) for version, entry in sorted(self.ledger.items())])
+        if sql == mod.PREPARE_CURRENT_SQL:
+            self.preparation_calls += 1
+            assert sql.index("validate constraint") < sql.index("drop constraint")
+            self.schema_state = "predecessor-078"
+            return _Result([])
+        if normalized.startswith("delete from public.phase9_shadow_migrations"):
+            assert params == ("086",)
+            del self.ledger["086"]
+            del self.ledger_times["086"]
+            return _Result([("086",)])
+        if sql == self.selected[-1].sql:
+            self.apply_calls += 1
+            if self.fault == "apply_noop":
+                return _Result([])
+            self.schema_state = "current-086"
+            if self.apply_calls == 2 and self.fault == "reapply_drift":
+                self.schema_state = "reapply-drift"
+            if self.apply_calls == 2 and self.fault == "reapply_data_drift":
+                self.business.changed_table = "business_flow_content_nodes"
+            return _Result([])
+        if normalized.startswith("insert into public.phase9_shadow_migrations"):
+            if self.fault == "apply_noop":
+                return _Result([])
+            version, filename, checksum = params
+            self.ledger[version] = (filename, checksum)
+            self.ledger_times[version] = "new-rehearsal-timestamp"
+            return _Result([])
+        if "costflow:migration_" in sql:
+            return super().execute(sql, params)
+        return self.business.execute(sql, params)
 
 
 def _migrations() -> tuple[Migration, ...]:
@@ -399,3 +501,90 @@ def test_migration_failure_is_sanitized_and_closes_connection(
     assert SECRET not in rendered
     assert "RuntimeError" not in rendered
     assert connection.closed is True
+
+
+def test_historical_real_runner_retains_first_apply_noop_failure():
+    connection = _SnapshotConnection(database=DATABASE)
+    original = dict(connection.ledger)
+    output = StringIO()
+    assert mod.main(_args(), environ={"TEST_MIGRATION_DSN": DSN},
+                    connector=lambda _dsn: connection, stdout=output) == mod.EXIT_MIGRATION
+    evidence = json.loads(output.getvalue())
+    assert evidence["error_code"] == "first_apply_noop"
+    assert evidence["rollback_succeeded"] is False
+    assert connection.preparation_calls == connection.apply_calls == 0
+    assert connection.ledger == original
+
+
+@pytest.mark.parametrize("fault", ["missing_approval", "wrong_approval", "missing_manifest_pin",
+    "wrong_manifest_pin", "production", "query_routing", "service_routing"])
+def test_standalone_current_snapshot_refuses_unapproved_or_unpinned_inputs_before_connect(tmp_path, fault):
+    from test_phase9_restore_business_verify import _manifest_payload
+
+    manifest = tmp_path / "expected.json"
+    manifest.write_text(json.dumps(_manifest_payload("2.4.6")))
+    database = "costflow_staging_current01"
+    args = _args(database=database) + ["--mode", mod.CURRENT_SNAPSHOT_MODE,
+        "--approve-disposable-target", database, "--expected-manifest", str(manifest),
+        "--expected-manifest-sha256", hashlib.sha256(manifest.read_bytes()).hexdigest()]
+    environment = {"TEST_MIGRATION_DSN": f"postgresql://admin:unit@127.0.0.1:55432/{database}"}
+    if fault in ("missing_approval", "missing_manifest_pin"):
+        flag = "--approve-disposable-target" if fault == "missing_approval" else "--expected-manifest-sha256"
+        index = args.index(flag)
+        del args[index:index + 2]
+    elif fault in ("wrong_approval", "wrong_manifest_pin"):
+        flag = "--approve-disposable-target" if fault == "wrong_approval" else "--expected-manifest-sha256"
+        args[args.index(flag) + 1] = "0" * 64
+    elif fault == "production":
+        args[args.index("--expected-database") + 1] = "production"
+        environment["TEST_MIGRATION_DSN"] = "postgresql://admin:unit@127.0.0.1:55432/production"
+    elif fault == "query_routing":
+        environment["TEST_MIGRATION_DSN"] += "?hostaddr=192.0.2.1"
+    else:
+        environment["PGSERVICE"] = "forbidden"
+    output = StringIO()
+    assert mod.main(args, environ=environment,
+        connector=lambda _dsn: pytest.fail("invalid input must refuse before connect"), stdout=output) == mod.EXIT_CONFIG
+    assert json.loads(output.getvalue())["status"] == "failed"
+
+
+def test_current_rehearsal_rejects_changed_sql_bytes(tmp_path):
+    sql_dir = tmp_path / "business_api/sql"
+    sql_dir.mkdir(parents=True)
+    for filename in ("078_flow_content_indexes.sql", "086_flow_digest_check_cost.sql"):
+        (sql_dir / filename).write_bytes((ROOT / "business_api/sql" / filename).read_bytes())
+    assert mod.current_rehearsal_contract(tmp_path)["migration_versions"] == ["086"]
+    with (sql_dir / "086_flow_digest_check_cost.sql").open("a") as stream:
+        stream.write("\nselect 1;\n")
+    with pytest.raises(mod.GateFailure, match="current_rehearsal_source_changed"):
+        mod.current_rehearsal_contract(tmp_path)
+
+
+@pytest.mark.parametrize("mutation", ["changed_013", "missing_001", "added_087"])
+def test_release_candidate_migration_checks_complete_root_before_connect(tmp_path, mutation):
+    import shutil
+
+    from test_phase9_restore_business_verify import _manifest_payload
+
+    root = tmp_path / "source"
+    sql = root / "business_api/sql"
+    shutil.copytree(ROOT / "business_api/sql", sql)
+    if mutation == "changed_013":
+        path = sorted(sql.glob("013_*.sql"))[0]
+        path.write_text(path.read_text() + "\n-- unreviewed SQL change\n")
+    elif mutation == "missing_001":
+        sorted(sql.glob("001_*.sql"))[0].unlink()
+    else:
+        (sql / "087_unreviewed.sql").write_text("select 1;\n")
+    manifest = tmp_path / "expected.json"
+    manifest.write_text(json.dumps(_manifest_payload("2.4.7-rc.1")))
+    database = "costflow_staging_current01"
+    args = _args(database=database) + ["--mode", mod.CURRENT_SNAPSHOT_MODE,
+        "--approve-disposable-target", database, "--expected-manifest", str(manifest),
+        "--expected-manifest-sha256", hashlib.sha256(manifest.read_bytes()).hexdigest()]
+    environment = {"TEST_MIGRATION_DSN": f"postgresql://admin:unit@127.0.0.1:55432/{database}",
+                   "COSTFLOW_BUSINESS_RESTORE_RELEASE_VERSION": "2.4.7-rc.1"}
+    output = StringIO()
+    assert mod.main(args, root=root, environ=environment,
+        connector=lambda _dsn: pytest.fail("unreviewed SQL must not connect"), stdout=output) == mod.EXIT_CONFIG
+    assert json.loads(output.getvalue())["status"] == "failed"

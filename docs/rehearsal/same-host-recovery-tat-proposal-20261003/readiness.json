@@ -1,0 +1,38 @@
+{
+  "schema": "costflow.isolated_restore_target_readiness.v1",
+  "recorded_at": "2026-10-03T15:41:27.778074+00:00",
+  "workspace_target": {
+    "private_no_production_data": true,
+    "cgroup_memory_max_bytes": 17179869184,
+    "cpu_max": "400000 100000",
+    "workspace_free_sample_bytes": 30637711360,
+    "docker_driver": "vfs",
+    "sample_is_not_Docker_backing_store_acceptance": true,
+    "public_image": "supabase/postgres@sha256:af083ef64d0408c8f098ee6f5c364a59b26f36fbc0f3a334a62c5c1d57362e9b",
+    "one_public_pull_exit_code": 1,
+    "sanitized_failure": "layer registration failed: no space left on device",
+    "complete_image_available": false,
+    "restore_container_created": false,
+    "production_dump_copied": false,
+    "retry_prune_platform_or_storage_changes": false,
+    "ready": false
+  },
+  "production_same_host": {
+    "selected_by_latest_parent_steering": true,
+    "resource_observations_kind": "forwarded owner samples only, stale disk/swap and later memory; no new server call",
+    "root_floor_bytes": 16106127360,
+    "historic_root_free_bytes": 13866549248,
+    "historic_root_floor_passed": false,
+    "historic_sample_time": "2026-10-03T05:38:00Z approximately, owner report shorthand",
+    "latest_mem_sample_time": "2026-10-03T15:21:06Z",
+    "latest_mem_available_bytes": 1658535936,
+    "historic_swap_free_bytes": 204800,
+    "effective_network_none_and_no_ports": false,
+    "installed_exact_image_and_backup_content_accepted": false,
+    "new_TAT_helper_command_or_grant_present": false,
+    "ready": false,
+    "root_floor_is_deployment_only": true,
+    "independent_complete_recovery_budget_accepted": false
+  },
+  "acceptance": "Neither target qualified for real restore. The preserved15GiB threshold is deployment-only; smaller same-host diagnostic requires separate complete measured enforced budget. No production payload/auth transfer."
+}

@@ -91,7 +91,7 @@ def targets_for(body):
                  "fields": ["contract_ids_json", "is_deleted"], "value_field": "contract_ids_json"}]
     if body.entity_type == "split_row" and body.operation == "update" and field in SPLIT_EDIT_FIELDS:
         targets = [{"table": "split_rows", "keys": {"row_id": body.entity_id},
-                 "fields": [*SPLIT_INPUT_FIELDS, *(["leaf_overrides_json"] if field in LEAF_EDIT_FIELDS else [])],
+                 "fields": [*SPLIT_INPUT_FIELDS, "leaf_overrides_json"],
                  "value_field": field}]
         if field == "attributed_contract":
             targets.append({"table": "cloud_contract_row_overrides", "keys": {"row_id": body.entity_id},
@@ -138,7 +138,23 @@ def _where(target, org_id):
     return sql.SQL(" and ").join(sql.SQL("{}=%s").format(sql.Identifier(key)) for key in keys), tuple(keys.values())
 
 
-async def read_effects(cur, body, user, *, lock=False, before_forward=False):
+def history_targets(body, expected, effects):
+    """Accept only the exact pre-provenance typed split history schema."""
+    recorded = [item["target"] for item in effects]
+    if recorded == expected:
+        return recorded
+    field = str(body.field_key or body.payload.get("field_key") or "")
+    if body.entity_type == "split_row" and body.operation == "update" and field in {
+        "split_amount", "recognized_project_name", "recognized_cost_code",
+    }:
+        legacy = [{**target, "fields": [name for name in target["fields"] if name != "leaf_overrides_json"]}
+                  for target in expected]
+        if recorded == legacy:
+            return recorded
+    raise MutationRejected(409, "edit_history_rules_changed", "this edit's restoration rules changed")
+
+
+async def read_effects(cur, body, user, *, lock=False, before_forward=False, history_effects=None):
     from psycopg import sql
 
     result = []
@@ -148,6 +164,13 @@ async def read_effects(cur, body, user, *, lock=False, before_forward=False):
 
     structural = await structure_targets(cur, body, user)
     targets = structural or await contract_targets(cur, body, user) or await budget_current_targets(cur, body, user) or targets_for(body)
+    # Only legacy typed split edits need a different read schema. Dynamic
+    # targets (for example a newly imported current budget version) must reach
+    # the normal conflict guards before inverse-schema validation.
+    if history_effects is not None and body.entity_type == "split_row" and body.operation == "update" and str(
+        body.field_key or body.payload.get("field_key") or ""
+    ) in {"split_amount", "recognized_project_name", "recognized_cost_code"}:
+        targets = history_targets(body, targets, history_effects)
     structural_rows = await read_structure_rows(cur, structural, user, lock=lock) if structural else {}
     for target in targets:
         if structural:
@@ -544,8 +567,7 @@ async def apply_inverse(cur, body, user, effects, *, side):
     )
 
     expected_targets = await structure_targets(cur, body, user) or await contract_targets(cur, body, user) or await budget_current_targets(cur, body, user) or targets_for(body)
-    if [item["target"] for item in effects] != expected_targets:
-        raise MutationRejected(409, "edit_history_rules_changed", "this edit's restoration rules changed")
+    history_targets(body, expected_targets, effects)
     if body.entity_type == "project_budget_version" and body.operation == "rename":
         from .budget_move_history import apply_move_inverse
 
@@ -609,6 +631,15 @@ async def apply_inverse(cur, body, user, effects, *, side):
         target = effect["target"]
         desired = effect[side]
         values = dict(desired) if desired is not None else {"is_deleted": 1}
+        if target["table"] == "split_rows" and desired is not None and "leaf_overrides_json" not in desired:
+            # Pre-provenance history cannot inherit a later automatic-amount
+            # marker. Preserve its original conservative row-scoped semantics.
+            from .split_edit_inputs import AMOUNT_OVERRIDE_KEY
+
+            where, keys = _where(target, user.org_id)
+            await cur.execute(sql.SQL("update split_rows set leaf_overrides_json="
+                "(coalesce(nullif(leaf_overrides_json,''),'{{}}')::jsonb - %s)::text where {}").format(where),
+                (AMOUNT_OVERRIDE_KEY, *keys))
         if desired is None and target["table"] == "cell_state":
             values.update(source="auto", is_user_modified=0)
         if "is_deleted" in values:

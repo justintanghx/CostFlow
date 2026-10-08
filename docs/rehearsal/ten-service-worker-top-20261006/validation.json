@@ -1,0 +1,74 @@
+{
+  "schema": "costflow.ten_service_worker_top_validation.v1",
+  "status": "passed",
+  "python_version": "3.13.7",
+  "junit_results": {
+    "source-original-junit.xml": {
+      "passed": 330,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "superseded_process_cases": 12
+    },
+    "process-final-junit.xml": {
+      "passed": 16,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "controller-junit.xml": {
+      "passed": 21,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    }
+  },
+  "distinct_passes_before_construction": 355,
+  "distinct_count_formula": "330 - 12 superseded process cases + 16 final process cases + 21 controller cases",
+  "errors": 0,
+  "failures": 0,
+  "skipped": 0,
+  "ruff": "passed",
+  "git_diff_check": "passed",
+  "native_serial_controls": 2,
+  "native_controls_cleanup_complete": true,
+  "actions_dispatches": 0,
+  "production_calls": 0,
+  "billing_ledger_mutations": 0,
+  "native_ten_service_qualified": false,
+  "production_recovery_qualified": false,
+  "evidence_files": {
+    "README.md": {
+      "bytes": 7190,
+      "sha256": "846029a91289874ca6bf38a89d6ecb34d229518cd78859565bb5ed464264eaf2"
+    },
+    "controller-junit.xml": {
+      "bytes": 3619,
+      "sha256": "920ff8ddd7c9b9f0f32d89c153d4c650edfc3203990c5f67db7c49575c1cf487"
+    },
+    "native-direct-control.json": {
+      "bytes": 2089,
+      "sha256": "ca65917972327d03cf669ad6ad54a3d86f427d99b52c459db35d62cd15297fb0"
+    },
+    "native-wrapper-control.json": {
+      "bytes": 4010,
+      "sha256": "170dbebe10601563b40c2b306ecbfdb7ad69857998794e515c3588a1fe5014f9"
+    },
+    "process-final-junit.xml": {
+      "bytes": 2661,
+      "sha256": "385d5c43e7decb71627287603c79a9a021b78aafdf653a1cb487f6089ae3bd98"
+    },
+    "readonly-contracts.json": {
+      "bytes": 45989,
+      "sha256": "5086137916294e24e89a670fb500f7a277a372e45e08782e4a44c974a350f2b2"
+    },
+    "run37402258506-summary.json": {
+      "bytes": 24470,
+      "sha256": "6a85643c229995942ff0b13882273dc09a629f07b22e4b8b8819070b5eccacf9"
+    },
+    "source-original-junit.xml": {
+      "bytes": 55514,
+      "sha256": "9e3f5defeb1c24d25c6ed77d4be633615f6a80d5d3fe6716ec6eadcc20342d4f"
+    }
+  }
+}

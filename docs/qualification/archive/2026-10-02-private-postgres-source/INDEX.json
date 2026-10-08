@@ -1,0 +1,28 @@
+{
+  "schema": "costflow.qualification_evidence_index.v1",
+  "created_utc": "2026-10-02T18:33:15Z",
+  "scope": "Official PostgreSQL15.8 source reconstruction and ten synthetic database checks only; no auth integration, image, production or full cloud acceptance.",
+  "run_id": 37047075696,
+  "run_url": "https://github.com/justintanghx/CostFlow/actions/runs/37047075696",
+  "run_attempt": 1,
+  "activation_commit": "399d44aa13e2ed03073ebd268d45c98ab0f77279",
+  "activation_tree": "f113e770f66d9e9c547f6e93ca429bd62f836106",
+  "implementation_commit": "0b2f1de6520535a0178df559c0f889a55c26757b",
+  "implementation_tree": "36a55b191003c8c72b891947985dbf21a7d64c43",
+  "github_artifact_id": 11244738133,
+  "github_artifact_zip_sha256": "56ab2bb066f029b923b1a1977a2669da8815cc004b82aad5d602afc4a5df6bd8",
+  "record_count": 2,
+  "records": [
+    {
+      "path": "records/receipt.json",
+      "bytes": 29632,
+      "sha256": "4107f268c2438e96c1f11828c09ec52e7c73a478080deb1c4a41fb5df5107e11"
+    },
+    {
+      "path": "records/run-evidence.json",
+      "bytes": 3563,
+      "sha256": "eca86dd2dafed9d392340960dcca2ba4c96cd09ee0ac2d9458e1f92e9b46aae0"
+    }
+  ],
+  "preservation": "Exact sanitized JSON bytes from the verified text-only artifact and connector identity record; no binary, credentials, temporary download URLs, source/database tree, or duplicate raw logs. Historic paths remain metadata, not resource inputs. Do not rewrite these records or rerun this activation. Retain as qualification provenance pending an explicit retention review."
+}

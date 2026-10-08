@@ -575,6 +575,8 @@ def test_live_flow_encoding_starts_before_completion_and_retains_shared_cache(mo
     release = threading.Event()
     completed = threading.Event()
     original_parts = transfer._flow_bundle_parts
+    original_compressed = transfer._compressed
+    compressed_chunks = []
     builds = []
     monkeypatch.setattr(transfer, "CHUNK_BYTES", 128)
 
@@ -592,6 +594,17 @@ def test_live_flow_encoding_starts_before_completion_and_retains_shared_cache(mo
                     raise ReadModelUnavailable("injected encoder failure")
 
     monkeypatch.setattr(transfer, "_flow_bundle_parts", held_parts)
+
+    def small_transport_chunks(parts):
+        # Preserve gzip bytes, but exceed the two-chunk reader buffer even for
+        # this tiny fixture: missing detach must block shared completion.
+        for chunk in original_compressed(parts):
+            for offset in range(0, len(chunk), 64):
+                part = chunk[offset:offset + 64]
+                compressed_chunks.append(len(part))
+                yield part
+
+    monkeypatch.setattr(transfer, "_compressed", small_transport_chunks)
 
     async def scenario():
         cache = RuntimeSnapshotCache()
@@ -611,17 +624,48 @@ def test_live_flow_encoding_starts_before_completion_and_retains_shared_cache(mo
             peer = asyncio.create_task(transfer.streaming_flow_bundle_response(load)) if "disconnect" in mode else None
             if mode in {"headers_disconnect", "asgi_disconnect"}:
                 from starlette.requests import ClientDisconnect
+                from starlette.responses import StreamingResponse
+
+                socket_error = OSError("socket closed before headers")
+                sent_messages = []
 
                 async def receive():
+                    if mode == "headers_disconnect":
+                        # Exercise send failure without racing a separate receive
+                        # disconnect. Older Starlette races both in a task group.
+                        await asyncio.Event().wait()
                     return {"type": "http.disconnect"}
 
                 async def send(_message):
+                    sent_messages.append(_message["type"])
                     if mode == "headers_disconnect":
-                        raise OSError("socket closed before headers")
+                        raise socket_error
+
+                async def transport_failure(target):
+                    with pytest.raises(Exception) as caught:
+                        await asyncio.wait_for(target(
+                            {"type": "http", "asgi": {"spec_version": "2.4"}}, receive, send,
+                        ), 3)
+                    def shape(error):
+                        if isinstance(error, ExceptionGroup):
+                            # Exactly our injected transport failure; extra
+                            # application/cleanup errors are never accepted.
+                            assert len(error.exceptions) == 1
+                            return (type(error), shape(error.exceptions[0]))
+                        if isinstance(error, ClientDisconnect):
+                            assert (error.__cause__ or error.__context__) is socket_error
+                        else:
+                            assert error is socket_error
+                        return type(error)
+                    return shape(caught.value)
 
                 if mode == "headers_disconnect":
-                    with pytest.raises(ClientDisconnect):
-                        await response({"type": "http", "asgi": {"spec_version": "2.4"}}, receive, send)
+                    expected = await transport_failure(StreamingResponse(iter([b"unused"])))
+                    assert sent_messages == ["http.response.start"]
+                    sent_messages.clear()
+                    assert await transport_failure(response) == expected
+                    assert sent_messages == ["http.response.start"]
+                    assert not completed.is_set()  # disconnect did not finish/cancel shared work
                 else:
                     await response({"type": "http", "asgi": {"spec_version": "2.3"}}, receive, send)
             else:
@@ -641,6 +685,8 @@ def test_live_flow_encoding_starts_before_completion_and_retains_shared_cache(mo
                 assert read_flow_bundle([encoded]) == {**metadata, "payload": payload}
             cached = await asyncio.wait_for(load(None), 3)
             assert completed.is_set() and len(builds) == (2 if mode == "failure" else 1)
+            if mode == "headers_disconnect":
+                assert len(compressed_chunks) > 2
             assert read_flow_bundle([cached[0][transfer.FLOW_BUNDLE_GZIP_KEY]]) == {**metadata, "payload": payload}
             if peer is not None:
                 peer_response = await asyncio.wait_for(peer, 3)
@@ -676,3 +722,79 @@ def test_flow_bundle_size_failure_has_no_success_end(monkeypatch):
         for part in transfer._flow_bundle_parts({"full_content_hash": "a" * 64}, payload):
             parts.append(part)
     assert b'"type":"end"' not in b"".join(parts)
+
+
+def test_ordinary_nested_rows_use_bounded_whole_fact_encoding(monkeypatch):
+    from business_api import runtime_snapshot_transfer as transfer
+
+    row = {
+        "row_key": "synthetic",
+        "values": {f"field{i}": i for i in range(40)},
+        "mutations": {
+            f"field{i}": {
+                "operation": "update", "entity_type": "split_row", "entity_id": "synthetic",
+                "expected_revision": 2, "payload": {"field_key": f"field{i}", "new_value": None},
+            }
+            for i in range(16)
+        },
+    }
+    payload = {"view_key": "flow", "rows": [row, row], "preferences": {"private": True}}
+    calls = []
+    original = transfer._json
+
+    def measured(value):
+        data = original(value)
+        assert len(data) <= 64 * 1024
+        calls.append(value)
+        return data
+
+    monkeypatch.setattr(transfer, "_json", measured)
+    encoded = transfer.encode_published_payload(payload)
+    expected = {key: value for key, value in payload.items() if key != "preferences"}
+    assert gzip.decompress(encoded) == json.dumps(
+        expected, ensure_ascii=False, separators=(",", ":"), allow_nan=False,
+    ).encode()
+    assert len(calls) <= 3, "ordinary rows were fragmented into repeated scalar encodings"
+
+
+def test_large_flow_fact_keeps_subtree_and_total_byte_limits(monkeypatch):
+    from business_api import runtime_snapshot_transfer as transfer
+
+    payload = {"view_key": "flow", "rows": [{"values": {"remark": "中文\u0000" * 30000}}]}
+    original = transfer._json
+
+    def bounded(value):
+        data = original(value)
+        assert len(data) <= 64 * 1024
+        return data
+
+    monkeypatch.setattr(transfer, "_json", bounded)
+    assert json.loads(gzip.decompress(transfer.encode_published_payload(payload))) == payload
+    monkeypatch.setattr(transfer, "MAX_JSON_BYTES", 1000)
+    with pytest.raises(ReadModelUnavailable, match="bounded byte capacity"):
+        transfer.encode_published_payload(payload)
+
+
+@pytest.mark.parametrize("invalid", ["cycle", "nonfinite"])
+def test_flow_batching_preserves_invalid_value_rejection(invalid):
+    from business_api import runtime_snapshot_transfer as transfer
+
+    row = {"amount": float("nan")} if invalid == "nonfinite" else {}
+    if invalid == "cycle":
+        row["self"] = row
+    with pytest.raises(ValueError):
+        transfer.encode_published_payload({"view_key": "flow", "rows": [row]})
+
+
+@pytest.mark.parametrize("shared", [False, True])
+def test_flow_batching_preserves_packed_values_and_shared_subtrees(shared):
+    from business_api import runtime_snapshot_transfer as transfer
+    from costflow.services.flow_column_values import flow_json_default, pack_flow_values
+
+    directory = {"projects": [{"id": "p", "name": "中文"}], "optional": None}
+    values = pack_flow_values({"amount": -0.0, "remark": "", "empty": None}, {})
+    payload = {"view_key": "flow", "rows": [{"values": values, "directory": directory}] * 2}
+    fragments = transfer.preencode_shared_json([directory]) if shared else None
+    expected = json.dumps(payload, ensure_ascii=False, separators=(",", ":"),
+                          allow_nan=False, default=flow_json_default).encode()
+    assert gzip.decompress(transfer.encode_published_payload(payload, shared_subtrees=fragments)) == expected

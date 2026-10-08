@@ -1,0 +1,125 @@
+{
+  "actions_dispatches_retries_cancels": 0,
+  "billing_ledger_mutations": 0,
+  "compile_four_changed_modules": "passed",
+  "distinct_JUnit_overlap": 33,
+  "distinct_count_formula": "272 - 33 superseded session cases + 40 final session cases + 21 controller cases",
+  "distinct_count_validated_from_JUnit_ids": true,
+  "distinct_passes_before_construction": 300,
+  "errors": 0,
+  "evidence_files": {
+    "costflow-admin-sql-control-20261006.py": {
+      "bytes": 13268,
+      "sha256": "aa79da360693c4199aaf86f238c72a0d245139bdfd04c3f0cabb26b425d96e38"
+    },
+    "costflow-run37405593456-admin-sql-control.json": {
+      "bytes": 5514,
+      "sha256": "00f3098dd84c4557f20bcc87a69f3d3fa594a65cb0914d3771a16fd22511bd7d"
+    },
+    "costflow-run37405593456-root-cause.json": {
+      "bytes": 5275,
+      "sha256": "376c5cbaba45bc3d44e8b6d5b1d8454a51990339b5b584796e3d65e8138ddc03"
+    },
+    "costflow-run37405593456-summary.json": {
+      "bytes": 22610,
+      "sha256": "6441fe444d42ce78675927f2688945cb47a6b3289d5cfcfa60c9a320d185239a"
+    },
+    "diagnostics-junit.xml": {
+      "bytes": 9626,
+      "sha256": "2fd02d87c130d12440e93da4a3574ec2b4ca5be6d42d0088a4260bcd90dac931"
+    },
+    "native-initial-harness-attempt.json": {
+      "bytes": 5165,
+      "sha256": "2da1ce6f22a3b68eab2d5e0ed82015bc687ff186b37eabdfdf6e0f3931621de8"
+    },
+    "native-session-scope-control.json": {
+      "bytes": 21054,
+      "sha256": "22a9a7b6e51f6614c8fb6edcad29481a4f38f58b881c6bdd0b1ab3870e7691a3"
+    },
+    "native-session-scope-reproduction.py": {
+      "bytes": 21453,
+      "sha256": "3ab1c820d31064673f1d6ee1e326dea8875e7f2049555b75fa67fd4d2a1018c4"
+    },
+    "run-readonly-audit.json": {
+      "bytes": 3670,
+      "sha256": "8f79b62b73dc5b4e80e5e7dc4168161f047a2036a26b25a1abca7549ab90bab2"
+    },
+    "source-junit.xml": {
+      "bytes": 47089,
+      "sha256": "0186a637cc0a9ab1dad74e29e94ff624dedce27329e2da0c5f5de81a6e86eb90"
+    },
+    "source-scope-audit.json": {
+      "bytes": 68494,
+      "sha256": "1581856d958f7e416b8a0f5ad0fdc1df991bc04f8470058782e33900bb00a613"
+    }
+  },
+  "failures": 0,
+  "full_ancestor_memory_admission_unverified": true,
+  "git_diff_check": "passed",
+  "initial_harness_corrections": {
+    "exception_class_namespace_catch_corrected_in_reproduction_only": true,
+    "initial_native_attempt_cleanup_complete": true,
+    "initial_unit_fixture_SQL_lexer_and_identity_attribute_assumptions_corrected": true,
+    "malformed_stage_reducer_TypeError_found_and_fixed": true,
+    "row_bearing_failed_JUnit_not_published": true,
+    "scratch_failure_evidence_retention_days": 7
+  },
+  "integration_main_refs_mutated_by_D": false,
+  "junit_results": {
+    "diagnostics-junit.xml": {
+      "elapsed_seconds": 8.389,
+      "errors": 0,
+      "failures": 0,
+      "passed": 61,
+      "sha256": "2fd02d87c130d12440e93da4a3574ec2b4ca5be6d42d0088a4260bcd90dac931",
+      "skipped": 0
+    },
+    "source-junit.xml": {
+      "elapsed_seconds": 30.538,
+      "errors": 0,
+      "failures": 0,
+      "passed": 272,
+      "sha256": "0186a637cc0a9ab1dad74e29e94ff624dedce27329e2da0c5f5de81a6e86eb90",
+      "skipped": 0
+    }
+  },
+  "native_auth_MFA_rows_modeled": true,
+  "native_cached_upstream_PG15_8_not_exact_Supabase": true,
+  "native_corrected_control": {
+    "actual_runtime_INSERT_SQLSTATE": "42501",
+    "actual_runtime_revocation_UPDATE_succeeded": true,
+    "all_negative_cases_rejected": true,
+    "all_seed_columns_unchanged": true,
+    "canonical_acl_RLS_policies_verified": true,
+    "current_scoped_session_count": 1,
+    "elapsed_seconds": 7.887480212986702,
+    "final_oracles_rechecked_after_negative_restoration": true,
+    "native_negative_cases": 19,
+    "owned_cleanup_complete": true,
+    "project_SQL_provider_total": "50.00",
+    "protected_state_unchanged": true,
+    "real_bootstrap_jobs": 4,
+    "real_import_jobs": 5,
+    "report_sha256": "22a9a7b6e51f6614c8fb6edcad29481a4f38f58b881c6bdd0b1ab3870e7691a3",
+    "retention": {
+      "current_remaining": 1,
+      "deleted_audit": 1,
+      "old_remaining": 0,
+      "target": "staging"
+    },
+    "same_seed_and74_migrations": true,
+    "seed_session_count": 2,
+    "total_session_count": 3
+  },
+  "native_ten_service_qualified": false,
+  "production_recovery_qualified": false,
+  "production_server_provider_calls": 0,
+  "public_JSON_private_UUID_scan": "passed",
+  "python_version": "3.13.7",
+  "ruff": "passed",
+  "schema": "costflow.ten_service_session_scope_validation.v1",
+  "skipped": 0,
+  "status": "passed",
+  "unit_database_and_TLS_fixtures_modeled": true,
+  "worker_shipping_handlers_executed_serial_direct_batches": true
+}

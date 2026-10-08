@@ -1,0 +1,75 @@
+{
+  "authority": {
+    "dispatches": 0,
+    "integration_ref_changes": 0,
+    "new_grants_keys_or_paid_resources": 0,
+    "production_calls": 0,
+    "retries": 0
+  },
+  "branch": "prep/cloud-ten-docker-entry-20261005",
+  "checks": {
+    "actual312_execution": false,
+    "actual_system_python": "3.13.5",
+    "compile": true,
+    "native_python": "3.13.7",
+    "prep_push_triggers_no_workflow": true,
+    "ruff": true,
+    "syntax312": true,
+    "whitespace": true,
+    "workflow_embedded_python": true,
+    "workflow_structure": true
+  },
+  "docker_readback": {
+    "containers": 0,
+    "driver": "vfs",
+    "images": 6,
+    "mutation": false,
+    "sdk_access": false,
+    "version": "28.4.0",
+    "volumes": 0
+  },
+  "evidence_sha256": {
+    "README.md": "94945ec768090ef93fe83b349db36cb2e4acadfcea417aff8fde30e41623ed1a",
+    "focused-junit.xml": "856d8a2fb0753b0fe132ec77396d7871bf60ef38abc5eeb5732b111c16e0ce41",
+    "observed-run-summary.json": "efbe69ed6e25501bb674b56b08df45dfd4a3fd760f6ac85713d7b3cd70c46794",
+    "run-readback.json": "2fbbac81b50d7bc94358f6d6f28fb851b5c59f32ab8b7b909cc954b3b2dc7c4c",
+    "system-python-readonly-observations.json": "e3da283fe389ef2c8210a36d9da94f006dbd461b0f505178bc71177f93c95e81"
+  },
+  "focused_tests": {
+    "basetemp": "/workspace/costflow-docker-entry-all-focused-20261005",
+    "cloud_tests_under_tmp": 67,
+    "deselected": 40,
+    "failed": 0,
+    "first_all_tmp_attempt": {
+      "failed": 1,
+      "failure": "ten_service_target_filesystem",
+      "fixture_device": 34,
+      "passed": 225,
+      "retained_source_changed": false,
+      "root_device": 27
+    },
+    "passed": 226,
+    "real_docker_cases_not_skipped": 2
+  },
+  "parent_commit": "3688e9ef862593bcb1cfe9c807faf6e61633e24b",
+  "parent_tree": "15ef2fe20e725738a594d407f3bcc0ebf51cdb91",
+  "preservation": {
+    "historical_evidence_changed": false,
+    "image_pins_changed": false,
+    "python": "3.13.7",
+    "saved_clean": true,
+    "saved_head": "e7a82530ea6c2cbd1a886192da50636cb5bc23d9"
+  },
+  "qualification": {
+    "actual_hosted_sdk": false,
+    "cloud_stderr_lost": true,
+    "hosted_underlying_error_observed": false,
+    "local_address_space_mechanism_reproduced": true,
+    "native_ten_service": false,
+    "production_recovery": false
+  },
+  "schema": "costflow.ten_cloud_docker_entry_validation.v1",
+  "source_commit": "ff1d62e24aefba6628045578da85ff3fa3c32a06",
+  "source_tree": "1ea7207212b1ebe3fd1a9e4b6695d3b59e11239a",
+  "task_output_expiry": "2026-10-12"
+}

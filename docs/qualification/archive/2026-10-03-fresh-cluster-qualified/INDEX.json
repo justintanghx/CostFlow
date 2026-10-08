@@ -1,0 +1,44 @@
+{
+  "schema": "costflow.qualification_evidence_index.v1",
+  "scope": "Bounded synthetic cold-image fresh PG clusters/provider/API/session/loopbackTLS; no production backup/server restore, fullstack, Windows, performance or release acceptance.",
+  "run_id": 37082582776,
+  "run_url": "https://github.com/justintanghx/CostFlow/actions/runs/37082582776",
+  "run_attempt": 1,
+  "activation_commit": "47c9943d396c91c2401e2f94dc795fece76d5193",
+  "activation_tree": "4b382e2bc2bfe7cbe440b655fc1c03c240f06cf5",
+  "implementation_commit": "f83fe16b06dafd404153ea9c78b920ebcfda9ead",
+  "implementation_tree": "940a1e886a710d9e80c9a3f7feda826a7ba3f62e",
+  "github_artifact_id": 11259413271,
+  "github_artifact_zip_sha256": "17f3fab7ab1f0fb89c7bcb4976cc78f501f7d4891c75bb500bfac482a2b4fcdb",
+  "github_artifact_zip_bytes": 7976,
+  "original_runtime_receipts_raw_bytes": 27044,
+  "record_count": 5,
+  "records": [
+    {
+      "path": "records/ci-receipt.json",
+      "bytes": 3411,
+      "sha256": "71eeca532f1ce5bbb8a3b7e36dc46c884dddba7a846a625180a7839ef5991915"
+    },
+    {
+      "path": "records/manifest.json",
+      "bytes": 3409,
+      "sha256": "c7cf5e6e36e49d9dbe35846a8cbb1a648660c1c92d4e3510866bf068ae18b59a"
+    },
+    {
+      "path": "records/run-evidence.json",
+      "bytes": 6088,
+      "sha256": "a376bb2ff43f886bf298c271f47ecccf2c5872c68cbebc343c5137547d47ac28"
+    },
+    {
+      "path": "records/runtime/owned-resources.json",
+      "bytes": 6980,
+      "sha256": "03659a7668b837aee40e69b2617ebeb769c598117611c77cc47420a47b6dc0ed"
+    },
+    {
+      "path": "records/runtime/result.json",
+      "bytes": 13244,
+      "sha256": "dc5bab4adb5a28eea81722383f4346312f2024cbf298270d1cc3ed05a2cf5eb7"
+    }
+  ],
+  "preservation": "Four allowed sanitized JSON receipts preserved byte-for-byte; fifth record is sanitized connector-derived run/artifact/timing identity. No binary, dump, key, credential, download URL or raw vendor log. Historical resource paths/PIDs are metadata, not execution inputs. Original failure preserved separately; no further automatic retry."
+}

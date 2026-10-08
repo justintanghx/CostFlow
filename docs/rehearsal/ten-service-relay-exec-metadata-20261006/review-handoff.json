@@ -1,0 +1,13 @@
+{
+  "C_patch_and_local_outcomes_byte_bound": true,
+  "C_patch_sha256": "b3f425a73f93d0888b61829f1d041c4378e7d30bb8246bf9b7088534eeb0d415",
+  "branch": "prep/cloud-ten-local-log-diagnostics-20261006",
+  "construction_K": "published preparation branch completion",
+  "dispatch_authority": false,
+  "fresh_owner_budget_required_before_any_future_run": true,
+  "future_exact_ten_service_run_required": true,
+  "prior_K": "d868ef549b90d55c7c16aaec3d6294e790e2ce2f",
+  "remaining_review": "exact S/T/K tuple and immutable helper/controller/evidence bindings",
+  "source_S": "f350e35bc60ebcf440fa103e14789b09b71e0a0a",
+  "source_tree_T": "e186e6663ac335da14c78097587bcac6621428fa"
+}

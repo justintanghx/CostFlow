@@ -1,0 +1,37 @@
+{
+  "cases": {
+    "foreign_owner": {
+      "fixture_device": "27",
+      "fixture_path": "/workspace/costflow-sdk-root-device-fixture-gfwojony",
+      "pytest_tmp_device": "34",
+      "root_device": "27"
+    },
+    "hardlink": {
+      "fixture_device": "27",
+      "fixture_path": "/workspace/costflow-sdk-root-device-fixture-ys0id4du",
+      "pytest_tmp_device": "34",
+      "root_device": "27"
+    },
+    "permission_denied": {
+      "fixture_device": "27",
+      "fixture_path": "/workspace/costflow-sdk-root-device-fixture-9ccskm2o",
+      "pytest_tmp_device": "34",
+      "root_device": "27"
+    },
+    "success": {
+      "fixture_device": "27",
+      "fixture_path": "/workspace/costflow-sdk-root-device-fixture-fhymsyka",
+      "pytest_tmp_device": "34",
+      "root_device": "27"
+    },
+    "wrong_revision": {
+      "fixture_device": "27",
+      "fixture_path": "/workspace/costflow-sdk-root-device-fixture-7suog0ps",
+      "pytest_tmp_device": "34",
+      "root_device": "27"
+    }
+  },
+  "docker_source_identity_and_free_bytes_are_models": true,
+  "filesystem_devices_are_actual": true,
+  "schema": "costflow.sdk_boundary_fixture_devices.v1"
+}

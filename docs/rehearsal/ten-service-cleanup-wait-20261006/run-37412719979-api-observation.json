@@ -1,0 +1,975 @@
+{
+  "schema": "costflow.ten_service_readonly_API_observation.v1",
+  "run": {
+    "id": 37412719979,
+    "html_url": "https://github.com/justintanghx/CostFlow/actions/runs/37412719979",
+    "head_sha": "b636370569fe572a29279fad7b61880199124396",
+    "head_branch": "prep/cloud-ten-cleanup-wait-code-20261006",
+    "status": "completed",
+    "conclusion": "success",
+    "run_attempt": 1,
+    "event": "workflow_dispatch",
+    "created_at": "2026-10-06T04:13:56Z",
+    "updated_at": "2026-10-06T04:19:56Z"
+  },
+  "actor": "justintanghx",
+  "jobs": [
+    {
+      "id": 112104521163,
+      "status": "completed",
+      "conclusion": "success",
+      "created_at": "2026-10-06T04:13:57Z",
+      "started_at": "2026-10-06T04:14:19Z",
+      "completed_at": "2026-10-06T04:19:55Z",
+      "run_attempt": 1,
+      "head_sha": "b636370569fe572a29279fad7b61880199124396",
+      "steps": [
+        {
+          "name": "Set up job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 1,
+          "started_at": "2026-10-06T04:14:20Z",
+          "completed_at": "2026-10-06T04:14:21Z"
+        },
+        {
+          "name": "Gate hosted runner and fresh zero-cost allowance before checkout",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 2,
+          "started_at": "2026-10-06T04:14:21Z",
+          "completed_at": "2026-10-06T04:14:21Z"
+        },
+        {
+          "name": "Check out immutable cloud construction code",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 3,
+          "started_at": "2026-10-06T04:14:21Z",
+          "completed_at": "2026-10-06T04:14:24Z"
+        },
+        {
+          "name": "Check out immutable source separately",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 4,
+          "started_at": "2026-10-06T04:14:24Z",
+          "completed_at": "2026-10-06T04:14:27Z"
+        },
+        {
+          "name": "Canonical Python 3.13.7 without dependency cache",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 5,
+          "started_at": "2026-10-06T04:14:27Z",
+          "completed_at": "2026-10-06T04:14:37Z"
+        },
+        {
+          "name": "Install minimal source-backed native rehearsal dependencies",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 6,
+          "started_at": "2026-10-06T04:14:37Z",
+          "completed_at": "2026-10-06T04:14:52Z"
+        },
+        {
+          "name": "Post-bootstrap capacity and unprivileged unused SDK contents",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 7,
+          "started_at": "2026-10-06T04:14:52Z",
+          "completed_at": "2026-10-06T04:15:03Z"
+        },
+        {
+          "name": "Serial exact-image acquisition and current-run ten-service closed loop",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 8,
+          "started_at": "2026-10-06T04:15:03Z",
+          "completed_at": "2026-10-06T04:19:50Z"
+        },
+        {
+          "name": "Preserve bounded diagnostics after every outcome",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 9,
+          "started_at": "2026-10-06T04:19:50Z",
+          "completed_at": "2026-10-06T04:19:51Z"
+        },
+        {
+          "name": "Preserve explicit sanitized summary for one day",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 10,
+          "started_at": "2026-10-06T04:19:51Z",
+          "completed_at": "2026-10-06T04:19:52Z"
+        },
+        {
+          "name": "Require terminal success after preserving diagnostics",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 11,
+          "started_at": "2026-10-06T04:19:52Z",
+          "completed_at": "2026-10-06T04:19:52Z"
+        },
+        {
+          "name": "Post Canonical Python 3.13.7 without dependency cache",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 20,
+          "started_at": "2026-10-06T04:19:52Z",
+          "completed_at": "2026-10-06T04:19:52Z"
+        },
+        {
+          "name": "Post Check out immutable source separately",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 21,
+          "started_at": "2026-10-06T04:19:52Z",
+          "completed_at": "2026-10-06T04:19:53Z"
+        },
+        {
+          "name": "Post Check out immutable cloud construction code",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 22,
+          "started_at": "2026-10-06T04:19:53Z",
+          "completed_at": "2026-10-06T04:19:53Z"
+        },
+        {
+          "name": "Complete job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 23,
+          "started_at": "2026-10-06T04:19:53Z",
+          "completed_at": "2026-10-06T04:19:53Z"
+        }
+      ]
+    }
+  ],
+  "artifacts": [
+    {
+      "id": 11389733758,
+      "name": "ten-service-cloud-summary-37412719979",
+      "size_in_bytes": 5279,
+      "expired": false,
+      "created_at": "2026-10-06T04:19:52Z",
+      "expires_at": "2026-10-07T04:19:51Z",
+      "workflow_run": {
+        "id": 37412719979,
+        "repository_id": 1250301815,
+        "head_repository_id": 1250301815,
+        "head_branch": "prep/cloud-ten-cleanup-wait-code-20261006",
+        "head_sha": "b636370569fe572a29279fad7b61880199124396"
+      }
+    }
+  ],
+  "eight_inputs": {
+    "CF_SOURCE_SHA": {
+      "expected": "53044c1bd3c1dcb22df6f367e06d5e6de28e6fe2",
+      "observed": [
+        "53044c1bd3c1dcb22df6f367e06d5e6de28e6fe2"
+      ],
+      "match": true
+    },
+    "CF_SOURCE_TREE": {
+      "expected": "30918ba1fef008d296b4b1c761b3034cabc52230",
+      "observed": [
+        "30918ba1fef008d296b4b1c761b3034cabc52230"
+      ],
+      "match": true
+    },
+    "CF_CONSTRUCTION_SHA": {
+      "expected": "b636370569fe572a29279fad7b61880199124396",
+      "observed": [
+        "b636370569fe572a29279fad7b61880199124396"
+      ],
+      "match": true
+    },
+    "CF_ZERO_SPEND_EVIDENCE_SHA256": {
+      "expected": "327ffc2f040da3465fcd672d80bff667cc8bce8b315665050c94500cefca14c2",
+      "observed": [
+        "327ffc2f040da3465fcd672d80bff667cc8bce8b315665050c94500cefca14c2"
+      ],
+      "match": true
+    },
+    "CF_ZERO_INCREMENTAL_SPEND": {
+      "expected": "true",
+      "observed": [
+        "true"
+      ],
+      "match": true
+    },
+    "CF_BUDGET_REVIEWED_AT": {
+      "expected": "2026-10-06T04:07:12Z",
+      "observed": [
+        "2026-10-06T04:07:12Z"
+      ],
+      "match": true
+    },
+    "CF_INCLUDED_MINUTES": {
+      "expected": "200",
+      "observed": [
+        "200"
+      ],
+      "match": true
+    },
+    "CF_INCLUDED_ARTIFACT_BYTES": {
+      "expected": "2097152",
+      "observed": [
+        "2097152"
+      ],
+      "match": true
+    }
+  },
+  "all_eight_inputs_match": true,
+  "poll_history": [
+    {
+      "at_utc": "2026-10-06T04:14:55.062Z",
+      "iteration": 0,
+      "read_success": [
+        true,
+        true
+      ],
+      "run_status": "in_progress",
+      "run_conclusion": null,
+      "attempt": 1,
+      "head": "b636370569fe572a29279fad7b61880199124396",
+      "jobs": [
+        {
+          "id": 112104521163,
+          "status": "in_progress",
+          "conclusion": null,
+          "started_at": "2026-10-06T04:14:19Z",
+          "completed_at": null,
+          "active": [
+            {
+              "number": 7,
+              "name": "Post-bootstrap capacity and unprivileged unused SDK contents",
+              "started_at": "2026-10-06T04:14:52Z"
+            }
+          ],
+          "completed": [
+            {
+              "number": 1,
+              "conclusion": "success",
+              "completed_at": "2026-10-06T04:14:21Z"
+            },
+            {
+              "number": 2,
+              "conclusion": "success",
+              "completed_at": "2026-10-06T04:14:21Z"
+            },
+            {
+              "number": 3,
+              "conclusion": "success",
+              "completed_at": "2026-10-06T04:14:24Z"
+            },
+            {
+              "number": 4,
+              "conclusion": "success",
+              "completed_at": "2026-10-06T04:14:27Z"
+            },
+            {
+              "number": 5,
+              "conclusion": "success",
+              "completed_at": "2026-10-06T04:14:37Z"
+            },
+            {
+              "number": 6,
+              "conclusion": "success",
+              "completed_at": "2026-10-06T04:14:52Z"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "at_utc": "2026-10-06T04:15:25.504Z",
+      "iteration": 1,
+      "read_success": [
+        true,
+        true
+      ],
+      "run_status": "in_progress",
+      "run_conclusion": null,
+      "attempt": 1,
+      "head": "b636370569fe572a29279fad7b61880199124396",
+      "jobs": [
+        {
+          "id": 112104521163,
+          "status": "in_progress",
+          "conclusion": null,
+          "started_at": "2026-10-06T04:14:19Z",
+          "completed_at": null,
+          "active": [
+            {
+              "number": 8,
+              "name": "Serial exact-image acquisition and current-run ten-service closed loop",
+              "started_at": "2026-10-06T04:15:03Z"
+            }
+          ],
+          "completed": [
+            {
+              "number": 1,
+              "conclusion": "success",
+              "completed_at": "2026-10-06T04:14:21Z"
+            },
+            {
+              "number": 2,
+              "conclusion": "success",
+              "completed_at": "2026-10-06T04:14:21Z"
+            },
+            {
+              "number": 3,
+              "conclusion": "success",
+              "completed_at": "2026-10-06T04:14:24Z"
+            },
+            {
+              "number": 4,
+              "conclusion": "success",
+              "completed_at": "2026-10-06T04:14:27Z"
+            },
+            {
+              "number": 5,
+              "conclusion": "success",
+              "completed_at": "2026-10-06T04:14:37Z"
+            },
+            {
+              "number": 6,
+              "conclusion": "success",
+              "completed_at": "2026-10-06T04:14:52Z"
+            },
+            {
+              "number": 7,
+              "conclusion": "success",
+              "completed_at": "2026-10-06T04:15:03Z"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "at_utc": "2026-10-06T04:15:55.965Z",
+      "iteration": 2,
+      "read_success": [
+        true,
+        true
+      ],
+      "run_status": "in_progress",
+      "run_conclusion": null,
+      "attempt": 1,
+      "head": "b636370569fe572a29279fad7b61880199124396",
+      "jobs": [
+        {
+          "id": 112104521163,
+          "status": "in_progress",
+          "conclusion": null,
+          "started_at": "2026-10-06T04:14:19Z",
+          "completed_at": null,
+          "active": [
+            {
+              "number": 8,
+              "name": "Serial exact-image acquisition and current-run ten-service closed loop",
+              "started_at": "2026-10-06T04:15:03Z"
+            }
+          ],
+          "completed": [
+            {
+              "number": 1,
+              "conclusion": "success",
+              "completed_at": "2026-10-06T04:14:21Z"
+            },
+            {
+              "number": 2,
+              "conclusion": "success",
+              "completed_at": "2026-10-06T04:14:21Z"
+            },
+            {
+              "number": 3,
+              "conclusion": "success",
+              "completed_at": "2026-10-06T04:14:24Z"
+            },
+            {
+              "number": 4,
+              "conclusion": "success",
+              "completed_at": "2026-10-06T04:14:27Z"
+            },
+            {
+              "number": 5,
+              "conclusion": "success",
+              "completed_at": "2026-10-06T04:14:37Z"
+            },
+            {
+              "number": 6,
+              "conclusion": "success",
+              "completed_at": "2026-10-06T04:14:52Z"
+            },
+            {
+              "number": 7,
+              "conclusion": "success",
+              "completed_at": "2026-10-06T04:15:03Z"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "at_utc": "2026-10-06T04:16:26.572Z",
+      "iteration": 3,
+      "read_success": [
+        true,
+        true
+      ],
+      "run_status": "in_progress",
+      "run_conclusion": null,
+      "attempt": 1,
+      "head": "b636370569fe572a29279fad7b61880199124396",
+      "jobs": [
+        {
+          "id": 112104521163,
+          "status": "in_progress",
+          "conclusion": null,
+          "started_at": "2026-10-06T04:14:19Z",
+          "completed_at": null,
+          "active": [
+            {
+              "number": 8,
+              "name": "Serial exact-image acquisition and current-run ten-service closed loop",
+              "started_at": "2026-10-06T04:15:03Z"
+            }
+          ],
+          "completed": [
+            {
+              "number": 1,
+              "conclusion": "success",
+              "completed_at": "2026-10-06T04:14:21Z"
+            },
+            {
+              "number": 2,
+              "conclusion": "success",
+              "completed_at": "2026-10-06T04:14:21Z"
+            },
+            {
+              "number": 3,
+              "conclusion": "success",
+              "completed_at": "2026-10-06T04:14:24Z"
+            },
+            {
+              "number": 4,
+              "conclusion": "success",
+              "completed_at": "2026-10-06T04:14:27Z"
+            },
+            {
+              "number": 5,
+              "conclusion": "success",
+              "completed_at": "2026-10-06T04:14:37Z"
+            },
+            {
+              "number": 6,
+              "conclusion": "success",
+              "completed_at": "2026-10-06T04:14:52Z"
+            },
+            {
+              "number": 7,
+              "conclusion": "success",
+              "completed_at": "2026-10-06T04:15:03Z"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "at_utc": "2026-10-06T04:16:57.076Z",
+      "iteration": 4,
+      "read_success": [
+        true,
+        true
+      ],
+      "run_status": "in_progress",
+      "run_conclusion": null,
+      "attempt": 1,
+      "head": "b636370569fe572a29279fad7b61880199124396",
+      "jobs": [
+        {
+          "id": 112104521163,
+          "status": "in_progress",
+          "conclusion": null,
+          "started_at": "2026-10-06T04:14:19Z",
+          "completed_at": null,
+          "active": [
+            {
+              "number": 8,
+              "name": "Serial exact-image acquisition and current-run ten-service closed loop",
+              "started_at": "2026-10-06T04:15:03Z"
+            }
+          ],
+          "completed": [
+            {
+              "number": 1,
+              "conclusion": "success",
+              "completed_at": "2026-10-06T04:14:21Z"
+            },
+            {
+              "number": 2,
+              "conclusion": "success",
+              "completed_at": "2026-10-06T04:14:21Z"
+            },
+            {
+              "number": 3,
+              "conclusion": "success",
+              "completed_at": "2026-10-06T04:14:24Z"
+            },
+            {
+              "number": 4,
+              "conclusion": "success",
+              "completed_at": "2026-10-06T04:14:27Z"
+            },
+            {
+              "number": 5,
+              "conclusion": "success",
+              "completed_at": "2026-10-06T04:14:37Z"
+            },
+            {
+              "number": 6,
+              "conclusion": "success",
+              "completed_at": "2026-10-06T04:14:52Z"
+            },
+            {
+              "number": 7,
+              "conclusion": "success",
+              "completed_at": "2026-10-06T04:15:03Z"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "at_utc": "2026-10-06T04:17:27.629Z",
+      "iteration": 5,
+      "read_success": [
+        true,
+        true
+      ],
+      "run_status": "in_progress",
+      "run_conclusion": null,
+      "attempt": 1,
+      "head": "b636370569fe572a29279fad7b61880199124396",
+      "jobs": [
+        {
+          "id": 112104521163,
+          "status": "in_progress",
+          "conclusion": null,
+          "started_at": "2026-10-06T04:14:19Z",
+          "completed_at": null,
+          "active": [
+            {
+              "number": 8,
+              "name": "Serial exact-image acquisition and current-run ten-service closed loop",
+              "started_at": "2026-10-06T04:15:03Z"
+            }
+          ],
+          "completed": [
+            {
+              "number": 1,
+              "conclusion": "success",
+              "completed_at": "2026-10-06T04:14:21Z"
+            },
+            {
+              "number": 2,
+              "conclusion": "success",
+              "completed_at": "2026-10-06T04:14:21Z"
+            },
+            {
+              "number": 3,
+              "conclusion": "success",
+              "completed_at": "2026-10-06T04:14:24Z"
+            },
+            {
+              "number": 4,
+              "conclusion": "success",
+              "completed_at": "2026-10-06T04:14:27Z"
+            },
+            {
+              "number": 5,
+              "conclusion": "success",
+              "completed_at": "2026-10-06T04:14:37Z"
+            },
+            {
+              "number": 6,
+              "conclusion": "success",
+              "completed_at": "2026-10-06T04:14:52Z"
+            },
+            {
+              "number": 7,
+              "conclusion": "success",
+              "completed_at": "2026-10-06T04:15:03Z"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "at_utc": "2026-10-06T04:17:58.138Z",
+      "iteration": 6,
+      "read_success": [
+        true,
+        true
+      ],
+      "run_status": "in_progress",
+      "run_conclusion": null,
+      "attempt": 1,
+      "head": "b636370569fe572a29279fad7b61880199124396",
+      "jobs": [
+        {
+          "id": 112104521163,
+          "status": "in_progress",
+          "conclusion": null,
+          "started_at": "2026-10-06T04:14:19Z",
+          "completed_at": null,
+          "active": [
+            {
+              "number": 8,
+              "name": "Serial exact-image acquisition and current-run ten-service closed loop",
+              "started_at": "2026-10-06T04:15:03Z"
+            }
+          ],
+          "completed": [
+            {
+              "number": 1,
+              "conclusion": "success",
+              "completed_at": "2026-10-06T04:14:21Z"
+            },
+            {
+              "number": 2,
+              "conclusion": "success",
+              "completed_at": "2026-10-06T04:14:21Z"
+            },
+            {
+              "number": 3,
+              "conclusion": "success",
+              "completed_at": "2026-10-06T04:14:24Z"
+            },
+            {
+              "number": 4,
+              "conclusion": "success",
+              "completed_at": "2026-10-06T04:14:27Z"
+            },
+            {
+              "number": 5,
+              "conclusion": "success",
+              "completed_at": "2026-10-06T04:14:37Z"
+            },
+            {
+              "number": 6,
+              "conclusion": "success",
+              "completed_at": "2026-10-06T04:14:52Z"
+            },
+            {
+              "number": 7,
+              "conclusion": "success",
+              "completed_at": "2026-10-06T04:15:03Z"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "at_utc": "2026-10-06T04:18:28.617Z",
+      "iteration": 7,
+      "read_success": [
+        true,
+        true
+      ],
+      "run_status": "in_progress",
+      "run_conclusion": null,
+      "attempt": 1,
+      "head": "b636370569fe572a29279fad7b61880199124396",
+      "jobs": [
+        {
+          "id": 112104521163,
+          "status": "in_progress",
+          "conclusion": null,
+          "started_at": "2026-10-06T04:14:19Z",
+          "completed_at": null,
+          "active": [
+            {
+              "number": 8,
+              "name": "Serial exact-image acquisition and current-run ten-service closed loop",
+              "started_at": "2026-10-06T04:15:03Z"
+            }
+          ],
+          "completed": [
+            {
+              "number": 1,
+              "conclusion": "success",
+              "completed_at": "2026-10-06T04:14:21Z"
+            },
+            {
+              "number": 2,
+              "conclusion": "success",
+              "completed_at": "2026-10-06T04:14:21Z"
+            },
+            {
+              "number": 3,
+              "conclusion": "success",
+              "completed_at": "2026-10-06T04:14:24Z"
+            },
+            {
+              "number": 4,
+              "conclusion": "success",
+              "completed_at": "2026-10-06T04:14:27Z"
+            },
+            {
+              "number": 5,
+              "conclusion": "success",
+              "completed_at": "2026-10-06T04:14:37Z"
+            },
+            {
+              "number": 6,
+              "conclusion": "success",
+              "completed_at": "2026-10-06T04:14:52Z"
+            },
+            {
+              "number": 7,
+              "conclusion": "success",
+              "completed_at": "2026-10-06T04:15:03Z"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "at_utc": "2026-10-06T04:18:59.093Z",
+      "iteration": 8,
+      "read_success": [
+        true,
+        true
+      ],
+      "run_status": "in_progress",
+      "run_conclusion": null,
+      "attempt": 1,
+      "head": "b636370569fe572a29279fad7b61880199124396",
+      "jobs": [
+        {
+          "id": 112104521163,
+          "status": "in_progress",
+          "conclusion": null,
+          "started_at": "2026-10-06T04:14:19Z",
+          "completed_at": null,
+          "active": [
+            {
+              "number": 8,
+              "name": "Serial exact-image acquisition and current-run ten-service closed loop",
+              "started_at": "2026-10-06T04:15:03Z"
+            }
+          ],
+          "completed": [
+            {
+              "number": 1,
+              "conclusion": "success",
+              "completed_at": "2026-10-06T04:14:21Z"
+            },
+            {
+              "number": 2,
+              "conclusion": "success",
+              "completed_at": "2026-10-06T04:14:21Z"
+            },
+            {
+              "number": 3,
+              "conclusion": "success",
+              "completed_at": "2026-10-06T04:14:24Z"
+            },
+            {
+              "number": 4,
+              "conclusion": "success",
+              "completed_at": "2026-10-06T04:14:27Z"
+            },
+            {
+              "number": 5,
+              "conclusion": "success",
+              "completed_at": "2026-10-06T04:14:37Z"
+            },
+            {
+              "number": 6,
+              "conclusion": "success",
+              "completed_at": "2026-10-06T04:14:52Z"
+            },
+            {
+              "number": 7,
+              "conclusion": "success",
+              "completed_at": "2026-10-06T04:15:03Z"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "at_utc": "2026-10-06T04:19:29.574Z",
+      "iteration": 9,
+      "read_success": [
+        true,
+        true
+      ],
+      "run_status": "in_progress",
+      "run_conclusion": null,
+      "attempt": 1,
+      "head": "b636370569fe572a29279fad7b61880199124396",
+      "jobs": [
+        {
+          "id": 112104521163,
+          "status": "in_progress",
+          "conclusion": null,
+          "started_at": "2026-10-06T04:14:19Z",
+          "completed_at": null,
+          "active": [
+            {
+              "number": 8,
+              "name": "Serial exact-image acquisition and current-run ten-service closed loop",
+              "started_at": "2026-10-06T04:15:03Z"
+            }
+          ],
+          "completed": [
+            {
+              "number": 1,
+              "conclusion": "success",
+              "completed_at": "2026-10-06T04:14:21Z"
+            },
+            {
+              "number": 2,
+              "conclusion": "success",
+              "completed_at": "2026-10-06T04:14:21Z"
+            },
+            {
+              "number": 3,
+              "conclusion": "success",
+              "completed_at": "2026-10-06T04:14:24Z"
+            },
+            {
+              "number": 4,
+              "conclusion": "success",
+              "completed_at": "2026-10-06T04:14:27Z"
+            },
+            {
+              "number": 5,
+              "conclusion": "success",
+              "completed_at": "2026-10-06T04:14:37Z"
+            },
+            {
+              "number": 6,
+              "conclusion": "success",
+              "completed_at": "2026-10-06T04:14:52Z"
+            },
+            {
+              "number": 7,
+              "conclusion": "success",
+              "completed_at": "2026-10-06T04:15:03Z"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "at_utc": "2026-10-06T04:20:00.040Z",
+      "iteration": 10,
+      "read_success": [
+        true,
+        true
+      ],
+      "run_status": "completed",
+      "run_conclusion": "success",
+      "attempt": 1,
+      "head": "b636370569fe572a29279fad7b61880199124396",
+      "jobs": [
+        {
+          "id": 112104521163,
+          "status": "completed",
+          "conclusion": "success",
+          "started_at": "2026-10-06T04:14:19Z",
+          "completed_at": "2026-10-06T04:19:55Z",
+          "active": [],
+          "completed": [
+            {
+              "number": 1,
+              "conclusion": "success",
+              "completed_at": "2026-10-06T04:14:21Z"
+            },
+            {
+              "number": 2,
+              "conclusion": "success",
+              "completed_at": "2026-10-06T04:14:21Z"
+            },
+            {
+              "number": 3,
+              "conclusion": "success",
+              "completed_at": "2026-10-06T04:14:24Z"
+            },
+            {
+              "number": 4,
+              "conclusion": "success",
+              "completed_at": "2026-10-06T04:14:27Z"
+            },
+            {
+              "number": 5,
+              "conclusion": "success",
+              "completed_at": "2026-10-06T04:14:37Z"
+            },
+            {
+              "number": 6,
+              "conclusion": "success",
+              "completed_at": "2026-10-06T04:14:52Z"
+            },
+            {
+              "number": 7,
+              "conclusion": "success",
+              "completed_at": "2026-10-06T04:15:03Z"
+            },
+            {
+              "number": 8,
+              "conclusion": "success",
+              "completed_at": "2026-10-06T04:19:50Z"
+            },
+            {
+              "number": 9,
+              "conclusion": "success",
+              "completed_at": "2026-10-06T04:19:51Z"
+            },
+            {
+              "number": 10,
+              "conclusion": "success",
+              "completed_at": "2026-10-06T04:19:52Z"
+            },
+            {
+              "number": 11,
+              "conclusion": "success",
+              "completed_at": "2026-10-06T04:19:52Z"
+            },
+            {
+              "number": 20,
+              "conclusion": "success",
+              "completed_at": "2026-10-06T04:19:52Z"
+            },
+            {
+              "number": 21,
+              "conclusion": "success",
+              "completed_at": "2026-10-06T04:19:53Z"
+            },
+            {
+              "number": 22,
+              "conclusion": "success",
+              "completed_at": "2026-10-06T04:19:53Z"
+            },
+            {
+              "number": 23,
+              "conclusion": "success",
+              "completed_at": "2026-10-06T04:19:53Z"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "actions_mutations_by_D": 0,
+  "production_calls": 0,
+  "official_billing_units_not_inferred_from_elapsed_seconds": true
+}

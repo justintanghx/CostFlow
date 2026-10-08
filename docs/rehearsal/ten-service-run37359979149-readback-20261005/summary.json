@@ -1,0 +1,419 @@
+{
+  "capacity_observations": {
+    "entry": {
+      "available_memory_bytes": 7274061824,
+      "host_cpu_millicores": 2000,
+      "host_cpu_required_millicores": 2000,
+      "required_memory_bytes": 4764729344,
+      "root_available_bytes": 13143973888,
+      "root_deficit_bytes": 8397971456,
+      "root_required_bytes": 21541945344,
+      "seconds_remaining": 1407,
+      "seconds_required": 1170
+    }
+  },
+  "capacity_preparation": {
+    "allocated_bytes": 11781824512,
+    "bootstrap_completed": true,
+    "candidates": [
+      {
+        "allocated_bytes": 4096,
+        "classification": "vendor_family",
+        "entries": 1,
+        "entry_allocated_bytes": 4096,
+        "identity": [
+          "",
+          "f",
+          2049,
+          342215,
+          0,
+          0,
+          33188
+        ],
+        "links": 1,
+        "maximum_depth": 0,
+        "metadata_rechecked_after_capture": true,
+        "mode": "0o100644",
+        "name": ".knownPackages",
+        "scan_mode": "stdlib_fwalk_metadata_only",
+        "size": 16,
+        "status": "removed"
+      },
+      {
+        "allocated_bytes": 4096,
+        "classification": "vendor_family",
+        "entries": 1,
+        "entry_allocated_bytes": 4096,
+        "identity": [
+          "",
+          "d",
+          2049,
+          341873,
+          0,
+          0,
+          16895
+        ],
+        "links": 2,
+        "maximum_depth": 0,
+        "metadata_rechecked_after_capture": true,
+        "mode": "0o40777",
+        "name": ".temp",
+        "scan_mode": "stdlib_fwalk_metadata_only",
+        "size": 4096,
+        "status": "removed"
+      },
+      {
+        "allocated_bytes": 934473728,
+        "classification": "vendor_family",
+        "entries": 1184,
+        "entry_allocated_bytes": 4096,
+        "identity": [
+          "",
+          "d",
+          2049,
+          341872,
+          0,
+          0,
+          16895
+        ],
+        "links": 8,
+        "maximum_depth": 5,
+        "metadata_rechecked_after_capture": true,
+        "mode": "0o40777",
+        "name": "build-tools",
+        "scan_mode": "stdlib_fwalk_metadata_only",
+        "size": 4096,
+        "status": "removed"
+      },
+      {
+        "allocated_bytes": 178237440,
+        "classification": "vendor_family",
+        "entries": 7854,
+        "entry_allocated_bytes": 4096,
+        "identity": [
+          "",
+          "d",
+          2049,
+          341892,
+          0,
+          0,
+          16895
+        ],
+        "links": 4,
+        "maximum_depth": 7,
+        "metadata_rechecked_after_capture": true,
+        "mode": "0o40777",
+        "name": "cmake",
+        "scan_mode": "stdlib_fwalk_metadata_only",
+        "size": 4096,
+        "status": "removed"
+      },
+      {
+        "allocated_bytes": 154578944,
+        "classification": "vendor_family",
+        "entries": 295,
+        "entry_allocated_bytes": 4096,
+        "identity": [
+          "",
+          "d",
+          2049,
+          341573,
+          0,
+          0,
+          16895
+        ],
+        "links": 3,
+        "maximum_depth": 9,
+        "metadata_rechecked_after_capture": true,
+        "mode": "0o40777",
+        "name": "cmdline-tools",
+        "scan_mode": "stdlib_fwalk_metadata_only",
+        "size": 4096,
+        "status": "removed"
+      },
+      {
+        "allocated_bytes": 757932032,
+        "classification": "vendor_family",
+        "entries": 20073,
+        "entry_allocated_bytes": 4096,
+        "identity": [
+          "",
+          "d",
+          2049,
+          341893,
+          0,
+          0,
+          16895
+        ],
+        "links": 4,
+        "maximum_depth": 14,
+        "metadata_rechecked_after_capture": true,
+        "mode": "0o40777",
+        "name": "extras",
+        "scan_mode": "stdlib_fwalk_metadata_only",
+        "size": 4096,
+        "status": "removed"
+      },
+      {
+        "allocated_bytes": 8192,
+        "classification": "vendor_family",
+        "entries": 2,
+        "entry_allocated_bytes": 4096,
+        "identity": [
+          "",
+          "d",
+          2049,
+          341869,
+          0,
+          0,
+          16895
+        ],
+        "links": 2,
+        "maximum_depth": 0,
+        "metadata_rechecked_after_capture": true,
+        "mode": "0o40777",
+        "name": "licenses",
+        "scan_mode": "stdlib_fwalk_metadata_only",
+        "size": 4096,
+        "status": "removed"
+      },
+      {
+        "allocated_bytes": 6911918080,
+        "classification": "vendor_family",
+        "entries": 28582,
+        "entry_allocated_bytes": 4096,
+        "identity": [
+          "",
+          "d",
+          2049,
+          341877,
+          0,
+          0,
+          16895
+        ],
+        "links": 5,
+        "maximum_depth": 14,
+        "metadata_rechecked_after_capture": true,
+        "mode": "0o40777",
+        "name": "ndk",
+        "scan_mode": "stdlib_fwalk_metadata_only",
+        "size": 4096,
+        "status": "removed"
+      },
+      {
+        "allocated_bytes": 24576,
+        "classification": "other_sdk_content",
+        "entries": 1,
+        "entry_allocated_bytes": 24576,
+        "identity": [
+          "",
+          "f",
+          2049,
+          341868,
+          0,
+          0,
+          33188
+        ],
+        "links": 1,
+        "maximum_depth": 0,
+        "metadata_rechecked_after_capture": true,
+        "mode": "0o100644",
+        "name": "packages-list.txt",
+        "scan_mode": "stdlib_fwalk_metadata_only",
+        "size": 21987,
+        "status": "removed"
+      },
+      {
+        "allocated_bytes": 22257664,
+        "classification": "vendor_family",
+        "entries": 15,
+        "entry_allocated_bytes": 4096,
+        "identity": [
+          "",
+          "d",
+          2049,
+          341878,
+          0,
+          0,
+          16895
+        ],
+        "links": 3,
+        "maximum_depth": 1,
+        "metadata_rechecked_after_capture": true,
+        "mode": "0o40777",
+        "name": "platform-tools",
+        "scan_mode": "stdlib_fwalk_metadata_only",
+        "size": 4096,
+        "status": "removed"
+      },
+      {
+        "allocated_bytes": 2822385664,
+        "classification": "vendor_family",
+        "entries": 253339,
+        "entry_allocated_bytes": 4096,
+        "identity": [
+          "",
+          "d",
+          2049,
+          341876,
+          0,
+          0,
+          16895
+        ],
+        "links": 20,
+        "maximum_depth": 4,
+        "metadata_rechecked_after_capture": true,
+        "mode": "0o40777",
+        "name": "platforms",
+        "scan_mode": "stdlib_fwalk_metadata_only",
+        "size": 4096,
+        "status": "removal_pending"
+      }
+    ],
+    "capture_name": ".costflow-sdk-capture-37359979149",
+    "children_count": 11,
+    "children_count_exact": true,
+    "conservative_reclaim_bytes": 11781787648,
+    "controller_address_space_bytes": 268435456,
+    "docker_info": {
+      "address_space_hard_bytes": null,
+      "address_space_soft_bytes": null,
+      "json_object_verified": true,
+      "output_limit_bytes": 65536,
+      "returncode": 0,
+      "stderr_bytes": 0,
+      "stdout_bytes": 9763,
+      "timeout_seconds": 10
+    },
+    "effective_memory_cpu_admission": "deferred_to_retained_gate",
+    "entries": 311347,
+    "errno": null,
+    "error_class": "TimeoutError",
+    "existing_mnt": {
+      "available_bytes": 13143973888,
+      "same_root_device": true,
+      "used_for_root_admission": false
+    },
+    "host_memory_upper_bound_bytes": 7274061824,
+    "identity_columns": [
+      "relative_path",
+      "kind",
+      "device",
+      "inode",
+      "uid",
+      "gid",
+      "mode"
+    ],
+    "image_os": "ubuntu24",
+    "image_version": "20260927.320.1",
+    "metadata_scope": "direct_child_identity_and_streamed_capacity",
+    "observed_children": 11,
+    "observed_metadata_sha256": "9c646313de67957c9d42ca854bb4df027f28422fd2c4d7dc9e32f1bbb3d7c4f3",
+    "pending_children": 1,
+    "planning_target_bytes": 21541945344,
+    "preflight_complete": true,
+    "reclamation_reason": "measured_entry_deficit",
+    "reclamation_required": true,
+    "removed_children": 10,
+    "root_ancestor_identities": {
+      "/": [
+        2049,
+        2,
+        0,
+        0,
+        16877
+      ],
+      "/usr": [
+        2049,
+        1703,
+        0,
+        0,
+        16877
+      ],
+      "/usr/local": [
+        2049,
+        50775,
+        0,
+        0,
+        16877
+      ],
+      "/usr/local/lib": [
+        2049,
+        50793,
+        0,
+        0,
+        16877
+      ],
+      "/usr/local/lib/android": [
+        2049,
+        341564,
+        0,
+        0,
+        16877
+      ],
+      "/usr/local/lib/android/sdk": [
+        2049,
+        341566,
+        0,
+        0,
+        16895
+      ]
+    },
+    "root_before_bytes": 13143973888,
+    "root_final_bytes": 22253981696,
+    "root_identity": {
+      "device": 2049,
+      "effective_write_search": true,
+      "gid": 0,
+      "inode": 341566,
+      "mode": "0o40777",
+      "type": "d",
+      "uid": 0
+    },
+    "root_preserved": true,
+    "scan_maximum_depth": 128,
+    "schema": "costflow.ten_cloud_sdk_capacity.v2",
+    "sdk_preparation_budget_seconds": 59,
+    "sdk_root": "/usr/local/lib/android/sdk",
+    "selected": [
+      ".knownPackages",
+      ".temp",
+      "build-tools",
+      "cmake",
+      "cmdline-tools",
+      "extras",
+      "licenses",
+      "ndk",
+      "packages-list.txt",
+      "platform-tools",
+      "platforms"
+    ],
+    "snapshot_complete": true,
+    "snapshot_hash_scope": "recorded_direct_child_metadata"
+  },
+  "cleanup": {
+    "complete": true,
+    "scope": "no image or container mutation admitted",
+    "status": "complete"
+  },
+  "construction_commit": "5467e4e05e3462951a3506787dc3ec5d88998f8b",
+  "failed_stage": "capacity_preparation",
+  "failure": "early_capacity_inventory_deadline",
+  "github_run_id": "37359979149",
+  "native_ten_service_qualified": false,
+  "production_calls": 0,
+  "production_recovery_qualified": false,
+  "schema": "costflow.ten_cloud_public.v1",
+  "source_commit": "ff1d62e24aefba6628045578da85ff3fa3c32a06",
+  "source_tree": "1ea7207212b1ebe3fd1a9e4b6695d3b59e11239a",
+  "status": "failed",
+  "workflow_outcomes": {
+    "BOOTSTRAP_OUTCOME": "success",
+    "CAPACITY_OUTCOME": "failure",
+    "CONTROL_CHECKOUT_OUTCOME": "success",
+    "GATE_OUTCOME": "success",
+    "PYTHON_SETUP_OUTCOME": "success",
+    "REHEARSAL_OUTCOME": "skipped",
+    "SOURCE_CHECKOUT_OUTCOME": "success"
+  }
+}

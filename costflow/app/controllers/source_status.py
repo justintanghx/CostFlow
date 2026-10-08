@@ -203,4 +203,6 @@ class SourceStatusMixin:
 
                     label.setText(label.text() + " · " + t("status.source.conflict"))
                     text += " · " + t("status.source.conflict")
-                label.setToolTip(text)
+                from costflow.services.source_import_outcome import source_timestamp_explanation
+
+                label.setToolTip(text + "\n" + source_timestamp_explanation())

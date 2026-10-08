@@ -1,0 +1,20 @@
+{
+  "observed_at_utc": "2026-10-03T04:14:02Z",
+  "account": "justintanghx",
+  "source_pages": [
+    "https://github.com/settings/billing",
+    "https://github.com/settings/billing/budgets"
+  ],
+  "actions_included_minutes_used": 270.7,
+  "actions_included_minutes_limit": 2000,
+  "actions_storage_gb_used_displayed": 0,
+  "actions_storage_gb_included": 0.5,
+  "actions_gross_usd": 1.62,
+  "actions_discount_usd": 1.62,
+  "actions_billable_usd": 0,
+  "account_actions_budget_usd": 0,
+  "account_actions_budget_spent_usd": 0,
+  "account_actions_stop_usage": true,
+  "included_usage_alerts": true,
+  "note": "Values transcribed from authenticated GitHub UI. Dashboard reporting may lag recent runs. This record is an observation, not a spending guarantee."
+}

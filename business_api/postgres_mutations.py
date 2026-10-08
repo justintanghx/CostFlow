@@ -2366,6 +2366,13 @@ async def apply_split_row_mutation(
             raise MutationRejected(404, "entity_not_found", "split row no longer exists")
         value = body.payload.get("new_value")
         from .leaf_cell_overrides import LEAF_EDIT_FIELDS
+        from .split_edit_inputs import SPLIT_EDIT_FIELDS, record_amount_override_mode
+
+        if field_key in SPLIT_EDIT_FIELDS and (not restoring_history or field_key == "split_amount"):
+            overrides_json = record_amount_override_mode(existing, field_key)
+            await cur.execute("update split_rows set leaf_overrides_json=%s where org_id=%s and row_id=%s",
+                              (overrides_json, user.org_id, row_id))
+            existing["leaf_overrides_json"] = overrides_json
 
         if field_key == "attributed_contract":
             from .contract_allocation import apply_leaf_contract_allocation
@@ -2431,6 +2438,13 @@ async def apply_split_row_mutation(
         raise MutationRejected(400, "split_payload_required", "split row payload is incomplete")
     if existing and int(body.payload["record_id"]) != int(existing["record_id"]):
         raise MutationRejected(400, "split_record_identity_immutable", "a split row cannot move to a different source record")
+    if existing:
+        # A complete input replacement writes the amount too. It must not
+        # inherit an automatic-amount marker from an earlier leaf value edit.
+        from .split_edit_inputs import record_amount_override_mode
+
+        await cur.execute("update split_rows set leaf_overrides_json=%s where org_id=%s and row_id=%s",
+                          (record_amount_override_mode(existing, "split_amount"), user.org_id, row_id))
     await cur.execute(
         """insert into split_rows(
             row_id,record_id,record_key,parent_row_id,level,sort_order,project_name,cost_code,

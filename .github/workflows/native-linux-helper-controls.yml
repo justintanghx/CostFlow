@@ -1,0 +1,188 @@
+# Branch-scoped Linux variant of the already registered manual path.
+# main's Windows105-case entry and all accepted ten-service workflows stay intact.
+name: Native Linux helper controls (synthetic fixtures)
+run-name: CostFlow helper controls source ${{ inputs.source_commit }} attempt ${{ github.run_attempt }}
+'on':
+  workflow_dispatch:
+    inputs:
+      source_commit:
+        description: Independently reviewed full immutable implementation SHA
+        required: true
+        type: string
+      source_tree:
+        description: Exact immutable implementation tree
+        required: true
+        type: string
+      approved_entry_sha:
+        description: Reviewed full workflow commit on the selected preparation branch
+        required: true
+        type: string
+      zero_spend_evidence_sha256:
+        description: Fresh private GitHubFree zero-dollar Stop-Usage review hash
+        required: true
+        type: string
+      budget_reviewed_at:
+        description: UTC review timestamp no more than one hour old
+        required: true
+        type: string
+      included_minutes_remaining:
+        description: Existing standard Linux allowance at least10minutes
+        required: true
+        type: string
+      included_artifact_bytes_remaining:
+        description: Existing allowance at least1048576bytes for one day
+        required: true
+        type: string
+      confirm_zero_incremental_spend:
+        description: Owner verified included allowance and zero-dollar Stop-Usage
+        required: true
+        default: false
+        type: boolean
+permissions:
+  contents: read
+concurrency:
+  group: costflow-synthetic-helper-controls
+  cancel-in-progress: false
+jobs:
+  linux_controls:
+    if: >-
+      github.repository == 'justintanghx/CostFlow' &&
+      github.event_name == 'workflow_dispatch' && github.run_attempt == 1 &&
+      github.actor == 'justintanghx' && github.triggering_actor == 'justintanghx' &&
+      startsWith(github.ref, 'refs/heads/prep/') &&
+      github.workflow_sha == github.sha && github.workflow_sha == inputs.approved_entry_sha &&
+      inputs.confirm_zero_incremental_spend == true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+      CF_SOURCE_SHA: ${{ inputs.source_commit }}
+      CF_SOURCE_TREE: ${{ inputs.source_tree }}
+      CF_ENTRY_SHA: ${{ inputs.approved_entry_sha }}
+      CF_ZERO_SPEND_EVIDENCE_SHA256: ${{ inputs.zero_spend_evidence_sha256 }}
+      CF_BUDGET_REVIEWED_AT: ${{ inputs.budget_reviewed_at }}
+      CF_INCLUDED_MINUTES: ${{ inputs.included_minutes_remaining }}
+      CF_INCLUDED_ARTIFACT_BYTES: ${{ inputs.included_artifact_bytes_remaining }}
+      CF_ZERO_INCREMENTAL_SPEND: ${{ inputs.confirm_zero_incremental_spend }}
+    steps:
+      - name: Gate immutable inputs and fresh included allowance
+        id: gate
+        timeout-minutes: 1
+        shell: bash
+        run: |
+          /usr/bin/python3 -I -B -S - <<'PY'
+          import datetime, json, os, pathlib, re, time
+          e=os.environ
+          assert e['RUNNER_ENVIRONMENT']=='github-hosted' and e['RUNNER_OS']=='Linux' and e['RUNNER_ARCH']=='X64'
+          assert all(re.fullmatch('[0-9a-f]{40}',e[k]) for k in ('CF_SOURCE_SHA','CF_SOURCE_TREE','CF_ENTRY_SHA'))
+          assert e['CF_ENTRY_SHA']==e['GITHUB_WORKFLOW_SHA']==e['GITHUB_SHA']
+          assert e['CF_ZERO_INCREMENTAL_SPEND']=='true' and re.fullmatch('[0-9a-f]{64}',e['CF_ZERO_SPEND_EVIDENCE_SHA256'])
+          stamp=datetime.datetime.fromisoformat(e['CF_BUDGET_REVIEWED_AT'].replace('Z','+00:00'))
+          assert stamp.tzinfo and 0 <= (datetime.datetime.now(datetime.timezone.utc)-stamp).total_seconds() <= 3600
+          assert all(re.fullmatch('[0-9]{1,18}',e[k]) for k in ('CF_INCLUDED_MINUTES','CF_INCLUDED_ARTIFACT_BYTES'))
+          assert int(e['CF_INCLUDED_MINUTES'])>=10 and int(e['CF_INCLUDED_ARTIFACT_BYTES'])>=1048576
+          output=pathlib.Path(e['RUNNER_TEMP'])/'costflow-helper-controls'
+          assert output.resolve()==output and not output.exists() and not output.is_symlink()
+          output.mkdir(mode=0o700)
+          info=output.lstat()
+          with open(e['GITHUB_ENV'],'a') as f:
+              f.write('CF_CONTROLS_DEADLINE='+str(time.monotonic()+540)+'\n')
+              f.write('CF_REPORT_DIRECTORY_IDENTITY='+':'.join(str(v) for v in (info.st_dev,info.st_ino,info.st_uid,info.st_gid))+'\n')
+          PY
+      - name: Checkout only the reviewed immutable implementation
+        id: source
+        timeout-minutes: 1
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ inputs.source_commit }}
+          path: source
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Serial native helper controls using existing stdlib and Docker CLI
+        id: controls
+        timeout-minutes: 9
+        shell: bash
+        run: |
+          sudo --non-interactive env -i PATH=/usr/bin:/bin LANG=C LC_ALL=C \
+            GITHUB_ACTIONS="$GITHUB_ACTIONS" GITHUB_REPOSITORY="$GITHUB_REPOSITORY" \
+            GITHUB_EVENT_NAME="$GITHUB_EVENT_NAME" GITHUB_RUN_ATTEMPT="$GITHUB_RUN_ATTEMPT" \
+            GITHUB_RUN_ID="$GITHUB_RUN_ID" GITHUB_ACTOR="$GITHUB_ACTOR" \
+            GITHUB_TRIGGERING_ACTOR="$GITHUB_TRIGGERING_ACTOR" GITHUB_REF="$GITHUB_REF" \
+            GITHUB_SHA="$GITHUB_SHA" GITHUB_WORKFLOW_SHA="$GITHUB_WORKFLOW_SHA" \
+            RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" RUNNER_OS="$RUNNER_OS" RUNNER_ARCH="$RUNNER_ARCH" \
+            CF_SOURCE_SHA="$CF_SOURCE_SHA" CF_SOURCE_TREE="$CF_SOURCE_TREE" CF_ENTRY_SHA="$CF_ENTRY_SHA" \
+            CF_ZERO_SPEND_EVIDENCE_SHA256="$CF_ZERO_SPEND_EVIDENCE_SHA256" \
+            CF_BUDGET_REVIEWED_AT="$CF_BUDGET_REVIEWED_AT" CF_INCLUDED_MINUTES="$CF_INCLUDED_MINUTES" \
+            CF_INCLUDED_ARTIFACT_BYTES="$CF_INCLUDED_ARTIFACT_BYTES" CF_ZERO_INCREMENTAL_SPEND="$CF_ZERO_INCREMENTAL_SPEND" \
+            CF_REPORT_DIRECTORY_IDENTITY="$CF_REPORT_DIRECTORY_IDENTITY" \
+            CF_CONTROLS_DEADLINE="$CF_CONTROLS_DEADLINE" \
+            timeout --signal=TERM --kill-after=95s 430s /usr/bin/python3 -I -B -S \
+            "$GITHUB_WORKSPACE/source/tests/native_same_host_supabase_recovery.py" --batch-controls \
+            --source-commit "$CF_SOURCE_SHA" --source-tree "$CF_SOURCE_TREE" \
+            --output "$RUNNER_TEMP/costflow-helper-controls"
+      - name: Preserve an explicitly bounded safe report after every outcome
+        id: reports
+        if: always()
+        timeout-minutes: 1
+        shell: bash
+        env:
+          CONTROLS_OUTCOME: ${{ steps.controls.outcome }}
+        run: |
+          sudo --non-interactive env -i PATH=/usr/bin:/bin LANG=C LC_ALL=C \
+            RUNNER_TEMP="$RUNNER_TEMP" GITHUB_WORKSPACE="$GITHUB_WORKSPACE" GITHUB_OUTPUT="$GITHUB_OUTPUT" \
+            CONTROLS_OUTCOME="$CONTROLS_OUTCOME" CF_REPORT_DIRECTORY_IDENTITY="${CF_REPORT_DIRECTORY_IDENTITY:-}" \
+            CF_REPORT_OWNER_UID="$(id -u)" CF_REPORT_OWNER_GID="$(id -g)" \
+            /usr/bin/python3 -I -B -S - <<'PY'
+          import json,os,pathlib,stat
+          out=pathlib.Path(os.environ['RUNNER_TEMP'])/'costflow-helper-controls'
+          public=out.parent/'costflow-helper-controls-public'
+          assert out.resolve()==out and not out.is_symlink()
+          source=pathlib.Path(os.environ['GITHUB_WORKSPACE'])/'source'
+          if (source/'tests/native_same_host_batch_controls.py').is_file():
+              import sys
+              sys.path.insert(0,str(source))
+              from tests.native_same_host_batch_controls import preserve_report
+              record=preserve_report(out,public,expected_identity=os.environ.get('CF_REPORT_DIRECTORY_IDENTITY'),
+                outcome=os.environ['CONTROLS_OUTCOME'])
+          else:
+              # No checked-out reader: create a new fixed safe fallback only.
+              # Never inspect/chmod/chown/adopt a source report or directory.
+              assert public.resolve()==public and not public.exists() and not public.is_symlink()
+              record={'schema':'costflow.native_batch_controls_receipt.v1','status':'blocked',
+                'real_900second_elapsed_verified':False,'production_restore_accepted':False,'production_data_used':False,
+                'failure':{'error_code':'controls_entry_or_executor_incomplete'},'cases':{},'checks':{},
+                'workflow_outcome':os.environ['CONTROLS_OUTCOME']}
+              raw=(json.dumps(record,sort_keys=True,separators=(',',':'))+'\n').encode()
+              assert len(raw)<=16384
+              public.mkdir(mode=0o700)
+              directory=os.open(public,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+              try:
+                  assert os.fstat(directory).st_uid==os.geteuid() and not os.listdir(directory)
+                  uid,gid=int(os.environ['CF_REPORT_OWNER_UID']),int(os.environ['CF_REPORT_OWNER_GID'])
+                  os.fchown(directory,uid,gid)
+                  fd=os.open('receipt.json',os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600,dir_fd=directory)
+                  try:
+                      os.fchmod(fd,0o644);os.fchown(fd,uid,gid)
+                      assert os.write(fd,raw)==len(raw)
+                      os.fsync(fd)
+                  finally: os.close(fd)
+              finally: os.close(directory)
+          with open(os.environ['GITHUB_OUTPUT'],'a') as f: f.write('passed='+str(record['status']=='passed').lower()+'\n')
+          PY
+      - name: Upload only the safe16KiB receipt for one day
+        if: always() && steps.reports.outcome == 'success'
+        timeout-minutes: 1
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: costflow-helper-controls-${{ github.run_id }}-attempt1
+          retention-days: 1
+          compression-level: 9
+          if-no-files-found: error
+          overwrite: false
+          path: ${{ runner.temp }}/costflow-helper-controls-public/receipt.json
+      - name: Require all directed controls after receipt preservation
+        if: always()
+        shell: bash
+        env:
+          PASSED: ${{ steps.reports.outputs.passed }}
+        run: test "$PASSED" = true

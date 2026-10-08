@@ -1,0 +1,12 @@
+{
+  "source_commit": "67d1823ed276b56dcd7c85e25e30b25692ed0277",
+  "matching_file_hashes": {
+    "scripts/phase7s_pytest_lanes.py": "f75e187e670272ea4162d1a2950eeb1bc3423a3760e04a887460b819284e17cb",
+    "scripts/cloud_test_selection_plan.json": "5ca65d627c4934dbc7f984c39af238683f1711fd8b876280a1222368f206ad4d",
+    "requirements/cloud-build.lock": "bf8824b83da90e76b9bd4854d756d08ba3e85f934ffe13ca9ae529e83d500002",
+    "requirements/cloud-dev.lock": "f9b3e560dcd1f62a1ddde8c8f61447a1dd33944b3c9725b8a3e249fa19163477",
+    "requirements/cloud-locks.json": "0cdf6ccf7022ca3345ab4d28c58c3aac7596ae4ec41f69bfc7c65c3523475f01"
+  },
+  "setup": "Existing Python3.13.7 locked venv; no new dependency resolution or install. Earlier fresh locked setup receipt retained.",
+  "initial_check": "First invocation used evidence-root cwd and correctly returned pytest4/file-not-found; corrected fresh-source invocation separately recorded."
+}

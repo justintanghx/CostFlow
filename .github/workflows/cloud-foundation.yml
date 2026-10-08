@@ -1,0 +1,291 @@
+name: Cloud foundation (nonpublishing)
+on:
+  # Future CI activation only. Ordinary source/integration publication excludes this branch.
+  push:
+    branches: [cloud/windows-unsigned-activation-20261002]
+    paths: [.github/workflows/cloud-foundation.yml]
+  workflow_dispatch:
+    inputs:
+      validation_mode:
+        description: Foundation checks or Windows-only unsigned packaging
+        type: choice
+        options: [foundation, windows-unsigned]
+        default: foundation
+      source_sha:
+        description: Approved full immutable source commit (required for windows-unsigned)
+        type: string
+        default: ''
+      source_tree:
+        description: Approved full immutable source tree (required for windows-unsigned)
+        type: string
+        default: ''
+      workload_rows:
+        description: Synthetic source rows (separate performance experiment)
+        type: choice
+        options: [skip, '1000', '10000', '30000']
+        default: skip
+      windows_build:
+        description: Build unsigned Windows test executable; never release
+        type: boolean
+        default: false
+permissions:
+  contents: read
+env:
+  # Repin these literals only after the reviewed implementation source is committed.
+  # They bind the separate source checkout, never the activation workflow's own SHA.
+  UNSIGNED_PUSH_SOURCE_SHA: d9850adf51635af6c0362962d92cf9a0f750423e
+  UNSIGNED_PUSH_SOURCE_TREE: f4dcebe27d78fddcca4ff586cd87ca1b163ec072
+concurrency:
+  group: cloud-foundation-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  linux:
+    if: github.event_name == 'workflow_dispatch' && inputs.validation_mode != 'windows-unsigned'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    services:
+      postgres:
+        image: postgres:15.8-alpine
+        env:
+          POSTGRES_DB: costflow_shadow
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports: ['127.0.0.1:55439:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres -d costflow_shadow"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      QT_QPA_PLATFORM: offscreen
+      COSTFLOW_TEST_POSTGRES_DSN: postgresql://costflow_business@127.0.0.1:55439/costflow_shadow
+      COSTFLOW_TEST_POSTGRES_ADMIN_DSN: postgresql://postgres@127.0.0.1:55439/costflow_shadow
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version-file: .python-version
+      - name: Install OS libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libegl1 libgl1 libglib2.0-0 libxkbcommon-x11-0 libxcb-cursor0
+      - name: Locked setup and static checks
+        run: |
+          python scripts/cloud_dev.py setup --venv "$RUNNER_TEMP/costflow-venv"
+          "$RUNNER_TEMP/costflow-venv/bin/python" scripts/cloud_dev.py doctor
+          "$RUNNER_TEMP/costflow-venv/bin/python" scripts/cloud_dev.py static
+          "$RUNNER_TEMP/costflow-venv/bin/python" -m pytest -q tests/test_cloud_dev_contract.py tests/test_cloud_unsigned_packaging.py
+      - name: Create disposable database role
+        run: >-
+          "$RUNNER_TEMP/costflow-venv/bin/python" -c
+          "import psycopg; from pathlib import Path; c=psycopg.connect('postgresql://postgres@127.0.0.1:55439/costflow_shadow',autocommit=True); c.execute(Path('.devcontainer/init-test-db.sql').read_text()); c.close()"
+      - name: Focused smoke and PG correctness (not full gate)
+        run: |
+          "$RUNNER_TEMP/costflow-venv/bin/python" scripts/cloud_dev.py smoke --output "$RUNNER_TEMP/costflow-smoke"
+          "$RUNNER_TEMP/costflow-venv/bin/python" scripts/cloud_dev.py pg --output "$RUNNER_TEMP/costflow-pg"
+      - name: Optional workload
+        if: inputs.workload_rows != 'skip'
+        env:
+          WORKLOAD_SIZE: ${{ inputs.workload_rows }}
+        run: >-
+          "$RUNNER_TEMP/costflow-venv/bin/python" scripts/cloud_dev.py workload
+          --rows "$WORKLOAD_SIZE" --output "$RUNNER_TEMP/costflow-workload"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: always()
+        with:
+          name: cloud-foundation-linux-${{ github.sha }}
+          retention-days: 7
+          path: |
+            ${{ runner.temp }}/costflow-smoke/junit.xml
+            ${{ runner.temp }}/costflow-smoke/identity.json
+            ${{ runner.temp }}/costflow-pg/junit.xml
+            ${{ runner.temp }}/costflow-pg/identity.json
+            ${{ runner.temp }}/costflow-workload/junit.xml
+            ${{ runner.temp }}/costflow-workload/identity.json
+            ${{ runner.temp }}/costflow-workload/result-*.json
+  windows:
+    permissions:
+      contents: read
+      actions: read
+    if: >-
+      github.repository == 'justintanghx/CostFlow' &&
+      ((github.event_name == 'workflow_dispatch' &&
+        (inputs.validation_mode != 'windows-unsigned' || github.run_attempt == 1)) ||
+       (github.event_name == 'push' &&
+        github.ref == 'refs/heads/cloud/windows-unsigned-activation-20261002' &&
+        github.event.created == true && github.event.deleted == false &&
+        github.event.before == '0000000000000000000000000000000000000000' &&
+        github.run_attempt == 1))
+    runs-on: windows-2025
+    timeout-minutes: 45
+    env:
+      QT_QPA_PLATFORM: offscreen
+      PYTHONUTF8: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+      PIP_NO_CACHE_DIR: '1'
+      COSTFLOW_UNSIGNED_ONLY: ${{ github.event_name == 'push' || inputs.validation_mode == 'windows-unsigned' }}
+      # Disabled full unsigned payload handoff, separate from tiny smoke receipts.
+      FROZEN_SIGNING_HELPER_SHA: ''
+      FROZEN_SIGNING_POLICY_SHA256: ''
+      FROZEN_QUALIFICATION_RUN_ID: ''
+      FROZEN_QUALIFICATION_ARTIFACT_ID: ''
+      FROZEN_UNSIGNED_ZERO_SPEND_SHA256: ''
+    steps:
+      - name: Validate immutable unsigned inputs before checkout
+        id: unsigned_inputs
+        if: env.COSTFLOW_UNSIGNED_ONLY == 'true'
+        shell: pwsh
+        env:
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          WORKLOAD_ROWS: ${{ inputs.workload_rows }}
+          MANUAL_SOURCE_SHA: ${{ inputs.source_sha }}
+          MANUAL_SOURCE_TREE: ${{ inputs.source_tree }}
+        run: |
+          if ($env:RUN_ATTEMPT -ne '1') { throw 'Only attempt 1 is approved' }
+          $sourceSha = if ($env:GITHUB_EVENT_NAME -eq 'push') { $env:UNSIGNED_PUSH_SOURCE_SHA } else { $env:MANUAL_SOURCE_SHA }
+          $sourceTree = if ($env:GITHUB_EVENT_NAME -eq 'push') { $env:UNSIGNED_PUSH_SOURCE_TREE } else { $env:MANUAL_SOURCE_TREE }
+          if ($sourceSha -cnotmatch '^[0-9a-f]{40}$' -or $sourceTree -cnotmatch '^[0-9a-f]{40}$') {
+            throw 'Full lowercase immutable source SHA/tree required'
+          }
+          if ($env:WORKLOAD_ROWS -and $env:WORKLOAD_ROWS -ne 'skip') {
+            throw 'Windows-only packaging excludes workloads'
+          }
+          "source_sha=$sourceSha" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          "COSTFLOW_UNSIGNED_SOURCE_SHA=$sourceSha" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "COSTFLOW_UNSIGNED_SOURCE_TREE=$sourceTree" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ steps.unsigned_inputs.outputs.source_sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version-file: .python-version
+      - name: Verify source before dependency installation
+        id: source
+        if: env.COSTFLOW_UNSIGNED_ONLY == 'true'
+        shell: pwsh
+        run: |
+          python scripts/cloud_dev.py verify-source --expected-commit "$env:COSTFLOW_UNSIGNED_SOURCE_SHA" --expected-tree "$env:COSTFLOW_UNSIGNED_SOURCE_TREE" --attempt "$env:GITHUB_RUN_ATTEMPT"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Locked setup
+        run: |
+          python scripts/cloud_dev.py setup --venv "$env:RUNNER_TEMP/costflow-venv"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$env:RUNNER_TEMP/costflow-venv/Scripts/python.exe" scripts/cloud_dev.py doctor
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Existing foundation contracts and smoke
+        if: env.COSTFLOW_UNSIGNED_ONLY != 'true'
+        run: |
+          & "$env:RUNNER_TEMP/costflow-venv/Scripts/python.exe" -m pytest -q tests/test_cloud_dev_contract.py tests/test_cloud_unsigned_packaging.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$env:RUNNER_TEMP/costflow-venv/Scripts/python.exe" scripts/cloud_dev.py smoke --output "$env:RUNNER_TEMP/costflow-smoke"
+      - name: Unsigned packaging smoke only
+        id: build
+        if: env.COSTFLOW_UNSIGNED_ONLY == 'true' || inputs.windows_build
+        run: |
+          $sourceArgs = @()
+          if ($env:COSTFLOW_UNSIGNED_ONLY -eq 'true') {
+            $sourceArgs = @('--expected-commit', $env:COSTFLOW_UNSIGNED_SOURCE_SHA, '--expected-tree', $env:COSTFLOW_UNSIGNED_SOURCE_TREE, '--attempt', $env:GITHUB_RUN_ATTEMPT)
+          }
+          & "$env:RUNNER_TEMP/costflow-venv/Scripts/python.exe" scripts/cloud_dev.py build-unsigned --output "$env:RUNNER_TEMP/costflow-build" @sourceArgs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Stage bounded unsigned evidence only
+        id: evidence
+        if: always() && env.COSTFLOW_UNSIGNED_ONLY == 'true' && steps.source.outcome == 'success'
+        env:
+          BUILD_STATUS: ${{ steps.build.outcome }}
+        run: |
+          if (-not (Test-Path "$env:RUNNER_TEMP/costflow-venv/Scripts/python.exe")) { throw 'Locked setup did not complete; preserve runner logs' }
+          & "$env:RUNNER_TEMP/costflow-venv/Scripts/python.exe" scripts/cloud_dev.py unsigned-evidence --build "$env:RUNNER_TEMP/costflow-build" --output "$env:RUNNER_TEMP/costflow-unsigned-evidence" --expected-commit "$env:COSTFLOW_UNSIGNED_SOURCE_SHA" --expected-tree "$env:COSTFLOW_UNSIGNED_SOURCE_TREE" --attempt "$env:GITHUB_RUN_ATTEMPT" --build-status "$env:BUILD_STATUS"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: always() && env.COSTFLOW_UNSIGNED_ONLY == 'true' && steps.evidence.outcome == 'success'
+        with:
+          name: cloud-unsigned-windows-${{ github.run_id }}-attempt1
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+          path: ${{ runner.temp }}/costflow-unsigned-evidence/
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: always() && env.COSTFLOW_UNSIGNED_ONLY != 'true'
+        with:
+          name: cloud-foundation-windows-${{ github.sha }}
+          retention-days: 7
+          path: |
+            ${{ runner.temp }}/costflow-smoke/junit.xml
+            ${{ runner.temp }}/costflow-smoke/identity.json
+            ${{ runner.temp }}/costflow-build/self-test.txt
+            ${{ runner.temp }}/costflow-build/identity.json
+            ${{ runner.temp }}/costflow-build/unsigned-build.json
+      - name: Disabled prepared-signing input handoff guard
+        id: signing_bundle_guard
+        if: >-
+          false && github.event_name == 'workflow_dispatch' &&
+          github.actor == 'justintanghx' && github.triggering_actor == 'justintanghx' &&
+          github.run_attempt == 1 && env.COSTFLOW_UNSIGNED_ONLY == 'true' &&
+          steps.build.outcome == 'success' && steps.evidence.outcome == 'success'
+        run: |
+          if ($env:FROZEN_SIGNING_HELPER_SHA -cnotmatch '^[0-9a-f]{40}$') { throw 'Approved immutable manifest helper required' }
+          foreach ($value in @($env:FROZEN_SIGNING_POLICY_SHA256, $env:FROZEN_UNSIGNED_ZERO_SPEND_SHA256)) {
+            if ($value -cnotmatch '^[0-9a-f]{64}$') { throw 'Separate source/policy and zero-spend build approval required' }
+          }
+          foreach ($value in @($env:FROZEN_QUALIFICATION_RUN_ID, $env:FROZEN_QUALIFICATION_ARTIFACT_ID)) {
+            if ($value -cnotmatch '^[1-9][0-9]{0,19}$') { throw 'Existing reviewed current-source qualification artifact required' }
+          }
+          'enabled=true' | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        if: steps.signing_bundle_guard.outputs.enabled == 'true'
+        with:
+          ref: ${{ env.FROZEN_SIGNING_HELPER_SHA }}
+          path: signing-manifest-tools
+          persist-credentials: false
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53
+        if: steps.signing_bundle_guard.outputs.enabled == 'true'
+        with:
+          artifact-ids: ${{ env.FROZEN_QUALIFICATION_ARTIFACT_ID }}
+          run-id: ${{ env.FROZEN_QUALIFICATION_RUN_ID }}
+          repository: justintanghx/CostFlow
+          github-token: ${{ github.token }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/costflow-signing-qualification
+      - name: Stage the complete unsigned application from the existing builder
+        id: signing_bundle
+        if: steps.signing_bundle_guard.outputs.enabled == 'true'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $bundle = Join-Path $env:RUNNER_TEMP 'costflow-signing-input'
+          if (Test-Path -LiteralPath $bundle) { throw 'Fresh bounded unsigned bundle required' }
+          $tools = Join-Path $env:GITHUB_WORKSPACE 'signing-manifest-tools'
+          $policy = Join-Path $tools 'scripts/cloud_signing_policy.json'
+          $metadata = Join-Path $env:RUNNER_TEMP 'costflow-signing-build-metadata.json'
+          $python = Join-Path $env:RUNNER_TEMP 'costflow-venv/Scripts/python.exe'
+          $versions = & $python -c 'import sys, importlib.metadata; print(sys.version.split()[0]); print(importlib.metadata.version("pyinstaller"))'
+          if ($LASTEXITCODE -ne 0 -or $versions.Count -ne 2) { throw 'Actual build tool identity unavailable' }
+          $build = @{repository=$env:GITHUB_REPOSITORY; event=$env:GITHUB_EVENT_NAME; actor=$env:GITHUB_ACTOR;
+            workflow_commit=$env:GITHUB_SHA; run_id=$env:GITHUB_RUN_ID; run_attempt=[int]$env:GITHUB_RUN_ATTEMPT;
+            platform='win32'; tools=@{python=$versions[0]; pyinstaller=$versions[1]}}
+          [IO.File]::WriteAllText($metadata, ($build | ConvertTo-Json -Depth 8), [Text.UTF8Encoding]::new($false))
+          [void](New-Item -ItemType Directory -Path $bundle)
+          $source = Join-Path $bundle 'source.zip'
+          git archive --format=zip --output $source $env:COSTFLOW_UNSIGNED_SOURCE_SHA
+          if ($LASTEXITCODE -ne 0) { throw 'Exact committed source archive unavailable' }
+          # No candidate invocation after the existing build/self-test. The trusted
+          # helper validates ordinary paths, public CA data and complete inventory.
+          $reply = & $python "$tools/scripts/release_signing_preflight.py" prepare --policy $policy --policy-sha256 $env:FROZEN_SIGNING_POLICY_SHA256 --artifact-root "$env:RUNNER_TEMP/costflow-build/dist/CostFlow" --source-archive $source --build-evidence "$env:RUNNER_TEMP/costflow-build" --build-metadata $metadata --target CostFlow.exe
+          if ($LASTEXITCODE -ne 0) { throw 'Complete unsigned manifest preparation failed' }
+          [IO.File]::WriteAllText((Join-Path $bundle 'unsigned.json'), $reply, [Text.UTF8Encoding]::new($false))
+          Copy-Item -LiteralPath "$env:RUNNER_TEMP/costflow-build/dist/CostFlow" -Destination (Join-Path $bundle 'payload') -Recurse
+          [void](New-Item -ItemType Directory -Path (Join-Path $bundle 'evidence'))
+          foreach ($name in @('BUSINESS.json', 'candidate.json', 'full_gate.json', 'pytest_summary.json', 'touched_source_ruff.json')) {
+            Copy-Item -LiteralPath (Join-Path "$env:RUNNER_TEMP/costflow-signing-qualification" $name) -Destination (Join-Path (Join-Path $bundle 'evidence') $name)
+          }
+          $manifestHash = (Get-FileHash -LiteralPath (Join-Path $bundle 'unsigned.json') -Algorithm SHA256).Hash.ToLowerInvariant()
+          & $python "$tools/scripts/release_signing_preflight.py" input --policy $policy --policy-sha256 $env:FROZEN_SIGNING_POLICY_SHA256 --manifest (Join-Path $bundle 'unsigned.json') --manifest-sha256 $manifestHash --artifact-root (Join-Path $bundle 'payload') --source-archive $source
+          if ($LASTEXITCODE -ne 0) { throw 'Copied unsigned artifact inventory differs' }
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: success() && steps.signing_bundle_guard.outputs.enabled == 'true' && steps.signing_bundle.outcome == 'success'
+        with:
+          name: costflow-prepared-unsigned-${{ github.run_id }}-attempt1
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+          path: ${{ runner.temp }}/costflow-signing-input/

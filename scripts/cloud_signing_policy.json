@@ -1,0 +1,49 @@
+{
+  "schema": "costflow.cloud_signing_policy.v1",
+  "enabled": false,
+  "repository": "justintanghx/CostFlow",
+  "source": {
+    "commit": "d9098f39bfea8bb916124c33cff1c2b5cf06080a",
+    "tree": "6568c90afd373315abcfa48ede656534a3696234",
+    "release_version": "2.4.6",
+    "python": "3.13.7",
+    "lock_manifest_sha256": "0cdf6ccf7022ca3345ab4d28c58c3aac7596ae4ec41f69bfc7c65c3523475f01"
+  },
+  "recipe_sha256": {
+    "CostFlow.spec": "4542c47d8e3f4769ed041a881cba596f99f43d07fae9566dd7083233c64d5c7d",
+    "scripts/cloud_dev.py": "aa2c79f389bb47361cf26c1cbbf3a195ab059821283b366f319e07b271238df5"
+  },
+  "signer": {
+    "subject": "CN=CostFlow Code Signing",
+    "issuer": "CN=CostFlow Internal CA",
+    "thumbprint": "91BBE2E6D18AB05DBF80BC02DDE18C358D58E896",
+    "certificate_sha256": "7b250c5ba84981a81d2077fb3a5392be0d6610903c3e7bf6557e34e426b3e19e",
+    "root_sha256": "5d4e6ba6d3bb0ac2a39e270874f3ea6a9afa3239c05cb9d706583b0cbd44e5a9"
+  },
+  "timestamp": {
+    "required": true,
+    "protocol": "RFC3161",
+    "digest": "sha256",
+    "servers": ["http://timestamp.digicert.com", "http://timestamp.sectigo.com", "http://time.certum.pl"],
+    "max_attempts": 3
+  },
+  "execution": {
+    "max_incremental_usd": 0,
+    "existing_resources_only": true,
+    "workflow_enabled": false,
+    "key_handoff_approved": false,
+    "persistent_secrets_approved": false,
+    "unsigned_build_separate": true,
+    "trusted_event": "workflow_dispatch",
+    "owner": "justintanghx",
+    "permissions": {"contents": "read", "actions": "read"},
+    "environment_reviewers_assumed": false
+  },
+  "promotion": {
+    "enabled": false,
+    "historical_version": "2.4.6",
+    "target_version": "",
+    "rollback_manifest_sha256": "",
+    "approval_sha256": ""
+  }
+}

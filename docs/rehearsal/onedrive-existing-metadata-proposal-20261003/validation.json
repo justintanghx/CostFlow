@@ -1,0 +1,145 @@
+{
+  "schema": "costflow.owner_v3_result_onedrive_proposal_validation.v1",
+  "checked_at": "2026-10-03T13:49:48Z",
+  "source_parent_commit": "9bff9acbd7f72ecd2319ddaaf7612fbe744312a2",
+  "branch": "prep/cloud-recovery-zero-spend-20261003",
+  "files": [
+    {
+      "path": "docs/RESTORE_PORTABILITY_PREPARATION.md",
+      "bytes": 72004,
+      "sha256": "300230cf4cad542b1a0794c41dabb5645404e7848e9d98a0925b894d28f2aaaa"
+    },
+    {
+      "path": "docs/rehearsal/owner-backup-metadata-v3-result-20261003/README.md",
+      "bytes": 2772,
+      "sha256": "480c4170a487d2f60c175f55dafc57f163bb8bd478108038755fa3a88ec28525"
+    },
+    {
+      "path": "docs/rehearsal/owner-backup-metadata-v3-result-20261003/owner-forwarded-receipt.json",
+      "bytes": 6574,
+      "sha256": "7f82dd71cdca569dd02b3f7ea4fc0737345b66da67c0cc294d08ec9626ffaedd"
+    },
+    {
+      "path": "docs/rehearsal/onedrive-existing-metadata-proposal-20261003/README.md",
+      "bytes": 10548,
+      "sha256": "6985661d15d91e6ceff5c736c8cb2ffa64f76d770e119704c18920cd4625db8f"
+    },
+    {
+      "path": "docs/rehearsal/onedrive-existing-metadata-proposal-20261003/scope.json",
+      "bytes": 8324,
+      "sha256": "096cfe55d6e53b29f6b57a9cb7c2ae3b77c63c9140e8e6ea4c6ac3ee78113320"
+    },
+    {
+      "path": "docs/rehearsal/onedrive-existing-metadata-proposal-20261003/owner-proposed-wording.zh-CN.txt",
+      "bytes": 2636,
+      "sha256": "089cb1356214306f59cd0c1efdedc51dccf33c297b2fc76614b8104c42886ac8"
+    },
+    {
+      "path": "docs/rehearsal/onedrive-existing-metadata-proposal-20261003/offline-checks.json",
+      "bytes": 7132,
+      "sha256": "d5748a1fd55851fb6d271da721474dc0faf8512cae98f8f5b3c8e4a2e8706723"
+    },
+    {
+      "path": "docs/rehearsal/onedrive-existing-metadata-proposal-20261003/source-review.json",
+      "bytes": 2819,
+      "sha256": "f5c96f0fe62f589d08918cbb9d5578b2143e79f0b176fc31b0b6b3d718d6c6a5"
+    }
+  ],
+  "checks": {
+    "utf8_json": true,
+    "local_markdown_links": 38,
+    "frozen_artifacts_unchanged": 18,
+    "diff_check": true,
+    "push_workflows_exclude_prep_branch": [
+      {
+        "path": ".github/workflows/ci.yml",
+        "push_branches": [
+          "main",
+          "master"
+        ],
+        "prep_push_matches": false
+      },
+      {
+        "path": ".github/workflows/cloud-foundation-first-run.yml",
+        "push_branches": [
+          "cloud/costflow-foundation-20261001"
+        ],
+        "prep_push_matches": false
+      },
+      {
+        "path": ".github/workflows/cloud-foundation.yml",
+        "push_branches": [
+          "cloud/windows-unsigned-activation-20261002"
+        ],
+        "prep_push_matches": false
+      },
+      {
+        "path": ".github/workflows/cloud-perf-foundation-smoke.yml",
+        "push_branches": [
+          "cloud/costflow-foundation-20261001"
+        ],
+        "prep_push_matches": false
+      },
+      {
+        "path": ".github/workflows/cloud-signing-native-rehearsal.yml",
+        "push_branches": [
+          "cloud/signing-native-ownership-activation-v4"
+        ],
+        "prep_push_matches": false
+      },
+      {
+        "path": ".github/workflows/cloud-windows-acceptance.yml",
+        "push_branches": [
+          "cloud/windows-unified-activation-20261002"
+        ],
+        "prep_push_matches": false
+      },
+      {
+        "path": ".github/workflows/cloud-windows-historical-diagnostic.yml",
+        "push_branches": [
+          "cloud/windows-historical-activation-20261002"
+        ],
+        "prep_push_matches": false
+      },
+      {
+        "path": ".github/workflows/native-source-auth.yml",
+        "push_branches": [
+          "cloud/native-source-auth-qualify-20261002"
+        ],
+        "prep_push_matches": false
+      },
+      {
+        "path": ".github/workflows/private-postgres-source.yml",
+        "push_branches": [
+          "cloud/private-postgres-qualify-20261002"
+        ],
+        "prep_push_matches": false
+      },
+      {
+        "path": ".github/workflows/synthetic-fresh-cluster.yml",
+        "push_branches": [
+          "cloud/synthetic-fresh-cluster-qualify-20261002"
+        ],
+        "prep_push_matches": false
+      }
+    ],
+    "new_production_executable_authored": false,
+    "broad_product_or_cluster_rerun_relevant": false
+  },
+  "operations": {
+    "server_or_account_invocation": false,
+    "production_credentials_read_or_used": false,
+    "new_spend_keys_grants_storage": false,
+    "integration_refs_modified": false,
+    "ci_activated": false,
+    "library_upload_attempted": false
+  },
+  "remaining_gates": [
+    "parent review of proposal including root-item bootstrap scope",
+    "separately approved local server rclone/drive/region/override/resource identity",
+    "source review and hard resident-memory envelope for actual rclone",
+    "fresh materialized reviewed packet and explicit owner metadata/auth-maintenance approval",
+    "separate privacy/encryption custody/retention/transfer/full real restore qualification"
+  ],
+  "private_inputs_retirement": "7 days for ordinary local preparation inputs; worktree within 24h after task archival; no broad cleanup"
+}

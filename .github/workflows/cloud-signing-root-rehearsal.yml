@@ -1,0 +1,93 @@
+name: Public CurrentUser Root ownership rehearsal (disabled)
+'on':
+  push:
+    branches: [cloud/signing-root-rehearsal-activation-v7]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: costflow-public-root-once
+  cancel-in-progress: false
+jobs:
+  root_rehearsal:
+    if: >-
+      false && github.repository == 'justintanghx/CostFlow' &&
+      github.event_name == 'push' && github.event.created == true &&
+      github.event.deleted == false && github.event.forced == false &&
+      github.event.before == '0000000000000000000000000000000000000000' &&
+      github.actor == 'justintanghx' && github.triggering_actor == 'justintanghx' &&
+      github.run_attempt == 1 && github.ref == 'refs/heads/cloud/signing-root-rehearsal-activation-v7' &&
+      github.workflow_sha == github.sha && github.event.after == github.sha
+    runs-on: windows-2025
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: trust-code
+    env:
+      FROZEN_IMPLEMENTATION_SHA: ''
+      FROZEN_IMPLEMENTATION_TREE: ''
+      FROZEN_APPROVAL_SHA256: ''
+      APPROVED_WORKFLOW_SHA: ${{ github.sha }}
+    steps:
+      - name: Require reviewed public scope and resource allocation
+        working-directory: ${{ github.workspace }}
+        run: |
+          foreach ($pin in @($env:FROZEN_IMPLEMENTATION_SHA,$env:FROZEN_IMPLEMENTATION_TREE)) {
+            if ($pin -cnotmatch '^[0-9a-f]{40}$') { throw 'Immutable source required' }
+          }
+          if ($env:FROZEN_APPROVAL_SHA256 -cnotmatch '^[0-9a-f]{64}$') { throw 'Exact public-root allocation required' }
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: authorization
+          persist-credentials: false
+          sparse-checkout: |
+            .gitattributes
+            scripts/cloud_signing_root_rehearsal_approval.json
+            scripts/public/costflow_ca.cer
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ env.FROZEN_IMPLEMENTATION_SHA }}
+          path: trust-code
+          persist-credentials: false
+      - name: One exact public-root introduction and owned cleanup
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          ./scripts/Invoke-BoundedPublicRootRehearsal.ps1 `
+            -Approval "$env:GITHUB_WORKSPACE/authorization/scripts/cloud_signing_root_rehearsal_approval.json" `
+            -ApprovalSha256 $env:FROZEN_APPROVAL_SHA256 `
+            -PublicRoot "$env:GITHUB_WORKSPACE/authorization/scripts/public/costflow_ca.cer" `
+            -ResultPath "$env:RUNNER_TEMP/costflow-root-rehearsal.json"
+          exit $LASTEXITCODE
+      - name: Read back one bounded public result
+        if: always()
+        id: result
+        run: |
+          $path = Join-Path $env:RUNNER_TEMP 'costflow-root-rehearsal.json'
+          if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { 'ready=false' >> $env:GITHUB_OUTPUT; exit 0 }
+          $item = Get-Item -LiteralPath $path
+          if ($item.Length -le 0 -or $item.Length -gt 131072 -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Public result cap/type differs' }
+          $result = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
+          if ($result.schema -cne 'costflow.current_user_root_result.v1' -or
+              $result.approval_sha256 -cne $env:FROZEN_APPROVAL_SHA256 -or
+              $result.root_sha256 -cne '5d4e6ba6d3bb0ac2a39e270874f3ea6a9afa3239c05cb9d706583b0cbd44e5a9' -or
+              $result.mode -cne 'Rehearse' -or $result.scope -cne 'CurrentUser/Root' -or
+              $result.passed -isnot [bool] -or $result.release_qualified -ne $false -or
+              $result.promotion_allowed -ne $false) { throw 'Exact public result required' }
+          Get-Content -LiteralPath $path
+          $path = Join-Path $env:RUNNER_TEMP 'costflow-root-diagnostics/evidence.zip'
+          $item = Get-Item -LiteralPath $path
+          if ($item.Length -le 0 -or $item.Length -gt 131072 -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Public diagnostic ZIP cap/type differs' }
+          "path=$path" >> $env:GITHUB_OUTPUT
+          'ready=true' >> $env:GITHUB_OUTPUT
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always() && steps.result.outputs.ready == 'true'
+        with:
+          name: costflow-public-root-result
+          path: ${{ steps.result.outputs.path }}
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error

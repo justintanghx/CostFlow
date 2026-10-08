@@ -1,0 +1,60 @@
+{
+  "authority": {
+    "dispatches": 0,
+    "docker_mutation": 0,
+    "hosted_trials_paused": true,
+    "integration_ref_changes": 0,
+    "new_grants_or_paid_resources": 0,
+    "production_calls": 0,
+    "retries": 0
+  },
+  "branch": "prep/cloud-ten-capacity-noop-20261005",
+  "checks": {
+    "compile": true,
+    "image_pins_unchanged": true,
+    "no_scan_or_artifact_limit_increase": true,
+    "ruff": true,
+    "runtime_source_unchanged": true,
+    "syntax312": true,
+    "whitespace": true,
+    "workflow_contract": true
+  },
+  "evidence_sha256": {
+    "README.md": "4cc597c109a076f0c94f50c31cd628d6304e0128c4d2ec375d656cc4c8bbad70",
+    "capacity-model-readbacks.json": "d1b3236bd415e4955d828db33c480482c88692a163f9e8aa71cb104444ebdaa0",
+    "focused-junit.xml": "cd55b7ab2ce63a06a4046959702f5e74b3e45da9d01bc5d5adc10e07433d5413"
+  },
+  "focused_tests": {
+    "added_path_cases": 4,
+    "deselected": 40,
+    "early_sdk_cases_under_tmp": true,
+    "initial_chain_fixture_failure": "1300s below actual early margin; fixture corrected to1440s, guard unchanged",
+    "passed": 230
+  },
+  "parent_commit": "59c1807729fd886a3f68d981acf3b61ffaea61d8",
+  "parent_tree": "0032ba24328119c6dc3a3f8bcdfa81e21e8eb29a",
+  "preservation": {
+    "python": "3.13.7",
+    "saved_clean": true,
+    "saved_head": "e7a82530ea6c2cbd1a886192da50636cb5bc23d9"
+  },
+  "qualification": {
+    "actual_post_pg_capacity_known": false,
+    "native_ten_service": false,
+    "production_recovery": false
+  },
+  "resource_semantics": {
+    "entry_noop_at_bytes": 13958643712,
+    "late_sdk_cleanup_added": false,
+    "live_root_floor_bytes": 8589934592,
+    "pg_peak_bytes": 5368709120,
+    "post_pg_serial_admission_bytes": 13958643712,
+    "runtime_admission_bytes": 9663676416,
+    "runtime_peak_bytes": 1073741824,
+    "serial_peak_bytes": 5368709120
+  },
+  "schema": "costflow.ten_cloud_measured_capacity_noop.v1",
+  "source_commit": "ff1d62e24aefba6628045578da85ff3fa3c32a06",
+  "source_tree": "1ea7207212b1ebe3fd1a9e4b6695d3b59e11239a",
+  "task_output_expiry": "2026-10-12"
+}

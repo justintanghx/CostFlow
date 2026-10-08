@@ -1,0 +1,18 @@
+{
+  "applied_from": "complete authoritative inline delegation; original external file hashes not reverified in D",
+  "exact_new_tuple_review": "pending",
+  "ordinary_model_closure_commit": "c743c92429e6f2004c7feff4857193109c77d3a3",
+  "primary_error_format_line": 463,
+  "primary_error_format_source": "https://raw.githubusercontent.com/postgres/postgres/REL_15_8/src/backend/utils/misc/guc-file.l",
+  "review_files_available_locally": false,
+  "review_patch_sha256_parent_attested": "a82096254e00756b4aa220c4d9e6b592ea21db2198073ccfad1dfd7d70cdf257",
+  "review_receipt_sha256_parent_attested": "c4d332ca7f08cd0c00274ab9f1606eb98f3201747e42ae2e6ef7cb02dbd83472",
+  "reviewed_baseline": {
+    "K": "a6f4039deefe8cbf05280a510d2c845577262780",
+    "K_tree": "b3bd26b35236c5254f0b2135238065b558405b9d",
+    "S": "6cc0adcbb0135deb140d10f3490452a23a0b8b99",
+    "T": "389d3c894cd4ca0f7762b8e20934735b05466270"
+  },
+  "runner_authority": false,
+  "scope": "parent-supplied exact two-line quoted-configuration classification insertion and four regression cases"
+}

@@ -1,0 +1,16 @@
+{
+  "schema": "costflow.sanitized_failed_job_log_evidence.v1",
+  "run_id": 37081212239,
+  "job_id": 111081925861,
+  "source": "GitHub connector decoded job log; selected exact safe lines; full raw log not archived",
+  "selection": "Clean frozen source identity, successful pip check, unsupported doctor option/exit2 and missing receipt",
+  "exact_selected_lines": [
+    "2026-10-03T00:14:55.6595052Z {\"commit\": \"af25315d70a3bf655782788501a801903758f964\", \"tree\": \"da3249085380e9c5b83f1b3ded868bc18a6c956e\", \"run_attempt\": 1, \"clean\": true, \"release_qualified\": false}",
+    "2026-10-03T00:15:40.6298378Z No broken requirements found.",
+    "2026-10-03T00:15:40.6663827Z Use /home/runner/work/_temp/fresh-cluster-venv/bin/python for subsequent commands",
+    "2026-10-03T00:15:41.0834177Z cloud_dev.py: error: unrecognized arguments: --venv /home/runner/work/_temp/fresh-cluster-venv",
+    "2026-10-03T00:15:41.0977096Z ##[error]Process completed with exit code 2.",
+    "2026-10-03T00:15:41.8503436Z scripts.private_postgres_source.Blocked: receipt:missing"
+  ],
+  "scope": "No provider logs, secrets, tokens, private download URLs or fabricated runtime receipts"
+}

@@ -1,0 +1,771 @@
+{
+  "run_id": "projection-fixture-9908fa362c684bc1b55de51562a6042c",
+  "status": "passed",
+  "incremental_spending": 0,
+  "classification": "one cached ordinary PG15.8 + native Python3.13.7; fixture follow-up only",
+  "source_commit": "4040ace825124b3f59433b5f805e5c0e455a6ad2",
+  "source_tree": "f42a8ea13d70abedd4194472d6f6bd8576b95f37",
+  "image_id": "sha256:f5d14bcd5e0c590ecdb08b07284fb9470d3b94df5ee55da61964c3e88068fd1d",
+  "image_digest": "registry-1.docker.io/library/postgres@sha256:2c0d947901cfeaee8121e4f2f60fc55a4d1d6835708a21c9c70fec8eaf3f3dcb",
+  "resource_limits": {
+    "postgres_memory_mib": 768,
+    "postgres_cpus": 1,
+    "postgres_pids": 256,
+    "pgdata_tmpfs_mib": 512,
+    "other_tmpfs_mib": 32,
+    "postgres_deadline_seconds": 180,
+    "postgres_kill_grace_seconds": 5,
+    "controller_deadline_seconds": 210,
+    "worker_cpu_seconds": 60,
+    "worker_cpu_affinity_count": 1,
+    "worker_rss_max_mib": 768,
+    "worker_deadline_seconds": 150,
+    "worker_pool_max": 2,
+    "worker_concurrency": 1,
+    "disk_reserve_bytes": 8589934592,
+    "container_clone_budget_bytes": 2147483648
+  },
+  "resource_samples": [
+    {
+      "stage": "preflight",
+      "root_available_bytes": 21959643136,
+      "cgroup_memory_current_bytes": 4722630656,
+      "worker_tree_rss_bytes": 0
+    },
+    {
+      "stage": "worker_wait",
+      "root_available_bytes": 21071933440,
+      "cgroup_memory_current_bytes": 5831000064,
+      "worker_tree_rss_bytes": 4112384
+    },
+    {
+      "stage": "worker_wait",
+      "root_available_bytes": 21071929344,
+      "cgroup_memory_current_bytes": 5850517504,
+      "worker_tree_rss_bytes": 30072832
+    },
+    {
+      "stage": "worker_wait",
+      "root_available_bytes": 21071929344,
+      "cgroup_memory_current_bytes": 5867696128,
+      "worker_tree_rss_bytes": 50794496
+    },
+    {
+      "stage": "worker_wait",
+      "root_available_bytes": 21071929344,
+      "cgroup_memory_current_bytes": 5893177344,
+      "worker_tree_rss_bytes": 82612224
+    },
+    {
+      "stage": "worker_wait",
+      "root_available_bytes": 21071929344,
+      "cgroup_memory_current_bytes": 5907152896,
+      "worker_tree_rss_bytes": 99024896
+    },
+    {
+      "stage": "worker_wait",
+      "root_available_bytes": 21071929344,
+      "cgroup_memory_current_bytes": 5920792576,
+      "worker_tree_rss_bytes": 114286592
+    },
+    {
+      "stage": "worker_wait",
+      "root_available_bytes": 21071925248,
+      "cgroup_memory_current_bytes": 5935095808,
+      "worker_tree_rss_bytes": 119103488
+    },
+    {
+      "stage": "worker_wait",
+      "root_available_bytes": 21071925248,
+      "cgroup_memory_current_bytes": 5945978880,
+      "worker_tree_rss_bytes": 122712064
+    },
+    {
+      "stage": "worker_wait",
+      "root_available_bytes": 21071908864,
+      "cgroup_memory_current_bytes": 5949202432,
+      "worker_tree_rss_bytes": 122712064
+    },
+    {
+      "stage": "worker_wait",
+      "root_available_bytes": 21071908864,
+      "cgroup_memory_current_bytes": 5949005824,
+      "worker_tree_rss_bytes": 122732544
+    },
+    {
+      "stage": "worker_wait",
+      "root_available_bytes": 21071908864,
+      "cgroup_memory_current_bytes": 5955047424,
+      "worker_tree_rss_bytes": 122769408
+    },
+    {
+      "stage": "passed",
+      "root_available_bytes": 21071904768,
+      "cgroup_memory_current_bytes": 5838192640,
+      "worker_tree_rss_bytes": 0
+    },
+    {
+      "stage": "cleaned",
+      "root_available_bytes": 21959610368,
+      "cgroup_memory_current_bytes": 4800069632,
+      "worker_tree_rss_bytes": 0
+    }
+  ],
+  "network_contract": {
+    "private_bridge": "costflow-projection-fixture-9908fa362c684bc1b55de51562a6042c-loopback",
+    "ip_masquerade": false,
+    "published_host_binding": "127.0.0.1",
+    "external_requests": 0,
+    "scope": "synthetic PG protocol only; no provider/index/image requests"
+  },
+  "seed": {
+    "applied": [
+      "014",
+      "018",
+      "020",
+      "021",
+      "022",
+      "023",
+      "024",
+      "029",
+      "030",
+      "061",
+      "062",
+      "063",
+      "064",
+      "065",
+      "066",
+      "067",
+      "068",
+      "069",
+      "070",
+      "071",
+      "072",
+      "073",
+      "074",
+      "075",
+      "076",
+      "077",
+      "078",
+      "079",
+      "080",
+      "081",
+      "082",
+      "083",
+      "084",
+      "085",
+      "086"
+    ],
+    "already_applied": [
+      "013",
+      "015",
+      "016",
+      "017",
+      "019",
+      "025",
+      "026",
+      "027",
+      "028",
+      "031",
+      "032",
+      "033",
+      "034",
+      "035",
+      "036",
+      "037",
+      "038",
+      "039",
+      "040",
+      "041",
+      "042",
+      "043",
+      "044",
+      "045",
+      "046",
+      "047",
+      "048",
+      "049",
+      "050",
+      "051",
+      "052",
+      "053",
+      "054",
+      "055",
+      "056",
+      "057",
+      "058",
+      "059",
+      "060"
+    ]
+  },
+  "protected_before": {
+    "ledger_rows": 74,
+    "sha256": "18876a86251442bea7a2dc36d1d4a6e27ec746c63b6c48863e5f187aac3a0900"
+  },
+  "initializer": {
+    "method": "shipping rebuild_flow_projection on owned empty schema, same retained staging initialization contract",
+    "before_counts": {
+      "source_transactions": 0,
+      "source_import_batches": 0,
+      "business_source_snapshot_manifests": 0,
+      "business_flow_projection_leaf_rows": 0,
+      "business_flow_projection_outputs": 0,
+      "business_compute_jobs": 0,
+      "flow_projection_revision": 0
+    },
+    "identity": {
+      "db": "costflow_shadow",
+      "role": "costflow_business",
+      "version": "150008",
+      "owner": "supabase_admin",
+      "privileged": false
+    },
+    "persisted_output": {
+      "output_revision": 1,
+      "detail_rows": 0,
+      "rollup_rows": 0,
+      "leaf_rows": 0
+    },
+    "no_manual_bootstrap_job_queue": true
+  },
+  "cold_start_jobs": [
+    {
+      "job_id": "01e4954b31a94ccb9a436e6e08b6f383",
+      "job_type": "recalculate_contract_rollups",
+      "status": "succeeded",
+      "last_error": null,
+      "output_revision": 1,
+      "finished_at": "2026-10-05 07:00:02.355765+00:00"
+    },
+    {
+      "job_id": "0edce635f8fb49afa25ca9e2cc15662f",
+      "job_type": "recalculate_supplier_rollups",
+      "status": "succeeded",
+      "last_error": null,
+      "output_revision": 1,
+      "finished_at": "2026-10-05 07:00:02.336621+00:00"
+    },
+    {
+      "job_id": "4976a2e0f97b48ee93ba22a212e0747c",
+      "job_type": "recalculate_project_rollups",
+      "status": "succeeded",
+      "last_error": null,
+      "output_revision": 1,
+      "finished_at": "2026-10-05 07:00:02.497025+00:00"
+    },
+    {
+      "job_id": "c35fa8dcb695482386d384f64a2f4e96",
+      "job_type": "rebuild_vendor_resolution",
+      "status": "succeeded",
+      "last_error": null,
+      "output_revision": 1,
+      "finished_at": "2026-10-05 07:00:02.310904+00:00"
+    }
+  ],
+  "all_jobs": [
+    {
+      "job_id": "01e4954b31a94ccb9a436e6e08b6f383",
+      "job_type": "recalculate_contract_rollups",
+      "status": "succeeded",
+      "last_error": null,
+      "output_revision": 1,
+      "finished_at": "2026-10-05 07:00:02.355765+00:00"
+    },
+    {
+      "job_id": "0edce635f8fb49afa25ca9e2cc15662f",
+      "job_type": "recalculate_supplier_rollups",
+      "status": "succeeded",
+      "last_error": null,
+      "output_revision": 1,
+      "finished_at": "2026-10-05 07:00:02.336621+00:00"
+    },
+    {
+      "job_id": "4976a2e0f97b48ee93ba22a212e0747c",
+      "job_type": "recalculate_project_rollups",
+      "status": "succeeded",
+      "last_error": null,
+      "output_revision": 1,
+      "finished_at": "2026-10-05 07:00:02.497025+00:00"
+    },
+    {
+      "job_id": "c35fa8dcb695482386d384f64a2f4e96",
+      "job_type": "rebuild_vendor_resolution",
+      "status": "succeeded",
+      "last_error": null,
+      "output_revision": 1,
+      "finished_at": "2026-10-05 07:00:02.310904+00:00"
+    },
+    {
+      "job_id": "05e576a0de1849d289e4b14e4cc23269",
+      "job_type": "rebuild_vendor_resolution",
+      "status": "succeeded",
+      "last_error": null,
+      "output_revision": 2,
+      "finished_at": "2026-10-05 07:00:02.710752+00:00"
+    },
+    {
+      "job_id": "2ad073fd38c3456d9ba7dbc260eee869",
+      "job_type": "rebuild_split_rows",
+      "status": "succeeded",
+      "last_error": null,
+      "output_revision": 2,
+      "finished_at": "2026-10-05 07:00:02.681022+00:00"
+    },
+    {
+      "job_id": "2eb94c88194146aba956ef31962db0fd",
+      "job_type": "fingerprint_source_rows",
+      "status": "succeeded",
+      "last_error": null,
+      "output_revision": 1,
+      "finished_at": "2026-10-05 07:00:02.649183+00:00"
+    },
+    {
+      "job_id": "de22f91cf82b4259ae3c546d4af07e98",
+      "job_type": "recalculate_supplier_rollups",
+      "status": "succeeded",
+      "last_error": null,
+      "output_revision": 2,
+      "finished_at": "2026-10-05 07:00:02.732131+00:00"
+    },
+    {
+      "job_id": "fa4d8f3dad57484581999aed88db66ca",
+      "job_type": "recalculate_project_rollups",
+      "status": "succeeded",
+      "last_error": null,
+      "output_revision": 2,
+      "finished_at": "2026-10-05 07:00:02.815525+00:00"
+    }
+  ],
+  "import_job_ids": [
+    "2eb94c88194146aba956ef31962db0fd",
+    "2ad073fd38c3456d9ba7dbc260eee869",
+    "05e576a0de1849d289e4b14e4cc23269",
+    "de22f91cf82b4259ae3c546d4af07e98",
+    "fa4d8f3dad57484581999aed88db66ca"
+  ],
+  "worker_stop": {
+    "exit_code": 0,
+    "process_absent": true
+  },
+  "financial_readback": {
+    "source": [
+      {
+        "record_key": "synthetic-D:1",
+        "amount": "32.78",
+        "source_key": "speed_lark"
+      },
+      {
+        "record_key": "synthetic-D:2",
+        "amount": "17.22",
+        "source_key": "speed_lark"
+      }
+    ],
+    "flow_leaves": [
+      {
+        "record_key": "synthetic-D:1",
+        "recognized_project_id": "project-1",
+        "split_amount": "32.78",
+        "source_batch_id": "d81b6e08b8fb42d880d438384b1431e6",
+        "output_revision": 2
+      },
+      {
+        "record_key": "synthetic-D:2",
+        "recognized_project_id": "project-1",
+        "split_amount": "17.22",
+        "source_batch_id": "d81b6e08b8fb42d880d438384b1431e6",
+        "output_revision": 2
+      }
+    ],
+    "project_outputs": [
+      {
+        "job_id": "4976a2e0f97b48ee93ba22a212e0747c",
+        "output_revision": 1,
+        "row_count": 1
+      },
+      {
+        "job_id": "fa4d8f3dad57484581999aed88db66ca",
+        "output_revision": 2,
+        "row_count": 1
+      }
+    ],
+    "flow_outputs": [
+      {
+        "output_revision": 1,
+        "source_key": "",
+        "source_batch_id": "",
+        "leaf_rows": 0
+      },
+      {
+        "output_revision": 2,
+        "source_key": "speed_lark",
+        "source_batch_id": "d81b6e08b8fb42d880d438384b1431e6",
+        "leaf_rows": 2
+      }
+    ],
+    "project_snapshot": [
+      {
+        "output_revision": 1,
+        "project_id": "project-1",
+        "values": {
+          "currency": "USD",
+          "summary_area": 0.0,
+          "budget_version_id": "",
+          "summary_area_type": "building_area",
+          "summary_cost_owner": "",
+          "summary_project_id": "project-1",
+          "summary_paid_amount": 0.0,
+          "summary_dynamic_cost": 0.0,
+          "summary_pending_cost": 0.0,
+          "summary_project_name": "Synthetic Project D",
+          "summary_project_type": "",
+          "summary_budget_amount": 0.0,
+          "summary_incurred_cost": 0.0,
+          "financial_by_cost_code": [],
+          "summary_budget_overrun": 0.0,
+          "summary_budget_surplus": 0.0,
+          "summary_latest_progress": "",
+          "financial_output_revision": 1,
+          "summary_pending_cost_note": "",
+          "summary_remaining_payment": 0.0,
+          "summary_budget_unit_metric": null,
+          "summary_paid_dynamic_ratio": null,
+          "financial_authority_profile": "calculation_2_2_0_p1",
+          "summary_dynamic_unit_metric": null,
+          "budget_source_declared_total": 0,
+          "summary_show_in_cost_summary": true,
+          "summary_source_project_tokens": [],
+          "budget_contribution_diagnostics": {},
+          "budget_cost_code_allocation_state": "verified",
+          "budget_cost_code_allocation_total": 0,
+          "budget_cost_code_allocation_strategy": "legacy_detail_bottom_up",
+          "financial_by_cost_code_schema_version": "costflow.project_cost_code_financial_fact.v12",
+          "budget_cost_code_allocation_missing_requirements": []
+        }
+      },
+      {
+        "output_revision": 2,
+        "project_id": "project-1",
+        "values": {
+          "currency": "USD",
+          "summary_area": 0.0,
+          "budget_version_id": "",
+          "summary_area_type": "building_area",
+          "summary_cost_owner": "",
+          "summary_project_id": "project-1",
+          "summary_paid_amount": 50.0,
+          "summary_dynamic_cost": 50.0,
+          "summary_pending_cost": 0.0,
+          "summary_project_name": "Synthetic Project D",
+          "summary_project_type": "",
+          "summary_budget_amount": 0.0,
+          "summary_incurred_cost": 50.0,
+          "financial_by_cost_code": [
+            {
+              "level": 1,
+              "cost_code": "01-00-0000",
+              "row_count": 0,
+              "has_budget": false,
+              "paid_amount": 50.0,
+              "budget_amount": 0.0,
+              "budget_overrun": 50.0,
+              "budget_surplus": null,
+              "dynamic_amount": 50.0,
+              "has_own_budget": false,
+              "pending_amount": 0.0,
+              "pending_remark": "",
+              "contract_amount": 0.0,
+              "incurred_amount": 50.0,
+              "own_paid_amount": 0.0,
+              "own_budget_amount": 0.0,
+              "own_contract_amount": 0.0,
+              "own_incurred_amount": 0.0,
+              "pending_footer_owner": true,
+              "footer_budget_overrun": 50.0,
+              "footer_budget_surplus": 0.0,
+              "footer_dynamic_amount": 0.0,
+              "footer_pending_amount": 0.0,
+              "incurred_manual_value": null,
+              "footer_incurred_amount": 0.0,
+              "incurred_manual_active": false,
+              "pending_override_value": null,
+              "incurred_override_value": null,
+              "automatic_incurred_amount": 50.0,
+              "pending_children_mismatch": false,
+              "pending_override_revision": 0,
+              "incurred_override_revision": 0,
+              "pending_remark_override_value": null,
+              "pending_remark_override_revision": 0
+            },
+            {
+              "level": 2,
+              "cost_code": "01-01-0000",
+              "row_count": 0,
+              "has_budget": false,
+              "paid_amount": 50.0,
+              "budget_amount": 0.0,
+              "budget_overrun": 50.0,
+              "budget_surplus": null,
+              "dynamic_amount": 50.0,
+              "has_own_budget": false,
+              "pending_amount": 0.0,
+              "pending_remark": "",
+              "contract_amount": 0.0,
+              "incurred_amount": 50.0,
+              "own_paid_amount": 0.0,
+              "own_budget_amount": 0.0,
+              "own_contract_amount": 0.0,
+              "own_incurred_amount": 0.0,
+              "pending_footer_owner": false,
+              "footer_budget_overrun": 0.0,
+              "footer_budget_surplus": 0.0,
+              "footer_dynamic_amount": 0.0,
+              "footer_pending_amount": 0.0,
+              "incurred_manual_value": null,
+              "footer_incurred_amount": 0.0,
+              "incurred_manual_active": false,
+              "pending_override_value": null,
+              "incurred_override_value": null,
+              "automatic_incurred_amount": 50.0,
+              "pending_children_mismatch": false,
+              "pending_override_revision": 0,
+              "incurred_override_revision": 0,
+              "pending_remark_override_value": null,
+              "pending_remark_override_revision": 0
+            },
+            {
+              "level": 3,
+              "cost_code": "01-01-0010",
+              "row_count": 2,
+              "has_budget": false,
+              "paid_amount": 50.0,
+              "budget_amount": 0.0,
+              "budget_overrun": 50.0,
+              "budget_surplus": null,
+              "dynamic_amount": 50.0,
+              "has_own_budget": false,
+              "pending_amount": 0.0,
+              "pending_remark": "",
+              "contract_amount": 0.0,
+              "incurred_amount": 50.0,
+              "own_paid_amount": 50.0,
+              "own_budget_amount": 0.0,
+              "own_contract_amount": 0.0,
+              "own_incurred_amount": 50.0,
+              "pending_footer_owner": false,
+              "footer_budget_overrun": 0.0,
+              "footer_budget_surplus": 0.0,
+              "footer_dynamic_amount": 50.0,
+              "footer_pending_amount": 0.0,
+              "incurred_manual_value": null,
+              "footer_incurred_amount": 50.0,
+              "incurred_manual_active": false,
+              "pending_override_value": null,
+              "incurred_override_value": null,
+              "automatic_incurred_amount": 50.0,
+              "pending_children_mismatch": false,
+              "pending_override_revision": 0,
+              "incurred_override_revision": 0,
+              "pending_remark_override_value": null,
+              "pending_remark_override_revision": 0
+            }
+          ],
+          "summary_budget_overrun": 50.0,
+          "summary_budget_surplus": 0.0,
+          "summary_latest_progress": "",
+          "financial_output_revision": 2,
+          "summary_pending_cost_note": "",
+          "summary_remaining_payment": 0.0,
+          "summary_budget_unit_metric": null,
+          "summary_paid_dynamic_ratio": 1.0,
+          "financial_authority_profile": "calculation_2_2_0_p1",
+          "summary_dynamic_unit_metric": null,
+          "budget_source_declared_total": 0,
+          "summary_show_in_cost_summary": true,
+          "summary_source_project_tokens": [
+            "Synthetic Project D"
+          ],
+          "budget_contribution_diagnostics": {},
+          "budget_cost_code_allocation_state": "verified",
+          "budget_cost_code_allocation_total": 0,
+          "budget_cost_code_allocation_strategy": "legacy_detail_bottom_up",
+          "financial_by_cost_code_schema_version": "costflow.project_cost_code_financial_fact.v12",
+          "budget_cost_code_allocation_missing_requirements": []
+        }
+      }
+    ],
+    "summary_revision": "cost_summary:2",
+    "expected_dynamic_cost": "50.00"
+  },
+  "protected_after": {
+    "ledger_rows": 74,
+    "sha256": "18876a86251442bea7a2dc36d1d4a6e27ec746c63b6c48863e5f187aac3a0900"
+  },
+  "pgdata_bytes": 53779843,
+  "cleanup": {
+    "worker": {
+      "exit_code": 0,
+      "process_absent": true
+    },
+    "container": {
+      "attempted": false,
+      "container_absent": true
+    },
+    "owned_tmpfs_data_removed": true,
+    "baseline_inventory_restored": true,
+    "after": {
+      "containers": [],
+      "volumes": [],
+      "images": [
+        "sha256:4292a4659d2a2f4727a87965f471a91eee916d2613db6cf32b7cb4fb0868e069",
+        "sha256:9ad4e905a4b6d0906910e362f496e359b69498aa74ff1180b812d2b493dc8111",
+        "sha256:cf0d1fdb2f10dac566e4d919f038aadd991711b149534893e33b34c9152dc2fa",
+        "sha256:e8df6c74f650ad385efe2e20103eca9b0ad50690fb3c63d49fa00762412bbf55",
+        "sha256:f5d14bcd5e0c590ecdb08b07284fb9470d3b94df5ee55da61964c3e88068fd1d"
+      ],
+      "networks": [
+        "a9a20e4ef01a bridge",
+        "c3c1536815b2 none",
+        "eaf600180d35 host"
+      ]
+    }
+  },
+  "expires": "2026-10-12",
+  "schema": "costflow.synthetic-projection-fixture-followup.v1",
+  "ready": false,
+  "execution_supported": false,
+  "ten_service_stack_qualified": false,
+  "production_recovery_qualified": false,
+  "previous_container_image_projection_qualified": false,
+  "native_python_version": "3.13.7",
+  "native_python_path": "/workspace/CostFlow-Recovery-venv/bin/python",
+  "runtime_seconds": 4.615214366,
+  "cleanup_events": {
+    "postgres_exit_code": 0,
+    "start_events": 1,
+    "die_events": 1,
+    "destroy_events": 1,
+    "container_auto_removed": true
+  },
+  "reused_source": {
+    "scripts/phase9_synthetic_api_rehearsal.py": "56eab167856446c593650d52d54876a1312e3f52a867af9fcfd0fd30db650220",
+    "scripts/phase9_synthetic_migration_rehearsal.py": "6b1abea07d94aba0af5434a03066db5c81191a846366a36b8163cf372da441b2",
+    "business_api/flow_projection_jobs.py": "0179da0305d37a3be63ea5c8a951435fdbd305358cc6862ad58d4c1addd1605a",
+    "business_api/compute_projection_jobs.py": "6c33ea9cfa02bf4c5d7693464107f431ee45f429cab5072f474d1f4471d8f6b4",
+    "business_api/postgres_repository.py": "5bc2632d71b8be802b0ca48d46faa202894fb5bd50662b0201e0e236db1bddb9",
+    "business_api/postgres_read_models.py": "9526604db20a847de932336b5fd058aa3ba91c5142965ab0666039ace2073414"
+  },
+  "private_evidence": {
+    "cleanup-events.jsonl": "04a22fd3126558ec0a3c51a9885d109a3e6f9277dd9602109ff9c84c739791cc",
+    "cold-cost-summary.json": "915953768478cd2bd3f8b9a3e519f5bbe55c29fc3a3a892a8077f1cea3f2abac",
+    "computed-cost-summary.json": "1dee3985f16138d87fc3c64efa0e36f4c65d581591cdb510d6f47db436566115",
+    "container-contract.json": "e73e45dac93f5a7b4ae61928f26d071393854600c3b751d6031ae3bd7318d1ec",
+    "import-response.json": "3857eb9424bb026b8e0bceaeb37075c868da547a8cdb02870c8f010aafc0cf04",
+    "owned-resource-journal.json": "f89a99cce1009d1b71ecbb5bd0fccabb9d5a995098d46c3c81047441db655359",
+    "result.json": "c8547c1d1a3020e18d3697cfaf355ed40aef80dd879b807188c93ad93ef155ac",
+    "source-fixture.json": "76e9e897919b6c7c7d1ddef3b6c7c42cb93b5af167e20c19489083b3e9e7d21a",
+    "worker-jobs.json": "188c97b90857b1f45bd2868da8833e53f2a1b63788e0a6dd944882a9aa5f09d6",
+    "worker.log": "c6cc138a85a95ecc5a815379528bac233ef32682042f2f16eea6aab9b6dd50e6"
+  },
+  "private_controller_sha256": "1c3449c4a822c406e5c8c8b82efea55c025df4d413e68cf9484ae42e002094db",
+  "prior_refused_local_attempt": {
+    "run_id": "projection-fixture-1c75afe377374327b8f3f662d6f9193c",
+    "result_sha256": "5e138af518d81eb01cec35507901cbb42655b5acaeabaf5062e1b5123521faed",
+    "reason": "Docker internal network allocated no loopback published port; unchanged retained guard refused; no DB seed or worker executed",
+    "cleanup_followup": "positive die/destroy and owned network removal; original resource inventory restored"
+  },
+  "not_qualified": [
+    "Supabase PG15.8.1.085 image",
+    "Admin image/process",
+    "prior Business image Python3.13.16 parity",
+    "ten-service simultaneous Compose",
+    "new TLS/restore/deploy/rollback",
+    "production data or 4GB host capacity",
+    "deadline expiry under an actual PG workload"
+  ],
+  "original_eight_services": {
+    "auth": {
+      "image_id": "sha256:369913f15697d0b2f41fd556ce39f6f979512649f40c2e2e1abf4ed03b5591e7",
+      "repository_digests": [
+        "supabase/gotrue@sha256:385184459f57569c54c25209f51f3b2be99ddd7c4ce9e3555b5d3eea8447b7cf"
+      ],
+      "declared_vendor_version_matches": true,
+      "production_deployed_identity_matches": "unverified"
+    },
+    "rest": {
+      "image_id": "sha256:f4cf0696ca63f31ea41adfe8f49fd2977ea8708a6153c218180713d64669586d",
+      "repository_digests": [
+        "postgrest/postgrest@sha256:54000f24847d01a2c2302e0041cf0618b875c57fb48507d743cfa9aaa50bf43c"
+      ],
+      "declared_vendor_version_matches": true,
+      "production_deployed_identity_matches": "unverified"
+    },
+    "kong": {
+      "image_id": "sha256:d2ccf3dc8b789c7afd999c1290e119a19a3ade5512586a6b1a83b2f0c4c6e62a",
+      "repository_digests": [
+        "kong/kong@sha256:6addf50e6bd8d578314cb9ce4f2d2d1e3781d2edecef59f707e00c6e05d384f5"
+      ],
+      "declared_vendor_version_matches": true,
+      "production_deployed_identity_matches": "unverified"
+    },
+    "business_api": {
+      "image_id": "sha256:af44963e9658e5a61bc773d9c9bbd587252ab437943d3375ee9485c340d282c5",
+      "repository_digests": [],
+      "declared_vendor_version_matches": false,
+      "production_deployed_identity_matches": "unverified"
+    },
+    "ai_gateway": {
+      "image_id": "sha256:c4d4f2b3fb88a6eee0d0661436b781a26d2cd6a88bd948e2de8c6bb09c64e86e",
+      "repository_digests": [],
+      "declared_vendor_version_matches": false,
+      "production_deployed_identity_matches": "unverified"
+    },
+    "projection_job_executor": {
+      "image_id": "sha256:af44963e9658e5a61bc773d9c9bbd587252ab437943d3375ee9485c340d282c5",
+      "repository_digests": [],
+      "declared_vendor_version_matches": false,
+      "production_deployed_identity_matches": "unverified"
+    },
+    "diagnostics_retention": {
+      "image_id": "sha256:af44963e9658e5a61bc773d9c9bbd587252ab437943d3375ee9485c340d282c5",
+      "repository_digests": [],
+      "declared_vendor_version_matches": false,
+      "production_deployed_identity_matches": "unverified"
+    },
+    "supavisor": {
+      "image_id": "sha256:992c366444f204bd97d05abbb0cc62d0c60bbe702dfeb2175e95cd2e46756b25",
+      "repository_digests": [
+        "supabase/supavisor@sha256:31c2f05b13b11069660fdfae2f6cfd37b509748d2710aca121cfee8b16cb8b07"
+      ],
+      "declared_vendor_version_matches": true,
+      "production_deployed_identity_matches": "unverified"
+    }
+  },
+  "admin_failure": {
+    "package": "fastapi",
+    "version": "0.115.6",
+    "index_host": "pypi.tuna.tsinghua.edu.cn",
+    "index_path_category": "/simple/fastapi/",
+    "observed_status": 403,
+    "layer": "existing proxy HTTPS CONNECT before origin response",
+    "origin_http_status": null,
+    "tool_policy_rejection": false,
+    "source_changed": false,
+    "retried_after_denial": false
+  },
+  "focused_verification": {
+    "retained_guard_module": "tests/test_phase9_synthetic_api_rehearsal.py",
+    "passed": 40,
+    "failed": 0,
+    "errors": 0,
+    "skipped": 0,
+    "pytest_seconds": 0.38,
+    "junit_sha256": "0625cfed9b7dbd80a53d0b08c7e19530847990acba48eb2ef7f57798215e137a",
+    "reference_definition_valid": true,
+    "reference_ready": false,
+    "reference_execution_supported": false,
+    "artifact_money_identity_hash_link_check": "passed",
+    "old_startup_evidence_sha256": "26ebd3a7004a3d8377807c403b9b6b4be0bac941b8fe7c39e8a9676d21cee039",
+    "full_gate_rerun": false,
+    "reason": "only new synthetic fixture/evidence and canonical links; product code unchanged"
+  }
+}

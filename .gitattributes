@@ -1,0 +1,80 @@
+# Strict dependency hashes bind LF bytes on every checkout platform.
+/requirements.txt text eol=lf
+/requirements-dev.txt text eol=lf
+/business_api/requirements.txt text eol=lf
+/requirements/cloud-dev.in text eol=lf
+/requirements/cloud-build.in text eol=lf
+/requirements/cloud-dev.lock text eol=lf
+/requirements/cloud-build.lock text eol=lf
+# Signing approval/source checks compare raw bytes, including on Windows.
+/scripts/cloud_signing_native_approval.json text eol=lf
+/scripts/Invoke-SigningNativeRehearsal.ps1 text eol=lf
+/scripts/Invoke-PreparedSigning.ps1 text eol=lf
+/scripts/release_signing_preflight.py text eol=lf
+/tests/prepared_signing_ownership.ps1 text eol=lf
+# Synthetic Velopack approval pins compare these public bytes on Windows too.
+/scripts/cloud_velopack_fixture_approval.json text eol=lf
+/scripts/cloud_velopack_tool_lock.json text eol=lf
+/scripts/cloud_velopack_fixture.py text eol=lf
+/scripts/cloud_dev.py text eol=lf
+/scripts/cloud_release_assets.py text eol=lf
+/scripts/release_226_feed.py text eol=lf
+/costflow/services/package_content.py text eol=lf
+/scripts/fixtures/VelopackPackagingFixture.cs text eol=lf
+/scripts/cloud_unsigned_product.py text eol=lf
+/scripts/cloud_unsigned_product_approval.json text eol=lf
+/costflow/__init__.py text eol=lf
+/CostFlow.spec text eol=lf
+/scripts/read_inno_payload.py text eol=lf
+/scripts/cloud_inno_extract_lock.json text eol=lf
+/scripts/build_full_setup.py text eol=lf
+/installer/CostFlow-Full-Setup.iss text eol=lf
+/velopack_poc/InstallCert.ps1 text eol=lf
+/.python-version text eol=lf
+/requirements/cloud-locks.json text eol=lf
+# Server references compare exact vendor, source and numbered migration bytes.
+/deployment/server-reference/vendor/supabase/LICENSE text eol=lf
+/deployment/server-reference/vendor/supabase/docker/docker-compose.yml text eol=lf
+/deployment/server-reference/vendor/supabase/docker/docker-compose.kong.yml text eol=lf
+/deployment/server-reference/vendor/supabase/docker/docker-compose.pg15.yml text eol=lf
+/deployment/server-reference/vendor/supabase/docker/volumes/api/kong.yml text eol=lf
+/deployment/server-reference/vendor/supabase/docker/volumes/api/kong-entrypoint.sh text eol=lf
+/deployment/server-reference/vendor/supabase/docker/volumes/db/roles.sql text eol=lf
+/deployment/server-reference/vendor/supabase/docker/volumes/db/jwt.sql text eol=lf
+/deployment/server-reference/vendor/supabase/docker/volumes/db/_supabase.sql text eol=lf
+/deployment/server-reference/vendor/supabase/docker/volumes/db/pooler.sql text eol=lf
+/deployment/server-reference/vendor/supabase/docker/volumes/pooler/pooler.exs text eol=lf
+/business_api/sql/[0-9][0-9][0-9]_*.sql text eol=lf
+/business_api/Dockerfile text eol=lf
+/business_api/docker-compose.snippet.yml text eol=lf
+/business_api/kong-route.snippet.yml text eol=lf
+/admin_service/Dockerfile text eol=lf
+/admin_service/schema.sql text eol=lf
+/admin_service/ai_gateway_role.sql text eol=lf
+/admin_service/docker-compose.snippet.yml text eol=lf
+/admin_service/kong-route.snippet.yml text eol=lf
+/ai_gateway/Dockerfile text eol=lf
+/ai_gateway/config.py text eol=lf
+/ai_gateway/store.py text eol=lf
+/scripts/phase9_local_dump_restore.py text eol=lf
+/scripts/staging_restore_binding.py text eol=lf
+/scripts/phase9_shadow_gate.py text eol=lf
+# Retained synthetic seed declarations also have independent exact byte pins.
+/tests/fixtures/synthetic_migration_086_legacy.sql text eol=lf
+
+# Public CurrentUser Root preparation: preserve the qualified public source bytes.
+/scripts/CostFlowCurrentUserRoot.cs text eol=lf
+/scripts/Invoke-CostFlowCurrentUserRoot.ps1 text eol=lf
+/scripts/Invoke-BoundedPublicRootRehearsal.ps1 text eol=lf
+/scripts/cloud_signing_trust.py text eol=lf
+/scripts/public/*.cer -text
+/scripts/cloud_signing_root_rehearsal_approval.json text eol=lf
+
+# Hash-bound upstream stdout reconstruction: preserve bytes and literal banner spaces.
+tests/fixtures/cloud_windows_uia_tool_version/v070-first-run-source-reconstructed.stdout.txt -text whitespace=-blank-at-eol
+
+# Immutable archived Python evidence: preserve exact blob bytes on all checkouts.
+/docs/rehearsal/daily-file-diagnostic-preparation-20261003/daily-diagnostic.standalone.py -text
+/docs/rehearsal/ten-service-relay-exec-metadata-20261006/native-relay-repeat.py -text
+/docs/rehearsal/ten-service-session-scope-20261006/costflow-admin-sql-control-20261006.py -text
+/docs/rehearsal/ten-service-session-scope-20261006/native-session-scope-reproduction.py -text

@@ -1,0 +1,88 @@
+{
+  "compose_has_rollback_image_set": false,
+  "explicit_synthetic_command_only": [
+    "auth",
+    "diagnostics_retention"
+  ],
+  "files_sha256": {
+    "cli-report.json": "c2d7ba9dff32942a6d034a255767c24d8e5569e9904185e6e80ec1f2582baa73",
+    "config-no-env.json": "48bb2bc98ee75b68aea37e606d2e9e56c09f9201b83244a3301f18621708ae54",
+    "config-synthetic-env.json": "f0928ffb2817954859df3e85bc50bf3c5b6228ec9020d093f2e3ccbf4ff61ef2",
+    "generated-compose.json": "364b6b2a17fcd91c208b3493630234084e2fc622dc9d5de759df971f8f7708d7",
+    "parse-fixture-compose.json": "0e8cae1f66b572fb1bae220aa8f6d908e1a4f6a5798bab07839e985a24574b92",
+    "synthetic-resolution.json": "7155fab9359726e2ff38fc4b68d0b3c3a41697fb3c856756a9bfbcaa6b7f078a"
+  },
+  "formal_service_images_local_runtime_qualified": false,
+  "native_cli_exit": 0,
+  "native_compose_no_env_exit": 0,
+  "native_compose_synthetic_env_exit": 0,
+  "native_depends_on_present": false,
+  "native_healthchecks_present": false,
+  "parse_adaptation": "Only env_file locators replaced with ten private files; all values synthetic-unused. Bind paths and registry.invalid image refs remain syntax fixtures.",
+  "production_data_or_secrets_used": false,
+  "repo_baseline_executor": "scripts/phase9_shadow_gate.py checksum-bound013..086; established baseline required",
+  "repo_migration_inventory": 86,
+  "repository_candidate_commands_used": [
+    "db",
+    "kong",
+    "rest",
+    "supavisor",
+    "business_api",
+    "admin_service",
+    "ai_gateway",
+    "projection_job_executor"
+  ],
+  "required_mounts": {
+    "db": [
+      {
+        "input": "pgdata_path",
+        "read_only": false,
+        "target": "/var/lib/postgresql/data"
+      },
+      {
+        "input": "postgres_custom_config_path",
+        "read_only": false,
+        "target": "/etc/postgresql-custom"
+      },
+      {
+        "input": "postgres_bootstrap_config",
+        "read_only": true,
+        "target": "/synthetic/postgres_bootstrap_config"
+      }
+    ],
+    "kong": [
+      {
+        "input": "kong_config_path",
+        "read_only": true,
+        "target": "/synthetic/kong_config_path"
+      },
+      {
+        "input": "existing_tls_material_path",
+        "read_only": true,
+        "target": "/synthetic/existing_tls_material_path"
+      }
+    ],
+    "supavisor": [
+      {
+        "input": "pooler_config_path",
+        "read_only": true,
+        "target": "/etc/pooler/pooler.exs"
+      }
+    ]
+  },
+  "resolved_env_name_counts": {
+    "admin_service": 6,
+    "ai_gateway": 12,
+    "auth": 19,
+    "business_api": 13,
+    "db": 5,
+    "diagnostics_retention": 2,
+    "kong": 10,
+    "projection_job_executor": 4,
+    "rest": 10,
+    "supavisor": 18
+  },
+  "services": 10,
+  "shared_image_inputs": 8,
+  "ten_services_started": false
+}

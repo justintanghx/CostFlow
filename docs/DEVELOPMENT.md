@@ -12,6 +12,13 @@
 | **Regeneration** | `python scripts/gen_docs.py` updates §8 and [`SYMBOLS.md`](SYMBOLS.md) |
 | **Verification** | `python scripts/gen_docs.py --check` (also in `check.ps1`, pre-commit, CI) |
 | **Verified against** | Device-private/migration SQLite `SCHEMA_VERSION=34`; 2.4.0 candidate PostgreSQL application migration catalogue through 086, upgrading a verified 060 baseline; production migration and deployment acceptance remain separate; module counts from §8 autogen block |
+
+The current private cloud development proposal uses a **2.4.7-rc.1 candidate** for unsigned preparation;
+the public shipping baseline remains **2.4.6**.
+Its signing and packaging path is documented in [CLOUD_SIGNING_HANDOFF.md](CLOUD_SIGNING_HANDOFF.md).
+Changed source requires final acceptance and a separately approved release before public promotion.
+The disabled real-app experiment is described in [CLOUD_UNSIGNED_PRODUCT_HANDOFF.md](CLOUD_UNSIGNED_PRODUCT_HANDOFF.md).
+
 Table of contents
 0. [Document metadata](#0-document-metadata)
 0.5. [AI and contributor onboarding](#05-ai-and-contributor-onboarding)
@@ -421,6 +428,16 @@ coverage supports direct key lookup; complete proof hashes, dependency versions
 and failed/pending states remain authoritative. This avoids repeatedly fetching
 wide historical JSON scopes for every summary project.
 
+Project-publication admission also matches pending record-scoped inputs to their
+current projected projects by `(org_id, source_key, record_key)`. This includes
+remark-only inputs with no financial write projects. The same readiness predicate
+is used at claim, the global-priority gate and publication checks, so known sibling
+inputs run before a publisher consumes an attempt. Explicit scopes remain an OR
+condition for moved/deleted records; current projection membership is not a
+replacement for those scopes or the final coverage proof. Cancelled/exhausted
+inputs retain their existing failure treatment. This relation follows the current
+`local` organization model; it is not a new multi-organization scheduling protocol.
+
 Deferred workers prepare in a read-only repeatable-read transaction without
 business advisory locks. A requested packet is also bound, hashed and compressed
 there. After ending that transaction, the worker obtains the existing dependency
@@ -483,6 +500,11 @@ transaction using hashable set membership. Its accepted-parent difference pass
 reuses those locked rows and retains the same normalized content comparison,
 deletion protection and source-version checks; it does not reload their bodies.
 Other callers retain the existing bounded fingerprint/body reads.
+The 512-key content-fingerprint SELECT disables Psycopg automatic preparation for
+that statement only, avoiding repeated generic array-filter plans after large
+imports. Hashes, xmin validation, transaction boundaries and connection-wide
+planner settings are unchanged. Benefits require validation with the deployed
+PostgreSQL/driver and planner configuration; this is not a global custom-plan policy.
 
 Ledger previews, final accounting and background comparisons share an explicit
 candidate-record input check. Current source fingerprints, leaf batches, vendor
@@ -1188,6 +1210,38 @@ and accounting atomically updates ledger links, annotations and off-process
 costs. Deleting an off-process source removes its derived subject cost. The
 comparison column participates in export. Limits are 20,000 retained payments,
 200,000 scanned source rows, 64 ranges and 16 MiB accounting requests.
+
+Editing/deleting a FLOW leaf from the ledger first requires the originating
+project's live permission lease. The locator verifies the target FLOW snapshot;
+it does not verify target permissions. Cross-project actions therefore use the
+ordinary pending-edit authorization to obtain both origin and target scopes,
+recheck the unchanged origin/global receipt, identity, selection and target
+snapshot, and retain the ordinary target edit/delete guards. Only then is the
+complete current permission receipt frozen for return. A stable read-only origin
+does not confer or remove the target project's independently checked edit right.
+The action keeps only its return location across same-session permission
+revalidation. The old candidate worker/dialog is still cancelled/closed.
+Return requires a fresh online permission receipt with
+every original scope/version unchanged, the same user/org/session and authorized
+projects, plus the verified newer matching-scope FLOW terminal. Extra requested
+permission scopes do not invalidate unchanged original scopes. Changed permission
+versions, failed permission loads, identity/project changes or confirmed exit
+discard the return. A retiring candidate must complete its native thread and GUI
+completion callback before the fresh candidate read starts; no write is replayed.
+Native-finished candidate delivery also rechecks the live originating scope,
+session and permission lease before saving or opening a comparison. Closed windows,
+other pages, stale/loading permissions and failed fresh reads cannot restore an
+old comparison or replace its private draft.
+Reopening first renews an expired or unavailable originating-project permission
+lease before creating a client or reading published/private candidates. Repeated
+clicks share that permission worker. Its native completion resumes the read once,
+only with a fresh same-session scope, unchanged actor/project/selection and
+unchanged original permission versions. Failed or superseded refreshes leave the
+private draft intact and expose the failure. Reopening neither submits accounting
+nor changes an uncertain command's exact explicit-retry identity; the existing
+server read permissions and candidate-delivery lease fence remain authoritative.
+Focused Qt tests exercise this path and bounded worker destruction; the retained
+Windows PostgreSQL/two-client SSE case remains the real network qualification.
 
 Off-process costs expose an editable, exportable Attributed Contract column
 immediately after Project Name. Each cost selects zero or one applicable contract
@@ -2157,10 +2211,10 @@ _Auto-generated by `scripts/gen_docs.py`. Do not edit this block by hand; re-run
 | --- | --- |
 | Clusters (top-level areas) | 8 |
 | Packages (dirs with `__init__.py`) | 11 |
-| Modules (`.py` files) | 331 |
-| Classes | 605 |
-| Module-level functions | 2041 |
-| Methods (functions inside classes) | 4052 |
+| Modules (`.py` files) | 333 |
+| Classes | 608 |
+| Module-level functions | 2048 |
+| Methods (functions inside classes) | 4066 |
 
 ### Cluster: `costflow (root)`
 
@@ -2205,7 +2259,7 @@ _Application shell: window wiring, bootstrap, legacy adapter._
 | `costflow/app/bootstrap.py` | 0 | 3 | 0 | Dependency bootstrap for the CostFlow desktop app. |
 | `costflow/app/legacy_adapter.py` | 0 | 6 | 0 | Compatibility bridge from v2 ``Record`` objects to legacy dict rows. |
 | `costflow/app/main_window.py` | 1 | 4 | 162 | CostFlow desktop application window and entry point. |
-| `costflow/app/signed_gui_acceptance.py` | 3 | 28 | 0 | Fail-closed signed-process GUI acceptance driver. |
+| `costflow/app/signed_gui_acceptance.py` | 3 | 29 | 0 | Fail-closed signed-process GUI acceptance driver. |
 
 ### Cluster: `costflow/app/controllers`
 
@@ -2222,7 +2276,7 @@ _MainWindow controller mixins (one responsibility each)._
 | `costflow/app/controllers/edit_history_location.py` | 1 | 1 | 5 | Explicit history navigation without changing filters or replaying an edit. |
 | `costflow/app/controllers/editing.py` | 6 | 1 | 84 | Cell-editing, split-row, contract and undo behavior for the main window. |
 | `costflow/app/controllers/filtering.py` | 1 | 0 | 55 | Filtering, header-state and search behavior for the CostFlow main window. |
-| `costflow/app/controllers/financial_ledger.py` | 1 | 0 | 22 | Project ledger entry, private local drafts and explicit cloud accounting. |
+| `costflow/app/controllers/financial_ledger.py` | 1 | 0 | 24 | Project ledger entry, private local drafts and explicit cloud accounting. |
 | `costflow/app/controllers/grid_controller.py` | 1 | 0 | 126 | Grid rendering, matrix mode and column-state behavior for the main window. |
 | `costflow/app/controllers/grid_interaction.py` | 1 | 0 | 19 | Unified grid context menu, sort/filter channel wiring for MainWindow. |
 | `costflow/app/controllers/independent_views.py` | 2 | 0 | 9 | Additional full workspaces with independent presentation and one login owner. |
@@ -2315,7 +2369,7 @@ _Service layer (verified cache, AI, cloud, ledger, local preferences)._
 | `costflow/services/cloud_migration_cutover_packet.py` | 1 | 3 | 1 | Build a final full-cloud cutover packet from repo artifacts plus operator evidence. |
 | `costflow/services/cloud_migration_export.py` | 2 | 5 | 1 | One-time SQLite export bundle for full-cloud migration. |
 | `costflow/services/cloud_migration_readiness.py` | 4 | 16 | 2 | Cloud-migration readiness diagnostics for the local SQLite cache. |
-| `costflow/services/cloud_runtime.py` | 22 | 39 | 131 | Single cloud-authority runtime used by every desktop business view. |
+| `costflow/services/cloud_runtime.py` | 22 | 39 | 135 | Single cloud-authority runtime used by every desktop business view. |
 | `costflow/services/cloud_view_authority.py` | 3 | 7 | 15 | Fail-closed desktop authority state for the fourteen business views. |
 | `costflow/services/conflict_resolution.py` | 0 | 5 | 0 | Explicit conflict resolution actions for cloud-authoritative sync. |
 | `costflow/services/contract_display.py` | 0 | 3 | 0 | Readable contract labels without changing the stored attribution identity. |
@@ -2379,7 +2433,7 @@ _Service layer (verified cache, AI, cloud, ledger, local preferences)._
 | `costflow/services/off_process_payment_edit.py` | 0 | 1 | 0 | Prepare payment edits for the existing acknowledged desktop mutation queue. |
 | `costflow/services/outbox_triggers.py` | 0 | 6 | 0 | 已退休的本地 SQLite outbox/CDC 生成器，仅供迁移和历史测试。 |
 | `costflow/services/outline.py` | 0 | 2 | 0 | Excel/WPS 式大纲折叠的纯逻辑 (大改造III B1, 从 budget_sheet 抽出复用)。 |
-| `costflow/services/package_content.py` | 0 | 4 | 0 | Versioned Windows package content identity, independent of ZIP container bytes. |
+| `costflow/services/package_content.py` | 1 | 4 | 1 | Versioned Windows package content identity, independent of ZIP container bytes. |
 | `costflow/services/payment_timeline.py` | 1 | 10 | 0 | 付款视角(需求1)按月支付金额聚合 —— 大改造III Batch C 数据层。 |
 | `costflow/services/pdf_render.py` | 0 | 2 | 0 | PDF 栅格化 —— 从已删的 doc_intelligence/ocr.py 抢救出的纯 pymupdf 实现。 |
 | `costflow/services/pending_edit.py` | 1 | 4 | 0 | Durable identity for an uncertain interactive edit, shared with history moves. |
@@ -2426,8 +2480,10 @@ _Service layer (verified cache, AI, cloud, ledger, local preferences)._
 | `costflow/services/source_delta_wire.py` | 1 | 2 | 0 | Lossless bounded transport for a single atomic source delta commit. |
 | `costflow/services/source_flow_delta.py` | 0 | 3 | 0 | Assemble source-import FLOW successors without downloading complete rows. |
 | `costflow/services/source_import_contract.py` | 0 | 1 | 0 | Pure validation for Ramp-only source import request fields. |
+| `costflow/services/source_import_outcome.py` | 0 | 3 | 0 | Describe committed import receipts without claiming publication or repaint. |
 | `costflow/services/source_versioning.py` | 0 | 4 | 0 |  |
 | `costflow/services/split_cache.py` | 2 | 24 | 18 | Persistent split-row cache (Phase 1.5). |
+| `costflow/services/sse_transport.py` | 2 | 3 | 7 | Owned, cancellable SSE I/O behind the runtime's synchronous iterator contract. |
 | `costflow/services/supplier_identity.py` | 0 | 2 | 0 | Build one supplier resolver with unambiguous retained spelling aliases. |
 | `costflow/services/supplier_import_mapping.py` | 0 | 2 | 0 | Shared, explicit supplier column selection; original workbook bytes stay intact. |
 | `costflow/services/supplier_recode.py` | 0 | 2 | 0 | Preview supplier defaults against a complete, published project subject view. |
@@ -2635,6 +2691,23 @@ Headless (offscreen) Qt suite under `tests/`, run with `pytest` + `pytest-qt`.
 HTTP and Qt acceptance use explicit disposable fixtures and loopback services;
 they must never use production credentials/data implicitly. Named browser or
 release acceptance retains its actual terminal requirements.
+### Publication progress and source-job lookup
+Every compute progress checkpoint still commits its stage/current/total and heartbeat on a
+separate connection, checks the durable cancellation request, and requires the current
+lease token and running/leased status. The indexed lease deadline is renewed at the
+existing one-third-lease cadence rather than on every progress tick. The decision is
+made after pool acquisition; a row-lock wait crossing the next renewal boundary triggers
+a second conditional renewal while the checkpoint holds the row lock. Failed commits
+do not advance the in-memory renewal deadline. Cancellation finalization and domain
+publication remain separate and keep their existing rollback and ownership barriers.
+
+Project input coverage divides the distinct source-record tokens into groups of at most
+128 for the existing GIN overlap lookup, then deduplicates matching job IDs before
+expanding their scopes. The lateral lookup retains its query boundary so fresh imports
+without statistics do not flatten it into repeated JSON evaluation in a join filter. This bounds a large overlap search without dropping successful
+history, malformed-scope rules, legacy project scopes, latest-job ordering, or coalesced
+cancellation validation. No schema/index migration or production configuration is needed.
+
 ### Phase 7S deterministic gate lanes
 `scripts/phase7s_pytest_lanes.py` is the shared local/CI pytest entry point. It
 binds every lane receipt to the current canonical plan plus independent product
@@ -2650,6 +2723,9 @@ order:
   automatically, alongside explicit modal/watchdog/TLS and tight event-loop
   timing nodes. Tests that exercise a real `QInputDialog` opt out of the global
   dialog stub and stay in this lane.
+  The real snapshot read-timeout recovery and single-write trigger-overhead
+  nodes retain their 100ms deadline, single retry and <2ms/write wall-time target
+  here; trigger CPU time is diagnostic only, never a substitute pass criterion.
 - **C / `gate_c`:** serial disposable PostgreSQL integration. With neither
   test DSN configured, every selected C node must be a reported skip; with both
   runtime and admin DSNs configured, every C node must execute and zero skips
@@ -2658,7 +2734,10 @@ order:
 `powershell -File scripts/check.ps1` remains the only composite full-repo gate;
 the same marker partition is used by `.github/workflows/ci.yml`. Hosted CI runs
 all A/B tests and C's desktop/API tests on Windows with real DPAPI, a real
-headless browser and disposable loopback PostgreSQL. Hosted shell-contract tests
+headless browser and disposable loopback PostgreSQL. This includes the six cold
+FLOW page cases using the native encrypted snapshot store
+in Windows C; their real API, PostgreSQL, worker and cross-cache assertions stay
+unchanged. Hosted shell-contract tests
 use the runner's actual Git Bash via `COSTFLOW_TEST_BASH`; the local default
 remains WSL. CI verifies Bash and its Python command before running tests, and
 installs the real COS SDK required by the retained release-transport contracts.
@@ -2669,6 +2748,17 @@ entire C lane exactly once on the same candidate commit/tree. PR checks use the
 actual head commit. These platform checks are not a composite Gate receipt;
 release still requires unchanged `check.ps1` on the final candidate with all
 tests, real PostgreSQL 15 and Docker recovery. Failed evidence is retained.
+
+Hosted CI executes Windows A/B/C in three independent jobs, each with its own
+loopback PostgreSQL instance. Linux host A/B and server C share one job; the 42
+Linux publication C nodes run serially in a second job with its own instance.
+The seven receipts must prove every retained node belongs to exactly one job
+at the same clean commit/tree; partial execution cannot pass. Matrix failures
+do not cancel the other jobs. The caps reserve at most 270 weighted minutes
+(Windows 25/35/40 at weight two, Linux 40/25 and coverage 5 at weight one),
+55 MiB of reports for one day, and no caches. The original 2026-10-05 CI run
+37277861168 exceeded both cumulative platform job caps; this topology preserves
+all tests and assertions while giving each serial partition its own budget.
 The empty loopback databases receive the retained synthetic baseline and actual
 migrations before public-schema probes run. CI uses the composite Gate's existing
 advisory formatting-debt policy; maintained checks and source-delta Ruff still block.
@@ -4295,6 +4385,13 @@ reads and subsequent pooled operations retain their original planner settings.
 The full-scale fixture separately covers absent statistics and verifies pool
 setting restoration. This does not waive the complete-load latency threshold.
 
+Legacy complete FLOW JSON publication admits ordinary nested rows as bounded
+encoding units, using the same 4096-node probe as bundle frames. The 64 KiB
+subtree limit, total transfer limits, exact JSON representation and preference
+exclusion remain unchanged; other views and canonical project-fact encoding
+retain their previous probe budget. This is a compatibility-path optimization,
+not a change to the desktop factory's default bundle protocol or validation.
+
 The desktop factory now negotiates `normalized-row-arrays.v6` inside the existing
 `flow_bundle.v1` response. v5 retains v4 row profiles and replaces each row's edit
 binding list with groups `[entity_id, expected_revision, variable_payload,
@@ -4475,3 +4572,83 @@ publication fence, with zeroes for catalog projects without rows. Organization
 FLOW may also contain unrecognized-project rows, so the count map is not a
 replacement for its complete row count. Incremental and fresh snapshots must
 agree on their complete context and content root, including this evidence.
+
+### Source refresh field protection and receipt scope
+
+New forward split-row field edits record `__split_amount_manual_v1` in the existing
+`leaf_overrides_json` input. Only a known unmodified projection materialization
+can establish automatic amount provenance; an explicit amount edit sets manual
+provenance. Historical modified inputs without this boolean keep their old amount
+protection. The row flag continues to protect topology and other edits. History
+for new split-field edits captures the JSON alongside split inputs, so undo/redo
+restores the amount mode. No database migration or historical inference is used.
+Complete split-input replacements also acquire amount protection. Exact legacy
+amount/project/code history targets remain readable without widening their saved
+field scope. Structural reads include provenance for adjacent history guard
+rebasing, but structural restoration does not overwrite that JSON.
+
+Deployment requires every server writer of split amounts to maintain this marker.
+An unmodified older server can change an amount while leaving a prior `false`
+marker behind; a later upgrade would then treat that amount as automatic. Therefore
+code-only downgrade with continued editing is not a validated rollback. Before
+release, verify writer-version coverage and rehearse either a compatible backport
+or a write-paused forward recovery. Do not silently clear historical flags or
+infer whether older modified amounts were intentional. This candidate has not
+validated production rollout, downgrade/re-upgrade, or Windows desktop acceptance.
+
+Lark receipts with retained source conflicts are displayed as committed partial
+results when `business_changed` is true, not request failures. `rows_imported` is
+labelled accepted source records (including unchanged records), never changed-row
+count. Pending jobs and unconfirmed display are explicitly distinguished from
+source commit. The footer timestamp retains its existing last-conflict-free
+import contract; its tooltip explains that it does not certify display completion.
+Old service receipts without counts or publication evidence leave those facts
+unspecified. Source conflict reason codes remain visible with localized explanations.
+
+Source reconciliation reuses a temporal winner already validated for the same
+prior/candidate pair. When that winner is the candidate object itself, it avoids
+comparing the candidate signature to itself. Conflict rules, preview binding,
+source revision checks and write locks are unchanged. The offline paired
+benchmark compares complete change plans, conflicts and identity mappings; this
+CPU optimization alone makes no end-to-end latency claim.
+
+### Bounded SSE cancellation and source inventory comparison
+
+The production HTTP adapter owns a separate asynchronous client and event loop
+for each SSE subscription while retaining the synchronous event iterator. Stop
+checks cover response headers, error-body reads and event-line reads. Cancellation
+awaits transport cleanup; it never terminates a QThread or closes the ordinary
+request client. The heartbeat-safe read timeout and event verification stay intact.
+Custom synchronous clients retain their existing behavior unless they explicitly
+provide an `sse_client_factory`; the factory must create an owned cancellation-aware
+asynchronous client with the required TLS policy. DNS executor shutdown, already
+running synchronous credential callbacks are not covered by
+this network cancellation guarantee. Token retries use the returned replacement
+token even if a token provider has not yet published it.
+
+Snapshot workers now own a thread-local read cancellation cycle. An owned async
+client is reused for manifest, page, FLOW bundle and preference reads in that
+cycle; cancellation drains its response and closes only that cycle's client.
+Other default GET calls have a short owned cycle tied to runtime shutdown.
+Custom synchronous clients retain their transport policy unless an explicit
+`snapshot_client_factory` supplies a cancellation-aware async client. Parsing,
+DNS and synchronous credential callbacks remain separate boundaries. Mutation
+POSTs keep the shared write transport and existing durable unknown-result retry
+identity; cancelling a read neither clears pending edits nor implies rollback.
+
+Lark inventory compares duplicate normalized request numbers within the same
+organization and both active Lark sources before filtering to matched records.
+For multiple matches a materialized window count avoids repeated self-join scans;
+one match retains the original query because measured window counting adds cost
+for large organizations with only one match. This remains read-only, counts
+physical aliases rather than distinct business parents, and does not change
+source identity reconciliation, preview hashes, deletion rules or transactions.
+
+The local fixed-old-handler replay confirms that downgrade with amount writes
+can leave a false manual-amount marker after an explicit amount edit. Block such
+a rollout: inventory every API/worker writer artifact, require the marker-aware
+write protocol for all writers, and run the mixed-version scenario in the release
+environment. If a rollback writer is incompatible, pause affected writes and use
+a verified compatible backport or forward recovery; do not resume old writes or
+clear markers automatically. The local replay is not a full signed-deployment or
+Windows recovery rehearsal.

@@ -1,0 +1,17 @@
+{
+  "containers": [],
+  "images": [
+    "sha256:4292a4659d2a2f4727a87965f471a91eee916d2613db6cf32b7cb4fb0868e069",
+    "sha256:6769dc3a703c719c1d2756bda113659be28ae16cf0da58dd5fd823d6b9a050ea",
+    "sha256:9ad4e905a4b6d0906910e362f496e359b69498aa74ff1180b812d2b493dc8111",
+    "sha256:cf0d1fdb2f10dac566e4d919f038aadd991711b149534893e33b34c9152dc2fa",
+    "sha256:e8df6c74f650ad385efe2e20103eca9b0ad50690fb3c63d49fa00762412bbf55",
+    "sha256:f5d14bcd5e0c590ecdb08b07284fb9470d3b94df5ee55da61964c3e88068fd1d"
+  ],
+  "networks": [
+    "a9a20e4ef01a bridge",
+    "c3c1536815b2 none",
+    "eaf600180d35 host"
+  ],
+  "volumes": []
+}

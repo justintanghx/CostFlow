@@ -1,0 +1,134 @@
+{
+  "schema": "costflow.ten_service_admin_sql_root_cause.v1",
+  "run_id": 37405593456,
+  "source_commit": "4dac4b1f12c56360b63e0e4c78af70c384ac231c",
+  "source_tree": "e9b6f6cac40dfe64f395359c14418d9c6c4aefcb",
+  "controller_commit": "c29c461784be536569f352e2334c09ed3b5c8810",
+  "controller_tree": "7041526d06b97983251185bdb30e59aaa4046374",
+  "job_id": 112082343984,
+  "job_started_at": "2026-10-06T02:44:26Z",
+  "job_completed_at": "2026-10-06T02:50:33Z",
+  "job_seconds": 367,
+  "official_billing_charge_not_inferred": true,
+  "artifact": {
+    "id": 11386807113,
+    "zip_bytes": 3910,
+    "zip_sha256": "a013b4cb8fa74bdb778a02e903dee87871afa595b8d1b871db70221768e52f52",
+    "expires_at": "2026-10-07T02:50:28Z",
+    "summary_bytes": 22610,
+    "summary_sha256": "6441fe444d42ce78675927f2688945cb47a6b3289d5cfcfa60c9a320d185239a"
+  },
+  "primary_failure": {
+    "exception_type": "SmokeFailure",
+    "reason": "ten_service_session_and_mfa_sql",
+    "source_frames": [
+      {
+        "file": "scripts/phase9_synthetic_api_rehearsal.py",
+        "line": 1483
+      },
+      {
+        "file": "scripts/phase9_synthetic_api_rehearsal.py",
+        "line": 1240
+      },
+      {
+        "file": "scripts/phase9_synthetic_migration_rehearsal.py",
+        "line": 45
+      }
+    ],
+    "stage": "admin_sql"
+  },
+  "cloud_four_admin_SQL_values_serialized": false,
+  "cloud_actual_bad_subclause_values_not_directly_observed": true,
+  "source_order_establishes": {
+    "strict_ai_workers_equals_2_passed": true,
+    "health_HTTP_status_contract_returned": true,
+    "schema_pooler_SQL_queries_returned_but_final_value_acceptance_not_reached": true,
+    "protocol_15_checks_assertion_passed": true,
+    "TLS12_TLS13_protected_roundtrips_and_negative_TLS_checks_returned": true,
+    "real_TOTP_AAL2_and_admin_create_reset_disable_role_denial_returned": true,
+    "worker_flow_and_retention_not_reached": true,
+    "final_ten_service_acceptance_not_reached": true
+  },
+  "root_cause": {
+    "seed_creates_two_unrevoked_canonical_UUID_sessions": true,
+    "protocol_creates_and_revokes_one_distinct_session": true,
+    "existing_global_count1_all_revoked_true_assertion_conflicts_with_retained_fixture": true,
+    "local_same_seed_result": {
+      "session_rows": 3,
+      "all_sessions_revoked": false,
+      "operator_users": 2,
+      "verified_totp_factors": 1,
+      "original_assertion_passed": false,
+      "failing_clauses": [
+        "session_rows_equals_1",
+        "all_sessions_revoked_true"
+      ]
+    },
+    "local_protocol_scope": {
+      "rows": 1,
+      "all_revoked": true
+    },
+    "local_seed_after_protocol": {
+      "rows": 2,
+      "unrevoked_rows": 2
+    },
+    "evidence_mode": "source-order reasoning plus one real cached PG15.8 control; not fabricated cloud SQL telemetry"
+  },
+  "business_semantics": {
+    "protocol_targeted_session_rows": 1,
+    "protocol_targeted_session_revoked": true,
+    "retained_other_fixture_sessions_unchanged": true,
+    "operator_users_minimum": 2,
+    "verified_totp_factors": 1,
+    "recommendation": "Bind final session SQL to privately verified current protocol user_id and session_id; retain exact one-row/revoked assertions and preserve two seeded rows."
+  },
+  "additional_fixture_ACL_finding": {
+    "has_table_privilege_costflow_business_cloud_sessions_INSERT": true,
+    "has_table_privilege_costflow_business_cloud_sessions_DELETE": false,
+    "cause": "Retained test fixture broad grant select,insert,update on all tables after canonical Admin schema; tests/test_business_api_postgres_roundtrip.py:687",
+    "canonical_Admin_intended_runtime_INSERT": false,
+    "canonical_Admin_intended_runtime_DELETE": false,
+    "actual_INSERT_RLS_write_not_exercised": true,
+    "production_permissions_not_observed": true,
+    "recommendation": "Reapply retained canonical Admin session ACL after synthetic seed fixture grants; retain least-privilege assertions."
+  },
+  "single_local_control": {
+    "sha256": "00f3098dd84c4557f20bcc87a69f3d3fa594a65cb0914d3771a16fd22511bd7d",
+    "bytes": 5514,
+    "elapsed_seconds": 6.599393559998134,
+    "same_ten_seed_all_74_migrations": true,
+    "worker_bootstrap_count": 4,
+    "worker_import_count": 5,
+    "project_SQL_provider_total": "50.00",
+    "protected_state_unchanged": true,
+    "retention": {
+      "old_remaining": 0,
+      "current_remaining": 1,
+      "deleted_audit": 1,
+      "target": "staging"
+    },
+    "owned_cleanup_complete": true,
+    "cached_upstream_PG15_8_not_exact_Supabase_image": true,
+    "MFA_auth_rows_modeled_not_GoTrue_process": true,
+    "full_native_or_production_qualification": false
+  },
+  "actions_retries_dispatches": 0,
+  "source_code_changes": false,
+  "production_calls": 0,
+  "server_calls": 0,
+  "ledger_mutations": 0,
+  "evidence_files": {
+    "costflow-run37405593456-summary.json": {
+      "bytes": 22610,
+      "sha256": "6441fe444d42ce78675927f2688945cb47a6b3289d5cfcfa60c9a320d185239a"
+    },
+    "costflow-run37405593456-admin-sql-control.json": {
+      "bytes": 5514,
+      "sha256": "00f3098dd84c4557f20bcc87a69f3d3fa594a65cb0914d3771a16fd22511bd7d"
+    },
+    "costflow-admin-sql-control-20261006.py": {
+      "bytes": 13268,
+      "sha256": "aa79da360693c4199aaf86f238c72a0d245139bdfd04c3f0cabb26b425d96e38"
+    }
+  }
+}

@@ -1,0 +1,109 @@
+{
+  "schema": "costflow.private_postgres_run_evidence.v1",
+  "run": {
+    "id": 37047075696,
+    "url": "https://github.com/justintanghx/CostFlow/actions/runs/37047075696",
+    "status": "completed",
+    "conclusion": "success",
+    "attempt": 1,
+    "event": "push",
+    "started_at": "2026-10-02T18:23:14Z",
+    "updated_at": "2026-10-02T18:26:59Z",
+    "activation_commit": "399d44aa13e2ed03073ebd268d45c98ab0f77279",
+    "activation_tree": "f113e770f66d9e9c547f6e93ca429bd62f836106",
+    "branch": "cloud/private-postgres-qualify-20261002"
+  },
+  "jobs": [
+    {
+      "id": 110971041596,
+      "name": "reconstruct",
+      "status": "completed",
+      "conclusion": "success",
+      "run_id": 37047075696,
+      "logs_url": null,
+      "steps": [
+        {
+          "name": "Set up job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 1
+        },
+        {
+          "name": "Validate activation pins and fresh zero-cost budget snapshot",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 2
+        },
+        {
+          "name": "Check out only the reviewed frozen source",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 3
+        },
+        {
+          "name": "Reconstruct and qualify private PostgreSQL",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 4
+        },
+        {
+          "name": "Validate bounded text receipt",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 5
+        },
+        {
+          "name": "Retain only text evidence for one day",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 6
+        },
+        {
+          "name": "Post Check out only the reviewed frozen source",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 12
+        },
+        {
+          "name": "Complete job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 13
+        }
+      ]
+    }
+  ],
+  "artifact": {
+    "id": 11244738133,
+    "name": "private-postgres-source-receipt",
+    "size_in_bytes": 6331,
+    "url": "https://api.github.com/repos/justintanghx/CostFlow/actions/artifacts/11244738133",
+    "archive_download_url": "https://api.github.com/repos/justintanghx/CostFlow/actions/artifacts/11244738133/zip",
+    "expired": false,
+    "created_at": "2026-10-02T18:26:56Z",
+    "expires_at": "2026-10-03T18:26:56Z",
+    "updated_at": "2026-10-02T18:26:56Z",
+    "digest": "sha256:56ab2bb066f029b923b1a1977a2669da8815cc004b82aad5d602afc4a5df6bd8",
+    "workflow_run": {
+      "id": 37047075696,
+      "repository_id": 1250301815,
+      "head_repository_id": 1250301815,
+      "head_branch": "cloud/private-postgres-qualify-20261002",
+      "head_sha": "399d44aa13e2ed03073ebd268d45c98ab0f77279"
+    }
+  },
+  "verification": {
+    "zip_sha256": "56ab2bb066f029b923b1a1977a2669da8815cc004b82aad5d602afc4a5df6bd8",
+    "receipt_sha256": "4107f268c2438e96c1f11828c09ec52e7c73a478080deb1c4a41fb5df5107e11",
+    "receipt_bytes": 29632,
+    "source_commit": "0b2f1de6520535a0178df559c0f889a55c26757b",
+    "source_tree": "36a55b191003c8c72b891947985dbf21a7d64c43",
+    "source_runtime_passed": true,
+    "all_ten_runtime_checks_passed": true,
+    "owned_cleanup_complete": true,
+    "raw_billing_account_usage_not_queried": true,
+    "supabase_image_parity": false,
+    "production_parity": false,
+    "auth_integration_qualified": false
+  }
+}

@@ -1,0 +1,57 @@
+{
+  "schema": "costflow.public_fixed_host_report_summary.v1",
+  "result": "success",
+  "observation_only": true,
+  "instance_id": "lhins-aj1j9uqu",
+  "region": "ap-shanghai",
+  "command_id": "cmd-im4yg8hw",
+  "observed_at": "2026-10-05T04:26:37Z",
+  "started_at": "2026-10-05T04:26:31.384879+00:00",
+  "finished_at": "2026-10-05T04:26:38.873459+00:00",
+  "invocation_id": "inv-u9h4ru0nx7",
+  "task_id": "invt-u9h4ru0nx8",
+  "settings_preflight_RequestId": "4d94b569-1307-4e8e-949d-82c2fa5b783c",
+  "task_result_RequestId": "660da7ce-8a8a-41c3-bc3a-ee5739ac9c77",
+  "overall_request_counts": {
+    "DescribeCommands": 2,
+    "InvokeCommand": 1,
+    "DescribeInvocationTasks": 2
+  },
+  "settings_accepted": true,
+  "verified_command_sha256": "5d1e40859ed3c4bef70117c0a9925b59c13a79268f8cc64de4b32c86ba3e0320",
+  "verified_routine_sha256": "13d581e1267786686892eb89667334473622715cf587fd4f2770191d78c02f6e",
+  "report_file": "host-inventory.report.json",
+  "report_bytes": 2795,
+  "report_sha256": "a1584aa42a2cae18427975ddd6cc404a44a6c267436230e291d6e89ca755d803",
+  "private_source_receipt_sha256": "363a24b6751a27d315922483d4521867ed0baea3de8f95a241ace22e843bf590",
+  "executed_adapter_source": {
+    "commit": "aebb33e6f442656f26a616b02662528f0431f7d2",
+    "tree": "122aa7d16b737bff314c2bbb586e8994e3f6f76e",
+    "path": "scripts/tencent_tat_report.py",
+    "sha256": "72b384f9852453ad68c1a9161c7e4985e777136dce1730b9922f690a656b7eef"
+  },
+  "publication_preparation_base_commit": "0bb8e50cf56fbae27d1b76d8dd289e560af80893",
+  "TLS_verification": "existing_system_CA",
+  "redirects": false,
+  "automatic_invocation_retries": 0,
+  "COS_output": "empty_settings_and_no_output_upload",
+  "new_paid_resources": false,
+  "restoration_acceptance": false,
+  "metadata_coverage_verified": false,
+  "publication_excludes": [
+    "environment",
+    "credential_values",
+    "activation_file",
+    "raw_SDK_response_or_log",
+    "command_document",
+    "database_or_backup_payload"
+  ],
+  "coverage_limits": [
+    "Docker_image_ID_is_not_registry_RepoDigest_platform_package_version_or_source_provenance",
+    "running_or_health_is_not_application_or_restore_acceptance",
+    "no_database_catalog_role_extension_migration_or_business_data_read",
+    "no_backup_completion_readback_PITR_or_offhost_retention_verification",
+    "no_effective_account_policy_or_other_resource_isolation_probe",
+    "one_successful_on_demand_path_does_not_certify_future_environment_state_continuity"
+  ]
+}

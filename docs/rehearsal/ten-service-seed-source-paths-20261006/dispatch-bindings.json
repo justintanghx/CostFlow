@@ -1,0 +1,28 @@
+{
+  "schema": "costflow.ten_service_dispatch_binding.v1",
+  "checked_at": "2026-10-06T00:59:33.958800+00:00",
+  "repository": "justintanghx/CostFlow",
+  "workflow": ".github/workflows/ten-service-cloud-rehearsal.yml",
+  "workflow_ref": "prep/cloud-ten-seed-code-20261006",
+  "remote_ref_head": "d3c2f9abbfc8384acfd8015b54c6de7be42ce8cd",
+  "remote_ref_head_equals_construction_sha": true,
+  "construction_tree": "c13278d8bac7306db4351928152447668b38c17c",
+  "inputs": {
+    "construction_sha": "d3c2f9abbfc8384acfd8015b54c6de7be42ce8cd",
+    "source_sha": "7734008073f6f17ae635a41310136186648213df",
+    "source_tree": "ec30963b7642064ab25d2e981066a370d016566d"
+  },
+  "sdk_unused_source_tuple": [
+    "7734008073f6f17ae635a41310136186648213df",
+    "ec30963b7642064ab25d2e981066a370d016566d"
+  ],
+  "workflow_sha256": "c5768603ca46a399dfbdb565b737646b781883d607c4e7081d34e7da3fe5f4c7",
+  "embedded_workflow_python_blocks_compiled": 5,
+  "documentation_ref": "prep/cloud-ten-seed-source-paths-20261006",
+  "documentation_ref_role": "Evidence only; use workflow_ref above for execution",
+  "remaining_workflow_inputs": "Retain the owner-reviewed fresh budget evidence and allowance inputs; this identity record does not supply or renew them.",
+  "code_ref_publication": "New normal preparation branch at exact K; no previous ref moved or force-pushed",
+  "actions_dispatched": 0,
+  "integration_or_main_modified": false,
+  "integration_merge_required_for_directed_preparation_validation": false
+}

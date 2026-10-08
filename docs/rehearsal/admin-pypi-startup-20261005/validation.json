@@ -1,0 +1,431 @@
+{
+  "schema": "costflow.admin-pypi-startup.v1",
+  "status": "failed",
+  "source_commit": "dbc01f706673e2bd5e3aa99bd816a2b11e006776",
+  "source_tree": "2a438690f3c4bba38fa9f12c31c7b7a09f4e9794",
+  "branch": "prep/admin-pypi-startup-20261005",
+  "run_id": "admin-pypi-ea59b8e7f3db4b288fe81918f00e6b3a",
+  "output": "/workspace/costflow-admin-pypi-20261005-mdbmtppz",
+  "incremental_spending": 0,
+  "baseline": {
+    "images": [
+      "sha256:4292a4659d2a2f4727a87965f471a91eee916d2613db6cf32b7cb4fb0868e069",
+      "sha256:6769dc3a703c719c1d2756bda113659be28ae16cf0da58dd5fd823d6b9a050ea",
+      "sha256:9ad4e905a4b6d0906910e362f496e359b69498aa74ff1180b812d2b493dc8111",
+      "sha256:cf0d1fdb2f10dac566e4d919f038aadd991711b149534893e33b34c9152dc2fa",
+      "sha256:e8df6c74f650ad385efe2e20103eca9b0ad50690fb3c63d49fa00762412bbf55",
+      "sha256:f5d14bcd5e0c590ecdb08b07284fb9470d3b94df5ee55da61964c3e88068fd1d"
+    ],
+    "containers": [],
+    "volumes": [],
+    "networks": [
+      "a9a20e4ef01a bridge",
+      "c3c1536815b2 none",
+      "eaf600180d35 host"
+    ]
+  },
+  "source_hashes": {
+    "app.py": "e5de7bc1c6b23696d4c9ee543b528fa819fbc65fa72fcf1ef7053ef09a2463d1",
+    "requirements.txt": "9dfee7d27d7dfe892158abb5f1bb793151559e20a3b10edc5a641b4a85e269cd"
+  },
+  "original_dockerfile_sha256": "57525b19ae5249b2527b9988269e44b8462d950b5d5b27870528214b2f11487c",
+  "adapted_dockerfile_sha256": "55e543d811138a54e519e3d2843c50d6f2531fd6fa8d4783ae37ef937d05896a",
+  "build_environment": {
+    "source_commit_unchanged": true,
+    "app_requirements_byte_equal": true,
+    "default_index": "https://pypi.org/simple",
+    "pip_automatic_retries": 0,
+    "existing_daemon_proxy_reused_without_changes": true,
+    "existing_host_public_ca_sha256": "43e169bf3454bc74c12d3df8c1403f0b4e7da135bf5959f8ab31eb634896bf73",
+    "ca_certificates": 154,
+    "ca_private_key_material": false,
+    "hostname_chain_verification_enabled": true,
+    "global_trust_or_proxy_policy_changed": false,
+    "saved_environment_changed": false,
+    "dockerfile_byte_equivalence_claimed": false,
+    "legacy_builder": "same previous local backend, selected per CLI invocation; no daemon/builder provisioning"
+  },
+  "limits": {
+    "build_memory_mib": 1024,
+    "build_cpus": 1,
+    "build_deadline_seconds": 600,
+    "controller_deadline_seconds": 840,
+    "disk_growth_budget_bytes": 4294967296,
+    "disk_reserve_bytes": 8589934592,
+    "container_memory_mib": 192,
+    "container_cpus": 0.5,
+    "container_pids": 128,
+    "runtime_tmpfs_mib": 16,
+    "runtime_deadline_seconds": 90,
+    "runtime_kill_grace_seconds": 5
+  },
+  "resource_samples": [
+    {
+      "stage": "preflight",
+      "root_available_bytes": 21814677504,
+      "cgroup_memory_current_bytes": 4860583936
+    },
+    {
+      "stage": "single_official_pypi_build",
+      "root_available_bytes": 21814677504,
+      "cgroup_memory_current_bytes": 4860583936
+    },
+    {
+      "stage": "single_official_pypi_build",
+      "root_available_bytes": 21814382592,
+      "cgroup_memory_current_bytes": 4863770624
+    },
+    {
+      "stage": "single_official_pypi_build",
+      "root_available_bytes": 21814382592,
+      "cgroup_memory_current_bytes": 4864028672
+    },
+    {
+      "stage": "single_official_pypi_build",
+      "root_available_bytes": 21814362112,
+      "cgroup_memory_current_bytes": 4864028672
+    },
+    {
+      "stage": "single_official_pypi_build",
+      "root_available_bytes": 21814349824,
+      "cgroup_memory_current_bytes": 4864086016
+    },
+    {
+      "stage": "single_official_pypi_build",
+      "root_available_bytes": 21814366208,
+      "cgroup_memory_current_bytes": 4864331776
+    },
+    {
+      "stage": "single_official_pypi_build",
+      "root_available_bytes": 21801680896,
+      "cgroup_memory_current_bytes": 4878528512
+    },
+    {
+      "stage": "single_official_pypi_build",
+      "root_available_bytes": 21778116608,
+      "cgroup_memory_current_bytes": 4902842368
+    },
+    {
+      "stage": "single_official_pypi_build",
+      "root_available_bytes": 21742198784,
+      "cgroup_memory_current_bytes": 4950470656
+    },
+    {
+      "stage": "single_official_pypi_build",
+      "root_available_bytes": 21708406784,
+      "cgroup_memory_current_bytes": 4986970112
+    },
+    {
+      "stage": "single_official_pypi_build",
+      "root_available_bytes": 21691650048,
+      "cgroup_memory_current_bytes": 5005922304
+    },
+    {
+      "stage": "single_official_pypi_build",
+      "root_available_bytes": 21682483200,
+      "cgroup_memory_current_bytes": 5017473024
+    },
+    {
+      "stage": "single_official_pypi_build",
+      "root_available_bytes": 21621727232,
+      "cgroup_memory_current_bytes": 5084446720
+    },
+    {
+      "stage": "single_official_pypi_build",
+      "root_available_bytes": 21542621184,
+      "cgroup_memory_current_bytes": 5171638272
+    },
+    {
+      "stage": "single_official_pypi_build",
+      "root_available_bytes": 21518651392,
+      "cgroup_memory_current_bytes": 5201625088
+    },
+    {
+      "stage": "single_official_pypi_build",
+      "root_available_bytes": 21498888192,
+      "cgroup_memory_current_bytes": 5222658048
+    },
+    {
+      "stage": "single_official_pypi_build",
+      "root_available_bytes": 21419900928,
+      "cgroup_memory_current_bytes": 5307252736
+    },
+    {
+      "stage": "single_official_pypi_build",
+      "root_available_bytes": 21305204736,
+      "cgroup_memory_current_bytes": 5434155008
+    },
+    {
+      "stage": "single_official_pypi_build",
+      "root_available_bytes": 21219749888,
+      "cgroup_memory_current_bytes": 5531320320
+    },
+    {
+      "stage": "single_official_pypi_build",
+      "root_available_bytes": 21119168512,
+      "cgroup_memory_current_bytes": 5642776576
+    },
+    {
+      "stage": "single_official_pypi_build",
+      "root_available_bytes": 21032747008,
+      "cgroup_memory_current_bytes": 5744807936
+    },
+    {
+      "stage": "single_official_pypi_build",
+      "root_available_bytes": 21114646528,
+      "cgroup_memory_current_bytes": 5650354176
+    },
+    {
+      "stage": "single_official_pypi_build",
+      "root_available_bytes": 21254533120,
+      "cgroup_memory_current_bytes": 5499170816
+    },
+    {
+      "stage": "single_official_pypi_build",
+      "root_available_bytes": 21255819264,
+      "cgroup_memory_current_bytes": 5490802688
+    },
+    {
+      "stage": "single_official_pypi_build",
+      "root_available_bytes": 21126942720,
+      "cgroup_memory_current_bytes": 5632184320
+    },
+    {
+      "stage": "single_official_pypi_build",
+      "root_available_bytes": 21088653312,
+      "cgroup_memory_current_bytes": 5682241536
+    },
+    {
+      "stage": "single_official_pypi_build",
+      "root_available_bytes": 21017837568,
+      "cgroup_memory_current_bytes": 5760155648
+    },
+    {
+      "stage": "single_official_pypi_build",
+      "root_available_bytes": 20985794560,
+      "cgroup_memory_current_bytes": 5799563264
+    },
+    {
+      "stage": "single_official_pypi_build",
+      "root_available_bytes": 21176946688,
+      "cgroup_memory_current_bytes": 5587709952
+    },
+    {
+      "stage": "single_official_pypi_build",
+      "root_available_bytes": 21114605568,
+      "cgroup_memory_current_bytes": 5650444288
+    },
+    {
+      "stage": "single_official_pypi_build",
+      "root_available_bytes": 20992262144,
+      "cgroup_memory_current_bytes": 5790302208
+    },
+    {
+      "stage": "single_official_pypi_build",
+      "root_available_bytes": 20984381440,
+      "cgroup_memory_current_bytes": 5801562112
+    },
+    {
+      "stage": "single_official_pypi_build",
+      "root_available_bytes": 21113929728,
+      "cgroup_memory_current_bytes": 5654941696
+    },
+    {
+      "stage": "single_official_pypi_build",
+      "root_available_bytes": 20983783424,
+      "cgroup_memory_current_bytes": 5793976320
+    },
+    {
+      "stage": "single_official_pypi_build",
+      "root_available_bytes": 20893974528,
+      "cgroup_memory_current_bytes": 5888786432
+    },
+    {
+      "stage": "single_official_pypi_build",
+      "root_available_bytes": 20854120448,
+      "cgroup_memory_current_bytes": 5940674560
+    },
+    {
+      "stage": "single_official_pypi_build",
+      "root_available_bytes": 20733337600,
+      "cgroup_memory_current_bytes": 6076182528
+    },
+    {
+      "stage": "single_official_pypi_build",
+      "root_available_bytes": 21033435136,
+      "cgroup_memory_current_bytes": 5758726144
+    },
+    {
+      "stage": "single_official_pypi_build",
+      "root_available_bytes": 20987936768,
+      "cgroup_memory_current_bytes": 5788217344
+    },
+    {
+      "stage": "single_official_pypi_build",
+      "root_available_bytes": 20888219648,
+      "cgroup_memory_current_bytes": 5904551936
+    },
+    {
+      "stage": "single_official_pypi_build",
+      "root_available_bytes": 20853653504,
+      "cgroup_memory_current_bytes": 5947260928
+    },
+    {
+      "stage": "single_official_pypi_build",
+      "root_available_bytes": 20853653504,
+      "cgroup_memory_current_bytes": 5947260928
+    },
+    {
+      "stage": "single_official_pypi_build",
+      "root_available_bytes": 20965756928,
+      "cgroup_memory_current_bytes": 5822443520
+    },
+    {
+      "stage": "single_official_pypi_build",
+      "root_available_bytes": 20840804352,
+      "cgroup_memory_current_bytes": 5951586304
+    },
+    {
+      "stage": "single_official_pypi_build",
+      "root_available_bytes": 20744273920,
+      "cgroup_memory_current_bytes": 6056239104
+    },
+    {
+      "stage": "single_official_pypi_build",
+      "root_available_bytes": 20723105792,
+      "cgroup_memory_current_bytes": 6090891264
+    },
+    {
+      "stage": "single_official_pypi_build",
+      "root_available_bytes": 20721827840,
+      "cgroup_memory_current_bytes": 6100426752
+    },
+    {
+      "stage": "single_official_pypi_build",
+      "root_available_bytes": 20719972352,
+      "cgroup_memory_current_bytes": 6112636928
+    },
+    {
+      "stage": "single_official_pypi_build",
+      "root_available_bytes": 20718342144,
+      "cgroup_memory_current_bytes": 6117785600
+    },
+    {
+      "stage": "single_official_pypi_build",
+      "root_available_bytes": 20716679168,
+      "cgroup_memory_current_bytes": 6125649920
+    },
+    {
+      "stage": "single_official_pypi_build",
+      "root_available_bytes": 20715024384,
+      "cgroup_memory_current_bytes": 6135025664
+    },
+    {
+      "stage": "single_official_pypi_build",
+      "root_available_bytes": 20713975808,
+      "cgroup_memory_current_bytes": 6138281984
+    },
+    {
+      "stage": "cleaned",
+      "root_available_bytes": 21814669312,
+      "cgroup_memory_current_bytes": 4884787200
+    }
+  ],
+  "expires": "2026-10-12",
+  "build_attempts": 1,
+  "build_exit_code": 1,
+  "failed_stage": "single_official_pypi_build",
+  "error": "single_admin_build_failed",
+  "clean_after": true,
+  "cleanup": {
+    "container_ids": [],
+    "reviewed_image_ids": [
+      "sha256:b43109e8af17e96278a7dfcaa4c7dfb77ece3293331c2eab64f5a05866dcf8ce",
+      "sha256:508dc44abd589fb7f825f57529b27b9aa29d1c10529903dfdd6f4f91183f0f0a",
+      "sha256:92638a7dce8ba5718b0afb98ebaf2adc79012c43f1f88d2c86a161276539b903",
+      "sha256:df63f5f6020e5266189b924d097a42252821cd2bbe59feee8efc40956dcc1187",
+      "sha256:62cf58bd2a05399c2f5dfe7a0640de7af3c428816af77ffbd80d55d8fb5fde4e",
+      "sha256:414a398990af718f018ff9c23cea0e7489b7986eb54f2b1d7cc874c99ebc7364"
+    ],
+    "baseline_inventory_restored": true,
+    "after": {
+      "images": [
+        "sha256:4292a4659d2a2f4727a87965f471a91eee916d2613db6cf32b7cb4fb0868e069",
+        "sha256:6769dc3a703c719c1d2756bda113659be28ae16cf0da58dd5fd823d6b9a050ea",
+        "sha256:9ad4e905a4b6d0906910e362f496e359b69498aa74ff1180b812d2b493dc8111",
+        "sha256:cf0d1fdb2f10dac566e4d919f038aadd991711b149534893e33b34c9152dc2fa",
+        "sha256:e8df6c74f650ad385efe2e20103eca9b0ad50690fb3c63d49fa00762412bbf55",
+        "sha256:f5d14bcd5e0c590ecdb08b07284fb9470d3b94df5ee55da61964c3e88068fd1d"
+      ],
+      "containers": [],
+      "volumes": [],
+      "networks": [
+        "a9a20e4ef01a bridge",
+        "c3c1536815b2 none",
+        "eaf600180d35 host"
+      ]
+    }
+  },
+  "classification": "one bounded official-source Admin build failed before package installation; no startup qualification",
+  "ready": false,
+  "execution_supported": false,
+  "admin_image_built": false,
+  "admin_process_started": false,
+  "health_probe_run": false,
+  "official_pypi_access_qualified": false,
+  "tool_approval_rejection_observed": false,
+  "specific_network_policy_denial_observed": false,
+  "action_target": {
+    "action": "one legacy Docker Admin build, including default official pip installation",
+    "source_commit": "dbc01f706673e2bd5e3aa99bd816a2b11e006776",
+    "base_reference": "python:3.12-slim",
+    "base_repository_digest": "python@sha256:02108f5d322dd89f1c9e552442c25acb0543dfdbc455693a5599624f20d9155d",
+    "base_pull_succeeded": true,
+    "package_index_intended": "https://pypi.org/simple",
+    "planned_first_package_path": "/simple/fastapi/",
+    "package": "fastapi==0.115.6"
+  },
+  "failure_analysis": {
+    "observed_message": "Could not find a version that satisfies fastapi==0.115.6 (from versions: none); No matching distribution found",
+    "underlying_http_status": null,
+    "dns_tls_proxy_or_index_response_reason": null,
+    "reason": "not captured by normal pip verbosity with zero retries; insufficient to infer package absence, host denial or policy approval",
+    "tool_call_started_normally": true,
+    "one_build_exit_code": 1,
+    "operator_retries": 0,
+    "fallback_or_alternate_request": false,
+    "old_tsinghua_denial_retried": false,
+    "next_diagnostic_if_separately_requested": "same exact official-source build with PIP_VERBOSE=1 and PIP_RETRIES=0; preserve HTTP/proxy/DNS/TLS failure before deciding any configuration action"
+  },
+  "resource_summary": {
+    "sample_count": 54,
+    "min_root_available_bytes": 20713975808,
+    "max_cgroup_memory_current_bytes": 6138281984,
+    "root_disk_growth_peak_bytes": 1100701696,
+    "runtime_resource_limits_planned_not_executed": true
+  },
+  "boundaries": {
+    "source_dockerfile_app_requirements_changed": false,
+    "network_proxy_domain_ca_configuration_changed": false,
+    "new_account_key_grant_resource": false,
+    "production_or_external_auth_info": false,
+    "ci_activation": false,
+    "new_spend": 0,
+    "supabase_pull_attempts": 0,
+    "saved_e7_python3137_changed": false
+  },
+  "private_hashes": {
+    "owned-resource-journal.json": "09f4e2ec2e6411007954d7be71bd9669f4c587161e982ac1e342830aeac36433",
+    "build.log": "33a8d1c7f45b96bc713cac44143e15f15d556d23cb7b1e4007bb58de5801e0bc",
+    "result.json": "4da22306d6b18260b379bec786a98fe206fbdb77c8af22ef398ee8e319cc353d",
+    "literal-cleanup-manifest.json": "dcc8dfb427e15a61c9fd2769ba943067b061729e881f81ac3ea26a402b0c2c2c",
+    "build-environment.patch": "6334337a009f7bd2e9c2ca497968675a58a81db0d85715b9d6419e333b80d056"
+  },
+  "context_hashes": {
+    ".existing-public-build-ca.crt": "43e169bf3454bc74c12d3df8c1403f0b4e7da135bf5959f8ab31eb634896bf73",
+    "requirements.txt": "9dfee7d27d7dfe892158abb5f1bb793151559e20a3b10edc5a641b4a85e269cd",
+    "Dockerfile": "55e543d811138a54e519e3d2843c50d6f2531fd6fa8d4783ae37ef937d05896a",
+    "app.py": "e5de7bc1c6b23696d4c9ee543b528fa819fbc65fa72fcf1ef7053ef09a2463d1"
+  },
+  "private_controller_sha256": "d1e548462236b4092b75a1e1824f782bbd5df49acfcfc82e93cc7894bb5ffc09"
+}

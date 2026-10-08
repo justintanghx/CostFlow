@@ -1,0 +1,28 @@
+{
+  "python": "3.13.7",
+  "platform": "linux",
+  "required_python": "3.13.7",
+  "lock_sha256": {
+    "cloud-build.lock": "bf8824b83da90e76b9bd4854d756d08ba3e85f934ffe13ca9ae529e83d500002",
+    "cloud-dev.lock": "f9b3e560dcd1f62a1ddde8c8f61447a1dd33944b3c9725b8a3e249fa19163477"
+  },
+  "source_content_sha256": "801c091d3774b1f57872b2cd76916e2438a30625e3249a5dddef56f0fd2d517b",
+  "source_file_count": 1533,
+  "scripts_sha256": {
+    "cloud_dev.py": "92cede8230cf52a05517a7655963fe6d7c1fd568c1dcb789c0f384af60ff544b",
+    "cloud_workload.py": "06ad6bf4a5e802712854e2ca290615006a8fb19580478fe5a6e4395a6572fe94"
+  },
+  "head": "8828682c4dae3fe5e969755628ccfd0b459d4369",
+  "dirty": true,
+  "packages": {
+    "psycopg": "3.2.3",
+    "psycopg-pool": "3.3.3",
+    "fastapi": "0.115.6",
+    "starlette": "0.41.3",
+    "anyio": "4.15.1",
+    "pytest": "9.1.1"
+  },
+  "release_qualified": false,
+  "command": "workload",
+  "postgres_version": "PostgreSQL 17.11 (Debian 17.11-0+deb13u1) on x86_64-pc-linux-gnu, compiled by gcc (Debian 14.2.0-19) 14.2.0, 64-bit"
+}

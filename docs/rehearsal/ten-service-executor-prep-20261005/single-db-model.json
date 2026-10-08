@@ -1,0 +1,68 @@
+{
+  "combined_pgdata_peak_bytes": null,
+  "decoded_bytes": null,
+  "decoded_length_inferred_from_object": false,
+  "deployment_floors_used_as_restore_gate": false,
+  "evidence_kind": "offline_arithmetic_model_historical_host_numbers_unapproved_reserve_choices",
+  "execution_performed": false,
+  "images_must_already_be_cached": true,
+  "maximum_decoded_bytes": 4294967296,
+  "metadata_sha256": "de44fa1c52b79b5fe12dc09f7fca8ddaa5e5fe8f5b6f23ea232281ba483bf9a9",
+  "mode": "offline_resource_worksheet",
+  "observed_resource_numbers_fresh": false,
+  "pgdata_components": {
+    "heap_bytes": null,
+    "index_bytes": null,
+    "temp_bytes": null,
+    "wal_bytes": null
+  },
+  "pgdata_tmpfs_cap_bytes": 268435456,
+  "phases": {
+    "decode_existing_private_source": {
+      "additional_memory_peak_bytes": 402653184,
+      "additional_root_peak_bytes": 4299161600,
+      "fits_observed_memory": true,
+      "fits_observed_root": true,
+      "memory_required_with_production_reserve_bytes": 1476395008,
+      "root_required_with_production_reserve_bytes": 12889096192
+    },
+    "restore_one_db_and_read_only_oracles": {
+      "additional_memory_peak_bytes": 671088640,
+      "additional_root_peak_bytes": 4299161600,
+      "fits_observed_memory": true,
+      "fits_observed_root": true,
+      "memory_required_with_production_reserve_bytes": 1744830464,
+      "root_required_with_production_reserve_bytes": 12889096192
+    },
+    "retrieve_if_separately_authorized": {
+      "additional_memory_peak_bytes": 134217728,
+      "additional_root_peak_bytes": 4194304,
+      "fits_observed_memory": true,
+      "fits_observed_root": true,
+      "memory_required_with_production_reserve_bytes": 1207959552,
+      "root_required_with_production_reserve_bytes": 8594128896
+    }
+  },
+  "postgres_cgroup_cap_bytes": 536870912,
+  "remaining_authority": [
+    "exact_source_custody_and_format",
+    "existing_private_target_and_local_dump_read",
+    "current_single_db_owner_decision_and_precheck",
+    "exact_image_startup_and_controller_loss_cleanup",
+    "coverage_and_independent_restore_oracles"
+  ],
+  "resident_source_counted_as_additional_disk": false,
+  "resource_blockers": [
+    "fresh_owner_resource_observation_required",
+    "decoded_length_unmeasured",
+    "heap_wal_index_temp_peaks_unmeasured"
+  ],
+  "restore_admitted": false,
+  "schema": "costflow.single_db_resource_plan.v1",
+  "selected_zero_swap_floor_is_approved": false,
+  "source_added_to_root_bytes": 0,
+  "source_object_bytes": 174699150,
+  "tmpfs_counted_as_root_disk": false,
+  "tmpfs_is_inside_postgres_cap": true,
+  "transfer_performed": false
+}

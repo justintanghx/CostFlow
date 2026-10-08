@@ -894,14 +894,21 @@ def test_httpx_adapter_streams_bundle_without_read_or_json_and_fetches_preferenc
         tokens[0] = "renewed-token"
         return tokens[0]
 
-    class Stream(httpx.SyncByteStream):
+    class Stream(httpx.SyncByteStream, httpx.AsyncByteStream):
         def __iter__(self):
             for offset in range(0, len(encoded), 11):
                 yield encoded[offset:offset + 11]
 
+        async def __aiter__(self):
+            for chunk in self:
+                yield chunk
+
     class Response(httpx.Response):
         def read(self):
             raise AssertionError("full response read")
+
+        async def aread(self):
+            raise AssertionError("full response async read")
 
         def json(self, **kwargs):
             raise AssertionError("full response json")
@@ -926,12 +933,20 @@ def test_httpx_adapter_streams_bundle_without_read_or_json_and_fetches_preferenc
         from costflow.services.cloud_runtime import VerifiedSnapshotStore, build_cloud_runtime
 
         client_type = httpx.Client
+        async_client_type = httpx.AsyncClient
 
         def client_factory(**kwargs):
             assert kwargs["trust_env"] is False
             return client_type(transport=httpx.MockTransport(handler), **kwargs)
 
+        def async_client_factory(**kwargs):
+            assert kwargs["trust_env"] is False
+            return async_client_type(transport=httpx.MockTransport(handler), **kwargs)
+
         monkeypatch.setattr(httpx, "Client", client_factory)
+        # Factory snapshot reads own an async transport for cancellation. Keep
+        # those requests on the same strict mock as the legacy sync client.
+        monkeypatch.setattr(httpx, "AsyncClient", async_client_factory)
         cloud = SimpleNamespace(is_session_ready=True, current_user_id=lambda: "u1",
             session_id=lambda: "s1", _access_token=lambda: tokens[0], refresh_access_token=renew)
         runtime = build_cloud_runtime(None, cloud, base_url="https://test", verify=False,

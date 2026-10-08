@@ -37,6 +37,10 @@ def _real_bash_command(*arguments: str) -> list[str]:
     return [*prefix, *arguments]
 
 
+SHIPPING_RELEASE = deploy.release_226_tail.RELEASE_VERSION
+FEED_PREVIOUS_RELEASE = deploy.release_226_tail.PREVIOUS_VERSION
+
+
 CURRENT_IMAGE = "sha256:" + "a" * 64
 ROLLBACK_IMAGE = "sha256:" + "b" * 64
 CANDIDATE_IMAGE = "sha256:" + "c" * 64
@@ -176,9 +180,9 @@ def test_long_ssh_command_reaches_real_shell_through_binary_stdin(monkeypatch):
 
 
 def _successor_binding(tmp_path: Path) -> dict[str, str]:
-    archive = tmp_path / "CostFlow-2.4.0-source.zip"
+    archive = tmp_path / f"CostFlow-{SHIPPING_RELEASE}-source.zip"
     if not archive.exists():
-        archive.write_bytes(b"exact 2.4.0 source")
+        archive.write_bytes(f"exact {SHIPPING_RELEASE} source".encode())
     return {
         "commit": "a" * 40,
         "tree": "b" * 40,
@@ -204,7 +208,7 @@ def _successor_floor_chain(tmp_path: Path) -> dict[str, object]:
             "asset_set_sha256": SUCCESSOR_ASSET_SET_SHA256,
             "feed": {"sha256": "b" * 64},
         },
-        "feed_receipt": {"feed_readback": {"release_version": "2.4.0"}},
+        "feed_receipt": {"feed_readback": {"release_version": SHIPPING_RELEASE}},
         "feed_descriptor": {
             "path": str((tmp_path / "feed-readback.json").resolve()),
             "bytes": 1,
@@ -238,21 +242,21 @@ def _strict_product_recovery_floor_files(tmp_path: Path) -> dict[str, object]:
     binding = _successor_binding(tmp_path)
     gate = tmp_path / "full-gate.json"
     gate.write_text('{"terminal_status":"passed"}\n', encoding="utf-8")
-    baseline_bytes = _package_bytes(b"baseline-full-2.3.4")
-    full_bytes = _package_bytes(b"full-package-2.4.0")
-    delta_bytes = b"delta-package-2.4.0"
+    baseline_bytes = _package_bytes(f"baseline-full-{FEED_PREVIOUS_RELEASE}".encode())
+    full_bytes = _package_bytes(f"full-package-{SHIPPING_RELEASE}".encode())
+    delta_bytes = f"delta-package-{SHIPPING_RELEASE}".encode()
     baseline_remote_name = (
-        f"CostFlow-2.3.4-{hashlib.sha256(baseline_bytes).hexdigest()[:12]}-full.nupkg"
+        f"CostFlow-{FEED_PREVIOUS_RELEASE}-{hashlib.sha256(baseline_bytes).hexdigest()[:12]}-full.nupkg"
     )
     full_name = (
-        f"CostFlow-2.4.0-{hashlib.sha256(full_bytes).hexdigest()[:12]}-full.nupkg"
+        f"CostFlow-{SHIPPING_RELEASE}-{hashlib.sha256(full_bytes).hexdigest()[:12]}-full.nupkg"
     )
     delta_name = (
-        f"CostFlow-2.4.0-{hashlib.sha256(delta_bytes).hexdigest()[:12]}-delta.nupkg"
+        f"CostFlow-{SHIPPING_RELEASE}-{hashlib.sha256(delta_bytes).hexdigest()[:12]}-delta.nupkg"
     )
     previous_rows = [
         _release_feed_row(
-            version="2.3.4",
+            version=FEED_PREVIOUS_RELEASE,
             package_type="Full",
             name=baseline_remote_name,
             content=baseline_bytes,
@@ -265,13 +269,13 @@ def _strict_product_recovery_floor_files(tmp_path: Path) -> dict[str, object]:
     )
     feed_rows = [
         _release_feed_row(
-            version="2.4.0",
+            version=SHIPPING_RELEASE,
             package_type="Full",
             name=full_name,
             content=full_bytes,
         ),
         _release_feed_row(
-            version="2.4.0",
+            version=SHIPPING_RELEASE,
             package_type="Delta",
             name=delta_name,
             content=delta_bytes,
@@ -280,10 +284,10 @@ def _strict_product_recovery_floor_files(tmp_path: Path) -> dict[str, object]:
     ]
     feed_bytes = (json.dumps({"Assets": feed_rows}, separators=(",", ":")) + "\n").encode()
     asset_specs = [
-        ("setup", "CostFlow-win-Setup-2.4.0.exe", b"setup-2.4.0"),
-        ("portable", "CostFlow-win-Portable-2.4.0.zip", b"portable-2.4.0"),
-        ("full_setup", "CostFlow-Full-Setup-2.4.0.exe", b"full-setup-2.4.0"),
-        ("baseline_full_nupkg", "CostFlow-2.3.4-full.nupkg", baseline_bytes),
+        ("setup", f"CostFlow-win-Setup-{SHIPPING_RELEASE}.exe", f"setup-{SHIPPING_RELEASE}".encode()),
+        ("portable", f"CostFlow-win-Portable-{SHIPPING_RELEASE}.zip", f"portable-{SHIPPING_RELEASE}".encode()),
+        ("full_setup", f"CostFlow-Full-Setup-{SHIPPING_RELEASE}.exe", f"full-setup-{SHIPPING_RELEASE}".encode()),
+        ("baseline_full_nupkg", f"CostFlow-{FEED_PREVIOUS_RELEASE}-full.nupkg", baseline_bytes),
         ("full_nupkg", full_name, full_bytes),
         ("delta_nupkg", delta_name, delta_bytes),
         ("feed", "releases.win.json", feed_bytes),
@@ -300,13 +304,13 @@ def _strict_product_recovery_floor_files(tmp_path: Path) -> dict[str, object]:
                 "sha256": _sha256(path),
             }
         )
-    signed_path = tmp_path / "signed-build-2.4.0.json"
+    signed_path = tmp_path / f"signed-build-{SHIPPING_RELEASE}.json"
     signed_path.write_text(
         json.dumps(
             {
                 "schema": "costflow.product_recovery_signed_build.v1",
                 "ready": True,
-                "release_version": "2.4.0",
+                "release_version": SHIPPING_RELEASE,
                 "binding": binding,
                 "signer_thumbprint": "c" * 40,
                 "full_gate": {
@@ -329,8 +333,8 @@ def _strict_product_recovery_floor_files(tmp_path: Path) -> dict[str, object]:
     _signed, normalized_binding, _normalized_assets, asset_set_sha256 = (
         deploy.release_226_tail._validate_signed_build(signed_path)
     )
-    deploy_path = tmp_path / "deploy-2.4.0.json"
-    smoke_path = tmp_path / "smoke-2.4.0.json"
+    deploy_path = tmp_path / f"deploy-{SHIPPING_RELEASE}.json"
+    smoke_path = tmp_path / f"smoke-{SHIPPING_RELEASE}.json"
     for phase, path in (("deploy", deploy_path), ("smoke", smoke_path)):
         path.write_text(
             json.dumps(
@@ -338,22 +342,22 @@ def _strict_product_recovery_floor_files(tmp_path: Path) -> dict[str, object]:
                     "schema": f"costflow.product_recovery_{phase}.v1",
                     "ready": True,
                     "terminal_status": "passed",
-                    "release_version": "2.4.0",
+                    "release_version": SHIPPING_RELEASE,
                     "binding": normalized_binding,
                     "asset_set_sha256": asset_set_sha256,
                 }
             ),
             encoding="utf-8",
         )
-    baseline_path = tmp_path / "feed-baseline-2.4.0.json"
+    baseline_path = tmp_path / f"feed-baseline-{SHIPPING_RELEASE}.json"
     baseline_path.write_text(
         json.dumps(
             {
                 "schema": "costflow.product_recovery_feed_baseline.v1",
                 "ready": True,
                 "terminal_status": "passed",
-                "release_version": "2.4.0",
-                "previous_release_version": "2.3.4",
+                "release_version": SHIPPING_RELEASE,
+                "previous_release_version": FEED_PREVIOUS_RELEASE,
                 "binding": normalized_binding,
                 "asset_set_sha256": asset_set_sha256,
                 "destination": SUCCESSOR_DESTINATION,
@@ -375,7 +379,7 @@ def _strict_product_recovery_floor_files(tmp_path: Path) -> dict[str, object]:
         ),
         encoding="utf-8",
     )
-    prepared_path = tmp_path / "prepared-2.4.0.json"
+    prepared_path = tmp_path / f"prepared-{SHIPPING_RELEASE}.json"
     prepared = deploy.release_226_tail.prepare_promotion(
         signed_build_path=signed_path,
         deploy_path=deploy_path,
@@ -404,7 +408,7 @@ def _strict_product_recovery_floor_files(tmp_path: Path) -> dict[str, object]:
             }
         )
     feed_readback = readbacks[-1]
-    feed_receipt_path = tmp_path / "feed-readback-2.4.0.json"
+    feed_receipt_path = tmp_path / f"feed-readback-{SHIPPING_RELEASE}.json"
     feed_receipt_path.write_text(
         json.dumps(
             {
@@ -423,7 +427,7 @@ def _strict_product_recovery_floor_files(tmp_path: Path) -> dict[str, object]:
                         "target_feed_sha256": feed_readback["sha256"],
                     },
                 },
-                "release_version": "2.4.0",
+                "release_version": SHIPPING_RELEASE,
                 "binding": normalized_binding,
                 "asset_set_sha256": asset_set_sha256,
                 "prepared_manifest": deploy.release_226_tail._file_descriptor(
@@ -434,7 +438,7 @@ def _strict_product_recovery_floor_files(tmp_path: Path) -> dict[str, object]:
                 "upload_order": prepared["upload_order"],
                 "asset_readbacks": readbacks,
                 "feed_readback": {
-                    "release_version": "2.4.0",
+                    "release_version": SHIPPING_RELEASE,
                     **{
                         key: feed_readback[key]
                         for key in (
@@ -453,7 +457,7 @@ def _strict_product_recovery_floor_files(tmp_path: Path) -> dict[str, object]:
         ),
         encoding="utf-8",
     )
-    canary_path = tmp_path / "post-promotion-canary-2.4.0.json"
+    canary_path = tmp_path / f"post-promotion-canary-{SHIPPING_RELEASE}.json"
     canary_path.write_text(
         json.dumps(_shipping_canary_payload(tmp_path, prepared)),
         encoding="utf-8",
@@ -622,7 +626,7 @@ def test_successor_apply_cli_uses_signed_manifest_and_passes_release_version(
                 "--path",
                 str(tmp_path / "phase9.env"),
                 "--release-version",
-                "2.4.0",
+                SHIPPING_RELEASE,
                 "--target",
                 "prod",
                 "--apply",
@@ -658,7 +662,7 @@ def test_successor_apply_cli_uses_signed_manifest_and_passes_release_version(
     )
 
     payload = json.loads(report_path.read_text(encoding="utf-8"))
-    assert captured["release_version"] == "2.4.0"
+    assert captured["release_version"] == SHIPPING_RELEASE
     assert captured["expected_business_current_image_id"] == CURRENT_IMAGE
     assert captured["expected_business_image_id"] == CANDIDATE_IMAGE
     assert captured["expected_business_rollback_image_id"] == ROLLBACK_IMAGE
@@ -873,13 +877,13 @@ def test_product_recovery_backup_and_rollback_bind_the_successor_version(
     backup = _write_production_backup_evidence(
         tmp_path,
         binding=binding,
-        release_version="2.4.0",
+        release_version=SHIPPING_RELEASE,
     )
 
     loaded = deploy._load_production_prewrite_backup(
         backup,
         expected_binding=binding,
-        expected_release_version="2.4.0",
+        expected_release_version=SHIPPING_RELEASE,
     )
     assert loaded["binding"] == binding
     rollback = deploy._rollback_payload(
@@ -904,10 +908,10 @@ def test_product_recovery_backup_and_rollback_bind_the_successor_version(
                                "sha256": "d" * 64, "backup_path": "/srv/supabase/docker/.costflow-rollback/compose.before"}],
         },
         rollback_business_image_id="sha256:" + "d" * 64,
-        release_version="2.4.0",
+        release_version=SHIPPING_RELEASE,
         generated_at=datetime(2026, 9, 3, tzinfo=UTC),
     )
-    assert rollback["release_version"] == "2.4.0"
+    assert rollback["release_version"] == SHIPPING_RELEASE
     assert rollback["ready"] is False
     assert rollback["database_migrations"]["ordered_versions"] == [f"{n:03d}" for n in range(45, 87)]
     assert "restart kong" not in rollback["commands"]["restart_remote_shell"]
@@ -1306,21 +1310,30 @@ def test_deferred_apply_refuses_unqualified_migration_before_any_external_action
 
 
 def _candidate_contracts():
-    return deploy._migration_contracts("2.4.0", candidate_migration_profile=deploy.CANDIDATE_059_PROFILE)
+    # The helper is bound to the current signed release; its SQL remains the
+    # immutable 059-only profile, not the current shipping migration catalog.
+    contracts = deploy._migration_contracts(
+        deploy.release_226_tail.RELEASE_VERSION, candidate_migration_profile=deploy.CANDIDATE_059_PROFILE)
+    assert [item["version"] for item in contracts] == ["059"]
+    assert contracts[0]["ledger_sha256"] == deploy.CANDIDATE_059_SHA256
+    return contracts
 
 
 def test_current_shipping_requires_086_and_legacy_059_profile_stays_fixed(monkeypatch, tmp_path):
-    assert [item["version"] for item in deploy._migration_contracts("2.4.0")] == [f"{n:03d}" for n in range(45, 87)]
+    release = deploy.release_226_tail.RELEASE_VERSION
+    assert [item["version"] for item in deploy._migration_contracts(release)] == [f"{n:03d}" for n in range(45, 87)]
     contracts = _candidate_contracts()
     assert [item["version"] for item in contracts] == ["059"]
     assert contracts[0]["ledger_sha256"] == deploy.CANDIDATE_059_SHA256
-    deploy._validate_publication_mode_migrations({"BUSINESS_PROJECT_PUBLICATION_MODE": "deferred_v1"}, "2.4.0")
+    deploy._validate_publication_mode_migrations({"BUSINESS_PROJECT_PUBLICATION_MODE": "deferred_v1"}, release)
     with pytest.raises(RuntimeError, match="requires migration 086"):
         deploy._validate_publication_mode_migrations({"BUSINESS_PROJECT_PUBLICATION_MODE": "deferred_v1"},
-            "2.4.0", candidate_migration_profile=deploy.CANDIDATE_059_PROFILE)
-    for profile, release in (("arbitrary-060", "2.4.0"), (deploy.CANDIDATE_059_PROFILE, "2.2.2")):
-        with pytest.raises(ValueError, match="signed 2.4.0"):
-            deploy._migration_contracts(release, candidate_migration_profile=profile)
+            release, candidate_migration_profile=deploy.CANDIDATE_059_PROFILE)
+    for profile, invalid_release in (("arbitrary-060", release),
+                                     (deploy.CANDIDATE_059_PROFILE, "2.2.2"),
+                                     (deploy.CANDIDATE_059_PROFILE, "2.4.0")):
+        with pytest.raises(ValueError, match=f"signed {release}"):
+            deploy._migration_contracts(invalid_release, candidate_migration_profile=profile)
     directory = tmp_path / "business_api" / "sql"
     directory.mkdir(parents=True)
     member = directory / deploy.CANDIDATE_059_FILENAME
@@ -1461,7 +1474,7 @@ def test_candidate_rollback_binds_actual_previous_process_not_the_shipping_const
         preserved={"source_archive": "/srv/old.tar.gz", "source_sha256": "b" * 64, "timestamp": "20260909",
                    "root": "/srv/rollback", "env_backup": "/srv/rollback/env", "compose_backup": "/srv/rollback/compose",
                    "kong_backup": "/srv/rollback/kong"},
-        rollback_business_image_id=CURRENT_IMAGE, release_version="2.4.0", generated_at=datetime(2026, 9, 9, tzinfo=UTC),
+        rollback_business_image_id=CURRENT_IMAGE, release_version=SHIPPING_RELEASE, generated_at=datetime(2026, 9, 9, tzinfo=UTC),
         candidate_migration_profile=deploy.CANDIDATE_059_PROFILE)
     if drift:
         with pytest.raises(RuntimeError, match="verified previous process"):
@@ -1795,7 +1808,7 @@ def test_successor_floor_requires_post_promotion_canary_before_remote_access(
                 "--path",
                 str(env_path),
                 "--release-version",
-                "2.4.0",
+                SHIPPING_RELEASE,
                 "--promote-min-client-floor",
                 "--signed-build-manifest",
                 str(signed),
@@ -1955,7 +1968,7 @@ def test_successor_floor_rejects_feed_drift_before_any_network_or_environment_wr
             business_api_base_url="https://api.costflowx.com/business-api",
             production_deploy_gate=_loaded_gate_summary(),
             expected_business_image_id=CURRENT_IMAGE,
-            target_version="2.4.0",
+            target_version=SHIPPING_RELEASE,
             expected_current_version="2.3.4",
             signed_build_manifest_path=files["signed"],
             post_promotion_canary_path=files["canary"],
@@ -2003,7 +2016,7 @@ def test_successor_floor_rejects_canary_drift_before_any_network_or_environment_
             business_api_base_url="https://api.costflowx.com/business-api",
             production_deploy_gate=_loaded_gate_summary(),
             expected_business_image_id=CURRENT_IMAGE,
-            target_version="2.4.0",
+            target_version=SHIPPING_RELEASE,
             expected_current_version="2.3.4",
             signed_build_manifest_path=files["signed"],
             post_promotion_canary_path=files["canary"],
@@ -2185,9 +2198,9 @@ def test_min_client_floor_accepts_verified_successor_binding_and_checks_three_po
     remote_state = {
         "env": (
             f"COSTFLOW_BUSINESS_IMAGE={CURRENT_IMAGE}\n"
-            "MIN_CLIENT_VERSION=2.3.4\n"
+            f"MIN_CLIENT_VERSION={FEED_PREVIOUS_RELEASE}\n"
         ),
-        "container_floor": "2.3.4",
+        "container_floor": FEED_PREVIOUS_RELEASE,
     }
     events: list[str] = []
     ssh_commands: list[str] = []
@@ -2252,8 +2265,8 @@ def test_min_client_floor_accepts_verified_successor_binding_and_checks_three_po
         business_api_base_url="https://api.costflowx.com/business-api",
         production_deploy_gate=_loaded_gate_summary(),
         expected_business_image_id=CURRENT_IMAGE,
-        target_version="2.4.0",
-        expected_current_version="2.3.4",
+        target_version=SHIPPING_RELEASE,
+        expected_current_version=FEED_PREVIOUS_RELEASE,
         signed_build_manifest_path=tmp_path / "signed-build.json",
         post_promotion_canary_path=tmp_path / "post-promotion-canary.json",
         read_remote=read_remote,
@@ -2267,13 +2280,13 @@ def test_min_client_floor_accepts_verified_successor_binding_and_checks_three_po
     assert events.index("read-env") < first_write
     assert events.index("read-container-floor") < first_write
     assert events.index("read-public-floor") < first_write
-    assert report["release_version"] == "2.4.0"
+    assert report["release_version"] == SHIPPING_RELEASE
     assert report["schema"] == "costflow.product_recovery_floor.v1"
     assert report["binding"] == binding
     assert report["asset_set_sha256"] == SUCCESSOR_ASSET_SET_SHA256
-    assert report["min_client_floor"]["before"] == "2.3.4"
-    assert report["min_client_floor"]["requested"] == "2.4.0"
-    assert report["container_env_readback"] == "2.4.0"
+    assert report["min_client_floor"]["before"] == FEED_PREVIOUS_RELEASE
+    assert report["min_client_floor"]["requested"] == SHIPPING_RELEASE
+    assert report["container_env_readback"] == SHIPPING_RELEASE
     compose_commands = [command for command in ssh_commands if "docker compose" in command]
     assert compose_commands
     for command in compose_commands:
@@ -2343,7 +2356,7 @@ def test_min_client_floor_refuses_any_prechange_readback_mismatch_before_write(
             business_api_base_url="https://api.costflowx.com/business-api",
             production_deploy_gate=_loaded_gate_summary(),
             expected_business_image_id=CURRENT_IMAGE,
-            target_version="2.4.0",
+            target_version=SHIPPING_RELEASE,
             expected_current_version="2.3.4",
             signed_build_manifest_path=tmp_path / "signed-build.json",
             post_promotion_canary_path=tmp_path / "post-promotion-canary.json",
@@ -2492,7 +2505,7 @@ def test_min_client_floor_fails_closed_when_any_rollback_readback_is_not_restore
     def read_remote(_values, _path):
         if failed_restore_point == "remote_env" and remote_state["restarts"] == 2:
             return remote_state["env"].replace(
-                "MIN_CLIENT_VERSION=2.3.4", "MIN_CLIENT_VERSION=2.4.0"
+                "MIN_CLIENT_VERSION=2.3.4", f"MIN_CLIENT_VERSION={SHIPPING_RELEASE}"
             )
         return remote_state["env"]
 
@@ -2528,7 +2541,7 @@ def test_min_client_floor_fails_closed_when_any_rollback_readback_is_not_restore
             stdout = ""
         elif "printenv MIN_CLIENT_VERSION" in command:
             if failed_restore_point == "container" and remote_state["restarts"] == 2:
-                stdout = "2.4.0\n"
+                stdout = SHIPPING_RELEASE + "\n"
             else:
                 stdout = remote_state["container_floor"] + "\n"
         elif "printenv BUSINESS_API_TRUSTED_PROXY_IPS" in command:
@@ -2542,7 +2555,7 @@ def test_min_client_floor_fails_closed_when_any_rollback_readback_is_not_restore
         if remote_state["public_reads"] == 2:
             return "readback-failure"
         if failed_restore_point == "business_api" and remote_state["public_reads"] == 3:
-            return "2.4.0"
+            return SHIPPING_RELEASE
         return "2.3.4"
 
     with pytest.raises(RuntimeError, match=expected_error):
@@ -2558,7 +2571,7 @@ def test_min_client_floor_fails_closed_when_any_rollback_readback_is_not_restore
             business_api_base_url="https://api.costflowx.com/business-api",
             production_deploy_gate=_loaded_gate_summary(),
             expected_business_image_id=CURRENT_IMAGE,
-            target_version="2.4.0",
+            target_version=SHIPPING_RELEASE,
             expected_current_version="2.3.4",
             signed_build_manifest_path=tmp_path / "signed-build.json",
             post_promotion_canary_path=tmp_path / "post-promotion-canary.json",
@@ -2653,7 +2666,7 @@ def test_release_source_binding_requires_clean_exact_checkout_and_archive(
         (True, True, "reopen-denied"),
     ],
 )
-@pytest.mark.parametrize("release_version", ["2.2.2", "2.4.0"])
+@pytest.mark.parametrize("release_version", ["2.2.2", SHIPPING_RELEASE])
 @pytest.mark.gate_b
 def test_deploy_prebuilt_restart_and_readback_are_all_required(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, with_chain: bool, post_log_rotated: bool,
@@ -2856,7 +2869,7 @@ sudo() {
         assert plan["database_recovery"]["public_entry_reopened"] is False
         commands.append("checkpoint:durable")
 
-    maintenance = {"on_database_prepared": checkpoint} if release_version == "2.4.0" else {}
+    maintenance = {"on_database_prepared": checkpoint} if release_version == SHIPPING_RELEASE else {}
     if candidate_profile:
         maintenance["candidate_migration_profile"] = candidate_profile
     if sudo_only_stage == "reopen-denied":
@@ -2875,7 +2888,7 @@ sudo() {
                 deploy._restore_upgrade_maintenance({}, plan, {})
             assert len(commands) == before
             return
-    migration_stage = "migration:apply-045-086" if release_version == "2.4.0" else "migration:apply-042-044"
+    migration_stage = "migration:apply-045-086" if release_version == SHIPPING_RELEASE else "migration:apply-042-044"
     if candidate_profile:
         migration_stage = "migration:apply-candidate-059"
     if sudo_only_stage == "apply-denied":
@@ -2887,7 +2900,7 @@ sudo() {
             )
         assert migration_roles == ["supabase_admin"]
         assert not any(" up -d " in command or " restart " in command for command in commands)
-        assert any(" stop " in command for command in commands) == (release_version == "2.4.0")
+        assert any(" stop " in command for command in commands) == (release_version == SHIPPING_RELEASE)
         return
     if not post_log_rotated:
         with pytest.raises(RuntimeError, match="log rotation"):
@@ -2912,7 +2925,7 @@ sudo() {
         "verify:trusted-proxy-topology",
         migration_stage,
         "migration:readback",
-        "deploy:quiesce-business-writers" if release_version == "2.4.0" else "deploy:quiesce-business-api",
+        "deploy:quiesce-business-writers" if release_version == SHIPPING_RELEASE else "deploy:quiesce-business-api",
         "upgrade:vendor-match-keys",
         "deploy:restart",
         "readback:trusted-proxy-topology",
@@ -2921,7 +2934,7 @@ sudo() {
         "readback:containers",
     ]
     assert not any(" build " in item or "--build" in item for item in commands)
-    if release_version == "2.4.0":
+    if release_version == SHIPPING_RELEASE:
         upgrades = [item for item in commands if " run " in item]
         assert len(upgrades) == 2
         token = plan["database_recovery"]["run_token"]
@@ -2950,7 +2963,7 @@ sudo() {
     assert readback["migration"]["ordered_versions"] == [item["version"] for item in contracts]
     assert readback["migration"]["schema_identity_count"] == len(set().union(
         *(deploy._MIGRATION_SCHEMA_TOKENS[item["version"]] for item in contracts)))
-    if release_version == "2.4.0":
+    if release_version == SHIPPING_RELEASE:
         stop = next(index for index, command in enumerate(commands) if " stop " in command)
         migration = commands.index(deploy._migration_apply_command(contracts))
         checkpoint_index = commands.index("checkpoint:durable")
@@ -2981,7 +2994,7 @@ def test_current_release_refuses_059_only_before_external_actions(monkeypatch):
     monkeypatch.setattr(deploy, "_ssh", forbidden)
     with pytest.raises(RuntimeError, match="requires migration 086"):
         deploy._deploy_restart_readback({}, {}, release_source_binding={},
-            expected_business_image_id="", release_version="2.4.0",
+            expected_business_image_id="", release_version=SHIPPING_RELEASE,
             candidate_migration_profile=deploy.CANDIDATE_059_PROFILE)
 
 
@@ -3015,7 +3028,7 @@ def test_successor_compose_policy_rejects_drift_before_quiesce(
         deploy._deploy_restart_readback(
             {}, {"server_dir": "/srv/supabase", "compose_path": "/srv/supabase/compose.yml"},
             release_source_binding={}, expected_business_image_id=CURRENT_IMAGE,
-            release_version="2.4.0",
+            release_version=SHIPPING_RELEASE,
         )
     assert len(commands) == 1
     assert "config --format json" in commands[0]
@@ -3359,7 +3372,7 @@ def test_successor_apply_uses_candidate_and_rolls_back_to_verified_current(
     gate_path, gate_digest = _write_deploy_gate(tmp_path, candidate=CANDIDATE_IMAGE)
     snapshot = _write_provider_firewall_snapshot(tmp_path, case=snapshot_case)
     backup = _write_production_backup_evidence(
-        tmp_path, binding=binding, release_version="2.4.0", firewall_snapshot=snapshot
+        tmp_path, binding=binding, release_version=SHIPPING_RELEASE, firewall_snapshot=snapshot
     )
     if snapshot_case == "backup-mismatch":
         backup_payload = json.loads(backup.read_text(encoding="utf-8"))
@@ -3470,7 +3483,7 @@ def test_successor_apply_uses_candidate_and_rolls_back_to_verified_current(
         on_database_prepared()
         assert json.loads(rollback_out.read_text(encoding="utf-8"))["ready"] is True
         events.append("deploy:restart")
-        assert release_version == "2.4.0"
+        assert release_version == SHIPPING_RELEASE
         assert expected_business_image_id == CANDIDATE_IMAGE
         assert [item["path"] for item in _plan["compose_chain"][:5]] == TEST_COMPOSE_CHAIN
         assert len(_plan["compose_chain"]) == 6
@@ -3525,7 +3538,7 @@ def test_successor_apply_uses_candidate_and_rolls_back_to_verified_current(
         "expected_business_rollback_image_id": ROLLBACK_IMAGE,
         "rollback_evidence_out": rollback_out,
         "release_source_binding": binding,
-        "release_version": "2.4.0",
+        "release_version": SHIPPING_RELEASE,
         "generated_at": datetime(2026, 7, 14, 2, 0, tzinfo=UTC),
     }
     if snapshot_case.startswith("label-"):
@@ -3734,7 +3747,7 @@ def test_cloud_cutover_runbook_documents_hash_bound_application_rollback() -> No
     "schema.worker_master_absent", "table.business_financial_ledgers",
 ])
 def test_upgrade_readback_rejects_missing_authority_or_retirement_guard(missing: str) -> None:
-    contracts = deploy._migration_contracts("2.4.0")
+    contracts = deploy._migration_contracts(SHIPPING_RELEASE)
     with pytest.raises(RuntimeError, match="schema or security"):
         deploy._parse_migration_readback(
             ledger_stdout=_migration_ledger_stdout(contracts),
@@ -3744,7 +3757,7 @@ def test_upgrade_readback_rejects_missing_authority_or_retirement_guard(missing:
 
 
 def test_upgrade_readback_rejects_unapplied_rename_and_changed_checksum() -> None:
-    contracts = deploy._migration_contracts("2.4.0")
+    contracts = deploy._migration_contracts(SHIPPING_RELEASE)
     for ledger in (_migration_ledger_stdout(contracts[:-1]),
                    _migration_ledger_stdout(contracts).replace(contracts[-1]["ledger_sha256"], "f" * 64)):
         with pytest.raises(RuntimeError, match="ordered migration ledger"):
@@ -3776,7 +3789,7 @@ def test_upgrade_quiesce_failure_never_applies_ddl_or_restarts(monkeypatch: pyte
         deploy._deploy_restart_readback({}, {
             "server_dir": "/srv/supabase/docker", "compose_path": "/srv/supabase/docker/docker-compose.yml",
             "recovery_run_id": "cutover-2.4.0-001",
-        }, release_source_binding={}, expected_business_image_id=CURRENT_IMAGE, release_version="2.4.0",
+        }, release_source_binding={}, expected_business_image_id=CURRENT_IMAGE, release_version=SHIPPING_RELEASE,
             on_database_prepared=lambda: pytest.fail("checkpoint must follow successful quiescence"))
     assert any(" stop " in command for command in commands)
     assert not any("base64 -d" in command or " up -d " in command or " restart " in command for command in commands)
@@ -4183,7 +4196,7 @@ printf '%s\\n' cleanup-ready
 
 
 def test_v2_upgrade_rejects_partial_reordered_or_altered_catalog_before_execution():
-    contracts = deploy._migration_contracts("2.4.0")
+    contracts = deploy._migration_contracts(SHIPPING_RELEASE)
     assert [item["version"] for item in contracts] == [f"{n:03d}" for n in range(45, 87)]
     statement = deploy._upgrade_migration_sql(contracts)
     assert "expected.version<='060' and observed.migration_version is null" in statement
@@ -4226,7 +4239,7 @@ def test_scalar_release_configuration_preserves_opt_in_and_requires_v2_dependenc
     assert _deploy_env_updates({}, target="prod")[key] == ""
     selected = {key: "atomic_v1", "BUSINESS_PROJECT_PUBLICATION_MODE": "deferred_v1"}
     assert _deploy_env_updates(selected, target="prod")[key] == "atomic_v1"
-    deploy._validate_publication_mode_migrations(selected, "2.4.0")
+    deploy._validate_publication_mode_migrations(selected, SHIPPING_RELEASE)
     with pytest.raises(RuntimeError, match="atomic_v1 requires qualified migrations through 086"):
         deploy._validate_publication_mode_migrations(selected, "2.3.4")
     for invalid in ({key: "unknown"}, {key: "atomic_v1"}):
@@ -4264,3 +4277,24 @@ def test_scalar_mode_readback_binds_both_actual_services(service, drift):
     else:
         observed = deploy._parse_deployed_services(payload, **arguments)
         assert all(observed[name]["scalar_edit_mode"] == "atomic_v1" for name in ("business_api", "projection_job_executor"))
+
+
+@pytest.mark.parametrize("drift", ["obsolete-release", "previous-feed"])
+def test_current_successor_signed_fixture_rejects_historical_identity(tmp_path, drift):
+    files = _strict_product_recovery_floor_files(tmp_path)
+    signed_path = files["signed"]
+    payload = json.loads(signed_path.read_text(encoding="utf-8"))
+    if drift == "obsolete-release":
+        payload["release_version"] = "2.4.0"
+        expected = f"release_version must equal {SHIPPING_RELEASE}"
+    else:
+        previous_feed = Path(payload["previous_feed"]["path"])
+        feed = json.loads(previous_feed.read_text(encoding="utf-8"))
+        feed["Assets"][0]["Version"] = "2.3.4"
+        previous_feed.write_text(json.dumps(feed), encoding="utf-8")
+        payload["previous_feed"]["bytes"] = previous_feed.stat().st_size
+        payload["previous_feed"]["sha256"] = _sha256(previous_feed)
+        expected = f"previous feed latest version must equal {FEED_PREVIOUS_RELEASE}"
+    signed_path.write_text(json.dumps(payload), encoding="utf-8")
+    with pytest.raises(ValueError, match=expected):
+        deploy.release_226_tail._validate_signed_build(signed_path)

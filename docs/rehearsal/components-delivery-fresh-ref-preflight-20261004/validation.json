@@ -1,0 +1,178 @@
+{
+  "all_native_function_ast_bindings_unchanged": {
+    "artifact": "441959e8b67ea0864f00feb968a2e606f53963fcbd4b491547a6f4a4a202b7f6",
+    "build_components": "afe5f97c3d994d3b8edcef8b6e7635d496f907018aafe0c559e3c722bcbdea45",
+    "checked_source_baseline": "d1f67da2b51fa5c8d8ef4468cfea4b7c477aa7d9385c375efc1d9c534627a9d0",
+    "cleanup_owned_name": "c19614e271edc4c1d2b93e5728807922769c5b0752d19dcd6fef250f919dee5f",
+    "command_operation": "d81bcb7aa07161c190b70d649862b5ed7a7a37909f03b21df9eeba9eae212b56",
+    "command_tool": "4081b4736220e25c0fdfbd40bafb4f8dbbf02cb485e7696350def2a987d690c6",
+    "descriptor": "9ed6273345aba379f635fea95fc90c230e0b525aa4bd37f2456cab99fa383dac",
+    "exec_parts": "6bd3201d8a451fbc0fa6d09929010d3437706ad250b1b152880d4df4a7f33ff5",
+    "fit_receipt_diagnostics": "c0802cd1b45e9120c15549e332393b2cbed64ab2b6469ef5aa2130a9d08f92bd",
+    "journal_bytes": "cba14e0afaddf917648f5632d16d65096a77e88b59888abdba19e8753779dbb6",
+    "main": "45302ebe66b110f5cd5aa68649845f072046cb9a0aa527fcd932f9555b735a3a",
+    "persist_component_plan": "b5b0502b09d35610f7b714fffd4d2b2dbff2584adedc0708a4c39bbbe3c790cf",
+    "plan": "5dad48153b046e29e8e66766b22adf65f3c64b903cfb68ed05e5705c0409f05b",
+    "preserve_receipt": "12728f0b40e5e470ddb761b2c482d9d2caa43fc8fef062d12bfefb9692d3ad2e",
+    "reviewed_ci": "86a2c1dc0902622e46eed32266138fe966e1122085b3b5ee8e06546a2971b267",
+    "run": "a1bf153792fc3d9d52eefc703437f3c96efa0fe5d12a1211ab05e13ff032fbc4",
+    "run_isolated_cases": "296693c17c4973163f9fbd379026f5eedd5b2367076c65dc31a97918e5768d9e",
+    "summarize_toc": "03e3ee2cd126661673d213c5ca13d1dcb2351088b91f2a67f792f5b374044043",
+    "validate": "f68bbc69710fc95f1e94cdbd999c6dcc9273c5c91f623fc18eac99950f852c84",
+    "validate_record": "303322381d8fbb1601ac3615641498cb5bcc9d59aa996fed7ee40dc261418529",
+    "validate_source_catalog": "c70d73ab31f2031ae908ef34095a290e58462dca34910a4a92dee9236c5ce5cc",
+    "validate_toc_summary": "567f8a7e531dc16cfbefa50f61d0198166cf7951b7507dc940977934fcea2a29"
+  },
+  "base_approved_source": "3d10dbc400c259a4d6fdfea5037ab5a2dc4facf2",
+  "base_approved_tree": "ce542d3c3e73fd8e9740755a23c504e5e2dde7e1",
+  "blocker": "Approved frozen source still binds consumed ref; a fresh actual event is rejected before work",
+  "candidate_files": [
+    {
+      "bytes": 62119,
+      "path": "tests/native_same_host_components_recovery.py",
+      "sha256": "72ecc44c11ab91f38e090a37aabcfa8b1f2329dd8a50ff220e8b969e611e6188"
+    },
+    {
+      "bytes": 3817,
+      "path": ".github/workflows/same-host-components-synthetic.yml",
+      "sha256": "f2b7c3038b3e85d6d2c6a841ba26942f8b69c6e187f2a7a25802bac4c5d552df"
+    },
+    {
+      "bytes": 24200,
+      "path": "tests/test_native_components_ci_proposal.py",
+      "sha256": "29e898686e258b9841d005f4974e6aaa1b96fad70fa35b27353c3ae3a2963d9e"
+    },
+    {
+      "bytes": 13889,
+      "path": "docs/SAME_HOST_RESTORE_DIAGNOSTIC_PREPARATION.md",
+      "sha256": "8988479a2ed6a75f739ceab70941e12a06ead1cd5054cce2fb9da4f92dff292b"
+    },
+    {
+      "bytes": 3237,
+      "path": "docs/rehearsal/components-delivery-fresh-ref-preflight-20261004/README.md",
+      "sha256": "0680fe42a6057cbcd8fd807c9657bf755b921c0e113ee590008822b3424a06ee"
+    }
+  ],
+  "ci_started": false,
+  "connected_preflight": {
+    "bytes": 732,
+    "path": "/workspace/costflow-components-delivery-native-preflight-20261004/connected-preflight.json",
+    "sha256": "185c8a508dc8554eeeef0711c0d424c75a45375c5cabfa23121c5163ce6cb784"
+  },
+  "current_parent_authority": {
+    "artifact_bytes": 131072,
+    "artifact_retention_days": 1,
+    "corrected_source_rebinding_required": true,
+    "exact_source": "3d10dbc400c259a4d6fdfea5037ab5a2dc4facf2",
+    "exact_tree": "ce542d3c3e73fd8e9740755a23c504e5e2dde7e1",
+    "max_incremental_usd": 0,
+    "native_attempt_consumed": false,
+    "single_attempt": true,
+    "standard_linux_minutes": 15
+  },
+  "exact_difference": {
+    "native_runner": "one ACTIVATION_REF literal changes from consumed template0 to unused delivery ref",
+    "regressions": "three old-ref rejection cases; trigger+job+native-ref static consistency assertions",
+    "workflow": "two matching trigger/job ref literals; false&& and six blank authority fields retained"
+  },
+  "fresh_ref": "refs/heads/cloud/same-host-components-delivery-20261004",
+  "fresh_ref_created": false,
+  "frozen_source_reproduction": {
+    "bytes": 990,
+    "path": "/workspace/costflow-components-delivery-native-preflight-20261004/frozen-source-guard-reproduction.json",
+    "sha256": "5bb44960937f507df7dd5008a533f795164592e4a339bc6a87062eea4fb6f55e"
+  },
+  "independent_review": {
+    "consumed_component_and_old_single_db_refs_rejected": true,
+    "corrected_source_parent_rebinding_required": true,
+    "focused_tests_verified": 84,
+    "fresh_ref_accepted": true,
+    "guard_independently_invoked": true,
+    "hash_size_records_verified": 14,
+    "local_links_verified": 16,
+    "native_function_ast_hashes_unchanged": 22,
+    "reviewed_preannotation_manifest_sha256": "b1af8ffead2bf8c9952f38c14dc59f7a85103fcbd34e94aa83030dd9a6049245",
+    "reviewer": "/root/metadata_v2_independent_review",
+    "runtime_globals_mutated": false,
+    "sql_docker_server_ci_invoked": false,
+    "status": "PASS",
+    "test_suite_rerun": false
+  },
+  "lifecycle": {
+    "automatic_cleanup": false,
+    "evidence_mode": "0600",
+    "expires_no_later_than": "2026-10-11T11:10:00+00:00",
+    "prep_worktree": "/workspace/CostFlow-recovery-d",
+    "private_mode": "0700",
+    "private_root": "/workspace/costflow-components-delivery-native-preflight-20261004",
+    "saved_e7a82530_python_3_13_7_unchanged": true
+  },
+  "minimal_delta": {
+    "bytes": 3784,
+    "path": "/workspace/costflow-components-delivery-native-preflight-20261004/minimal-ref-alignment.diff",
+    "sha256": "5b86388fea048625e42e00fcf883223508588a4dc07bf32ebe3b717215053590"
+  },
+  "preserved_files": [
+    {
+      "bytes": 172495,
+      "path": "scripts/phase9_local_dump_restore.py",
+      "sha256": "fc711eea950c71abf48ef681c891800df9bcc14c071ec2a08fbc2c8dc45a8114"
+    },
+    {
+      "bytes": 103712,
+      "path": "deployment/server-reference/runtime.reference.json",
+      "sha256": "05003ed80d17ae79bf06a030d73ff67dbd7d84f6a00d584faf90f7f8001fbf03"
+    },
+    {
+      "bytes": 50235,
+      "path": "tests/native_same_host_supabase_recovery.py",
+      "sha256": "02dbebb4352f5e44d6e03f5dd0235c6e918be3ce727f5e3555fd9f5d94212fb4"
+    },
+    {
+      "bytes": 25327,
+      "path": "tests/test_native_components_delivery.py",
+      "sha256": "4234358b56ff5b4a1cec3e30ccc1888220a01c50083ad02564ec832ec04e6c56"
+    },
+    {
+      "bytes": 42656,
+      "path": "docs/rehearsal/components-delivery-repair-20261004/validation.json",
+      "sha256": "b0517503068f60606af7260d5dedd3016149907e21c7fd799d34a3aaf594b108"
+    }
+  ],
+  "production_or_server_actions": false,
+  "schema": "costflow.components_fresh_ref_preflight_validation.v1",
+  "verification": {
+    "accepted_delivery_checks_reused_without_rerun": 36,
+    "command": [
+      "/workspace/CostFlow-Recovery-venv/bin/python",
+      "-B",
+      "-m",
+      "pytest",
+      "tests/test_native_components_ci_proposal.py",
+      "-q",
+      "-p",
+      "no:cacheprovider",
+      "--basetemp=/workspace/costflow-components-delivery-native-preflight-20261004/pytest-ref-gates",
+      "--junitxml=/workspace/costflow-components-delivery-native-preflight-20261004/ref-gates.junit.xml"
+    ],
+    "compile": "passed",
+    "focused_junit": {
+      "bytes": 80788,
+      "errors": 0,
+      "failures": 0,
+      "path": "/workspace/costflow-components-delivery-native-preflight-20261004/ref-gates.junit.xml",
+      "sha256": "029b6f033f57dbc94e9c76254944e1fc116f7ea5e66d7da1ea646433b721d993",
+      "skipped": 0,
+      "tests": 84
+    },
+    "focused_log": {
+      "bytes": 179,
+      "path": "/workspace/costflow-components-delivery-native-preflight-20261004/ref-gates.pytest.log",
+      "sha256": "7b712aa93fdd0e477ce0ba3cbc262bd16ecdb94c94db3e1b62bbc86fc47a851d"
+    },
+    "git_diff_check": "passed",
+    "python": "3.13.7",
+    "ruff": "passed",
+    "sql_docker_native_product_reruns": false
+  }
+}

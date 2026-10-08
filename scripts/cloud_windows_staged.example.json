@@ -1,0 +1,78 @@
+{
+  "schema": "costflow.hosted_windows_staged_freeze.v1",
+  "ready": false,
+  "source": {
+    "commit": "",
+    "tree": ""
+  },
+  "package_type": "velopack-exe",
+  "baseline_version": "2.4.4",
+  "candidate_version": "2.4.6",
+  "signer_thumbprint": "91BBE2E6D18AB05DBF80BC02DDE18C358D58E896",
+  "trust": "existing-native-trusted-chain-no-import",
+  "network": "loopback-feed-no-authentication",
+  "recovery": "old-version-reinstall-fresh-root",
+  "winapp_version": "v0.7.0",
+  "uia": {
+    "username": "",
+    "update": "\u7acb\u5373\u66f4\u65b0"
+  },
+  "assets": {
+    "baseline_setup": {
+      "name": "CostFlow-win-Setup-2.4.4.exe",
+      "bytes": 184101920,
+      "sha256": "d5ab07af7fd3193ec98c085751b8cad99c46efa9a9d796923d27cfec98e4b11a"
+    },
+    "baseline_full": {
+      "name": "CostFlow-2.4.4-64e904f09cdf-full.nupkg",
+      "bytes": 179632019,
+      "sha256": "64e904f09cdfe28910886f9fe0649b0c58b5bdf811c0d6c3e8066e4e7897f213"
+    },
+    "candidate_setup": {
+      "name": "CostFlow-win-Setup-2.4.6.exe",
+      "bytes": 0,
+      "sha256": ""
+    },
+    "candidate_full": {
+      "name": "CostFlow-2.4.6-full.nupkg",
+      "bytes": 0,
+      "sha256": ""
+    },
+    "feed": {
+      "name": "releases.win.json",
+      "bytes": 0,
+      "sha256": ""
+    },
+    "signed_build": {
+      "name": "signed-build-2.4.6.json",
+      "bytes": 0,
+      "sha256": ""
+    },
+    "source_archive": {
+      "name": "CostFlow-source.zip",
+      "bytes": 0,
+      "sha256": ""
+    },
+    "baseline_updater": {
+      "name": "Update.exe",
+      "bytes": 0,
+      "sha256": ""
+    },
+    "target_delta": {
+      "name": "CostFlow-2.4.5-cc104445ebf9-delta.nupkg",
+      "bytes": 1555570,
+      "sha256": "cc104445ebf943bd09548ab755328b5b42b52504a3a4100a22f9f9249613a5ae"
+    },
+    "historical_feed": {
+      "name": "historical-2.4.5-releases.win.json",
+      "bytes": 0,
+      "sha256": "7f7e92c865c5ce823cbed2b2b040b6fae731737fcfadfa442bc4d20e8f47785f"
+    }
+  },
+  "installed_baseline_version": "2.4.5",
+  "target_source": {
+    "commit": "336b9983e44f358c4497cf3879104ee278a688bf",
+    "tree": "4e96e7b2867d015f283a9ebbd4b4a13536eca807"
+  },
+  "target_image": null
+}

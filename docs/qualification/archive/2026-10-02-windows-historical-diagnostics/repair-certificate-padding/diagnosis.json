@@ -1,0 +1,36 @@
+{
+  "schema": "costflow.certificate_record_padding_diagnosis.v1",
+  "actual_run": 37063618553,
+  "actual_source": "6e00c8ec713d0912d67cd5f9f9e67889b187fc68",
+  "confirmed_failure": {
+    "check": "image.cms_payload",
+    "code": "cms.der_length_mismatch",
+    "confirmed_failure": "Strict parser required8320recordpayloadbytes to be exactly8315DERbytes; it failed before chain/CMSprovider/native trust",
+    "additional_record_bytes": 5,
+    "actual_additional_bytes_content_available": false
+  },
+  "actual_numeric_layout": {
+    "certificate_offset": 32185808,
+    "certificate_record_bytes": 8328,
+    "certificate_table_bytes": 8328,
+    "cms_payload_bytes": 8320,
+    "der_envelope_bytes": 8315,
+    "file_bytes": 32194136,
+    "optional_header_bytes": 240,
+    "pe_offset": 264,
+    "section_count": 7
+  },
+  "specification": "https://learn.microsoft.com/en-us/windows/win32/debug/pe-format#the-attribute-certificate-table-image-only",
+  "specification_observation": "WIN_CERTIFICATE zero padding reaches next8byteboundary and finalizeddwLength includes padding",
+  "portable_replay": "Synthetic exact observednumeric PEgeometry passes after narrow parser repair. Not an actual historicalCMS/PEbyte replay.",
+  "source_change": "Require dwLength exact8+DER or finalquadwordtable; table exact round8+DER; allsuffixbytes zero; return exactDER. All hash/CMS/chain/nativepolicyrequirements unchanged.",
+  "focused_tests": {
+    "passed": 190,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0
+  },
+  "further_windows_execution": false,
+  "release_qualified": false,
+  "remaining": "Actual5suffixbytes not locally observed; real PE parsing/CMS/chain/native acceptance on repairedsource remains unexecuted."
+}

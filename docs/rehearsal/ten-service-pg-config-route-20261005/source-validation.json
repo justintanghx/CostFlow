@@ -1,0 +1,50 @@
+{
+  "actions_mutation": false,
+  "base_diagnostic_construction": "d2079b5e67ff1140afbe0b83665ba8d38878594b",
+  "complete_ten_service_qualified": false,
+  "configuration_body_changed": false,
+  "configuration_routes_fixed": 4,
+  "construction_binding_tests": {
+    "deselected": 181,
+    "errors": 0,
+    "failed": 0,
+    "passed": 17,
+    "skipped": 0
+  },
+  "exact_supabase_startup_qualified": false,
+  "fixed_reason_idempotence": "all1860 tested twice; original start and observer-denial regressions retained",
+  "focused_tests": {
+    "deselected": 329,
+    "errors": 0,
+    "failed": 0,
+    "passed": 190,
+    "skipped": 0
+  },
+  "image_or_shipping_command_changed": false,
+  "independent_review": "pending_for_new_S_T_K",
+  "native_ordinary_parser": {
+    "all4_attempts_owned_cleanup_complete": true,
+    "reason": "file-not-found before requested config values; later allowlisted cached support copy rejected",
+    "status": "blocked",
+    "successful_syntax_or_path_native_readback_claimed": false,
+    "version_verified": "15.8"
+  },
+  "production_call": false,
+  "production_recovery_qualified": false,
+  "resource_or_ownership_checks_changed": false,
+  "scratch_expiry_days": 7,
+  "source_S": "6cc0adcbb0135deb140d10f3490452a23a0b8b99",
+  "source_changed_files": [
+    "scripts/phase9_synthetic_api_rehearsal.py",
+    "tests/test_phase9_synthetic_api_rehearsal.py"
+  ],
+  "source_files": {
+    "scripts/phase9_synthetic_api_rehearsal.py": "392b129427922b5dd3f2df078e3d64ec3bde065e60afa19d0a0d77493a5a62fe",
+    "scripts/real_auth_stack.py": "b123eab9994e287f7081c3c9216ffaaf79f7fa887be7ee9cb65222cd5caca416",
+    "scripts/ten_service_cloud_ci.py": "e92e389ed3d25967c87e2432fad21b38fe821099c910cee868ff4a114d0dbba8",
+    "tests/test_phase9_synthetic_api_rehearsal.py": "d9e8d032084672b72a7bce8599c974f2d8c4ff31c1c9831a74d45ad373a846ca",
+    "tests/test_real_auth_stack.py": "46932674ab6f832e44fab709f13573c0f8f3991d446a42c06e3442313a2773b0",
+    "tests/test_ten_service_cloud_ci.py": "503416a8b6ed801d326d0c7e721c22fec2115f485cd4d6e6e8c754ea8233bd11"
+  },
+  "source_tree_T": "389d3c894cd4ca0f7762b8e20934735b05466270"
+}

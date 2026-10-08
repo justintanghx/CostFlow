@@ -1,0 +1,634 @@
+{
+  "affected_gate": {
+    "argv": [
+      "/workspace/costflow-cloud-rebuild-20261004-evidence/clean-venv/bin/python",
+      "-B",
+      "-m",
+      "pytest",
+      "-q",
+      "-p",
+      "no:cacheprovider",
+      "tests/test_server_rebuild_reference.py",
+      "tests/test_production_deploy_gate.py",
+      "-k",
+      "not native_compose_preserves_pooler_shell",
+      "--basetemp=/workspace/costflow-compose-startup-integration-20261005-evidence/affected-test-material",
+      "--junitxml=/workspace/costflow-compose-startup-integration-20261005-evidence/affected.xml"
+    ],
+    "basetemp_preflight_absent": true,
+    "exit_code": 0,
+    "explicitly_deselected_cached_native_shell_cases": 3,
+    "junit_counts": {
+      "errors": 0,
+      "failures": 0,
+      "skipped": 0,
+      "tests": 134
+    },
+    "junit_seconds": 3.055,
+    "reason": "current local Docker image cache is empty; no pull/build authorized or performed; source D137/native0-7-9 evidence retained independently",
+    "started_utc": "2026-10-05T01:53:30.517421+00:00",
+    "wall_seconds": 3.984
+  },
+  "base_commit": "275945d82a34f03a880f749931a02e697d465f6b",
+  "base_tree": "c1a101b8352ce71a11ca424076ff461adae8ffa9",
+  "checked_utc": "2026-10-05T01:55:52.183151+00:00",
+  "current_local_Docker": {
+    "compose": "2.40.3",
+    "containers_started": 0,
+    "endpoint": "unix:///var/run/docker.sock",
+    "engine": "28.4.0",
+    "fixture_image_cached": false,
+    "image_builds": 0,
+    "image_inventory_before": [],
+    "registry_pulls": 0
+  },
+  "evidence_files": [
+    {
+      "bytes": 17187,
+      "path": "/workspace/costflow-compose-startup-integration-20261005-evidence/config-synthetic-env.stdout",
+      "sha256": "f0928ffb2817954859df3e85bc50bf3c5b6228ec9020d093f2e3ccbf4ff61ef2"
+    },
+    {
+      "bytes": 22473,
+      "path": "/workspace/costflow-compose-startup-integration-20261005-evidence/affected.xml",
+      "sha256": "d4c35068cdba1695f84bca953e3d70a742da7c32a06318450bbb29ad732ca27c"
+    },
+    {
+      "bytes": 1947,
+      "path": "/workspace/costflow-compose-startup-integration-20261005-evidence/compose-config-checks.json",
+      "sha256": "28544514a1ab26194228db4240e91bb9049c0a18bc94db4259d954c0a0574f90"
+    },
+    {
+      "bytes": 14333,
+      "path": "/workspace/costflow-compose-startup-integration-20261005-evidence/config-no-env.stdout",
+      "sha256": "48bb2bc98ee75b68aea37e606d2e9e56c09f9201b83244a3301f18621708ae54"
+    },
+    {
+      "bytes": 194,
+      "path": "/workspace/costflow-compose-startup-integration-20261005-evidence/affected.stdout",
+      "sha256": "e7660ab7585afa36cac2eb0baa7426c1537413f0740b9db784f1ba2dcdbff711"
+    },
+    {
+      "bytes": 196,
+      "path": "/workspace/costflow-compose-startup-integration-20261005-evidence/config-no-env-initial-missing-locator.stderr",
+      "sha256": "9e63b08e5a54b1fae36eafe94a96d5c0360539231af74bc0420e107b2f4664ed"
+    },
+    {
+      "bytes": 0,
+      "path": "/workspace/costflow-compose-startup-integration-20261005-evidence/affected.stderr",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "bytes": 995,
+      "path": "/workspace/costflow-compose-startup-integration-20261005-evidence/affected-gate.json",
+      "sha256": "75778cc2b8fd21e5403b6663ccaec509ddfab28e26a29c9fe7b98c6e808f405a"
+    },
+    {
+      "bytes": 0,
+      "path": "/workspace/costflow-compose-startup-integration-20261005-evidence/config-no-env.stderr",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "bytes": 12258,
+      "path": "/workspace/costflow-compose-startup-integration-20261005-evidence/synthetic-resolution.json",
+      "sha256": "f10b0a532f4cec25f3a568d9f0a14fcfb7e59e7da5331ce850011850bdce3b18"
+    },
+    {
+      "bytes": 0,
+      "path": "/workspace/costflow-compose-startup-integration-20261005-evidence/config-no-env-initial-missing-locator.stdout",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "bytes": 0,
+      "path": "/workspace/costflow-compose-startup-integration-20261005-evidence/cli.stderr",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "bytes": 700,
+      "path": "/workspace/costflow-compose-startup-integration-20261005-evidence/cli.stdout",
+      "sha256": "c1f5e72cc20d51b2621fad8d1df9549f5bf61255f53332c487a4d8cef65b6b09"
+    },
+    {
+      "bytes": 14176,
+      "path": "/workspace/costflow-compose-startup-integration-20261005-evidence/generated-compose.json",
+      "sha256": "364b6b2a17fcd91c208b3493630234084e2fc622dc9d5de759df971f8f7708d7"
+    },
+    {
+      "bytes": 0,
+      "path": "/workspace/costflow-compose-startup-integration-20261005-evidence/config-synthetic-env.stderr",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "bytes": 9990,
+      "path": "/workspace/costflow-compose-startup-integration-20261005-evidence/synthetic-env-compose.json",
+      "sha256": "7768d46acb73855006e44d8e43758dbe721707832548d3cad6d2baf4571d65b8"
+    }
+  ],
+  "local_main_saved": "1178b2ccca247d526ae3dd564d209f341b588ab3",
+  "native_compose_checks": {
+    "PGDATA_and_custom_RW": true,
+    "SQL_Ecto_or_tenant_creation_executed": false,
+    "actual_effective_container_argv_not_reexecuted": true,
+    "compiler_exit": 0,
+    "compiler_ready": false,
+    "healthchecks_or_dependency_enforcement_added": false,
+    "initial_manual_output_inspection": {
+      "code_changes_required": false,
+      "parser_exit_codes": [
+        0,
+        0
+      ],
+      "reason": "Compose omits default false read_only; inspect normalized default false plus compiler explicit false"
+    },
+    "initial_manual_parser_attempt": {
+      "code_changes_required": false,
+      "exit_code": 1,
+      "reason": "missing --no-interpolate in initial no-env command; full retained no-env parser route and synthetic-env resolving route then both exit0",
+      "stderr_path": "/workspace/costflow-compose-startup-integration-20261005-evidence/config-no-env-initial-missing-locator.stderr"
+    },
+    "native_compose_configs": [
+      {
+        "Compose_omits_default_false_read_only": true,
+        "caller_env_not_interpolated": true,
+        "exit_code": 0,
+        "kind": "no-env-no-interpolate",
+        "normalized_RW_mounts": [
+          "/var/lib/postgresql/data",
+          "/etc/postgresql-custom"
+        ],
+        "services": 10,
+        "sha256": "48bb2bc98ee75b68aea37e606d2e9e56c09f9201b83244a3301f18621708ae54"
+      },
+      {
+        "Compose_omits_default_false_read_only": true,
+        "caller_env_not_interpolated": true,
+        "exit_code": 0,
+        "kind": "synthetic-env",
+        "normalized_RW_mounts": [
+          "/var/lib/postgresql/data",
+          "/etc/postgresql-custom"
+        ],
+        "services": 10,
+        "sha256": "f0928ffb2817954859df3e85bc50bf3c5b6228ec9020d093f2e3ccbf4ff61ef2"
+      }
+    ],
+    "secret_values_read": false,
+    "source_derived_command_names": [
+      "db",
+      "kong",
+      "rest",
+      "supavisor",
+      "business_api",
+      "admin_service",
+      "ai_gateway",
+      "projection_job_executor"
+    ],
+    "synthetic_only": true,
+    "ten_services_started": false
+  },
+  "operations": {
+    "SQL_Ecto_or_tenant_creation_executed": false,
+    "Signing_writes": 0,
+    "activation_refs_merged": false,
+    "formal_ten_services_started": false,
+    "full_product_or_rebuild_gate_repeated": false,
+    "main_writes": 0,
+    "new_GHA_runs": 0,
+    "production_calls": 0,
+    "secret_or_grant_changes": 0
+  },
+  "original_D_evidence": {
+    "current_reexecution": false,
+    "native_shell_effective_argv_and_owned_cleanup_readback": true,
+    "native_shell_source_exit_codes": [
+      0,
+      7,
+      9
+    ],
+    "not_claimed_as_current_reexecution": true,
+    "original_private_final_JUnit_available_here": false,
+    "public_validation": {
+      "bytes": 14028,
+      "path": "/workspace/CostFlow-Recovery-d-components-integration-20261004/docs/rehearsal/compose-startup-repair-20261005/validation.json",
+      "sha256": "0d66e2df9dffe26c274e2d8ccfe9a7fadcf1ebc5378524c03535125edc11dfb7"
+    },
+    "source_reported_final_checks": 137,
+    "source_reported_junit_seconds": 5.65
+  },
+  "original_archive_bindings": [
+    {
+      "bytes": 6567,
+      "matches_original_validation": true,
+      "path": "docs/rehearsal/compose-startup-repair-20261005/README.md",
+      "sha256": "575bf339f689acf5e9423b0b3050823f55c6d526194eb99cf8f4fb231235a9d6"
+    },
+    {
+      "bytes": 575,
+      "matches_original_validation": true,
+      "path": "docs/rehearsal/compose-startup-repair-20261005/baseline-rejections.json",
+      "sha256": "665738276c1cdee3fc4d84ad74576e2d4cd6cdaf83e879974db98b570e902df4"
+    },
+    {
+      "bytes": 2767,
+      "matches_original_validation": true,
+      "path": "docs/rehearsal/compose-startup-repair-20261005/config-observations.json",
+      "sha256": "4044f6d89c1dadc51b598b4589b9258938f37b3d1ee32188e536c87ba36304af"
+    },
+    {
+      "bytes": 2642,
+      "matches_original_validation": true,
+      "path": "docs/rehearsal/compose-startup-repair-20261005/native-shell.jsonl",
+      "sha256": "ddf56c64b20afbe9fa9ba5bda394e8ba496cf2fd38c4e51d2cf2c0db38fb1147"
+    }
+  ],
+  "prior_runtime_rebuild": {
+    "code_and_result_unchanged": true,
+    "no_repeat_setup_smoke_or_full_gate": true,
+    "passed": 469,
+    "skipped_windows_dpapi": 1,
+    "source": "57176e8afb0699feb5ab89ce1d8cb2bae476ff36",
+    "validation_sha256": "b730c299869d556dcf577dd88ee3d4a357fde929c911a6f1893d5130ed6a0724"
+  },
+  "protected_source": [
+    {
+      "bytes": 7724,
+      "path": ".github/workflows/ci.yml",
+      "sha256": "de16ed9d516ff863c1be60b0d30f860addd24c728428c0c917ab9763d503e2c2",
+      "unchanged_from_integration_base": true
+    },
+    {
+      "bytes": 32330,
+      "path": ".github/workflows/cloud-foundation-first-run.yml",
+      "sha256": "ca59789beca0cbb1deaffb64db8d19816ef7b8e9328887bd644fa9a47425c8f7",
+      "unchanged_from_integration_base": true
+    },
+    {
+      "bytes": 17121,
+      "path": ".github/workflows/cloud-foundation.yml",
+      "sha256": "75b88a21f60d03b6ee3dd1411d130147dd508b56ae6362f18aa9bd8eba8c16d8",
+      "unchanged_from_integration_base": true
+    },
+    {
+      "bytes": 9506,
+      "path": ".github/workflows/cloud-perf-foundation-smoke.yml",
+      "sha256": "1753168e9b2ecfef67943e1b8362eb757222f1e97746457ea4f618f66188e965",
+      "unchanged_from_integration_base": true
+    },
+    {
+      "bytes": 6893,
+      "path": ".github/workflows/cloud-signing-native-rehearsal.yml",
+      "sha256": "e015b589a990ba3385f41e869ceb862762da1e73c1dfdc51c1f90a58780a7150",
+      "unchanged_from_integration_base": true
+    },
+    {
+      "bytes": 10047,
+      "path": ".github/workflows/cloud-signing-prepared.yml",
+      "sha256": "a05bf358c1754850b864eea21db3b0b484f6915789f06ce7b63d31c04db960ba",
+      "unchanged_from_integration_base": true
+    },
+    {
+      "bytes": 4657,
+      "path": ".github/workflows/cloud-signing-root-rehearsal.yml",
+      "sha256": "2f6cb4112debcf7e6300e94519b6a66e375bd1a68cfbb067c565c86c17963542",
+      "unchanged_from_integration_base": true
+    },
+    {
+      "bytes": 5285,
+      "path": ".github/workflows/cloud-unsigned-product.yml",
+      "sha256": "3a80451e91f32a092028765190671d43a540319bf72ef74b5696ba7f8179d4e4",
+      "unchanged_from_integration_base": true
+    },
+    {
+      "bytes": 4576,
+      "path": ".github/workflows/cloud-velopack-fixture.yml",
+      "sha256": "716bb1499d33f17c1c8663096085f8be446df687a1f95893a4af7de89c7f1dd5",
+      "unchanged_from_integration_base": true
+    },
+    {
+      "bytes": 5708,
+      "path": ".github/workflows/cloud-windows-acceptance.yml",
+      "sha256": "ceb0cb05ba4f7be9c6847e55acb84d3c291a250fb61250e987760719f0e031e6",
+      "unchanged_from_integration_base": true
+    },
+    {
+      "bytes": 5433,
+      "path": ".github/workflows/cloud-windows-historical-diagnostic.yml",
+      "sha256": "7a9850761452b66962c3d1dc411e199774a2c5ee58c5db765f1ffc0076a75597",
+      "unchanged_from_integration_base": true
+    },
+    {
+      "bytes": 2869,
+      "path": ".github/workflows/cloud-windows-targeted-diagnostic.yml",
+      "sha256": "3862e809bd0fdcbb3fb359e6908a4a6581f430c9cfce3543e94d465d38efcb77",
+      "unchanged_from_integration_base": true
+    },
+    {
+      "bytes": 7265,
+      "path": ".github/workflows/native-source-auth.yml",
+      "sha256": "b0052d478ea7fcdea4a4310deb8ef99114ff436887ecf3d95a62d984fcce9062",
+      "unchanged_from_integration_base": true
+    },
+    {
+      "bytes": 4186,
+      "path": ".github/workflows/private-postgres-source.yml",
+      "sha256": "f89fb3c72359078baff2c55861d35d1604a927b804a5365372e87a7d5be1a676",
+      "unchanged_from_integration_base": true
+    },
+    {
+      "bytes": 3817,
+      "path": ".github/workflows/same-host-components-synthetic.yml",
+      "sha256": "f2b7c3038b3e85d6d2c6a841ba26942f8b69c6e187f2a7a25802bac4c5d552df",
+      "unchanged_from_integration_base": true
+    },
+    {
+      "bytes": 2774,
+      "path": ".github/workflows/same-host-recovery-synthetic.yml",
+      "sha256": "3cfcfe842baaa0404c3ea949b4d87979c302a911711b25d27838a42bb301851a",
+      "unchanged_from_integration_base": true
+    },
+    {
+      "bytes": 4935,
+      "path": ".github/workflows/synthetic-fresh-cluster.yml",
+      "sha256": "103644ec217b0f9bb31c742fefc4d4f964ed7eec95f04085f58f7f20cdefd7a5",
+      "unchanged_from_integration_base": true
+    },
+    {
+      "bytes": 11789,
+      "path": "admin_service/backup.sh",
+      "sha256": "005b115ba5d04ca8cf553d5c55d4e4a42732df07675c2e12bd84c067b1c9b7d8",
+      "unchanged_from_integration_base": true
+    },
+    {
+      "bytes": 103712,
+      "path": "deployment/server-reference/runtime.reference.json",
+      "sha256": "05003ed80d17ae79bf06a030d73ff67dbd7d84f6a00d584faf90f7f8001fbf03",
+      "unchanged_from_integration_base": true
+    },
+    {
+      "bytes": 9235,
+      "path": "docs/qualification/windows-asset-metadata-20261004/audit.json",
+      "sha256": "1b750454f8b2b6da5c9465586393b72f298b95bf5e2b9adc6c5b9ce221f88ba3",
+      "unchanged_from_integration_base": true
+    },
+    {
+      "bytes": 25033,
+      "path": "docs/rehearsal/cloud-rebuild-20261004/validation.json",
+      "sha256": "b730c299869d556dcf577dd88ee3d4a357fde929c911a6f1893d5130ed6a0724",
+      "unchanged_from_integration_base": true
+    },
+    {
+      "bytes": 542,
+      "path": "docs/rehearsal/components-delivery-native-attempt-20261004/delivery.json",
+      "sha256": "55773e317b10f6696a2f0897806a3560ffdedba058a1c4a09e44fc3db8002c40",
+      "unchanged_from_integration_base": true
+    },
+    {
+      "bytes": 55149,
+      "path": "docs/rehearsal/components-delivery-native-attempt-20261004/receipt.json",
+      "sha256": "a4ad590e023c1f8855dc29f18e104f871cb1b52fef45b5f516ca4f5e7746d973",
+      "unchanged_from_integration_base": true
+    },
+    {
+      "bytes": 39125,
+      "path": "docs/rehearsal/independent-terminal-integration-20261004/validation.json",
+      "sha256": "49361c95eca7e4096e6ba8ef8b61c61e5baea48db3950593bb730920917a9448",
+      "unchanged_from_integration_base": true
+    },
+    {
+      "bytes": 123,
+      "path": "requirements/cloud-build.in",
+      "sha256": "39793f2f3170b095d5129f2596b76eb365f073fce4241682724bb1c45a2e3ae3",
+      "unchanged_from_integration_base": true
+    },
+    {
+      "bytes": 914,
+      "path": "requirements/cloud-build.lock",
+      "sha256": "bf8824b83da90e76b9bd4854d756d08ba3e85f934ffe13ca9ae529e83d500002",
+      "unchanged_from_integration_base": true
+    },
+    {
+      "bytes": 261,
+      "path": "requirements/cloud-dev.in",
+      "sha256": "edf168f639c9d9c54263e8970cebcdb9703b254435a5f49c53667718dc775905",
+      "unchanged_from_integration_base": true
+    },
+    {
+      "bytes": 185751,
+      "path": "requirements/cloud-dev.lock",
+      "sha256": "f9b3e560dcd1f62a1ddde8c8f61447a1dd33944b3c9725b8a3e249fa19163477",
+      "unchanged_from_integration_base": true
+    },
+    {
+      "bytes": 806,
+      "path": "requirements/cloud-locks.json",
+      "sha256": "0cdf6ccf7022ca3345ab4d28c58c3aac7596ae4ec41f69bfc7c65c3523475f01",
+      "unchanged_from_integration_base": true
+    },
+    {
+      "bytes": 1422,
+      "path": "requirements/tencent-readonly-sdk.txt",
+      "sha256": "8e1bbb6b092321d87c4905add37a539644af72398a277c6a9f9176d0678b24a9",
+      "unchanged_from_integration_base": true
+    },
+    {
+      "bytes": 372,
+      "path": "requirements/tencent-tat-readonly-sdk.txt",
+      "sha256": "70a170d59650e652c3ef971f32ab6da601f46749989ea212e70071525faadac2",
+      "unchanged_from_integration_base": true
+    },
+    {
+      "bytes": 19065,
+      "path": "scripts/Invoke-BoundedPublicRootRehearsal.ps1",
+      "sha256": "8f9a57cce4ca9039e84b21c9852311999da6fdc9cc398a75e880b1ed062e0026",
+      "unchanged_from_integration_base": true
+    },
+    {
+      "bytes": 12863,
+      "path": "scripts/Invoke-CostFlowCurrentUserRoot.ps1",
+      "sha256": "28a96a40cd8dde9cc9ad6ccf12e53456518ed03bad3a59d9276d8eeef761dbe6",
+      "unchanged_from_integration_base": true
+    },
+    {
+      "bytes": 37426,
+      "path": "scripts/Invoke-PreparedSigning.ps1",
+      "sha256": "75708a00651288266ce35a3c2ae75edda2002043b6960e0441d7dba21e76770e",
+      "unchanged_from_integration_base": true
+    },
+    {
+      "bytes": 27802,
+      "path": "scripts/cloud_dev.py",
+      "sha256": "5eb10d026aaf1ee1aa85416834092f3bc3ef7718a88b81e65e86bbf1bd7bb964",
+      "unchanged_from_integration_base": true
+    },
+    {
+      "bytes": 40982,
+      "path": "scripts/cloud_release_assets.py",
+      "sha256": "d901e869fa4856c9ecfa8b981a6acad0399069d4784609d2dc837a2926ca640f",
+      "unchanged_from_integration_base": true
+    },
+    {
+      "bytes": 1752,
+      "path": "scripts/cloud_signing_approval.json",
+      "sha256": "0ba17f84b1a714466a8df5542ee68019f32eaaf0da5be18e048fe95c7a02f37d",
+      "unchanged_from_integration_base": true
+    },
+    {
+      "bytes": 1397,
+      "path": "scripts/cloud_signing_native_approval.json",
+      "sha256": "996168d2d1538622d705170f8e405723084061f3dac51de678f0c76e224b215f",
+      "unchanged_from_integration_base": true
+    },
+    {
+      "bytes": 1750,
+      "path": "scripts/cloud_signing_policy.json",
+      "sha256": "a6cb3d16e8b2d0aacc4640842d68ed35d58c29802b69df7f95c9cbee7018d84b",
+      "unchanged_from_integration_base": true
+    },
+    {
+      "bytes": 1016,
+      "path": "scripts/cloud_signing_root_rehearsal_approval.json",
+      "sha256": "b84a0bd2734ec8522a8d21b9c1c53910412c4a149a48978804c05710c217b881",
+      "unchanged_from_integration_base": true
+    },
+    {
+      "bytes": 367,
+      "path": "scripts/cloud_unsigned_product_approval.json",
+      "sha256": "5b550f311c2aca0a441f7fe6b07f0e910746860e86cd37b67f65fa09d5611cf2",
+      "unchanged_from_integration_base": true
+    },
+    {
+      "bytes": 1579,
+      "path": "scripts/cloud_velopack_fixture_approval.json",
+      "sha256": "72540ccf889f80c795070cd96a9033b965c107a3a851d097714b51057a4e75af",
+      "unchanged_from_integration_base": true
+    },
+    {
+      "bytes": 276727,
+      "path": "scripts/cloud_windows_historical_diagnostic.py",
+      "sha256": "2a3633e4d739a5a247367f2f3841961af605d511c18bd61e3dff5ae648d40b19",
+      "unchanged_from_integration_base": true
+    },
+    {
+      "bytes": 71484,
+      "path": "scripts/cloud_windows_paging_ack.py",
+      "sha256": "50747090f9a4b7cd3b8c7cd9b31074a9b4cac8ff97fc92bf1f77b57ac6ff0bed",
+      "unchanged_from_integration_base": true
+    },
+    {
+      "bytes": 103352,
+      "path": "scripts/cloud_windows_passive.py",
+      "sha256": "b77022071771ff69ea81376208a8434eee5735c3140a0c5a2218790d4adf9b53",
+      "unchanged_from_integration_base": true
+    },
+    {
+      "bytes": 172495,
+      "path": "scripts/phase9_local_dump_restore.py",
+      "sha256": "fc711eea950c71abf48ef681c891800df9bcc14c071ec2a08fbc2c8dc45a8114",
+      "unchanged_from_integration_base": true
+    },
+    {
+      "bytes": 22233,
+      "path": "scripts/phase9_shadow_gate.py",
+      "sha256": "6cdae8bcf8624a898a5f6332ee3d8afbd9197aae58b832df09e577938eac8b4b",
+      "unchanged_from_integration_base": true
+    },
+    {
+      "bytes": 16806,
+      "path": "scripts/production_deploy_gate.py",
+      "sha256": "81c69234f5b457bba1270f78fa47424968368f4c9823330715e8dc62a7c01cae",
+      "unchanged_from_integration_base": true
+    },
+    {
+      "bytes": 7042,
+      "path": "tests/test_cloud_dev_contract.py",
+      "sha256": "8538c9da11c96d6b05f565c3077f78d88c0e152801506d27f93ea313cc73e86c",
+      "unchanged_from_integration_base": true
+    },
+    {
+      "bytes": 13359,
+      "path": "tests/test_cloud_release_asset_metadata.py",
+      "sha256": "c29297599d43e3abc6d5d89f3b738b5d88f68ab1ba79db070dd19872d15a864d",
+      "unchanged_from_integration_base": true
+    }
+  ],
+  "remaining_acceptance": [
+    "actual ten-service image/process/health/dependency readiness",
+    "version-compatible GoTrue/Supavisor SQL/Ecto and tenant initialization",
+    "physical PGDATA/custom/config/TLS bind ownership/content/resource readback",
+    "full source databases/globals/files backup coverage and independent oracle",
+    "fresh current/rollback identities and executable rollback closure",
+    "existing host API exact-command/read-grant association and current native Windows/signing acceptance"
+  ],
+  "remote_main_at_task_start": "1bbabf26a3f3d8925cdad4cd4a761b02a0abb675",
+  "schema": "costflow-compose-startup-integration-v1",
+  "selected_source": {
+    "commit": "25aaf10b9bd309e1052664950133f777de7f9a86",
+    "conflicts": [],
+    "integrated_commit": "92aa22ef21e31309c8c6225beaf69c695529c74c",
+    "integrated_tree": "0ea055a82c39bdfaddb50398fe4b565982528bbe",
+    "mode": "cherry-pick -x only; no source branch merge",
+    "tree": "ffc5ec6811599b4f8c368ac59d6f630e634f5a67"
+  },
+  "source_file_bindings": [
+    {
+      "bytes": 17461,
+      "matches_selected_source_bytes": true,
+      "path": "deployment/server-reference/STAGING_RESOLUTION.md",
+      "sha256": "43700cea0576451bdcafa390b1d5a5e2c02240b17cc4a4fb0e5b7ec38c6bc065"
+    },
+    {
+      "bytes": 6567,
+      "matches_selected_source_bytes": true,
+      "path": "docs/rehearsal/compose-startup-repair-20261005/README.md",
+      "sha256": "575bf339f689acf5e9423b0b3050823f55c6d526194eb99cf8f4fb231235a9d6"
+    },
+    {
+      "bytes": 575,
+      "matches_selected_source_bytes": true,
+      "path": "docs/rehearsal/compose-startup-repair-20261005/baseline-rejections.json",
+      "sha256": "665738276c1cdee3fc4d84ad74576e2d4cd6cdaf83e879974db98b570e902df4"
+    },
+    {
+      "bytes": 2767,
+      "matches_selected_source_bytes": true,
+      "path": "docs/rehearsal/compose-startup-repair-20261005/config-observations.json",
+      "sha256": "4044f6d89c1dadc51b598b4589b9258938f37b3d1ee32188e536c87ba36304af"
+    },
+    {
+      "bytes": 2642,
+      "matches_selected_source_bytes": true,
+      "path": "docs/rehearsal/compose-startup-repair-20261005/native-shell.jsonl",
+      "sha256": "ddf56c64b20afbe9fa9ba5bda394e8ba496cf2fd38c4e51d2cf2c0db38fb1147"
+    },
+    {
+      "bytes": 14028,
+      "matches_selected_source_bytes": true,
+      "path": "docs/rehearsal/compose-startup-repair-20261005/validation.json",
+      "sha256": "0d66e2df9dffe26c274e2d8ccfe9a7fadcf1ebc5378524c03535125edc11dfb7"
+    },
+    {
+      "bytes": 50315,
+      "matches_selected_source_bytes": true,
+      "path": "scripts/server_rebuild_reference.py",
+      "sha256": "be78bc7a361b27115a62f38c904deedd8f21435789c71748010eea5231b22aa8"
+    },
+    {
+      "bytes": 13836,
+      "matches_selected_source_bytes": true,
+      "path": "tests/test_production_deploy_gate.py",
+      "sha256": "82942083c87ead66483bd84e29ae21867dcd436dc221d4d9e161ffc6456314c9"
+    },
+    {
+      "bytes": 37788,
+      "matches_selected_source_bytes": true,
+      "path": "tests/test_server_rebuild_reference.py",
+      "sha256": "7acffa3ed965d97defc6da5a17d06f7c6a7abc49330aea75888103863fc089ec"
+    }
+  ],
+  "static_checks": {
+    "AST_parse_changed_python_files": "passed",
+    "git_diff_whitespace": "passed",
+    "ruff_changed_three_python_files": "passed"
+  },
+  "temporary_evidence_retention_days": 7
+}

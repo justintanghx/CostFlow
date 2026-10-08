@@ -1,0 +1,102 @@
+{
+  "schema": "costflow.native_components_run_observation.v1",
+  "run_id": 37192560292,
+  "run_attempt": 1,
+  "status": "completed",
+  "conclusion": "failure",
+  "head_sha": "59373257785b6d706dce2c6c6801c19554b86675",
+  "head_branch": "cloud/same-host-components-repaired-20261004",
+  "html_url": "https://github.com/justintanghx/CostFlow/actions/runs/37192560292",
+  "created_at": "2026-10-04T09:33:49Z",
+  "updated_at": "2026-10-04T09:35:47Z",
+  "job": {
+    "id": 111407645499,
+    "status": "completed",
+    "conclusion": "failure",
+    "started_at": "2026-10-04T09:33:52Z",
+    "completed_at": "2026-10-04T09:35:46Z",
+    "labels": [
+      "ubuntu-24.04"
+    ],
+    "duration_seconds": 114,
+    "steps": [
+      {
+        "name": "Set up job",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 1,
+        "started_at": "2026-10-04T09:33:54Z",
+        "completed_at": "2026-10-04T09:33:54Z"
+      },
+      {
+        "name": "Check out parent-reviewed frozen component source",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 2,
+        "started_at": "2026-10-04T09:33:54Z",
+        "completed_at": "2026-10-04T09:33:58Z"
+      },
+      {
+        "name": "Qualify only the new components with fixed synthetic fixtures",
+        "status": "completed",
+        "conclusion": "failure",
+        "number": 3,
+        "started_at": "2026-10-04T09:33:58Z",
+        "completed_at": "2026-10-04T09:35:42Z"
+      },
+      {
+        "name": "Validate the bounded synthetic component receipt",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 4,
+        "started_at": "2026-10-04T09:35:42Z",
+        "completed_at": "2026-10-04T09:35:42Z"
+      },
+      {
+        "name": "Preserve only bounded public text for one day",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 5,
+        "started_at": "2026-10-04T09:35:42Z",
+        "completed_at": "2026-10-04T09:35:44Z"
+      },
+      {
+        "name": "Post Check out parent-reviewed frozen component source",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 10,
+        "started_at": "2026-10-04T09:35:44Z",
+        "completed_at": "2026-10-04T09:35:44Z"
+      },
+      {
+        "name": "Complete job",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 11,
+        "started_at": "2026-10-04T09:35:44Z",
+        "completed_at": "2026-10-04T09:35:44Z"
+      }
+    ]
+  },
+  "artifacts": [
+    {
+      "id": 11298529171,
+      "name": "synthetic-components-text-receipt",
+      "size_in_bytes": 3802,
+      "url": "https://api.github.com/repos/justintanghx/CostFlow/actions/artifacts/11298529171",
+      "archive_download_url": "https://api.github.com/repos/justintanghx/CostFlow/actions/artifacts/11298529171/zip",
+      "expired": false,
+      "created_at": "2026-10-04T09:35:44Z",
+      "expires_at": "2026-10-05T09:35:43Z",
+      "updated_at": "2026-10-04T09:35:44Z",
+      "digest": "sha256:3c9c901ba8e5fc2c42577fd0c565e190a4397bb65e6d2a60c4fb8f179184d490",
+      "workflow_run": {
+        "id": 37192560292,
+        "repository_id": 1250301815,
+        "head_repository_id": 1250301815,
+        "head_branch": "cloud/same-host-components-repaired-20261004",
+        "head_sha": "59373257785b6d706dce2c6c6801c19554b86675"
+      }
+    }
+  ]
+}

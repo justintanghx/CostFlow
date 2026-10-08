@@ -1,0 +1,146 @@
+{
+  "binding": {
+    "construction_sha": "d3c2f9abbfc8384acfd8015b54c6de7be42ce8cd",
+    "construction_tree": "c13278d8bac7306db4351928152447668b38c17c",
+    "dispatch_ref": "prep/cloud-ten-seed-code-20261006",
+    "source_sha": "7734008073f6f17ae635a41310136186648213df",
+    "source_tree": "ec30963b7642064ab25d2e981066a370d016566d"
+  },
+  "independent_review": {
+    "D_sealed_construction_tests_passed": 26,
+    "D_sealed_failed": 0,
+    "D_sealed_skipped": 0,
+    "D_sealed_source_tests_passed": 99,
+    "D_sealed_total_tests_passed": 125,
+    "actual_import_checks_passed": 6,
+    "all_parent_reported_checks_passed": true,
+    "archive_inputs_verified": 123,
+    "construction_commit": "d3c2f9abbfc8384acfd8015b54c6de7be42ce8cd",
+    "evidence_sha256": "614be40873e3a049440c02843fee18a14f2c8248d5dce4fdde3024ea68d98102",
+    "focused_tests_passed": 102,
+    "parent_confirmed": true,
+    "review_file_read_by_D": false,
+    "review_not_repeated": true,
+    "root_and_canonical_checks_passed": true,
+    "source_commit": "7734008073f6f17ae635a41310136186648213df",
+    "source_tree": "ec30963b7642064ab25d2e981066a370d016566d"
+  },
+  "official_observations": [
+    {
+      "at_utc": "2026-10-06T01:06:04Z",
+      "billable_usd_decimal": "0",
+      "consumed_usd_decimal": "8.24",
+      "discounts_usd_decimal": "8.24",
+      "included_units_limit_decimal": "2000",
+      "included_units_remaining_decimal": "627",
+      "included_units_used_decimal": "1373",
+      "source": "https://github.com/settings/billing"
+    },
+    {
+      "alarm_observed": false,
+      "all_SKUs_billed_usd_decimal": "0",
+      "at_utc": "2026-10-06T01:06:25Z",
+      "linux_units_displayed": 268,
+      "quantity_breakdown_not_used_to_recalculate_official_remaining": true,
+      "source": "https://github.com/settings/billing",
+      "storage_gb_hours_is_not_current_bytes": true,
+      "storage_usage_gb_hours_decimal": "6.04",
+      "windows_units_displayed": 663
+    },
+    {
+      "actions_budget_usd_decimal": "0",
+      "at_utc": "2026-10-06T01:06:39Z",
+      "source": "https://github.com/settings/billing/budgets",
+      "spent_usd_decimal": "0",
+      "stop_usage": true
+    }
+  ],
+  "parent_allocation_decision": {
+    "D_reservation_exists_parent_attested": true,
+    "V4_resource_is_not_second_D_reservation": true,
+    "actual6_not_resubtracted_from_input200": true,
+    "already_reserved_D_artifact_bytes": 2097152,
+    "already_reserved_D_units": 25,
+    "automatic30_unit_ceiling_reduction_per_attempt": false,
+    "ceiling_is_official_balance": false,
+    "included_artifact_allowance_bytes": 2097152,
+    "included_units_ceiling_decimal": "200",
+    "integration_V4_resource_mirrors_same_D_reservation": true,
+    "ledger_mutated_by_D": false,
+    "new_reservation_rows_created_by_D": 0,
+    "other_parent_ledger_reservations_not_recomputed_or_changed": true,
+    "producer_sign_D_each_reserved_once": true,
+    "projection_after_single_D_units": 175,
+    "projection_unassigned_cushion_units": 25,
+    "protected150_not_presubtracted_from_input200": true,
+    "retained_producer_units": 80,
+    "retained_sign_units": 70,
+    "source_mode": "parent_authorized_alloc200_with_existing_single_reservations_in_unified_ledger_and_integration_V4_resource"
+  },
+  "prior_D_reconciliation": {
+    "actual6_not_resubtracted_from_alloc200": true,
+    "artifact_bytes": 3281,
+    "artifact_id": 11383017920,
+    "artifact_zip_sha256": "93dbc5a5edb98d40f242b138e60a46ca57d04cec26196d2d63307f77130a2ef4",
+    "charge_not_inferred_by_D_from_runtime_only": true,
+    "charge_units_parent_confirmed": 6,
+    "earlier_reconciled_run37389646787": {
+      "artifact_bytes": 3161,
+      "charge_units_parent_confirmed": 5,
+      "not_reconciled_or_subtracted_again": true
+    },
+    "job_id": 112049722926,
+    "job_seconds": 322,
+    "old25_not_still_reserved": true,
+    "old_reserved_artifact_bytes": 2097152,
+    "old_reserved_units": 25,
+    "reconciliation_applied_by_D": false,
+    "release_is_not_provider_credit": true,
+    "replace_not_append": true,
+    "replace_once_in_parent_unified_ledger": true,
+    "reservation_release_artifact_bytes": 2093871,
+    "reservation_release_units": 19,
+    "run_id": 37395296403
+  },
+  "provenance": {
+    "D_independent_provider_read": false,
+    "evidence_hash_scope": "byte hash of this sanitized observation, binding and allocation receipt; not a private browser-page hash",
+    "provider_reads_performed_by": "original owner authenticated GitHub billing browser and complete CostFlow artifact inventory; parent relay",
+    "raw_private_pages_included": false,
+    "source_thread": "01a0f1b4-69d1-736e-8a8e-63c9760ee02b"
+  },
+  "replaces_budget_evidence_sha256": "0a7a7de348153c081ca3a9bb69e40eb5bee4edc5b020b8225758e3bd461e01fb",
+  "repository_artifact_observation": {
+    "GB_hours_not_converted_to_current_bytes": true,
+    "enumerated_items": 97,
+    "fresh_full_enumeration_parent_attested": true,
+    "fresh_full_enumeration_performed_by_D": false,
+    "nonexpired_artifact_bytes": 56940957,
+    "official_storage_free_bytes_not_invented": true,
+    "older_deletion_history_upper_bound_bytes": 31846224,
+    "older_deletion_not_new_reclaim_or_free_allowance": true,
+    "older_deletion_upper_bound_retained_as_history_only": true,
+    "owner_complete_enumeration_time_utc_precision": "2026-10-06T01:08Z (minute precision supplied by parent)",
+    "signing_active_artifact_bytes": 0,
+    "stage_is_subset_of_active": true,
+    "stage_items": 34,
+    "stage_nonexpired_artifact_bytes": 47825432
+  },
+  "schema": "costflow.ten_reviewed.parent_fresh_official_evidence.v1",
+  "scope": {
+    "D_actions_dispatches": 0,
+    "code_or_permission_changes": false,
+    "ledger_mutated_by_D": false,
+    "max_incremental_usd": 0,
+    "new_D_reservation_rows_created_by_D": 0,
+    "production_calls": 0,
+    "tests_repeated": false
+  },
+  "time_gate": {
+    "budget_reviewed_at_utc": "2026-10-06T01:06:04Z",
+    "freshness_cutoff_utc": "2026-10-06T02:06:04Z",
+    "latest_full25minute_actual_job_entry_utc": "2026-10-06T01:41:04Z",
+    "review_clock_not_packet_creation_time": true,
+    "submission_is_not_actual_job_entry": true
+  }
+}

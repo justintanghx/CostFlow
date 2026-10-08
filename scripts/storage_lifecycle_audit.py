@@ -13,6 +13,7 @@ import os
 import re
 import stat
 import subprocess
+import time
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
@@ -21,6 +22,94 @@ from urllib.parse import urlsplit
 
 SCHEMA = "costflow.storage_lifecycle_audit.v2"
 _GIT_OID = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?\Z")
+LITERAL_COLUMNS = ("relative_path", "kind", "device", "inode", "uid", "gid", "mode", "size", "blocks", "links", "mtime_ns")
+
+
+def literal_stat(relative: str, info: os.stat_result) -> list[Any]:
+    kind = "d" if stat.S_ISDIR(info.st_mode) else "f" if stat.S_ISREG(info.st_mode) else "l" if stat.S_ISLNK(info.st_mode) else "other"
+    return [relative, kind, info.st_dev, info.st_ino, info.st_uid, info.st_gid, info.st_mode,
+            info.st_size, info.st_blocks, info.st_nlink, info.st_mtime_ns]
+
+
+def literal_mounts() -> list[Path]:
+    """Read mount identities, including same-device bind mounts, without output."""
+    rows = Path("/proc/self/mountinfo").read_text().splitlines()
+    return [Path(re.sub(r"\\([0-7]{3})", lambda match: chr(int(match[1], 8)), row.split()[4])) for row in rows]
+
+
+def literal_directory_fd(path: Path, identities: Mapping[str, list[int]] | None = None) -> tuple[int, dict[str, list[int]]]:
+    """Open from / one no-follow component at a time; capture/verify identities."""
+    if not path.is_absolute() or ".." in path.parts:
+        raise ValueError("literal directory path rejected")
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    descriptor = os.open("/", flags)
+    current, observed = Path("/"), {}
+    try:
+        for component in (None, *path.parts[1:]):
+            if component is not None:
+                nested = os.open(component, flags, dir_fd=descriptor)
+                os.close(descriptor)
+                descriptor = nested
+                current = current / component
+            info = os.fstat(descriptor)
+            identity = [info.st_dev, info.st_ino, info.st_uid, info.st_gid, info.st_mode]
+            if identities is not None and identities.get(str(current)) != identity:
+                raise ValueError("literal ancestor identity changed")
+            observed[str(current)] = identity
+        return descriptor, observed
+    except BaseException:
+        os.close(descriptor)
+        raise
+
+
+def literal_tree_inventory(path: Path, *, deadline: float, maximum_entries: int = 30000,
+        identities: Mapping[str, list[int]] | None = None) -> list[list[Any]]:
+    """Read one same-device tree through no-follow directory FDs; never mutate it.
+
+    Symlink leaves are inventoried without reading their target. Directory/mount
+    escapes, special files, changing roots, excessive entries and time fail closed.
+    """
+    path = path.absolute()
+    if path.resolve(strict=True) != path or path == Path(path.anchor):
+        raise ValueError("literal inventory root rejected")
+    if any(mount == path or path in mount.parents for mount in literal_mounts()):
+        raise ValueError("literal inventory mount rejected")
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    descriptor, _ = literal_directory_fd(path, identities)
+    rows: list[list[Any]] = []
+    pending = [(descriptor, "")]
+    try:
+        opened = os.fstat(descriptor)
+        rows.append(literal_stat("", opened))
+        while pending:
+            directory, relative = pending.pop()
+            try:
+                for name in sorted(os.listdir(directory)):
+                    if time.monotonic() >= deadline:
+                        raise TimeoutError("literal inventory deadline")
+                    if len(rows) >= maximum_entries or not name or any(c in name for c in ("/", "\n", "\r")):
+                        raise ValueError("literal inventory entry bound")
+                    child = relative + "/" + name if relative else name
+                    info = os.stat(name, dir_fd=directory, follow_symlinks=False)
+                    row = literal_stat(child, info)
+                    if info.st_dev != opened.st_dev or row[1] == "other":
+                        raise ValueError("literal inventory device or type rejected")
+                    rows.append(row)
+                    if row[1] == "d":
+                        if len(pending) >= 256:
+                            raise ValueError("literal inventory descriptor bound")
+                        nested = os.open(name, flags, dir_fd=directory)
+                        actual = os.fstat(nested)
+                        if (actual.st_dev, actual.st_ino) != (info.st_dev, info.st_ino):
+                            os.close(nested)
+                            raise ValueError("literal inventory directory changed")
+                        pending.append((nested, child))
+            finally:
+                os.close(directory)
+    finally:
+        for directory, _ in pending:
+            os.close(directory)
+    return rows
 
 
 def _is_relative_to(path: Path, parent: Path) -> bool:

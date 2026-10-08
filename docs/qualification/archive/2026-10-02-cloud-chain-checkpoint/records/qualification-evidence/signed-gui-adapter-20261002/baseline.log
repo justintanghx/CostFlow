@@ -1,0 +1,21 @@
+FFF                                                                      [100%]
+=================================== FAILURES ===================================
+_ test_collector_emits_independent_candidate_behavior_without_signed_or_performance _
+tests/test_product_behavior_runner.py:1062: in test_collector_emits_independent_candidate_behavior_without_signed_or_performance
+    assert len(json.loads(fixture.read_text(encoding="utf-8"))["signed_gui_import_fixtures"]) == 12
+E   AssertionError: assert 11 == 12
+E    +  where 11 = len([{'file': '/workspace/qualification-evidence/signed-gui-adapter-20261002/baseline-tmp/test_collector_emits_independe0/...ype': 'project_master', 'sha256': 'dc1b7c182b900b2f3100d5f11c8c37eb75b53d0e31d6794de01820d22b5bde92', 'size': 15}, ...])
+_______ test_collector_emits_release_bound_source_operation_performance ________
+tests/test_product_behavior_runner.py:1596: in test_collector_emits_release_bound_source_operation_performance
+    assert result == 0
+E   assert 1 == 0
+__ test_shipped_product_oracle_identity_uses_approved_v2_2_0_feature_baseline __
+tests/test_product_behavior_parity.py:627: in test_shipped_product_oracle_identity_uses_approved_v2_2_0_feature_baseline
+    assert validation["valid"] is True, validation["errors"]
+E   AssertionError: ['product feature baseline tag cannot be resolved']
+E   assert False is True
+=========================== short test summary info ============================
+FAILED tests/test_product_behavior_runner.py::test_collector_emits_independent_candidate_behavior_without_signed_or_performance
+FAILED tests/test_product_behavior_runner.py::test_collector_emits_release_bound_source_operation_performance
+FAILED tests/test_product_behavior_parity.py::test_shipped_product_oracle_identity_uses_approved_v2_2_0_feature_baseline
+3 failed, 1 warning in 1.72s

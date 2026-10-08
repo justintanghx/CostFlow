@@ -1,0 +1,11 @@
+{
+  "actual_affinity_cpu_count": 5,
+  "cgroup_or_affinity_mutations": 0,
+  "code": "ten_service_cpu_hierarchy_unverified",
+  "docker_called": false,
+  "mount_root": "/..",
+  "process_cgroup": "0::/",
+  "scope": "read_only_current_execution_environment_not_GitHub_or_Lighthouse",
+  "status": "blocked",
+  "visible_root_cpu_max": "400000 100000"
+}

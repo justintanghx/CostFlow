@@ -1,0 +1,903 @@
+{
+  "schema": "costflow.synthetic_seed_source_construction.v1",
+  "source_commit": "7734008073f6f17ae635a41310136186648213df",
+  "source_tree": "ec30963b7642064ab25d2e981066a370d016566d",
+  "construction_commit": "d3c2f9abbfc8384acfd8015b54c6de7be42ce8cd",
+  "construction_tree": "c13278d8bac7306db4351928152447668b38c17c",
+  "construction_change": "Only SDK_UNUSED_SOURCE tuple differs from S",
+  "candidate_archive_sha256": "86529067463916d903c95080ef415cef80d8235c6ae928ce21ec9fbfe4086284",
+  "candidate_input_files": [
+    {
+      "path": "admin_service/audit_sync.sql",
+      "git_mode": "100644",
+      "git_blob": "21c6381b87f9188561e507452aa967293357b257",
+      "archive_type": "regular_file",
+      "archive_sha256": "6787e860a7c117210a29fbc185807bf45df8009fcc8e1d768c2c0c374e5e6f99"
+    },
+    {
+      "path": "admin_service/cloud_sync_user_data.sql",
+      "git_mode": "100644",
+      "git_blob": "305d47dc79167be36277a19d994413ceb3427698",
+      "archive_type": "regular_file",
+      "archive_sha256": "e0822b769487b6d26015868b236491c6a59cfbf026d046d173d463216466284a"
+    },
+    {
+      "path": "admin_service/schema.sql",
+      "git_mode": "100644",
+      "git_blob": "7856df8d06881efef0e4f0292d1e206fddc8b054",
+      "archive_type": "regular_file",
+      "archive_sha256": "bf984548c8e92107e24340672d341b8d29c4d4befa512e5d10b1cfa0f6357bcb"
+    },
+    {
+      "path": "admin_service/sync_hardening.sql",
+      "git_mode": "100644",
+      "git_blob": "e8558a9f29136e567f6ffeb447ed6a8e94b0d6e8",
+      "archive_type": "regular_file",
+      "archive_sha256": "8bea1870f1c525a86d84fb200da29b9b68833dd7656218b01b7c3183d06a223c"
+    },
+    {
+      "path": "business_api/requirements.txt",
+      "git_mode": "100644",
+      "git_blob": "099d4abf39202349d1adcea6dbf887813a97fdf9",
+      "archive_type": "regular_file",
+      "archive_sha256": "bc800778d7fd3dbbbf7d534428e6dc4f5696a2072ed5a0e5616691c7f9e5c1b1"
+    },
+    {
+      "path": "business_api/sql/001_phase1_schema.sql",
+      "git_mode": "100644",
+      "git_blob": "036a77c6d61e54af30e21eb02eaf28bb1c480205",
+      "archive_type": "regular_file",
+      "archive_sha256": "1d041fe3bd2fd11515d2bb1121b1f8e544712e4372111858ad9cfe92366ad0d0"
+    },
+    {
+      "path": "business_api/sql/002_report_snapshots.sql",
+      "git_mode": "100644",
+      "git_blob": "b3d90d9a92d520bc6b699c59a0e8c810ef7e9830",
+      "archive_type": "regular_file",
+      "archive_sha256": "84686ca2b1675c09139fd2ca145fdeaefbd241591cbad816bada9543dbbb3008"
+    },
+    {
+      "path": "business_api/sql/003_data_source_meta.sql",
+      "git_mode": "100644",
+      "git_blob": "83a766f47b3002e2c693697317dfc32ae0169341",
+      "archive_type": "regular_file",
+      "archive_sha256": "8b067028ca1a636ae8980fbe7dddbd08d67ac0007945bfed8b3c5ee71e486bc2"
+    },
+    {
+      "path": "business_api/sql/004_compute_job_source_scope.sql",
+      "git_mode": "100644",
+      "git_blob": "7f34888332bd9cd9dc8c61682d35aee707269cb9",
+      "archive_type": "regular_file",
+      "archive_sha256": "4a38c77a091e541647664f393f580cb759d409ab2c0d9bc14d9a2760deb7b05e"
+    },
+    {
+      "path": "business_api/sql/005_compute_job_source_import_context.sql",
+      "git_mode": "100644",
+      "git_blob": "d9569df892867426468b0c4392f5f297d10df39c",
+      "archive_type": "regular_file",
+      "archive_sha256": "bb66e2e5d5959420d18091d40bed4fe0ed874220f5de8c4194d23c5798f9a378"
+    },
+    {
+      "path": "business_api/sql/006_business_mutation_guard_revisions.sql",
+      "git_mode": "100644",
+      "git_blob": "c855d398c0b2ae129d621307a6202869d38818da",
+      "archive_type": "regular_file",
+      "archive_sha256": "37154b5d0054e43086d9c94cd629e3482c62970de2a71f4011f27c77a3f6b907"
+    },
+    {
+      "path": "business_api/sql/007_source_row_imports.sql",
+      "git_mode": "100644",
+      "git_blob": "f86901c534d95daa3527361a284873a4c3f295a1",
+      "archive_type": "regular_file",
+      "archive_sha256": "029db3dfad3429161ecdbae1c47e48f8cada0c3b0e27a64a63e1837be2fc9ba0"
+    },
+    {
+      "path": "business_api/sql/008_phase9_import_compat_columns.sql",
+      "git_mode": "100644",
+      "git_blob": "0e9d7bb5b11c5e6c42d6e8d6d7e25c8bde6d4d53",
+      "archive_type": "regular_file",
+      "archive_sha256": "f885937f2dcc90ee65588c17653a5106cca510bb09291a215b5acfc0d7771993"
+    },
+    {
+      "path": "business_api/sql/009_phase9_business_role_rls.sql",
+      "git_mode": "100644",
+      "git_blob": "7f608a45d4c7b21d4a1a0d6a91b2d1e95a7dd9ae",
+      "archive_type": "regular_file",
+      "archive_sha256": "da9cc1528614ad1dd28c7ffbfc62866a38cc8daf178db4cb4fe85d2febf9ca2b"
+    },
+    {
+      "path": "business_api/sql/010_business_mutation_write_contract.sql",
+      "git_mode": "100644",
+      "git_blob": "738064d40bf94dee0102dbd6e1f8e41fee189bb4",
+      "archive_type": "regular_file",
+      "archive_sha256": "419add34f4f07f4ff172e5d6b935b4ffb25f1daa8817665449aa35783ef3286b"
+    },
+    {
+      "path": "business_api/sql/011_report_snapshot_write_contract.sql",
+      "git_mode": "100644",
+      "git_blob": "0e7c8005944d2c1ca287f4ceeef989d0d98e52fe",
+      "archive_type": "regular_file",
+      "archive_sha256": "8ec653c57fde410d27bda02f9c19b435b0be00b49aa8c4a7030abd3b6640e856"
+    },
+    {
+      "path": "business_api/sql/012_drop_external_cost_snapshots.sql",
+      "git_mode": "100644",
+      "git_blob": "544b922d0dd052a94c6c2fcfe1b110be2e455b18",
+      "archive_type": "regular_file",
+      "archive_sha256": "f06eadd6125aae191e43e225d0d0ce94ab3777fbc9a795552a98d0cd2032a706"
+    },
+    {
+      "path": "business_api/sql/013_project_profile_typed_write.sql",
+      "git_mode": "100644",
+      "git_blob": "7bfe1fd5e26c8cc6dbabca3f235bccfae003e3ab",
+      "archive_type": "regular_file",
+      "archive_sha256": "f1fb030751025140986cf474fab0a2f0285dc1ecd3e3d5e5acdd0676df270355"
+    },
+    {
+      "path": "business_api/sql/014_revoke_direct_domain_access.sql",
+      "git_mode": "100644",
+      "git_blob": "28bb736647465f43ea282f1a9b7698dd1f1982b2",
+      "archive_type": "regular_file",
+      "archive_sha256": "59bcae43175f00ad0eedc31642394ba080f1ce5a500ef554e0dd267adb7127be"
+    },
+    {
+      "path": "business_api/sql/015_auth_security_state.sql",
+      "git_mode": "100644",
+      "git_blob": "7890ac57259b02d937a9bc871fb88c03cb8e856f",
+      "archive_type": "regular_file",
+      "archive_sha256": "7815ccc97cada3e09e153d478ccd1007578d6cd1c659c708befb6ef7737f7e37"
+    },
+    {
+      "path": "business_api/sql/016_master_typed_write.sql",
+      "git_mode": "100644",
+      "git_blob": "462aa26b7904a6d0681eaf09c0a2bbaac656ed2b",
+      "archive_type": "regular_file",
+      "archive_sha256": "98c66421862d1be25e6d96911026924f67d840249e4a6f69b4a72c51ac6881e0"
+    },
+    {
+      "path": "business_api/sql/017_budget_custom_typed_write.sql",
+      "git_mode": "100644",
+      "git_blob": "ee979243063e8976b87a16736ddb3cb1e56a1c71",
+      "archive_type": "regular_file",
+      "archive_sha256": "c4b3fddeb1e93f1e62eaa50545ff90e0f8407593a44c3d9e64f98ad0a11e9067"
+    },
+    {
+      "path": "business_api/sql/018_master_create_delete_typed_write.sql",
+      "git_mode": "100644",
+      "git_blob": "5f0e5f3e31135b836b0d281ec7ca8636560ff490",
+      "archive_type": "regular_file",
+      "archive_sha256": "3ab47204a9f1dd25b3e28c806181fc583afebf6d394c1022ff8038374a5774e5"
+    },
+    {
+      "path": "business_api/sql/019_flow_projection_jobs.sql",
+      "git_mode": "100644",
+      "git_blob": "b03967fe8d6a5406bddcaf2244911a975fd658d1",
+      "archive_type": "regular_file",
+      "archive_sha256": "d408807c8de7506f727262c51efb5c596878bdc7bdd3d63d5fd1e2c0b791ff41"
+    },
+    {
+      "path": "business_api/sql/020_secure_file_import_runs.sql",
+      "git_mode": "100644",
+      "git_blob": "1249b7892a325da21f78ef04c60fcd024140466d",
+      "archive_type": "regular_file",
+      "archive_sha256": "6d539553489353a69c8036549a0fbfa81fb70e5379f21a6365a66c26ef0b6633"
+    },
+    {
+      "path": "business_api/sql/021_unified_diagnostics_retention.sql",
+      "git_mode": "100644",
+      "git_blob": "f124cfcb3f6cf5d4a42e6014bf9fd866c312306c",
+      "archive_type": "regular_file",
+      "archive_sha256": "480c332670091d761ef4fe79dac7d14e38315b14097d1c885cee0d4d2803a94e"
+    },
+    {
+      "path": "business_api/sql/022_durable_history_delta.sql",
+      "git_mode": "100644",
+      "git_blob": "8dda264c7346681f8dd036a5fbf62822e5b452bf",
+      "archive_type": "regular_file",
+      "archive_sha256": "4aa646047c28c29d566a1fe959285d29d45c8c2ceb3ef12711d838e8a36bc77e"
+    },
+    {
+      "path": "business_api/sql/023_import_lifecycle.sql",
+      "git_mode": "100644",
+      "git_blob": "73333f8e880d46564365926c51c8d0c2e44f5522",
+      "archive_type": "regular_file",
+      "archive_sha256": "a592ec3787547d97d045a451a6aa546685430adc5190e371005d0854719a71fb"
+    },
+    {
+      "path": "business_api/sql/024_import_lifecycle_payload.sql",
+      "git_mode": "100644",
+      "git_blob": "062ba92edcd603fce323fcee516f61eb559f8162",
+      "archive_type": "regular_file",
+      "archive_sha256": "89abadcc088de10b3e893b6a86eaf5d8304ce9e55021d5773af4657411058547"
+    },
+    {
+      "path": "business_api/sql/025_durable_missing_only_delta.sql",
+      "git_mode": "100644",
+      "git_blob": "6368419b22034d361f51652293743b73cbf2cae3",
+      "archive_type": "regular_file",
+      "archive_sha256": "cc51cb66a542ef446f73dcc0eaa3a39b6a8dbc0a971c52f3021b5ba3e34c4933"
+    },
+    {
+      "path": "business_api/sql/026_project_rollup_jobs.sql",
+      "git_mode": "100644",
+      "git_blob": "f9bd03af1a964d8ea86a97f8507d94487e6fcea2",
+      "archive_type": "regular_file",
+      "archive_sha256": "94b5b630ffc0be33670f4773c89a616ca4bbd00dfe4d1d94cdfaf8f1c900f90c"
+    },
+    {
+      "path": "business_api/sql/027_flow_projection_leaf_rows.sql",
+      "git_mode": "100644",
+      "git_blob": "88898fb0e5e4ee6db202f99cd3238e390bb54187",
+      "archive_type": "regular_file",
+      "archive_sha256": "8a607a0a7d388b4ce92552c115e6ce586d522e86087a78276422c4d2d619b730"
+    },
+    {
+      "path": "business_api/sql/028_vendor_supplier_projection.sql",
+      "git_mode": "100644",
+      "git_blob": "79d4a64cbeba5b93dc45d94d5bcacc6c06960bb2",
+      "archive_type": "regular_file",
+      "archive_sha256": "ee93464a0dcb283773a506edb31d69bc019d1091f8402e89930140e6ef2cffa5"
+    },
+    {
+      "path": "business_api/sql/029_project_mapping_typed_write.sql",
+      "git_mode": "100644",
+      "git_blob": "489ae1539f8a2657bde84acc195d9c70ed5ed41c",
+      "archive_type": "regular_file",
+      "archive_sha256": "3e93c9053baa1885fed2a4f47bea1c33e583fa27c8044b43a17b5a7f60991702"
+    },
+    {
+      "path": "business_api/sql/030_business_runtime_write_contract.sql",
+      "git_mode": "100644",
+      "git_blob": "5e4412f0233ca4d6ebb6c3fa070e099aed0c3bdb",
+      "archive_type": "regular_file",
+      "archive_sha256": "33ce41389197f26a693a128133b661ca15211844e4bde01a94d043087dcc42bf"
+    },
+    {
+      "path": "business_api/sql/031_cloud_runtime_authority.sql",
+      "git_mode": "100644",
+      "git_blob": "dd34f6241c51277aad320c33d0b566d2deae7ce9",
+      "archive_type": "regular_file",
+      "archive_sha256": "8cf01f288315ca5d26c2561007a7c37fd8028ef700ed7aad2e18b1a0f63b003b"
+    },
+    {
+      "path": "business_api/sql/032_runtime_role_acl_closure.sql",
+      "git_mode": "100644",
+      "git_blob": "64c93c0fa74e898606e3127ce445c8e9ebc08657",
+      "archive_type": "regular_file",
+      "archive_sha256": "db626a8d3332f2f7cf3163beaee0c3927634d98536f581af533febe041b59661"
+    },
+    {
+      "path": "business_api/sql/033_compute_job_cancel_progress.sql",
+      "git_mode": "100644",
+      "git_blob": "a6064ef29297b1bf91238ac246220fbb0094c303",
+      "archive_type": "regular_file",
+      "archive_sha256": "ebcb3651b432cde190b48f1c2da0b208c986322f788b0ba41ebd2d31e36a9716"
+    },
+    {
+      "path": "business_api/sql/034_flow_leaf_project_scope_index.sql",
+      "git_mode": "100644",
+      "git_blob": "26dfd49430b42eb369b1ddd5f8cc554cde17757f",
+      "archive_type": "regular_file",
+      "archive_sha256": "6d3816d2439f8a77ec01829330adfd322b625b5db9fee4e027653e06a01beed1"
+    },
+    {
+      "path": "business_api/sql/035_cost_code_projection_scan.sql",
+      "git_mode": "100644",
+      "git_blob": "c4342b6492a96fe5fc2fc9579c1e9b12caba8584",
+      "archive_type": "regular_file",
+      "archive_sha256": "13789b872090200d5412bb08aec5a72c1c1e26d26701fa2bbab46308fb48a609"
+    },
+    {
+      "path": "business_api/sql/036_project_rollup_snapshots.sql",
+      "git_mode": "100644",
+      "git_blob": "e0d2df71609b76c8a325187e1262418fbe0b166e",
+      "archive_type": "regular_file",
+      "archive_sha256": "838c4a155d81ded531f762f09cf200157e6a5d7e306277800a5be5e87307cd11"
+    },
+    {
+      "path": "business_api/sql/037_off_process_parent_payments.sql",
+      "git_mode": "100644",
+      "git_blob": "885825bcc2bb7eb420be946a34dad5ed62a6467b",
+      "archive_type": "regular_file",
+      "archive_sha256": "dab456f8c9fcfe6bb268956808a1a3747a3c3eab4cfad37f6b8e90bc499a2d0a"
+    },
+    {
+      "path": "business_api/sql/038_source_fingerprint_output_identity.sql",
+      "git_mode": "100644",
+      "git_blob": "d3db364bfb980748e7a8ab823d08f80c277758f0",
+      "archive_type": "regular_file",
+      "archive_sha256": "d0bb2a0597b3b4c135dae7839106cf183f8c840d9709b230b7fa15266658d15e"
+    },
+    {
+      "path": "business_api/sql/039_contract_attribution_projection.sql",
+      "git_mode": "100644",
+      "git_blob": "4da1d1bd4667831ade8ad4ee2c1baf3e1db4aeab",
+      "archive_type": "regular_file",
+      "archive_sha256": "2ac97e55700602e49f1989cd66f64a3d57354200b69d07f4df148316afa596e6"
+    },
+    {
+      "path": "business_api/sql/040_flow_leaf_semantic_metadata.sql",
+      "git_mode": "100644",
+      "git_blob": "b669f8bcaa5c190bdd30bd28d3665a062c34c427",
+      "archive_type": "regular_file",
+      "archive_sha256": "717440273060394c6f6095f2e36df1e405696baaaba5529606c9305b9815d948"
+    },
+    {
+      "path": "business_api/sql/041_contract_project_identity_normalization.sql",
+      "git_mode": "100644",
+      "git_blob": "46531598173a56e005ac5ad4388be8c8383c7352",
+      "archive_type": "regular_file",
+      "archive_sha256": "5a003a5b7843f618dd30b27340cf15841fde0dc0a60fa2b7f841edc40ae744b0"
+    },
+    {
+      "path": "business_api/sql/042_ramp_identity_v2.sql",
+      "git_mode": "100644",
+      "git_blob": "6b4febcd8a53af10d1bdc5a1a359adc46eb93983",
+      "archive_type": "regular_file",
+      "archive_sha256": "64158d7bccd70eda1aca16e79af640b1a806db601b2b7cb144e009ece022ddce"
+    },
+    {
+      "path": "business_api/sql/043_phase7_read_plan_indexes.sql",
+      "git_mode": "100644",
+      "git_blob": "37289aca53b2f16e88a2581d341ee087b2695dcc",
+      "archive_type": "regular_file",
+      "archive_sha256": "94614b8c4632b44072f4c1e6648fb67361881525e7098ccc800d575d7f1a144e"
+    },
+    {
+      "path": "business_api/sql/044_source_projection_coverage_backfill.sql",
+      "git_mode": "100644",
+      "git_blob": "d953af719327b9b624b6b3ded8524de0acf58f56",
+      "archive_type": "regular_file",
+      "archive_sha256": "902a0d138ba7ca268e40c921d572fe7c0766141b2e44701f20e1ed490392a2f5"
+    },
+    {
+      "path": "business_api/sql/045_financial_ledger.sql",
+      "git_mode": "100644",
+      "git_blob": "c7a1f847633fe42611f27b686a009a3f3609d3d9",
+      "archive_type": "regular_file",
+      "archive_sha256": "eb202ac734146b4d7c751362db427b552a813ddb5ef487c5bebcd62ac31142c3"
+    },
+    {
+      "path": "business_api/sql/046_personal_edit_history.sql",
+      "git_mode": "100644",
+      "git_blob": "2bca5d0ca0d6d760d4e8f2033529393f41adfa03",
+      "archive_type": "regular_file",
+      "archive_sha256": "ec357aceaa41799f54403ed0ba40de27f4a96874aed78efbf86cd85b18448277"
+    },
+    {
+      "path": "business_api/sql/047_mutation_batches.sql",
+      "git_mode": "100644",
+      "git_blob": "23567a1670badb2baa73754eaf0d57c28ca6be40",
+      "archive_type": "regular_file",
+      "archive_sha256": "c4a9b762a5202300e10448308c9109ac9a81f403745b1f23c10496d38f76df24"
+    },
+    {
+      "path": "business_api/sql/048_project_analysis_outputs.sql",
+      "git_mode": "100644",
+      "git_blob": "869de47efa63bf362abfba1b39a1605dc3c7e62e",
+      "archive_type": "regular_file",
+      "archive_sha256": "a55bb00453496cddee2e86f602cfb509d33419230b699ce3448be9954b1fb94f"
+    },
+    {
+      "path": "business_api/sql/049_ledger_comparison_generation.sql",
+      "git_mode": "100644",
+      "git_blob": "dbcd7b5b240c62b7005c69d48d1152c2e0f6eef5",
+      "archive_type": "regular_file",
+      "archive_sha256": "0e7bf5e0d44369a28fe16f0d4aaa83e61886b67e4c0fc7af8a9e6650b63f2e44"
+    },
+    {
+      "path": "business_api/sql/050_committed_event_delivery.sql",
+      "git_mode": "100644",
+      "git_blob": "2e1a86cc43e69c2bca6469c97d0a722f22b06101",
+      "archive_type": "regular_file",
+      "archive_sha256": "fcf357539d11d10172f12c8bdfffcaf8185d7cca63ec5159088b3d3ce04d2a31"
+    },
+    {
+      "path": "business_api/sql/051_project_runtime_snapshots.sql",
+      "git_mode": "100644",
+      "git_blob": "17d82d57edb95e573d878923e4010f52396e8cc9",
+      "archive_type": "regular_file",
+      "archive_sha256": "fabcaf8ddf96167b835e9fbe83736f2ff480cd953dd0601ecbae69ec59305af7"
+    },
+    {
+      "path": "business_api/sql/052_project_runtime_transfer.sql",
+      "git_mode": "100644",
+      "git_blob": "4428fa2874cf2f0d06bbdebc0b9cc7d9d38ca93f",
+      "archive_type": "regular_file",
+      "archive_sha256": "a81ed4a12825de72ae36c508cf2ab24f2269741c582514951a8c76e16a7ea2de"
+    },
+    {
+      "path": "business_api/sql/053_runtime_query_transfers.sql",
+      "git_mode": "100644",
+      "git_blob": "3f52e7e50d4d27c81c9327152e7e99c4aed35653",
+      "archive_type": "regular_file",
+      "archive_sha256": "dee4ec0b8f5591911df19d7a47b11a7672fe22dfd19563c2c5471f5961c676f3"
+    },
+    {
+      "path": "business_api/sql/054_supplier_scope_codes.sql",
+      "git_mode": "100644",
+      "git_blob": "8c8edfb8ba5167a00bcbf9f3469453029f2e8898",
+      "archive_type": "regular_file",
+      "archive_sha256": "f66bd2f3a8f4161b1553c82dd1a64ba26d0f8ce863ded784f5dcbb637305f79b"
+    },
+    {
+      "path": "business_api/sql/055_supplier_recognition_upgrade.sql",
+      "git_mode": "100644",
+      "git_blob": "9e6dba5ec23a37d71d5d64808d6e8bc237014730",
+      "archive_type": "regular_file",
+      "archive_sha256": "ea623788fd4715fc764551d7381a16fcdf33ee2224553ff93ded603d085ea5f0"
+    },
+    {
+      "path": "business_api/sql/056_retire_worker_roster.sql",
+      "git_mode": "100644",
+      "git_blob": "2c418f6cb45383da953c3d2ea93d5ad0f7d9da57",
+      "archive_type": "regular_file",
+      "archive_sha256": "5589a13673602c4533699e7f42cc5ba2d552e1c59f9a6c9b19f2354044d4142b"
+    },
+    {
+      "path": "business_api/sql/057_dependency_scopes.sql",
+      "git_mode": "100644",
+      "git_blob": "207bbf0b62b0f0a0268b57d8e596c64371711c59",
+      "archive_type": "regular_file",
+      "archive_sha256": "44dc88b5f88b5c90dcfb5e5542e63789f0eb2d3d5c9a467a18930e01dcc6c119"
+    },
+    {
+      "path": "business_api/sql/058_project_fact_coverage.sql",
+      "git_mode": "100644",
+      "git_blob": "4bf23e11acb32a5f5c40bef2295b17f47fb1c6f2",
+      "archive_type": "regular_file",
+      "archive_sha256": "2f954f7196dd07f8ecdbe6958024346a7063f22457cf0e2c3e76503aed0e6c67"
+    },
+    {
+      "path": "business_api/sql/059_project_financial_input_seals.sql",
+      "git_mode": "100644",
+      "git_blob": "e2af8603553b1c6f34b10e24b17689cece4e5007",
+      "archive_type": "regular_file",
+      "archive_sha256": "6fa0bc07b7cf8d55c1f395d5464423c7f28925e7d64eb2aefaa99f8fb51c719e"
+    },
+    {
+      "path": "business_api/sql/060_leaf_cell_overrides.sql",
+      "git_mode": "100644",
+      "git_blob": "e53f205caca9922da297ca31435ff6caadb2d4e9",
+      "archive_type": "regular_file",
+      "archive_sha256": "052828e9dc9c928747699a1bfe44d0c3d31db20d47cb4f270502e2469606782d"
+    },
+    {
+      "path": "business_api/sql/061_flow_leaf_financial_fingerprints.sql",
+      "git_mode": "100644",
+      "git_blob": "6627e9ceaf4d3052fd8dbe3fe01c061aaf965350",
+      "archive_type": "regular_file",
+      "archive_sha256": "6df69574e39250805b8285a50564341577039e1a4bf04b9405e34982397850fc"
+    },
+    {
+      "path": "business_api/sql/062_flow_leaf_financial_outputs.sql",
+      "git_mode": "100644",
+      "git_blob": "399474ad23760329827e3950429b3933a910769d",
+      "archive_type": "regular_file",
+      "archive_sha256": "b210726758022fb0b84a8846c244a9a63a3398bd61d6f41bb40b792a80695e7b"
+    },
+    {
+      "path": "business_api/sql/063_source_content_fingerprints.sql",
+      "git_mode": "100644",
+      "git_blob": "a34205cc445ae83126c132b6ed00f8c2823accfb",
+      "archive_type": "regular_file",
+      "archive_sha256": "305bf6285480e00da9b06e04fa66a37e5123f478db112e532bb20c9ceecf0343"
+    },
+    {
+      "path": "business_api/sql/064_source_manifest_hash_schema.sql",
+      "git_mode": "100644",
+      "git_blob": "b2f3290a0d9602928c466ce26554305d92d9a312",
+      "archive_type": "regular_file",
+      "archive_sha256": "18074b4542d3f99d763e26650bb20b78467e41bd77b0850b1f386ad22f0b751a"
+    },
+    {
+      "path": "business_api/sql/065_project_runtime_canonical_payload.sql",
+      "git_mode": "100644",
+      "git_blob": "20596501d5d22de28998c2e2f55190e3b5976a8c",
+      "archive_type": "regular_file",
+      "archive_sha256": "e1b0480cc077f2992e51e98c2b8c25d9bd1fa59dea7b25490405d0dd9a1d4967"
+    },
+    {
+      "path": "business_api/sql/066_project_financial_versions.sql",
+      "git_mode": "100644",
+      "git_blob": "a91d2bd72692585155f86775ea826736b452d9ad",
+      "archive_type": "regular_file",
+      "archive_sha256": "41f1a3ef576417b74db9264641bd5f97fe2526d385a5206c3f28b50b1a779aa0"
+    },
+    {
+      "path": "business_api/sql/067_project_financial_read_views.sql",
+      "git_mode": "100644",
+      "git_blob": "0c4bd31d14e75b8a951efe04fd4eeb172474eed2",
+      "archive_type": "regular_file",
+      "archive_sha256": "1539ed1f7fcc4151a6cf8e5394ef490f4824b746c00aecc32855ed1bccf67d01"
+    },
+    {
+      "path": "business_api/sql/068_financial_publication_seals.sql",
+      "git_mode": "100644",
+      "git_blob": "a28413fa466f632f9b75becde454b44731f9ad38",
+      "archive_type": "regular_file",
+      "archive_sha256": "a667fbaccdd217fa58e82430ea2e5c3321d1484cad0d6660b21c591dc56c44ca"
+    },
+    {
+      "path": "business_api/sql/069_financial_publication_notes.sql",
+      "git_mode": "100644",
+      "git_blob": "685f49ec23c144eaaac7b0f254211d303ecc8235",
+      "archive_type": "regular_file",
+      "archive_sha256": "657c149c0da7367fbd19e742107b4e7fde26cf90b74b8488ba71f7e6b6bddd44"
+    },
+    {
+      "path": "business_api/sql/070_financial_reference_roots.sql",
+      "git_mode": "100644",
+      "git_blob": "001bdd88336197d36b58fbfda05a247b4a916ab2",
+      "archive_type": "regular_file",
+      "archive_sha256": "ca42ca9bd80d2e55cfddac800c58df96f38d7ebf8e329d96fc0350546a40e77f"
+    },
+    {
+      "path": "business_api/sql/071_event_scope_predecessors.sql",
+      "git_mode": "100644",
+      "git_blob": "bcfa467bd2758bd34c9282d9e5ac00c8e72e85a3",
+      "archive_type": "regular_file",
+      "archive_sha256": "9501a2a58b03efb372a5cd6e7738b8084b12667ce8147c6a00efad2eafcb56c1"
+    },
+    {
+      "path": "business_api/sql/072_project_content_indexes.sql",
+      "git_mode": "100644",
+      "git_blob": "84b5061b1e6f643f240f99aa5e7cf5c3c0def857",
+      "archive_type": "regular_file",
+      "archive_sha256": "a47756ed0d7e33dbb3983ffb2a39149eabf0e174f189b728ca1b73a25f90b032"
+    },
+    {
+      "path": "business_api/sql/073_project_content_delta_sequence.sql",
+      "git_mode": "100644",
+      "git_blob": "09ecf794e28df6b15b450289ccb737265f7014b6",
+      "archive_type": "regular_file",
+      "archive_sha256": "906a717d3dbf8dc7345959be64b6f019f9a2857b1a228dfd7ed88f0b4bc9a199"
+    },
+    {
+      "path": "business_api/sql/074_project_content_root_v2.sql",
+      "git_mode": "100644",
+      "git_blob": "aa22d4d4172d62741fc6afb771afce9123773e6a",
+      "archive_type": "regular_file",
+      "archive_sha256": "d5ad3977410f495ffbe5d16a5f42a3f46e2464e1097c17e9bed715e171d68d83"
+    },
+    {
+      "path": "business_api/sql/075_project_content_edit_metadata.sql",
+      "git_mode": "100644",
+      "git_blob": "ae0b02f9d5122e8ed44d6e67e1f1cefb1d633115",
+      "archive_type": "regular_file",
+      "archive_sha256": "78ffdfc7fb87be75d4e5193637095b01bd76f88e5e70af0a2ff525439ceedeb9"
+    },
+    {
+      "path": "business_api/sql/076_project_display_packet_identity.sql",
+      "git_mode": "100644",
+      "git_blob": "35bbc12053856e300d29fb8e44619059291968eb",
+      "archive_type": "regular_file",
+      "archive_sha256": "a0e5d767c757715c0e94eff67e0419fb6003ab1aec4d088fbf46e2b0309a0852"
+    },
+    {
+      "path": "business_api/sql/077_source_job_record_lookup.sql",
+      "git_mode": "100644",
+      "git_blob": "fc04e08b911f8827608ba28b0018f4565255fbd1",
+      "archive_type": "regular_file",
+      "archive_sha256": "77a5f7c345112e84ddf242a9f3a0f7b1e51338288e39952c661a2db75d3142ad"
+    },
+    {
+      "path": "business_api/sql/078_flow_content_indexes.sql",
+      "git_mode": "100644",
+      "git_blob": "e5d078e0740a631cb3ceb9f93b1325a01e4450ce",
+      "archive_type": "regular_file",
+      "archive_sha256": "94ac67a32443592d2746c1f50a2758b5d3c4a9efd990f9f19d61b90757b03bc2"
+    },
+    {
+      "path": "business_api/sql/079_flow_snapshot_headers.sql",
+      "git_mode": "100644",
+      "git_blob": "59027e23f823d134a39b0a169b9136b2f92fd16c",
+      "archive_type": "regular_file",
+      "archive_sha256": "c10389bfef11eb80ed0f678756e1a1d5b4ad3517b9a6697eb500a53b094b2230"
+    },
+    {
+      "path": "business_api/sql/080_flow_edit_context.sql",
+      "git_mode": "100644",
+      "git_blob": "2458471e2dc647b10c403136a3bd0ae21c95428a",
+      "archive_type": "regular_file",
+      "archive_sha256": "a6bba3f1ceb9070cc68a682a51389553177c022bf56b9c15f71a50bedfe3d023"
+    },
+    {
+      "path": "business_api/sql/081_flow_adjustment_lookup.sql",
+      "git_mode": "100644",
+      "git_blob": "6163047117adfd4b157b16038263e9ee7a4e3339",
+      "archive_type": "regular_file",
+      "archive_sha256": "d41964f2ce8d6861016e46106e9da03d889e5da4815ab1f8a35b6fce559669de"
+    },
+    {
+      "path": "business_api/sql/082_contract_vendor_name_lookup.sql",
+      "git_mode": "100644",
+      "git_blob": "35d3cb95a9e24a269f0b678aca99b261bfd050ea",
+      "archive_type": "regular_file",
+      "archive_sha256": "4e6ea5ae9230bab3d1db7d6a394d50a5ccd4ae034c7ba253bbe491105d299842"
+    },
+    {
+      "path": "business_api/sql/083_flow_data_input_fence.sql",
+      "git_mode": "100644",
+      "git_blob": "8fa97f3301254e7288cf815f9fd09f7e69573f03",
+      "archive_type": "regular_file",
+      "archive_sha256": "80b9142563ea3fdbecd870c769b96a0b47951e191065f537d0c238e9a5ee0e6f"
+    },
+    {
+      "path": "business_api/sql/084_source_flow_preparations.sql",
+      "git_mode": "100644",
+      "git_blob": "d59e8bbfdb5639a69bfbac021e243300d445ec71",
+      "archive_type": "regular_file",
+      "archive_sha256": "f6f7d36d4eddb13ae4812e63add7f921e73571db13fca33594ed3b68989d767e"
+    },
+    {
+      "path": "business_api/sql/085_source_fingerprint_input_versions.sql",
+      "git_mode": "100644",
+      "git_blob": "a142f6e6ec9fc4db0eab51a00894ab6ecfb321ab",
+      "archive_type": "regular_file",
+      "archive_sha256": "fd9eb7560aa3143633f663a7397a8a8e56729cb0f8780274a99e12b7e4e07221"
+    },
+    {
+      "path": "business_api/sql/086_flow_digest_check_cost.sql",
+      "git_mode": "100644",
+      "git_blob": "23ea20f2145ce98ab99ac9cf3368b429b3150037",
+      "archive_type": "regular_file",
+      "archive_sha256": "d2930b230abc0465f680d7473859e872735bd9b8a8cd958b11b58aa421586467"
+    },
+    {
+      "path": "costflow/db.py",
+      "git_mode": "100644",
+      "git_blob": "f2acad734805dc83112b8e6e109c5bd98af367b9",
+      "archive_type": "regular_file",
+      "archive_sha256": "d8f229df19d3fb08febf62888bfdfa6930bb054a960e1c8dd2ac4d132b5962ba"
+    },
+    {
+      "path": "deployment/server-reference/vendor/supabase/docker/volumes/pooler/pooler.exs",
+      "git_mode": "100644",
+      "git_blob": "06f05e1b4acde4c34b25a136c6a701e651655a44",
+      "archive_type": "regular_file",
+      "archive_sha256": "d844e49f8915021ccbf6af6b769fef7909a723346bfc8f94ddb0433a328e49b1"
+    },
+    {
+      "path": "deployment/server-reference/vendor/supabase/pg15-image-defaults/extension-custom-scripts/before-create.sql",
+      "git_mode": "100644",
+      "git_blob": "f2f238668ef1314f9efd7e6cb92822af888f8c47",
+      "archive_type": "regular_file",
+      "archive_sha256": "786b866e0c9d0921d2006e60af0e8f61ae1d40d780bfb010fdb069f24c124d84"
+    },
+    {
+      "path": "deployment/server-reference/vendor/supabase/pg15-image-defaults/extension-custom-scripts/dblink/after-create.sql",
+      "git_mode": "100644",
+      "git_blob": "22261bc77b74a6cc9b71fa35eccd8d42a811377e",
+      "archive_type": "regular_file",
+      "archive_sha256": "1833f3658f1759c70da8e001abe47062e6917e37ff4e4b393a88fa89d67ced60"
+    },
+    {
+      "path": "deployment/server-reference/vendor/supabase/pg15-image-defaults/extension-custom-scripts/pg_cron/after-create.sql",
+      "git_mode": "100644",
+      "git_blob": "6ac9d6b6eaefb656790ae8052f03073b3cd13bfa",
+      "archive_type": "regular_file",
+      "archive_sha256": "dc7901b468699c6b1bca1e26059b3306261953a504c46737b3fd1fa7fb58c415"
+    },
+    {
+      "path": "deployment/server-reference/vendor/supabase/pg15-image-defaults/extension-custom-scripts/pg_repack/after-create.sql",
+      "git_mode": "100644",
+      "git_blob": "b0ec306de5e951c2040d08113a1332788edffb12",
+      "archive_type": "regular_file",
+      "archive_sha256": "76ef452c4c0e1b50dec6b62172f4f021282950b81a09082865cadf2669214a33"
+    },
+    {
+      "path": "deployment/server-reference/vendor/supabase/pg15-image-defaults/extension-custom-scripts/pg_tle/after-create.sql",
+      "git_mode": "100644",
+      "git_blob": "eb8aeff7effd01b573fff6b0ff32db68c7e4e652",
+      "archive_type": "regular_file",
+      "archive_sha256": "b1a25ca2a5641a8283131b1b7b10f23ca19926801bd61ae92f978631c8dfec0c"
+    },
+    {
+      "path": "deployment/server-reference/vendor/supabase/pg15-image-defaults/extension-custom-scripts/pgmq/after-create.sql",
+      "git_mode": "100644",
+      "git_blob": "050e07dfc85bfafd5154155c36cb0833bcf11364",
+      "archive_type": "regular_file",
+      "archive_sha256": "6574f6600a4e68227a8e57924e92a739a824f43b7826de4cc255106edbed442c"
+    },
+    {
+      "path": "deployment/server-reference/vendor/supabase/pg15-image-defaults/extension-custom-scripts/pgsodium/after-create.sql",
+      "git_mode": "100644",
+      "git_blob": "38242ab20398cf2b3b1c417d6bd6bec9a8039bc5",
+      "archive_type": "regular_file",
+      "archive_sha256": "978152f7a93d0eab0abf3cf654ed8b4d28a702352d2a60719ccf3475475cf651"
+    },
+    {
+      "path": "deployment/server-reference/vendor/supabase/pg15-image-defaults/extension-custom-scripts/pgsodium/before-create.sql",
+      "git_mode": "100644",
+      "git_blob": "fb82a46a335bef8440f3e1cdaaa63cfacbbf3908",
+      "archive_type": "regular_file",
+      "archive_sha256": "4692a2a606b3ef378b91fb200bd62fa4cd39d66fb7184bb3ab641c0866faff87"
+    },
+    {
+      "path": "deployment/server-reference/vendor/supabase/pg15-image-defaults/extension-custom-scripts/postgis_tiger_geocoder/after-create.sql",
+      "git_mode": "100644",
+      "git_blob": "f8ec163bbd97e6d1df316b2ccb85f59e5383304c",
+      "archive_type": "regular_file",
+      "archive_sha256": "ed9b18bc428c6996e021303352666237b0795ae903d898736daf74bc49c8358f"
+    },
+    {
+      "path": "deployment/server-reference/vendor/supabase/pg15-image-defaults/extension-custom-scripts/postgres_fdw/after-create.sql",
+      "git_mode": "100644",
+      "git_blob": "1e83ee90e473125a8c826f528ec92bfd2944e095",
+      "archive_type": "regular_file",
+      "archive_sha256": "5b38f0758e4d79f7c2e951fcaa6b1efe9b03ab80d38c651bcec03ff72046790e"
+    },
+    {
+      "path": "deployment/server-reference/vendor/supabase/pg15-image-defaults/extension-custom-scripts/supabase_vault/after-create.sql",
+      "git_mode": "100644",
+      "git_blob": "f5c728428445e45429648fc255aa22fce1be1170",
+      "archive_type": "regular_file",
+      "archive_sha256": "7ad832cac5008e9317c473c6090e8f38d30af2fc93c9d4799b345857d18fde84"
+    },
+    {
+      "path": "deployment/server-reference/vendor/supabase/pg15-image-defaults/postgresql.conf",
+      "git_mode": "100644",
+      "git_blob": "f9b88b770f1a86e2b54495803af21e54054b521f",
+      "archive_type": "regular_file",
+      "archive_sha256": "ac675b386548bf2f2202e9a04403e0aa0e45cd782d6d7bed3cb56854ae092e69"
+    },
+    {
+      "path": "deployment/server-reference/vendor/supabase/pg15-image-defaults/read-replica.conf",
+      "git_mode": "100644",
+      "git_blob": "7d52f92a767943aeb46a32f5184318916c2c5699",
+      "archive_type": "regular_file",
+      "archive_sha256": "099047dea6265a67dbac3c70a9d7780cce912de6b39d52dc2b64d600cd4ebe88"
+    },
+    {
+      "path": "deployment/server-reference/vendor/supabase/pg15-image-defaults/supautils.conf",
+      "git_mode": "100644",
+      "git_blob": "433f5ae8ff8a1a1ead716fec3ea743af3c36732f",
+      "archive_type": "regular_file",
+      "archive_sha256": "fc6a74c86b808065c9a4b6d7c1a01eae51dcabb29d0e2ca2d4cb3b8a064ca34e"
+    },
+    {
+      "path": "deployment/server-reference/vendor/supabase/pg15-image-defaults/wal-g.conf",
+      "git_mode": "100644",
+      "git_blob": "7ef7256d851683bfbffc5b8d6b70b57241cb30fd",
+      "archive_type": "regular_file",
+      "archive_sha256": "4f40f09a86e15ea72bb35bed01c4ebcb35d9eaff6fbb708e7f7b8a7bbb8a38be"
+    },
+    {
+      "path": "docs/rehearsal/ten-service-runner-admission-20261005/image-metadata.json",
+      "git_mode": "100644",
+      "git_blob": "e8636bc6eeebc28d8c877a999ed6223e0e217f6f",
+      "archive_type": "regular_file",
+      "archive_sha256": "ac4e0d8fa568291285b95bed93267fd69e9101c54a536703b1ab0918b0346822"
+    },
+    {
+      "path": "requirements/cloud-build.lock",
+      "git_mode": "100644",
+      "git_blob": "36e8b9d0303a49f7f0f0afa06c977babce43483d",
+      "archive_type": "regular_file",
+      "archive_sha256": "bf8824b83da90e76b9bd4854d756d08ba3e85f934ffe13ca9ae529e83d500002"
+    },
+    {
+      "path": "requirements/cloud-dev.lock",
+      "git_mode": "100644",
+      "git_blob": "f86549994ebd7fbd8e7ea36875f131a62b5f77f9",
+      "archive_type": "regular_file",
+      "archive_sha256": "f9b3e560dcd1f62a1ddde8c8f61447a1dd33944b3c9725b8a3e249fa19163477"
+    },
+    {
+      "path": "requirements/cloud-locks.json",
+      "git_mode": "100644",
+      "git_blob": "bac19342bc1219778cc17caa9c9e5c7387b68cd7",
+      "archive_type": "regular_file",
+      "archive_sha256": "0cdf6ccf7022ca3345ab4d28c58c3aac7596ae4ec41f69bfc7c65c3523475f01"
+    },
+    {
+      "path": "scripts/phase9_capture_business_restore_expected.py",
+      "git_mode": "100644",
+      "git_blob": "a4b1bd27422112f4ca795190623c241786afdf0e",
+      "archive_type": "regular_file",
+      "archive_sha256": "1dfef29a77adf78a5b2b28f097455249005bd0de93a024a8d39e025e17c6d40e"
+    },
+    {
+      "path": "scripts/phase9_local_dump_restore.py",
+      "git_mode": "100644",
+      "git_blob": "2e918e2349a2dc558f6c5bb87756d35903ce24b8",
+      "archive_type": "regular_file",
+      "archive_sha256": "ae337114e4de42feaeb42b30c2bcf2ce6c84667e42d1a7752c96e42ff1d51544"
+    },
+    {
+      "path": "scripts/phase9_migration_rollback_reapply.py",
+      "git_mode": "100644",
+      "git_blob": "6412407c65ca6ac497e9e9ef18daa306665deb5d",
+      "archive_type": "regular_file",
+      "archive_sha256": "8c14647aee482b017126e00297a3b633277c7a7f4bd1d6bb5d4d3911beb4dd41"
+    },
+    {
+      "path": "scripts/phase9_restore_business_verify.py",
+      "git_mode": "100644",
+      "git_blob": "b5d5234e00e946a01c82a69a380f209df1c8964c",
+      "archive_type": "regular_file",
+      "archive_sha256": "3105df49c2d45e01dbd24bef465a1dc489053bdf042a92b3250712a0bef4a98b"
+    },
+    {
+      "path": "scripts/phase9_shadow_gate.py",
+      "git_mode": "100644",
+      "git_blob": "85ec09be5fc1d54cd99680e6fe3c8b79fe6e9f75",
+      "archive_type": "regular_file",
+      "archive_sha256": "6cdae8bcf8624a898a5f6332ee3d8afbd9197aae58b832df09e577938eac8b4b"
+    },
+    {
+      "path": "scripts/phase9_synthetic_api_rehearsal.py",
+      "git_mode": "100644",
+      "git_blob": "87c1858363cf5ae03e264b254e29493a488aa328",
+      "archive_type": "regular_file",
+      "archive_sha256": "c9482937b7f7591b583c21a4887ed1d1232b62357b09de3735ba2d3b9b706db6"
+    },
+    {
+      "path": "scripts/phase9_synthetic_migration_rehearsal.py",
+      "git_mode": "100644",
+      "git_blob": "312edfe1820e763cd0ba20d2281614c2dee0ed58",
+      "archive_type": "regular_file",
+      "archive_sha256": "6b1abea07d94aba0af5434a03066db5c81191a846366a36b8163cf372da441b2"
+    },
+    {
+      "path": "scripts/real_auth_recovery.py",
+      "git_mode": "100644",
+      "git_blob": "c29c4a25021fcf0d0db0dda9b0337245a669d70f",
+      "archive_type": "regular_file",
+      "archive_sha256": "bb20f60ed04e45aa84024ceee97df28563e0f99d5f41c052b792a23d12881093"
+    },
+    {
+      "path": "scripts/real_auth_stack.py",
+      "git_mode": "100644",
+      "git_blob": "bbb07d66e348e0fd9f191d83adac27cff136f7de",
+      "archive_type": "regular_file",
+      "archive_sha256": "d2d6906fd4f546672639e480a0684f4530783c6cc5c9ff41a9632a6d50b78f09"
+    },
+    {
+      "path": "tests/fixtures/synthetic_migration_086_legacy.sql",
+      "git_mode": "100644",
+      "git_blob": "e6d919dd0375f6dd846329eb64997d75b0b29fad",
+      "archive_type": "regular_file",
+      "archive_sha256": "6208ef310dd854af8c8ee3947ff5d86918891c63086c54c095df0f117f15a962"
+    },
+    {
+      "path": "tests/test_business_api_postgres_roundtrip.py",
+      "git_mode": "100644",
+      "git_blob": "7decb25793f7b4eb8da9075fae6bc10b3a080898",
+      "archive_type": "regular_file",
+      "archive_sha256": "2e75ee7faa841f6d3bfa8b1038742396184a9b5b2213f127310f99d3a875c5d9"
+    }
+  ],
+  "candidate_input_count": 123,
+  "construction_checks": {
+    "passed": 26,
+    "failed": 0,
+    "skipped": 0,
+    "junit_sha256": "37829db5c6df6aa273d9b48da6abf5e0c09d740c5b04dfad91870c6bc21901d6",
+    "command": "python -B -m pytest -q tests/test_ten_service_sdk_subset.py tests/test_ten_service_cloud_ci.py::test_workflow_is_manual_single_hosted_job_and_bounded_public_only tests/test_ten_service_cloud_ci.py::test_all_embedded_workflow_python_blocks_compile tests/test_ten_service_cloud_ci.py::test_real_git_source_binding_rejects_dirty_changed_identity_and_symlink_path"
+  },
+  "source_checks": {
+    "passed": 99,
+    "failed": 0,
+    "skipped": 0
+  },
+  "total_focused_checks": 125,
+  "file_sha256": {
+    "scripts/real_auth_stack.py": "d2d6906fd4f546672639e480a0684f4530783c6cc5c9ff41a9632a6d50b78f09",
+    "scripts/phase9_synthetic_api_rehearsal.py": "c9482937b7f7591b583c21a4887ed1d1232b62357b09de3735ba2d3b9b706db6",
+    "scripts/ten_service_cloud_ci.py": "a965245355cfcf547adae3a0f3c209440eeeb9aca5906f7169c9d025dd6dbeb9",
+    "scripts/phase9_synthetic_migration_rehearsal.py": "6b1abea07d94aba0af5434a03066db5c81191a846366a36b8163cf372da441b2",
+    "scripts/real_auth_recovery.py": "bb20f60ed04e45aa84024ceee97df28563e0f99d5f41c052b792a23d12881093",
+    "scripts/real_auth_rehearsal.py": "9ef60c894a9743155141444e9b09e82dfe461bc2b1cc81e105dfd4f03bd4c2f9",
+    "tests/test_business_api_postgres_roundtrip.py": "2e75ee7faa841f6d3bfa8b1038742396184a9b5b2213f127310f99d3a875c5d9",
+    "tests/test_phase9_synthetic_migration_rehearsal.py": "8ba0e33fa02b0b5c4467ed389f620b1433e6c8de6fac7232ea4c37750c5a1aba",
+    "tests/test_ten_service_log_diagnostics.py": "3b4e55047d4334217618f66c79c7d8db4d3ab31ab3c15b77de5cd8dfcfe82d03",
+    ".github/workflows/ten-service-cloud-rehearsal.yml": "c5768603ca46a399dfbdb565b737646b781883d607c4e7081d34e7da3fe5f4c7",
+    "scripts/storage_lifecycle_audit.py": "b9a43c05e9d8736d7f8072f12901a7351e9b523b21148a65b550c44e69520c30"
+  },
+  "no_new_actions_run": true,
+  "production_operations": 0,
+  "new_spend_authorization": false,
+  "review_required_before_future_run": true
+}

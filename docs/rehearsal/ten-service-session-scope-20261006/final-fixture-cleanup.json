@@ -1,0 +1,23 @@
+{
+  "schema": "costflow.synthetic_fixture_inode_cleanup.v1",
+  "scope": "one literal final D unit-fixture platforms directory only",
+  "reviewed_empty_regular_generated_leaves": true,
+  "targets": [
+    {
+      "literal_directory": "/workspace/costflow-session-scope-construction-final-20261006/test_historical311347_native_s0/android/sdk/platforms",
+      "directory_inode": 15640,
+      "empty_generated_files": 253338
+    }
+  ],
+  "exact_manifest_path": "/tmp/costflow-session-scope-final-fixture-cleanup-manifest-20261006.jsonl",
+  "manifest_bytes": 52609231,
+  "manifest_sha256": "9fbe7a02ecc8d293761698ad085777a2ca92719066a2e97beae6c4c20683ed36",
+  "files_removed": 253338,
+  "directories_removed": 0,
+  "archived_JUnit_and_repository_evidence_preserved": true,
+  "no_recursive_delete_or_prune": true,
+  "elapsed_seconds": 11.53478011401603,
+  "root_inode_free_after": 497696,
+  "production_server_calls": 0,
+  "actions_mutations": 0
+}

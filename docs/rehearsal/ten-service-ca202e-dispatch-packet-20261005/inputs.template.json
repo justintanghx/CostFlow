@@ -1,0 +1,10 @@
+{
+  "construction_sha": "ca202e437dd73aea188e0489dad638715f5a0729",
+  "source_sha": "ff1d62e24aefba6628045578da85ff3fa3c32a06",
+  "source_tree": "1ea7207212b1ebe3fd1a9e4b6695d3b59e11239a",
+  "zero_spend_evidence_sha256": "<PARENT_FRESH_PRIVATE_OFFICIAL_EVIDENCE_SHA256>",
+  "budget_reviewed_at": "2026-10-05T15:46:16Z",
+  "included_minutes_remaining": "<INTEGRATION_AVAILABLE_INCLUDED_MINUTES_FLOORED>",
+  "included_artifact_bytes_remaining": "2097152",
+  "confirm_zero_incremental_spend": true
+}

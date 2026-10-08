@@ -650,7 +650,8 @@ async def write_projected_leaf_edit(cur, *, before: dict, field: str, expected_m
     persisted = await cur.fetchone()
     if not persisted or persisted["output_revision"] != before["output_revision"]:
         raise ValueError("projected edit before version changed")
-    current = FlowLeafProjectionRow(**{key: persisted[key] for key in FlowLeafProjectionRow.__dataclass_fields__})
+    current = FlowLeafProjectionRow(**{key: persisted[key] for key in FlowLeafProjectionRow.__dataclass_fields__
+                                        if key != "amount_user_modified"})
     current = replace(current, warning_flags=_warning_flags(current.warning_flags))
     await cur.execute("select * from split_rows where org_id=%s and row_id=%s for update",
                       (before["org_id"], before["row_id"]))
@@ -661,7 +662,10 @@ async def write_projected_leaf_edit(cur, *, before: dict, field: str, expected_m
     fields = ("row_id", "parent_row_id", "level", "sort_order", "project_name", "cost_code",
               "recognized_project_id", "recognized_project_state", "recognized_project_name",
               "recognized_cost_code", "recognized_cost_code_state", "recognized_cost_code_desc")
-    candidate = replace(current, **{key: manual[key] for key in fields},
+    from .split_edit_inputs import amount_override_mode
+
+    candidate = replace(current, amount_user_modified=amount_override_mode(manual),
+                        **{key: manual[key] for key in fields},
                         split_amount=_amount(manual["split_amount"]), is_user_modified=bool(manual["is_user_modified"]))
     after = project_manual_leaf_update(current, candidate, output_revision=output_revision)
     if field != "remark" and not guard.scope.global_write:

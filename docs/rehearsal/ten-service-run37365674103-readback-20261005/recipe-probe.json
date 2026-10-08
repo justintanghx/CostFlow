@@ -1,0 +1,59 @@
+{
+  "cases": [
+    {
+      "current_recipe_result": "accepted",
+      "first_literal_line_is_comment": false,
+      "first_noncomment_instruction": "FROM python:3.13-slim",
+      "literal_newline_FROM_count": 0,
+      "literal_startswith_FROM_python": true,
+      "service": "business_api",
+      "source_git_blob": "d1208e2ebe1e0eef5c7d99a69408bec24e11fad4",
+      "source_path": "business_api/Dockerfile",
+      "source_sha256": "3a1e87636ed30b3889cba8f233d1f6ab01cfc981ae8767134aa6c0582eb38bf1",
+      "total_FROM_directive_count": 1
+    },
+    {
+      "current_recipe_result": "accepted",
+      "first_literal_line_is_comment": false,
+      "first_noncomment_instruction": "FROM python:3.12-slim",
+      "literal_newline_FROM_count": 0,
+      "literal_startswith_FROM_python": true,
+      "service": "admin_service",
+      "source_git_blob": "e8a452ea1561c48af9fa178f40d799fc985d263d",
+      "source_path": "admin_service/Dockerfile",
+      "source_sha256": "57525b19ae5249b2527b9988269e44b8462d950b5d5b27870528214b2f11487c",
+      "total_FROM_directive_count": 1
+    },
+    {
+      "current_recipe_result": "reviewed_single_stage_recipe_required",
+      "first_literal_line_is_comment": true,
+      "first_noncomment_instruction": "FROM python:3.12-slim",
+      "literal_newline_FROM_count": 1,
+      "literal_startswith_FROM_python": false,
+      "service": "ai_gateway",
+      "source_git_blob": "7f056c481468c002cf0d43b6b3fcfbb6952420ae",
+      "source_path": "ai_gateway/Dockerfile",
+      "source_sha256": "872a293bea579c26df1d2fc3000cfb691d09da97cc4ad895f6aeab70dc2efe4a",
+      "total_FROM_directive_count": 1
+    }
+  ],
+  "cloud_actions": 0,
+  "code_changes": false,
+  "construction_commit": "873481b319d0f02b986b75ecf31bfa91ad61b0ea",
+  "controller_sha256": "abd9ca89fb413144728e893dbc89a5200e11328666e7210b49c7b064839bf6da",
+  "fix_implemented_here": false,
+  "full_suite_repeated": false,
+  "gateway_leading_comment_counterfactual": {
+    "actual_docker_build_performed": false,
+    "edit_in_memory_only": "remove exactly first leading comment line",
+    "immutable_base_binding_preserved": true,
+    "remaining_source_bytes_unchanged": true,
+    "repository_Dockerfile_changed": false,
+    "result": "accepted"
+  },
+  "offline_pure_cases_passed": 4,
+  "production_calls": 0,
+  "schema": "costflow.ten_cloud.exact_source_recipe_probe.v1",
+  "source_commit": "ff1d62e24aefba6628045578da85ff3fa3c32a06",
+  "source_tree": "1ea7207212b1ebe3fd1a9e4b6695d3b59e11239a"
+}

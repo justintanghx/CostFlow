@@ -1,0 +1,304 @@
+{
+  "binary_only": true,
+  "bootstrap_installed_or_peak_disk_bound_bytes": null,
+  "dry_run": true,
+  "fixed_extra_requirements": [
+    "pytest==8.4.2",
+    "psutil==7.0.0",
+    "packaging==25.0"
+  ],
+  "ignore_installed": true,
+  "index": "https://pypi.org/simple",
+  "installed_packages": 0,
+  "is_future_resolver_lock": false,
+  "persistent_pip_cache": false,
+  "python": "3.13.7",
+  "qualification": false,
+  "remaining_bootstrap_disk_growth_at_proposed_post_bootstrap_cleanup_bytes": 0,
+  "resolution_count": 40,
+  "rows": [
+    {
+      "archive_sha256": "872f880de3fc3a5bdc88a11b39c9710c3497a547cfa9320bc3c5e62fbf272e79",
+      "name": "pytest",
+      "requested": true,
+      "version": "8.4.2",
+      "wheel_filename": "pytest-8.4.2-py3-none-any.whl"
+    },
+    {
+      "archive_sha256": "4b1388a4f6875d7e2aff5c4ca1cc16c545ed41dd8bb596cefea80111db353a34",
+      "name": "psutil",
+      "requested": true,
+      "version": "7.0.0",
+      "wheel_filename": "psutil-7.0.0-cp36-abi3-manylinux_2_12_x86_64.manylinux2010_x86_64.manylinux_2_17_x86_64.manylinux2014_x86_64.whl"
+    },
+    {
+      "archive_sha256": "29572ef2b1f17581046b3a2227d5c611fb25ec70ca1ba8554b24b0e69331a484",
+      "name": "packaging",
+      "requested": true,
+      "version": "25.0",
+      "wheel_filename": "packaging-25.0-py3-none-any.whl"
+    },
+    {
+      "archive_sha256": "e9240b29e36fa8f4bb7290316988e90c381e5092e0cbe84e7818cc3713bcf305",
+      "name": "fastapi",
+      "requested": true,
+      "version": "0.115.6",
+      "wheel_filename": "fastapi-0.115.6-py3-none-any.whl"
+    },
+    {
+      "archive_sha256": "597e135ea68be3a37552fb524bc7d0d66dcf93d395acd93a00682f1efcb8ee3d",
+      "name": "pydantic",
+      "requested": true,
+      "version": "2.10.4",
+      "wheel_filename": "pydantic-2.10.4-py3-none-any.whl"
+    },
+    {
+      "archive_sha256": "023dc038422502fa28a09c7a30bf2b6991512da7dcdb8fd35fe57cfc154126f4",
+      "name": "uvicorn",
+      "requested": true,
+      "version": "0.34.0",
+      "wheel_filename": "uvicorn-0.34.0-py3-none-any.whl"
+    },
+    {
+      "archive_sha256": "d909fcccc110f8c7faf814ca82a9a4d816bc5a6dbfea25d6591d6985b8ba59ad",
+      "name": "httpx",
+      "requested": true,
+      "version": "0.28.1",
+      "wheel_filename": "httpx-0.28.1-py3-none-any.whl"
+    },
+    {
+      "archive_sha256": "644d3973fe26908c73d4be746074f6e5224b03c1101d302d9a53bf565ad64907",
+      "name": "psycopg",
+      "requested": true,
+      "version": "3.2.3",
+      "wheel_filename": "psycopg-3.2.3-py3-none-any.whl"
+    },
+    {
+      "archive_sha256": "8a62d3a8335e06589fe01f2a3e178cdcc632f3fbe0d492ad9ee0ec35aab1f104",
+      "name": "python-multipart",
+      "requested": true,
+      "version": "0.0.20",
+      "wheel_filename": "python_multipart-0.0.20-py3-none-any.whl"
+    },
+    {
+      "archive_sha256": "5282c12b107bffeef825f4617dc029afaf41d0ea60823bbb665ef3079dc79de2",
+      "name": "openpyxl",
+      "requested": true,
+      "version": "3.1.5",
+      "wheel_filename": "openpyxl-3.1.5-py2.py3-none-any.whl"
+    },
+    {
+      "archive_sha256": "f3a255b2c19987fbbe62a9dfd6cff7ff2aa9ccab3fc75218fd4b7530f01efa24",
+      "name": "pandas",
+      "requested": true,
+      "version": "2.2.3",
+      "wheel_filename": "pandas-2.2.3-cp313-cp313-manylinux_2_17_x86_64.manylinux2014_x86_64.whl"
+    },
+    {
+      "archive_sha256": "17a34330cd2a538c1ce5d400b61ba358c5b72c654b928ff87b362e88f8b864c7",
+      "name": "RapidFuzz",
+      "requested": true,
+      "version": "3.14.5",
+      "wheel_filename": "rapidfuzz-3.14.5-cp313-cp313-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl"
+    },
+    {
+      "archive_sha256": "1c680706fc8396d95e7c4c1f9482563f552137aef91b57237a3ad5aaf64629df",
+      "name": "orjson",
+      "requested": true,
+      "version": "3.12.0",
+      "wheel_filename": "orjson-3.12.0-cp313-cp313-manylinux_2_17_x86_64.manylinux2014_x86_64.whl"
+    },
+    {
+      "archive_sha256": "fd65774ed7d65101b314808b6893e1a75b7664f680c3ef18d2e5c84d570fa393",
+      "name": "psycopg-binary",
+      "requested": false,
+      "version": "3.2.3",
+      "wheel_filename": "psycopg_binary-3.2.3-cp313-cp313-manylinux_2_17_x86_64.manylinux2014_x86_64.whl"
+    },
+    {
+      "archive_sha256": "bd8086fa684c4775c27f03f062cbb9eaa6e17f064307e86b21b9e0abc9c0f02e",
+      "name": "pydantic_core",
+      "requested": false,
+      "version": "2.27.2",
+      "wheel_filename": "pydantic_core-2.27.2-cp313-cp313-manylinux_2_17_x86_64.manylinux2014_x86_64.whl"
+    },
+    {
+      "archive_sha256": "2d400746a40668fc9dec9810239072b40b4484b640a8c38fd654a024c7a1bf55",
+      "name": "httpcore",
+      "requested": false,
+      "version": "1.0.9",
+      "wheel_filename": "httpcore-1.0.9-py3-none-any.whl"
+    },
+    {
+      "archive_sha256": "e920276dd6813095e9377c0bc5566d94c932c33b27a3e3945d8389c374dd4746",
+      "name": "pluggy",
+      "requested": false,
+      "version": "1.6.0",
+      "wheel_filename": "pluggy-1.6.0-py3-none-any.whl"
+    },
+    {
+      "archive_sha256": "44cedb2b7c77a9de33a8b74b2b90e9f50d11fcf25d8270ea525ad71a25374ff7",
+      "name": "starlette",
+      "requested": false,
+      "version": "0.41.3",
+      "wheel_filename": "starlette-0.41.3-py3-none-any.whl"
+    },
+    {
+      "archive_sha256": "6152fdbbf9a77fdec97731721bebf7c4c44f7c29b424b0065826173efc7ed101",
+      "name": "anyio",
+      "requested": false,
+      "version": "4.15.1",
+      "wheel_filename": "anyio-4.15.1-py3-none-any.whl"
+    },
+    {
+      "archive_sha256": "f072f4d804ea359e4eaf198b1af7a8b0943881a87f31bb764f8bf219bb9419e0",
+      "name": "annotated-types",
+      "requested": false,
+      "version": "0.8.0",
+      "wheel_filename": "annotated_types-0.8.0-py3-none-any.whl"
+    },
+    {
+      "archive_sha256": "255bc9599cf7748b4b1a446ccc735421bd08a2ae529a8b88597d3de5664ee360",
+      "name": "click",
+      "requested": false,
+      "version": "8.5.0",
+      "wheel_filename": "click-8.5.0-py3-none-any.whl"
+    },
+    {
+      "archive_sha256": "63cf8bbe7522de3bf65932fda1d9c2772064ffb3dae62d55932da54b31cb6c86",
+      "name": "h11",
+      "requested": false,
+      "version": "0.16.0",
+      "wheel_filename": "h11-0.16.0-py3-none-any.whl"
+    },
+    {
+      "archive_sha256": "eb3028cca2fc0a6d720e52ef61d8ebb62fcbfeb1de56874546d858d3f25a26b7",
+      "name": "httptools",
+      "requested": false,
+      "version": "0.8.0",
+      "wheel_filename": "httptools-0.8.0-cp313-cp313-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl"
+    },
+    {
+      "archive_sha256": "ab7ae7122974553370f0bdb919e1a960b2cd1bc1ef0276416d896db81c14582c",
+      "name": "idna",
+      "requested": false,
+      "version": "3.20",
+      "wheel_filename": "idna-3.20-py3-none-any.whl"
+    },
+    {
+      "archive_sha256": "f631c04d2c48c52b84d0d0549c99ff3859c98df65b3101406327ecc7d53fbf12",
+      "name": "iniconfig",
+      "requested": false,
+      "version": "2.3.0",
+      "wheel_filename": "iniconfig-2.3.0-py3-none-any.whl"
+    },
+    {
+      "archive_sha256": "a5fa86b80fd24bcd1aff83ad23be44ea323de3f787be8f8b15d4a65621e25321",
+      "name": "numpy",
+      "requested": false,
+      "version": "2.5.3",
+      "wheel_filename": "numpy-2.5.3-cp313-cp313-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl"
+    },
+    {
+      "archive_sha256": "2363c69b61c4a97c838da3b130dcd6468f4848992b21a82f2a63ec34377137d9",
+      "name": "Pygments",
+      "requested": false,
+      "version": "2.21.0",
+      "wheel_filename": "pygments-2.21.0-py3-none-any.whl"
+    },
+    {
+      "archive_sha256": "a8b2bc7bffae282281c8140a97d3aa9c14da0b136dfe83f850eea9a5f7470427",
+      "name": "python-dateutil",
+      "requested": false,
+      "version": "2.9.0.post0",
+      "wheel_filename": "python_dateutil-2.9.0.post0-py2.py3-none-any.whl"
+    },
+    {
+      "archive_sha256": "42269a8a5b3fd54ffa6f3d84b18abed50064717576b4ecf03dc4a55d8aa04fdc",
+      "name": "python-dotenv",
+      "requested": false,
+      "version": "1.2.4",
+      "wheel_filename": "python_dotenv-1.2.4-py3-none-any.whl"
+    },
+    {
+      "archive_sha256": "e658af3757f9e26a9d25dd2aff38335acd92bc9104f890a894b2c1ba28311b03",
+      "name": "pytz",
+      "requested": false,
+      "version": "2026.5",
+      "wheel_filename": "pytz-2026.5-py2.py3-none-any.whl"
+    },
+    {
+      "archive_sha256": "0f29edc409a6392443abf94b9cf89ce99889a1dd5376d94316ae5145dfedd5d6",
+      "name": "PyYAML",
+      "requested": false,
+      "version": "6.0.3",
+      "wheel_filename": "pyyaml-6.0.3-cp313-cp313-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl"
+    },
+    {
+      "archive_sha256": "4721f391ed90541fddacab5acf947aa0d3dc7d27b2e1e8eda2be8970586c3274",
+      "name": "six",
+      "requested": false,
+      "version": "1.17.0",
+      "wheel_filename": "six-1.17.0-py2.py3-none-any.whl"
+    },
+    {
+      "archive_sha256": "481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8",
+      "name": "typing_extensions",
+      "requested": false,
+      "version": "4.16.0",
+      "wheel_filename": "typing_extensions-4.16.0-py3-none-any.whl"
+    },
+    {
+      "archive_sha256": "b683bd1b6659ddcd810ff02ad09ba821d4bf1065072805063eb35c49617905ac",
+      "name": "tzdata",
+      "requested": false,
+      "version": "2026.5",
+      "wheel_filename": "tzdata-2026.5-py2.py3-none-any.whl"
+    },
+    {
+      "archive_sha256": "e2cba180d6451822763eda8364f342435a873bcfb3849cbd82fdeca248ca65eb",
+      "name": "uvloop",
+      "requested": false,
+      "version": "0.23.0",
+      "wheel_filename": "uvloop-0.23.0-cp313-cp313-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl"
+    },
+    {
+      "archive_sha256": "b5768b49e426fd5b550b012c866db347cdf15c398ef98dc557b6e6b72fa74cd1",
+      "name": "watchfiles",
+      "requested": false,
+      "version": "1.3.0",
+      "wheel_filename": "watchfiles-1.3.0-cp310-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl"
+    },
+    {
+      "archive_sha256": "d87091c4347daadbcc0833b65812ff38d7350c67339625d4e4a512cf38e3e8ef",
+      "name": "websockets",
+      "requested": false,
+      "version": "17.2",
+      "wheel_filename": "websockets-17.2-cp313-cp313-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl"
+    },
+    {
+      "archive_sha256": "62f22742b58a1a33014a2b6b706588a8d7e2a88ae7bd1a6ebe8c992928483775",
+      "name": "certifi",
+      "requested": false,
+      "version": "2026.7.22",
+      "wheel_filename": "certifi-2026.7.22-py3-none-any.whl"
+    },
+    {
+      "archive_sha256": "7a91720bc756843502c3b7504c77b8fe44217c85c537d85037f0f536151b2caa",
+      "name": "et_xmlfile",
+      "requested": false,
+      "version": "2.0.0",
+      "wheel_filename": "et_xmlfile-2.0.0-py3-none-any.whl"
+    },
+    {
+      "archive_sha256": "9b9cd6a4fcec47a410f7e82d408540e7f77b478509e91b44c1a5457a13e5ff37",
+      "name": "psycopg-pool",
+      "requested": false,
+      "version": "3.3.3",
+      "wheel_filename": "psycopg_pool-3.3.3-py3-none-any.whl"
+    }
+  ],
+  "schema": "costflow.android-root.bootstrap-dryrun.v1",
+  "source_requirements_commit": "ff1d62e24aefba6628045578da85ff3fa3c32a06",
+  "source_requirements_sha256": "bc800778d7fd3dbbbf7d534428e6dc4f5696a2072ed5a0e5616691c7f9e5c1b1"
+}

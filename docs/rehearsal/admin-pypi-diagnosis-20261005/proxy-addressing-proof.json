@@ -1,0 +1,26 @@
+[
+  {
+    "field": "HTTPProxy",
+    "configured_proxy_host": "proxy",
+    "native_resolver_succeeded": true,
+    "native_host_mapping_exists": true,
+    "address_count": 1,
+    "normal_resolved_endpoint_sha256": "a81a83c27029cc764b8494f886a25a3716d148d7a54c4ff3843674fcf792f349",
+    "same_scheme_port_and_endpoint": true,
+    "credential_free": true,
+    "daemon_proxy_config_changed": false,
+    "docker_dns_hosts_or_domain_policy_changed": false
+  },
+  {
+    "field": "HTTPSProxy",
+    "configured_proxy_host": "proxy",
+    "native_resolver_succeeded": true,
+    "native_host_mapping_exists": true,
+    "address_count": 1,
+    "normal_resolved_endpoint_sha256": "a81a83c27029cc764b8494f886a25a3716d148d7a54c4ff3843674fcf792f349",
+    "same_scheme_port_and_endpoint": true,
+    "credential_free": true,
+    "daemon_proxy_config_changed": false,
+    "docker_dns_hosts_or_domain_policy_changed": false
+  }
+]

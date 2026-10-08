@@ -301,7 +301,8 @@ def test_nested_non_usd_source_version_rejects_without_mutation(postgres_dsn):
 
 
 @pytest.mark.parametrize("postgres_dsn", ["086_production_occ"], indirect=True)
-def test_new_source_version_preserves_manual_split_deleted_child_and_other_project(postgres_dsn):
+@pytest.mark.parametrize("manual_field", ["split_amount", "remark", "include_in_dynamic", "recognized_vendor_name", "remark_undo_amount", "legacy_unknown", "remark_full_amount", "remark_same_amount"])
+def test_new_source_version_preserves_manual_split_deleted_child_and_other_project(postgres_dsn, manual_field):
     async def scenario():
         from decimal import Decimal
 
@@ -340,13 +341,43 @@ def test_new_source_version_preserves_manual_split_deleted_child_and_other_proje
             target = next(r for r in leaves if r["recognized_project_id"] == "P1")
             peer = next(r for r in leaves if r["recognized_project_id"] == "P2")
             assert target["split_amount"] == 60 and peer["split_amount"] == 40
-            await mutate(target, "update", field_key="split_amount", new_value="55.55")
+            field = "remark" if manual_field in {"remark_undo_amount", "legacy_unknown", "remark_full_amount", "remark_same_amount"} else manual_field
+            await mutate(target, "update", field_key=field,
+                         new_value={"split_amount": "55.55", "remark": "", "include_in_dynamic": "no",
+                                    "recognized_vendor_name": ""}[field])
+            if manual_field == "legacy_unknown":
+                # Exact pre-upgrade intent: modified row, no field provenance.
+                async with repository._pool.connection() as conn:
+                    await conn.execute("update split_rows set leaf_overrides_json='{}' where row_id=%s", (target["row_id"],))
+            if manual_field == "remark_same_amount":
+                persisted_target = next(r for r in await rows("split_rows") if r["row_id"] == target["row_id"])
+                await mutate(persisted_target, "update", field_key="split_amount", new_value="60")
+            if manual_field == "remark_full_amount":
+                persisted_target = next(r for r in await rows("split_rows") if r["row_id"] == target["row_id"])
+                payload = {k: persisted_target[k] for k in (
+                    "record_id", "level", "sort_order", "recognized_project_id", "recognized_project_name",
+                    "recognized_project_state", "recognized_cost_code", "recognized_cost_code_state")}
+                await mutate(persisted_target, "update", **payload, split_amount="55.55")
+            if manual_field == "remark_undo_amount":
+                from tests.test_edit_history_postgres import _move
+
+                await finish_jobs(repository)
+                persisted_target = next(r for r in await rows("split_rows") if r["row_id"] == target["row_id"])
+                await mutate(persisted_target, "update", field_key="split_amount", new_value="55.55")
+                for direction, expected in (("undo", False), ("redo", True), ("undo", False)):
+                    history = await repository.edit_history(user=user)
+                    await _move(repository, user, direction=direction,
+                                target=history[direction][0]["action_id"], revision=history["revision"])
+                    restored = next(r for r in await rows("split_rows") if r["row_id"] == target["row_id"])
+                    assert json.loads(restored["leaf_overrides_json"])["__split_amount_manual_v1"] is expected
+
             await finish_jobs(repository)
             changed_leaves = await rows("business_flow_projection_leaf_rows")
             after_peer = next(r for r in changed_leaves if r["row_id"] == peer["row_id"])
             assert {k: after_peer[k] for k in ("split_amount", "recognized_project_id", "row_id")} == {
                 k: peer[k] for k in ("split_amount", "recognized_project_id", "row_id")}
-            assert next(r for r in changed_leaves if r["row_id"] == target["row_id"])["split_amount"] == Decimal("55.55")
+            assert next(r for r in changed_leaves if r["row_id"] == target["row_id"])["split_amount"] == (
+                Decimal("55.55") if manual_field in {"split_amount", "remark_full_amount"} else Decimal("60"))
             persisted = await rows("split_rows")
             await mutate(next(r for r in persisted if r["row_id"] == peer["row_id"]), "delete")
             await finish_jobs(repository)
@@ -362,7 +393,8 @@ def test_new_source_version_preserves_manual_split_deleted_child_and_other_proje
             assert await rows("split_rows") == before
             final = [r for r in await rows("business_flow_projection_leaf_rows") if r["is_leaf"]]
             assert len(final) == 1 and final[0]["row_id"] == target["row_id"]
-            assert final[0]["split_amount"] == Decimal("55.55") and final[0]["recognized_project_id"] == "P1"
+            assert final[0]["split_amount"] == (Decimal("55.55") if manual_field in {"split_amount", "remark_full_amount"} else Decimal("60" if manual_field in {"legacy_unknown", "remark_same_amount"} else "120"))
+            assert final[0]["recognized_project_id"] == "P1"
             assert (await saved(repository))[0]["amount"] == "200"
         finally:
             await repository._pool.close()
@@ -461,6 +493,43 @@ def test_concurrent_lark_sources_cannot_create_two_parents(postgres_dsn):
             async with repository._pool.connection() as conn:
                 rows = await (await conn.execute("select source_key,request_no,amount from source_transactions where is_deleted=0")).fetchall()
                 assert len(rows) == 1 and rows[0]["request_no"] == "202506300085" and rows[0]["amount"] == "150"
+        finally:
+            await repository._pool.close()
+    _run_async(scenario())
+
+
+@pytest.mark.parametrize("postgres_dsn", ["086_production_occ"], indirect=True)
+def test_same_source_concurrent_occ_and_identical_idempotency_retries(postgres_dsn):
+    async def scenario():
+        repository = PostgresBusinessRepository(postgres_dsn)
+        user = UserContext(user_id="concurrent-owner", role="super_admin")
+        async def prepare(rows, revision):
+            rows = coalesce_lark_parents(rows)
+            inventory = SourceInventoryRequest.model_validate(build_source_inventory(rows,
+                source_key="speed_lark", base_revision=revision, import_mode="incremental"))
+            checked = await repository.compare_source_inventory(inventory, user=user)
+            return SourceDeltaCommitRequest(source_kind="source_rows", source_key="speed_lark",
+                base_revision=revision, client_import_id=uuid.uuid4().hex, inventory=inventory,
+                inventory_hash=checked.inventory_hash, rows=rows)
+        async def apply(body):
+            return await repository.import_source(body, user=user, impact=ImpactGraph().resolve("import", "source_rows"),
+                operation_id=body.client_import_id, diagnostics_id="concurrent-synthetic")
+        try:
+            first = await prepare([test_row()], 0)
+            receipts = await asyncio.gather(apply(first), apply(first))
+            assert receipts[0].model_dump() == receipts[1].model_dump()
+            assert len(await saved(repository)) == 1
+            revision = receipts[0].revision
+            one = await prepare([test_row(amount="200", submitted="2026-01-01 00:00")], revision)
+            two = await prepare([test_row(amount="300", submitted="2026-01-02 00:00")], revision)
+            results = await asyncio.gather(apply(one), apply(two), return_exceptions=True)
+            assert sum(isinstance(r, RevisionConflict) for r in results) == 1
+            accepted = [r for r in results if not isinstance(r, Exception)]
+            assert len(accepted) == 1 and accepted[0].business_changed
+            assert (await saved(repository))[0]["amount"] in {"200", "300"}
+            async with repository._pool.connection() as conn:
+                count = await (await conn.execute("select count(*) n from business_mutations")).fetchone()
+                assert count["n"] == 2
         finally:
             await repository._pool.close()
     _run_async(scenario())

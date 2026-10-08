@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 import json
+import os
+import zipfile
+from pathlib import Path
 
 import pytest
 
+from scripts import ci_postgres_partition as partition
 from scripts.ci_postgres_partition import verify
 
 
@@ -13,6 +17,7 @@ def _receipts(tmp_path):
     shared = {
         "source_commit": "a" * 40,
         "source_tree": "b" * 40,
+        "source_dirty": False,
         "all_nodeids": ["desktop", "api", "recovery"],
         "executed": True,
         "passed": True,
@@ -21,6 +26,12 @@ def _receipts(tmp_path):
         {**shared, "platform": "windows", "selected_nodeids": ["desktop", "api"]},
         {**shared, "platform": "linux", "selected_nodeids": ["recovery"]},
     ]
+    for value in values:
+        value["environment"] = {
+            "head": shared["source_commit"], "dirty": False, "python": "3.13.7",
+            "postgres_version_num": 170011 if value["platform"] == "windows" else 150008,
+            "lock_sha256": {"cloud-build.lock": "c" * 64, "cloud-dev.lock": "d" * 64},
+        }
     paths = [tmp_path / "windows.json", tmp_path / "linux.json"]
     return values, paths
 
@@ -37,7 +48,7 @@ def test_complementary_executed_partitions_cover_retained_c(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "defect", ["missing", "duplicate", "candidate", "collection", "unexecuted", "failed"]
+    "defect", ["missing", "duplicate", "candidate", "collection", "unexecuted", "failed", "dirty"]
 )
 def test_incomplete_or_mismatched_ci_partition_cannot_pass(tmp_path, defect):
     values, paths = _receipts(tmp_path)
@@ -51,8 +62,305 @@ def test_incomplete_or_mismatched_ci_partition_cannot_pass(tmp_path, defect):
         values[1]["all_nodeids"] = ["recovery"]
     elif defect == "unexecuted":
         values[1]["executed"] = False
+    elif defect == "dirty":
+        values[1]["source_dirty"] = True
     else:
         values[1]["passed"] = False
+    _write(values, paths)
+    with pytest.raises(AssertionError):
+        verify(paths)
+
+
+def test_partition_refuses_external_pytest_filter(tmp_path, monkeypatch):
+    from scripts.ci_postgres_partition import run_partition
+
+    monkeypatch.setenv("PYTEST_ADDOPTS", "-k one_case")
+    with pytest.raises(ValueError, match="PYTEST_ADDOPTS"):
+        run_partition("linux", tmp_path / "evidence", collect_only=True)
+
+
+@pytest.mark.parametrize("defect", ["missing", "postgres", "python", "locks", "head", "dirty"])
+def test_aggregate_rejects_environment_drift(tmp_path, defect):
+    values, paths = _receipts(tmp_path)
+    env = values[1]["environment"]
+    if defect == "missing":
+        values[1].pop("environment")
+    elif defect == "postgres":
+        env["postgres_version_num"] = 160002
+    elif defect == "python":
+        env["python"] = "3.13.8"
+    elif defect == "locks":
+        env["lock_sha256"]["cloud-dev.lock"] = "e" * 64
+    elif defect == "head":
+        env["head"] = "f" * 40
+    else:
+        env["dirty"] = True
+    _write(values, paths)
+    with pytest.raises(AssertionError):
+        verify(paths)
+
+
+def test_partition_preflight_checks_before_any_pytest(tmp_path, monkeypatch):
+    from scripts import ci_postgres_partition as partition
+
+    def reject(platform):
+        raise RuntimeError("database preflight failed")
+
+    monkeypatch.setattr(partition, "execution_environment", reject)
+    with pytest.raises(RuntimeError, match="database preflight"):
+        partition.run_partition("linux", tmp_path / "evidence", collect_only=False)
+    assert not (tmp_path / "evidence").exists()
+
+
+def test_execution_environment_reuses_locked_database_checks(monkeypatch):
+    from scripts import ci_postgres_partition as partition
+
+    calls = []
+    monkeypatch.setattr(partition.cloud_dev, "check_python", lambda: calls.append("python"))
+    monkeypatch.setattr(partition.cloud_dev, "check_locks", lambda: calls.append("locks"))
+    monkeypatch.setattr(partition.cloud_dev, "identity", lambda: {"dirty": False})
+    monkeypatch.setattr(partition.cloud_dev, "check_qualification_database", calls.append)
+    platform = "windows" if partition.os.name == "nt" else "linux"
+    result = partition.execution_environment(platform)
+    command = "finance-windows" if platform == "windows" else "finance-pg"
+    assert calls == ["python", "locks", command]
+    assert result["postgres_version_num"] == partition.cloud_dev.QUALIFICATION_PG[command]
+
+
+def test_bounded_report_serial_upload_layout_preserves_full_coverage(tmp_path):
+    values, _ = _receipts(tmp_path)
+    paths = []
+    for value in values:
+        platform = value["platform"]
+        root = tmp_path / platform
+        original = root / ("costflow-c-" + platform) / "partition.json"
+        original.parent.mkdir(parents=True)
+        raw = json.dumps(value).encode()
+        original.write_bytes(raw)
+        destination = root / "staged"
+        receipt = partition.stage_report(platform, root, destination)
+        assert receipt["bytes"] == len(raw) and receipt["retention_days"] == 1
+        archive = tmp_path / (platform + ".zip")
+        with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_STORED) as package:
+            for file in destination.rglob("*"):
+                if file.is_file():
+                    package.write(file, file.relative_to(destination).as_posix())
+        assert archive.stat().st_size <= partition.REPORT_LIMITS[platform]
+        download = tmp_path / (platform + "-download")
+        with zipfile.ZipFile(archive) as package:
+            assert package.testzip() is None
+            package.extractall(download)
+        downloaded = download / ("costflow-c-windows/partition.json" if platform == "windows"
+                                 else "partition.json")
+        assert downloaded.read_bytes() == raw == original.read_bytes()
+        paths.append(downloaded)
+    verify(paths)
+
+
+@pytest.mark.parametrize("defect", ["bytes", "files", "hidden", "symlink", "junction", "fifo"])
+def test_report_cap_and_aliases_fail_before_staging(tmp_path, monkeypatch, defect):
+    root = tmp_path / "runner"
+    source = root / "costflow-c-linux"
+    source.mkdir(parents=True)
+    (source / "partition.json").write_bytes(b"full evidence")
+    if defect == "bytes":
+        monkeypatch.setitem(partition.REPORT_LIMITS, "linux", 1024 * 1024 + 12)
+    elif defect == "files":
+        for index in range(256):
+            (source / f"report-{index}.txt").touch()
+    elif defect == "hidden":
+        (source / ".hidden").touch()
+    elif defect == "symlink":
+        (source / "alias").symlink_to(source / "partition.json")
+    elif defect == "junction":
+        monkeypatch.setattr(Path, "is_junction", lambda self: self.name == "partition.json")
+    else:
+        if not hasattr(os, "mkfifo"):
+            pytest.skip("FIFO rejection runs on Linux")
+        os.mkfifo(source / "pipe")
+    with pytest.raises(ValueError):
+        partition.stage_report("linux", root, root / "staged")
+    assert not (root / "staged").exists()
+    assert (source / "partition.json").read_bytes() == b"full evidence"
+
+
+def test_report_is_new_destination_only_and_never_clips_failure_logs(tmp_path):
+    source = tmp_path / "costflow-lane-a" / "lane-a"
+    source.mkdir(parents=True)
+    (source / "pytest.stdout.txt").write_bytes(b"failure details\n" * 100)
+    destination = tmp_path / "staged"
+    partition.stage_report("windows", tmp_path, destination)
+    assert (destination / "costflow-lane-a/lane-a/pytest.stdout.txt").read_bytes() == (
+        source / "pytest.stdout.txt").read_bytes()
+    with pytest.raises(ValueError, match="new direct child"):
+        partition.stage_report("windows", tmp_path, destination)
+    with pytest.raises(ValueError, match="new direct child"):
+        partition.stage_report("windows", tmp_path, tmp_path / "nested/staged")
+
+
+def test_report_rejects_empty_inventory(tmp_path):
+    with pytest.raises(ValueError, match="empty"):
+        partition.stage_report("linux", tmp_path, tmp_path / "staged")
+
+
+def test_ci_has_one_controlled_attempt_without_new_caches_or_unbounded_reports():
+    import yaml
+
+    workflow = yaml.safe_load((partition.ROOT / ".github/workflows/ci.yml").read_bytes())
+    jobs = workflow["jobs"]
+    assert set(jobs) == {"windows-checks", "postgres-linux", "postgres-coverage"}
+    windows = jobs["windows-checks"]
+    linux = jobs["postgres-linux"]
+    assert windows["strategy"] == {"fail-fast": False, "matrix": {"include": [
+        {"lane": "a", "timeout": 25}, {"lane": "b", "timeout": 35}, {"lane": "c", "timeout": 40}]}}
+    assert linux["strategy"] == {"fail-fast": False, "matrix": {"include": [
+        {"partition": "server", "timeout": 40}, {"partition": "publication", "timeout": 25}]}}
+    assert windows["name"] == "windows-${{ matrix.lane }}"
+    assert linux["name"] == "postgres-${{ matrix.partition }}"
+    assert windows["timeout-minutes"] == linux["timeout-minutes"] == "${{ matrix.timeout }}"
+    assert jobs["postgres-coverage"]["timeout-minutes"] == 5
+    assert (2 * sum(row["timeout"] for row in windows["strategy"]["matrix"]["include"])
+            + sum(row["timeout"] for row in linux["strategy"]["matrix"]["include"]) + 5) == 270
+    assert jobs["postgres-coverage"]["needs"] == ["windows-checks", "postgres-linux"]
+    downloads = [step["with"]["name"] for step in jobs["postgres-coverage"]["steps"]
+                 if step.get("uses", "").startswith("actions/download-artifact@")]
+    assert downloads == ["costflow-windows-a", "costflow-windows-b", "costflow-windows-c",
+                         "costflow-linux-server", "costflow-linux-publication"]
+    assert 3 * partition.REPORT_LIMITS["windows"] + 2 * partition.REPORT_LIMITS["linux"] == 55 * 1024 * 1024
+    assert workflow["permissions"] == {"contents": "read"}
+    assert workflow["env"]["PIP_NO_CACHE_DIR"] == "1"
+    sdk_setup = next(step for step in linux["steps"]
+                    if step.get("name") == "Prepare isolated pinned Tencent SDK test runtime")
+    assert sdk_setup["run"].index("COSTFLOW_TEST_APPLICATION_PYTHON={sys.executable}") < sdk_setup["run"].index("python -m venv")
+    assert 'os.environ["GITHUB_ENV"]' in sdk_setup["run"]
+    for name, job in jobs.items():
+        assert not job.get("continue-on-error")
+        for step in job["steps"]:
+            assert "cache" not in step.get("with", {})
+            if step.get("uses", "").startswith("actions/upload-artifact@"):
+                assert name != "postgres-coverage"
+                assert step["if"] == "${{ always() && steps.report.outcome == 'success' }}"
+                assert step["with"]["retention-days"] == 1
+                assert step["with"]["compression-level"] == 0
+                assert step["with"]["overwrite"] is False
+                assert step["with"]["if-no-files-found"] == "error"
+                bound = next(s for s in job["steps"] if s.get("id") == "report")
+                assert "--stage-report" in bound["run"] and bound["timeout-minutes"] == 2
+
+
+def _full_receipts(tmp_path):
+    shared, _ = _receipts(tmp_path)
+    nodes = {
+        "a": ["tests/test_cloud_paths.py::test_client", "tests/test_cloud_environment_bootstrap.py::test_host"],
+        "b": ["tests/test_cloud_view_authority.py::test_desktop"],
+        "c": ["tests/test_project_navigation_postgres.py::test_qt", "tests/test_source_inventory_cold.py::test_server",
+              "tests/test_publication_flow_identity_postgres.py::test_publication"],
+    }
+    values, paths = [], []
+    for lane, universe in nodes.items():
+        for base in shared:
+            platform = base["platform"]
+            selected = sorted(node for node in universe if partition.node_platform(node, lane) == platform)
+            collection = sorted(node for node in universe if platform == "linux"
+                                or node.split("::", 1)[0] not in partition.LINUX_OWNER_MODULES)
+            values.append({**base, "lane": lane, "all_nodeids": collection,
+                           "selected_nodeids": selected, "executed": bool(selected),
+                           "passed": bool(selected), "selection_empty": not selected})
+            paths.append(tmp_path / f"{platform}-{lane}.json")
+    return values, paths
+
+
+def test_platform_union_executes_linux_ops_and_retains_desktop_clients(tmp_path):
+    values, paths = _full_receipts(tmp_path)
+    _write(values, paths)
+    verify(paths)
+
+
+@pytest.mark.parametrize("row_count", [201, 400, 401, 775, 1001, 45945])
+def test_real_encrypted_runtime_flow_pages_stay_on_windows_c(row_count):
+    node = ("tests/test_runtime_query_flow_postgres.py::"
+            f"test_cold_flow_pages_keep_one_authoritative_identity[{row_count}]")
+    assert partition.node_platform(node, "c") == "windows"
+    assert partition.node_platform(
+        "tests/test_source_inventory_cold.py::test_server", "c"
+    ) == "linux"
+
+
+def _split_receipts(tmp_path):
+    values, paths = _full_receipts(tmp_path)
+    original = values.pop()
+    paths.pop()
+    assert (original["platform"], original["lane"]) == ("linux", "c")
+    for part in ("server", "publication"):
+        selected = [node for node in original["selected_nodeids"]
+                    if partition.node_partition(node, "linux", "c") == part]
+        assert selected
+        values.append({**original, "partition": part, "selected_nodeids": selected})
+        paths.append(tmp_path / f"linux-c-{part}.json")
+    return values, paths
+
+
+def test_independent_serial_postgres_jobs_preserve_exact_full_lane_union(tmp_path):
+    values, paths = _split_receipts(tmp_path)
+    _write(values, paths)
+    verify(paths)
+
+
+@pytest.mark.parametrize("defect", ["missing", "wrong_partition", "duplicate_node", "collection",
+                                   "candidate", "failed", "unexecuted", "unknown"])
+def test_split_postgres_jobs_refuse_incomplete_or_wrong_evidence(tmp_path, defect):
+    values, paths = _split_receipts(tmp_path)
+    if defect == "missing":
+        values.pop()
+        paths.pop()
+    elif defect == "wrong_partition":
+        values[-1]["selected_nodeids"], values[-2]["selected_nodeids"] = (
+            values[-2]["selected_nodeids"], values[-1]["selected_nodeids"])
+    elif defect == "duplicate_node":
+        values[-1]["selected_nodeids"] += values[-2]["selected_nodeids"]
+    elif defect == "collection":
+        values[-1]["all_nodeids"] = values[-1]["all_nodeids"][:-1]
+    elif defect == "candidate":
+        values[-1]["source_commit"] = "f" * 40
+    elif defect == "failed":
+        values[-1]["passed"] = False
+    elif defect == "unexecuted":
+        values[-1]["executed"] = False
+    else:
+        values[-1]["partition"] = "unknown"
+    _write(values, paths)
+    with pytest.raises(AssertionError):
+        verify(paths)
+
+
+@pytest.mark.parametrize(("platform", "lane"), [("windows", "c"), ("linux", "a"), ("linux", "b")])
+def test_split_partition_cannot_be_used_for_other_platforms_or_lanes(tmp_path, platform, lane):
+    with pytest.raises(ValueError, match="Only Linux C"):
+        partition.run_partition(platform, tmp_path / "never-created", collect_only=True,
+                                lane=lane, partition="publication")
+    assert not (tmp_path / "never-created").exists()
+
+
+@pytest.mark.parametrize("defect", ["lost_host", "wrong_os", "missing_collection", "duplicate",
+                                   "empty_execution", "candidate", "extra_lane"])
+def test_all_lane_union_rejects_missing_misrouted_or_false_execution(tmp_path, defect):
+    values, paths = _full_receipts(tmp_path)
+    if defect == "lost_host":
+        values[1]["selected_nodeids"] = []
+        values[1].update(selection_empty=True, executed=False, passed=False)
+    elif defect == "wrong_os":
+        values[4]["selected_nodeids"], values[5]["selected_nodeids"] = (
+            values[5]["selected_nodeids"], values[4]["selected_nodeids"])
+    elif defect == "missing_collection":
+        values[0]["all_nodeids"] = []
+    elif defect == "duplicate":
+        values[1]["selected_nodeids"] *= 2
+    elif defect == "empty_execution":
+        values[3]["executed"] = True
+    elif defect == "candidate":
+        values[1]["source_commit"] = "e" * 40
+    else:
+        values[3]["lane"] = "a"
     _write(values, paths)
     with pytest.raises(AssertionError):
         verify(paths)

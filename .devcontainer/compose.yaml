@@ -1,0 +1,31 @@
+name: costflow-cloud-dev
+services:
+  postgres:
+    image: postgres:15.8-alpine
+    environment:
+      POSTGRES_DB: costflow_shadow
+      POSTGRES_HOST_AUTH_METHOD: trust
+    # Disposable synthetic test DB: no host port, credentials, persistent data
+    # volume, production settings or connection. Stop destroys test data.
+    tmpfs:
+      - /var/lib/postgresql/data
+    volumes:
+      - ./init-test-db.sql:/docker-entrypoint-initdb.d/001-test-role.sql:ro
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -U postgres -d costflow_shadow"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+  dev:
+    build:
+      context: ..
+      dockerfile: .devcontainer/Dockerfile
+    network_mode: service:postgres
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - ..:/workspace/CostFlow
+    environment:
+      COSTFLOW_TEST_POSTGRES_DSN: postgresql://costflow_business@127.0.0.1:5432/costflow_shadow
+      COSTFLOW_TEST_POSTGRES_ADMIN_DSN: postgresql://postgres@127.0.0.1:5432/costflow_shadow

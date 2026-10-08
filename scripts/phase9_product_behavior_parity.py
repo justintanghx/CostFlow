@@ -43,6 +43,8 @@ from costflow.app.signed_gui_acceptance import (  # noqa: E402, I001
 
 try:
     from scripts.phase9_product_behavior_runner import (
+        RELEASE_VERSION,
+        SUPPORTED_RELEASE_VERSIONS,
         EvidenceError,
         _validated_content_proof,
         validate_entry_operations,
@@ -58,6 +60,8 @@ try:
     )
 except ModuleNotFoundError:  # direct ``python scripts/...`` execution
     from phase9_product_behavior_runner import (
+        RELEASE_VERSION,
+        SUPPORTED_RELEASE_VERSIONS,
         EvidenceError,
         _validated_content_proof,
         validate_entry_operations,
@@ -1303,6 +1307,7 @@ def _validate_runner_evidence(
     expected_scenario_ids: set[str] | None = None,
     runtime_manifest_descriptor: Mapping[str, Any] | None = None,
     expected_entry_inventory_descriptor: Mapping[str, Any] | None = None,
+    expected_release_version: str = RELEASE_VERSION,
 ) -> tuple[dict[str, Mapping[str, Any]], list[dict[str, str]]]:
     errors: list[dict[str, str]] = []
     phase = str(evidence.get("runner_phase") or ("behavior" if kind == "old" else "terminal"))
@@ -1347,6 +1352,12 @@ def _validate_runner_evidence(
     if source.get("tree") != expected_tree:
         errors.append({"scenario": "<binding>", "missing_path": f"{source_prefix}.tree"})
     if candidate_behavior:
+        if (
+            evidence.get("execution_performed") is False
+            or str(evidence.get("acceptance_status") or "").casefold() == "unverified"
+            or str(evidence.get("terminal_status") or "").casefold() == "unverified"
+        ):
+            errors.append({"scenario": "<formal_business_binding>", "missing_path": "candidate.not_executed"})
         release_binding = (
             evidence.get("release_binding")
             if isinstance(evidence.get("release_binding"), Mapping)
@@ -1365,6 +1376,7 @@ def _validate_runner_evidence(
                     "commit": expected_commit,
                     "tree": expected_tree,
                 },
+                expected_release_version=expected_release_version,
             )
         except EvidenceError:
             errors.append(
@@ -1373,11 +1385,11 @@ def _validate_runner_evidence(
                     "missing_path": "release_binding.actual_input_bytes",
                 }
             )
-        if evidence.get("release_version") != "2.2.2":
+        if evidence.get("release_version") != expected_release_version:
             errors.append(
                 {
                     "scenario": "<formal_business_binding>",
-                    "missing_path": "release_version.2.2.2",
+                    "missing_path": f"release_version.{expected_release_version}",
                 }
             )
 
@@ -1618,7 +1630,10 @@ def _validate_runner_evidence(
                 }
             )
         try:
-            runtime_contract_payload = _semantic_runtime_contract(runtime_contract_path)
+            runtime_contract_payload = _semantic_runtime_contract(
+                runtime_contract_path, expected_release_version=expected_release_version,
+                expected_source={"commit": expected_commit, "tree": expected_tree},
+            )
         except Exception:
             runtime_contract_payload = {}
         runtime_release_identity = (
@@ -1799,13 +1814,25 @@ def evaluate_product_behavior(
     contract: Mapping[str, Any],
     runtime_required_manifest: Mapping[str, Any] | None = None,
     runtime_required_manifest_path: Path | None = None,
+    release_version: str = RELEASE_VERSION,
+    expected_source: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
+    if release_version not in SUPPORTED_RELEASE_VERSIONS:
+        raise ValueError("candidate release version is unsupported")
     repo = repo.resolve()
     old_evidence = old_evidence if isinstance(old_evidence, Mapping) else {}
     current_phase = str(current_evidence.get("runner_phase") or "terminal")
     candidate_behavior = current_phase == "candidate_behavior"
+    if release_version != RELEASE_VERSION and not candidate_behavior:
+        raise ValueError("explicit current release is valid only for candidate evaluation")
     old_commit, old_tree = _resolve_ref(repo, old_ref)
     current_commit, current_tree = _resolve_ref(repo, current_ref)
+    if release_version != RELEASE_VERSION and expected_source is None:
+        raise ValueError("current candidate evaluation requires explicit source commit/tree")
+    if expected_source is not None and dict(expected_source) != {
+        "commit": current_commit, "tree": current_tree,
+    }:
+        raise ValueError("candidate evaluation source pins do not match current ref")
     oracle = validate_oracle_identity(
         repo=repo, old_ref=old_ref, identity=oracle_identity, contract=contract
     )
@@ -1945,6 +1972,7 @@ def evaluate_product_behavior(
         expected_scenario_ids=current_required_scenarios,
         runtime_manifest_descriptor=manifest_descriptor,
         expected_entry_inventory_descriptor=current_inventory_descriptor,
+        expected_release_version=release_version,
     )
     runtime_errors = old_runtime_errors + current_runtime_errors
     if not candidate_behavior:
@@ -2410,6 +2438,9 @@ def build_parser() -> argparse.ArgumentParser:
     evaluate.add_argument("--repo", type=Path, default=ROOT)
     evaluate.add_argument("--old-ref", required=True)
     evaluate.add_argument("--current-ref", required=True)
+    evaluate.add_argument("--release-version", choices=SUPPORTED_RELEASE_VERSIONS, default=RELEASE_VERSION)
+    evaluate.add_argument("--source-commit", default="")
+    evaluate.add_argument("--source-tree", default="")
     evaluate.add_argument("--oracle-identity", type=Path, required=True)
     evaluate.add_argument("--old-evidence", type=Path)
     evaluate.add_argument("--current-evidence", type=Path, required=True)
@@ -2480,6 +2511,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         contract=_load_json(args.contract),
         runtime_required_manifest=runtime_manifest,
         runtime_required_manifest_path=args.runtime_required_manifest,
+        release_version=args.release_version,
+        expected_source=(
+            {"commit": args.source_commit, "tree": args.source_tree}
+            if args.source_commit or args.source_tree else None
+        ),
     )
     _write_report(args.output, report)
     digest = hashlib.sha256(args.output.read_bytes()).hexdigest()

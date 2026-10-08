@@ -4,6 +4,7 @@ import copy
 import queue
 import threading
 import time
+from collections import Counter
 from dataclasses import dataclass, replace
 from types import SimpleNamespace
 
@@ -113,6 +114,39 @@ class _Envelope:
 def _business_scopes(runtime):
     """Count business loads separately from source freshness initialization."""
     return [scope for scope in runtime.scopes if scope.view_key != "source_metadata"]
+
+
+def _assert_scope_calls_once(actual, expected):
+    """Independent workers may race; scope identity and multiplicity may not."""
+    assert len(expected) == len(set(expected)), "expected scopes must be unique"
+    assert Counter(actual) == Counter(expected), actual
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_scope_request_counts_accept_either_initial_worker_order(reverse):
+    from costflow.services.cloud_runtime import CloudScope
+
+    expected = [CloudScope("acct", "org", "__org__", "source_metadata"),
+                _Scope("acct", "org", "project-1", "flow")]
+    _assert_scope_calls_once(list(reversed(expected)) if reverse else list(expected), expected)
+
+
+@pytest.mark.parametrize("fault", ["duplicate", "missing", "account", "org", "project", "view"])
+def test_scope_request_counts_reject_duplicates_and_wrong_authority(fault):
+    from costflow.services.cloud_runtime import CloudScope
+
+    expected = [CloudScope("acct", "org", "__org__", "source_metadata"),
+                _Scope("acct", "org", "project-1", "flow")]
+    actual = list(expected)
+    if fault == "duplicate":
+        actual.append(expected[0])
+    elif fault == "missing":
+        actual.pop()
+    else:
+        field = {"account": "account_id", "org": "org_id", "project": "project_id", "view": "view_key"}[fault]
+        actual[1] = replace(actual[1], **{field: "wrong"})
+    with pytest.raises(AssertionError):
+        _assert_scope_calls_once(actual, expected)
 
 
 class _Runtime:
@@ -1963,6 +1997,7 @@ def test_paged_cloud_flow_presentation_is_local_but_filter_search_request_server
         lambda: visible_leaf_ids() == ["flow-visible", "flow-stable"],
         timeout=8.0,
     )
+    assert _wait_until(qapp, lambda: window.__dict__.get("_v2_source_status_worker") is None)
     initial_snapshot = window._v2_cloud_snapshot
     initial_scope_calls = list(runtime.scopes)
     initial_session_calls = runtime.session_calls
@@ -2111,8 +2146,9 @@ def test_paged_cloud_flow_presentation_is_local_but_filter_search_request_server
 
     # Initialization restores the persistent source timestamps once. Local
     # presentation actions still must not start any further runtime request.
-    assert runtime.scopes == initial_scope_calls == [
-        CloudScope("acct", "org", "__org__", "source_metadata"), scope]
+    assert runtime.scopes == initial_scope_calls
+    _assert_scope_calls_once(runtime.scopes, [
+        CloudScope("acct", "org", "__org__", "source_metadata"), scope])
     assert runtime.session_calls == initial_session_calls
     assert runtime.mutations == []
     assert window._v2_cloud_snapshot is initial_snapshot
@@ -3501,6 +3537,8 @@ def test_complete_flow_reread_runs_deferred_value_enumeration_action(
     state = window._v2_cloud_authority_state
     actions = []
     assert window._v2_flow_base_is_complete()
+    assert not window._v2_require_complete_flow(lambda: actions.append("premature"))
+    assert window._v2_cloud_flow_complete_action is None
     window._v2_cloud_loading_scope = scope
     assert window._v2_require_complete_flow(lambda: actions.append("opened"))
     assert actions == []
@@ -3545,6 +3583,37 @@ def test_failed_flow_reread_discards_deferred_value_enumeration_action(
 
     assert window._v2_cloud_snapshot is verified
     assert window._v2_cloud_flow_complete_action is None
+
+
+@pytest.mark.parametrize("last_known,pending_project,deferred", [
+    (False, "project", True),
+    (True, "project", False),
+    (True, "other-project", True),
+])
+def test_complete_flow_local_value_reads_keep_pending_authority_scope_fenced(
+        loaded_window, qapp, last_known, pending_project, deferred):
+    window = loaded_window
+    scope = _Scope("acct", "org", "project", "flow")
+    runtime = _Runtime({"flow": _envelope(scope)})
+    window._v2_configure_cloud_runtime(runtime, account_id="acct", org_id="org", project_id="project",
+        authorized_project_ids=("project", "other-project"), scope_factory=_Scope)
+    window._v2_view_mode = ViewMode.FLOW
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(qapp, window._v2_flow_base_is_complete)
+    snapshot = window._v2_cloud_snapshot
+    if last_known:
+        window._v2_cloud_authority_state.invalidate(scope)
+        window._v2_cloud_showing_last_known = True
+    window._v2_cloud_loading_scope = _Scope("acct", "org", pending_project, "flow")
+    actions = []
+    assert window._v2_require_complete_flow(lambda: actions.append("opened")) is deferred
+    assert actions == []
+    assert bool(window._v2_cloud_flow_complete_action) is deferred
+    assert window._v2_cloud_snapshot is snapshot
+    assert not window._v2_dispatch_authoritative_mutation(object())
+    assert not runtime.mutations
+    if last_known:
+        assert window._v2_cloud_authority_state.current(scope) is None
 
 
 @pytest.mark.parametrize("query_active", [False, True])
@@ -4159,7 +4228,9 @@ def test_same_view_project_scope_uses_exact_cache_or_loads_once(
         qapp,
         lambda: getattr(window._v2_cloud_snapshot, "scope", None) == first_scope,
     )
-    assert runtime.scopes == [metadata_scope, first_scope]
+    assert _wait_until(qapp, lambda: window.__dict__.get("_v2_source_status_worker") is None)
+    _assert_scope_calls_once(runtime.scopes, [metadata_scope, first_scope])
+    initial_scope_calls = list(runtime.scopes)
 
     window._v2_cloud_project_id = "project-2"
     window._v2_cloud_selected_project_ids = ("project-2",)
@@ -4168,7 +4239,10 @@ def test_same_view_project_scope_uses_exact_cache_or_loads_once(
         qapp,
         lambda: getattr(window._v2_cloud_snapshot, "scope", None) == second_scope,
     )
-    assert runtime.scopes == [metadata_scope, first_scope, second_scope]
+    _assert_scope_calls_once(runtime.scopes, [metadata_scope, first_scope, second_scope])
+    assert runtime.scopes[:len(initial_scope_calls)] == initial_scope_calls
+    assert runtime.scopes[len(initial_scope_calls):] == [second_scope]
+    after_second_scope_calls = list(runtime.scopes)
     visible = window._v2_dyn_grid.grid_model().rows()
     assert next(row for row in visible if not row.is_group).raw_cells["flow_detail"] == (
         "project-2"
@@ -4182,7 +4256,7 @@ def test_same_view_project_scope_uses_exact_cache_or_loads_once(
     assert next(
         row for row in window._v2_dyn_grid.grid_model().rows() if not row.is_group
     ).raw_cells["flow_detail"] == "project-1"
-    assert runtime.scopes == [metadata_scope, first_scope, second_scope]
+    assert runtime.scopes == after_second_scope_calls
 
 
 def test_retired_project_failure_cannot_replace_verified_empty_scope(
@@ -5451,6 +5525,52 @@ def _wait_until(qapp, predicate, timeout: float = 3.0) -> bool:
         time.sleep(0.005)
     qapp.processEvents()
     return bool(predicate())
+
+
+@pytest.mark.parametrize("failure_kind", ["publication-pending", "authority-invalidated"])
+def test_refresh_replaces_finished_worker_before_queued_failure(loaded_window, qapp, failure_kind) -> None:
+    from costflow.services.cloud_runtime import CloudRuntimeError, SnapshotVerificationError
+
+    scope = _Scope("acct", "org", "project", "flow")
+    if failure_kind == "publication-pending":
+        error = CloudRuntimeError("publication pending")
+        error.code = "runtime_snapshot_pending"
+        error.status_code = 503
+    else:
+        error = SnapshotVerificationError("cloud authority changed while the snapshot was loading")
+
+    class FailedOnceRuntime(_Runtime):
+        failed_once = False
+
+        def load_authoritative_snapshot(self, requested_scope):
+            if requested_scope == scope and not self.failed_once:
+                self.failed_once = True
+                raise error
+            return super().load_authoritative_snapshot(requested_scope)
+
+    window = loaded_window
+    window._v2_flow_group_by_cost_code = False
+    runtime = FailedOnceRuntime({"flow": _envelope(scope)})
+    window._v2_configure_cloud_runtime(runtime, account_id="acct", org_id="org", project_id="project",
+                                     authorized_project_ids=("project",), scope_factory=_Scope)
+    window._v2_view_mode = ViewMode.FLOW
+    assert window._v2_request_authoritative_view()
+    failed_worker = window._v2_cloud_snapshot_worker
+    # Wait without pumping GUI events: the thread is finished but its failed
+    # signal is still queued, just as a navigation refresh can race an ACK.
+    assert failed_worker.wait(2000)
+    assert not failed_worker.isRunning()
+    previous_generation = failed_worker._generation
+    assert window._v2_cloud_authority_state.is_current(scope, previous_generation)
+
+    assert window._v2_request_authoritative_view()
+    replacement = window._v2_cloud_snapshot_worker
+    assert replacement is not failed_worker
+    assert replacement._generation > previous_generation
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None)
+    assert window._v2_cloud_snapshot.scope == scope
+    assert window._v2_dyn_grid.grid_model().rows()[0].raw_cells["marker"] == "cloud"
+    assert window._v2_cloud_authority_state.is_current(scope, replacement._generation)
 
 
 def test_snapshot_refresh_hides_previous_revision_until_atomic_publish(loaded_window, qapp) -> None:
@@ -10268,7 +10388,8 @@ def test_cloud_recalc_retains_verified_bytes_while_reloading_online(
     window._v2_recalc_and_refresh()
 
     assert runtime.discarded == []
-    assert _wait_until(qapp, lambda: len(runtime.scopes) == 2)
+    assert _wait_until(qapp, lambda: len(_business_scopes(runtime)) == 2)
+    assert [scope.view_key for scope in runtime.scopes].count("source_metadata") == 1
 
 
 def test_failed_cross_view_load_clears_old_rows_and_rejects_create(loaded_window, qapp) -> None:

@@ -105,7 +105,8 @@ def _desktop(connection, base_url, root, name):
         window._costflow_cloud = SimpleNamespace(session_id=lambda: name, is_configured=True, is_logged_in=True)
         adapter = HttpxCloudRuntimeAdapter(base_url=base_url, token_provider=lambda: "ledger-owner",
             session_id_provider=lambda: name, session_registrar=lambda: SessionReady("ledger-owner", name, True),
-            client=httpx.Client(trust_env=False))
+            client=httpx.Client(trust_env=False),
+            sse_client_factory=lambda: httpx.AsyncClient(trust_env=False))
         runtime = HttpCloudRuntime(adapter, cache=VerifiedSnapshotStore(root / "cache.sqlite", protector=_Protector()))
         window._v2_configure_cloud_runtime(runtime, account_id="ledger-owner", org_id="local", project_id="project-1",
             authorized_project_ids=("project-1", "peer"), scope_factory=CloudScope, mutation_factory=MutationCommand)

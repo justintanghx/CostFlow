@@ -1,0 +1,106 @@
+{
+  "SDK": {
+    "allocated_bytes": 8604323840,
+    "capture_absent": true,
+    "capture_removed": true,
+    "complete": true,
+    "conservative_reclaim_bytes": 8604311552,
+    "elapsed_seconds": 10.393,
+    "entries": 49839,
+    "pending_children": 0,
+    "qualified_scope": "selected SDK candidates and owned capture; unselected direct identities preserved",
+    "remaining_children": 8,
+    "remaining_namespace_verified": true,
+    "removed_children": 3,
+    "root_preserved": true,
+    "sdk_preparation_budget_seconds": 109,
+    "selected": [
+      "ndk",
+      "build-tools",
+      "extras"
+    ],
+    "unselected_interior_manifest_or_trace_present": false,
+    "unselected_scope_evidence": "eight original shallow candidate identities remain observed without recursive counts or scan/capture/deletion timings; immutable selected-only implementation and prior C probes",
+    "workflow_capacity_step_seconds": 12.0
+  },
+  "billing": {
+    "artifact_zip_bytes": 2685,
+    "billing_owner": "parent unified ledger; do not infer actual units from runtime or append duplicate reservation",
+    "charge_units": null,
+    "job_seconds": 252.0,
+    "run_wall_seconds": 574.0
+  },
+  "capacity": {
+    "admission_target_bytes": 21541945344,
+    "capacity_report_order": "always-step --capacity-report before --recover; final summary retains that capacity readback",
+    "entry_readback": {
+      "available_memory_bytes": 7270866944,
+      "cpu_millicores": 2000,
+      "required_cpu_millicores": 2000,
+      "required_memory_bytes": 4764729344,
+      "root_available_bytes": 21747879936,
+      "root_deficit_bytes": 0,
+      "root_required_bytes": 21474836480,
+      "seconds_remaining": 1396,
+      "seconds_required": 1170
+    },
+    "observed_preparation_delta_is_exact_sdk_stat_credit": false,
+    "post_recovery_full_root_bytes": null,
+    "prepared_above_target_bytes": 205946880,
+    "readonly_capacity_report_root_bytes": 19707822080,
+    "root_after_preparation_bytes": 21747892224,
+    "root_before_bytes": 13143609344,
+    "root_final_field_is_post_recovery_job_terminal_disk_readback": false
+  },
+  "cleanup": {
+    "SDK_complete": true,
+    "baseline_images_preserved_count": 6,
+    "cleanup_command_failure_metadata_is_retained_history_not_final_scope_verdict": true,
+    "complete_filesystem_or_build_cache_rollback_proven": false,
+    "ephemeral_vm_teardown_observed": false,
+    "final_complete": true,
+    "final_errors": [],
+    "images_containers_complete": true,
+    "previous_errors": [
+      "baseline_inventory_changed",
+      "cleanup_command_timeout"
+    ],
+    "previous_errors_are_final_failure": false,
+    "removed_images_count": 37,
+    "runtime_cleanup": null
+  },
+  "current_run_full_ten_image_proof_available": false,
+  "earlier_business_admin_build_completion_is_code_path_inference": true,
+  "fixed_reason": "reviewed_single_stage_recipe_required",
+  "fixed_stage": "build_ai_gateway",
+  "fixed_substage": "build_ai_gateway",
+  "frozen_ten_service_executor_reached": false,
+  "gateway_actual_build_started": false,
+  "gateway_context_created_before_guard": true,
+  "next_fix_boundary": "minimal construction recipe handling for leading comment/blank lines while preserving one FROM, immutable base/source/tail checks; independent review and refreshed exact packet before any parent decision on later launch",
+  "qualification": {
+    "current_ten_service_oracle_proofs_present": false,
+    "missing_production_scope_fields_treated_as_success": false,
+    "native_ten_service_qualified": false,
+    "production_calls_by_this_workstream": 0,
+    "production_recovery_qualified": false,
+    "production_scope_fields_present_in_final_recovery_summary": false,
+    "ten_service_snapshots_present": false
+  },
+  "reason_evidence": [
+    "byte-exact terminal summary",
+    "three fixed terminal diagnostic lines",
+    "four-case pure frozen-source recipe probe"
+  ],
+  "root_cause": "Strict byte-position guard assumes FROM is the first literal line; frozen gateway Dockerfile has one leading comment and exactly one FROM directive",
+  "run_id": 37365674103,
+  "schema": "costflow.ten_cloud.exact_failure_analysis.v1",
+  "scope": {
+    "Actions_mutations": 0,
+    "automatic_retry": false,
+    "code_changes": false,
+    "fix_implemented_here": false,
+    "full_suite_repeated": false,
+    "production_calls": 0
+  }
+}

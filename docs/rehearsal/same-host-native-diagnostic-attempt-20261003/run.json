@@ -1,0 +1,128 @@
+{
+  "schema": "costflow.same_host_native_diagnostic_attempt.v1",
+  "run_id": 37144438780,
+  "run_attempt": 1,
+  "status": "completed",
+  "conclusion": "failure",
+  "html_url": "https://github.com/justintanghx/CostFlow/actions/runs/37144438780",
+  "activation_commit": "23e1cca7740de4b9a8df9cea4b0b6018e65f2e6d",
+  "activation_tree": "fd746c4c5021ebf99e40c966fa1a86dfefda72c8",
+  "activation_branch": "cloud/same-host-recovery-diagnostic-qualify-20261003",
+  "source_commit": "5b793378135f27910ad8cc86577ee434abf1e3f0",
+  "source_tree": "547786db8278511c456a897757034433f1578ab8",
+  "started_at": "2026-10-03T18:30:17Z",
+  "finished_observed_at": "2026-10-03T18:31:53Z",
+  "job": {
+    "id": 111265374515,
+    "name": "linux",
+    "status": "completed",
+    "conclusion": "failure",
+    "started_at": "2026-10-03T18:30:21Z",
+    "completed_at": "2026-10-03T18:31:52Z",
+    "steps": [
+      {
+        "name": "Set up job",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 1
+      },
+      {
+        "name": "Check out parent-reviewed frozen source",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 2
+      },
+      {
+        "name": "Qualify one public image with synthetic data and owned cleanup",
+        "status": "completed",
+        "conclusion": "failure",
+        "number": 3
+      },
+      {
+        "name": "Validate the bounded synthetic receipt",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 4
+      },
+      {
+        "name": "Preserve only the public text receipt for one day",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 5
+      },
+      {
+        "name": "Post Check out parent-reviewed frozen source",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 10
+      },
+      {
+        "name": "Complete job",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 11
+      }
+    ]
+  },
+  "artifact": {
+    "id": 11281677447,
+    "name": "same-host-synthetic-text-receipt",
+    "zip_bytes": 2683,
+    "zip_sha256": "sha256:f35e4761955ac1136ee649ba0dd03eef263dc26974b283c9d11d0f46f8da5d99",
+    "created_at": "2026-10-03T18:31:50Z",
+    "expires_at": "2026-10-04T18:31:49Z",
+    "receipt_bytes": 11887,
+    "receipt_sha256": "ff5621b4963116304e09ba3fb7613e6a61b0fa83b983a5b0a63f4578f9508c8c"
+  },
+  "guards_unchanged": true,
+  "additional_attempts_or_reruns": 0,
+  "production_access": false,
+  "new_paid_resources": false,
+  "native_restored_target_oracle_observed": false,
+  "killed_controller_expiry_cleanup_observed": false,
+  "exact_owned_container_absence_observed": true,
+  "failure": {
+    "stage": "daily_precheck",
+    "tool": "filesystem",
+    "error_code": "ci_daily_precheck_not_selected",
+    "exception_type": "RestoreFailure",
+    "errno": null,
+    "leaf_phase": "parent_predicates",
+    "component_index": 1,
+    "source_bound_component_path": "/opt",
+    "mode": "0777",
+    "uid": 0,
+    "gid": 0,
+    "rejected_predicates": [
+      "parent_group_or_other_writable"
+    ],
+    "stdout_or_secret_capture": false
+  },
+  "new_beyond_first_receipt": {
+    "pg_dump_version": "pg_dump (PostgreSQL) 15.8",
+    "pg_dump_exit_code": 0,
+    "pg_dump_stderr_bytes": 0,
+    "zstd_compress_exit_code": 0,
+    "zstd_compress_stderr_bytes": 0
+  },
+  "historical_first_run_same_cause_proven": false,
+  "provider_resource_failure_proven": false,
+  "github_timing": {
+    "billable": {
+      "UBUNTU": {
+        "total_ms": 0,
+        "jobs": 1,
+        "job_runs": [
+          {
+            "job_id": 111265374515,
+            "duration_ms": 0
+          }
+        ]
+      }
+    },
+    "run_duration_ms": 96000
+  },
+  "billing_note": "Provider timing reports zero Ubuntu billable milliseconds; this is not a fresh currency/billing API review. Existing approved $0/Stop/1657.7-minute 30-hour window reused.",
+  "ordinary_output_expires": "2026-10-10",
+  "worktree_retirement": "within24hours after merge/archive; no broad cleanup"
+}

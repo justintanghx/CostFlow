@@ -1,0 +1,38 @@
+{
+  "schema": "costflow.failed_fresh_cluster_setup_archive.v1",
+  "purpose": "Actual failed attempt metadata and exact selected sanitized error lines; no runtime receipt existed and no qualification is added",
+  "run_id": 37081212239,
+  "activation_commit": "3b3723a186098e9efde6b795a91e7b4d4669e427",
+  "activation_tree": "fb607d2917283ebf8f23899f714c8cf441c92ab9",
+  "executed_source_commit": "af25315d70a3bf655782788501a801903758f964",
+  "executed_source_tree": "da3249085380e9c5b83f1b3ded868bc18a6c956e",
+  "records": [
+    {
+      "path": "records/run-evidence.json",
+      "bytes": 6602,
+      "sha256": "5ac4c9388c18c3193bad05c9fb5a17a55f46305168b5122f7a50ee63fd3e2178"
+    },
+    {
+      "path": "records/log-evidence.json",
+      "bytes": 1180,
+      "sha256": "b3072f11bfb3e960f235837523fa9538d900f61a91961dac86f9c2acb7c25a81"
+    },
+    {
+      "path": "records/repair-focused.xml",
+      "bytes": 9455,
+      "sha256": "30bd4ece54d16c7537577c8e7a3edc64f4154849a23b76461cf8b3c75b6f305a"
+    }
+  ],
+  "repair_source_files_sha256": {
+    ".github/workflows/synthetic-fresh-cluster.yml": "103644ec217b0f9bb31c742fefc4d4f964ed7eec95f04085f58f7f20cdefd7a5",
+    "tests/test_fresh_cluster_ci.py": "6c9d8cdb95e9630256a93f97f51952b3f97aeed1dde3e9730c865d74935cc195"
+  },
+  "repair_focused_result": {
+    "tests": "68",
+    "failures": "0",
+    "errors": "0",
+    "skipped": "0",
+    "time": "4.305"
+  },
+  "preservation": "No raw provider/job logs, binary, credential, private URL or invented CI runtime/cleanup receipt. CLI evidence lines remain exact; metadata is connector-derived. Repair-focused JUnit is local offline validation of the corrected ordinary source, not the failed CI source. Original failure stays failed; consumed activation not rerun; qualified runtime/PG source and prior135 bindings unchanged."
+}

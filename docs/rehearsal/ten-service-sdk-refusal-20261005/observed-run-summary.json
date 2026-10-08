@@ -1,0 +1,66 @@
+{
+  "capacity_observations": {
+    "entry": {
+      "root_available_bytes": 13145153536,
+      "root_deficit_bytes": 8396791808,
+      "root_required_bytes": 21541945344,
+      "seconds_remaining": 59
+    }
+  },
+  "capacity_preparation": {
+    "bootstrap_completed": true,
+    "candidates": [],
+    "controller_address_space_bytes": 268435456,
+    "docker_info": {
+      "address_space_hard_bytes": null,
+      "address_space_soft_bytes": null,
+      "json_object_verified": true,
+      "output_limit_bytes": 65536,
+      "returncode": 0,
+      "stderr_bytes": 0,
+      "stdout_bytes": 9763,
+      "timeout_seconds": 10
+    },
+    "effective_memory_cpu_admission": "deferred_to_retained_gate",
+    "errno": null,
+    "error_class": "Blocked",
+    "existing_mnt": {
+      "available_bytes": 13145153536,
+      "same_root_device": true,
+      "used_for_root_admission": false
+    },
+    "host_memory_upper_bound_bytes": 7279808512,
+    "image_os": "ubuntu24",
+    "image_version": "20260927.320.1",
+    "pending_children": 0,
+    "planning_target_bytes": 21541945344,
+    "reclamation_reason": "measured_entry_deficit",
+    "reclamation_required": true,
+    "removed_children": 0,
+    "root_before_bytes": 13145153536,
+    "root_final_bytes": 13145120768,
+    "schema": "costflow.ten_cloud_sdk_capacity.v2",
+    "selected": []
+  },
+  "cleanup": {
+    "complete": true,
+    "scope": "no image or container mutation admitted",
+    "status": "complete"
+  },
+  "construction_commit": "ca202e437dd73aea188e0489dad638715f5a0729",
+  "failed_stage": "capacity_preparation",
+  "failure": "sdk_unknown_child_rejected",
+  "github_run_id": "37341060200",
+  "native_ten_service_qualified": false,
+  "production_calls": 0,
+  "production_recovery_qualified": false,
+  "schema": "costflow.ten_cloud_public.v1",
+  "source_commit": "ff1d62e24aefba6628045578da85ff3fa3c32a06",
+  "source_tree": "1ea7207212b1ebe3fd1a9e4b6695d3b59e11239a",
+  "status": "failed",
+  "workflow_outcomes": {
+    "BOOTSTRAP_OUTCOME": "success",
+    "CAPACITY_OUTCOME": "failure",
+    "REHEARSAL_OUTCOME": "skipped"
+  }
+}

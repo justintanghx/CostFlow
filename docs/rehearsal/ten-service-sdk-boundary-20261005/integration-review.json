@@ -1,0 +1,37 @@
+{
+  "schema": "costflow.independent_d_capacity_review.v1",
+  "candidate_head": "a6ad90ac1935637da6c9ecd1c8ce8cf7c68b4504",
+  "candidate_tree": "52c1afdbdbde666d8dc8ed9818102ee871c7ed62",
+  "verdict": "blocked_pending_ancestor_scope_refusal",
+  "dispatches": 0,
+  "source_changes": 0,
+  "finding": {
+    "priority": "blocking",
+    "file": "scripts/ten_service_cloud_ci.py",
+    "function": "remove_sdk_entry",
+    "line": 144,
+    "description": "O_NOFOLLOW covers the final package directory and internal components; opening the absolute root or root.parent still follows an aliased SDK ancestor. An inventoried directory can be moved outside the literal SDK scope and reached through a replacement ancestor symlink, then the candidate deletes its original known leaf.",
+    "actual_owned_fixture": {
+      "ancestor_alias_refused": false,
+      "relocated_leaf_survives": false,
+      "fixture_owned_by_reviewer": true,
+      "external_user_files_touched": false,
+      "native_filesystem_operations": true
+    },
+    "requested_repair": "Open and verify the allowed ancestor chain using no-follow directory FDs, retain and revalidate its identities for inventory/deletion, and add a real owned-file ancestor replacement/refusal test. Preserve thresholds and all failed receipts."
+  },
+  "verification": {
+    "remote_ref_and_tree_exact": true,
+    "changed_paths": 10,
+    "focused_selected": 17,
+    "passed": 15,
+    "failed": 2,
+    "deselected": 29,
+    "failed_context": "Success/permission cases refused at early_same_filesystem_required because reviewer sandbox root and /tmp fixture devices differ. These results do not establish the later permission/selection paths. They are not native hosted-runner qualification.",
+    "reported205_tests_not_independently_repeated": true,
+    "native_ten_service_qualified": false,
+    "python312_native_pending": true,
+    "actual_host_ndk_allocation_permissions_time_pending": true
+  },
+  "reproducer": "from pathlib import Path\nimport time\nfrom scripts import ten_service_cloud_ci as mod\nbase = Path(OWNER_NEW_ORDINARY_FIXTURE_PARENT)\nroot = base / 'sdk' / 'ndk' / mod.SDK_REVISIONS[0]\n(root / 'nested').mkdir(parents=True, exist_ok=False)\n(root / 'nested' / 'leaf').write_bytes(b'owned synthetic fixture')\nrows = mod.storage.literal_tree_inventory(root, deadline=time.monotonic()+10)\ninventory = {row[0]: row for row in rows}\nrelocated = base / 'outside-literal-sdk-scope'\nroot.parent.rename(relocated)\nroot.parent.symlink_to(relocated, target_is_directory=True)\nmod.remove_sdk_entry(root, inventory['nested/leaf'], inventory)\n# Candidate returns without refusal; (relocated/revision/'nested/leaf') is gone.\n# Preserve all fixtures and JSON; no external user files, mounts or grants."
+}

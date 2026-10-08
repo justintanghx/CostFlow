@@ -1,0 +1,22 @@
+{
+  "schema": "costflow.single_db_resource_request.v1",
+  "metadata_sha256": null,
+  "source_bytes": 174699150,
+  "source_present_on_target": null,
+  "observed_at": null,
+  "memory_available_bytes": null,
+  "root_available_bytes": null,
+  "swap_free_bytes": null,
+  "swap_free_floor_bytes": null,
+  "production_memory_reserve_bytes": null,
+  "production_root_reserve_bytes": null,
+  "helper_memory_reserve_bytes": null,
+  "maximum_decoded_bytes": null,
+  "decoded_bytes": null,
+  "postgres_memory_mib": null,
+  "pgdata_tmpfs_mib": null,
+  "heap_bytes": null,
+  "wal_bytes": null,
+  "index_bytes": null,
+  "temp_bytes": null
+}

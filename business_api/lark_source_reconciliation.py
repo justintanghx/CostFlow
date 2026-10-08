@@ -143,7 +143,8 @@ async def reconcile_lark_import(cur, body, changes, *, org_id, lock_rows=True):
         if not reason:
             for prior in active or old:
                 prior_times, next_times = raw_values(prior).get(TIMES, {}), raw_values(candidate).get(TIMES, {})
-                if any(prior_times.values()) and any(next_times.values()):
+                compared_times = any(prior_times.values()) and any(next_times.values())
+                if compared_times:
                     temporal_winner = select_version([prior, candidate])
                     if temporal_winner is None or (temporal_winner is prior and prior_times != next_times):
                         reason = "stale_or_unordered_source_version"
@@ -152,8 +153,8 @@ async def reconcile_lark_import(cur, body, changes, *, org_id, lock_rows=True):
                 # when the old transformer discarded its timestamps.
                 if business_signature(prior) in evidence:
                     continue
-                winner = select_version([prior, candidate])
-                if winner is None or business_signature(winner) != business_signature(candidate):
+                winner = temporal_winner if compared_times else select_version([prior, candidate])
+                if winner is None or (winner is not candidate and business_signature(winner) != business_signature(candidate)):
                     reason = "stale_or_unordered_source_version"
                     break
         if reason:

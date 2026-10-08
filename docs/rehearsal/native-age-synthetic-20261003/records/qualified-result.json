@@ -1,0 +1,123 @@
+{
+  "schema": "costflow.native_age_synthetic_qualification.v1",
+  "version": "v1.3.2",
+  "binary_sha256": "eb7dd1b518f0a307c99cd97782623c5321da049154b04acd2d98d21aa7bc9b2c",
+  "plaintext_bytes": 240000,
+  "plaintext_sha256": "692d8a8450de5528f2173a7b504ef939de65fbe24fca8dbc39af0124d0ec0971",
+  "passphrase_delivery": "private_echo_disabled_controlling_PTY_only",
+  "wrapper_encryption_adapter": "previous_native_ciphertext_of_identical_source_bytes",
+  "passphrase_in_argv_env_files_or_logs": false,
+  "production_data_used": false,
+  "provider_access_used": false,
+  "persistent_keys_created": false,
+  "production_restore_accepted": false,
+  "production_recipient_custody_qualified": false,
+  "provider_atomic_create_qualified": false,
+  "onedrive_route_qualified": false,
+  "rclone_version": "rclone v1.60.1-DEV",
+  "checks": {
+    "native_encrypt": {
+      "returncode": 0,
+      "enter_prompt_answered": true,
+      "confirm_prompt_answered": true,
+      "passphrase_echoed": false,
+      "terminal_bytes": 99,
+      "max_rss_bytes": 274391040,
+      "seconds": 0.634,
+      "process_reaped": true
+    },
+    "native_decrypt": {
+      "returncode": 0,
+      "enter_prompt_answered": true,
+      "confirm_prompt_answered": false,
+      "passphrase_echoed": false,
+      "terminal_bytes": 27,
+      "max_rss_bytes": 274505728,
+      "seconds": 0.651,
+      "process_reaped": true
+    },
+    "roundtrip_sha256_equal": true,
+    "corruption": {
+      "returncode": 1,
+      "enter_prompt_answered": true,
+      "confirm_prompt_answered": false,
+      "passphrase_echoed": false,
+      "terminal_bytes": 206,
+      "max_rss_bytes": 274325504,
+      "seconds": 0.624,
+      "process_reaped": true,
+      "partial_plaintext_bytes": 196608,
+      "partial_output_accepted": false
+    },
+    "wrong_passphrase": {
+      "returncode": 1,
+      "enter_prompt_answered": true,
+      "confirm_prompt_answered": false,
+      "passphrase_echoed": false,
+      "terminal_bytes": 138,
+      "max_rss_bytes": 274477056,
+      "seconds": 0.623,
+      "process_reaped": true
+    },
+    "missing_passphrase": {
+      "returncode": 1,
+      "plaintext_output_created": false
+    },
+    "missing_identity_file": {
+      "returncode": 1,
+      "plaintext_output_created": false
+    },
+    "local_transfer": {
+      "ciphertext_sha256": "ea594a1097fe2f8da84100f66cd363b464f5e258a42ac616579454be6bc52344",
+      "ciphertext_bytes": 240230,
+      "readback_verified": true,
+      "retention_verified": false
+    },
+    "transferred_decrypt": {
+      "returncode": 0,
+      "enter_prompt_answered": true,
+      "confirm_prompt_answered": false,
+      "passphrase_echoed": false,
+      "terminal_bytes": 27,
+      "max_rss_bytes": 274669568,
+      "seconds": 0.641,
+      "process_reaped": true
+    },
+    "existing_destination": {
+      "rejected": true,
+      "bytes_preserved": true
+    },
+    "unconfigured_destination": {
+      "rejected": true,
+      "credentials_discovered": false
+    },
+    "real_copy_failure": {
+      "rejected": true,
+      "success_receipt_emitted": false
+    },
+    "tampered_ciphertext_readback": {
+      "corruption_interleaving_simulated": true,
+      "native_local_copy_and_readback": true,
+      "rejected": true,
+      "success_receipt_emitted": false
+    },
+    "matching_raced_destination": {
+      "stat_interleaving_simulated": true,
+      "native_local_rclone_returncode": 9,
+      "copy_skipped_and_rejected": true,
+      "existing_bytes_preserved": true,
+      "atomic_create_proven": false
+    },
+    "different_raced_destination": {
+      "stat_interleaving_simulated": true,
+      "native_local_rclone_returncode": 9,
+      "copy_skipped_and_rejected": true,
+      "existing_bytes_preserved": true,
+      "atomic_create_proven": false
+    }
+  },
+  "ciphertext_sha256": "ea594a1097fe2f8da84100f66cd363b464f5e258a42ac616579454be6bc52344",
+  "ciphertext_bytes": 240230,
+  "status": "passed",
+  "scope": "native passphrase crypto and existing local transfer only"
+}

@@ -1,0 +1,134 @@
+{
+  "actual_free_increase_bytes": 536576,
+  "actual_root_free_after_bytes": 20827508736,
+  "actual_root_free_before_bytes": 20826972160,
+  "actual_sdk_access": false,
+  "allocated_candidate_bytes": 536576,
+  "android_identity_preserved": true,
+  "candidates": [
+    {
+      "allocated_bytes": 4096,
+      "entries": 1,
+      "identity": [
+        "",
+        "f",
+        27,
+        1744125,
+        1000,
+        1000,
+        33152
+      ],
+      "inventory_sha256": "e4a1d47dc39d6442dea1f973a0b8c92c6cceda40079a991352df76bc2c030e65",
+      "name": ".knownPackages",
+      "status": "removed"
+    },
+    {
+      "allocated_bytes": 12288,
+      "entries": 3,
+      "identity": [
+        "",
+        "d",
+        27,
+        1744120,
+        1000,
+        1000,
+        16832
+      ],
+      "inventory_sha256": "c2a128fb469376bdb3e5c51c0dee6b96c323e40efdfa3fc0c0e037ecccf6216d",
+      "name": "cmdline-tools",
+      "status": "removed"
+    },
+    {
+      "allocated_bytes": 8192,
+      "entries": 2,
+      "identity": [
+        "",
+        "d",
+        27,
+        1744123,
+        1000,
+        1000,
+        16832
+      ],
+      "inventory_sha256": "921fa1924cf1ccfbd1f7f0aaf585b750eb05435891731a3009e1a308a435166c",
+      "name": "licenses",
+      "status": "removed"
+    },
+    {
+      "allocated_bytes": 512000,
+      "entries": 6,
+      "identity": [
+        "",
+        "d",
+        27,
+        1744115,
+        1000,
+        1000,
+        16832
+      ],
+      "inventory_sha256": "7aa497033762dbc307a91842fe2cb0876981535f7a99812f944d3dd0f5ea0245",
+      "name": "ndk",
+      "status": "removed"
+    }
+  ],
+  "capture_removed": true,
+  "checked_at_utc": "2026-10-05T15:44:11.943409+00:00",
+  "conservative_reclaim_bytes": 524288,
+  "controller_sha256": "953c9664fa93bf5dd792929dc3ce60045f9dea6b6d4a34e4a1bee2dff4d0dc74",
+  "euid": 1000,
+  "expiry_date": "2026-10-12",
+  "external_symlink_target_preserved": true,
+  "fixture_base": "/workspace/costflow-sdk-content-native-huoybzx5",
+  "fixture_setup_only_parent_chmod": true,
+  "operational_permission_mutations": 0,
+  "parent_effective_write": false,
+  "per_leaf_deletion_manifest": false,
+  "production_calls": 0,
+  "python": "3.13.7",
+  "qualification": false,
+  "removed_top_children": 4,
+  "root_ancestor_identities": {
+    "/": [
+      27,
+      262145,
+      65534,
+      65534,
+      16877
+    ],
+    "/workspace": [
+      27,
+      9223372036854775844,
+      1000,
+      1000,
+      16877
+    ],
+    "/workspace/costflow-sdk-content-native-huoybzx5": [
+      27,
+      1733150,
+      1000,
+      1000,
+      16832
+    ],
+    "/workspace/costflow-sdk-content-native-huoybzx5/android": [
+      27,
+      1738541,
+      1000,
+      1000,
+      16749
+    ],
+    "/workspace/costflow-sdk-content-native-huoybzx5/android/sdk": [
+      27,
+      1738543,
+      1000,
+      1000,
+      16832
+    ]
+  },
+  "root_capacity_and_hosted_admission_are_models": true,
+  "schema": "costflow.sdk-content.native-permission.v1",
+  "sdk_effective_write_search": true,
+  "sdk_empty": true,
+  "sdk_identity_preserved": true,
+  "sudo_calls": 0,
+  "synthetic_only": true
+}

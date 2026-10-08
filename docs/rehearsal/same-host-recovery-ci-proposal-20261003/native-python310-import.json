@@ -1,0 +1,26 @@
+{
+  "schema": "costflow.same_host_followup_native_import.v1",
+  "observed_at": "2026-10-03T17:41:52.568115+00:00",
+  "cached_image_id": "sha256:9ad4e905a4b6d0906910e362f496e359b69498aa74ff1180b812d2b493dc8111",
+  "python": "3.10.12",
+  "uid": 0,
+  "helper_sha256": "1b2b07c2f093bbb2a154f760e19e2e4ffe981c8785c4ee14a5659461bd65d3b8",
+  "network": "none",
+  "read_only_root": true,
+  "cap_drop": [
+    "ALL"
+  ],
+  "container_absence_verified": true,
+  "image_pulls": 0,
+  "production_data_used": false,
+  "supabase_startup_qualified": false,
+  "native_supabase_cleanup_qualified": false,
+  "earlier_fixture_entry_failures": {
+    "count": 3,
+    "constant_causes": [
+      "python3_symlink_missing_in_fixture",
+      "public_fixture_directory_mode_under_private_umask"
+    ],
+    "supabase_execution": false
+  }
+}

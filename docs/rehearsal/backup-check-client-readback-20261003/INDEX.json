@@ -1,0 +1,43 @@
+{
+  "schema": "costflow.backup_check_client_artifacts.v1",
+  "prepared_from_commit": "de35c420a206ea4d2c63c2046a25dd1cb9342a6c",
+  "accepted_shared_report_source_commit": "bccb5247aa864db6a22c4395b381501f2ae8c412",
+  "files": {
+    "scripts/tencent_tat_backup_check.py": {
+      "bytes": 9571,
+      "sha256": "fd00e0747393e0fcbd679480a14312887735ed5b341d50d3592b5d690dc2f129"
+    },
+    "scripts/tencent_tat_backup_output.py": {
+      "bytes": 9097,
+      "sha256": "e0818f15db8f775d7fcc7a51ffbc81392094b18572911f56f488a93372b2a4a7"
+    },
+    "scripts/tencent_backup_command_binding.py": {
+      "bytes": 7888,
+      "sha256": "cbec7aa054fb12bc0f7a586d51b4d307483b35c84c4231f3d9dd04b63721a12e"
+    },
+    "scripts/tencent_tat_report.py": {
+      "bytes": 30635,
+      "sha256": "fdbef45bf2c2ab57c3eb90fb5f90b356dece887ec727ce4160ceb90fa49b1e2c"
+    },
+    "deployment/server-reference/backup-check.incremental-policy.json": {
+      "bytes": 546,
+      "sha256": "5463995434cd70ef03af186625ea51eef60da02df6ba964c6a7a3b0bafde25d0"
+    },
+    "deployment/server-reference/backup-check.activation.template.json": {
+      "bytes": 1365,
+      "sha256": "7b86f24ca7fe7dccc12c5576eb043752f720a9b251ac3bd8b8436565655f0c8e"
+    },
+    "scripts/phase9_local_dump_restore.py": {
+      "bytes": 96451,
+      "sha256": "be451003da64fadd63cfa15c06a1479efc30f7cffdb069b2c880ac8d73553d48"
+    },
+    "scripts/staging_restore_binding.py": {
+      "bytes": 16735,
+      "sha256": "633e5f922a24fa77e14e3aeb5fd297507a739d5642f4a6608a7c8e3c39bb88ab"
+    },
+    "docs/same_host_diagnostic_budget.template.json": {
+      "bytes": 754,
+      "sha256": "93625cbd7098920c9672f77164a623a9bece869b3e2ce39eb8ab2bca252981d0"
+    }
+  }
+}

@@ -1,0 +1,106 @@
+[
+  {
+    "capacity_preparation": {
+      "candidates": [],
+      "confirmed_deleted_entries": 0,
+      "controller_address_space_bytes": 268435456,
+      "docker_info": {
+        "address_space_hard_bytes": null,
+        "address_space_soft_bytes": null,
+        "json_object_verified": true,
+        "output_limit_bytes": 65536,
+        "returncode": 0,
+        "stderr_bytes": 0,
+        "stdout_bytes": 171,
+        "timeout_seconds": 10
+      },
+      "effective_memory_cpu_admission": "deferred_to_retained_gate",
+      "existing_mnt": {
+        "available_bytes": 14267363328,
+        "same_root_device": true,
+        "used_for_root_admission": false
+      },
+      "host_memory_upper_bound_bytes": 17575051264,
+      "planning_target_bytes": 13958643712,
+      "reclamation_reason": "entry_capacity_sufficient",
+      "reclamation_required": false,
+      "root_after_bytes": 14267363328,
+      "root_before_bytes": 14267363328,
+      "root_final_bytes": 14267363328,
+      "schema": "costflow.ten_cloud_sdk_capacity.v1",
+      "selected": []
+    },
+    "case": "test_early_preparation_real_owned_sdk_tree_with_explicit_host_capacity_models[observed_sufficient]",
+    "fixture_device": 27,
+    "model_terminal_status": "prepared",
+    "qualification": false,
+    "root_device": 27,
+    "source_docker_and_root_bytes_are_models": true
+  },
+  {
+    "capacity_preparation": {
+      "candidates": [],
+      "confirmed_deleted_entries": 0,
+      "controller_address_space_bytes": 268435456,
+      "docker_info": {
+        "address_space_hard_bytes": null,
+        "address_space_soft_bytes": null,
+        "json_object_verified": true,
+        "output_limit_bytes": 65536,
+        "returncode": 0,
+        "stderr_bytes": 0,
+        "stdout_bytes": 171,
+        "timeout_seconds": 10
+      },
+      "effective_memory_cpu_admission": "deferred_to_retained_gate",
+      "existing_mnt": {
+        "available_bytes": 13958643712,
+        "same_root_device": true,
+        "used_for_root_admission": false
+      },
+      "host_memory_upper_bound_bytes": 17575247872,
+      "planning_target_bytes": 13958643712,
+      "reclamation_reason": "entry_capacity_sufficient",
+      "reclamation_required": false,
+      "root_after_bytes": 13958643712,
+      "root_before_bytes": 13958643712,
+      "root_final_bytes": 13958643712,
+      "schema": "costflow.ten_cloud_sdk_capacity.v1",
+      "selected": []
+    },
+    "case": "test_early_preparation_real_owned_sdk_tree_with_explicit_host_capacity_models[threshold_sufficient]",
+    "fixture_device": 27,
+    "model_terminal_status": "prepared",
+    "qualification": false,
+    "root_device": 27,
+    "source_docker_and_root_bytes_are_models": true
+  },
+  {
+    "case": "test_actual_controller_routes_close_owned_images_and_never_promote_failure[pg_cache_hit]",
+    "cleanup_complete": true,
+    "docker_and_runtime_are_models": true,
+    "entry_bytes": 14267363328,
+    "failure": null,
+    "fixture_path": "/workspace/costflow-capacity-noop-all-focused-20261005/test_actual_controller_routes_17",
+    "model_terminal_status": "passed",
+    "pg_pulls": 0,
+    "post_pg_bytes": 14267363328,
+    "qualification": false,
+    "removed_images": 9,
+    "sdk_reclamation": false
+  },
+  {
+    "case": "test_actual_controller_routes_close_owned_images_and_never_promote_failure[post_pg_capacity]",
+    "cleanup_complete": true,
+    "docker_and_runtime_are_models": true,
+    "entry_bytes": 14267363328,
+    "failure": "ten_service_capacity_insufficient",
+    "fixture_path": "/workspace/costflow-capacity-noop-all-focused-20261005/test_actual_controller_routes_18",
+    "model_terminal_status": "failed",
+    "pg_pulls": 1,
+    "post_pg_bytes": 11046137856,
+    "qualification": false,
+    "removed_images": 1,
+    "sdk_reclamation": false
+  }
+]

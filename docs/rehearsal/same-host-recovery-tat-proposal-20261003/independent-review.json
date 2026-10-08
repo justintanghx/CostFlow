@@ -1,0 +1,17 @@
+{
+  "schema": "costflow.same_host_candidate_independent_review.v1",
+  "reviewer_task": "/root/metadata_v2_independent_review",
+  "reported_final": "No material blocker remains for the bounded, read-only candidate",
+  "source_sha256": "aa7130aa09365e28568077f8dbfc4e22c9eaf4b7dacf4b681584af2d55c307ae",
+  "body_sha256": "a579a1cfacb7ce3539d488303174eb0d926485a138c268c53ebf462a627a7f74",
+  "body_Content_binding_verified": true,
+  "review_findings_fixed": [
+    "full no-follow ancestor identity rewalk after file read",
+    "root-only cron ancestors and exact root:112/1730 exception",
+    "deployment usage includes reserved blocks through total-available",
+    "cron hash retained if optional selected schedule parse fails",
+    "at-most8byte header accumulated across short reads"
+  ],
+  "evidence_followup": "Final44-test JUnit and native9-case/exact-body evidence now durably archived",
+  "real_server_calls_or_production_qualification": false
+}

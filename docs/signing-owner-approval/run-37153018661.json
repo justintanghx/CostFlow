@@ -1,0 +1,270 @@
+{
+  "schema": "costflow.public_root_native_outcome.v3",
+  "source": {
+    "commit": "c8533b71024fead81db6b89f479d61ff75dd235e",
+    "tree": "f59e6a187cfe3648c97cd255b1f1377f5a92c184"
+  },
+  "activation": {
+    "commit": "ac73e9c60b675dfe076d795f07a1fa5150ff02d1",
+    "tree": "48c28cb2479c967d4c4de831e963b8ffc3f7b9ce",
+    "ref": "refs/heads/cloud/signing-root-rehearsal-activation-v3",
+    "only_changed_paths": [
+      ".github/workflows/cloud-signing-root-rehearsal.yml",
+      "scripts/cloud_signing_root_rehearsal_approval.json"
+    ]
+  },
+  "approval_sha256": "b4e18238e7638c6b4d95cec97a08cef743dc6eb1a05f82f6cabb7b17cb72bfab",
+  "source_packet_sha256": "9725fea7fa80170418df2f4a6d1af8dcb9b16026120cd0e9f5450bdf71e29ce3",
+  "allocation_sha256": "48a8f707b22a1c2d1c8510def13fe088cca29c9a68af843913b574f2e15ac73e",
+  "workflow_sha256": "ce2460eac21441a6afe122cb6d85d1cb342407afbb09ce1886efc9ce30839e81",
+  "parent_cost_scope_approved": true,
+  "ci_runs_before_activation": 0,
+  "other_matching_push_workflows": [],
+  "run": {
+    "id": 37153018661,
+    "url": "https://github.com/justintanghx/CostFlow/actions/runs/37153018661",
+    "created_at": "2026-10-03T20:51:09Z",
+    "updated_at": "2026-10-03T20:52:54Z",
+    "attempt": 1,
+    "event": "push",
+    "status": "completed",
+    "conclusion": "failure",
+    "head_branch": "cloud/signing-root-rehearsal-activation-v3",
+    "head_sha": "ac73e9c60b675dfe076d795f07a1fa5150ff02d1",
+    "head_tree": "48c28cb2479c967d4c4de831e963b8ffc3f7b9ce",
+    "actor": "justintanghx",
+    "triggering_actor": "justintanghx"
+  },
+  "job_log": {
+    "bytes": 42766,
+    "sha256": "98fb68a5425d4492f66eddd0dee157f922f4dac537791f8f3fee8e74789821e6"
+  },
+  "private_material_used": false,
+  "signing_attempted": false,
+  "release_qualified": false,
+  "promotion_allowed": false,
+  "automatic_retry": false,
+  "additional_run_authorized": false,
+  "cost_evidence": {
+    "paid_action_authorized": false,
+    "zero_dollar_stop_guard_parent_attested": true,
+    "current_billing_readback_available_in_worker": false
+  },
+  "scope_caps": {
+    "standard_windows_jobs": 1,
+    "job_timeout_minutes": 10,
+    "diagnostic_max_bytes": 131072,
+    "retention_days": 1,
+    "stage_timeout_seconds": 60,
+    "child_total_timeout_seconds": 180
+  },
+  "job": {
+    "id": 111290597067,
+    "public_preflight": "passed",
+    "compile_adapter": "passed",
+    "open_current_user_root": "passed",
+    "baseline_snapshot": "passed",
+    "exact_public_root_add": "timeout_without_observed_return",
+    "native_call": "CertAddEncodedCertificateToStore",
+    "native_add_return_observed": false,
+    "native_add_error_known": false,
+    "last_marker_at": "2026-10-03T20:51:45.9876659Z",
+    "timeout_at": "2026-10-03T20:52:46.4412949Z",
+    "observed_stage": "add exact public root begin",
+    "delete": "not_reached",
+    "cleanup": "not_qualified",
+    "owned_child_terminated_by_supervisor": true,
+    "observer_ready": true,
+    "observer_exit_code": 0
+  },
+  "observed_markers": [
+    {
+      "at": "2026-10-03T20:51:41.9669720Z",
+      "stage": "preflight begin"
+    },
+    {
+      "at": "2026-10-03T20:51:44.5503256Z",
+      "stage": "preflight complete"
+    },
+    {
+      "at": "2026-10-03T20:51:44.6672648Z",
+      "stage": "compile adapter begin"
+    },
+    {
+      "at": "2026-10-03T20:51:45.9812072Z",
+      "stage": "compile adapter complete"
+    },
+    {
+      "at": "2026-10-03T20:51:45.9847564Z",
+      "stage": "open CurrentUser Root begin"
+    },
+    {
+      "at": "2026-10-03T20:51:45.9855959Z",
+      "stage": "open CurrentUser Root complete"
+    },
+    {
+      "at": "2026-10-03T20:51:45.9862777Z",
+      "stage": "snapshot begin"
+    },
+    {
+      "at": "2026-10-03T20:51:45.9869813Z",
+      "stage": "snapshot complete"
+    },
+    {
+      "at": "2026-10-03T20:51:45.9876659Z",
+      "stage": "add exact public root begin"
+    }
+  ],
+  "artifact": {
+    "id": 11284841804,
+    "name": "costflow-public-root-result",
+    "bytes": 4651,
+    "sha256": "93acd902829dd44fcd3fad3e51fd85783beb7c190196c6f5dc1c3d5580a1f71a",
+    "expires_at": "2026-10-04T20:52:47Z",
+    "outer_member": "evidence.zip",
+    "inner_zip_bytes": 4513,
+    "inner_zip_sha256": "e3a7a221d69dba01fadfc91f118a15b2b4d35a7db2d3c2b099a4a62187e0bbf1",
+    "members": [
+      {
+        "path": "costflow-root-rehearsal.json",
+        "bytes": 620,
+        "sha256": "6da1cc2e3b7bc013fe1fd4b85a20e730d6dd583431a5df38a979da23d15aeaa2"
+      },
+      {
+        "path": "observation.json",
+        "bytes": 2538,
+        "sha256": "775942cc44705bc0691c6780c786557185b320fd3da95d75678a02070b7e74f6"
+      },
+      {
+        "path": "supervisor.json",
+        "bytes": 987,
+        "sha256": "e32a250590a6f6de6b901b10a3baf5d8b95f2b5e4c97efe4684b18b5fa24eb71"
+      }
+    ],
+    "exact_member_allowlist_checked": true,
+    "all_outer_and_inner_members_reopened": true,
+    "all_crc_checks_passed": true
+  },
+  "public_failure_receipt": {
+    "abrupt_termination_proved": false,
+    "mutation_known": false,
+    "introduced_absent": false,
+    "native_codes": {
+      "add_error": null,
+      "add": null,
+      "delete": false,
+      "delete_error": null
+    },
+    "created": false,
+    "release_qualified": false,
+    "cleanup_confirmed": false,
+    "approval_sha256": "b4e18238e7638c6b4d95cec97a08cef743dc6eb1a05f82f6cabb7b17cb72bfab",
+    "store_closed": false,
+    "baseline_preserved": false,
+    "core_exit_code": -1,
+    "passed": false,
+    "preexisting": false,
+    "scope": "CurrentUser/Root",
+    "schema": "costflow.current_user_root_result.v1",
+    "promotion_allowed": false,
+    "mode": "Rehearse",
+    "root_sha256": "5d4e6ba6d3bb0ac2a39e270874f3ea6a9afa3239c05cb9d706583b0cbd44e5a9"
+  },
+  "ui_observation": {
+    "retained_path": "docs/signing-owner-approval/run-37153018661.observation.json",
+    "supervisor_retained_path": "docs/signing-owner-approval/run-37153018661.supervisor.json",
+    "same_importer_pid_tid_dialog_observed": true,
+    "dialog": {
+      "hwnd": 131546,
+      "owner": 0,
+      "tid": 4768,
+      "class": "#32770",
+      "pid": 7736
+    },
+    "latest_observed_at": "2026-10-03T20:52:45.2908134Z",
+    "latest_sample": 62,
+    "importer_reported_context": {
+      "thread_desktop": "Default",
+      "tid": 4768,
+      "sid": "S-1-5-21-1643835476-1616584234-1346609752-500",
+      "session": 2,
+      "pid": 7736,
+      "window_station": "WinSta0"
+    },
+    "observer_context": {
+      "input_desktop": "Default",
+      "tid": 8216,
+      "input_desktop_error": 0,
+      "window_station": "WinSta0",
+      "sid": "S-1-5-21-1643835476-1616584234-1346609752-500",
+      "pid": 1164,
+      "session": 2,
+      "thread_desktop": "Default"
+    },
+    "input_desktop_read_succeeded": true,
+    "exact_ca_candidates": 0,
+    "png_members": 0,
+    "exact_ca_dialog_text_or_screenshot_verified": false,
+    "consent_sent": false,
+    "interpretation": "A visible #32770 dialog belongs to the importer process and native thread on the accessible Default desktop while CertAddEncodedCertificateToStore is blocked. This supports a modal UI hypothesis, but the bounded artifact does not prove that dialog is the exact CA confirmation."
+  },
+  "supervisor_readback": {
+    "wrapper_exit_code": 2,
+    "actual_importer_exit_code": -1,
+    "observer_ready": true,
+    "observer_stopped": true,
+    "observer_exit_code": 0,
+    "importer_stopped": true,
+    "termination_confirmed": true,
+    "kill_issued": true,
+    "elapsed_ms": 64689,
+    "native_receipt_before_override": {
+      "created": false,
+      "native_codes": {
+        "add_error": null,
+        "add": null,
+        "delete": false,
+        "delete_error": null
+      },
+      "introduced_absent": false,
+      "store_closed": false,
+      "preexisting": false,
+      "cleanup_confirmed": false,
+      "core_exit_code": -1,
+      "passed": false,
+      "mutation_known": false,
+      "baseline_preserved": false
+    }
+  },
+  "diagnostic_limitations": {
+    "window_or_dialog_captured": true,
+    "confirmation_dialog_cause_proven": false,
+    "missing_png_proves_no_popup": false,
+    "desktop_access_failed": false,
+    "rejected_control_text_retained": false,
+    "mutation_state_known": false,
+    "baseline_or_introduced_absence_proven": false,
+    "negative_placeholder_is_absence_evidence": false,
+    "reason": "The exact native add call did not return. The observer exported no candidate passing the exact CA filter. No CA text or PNG is retained; negative receipt placeholders do not prove unchanged or cleaned store state.",
+    "source_filter_gap": {
+      "source_path": "scripts/Observe-PublicRootDialog.ps1",
+      "source_lines": [
+        13,
+        14,
+        53,
+        107
+      ],
+      "finding": "Observed text is uppercased then compared ordinally with the supplied SHA256, but the supplied rootHash is lowercase. A SHA256-only text match can be rejected; SHA1 matching remains possible.",
+      "actual_run_cause_proven": false,
+      "fixed_in_this_outcome_commit": false,
+      "next_review": "Review and test digest normalization offline before proposing a separately authorized retry. No raw rejected text is available to attribute this actual observation to the gap."
+    }
+  },
+  "trust_scope": "CurrentUser/Root on disposable hosted runner only",
+  "publisher_chain_tested": false,
+  "tsa_tested": false,
+  "local_machine_or_trusted_publisher_changed": false,
+  "warning_automation": false,
+  "cleanup_qualified": false,
+  "real_signing_qualified": false
+}

@@ -1,0 +1,67 @@
+{
+  "actual_eof_shell_packet_passed": true,
+  "production_data_used": false,
+  "production_restore_qualified": false,
+  "root_identity": true,
+  "scenarios": [
+    {
+      "passed": true,
+      "phase": null,
+      "scenario": "stable"
+    },
+    {
+      "passed": true,
+      "phase": null,
+      "scenario": "previous"
+    },
+    {
+      "passed": true,
+      "phase": "selection",
+      "scenario": "missing"
+    },
+    {
+      "passed": true,
+      "phase": "leaf_predicates",
+      "scenario": "unsafe"
+    },
+    {
+      "passed": true,
+      "phase": "leaf_predicates",
+      "scenario": "hardlink"
+    },
+    {
+      "passed": true,
+      "phase": "leaf_predicates",
+      "scenario": "symlink"
+    },
+    {
+      "passed": true,
+      "phase": "selection",
+      "scenario": "incomplete"
+    },
+    {
+      "passed": true,
+      "phase": "directory_scan",
+      "scenario": "overflow"
+    },
+    {
+      "passed": true,
+      "phase": "directory_recheck",
+      "scenario": "race"
+    },
+    {
+      "passed": true,
+      "phase": "leaf_open",
+      "scenario": "permission_errno"
+    }
+  ],
+  "schema": "costflow.native_daily_diagnostic_fixture.v1",
+  "wire_output_bytes": 2597,
+  "cached_image_id": "sha256:9ad4e905a4b6d0906910e362f496e359b69498aa74ff1180b812d2b493dc8111",
+  "memory_mib": 128,
+  "cpus": 1,
+  "pids_limit": 32,
+  "network": "none",
+  "rootfs_readonly": true,
+  "capabilities_dropped": "ALL"
+}

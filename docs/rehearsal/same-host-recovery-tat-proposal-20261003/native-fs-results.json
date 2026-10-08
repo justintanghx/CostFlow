@@ -1,0 +1,1 @@
+{"schema": "costflow.native_python310_fixed_file_checks.v1", "passed": ["stable", "ancestor", "leaf", "growth", "hardlink", "symlink", "parent_symlink", "short_read", "writable"], "count": 9, "root_uid": 0, "fixture_uid": 0, "root_UID_remapping": false, "production_paths_data_or_network_used": false}

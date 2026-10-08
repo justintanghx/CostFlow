@@ -1,0 +1,1134 @@
+{
+  "schema": "costflow.ops_connection_preparation.v1",
+  "enabled": false,
+  "execution_supported": false,
+  "max_incremental_usd": 0,
+  "source": {
+    "commit": "bccb5247aa864db6a22c4395b381501f2ae8c412",
+    "tree": "b698105b06edcd19bd73aab3b0a5b18e69e07902"
+  },
+  "target": {
+    "region": "ap-shanghai",
+    "instance_id": "lhins-aj1j9uqu",
+    "owner_uin": "100049796149",
+    "command_id": "cmd-im4yg8hw",
+    "principal_id": "100053394717",
+    "principal_name": "costflow-dot-ops"
+  },
+  "command_candidate": {
+    "CommandType": "SHELL",
+    "EnableParameter": false,
+    "Username": "root",
+    "WorkingDirectory": "/",
+    "Timeout": 50,
+    "OutputCOSBucketUrl": null,
+    "OutputCOSKeyPrefix": null,
+    "Content": "exec /usr/bin/env -i LANG=C LC_ALL=C /usr/bin/timeout --signal=TERM --kill-after=2s 45s /usr/bin/python3.10 -I -S -B /usr/local/libexec/costflow/host-inventory.py",
+    "startup_boundary_verified": false,
+    "output_override_and_zero_spend_controls_verified": false,
+    "CommandName": "costflow-host-report-v2"
+  },
+  "disabled_policy": {
+    "version": "2.0",
+    "statement": [
+      {
+        "effect": "deny",
+        "action": [
+          "tat:*"
+        ],
+        "resource": [
+          "*"
+        ]
+      }
+    ]
+  },
+  "proposed_policy_for_owner_review_only": {
+    "version": "2.0",
+    "statement": [
+      {
+        "effect": "allow",
+        "action": [
+          "tat:InvokeCommand",
+          "tat:DescribeInvocationTasks"
+        ],
+        "resource": [
+          "qcs::tat:ap-shanghai:uin/100049796149:command/cmd-im4yg8hw",
+          "qcs::lighthouse:ap-shanghai:uin/100049796149:instance/lhins-aj1j9uqu"
+        ]
+      },
+      {
+        "effect": "deny",
+        "action": [
+          "tat:CreateCommand",
+          "tat:ModifyCommand",
+          "tat:RunCommand"
+        ],
+        "resource": [
+          "*"
+        ]
+      }
+    ]
+  },
+  "host_approval_candidate": {
+    "schema": "costflow.host_inventory_owner_approval.v2",
+    "enabled": false,
+    "instance_id": "lhins-aj1j9uqu",
+    "script_sha256": "13d581e1267786686892eb89667334473622715cf587fd4f2770191d78c02f6e",
+    "python_sha256": "45692c3da2492563eabf0a8f5dc18d20dc9c34ffe3a18202563e00bae684be91",
+    "docker_sha256": "847c97fffe421bc650ddc375068c86fb00841439869a24f8b515e1265a903b76",
+    "report_uid": 998,
+    "report_gid": 998,
+    "metadata_sha256": null
+  },
+  "recovery_metadata_shape_only": {
+    "schema": "costflow.recovery_metadata.v1",
+    "instance_id": "lhins-aj1j9uqu",
+    "captured_at": null,
+    "source_fingerprint_sha256": null,
+    "migration_ledger_sha256": null,
+    "coverage": {
+      "all_databases": "unknown",
+      "global_roles": "unknown",
+      "attachments": "unknown",
+      "configuration": "unknown",
+      "decryption_material": "unknown"
+    },
+    "backups": {
+      "hourly": null,
+      "daily_secondary": null
+    }
+  },
+  "host_identity_candidate": {
+    "name": "costflow-report",
+    "group": "costflow-report",
+    "system_account": true,
+    "uid_gid_selection": "OS system allocation, then operator readback; never an owner question",
+    "home": "/nonexistent",
+    "create_home": false,
+    "shell": "/usr/sbin/nologin",
+    "supplementary_groups": [],
+    "password_login": false,
+    "docker_or_sudo_access": false,
+    "existing_name_collision": "stop; no reuse or account modification without exact review",
+    "observed_uid": 998,
+    "observed_gid": 998,
+    "observation_reference": "owner_supplied_v3_install_receipt_summary"
+  },
+  "activation_stages": {
+    "read_only_bootstrap": {
+      "approval": "owner_reported_completed_for_this_exact_body_only",
+      "channel": "owner existing manual OrcaTerm terminal; no command execution grant or TAT use asserted",
+      "delegated_identity": null,
+      "instance_ids": [
+        "lhins-aj1j9uqu"
+      ],
+      "content_reference": "docs/READ_ONLY_HOST_INVENTORY.md#minimal-read-only-bootstrap",
+      "delegated_cam_changes": false,
+      "content_sha256": "6449deb71c741abbeb94af51e607c2e9fc71ffaa674867c5a446b165c526e2b5",
+      "content_encoding": "UTF-8, no trailing newline",
+      "executed_by_this_agent": false,
+      "actual_channel": "owner manual OrcaTerm terminal; no TAT RunCommand execution is asserted",
+      "receipt_reference": "owner_supplied_bootstrap_receipt"
+    },
+    "fixed_install_and_create": {
+      "approval": "host_only_v3_completed; parent_forwarded_authenticated_fixed_command_readback_2026-10-03T10:11:39Z",
+      "operator_channel": "existing owner manual OrcaTerm for host; separately verified existing Tencent administrator console/API Explorer for CreateCommand; both require exact action-time approval",
+      "script_sha256": "13d581e1267786686892eb89667334473622715cf587fd4f2770191d78c02f6e",
+      "command_content_sha256": "5d1e40859ed3c4bef70117c0a9925b59c13a79268f8cc64de4b32c86ba3e0320",
+      "command_content_encoding": "UTF-8, no trailing newline",
+      "command_create_action": "tat:CreateCommand",
+      "command_create_resource": "*",
+      "grant_create_to_costflow_dot_ops": false,
+      "delegated_cam_changes": false,
+      "optional_recovery_metadata": "omitted; separate later capture approval",
+      "host_receipt_reference": "owner_supplied_v3_install_receipt_summary"
+    },
+    "restricted_persistent_grant": {
+      "approval": "owner_approved_exact_grant_first_report_and_bounded_ongoing_use_2026-10-03T10:29:48Z; association_owner_reported_2026-10-03T10:32:30Z; first_report_accepted_parent_forwarded_summary_observed_at_2026-10-03T11:03:29Z",
+      "principal_name": "costflow-dot-ops",
+      "existing_three_lighthouse_actions": "preserve",
+      "new_actions": [
+        "tat:InvokeCommand",
+        "tat:DescribeInvocationTasks"
+      ],
+      "policy_reference": "proposed_policy_for_owner_review_only",
+      "requires_exact_readback_before_request": true,
+      "requires_reviewed_fixed_adapter_and_result_controls": true,
+      "credential_entry": "owner secure handoff only; no credential action in this preparation",
+      "requires_owner_acceptance_of_disclosed_residual_risks": true,
+      "cam_acceptance": "after_exact_owner_approval_and_fixed_adapter_review; one_fixed_report_and_identity_bound_sanitized_readback; no_negative_live_probes",
+      "retention": "retain_exact_report_grant_after_first_accepted_report_for_same_bounded_on_demand_use; failures_stop_calls_and_report; no_automatic_grant_mutation",
+      "unsafe_negative_execution_probes": "excluded; require separately approved benign resources or an existing authorization-evaluation channel",
+      "risk_acceptance_reference": "docs/READ_ONLY_HOST_INVENTORY.md#disabled-template-and-exact-authority-design",
+      "existing_approved_DescribeCommands": "retain_for_drift_checks; owner_did_not_approve_automatic_removal"
+    }
+  },
+  "operator_readback": {
+    "owner_uin": "100049796149",
+    "principal_id": "100053394717",
+    "command_id": "cmd-im4yg8hw",
+    "report_uid": 998,
+    "report_gid": 998,
+    "python_sha256": "45692c3da2492563eabf0a8f5dc18d20dc9c34ffe3a18202563e00bae684be91",
+    "docker_sha256": "847c97fffe421bc650ddc375068c86fb00841439869a24f8b515e1265a903b76",
+    "launcher_trust_and_override_review_reference": null,
+    "exact_policy_sha256": null,
+    "acceptance_reference": null
+  },
+  "separate_upcoming_owner_decisions": {
+    "private_backup_destination_and_transfer": "later exact destination / bytes / window / private channel / isolated restore approval; not included",
+    "signing_secret_custody": "later exact existing signing identity / authorized cloud signer / secure handoff approval; not included"
+  },
+  "prepared_report_source": {
+    "commit": "c9f48a492d61ebaaf699a1098cc3abe8e0d08d4a",
+    "tree": "1f38a22b7decfcedfd97863546884838ad1d7668",
+    "implementation_changed": false
+  },
+  "owner_supplied_bootstrap_receipt": {
+    "provenance": "owner_supplied_manual_OrcaTerm_readback_not_independently_authenticated",
+    "source_message_id": "messageSentinel_9215e7143c8c8191b9f32c315f4ae6f4",
+    "instance_id": "lhins-aj1j9uqu",
+    "region": "ap-shanghai",
+    "execution_utc": null,
+    "bootstrap_body_sha256": "6449deb71c741abbeb94af51e607c2e9fc71ffaa674867c5a446b165c526e2b5",
+    "wrapped_command_sha256": "8ea139c6ceb7d756413e970b03d15c63ebc8d01b81a83d984278cafbd575f6f0",
+    "two_paste_bytes": [
+      1568,
+      1567
+    ],
+    "readback": {
+      "schema": "costflow.ops_bootstrap_readback.v1",
+      "status": "observed",
+      "python_version": [
+        3,
+        10,
+        12
+      ],
+      "binaries": {
+        "python3.10": {
+          "trusted": true,
+          "sha256": "45692c3da2492563eabf0a8f5dc18d20dc9c34ffe3a18202563e00bae684be91"
+        },
+        "docker": {
+          "trusted": true,
+          "sha256": "847c97fffe421bc650ddc375068c86fb00841439869a24f8b515e1265a903b76"
+        },
+        "env": {
+          "trusted": true,
+          "sha256": "9b5a2c349d5f54684960e3282e56dadce404ce27bb136bd3b3f6bc18390d4d40"
+        },
+        "timeout": {
+          "trusted": true,
+          "sha256": "0618e1ae490fafc2fa57664dae2f6f7c11f469f97e7083406f823d9083d43361"
+        }
+      },
+      "install_paths": {
+        "/usr/local/libexec/costflow": "absent",
+        "/usr/local/libexec/costflow/host-inventory.py": "absent",
+        "/etc/costflow-host-inventory": "absent"
+      },
+      "socket_trusted": true,
+      "socket_gid": 999,
+      "nonlogin_shell_trusted": true,
+      "account_name_available": true,
+      "group_name_available": true,
+      "systemd_pid1": true,
+      "host_network_namespace": true
+    },
+    "unknowns": "execution timestamp, remote authentication, TAT agent/VPC/owner API channel and startup boundary are not inferred from this receipt"
+  },
+  "installation_review_manifest": {
+    "enabled": false,
+    "execution_supported": false,
+    "owner_installation_approval": "owner_reported_one_v3_attempt_approved_and_completed; not_reusable",
+    "instance_id": "lhins-aj1j9uqu",
+    "region": "ap-shanghai",
+    "host_channel": "existing owner OrcaTerm session only after action-time approval; no agent control is connected",
+    "command_channel": "existing owner administrator Tencent console/API Explorer; availability/account readback still required",
+    "helper_source": {
+      "commit": "c9f48a492d61ebaaf699a1098cc3abe8e0d08d4a",
+      "path": "scripts/ops_host_inventory.py",
+      "bytes": 21788,
+      "sha256": "13d581e1267786686892eb89667334473622715cf587fd4f2770191d78c02f6e"
+    },
+    "launcher_binary_pins": {
+      "python3.10": {
+        "path": "/usr/bin/python3.10",
+        "sha256": "45692c3da2492563eabf0a8f5dc18d20dc9c34ffe3a18202563e00bae684be91",
+        "provenance": "owner_supplied_bootstrap_receipt"
+      },
+      "docker": {
+        "path": "/usr/bin/docker",
+        "sha256": "847c97fffe421bc650ddc375068c86fb00841439869a24f8b515e1265a903b76",
+        "provenance": "owner_supplied_bootstrap_receipt"
+      },
+      "env": {
+        "path": "/usr/bin/env",
+        "sha256": "9b5a2c349d5f54684960e3282e56dadce404ce27bb136bd3b3f6bc18390d4d40",
+        "provenance": "owner_supplied_bootstrap_receipt"
+      },
+      "timeout": {
+        "path": "/usr/bin/timeout",
+        "sha256": "0618e1ae490fafc2fa57664dae2f6f7c11f469f97e7083406f823d9083d43361",
+        "provenance": "owner_supplied_bootstrap_receipt"
+      }
+    },
+    "required_preinstall_readback": {
+      "existing_install_ancestors_root_owned_non_symlink_non_writable": null,
+      "usr_local_libexec_status_trusted_existing_or_absent": null,
+      "ubuntu_2204_and_trusted_usr_lib_os_release": null,
+      "isolated_python_path_and_loaded_stdlib_ownership": null,
+      "docker_executable": null,
+      "installation_and_rollback_tools_trusted_with_hashes": null,
+      "usr_local_and_etc_filesystem_headroom_at_least_10_mib": null,
+      "existing_owner_host_channel_and_selected_instance": null,
+      "owner_controlled_exact_helper_byte_delivery_method": null,
+      "trusted_owner_launcher_before_interpreter_start": null
+    },
+    "fixed_tools_to_verify": [
+      "/usr/sbin/groupadd",
+      "/usr/sbin/useradd",
+      "/usr/sbin/userdel",
+      "/usr/sbin/groupdel"
+    ],
+    "new_account": {
+      "name": "costflow-report",
+      "group": "costflow-report",
+      "allocation": "OS system allocation and numeric readback; no supplied IDs",
+      "groupadd_argv": [
+        "/usr/sbin/groupadd",
+        "--system",
+        "costflow-report"
+      ],
+      "useradd_argv": [
+        "/usr/sbin/useradd",
+        "--system",
+        "--gid",
+        "costflow-report",
+        "--no-create-home",
+        "--home-dir",
+        "/nonexistent",
+        "--shell",
+        "/usr/sbin/nologin",
+        "--password",
+        "!",
+        "--no-log-init",
+        "costflow-report"
+      ],
+      "password_login": "explicit locked marker !; no usable password, key or credential supplied",
+      "supplementary_groups": [],
+      "sudo": false,
+      "docker_socket_access": false,
+      "uid": null,
+      "gid": null,
+      "must_not_use_docker_socket_gid": 999,
+      "system_account_records": "normal OS account database, lock and backup-record writes for only the new identity; no deliberate existing identity/membership changes; no mail spool, log init or home"
+    },
+    "directories": [
+      {
+        "path": "/usr/local/libexec",
+        "owner_uid": 0,
+        "owner_gid": 0,
+        "mode": "0755",
+        "create": "only if absent; otherwise verify without changing",
+        "remove_on_rollback": "only if created here and still empty"
+      },
+      {
+        "path": "/usr/local/libexec/costflow",
+        "owner_uid": 0,
+        "owner_gid": 0,
+        "mode": "0755",
+        "create": "must remain absent before approved creation"
+      },
+      {
+        "path": "/etc/costflow-host-inventory",
+        "owner_uid": 0,
+        "owner_gid": 0,
+        "mode": "0755",
+        "create": "must remain absent before approved creation"
+      },
+      {
+        "path": "/etc/costflow-host-inventory/docker",
+        "owner_uid": 0,
+        "owner_gid": 0,
+        "mode": "0700",
+        "contents": "empty; never install Docker credentials"
+      }
+    ],
+    "files": [
+      {
+        "path": "/usr/local/libexec/costflow/.host-inventory.py.pending",
+        "owner_uid": 0,
+        "owner_gid": 0,
+        "mode": "0600 initially, root:root 0755 before no-overwrite hard-link promotion",
+        "bytes": 21788,
+        "sha256": "13d581e1267786686892eb89667334473622715cf587fd4f2770191d78c02f6e",
+        "purpose": "embedded exact existing report; track inode/partial hash, exclusive create, fsync, hard-link only to absent final path, unlink pending"
+      },
+      {
+        "path": "/usr/local/libexec/costflow/host-inventory.py",
+        "owner_uid": 0,
+        "owner_gid": 0,
+        "mode": "0755",
+        "bytes": 21788,
+        "sha256": "13d581e1267786686892eb89667334473622715cf587fd4f2770191d78c02f6e"
+      },
+      {
+        "path": "/etc/costflow-host-inventory/.approval.json.pending",
+        "owner_uid": 0,
+        "owner_gid": 0,
+        "mode": "0600",
+        "purpose": "fixed closed JSON with actual verified IDs: initial disabled promotion, second enabled pending promoted only over our matching disabled inode/hash immediately before one report"
+      },
+      {
+        "path": "/etc/costflow-host-inventory/approval.json",
+        "owner_uid": 0,
+        "owner_gid": 0,
+        "mode": "0600",
+        "shape_reference": "host_approval_candidate",
+        "initial_enabled": false,
+        "enable": "only after approved account/file checks, binding actual IDs immediately before the one owner-run acceptance report"
+      }
+    ],
+    "recovery_metadata": "not installed; metadata_sha256=null",
+    "first_report": {
+      "count": 1,
+      "channel": "existing owner OrcaTerm only after exact host-only approval; no TAT operation included",
+      "body_reference": "command_candidate.Content",
+      "maximum_command_seconds": 45,
+      "kill_grace_seconds": 2,
+      "helper_internal_seconds": 40,
+      "child_seconds": 8,
+      "maximum_stdout_bytes": 65536
+    },
+    "rollback": [
+      "No TAT call, command or new grant exists in this host-only scope; preserve current three reads.",
+      "Remove only matching tracked root-owned inodes/hashes at the four literal pending/final paths, then only empty newly created directories. Never remove existing paths or /tmp upload.",
+      "Remove only tracked newly allocated user/group with actual IDs and expected memberships using userdel NAME/groupdel NAME, no force, recursive/home deletion or broad scan. Account tools may refuse in-use identities.",
+      "Unknown tool completion, drift, cleanup failure -> rollback_incomplete; crash/SIGKILL/uninterruptible I/O can leave partial state/no receipt, no guaranteed cleanup."
+    ],
+    "persistent_grant": "not requested; startup/override/COS/readback/rate/$0 acceptance remains a later conditional action",
+    "release_backup_and_signing_scope": "excluded; no services, packages, credentials, networking, database/container changes or production backup capture",
+    "prerequisite_method": "automatic at the START of this one conditionally approved installer, before any account/installation-path mutation; no extra manual host probe",
+    "tool_hash_binding": "capture existing trusted tools in preflight; recheck before fixed invocations; no guessed hashes or package installation",
+    "future_fixed_command_creation_excluded": {
+      "name": "costflow-host-report-v2",
+      "create_after": "successful approved installation and owner-run acceptance; confirmed owner account/name availability",
+      "action": "tat:CreateCommand",
+      "resource": "* under existing owner administrator only",
+      "command_reference": "command_candidate",
+      "content_encoding": "API requires Base64 of exact reviewed UTF-8 bytes; this is transport encoding, not obscured executable code",
+      "content_sha256": "5d1e40859ed3c4bef70117c0a9925b59c13a79268f8cc64de4b32c86ba3e0320",
+      "grant_to_costflow_dot_ops": false,
+      "command_id": null,
+      "owner_approval": "separate later exact approval; excluded from this package"
+    },
+    "package_delivery": {
+      "enabled": false,
+      "execution_supported": false,
+      "owner_approval": "one_v3_attempt_owner_reported_approved_and_completed; no_retry_authority",
+      "method": "existing OrcaTerm file upload plus two <=900-character pastes in one retained interactive shell after exact action-time approval",
+      "upload_path": "/tmp/costflow-host-inventory-install-v3-fixed.py",
+      "package_filename": "costflow-host-inventory-install-v3-fixed.py",
+      "package_bytes": 47527,
+      "package_sha256": "f30a0b1c84d6e87ee9958a29d0253fe1211aef5b243bd1079ebaeb93dedb35ff",
+      "installer_repository_path": "scripts/ops_host_inventory_install.py",
+      "report_embedding": "existing exact reporter bytes as readable raw literal; repo installer has empty payload",
+      "launcher_filename": "costflow-host-inventory-launch-v3-fixed.txt",
+      "launcher_bytes": 1587,
+      "launcher_sha256": "7069e43426c955a6e054704ab78018033eaf4ab19bee14e8030376b4ea978e29",
+      "launcher_content": "/usr/bin/sudo -n -u root /usr/bin/env -i LANG=C LC_ALL=C /usr/bin/timeout --signal=TERM --kill-after=2s 120s /usr/bin/python3.10 -I -S -B - 2>/dev/null <<'COSTFLOW_FIXED_INSTALL'\nimport os,sys\ntry:\n import stat,hashlib,fcntl\n if (os.getuid(),os.geteuid(),os.getgid(),os.getegid())!=(0,0,0,0): raise ValueError()\n os.environ.clear(); os.chdir('/')\n fd=os.open('/tmp/costflow-host-inventory-install-v3-fixed.py',os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK|os.O_CLOEXEC)\n try:\n  st=os.fstat(fd)\n  if not stat.S_ISREG(st.st_mode) or st.st_size!=47527: raise ValueError()\n  data=b''\n  while len(data)<=47527:\n   chunk=os.read(fd,min(4096,47527+1-len(data)))\n   if not chunk: break\n   data+=chunk\n finally: os.close(fd)\n if len(data)!=47527 or hashlib.sha256(data).hexdigest()!='f30a0b1c84d6e87ee9958a29d0253fe1211aef5b243bd1079ebaeb93dedb35ff': raise ValueError()\n m=os.memfd_create('costflow-fixed-install',os.MFD_ALLOW_SEALING|os.MFD_CLOEXEC)\n p=0\n while p<len(data):\n  n=os.write(m,data[p:])\n  if n<=0: raise ValueError()\n  p+=n\n seals=fcntl.F_SEAL_WRITE|fcntl.F_SEAL_GROW|fcntl.F_SEAL_SHRINK|fcntl.F_SEAL_SEAL\n fcntl.fcntl(m,fcntl.F_ADD_SEALS,seals)\n if fcntl.fcntl(m,fcntl.F_GET_SEALS)&seals!=seals: raise ValueError()\n os.set_inheritable(m,True)\n os.closerange(3,m); os.closerange(m+1,1048576)\n os.execve('/usr/bin/python3.10',['/usr/bin/python3.10','-I','-S','-B','/proc/self/fd/'+str(m)],{'LANG':'C','LC_ALL':'C'})\nexcept BaseException:\n print('{\"schema\":\"costflow.ops_install_receipt.v1\",\"status\":\"blocked\",\"error\":\"upload_or_sealed_launch_failed\"}')\n sys.exit(1)\nCOSTFLOW_FIXED_INSTALL\n",
+      "sealed_memory_only": true,
+      "account_and_installed_file_mutations_before_preflight": false,
+      "package_upload_source_write": "explicitly included nonsecret temporary upload; not removed by installer",
+      "internal_seconds": 90,
+      "outer_seconds": 120,
+      "kill_grace_seconds": 2,
+      "maximum_stdout_bytes": 65536,
+      "network_or_tat_or_grant_actions": false,
+      "diagnostic_candidate": {
+        "enabled": false,
+        "execution_supported": false,
+        "maximum_in_memory_account_stderr_bytes": 4096,
+        "raw_stderr_returned_or_persisted": false,
+        "raw_account_files_read_for_diagnostics": false,
+        "environment_or_account_arguments_changed": true,
+        "primary_failure_preserved_before_rollback": true,
+        "maximum_account_rollback_failures": 2,
+        "reason_classification": "whole-message exact C strings with consistent status; otherwise advisory stock shadow 4.8.1 exit enums; never raw text",
+        "requires_new_exact_owner_approval": true,
+        "returncode_sources": [
+          "wait",
+          "pre_cleanup_poll",
+          "unobserved"
+        ],
+        "uncertain_primary_process_cleanup_forces_incomplete": true,
+        "distinct_upload_path_preserves_original": true,
+        "environment_changed": false,
+        "account_argument_changes": {
+          "removed_only": [
+            "-K",
+            "CREATE_MAIL_SPOOL=no"
+          ],
+          "all_other_arguments_retained": true,
+          "system_user_no_mail_spool_contract": "Ubuntu shadow 4.8.1 src/useradd.c: --system sets rflg; create_mail() is guarded by !rflg. No defaults-file mutation."
+        },
+        "current_account_and_group_absence_preflight_retained": true
+      },
+      "launcher_paste_chunks": [
+        {
+          "order": 1,
+          "bytes": 855,
+          "sha256": "729b1eb47aee8b6d61922e032ad11f04c607d91bfa5c010057d5ec94432c993e",
+          "content": "/usr/bin/sudo -n -u root /usr/bin/env -i LANG=C LC_ALL=C /usr/bin/timeout --signal=TERM --kill-after=2s 120s /usr/bin/python3.10 -I -S -B - 2>/dev/null <<'COSTFLOW_FIXED_INSTALL'\nimport os,sys\ntry:\n import stat,hashlib,fcntl\n if (os.getuid(),os.geteuid(),os.getgid(),os.getegid())!=(0,0,0,0): raise ValueError()\n os.environ.clear(); os.chdir('/')\n fd=os.open('/tmp/costflow-host-inventory-install-v3-fixed.py',os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK|os.O_CLOEXEC)\n try:\n  st=os.fstat(fd)\n  if not stat.S_ISREG(st.st_mode) or st.st_size!=47527: raise ValueError()\n  data=b''\n  while len(data)<=47527:\n   chunk=os.read(fd,min(4096,47527+1-len(data)))\n   if not chunk: break\n   data+=chunk\n finally: os.close(fd)\n if len(data)!=47527 or hashlib.sha256(data).hexdigest()!='f30a0b1c84d6e87ee9958a29d0253fe1211aef5b243bd1079ebaeb93dedb35ff': raise ValueError()\n"
+        },
+        {
+          "order": 2,
+          "bytes": 732,
+          "sha256": "d6af766f1560994f17eab17904437d9a49b32e44470932026fe8c0b3c549c80f",
+          "content": " m=os.memfd_create('costflow-fixed-install',os.MFD_ALLOW_SEALING|os.MFD_CLOEXEC)\n p=0\n while p<len(data):\n  n=os.write(m,data[p:])\n  if n<=0: raise ValueError()\n  p+=n\n seals=fcntl.F_SEAL_WRITE|fcntl.F_SEAL_GROW|fcntl.F_SEAL_SHRINK|fcntl.F_SEAL_SEAL\n fcntl.fcntl(m,fcntl.F_ADD_SEALS,seals)\n if fcntl.fcntl(m,fcntl.F_GET_SEALS)&seals!=seals: raise ValueError()\n os.set_inheritable(m,True)\n os.closerange(3,m); os.closerange(m+1,1048576)\n os.execve('/usr/bin/python3.10',['/usr/bin/python3.10','-I','-S','-B','/proc/self/fd/'+str(m)],{'LANG':'C','LC_ALL':'C'})\nexcept BaseException:\n print('{\"schema\":\"costflow.ops_install_receipt.v1\",\"status\":\"blocked\",\"error\":\"upload_or_sealed_launch_failed\"}')\n sys.exit(1)\nCOSTFLOW_FIXED_INSTALL\n"
+        }
+      ]
+    },
+    "previous_frozen_package": {
+      "source_commit": "6b70c58f7978ad4c99c081bc0a87438ba4ddf661",
+      "source_tree": "fe5891447787d276e71fb1bf6edbe4877ae2e97c",
+      "package_bytes": 39843,
+      "package_sha256": "6e8603886847ab5b6127a5e924f87f7656172c3d961b6c76ed453e43d8e70ad2",
+      "launcher_bytes": 1588,
+      "launcher_sha256": "09b401062a1fd8deac5691377427c0b5931b169908c20c279d10c2dd32ee65ca",
+      "preservation": "Original owner-approved artifacts remain unchanged; approval does not transfer to this candidate."
+    },
+    "previous_diagnostic_package": {
+      "source_commit": "13eac962ba639635a8583bf2041a6aded3c9495a",
+      "source_tree": "1b480050a27499898449fe23a5bfa0d993dc8767",
+      "package_filename": "costflow-host-inventory-install-v2-diagnostic.py",
+      "package_bytes": 47557,
+      "package_sha256": "f4d9de814d1d31a15e775ce104544153b9e6991549a1a1e455260b0fe02a420e",
+      "launcher_filename": "costflow-host-inventory-launch-v2-diagnostic.txt",
+      "launcher_bytes": 1592,
+      "launcher_sha256": "1c872df025985323ec2cb8a8bad7fc7627a24e92aab6fc4a861ce0a1aefb9eca",
+      "preservation": "Prior v2 artifacts and failed receipt remain unchanged; its one approved diagnostic attempt was consumed."
+    }
+  },
+  "owner_supplied_v3_install_receipt_summary": {
+    "provenance": "owner_provided_sanitized_summary_forwarded_by_parent; not_a_raw_receipt_or_independently_authenticated_host_readback",
+    "source_thread_id": "01a0f1b4-69d1-736e-8a8e-63c9760ee02b",
+    "owner_receipt_message_id": "Sentinel_50dc9b53cff4819180a680dd5fe50416",
+    "received_at_utc": "2026-10-03T05:39:17Z",
+    "owner_approval_message_id": "Sentinel_f0a7bedf70a88191b12a95904caabd4d",
+    "owner_approval_request_message_id": "Sentinel_d1e091c8fcd48191a819b73fb74b4332",
+    "owner_approved_at_utc": "2026-10-03T05:30:05Z",
+    "installation_source_commit": "effdf7362a82e4a7b1b22d1198abf0f786cd42be",
+    "installation_source_tree": "5309b55b32a0714b65af4030b14cc65b519400ba",
+    "package_sha256": "f30a0b1c84d6e87ee9958a29d0253fe1211aef5b243bd1079ebaeb93dedb35ff",
+    "launcher_sha256": "7069e43426c955a6e054704ab78018033eaf4ab19bee14e8030376b4ea978e29",
+    "validation": "forwarded_acceptance_fields_match_frozen_v3; no_identity_or_result_discrepancy_in_supplied_fields",
+    "full_receipt_available_to_this_agent": false,
+    "receipt_sha256": null,
+    "status": "installed_host_only",
+    "instance_id": "lhins-aj1j9uqu",
+    "report_uid": 998,
+    "report_gid": 998,
+    "helper_sha256": "13d581e1267786686892eb89667334473622715cf587fd4f2770191d78c02f6e",
+    "tat_created": false,
+    "grants_changed": false,
+    "report_summary": {
+      "schema": "costflow.read_only_host_inventory.v2",
+      "status": "observed",
+      "routine_sha256": "13d581e1267786686892eb89667334473622715cf587fd4f2770191d78c02f6e",
+      "observed_at": "2026-10-03T05:38:28Z",
+      "host": {
+        "cpu_count": 4,
+        "cpu_percent": 36.591,
+        "cpu_sample_seconds": 1,
+        "memory_bytes": {
+          "total": 3564593152,
+          "available": 1774362624
+        },
+        "swap_bytes": {
+          "total": 2147479552,
+          "free": 204800
+        },
+        "root_filesystem_bytes": {
+          "total": 42156257280,
+          "available": 13866549248
+        }
+      },
+      "containers": {
+        "known_count": 10,
+        "all_running": true,
+        "healthy_names": [
+          "supabase-auth",
+          "supabase-kong",
+          "supabase-rest",
+          "supabase-pooler",
+          "supabase-db"
+        ],
+        "database_cpu_percent": 100.72,
+        "image_id_sha256": {
+          "supabase-db": "8613ba8eab946dff6674a2db6aab75b80aa101da39035fe20f62b0c7591ab35d",
+          "supabase-auth": "369913f15697d0b2f41fd556ce39f6f979512649f40c2e2e1abf4ed03b5591e7",
+          "supabase-kong": "d2ccf3dc8b789c7afd999c1290e119a19a3ade5512586a6b1a83b2f0c4c6e62a",
+          "supabase-rest": "f4cf0696ca63f31ea41adfe8f49fd2977ea8708a6153c218180713d64669586d"
+        },
+        "individual_other_image_or_health_records": "not_forwarded; not_invented"
+      },
+      "recovery_metadata": {
+        "status": "not_supplied",
+        "coverage_verified": false
+      }
+    },
+    "qualification_limits": [
+      "owner_reported_host_installation_and_one_fixed_report_only",
+      "TAT_startup_agent_VPC_overrides_CAM_readback_rate_and_zero_spend_unverified",
+      "backup_transfer_restore_and_release_deployment_unqualified"
+    ]
+  },
+  "next_fixed_command_creation_proposal": {
+    "enabled": false,
+    "execution_supported": false,
+    "owner_approval": "historical_creation_proposal; owner_saved_and_corrected_command_observed_in_screenshots; no_execution_or_grant",
+    "host_receipt_reference": "owner_supplied_v3_install_receipt_summary",
+    "instance_id": "lhins-aj1j9uqu",
+    "region": "ap-shanghai",
+    "report_uid": 998,
+    "report_gid": 998,
+    "helper_sha256": "13d581e1267786686892eb89667334473622715cf587fd4f2770191d78c02f6e",
+    "operator_channel": "owner_existing_administrator_Tencent_console_or_API_Explorer; browser_restrictions_are_not_bypassed",
+    "action": "tat:CreateCommand",
+    "creates_saved_command_only": true,
+    "production_execution_included": false,
+    "decoded_content_encoding": "UTF-8 without trailing newline",
+    "decoded_content_sha256": "5d1e40859ed3c4bef70117c0a9925b59c13a79268f8cc64de4b32c86ba3e0320",
+    "create_input": {
+      "CommandName": "costflow-host-report-v2",
+      "Description": "Fixed sanitized CostFlow host report; no parameters or COS output",
+      "CommandType": "SHELL",
+      "EnableParameter": false,
+      "Username": "root",
+      "WorkingDirectory": "/",
+      "Timeout": 50,
+      "Content": "ZXhlYyAvdXNyL2Jpbi9lbnYgLWkgTEFORz1DIExDX0FMTD1DIC91c3IvYmluL3RpbWVvdXQgLS1zaWduYWw9VEVSTSAtLWtpbGwtYWZ0ZXI9MnMgNDVzIC91c3IvYmluL3B5dGhvbjMuMTAgLUkgLVMgLUIgL3Vzci9sb2NhbC9saWJleGVjL2Nvc3RmbG93L2hvc3QtaW52ZW50b3J5LnB5"
+    },
+    "omitted_fields": [
+      "DefaultParameters",
+      "DefaultParameterConfs",
+      "OutputCOSBucketUrl",
+      "OutputCOSKeyPrefix",
+      "Tags"
+    ],
+    "owner_readback_required": [
+      "correct_owner_account_and_UIN",
+      "numeric_costflow_dot_ops_principal",
+      "command_name_absent; stop_if_present",
+      "installed_helper_and_approval_binding_998_998_unchanged",
+      "existing_TAT_agent_online_and_target_VPC; no_agent_install_or_update",
+      "actual_new_CommandId_and_decoded_content_hash_and_settings"
+    ],
+    "new_command_id": "cmd-im4yg8hw",
+    "existing_credentials_or_permissions_changed": false,
+    "subsequent_invoke_or_grant_requires_separate_exact_approval": true,
+    "create_input_sha256": "854f7ec6c8108ebe769c61b4d4a57f534062a945da474bb9b2180ba129b551b3",
+    "create_input_hash_encoding": "UTF-8 json.dumps(create_input, sort_keys=True, separators=(comma, colon)); no trailing newline",
+    "instance_binding": "CreateCommand saves an account/region command; exact instance binding applies only to later InvokeCommand and CAM resources"
+  },
+  "pc_off_fixed_report_route_proposal": {
+    "enabled": false,
+    "execution_supported": false,
+    "persistent_access_established": false,
+    "desired_interface": "costflow_host_report() with no arguments or caller-selected fields",
+    "preferred_existing_boundary": "existing_owner_entered_Personal_secure_cloud_credential_channel; fixed_adapter_prepared_offline_and_disabled; no_new_service_or_key",
+    "new_daemon_broker_service_runner_or_spend_proposed": false,
+    "invoke_input_after_owner_CommandId_readback": {
+      "CommandId": "cmd-im4yg8hw",
+      "InstanceIds": [
+        "lhins-aj1j9uqu"
+      ]
+    },
+    "reject_caller_fields": [
+      "Parameters",
+      "Username",
+      "WorkingDirectory",
+      "Timeout",
+      "OutputCOSBucketUrl",
+      "OutputCOSKeyPrefix",
+      "CommandId",
+      "InstanceIds"
+    ],
+    "fixed_client_operating_contract": [
+      "fixed_no_argument_adapter_only; exact_command_and_one_instance; no_caller_fields",
+      "approved_operating_limit_single_flight_at_most_one_invocation_per_hour; no_retry_or_schedule; not_CAM_rate_enforcement",
+      "omit_COS_fields_and_reject_upload_indicators; agent_upload_authority_unknown; no_new_bucket_role_or_storage_grant",
+      "existing_agent_root_profile_and_environment_integrity_is_disclosed_host_trust_assumption_not_helper_enforced",
+      "pre_read_exact_immutable_body_and_settings; verify_helper_hash_instance_invocation_task_and_fresh_report",
+      "bounded_exact_task_readback_only; reject_truncation_extra_text_unknown_fields_and_raw_errors"
+    ],
+    "direct_CAM_status": "practical_exact_two_resource_report_capability_for_owner_review; no_verified_request_field_or_rate_conditions; residual_risks_disclosed",
+    "DescribeInvocationTasks_direct_grant_status": "owner_approved_and_association_owner_reported; first_exact_report_accepted_by_designated_fresh_executor; same_report_historical_result_access_possible; no_claim_of_per_invocation_CAM_isolation",
+    "owner_account_UIN_principal_CommandId_and_exact_policy_hash": "bound_UIN100049796149_principal100053394717_CommandIdcmd-im4yg8hw; first_report_acceptance_parent_forwarded; total_effective_policy_isolation_remains_unverified",
+    "next_approval_scope": "none_for_exact_report_grant_first_acceptance_and_bounded_ongoing_use_already_approved; preserve_existing_DescribeCommands; other_operations_remain_separate",
+    "after_creation": "first_report_accepted_in_designated_fresh_executor; retain_bounded_on_demand_use_there_until_successor_state_continuity_confirmed; published_source_disabled; no_call_by_this_worker",
+    "verified_official_sources": [
+      "https://cloud.tencent.com/document/product/1340/56294",
+      "https://cloud.tencent.com/document/product/598/70026",
+      "https://cloud.tencent.com/document/api/1340/52684",
+      "https://cloud.tencent.com/document/api/1340/52678",
+      "https://cloud.tencent.com/document/product/1340/50825",
+      "https://cloud.tencent.com/document/api/1340/61762",
+      "https://cloud.tencent.com/document/api/1340/52687"
+    ],
+    "preferred_route": "on_demand_fixed_commands_with_bounded_helpers_documented_CAM_resource_scope_and_explicit_residual_risks; report_is_only_one_limited_capability",
+    "on_demand_route": "direct_exact_CAM_capability_plus_fixed_adapter_and_explicit_residual_risk_acceptance; no_broker_requirement",
+    "scheduled_report_is_optional_not_goal_replacement": true,
+    "policy_name": "CostFlowDotOpsFixedHostReport",
+    "policy_canonical_sha256": "be45686b735f491fa5e5030a2a758cc5dcdc93aa9313e7663c2ae0d04bb3c62b",
+    "readback_contract": {
+      "action": "DescribeInvocationTasks",
+      "fixed_filters": {
+        "command-id": "cmd-im4yg8hw",
+        "instance-id": "lhins-aj1j9uqu"
+      },
+      "invocation_id": null,
+      "invocation_id_source": "actual_successful_InvokeCommand_response_only; never_invented",
+      "required_filter_names": [
+        "command-id",
+        "instance-id",
+        "invocation-id"
+      ],
+      "Limit": 1,
+      "Offset": 0,
+      "HideOutput": false,
+      "max_polls": 12,
+      "process_deadline_seconds": 90,
+      "automatic_request_retries": 0,
+      "automatic_invocation_retries": 0,
+      "acceptance": [
+        "exact_IDs_and_one_task",
+        "SUCCESS_exit0_Dropped0",
+        "no_output_URL_COS_error_or_upload",
+        "exact_recorded_command_settings_and_hash",
+        "one_fresh_closed_costflow.read_only_host_inventory.v2_report_no_extra_text"
+      ],
+      "agent_native_report_ceiling_bytes_reference_source": 24576,
+      "ambiguous_failure": "stop_keep_actual_invocation_id_if_known_no_blind_resubmission; exact_later_read_only_followup_allowed_with_existing_authority"
+    },
+    "max_invocations_per_hour": 1,
+    "rate_enforcement": "approved_client_operating_limit_only; raw_credential_abuse_not_CAM_bounded",
+    "zero_spend_scope": "approved_fixed_calls_use_free_TAT_omit_COS_add_no_paid_service; not_raw_credential_compromise_cost_guarantee",
+    "fixed_adapter_activation": {
+      "enabled": false,
+      "owner_approval_confirmed": false,
+      "owner_approval_reference": null,
+      "grant_association_confirmed": false,
+      "grant_confirmation_reference": null,
+      "network_route_confirmed": false,
+      "network_confirmation_reference": null,
+      "designated_state_continuity_confirmed": false,
+      "state_confirmation_reference": null,
+      "execution_task_id": "01a1012d-4ad2-7008-a73f-5dae611d601c",
+      "purpose": "inert_operator_evidence_gate; actual_CAM_and_secure_channel_enforce_authority; do_not_activate_published_source"
+    },
+    "fixed_adapter": {
+      "path": "scripts/tencent_tat_report.py",
+      "tests": "tests/test_tencent_tat_report.py",
+      "default": "dry_run_no_SDK_credential_values_network_or_state_writes",
+      "live_entry": "exact_--live-report_only_after_gate_and_review; this_worker_never_runs_it",
+      "pre_read_action": "DescribeCommands_reuses_existing_retained_permission_and_closed_settings_validator",
+      "TLS": "ON_existing_fixed_CA_no_redirects_no_retry_no_trust_change",
+      "total_process_seconds": 90,
+      "fixed_state_directory": "/workspace/.costflow-ops",
+      "state_files": ["host-report.lock", "host-report.state.json"],
+      "state_scope": "only_designated_saved_environment_and_same_persistent_directory; not_global_CAM_or_cross_environment_rate_limit",
+      "state_continuity": "first_attempt_record_preserved_in_designated_fresh_executor; successors_use_that_worker_until_latest_ledger_and_single_executor_handoff_are_confirmed; never_recreate_clean_state_or_seed_from_Git_receipt",
+      "ambiguous_dispatch": "durably_reserved_before_send; no_new_submission_even_after_hour_until_exact_terminal_readback_or_authoritative_owner_resolution",
+      "pending_known_id": "next_explicit_live_entry_may_only_pre_read_and_poll_same_recorded_invocation; never_resubmit",
+      "terminal_failure": "closed_failure_and_blocked_ledger; stop_calls_no_auto_clear_or_reset",
+      "current_metadata_schema": "only_not_supplied_and_coverage_verified_false; future_published_metadata_requires_separate_review",
+      "safe_external_process_bound": "/usr/bin/timeout --signal=TERM --kill-after=2s 95s PYTHON3.13.7 -I scripts/tencent_tat_report.py --live-report; actual_absolute_runtime_and_script_paths_bound_by_designated_worker"
+    },
+    "owner_execution_approval_evidence": {
+      "provenance": "parent_forwarded_owner_text_confirmations; not_this_workers_grant_change_or_API_readback",
+      "approval_utc": "2026-10-03T10:29:48Z",
+      "request_message_id": "Sentinel_2036075d792c81918e84c64c83a17c2f",
+      "approval_message_id": "Sentinel_e3a31a06673881918e5d1871c4e7e170",
+      "reply": "批准",
+      "scope": "exact_two_action_policy_first_fixed_report_then_retained_singleflight_at_most_hourly_no_retry_use_with_disclosed_COS_rate_residuals",
+      "association_policy_name": "CostFlowDotOpsFixedHostReport",
+      "association_owner_confirmation_utc": "2026-10-03T10:32:30Z",
+      "association_owner_message_id": "Sentinel_369045608e3881919c30e7fe4e35d82c",
+      "first_report_performed_or_accepted": true
+    },
+    "first_report_acceptance_archive": {
+      "provenance": "parent_forwarded_designated_fresh_worker_sanitized_acceptance_summary; raw_response_and_full_report_not_received_by_this_archival_worker",
+      "execution_task_id": "01a1012d-4ad2-7008-a73f-5dae611d601c",
+      "command_id": "cmd-im4yg8hw",
+      "instance_id": "lhins-aj1j9uqu",
+      "invoke_count": 1,
+      "submitted_at_utc": "2026-10-03T11:03:25Z",
+      "report_observed_at_utc": "2026-10-03T11:03:29Z",
+      "invocation_id": "inv-t9eu1wgpw8",
+      "task_id": "invt-t9eu1wgpw9",
+      "invoke_request_id": "707c49e0-a92c-4c24-aee5-6e2695ae5207",
+      "task_status": "SUCCESS",
+      "exit_code": 0,
+      "dropped": 0,
+      "closed_report_schema": "costflow.read_only_host_inventory.v2",
+      "command_body_and_settings_verified": true,
+      "command_body_sha256": "5d1e40859ed3c4bef70117c0a9925b59c13a79268f8cc64de4b32c86ba3e0320",
+      "helper_sha256": "13d581e1267786686892eb89667334473622715cf587fd4f2770191d78c02f6e",
+      "fixed_containers_count": 10,
+      "running_containers_count": 10,
+      "application_health_qualified": false,
+      "TLS_on": true,
+      "upload_indicator_present": false,
+      "recovery_metadata": {"status": "not_supplied", "coverage_verified": false},
+      "next_explicit_invocation_not_before_utc": "2026-10-03T12:03:25Z",
+      "next_time_is_schedule_or_authority": false,
+      "guard_ledger_authoritative_for_current_eligibility": true,
+      "secrets_business_records_or_raw_output_archived": false
+    },
+    "executor_state_handoff": {
+      "current_executor_task_id": "01a1012d-4ad2-7008-a73f-5dae611d601c",
+      "current_executor_state_directory": "/workspace/.costflow-ops",
+      "state_preservation": "parent_forwarded_fresh_worker_confirmation; not_this_archival_workers_local_directory",
+      "successor_continuity_established": false,
+      "until_handoff": "parent_coordinates_successor_requests_with_current_fresh_worker; no_new_executor_activation_or_duplicate_connectivity_invocation",
+      "same_executor": "verify_original_private_directory_lock_latest_ledger_identity_and_status_under_same_lock; no_reset_or_reinitialization",
+      "migration": "designate_one_successor_quiesce_and_disable_old_executor_transfer_exact_latest_ledger_via_approved_private_channel_verify_readback_ownership_durability_and_clock_then_enable_successor; review_any_executor_binding_change",
+      "cross_machine_lock_enforcement": false,
+      "ledger_copy_to_Git_CI_or_seed_from_archive_allowed": false,
+      "state_or_identity_uncertainty": "stop_submissions_preserve_current_executor_and_use_exact_approved_readback_or_authoritative_resolution; no_retry_reset_or_guessed_ID",
+      "handoff_or_state_change_performed_by_this_worker": false,
+      "runbook_reference": "docs/READ_ONLY_HOST_INVENTORY.md#executor-persistence-and-successor-handoff"
+    },
+    "public_agent_reference": {
+      "repository": "https://github.com/Tencent/tat-agent",
+      "commit": "3c448fe41fa502d0d3294181d37018380235c6be",
+      "installed_agent_version_match_verified": false,
+      "startup": "bash_or_sh_selected_via_agent_PATH; sources_etc_profile_and_selected_account_profile_before_fixed_env_i_body",
+      "COS": "separate_output_log_and_upload_attempt_with_TAT_temporary_or_instance_role_credentials; actual_authorization_unknown"
+    }
+  },
+  "future_native_scheduled_read_only_route": {
+    "enabled": false,
+    "execution_supported": false,
+    "owner_approval": "not_requested; not_included_in_saved_command_creation_scope",
+    "purpose": "PC-off periodic host visibility without giving the caller any command-execution authority",
+    "owner_only_CreateInvoker_input_shape": {
+      "Name": "costflow-host-report-hourly",
+      "Type": "SCHEDULE",
+      "CommandId": "cmd-im4yg8hw",
+      "InstanceIds": [
+        "lhins-aj1j9uqu"
+      ],
+      "Username": "root",
+      "ScheduleSettings": {
+        "Policy": "RECURRENCE",
+        "Recurrence": "0 * * * *"
+      }
+    },
+    "cron_timezone": "Tencent ScheduleSettings documents Asia/Shanghai (Beijing time); hourly cadence coincides across UTC+8/UTC",
+    "cadence_is_proposal_not_authorized": true,
+    "native_invoker_may_execute_when_created": "CreateInvoker has no documented initially-disabled input; treat creation as enabling production schedule",
+    "owner_only_command_settings": "reuse the new owner-read-back saved fixed command; parameters false, cwd /, timeout50, independent45s hard bound, COS fields omitted; no host reinstall",
+    "caller_new_action": [
+      "tat:DescribeInvocationTasks"
+    ],
+    "caller_execution_authority": false,
+    "proposed_policy_for_owner_review_only": {
+      "version": "2.0",
+      "statement": [
+        {
+          "effect": "allow",
+          "action": [
+            "tat:DescribeInvocationTasks"
+          ],
+          "resource": [
+            "qcs::tat:ap-shanghai:uin/100049796149:command/cmd-im4yg8hw",
+            "qcs::lighthouse:ap-shanghai:uin/100049796149:instance/lhins-aj1j9uqu"
+          ]
+        },
+        {
+          "effect": "deny",
+          "action": [
+            "tat:InvokeCommand",
+            "tat:RunCommand",
+            "tat:CreateCommand",
+            "tat:ModifyCommand",
+            "tat:DeleteCommand",
+            "tat:DeleteCommands",
+            "tat:CreateInvoker",
+            "tat:ModifyInvoker",
+            "tat:EnableInvoker",
+            "tat:DisableInvoker",
+            "tat:DeleteInvoker",
+            "tat:DeleteInvokers",
+            "tat:CancelInvocation",
+            "tat:StartSession",
+            "tat:StartSessionWithMFA"
+          ],
+          "resource": [
+            "*"
+          ]
+        }
+      ]
+    },
+    "snapshot_freshness": "hourly metadata; report observed_at and age explicitly; stale/missing/failed result is not success or current deployment evidence",
+    "single_flight_or_backlog_acceptance": "50s native timeout and45s independent bound are much shorter than1h; verify real retry/overlap/backlog semantics rather than claiming absolute userspace termination",
+    "revocation": "owner-approved disable/remove only this new invoker and new read grant on failure or drift; preserve accepted host helper and original three reads",
+    "output_destination": "native TAT task result only; no COS, Git, CI logs/artifacts or backup/business data",
+    "verification_status": "official native scheduling capability verified; no actual invoker, grant, runtime or resource-authorization acceptance yet",
+    "pre_creation_requirements": [
+      "exact owner UIN, numeric existing principal, new CommandId, exact resolved policy hash and schedule-input hash",
+      "existing agent Online/Linux/version and trusted pre-shell startup; no new agent or OS configuration in this proposal",
+      "actual saved-command settings readback fixed to the reviewed body/root/cwd/timeout/no parameters/no COS; reviewed hash-bound proposed invoker input fixes one exact instance and hourly schedule",
+      "existing service free, no COS/storage/paid additions; bounded output and existing-agent log retention/headroom accepted",
+      "fresh exact conditional approval binds the resolved schedule/read-policy hashes, first scheduled run, safe readback checks and disable/revoke-only-new-resources recovery"
+    ],
+    "post_creation_acceptance_before_retaining_schedule_or_read_grant": [
+      "actual created InvokerId, CommandId, InstanceIds, Username, ScheduleSettings and Enable state match the approved input; no duplicate invoker or drift",
+      "owner-approved first scheduled result:SUCCESS,exit0,matching command/instance/invocation/task,expected decoded command,correct report schema/hash",
+      "task-result Dropped=0; output upload fields empty; bounded Base64 decoded JSON only; never raw agent ErrorInfo or unrelated output",
+      "negative read-only authorization probes with HideOutput=true and no omitted/drifted scope leaking unrelated tasks",
+      "effective policies deny Invoke/Run/command or invoker edits and shell sessions; retain existing three Lighthouse reads"
+    ],
+    "conditional_activation_approval_scope": "separate later approval: create exact resolved hourly invoker (production schedule enabled), first scheduled report, conditional exact task-read grant and safe read-only permission checks; owner disables/removes only new schedule/grant if acceptance fails; no helper or command editing"
+  },
+  "saved_command_owner_screenshot_evidence": {
+    "provenance": "parent_visually_inspected_owner_screenshots; not_independently_inspected_by_this_worker; not_API_verified",
+    "first_owner_screenshots_received_utc": "2026-10-03T08:40:46Z",
+    "command_id": "cmd-im4yg8hw",
+    "command_name": "costflow-host-report-v2",
+    "command_type": "SHELL",
+    "username": "root",
+    "working_directory": "/",
+    "timeout_seconds": 50,
+    "initial_body": "rejected_real_newline_between_timeout_45s_and_python_target; owner_corrected_it",
+    "corrected_body": "parent_visually_confirmed_expected_single_line_across_left_and_right_views",
+    "expected_body_reference": "command_candidate.Content",
+    "api_decoded_content_hash_verified": false,
+    "execution_record_upload_toggle": "visually_OFF",
+    "parameter_control": "absent_in_full_visible_edit_dialog; do_not_ask_owner_to_find_it",
+    "actual_EnableParameter": null,
+    "actual_DefaultParameters": null,
+    "actual_DefaultParameterConfs": null,
+    "actual_OutputCOSBucketUrl": null,
+    "actual_OutputCOSKeyPrefix": null,
+    "body_has_parameter_placeholders": false,
+    "initial_screenshot_library_ids": [
+      "libfile_8d8749600f1481919fa99b56746a6686",
+      "libfile_9b34dd2a7c1081919db6394944b06c75"
+    ],
+    "corrected_body_screenshot_library_ids": [
+      "libfile_bb0fdeb94e6881919f6a650a978b7ebc",
+      "libfile_678b71a449948191b76f352216ae958e"
+    ],
+    "lower_settings_screenshot_library_id": "libfile_5ffc1fd726e0819188baeb8cdd4ea9e1",
+    "owner_inspection_exit": "parent_instructed_Cancel; no_further_edits_or_execution",
+    "invocation_or_grants_performed_by_this_worker": false
+  },
+  "next_permission_proposal": {
+    "enabled": false,
+    "execution_supported": false,
+    "owner_approval": "approved_exact_DescribeCommands_09:11:09Z_and_authenticated_read_success; exact_InvokeCommand_and_DescribeInvocationTasks_first_report_and_ongoing_bounded_use_owner_approved_10:29:48Z; association_owner_reported_10:32:30Z; no_live_acceptance_by_this_worker",
+    "owner_approval_evidence": {
+      "request_message_id": "Sentinel_81e77b4745f88191b44cd59eefcd1d3a",
+      "request_utc": "2026-10-03T09:06:04Z",
+      "approval_message_id": "Sentinel_33c78aac30fc81919c9707100ffae54d",
+      "approval_utc": "2026-10-03T09:11:09Z",
+      "reply": "批准",
+      "scope": "add_ONLY_tat:DescribeCommands_for_cmd-im4yg8hw_to_existing_costflow-dot-ops; no_execution_or_server_mutation"
+    },
+    "principal_name": "costflow-dot-ops",
+    "principal_numeric_id": "100053394717",
+    "owner_uin": "100049796149",
+    "command_id": "cmd-im4yg8hw",
+    "instance_id": "lhins-aj1j9uqu",
+    "identity_lookup": "completed_from_owner_CAM_user_detail_screenshot; no_further_owner_ID_lookup_needed",
+    "identity_acceptance": "owner_UIN_and_numeric_existing_principal_bound_to_parent_visually_inspected_console_evidence; preserve_both_visible_existing_policies; total_effective_policy_documents_direct_group_boundary_unverified",
+    "policy_name": "CostFlowDotOpsFixedCommandReadOnly",
+    "policy_canonical_sha256": "8aa5188bfdd338d3ee570c67aa31e006a8391e4805c96a54a5d41443725637e9",
+    "policy_hash_encoding": "UTF-8 json.dumps(policy, sort_keys=True, separators=(comma, colon)); no trailing newline",
+    "preserve_existing_policy_names": [
+      "CostFlowDotOpsReadOnly",
+      "QcloudCollPasswordManageAccess"
+    ],
+    "ready_to_paste_syntax_only": true,
+    "association_ready": false,
+    "sealed_API_route_status": "fresh_Recovery_task_authenticated_DescribeCommands_success_2026-10-03T10:11:39Z; old_local_CONNECT403_superseded; no_live_call_by_this_worker",
+    "route_validation_performed": "code_and_package_metadata; environment_key_names_presence_only; offline_ActionRejected_check; authorized_unauthenticated_HEAD_network_probe; no_secret_values_or_Tencent_API_action",
+    "existing_route_source": {
+      "branch": "cloud/tencent-readonly-client-20261002",
+      "commit": "2410557bb27cd8c830d3c649872dc1201875e7a0",
+      "tree": "0cc0dfbf5a5512edca964a37d7bcbdb36846b849",
+      "client": "scripts/tencent_readonly.py",
+      "contract": "docs/TENCENT_READONLY_CLIENT.md",
+      "optional_hash_lock": "requirements/tencent-readonly-sdk.txt",
+      "credential_channel": "owner_entered_Personal_environment_existing_TENCENTCLOUD_SECRET_ID_and_TENCENTCLOUD_SECRET_KEY; standard_provider_TC3_auth_only; not_GitHub_secrets"
+    },
+    "runtime_preparation_evidence": {
+      "TENCENTCLOUD_SECRET_ID_present": true,
+      "TENCENTCLOUD_SECRET_KEY_present": true,
+      "credential_values_read_printed_or_used_by_this_worker": false,
+      "current_client_DescribeCommands_offline_result": "ActionRejected",
+      "current_client_endpoint": "lighthouse.tencentcloudapi.com",
+      "locked_python_version": "3.13.7",
+      "Tencent_SDK_common_lighthouse_tat_in_locked_environment": "not_installed",
+      "Tencent_SDK_in_other_inspected_runtimes": "not_installed",
+      "callable_Tencent_Vault_connector_in_this_context": false,
+      "new_keys_or_GitHub_secret_transfer_needed": false
+    },
+    "TAT_network_preflight": {
+      "hostname": "tat.tencentcloudapi.com",
+      "transport": "HTTPS_TCP443_TLS_verification_enabled_no_redirects; endpoint_handshake_not_reached",
+      "tls_handshake_completed": false,
+      "probe": "unauthenticated_HEAD; no_Tencent_action_or_authorization_headers; no_response_body",
+      "curl_exit_code": 56,
+      "proxy_CONNECT_status": 403,
+      "endpoint_HTTP_status": "000",
+      "reached_Tencent_API": false,
+      "settings_changed": false,
+      "exact_additional_owner_decision": "none_remaining_for_completed_read; hostname_approval_received_2026-10-03T09:23:17Z",
+      "network_approval_received": true,
+      "historical_probe_only_superseded_by_fresh_task_success": true
+    },
+    "supported_route_preparation_still_needed": "exact_read_and_first_report_accepted_in_designated_fresh_executor; successor_state_continuity_pending; published_source_disabled",
+    "owner_UI_sequence_zh_after_exact_approval_and_route_confirmation": [
+      "历史命令读取策略步骤已经完成；保留已批准的读取权限，不重复创建或自动撤销。",
+      "报告权限及关联已有确认，指定新 Recovery 任务已完成首份验收；后续按需读取继续使用原执行环境，确认状态连续性之前不启用新的执行环境，不重复授权。"
+    ],
+    "smallest_new_permission": "tat:DescribeCommands_only_for_cmd-im4yg8hw; separately_approved_preparation_read_not_execution_access",
+    "command_settings_read_only_policy": {
+      "version": "2.0",
+      "statement": [
+        {
+          "effect": "allow",
+          "action": [
+            "tat:DescribeCommands"
+          ],
+          "resource": [
+            "qcs::tat:ap-shanghai:uin/100049796149:command/cmd-im4yg8hw"
+          ]
+        }
+      ]
+    },
+    "historical_read_only_grant_prerequisites_superseded_by_successful_read": [
+      "owner_UIN_numeric_principal_and_exact_policy_hash_resolved_before_approval",
+      "existing_sealed_cloud_connection_supports_the_exact_approved_TAT_read_without_new_key_or_exposing_credentials; otherwise_owner_existing_API_Explorer_read_is_the_alternative",
+      "owner_approves_conditional_read_only_grant_bounded_command_setting_readback_and_safe_isolation_check_plan; no_mutation_or_execution_probe",
+      "pre_grant_effective_policy_review_and_safe_existing_authorization_evaluator_plan; do_not_test_other_commands_by_retrieving_their_content_or_broaden_to_star_or_TAT_preset_policy"
+    ],
+    "readback_fields_only": [
+      "CommandId",
+      "CommandName",
+      "CommandType",
+      "Content",
+      "EnableParameter",
+      "DefaultParameters",
+      "DefaultParameterConfs",
+      "Username",
+      "WorkingDirectory",
+      "Timeout",
+      "OutputCOSBucketUrl",
+      "OutputCOSKeyPrefix"
+    ],
+    "readback_handling": "request_only_actual_command; retain_only_exact_body_comparison_and_sanitized_setting_status; default_parameter_fields_empty_or_nonempty_status_only_never_values; discard_unexpected_command_body_errors_or_output_URLs; no_unrelated_command_listing",
+    "read_only_grant_post_acceptance": "successful_exact_command_readback_forwarded; effective_policy_exclusivity_not_proven; no_automatic_mutation",
+    "read_only_preparation_retention": "retain_existing_owner_approved_scoped_DescribeCommands_for_future_drift_checks_until_owner_revokes_or_scope_changes; no_repeated_add_remove",
+    "later_execution_policy_reference": "proposed_policy_for_owner_review_only; exact_two_actions_command_and_instance; owner_approved_association_reported_first_report_accepted; source_disabled_successor_continuity_pending",
+    "later_execution_allow_actions": [
+      "tat:InvokeCommand",
+      "tat:DescribeInvocationTasks"
+    ],
+    "unverified_controls": [
+      "installed_agent_version_and_existing_pre_shell_startup_integrity",
+      "actual_agent_COS_upload_authority",
+      "total_effective_policy_and_other_resource_isolation",
+      "raw_credential_override_and_rate_abuse_not_prevented_by_CAM_ID_scope"
+    ],
+    "direct_InvokeCommand_condition_status": "no_documented_TAT_CAM_request_field_condition_found; do_not_invent_Username_cwd_timeout_COS_keys_or_claim_ID_scope_prevents_overrides",
+    "execution_activation": "first_report_accepted_by_designated_fresh_task_with_observed_at_2026-10-03T11:03:29Z; published_source_gate_disabled; retain_current_executor_until_successor_continuity_confirmed; no_live_action_by_this_worker",
+    "owner_run_report_fallback": "optional_only; direct_practical_report_capability_is_preferred; no_new_service_or_key",
+    "backup_restore_deployment_authority": "excluded; separately_scoped_operations_in_existing_runbook",
+    "verified_official_sources": [
+      "https://cloud.tencent.com/document/product/598/70026",
+      "https://cloud.tencent.com/document/product/1340/56294",
+      "https://cloud.tencent.com/document/api/1340/52678",
+      "https://www.tencentcloud.com/document/product/598/17848",
+      "https://www.tencentcloud.com/document/product/598/10602",
+      "https://www.tencentcloud.com/document/product/598/58328",
+      "https://cloud.tencent.com/document/product/378/11245"
+    ],
+    "command_settings_read_activation": {
+      "enabled": false,
+      "grant_association_confirmed": false,
+      "grant_confirmation_reference": null,
+      "network_route_confirmed": false,
+      "network_confirmation_reference": null,
+      "purpose": "operator_evidence_gate_only; actual_CAM_and_environment_egress_enforce_authority; no_execution"
+    },
+    "fixed_read_client": {
+      "path": "scripts/tencent_tat_readonly.py",
+      "default_mode": "dry-run_no_SDK_no_environment_values_no_network",
+      "action": "DescribeCommands",
+      "max_requests": 1,
+      "region": "ap-shanghai",
+      "command_id": "cmd-im4yg8hw",
+      "endpoint": "tat.tencentcloudapi.com",
+      "TLS_verification": "enabled; only_existing_/etc/ssl/certs/ca-certificates.crt; no_fallback_or_trust_changes",
+      "redirects": false,
+      "request_timeout_seconds": 25,
+      "timeout_semantics": "connect/read_only; not_a_total_wall_clock_deadline",
+      "maximum_decompressed_response_bytes": 65536,
+      "command_decoded_bytes_limit": 4096,
+      "SDK_lock": "requirements/tencent-tat-readonly-sdk.txt",
+      "SDK_common_version": "3.1.177",
+      "SDK_tat_version": "3.1.106",
+      "SDK_tat_wheel_sha256": "5281ed2c64e8aaa72e1a58aeb91d91f04171332c509edf21da0f8c2978d63797",
+      "optional_runtime": "separate_Python_3.13.7_venv; existing_locked_application_environment_unchanged",
+      "acceptance": "offline_synthetic_tests_only; no_live_Tencent_request; not_persistent_access_acceptance"
+    },
+    "current_next_decision_reference": "pc_off_fixed_report_route_proposal; docs/READ_ONLY_HOST_INVENTORY.md#step-3--one-owner-decision-for-exact-report-invocation-and-result-read",
+    "fresh_authenticated_command_readback": {
+      "provenance": "parent_forwarded_sanitized_summary_from_fresh_Recovery_task; raw_receipt_not_received_and_not_this_workers_call",
+      "task_id": "01a1012d-4ad2-7008-a73f-5dae611d601c",
+      "utc": "2026-10-03T10:11:39Z",
+      "RequestId": "580e30c1-640a-497c-bed6-108510e06dd9",
+      "action": "DescribeCommands",
+      "status": "SUCCESS",
+      "command_id": "cmd-im4yg8hw",
+      "command_name": "costflow-host-report-v2",
+      "command_type": "SHELL",
+      "Username": "root",
+      "WorkingDirectory": "/",
+      "Timeout": 50,
+      "decoded_content_bytes": 162,
+      "decoded_content_sha256": "5d1e40859ed3c4bef70117c0a9925b59c13a79268f8cc64de4b32c86ba3e0320",
+      "EnableParameter": false,
+      "DefaultParameters_status": "empty",
+      "DefaultParameterConfs_status": "empty",
+      "OutputCOSBucketUrl_status": "empty",
+      "OutputCOSKeyPrefix_status": "empty",
+      "TLS_verified": true,
+      "redirects": false,
+      "retries": false,
+      "invocation_performed": false
+    }
+  },
+  "owner_identifier_evidence": {
+    "prior_context_owner_uin": "100049796149",
+    "status": "parent_visually_verified_owner_CAM_user_detail_and_quick_login_URL; not_API_authenticated_by_this_worker",
+    "authoritative_console_or_CAM_readback_reference": "libfile_104d4e6d93a4819198a587b8171f1dc7",
+    "screenshot_received_utc": "2026-10-03T09:05:29Z",
+    "owner_uin": "100049796149",
+    "owner_uin_evidence": "visible_quick_login_URL_path_/login/subAccount/100049796149_for_username_costflow-dot-ops",
+    "policy_owner_uin_still_unresolved": false,
+    "existing_principal_name": "costflow-dot-ops",
+    "numeric_principal_id": "100053394717",
+    "access_type_observed": "programmatic",
+    "visible_existing_policy_names": ["CostFlowDotOpsReadOnly", "QcloudCollPasswordManageAccess"],
+    "existing_policy_documents_and_total_effective_permissions_verified": false,
+    "credential_values_needed": false
+  }
+}

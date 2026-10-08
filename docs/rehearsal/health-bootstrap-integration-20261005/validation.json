@@ -1,0 +1,85 @@
+{
+  "schema": "costflow.health_bootstrap_integration_review.v1",
+  "base": {
+    "commit": "09913d1fc279750640e52a8fac8dab779856ce1d",
+    "tree": "f6c5aa83218088f07272659cdef3d65409313bd0"
+  },
+  "code_integration_before_this_receipt": {
+    "commit": "d1c6468b07dcd36286c4b8cea18920f994ec0696",
+    "tree": "ffb3c84734bf5fd446e5a4d686d926112cd45b1d",
+    "clean": true
+  },
+  "selective_sources": {
+    "health_saved_implementation": "9e740b059e468a36391d176983a06834fc1444af",
+    "health_final": "71cc7714a0e3f181870e190f735fb937781957a0",
+    "host_packet_prerequisite": "1b63d1c7ad67bb46d3bdee2c6f0337c17a9bdb63",
+    "host_documentation_scope_fix": "a2f6f866dd03ec00771f6c167650b800f75fe823"
+  },
+  "merge_conflicts": 0,
+  "source_implementation_files_exact_sha256": {
+    "admin_service/schema.sql": "bf984548c8e92107e24340672d341b8d29c4d4befa512e5d10b1cfa0f6357bcb",
+    "scripts/server_rebuild_reference.py": "2672320b5e2ca7323e6a7919bc8025eaac161937f4554483f8691da551ab0173",
+    "scripts/phase9_synthetic_migration_rehearsal.py": "6b1abea07d94aba0af5434a03066db5c81191a846366a36b8163cf372da441b2",
+    "tests/test_server_rebuild_reference.py": "b963808d9be3bfa64b27a013845c6c19bfcaf543b222865360c8bdc20ce1e701",
+    "tests/test_business_api_postgres_roundtrip.py": "292037ab6c37e795a9243b3d8e76a3441be4ec597bb17b4ca2337bcebcf77235",
+    "deployment/server-reference/runtime.reference.json": "963b0dcc0fa33281599fc8086152c6135a04f0147421c28c356b0ef8ef3d01c1"
+  },
+  "root_focused": {
+    "tests": 170,
+    "counts": {
+      "tests": 170,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "exact_junit": true,
+    "six_optional_cached_native_cases_deselected": true,
+    "native_cases_not_repeated": "already-qualified source evidence retained; current Recovery Docker cache has no selected Ubuntu/PG image",
+    "junit_sha256": "2963ef823e3a20f29ccf84d530e3e33a9d20f0129dcb8bcb9b4134e2ef5802d5",
+    "python": "3.13.7",
+    "host_or_server_calls": 0,
+    "added_ci_runs": 0
+  },
+  "root_native_compose_parser": "Docker Compose 2.40.3; included parser case passes; no containers created",
+  "source_native_evidence_retained": {
+    "qualification_source": "../compose-health-bootstrap-20261005/validation.json",
+    "original_focused_cases": 175,
+    "final_type_guard_cases": 11,
+    "actual_pg15_8_cases": 2,
+    "native_health_and_pooler_cases": 6,
+    "source_private_raw_evidence_not_replayed_or_downloaded_here": true,
+    "same_implementation_bytes": true
+  },
+  "canonical_reference_change": "Admin SQL artifact SHA only; other reference fields unchanged",
+  "host_packet": {
+    "observed_at": "2026-10-05T04:26:37Z",
+    "report_sha256": "a1584aa42a2cae18427975ddd6cc404a44a6c267436230e291d6e89ca755d803",
+    "containers": 10,
+    "observation_only": true,
+    "deployment_floor_scope": "full_ten_service_deployment_only",
+    "read_only_metadata_gated_by_floor": false,
+    "single_database_restore_feasibility": "undetermined_pending_actual_measurements",
+    "incremental_resource_spend": 0
+  },
+  "protected": {
+    "product_candidate": "8ba3d1c23b7feaae607c9e6ea5e3669d82f039a9",
+    "product_pr_head": "02a69be278ab3abbe411758ece0792bb45b84f11",
+    "native_evidence_prep_ref": "prep/native-minimum-evidence-20261005",
+    "native_evidence_commit": "9c8cd76edc8f72a9a7b40ad01dd4c816176e082e",
+    "all_workflows_and_policy_bytes_unchanged_from_base": true,
+    "costflow_implementation_unchanged_from_base": true,
+    "all_86_numbered_migrations_unchanged": true,
+    "saved_main_checkout_unchanged": true,
+    "saved_e7_runtime_unchanged": true
+  },
+  "root_host_server_grant_secret_calls": 0,
+  "root_new_ci_runs": 0,
+  "added_spend": 0,
+  "remaining": [
+    "Selected-image vendor health probes and application semantics",
+    "GoTrue/Supavisor migration and tenant writes",
+    "Real restore baseline/oracles and current configuration/mount/custody identities",
+    "Full ten-service lifetime/controller-loss and deployment/rollback qualification"
+  ],
+  "local_test_output_expiry": "2026-10-12T04:50:54.299469+00:00"
+}

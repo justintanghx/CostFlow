@@ -1,0 +1,104 @@
+{
+  "actions_mutations_by_D": 0,
+  "actor": "justintanghx",
+  "all10_failure_snapshots_running_exit0_noOOM_emptyStateError": true,
+  "always_recovery_completed_at": "2026-10-06T02:50:28Z",
+  "artifact": {
+    "expires_at": "2026-10-07T02:50:28Z",
+    "id": 11386807113,
+    "summary_bytes": 22610,
+    "summary_sha256": "6441fe444d42ce78675927f2688945cb47a6b3289d5cfcfa60c9a320d185239a",
+    "zip_bytes": 3910,
+    "zip_sha256": "a013b4cb8fa74bdb778a02e903dee87871afa595b8d1b871db70221768e52f52"
+  },
+  "artifact_upload_completed_at": "2026-10-06T02:50:29Z",
+  "attempt": 1,
+  "billing_ledger_mutations": 0,
+  "cloud_four_admin_SQL_values_serialized": false,
+  "event": "workflow_dispatch",
+  "final_step9_cleanup": {
+    "all10_containers_absent": true,
+    "baseline_preserved": 6,
+    "complete": true,
+    "ephemeral_vm_teardown_observed": false,
+    "images_removed": 52,
+    "network_absent": true,
+    "owned_processes_remaining": 0,
+    "resource_sampling": {
+      "count": 68,
+      "elapsed_seconds": 33.470047,
+      "maximum_sample_gap_seconds": 0.5025459999999988,
+      "minimum_available_memory_bytes": 7064690688,
+      "minimum_root_available_bytes": 19625721856,
+      "sample_clock_order_valid": true,
+      "sample_readbacks_complete": true
+    },
+    "sdk": {
+      "capture_absent": true,
+      "complete": true,
+      "pending_children": 0,
+      "recovery_boundary": "read_only_report_no_resume_or_unverified_deletion",
+      "remaining_namespace_verified": true,
+      "scope": "selected SDK candidates and owned capture; unselected direct identities preserved",
+      "status": "complete"
+    },
+    "six_relays_closed": true
+  },
+  "historical_cleanup_errors": [
+    "baseline_inventory_changed",
+    "cleanup_command_timeout"
+  ],
+  "job_completed_at": "2026-10-06T02:50:33Z",
+  "job_elapsed_seconds": 367,
+  "job_id": 112082343984,
+  "job_started_at": "2026-10-06T02:44:26Z",
+  "main_step_completed_at": "2026-10-06T02:49:49Z",
+  "native_ten_service_qualified": false,
+  "official_charge_inferred_from_wall_time": false,
+  "primary_failure": {
+    "exception_type": "SmokeFailure",
+    "reason": "ten_service_session_and_mfa_sql",
+    "source_frames": [
+      {
+        "file": "scripts/phase9_synthetic_api_rehearsal.py",
+        "line": 1483
+      },
+      {
+        "file": "scripts/phase9_synthetic_api_rehearsal.py",
+        "line": 1240
+      },
+      {
+        "file": "scripts/phase9_synthetic_migration_rehearsal.py",
+        "line": 45
+      }
+    ],
+    "stage": "admin_sql"
+  },
+  "production_calls": 0,
+  "production_recovery_qualified": false,
+  "run_conclusion": "failure",
+  "run_id": 37405593456,
+  "schema": "costflow.ten_service_session_scope_run_audit.v1",
+  "secondary_observer_access_denied_services": [
+    "db",
+    "auth"
+  ],
+  "server_calls": 0,
+  "source_order_establishes": {
+    "TLS12_TLS13_protected_roundtrips_and_negative_TLS_checks_returned": true,
+    "final_ten_service_acceptance_not_reached": true,
+    "health_HTTP_status_contract_returned": true,
+    "protocol_15_checks_assertion_passed": true,
+    "real_TOTP_AAL2_and_admin_create_reset_disable_role_denial_returned": true,
+    "schema_pooler_SQL_queries_returned_but_final_value_acceptance_not_reached": true,
+    "strict_ai_workers_equals_2_passed": true,
+    "worker_flow_and_retention_not_reached": true
+  },
+  "source_tuple": {
+    "controller_commit": "c29c461784be536569f352e2334c09ed3b5c8810",
+    "controller_tree": "7041526d06b97983251185bdb30e59aaa4046374",
+    "source_commit": "4dac4b1f12c56360b63e0e4c78af70c384ac231c",
+    "source_tree": "e9b6f6cac40dfe64f395359c14418d9c6c4aefcb"
+  },
+  "terminal_run_at": "2026-10-06T02:50:34Z"
+}

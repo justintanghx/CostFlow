@@ -1,0 +1,195 @@
+{
+  "actions_started": 0,
+  "adaptations": [
+    "cached Ubuntu in place of uncached exact Supabase",
+    "/bin/true in place of deadline/PG payload",
+    "no deadline helper binds",
+    "only public PGDATA environment",
+    "no shipping running-window qualification"
+  ],
+  "budget": {
+    "concurrent_containers": 1,
+    "cpu_millicores": 500,
+    "memory_mib": 512,
+    "published_ports": 0,
+    "pull": "never",
+    "seconds": 45
+  },
+  "cached_image": "sha256:e8df6c74f650ad385efe2e20103eca9b0ad50690fb3c63d49fa00762412bbf55",
+  "exact_supabase_qualified": false,
+  "production_calls": 0,
+  "reports": [
+    {
+      "cleanup": {
+        "complete": true,
+        "errors": [],
+        "resources": {
+          "containers": [
+            {
+              "absent": true,
+              "id": "25cf70ab3b8523572f689360c2f1d79e04edc0199765501d3dc2f7211bcd3610",
+              "image_id": "sha256:e8df6c74f650ad385efe2e20103eca9b0ad50690fb3c63d49fa00762412bbf55",
+              "name": "cf-ten-99e7dd0035404bc7ae288b941d88cd3c-db"
+            }
+          ],
+          "network": {
+            "absent": true,
+            "id": "3a7c7bcf5923a9efbcc5c4f4d6257c03b318c94558d120ca3fddd784e9c2171b",
+            "name": "cf-ten-99e7dd0035404bc7ae288b941d88cd3c"
+          },
+          "ports": [],
+          "processes": []
+        }
+      },
+      "compress_false": false,
+      "container_state": {
+        "ExitCode": 128,
+        "OOMKilled": false,
+        "Pid": 0,
+        "Running": false,
+        "Status": "created",
+        "error_structure": {
+          "limit_characters": 1024,
+          "scope": "owned_synthetic_docker_error",
+          "text": "failed to create task for container: failed to initialize logging driver: compression cannot be enabled when max file count is 1",
+          "truncated": false
+        }
+      },
+      "effective_config": {
+        "LogConfig": {
+          "Config": {
+            "max-file": "1",
+            "max-size": "16k"
+          },
+          "Type": "local"
+        },
+        "Memory": 536870912,
+        "MemorySwap": 536870912,
+        "NanoCpus": 500000000,
+        "PidsLimit": 128,
+        "ReadonlyRootfs": true
+      },
+      "elapsed_seconds": 2.379,
+      "failure_diagnostic": {
+        "command": {
+          "captured_bytes": 257,
+          "classification_limit_bytes": 16384,
+          "classification_truncated": false,
+          "classified_bytes": 257,
+          "codes": [
+            "container_task_create_failed",
+            "docker_start_rejected",
+            "logging_compression_single_file_conflict",
+            "logging_driver_initialization_failed"
+          ],
+          "error_structure": {
+            "limit_characters": 1024,
+            "scope": "owned_synthetic_docker_error",
+            "text": "Error response from daemon: failed to create task for container: failed to initialize logging driver: compression cannot be enabled when max file count is 1\nError: failed to start containers: <redacted-token>\n",
+            "truncated": false
+          },
+          "exit_code": 1,
+          "operation": "start",
+          "os_error_numbers": []
+        },
+        "exception_type": "RehearsalBlocked",
+        "reason": "docker_command_rejected",
+        "source_frames": [
+          {
+            "file": "scripts/phase9_synthetic_api_rehearsal.py",
+            "line": 721
+          },
+          {
+            "file": "scripts/phase9_synthetic_api_rehearsal.py",
+            "line": 655
+          },
+          {
+            "file": "scripts/real_auth_stack.py",
+            "line": 402
+          }
+        ],
+        "stage": "db_start"
+      },
+      "start_results": [
+        {
+          "exit_code": 1,
+          "stderr_bytes": 257,
+          "stderr_structure": {
+            "limit_characters": 1024,
+            "scope": "owned_synthetic_docker_error",
+            "text": "Error response from daemon: failed to create task for container: failed to initialize logging driver: compression cannot be enabled when max file count is 1\nError: failed to start containers: <redacted-token>\n",
+            "truncated": false
+          }
+        }
+      ]
+    },
+    {
+      "cleanup": {
+        "complete": true,
+        "errors": [],
+        "resources": {
+          "containers": [
+            {
+              "absent": true,
+              "id": "1e37123176b4a21794d7c3016a66ec8664badbede97dd299b4277facf7f3062f",
+              "image_id": "sha256:e8df6c74f650ad385efe2e20103eca9b0ad50690fb3c63d49fa00762412bbf55",
+              "name": "cf-ten-a0ff502f224f47579e46c26fe26e4e96-db"
+            }
+          ],
+          "network": {
+            "absent": true,
+            "id": "5f35db4d8bc1d24fe12885ab0ad7d2674f37535eb025aadbf5de1ac4d2e5c97c",
+            "name": "cf-ten-a0ff502f224f47579e46c26fe26e4e96"
+          },
+          "ports": [],
+          "processes": []
+        }
+      },
+      "compress_false": true,
+      "container_state": {
+        "ExitCode": 0,
+        "OOMKilled": false,
+        "Pid": 0,
+        "Running": false,
+        "Status": "exited",
+        "error_structure": {
+          "limit_characters": 1024,
+          "scope": "owned_synthetic_docker_error",
+          "text": "",
+          "truncated": false
+        }
+      },
+      "effective_config": {
+        "LogConfig": {
+          "Config": {
+            "compress": "false",
+            "max-file": "1",
+            "max-size": "16k"
+          },
+          "Type": "local"
+        },
+        "Memory": 536870912,
+        "MemorySwap": 536870912,
+        "NanoCpus": 500000000,
+        "PidsLimit": 128,
+        "ReadonlyRootfs": true
+      },
+      "elapsed_seconds": 0.781,
+      "failure_diagnostic": null,
+      "start_results": [
+        {
+          "exit_code": 0,
+          "stderr_bytes": 0,
+          "stderr_structure": {
+            "limit_characters": 1024,
+            "scope": "owned_synthetic_docker_error",
+            "text": "",
+            "truncated": false
+          }
+        }
+      ]
+    }
+  ],
+  "schema": "costflow.synthetic.local-log-pair.v1",
+  "ten_service_qualified": false
+}

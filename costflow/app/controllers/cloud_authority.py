@@ -2716,7 +2716,15 @@ class CloudAuthorityMixin:
             return False
         loading_scope = self.__dict__.get("_v2_cloud_loading_scope")
         if self._v2_flow_base_is_complete():
-            return False
+            base = self.__dict__.get("_v2_cloud_flow_base_snapshot")
+            # A complete last-known cache can supply local values while its scope
+            # reloads. Online authority rereads still defer value enumeration.
+            if loading_scope is None or (
+                self.__dict__.get("_v2_cloud_showing_last_known")
+                and _cloud_scope_identity(getattr(base, "scope", None))
+                == _cloud_scope_identity(loading_scope)
+            ):
+                return False
         self._v2_cloud_flow_complete_action = action if callable(action) else None
         self._v2_set_data_state_banner(
             t("status.cloud.loading_complete_flow"),
@@ -3355,10 +3363,13 @@ class CloudAuthorityMixin:
             prior_generation = int(getattr(prior, "_generation", 0) or 0)
             loading_scope = self.__dict__.get("_v2_cloud_loading_scope")
             if (
-                prior_generation > 0 and not expected_project_root
+                prior_generation > 0 and prior.isRunning() and not expected_project_root
                 and _cloud_scope_identity(loading_scope) == _cloud_scope_identity(scope)
                 and state.is_current(scope, prior_generation)
             ):
+                # Only a running read can satisfy a fresh request. A finished
+                # worker may still have a queued failure; give its successor a
+                # new generation so that late callback cannot strand the view.
                 # An own SSE signal can start this read before its HTTP ACK.
                 # Bind a subsequently verified ACK to that retained read too;
                 # otherwise a normal publication wait discards the edit proof.
