@@ -43,7 +43,11 @@ def test_real_static_receipt_and_prepared_proof_preserve_existing_intake(owned_m
     proof_path = root / owned.UPDATER_PROOF_PATH
     proof = json.loads(proof_path.read_bytes())
     assert proof["provenance_evidence_sha256"] == qa.digest(receipt_path)
-    assert receipt["costflow_source"] == owned.PRODUCT_SOURCE
+    assert receipt["costflow_source"] == {
+        "commit": "90d14165ca0aafc156b0bcae61abe34287daea6b",
+        "tree": "8cdbb2e4ddd1a68805b6fed635939a63f0b4f6c7",
+    }
+    assert receipt["costflow_source"] != owned.PRODUCT_SOURCE
     assert proof["image"] == {
         "bytes": receipt["historical"]["image_bytes"],
         "sha256": receipt["historical"]["image_sha256"],

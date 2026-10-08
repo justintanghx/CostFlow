@@ -200,11 +200,31 @@ def owned_materials(synthetic_intake, tmp_path, monkeypatch):
                            trusted=trusted,proof_path=proof_path)
 
 
-@pytest.mark.parametrize('change',[None,'source','expired','receipt','outer-hash','missing','schema','unknown-field','updater-source'])
+def test_owned_candidate_source_is_exact_and_separate_from_legacy_binding():
+    from scripts import cloud_windows_owned_product as owned
+
+    assert owned.PRODUCT_SOURCE == {
+        "commit": "5f606e251ed632c461765f373eba3c4a9e6e751a",
+        "tree": "d8c62fcf44705b3d30a96523cadcf9564bc87e96",
+    }
+    legacy = qa.payload_qa_binding(Path(qa.__file__).with_name("cloud_windows_payload_qa_binding.json"),
+                                   qa.PAYLOAD_QA_BINDING_SHA256)
+    assert legacy["source"]["commit"] != owned.PRODUCT_SOURCE["commit"]
+
+
+@pytest.mark.parametrize('change',[None,'source','old-commit','old-tree','old-pair','old-request-source',
+    'expired','receipt','outer-hash','missing','schema','unknown-field','updater-source'])
 def test_owned_signed_binding_and_real_intake_fail_closed(owned_materials, tmp_path, change):
     material=owned_materials
     if change=='source':
         material.binding['source']['commit']='0'*40
+    elif change in {'old-commit', 'old-tree', 'old-pair'}:
+        if change in {'old-commit', 'old-pair'}:
+            material.binding['source']['commit']='90d14165ca0aafc156b0bcae61abe34287daea6b'
+        if change in {'old-tree', 'old-pair'}:
+            material.binding['source']['tree']='8cdbb2e4ddd1a68805b6fed635939a63f0b4f6c7'
+    elif change=='old-request-source':
+        material.binding['unsigned_build_request']['source_commit']='90d14165ca0aafc156b0bcae61abe34287daea6b'
     elif change=='expired':
         material.binding['artifact']['expiry_utc']='2020-01-01T00:00:00Z'
     elif change=='receipt':

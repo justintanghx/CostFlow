@@ -17,8 +17,8 @@ from scripts import cloud_windows_acceptance as qa
 from scripts import cloud_windows_historical_diagnostic as native
 from scripts import cloud_windows_uia_capability as capability
 
-PRODUCT_SOURCE = {"commit": "90d14165ca0aafc156b0bcae61abe34287daea6b",
-                  "tree": "8cdbb2e4ddd1a68805b6fed635939a63f0b4f6c7"}
+PRODUCT_SOURCE = {"commit": "5f606e251ed632c461765f373eba3c4a9e6e751a",
+                  "tree": "d8c62fcf44705b3d30a96523cadcf9564bc87e96"}
 PRODUCT_VERSION = "2.4.7-rc.1"
 INPUT_SCHEMA = "costflow.immutable_signed_directory_payload_qa_binding.v1"
 VELOPACK_SOURCE = "f2edcbcafb81da5b3c884aaea330e225ad91d8b6"

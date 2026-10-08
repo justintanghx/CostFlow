@@ -137,8 +137,14 @@ capability. It supplies no product installation, upgrade or native trust result.
 This preparation does not repeat that run.
 
 The product candidate remains 2.4.7-rc.1, commit
-`90d14165ca0aafc156b0bcae61abe34287daea6b`, tree
-`8cdbb2e4ddd1a68805b6fed635939a63f0b4f6c7`. The existing
+`5f606e251ed632c461765f373eba3c4a9e6e751a`, tree
+`d8c62fcf44705b3d30a96523cadcf9564bc87e96`. This source rebind is
+offline preparation only. Relative to the earlier `90d14165` candidate, only
+the manual `native-windows-capability.yml` differs; application version, seven
+dependency inputs/locks and CI bytes are unchanged. Historical receipts retain
+their original source, baseline and Signing run identities. No current artifact
+binding or final controls/workflow S/W is frozen, and no native run is repeated.
+The existing
 `functional_native_flow` and the normal `cloud_windows_acceptance.py --profile
 payload-247 --payload-scope owned-product` CLI route this explicit scope. The
 historical `full` and `shipping-observation` entrypoints retain their contracts.
@@ -269,13 +275,14 @@ are present, and no workflow/product execution is activated by this source.
 Future producer compatibility must be reviewed before spending CI/build/signing
 resources. The fixed producer requires CI `run.head_sha` to equal product source;
 historical successful run 37327558356 uses be96ac2128ad6cb3553d969e201a1de88d501ae5,
-not the current 90d14165 candidate. The latter's ci.yml SHA-256 is
+not the current `5f606e251ed632c461765f373eba3c4a9e6e751a` candidate.
+Its ci.yml SHA-256 remains the same as the earlier `90d14165` preparation:
 `9e9f0fd4775fcb516d3559c6f0b18255aba0672974de49a720c4255bcd85ceac`,
 which differs from the old producer's CI workflow pin. An ancestor qualification,
 different workflow checkout or new CI run alone cannot resolve that mismatch.
-The actual fixed producer policy and matching source/CI/authority contract need
-independent review and a new approval; disabled templates and old approval do
-not supply current signing authority.
+The current fixed producer policy and matching source/CI/authority contract
+require independent review and exact-source evidence before execution. This
+controller rebind supplies no CI result, Signing receipt or artifact identity.
 
 The read-only progress classifier follows Velopack 1.2.0 commit
 `f2edcbcafb81da5b3c884aaea330e225ad91d8b6` and xdialog 2.1.1 commit
