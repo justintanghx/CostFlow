@@ -88,6 +88,11 @@ LINUX_OWNER_MODULES = frozenset({
     "tests/test_tencent_tat_restore_sdk.py",
 })
 LINUX_FUNCTIONS = frozenset({
+    # Actual Linux refusal and Unix secure owner/mode/O_NOFOLLOW reads.
+    ("tests/test_cloud_windows_uia_child_boundary.py", "test_actual_root_cli_with_direct_bootstrap_and_run_json_on_linux_is_valid_refusal"),
+    ("tests/test_cloud_windows_uia_child_boundary.py", "test_actual_fixture_cli_rejects_linux_without_ready_hwnd_or_raw_exception"),
+    ("tests/test_single_db_resource_plan.py", "test_offline_cli_never_connects_or_starts_runtime"),
+    ("tests/test_single_db_resource_plan.py", "test_incomplete_cli_cannot_probe_runtime_or_turn_null_into_authority"),
     ("tests/test_real_auth_stack.py", "test_owned_tcp_relay_preserves_raw_bytes_half_close_and_cleanup"),
     ("tests/test_real_auth_stack.py", "test_native_fixture_signal_and_port_cleanup"),
     ("tests/test_real_auth_stack.py", "test_exact_source_commit_tree_rejects_arbitrary_descendant"),

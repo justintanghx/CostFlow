@@ -281,6 +281,44 @@ def test_platform_union_executes_linux_ops_and_retains_desktop_clients(tmp_path)
     verify(paths)
 
 
+PLATFORM_FIXTURE_LINUX_NODES = (
+    "tests/test_cloud_windows_uia_child_boundary.py::test_actual_root_cli_with_direct_bootstrap_and_run_json_on_linux_is_valid_refusal",
+    "tests/test_cloud_windows_uia_child_boundary.py::test_actual_fixture_cli_rejects_linux_without_ready_hwnd_or_raw_exception",
+    "tests/test_single_db_resource_plan.py::test_offline_cli_never_connects_or_starts_runtime",
+    "tests/test_single_db_resource_plan.py::test_incomplete_cli_cannot_probe_runtime_or_turn_null_into_authority",
+)
+
+
+@pytest.mark.parametrize("node", PLATFORM_FIXTURE_LINUX_NODES)
+def test_only_exact_platform_fixture_functions_have_linux_ownership(node):
+    module, function = node.split("::")
+    assert module not in partition.LINUX_OWNER_MODULES
+    for lane in ("a", "b"):
+        assert partition.node_platform(node, lane) == "linux"
+        assert partition.node_platform(node + "[synthetic]", lane) == "linux"
+        assert partition.node_platform(module + "::" + function + "_neighbor", lane) == "windows"
+        assert partition.node_platform("tests/test_other.py::" + function, lane) == "windows"
+
+
+def test_exact_platform_fixture_ownership_preserves_complete_union_and_rejects_misrouting(tmp_path):
+    values, paths = _full_receipts(tmp_path)
+    for value in values:
+        if value["lane"] == "a":
+            # Both hosts still collect these modules; allocation changes only the four functions.
+            value["all_nodeids"] = sorted(value["all_nodeids"] + list(PLATFORM_FIXTURE_LINUX_NODES))
+            if value["platform"] == "linux":
+                value["selected_nodeids"] = sorted(value["selected_nodeids"] + list(PLATFORM_FIXTURE_LINUX_NODES))
+    _write(values, paths)
+    verify(paths)
+    windows, linux = values[:2]
+    for node in PLATFORM_FIXTURE_LINUX_NODES:
+        assert node in linux["selected_nodeids"] and node not in windows["selected_nodeids"]
+    windows["selected_nodeids"].append(PLATFORM_FIXTURE_LINUX_NODES[0])
+    _write(values, paths)
+    with pytest.raises(AssertionError, match="Wrong platform dependency selection"):
+        verify(paths)
+
+
 @pytest.mark.parametrize("row_count", [201, 400, 401, 775, 1001, 45945])
 def test_real_encrypted_runtime_flow_pages_stay_on_windows_c(row_count):
     node = ("tests/test_runtime_query_flow_postgres.py::"

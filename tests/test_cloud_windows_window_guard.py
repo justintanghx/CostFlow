@@ -827,9 +827,10 @@ def test_fresh_process_name_reads_include_idle_pid_and_never_use_iterator_cache(
 
     def process(pid):
         created.append(pid)
-        return SimpleNamespace(create_time=lambda: 100.0, name=lambda: "CONSENT.EXE" if pid == 42 else "System")
+        return SimpleNamespace(create_time=lambda: 0.0 if pid == 0 and d.sys.platform == "win32" else 100.0,
+            name=lambda: "CONSENT.EXE" if pid == 42 else "System Idle Process" if pid == 0 else "System")
     monkeypatch.setattr(d.time, "monotonic", lambda: 0)
-    result = d.security_process_names(SimpleNamespace(pids=lambda: [0, 4, 42], Process=process), 12)
+    result = d.security_process_names(SimpleNamespace(__version__="7.2.2", pids=lambda: [0, 4, 42], Process=process), 12)
     assert created == [0, 0, 4, 4, 42, 42] and result["consent.exe"] == [42]
     assert sum(map(len, result.values())) == 1
 
@@ -962,7 +963,7 @@ def test_session_first_query_failure_keeps_free_debt(monkeypatch):
 
 def test_process_enumeration_changed_coverage_is_incomplete(monkeypatch):
     enumerations = iter([[4], [4, 42]])
-    mock = SimpleNamespace(pids=lambda: next(enumerations), Process=lambda pid: SimpleNamespace(create_time=lambda: 100.0, name=lambda: "System"))
+    mock = SimpleNamespace(__version__="7.2.2", pids=lambda: next(enumerations), Process=lambda pid: SimpleNamespace(create_time=lambda: 100.0, name=lambda: "System"))
     monkeypatch.setattr(d.time, "monotonic", lambda: 0)
     with pytest.raises(d.ObserverPrimitiveFailure) as caught:
         d.security_process_names(mock, 12)
@@ -1320,12 +1321,20 @@ def test_native_owned_handle_matches_popen_anchor_and_closes_failed_acquisition(
     api = SimpleNamespace(OpenProcess=Function(lambda access, inherit, pid: 0 if fault == "open" else 1),
         CloseHandle=Function(lambda handle: closed.append(handle) or fault != "close-debt"),
         GetProcessId=Function(lambda handle: 8 if fault in {"pid", "close-debt"} else 7),
-        GetProcessTimes=Function(times), QueryFullProcessImageNameW=Function(image))
+        GetProcessTimes=Function(times), QueryFullProcessImageNameW=Function(image),
+        GetDriveTypeW=Function(lambda _: 3), GetFileAttributesW=Function(lambda _: 0x80))
     monkeypatch.setattr(d.ctypes, "WinDLL", lambda *args, **kwargs: api, raising=False)
     if fault:
         with pytest.raises(d.ObserverPrimitiveFailure) as caught:
             d.hold_owned_handle(7, path, SimpleNamespace(_handle=2))
         assert closed == ([] if fault == "open" else [1])
+        assert caught.value.code == {
+            "open": "owned.handle.open", "pid": "owned.handle.binding",
+            "times": "owned.handle.times", "zero": "owned.handle.times",
+            "image": "owned.handle.image", "capacity": "owned.handle.image",
+            "launcher": "owned.handle.binding", "readback": "owned.handle.binding",
+            "close-debt": "owned.handle.binding",
+        }[fault]
         if fault == "close-debt":
             assert caught.value.code == "owned.handle.binding"
             assert caught.value.receipt["observer_cleanup_primitive"] == "owned.handle.close"
@@ -1338,6 +1347,31 @@ def test_native_owned_handle_matches_popen_anchor_and_closes_failed_acquisition(
     assert api.OpenProcess.restype is ctypes.c_void_p
     if fault != "open":
         assert api.GetProcessTimes.argtypes[0] is ctypes.c_void_p
+
+
+@pytest.mark.parametrize("fault", [None, "open", "pid", "times", "zero", "image", "capacity", "launcher", "readback", "close-debt"])
+def test_windows_handle_mock_reaches_original_binding_and_cleanup(monkeypatch, fault):
+    from pathlib import PureWindowsPath
+
+    class WindowsPath(PureWindowsPath):
+        def resolve(self, strict=False):
+            assert strict and self.is_absolute()
+            return self
+
+        def write_bytes(self, raw):
+            assert raw == b"synthetic"
+            return len(raw)
+
+    monkeypatch.setattr(d, "sys", SimpleNamespace(**{**vars(d.sys), "platform": "win32"}))
+    monkeypatch.setattr(d, "Path", WindowsPath)
+    test_native_owned_handle_matches_popen_anchor_and_closes_failed_acquisition(
+        WindowsPath("C:/synthetic"), monkeypatch, fault)
+
+
+def test_windows_placeholder_mocks_reach_fresh_reads_and_enumeration_failure(monkeypatch):
+    monkeypatch.setattr(d, "sys", SimpleNamespace(**{**vars(d.sys), "platform": "win32"}))
+    test_fresh_process_name_reads_include_idle_pid_and_never_use_iterator_cache(monkeypatch)
+    test_process_enumeration_changed_coverage_is_incomplete(monkeypatch)
 
 
 def test_only_non_target_inventory_variation_is_telemetry_and_both_reads_survive(tmp_path):

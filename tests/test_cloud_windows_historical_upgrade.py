@@ -512,7 +512,8 @@ def test_output_measurement_failure_cannot_replace_signature_selection_timeout(m
     assert "stdout_bytes" not in error.value.process and "stderr_bytes" not in error.value.process
 
 
-@pytest.mark.parametrize("payload", [b"", "synthetic-string", b"a" * (signatures.MAX_CERTIFICATE_BYTES + 1)])
+@pytest.mark.parametrize("payload", [b"", "synthetic-string", b"a" * (signatures.MAX_CERTIFICATE_BYTES + 1)],
+                         ids=["empty", "wrong-type", "over-certificate-byte-cap"])
 def test_single_signature_reader_rejects_unbounded_input_before_child(payload, monkeypatch):
     monkeypatch.setattr(acceptance, "command", lambda *_a, **_k: pytest.fail("No child for invalid input"))
     with pytest.raises(RuntimeError, match="Bounded actual CMS"):
