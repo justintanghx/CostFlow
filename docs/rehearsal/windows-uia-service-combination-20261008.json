@@ -1,0 +1,4018 @@
+{
+  "schema": "costflow.combination_test_evidence.v1",
+  "candidate": {
+    "commit": "835dd444cbc44d296d35b91ac57436b156449dfa",
+    "tree": "a8eff824c3d08969f2625f9f0f6b5cf03e1b20ee"
+  },
+  "runtime": "existing Linux CPython3.13.7; not target shipping runtime",
+  "qualification": "Code preparation only; Windows/COM/PE/process facts synthetic. No native product qualification.",
+  "b_supplement_assessment": {
+    "assessed_source": "39e4588989dd87b1b37721148f6dd58492d380eb",
+    "combined_source": "835dd444cbc44d296d35b91ac57436b156449dfa",
+    "byte_binding": [
+      {
+        "path": "scripts/cloud_windows_acceptance.py",
+        "git_blob": "5900b70350f0ea376ed7c285385af462ecdc0cbc",
+        "identical": true
+      },
+      {
+        "path": "scripts/cloud_windows_owned_product.py",
+        "git_blob": "79e4f58a8eaae456c9233fcc5deb426dac9cfdaf",
+        "identical": true
+      },
+      {
+        "path": "scripts/cloud_windows_historical_diagnostic.py",
+        "git_blob": "98fe96357fdbd897e112b78230615e34a053c53b",
+        "identical": true
+      },
+      {
+        "path": "tests/test_cloud_windows_owned_product_activation.py",
+        "git_blob": "d6f4a4848803d0c910a814727dce67412ae8b633",
+        "identical": true
+      },
+      {
+        "path": "tests/test_cloud_windows_owned_product.py",
+        "git_blob": "323d5802a63e7d645a9e33a6c59ad7125437769d",
+        "identical": true
+      },
+      {
+        "path": "tests/test_cloud_windows_payload_functional.py",
+        "git_blob": "1ec7dc922b8814bc38dfb762556a4aa8b7f922d2",
+        "identical": true
+      }
+    ],
+    "accessible_b_complete_report": "not_available",
+    "checked_existing_reports": [
+      "focused.xml",
+      "regression.xml"
+    ],
+    "conclusion": "Byte equality alone cannot supplement the thirteen incomplete-report nodes; rerun only those exact nodes."
+  },
+  "original_incomplete_batch": {
+    "exit_code": 124,
+    "budget_seconds": 150,
+    "thirteen_markers": "not a complete report or successful batch",
+    "eligible_for_final_pass": false
+  },
+  "completion_13": {
+    "exit_code": 0,
+    "nodes": 13,
+    "seconds": 169.8907412990011,
+    "batch_budget_seconds": 420,
+    "single_node_timeout_seconds": 60,
+    "method": "One standard pytest process and complete JUnit per exact nodeid; no other node rerun"
+  },
+  "aggregation": {
+    "target_nodes": 189,
+    "passed_with_complete_testcase_report": 189,
+    "failed": 0,
+    "errors": 0,
+    "skipped": 0,
+    "not_completed": 0,
+    "missing_nodeids": [],
+    "group_counts": {
+      "Offline three-service lock/input/hash/extras/platform/Docker/reference refusal contracts": 25,
+      "Real child/JSON/driver and scoped native reader paths; synthetic Windows/COM/provider facts": 79,
+      "Real intake/CLI/driver/JSON/fourteen-stage result and owned loopback; synthetic Windows/PE/process facts": 63,
+      "Selected historical full/shipping-observation and owned-product routing; synthetic lifecycle facts": 22
+    },
+    "single_node_exit_note": "null means no separate process exit exists; use actual recorded batch exit and JUnit testcase status, never infer exit0",
+    "payload_deselected_non_targets": 189
+  },
+  "sanitization": "Only task/runtime path placeholders and XML hostname removal; no credentials/login/permission-binding metadata added. Original and archived byte hashes retained.",
+  "archive": {
+    "path": "docs/rehearsal/windows-uia-service-combination-20261008.tar.gz",
+    "sha256": "527fb23417b32edd0c352c8cc1dde8367b8e0a85285a0e089d4e17493fb2ff08",
+    "members": {
+      "b-report-assessment.json": {
+        "original_sha256": "a68e2596a3943f3879d3c592650c50bb6dec7e659f2a21a563aed0a8ed6e9b24",
+        "archived_sha256": "a68e2596a3943f3879d3c592650c50bb6dec7e659f2a21a563aed0a8ed6e9b24",
+        "bytes": 1370
+      },
+      "completion-13-00.log": {
+        "original_sha256": "968ac5100d35b5b21bbc55a8f1b7ed86119f98db67373cb3daf82ee3fd6e5afa",
+        "archived_sha256": "968ac5100d35b5b21bbc55a8f1b7ed86119f98db67373cb3daf82ee3fd6e5afa",
+        "bytes": 99
+      },
+      "completion-13-00.xml": {
+        "original_sha256": "47c4f09b6740cd42d74b01f10350729a211e8fd9512ef6d23883ef9eb9e5f03d",
+        "archived_sha256": "41d1d1d9eab11dc7d5826b5881847f481551332095df35ebf178a6ad79185bc4",
+        "bytes": 382
+      },
+      "completion-13-01.log": {
+        "original_sha256": "1ea1255729fb05d0651eea89377f512255f60cac6f9407a6a4ff348b50c74832",
+        "archived_sha256": "1ea1255729fb05d0651eea89377f512255f60cac6f9407a6a4ff348b50c74832",
+        "bytes": 99
+      },
+      "completion-13-01.xml": {
+        "original_sha256": "5b69408177c6d28b54b49a319a49c34ba7c4da4b8dad2629d08df4e05865b805",
+        "archived_sha256": "1e2e9bc72d2eef9af47e092943607997c8058710a3839c51f0987551fbf81d13",
+        "bytes": 397
+      },
+      "completion-13-02.log": {
+        "original_sha256": "eeec37137ea7063b33c6b5939ca090611c56327ead2eb84e1aa7a190dab693cd",
+        "archived_sha256": "eeec37137ea7063b33c6b5939ca090611c56327ead2eb84e1aa7a190dab693cd",
+        "bytes": 99
+      },
+      "completion-13-02.xml": {
+        "original_sha256": "6859048641601188a6351ba9e592f41012aacb6d864534491ee7d07e4d0b4287",
+        "archived_sha256": "4febbbe65348c47fe2257ed63baac11bd86693a0134cb14047074f6e8abadc2b",
+        "bytes": 396
+      },
+      "completion-13-03.log": {
+        "original_sha256": "1a14277f60562efb5f763c615cd0704a8fdf8afbfe503721939e05ef8dca8fe5",
+        "archived_sha256": "1a14277f60562efb5f763c615cd0704a8fdf8afbfe503721939e05ef8dca8fe5",
+        "bytes": 99
+      },
+      "completion-13-03.xml": {
+        "original_sha256": "3b07ff3f56072d861e544a1db3c9b566c130a85090dd2762a08913e63cdb9c2c",
+        "archived_sha256": "c1675105ab44a62b956f8237a2e75d2c258035c31aa73d8401c739dc49ac368c",
+        "bytes": 397
+      },
+      "completion-13-04.log": {
+        "original_sha256": "3cbb4bd425d92590f9f89058cda479ef5aca128c9ea247238322e78ab3fdf187",
+        "archived_sha256": "3cbb4bd425d92590f9f89058cda479ef5aca128c9ea247238322e78ab3fdf187",
+        "bytes": 98
+      },
+      "completion-13-04.xml": {
+        "original_sha256": "3e8f36fbd52bd40e91b1a7f1c41cbb9c5c8a5b13ef53aaf3569493abe81f2627",
+        "archived_sha256": "5110a9ad38d300879e72e8100d537d0a315479bc31e8e7bb628325579f25cf2a",
+        "bytes": 394
+      },
+      "completion-13-05.log": {
+        "original_sha256": "3aa6220abd82e46512c4b2f1329dcd8014ad379308b604dc4c0624d288ee043f",
+        "archived_sha256": "3aa6220abd82e46512c4b2f1329dcd8014ad379308b604dc4c0624d288ee043f",
+        "bytes": 98
+      },
+      "completion-13-05.xml": {
+        "original_sha256": "4b7ba79dcbb0c4d739d1d7eeb00479c5f3e2c8262471ba09de1836397f908cdd",
+        "archived_sha256": "31b80ff01016c60820a65b91814c05f13b20fa5ca8bf65cb83972f88ee7199b1",
+        "bytes": 389
+      },
+      "completion-13-06.log": {
+        "original_sha256": "6fd35cf906641fb1e4fc3adaccf9d7066a212823bdcc279ecd63bf9d1be6f6f3",
+        "archived_sha256": "6fd35cf906641fb1e4fc3adaccf9d7066a212823bdcc279ecd63bf9d1be6f6f3",
+        "bytes": 98
+      },
+      "completion-13-06.xml": {
+        "original_sha256": "fe702c134771d1d7c89881d89bebf87328ffdfd8d4b709201ebbd06f940602e7",
+        "archived_sha256": "5305d43b925875d3984b70870e85392d581ec2d2b40172b139948e06015e650f",
+        "bytes": 389
+      },
+      "completion-13-07.log": {
+        "original_sha256": "191c1faf328ad4058ac1541823fbaad5ab5bd1ce16aa779af108d7a78edabecf",
+        "archived_sha256": "191c1faf328ad4058ac1541823fbaad5ab5bd1ce16aa779af108d7a78edabecf",
+        "bytes": 98
+      },
+      "completion-13-07.xml": {
+        "original_sha256": "06207834e373780f7528ed40e12ee46a87d1aa8476b31c8e1c535a24cc19c5d7",
+        "archived_sha256": "04dc071d8f4618c30530dcbc2ff206272ea9ccee83d8a9ffd813840ff8c05c2a",
+        "bytes": 387
+      },
+      "completion-13-08.log": {
+        "original_sha256": "7f9e28ace1c06b0bb44e95f762dc14e5160bb323d8091d09955bb29c294b41ea",
+        "archived_sha256": "7f9e28ace1c06b0bb44e95f762dc14e5160bb323d8091d09955bb29c294b41ea",
+        "bytes": 99
+      },
+      "completion-13-08.xml": {
+        "original_sha256": "c85a1641c27a69df3813258c62140881ca492886d1622ee3634214c9dc3d84fd",
+        "archived_sha256": "b4d1644922cb7038c7277d58c8980f2ab3f6fa6d97af29dd56af710fac36013a",
+        "bytes": 391
+      },
+      "completion-13-09.log": {
+        "original_sha256": "3516539ac05ef35b3dd29f88b083dc2baa87505a6151140a374a29ef8dc23713",
+        "archived_sha256": "3516539ac05ef35b3dd29f88b083dc2baa87505a6151140a374a29ef8dc23713",
+        "bytes": 99
+      },
+      "completion-13-09.xml": {
+        "original_sha256": "2d9865c2ff8567a3610657de0b6549c5ba700162fb3c3bbed0fcd88db8bbf73b",
+        "archived_sha256": "443dbe7913534f0080b1441a53f5ce89c91f6d82daaa97b57314d48e4464ec07",
+        "bytes": 404
+      },
+      "completion-13-10.log": {
+        "original_sha256": "26ddf6376949cafdd16d9e5416bf5b45a67da734833157d8231f0b866668bbd1",
+        "archived_sha256": "26ddf6376949cafdd16d9e5416bf5b45a67da734833157d8231f0b866668bbd1",
+        "bytes": 99
+      },
+      "completion-13-10.xml": {
+        "original_sha256": "24bf25f12d571949c8ed393643fd18e1c8f6de1096c802b2089022d83ae83efa",
+        "archived_sha256": "20ab143587d5fe0ae04c58f443b7a5a1d81815956faf2a81886945af228efa71",
+        "bytes": 395
+      },
+      "completion-13-11.log": {
+        "original_sha256": "16b5cd5ce3f11c7f098dbd56ab34a7420587674d5dd0b953f38ad671ce1acf47",
+        "archived_sha256": "16b5cd5ce3f11c7f098dbd56ab34a7420587674d5dd0b953f38ad671ce1acf47",
+        "bytes": 99
+      },
+      "completion-13-11.xml": {
+        "original_sha256": "8d425a3a339298eeaaa89aec749bee19bcec08c5d7073384f54e8330ac393dbd",
+        "archived_sha256": "85e18e7fb4cfb2d67c675dfcfed6aabf141c24a53c6430bd08409527f6c2f3ac",
+        "bytes": 395
+      },
+      "completion-13-12.log": {
+        "original_sha256": "18d3d139524106126d41bc845dc7876dac3477dfc47101b791f42a7eb3a8a40b",
+        "archived_sha256": "18d3d139524106126d41bc845dc7876dac3477dfc47101b791f42a7eb3a8a40b",
+        "bytes": 99
+      },
+      "completion-13-12.xml": {
+        "original_sha256": "4b6430a6d22a0741f9df6072da61adf200c14326de2f44fa385f64139bd6fd26",
+        "archived_sha256": "5ab653d41b5b120e9118cacb61b599687476af5e34c407f1be9b05c2be4f162f",
+        "bytes": 397
+      },
+      "completion-13.result.json": {
+        "original_sha256": "9f7eaf95ffd718dd63ed22437e1fde195963cbb2442d56d6db2a76d8b0c4d802",
+        "archived_sha256": "72481afd37c9aa898b005291966816a382eaf319c9aaeeafa65f2396c2749bcd",
+        "bytes": 9864
+      },
+      "locks-owned-activation.log": {
+        "original_sha256": "e071e4cf16271bdd994db0d9df9cc6bb695f893b6c192c361013162e0a6a0d39",
+        "archived_sha256": "1ad6fae23b5465ef4b6fe887ff029433fdc4ef34ce7cacede8598e8d8dab49f5",
+        "bytes": 23746
+      },
+      "locks-owned-activation.xml": {
+        "original_sha256": "ab1f9643b4f7b0c03b04f788dcf4d89efa7ba9793ff3200313ec5b7088cb971e",
+        "archived_sha256": "890d5100eb522739058262eae5e54cdcbfa76537870ab1e9938ef6f889badf88",
+        "bytes": 38400
+      },
+      "loopback-composition.log": {
+        "original_sha256": "1daed90b5518b44bf5d8add9b231fef90f7083e36bf6f679f988b5b00403e308",
+        "archived_sha256": "1daed90b5518b44bf5d8add9b231fef90f7083e36bf6f679f988b5b00403e308",
+        "bytes": 13
+      },
+      "loopback-partial.json": {
+        "original_sha256": "4c5b739c18d1fc49490cf8c46c2b0c76ba37885d934743e85ce6a64cbf35317e",
+        "archived_sha256": "4c5b739c18d1fc49490cf8c46c2b0c76ba37885d934743e85ce6a64cbf35317e",
+        "bytes": 1589
+      },
+      "loopback-remaining.log": {
+        "original_sha256": "37e29d6f418f36ccc96372a7f62b9353ac0260028b04cbcdad4c3b09ab23f215",
+        "archived_sha256": "37e29d6f418f36ccc96372a7f62b9353ac0260028b04cbcdad4c3b09ab23f215",
+        "bytes": 111
+      },
+      "loopback-remaining.result.json": {
+        "original_sha256": "df06d2cb32633d25ae39ca175cea039a317f30556dbd0eeac0739930803d407a",
+        "archived_sha256": "6aab4c7524e38ee340fdaad37023439ec5e6bbfa07a46b8e6bca4832cb6e99f7",
+        "bytes": 2318
+      },
+      "loopback-remaining.xml": {
+        "original_sha256": "46435a3035b208ba3c10872ef74dbe6120ebb5688d290d8ba7ac8f695a3c9c8b",
+        "archived_sha256": "ae638fb755faf1335c294476cb65511ed5b812dc9b0d6bac1eba6072854b1afa",
+        "bytes": 2813
+      },
+      "payload-routes.log": {
+        "original_sha256": "3297d9e67934891a6d6da4e7c9d6528aa67cc263993d0a33f91666c888b2f9c1",
+        "archived_sha256": "3297d9e67934891a6d6da4e7c9d6528aa67cc263993d0a33f91666c888b2f9c1",
+        "bytes": 115
+      },
+      "payload-routes.xml": {
+        "original_sha256": "9b54ddd4ed80a9ffcfbf7a9e6f68dcfbcbb87f58ed331a0c6059668c780a551d",
+        "archived_sha256": "9607aa6d1ba279a2e838aefe04c838b4f6f76f7a4d26d846df82af625a6e4b11",
+        "bytes": 3916
+      },
+      "result.json": {
+        "original_sha256": "f5fc635d33fa30a966861ccd5a84241e6c890a542892a9a0230ded3268ec684f",
+        "archived_sha256": "f4632e42391d87431179ace9e5f96fd00f9b3e84ca7b9baad6b77e74029d4d77",
+        "bytes": 4089
+      },
+      "socket-preflight.json": {
+        "original_sha256": "0510e5a9b39f463c32d19202e28dfba672e2a754a7ed47313d581a3ac7a994ee",
+        "archived_sha256": "0510e5a9b39f463c32d19202e28dfba672e2a754a7ed47313d581a3ac7a994ee",
+        "bytes": 169
+      }
+    }
+  },
+  "nodes": [
+    {
+      "nodeid": "tests/test_service_dependency_locks.py::test_service_lock_inputs_versions_hashes_and_target[admin_service]",
+      "coverage": "Offline three-service lock/input/hash/extras/platform/Docker/reference refusal contracts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.005
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_service_dependency_locks.py::test_service_lock_inputs_versions_hashes_and_target[ai_gateway]",
+      "coverage": "Offline three-service lock/input/hash/extras/platform/Docker/reference refusal contracts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.002
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_service_dependency_locks.py::test_service_lock_inputs_versions_hashes_and_target[business_api]",
+      "coverage": "Offline three-service lock/input/hash/extras/platform/Docker/reference refusal contracts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.003
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_service_dependency_locks.py::test_business_target_refuses_admin_python",
+      "coverage": "Offline three-service lock/input/hash/extras/platform/Docker/reference refusal contracts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.005
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_service_dependency_locks.py::test_service_lock_refuses_mutated_binding[input-admin_service]",
+      "coverage": "Offline three-service lock/input/hash/extras/platform/Docker/reference refusal contracts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.002
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_service_dependency_locks.py::test_service_lock_refuses_mutated_binding[input-ai_gateway]",
+      "coverage": "Offline three-service lock/input/hash/extras/platform/Docker/reference refusal contracts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.001
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_service_dependency_locks.py::test_service_lock_refuses_mutated_binding[input-business_api]",
+      "coverage": "Offline three-service lock/input/hash/extras/platform/Docker/reference refusal contracts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.001
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_service_dependency_locks.py::test_service_lock_refuses_mutated_binding[constraint-admin_service]",
+      "coverage": "Offline three-service lock/input/hash/extras/platform/Docker/reference refusal contracts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.001
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_service_dependency_locks.py::test_service_lock_refuses_mutated_binding[constraint-ai_gateway]",
+      "coverage": "Offline three-service lock/input/hash/extras/platform/Docker/reference refusal contracts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.001
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_service_dependency_locks.py::test_service_lock_refuses_mutated_binding[constraint-business_api]",
+      "coverage": "Offline three-service lock/input/hash/extras/platform/Docker/reference refusal contracts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.002
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_service_dependency_locks.py::test_service_lock_refuses_mutated_binding[version-admin_service]",
+      "coverage": "Offline three-service lock/input/hash/extras/platform/Docker/reference refusal contracts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.002
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_service_dependency_locks.py::test_service_lock_refuses_mutated_binding[version-ai_gateway]",
+      "coverage": "Offline three-service lock/input/hash/extras/platform/Docker/reference refusal contracts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.002
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_service_dependency_locks.py::test_service_lock_refuses_mutated_binding[version-business_api]",
+      "coverage": "Offline three-service lock/input/hash/extras/platform/Docker/reference refusal contracts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.001
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_service_dependency_locks.py::test_service_lock_refuses_mutated_binding[hash-admin_service]",
+      "coverage": "Offline three-service lock/input/hash/extras/platform/Docker/reference refusal contracts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.001
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_service_dependency_locks.py::test_service_lock_refuses_mutated_binding[hash-ai_gateway]",
+      "coverage": "Offline three-service lock/input/hash/extras/platform/Docker/reference refusal contracts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.002
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_service_dependency_locks.py::test_service_lock_refuses_mutated_binding[hash-business_api]",
+      "coverage": "Offline three-service lock/input/hash/extras/platform/Docker/reference refusal contracts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.001
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_service_dependency_locks.py::test_actual_docker_recipe_consumes_hash_lock_and_preserves_entry[admin_service]",
+      "coverage": "Offline three-service lock/input/hash/extras/platform/Docker/reference refusal contracts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.001
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_service_dependency_locks.py::test_actual_docker_recipe_consumes_hash_lock_and_preserves_entry[ai_gateway]",
+      "coverage": "Offline three-service lock/input/hash/extras/platform/Docker/reference refusal contracts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.001
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_service_dependency_locks.py::test_actual_docker_recipe_consumes_hash_lock_and_preserves_entry[business_api]",
+      "coverage": "Offline three-service lock/input/hash/extras/platform/Docker/reference refusal contracts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.001
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_service_dependency_locks.py::test_extras_and_markers_keep_linux_uvloop_and_conditional_windows_packages[admin_service]",
+      "coverage": "Offline three-service lock/input/hash/extras/platform/Docker/reference refusal contracts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.001
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_service_dependency_locks.py::test_extras_and_markers_keep_linux_uvloop_and_conditional_windows_packages[ai_gateway]",
+      "coverage": "Offline three-service lock/input/hash/extras/platform/Docker/reference refusal contracts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.001
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_service_dependency_locks.py::test_extras_and_markers_keep_linux_uvloop_and_conditional_windows_packages[business_api]",
+      "coverage": "Offline three-service lock/input/hash/extras/platform/Docker/reference refusal contracts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.001
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_service_dependency_locks.py::test_historical_runtime_reference_is_not_refreshed_for_changed_dockerfile[admin_service]",
+      "coverage": "Offline three-service lock/input/hash/extras/platform/Docker/reference refusal contracts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.002
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_service_dependency_locks.py::test_historical_runtime_reference_is_not_refreshed_for_changed_dockerfile[ai_gateway]",
+      "coverage": "Offline three-service lock/input/hash/extras/platform/Docker/reference refusal contracts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.001
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_service_dependency_locks.py::test_historical_runtime_reference_is_not_refreshed_for_changed_dockerfile[business_api]",
+      "coverage": "Offline three-service lock/input/hash/extras/platform/Docker/reference refusal contracts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.001
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product.py::test_actual_product_worker_json_and_consumer_bind_exact_role[login-]",
+      "coverage": "Real child/JSON/driver and scoped native reader paths; synthetic Windows/COM/provider facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.166
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product.py::test_actual_product_worker_json_and_consumer_bind_exact_role[login-modal]",
+      "coverage": "Real child/JSON/driver and scoped native reader paths; synthetic Windows/COM/provider facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.166
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product.py::test_actual_product_worker_json_and_consumer_bind_exact_role[splash-]",
+      "coverage": "Real child/JSON/driver and scoped native reader paths; synthetic Windows/COM/provider facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.166
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product.py::test_actual_product_worker_rejections_never_borrow_dpapi_or_fixture_shape[login-reuse]",
+      "coverage": "Real child/JSON/driver and scoped native reader paths; synthetic Windows/COM/provider facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.167
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product.py::test_actual_product_worker_rejections_never_borrow_dpapi_or_fixture_shape[login-owner]",
+      "coverage": "Real child/JSON/driver and scoped native reader paths; synthetic Windows/COM/provider facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.173
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product.py::test_actual_product_worker_rejections_never_borrow_dpapi_or_fixture_shape[login-uia-pid]",
+      "coverage": "Real child/JSON/driver and scoped native reader paths; synthetic Windows/COM/provider facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.166
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product.py::test_actual_product_worker_rejections_never_borrow_dpapi_or_fixture_shape[login-unknown-modal]",
+      "coverage": "Real child/JSON/driver and scoped native reader paths; synthetic Windows/COM/provider facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.167
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product.py::test_actual_product_worker_rejections_never_borrow_dpapi_or_fixture_shape[login-property-error]",
+      "coverage": "Real child/JSON/driver and scoped native reader paths; synthetic Windows/COM/provider facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.167
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product.py::test_actual_product_worker_rejections_never_borrow_dpapi_or_fixture_shape[login-cleanup]",
+      "coverage": "Real child/JSON/driver and scoped native reader paths; synthetic Windows/COM/provider facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.181
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product.py::test_actual_product_worker_rejections_never_borrow_dpapi_or_fixture_shape[login-extra]",
+      "coverage": "Real child/JSON/driver and scoped native reader paths; synthetic Windows/COM/provider facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.168
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product.py::test_actual_product_worker_rejections_never_borrow_dpapi_or_fixture_shape[login-missing]",
+      "coverage": "Real child/JSON/driver and scoped native reader paths; synthetic Windows/COM/provider facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.168
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product.py::test_actual_product_worker_rejections_never_borrow_dpapi_or_fixture_shape[login-type]",
+      "coverage": "Real child/JSON/driver and scoped native reader paths; synthetic Windows/COM/provider facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.167
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product.py::test_actual_product_worker_rejections_never_borrow_dpapi_or_fixture_shape[login-source]",
+      "coverage": "Real child/JSON/driver and scoped native reader paths; synthetic Windows/COM/provider facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.167
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product.py::test_actual_product_worker_rejections_never_borrow_dpapi_or_fixture_shape[login-role]",
+      "coverage": "Real child/JSON/driver and scoped native reader paths; synthetic Windows/COM/provider facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.168
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product.py::test_actual_product_worker_rejections_never_borrow_dpapi_or_fixture_shape[login-target]",
+      "coverage": "Real child/JSON/driver and scoped native reader paths; synthetic Windows/COM/provider facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.167
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product.py::test_actual_product_worker_rejections_never_borrow_dpapi_or_fixture_shape[login-native-pid]",
+      "coverage": "Real child/JSON/driver and scoped native reader paths; synthetic Windows/COM/provider facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.166
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product.py::test_actual_product_worker_rejections_never_borrow_dpapi_or_fixture_shape[splash-modal]",
+      "coverage": "Real child/JSON/driver and scoped native reader paths; synthetic Windows/COM/provider facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.168
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product.py::test_unrecognized_product_role_fails_before_child_start[probe]",
+      "coverage": "Real child/JSON/driver and scoped native reader paths; synthetic Windows/COM/provider facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.002
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product.py::test_unrecognized_product_role_fails_before_child_start[unknown]",
+      "coverage": "Real child/JSON/driver and scoped native reader paths; synthetic Windows/COM/provider facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.001
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product.py::test_unrecognized_product_role_fails_before_child_start[role2]",
+      "coverage": "Real child/JSON/driver and scoped native reader paths; synthetic Windows/COM/provider facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.001
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product.py::test_unrecognized_product_role_fails_before_child_start[True]",
+      "coverage": "Real child/JSON/driver and scoped native reader paths; synthetic Windows/COM/provider facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.002
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product.py::test_actual_child_timeout_is_reaped_and_never_accepts_partial_json",
+      "coverage": "Real child/JSON/driver and scoped native reader paths; synthetic Windows/COM/provider facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 1.007
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product.py::test_actual_product_child_progress_role_is_readonly_and_source_exact[]",
+      "coverage": "Real child/JSON/driver and scoped native reader paths; synthetic Windows/COM/provider facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.171
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product.py::test_actual_product_child_progress_role_is_readonly_and_source_exact[locale]",
+      "coverage": "Real child/JSON/driver and scoped native reader paths; synthetic Windows/COM/provider facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.167
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product.py::test_actual_product_child_progress_role_is_readonly_and_source_exact[unknown-button]",
+      "coverage": "Real child/JSON/driver and scoped native reader paths; synthetic Windows/COM/provider facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.168
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product.py::test_actual_product_child_progress_role_is_readonly_and_source_exact[extra-button]",
+      "coverage": "Real child/JSON/driver and scoped native reader paths; synthetic Windows/COM/provider facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.166
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product.py::test_actual_product_child_progress_role_is_readonly_and_source_exact[unknown-text]",
+      "coverage": "Real child/JSON/driver and scoped native reader paths; synthetic Windows/COM/provider facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.18
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product.py::test_actual_product_child_progress_role_is_readonly_and_source_exact[no-progress]",
+      "coverage": "Real child/JSON/driver and scoped native reader paths; synthetic Windows/COM/provider facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.166
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product.py::test_actual_product_child_progress_role_is_readonly_and_source_exact[body-incomplete]",
+      "coverage": "Real child/JSON/driver and scoped native reader paths; synthetic Windows/COM/provider facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.169
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product.py::test_actual_product_child_progress_role_is_readonly_and_source_exact[owner]",
+      "coverage": "Real child/JSON/driver and scoped native reader paths; synthetic Windows/COM/provider facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.168
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product.py::test_actual_product_child_progress_role_is_readonly_and_source_exact[unsupported]",
+      "coverage": "Real child/JSON/driver and scoped native reader paths; synthetic Windows/COM/provider facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.116
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product.py::test_actual_product_child_progress_role_is_readonly_and_source_exact[read-error]",
+      "coverage": "Real child/JSON/driver and scoped native reader paths; synthetic Windows/COM/provider facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.167
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product.py::test_actual_product_child_progress_role_is_readonly_and_source_exact[unsupported-cleanup]",
+      "coverage": "Real child/JSON/driver and scoped native reader paths; synthetic Windows/COM/provider facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.168
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product.py::test_actual_product_child_progress_role_is_readonly_and_source_exact[unknown-predicate]",
+      "coverage": "Real child/JSON/driver and scoped native reader paths; synthetic Windows/COM/provider facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.174
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product.py::test_actual_product_child_progress_role_is_readonly_and_source_exact[unsupported-window]",
+      "coverage": "Real child/JSON/driver and scoped native reader paths; synthetic Windows/COM/provider facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.179
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product.py::test_actual_product_child_progress_role_is_readonly_and_source_exact[titlebar]",
+      "coverage": "Real child/JSON/driver and scoped native reader paths; synthetic Windows/COM/provider facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.123
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product.py::test_actual_product_child_progress_role_is_readonly_and_source_exact[titlebar-child]",
+      "coverage": "Real child/JSON/driver and scoped native reader paths; synthetic Windows/COM/provider facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.116
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product.py::test_actual_product_child_progress_role_is_readonly_and_source_exact[titlebar-focus]",
+      "coverage": "Real child/JSON/driver and scoped native reader paths; synthetic Windows/COM/provider facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.117
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product.py::test_actual_product_child_progress_role_is_readonly_and_source_exact[titlebar-duplicate]",
+      "coverage": "Real child/JSON/driver and scoped native reader paths; synthetic Windows/COM/provider facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.118
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product.py::test_real_driver_cli_unique_control_explicit_invoke_and_effect[]",
+      "coverage": "Real child/JSON/driver and scoped native reader paths; synthetic Windows/COM/provider facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.658
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product.py::test_real_driver_cli_unique_control_explicit_invoke_and_effect[ambiguous]",
+      "coverage": "Real child/JSON/driver and scoped native reader paths; synthetic Windows/COM/provider facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.361
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product.py::test_real_driver_cli_unique_control_explicit_invoke_and_effect[pattern]",
+      "coverage": "Real child/JSON/driver and scoped native reader paths; synthetic Windows/COM/provider facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.838
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product.py::test_real_driver_cli_unique_control_explicit_invoke_and_effect[wrong-window]",
+      "coverage": "Real child/JSON/driver and scoped native reader paths; synthetic Windows/COM/provider facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.967
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product.py::test_real_driver_cli_unique_control_explicit_invoke_and_effect[timeout]",
+      "coverage": "Real child/JSON/driver and scoped native reader paths; synthetic Windows/COM/provider facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.052
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product.py::test_real_driver_cli_unique_control_explicit_invoke_and_effect[no-effect]",
+      "coverage": "Real child/JSON/driver and scoped native reader paths; synthetic Windows/COM/provider facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.512
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product.py::test_driver_requires_exact_window_and_never_global_input[11-20-inspect-args0]",
+      "coverage": "Real child/JSON/driver and scoped native reader paths; synthetic Windows/COM/provider facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.029
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product.py::test_driver_requires_exact_window_and_never_global_input[10-None-inspect-args1]",
+      "coverage": "Real child/JSON/driver and scoped native reader paths; synthetic Windows/COM/provider facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.025
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product.py::test_driver_requires_exact_window_and_never_global_input[10-20-click-args2]",
+      "coverage": "Real child/JSON/driver and scoped native reader paths; synthetic Windows/COM/provider facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.029
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product.py::test_driver_requires_exact_window_and_never_global_input[10-20-invoke-args3]",
+      "coverage": "Real child/JSON/driver and scoped native reader paths; synthetic Windows/COM/provider facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.028
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product.py::test_driver_requires_exact_window_and_never_global_input[10-20-invoke-args4]",
+      "coverage": "Real child/JSON/driver and scoped native reader paths; synthetic Windows/COM/provider facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.027
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product.py::test_scope_scalar_policy_rejects_real_predicates_without_background_body_contract[None]",
+      "coverage": "Real child/JSON/driver and scoped native reader paths; synthetic Windows/COM/provider facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.001
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product.py::test_scope_scalar_policy_rejects_real_predicates_without_background_body_contract[background]",
+      "coverage": "Real child/JSON/driver and scoped native reader paths; synthetic Windows/COM/provider facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.0
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product.py::test_scope_scalar_policy_rejects_real_predicates_without_background_body_contract[owner]",
+      "coverage": "Real child/JSON/driver and scoped native reader paths; synthetic Windows/COM/provider facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.0
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product.py::test_scope_scalar_policy_rejects_real_predicates_without_background_body_contract[popup]",
+      "coverage": "Real child/JSON/driver and scoped native reader paths; synthetic Windows/COM/provider facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.0
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product.py::test_scope_scalar_policy_rejects_real_predicates_without_background_body_contract[foreign-link]",
+      "coverage": "Real child/JSON/driver and scoped native reader paths; synthetic Windows/COM/provider facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.0
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product.py::test_scope_scalar_policy_rejects_real_predicates_without_background_body_contract[hidden-owner]",
+      "coverage": "Real child/JSON/driver and scoped native reader paths; synthetic Windows/COM/provider facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.0
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product.py::test_scope_scalar_policy_rejects_real_predicates_without_background_body_contract[disabled]",
+      "coverage": "Real child/JSON/driver and scoped native reader paths; synthetic Windows/COM/provider facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.0
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product.py::test_scope_scalar_policy_rejects_real_predicates_without_background_body_contract[security]",
+      "coverage": "Real child/JSON/driver and scoped native reader paths; synthetic Windows/COM/provider facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.0
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product.py::test_scope_scalar_policy_rejects_real_predicates_without_background_body_contract[missing]",
+      "coverage": "Real child/JSON/driver and scoped native reader paths; synthetic Windows/COM/provider facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.0
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product.py::test_snapshot_reads_native_links_and_rejects_unresolved_owners_without_background_uia[]",
+      "coverage": "Real child/JSON/driver and scoped native reader paths; synthetic Windows/COM/provider facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.044
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product.py::test_snapshot_reads_native_links_and_rejects_unresolved_owners_without_background_uia[hidden-owner]",
+      "coverage": "Real child/JSON/driver and scoped native reader paths; synthetic Windows/COM/provider facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.027
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product.py::test_snapshot_reads_native_links_and_rejects_unresolved_owners_without_background_uia[link-read-failed]",
+      "coverage": "Real child/JSON/driver and scoped native reader paths; synthetic Windows/COM/provider facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.029
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product.py::test_snapshot_reads_native_links_and_rejects_unresolved_owners_without_background_uia[desktop-change]",
+      "coverage": "Real child/JSON/driver and scoped native reader paths; synthetic Windows/COM/provider facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.026
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product.py::test_old_intake_and_wrong_product_source_cannot_enter_new_native_scope",
+      "coverage": "Real child/JSON/driver and scoped native reader paths; synthetic Windows/COM/provider facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.001
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product.py::test_current_unbound_and_expired_inputs_start_no_native_product",
+      "coverage": "Real child/JSON/driver and scoped native reader paths; synthetic Windows/COM/provider facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.001
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product.py::test_bind_subsecond_deadline_starts_zero_children",
+      "coverage": "Real child/JSON/driver and scoped native reader paths; synthetic Windows/COM/provider facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.029
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product.py::test_bind_actual_json_success_after_caller_budget_is_not_accepted",
+      "coverage": "Real child/JSON/driver and scoped native reader paths; synthetic Windows/COM/provider facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.197
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product.py::test_driver_held_generation_cannot_be_reused_after_actual_read[pid]",
+      "coverage": "Real child/JSON/driver and scoped native reader paths; synthetic Windows/COM/provider facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.199
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product.py::test_driver_held_generation_cannot_be_reused_after_actual_read[creation]",
+      "coverage": "Real child/JSON/driver and scoped native reader paths; synthetic Windows/COM/provider facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.19
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product.py::test_tool_change_after_actual_cli_output_cannot_be_accepted",
+      "coverage": "Real child/JSON/driver and scoped native reader paths; synthetic Windows/COM/provider facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.246
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product.py::test_owned_summary_cannot_claim_success_without_all_stages_and_natural_cleanup",
+      "coverage": "Real child/JSON/driver and scoped native reader paths; synthetic Windows/COM/provider facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.003
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product.py::test_progress_real_native_window_com_reader_and_descendant_policy[focused-ok]",
+      "coverage": "Real child/JSON/driver and scoped native reader paths; synthetic Windows/COM/provider facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.118
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product.py::test_progress_real_native_window_com_reader_and_descendant_policy[canonical]",
+      "coverage": "Real child/JSON/driver and scoped native reader paths; synthetic Windows/COM/provider facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.003
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product.py::test_progress_real_native_window_com_reader_and_descendant_policy[titlebar]",
+      "coverage": "Real child/JSON/driver and scoped native reader paths; synthetic Windows/COM/provider facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.003
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product.py::test_progress_real_native_window_com_reader_and_descendant_policy[focused-unknown]",
+      "coverage": "Real child/JSON/driver and scoped native reader paths; synthetic Windows/COM/provider facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.003
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product.py::test_progress_real_native_window_com_reader_and_descendant_policy[real-error]",
+      "coverage": "Real child/JSON/driver and scoped native reader paths; synthetic Windows/COM/provider facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.003
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product.py::test_progress_real_native_window_com_reader_and_descendant_policy[cleanup-error]",
+      "coverage": "Real child/JSON/driver and scoped native reader paths; synthetic Windows/COM/provider facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.002
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product.py::test_progress_real_native_window_com_reader_and_descendant_policy[real-modal]",
+      "coverage": "Real child/JSON/driver and scoped native reader paths; synthetic Windows/COM/provider facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.002
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product.py::test_progress_real_native_window_com_reader_and_descendant_policy[root-unsupported]",
+      "coverage": "Real child/JSON/driver and scoped native reader paths; synthetic Windows/COM/provider facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.003
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product_activation.py::test_actual_cli_intake_driver_json_and_fourteen_stage_total[]",
+      "coverage": "Real intake/CLI/driver/JSON/fourteen-stage result and owned loopback; synthetic Windows/PE/process facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "failed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 1.283
+        },
+        {
+          "batch": "interrupted-loopback",
+          "status": "pass-marker-only/incomplete-report",
+          "report": "loopback-composition.log",
+          "batch_exit_code": 124,
+          "single_node_process_exit_code": null,
+          "complete_junit_testcase": false,
+          "eligible_for_final_pass": false
+        },
+        {
+          "batch": "thirteen-only-completion",
+          "status": "passed",
+          "report": "completion-13-00.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 0,
+          "single_node_process_exit_code": 0,
+          "seconds": 15.993
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "completion-13-00.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product_activation.py::test_actual_cli_intake_driver_json_and_fourteen_stage_total[absent-progress]",
+      "coverage": "Real intake/CLI/driver/JSON/fourteen-stage result and owned loopback; synthetic Windows/PE/process facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "failed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.945
+        },
+        {
+          "batch": "interrupted-loopback",
+          "status": "pass-marker-only/incomplete-report",
+          "report": "loopback-composition.log",
+          "batch_exit_code": 124,
+          "single_node_process_exit_code": null,
+          "complete_junit_testcase": false,
+          "eligible_for_final_pass": false
+        },
+        {
+          "batch": "thirteen-only-completion",
+          "status": "passed",
+          "report": "completion-13-01.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 0,
+          "single_node_process_exit_code": 0,
+          "seconds": 19.884
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "completion-13-01.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product_activation.py::test_actual_cli_intake_driver_json_and_fourteen_stage_total[unknown-dialog]",
+      "coverage": "Real intake/CLI/driver/JSON/fourteen-stage result and owned loopback; synthetic Windows/PE/process facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.909
+        },
+        {
+          "batch": "interrupted-loopback",
+          "status": "pass-marker-only/incomplete-report",
+          "report": "loopback-composition.log",
+          "batch_exit_code": 124,
+          "single_node_process_exit_code": null,
+          "complete_junit_testcase": false,
+          "eligible_for_final_pass": false
+        },
+        {
+          "batch": "thirteen-only-completion",
+          "status": "passed",
+          "report": "completion-13-02.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 0,
+          "single_node_process_exit_code": 0,
+          "seconds": 13.249
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "completion-13-02.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product_activation.py::test_actual_cli_intake_driver_json_and_fourteen_stage_total[missing-restart]",
+      "coverage": "Real intake/CLI/driver/JSON/fourteen-stage result and owned loopback; synthetic Windows/PE/process facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 1.088
+        },
+        {
+          "batch": "interrupted-loopback",
+          "status": "pass-marker-only/incomplete-report",
+          "report": "loopback-composition.log",
+          "batch_exit_code": 124,
+          "single_node_process_exit_code": null,
+          "complete_junit_testcase": false,
+          "eligible_for_final_pass": false
+        },
+        {
+          "batch": "thirteen-only-completion",
+          "status": "passed",
+          "report": "completion-13-03.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 0,
+          "single_node_process_exit_code": 0,
+          "seconds": 13.29
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "completion-13-03.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product_activation.py::test_actual_cli_intake_driver_json_and_fourteen_stage_total[forced-cleanup]",
+      "coverage": "Real intake/CLI/driver/JSON/fourteen-stage result and owned loopback; synthetic Windows/PE/process facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.918
+        },
+        {
+          "batch": "interrupted-loopback",
+          "status": "pass-marker-only/incomplete-report",
+          "report": "loopback-composition.log",
+          "batch_exit_code": 124,
+          "single_node_process_exit_code": null,
+          "complete_junit_testcase": false,
+          "eligible_for_final_pass": false
+        },
+        {
+          "batch": "thirteen-only-completion",
+          "status": "passed",
+          "report": "completion-13-04.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 0,
+          "single_node_process_exit_code": 0,
+          "seconds": 2.833
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "completion-13-04.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product_activation.py::test_actual_cli_intake_driver_json_and_fourteen_stage_total[wrong-pid]",
+      "coverage": "Real intake/CLI/driver/JSON/fourteen-stage result and owned loopback; synthetic Windows/PE/process facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.898
+        },
+        {
+          "batch": "interrupted-loopback",
+          "status": "pass-marker-only/incomplete-report",
+          "report": "loopback-composition.log",
+          "batch_exit_code": 124,
+          "single_node_process_exit_code": null,
+          "complete_junit_testcase": false,
+          "eligible_for_final_pass": false
+        },
+        {
+          "batch": "thirteen-only-completion",
+          "status": "passed",
+          "report": "completion-13-05.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 0,
+          "single_node_process_exit_code": 0,
+          "seconds": 1.003
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "completion-13-05.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product_activation.py::test_actual_cli_intake_driver_json_and_fourteen_stage_total[ambiguous]",
+      "coverage": "Real intake/CLI/driver/JSON/fourteen-stage result and owned loopback; synthetic Windows/PE/process facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.867
+        },
+        {
+          "batch": "interrupted-loopback",
+          "status": "pass-marker-only/incomplete-report",
+          "report": "loopback-composition.log",
+          "batch_exit_code": 124,
+          "single_node_process_exit_code": null,
+          "complete_junit_testcase": false,
+          "eligible_for_final_pass": false
+        },
+        {
+          "batch": "thirteen-only-completion",
+          "status": "passed",
+          "report": "completion-13-06.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 0,
+          "single_node_process_exit_code": 0,
+          "seconds": 8.688
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "completion-13-06.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product_activation.py::test_actual_cli_intake_driver_json_and_fourteen_stage_total[pattern]",
+      "coverage": "Real intake/CLI/driver/JSON/fourteen-stage result and owned loopback; synthetic Windows/PE/process facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 1.065
+        },
+        {
+          "batch": "interrupted-loopback",
+          "status": "pass-marker-only/incomplete-report",
+          "report": "loopback-composition.log",
+          "batch_exit_code": 124,
+          "single_node_process_exit_code": null,
+          "complete_junit_testcase": false,
+          "eligible_for_final_pass": false
+        },
+        {
+          "batch": "thirteen-only-completion",
+          "status": "passed",
+          "report": "completion-13-07.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 0,
+          "single_node_process_exit_code": 0,
+          "seconds": 8.762
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "completion-13-07.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product_activation.py::test_actual_cli_intake_driver_json_and_fourteen_stage_total[no-effect]",
+      "coverage": "Real intake/CLI/driver/JSON/fourteen-stage result and owned loopback; synthetic Windows/PE/process facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.951
+        },
+        {
+          "batch": "interrupted-loopback",
+          "status": "pass-marker-only/incomplete-report",
+          "report": "loopback-composition.log",
+          "batch_exit_code": 124,
+          "single_node_process_exit_code": null,
+          "complete_junit_testcase": false,
+          "eligible_for_final_pass": false
+        },
+        {
+          "batch": "thirteen-only-completion",
+          "status": "passed",
+          "report": "completion-13-08.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 0,
+          "single_node_process_exit_code": 0,
+          "seconds": 14.466
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "completion-13-08.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product_activation.py::test_actual_cli_intake_driver_json_and_fourteen_stage_total[overlapping-grandchild]",
+      "coverage": "Real intake/CLI/driver/JSON/fourteen-stage result and owned loopback; synthetic Windows/PE/process facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "failed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.897
+        },
+        {
+          "batch": "interrupted-loopback",
+          "status": "pass-marker-only/incomplete-report",
+          "report": "loopback-composition.log",
+          "batch_exit_code": 124,
+          "single_node_process_exit_code": null,
+          "complete_junit_testcase": false,
+          "eligible_for_final_pass": false
+        },
+        {
+          "batch": "thirteen-only-completion",
+          "status": "passed",
+          "report": "completion-13-09.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 0,
+          "single_node_process_exit_code": 0,
+          "seconds": 11.992
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "completion-13-09.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product_activation.py::test_actual_cli_intake_driver_json_and_fourteen_stage_total[hooks-overlap]",
+      "coverage": "Real intake/CLI/driver/JSON/fourteen-stage result and owned loopback; synthetic Windows/PE/process facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "failed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.861
+        },
+        {
+          "batch": "interrupted-loopback",
+          "status": "pass-marker-only/incomplete-report",
+          "report": "loopback-composition.log",
+          "batch_exit_code": 124,
+          "single_node_process_exit_code": null,
+          "complete_junit_testcase": false,
+          "eligible_for_final_pass": false
+        },
+        {
+          "batch": "thirteen-only-completion",
+          "status": "passed",
+          "report": "completion-13-10.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 0,
+          "single_node_process_exit_code": 0,
+          "seconds": 17.335
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "completion-13-10.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product_activation.py::test_actual_cli_intake_driver_json_and_fourteen_stage_total[hook-bad-argv]",
+      "coverage": "Real intake/CLI/driver/JSON/fourteen-stage result and owned loopback; synthetic Windows/PE/process facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.949
+        },
+        {
+          "batch": "interrupted-loopback",
+          "status": "pass-marker-only/incomplete-report",
+          "report": "loopback-composition.log",
+          "batch_exit_code": 124,
+          "single_node_process_exit_code": null,
+          "complete_junit_testcase": false,
+          "eligible_for_final_pass": false
+        },
+        {
+          "batch": "thirteen-only-completion",
+          "status": "passed",
+          "report": "completion-13-11.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 0,
+          "single_node_process_exit_code": 0,
+          "seconds": 13.105
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "completion-13-11.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product_activation.py::test_actual_cli_intake_driver_json_and_fourteen_stage_total[hook-bad-parent]",
+      "coverage": "Real intake/CLI/driver/JSON/fourteen-stage result and owned loopback; synthetic Windows/PE/process facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.868
+        },
+        {
+          "batch": "interrupted-loopback",
+          "status": "pass-marker-only/incomplete-report",
+          "report": "loopback-composition.log",
+          "batch_exit_code": 124,
+          "single_node_process_exit_code": null,
+          "complete_junit_testcase": false,
+          "eligible_for_final_pass": false
+        },
+        {
+          "batch": "thirteen-only-completion",
+          "status": "passed",
+          "report": "completion-13-12.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 0,
+          "single_node_process_exit_code": 0,
+          "seconds": 13.399
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "completion-13-12.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product_activation.py::test_actual_cli_intake_driver_json_and_fourteen_stage_total[hook-bad-source]",
+      "coverage": "Real intake/CLI/driver/JSON/fourteen-stage result and owned loopback; synthetic Windows/PE/process facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.803
+        },
+        {
+          "batch": "interrupted-loopback",
+          "status": "unreported/not-completed",
+          "report": "loopback-partial.json",
+          "batch_exit_code": 124,
+          "single_node_process_exit_code": null,
+          "complete_junit_testcase": false,
+          "execution_state": "unknown; no complete per-node report",
+          "eligible_for_final_pass": false
+        },
+        {
+          "batch": "remaining-fifteen",
+          "status": "passed",
+          "report": "loopback-remaining.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 0,
+          "single_node_process_exit_code": null,
+          "seconds": 14.656
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "loopback-remaining.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product_activation.py::test_actual_cli_intake_driver_json_and_fourteen_stage_total[hook-extra-owner]",
+      "coverage": "Real intake/CLI/driver/JSON/fourteen-stage result and owned loopback; synthetic Windows/PE/process facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.842
+        },
+        {
+          "batch": "interrupted-loopback",
+          "status": "unreported/not-completed",
+          "report": "loopback-partial.json",
+          "batch_exit_code": 124,
+          "single_node_process_exit_code": null,
+          "complete_junit_testcase": false,
+          "execution_state": "unknown; no complete per-node report",
+          "eligible_for_final_pass": false
+        },
+        {
+          "batch": "remaining-fifteen",
+          "status": "passed",
+          "report": "loopback-remaining.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 0,
+          "single_node_process_exit_code": null,
+          "seconds": 13.619
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "loopback-remaining.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product_activation.py::test_actual_cli_intake_driver_json_and_fourteen_stage_total[hook-timeout]",
+      "coverage": "Real intake/CLI/driver/JSON/fourteen-stage result and owned loopback; synthetic Windows/PE/process facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.814
+        },
+        {
+          "batch": "interrupted-loopback",
+          "status": "unreported/not-completed",
+          "report": "loopback-partial.json",
+          "batch_exit_code": 124,
+          "single_node_process_exit_code": null,
+          "complete_junit_testcase": false,
+          "execution_state": "unknown; no complete per-node report",
+          "eligible_for_final_pass": false
+        },
+        {
+          "batch": "remaining-fifteen",
+          "status": "passed",
+          "report": "loopback-remaining.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 0,
+          "single_node_process_exit_code": null,
+          "seconds": 10.988
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "loopback-remaining.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product_activation.py::test_actual_cli_intake_driver_json_and_fourteen_stage_total[hook-nonzero]",
+      "coverage": "Real intake/CLI/driver/JSON/fourteen-stage result and owned loopback; synthetic Windows/PE/process facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.851
+        },
+        {
+          "batch": "interrupted-loopback",
+          "status": "unreported/not-completed",
+          "report": "loopback-partial.json",
+          "batch_exit_code": 124,
+          "single_node_process_exit_code": null,
+          "complete_junit_testcase": false,
+          "execution_state": "unknown; no complete per-node report",
+          "eligible_for_final_pass": false
+        },
+        {
+          "batch": "remaining-fifteen",
+          "status": "passed",
+          "report": "loopback-remaining.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 0,
+          "single_node_process_exit_code": null,
+          "seconds": 10.891
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "loopback-remaining.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product_activation.py::test_actual_cli_intake_driver_json_and_fourteen_stage_total[restart-overlap]",
+      "coverage": "Real intake/CLI/driver/JSON/fourteen-stage result and owned loopback; synthetic Windows/PE/process facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "failed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.887
+        },
+        {
+          "batch": "interrupted-loopback",
+          "status": "unreported/not-completed",
+          "report": "loopback-partial.json",
+          "batch_exit_code": 124,
+          "single_node_process_exit_code": null,
+          "complete_junit_testcase": false,
+          "execution_state": "unknown; no complete per-node report",
+          "eligible_for_final_pass": false
+        },
+        {
+          "batch": "remaining-fifteen",
+          "status": "passed",
+          "report": "loopback-remaining.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 0,
+          "single_node_process_exit_code": null,
+          "seconds": 14.884
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "loopback-remaining.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product_activation.py::test_actual_cli_intake_driver_json_and_fourteen_stage_total[overlap-bad-argv]",
+      "coverage": "Real intake/CLI/driver/JSON/fourteen-stage result and owned loopback; synthetic Windows/PE/process facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.95
+        },
+        {
+          "batch": "interrupted-loopback",
+          "status": "unreported/not-completed",
+          "report": "loopback-partial.json",
+          "batch_exit_code": 124,
+          "single_node_process_exit_code": null,
+          "complete_junit_testcase": false,
+          "execution_state": "unknown; no complete per-node report",
+          "eligible_for_final_pass": false
+        },
+        {
+          "batch": "remaining-fifteen",
+          "status": "passed",
+          "report": "loopback-remaining.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 0,
+          "single_node_process_exit_code": null,
+          "seconds": 11.762
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "loopback-remaining.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product_activation.py::test_actual_cli_intake_driver_json_and_fourteen_stage_total[overlap-bad-parent]",
+      "coverage": "Real intake/CLI/driver/JSON/fourteen-stage result and owned loopback; synthetic Windows/PE/process facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.871
+        },
+        {
+          "batch": "interrupted-loopback",
+          "status": "unreported/not-completed",
+          "report": "loopback-partial.json",
+          "batch_exit_code": 124,
+          "single_node_process_exit_code": null,
+          "complete_junit_testcase": false,
+          "execution_state": "unknown; no complete per-node report",
+          "eligible_for_final_pass": false
+        },
+        {
+          "batch": "remaining-fifteen",
+          "status": "passed",
+          "report": "loopback-remaining.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 0,
+          "single_node_process_exit_code": null,
+          "seconds": 11.519
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "loopback-remaining.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product_activation.py::test_actual_cli_intake_driver_json_and_fourteen_stage_total[overlap-extra-owner]",
+      "coverage": "Real intake/CLI/driver/JSON/fourteen-stage result and owned loopback; synthetic Windows/PE/process facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.856
+        },
+        {
+          "batch": "interrupted-loopback",
+          "status": "unreported/not-completed",
+          "report": "loopback-partial.json",
+          "batch_exit_code": 124,
+          "single_node_process_exit_code": null,
+          "complete_junit_testcase": false,
+          "execution_state": "unknown; no complete per-node report",
+          "eligible_for_final_pass": false
+        },
+        {
+          "batch": "remaining-fifteen",
+          "status": "passed",
+          "report": "loopback-remaining.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 0,
+          "single_node_process_exit_code": null,
+          "seconds": 11.539
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "loopback-remaining.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product_activation.py::test_actual_cli_intake_driver_json_and_fourteen_stage_total[overlap-timeout]",
+      "coverage": "Real intake/CLI/driver/JSON/fourteen-stage result and owned loopback; synthetic Windows/PE/process facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.859
+        },
+        {
+          "batch": "interrupted-loopback",
+          "status": "unreported/not-completed",
+          "report": "loopback-partial.json",
+          "batch_exit_code": 124,
+          "single_node_process_exit_code": null,
+          "complete_junit_testcase": false,
+          "execution_state": "unknown; no complete per-node report",
+          "eligible_for_final_pass": false
+        },
+        {
+          "batch": "remaining-fifteen",
+          "status": "passed",
+          "report": "loopback-remaining.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 0,
+          "single_node_process_exit_code": null,
+          "seconds": 11.636
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "loopback-remaining.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product_activation.py::test_actual_cli_intake_driver_json_and_fourteen_stage_total[hook-splash]",
+      "coverage": "Real intake/CLI/driver/JSON/fourteen-stage result and owned loopback; synthetic Windows/PE/process facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "failed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 1.004
+        },
+        {
+          "batch": "interrupted-loopback",
+          "status": "unreported/not-completed",
+          "report": "loopback-partial.json",
+          "batch_exit_code": 124,
+          "single_node_process_exit_code": null,
+          "complete_junit_testcase": false,
+          "execution_state": "unknown; no complete per-node report",
+          "eligible_for_final_pass": false
+        },
+        {
+          "batch": "remaining-fifteen",
+          "status": "passed",
+          "report": "loopback-remaining.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 0,
+          "single_node_process_exit_code": null,
+          "seconds": 15.835
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "loopback-remaining.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product_activation.py::test_actual_cli_intake_driver_json_and_fourteen_stage_total[hook-extra-splash]",
+      "coverage": "Real intake/CLI/driver/JSON/fourteen-stage result and owned loopback; synthetic Windows/PE/process facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 1.101
+        },
+        {
+          "batch": "interrupted-loopback",
+          "status": "unreported/not-completed",
+          "report": "loopback-partial.json",
+          "batch_exit_code": 124,
+          "single_node_process_exit_code": null,
+          "complete_junit_testcase": false,
+          "execution_state": "unknown; no complete per-node report",
+          "eligible_for_final_pass": false
+        },
+        {
+          "batch": "remaining-fifteen",
+          "status": "passed",
+          "report": "loopback-remaining.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 0,
+          "single_node_process_exit_code": null,
+          "seconds": 1.002
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "loopback-remaining.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product_activation.py::test_actual_cli_intake_driver_json_and_fourteen_stage_total[hook-late-read]",
+      "coverage": "Real intake/CLI/driver/JSON/fourteen-stage result and owned loopback; synthetic Windows/PE/process facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.952
+        },
+        {
+          "batch": "interrupted-loopback",
+          "status": "unreported/not-completed",
+          "report": "loopback-partial.json",
+          "batch_exit_code": 124,
+          "single_node_process_exit_code": null,
+          "complete_junit_testcase": false,
+          "execution_state": "unknown; no complete per-node report",
+          "eligible_for_final_pass": false
+        },
+        {
+          "batch": "remaining-fifteen",
+          "status": "passed",
+          "report": "loopback-remaining.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 0,
+          "single_node_process_exit_code": null,
+          "seconds": 11.749
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "loopback-remaining.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product_activation.py::test_actual_cli_intake_driver_json_and_fourteen_stage_total[overlap-late-read]",
+      "coverage": "Real intake/CLI/driver/JSON/fourteen-stage result and owned loopback; synthetic Windows/PE/process facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 1.042
+        },
+        {
+          "batch": "interrupted-loopback",
+          "status": "unreported/not-completed",
+          "report": "loopback-partial.json",
+          "batch_exit_code": 124,
+          "single_node_process_exit_code": null,
+          "complete_junit_testcase": false,
+          "execution_state": "unknown; no complete per-node report",
+          "eligible_for_final_pass": false
+        },
+        {
+          "batch": "remaining-fifteen",
+          "status": "passed",
+          "report": "loopback-remaining.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 0,
+          "single_node_process_exit_code": null,
+          "seconds": 11.641
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "loopback-remaining.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product_activation.py::test_actual_cli_intake_driver_json_and_fourteen_stage_total[progress-extra-root]",
+      "coverage": "Real intake/CLI/driver/JSON/fourteen-stage result and owned loopback; synthetic Windows/PE/process facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.864
+        },
+        {
+          "batch": "interrupted-loopback",
+          "status": "unreported/not-completed",
+          "report": "loopback-partial.json",
+          "batch_exit_code": 124,
+          "single_node_process_exit_code": null,
+          "complete_junit_testcase": false,
+          "execution_state": "unknown; no complete per-node report",
+          "eligible_for_final_pass": false
+        },
+        {
+          "batch": "remaining-fifteen",
+          "status": "passed",
+          "report": "loopback-remaining.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 0,
+          "single_node_process_exit_code": null,
+          "seconds": 0.965
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "loopback-remaining.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product_activation.py::test_actual_cli_intake_driver_json_and_fourteen_stage_total[progress-root-swap]",
+      "coverage": "Real intake/CLI/driver/JSON/fourteen-stage result and owned loopback; synthetic Windows/PE/process facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.907
+        },
+        {
+          "batch": "interrupted-loopback",
+          "status": "unreported/not-completed",
+          "report": "loopback-partial.json",
+          "batch_exit_code": 124,
+          "single_node_process_exit_code": null,
+          "complete_junit_testcase": false,
+          "execution_state": "unknown; no complete per-node report",
+          "eligible_for_final_pass": false
+        },
+        {
+          "batch": "remaining-fifteen",
+          "status": "passed",
+          "report": "loopback-remaining.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 0,
+          "single_node_process_exit_code": null,
+          "seconds": 1.061
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "loopback-remaining.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product_activation.py::test_trusted_controls_cannot_be_replaced_by_caller[sha]",
+      "coverage": "Real intake/CLI/driver/JSON/fourteen-stage result and owned loopback; synthetic Windows/PE/process facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.037
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product_activation.py::test_trusted_controls_cannot_be_replaced_by_caller[source]",
+      "coverage": "Real intake/CLI/driver/JSON/fourteen-stage result and owned loopback; synthetic Windows/PE/process facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.046
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product_activation.py::test_trusted_controls_cannot_be_replaced_by_caller[bytes]",
+      "coverage": "Real intake/CLI/driver/JSON/fourteen-stage result and owned loopback; synthetic Windows/PE/process facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.058
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product_activation.py::test_trusted_controls_cannot_be_replaced_by_caller[missing-proof]",
+      "coverage": "Real intake/CLI/driver/JSON/fourteen-stage result and owned loopback; synthetic Windows/PE/process facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.073
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product_activation.py::test_trusted_controls_cannot_be_replaced_by_caller[proof-drift]",
+      "coverage": "Real intake/CLI/driver/JSON/fourteen-stage result and owned loopback; synthetic Windows/PE/process facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.071
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product_activation.py::test_trusted_controls_cannot_be_replaced_by_caller[arbitrary-path]",
+      "coverage": "Real intake/CLI/driver/JSON/fourteen-stage result and owned loopback; synthetic Windows/PE/process facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.069
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product_activation.py::test_trusted_controls_cannot_be_replaced_by_caller[dirty]",
+      "coverage": "Real intake/CLI/driver/JSON/fourteen-stage result and owned loopback; synthetic Windows/PE/process facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.068
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product_activation.py::test_production_controls_provider_reads_only_fixed_workflow_literals[]",
+      "coverage": "Real intake/CLI/driver/JSON/fourteen-stage result and owned loopback; synthetic Windows/PE/process facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.022
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product_activation.py::test_production_controls_provider_reads_only_fixed_workflow_literals[inputs]",
+      "coverage": "Real intake/CLI/driver/JSON/fourteen-stage result and owned loopback; synthetic Windows/PE/process facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.034
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product_activation.py::test_production_controls_provider_reads_only_fixed_workflow_literals[event]",
+      "coverage": "Real intake/CLI/driver/JSON/fourteen-stage result and owned loopback; synthetic Windows/PE/process facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.018
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product_activation.py::test_production_controls_provider_reads_only_fixed_workflow_literals[actor]",
+      "coverage": "Real intake/CLI/driver/JSON/fourteen-stage result and owned loopback; synthetic Windows/PE/process facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.019
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product_activation.py::test_production_controls_provider_reads_only_fixed_workflow_literals[sha]",
+      "coverage": "Real intake/CLI/driver/JSON/fourteen-stage result and owned loopback; synthetic Windows/PE/process facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.016
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product_activation.py::test_production_controls_provider_reads_only_fixed_workflow_literals[missing]",
+      "coverage": "Real intake/CLI/driver/JSON/fourteen-stage result and owned loopback; synthetic Windows/PE/process facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.02
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product_activation.py::test_owned_summary_rejects_nonproducer_progress_shape[control_type_id-50000]",
+      "coverage": "Real intake/CLI/driver/JSON/fourteen-stage result and owned loopback; synthetic Windows/PE/process facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.001
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product_activation.py::test_owned_summary_rejects_nonproducer_progress_shape[window_pattern-False]",
+      "coverage": "Real intake/CLI/driver/JSON/fourteen-stage result and owned loopback; synthetic Windows/PE/process facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.001
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product_activation.py::test_owned_summary_rejects_nonproducer_progress_shape[window_pattern-None]",
+      "coverage": "Real intake/CLI/driver/JSON/fourteen-stage result and owned loopback; synthetic Windows/PE/process facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.001
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product_activation.py::test_owned_summary_rejects_nonproducer_progress_shape[is_modal-True]",
+      "coverage": "Real intake/CLI/driver/JSON/fourteen-stage result and owned loopback; synthetic Windows/PE/process facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.001
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product_activation.py::test_owned_summary_rejects_nonproducer_progress_shape[is_dialog-False]",
+      "coverage": "Real intake/CLI/driver/JSON/fourteen-stage result and owned loopback; synthetic Windows/PE/process facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.001
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product_activation.py::test_missing_production_controls_has_fixed_public_code",
+      "coverage": "Real intake/CLI/driver/JSON/fourteen-stage result and owned loopback; synthetic Windows/PE/process facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.0
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product_activation.py::test_input_failure_code_projects_only_exact_safe_strings[code0]",
+      "coverage": "Real intake/CLI/driver/JSON/fourteen-stage result and owned loopback; synthetic Windows/PE/process facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.0
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product_activation.py::test_input_failure_code_projects_only_exact_safe_strings[code1]",
+      "coverage": "Real intake/CLI/driver/JSON/fourteen-stage result and owned loopback; synthetic Windows/PE/process facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.001
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product_activation.py::test_input_failure_code_projects_only_exact_safe_strings[True]",
+      "coverage": "Real intake/CLI/driver/JSON/fourteen-stage result and owned loopback; synthetic Windows/PE/process facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.0
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product_activation.py::test_input_failure_code_projects_only_exact_safe_strings[None]",
+      "coverage": "Real intake/CLI/driver/JSON/fourteen-stage result and owned loopback; synthetic Windows/PE/process facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.0
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product_activation.py::test_input_failure_code_projects_only_exact_safe_strings[private path SID API body]",
+      "coverage": "Real intake/CLI/driver/JSON/fourteen-stage result and owned loopback; synthetic Windows/PE/process facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.0
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product_activation.py::test_input_failure_code_projects_only_exact_safe_strings[controls-required]",
+      "coverage": "Real intake/CLI/driver/JSON/fourteen-stage result and owned loopback; synthetic Windows/PE/process facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.0
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product_activation.py::test_unknown_refusal_subclass_never_evaluates_untrusted_property",
+      "coverage": "Real intake/CLI/driver/JSON/fourteen-stage result and owned loopback; synthetic Windows/PE/process facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.0
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product_activation.py::test_failure_projection_never_calls_dict_subclass_get",
+      "coverage": "Real intake/CLI/driver/JSON/fourteen-stage result and owned loopback; synthetic Windows/PE/process facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.0
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product_activation.py::test_owned_interpreter_actual_pip_child_gate[pass]",
+      "coverage": "Real intake/CLI/driver/JSON/fourteen-stage result and owned loopback; synthetic Windows/PE/process facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.017
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product_activation.py::test_owned_interpreter_actual_pip_child_gate[missing-module]",
+      "coverage": "Real intake/CLI/driver/JSON/fourteen-stage result and owned loopback; synthetic Windows/PE/process facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.001
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product_activation.py::test_owned_interpreter_actual_pip_child_gate[module-version]",
+      "coverage": "Real intake/CLI/driver/JSON/fourteen-stage result and owned loopback; synthetic Windows/PE/process facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.001
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product_activation.py::test_owned_interpreter_actual_pip_child_gate[distribution-version]",
+      "coverage": "Real intake/CLI/driver/JSON/fourteen-stage result and owned loopback; synthetic Windows/PE/process facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.001
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product_activation.py::test_owned_interpreter_actual_pip_child_gate[pip-failed]",
+      "coverage": "Real intake/CLI/driver/JSON/fourteen-stage result and owned loopback; synthetic Windows/PE/process facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.017
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product_activation.py::test_owned_interpreter_actual_pip_child_gate[pip-timeout]",
+      "coverage": "Real intake/CLI/driver/JSON/fourteen-stage result and owned loopback; synthetic Windows/PE/process facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.102
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product_activation.py::test_owned_interpreter_actual_pip_child_gate[final-budget]",
+      "coverage": "Real intake/CLI/driver/JSON/fourteen-stage result and owned loopback; synthetic Windows/PE/process facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.019
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_owned_product_activation.py::test_owned_interpreter_actual_pip_child_gate[unknown]",
+      "coverage": "Real intake/CLI/driver/JSON/fourteen-stage result and owned loopback; synthetic Windows/PE/process facts",
+      "attempts": [
+        {
+          "batch": "initial-default-socket",
+          "status": "passed",
+          "report": "locks-owned-activation.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 1,
+          "single_node_process_exit_code": null,
+          "seconds": 0.003
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "locks-owned-activation.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_payload_functional.py::test_owned_scope_reuses_matrix_and_rejects_missing_terminals[None]",
+      "coverage": "Selected historical full/shipping-observation and owned-product routing; synthetic lifecycle facts",
+      "attempts": [
+        {
+          "batch": "selected-payload-routes",
+          "status": "passed",
+          "report": "payload-routes.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 0,
+          "single_node_process_exit_code": null,
+          "seconds": 0.189
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "payload-routes.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_payload_functional.py::test_owned_scope_reuses_matrix_and_rejects_missing_terminals[progress]",
+      "coverage": "Selected historical full/shipping-observation and owned-product routing; synthetic lifecycle facts",
+      "attempts": [
+        {
+          "batch": "selected-payload-routes",
+          "status": "passed",
+          "report": "payload-routes.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 0,
+          "single_node_process_exit_code": null,
+          "seconds": 0.092
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "payload-routes.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_payload_functional.py::test_owned_scope_reuses_matrix_and_rejects_missing_terminals[missing_restart]",
+      "coverage": "Selected historical full/shipping-observation and owned-product routing; synthetic lifecycle facts",
+      "attempts": [
+        {
+          "batch": "selected-payload-routes",
+          "status": "passed",
+          "report": "payload-routes.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 0,
+          "single_node_process_exit_code": null,
+          "seconds": 0.09
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "payload-routes.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_payload_functional.py::test_owned_scope_reuses_matrix_and_rejects_missing_terminals[parent_lifetime]",
+      "coverage": "Selected historical full/shipping-observation and owned-product routing; synthetic lifecycle facts",
+      "attempts": [
+        {
+          "batch": "selected-payload-routes",
+          "status": "passed",
+          "report": "payload-routes.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 0,
+          "single_node_process_exit_code": null,
+          "seconds": 0.098
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "payload-routes.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_payload_functional.py::test_owned_scope_reuses_matrix_and_rejects_missing_terminals[ui_preflight]",
+      "coverage": "Selected historical full/shipping-observation and owned-product routing; synthetic lifecycle facts",
+      "attempts": [
+        {
+          "batch": "selected-payload-routes",
+          "status": "passed",
+          "report": "payload-routes.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 0,
+          "single_node_process_exit_code": null,
+          "seconds": 0.081
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "payload-routes.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_payload_functional.py::test_owned_scope_reuses_matrix_and_rejects_missing_terminals[no-effect]",
+      "coverage": "Selected historical full/shipping-observation and owned-product routing; synthetic lifecycle facts",
+      "attempts": [
+        {
+          "batch": "selected-payload-routes",
+          "status": "passed",
+          "report": "payload-routes.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 0,
+          "single_node_process_exit_code": null,
+          "seconds": 0.104
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "payload-routes.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_payload_functional.py::test_owned_scope_reuses_matrix_and_rejects_missing_terminals[cleanup]",
+      "coverage": "Selected historical full/shipping-observation and owned-product routing; synthetic lifecycle facts",
+      "attempts": [
+        {
+          "batch": "selected-payload-routes",
+          "status": "passed",
+          "report": "payload-routes.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 0,
+          "single_node_process_exit_code": null,
+          "seconds": 0.14
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "payload-routes.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_payload_functional.py::test_full_fake_flow_reaches_three_install_paths_restart_and_one_profile",
+      "coverage": "Selected historical full/shipping-observation and owned-product routing; synthetic lifecycle facts",
+      "attempts": [
+        {
+          "batch": "selected-payload-routes",
+          "status": "passed",
+          "report": "payload-routes.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 0,
+          "single_node_process_exit_code": null,
+          "seconds": 0.112
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "payload-routes.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_payload_functional.py::test_shipping_observation_reuses_one_root_without_full_acceptance[None]",
+      "coverage": "Selected historical full/shipping-observation and owned-product routing; synthetic lifecycle facts",
+      "attempts": [
+        {
+          "batch": "selected-payload-routes",
+          "status": "passed",
+          "report": "payload-routes.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 0,
+          "single_node_process_exit_code": null,
+          "seconds": 0.077
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "payload-routes.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_payload_functional.py::test_shipping_observation_reuses_one_root_without_full_acceptance[progress]",
+      "coverage": "Selected historical full/shipping-observation and owned-product routing; synthetic lifecycle facts",
+      "attempts": [
+        {
+          "batch": "selected-payload-routes",
+          "status": "passed",
+          "report": "payload-routes.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 0,
+          "single_node_process_exit_code": null,
+          "seconds": 0.02
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "payload-routes.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_payload_functional.py::test_shipping_observation_reuses_one_root_without_full_acceptance[ui_preflight]",
+      "coverage": "Selected historical full/shipping-observation and owned-product routing; synthetic lifecycle facts",
+      "attempts": [
+        {
+          "batch": "selected-payload-routes",
+          "status": "passed",
+          "report": "payload-routes.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 0,
+          "single_node_process_exit_code": null,
+          "seconds": 0.017
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "payload-routes.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_payload_functional.py::test_shipping_initial_guard_failure_does_not_mark_omitted_stages",
+      "coverage": "Selected historical full/shipping-observation and owned-product routing; synthetic lifecycle facts",
+      "attempts": [
+        {
+          "batch": "selected-payload-routes",
+          "status": "passed",
+          "report": "payload-routes.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 0,
+          "single_node_process_exit_code": null,
+          "seconds": 0.007
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "payload-routes.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_payload_functional.py::test_shipping_preflight_and_invoke_share_readiness_deadline",
+      "coverage": "Selected historical full/shipping-observation and owned-product routing; synthetic lifecycle facts",
+      "attempts": [
+        {
+          "batch": "selected-payload-routes",
+          "status": "passed",
+          "report": "payload-routes.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 0,
+          "single_node_process_exit_code": null,
+          "seconds": 0.015
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "payload-routes.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_payload_functional.py::test_unified_entry_fake_intake_pack_flow_and_sanitized_terminal[passed-full]",
+      "coverage": "Selected historical full/shipping-observation and owned-product routing; synthetic lifecycle facts",
+      "attempts": [
+        {
+          "batch": "selected-payload-routes",
+          "status": "passed",
+          "report": "payload-routes.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 0,
+          "single_node_process_exit_code": null,
+          "seconds": 0.009
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "payload-routes.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_payload_functional.py::test_unified_entry_fake_intake_pack_flow_and_sanitized_terminal[passed-shipping-observation]",
+      "coverage": "Selected historical full/shipping-observation and owned-product routing; synthetic lifecycle facts",
+      "attempts": [
+        {
+          "batch": "selected-payload-routes",
+          "status": "passed",
+          "report": "payload-routes.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 0,
+          "single_node_process_exit_code": null,
+          "seconds": 0.01
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "payload-routes.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_payload_functional.py::test_unified_entry_fake_intake_pack_flow_and_sanitized_terminal[visible_progress-full]",
+      "coverage": "Selected historical full/shipping-observation and owned-product routing; synthetic lifecycle facts",
+      "attempts": [
+        {
+          "batch": "selected-payload-routes",
+          "status": "passed",
+          "report": "payload-routes.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 0,
+          "single_node_process_exit_code": null,
+          "seconds": 0.008
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "payload-routes.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_payload_functional.py::test_unified_entry_fake_intake_pack_flow_and_sanitized_terminal[visible_progress-shipping-observation]",
+      "coverage": "Selected historical full/shipping-observation and owned-product routing; synthetic lifecycle facts",
+      "attempts": [
+        {
+          "batch": "selected-payload-routes",
+          "status": "passed",
+          "report": "payload-routes.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 0,
+          "single_node_process_exit_code": null,
+          "seconds": 0.009
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "payload-routes.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_payload_functional.py::test_unified_entry_fake_intake_pack_flow_and_sanitized_terminal[native_bad_digest-full]",
+      "coverage": "Selected historical full/shipping-observation and owned-product routing; synthetic lifecycle facts",
+      "attempts": [
+        {
+          "batch": "selected-payload-routes",
+          "status": "passed",
+          "report": "payload-routes.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 0,
+          "single_node_process_exit_code": null,
+          "seconds": 0.007
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "payload-routes.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_payload_functional.py::test_unified_entry_fake_intake_pack_flow_and_sanitized_terminal[native_bad_digest-shipping-observation]",
+      "coverage": "Selected historical full/shipping-observation and owned-product routing; synthetic lifecycle facts",
+      "attempts": [
+        {
+          "batch": "selected-payload-routes",
+          "status": "passed",
+          "report": "payload-routes.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 0,
+          "single_node_process_exit_code": null,
+          "seconds": 0.006
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "payload-routes.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_payload_functional.py::test_unified_entry_refuses_execution_boundary_before_inputs_or_output[wrong_repository]",
+      "coverage": "Selected historical full/shipping-observation and owned-product routing; synthetic lifecycle facts",
+      "attempts": [
+        {
+          "batch": "selected-payload-routes",
+          "status": "passed",
+          "report": "payload-routes.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 0,
+          "single_node_process_exit_code": null,
+          "seconds": 0.001
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "payload-routes.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_payload_functional.py::test_unified_entry_refuses_execution_boundary_before_inputs_or_output[expired_job_clock]",
+      "coverage": "Selected historical full/shipping-observation and owned-product routing; synthetic lifecycle facts",
+      "attempts": [
+        {
+          "batch": "selected-payload-routes",
+          "status": "passed",
+          "report": "payload-routes.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 0,
+          "single_node_process_exit_code": null,
+          "seconds": 0.001
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "payload-routes.xml"
+    },
+    {
+      "nodeid": "tests/test_cloud_windows_payload_functional.py::test_unified_entry_refuses_execution_boundary_before_inputs_or_output[wrong_confirmation]",
+      "coverage": "Selected historical full/shipping-observation and owned-product routing; synthetic lifecycle facts",
+      "attempts": [
+        {
+          "batch": "selected-payload-routes",
+          "status": "passed",
+          "report": "payload-routes.xml",
+          "complete_junit_testcase": true,
+          "batch_exit_code": 0,
+          "single_node_process_exit_code": null,
+          "seconds": 0.002
+        }
+      ],
+      "final_status": "passed",
+      "final_report": "payload-routes.xml"
+    }
+  ]
+}

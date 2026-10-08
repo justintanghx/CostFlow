@@ -983,3 +983,35 @@ The existing failure evidence was published in docs commit
 CONNECT403 does not establish that a permission change would solve the blocker. Astral
 python-build-standalone is not a PSF official binary or the Docker base image;
 Docker build/base-image and native ten-service qualification remain separate.
+
+
+The combined preparation is `835dd444cbc44d296d35b91ac57436b156449dfa`, tree
+`a8eff824c3d08969f2625f9f0f6b5cf03e1b20ee`; merge parents retain e0f9f8ed and39e45889.
+[Per-node evidence reconciliation](rehearsal/windows-uia-service-combination-20261008.json)
+and [safe original/completion reports](rehearsal/windows-uia-service-combination-20261008.tar.gz)
+cover189 exact target nodeids:25 lock contracts,79 owned-product,63 activation
+and22 selected historical/owned routes. All now have complete passing testcase
+reports; this is a reconciliation across batches, not one successful189-case run.
+Original socket failure (batch exit1),150-second interruption (exit124, only13
+ordered pass markers, no complete JUnit) and later15-case report (exit0) remain.
+The thirteen markers are not accepted as complete reports. Six relevant Windows
+test/subject blobs equal B39e45889, but no accessible complete B report covered
+these nodes; byte equality alone could not supplement them. Only these thirteen
+were rerun, each with a complete isolated pytest/JUnit report and exit0; no other
+completed target was rerun. Final missing/failed/unfinished target list is empty.
+Windows/COM/PE/process facts remain synthetic; actual intake/driver/JSON/result
+and loopback are retained. This is self-check evidence, not independent review
+or native installation, TaskDialog/hook, DPAPI, shipping runtime or ten-service qualification.
+
+For asyncio/loopback checks, first perform a bounded owned loopback socket
+bind/connect/accept/read preflight in the supported, authorized command context.
+Do not first rerun in a known socket-denied default sandbox or change persistent
+network settings. Record preflight failures and stop dependent checks. Keep batch
+budget separate from each node's timeout: this completion uses a420-second batch
+budget and60-second single-node cap, always bounded by remaining batch time.
+Use standard pytest reports for each selected node. Classify testcase failure,
+single-node timeout, batch timeout, skipped and not-executed separately; retain
+actual command exits. Partial terminal markers never establish a complete report.
+Reconcile exact target nodeids against complete reports, then resume only failed
+or incomplete nodes with the same candidate/tree and code/lock binding. Never
+rerun already complete passing nodes merely to obtain a green aggregate.
