@@ -1,0 +1,74 @@
+{
+  "schema": "costflow.historical_provenance_activation_execution.v1",
+  "parent": "910784133abb8349926c9ccd1122c1913f2e402f",
+  "activation": "9eef12e6683e7683b1542438d8dd820eb0240b94",
+  "run": {
+    "id": 37063618553,
+    "url": "https://github.com/justintanghx/CostFlow/actions/runs/37063618553",
+    "status": "completed",
+    "conclusion": "failure",
+    "created_at": "2026-10-02T20:55:03Z",
+    "attempt": 1,
+    "workflow": ".github/workflows/cloud-windows-historical-diagnostic.yml",
+    "event": "push",
+    "updated_at": "2026-10-02T20:57:54Z"
+  },
+  "one_matching_run": 1,
+  "source": {
+    "commit": "6e00c8ec713d0912d67cd5f9f9e67889b187fc68",
+    "tree": "042130cf0a6c4a373df54e687e14ffe16ace0a80"
+  },
+  "fixture": {
+    "commit": "5f7c7871f3b9829bd02eeb3e3419588ff2e512a6",
+    "tree": "ad654d886db22376c201f3918ded710eaa672cae"
+  },
+  "mode": "provenance-only",
+  "job_cap_minutes": 45,
+  "provenance_step_cap_minutes": 3,
+  "artifact_retention_days": 1,
+  "packaged_execution_authorized": false,
+  "qualification": false,
+  "initial_run_observation": {
+    "id": 37063618553,
+    "url": "https://github.com/justintanghx/CostFlow/actions/runs/37063618553",
+    "status": "queued",
+    "conclusion": null,
+    "created_at": "2026-10-02T20:55:03Z",
+    "attempt": 1,
+    "workflow": ".github/workflows/cloud-windows-historical-diagnostic.yml",
+    "event": "push"
+  },
+  "job": {
+    "id": 111025910092,
+    "started_at": "2026-10-02T20:55:07Z",
+    "completed_at": "2026-10-02T20:57:53Z",
+    "elapsed_seconds": 166
+  },
+  "source_preflight_passed": true,
+  "fixture_binding_passed": true,
+  "two_asset_acquisition_passed": true,
+  "locked_setup_passed": true,
+  "freeze_and_proof_validation_passed": true,
+  "failure": {
+    "check": "image.cms_payload",
+    "code": "cms.der_length_mismatch",
+    "confirmed_failure": "Strict parser required8320recordpayloadbytes to be exactly8315DERbytes; it failed before chain/CMSprovider/native trust",
+    "additional_record_bytes": 5,
+    "actual_additional_bytes_content_available": false
+  },
+  "receipt": {
+    "path": "/workspace/costflow-component-provenance-evidence-20261002/historical-provenance-repair-windows-receipt.json",
+    "bytes": 2127,
+    "sha256": "cbdd2d7debd02dc3b6493bffffbbe2e8df91fb1b2bfeba671468ffa6caf46616"
+  },
+  "artifact": {
+    "id": 11251358915,
+    "bytes": 2265,
+    "sha256": "e2d701970a3e411443b29bd4c5cb16258e83b428a0f4005dca223a30117cb07a",
+    "expires_at": "2026-10-03T20:57:45Z"
+  },
+  "packaged_code_executed": false,
+  "profile_accessed": false,
+  "chain_CMS_provider_native_started": false,
+  "further_activation_authorized": false
+}

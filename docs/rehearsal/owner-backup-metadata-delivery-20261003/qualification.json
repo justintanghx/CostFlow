@@ -1,0 +1,122 @@
+{
+  "schema": "costflow.owner_backup_metadata_delivery_qualification.v1",
+  "preparation_base": "ea308aa853edb705306acb9291e15afa63ad3301",
+  "whole_frozen_candidate_claim": false,
+  "files": [
+    {
+      "path": "scripts/ops_backup_metadata.py",
+      "bytes": 30254,
+      "sha256": "c3b1b483334fbad2d8e0c07050240f1b444c3483d5b8ca34f254d66b6f9e61d9"
+    },
+    {
+      "path": "scripts/ops_backup_metadata_delivery.py",
+      "bytes": 17892,
+      "sha256": "0a494e590c0c1b518bc34686a26cd84f384bf3738438903714f8d4a4e830e85c"
+    },
+    {
+      "path": "scripts/ops_host_inventory.py",
+      "bytes": 21788,
+      "sha256": "13d581e1267786686892eb89667334473622715cf587fd4f2770191d78c02f6e"
+    },
+    {
+      "path": "tests/test_ops_backup_metadata_delivery.py",
+      "bytes": 20176,
+      "sha256": "debf2ec204ea1c15206cdfaf569f28bf4d45601f3878880412eb560a0ff0898a"
+    },
+    {
+      "path": "docs/ops_backup_metadata_owner.scope.json",
+      "bytes": 5510,
+      "sha256": "08d66e04e3647160e38064063e4bb168eba66afab3ea7e0e16797d14c7986fd1"
+    },
+    {
+      "path": "docs/ops_backup_metadata_owner.command.txt",
+      "bytes": 1372,
+      "sha256": "63777288b771376aaeecd3e53857250addd5ea23996684c6585eff533c472595"
+    },
+    {
+      "path": "docs/CostFlow-\u672c\u673a\u5907\u4efd\u68c0\u67e5-\u4e00\u6b21\u6027\u64cd\u4f5c\u8bf4\u660e-20261003.txt",
+      "bytes": 3021,
+      "sha256": "7135dc8ed68cf34d1c83d90367af07f11078e5dbbe6a8fc2bff2ec378180c82d"
+    },
+    {
+      "path": "docs/RESTORE_PORTABILITY_PREPARATION.md",
+      "bytes": 55641,
+      "sha256": "9c78d117e82482625e65b6afb61b79dcc8aa98ae3e731cddc6fedf83c15d8ca3"
+    },
+    {
+      "path": "docs/rehearsal/owner-backup-metadata-delivery-20261003/README.md",
+      "bytes": 4509,
+      "sha256": "4c20f2ba7185e158e4ce2e3d58bb26813696c309bcc1001a33d2b9c101b89269"
+    },
+    {
+      "path": "docs/rehearsal/owner-backup-metadata-delivery-20261003/costflow-backup-metadata-owner-20261003.py",
+      "bytes": 49035,
+      "sha256": "1cf0f689d2c6be28f5474883f8c05f16181c33b664cc9fa6c13de002abda5339"
+    },
+    {
+      "path": "docs/rehearsal/owner-backup-metadata-delivery-20261003/focused-tests.xml",
+      "bytes": 13539,
+      "sha256": "120c90f9dfa2cd2bbbf8cca4694d4a37de8e0cffa372effac9593cb0a42aa62f"
+    },
+    {
+      "path": "docs/rehearsal/owner-backup-metadata-delivery-20261003/native-python310-tests.log",
+      "bytes": 2682,
+      "sha256": "04b48e12fa197d92297f35564f9e501d49b9a7dca696b445e6cd10e209de48bc"
+    }
+  ],
+  "native_python": {
+    "source": "https://github.com/python/cpython/tree/v3.10.12",
+    "source_commit": "b4e48a444ea02921ce4b701fe165e6cfd4cf5845",
+    "tag_object": "89a2cf5de89582c733098f6793e92a252a6b1205",
+    "tag_signature_verified": false,
+    "version": "3.10.12",
+    "binary_sha256": "12a87ef762982bcde66de17ce818d4cf99d899f1320f8275cb28abeb8c65500d",
+    "build": "isolated, two compiler jobs, without ensurepip, no system install",
+    "tests": 29,
+    "failures": 0,
+    "errors": 0,
+    "skips": 0,
+    "native_linux_syscalls_and_resource_limits": true,
+    "ubuntu_host_preflight_qualified": false
+  },
+  "project_python": {
+    "version": "3.13.7",
+    "tests": 79,
+    "failures": 0,
+    "errors": 0,
+    "skips": 0,
+    "seconds": 0.724
+  },
+  "checks": {
+    "ruff_py310": "passed",
+    "format": "passed",
+    "bash_syntax": "passed",
+    "python310_package_and_launcher_parse": "passed",
+    "documentation_consistency": "passed",
+    "inert_rebuild_reference": "valid, ready=false, execution_supported=false",
+    "git_diff_check": "passed"
+  },
+  "operation": {
+    "server_invoked": false,
+    "production_credentials_used": false,
+    "business_data_read": false,
+    "new_grants_keys_accounts_storage": false,
+    "deployment_or_rollback": false,
+    "ci_activated": false,
+    "original_probe_and_reporter_unchanged": true,
+    "saved_e7_checkout_clean_and_python3137_preserved": true
+  },
+  "delivery": {
+    "technical_scope_ready": true,
+    "owner_handoff_ready": false,
+    "library_files_created": 0,
+    "status": "required Library route failed before file creation: network/DNS",
+    "scope_approved": false,
+    "actual_production_or_remote_qualification": false
+  },
+  "lifecycle": {
+    "ordinary_output_root": "/workspace/costflow-owner-delivery-20261003",
+    "ordinary_output_expiry": "2026-10-10",
+    "worktree": "active preparation until review; retire within 24 hours of archival"
+  }
+}

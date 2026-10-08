@@ -1,0 +1,139 @@
+{
+  "run_id": 36858782580,
+  "url": "https://github.com/justintanghx/CostFlow/actions/runs/36858782580",
+  "job_id": 110357581009,
+  "conclusion": "success",
+  "entry_commit": "b8bce176630af1ccb863267065445500d6988cdf",
+  "executed_source_commit": "561b4fd77bff03b4af5170b9f0fdf25304369c18",
+  "source_content_sha256": "b47c2522537d6f08767b63faecdad90d89a198563f513b455df91db9357c4b6b",
+  "source_clean": true,
+  "qualification": "explicitly initialized synthetic Linux container smoke only",
+  "junit": {
+    "cases": 1,
+    "passed": 1,
+    "failed": 0,
+    "errors": 0,
+    "skipped": 0,
+    "testcase_seconds": 49.811,
+    "suite_seconds": 61.173
+  },
+  "source_rows": 1000,
+  "leaf_rows": 1500,
+  "physical_projection_rows": 2000,
+  "changes": [
+    100,
+    1000
+  ],
+  "editors": 4,
+  "independent_observers": [
+    {
+      "actor": "observer-a",
+      "verified_rows": 1500,
+      "verified_manual_notes": 2
+    },
+    {
+      "actor": "observer-b",
+      "verified_rows": 1500,
+      "verified_manual_notes": 2
+    }
+  ],
+  "compute_jobs_succeeded": 75,
+  "compute_job_counts": [
+    {
+      "job_type": "recalculate_supplier_rollups",
+      "status": "succeeded",
+      "n": 18
+    },
+    {
+      "job_type": "rebuild_split_rows",
+      "status": "succeeded",
+      "n": 17
+    },
+    {
+      "job_type": "rebuild_vendor_resolution",
+      "status": "succeeded",
+      "n": 18
+    },
+    {
+      "job_type": "recalculate_project_rollups",
+      "status": "succeeded",
+      "n": 18
+    },
+    {
+      "job_type": "fingerprint_source_rows",
+      "status": "succeeded",
+      "n": 3
+    },
+    {
+      "job_type": "recalculate_contract_rollups",
+      "status": "succeeded",
+      "n": 1
+    }
+  ],
+  "nonterminal_or_failed_jobs": [],
+  "initialization": {
+    "method": "shipping rebuild_flow_projection on owned empty schema",
+    "output_revision": 1,
+    "detail_rows": 0,
+    "rollup_rows": 0,
+    "leaf_rows": 0,
+    "pristine_worker_only_bootstrap_qualified": false
+  },
+  "python": "3.13.7",
+  "locked_packages_count": 110,
+  "postgres": "15.8",
+  "runtime_quotas": {
+    "cpu_total": 3.5,
+    "memory_total_mib": 3584,
+    "memory_swap_equals_memory": true,
+    "pids_per_container": 128,
+    "verified_basis": "actual Docker HostConfig and cgroupv2 capability inventory; not stress-limit behavior"
+  },
+  "host_cpus": 2,
+  "host_memory_bytes": 8323969024,
+  "stats_samples": 16,
+  "state_verified": true,
+  "post_teardown_status": "retired-owned-resources",
+  "owned_removal_counts": {
+    "containers": 4,
+    "networks": 1,
+    "volumes": 2
+  },
+  "actual_service_clean_exits": "enforced by successful orchestration; terminal inspection not separately retained",
+  "artifact": {
+    "id": 11161026164,
+    "bytes": 53968,
+    "raw_bytes": 410017,
+    "files_verified": 21,
+    "sha256": "dd10ad1d96029c14e9428ae14db95e0f8f1f0d30f3733131089601661fb8c1f1",
+    "expires_at": "2026-10-08T12:03:02Z"
+  },
+  "build": {
+    "image_id": "sha256:92841916d3e35ce0b6a70cacd8166710868531c3064521f86f2c74ea019b3d89",
+    "image_size_bytes": 2319047121,
+    "python_base_digest": "python@sha256:adafcc17694d715c905b4c7bebd96907a1fd5cf183395f0ebc4d3428bd22d92d",
+    "source_sha": "561b4fd77bff03b4af5170b9f0fdf25304369c18",
+    "build_input_sha256": {
+      ".devcontainer/Dockerfile": "bb3652d30ac1cc69fa70e71541738d549494676dc101c402456e846af46f1a95",
+      "requirements/cloud-build.lock": "bf8824b83da90e76b9bd4854d756d08ba3e85f934ffe13ca9ae529e83d500002",
+      "requirements/cloud-dev.lock": "f9b3e560dcd1f62a1ddde8c8f61447a1dd33944b3c9725b8a3e249fa19163477"
+    }
+  },
+  "local_guard_tests": 42,
+  "local_guard_warnings": 1,
+  "independent_review": "passed",
+  "budget": {
+    "gross_estimated_usd": 1.0900253845942192,
+    "with_buffer_usd": 1.5900253845942192,
+    "actual_bill_unknown": true
+  },
+  "remaining_gaps": [
+    "pristine worker-only bootstrap without real emptyFLOW initialization",
+    "full A/B/C and restore/migration qualification",
+    "30k workload",
+    "Windows GUI",
+    "wholeVM4GB or dedicated4CPU qualification",
+    "production authentication/security and release/deploy"
+  ],
+  "no_further_run_needed": true
+}

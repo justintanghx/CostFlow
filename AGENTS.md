@@ -5,6 +5,11 @@ Architecture details live in [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md); stora
 and machine-replacement rules live in
 [`docs/STORAGE_LIFECYCLE_RUNBOOK.md`](docs/STORAGE_LIFECYCLE_RUNBOOK.md).
 
+Cloud-only development starts with [`docs/CLOUD_DEVELOPMENT_HANDOFF.md`](docs/CLOUD_DEVELOPMENT_HANDOFF.md)
+and [`docs/CLOUD_DEVELOPMENT.md`](docs/CLOUD_DEVELOPMENT.md). Keep the frozen
+product candidate separate from environment changes. Linux/headless checks do
+not qualify Windows DPAPI, interactive desktop, installation or upgrades.
+
 ## 0. Authority and safety
 
 1. GitHub `main` is the source authority. A local C/D checkout is disposable

@@ -192,7 +192,20 @@ def _project_publication_inputs_ready_sql(publisher: str) -> str:
         and (publication_input.status in ('leased','running') or
           (publication_input.status in ('queued','failed')
            and publication_input.attempts<publication_input.max_attempts))
-        and {_compute_job_scopes_overlap_sql("publication_input", publisher)}
+        and ({_compute_job_scopes_overlap_sql("publication_input", publisher)}
+          or ({publisher}.project_ids<>'[]'::jsonb and exists (
+            -- Whole-project publication reads sibling records too, even when
+            -- their remark-only input jobs have an empty financial write set.
+            -- Use the same readiness at admission and before publication so a
+            -- waiting publisher cannot repeatedly outrun these prerequisites.
+            select 1 from jsonb_array_elements(coalesce(
+              publication_input.request_scope->'source_records','[]'::jsonb)) input_record
+            join business_flow_projection_leaf_rows input_leaf
+              on input_leaf.org_id='local'
+              and input_leaf.source_key=input_record->>'source_key'
+              and input_leaf.record_key=input_record->>'record_key'
+            where {publisher}.project_ids ? input_leaf.recognized_project_id
+          )))
     ))"""
 
 

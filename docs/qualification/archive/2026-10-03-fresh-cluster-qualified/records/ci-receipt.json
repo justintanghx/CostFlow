@@ -1,0 +1,87 @@
+{
+  "schema": "costflow.hosted_fresh_cluster_ci.v1",
+  "source": {
+    "head": "f83fe16b06dafd404153ea9c78b920ebcfda9ead",
+    "tree": "940a1e886a710d9e80c9a3f7feda826a7ba3f62e",
+    "python": "/home/runner/work/_temp/fresh-cluster-venv/bin/python",
+    "python_version": "3.13.7",
+    "lock_manifest_sha256": "0cdf6ccf7022ca3345ab4d28c58c3aac7596ae4ec41f69bfc7c65c3523475f01"
+  },
+  "ci_budget": {
+    "reviewed_utc": "2026-10-03T00:10:59+00:00",
+    "approved_ci_ref": "refs/heads/cloud/synthetic-fresh-cluster-qualify-20261002",
+    "free_minutes": 1500,
+    "free_storage_mib": 2,
+    "worst_job_minutes": 30,
+    "text_max_bytes": 2097152,
+    "retention_days": 1,
+    "max_incremental_usd": 0,
+    "stop_usage_zero_usd": true,
+    "account_settings_verified_by_parent": true,
+    "live_billing_api_queried": false
+  },
+  "status": "protocol_passed",
+  "real_auth_accepted": true,
+  "synthetic_fresh_cluster_accepted": true,
+  "production_restore_accepted": false,
+  "release_qualified": false,
+  "full_stack_qualified": false,
+  "runtime_attempted": true,
+  "images": [
+    {
+      "service": "gotrue",
+      "reference": "supabase/gotrue@sha256:385184459f57569c54c25209f51f3b2be99ddd7c4ce9e3555b5d3eea8447b7cf",
+      "image_id": "sha256:369913f15697d0b2f41fd556ce39f6f979512649f40c2e2e1abf4ed03b5591e7",
+      "pull_completed": true
+    },
+    {
+      "service": "kong",
+      "reference": "kong/kong@sha256:6addf50e6bd8d578314cb9ce4f2d2d1e3781d2edecef59f707e00c6e05d384f5",
+      "image_id": "sha256:d2ccf3dc8b789c7afd999c1290e119a19a3ade5512586a6b1a83b2f0c4c6e62a",
+      "pull_completed": true
+    },
+    {
+      "service": "postgrest",
+      "reference": "postgrest/postgrest@sha256:54000f24847d01a2c2302e0041cf0618b875c57fb48507d743cfa9aaa50bf43c",
+      "image_id": "sha256:f4cf0696ca63f31ea41adfe8f49fd2977ea8708a6153c218180713d64669586d",
+      "pull_completed": true
+    },
+    {
+      "service": "postgres",
+      "reference": "registry-1.docker.io/library/postgres@sha256:2c0d947901cfeaee8121e4f2f60fc55a4d1d6835708a21c9c70fec8eaf3f3dcb",
+      "image_id": "sha256:f5d14bcd5e0c590ecdb08b07284fb9470d3b94df5ee55da61964c3e88068fd1d",
+      "pull_completed": true
+    }
+  ],
+  "headroom": {
+    "memory": {
+      "host_available_bytes": 7316180992,
+      "bounded_cgroup_headrooms_bytes": [],
+      "effective_available_bytes": 7316180992
+    },
+    "available_memory_bytes": 7316180992,
+    "temporary_free_bytes": 11961536512,
+    "open_file_descriptors": 6,
+    "descriptor_soft_limit": 65536,
+    "max_containers": 8,
+    "max_networks": 2,
+    "max_native_handles": 8,
+    "max_transfer_children": 2,
+    "work_seconds": 180,
+    "overall_seconds_including_cleanup": 300
+  },
+  "image_ids": {
+    "gotrue": "sha256:369913f15697d0b2f41fd556ce39f6f979512649f40c2e2e1abf4ed03b5591e7",
+    "kong": "sha256:d2ccf3dc8b789c7afd999c1290e119a19a3ade5512586a6b1a83b2f0c4c6e62a",
+    "postgrest": "sha256:f4cf0696ca63f31ea41adfe8f49fd2977ea8708a6153c218180713d64669586d",
+    "postgres": "sha256:f5d14bcd5e0c590ecdb08b07284fb9470d3b94df5ee55da61964c3e88068fd1d"
+  },
+  "runtime_cleanup_complete": true,
+  "image_cleanup": {
+    "complete": true,
+    "errors": [],
+    "references_checked": 4,
+    "scope": "positive exact image reference and ID absence; incomplete pulls remain uncertain",
+    "disposal_policy": "ephemeral hosted VM teardown disposes daemon storage; teardown not observed here"
+  }
+}

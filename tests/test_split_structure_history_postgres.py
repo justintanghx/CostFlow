@@ -1,5 +1,6 @@
 """Record-local structural revisions protect personal split input history."""
 
+import json
 import uuid
 
 import pytest
@@ -68,10 +69,11 @@ def test_own_field_subtree_delete_and_exact_restore_history_is_continuous(postgr
         async def rows():
             async with repository._pool.connection() as conn:
                 async with conn.cursor() as cur:
-                    await cur.execute("select row_id,is_deleted,split_amount,project_name,cost_code,is_user_modified from split_rows order by row_id")
+                    await cur.execute("select row_id,is_deleted,split_amount,project_name,cost_code,is_user_modified,leaf_overrides_json from split_rows order by row_id")
                     return {row["row_id"]: dict(row) for row in await cur.fetchall()}
 
         final = await rows()
+        assert json.loads(final[first["row_id"]]["leaf_overrides_json"])["__split_amount_manual_v1"] is True
         assert final[first["row_id"]]["is_deleted"] == 1
         assert final[second["row_id"]]["is_deleted"] == 0
         for cycle in range(2):
@@ -81,6 +83,7 @@ def test_own_field_subtree_delete_and_exact_restore_history_is_continuous(postgr
             assert all(row["is_deleted"] == 0 for row in restored.values())
             assert restored[first["row_id"]]["split_amount"] == first["split_amount"]
             assert restored[first["row_id"]]["is_user_modified"] == 0
+            assert "__split_amount_manual_v1" not in json.loads(restored[first["row_id"]]["leaf_overrides_json"])
             assert (restored[parent["row_id"]]["project_name"], restored[parent["row_id"]]["cost_code"]) == (parent["project_name"], parent["cost_code"])
             assert not undone["history"]["undo"]
             if cycle == 0:

@@ -1,0 +1,119 @@
+{
+  "source": {
+    "head": "07fff1ec47a61e648eae560ccf1d37ce2f04e352",
+    "tree": "07cd8e89fbcc62fc2e1baf8ad2708baf3c843949",
+    "python": "/workspace/CostFlow-Recovery-venv/bin/python",
+    "python_version": "3.13.7",
+    "lock_manifest_sha256": "0cdf6ccf7022ca3345ab4d28c58c3aac7596ae4ec41f69bfc7c65c3523475f01"
+  },
+  "image_ids": {
+    "gotrue": "sha256:369913f15697d0b2f41fd556ce39f6f979512649f40c2e2e1abf4ed03b5591e7",
+    "kong": "sha256:d2ccf3dc8b789c7afd999c1290e119a19a3ade5512586a6b1a83b2f0c4c6e62a",
+    "postgrest": "sha256:f4cf0696ca63f31ea41adfe8f49fd2977ea8708a6153c218180713d64669586d",
+    "postgres": "sha256:f5d14bcd5e0c590ecdb08b07284fb9470d3b94df5ee55da61964c3e88068fd1d"
+  },
+  "run_id": "ad7b2aa65b7b4fa18e5ab4bfb03dabbb",
+  "owned_resource_plan": {
+    "network": "cf-auth-ad7b2aa65b7b4fa18e5ab4bfb03dabbb",
+    "containers": [
+      "cf-auth-ad7b2aa65b7b4fa18e5ab4bfb03dabbb-gotrue",
+      "cf-auth-ad7b2aa65b7b4fa18e5ab4bfb03dabbb-kong",
+      "cf-auth-ad7b2aa65b7b4fa18e5ab4bfb03dabbb-postgrest",
+      "cf-auth-ad7b2aa65b7b4fa18e5ab4bfb03dabbb-postgres"
+    ]
+  },
+  "real_auth_accepted": false,
+  "status": "failed",
+  "cleanup": {
+    "complete": true,
+    "errors": [],
+    "resources": {
+      "processes": [
+        {
+          "pid": 91179,
+          "create_time": 1790978431.71,
+          "port": 52073,
+          "absent": true
+        },
+        {
+          "pid": 91178,
+          "create_time": 1790978431.7,
+          "port": 48589,
+          "absent": true
+        },
+        {
+          "pid": 89546,
+          "create_time": 1790978430.43,
+          "port": 41063,
+          "absent": true
+        },
+        {
+          "pid": 89191,
+          "create_time": 1790978426.73,
+          "port": 42819,
+          "absent": true
+        }
+      ],
+      "containers": [
+        {
+          "name": "cf-auth-ad7b2aa65b7b4fa18e5ab4bfb03dabbb-postgrest",
+          "image_id": "sha256:f4cf0696ca63f31ea41adfe8f49fd2977ea8708a6153c218180713d64669586d",
+          "absent": true,
+          "id": "908552fb6cf6b992d9e2fd10205c661b5afc172f0c4dee279ed14309e2043b65"
+        },
+        {
+          "name": "cf-auth-ad7b2aa65b7b4fa18e5ab4bfb03dabbb-gotrue",
+          "image_id": "sha256:369913f15697d0b2f41fd556ce39f6f979512649f40c2e2e1abf4ed03b5591e7",
+          "absent": true,
+          "id": "22366f83a72c89f8236a6a74e68134317454d7fc8aaa9ab2b9ec2236fc8de5f4"
+        },
+        {
+          "name": "cf-auth-ad7b2aa65b7b4fa18e5ab4bfb03dabbb-kong",
+          "image_id": "sha256:d2ccf3dc8b789c7afd999c1290e119a19a3ade5512586a6b1a83b2f0c4c6e62a",
+          "absent": true,
+          "id": "b6bd5d6529ccf69bf645ae2615ab37c4cf5ef162a052b715f832438e3230355c"
+        },
+        {
+          "name": "cf-auth-ad7b2aa65b7b4fa18e5ab4bfb03dabbb-postgres",
+          "image_id": "sha256:f5d14bcd5e0c590ecdb08b07284fb9470d3b94df5ee55da61964c3e88068fd1d",
+          "absent": true,
+          "id": "0674816c9069706afb20f3bf05dd1fb7533f73a4ce6ea888bba60307aa5efdc0"
+        }
+      ],
+      "network": {
+        "name": "cf-auth-ad7b2aa65b7b4fa18e5ab4bfb03dabbb",
+        "absent": true,
+        "id": "fd2160ceaec3a9e260d060c461fb3da33ef0dce4c761e670403655895ccdb5ca"
+      },
+      "ports": [
+        {
+          "service": "admin",
+          "host": "127.0.0.1",
+          "port": 52073,
+          "closed": true
+        },
+        {
+          "service": "business",
+          "host": "127.0.0.1",
+          "port": 48589,
+          "closed": true
+        },
+        {
+          "service": "kong-relay",
+          "host": "127.0.0.1",
+          "port": 41063,
+          "closed": true
+        },
+        {
+          "service": "postgres-relay",
+          "host": "127.0.0.1",
+          "port": 42819,
+          "closed": true
+        }
+      ]
+    }
+  },
+  "failure": "recovery:restored_snapshot_mismatch",
+  "last_stage": "synthetic_backup_restore",
+  "synthetic_restore_tls_accepted": false
+}

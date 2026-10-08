@@ -2854,21 +2854,54 @@ def test_complete_flow_bundle_without_project_financial_publication(postgres_dsn
 
                 cloud = SimpleNamespace(is_session_ready=True, current_user_id=lambda: "reader",
                     session_id=lambda: "session-1", _access_token=lambda: "valid")
+                import asyncio
+
+                import httpx
+
                 transport = SimpleNamespace(stream=client.stream, request=client.request, close=lambda: None)
+                async_client_type = httpx.AsyncClient
+                factory_reads = []
+                factory_clients = []
+
+                def forward_read(request, body):
+                    assert request.url.host == "testserver"
+                    factory_reads.append(request.url.path)
+                    # Keep the real API and PostgreSQL on the TestClient portal's
+                    # event loop. Only bridge the socket transport; retain raw
+                    # encoding headers and bytes for the shipped HTTPX decoder.
+                    with client.stream(request.method, str(request.url), headers=request.headers, content=body) as response:
+                        return httpx.Response(response.status_code, headers=response.headers,
+                            stream=httpx.ByteStream(b"".join(response.iter_raw())))
+
+                async def forward_async_read(request):
+                    return await asyncio.to_thread(forward_read, request, await request.aread())
+
+                def async_client_factory(**kwargs):
+                    assert kwargs["trust_env"] is False
+                    result = async_client_type(transport=httpx.MockTransport(forward_async_read), **kwargs)
+                    factory_clients.append(result)
+                    return result
+
+                # Snapshot factories are lazy: both substitutions must remain
+                # active through the reads and shutdown, not only construction.
                 with monkeypatch.context() as factory_patch:
-                    factory_patch.setattr("httpx.Client", lambda **kwargs: transport)
+                    factory_patch.setattr(httpx, "Client", lambda **kwargs: transport)
+                    factory_patch.setattr(httpx, "AsyncClient", async_client_factory)
                     runtime = build_cloud_runtime(None, cloud, base_url="http://testserver", verify=False,
                         cache=VerifiedSnapshotStore(tmp_path / "factory-cache.sqlite"))
-                try:
-                    scope = CloudScope("reader", "local", "project-1", "flow")
-                    factory_result = runtime.load_authoritative_snapshot(scope)
-                    assert factory_result.payload["complete"] is True
-                    assert len(factory_result.payload["rows"]) == len(payload["rows"])
-                    assert canonical_flow_content_hash(factory_result.payload["rows"]) == canonical_flow_content_hash(payload["rows"])
-                    assert factory_result.payload["presentation_contract_version"] == PRESENTATION_CONTRACT_VERSION
-                    assert runtime.load_authoritative_snapshot(scope) is factory_result
-                finally:
-                    runtime._adapter.close()
+                    try:
+                        scope = CloudScope("reader", "local", "project-1", "flow")
+                        factory_result = runtime.load_authoritative_snapshot(scope)
+                        assert factory_result.payload["complete"] is True
+                        assert len(factory_result.payload["rows"]) == len(payload["rows"])
+                        assert canonical_flow_content_hash(factory_result.payload["rows"]) == canonical_flow_content_hash(payload["rows"])
+                        assert factory_result.payload["presentation_contract_version"] == PRESENTATION_CONTRACT_VERSION
+                        assert runtime.load_authoritative_snapshot(scope) is factory_result
+                        assert "/runtime/snapshots/manifest" in factory_reads
+                        assert "/runtime/snapshots" in factory_reads
+                    finally:
+                        runtime._adapter.close()
+                assert factory_clients and all(item.is_closed for item in factory_clients)
             if extra_rows:
                 # Compare the retained token encoding with the current encoder
                 # on the same complete, immutable payload. Keep this diagnostic

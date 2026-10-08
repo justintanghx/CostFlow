@@ -153,7 +153,7 @@ async def move_history(repository, request, *, user, operation_id, diagnostics_i
                     from .financial_ledger_accounting import lock_accounting_mutation_scope
 
                     await lock_accounting_mutation_scope(cur, original, user)
-                    current = await read_effects(cur, original, user, lock=True)
+                    current = await read_effects(cur, original, user, lock=True, history_effects=effects)
                     check_effect_guards(current, effects, side=expected_side)
                     replay = inverse_command(original, effects, side=side)
                     entity_key = _entity_key(replay, user_id=user.user_id)
@@ -174,7 +174,7 @@ async def move_history(repository, request, *, user, operation_id, diagnostics_i
                         restore={"effects": effects, "side": side, "original": original},
                     )
                     responses.append(response)
-                    updated = await read_effects(cur, original, user)
+                    updated = await read_effects(cur, original, user, history_effects=effects)
                     from .split_structure_history import rebase_structure_relations
 
                     rebase_structure_relations(history, effects, updated, side=side)

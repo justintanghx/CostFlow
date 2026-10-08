@@ -1,0 +1,39 @@
+{
+  "schema": "costflow.inno_extractor_qualification.v1",
+  "platform": "Linux-6.18.44-x86_64-with-glibc2.41",
+  "source_commit": "6e9e34ed0876014fdb46e684103ef8c3605e382e",
+  "helper_sha256": "14d2e70b31cbe7587889b768b5f78f02f5af0576f3e98075e64aa5badb028861",
+  "tool_lock_sha256": "ad424bf80225d6fc4a5ac4dc3b2f34cf666f6799e0d582b16a507759045a4458",
+  "ctest": {
+    "unit_targets": 1,
+    "passed": 1,
+    "failures": 0
+  },
+  "public_files": {
+    "known-public-input.json": {
+      "bytes": 15426,
+      "sha256": "a9fa7417d1b9da3aa92057219f6d5e71b2339f0f815b4a997ce8f4e62e9c91ce"
+    },
+    "positive-readback.json": {
+      "bytes": 598,
+      "sha256": "e2c8f408d6b53dbe5fe3366d913f682ef26063cb7bd3b640124134837b4e777a"
+    },
+    "negative-readback.json": {
+      "bytes": 165,
+      "sha256": "b2aef17ea59dbde002a3ee248ed784822e63f9acbc97027d699954d0d6af8187"
+    }
+  },
+  "extractor_linux_public_640_qualified": true,
+  "public_643_refused_before_output": true,
+  "costflow_full_setup_qualified": false,
+  "windows_extractor_qualified": false,
+  "installer_executed": false,
+  "extracted_programs_executed": false,
+  "real_signing_qualified": false,
+  "key_operations_performed": false,
+  "trust_store_changed": false,
+  "system_packages_installed": false,
+  "github_ci_runs": 0,
+  "scratch": "/tmp/costflow-inno-qualification-20261003",
+  "ordinary_scratch_retention_days": 7
+}

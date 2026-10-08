@@ -1,0 +1,192 @@
+{
+  "schema": "costflow.native_source_auth_ci.v1",
+  "run": {
+    "id": 37054229004,
+    "url": "https://github.com/justintanghx/CostFlow/actions/runs/37054229004",
+    "status": "completed",
+    "conclusion": "success",
+    "event": "push",
+    "attempt": 1,
+    "created_at": "2026-10-02T19:27:26Z",
+    "updated_at": "2026-10-02T19:32:07Z"
+  },
+  "activation": {
+    "commit": "84cb31c09a4ea9b8c0e23d59c04c6e017325a5c0",
+    "tree": "2b7f682e756a8e92ae7245f44099b5fd10b509c8",
+    "branch": "cloud/native-source-auth-qualify-20261002",
+    "parent": "a240e233f26742b7143c69894daab3f4fd7e6b64",
+    "publication": "unique workflow-changing commit first referenced directly on absent activation branch via existing connected GitHub app; no prepublication on preparation branch"
+  },
+  "runtime": {
+    "commit": "1df303c5f864471b5d1881a930b42fe0f2d462e7",
+    "tree": "1f13d825fae96ba5847c81d11f59a951db2b6c87",
+    "clean_checkout_guard": "passed"
+  },
+  "job": {
+    "id": 110994835242,
+    "name": "linux",
+    "started_at": "2026-10-02T19:27:30Z",
+    "completed_at": "2026-10-02T19:32:06Z",
+    "seconds": 276,
+    "status": "completed",
+    "conclusion": "success",
+    "steps": [
+      {
+        "name": "Set up job",
+        "number": 1,
+        "status": "completed",
+        "conclusion": "success",
+        "started_at": "2026-10-02T19:27:31Z",
+        "completed_at": "2026-10-02T19:27:32Z"
+      },
+      {
+        "name": "Verify single activation pins and fresh zero-cost allowance",
+        "number": 2,
+        "status": "completed",
+        "conclusion": "success",
+        "started_at": "2026-10-02T19:27:32Z",
+        "completed_at": "2026-10-02T19:27:32Z"
+      },
+      {
+        "name": "Check out only the frozen implementation",
+        "number": 3,
+        "status": "completed",
+        "conclusion": "success",
+        "started_at": "2026-10-02T19:27:32Z",
+        "completed_at": "2026-10-02T19:27:46Z"
+      },
+      {
+        "name": "Prepare exact application Python",
+        "number": 4,
+        "status": "completed",
+        "conclusion": "success",
+        "started_at": "2026-10-02T19:27:46Z",
+        "completed_at": "2026-10-02T19:27:55Z"
+      },
+      {
+        "name": "Verify source and install existing hash locks",
+        "number": 5,
+        "status": "completed",
+        "conclusion": "success",
+        "started_at": "2026-10-02T19:27:55Z",
+        "completed_at": "2026-10-02T19:28:42Z"
+      },
+      {
+        "name": "One source build and real provider plus shipping session qualification",
+        "number": 6,
+        "status": "completed",
+        "conclusion": "success",
+        "started_at": "2026-10-02T19:28:42Z",
+        "completed_at": "2026-10-02T19:31:59Z"
+      },
+      {
+        "name": "Validate explicit bounded text evidence",
+        "number": 7,
+        "status": "completed",
+        "conclusion": "success",
+        "started_at": "2026-10-02T19:31:59Z",
+        "completed_at": "2026-10-02T19:31:59Z"
+      },
+      {
+        "name": "Retain only the three text receipts for one day",
+        "number": 8,
+        "status": "completed",
+        "conclusion": "success",
+        "started_at": "2026-10-02T19:31:59Z",
+        "completed_at": "2026-10-02T19:32:00Z"
+      },
+      {
+        "name": "Post Prepare exact application Python",
+        "number": 15,
+        "status": "completed",
+        "conclusion": "success",
+        "started_at": "2026-10-02T19:32:00Z",
+        "completed_at": "2026-10-02T19:32:00Z"
+      },
+      {
+        "name": "Post Check out only the frozen implementation",
+        "number": 16,
+        "status": "completed",
+        "conclusion": "success",
+        "started_at": "2026-10-02T19:32:00Z",
+        "completed_at": "2026-10-02T19:32:01Z"
+      },
+      {
+        "name": "Complete job",
+        "number": 17,
+        "status": "completed",
+        "conclusion": "success",
+        "started_at": "2026-10-02T19:32:01Z",
+        "completed_at": "2026-10-02T19:32:01Z"
+      }
+    ]
+  },
+  "timing": {
+    "billable": {
+      "UBUNTU": {
+        "total_ms": 0,
+        "jobs": 1,
+        "job_runs": [
+          {
+            "job_id": 110994835242,
+            "duration_ms": 0
+          }
+        ]
+      }
+    },
+    "run_duration_ms": 281000
+  },
+  "budget": {
+    "reviewed_utc": "2026-10-02T19:21:00Z",
+    "plan": "GitHubFree",
+    "stop_usage_zero_usd": true,
+    "conservative_free_minutes": 1600,
+    "conservative_artifact_headroom_mib": 2,
+    "storage_display_rounded": true,
+    "exact_free_storage_observed": false,
+    "max_incremental_usd": 0
+  },
+  "artifact": {
+    "id": 11247846615,
+    "name": "native-source-auth-text-receipts",
+    "size_in_bytes": 10587,
+    "url": "https://api.github.com/repos/justintanghx/CostFlow/actions/artifacts/11247846615",
+    "archive_download_url": "https://api.github.com/repos/justintanghx/CostFlow/actions/artifacts/11247846615/zip",
+    "expired": false,
+    "created_at": "2026-10-02T19:32:00Z",
+    "expires_at": "2026-10-03T19:31:59Z",
+    "updated_at": "2026-10-02T19:32:00Z",
+    "digest": "sha256:d1019e6d1eec70771b34daaa0199edf10ba9928a5d064b29e7ef69f23b632eef",
+    "workflow_run": {
+      "id": 37054229004,
+      "repository_id": 1250301815,
+      "head_repository_id": 1250301815,
+      "head_branch": "cloud/native-source-auth-qualify-20261002",
+      "head_sha": "84cb31c09a4ea9b8c0e23d59c04c6e017325a5c0"
+    }
+  },
+  "qualification": {
+    "profile": "official-source-PG15.8 plus native-GoTrue2.189.0/PostgREST14.12 shipping session protocol",
+    "full_auth_stack_accepted": false,
+    "exact_container_gate_qualified": false,
+    "kong_qualified": false,
+    "production_parity": false,
+    "release_qualified": false,
+    "windows_qualified": false
+  },
+  "publication_transport": {
+    "git_push_succeeded": false,
+    "git_error_code": "credentials_unavailable",
+    "unpublished_local_draft": "8397298cae5faa0a2174ce03d1a8f0051ffac82e",
+    "connected_app_existing_permissions": true
+  },
+  "billing_interpretation": {
+    "post_run_account_bill_observed": false,
+    "timing_zero_not_a_bill": true,
+    "rounded_job_minutes_for_allowance_planning": 5,
+    "additional_purchase": false,
+    "automatic_retry": false,
+    "account_reporting_may_lag": true,
+    "timing_zero_not_zero_included_minutes": true
+  }
+}

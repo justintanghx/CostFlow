@@ -1,0 +1,29 @@
+{
+  "prepared_commit": "f030d7d5a9042ba17cccf0c432c41f789adb9ded",
+  "prepared_tree": "b32fe8d2c715fcd511ae7689c06c082f58d99861",
+  "branch": "local/costflow-regression-restore-20261001",
+  "dirty": false,
+  "base_commit": "5d7f100b0ddc8632d7b65a65cd9472d51eb861f5",
+  "retained_counts": {
+    "gate_b": 969,
+    "gate_a": 6931,
+    "gate_c": 734
+  },
+  "orchestration_tests": {
+    "passed": 48,
+    "skipped_windows_dpapi": 1
+  },
+  "restore_contract_tests": {
+    "passed": 33
+  },
+  "full_gate_executed": false,
+  "docker_recovery_executed": false,
+  "remote_mutation": false,
+  "sha256": {
+    "preparation.patch": "feaf256b71ef17609a013753948930dcd752d483aebe1a4e3e02ff934d614a34",
+    "inventory.json": "1673b81b3841e9f6152ff5a5043e4afd01eb5a8d081504e07614a71c0fc03787",
+    "contracts-verified.xml": "9907ef329c3a8c3f0e205a63eaea8bab0e33232bd70ff55e3f266ba084a40354",
+    "restore-contracts.xml": "4e7d75a63946c34179658643c69081300e86f08c90c56f24483fdd9879c39187",
+    "final-identity.json": "e1189441a8a610078dfd3bb68892e57c6b92e85730ace756bf6900b0da9c3ade"
+  }
+}

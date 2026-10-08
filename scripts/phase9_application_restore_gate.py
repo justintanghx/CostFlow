@@ -29,6 +29,10 @@ from phase9_migration_rollback_reapply import main as _migration_main  # noqa: E
 from phase9_restore_business_verify import (  # noqa: E402
     EVIDENCE_TYPE as BUSINESS_EVIDENCE_TYPE,
 )
+from phase9_restore_business_verify import (  # noqa: E402
+    ExpectedManifestError,
+    _load_expected_manifest,
+)
 from phase9_restore_business_verify import main as _business_main  # noqa: E402
 
 from business_api.performance_evidence_binding import (  # noqa: E402
@@ -36,6 +40,16 @@ from business_api.performance_evidence_binding import (  # noqa: E402
     BusinessPerformanceBindingError,
     collect_all_readiness,
     load_business_performance_binding,
+)
+from scripts.phase9_capture_business_restore_expected import (  # noqa: E402
+    restore_contract,
+)
+from scripts.phase9_migration_rollback_reapply import (  # noqa: E402
+    CURRENT_SNAPSHOT_EVIDENCE_TYPE,
+    CURRENT_SNAPSHOT_MODE,
+    _catalog_contract,
+    current_snapshot_proof_valid,
+    discover_migrations,
 )
 from scripts.phase9_terminal_credentials import (  # noqa: E402
     safe_exception_evidence,
@@ -86,6 +100,8 @@ _MIGRATION_KEYS = frozenset(
         "error_code",
         "migration_failure",
         "execution_failure",
+        "rehearsal",
+        "current_snapshot",
     }
 )
 
@@ -147,6 +163,7 @@ def _formal_business_binding(
     value: Any,
     *,
     expected_source: Mapping[str, str],
+    release_version: str = "2.2.2",
 ) -> tuple[dict[str, str], dict[str, Any], dict[str, Any]]:
     if not isinstance(value, Mapping):
         raise GateInputError("formal_business_binding_invalid")
@@ -172,7 +189,7 @@ def _formal_business_binding(
     for field in RELEASE_IDENTITY_FIELDS[4:]:
         binding[field] = binding[field].lower()
     if (
-        binding["release_version"] != "2.2.2"
+        binding["release_version"] != release_version
         or _HEX40_RE.fullmatch(binding["commit"]) is None
         or _HEX40_RE.fullmatch(binding["tree"]) is None
         or not binding["source_archive_path"]
@@ -275,7 +292,9 @@ def _parse_child(raw_text: str, *, allowed_keys: frozenset[str]) -> dict[str, An
     return payload
 
 
-def _business_passed(payload: Mapping[str, Any], returncode: int) -> bool:
+def _business_passed(payload: Mapping[str, Any], returncode: int, *,
+                     release_version: str = "2.2.2", manifest_sha256: str | None = None) -> bool:
+    _, schema_contract = restore_contract(release_version)
     target = payload.get("target")
     target = target if isinstance(target, Mapping) else {}
     summary = payload.get("summary")
@@ -306,10 +325,15 @@ def _business_passed(payload: Mapping[str, Any], returncode: int) -> bool:
         and type(expected_table_count) is int
         and expected_table_count > 0
         and summary.get("business_table_count") == expected_table_count
-        and expected_manifest.get("migration_last") == "042"
+        and expected_manifest.get("migration_last") == schema_contract["migration_last"]
+        and (release_version == "2.2.2" or (
+            expected_manifest.get("sha256") == manifest_sha256
+            and table_manifest_sha256 == schema_contract["sha256"]
+            and expected_table_count == schema_contract["business_table_count"]
+        ))
         and _HEX64_RE.fullmatch(table_manifest_sha256) is not None
         and summary.get("business_table_manifest_sha256") == table_manifest_sha256
-        and summary.get("migration_last") == "042"
+        and summary.get("migration_last") == schema_contract["migration_last"]
         and all(summary.get(key) is True for key in required_summary)
     )
 
@@ -320,6 +344,8 @@ def _migration_checks(
     returncode: int,
     binding: Mapping[str, str],
     database: str,
+    release_version: str = "2.2.2",
+    manifest_sha256: str | None = None,
 ) -> dict[str, bool]:
     target = payload.get("target")
     target = target if isinstance(target, Mapping) else {}
@@ -335,13 +361,19 @@ def _migration_checks(
     exact_contract = (
         returncode == 0
         and payload.get("schema_version") == 1
-        and payload.get("evidence_type") == MIGRATION_EVIDENCE_TYPE
+        and payload.get("evidence_type") == (
+            MIGRATION_EVIDENCE_TYPE if release_version == "2.2.2" else CURRENT_SNAPSHOT_EVIDENCE_TYPE
+        )
         and payload.get("status") == "passed"
         and payload.get("binding") == dict(binding)
         and target.get("transport") == "loopback"
         and target.get("database") == database
         and target.get("database_exact_match") is True
         and payload.get("ledger_verified") is True
+        and (release_version != "2.2.2" or not any(key in payload for key in ("rehearsal", "current_snapshot")))
+        and (release_version == "2.2.2" or payload.get("migration_catalog")
+             == _catalog_contract(discover_migrations(ROOT)))
+        and (release_version == "2.2.2" or current_snapshot_proof_valid(payload, str(manifest_sha256 or "")))
     )
     return {
         "migration_rollback_succeeded": exact_contract
@@ -384,6 +416,8 @@ def main(
 ) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--apply", action="store_true")
+    parser.add_argument("--release-version", choices=("2.2.2", "2.4.6"), default="2.2.2")
+    parser.add_argument("--migration-rehearsal", choices=(CURRENT_SNAPSHOT_MODE,))
     parser.add_argument("--expected-manifest", type=Path, required=True)
     parser.add_argument("--expected-database", required=True)
     parser.add_argument("--expected-commit", required=True)
@@ -402,6 +436,10 @@ def main(
     try:
         if not args.apply:
             raise GateInputError("apply_confirmation_required")
+        if args.release_version == "2.4.6" and args.migration_rehearsal != CURRENT_SNAPSHOT_MODE:
+            raise GateInputError("current_snapshot_rehearsal_confirmation_required")
+        if args.release_version == "2.2.2" and args.migration_rehearsal is not None:
+            raise GateInputError("historical_restore_current_rehearsal_forbidden")
         expected_source = _expected_source_binding(
             args.expected_commit,
             args.expected_tree,
@@ -411,23 +449,37 @@ def main(
         if not dsn:
             raise GateInputError("restore_dsn_missing")
         target = _target(dsn, args.expected_database)
+        if args.release_version == "2.4.6":
+            if not re.fullmatch(r"costflow_staging_[a-z0-9_]{8,40}", target["database"]):
+                raise GateInputError("current_restore_requires_isolated_staging_database")
+            if (urlsplit(dsn).query or urlsplit(dsn).fragment
+                    or any(environment.get(name) for name in ("PGSERVICE", "PGSERVICEFILE", "PGHOSTADDR", "PGOPTIONS"))):
+                raise GateInputError("current_restore_alternate_routing_forbidden")
         try:
             expected_manifest = args.expected_manifest.expanduser().resolve(strict=True)
         except OSError as exc:
             raise GateInputError("expected_manifest_missing") from exc
         if not expected_manifest.is_file():
             raise GateInputError("expected_manifest_invalid")
+        expected_manifest_digest = hashlib.sha256(expected_manifest.read_bytes()).hexdigest()
+        if args.release_version == "2.4.6":
+            try:
+                _, expected_manifest_digest = _load_expected_manifest(str(expected_manifest), args.release_version)
+            except ExpectedManifestError as exc:
+                raise GateInputError("current_expected_manifest_invalid") from exc
         business_path, migration_path, combined_path = _output_paths(args)
         try:
-            formal = business_binding_loader(
-                args.business_scenario,
-                args.business_gate,
-            )
+            loader_options = {} if args.release_version == "2.2.2" else {
+                "expected_release_version": args.release_version,
+                "expected_source": {key: expected_source[key] for key in ("commit", "tree")},
+            }
+            formal = business_binding_loader(args.business_scenario, args.business_gate, **loader_options)
         except BusinessPerformanceBindingError as exc:
             raise GateInputError(f"formal_business_binding_invalid:{exc}") from None
         binding, business_evidence, business_host_validation = _formal_business_binding(
             formal,
             expected_source=expected_source,
+            release_version=args.release_version,
         )
     except GateInputError as failure:
         minimal = _render_failure(failure.error_code)
@@ -443,6 +495,7 @@ def main(
 
     child_environment = dict(environment)
     child_environment[EXPECTED_MANIFEST_ENV] = str(expected_manifest)
+    child_environment["COSTFLOW_BUSINESS_RESTORE_RELEASE_VERSION"] = args.release_version
     artifacts: dict[str, dict[str, Any] | None] = {
         "business_verify": None,
         "migration_rollback_reapply": None,
@@ -490,7 +543,10 @@ def main(
         business_raw = _canonical_bytes(business_payload)
         _write_new(business_path, business_raw)
         artifacts["business_verify"] = _artifact(business_path, business_raw)
-        business_ok = _business_passed(business_payload, business_returncode)
+        business_ok = _business_passed(
+            business_payload, business_returncode, release_version=args.release_version,
+            manifest_sha256=expected_manifest_digest,
+        )
         child_outcomes["business_verify"] = safe_subprocess_evidence(
             "business_verify",
             stage="business_verify",
@@ -517,6 +573,13 @@ def main(
         "--expected-source-archive-sha256",
         expected_source["source_archive_sha256"],
     ]
+    if args.release_version == "2.4.6":
+        migration_argv.extend([
+            "--mode", CURRENT_SNAPSHOT_MODE,
+            "--approve-disposable-target", target["database"],
+            "--expected-manifest", str(expected_manifest),
+            "--expected-manifest-sha256", expected_manifest_digest,
+        ])
     try:
         migration_returncode = migration_runner(
             migration_argv,
@@ -559,6 +622,8 @@ def main(
                 returncode=migration_returncode,
                 binding=expected_source,
                 database=target["database"],
+                release_version=args.release_version,
+                manifest_sha256=expected_manifest_digest,
             )
         )
         child_outcomes["migration_rollback_reapply"] = safe_subprocess_evidence(
@@ -615,6 +680,9 @@ def main(
         "child_outcomes": child_outcomes,
         "checks": checks,
     }
+    if args.release_version == "2.4.6":
+        evidence["execution_performed"] = True
+        evidence["migration_rehearsal"] = CURRENT_SNAPSHOT_MODE
     _emit(evidence, stdout=output, json_out=combined_path)
     return EXIT_OK
 

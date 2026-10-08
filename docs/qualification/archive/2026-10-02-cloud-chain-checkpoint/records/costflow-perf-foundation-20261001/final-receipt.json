@@ -1,0 +1,118 @@
+{
+  "task": "local isolated existing-service performance foundation",
+  "head": "730773aea05d975e23c8375117562f1f321ed5b8",
+  "tree": "71649b49ffb2a7c2ccd4b09edd97841deeddd2bd",
+  "branch": "local/costflow-regression-restore-20261001",
+  "dirty": false,
+  "parent_checkpoint": "8828682c4dae3fe5e969755628ccfd0b459d4369",
+  "preserved_checkpoint": "67d1823ed276b56dcd7c85e25e30b25692ed0277",
+  "remote_development_at_handoff": "c2ed68528498d944b0ec04c1b20ed26f04cb70d3",
+  "main_at_handoff": "1178b2ccca247d526ae3dd564d209f341b588ab3",
+  "local_checks": {
+    "guard_contracts": {
+      "tests": 23,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "fresh_checkout_guards": {
+      "tests": 23,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "native_pg17_077_workload": {
+      "tests": 1,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "native_pg17_086_workload": {
+      "tests": 1,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "ruff": "passed",
+    "generated_docs_check": "passed",
+    "fresh_clone": "same clean HEAD; shared verified locked venv, not new dependency installation",
+    "compose": "v2.40.3 real config render passed; deliberately unavailable zero image ID, not a runnable proof",
+    "dependency_versions": "all applicable lock pins validated, pip check passed",
+    "missing_image_run": "failed before any container creation, expected fail-closed refusal"
+  },
+  "docker_capabilities": {
+    "version": "28.4.0",
+    "cgroup_version": "2",
+    "memory_limit": true,
+    "swap_limit": true,
+    "images_available": false,
+    "own_containers_running": false
+  },
+  "actual_container_startup_verified": false,
+  "actual_container_resource_enforcement_verified": false,
+  "full_30000_workload_executed": false,
+  "synthetic_auth_only": true,
+  "native_test_cluster": "stopped; owned PG17.11 port55459 UTF8 costflow_shadow",
+  "retained_prior_failure": "smoke.log: initial owned SQL_ASCII DB identity serialization failed before test; new owned empty DB recreated UTF8",
+  "resource_plan": {
+    "group_cpu_ceiling": 3.5,
+    "group_memory_mib": 3584,
+    "host_daemon_gui_build_outside_caps": true
+  },
+  "coverage_delta": "23 new guard nodeids; historical full-gate manifests/receipts remain historical and must be recollected before future authorized full gate",
+  "independent_review": {
+    "agent": "/root/independent_failure_review",
+    "final": "no remaining must-fix identified after local-socket/ownership/terminal-wait fixes; runtime not qualified",
+    "negative_checks_added_and_passed": 23
+  },
+  "tencent": {
+    "service": "Lighthouse",
+    "region": "Shanghai",
+    "missing": "selected instanceID or verifiedhost plus existing authorized connection route; no guessedserver/loginattempt"
+  },
+  "no_remote_push_ci_paid_resources_production_auth_or_settings_changes": true,
+  "retention_days": 7,
+  "deliverables": [
+    "scripts/cloud_perf.py",
+    "scripts/cloud_perf_service.py",
+    "scripts/cloud_workload.py",
+    ".devcontainer/perf/compose.json",
+    ".devcontainer/perf/foundation.json",
+    "tests/test_cloud_perf_guards.py",
+    "docs/CLOUD_PERFORMANCE_FOUNDATION.md"
+  ],
+  "evidence_files": {
+    "guards-final.xml": {
+      "bytes": 3467,
+      "sha256": "c562cf7b330a17be7aea6963b09fc38f019ebe12b3cd6b14a739e0fc2c47ae08"
+    },
+    "fresh-checkout-guards.xml": {
+      "bytes": 3467,
+      "sha256": "d02ff5ba178bacc235451584b06822b23c9b20ce7c054633ee629ef2357005b5"
+    },
+    "smoke-utf8/junit.xml": {
+      "bytes": 368,
+      "sha256": "3bd7f3d9e1da7bd682881dac5c8179a0298e763c0ca8739ed4c1095221b37d21"
+    },
+    "smoke-utf8/result-1000.json": {
+      "bytes": 1072424,
+      "sha256": "0deb08fbb0ae4b50fe3f51391131766ee5d44f8cd9324549568de482790edb9f"
+    },
+    "smoke-086/junit.xml": {
+      "bytes": 368,
+      "sha256": "bacc224fd92debd481b6d961444cabd87c964c9f85fff7099c43914d87e92a98"
+    },
+    "smoke-086/result-1000.json": {
+      "bytes": 1070738,
+      "sha256": "30e3d6c8ad63ffc330a2c6ce6667e2f0fc1d40065ee261d04f2c4be5eaa0c66e"
+    },
+    "missing-image-refusal.log": {
+      "bytes": 2098,
+      "sha256": "c93620a8595c9a2ff8e4633b265df7fcecc22c459cb85ca3a2fce9a13e877cc9"
+    },
+    "committed-identity.json": {
+      "bytes": 889,
+      "sha256": "2f67b725abd2f42163200378ccb9080559e725cf5ad315f6ccb851ca95d83b41"
+    }
+  }
+}

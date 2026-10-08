@@ -26,6 +26,18 @@ from typing import Any, TextIO
 from urllib.parse import quote
 
 ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from scripts.staging_restore_binding import (  # noqa: E402
+    StagingBindingError,
+    validate_recovery_coverage,
+    validate_verifier,
+)
+from scripts.staging_restore_binding import (  # noqa: E402
+    validate as validate_staging_binding,
+)
+
 DEFAULT_EVIDENCE_DIR = ROOT / "full_gate_out" / "local-dump-restore"
 CONTAINER_PREFIX = "costflow-restore-"
 FORBIDDEN_CONTAINER_NAME = "costflow-222-server-pg"
@@ -38,6 +50,15 @@ POSTGRES_FINAL_READY_MARKER = "database system is ready to accept connections"
 READY_ATTEMPTS = 90
 READY_POLL_SECONDS = 1.0
 DEFAULT_TIMEOUT_SECONDS = 900
+DEFAULT_MEMORY_MIB = 1024
+DEFAULT_CPUS = 1
+RESOURCE_FORMAT = (
+    "{{.HostConfig.Memory}}|{{.HostConfig.MemorySwap}}|"
+    "{{.HostConfig.NanoCpus}}|{{.HostConfig.PidsLimit}}|"
+    "{{.HostConfig.LogConfig.Type}}|"
+    '{{index .HostConfig.LogConfig.Config "max-size"}}|'
+    '{{index .HostConfig.LogConfig.Config "max-file"}}'
+)
 APPLICATION_RESTORE_EVIDENCE_TYPE = "costflow.application_restore_gate.v1"
 IDENTITY_FORMAT = (
     '{{.Id}}|{{.Name}}|{{.Image}}|'
@@ -52,9 +73,18 @@ IMMUTABLE_IMAGE_RE = re.compile(
 RUN_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_.-]{7,62}$")
 DATABASE_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,62}$")
 CONTAINER_ID_RE = re.compile(r"^[0-9a-f]{64}$")
+EXTENSION_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]{0,62}$")
+EXTENSION_VERSION_RE = re.compile(r"^[A-Za-z0-9_.+-]{1,64}$")
+SETTING_VALUE_RE = re.compile(r"^[^\x00-\x1f\x7f]{0,256}$")
+PORTABILITY_SETTINGS = frozenset({
+    "server_encoding", "lc_collate", "lc_ctype", "TimeZone",
+    "default_text_search_config", "standard_conforming_strings",
+    "shared_preload_libraries", "wal_level", "max_connections",
+})
 METADATA_SQL = """
 select json_build_object(
   'server_version', current_setting('server_version'),
+  'server_version_num', current_setting('server_version_num')::integer,
   'database', current_database(),
   'role_count', (select count(*) from pg_roles),
   'schema_count', (select count(*) from information_schema.schemata),
@@ -66,7 +96,24 @@ select json_build_object(
        and n.nspname not in ('pg_catalog', 'information_schema')
        and n.nspname not like 'pg_toast%'
   ),
-  'extension_count', (select count(*) from pg_extension)
+  'extension_count', (select count(*) from pg_extension),
+  'extensions', (
+    select coalesce(json_agg(json_build_object(
+      'name', e.extname, 'version', e.extversion, 'schema', n.nspname
+    ) order by e.extname), '[]'::json)
+      from pg_extension e join pg_namespace n on n.oid = e.extnamespace
+  ),
+  'settings', json_build_object(
+    'server_encoding', current_setting('server_encoding'),
+    'lc_collate', current_setting('lc_collate'),
+    'lc_ctype', current_setting('lc_ctype'),
+    'TimeZone', current_setting('TimeZone'),
+    'default_text_search_config', current_setting('default_text_search_config'),
+    'standard_conforming_strings', current_setting('standard_conforming_strings'),
+    'shared_preload_libraries', current_setting('shared_preload_libraries'),
+    'wal_level', current_setting('wal_level'),
+    'max_connections', current_setting('max_connections')
+  )
 )::text;
 """.strip()
 
@@ -246,7 +293,11 @@ def _validated_request(
     expected_source_archive_sha256: str,
     expected_canonical_snapshot_sha256: str,
     expected_active_source_count: int,
+    release_version: str = "2.2.2",
+    required_extensions: Sequence[str] = (),
+    required_settings: Sequence[str] = (),
 ) -> tuple[dict[str, Any], Path, Path | None]:
+    runtime_requirements = _runtime_requirements(required_extensions, required_settings)
     image_match = IMMUTABLE_IMAGE_RE.fullmatch(image)
     if image_match is None:
         raise RestoreFailure("image_provenance_invalid")
@@ -263,13 +314,24 @@ def _validated_request(
             str(role).strip() for role in required_login_least_privilege_roles
         )
     )
-    if any(not DATABASE_RE.fullmatch(role) for role in normalized_roles):
+    # Helpers use unquoted SQL identifiers; reject names PostgreSQL would fold.
+    if any(
+        not DATABASE_RE.fullmatch(role) or role != role.lower()
+        for role in normalized_roles
+    ):
         raise RestoreFailure("required_role_name_invalid")
     normalized_owner_roles = list(
         dict.fromkeys(str(role).strip() for role in required_nologin_owner_roles)
     )
-    if any(not DATABASE_RE.fullmatch(role) for role in normalized_owner_roles):
+    if any(
+        not DATABASE_RE.fullmatch(role) or role != role.lower()
+        for role in normalized_owner_roles
+    ):
         raise RestoreFailure("required_owner_role_name_invalid")
+    if set(normalized_roles).intersection(normalized_owner_roles):
+        raise RestoreFailure("required_role_login_conflict")
+    if RESTORE_ROLE in normalized_roles or RESTORE_ROLE in normalized_owner_roles:
+        raise RestoreFailure("required_role_restore_executor_reserved")
     normalized_required_schemas = list(
         dict.fromkeys(str(schema).strip() for schema in required_restore_schemas)
     )
@@ -284,7 +346,7 @@ def _validated_request(
     if container_name == FORBIDDEN_CONTAINER_NAME or len(container_name) > 128:
         raise RestoreFailure("container_name_invalid")
     binding = {
-        "release_version": "2.2.2",
+        "release_version": release_version,
         "commit": str(expected_commit or "").strip().lower(),
         "tree": str(expected_tree or "").strip().lower(),
         "source_archive_sha256": str(expected_source_archive_sha256 or "")
@@ -307,6 +369,8 @@ def _validated_request(
         raise RestoreFailure("binding_canonical_snapshot_invalid")
     if binding["active_source_count"] != 30_685:
         raise RestoreFailure("binding_active_source_count_invalid")
+    if release_version not in {"2.2.2", "2.4.6"}:
+        raise RestoreFailure("binding_release_version_invalid")
     try:
         dump_path = dump.expanduser().resolve(strict=True)
     except OSError as exc:
@@ -387,6 +451,7 @@ def _validated_request(
             "stderr_sha256": hashlib.sha256(b"").hexdigest(),
         },
         "metadata": None,
+        "runtime_requirements": runtime_requirements,
         "verification": {
             "requested": bool(command),
             "command_argc": len(command),
@@ -411,10 +476,79 @@ def _validated_request(
     return manifest, dump_path, evidence_path
 
 
+def _runtime_requirements(
+    extensions: Sequence[str], settings: Sequence[str],
+) -> dict[str, Any]:
+    required_extensions: dict[str, dict[str, str]] = {}
+    for specification in extensions:
+        name, separator, remainder = specification.partition("=")
+        version, schema_separator, schema = remainder.partition("@")
+        if (not separator or not schema_separator or not EXTENSION_NAME_RE.fullmatch(name)
+                or not EXTENSION_VERSION_RE.fullmatch(version)
+                or not DATABASE_RE.fullmatch(schema) or name in required_extensions):
+            raise RestoreFailure("required_extension_invalid")
+        required_extensions[name] = {"name": name, "version": version, "schema": schema}
+    required_settings: dict[str, str] = {}
+    for specification in settings:
+        name, separator, value = specification.partition("=")
+        if (not separator or name not in PORTABILITY_SETTINGS
+                or not SETTING_VALUE_RE.fullmatch(value) or (value and not value.isprintable())
+                or name in required_settings
+                or (not value and name != "shared_preload_libraries")):
+            raise RestoreFailure("required_setting_invalid")
+        required_settings[name] = value
+    return {
+        "status": "pending" if extensions or settings else "not_requested",
+        "requirements_origin": "caller_supplied_not_source_verified",
+        "extensions": list(required_extensions.values()),
+        "settings": required_settings,
+    }
+
+
+def _verify_runtime_requirements(manifest: dict[str, Any]) -> None:
+    requirements = manifest["runtime_requirements"]
+    if requirements["status"] == "not_requested":
+        return
+    requirements["status"] = "failed"
+    metadata = manifest["metadata"]
+    if requirements["extensions"]:
+        observed = metadata.get("extensions")
+        if not isinstance(observed, list):
+            raise RestoreFailure("portability_metadata_invalid")
+        by_name: dict[str, dict[str, Any]] = {}
+        for item in observed:
+            if (not isinstance(item, dict) or not isinstance(item.get("name"), str)
+                    or item["name"] in by_name
+                    or not isinstance(item.get("version"), str)
+                    or not isinstance(item.get("schema"), str)):
+                raise RestoreFailure("portability_metadata_invalid")
+            by_name[item["name"]] = item
+        for expected in requirements["extensions"]:
+            actual = by_name.get(expected["name"])
+            if actual is None:
+                raise RestoreFailure("required_extension_missing")
+            if any(actual.get(key) != expected[key] for key in ("version", "schema")):
+                raise RestoreFailure("required_extension_mismatch")
+    if requirements["settings"]:
+        observed = metadata.get("settings")
+        if not isinstance(observed, dict):
+            raise RestoreFailure("portability_metadata_invalid")
+        for name, expected in requirements["settings"].items():
+            if name not in observed:
+                raise RestoreFailure("required_setting_missing")
+            if not isinstance(observed[name], str):
+                raise RestoreFailure("portability_metadata_invalid")
+            if observed[name] != expected:
+                raise RestoreFailure("required_setting_mismatch")
+    requirements["status"] = "passed"
+
+
 def _validate_application_restore_evidence(
     payload: str | None,
     *,
     output: Path,
+    expected_binding: Mapping[str, Any] | None = None,
+    expected_database: str | None = None,
 ) -> dict[str, Any]:
     rendered = payload or ""
     try:
@@ -429,6 +563,28 @@ def _validate_application_restore_evidence(
         or evidence.get("ready") is not True
     ):
         raise RestoreFailure("application_restore_evidence_invalid")
+    if expected_binding is not None and expected_binding["release_version"] == "2.4.6":
+        binding = evidence.get("binding")
+        checks = evidence.get("checks")
+        target = evidence.get("target")
+        outcomes = evidence.get("child_outcomes")
+        if (not isinstance(binding, dict) or any(binding.get(key) != expected_binding[key]
+                for key in ("release_version", "commit", "tree", "source_archive_sha256",
+                            "canonical_snapshot_sha256"))
+                or not isinstance(checks, dict) or not all(checks.get(key) is True for key in (
+                    "business_verify_passed", "migration_rollback_succeeded",
+                    "migration_reapply_succeeded", "migration_contract_pairs_equal", "same_instance"))
+                or not isinstance(target, dict) or target.get("database") != expected_database
+                or target.get("transport") != "loopback" or target.get("same_instance") is not True
+                or evidence.get("execution_performed") is not True
+                or evidence.get("migration_rehearsal") != "current-snapshot-086"
+                or any(str(evidence.get(key) or "").casefold() == "unverified"
+                       for key in ("acceptance_status", "terminal_status"))
+                or not isinstance(outcomes, dict) or any(
+                    not isinstance(outcomes.get(key), dict) or outcomes[key].get("returncode") != 0
+                    or type(outcomes[key].get("returncode")) is not int
+                    for key in ("business_verify", "migration_rollback_reapply"))):
+            raise RestoreFailure("current_application_restore_binding_unverified")
     raw = rendered.encode("utf-8")
     try:
         artifact = output.read_bytes()
@@ -504,6 +660,8 @@ def _create_container(
     run_id: str,
     password: str,
     timeout: int,
+    memory_mib: int = DEFAULT_MEMORY_MIB,
+    cpus: int = DEFAULT_CPUS,
 ) -> str:
     with tempfile.TemporaryDirectory(prefix="costflow-restore-env-") as temp_dir:
         env_file = Path(temp_dir) / "postgres.env"
@@ -522,6 +680,8 @@ def _create_container(
             "docker",
             "run",
             "--detach",
+            "--pull",
+            "never",
             "--name",
             container_name,
             "--label",
@@ -530,6 +690,20 @@ def _create_container(
             f"costflow.restore.dump_sha256={dump_sha256}",
             "--publish",
             "127.0.0.1::5432",
+            "--memory",
+            f"{memory_mib}m",
+            "--memory-swap",
+            f"{memory_mib}m",
+            "--cpus",
+            str(cpus),
+            "--pids-limit",
+            "256",
+            "--log-driver",
+            "json-file",
+            "--log-opt",
+            "max-size=2m",
+            "--log-opt",
+            "max-file=1",
             # The image's shell probe can orphan pg_isready when Docker times
             # it out during a database clone. PostgreSQL as PID 1 then mistakes
             # that child's exit 2 for a crashed backend and restarts the cluster.
@@ -550,6 +724,23 @@ def _create_container(
     if CONTAINER_ID_RE.fullmatch(container_id) is None:
         raise RestoreFailure("container_id_invalid")
     return container_id
+
+
+def _verify_resource_limits(
+    *,
+    runner: Callable[..., subprocess.CompletedProcess[str]],
+    container_id: str,
+    memory_mib: int,
+    cpus: int,
+    timeout: int,
+) -> None:
+    completed = _run(
+        runner, ["docker", "inspect", "--format", RESOURCE_FORMAT, container_id], timeout=timeout
+    )
+    memory_bytes = memory_mib * 1024**2
+    expected = f"{memory_bytes}|{memory_bytes}|{cpus * 10**9}|256|json-file|2m|1"
+    if completed.returncode != 0 or (completed.stdout or "").strip() != expected:
+        raise RestoreFailure("container_resource_limits_mismatch")
 
 
 def _verify_container_identity(
@@ -1012,7 +1203,50 @@ def _read_metadata(
         raise RestoreFailure("metadata_invalid") from exc
     if not isinstance(metadata, dict):
         raise RestoreFailure("metadata_invalid")
-    return metadata
+    result = {key: metadata[key] for key in (
+        "server_version", "server_version_num", "database", "role_count",
+        "schema_count", "table_count", "extension_count",
+    ) if key in metadata}
+    for key, value in result.items():
+        if key == "database":
+            valid = isinstance(value, str) and DATABASE_RE.fullmatch(value) is not None
+        elif key == "server_version":
+            valid = (isinstance(value, str) and 0 < len(value) <= 256
+                     and value.isprintable())
+        else:
+            valid = type(value) is int and value >= (1 if key == "server_version_num" else 0)
+        if not valid:
+            raise RestoreFailure("metadata_invalid")
+    if "extensions" in metadata:
+        extensions = metadata["extensions"]
+        if not isinstance(extensions, list):
+            raise RestoreFailure("portability_metadata_invalid")
+        seen: set[str] = set()
+        for item in extensions:
+            if (not isinstance(item, dict)
+                    or not isinstance(item.get("name"), str)
+                    or not EXTENSION_NAME_RE.fullmatch(item["name"])
+                    or item["name"] in seen
+                    or not isinstance(item.get("version"), str)
+                    or not EXTENSION_VERSION_RE.fullmatch(item["version"])
+                    or not isinstance(item.get("schema"), str)
+                    or not DATABASE_RE.fullmatch(item["schema"])):
+                raise RestoreFailure("portability_metadata_invalid")
+            seen.add(item["name"])
+        result["extensions"] = [
+            {key: item[key] for key in ("name", "version", "schema") if key in item}
+            for item in extensions
+        ]
+    if "settings" in metadata:
+        settings = metadata["settings"]
+        if not isinstance(settings, dict):
+            raise RestoreFailure("portability_metadata_invalid")
+        if any(not isinstance(settings[key], str) or not SETTING_VALUE_RE.fullmatch(settings[key])
+               or (settings[key] and not settings[key].isprintable())
+               for key in PORTABILITY_SETTINGS if key in settings):
+            raise RestoreFailure("portability_metadata_invalid")
+        result["settings"] = {key: settings[key] for key in PORTABILITY_SETTINGS if key in settings}
+    return result
 
 
 def _verify(
@@ -1090,6 +1324,8 @@ def _execute(
             run_id=manifest["container"]["run_id"],
             password=password,
             timeout=timeout,
+            memory_mib=manifest["resource_budget"]["memory_mib"],
+            cpus=manifest["resource_budget"]["cpus"],
         )
         manifest["container"]["id"] = container_id
         _verify_container_identity(
@@ -1103,6 +1339,14 @@ def _execute(
         )
         identity_verified = True
         manifest["container"]["ownership_verified"] = True
+        _verify_resource_limits(
+            runner=runner,
+            container_id=container_id,
+            memory_mib=manifest["resource_budget"]["memory_mib"],
+            cpus=manifest["resource_budget"]["cpus"],
+            timeout=timeout,
+        )
+        manifest["resource_budget"]["runtime_verified"] = True
         port = _loopback_port(runner=runner, container_id=container_id, timeout=timeout)
         manifest["container"].update({"host": "127.0.0.1", "port": port})
         attempts, readiness = _wait_ready(
@@ -1115,6 +1359,13 @@ def _execute(
         manifest["container"].update(
             {"readiness_attempts": attempts, "readiness": readiness}
         )
+        if "staging_binding" in manifest:
+            initial_metadata = _read_metadata(
+                runner=runner, container_id=container_id, database=ADMIN_DATABASE, timeout=timeout,
+            )
+            if (type(initial_metadata.get("server_version_num")) is not int
+                    or initial_metadata["server_version_num"] != 150008):
+                raise RestoreFailure("staging_postgres_version_mismatch")
         _verify_restore_role(
             runner=runner,
             container_id=container_id,
@@ -1195,6 +1446,12 @@ def _execute(
             database=database,
             timeout=timeout,
         )
+        if "staging_binding" in manifest and (
+            type(manifest["metadata"].get("server_version_num")) is not int
+            or manifest["metadata"]["server_version_num"] != 150008
+        ):
+            raise RestoreFailure("staging_postgres_version_mismatch")
+        _verify_runtime_requirements(manifest)
         command = list(verify_command)
         if command and command[0] == "--":
             command = command[1:]
@@ -1219,6 +1476,7 @@ def _execute(
                     _validate_application_restore_evidence(
                         verified.stdout,
                         output=application_restore_evidence_out,
+                        expected_binding=manifest["binding"], expected_database=database,
                     )
                 )
     except RestoreFailure as exc:
@@ -1288,6 +1546,13 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--dump", type=Path, required=True)
     parser.add_argument("--expected-sha256", required=True)
     parser.add_argument("--image", required=True)
+    parser.add_argument("--release-version", choices=("2.2.2", "2.4.6"), default="2.2.2")
+    parser.add_argument("--environment", choices=("development", "staging"), default="development")
+    parser.add_argument("--staging-manifest", type=Path)
+    parser.add_argument("--recovery-coverage-manifest", type=Path)
+    parser.add_argument("--expected-recovery-coverage-sha256", default="")
+    parser.add_argument("--memory-mib", type=int, default=DEFAULT_MEMORY_MIB)
+    parser.add_argument("--cpus", type=int, default=DEFAULT_CPUS)
     parser.add_argument("--database", default=DEFAULT_RESTORE_DATABASE)
     parser.add_argument("--expected-commit", required=True)
     parser.add_argument("--expected-tree", required=True)
@@ -1304,6 +1569,8 @@ def _parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--ensure-nologin-owner-role", action="append", default=[])
     parser.add_argument("--ensure-restore-schema", action="append", default=[])
+    parser.add_argument("--require-extension", action="append", default=[], metavar="NAME=VERSION@SCHEMA")
+    parser.add_argument("--require-setting", action="append", default=[], metavar="NAME=VALUE")
     parser.add_argument("--timeout-seconds", type=int, default=DEFAULT_TIMEOUT_SECONDS)
     parser.add_argument("--application-restore-evidence-out", type=Path)
     parser.add_argument("--verify-command", nargs=argparse.REMAINDER, default=[])
@@ -1326,7 +1593,7 @@ def main(
     make_run_id = run_id_factory or _default_run_id
     make_secret = secret_factory or _default_secret
     wait = sleeper or time.sleep
-    environment = environ or os.environ
+    environment = os.environ if environ is None else environ
     run_id = make_run_id()
     fallback_manifest: dict[str, Any] = {
         "schema_version": 1,
@@ -1337,12 +1604,47 @@ def main(
         "cleanup": {"status": "not_needed", "returncode": None},
     }
     output = args.json_out or DEFAULT_EVIDENCE_DIR / f"local_dump_restore_{run_id}.json"
+    if args.environment == "staging":
+        resolved_output = output.resolve()
+        if args.json_out is None or resolved_output.is_relative_to(ROOT) or output.exists():
+            output_stream.write("staging_evidence_output_must_be_new_and_outside_repository\n")
+            return 2
     if not 1 <= args.timeout_seconds <= 3600:
         fallback_manifest["error_code"] = "timeout_invalid"
         _write_manifest(output, fallback_manifest)
         output_stream.write(f"{output}\n")
         return 2
     try:
+        staging = None
+        if not 512 <= args.memory_mib <= 2048 or not 1 <= args.cpus <= 2:
+            raise RestoreFailure("resource_budget_invalid")
+        if bool(args.recovery_coverage_manifest) != bool(args.expected_recovery_coverage_sha256):
+            raise RestoreFailure("recovery_coverage_path_and_hash_required")
+        if args.release_version == "2.4.6" and args.environment != "staging":
+            raise RestoreFailure("current_restore_requires_staging_environment")
+        if args.environment == "staging":
+            if any(environment.get(name) for name in (
+                "DOCKER_HOST", "DOCKER_CONTEXT", "PGSERVICE", "PGSERVICEFILE",
+                "PGHOSTADDR", "PGOPTIONS",
+            )):
+                raise RestoreFailure("staging_alternate_routing_forbidden")
+            if args.staging_manifest is None or args.no_owner or args.no_acl:
+                raise RestoreFailure("staging_manifest_and_owner_acl_preservation_required")
+            staging = validate_staging_binding(
+                args.staging_manifest, dump_sha256=args.expected_sha256, image=args.image,
+                database=args.database, commit=args.expected_commit, tree=args.expected_tree,
+                source_archive_sha256=args.expected_source_archive_sha256,
+                release_version=args.release_version,
+            )
+            validate_verifier(
+                args.verify_command, python=sys.executable, root=ROOT, database=args.database,
+                commit=args.expected_commit, tree=args.expected_tree,
+                archive=args.expected_source_archive_sha256,
+                output=args.application_restore_evidence_out,
+                release_version=args.release_version,
+            )
+        elif args.staging_manifest is not None:
+            raise RestoreFailure("staging_manifest_requires_staging_environment")
         manifest, dump_path, application_restore_evidence_out = _validated_request(
             dump=args.dump,
             expected_sha256=args.expected_sha256,
@@ -1367,7 +1669,46 @@ def main(
                 args.expected_canonical_snapshot_sha256
             ),
             expected_active_source_count=args.expected_active_source_count,
+            release_version=args.release_version,
+            required_extensions=args.require_extension,
+            required_settings=args.require_setting,
         )
+        if staging is not None:
+            manifest["staging_binding"] = staging
+            manifest["environment"] = "staging"
+        manifest["resource_budget"] = {
+            "memory_mib": args.memory_mib,
+            "cpus": args.cpus,
+            "pids_limit": 256,
+            "swap_bytes": 0,
+            "log_max_size": "2m",
+            "log_max_file": 1,
+            "runtime_verified": False,
+            "host_headroom_verified": False,
+        }
+        if args.recovery_coverage_manifest is not None:
+            if staging is None:
+                raise RestoreFailure("recovery_coverage_requires_staging_binding")
+            try:
+                oracle_path = Path(
+                    args.verify_command[args.verify_command.index("--expected-manifest") + 1]
+                )
+                business_manifest_sha256 = _sha256_file(oracle_path)
+            except (OSError, ValueError, IndexError) as exc:
+                raise RestoreFailure("recovery_business_oracle_unreadable") from exc
+            manifest["recovery_coverage"] = validate_recovery_coverage(
+                args.recovery_coverage_manifest,
+                expected_sha256=args.expected_recovery_coverage_sha256,
+                source_fingerprint_sha256=staging["source_fingerprint_sha256"],
+                dump_sha256=args.expected_sha256,
+                canonical_snapshot_sha256=args.expected_canonical_snapshot_sha256,
+                business_manifest_sha256=business_manifest_sha256,
+            )
+    except StagingBindingError as exc:
+        fallback_manifest["error_code"] = str(exc)
+        _write_manifest(output, fallback_manifest)
+        output_stream.write(f"{output}\n")
+        return 2
     except RestoreFailure as exc:
         fallback_manifest["error_code"] = exc.error_code
         _write_manifest(output, fallback_manifest)
@@ -1387,6 +1728,15 @@ def main(
         _write_manifest(output, manifest)
         output_stream.write(f"{output}\n")
         return 0
+    if args.environment == "staging":
+        original_runner = command_runner
+
+        def staging_runner(command: list[str], **kwargs: Any):
+            if command[0] == "docker":
+                command = ["docker", "--host", "unix:///var/run/docker.sock", *command[1:]]
+            return original_runner(command, **kwargs)
+
+        command_runner = staging_runner
     passed = _execute(
         manifest=manifest,
         manifest_path=output,
@@ -1396,11 +1746,17 @@ def main(
         no_owner=args.no_owner,
         no_acl=args.no_acl,
         schemas=manifest["restore"]["schemas"],
-        required_login_least_privilege_roles=(
-            args.ensure_login_least_privilege_role
-        ),
-        required_nologin_owner_roles=args.ensure_nologin_owner_role,
-        required_restore_schemas=args.ensure_restore_schema,
+        required_login_least_privilege_roles=[
+            entry["role"]
+            for entry in manifest["restore"]["required_login_least_privilege_roles"]
+        ],
+        required_nologin_owner_roles=[
+            entry["role"]
+            for entry in manifest["restore"]["required_nologin_owner_roles"]
+        ],
+        required_restore_schemas=[
+            entry["schema"] for entry in manifest["restore"]["required_restore_schemas"]
+        ],
         verify_command=args.verify_command,
         application_restore_evidence_out=application_restore_evidence_out,
         timeout=args.timeout_seconds,

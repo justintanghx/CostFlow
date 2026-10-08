@@ -1,0 +1,434 @@
+{
+  "schema": "costflow.historical_windows_evidence_archive.v1",
+  "purpose": "Preserve exact actual cancelled/failed run metadata, original failed receipt/artifact and focused repair evidence; no qualification is added by archival",
+  "runs": [
+    {
+      "id": 37053518886,
+      "conclusion": "cancelled",
+      "receipt_present": false,
+      "exact_stall": "unknown"
+    },
+    {
+      "id": 37058338931,
+      "conclusion": "failure",
+      "receipt_present": true,
+      "failure": "public_provenance RuntimeError; exact sub-check unrecorded"
+    },
+    {
+      "id": 37063618553,
+      "conclusion": "failure",
+      "receipt_present": true,
+      "actual_source": "6e00c8ec713d0912d67cd5f9f9e67889b187fc68",
+      "failure": "image.cms_payload/cms.der_length_mismatch;8320payloadbytes vs8315DERbytes; chain/CMSprovider/native unstarted"
+    },
+    {
+      "id": 37065769567,
+      "conclusion": "success",
+      "receipt_present": true,
+      "actual_source": "b1d9106b985945284ecc0fa3508bb72cfe50577a",
+      "scope": "provenance-only;55completedchecks;all3actualCMSverified;nativeallfalse0x800b010a; no packaged/profile execution;allqualificationfalse"
+    },
+    {
+      "id": 37067389782,
+      "conclusion": "failure",
+      "receipt_present": true,
+      "actual_source": "b1d9106b985945284ecc0fa3508bb72cfe50577a",
+      "scope": "historical full;55 provenance checks complete;dpapi_cold_persistence CalledProcessError;seed/read boundary unknown;Setup/UI unreached;all native trust false0x800b010a;allqualificationfalse"
+    },
+    {
+      "id": 37070575295,
+      "conclusion": "failure",
+      "receipt_present": true,
+      "actual_source": "50d4d5ffa1430199077f34c8efa2eda6ba92ffb8",
+      "scope": "55provenancechecks complete; realnativeDPAPIseed/readsuccess distinctprocess/matchinghash/settings/integrity/1exactlauncherhop; subsequent preinstall preparation RuntimeError mislabeledDPAPIstep; Setup/UIunreached; nativefalse0x800b010a;allqualificationfalse"
+    },
+    {
+      "id": 37075156076,
+      "conclusion": "failure",
+      "receipt_present": true,
+      "actual_source": "3f42af32047dfbf724c103d889d7ff67a3505921",
+      "scope": "192sjob;55provenancechecks/CMScomplete;nativeallfalse0x800b010a;DPAPIseed/readpassed;session2/WinSta0/Defaultreadbacks+10baselinevisiblewindows;desktop_preparation.guard.security failedsmartscreen_count1;loopback/Setup/UIunreached;allqualificationfalse"
+    }
+  ],
+  "records": [
+    {
+      "path": "run-37053518886/terminal.json",
+      "bytes": 5902,
+      "sha256": "fba34526b7deeccaa4fc6b395737d97fb51717444ed36bf102c84f7ed3023fff",
+      "source_name": "historical-cancelled-terminal-evidence.json"
+    },
+    {
+      "path": "run-37053518886/execution.json",
+      "bytes": 3227,
+      "sha256": "fa6e56c62add5b794d2e145c262981c67e6f1cce0bbdce90891756840451e983",
+      "source_name": "historical-diagnostic-corrective-execution.json"
+    },
+    {
+      "path": "run-37053518886/fixture-stall-observation.json",
+      "bytes": 3096,
+      "sha256": "8118b111bb9f3d44fce2a92c13ecca339d304073c2e4a737d62405a916ac0c8a",
+      "source_name": "historical-diagnostic-fixture-stall.json"
+    },
+    {
+      "path": "run-37058338931/execution.json",
+      "bytes": 5820,
+      "sha256": "bb5b839def9de29be8c85456cbcfcc5cfdb6549b1333b69d277e94d6a1c1e6d8",
+      "source_name": "historical-fixture-repair-activation-execution.json"
+    },
+    {
+      "path": "run-37058338931/terminal.json",
+      "bytes": 15889,
+      "sha256": "da76b65e58c90f6913ea3b26728fc5826ff463da65d0c02da47f15b898835dc8",
+      "source_name": "historical-fixture-repair-terminal-evidence.json"
+    },
+    {
+      "path": "run-37058338931/receipt.json",
+      "bytes": 835,
+      "sha256": "204f48e6cac82b9e7eae1cad360948af5b5f9d5685dfd98e06ecddb2cee7f4bf",
+      "source_name": "historical-fixture-repair-windows-receipt.json"
+    },
+    {
+      "path": "repair-fixture/focused.xml",
+      "bytes": 23054,
+      "sha256": "10f567df3627c4b7d025e67be2b4c39b097f6608452613a9a5c59aaf33bb73e8",
+      "source_name": "fixture-repair-focused.xml"
+    },
+    {
+      "path": "repair-provenance/focused.xml",
+      "bytes": 37924,
+      "sha256": "43f4caf4a1673623cad88282b69e33cbc12f664c5d5d6b99d8d3f335aa61d320",
+      "source_name": "provenance-repair-focused.xml"
+    },
+    {
+      "path": "repair-provenance/public-certificate-replay.json",
+      "bytes": 1750,
+      "sha256": "19eb72ae418237955a3917dab4b762238e26189d5715f19f90cfd2b85fbb57a1",
+      "source_name": "provenance-public-certificate-replay.json"
+    },
+    {
+      "path": "run-37058338931/artifact.zip",
+      "bytes": 973,
+      "sha256": "55dac572ac0d1565997a59461993fc6c2a2ab59663552431da0ca1158e9f4bba",
+      "github_artifact_id": 11249301906
+    },
+    {
+      "path": "run-37063618553/execution.json",
+      "bytes": 2638,
+      "sha256": "3720659543e99ec0e9bc952b165e3ce35b16b4281a9a4ac85197fe37f5b7de7b",
+      "source_name": "historical-provenance-repair-activation-execution.json"
+    },
+    {
+      "path": "run-37063618553/terminal.json",
+      "bytes": 21295,
+      "sha256": "21984dbff3e7e21f530356dfa9dfb74a1d164400f582c36d046c72784b00f92d",
+      "source_name": "historical-provenance-repair-terminal-evidence.json"
+    },
+    {
+      "path": "run-37063618553/receipt.json",
+      "bytes": 2127,
+      "sha256": "cbdd2d7debd02dc3b6493bffffbbe2e8df91fb1b2bfeba671468ffa6caf46616",
+      "source_name": "historical-provenance-repair-windows-receipt.json"
+    },
+    {
+      "path": "run-37063618553/artifact.zip",
+      "bytes": 2265,
+      "sha256": "e2d701970a3e411443b29bd4c5cb16258e83b428a0f4005dca223a30117cb07a",
+      "source_name": "historical-provenance-repair-windows-artifact.zip"
+    },
+    {
+      "path": "run-37063618553/phases.log",
+      "bytes": 1553,
+      "sha256": "310dc4328f49f0daa0cb097f3bc89e48b8a92f472b2d3c38e16b8bfe5ed4adac",
+      "source_name": "historical-provenance-repair-windows-phases.log"
+    },
+    {
+      "path": "repair-certificate-padding/focused.xml",
+      "bytes": 41162,
+      "sha256": "c1ace6aec26fd6f9405083251c36658a724d595da5b7cf161148c1ba115dcc70",
+      "source_name": "certificate-padding-repair-focused.xml"
+    },
+    {
+      "path": "repair-certificate-padding/diagnosis.json",
+      "bytes": 1713,
+      "sha256": "9a8b8964e8292dcd8e4023a06ff48da9779f630f939ffcc72ee1d526cde6f5df",
+      "source_name": "certificate-padding-repair-diagnosis.json"
+    },
+    {
+      "path": "run-37065769567/execution.json",
+      "bytes": 2700,
+      "sha256": "469dad1125e32045e4cd4fe049c01512299d1d8284ba90112e960ffe03b3d1a5",
+      "source_name": "historical-certificate-padding-10m-activation-execution.json"
+    },
+    {
+      "path": "run-37065769567/terminal.json",
+      "bytes": 21289,
+      "sha256": "90ca92034b61a8a81dd297f0ebad4bed5d115df7ee6154c8bf810c1ca50801fc",
+      "source_name": "historical-certificate-padding-10m-terminal-evidence.json"
+    },
+    {
+      "path": "run-37065769567/receipt.json",
+      "bytes": 7773,
+      "sha256": "f09ada4baa3ad4c02fa311dd02ecf7c0d1edc4ae09dc8728ccc3ffd1fd53c9f6",
+      "source_name": "historical-certificate-padding-10m-windows-receipt.json"
+    },
+    {
+      "path": "run-37065769567/artifact.zip",
+      "bytes": 7911,
+      "sha256": "0ac5de1f1e820baf256cba43092148342b99f5514ad577f934e7d53f3631db34",
+      "source_name": "historical-certificate-padding-10m-windows-artifact.zip"
+    },
+    {
+      "path": "run-37065769567/phases.log",
+      "bytes": 10925,
+      "sha256": "55049917764c1eab0d9acb4175ba4dc9999ee057a32e721ddb7f814a0e266e3a",
+      "source_name": "historical-certificate-padding-10m-windows-phases.log"
+    },
+    {
+      "path": "run-37067389782/terminal.json",
+      "bytes": 21615,
+      "sha256": "c4a5012ffe92b05e295e17752e25334b7a56bfbb216bdc57d6c25837ab3205d6",
+      "source_name": "historical-full-milestone-terminal-evidence.json"
+    },
+    {
+      "path": "run-37067389782/execution.json",
+      "bytes": 2295,
+      "sha256": "9c148757f69677db387472d48da5f538e388bffa373b4b2e5dfd144726a7df61",
+      "source_name": "historical-full-milestone-activation-execution.json"
+    },
+    {
+      "path": "run-37067389782/receipt.json",
+      "bytes": 7833,
+      "sha256": "02fb4b8347239b3bccb2aa43f39f0b2f65f01373b4f4156a727f1e0b07954486",
+      "source_name": "historical-full-milestone-windows-receipt.json"
+    },
+    {
+      "path": "run-37067389782/artifact.zip",
+      "bytes": 7971,
+      "sha256": "7979197aa097f3bcbeef30d3c82d85421891042e5825fcdec8afffb855afd867",
+      "source_name": "historical-full-milestone-windows-artifact.zip",
+      "github_artifact_id": 11253206894
+    },
+    {
+      "path": "run-37067389782/phases.log",
+      "bytes": 10925,
+      "sha256": "5d986e3914cbc1243ed49144c25e8ba1cec15909388d29477787ca139d599438",
+      "source_name": "historical-full-milestone-provenance-phases.log"
+    },
+    {
+      "path": "repair-probe/diagnosis.json",
+      "bytes": 2940,
+      "sha256": "d5a777c476e829f7b3921adf1b12228015563eb5a2b9b7fd49c7e1cd2a8c4211"
+    },
+    {
+      "path": "repair-probe/focused.xml",
+      "bytes": 48002,
+      "sha256": "59c47f887be204eb19de99cef15e54d6f6a566d93102da622275cc277c0c649d"
+    },
+    {
+      "path": "repair-probe/independent-review.json",
+      "bytes": 1078,
+      "sha256": "2eb0fe990cd9e5cd6f0fb9a675cec9bb2eea5ef79c21b648f99723f3fd9a5298"
+    },
+    {
+      "path": "run-37070575295/receipt.json",
+      "bytes": 8945,
+      "sha256": "e9539d9f5e4eb85485df36b86d4f630fb928e4a4a314b80e9e7d491132e11498",
+      "source_name": "historical-probe-repair-windows-receipt.json"
+    },
+    {
+      "path": "run-37070575295/artifact.zip",
+      "bytes": 9083,
+      "sha256": "84e9fc61e683738a03c64b21ef80cc48db98b4400496f5e9121a92982cea899f",
+      "source_name": "historical-probe-repair-windows-artifact.zip",
+      "github_artifact_id": 11254457706
+    },
+    {
+      "path": "run-37070575295/terminal.json",
+      "bytes": 21692,
+      "sha256": "84a0d4d6f6244353f8421e0e01d5d9094ec4bc674bd223c36ca21c2b0a6facae",
+      "source_name": "historical-probe-repair-terminal-evidence.json"
+    },
+    {
+      "path": "run-37070575295/execution.json",
+      "bytes": 3944,
+      "sha256": "4e21fa38612fd7f1c0ad27bbedb329207af683b098b5ba65cf2e9fa956ac0f02",
+      "source_name": "historical-probe-repair-activation-execution.json"
+    },
+    {
+      "path": "run-37070575295/phases.log",
+      "bytes": 10925,
+      "sha256": "6121ee0660be7f2b0a5481237abe69a3565b72a021c3af78255afc2057122737",
+      "source_name": "historical-probe-repair-provenance-phases.log"
+    },
+    {
+      "path": "repair-phase/focused.xml",
+      "bytes": 68729,
+      "sha256": "80ca35272ebffcda5a98e7e7a8a9bd523ac1e86a7ee0c756af576ced9c4e9f41",
+      "source_name": "phase-repair-focused.xml"
+    },
+    {
+      "path": "repair-phase/diagnosis.json",
+      "bytes": 6171,
+      "sha256": "510dd23a97cfe36c752634e4504b9f9618c4b3679ab2232a6d3013fc2803db33",
+      "source_name": "phase-repair-diagnosis.json"
+    },
+    {
+      "path": "repair-phase/static-audit.json",
+      "bytes": 5399,
+      "sha256": "35929dbc56368a77afc649305fe15aeede4290b77ec85e7dff0f19d77b65ad2d",
+      "source_name": "phase-repair-static-audit.json"
+    },
+    {
+      "path": "repair-phase/independent-review.json",
+      "bytes": 1067,
+      "sha256": "d150acf9120ee5e460a3c72152642d5a57db071ee1df4290394e465b86c0cd21",
+      "source_name": "phase-repair-independent-review.json"
+    },
+    {
+      "path": "run-37075156076/receipt.json",
+      "bytes": 11617,
+      "sha256": "1a1efab5890cd518885d8fb7ae985b2068059c2eb64ed5986f02eeadcf5cbfb8",
+      "source_name": "historical-phase-repair-windows-receipt.json"
+    },
+    {
+      "path": "run-37075156076/artifact.zip",
+      "bytes": 11755,
+      "sha256": "842a8b4e66d8e3b1e303909d9507c236d24606f74393aa143e922975a8d234e9",
+      "source_name": "historical-phase-repair-windows-artifact.zip"
+    },
+    {
+      "path": "run-37075156076/terminal.json",
+      "bytes": 23897,
+      "sha256": "573685663844f5df93f9f5745ab78fbca7cd51a37df238cc7cdd18d26bbffabd",
+      "source_name": "historical-phase-repair-terminal-evidence.json"
+    },
+    {
+      "path": "run-37075156076/execution.json",
+      "bytes": 4564,
+      "sha256": "14e815bc7f45e0a4f2590707bfd68f574ca2a6ee22d5d1b41672ef19344bf1f0",
+      "source_name": "historical-phase-repair-activation-execution.json"
+    },
+    {
+      "path": "run-37075156076/phases.log",
+      "bytes": 13486,
+      "sha256": "25a587532146ea17d7e1df38408381107bc4cc205de867553bc29804f43fb7ca",
+      "source_name": "historical-phase-repair-native-phases.log"
+    },
+    {
+      "path": "repair-phase/security-proxy-review.json",
+      "bytes": 13705,
+      "sha256": "b16927142614ac844f891713c8042b2c6a524fcbf36922ed3cefce62ae2f35f0",
+      "source_name": "security-process-proxy-readonly-review.json"
+    }
+  ],
+  "source_identity_policy": "Each actual run retains its exact source/fixture identity. Historical repair test hashes and all prior records remain unchanged. Archive-only commit97f2b930 changed no runtime/tests. Phase source3f42af32047dfbf724c103d889d7ff67a3505921 contains the reviewed runtime/test repair bound by phase_repair.source_files_sha256; its focused358 tests are synthetic Linux checks. Runs37065769567/37067389782 used b1d9106b; actual run37070575295 used50d4d5ff and proved native DPAPI seed/read before an unknown preinstall failure. This evidence-only publication changes ledger wording, not frozen runtime/tests. Never attribute prior actual runs to phase source or evidence commits. Actual later run37075156076 used frozen phase source3f42af32/fixturec15178e8/activation2dd22d2c; this actual-run archive publication changes no runtime/tests and is not that execution source.",
+  "tested_code_sha256": {
+    "scripts/cloud_windows_historical_diagnostic.py": "178b8694a740911c9156e9e78244167faa7f5eaa1406606b89648536c6c36e8d",
+    "scripts/cloud_windows_signature.py": "976e89b20cbff5a97baddf1a361113b7b077857e1d487d311d200a155b2f6fd1"
+  },
+  "focused_counts": {
+    "tests": 168,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0
+  },
+  "public_certificate_replay_scope": "Actual supplied root/leaf only; certificate-only PKCS7 wrapper and explicit OpenSSL CAfile; no actual CMS/PE/Windows trust verification",
+  "new_source_windows_executed": true,
+  "release_qualified": false,
+  "raw_job_logs_archived": false,
+  "raw_logs_policy": "Raw runner/dependency logs stay local/API; all receipt/cancellation metadata and structured terminal evidence are preserved here without credential-bearing log sections.",
+  "retention": "Published evidence retained until explicit retention decision; ordinary local output expires7days; no cleanup performed",
+  "existing_62_record_archive_changed": false,
+  "padding_repair_code_sha256": {
+    "scripts/cloud_windows_signature.py": "933ba518a547404c1bc2bf2f59d06bf836475b2f9d0fe611c62116ea33e63786"
+  },
+  "padding_repair_focused_counts": {
+    "tests": 190,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0
+  },
+  "padding_repair_windows_executed": true,
+  "qualification_policy": "Actual run37070575295 on50d4d5ff proved native DPAPI seed/read then failed preinstall preparation with an unknown cause. Actual run37075156076 on3f42af32 again proved native DPAPI seed/read and precisely failed guard.security because one smartscreen.exe process was observed; process presence does not prove a visible prompt. Both runs stopped before Setup/UI. Historical trust assessments remain false0x800b010a and trust acceptance not evaluated; no current release, business, upgrade, baselineSetup2.4.5 or rollback qualification is added.",
+  "new_source_windows_execution_scope": "Frozen probe repair50d4d5ff actually executed inrun37070575295. Both nativeDPAPI synthetic cold processes passed and55provenancechecks complete. Fullrunfailed duringpostprobe/preinstall preparation withunclassifiedRuntimeError/staleDPAPIlabel. Setup/UIunreached; currentreleaseunqualified.",
+  "padding_repair_native_os_trust_qualified": false,
+  "padding_repair_actual_CMS_verified": true,
+  "probe_repair_base": "785e0b8b5f7b1a378868153df0877f66f06e94ff",
+  "probe_repair_code_sha256": {
+    "scripts/cloud_windows_historical_diagnostic.py": "5603c4127ff5c4fcdb5eaff85546a4d0bd5336dc4908e1513975c12a82ec085a",
+    "tests/test_cloud_windows_probe_diagnostics.py": "70a676d7ce20cc2b46db5076f433454660387411fe914ee5bb554546323a4a29"
+  },
+  "probe_repair_focused_counts": {
+    "tests": 233,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0
+  },
+  "probe_repair_windows_executed": true,
+  "probe_repair_independent_review": "/root/windows_unsigned_review: clear; read-only source/test/archive review; no native run or test rerun",
+  "probe_repair_native_DPAPI_synthetic_passed": true,
+  "phase_repair": {
+    "source_files_sha256": {
+      "scripts/cloud_windows_historical_diagnostic.py": "eb1eec45c3dc3f30c4a90a37695cf7b2dc2d6ca5c95e21122616503903576477",
+      "tests/test_cloud_windows_historical_diagnostic.py": "f196956db3faff2c85a8c2109c35dd10b1b6a9a0d724130db21b4fcca56d593e",
+      "tests/test_cloud_windows_probe_diagnostics.py": "c8a79f568035f1764e3ac33370ac8a34513497548cdb8f8e066b94cfbdc41327",
+      "tests/test_cloud_windows_phase_diagnostics.py": "6f0720915d8882bd0cdf8aeed7bbc8054b14292b1492d7172b34ffbf3bb12640"
+    },
+    "synthetic_focused_passed": 358,
+    "new_windows_execution": true,
+    "qualification_added": false,
+    "independent_review": "preparation clear; no extra CI authorized",
+    "frozen_preparation_review": "Historical preexecution snapshot, superseded by separately authorized actual run37075156076: Independent readonly review verified source3f42/fixturec151/localcandidate2dd, exact guard+8pins and retained18/12/2/WinAppv0.7/1day; freshclone+validator+4hashes passed. Local activation remains unpublished and unauthorized.",
+    "actual_run": 37075156076,
+    "actual_DPAPI_seed_read_passed": true,
+    "actual_failure": "desktop_preparation.guard.security:smartscreen_count1",
+    "security_gate_unchanged": true
+  },
+  "security_proxy_readonly_diagnosis": {
+    "actual_run": 37075156076,
+    "actual_prompt_state": "unknown",
+    "configured_process_rule_correctly_enforced": true,
+    "active_warning_detector_validated": false,
+    "confirmed_false_positive": false,
+    "existing_receipt_has_required_associations": false,
+    "proposal_record": "repair-phase/security-proxy-review.json",
+    "proposal_status": "independently reviewed, unimplemented, unexecuted; owner directed no further baseline-observer CI and no guard/security changes",
+    "guard_or_security_settings_changed": false,
+    "new_native_CI": false,
+    "qualification_added": false
+  },
+  "integration_status": {
+    "scope": "ordinary reviewed harness code and 45 unchanged archived records; excludes activation-only commits",
+    "provenance_checks_complete": 55,
+    "native_SignedCms_verified_roles": [
+      "image",
+      "setup",
+      "updater"
+    ],
+    "native_DPAPI_synthetic_seed_read_passed": true,
+    "native_OS_trust": {
+      "trusted": false,
+      "status": "0x800b010a",
+      "acceptance_gate": "not-evaluated"
+    },
+    "blocked_phase": "desktop_preparation.guard.security",
+    "observed_smartscreen_process_count": 1,
+    "visible_prompt_state": "unknown",
+    "loopback_setup_product_UI_executed": false,
+    "release_qualification_added": false,
+    "additional_CI_authorized": false,
+    "remaining_acceptance": "legitimate eligible Windows environment/trust inputs and immutable signed current candidate/baseline, with separate owner operation approval",
+    "final_synthetic_focused_counts": {
+      "tests": 375,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "bounded_git_cases": 17
+    },
+    "final_focused_JUnit": {
+      "path": "docs/qualification/windows-harness-integration-20261002.xml",
+      "sha256": "638c38cc7b3c98e829b2d0c2aa96264dff4ec977c5f710432ac0d4fbd8f31880",
+      "scope": "375 ordinary synthetic Linux cases; no new Windows or CI execution; outside unchanged 45-record historical archive"
+    }
+  }
+}

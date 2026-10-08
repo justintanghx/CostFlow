@@ -1,0 +1,173 @@
+{
+  "schema": "costflow.fresh_cluster_ci_archive_evidence.v1",
+  "run": {
+    "id": 37082582776,
+    "html_url": "https://github.com/justintanghx/CostFlow/actions/runs/37082582776",
+    "status": "completed",
+    "conclusion": "success",
+    "event": "push",
+    "run_attempt": 1,
+    "head_sha": "47c9943d396c91c2401e2f94dc795fece76d5193",
+    "head_branch": "cloud/synthetic-fresh-cluster-qualify-20261002",
+    "path": ".github/workflows/synthetic-fresh-cluster.yml",
+    "created_at": "2026-10-03T00:33:41Z",
+    "run_started_at": "2026-10-03T00:33:41Z",
+    "updated_at": "2026-10-03T00:35:53Z"
+  },
+  "activation": {
+    "commit": "47c9943d396c91c2401e2f94dc795fece76d5193",
+    "tree": "4b382e2bc2bfe7cbe440b655fc1c03c240f06cf5",
+    "parents": [
+      "3b3723a186098e9efde6b795a91e7b4d4669e427",
+      "f83fe16b06dafd404153ea9c78b920ebcfda9ead"
+    ],
+    "first_published_ref": "refs/heads/cloud/synthetic-fresh-cluster-qualify-20261002"
+  },
+  "runtime_source": {
+    "commit": "f83fe16b06dafd404153ea9c78b920ebcfda9ead",
+    "tree": "940a1e886a710d9e80c9a3f7feda826a7ba3f62e",
+    "manifest_sha256": "deff1a74106498c6129deb2f8ddbcbdc2c6f2b80cf2e6b147081f044ef4bc179"
+  },
+  "jobs": [
+    {
+      "id": 111086105462,
+      "name": "linux",
+      "status": "completed",
+      "conclusion": "success",
+      "run_attempt": 1,
+      "runner_name": "GitHub Actions 1000000333",
+      "runner_group_name": "GitHub Actions",
+      "labels": [
+        "ubuntu-24.04"
+      ],
+      "started_at": "2026-10-03T00:33:44Z",
+      "completed_at": "2026-10-03T00:35:52Z",
+      "steps": [
+        {
+          "name": "Set up job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 1,
+          "started_at": "2026-10-03T00:33:45Z",
+          "completed_at": "2026-10-03T00:33:46Z"
+        },
+        {
+          "name": "Require parent-reviewed frozen inputs and fresh zero-cost allowance",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 2,
+          "started_at": "2026-10-03T00:33:46Z",
+          "completed_at": "2026-10-03T00:33:46Z"
+        },
+        {
+          "name": "Check out frozen source only",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 3,
+          "started_at": "2026-10-03T00:33:46Z",
+          "completed_at": "2026-10-03T00:33:58Z"
+        },
+        {
+          "name": "Canonical Python without dependency cache",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 4,
+          "started_at": "2026-10-03T00:33:58Z",
+          "completed_at": "2026-10-03T00:34:07Z"
+        },
+        {
+          "name": "Verify clean source and locked setup",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 5,
+          "started_at": "2026-10-03T00:34:07Z",
+          "completed_at": "2026-10-03T00:34:54Z"
+        },
+        {
+          "name": "Read full memory hierarchy, acquire exact images once and qualify fresh cluster",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 6,
+          "started_at": "2026-10-03T00:34:54Z",
+          "completed_at": "2026-10-03T00:35:46Z"
+        },
+        {
+          "name": "Validate explicit small text receipt",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 7,
+          "started_at": "2026-10-03T00:35:46Z",
+          "completed_at": "2026-10-03T00:35:46Z"
+        },
+        {
+          "name": "Preserve bounded text evidence for one day",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 8,
+          "started_at": "2026-10-03T00:35:46Z",
+          "completed_at": "2026-10-03T00:35:47Z"
+        },
+        {
+          "name": "Post Canonical Python without dependency cache",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 15,
+          "started_at": "2026-10-03T00:35:47Z",
+          "completed_at": "2026-10-03T00:35:47Z"
+        },
+        {
+          "name": "Post Check out frozen source only",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 16,
+          "started_at": "2026-10-03T00:35:47Z",
+          "completed_at": "2026-10-03T00:35:48Z"
+        },
+        {
+          "name": "Complete job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 17,
+          "started_at": "2026-10-03T00:35:48Z",
+          "completed_at": "2026-10-03T00:35:48Z"
+        }
+      ]
+    }
+  ],
+  "artifacts": [
+    {
+      "id": 11259413271,
+      "name": "synthetic-fresh-cluster-text-receipt",
+      "size_in_bytes": 7976,
+      "digest": "sha256:17f3fab7ab1f0fb89c7bcb4976cc78f501f7d4891c75bb500bfac482a2b4fcdb",
+      "expired": false,
+      "created_at": "2026-10-03T00:35:47Z",
+      "updated_at": "2026-10-03T00:35:47Z",
+      "expires_at": "2026-10-04T00:35:47Z",
+      "workflow_run": {
+        "id": 37082582776,
+        "repository_id": 1250301815,
+        "head_repository_id": 1250301815,
+        "head_branch": "cloud/synthetic-fresh-cluster-qualify-20261002",
+        "head_sha": "47c9943d396c91c2401e2f94dc795fece76d5193"
+      }
+    }
+  ],
+  "timing": {
+    "billable": {
+      "UBUNTU": {
+        "total_ms": 0,
+        "jobs": 1,
+        "job_runs": [
+          {
+            "job_id": 111086105462,
+            "duration_ms": 0
+          }
+        ]
+      }
+    },
+    "run_duration_ms": 132000
+  },
+  "billing_boundary": "Parent-reviewed account snapshot 2026-10-03T00:10:59Z, conservative1500 included minutes/2MiB, GitHubFree, account-wide Actions$0 Stop usage. Snapshot not recollected or rounded storage promoted to exact. Zero API billable_ms is not zero included-minute consumption or a new settled account observation.",
+  "scope": "Bounded synthetic cold-image fresh source/target cluster reconstruction plus provider/API/session and loopbackTLS only. No production backup/server restore, fullstack, Windows, performance or release acceptance. No further automatic retry."
+}

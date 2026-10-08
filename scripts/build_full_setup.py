@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -63,6 +64,9 @@ def main(argv: list[str]) -> int:
         help="可选: 用 Windows CurrentUser\\My 证书库中的 SHA1 thumbprint 签名",
     )
     args = ap.parse_args(argv[1:])
+    if re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-rc\.[1-9][0-9]*)?", args.version) is None:
+        print("[ERROR] Explicit numeric release or rc candidate version required")
+        return 2
     cert_thumbprint = "".join(str(args.cert_thumbprint or "").split()).upper()
     if cert_thumbprint and (
         len(cert_thumbprint) != 40
@@ -91,7 +95,7 @@ def main(argv: list[str]) -> int:
 
     if not os.path.isfile(args.ca_cer):
         print(f"[ERROR] CA cer 找不到: {args.ca_cer}")
-        print("        先跑 scripts/gen_signing_cert.ps1 生成")
+        print("        Obtain the approved existing public CA certificate; do not generate a replacement.")
         return 2
 
     ca_check = [
@@ -147,6 +151,7 @@ def main(argv: list[str]) -> int:
     iscc_args = [
         iscc_path,
         f"/dMyAppVersion={args.version}",
+        f"/dMyAppNumericVersion={args.version.split('-')[0]}",
         f"/dOutputDir={output_dir}",
         installer_iss,
     ]
@@ -164,8 +169,8 @@ def main(argv: list[str]) -> int:
     else:
         setup_exe = os.path.join(output_dir, f"CostFlow-Full-Setup-{args.version}.exe")
     if not os.path.isfile(setup_exe):
-        print(f"[WARN] ISCC 完成但产物找不到: {setup_exe}")
-        return 0
+        print(f"[ERROR] ISCC 完成但产物找不到: {setup_exe}")
+        return 5
     print(f"[ok] 安装器 → {setup_exe} ({os.path.getsize(setup_exe) // (1 << 20)} MB)")
 
     # 构建后签名。2.2.3 正式发布只使用 Windows 证书库 thumbprint；
@@ -232,8 +237,8 @@ def main(argv: list[str]) -> int:
             return 6
         # 用完成签名的同一 signtool 验证，避免大文件签名后的 PowerShell
         # certificate provider 瞬时返回空 signer。
-        verify_cmd = [signtool, "verify", "/pa", "/all", setup_exe]
-        print(f"  $ {signtool} verify /pa /all {setup_exe}")
+        verify_cmd = [signtool, "verify", "/pa", "/all", "/tw", setup_exe]
+        print(f"  $ {signtool} verify /pa /all /tw {setup_exe}")
         verify_result = subprocess.run(
             verify_cmd,
             capture_output=True,

@@ -1,0 +1,129 @@
+name: Native auth with private source PostgreSQL (activation disabled)
+on:
+  push:
+    branches: [cloud/native-source-auth-qualify-20261002]
+    paths: [.github/workflows/native-source-auth.yml]
+permissions:
+  contents: read
+concurrency:
+  group: native-source-auth-one-qualification
+  cancel-in-progress: false
+jobs:
+  linux:
+    # Parent alone reviews frozen source and a fresh $0 Stop usage snapshot.
+    if: >-
+      false && github.repository == 'justintanghx/CostFlow' &&
+      github.event_name == 'push' && github.event.created == true &&
+      github.event.deleted == false &&
+      github.event.before == '0000000000000000000000000000000000000000' &&
+      github.ref == 'refs/heads/cloud/native-source-auth-qualify-20261002' &&
+      github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+      PIP_NO_CACHE_DIR: '1'
+      FROZEN_SOURCE_SHA: ''
+      FROZEN_SOURCE_TREE: ''
+      REVIEWED_PLAN: ''
+      REVIEWED_ZERO_USD_STOP_USAGE: ''
+      MAX_INCREMENTAL_USD: '0'
+      BUDGET_REVIEW_UTC: ''
+      FREE_MINUTES_REMAINING: '0'
+      FREE_STORAGE_MIB_REMAINING: '0'
+    steps:
+      - name: Verify single activation pins and fresh zero-cost allowance
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import datetime, os, re, time
+          e = os.environ
+          assert all(re.fullmatch(r'[0-9a-f]{40}', e[k]) for k in ('FROZEN_SOURCE_SHA', 'FROZEN_SOURCE_TREE'))
+          assert e['GITHUB_ACTIONS'] == 'true' and e['GITHUB_REPOSITORY'] == 'justintanghx/CostFlow'
+          assert e['GITHUB_REF'] == 'refs/heads/cloud/native-source-auth-qualify-20261002'
+          assert e['GITHUB_RUN_ATTEMPT'] == '1' and e['MAX_INCREMENTAL_USD'] == '0'
+          assert e['REVIEWED_PLAN'] == 'GitHubFree' and e['REVIEWED_ZERO_USD_STOP_USAGE'] == 'true'
+          reviewed = datetime.datetime.fromisoformat(e['BUDGET_REVIEW_UTC'].replace('Z', '+00:00'))
+          assert reviewed.tzinfo is not None
+          assert 0 <= (datetime.datetime.now(datetime.timezone.utc) - reviewed).total_seconds() <= 3600
+          assert int(e['FREE_MINUTES_REMAINING']) >= 60 and int(e['FREE_STORAGE_MIB_REMAINING']) >= 2
+          # All later work ends within26m of this first step, reserving4m of
+          # the job for runner overhead and receipt validation/upload.
+          with open(e['GITHUB_ENV'], 'a') as out:
+              out.write('CF_NATIVE_ABSOLUTE_DEADLINE=' + str(time.monotonic() + 26 * 60) + '\n')
+          PY
+      - name: Check out only the frozen implementation
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ env.FROZEN_SOURCE_SHA }}
+          persist-credentials: false
+          set-safe-directory: false
+          fetch-depth: 0
+      - name: Prepare exact application Python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version-file: .python-version
+      - name: Verify source and install existing hash locks
+        timeout-minutes: 8
+        shell: bash
+        run: |
+          python -B scripts/cloud_dev.py verify-source --expected-commit "$FROZEN_SOURCE_SHA" --expected-tree "$FROZEN_SOURCE_TREE" --attempt "$GITHUB_RUN_ATTEMPT"
+          python -B scripts/cloud_dev.py setup --venv "$RUNNER_TEMP/cf-native-source-venv"
+          "$RUNNER_TEMP/cf-native-source-venv/bin/python" -B scripts/cloud_dev.py doctor
+      - name: One source build and real provider plus shipping session qualification
+        shell: bash
+        run: |
+          "$RUNNER_TEMP/cf-native-source-venv/bin/python" -B scripts/native_auth_source_postgres.py \
+            --source-commit "$FROZEN_SOURCE_SHA" --source-tree "$FROZEN_SOURCE_TREE" \
+            --pg-root "$RUNNER_TEMP/cf-npg-$GITHUB_RUN_ID" \
+            --artifact-root "$RUNNER_TEMP/cf-na-$GITHUB_RUN_ID" \
+            --output "$RUNNER_TEMP/cf-native-result-$GITHUB_RUN_ID" \
+            --download-official --ci-budget-check --absolute-deadline "$CF_NATIVE_ABSOLUTE_DEADLINE"
+      - name: Validate explicit bounded text evidence
+        if: ${{ always() }}
+        id: evidence
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib, re
+          e = os.environ
+          assert re.fullmatch(r'[0-9]+', e['GITHUB_RUN_ID'])
+          root = pathlib.Path(e['RUNNER_TEMP']) / ('cf-native-result-' + e['GITHUB_RUN_ID'])
+          if root.exists():
+              assert root.is_dir() and not root.is_symlink()
+              allowed = {'result.json', 'owned-resources.json', 'postgres.json'}
+              paths = list(root.iterdir())
+              assert paths and all(p.name in allowed and p.is_file() and not p.is_symlink() for p in paths)
+              assert sum(p.stat().st_size for p in paths) <= 2 * 1024**2 - 65536
+              for p in paths:
+                  json.loads(p.read_text())
+              r = json.loads((root / 'result.json').read_text())
+              assert r['schema'] == 'costflow.native_auth_source_postgres.v1'
+              assert r['source']['head'] == e['FROZEN_SOURCE_SHA'] and r['source']['tree'] == e['FROZEN_SOURCE_TREE']
+              assert r['status'] in {'failed', 'cleanup_incomplete', 'native_source_integration_passed'}
+              assert all(r[k] is False for k in ('exact_container_gate_qualified', 'full_auth_stack_accepted', 'production_parity', 'kong_qualified', 'supabase_image_parity', 'release_qualified'))
+              if r['status'] == 'native_source_integration_passed':
+                  assert set(p.name for p in paths) == allowed and r['cleanup']['complete'] is True
+                  assert len(r['protocol']['protocol_checks']) == 15 and len(set(r['protocol']['protocol_checks'])) == 15
+                  assert len(r['postgrest_component_checks']) == 6 and len(r['source_postgres_checks']) == 10
+                  assert r['gotrue_migration_count'] == 69 and r['native_processes_verified'] == 5
+                  assert r['password_readiness'] == {'valid_password_sql_identity': True, 'wrong_password_rejected': True}
+                  pg = json.loads((root / 'postgres.json').read_text())
+                  assert pg['source']['commit'] == e['FROZEN_SOURCE_SHA'] and pg['source']['tree'] == e['FROZEN_SOURCE_TREE']
+                  assert pg['cleanup']['complete'] is True and pg['postgres_stopped'] is True
+                  assert all(pg[k] is False for k in ('auth_integration_qualified', 'supabase_image_parity', 'production_parity'))
+              with open(e['GITHUB_OUTPUT'], 'a') as out:
+                  out.write('present=true\n')
+          PY
+      - name: Retain only the three text receipts for one day
+        if: ${{ always() && steps.evidence.outputs.present == 'true' }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: native-source-auth-text-receipts
+          path: |
+            ${{ runner.temp }}/cf-native-result-${{ github.run_id }}/result.json
+            ${{ runner.temp }}/cf-native-result-${{ github.run_id }}/owned-resources.json
+            ${{ runner.temp }}/cf-native-result-${{ github.run_id }}/postgres.json
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 9

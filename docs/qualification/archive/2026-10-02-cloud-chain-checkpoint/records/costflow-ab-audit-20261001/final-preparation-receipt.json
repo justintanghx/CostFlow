@@ -1,0 +1,75 @@
+{
+  "schema": "costflow.ab_preparation_receipt.v1",
+  "source_commit": "67d1823ed276b56dcd7c85e25e30b25692ed0277",
+  "source_tree": "9d70a2465286d7725da151ece001f874ba4d1769",
+  "source_branch": "local/costflow-regression-restore-20261001",
+  "source_dirty": false,
+  "remote_dev_last_known": "c2ed68528498d944b0ec04c1b20ed26f04cb70d3",
+  "main_last_known": "1178b2ccca247d526ae3dd564d209f341b588ab3",
+  "remote_actions": [],
+  "retained_gate_counts": {
+    "gate_b": 971,
+    "gate_a": 6945,
+    "gate_c": 734
+  },
+  "retained_count": 8650,
+  "partition_counts": {
+    "a-windows-ready": 6933,
+    "a-windows-real-oracle": 3,
+    "a-linux-nginx": 9,
+    "b-windows": 971,
+    "c-windows": 720,
+    "c-linux-recovery": 14
+  },
+  "exact_partition_union": true,
+  "executed_checks": {
+    "selection_architecture_and_two_synthetic": 31,
+    "cache_and_three_synthetic": 9,
+    "actual_selected_lane_a": 1,
+    "actual_selected_lane_b": 2,
+    "fresh_source_new_selection_contracts": 6,
+    "ruff": "pass",
+    "compile": "pass",
+    "generated_docs_check": "pass",
+    "pip_check": "pass",
+    "doctor": "Python3.13.7; clean source; hashes match"
+  },
+  "scope": "Focused Linux verification only; not full A/B/C, Windows qualification or fresh dependency reinstall. Some tests overlap.",
+  "preserved_focused_receipt": "/workspace/costflow-focused-ci-20261001/final-receipt.json",
+  "preserved_focused_run": 36840681496,
+  "open_inputs": [
+    "One genuine consistent CostFlow SQLite fixture with provenance and permitted isolated cloud use",
+    "Official immutable Nginx digest remains unresolved: anonymous Docker Hub manifest lookup returned429; future preflight must resolve/pull/verify before nine ingress tests.",
+    "Known 60 deployment failures remain open; historical full 206 ledger unavailable",
+    "New CI/remote push authority and updated verified budget/quota needed before execution"
+  ],
+  "estimated_prior_usd": 0.9400094179260992,
+  "original_budget_usd": 2,
+  "reserved_buffer_usd": 0.5,
+  "remaining_planning_headroom_usd": 0.5599905820739008,
+  "all_staged_maximum_additional_usd": 3.15052,
+  "all_staged_total_including_prior_and_buffer_usd": 4.590529417926099,
+  "actual_bill": "unknown; zero timing API and old included-quota snapshot not billing evidence",
+  "documentation": "docs/CLOUD_AB_STAGED_QUALIFICATION.md",
+  "selection_plan": "scripts/cloud_test_selection_plan.json",
+  "evidence_retention": "Ordinary local outputs7days, literal reviewed cleanup only; no cleanup performed",
+  "fresh_source_check": {
+    "source_commit": "67d1823ed276b56dcd7c85e25e30b25692ed0277",
+    "matching_file_hashes": {
+      "scripts/phase7s_pytest_lanes.py": "f75e187e670272ea4162d1a2950eeb1bc3423a3760e04a887460b819284e17cb",
+      "scripts/cloud_test_selection_plan.json": "5ca65d627c4934dbc7f984c39af238683f1711fd8b876280a1222368f206ad4d",
+      "requirements/cloud-build.lock": "bf8824b83da90e76b9bd4854d756d08ba3e85f934ffe13ca9ae529e83d500002",
+      "requirements/cloud-dev.lock": "f9b3e560dcd1f62a1ddde8c8f61447a1dd33944b3c9725b8a3e249fa19163477",
+      "requirements/cloud-locks.json": "0cdf6ccf7022ca3345ab4d28c58c3aac7596ae4ec41f69bfc7c65c3523475f01"
+    },
+    "setup": "Existing Python3.13.7 locked venv; no new dependency resolution or install. Earlier fresh locked setup receipt retained.",
+    "initial_check": "First invocation used evidence-root cwd and correctly returned pytest4/file-not-found; corrected fresh-source invocation separately recorded."
+  },
+  "nginx_manifest_probe": {
+    "operation": "Anonymous read-only official Docker Hub manifest lookup for nginx1.28.0-alpine",
+    "result": "HTTP429 Too Many Requests",
+    "digest_resolved": false,
+    "image_pull_attempted": false,
+    "credentials_or_settings_changed": false
+  }
+}

@@ -1,0 +1,103 @@
+{
+  "foundation_run_count": 8,
+  "expanded_authorization_run_count": 7,
+  "prior_gross_before_first_foundation_usd": 0.940009418,
+  "runs": [
+    {
+      "run_id": 36851948254,
+      "url": "https://github.com/justintanghx/CostFlow/actions/runs/36851948254",
+      "job_seconds": 103,
+      "rounded_standard_linux_minutes_estimate": 2,
+      "compute_estimate_usd": 0.012,
+      "artifact_bytes": 22786,
+      "seven_day_storage_estimate_usd": 1.3263197615742683e-06,
+      "conclusion": "failure",
+      "finding": "image environment rejected before creation"
+    },
+    {
+      "run_id": 36854319225,
+      "url": "https://github.com/justintanghx/CostFlow/actions/runs/36854319225",
+      "job_seconds": 189,
+      "rounded_standard_linux_minutes_estimate": 4,
+      "compute_estimate_usd": 0.024,
+      "artifact_bytes": 32281,
+      "seven_day_storage_estimate_usd": 1.8790015019476414e-06,
+      "conclusion": "failure",
+      "finding": "missing fontconfig and driver startup race"
+    },
+    {
+      "run_id": 36855096936,
+      "url": "https://github.com/justintanghx/CostFlow/actions/runs/36855096936",
+      "job_seconds": 97,
+      "rounded_standard_linux_minutes_estimate": 2,
+      "compute_estimate_usd": 0.012,
+      "artifact_bytes": 19834,
+      "seven_day_storage_estimate_usd": 1.1544907465577126e-06,
+      "conclusion": "failure",
+      "finding": "unsupported PySide6 build check introduced and corrected"
+    },
+    {
+      "run_id": 36855456308,
+      "url": "https://github.com/justintanghx/CostFlow/actions/runs/36855456308",
+      "job_seconds": 102,
+      "rounded_standard_linux_minutes_estimate": 2,
+      "compute_estimate_usd": 0.012,
+      "artifact_bytes": 19798,
+      "seven_day_storage_estimate_usd": 1.1523952707648277e-06,
+      "conclusion": "failure",
+      "finding": "missing dbus runtime library"
+    },
+    {
+      "run_id": 36855853556,
+      "url": "https://github.com/justintanghx/CostFlow/actions/runs/36855853556",
+      "job_seconds": 198,
+      "rounded_standard_linux_minutes_estimate": 4,
+      "compute_estimate_usd": 0.024,
+      "artifact_bytes": 32786,
+      "seven_day_storage_estimate_usd": 1.9083963707089424e-06,
+      "conclusion": "failure",
+      "finding": "cross-UID output write denied"
+    },
+    {
+      "run_id": 36856948850,
+      "url": "https://github.com/justintanghx/CostFlow/actions/runs/36856948850",
+      "job_seconds": 181,
+      "rounded_standard_linux_minutes_estimate": 4,
+      "compute_estimate_usd": 0.024,
+      "artifact_bytes": 46231,
+      "seven_day_storage_estimate_usd": 2.6909983716905117e-06,
+      "conclusion": "failure",
+      "finding": "real contract bootstrap collided with test placeholder; project bootstrap failed"
+    },
+    {
+      "run_id": 36858035764,
+      "url": "https://github.com/justintanghx/CostFlow/actions/runs/36858035764",
+      "job_seconds": 146,
+      "rounded_standard_linux_minutes_estimate": 3,
+      "compute_estimate_usd": 0.018000000000000002,
+      "artifact_bytes": 46620,
+      "seven_day_storage_estimate_usd": 2.7136411517858505e-06,
+      "conclusion": "failure",
+      "finding": "pristine worker project bootstrap lacks FLOW identity"
+    },
+    {
+      "run_id": 36858782580,
+      "url": "https://github.com/justintanghx/CostFlow/actions/runs/36858782580",
+      "job_seconds": 206,
+      "rounded_standard_linux_minutes_estimate": 4,
+      "compute_estimate_usd": 0.024,
+      "artifact_bytes": 53968,
+      "seven_day_storage_estimate_usd": 3.141351044178009e-06,
+      "conclusion": "success",
+      "finding": "explicitly initialized small real-service smoke passed"
+    }
+  ],
+  "cumulative_gross_estimated_usd": 1.0900253845942192,
+  "buffer_usd": 0.5,
+  "cumulative_with_buffer_usd": 1.5900253845942192,
+  "cap_usd": 2,
+  "estimated_room_after_buffer_usd": 0.40997461540578084,
+  "hypothetical_next45min_reservation_usd": 1.8619785095942192,
+  "next_run_needed": false,
+  "actual_bill_and_account_quota": "unknown; timing API zero is not evidence of free use"
+}

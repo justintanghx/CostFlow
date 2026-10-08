@@ -1,0 +1,360 @@
+{
+  "schema": "costflow.native_auth_source_postgres.v1",
+  "status": "native_source_integration_passed",
+  "source": {
+    "head": "1df303c5f864471b5d1881a930b42fe0f2d462e7",
+    "tree": "1f13d825fae96ba5847c81d11f59a951db2b6c87",
+    "python": "/home/runner/work/_temp/cf-native-source-venv/bin/python",
+    "python_version": "3.13.7",
+    "lock_manifest_sha256": "0cdf6ccf7022ca3345ab4d28c58c3aac7596ae4ec41f69bfc7c65c3523475f01"
+  },
+  "mode": "official-native-auth-official-source-postgres",
+  "run_id": "4a0d0b5800a34162904f430ce84df6b1",
+  "pg_lifecycle_owner_commit": "2b9ede77c76ed8c859c45eb28535525fcdf16c69",
+  "ci_budget": {
+    "reviewed_utc": "2026-10-02T19:21:00+00:00",
+    "approved_ci_ref": "refs/heads/cloud/native-source-auth-qualify-20261002",
+    "free_minutes": 1600,
+    "free_storage_mib": 2,
+    "worst_job_minutes": 30,
+    "text_max_bytes": 2097152,
+    "retention_days": 1,
+    "max_incremental_usd": 0,
+    "stop_usage_zero_usd": true,
+    "account_settings_verified_by_parent": true,
+    "live_billing_api_queried": false
+  },
+  "deadlines": {
+    "work_monotonic": 1376.243120476,
+    "cleanup_monotonic": 1616.243120476
+  },
+  "harness_sha256": "a4a36141ce2f929b06702227ca5462eaff41fcbb6a420e57bab9bbc79918337d",
+  "shared_auth_harness_sha256": "bf6f58de843d5307439b36063506b21f4d4488a35a29a9e3679f197158fff8a3",
+  "extraction_verifier_sha256": "fe76314a8c5411bbbae4032f713b78006cfd0d5ed29c9cb4d427250e9dbb3e33",
+  "resource_limits": {
+    "total_seconds": 1440,
+    "cleanup_reserve_seconds": 240,
+    "pg_cleanup_reserve_seconds": 150,
+    "auth_seconds": 300,
+    "postgres_max_connections": 16
+  },
+  "exact_container_gate_qualified": false,
+  "full_auth_stack_accepted": false,
+  "production_parity": false,
+  "kong_qualified": false,
+  "supabase_image_parity": false,
+  "release_qualified": false,
+  "incremental_spending_usd": 0,
+  "artifacts": {
+    "gotrue": {
+      "service": "gotrue",
+      "tag": "v2.189.0",
+      "source_commit": "4fa66ba71d8c55b5c95cd5635766ed8bbae6d96a",
+      "url": "https://github.com/supabase/auth/releases/download/v2.189.0/auth-v2.189.0-x86.tar.gz",
+      "archive_sha256": "5d077774a7e0614d39d17e67b31dc4e39895af9b20fd42a282c97b8f4d4b1db4",
+      "archive_bytes": 21931295,
+      "binary_sha256": "1771cbeb74f247b614b8aba0f1a5dfb603cfe0877e42c0af806868921954272c",
+      "extracted_files": 70,
+      "verifier_sha256": "fe76314a8c5411bbbae4032f713b78006cfd0d5ed29c9cb4d427250e9dbb3e33",
+      "local_source_build": false,
+      "exact_container_gate_qualified": false,
+      "full_auth_stack_accepted": false,
+      "production_parity": false
+    },
+    "postgrest": {
+      "service": "postgrest",
+      "tag": "v14.12",
+      "source_commit": "6200fbad58b99568c5124657ff43d4f6774c79fe",
+      "url": "https://github.com/PostgREST/postgrest/releases/download/v14.12/postgrest-v14.12-linux-static-x86-64.tar.xz",
+      "archive_sha256": "086e1ce85b597cd69d8e0ed0969abdecb4bc63572eaa63b162c6cfda993c0487",
+      "archive_bytes": 4328620,
+      "binary_sha256": "3b452073d38d5cb9ffb1cace1ef261afe4fa443a447d74062baf041474a1ec02",
+      "extracted_files": 1,
+      "verifier_sha256": "fe76314a8c5411bbbae4032f713b78006cfd0d5ed29c9cb4d427250e9dbb3e33",
+      "local_source_build": false,
+      "exact_container_gate_qualified": false,
+      "full_auth_stack_accepted": false,
+      "production_parity": false
+    }
+  },
+  "migration_manifest_sha256": "44881ae03bc68fcf13767c31d14be9bb557cda7c7dfa6a7afb267a7977c865ab",
+  "postgres_endpoint": {
+    "schema": "costflow.private_postgres_endpoint.v1",
+    "host": "127.0.0.1",
+    "port": 60217,
+    "socket_dir": "/home/runner/work/_temp/cf-npg-37054229004/socket",
+    "prefix": "/home/runner/work/_temp/cf-npg-37054229004/prefix",
+    "postgres_pid": 12376,
+    "source": {
+      "commit": "1df303c5f864471b5d1881a930b42fe0f2d462e7",
+      "tree": "1f13d825fae96ba5847c81d11f59a951db2b6c87",
+      "provisioner_sha256": "719175b19040e2715655403715b89ae9f29cef5948752938b303e8b94c1c40c5"
+    },
+    "host_auth": "loopback-scram",
+    "database": "costflow_shadow",
+    "admin_user": "postgres",
+    "work_deadline": 1466.243120476,
+    "cleanup_deadline": 1616.243120476,
+    "ownership": {
+      "pid": 12376,
+      "proc_start_ticks": "36395",
+      "executable": "/home/runner/work/_temp/cf-npg-37054229004/prefix/bin/postgres",
+      "data": "/home/runner/work/_temp/cf-npg-37054229004/data",
+      "listeners": [
+        [
+          "127.0.0.1",
+          60217
+        ]
+      ],
+      "server_version_num": 150008
+    },
+    "fresh_database_verified": true,
+    "provenance": {
+      "official_source": {
+        "url": "https://ftp.postgresql.org/pub/source/v15.8/postgresql-15.8.tar.bz2",
+        "sha256": "4403515f9a69eeb3efebc98f30b8c696122bfdf895e92b3b23f5b8e769edcb6a",
+        "tag": "REL_15_8",
+        "tag_commit_metadata": "3cc5e51ab4507b33acc82684b7d79ac43b8a6b5d"
+      },
+      "binary_sha256": {
+        "postgres": "76f9ab856b41784f698e773d0955d40ef34b76d78fe7fc8a642e67adc43b15d3",
+        "initdb": "bfa9273795bd24067f9016fab9ad9327c179b8985a213685f8d8460b15b362d3",
+        "pg_ctl": "622594cb62ae60a5a6ec717500a276f25ae68921be2dd2986a668ec8d3c410b9",
+        "psql": "a5de18a673d66b18dfe41a328bc23763e6af3197688fb0a9e39586c930a9d311"
+      },
+      "configure_flags": [
+        "--prefix=/home/runner/work/_temp/cf-npg-37054229004/prefix",
+        "--without-readline",
+        "--with-openssl"
+      ],
+      "resource_limits": {
+        "per_process_address_space_bytes": 2147483648,
+        "per_process_cpu_seconds": 1200,
+        "core_dump_bytes": 0,
+        "cpu_affinity_count": 2,
+        "aggregate_memory_limit": false
+      },
+      "prerequisites": {
+        "gcc": "gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
+        "make": "GNU Make 4.3",
+        "perl": "This is perl 5, version 38, subversion 2 (v5.38.2) built for x86_64-linux-gnu-thread-multi",
+        "openssl": "3.0.13",
+        "zlib": "1.3",
+        "source_distribution": "release package: pregenerated parsers; no Flex/Bison required",
+        "optional_disabled": [
+          "readline",
+          "ICU",
+          "LDAP",
+          "PAM",
+          "LLVM",
+          "PL/Python"
+        ]
+      }
+    }
+  },
+  "password_readiness": {
+    "valid_password_sql_identity": true,
+    "wrong_password_rejected": true
+  },
+  "source_postgres_checks": [
+    "pinned_official_source_build",
+    "exact_pg15_8_binary",
+    "owned_pid_executable_data",
+    "sole_ipv4_loopback_listener",
+    "fresh_database_before_auth",
+    "server_version_num_150008",
+    "valid_password_sql_identity",
+    "wrong_password_rejected",
+    "pgcrypto_sha256",
+    "builtin_uuid"
+  ],
+  "schema_sha256": {
+    "admin_service/schema.sql": "fcaa72ab8122e49753ad745c557bd1a0b3248c2bdd065e2349a749b13e2647f9",
+    "business_api/sql/015_auth_security_state.sql": "7815ccc97cada3e09e153d478ccd1007578d6cd1c659c708befb6ef7737f7e37",
+    "business_api/sql/032_runtime_role_acl_closure.sql": "db626a8d3332f2f7cf3163beaee0c3927634d98536f581af533febe041b59661"
+  },
+  "gotrue_migration_count": 69,
+  "postgrest_component_checks": [
+    "real_provider_user_and_login",
+    "shipping_admin_heartbeat",
+    "real_postgrest_session_readback",
+    "independent_readonly_sql_readback",
+    "malformed_jwt_anon_authenticated_read_denied",
+    "owned_component_session_removed"
+  ],
+  "protocol": {
+    "protocol_checks": [
+      "synthetic_user",
+      "rejected_password",
+      "login",
+      "provider_token_validation",
+      "invalid_token",
+      "missing_session",
+      "unknown_session",
+      "heartbeat",
+      "postgrest_session_readback",
+      "postgres_session_readback",
+      "protected_api",
+      "logout",
+      "postgres_revocation_readback",
+      "revoked_session",
+      "revoked_heartbeat"
+    ],
+    "real_auth_accepted": false,
+    "scope": "protocol_only_requires_independent_runtime_qualification"
+  },
+  "role_flags": [
+    [
+      "anon",
+      false,
+      false,
+      false,
+      false,
+      false
+    ],
+    [
+      "authenticated",
+      false,
+      false,
+      false,
+      false,
+      false
+    ],
+    [
+      "authenticator",
+      false,
+      false,
+      false,
+      false,
+      false
+    ],
+    [
+      "costflow_business",
+      false,
+      false,
+      false,
+      false,
+      false
+    ],
+    [
+      "service_role",
+      false,
+      false,
+      false,
+      false,
+      false
+    ],
+    [
+      "supabase_auth_admin",
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  ],
+  "native_processes_verified": 5,
+  "cleanup": {
+    "complete": true,
+    "native": {
+      "complete": true,
+      "errors": [],
+      "resources": {
+        "processes": [
+          {
+            "pid": 12420,
+            "create_time": 1790969510.92,
+            "port": 47301,
+            "absent": true
+          },
+          {
+            "pid": 12419,
+            "create_time": 1790969510.91,
+            "port": 44883,
+            "absent": true
+          },
+          {
+            "pid": 12418,
+            "create_time": 1790969510.91,
+            "port": 49393,
+            "absent": true
+          },
+          {
+            "pid": 12396,
+            "create_time": 1790969510.51,
+            "port": 45127,
+            "absent": true
+          },
+          {
+            "pid": 12393,
+            "create_time": 1790969510.5,
+            "port": 45019,
+            "absent": true
+          }
+        ],
+        "containers": [],
+        "network": null,
+        "ports": [
+          {
+            "service": "admin",
+            "host": "127.0.0.1",
+            "port": 47301,
+            "closed": true
+          },
+          {
+            "service": "business",
+            "host": "127.0.0.1",
+            "port": 44883,
+            "closed": true
+          },
+          {
+            "service": "gotrue",
+            "host": "127.0.0.1",
+            "port": 45019,
+            "closed": true
+          },
+          {
+            "service": "native-router",
+            "host": "127.0.0.1",
+            "port": 49393,
+            "closed": true
+          },
+          {
+            "service": "postgrest",
+            "host": "127.0.0.1",
+            "port": 45127,
+            "closed": true
+          }
+        ]
+      }
+    },
+    "postgres": {
+      "complete": true,
+      "pid": 2309,
+      "process_absent": true,
+      "component_receipt": "postgres.json",
+      "postgres_cleanup": {
+        "complete": true,
+        "files": 12357,
+        "directories": 687,
+        "literal_deletion_manifest_sha256": "3a0c3b1dffe664f796311cb785a307df0824e4b269d2b95f4395f33b7d96c6e0",
+        "task_absent": true
+      },
+      "stop_acknowledged": true
+    },
+    "artifacts": {
+      "complete": true,
+      "files": 78,
+      "directories": 4,
+      "literal_deletion_manifest_sha256": "2242f17d709e686d9b3a5ff58c1017d08c697a8341573e3abb1b09cb37f57231",
+      "task_absent": true
+    },
+    "order": [
+      "native_services",
+      "postgres_supervisor",
+      "artifact_files"
+    ]
+  },
+  "last_stage": "shipping_real_auth_session_protocol",
+  "seconds": 196.56
+}

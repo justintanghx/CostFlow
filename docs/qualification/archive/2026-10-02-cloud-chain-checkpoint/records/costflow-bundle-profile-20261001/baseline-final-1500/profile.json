@@ -1,0 +1,1530 @@
+{
+  "source_commit": "a32b1b99c91da55323f38f2711ade2e0c3400616",
+  "python": "3.13.7 (main, Sep 18 2025, 19:47:49) [Clang 20.1.4 ]",
+  "rows": 1500,
+  "row_encoding": "normalized-row-arrays.v6",
+  "content_hash_schema": "snapshot_canonical.v1",
+  "wire_bytes": 132412,
+  "decoded_bytes": 1565133,
+  "wire_sha256": "a7d039951efb9a6836ce88b58626f9d60990235fa50cdb94b5005a04e24c09da",
+  "content_hash": "40e16b6a40000ccb3d0eb5df811e2053508f850d31af89d715c7d19f62972f6c",
+  "full_content_hash": "512e00861f44f75e0dc6c58acb0aec0966a0908c652896cff735ac4e42adab61",
+  "stages": {
+    "product_read_and_view_validation": {
+      "wall_seconds": [
+        0.8533320480019029,
+        1.1171877389970177,
+        0.9428190729995549
+      ],
+      "median_wall_seconds": 0.9428190729995549,
+      "process_cpu_seconds": [
+        0.8532760260000001,
+        1.1171222259999998,
+        0.9427686410000007
+      ]
+    },
+    "read_with_integrity": {
+      "wall_seconds": [
+        0.37007684299896937,
+        0.3595426869978837,
+        0.3664957549990504
+      ],
+      "median_wall_seconds": 0.3664957549990504,
+      "process_cpu_seconds": [
+        0.37004591200000014,
+        0.3595284989999996,
+        0.36646647099999985
+      ]
+    },
+    "view_validation_with_integrity": {
+      "wall_seconds": [
+        0.28451687000051606,
+        0.29211401200154796,
+        0.3029110040006344
+      ],
+      "median_wall_seconds": 0.29211401200154796,
+      "process_cpu_seconds": [
+        0.28449701500000035,
+        0.29210207599999993,
+        0.3028990830000007
+      ]
+    },
+    "runtime_verification_with_integrity": {
+      "wall_seconds": [
+        0.20242763799979002,
+        0.19427572899803636,
+        0.17865529300252092
+      ],
+      "median_wall_seconds": 0.19427572899803636,
+      "process_cpu_seconds": [
+        0.20241037200000012,
+        0.19426016400000012,
+        0.17864342000000022
+      ]
+    },
+    "strict_json_decode_only": {
+      "wall_seconds": [
+        0.026306191000912804,
+        0.14979294200020377,
+        0.029139820999262156
+      ],
+      "median_wall_seconds": 0.029139820999262156,
+      "process_cpu_seconds": [
+        0.02630229799999917,
+        0.14978523699999968,
+        0.029136053999998524
+      ]
+    },
+    "canonical_33_field_flow_hash": {
+      "wall_seconds": [
+        0.037108232001628494,
+        0.03570795799896587,
+        0.03614202300013858
+      ],
+      "median_wall_seconds": 0.03614202300013858,
+      "process_cpu_seconds": [
+        0.03710379199999991,
+        0.03570399900000076,
+        0.03613784100000039
+      ]
+    },
+    "canonical_snapshot_hash": {
+      "wall_seconds": [
+        0.17607487700297497,
+        0.17147740499785868,
+        0.1742693110027176
+      ],
+      "median_wall_seconds": 0.1742693110027176,
+      "process_cpu_seconds": [
+        0.17601301499999877,
+        0.17146920600000115,
+        0.17426084000000053
+      ]
+    },
+    "row_validation_and_normalization": {
+      "wall_seconds": [
+        0.037488586000108626,
+        0.03632090300015989,
+        0.036120150001806905
+      ],
+      "median_wall_seconds": 0.03632090300015989,
+      "process_cpu_seconds": [
+        0.037474500999998384,
+        0.036316366999999516,
+        0.036115709000000606
+      ]
+    }
+  },
+  "product_profile": [
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/bounded_json.py",
+      "line": 171,
+      "function": "small_json_subtree",
+      "calls": 4570,
+      "primitive_calls": 4570,
+      "own_seconds": 0.839835128,
+      "cumulative_seconds": 1.308060158
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/cloud_runtime.py",
+      "line": 4332,
+      "function": "_canonical_flow_row_bytes",
+      "calls": 3000,
+      "primitive_calls": 3000,
+      "own_seconds": 0.23163782700000002,
+      "cumulative_seconds": 0.40280306400000004
+    },
+    {
+      "file": "/workspace/qualification-python/cpython-3.13.7-linux-x86_64-gnu/lib/python3.13/json/encoder.py",
+      "line": 205,
+      "function": "iterencode",
+      "calls": 4775,
+      "primitive_calls": 4775,
+      "own_seconds": 0.172675255,
+      "cumulative_seconds": 0.22971813900000002
+    },
+    {
+      "file": "~",
+      "line": 0,
+      "function": "<method 'pop' of 'list' objects>",
+      "calls": 1564813,
+      "primitive_calls": 1564813,
+      "own_seconds": 0.139672252,
+      "cumulative_seconds": 0.139672252
+    },
+    {
+      "file": "~",
+      "line": 0,
+      "function": "<built-in method builtins.len>",
+      "calls": 1876415,
+      "primitive_calls": 1867367,
+      "own_seconds": 0.12619813000000002,
+      "cumulative_seconds": 0.128175429
+    },
+    {
+      "file": "~",
+      "line": 0,
+      "function": "<method 'extend' of 'list' objects>",
+      "calls": 782394,
+      "primitive_calls": 782394,
+      "own_seconds": 0.090439698,
+      "cumulative_seconds": 0.090439698
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/flow_row_store.py",
+      "line": 53,
+      "function": "__getitem__",
+      "calls": 94626,
+      "primitive_calls": 94626,
+      "own_seconds": 0.08576515600000001,
+      "cumulative_seconds": 0.09708019700000001
+    },
+    {
+      "file": "~",
+      "line": 0,
+      "function": "<built-in method builtins.isinstance>",
+      "calls": 715224,
+      "primitive_calls": 715224,
+      "own_seconds": 0.077206833,
+      "cumulative_seconds": 0.08915540000000001
+    },
+    {
+      "file": "~",
+      "line": 0,
+      "function": "<method 'get' of 'dict' objects>",
+      "calls": 334595,
+      "primitive_calls": 334595,
+      "own_seconds": 0.042896211000000004,
+      "cumulative_seconds": 0.042896211000000004
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/cloud_view_authority.py",
+      "line": 820,
+      "function": "_validate_row",
+      "calls": 1500,
+      "primitive_calls": 1500,
+      "own_seconds": 0.042321905,
+      "cumulative_seconds": 0.096251427
+    },
+    {
+      "file": "~",
+      "line": 0,
+      "function": "<method 'encode' of 'str' objects>",
+      "calls": 204323,
+      "primitive_calls": 204323,
+      "own_seconds": 0.038811643,
+      "cumulative_seconds": 0.038811643
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/flow_row_store.py",
+      "line": 104,
+      "function": "freeze_flow_value",
+      "calls": 31572,
+      "primitive_calls": 10513,
+      "own_seconds": 0.035172131,
+      "cumulative_seconds": 0.042473866000000006
+    },
+    {
+      "file": "~",
+      "line": 0,
+      "function": "<method 'extend' of 'bytearray' objects>",
+      "calls": 297024,
+      "primitive_calls": 297024,
+      "own_seconds": 0.034683558,
+      "cumulative_seconds": 0.034683558
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/bounded_json.py",
+      "line": 53,
+      "function": "_parsed_default",
+      "calls": 48000,
+      "primitive_calls": 48000,
+      "own_seconds": 0.034187438,
+      "cumulative_seconds": 0.053311637
+    },
+    {
+      "file": "~",
+      "line": 0,
+      "function": "<method 'items' of 'dict' objects>",
+      "calls": 176096,
+      "primitive_calls": 176096,
+      "own_seconds": 0.022536999000000002,
+      "cumulative_seconds": 0.022536999000000002
+    },
+    {
+      "file": "<frozen _collections_abc>",
+      "line": 897,
+      "function": "__iter__",
+      "calls": 96144,
+      "primitive_calls": 96144,
+      "own_seconds": 0.022052495000000002,
+      "cumulative_seconds": 0.11139459400000001
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/runtime_presentation.py",
+      "line": 1560,
+      "function": "validate_runtime_presentation_rows",
+      "calls": 1,
+      "primitive_calls": 1,
+      "own_seconds": 0.018957174,
+      "cumulative_seconds": 0.057745313000000006
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/flow_column_values.py",
+      "line": 24,
+      "function": "__getitem__",
+      "calls": 162000,
+      "primitive_calls": 162000,
+      "own_seconds": 0.016238735,
+      "cumulative_seconds": 0.016238735
+    },
+    {
+      "file": "~",
+      "line": 0,
+      "function": "<orjson.dumps>",
+      "calls": 1500,
+      "primitive_calls": 1500,
+      "own_seconds": 0.015774135,
+      "cumulative_seconds": 0.069085772
+    },
+    {
+      "file": "/workspace/qualification-python/cpython-3.13.7-linux-x86_64-gnu/lib/python3.13/json/decoder.py",
+      "line": 351,
+      "function": "raw_decode",
+      "calls": 1503,
+      "primitive_calls": 1503,
+      "own_seconds": 0.015743966,
+      "cumulative_seconds": 0.018783762000000002
+    },
+    {
+      "file": "~",
+      "line": 0,
+      "function": "<method 'bit_length' of 'int' objects>",
+      "calls": 124986,
+      "primitive_calls": 124986,
+      "own_seconds": 0.013630114,
+      "cumulative_seconds": 0.013630114
+    },
+    {
+      "file": "~",
+      "line": 0,
+      "function": "<method 'update' of '_hashlib.HASH' objects>",
+      "calls": 7770,
+      "primitive_calls": 7770,
+      "own_seconds": 0.013188556,
+      "cumulative_seconds": 0.013188556
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/flow_column_values.py",
+      "line": 287,
+      "function": "flow_json_default",
+      "calls": 4500,
+      "primitive_calls": 4500,
+      "own_seconds": 0.012665824000000001,
+      "cumulative_seconds": 0.015664833
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/flow_bundle.py",
+      "line": 206,
+      "function": "read_flow_bundle",
+      "calls": 1,
+      "primitive_calls": 1,
+      "own_seconds": 0.011698338,
+      "cumulative_seconds": 1.002301059
+    },
+    {
+      "file": "~",
+      "line": 0,
+      "function": "<function FlowEditBindings.__getitem__ at 0x7fde3391b100>",
+      "calls": 94626,
+      "primitive_calls": 94626,
+      "own_seconds": 0.011315041000000001,
+      "cumulative_seconds": 0.011315041000000001
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/flow_column_values.py",
+      "line": 283,
+      "function": "<genexpr>",
+      "calls": 72000,
+      "primitive_calls": 72000,
+      "own_seconds": 0.010896717,
+      "cumulative_seconds": 0.014295264
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/bounded_json.py",
+      "line": 102,
+      "function": "visit",
+      "calls": 27272,
+      "primitive_calls": 9140,
+      "own_seconds": 0.010841342,
+      "cumulative_seconds": 1.566713363
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/cloud_runtime.py",
+      "line": 4339,
+      "function": "source_value",
+      "calls": 36000,
+      "primitive_calls": 36000,
+      "own_seconds": 0.009877972,
+      "cumulative_seconds": 0.013476751
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/flow_bundle.py",
+      "line": 194,
+      "function": "_restore",
+      "calls": 3000,
+      "primitive_calls": 3000,
+      "own_seconds": 0.009471582000000001,
+      "cumulative_seconds": 0.013055891
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/flow_column_values.py",
+      "line": 272,
+      "function": "pack_flow_values",
+      "calls": 1500,
+      "primitive_calls": 1500,
+      "own_seconds": 0.009117824,
+      "cumulative_seconds": 0.025291391
+    },
+    {
+      "file": "<frozen _collections_abc>",
+      "line": 873,
+      "function": "__iter__",
+      "calls": 144000,
+      "primitive_calls": 144000,
+      "own_seconds": 0.009053591,
+      "cumulative_seconds": 0.010144439
+    },
+    {
+      "file": "~",
+      "line": 0,
+      "function": "<built-in method builtins.any>",
+      "calls": 10518,
+      "primitive_calls": 10518,
+      "own_seconds": 0.0077195580000000005,
+      "cumulative_seconds": 0.011882029
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/flow_bundle.py",
+      "line": 111,
+      "function": "_restore_edit_groups",
+      "calls": 1500,
+      "primitive_calls": 1500,
+      "own_seconds": 0.007493759000000001,
+      "cumulative_seconds": 0.014479259000000001
+    },
+    {
+      "file": "~",
+      "line": 0,
+      "function": "<method 'strip' of 'str' objects>",
+      "calls": 64518,
+      "primitive_calls": 64518,
+      "own_seconds": 0.007020361,
+      "cumulative_seconds": 0.007020361
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/flow_bundle.py",
+      "line": 134,
+      "function": "_restore_mirrored_structure",
+      "calls": 1500,
+      "primitive_calls": 1500,
+      "own_seconds": 0.006280237,
+      "cumulative_seconds": 0.008306821
+    },
+    {
+      "file": "<frozen abc>",
+      "line": 117,
+      "function": "__instancecheck__",
+      "calls": 28659,
+      "primitive_calls": 28659,
+      "own_seconds": 0.006059837,
+      "cumulative_seconds": 0.011948567
+    },
+    {
+      "file": "~",
+      "line": 0,
+      "function": "<built-in method _abc._abc_instancecheck>",
+      "calls": 28659,
+      "primitive_calls": 28659,
+      "own_seconds": 0.00588873,
+      "cumulative_seconds": 0.00588873
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/flow_row_store.py",
+      "line": 141,
+      "function": "freeze_flow_row",
+      "calls": 3000,
+      "primitive_calls": 3000,
+      "own_seconds": 0.005826367000000001,
+      "cumulative_seconds": 0.070472062
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/runtime_presentation.py",
+      "line": 2165,
+      "function": "_canonical_structure_value",
+      "calls": 21000,
+      "primitive_calls": 21000,
+      "own_seconds": 0.005419913,
+      "cumulative_seconds": 0.024821947
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/flow_column_values.py",
+      "line": 40,
+      "function": "items",
+      "calls": 10524,
+      "primitive_calls": 10524,
+      "own_seconds": 0.005204421000000001,
+      "cumulative_seconds": 0.005204421000000001
+    },
+    {
+      "file": "/workspace/qualification-python/cpython-3.13.7-linux-x86_64-gnu/lib/python3.13/json/encoder.py",
+      "line": 183,
+      "function": "encode",
+      "calls": 4823,
+      "primitive_calls": 4823,
+      "own_seconds": 0.005042556,
+      "cumulative_seconds": 0.23694207
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/cloud_runtime.py",
+      "line": 4296,
+      "function": "_canonical_json_bytes",
+      "calls": 272,
+      "primitive_calls": 272,
+      "own_seconds": 0.004875713,
+      "cumulative_seconds": 1.577160066
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/runtime_presentation.py",
+      "line": 2253,
+      "function": "_text",
+      "calls": 19500,
+      "primitive_calls": 19500,
+      "own_seconds": 0.0048724910000000005,
+      "cumulative_seconds": 0.006755342
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/cloud_view_authority.py",
+      "line": 936,
+      "function": "_required_revision",
+      "calls": 12003,
+      "primitive_calls": 12003,
+      "own_seconds": 0.004776707000000001,
+      "cumulative_seconds": 0.007026811000000001
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/flow_row_store.py",
+      "line": 65,
+      "function": "items",
+      "calls": 12018,
+      "primitive_calls": 12018,
+      "own_seconds": 0.0046319,
+      "cumulative_seconds": 0.005806472
+    },
+    {
+      "file": "~",
+      "line": 0,
+      "function": "<method 'decompress' of 'zlib.Decompress' objects>",
+      "calls": 24,
+      "primitive_calls": 24,
+      "own_seconds": 0.004563522,
+      "cumulative_seconds": 0.004563522
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/cloud_runtime.py",
+      "line": 4322,
+      "function": "canonical_flow_content_hash",
+      "calls": 2,
+      "primitive_calls": 2,
+      "own_seconds": 0.004275896,
+      "cumulative_seconds": 0.41061672600000004
+    },
+    {
+      "file": "~",
+      "line": 0,
+      "function": "<built-in method _hashlib.openssl_sha256>",
+      "calls": 3266,
+      "primitive_calls": 3266,
+      "own_seconds": 0.004218679,
+      "cumulative_seconds": 0.004218679
+    },
+    {
+      "file": "/workspace/qualification-python/cpython-3.13.7-linux-x86_64-gnu/lib/python3.13/json/decoder.py",
+      "line": 340,
+      "function": "decode",
+      "calls": 1503,
+      "primitive_calls": 1503,
+      "own_seconds": 0.0041440520000000005,
+      "cumulative_seconds": 0.024587355
+    },
+    {
+      "file": "~",
+      "line": 0,
+      "function": "<method 'join' of 'str' objects>",
+      "calls": 10775,
+      "primitive_calls": 10775,
+      "own_seconds": 0.003955078,
+      "cumulative_seconds": 0.009803265
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/cloud_runtime.py",
+      "line": 4420,
+      "function": "<genexpr>",
+      "calls": 3000,
+      "primitive_calls": 3000,
+      "own_seconds": 0.0034065930000000003,
+      "cumulative_seconds": 0.005499587
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/flow_column_values.py",
+      "line": 31,
+      "function": "__contains__",
+      "calls": 31500,
+      "primitive_calls": 31500,
+      "own_seconds": 0.003363239,
+      "cumulative_seconds": 0.003363239
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/cloud_runtime.py",
+      "line": 4345,
+      "function": "cost_code_display",
+      "calls": 6000,
+      "primitive_calls": 6000,
+      "own_seconds": 0.0031465110000000003,
+      "cumulative_seconds": 0.004448720000000001
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/flow_bundle.py",
+      "line": 147,
+      "function": "_unique_object",
+      "calls": 18043,
+      "primitive_calls": 18043,
+      "own_seconds": 0.003039796,
+      "cumulative_seconds": 0.003039796
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/flow_row_store.py",
+      "line": 59,
+      "function": "__iter__",
+      "calls": 12018,
+      "primitive_calls": 12018,
+      "own_seconds": 0.0029933420000000004,
+      "cumulative_seconds": 0.0029933420000000004
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/flow_column_values.py",
+      "line": 37,
+      "function": "__len__",
+      "calls": 10548,
+      "primitive_calls": 10548,
+      "own_seconds": 0.002430158,
+      "cumulative_seconds": 0.0033595780000000002
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/flow_row_store.py",
+      "line": 62,
+      "function": "get",
+      "calls": 10500,
+      "primitive_calls": 10500,
+      "own_seconds": 0.002368209,
+      "cumulative_seconds": 0.013099649000000001
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/cloud_view_authority.py",
+      "line": 841,
+      "function": "<genexpr>",
+      "calls": 12000,
+      "primitive_calls": 12000,
+      "own_seconds": 0.0022856960000000003,
+      "cumulative_seconds": 0.00293055
+    },
+    {
+      "file": "/workspace/qualification-python/cpython-3.13.7-linux-x86_64-gnu/lib/python3.13/json/__init__.py",
+      "line": 299,
+      "function": "loads",
+      "calls": 1503,
+      "primitive_calls": 1503,
+      "own_seconds": 0.002084804,
+      "cumulative_seconds": 0.028978857
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/runtime_presentation.py",
+      "line": 2179,
+      "function": "_integer",
+      "calls": 9000,
+      "primitive_calls": 9000,
+      "own_seconds": 0.0020611130000000003,
+      "cumulative_seconds": 0.002836463
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/runtime_presentation.py",
+      "line": 2190,
+      "function": "_string_list",
+      "calls": 1500,
+      "primitive_calls": 1500,
+      "own_seconds": 0.002053044,
+      "cumulative_seconds": 0.008165134000000001
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/bounded_json.py",
+      "line": 92,
+      "function": "canonical_json_parts",
+      "calls": 9140,
+      "primitive_calls": 9140,
+      "own_seconds": 0.0020292,
+      "cumulative_seconds": 1.5687475110000002
+    },
+    {
+      "file": "/workspace/qualification-python/cpython-3.13.7-linux-x86_64-gnu/lib/python3.13/json/decoder.py",
+      "line": 292,
+      "function": "__init__",
+      "calls": 1503,
+      "primitive_calls": 1503,
+      "own_seconds": 0.002001806,
+      "cumulative_seconds": 0.002001806
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/runtime_presentation.py",
+      "line": 2199,
+      "function": "_string_mapping",
+      "calls": 1500,
+      "primitive_calls": 1500,
+      "own_seconds": 0.001981052,
+      "cumulative_seconds": 0.004275213
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/flow_bucket_hash.py",
+      "line": 254,
+      "function": "__init__",
+      "calls": 1,
+      "primitive_calls": 1,
+      "own_seconds": 0.001959876,
+      "cumulative_seconds": 0.081069071
+    },
+    {
+      "file": "~",
+      "line": 0,
+      "function": "<method 'append' of 'list' objects>",
+      "calls": 15136,
+      "primitive_calls": 15136,
+      "own_seconds": 0.0018594490000000002,
+      "cumulative_seconds": 0.0018594490000000002
+    },
+    {
+      "file": "<frozen _collections_abc>",
+      "line": 850,
+      "function": "__init__",
+      "calls": 15018,
+      "primitive_calls": 15018,
+      "own_seconds": 0.001487229,
+      "cumulative_seconds": 0.001487229
+    },
+    {
+      "file": "~",
+      "line": 0,
+      "function": "<built-in method builtins.sorted>",
+      "calls": 7765,
+      "primitive_calls": 7765,
+      "own_seconds": 0.0014596300000000002,
+      "cumulative_seconds": 0.0014596300000000002
+    },
+    {
+      "file": "<frozen importlib._bootstrap>",
+      "line": 645,
+      "function": "parent",
+      "calls": 4513,
+      "primitive_calls": 4513,
+      "own_seconds": 0.001361585,
+      "cumulative_seconds": 0.002147841
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/cloud_view_authority.py",
+      "line": 526,
+      "function": "validate_view_snapshot",
+      "calls": 1,
+      "primitive_calls": 1,
+      "own_seconds": 0.0013081890000000002,
+      "cumulative_seconds": 0.870964705
+    },
+    {
+      "file": "~",
+      "line": 0,
+      "function": "<built-in method binascii.b2a_base64>",
+      "calls": 3000,
+      "primitive_calls": 3000,
+      "own_seconds": 0.001256724,
+      "cumulative_seconds": 0.001256724
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/runtime_presentation.py",
+      "line": 2217,
+      "function": "_number_mapping",
+      "calls": 1500,
+      "primitive_calls": 1500,
+      "own_seconds": 0.001244461,
+      "cumulative_seconds": 0.0026835630000000004
+    },
+    {
+      "file": "~",
+      "line": 0,
+      "function": "<method 'join' of 'bytes' objects>",
+      "calls": 268,
+      "primitive_calls": 268,
+      "own_seconds": 0.001237917,
+      "cumulative_seconds": 0.001237917
+    },
+    {
+      "file": "~",
+      "line": 0,
+      "function": "<method 'decode' of 'bytes' objects>",
+      "calls": 1503,
+      "primitive_calls": 1503,
+      "own_seconds": 0.001103438,
+      "cumulative_seconds": 0.001103438
+    },
+    {
+      "file": "~",
+      "line": 0,
+      "function": "<method 'match' of 're.Pattern' objects>",
+      "calls": 3006,
+      "primitive_calls": 3006,
+      "own_seconds": 0.001065088,
+      "cumulative_seconds": 0.001065088
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/flow_bucket_hash.py",
+      "line": 145,
+      "function": "bucket_id",
+      "calls": 1500,
+      "primitive_calls": 1500,
+      "own_seconds": 0.0010328170000000001,
+      "cumulative_seconds": 0.00210544
+    },
+    {
+      "file": "<frozen _collections_abc>",
+      "line": 823,
+      "function": "keys",
+      "calls": 3000,
+      "primitive_calls": 3000,
+      "own_seconds": 0.00101887,
+      "cumulative_seconds": 0.001331527
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/flow_column_values.py",
+      "line": 34,
+      "function": "__iter__",
+      "calls": 4500,
+      "primitive_calls": 4500,
+      "own_seconds": 0.000918465,
+      "cumulative_seconds": 0.001453702
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/flow_row_store.py",
+      "line": 163,
+      "function": "__init__",
+      "calls": 1,
+      "primitive_calls": 1,
+      "own_seconds": 0.0009162010000000001,
+      "cumulative_seconds": 0.08943168900000001
+    },
+    {
+      "file": "~",
+      "line": 0,
+      "function": "<method 'add' of 'set' objects>",
+      "calls": 6006,
+      "primitive_calls": 6006,
+      "own_seconds": 0.0008720900000000001,
+      "cumulative_seconds": 0.0008720900000000001
+    },
+    {
+      "file": "/workspace/qualification-python/cpython-3.13.7-linux-x86_64-gnu/lib/python3.13/base64.py",
+      "line": 51,
+      "function": "b64encode",
+      "calls": 3000,
+      "primitive_calls": 3000,
+      "own_seconds": 0.0008716040000000001,
+      "cumulative_seconds": 0.002128328
+    },
+    {
+      "file": "~",
+      "line": 0,
+      "function": "<method 'casefold' of 'str' objects>",
+      "calls": 6000,
+      "primitive_calls": 6000,
+      "own_seconds": 0.000822042,
+      "cumulative_seconds": 0.000822042
+    },
+    {
+      "file": "~",
+      "line": 0,
+      "function": "<method 'rpartition' of 'str' objects>",
+      "calls": 4513,
+      "primitive_calls": 4513,
+      "own_seconds": 0.000786256,
+      "cumulative_seconds": 0.000786256
+    },
+    {
+      "file": "~",
+      "line": 0,
+      "function": "<method 'startswith' of 'str' objects>",
+      "calls": 4503,
+      "primitive_calls": 4503,
+      "own_seconds": 0.0007309840000000001,
+      "cumulative_seconds": 0.0007309840000000001
+    },
+    {
+      "file": "~",
+      "line": 0,
+      "function": "<built-in method builtins.min>",
+      "calls": 4570,
+      "primitive_calls": 4570,
+      "own_seconds": 0.0007263290000000001,
+      "cumulative_seconds": 0.0007263290000000001
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/cloud_view_authority.py",
+      "line": 638,
+      "function": "<genexpr>",
+      "calls": 1501,
+      "primitive_calls": 1501,
+      "own_seconds": 0.000712624,
+      "cumulative_seconds": 0.09696405100000001
+    },
+    {
+      "file": "~",
+      "line": 0,
+      "function": "<method 'hexdigest' of '_hashlib.HASH' objects>",
+      "calls": 1766,
+      "primitive_calls": 1766,
+      "own_seconds": 0.00066799,
+      "cumulative_seconds": 0.00066799
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/flow_bundle.py",
+      "line": 44,
+      "function": "_apply_vector_refs",
+      "calls": 3000,
+      "primitive_calls": 3000,
+      "own_seconds": 0.000663408,
+      "cumulative_seconds": 0.000868651
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/flow_row_store.py",
+      "line": 165,
+      "function": "<genexpr>",
+      "calls": 1501,
+      "primitive_calls": 1501,
+      "own_seconds": 0.000628872,
+      "cumulative_seconds": 0.007308498
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/flow_column_values.py",
+      "line": 14,
+      "function": "__init__",
+      "calls": 1500,
+      "primitive_calls": 1500,
+      "own_seconds": 0.000598524,
+      "cumulative_seconds": 0.000598524
+    },
+    {
+      "file": "~",
+      "line": 0,
+      "function": "<built-in method builtins.iter>",
+      "calls": 4500,
+      "primitive_calls": 4500,
+      "own_seconds": 0.000535237,
+      "cumulative_seconds": 0.000535237
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/bounded_json.py",
+      "line": 38,
+      "function": "encode",
+      "calls": 1500,
+      "primitive_calls": 1500,
+      "own_seconds": 0.000506843,
+      "cumulative_seconds": 0.06959261500000001
+    },
+    {
+      "file": "~",
+      "line": 0,
+      "function": "<method 'end' of 're.Match' objects>",
+      "calls": 3006,
+      "primitive_calls": 3006,
+      "own_seconds": 0.000424661,
+      "cumulative_seconds": 0.000424661
+    },
+    {
+      "file": "~",
+      "line": 0,
+      "function": "<method 'setdefault' of 'dict' objects>",
+      "calls": 1500,
+      "primitive_calls": 1500,
+      "own_seconds": 0.00036452100000000003,
+      "cumulative_seconds": 0.00036452100000000003
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/cloud_runtime.py",
+      "line": 4440,
+      "function": "<genexpr>",
+      "calls": 3000,
+      "primitive_calls": 3000,
+      "own_seconds": 0.0003486,
+      "cumulative_seconds": 0.0003486
+    },
+    {
+      "file": "~",
+      "line": 0,
+      "function": "<method 'digest' of '_hashlib.HASH' objects>",
+      "calls": 1500,
+      "primitive_calls": 1500,
+      "own_seconds": 0.000335328,
+      "cumulative_seconds": 0.000335328
+    },
+    {
+      "file": "~",
+      "line": 0,
+      "function": "<method 'find' of 'bytearray' objects>",
+      "calls": 1527,
+      "primitive_calls": 1527,
+      "own_seconds": 0.000332625,
+      "cumulative_seconds": 0.000332625
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/cloud_view_authority.py",
+      "line": 607,
+      "function": "<genexpr>",
+      "calls": 1501,
+      "primitive_calls": 1501,
+      "own_seconds": 0.000288111,
+      "cumulative_seconds": 0.00036924900000000004
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/flow_bundle.py",
+      "line": 197,
+      "function": "<genexpr>",
+      "calls": 3000,
+      "primitive_calls": 3000,
+      "own_seconds": 0.000279011,
+      "cumulative_seconds": 0.000279011
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/flow_bundle.py",
+      "line": 198,
+      "function": "<genexpr>",
+      "calls": 3000,
+      "primitive_calls": 3000,
+      "own_seconds": 0.00026763700000000004,
+      "cumulative_seconds": 0.00026763700000000004
+    },
+    {
+      "file": "~",
+      "line": 0,
+      "function": "<built-in method builtins.all>",
+      "calls": 1501,
+      "primitive_calls": 1501,
+      "own_seconds": 0.00025465000000000004,
+      "cumulative_seconds": 0.00025465000000000004
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/flow_bucket_hash.py",
+      "line": 151,
+      "function": "_bucket_hash",
+      "calls": 256,
+      "primitive_calls": 256,
+      "own_seconds": 0.000237864,
+      "cumulative_seconds": 0.002114143
+    },
+    {
+      "file": "/workspace/qualification-python/cpython-3.13.7-linux-x86_64-gnu/lib/python3.13/json/__init__.py",
+      "line": 183,
+      "function": "dumps",
+      "calls": 259,
+      "primitive_calls": 259,
+      "own_seconds": 0.000229098,
+      "cumulative_seconds": 0.0015688660000000001
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/cloud_runtime.py",
+      "line": 4289,
+      "function": "canonical_content_hash",
+      "calls": 4,
+      "primitive_calls": 4,
+      "own_seconds": 0.000229015,
+      "cumulative_seconds": 1.587961133
+    },
+    {
+      "file": "~",
+      "line": 0,
+      "function": "<method 'values' of 'dict' objects>",
+      "calls": 1525,
+      "primitive_calls": 1525,
+      "own_seconds": 0.00022257,
+      "cumulative_seconds": 0.00022257
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/flow_bucket_hash.py",
+      "line": 140,
+      "function": "_hash",
+      "calls": 258,
+      "primitive_calls": 258,
+      "own_seconds": 0.000219804,
+      "cumulative_seconds": 0.001929516
+    },
+    {
+      "file": "~",
+      "line": 0,
+      "function": "<method 'clear' of 'list' objects>",
+      "calls": 264,
+      "primitive_calls": 264,
+      "own_seconds": 0.000192134,
+      "cumulative_seconds": 0.000192134
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/runtime_presentation.py",
+      "line": 2203,
+      "function": "<genexpr>",
+      "calls": 1500,
+      "primitive_calls": 1500,
+      "own_seconds": 0.00015482900000000002,
+      "cumulative_seconds": 0.00015482900000000002
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/flow_row_profiles.py",
+      "line": 145,
+      "function": "restore_profile",
+      "calls": 1500,
+      "primitive_calls": 1500,
+      "own_seconds": 0.00013781400000000002,
+      "cumulative_seconds": 0.00013781400000000002
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/runtime_presentation.py",
+      "line": 2194,
+      "function": "<genexpr>",
+      "calls": 1500,
+      "primitive_calls": 1500,
+      "own_seconds": 0.000136794,
+      "cumulative_seconds": 0.000136794
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/scripts/profile_flow_bundle.py",
+      "line": 92,
+      "function": "product",
+      "calls": 1,
+      "primitive_calls": 1,
+      "own_seconds": 0.00011099800000000001,
+      "cumulative_seconds": 2.395733001
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/flow_bucket_hash.py",
+      "line": 269,
+      "function": "<genexpr>",
+      "calls": 257,
+      "primitive_calls": 257,
+      "own_seconds": 5.855000000000001e-05,
+      "cumulative_seconds": 0.0021726930000000003
+    },
+    {
+      "file": "/workspace/qualification-python/cpython-3.13.7-linux-x86_64-gnu/lib/python3.13/json/encoder.py",
+      "line": 105,
+      "function": "__init__",
+      "calls": 264,
+      "primitive_calls": 264,
+      "own_seconds": 5.5448e-05,
+      "cumulative_seconds": 5.5448e-05
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/flow_bundle.py",
+      "line": 160,
+      "function": "_decoded_chunks",
+      "calls": 25,
+      "primitive_calls": 25,
+      "own_seconds": 5.4644e-05,
+      "cumulative_seconds": 0.004629378
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/cloud_runtime.py",
+      "line": 4489,
+      "function": "canonical_snapshot_content_hash",
+      "calls": 3,
+      "primitive_calls": 3,
+      "own_seconds": 4.7252e-05,
+      "cumulative_seconds": 1.587917306
+    },
+    {
+      "file": "~",
+      "line": 0,
+      "function": "<method 'disable' of '_lsprof.Profiler' objects>",
+      "calls": 1,
+      "primitive_calls": 1,
+      "own_seconds": 3.1898000000000005e-05,
+      "cumulative_seconds": 3.1898000000000005e-05
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/flow_bucket_hash.py",
+      "line": 268,
+      "function": "<genexpr>",
+      "calls": 257,
+      "primitive_calls": 257,
+      "own_seconds": 3.0637000000000005e-05,
+      "cumulative_seconds": 3.0637000000000005e-05
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/runtime_presentation.py",
+      "line": 567,
+      "function": "presentation_contract_payload",
+      "calls": 1,
+      "primitive_calls": 1,
+      "own_seconds": 2.8744e-05,
+      "cumulative_seconds": 4.5609e-05
+    },
+    {
+      "file": "~",
+      "line": 0,
+      "function": "<built-in method builtins.getattr>",
+      "calls": 35,
+      "primitive_calls": 35,
+      "own_seconds": 2.6641e-05,
+      "cumulative_seconds": 2.6641e-05
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/flow_bundle.py",
+      "line": 60,
+      "function": "_edit_templates",
+      "calls": 1,
+      "primitive_calls": 1,
+      "own_seconds": 2.3936000000000003e-05,
+      "cumulative_seconds": 8.1463e-05
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/cloud_view_authority.py",
+      "line": 962,
+      "function": "_scope_signature",
+      "calls": 4,
+      "primitive_calls": 4,
+      "own_seconds": 1.8929e-05,
+      "cumulative_seconds": 3.4413000000000004e-05
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/cloud_runtime.py",
+      "line": 4654,
+      "function": "_verify_snapshot",
+      "calls": 1,
+      "primitive_calls": 1,
+      "own_seconds": 1.7404e-05,
+      "cumulative_seconds": 0.522352443
+    },
+    {
+      "file": "~",
+      "line": 0,
+      "function": "<built-in method builtins.sum>",
+      "calls": 12,
+      "primitive_calls": 12,
+      "own_seconds": 1.5495e-05,
+      "cumulative_seconds": 1.5495e-05
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/cloud_runtime.py",
+      "line": 4610,
+      "function": "_validate_manifest",
+      "calls": 1,
+      "primitive_calls": 1,
+      "own_seconds": 1.5424e-05,
+      "cumulative_seconds": 1.8138e-05
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/bounded_json.py",
+      "line": 23,
+      "function": "__init__",
+      "calls": 1,
+      "primitive_calls": 1,
+      "own_seconds": 1.1419e-05,
+      "cumulative_seconds": 1.2980000000000001e-05
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/flow_bundle.py",
+      "line": 188,
+      "function": "<genexpr>",
+      "calls": 77,
+      "primitive_calls": 77,
+      "own_seconds": 1.0577e-05,
+      "cumulative_seconds": 1.4792000000000002e-05
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/flow_bundle.py",
+      "line": 187,
+      "function": "_fields",
+      "calls": 2,
+      "primitive_calls": 2,
+      "own_seconds": 1.0325e-05,
+      "cumulative_seconds": 3.4161e-05
+    },
+    {
+      "file": "~",
+      "line": 0,
+      "function": "<built-in method _json.encode_basestring>",
+      "calls": 48,
+      "primitive_calls": 48,
+      "own_seconds": 9.434e-06,
+      "cumulative_seconds": 9.434e-06
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/flow_bundle.py",
+      "line": 263,
+      "function": "<genexpr>",
+      "calls": 15,
+      "primitive_calls": 15,
+      "own_seconds": 8.794e-06,
+      "cumulative_seconds": 8.794e-06
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/runtime_presentation.py",
+      "line": 493,
+      "function": "view_presentation_contract",
+      "calls": 2,
+      "primitive_calls": 2,
+      "own_seconds": 8.652000000000001e-06,
+      "cumulative_seconds": 1.0325e-05
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/flow_bucket_hash.py",
+      "line": 221,
+      "function": "bundle_root_context",
+      "calls": 1,
+      "primitive_calls": 1,
+      "own_seconds": 7.692e-06,
+      "cumulative_seconds": 1.2228e-05
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/flow_bundle.py",
+      "line": 71,
+      "function": "<genexpr>",
+      "calls": 39,
+      "primitive_calls": 39,
+      "own_seconds": 5.459000000000001e-06,
+      "cumulative_seconds": 7.2730000000000005e-06
+    },
+    {
+      "file": "~",
+      "line": 0,
+      "function": "<built-in method zlib.decompressobj>",
+      "calls": 1,
+      "primitive_calls": 1,
+      "own_seconds": 4.777e-06,
+      "cumulative_seconds": 4.777e-06
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/flow_row_profiles.py",
+      "line": 125,
+      "function": "read_profiles",
+      "calls": 1,
+      "primitive_calls": 1,
+      "own_seconds": 4.227e-06,
+      "cumulative_seconds": 5.078e-06
+    },
+    {
+      "file": "/workspace/qualification-python/cpython-3.13.7-linux-x86_64-gnu/lib/python3.13/enum.py",
+      "line": 199,
+      "function": "__get__",
+      "calls": 2,
+      "primitive_calls": 2,
+      "own_seconds": 4.067e-06,
+      "cumulative_seconds": 6.911e-06
+    },
+    {
+      "file": "<string>",
+      "line": 2,
+      "function": "__init__",
+      "calls": 1,
+      "primitive_calls": 1,
+      "own_seconds": 3.796e-06,
+      "cumulative_seconds": 3.796e-06
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/cloud_runtime.py",
+      "line": 4531,
+      "function": "canonical_preferences_hash",
+      "calls": 1,
+      "primitive_calls": 1,
+      "own_seconds": 3.6060000000000003e-06,
+      "cumulative_seconds": 0.00010026200000000001
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/flow_row_store.py",
+      "line": 15,
+      "function": "identity_order_hash",
+      "calls": 1,
+      "primitive_calls": 1,
+      "own_seconds": 3.294e-06,
+      "cumulative_seconds": 0.000122685
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/cloud_view_authority.py",
+      "line": 945,
+      "function": "_validate_presentation_scope",
+      "calls": 1,
+      "primitive_calls": 1,
+      "own_seconds": 3.0640000000000002e-06,
+      "cumulative_seconds": 3.825000000000001e-06
+    },
+    {
+      "file": "/workspace/qualification-python/cpython-3.13.7-linux-x86_64-gnu/lib/python3.13/enum.py",
+      "line": 1337,
+      "function": "value",
+      "calls": 2,
+      "primitive_calls": 2,
+      "own_seconds": 2.8440000000000002e-06,
+      "cumulative_seconds": 2.8440000000000002e-06
+    },
+    {
+      "file": "~",
+      "line": 0,
+      "function": "<method 'pop' of 'dict' objects>",
+      "calls": 7,
+      "primitive_calls": 7,
+      "own_seconds": 2.774e-06,
+      "cumulative_seconds": 2.774e-06
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/flow_bucket_hash.py",
+      "line": 318,
+      "function": "manifest",
+      "calls": 1,
+      "primitive_calls": 1,
+      "own_seconds": 2.3940000000000003e-06,
+      "cumulative_seconds": 2.3940000000000003e-06
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/runtime_presentation.py",
+      "line": 528,
+      "function": "presentation_widget_fields",
+      "calls": 1,
+      "primitive_calls": 1,
+      "own_seconds": 2.2750000000000002e-06,
+      "cumulative_seconds": 3.6460000000000003e-06
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/flow_bucket_hash.py",
+      "line": 273,
+      "function": "_root",
+      "calls": 1,
+      "primitive_calls": 1,
+      "own_seconds": 2.2240000000000002e-06,
+      "cumulative_seconds": 6.7422e-05
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/runtime_presentation.py",
+      "line": 2021,
+      "function": "_presentation_contract_version",
+      "calls": 3,
+      "primitive_calls": 3,
+      "own_seconds": 2.2130000000000002e-06,
+      "cumulative_seconds": 2.7330000000000003e-06
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/cloud_runtime.py",
+      "line": 4724,
+      "function": "_validate_project_view_source",
+      "calls": 1,
+      "primitive_calls": 1,
+      "own_seconds": 2.193e-06,
+      "cumulative_seconds": 4.867e-06
+    },
+    {
+      "file": "~",
+      "line": 0,
+      "function": "<built-in method builtins.id>",
+      "calls": 6,
+      "primitive_calls": 6,
+      "own_seconds": 1.852e-06,
+      "cumulative_seconds": 1.852e-06
+    },
+    {
+      "file": "~",
+      "line": 0,
+      "function": "<method 'remove' of 'set' objects>",
+      "calls": 6,
+      "primitive_calls": 6,
+      "own_seconds": 1.822e-06,
+      "cumulative_seconds": 1.822e-06
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/flow_bundle.py",
+      "line": 73,
+      "function": "<genexpr>",
+      "calls": 14,
+      "primitive_calls": 14,
+      "own_seconds": 1.7240000000000001e-06,
+      "cumulative_seconds": 2.105e-06
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/flow_bucket_hash.py",
+      "line": 17,
+      "function": "_row_hash_schema",
+      "calls": 2,
+      "primitive_calls": 2,
+      "own_seconds": 1.543e-06,
+      "cumulative_seconds": 2.003e-06
+    },
+    {
+      "file": "~",
+      "line": 0,
+      "function": "<method 'get' of 'mappingproxy' objects>",
+      "calls": 2,
+      "primitive_calls": 2,
+      "own_seconds": 1.382e-06,
+      "cumulative_seconds": 1.382e-06
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/runtime_presentation.py",
+      "line": 550,
+      "function": "_wire_nonempty_fields",
+      "calls": 1,
+      "primitive_calls": 1,
+      "own_seconds": 9.210000000000001e-07,
+      "cumulative_seconds": 1.382e-06
+    },
+    {
+      "file": "<string>",
+      "line": 20,
+      "function": "__eq__",
+      "calls": 1,
+      "primitive_calls": 1,
+      "own_seconds": 5.900000000000001e-07,
+      "cumulative_seconds": 5.900000000000001e-07
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/flow_bundle.py",
+      "line": 29,
+      "function": "_shared_vectors",
+      "calls": 1,
+      "primitive_calls": 1,
+      "own_seconds": 5.81e-07,
+      "cumulative_seconds": 6.61e-07
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/cloud_view_authority.py",
+      "line": 577,
+      "function": "<genexpr>",
+      "calls": 1,
+      "primitive_calls": 1,
+      "own_seconds": 2.3100000000000002e-07,
+      "cumulative_seconds": 2.3100000000000002e-07
+    }
+  ],
+  "harness_assertions_only": {
+    "wall_seconds": [
+      0.04346254600022803,
+      0.040392091003013775,
+      0.03878915099994629
+    ],
+    "median_wall_seconds": 0.040392091003013775,
+    "process_cpu_seconds": [
+      0.043454727000000304,
+      0.04038726499999967,
+      0.038785062000000536
+    ]
+  },
+  "timing_note": "isolated probes overlap; never sum them; cProfile overhead is separate from uninstrumented samples",
+  "limits": "synthetic representative subset, local Linux; no GUI,4GB,network,PG or container claim"
+}

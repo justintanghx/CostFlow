@@ -1,0 +1,186 @@
+{
+  "schema": "costflow.unsigned_product_native_outcome.v2",
+  "source": {
+    "commit": "ddc4667d2df78daa095907c1435a6712ab7e3c75",
+    "tree": "018c19bde2bc6a57e099f4582b06b06983412925"
+  },
+  "activation": {
+    "commit": "bd0ee64fcf61797781ecba286312ce08d69ffaa2",
+    "tree": "43161b9ef7bddd623f2a2ebede25d3c2daf1f750",
+    "ref": "refs/heads/cloud/unsigned-product-activation-v4",
+    "only_changed_paths": [
+      ".github/workflows/cloud-unsigned-product.yml",
+      "scripts/cloud_unsigned_product_approval.json"
+    ]
+  },
+  "approval_sha256": "6c55cd0b7c744e23d50cc24dd23927cafc129fa2b3a7d30a9c0715af62af5e33",
+  "source_packet_sha256": "d278084e7d1e88aab19a9e2f65e85d772e5f5ae73dda090cf369c208344de165",
+  "allocation_sha256": "09ce874313c5d135f4fcf449f9035d7878a575f496fea2771f5d4816c986a6ed",
+  "workflow_sha256": "07c8048590e52dcf0d6617d15c1cf133fab2e7b2f9422ab408a062ac7f940686",
+  "parent_cost_scope_approved": true,
+  "ci_runs_before_activation": 0,
+  "other_matching_push_workflows": [],
+  "run": {
+    "id": 37152993809,
+    "url": "https://github.com/justintanghx/CostFlow/actions/runs/37152993809",
+    "created_at": "2026-10-03T20:50:45Z",
+    "updated_at": "2026-10-03T20:58:47Z",
+    "attempt": 1,
+    "event": "push",
+    "status": "completed",
+    "conclusion": "failure",
+    "head_branch": "cloud/unsigned-product-activation-v4",
+    "head_sha": "bd0ee64fcf61797781ecba286312ce08d69ffaa2",
+    "head_tree": "43161b9ef7bddd623f2a2ebede25d3c2daf1f750",
+    "actor": "justintanghx",
+    "triggering_actor": "justintanghx"
+  },
+  "job_log": {
+    "bytes": 134383,
+    "sha256": "be8011c3d0824febbce14a971f4e4f45c94bbac1cc119af98a0c9c57c3bd5bba"
+  },
+  "private_material_used": false,
+  "signing_attempted": false,
+  "release_qualified": false,
+  "promotion_allowed": false,
+  "automatic_retry": false,
+  "additional_run_authorized": false,
+  "cost_evidence": {
+    "paid_action_authorized": false,
+    "zero_dollar_stop_guard_parent_attested": true,
+    "current_billing_readback_available_in_worker": false
+  },
+  "scope_caps": {
+    "standard_windows_jobs": 1,
+    "job_timeout_minutes": 40,
+    "all_artifacts_max_bytes": 251658240,
+    "retention_days": 1
+  },
+  "job": {
+    "id": 111290524814,
+    "source_and_allocation": "passed",
+    "locked_environment": "passed",
+    "real_costflow_build_and_frozen_self_test": "passed",
+    "payload_inventory": "passed",
+    "vpk_download_and_extraction": "passed",
+    "preinstalled_dotnet_runtime": "passed",
+    "pack": "passed",
+    "completed_pack_calls": 1,
+    "pack_exit_code": 0,
+    "pack_log_bytes": 1341,
+    "full_member_coverage": "passed",
+    "nuspec_identity": "passed",
+    "inner_outer_nuspec": "passed",
+    "locked_updater": "passed",
+    "package_readback": "FIXTURE_CONTENT_TYPES_COVERAGE_REJECTED",
+    "failure_observed_at": "2026-10-03T20:58:27.3230525Z",
+    "later_mime_relationship_and_full_member_hash_readback": "not_reached",
+    "portable_tree": "not_reached",
+    "setup_embedded_payload": "not_reached",
+    "complete_unsigned_transport": "not_reached"
+  },
+  "artifact": {
+    "id": 11284742535,
+    "name": "costflow-unsigned-product",
+    "bytes": 5463,
+    "sha256": "546aaffcdf5cdd9e7c7d845a481230d5415f9505fcec9d14ee93b5dd75aad940",
+    "expires_at": "2026-10-04T20:58:33Z",
+    "outer_member": "failure.zip",
+    "inner_zip_bytes": 5327,
+    "inner_zip_sha256": "3aa06b889084cf88c6dec131d8c0bdaa1898039b4ca4722e74de2000af34ef51",
+    "members": [
+      {
+        "path": "failure.json",
+        "bytes": 1047,
+        "sha256": "e67332dcbd709d34d01d341fe5ad42a789050422695a30f5a7b4607f99cf8f26"
+      },
+      {
+        "path": "[Content_Types].xml",
+        "bytes": 4044,
+        "sha256": "92b4f58d0f18a4254a188a7c159611868f18f8741a82c2a8d91a46cf1f7f45be"
+      }
+    ],
+    "exact_member_allowlist_checked": true,
+    "all_outer_and_inner_members_reopened": true,
+    "all_crc_checks_passed": true
+  },
+  "public_failure_receipt": {
+    "schema": "costflow.unsigned_product_result.v1",
+    "passed": false,
+    "failure_code": "FIXTURE_CONTENT_TYPES_COVERAGE_REJECTED",
+    "release_qualified": false,
+    "signed_qualified": false,
+    "real_signing_qualified": false,
+    "product_acceptance_qualified": false,
+    "inno_full_setup_qualified": false,
+    "installer_executed": false,
+    "trust_store_changed": false,
+    "key_operations_performed": false,
+    "signing_allowed": false,
+    "signing_intake_eligible": false,
+    "production_changed": false,
+    "readback_diagnostic": {
+      "check": "content-types",
+      "content_types_metadata": {
+        "path": "[Content_Types].xml",
+        "bytes": 4044,
+        "sha256": "92b4f58d0f18a4254a188a7c159611868f18f8741a82c2a8d91a46cf1f7f45be"
+      },
+      "content_types_difference": {
+        "rule": "locked-vpk-1.2.0-dotnet-extension-before-generated-metadata",
+        "required_count": 60,
+        "actual_count": 61,
+        "missing_count": 0,
+        "extra_count": 0,
+        "duplicate_count": 1,
+        "missing": [],
+        "extra": [],
+        "duplicates": [
+          {
+            "extension": "rels"
+          }
+        ],
+        "first_missing_members": [],
+        "sample_limit": 16
+      }
+    },
+    "pack_command": {
+      "exit_code": 0,
+      "log_bytes": 1341
+    }
+  },
+  "content_types_evidence": {
+    "retained_path": "docs/unsigned-product-approval/run-37152993809.Content_Types.xml",
+    "bytes": 4044,
+    "sha256": "92b4f58d0f18a4254a188a7c159611868f18f8741a82c2a8d91a46cf1f7f45be",
+    "required_count": 60,
+    "actual_count": 61,
+    "missing_count": 0,
+    "extra_count": 0,
+    "duplicate_count": 1,
+    "duplicate_rels_entries": [
+      {
+        "Extension": "rels",
+        "ContentType": "application/vnd.openxmlformats-package.relationships+xml"
+      },
+      {
+        "Extension": "rels",
+        "ContentType": "application/octet"
+      }
+    ],
+    "producer_source_url": "https://github.com/velopack/velopack/blob/f2edcbcafb81da5b3c884aaea330e225ad91d8b6/src/vpk/Velopack.Packaging/PackageBuilder.cs",
+    "source_analysis": "The pinned writer prepends the relationship Default and also emits distinct payload extensions as application/octet. A payload .rels extension therefore produces these two Defaults. No validator, resources or produced packages were changed after this run."
+  },
+  "diagnostic_limitations": {
+    "content_types_xml_retained": true,
+    "failed_package_retained": false,
+    "native_windows_collect_inventory_retained": false,
+    "actual_payload_rels_relative_path_known": false,
+    "actual_payload_rels_size_known": false,
+    "reason": "The bounded failure artifact retains exact generated metadata and counts, not the failed full package or Windows payload inventory."
+  },
+  "trust_store_changed": false,
+  "installer_executed": false,
+  "signing_intake_eligible": false,
+  "production_changed": false
+}

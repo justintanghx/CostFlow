@@ -77,6 +77,30 @@ def _capture_spec(
     )
 
 
+def test_current_capture_selects_complete_086_inventory_and_rename(tmp_path):
+    dump, digest = _dump(tmp_path)
+    tables, manifest = mod.restore_contract("2.4.6")
+    assert len(tables) == 119
+    assert manifest["migration_last"] == "086"
+    assert "business_retired_worker_master" in tables and "cloud_worker_master" not in tables
+    spec = mod.CaptureSpec(tables, manifest, mod.CAPTURE_SPEC.role,
+                           mod.CAPTURE_SPEC.table_privileges, mod.CAPTURE_SPEC.schema_privileges)
+    connection = _Connection(spec=spec)
+    env = {**_environ(tmp_path, dump, digest), "COSTFLOW_BUSINESS_RESTORE_RELEASE_VERSION": "2.4.6"}
+    assert mod.main(environ=env, connector=lambda _: connection, stdout=StringIO()) == 0
+    expected = json.loads((tmp_path / "expected.json").read_text())
+    assert expected["business_table_manifest"] == manifest
+    assert tuple(row["name"] for row in expected["business_tables"]) == tables
+
+
+def test_current_capture_rejects_old_schema_spec_before_connection(tmp_path):
+    dump, digest = _dump(tmp_path)
+    env = {**_environ(tmp_path, dump, digest), "COSTFLOW_BUSINESS_RESTORE_RELEASE_VERSION": "2.4.6"}
+    assert mod.main(environ=env, capture_spec=mod.CAPTURE_SPEC,
+                    connector=lambda _: (_ for _ in ()).throw(AssertionError("must not connect")),
+                    stdout=StringIO()) == 2
+
+
 def _dump(tmp_path: Path) -> tuple[Path, str]:
     path = tmp_path / "production.dump"
     path.write_bytes(b"PGDMP\x01capture-source")

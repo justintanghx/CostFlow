@@ -16,13 +16,15 @@ import phase9_business_api_smoke as mod  # noqa: E402
 from costflow import __version__  # noqa: E402
 
 SUCCESSOR_ASSET_SET_SHA256 = "8" * 64
+RECOVERY_RELEASE_VERSION = mod.release_226_tail.RELEASE_VERSION
 PREVIOUS_VERSION = mod.release_226_tail.PREVIOUS_VERSION
 
 
-def _successor_binding(tmp_path: Path) -> dict[str, str]:
-    archive = tmp_path / f"CostFlow-{__version__}-source.zip"
+def _recovery_release_binding(tmp_path: Path) -> dict[str, str]:
+    """Synthetic source identity for the frozen recovery release, not this checkout."""
+    archive = tmp_path / f"CostFlow-{RECOVERY_RELEASE_VERSION}-source.zip"
     if not archive.exists():
-        archive.write_bytes(f"exact {__version__} source".encode())
+        archive.write_bytes(f"exact {RECOVERY_RELEASE_VERSION} source".encode())
     return {
         "commit": "a" * 40,
         "tree": "b" * 40,
@@ -46,20 +48,21 @@ def _release_feed_row(
 
 
 def _strict_signed_build_and_deploy(tmp_path: Path) -> dict[str, object]:
-    binding = _successor_binding(tmp_path)
+    """Exercise the retained 2.4.5 -> 2.4.6 signing/deploy contract."""
+    binding = _recovery_release_binding(tmp_path)
     gate = tmp_path / "full-gate.json"
     gate.write_text('{"terminal_status":"passed"}\n', encoding="utf-8")
     baseline_bytes = f"baseline-full-{PREVIOUS_VERSION}".encode()
-    full_bytes = f"full-package-{__version__}".encode()
-    delta_bytes = f"delta-package-{__version__}".encode()
+    full_bytes = f"full-package-{RECOVERY_RELEASE_VERSION}".encode()
+    delta_bytes = f"delta-package-{RECOVERY_RELEASE_VERSION}".encode()
     baseline_remote_name = (
         f"CostFlow-{PREVIOUS_VERSION}-{hashlib.sha256(baseline_bytes).hexdigest()[:12]}-full.nupkg"
     )
     full_name = (
-        f"CostFlow-{__version__}-{hashlib.sha256(full_bytes).hexdigest()[:12]}-full.nupkg"
+        f"CostFlow-{RECOVERY_RELEASE_VERSION}-{hashlib.sha256(full_bytes).hexdigest()[:12]}-full.nupkg"
     )
     delta_name = (
-        f"CostFlow-{__version__}-{hashlib.sha256(delta_bytes).hexdigest()[:12]}-delta.nupkg"
+        f"CostFlow-{RECOVERY_RELEASE_VERSION}-{hashlib.sha256(delta_bytes).hexdigest()[:12]}-delta.nupkg"
     )
     previous_rows = [
         _release_feed_row(
@@ -76,13 +79,13 @@ def _strict_signed_build_and_deploy(tmp_path: Path) -> dict[str, object]:
     )
     feed_rows = [
         _release_feed_row(
-            version=__version__,
+            version=RECOVERY_RELEASE_VERSION,
             package_type="Full",
             name=full_name,
             content=full_bytes,
         ),
         _release_feed_row(
-            version=__version__,
+            version=RECOVERY_RELEASE_VERSION,
             package_type="Delta",
             name=delta_name,
             content=delta_bytes,
@@ -91,9 +94,9 @@ def _strict_signed_build_and_deploy(tmp_path: Path) -> dict[str, object]:
     ]
     feed_bytes = (json.dumps({"Assets": feed_rows}, separators=(",", ":")) + "\n").encode()
     asset_specs = [
-        ("setup", f"CostFlow-win-Setup-{__version__}.exe", f"setup-{__version__}".encode()),
-        ("portable", f"CostFlow-win-Portable-{__version__}.zip", f"portable-{__version__}".encode()),
-        ("full_setup", f"CostFlow-Full-Setup-{__version__}.exe", f"full-setup-{__version__}".encode()),
+        ("setup", f"CostFlow-win-Setup-{RECOVERY_RELEASE_VERSION}.exe", f"setup-{RECOVERY_RELEASE_VERSION}".encode()),
+        ("portable", f"CostFlow-win-Portable-{RECOVERY_RELEASE_VERSION}.zip", f"portable-{RECOVERY_RELEASE_VERSION}".encode()),
+        ("full_setup", f"CostFlow-Full-Setup-{RECOVERY_RELEASE_VERSION}.exe", f"full-setup-{RECOVERY_RELEASE_VERSION}".encode()),
         ("baseline_full_nupkg", f"CostFlow-{PREVIOUS_VERSION}-full.nupkg", baseline_bytes),
         ("full_nupkg", full_name, full_bytes),
         ("delta_nupkg", delta_name, delta_bytes),
@@ -111,13 +114,13 @@ def _strict_signed_build_and_deploy(tmp_path: Path) -> dict[str, object]:
                 "sha256": hashlib.sha256(content).hexdigest(),
             }
         )
-    signed_path = tmp_path / f"signed-build-{__version__}.json"
+    signed_path = tmp_path / f"signed-build-{RECOVERY_RELEASE_VERSION}.json"
     signed_path.write_text(
         json.dumps(
             {
                 "schema": "costflow.product_recovery_signed_build.v1",
                 "ready": True,
-                "release_version": __version__,
+                "release_version": RECOVERY_RELEASE_VERSION,
                 "binding": binding,
                 "signer_thumbprint": "c" * 40,
                 "full_gate": {
@@ -140,14 +143,14 @@ def _strict_signed_build_and_deploy(tmp_path: Path) -> dict[str, object]:
     _signed, normalized_binding, _assets, asset_set_sha256 = (
         mod.release_226_tail._validate_signed_build(signed_path)
     )
-    deploy_path = tmp_path / f"deploy-{__version__}.json"
+    deploy_path = tmp_path / f"deploy-{RECOVERY_RELEASE_VERSION}.json"
     deploy_path.write_text(
         json.dumps(
             {
                 "schema": "costflow.product_recovery_deploy.v1",
                 "ready": True,
                 "terminal_status": "passed",
-                "release_version": __version__,
+                "release_version": RECOVERY_RELEASE_VERSION,
                 "binding": normalized_binding,
                 "asset_set_sha256": asset_set_sha256,
             }
@@ -201,10 +204,13 @@ def _formal_report(*, ready: bool = True) -> mod.SmokeReport:
     )
 
 
-def test_default_smoke_client_version_matches_committed_release() -> None:
-    assert __version__ == mod.release_226_tail.RELEASE_VERSION
-    assert PREVIOUS_VERSION != __version__
+def test_default_smoke_client_version_matches_application_runtime() -> None:
     assert mod.DEFAULT_CLIENT_VERSION == __version__
+
+
+def test_recovery_release_contract_keeps_its_historical_versions() -> None:
+    assert RECOVERY_RELEASE_VERSION == "2.4.6"
+    assert PREVIOUS_VERSION == "2.4.5"
 
 
 @pytest.mark.parametrize("start,status,body", [
@@ -566,8 +572,45 @@ def test_successor_smoke_inputs_are_validated_by_release_tail(
 
     assert loaded["binding"] == files["binding"]
     assert loaded["asset_set_sha256"] == files["asset_set_sha256"]
+    assert loaded["signed_build"]["release_version"] == RECOVERY_RELEASE_VERSION
     assert loaded["signed_build"]["previous_feed"]["bytes"] > 0
     assert loaded["deploy"]["schema"] == "costflow.product_recovery_deploy.v1"
+    archive = Path(loaded["binding"]["source_archive_path"])
+    assert archive.name == f"CostFlow-{RECOVERY_RELEASE_VERSION}-source.zip"
+    assert archive.read_bytes() == f"exact {RECOVERY_RELEASE_VERSION} source".encode()
+
+
+@pytest.mark.parametrize("role", ["signed", "deploy"])
+@pytest.mark.parametrize("version", ["2.4.7-rc.1", "2.4.5", "99.0.0"],
+                         ids=["current-candidate", "rollback", "unselected-release"])
+def test_recovery_inputs_reject_a_version_outside_the_selected_release(tmp_path, role, version):
+    files = _strict_signed_build_and_deploy(tmp_path)
+    path = files[role]
+    payload = json.loads(path.read_text())
+    payload["release_version"] = version
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    label = "signed build" if role == "signed" else "deploy evidence"
+    with pytest.raises(ValueError, match=rf"^{label} release_version must equal 2\.4\.6$"):
+        mod._load_product_recovery_inputs(
+            signed_build_manifest_path=files["signed"],
+            deploy_receipt_path=files["deploy"],
+        )
+
+
+@pytest.mark.parametrize("version", ["2.4.7-rc.1", "2.4.5", "99.0.0"],
+                         ids=["current-candidate", "rollback", "unselected-release"])
+def test_recovery_cli_rejects_unselected_versions_before_inputs_or_network(
+        tmp_path, monkeypatch, capsys, version):
+    monkeypatch.setattr(mod, "_parse_env", lambda _path: pytest.fail("Unselected release read env"))
+    monkeypatch.setattr(mod, "_load_product_recovery_inputs",
+                        lambda **_kwargs: pytest.fail("Unselected release loaded signing inputs"))
+    monkeypatch.setattr(mod, "_cloud_ssl_context", lambda: pytest.fail("Unselected release set up TLS"))
+    output = tmp_path / "smoke.json"
+    with pytest.raises(SystemExit) as raised:
+        mod.main(["--release-version", version, "--json-out", str(output)])
+    assert raised.value.code == 2
+    assert "invalid choice" in capsys.readouterr().err
+    assert not output.exists()
 
 
 def test_product_recovery_smoke_report_is_tail_compatible(
@@ -576,7 +619,7 @@ def test_product_recovery_smoke_report_is_tail_compatible(
     files = _strict_signed_build_and_deploy(tmp_path)
     output = mod.write_product_recovery_report(
         _formal_report(),
-        output_path=tmp_path / f"production-smoke-{__version__}.json",
+        output_path=tmp_path / f"production-smoke-{RECOVERY_RELEASE_VERSION}.json",
         signed_build_manifest_path=files["signed"],
         deploy_receipt_path=files["deploy"],
     )
@@ -589,12 +632,13 @@ def test_product_recovery_smoke_report_is_tail_compatible(
         asset_set_sha256=files["asset_set_sha256"],
     )
     assert descriptor["schema"] == "costflow.product_recovery_smoke.v1"
+    assert payload["release_version"] == descriptor["release_version"] == RECOVERY_RELEASE_VERSION
     assert payload["machine_artifact"]["bytes"] > 0
     assert payload["full_entry_smoke"]["hostname_verified"] is True
 
 
 def test_successor_main_requires_signed_build_and_deploy_before_network(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
 ) -> None:
     monkeypatch.setattr(mod, "_parse_env", lambda _path: {})
     monkeypatch.setattr(
@@ -607,7 +651,7 @@ def test_successor_main_requires_signed_build_and_deploy_before_network(
         mod.main(
             [
                 "--release-version",
-                __version__,
+                RECOVERY_RELEASE_VERSION,
                 "--target",
                 "prod",
                 "--base-url",
@@ -618,6 +662,10 @@ def test_successor_main_requires_signed_build_and_deploy_before_network(
         )
 
     assert raised.value.code == 2
+    assert (
+        f"release {RECOVERY_RELEASE_VERSION} requires --signed-build-manifest and --deploy-receipt"
+        in capsys.readouterr().err
+    )
     assert not (tmp_path / "smoke.json").exists()
 
 
@@ -631,10 +679,11 @@ def test_successor_main_validates_release_chain_before_smoke_network(
     inputs = {
         "signed_build": {"path": str(signed.resolve())},
         "deploy": {"path": str(deploy_receipt.resolve())},
-        "binding": _successor_binding(tmp_path),
+        "binding": _recovery_release_binding(tmp_path),
         "asset_set_sha256": SUCCESSOR_ASSET_SET_SHA256,
     }
     events: list[str] = []
+    client_versions: list[str] = []
     monkeypatch.setattr(
         mod,
         "_parse_env",
@@ -659,18 +708,19 @@ def test_successor_main_validates_release_chain_before_smoke_network(
         "_cloud_ssl_context",
         lambda: events.append("ssl") or Context(),
     )
-    monkeypatch.setattr(
-        mod,
-        "build_smoke_report",
-        lambda **_kwargs: events.append("smoke") or _formal_report(),
-    )
+    def smoke(**kwargs):
+        events.append("smoke")
+        client_versions.append(kwargs["client_version"])
+        return _formal_report()
+
+    monkeypatch.setattr(mod, "build_smoke_report", smoke)
     output = tmp_path / "smoke-226.json"
 
     assert (
         mod.main(
             [
                 "--release-version",
-                __version__,
+                RECOVERY_RELEASE_VERSION,
                 "--target",
                 "prod",
                 "--base-url",
@@ -687,7 +737,8 @@ def test_successor_main_validates_release_chain_before_smoke_network(
     )
     assert events[:3] == ["validate", "ssl", "smoke"]
     assert events[-1] == "validate"
-    assert json.loads(output.read_text(encoding="utf-8"))["release_version"] == __version__
+    assert client_versions == [__version__]
+    assert json.loads(output.read_text(encoding="utf-8"))["release_version"] == RECOVERY_RELEASE_VERSION
 
 
 def test_write_release_report_marks_skipped_formal_check_red(tmp_path: Path) -> None:

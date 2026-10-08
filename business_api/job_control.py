@@ -90,33 +90,51 @@ class PostgresJobRuntimeControl:
         identity = self._identity(job)
         if identity in self._cancel_requested_jobs or identity in self._finalized_jobs:
             return True
-        renewal_started = monotonic()
         connection = await self._pool.acquire()
         async with connection as conn:
+            renewal_started = monotonic()
+            renew_after = self._renew_after.get(identity, 0)
+            renew = renewal_started >= renew_after
             async with conn.cursor() as cur:
+                # Persist every boundary and check cancellation/ownership every time.
+                # Only renew the indexed deadline at the same cadence as the
+                # cancellation poll. Rewriting it at every progress tick forces
+                # non-HOT updates and rebuilds the large source-record GIN entry.
+                renewal_sql = ", lease_expires_at=clock_timestamp() + (%s * interval '1 second')" if renew else ""
+                params = (stage, max(0, int(current)), max(1, int(total)))
+                if renew:
+                    params += (self._lease_seconds,)
                 await cur.execute(
-                    """
-                    update business_compute_jobs
-                    set progress_stage=%s, progress_current=%s, progress_total=%s,
-                        progress_updated_at=now(), heartbeat_at=now(),
-                        lease_expires_at=now() + (%s * interval '1 second')
-                    where job_id=%s and status in ('leased','running') and lease_token=%s
-                    returning cancel_requested_at
-                    """,
-                    (
-                        stage,
-                        max(0, int(current)),
-                        max(1, int(total)),
-                        self._lease_seconds,
-                        str(job.get("job_id") or ""),
-                        str(job.get("lease_token") or ""),
-                    ),
+                    "update business_compute_jobs "
+                    "set progress_stage=%s, progress_current=%s, progress_total=%s, "
+                    "progress_updated_at=now(), heartbeat_at=now()"
+                    + renewal_sql
+                    + " where job_id=%s and status in ('leased','running') and lease_token=%s "
+                    "returning cancel_requested_at",
+                    (*params, *identity),
                 )
                 row = await cur.fetchone()
+                # The UPDATE can wait on a row lock after choosing the cheap
+                # progress-only path. We now own that row lock: renew before
+                # releasing it if the wait crossed the next renewal boundary.
+                after_update = monotonic()
+                deadline = renewal_started + self._lease_seconds / 3 if renew else renew_after
+                if row is not None and after_update >= deadline:
+                    renewal_started = after_update
+                    await cur.execute(
+                        "update business_compute_jobs set heartbeat_at=clock_timestamp(), "
+                        "lease_expires_at=clock_timestamp() + (%s * interval '1 second') "
+                        "where job_id=%s and status in ('leased','running') and lease_token=%s "
+                        "returning cancel_requested_at",
+                        (self._lease_seconds, *identity),
+                    )
+                    row = await cur.fetchone()
+                    renew = True
             await conn.commit()
         if row is None:
             raise RuntimeError("compute job lease was lost before progress checkpoint")
-        self._renew_after[identity] = renewal_started + self._lease_seconds / 3
+        if renew:
+            self._renew_after[identity] = renewal_started + self._lease_seconds / 3
         cancelled = row.get("cancel_requested_at") is not None
         if cancelled:
             self._cancel_requested_jobs.add(identity)

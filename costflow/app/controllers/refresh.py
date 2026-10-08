@@ -33,6 +33,7 @@ from costflow.integrations import (
 from costflow.master_data_sync import LOCAL_ORG_ID
 from costflow.services.error_guard import safe_error_detail, safe_error_message
 from costflow.services.i18n import t as _ui_t
+from costflow.services.source_import_outcome import format_source_import_receipt
 from costflow.views.source_import_preview_dialog import SourceImportPreviewDialog
 
 _SOURCE_STAGE_KEYS = {
@@ -119,7 +120,9 @@ def format_lark_source_conflicts(conflicts: list[dict]) -> str:
 
     numbers = sorted({str(item.get("request_no") or "").strip() for item in conflicts} - {""})
     shown = ", ".join(numbers[:20]) + (" …" if len(numbers) > 20 else "")
-    return t("import.lark.conflicts").format(count=len(conflicts), numbers=shown or "—")
+    from costflow.services.source_import_outcome import conflict_reasons
+
+    return t("import.lark.conflicts").format(count=len(conflicts), numbers=shown or "—") + "\n" + conflict_reasons(conflicts)
 
 
 def format_source_import_preview(label: str, preview: dict) -> str:
@@ -520,7 +523,10 @@ class RefreshMixin(SourceStatusMixin):
             return
         kind = str(state.get("kind") or "")
         sources = self._v2_source_list_text(state.get("source_keys") or ())
-        if kind == "running":
+        if kind == "receipts":
+            text = state["text"].splitlines()[0]
+            style = self._v2_source_status_style("warning" if state.get("conflicts") else "success")
+        elif kind == "running":
             text = _ui_t("refresh.background.sources_in_progress").format(sources=sources)
             style = self._v2_source_status_style("active")
         elif kind == "uploaded_reloading":
@@ -543,7 +549,9 @@ class RefreshMixin(SourceStatusMixin):
                 sources=sources or _ui_t("refresh.sources.selected")
             )
             style = self._v2_source_status_style("success")
-        if kind in {"partial_failed", "failed"}:
+        if kind == "receipts":
+            tooltip = state["text"]
+        elif kind in {"partial_failed", "failed"}:
             tooltip = self._v2_refresh_failure_detail(state.get("failures") or ())
         elif kind == "success_new_rows":
             tooltip = format_ingest_summary(
@@ -1158,7 +1166,7 @@ class RefreshMixin(SourceStatusMixin):
             from costflow.views.source_import_preview_dialog import SourceImportPreviewDialog
 
             SourceImportPreviewDialog.warning(self, t("import.title"),
-                format_lark_source_conflicts(response["source_conflicts"]))
+                format_source_import_receipt(response))
         self._quit_manual_source_import_loop()
 
     def _on_manual_source_import_confirmed_signal(self, response: dict) -> None:
@@ -1259,9 +1267,7 @@ class RefreshMixin(SourceStatusMixin):
             return
         self._manual_import_refreshed = True
         QMessageBox.information(
-            self,
-            t("import.confirmed.title"),
-            t("import.confirmed.refreshing"),
+            self, t("import.confirmed.title"), format_source_import_receipt(response),
         )
 
     def _quit_manual_source_import_loop(self) -> None:
@@ -1699,8 +1705,7 @@ class RefreshMixin(SourceStatusMixin):
             facts = {"code": "lark_source_conflict", "source_conflicts": conflicts,
                 "diagnostics_id": source_receipt.get("diagnostics_id", ""),
                 "operation_id": source_receipt.get("operation_id", ""), "status": 0}
-            self.refresh_failures.append({"source_key": source_key, "facts": facts})
-            self.refresh_results[source_key] = ("conflict", facts)
+            self.refresh_results[source_key] = ("retained", facts)
         else:
             self.refresh_successes.append(source_key)
             self.refresh_results[source_key] = ("success", target_path, artifact_path)
@@ -1797,9 +1802,30 @@ class RefreshMixin(SourceStatusMixin):
         if self.refresh_active():
             return
         self.restore_after_refresh()
+        receipts = self.__dict__.get("_source_import_receipts_by_source") or {}
+        current_receipts = {key: receipts[key] for key in getattr(self, "refresh_results", {})
+                            if key in receipts and self.refresh_results[key][0] != "failed"}
+        if current_receipts and str(getattr(self, "_business_api_source_runtime_state", "")) in {
+            "unavailable", "api_unavailable", "api_cache_stale",
+        }:
+            self._business_api_source_read_only = True
+            if hasattr(self, "_set_business_api_source_unavailable"):
+                self._set_business_api_source_unavailable()
+            return
+        if current_receipts and not self.refresh_failures:
+            text = "\n\n".join(SOURCE_LABELS.get(key, key) + ": " + format_source_import_receipt(receipt)
+                                  for key, receipt in current_receipts.items())
+            self._v2_refresh_overall_ui_state = {"kind": "receipts", "text": text,
+                "conflicts": any(receipt.get("source_conflicts") for receipt in current_receipts.values())}
+            self._v2_render_refresh_overall_state()
+            return
         if self.refresh_failures:
             detail = self._v2_refresh_failure_detail()
-            if self.refresh_successes:
+            if current_receipts:
+                detail += "\n\n" + "\n\n".join(
+                    SOURCE_LABELS.get(key, key) + ": " + format_source_import_receipt(receipt)
+                    for key, receipt in current_receipts.items())
+            if self.refresh_successes or current_receipts:
                 kind = "partial_failed"
             else:
                 kind = "failed"

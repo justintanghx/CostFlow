@@ -54,9 +54,10 @@ def _policy_contract() -> list[dict[str, Any]]:
     ]
 
 
-def _manifest_payload() -> dict[str, Any]:
+def _manifest_payload(release_version: str = "2.2.2") -> dict[str, Any]:
+    table_names, schema_contract = mod.restore_contract(release_version)
     tables = []
-    for index, table_name in enumerate(TABLE_NAMES):
+    for index, table_name in enumerate(table_names):
         row = json.dumps({"id": index}, separators=(",", ":"))
         tables.append(
             {
@@ -71,7 +72,7 @@ def _manifest_payload() -> dict[str, Any]:
     return {
         "schema_version": 1,
         "evidence_type": "costflow.business_restore_expected.v1",
-        "business_table_manifest": mod.EXPECTED_BUSINESS_TABLE_MANIFEST,
+        "business_table_manifest": schema_contract,
         "business_tables": tables,
         "roles": [
             {
@@ -602,3 +603,32 @@ def test_manifest_with_drifted_migration_table_hash_fails_before_connecting(
 
     assert result == 2
     assert json.loads(output.getvalue())["error_code"] == "expected_manifest_invalid"
+
+
+def test_current_expected_schema_keeps_all_business_invariants(tmp_path, monkeypatch):
+    tables, contract = mod.restore_contract("2.4.6")
+    assert contract["migration_last"] == "086"
+    assert "business_retired_worker_master" in tables
+    assert "cloud_worker_master" not in tables
+    monkeypatch.setitem(globals(), "TABLE_NAMES", tables)
+    manifest = _write_manifest(tmp_path, _manifest_payload("2.4.6"))
+    env = {**_environ(manifest), "COSTFLOW_BUSINESS_RESTORE_RELEASE_VERSION": "2.4.6"}
+    env["COSTFLOW_RESTORE_DSN"] = "postgresql://restore:unit@127.0.0.1:54321/costflow_staging_current01"
+    output = StringIO()
+    assert mod.main(environ=env, connector=lambda _: _Connection(), stdout=output) == 0
+    result = json.loads(output.getvalue())
+    assert result["expected_manifest"]["migration_last"] == "086"
+    assert result["summary"]["business_table_count"] == 119
+    for key in ("all_table_data_match", "row_security_contract_verified", "permissions_verified",
+                "account_uuid_mfa_verified", "costflow_business_login_least_privilege"):
+        assert result["summary"][key] is True
+    output = StringIO()
+    assert mod.main(environ=env, connector=lambda _: _Connection(runtime_permission_allowed=False), stdout=output) != 0
+
+
+def test_current_release_rejects_historical_schema_before_connection(tmp_path):
+    manifest = _write_manifest(tmp_path)
+    env = {**_environ(manifest), "COSTFLOW_BUSINESS_RESTORE_RELEASE_VERSION": "2.4.6"}
+    env["COSTFLOW_RESTORE_DSN"] = "postgresql://restore:unit@127.0.0.1:54321/costflow_staging_current01"
+    assert mod.main(environ=env, connector=lambda _: (_ for _ in ()).throw(
+        AssertionError("must not connect")), stdout=StringIO()) == 2

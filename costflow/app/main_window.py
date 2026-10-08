@@ -1426,6 +1426,9 @@ class MainWindow(
                 return
         self._v2_close_confirmation_granted = True
         self._v2_close_requested = True
+        # Release shared HTTP workers as soon as exit is confirmed, including
+        # workers in detached windows that must finish before this window closes.
+        self._v2_close_cloud_runtime_transport()
         if not self._v2_close_independent_views():
             self._v2_schedule_close_after_workers_stop()
             event.ignore()

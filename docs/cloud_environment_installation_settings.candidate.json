@@ -1,0 +1,68 @@
+{
+  "schema": "costflow.cloud_environment_installation_candidate.v1",
+  "environment_name": "CostFlow-Recovery",
+  "publication_status": "owner_review_only_not_installed",
+  "source": {
+    "repository": "https://github.com/justintanghx/CostFlow.git",
+    "branch_hint": "cloud/cloud-chain-integration-20261002",
+    "commit": "2c56322e67256647ccafb540c9e614921fdba4b3",
+    "tree": "cc3b9b1dcf2fbe2cf9c9df61159754c96d8e9130",
+    "checkout_mode": "detached exact commit; mutable branch is a discovery hint only"
+  },
+  "python": {
+    "version": "3.13.7",
+    "provisioning": "retain existing approved Python provisioning unchanged",
+    "bootstrap_interpreter": "/workspace/.python/cpython-3.13.7-linux-x86_64-gnu/bin/python",
+    "task_interpreter": "/workspace/CostFlow-Recovery-venv/bin/python"
+  },
+  "workspace_directory": "/workspace/CostFlow-Recovery-task-2c56322e",
+  "venv_directory": "/workspace/CostFlow-Recovery-venv",
+  "preserve_existing_paths": [
+    "/workspace/CostFlow",
+    "/workspace/CostFlow-Recovery-task",
+    "/workspace/CostFlow-Recovery-venv"
+  ],
+  "standalone_script": {
+    "repository_path": "scripts/cloud_environment_bootstrap.py",
+    "stage_path": "/workspace/CostFlow-Recovery-bootstrap.py",
+    "sha256": "c6513488dd999875d02d7e3d615deb188017162f82cc562b80886552f0549bda",
+    "provisioning": "owner stages the exact reviewed bytes outside source checkout before activation; do not load from mutable base main or pretend this helper exists at the pinned 2c source; verify this SHA-256 before invoking the staged script in every fresh environment"
+  },
+  "installation": {
+    "working_directory": "/workspace",
+    "argv": [
+      "/workspace/.python/cpython-3.13.7-linux-x86_64-gnu/bin/python",
+      "-I",
+      "-B",
+      "/workspace/CostFlow-Recovery-bootstrap.py",
+      "prepare",
+      "--allow-locked-install"
+    ],
+    "effect": "fresh versioned checkout; verify/reuse compatible application venv, otherwise new hash-locked setup only when missing; refuse wrong/dirty existing state",
+    "network_policy": "existing authorized Git access and retained hash-locked package access only; no image pulls, SDK setup, cloud APIs, server or settings publication"
+  },
+  "task_source_preflight": {
+    "working_directory": "/workspace/CostFlow-Recovery-task-2c56322e",
+    "argv": [
+      "/workspace/CostFlow-Recovery-venv/bin/python",
+      "-I",
+      "-B",
+      "/workspace/CostFlow-Recovery-bootstrap.py",
+      "verify"
+    ],
+    "required": "run before any task edits; fail rather than fall back to old a32b or base main"
+  },
+  "lock_sha256": {
+    "requirements/cloud-locks.json": "0cdf6ccf7022ca3345ab4d28c58c3aac7596ae4ec41f69bfc7c65c3523475f01",
+    "requirements/cloud-build.lock": "bf8824b83da90e76b9bd4854d756d08ba3e85f934ffe13ca9ae529e83d500002",
+    "requirements/cloud-dev.lock": "f9b3e560dcd1f62a1ddde8c8f61447a1dd33944b3c9725b8a3e249fa19163477"
+  },
+  "optional_sdk": {
+    "install_in_application_venv": false,
+    "lock_file": "requirements/tencent-readonly-sdk.txt",
+    "future_environment": "new separately approved isolated venv; not part of this bootstrap"
+  },
+  "on_failure": "retain partial checkout/venv and sanitized stage/error; no delete/reset/repair/security changes",
+  "migration": "fresh task after owner-approved environment publication; preserve old running task and directories; no in-place repin",
+  "operational_acceptance": false
+}

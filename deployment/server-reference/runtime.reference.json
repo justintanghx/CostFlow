@@ -1,0 +1,2782 @@
+{
+  "schema": "costflow.server_rebuild_reference.v2",
+  "mode": "parameterized-definition-only",
+  "ready": false,
+  "production_parity": "unverified",
+  "execution_supported": false,
+  "observed_facts": {
+    "source": "Owner supplied version inventory 2026-10-02; no production configuration read",
+    "versions": {
+      "db": "supabase/postgres:15.8.1.085",
+      "auth": "supabase/gotrue:v2.189.0",
+      "kong": "kong/kong:3.9.1",
+      "rest": "postgrest/postgrest:v14.12",
+      "supavisor": "supabase/supavisor:2.9.5"
+    },
+    "image_digests_verified": false,
+    "product_image_note": "Business/Admin/AI Dockerfiles have floating Python base and unlocked package installation. Reference uses required immutable prebuilt image inputs; source files alone do not prove accepted image reproducibility."
+  },
+  "upstream": {
+    "repository": "https://github.com/supabase/supabase",
+    "commit": "43ffe6b067772a7cfa0ff975bbac6f44b5d59708",
+    "compatibility_with_observed_versions": "unverified",
+    "notice": "Current upstream default PG17/Envoy and different auth/REST/Kong/pooler versions. Archived PG15 override matches observed PG tag only; all templates are inert examples requiring version/config comparison. Never start/reset/update this archive.",
+    "files": [
+      {
+        "path": "deployment/server-reference/vendor/supabase/LICENSE",
+        "sha256": "c29468abcd629e248c2f76848155c386b733872bcabcc4cf65ef1e7c61431042",
+        "upstream_path": "LICENSE"
+      },
+      {
+        "path": "deployment/server-reference/vendor/supabase/docker/docker-compose.yml",
+        "sha256": "46b00ea67dfa4bb0360ab0cd0eb8fdae914a6e77c2e75e1ab49f55ff6ae35c09",
+        "upstream_path": "docker/docker-compose.yml"
+      },
+      {
+        "path": "deployment/server-reference/vendor/supabase/docker/docker-compose.kong.yml",
+        "sha256": "267c18cea5e41b8549a2c7a09ebd1d4e3b6851f22bcbe8f94ff3d4d119a96446",
+        "upstream_path": "docker/docker-compose.kong.yml"
+      },
+      {
+        "path": "deployment/server-reference/vendor/supabase/docker/docker-compose.pg15.yml",
+        "sha256": "00d21617e4c989adb0936571c0a07a6f6648a5393be8735602bebf2726c1bb4f",
+        "upstream_path": "docker/docker-compose.pg15.yml"
+      },
+      {
+        "path": "deployment/server-reference/vendor/supabase/docker/volumes/api/kong.yml",
+        "sha256": "c55d3f8064560188b12f2bdd0aa01ced36cd6cab3734b539c01604977b33ddc9",
+        "upstream_path": "docker/volumes/api/kong.yml"
+      },
+      {
+        "path": "deployment/server-reference/vendor/supabase/docker/volumes/api/kong-entrypoint.sh",
+        "sha256": "aacdadade6adde6284163ea79e0d88decce0276796ae4749a15f018d56eda933",
+        "upstream_path": "docker/volumes/api/kong-entrypoint.sh"
+      },
+      {
+        "path": "deployment/server-reference/vendor/supabase/docker/volumes/pooler/pooler.exs",
+        "sha256": "d844e49f8915021ccbf6af6b769fef7909a723346bfc8f94ddb0433a328e49b1",
+        "upstream_path": "docker/volumes/pooler/pooler.exs"
+      },
+      {
+        "path": "deployment/server-reference/vendor/supabase/docker/volumes/db/roles.sql",
+        "sha256": "3ad717b225daa38aa982da26750f35641eb404e1eb5e69a763c22236ab96c1b2",
+        "upstream_path": "docker/volumes/db/roles.sql"
+      },
+      {
+        "path": "deployment/server-reference/vendor/supabase/docker/volumes/db/jwt.sql",
+        "sha256": "c1d3f5c01e44646c2e533c5a1c111821cc49cb5a4c2534e08cddad61d8fb0339",
+        "upstream_path": "docker/volumes/db/jwt.sql"
+      },
+      {
+        "path": "deployment/server-reference/vendor/supabase/docker/volumes/db/_supabase.sql",
+        "sha256": "9dce462adc04137d6afabcf28efa60a6c355270a4b32d7af58891ac4eb964c5f",
+        "upstream_path": "docker/volumes/db/_supabase.sql"
+      },
+      {
+        "path": "deployment/server-reference/vendor/supabase/docker/volumes/db/pooler.sql",
+        "sha256": "df97ebe148d94cfb92a5e37ebf972dfd496be195f0915ecf14396b2cf50efecb",
+        "upstream_path": "docker/volumes/db/pooler.sql"
+      }
+    ]
+  },
+  "services": {
+    "db": {
+      "image": {
+        "input": "db_image"
+      },
+      "observed_tag": "supabase/postgres:15.8.1.085",
+      "observed_fact": true,
+      "command": {
+        "input": "db_command"
+      },
+      "environment": {
+        "POSTGRES_PASSWORD": {
+          "input": "db_postgres_password"
+        },
+        "POSTGRES_DB": {
+          "input": "db_postgres_db"
+        },
+        "POSTGRES_USER": {
+          "input": "db_postgres_user"
+        },
+        "PGPORT": {
+          "input": "db_pgport"
+        },
+        "JWT_EXP": {
+          "input": "db_jwt_exp"
+        }
+      },
+      "mounts": [
+        {
+          "source": {
+            "input": "pgdata_path"
+          },
+          "target": "/var/lib/postgresql/data",
+          "access": "read-write"
+        },
+        {
+          "source": {
+            "input": "postgres_custom_config_path"
+          },
+          "target": "/etc/postgresql-custom",
+          "access": "read-write"
+        },
+        {
+          "source": {
+            "input": "postgres_bootstrap_config"
+          },
+          "target": "image-specific initialization/config paths",
+          "access": "review-required"
+        }
+      ],
+      "resources": {
+        "input": "db_resources"
+      },
+      "network": {
+        "input": "network_and_bindings"
+      },
+      "startup_after": [
+        "preflight"
+      ],
+      "health": {
+        "kind": "liveness",
+        "candidate_command": [
+          "pg_isready",
+          "-U",
+          "postgres",
+          "-h",
+          "localhost"
+        ],
+        "source": "vendor/supabase/docker/docker-compose.yml",
+        "verified_for_observed_image": false,
+        "does_not_prove": [
+          "roles",
+          "schema",
+          "restore",
+          "data",
+          "RLS",
+          "migration completion"
+        ]
+      },
+      "enabled_by_default": false,
+      "configuration_verified": false,
+      "effective_environment": {
+        "input": "db_effective_environment"
+      },
+      "source_definition": "deployment/server-reference/vendor/supabase/docker/docker-compose.pg15.yml",
+      "candidate_command": [
+        "postgres",
+        "-c",
+        "config_file=/etc/postgresql/postgresql.conf"
+      ],
+      "candidate_command_verified": false
+    },
+    "auth": {
+      "image": {
+        "input": "auth_image"
+      },
+      "observed_tag": "supabase/gotrue:v2.189.0",
+      "observed_fact": true,
+      "command": {
+        "input": "auth_command"
+      },
+      "environment": {
+        "GOTRUE_DB_DATABASE_URL": {
+          "input": "auth_gotrue_db_database_url"
+        },
+        "GOTRUE_JWT_SECRET": {
+          "input": "auth_gotrue_jwt_secret"
+        },
+        "GOTRUE_SMTP_PASS": {
+          "input": "auth_gotrue_smtp_pass"
+        },
+        "GOTRUE_API_HOST": {
+          "input": "auth_gotrue_api_host"
+        },
+        "GOTRUE_API_PORT": {
+          "input": "auth_gotrue_api_port"
+        },
+        "API_EXTERNAL_URL": {
+          "input": "auth_api_external_url"
+        },
+        "GOTRUE_SITE_URL": {
+          "input": "auth_gotrue_site_url"
+        },
+        "GOTRUE_URI_ALLOW_LIST": {
+          "input": "auth_gotrue_uri_allow_list"
+        },
+        "GOTRUE_DISABLE_SIGNUP": {
+          "input": "auth_gotrue_disable_signup"
+        },
+        "GOTRUE_JWT_ADMIN_ROLES": {
+          "input": "auth_gotrue_jwt_admin_roles"
+        },
+        "GOTRUE_JWT_AUD": {
+          "input": "auth_gotrue_jwt_aud"
+        },
+        "GOTRUE_JWT_DEFAULT_GROUP_NAME": {
+          "input": "auth_gotrue_jwt_default_group_name"
+        },
+        "GOTRUE_JWT_EXP": {
+          "input": "auth_gotrue_jwt_exp"
+        },
+        "GOTRUE_JWT_ISSUER": {
+          "input": "auth_gotrue_jwt_issuer"
+        },
+        "GOTRUE_EXTERNAL_EMAIL_ENABLED": {
+          "input": "auth_gotrue_external_email_enabled"
+        },
+        "GOTRUE_MAILER_AUTOCONFIRM": {
+          "input": "auth_gotrue_mailer_autoconfirm"
+        },
+        "GOTRUE_SMTP_HOST": {
+          "input": "auth_gotrue_smtp_host"
+        },
+        "GOTRUE_SMTP_PORT": {
+          "input": "auth_gotrue_smtp_port"
+        },
+        "GOTRUE_SMTP_USER": {
+          "input": "auth_gotrue_smtp_user"
+        }
+      },
+      "mounts": [],
+      "resources": {
+        "input": "auth_resources"
+      },
+      "network": {
+        "input": "network_and_bindings"
+      },
+      "startup_after": [
+        "database_restore_or_empty_init_accepted"
+      ],
+      "health": {
+        "kind": "liveness",
+        "candidate_command": [
+          "wget",
+          "--no-verbose",
+          "--tries=1",
+          "--spider",
+          "http://localhost:9999/health"
+        ],
+        "verified_for_observed_image": false,
+        "readiness_requires": "real provider credentials/session login and persistent session checks"
+      },
+      "enabled_by_default": false,
+      "configuration_verified": false,
+      "effective_environment": {
+        "input": "auth_effective_environment"
+      },
+      "source_definition": "deployment/server-reference/vendor/supabase/docker/docker-compose.yml",
+      "candidate_command": null,
+      "candidate_command_verified": false
+    },
+    "kong": {
+      "image": {
+        "input": "kong_image"
+      },
+      "observed_tag": "kong/kong:3.9.1",
+      "observed_fact": true,
+      "command": {
+        "input": "kong_command"
+      },
+      "environment": {
+        "SUPABASE_ANON_KEY": {
+          "input": "kong_supabase_anon_key"
+        },
+        "SUPABASE_SERVICE_KEY": {
+          "input": "kong_supabase_service_key"
+        },
+        "KONG_DATABASE": {
+          "input": "kong_kong_database"
+        },
+        "KONG_DECLARATIVE_CONFIG": {
+          "input": "kong_kong_declarative_config"
+        },
+        "KONG_ROUTER_FLAVOR": {
+          "input": "kong_kong_router_flavor"
+        },
+        "KONG_PLUGINS": {
+          "input": "kong_kong_plugins"
+        },
+        "KONG_PROXY_LISTEN": {
+          "input": "kong_kong_proxy_listen"
+        },
+        "KONG_ADMIN_LISTEN": {
+          "input": "kong_kong_admin_listen"
+        },
+        "KONG_SSL_CERT": {
+          "input": "kong_kong_ssl_cert"
+        },
+        "KONG_SSL_CERT_KEY": {
+          "input": "kong_kong_ssl_cert_key"
+        }
+      },
+      "mounts": [
+        {
+          "source": {
+            "input": "kong_config_path"
+          },
+          "target": "reviewed declarative config/entrypoint paths",
+          "access": "read-only"
+        },
+        {
+          "source": {
+            "input": "existing_tls_material_path"
+          },
+          "target": "reviewed existing certificate/key mount paths",
+          "access": "read-only"
+        }
+      ],
+      "resources": {
+        "input": "kong_resources"
+      },
+      "network": {
+        "input": "network_and_bindings"
+      },
+      "startup_after": [
+        "auth",
+        "rest"
+      ],
+      "health": {
+        "kind": "liveness",
+        "candidate_command": [
+          "kong",
+          "health"
+        ],
+        "verified_for_observed_image": false,
+        "readiness_requires": "TLS hostname/native trust and exact gateway route tests; no fallback or new exposure"
+      },
+      "enabled_by_default": false,
+      "configuration_verified": false,
+      "effective_environment": {
+        "input": "kong_effective_environment"
+      },
+      "source_definition": "deployment/server-reference/vendor/supabase/docker/docker-compose.kong.yml",
+      "candidate_command": [
+        "/bin/sh",
+        "/home/kong/kong-entrypoint.sh"
+      ],
+      "candidate_command_verified": false
+    },
+    "rest": {
+      "image": {
+        "input": "rest_image"
+      },
+      "observed_tag": "postgrest/postgrest:v14.12",
+      "observed_fact": true,
+      "command": {
+        "input": "rest_command"
+      },
+      "environment": {
+        "PGRST_DB_URI": {
+          "input": "rest_pgrst_db_uri"
+        },
+        "PGRST_JWT_SECRET": {
+          "input": "rest_pgrst_jwt_secret"
+        },
+        "PGRST_DB_SCHEMAS": {
+          "input": "rest_pgrst_db_schemas"
+        },
+        "PGRST_DB_ANON_ROLE": {
+          "input": "rest_pgrst_db_anon_role"
+        },
+        "PGRST_DB_MAX_ROWS": {
+          "input": "rest_pgrst_db_max_rows"
+        },
+        "PGRST_DB_EXTRA_SEARCH_PATH": {
+          "input": "rest_pgrst_db_extra_search_path"
+        },
+        "PGRST_ADMIN_SERVER_PORT": {
+          "input": "rest_pgrst_admin_server_port"
+        },
+        "PGRST_ADMIN_SERVER_HOST": {
+          "input": "rest_pgrst_admin_server_host"
+        },
+        "PGRST_DB_USE_LEGACY_GUCS": {
+          "input": "rest_pgrst_db_use_legacy_gucs"
+        },
+        "PGRST_APP_SETTINGS_JWT_EXP": {
+          "input": "rest_pgrst_app_settings_jwt_exp"
+        }
+      },
+      "mounts": [],
+      "resources": {
+        "input": "rest_resources"
+      },
+      "network": {
+        "input": "network_and_bindings"
+      },
+      "startup_after": [
+        "application_schema_accepted"
+      ],
+      "health": {
+        "kind": "candidate-readiness",
+        "candidate_command": [
+          "postgrest",
+          "--ready"
+        ],
+        "verified_for_observed_image": false,
+        "readiness_requires": "v14.12 supports probe/admin listener; compare expected role, RLS, schema cache and actual REST readback"
+      },
+      "enabled_by_default": false,
+      "configuration_verified": false,
+      "effective_environment": {
+        "input": "rest_effective_environment"
+      },
+      "source_definition": "deployment/server-reference/vendor/supabase/docker/docker-compose.yml",
+      "candidate_command": [
+        "postgrest"
+      ],
+      "candidate_command_verified": false
+    },
+    "supavisor": {
+      "image": {
+        "input": "supavisor_image"
+      },
+      "observed_tag": "supabase/supavisor:2.9.5",
+      "observed_fact": true,
+      "command": {
+        "input": "supavisor_command"
+      },
+      "environment": {
+        "POSTGRES_PASSWORD": {
+          "input": "supavisor_postgres_password"
+        },
+        "DATABASE_URL": {
+          "input": "supavisor_database_url"
+        },
+        "SECRET_KEY_BASE": {
+          "input": "supavisor_secret_key_base"
+        },
+        "VAULT_ENC_KEY": {
+          "input": "supavisor_vault_enc_key"
+        },
+        "API_JWT_SECRET": {
+          "input": "supavisor_api_jwt_secret"
+        },
+        "METRICS_JWT_SECRET": {
+          "input": "supavisor_metrics_jwt_secret"
+        },
+        "PORT": {
+          "input": "supavisor_port"
+        },
+        "POSTGRES_HOST": {
+          "input": "supavisor_postgres_host"
+        },
+        "POSTGRES_PORT": {
+          "input": "supavisor_postgres_port"
+        },
+        "POSTGRES_DB": {
+          "input": "supavisor_postgres_db"
+        },
+        "CLUSTER_POSTGRES": {
+          "input": "supavisor_cluster_postgres"
+        },
+        "REGION": {
+          "input": "supavisor_region"
+        },
+        "ERL_AFLAGS": {
+          "input": "supavisor_erl_aflags"
+        },
+        "POOLER_TENANT_ID": {
+          "input": "supavisor_pooler_tenant_id"
+        },
+        "POOLER_DEFAULT_POOL_SIZE": {
+          "input": "supavisor_pooler_default_pool_size"
+        },
+        "POOLER_MAX_CLIENT_CONN": {
+          "input": "supavisor_pooler_max_client_conn"
+        },
+        "POOLER_POOL_MODE": {
+          "input": "supavisor_pooler_pool_mode"
+        },
+        "DB_POOL_SIZE": {
+          "input": "supavisor_db_pool_size"
+        }
+      },
+      "mounts": [
+        {
+          "source": {
+            "input": "pooler_config_path"
+          },
+          "target": "/etc/pooler/pooler.exs",
+          "access": "read-only"
+        }
+      ],
+      "resources": {
+        "input": "supavisor_resources"
+      },
+      "network": {
+        "input": "network_and_bindings"
+      },
+      "startup_after": [
+        "database_restore_or_empty_init_accepted",
+        "pooler_metadata_accepted"
+      ],
+      "health": {
+        "kind": "liveness",
+        "candidate_command": [
+          "curl",
+          "-sSfL",
+          "--head",
+          "-o",
+          "/dev/null",
+          "http://127.0.0.1:4000/api/health"
+        ],
+        "verified_for_observed_image": false,
+        "readiness_requires": "Supavisor own migrations + _supabase/_supavisor tenant state; session and transaction pools tested separately"
+      },
+      "enabled_by_default": false,
+      "configuration_verified": false,
+      "effective_environment": {
+        "input": "supavisor_effective_environment"
+      },
+      "source_definition": "deployment/server-reference/vendor/supabase/docker/docker-compose.yml",
+      "candidate_command": [
+        "/bin/sh",
+        "-c",
+        "/app/bin/migrate && /app/bin/supavisor eval \"$(cat /etc/pooler/pooler.exs)\" && /app/bin/server"
+      ],
+      "candidate_command_verified": false
+    },
+    "business_api": {
+      "image": {
+        "input": "business_api_image"
+      },
+      "observed_tag": null,
+      "observed_fact": false,
+      "command": {
+        "input": "business_api_command"
+      },
+      "environment": {
+        "SUPABASE_ANON_KEY": {
+          "input": "business_api_supabase_anon_key"
+        },
+        "BUSINESS_DB_DSN": {
+          "input": "business_api_business_db_dsn"
+        },
+        "SUPABASE_URL": {
+          "input": "business_api_supabase_url"
+        },
+        "MIN_CLIENT_VERSION": {
+          "input": "business_api_min_client_version"
+        },
+        "BUSINESS_API_TRUSTED_PROXY_IPS": {
+          "input": "business_api_business_api_trusted_proxy_ips"
+        },
+        "BUSINESS_PROJECT_PUBLICATION_MODE": {
+          "input": "business_api_business_project_publication_mode"
+        },
+        "BUSINESS_SCALAR_EDIT_MODE": {
+          "input": "business_api_business_scalar_edit_mode"
+        },
+        "BUSINESS_API_POSTGRES_ASYNC_POOL_MIN_SIZE": {
+          "input": "business_api_business_api_postgres_async_pool_min_size"
+        },
+        "BUSINESS_API_POSTGRES_ASYNC_POOL_MAX_SIZE": {
+          "input": "business_api_business_api_postgres_async_pool_max_size"
+        },
+        "BUSINESS_API_POSTGRES_ASYNC_POOL_TIMEOUT_SECONDS": {
+          "input": "business_api_business_api_postgres_async_pool_timeout_seconds"
+        },
+        "DIAGNOSTICS_RETENTION_DAYS": {
+          "input": "business_api_diagnostics_retention_days"
+        },
+        "AUDIT_RETENTION_DAYS": {
+          "input": "business_api_audit_retention_days"
+        },
+        "BUSINESS_API_ENVIRONMENT": {
+          "input": "business_api_business_api_environment"
+        }
+      },
+      "mounts": [],
+      "resources": {
+        "input": "business_api_resources"
+      },
+      "network": {
+        "input": "network_and_bindings"
+      },
+      "startup_after": [
+        "application_schema_accepted",
+        "auth",
+        "rest",
+        "kong"
+      ],
+      "health": {
+        "kind": "liveness",
+        "http_path": "/health",
+        "port": 8080,
+        "verified_for_reference_image": false,
+        "readiness_requires": "Actual initialized DB/backend/permissions checks; HTTP 200 alone is insufficient"
+      },
+      "enabled_by_default": false,
+      "configuration_verified": false,
+      "effective_environment": {
+        "input": "business_api_effective_environment"
+      },
+      "source_definition": "business_api/Dockerfile",
+      "candidate_command": [
+        "uvicorn",
+        "business_api.app:app",
+        "--host",
+        "0.0.0.0",
+        "--port",
+        "8080"
+      ],
+      "candidate_command_verified": false
+    },
+    "admin_service": {
+      "image": {
+        "input": "admin_service_image"
+      },
+      "observed_tag": null,
+      "observed_fact": false,
+      "command": {
+        "input": "admin_service_command"
+      },
+      "environment": {
+        "SERVICE_ROLE_KEY": {
+          "input": "admin_service_service_role_key"
+        },
+        "SUPABASE_URL": {
+          "input": "admin_service_supabase_url"
+        },
+        "ADMIN_USER_IDS": {
+          "input": "admin_service_admin_user_ids"
+        },
+        "INTERNAL_EMAIL_DOMAIN": {
+          "input": "admin_service_internal_email_domain"
+        },
+        "ADMIN_API_ENABLE_DOCS": {
+          "input": "admin_service_admin_api_enable_docs"
+        },
+        "ALLOW_PUBLIC_ACCOUNT_REQUESTS": {
+          "input": "admin_service_allow_public_account_requests"
+        }
+      },
+      "mounts": [],
+      "resources": {
+        "input": "admin_service_resources"
+      },
+      "network": {
+        "input": "network_and_bindings"
+      },
+      "startup_after": [
+        "application_schema_accepted",
+        "auth",
+        "rest",
+        "kong"
+      ],
+      "health": {
+        "kind": "liveness",
+        "http_path": "/health",
+        "port": 8080,
+        "verified_for_reference_image": false,
+        "readiness_requires": "Actual initialized DB/backend/permissions checks; HTTP 200 alone is insufficient"
+      },
+      "enabled_by_default": false,
+      "configuration_verified": false,
+      "effective_environment": {
+        "input": "admin_service_effective_environment"
+      },
+      "source_definition": "admin_service/Dockerfile",
+      "candidate_command": [
+        "uvicorn",
+        "app:app",
+        "--host",
+        "0.0.0.0",
+        "--port",
+        "8080"
+      ],
+      "candidate_command_verified": false
+    },
+    "ai_gateway": {
+      "image": {
+        "input": "ai_gateway_image"
+      },
+      "observed_tag": null,
+      "observed_fact": false,
+      "command": {
+        "input": "ai_gateway_command"
+      },
+      "environment": {
+        "SUPABASE_ANON_KEY": {
+          "input": "ai_gateway_supabase_anon_key"
+        },
+        "AI_GW_DSN": {
+          "input": "ai_gateway_ai_gw_dsn"
+        },
+        "ZHIPU_API_KEY": {
+          "input": "ai_gateway_zhipu_api_key"
+        },
+        "DEEPSEEK_API_KEY": {
+          "input": "ai_gateway_deepseek_api_key"
+        },
+        "GOTRUE_URL": {
+          "input": "ai_gateway_gotrue_url"
+        },
+        "ADMIN_USER_IDS": {
+          "input": "ai_gateway_admin_user_ids"
+        },
+        "VISION_PROVIDERS": {
+          "input": "ai_gateway_vision_providers"
+        },
+        "CHAT_PROVIDERS": {
+          "input": "ai_gateway_chat_providers"
+        },
+        "TRANSLATE_PROVIDERS": {
+          "input": "ai_gateway_translate_providers"
+        },
+        "LIMIT_VISION": {
+          "input": "ai_gateway_limit_vision"
+        },
+        "LIMIT_CHAT": {
+          "input": "ai_gateway_limit_chat"
+        },
+        "TZ_OFFSET_HOURS": {
+          "input": "ai_gateway_tz_offset_hours"
+        }
+      },
+      "mounts": [],
+      "resources": {
+        "input": "ai_gateway_resources"
+      },
+      "network": {
+        "input": "network_and_bindings"
+      },
+      "startup_after": [
+        "application_schema_accepted",
+        "auth",
+        "kong"
+      ],
+      "health": {
+        "kind": "liveness",
+        "http_path": "/ai/health",
+        "port": 8080,
+        "verified_for_reference_image": false,
+        "readiness_requires": "Actual initialized DB/backend/permissions checks; HTTP 200 alone is insufficient"
+      },
+      "enabled_by_default": false,
+      "configuration_verified": false,
+      "effective_environment": {
+        "input": "ai_gateway_effective_environment"
+      },
+      "source_definition": "ai_gateway/Dockerfile",
+      "candidate_command": [
+        "uvicorn",
+        "ai_gateway.app:app",
+        "--host",
+        "0.0.0.0",
+        "--port",
+        "8080",
+        "--workers",
+        "2"
+      ],
+      "candidate_command_verified": false
+    },
+    "projection_job_executor": {
+      "image": {
+        "input": "business_api_image"
+      },
+      "observed_tag": null,
+      "observed_fact": false,
+      "command": {
+        "input": "projection_job_executor_command"
+      },
+      "environment": {
+        "BUSINESS_DB_DSN": {
+          "input": "projection_job_executor_business_db_dsn"
+        },
+        "BUSINESS_PROJECT_PUBLICATION_MODE": {
+          "input": "projection_job_executor_business_project_publication_mode"
+        },
+        "BUSINESS_SCALAR_EDIT_MODE": {
+          "input": "projection_job_executor_business_scalar_edit_mode"
+        },
+        "BUSINESS_API_POSTGRES_ASYNC_POOL_MAX_SIZE": {
+          "input": "projection_job_executor_business_api_postgres_async_pool_max_size"
+        }
+      },
+      "mounts": [],
+      "resources": {
+        "input": "projection_job_executor_resources"
+      },
+      "network": {
+        "input": "network_and_bindings"
+      },
+      "startup_after": [
+        "application_schema_accepted",
+        "business_api"
+      ],
+      "health": {
+        "kind": "durable-worker-readback",
+        "readiness_requires": "Observe actual startup/import compute job transitions and lease recovery through least-privilege role; no HTTP or process-only readiness"
+      },
+      "enabled_by_default": false,
+      "configuration_verified": false,
+      "effective_environment": {
+        "input": "projection_job_executor_effective_environment"
+      },
+      "source_definition": "business_api/docker-compose.snippet.yml",
+      "candidate_command": [
+        "python",
+        "-m",
+        "business_api.compute_projection_jobs",
+        "--loop"
+      ],
+      "candidate_command_verified": false
+    },
+    "diagnostics_retention": {
+      "image": {
+        "input": "business_api_image"
+      },
+      "observed_tag": null,
+      "observed_fact": false,
+      "command": {
+        "input": "diagnostics_retention_command"
+      },
+      "environment": {
+        "PHASE9_PROD_DB_DSN": {
+          "input": "diagnostics_retention_phase9_prod_db_dsn"
+        }
+      },
+      "mounts": [],
+      "resources": {
+        "input": "diagnostics_retention_resources"
+      },
+      "network": {
+        "input": "network_and_bindings"
+      },
+      "startup_after": [
+        "application_schema_accepted",
+        "retention_policy_approved"
+      ],
+      "health": {
+        "kind": "policy-and-bounded-result",
+        "readiness_requires": "Independent deletion policy/target approval and bounded durable outcome before any scheduler start"
+      },
+      "enabled_by_default": false,
+      "configuration_verified": false,
+      "hazard": "Existing overlay applies production deletion flags. Do not copy, run or autostart those flags in a reference rebuild.",
+      "effective_environment": {
+        "input": "diagnostics_retention_effective_environment"
+      },
+      "source_definition": "business_api/docker-compose.snippet.yml",
+      "candidate_command": null,
+      "candidate_command_verified": false
+    }
+  },
+  "production_parameters": {
+    "db_image": {
+      "kind": "image_digest",
+      "owner": "image/source owner",
+      "purpose": "Preloaded repository@sha256 digest, platform and source/lock provenance; observed tag is not a pin",
+      "value": null
+    },
+    "db_command": {
+      "kind": "reviewed_command",
+      "owner": "runtime owner",
+      "purpose": "Exact image entrypoint/arguments; do not silently substitute a vendor current default",
+      "value": null
+    },
+    "db_resources": {
+      "kind": "resource_budget",
+      "owner": "host owner",
+      "purpose": "Existing host CPU, memory, pids, disk/log limits, restart and stop grace policy; no allocation implied",
+      "value": null
+    },
+    "auth_image": {
+      "kind": "image_digest",
+      "owner": "image/source owner",
+      "purpose": "Preloaded repository@sha256 digest, platform and source/lock provenance; observed tag is not a pin",
+      "value": null
+    },
+    "auth_command": {
+      "kind": "reviewed_command",
+      "owner": "runtime owner",
+      "purpose": "Exact image entrypoint/arguments; do not silently substitute a vendor current default",
+      "value": null
+    },
+    "auth_resources": {
+      "kind": "resource_budget",
+      "owner": "host owner",
+      "purpose": "Existing host CPU, memory, pids, disk/log limits, restart and stop grace policy; no allocation implied",
+      "value": null
+    },
+    "kong_image": {
+      "kind": "image_digest",
+      "owner": "image/source owner",
+      "purpose": "Preloaded repository@sha256 digest, platform and source/lock provenance; observed tag is not a pin",
+      "value": null
+    },
+    "kong_command": {
+      "kind": "reviewed_command",
+      "owner": "runtime owner",
+      "purpose": "Exact image entrypoint/arguments; do not silently substitute a vendor current default",
+      "value": null
+    },
+    "kong_resources": {
+      "kind": "resource_budget",
+      "owner": "host owner",
+      "purpose": "Existing host CPU, memory, pids, disk/log limits, restart and stop grace policy; no allocation implied",
+      "value": null
+    },
+    "rest_image": {
+      "kind": "image_digest",
+      "owner": "image/source owner",
+      "purpose": "Preloaded repository@sha256 digest, platform and source/lock provenance; observed tag is not a pin",
+      "value": null
+    },
+    "rest_command": {
+      "kind": "reviewed_command",
+      "owner": "runtime owner",
+      "purpose": "Exact image entrypoint/arguments; do not silently substitute a vendor current default",
+      "value": null
+    },
+    "rest_resources": {
+      "kind": "resource_budget",
+      "owner": "host owner",
+      "purpose": "Existing host CPU, memory, pids, disk/log limits, restart and stop grace policy; no allocation implied",
+      "value": null
+    },
+    "supavisor_image": {
+      "kind": "image_digest",
+      "owner": "image/source owner",
+      "purpose": "Preloaded repository@sha256 digest, platform and source/lock provenance; observed tag is not a pin",
+      "value": null
+    },
+    "supavisor_command": {
+      "kind": "reviewed_command",
+      "owner": "runtime owner",
+      "purpose": "Exact image entrypoint/arguments; do not silently substitute a vendor current default",
+      "value": null
+    },
+    "supavisor_resources": {
+      "kind": "resource_budget",
+      "owner": "host owner",
+      "purpose": "Existing host CPU, memory, pids, disk/log limits, restart and stop grace policy; no allocation implied",
+      "value": null
+    },
+    "business_api_image": {
+      "kind": "image_digest",
+      "owner": "image/source owner",
+      "purpose": "Preloaded repository@sha256 digest, platform and source/lock provenance; observed tag is not a pin",
+      "value": null
+    },
+    "business_api_command": {
+      "kind": "reviewed_command",
+      "owner": "runtime owner",
+      "purpose": "Exact image entrypoint/arguments; do not silently substitute a vendor current default",
+      "value": null
+    },
+    "business_api_resources": {
+      "kind": "resource_budget",
+      "owner": "host owner",
+      "purpose": "Existing host CPU, memory, pids, disk/log limits, restart and stop grace policy; no allocation implied",
+      "value": null
+    },
+    "admin_service_image": {
+      "kind": "image_digest",
+      "owner": "image/source owner",
+      "purpose": "Preloaded repository@sha256 digest, platform and source/lock provenance; observed tag is not a pin",
+      "value": null
+    },
+    "admin_service_command": {
+      "kind": "reviewed_command",
+      "owner": "runtime owner",
+      "purpose": "Exact image entrypoint/arguments; do not silently substitute a vendor current default",
+      "value": null
+    },
+    "admin_service_resources": {
+      "kind": "resource_budget",
+      "owner": "host owner",
+      "purpose": "Existing host CPU, memory, pids, disk/log limits, restart and stop grace policy; no allocation implied",
+      "value": null
+    },
+    "ai_gateway_image": {
+      "kind": "image_digest",
+      "owner": "image/source owner",
+      "purpose": "Preloaded repository@sha256 digest, platform and source/lock provenance; observed tag is not a pin",
+      "value": null
+    },
+    "ai_gateway_command": {
+      "kind": "reviewed_command",
+      "owner": "runtime owner",
+      "purpose": "Exact image entrypoint/arguments; do not silently substitute a vendor current default",
+      "value": null
+    },
+    "ai_gateway_resources": {
+      "kind": "resource_budget",
+      "owner": "host owner",
+      "purpose": "Existing host CPU, memory, pids, disk/log limits, restart and stop grace policy; no allocation implied",
+      "value": null
+    },
+    "projection_job_executor_command": {
+      "kind": "reviewed_command",
+      "owner": "runtime owner",
+      "purpose": "Exact image entrypoint/arguments; do not silently substitute a vendor current default",
+      "value": null
+    },
+    "projection_job_executor_resources": {
+      "kind": "resource_budget",
+      "owner": "host owner",
+      "purpose": "Existing host CPU, memory, pids, disk/log limits, restart and stop grace policy; no allocation implied",
+      "value": null
+    },
+    "diagnostics_retention_command": {
+      "kind": "reviewed_command",
+      "owner": "runtime owner",
+      "purpose": "Exact image entrypoint/arguments; do not silently substitute a vendor current default",
+      "value": null
+    },
+    "diagnostics_retention_resources": {
+      "kind": "resource_budget",
+      "owner": "host owner",
+      "purpose": "Existing host CPU, memory, pids, disk/log limits, restart and stop grace policy; no allocation implied",
+      "value": null
+    },
+    "db_postgres_password": {
+      "kind": "secret_locator",
+      "owner": "credential custodian",
+      "purpose": "External injection of POSTGRES_PASSWORD; do not place values in definition, image, logs or Git",
+      "value": null
+    },
+    "db_postgres_db": {
+      "kind": "reviewed_setting",
+      "owner": "runtime owner",
+      "purpose": "Read and compare POSTGRES_DB against active source configuration",
+      "value": null
+    },
+    "db_postgres_user": {
+      "kind": "reviewed_setting",
+      "owner": "runtime owner",
+      "purpose": "Read and compare POSTGRES_USER against active source configuration",
+      "value": null
+    },
+    "db_pgport": {
+      "kind": "reviewed_setting",
+      "owner": "runtime owner",
+      "purpose": "Read and compare PGPORT against active source configuration",
+      "value": null
+    },
+    "db_jwt_exp": {
+      "kind": "reviewed_setting",
+      "owner": "runtime owner",
+      "purpose": "Read and compare JWT_EXP against active source configuration",
+      "value": null
+    },
+    "pgdata_path": {
+      "kind": "persistent_path",
+      "owner": "database owner",
+      "purpose": "Actual PGDATA root and mount type/ownership; never reuse or delete source data for a reference run",
+      "value": null
+    },
+    "postgres_custom_config_path": {
+      "kind": "persistent_path",
+      "owner": "database/key custodian",
+      "purpose": "Actual /etc/postgresql-custom mount; pgsodium decryption state is separately protected",
+      "value": null
+    },
+    "postgres_bootstrap_config": {
+      "kind": "reviewed_config_path",
+      "owner": "database owner",
+      "purpose": "Reviewed PG15 bootstrap SQL + config/pg_hba/extension settings; vendor examples are not accepted source configuration",
+      "value": null
+    },
+    "auth_gotrue_db_database_url": {
+      "kind": "secret_locator",
+      "owner": "credential custodian",
+      "purpose": "External injection of GOTRUE_DB_DATABASE_URL; do not place values in definition, image, logs or Git",
+      "value": null
+    },
+    "auth_gotrue_jwt_secret": {
+      "kind": "secret_locator",
+      "owner": "credential custodian",
+      "purpose": "External injection of GOTRUE_JWT_SECRET; do not place values in definition, image, logs or Git",
+      "value": null
+    },
+    "auth_gotrue_smtp_pass": {
+      "kind": "secret_locator",
+      "owner": "credential custodian",
+      "purpose": "External injection of GOTRUE_SMTP_PASS; do not place values in definition, image, logs or Git",
+      "value": null
+    },
+    "auth_gotrue_api_host": {
+      "kind": "reviewed_setting",
+      "owner": "runtime owner",
+      "purpose": "Read and compare GOTRUE_API_HOST against active source configuration",
+      "value": null
+    },
+    "auth_gotrue_api_port": {
+      "kind": "reviewed_setting",
+      "owner": "runtime owner",
+      "purpose": "Read and compare GOTRUE_API_PORT against active source configuration",
+      "value": null
+    },
+    "auth_api_external_url": {
+      "kind": "reviewed_setting",
+      "owner": "runtime owner",
+      "purpose": "Read and compare API_EXTERNAL_URL against active source configuration",
+      "value": null
+    },
+    "auth_gotrue_site_url": {
+      "kind": "reviewed_setting",
+      "owner": "runtime owner",
+      "purpose": "Read and compare GOTRUE_SITE_URL against active source configuration",
+      "value": null
+    },
+    "auth_gotrue_uri_allow_list": {
+      "kind": "reviewed_setting",
+      "owner": "runtime owner",
+      "purpose": "Read and compare GOTRUE_URI_ALLOW_LIST against active source configuration",
+      "value": null
+    },
+    "auth_gotrue_disable_signup": {
+      "kind": "reviewed_setting",
+      "owner": "runtime owner",
+      "purpose": "Read and compare GOTRUE_DISABLE_SIGNUP against active source configuration",
+      "value": null
+    },
+    "auth_gotrue_jwt_admin_roles": {
+      "kind": "reviewed_setting",
+      "owner": "runtime owner",
+      "purpose": "Read and compare GOTRUE_JWT_ADMIN_ROLES against active source configuration",
+      "value": null
+    },
+    "auth_gotrue_jwt_aud": {
+      "kind": "reviewed_setting",
+      "owner": "runtime owner",
+      "purpose": "Read and compare GOTRUE_JWT_AUD against active source configuration",
+      "value": null
+    },
+    "auth_gotrue_jwt_default_group_name": {
+      "kind": "reviewed_setting",
+      "owner": "runtime owner",
+      "purpose": "Read and compare GOTRUE_JWT_DEFAULT_GROUP_NAME against active source configuration",
+      "value": null
+    },
+    "auth_gotrue_jwt_exp": {
+      "kind": "reviewed_setting",
+      "owner": "runtime owner",
+      "purpose": "Read and compare GOTRUE_JWT_EXP against active source configuration",
+      "value": null
+    },
+    "auth_gotrue_jwt_issuer": {
+      "kind": "reviewed_setting",
+      "owner": "runtime owner",
+      "purpose": "Read and compare GOTRUE_JWT_ISSUER against active source configuration",
+      "value": null
+    },
+    "auth_gotrue_external_email_enabled": {
+      "kind": "reviewed_setting",
+      "owner": "runtime owner",
+      "purpose": "Read and compare GOTRUE_EXTERNAL_EMAIL_ENABLED against active source configuration",
+      "value": null
+    },
+    "auth_gotrue_mailer_autoconfirm": {
+      "kind": "reviewed_setting",
+      "owner": "runtime owner",
+      "purpose": "Read and compare GOTRUE_MAILER_AUTOCONFIRM against active source configuration",
+      "value": null
+    },
+    "auth_gotrue_smtp_host": {
+      "kind": "reviewed_setting",
+      "owner": "runtime owner",
+      "purpose": "Read and compare GOTRUE_SMTP_HOST against active source configuration",
+      "value": null
+    },
+    "auth_gotrue_smtp_port": {
+      "kind": "reviewed_setting",
+      "owner": "runtime owner",
+      "purpose": "Read and compare GOTRUE_SMTP_PORT against active source configuration",
+      "value": null
+    },
+    "auth_gotrue_smtp_user": {
+      "kind": "reviewed_setting",
+      "owner": "runtime owner",
+      "purpose": "Read and compare GOTRUE_SMTP_USER against active source configuration",
+      "value": null
+    },
+    "rest_pgrst_db_uri": {
+      "kind": "secret_locator",
+      "owner": "credential custodian",
+      "purpose": "External injection of PGRST_DB_URI; do not place values in definition, image, logs or Git",
+      "value": null
+    },
+    "rest_pgrst_jwt_secret": {
+      "kind": "secret_locator",
+      "owner": "credential custodian",
+      "purpose": "External injection of PGRST_JWT_SECRET; do not place values in definition, image, logs or Git",
+      "value": null
+    },
+    "rest_pgrst_db_schemas": {
+      "kind": "reviewed_setting",
+      "owner": "runtime owner",
+      "purpose": "Read and compare PGRST_DB_SCHEMAS against active source configuration",
+      "value": null
+    },
+    "rest_pgrst_db_anon_role": {
+      "kind": "reviewed_setting",
+      "owner": "runtime owner",
+      "purpose": "Read and compare PGRST_DB_ANON_ROLE against active source configuration",
+      "value": null
+    },
+    "rest_pgrst_db_max_rows": {
+      "kind": "reviewed_setting",
+      "owner": "runtime owner",
+      "purpose": "Read and compare PGRST_DB_MAX_ROWS against active source configuration",
+      "value": null
+    },
+    "rest_pgrst_db_extra_search_path": {
+      "kind": "reviewed_setting",
+      "owner": "runtime owner",
+      "purpose": "Read and compare PGRST_DB_EXTRA_SEARCH_PATH against active source configuration",
+      "value": null
+    },
+    "rest_pgrst_admin_server_port": {
+      "kind": "reviewed_setting",
+      "owner": "runtime owner",
+      "purpose": "Read and compare PGRST_ADMIN_SERVER_PORT against active source configuration",
+      "value": null
+    },
+    "rest_pgrst_admin_server_host": {
+      "kind": "reviewed_setting",
+      "owner": "runtime owner",
+      "purpose": "Read and compare PGRST_ADMIN_SERVER_HOST against active source configuration",
+      "value": null
+    },
+    "rest_pgrst_db_use_legacy_gucs": {
+      "kind": "reviewed_setting",
+      "owner": "runtime owner",
+      "purpose": "Read and compare PGRST_DB_USE_LEGACY_GUCS against active source configuration",
+      "value": null
+    },
+    "rest_pgrst_app_settings_jwt_exp": {
+      "kind": "reviewed_setting",
+      "owner": "runtime owner",
+      "purpose": "Read and compare PGRST_APP_SETTINGS_JWT_EXP against active source configuration",
+      "value": null
+    },
+    "supavisor_postgres_password": {
+      "kind": "secret_locator",
+      "owner": "credential custodian",
+      "purpose": "External injection of POSTGRES_PASSWORD; do not place values in definition, image, logs or Git",
+      "value": null
+    },
+    "supavisor_database_url": {
+      "kind": "secret_locator",
+      "owner": "credential custodian",
+      "purpose": "External injection of DATABASE_URL; do not place values in definition, image, logs or Git",
+      "value": null
+    },
+    "supavisor_secret_key_base": {
+      "kind": "secret_locator",
+      "owner": "credential custodian",
+      "purpose": "External injection of SECRET_KEY_BASE; do not place values in definition, image, logs or Git",
+      "value": null
+    },
+    "supavisor_vault_enc_key": {
+      "kind": "secret_locator",
+      "owner": "credential custodian",
+      "purpose": "External injection of VAULT_ENC_KEY; do not place values in definition, image, logs or Git",
+      "value": null
+    },
+    "supavisor_api_jwt_secret": {
+      "kind": "secret_locator",
+      "owner": "credential custodian",
+      "purpose": "External injection of API_JWT_SECRET; do not place values in definition, image, logs or Git",
+      "value": null
+    },
+    "supavisor_metrics_jwt_secret": {
+      "kind": "secret_locator",
+      "owner": "credential custodian",
+      "purpose": "External injection of METRICS_JWT_SECRET; do not place values in definition, image, logs or Git",
+      "value": null
+    },
+    "supavisor_port": {
+      "kind": "reviewed_setting",
+      "owner": "runtime owner",
+      "purpose": "Read and compare PORT against active source configuration",
+      "value": null
+    },
+    "supavisor_postgres_host": {
+      "kind": "reviewed_setting",
+      "owner": "runtime owner",
+      "purpose": "Read and compare POSTGRES_HOST against active source configuration",
+      "value": null
+    },
+    "supavisor_postgres_port": {
+      "kind": "reviewed_setting",
+      "owner": "runtime owner",
+      "purpose": "Read and compare POSTGRES_PORT against active source configuration",
+      "value": null
+    },
+    "supavisor_postgres_db": {
+      "kind": "reviewed_setting",
+      "owner": "runtime owner",
+      "purpose": "Read and compare POSTGRES_DB against active source configuration",
+      "value": null
+    },
+    "supavisor_cluster_postgres": {
+      "kind": "reviewed_setting",
+      "owner": "runtime owner",
+      "purpose": "Read and compare CLUSTER_POSTGRES against active source configuration",
+      "value": null
+    },
+    "supavisor_region": {
+      "kind": "reviewed_setting",
+      "owner": "runtime owner",
+      "purpose": "Read and compare REGION against active source configuration",
+      "value": null
+    },
+    "supavisor_erl_aflags": {
+      "kind": "reviewed_setting",
+      "owner": "runtime owner",
+      "purpose": "Read and compare ERL_AFLAGS against active source configuration",
+      "value": null
+    },
+    "supavisor_pooler_tenant_id": {
+      "kind": "reviewed_setting",
+      "owner": "runtime owner",
+      "purpose": "Read and compare POOLER_TENANT_ID against active source configuration",
+      "value": null
+    },
+    "supavisor_pooler_default_pool_size": {
+      "kind": "reviewed_setting",
+      "owner": "runtime owner",
+      "purpose": "Read and compare POOLER_DEFAULT_POOL_SIZE against active source configuration",
+      "value": null
+    },
+    "supavisor_pooler_max_client_conn": {
+      "kind": "reviewed_setting",
+      "owner": "runtime owner",
+      "purpose": "Read and compare POOLER_MAX_CLIENT_CONN against active source configuration",
+      "value": null
+    },
+    "supavisor_pooler_pool_mode": {
+      "kind": "reviewed_setting",
+      "owner": "runtime owner",
+      "purpose": "Read and compare POOLER_POOL_MODE against active source configuration",
+      "value": null
+    },
+    "supavisor_db_pool_size": {
+      "kind": "reviewed_setting",
+      "owner": "runtime owner",
+      "purpose": "Read and compare DB_POOL_SIZE against active source configuration",
+      "value": null
+    },
+    "pooler_config_path": {
+      "kind": "reviewed_config_path",
+      "owner": "pooler owner",
+      "purpose": "Approved pooler.exs and tenant state, mode and credential references; reference example writes tenants",
+      "value": null
+    },
+    "kong_supabase_anon_key": {
+      "kind": "secret_locator",
+      "owner": "credential custodian",
+      "purpose": "External injection of SUPABASE_ANON_KEY; do not place values in definition, image, logs or Git",
+      "value": null
+    },
+    "kong_supabase_service_key": {
+      "kind": "secret_locator",
+      "owner": "credential custodian",
+      "purpose": "External injection of SUPABASE_SERVICE_KEY; do not place values in definition, image, logs or Git",
+      "value": null
+    },
+    "kong_kong_database": {
+      "kind": "reviewed_setting",
+      "owner": "runtime owner",
+      "purpose": "Read and compare KONG_DATABASE against active source configuration",
+      "value": null
+    },
+    "kong_kong_declarative_config": {
+      "kind": "reviewed_setting",
+      "owner": "runtime owner",
+      "purpose": "Read and compare KONG_DECLARATIVE_CONFIG against active source configuration",
+      "value": null
+    },
+    "kong_kong_router_flavor": {
+      "kind": "reviewed_setting",
+      "owner": "runtime owner",
+      "purpose": "Read and compare KONG_ROUTER_FLAVOR against active source configuration",
+      "value": null
+    },
+    "kong_kong_plugins": {
+      "kind": "reviewed_setting",
+      "owner": "runtime owner",
+      "purpose": "Read and compare KONG_PLUGINS against active source configuration",
+      "value": null
+    },
+    "kong_kong_proxy_listen": {
+      "kind": "reviewed_setting",
+      "owner": "runtime owner",
+      "purpose": "Read and compare KONG_PROXY_LISTEN against active source configuration",
+      "value": null
+    },
+    "kong_kong_admin_listen": {
+      "kind": "reviewed_setting",
+      "owner": "runtime owner",
+      "purpose": "Read and compare KONG_ADMIN_LISTEN against active source configuration",
+      "value": null
+    },
+    "kong_kong_ssl_cert": {
+      "kind": "reviewed_setting",
+      "owner": "runtime owner",
+      "purpose": "Read and compare KONG_SSL_CERT against active source configuration",
+      "value": null
+    },
+    "kong_kong_ssl_cert_key": {
+      "kind": "reviewed_setting",
+      "owner": "runtime owner",
+      "purpose": "Read and compare KONG_SSL_CERT_KEY against active source configuration",
+      "value": null
+    },
+    "kong_config_path": {
+      "kind": "reviewed_config_path",
+      "owner": "gateway owner",
+      "purpose": "Complete approved declarations/entrypoint, routes, plugins, CORS, buffering, trusted proxies and key mapping",
+      "value": null
+    },
+    "existing_tls_material_path": {
+      "kind": "existing_key_locator",
+      "owner": "TLS custodian",
+      "purpose": "Existing TLS mount mapping only; never copy/export private keys or change trust",
+      "value": null
+    },
+    "business_api_supabase_anon_key": {
+      "kind": "secret_locator",
+      "owner": "credential custodian",
+      "purpose": "External injection of SUPABASE_ANON_KEY; do not place values in definition, image, logs or Git",
+      "value": null
+    },
+    "business_api_business_db_dsn": {
+      "kind": "secret_locator",
+      "owner": "credential custodian",
+      "purpose": "External injection of BUSINESS_DB_DSN; do not place values in definition, image, logs or Git",
+      "value": null
+    },
+    "business_api_supabase_url": {
+      "kind": "reviewed_setting",
+      "owner": "runtime owner",
+      "purpose": "Read and compare SUPABASE_URL against active source configuration",
+      "value": null
+    },
+    "business_api_min_client_version": {
+      "kind": "reviewed_setting",
+      "owner": "runtime owner",
+      "purpose": "Read and compare MIN_CLIENT_VERSION against active source configuration",
+      "value": null
+    },
+    "business_api_business_api_trusted_proxy_ips": {
+      "kind": "reviewed_setting",
+      "owner": "runtime owner",
+      "purpose": "Read and compare BUSINESS_API_TRUSTED_PROXY_IPS against active source configuration",
+      "value": null
+    },
+    "business_api_business_project_publication_mode": {
+      "kind": "reviewed_setting",
+      "owner": "runtime owner",
+      "purpose": "Read and compare BUSINESS_PROJECT_PUBLICATION_MODE against active source configuration",
+      "value": null
+    },
+    "business_api_business_scalar_edit_mode": {
+      "kind": "reviewed_setting",
+      "owner": "runtime owner",
+      "purpose": "Read and compare BUSINESS_SCALAR_EDIT_MODE against active source configuration",
+      "value": null
+    },
+    "business_api_business_api_postgres_async_pool_min_size": {
+      "kind": "reviewed_setting",
+      "owner": "runtime owner",
+      "purpose": "Read and compare BUSINESS_API_POSTGRES_ASYNC_POOL_MIN_SIZE against active source configuration",
+      "value": null
+    },
+    "business_api_business_api_postgres_async_pool_max_size": {
+      "kind": "reviewed_setting",
+      "owner": "runtime owner",
+      "purpose": "Read and compare BUSINESS_API_POSTGRES_ASYNC_POOL_MAX_SIZE against active source configuration",
+      "value": null
+    },
+    "business_api_business_api_postgres_async_pool_timeout_seconds": {
+      "kind": "reviewed_setting",
+      "owner": "runtime owner",
+      "purpose": "Read and compare BUSINESS_API_POSTGRES_ASYNC_POOL_TIMEOUT_SECONDS against active source configuration",
+      "value": null
+    },
+    "business_api_diagnostics_retention_days": {
+      "kind": "reviewed_setting",
+      "owner": "runtime owner",
+      "purpose": "Read and compare DIAGNOSTICS_RETENTION_DAYS against active source configuration",
+      "value": null
+    },
+    "business_api_audit_retention_days": {
+      "kind": "reviewed_setting",
+      "owner": "runtime owner",
+      "purpose": "Read and compare AUDIT_RETENTION_DAYS against active source configuration",
+      "value": null
+    },
+    "admin_service_service_role_key": {
+      "kind": "secret_locator",
+      "owner": "credential custodian",
+      "purpose": "External injection of SERVICE_ROLE_KEY; do not place values in definition, image, logs or Git",
+      "value": null
+    },
+    "admin_service_supabase_url": {
+      "kind": "reviewed_setting",
+      "owner": "runtime owner",
+      "purpose": "Read and compare SUPABASE_URL against active source configuration",
+      "value": null
+    },
+    "admin_service_admin_user_ids": {
+      "kind": "reviewed_setting",
+      "owner": "runtime owner",
+      "purpose": "Read and compare ADMIN_USER_IDS against active source configuration",
+      "value": null
+    },
+    "admin_service_internal_email_domain": {
+      "kind": "reviewed_setting",
+      "owner": "runtime owner",
+      "purpose": "Read and compare INTERNAL_EMAIL_DOMAIN against active source configuration",
+      "value": null
+    },
+    "admin_service_admin_api_enable_docs": {
+      "kind": "reviewed_setting",
+      "owner": "runtime owner",
+      "purpose": "Read and compare ADMIN_API_ENABLE_DOCS against active source configuration",
+      "value": null
+    },
+    "admin_service_allow_public_account_requests": {
+      "kind": "reviewed_setting",
+      "owner": "runtime owner",
+      "purpose": "Read and compare ALLOW_PUBLIC_ACCOUNT_REQUESTS against active source configuration",
+      "value": null
+    },
+    "ai_gateway_supabase_anon_key": {
+      "kind": "secret_locator",
+      "owner": "credential custodian",
+      "purpose": "External injection of SUPABASE_ANON_KEY; do not place values in definition, image, logs or Git",
+      "value": null
+    },
+    "ai_gateway_ai_gw_dsn": {
+      "kind": "secret_locator",
+      "owner": "credential custodian",
+      "purpose": "External injection of AI_GW_DSN; do not place values in definition, image, logs or Git",
+      "value": null
+    },
+    "ai_gateway_zhipu_api_key": {
+      "kind": "secret_locator",
+      "owner": "credential custodian",
+      "purpose": "External injection of ZHIPU_API_KEY; do not place values in definition, image, logs or Git",
+      "value": null
+    },
+    "ai_gateway_deepseek_api_key": {
+      "kind": "secret_locator",
+      "owner": "credential custodian",
+      "purpose": "External injection of DEEPSEEK_API_KEY; do not place values in definition, image, logs or Git",
+      "value": null
+    },
+    "ai_gateway_gotrue_url": {
+      "kind": "reviewed_setting",
+      "owner": "runtime owner",
+      "purpose": "Read and compare GOTRUE_URL against active source configuration",
+      "value": null
+    },
+    "ai_gateway_admin_user_ids": {
+      "kind": "reviewed_setting",
+      "owner": "runtime owner",
+      "purpose": "Read and compare ADMIN_USER_IDS against active source configuration",
+      "value": null
+    },
+    "ai_gateway_vision_providers": {
+      "kind": "reviewed_setting",
+      "owner": "runtime owner",
+      "purpose": "Read and compare VISION_PROVIDERS against active source configuration",
+      "value": null
+    },
+    "ai_gateway_chat_providers": {
+      "kind": "reviewed_setting",
+      "owner": "runtime owner",
+      "purpose": "Read and compare CHAT_PROVIDERS against active source configuration",
+      "value": null
+    },
+    "ai_gateway_translate_providers": {
+      "kind": "reviewed_setting",
+      "owner": "runtime owner",
+      "purpose": "Read and compare TRANSLATE_PROVIDERS against active source configuration",
+      "value": null
+    },
+    "ai_gateway_limit_vision": {
+      "kind": "reviewed_setting",
+      "owner": "runtime owner",
+      "purpose": "Read and compare LIMIT_VISION against active source configuration",
+      "value": null
+    },
+    "ai_gateway_limit_chat": {
+      "kind": "reviewed_setting",
+      "owner": "runtime owner",
+      "purpose": "Read and compare LIMIT_CHAT against active source configuration",
+      "value": null
+    },
+    "ai_gateway_tz_offset_hours": {
+      "kind": "reviewed_setting",
+      "owner": "runtime owner",
+      "purpose": "Read and compare TZ_OFFSET_HOURS against active source configuration",
+      "value": null
+    },
+    "projection_job_executor_business_db_dsn": {
+      "kind": "secret_locator",
+      "owner": "credential custodian",
+      "purpose": "External injection of BUSINESS_DB_DSN; do not place values in definition, image, logs or Git",
+      "value": null
+    },
+    "projection_job_executor_business_project_publication_mode": {
+      "kind": "reviewed_setting",
+      "owner": "runtime owner",
+      "purpose": "Read and compare BUSINESS_PROJECT_PUBLICATION_MODE against active source configuration",
+      "value": null
+    },
+    "projection_job_executor_business_scalar_edit_mode": {
+      "kind": "reviewed_setting",
+      "owner": "runtime owner",
+      "purpose": "Read and compare BUSINESS_SCALAR_EDIT_MODE against active source configuration",
+      "value": null
+    },
+    "projection_job_executor_business_api_postgres_async_pool_max_size": {
+      "kind": "reviewed_setting",
+      "owner": "runtime owner",
+      "purpose": "Read and compare BUSINESS_API_POSTGRES_ASYNC_POOL_MAX_SIZE against active source configuration",
+      "value": null
+    },
+    "diagnostics_retention_phase9_prod_db_dsn": {
+      "kind": "secret_locator",
+      "owner": "credential custodian",
+      "purpose": "External injection of PHASE9_PROD_DB_DSN; do not place values in definition, image, logs or Git",
+      "value": null
+    },
+    "network_and_bindings": {
+      "kind": "reviewed_network_inventory",
+      "owner": "network owner",
+      "purpose": "Read active network aliases/exposures/TLS/proxy/egress/DNS and approved isolated target; no new network rules",
+      "value": null
+    },
+    "image_provenance": {
+      "kind": "reviewed_image_inventory",
+      "owner": "source owner",
+      "purpose": "All images immutable digests/platforms/source and dependency provenance; tags do not establish parity",
+      "value": null
+    },
+    "database_scope": {
+      "kind": "reviewed_database_inventory",
+      "owner": "database owner",
+      "purpose": "All databases including application postgres and Supavisor _supabase; roles/memberships/default ACL/RLS/extension inventory",
+      "value": null
+    },
+    "schema_baseline": {
+      "kind": "reviewed_schema_inventory",
+      "owner": "migration owner",
+      "purpose": "Restore reviewed baseline or supply independently defined legacy domain bootstrap; synthetic 086 fixtures are not production baseline",
+      "value": null
+    },
+    "backup_restore_binding": {
+      "kind": "reviewed_restore_evidence",
+      "owner": "backup owner",
+      "purpose": "Existing backup completion/readback/PITR source/target bindings and decryption ownership; no backup transfer",
+      "value": null
+    },
+    "target_approval": {
+      "kind": "existing_target_approval",
+      "owner": "target owner",
+      "purpose": "Approved disposable reconstruction target distinct from source; no deployment authority from this file",
+      "value": null
+    },
+    "existing_resource_budget": {
+      "kind": "zero_cost_budget",
+      "owner": "resource owner",
+      "purpose": "Existing host capacity measured, disk/storage/minutes/headroom and max incremental USD=0; no assumed new services",
+      "value": null
+    },
+    "retention_policy": {
+      "kind": "reviewed_deletion_policy",
+      "owner": "data owner",
+      "purpose": "Explicit schedule/retention/target approval; scheduler stays disabled",
+      "value": null
+    },
+    "source_configuration_comparison": {
+      "kind": "reviewed_configuration_inventory",
+      "owner": "runtime owner",
+      "purpose": "One-time source Compose+overlays/entrypoints/config/mounts/role metadata comparison without secret values",
+      "value": null
+    },
+    "application_readiness": {
+      "kind": "reviewed_gate_evidence",
+      "owner": "application owner",
+      "purpose": "Exact-source auth/session/API/REST/worker plus restore/migration and cleanup terminal evidence",
+      "value": null
+    },
+    "business_api_business_api_environment": {
+      "kind": "reviewed_setting",
+      "owner": "runtime owner",
+      "purpose": "Read and compare BUSINESS_API_ENVIRONMENT against active source configuration",
+      "value": null
+    },
+    "db_effective_environment": {
+      "kind": "reviewed_environment_inventory",
+      "owner": "runtime/credential owner",
+      "purpose": "Complete source environment key inventory, defaults, feature flags and per-key external secret references, including options not enumerated in the minimum surface; secret values never included",
+      "value": null
+    },
+    "auth_effective_environment": {
+      "kind": "reviewed_environment_inventory",
+      "owner": "runtime/credential owner",
+      "purpose": "Complete source environment key inventory, defaults, feature flags and per-key external secret references, including options not enumerated in the minimum surface; secret values never included",
+      "value": null
+    },
+    "kong_effective_environment": {
+      "kind": "reviewed_environment_inventory",
+      "owner": "runtime/credential owner",
+      "purpose": "Complete source environment key inventory, defaults, feature flags and per-key external secret references, including options not enumerated in the minimum surface; secret values never included",
+      "value": null
+    },
+    "rest_effective_environment": {
+      "kind": "reviewed_environment_inventory",
+      "owner": "runtime/credential owner",
+      "purpose": "Complete source environment key inventory, defaults, feature flags and per-key external secret references, including options not enumerated in the minimum surface; secret values never included",
+      "value": null
+    },
+    "supavisor_effective_environment": {
+      "kind": "reviewed_environment_inventory",
+      "owner": "runtime/credential owner",
+      "purpose": "Complete source environment key inventory, defaults, feature flags and per-key external secret references, including options not enumerated in the minimum surface; secret values never included",
+      "value": null
+    },
+    "business_api_effective_environment": {
+      "kind": "reviewed_environment_inventory",
+      "owner": "runtime/credential owner",
+      "purpose": "Complete source environment key inventory, defaults, feature flags and per-key external secret references, including options not enumerated in the minimum surface; secret values never included",
+      "value": null
+    },
+    "admin_service_effective_environment": {
+      "kind": "reviewed_environment_inventory",
+      "owner": "runtime/credential owner",
+      "purpose": "Complete source environment key inventory, defaults, feature flags and per-key external secret references, including options not enumerated in the minimum surface; secret values never included",
+      "value": null
+    },
+    "ai_gateway_effective_environment": {
+      "kind": "reviewed_environment_inventory",
+      "owner": "runtime/credential owner",
+      "purpose": "Complete source environment key inventory, defaults, feature flags and per-key external secret references, including options not enumerated in the minimum surface; secret values never included",
+      "value": null
+    },
+    "projection_job_executor_effective_environment": {
+      "kind": "reviewed_environment_inventory",
+      "owner": "runtime/credential owner",
+      "purpose": "Complete source environment key inventory, defaults, feature flags and per-key external secret references, including options not enumerated in the minimum surface; secret values never included",
+      "value": null
+    },
+    "diagnostics_retention_effective_environment": {
+      "kind": "reviewed_environment_inventory",
+      "owner": "runtime/credential owner",
+      "purpose": "Complete source environment key inventory, defaults, feature flags and per-key external secret references, including options not enumerated in the minimum surface; secret values never included",
+      "value": null
+    }
+  },
+  "startup_phases": [
+    {
+      "id": "preflight",
+      "after": [],
+      "contract": "Freeze source/locks/image digests and all required inputs; approve existing isolated target and $0 resource budget. No effects in validator."
+    },
+    {
+      "id": "database_restore_or_empty_init_accepted",
+      "after": [
+        "preflight"
+      ],
+      "contract": "Mutually exclusive paths: recover approved complete DB scope/roles/config, OR initialize reviewed empty owned target using version-compatible PG15 vendor bootstrap. Init SQL runs only on empty PGDATA; never rerun against a restored volume. pg_isready is not this gate."
+    },
+    {
+      "id": "pooler_metadata_accepted",
+      "after": [
+        "database_restore_or_empty_init_accepted"
+      ],
+      "contract": "_supabase/_supavisor exists with exact tenant, auth query, pooling mode and DB user ownership; Supavisor own migrations/eval are writes requiring separate target approval."
+    },
+    {
+      "id": "application_schema_accepted",
+      "after": [
+        "database_restore_or_empty_init_accepted"
+      ],
+      "contract": "Establish reviewed legacy/domain/auth role baseline first. Admin UUID cloud_sessions/schema must precede 032 ACL closure on empty bootstrap. Compare actual numbered migration ledger+SHA to inventory; apply only reviewed pending ascending versions through086, no blind replay. Verify roles/RLS/ACL and schema caches. AI role SQL password placeholder and privileges require approved injection/readback; never execute raw placeholder. Repository 001..086 is an inventory, not a cold bootstrap: retained phase9_shadow_gate applies reviewed checksum-bound013..086 against an established baseline. Canonical cloud_sessions session_id/user_id are UUID; incompatible existing shapes block, not drop/recreate. Cold FLOW initializer only on independently verified owned empty schema; never on restored/nonempty data."
+    },
+    {
+      "id": "retention_policy_approved",
+      "after": [
+        "application_schema_accepted"
+      ],
+      "contract": "Data-owner approval before any deletion scheduler; disabled by default."
+    },
+    {
+      "id": "application_readiness",
+      "after": [
+        "application_schema_accepted",
+        "pooler_metadata_accepted"
+      ],
+      "contract": "Start DB-backed auth and REST, then gateway and CostFlow APIs, then single projection worker. Run actual provider/session/API/worker recovery readback on exact source; only then consider approved retention. This definition does not run these steps."
+    }
+  ],
+  "migrations": {
+    "numbered_business": [
+      {
+        "version": "001",
+        "path": "business_api/sql/001_phase1_schema.sql",
+        "sha256": "1d041fe3bd2fd11515d2bb1121b1f8e544712e4372111858ad9cfe92366ad0d0"
+      },
+      {
+        "version": "002",
+        "path": "business_api/sql/002_report_snapshots.sql",
+        "sha256": "84686ca2b1675c09139fd2ca145fdeaefbd241591cbad816bada9543dbbb3008"
+      },
+      {
+        "version": "003",
+        "path": "business_api/sql/003_data_source_meta.sql",
+        "sha256": "8b067028ca1a636ae8980fbe7dddbd08d67ac0007945bfed8b3c5ee71e486bc2"
+      },
+      {
+        "version": "004",
+        "path": "business_api/sql/004_compute_job_source_scope.sql",
+        "sha256": "4a38c77a091e541647664f393f580cb759d409ab2c0d9bc14d9a2760deb7b05e"
+      },
+      {
+        "version": "005",
+        "path": "business_api/sql/005_compute_job_source_import_context.sql",
+        "sha256": "bb66e2e5d5959420d18091d40bed4fe0ed874220f5de8c4194d23c5798f9a378"
+      },
+      {
+        "version": "006",
+        "path": "business_api/sql/006_business_mutation_guard_revisions.sql",
+        "sha256": "37154b5d0054e43086d9c94cd629e3482c62970de2a71f4011f27c77a3f6b907"
+      },
+      {
+        "version": "007",
+        "path": "business_api/sql/007_source_row_imports.sql",
+        "sha256": "029db3dfad3429161ecdbae1c47e48f8cada0c3b0e27a64a63e1837be2fc9ba0"
+      },
+      {
+        "version": "008",
+        "path": "business_api/sql/008_phase9_import_compat_columns.sql",
+        "sha256": "f885937f2dcc90ee65588c17653a5106cca510bb09291a215b5acfc0d7771993"
+      },
+      {
+        "version": "009",
+        "path": "business_api/sql/009_phase9_business_role_rls.sql",
+        "sha256": "da9cc1528614ad1dd28c7ffbfc62866a38cc8daf178db4cb4fe85d2febf9ca2b"
+      },
+      {
+        "version": "010",
+        "path": "business_api/sql/010_business_mutation_write_contract.sql",
+        "sha256": "419add34f4f07f4ff172e5d6b935b4ffb25f1daa8817665449aa35783ef3286b"
+      },
+      {
+        "version": "011",
+        "path": "business_api/sql/011_report_snapshot_write_contract.sql",
+        "sha256": "8ec653c57fde410d27bda02f9c19b435b0be00b49aa8c4a7030abd3b6640e856"
+      },
+      {
+        "version": "012",
+        "path": "business_api/sql/012_drop_external_cost_snapshots.sql",
+        "sha256": "f06eadd6125aae191e43e225d0d0ce94ab3777fbc9a795552a98d0cd2032a706"
+      },
+      {
+        "version": "013",
+        "path": "business_api/sql/013_project_profile_typed_write.sql",
+        "sha256": "f1fb030751025140986cf474fab0a2f0285dc1ecd3e3d5e5acdd0676df270355"
+      },
+      {
+        "version": "014",
+        "path": "business_api/sql/014_revoke_direct_domain_access.sql",
+        "sha256": "59bcae43175f00ad0eedc31642394ba080f1ce5a500ef554e0dd267adb7127be"
+      },
+      {
+        "version": "015",
+        "path": "business_api/sql/015_auth_security_state.sql",
+        "sha256": "7815ccc97cada3e09e153d478ccd1007578d6cd1c659c708befb6ef7737f7e37"
+      },
+      {
+        "version": "016",
+        "path": "business_api/sql/016_master_typed_write.sql",
+        "sha256": "98c66421862d1be25e6d96911026924f67d840249e4a6f69b4a72c51ac6881e0"
+      },
+      {
+        "version": "017",
+        "path": "business_api/sql/017_budget_custom_typed_write.sql",
+        "sha256": "c4b3fddeb1e93f1e62eaa50545ff90e0f8407593a44c3d9e64f98ad0a11e9067"
+      },
+      {
+        "version": "018",
+        "path": "business_api/sql/018_master_create_delete_typed_write.sql",
+        "sha256": "3ab47204a9f1dd25b3e28c806181fc583afebf6d394c1022ff8038374a5774e5"
+      },
+      {
+        "version": "019",
+        "path": "business_api/sql/019_flow_projection_jobs.sql",
+        "sha256": "d408807c8de7506f727262c51efb5c596878bdc7bdd3d63d5fd1e2c0b791ff41"
+      },
+      {
+        "version": "020",
+        "path": "business_api/sql/020_secure_file_import_runs.sql",
+        "sha256": "6d539553489353a69c8036549a0fbfa81fb70e5379f21a6365a66c26ef0b6633"
+      },
+      {
+        "version": "021",
+        "path": "business_api/sql/021_unified_diagnostics_retention.sql",
+        "sha256": "480c332670091d761ef4fe79dac7d14e38315b14097d1c885cee0d4d2803a94e"
+      },
+      {
+        "version": "022",
+        "path": "business_api/sql/022_durable_history_delta.sql",
+        "sha256": "4aa646047c28c29d566a1fe959285d29d45c8c2ceb3ef12711d838e8a36bc77e"
+      },
+      {
+        "version": "023",
+        "path": "business_api/sql/023_import_lifecycle.sql",
+        "sha256": "a592ec3787547d97d045a451a6aa546685430adc5190e371005d0854719a71fb"
+      },
+      {
+        "version": "024",
+        "path": "business_api/sql/024_import_lifecycle_payload.sql",
+        "sha256": "89abadcc088de10b3e893b6a86eaf5d8304ce9e55021d5773af4657411058547"
+      },
+      {
+        "version": "025",
+        "path": "business_api/sql/025_durable_missing_only_delta.sql",
+        "sha256": "cc51cb66a542ef446f73dcc0eaa3a39b6a8dbc0a971c52f3021b5ba3e34c4933"
+      },
+      {
+        "version": "026",
+        "path": "business_api/sql/026_project_rollup_jobs.sql",
+        "sha256": "94b5b630ffc0be33670f4773c89a616ca4bbd00dfe4d1d94cdfaf8f1c900f90c"
+      },
+      {
+        "version": "027",
+        "path": "business_api/sql/027_flow_projection_leaf_rows.sql",
+        "sha256": "8a607a0a7d388b4ce92552c115e6ce586d522e86087a78276422c4d2d619b730"
+      },
+      {
+        "version": "028",
+        "path": "business_api/sql/028_vendor_supplier_projection.sql",
+        "sha256": "ee93464a0dcb283773a506edb31d69bc019d1091f8402e89930140e6ef2cffa5"
+      },
+      {
+        "version": "029",
+        "path": "business_api/sql/029_project_mapping_typed_write.sql",
+        "sha256": "3e93c9053baa1885fed2a4f47bea1c33e583fa27c8044b43a17b5a7f60991702"
+      },
+      {
+        "version": "030",
+        "path": "business_api/sql/030_business_runtime_write_contract.sql",
+        "sha256": "33ce41389197f26a693a128133b661ca15211844e4bde01a94d043087dcc42bf"
+      },
+      {
+        "version": "031",
+        "path": "business_api/sql/031_cloud_runtime_authority.sql",
+        "sha256": "8cf01f288315ca5d26c2561007a7c37fd8028ef700ed7aad2e18b1a0f63b003b"
+      },
+      {
+        "version": "032",
+        "path": "business_api/sql/032_runtime_role_acl_closure.sql",
+        "sha256": "db626a8d3332f2f7cf3163beaee0c3927634d98536f581af533febe041b59661"
+      },
+      {
+        "version": "033",
+        "path": "business_api/sql/033_compute_job_cancel_progress.sql",
+        "sha256": "ebcb3651b432cde190b48f1c2da0b208c986322f788b0ba41ebd2d31e36a9716"
+      },
+      {
+        "version": "034",
+        "path": "business_api/sql/034_flow_leaf_project_scope_index.sql",
+        "sha256": "6d3816d2439f8a77ec01829330adfd322b625b5db9fee4e027653e06a01beed1"
+      },
+      {
+        "version": "035",
+        "path": "business_api/sql/035_cost_code_projection_scan.sql",
+        "sha256": "13789b872090200d5412bb08aec5a72c1c1e26d26701fa2bbab46308fb48a609"
+      },
+      {
+        "version": "036",
+        "path": "business_api/sql/036_project_rollup_snapshots.sql",
+        "sha256": "838c4a155d81ded531f762f09cf200157e6a5d7e306277800a5be5e87307cd11"
+      },
+      {
+        "version": "037",
+        "path": "business_api/sql/037_off_process_parent_payments.sql",
+        "sha256": "dab456f8c9fcfe6bb268956808a1a3747a3c3eab4cfad37f6b8e90bc499a2d0a"
+      },
+      {
+        "version": "038",
+        "path": "business_api/sql/038_source_fingerprint_output_identity.sql",
+        "sha256": "d0bb2a0597b3b4c135dae7839106cf183f8c840d9709b230b7fa15266658d15e"
+      },
+      {
+        "version": "039",
+        "path": "business_api/sql/039_contract_attribution_projection.sql",
+        "sha256": "2ac97e55700602e49f1989cd66f64a3d57354200b69d07f4df148316afa596e6"
+      },
+      {
+        "version": "040",
+        "path": "business_api/sql/040_flow_leaf_semantic_metadata.sql",
+        "sha256": "717440273060394c6f6095f2e36df1e405696baaaba5529606c9305b9815d948"
+      },
+      {
+        "version": "041",
+        "path": "business_api/sql/041_contract_project_identity_normalization.sql",
+        "sha256": "5a003a5b7843f618dd30b27340cf15841fde0dc0a60fa2b7f841edc40ae744b0"
+      },
+      {
+        "version": "042",
+        "path": "business_api/sql/042_ramp_identity_v2.sql",
+        "sha256": "64158d7bccd70eda1aca16e79af640b1a806db601b2b7cb144e009ece022ddce"
+      },
+      {
+        "version": "043",
+        "path": "business_api/sql/043_phase7_read_plan_indexes.sql",
+        "sha256": "94614b8c4632b44072f4c1e6648fb67361881525e7098ccc800d575d7f1a144e"
+      },
+      {
+        "version": "044",
+        "path": "business_api/sql/044_source_projection_coverage_backfill.sql",
+        "sha256": "902a0d138ba7ca268e40c921d572fe7c0766141b2e44701f20e1ed490392a2f5"
+      },
+      {
+        "version": "045",
+        "path": "business_api/sql/045_financial_ledger.sql",
+        "sha256": "eb202ac734146b4d7c751362db427b552a813ddb5ef487c5bebcd62ac31142c3"
+      },
+      {
+        "version": "046",
+        "path": "business_api/sql/046_personal_edit_history.sql",
+        "sha256": "ec357aceaa41799f54403ed0ba40de27f4a96874aed78efbf86cd85b18448277"
+      },
+      {
+        "version": "047",
+        "path": "business_api/sql/047_mutation_batches.sql",
+        "sha256": "c4a9b762a5202300e10448308c9109ac9a81f403745b1f23c10496d38f76df24"
+      },
+      {
+        "version": "048",
+        "path": "business_api/sql/048_project_analysis_outputs.sql",
+        "sha256": "a55bb00453496cddee2e86f602cfb509d33419230b699ce3448be9954b1fb94f"
+      },
+      {
+        "version": "049",
+        "path": "business_api/sql/049_ledger_comparison_generation.sql",
+        "sha256": "0e7bf5e0d44369a28fe16f0d4aaa83e61886b67e4c0fc7af8a9e6650b63f2e44"
+      },
+      {
+        "version": "050",
+        "path": "business_api/sql/050_committed_event_delivery.sql",
+        "sha256": "fcf357539d11d10172f12c8bdfffcaf8185d7cca63ec5159088b3d3ce04d2a31"
+      },
+      {
+        "version": "051",
+        "path": "business_api/sql/051_project_runtime_snapshots.sql",
+        "sha256": "fabcaf8ddf96167b835e9fbe83736f2ff480cd953dd0601ecbae69ec59305af7"
+      },
+      {
+        "version": "052",
+        "path": "business_api/sql/052_project_runtime_transfer.sql",
+        "sha256": "a81ed4a12825de72ae36c508cf2ab24f2269741c582514951a8c76e16a7ea2de"
+      },
+      {
+        "version": "053",
+        "path": "business_api/sql/053_runtime_query_transfers.sql",
+        "sha256": "dee4ec0b8f5591911df19d7a47b11a7672fe22dfd19563c2c5471f5961c676f3"
+      },
+      {
+        "version": "054",
+        "path": "business_api/sql/054_supplier_scope_codes.sql",
+        "sha256": "f66bd2f3a8f4161b1553c82dd1a64ba26d0f8ce863ded784f5dcbb637305f79b"
+      },
+      {
+        "version": "055",
+        "path": "business_api/sql/055_supplier_recognition_upgrade.sql",
+        "sha256": "ea623788fd4715fc764551d7381a16fcdf33ee2224553ff93ded603d085ea5f0"
+      },
+      {
+        "version": "056",
+        "path": "business_api/sql/056_retire_worker_roster.sql",
+        "sha256": "5589a13673602c4533699e7f42cc5ba2d552e1c59f9a6c9b19f2354044d4142b"
+      },
+      {
+        "version": "057",
+        "path": "business_api/sql/057_dependency_scopes.sql",
+        "sha256": "44dc88b5f88b5c90dcfb5e5542e63789f0eb2d3d5c9a467a18930e01dcc6c119"
+      },
+      {
+        "version": "058",
+        "path": "business_api/sql/058_project_fact_coverage.sql",
+        "sha256": "2f954f7196dd07f8ecdbe6958024346a7063f22457cf0e2c3e76503aed0e6c67"
+      },
+      {
+        "version": "059",
+        "path": "business_api/sql/059_project_financial_input_seals.sql",
+        "sha256": "6fa0bc07b7cf8d55c1f395d5464423c7f28925e7d64eb2aefaa99f8fb51c719e"
+      },
+      {
+        "version": "060",
+        "path": "business_api/sql/060_leaf_cell_overrides.sql",
+        "sha256": "052828e9dc9c928747699a1bfe44d0c3d31db20d47cb4f270502e2469606782d"
+      },
+      {
+        "version": "061",
+        "path": "business_api/sql/061_flow_leaf_financial_fingerprints.sql",
+        "sha256": "6df69574e39250805b8285a50564341577039e1a4bf04b9405e34982397850fc"
+      },
+      {
+        "version": "062",
+        "path": "business_api/sql/062_flow_leaf_financial_outputs.sql",
+        "sha256": "b210726758022fb0b84a8846c244a9a63a3398bd61d6f41bb40b792a80695e7b"
+      },
+      {
+        "version": "063",
+        "path": "business_api/sql/063_source_content_fingerprints.sql",
+        "sha256": "305bf6285480e00da9b06e04fa66a37e5123f478db112e532bb20c9ceecf0343"
+      },
+      {
+        "version": "064",
+        "path": "business_api/sql/064_source_manifest_hash_schema.sql",
+        "sha256": "18074b4542d3f99d763e26650bb20b78467e41bd77b0850b1f386ad22f0b751a"
+      },
+      {
+        "version": "065",
+        "path": "business_api/sql/065_project_runtime_canonical_payload.sql",
+        "sha256": "e1b0480cc077f2992e51e98c2b8c25d9bd1fa59dea7b25490405d0dd9a1d4967"
+      },
+      {
+        "version": "066",
+        "path": "business_api/sql/066_project_financial_versions.sql",
+        "sha256": "41f1a3ef576417b74db9264641bd5f97fe2526d385a5206c3f28b50b1a779aa0"
+      },
+      {
+        "version": "067",
+        "path": "business_api/sql/067_project_financial_read_views.sql",
+        "sha256": "1539ed1f7fcc4151a6cf8e5394ef490f4824b746c00aecc32855ed1bccf67d01"
+      },
+      {
+        "version": "068",
+        "path": "business_api/sql/068_financial_publication_seals.sql",
+        "sha256": "a667fbaccdd217fa58e82430ea2e5c3321d1484cad0d6660b21c591dc56c44ca"
+      },
+      {
+        "version": "069",
+        "path": "business_api/sql/069_financial_publication_notes.sql",
+        "sha256": "657c149c0da7367fbd19e742107b4e7fde26cf90b74b8488ba71f7e6b6bddd44"
+      },
+      {
+        "version": "070",
+        "path": "business_api/sql/070_financial_reference_roots.sql",
+        "sha256": "ca42ca9bd80d2e55cfddac800c58df96f38d7ebf8e329d96fc0350546a40e77f"
+      },
+      {
+        "version": "071",
+        "path": "business_api/sql/071_event_scope_predecessors.sql",
+        "sha256": "9501a2a58b03efb372a5cd6e7738b8084b12667ce8147c6a00efad2eafcb56c1"
+      },
+      {
+        "version": "072",
+        "path": "business_api/sql/072_project_content_indexes.sql",
+        "sha256": "a47756ed0d7e33dbb3983ffb2a39149eabf0e174f189b728ca1b73a25f90b032"
+      },
+      {
+        "version": "073",
+        "path": "business_api/sql/073_project_content_delta_sequence.sql",
+        "sha256": "906a717d3dbf8dc7345959be64b6f019f9a2857b1a228dfd7ed88f0b4bc9a199"
+      },
+      {
+        "version": "074",
+        "path": "business_api/sql/074_project_content_root_v2.sql",
+        "sha256": "d5ad3977410f495ffbe5d16a5f42a3f46e2464e1097c17e9bed715e171d68d83"
+      },
+      {
+        "version": "075",
+        "path": "business_api/sql/075_project_content_edit_metadata.sql",
+        "sha256": "78ffdfc7fb87be75d4e5193637095b01bd76f88e5e70af0a2ff525439ceedeb9"
+      },
+      {
+        "version": "076",
+        "path": "business_api/sql/076_project_display_packet_identity.sql",
+        "sha256": "a0e5d767c757715c0e94eff67e0419fb6003ab1aec4d088fbf46e2b0309a0852"
+      },
+      {
+        "version": "077",
+        "path": "business_api/sql/077_source_job_record_lookup.sql",
+        "sha256": "77a5f7c345112e84ddf242a9f3a0f7b1e51338288e39952c661a2db75d3142ad"
+      },
+      {
+        "version": "078",
+        "path": "business_api/sql/078_flow_content_indexes.sql",
+        "sha256": "94ac67a32443592d2746c1f50a2758b5d3c4a9efd990f9f19d61b90757b03bc2"
+      },
+      {
+        "version": "079",
+        "path": "business_api/sql/079_flow_snapshot_headers.sql",
+        "sha256": "c10389bfef11eb80ed0f678756e1a1d5b4ad3517b9a6697eb500a53b094b2230"
+      },
+      {
+        "version": "080",
+        "path": "business_api/sql/080_flow_edit_context.sql",
+        "sha256": "a6bba3f1ceb9070cc68a682a51389553177c022bf56b9c15f71a50bedfe3d023"
+      },
+      {
+        "version": "081",
+        "path": "business_api/sql/081_flow_adjustment_lookup.sql",
+        "sha256": "d41964f2ce8d6861016e46106e9da03d889e5da4815ab1f8a35b6fce559669de"
+      },
+      {
+        "version": "082",
+        "path": "business_api/sql/082_contract_vendor_name_lookup.sql",
+        "sha256": "4e6ea5ae9230bab3d1db7d6a394d50a5ccd4ae034c7ba253bbe491105d299842"
+      },
+      {
+        "version": "083",
+        "path": "business_api/sql/083_flow_data_input_fence.sql",
+        "sha256": "80b9142563ea3fdbecd870c769b96a0b47951e191065f537d0c238e9a5ee0e6f"
+      },
+      {
+        "version": "084",
+        "path": "business_api/sql/084_source_flow_preparations.sql",
+        "sha256": "f6f7d36d4eddb13ae4812e63add7f921e73571db13fca33594ed3b68989d767e"
+      },
+      {
+        "version": "085",
+        "path": "business_api/sql/085_source_fingerprint_input_versions.sql",
+        "sha256": "fd9eb7560aa3143633f663a7397a8a8e56729cb0f8780274a99e12b7e4e07221"
+      },
+      {
+        "version": "086",
+        "path": "business_api/sql/086_flow_digest_check_cost.sql",
+        "sha256": "d2930b230abc0465f680d7473859e872735bd9b8a8cd958b11b58aa421586467"
+      }
+    ],
+    "project_artifacts": [
+      {
+        "path": "admin_service/schema.sql",
+        "sha256": "fcaa72ab8122e49753ad745c557bd1a0b3248c2bdd065e2349a749b13e2647f9"
+      },
+      {
+        "path": "business_api/sql/032_runtime_role_acl_closure.sql",
+        "sha256": "db626a8d3332f2f7cf3163beaee0c3927634d98536f581af533febe041b59661"
+      },
+      {
+        "path": "admin_service/ai_gateway_role.sql",
+        "sha256": "eefe49df8ab89a9bfb97808bbbf27b53c1e116cebad7fc06ef1c372de2f58539"
+      },
+      {
+        "path": "business_api/docker-compose.snippet.yml",
+        "sha256": "d6bfb7f3452967d2bb4315a1186b534fbf8339fd93863b2831beb0683ac72a47"
+      },
+      {
+        "path": "business_api/kong-route.snippet.yml",
+        "sha256": "237bc26936f3759bb3fe401286d13044fe4d88de4628a407660d41e5951d9feb"
+      },
+      {
+        "path": "admin_service/docker-compose.snippet.yml",
+        "sha256": "6985d6594a51c3bec551409cc15c45219ea97e5f9bf7fac7b986e7f4507ccb8e"
+      },
+      {
+        "path": "admin_service/kong-route.snippet.yml",
+        "sha256": "7f160646dde1cbfde847c78b473867ed3476e0d826e7001399f2a59d27a185d1"
+      },
+      {
+        "path": "ai_gateway/config.py",
+        "sha256": "01e4cd561bda7bc1b05d59a3c04f42e0ff453757e763a539673827b49e8197e5"
+      },
+      {
+        "path": "ai_gateway/store.py",
+        "sha256": "7b020477470d188ed7eadafa319af8f9622815b7f9bbdaf43df5da0f0efff790"
+      },
+      {
+        "path": "scripts/phase9_local_dump_restore.py",
+        "sha256": "813863e7b6cc9c4f1eca8f5200438ea652ab88b7e7ef41ae70407fddbdce33d7"
+      },
+      {
+        "path": "scripts/staging_restore_binding.py",
+        "sha256": "2b3f6c03303ce9ce0417bc54c0424d0688be490efd8bb82a8a22b63eb882cc3d"
+      },
+      {
+        "path": "business_api/Dockerfile",
+        "sha256": "3a1e87636ed30b3889cba8f233d1f6ab01cfc981ae8767134aa6c0582eb38bf1"
+      },
+      {
+        "path": "admin_service/Dockerfile",
+        "sha256": "074014d184cf423bf53bb64ff9ec06f347b7b6c94ec5891f9c2cba7bf8d331e6"
+      },
+      {
+        "path": "ai_gateway/Dockerfile",
+        "sha256": "872a293bea579c26df1d2fc3000cfb691d09da97cc4ad895f6aeab70dc2efe4a"
+      },
+      {
+        "path": "scripts/phase9_shadow_gate.py",
+        "sha256": "6cdae8bcf8624a898a5f6332ee3d8afbd9197aae58b832df09e577938eac8b4b"
+      }
+    ],
+    "empty_bootstrap_complete": false,
+    "baseline_required_input": "schema_baseline",
+    "synthetic_fixture_is_production_baseline": false,
+    "raw_ai_role_sql_executable": false,
+    "ledger_policy": "Exact recorded SHA and reviewed pending versions only; mismatch fails. Existing modified/deployed migrations are not overwritten.",
+    "retained_engine": "scripts/phase9_shadow_gate.py (checksum-bound013..086 against established baseline)",
+    "role_verification": "Global role attributes/membership and negative permission readback independently required; existing ai_gw role file does not tighten/verify existing-role privilege flags."
+  },
+  "backup_restore": {
+    "scope_required_input": "database_scope",
+    "binding_required_input": "backup_restore_binding",
+    "restore_executor_owner": "database/backup owner; least-privilege application credentials never act as restore executor",
+    "coverage": [
+      "application postgres: domain/business/admin/auth schema+ledger+RLS/default ACLs",
+      "_supabase: _supavisor metadata and tenants; other databases discovered from source inventory",
+      "global roles/memberships/ownership/credential references outside single-database pg_dump",
+      "PGDATA and /etc/postgresql-custom pgsodium config/key custody",
+      "Kong/pooler/service config, existing TLS/key references and any discovered extra files/mounts",
+      "ai_gateway five tables: usage_daily,result_cache,user_quota,runtime_config,provider_secrets; secret contents never read/exported by validator"
+    ],
+    "recovery_order": [
+      "approved isolated target and independent backup readback",
+      "compatible image/config/key custody",
+      "roles and complete database scope restore",
+      "migration ledger/schema/owner/ACL/RLS comparison",
+      "auth and pooler metadata readiness",
+      "API and worker actual readback",
+      "only approved retention scheduling"
+    ],
+    "cleanup_owner": "Owned disposable target only with identity/readback; source data/keys/backups and unowned volumes are never deletion targets"
+  },
+  "out_of_scope_services": [
+    "Studio/realtime/storage/functions/meta/analytics are not asserted absent in production; discover whether active and extend inventory before parity"
+  ],
+  "no_effects": [
+    "no deployment/rendering",
+    "no environment/secrets reading",
+    "no registry acquisition",
+    "no production connection",
+    "no Docker/CI execution",
+    "no security/trust/settings changes",
+    "no resource provisioning"
+  ],
+  "synthetic_development": {
+    "name": "official-gotrue-component",
+    "owner_form_fields": 0,
+    "execution_supported": false,
+    "qualification_scope": "Official upstream release binary + ordinary cached PG15.8 component; not Docker image, full stack or production parity",
+    "provider": {
+      "mode": "official-release-artifact",
+      "tag": "v2.189.0",
+      "source_commit": "4fa66ba71d8c55b5c95cd5635766ed8bbae6d96a",
+      "url": "https://github.com/supabase/auth/releases/download/v2.189.0/auth-v2.189.0-x86.tar.gz",
+      "archive_sha256": "5d077774a7e0614d39d17e67b31dc4e39895af9b20fd42a282c97b8f4d4b1db4",
+      "binary_sha256": "1771cbeb74f247b614b8aba0f1a5dfb603cfe0877e42c0af806868921954272c",
+      "embedded_go_toolchain": "go1.25.8",
+      "migrations": 69,
+      "container_image_identity": null
+    },
+    "postgres": {
+      "mode": "ordinary-cached-image",
+      "image_id": "sha256:f5d14bcd5e0c590ecdb08b07284fb9470d3b94df5ee55da61964c3e88068fd1d",
+      "server_version_num": 150008,
+      "transport": "exact owned internal bridge endpoint, no published PG ports; refuse inherited libpq routing"
+    },
+    "fixed_parameters": {
+      "db_image": "registry-1.docker.io/library/postgres@sha256:2c0d947901cfeaee8121e4f2f60fc55a4d1d6835708a21c9c70fec8eaf3f3dcb",
+      "db_command": {
+        "entrypoint": "cached image default",
+        "override": []
+      },
+      "db_postgres_db": "costflow_shadow",
+      "db_postgres_user": "postgres",
+      "db_pgport": "5432",
+      "db_jwt_exp": "900",
+      "db_resources": {
+        "cpus": 1,
+        "memory_mib": 768,
+        "pids": 128,
+        "restart": "no",
+        "persistent_volumes": false,
+        "pgdata_tmpfs_mib": 512
+      },
+      "auth_gotrue_api_host": "127.0.0.1",
+      "auth_gotrue_disable_signup": "true",
+      "auth_gotrue_jwt_admin_roles": "service_role",
+      "auth_gotrue_jwt_aud": "authenticated",
+      "auth_gotrue_jwt_default_group_name": "authenticated",
+      "auth_gotrue_jwt_exp": "900",
+      "auth_gotrue_external_email_enabled": "true",
+      "auth_gotrue_mailer_autoconfirm": "true",
+      "auth_resources": {
+        "cpu_seconds": 90,
+        "address_space_mib": 2048,
+        "nofile": 256,
+        "gomaxprocs": 1,
+        "gomemlimit_mib": 128,
+        "max_pool": 2,
+        "max_idle_pool": 1
+      },
+      "existing_resource_budget": {
+        "max_incremental_usd": 0,
+        "new_hosts": 0,
+        "new_services": 0,
+        "max_wall_seconds": 300
+      }
+    },
+    "generate_at_run": {
+      "db_postgres_password": "run_random_password",
+      "auth_gotrue_db_database_url": "owned_private_pg_uri",
+      "auth_gotrue_jwt_secret": "run_random_hs256_secret",
+      "auth_gotrue_api_port": "reserve_loopback_port",
+      "auth_api_external_url": "allocated_provider_loopback_url",
+      "auth_gotrue_site_url": "allocated_provider_loopback_url",
+      "auth_gotrue_jwt_issuer": "allocated_provider_loopback_url",
+      "auth_gotrue_uri_allow_list": "allocated_provider_loopback_url",
+      "auth_command": "verified_official_artifact_path",
+      "network_and_bindings": "owned_internal_bridge_and_loopback_provider",
+      "db_effective_environment": "fixed_db_settings_plus_ram_secrets",
+      "auth_effective_environment": "fixed_provider_settings_plus_ram_secrets",
+      "schema_baseline": "fresh_owned_auth_schema_role_search_path_pgcrypto",
+      "image_provenance": "cached_pg_inspect_and_official_asset_sha256",
+      "application_readiness": "actual_component_protocol_and_verified_cleanup"
+    },
+    "not_applicable_parameters": [
+      "admin_service_admin_api_enable_docs",
+      "admin_service_admin_user_ids",
+      "admin_service_allow_public_account_requests",
+      "admin_service_command",
+      "admin_service_effective_environment",
+      "admin_service_image",
+      "admin_service_internal_email_domain",
+      "admin_service_resources",
+      "admin_service_service_role_key",
+      "admin_service_supabase_url",
+      "ai_gateway_admin_user_ids",
+      "ai_gateway_ai_gw_dsn",
+      "ai_gateway_chat_providers",
+      "ai_gateway_command",
+      "ai_gateway_deepseek_api_key",
+      "ai_gateway_effective_environment",
+      "ai_gateway_gotrue_url",
+      "ai_gateway_image",
+      "ai_gateway_limit_chat",
+      "ai_gateway_limit_vision",
+      "ai_gateway_resources",
+      "ai_gateway_supabase_anon_key",
+      "ai_gateway_translate_providers",
+      "ai_gateway_tz_offset_hours",
+      "ai_gateway_vision_providers",
+      "ai_gateway_zhipu_api_key",
+      "auth_gotrue_smtp_host",
+      "auth_gotrue_smtp_pass",
+      "auth_gotrue_smtp_port",
+      "auth_gotrue_smtp_user",
+      "auth_image",
+      "backup_restore_binding",
+      "business_api_audit_retention_days",
+      "business_api_business_api_environment",
+      "business_api_business_api_postgres_async_pool_max_size",
+      "business_api_business_api_postgres_async_pool_min_size",
+      "business_api_business_api_postgres_async_pool_timeout_seconds",
+      "business_api_business_api_trusted_proxy_ips",
+      "business_api_business_db_dsn",
+      "business_api_business_project_publication_mode",
+      "business_api_business_scalar_edit_mode",
+      "business_api_command",
+      "business_api_diagnostics_retention_days",
+      "business_api_effective_environment",
+      "business_api_image",
+      "business_api_min_client_version",
+      "business_api_resources",
+      "business_api_supabase_anon_key",
+      "business_api_supabase_url",
+      "database_scope",
+      "diagnostics_retention_command",
+      "diagnostics_retention_effective_environment",
+      "diagnostics_retention_phase9_prod_db_dsn",
+      "diagnostics_retention_resources",
+      "existing_tls_material_path",
+      "kong_command",
+      "kong_config_path",
+      "kong_effective_environment",
+      "kong_image",
+      "kong_kong_admin_listen",
+      "kong_kong_database",
+      "kong_kong_declarative_config",
+      "kong_kong_plugins",
+      "kong_kong_proxy_listen",
+      "kong_kong_router_flavor",
+      "kong_kong_ssl_cert",
+      "kong_kong_ssl_cert_key",
+      "kong_resources",
+      "kong_supabase_anon_key",
+      "kong_supabase_service_key",
+      "pgdata_path",
+      "pooler_config_path",
+      "postgres_bootstrap_config",
+      "postgres_custom_config_path",
+      "projection_job_executor_business_api_postgres_async_pool_max_size",
+      "projection_job_executor_business_db_dsn",
+      "projection_job_executor_business_project_publication_mode",
+      "projection_job_executor_business_scalar_edit_mode",
+      "projection_job_executor_command",
+      "projection_job_executor_effective_environment",
+      "projection_job_executor_resources",
+      "rest_command",
+      "rest_effective_environment",
+      "rest_image",
+      "rest_pgrst_admin_server_host",
+      "rest_pgrst_admin_server_port",
+      "rest_pgrst_app_settings_jwt_exp",
+      "rest_pgrst_db_anon_role",
+      "rest_pgrst_db_extra_search_path",
+      "rest_pgrst_db_max_rows",
+      "rest_pgrst_db_schemas",
+      "rest_pgrst_db_uri",
+      "rest_pgrst_db_use_legacy_gucs",
+      "rest_pgrst_jwt_secret",
+      "rest_resources",
+      "retention_policy",
+      "source_configuration_comparison",
+      "supavisor_api_jwt_secret",
+      "supavisor_cluster_postgres",
+      "supavisor_command",
+      "supavisor_database_url",
+      "supavisor_db_pool_size",
+      "supavisor_effective_environment",
+      "supavisor_erl_aflags",
+      "supavisor_image",
+      "supavisor_metrics_jwt_secret",
+      "supavisor_pooler_default_pool_size",
+      "supavisor_pooler_max_client_conn",
+      "supavisor_pooler_pool_mode",
+      "supavisor_pooler_tenant_id",
+      "supavisor_port",
+      "supavisor_postgres_db",
+      "supavisor_postgres_host",
+      "supavisor_postgres_password",
+      "supavisor_postgres_port",
+      "supavisor_region",
+      "supavisor_resources",
+      "supavisor_secret_key_base",
+      "supavisor_vault_enc_key",
+      "target_approval"
+    ],
+    "disabled_services": [
+      "kong",
+      "rest",
+      "supavisor",
+      "business_api",
+      "admin_service",
+      "ai_gateway",
+      "projection_job_executor",
+      "diagnostics_retention"
+    ],
+    "no_external_calls": [
+      "SMTP",
+      "OAuth",
+      "auth hooks",
+      "AI providers",
+      "production feeds",
+      "production APIs",
+      "Docker Hub"
+    ],
+    "auth_role_contract": {
+      "role": "supabase_auth_admin",
+      "schema_owner": "auth",
+      "search_path": "auth,public",
+      "superuser": false,
+      "createdb": false,
+      "createrole": false,
+      "replication": false,
+      "bypassrls": false
+    },
+    "fresh_run_requirements": [
+      "verified official artifact/version/source-matched migrations",
+      "verified cached image and exact private network/container endpoint",
+      "fresh synthetic DB + fresh result directory",
+      "generated credentials held in memory; owned temporary PG env file deleted",
+      "native provider owned127listener/PID/create-time/nonce/cmdline/resource bounds",
+      "actual login/token/session/refresh/logout SQL readback; exact-ID cleanup and closed listener"
+    ],
+    "exact_container_gate_qualified": false,
+    "full_auth_stack_accepted": false,
+    "production_parity": false
+  },
+  "production_discovery_bundles": {
+    "deployed_configuration": {
+      "purpose": "One sanitized active service/Compose/overlays/image/source/command/effective-setting inventory; no per-field form",
+      "parameters": [
+        "db_image",
+        "db_command",
+        "auth_image",
+        "auth_command",
+        "kong_image",
+        "kong_command",
+        "rest_image",
+        "rest_command",
+        "supavisor_image",
+        "supavisor_command",
+        "business_api_image",
+        "business_api_command",
+        "admin_service_image",
+        "admin_service_command",
+        "ai_gateway_image",
+        "ai_gateway_command",
+        "projection_job_executor_command",
+        "diagnostics_retention_command",
+        "db_postgres_db",
+        "db_postgres_user",
+        "db_pgport",
+        "db_jwt_exp",
+        "postgres_bootstrap_config",
+        "auth_gotrue_api_host",
+        "auth_gotrue_api_port",
+        "auth_api_external_url",
+        "auth_gotrue_site_url",
+        "auth_gotrue_uri_allow_list",
+        "auth_gotrue_disable_signup",
+        "auth_gotrue_jwt_admin_roles",
+        "auth_gotrue_jwt_aud",
+        "auth_gotrue_jwt_default_group_name",
+        "auth_gotrue_jwt_exp",
+        "auth_gotrue_jwt_issuer",
+        "auth_gotrue_external_email_enabled",
+        "auth_gotrue_mailer_autoconfirm",
+        "auth_gotrue_smtp_host",
+        "auth_gotrue_smtp_port",
+        "auth_gotrue_smtp_user",
+        "rest_pgrst_db_schemas",
+        "rest_pgrst_db_anon_role",
+        "rest_pgrst_db_max_rows",
+        "rest_pgrst_db_extra_search_path",
+        "rest_pgrst_admin_server_port",
+        "rest_pgrst_admin_server_host",
+        "rest_pgrst_db_use_legacy_gucs",
+        "rest_pgrst_app_settings_jwt_exp",
+        "supavisor_port",
+        "supavisor_postgres_host",
+        "supavisor_postgres_port",
+        "supavisor_postgres_db",
+        "supavisor_cluster_postgres",
+        "supavisor_region",
+        "supavisor_erl_aflags",
+        "supavisor_pooler_tenant_id",
+        "supavisor_pooler_default_pool_size",
+        "supavisor_pooler_max_client_conn",
+        "supavisor_pooler_pool_mode",
+        "supavisor_db_pool_size",
+        "pooler_config_path",
+        "kong_kong_database",
+        "kong_kong_declarative_config",
+        "kong_kong_router_flavor",
+        "kong_kong_plugins",
+        "kong_kong_proxy_listen",
+        "kong_kong_admin_listen",
+        "kong_kong_ssl_cert",
+        "kong_kong_ssl_cert_key",
+        "kong_config_path",
+        "business_api_supabase_url",
+        "business_api_min_client_version",
+        "business_api_business_api_trusted_proxy_ips",
+        "business_api_business_project_publication_mode",
+        "business_api_business_scalar_edit_mode",
+        "business_api_business_api_postgres_async_pool_min_size",
+        "business_api_business_api_postgres_async_pool_max_size",
+        "business_api_business_api_postgres_async_pool_timeout_seconds",
+        "business_api_diagnostics_retention_days",
+        "business_api_audit_retention_days",
+        "admin_service_supabase_url",
+        "admin_service_admin_user_ids",
+        "admin_service_internal_email_domain",
+        "admin_service_admin_api_enable_docs",
+        "admin_service_allow_public_account_requests",
+        "ai_gateway_gotrue_url",
+        "ai_gateway_admin_user_ids",
+        "ai_gateway_vision_providers",
+        "ai_gateway_chat_providers",
+        "ai_gateway_translate_providers",
+        "ai_gateway_limit_vision",
+        "ai_gateway_limit_chat",
+        "ai_gateway_tz_offset_hours",
+        "projection_job_executor_business_project_publication_mode",
+        "projection_job_executor_business_scalar_edit_mode",
+        "projection_job_executor_business_api_postgres_async_pool_max_size",
+        "image_provenance",
+        "source_configuration_comparison",
+        "business_api_business_api_environment",
+        "db_effective_environment",
+        "auth_effective_environment",
+        "kong_effective_environment",
+        "rest_effective_environment",
+        "supavisor_effective_environment",
+        "business_api_effective_environment",
+        "admin_service_effective_environment",
+        "ai_gateway_effective_environment",
+        "projection_job_executor_effective_environment",
+        "diagnostics_retention_effective_environment"
+      ]
+    },
+    "database_recovery": {
+      "purpose": "One baseline/roles/ledger/DBscope/backupPITR/restore-readback evidence bundle",
+      "parameters": [
+        "database_scope",
+        "schema_baseline",
+        "backup_restore_binding",
+        "application_readiness"
+      ]
+    },
+    "persistence_and_custody": {
+      "purpose": "One private mount/TLS/key/network and credential-reference custody map; no secret values",
+      "parameters": [
+        "db_postgres_password",
+        "pgdata_path",
+        "postgres_custom_config_path",
+        "auth_gotrue_db_database_url",
+        "auth_gotrue_jwt_secret",
+        "auth_gotrue_smtp_pass",
+        "rest_pgrst_db_uri",
+        "rest_pgrst_jwt_secret",
+        "supavisor_postgres_password",
+        "supavisor_database_url",
+        "supavisor_secret_key_base",
+        "supavisor_vault_enc_key",
+        "supavisor_api_jwt_secret",
+        "supavisor_metrics_jwt_secret",
+        "kong_supabase_anon_key",
+        "kong_supabase_service_key",
+        "existing_tls_material_path",
+        "business_api_supabase_anon_key",
+        "business_api_business_db_dsn",
+        "admin_service_service_role_key",
+        "ai_gateway_supabase_anon_key",
+        "ai_gateway_ai_gw_dsn",
+        "ai_gateway_zhipu_api_key",
+        "ai_gateway_deepseek_api_key",
+        "projection_job_executor_business_db_dsn",
+        "diagnostics_retention_phase9_prod_db_dsn",
+        "network_and_bindings"
+      ]
+    },
+    "approved_target_and_policy": {
+      "purpose": "One existing target/resource/recovery/retention approval and measured budget bundle",
+      "parameters": [
+        "db_resources",
+        "auth_resources",
+        "kong_resources",
+        "rest_resources",
+        "supavisor_resources",
+        "business_api_resources",
+        "admin_service_resources",
+        "ai_gateway_resources",
+        "projection_job_executor_resources",
+        "diagnostics_retention_resources",
+        "target_approval",
+        "existing_resource_budget",
+        "retention_policy"
+      ]
+    }
+  }
+}

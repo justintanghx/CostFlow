@@ -1,0 +1,98 @@
+name: Synthetic unsigned Velopack mechanics (disabled)
+'on':
+  push:
+    branches: [cloud/velopack-fixture-activation-v3]
+permissions:
+  contents: read
+concurrency:
+  group: costflow-velopack-fixture-once
+  cancel-in-progress: false
+jobs:
+  velopack_fixture:
+    # Parent reviews quota/scope and immutable pins before the one new-ref push.
+    # Literal false allocates no runner; never change the default branch here.
+    if: >-
+      false && github.repository == 'justintanghx/CostFlow' &&
+      github.event_name == 'push' && github.event.created == true &&
+      github.event.deleted == false && github.event.forced == false &&
+      github.event.before == '0000000000000000000000000000000000000000' &&
+      github.actor == 'justintanghx' && github.triggering_actor == 'justintanghx' &&
+      github.run_attempt == 1 && github.ref == 'refs/heads/cloud/velopack-fixture-activation-v3' &&
+      github.workflow_sha == github.sha && github.event.after == github.sha
+    runs-on: windows-2025
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: fixture-code
+    env:
+      PYTHONUTF8: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+      FROZEN_PROBE_SHA: ''
+      FROZEN_PROBE_TREE: ''
+      FROZEN_APPROVAL_SHA256: ''
+    steps:
+      - name: Reject missing approved allocation pins
+        working-directory: ${{ github.workspace }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($value in @($env:FROZEN_PROBE_SHA, $env:FROZEN_PROBE_TREE)) {
+            if ($value -cnotmatch '^[0-9a-f]{40}$') { throw 'Frozen fixture source required' }
+          }
+          if ($env:FROZEN_APPROVAL_SHA256 -cnotmatch '^[0-9a-f]{64}$') {
+            throw 'Parent-approved zero-spend fixture packet required'
+          }
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: authorization
+          persist-credentials: false
+          sparse-checkout: |
+            .gitattributes
+            scripts/cloud_velopack_fixture_approval.json
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ env.FROZEN_PROBE_SHA }}
+          path: fixture-code
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.13.7'
+      - name: Read-only approval and lock consistency
+        run: |
+          python scripts/cloud_velopack_fixture.py --approval "${{ github.workspace }}/authorization/scripts/cloud_velopack_fixture_approval.json" --approval-sha256 $env:FROZEN_APPROVAL_SHA256
+          exit $LASTEXITCODE
+      - name: Two unsigned packs and one official native patch only
+        run: |
+          python scripts/cloud_velopack_fixture.py --approval "${{ github.workspace }}/authorization/scripts/cloud_velopack_fixture_approval.json" --approval-sha256 $env:FROZEN_APPROVAL_SHA256 --apply
+          exit $LASTEXITCODE
+      - name: Enforce one public receipt and artifact byte cap
+        id: receipt
+        if: always()
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $path = Join-Path $env:RUNNER_TEMP 'costflow-velopack-fixture/public/result.json'
+          if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+            'ready=false' >> $env:GITHUB_OUTPUT
+            exit 0
+          }
+          $items = @(Get-ChildItem -LiteralPath (Split-Path -Parent $path) -Force)
+          if ($items.Count -ne 1 -or (Get-Item -LiteralPath $path).Length -gt 131072) {
+            throw 'Single public receipt artifact cap exceeded'
+          }
+          $result = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
+          if ($result.schema -cne 'costflow.velopack_fixture_result.v1' -or $result.fixture_only -ne $true -or
+              $result.product_release_qualified -ne $false -or $result.signing_performed -ne $false -or
+              $result.trust_store_changed -ne $false -or $result.key_operations_performed -ne $false) {
+            throw 'Fixture scope receipt differs'
+          }
+          'ready=true' >> $env:GITHUB_OUTPUT
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always() && steps.receipt.outputs.ready == 'true'
+        with:
+          name: costflow-velopack-fixture-public
+          path: ${{ runner.temp }}/costflow-velopack-fixture/public/result.json
+          retention-days: 1
+          if-no-files-found: error
+          compression-level: 9

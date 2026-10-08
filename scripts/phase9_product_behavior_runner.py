@@ -58,7 +58,12 @@ RELEASE_VERSION = "2.2.2"
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
-from business_api.performance_evidence_binding import collect_all_readiness  # noqa: E402
+from business_api.performance_evidence_binding import (  # noqa: E402
+    SUPPORTED_RELEASE_VERSIONS,
+    BusinessPerformanceBindingError,
+    collect_all_readiness,
+    load_business_performance_binding,
+)
 from costflow.app.signed_gui_acceptance import (  # noqa: E402
     RAMP_FORMS as SIGNED_GUI_RAMP_FORMS,
 )
@@ -1348,8 +1353,26 @@ def bind_formal_business_evidence(
     gate_path: Path,
     *,
     expected_source: Mapping[str, str],
+    expected_release_version: str = RELEASE_VERSION,
 ) -> tuple[dict[str, str], dict[str, Any]]:
     """Recompute the formal BUSINESS input descriptors and release identity."""
+
+    if expected_release_version not in SUPPORTED_RELEASE_VERSIONS:
+        raise EvidenceError("formal BUSINESS release version is unsupported")
+    if expected_release_version != RELEASE_VERSION:
+        try:
+            formal = load_business_performance_binding(
+                scenario_path,
+                gate_path,
+                expected_release_version=expected_release_version,
+                expected_source=expected_source,
+            )
+        except BusinessPerformanceBindingError as exc:
+            raise EvidenceError(f"formal BUSINESS binding invalid:{exc}") from None
+        return (
+            {field: formal["binding"][field] for field in _FORMAL_RELEASE_FIELDS},
+            formal["business_evidence"],
+        )
 
     scenario, scenario_descriptor = _formal_json_descriptor(
         scenario_path,
@@ -1359,6 +1382,14 @@ def bind_formal_business_evidence(
         gate_path,
         label="formal BUSINESS Gate",
     )
+    if any(
+        item.get("schema") == "costflow.product_business_evidence_binding.v1"
+        or item.get("execution_performed") is False
+        or str(item.get("acceptance_status") or "").casefold() == "unverified"
+        or str(item.get("terminal_status") or "").casefold() == "unverified"
+        for item in (scenario, gate)
+    ):
+        raise EvidenceError("formal BUSINESS evidence is not executed")
     raw_identity = scenario.get("release_identity")
     if not isinstance(raw_identity, Mapping) or not set(_FORMAL_RELEASE_FIELDS).issubset(
         raw_identity
@@ -1444,6 +1475,7 @@ def validate_formal_business_evidence(
     release_binding: Mapping[str, Any],
     business_evidence: Mapping[str, Any],
     expected_source: Mapping[str, str],
+    expected_release_version: str = RELEASE_VERSION,
 ) -> dict[str, str]:
     scenario = business_evidence.get("scenario")
     gate = business_evidence.get("gate")
@@ -1453,10 +1485,35 @@ def validate_formal_business_evidence(
         Path(str(scenario.get("path") or "")),
         Path(str(gate.get("path") or "")),
         expected_source=expected_source,
+        expected_release_version=expected_release_version,
     )
     if dict(release_binding) != identity or dict(business_evidence) != actual:
         raise EvidenceError("formal BUSINESS evidence was not emitted from actual input bytes")
     return identity
+
+
+def prepare_business_evidence_binding(args: argparse.Namespace) -> dict[str, Any]:
+    """Bind supplied evidence without launching a UI, database or performance run."""
+    source = {"commit": args.source_commit, "tree": args.source_tree}
+    if _checkout_binding(ROOT) != source:
+        raise EvidenceError("BUSINESS binding source does not match the actual checkout")
+    _require_clean_checkout(ROOT)
+    identity, evidence = bind_formal_business_evidence(
+        args.business_scenario,
+        args.business_gate,
+        expected_source=source,
+        expected_release_version=args.release_version,
+    )
+    return {
+        "schema": "costflow.product_business_evidence_binding.v1",
+        "release_version": args.release_version,
+        "binding": source,
+        "release_binding": identity,
+        "business_evidence": evidence,
+        "binding_verified": True,
+        "acceptance_status": "unverified",
+        "execution_performed": False,
+    }
 
 
 def _fixture_descriptor(
@@ -2221,6 +2278,13 @@ def _current_source_asset(
 
 
 def collect(args: argparse.Namespace) -> dict[str, Any]:
+    release_version = getattr(args, "release_version", RELEASE_VERSION)
+    if release_version not in SUPPORTED_RELEASE_VERSIONS:
+        raise EvidenceError("candidate release version is unsupported")
+    if release_version != RELEASE_VERSION and (
+        args.kind != "current" or args.phase != "candidate_behavior"
+    ):
+        raise EvidenceError("explicit current release is valid only for candidate collection")
     contract = _json_object(args.contract, label="product behavior contract")
     if contract.get("schema") != CONTRACT_SCHEMA:
         raise EvidenceError(f"contract schema must equal {CONTRACT_SCHEMA}")
@@ -2267,6 +2331,7 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
             args.business_scenario,
             args.business_gate,
             expected_source=source,
+            expected_release_version=release_version,
         )
     else:
         release_binding = {}
@@ -2407,7 +2472,9 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
             _semantic_runtime_contract,
         )
 
-        semantic_runtime_template = _semantic_runtime_contract(runtime_contract_path)
+        semantic_runtime_template = _semantic_runtime_contract(
+            runtime_contract_path, expected_release_version=release_version, expected_source=source,
+        )
         if set(semantic_runtime_template["identities"]) != {
             "account_a",
             "account_b",
@@ -2518,6 +2585,9 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
                     "COSTFLOW_PRODUCT_BEHAVIOR_FIXTURE": str(args.fixture.resolve()),
                     "COSTFLOW_PRODUCT_BEHAVIOR_FIXTURE_SHA256": str(fixture["sha256"]),
                     "COSTFLOW_PRODUCT_BEHAVIOR_EVIDENCE_PHASE": phase,
+                    "COSTFLOW_PRODUCT_BEHAVIOR_RELEASE_VERSION": release_version,
+                    "COSTFLOW_PRODUCT_BEHAVIOR_SOURCE_COMMIT": source["commit"],
+                    "COSTFLOW_PRODUCT_BEHAVIOR_SOURCE_TREE": source["tree"],
                     "COSTFLOW_PRODUCT_BEHAVIOR_RAW_OUTPUT": str(raw_path),
                     **candidate_runtime_tokens,
                     **(
@@ -2688,7 +2758,10 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
                         _semantic_runtime_contract,
                     )
 
-                    _semantic_runtime_contract(runtime_contract_path)
+                    _semantic_runtime_contract(
+                        runtime_contract_path, expected_release_version=release_version,
+                        expected_source=source,
+                    )
                     runtime_contract_descriptor = _formal_file_descriptor(
                         runtime_contract_path,
                         label="performance semantic runtime contract",
@@ -2794,6 +2867,10 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
                     business_env.update(
                         {
                             "BUSINESS_API_ENVIRONMENT": "semantic_terminal",
+                            "COSTFLOW_PRODUCT_BEHAVIOR_EVIDENCE_PHASE": phase,
+                            "COSTFLOW_PRODUCT_BEHAVIOR_RELEASE_VERSION": release_version,
+                            "COSTFLOW_PRODUCT_BEHAVIOR_SOURCE_COMMIT": source["commit"],
+                            "COSTFLOW_PRODUCT_BEHAVIOR_SOURCE_TREE": source["tree"],
                             "COSTFLOW_PRODUCT_BEHAVIOR_RUNTIME_DSN": business_dsn,
                             semantic_runtime_contract_env: str(runtime_contract_path),
                             "COSTFLOW_SEMANTIC_LOOPBACK_WORKERS": str(BUSINESS_WORKER_COUNT),
@@ -3363,7 +3440,7 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
     if phase == "candidate_behavior":
         payload["evidence_type"] = "candidate_behavior"
         payload["source_asset"] = runtime_asset
-        payload["release_version"] = RELEASE_VERSION
+        payload["release_version"] = release_version
         payload["release_binding"] = release_binding
         payload["business_evidence"] = business_evidence
         payload["candidate_runtime_lifecycle"] = candidate_runtime_lifecycle
@@ -3387,7 +3464,20 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     subparsers = parser.add_subparsers(dest="command", required=True)
+    binding_parser = subparsers.add_parser(
+        "bind-business-evidence",
+        help="Rehash full BUSINESS evidence for an explicitly pinned release; execute no gate.",
+    )
+    binding_parser.add_argument("--release-version", choices=SUPPORTED_RELEASE_VERSIONS, required=True)
+    binding_parser.add_argument("--source-commit", required=True)
+    binding_parser.add_argument("--source-tree", required=True)
+    binding_parser.add_argument("--business-scenario", type=Path, required=True)
+    binding_parser.add_argument("--business-gate", type=Path, required=True)
+    binding_parser.add_argument("--output", type=Path, required=True)
     collect_parser = subparsers.add_parser("collect")
+    collect_parser.add_argument(
+        "--release-version", choices=SUPPORTED_RELEASE_VERSIONS, default=RELEASE_VERSION,
+    )
     # The 2.2.0 feature baseline and 2.1.27 recognition observations are
     # immutable reference-only inputs.  This formal collector may execute only
     # the current exact-H application.
@@ -3453,6 +3543,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             prepare_performance_run_plan(args)
         elif args.command == "prepare-candidate-fixture":
             prepare_candidate_fixture(args)
+        elif args.command == "bind-business-evidence":
+            payload = prepare_business_evidence_binding(args)
+            with args.output.open("x", encoding="utf-8") as handle:
+                json.dump(payload, handle, ensure_ascii=False, indent=2, sort_keys=True)
+                handle.write("\n")
         else:
             payload = collect(args)
             with args.output.open("x", encoding="utf-8") as handle:
@@ -3466,6 +3561,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                     if args.command == "prepare-performance-run-plan"
                     else FIXTURE_SCHEMA
                     if args.command == "prepare-candidate-fixture"
+                    else "costflow.product_business_evidence_binding.v1"
+                    if args.command == "bind-business-evidence"
                     else RUNNER_SCHEMA
                 ),
                 "runner_kind": getattr(args, "kind", ""),

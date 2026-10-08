@@ -34,7 +34,9 @@ def _canonical_hash(value: object) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
-def _business_inputs(tmp_path: Path) -> tuple[Path, Path, dict[str, str]]:
+def _business_inputs(
+    tmp_path: Path, *, release_version: str = "2.2.2"
+) -> tuple[Path, Path, dict[str, str]]:
     files: dict[str, Path] = {}
     for name in (
         "canonical_raw",
@@ -60,7 +62,7 @@ def _business_inputs(tmp_path: Path) -> tuple[Path, Path, dict[str, str]]:
         "shm": _descriptor(shm),
     }
     release_identity = {
-        "release_version": "2.2.2",
+        "release_version": release_version,
         "commit": "a" * 40,
         "tree": "b" * 40,
         "source_archive_path": str(files["source_archive"].resolve()),
@@ -192,3 +194,180 @@ def test_business_binding_fails_closed_on_red_drift_or_missing_proof(
 
     with pytest.raises(BusinessPerformanceBindingError, match=error):
         load_business_performance_binding(scenario_path, gate_path)
+
+
+def _current_binding(scenario: Path, gate: Path, **overrides):
+    return load_business_performance_binding(
+        scenario,
+        gate,
+        **{
+            "expected_release_version": "2.4.6",
+            "expected_source": {"commit": "a" * 40, "tree": "b" * 40},
+            **overrides,
+        },
+    )
+
+
+def test_current_version_preserves_all_fields_and_rehashed_producer_files(tmp_path: Path) -> None:
+    scenario, gate, identity = _business_inputs(tmp_path, release_version="2.4.6")
+    result = _current_binding(scenario, gate)
+    assert result["binding"] == identity
+    assert len(result["binding"]) == 11
+    assert len(result["host_validation"]["producer_files"]) == 9
+    with pytest.raises(BusinessPerformanceBindingError, match="business_release_identity_invalid"):
+        load_business_performance_binding(scenario, gate)
+
+
+@pytest.mark.parametrize(
+    ("overrides", "error"),
+    [
+        ({"expected_release_version": "2.4.7"}, "business_release_version_unsupported"),
+        ({"expected_release_version": "2.2.2"}, "business_release_identity_invalid"),
+        ({"expected_source": None}, "business_expected_source_required"),
+        ({"expected_source": {"commit": "a" * 40}}, "business_expected_source_invalid"),
+        ({"expected_source": {"commit": "z" * 40, "tree": "b" * 40}}, "business_expected_source_invalid"),
+        ({"expected_source": {"commit": "9" * 40, "tree": "b" * 40}}, "business_source_identity_mismatch"),
+    ],
+)
+def test_current_version_requires_explicit_supported_version_and_source(
+    tmp_path: Path, overrides: dict, error: str
+) -> None:
+    scenario, gate, _identity = _business_inputs(tmp_path, release_version="2.4.6")
+    with pytest.raises(BusinessPerformanceBindingError, match=error):
+        _current_binding(scenario, gate, **overrides)
+
+
+@pytest.mark.parametrize(
+    "field",
+    ["release_version", "commit", "tree", "source_archive_path", "source_archive_sha256",
+     "migration_ledger_hash", "canonical_snapshot_sha256", "fixture_manifest_sha256",
+     "runtime_manifest_sha256", "oracle_profile_hash", "database_fingerprint"],
+)
+def test_current_version_rejects_each_missing_binding_field(tmp_path: Path, field: str) -> None:
+    scenario, gate, _identity = _business_inputs(tmp_path, release_version="2.4.6")
+    payload = json.loads(scenario.read_text())
+    del payload["release_identity"][field]
+    scenario.write_text(json.dumps(payload))
+    with pytest.raises(BusinessPerformanceBindingError, match="business_release_identity_invalid"):
+        _current_binding(scenario, gate)
+
+
+@pytest.mark.parametrize(
+    "label", ["canonical_raw", "source_archive", "canonical_snapshot", "migration_ledger",
+              "fixture_manifest", "runtime_manifest"]
+)
+def test_current_version_rehashes_every_required_input(tmp_path: Path, label: str) -> None:
+    scenario, gate, _identity = _business_inputs(tmp_path, release_version="2.4.6")
+    payload = json.loads(scenario.read_text())
+    Path(payload["producer_inputs"][label]["path"]).write_bytes(b"changed fixture input")
+    with pytest.raises(BusinessPerformanceBindingError, match=f"producer_file_descriptor_mismatch:{label}"):
+        _current_binding(scenario, gate)
+
+
+@pytest.mark.parametrize("mutation", ["red_gate", "gate_identity", "forged_hash", "missing_input", "oracle_hash"])
+def test_current_version_rejects_red_forged_and_incomplete_evidence(tmp_path: Path, mutation: str) -> None:
+    scenario, gate, _identity = _business_inputs(tmp_path, release_version="2.4.6")
+    payload = json.loads(scenario.read_text())
+    gate_payload = json.loads(gate.read_text())
+    if mutation == "red_gate":
+        gate_payload["leaf_multiset"]["ready"] = False
+    elif mutation == "gate_identity":
+        gate_payload["release_identity"]["tree"] = "9" * 40
+    elif mutation == "forged_hash":
+        payload["release_identity"]["canonical_snapshot_sha256"] = "9" * 64
+        gate_payload["release_identity"] = payload["release_identity"]
+    elif mutation == "missing_input":
+        del payload["producer_inputs"]["fixture_manifest"]
+    else:
+        payload["producer_inputs"]["oracle_profile_hash"] = "9" * 64
+    scenario.write_text(json.dumps(payload))
+    gate.write_text(json.dumps(gate_payload))
+    with pytest.raises(BusinessPerformanceBindingError):
+        _current_binding(scenario, gate)
+
+
+def test_current_product_binding_producer_and_revalidator_do_not_execute_acceptance(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from scripts import phase9_product_behavior_runner as runner
+
+    scenario, gate, identity = _business_inputs(tmp_path, release_version="2.4.6")
+    source = {field: identity[field] for field in ("commit", "tree")}
+    monkeypatch.setattr(runner, "_checkout_binding", lambda _root: source)
+    monkeypatch.setattr(runner, "_require_clean_checkout", lambda _root: None)
+    output = tmp_path / "fixture-binding.json"
+    command = [
+        "bind-business-evidence", "--release-version", "2.4.6",
+        "--source-commit", identity["commit"], "--source-tree", identity["tree"],
+        "--business-scenario", str(scenario), "--business-gate", str(gate), "--output", str(output),
+    ]
+    assert runner.main(command) == 0
+    payload = json.loads(output.read_text())
+    assert payload["schema"] == "costflow.product_business_evidence_binding.v1"
+    assert payload["release_binding"] == identity
+    assert payload["binding"] == source
+    assert payload["binding_verified"] is True
+    assert payload["acceptance_status"] == "unverified"
+    assert payload["execution_performed"] is False
+    assert "ready" not in payload
+    kwargs = {
+        "release_binding": payload["release_binding"],
+        "business_evidence": payload["business_evidence"],
+        "expected_source": {"commit": identity["commit"], "tree": identity["tree"]},
+        "expected_release_version": "2.4.6",
+    }
+    assert runner.validate_formal_business_evidence(**kwargs) == identity
+    before = output.read_bytes()
+    assert runner.main(command) == 1
+    assert output.read_bytes() == before
+    payload["business_evidence"]["scenario"]["sha256"] = "9" * 64
+    with pytest.raises(runner.EvidenceError, match="actual input bytes"):
+        runner.validate_formal_business_evidence(**kwargs)
+    scenario.write_text(scenario.read_text() + "\n")
+    with pytest.raises(runner.EvidenceError, match="actual input bytes"):
+        runner.validate_formal_business_evidence(**{**kwargs, "business_evidence": json.loads(before)["business_evidence"]})
+
+
+def test_current_product_binding_producer_fails_closed_without_passing_receipt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from scripts import phase9_product_behavior_runner as runner
+
+    scenario, gate, identity = _business_inputs(tmp_path, release_version="2.4.6")
+    monkeypatch.setattr(runner, "_checkout_binding", lambda _root: {"commit": "9" * 40, "tree": identity["tree"]})
+    monkeypatch.setattr(runner, "_require_clean_checkout", lambda _root: None)
+    output = tmp_path / "rejected-fixture-binding.json"
+    assert runner.main([
+        "bind-business-evidence", "--release-version", "2.4.6",
+        "--source-commit", "9" * 40, "--source-tree", identity["tree"],
+        "--business-scenario", str(scenario), "--business-gate", str(gate), "--output", str(output),
+    ]) == 1
+    payload = json.loads(output.read_text())
+    assert payload["schema"] == "costflow.product_business_evidence_binding.v1"
+    assert payload["ready"] is False
+    assert "binding_verified" not in payload
+
+
+@pytest.mark.parametrize("mutation", ["checkout_source", "dirty_source"])
+def test_product_binding_producer_rejects_stale_or_dirty_checkout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mutation: str
+) -> None:
+    from argparse import Namespace
+
+    from scripts import phase9_product_behavior_runner as runner
+
+    scenario, gate, identity = _business_inputs(tmp_path, release_version="2.4.6")
+    source = {field: identity[field] for field in ("commit", "tree")}
+    monkeypatch.setattr(runner, "_checkout_binding", lambda _root: source)
+
+    def dirty(_root):
+        raise runner.EvidenceError("checkout is dirty")
+
+    monkeypatch.setattr(runner, "_require_clean_checkout", dirty)
+    args = Namespace(
+        source_commit="9" * 40 if mutation == "checkout_source" else identity["commit"],
+        source_tree=identity["tree"], release_version="2.4.6",
+        business_scenario=scenario, business_gate=gate,
+    )
+    with pytest.raises(runner.EvidenceError, match="actual checkout|dirty"):
+        runner.prepare_business_evidence_binding(args)

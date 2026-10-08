@@ -9,6 +9,8 @@ data, processes, and the single-instance mutex.
 Dry-run is the default.  The sandbox is launched only after the exact apply
 confirmation is supplied.  An injected runner may be used by tests, but its
 evidence is held to the same strict contract as the Windows Sandbox runner.
+The immutable baseline Setup and application must retain the candidate's
+selected signer; a different valid Authenticode signer does not qualify.
 """
 
 from __future__ import annotations
@@ -299,6 +301,71 @@ def build_canary_context(
     return context
 
 
+def plan_prepared_upgrade(assembly: dict[str, Any]) -> dict[str, Any]:
+    """Plan a future current-source fixture; no staging, store or process calls.
+
+    The historical 2.4.5 canary remains frozen. Use the actually retained 2.4.6
+    installer/full package for a greater-version candidate, never a substitute
+    for the unavailable original 2.4.5 installer.
+    """
+    try:
+        from scripts import release_signing_preflight as signing
+        from scripts.cloud_release_assets import known_asset
+        from scripts.release_226_feed import release_versions
+    except ImportError:
+        import release_signing_preflight as signing
+        from cloud_release_assets import known_asset
+        from release_226_feed import release_versions
+    from costflow.services.package_content import package_content_digest
+
+    signing._require(assembly.get("schema") == "costflow.prepared_assembly_readback.v1"
+                     and assembly.get("assembly_bindings_match") is True
+                     and assembly.get("previous_version") == "2.4.6"
+                     and all(assembly.get(key) is False for key in signing._disabled()),
+                     "Disabled assembly readback required")
+    version, previous = release_versions(assembly["source"]["release_version"], "2.4.6")
+    assets = {row["label"]: row for row in assembly["assets"]}
+    signing._require(len(assembly["assets"]) == 7 and set(assets) == release_226_tail._REQUIRED_ASSET_LABELS,
+                     "Complete assembly assets required")
+    for row in assets.values():
+        signing._bound_public_file(row)
+    baseline = assets["baseline_full_nupkg"]
+    retained_full, retained_setup = known_asset(598034912), known_asset(598034903)
+    signing._require(baseline["bytes"] == retained_full["bytes"]
+                     and baseline["sha256"] == retained_full["sha256"],
+                     "Fixture baseline must equal retained immutable v2.4.6 full package")
+    baseline_content = package_content_digest(Path(baseline["path"]))
+    try:
+        baseline_image = _package_executable(baseline)
+        target_image = _package_executable(assets["full_nupkg"])
+    except CanaryError:
+        raise ValueError("Fixture package image readback failed") from None
+    signing._require(target_image != baseline_image, "Upgrade fixture requires changed target image")
+    return {"schema": "costflow.prepared_upgrade_fixture_plan.v1", "ready": False,
+            "source": assembly["source"], "from_version": previous, "to_version": version,
+            "asset_set_sha256": assembly["asset_set_sha256"],
+            "required_baseline_setup": retained_setup, "retained_baseline_full": retained_full,
+            "baseline_content_digest": baseline_content, "baseline_image": baseline_image,
+            "target_content_digest": assembly["full_nupkg"]["content_digest"], "target_image": target_image,
+            "rollback_inputs": {"setup": retained_setup, "full_nupkg": baseline,
+                                "previous_feed": assembly["previous_feed"],
+                                "user_state": "synthetic fixture backup before candidate launch"},
+            "required_approvals": [
+                "exact disposable Windows target and internal-CA trust scope",
+                "native run/cost cap with zero added spend confirmed before activation"],
+            "cases": [
+                {"id": "native_signatures", "check": "Exact selected signer and revocation-valid chain on every application target, Setup and FullSetup; SignTool /pa /all /tw exit 0 and verified RFC3161 SHA-256 timestamps."},
+                {"id": "fresh_setup", "check": "Run the actual candidate Velopack Setup in a fresh isolated target; installed all-member content, image and baked version equal the bound full package."},
+                {"id": "fresh_full_setup", "check": "Run actual FullSetup in a second fresh isolated target; verify its bundled Setup/public CA identity and installed target. Machine Root/TrustedPublisher writes require the explicit trust approval."},
+                {"id": "gui_delta_upgrade", "check": "Install retained 2.4.6 Setup, seed synthetic user state, then use the shipping update UI with a private fixture feed. Observe delta path, target restart/version/content and unchanged user state; manual patch/apply is insufficient."},
+                {"id": "gui_full_fallback", "check": "Reset a separate baseline fixture, make delta unavailable, use the same shipping UI and observe verified full-package fallback. Require target content and unchanged user state."},
+                {"id": "tampered_rejection", "check": "Reset a baseline fixture; offer wrong hashes, truncated packages and wrong target content. Require visible rejection or independently verified full fallback, no unverified apply, and no user-state drift."},
+                {"id": "rollback", "check": "Restore original synthetic user-state backup and original 2.4.6 code using retained genuine Setup/full package in the disposable target. Read back baseline image/content/version and user state. Feed restoration alone is insufficient; production database downgrade compatibility stays open."}],
+            "network_executed": False, "files_staged": False, "processes_launched": False,
+            "trust_store_changed": False, "production_writes": False,
+            "native_install_upgrade_rollback_qualified": False, **signing._disabled()}
+
+
 def _baseline_setup_descriptor(path: Path) -> dict[str, Any]:
     """Bind the immutable published v2.4.5 installer, never a rebuilt setup."""
 
@@ -496,6 +563,7 @@ try {
   $canaryObservations.baseline_setup_signature_message = [string]$setupSignature.StatusMessage
   $canaryObservations.baseline_setup_signer = [string]$setupSignature.SignerCertificate.Thumbprint
   if ($setupSignature.Status -ne 'Valid') { throw 'baseline Setup Authenticode invalid' }
+  if (-not $canaryInput.baseline_only -and $setupSignature.SignerCertificate.Thumbprint -ne [string]$canaryInput.signer_thumbprint) { throw 'baseline Setup signer continuity mismatch' }
   $clientLogRoot = Join-Path $env:APPDATA 'CostFlow'
   $clientUpdateLog = Join-Path $clientLogRoot 'update.log'
   $clientNativeLog = Join-Path $clientLogRoot 'velopack.log'
@@ -542,6 +610,7 @@ try {
   $canaryObservations.baseline_exe_signature = [string]$baselineSignature.Status
   $canaryObservations.baseline_exe_signer = [string]$baselineSignature.SignerCertificate.Thumbprint
   if ($baselineSignature.Status -ne 'Valid') { throw 'baseline executable Authenticode invalid' }
+  if ($baselineSignature.SignerCertificate.Thumbprint -ne $setupSignature.SignerCertificate.Thumbprint) { throw 'baseline executable signer continuity mismatch' }
   $baselineImage = [ordered]@{ path=$appExe; bytes=(Get-Item -LiteralPath $appExe).Length; sha256=(Get-FileHash -LiteralPath $appExe -Algorithm SHA256).Hash.ToLowerInvariant(); authenticode_status=[string]$baselineSignature.Status; signer_thumbprint=[string]$baselineSignature.SignerCertificate.Thumbprint }
   $baselineSetupWitness = [ordered]@{ name=[string]$canaryInput.baseline_setup.name; bytes=[int64]$canaryInput.baseline_setup.bytes; sha256=[string]$canaryInput.baseline_setup.sha256; source_sha256_after=(Get-FileHash -LiteralPath $baselineSetup -Algorithm SHA256).Hash.ToLowerInvariant(); authenticode_status=[string]$setupSignature.Status; signer_thumbprint=[string]$setupSignature.SignerCertificate.Thumbprint }
 
@@ -1072,7 +1141,12 @@ def _validate_shipping_update(
             or setup.get("source_sha256_after") != BASELINE_SETUP_SHA256
             or setup.get("authenticode_status") != "Valid"):
         raise CanaryError("shipping client baseline Setup is not the immutable signed v2.4.5 asset")
-    _require_hex(setup.get("signer_thumbprint"), 40, field="baseline Setup signer")
+    expected_signer = _require_hex(
+        context.get("signer_thumbprint"), 40, field="selected release signer"
+    )
+    setup_signer = _require_hex(setup.get("signer_thumbprint"), 40, field="baseline Setup signer")
+    if setup_signer != expected_signer:
+        raise CanaryError("baseline Setup signer continuity mismatch")
     witness = _mapping(evidence.get("shipping_update"), field="shipping client update")
     if (
         witness.get("entry") != "signed_installed_client_gui"
@@ -1090,7 +1164,9 @@ def _validate_shipping_update(
         )
     ):
         raise CanaryError("shipping client baseline image does not match the signed 2.4.5 package")
-    _require_hex(baseline.get("signer_thumbprint"), 40, field="baseline image signer")
+    baseline_signer = _require_hex(baseline.get("signer_thumbprint"), 40, field="baseline image signer")
+    if baseline_signer != expected_signer:
+        raise CanaryError("baseline image signer continuity mismatch")
     baseline_pid = witness.get("baseline_pid")
     candidate_pid = witness.get("candidate_pid")
     apply_pid = witness.get("apply_pid")
@@ -1269,6 +1345,7 @@ def validate_shipping_canary_receipt(
             "test_root": str(root.resolve()),
             "expected_baseline_image": _package_executable(baseline),
             "packages": packages,
+            "signer_thumbprint": prepared["signer_thumbprint"],
             "feed_url": _public_feed_url(prepared["destination"]),
         })
     except (CanaryError, KeyError, TypeError) as exc:

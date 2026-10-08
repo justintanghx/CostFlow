@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<testsuites tests="2" failures="0" errors="0" skipped="0">
+  <testsuite name="pytest" errors="0" failures="0" skipped="0" tests="2" time="2.488" timestamp="2026-10-01T09:27:21.803986+00:00" hostname="b5c33785ccbf">
+    <testcase classname="tests.test_cloud_view_authority" name="test_refresh_replaces_finished_worker_before_queued_failure[authority-invalidated]" time="0.892" />
+    <testcase classname="tests.test_cloud_view_authority" name="test_refresh_replaces_finished_worker_before_queued_failure[publication-pending]" time="0.460" />
+  </testsuite>
+</testsuites>

@@ -1,0 +1,16 @@
+{
+  "schema": "costflow.historical_phase_repair_independent_review.v1",
+  "reviewer": "/root/windows_unsigned_review",
+  "clear_for": "source preparation only",
+  "runtime_files_sha256": {
+    "scripts/cloud_windows_historical_diagnostic.py": "eb1eec45c3dc3f30c4a90a37695cf7b2dc2d6ca5c95e21122616503903576477",
+    "tests/test_cloud_windows_historical_diagnostic.py": "f196956db3faff2c85a8c2109c35dd10b1b6a9a0d724130db21b4fcca56d593e",
+    "tests/test_cloud_windows_probe_diagnostics.py": "c8a79f568035f1764e3ac33370ac8a34513497548cdb8f8e066b94cfbdc41327",
+    "tests/test_cloud_windows_phase_diagnostics.py": "6f0720915d8882bd0cdf8aeed7bbc8054b14292b1492d7172b34ffbf3bb12640"
+  },
+  "independent_tests_rerun": false,
+  "native_or_ci_executed": false,
+  "findings": "All concrete reported blockers addressed; no remaining concrete blocker/security weakening found",
+  "evidence_reviewed": "357passingJUnit and9official public blob hashes; final358 count adds test-only app.select nonreadiness branch, runtime unchanged after review",
+  "activation_approved": false
+}

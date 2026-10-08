@@ -1,0 +1,1403 @@
+{
+  "schema": "costflow.archival_validation_index.v1",
+  "created_utc": "2026-10-02T02:20:06.374606+00:00",
+  "purpose": "Portable immutable archive of exactly the 62 approved sanitized historical/focused validation records; no new qualification is performed.",
+  "classification": "historical/focused evidence; NOT full A/B/C, Windows GUI/DPAPI/4GB, restore/migration or release acceptance",
+  "archival_base_commit": "3f56904783c5b31a03c83d1b5dfb7c52e0afe73c",
+  "preserved_source_candidate_commit": "bcd839db1f731cc040de7e5794b01a63f6f75cae",
+  "preserved_source_candidate_tree": "fdc93588d7fdf716fbe05bf0945c5a1ea0a8cd41",
+  "source_archive": {
+    "filename": "CostFlow-cloud-chain-checkpoint-20261002-bcd839db-source-and-validation.zip",
+    "sha256": "1592712a265465baf84b75477b3c30b629afae3dde88057b1c1896c1ebd22a7f",
+    "library_file_id": "libfile_1cd60ecf8cf48191b287a8a1a784a95c",
+    "evidence_selection": "all and only the 62 evidence/ members in ARCHIVE_MANIFEST.json"
+  },
+  "evidence_file_count": 62,
+  "evidence_bytes": 6455788,
+  "integrity_policy": "Paths are relative to this directory. Hashes cover exact sanitized archive bytes. Do not rewrite historical payloads, original receipts or results.",
+  "stage_purposes": {
+    "costflow-ab-audit-20261001": "Historical retained A/B/C collection, partition accounting and baseline failure audit; incomplete execution remains incomplete.",
+    "costflow-bundle-profile-20261001": "Historical synthetic DEFAULT bundle profiling and focused guards on Linux; no Windows, GUI, PostgreSQL, 4GB or full performance acceptance.",
+    "costflow-perf-foundation-20261001": "Historical performance-foundation focused guards and synthetic smoke receipts; not full regression acceptance.",
+    "qualification-evidence": "Historical qualification preparation, partitions, focused contracts, baseline failures, signed-GUI adapter unit fixtures and preservation metadata; not real signed/Windows/full release acceptance."
+  },
+  "content_screen": {
+    "private_key_github_token_aws_access_key_markers": 0,
+    "url_userinfo_classification": {
+      "password_absent_literal_test_case": 19,
+      "redacted_userinfo": 33
+    },
+    "url_password_without_redaction_markers": 0,
+    "allowed_record_types": [
+      "json",
+      "xml",
+      "log"
+    ],
+    "approved_redacted_records": {
+      "evidence/qualification-evidence/restore-contracts.xml": {
+        "url_userinfo": 2
+      },
+      "evidence/costflow-ab-audit-20261001/inventory.json": {
+        "url_userinfo": 7
+      }
+    }
+  },
+  "excluded_content": [
+    "all database/WAL/SHM/dump/cache snapshots",
+    "raw .prof profiler binaries and raw workload row results",
+    "credentials, Git config/credential state, private keys, personal browser files",
+    "unrelated workspace files and prior incomplete preservation directories"
+  ],
+  "old_environment_dependency": {
+    "approved_records": "No old-environment dependency for retrieving or hashing these 62 records; every approved byte is present under records/.",
+    "historical_paths": "Absolute workspace paths inside preserved receipts are historical metadata, not fetch locations; use this index to locate archived copies.",
+    "not_transferred": "Database/cache/dump/WAL/SHM snapshots, raw .prof binaries, raw workload row results and unselected evidence mentioned in historical inventories are intentionally absent. Their historic hashes or references do not imply inclusion.",
+    "reproduction": "Replaying tests requires separately provisioned pinned Python/dependencies, applicable PostgreSQL/API and Windows environments, and authorized credentials/resources. Missing legacy tag and real signed/interactive/full-gate acceptance remain unverified; this upload supplies none of those."
+  },
+  "retention_and_cleanup": {
+    "published_archive": "Keep as provenance until an explicit retention decision; append any superseding evidence in a separately approved dated directory rather than replacing these bytes.",
+    "temporary_workspace": "Task worktree and local readback/audit outputs are separate from code and published evidence. Cleanup requires a literal reviewed manifest and authorization; nothing is deleted here.",
+    "repository_policy": "Ordinary transient build/test output normally expires after 7 days; raw release evidence after successor acceptance and no later than 30 days. These selected archival records are historical/focused preservation, not raw release acceptance; do not apply deletion without review."
+  },
+  "records": [
+    {
+      "path": "records/costflow-ab-audit-20261001/accessible-failure-ledger.json",
+      "archive_member": "evidence/costflow-ab-audit-20261001/accessible-failure-ledger.json",
+      "bytes": 29387,
+      "sha256": "111860e93e95121cdb866bc02a790c425a945be5c81eda5c8bb1c23197303c3b",
+      "stage": "costflow-ab-audit-20261001",
+      "purpose": "actual retained qualification evidence; historical scope preserved",
+      "source_candidate_identities": [],
+      "source_candidate_identity_status": "not specified in this file; consult associated stage receipts without assuming current HEAD",
+      "test_scope": "Historical retained A/B/C collection, partition accounting and baseline failure audit; incomplete execution remains incomplete.",
+      "test_status": {
+        "kind": "historical_metadata_or_log",
+        "acceptance": "no acceptance inferred",
+        "recorded_summary": {}
+      },
+      "sanitized_copy_modified_during_this_task": false,
+      "library_archive_redactions": {}
+    },
+    {
+      "path": "records/costflow-ab-audit-20261001/cache-synthetic.xml",
+      "archive_member": "evidence/costflow-ab-audit-20261001/cache-synthetic.xml",
+      "bytes": 1283,
+      "sha256": "fd0ae83b34edd58c70d297a445f07443705e25e2599dfb08b030f97043f39678",
+      "stage": "costflow-ab-audit-20261001",
+      "purpose": "actual retained qualification evidence; historical scope preserved",
+      "source_candidate_identities": [],
+      "source_candidate_identity_status": "not specified in this file; consult associated stage receipts without assuming current HEAD",
+      "test_scope": "Historical retained A/B/C collection, partition accounting and baseline failure audit; incomplete execution remains incomplete.",
+      "test_status": {
+        "kind": "historical_junit",
+        "counts": {
+          "tests": 9,
+          "failures": 0,
+          "errors": 0,
+          "skipped": 0
+        },
+        "acceptance": "counts apply to this recorded selection only; failures/errors/skips preserved"
+      },
+      "sanitized_copy_modified_during_this_task": false,
+      "library_archive_redactions": {}
+    },
+    {
+      "path": "records/costflow-ab-audit-20261001/doctor-final.json",
+      "archive_member": "evidence/costflow-ab-audit-20261001/doctor-final.json",
+      "bytes": 889,
+      "sha256": "5923c8de5e7858e8aecb0e407bf9235152a5e299e8332d155f34e3aee811d3d8",
+      "stage": "costflow-ab-audit-20261001",
+      "purpose": "actual retained qualification evidence; historical scope preserved",
+      "source_candidate_identities": [
+        {
+          "field": "$.head",
+          "commit": "67d1823ed276b56dcd7c85e25e30b25692ed0277"
+        }
+      ],
+      "source_candidate_identity_status": "recorded in payload",
+      "test_scope": "Historical retained A/B/C collection, partition accounting and baseline failure audit; incomplete execution remains incomplete.",
+      "test_status": {
+        "kind": "historical_metadata_or_log",
+        "acceptance": "no acceptance inferred",
+        "recorded_summary": {}
+      },
+      "sanitized_copy_modified_during_this_task": false,
+      "library_archive_redactions": {}
+    },
+    {
+      "path": "records/costflow-ab-audit-20261001/final-preparation-receipt.json",
+      "archive_member": "evidence/costflow-ab-audit-20261001/final-preparation-receipt.json",
+      "bytes": 3777,
+      "sha256": "05cb089215e6a90ce001f450e52b5baa49aa8d7cda0bbcde41b7b97ca82e53b1",
+      "stage": "costflow-ab-audit-20261001",
+      "purpose": "actual retained qualification evidence; historical scope preserved",
+      "source_candidate_identities": [
+        {
+          "field": "$.source_commit",
+          "commit": "67d1823ed276b56dcd7c85e25e30b25692ed0277"
+        },
+        {
+          "field": "$.fresh_source_check.source_commit",
+          "commit": "67d1823ed276b56dcd7c85e25e30b25692ed0277"
+        }
+      ],
+      "source_candidate_identity_status": "recorded in payload",
+      "test_scope": "Focused Linux verification only; not full A/B/C, Windows qualification or fresh dependency reinstall. Some tests overlap.",
+      "test_status": {
+        "kind": "historical_metadata_or_log",
+        "acceptance": "no acceptance inferred",
+        "recorded_summary": {}
+      },
+      "sanitized_copy_modified_during_this_task": false,
+      "library_archive_redactions": {}
+    },
+    {
+      "path": "records/costflow-ab-audit-20261001/fresh-clone-check.json",
+      "archive_member": "evidence/costflow-ab-audit-20261001/fresh-clone-check.json",
+      "bytes": 931,
+      "sha256": "84653ce23154262797192460a4a45bc49c1cc53042b3b0a4f900a85df2bb0cfa",
+      "stage": "costflow-ab-audit-20261001",
+      "purpose": "actual retained qualification evidence; historical scope preserved",
+      "source_candidate_identities": [
+        {
+          "field": "$.source_commit",
+          "commit": "67d1823ed276b56dcd7c85e25e30b25692ed0277"
+        }
+      ],
+      "source_candidate_identity_status": "recorded in payload",
+      "test_scope": "Historical retained A/B/C collection, partition accounting and baseline failure audit; incomplete execution remains incomplete.",
+      "test_status": {
+        "kind": "historical_metadata_or_log",
+        "acceptance": "no acceptance inferred",
+        "recorded_summary": {}
+      },
+      "sanitized_copy_modified_during_this_task": false,
+      "library_archive_redactions": {}
+    },
+    {
+      "path": "records/costflow-ab-audit-20261001/fresh-source-contracts.xml",
+      "archive_member": "evidence/costflow-ab-audit-20261001/fresh-source-contracts.xml",
+      "bytes": 1249,
+      "sha256": "1d2fa6babc7129c85c2ba49a001bd3be238a1af3e6724564f6aa4767a7a837cf",
+      "stage": "costflow-ab-audit-20261001",
+      "purpose": "actual retained qualification evidence; historical scope preserved",
+      "source_candidate_identities": [],
+      "source_candidate_identity_status": "not specified in this file; consult associated stage receipts without assuming current HEAD",
+      "test_scope": "Historical retained A/B/C collection, partition accounting and baseline failure audit; incomplete execution remains incomplete.",
+      "test_status": {
+        "kind": "historical_junit",
+        "counts": {
+          "tests": 6,
+          "failures": 0,
+          "errors": 0,
+          "skipped": 0
+        },
+        "acceptance": "counts apply to this recorded selection only; failures/errors/skips preserved"
+      },
+      "sanitized_copy_modified_during_this_task": false,
+      "library_archive_redactions": {}
+    },
+    {
+      "path": "records/costflow-ab-audit-20261001/inventory.json",
+      "archive_member": "evidence/costflow-ab-audit-20261001/inventory.json",
+      "bytes": 3414294,
+      "sha256": "c123f69f260e9312fb5a1d24318e395d3a6f36e33b76feb97c3f02577487cec5",
+      "stage": "costflow-ab-audit-20261001",
+      "purpose": "actual retained qualification evidence; historical scope preserved",
+      "source_candidate_identities": [
+        {
+          "field": "$.source_commit",
+          "commit": "67d1823ed276b56dcd7c85e25e30b25692ed0277"
+        }
+      ],
+      "source_candidate_identity_status": "recorded in payload",
+      "test_scope": "Historical retained A/B/C collection, partition accounting and baseline failure audit; incomplete execution remains incomplete.",
+      "test_status": {
+        "kind": "historical_metadata_or_log",
+        "acceptance": "no acceptance inferred",
+        "recorded_summary": {
+          "discovered": 8652,
+          "retained": 8650
+        }
+      },
+      "sanitized_copy_modified_during_this_task": false,
+      "library_archive_redactions": {
+        "url_userinfo": 7
+      }
+    },
+    {
+      "path": "records/costflow-ab-audit-20261001/local-contracts.xml",
+      "archive_member": "evidence/costflow-ab-audit-20261001/local-contracts.xml",
+      "bytes": 4666,
+      "sha256": "71eca44d7bc7dc48aef76168184d44751daa4131fb96faf52c39542314596ac8",
+      "stage": "costflow-ab-audit-20261001",
+      "purpose": "actual retained qualification evidence; historical scope preserved",
+      "source_candidate_identities": [],
+      "source_candidate_identity_status": "not specified in this file; consult associated stage receipts without assuming current HEAD",
+      "test_scope": "Historical retained A/B/C collection, partition accounting and baseline failure audit; incomplete execution remains incomplete.",
+      "test_status": {
+        "kind": "historical_junit",
+        "counts": {
+          "tests": 31,
+          "failures": 0,
+          "errors": 0,
+          "skipped": 0
+        },
+        "acceptance": "counts apply to this recorded selection only; failures/errors/skips preserved"
+      },
+      "sanitized_copy_modified_during_this_task": false,
+      "library_archive_redactions": {}
+    },
+    {
+      "path": "records/costflow-ab-audit-20261001/partition-accounting.json",
+      "archive_member": "evidence/costflow-ab-audit-20261001/partition-accounting.json",
+      "bytes": 458,
+      "sha256": "c8d43b2278c0bc4d92c517dedc610d2305267c5ab4e604c6c772004197168fdb",
+      "stage": "costflow-ab-audit-20261001",
+      "purpose": "actual retained qualification evidence; historical scope preserved",
+      "source_candidate_identities": [
+        {
+          "field": "$.source_commit",
+          "commit": "67d1823ed276b56dcd7c85e25e30b25692ed0277"
+        }
+      ],
+      "source_candidate_identity_status": "recorded in payload",
+      "test_scope": "Historical retained A/B/C collection, partition accounting and baseline failure audit; incomplete execution remains incomplete.",
+      "test_status": {
+        "kind": "historical_metadata_or_log",
+        "acceptance": "no acceptance inferred",
+        "recorded_summary": {}
+      },
+      "sanitized_copy_modified_during_this_task": false,
+      "library_archive_redactions": {}
+    },
+    {
+      "path": "records/costflow-ab-audit-20261001/runner-a.log",
+      "archive_member": "evidence/costflow-ab-audit-20261001/runner-a.log",
+      "bytes": 357,
+      "sha256": "24d58d00be84bfd1a511247312297662a3f6979ac900d425f6b0b16b91ef72f5",
+      "stage": "costflow-ab-audit-20261001",
+      "purpose": "actual retained qualification evidence; historical scope preserved",
+      "source_candidate_identities": [],
+      "source_candidate_identity_status": "not specified in this file; consult associated stage receipts without assuming current HEAD",
+      "test_scope": "Historical retained A/B/C collection, partition accounting and baseline failure audit; incomplete execution remains incomplete.",
+      "test_status": {
+        "kind": "historical_metadata_or_log",
+        "acceptance": "no acceptance inferred"
+      },
+      "sanitized_copy_modified_during_this_task": false,
+      "library_archive_redactions": {}
+    },
+    {
+      "path": "records/costflow-ab-audit-20261001/runner-a/lane-a/pytest.junit.xml",
+      "archive_member": "evidence/costflow-ab-audit-20261001/runner-a/lane-a/pytest.junit.xml",
+      "bytes": 377,
+      "sha256": "9bfbdddda527cf8d5df282af909045ae28c8af838bf284436502f9a5fee50c63",
+      "stage": "costflow-ab-audit-20261001",
+      "purpose": "actual retained qualification evidence; historical scope preserved",
+      "source_candidate_identities": [],
+      "source_candidate_identity_status": "not specified in this file; consult associated stage receipts without assuming current HEAD",
+      "test_scope": "Historical retained A/B/C collection, partition accounting and baseline failure audit; incomplete execution remains incomplete.",
+      "test_status": {
+        "kind": "historical_junit",
+        "counts": {
+          "tests": 1,
+          "failures": 0,
+          "errors": 0,
+          "skipped": 0
+        },
+        "acceptance": "counts apply to this recorded selection only; failures/errors/skips preserved"
+      },
+      "sanitized_copy_modified_during_this_task": false,
+      "library_archive_redactions": {}
+    },
+    {
+      "path": "records/costflow-ab-audit-20261001/runner-a/pytest-lanes.json",
+      "archive_member": "evidence/costflow-ab-audit-20261001/runner-a/pytest-lanes.json",
+      "bytes": 1598714,
+      "sha256": "acbac4eb0813e642aa54ae11d71395f1d31a3aa71570977bbf52729f97e82428",
+      "stage": "costflow-ab-audit-20261001",
+      "purpose": "actual retained qualification evidence; historical scope preserved",
+      "source_candidate_identities": [
+        {
+          "field": "$.source_commit",
+          "commit": "c2ed68528498d944b0ec04c1b20ed26f04cb70d3"
+        }
+      ],
+      "source_candidate_identity_status": "recorded in payload",
+      "test_scope": "Historical retained A/B/C collection, partition accounting and baseline failure audit; incomplete execution remains incomplete.",
+      "test_status": {
+        "kind": "historical_metadata_or_log",
+        "acceptance": "no acceptance inferred",
+        "recorded_summary": {}
+      },
+      "sanitized_copy_modified_during_this_task": false,
+      "library_archive_redactions": {}
+    },
+    {
+      "path": "records/costflow-ab-audit-20261001/runner-b/lane-b/pytest.junit.xml",
+      "archive_member": "evidence/costflow-ab-audit-20261001/runner-b/lane-b/pytest.junit.xml",
+      "bytes": 608,
+      "sha256": "dad8e369d59cf2351f7e3896c217f56318d8533b55beefb740660a3aa16787ed",
+      "stage": "costflow-ab-audit-20261001",
+      "purpose": "actual retained qualification evidence; historical scope preserved",
+      "source_candidate_identities": [],
+      "source_candidate_identity_status": "not specified in this file; consult associated stage receipts without assuming current HEAD",
+      "test_scope": "Historical retained A/B/C collection, partition accounting and baseline failure audit; incomplete execution remains incomplete.",
+      "test_status": {
+        "kind": "historical_junit",
+        "counts": {
+          "tests": 2,
+          "failures": 0,
+          "errors": 0,
+          "skipped": 0
+        },
+        "acceptance": "counts apply to this recorded selection only; failures/errors/skips preserved"
+      },
+      "sanitized_copy_modified_during_this_task": false,
+      "library_archive_redactions": {}
+    },
+    {
+      "path": "records/costflow-ab-audit-20261001/runner-b/pytest-lanes.json",
+      "archive_member": "evidence/costflow-ab-audit-20261001/runner-b/pytest-lanes.json",
+      "bytes": 226567,
+      "sha256": "7f1019b0aedbd1bd5f17d82666e2b831a0fe8bcd8c5d3e79fe9053d0b7b8646a",
+      "stage": "costflow-ab-audit-20261001",
+      "purpose": "actual retained qualification evidence; historical scope preserved",
+      "source_candidate_identities": [
+        {
+          "field": "$.source_commit",
+          "commit": "c2ed68528498d944b0ec04c1b20ed26f04cb70d3"
+        }
+      ],
+      "source_candidate_identity_status": "recorded in payload",
+      "test_scope": "Historical retained A/B/C collection, partition accounting and baseline failure audit; incomplete execution remains incomplete.",
+      "test_status": {
+        "kind": "historical_metadata_or_log",
+        "acceptance": "no acceptance inferred",
+        "recorded_summary": {}
+      },
+      "sanitized_copy_modified_during_this_task": false,
+      "library_archive_redactions": {}
+    },
+    {
+      "path": "records/costflow-bundle-profile-20261001/baseline-final-1500/profile.json",
+      "archive_member": "evidence/costflow-bundle-profile-20261001/baseline-final-1500/profile.json",
+      "bytes": 45760,
+      "sha256": "a0990ff6bf5fd4d302da1c3fb60152ce459669d7def61e5a00c41764c1a9ddc1",
+      "stage": "costflow-bundle-profile-20261001",
+      "purpose": "actual retained qualification evidence; historical scope preserved",
+      "source_candidate_identities": [
+        {
+          "field": "$.source_commit",
+          "commit": "a32b1b99c91da55323f38f2711ade2e0c3400616"
+        }
+      ],
+      "source_candidate_identity_status": "recorded in payload",
+      "test_scope": "synthetic representative subset, local Linux; no GUI,4GB,network,PG or container claim",
+      "test_status": {
+        "kind": "historical_metadata_or_log",
+        "acceptance": "no acceptance inferred",
+        "recorded_summary": {}
+      },
+      "sanitized_copy_modified_during_this_task": false,
+      "library_archive_redactions": {}
+    },
+    {
+      "path": "records/costflow-bundle-profile-20261001/bundle-guards.xml",
+      "archive_member": "evidence/costflow-bundle-profile-20261001/bundle-guards.xml",
+      "bytes": 30707,
+      "sha256": "a00b26fe67bf78a9bf05b864821f708fba9ce0c546675ef60495ee2b03afd2fa",
+      "stage": "costflow-bundle-profile-20261001",
+      "purpose": "actual retained qualification evidence; historical scope preserved",
+      "source_candidate_identities": [],
+      "source_candidate_identity_status": "not specified in this file; consult associated stage receipts without assuming current HEAD",
+      "test_scope": "Historical synthetic DEFAULT bundle profiling and focused guards on Linux; no Windows, GUI, PostgreSQL, 4GB or full performance acceptance.",
+      "test_status": {
+        "kind": "historical_junit",
+        "counts": {
+          "tests": 208,
+          "failures": 0,
+          "errors": 0,
+          "skipped": 0
+        },
+        "acceptance": "counts apply to this recorded selection only; failures/errors/skips preserved"
+      },
+      "sanitized_copy_modified_during_this_task": false,
+      "library_archive_redactions": {}
+    },
+    {
+      "path": "records/costflow-bundle-profile-20261001/cloud-plan-stop-checkpoint.json",
+      "archive_member": "evidence/costflow-bundle-profile-20261001/cloud-plan-stop-checkpoint.json",
+      "bytes": 853,
+      "sha256": "c1a7469af0375302db75edef96ff681d9317bc411e547af4a587bd9dd1872a8a",
+      "stage": "costflow-bundle-profile-20261001",
+      "purpose": "actual retained qualification evidence; historical scope preserved",
+      "source_candidate_identities": [
+        {
+          "field": "$.head",
+          "commit": "5aa8328926ce3b1076210d16fbb5e494945e9e4c"
+        }
+      ],
+      "source_candidate_identity_status": "recorded in payload",
+      "test_scope": "Historical synthetic DEFAULT bundle profiling and focused guards on Linux; no Windows, GUI, PostgreSQL, 4GB or full performance acceptance.",
+      "test_status": {
+        "kind": "historical_metadata_or_log",
+        "acceptance": "no acceptance inferred",
+        "recorded_summary": {}
+      },
+      "sanitized_copy_modified_during_this_task": false,
+      "library_archive_redactions": {}
+    },
+    {
+      "path": "records/costflow-bundle-profile-20261001/completion.json",
+      "archive_member": "evidence/costflow-bundle-profile-20261001/completion.json",
+      "bytes": 4851,
+      "sha256": "8c8120bdf17fc691386c2d1e58ebdfda0efb8e9221221a9db572dcc08b462b6c",
+      "stage": "costflow-bundle-profile-20261001",
+      "purpose": "actual retained qualification evidence; historical scope preserved",
+      "source_candidate_identities": [],
+      "source_candidate_identity_status": "not specified in this file; consult associated stage receipts without assuming current HEAD",
+      "test_scope": "Historical synthetic DEFAULT bundle profiling and focused guards on Linux; no Windows, GUI, PostgreSQL, 4GB or full performance acceptance.",
+      "test_status": {
+        "kind": "historical_metadata_or_log",
+        "acceptance": "no acceptance inferred",
+        "recorded_summary": {}
+      },
+      "sanitized_copy_modified_during_this_task": false,
+      "library_archive_redactions": {}
+    },
+    {
+      "path": "records/costflow-bundle-profile-20261001/default-45k/profile.json",
+      "archive_member": "evidence/costflow-bundle-profile-20261001/default-45k/profile.json",
+      "bytes": 28647,
+      "sha256": "0587548e340674ebfbb33ce821757ad9c5e26cbe4ecf2829cba2ffe4f2d27b40",
+      "stage": "costflow-bundle-profile-20261001",
+      "purpose": "actual retained qualification evidence; historical scope preserved",
+      "source_candidate_identities": [
+        {
+          "field": "$.source_commit",
+          "commit": "b3641290c8a0dd895ad40a5d27d52f4f19199131"
+        }
+      ],
+      "source_candidate_identity_status": "recorded in payload",
+      "test_scope": "synthetic representative45000-row corpus or subset, local Linux; no GUI,4GB,network,PG or container claim",
+      "test_status": {
+        "kind": "historical_metadata_or_log",
+        "acceptance": "no acceptance inferred",
+        "recorded_summary": {}
+      },
+      "sanitized_copy_modified_during_this_task": false,
+      "library_archive_redactions": {}
+    },
+    {
+      "path": "records/costflow-bundle-profile-20261001/default-network-local.xml",
+      "archive_member": "evidence/costflow-bundle-profile-20261001/default-network-local.xml",
+      "bytes": 901,
+      "sha256": "ebba77fae3dfbb764c05ae9ac9ffbd7c4e66354d1296cac1b1b43dae5e388cc1",
+      "stage": "costflow-bundle-profile-20261001",
+      "purpose": "actual retained qualification evidence; historical scope preserved",
+      "source_candidate_identities": [],
+      "source_candidate_identity_status": "not specified in this file; consult associated stage receipts without assuming current HEAD",
+      "test_scope": "Historical synthetic DEFAULT bundle profiling and focused guards on Linux; no Windows, GUI, PostgreSQL, 4GB or full performance acceptance.",
+      "test_status": {
+        "kind": "historical_junit",
+        "counts": {
+          "tests": 4,
+          "failures": 0,
+          "errors": 0,
+          "skipped": 0
+        },
+        "acceptance": "counts apply to this recorded selection only; failures/errors/skips preserved"
+      },
+      "sanitized_copy_modified_during_this_task": false,
+      "library_archive_redactions": {}
+    },
+    {
+      "path": "records/costflow-bundle-profile-20261001/final-1500/profile.json",
+      "archive_member": "evidence/costflow-bundle-profile-20261001/final-1500/profile.json",
+      "bytes": 50833,
+      "sha256": "e1342fb0ebf4430a2362ff9b8b1c019d0a2b720cefceb6f42b64cd6141c85731",
+      "stage": "costflow-bundle-profile-20261001",
+      "purpose": "actual retained qualification evidence; historical scope preserved",
+      "source_candidate_identities": [
+        {
+          "field": "$.source_commit",
+          "commit": "a32b1b99c91da55323f38f2711ade2e0c3400616"
+        }
+      ],
+      "source_candidate_identity_status": "recorded in payload",
+      "test_scope": "synthetic representative subset, local Linux; no GUI,4GB,network,PG or container claim",
+      "test_status": {
+        "kind": "historical_metadata_or_log",
+        "acceptance": "no acceptance inferred",
+        "recorded_summary": {}
+      },
+      "sanitized_copy_modified_during_this_task": false,
+      "library_archive_redactions": {}
+    },
+    {
+      "path": "records/costflow-bundle-profile-20261001/final-network-checks.xml",
+      "archive_member": "evidence/costflow-bundle-profile-20261001/final-network-checks.xml",
+      "bytes": 2046,
+      "sha256": "8f52fe86fa7f52a648916b4a08e46e23e202343e3aa5b63aeadbb4839ba4969f",
+      "stage": "costflow-bundle-profile-20261001",
+      "purpose": "actual retained qualification evidence; historical scope preserved",
+      "source_candidate_identities": [],
+      "source_candidate_identity_status": "not specified in this file; consult associated stage receipts without assuming current HEAD",
+      "test_scope": "Historical synthetic DEFAULT bundle profiling and focused guards on Linux; no Windows, GUI, PostgreSQL, 4GB or full performance acceptance.",
+      "test_status": {
+        "kind": "historical_junit",
+        "counts": {
+          "tests": 11,
+          "failures": 0,
+          "errors": 0,
+          "skipped": 0
+        },
+        "acceptance": "counts apply to this recorded selection only; failures/errors/skips preserved"
+      },
+      "sanitized_copy_modified_during_this_task": false,
+      "library_archive_redactions": {}
+    },
+    {
+      "path": "records/costflow-bundle-profile-20261001/owned-fact-45k.json",
+      "archive_member": "evidence/costflow-bundle-profile-20261001/owned-fact-45k.json",
+      "bytes": 3086,
+      "sha256": "6e7d20cc9c1fe080e4f723dc2247d577636c946956215f0a47964e31cfe5c697",
+      "stage": "costflow-bundle-profile-20261001",
+      "purpose": "actual retained qualification evidence; historical scope preserved",
+      "source_candidate_identities": [],
+      "source_candidate_identity_status": "not specified in this file; consult associated stage receipts without assuming current HEAD",
+      "test_scope": "Historical synthetic DEFAULT bundle profiling and focused guards on Linux; no Windows, GUI, PostgreSQL, 4GB or full performance acceptance.",
+      "test_status": {
+        "kind": "historical_metadata_or_log",
+        "acceptance": "no acceptance inferred",
+        "recorded_summary": {}
+      },
+      "sanitized_copy_modified_during_this_task": false,
+      "library_archive_redactions": {}
+    },
+    {
+      "path": "records/costflow-bundle-profile-20261001/owned-fact-negatives.json",
+      "archive_member": "evidence/costflow-bundle-profile-20261001/owned-fact-negatives.json",
+      "bytes": 495,
+      "sha256": "bd5365dcda650cbb682242568f4ca358fec29dd0bd85d29a26b6e22cfa7bd3c3",
+      "stage": "costflow-bundle-profile-20261001",
+      "purpose": "actual retained qualification evidence; historical scope preserved",
+      "source_candidate_identities": [],
+      "source_candidate_identity_status": "not specified in this file; consult associated stage receipts without assuming current HEAD",
+      "test_scope": "Historical synthetic DEFAULT bundle profiling and focused guards on Linux; no Windows, GUI, PostgreSQL, 4GB or full performance acceptance.",
+      "test_status": {
+        "kind": "historical_metadata_or_log",
+        "acceptance": "no acceptance inferred",
+        "recorded_summary": {}
+      },
+      "sanitized_copy_modified_during_this_task": false,
+      "library_archive_redactions": {}
+    },
+    {
+      "path": "records/costflow-bundle-profile-20261001/probe-negative-checks.json",
+      "archive_member": "evidence/costflow-bundle-profile-20261001/probe-negative-checks.json",
+      "bytes": 380,
+      "sha256": "5280b79d47cf1f6d1312e3c54949daaecb12640cf186fc62d1b135a3f70b385d",
+      "stage": "costflow-bundle-profile-20261001",
+      "purpose": "actual retained qualification evidence; historical scope preserved",
+      "source_candidate_identities": [],
+      "source_candidate_identity_status": "not specified in this file; consult associated stage receipts without assuming current HEAD",
+      "test_scope": "Historical synthetic DEFAULT bundle profiling and focused guards on Linux; no Windows, GUI, PostgreSQL, 4GB or full performance acceptance.",
+      "test_status": {
+        "kind": "historical_metadata_or_log",
+        "acceptance": "no acceptance inferred",
+        "recorded_summary": {}
+      },
+      "sanitized_copy_modified_during_this_task": false,
+      "library_archive_redactions": {}
+    },
+    {
+      "path": "records/costflow-perf-foundation-20261001/committed-identity.json",
+      "archive_member": "evidence/costflow-perf-foundation-20261001/committed-identity.json",
+      "bytes": 889,
+      "sha256": "2f67b725abd2f42163200378ccb9080559e725cf5ad315f6ccb851ca95d83b41",
+      "stage": "costflow-perf-foundation-20261001",
+      "purpose": "actual retained qualification evidence; historical scope preserved",
+      "source_candidate_identities": [
+        {
+          "field": "$.head",
+          "commit": "730773aea05d975e23c8375117562f1f321ed5b8"
+        }
+      ],
+      "source_candidate_identity_status": "recorded in payload",
+      "test_scope": "Historical performance-foundation focused guards and synthetic smoke receipts; not full regression acceptance.",
+      "test_status": {
+        "kind": "historical_metadata_or_log",
+        "acceptance": "no acceptance inferred",
+        "recorded_summary": {}
+      },
+      "sanitized_copy_modified_during_this_task": false,
+      "library_archive_redactions": {}
+    },
+    {
+      "path": "records/costflow-perf-foundation-20261001/final-receipt.json",
+      "archive_member": "evidence/costflow-perf-foundation-20261001/final-receipt.json",
+      "bytes": 4388,
+      "sha256": "9e6179fb624e525435253d789facf639bb2ee7c07ff82f239cff7701eff04e6e",
+      "stage": "costflow-perf-foundation-20261001",
+      "purpose": "actual retained qualification evidence; historical scope preserved",
+      "source_candidate_identities": [
+        {
+          "field": "$.head",
+          "commit": "730773aea05d975e23c8375117562f1f321ed5b8"
+        }
+      ],
+      "source_candidate_identity_status": "recorded in payload",
+      "test_scope": "Historical performance-foundation focused guards and synthetic smoke receipts; not full regression acceptance.",
+      "test_status": {
+        "kind": "historical_metadata_or_log",
+        "acceptance": "no acceptance inferred",
+        "recorded_summary": {}
+      },
+      "sanitized_copy_modified_during_this_task": false,
+      "library_archive_redactions": {}
+    },
+    {
+      "path": "records/costflow-perf-foundation-20261001/fresh-checkout-guards.xml",
+      "archive_member": "evidence/costflow-perf-foundation-20261001/fresh-checkout-guards.xml",
+      "bytes": 3467,
+      "sha256": "d02ff5ba178bacc235451584b06822b23c9b20ce7c054633ee629ef2357005b5",
+      "stage": "costflow-perf-foundation-20261001",
+      "purpose": "actual retained qualification evidence; historical scope preserved",
+      "source_candidate_identities": [],
+      "source_candidate_identity_status": "not specified in this file; consult associated stage receipts without assuming current HEAD",
+      "test_scope": "Historical performance-foundation focused guards and synthetic smoke receipts; not full regression acceptance.",
+      "test_status": {
+        "kind": "historical_junit",
+        "counts": {
+          "tests": 23,
+          "failures": 0,
+          "errors": 0,
+          "skipped": 0
+        },
+        "acceptance": "counts apply to this recorded selection only; failures/errors/skips preserved"
+      },
+      "sanitized_copy_modified_during_this_task": false,
+      "library_archive_redactions": {}
+    },
+    {
+      "path": "records/costflow-perf-foundation-20261001/fresh-clone.log",
+      "archive_member": "evidence/costflow-perf-foundation-20261001/fresh-clone.log",
+      "bytes": 78,
+      "sha256": "409ae6e5e360e3e5f06db87075edfa49427c4a12449c1e826532ae3f717dff15",
+      "stage": "costflow-perf-foundation-20261001",
+      "purpose": "actual retained qualification evidence; historical scope preserved",
+      "source_candidate_identities": [],
+      "source_candidate_identity_status": "not specified in this file; consult associated stage receipts without assuming current HEAD",
+      "test_scope": "Historical performance-foundation focused guards and synthetic smoke receipts; not full regression acceptance.",
+      "test_status": {
+        "kind": "historical_metadata_or_log",
+        "acceptance": "no acceptance inferred"
+      },
+      "sanitized_copy_modified_during_this_task": false,
+      "library_archive_redactions": {}
+    },
+    {
+      "path": "records/costflow-perf-foundation-20261001/guards-final.xml",
+      "archive_member": "evidence/costflow-perf-foundation-20261001/guards-final.xml",
+      "bytes": 3467,
+      "sha256": "c562cf7b330a17be7aea6963b09fc38f019ebe12b3cd6b14a739e0fc2c47ae08",
+      "stage": "costflow-perf-foundation-20261001",
+      "purpose": "actual retained qualification evidence; historical scope preserved",
+      "source_candidate_identities": [],
+      "source_candidate_identity_status": "not specified in this file; consult associated stage receipts without assuming current HEAD",
+      "test_scope": "Historical performance-foundation focused guards and synthetic smoke receipts; not full regression acceptance.",
+      "test_status": {
+        "kind": "historical_junit",
+        "counts": {
+          "tests": 23,
+          "failures": 0,
+          "errors": 0,
+          "skipped": 0
+        },
+        "acceptance": "counts apply to this recorded selection only; failures/errors/skips preserved"
+      },
+      "sanitized_copy_modified_during_this_task": false,
+      "library_archive_redactions": {}
+    },
+    {
+      "path": "records/costflow-perf-foundation-20261001/smoke-086.log",
+      "archive_member": "evidence/costflow-perf-foundation-20261001/smoke-086.log",
+      "bytes": 641,
+      "sha256": "ef6413d176c93d2ec62b1928905525b91a4daa39641ff7b17dea72434669207c",
+      "stage": "costflow-perf-foundation-20261001",
+      "purpose": "actual retained qualification evidence; historical scope preserved",
+      "source_candidate_identities": [],
+      "source_candidate_identity_status": "not specified in this file; consult associated stage receipts without assuming current HEAD",
+      "test_scope": "Historical performance-foundation focused guards and synthetic smoke receipts; not full regression acceptance.",
+      "test_status": {
+        "kind": "historical_metadata_or_log",
+        "acceptance": "no acceptance inferred"
+      },
+      "sanitized_copy_modified_during_this_task": false,
+      "library_archive_redactions": {}
+    },
+    {
+      "path": "records/costflow-perf-foundation-20261001/smoke-086/identity.json",
+      "archive_member": "evidence/costflow-perf-foundation-20261001/smoke-086/identity.json",
+      "bytes": 1053,
+      "sha256": "6f3eed70491dcad4f027d72738182ab80dfe9ccd99f002c31e25f0d43e863f81",
+      "stage": "costflow-perf-foundation-20261001",
+      "purpose": "actual retained qualification evidence; historical scope preserved",
+      "source_candidate_identities": [
+        {
+          "field": "$.head",
+          "commit": "8828682c4dae3fe5e969755628ccfd0b459d4369"
+        }
+      ],
+      "source_candidate_identity_status": "recorded in payload",
+      "test_scope": "Historical performance-foundation focused guards and synthetic smoke receipts; not full regression acceptance.",
+      "test_status": {
+        "kind": "historical_metadata_or_log",
+        "acceptance": "no acceptance inferred",
+        "recorded_summary": {}
+      },
+      "sanitized_copy_modified_during_this_task": false,
+      "library_archive_redactions": {}
+    },
+    {
+      "path": "records/costflow-perf-foundation-20261001/smoke-086/junit.xml",
+      "archive_member": "evidence/costflow-perf-foundation-20261001/smoke-086/junit.xml",
+      "bytes": 368,
+      "sha256": "bacc224fd92debd481b6d961444cabd87c964c9f85fff7099c43914d87e92a98",
+      "stage": "costflow-perf-foundation-20261001",
+      "purpose": "actual retained qualification evidence; historical scope preserved",
+      "source_candidate_identities": [],
+      "source_candidate_identity_status": "not specified in this file; consult associated stage receipts without assuming current HEAD",
+      "test_scope": "Historical performance-foundation focused guards and synthetic smoke receipts; not full regression acceptance.",
+      "test_status": {
+        "kind": "historical_junit",
+        "counts": {
+          "tests": 1,
+          "failures": 0,
+          "errors": 0,
+          "skipped": 0
+        },
+        "acceptance": "counts apply to this recorded selection only; failures/errors/skips preserved"
+      },
+      "sanitized_copy_modified_during_this_task": false,
+      "library_archive_redactions": {}
+    },
+    {
+      "path": "records/costflow-perf-foundation-20261001/smoke-utf8.log",
+      "archive_member": "evidence/costflow-perf-foundation-20261001/smoke-utf8.log",
+      "bytes": 641,
+      "sha256": "8b0555621d7b3de19f0e00ad27adfb9f0c79e92f99f9423f41fb58895c8a045d",
+      "stage": "costflow-perf-foundation-20261001",
+      "purpose": "actual retained qualification evidence; historical scope preserved",
+      "source_candidate_identities": [],
+      "source_candidate_identity_status": "not specified in this file; consult associated stage receipts without assuming current HEAD",
+      "test_scope": "Historical performance-foundation focused guards and synthetic smoke receipts; not full regression acceptance.",
+      "test_status": {
+        "kind": "historical_metadata_or_log",
+        "acceptance": "no acceptance inferred"
+      },
+      "sanitized_copy_modified_during_this_task": false,
+      "library_archive_redactions": {}
+    },
+    {
+      "path": "records/costflow-perf-foundation-20261001/smoke-utf8/identity.json",
+      "archive_member": "evidence/costflow-perf-foundation-20261001/smoke-utf8/identity.json",
+      "bytes": 1053,
+      "sha256": "577a303d8bec3c5bf9c57fef704ef84093180b4810d6230edea17645ab5eb892",
+      "stage": "costflow-perf-foundation-20261001",
+      "purpose": "actual retained qualification evidence; historical scope preserved",
+      "source_candidate_identities": [
+        {
+          "field": "$.head",
+          "commit": "8828682c4dae3fe5e969755628ccfd0b459d4369"
+        }
+      ],
+      "source_candidate_identity_status": "recorded in payload",
+      "test_scope": "Historical performance-foundation focused guards and synthetic smoke receipts; not full regression acceptance.",
+      "test_status": {
+        "kind": "historical_metadata_or_log",
+        "acceptance": "no acceptance inferred",
+        "recorded_summary": {}
+      },
+      "sanitized_copy_modified_during_this_task": false,
+      "library_archive_redactions": {}
+    },
+    {
+      "path": "records/costflow-perf-foundation-20261001/smoke-utf8/junit.xml",
+      "archive_member": "evidence/costflow-perf-foundation-20261001/smoke-utf8/junit.xml",
+      "bytes": 368,
+      "sha256": "3bd7f3d9e1da7bd682881dac5c8179a0298e763c0ca8739ed4c1095221b37d21",
+      "stage": "costflow-perf-foundation-20261001",
+      "purpose": "actual retained qualification evidence; historical scope preserved",
+      "source_candidate_identities": [],
+      "source_candidate_identity_status": "not specified in this file; consult associated stage receipts without assuming current HEAD",
+      "test_scope": "Historical performance-foundation focused guards and synthetic smoke receipts; not full regression acceptance.",
+      "test_status": {
+        "kind": "historical_junit",
+        "counts": {
+          "tests": 1,
+          "failures": 0,
+          "errors": 0,
+          "skipped": 0
+        },
+        "acceptance": "counts apply to this recorded selection only; failures/errors/skips preserved"
+      },
+      "sanitized_copy_modified_during_this_task": false,
+      "library_archive_redactions": {}
+    },
+    {
+      "path": "records/qualification-evidence/c-linux/partition.json",
+      "archive_member": "evidence/qualification-evidence/c-linux/partition.json",
+      "bytes": 102468,
+      "sha256": "57070f416c47ab7493819516a111205e3d11281c84579f0be2638882ff6a94e6",
+      "stage": "qualification-evidence",
+      "purpose": "actual retained qualification evidence; historical scope preserved",
+      "source_candidate_identities": [
+        {
+          "field": "$.source_commit",
+          "commit": "5d7f100b0ddc8632d7b65a65cd9472d51eb861f5"
+        }
+      ],
+      "source_candidate_identity_status": "recorded in payload",
+      "test_scope": "Historical qualification preparation, partitions, focused contracts, baseline failures, signed-GUI adapter unit fixtures and preservation metadata; not real signed/Windows/full release acceptance.",
+      "test_status": {
+        "kind": "historical_metadata_or_log",
+        "acceptance": "no acceptance inferred",
+        "recorded_summary": {
+          "passed": false
+        }
+      },
+      "sanitized_copy_modified_during_this_task": false,
+      "library_archive_redactions": {}
+    },
+    {
+      "path": "records/qualification-evidence/c-prerequisites.json",
+      "archive_member": "evidence/qualification-evidence/c-prerequisites.json",
+      "bytes": 541839,
+      "sha256": "34b5190255fed1365725dd33c238adc339bc1c3af74b9221f6747cd3ba6a94f3",
+      "stage": "qualification-evidence",
+      "purpose": "actual retained qualification evidence; historical scope preserved",
+      "source_candidate_identities": [],
+      "source_candidate_identity_status": "not specified in this file; consult associated stage receipts without assuming current HEAD",
+      "test_scope": "Historical qualification preparation, partitions, focused contracts, baseline failures, signed-GUI adapter unit fixtures and preservation metadata; not real signed/Windows/full release acceptance.",
+      "test_status": {
+        "kind": "historical_metadata_or_log",
+        "acceptance": "no acceptance inferred"
+      },
+      "sanitized_copy_modified_during_this_task": false,
+      "library_archive_redactions": {}
+    },
+    {
+      "path": "records/qualification-evidence/c-windows/partition.json",
+      "archive_member": "evidence/qualification-evidence/c-windows/partition.json",
+      "bytes": 199331,
+      "sha256": "a819ec66caa41d8b7e3d762cd28e92d2d0b8c5e60827b4b7e3f566ab412720a2",
+      "stage": "qualification-evidence",
+      "purpose": "actual retained qualification evidence; historical scope preserved",
+      "source_candidate_identities": [
+        {
+          "field": "$.source_commit",
+          "commit": "5d7f100b0ddc8632d7b65a65cd9472d51eb861f5"
+        }
+      ],
+      "source_candidate_identity_status": "recorded in payload",
+      "test_scope": "Historical qualification preparation, partitions, focused contracts, baseline failures, signed-GUI adapter unit fixtures and preservation metadata; not real signed/Windows/full release acceptance.",
+      "test_status": {
+        "kind": "historical_metadata_or_log",
+        "acceptance": "no acceptance inferred",
+        "recorded_summary": {
+          "passed": false
+        }
+      },
+      "sanitized_copy_modified_during_this_task": false,
+      "library_archive_redactions": {}
+    },
+    {
+      "path": "records/qualification-evidence/candidate-producer-compatibility-20261002/focused.xml",
+      "archive_member": "evidence/qualification-evidence/candidate-producer-compatibility-20261002/focused.xml",
+      "bytes": 6028,
+      "sha256": "38666fa81f73b2df3e370eaa7c17cabcc10e2e5dd45338b4185c8c97abe34198",
+      "stage": "qualification-evidence",
+      "purpose": "actual retained qualification evidence; historical scope preserved",
+      "source_candidate_identities": [],
+      "source_candidate_identity_status": "not specified in this file; consult associated stage receipts without assuming current HEAD",
+      "test_scope": "Historical qualification preparation, partitions, focused contracts, baseline failures, signed-GUI adapter unit fixtures and preservation metadata; not real signed/Windows/full release acceptance.",
+      "test_status": {
+        "kind": "historical_junit",
+        "counts": {
+          "tests": 34,
+          "failures": 0,
+          "errors": 0,
+          "skipped": 0
+        },
+        "acceptance": "counts apply to this recorded selection only; failures/errors/skips preserved"
+      },
+      "sanitized_copy_modified_during_this_task": false,
+      "library_archive_redactions": {}
+    },
+    {
+      "path": "records/qualification-evidence/candidate-producer-compatibility-20261002/qualification-result.json",
+      "archive_member": "evidence/qualification-evidence/candidate-producer-compatibility-20261002/qualification-result.json",
+      "bytes": 4884,
+      "sha256": "2c4ea48566008f05b38da37f68268e59e9d3c68f1ca509a52c6fbf480b25f84d",
+      "stage": "qualification-evidence",
+      "purpose": "actual retained qualification evidence; historical scope preserved",
+      "source_candidate_identities": [
+        {
+          "field": "$.commit",
+          "commit": "bcd839db1f731cc040de7e5794b01a63f6f75cae"
+        }
+      ],
+      "source_candidate_identity_status": "recorded in payload",
+      "test_scope": "Bounded release/source selection and evidence revalidation for candidate producer chain; historical 2.2.2 defaults preserved.",
+      "test_status": {
+        "kind": "historical_metadata_or_log",
+        "acceptance": "no acceptance inferred",
+        "recorded_summary": {
+          "test_result": {
+            "tests": 34,
+            "failures": 0,
+            "errors": 0,
+            "skips": 0
+          }
+        }
+      },
+      "sanitized_copy_modified_during_this_task": false,
+      "library_archive_redactions": {}
+    },
+    {
+      "path": "records/qualification-evidence/cloud-preservation-20261002/inventory.json",
+      "archive_member": "evidence/qualification-evidence/cloud-preservation-20261002/inventory.json",
+      "bytes": 70007,
+      "sha256": "c50a5bf75327e551a9ada88243974904e1245495a325a3831da1af1b99313062",
+      "stage": "qualification-evidence",
+      "purpose": "actual retained qualification evidence; historical scope preserved",
+      "source_candidate_identities": [
+        {
+          "field": "$.preserved_head",
+          "commit": "bcd839db1f731cc040de7e5794b01a63f6f75cae"
+        },
+        {
+          "field": "$.remote_provenance.expected_legacy_provenance.commit",
+          "commit": "265c93fef12035a72bce302b5893c74e7985a879"
+        }
+      ],
+      "source_candidate_identity_status": "recorded in payload",
+      "test_scope": "metadata only; no transfer, deletion, or raw data copies",
+      "test_status": {
+        "kind": "historical_metadata_or_log",
+        "acceptance": "no acceptance inferred",
+        "recorded_summary": {}
+      },
+      "sanitized_copy_modified_during_this_task": false,
+      "library_archive_redactions": {}
+    },
+    {
+      "path": "records/qualification-evidence/cloud-preservation-20261002/review-result.json",
+      "archive_member": "evidence/qualification-evidence/cloud-preservation-20261002/review-result.json",
+      "bytes": 3562,
+      "sha256": "72088a26112ec85e9b582b07ec4c4ccd33dec36b2f6fb2f8a58e282959b63616",
+      "stage": "qualification-evidence",
+      "purpose": "actual retained qualification evidence; historical scope preserved",
+      "source_candidate_identities": [
+        {
+          "field": "$.preserved_head",
+          "commit": "23cf4d936ac58aefe215091b19db87d60991eed1"
+        },
+        {
+          "field": "$.remote_lookup.expected_legacy_provenance.commit",
+          "commit": "265c93fef12035a72bce302b5893c74e7985a879"
+        }
+      ],
+      "source_candidate_identity_status": "recorded in payload",
+      "test_scope": "local evidence compatibility only; no business logic changes",
+      "test_status": {
+        "kind": "historical_metadata_or_log",
+        "acceptance": "no acceptance inferred",
+        "recorded_summary": {}
+      },
+      "sanitized_copy_modified_during_this_task": false,
+      "library_archive_redactions": {}
+    },
+    {
+      "path": "records/qualification-evidence/contracts-final.log",
+      "archive_member": "evidence/qualification-evidence/contracts-final.log",
+      "bytes": 110,
+      "sha256": "5932d8c6874c3d6e5b26c3721144c33cb7349ea7f65f9e05ca5e50952e483431",
+      "stage": "qualification-evidence",
+      "purpose": "actual retained qualification evidence; historical scope preserved",
+      "source_candidate_identities": [],
+      "source_candidate_identity_status": "not specified in this file; consult associated stage receipts without assuming current HEAD",
+      "test_scope": "Historical qualification preparation, partitions, focused contracts, baseline failures, signed-GUI adapter unit fixtures and preservation metadata; not real signed/Windows/full release acceptance.",
+      "test_status": {
+        "kind": "historical_metadata_or_log",
+        "acceptance": "no acceptance inferred"
+      },
+      "sanitized_copy_modified_during_this_task": false,
+      "library_archive_redactions": {}
+    },
+    {
+      "path": "records/qualification-evidence/contracts-final.xml",
+      "archive_member": "evidence/qualification-evidence/contracts-final.xml",
+      "bytes": 7058,
+      "sha256": "9ada33aee490d4b9a521f600ed870c8f8481951074e9166595b0cd814d943517",
+      "stage": "qualification-evidence",
+      "purpose": "actual retained qualification evidence; historical scope preserved",
+      "source_candidate_identities": [],
+      "source_candidate_identity_status": "not specified in this file; consult associated stage receipts without assuming current HEAD",
+      "test_scope": "Historical qualification preparation, partitions, focused contracts, baseline failures, signed-GUI adapter unit fixtures and preservation metadata; not real signed/Windows/full release acceptance.",
+      "test_status": {
+        "kind": "historical_junit",
+        "counts": {
+          "tests": 49,
+          "failures": 0,
+          "errors": 0,
+          "skipped": 1
+        },
+        "acceptance": "counts apply to this recorded selection only; failures/errors/skips preserved"
+      },
+      "sanitized_copy_modified_during_this_task": false,
+      "library_archive_redactions": {}
+    },
+    {
+      "path": "records/qualification-evidence/final-receipt.json",
+      "archive_member": "evidence/qualification-evidence/final-receipt.json",
+      "bytes": 1073,
+      "sha256": "8aae675ab380c2ec6fae2c7014169c8771a6a0038a2bdf1ef72a76857db3a755",
+      "stage": "qualification-evidence",
+      "purpose": "actual retained qualification evidence; historical scope preserved",
+      "source_candidate_identities": [],
+      "source_candidate_identity_status": "not specified in this file; consult associated stage receipts without assuming current HEAD",
+      "test_scope": "Historical qualification preparation, partitions, focused contracts, baseline failures, signed-GUI adapter unit fixtures and preservation metadata; not real signed/Windows/full release acceptance.",
+      "test_status": {
+        "kind": "historical_metadata_or_log",
+        "acceptance": "no acceptance inferred",
+        "recorded_summary": {}
+      },
+      "sanitized_copy_modified_during_this_task": false,
+      "library_archive_redactions": {}
+    },
+    {
+      "path": "records/qualification-evidence/followup-contracts.log",
+      "archive_member": "evidence/qualification-evidence/followup-contracts.log",
+      "bytes": 110,
+      "sha256": "8bc504aeb377f47875e898d4e281fafbbd7d525e7df64a416032e27978308966",
+      "stage": "qualification-evidence",
+      "purpose": "actual retained qualification evidence; historical scope preserved",
+      "source_candidate_identities": [],
+      "source_candidate_identity_status": "not specified in this file; consult associated stage receipts without assuming current HEAD",
+      "test_scope": "Historical qualification preparation, partitions, focused contracts, baseline failures, signed-GUI adapter unit fixtures and preservation metadata; not real signed/Windows/full release acceptance.",
+      "test_status": {
+        "kind": "historical_metadata_or_log",
+        "acceptance": "no acceptance inferred"
+      },
+      "sanitized_copy_modified_during_this_task": false,
+      "library_archive_redactions": {}
+    },
+    {
+      "path": "records/qualification-evidence/followup-contracts.xml",
+      "archive_member": "evidence/qualification-evidence/followup-contracts.xml",
+      "bytes": 8074,
+      "sha256": "511df28a8af3a3b847ca39b69fb35d097b722ba409f66f16557eeebdd44e5c31",
+      "stage": "qualification-evidence",
+      "purpose": "actual retained qualification evidence; historical scope preserved",
+      "source_candidate_identities": [],
+      "source_candidate_identity_status": "not specified in this file; consult associated stage receipts without assuming current HEAD",
+      "test_scope": "Historical qualification preparation, partitions, focused contracts, baseline failures, signed-GUI adapter unit fixtures and preservation metadata; not real signed/Windows/full release acceptance.",
+      "test_status": {
+        "kind": "historical_junit",
+        "counts": {
+          "tests": 57,
+          "failures": 0,
+          "errors": 0,
+          "skipped": 1
+        },
+        "acceptance": "counts apply to this recorded selection only; failures/errors/skips preserved"
+      },
+      "sanitized_copy_modified_during_this_task": false,
+      "library_archive_redactions": {}
+    },
+    {
+      "path": "records/qualification-evidence/followup-receipt.json",
+      "archive_member": "evidence/qualification-evidence/followup-receipt.json",
+      "bytes": 1918,
+      "sha256": "198e9e7aa4e0ef033d74694e127e64f7ab71d9076ae49e1e7d975e21c6a22110",
+      "stage": "qualification-evidence",
+      "purpose": "actual retained qualification evidence; historical scope preserved",
+      "source_candidate_identities": [],
+      "source_candidate_identity_status": "not specified in this file; consult associated stage receipts without assuming current HEAD",
+      "test_scope": "Historical qualification preparation, partitions, focused contracts, baseline failures, signed-GUI adapter unit fixtures and preservation metadata; not real signed/Windows/full release acceptance.",
+      "test_status": {
+        "kind": "historical_metadata_or_log",
+        "acceptance": "no acceptance inferred",
+        "recorded_summary": {}
+      },
+      "sanitized_copy_modified_during_this_task": false,
+      "library_archive_redactions": {}
+    },
+    {
+      "path": "records/qualification-evidence/restore-contracts.log",
+      "archive_member": "evidence/qualification-evidence/restore-contracts.log",
+      "bytes": 99,
+      "sha256": "6d86ffd21538b8279a68048f92473bac44e27141fa3c60a6b10c8a2ac7a51fcb",
+      "stage": "qualification-evidence",
+      "purpose": "actual retained qualification evidence; historical scope preserved",
+      "source_candidate_identities": [],
+      "source_candidate_identity_status": "not specified in this file; consult associated stage receipts without assuming current HEAD",
+      "test_scope": "Historical qualification preparation, partitions, focused contracts, baseline failures, signed-GUI adapter unit fixtures and preservation metadata; not real signed/Windows/full release acceptance.",
+      "test_status": {
+        "kind": "historical_metadata_or_log",
+        "acceptance": "no acceptance inferred"
+      },
+      "sanitized_copy_modified_during_this_task": false,
+      "library_archive_redactions": {}
+    },
+    {
+      "path": "records/qualification-evidence/restore-contracts.xml",
+      "archive_member": "evidence/qualification-evidence/restore-contracts.xml",
+      "bytes": 5269,
+      "sha256": "0f5e6f954690e7473bd05d92a149fd0588630354ec0f3aaedd564431aca99132",
+      "stage": "qualification-evidence",
+      "purpose": "actual retained qualification evidence; historical scope preserved",
+      "source_candidate_identities": [],
+      "source_candidate_identity_status": "not specified in this file; consult associated stage receipts without assuming current HEAD",
+      "test_scope": "Historical qualification preparation, partitions, focused contracts, baseline failures, signed-GUI adapter unit fixtures and preservation metadata; not real signed/Windows/full release acceptance.",
+      "test_status": {
+        "kind": "historical_junit",
+        "counts": {
+          "tests": 33,
+          "failures": 0,
+          "errors": 0,
+          "skipped": 0
+        },
+        "acceptance": "counts apply to this recorded selection only; failures/errors/skips preserved"
+      },
+      "sanitized_copy_modified_during_this_task": false,
+      "library_archive_redactions": {
+        "url_userinfo": 2
+      }
+    },
+    {
+      "path": "records/qualification-evidence/retained-ruff.log",
+      "archive_member": "evidence/qualification-evidence/retained-ruff.log",
+      "bytes": 19,
+      "sha256": "82b3e6a6c090a57601d22943bd23fca9218d1031dbe5a7b754092f9a156b4f18",
+      "stage": "qualification-evidence",
+      "purpose": "actual retained qualification evidence; historical scope preserved",
+      "source_candidate_identities": [],
+      "source_candidate_identity_status": "not specified in this file; consult associated stage receipts without assuming current HEAD",
+      "test_scope": "Historical qualification preparation, partitions, focused contracts, baseline failures, signed-GUI adapter unit fixtures and preservation metadata; not real signed/Windows/full release acceptance.",
+      "test_status": {
+        "kind": "historical_metadata_or_log",
+        "acceptance": "no acceptance inferred"
+      },
+      "sanitized_copy_modified_during_this_task": false,
+      "library_archive_redactions": {}
+    },
+    {
+      "path": "records/qualification-evidence/signed-gui-adapter-20261002/baseline-proof.json",
+      "archive_member": "evidence/qualification-evidence/signed-gui-adapter-20261002/baseline-proof.json",
+      "bytes": 1677,
+      "sha256": "a23268f936a9c26ff6180ac0f6c54a3e5ac23003474451ba198674d2707719c2",
+      "stage": "qualification-evidence",
+      "purpose": "actual retained qualification evidence; historical scope preserved",
+      "source_candidate_identities": [],
+      "source_candidate_identity_status": "not specified in this file; consult associated stage receipts without assuming current HEAD",
+      "test_scope": "three synthetic contract regressions; no performance/PG/Windows acceptance execution",
+      "test_status": {
+        "kind": "historical_metadata_or_log",
+        "acceptance": "no acceptance inferred",
+        "recorded_summary": {}
+      },
+      "sanitized_copy_modified_during_this_task": false,
+      "library_archive_redactions": {}
+    },
+    {
+      "path": "records/qualification-evidence/signed-gui-adapter-20261002/baseline.log",
+      "archive_member": "evidence/qualification-evidence/signed-gui-adapter-20261002/baseline.log",
+      "bytes": 1839,
+      "sha256": "3e399c17fa93882a58bf3bef0a13b7a3a2a7c1a055e1d943f921b027c55fa0d6",
+      "stage": "qualification-evidence",
+      "purpose": "actual retained qualification evidence; historical scope preserved",
+      "source_candidate_identities": [],
+      "source_candidate_identity_status": "not specified in this file; consult associated stage receipts without assuming current HEAD",
+      "test_scope": "Historical qualification preparation, partitions, focused contracts, baseline failures, signed-GUI adapter unit fixtures and preservation metadata; not real signed/Windows/full release acceptance.",
+      "test_status": {
+        "kind": "historical_metadata_or_log",
+        "acceptance": "no acceptance inferred"
+      },
+      "sanitized_copy_modified_during_this_task": false,
+      "library_archive_redactions": {}
+    },
+    {
+      "path": "records/qualification-evidence/signed-gui-adapter-20261002/baseline.xml",
+      "archive_member": "evidence/qualification-evidence/signed-gui-adapter-20261002/baseline.xml",
+      "bytes": 2182,
+      "sha256": "1a2883fd763564d7778d2ff9b1cdd4f5bbef44e05219432a7f9e9931f8d7f22c",
+      "stage": "qualification-evidence",
+      "purpose": "actual retained qualification evidence; historical scope preserved",
+      "source_candidate_identities": [],
+      "source_candidate_identity_status": "not specified in this file; consult associated stage receipts without assuming current HEAD",
+      "test_scope": "Historical qualification preparation, partitions, focused contracts, baseline failures, signed-GUI adapter unit fixtures and preservation metadata; not real signed/Windows/full release acceptance.",
+      "test_status": {
+        "kind": "historical_junit",
+        "counts": {
+          "tests": 3,
+          "failures": 3,
+          "errors": 0,
+          "skipped": 0
+        },
+        "acceptance": "counts apply to this recorded selection only; failures/errors/skips preserved"
+      },
+      "sanitized_copy_modified_during_this_task": false,
+      "library_archive_redactions": {}
+    },
+    {
+      "path": "records/qualification-evidence/signed-gui-adapter-20261002/qualification-result.json",
+      "archive_member": "evidence/qualification-evidence/signed-gui-adapter-20261002/qualification-result.json",
+      "bytes": 11450,
+      "sha256": "e389b859524be380aff1ba63bd69134a31a8fa4632d37bdfa3ef0269cb69294a",
+      "stage": "qualification-evidence",
+      "purpose": "actual retained qualification evidence; historical scope preserved",
+      "source_candidate_identities": [
+        {
+          "field": "$.commit",
+          "commit": "43079ddd455bbd62b39ec9ef356ebe8cf82cc5c9"
+        }
+      ],
+      "source_candidate_identity_status": "recorded in payload",
+      "test_scope": "Historical qualification preparation, partitions, focused contracts, baseline failures, signed-GUI adapter unit fixtures and preservation metadata; not real signed/Windows/full release acceptance.",
+      "test_status": {
+        "kind": "historical_metadata_or_log",
+        "acceptance": "no acceptance inferred",
+        "recorded_summary": {}
+      },
+      "sanitized_copy_modified_during_this_task": false,
+      "library_archive_redactions": {}
+    },
+    {
+      "path": "records/qualification-evidence/signed-gui-adapter-20261002/review-negatives.xml",
+      "archive_member": "evidence/qualification-evidence/signed-gui-adapter-20261002/review-negatives.xml",
+      "bytes": 3888,
+      "sha256": "e8d48f464d148a5c0243b1fd56b73e87c2344645e651523a5b1d53fc1e87c96c",
+      "stage": "qualification-evidence",
+      "purpose": "actual retained qualification evidence; historical scope preserved",
+      "source_candidate_identities": [],
+      "source_candidate_identity_status": "not specified in this file; consult associated stage receipts without assuming current HEAD",
+      "test_scope": "Historical qualification preparation, partitions, focused contracts, baseline failures, signed-GUI adapter unit fixtures and preservation metadata; not real signed/Windows/full release acceptance.",
+      "test_status": {
+        "kind": "historical_junit",
+        "counts": {
+          "tests": 24,
+          "failures": 0,
+          "errors": 0,
+          "skipped": 0
+        },
+        "acceptance": "counts apply to this recorded selection only; failures/errors/skips preserved"
+      },
+      "sanitized_copy_modified_during_this_task": false,
+      "library_archive_redactions": {}
+    },
+    {
+      "path": "records/qualification-evidence/signed-gui-adapter-20261002/tag-lookup-parity.xml",
+      "archive_member": "evidence/qualification-evidence/signed-gui-adapter-20261002/tag-lookup-parity.xml",
+      "bytes": 811,
+      "sha256": "7b45ac5da36f69eb07c348b595dde080465bf7f3c91a819021eb30dd98237597",
+      "stage": "qualification-evidence",
+      "purpose": "actual retained qualification evidence; historical scope preserved",
+      "source_candidate_identities": [],
+      "source_candidate_identity_status": "not specified in this file; consult associated stage receipts without assuming current HEAD",
+      "test_scope": "Historical qualification preparation, partitions, focused contracts, baseline failures, signed-GUI adapter unit fixtures and preservation metadata; not real signed/Windows/full release acceptance.",
+      "test_status": {
+        "kind": "historical_junit",
+        "counts": {
+          "tests": 1,
+          "failures": 1,
+          "errors": 0,
+          "skipped": 0
+        },
+        "acceptance": "counts apply to this recorded selection only; failures/errors/skips preserved"
+      },
+      "sanitized_copy_modified_during_this_task": false,
+      "library_archive_redactions": {}
+    },
+    {
+      "path": "records/qualification-evidence/signed-gui-adapter-20261002/validated.xml",
+      "archive_member": "evidence/qualification-evidence/signed-gui-adapter-20261002/validated.xml",
+      "bytes": 12084,
+      "sha256": "5f36e70f25b0537921f10dddf8c14764731a1521155c623dd598370feca612fd",
+      "stage": "qualification-evidence",
+      "purpose": "actual retained qualification evidence; historical scope preserved",
+      "source_candidate_identities": [],
+      "source_candidate_identity_status": "not specified in this file; consult associated stage receipts without assuming current HEAD",
+      "test_scope": "Historical qualification preparation, partitions, focused contracts, baseline failures, signed-GUI adapter unit fixtures and preservation metadata; not real signed/Windows/full release acceptance.",
+      "test_status": {
+        "kind": "historical_junit",
+        "counts": {
+          "tests": 75,
+          "failures": 0,
+          "errors": 0,
+          "skipped": 0
+        },
+        "acceptance": "counts apply to this recorded selection only; failures/errors/skips preserved"
+      },
+      "sanitized_copy_modified_during_this_task": false,
+      "library_archive_redactions": {}
+    },
+    {
+      "path": "records/qualification-evidence/static.log",
+      "archive_member": "evidence/qualification-evidence/static.log",
+      "bytes": 138,
+      "sha256": "270b40388f924a21e243f0b69ee60d760682e9dbecf0fa2c4ea8dd893f3d0d70",
+      "stage": "qualification-evidence",
+      "purpose": "actual retained qualification evidence; historical scope preserved",
+      "source_candidate_identities": [],
+      "source_candidate_identity_status": "not specified in this file; consult associated stage receipts without assuming current HEAD",
+      "test_scope": "Historical qualification preparation, partitions, focused contracts, baseline failures, signed-GUI adapter unit fixtures and preservation metadata; not real signed/Windows/full release acceptance.",
+      "test_status": {
+        "kind": "historical_metadata_or_log",
+        "acceptance": "no acceptance inferred"
+      },
+      "sanitized_copy_modified_during_this_task": false,
+      "library_archive_redactions": {}
+    },
+    {
+      "path": "records/qualification-evidence/touched-source-ruff.json",
+      "archive_member": "evidence/qualification-evidence/touched-source-ruff.json",
+      "bytes": 1285,
+      "sha256": "75f7ca5f83e321d361e0405e67cb0fbb09a7afda7047e08616accf4eecbf7a18",
+      "stage": "qualification-evidence",
+      "purpose": "actual retained qualification evidence; historical scope preserved",
+      "source_candidate_identities": [],
+      "source_candidate_identity_status": "not specified in this file; consult associated stage receipts without assuming current HEAD",
+      "test_scope": "Historical qualification preparation, partitions, focused contracts, baseline failures, signed-GUI adapter unit fixtures and preservation metadata; not real signed/Windows/full release acceptance.",
+      "test_status": {
+        "kind": "historical_metadata_or_log",
+        "acceptance": "no acceptance inferred",
+        "recorded_summary": {}
+      },
+      "sanitized_copy_modified_during_this_task": false,
+      "library_archive_redactions": {}
+    },
+    {
+      "path": "records/qualification-evidence/touched-source-ruff.log",
+      "archive_member": "evidence/qualification-evidence/touched-source-ruff.log",
+      "bytes": 56,
+      "sha256": "984f9be6dcb95236dc4b4c9e7c32c557fe7ac7c6b950e63844c124086d56dd32",
+      "stage": "qualification-evidence",
+      "purpose": "actual retained qualification evidence; historical scope preserved",
+      "source_candidate_identities": [],
+      "source_candidate_identity_status": "not specified in this file; consult associated stage receipts without assuming current HEAD",
+      "test_scope": "Historical qualification preparation, partitions, focused contracts, baseline failures, signed-GUI adapter unit fixtures and preservation metadata; not real signed/Windows/full release acceptance.",
+      "test_status": {
+        "kind": "historical_metadata_or_log",
+        "acceptance": "no acceptance inferred"
+      },
+      "sanitized_copy_modified_during_this_task": false,
+      "library_archive_redactions": {}
+    }
+  ]
+}

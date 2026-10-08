@@ -187,7 +187,7 @@ class AuthorityAccessMixin:
             self._v2_permission_snapshot_binding = None
             reset_ledger = getattr(self, "_v2_reset_financial_ledger", None)
             if callable(reset_ledger):
-                reset_ledger()
+                reset_ledger(preserve_flow_return=True)
         self._v2_permission_snapshot = None
         self._v2_permission_snapshot_state = "loading"
         self._v2_permission_snapshot_error = ""
@@ -247,7 +247,10 @@ class AuthorityAccessMixin:
         next_ledger_revision = tuple(sorted((str(key), str(value)) for key, value in versions.items()))
         reset_ledger = getattr(self, "_v2_reset_financial_ledger", None)
         if previous_ledger_revision != next_ledger_revision and callable(reset_ledger):
-            reset_ledger()
+            returning = self.__dict__.get("_v2_ledger_flow_return")
+            matches = getattr(self, "_v2_ledger_flow_return_permissions_match", None)
+            reset_ledger(preserve_flow_return=bool(returning and callable(matches)
+                         and matches(returning, next_ledger_revision)))
         self._v2_permission_snapshot = result
         self._v2_permission_snapshot_binding = {
             "request_identity": request,

@@ -92,6 +92,10 @@ _DROP_TABLE_RE = re.compile(
     r"(?:(?:public)\.)?\"?(?P<table>[a-z_][a-z0-9_]*)\"?",
     re.IGNORECASE,
 )
+_RENAME_TABLE_RE = re.compile(
+    r'\balter\s+table\s+(?:public\.)?"?(?P<old>[a-z_][a-z0-9_]*)"?'
+    r'\s+rename\s+to\s+"?(?P<new>[a-z_][a-z0-9_]*)"?', re.IGNORECASE,
+)
 _FUNCTION_RE = re.compile(r"[a-z_][a-z0-9_]*(\([^;]*\))?")
 _SSH_USER_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]{0,63}")
 _SSH_HOST_LABEL_RE = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?")
@@ -200,8 +204,12 @@ def discover_business_table_manifest(
     root: Path = ROOT,
     *,
     baseline_tables: Sequence[str] = BASELINE_BUSINESS_TABLES,
+    migration_last: str = EXPECTED_MIGRATION_VERSION,
 ) -> tuple[tuple[str, ...], dict[str, Any]]:
-    """Derive the expected business table set from migrations through 042."""
+    """Derive one explicit historical/current catalog, including table renames."""
+
+    if migration_last not in {"042", "086"}:
+        raise CaptureInputError("migration_table_manifest_invalid")
 
     normalized_baseline = tuple(sorted({str(item) for item in baseline_tables}))
     if (
@@ -218,9 +226,9 @@ def discover_business_table_manifest(
         if match is None:
             continue
         version = match.group("version")
-        if version <= EXPECTED_MIGRATION_VERSION:
+        if version <= migration_last:
             migration_files.append((version, path))
-    expected_versions = tuple(f"{number:03d}" for number in range(1, 43))
+    expected_versions = tuple(f"{number:03d}" for number in range(1, int(migration_last) + 1))
     actual_versions = tuple(version for version, _path in migration_files)
     if actual_versions != expected_versions:
         raise CaptureInputError("migration_table_manifest_invalid")
@@ -237,6 +245,13 @@ def discover_business_table_manifest(
         drops = sorted(match.group("table").lower() for match in _DROP_TABLE_RE.finditer(sql))
         tables.update(creates)
         tables.difference_update(drops)
+        renames = [(match.group("old").lower(), match.group("new").lower())
+                   for match in _RENAME_TABLE_RE.finditer(sql)]
+        for old, new in renames:
+            if old not in tables or new in tables:
+                raise CaptureInputError("migration_table_manifest_invalid")
+            tables.remove(old)
+            tables.add(new)
         catalog.append(
             {
                 "version": version,
@@ -246,13 +261,15 @@ def discover_business_table_manifest(
                 "drops": drops,
             }
         )
+        if migration_last == "086":
+            catalog[-1]["renames"] = renames
 
     table_names = tuple(sorted(tables))
     if not table_names or any(_IDENTIFIER_RE.fullmatch(name) is None for name in table_names):
         raise CaptureInputError("migration_table_manifest_invalid")
     migration_catalog_sha256 = _manifest_contract_sha256(catalog)
     contract = _canonical_table_manifest_payload(
-        migration_last=EXPECTED_MIGRATION_VERSION,
+        migration_last=migration_last,
         migration_catalog_sha256=migration_catalog_sha256,
         business_tables=table_names,
     )
@@ -265,6 +282,14 @@ def discover_business_table_manifest(
 EXPECTED_BUSINESS_TABLES, EXPECTED_BUSINESS_TABLE_MANIFEST = (
     discover_business_table_manifest()
 )
+
+
+def restore_contract(release_version: str = "2.2.2") -> tuple[tuple[str, ...], dict[str, Any]]:
+    if release_version == "2.2.2":
+        return EXPECTED_BUSINESS_TABLES, dict(EXPECTED_BUSINESS_TABLE_MANIFEST)
+    if release_version == "2.4.6":
+        return discover_business_table_manifest(migration_last="086")
+    raise CaptureInputError("restore_release_version_unsupported")
 
 
 @dataclass(frozen=True)
@@ -795,16 +820,17 @@ def _new_output_path(value: Any, error_code: str) -> Path:
     return path
 
 
-def _validate_spec(spec: CaptureSpec) -> dict[str, Any]:
+def _validate_spec(spec: CaptureSpec, release_version: str = "2.2.2") -> dict[str, Any]:
+    expected_tables, expected_manifest = restore_contract(release_version)
     business_tables = tuple(str(item) for item in spec.business_tables)
     if (
-        business_tables != EXPECTED_BUSINESS_TABLES
+        business_tables != expected_tables
         or tuple(sorted(set(business_tables))) != business_tables
         or any(_IDENTIFIER_RE.fullmatch(name) is None for name in business_tables)
     ):
         raise CaptureInputError("capture_spec_invalid")
     table_manifest = dict(spec.business_table_manifest)
-    if table_manifest != EXPECTED_BUSINESS_TABLE_MANIFEST:
+    if table_manifest != expected_manifest:
         raise CaptureInputError("capture_spec_invalid")
     manifest_contract = {
         key: table_manifest.get(key)
@@ -819,8 +845,8 @@ def _validate_spec(spec: CaptureSpec) -> dict[str, Any]:
         table_manifest.get("sha256") != _contract_sha256(manifest_contract)
         or manifest_contract
         != _canonical_table_manifest_payload(
-            migration_last=EXPECTED_MIGRATION_VERSION,
-            migration_catalog_sha256=EXPECTED_BUSINESS_TABLE_MANIFEST[
+            migration_last=expected_manifest["migration_last"],
+            migration_catalog_sha256=expected_manifest[
                 "migration_catalog_sha256"
             ],
             business_tables=business_tables,
@@ -1355,13 +1381,21 @@ def main(
     environ: Mapping[str, str] | None = None,
     connector: Callable[[str], Any] | None = None,
     ssh_connector: Callable[[SshAdminConfig], Any] | None = None,
-    capture_spec: CaptureSpec = CAPTURE_SPEC,
+    capture_spec: CaptureSpec | None = None,
     stdout: TextIO | None = None,
 ) -> int:
     environment = os.environ if environ is None else environ
     output = sys.stdout if stdout is None else stdout
     try:
-        spec_contract = _validate_spec(capture_spec)
+        release_version = str(environment.get("COSTFLOW_BUSINESS_RESTORE_RELEASE_VERSION") or "2.2.2")
+        tables, table_manifest = restore_contract(release_version)
+        if capture_spec is None:
+            capture_spec = CaptureSpec(
+                business_tables=tables, business_table_manifest=table_manifest,
+                role=CAPTURE_SPEC.role, table_privileges=CAPTURE_SPEC.table_privileges,
+                schema_privileges=CAPTURE_SPEC.schema_privileges,
+            )
+        spec_contract = _validate_spec(capture_spec, release_version)
         inputs = _load_inputs(environment)
     except CaptureInputError as exc:
         _write_error(output, str(exc))
@@ -1430,6 +1464,8 @@ def main(
         "expected_manifest_sha256": manifest_sha256,
         "source": source,
     }
+    if release_version == "2.4.6":
+        source["release_version"] = release_version
     evidence = {
         "schema_version": 1,
         "evidence_type": CAPTURE_EVIDENCE_TYPE,

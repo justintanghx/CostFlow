@@ -1,0 +1,166 @@
+{
+  "run": {
+    "repository": "justintanghx/CostFlow",
+    "id": 37255010746,
+    "attempt": 1,
+    "source_commit": "02a69be278ab3abbe411758ece0792bb45b84f11",
+    "source_tree": "db5ce54ed4e2cc5e131b4c78896ab57c5dd7b51b",
+    "url": "https://github.com/justintanghx/CostFlow/actions/runs/37255010746",
+    "conclusion": "cancelled"
+  },
+  "official_artifact": {
+    "id": 11324148676,
+    "name": "costflow-windows-checks",
+    "bytes": 2096708,
+    "sha256": "48e7d41416b85e142c35c31d58402c0e6c69dcb8fcedfdc5e0e54411a9f1a442",
+    "download_digest_verified": true,
+    "original_files_unchanged": true
+  },
+  "lane_a": {
+    "stdout_summary": {
+      "failed": 56,
+      "passed": 3781,
+      "skipped": 18,
+      "duration_seconds": 285.7
+    },
+    "original_junit": {
+      "sha256": "224ee02937b81dff2f1f4e36979b469ca3dd523f7b119fd7f534b9bee8f0c795",
+      "valid": false,
+      "error": "mismatched tag: line 2132, column 56",
+      "qualification_accepted": false
+    },
+    "actual_failed_case_groups": {
+      "test_ops_host_inventory": 45,
+      "test_session_recovery_dialog": 5,
+      "test_phase9_local_dump_restore": 1,
+      "test_real_auth_stack": 2,
+      "test_real_auth_rehearsal": 1,
+      "test_cloud_windows_acceptance": 1,
+      "test_cloud_release_assets": 1
+    },
+    "diagnostic_extraction_limit": "55 failed test fragments and one pytest internal-error fragment parsed independently; the cloud_release_assets failure survives inside the malformed redaction fragment. This is diagnosis only, not repaired JUnit or complete execution evidence."
+  },
+  "lane_c_correction": {
+    "earlier_claim": "The truncated 49-line live page appeared to stop at deferred_project_publication_api_postgres for about 34 minutes; this was incorrectly treated as a possible hang.",
+    "correction": "Complete official logs show continued execution through publication_flow_identity_postgres at 72% and 35 further progress dots before the owner cancelled the run. No C failure or hang is established.",
+    "progress": [
+      {
+        "utc": "2026-10-05T02:58:24.9846101Z",
+        "module": "test_deferred_project_publication_api_postgres.py",
+        "percent": 15,
+        "dots": 9
+      },
+      {
+        "utc": "2026-10-05T03:25:19.3576988Z",
+        "module": "test_publication_flow_identity_postgres.py",
+        "percent": 72,
+        "dots": 23
+      },
+      {
+        "utc": "2026-10-05T03:37:03.5786846Z",
+        "dots": 35,
+        "message": "Entering debug mode. Use h or ? for help."
+      }
+    ],
+    "summary_finalized": false,
+    "selected_nodes": 720,
+    "junit_present": false,
+    "qualification_accepted": false,
+    "interpretation": "Cancelled partial execution; unfinalized partition flags do not mean no test executed."
+  },
+  "workstream_c_changes": {
+    "base_commit": "55f34d3a6af613a36d78d3f48b2f1a7ba517ee12",
+    "preserves_prior_commit": true,
+    "fixes": [
+      "Session-recovery revoked-token fake imports AuthApiError using the same supabase_auth/gotrue fallback as the shipping SDK integration; terminal assertions unchanged.",
+      "Real-auth client version is imported from costflow.__version__, including direct script execution; no historical 2.4.6 override.",
+      "Partial-replacement test retains the original open POSIX handle race on non-Windows and adds a closed stale handle case on every platform. Only Windows skips the impossible open-handle unlink; exact foreign bytes and cleanup-review rejection remain required."
+    ],
+    "removed_overlap": {
+      "integration_owner": [
+        "scripts/phase7s_pytest_lanes.py XML structural redaction",
+        "tests/test_quality_gate_selection.py XML regressions"
+      ],
+      "workstream_d": [
+        "tests/test_ops_host_inventory.py POSIX/path fixtures",
+        "tests/test_real_auth_stack.py POSIX diagnostic fixture",
+        "tests/test_phase9_local_dump_restore.py exact-byte fake receipt"
+      ]
+    },
+    "windows_handle_model": {
+      "native_qualification": false,
+      "original_open_handle_result": "Windows sharing-violation model reproduces empty retained file before replacement was written.",
+      "closed_handle_result": "Exact foreign replacement bytes remain; acquisition rejects with cleanup requiring review."
+    },
+    "changed_source_sha256": {
+      "scripts/real_auth_rehearsal.py": "09fff861cd1e4e56c17c0b4e4f7b1cbdc15ab1c17711856c98dbaeccac08a00e",
+      "tests/test_cloud_release_assets.py": "0b01b683d91374ecb5af6ff04595e72dbdb796093227184f93504a8f5cacd801",
+      "tests/test_session_recovery_dialog.py": "8744478d073d7c8f0724b0f1ae1aaf663eb6935d20d10acdac5547fd3d0169f9"
+    }
+  },
+  "unapplied_zip_guard_proposal": {
+    "file": "docs/rehearsal/windows-run37255010746-raw-zip-path.patch",
+    "sha256": "3de661e14d54c1b1f4ddde846722990566d9d9c5900098781fc52c8c2968e83f",
+    "source_sha256": "77c2bfabc92628d4158bc03f359116791dd3713c14babb7c681b83c7406ac9fc",
+    "test_source_sha256": "d9d4ef89abdd0cb06757d11b605005d061c21c2b23d90135459dd9550e3b5c41",
+    "owner": "parallel Windows guard workstream 01a0fcca-4d88-740b-85bd-82081de23000",
+    "reason_unapplied": "Explicit ownership boundary forbids this workstream from editing Windows guard files.",
+    "root_cause": "ZipInfo normalizes Windows separators in filename on both writing and reading; orig_filename preserves the raw archive path. The old fixture writes a safe normalized path, and the guard can miss malformed raw names.",
+    "change": "Preserve malformed fixture wire bytes and reject orig_filename != filename before creating the extraction directory. Add two module-local Windows-separator regressions.",
+    "before": {
+      "sha256": "e730b8c602cb3d565d3e22d00ee436fcb5f144dc62d883849f89f5c703d511bb",
+      "counts": {
+        "tests": 2,
+        "failures": 2,
+        "errors": 0,
+        "skipped": 0
+      }
+    },
+    "after_in_memory_proposed_function": {
+      "sha256": "c0c2e6fda8f8a3a853d8c59ae524d1069ea5d1234ae9f5f000d861736c3d15bc",
+      "counts": {
+        "tests": 63,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      }
+    },
+    "guard_source_written": false,
+    "native_windows_qualified": false
+  },
+  "validation": {
+    "owned_focused_modules": [
+      "tests/test_cloud_release_assets.py",
+      "tests/test_session_recovery_dialog.py",
+      "tests/test_real_auth_rehearsal.py"
+    ],
+    "owned_focused": {
+      "sha256": "d0740fccde52692d5b6304d497e4819522092123bce4d92689e61b70d74f1cb8",
+      "counts": {
+        "tests": 264,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      }
+    },
+    "maintained_tests_ruff": "passed",
+    "generated_documentation_check": "passed",
+    "direct_rehearsal_cli_help": "passed",
+    "scope": "Linux/headless focused checks; no full gate, real Windows qualification, real signing, trust import, key access or CI activation.",
+    "owned_a_two_workers": {
+      "sha256": "b21cb481901c8f232ff8d52c096adc6e24262b04321fcf88e99c55d8015122b9",
+      "counts": {
+        "tests": 150,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "modules": [
+        "tests/test_cloud_release_assets.py",
+        "tests/test_real_auth_rehearsal.py"
+      ],
+      "workers": 2,
+      "distribution": "loadfile"
+    }
+  }
+}

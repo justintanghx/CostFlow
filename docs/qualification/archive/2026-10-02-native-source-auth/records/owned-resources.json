@@ -1,0 +1,63 @@
+{
+  "run_id": "4a0d0b5800a34162904f430ce84df6b1",
+  "stage": "shipping_real_auth_session_protocol",
+  "network": "cf-auth-4a0d0b5800a34162904f430ce84df6b1",
+  "network_creation_attempted": false,
+  "containers": [],
+  "processes": [
+    {
+      "pid": 12393,
+      "create_time": 1790969510.5,
+      "port": 45019
+    },
+    {
+      "pid": 12396,
+      "create_time": 1790969510.51,
+      "port": 45127
+    },
+    {
+      "pid": 12418,
+      "create_time": 1790969510.91,
+      "port": 49393
+    },
+    {
+      "pid": 12419,
+      "create_time": 1790969510.91,
+      "port": 44883
+    },
+    {
+      "pid": 12420,
+      "create_time": 1790969510.92,
+      "port": 47301
+    }
+  ],
+  "ports": [
+    {
+      "service": "gotrue",
+      "port": 45019
+    },
+    {
+      "service": "postgrest",
+      "port": 45127
+    },
+    {
+      "service": "native-router",
+      "port": 49393
+    },
+    {
+      "service": "business",
+      "port": 44883
+    },
+    {
+      "service": "admin",
+      "port": 47301
+    }
+  ],
+  "owned_private_directory": null,
+  "owned_private_files": [],
+  "pg_supervisor": {
+    "pid": 2309,
+    "create_time": 1790969325.68,
+    "stop_requested": true
+  }
+}

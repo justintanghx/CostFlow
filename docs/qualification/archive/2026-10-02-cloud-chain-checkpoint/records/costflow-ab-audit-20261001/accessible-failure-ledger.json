@@ -1,0 +1,560 @@
+{
+  "deployment_baseline": {
+    "new_regressions": [],
+    "improved": [
+      [
+        "tests.test_phase9_business_api_deploy",
+        "test_current_shipping_requires_086_and_legacy_059_profile_stays_fixed"
+      ],
+      [
+        "tests.test_phase9_business_api_deploy",
+        "test_candidate_059_command_fences_and_checks_baseline_before_fixed_ddl"
+      ]
+    ],
+    "retained_failures": [
+      [
+        "tests.test_phase9_business_api_deploy",
+        "test_successor_apply_cli_uses_signed_manifest_and_passes_release_version[None]"
+      ],
+      [
+        "tests.test_phase9_business_api_deploy",
+        "test_successor_apply_cli_uses_signed_manifest_and_passes_release_version[financial-input-seals-059]"
+      ],
+      [
+        "tests.test_phase9_business_api_deploy",
+        "test_product_recovery_backup_and_rollback_bind_the_successor_version"
+      ],
+      [
+        "tests.test_phase9_business_api_deploy",
+        "test_candidate_rollback_binds_actual_previous_process_not_the_shipping_constant[2.3.3-None]"
+      ],
+      [
+        "tests.test_phase9_business_api_deploy",
+        "test_candidate_rollback_binds_actual_previous_process_not_the_shipping_constant[2.3.3-unverified]"
+      ],
+      [
+        "tests.test_phase9_business_api_deploy",
+        "test_candidate_rollback_binds_actual_previous_process_not_the_shipping_constant[2.3.3-rollback-image]"
+      ],
+      [
+        "tests.test_phase9_business_api_deploy",
+        "test_candidate_rollback_binds_actual_previous_process_not_the_shipping_constant[2.3.4-None]"
+      ],
+      [
+        "tests.test_phase9_business_api_deploy",
+        "test_candidate_rollback_binds_actual_previous_process_not_the_shipping_constant[2.3.4-unverified]"
+      ],
+      [
+        "tests.test_phase9_business_api_deploy",
+        "test_candidate_rollback_binds_actual_previous_process_not_the_shipping_constant[2.3.4-rollback-image]"
+      ],
+      [
+        "tests.test_phase9_business_api_deploy",
+        "test_successor_floor_requires_post_promotion_canary_before_remote_access"
+      ],
+      [
+        "tests.test_phase9_business_api_deploy",
+        "test_successor_floor_chain_accepts_strict_real_tail_receipts"
+      ],
+      [
+        "tests.test_phase9_business_api_deploy",
+        "test_successor_floor_rejects_feed_drift_before_any_network_or_environment_write"
+      ],
+      [
+        "tests.test_phase9_business_api_deploy",
+        "test_successor_floor_rejects_canary_drift_before_any_network_or_environment_write"
+      ],
+      [
+        "tests.test_phase9_business_api_deploy",
+        "test_min_client_floor_accepts_verified_successor_binding_and_checks_three_points_before_write"
+      ],
+      [
+        "tests.test_phase9_business_api_deploy",
+        "test_min_client_floor_refuses_any_prechange_readback_mismatch_before_write[2.2.4-2.3.4-2.3.4]"
+      ],
+      [
+        "tests.test_phase9_business_api_deploy",
+        "test_min_client_floor_refuses_any_prechange_readback_mismatch_before_write[2.3.4-2.2.4-2.3.4]"
+      ],
+      [
+        "tests.test_phase9_business_api_deploy",
+        "test_min_client_floor_refuses_any_prechange_readback_mismatch_before_write[2.3.4-2.3.4-2.2.4]"
+      ],
+      [
+        "tests.test_phase9_business_api_deploy",
+        "test_min_client_floor_fails_closed_when_any_rollback_readback_is_not_restored[remote_env-remote_env_floor_restore_failed]"
+      ],
+      [
+        "tests.test_phase9_business_api_deploy",
+        "test_min_client_floor_fails_closed_when_any_rollback_readback_is_not_restored[container-container_floor_restore_failed]"
+      ],
+      [
+        "tests.test_phase9_business_api_deploy",
+        "test_min_client_floor_fails_closed_when_any_rollback_readback_is_not_restored[business_api-business_api_floor_restore_failed]"
+      ],
+      [
+        "tests.test_phase9_business_api_deploy",
+        "test_deploy_prebuilt_restart_and_readback_are_all_required[2.4.0-False-True-None]"
+      ],
+      [
+        "tests.test_phase9_business_api_deploy",
+        "test_deploy_prebuilt_restart_and_readback_are_all_required[2.4.0-True-True-None]"
+      ],
+      [
+        "tests.test_phase9_business_api_deploy",
+        "test_deploy_prebuilt_restart_and_readback_are_all_required[2.4.0-True-True-apply]"
+      ],
+      [
+        "tests.test_phase9_business_api_deploy",
+        "test_deploy_prebuilt_restart_and_readback_are_all_required[2.4.0-True-True-ledger]"
+      ],
+      [
+        "tests.test_phase9_business_api_deploy",
+        "test_deploy_prebuilt_restart_and_readback_are_all_required[2.4.0-True-True-schema]"
+      ],
+      [
+        "tests.test_phase9_business_api_deploy",
+        "test_deploy_prebuilt_restart_and_readback_are_all_required[2.4.0-True-True-apply-denied]"
+      ],
+      [
+        "tests.test_phase9_business_api_deploy",
+        "test_deploy_prebuilt_restart_and_readback_are_all_required[2.4.0-True-True-reopen-denied]"
+      ],
+      [
+        "tests.test_phase9_business_api_deploy",
+        "test_current_release_refuses_059_only_before_external_actions"
+      ],
+      [
+        "tests.test_phase9_business_api_deploy",
+        "test_successor_compose_policy_rejects_drift_before_quiesce[image-business_api]"
+      ],
+      [
+        "tests.test_phase9_business_api_deploy",
+        "test_successor_compose_policy_rejects_drift_before_quiesce[image-projection_job_executor]"
+      ],
+      [
+        "tests.test_phase9_business_api_deploy",
+        "test_successor_compose_policy_rejects_drift_before_quiesce[image-diagnostics_retention]"
+      ],
+      [
+        "tests.test_phase9_business_api_deploy",
+        "test_successor_compose_policy_rejects_drift_before_quiesce[build-business_api]"
+      ],
+      [
+        "tests.test_phase9_business_api_deploy",
+        "test_successor_compose_policy_rejects_drift_before_quiesce[build-projection_job_executor]"
+      ],
+      [
+        "tests.test_phase9_business_api_deploy",
+        "test_successor_compose_policy_rejects_drift_before_quiesce[build-diagnostics_retention]"
+      ],
+      [
+        "tests.test_phase9_business_api_deploy",
+        "test_successor_compose_policy_rejects_drift_before_quiesce[pull-business_api]"
+      ],
+      [
+        "tests.test_phase9_business_api_deploy",
+        "test_successor_compose_policy_rejects_drift_before_quiesce[pull-projection_job_executor]"
+      ],
+      [
+        "tests.test_phase9_business_api_deploy",
+        "test_successor_compose_policy_rejects_drift_before_quiesce[pull-diagnostics_retention]"
+      ],
+      [
+        "tests.test_phase9_business_api_deploy",
+        "test_successor_compose_policy_rejects_drift_before_quiesce[missing-business_api]"
+      ],
+      [
+        "tests.test_phase9_business_api_deploy",
+        "test_successor_compose_policy_rejects_drift_before_quiesce[missing-projection_job_executor]"
+      ],
+      [
+        "tests.test_phase9_business_api_deploy",
+        "test_successor_compose_policy_rejects_drift_before_quiesce[missing-diagnostics_retention]"
+      ],
+      [
+        "tests.test_phase9_business_api_deploy",
+        "test_successor_apply_uses_candidate_and_rolls_back_to_verified_current[None-valid]"
+      ],
+      [
+        "tests.test_phase9_business_api_deploy",
+        "test_successor_apply_uses_candidate_and_rolls_back_to_verified_current[business_api-valid]"
+      ],
+      [
+        "tests.test_phase9_business_api_deploy",
+        "test_successor_apply_uses_candidate_and_rolls_back_to_verified_current[projection_job_executor-valid]"
+      ],
+      [
+        "tests.test_phase9_business_api_deploy",
+        "test_successor_apply_uses_candidate_and_rolls_back_to_verified_current[diagnostics_retention-valid]"
+      ],
+      [
+        "tests.test_phase9_business_api_deploy",
+        "test_successor_apply_uses_candidate_and_rolls_back_to_verified_current[None-chain-change]"
+      ],
+      [
+        "tests.test_phase9_business_api_deploy",
+        "test_successor_apply_uses_candidate_and_rolls_back_to_verified_current[None-chain-mismatch]"
+      ],
+      [
+        "tests.test_phase9_business_api_deploy",
+        "test_successor_apply_uses_candidate_and_rolls_back_to_verified_current[None-label-commit]"
+      ],
+      [
+        "tests.test_phase9_business_api_deploy",
+        "test_successor_apply_uses_candidate_and_rolls_back_to_verified_current[None-label-tree]"
+      ],
+      [
+        "tests.test_phase9_business_api_deploy",
+        "test_successor_apply_uses_candidate_and_rolls_back_to_verified_current[None-label-archive]"
+      ],
+      [
+        "tests.test_phase9_business_api_deploy",
+        "test_successor_apply_uses_candidate_and_rolls_back_to_verified_current[None-label-missing]"
+      ],
+      [
+        "tests.test_phase9_business_api_deploy",
+        "test_successor_apply_uses_candidate_and_rolls_back_to_verified_current[None-ddl-failure]"
+      ],
+      [
+        "tests.test_phase9_business_api_deploy",
+        "test_successor_apply_uses_candidate_and_rolls_back_to_verified_current[None-startup-failure]"
+      ],
+      [
+        "tests.test_phase9_business_api_deploy",
+        "test_successor_apply_uses_candidate_and_rolls_back_to_verified_current[None-entry-uncertain]"
+      ],
+      [
+        "tests.test_phase9_business_api_deploy",
+        "test_upgrade_readback_rejects_missing_authority_or_retirement_guard[security.retired_worker_read_only]"
+      ],
+      [
+        "tests.test_phase9_business_api_deploy",
+        "test_upgrade_readback_rejects_missing_authority_or_retirement_guard[security.retirement_records_append_only]"
+      ],
+      [
+        "tests.test_phase9_business_api_deploy",
+        "test_upgrade_readback_rejects_missing_authority_or_retirement_guard[schema.worker_master_absent]"
+      ],
+      [
+        "tests.test_phase9_business_api_deploy",
+        "test_upgrade_readback_rejects_missing_authority_or_retirement_guard[table.business_financial_ledgers]"
+      ],
+      [
+        "tests.test_phase9_business_api_deploy",
+        "test_upgrade_quiesce_failure_never_applies_ddl_or_restarts"
+      ],
+      [
+        "tests.test_phase9_business_api_deploy",
+        "test_v2_upgrade_rejects_partial_reordered_or_altered_catalog_before_execution"
+      ],
+      [
+        "tests.test_phase9_business_api_deploy",
+        "test_scalar_release_configuration_preserves_opt_in_and_requires_v2_dependencies"
+      ]
+    ],
+    "node_count": 224
+  },
+  "current_deployment_failures": [
+    {
+      "nodeid": "tests/test_phase9_business_api_deploy.py::test_successor_apply_cli_uses_signed_manifest_and_passes_release_version[None]",
+      "message": "SystemExit: 2",
+      "exception_type": null
+    },
+    {
+      "nodeid": "tests/test_phase9_business_api_deploy.py::test_successor_apply_cli_uses_signed_manifest_and_passes_release_version[financial-input-seals-059]",
+      "message": "SystemExit: 2",
+      "exception_type": null
+    },
+    {
+      "nodeid": "tests/test_phase9_business_api_deploy.py::test_product_recovery_backup_and_rollback_bind_the_successor_version",
+      "message": "ValueError: production pre-write backup release version is unsupported",
+      "exception_type": null
+    },
+    {
+      "nodeid": "tests/test_phase9_business_api_deploy.py::test_candidate_rollback_binds_actual_previous_process_not_the_shipping_constant[2.3.3-None]",
+      "message": "ValueError: rollback release version is unsupported",
+      "exception_type": null
+    },
+    {
+      "nodeid": "tests/test_phase9_business_api_deploy.py::test_candidate_rollback_binds_actual_previous_process_not_the_shipping_constant[2.3.3-unverified]",
+      "message": "ValueError: rollback release version is unsupported",
+      "exception_type": null
+    },
+    {
+      "nodeid": "tests/test_phase9_business_api_deploy.py::test_candidate_rollback_binds_actual_previous_process_not_the_shipping_constant[2.3.3-rollback-image]",
+      "message": "ValueError: rollback release version is unsupported",
+      "exception_type": null
+    },
+    {
+      "nodeid": "tests/test_phase9_business_api_deploy.py::test_candidate_rollback_binds_actual_previous_process_not_the_shipping_constant[2.3.4-None]",
+      "message": "ValueError: rollback release version is unsupported",
+      "exception_type": null
+    },
+    {
+      "nodeid": "tests/test_phase9_business_api_deploy.py::test_candidate_rollback_binds_actual_previous_process_not_the_shipping_constant[2.3.4-unverified]",
+      "message": "ValueError: rollback release version is unsupported",
+      "exception_type": null
+    },
+    {
+      "nodeid": "tests/test_phase9_business_api_deploy.py::test_candidate_rollback_binds_actual_previous_process_not_the_shipping_constant[2.3.4-rollback-image]",
+      "message": "ValueError: rollback release version is unsupported",
+      "exception_type": null
+    },
+    {
+      "nodeid": "tests/test_phase9_business_api_deploy.py::test_successor_floor_requires_post_promotion_canary_before_remote_access",
+      "message": "AssertionError: Regex pattern did not match.\n  Expected regex: '--post-promotion-canary'\n  Actual message: '2'",
+      "exception_type": null
+    },
+    {
+      "nodeid": "tests/test_phase9_business_api_deploy.py::test_successor_floor_chain_accepts_strict_real_tail_receipts",
+      "message": "ValueError: signed build release_version must equal 2.4.6",
+      "exception_type": null
+    },
+    {
+      "nodeid": "tests/test_phase9_business_api_deploy.py::test_successor_floor_rejects_feed_drift_before_any_network_or_environment_write",
+      "message": "ValueError: signed build release_version must equal 2.4.6",
+      "exception_type": null
+    },
+    {
+      "nodeid": "tests/test_phase9_business_api_deploy.py::test_successor_floor_rejects_canary_drift_before_any_network_or_environment_write",
+      "message": "ValueError: signed build release_version must equal 2.4.6",
+      "exception_type": null
+    },
+    {
+      "nodeid": "tests/test_phase9_business_api_deploy.py::test_min_client_floor_accepts_verified_successor_binding_and_checks_three_points_before_write",
+      "message": "ValueError: unsupported promotion manifest schema",
+      "exception_type": null
+    },
+    {
+      "nodeid": "tests/test_phase9_business_api_deploy.py::test_min_client_floor_refuses_any_prechange_readback_mismatch_before_write[2.2.4-2.3.4-2.3.4]",
+      "message": "ValueError: unsupported promotion manifest schema",
+      "exception_type": null
+    },
+    {
+      "nodeid": "tests/test_phase9_business_api_deploy.py::test_min_client_floor_refuses_any_prechange_readback_mismatch_before_write[2.3.4-2.2.4-2.3.4]",
+      "message": "ValueError: unsupported promotion manifest schema",
+      "exception_type": null
+    },
+    {
+      "nodeid": "tests/test_phase9_business_api_deploy.py::test_min_client_floor_refuses_any_prechange_readback_mismatch_before_write[2.3.4-2.3.4-2.2.4]",
+      "message": "ValueError: unsupported promotion manifest schema",
+      "exception_type": null
+    },
+    {
+      "nodeid": "tests/test_phase9_business_api_deploy.py::test_min_client_floor_fails_closed_when_any_rollback_readback_is_not_restored[remote_env-remote_env_floor_restore_failed]",
+      "message": "ValueError: unsupported promotion manifest schema",
+      "exception_type": null
+    },
+    {
+      "nodeid": "tests/test_phase9_business_api_deploy.py::test_min_client_floor_fails_closed_when_any_rollback_readback_is_not_restored[container-container_floor_restore_failed]",
+      "message": "ValueError: unsupported promotion manifest schema",
+      "exception_type": null
+    },
+    {
+      "nodeid": "tests/test_phase9_business_api_deploy.py::test_min_client_floor_fails_closed_when_any_rollback_readback_is_not_restored[business_api-business_api_floor_restore_failed]",
+      "message": "ValueError: unsupported promotion manifest schema",
+      "exception_type": null
+    },
+    {
+      "nodeid": "tests/test_phase9_business_api_deploy.py::test_deploy_prebuilt_restart_and_readback_are_all_required[2.4.0-False-True-None]",
+      "message": "AssertionError: assert ['verify:comp...ch-keys', ...] == ['verify:comp...ch-keys', ...]\n  \n  At index 2 diff: 'migration:apply-042-044' != 'migration:apply-045-086'\n  Use -v to get more diff",
+      "exception_type": null
+    },
+    {
+      "nodeid": "tests/test_phase9_business_api_deploy.py::test_deploy_prebuilt_restart_and_readback_are_all_required[2.4.0-True-True-None]",
+      "message": "AssertionError: assert ['verify:comp...ch-keys', ...] == ['verify:comp...ch-keys', ...]\n  \n  At index 2 diff: 'migration:apply-042-044' != 'migration:apply-045-086'\n  Use -v to get more diff",
+      "exception_type": null
+    },
+    {
+      "nodeid": "tests/test_phase9_business_api_deploy.py::test_deploy_prebuilt_restart_and_readback_are_all_required[2.4.0-True-True-apply]",
+      "message": "AssertionError: assert ['verify:comp...ch-keys', ...] == ['verify:comp...ch-keys', ...]\n  \n  At index 2 diff: 'migration:apply-042-044' != 'migration:apply-045-086'\n  Use -v to get more diff",
+      "exception_type": null
+    },
+    {
+      "nodeid": "tests/test_phase9_business_api_deploy.py::test_deploy_prebuilt_restart_and_readback_are_all_required[2.4.0-True-True-ledger]",
+      "message": "AssertionError: assert ['verify:comp...ch-keys', ...] == ['verify:comp...ch-keys', ...]\n  \n  At index 2 diff: 'migration:apply-042-044' != 'migration:apply-045-086'\n  Use -v to get more diff",
+      "exception_type": null
+    },
+    {
+      "nodeid": "tests/test_phase9_business_api_deploy.py::test_deploy_prebuilt_restart_and_readback_are_all_required[2.4.0-True-True-schema]",
+      "message": "AssertionError: assert ['verify:comp...ch-keys', ...] == ['verify:comp...ch-keys', ...]\n  \n  At index 2 diff: 'migration:apply-042-044' != 'migration:apply-045-086'\n  Use -v to get more diff",
+      "exception_type": null
+    },
+    {
+      "nodeid": "tests/test_phase9_business_api_deploy.py::test_deploy_prebuilt_restart_and_readback_are_all_required[2.4.0-True-True-apply-denied]",
+      "message": "AssertionError: Regex pattern did not match.\n  Expected regex: 'migration:apply-045-086 failed with rc=3'\n  Actual message: 'remote deployment stage migration:apply-042-044 failed with rc=3; stdout_sha256=2bcea10d77cdd42ffbb21ac3136c48d34c18908dfaa74fed4a9d4c7c2e6c9d5f; stderr_sha256=1a05e75bbffba02c9925515c59a12c7716e300148d6309416cd6f9dd838d3ae7'",
+      "exception_type": null
+    },
+    {
+      "nodeid": "tests/test_phase9_business_api_deploy.py::test_deploy_prebuilt_restart_and_readback_are_all_required[2.4.0-True-True-reopen-denied]",
+      "message": "Failed: DID NOT RAISE RuntimeError",
+      "exception_type": null
+    },
+    {
+      "nodeid": "tests/test_phase9_business_api_deploy.py::test_current_release_refuses_059_only_before_external_actions",
+      "message": "ValueError: candidate migration profile requires the signed 2.4.6 deployment path",
+      "exception_type": null
+    },
+    {
+      "nodeid": "tests/test_phase9_business_api_deploy.py::test_successor_compose_policy_rejects_drift_before_quiesce[image-business_api]",
+      "message": "AssertionError: Regex pattern did not match.\n  Expected regex: 'prebuilt compose image/build/pull policy'\n  Actual message: 'compose config does not contain all managed services'",
+      "exception_type": null
+    },
+    {
+      "nodeid": "tests/test_phase9_business_api_deploy.py::test_successor_compose_policy_rejects_drift_before_quiesce[image-projection_job_executor]",
+      "message": "AssertionError: Regex pattern did not match.\n  Expected regex: 'prebuilt compose image/build/pull policy'\n  Actual message: 'compose config does not contain all managed services'",
+      "exception_type": null
+    },
+    {
+      "nodeid": "tests/test_phase9_business_api_deploy.py::test_successor_compose_policy_rejects_drift_before_quiesce[image-diagnostics_retention]",
+      "message": "AssertionError: Regex pattern did not match.\n  Expected regex: 'prebuilt compose image/build/pull policy'\n  Actual message: 'compose config does not contain all managed services'",
+      "exception_type": null
+    },
+    {
+      "nodeid": "tests/test_phase9_business_api_deploy.py::test_successor_compose_policy_rejects_drift_before_quiesce[build-business_api]",
+      "message": "AssertionError: Regex pattern did not match.\n  Expected regex: 'prebuilt compose image/build/pull policy'\n  Actual message: 'compose config does not contain all managed services'",
+      "exception_type": null
+    },
+    {
+      "nodeid": "tests/test_phase9_business_api_deploy.py::test_successor_compose_policy_rejects_drift_before_quiesce[build-projection_job_executor]",
+      "message": "AssertionError: Regex pattern did not match.\n  Expected regex: 'prebuilt compose image/build/pull policy'\n  Actual message: 'compose config does not contain all managed services'",
+      "exception_type": null
+    },
+    {
+      "nodeid": "tests/test_phase9_business_api_deploy.py::test_successor_compose_policy_rejects_drift_before_quiesce[build-diagnostics_retention]",
+      "message": "AssertionError: Regex pattern did not match.\n  Expected regex: 'prebuilt compose image/build/pull policy'\n  Actual message: 'compose config does not contain all managed services'",
+      "exception_type": null
+    },
+    {
+      "nodeid": "tests/test_phase9_business_api_deploy.py::test_successor_compose_policy_rejects_drift_before_quiesce[pull-business_api]",
+      "message": "AssertionError: Regex pattern did not match.\n  Expected regex: 'prebuilt compose image/build/pull policy'\n  Actual message: 'compose config does not contain all managed services'",
+      "exception_type": null
+    },
+    {
+      "nodeid": "tests/test_phase9_business_api_deploy.py::test_successor_compose_policy_rejects_drift_before_quiesce[pull-projection_job_executor]",
+      "message": "AssertionError: Regex pattern did not match.\n  Expected regex: 'prebuilt compose image/build/pull policy'\n  Actual message: 'compose config does not contain all managed services'",
+      "exception_type": null
+    },
+    {
+      "nodeid": "tests/test_phase9_business_api_deploy.py::test_successor_compose_policy_rejects_drift_before_quiesce[pull-diagnostics_retention]",
+      "message": "AssertionError: Regex pattern did not match.\n  Expected regex: 'prebuilt compose image/build/pull policy'\n  Actual message: 'compose config does not contain all managed services'",
+      "exception_type": null
+    },
+    {
+      "nodeid": "tests/test_phase9_business_api_deploy.py::test_successor_compose_policy_rejects_drift_before_quiesce[missing-business_api]",
+      "message": "AssertionError: Regex pattern did not match.\n  Expected regex: 'prebuilt compose image/build/pull policy'\n  Actual message: 'compose config does not contain all managed services'",
+      "exception_type": null
+    },
+    {
+      "nodeid": "tests/test_phase9_business_api_deploy.py::test_successor_compose_policy_rejects_drift_before_quiesce[missing-projection_job_executor]",
+      "message": "AssertionError: Regex pattern did not match.\n  Expected regex: 'prebuilt compose image/build/pull policy'\n  Actual message: 'compose config does not contain all managed services'",
+      "exception_type": null
+    },
+    {
+      "nodeid": "tests/test_phase9_business_api_deploy.py::test_successor_compose_policy_rejects_drift_before_quiesce[missing-diagnostics_retention]",
+      "message": "AssertionError: Regex pattern did not match.\n  Expected regex: 'prebuilt compose image/build/pull policy'\n  Actual message: 'compose config does not contain all managed services'",
+      "exception_type": null
+    },
+    {
+      "nodeid": "tests/test_phase9_business_api_deploy.py::test_successor_apply_uses_candidate_and_rolls_back_to_verified_current[None-valid]",
+      "message": "ValueError: provider firewall snapshot is only supported for release 2.4.0",
+      "exception_type": null
+    },
+    {
+      "nodeid": "tests/test_phase9_business_api_deploy.py::test_successor_apply_uses_candidate_and_rolls_back_to_verified_current[business_api-valid]",
+      "message": "ValueError: provider firewall snapshot is only supported for release 2.4.0",
+      "exception_type": null
+    },
+    {
+      "nodeid": "tests/test_phase9_business_api_deploy.py::test_successor_apply_uses_candidate_and_rolls_back_to_verified_current[projection_job_executor-valid]",
+      "message": "ValueError: provider firewall snapshot is only supported for release 2.4.0",
+      "exception_type": null
+    },
+    {
+      "nodeid": "tests/test_phase9_business_api_deploy.py::test_successor_apply_uses_candidate_and_rolls_back_to_verified_current[diagnostics_retention-valid]",
+      "message": "ValueError: provider firewall snapshot is only supported for release 2.4.0",
+      "exception_type": null
+    },
+    {
+      "nodeid": "tests/test_phase9_business_api_deploy.py::test_successor_apply_uses_candidate_and_rolls_back_to_verified_current[None-chain-change]",
+      "message": "ValueError: provider firewall snapshot is only supported for release 2.4.0",
+      "exception_type": null
+    },
+    {
+      "nodeid": "tests/test_phase9_business_api_deploy.py::test_successor_apply_uses_candidate_and_rolls_back_to_verified_current[None-chain-mismatch]",
+      "message": "ValueError: provider firewall snapshot is only supported for release 2.4.0",
+      "exception_type": null
+    },
+    {
+      "nodeid": "tests/test_phase9_business_api_deploy.py::test_successor_apply_uses_candidate_and_rolls_back_to_verified_current[None-label-commit]",
+      "message": "ValueError: provider firewall snapshot is only supported for release 2.4.0",
+      "exception_type": null
+    },
+    {
+      "nodeid": "tests/test_phase9_business_api_deploy.py::test_successor_apply_uses_candidate_and_rolls_back_to_verified_current[None-label-tree]",
+      "message": "ValueError: provider firewall snapshot is only supported for release 2.4.0",
+      "exception_type": null
+    },
+    {
+      "nodeid": "tests/test_phase9_business_api_deploy.py::test_successor_apply_uses_candidate_and_rolls_back_to_verified_current[None-label-archive]",
+      "message": "ValueError: provider firewall snapshot is only supported for release 2.4.0",
+      "exception_type": null
+    },
+    {
+      "nodeid": "tests/test_phase9_business_api_deploy.py::test_successor_apply_uses_candidate_and_rolls_back_to_verified_current[None-label-missing]",
+      "message": "ValueError: provider firewall snapshot is only supported for release 2.4.0",
+      "exception_type": null
+    },
+    {
+      "nodeid": "tests/test_phase9_business_api_deploy.py::test_successor_apply_uses_candidate_and_rolls_back_to_verified_current[None-ddl-failure]",
+      "message": "ValueError: provider firewall snapshot is only supported for release 2.4.0",
+      "exception_type": null
+    },
+    {
+      "nodeid": "tests/test_phase9_business_api_deploy.py::test_successor_apply_uses_candidate_and_rolls_back_to_verified_current[None-startup-failure]",
+      "message": "ValueError: provider firewall snapshot is only supported for release 2.4.0",
+      "exception_type": null
+    },
+    {
+      "nodeid": "tests/test_phase9_business_api_deploy.py::test_successor_apply_uses_candidate_and_rolls_back_to_verified_current[None-entry-uncertain]",
+      "message": "ValueError: provider firewall snapshot is only supported for release 2.4.0",
+      "exception_type": null
+    },
+    {
+      "nodeid": "tests/test_phase9_business_api_deploy.py::test_upgrade_readback_rejects_missing_authority_or_retirement_guard[security.retired_worker_read_only]",
+      "message": "Failed: DID NOT RAISE RuntimeError",
+      "exception_type": null
+    },
+    {
+      "nodeid": "tests/test_phase9_business_api_deploy.py::test_upgrade_readback_rejects_missing_authority_or_retirement_guard[security.retirement_records_append_only]",
+      "message": "Failed: DID NOT RAISE RuntimeError",
+      "exception_type": null
+    },
+    {
+      "nodeid": "tests/test_phase9_business_api_deploy.py::test_upgrade_readback_rejects_missing_authority_or_retirement_guard[schema.worker_master_absent]",
+      "message": "Failed: DID NOT RAISE RuntimeError",
+      "exception_type": null
+    },
+    {
+      "nodeid": "tests/test_phase9_business_api_deploy.py::test_upgrade_readback_rejects_missing_authority_or_retirement_guard[table.business_financial_ledgers]",
+      "message": "Failed: DID NOT RAISE RuntimeError",
+      "exception_type": null
+    },
+    {
+      "nodeid": "tests/test_phase9_business_api_deploy.py::test_upgrade_quiesce_failure_never_applies_ddl_or_restarts",
+      "message": "AssertionError: Regex pattern did not match.\n  Expected regex: 'database:stop-clients failed with rc=7'\n  Actual message: 'compose config does not contain all managed services'",
+      "exception_type": null
+    },
+    {
+      "nodeid": "tests/test_phase9_business_api_deploy.py::test_v2_upgrade_rejects_partial_reordered_or_altered_catalog_before_execution",
+      "message": "AssertionError: assert ['042', '043', '044'] == ['045', '046'...', '050', ...]\n  \n  At index 0 diff: '042' != '045'\n  Right contains 39 more items, first extra item: '048'\n  Use -v to get more diff",
+      "exception_type": null
+    },
+    {
+      "nodeid": "tests/test_phase9_business_api_deploy.py::test_scalar_release_configuration_preserves_opt_in_and_requires_v2_dependencies",
+      "message": "RuntimeError: atomic_v1 requires qualified migrations through 086",
+      "exception_type": null
+    }
+  ]
+}

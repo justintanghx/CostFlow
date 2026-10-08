@@ -1,189 +1,301 @@
-# Manual diagnostic only; no full CI, packaging, signing, production access or qualification.
-name: Native Windows 105-case repair diagnostic
-run-name: CostFlow native 105-case diagnostic 8ba3d1c attempt ${{ github.run_attempt }}
-'on':
-  workflow_dispatch: {}
+name: Native Windows PostgreSQL cleanup integration
+run-name: CostFlow native PostgreSQL cleanup integration attempt ${{ github.run_attempt }}
+on:
+  workflow_dispatch:
+    inputs:
+      zero_spend_evidence_sha256:
+        description: SHA256 of fresh owner included minutes and storage review
+        required: true
+        type: string
+      budget_reviewed_at:
+        description: UTC review timestamp at most one hour old
+        required: true
+        type: string
+      included_standard_minutes_remaining:
+        description: Unreserved included allowance, at least 16 standard units
+        required: true
+        type: string
+      included_artifact_bytes_remaining:
+        description: Unreserved included storage allowance, at least 2097152 bytes
+        required: true
+        type: string
+      confirm_zero_incremental_spend:
+        description: Owner verified included allowance and no paid overage
+        required: true
+        default: false
+        type: boolean
 permissions:
   contents: read
 concurrency:
   group: costflow-native-minimum-20261005
   cancel-in-progress: false
 jobs:
-  native_minimum:
-    if: github.repository == 'justintanghx/CostFlow' && github.event_name == 'workflow_dispatch' && github.actor == 'justintanghx' && github.triggering_actor == 'justintanghx' && github.run_attempt == 1 && github.ref == 'refs/heads/main' && github.workflow_sha == github.sha
+  native_cleanup:
+    if: >-
+      github.repository == 'justintanghx/CostFlow' && github.event_name == 'workflow_dispatch' &&
+      github.actor == 'justintanghx' && github.triggering_actor == 'justintanghx' &&
+      github.run_attempt == 1 && github.ref == 'refs/heads/prep/native-postgres-cleanup-log-layout-20261005' &&
+      github.workflow_sha == github.sha
     runs-on: windows-2025
-    timeout-minutes: 12
+    timeout-minutes: 8
     defaults:
       run:
         shell: pwsh
-        working-directory: product-source
     env:
-      PYTHONUTF8: '1'
       PYTHONDONTWRITEBYTECODE: '1'
-      PYTHONFAULTHANDLER: '1'
-      PIP_NO_CACHE_DIR: '1'
-      QT_QPA_PLATFORM: offscreen
-      PYTEST_ADDOPTS: ''
       GIT_CONFIG_COUNT: '1'
       GIT_CONFIG_KEY_0: core.autocrlf
       GIT_CONFIG_VALUE_0: 'false'
-      SOURCE_COMMIT: 8ba3d1c23b7feaae607c9e6ea5e3669d82f039a9
-      SOURCE_TREE: e272a22c905a3ec4fa6984374f3f5c0bc5733909
-      ENTRY_COMMIT: ${{ github.workflow_sha }}
+      CF_ZERO_SPEND_SHA256: ${{ inputs.zero_spend_evidence_sha256 }}
+      CF_BUDGET_REVIEWED_AT: ${{ inputs.budget_reviewed_at }}
+      CF_INCLUDED_MINUTES: ${{ inputs.included_standard_minutes_remaining }}
+      CF_INCLUDED_ARTIFACT_BYTES: ${{ inputs.included_artifact_bytes_remaining }}
+      CF_ZERO_INCREMENTAL_SPEND: ${{ inputs.confirm_zero_incremental_spend }}
+      CF_HELPER_SHA256: 6f184b552c86ff20ad33ef9291fe4264c77398600822b54b795ee38ea1f2f547
+      CF_FIXTURE_SHA256: a2038d28ced85cab135ec520c370ecbf62578c0674a413951aafebf0f8640caf
     steps:
-    - name: Checkout the registered diagnostic manifests
-      uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-      timeout-minutes: 1
-      with:
-        ref: ${{ github.workflow_sha }}
-        path: native-control
-        fetch-depth: 1
-        persist-credentials: false
-        sparse-checkout: .github/diagnostics
-        sparse-checkout-cone-mode: false
-    - name: Checkout the immutable repaired product
-      uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-      timeout-minutes: 1
-      with:
-        ref: 8ba3d1c23b7feaae607c9e6ea5e3669d82f039a9
-        path: product-source
-        fetch-depth: 1
-        persist-credentials: false
-    - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
-      timeout-minutes: 2
-      with:
-        python-version: 3.13.7
-    - name: Bind native platform, source, entry and exact manifests
-      id: binding
-      timeout-minutes: 1
-      run: |
-        @'
-        import hashlib, os, sys
-        from pathlib import Path
-        from scripts.cloud_dev import check_locks, check_python, check_source, git_preflight
-        if sys.platform != "win32" or os.name != "nt":
-            raise RuntimeError("Native Windows required")
-        check_python()
-        check_locks()
-        check_source(os.environ["SOURCE_COMMIT"], os.environ["SOURCE_TREE"], os.environ["GITHUB_RUN_ATTEMPT"])
-        control = Path(os.environ["GITHUB_WORKSPACE"]) / "native-control"
-        if git_preflight(control, "rev-parse", "HEAD", phase="diagnostic.entry").strip() != os.environ["ENTRY_COMMIT"]:
-            raise RuntimeError("Diagnostic entry commit differs")
-        if git_preflight(control, "status", "--porcelain", "--untracked-files=all", phase="diagnostic.clean"):
-            raise RuntimeError("Diagnostic entry must be clean")
-        for lane, count, digest in (
-            ("a", 103, "279b16424fb2f8aada2ba94e6156feeb100835a29d6e933bb3c2b73edcb7a433"),
-            ("b", 2, "8aaa39fb6647c81867f012182fefd437c9cb0dc7c069821f617b2df5170ca689"),
-        ):
-            raw = (control / ".github/diagnostics" / f"native-minimum-{lane}-nodes.txt").read_bytes()
-            nodes = raw.decode("utf-8").splitlines()
-            if hashlib.sha256(raw).hexdigest() != digest or len(nodes) != count or len(set(nodes)) != count:
-                raise RuntimeError("Diagnostic manifest identity differs")
-        if any(os.environ.get(name) for name in ("PYTEST_ADDOPTS", "COSTFLOW_TEST_POSTGRES_DSN", "COSTFLOW_TEST_POSTGRES_ADMIN_DSN")):
-            raise RuntimeError("Focused diagnostic environment differs")
-        out = Path(os.environ["RUNNER_TEMP"]) / "costflow-native-minimum"
-        out.mkdir(exist_ok=False)
-        print("Native Windows source, entry and exact 105-node manifests verified")
-        '@ | python -
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-    - name: Reuse the hash-locked dependency setup without cache
-      id: locked
-      timeout-minutes: 6
-      run: |
-        python scripts/cloud_dev.py setup --venv "$env:RUNNER_TEMP/costflow-native-venv"
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-    - name: Exact 103-case A diagnostic with two workers
-      id: lane_a
-      timeout-minutes: 2
-      run: |
-        & "$env:RUNNER_TEMP/costflow-native-venv/Scripts/python.exe" -m pytest -q "@${{ github.workspace }}/native-control/.github/diagnostics/native-minimum-a-nodes.txt" --strict-markers -m "gate_a and not performance_experiment" -n 2 --dist loadfile --max-worker-restart=0 --junitxml="$env:RUNNER_TEMP/costflow-native-minimum/native-minimum-a.xml"
-        exit $LASTEXITCODE
-    - name: Exact two-case B diagnostic with isolated Qt
-      id: lane_b
-      if: ${{ !cancelled() && steps.locked.outcome == 'success' }}
-      timeout-minutes: 1
-      run: |
-        & "$env:RUNNER_TEMP/costflow-native-venv/Scripts/python.exe" -m pytest -q "@${{ github.workspace }}/native-control/.github/diagnostics/native-minimum-b-nodes.txt" --strict-markers -m "gate_b and not performance_experiment" --junitxml="$env:RUNNER_TEMP/costflow-native-minimum/native-minimum-b.xml"
-        exit $LASTEXITCODE
-    - name: Strict JUnit readback and bounded sanitized reports
-      id: reports
-      if: ${{ always() && steps.binding.outcome == 'success' }}
-      timeout-minutes: 1
-      env:
-        LANE_A_OUTCOME: ${{ steps.lane_a.outcome }}
-        LANE_B_OUTCOME: ${{ steps.lane_b.outcome }}
-      run: |
-        @'
-        import hashlib, json, os, sys, zipfile
-        from pathlib import Path
-        from scripts.cloud_dev import check_python, check_source
-        from scripts.phase7s_pytest_lanes import LaneConfigurationError, _junit_counts, _sanitize_evidence_file, complete_junit
-        if sys.platform != "win32" or os.name != "nt":
-            raise RuntimeError("Native Windows required")
-        check_python()
-        binding = check_source(os.environ["SOURCE_COMMIT"], os.environ["SOURCE_TREE"], os.environ["GITHUB_RUN_ATTEMPT"])
-        out = Path(os.environ["RUNNER_TEMP"]) / "costflow-native-minimum"
-        control = Path(os.environ["GITHUB_WORKSPACE"]) / "native-control/.github/diagnostics"
-        summary = {"schema": "costflow.native_minimum_diagnostic.v1", "source": binding,
-                   "entry_commit": os.environ["ENTRY_COMMIT"], "run_id": os.environ["GITHUB_RUN_ID"],
-                   "run_attempt": 1, "platform": "win32", "python": "3.13.7", "selected_tests": 105,
-                   "full_ci": False, "release_qualified": False, "lanes": {}}
-        contents = {}
-        for lane, expected in (("a", 103), ("b", 2)):
-            name = f"native-minimum-{lane}-nodes.txt"
-            manifest = (control / name).read_bytes()
-            nodes = manifest.decode("utf-8").splitlines()
-            contents[name] = manifest
-            report = out / f"native-minimum-{lane}.xml"
-            result = {"expected_tests": expected, "manifest_sha256": hashlib.sha256(manifest).hexdigest(),
-                      "step_outcome": os.environ[f"LANE_{lane.upper()}_OUTCOME"], "complete_junit": False}
-            if report.is_file() and not report.is_symlink() and report.stat().st_size <= 400 * 1024:
-                try:
-                    _sanitize_evidence_file(report)
-                    result["counts"] = _junit_counts(report)
-                    result["complete_junit"] = complete_junit(report, nodes)
-                except (LaneConfigurationError, ValueError):
-                    result["diagnostic"] = "Invalid JUnit report; content withheld"
-                raw = report.read_bytes()
-                if len(raw) > 400 * 1024:
-                    raise RuntimeError("Sanitized diagnostic report cap exceeded")
-                result["junit_sha256"] = hashlib.sha256(raw).hexdigest()
-                contents[report.name] = raw
-            else:
-                result["diagnostic"] = "JUnit report missing or exceeds bounded ordinary-file cap"
-            summary["lanes"][lane] = result
-        summary["passed"] = all(x["complete_junit"] and x["step_outcome"] == "success" for x in summary["lanes"].values())
-        contents["native-minimum-summary.json"] = (json.dumps(summary, indent=2) + "\n").encode("utf-8")
-        if sum(map(len, contents.values())) > 900 * 1024:
-            raise RuntimeError("Diagnostic expanded report cap exceeded")
-        archive = out / "native-minimum-reports.zip"
-        with zipfile.ZipFile(archive, "x", compression=zipfile.ZIP_STORED) as bundle:
-            for name, raw in sorted(contents.items()):
-                bundle.writestr(name, raw)
-        with zipfile.ZipFile(archive) as bundle:
-            if bundle.testzip() is not None or set(bundle.namelist()) != set(contents):
-                raise RuntimeError("Diagnostic ZIP readback failed")
-        if archive.stat().st_size > 960 * 1024:
-            raise RuntimeError("Diagnostic ZIP exceeds cap; 64 KiB reserved for upload wrapper")
-        with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as handle:
-            handle.write("passed=" + str(summary["passed"]).lower() + "\n")
-        print(json.dumps(summary, sort_keys=True))
-        '@ | python -
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-    - name: Upload at most 1 MiB of new reports for one day
-      if: ${{ always() && steps.reports.outcome == 'success' }}
-      uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
-      timeout-minutes: 1
-      with:
-        name: costflow-native-minimum-${{ github.run_id }}-attempt1
-        path: ${{ runner.temp }}/costflow-native-minimum/native-minimum-reports.zip
-        retention-days: 1
-        compression-level: 0
-        if-no-files-found: error
-        overwrite: false
-    - name: Require exact 105 native cases and both zero exits
-      if: ${{ always() }}
-      env:
-        NATIVE_COMPLETE: ${{ steps.reports.outputs.passed }}
-      run: |
-        if ($env:NATIVE_COMPLETE -ne "true") { throw "Native focused diagnostic incomplete; inspect bounded reports" }
+      - name: Require fresh owner allowance on hosted native Windows
+        timeout-minutes: 1
+        run: |
+          @'
+          import datetime, os, re
+          e = os.environ
+          assert e['RUNNER_ENVIRONMENT'] == 'github-hosted' and e['RUNNER_OS'] == 'Windows' and e['RUNNER_ARCH'] == 'X64'
+          assert e['CF_ZERO_INCREMENTAL_SPEND'] == 'true'
+          assert re.fullmatch('[0-9a-f]{64}', e['CF_ZERO_SPEND_SHA256'])
+          stamp = datetime.datetime.fromisoformat(e['CF_BUDGET_REVIEWED_AT'].replace('Z', '+00:00'))
+          assert stamp.tzinfo is not None and 0 <= (datetime.datetime.now(datetime.timezone.utc) - stamp).total_seconds() <= 3600
+          assert re.fullmatch('[0-9]+', e['CF_INCLUDED_MINUTES']) and 16 <= int(e['CF_INCLUDED_MINUTES']) <= 100000
+          assert re.fullmatch('[0-9]+', e['CF_INCLUDED_ARTIFACT_BYTES']) and 2097152 <= int(e['CF_INCLUDED_ARTIFACT_BYTES']) <= 2**60
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Checkout exact reviewed diagnostic source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: control
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Native Python 3.13.7 without cache or package installation
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.13.7'
+      - name: Bind exact native code before local sockets
+        timeout-minutes: 1
+        run: |
+          @'
+          import hashlib, os, pathlib, subprocess, sys
+          assert sys.platform == 'win32' and os.name == 'nt' and sys.version.split()[0] == '3.13.7'
+          root = pathlib.Path(os.environ['GITHUB_WORKSPACE']) / 'control'
+          assert subprocess.check_output(['git', '-C', str(root), 'rev-parse', 'HEAD'], text=True).strip() == os.environ['GITHUB_SHA']
+          assert not subprocess.check_output(['git', '-C', str(root), 'status', '--porcelain', '--untracked-files=all'], text=True).strip()
+          for name, key in (('native-postgres-cleanup.py', 'CF_HELPER_SHA256'), ('native-postgres-cleanup-check.py', 'CF_FIXTURE_SHA256')):
+              path = root / '.github/diagnostics' / name
+              assert path.is_file() and not path.is_symlink() and not path.is_junction()
+              assert hashlib.sha256(path.read_bytes()).hexdigest() == os.environ[key]
+          tree = subprocess.check_output(['git', '-C', str(root), 'rev-parse', 'HEAD^{tree}'], text=True).strip()
+          with open(os.environ['GITHUB_ENV'], 'a', encoding='utf-8') as stream:
+              stream.write('CF_ENTRY_TREE=' + tree + '\n')
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Real occupied and closed IPv4 sockets with refusal-only contracts
+        id: check
+        timeout-minutes: 2
+        run: |
+          python -B "$env:GITHUB_WORKSPACE/control/.github/diagnostics/native-postgres-cleanup-check.py" --output "$env:RUNNER_TEMP/costflow-native-refusal-check"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Start only new owned native PostgreSQL 17.11
+        id: postgres
+        timeout-minutes: 2
+        run: |
+          @'
+          import importlib.util, json, os, pathlib
+          root = pathlib.Path(os.environ['GITHUB_WORKSPACE']) / 'control'
+          helper_path = root / '.github/diagnostics/native-postgres-cleanup.py'
+          spec = importlib.util.spec_from_file_location('native_cleanup', helper_path)
+          helper = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(helper)
+          task = pathlib.Path(os.environ['RUNNER_TEMP']) / 'costflow-native-cleanup-postgres'
+          assert not task.exists() and not task.is_symlink() and not task.is_junction()
+          # Restore the log layout whose PostgreSQL startup passed in 37302128717.
+          # The private socket-report directory has a Python 3.13 Windows 0700
+          # ACL; pg_ctl starts a restricted CMD process to create its log.
+          log_root = pathlib.Path(os.environ['RUNNER_TEMP']) / 'costflow-native-minimum'
+          assert not log_root.exists() and not log_root.is_symlink() and not log_root.is_junction()
+          log_root.mkdir(exist_ok=False)
+          probe = helper.probe_loopback_refusal(55439)
+          record = {'schema':'costflow.native_postgres_start.v1','run_id':os.environ['GITHUB_RUN_ID'],
+                    'entry_commit':os.environ['GITHUB_SHA'],'entry_tree':os.environ['CF_ENTRY_TREE'],
+                    'initial_probe':probe,'postgres_started':False,'postgres_version_num':None,
+                    'postgres_log_relative_path':'costflow-native-minimum/postgres.log',
+                    'postgres_log_directory_creation':'mkdir_default_mode',
+                    'process_exit_codes':{'initdb':None,'pg_ctl_start':None,'psql_version':None},
+                    'acl_causality_proven':False,'restricted_token_effective_access_observed':False}
+          report = pathlib.Path(os.environ['RUNNER_TEMP']) / 'costflow-native-refusal-check/postgres-start.json'
+          with report.open('x', encoding='utf-8') as stream:
+              stream.write(json.dumps(record, indent=2, sort_keys=True) + '\n')
+          assert probe['positive_refusal'] is True and probe['connect_ex_return'] == 10061
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $pgTask = Join-Path $env:RUNNER_TEMP 'costflow-native-cleanup-postgres'
+          if (Test-Path -LiteralPath $pgTask) { throw 'Unexpected existing native cleanup database directory' }
+          if (-not (Test-Path -LiteralPath "$env:PGBIN/initdb.exe")) { throw 'Native PostgreSQL tools missing' }
+          function Save-PostgresStartObservation([string]$Command, [int]$ExitCode) {
+            try {
+              $cfStartReport = Join-Path $env:RUNNER_TEMP 'costflow-native-refusal-check/postgres-start.json'
+              $cfStart = Get-Content -LiteralPath $cfStartReport -Raw -Encoding utf8 -ErrorAction Stop | ConvertFrom-Json -AsHashtable -ErrorAction Stop
+              $cfStart['process_exit_codes'][$Command] = $ExitCode
+              if ($Command -eq 'initdb') {
+                $cfStart['log_file_existed_before_pg_ctl'] = Test-Path -LiteralPath (Join-Path $env:RUNNER_TEMP 'costflow-native-minimum/postgres.log')
+                $cfAclRows = @()
+                foreach ($cfPair in @(@('runner_temp', $env:RUNNER_TEMP), @('log_directory', (Join-Path $env:RUNNER_TEMP 'costflow-native-minimum')), @('private_report_directory', (Join-Path $env:RUNNER_TEMP 'costflow-native-refusal-check')), @('data_directory', $pgTask))) {
+                  $cfAclRow = [ordered]@{ role=$cfPair[0]; status='unavailable' }
+                  try {
+                    $cfItem = Get-Item -LiteralPath $cfPair[1] -Force -ErrorAction Stop
+                    if ($cfItem -isnot [IO.DirectoryInfo] -or ($cfItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'Unexpected diagnostic directory type' }
+                    $cfAcl = Get-Acl -LiteralPath $cfPair[1] -ErrorAction Stop
+                    $cfOwner = $cfAcl.GetOwner([Security.Principal.SecurityIdentifier]).Value
+                    if ($cfOwner.Length -gt 256 -or $cfAcl.Sddl.Length -gt 2048) { throw 'ACL diagnostic bound exceeded' }
+                    $cfAclRow.status = 'observed'
+                    $cfAclRow.owner_sid = $cfOwner
+                    $cfAclRow.sddl = $cfAcl.Sddl
+                    $cfAclRow.access_rules_protected = $cfAcl.AreAccessRulesProtected
+                  } catch {
+                    $cfFailure = $_.Exception.GetBaseException()
+                    $cfAclRow.error_type = $cfFailure.GetType().FullName
+                    $cfAclRow.hresult = $cfFailure.HResult
+                    if ($cfFailure -is [ComponentModel.Win32Exception]) { $cfAclRow.native_error_code = $cfFailure.NativeErrorCode }
+                  }
+                  $cfAclRows += $cfAclRow
+                }
+                $cfStart['directory_acl_observations'] = $cfAclRows
+              }
+              $cfBytes = [Text.UTF8Encoding]::new($false).GetBytes(($cfStart | ConvertTo-Json -Depth 16) + "`n")
+              if ($cfBytes.Length -gt 16384) { throw 'PostgreSQL startup diagnostic bound exceeded' }
+              [IO.File]::WriteAllBytes($cfStartReport, $cfBytes)
+              return $true
+            } catch {
+              $cfFailure = $_.Exception.GetBaseException()
+              Write-Host ("CostFlow native PG observation failed: command={0}; native_exit_code={1}; error_type={2}; hresult={3}" -f $Command, $ExitCode, $cfFailure.GetType().FullName, $cfFailure.HResult)
+              return $false
+            }
+          }
+          & "$env:PGBIN/initdb.exe" -D $pgTask -U postgres --auth=trust --encoding=UTF8 --locale=C
+          $cfInitdbExit = $LASTEXITCODE
+          if ($cfInitdbExit -eq 0) { Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value 'owned_pg_data=true' -Encoding utf8 }
+          $cfObservationSaved = Save-PostgresStartObservation 'initdb' $cfInitdbExit
+          if ($cfInitdbExit -ne 0) { exit $cfInitdbExit }
+          if (-not $cfObservationSaved) { throw 'PostgreSQL startup observation unavailable' }
+          & "$env:PGBIN/pg_ctl.exe" -D $pgTask -l "$env:RUNNER_TEMP/costflow-native-minimum/postgres.log" -o '-h 127.0.0.1 -p 55439' -w -t 30 start
+          $cfPgStartExit = $LASTEXITCODE
+          $cfObservationSaved = Save-PostgresStartObservation 'pg_ctl_start' $cfPgStartExit
+          if ($cfPgStartExit -ne 0) { exit $cfPgStartExit }
+          if (-not $cfObservationSaved) { throw 'PostgreSQL startup observation unavailable' }
+          $version = & "$env:PGBIN/psql.exe" -X -q -A -t -h 127.0.0.1 -p 55439 -U postgres -d postgres -v ON_ERROR_STOP=1 -c "select current_setting('server_version_num');"
+          $cfVersionExit = $LASTEXITCODE
+          $cfObservationSaved = Save-PostgresStartObservation 'psql_version' $cfVersionExit
+          if ($cfVersionExit -ne 0) { exit $cfVersionExit }
+          if (-not $cfObservationSaved) { throw 'PostgreSQL startup observation unavailable' }
+          $env:CF_ACTUAL_PG_VERSION = "$version".Trim()
+          @'
+          import hashlib, json, os, pathlib, socket
+          report = pathlib.Path(os.environ['RUNNER_TEMP']) / 'costflow-native-refusal-check/postgres-start.json'
+          record = json.loads(report.read_bytes())
+          task = pathlib.Path(os.environ['RUNNER_TEMP']) / 'costflow-native-cleanup-postgres'
+          pid = task / 'postmaster.pid'
+          assert pid.is_file() and not pid.is_symlink() and not pid.is_junction()
+          lines = pid.read_text().splitlines()
+          assert len(lines) >= 6 and int(lines[0]) > 0 and pathlib.Path(lines[1]).resolve() == task.resolve()
+          assert int(lines[3]) == 55439 and lines[5] == '127.0.0.1'
+          with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as connection:
+              connection.settimeout(10)
+              code = connection.connect_ex(('127.0.0.1',55439))
+          version = int(os.environ['CF_ACTUAL_PG_VERSION'])
+          record.update(postgres_started=True, postgres_version_num=version, postgres_pid=int(lines[0]),
+                        actual_running_connect_ex_return=code,
+                        postgres_binary_sha256=hashlib.sha256((pathlib.Path(os.environ['PGBIN'])/'postgres.exe').read_bytes()).hexdigest())
+          report.write_text(json.dumps(record, indent=2, sort_keys=True) + '\n', encoding='utf-8')
+          print(json.dumps(record, sort_keys=True))
+          assert version == 170011 and code == 0
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Shared bounded stop and positive PID and port readback
+        id: stop
+        if: ${{ always() && steps.check.outcome == 'success' }}
+        timeout-minutes: 1
+        env:
+          CF_OWNED_PG_DATA: ${{ steps.postgres.outputs.owned_pg_data }}
+        run: |
+          $pgTask = Join-Path $env:RUNNER_TEMP 'costflow-native-cleanup-postgres'
+          $pgStop = 0
+          $pgStopAttempted = 'false'
+          if ($env:CF_OWNED_PG_DATA -eq 'true' -and (Test-Path -LiteralPath (Join-Path $pgTask 'postmaster.pid'))) {
+            $pgStopAttempted = 'true'
+            & "$env:PGBIN/pg_ctl.exe" -D $pgTask -m fast -w -t 30 stop
+            $pgStop = $LASTEXITCODE
+          }
+          python -B "$env:GITHUB_WORKSPACE/control/.github/diagnostics/native-postgres-cleanup.py" --pid-file "$pgTask/postmaster.pid" --stop-exit-code $pgStop --stop-attempted $pgStopAttempted --output "$env:RUNNER_TEMP/costflow-native-refusal-check/postgres-cleanup.json"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Preserve exact bounded cleanup result before the strict gate
+        id: report
+        if: always()
+        timeout-minutes: 1
+        env:
+          SOCKET_OUTCOME: ${{ steps.check.outcome }}
+          POSTGRES_OUTCOME: ${{ steps.postgres.outcome }}
+          STOP_OUTCOME: ${{ steps.stop.outcome }}
+        run: |
+          @'
+          import json, os, pathlib
+          root = pathlib.Path(os.environ['RUNNER_TEMP']) / 'costflow-native-refusal-check'
+          root.mkdir(exist_ok=True)
+          reports = {}
+          for key, name in (('socket_contracts','native-postgres-refusal.json'),('postgres_start','postgres-start.json'),('postgres_cleanup','postgres-cleanup.json')):
+              path = root / name
+              if path.exists():
+                  assert path.is_file() and not path.is_symlink() and not path.is_junction() and path.stat().st_size <= 16384
+                  reports[key] = json.loads(path.read_bytes())
+          outcomes = {key:os.environ[key] for key in ('SOCKET_OUTCOME','POSTGRES_OUTCOME','STOP_OUTCOME')}
+          assert all(v in {'success','failure','cancelled','skipped',''} for v in outcomes.values())
+          socket = reports.get('socket_contracts', {})
+          start = reports.get('postgres_start', {})
+          stop = reports.get('postgres_cleanup', {})
+          same = lambda r: (r.get('run_id'),r.get('entry_commit',r.get('source_commit')),r.get('entry_tree',r.get('source_tree'))) == (os.environ['GITHUB_RUN_ID'],os.environ['GITHUB_SHA'],os.environ.get('CF_ENTRY_TREE'))
+          qualified = (all(v == 'success' for v in outcomes.values()) and all(same(r) for r in reports.values()) and len(reports) == 3
+              and socket.get('native_socket_qualified') is True and socket.get('contracts_passed') is True and socket.get('owned_listener_closed') is True
+              and start.get('postgres_started') is True and start.get('postgres_version_num') == 170011 and start.get('actual_running_connect_ex_return') == 0
+              and start.get('process_exit_codes') == {'initdb':0,'pg_ctl_start':0,'psql_version':0}
+              and stop.get('complete') is True and stop.get('owned_data_acquired') is True and stop.get('pg_ctl_stop_attempted') is True and stop.get('pg_ctl_exit_code') == 0
+              and stop.get('owned_pid_file_absent') is True and stop.get('source_dirty') is False
+              and stop.get('platform') == 'win32' and stop.get('python') == '3.13.7' and stop.get('run_attempt') == '1'
+              and stop.get('helper_sha256') == os.environ['CF_HELPER_SHA256']
+              and stop.get('probe',{}).get('connect_ex_return') == 10061 and stop.get('probe',{}).get('positive_refusal') is True)
+          record = {'schema':'costflow.native_postgres_cleanup_integration.v1','run_id':os.environ['GITHUB_RUN_ID'],
+                    'run_attempt':1,'entry_commit':os.environ['GITHUB_SHA'],'entry_tree':os.environ.get('CF_ENTRY_TREE'),
+                    'native_postgres_cleanup_qualified':qualified,'full_product_gate':False,
+                    'original_product_tests_repeated':False,'original_run_37302128717_reclassified':False,
+                    'outcomes':outcomes,'reports':reports}
+          raw = (json.dumps(record, indent=2, sort_keys=True) + '\n').encode('utf-8')
+          assert len(raw) <= 32768
+          with (root/'summary.json').open('xb') as stream:
+              stream.write(raw)
+          print(raw.decode('utf-8'), end='')
+          with open(os.environ['GITHUB_OUTPUT'],'a',encoding='utf-8') as stream:
+              stream.write('qualified=' + str(qualified).lower() + '\n')
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Preserve only the new bounded cleanup summary for one day
+        if: ${{ always() && steps.report.outcome == 'success' }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: costflow-native-postgres-cleanup-${{ github.run_id }}-attempt1
+          retention-days: 1
+          compression-level: 9
+          if-no-files-found: error
+          path: ${{ runner.temp }}/costflow-native-refusal-check/summary.json
+      - name: Require actual same-run PostgreSQL cleanup without product reclassification
+        if: always()
+        env:
+          CLEANUP_QUALIFIED: ${{ steps.report.outputs.qualified }}
+        run: |
+          if ($env:CLEANUP_QUALIFIED -ne 'true') { throw 'Native PostgreSQL cleanup integration incomplete; inspect preserved summary' }

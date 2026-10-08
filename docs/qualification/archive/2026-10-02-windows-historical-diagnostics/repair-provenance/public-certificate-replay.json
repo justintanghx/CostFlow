@@ -1,0 +1,61 @@
+{
+  "schema": "costflow.public_certificate_provider_replay.v1",
+  "canonical_sha256": "d27346f7dcaa1f47aca5088212176098134093df56bfe0be2e3c78fbca092711",
+  "actual_supplied_public_certificates": true,
+  "chain": {
+    "issued_leaf_signature": true,
+    "root_self_signature": true,
+    "pinned_root_sha256": "5d4e6ba6d3bb0ac2a39e270874f3ea6a9afa3239c05cb9d706583b0cbd44e5a9",
+    "pinned_signer_sha1": "91BBE2E6D18AB05DBF80BC02DDE18C358D58E896",
+    "current_validity": true,
+    "revocation": "not-checked",
+    "os_store_trust": "not-implied"
+  },
+  "checks": {
+    "image.chain.root_decode": {
+      "state": "complete",
+      "elapsed_ms": 0
+    },
+    "image.chain.root_identity": {
+      "state": "complete",
+      "elapsed_ms": 1
+    },
+    "image.chain.root_signature": {
+      "state": "complete",
+      "elapsed_ms": 0
+    },
+    "image.chain.root_constraints": {
+      "state": "complete",
+      "elapsed_ms": 0
+    },
+    "image.chain.leaf_identity": {
+      "state": "complete",
+      "elapsed_ms": 0
+    },
+    "image.chain.leaf_signature": {
+      "state": "complete",
+      "elapsed_ms": 0
+    },
+    "image.chain.leaf_constraints": {
+      "state": "complete",
+      "elapsed_ms": 0
+    },
+    "image.chain.validity": {
+      "state": "complete",
+      "elapsed_ms": 0
+    },
+    "image.chain.eku": {
+      "state": "complete",
+      "elapsed_ms": 0
+    }
+  },
+  "openssl_explicit_CAfile_only": {
+    "exit_code": 0,
+    "system_stores_used": false,
+    "purpose": "any"
+  },
+  "scope": "Certificate-only PKCS7 wrapper, not actual signed CMS content or PE. No Windows/CMS/PE/native trust qualification or certificate import.",
+  "windows_executed": false,
+  "native_os_trust_qualified": false,
+  "raw_provider_output_saved": false
+}

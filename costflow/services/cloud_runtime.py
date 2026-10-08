@@ -1523,6 +1523,13 @@ class HttpCloudRuntime:
         finally:
             self._snapshot_load_local.cycle = previous
 
+    def snapshot_read_cycle(self, stop_event):
+        """Cancel only this worker's reads; mutations retain their recovery contract."""
+        from contextlib import nullcontext
+
+        cycle = getattr(self._adapter, "snapshot_read_cycle", None)
+        return cycle(stop_event) if callable(cycle) else nullcontext()
+
     def close(self) -> None:
         """Interrupt in-flight transport work during final application shutdown."""
 
@@ -3326,6 +3333,8 @@ class HttpxCloudRuntimeAdapter:
         flow_structure_aliases_enabled: bool = False,
         project_facts_schema: str = "project_facts.v2",
         sse_read_timeout_seconds: float = _SSE_HEARTBEAT_SAFE_READ_TIMEOUT_SECONDS,
+        sse_client_factory=None,
+        snapshot_client_factory=None,
     ) -> None:
         self._flow_bundle_enabled = bool(flow_bundle_enabled)
         self._flow_root_enabled = bool(flow_root_enabled)
@@ -3366,9 +3375,22 @@ class HttpxCloudRuntimeAdapter:
             float(sse_read_timeout_seconds),
         )
         self._sse_session_retry_pending = False
+        self._sse_client_factory = sse_client_factory
+        self._snapshot_client_factory = snapshot_client_factory
+        self._snapshot_read_local = threading.local()
         if client is None:
             import httpx
 
+            if self._sse_client_factory is None:
+                self._sse_client_factory = lambda: httpx.AsyncClient(
+                    verify=verify, timeout=timeout_seconds, trust_env=False,
+                    headers={"Accept-Encoding": "gzip"},
+                )
+            if self._snapshot_client_factory is None:
+                self._snapshot_client_factory = lambda: httpx.AsyncClient(
+                    verify=verify, timeout=timeout_seconds, trust_env=False,
+                    headers={"Accept-Encoding": "gzip"},
+                )
             client = httpx.Client(
                 verify=verify,
                 timeout=timeout_seconds,
@@ -3408,6 +3430,56 @@ class HttpxCloudRuntimeAdapter:
             )
         return ready
 
+    @contextmanager
+    def snapshot_read_cycle(self, stop_event):
+        """Per-thread read cancellation; never affects shared write transport."""
+        from contextlib import nullcontext
+
+        from .sse_transport import request_session
+
+        previous = getattr(self._snapshot_read_local, "stop", None)
+        previous_stream = getattr(self._snapshot_read_local, "stream", None)
+        session = (request_session(self._snapshot_client_factory,
+            lambda: stop_event.is_set() or self._publication_stop.is_set())
+            if self._snapshot_client_factory is not None else nullcontext(None))
+        self._snapshot_read_local.stop = stop_event
+        try:
+            with session as stream:
+                self._snapshot_read_local.stream = stream
+                yield
+        finally:
+            self._snapshot_read_local.stop = previous
+            self._snapshot_read_local.stream = previous_stream
+
+    def _check_snapshot_cancelled(self):
+        stop = getattr(self._snapshot_read_local, "stop", None)
+        if stop is not None and (stop.is_set() or self._publication_stop.is_set()):
+            error = CloudRuntimeError("snapshot transfer cancelled")
+            if self._publication_stop.is_set():
+                error.code = "transport_unavailable"
+                error.status_code = 0
+            raise error
+
+    @contextmanager
+    def _snapshot_stream(self, method, path, **kwargs):
+        from .sse_transport import SSECancelled
+
+        stop = getattr(self._snapshot_read_local, "stop", None)
+        self._check_snapshot_cancelled()
+        try:
+            if stop is not None and self._snapshot_client_factory is not None:
+                with self._snapshot_read_local.stream(
+                        method, self._base_url + path, **kwargs) as response:
+                    yield response
+            else:
+                # Custom sync clients retain their transport/CA contract.
+                with self._client.stream(method, self._base_url + path, **kwargs) as response:
+                    yield response
+        except SSECancelled as exc:
+            self._check_snapshot_cancelled()
+            raise CloudRuntimeError("snapshot transfer cancelled") from exc
+        self._check_snapshot_cancelled()
+
     def _request_published_snapshot(self, scope, path, *, params):
         """Wait only for shared transfer preparation, without changing page identity."""
         deadline = time.monotonic() + 90
@@ -3433,7 +3505,8 @@ class HttpxCloudRuntimeAdapter:
             except CloudRuntimeError as exc:
                 if getattr(exc, "code", "") != "runtime_transfer_pending" or time.monotonic() >= deadline:
                     raise
-                if self._publication_stop.wait(1.0):
+                stop = getattr(self._snapshot_read_local, "stop", None) or self._publication_stop
+                if stop.wait(1.0):
                     raise CloudRuntimeError("snapshot preparation cancelled") from exc
 
     def fetch_snapshot_manifest(self, scope: CloudScope) -> SnapshotManifest:
@@ -3655,17 +3728,25 @@ class HttpxCloudRuntimeAdapter:
         admission_event: threading.Event | None,
         session_retry: bool,
         token_retry: bool = True,
+        retry_headers: dict[str, str] | None = None,
     ) -> Iterable[ChangeEvent]:
         if stop_event is not None and stop_event.is_set():
             if admission_event is not None:
                 admission_event.clear()
             return
-        headers = self._headers()
+        headers = dict(retry_headers) if retry_headers is not None else self._headers()
         headers["Accept"] = "text/event-stream"
         headers["Cache-Control"] = "no-cache"
         if last_event_id:
             headers["Last-Event-ID"] = str(last_event_id)
+        from .sse_transport import SSECancelled, subscription_stream
+
         stream = getattr(self._client, "stream", None)
+        if self._sse_client_factory is not None:
+            def stream(*args, **kwargs):
+                return subscription_stream(self._sse_client_factory,
+                    lambda: self._publication_stop.is_set() or (stop_event is not None and stop_event.is_set()),
+                    *args, **kwargs)
         if not callable(stream):
             raise CloudRuntimeError("HTTP client does not support SSE streaming")
         try:
@@ -3676,9 +3757,13 @@ class HttpxCloudRuntimeAdapter:
                 params=_scope_params(scope),
                 timeout=self._sse_read_timeout_seconds,
             ) as response:
+                if self._publication_stop.is_set() or (stop_event is not None and stop_event.is_set()):
+                    return
                 status = int(response.status_code)
                 if status >= 400:
                     payload = _response_payload(response)
+                    if self._publication_stop.is_set() or (stop_event is not None and stop_event.is_set()):
+                        return
                     code = str(payload.get("code") or "http_error")
                     if (status == 401 and code in {"invalid_token", "token_expired"}
                             and token_retry and self._token_refresher is not None):
@@ -3690,6 +3775,7 @@ class HttpxCloudRuntimeAdapter:
                                 scope, last_event_id=last_event_id, stop_event=stop_event,
                                 admission_event=admission_event, session_retry=session_retry,
                                 token_retry=False,
+                                retry_headers={**headers, "Authorization": f"Bearer {token}"},
                             )
                             return
                     if (
@@ -3721,6 +3807,8 @@ class HttpxCloudRuntimeAdapter:
                     scope,
                     stop_event=stop_event,
                 )
+        except SSECancelled:
+            return
         except CloudRuntimeError:
             raise
         except Exception as exc:
@@ -3737,7 +3825,7 @@ class HttpxCloudRuntimeAdapter:
         if self._flow_row_profiles_enabled:
             expected_encoding = self._flow_row_encoding
             headers["X-CostFlow-Flow-Row-Encoding"] = expected_encoding
-        with self._client.stream("GET", self._base_url + path, headers=headers, params=params) as response:
+        with self._snapshot_stream("GET", path, headers=headers, params=params) as response:
             status = int(response.status_code)
             if status < 400:
                 if (response.headers.get("X-CostFlow-Flow-Bundle") != "flow_bundle.v1"
@@ -3784,6 +3872,19 @@ class HttpxCloudRuntimeAdapter:
         _token_retry: bool = True,
         _retry_headers: dict[str, str] | None = None,
     ) -> dict[str, Any]:
+        if (method.upper() == "GET" and self._snapshot_client_factory is not None
+                and getattr(self._snapshot_read_local, "stop", None) is None):
+            # Non-worker safe reads still belong to runtime shutdown. Worker
+            # cycles reuse their client across manifest/pages/preferences.
+            with self.snapshot_read_cycle(self._publication_stop):
+                return self._request(method, path, params=params, json_body=json_body,
+                    idempotency_key=idempotency_key, expected_user_id=expected_user_id,
+                    _session_retry=_session_retry, _stream_flow_bundle=_stream_flow_bundle,
+                    _flow_bundle_manifest=_flow_bundle_manifest, _flow_root=_flow_root,
+                    _flow_bucket_rows=_flow_bucket_rows, _transport_retry=_transport_retry,
+                    _token_retry=_token_retry, _retry_headers=_retry_headers)
+        if method.upper() == "GET":
+            self._check_snapshot_cancelled()
         headers = dict(_retry_headers) if _retry_headers is not None else self._headers()
         if _flow_bundle_manifest:
             headers["X-CostFlow-Flow-Bundle"] = "flow_bundle.v1"
@@ -3800,6 +3901,13 @@ class HttpxCloudRuntimeAdapter:
         try:
             if _stream_flow_bundle:
                 status, payload = self._stream_flow_response(path, headers, params)
+            elif (method.upper() == "GET"
+                    and getattr(self._snapshot_read_local, "stop", None) is not None
+                    and self._snapshot_client_factory is not None):
+                with self._snapshot_stream(method, path, headers=headers,
+                        params=params if params is not None else {}, json=json_body) as response:
+                    payload = _response_payload(response)
+                    status = int(response.status_code)
             else:
                 response = self._client.request(
                     method, self._base_url + path, headers=headers,
@@ -3834,6 +3942,8 @@ class HttpxCloudRuntimeAdapter:
             error.status_code = 0
             error.diagnostics_id = ""
             raise error from exc
+        if method.upper() == "GET":
+            self._check_snapshot_cancelled()
         if status < 400:
             if _flow_bucket_rows and (
                 payload.get("content_hash_schema") != "flow_bucket_root.v1"

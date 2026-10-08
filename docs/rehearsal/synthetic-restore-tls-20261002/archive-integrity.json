@@ -1,0 +1,17 @@
+{
+  "sha256": {
+    "passed-result.json": "56576733aeb37579576ae55c1756919ad4d51ec9af0431b25aa0427307c8056d",
+    "passed-owned-resources.json": "4010a61751e14ab4e6ca6eab89ca44a7fb137c81932a3559cb194b899460957f",
+    "passed-manifest.json": "bb8cecbf69debfac3e02d526c8097f3e323faab54c6956b899b9eb7182a03408",
+    "passed-timing.json": "26a248469ff0718882c5f87be8acb39637c9d517fa2bf799e8303391288e0f22",
+    "failed-result.json": "2aff12e273088da7589fbdda6bc7dac98dfabaa42b1f20f9eb99f8853f3dccc9",
+    "failed-owned-resources.json": "4ac554c2a92b70d312b28c4ad7bfcdccb39f81e3aa606e40b50a297b3819fd45",
+    "failed-manifest.json": "f52bd3896624dbd956f1cf1f0e0b3d679b88c56b6a29d8d02c29d701da8aa935",
+    "failed-timing.json": "64273db7d3b6620c0c915a121de7119de664e33585a39c633c2c5f124dd73c4b"
+  },
+  "copies_byte_identical": true,
+  "additional_cleanup_readback": {
+    "private_directory_absent": true,
+    "private_files_absent": true
+  }
+}

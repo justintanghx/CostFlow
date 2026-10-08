@@ -1,0 +1,551 @@
+{
+  "schema": "costflow.locked_vpk_content_types_corpus_audit.v1",
+  "base_source": {
+    "commit": "77c22211bf2e8d6ff6ca1885508ce816b8b9a089",
+    "tree": "6b9d0f3f1043a4a376a695327a33d4c3218faa09"
+  },
+  "locked_vpk_source": "f2edcbcafb81da5b3c884aaea330e225ad91d8b6",
+  "upstream_source_url": "https://github.com/velopack/velopack/blob/f2edcbcafb81da5b3c884aaea330e225ad91d8b6/src/vpk/Velopack.Packaging/PackageBuilder.cs",
+  "upstream_source_sha256": "d6dbd79c808f4f2b17958fb11a1452e9e666d2d2bac413b7539c685209fc53fe",
+  "reference": ".NET Path.GetExtension(path).TrimStart(dot).ToLower(en-US), separately compared to invariant culture",
+  "reference_platform": "Linux PowerShell 7.5.3 / .NET 9.0.8; public resource paths only",
+  "corpus_source": "same 5144 broader locked PyInstaller data-resource names as retained resource-corpus-audit-20261003.json",
+  "corpus_rows": 5144,
+  "unique_extensions": 85,
+  "extensionless_resources": 673,
+  "all_corpus_extensions_ascii": true,
+  "new_rule_reference_mismatches": 0,
+  "en_us_vs_invariant_mismatches": 0,
+  "old_pathlib_rule_reference_mismatches": 2,
+  "first_old_rule_mismatches": [
+    {
+      "path": "_internal/numpy/f2py/tests/src/assumed_shape/.f2py_f2cmap",
+      "actual_bytes": 29,
+      "en_us": "f2py_f2cmap",
+      "invariant": "f2py_f2cmap"
+    },
+    {
+      "path": "_internal/numpy/f2py/tests/src/f2cmap/.f2py_f2cmap",
+      "actual_bytes": 82,
+      "en_us": "f2py_f2cmap",
+      "invariant": "f2py_f2cmap"
+    }
+  ],
+  "extension_samples": [
+    {
+      "path": "_internal/PyQt6/Qt6/libexec/QtWebEngineProcess",
+      "actual_bytes": 15176,
+      "en_us": "",
+      "invariant": ""
+    },
+    {
+      "path": "_internal/PyQt6/Qt6/lib/libQt6FFmpegStub-va-drm.so.2",
+      "actual_bytes": 14664,
+      "en_us": "2",
+      "invariant": "2"
+    },
+    {
+      "path": "_internal/PyQt6/Qt6/lib/libQt6FFmpegStub-crypto.so.3",
+      "actual_bytes": 14376,
+      "en_us": "3",
+      "invariant": "3"
+    },
+    {
+      "path": "_internal/PyQt6/Qt6/lib/libswresample.so.5",
+      "actual_bytes": 124937,
+      "en_us": "5",
+      "invariant": "5"
+    },
+    {
+      "path": "_internal/PyQt6/Qt6/lib/libavutil.so.59",
+      "actual_bytes": 1116257,
+      "en_us": "59",
+      "invariant": "59"
+    },
+    {
+      "path": "_internal/PyQt6/Qt6/lib/libQt6Bluetooth.so.6",
+      "actual_bytes": 1359848,
+      "en_us": "6",
+      "invariant": "6"
+    },
+    {
+      "path": "_internal/PyQt6/Qt6/lib/libavcodec.so.61",
+      "actual_bytes": 14863017,
+      "en_us": "61",
+      "invariant": "61"
+    },
+    {
+      "path": "_internal/PyQt6/Qt6/lib/libicudata.so.73",
+      "actual_bytes": 32035888,
+      "en_us": "73",
+      "invariant": "73"
+    },
+    {
+      "path": "_internal/PyQt6/Qt6/lib/libswscale.so.8",
+      "actual_bytes": 612529,
+      "en_us": "8",
+      "invariant": "8"
+    },
+    {
+      "path": "_internal/numpy/_core/lib/libnpymath.a",
+      "actual_bytes": 53152,
+      "en_us": "a",
+      "invariant": "a"
+    },
+    {
+      "path": "_internal/matplotlib/mpl-data/fonts/afm/cmex10.afm",
+      "actual_bytes": 12070,
+      "en_us": "afm",
+      "invariant": "afm"
+    },
+    {
+      "path": "_internal/PyQt6/Qt6/qsci/api/python/PyQt6-WebEngine.api",
+      "actual_bytes": 80605,
+      "en_us": "api",
+      "invariant": "api"
+    },
+    {
+      "path": "_internal/xlwings/xlwings-0.37.5.applescript",
+      "actual_bytes": 1248,
+      "en_us": "applescript",
+      "invariant": "applescript"
+    },
+    {
+      "path": "_internal/xlwings/addin/Config.bas",
+      "actual_bytes": 7588,
+      "en_us": "bas",
+      "invariant": "bas"
+    },
+    {
+      "path": "_internal/keyring/backend_complete.bash",
+      "actual_bytes": 397,
+      "en_us": "bash",
+      "invariant": "bash"
+    },
+    {
+      "path": "_internal/PyQt6/Qt6/resources/v8_context_snapshot.bin",
+      "actual_bytes": 694265,
+      "en_us": "bin",
+      "invariant": "bin"
+    },
+    {
+      "path": "_internal/numpy/_core/tests/examples/cython/meson.build",
+      "actual_bytes": 1740,
+      "en_us": "build",
+      "invariant": "build"
+    },
+    {
+      "path": "_internal/numpy/_core/include/numpy/__multiarray_api.c",
+      "actual_bytes": 13200,
+      "en_us": "c",
+      "invariant": "c"
+    },
+    {
+      "path": "_internal/numpy/f2py/setup.cfg",
+      "actual_bytes": 48,
+      "en_us": "cfg",
+      "invariant": "cfg"
+    },
+    {
+      "path": "_internal/xlwings/addin/Dictionary.cls",
+      "actual_bytes": 15567,
+      "en_us": "cls",
+      "invariant": "cls"
+    },
+    {
+      "path": "_internal/PyQt6/Qt6/libexec/qt.conf",
+      "actual_bytes": 20,
+      "en_us": "conf",
+      "invariant": "conf"
+    },
+    {
+      "path": "_internal/numpy/_core/tests/data/generate_umath_validation_data.cpp",
+      "actual_bytes": 5842,
+      "en_us": "cpp",
+      "invariant": "cpp"
+    },
+    {
+      "path": "_internal/matplotlib/backends/web_backend/css/boilerplate.css",
+      "actual_bytes": 2310,
+      "en_us": "css",
+      "invariant": "css"
+    },
+    {
+      "path": "_internal/matplotlib/mpl-data/sample_data/Stocks.csv",
+      "actual_bytes": 67924,
+      "en_us": "csv",
+      "invariant": "csv"
+    },
+    {
+      "path": "_internal/PyQt6/Qt6/resources/icudtl.dat",
+      "actual_bytes": 10467680,
+      "en_us": "dat",
+      "invariant": "dat"
+    },
+    {
+      "path": "_internal/numpy/f2py/tests/src/block_docstring/foo.f",
+      "actual_bytes": 97,
+      "en_us": "f",
+      "invariant": "f"
+    },
+    {
+      "path": "_internal/numpy/f2py/tests/src/assumed_shape/.f2py_f2cmap",
+      "actual_bytes": 29,
+      "en_us": "f2py_f2cmap",
+      "invariant": "f2py_f2cmap"
+    },
+    {
+      "path": "_internal/numpy/f2py/tests/src/abstract_interface/foo.f90",
+      "actual_bytes": 658,
+      "en_us": "f90",
+      "invariant": "f90"
+    },
+    {
+      "path": "_internal/numpy/f2py/tests/src/regression/f77fixedform.f95",
+      "actual_bytes": 139,
+      "en_us": "f95",
+      "invariant": "f95"
+    },
+    {
+      "path": "_internal/numpy/_core/tests/data/recarray_from_file.fits",
+      "actual_bytes": 8640,
+      "en_us": "fits",
+      "invariant": "fits"
+    },
+    {
+      "path": "_internal/PyQt6/Qt6/qml/QtQuick3D/designer/source/custom_material_default_shader.frag",
+      "actual_bytes": 62,
+      "en_us": "frag",
+      "invariant": "frag"
+    },
+    {
+      "path": "_internal/matplotlib/mpl-data/sample_data/s1045.ima.gz",
+      "actual_bytes": 33229,
+      "en_us": "gz",
+      "invariant": "gz"
+    },
+    {
+      "path": "_internal/lxml/etree.h",
+      "actual_bytes": 9792,
+      "en_us": "h",
+      "invariant": "h"
+    },
+    {
+      "path": "_internal/matplotlib/backends/web_backend/all_figures.html",
+      "actual_bytes": 1753,
+      "en_us": "html",
+      "invariant": "html"
+    },
+    {
+      "path": "_internal/numpy/f2py/tests/src/regression/AB.inc",
+      "actual_bytes": 16,
+      "en_us": "inc",
+      "invariant": "inc"
+    },
+    {
+      "path": "_internal/numpy/typing/tests/data/mypy.ini",
+      "actual_bytes": 214,
+      "en_us": "ini",
+      "invariant": "ini"
+    },
+    {
+      "path": "_internal/matplotlib/mpl-data/sample_data/grace_hopper.jpg",
+      "actual_bytes": 61306,
+      "en_us": "jpg",
+      "invariant": "jpg"
+    },
+    {
+      "path": "_internal/PyQt6/Qt6/qml/QtTest/testlogger.js",
+      "actual_bytes": 1486,
+      "en_us": "js",
+      "invariant": "js"
+    },
+    {
+      "path": "_internal/PyQt6/Qt6/qml/QtQuick3D/designer/propertyGroups.json",
+      "actual_bytes": 4988,
+      "en_us": "json",
+      "invariant": "json"
+    },
+    {
+      "path": "_internal/playwright/driver/package/lib/serverRegistry.js.LICENSE",
+      "actual_bytes": 2982,
+      "en_us": "license",
+      "invariant": "license"
+    },
+    {
+      "path": "_internal/matplotlib/mpl-data/kpsewhich.lua",
+      "actual_bytes": 189,
+      "en_us": "lua",
+      "invariant": "lua"
+    },
+    {
+      "path": "_internal/numpy/random/LICENSE.md",
+      "actual_bytes": 3511,
+      "en_us": "md",
+      "invariant": "md"
+    },
+    {
+      "path": "_internal/PyQt6/Qt6/qml/QtQuick3D/Helpers/meshes/axisGrid.mesh",
+      "actual_bytes": 128684,
+      "en_us": "mesh",
+      "invariant": "mesh"
+    },
+    {
+      "path": "_internal/PyQt6/Qt6/qml/QtQuick/Controls/designer/qtquickcontrols2.metainfo",
+      "actual_bytes": 17947,
+      "en_us": "metainfo",
+      "invariant": "metainfo"
+    },
+    {
+      "path": "_internal/playwright/driver/package/index.mjs",
+      "actual_bytes": 1063,
+      "en_us": "mjs",
+      "invariant": "mjs"
+    },
+    {
+      "path": "_internal/matplotlib/mpl-data/stylelib/Solarize_Light2.mplstyle",
+      "actual_bytes": 1258,
+      "en_us": "mplstyle",
+      "invariant": "mplstyle"
+    },
+    {
+      "path": "_internal/matplotlib/mpl-data/sample_data/axes_grid/bivariate_normal.npy",
+      "actual_bytes": 1880,
+      "en_us": "npy",
+      "invariant": "npy"
+    },
+    {
+      "path": "_internal/matplotlib/mpl-data/sample_data/goog.npz",
+      "actual_bytes": 22845,
+      "en_us": "npz",
+      "invariant": "npz"
+    },
+    {
+      "path": "_internal/PyQt6/Qt6/resources/qtwebengine_devtools_resources.pak",
+      "actual_bytes": 11698477,
+      "en_us": "pak",
+      "invariant": "pak"
+    },
+    {
+      "path": "_internal/numpy/_core/lib/pkgconfig/numpy.pc",
+      "actual_bytes": 191,
+      "en_us": "pc",
+      "invariant": "pc"
+    },
+    {
+      "path": "_internal/matplotlib/mpl-data/images/back.pdf",
+      "actual_bytes": 1623,
+      "en_us": "pdf",
+      "invariant": "pdf"
+    },
+    {
+      "path": "_internal/certifi/cacert.pem",
+      "actual_bytes": 240216,
+      "en_us": "pem",
+      "invariant": "pem"
+    },
+    {
+      "path": "_internal/numpy/_core/tests/data/astype_copy.pkl",
+      "actual_bytes": 716,
+      "en_us": "pkl",
+      "invariant": "pkl"
+    },
+    {
+      "path": "_internal/PyQt6/Qt6/qml/QtQuick/Controls/FluentWinUI3/dark/images/checkbox-indicator-checked-disabled.png",
+      "actual_bytes": 170,
+      "en_us": "png",
+      "invariant": "png"
+    },
+    {
+      "path": "_internal/playwright/driver/package/bin/install_media_pack.ps1",
+      "actual_bytes": 174,
+      "en_us": "ps1",
+      "invariant": "ps1"
+    },
+    {
+      "path": "_internal/lxml/includes/__init__.pxd",
+      "actual_bytes": 0,
+      "en_us": "pxd",
+      "invariant": "pxd"
+    },
+    {
+      "path": "_internal/lxml/apihelpers.pxi",
+      "actual_bytes": 64409,
+      "en_us": "pxi",
+      "invariant": "pxi"
+    },
+    {
+      "path": "_internal/numpy/f2py/tests/src/callback/gh25211.pyf",
+      "actual_bytes": 447,
+      "en_us": "pyf",
+      "invariant": "pyf"
+    },
+    {
+      "path": "_internal/PIL/_avif.pyi",
+      "actual_bytes": 63,
+      "en_us": "pyi",
+      "invariant": "pyi"
+    },
+    {
+      "path": "_internal/lxml/etree.pyx",
+      "actual_bytes": 138294,
+      "en_us": "pyx",
+      "invariant": "pyx"
+    },
+    {
+      "path": "_internal/PyQt6/Qt6/translations/qt_ar.qm",
+      "actual_bytes": 104,
+      "en_us": "qm",
+      "invariant": "qm"
+    },
+    {
+      "path": "_internal/PyQt6/Qt6/qml/QtMultimedia/Video.qml",
+      "actual_bytes": 12365,
+      "en_us": "qml",
+      "invariant": "qml"
+    },
+    {
+      "path": "_internal/PyQt6/Qt6/qml/QtCore/plugins.qmltypes",
+      "actual_bytes": 17669,
+      "en_us": "qmltypes",
+      "invariant": "qmltypes"
+    },
+    {
+      "path": "_internal/lxml/isoschematron/resources/rng/iso-schematron.rng",
+      "actual_bytes": 18337,
+      "en_us": "rng",
+      "invariant": "rng"
+    },
+    {
+      "path": "_internal/numpy/ma/README.rst",
+      "actual_bytes": 9874,
+      "en_us": "rst",
+      "invariant": "rst"
+    },
+    {
+      "path": "_internal/playwright/driver/package/bin/reinstall_chrome_beta_linux.sh",
+      "actual_bytes": 1217,
+      "en_us": "sh",
+      "invariant": "sh"
+    },
+    {
+      "path": "_internal/PyQt6/bindings/QtBluetooth/QtBluetoothmod.sip",
+      "actual_bytes": 2777,
+      "en_us": "sip",
+      "invariant": "sip"
+    },
+    {
+      "path": "_internal/PyQt6/bindings/QtCore/pyqt-gpl.sip5",
+      "actual_bytes": 21,
+      "en_us": "sip5",
+      "invariant": "sip5"
+    },
+    {
+      "path": "_internal/matplotlib/mpl-data/images/back-symbolic.svg",
+      "actual_bytes": 1532,
+      "en_us": "svg",
+      "invariant": "svg"
+    },
+    {
+      "path": "_internal/tzdata/zoneinfo/iso3166.tab",
+      "actual_bytes": 4841,
+      "en_us": "tab",
+      "invariant": "tab"
+    },
+    {
+      "path": "_internal/numpy/f2py/_backends/meson.build.template",
+      "actual_bytes": 1792,
+      "en_us": "template",
+      "invariant": "template"
+    },
+    {
+      "path": "_internal/PyQt6/bindings/QtBluetooth/QtBluetooth.toml",
+      "actual_bytes": 179,
+      "en_us": "toml",
+      "invariant": "toml"
+    },
+    {
+      "path": "_internal/pandas/io/formats/templates/html.tpl",
+      "actual_bytes": 412,
+      "en_us": "tpl",
+      "invariant": "tpl"
+    },
+    {
+      "path": "_internal/playwright/driver/package/index.d.ts",
+      "actual_bytes": 634,
+      "en_us": "ts",
+      "invariant": "ts"
+    },
+    {
+      "path": "_internal/matplotlib/mpl-data/fonts/ttf/DejaVuSans-Bold.ttf",
+      "actual_bytes": 704128,
+      "en_us": "ttf",
+      "invariant": "ttf"
+    },
+    {
+      "path": "_internal/lxml/isoschematron/resources/xsl/iso-schematron-xslt1/readme.txt",
+      "actual_bytes": 3310,
+      "en_us": "txt",
+      "invariant": "txt"
+    },
+    {
+      "path": "_internal/PIL/py.typed",
+      "actual_bytes": 0,
+      "en_us": "typed",
+      "invariant": "typed"
+    },
+    {
+      "path": "_internal/playwright/driver/package/lib/webp_codec.wasm",
+      "actual_bytes": 565369,
+      "en_us": "wasm",
+      "invariant": "wasm"
+    },
+    {
+      "path": "_internal/playwright/driver/package/lib/vite/traceViewer/manifest.webmanifest",
+      "actual_bytes": 429,
+      "en_us": "webmanifest",
+      "invariant": "webmanifest"
+    },
+    {
+      "path": "_internal/xlwings/addin/xlwings.xlam",
+      "actual_bytes": 222860,
+      "en_us": "xlam",
+      "invariant": "xlam"
+    },
+    {
+      "path": "_internal/xlwings/quickstart.xlsm",
+      "actual_bytes": 14215,
+      "en_us": "xlsm",
+      "invariant": "xlsm"
+    },
+    {
+      "path": "_internal/matplotlib/mpl-data/sample_data/embedding_in_wx3.xrc",
+      "actual_bytes": 2186,
+      "en_us": "xrc",
+      "invariant": "xrc"
+    },
+    {
+      "path": "_internal/lxml/isoschematron/resources/xsl/RNG2Schtrn.xsl",
+      "actual_bytes": 3172,
+      "en_us": "xsl",
+      "invariant": "xsl"
+    },
+    {
+      "path": "_internal/tzdata/zoneinfo/tzdata.zi",
+      "actual_bytes": 104836,
+      "en_us": "zi",
+      "invariant": "zi"
+    },
+    {
+      "path": "_internal/keyring/backend_complete.zsh",
+      "actual_bytes": 451,
+      "en_us": "zsh",
+      "invariant": "zsh"
+    }
+  ],
+  "actual_windows_package_metadata_retained": false,
+  "previous_run_root_cause_proven": false,
+  "native_windows_execution_qualified": false,
+  "ci_activated": false,
+  "private_material_used": false
+}

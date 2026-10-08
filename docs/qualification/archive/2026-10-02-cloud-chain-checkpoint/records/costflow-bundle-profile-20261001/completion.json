@@ -1,0 +1,113 @@
+{
+  "local_head": "b3641290c8a0dd895ad40a5d27d52f4f19199131",
+  "local_tree": "70609ad0540a64d2a81e04bc6f9be3fa80596f73",
+  "measured_product_commit": "a32b1b99c91da55323f38f2711ade2e0c3400616",
+  "product_change_accepted": false,
+  "tracked_product_changes": [],
+  "local_delivery_files": [
+    "scripts/profile_flow_bundle.py",
+    "docs/CLOUD_BUNDLE_PROFILE_NEXT.md"
+  ],
+  "published_development_commit_unchanged": "a32b1b99c91da55323f38f2711ade2e0c3400616",
+  "no_push_ci_paid_resources": true,
+  "bundle_tests_passed": 208,
+  "ruff": "passed",
+  "independent_review": "no blockers; reject candidate for insufficient reproducible gain",
+  "new_algorithmic_candidate": "runtime-only exact frozen-dict bounds experiment rejected; initial unsafe and corrected evidence retained",
+  "final_profile": "/workspace/costflow-bundle-profile-20261001/final-1500/profile.json",
+  "actual_qualification": "Linux synthetic subset1500/4500; noGUI/4GB/defaultbundle-network/fullABC/30kqualification",
+  "local_evidence_bytes": 404441,
+  "ordinary_retention_until": "2026-10-08; literal owned paths, no broad cleanup",
+  "files": [
+    {
+      "path": "/workspace/costflow-bundle-profile-20261001/baseline-complete-1500/product.prof",
+      "bytes": 23924,
+      "sha256": "8b07d76c495d297f3da85783b93f695d8e11858b0a9a0510a2e74a9eb36610cd"
+    },
+    {
+      "path": "/workspace/costflow-bundle-profile-20261001/baseline-complete-1500/profile.json",
+      "bytes": 48575,
+      "sha256": "20144712c70c5f844651828d3878fff259856bab011ddaac2fe0fb42d849f52b"
+    },
+    {
+      "path": "/workspace/costflow-bundle-profile-20261001/baseline-final-1500/product.prof",
+      "bytes": 23924,
+      "sha256": "25e4dcbc728244fbcfb81c78f31b2cbf479ecce6bb9c0593b8c45a3f61cb52d4"
+    },
+    {
+      "path": "/workspace/costflow-bundle-profile-20261001/baseline-final-1500/profile.json",
+      "bytes": 45760,
+      "sha256": "a0990ff6bf5fd4d302da1c3fb60152ce459669d7def61e5a00c41764c1a9ddc1"
+    },
+    {
+      "path": "/workspace/costflow-bundle-profile-20261001/bundle-guards.xml",
+      "bytes": 30707,
+      "sha256": "a00b26fe67bf78a9bf05b864821f708fba9ce0c546675ef60495ee2b03afd2fa"
+    },
+    {
+      "path": "/workspace/costflow-bundle-profile-20261001/final-1500/product.prof",
+      "bytes": 23924,
+      "sha256": "152d535adeaecb1d1fc939349edbdaaac817f09fbdae397c464197fd9785e444"
+    },
+    {
+      "path": "/workspace/costflow-bundle-profile-20261001/final-1500/profile.json",
+      "bytes": 50833,
+      "sha256": "e1342fb0ebf4430a2362ff9b8b1c019d0a2b720cefceb6f42b64cd6141c85731"
+    },
+    {
+      "path": "/workspace/costflow-bundle-profile-20261001/final-harness-100/product.prof",
+      "bytes": 23924,
+      "sha256": "17a0cd3ff986d2e84d739d65e31842f347a3f59ccc991ac561806bb5265b62ca"
+    },
+    {
+      "path": "/workspace/costflow-bundle-profile-20261001/final-harness-100/profile.json",
+      "bytes": 50813,
+      "sha256": "cb8eb9fee892aeea9f6db344fed2521b339c24c21ce67de5fb6a65521abce576"
+    },
+    {
+      "path": "/workspace/costflow-bundle-profile-20261001/hash-callers.json",
+      "bytes": 1445,
+      "sha256": "e56b8932c3da5a5fdd5396c3ee7c72bf7416122202c5de9f23ff39039665d1e5"
+    },
+    {
+      "path": "/workspace/costflow-bundle-profile-20261001/independent-harness-100/product.prof",
+      "bytes": 23924,
+      "sha256": "6aa267bc4adb3eb19cf4702e95e9d5a3d37805ab4fbb77df496e57cd70da162d"
+    },
+    {
+      "path": "/workspace/costflow-bundle-profile-20261001/independent-harness-100/profile.json",
+      "bytes": 47506,
+      "sha256": "8aaeca9a427add81db2ed76e841efb2f12a909579b25b33ed671189d2fd87f6f"
+    },
+    {
+      "path": "/workspace/costflow-bundle-profile-20261001/probe-experiment-bounded-4500.json",
+      "bytes": 1255,
+      "sha256": "0ab733da756193a6fadbef7036a6ae2c7e49a6bbc64ef68fe65f46c8ea6758e9"
+    },
+    {
+      "path": "/workspace/costflow-bundle-profile-20261001/probe-experiment-bounded.json",
+      "bytes": 1242,
+      "sha256": "ffc460708b23a3bdc175d602c9a81a0aee93c0e6deb5acd1155bb24d23c1f77f"
+    },
+    {
+      "path": "/workspace/costflow-bundle-profile-20261001/probe-experiment.json",
+      "bytes": 1245,
+      "sha256": "0c3be339bde68a3f464ffdca7fbd948a041e528ad941eb60935290a9e6e43131"
+    },
+    {
+      "path": "/workspace/costflow-bundle-profile-20261001/probe-experiment.py",
+      "bytes": 2936,
+      "sha256": "e894164efffb1d0b698639c7ce66ff2fe8c021ade620bc56d19bd4d5b3a6751e"
+    },
+    {
+      "path": "/workspace/costflow-bundle-profile-20261001/probe-negative-checks.json",
+      "bytes": 380,
+      "sha256": "5280b79d47cf1f6d1312e3c54949daaecb12640cf186fc62d1b135a3f70b385d"
+    },
+    {
+      "path": "/workspace/costflow-bundle-profile-20261001/probe-negatives.py",
+      "bytes": 2124,
+      "sha256": "eae3ae800e8502a40f61d3609376c5816f8c624a4ea224d3588b025af7c1b415"
+    }
+  ]
+}

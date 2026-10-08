@@ -1,0 +1,104 @@
+name: Frozen signed Windows acceptance (activation disabled)
+on:
+  push:
+    branches: [cloud/windows-unified-activation-20261002]
+    paths: [.github/workflows/cloud-windows-acceptance.yml]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: frozen-windows-acceptance
+  cancel-in-progress: false
+jobs:
+  windows:
+    # Literal false prevents runner allocation. Only the integration writer may
+    # enable after reviewed final source/assets/trusted-chain/acquisition freeze.
+    if: >-
+      false && github.repository == 'justintanghx/CostFlow' &&
+      github.event_name == 'push' && github.event.created == true &&
+      github.event.deleted == false &&
+      github.event.before == '0000000000000000000000000000000000000000' &&
+      github.ref == 'refs/heads/cloud/windows-unified-activation-20261002' &&
+      github.run_attempt == 1
+    runs-on: windows-2025
+    timeout-minutes: 45
+    env:
+      PYTHONUTF8: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+      PIP_NO_CACHE_DIR: '1'
+      # Final immutable identities/acquisition route deliberately unavailable.
+      FROZEN_SOURCE_SHA: ''
+      FROZEN_SOURCE_TREE: ''
+      FROZEN_MANIFEST_SHA256: ''
+      FROZEN_ACQUISITION_SHA256: ''
+      FROZEN_PROFILE: ''
+      FROZEN_INPUT_ARTIFACT_ID: ''
+      FROZEN_INPUT_RUN_ID: ''
+    steps:
+      - name: Reject unfrozen identities before downloads
+        shell: pwsh
+        run: |
+          foreach ($value in @($env:FROZEN_SOURCE_SHA, $env:FROZEN_SOURCE_TREE)) {
+            if ($value -cnotmatch '^[0-9a-f]{40}$') { throw 'Immutable source unavailable' }
+          }
+          if ($env:FROZEN_MANIFEST_SHA256 -cnotmatch '^[0-9a-f]{64}$') { throw 'Exact assets unavailable' }
+          if ($env:FROZEN_ACQUISITION_SHA256 -cnotmatch '^[0-9a-f]{64}$') { throw 'Exact acquisition plan unavailable' }
+          if ($env:FROZEN_PROFILE -cnotin @('setup-245', 'staged-244-245')) { throw 'Reviewed acceptance profile unavailable' }
+          foreach ($value in @($env:FROZEN_INPUT_ARTIFACT_ID, $env:FROZEN_INPUT_RUN_ID)) {
+            if ($value -notmatch '^[1-9][0-9]*$') { throw 'Existing authorized input artifact unavailable' }
+          }
+          if ($env:GITHUB_RUN_ATTEMPT -ne '1') { throw 'Only attempt 1 allowed' }
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ env.FROZEN_SOURCE_SHA }}
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version-file: .python-version
+      - name: Verify source before setup
+        run: |
+          python scripts/cloud_dev.py verify-source --expected-commit "$env:FROZEN_SOURCE_SHA" --expected-tree "$env:FROZEN_SOURCE_TREE" --attempt "$env:GITHUB_RUN_ATTEMPT"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53
+        with:
+          artifact-ids: ${{ env.FROZEN_INPUT_ARTIFACT_ID }}
+          run-id: ${{ env.FROZEN_INPUT_RUN_ID }}
+          repository: justintanghx/CostFlow
+          github-token: ${{ github.token }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/costflow-input-artifact
+      - name: Acquire only exact existing same-repository release assets
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          python scripts/cloud_release_assets.py --manifest "$env:RUNNER_TEMP/costflow-input-artifact/acquisition.json" --manifest-sha256 "$env:FROZEN_ACQUISITION_SHA256" --output "$env:RUNNER_TEMP/costflow-release-assets" --apply
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Assemble only frozen byte-verified inputs
+        run: |
+          python scripts/cloud_windows_inputs.py --freeze "$env:RUNNER_TEMP/costflow-input-artifact/freeze.json" --freeze-sha256 "$env:FROZEN_MANIFEST_SHA256" --acquired "$env:RUNNER_TEMP/costflow-release-assets" --output "$env:RUNNER_TEMP/costflow-frozen-input"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Revalidate the one frozen signed artifact set
+        run: |
+          python scripts/cloud_windows_acceptance.py --profile "$env:FROZEN_PROFILE" --freeze "$env:RUNNER_TEMP/costflow-frozen-input/freeze.json" --freeze-sha256 "$env:FROZEN_MANIFEST_SHA256"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Locked setup and doctor
+        run: |
+          python scripts/cloud_dev.py setup --venv "$env:RUNNER_TEMP/costflow-venv"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$env:RUNNER_TEMP/costflow-venv/Scripts/python.exe" scripts/cloud_dev.py doctor
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: microsoft/setup-WinAppCli@07e45eaf0aaadc0334d061257805477991612ce6
+        with:
+          version: v0.7.0
+      - name: One native signed install upgrade UIA and recovery sequence
+        run: |
+          & "$env:RUNNER_TEMP/costflow-venv/Scripts/python.exe" scripts/cloud_windows_acceptance.py --profile "$env:FROZEN_PROFILE" --freeze "$env:RUNNER_TEMP/costflow-frozen-input/freeze.json" --freeze-sha256 "$env:FROZEN_MANIFEST_SHA256" --output "$env:RUNNER_TEMP/costflow-windows-acceptance" --apply --confirm 'RUN ONE FROZEN COSTFLOW HOSTED WINDOWS ACCEPTANCE'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always()
+        with:
+          name: frozen-windows-acceptance-${{ github.run_id }}-attempt1
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+          path: ${{ runner.temp }}/costflow-windows-acceptance/evidence/receipt.json

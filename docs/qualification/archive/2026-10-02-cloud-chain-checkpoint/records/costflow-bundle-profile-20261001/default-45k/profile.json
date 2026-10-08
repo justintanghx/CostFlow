@@ -1,0 +1,985 @@
+{
+  "source_commit": "b3641290c8a0dd895ad40a5d27d52f4f19199131",
+  "python": "3.13.7 (main, Sep 18 2025, 19:47:49) [Clang 20.1.4 ]",
+  "rows": 45000,
+  "row_encoding": "normalized-row-arrays.v6",
+  "content_hash_schema": "snapshot_canonical.v1",
+  "wire_bytes": 3646837,
+  "decoded_bytes": 47568821,
+  "wire_sha256": "3af7ac6330bb8c8dae04ae2141ba0e36d1a7285a26b930aa9b4fa8aea541bd53",
+  "content_hash": "df415b8158b160de7ef7556d82e97390a09afae7ee9de1320e8a5f799d83825e",
+  "full_content_hash": "0a90a601cc4edf85f2306b799d45bafd044200a05b12960d5724cfec87a953ba",
+  "stages": {
+    "product_read_runtime_verify_and_view_validation": {
+      "wall_seconds": [
+        31.614031566998165,
+        33.64417985399996,
+        32.995685570000205
+      ],
+      "median_wall_seconds": 32.995685570000205,
+      "process_cpu_seconds": [
+        31.798928139000004,
+        33.82966282400001,
+        33.202484330999994
+      ],
+      "memory": [
+        {
+          "rss_before": 1115738112,
+          "sampled_peak_rss": 1666240512,
+          "rss_after": 1274138624,
+          "sampled_increase_from_before": 550502400
+        },
+        {
+          "rss_before": 1274138624,
+          "sampled_peak_rss": 1666334720,
+          "rss_after": 1304690688,
+          "sampled_increase_from_before": 392196096
+        },
+        {
+          "rss_before": 1304690688,
+          "sampled_peak_rss": 1666334720,
+          "rss_after": 1317273600,
+          "sampled_increase_from_before": 361644032
+        }
+      ]
+    },
+    "read_with_integrity": {
+      "wall_seconds": [
+        13.255104893996759,
+        14.93182531400089,
+        13.270381305999763
+      ],
+      "median_wall_seconds": 13.270381305999763,
+      "process_cpu_seconds": [
+        13.348186423000016,
+        15.034360168999996,
+        13.364039949000016
+      ],
+      "memory": [
+        {
+          "rss_before": 1317273600,
+          "sampled_peak_rss": 1440960512,
+          "rss_after": 1323679744,
+          "sampled_increase_from_before": 123686912
+        },
+        {
+          "rss_before": 1323679744,
+          "sampled_peak_rss": 1440919552,
+          "rss_after": 1275518976,
+          "sampled_increase_from_before": 117239808
+        },
+        {
+          "rss_before": 1275518976,
+          "sampled_peak_rss": 1405554688,
+          "rss_after": 1288564736,
+          "sampled_increase_from_before": 130035712
+        }
+      ]
+    },
+    "view_validation_with_integrity": {
+      "wall_seconds": [
+        11.879764032000821,
+        9.933489229999395,
+        10.319461437000427
+      ],
+      "median_wall_seconds": 10.319461437000427,
+      "process_cpu_seconds": [
+        11.933143217000008,
+        9.972506390999996,
+        10.371636687000006
+      ],
+      "memory": [
+        {
+          "rss_before": 1288564736,
+          "sampled_peak_rss": 1365540864,
+          "rss_after": 1310093312,
+          "sampled_increase_from_before": 76976128
+        },
+        {
+          "rss_before": 1310093312,
+          "sampled_peak_rss": 1365540864,
+          "rss_after": 1313255424,
+          "sampled_increase_from_before": 55447552
+        },
+        {
+          "rss_before": 1313255424,
+          "sampled_peak_rss": 1365540864,
+          "rss_after": 1309044736,
+          "sampled_increase_from_before": 52285440
+        }
+      ]
+    },
+    "runtime_verification_with_integrity": {
+      "wall_seconds": [
+        5.6309243380019325,
+        5.82940933899954,
+        5.7316844270026195
+      ],
+      "median_wall_seconds": 5.7316844270026195,
+      "process_cpu_seconds": [
+        5.6581899859999965,
+        5.859507422999997,
+        5.762743427000004
+      ],
+      "memory": [
+        {
+          "rss_before": 1309044736,
+          "sampled_peak_rss": 1309048832,
+          "rss_after": 1309044736,
+          "sampled_increase_from_before": 4096
+        },
+        {
+          "rss_before": 1309044736,
+          "sampled_peak_rss": 1309048832,
+          "rss_after": 1309044736,
+          "sampled_increase_from_before": 4096
+        },
+        {
+          "rss_before": 1309044736,
+          "sampled_peak_rss": 1309048832,
+          "rss_after": 1309044736,
+          "sampled_increase_from_before": 4096
+        }
+      ]
+    },
+    "strict_json_decode_only": {
+      "wall_seconds": [
+        3.7848167039992404,
+        3.9015997520000383,
+        2.5289288899984967
+      ],
+      "median_wall_seconds": 3.7848167039992404,
+      "process_cpu_seconds": [
+        3.798296816000004,
+        3.916482486999996,
+        2.537448846000018
+      ],
+      "memory": [
+        {
+          "rss_before": 1309044736,
+          "sampled_peak_rss": 1473064960,
+          "rss_after": 1292431360,
+          "sampled_increase_from_before": 164020224
+        },
+        {
+          "rss_before": 1292431360,
+          "sampled_peak_rss": 1472995328,
+          "rss_after": 1281945600,
+          "sampled_increase_from_before": 180563968
+        },
+        {
+          "rss_before": 1281945600,
+          "sampled_peak_rss": 1483669504,
+          "rss_after": 1284079616,
+          "sampled_increase_from_before": 201723904
+        }
+      ]
+    },
+    "gzip_decompression_only": {
+      "wall_seconds": [
+        0.14483552599995164,
+        0.13796662500317325,
+        0.13486692500009667
+      ],
+      "median_wall_seconds": 0.13796662500317325,
+      "process_cpu_seconds": [
+        0.14619539099999201,
+        0.13889996800000404,
+        0.13560267799999792
+      ],
+      "memory": [
+        {
+          "rss_before": 1284079616,
+          "sampled_peak_rss": 1331654656,
+          "rss_after": 1284079616,
+          "sampled_increase_from_before": 47575040
+        },
+        {
+          "rss_before": 1284079616,
+          "sampled_peak_rss": 1331654656,
+          "rss_after": 1284079616,
+          "sampled_increase_from_before": 47575040
+        },
+        {
+          "rss_before": 1284079616,
+          "sampled_peak_rss": 1331654656,
+          "rss_after": 1284079616,
+          "sampled_increase_from_before": 47575040
+        }
+      ]
+    },
+    "freeze_and_column_pack": {
+      "wall_seconds": [
+        4.545071854001435,
+        4.787001433000114,
+        3.268894314998761
+      ],
+      "median_wall_seconds": 4.545071854001435,
+      "process_cpu_seconds": [
+        4.5584397060000015,
+        4.802184622000027,
+        3.277673497999956
+      ],
+      "memory": [
+        {
+          "rss_before": 1284079616,
+          "sampled_peak_rss": 1455779840,
+          "rss_after": 1327878144,
+          "sampled_increase_from_before": 171700224
+        },
+        {
+          "rss_before": 1327878144,
+          "sampled_peak_rss": 1453047808,
+          "rss_after": 1331019776,
+          "sampled_increase_from_before": 125169664
+        },
+        {
+          "rss_before": 1331019776,
+          "sampled_peak_rss": 1454469120,
+          "rss_after": 1335242752,
+          "sampled_increase_from_before": 123449344
+        }
+      ]
+    },
+    "row_shallow_copies_only": {
+      "wall_seconds": [
+        3.6550922819988045,
+        2.3035010130006413,
+        3.620525431000715
+      ],
+      "median_wall_seconds": 3.620525431000715,
+      "process_cpu_seconds": [
+        3.6663655709999716,
+        2.311343043000022,
+        3.632949841000027
+      ],
+      "memory": [
+        {
+          "rss_before": 1335242752,
+          "sampled_peak_rss": 1400102912,
+          "rss_after": 1336487936,
+          "sampled_increase_from_before": 64860160
+        },
+        {
+          "rss_before": 1336487936,
+          "sampled_peak_rss": 1396056064,
+          "rss_after": 1340665856,
+          "sampled_increase_from_before": 59568128
+        },
+        {
+          "rss_before": 1340665856,
+          "sampled_peak_rss": 1397878784,
+          "rss_after": 1342779392,
+          "sampled_increase_from_before": 57212928
+        }
+      ]
+    },
+    "canonical_33_field_flow_hash": {
+      "wall_seconds": [
+        1.14073639200069,
+        1.1638928329994087,
+        1.1499417500017444
+      ],
+      "median_wall_seconds": 1.1499417500017444,
+      "process_cpu_seconds": [
+        1.143549969999981,
+        1.1670795879999787,
+        1.1526527110000302
+      ],
+      "memory": [
+        {
+          "rss_before": 1341730816,
+          "sampled_peak_rss": 1341734912,
+          "rss_after": 1341730816,
+          "sampled_increase_from_before": 4096
+        },
+        {
+          "rss_before": 1341730816,
+          "sampled_peak_rss": 1341734912,
+          "rss_after": 1341730816,
+          "sampled_increase_from_before": 4096
+        },
+        {
+          "rss_before": 1341730816,
+          "sampled_peak_rss": 1341734912,
+          "rss_after": 1341730816,
+          "sampled_increase_from_before": 4096
+        }
+      ]
+    },
+    "bounded_row_size_probe_only": {
+      "wall_seconds": [
+        3.3295309990026,
+        3.4885097139995196,
+        3.5280172639977536
+      ],
+      "median_wall_seconds": 3.4885097139995196,
+      "process_cpu_seconds": [
+        3.338934513999959,
+        3.4976268799999843,
+        3.538139373999968
+      ],
+      "memory": [
+        {
+          "rss_before": 1341730816,
+          "sampled_peak_rss": 1341734912,
+          "rss_after": 1341730816,
+          "sampled_increase_from_before": 4096
+        },
+        {
+          "rss_before": 1341730816,
+          "sampled_peak_rss": 1341734912,
+          "rss_after": 1341730816,
+          "sampled_increase_from_before": 4096
+        },
+        {
+          "rss_before": 1341730816,
+          "sampled_peak_rss": 1341734912,
+          "rss_after": 1341730816,
+          "sampled_increase_from_before": 4096
+        }
+      ]
+    },
+    "canonical_snapshot_encoding_only": {
+      "wall_seconds": [
+        5.6775445150015,
+        5.742344415000844,
+        5.582185750998178
+      ],
+      "median_wall_seconds": 5.6775445150015,
+      "process_cpu_seconds": [
+        5.692797997999946,
+        5.760241061000045,
+        5.599997457000029
+      ],
+      "memory": [
+        {
+          "rss_before": 1341730816,
+          "sampled_peak_rss": 1341734912,
+          "rss_after": 1341730816,
+          "sampled_increase_from_before": 4096
+        },
+        {
+          "rss_before": 1341730816,
+          "sampled_peak_rss": 1341792256,
+          "rss_after": 1341792256,
+          "sampled_increase_from_before": 61440
+        },
+        {
+          "rss_before": 1341792256,
+          "sampled_peak_rss": 1341796352,
+          "rss_after": 1341792256,
+          "sampled_increase_from_before": 4096
+        }
+      ]
+    },
+    "sha256_preencoded_snapshot_only": {
+      "wall_seconds": [
+        0.10608633499941789,
+        0.10813429699919652,
+        0.10725996699693496
+      ],
+      "median_wall_seconds": 0.10725996699693496,
+      "process_cpu_seconds": [
+        0.10701489299998457,
+        0.10898382999999967,
+        0.10822631799999272
+      ],
+      "memory": [
+        {
+          "rss_before": 1341792256,
+          "sampled_peak_rss": 1341796352,
+          "rss_after": 1341792256,
+          "sampled_increase_from_before": 4096
+        },
+        {
+          "rss_before": 1341792256,
+          "sampled_peak_rss": 1341796352,
+          "rss_after": 1341792256,
+          "sampled_increase_from_before": 4096
+        },
+        {
+          "rss_before": 1341792256,
+          "sampled_peak_rss": 1341796352,
+          "rss_after": 1341792256,
+          "sampled_increase_from_before": 4096
+        }
+      ]
+    },
+    "canonical_snapshot_hash": {
+      "wall_seconds": [
+        5.991339919000893,
+        5.613675510001485,
+        5.531313144998421
+      ],
+      "median_wall_seconds": 5.613675510001485,
+      "process_cpu_seconds": [
+        6.024972554999977,
+        5.643894871999976,
+        5.558958001999997
+      ],
+      "memory": [
+        {
+          "rss_before": 1341792256,
+          "sampled_peak_rss": 1341796352,
+          "rss_after": 1341792256,
+          "sampled_increase_from_before": 4096
+        },
+        {
+          "rss_before": 1341792256,
+          "sampled_peak_rss": 1341796352,
+          "rss_after": 1341792256,
+          "sampled_increase_from_before": 4096
+        },
+        {
+          "rss_before": 1341792256,
+          "sampled_peak_rss": 1341796352,
+          "rss_after": 1341792256,
+          "sampled_increase_from_before": 4096
+        }
+      ]
+    },
+    "row_validation_and_normalization": {
+      "wall_seconds": [
+        2.6245380569998815,
+        2.491625948001456,
+        2.4697353420015133
+      ],
+      "median_wall_seconds": 2.491625948001456,
+      "process_cpu_seconds": [
+        2.633018129999982,
+        2.499380564999967,
+        2.477140435000024
+      ],
+      "memory": [
+        {
+          "rss_before": 1341792256,
+          "sampled_peak_rss": 1400565760,
+          "rss_after": 1280139264,
+          "sampled_increase_from_before": 58773504
+        },
+        {
+          "rss_before": 1280139264,
+          "sampled_peak_rss": 1335037952,
+          "rss_after": 1283264512,
+          "sampled_increase_from_before": 54898688
+        },
+        {
+          "rss_before": 1283264512,
+          "sampled_peak_rss": 1332568064,
+          "rss_after": 1282220032,
+          "sampled_increase_from_before": 49303552
+        }
+      ]
+    }
+  },
+  "product_profile": [
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/bounded_json.py",
+      "line": 171,
+      "function": "small_json_subtree",
+      "calls": 45023,
+      "primitive_calls": 45023,
+      "own_seconds": 8.352718368,
+      "cumulative_seconds": 13.102207462
+    },
+    {
+      "file": "/workspace/qualification-python/cpython-3.13.7-linux-x86_64-gnu/lib/python3.13/json/encoder.py",
+      "line": 205,
+      "function": "iterencode",
+      "calls": 45005,
+      "primitive_calls": 45005,
+      "own_seconds": 1.8025414110000002,
+      "cumulative_seconds": 2.374479404
+    },
+    {
+      "file": "~",
+      "line": 0,
+      "function": "<method 'pop' of 'list' objects>",
+      "calls": 15570248,
+      "primitive_calls": 15570248,
+      "own_seconds": 1.3532774950000002,
+      "cumulative_seconds": 1.3532774950000002
+    },
+    {
+      "file": "~",
+      "line": 0,
+      "function": "<built-in method builtins.len>",
+      "calls": 17370329,
+      "primitive_calls": 17280329,
+      "own_seconds": 1.1677454790000001,
+      "cumulative_seconds": 1.192046427
+    },
+    {
+      "file": "~",
+      "line": 0,
+      "function": "<method 'extend' of 'list' objects>",
+      "calls": 7785089,
+      "primitive_calls": 7785089,
+      "own_seconds": 0.9728301410000001,
+      "cumulative_seconds": 0.9728301410000001
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/flow_row_store.py",
+      "line": 53,
+      "function": "__getitem__",
+      "calls": 630000,
+      "primitive_calls": 630000,
+      "own_seconds": 0.5583105110000001,
+      "cumulative_seconds": 0.638885406
+    },
+    {
+      "file": "~",
+      "line": 0,
+      "function": "<built-in method builtins.isinstance>",
+      "calls": 3195164,
+      "primitive_calls": 3195164,
+      "own_seconds": 0.400172065,
+      "cumulative_seconds": 0.48486581100000004
+    },
+    {
+      "file": "<frozen _collections_abc>",
+      "line": 897,
+      "function": "__iter__",
+      "calls": 720000,
+      "primitive_calls": 720000,
+      "own_seconds": 0.17782225000000002,
+      "cumulative_seconds": 0.8367886400000001
+    },
+    {
+      "file": "~",
+      "line": 0,
+      "function": "<method 'items' of 'dict' objects>",
+      "calls": 1170012,
+      "primitive_calls": 1170012,
+      "own_seconds": 0.148056226,
+      "cumulative_seconds": 0.148056226
+    },
+    {
+      "file": "~",
+      "line": 0,
+      "function": "<method 'encode' of 'str' objects>",
+      "calls": 45021,
+      "primitive_calls": 45021,
+      "own_seconds": 0.13198725,
+      "cumulative_seconds": 0.13198725
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/flow_column_values.py",
+      "line": 287,
+      "function": "flow_json_default",
+      "calls": 45000,
+      "primitive_calls": 45000,
+      "own_seconds": 0.12874454400000002,
+      "cumulative_seconds": 0.16192314600000002
+    },
+    {
+      "file": "~",
+      "line": 0,
+      "function": "<method 'bit_length' of 'int' objects>",
+      "calls": 1035005,
+      "primitive_calls": 1035005,
+      "own_seconds": 0.12371997000000001,
+      "cumulative_seconds": 0.12371997000000001
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/bounded_json.py",
+      "line": 102,
+      "function": "visit",
+      "calls": 270090,
+      "primitive_calls": 90046,
+      "own_seconds": 0.11326834300000001,
+      "cumulative_seconds": 15.796883449000001
+    },
+    {
+      "file": "~",
+      "line": 0,
+      "function": "<method 'update' of '_hashlib.HASH' objects>",
+      "calls": 2648,
+      "primitive_calls": 2648,
+      "own_seconds": 0.10984705800000001,
+      "cumulative_seconds": 0.10984705800000001
+    },
+    {
+      "file": "~",
+      "line": 0,
+      "function": "<function FlowEditBindings.__getitem__ at 0x7f439b818c20>",
+      "calls": 630000,
+      "primitive_calls": 630000,
+      "own_seconds": 0.08057489500000001,
+      "cumulative_seconds": 0.08057489500000001
+    },
+    {
+      "file": "/workspace/qualification-python/cpython-3.13.7-linux-x86_64-gnu/lib/python3.13/json/encoder.py",
+      "line": 183,
+      "function": "encode",
+      "calls": 45021,
+      "primitive_calls": 45021,
+      "own_seconds": 0.053683019000000005,
+      "cumulative_seconds": 2.449412121
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/cloud_runtime.py",
+      "line": 4296,
+      "function": "_canonical_json_bytes",
+      "calls": 2649,
+      "primitive_calls": 2649,
+      "own_seconds": 0.05091547900000001,
+      "cumulative_seconds": 15.908583234000002
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/flow_column_values.py",
+      "line": 40,
+      "function": "items",
+      "calls": 90000,
+      "primitive_calls": 90000,
+      "own_seconds": 0.047846746,
+      "cumulative_seconds": 0.047846746
+    },
+    {
+      "file": "~",
+      "line": 0,
+      "function": "<built-in method _abc._abc_instancecheck>",
+      "calls": 180025,
+      "primitive_calls": 180025,
+      "own_seconds": 0.043286808,
+      "cumulative_seconds": 0.043286808
+    },
+    {
+      "file": "<frozen abc>",
+      "line": 117,
+      "function": "__instancecheck__",
+      "calls": 180025,
+      "primitive_calls": 180025,
+      "own_seconds": 0.041406938000000004,
+      "cumulative_seconds": 0.084693746
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/flow_row_store.py",
+      "line": 65,
+      "function": "items",
+      "calls": 90000,
+      "primitive_calls": 90000,
+      "own_seconds": 0.040543119,
+      "cumulative_seconds": 0.050080737
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/flow_column_values.py",
+      "line": 37,
+      "function": "__len__",
+      "calls": 90000,
+      "primitive_calls": 90000,
+      "own_seconds": 0.024300948000000003,
+      "cumulative_seconds": 0.032757421
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/bounded_json.py",
+      "line": 92,
+      "function": "canonical_json_parts",
+      "calls": 90046,
+      "primitive_calls": 90046,
+      "own_seconds": 0.021228755000000002,
+      "cumulative_seconds": 15.818112995000002
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/flow_row_store.py",
+      "line": 59,
+      "function": "__iter__",
+      "calls": 90000,
+      "primitive_calls": 90000,
+      "own_seconds": 0.020080984,
+      "cumulative_seconds": 0.020080984
+    },
+    {
+      "file": "~",
+      "line": 0,
+      "function": "<method 'join' of 'bytes' objects>",
+      "calls": 2648,
+      "primitive_calls": 2648,
+      "own_seconds": 0.015153630000000001,
+      "cumulative_seconds": 0.015153630000000001
+    },
+    {
+      "file": "~",
+      "line": 0,
+      "function": "<method 'append' of 'list' objects>",
+      "calls": 90045,
+      "primitive_calls": 90045,
+      "own_seconds": 0.012099005000000001,
+      "cumulative_seconds": 0.012099005000000001
+    },
+    {
+      "file": "<frozen _collections_abc>",
+      "line": 850,
+      "function": "__init__",
+      "calls": 90000,
+      "primitive_calls": 90000,
+      "own_seconds": 0.009537618000000001,
+      "cumulative_seconds": 0.009537618000000001
+    },
+    {
+      "file": "~",
+      "line": 0,
+      "function": "<method 'join' of 'str' objects>",
+      "calls": 45005,
+      "primitive_calls": 45005,
+      "own_seconds": 0.007612258,
+      "cumulative_seconds": 0.007612258
+    },
+    {
+      "file": "~",
+      "line": 0,
+      "function": "<built-in method builtins.min>",
+      "calls": 45023,
+      "primitive_calls": 45023,
+      "own_seconds": 0.006887731,
+      "cumulative_seconds": 0.006887731
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/cloud_runtime.py",
+      "line": 4289,
+      "function": "canonical_content_hash",
+      "calls": 1,
+      "primitive_calls": 1,
+      "own_seconds": 0.003311412,
+      "cumulative_seconds": 16.021750297
+    },
+    {
+      "file": "~",
+      "line": 0,
+      "function": "<method 'clear' of 'list' objects>",
+      "calls": 2647,
+      "primitive_calls": 2647,
+      "own_seconds": 0.00221599,
+      "cumulative_seconds": 0.00221599
+    },
+    {
+      "file": "~",
+      "line": 0,
+      "function": "<method 'disable' of '_lsprof.Profiler' objects>",
+      "calls": 1,
+      "primitive_calls": 1,
+      "own_seconds": 3.7156e-05,
+      "cumulative_seconds": 3.7156e-05
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/costflow/services/cloud_runtime.py",
+      "line": 4489,
+      "function": "canonical_snapshot_content_hash",
+      "calls": 1,
+      "primitive_calls": 1,
+      "own_seconds": 1.6603e-05,
+      "cumulative_seconds": 16.021769847
+    },
+    {
+      "file": "/workspace/CostFlow-qualification/scripts/profile_flow_bundle.py",
+      "line": 160,
+      "function": "<lambda>",
+      "calls": 1,
+      "primitive_calls": 1,
+      "own_seconds": 9.083000000000001e-06,
+      "cumulative_seconds": 16.02177893
+    },
+    {
+      "file": "~",
+      "line": 0,
+      "function": "<method 'hexdigest' of '_hashlib.HASH' objects>",
+      "calls": 1,
+      "primitive_calls": 1,
+      "own_seconds": 4.537e-06,
+      "cumulative_seconds": 4.537e-06
+    },
+    {
+      "file": "~",
+      "line": 0,
+      "function": "<built-in method _hashlib.openssl_sha256>",
+      "calls": 1,
+      "primitive_calls": 1,
+      "own_seconds": 4.056000000000001e-06,
+      "cumulative_seconds": 4.056000000000001e-06
+    },
+    {
+      "file": "~",
+      "line": 0,
+      "function": "<built-in method _json.encode_basestring>",
+      "calls": 16,
+      "primitive_calls": 16,
+      "own_seconds": 3.6400000000000003e-06,
+      "cumulative_seconds": 3.6400000000000003e-06
+    },
+    {
+      "file": "~",
+      "line": 0,
+      "function": "<built-in method builtins.sum>",
+      "calls": 3,
+      "primitive_calls": 3,
+      "own_seconds": 3.175e-06,
+      "cumulative_seconds": 3.175e-06
+    },
+    {
+      "file": "~",
+      "line": 0,
+      "function": "<built-in method builtins.sorted>",
+      "calls": 1,
+      "primitive_calls": 1,
+      "own_seconds": 2.945e-06,
+      "cumulative_seconds": 2.945e-06
+    },
+    {
+      "file": "<frozen importlib._bootstrap>",
+      "line": 645,
+      "function": "parent",
+      "calls": 1,
+      "primitive_calls": 1,
+      "own_seconds": 2.695e-06,
+      "cumulative_seconds": 3.5960000000000004e-06
+    },
+    {
+      "file": "~",
+      "line": 0,
+      "function": "<method 'pop' of 'dict' objects>",
+      "calls": 2,
+      "primitive_calls": 2,
+      "own_seconds": 1.002e-06,
+      "cumulative_seconds": 1.002e-06
+    },
+    {
+      "file": "~",
+      "line": 0,
+      "function": "<method 'rpartition' of 'str' objects>",
+      "calls": 1,
+      "primitive_calls": 1,
+      "own_seconds": 9.01e-07,
+      "cumulative_seconds": 9.01e-07
+    },
+    {
+      "file": "/workspace/qualification-python/cpython-3.13.7-linux-x86_64-gnu/lib/python3.13/json/encoder.py",
+      "line": 105,
+      "function": "__init__",
+      "calls": 1,
+      "primitive_calls": 1,
+      "own_seconds": 7.91e-07,
+      "cumulative_seconds": 7.91e-07
+    },
+    {
+      "file": "~",
+      "line": 0,
+      "function": "<method 'add' of 'set' objects>",
+      "calls": 2,
+      "primitive_calls": 2,
+      "own_seconds": 7.81e-07,
+      "cumulative_seconds": 7.81e-07
+    },
+    {
+      "file": "~",
+      "line": 0,
+      "function": "<method 'values' of 'dict' objects>",
+      "calls": 3,
+      "primitive_calls": 3,
+      "own_seconds": 7.71e-07,
+      "cumulative_seconds": 7.71e-07
+    },
+    {
+      "file": "~",
+      "line": 0,
+      "function": "<method 'remove' of 'set' objects>",
+      "calls": 2,
+      "primitive_calls": 2,
+      "own_seconds": 7.210000000000001e-07,
+      "cumulative_seconds": 7.210000000000001e-07
+    },
+    {
+      "file": "~",
+      "line": 0,
+      "function": "<method 'get' of 'dict' objects>",
+      "calls": 2,
+      "primitive_calls": 2,
+      "own_seconds": 5.12e-07,
+      "cumulative_seconds": 5.12e-07
+    },
+    {
+      "file": "~",
+      "line": 0,
+      "function": "<built-in method builtins.id>",
+      "calls": 2,
+      "primitive_calls": 2,
+      "own_seconds": 2.7100000000000003e-07,
+      "cumulative_seconds": 2.7100000000000003e-07
+    }
+  ],
+  "profile_target": "canonical",
+  "hash_callers": {
+    "canonical_snapshot_content_hash": [
+      {
+        "file": "/workspace/CostFlow-qualification/scripts/profile_flow_bundle.py",
+        "line": 160,
+        "caller": "<lambda>",
+        "profile_stats": [
+          1,
+          1,
+          1.6603e-05,
+          16.021769847
+        ]
+      }
+    ]
+  },
+  "profiler_sha256": "6539dd4321536dbfbbe6713d539d71d5126e2b626e1a1e80f50a2246a030710a",
+  "product_files_sha256": {
+    "costflow/services/flow_bundle.py": "3c2ef9e8a18f8902d6c0dfdd3e4dd502cfd9bc3a5c7e8cf5367a569cd3147e5f",
+    "costflow/services/cloud_runtime.py": "9598c251fba255c6b8d39c901c5c2e7fe975d0b522a7c9e20c7ff6ec5e1a7c04",
+    "costflow/services/cloud_view_authority.py": "f61734f557a437cb65239bedbbf9e40bc270de2f8d529e7550a31a37b908221b",
+    "costflow/services/bounded_json.py": "14d09f0d28750a9bb644e5a3f8b1841ca2116bcce8a5c7df23e5fd3699d64d66",
+    "costflow/services/runtime_presentation.py": "fe72453a0507b3ab88abe3183269a1d715bb8f49049bd8cacf8cf6c94a94c82f",
+    "costflow/services/flow_row_store.py": "f76bd60ec4b27cb7abfce5df57cf3e2a57f7f5b8c21491035c7d8fc6d75d6b0a"
+  },
+  "harness_assertions_only": {
+    "wall_seconds": [
+      1.4674217459978536,
+      1.4122221280013036,
+      1.4508946349997132
+    ],
+    "median_wall_seconds": 1.4508946349997132,
+    "process_cpu_seconds": [
+      1.4714414540000007,
+      1.4167429739999875,
+      1.455291380999995
+    ],
+    "memory": [
+      {
+        "rss_before": 1281175552,
+        "sampled_peak_rss": 1281179648,
+        "rss_after": 1281175552,
+        "sampled_increase_from_before": 4096
+      },
+      {
+        "rss_before": 1281175552,
+        "sampled_peak_rss": 1281179648,
+        "rss_after": 1281175552,
+        "sampled_increase_from_before": 4096
+      },
+      {
+        "rss_before": 1281175552,
+        "sampled_peak_rss": 1281179648,
+        "rss_after": 1281175552,
+        "sampled_increase_from_before": 4096
+      }
+    ]
+  },
+  "negative_checks": {
+    "truncated": "rejected",
+    "trailing": "rejected",
+    "corrupted": "rejected",
+    "negotiated_version_mismatch": "rejected",
+    "cancelled_transfer": "propagated; no candidate returned",
+    "modified_post_read_payload": "rejected at view trust boundary"
+  },
+  "fixture_note": "test carrier metadata created outside timing; shipping authority/presentation normalization supplies measured rows; separate production preferences attachment retained",
+  "retained_harness_buffers": {
+    "compressed_wire_bytes": 3646837,
+    "decoded_lines_bytes": 47568821,
+    "preencoded_canonical_bytes": 180839195
+  },
+  "memory_note": "20ms RSS sampling includes retained raw fixture, decoded oracle and harness buffers; incremental peaks are not allocation totals and not whole-machine4GB qualification",
+  "timing_note": "isolated probes overlap; never sum them; cProfile overhead is separate from uninstrumented samples",
+  "limits": "synthetic representative45000-row corpus or subset, local Linux; no GUI,4GB,network,PG or container claim"
+}

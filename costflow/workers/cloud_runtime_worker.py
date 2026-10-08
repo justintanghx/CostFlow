@@ -67,8 +67,13 @@ class CloudSnapshotWorker(QThread):
 
     def run(self) -> None:
         cycle = getattr(self._runtime, "snapshot_load_cycle", nullcontext)
-        with cycle():
-            self._load()
+        reads = getattr(self._runtime, "snapshot_read_cycle", lambda _stop: nullcontext())
+        try:
+            with cycle(), reads(self._cancelled):
+                self._load()
+        except Exception as exc:  # noqa: BLE001 - include transport setup/cleanup failures
+            if not self._cancelled.is_set():
+                self.failed.emit(self._generation, self._scope, exc)
 
     def _load(self) -> None:
         if self._cancelled.is_set():

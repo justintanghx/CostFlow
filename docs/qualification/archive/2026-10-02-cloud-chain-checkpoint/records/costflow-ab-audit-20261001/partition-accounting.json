@@ -1,0 +1,16 @@
+{
+  "source_base_commit": "c2ed68528498d944b0ec04c1b20ed26f04cb70d3",
+  "counts": {
+    "a-windows-ready": 6933,
+    "a-windows-real-oracle": 3,
+    "a-linux-nginx": 9,
+    "b-windows": 971,
+    "c-windows": 720,
+    "c-linux-recovery": 14
+  },
+  "exact_disjoint_union": true,
+  "qualification_pass": false,
+  "source_commit": "67d1823ed276b56dcd7c85e25e30b25692ed0277",
+  "source_tree": "9d70a2465286d7725da151ece001f874ba4d1769",
+  "source_dirty": false
+}

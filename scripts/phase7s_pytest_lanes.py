@@ -44,7 +44,11 @@ _POSTGRES_USERINFO_RE = re.compile(
     re.IGNORECASE,
 )
 _LIBPQ_PASSWORD_RE = re.compile(
-    r"(?P<key>\bpassword\s*=\s*)(?:'(?:\\.|[^'\\])*'|\"(?:\\.|[^\"\\])*\"|[^\s\"'<>]+)",
+    r"(?P<key>\bpassword\s*=\s*)(?:"
+    # Keep redacted parameter suffixes stable, without trusting a secret that
+    # merely starts with the marker (for example '[redacted]]still-secret').
+    r"\[redacted\](?=$|\s|[\]),;]+(?:$|\s))"
+    r"|'(?:\\[\s\S]|[^'\\])*(?:'|\\?$)|\"(?:\\[\s\S]|[^\"\\])*(?:\"|\\?$)|[^\s\"'<>]+)",
     re.IGNORECASE,
 )
 
@@ -92,6 +96,60 @@ def _junit_counts(path: Path) -> dict[str, int]:
     }
 
 
+def split_pytest_nodeid(node: str) -> tuple[str, tuple[str, ...], str]:
+    """Keep the parameter suffix intact when parsing a collected pytest node."""
+    structural, bracket, parameters = node.partition("[")
+    module, *classes, name = structural.split("::")
+    return module.replace("\\", "/"), tuple(classes), name + bracket + parameters
+
+
+def junit_node_identity(node: str) -> tuple[str, str]:
+    """Match sanitized JUnit names without splitting separators in parameters."""
+    module, classes, name = split_pytest_nodeid(node)
+    return (
+        redact_postgres_userinfo(".".join([module[:-3].replace("/", "."), *classes])),
+        redact_postgres_userinfo(name),
+    )
+
+
+def junit_coverage_checks(path: Path, nodeids: list[str], *, subtests_passed: int = 0,
+                          allowed_skips: frozenset[str] = frozenset()) -> dict[str, bool]:
+    """Prove exact execution, including duplicate cases and child outcomes."""
+    if (not path.is_file() or not nodeids or len(set(nodeids)) != len(nodeids)
+            or type(subtests_passed) is not int or subtests_passed < 0):
+        return {"valid_report_and_selection": False}
+    root = ET.parse(path).getroot()
+    cases = list(root.iter("testcase"))
+    expected = set()
+    permitted_skips = set()
+    for node in nodeids:
+        identity = junit_node_identity(node)
+        expected.add(identity)
+        if node in allowed_skips:
+            permitted_skips.add(identity)
+    actual = {(case.get("classname"), case.get("name")) for case in cases}
+    counts = _junit_counts(path)
+    return {
+        "unique_expected_identities": len(expected) == len(nodeids),
+        "complete_parent_count": len(nodeids) == len(cases),
+        "suite_count_with_subtests": counts["tests"] == len(cases) + subtests_passed,
+        "exact_node_identities": actual == expected,
+        "no_suite_failures_or_errors": not any(counts[key] for key in ("failures", "errors")),
+        "exact_skip_count": counts["skipped"] == sum(case.find("skipped") is not None for case in cases),
+        "only_declared_optional_skips": all(case.find("skipped") is None
+            or (case.get("classname"), case.get("name")) in permitted_skips for case in cases),
+        "no_child_failures_or_errors": not any(case.find(tag) is not None for case in cases
+            for tag in ("failure", "error")),
+    }
+
+
+def complete_junit(path: Path, nodeids: list[str], *, subtests_passed: int = 0,
+                   allowed_skips: frozenset[str] = frozenset()) -> bool:
+    """Require every exact coverage and outcome check, including alias rejection."""
+    return all(junit_coverage_checks(path, nodeids, subtests_passed=subtests_passed,
+                                    allowed_skips=allowed_skips).values())
+
+
 def _write_json(path: Path, payload: Any) -> None:
     path.write_text(
         json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
@@ -101,19 +159,53 @@ def _write_json(path: Path, payload: Any) -> None:
 
 
 def redact_postgres_userinfo(text: str) -> str:
-    """Remove PostgreSQL credentials from captured Gate evidence."""
+    """Remove PostgreSQL credentials from one captured text value, not XML markup."""
 
     sanitized = _POSTGRES_USERINFO_RE.sub(r"\g<scheme>[redacted]@", text)
     return _LIBPQ_PASSWORD_RE.sub(r"\g<key>[redacted]", sanitized)
 
 
+class _JUnitTreeBuilder(ET.TreeBuilder):
+    def doctype(self, name: str, pubid: str | None, system: str | None) -> None:
+        raise ValueError("JUnit document declarations are not permitted")
+
+
 def _sanitize_evidence_file(path: Path) -> None:
+    """Redact parsed JUnit values without consuming another case or outcome.
+
+    Invalid input stays invalid and cannot become a successful replacement
+    report. Withhold its content so the always-run artifact step cannot upload
+    unparsed credentials; report only a fixed, safe diagnostic.
+    """
     if not path.is_file():
         return
-    original = path.read_text(encoding="utf-8", errors="replace")
-    sanitized = redact_postgres_userinfo(original)
-    if sanitized != original:
-        path.write_text(sanitized, encoding="utf-8", newline="\n")
+    parser = ET.XMLParser(target=_JUnitTreeBuilder(insert_comments=True, insert_pis=True))
+    try:
+        tree = ET.parse(path, parser=parser)
+    except (ET.ParseError, ValueError, LookupError):
+        path.write_text("Invalid JUnit report; content withheld.\n", encoding="utf-8")
+        raise LaneConfigurationError("invalid JUnit report; content withheld") from None
+
+    changed = False
+    for element in tree.iter():
+        for key, value in element.attrib.items():
+            password_field = key.casefold() == "password" or (
+                element.tag == "property" and key == "value"
+                and element.get("name", "").casefold() == "password"
+            )
+            sanitized = "[redacted]" if password_field else redact_postgres_userinfo(value)
+            if sanitized != value:
+                element.set(key, sanitized)
+                changed = True
+        for field in ("text", "tail"):
+            value = getattr(element, field)
+            if value is not None:
+                sanitized = redact_postgres_userinfo(value)
+                if sanitized != value:
+                    setattr(element, field, sanitized)
+                    changed = True
+    if changed:
+        tree.write(path, encoding="utf-8", xml_declaration=True)
 
 
 def _merge_junit_reports(paths: list[Path], destination: Path) -> None:
@@ -171,6 +263,15 @@ def _lane_status(
     return no_skips, "executed_explicit_dsn" if no_skips else "explicit_dsn_skip_forbidden"
 
 
+def selected_nodeids(path: Path, universe: list[str]) -> list[str]:
+    """Validate a reviewed subset; never silently remove stale or duplicate nodes."""
+    nodes = path.read_text(encoding="utf-8").splitlines()
+    if (not nodes or any(not node or node != node.strip() for node in nodes)
+            or len(nodes) != len(set(nodes)) or not set(nodes).issubset(universe)):
+        raise LaneConfigurationError("Node selection must be nonempty, unique and in the collected lane")
+    return sorted(nodes)
+
+
 def _run_lane(
     repo: Path,
     evidence_dir: Path,
@@ -178,7 +279,15 @@ def _run_lane(
     *,
     postgres_mode: str,
     workers: int = DEFAULT_WORKERS,
+    strict_coverage: bool = False,
+    nodeids_file: Path | None = None,
+    collected_universe: list[str] | None = None,
+    allowed_skips: frozenset[str] = frozenset(),
 ) -> dict[str, Any]:
+    if nodeids_file is not None and not strict_coverage:
+        raise LaneConfigurationError("Node selection requires strict coverage")
+    if strict_coverage and os.environ.get("PYTEST_ADDOPTS", "").strip():
+        raise LaneConfigurationError("Remove PYTEST_ADDOPTS for complete qualification")
     pytest_args = list(LANE_PYTEST_ARGS[lane])
     if lane == "a":
         pytest_args[pytest_args.index("-n") + 1] = str(workers)
@@ -193,6 +302,35 @@ def _run_lane(
     stdout_chunks: list[str] = []
     stderr_chunks: list[str] = []
     exit_code = 0
+    nodeids: list[str] = []
+    universe: list[str] = []
+    selection_args: list[str] = []
+
+    if strict_coverage:
+        collection_exit = 0
+        if collected_universe is None:
+            collection = _run_captured([
+                sys.executable, "-m", "pytest", "--collect-only", "-q", "--strict-markers",
+                "-m", pytest_args[pytest_args.index("-m") + 1],
+            ], repo)
+            collection_exit = collection.returncode
+            nodeids = [line.strip() for line in collection.stdout.splitlines()
+                       if line.startswith("tests/") and "::" in line]
+        else:
+            # Hosted partition.json already retains this exact successful
+            # collection. Reuse it without a second full import or duplicate file.
+            nodeids = list(collected_universe)
+        if collection_exit or not nodeids or len(nodeids) != len(set(nodeids)):
+            raise LaneConfigurationError("Complete lane collection failed; execution refused")
+        universe = list(nodeids)
+        if nodeids_file is not None:
+            nodeids = selected_nodeids(nodeids_file, universe)
+            argument_file = lane_root / "selected-nodeids.txt"
+            argument_file.write_text("\n".join(nodeids) + "\n", encoding="utf-8")
+            selection_args = [f"@{argument_file.resolve()}"]
+        _write_json(lane_root / "collected-nodeids.json", nodeids)
+        if collected_universe is None:
+            _write_json(lane_root / "lane-universe.json", universe)
 
     if lane in MODULE_ISOLATED_LANES:
         collection_command = [
@@ -206,7 +344,8 @@ def _run_lane(
             pytest_args[pytest_args.index("-m") + 1],
         ]
         collected = _run_captured(collection_command, repo)
-        modules = collected_lane_modules(collected.stdout)
+        modules = (tuple(dict.fromkeys(node.split("::", 1)[0] for node in nodeids))
+                   if nodeids_file is not None else collected_lane_modules(collected.stdout))
         stdout_chunks.append(collected.stdout)
         stderr_chunks.append(collected.stderr)
         if collected.returncode != 0 or not modules:
@@ -215,13 +354,20 @@ def _run_lane(
             shard_junits: list[Path] = []
             for index, module in enumerate(modules, start=1):
                 shard_junit = lane_root / f"shard-{index:02d}-{Path(module).stem}.junit.xml"
+                shard_args = [module]
+                if nodeids_file is not None:
+                    shard_selection = lane_root / f"shard-{index:02d}-nodeids.txt"
+                    shard_selection.write_text("\n".join(
+                        node for node in nodeids if node.split("::", 1)[0] == module
+                    ) + "\n", encoding="utf-8")
+                    shard_args = [f"@{shard_selection.resolve()}"]
                 command = [
                     sys.executable,
                     "-m",
                     "pytest",
                     "-q",
                     *pytest_args,
-                    module,
+                    *shard_args,
                     f"--junit-xml={shard_junit}",
                 ]
                 commands.append(command)
@@ -255,6 +401,7 @@ def _run_lane(
             "pytest",
             "-q",
             *pytest_args,
+            *selection_args,
             f"--junit-xml={junit}",
         ]
         commands.append(command)
@@ -279,6 +426,24 @@ def _run_lane(
         counts=counts,
         postgres_mode=postgres_mode,
     )
+    # Pytest 9 counts successful unittest subtests in the suite total while
+    # retaining one XML testcase per collected parent node. Preserve both counts.
+    subtests_passed = sum(int(value) for value in re.findall(
+        r"\b([0-9]+) subtests passed\b", "\n".join(stdout_chunks)))
+    coverage_checks = {}
+    if strict_coverage:
+        coverage_checks = junit_coverage_checks(junit, nodeids, subtests_passed=subtests_passed,
+                                                allowed_skips=allowed_skips)
+        if not all(coverage_checks.values()):
+            ready, status = False, "incomplete_node_coverage_or_outcome"
+    skipped_optional = []
+    if junit.is_file():
+        skipped_cases = {(case.get("classname"), case.get("name"))
+                         for case in ET.parse(junit).getroot().iter("testcase")
+                         if case.find("skipped") is not None}
+        for node in nodeids:
+            if junit_node_identity(node) in skipped_cases:
+                skipped_optional.append(node)
     return {
         "lane": lane.upper(),
         "commands": commands,
@@ -287,6 +452,15 @@ def _run_lane(
         "counts": counts,
         "status": status,
         "ready": ready,
+        "strict_coverage": strict_coverage,
+        "subtests_passed": subtests_passed,
+        "coverage_checks": coverage_checks,
+        "skipped_optional_nodeids": skipped_optional,
+        "coverage_scope": "full_lane" if nodeids_file is None else "reviewed_node_selection",
+        "full_lane": strict_coverage and set(nodeids) == set(universe),
+        "lane_universe": universe,
+        "unexecuted_nodeids": sorted(set(universe) - set(nodeids)),
+        "collected_nodeids": nodeids,
         "junit": str(junit.resolve()) if junit.is_file() else "",
         "stdout": str(stdout_path.resolve()),
         "stderr": str(stderr_path.resolve()),
@@ -298,9 +472,15 @@ def main() -> int:
     parser.add_argument("--lane", choices=(*LANE_ORDER, "all"), required=True)
     parser.add_argument("--evidence-dir", type=Path, required=True)
     parser.add_argument("--require-postgres", action="store_true")
+    parser.add_argument("--strict-coverage", action="store_true",
+                        help="Require exact collected JUnit nodes and no skips in every lane")
+    parser.add_argument("--nodeids-file", type=Path,
+                        help="Reviewed exact subset; requires one lane and --strict-coverage")
     parser.add_argument("--workers", type=int, choices=(2, 4, 8), default=DEFAULT_WORKERS)
     args = parser.parse_args()
 
+    if args.nodeids_file and (args.lane == "all" or not args.strict_coverage):
+        parser.error("--nodeids-file requires one lane and --strict-coverage")
     repo = Path(__file__).resolve().parents[1]
     evidence_dir = args.evidence_dir.resolve()
     if evidence_dir.exists():
@@ -313,7 +493,8 @@ def main() -> int:
     )
     selected = LANE_ORDER if args.lane == "all" else (args.lane,)
     lanes = [
-        _run_lane(repo, evidence_dir, lane, postgres_mode=postgres_mode, workers=args.workers)
+        _run_lane(repo, evidence_dir, lane, postgres_mode=postgres_mode, workers=args.workers,
+                  strict_coverage=args.strict_coverage, nodeids_file=args.nodeids_file)
         for lane in selected
     ]
     summary = {
@@ -322,6 +503,12 @@ def main() -> int:
         "postgres_binding_mode": postgres_mode,
         "ready": all(lane["ready"] for lane in lanes),
         "lanes": lanes,
+        "source_commit": subprocess.check_output(
+            ["git", "rev-parse", "HEAD"], cwd=repo, text=True).strip(),
+        "source_tree": subprocess.check_output(
+            ["git", "rev-parse", "HEAD^{tree}"], cwd=repo, text=True).strip(),
+        "source_dirty": bool(subprocess.check_output(
+            ["git", "status", "--porcelain"], cwd=repo)),
     }
     _write_json(evidence_dir / "pytest-lanes.json", summary)
     return 0 if summary["ready"] else 1

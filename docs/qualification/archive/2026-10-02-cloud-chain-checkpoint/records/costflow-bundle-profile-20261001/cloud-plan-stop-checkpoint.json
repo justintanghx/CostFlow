@@ -1,0 +1,16 @@
+{
+  "recorded_at_utc": "2026-10-01T13:23:52.695636+00:00",
+  "reason": "Parent stopped performance work pending full cloud-plan completion",
+  "branch": "local/costflow-regression-restore-20261001",
+  "head": "5aa8328926ce3b1076210d16fbb5e494945e9e4c",
+  "tree": "a07b1323b4e28ea4243c01c4aa2d7973009ba7f1",
+  "working_tree_status": [
+    " M docs/CLOUD_BUNDLE_PROFILE_NEXT.md"
+  ],
+  "uncommitted_patch": "/workspace/costflow-bundle-profile-20261001/cloud-plan-stop-uncommitted.patch",
+  "patch_sha256": "54ea4668de3d48356bf4045d2bc3dbf5b773fe1f6515edaef75e90d8149c2ec4",
+  "product_files_changed": false,
+  "new_benchmarks_started": false,
+  "remote_actions": false,
+  "note": "The uncommitted change only records independent no-go review and cache-measurement gap in docs/CLOUD_BUNDLE_PROFILE_NEXT.md. Preserve it; do not claim product acceptance."
+}

@@ -1,0 +1,170 @@
+{
+  "schema": "costflow.historical_cancelled_run_terminal.v1",
+  "run": {
+    "id": 37053518886,
+    "url": "https://github.com/justintanghx/CostFlow/actions/runs/37053518886",
+    "status": "completed",
+    "conclusion": "cancelled",
+    "head_sha": "8c620bc4084695ed5655deb8b4b1c17a7bdb156f",
+    "attempt": 1,
+    "event": "push",
+    "created_at": "2026-10-02T19:20:53Z",
+    "updated_at": "2026-10-02T19:37:42Z"
+  },
+  "jobs": [
+    {
+      "id": 110992452644,
+      "status": "completed",
+      "conclusion": "cancelled",
+      "started_at": "2026-10-02T19:20:57Z",
+      "completed_at": "2026-10-02T19:37:41Z",
+      "steps": [
+        {
+          "name": "Set up job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 1,
+          "started_at": "2026-10-02T19:20:58Z",
+          "completed_at": "2026-10-02T19:21:00Z"
+        },
+        {
+          "name": "Reject missing immutable inputs",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 2,
+          "started_at": "2026-10-02T19:21:00Z",
+          "completed_at": "2026-10-02T19:21:01Z"
+        },
+        {
+          "name": "Run actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 3,
+          "started_at": "2026-10-02T19:21:01Z",
+          "completed_at": "2026-10-02T19:21:11Z"
+        },
+        {
+          "name": "Run actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 4,
+          "started_at": "2026-10-02T19:21:11Z",
+          "completed_at": "2026-10-02T19:22:07Z"
+        },
+        {
+          "name": "Verify harness source before downloads",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 5,
+          "started_at": "2026-10-02T19:22:07Z",
+          "completed_at": "2026-10-02T19:22:08Z"
+        },
+        {
+          "name": "Run actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 6,
+          "started_at": "2026-10-02T19:22:08Z",
+          "completed_at": "2026-10-02T19:22:14Z"
+        },
+        {
+          "name": "Bind repository fixture before extracting public inputs",
+          "status": "completed",
+          "conclusion": "cancelled",
+          "number": 7,
+          "started_at": "2026-10-02T19:22:14Z",
+          "completed_at": "2026-10-02T19:37:22Z"
+        },
+        {
+          "name": "Acquire only the two immutable historical release assets",
+          "status": "completed",
+          "conclusion": "skipped",
+          "number": 8,
+          "started_at": "2026-10-02T19:37:22Z",
+          "completed_at": "2026-10-02T19:37:22Z"
+        },
+        {
+          "name": "Locked setup",
+          "status": "completed",
+          "conclusion": "skipped",
+          "number": 9,
+          "started_at": "2026-10-02T19:37:22Z",
+          "completed_at": "2026-10-02T19:37:22Z"
+        },
+        {
+          "name": "Validate separate historical freeze and public proof",
+          "status": "completed",
+          "conclusion": "skipped",
+          "number": 10,
+          "started_at": "2026-10-02T19:37:22Z",
+          "completed_at": "2026-10-02T19:37:22Z"
+        },
+        {
+          "name": "Run microsoft/setup-WinAppCli@07e45eaf0aaadc0334d061257805477991612ce6",
+          "status": "completed",
+          "conclusion": "skipped",
+          "number": 11,
+          "started_at": "2026-10-02T19:37:22Z",
+          "completed_at": "2026-10-02T19:37:22Z"
+        },
+        {
+          "name": "One historical install and native infrastructure diagnostic",
+          "status": "completed",
+          "conclusion": "skipped",
+          "number": 12,
+          "started_at": "2026-10-02T19:37:22Z",
+          "completed_at": "2026-10-02T19:37:22Z"
+        },
+        {
+          "name": "Run actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f",
+          "status": "completed",
+          "conclusion": "failure",
+          "number": 13,
+          "started_at": "2026-10-02T19:37:22Z",
+          "completed_at": "2026-10-02T19:37:26Z"
+        },
+        {
+          "name": "Post Run actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 24,
+          "started_at": "2026-10-02T19:37:26Z",
+          "completed_at": "2026-10-02T19:37:35Z"
+        },
+        {
+          "name": "Post Run actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1",
+          "status": "completed",
+          "conclusion": "skipped",
+          "number": 25,
+          "started_at": "2026-10-02T19:37:35Z",
+          "completed_at": "2026-10-02T19:37:35Z"
+        },
+        {
+          "name": "Post Run actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 26,
+          "started_at": "2026-10-02T19:37:35Z",
+          "completed_at": "2026-10-02T19:37:39Z"
+        },
+        {
+          "name": "Complete job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 27,
+          "started_at": "2026-10-02T19:37:39Z",
+          "completed_at": "2026-10-02T19:37:39Z"
+        }
+      ]
+    }
+  ],
+  "artifact_count": 0,
+  "original_receipt_exists": false,
+  "receipt_absence_reason": "Cancelled during fixture binding, before receipt-producing native diagnostic",
+  "cancelled_by_parent_UI": "justintanghx",
+  "parent_UI_observed_utc": "2026-10-02T19:38:00Z",
+  "direct_worker_cancel_api": "Forbidden; parent UI effected cancellation",
+  "exact_stalled_command": "unknown",
+  "acquisition_install_DPAPI_UI_not_started": true,
+  "release_qualified": false
+}

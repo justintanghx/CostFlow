@@ -1,0 +1,1657 @@
+"""Historical-only hosted Windows infrastructure diagnostic, disabled by default.
+
+This profile may observe untrusted native policy for cryptographically verified
+historical bytes. It never changes or satisfies cloud_windows_acceptance's native
+Valid gate. No UI action other than closing an exact owned window is performed.
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import ctypes
+import datetime
+import hashlib
+import http.server
+import json
+import math
+import os
+import re
+import shutil
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.parse
+import urllib.request
+import uuid
+import xml.etree.ElementTree as ET
+import zipfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from scripts import cloud_dev, cloud_release_assets  # noqa: E402
+from scripts import cloud_windows_acceptance as acceptance  # noqa: E402
+from scripts import cloud_windows_signature as signatures  # noqa: E402
+
+SCHEMA = "costflow.historical_windows_diagnostic.v1"
+PROOF_SCHEMA = "costflow.historical_public_signature_proof.v1"
+PRODUCT_SOURCE = "095e488d85ac9c5540d8383992054922af42d2c0"
+ROOT_SHA256 = "5d4e6ba6d3bb0ac2a39e270874f3ea6a9afa3239c05cb9d706583b0cbd44e5a9"
+ROOT_SHA1 = "87734B6EF04C407D3DC2E14906C8ECBEEAEB8EC4"
+CONFIRM = "RUN ONE HISTORICAL COSTFLOW WINDOWS INFRASTRUCTURE DIAGNOSTIC"
+MAX_RECEIPT = 1024 * 1024
+FIXTURE_PATH = "tests/fixtures/cloud_windows_historical_246/inputs.zip"
+CANONICAL_SHA256 = "d27346f7dcaa1f47aca5088212176098134093df56bfe0be2e3c78fbca092711"
+PROOF_SHA256 = "2104a5719387af3935d61529c7b1e8c0021ed25717d769daa7cf5e40edd144e0"
+FIXTURE_MEMBERS = {"freeze.json", "acquisition.json", "public-proof.json", "canonical-public-evidence-246.json"}
+CHECKS = {"pe_image_digest_verified", "cms_content_digest_verified", "signer_signature_verified",
+          "timestamp_imprint_signature_verified"}
+ROLE_IDS = {"setup": 598034903, "full": 598034912}
+SETUP_PACKAGE_OFFSET = 4461568
+PROVENANCE_CODES = {"full.bound_before", "full.bound_after", "package.images_directory", "package.open",
+                    "package.manifest", "image.member", "image.extract", "updater.member", "updater.extract",
+                    "setup.embedded_package"}
+PROVENANCE_CODES.update(role + "." + stage for role in ("image", "updater", "setup")
+                        for stage in ("bound_before", "cms_payload", "cms_verify", "cms_policy", "native_trust",
+                                      "bound_after", "chain.root_decode", "chain.root_identity", "chain.root_signature",
+                                      "chain.root_constraints", "chain.leaf_identity", "chain.leaf_signature",
+                                      "chain.leaf_constraints", "chain.validity", "chain.eku"))
+SECURITY_PROCESSES = {"consent.exe", "smartscreen.exe", "securityhealthhost.exe", "logonui.exe"}
+
+
+def json_file(path: Path, limit: int) -> dict:
+    if path.is_symlink() or not path.is_file() or path.stat().st_size > limit:
+        raise RuntimeError("Bounded literal JSON file required")
+    value = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(value, dict):
+        raise RuntimeError("JSON object required")
+    return value
+
+
+def validate(freeze: Path, sha256: str, acquired: Path | None = None) -> dict:
+    if (not isinstance(sha256, str) or re.fullmatch(r"[0-9a-f]{64}", sha256) is None
+            or freeze.is_symlink() or not freeze.is_file() or freeze.stat().st_size > 64 * 1024
+            or freeze.resolve() != freeze.absolute()):
+        raise RuntimeError("Bounded literal freeze and exact SHA required")
+    if acceptance.digest(freeze) != sha256:
+        raise RuntimeError("Historical diagnostic freeze SHA mismatch")
+    value = json_file(freeze, 64 * 1024)
+    if (set(value) != {"schema", "ready", "source", "product_source", "assets"}
+            or value.get("schema") != SCHEMA or value.get("ready") is not True
+            or value.get("product_source") != PRODUCT_SOURCE
+            or not isinstance(value.get("assets"), dict)
+            or set(value["assets"]) != {"setup", "full", "proof"}):
+        raise RuntimeError("Separate exact historical profile required")
+    source = value.get("source")
+    if (not isinstance(source, dict) or set(source) != {"commit", "tree"}
+            or any(not isinstance(x, str) or re.fullmatch(r"[0-9a-f]{40}", x) is None
+                   for x in source.values())):
+        raise RuntimeError("Exact diagnostic harness source required")
+    if acquired is not None and (acquired.is_symlink() or not acquired.is_dir()
+                                 or acquired.resolve() != acquired.absolute()):
+        raise RuntimeError("Literal acquired asset directory required")
+    files = {}
+    for role, row in value["assets"].items():
+        if role in ROLE_IDS:
+            known = cloud_release_assets.known_asset(ROLE_IDS[role])
+            if row != {"name": known["name"], "bytes": known["bytes"], "sha256": known["sha256"]}:
+                raise RuntimeError("Historical artifact differs from immutable inventory")
+        elif not isinstance(row, dict) or type(row.get("bytes")) is not int or row["bytes"] > 64 * 1024:
+            raise RuntimeError("Small public proof required")
+        files[role] = acceptance.bound_file(acquired if role in ROLE_IDS and acquired is not None
+                                            else freeze.parent, row)
+    proof = validate_proof(json_file(files["proof"], 64 * 1024), value["assets"])
+    return {"freeze": value, "freeze_sha256": sha256, "files": files, "proof": proof}
+
+
+def validate_proof(proof: dict, assets: dict) -> dict:
+    if (set(proof) != {"schema", "product_source", "root_der_base64", "files"}
+            or proof.get("schema") != PROOF_SCHEMA or proof.get("product_source") != PRODUCT_SOURCE
+            or not isinstance(proof.get("files"), dict)
+            or set(proof["files"]) != {"setup", "image", "updater"}):
+        raise RuntimeError("Actual historical public inspection proof required")
+    for row in proof["files"].values():
+        if (not isinstance(row, dict) or set(row) != {"bytes", "sha256", *CHECKS}
+                or type(row.get("bytes")) is not int or not 0 < row["bytes"] <= signatures.MAX_FILE_BYTES
+                or not isinstance(row.get("sha256"), str)
+                or re.fullmatch(r"[0-9a-f]{64}", row["sha256"]) is None
+                or any(row.get(check) is not True for check in CHECKS)):
+            raise RuntimeError("Every executed PE needs exact positive external cryptographic proof")
+    if any(proof["files"]["setup"][key] != assets["setup"][key] for key in ("bytes", "sha256")):
+        raise RuntimeError("Public proof not bound to exact Setup")
+    encoded = proof.get("root_der_base64")
+    if not isinstance(encoded, str) or not 0 < len(encoded) <= 24 * 1024:
+        raise RuntimeError("Pinned public root DER required")
+    try:
+        der = base64.b64decode(encoded, validate=True)
+    except ValueError:
+        raise RuntimeError("Invalid public root encoding") from None
+    if len(der) > 16 * 1024 or hashlib.sha256(der).hexdigest() != ROOT_SHA256:
+        raise RuntimeError("Public root fingerprint mismatch")
+    return proof
+
+
+def package_manifest(archive: zipfile.ZipFile) -> dict:
+    """Reject prerequisites before Setup can download or install any runtime."""
+    entries = [entry for entry in archive.infolist() if entry.filename.endswith(".nuspec")]
+    if len(entries) != 1 or entries[0].file_size > 64 * 1024:
+        raise RuntimeError("One bounded historical package manifest required")
+    tree = ET.fromstring(archive.read(entries[0]))
+    fields = {}
+    for node in tree.iter():
+        name = node.tag.rsplit("}", 1)[-1]
+        if name in {"id", "version", "mainExe", "runtimeDependencies"}:
+            if name in fields:
+                raise RuntimeError("Ambiguous historical package metadata")
+            fields[name] = (node.text or "").strip()
+    if any(fields.get(key) != value for key, value in
+           {"id": "CostFlow", "version": "2.4.6", "mainExe": "CostFlow.exe"}.items()):
+        raise RuntimeError("Historical package identity mismatch")
+    if fields.get("runtimeDependencies"):
+        raise RuntimeError("Runtime prerequisite installation is outside diagnostic scope")
+    return {"id": "CostFlow", "version": "2.4.6", "mainExe": "CostFlow.exe",
+            "runtime_dependencies": "none"}
+
+
+def installed_version(path: Path, checks: dict | None = None) -> str:
+    checks = {} if checks is None else checks
+    bounded = path.is_file() and not path.is_symlink() and 0 < path.stat().st_size <= 65536
+    require_infrastructure(checks, "install.version", bounded, file_available=bounded)
+    version = ET.parse(path).findtext(".//{*}version")
+    require_infrastructure(checks, "install.version", version == "2.4.6", version_matches=version == "2.4.6")
+    return version
+
+
+def repository_fixture(checkout: Path, commit: str, tree: str, blob: str, sha256: str,
+                       freeze_sha256: str, acquisition_sha256: str, source: dict, output: str) -> dict:
+    """Bind a separate immutable fixture checkout, then extract four public inputs."""
+    if (any(not isinstance(value, str) or re.fullmatch(r"[0-9a-f]{40}", value) is None
+            for value in (commit, tree, blob))
+            or any(not isinstance(value, str) or re.fullmatch(r"[0-9a-f]{64}", value) is None
+                   for value in (sha256, freeze_sha256, acquisition_sha256))
+            or checkout.is_symlink() or not checkout.is_dir() or checkout.resolve() != checkout.absolute()
+            or checkout == ROOT or ROOT in checkout.parents or checkout in ROOT.parents):
+        raise RuntimeError("Separate literal fixture checkout and exact immutable pins required")
+    print('{"historical_fixture":"source.before"}', file=sys.stderr, flush=True)
+    cloud_dev.check_source(source["commit"], source["tree"])
+
+    def git(*args):
+        phase = {("rev-parse", "--show-toplevel"): "fixture.root",
+                 ("rev-parse", "HEAD"): "fixture.commit",
+                 ("rev-parse", "HEAD^{tree}"): "fixture.tree",
+                 ("rev-parse", f"HEAD:{FIXTURE_PATH}"): "fixture.blob",
+                 ("status", "--porcelain", "--untracked-files=normal"): "fixture.clean"}[args]
+        return cloud_dev.git_preflight(checkout, *args, phase=phase, env=environment()).strip()
+
+    if (Path(git("rev-parse", "--show-toplevel")).resolve() != checkout
+            or git("rev-parse", "HEAD") != commit or git("rev-parse", "HEAD^{tree}") != tree
+            or git("status", "--porcelain", "--untracked-files=normal")
+            or git("rev-parse", f"HEAD:{FIXTURE_PATH}") != blob):
+        raise RuntimeError("Fixture repository identity or clean state mismatch")
+    bundle = checkout / FIXTURE_PATH
+    if (bundle.is_symlink() or not bundle.is_file() or bundle.resolve() != bundle.absolute()
+            or bundle.stat().st_size > 128 * 1024):
+        raise RuntimeError("One bounded literal public fixture bundle required")
+    print('{"historical_fixture":"bundle.hashes"}', file=sys.stderr, flush=True)
+    payload = bundle.read_bytes()
+    git_blob = hashlib.sha1(b"blob " + str(len(payload)).encode() + b"\0" + payload).hexdigest()  # noqa: S324
+    if hashlib.sha256(payload).hexdigest() != sha256 or git_blob != blob:
+        raise RuntimeError("Fixture bundle content or Git blob mismatch")
+    print('{"historical_fixture":"bundle.members"}', file=sys.stderr, flush=True)
+    with zipfile.ZipFile(bundle) as archive:
+        entries = archive.infolist()
+        if (len(entries) != 4 or {entry.filename for entry in entries} != FIXTURE_MEMBERS
+                or any(entry.file_size > 64 * 1024 or entry.compress_type != zipfile.ZIP_STORED
+                       or entry.flag_bits & 1 for entry in entries)):
+            raise RuntimeError("Exactly four bounded uncompressed public JSON inputs required")
+        contents = {entry.filename: archive.read(entry) for entry in entries}
+    expected = {"freeze.json": freeze_sha256, "acquisition.json": acquisition_sha256,
+                "public-proof.json": PROOF_SHA256, "canonical-public-evidence-246.json": CANONICAL_SHA256}
+    if any(hashlib.sha256(contents[name]).hexdigest() != digest for name, digest in expected.items()):
+        raise RuntimeError("Frozen public input hash mismatch")
+    freeze = json.loads(contents["freeze.json"])
+    acquisition = json.loads(contents["acquisition.json"])
+    proof = json.loads(contents["public-proof.json"])
+    if (not isinstance(freeze, dict) or set(freeze) != {"schema", "ready", "source", "product_source", "assets"}
+            or freeze.get("schema") != SCHEMA or freeze.get("ready") is not True
+            or freeze.get("product_source") != PRODUCT_SOURCE or freeze.get("source") != source
+            or acquisition.get("source") != source or acquisition.get("ready") is not True):
+        raise RuntimeError("Public inputs must bind exact frozen execution source")
+    plan = cloud_release_assets.plan_assets(acquisition)
+    known = [cloud_release_assets.known_asset(asset_id) for asset_id in ROLE_IDS.values()]
+    assets = {role: {key: row[key] for key in ("name", "bytes", "sha256")}
+              for role, row in zip(ROLE_IDS, known, strict=True)}
+    assets["proof"] = {"name": "public-proof.json", "bytes": len(contents["public-proof.json"]),
+                       "sha256": PROOF_SHA256}
+    if plan["assets"] != known or freeze.get("assets") != assets:
+        raise RuntimeError("Only the exact two historical assets and public proof are permitted")
+    validate_proof(proof, assets)
+    if acceptance.digest(bundle) != sha256 or git("status", "--porcelain", "--untracked-files=normal"):
+        raise RuntimeError("Fixture changed during input validation")
+    target = Path(output).absolute()
+    if target == checkout or checkout in target.parents or target.resolve() != target:
+        raise RuntimeError("Extracted inputs must remain outside the fixture checkout")
+    print('{"historical_fixture":"extract"}', file=sys.stderr, flush=True)
+    destination = cloud_dev.fresh_output(output)
+    for name, content in contents.items():
+        (destination / name).write_bytes(content)
+    print('{"historical_fixture":"source.after"}', file=sys.stderr, flush=True)
+    cloud_dev.check_source(source["commit"], source["tree"])
+    return {"prepared": True, "fixture_commit": commit, "fixture_tree": tree, "fixture_blob": blob,
+            "fixture_sha256": sha256, "source": source, "network_executed": False,
+            "windows_executed": False, "release_qualified": False}
+
+
+class ProvenanceFailure(RuntimeError):
+    """Receipt-safe failure; raw provider, filesystem and child messages are omitted."""
+
+    def __init__(self, code: str, kind: str, process: dict | None = None):
+        super().__init__(f"Historical public provenance blocked: {code}")
+        self.receipt = {"code": code, "exception_kind": kind}
+        if process is not None:
+            self.receipt["subprocess"] = process
+
+
+def provenance_check(checks: dict, code: str, operation):
+    """Persist the last started check before calling a provider or opening a file."""
+    if code not in PROVENANCE_CODES:
+        raise RuntimeError("Fixed historical provenance code required")
+    entry = checks[code] = {"state": "start"}
+    print(json.dumps({"historical_provenance": code, "state": "start"}), file=sys.stderr, flush=True)
+    started = time.monotonic()
+    try:
+        value = operation()
+    except ProvenanceFailure:
+        entry["state"] = "failed"
+        raise
+    except Exception as exc:
+        kind = next((name for name in ("PermissionError", "FileNotFoundError", "OSError", "RuntimeError",
+                                     "ValueError", "TypeError") if type(exc).__name__ == name), "other")
+        process = exc.process if isinstance(exc, signatures.SignatureDiagnosticError) else None
+        failure_code = exc.code if isinstance(exc, (signatures.SignatureDiagnosticError,
+                                                    signatures.SignatureFormatError)) else code
+        entry.update(state="failed", error_code=failure_code, exception_kind=kind)
+        if process is not None:
+            entry["subprocess"] = process
+        if isinstance(exc, signatures.SignatureFormatError):
+            entry["parser"] = exc.metadata
+        if isinstance(exc, OSError):
+            entry["os_error"] = {name: value for name in ("errno", "winerror")
+                                 if type(value := getattr(exc, name, None)) is int and -(2 ** 31) <= value < 2 ** 32}
+        print(json.dumps({"historical_provenance": code, "state": "failed", "error_code": failure_code}),
+              file=sys.stderr, flush=True)
+        failure = ProvenanceFailure(failure_code, kind, process)
+        failure.receipt["check"] = code
+        for name in ("parser", "os_error"):
+            if name in entry:
+                failure.receipt[name] = entry[name]
+        raise failure from None
+    finally:
+        entry["elapsed_ms"] = min(2147483647, max(0, round((time.monotonic() - started) * 1000)))
+    entry["state"] = "complete"
+    print(json.dumps({"historical_provenance": code, "state": "complete"}), file=sys.stderr, flush=True)
+    return value
+
+
+def _public_chain(payload: bytes, proof: dict, checks: dict, role: str) -> dict:
+    """Verify the actual issued leaf against a pinned public root, in memory only."""
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.serialization import Encoding, pkcs7
+    from cryptography.x509.oid import ExtendedKeyUsageOID
+
+    def read_root():
+        der = base64.b64decode(proof["root_der_base64"], validate=True)
+        return der, x509.load_der_x509_certificate(der)
+
+    root_der, root = provenance_check(checks, role + ".chain.root_decode", read_root)
+
+    def root_identity():
+        if (root.public_bytes(Encoding.DER) != root_der
+                or root.fingerprint(hashes.SHA256()).hex() != ROOT_SHA256
+                or root.fingerprint(hashes.SHA1()).hex().upper() != ROOT_SHA1):
+            raise RuntimeError("Public root DER identity invalid")
+
+    provenance_check(checks, role + ".chain.root_identity", root_identity)
+    provenance_check(checks, role + ".chain.root_signature", lambda: root.verify_directly_issued_by(root))
+
+    def root_constraints():
+        constraints = root.extensions.get_extension_for_class(x509.BasicConstraints).value
+        usage = root.extensions.get_extension_for_class(x509.KeyUsage).value
+        if not constraints.ca or constraints.path_length != 1 or not usage.key_cert_sign:
+            raise RuntimeError("Pinned root constraints invalid")
+
+    provenance_check(checks, role + ".chain.root_constraints", root_constraints)
+
+    def select_leaf():
+        leaves = [cert for cert in pkcs7.load_der_pkcs7_certificates(payload)
+                  if cert.fingerprint(hashes.SHA1()).hex().upper() == signatures.SIGNER]
+        if len(leaves) != 1:
+            raise RuntimeError("Pinned historical publisher missing or ambiguous")
+        return leaves[0]
+
+    leaf = provenance_check(checks, role + ".chain.leaf_identity", select_leaf)
+    provenance_check(checks, role + ".chain.leaf_signature", lambda: leaf.verify_directly_issued_by(root))
+
+    def leaf_constraints():
+        try:
+            ca = leaf.extensions.get_extension_for_class(x509.BasicConstraints).value.ca
+        except x509.ExtensionNotFound:
+            # RFC5280 4.2.1.9: absence confers no certificate-signing authority.
+            ca = False
+        usage = leaf.extensions.get_extension_for_class(x509.KeyUsage).value
+        if ca or usage.key_cert_sign or not usage.digital_signature:
+            raise RuntimeError("Publisher leaf constraints invalid")
+
+    provenance_check(checks, role + ".chain.leaf_constraints", leaf_constraints)
+
+    def validity():
+        now = datetime.datetime.now(datetime.UTC)
+        for cert in (root, leaf):
+            if not cert.not_valid_before_utc <= now <= cert.not_valid_after_utc:
+                raise RuntimeError("Public certificate outside current validity")
+
+    provenance_check(checks, role + ".chain.validity", validity)
+
+    def eku():
+        for cert in (root, leaf):
+            usage = cert.extensions.get_extension_for_class(x509.ExtendedKeyUsage).value
+            if ExtendedKeyUsageOID.CODE_SIGNING not in usage:
+                raise RuntimeError("Public code signing EKU required")
+
+    provenance_check(checks, role + ".chain.eku", eku)
+    return {"issued_leaf_signature": True, "root_self_signature": True,
+            "pinned_root_sha256": ROOT_SHA256, "pinned_signer_sha1": signatures.SIGNER,
+            "current_validity": True, "revocation": "not-checked", "os_store_trust": "not-implied"}
+
+
+def public_chain(payload: bytes, proof: dict, *, checks: dict | None = None, role: str = "image") -> dict:
+    if role not in {"image", "updater", "setup"}:
+        raise RuntimeError("Known historical PE role required")
+    try:
+        return _public_chain(payload, proof, {} if checks is None else checks, role)
+    except Exception:
+        if checks is not None:
+            raise
+        raise RuntimeError("Pinned historical public chain verification failed") from None
+
+
+def assess(path: Path, identity: dict, proof: dict, *, checks: dict | None = None, role: str = "image") -> dict:
+    if role not in {"image", "updater", "setup"}:
+        raise RuntimeError("Known historical PE role required")
+    checks = {} if checks is None else checks
+    provenance_check(checks, role + ".bound_before",
+                     lambda: signatures._bound_file(path, identity["bytes"], identity["sha256"]))
+    payload = provenance_check(checks, role + ".cms_payload", lambda: signatures._cms_payload(path))
+    chain = public_chain(payload, proof, checks=checks, role=role)
+    process = {}
+    cms = provenance_check(checks, role + ".cms_verify",
+                           lambda: signatures._cms_assessment(payload, diagnostics=process))
+    checks[role + ".cms_verify"]["subprocess"] = process
+
+    def cms_policy():
+        if (cms["cms_signature"] is not True or cms["code_signing_eku"] is not True
+                or cms["signer_thumbprint"] != signatures.SIGNER):
+            raise RuntimeError("Historical CMS signature invalid")
+
+    provenance_check(checks, role + ".cms_policy", cms_policy)
+    native = provenance_check(checks, role + ".native_trust", lambda: signatures._native_trust(path))
+    checks[role + ".native_trust"]["result"] = native
+    provenance_check(checks, role + ".bound_after",
+                     lambda: signatures._bound_file(path, identity["bytes"], identity["sha256"]))
+    return {"sha256": identity["sha256"], "bytes": identity["bytes"], "public_chain": chain,
+            "cms_signature_rechecked": True, "pe_image_binding": "external-byte-bound-proof",
+            "timestamp_imprint_signature": "external-byte-bound-proof",
+            "native_os_trust": native, "release_gate_satisfied": False}
+
+
+def verify_public_provenance(context: dict, root: Path, result: dict) -> None:
+    """Read and verify all three public PEs; never execute packaged code or touch profiles."""
+    files, proof = context["files"], context["proof"]
+    checks = result["provenance_checks"]
+    images = root / "public-images"
+    provenance_check(checks, "package.images_directory", lambda: images.mkdir())
+    full = context["freeze"]["assets"]["full"]
+
+    def bound_full():
+        return signatures._bound_file(files["full"], full["bytes"], full["sha256"])
+
+    provenance_check(checks, "full.bound_before", bound_full)
+    with provenance_check(checks, "package.open", lambda: zipfile.ZipFile(files["full"])) as archive:
+        result["steps"]["public_provenance"] = {
+            "package_manifest": provenance_check(checks, "package.manifest", lambda: package_manifest(archive))}
+        for role, member in {"image": "lib/app/CostFlow.exe", "updater": "lib/app/Squirrel.exe"}.items():
+            def select_member(member=member, role=role):
+                entries = [x for x in archive.infolist() if x.filename == member]
+                if len(entries) != 1 or entries[0].file_size != proof["files"][role]["bytes"]:
+                    raise RuntimeError("Exact historical package PE proof mismatch")
+                return entries[0]
+
+            entry = provenance_check(checks, role + ".member", select_member)
+            target = images / (role + ".exe")
+
+            def extract(entry=entry, target=target):
+                with archive.open(entry) as incoming, target.open("xb") as outgoing:
+                    while chunk := incoming.read(1024 * 1024):
+                        outgoing.write(chunk)
+
+            provenance_check(checks, role + ".extract", extract)
+            result["steps"]["public_provenance"][role] = assess(
+                target, proof["files"][role], proof, checks=checks, role=role)
+    provenance_check(checks, "full.bound_after", bound_full)
+    result["steps"]["public_provenance"]["setup"] = assess(
+        files["setup"], proof["files"]["setup"], proof, checks=checks, role="setup")
+
+    def embedded_package():
+        with files["setup"].open("rb") as stream:
+            stream.seek(SETUP_PACKAGE_OFFSET)
+            remaining = full["bytes"]
+            digest = hashlib.sha256()
+            while remaining:
+                chunk = stream.read(min(1024 * 1024, remaining))
+                if not chunk:
+                    raise RuntimeError("Setup embedded package incomplete")
+                digest.update(chunk)
+                remaining -= len(chunk)
+        if digest.hexdigest() != full["sha256"]:
+            raise RuntimeError("Setup embedded historical package binding invalid")
+
+    provenance_check(checks, "setup.embedded_package", embedded_package)
+
+
+def environment() -> dict:
+    allowed = {"path", "systemroot", "windir", "pathext", "temp", "tmp", "userprofile",
+               "appdata", "localappdata", "comspec", "programfiles", "programfiles(x86)",
+               "programw6432", "github_actions", "runner_os", "github_run_attempt"}
+    result = {k: v for k, v in os.environ.items() if k.casefold() in allowed}
+    result.update(PYTHONUTF8="1", PYTHONDONTWRITEBYTECODE="1", WINAPP_CLI_UPDATE_CHECK="0")
+    return result
+
+
+PROBE_SCHEMA = "costflow.historical_native_probe.v1"
+PROBE_PHASES = {"python", "locks", "host", "ownership_before", "source_before", "imports", "seed_settings",
+                "cache_open", "cache_protect", "cache_unprotect", "settings_readback", "marker",
+                "source_after", "ownership_after", "complete"}
+PROBE_EXCEPTION_KINDS = {"RuntimeError", "OSError", "ValueError", "ImportError", "ModuleNotFoundError",
+                         "PermissionError", "FileNotFoundError", "ReadCacheProtectionError", "LookupError", "NoSuchProcess", "AccessDenied", "ZombieProcess", "TimeoutExpired", "TimeoutError", "other"}
+CHILD_CODES = {"child.start_failed", "child.timeout", "child.output_limit", "child.exit", "child.json_invalid",
+               "child.probe_failed", "child.uia_failed"}
+
+UIA_ERROR_CODES = {"missing_app", "missing_selector", "element_not_found", "stale_element", "invalid_arguments",
+                   "internal_error", "zero_size_element", "foreground_not_target", "focus_not_acquired",
+                   "no_interactive_desktop", "target_moved", "no_target", "injection_unsupported",
+                   "ambiguous_selector", "output_exists", "frame_output_failed", "partial_output",
+                   "cancelled", "desktop_coordination_unavailable", "invalid_ui_workflow_id", "queue_capacity_exceeded"}
+UIA_OPERATIONS = {"ui.inspect", "ui.get_value", "ui.get_property"}
+
+
+class HistoricalChildFailure(RuntimeError):
+    def __init__(self, code: str, receipt: dict):
+        if code not in CHILD_CODES:
+            raise ValueError("Fixed child diagnostic code required")
+        clean = {}
+        for key, value in receipt.items():
+            if ((key == "role" and value in ("probe", "uia"))
+                    or (key == "available" and type(value) is bool)
+                    or (key == "operation" and isinstance(value, str) and value in UIA_OPERATIONS)
+                    or (key == "uia_error_code" and isinstance(value, str) and value in UIA_ERROR_CODES)
+                    or (key == "timed_out" and type(value) is bool)
+                    or (key == "timeout_seconds" and type(value) is int and 1 <= value <= 120)
+                    or (key == "exit_code" and (value is None or type(value) is int and -(2 ** 31) <= value < 2 ** 32))
+                    or (key in {"stdout_bytes", "stderr_bytes"} and type(value) is int and 0 <= value < 2 ** 63)
+                    or (key == "probe_phase" and isinstance(value, str) and value in PROBE_PHASES)
+                    or (key == "exception_kind" and isinstance(value, str) and value in PROBE_EXCEPTION_KINDS)
+                    or (key == "os_error" and (value is None or type(value) is int and 0 <= value < 2 ** 32))):
+                clean[key] = value
+        self.receipt = {"diagnostic_code": code, "child_process": clean}
+        super().__init__(code)
+
+
+def run_json(*args: str, timeout: int = 30, role: str = "uia") -> dict:
+    if role not in {"probe", "uia"} or type(timeout) is not int or not 1 <= timeout <= 120:
+        raise ValueError("Bounded historical child role and timeout required")
+    metadata = {"role": role, "timeout_seconds": timeout, "timed_out": False, "exit_code": None,
+                "stdout_bytes": 0, "stderr_bytes": 0}
+
+    def blocked(code):
+        raise HistoricalChildFailure(code, dict(metadata)) from None
+
+    if role == "uia":
+        if len(args) < 3 or args[:2] != ("winapp", "ui") or "ui." + args[2].replace("-", "_") not in UIA_OPERATIONS:
+            raise ValueError("Read-only fixed WinApp operation required")
+        metadata["operation"] = "ui." + args[2].replace("-", "_")
+        executable = shutil.which("winapp", path=environment().get("PATH", environment().get("Path")))
+        metadata["available"] = executable is not None
+        if executable is None:
+            blocked("child.start_failed")
+        args = (executable, *args[1:])
+    # As for CMS inspection, regular files avoid waiting on descendant-held pipes.
+    # The cap bounds accepted/read output, not temporary disk growth before timeout.
+    with tempfile.TemporaryFile() as outgoing, tempfile.TemporaryFile() as errors:
+        try:
+            result = subprocess.run(args, cwd=ROOT, env=environment(), check=False, stdin=subprocess.DEVNULL,
+                                    stdout=outgoing, stderr=errors, timeout=timeout)
+            metadata["exit_code"] = result.returncode
+        except subprocess.TimeoutExpired:
+            metadata["timed_out"] = True
+        except OSError as exc:
+            kind = type(exc).__name__
+            number = getattr(exc, "winerror", None) or getattr(exc, "errno", None)
+            metadata.update(exception_kind=kind if kind in PROBE_EXCEPTION_KINDS else "other",
+                            os_error=number if type(number) is int and 0 <= number < 2 ** 32 else None)
+            blocked("child.start_failed")
+        metadata["stdout_bytes"] = os.fstat(outgoing.fileno()).st_size
+        metadata["stderr_bytes"] = os.fstat(errors.fileno()).st_size
+        outgoing.seek(0)
+        raw = outgoing.read(256 * 1024 + 1)
+        if role == "uia" and metadata["stderr_bytes"] <= 4096:
+            errors.seek(0)
+            for line in errors.read(4096).splitlines():
+                try:
+                    envelope = json.loads(line)
+                except (ValueError, UnicodeError):
+                    continue
+                error = envelope.get("error") if isinstance(envelope, dict) else None
+                code = error.get("code") if isinstance(error, dict) else None
+                if isinstance(code, str) and code in UIA_ERROR_CODES:
+                    metadata["uia_error_code"] = code
+        if role == "probe" and metadata["stderr_bytes"] <= 4096:
+            errors.seek(0)
+            # Never include raw stderr, arguments, paths or exception messages.
+            for line in errors.read(4096).splitlines():
+                if line.startswith(b"COSTFLOW_PROBE_PHASE:"):
+                    phase = line.removeprefix(b"COSTFLOW_PROBE_PHASE:").decode("ascii", errors="ignore")
+                    if phase in PROBE_PHASES:
+                        metadata["probe_phase"] = phase
+    if metadata["timed_out"]:
+        blocked("child.timeout")
+    if len(raw) > 256 * 1024 or metadata["stderr_bytes"] > 256 * 1024:
+        blocked("child.output_limit")
+    if role == "uia" and "uia_error_code" in metadata:
+        blocked("child.uia_failed")
+    try:
+        value = json.loads(raw)
+    except (ValueError, UnicodeError):
+        blocked("child.exit" if metadata["exit_code"] else "child.json_invalid")
+    if role == "uia" and isinstance(value, dict) and isinstance(value.get("error"), dict):
+        code = value["error"].get("code")
+        if isinstance(code, str) and code in UIA_ERROR_CODES:
+            metadata["uia_error_code"] = code
+            blocked("child.uia_failed")
+    if metadata["exit_code"]:
+        failure = value.get("failure") if isinstance(value, dict) else None
+        if (role == "probe" and isinstance(value, dict) and set(value) == {"schema", "passed", "failure"}
+                and value["schema"] == PROBE_SCHEMA and value["passed"] is False
+                and isinstance(failure, dict) and set(failure) == {"phase", "exception_kind", "os_error"}
+                and isinstance(failure["phase"], str) and failure["phase"] in PROBE_PHASES
+                and isinstance(failure["exception_kind"], str) and failure["exception_kind"] in PROBE_EXCEPTION_KINDS
+                and (failure["os_error"] is None or
+                     type(failure["os_error"]) is int and 0 <= failure["os_error"] < 2 ** 32)):
+            metadata.update(probe_phase=failure["phase"], exception_kind=failure["exception_kind"],
+                            os_error=failure["os_error"])
+            blocked("child.probe_failed")
+        blocked("child.exit")
+    if not isinstance(value, dict) or "error" in value:
+        blocked("child.json_invalid")
+    if role == "probe" and not valid_probe_receipt(value):
+        blocked("child.json_invalid")
+    return value
+
+
+def valid_probe_receipt(value: dict) -> bool:
+    fields = {"schema", "passed", "ownership_process", "pid", "dpapi_default_protector", "settings_preserved",
+              "cache_canonical_hash", "sqlite_integrity"}
+    if (set(value) != fields or value["schema"] != PROBE_SCHEMA or value["passed"] is not True
+            or type(value["pid"]) is not int or value["pid"] <= 0
+            or value["dpapi_default_protector"] is not True or value["settings_preserved"] is not True
+            or value["sqlite_integrity"] != "ok" or not isinstance(value["cache_canonical_hash"], str)
+            or re.fullmatch(r"[0-9a-f]{64}", value["cache_canonical_hash"]) is None):
+        return False
+    proof = value["ownership_process"]
+    fields = {"controller_pid", "controller_created", "parent_pid", "parent_created", "child_pid", "child_created",
+              "launcher_hops", "images_verified", "arguments_verified"}
+    return (isinstance(proof, dict) and set(proof) == fields
+            and all(type(proof[key]) is int and proof[key] > 0
+                    for key in ("controller_pid", "parent_pid", "child_pid"))
+            and all(type(proof[key]) in (int, float) and math.isfinite(proof[key]) and proof[key] > 0
+                    for key in ("controller_created", "parent_created", "child_created"))
+            and proof["controller_created"] <= proof["parent_created"] <= proof["child_created"]
+            and type(proof["launcher_hops"]) is int and proof["launcher_hops"] in (0, 1)
+            and proof["images_verified"] is True and proof["arguments_verified"] is True
+            and proof["child_pid"] == value["pid"])
+
+
+def probe(data: Path, seed: bool, checkpoint=lambda phase: None) -> dict:
+    """One process uses real default DPAPI, never a test protector or credential."""
+    checkpoint("imports")
+    from costflow.db import SettingsDAO, open_db
+    from costflow.services.business_api_read_cache import BusinessApiReadCache, ReadCacheKey
+
+    settings_expected = acceptance.SETTINGS
+    key = ReadCacheKey(account_id="synthetic-user", org_id="synthetic-org", read_model="synthetic-acceptance")
+    envelope = {"revision": "synthetic-revision-1", "rows": [{"id": 1, "value": "preserve"}]}
+    if seed:
+        checkpoint("seed_settings")
+        data.mkdir(exist_ok=False)
+        db = open_db(str(data / "costflow.db"), device_settings_only=True)
+        settings = SettingsDAO(db)
+        for name, value in settings_expected.items():
+            settings.set(name, value)
+        db.close()
+    checkpoint("cache_open")
+    cache = BusinessApiReadCache(data / "state/business_api_read_cache.sqlite", ttl_seconds=3600)
+    if seed:
+        checkpoint("cache_protect")
+        cache.put(key, envelope, revision="synthetic-revision-1")
+    checkpoint("cache_unprotect")
+    entry = cache.get(key)
+    if entry is None or entry.envelope != envelope or entry.revision != "synthetic-revision-1":
+        raise RuntimeError("Real DPAPI synthetic cold persistence failed")
+    checkpoint("settings_readback")
+    with sqlite3.connect(data / "costflow.db") as connection:
+        if connection.execute("PRAGMA integrity_check").fetchone() != ("ok",):
+            raise RuntimeError("Synthetic settings database integrity failed")
+        actual = {name: connection.execute("SELECT value FROM settings WHERE key=?", (name,)).fetchone()
+                  for name in settings_expected}
+    if actual != {name: (value,) for name, value in settings_expected.items()}:
+        raise RuntimeError("Synthetic remembered-login settings changed")
+    return {"pid": os.getpid(), "dpapi_default_protector": True, "settings_preserved": True,
+            "cache_canonical_hash": entry.canonical_hash, "sqlite_integrity": "ok"}
+
+
+def python_image(path: str) -> dict:
+    image = Path(path).resolve(strict=True)
+    if not image.is_file():
+        raise RuntimeError("Exact Python image required")
+    return {"path": str(image), "bytes": image.stat().st_size, "sha256": acceptance.digest(image)}
+
+
+def python_process(pid: int) -> dict:
+    import psutil
+
+    process = psutil.Process(pid)
+    if not process.is_running():
+        raise RuntimeError("Live Python process required")
+    return {"pid": pid, "parent_pid": process.ppid(), "created": process.create_time(),
+            "image": python_image(process.exe())}
+
+
+def python_ownership() -> dict:
+    return {"controller": python_process(os.getpid()), "launcher": python_image(sys.executable),
+            "base": python_image(sys._base_executable)}
+
+
+def verify_python_parent(owner: dict, witness: dict) -> None:
+    import psutil
+
+    proof = owner["python_identity"]
+    if not isinstance(proof, dict) or set(proof) != {"controller", "launcher", "base"}:
+        raise RuntimeError("Exact Python ownership proof required")
+    controller = python_process(owner["parent_pid"])
+    child = python_process(os.getpid())
+    if (controller != proof["controller"] or proof["launcher"] != python_image(sys.executable)
+            or proof["base"] != python_image(sys._base_executable) or child["image"] != proof["base"]
+            or controller["image"] != proof["base"] or controller["created"] > child["created"]):
+        raise RuntimeError("Python process image or birth identity changed")
+    if child["parent_pid"] != os.getppid():
+        raise RuntimeError("Python parent readback changed")
+    hops = 0
+    parent = controller
+    if child["parent_pid"] != owner["parent_pid"]:
+        # CPython 3.13.7's Windows venv redirector passes GetCommandLineW unchanged.
+        # Permit exactly this one image-bound process; never walk arbitrary ancestors.
+        if sys.platform != "win32" or tuple(sys.version_info[:3]) != (3, 13, 7):
+            raise RuntimeError("Only exact Windows locked venv redirector permitted")
+        parent = python_process(child["parent_pid"])
+        if (parent["parent_pid"] != controller["pid"] or parent["image"] != proof["launcher"]
+                or proof["launcher"] == proof["base"]
+                or not controller["created"] <= parent["created"] <= child["created"]):
+            raise RuntimeError("Exact one-hop venv redirector ownership required")
+        hops = 1
+    expected = [str(Path(sys.executable).resolve()), *sys.argv]
+    for pid in ({child["pid"], parent["pid"]} if hops else {child["pid"]}):
+        command = psutil.Process(pid).cmdline()
+        if (len(command) != len(expected) or len(command) < 2
+                or str(Path(command[0]).resolve()) != expected[0]
+                or Path(command[1]).resolve() != Path(expected[1]).resolve()
+                or command[2:] != expected[2:]):
+            raise RuntimeError("Exact probe command arguments required")
+    # Re-read all live identities after command inspection to reject PID reuse/drift.
+    if (python_process(controller["pid"]) != controller or python_process(parent["pid"]) != parent
+            or python_process(child["pid"]) != child):
+        raise RuntimeError("Python ownership identity changed during verification")
+    witness.update(controller_pid=controller["pid"], controller_created=controller["created"],
+                   parent_pid=parent["pid"], parent_created=parent["created"], child_pid=child["pid"],
+                   child_created=child["created"], launcher_hops=hops, images_verified=True,
+                   arguments_verified=True)
+
+
+def profile_ownership(data: Path, ownership: Path, sha256: str, source: dict, seed: bool,
+                      *, witness: dict | None = None) -> dict:
+    if (data.is_symlink() or ownership.is_symlink() or not ownership.is_file()
+            or ownership.stat().st_size > 4096 or acceptance.digest(ownership) != sha256):
+        raise RuntimeError("Literal bounded parent-created profile ownership required")
+    owner = json_file(ownership, 4096)
+    fields = {"source", "parent_pid", "data", "challenge"}
+    if (set(owner) not in (fields, fields | {"python_identity"})
+            or type(owner["parent_pid"]) is not int or owner["parent_pid"] <= 0
+            or owner["data"] != str(data) or owner["source"] != source
+            or not isinstance(owner["challenge"], str)
+            or re.fullmatch(r"[0-9a-f]{32}", owner["challenge"]) is None):
+        raise RuntimeError("Parent-created diagnostic profile ownership required")
+    if "python_identity" in owner:
+        verify_python_parent(owner, witness if witness is not None else {})
+    elif owner["parent_pid"] != os.getppid():
+        # Legacy four-field owners remain strictly immediate-parent only.
+        raise RuntimeError("Parent-created diagnostic profile ownership required")
+    marker = data / ".historical-diagnostic-owner"
+    if seed:
+        if data.exists():
+            raise RuntimeError("Pre-existing profile cannot be seeded")
+    elif (marker.is_symlink() or not marker.is_file() or marker.stat().st_size != 32
+          or marker.read_text() != owner["challenge"]):
+        raise RuntimeError("Unrelated existing profile cannot be read")
+    return owner
+
+
+def execute_probe(args) -> dict:
+    phase = "python"
+
+    def checkpoint(value):
+        nonlocal phase
+        if value not in PROBE_PHASES:
+            raise ValueError("Fixed native probe phase required")
+        phase = value
+        print("COSTFLOW_PROBE_PHASE:" + phase, file=sys.stderr, flush=True)
+
+    try:
+        checkpoint("python")
+        cloud_dev.check_python()
+        checkpoint("locks")
+        cloud_dev.check_locks()
+        checkpoint("host")
+        if (os.name != "nt" or os.environ.get("GITHUB_ACTIONS") != "true"
+                or os.environ.get("RUNNER_OS") != "Windows" or os.environ.get("GITHUB_RUN_ATTEMPT") != "1"
+                or args.data is None or args.data != Path(os.environ["APPDATA"]) / "CostFlow"
+                or args.ownership is None):
+            raise RuntimeError("Native fresh-profile probe only")
+        source = {"commit": args.source_commit, "tree": args.source_tree}
+        expected = [str(Path(__file__).resolve()), "--probe", args.probe, "--data", str(args.data),
+                    "--source-commit", args.source_commit, "--source-tree", args.source_tree,
+                    "--ownership", str(args.ownership), "--ownership-sha256", args.ownership_sha256]
+        if sys.argv != expected:
+            raise RuntimeError("Exact native probe arguments required")
+        checkpoint("ownership_before")
+        before = {}
+        owner = profile_ownership(args.data, args.ownership, args.ownership_sha256, source,
+                                  args.probe == "seed", witness=before)
+        if "python_identity" not in owner:
+            raise RuntimeError("Native probe requires image-bound controller ownership")
+        checkpoint("source_before")
+        cloud_dev.check_source(**source)
+        result = probe(args.data, args.probe == "seed", checkpoint)
+        checkpoint("marker")
+        if args.probe == "seed":
+            (args.data / ".historical-diagnostic-owner").write_text(owner["challenge"])
+        checkpoint("source_after")
+        cloud_dev.check_source(**source)
+        checkpoint("ownership_after")
+        after = {}
+        profile_ownership(args.data, args.ownership, args.ownership_sha256, source, False, witness=after)
+        if before != after:
+            raise RuntimeError("Native probe ownership changed across database access")
+        checkpoint("complete")
+        return {"schema": PROBE_SCHEMA, "passed": True, "ownership_process": after, **result}
+    except Exception as exc:
+        kind = type(exc).__name__
+        number = getattr(exc, "winerror", None) or getattr(exc, "errno", None)
+        return {"schema": PROBE_SCHEMA, "passed": False,
+                "failure": {"phase": phase, "exception_kind": kind if kind in PROBE_EXCEPTION_KINDS else "other",
+                            "os_error": number if type(number) is int and 0 <= number < 2 ** 32 else None}}
+
+
+INFRA_CODES = {
+    "desktop.api", "desktop.open", "desktop.name", "desktop.close", "windows.api", "windows.enumerate",
+    "windows.owner", "windows.count", "window.api", "window.class", "window.kind", "baseline.capture",
+    "guard.security", "guard.baseline", "guard.new_owner", "guard.process", "guard.setup_window", "guard.login_hwnd",
+    "process.track", "process.parent", "process.child_birth", "process.child_hash", "process.ancestry",
+    "setup.hash", "setup.start", "setup.identity", "setup.timeout", "setup.exit", "install.image", "install.updater",
+    "install.version", "install.auto_scan", "app.before_launch", "app.hash_before", "app.start", "app.identity",
+    "app.inspect", "app.select", "app.hwnd", "app.unique_login", "app.login_timeout", "app.property",
+    "app.visible_property", "app.profile", "app.close_owner", "app.close_api", "app.close_message", "app.close_timeout",
+    "app.no_processes", "app.exit_timeout", "app.hash_after", "app.distinct_cold", "dpapi.distinct",
+    "loopback.payload", "loopback.bind", "loopback.start", "loopback.shutdown", "loopback.shutdown_wait",
+    "loopback.selfcheck", "loopback.health", "cleanup.identity", "cleanup.untracked", "cleanup.poll",
+    "cleanup.terminate", "source.after", "dpapi.seed", "dpapi.read", "dpapi.receipt", "controller.identity",
+    "guard.scan", "guard.children", "guard.windows", "app.value", "app.value_budget", "app.value_binding",
+    "app.property_binding", "app.launcher_exit", "window.alive",
+    "uia.tree_windows", "uia.tree_depth", "uia.tree_element", "uia.tree_hwnd", "uia.selector", "uia.unique",
+    "setup.poll", "app.close_status", "cleanup.leftover", "controller.ownership", "app.birth",
+}
+INFRA_FIELDS = {
+    "condition", "win32_error", "needed_bytes", "buffer_bytes", "name_query_succeeded", "name_is_default",
+    "handle_available", "session_id", "session_query_succeeded", "session_error", "station_available",
+    "station_is_winsta0", "thread_desktop_available", "thread_desktop_is_default", "owner_query_failed",
+    "window_count", "class_available", "class_is_tk", "class_is_qt", "title_is_expected", "pid", "hwnd",
+    "same_pid", "same_birth", "same_image", "parent_verified", "birth_order_valid", "ancestry_depth",
+    "security_count", "consent_count", "smartscreen_count", "securityhealthhost_count", "logonui_count",
+    "tracked_count", "owner_tracked", "setup_image", "expected_hwnd", "timeout_seconds", "timed_out",
+    "exit_code", "launched", "version_matches", "file_available", "match_count", "attempts", "enabled",
+    "offscreen", "positive_dimensions", "type_matches", "element_mapping", "writer_pid", "reader_pid",
+    "hash_matches", "payload_bytes", "bound_loopback", "thread_started", "app_count", "lookup_not_ready",
+    "element_id_matches", "value_reads", "http_errors", "is_window", "ownership_verified",
+    "tree_mapping", "elements_mapping", "depth", "element_count", "selector_valid",
+    "manifest_received", "velopack_received", "selfcheck_manifest", "selfcheck_velopack", "app_manifest",
+    "app_velopack", "other", "serving_alive", "serve_failed", "shutdown_failed",
+}
+
+
+def primitive_conditions(values: dict) -> dict:
+    return {key: value for key, value in values.items() if key in INFRA_FIELDS
+            and (value is None or type(value) is bool or type(value) is int and -(2 ** 31) <= value < 2 ** 64)}
+
+
+class InfrastructureFailure(RuntimeError):
+    def __init__(self, code: str, conditions: dict, exc: Exception | None = None):
+        if code not in INFRA_CODES:
+            raise ValueError("Fixed infrastructure phase required")
+        kind = type(exc).__name__ if exc is not None else "RuntimeError"
+        number = (getattr(exc, "winerror", None) or getattr(exc, "errno", None)) if exc is not None else None
+        self.receipt = {"infrastructure_code": code, "conditions": primitive_conditions(conditions),
+                        "exception_kind": kind if kind in PROBE_EXCEPTION_KINDS else "other",
+                        "os_error": number if type(number) is int and 0 <= number < 2 ** 32 else None}
+        if isinstance(exc, HistoricalChildFailure):
+            self.receipt.update(exc.receipt)
+        super().__init__(code)
+
+
+def infrastructure_check(checks: dict, code: str, action, **conditions):
+    if code not in INFRA_CODES:
+        raise ValueError("Fixed infrastructure phase required")
+    previous = checks.get(code, {})
+    attempts = min(2 ** 31 - 1, previous.get("attempts", 0) + 1)
+    row = {"state": "start", "attempts": attempts, "conditions": primitive_conditions(conditions)}
+    checks[code] = row
+    if attempts == 1:
+        print(json.dumps({"historical_infrastructure": code, "state": "start"}), file=sys.stderr, flush=True)
+    try:
+        value = action()
+    except LookupError:
+        if code != "app.select":
+            row["state"] = "failed"
+            raise InfrastructureFailure(code, conditions, LookupError()) from None
+        row.update(state="not_ready", conditions={"lookup_not_ready": True})
+        raise
+    except InfrastructureFailure as exc:
+        row.update(state="failed", **exc.receipt)
+        checks[code] = row
+        raise
+    except Exception as exc:
+        observed = {**conditions, **checks.get(code, {}).get("conditions", {})}
+        failure = InfrastructureFailure(code, observed, exc)
+        row.update(state="failed", **failure.receipt)
+        checks[code] = row
+        print(json.dumps({"historical_infrastructure": code, "state": "failed"}), file=sys.stderr, flush=True)
+        raise failure from None
+    row["state"] = "complete"
+    return value
+
+
+def require_infrastructure(checks: dict, code: str, condition: bool, **readback) -> None:
+    def assertion():
+        if condition is not True:
+            raise RuntimeError(code)
+    infrastructure_check(checks, code, assertion, condition=condition is True, **readback)
+
+
+def win32_error() -> int:
+    return getattr(ctypes, "get_last_error", lambda: 0)()
+
+
+def desktop_context(user32) -> dict:
+    """Read only our process/session/borrowed desktop handles, never switch/unlock."""
+    from ctypes import wintypes
+
+    observed = {}
+    try:
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.ProcessIdToSessionId.argtypes = [wintypes.DWORD, ctypes.POINTER(wintypes.DWORD)]
+        kernel32.ProcessIdToSessionId.restype = wintypes.BOOL
+        kernel32.GetCurrentThreadId.argtypes = []
+        kernel32.GetCurrentThreadId.restype = wintypes.DWORD
+        session = wintypes.DWORD()
+        ok = bool(kernel32.ProcessIdToSessionId(os.getpid(), ctypes.byref(session)))
+        observed.update(session_query_succeeded=ok, session_id=int(session.value) if ok else None,
+                        session_error=0 if ok else win32_error())
+        user32.GetProcessWindowStation.argtypes = []
+        user32.GetProcessWindowStation.restype = wintypes.HANDLE
+        user32.GetThreadDesktop.argtypes = [wintypes.DWORD]
+        user32.GetThreadDesktop.restype = wintypes.HANDLE
+        for prefix, handle, expected in (("station", user32.GetProcessWindowStation(), "WinSta0"),
+                ("thread_desktop", user32.GetThreadDesktop(kernel32.GetCurrentThreadId()), "Default")):
+            name = ctypes.create_unicode_buffer(256)
+            needed = wintypes.DWORD()
+            ok = bool(handle and user32.GetUserObjectInformationW(handle, 2, name, ctypes.sizeof(name),
+                                                                  ctypes.byref(needed)))
+            observed[prefix + "_available"] = ok
+            observed["station_is_winsta0" if prefix == "station" else "thread_desktop_is_default"] = bool(
+                ok and name.value == expected)
+    except (OSError, AttributeError):
+        observed.setdefault("session_query_succeeded", False)
+    return primitive_conditions(observed)
+
+
+def default_desktop(checks: dict | None = None) -> None:
+    from ctypes import wintypes
+
+    checks = {} if checks is None else checks
+    user32 = infrastructure_check(checks, "desktop.api", lambda: ctypes.WinDLL("user32", use_last_error=True))
+    user32.OpenInputDesktop.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    user32.OpenInputDesktop.restype = wintypes.HANDLE
+    user32.CloseDesktop.argtypes = [wintypes.HANDLE]
+    user32.CloseDesktop.restype = wintypes.BOOL
+    user32.GetUserObjectInformationW.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p,
+                                                wintypes.DWORD, ctypes.POINTER(wintypes.DWORD)]
+    user32.GetUserObjectInformationW.restype = wintypes.BOOL
+    context = desktop_context(user32)
+    handle = user32.OpenInputDesktop(0, False, 1)  # DESKTOP_READOBJECTS; no switching/input.
+    error = 0 if handle else win32_error()
+    require_infrastructure(checks, "desktop.open", bool(handle), handle_available=bool(handle),
+                           win32_error=error, **context)
+    original_failure = None
+    try:
+        name = ctypes.create_unicode_buffer(256)
+        needed = wintypes.DWORD()
+        ok = bool(user32.GetUserObjectInformationW(handle, 2, name, ctypes.sizeof(name), ctypes.byref(needed)))
+        error = 0 if ok else win32_error()
+        require_infrastructure(checks, "desktop.name", ok and name.value == "Default",
+                               name_query_succeeded=ok, name_is_default=ok and name.value == "Default",
+                               needed_bytes=int(needed.value), buffer_bytes=ctypes.sizeof(name), win32_error=error,
+                               **context)
+    except Exception as exc:
+        original_failure = exc
+        raise
+    finally:
+        try:
+            closed = infrastructure_check(checks, "desktop.close", lambda: bool(user32.CloseDesktop(handle)),
+                                           handle_available=bool(handle))
+            error = 0 if closed else win32_error()
+            require_infrastructure(checks, "desktop.close", closed, handle_available=bool(handle), win32_error=error)
+        except InfrastructureFailure:
+            if original_failure is None:
+                raise
+
+
+def visible_windows(checks: dict | None = None) -> dict[int, int]:
+    from ctypes import wintypes
+
+    checks = {} if checks is None else checks
+    user32 = infrastructure_check(checks, "windows.api", lambda: ctypes.WinDLL("user32", use_last_error=True))
+    callback_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    user32.GetWindowThreadProcessId.restype = wintypes.DWORD
+    user32.IsWindowVisible.argtypes = [wintypes.HWND]
+    user32.IsWindowVisible.restype = wintypes.BOOL
+    result, failed = {}, {}
+
+    @callback_type
+    def collect(hwnd, _):
+        if user32.IsWindowVisible(hwnd):
+            pid = wintypes.DWORD()
+            if not user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid)):
+                failed.update(owner_query_failed=True, win32_error=win32_error())
+                return False
+            if len(result) >= 256:
+                failed.update(window_count=len(result) + 1)
+                return False
+            result[int(hwnd)] = int(pid.value)
+        return True
+
+    user32.EnumWindows.argtypes = [callback_type, wintypes.LPARAM]
+    user32.EnumWindows.restype = wintypes.BOOL
+    ok = bool(user32.EnumWindows(collect, 0))
+    error = 0 if ok else win32_error()
+    require_infrastructure(checks, "windows.owner", not failed.get("owner_query_failed", False), **failed)
+    require_infrastructure(checks, "windows.count", "window_count" not in failed, window_count=len(result),
+                           **{k: v for k, v in failed.items() if k != "window_count"})
+    require_infrastructure(checks, "windows.enumerate", ok, window_count=len(result), win32_error=error)
+    return result
+
+
+def window_kind(hwnd: int, checks: dict | None = None) -> str:
+    from ctypes import wintypes
+
+    checks = {} if checks is None else checks
+    user32 = infrastructure_check(checks, "window.api", lambda: ctypes.WinDLL("user32", use_last_error=True))
+    user32.IsWindow.argtypes = [wintypes.HWND]
+    user32.IsWindow.restype = wintypes.BOOL
+    alive = bool(user32.IsWindow(hwnd))
+    require_infrastructure(checks, "window.alive", alive, is_window=alive, hwnd=hwnd)
+    user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    user32.GetWindowTextW.restype = ctypes.c_int
+    user32.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    user32.GetClassNameW.restype = ctypes.c_int
+    title, classname = ctypes.create_unicode_buffer(512), ctypes.create_unicode_buffer(256)
+    user32.GetWindowTextW(hwnd, title, len(title))
+    available = bool(user32.GetClassNameW(hwnd, classname, len(classname)))
+    error = 0 if available else win32_error()
+    require_infrastructure(checks, "window.class", available, class_available=available, hwnd=hwnd, win32_error=error)
+    tk = classname.value == "TkTopLevel"
+    qt = classname.value.startswith("Qt")
+    expected_title = title.value == "CostFlow_X"
+    require_infrastructure(checks, "window.kind", tk or qt and expected_title, class_is_tk=tk, class_is_qt=qt,
+                           title_is_expected=expected_title, hwnd=hwnd)
+    return "shipping-splash" if tk else "login-candidate"
+
+
+def visible_element(element: dict) -> bool:
+    return (element.get("isOffscreen") is False and element.get("isEnabled") is True
+            and all(type(element.get(k)) in {int, float} and math.isfinite(element[k])
+                    and element[k] > 0 for k in ("width", "height")))
+
+
+def tree_elements(tree: dict, checks: dict | None = None):
+    checks = {} if checks is None else checks
+    windows = tree.get("windows") if isinstance(tree, dict) else None
+    valid = isinstance(windows, list) and len(windows) <= 16
+    require_infrastructure(checks, "uia.tree_windows", valid, tree_mapping=isinstance(tree, dict),
+                           window_count=len(windows) if isinstance(windows, list) else None)
+    count = 0
+
+    def descend(elements, depth):
+        nonlocal count
+        require_infrastructure(checks, "uia.tree_depth", isinstance(elements, list) and depth <= 32,
+                               elements_mapping=isinstance(elements, list), depth=depth)
+        for element in elements:
+            count += 1
+            require_infrastructure(checks, "uia.tree_element", count <= 4096 and isinstance(element, dict),
+                                   element_mapping=isinstance(element, dict), element_count=count)
+            yield element
+            yield from descend(element.get("children", []), depth + 1)
+
+    for window in windows:
+        mapped = isinstance(window, dict)
+        hwnd = window.get("hwnd") if mapped else None
+        valid = mapped and type(hwnd) is int and 0 < hwnd < 2**64 and "dpiError" not in window
+        require_infrastructure(checks, "uia.tree_hwnd", valid, element_mapping=mapped,
+                               hwnd=hwnd if type(hwnd) is int else None)
+        for element in descend(window.get("elements"), 0):
+            yield window["hwnd"], element
+
+
+def select_username(tree: dict, read_value, checks: dict | None = None) -> dict:
+    checks = {} if checks is None else checks
+    matches = []
+    for hwnd, element in tree_elements(tree, checks):
+        if (element.get("type") not in {"Edit", "TextBox"} or not visible_element(element)
+                or element.get("isPassword") is True):
+            continue
+        selector = element.get("selector")
+        valid = isinstance(selector, str) and 0 < len(selector) <= 256
+        require_infrastructure(checks, "uia.selector", valid, selector_valid=valid, hwnd=hwnd)
+        value = read_value(selector, hwnd)
+        same_id = isinstance(value, dict) and value.get("elementId") == selector
+        require_infrastructure(checks, "app.value_binding", same_id, element_id_matches=same_id, hwnd=hwnd)
+        if value.get("text") == acceptance.USERNAME:
+            matches.append({"selector": selector, "hwnd": hwnd, "type": element["type"],
+                            "width": element["width"], "height": element["height"]})
+    if not matches:
+        raise LookupError("Remembered username not visible yet")
+    require_infrastructure(checks, "uia.unique", len(matches) == 1, match_count=len(matches))
+    return matches[0]
+
+
+def loopback_payloads(full: Path, sha256: str) -> dict[str, bytes]:
+    row = {"PackageId": "CostFlow", "Version": "2.4.6", "Type": "Full", "FileName": full.name,
+           "Size": full.stat().st_size, "SHA256": sha256.upper()}
+    with full.open("rb") as stream:
+        row["SHA1"] = hashlib.file_digest(stream, "sha1").hexdigest().upper()  # noqa: S324
+    return {"/velopack/releases.win.json": json.dumps({"Assets": [row]}, separators=(",", ":")).encode(),
+            "/manifest.json": json.dumps({"latest_version": "2.4.6", "min_supported_version": "2.4.6"},
+                                          separators=(",", ":")).encode()}
+
+
+def loopback_server(payloads: dict[str, bytes]):
+    class Feed(http.server.BaseHTTPRequestHandler):
+        def setup(self):
+            super().setup()
+            self.connection.settimeout(5)
+
+        def do_GET(self):  # noqa: N802
+            route = urllib.parse.urlsplit(self.path).path
+            kind = {"/manifest.json": "manifest", "/velopack/releases.win.json": "velopack"}.get(route)
+            counter = ("selfcheck_" if self.headers.get("X-CostFlow-Diagnostic-Selfcheck") == "1" else "app_") + kind if kind else "other"
+            with self.server._costflow_lock:
+                self.server._costflow_requests[counter] = min(2 ** 31 - 1, self.server._costflow_requests[counter] + 1)
+            payload = payloads.get(route)
+            if payload is None:
+                self.send_error(404)
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def log_message(self, *_args):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Feed)
+    server.daemon_threads = True
+    server._costflow_lock = threading.Lock()
+    server._costflow_requests = dict.fromkeys(("selfcheck_manifest", "selfcheck_velopack", "app_manifest", "app_velopack", "other"), 0)
+    server._costflow_http_errors = 0
+    server._costflow_thread = None
+    server._costflow_serve_failure = None
+    server._costflow_shutdown_failure = None
+
+    def safe_http_error(_request, _client_address):
+        with server._costflow_lock:
+            server._costflow_http_errors = min(2 ** 31 - 1, server._costflow_http_errors + 1)
+
+    server.handle_error = safe_http_error
+    return server
+
+
+def start_loopback(server):
+    def serve():
+        try:
+            server.serve_forever(poll_interval=0.1)
+        except Exception as exc:
+            server._costflow_serve_failure = InfrastructureFailure("loopback.health", {}, exc).receipt
+    thread = threading.Thread(target=serve, daemon=True)
+    thread.start()
+    server._costflow_thread = thread
+
+
+def loopback_selfcheck(server, payloads: dict[str, bytes], checks: dict):
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    for route in ("/manifest.json", "/velopack/releases.win.json"):
+        request = urllib.request.Request(f"http://127.0.0.1:{server.server_port}{route}?_t=synthetic",
+                                          headers={"X-CostFlow-Diagnostic-Selfcheck": "1"})
+        with opener.open(request, timeout=2) as response:
+            actual = response.read(65537)
+            require_infrastructure(checks, "loopback.selfcheck", response.status == 200 and actual == payloads[route],
+                                   payload_bytes=len(actual), hash_matches=actual == payloads[route], bound_loopback=True)
+
+
+def loopback_health(server, checks: dict):
+    alive = server._costflow_thread is not None and server._costflow_thread.is_alive()
+    conditions = {"http_errors": server._costflow_http_errors,
+                  "thread_started": server._costflow_thread is not None, "serving_alive": alive,
+                  "serve_failed": bool(server._costflow_serve_failure)}
+    if server._costflow_serve_failure:
+        failure = InfrastructureFailure("loopback.health", conditions)
+        failure.receipt.update(server._costflow_serve_failure)
+        failure.receipt["conditions"] = primitive_conditions(conditions)
+        checks["loopback.health"] = {"state": "failed", **failure.receipt}
+        raise failure
+    require_infrastructure(checks, "loopback.health", server._costflow_http_errors == 0 and alive, **conditions)
+
+
+def stop_loopback(server, checks: dict | None = None):
+    checks = {} if checks is None else checks
+    thread = server._costflow_thread
+    shutdown = None
+    try:
+        if thread is not None and thread.is_alive():
+            def bounded_shutdown():
+                try:
+                    server.shutdown()
+                except Exception as exc:
+                    server._costflow_shutdown_failure = InfrastructureFailure("loopback.shutdown", {}, exc).receipt
+            shutdown = threading.Thread(target=bounded_shutdown, daemon=True)
+            shutdown.start()
+            shutdown.join(timeout=2)
+            require_infrastructure(checks, "loopback.shutdown_wait", not shutdown.is_alive(),
+                                   timeout_seconds=2, timed_out=shutdown.is_alive(), thread_started=True)
+            if server._costflow_shutdown_failure:
+                failure = InfrastructureFailure("loopback.shutdown", {"shutdown_failed": True})
+                failure.receipt.update(server._costflow_shutdown_failure)
+                failure.receipt["conditions"] = {"shutdown_failed": True}
+                raise failure
+    finally:
+        server.server_close()
+    if thread is not None:
+        thread.join(timeout=2)
+        require_infrastructure(checks, "loopback.shutdown_wait", not thread.is_alive(),
+                               timeout_seconds=2, timed_out=thread.is_alive(), thread_started=True)
+    if server._costflow_serve_failure:
+        failure = InfrastructureFailure("loopback.health", {"serve_failed": True})
+        failure.receipt.update(server._costflow_serve_failure)
+        failure.receipt["conditions"] = {"serve_failed": True}
+        raise failure
+    return dict(server._costflow_requests)
+
+
+def execute(context: dict, output: str, confirmation: str, *, provenance_only: bool = False) -> dict:
+    if (type(provenance_only) is not bool or confirmation != CONFIRM or os.name != "nt"
+            or os.environ.get("GITHUB_ACTIONS") != "true"
+            or os.environ.get("RUNNER_OS") != "Windows" or os.environ.get("GITHUB_RUN_ATTEMPT") != "1"
+            or os.environ.get("QT_QPA_PLATFORM", "").casefold() in {"offscreen", "minimal"}):
+        raise RuntimeError("One native hosted historical diagnostic boundary required")
+    import psutil
+
+    source = context["freeze"]["source"]
+    cloud_dev.check_source(**source)
+    data = Path(os.environ["APPDATA"]) / "CostFlow"
+    if data.exists() or any((p.info["name"] or "").casefold() == "costflow.exe"
+                            for p in psutil.process_iter(["name"])):
+        raise RuntimeError("Fresh synthetic profile and no existing CostFlow required")
+    root = cloud_dev.fresh_output(output)
+    evidence = root / "evidence"
+    evidence.mkdir()
+    result = {"schema": SCHEMA, "source": source, "product_source": PRODUCT_SOURCE,
+              "freeze_sha256": context["freeze_sha256"], "passed": False, "steps": {}, "failure": None,
+              "current_candidate_qualified": False, "release_qualified": False,
+              "exact_245_baseline_qualified": False, "upgrade_qualified": False,
+              "business_qualified": False, "consumer_smartscreen_qualified": False,
+              "trust_store_changed": False, "private_key_used": False, "run_attempt": 1,
+              "diagnostic_mode": "public-provenance-only" if provenance_only else "historical-infrastructure",
+              "provenance_checks": {}, "infrastructure_checks": {},
+              "packaged_code_executed": False, "profile_accessed": False}
+    checks = result["infrastructure_checks"]
+
+    def call(code, action, **observed):
+        return infrastructure_check(checks, code, action, **observed)
+
+    def require(code, condition, **observed):
+        require_infrastructure(checks, code, condition, **observed)
+
+    def windows():
+        return visible_windows(checks)
+
+    launched = []
+    tracked = {}
+    proved_login_windows = {}
+    server = None
+    step = "public_provenance"
+    files = context["files"]
+    ownership = root / "profile-ownership.json"
+    challenge = uuid.uuid4().hex
+
+    def track(process):
+        path = Path(process.exe()).resolve()
+        require("process.track", path == files["setup"] or root in path.parents,
+                pid=process.pid, same_image=path == files["setup"] or root in path.parents)
+        tracked[process.pid] = (process.create_time(), path)
+
+    def refresh_children():
+        # Discover the exact-image PyInstaller bootloader/UI child by lineage.
+        for _ in range(8):
+            added = False
+            for process in psutil.process_iter(["pid", "ppid", "exe", "create_time"]):
+                if process.pid in tracked or process.info["ppid"] not in tracked or not process.info["exe"]:
+                    continue
+                path = Path(process.info["exe"]).resolve()
+                if path not in {exe.resolve(), (install / "Update.exe").resolve()}:
+                    continue
+                parent_created, _ = tracked[process.info["ppid"]]
+                parent = psutil.Process(process.info["ppid"])
+                same_birth = parent.create_time() == parent_created
+                same_image = Path(parent.exe()).resolve() == tracked[parent.pid][1]
+                require("process.parent", same_birth and same_image, same_birth=same_birth, same_image=same_image,
+                        pid=parent.pid)
+                require("process.child_birth", process.info["create_time"] >= parent_created,
+                        birth_order_valid=process.info["create_time"] >= parent_created, pid=process.pid)
+                role = "image" if path == exe.resolve() else "updater"
+                call("process.child_hash", lambda path=path, role=role: signatures._bound_file(
+                    path, context["proof"]["files"][role]["bytes"], context["proof"]["files"][role]["sha256"]))
+                track(process)
+                added = True
+            if not added:
+                return
+        require("process.ancestry", False, ancestry_depth=8, tracked_count=len(tracked))
+
+    def guard():
+        default_desktop(checks)
+        names = call("guard.scan", lambda: [(p.info["name"] or "").casefold() for p in psutil.process_iter(["name"])])
+        counts = {name.removesuffix(".exe") + "_count": names.count(name) for name in SECURITY_PROCESSES}
+        require("guard.security", not any(counts.values()), security_count=sum(counts.values()), **counts)
+        call("guard.children", refresh_children, tracked_count=len(tracked))
+        if server is not None:
+            loopback_health(server, checks)
+        for hwnd, pid in call("guard.windows", windows).items():
+            if hwnd in baseline_windows:
+                expected_pid, created = baseline_windows[hwnd]
+                same_pid = pid == expected_pid
+                same_birth = call("guard.baseline", lambda pid=pid, created=created: psutil.Process(pid).create_time() == created,
+                                  same_pid=same_pid, hwnd=hwnd, pid=pid)
+                require("guard.baseline", same_pid and same_birth, same_pid=same_pid, same_birth=same_birth,
+                        hwnd=hwnd, pid=pid)
+            else:
+                require("guard.new_owner", pid in tracked, owner_tracked=pid in tracked, hwnd=hwnd, pid=pid)
+                created, path = tracked[pid]
+                process = call("guard.process", lambda pid=pid: psutil.Process(pid), hwnd=hwnd, pid=pid)
+                same_birth, same_image = call("guard.process", lambda process=process, created=created, path=path:
+                    (process.create_time() == created, Path(process.exe()).resolve() == path), hwnd=hwnd, pid=pid)
+                require("guard.process", same_birth and same_image, same_birth=same_birth, same_image=same_image,
+                        pid=pid, hwnd=hwnd)
+                require("guard.setup_window", path != files["setup"], setup_image=path == files["setup"], hwnd=hwnd)
+                kind = window_kind(hwnd, checks)
+                same_hwnd = pid not in proved_login_windows or hwnd == proved_login_windows[pid]
+                require("guard.login_hwnd", kind != "login-candidate" or same_hwnd, expected_hwnd=same_hwnd, hwnd=hwnd)
+
+    def wait_exit(process, timeout):
+        deadline = time.monotonic() + timeout
+        while call("setup.poll", process.poll, pid=process.pid) is None:
+            guard()
+            require("setup.timeout", time.monotonic() < deadline, timeout_seconds=timeout,
+                    timed_out=time.monotonic() >= deadline)
+            time.sleep(0.2)
+        guard()
+        require("setup.exit", process.returncode == 0, exit_code=process.returncode, timeout_seconds=timeout,
+                timed_out=False)
+
+    def close_owned(process, hwnd):
+        from ctypes import wintypes
+
+        guard()
+        proved = proved_login_windows.get(process.pid) == hwnd
+        same_pid = windows().get(hwnd) == process.pid
+        require("app.close_owner", proved and same_pid, expected_hwnd=proved, same_pid=same_pid, hwnd=hwnd,
+                pid=process.pid)
+        user32 = call("app.close_api", lambda: ctypes.WinDLL("user32", use_last_error=True))
+        user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+        user32.PostMessageW.restype = wintypes.BOOL
+        posted = call("app.close_message", lambda: bool(user32.PostMessageW(hwnd, 0x0010, 0, 0)),
+                      expected_hwnd=True, hwnd=hwnd, pid=process.pid)
+        error = 0 if posted else win32_error()
+        require("app.close_message", posted, expected_hwnd=True, hwnd=hwnd, pid=process.pid, win32_error=error)
+        deadline = time.monotonic() + 30
+        while call("app.close_status", process.is_running, pid=process.pid):
+            try:
+                if call("app.close_status", process.status, pid=process.pid) == psutil.STATUS_ZOMBIE:
+                    break
+            except InfrastructureFailure as exc:
+                if exc.receipt["exception_kind"] == "NoSuchProcess":
+                    break
+                raise
+            guard()
+            require("app.close_timeout", time.monotonic() < deadline, pid=process.pid, timeout_seconds=30,
+                    timed_out=time.monotonic() >= deadline)
+            time.sleep(0.2)
+
+    def cold_probe(seed=False):
+        value = run_json(sys.executable, str(Path(__file__).resolve()), "--probe", "seed" if seed else "read",
+                         "--data", str(data), "--source-commit", source["commit"], "--source-tree", source["tree"],
+                         "--ownership", str(ownership), "--ownership-sha256", ownership_sha256, role="probe")
+        require("dpapi.receipt",
+                value.get("dpapi_default_protector") is True and value.get("settings_preserved") is True)
+        return value
+
+    def login_owner(timeout=90, launch=None):
+        deadline = time.monotonic() + timeout
+        value_reads = 0
+
+        def remaining():
+            left = deadline - time.monotonic()
+            require("app.login_timeout", left > 0, timeout_seconds=timeout, timed_out=left <= 0)
+            return min(30, max(1, math.ceil(left)))
+
+        def read_value(selector, owner_hwnd):
+            nonlocal value_reads
+            value_reads += 1
+            require("app.value_budget", value_reads <= 64, value_reads=value_reads)
+            return call("app.value", lambda: run_json("winapp", "ui", "get-value", selector,
+                        "-w", str(owner_hwnd), "--json", timeout=remaining()), hwnd=owner_hwnd, value_reads=value_reads)
+
+        while time.monotonic() < deadline:
+            guard()
+            if launch is not None:
+                exit_code = call("app.launcher_exit", launch.poll, pid=launch.pid)
+                require("app.launcher_exit", exit_code in (None, 0), exit_code=exit_code, pid=launch.pid)
+            matches = []
+            for hwnd, pid in windows().items():
+                if pid not in tracked or tracked[pid][1] != exe.resolve() or window_kind(hwnd, checks) != "login-candidate":
+                    continue
+                tree = call("app.inspect", lambda hwnd=hwnd: run_json("winapp", "ui", "inspect", "-w", str(hwnd),
+                            "--depth", "12", "--json", timeout=remaining()), hwnd=hwnd, pid=pid)
+                try:
+                    selected = call("app.select", lambda tree=tree: select_username(tree, read_value, checks), hwnd=hwnd, pid=pid)
+                except LookupError:
+                    continue
+                require("app.hwnd", selected["hwnd"] == hwnd, expected_hwnd=selected["hwnd"] == hwnd, hwnd=hwnd)
+                matches.append((call("app.identity", lambda pid=pid: psutil.Process(pid), pid=pid), selected))
+            require("app.unique_login", len(matches) <= 1, match_count=len(matches))
+            if len(matches) == 1:
+                process, selected = matches[0]
+                proved_login_windows[process.pid] = selected["hwnd"]
+                return process, selected
+            time.sleep(0.2)
+        require("app.login_timeout", False, timeout_seconds=timeout, timed_out=True, match_count=0)
+
+    def wait_no_apps():
+        guard()
+        deadline = time.monotonic() + 30
+        while call("app.no_processes", lambda: any(p.info["exe"] and Path(p.info["exe"]).resolve() == exe.resolve()
+                   for p in psutil.process_iter(["exe"]))):
+            guard()
+            require("app.exit_timeout", time.monotonic() < deadline, timeout_seconds=30,
+                    timed_out=time.monotonic() >= deadline)
+            time.sleep(0.2)
+
+    install = root / "install"
+    exe = install / "current/CostFlow.exe"
+    try:
+        step = "probe_controller_identity"
+        identity = call("controller.identity", python_ownership)
+        call("controller.ownership", lambda: ownership.write_text(json.dumps({"source": source, "parent_pid": os.getpid(),
+             "data": str(data), "challenge": challenge, "python_identity": identity})))
+        ownership_sha256 = call("controller.ownership", lambda: acceptance.digest(ownership))
+        step = "public_provenance"
+        proof = context["proof"]
+        verify_public_provenance(context, root, result)
+        if provenance_only:
+            result["passed"] = True
+            return result
+        step = "dpapi_cold_persistence"
+        result["profile_accessed"] = True
+        result["steps"][step] = {"writer": None, "reader": None}
+        writer = call("dpapi.seed", lambda: cold_probe(seed=True))
+        result["steps"][step]["writer"] = writer
+        reader = call("dpapi.read", cold_probe)
+        result["steps"][step]["reader"] = reader
+        require("dpapi.distinct", writer["pid"] != reader["pid"] and
+                writer["cache_canonical_hash"] == reader["cache_canonical_hash"], writer_pid=writer["pid"],
+                reader_pid=reader["pid"], hash_matches=writer["cache_canonical_hash"] == reader["cache_canonical_hash"])
+        result["steps"][step] = {"writer": writer, "reader": reader}
+        step = "desktop_preparation"
+        default_desktop(checks)
+        baseline_windows = call("baseline.capture", lambda: {hwnd: (pid, psutil.Process(pid).create_time())
+                                 for hwnd, pid in windows().items()})
+        guard()
+        step = "loopback_preparation"
+        payloads = call("loopback.payload", lambda: loopback_payloads(files["full"],
+                                        context["freeze"]["assets"]["full"]["sha256"]))
+        server = call("loopback.bind", lambda: loopback_server(payloads))
+        call("loopback.start", lambda: start_loopback(server), bound_loopback=server.server_address[0] == "127.0.0.1")
+        call("loopback.selfcheck", lambda: loopback_selfcheck(server, payloads, checks), bound_loopback=True)
+        env = {**environment(), "COSTFLOW_MANIFEST_URL": f"http://127.0.0.1:{server.server_port}/manifest.json"}
+        step = "ordinary_setup_install"
+        call("setup.hash", lambda: signatures._bound_file(files["setup"], proof["files"]["setup"]["bytes"],
+                                                          proof["files"]["setup"]["sha256"]))
+        guard()
+        setup = call("setup.start", lambda: subprocess.Popen([str(files["setup"]), "--silent", "--installto", str(install),
+                     "--log", str(root / "setup.log")], cwd=root, env=env, stdin=subprocess.DEVNULL,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL), launched=False)
+        launched.append(setup)
+        result["packaged_code_executed"] = True
+        result["steps"]["ordinary_setup_install"] = {"started": True, "pid": setup.pid, "completed": False}
+        call("setup.identity", lambda: track(psutil.Process(setup.pid)), pid=setup.pid, launched=True)
+        wait_exit(setup, 180)
+        result["steps"]["ordinary_setup_install"]["exit_code"] = setup.returncode
+        call("install.image", lambda: signatures._bound_file(exe, proof["files"]["image"]["bytes"], proof["files"]["image"]["sha256"]))
+        call("install.updater", lambda: signatures._bound_file(install / "Update.exe", proof["files"]["updater"]["bytes"],
+                                                               proof["files"]["updater"]["sha256"]))
+        call("install.version", lambda: installed_version(install / "current/sq.version", checks),
+             file_available=(install / "current/sq.version").is_file())
+        auto = call("install.auto_scan", lambda: [p for p in psutil.process_iter(["name", "exe"])
+                    if p.info["exe"] and Path(p.info["exe"]).resolve() == exe.resolve()])
+        if auto:
+            process, selected = login_owner()
+            close_owned(process, selected["hwnd"])
+            wait_no_apps()
+        result["steps"][step] = {"installed_version": "2.4.6", "auto_launch_count": len(auto),
+                                 "image_sha256": proof["files"]["image"]["sha256"], "completed": True}
+        step = "two_cold_native_launches"
+        result["steps"][step] = []
+        for _ in range(2):
+            app_count = call("app.no_processes", lambda: sum(bool(p.info["exe"] and Path(p.info["exe"]).resolve() == exe.resolve())
+                             for p in psutil.process_iter(["exe"])))
+            require("app.before_launch", app_count == 0, app_count=app_count)
+            call("app.hash_before", lambda: signatures._bound_file(exe, proof["files"]["image"]["bytes"], proof["files"]["image"]["sha256"]))
+            guard()
+            app = call("app.start", lambda: subprocess.Popen([str(exe)], cwd=exe.parent, env=env,
+                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL), launched=False)
+            launched.append(app)
+            witness = {"launcher_pid": app.pid, "completed": False}
+            result["steps"][step].append(witness)
+            launcher = call("app.identity", lambda app=app: psutil.Process(app.pid), pid=app.pid, launched=True)
+            call("app.identity", lambda launcher=launcher: track(launcher), pid=app.pid, launched=True)
+            process, selected = login_owner(launch=app)
+            witness.update(pid=process.pid, created=call("app.birth", process.create_time, pid=process.pid), username_control=selected)
+            guard()
+            property_value = call("app.property", lambda selected=selected: run_json("winapp", "ui", "get-property", selected["selector"],
+                                  "-w", str(selected["hwnd"]), "--json"), hwnd=selected["hwnd"], pid=process.pid)
+            same_id = property_value.get("elementId") == selected["selector"]
+            require("app.property_binding", same_id, element_id_matches=same_id, hwnd=selected["hwnd"])
+            element = property_value.get("element", {})
+            mapped = isinstance(element, dict)
+            require("app.visible_property", mapped and visible_element(element) and element.get("type") == selected["type"],
+                    element_mapping=mapped, enabled=mapped and element.get("isEnabled") is True,
+                    offscreen=mapped and element.get("isOffscreen") is True,
+                    type_matches=mapped and element.get("type") == selected["type"], positive_dimensions=mapped and visible_element(element))
+            witness.update(image_sha256=proof["files"]["image"]["sha256"], profile=call("app.profile", cold_probe),
+                           visible_property_verified=True)
+            close_owned(process, selected["hwnd"])
+            wait_no_apps()
+            call("app.hash_after", lambda: signatures._bound_file(exe, proof["files"]["image"]["bytes"], proof["files"]["image"]["sha256"]))
+            witness["completed"] = True
+        require("app.distinct_cold", result["steps"][step][0]["pid"] != result["steps"][step][1]["pid"],
+                same_pid=result["steps"][step][0]["pid"] == result["steps"][step][1]["pid"])
+        result["passed"] = True
+    except Exception as exc:
+        result["failure"] = {"step": step, "type": type(exc).__name__}
+        if isinstance(exc, (ProvenanceFailure, HistoricalChildFailure, InfrastructureFailure)):
+            result["failure"].update(exc.receipt)
+    finally:
+        if server is not None:
+            try:
+                result["loopback_requests"] = call("loopback.shutdown", lambda: stop_loopback(server, checks))
+            except InfrastructureFailure as exc:
+                result["passed"] = False
+                result["cleanup_complete"] = False
+                if result["failure"] is None:
+                    result["failure"] = {"step": "loopback_cleanup", "type": type(exc).__name__, **exc.receipt}
+        # Failure cleanup touches only exact tracked task-owned process identities.
+        for child in launched:
+            try:
+                alive = call("cleanup.poll", child.poll, pid=child.pid) is None
+                if alive and child.pid not in tracked:
+                    require("cleanup.untracked", False, pid=child.pid, launched=True, ownership_verified=False)
+            except InfrastructureFailure as exc:
+                result["cleanup_complete"] = False
+                result["passed"] = False
+                if result["failure"] is None:
+                    result["failure"] = {"step": "cleanup_untracked", "type": type(exc).__name__, **exc.receipt}
+        for pid, (created, path) in tracked.items():
+            try:
+                process = psutil.Process(pid)
+                same_birth, same_image = process.create_time() == created, Path(process.exe()).resolve() == path
+                require("cleanup.identity", same_birth and same_image, pid=pid, same_birth=same_birth, same_image=same_image)
+                result["passed"] = False
+                result["forced_cleanup"] = True
+                if result["failure"] is None:
+                    failure = InfrastructureFailure("cleanup.leftover", {"pid": pid, "ownership_verified": True})
+                    result["failure"] = {"step": "leftover_owned_process", "type": type(failure).__name__, **failure.receipt}
+                call("cleanup.terminate", lambda process=process: process.terminate(), pid=pid, ownership_verified=True)
+                call("cleanup.terminate", lambda process=process: process.wait(timeout=5), pid=pid, timeout_seconds=5)
+            except psutil.NoSuchProcess:
+                pass
+            except (psutil.Error, OSError, InfrastructureFailure) as exc:
+                result["cleanup_complete"] = False
+                result["passed"] = False
+                failure = exc if isinstance(exc, InfrastructureFailure) else InfrastructureFailure("cleanup.identity", {"pid": pid}, exc)
+                checks["cleanup.identity"] = {"state": "failed", **failure.receipt}
+                if result["failure"] is None:
+                    result["failure"] = {"step": "cleanup_access", "type": type(exc).__name__, **failure.receipt}
+        try:
+            call("source.after", lambda: cloud_dev.check_source(**source))
+        except InfrastructureFailure as exc:
+            result["passed"] = False
+            result["source_verified_after"] = False
+            if result["failure"] is None:
+                result["failure"] = {"step": "source_readback", "type": type(exc).__name__, **exc.receipt}
+        encoded = (json.dumps(result, sort_keys=True) + "\n").encode()
+        if len(encoded) > MAX_RECEIPT:
+            raise RuntimeError("Historical diagnostic receipt exceeds 1MiB")
+        (evidence / "receipt.json").write_bytes(encoded)
+    return result
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--freeze", type=Path)
+    parser.add_argument("--freeze-sha256")
+    parser.add_argument("--acquired", type=Path)
+    parser.add_argument("--output")
+    parser.add_argument("--apply", action="store_true")
+    parser.add_argument("--provenance-only", action="store_true")
+    parser.add_argument("--repository-fixture", type=Path)
+    parser.add_argument("--fixture-commit")
+    parser.add_argument("--fixture-tree")
+    parser.add_argument("--fixture-blob")
+    parser.add_argument("--fixture-sha256")
+    parser.add_argument("--acquisition-sha256")
+    parser.add_argument("--confirm", default="")
+    parser.add_argument("--probe", choices=("seed", "read"))
+    parser.add_argument("--data", type=Path)
+    parser.add_argument("--source-commit")
+    parser.add_argument("--source-tree")
+    parser.add_argument("--ownership", type=Path)
+    parser.add_argument("--ownership-sha256")
+    args = parser.parse_args()
+    if args.provenance_only and (not args.apply or args.probe or args.repository_fixture is not None):
+        parser.error("Read-only provenance mode requires separate applied historical execution")
+    if args.repository_fixture is not None:
+        if args.apply or args.probe or args.freeze or args.acquired or not args.output:
+            raise RuntimeError("Fixture preparation is separate from packaged execution")
+        print(json.dumps(repository_fixture(args.repository_fixture, args.fixture_commit, args.fixture_tree,
+                                           args.fixture_blob, args.fixture_sha256, args.freeze_sha256,
+                                           args.acquisition_sha256,
+                                           {"commit": args.source_commit, "tree": args.source_tree}, args.output)))
+        return 0
+    if args.probe:
+        result = execute_probe(args)
+        print(json.dumps(result))
+        return 0 if result["passed"] else 1
+    cloud_dev.check_python()
+    cloud_dev.check_locks()
+    if args.freeze is None or args.freeze_sha256 is None:
+        parser.error("Exact historical freeze and SHA required")
+    context = validate(args.freeze, args.freeze_sha256, args.acquired)
+    cloud_dev.check_source(**context["freeze"]["source"])
+    if not args.apply:
+        print(json.dumps({"prepared": True, "executed": False, "schema": SCHEMA,
+                          "current_candidate_qualified": False, "source": context["freeze"]["source"]}))
+        return 0
+    if not args.output:
+        parser.error("Fresh diagnostic output required")
+    result = execute(context, args.output, args.confirm, provenance_only=args.provenance_only)
+    print(json.dumps({"passed": result["passed"], "diagnostic_mode": result["diagnostic_mode"],
+                      "failure": result["failure"], "current_candidate_qualified": False}))
+    return 0 if result["passed"] else 1
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except (RuntimeError, OSError, ValueError):
+        raise SystemExit("Historical Windows diagnostic blocked; no release gate satisfied") from None

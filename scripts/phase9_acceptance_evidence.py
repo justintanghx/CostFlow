@@ -655,7 +655,7 @@ def sample_staging_query_plans(
     *,
     project_ids: tuple[str, ...],
 ) -> dict[str, Any]:
-    """Run the actual 14 provider paths and three read/lock SQL categories."""
+    """Run every canonical provider path and three read/lock SQL categories."""
     if not project_ids:
         raise ValueError("query-plan sampling requires at least one staging project")
     views: list[dict[str, Any]] = []
@@ -1818,6 +1818,7 @@ def _validate_migration_rollback_reapply(
     expected_binding: dict[str, str],
     expected_database: str,
 ) -> list[str]:
+    # This historical acceptance path must not reinterpret an 086-only proof.
     failures = _validate_source_binding(
         payload.get("binding"),
         expected=expected_binding,
@@ -1833,6 +1834,7 @@ def _validate_migration_rollback_reapply(
     )
     if (
         payload.get("schema_version") != 1
+        or any(key in payload for key in ("rehearsal", "current_snapshot"))
         or payload.get("evidence_type") != MIGRATION_ROLLBACK_REAPPLY_SCHEMA
         or payload.get("status") != "passed"
         or payload.get("rollback_succeeded") is not True
