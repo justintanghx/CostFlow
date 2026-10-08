@@ -723,6 +723,25 @@ class TaskDialogFixtureState:
         return 0
 
 
+def taskdialog_receive(state, stream):
+    try:
+        while True:
+            remaining(state.deadline)
+            line = stream.readline(65)
+            require("ready-rejected", line in {b"marquee\n", b"queue-close\n", b"release-close\n", b"finish\n"})
+            state.commands.put_nowait(line.strip().decode("ascii"))
+            if line == b"finish\n":
+                return
+    except Exception:
+        state.failed = True
+
+
+def taskdialog_join_receiver(receiver, deadline):
+    receiver.join(remaining(deadline))
+    remaining(deadline)
+    require("cleanup-failed", not receiver.is_alive())
+
+
 def taskdialog_fixture():
     """Real Common Controls v6, private activation context, no Qt or global input."""
     require("host-rejected", sys.platform == "win32" and os.name == "nt")
@@ -762,14 +781,7 @@ def taskdialog_fixture():
     kernel.DeactivateActCtx.argtypes, kernel.DeactivateActCtx.restype = [ctypes.c_uint32, ctypes.c_size_t], ctypes.c_int32
     kernel.ReleaseActCtx.argtypes, kernel.ReleaseActCtx.restype = [ctypes.c_void_p], None
     state = TaskDialogFixtureState(user, lambda value: print(json.dumps(value), flush=True), deadline)
-    def receive():
-        try:
-            while True:
-                line = sys.stdin.buffer.readline(65)
-                require("ready-rejected", line in {b"marquee\n", b"queue-close\n", b"release-close\n", b"finish\n"})
-                state.commands.put_nowait(line.strip().decode("ascii"))
-        except Exception:
-            state.failed = True
+    receiver = threading.Thread(target=taskdialog_receive, args=(state, sys.stdin.buffer), daemon=True)
     with tempfile.TemporaryDirectory(prefix="costflow-taskdialog-", dir=os.environ["RUNNER_TEMP"]) as temporary:
         manifest = Path(temporary)/"common-controls.manifest"
         manifest.write_bytes(TASK_MANIFEST)
@@ -791,7 +803,7 @@ def taskdialog_fixture():
             config = taskdialog_config(callback)
             common.TaskDialogIndirect.argtypes = [ctypes.POINTER(type(config))] + [ctypes.c_void_p]*3
             common.TaskDialogIndirect.restype = ctypes.c_int32
-            threading.Thread(target=receive, daemon=True).start()
+            receiver.start()
             require("ready-rejected", common.TaskDialogIndirect(ctypes.byref(config), None, None, None) >= 0
                     and state.consumed and not state.failed)
             state.hwnd, state.phase = 0, "drained"
@@ -817,6 +829,7 @@ def taskdialog_fixture():
                     break
                 except queue.Empty:
                     time.sleep(0.01)
+            taskdialog_join_receiver(receiver, state.deadline)
             require("cleanup-failed", bool(user.DestroyWindow(state.sentinel)))
             state.sentinel, state.phase = 0, "completed"
             state.publish()
@@ -899,9 +912,13 @@ def taskdialog_observe(pid, hwnd, sentinel, identity, proof, binding, checks, de
     metadata = read(hwnd)
     ok = int(user.GetDlgItem(hwnd, 1) or 0)
     owner = ctypes.c_uint32()
-    require("ownership-rejected", ok > 0 and user.GetWindowThreadProcessId(ok, ctypes.byref(owner)) != 0 and owner.value == pid)
-    result = {"dialog": taskdialog_tree(metadata, pid, hwnd, ok), "sentinel": None, "classified": False}
+    owner_read = bool(ok > 0 and user.GetWindowThreadProcessId(ok, ctypes.byref(owner)) != 0)
+    owner_matches = owner_read and owner.value == pid
+    result = {"dialog": taskdialog_tree(metadata, pid, hwnd, ok), "sentinel": None, "classified": False,
+        "idok_mapping": {"present": ok > 0, "owner_matches": owner_matches,
+            "reason": "missing" if ok == 0 else "owner-unavailable" if not owner_read else "matched" if owner_matches else "owner-mismatch"}}
     try:
+        require("properties-rejected", owner_matches)
         owned.taskdialog_metadata_contract(metadata, hwnd, pid, ok, title=TASK_TEXT[0], heading=TASK_TEXT[1], content=TASK_TEXT[2])
         result["classified"] = True
     except (Refusal, owned.capability.Refusal):
@@ -1000,8 +1017,15 @@ def taskdialog_read_command(argv, request, deadline):
 
 
 def validate_taskdialog_observation(observation):
-    require("properties-rejected", type(observation) is dict and set(observation) == {"dialog", "sentinel", "classified"}
+    require("properties-rejected", type(observation) is dict and set(observation) == {"dialog", "sentinel", "classified", "idok_mapping"}
             and type(observation["classified"]) is bool)
+    mapping = observation["idok_mapping"]
+    require("properties-rejected", type(mapping) is dict and set(mapping) == {"present", "owner_matches", "reason"}
+            and type(mapping["present"]) is bool and type(mapping["owner_matches"]) is bool
+            and type(mapping["reason"]) is str and mapping["reason"] in {"matched", "missing", "owner-unavailable", "owner-mismatch"}
+            and mapping["present"] == (mapping["reason"] != "missing")
+            and mapping["owner_matches"] == (mapping["reason"] == "matched")
+            and (not observation["classified"] or mapping["owner_matches"]))
     for key in ("dialog", "sentinel"):
         tree = observation[key]
         if key == "sentinel" and tree is None:
@@ -1056,7 +1080,8 @@ def taskdialog_projected_contract(observation):
             "private_name":root["name"],"body":{"complete":True,"text_complete":True,"input_policy":"no-global-input",
                 "warning_text":False,"rows":rows[1:]}}}
     try:
-        require("properties-rejected", observation["classified"] is True)
+        require("properties-rejected", observation["classified"] is True
+                and observation["idok_mapping"] == {"present":True,"owner_matches":True,"reason":"matched"})
         dialog = metadata(observation["dialog"],100,50)
         owned.taskdialog_metadata_contract(dialog,100,42,50,title=TASK_TEXT[0],heading=TASK_TEXT[1],content=TASK_TEXT[2])
         if observation["sentinel"] is not None:
@@ -1090,7 +1115,7 @@ def taskdialog_safe_summary(value):
         and observations["determinate"]["sentinel"] is None and observations["marquee"]["sentinel"] is None
         and observations["close-queued"]["sentinel"] is not None)
     focused = any(n["is_idok_handle"] and n["keyboard_focus"] is True
-        for o in observations.values() if o is not None for n in o["dialog"]["nodes"])
+        for o in observations.values() if o is not None and o["idok_mapping"]["owner_matches"] for n in o["dialog"]["nodes"])
     return {"schema": TASK_SCHEMA, "source": dict(source), "fixture_only": True, "product": False, "release": False,
         "native_trust_qualified": False, "global_input_used": False,
         "status": "passed" if passed else "failed", "checkpoint": stage,

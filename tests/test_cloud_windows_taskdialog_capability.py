@@ -6,6 +6,7 @@ import io
 import json
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -81,6 +82,35 @@ def test_fixture_real_callback_rejects_out_of_order_external_input_and_timeout(c
     assert state.failed and not state.consumed
 
 
+def test_fixture_receiver_finish_returns_without_another_blocking_read():
+    class Stream:
+        def __init__(self):
+            self.lines = iter((b"marquee\n", b"queue-close\n", b"release-close\n", b"finish\n"))
+        def readline(self, cap):
+            assert cap == 65
+            return next(self.lines)  # A fifth read would mark the receiver failed.
+    state = probe.TaskDialogFixtureState(FixtureUser(),lambda _:None,time.monotonic()+10)
+    receiver = threading.Thread(target=probe.taskdialog_receive,args=(state,Stream()))
+    receiver.start()
+    probe.taskdialog_join_receiver(receiver,state.deadline)
+    assert not receiver.is_alive() and not state.failed
+    assert [state.commands.get_nowait() for _ in range(4)] == ["marquee","queue-close","release-close","finish"]
+
+
+@pytest.mark.parametrize("case",["expired","late-join","still-alive"])
+def test_fixture_receiver_join_shares_deadline_and_rejects_nonterminal(monkeypatch,case):
+    clock, calls = [10.1 if case == "expired" else 8.0], []
+    monkeypatch.setattr(probe.time,"monotonic",lambda:clock[0])
+    def join(timeout):
+        calls.append(timeout)
+        if case == "late-join":
+            clock[0] = 10.1
+    receiver = SimpleNamespace(join=join,is_alive=lambda:case == "still-alive")
+    with pytest.raises(probe.Refusal,match="cleanup-failed" if case == "still-alive" else "timed-out"):
+        probe.taskdialog_join_receiver(receiver,10)
+    assert calls == ([] if case == "expired" else [2])
+
+
 def install_com_facts(monkeypatch, image, case="normal"):
     """Only process/Win32/COM/file-path facts are synthetic. Retain real native reader."""
     native, passive = probe.native, probe.native.passive
@@ -145,13 +175,13 @@ def install_com_facts(monkeypatch, image, case="normal"):
     task.automation = automation
     proof = native.python_image(str(image))
     def owner(_window,pointer):
-        ctypes.cast(pointer,ctypes.POINTER(ctypes.c_uint32))[0] = PID+(case == "wrong-pid")
-        return 7
+        ctypes.cast(pointer,ctypes.POINTER(ctypes.c_uint32))[0] = PID+(case == "wrong-pid" or case == "idok-owner-mismatch" and _window == 50)
+        return 0 if case == "idok-owner-unavailable" and _window == 50 else 7
     def classname(window,out,_size):
         out.value = "STATIC" if window == SENTINEL else "#32770"
         return len(out.value)
     user = SimpleNamespace(IsWindow=Call(lambda *_:1),IsWindowVisible=Call(lambda *_:1),
-        GetWindowThreadProcessId=Call(owner),GetClassNameW=Call(classname),GetDlgItem=Call(lambda *_:50),
+        GetWindowThreadProcessId=Call(owner),GetClassNameW=Call(classname),GetDlgItem=Call(lambda *_:0 if case == "idok-missing" else 50),
         GetAncestor=Call(lambda window,*_:window),GetParent=Call(lambda *_:0))
     reads = [0]
     def times(_handle,creation,exited,_kernel,_user):
@@ -180,7 +210,8 @@ def install_com_facts(monkeypatch, image, case="normal"):
     return task, proof
 
 
-@pytest.mark.parametrize("case",["normal","unfocused","canonical","unknown-control","unknown-button","wrong-pid","reuse"])
+@pytest.mark.parametrize("case",["normal","unfocused","canonical","unknown-control","unknown-button","wrong-pid","reuse",
+                                "idok-missing","idok-owner-unavailable","idok-owner-mismatch"])
 def test_actual_native_reader_held_identity_shared_classifier_and_safe_tree(monkeypatch,tmp_path,case):
     image = tmp_path/"python.exe"
     image.write_bytes(b"synthetic image only, not a native executable")
@@ -192,7 +223,9 @@ def test_actual_native_reader_held_identity_shared_classifier_and_safe_tree(monk
     else:
         result = probe.taskdialog_observe(PID,HWND,SENTINEL,(1,image),proof,binding,{},time.monotonic()+10)
         probe.validate_taskdialog_observation(result)
-        assert result["classified"] is (case not in {"unknown-control","unknown-button"})
+        assert result["classified"] is (case not in {"unknown-control","unknown-button","idok-missing","idok-owner-unavailable","idok-owner-mismatch"})
+        reason = case.removeprefix("idok-") if case.startswith("idok-") else "matched"
+        assert result["idok_mapping"] == {"present":reason != "missing","owner_matches":reason == "matched","reason":reason}
         assert len(result["dialog"]["nodes"]) == 5 and len(result["sentinel"]["nodes"]) == 1
         assert result["dialog"]["nodes"][-1]["keyboard_focus"] is (case != "unfocused")
         assert all(e[3] == 1 for e in task.events if e[0] == "read")
@@ -200,7 +233,7 @@ def test_actual_native_reader_held_identity_shared_classifier_and_safe_tree(monk
             "observations":{phase:dict(copy.deepcopy(result),sentinel=result["sentinel"] if phase == "close-queued" else None) for phase in probe.TASK_PHASES},"status":"passed","checkpoint":"completed"}
         summary = probe.validate_taskdialog_summary(probe.taskdialog_safe_summary(report))
         assert summary["status"] == ("passed" if result["classified"] else "failed")
-        assert summary["focused_idok_coverage"] == ("not-observed" if case == "unfocused" else "observed")
+        assert summary["focused_idok_coverage"] == ("not-observed" if case == "unfocused" or case.startswith("idok-") else "observed")
         assert len(json.dumps(summary).encode()) < probe.TASK_CAP
         assert not any(word in json.dumps(summary) for word in (str(image), "Install", "pid\"", "hwnd", "#32770"))
     probe.native.close_owned_handle(binding)
@@ -298,7 +331,8 @@ def test_product_source_and_proof_gates_still_precede_shared_classifier(monkeypa
         owned.progress_root_facts(HWND,PID,(1,tmp_path/"python.exe"),{}, {}, {},time.monotonic()+10)
 
 
-@pytest.mark.parametrize("case",["normal","queued-overlap","unknown-button","source-drift","receipt-drift","cleanup","timeout","runpy-normal","runpy-unknown-button"])
+@pytest.mark.parametrize("case",["normal","queued-overlap","unknown-button","source-drift","receipt-drift","cleanup","timeout","runpy-normal","runpy-unknown-button",
+                                "idok-missing","idok-owner-unavailable","idok-owner-mismatch"])
 def test_real_private_child_cli_json_consumer_and_reader_boundary(monkeypatch,tmp_path,case):
     """A real Linux child executes actual taskdialog-read routing, native reader and classifier.
 
@@ -316,7 +350,7 @@ from types import SimpleNamespace
 sys.path[:0]=[ROOT,str(Path(ROOT)/'tests'),SITE]
 from pytest import MonkeyPatch
 from test_cloud_windows_taskdialog_capability import install_com_facts,probe,SOURCE
-m=MonkeyPatch();install_com_facts(m,Path(IMAGE),'unknown-button' if CASE in {'unknown-button','runpy-unknown-button'} else CASE if CASE=='cleanup' else 'normal')
+m=MonkeyPatch();install_com_facts(m,Path(IMAGE),'unknown-button' if CASE in {'unknown-button','runpy-unknown-button'} else CASE if CASE=='cleanup' or CASE.startswith('idok-') else 'normal')
 import psutil
 old=psutil.Process
 expected=[IMAGE,'-I','-S','-B','-c',probe.BOOTSTRAP,SITE,str(Path(probe.__file__).resolve()),'taskdialog-fixture']
@@ -380,9 +414,12 @@ except Exception:
             probe.taskdialog_read_command(argv,request,deadline)
     else:
         result = probe.taskdialog_read_command(argv,request,deadline)
-        assert result["classified"] is (case not in {"unknown-button","runpy-unknown-button"})
+        assert result["classified"] is (case not in {"unknown-button","runpy-unknown-button","idok-missing","idok-owner-unavailable","idok-owner-mismatch"})
         assert (result["sentinel"] is not None) is (case == "queued-overlap")
         assert len(result["dialog"]["nodes"]) == 5
+        reason = case.removeprefix("idok-") if case.startswith("idok-") else "matched"
+        assert result["idok_mapping"] == {"present":reason != "missing","owner_matches":reason == "matched","reason":reason}
+        assert not any(word in json.dumps(result) for word in (str(image),'"pid"','hwnd','#32770'))
 
 
 def test_last_source_command_cannot_finish_late_as_passed(monkeypatch):
@@ -444,7 +481,8 @@ def synthetic_report():
     dialog, sentinel = tree(nodes), tree([node(50020,SENTINEL,probe.TASK_TEXT[3],0)])
     return {'source':SOURCE,'checks':dict.fromkeys(probe.TASK_CHECKS,True),'hashes':{'script':'c'*64,'python_image':'d'*64},
         'observations':{phase:{'dialog':copy.deepcopy(dialog),'sentinel':copy.deepcopy(sentinel) if phase == 'close-queued' else None,
-            'classified':True} for phase in probe.TASK_PHASES},'status':'passed','checkpoint':'completed'}
+            'classified':True,'idok_mapping':{'present':True,'owner_matches':True,'reason':'matched'}}
+            for phase in probe.TASK_PHASES},'status':'passed','checkpoint':'completed'}
 
 
 @pytest.mark.parametrize('case',['late-write','first-error','report-limit'])
@@ -525,3 +563,21 @@ def test_fresh_runpy_module_refusal_identity_cannot_lose_public_rejection():
     report['observations']['determinate']['dialog']['nodes'][-1]['control_type_id'] = 50005
     summary = namespace['taskdialog_safe_summary'](report)
     assert summary['status'] == 'failed' and summary['failure_code'] == 'operation-failed'
+
+
+@pytest.mark.parametrize("case",["unknown-reason","wrong-type","extra-sensitive-key","missing-key","contradictory-classified"])
+def test_idok_mapping_schema_rejects_unknown_or_contradictory_fields(case):
+    observation = synthetic_report()["observations"]["determinate"]
+    mapping = observation["idok_mapping"]
+    if case == "unknown-reason":
+        mapping["reason"] = "PRIVATE SID /raw/path"
+    elif case == "wrong-type":
+        mapping["present"] = 1
+    elif case == "extra-sensitive-key":
+        mapping["hwnd"] = 123
+    elif case == "missing-key":
+        del mapping["owner_matches"]
+    else:
+        mapping.update(present=False,owner_matches=False,reason="missing")
+    with pytest.raises(probe.Refusal,match="properties-rejected"):
+        probe.validate_taskdialog_observation(observation)

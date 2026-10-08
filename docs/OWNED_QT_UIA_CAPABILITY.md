@@ -356,6 +356,8 @@ TaskDialog and sentinel together, then acknowledges the barrier; a later timer
 consumes close. Actual HWND disappearance is independently checked, followed by
 fixture-owned sentinel destruction and natural process exit zero. This deliberate
 barrier proves an observable fixture overlap, not xdialog's actual timer latency.
+The stdin receiver returns immediately after enqueueing `finish`; its retained
+thread is joined within the same remaining fixture deadline before completed.
 The observer never invokes/clicks OK, closes a window, sends input, sets focus or
 forces foreground. `progress_mode_evidence=fixture-state-ack` describes the fixed
 fixture's message lifecycle; it is not a UIA range-value or visual-animation test.
@@ -385,6 +387,10 @@ booleans, nullable measured properties, fixed property predicate, uint32 HRESULT
 and cleanup-failure boolean. No text/path/PID/HWND/rectangle/exception/API body is
 published. Unknown strings become `unknown`; an oversized report fails with
 `report-limit` and explicit absent trees rather than a truncated full-tree pass.
+With a safely bound root, absent/unavailable/wrong-owner native IDOK mapping
+retains the already-read safe tree and returns `classified=false`, together with
+strict `idok_mapping` booleans and a fixed reason enum. Root identity drift still
+rejects the read; this fixture diagnostic changes no product classifier.
 `focused_idok_coverage` is `observed` only when IDOK focus was actually read;
 otherwise it is `not-observed`. Focus is never manufactured. Private target IDs
 are used only for scoped child IPC and are not report/artifact fields.
