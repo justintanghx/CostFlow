@@ -35,6 +35,14 @@ jobs:
       COSTFLOW_TEST_POSTGRES_DSN: postgresql://costflow_business@127.0.0.1:55439/costflow_shadow
       COSTFLOW_TEST_POSTGRES_ADMIN_DSN: postgresql://postgres@127.0.0.1:55439/costflow_shadow
     steps:
+      - name: Record Windows A job budget before prerequisites
+        if: ${{ matrix.lane == 'a' }}
+        shell: pwsh
+        run: >-
+          python -c "import json,sys,time; from pathlib import Path;
+          f=Path(sys.argv[1]).open('x',encoding='utf-8');
+          json.dump({'schema':'costflow.ci_job_start.v1','started_monotonic':time.monotonic()},f); f.close()"
+          "$env:RUNNER_TEMP/costflow-windows-a-start.json"
       - uses: actions/checkout@v6
         with:
           fetch-depth: 0
@@ -94,7 +102,10 @@ jobs:
       - name: Retained lane A
         if: ${{ !cancelled() && matrix.lane == 'a' }}
         shell: pwsh
-        run: python scripts/ci_postgres_partition.py --lane a --workers 2 --platform windows --output "$env:RUNNER_TEMP/costflow-lane-a"
+        run: >-
+          python scripts/ci_postgres_partition.py --lane a --workers 2 --platform windows
+          --job-started-file "$env:RUNNER_TEMP/costflow-windows-a-start.json"
+          --output "$env:RUNNER_TEMP/costflow-lane-a"
       - name: Retained lane B with module isolation
         if: ${{ !cancelled() && matrix.lane == 'b' }}
         run: python scripts/ci_postgres_partition.py --lane b --platform windows --output "$env:RUNNER_TEMP/costflow-lane-b"
@@ -122,15 +133,34 @@ jobs:
         id: report
         if: always()
         timeout-minutes: 2
-        run: >-
-          python scripts/ci_postgres_partition.py --stage-report --platform windows
-          --report-root "$env:RUNNER_TEMP" --output "$env:RUNNER_TEMP/costflow-ci-report"
+        shell: pwsh
+        run: |
+          if ('${{ matrix.lane }}' -eq 'a') {
+            python scripts/ci_postgres_partition.py --stage-report --progress-only --platform windows --report-root "$env:RUNNER_TEMP" --output "$env:RUNNER_TEMP/costflow-ci-progress-report"
+            if ($LASTEXITCODE -eq 0) {
+              Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value 'progress_ready=true' -Encoding utf8
+            }
+          }
+          python scripts/ci_postgres_partition.py --stage-report --platform windows --report-root "$env:RUNNER_TEMP" --output "$env:RUNNER_TEMP/costflow-ci-report"
+          $fullReportExit = $LASTEXITCODE
+          exit $fullReportExit
       - name: Upload Windows check evidence
-        if: ${{ always() && steps.report.outcome == 'success' }}
+        if: ${{ always() && matrix.lane != 'a' && steps.report.outcome == 'success' }}
         uses: actions/upload-artifact@v6
         with:
           name: costflow-windows-${{ matrix.lane }}
           path: ${{ runner.temp }}/costflow-ci-report
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+          overwrite: false
+      - name: Upload Windows A evidence within reserved budget
+        if: ${{ always() && matrix.lane == 'a' && (steps.report.outcome == 'success' || steps.report.outputs.progress_ready == 'true') }}
+        timeout-minutes: 1
+        uses: actions/upload-artifact@v6
+        with:
+          name: costflow-windows-a
+          path: ${{ steps.report.outcome == 'success' && format('{0}/costflow-ci-report', runner.temp) || format('{0}/costflow-ci-progress-report', runner.temp) }}
           if-no-files-found: error
           compression-level: 0
           retention-days: 1
