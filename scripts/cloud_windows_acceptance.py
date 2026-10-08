@@ -456,11 +456,22 @@ def _payload_zip_members(archive: zipfile.ZipFile, expected: set[str], max_bytes
 
 
 def prepare_payload_context(binding: dict, archive_path: Path, destination: Path,
-                            baseline_setup: Path, baseline_full: Path, *, started: float) -> dict:
+                            baseline_setup: Path, baseline_full: Path, *, started: float, signed_input=None) -> dict:
     """Read authenticated two-ZIP bytes and all 13 receipts; no packaged code."""
     from scripts import cloud_release_assets as acquisition
     from scripts import release_signing_preflight as signing
 
+    receipts_index = PAYLOAD_QA_RECEIPTS
+    binding_sha = PAYLOAD_QA_BINDING_SHA256
+    if signed_input is not None:
+        from scripts import cloud_windows_owned_product as owned
+
+        verified = owned.read_input_binding(signed_input["path"], signed_input["sha256"], signed_input["controls_source"],
+                                            timeout=lambda: functional_time_remaining(started))
+        if verified != signed_input or binding != verified["binding"]:
+            raise RuntimeError("Authenticated product input differs")
+        binding_sha = verified["sha256"]
+        receipts_index = {name: (row["bytes"], row["sha256"], row["schema"]) for name, row in binding["receipt_index"].items()}
     functional_time_remaining(started)
     if datetime.now(UTC) >= datetime.fromisoformat(binding["artifact"]["expiry_utc"].replace("Z", "+00:00")):
         raise RuntimeError("Signed artifact expired; no rebuild, retention extension or re-signing")
@@ -471,10 +482,10 @@ def prepare_payload_context(binding: dict, archive_path: Path, destination: Path
     if destination.exists() or any(p.is_symlink() or p.is_junction() for p in (destination, *destination.parents)):
         raise RuntimeError("Fresh ordinary payload preparation output required")
     receipt_rows = [{"path": "receipts/success/" + name, "bytes": row[0], "sha256": row[1]}
-                    for name, row in PAYLOAD_QA_RECEIPTS.items()]
+                    for name, row in receipts_index.items()]
     if (payload_canonical_sha256(receipt_rows) != binding["success_receipts_canonical_sha256"]
             or sum(row["bytes"] for row in receipt_rows) != binding["success_receipts_total_bytes"]
-            or sorted(PAYLOAD_QA_RECEIPTS) != binding["transport"]["inner_success_receipt_names"]):
+            or sorted(receipts_index) != binding["transport"]["inner_success_receipt_names"]):
         raise RuntimeError("Fixed receipt index differs from owner binding")
     with zipfile.ZipFile(archive_path) as outer:
         members = _payload_zip_members(outer, set(binding["transport"]["outer_exact_members"]),
@@ -487,7 +498,7 @@ def prepare_payload_context(binding: dict, archive_path: Path, destination: Path
         raise RuntimeError("Signed inner ZIP hash differs")
     receipts = {}
     with zipfile.ZipFile(io.BytesIO(inner)) as archive:
-        for name, (size, sha, schema) in PAYLOAD_QA_RECEIPTS.items():
+        for name, (size, sha, schema) in receipts_index.items():
             entries = [entry for entry in archive.infolist() if entry.filename == name]
             if len(entries) != 1 or entries[0].file_size != size:
                 raise RuntimeError("Fixed signing receipt unavailable")
@@ -502,15 +513,16 @@ def prepare_payload_context(binding: dict, archive_path: Path, destination: Path
         readback, unsigned = receipts["readback.json"], receipts["unsigned-manifest.json"]
         normalized, result = receipts["normalized-input.json"], receipts["result.json"]
         approval, policy = receipts["approval.json"], receipts["request-policy.json"]
+        normalized_source = binding["source"] if signed_input is None else {key: binding["source"][key] for key in ("commit", "tree")}
         if (readback["source"] != binding["source"] or unsigned["source"] != binding["source"]
-                or normalized["source"] != binding["source"] or policy["source"] != binding["source"]
+                or normalized["source"] != normalized_source or policy["source"] != binding["source"]
                 or result["source"] != binding["source"] or receipts["request.json"] != binding["unsigned_build_request"]
-                or readback["unsigned_manifest_sha256"] != PAYLOAD_QA_RECEIPTS["unsigned-manifest.json"][1]
-                or result["unsigned_manifest_sha256"] != PAYLOAD_QA_RECEIPTS["unsigned-manifest.json"][1]
-                or approval["internal_manifest_sha256"] != PAYLOAD_QA_RECEIPTS["unsigned-manifest.json"][1]
+                or readback["unsigned_manifest_sha256"] != receipts_index["unsigned-manifest.json"][1]
+                or result["unsigned_manifest_sha256"] != receipts_index["unsigned-manifest.json"][1]
+                or approval["internal_manifest_sha256"] != receipts_index["unsigned-manifest.json"][1]
                 or approval["payload_inventory_sha256"] != binding["unsigned_build_request"]["inventory_sha256"]
-                or result["readback_sha256"] != PAYLOAD_QA_RECEIPTS["readback.json"][1]
-                or result["approval_sha256"] != PAYLOAD_QA_RECEIPTS["approval.json"][1]
+                or result["readback_sha256"] != receipts_index["readback.json"][1]
+                or result["approval_sha256"] != receipts_index["approval.json"][1]
                 or result["succeeded"] is not True or result["release_qualified"] is not False
                 or result["promotion_allowed"] is not False or policy["signer"] != signing.SIGNER
                 or unsigned["sign_targets"] != ["CostFlow.exe"] or normalized["sign_targets"] != ["CostFlow.exe"]
@@ -537,7 +549,7 @@ def prepare_payload_context(binding: dict, archive_path: Path, destination: Path
                 or receipts["root-result.json"].get("cleanup_confirmed") is not True
                 or receipts["supervisor.json"].get("cleanup_qualified") is not True):
             raise RuntimeError("Authenticated signing/public identity/cleanup receipt differs")
-        expected = {"payload/" + name for name in declared} | set(PAYLOAD_QA_RECEIPTS)
+        expected = {"payload/" + name for name in declared} | set(receipts_index)
         members = _payload_zip_members(archive, expected, binding["payload_total_file_bytes"]
                                        + binding["success_receipts_total_bytes"])
         if any(members["payload/" + name].file_size != row["bytes"] for name, row in declared.items()):
@@ -562,11 +574,16 @@ def prepare_payload_context(binding: dict, archive_path: Path, destination: Path
             raise RuntimeError("Original 2.4.6 release asset differs")
         baselines[role] = path
     functional_time_remaining(started)
-    return {"binding": binding, "payload": payload, "inventory": sorted(declared.values(), key=lambda row: row["path"]),
+    context = {"binding": binding, "payload": payload, "inventory": sorted(declared.values(), key=lambda row: row["path"]),
             "baseline": baselines, "version": binding["source"]["release_version"],
-            "bindings": {"owner_binding_sha256": PAYLOAD_QA_BINDING_SHA256,
-                         "manifest_sha256": PAYLOAD_QA_RECEIPTS["unsigned-manifest.json"][1],
+            "bindings": {"owner_binding_sha256": binding_sha,
+                         "manifest_sha256": receipts_index["unsigned-manifest.json"][1],
                          "receipt_aggregate_sha256": binding["success_receipts_canonical_sha256"]}}
+    if signed_input is not None:
+        context.update(product_source={key: binding["source"][key] for key in ("commit", "tree")},
+                       input_binding_sha256=binding_sha, valid_until_utc=binding["artifact"]["expiry_utc"],
+                       signed_input=signed_input)
+    return context
 
 
 class UpdaterWindowObserved(RuntimeError):
@@ -651,12 +668,19 @@ def write_functional_summary(path: Path, source: dict, bindings: dict, stages: d
     if scope == "owned-product":
         from scripts.cloud_windows_owned_product import PRODUCT_SOURCE
 
+        if any(row["control_type_id"] != 50032 or row["window_pattern"] is not True
+               or row["is_dialog"] is not None or row["is_modal"] is not None for row in observations):
+            raise RuntimeError("Exact owned progress projection required")
         if functional_passed and (set(stages) != names or any(state != "passed" for state in stages.values())
                 or diagnostic["owned_cleanup_completed"] is not True
                 or diagnostic["cleanup_failures"] or diagnostic["forced_owned_stops"]):
             raise RuntimeError("Complete owned product terminal required")
         value.update(schema="costflow.windows_payload_functional_summary.v2", product_source=dict(PRODUCT_SOURCE),
-                     global_input_used=False, action_contract="exact-owned-window-invoke-v1")
+                     global_input_used=False, action_contract="exact-owned-window-invoke-v1",
+                     updater_progress_ui_observed=bool(observations))
+        value["updater_windows"].update(policy="exact-owned-progress-read-only-v1",
+            content_classification="source-bound-progress" if observations else "not-observed",
+            unclassified=False, window_contract_qualified=bool(observations))
     raw = (json.dumps(value, sort_keys=True, allow_nan=False) + "\n").encode()
     if len(raw) > 2097152 or path.is_symlink() or any(p.is_symlink() or p.is_junction() for p in path.parents):
         raise RuntimeError("Public functional summary output refused")
@@ -1138,12 +1162,11 @@ def functional_native_flow(context: dict, packed: dict, root: Path, source: dict
         expires = datetime.fromisoformat(context["valid_until_utc"].replace("Z", "+00:00"))
         if expires.tzinfo is None or datetime.now(UTC) >= expires:
             raise RuntimeError("Fresh independently verified product materials required")
-        if (type(owned.PRODUCT_INPUT_BINDING_SHA256) is not str
-                or re.fullmatch(r"[0-9a-f]{64}", owned.PRODUCT_INPUT_BINDING_SHA256) is None
-                or context.get("input_binding_sha256") != owned.PRODUCT_INPUT_BINDING_SHA256):
-            raise RuntimeError("New independently verified immutable product input binding unavailable")
+        owned.validate_context(context, timeout=lambda: functional_time_remaining(started))
         cloud_dev.check_source(**source)
     execution_scope = scope
+    if scope == "owned-product" and updater_observations is None:
+        updater_observations = []
     diagnostic = diagnostic_state() if diagnostic is None else diagnostic
     def budget(cap=30):
         left = functional_time_remaining(started) - 30  # cleanup/report reserve
@@ -1211,7 +1234,7 @@ def functional_native_flow(context: dict, packed: dict, root: Path, source: dict
     watcher_failure = []
     active_install, active_role, old_gui = None, None, None
     phase = "baseline_for_shipping" if execution_scope == "shipping-observation" else "candidate_first_install"
-    updater_pid, updater_deadline = None, None
+    updater_pid, updater_deadline, transition_old_pid = None, None, None
     server = None
 
     def state(row):
@@ -1418,7 +1441,32 @@ def functional_native_flow(context: dict, packed: dict, root: Path, source: dict
                     startups.pop(hwnd, None)
                     logins.pop(hwnd, None)
                     del owners[hwnd]
+            if updater_windows:
+                # Official apply waits for the old GUI before showing progress,
+                # then closes progress before restarting the replacement.
+                old = transition_old_pid
+                if old is None or not state(rows[old])["exited"] or state(rows[old])["exit_code"] != 0 or len(updater_windows) != 1:
+                    raise RuntimeError("Updater progress before exact old GUI terminal or multiple roots")
+                owners.update(updater_windows)
             owned.target_policy(current, owners, rows)
+            for hwnd, owner_row in updater_windows.items():
+                row = rows[owner_row["pid"]]
+                try:
+                    measured = owned_driver.bind(hwnd, owner_row["pid"], (row["created"], row["path"]), row["proof"],
+                        row["binding"], checks, product_role="updater-progress", deadline=updater_deadline)
+                except Exception:
+                    stages["updater_progress"] = "blocked"
+                    raise
+                if any(state(item)["exited"] is False for item in rows.values()
+                       if item["path"].name == "CostFlow.exe"):
+                    raise RuntimeError("Automatic restart overlapped visible updater progress")
+                observation = {"window_identity_sha256": hashlib.sha256(json.dumps(measured).encode()).hexdigest(),
+                    "class_sha256": measured[2], "control_type_id": 50032,
+                    "is_dialog": None, "is_modal": None, "window_pattern": True}
+                if observation not in updater_observations:
+                    if len(updater_observations) >= 64:
+                        raise RuntimeError("Bounded updater observation cap")
+                    updater_observations.append(observation)
             for hwnd, owner_row in startups.items():
                 if time.monotonic() >= owner_row["deadline"]:
                     raise RuntimeError("Read-only native startup wait exhausted")
@@ -1581,6 +1629,7 @@ def functional_native_flow(context: dict, packed: dict, root: Path, source: dict
         baseline_gui = install("baseline")
         with lock:
             old_gui = baseline_gui[0]
+        transition_old_pid = old_gui.pid
         stages["baseline_for_shipping"] = "passed"
         image = installed("baseline")
         proof = next(row for row in templates["baseline"] if row["path"] == "CostFlow.exe")
@@ -1745,13 +1794,14 @@ def functional_native_flow(context: dict, packed: dict, root: Path, source: dict
 
 
 def run_payload_functional(binding: dict, archive: Path, baseline_setup: Path, baseline_full: Path,
-                           output: str, source: dict, confirmation: str, batch_started_utc: str, *, scope="full") -> dict:
+                           output: str, source: dict, confirmation: str, batch_started_utc: str, *, scope="full", signed_input=None) -> dict:
     """One explicit fresh Signing QA job; binaries stay on its ephemeral runner."""
-    if (scope not in {"full", "shipping-observation"} or confirmation != PAYLOAD_QA_CONFIRM or sys.platform != "win32"
+    repository = "justintanghx/CostFlow" if scope == "owned-product" else "justintanghx/CostFlow-Signing"
+    if (scope not in {"full", "shipping-observation", "owned-product"} or confirmation != PAYLOAD_QA_CONFIRM or sys.platform != "win32"
             or os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("RUNNER_OS") != "Windows"
             or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted"
             or os.environ.get("GITHUB_RUN_ATTEMPT") != "1"
-            or os.environ.get("GITHUB_REPOSITORY") != "justintanghx/CostFlow-Signing"
+            or os.environ.get("GITHUB_REPOSITORY") != repository
             or os.environ.get("QT_QPA_PLATFORM", "").casefold() in {"offscreen", "minimal"}):
         raise RuntimeError("One isolated native hosted Signing QA job required")
     beginning = datetime.fromisoformat(batch_started_utc.replace("Z", "+00:00"))
@@ -1761,6 +1811,16 @@ def run_payload_functional(binding: dict, archive: Path, baseline_setup: Path, b
     if not 0 <= elapsed < 1170:
         raise RuntimeError("Original 20-minute job budget unavailable")
     started = time.monotonic() - elapsed
+    if (scope == "owned-product") != (signed_input is not None):
+        raise RuntimeError("Owned product requires authenticated signed input")
+    if signed_input is not None:
+        from scripts import cloud_windows_owned_product as owned
+
+        verified = owned.read_input_binding(signed_input["path"], signed_input["sha256"], signed_input["controls_source"],
+                                            timeout=lambda: functional_time_remaining(started))
+        if verified != signed_input or binding != verified["binding"]:
+            raise RuntimeError("Authenticated owned binding unavailable")
+        owned.require("controls-rejected", source == verified["controls_source"])
     clear_functional_download_credentials()
     cloud_dev.check_source(**source)
     target = Path(output).absolute()
@@ -1780,16 +1840,21 @@ def run_payload_functional(binding: dict, archive: Path, baseline_setup: Path, b
     bindings = {"owner_binding_sha256": PAYLOAD_QA_BINDING_SHA256,
                 "manifest_sha256": PAYLOAD_QA_RECEIPTS["unsigned-manifest.json"][1],
                 "receipt_aggregate_sha256": binding["success_receipts_canonical_sha256"]}
+    if signed_input is not None:
+        bindings.update(owner_binding_sha256=signed_input["sha256"], manifest_sha256=binding["receipt_index"]["unsigned-manifest.json"]["sha256"])
     try:
         stages["owner_binding"] = "passed"
         active = "payload_readback"
-        context = prepare_payload_context(binding, archive, root / "intake", baseline_setup, baseline_full, started=started)
+        context = prepare_payload_context(binding, archive, root / "intake", baseline_setup, baseline_full, started=started,
+                                          **({} if signed_input is None else {"signed_input": signed_input}))
         if functional_time_remaining(started) < 60:
             raise RuntimeError("Signature/readback budget unavailable")
         image = context["payload"] / "CostFlow.exe"
         observe_functional_pe(image, binding["signed_executable"], SIGNER, bind_owner_certificate=True, readings=readings,
                               timeout=lambda: functional_time_remaining(started) - 30)
         stages[active] = "passed"
+        if scope == "owned-product":
+            bindings = context["bindings"]
         active = "pack_readback"
         from scripts import cloud_velopack_fixture as packer
 
@@ -1805,6 +1870,8 @@ def run_payload_functional(binding: dict, archive: Path, baseline_setup: Path, b
     try:
         cloud_dev.check_source(**source)
         functional_time_remaining(started)
+        if scope == "owned-product" and datetime.now(UTC) >= datetime.fromisoformat(binding["artifact"]["expiry_utc"].replace("Z", "+00:00")):
+            raise RuntimeError("Product input expired before cleanup terminal")
     except Exception:
         stages["cleanup"] = "failed"
         diagnostic["cleanup_failures"] += 1
@@ -1812,6 +1879,9 @@ def run_payload_functional(binding: dict, archive: Path, baseline_setup: Path, b
     passed = scope == "full" and all(stages[name] == "passed" for name in ("payload_readback", "pack_readback", "candidate_first_install",
         "ordinary_setup_upgrade", "login_update_preflight", "shipping_update_now",
         "automatic_restart", "second_cold_gui", "profile_preserved", "cleanup"))
+    if scope == "owned-product":
+        passed = (all(state == "passed" for state in stages.values()) and diagnostic["owned_cleanup_completed"] is True
+                  and diagnostic["cleanup_failures"] == 0 and diagnostic["forced_owned_stops"] == 0)
     summary = write_functional_summary(report_directory / "summary.json", source, bindings, stages, readings,
         updater_observations=updater_observations, scope=scope, diagnostic=diagnostic, functional_passed=passed)
     return {"passed": passed, "scope": scope, "summary": summary, "stages": stages, "release_qualified": False,
@@ -2163,7 +2233,7 @@ def main() -> int:
     parser.add_argument("--source-commit")
     parser.add_argument("--source-tree")
     parser.add_argument("--batch-started-utc")
-    parser.add_argument("--payload-scope", choices=("full", "shipping-observation"), default="full")
+    parser.add_argument("--payload-scope", choices=("full", "shipping-observation", "owned-product"), default="full")
     parser.add_argument("--check-observed-summary", type=Path)
     parser.add_argument("--check-safe-summary", type=Path)
     parser.add_argument("--summary-sha256")
@@ -2172,7 +2242,15 @@ def main() -> int:
     cloud_dev.check_python()
     cloud_dev.check_locks()
     if args.profile == "payload-247":
-        binding = payload_qa_binding(args.freeze, args.freeze_sha256)
+        signed_input = None
+        if args.payload_scope == "owned-product":
+            from scripts import cloud_windows_owned_product as owned
+
+            signed_input = owned.read_input_binding(args.freeze, args.freeze_sha256,
+                {"commit": args.source_commit, "tree": args.source_tree})
+            binding = signed_input["binding"]
+        else:
+            binding = payload_qa_binding(args.freeze, args.freeze_sha256)
         if args.check_safe_summary:
             if args.apply or args.check_observed_summary or args.source_commit is None or args.source_tree is None:
                 raise RuntimeError("Readonly public summary check requires exact source")
@@ -2196,7 +2274,7 @@ def main() -> int:
             raise RuntimeError("Exact downloaded inputs, controls source and original job clock required")
         result = run_payload_functional(binding, args.signed_archive, args.baseline_setup, args.baseline_full,
             args.output, {"commit": args.source_commit, "tree": args.source_tree}, args.confirm, args.batch_started_utc,
-            scope=args.payload_scope)
+            scope=args.payload_scope, **({} if signed_input is None else {"signed_input": signed_input}))
         print(json.dumps(result))
         return 0 if result["passed"] else 1
     if args.payload_scope != "full":
@@ -2220,5 +2298,10 @@ if __name__ == "__main__":
     try:
         raise SystemExit(main())
     except (RuntimeError, ValueError, OSError) as exc:
-        print(f"Acceptance blocked: {type(exc).__name__}", file=sys.stderr)
+        from scripts.cloud_windows_owned_product import capability, input_failure_code
+
+        if isinstance(exc, capability.Refusal):
+            print(json.dumps({"acceptance": "blocked", "failure_code": input_failure_code(exc)}), file=sys.stderr)
+        else:
+            print(f"Acceptance blocked: {type(exc).__name__}", file=sys.stderr)
         raise SystemExit(2) from None

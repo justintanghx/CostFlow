@@ -709,12 +709,13 @@ def vp_spawn_apply(
     ``os._exit(0)`` 立刻把窗口杀掉, 而 Update.exe 解压换码那 ~13 秒屏幕上没有任何窗口。
     修法 = 让调用方 (main_window.on_finished) 控制退出时机: 复用本就在屏的下载进度框
     (改文案"正在安装更新…"+不确定转圈), 再 spawn 本函数, 再延迟几秒 os._exit, 让 Velopack
-    自己的进度窗在我们退出前就画到屏上。
+    自己的进度窗在原进程退出、开始 apply 后显示。等待期间仍依赖应用自有下载进度框。
 
     ★``wait_pid`` 是关键原语 (Velopack 1.2.0 ``Update.exe apply --waitPid <PID>`` 实测支持):
-    传入则 Update.exe **先把进度窗画到屏上, 然后等该 PID 退出, 才去换 current/**。于是顺序
-    天然保证 —— 窗先出现 → 我们再 os._exit → 它才动文件锁。这正是 Velopack SDK 内部
-    ``ApplyUpdatesAndRestart`` 同款做法, 既解决文件锁 (运行中的 exe 锁住 current/) 又消除空窗。
+    固定 Velopack 源 f2edcbcafb81da5b3c884aaea330e225ad91d8b6 的 apply.rs 先
+    ``operation_wait``，等待该 PID 退出后才调用 apply_windows_impl 并创建进度窗；
+    apply 完成关闭进度窗，再 restart。它解决运行中 exe 的文件锁；进度 UI 创建失败可
+    回退 NoopProgressReporter，不能据此保证等待期间已有原生进度窗。
 
     ★``silent`` 默认 False: 不加 --silent → Velopack 显示自带 apply 进度窗 (盖住换码 13 秒)。
 

@@ -6834,8 +6834,8 @@ _Velopack 桥接层 — 把 vpk CLI + Update.exe 包装成 CostFlow 用得舒服
 | function | `_reconstructed_asset_matches `(private)`` | 558 | A rebuilt ZIP may differ only in its non-content container metadata. |
 | function | `vp_download` | 575 | 下载 latest nupkg 到 ``output_dir``, 返回下好的 nupkg 路径. |
 | function | `vp_spawn_apply` | 698 | copy nupkg 到 install\packages\, spawn Update.exe apply。**只 spawn, 不 os._exit**。 |
-| function | `vp_apply_and_restart` | 778 | 兼容包装: spawn Update.exe apply (--waitPid 自身) 后立即 os._exit(0)。 |
-| function | `velopack_status_str` | 809 | 给 _write_boot_log() 用. 返回简短状态字符串. 永不抛. |
+| function | `vp_apply_and_restart` | 779 | 兼容包装: spawn Update.exe apply (--waitPid 自身) 后立即 os._exit(0)。 |
+| function | `velopack_status_str` | 810 | 给 _write_boot_log() 用. 返回简短状态字符串. 永不抛. |
 
 ### `costflow/services/vendor_scope_import.py`
 

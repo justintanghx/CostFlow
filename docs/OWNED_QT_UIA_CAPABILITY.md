@@ -135,15 +135,17 @@ This preparation does not repeat that run.
 The product candidate remains 2.4.7-rc.1, commit
 `90d14165ca0aafc156b0bcae61abe34287daea6b`, tree
 `8cdbb2e4ddd1a68805b6fed635939a63f0b4f6c7`. The existing
-`functional_native_flow` has an explicit programmatic `owned-product` scope;
-the historical `full` and `shipping-observation` entrypoints retain their
-contracts. The old acquisition CLI does not enable this new scope.
+`functional_native_flow` and the normal `cloud_windows_acceptance.py --profile
+payload-247 --payload-scope owned-product` CLI route this explicit scope. The
+historical `full` and `shipping-observation` entrypoints retain their contracts.
+Preparation does not execute a product; `--apply` additionally requires the
+original confirmation, one hosted Windows attempt and unchanged batch clock.
 
 The small `cloud_windows_owned_product.py` adapter reuses the fixed winapp 0.7.0
 CLI and held-process machinery. Every read/action identifies an already bound
 PID/HWND and unique runtime control, with image/tool hashes and native creation
 time reread. A separate `costflow.bound_product_target.v1` child receipt binds
-the exact source, target and `login` or `splash` role. A known login may be its
+the exact source, target and `login`, `splash` or read-only `updater-progress` role. A known login may be its
 source-defined dialog; unknown root properties, extra owned roots and foreign
 target-linked windows still refuse. Splash roots must satisfy the existing
 shipping-splash class and nonmodal facts. There is no fixture-root or DPAPI
@@ -173,20 +175,94 @@ cleanup failure or forced stop. Formal trust and public release qualification
 remain false. A CLI receipt without application effect, reused PID, ambiguous
 control, missing restart or forced cleanup cannot satisfy that contract.
 
-This source is deliberately preparation-only. `PRODUCT_INPUT_BINDING_SHA256`
-is unset, so self-asserted candidate/version/expiry fields cannot start any
-native product. Activation requires a separately verified, newly valid immutable
-source-to-signed-input binding and corresponding strict intake preparation;
-there is no caller boolean override. The historical intake still binds its old
-product source and expired Signing material, and its normalized-source contract
-is not silently repurposed for this candidate. Assets expired at
-2026-10-07 10:28:57 UTC are unusable.
+The minimal compatible intake reuses the reviewed immutable binding metadata,
+existing thirteen Signing receipt schemas and existing PE signature verifier.
+It adds no detached JSON CMS, signing service or certificate purpose. The old
+binding remains unchanged and unusable: it identifies a different product source
+and assets expired at 2026-10-07 10:28:57 UTC.
 
-The fixed updater source permits a visible progress surface, but no complete
-reviewed target/control contract for that surface is available here. Such an
-unknown visible updater window continues to block rather than being exempted.
-That exact contract is an additional activation prerequisite. Offline tests use
-actual Python child/JSON and CLI transport with synthetic lower Win32/COM facts,
-modeled matrix lifecycle and QtTest product logic; none constitutes a real
-Windows product, signature-trust or business pass. No new workflow, campaign,
-Signing input, artifact acquisition or external product run is provided.
+The required trusted input is the fixed job configuration in the registered
+`.github/workflows/native-windows-capability.yml`, read as raw local Git bytes at
+`GITHUB_WORKFLOW_SHA`. The hosted repository, exact preparation branch, manual
+owner/triggering actor, first attempt, workflow ref and SHA relationship must
+match. The job must contain literal `FROZEN_SOURCE_SHA`, `FROZEN_SOURCE_TREE`,
+`FROZEN_OWNED_BINDING_BYTES`, `FROZEN_OWNED_BINDING_SHA256` and
+`FROZEN_OWNED_UPDATER_PROOF_SHA256`. These must be independently reviewed and
+frozen configuration, never dispatch inputs or CLI claims. The current workflow
+has no such configuration and still runs only the independent capability entry;
+it is not a configured product execution workflow. The product job also needs
+PyYAML from the existing `requirements/cloud-dev.lock`; the minimal capability
+venv contains only the build/Qt/psutil closure and does not supply it. No lock or
+service dependency is changed here. Its immutable Git object
+must be made available by a separately reviewed checkout, without lazy fetch.
+
+The only manifest path is `scripts/cloud_windows_owned_product_input.json`;
+its raw byte length/hash and Git blob must equal those controls. The strict
+reviewed projection uses `costflow.immutable_signed_directory_payload_qa_binding.v1`
+with exact source/artifact/transport/request, thirteen indexed raw receipt hashes,
+full payload inventory, sole CostFlow.exe signing target and false qualification
+flags. The artifact identifies repository/run/attempt/Signing source/controller/
+workflow and unexpired retention. The controls reviewer must independently verify
+these factual metadata and original hashes through the authorized read route.
+This projection is not a new Signing producer output or a digitally signed JSON.
+Normalized input alone uses the producer's exact commit/tree source projection;
+readback, unsigned manifest, request policy and result retain the full source.
+Both ZIP identities, exact safe membership, all receipt/cross hashes and every
+extracted byte are checked before code execution. Intake derives product source,
+binding SHA and expiry; the caller cannot self-assert a context or choose an
+arbitrary clean controls commit/hash.
+
+A separate required source-proof blob is fixed at
+`scripts/cloud_windows_owned_updater_source.json`, with its original hash frozen
+in the same controls. Its exact fields are `image`, `build`, `package_title` and
+`provenance_evidence_sha256`. It must independently establish that the pinned
+baseline Update.exe corresponds to the reviewed Velopack/xdialog contract; a
+new vpk version or signature alone does not establish that mapping. No real new
+proof is present. Both input paths enforce LF checkout and are reread against
+raw Git blobs; downloaded receipts are never normalized. Missing controls,
+invalid controls/input, missing/rejected updater source and timeout have fixed
+public refusal codes; unclassified exceptions become `operation-failed`.
+
+The read-only progress classifier follows Velopack 1.2.0 commit
+`f2edcbcafb81da5b3c884aaea330e225ad91d8b6` and xdialog 2.1.1 commit
+`06a82f95bfdbee7aa9dfc05c0afbd8aa75d86539` (crate checksum
+`2941029663fdd04046475aa22e0ab611c58453429e12927a8432f2a87b303b3b`).
+[`apply.rs`](https://github.com/velopack/velopack/blob/f2edcbcafb81da5b3c884aaea330e225ad91d8b6/src/bins/src/commands/apply.rs)
+waits for the old GUI before
+[`apply_windows_impl.rs`](https://github.com/velopack/velopack/blob/f2edcbcafb81da5b3c884aaea330e225ad91d8b6/src/bins/src/commands/apply_windows_impl.rs)
+shows progress, changes percentage to indeterminate, closes progress and restarts.
+[`xdialog taskdialog.rs`](https://github.com/velopack/xdialog/blob/06a82f95bfdbee7aa9dfc05c0afbd8aa75d86539/src/backends/win32/taskdialog.rs)
+uses a separate TaskDialog thread, null parent and no custom buttons.
+[Microsoft TASKDIALOGCONFIG](https://learn.microsoft.com/en-us/windows/win32/api/commctrl/ns-commctrl-taskdialogconfig)
+defines the default OK button when both button sets are empty.
+
+A visible progress root must belong to the exact held, hash-bound Update.exe,
+with matching creation/ancestry/HWND and one target root, complete bounded UIA
+body, one progress control and only the native default IDOK button. That button
+is never invoked, clicked or closed. Text is checked only after measuring OS
+locale en-US and binding packageTitle CostFlow and candidate version; CostFlow's
+ui.language is not OS locale. No Windows UIA class/name is asserted from source.
+Other visible locales or unknown dialogs/controls/properties still refuse.
+Percentage, marquee and geometry have no fixed-equality predicates. The old GUI
+must naturally exit 0 before progress; any live owned CostFlow generation while
+progress remains visible refuses, including updater grandchildren.
+
+The locked locale reporter may use NoopProgressReporter if UI creation fails.
+A transient or absent progress UI can satisfy the updater lifecycle stage only
+with exact replacement inventory, updater natural exit 0 and correct automatic
+restart proved. `updater_progress_ui_observed=false` and `not-observed` then
+remain explicit; this does not claim progress UI was tested. An observed unknown
+dialog never receives that exception. v2 summary/checker uses the exact owned
+producer projection, including all fourteen stages and natural cleanup.
+
+Offline composition retains the actual CLI, intake, packing/readback validators,
+OwnedProductUIA, Python observer/CLI subprocesses, JSON consumers, InvokePattern
+contract, native close logic and v2 total result. Only lower Windows/COM/PE facts,
+process lifetimes and tiny synthetic transport/tool bytes stand in on Linux.
+They prove code contract reachability and refusals, not official tool execution,
+Windows product installation/upgrade, DPAPI, public/native trust or business
+acceptance. The separate capability success retains its original scope. Real
+execution still needs reviewed fresh product Signing assets, trusted controls,
+actual updater source provenance, an approved product workflow setup and separate
+run approval. This preparation changes no workflow and performs no asset
+acquisition, Signing, Actions or product execution.

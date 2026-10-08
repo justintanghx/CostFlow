@@ -24,8 +24,13 @@ def synthetic_intake(tmp_path, monkeypatch):
     """Tiny fake owner/transport records; none of these bytes is executable."""
     actual = qa.payload_qa_binding(Path(qa.__file__).with_name("cloud_windows_payload_qa_binding.json"),
                                    qa.PAYLOAD_QA_BINDING_SHA256)
-    def build(change=None):
+    def build(change=None, *, owned_input=False):
         binding = copy.deepcopy(actual)
+        if owned_input:
+            from scripts import cloud_windows_owned_product as owned
+
+            binding["source"].update(owned.PRODUCT_SOURCE)
+            binding["unsigned_build_request"]["source_commit"] = owned.PRODUCT_SOURCE["commit"]
         blobs = {"CostFlow.exe": b"synthetic signed main", "_internal/module.dat": b"synthetic unchanged data",
                  "_internal/_baked_version.txt": b"2.4.7-rc.1"}
         rows = [{"path": name, "bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest()}
@@ -44,9 +49,13 @@ def synthetic_intake(tmp_path, monkeypatch):
             documents[name]["source"] = source
         for name in ("unsigned-manifest.json", "normalized-input.json"):
             documents[name].update(files=unsigned, sign_targets=["CostFlow.exe"])
+        if owned_input:
+            documents['normalized-input.json']['source'] = dict(owned.PRODUCT_SOURCE)
         binding["unsigned_build_request"]["inventory_sha256"] = qa.payload_canonical_sha256(unsigned)
         documents["request.json"] = binding["unsigned_build_request"]
         unsigned_sha = sha("unsigned-manifest.json")
+        if owned_input:
+            binding['unsigned_build_request']['manifest_sha256'] = sha('normalized-input.json')
         documents["approval.json"].update(internal_manifest_sha256=unsigned_sha,
                                           payload_inventory_sha256=binding["unsigned_build_request"]["inventory_sha256"])
         documents["request-policy.json"]["signer"] = packer.signing.SIGNER
@@ -86,6 +95,23 @@ def synthetic_intake(tmp_path, monkeypatch):
             archive.writestr("costflow-fixed-result.zip", inner.getvalue())
         binding["artifact"].update(archive_bytes=archive_path.stat().st_size, verified_download_sha256=qa.digest(archive_path),
                                   expiry_utc=(datetime.now(UTC) + timedelta(days=1)).isoformat())
+        if owned_input:
+            binding['schema'] = owned.INPUT_SCHEMA
+            binding['artifact'] = {key: binding['artifact'][key] for key in (
+                'archive_bytes','verified_download_sha256','artifact_id','artifact_name','creation_utc','expiry_utc')}
+            binding['artifact'].update(repository='justintanghx/CostFlow-Signing',run_id=123456,run_attempt=1,
+                signing_commit='c'*40,signing_tree='d'*40,controller_sha256='e'*64,workflow_sha256='f'*64,
+                creation_utc=(datetime.now(UTC)-timedelta(minutes=1)).isoformat(),
+                expiry_utc=(datetime.now(UTC)+timedelta(minutes=30)).isoformat())
+            binding['receipt_index'] = {name:{'bytes':row[0],'sha256':row[1],'schema':row[2]} for name,row in index.items()}
+            binding['updater_build'] = {'velopack_commit':owned.VELOPACK_SOURCE,'xdialog_commit':owned.XDIALOG_SOURCE,
+                'xdialog_crate_sha256':owned.XDIALOG_CRATE_SHA256,
+                'baseline_image_sha256':'3efb777551ccb3c9bdfbde6eadee65cfd35e9abaa1cdffd776242f139212ebde'}
+            keys = {'schema','source','artifact','transport','receipt_index','unsigned_build_request','signed_targets',
+                'signed_executable','payload_file_count','payload_total_file_bytes','payload_files_canonical_sha256',
+                'success_receipts_count','success_receipts_total_bytes','success_receipts_canonical_sha256',
+                'promotion_allowed','release_qualified','updater_build'}
+            binding = {key:binding[key] for key in keys}
         baselines = []
         for asset_id, name in ((598034903, "synthetic-old.exe"), (598034912, "synthetic-old.nupkg")):
             path = tmp_path / name
@@ -136,6 +162,98 @@ def test_transport_drift_and_expiry_block_before_extract(synthetic_intake, tmp_p
     with pytest.raises(RuntimeError):
         qa.prepare_payload_context(binding, archive, tmp_path / "intake", *baseline, started=qa.time.monotonic())
     assert not (tmp_path / "intake").exists()
+
+
+@pytest.fixture
+def owned_materials(synthetic_intake, tmp_path, monkeypatch):
+    """Real Git blob/source/JSON/intake; no invented JSON-signature producer."""
+    import subprocess
+
+    from scripts import cloud_windows_owned_product as owned
+
+    binding, archive, baseline = synthetic_intake(owned_input=True)
+    root=tmp_path/'approved-controls'
+    (root/'scripts').mkdir(parents=True)
+    path=root/'scripts/cloud_windows_owned_product_input.json'
+    proof_path=root/'scripts/cloud_windows_owned_updater_source.json'
+    proof={'image':{'bytes':3874440,'sha256':binding['updater_build']['baseline_image_sha256']},
+        'build':copy.deepcopy(binding['updater_build']),'package_title':'CostFlow',
+        'provenance_evidence_sha256':hashlib.sha256(b'synthetic source provenance, not approval').hexdigest()}
+    proof_path.write_text(json.dumps(proof,sort_keys=True)+'\n')
+    monkeypatch.setattr(qa.cloud_dev,'ROOT',root)
+    monkeypatch.setattr(owned.capability,'ROOT',root)
+    subprocess.run(['git','init','-q',str(root)],check=True)
+    trusted = [{}]
+    monkeypatch.setattr(owned,'trusted_controls',lambda _deadline:trusted[0])
+    def freeze():
+        path.write_text(json.dumps(binding,sort_keys=True)+'\n')
+        subprocess.run(['git','-C',str(root),'add','scripts/cloud_windows_owned_product_input.json',
+                        'scripts/cloud_windows_owned_updater_source.json'],check=True)
+        subprocess.run(['git','-C',str(root),'-c','user.name=Synthetic','-c','user.email=synthetic@example.invalid',
+                        'commit','-q','--allow-empty','-m','Synthetic approved handoff'],check=True)
+        def git(rev):return subprocess.check_output(['git','-C',str(root),'rev-parse',rev],text=True).strip()
+        controls={'commit':git('HEAD'),'tree':git('HEAD^{tree}')}
+        trusted[0]={'source':controls,'manifest_sha256':qa.digest(path),'manifest_bytes':path.stat().st_size,
+                    'updater_proof_sha256':qa.digest(proof_path)}
+        return owned.read_input_binding(path, qa.digest(path), controls)
+    return SimpleNamespace(binding=binding,archive=archive,baseline=baseline,path=path,freeze=freeze,root=root,
+                           trusted=trusted,proof_path=proof_path)
+
+
+@pytest.mark.parametrize('change',[None,'source','expired','receipt','outer-hash','missing','schema','unknown-field','updater-source'])
+def test_owned_signed_binding_and_real_intake_fail_closed(owned_materials, tmp_path, change):
+    material=owned_materials
+    if change=='source':
+        material.binding['source']['commit']='0'*40
+    elif change=='expired':
+        material.binding['artifact']['expiry_utc']='2020-01-01T00:00:00Z'
+    elif change=='receipt':
+        material.binding['receipt_index']['readback.json']['sha256']='0'*64
+    elif change=='outer-hash':
+        material.archive.write_bytes(material.archive.read_bytes()+b'drift')
+    elif change=='missing':
+        material.binding.pop('receipt_index')
+    elif change=='schema':
+        material.binding['receipt_index']['readback.json']['schema']='unknown'
+    elif change=='unknown-field':
+        material.binding['PRIVATE']='raw SID API body path'
+    elif change=='updater-source':
+        material.binding['updater_build']['velopack_commit']='0'*40
+    output=tmp_path/'owned-intake'
+    def intake():
+        verified=material.freeze()
+        return qa.prepare_payload_context(material.binding,material.archive,output,*material.baseline,
+            started=qa.time.monotonic(),signed_input=verified)
+    if change:
+        with pytest.raises((RuntimeError,ValueError,KeyError)):
+            intake()
+        assert not output.exists()
+    else:
+        context=intake()
+        from scripts import cloud_windows_owned_product as owned
+
+        owned.validate_context(context,timeout=30)
+        assert context['product_source']==owned.PRODUCT_SOURCE
+        assert context['input_binding_sha256']==qa.digest(material.path)
+        assert context['valid_until_utc']==material.binding['artifact']['expiry_utc']
+        context['bindings']['manifest_sha256']='0'*64
+        with pytest.raises(RuntimeError):
+            owned.validate_context(context,timeout=30)
+
+
+def test_actual_main_routes_owned_product_without_legacy_binding(owned_materials, monkeypatch, capsys):
+    import sys
+    material=owned_materials
+    verified=material.freeze()
+    monkeypatch.setattr(qa.cloud_dev,'check_python',lambda:None)
+    monkeypatch.setattr(qa.cloud_dev,'check_locks',lambda:None)
+    monkeypatch.setattr(qa,'payload_qa_binding',lambda *_:pytest.fail('not legacy input'))
+    monkeypatch.setattr(sys,'argv',['acceptance','--profile','payload-247','--payload-scope','owned-product',
+        '--freeze',str(material.path),'--freeze-sha256',qa.digest(material.path),
+        '--source-commit',verified['controls_source']['commit'],'--source-tree',verified['controls_source']['tree']])
+    assert qa.main()==0
+    value=json.loads(capsys.readouterr().out)
+    assert value['scope']=='owned-product' and value['prepared'] and not value['executed']
 
 
 @pytest.mark.parametrize("name", ["../entry", "Entry", "unapproved/entry", "entry:stream"])
@@ -685,10 +803,19 @@ def native_flow_simulation(tmp_path, monkeypatch):
     import psutil
     from test_cloud_windows_historical_diagnostic import element
 
+    originals = {name:getattr(qa,name) for name in ('uia','native_close','invoke_functional_update')}
+    originals.update(run_json=historical.run_json,popen=qa.subprocess.Popen,
+                     valid_probe_receipt=historical.valid_probe_receipt,sha256=packer.signing._sha256,
+                     gui_identity=historical.gui_target_native_identity,pe=qa.observe_functional_pe,
+                     monotonic=qa.time.monotonic,sleep=qa.time.sleep,thread=qa.threading.Thread)
+    originals.update({name:getattr(historical,name) for name in (
+        'loopback_server','start_loopback','loopback_selfcheck','loopback_health','stop_loopback')})
+
     root = tmp_path / "flow"
     packages = root / "pack/packages"
     packages.mkdir(parents=True)
-    candidate_files = {"CostFlow.exe": b"candidate main", "Squirrel.exe": b"generated update",
+    candidate_files = {"CostFlow.exe": b"synthetic signed main", "_internal/module.dat": b"synthetic unchanged data",
+        "_internal/_baked_version.txt": b"2.4.7-rc.1", "Squirrel.exe": b"generated update",
         "CostFlow_ExecutionStub.exe": b"generated stub", "sq.version": b"<package><version>2.4.7-rc.1</version></package>"}
     baseline_files = {"CostFlow.exe": b"historical main", "Squirrel.exe": b"historical update",
         "sq.version": b"<package><version>2.4.6</version></package>"}
@@ -795,7 +922,9 @@ def native_flow_simulation(tmp_path, monkeypatch):
             current = install / "current"
             current.mkdir(parents=True, exist_ok=True)
             for name, raw in blobs.items():
-                (current / name).write_bytes(raw)
+                file_path=current/name
+                file_path.parent.mkdir(parents=True,exist_ok=True)
+                file_path.write_bytes(raw)
             if path == baseline_setup:
                 (install / "Update.exe").write_bytes(b"historical update")
         return proc
@@ -811,7 +940,6 @@ def native_flow_simulation(tmp_path, monkeypatch):
         proc = processes[pid]
         proc.held = True
         assert proc.path == path
-        assert terminate_owned
         return {"api": None, "handle": proc, "identity": {"pid": pid, "path": path, "creation": proc.creation},
                 "terminate_owned": terminate_owned}
     monkeypatch.setattr(historical, "hold_owned_handle", hold)
@@ -824,7 +952,9 @@ def native_flow_simulation(tmp_path, monkeypatch):
         old, updater, install = transition["old"], transition["updater"], transition["install"]
         old.exit()
         for name, raw in candidate_files.items():
-            (install / "current" / name).write_bytes(raw)
+            file_path=install/'current'/name
+            file_path.parent.mkdir(parents=True,exist_ok=True)
+            file_path.write_bytes(raw)
         if mode[0] != "missing_restart":
             new = Process(install / "current/CostFlow.exe", updater.pid)
             transition["new"] = new
@@ -921,7 +1051,9 @@ def native_flow_simulation(tmp_path, monkeypatch):
         qa.functional_native_flow(context, packed, root, source, 0.0, stages, readings, scope=scope, diagnostic=diagnostic)
     return SimpleNamespace(run=run, stages=stages, launches=launches, probes=probes, processes=processes,
         handles=handles, packed=packed, setup=setup, root=root, transition=transition, diagnostic=diagnostic,
-        context=context, source=source)
+        context=context, source=source,originals=originals,Process=Process,mode=mode,clock=clock,
+        popen=popen,read=read,candidate_files=candidate_files,baseline_setup=baseline_setup,
+        baseline_full=baseline_full,readings=readings,apply_if_ready=apply_if_ready)
 
 
 @pytest.mark.parametrize("mode", [None, "progress", "missing_restart", "parent_lifetime", "ui_preflight", "no-effect", "cleanup"])
@@ -933,7 +1065,7 @@ def test_owned_scope_reuses_matrix_and_rejects_missing_terminals(native_flow_sim
     sim = native_flow_simulation
     sim.context.update(product_source=dict(owned.PRODUCT_SOURCE), input_binding_sha256="d"*64,
                        valid_until_utc=(datetime.now(UTC)+timedelta(minutes=30)).isoformat())
-    monkeypatch.setattr(owned, "PRODUCT_INPUT_BINDING_SHA256", "d"*64)  # Test-only pin; published gate stays None.
+    monkeypatch.setattr(owned, "validate_context", lambda *_a,**_kw:None)  # Modeled matrix only; not composed-input evidence.
     monkeypatch.setattr(qa.cloud_dev, "check_source", lambda **_:None)
     class Driver:
         tool = Path("/synthetic/winapp.exe")

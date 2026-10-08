@@ -1034,7 +1034,7 @@ def run_json(*args: str, timeout: int = 30, role: str = "uia", gui_target=None, 
     if gui_target is not None and (role != "observation" or not valid_gui_target(gui_target)):
         raise ValueError("Exact read-only GUI target required")
     if product_role is not None and (gui_target is None or type(product_role) is not str
-                                    or product_role not in {"login", "splash"}):
+                                    or product_role not in {"login", "splash", "updater-progress"}):
         raise ValueError("Exact owned product role required")
     if role not in {"probe", "uia", "observation", "root"} or type(timeout) is not int or not 1 <= timeout <= 120:
         raise ValueError("Bounded historical child role and timeout required")
@@ -1780,7 +1780,7 @@ def observation_process(args, metadata: dict, outgoing, errors, *, gui_target=No
                 raise ValueError("Exact direct GUI target required")
             request = {"source": {"commit": args[-3], "tree": args[-1]}, "target": gui_target}
             if product_role is not None:
-                observer_require("snapshot.json.envelope", product_role in {"login", "splash"})
+                observer_require("snapshot.json.envelope", product_role in {"login", "splash", "updater-progress"})
                 request["product_role"] = product_role
             env["COSTFLOW_OBSERVER_GUI_TARGET"] = json.dumps(request, sort_keys=True)
         child = observer_call("worker.start", lambda: subprocess.Popen(
@@ -2123,7 +2123,7 @@ def execute_window_observer(source: dict, *, selfcheck: bool = False, direct_bas
             observer_require("snapshot.json.envelope", type(request) is dict
                 and set(request) in ({"source", "target"}, {"source", "target", "product_role"})
                 and ("product_role" not in request or type(request["product_role"]) is str
-                     and request["product_role"] in {"login", "splash"})
+                     and request["product_role"] in {"login", "splash", "updater-progress"})
                 and request["source"] == source and valid_gui_target(request["target"]))
             target = request["target"]
             binding = hold_owned_handle(target["pid"], Path(target["path"]))
@@ -3705,7 +3705,7 @@ def valid_gui_binding(value, source, target, *, runtime=False):
 
 def valid_product_gui_binding(value, source, target, product_role, *, runtime=False):
     """A separate product receipt; it never substitutes for the Qt fixture root."""
-    if (type(product_role) is not str or product_role not in {"login", "splash"}
+    if (type(product_role) is not str or product_role not in {"login", "splash", "updater-progress"}
             or not valid_gui_target(target) or type(value) is not dict
             or value.get("schema") != "costflow.bound_product_target.v1"
             or value.get("product_role") != product_role):
@@ -3720,7 +3720,7 @@ def valid_product_gui_binding(value, source, target, product_role, *, runtime=Fa
     return (diagnostic["unknown_property_error"] is False and diagnostic["property_errors"] == {}
             and properties["window_pattern"] == "true"
             and all(properties[key] in {"true", "false"} for key in ("is_modal", "is_dialog"))
-            and (product_role == "login" or facts["root_nonmodal"] is True))
+            and (product_role in {"login", "updater-progress"} or facts["root_nonmodal"] is True))
 
 
 def gui_target_native_identity(hwnd, pid, identity, proof, binding, checks):
@@ -3788,16 +3788,22 @@ def bind_gui_target(hwnd, pid, identity, proof, binding, checks, *, deadline=Non
 def bind_product_gui_target(hwnd, pid, identity, proof, binding, checks, *, deadline, product_role):
     if product_role == "login":
         return bind_gui_target(hwnd, pid, identity, proof, binding, checks, deadline=deadline)
-    observer_require("snapshot.json.envelope", product_role == "splash")
+    observer_require("snapshot.json.envelope", product_role in {"splash", "updater-progress"})
     default_desktop(checks)
     context = desktop_context()
     observer_require("owned.handle.binding", context.get("session_query_succeeded") is True
         and context.get("session_id") == local_process_session(pid) == local_process_session(os.getpid())
         and local_session_active(context.get("session_id")) is True and all(context.get(key) is True for key in
         ("station_available", "station_is_winsta0", "thread_desktop_available", "thread_desktop_is_default")))
-    observer_require("owned.handle.binding", window_kind(hwnd, checks) == "shipping-splash")
+    if product_role == "splash":
+        observer_require("owned.handle.binding", window_kind(hwnd, checks) == "shipping-splash")
     before = gui_target_native_identity(hwnd, pid, identity, proof, binding, checks)
-    metadata = passive.native_window(hwnd, deadline=deadline)
+    if product_role == "updater-progress":
+        from scripts import cloud_windows_owned_product as owned
+
+        metadata = owned.progress_root_facts(hwnd, pid, identity, proof, binding, checks, deadline)
+    else:
+        metadata = passive.native_window(hwnd, deadline=deadline)
     uia = metadata.get("uia", {})
     diagnostics = target_nonmodal_diagnostics(uia)
     facts = {"root_read_succeeded": "error" not in metadata and "error" not in uia,
@@ -3806,7 +3812,8 @@ def bind_product_gui_target(hwnd, pid, identity, proof, binding, checks, *, dead
              "root_is_window": uia.get("control_type_id") == 50032,
              "root_nonmodal": diagnostics["root_nonmodal"],
              "root_pid_matches": uia.get("pid") == pid, "root_hwnd_matches": uia.get("native_hwnd") == hwnd}
-    observer_require("owned.handle.binding", all(facts.values()))
+    observer_require("owned.handle.binding", all(value for key, value in facts.items()
+        if key != "root_nonmodal" or product_role == "splash"))
     checks["guard.passive"] = {"conditions": facts, "target_nonmodal_diagnostics": diagnostics}
     observer_require("owned.handle.binding", before == gui_target_native_identity(hwnd, pid, identity, proof, binding, checks))
     default_desktop(checks)

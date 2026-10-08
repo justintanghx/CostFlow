@@ -68,12 +68,28 @@ api.IsWindowVisible=lambda hwnd:True
 api.GetWindowThreadProcessId=hwndpid
 api.GetClassNameW=classname
 api.GetWindowTextW=title
+api.GetDlgItem=lambda hwnd,item:50
+def locale(out,size):out.value='zh-CN' if change=='locale' else 'en-US';return len(out.value)+1
+api.GetUserDefaultLocaleName=locale
 ctypes.WinDLL=lambda *a,**kw:api
+if os.environ.get('COSTFLOW_TEST_PRODUCT_LEGACY')=='1':n.signatures._bound_file=lambda *a:None
 uia={'control_type_id':50032,'window_pattern':True,'is_modal':change=='modal',
  'is_dialog':change=='modal','pid':t['pid']+(change=='uia-pid'),'native_hwnd':t['hwnd'],
  'offscreen':False,'enabled':True,'property_errors':{}}
 if change=='unknown-modal':uia['is_modal']=None
 if change=='property-error':uia['property_errors']={'PRIVATE':{'predicate':'private','message':'SID API body'}}
+if request['product_role']=='updater-progress':
+ uia.update(is_modal=True,is_dialog=True,private_name={'state':'measured','text':'CostFlow Update'})
+ rows=[]
+ for kind,text,handle in [(50020,'Installing Update',0),(50020,'Updating to version 2.4.7-rc.1, please wait...',0),(50012,'',40),(50000,'OK',50)]:
+  rows.append({'properties':{'pid':t['pid'],'native_hwnd':handle,'control_type_id':kind,'is_modal':False,'is_dialog':False,'window_pattern':False},
+   'name':{'state':'measured','text':text},'property_errors':{}})
+ if change=='unknown-button':rows[-1]['name']['text']='Install'
+ if change=='extra-button':rows.append(dict(rows[-1]))
+ if change=='unknown-text':rows[0]['name']['text']='Allow security exception'
+ if change=='no-progress':rows.pop(2)
+ if change=='body-incomplete':rows[0]['property_errors']={'pid':'private API'}
+ uia['body']={'complete':True,'text_complete':True,'input_policy':'no-global-input','warning_text':False,'rows':rows}
 n.passive.native_window=lambda *a,**kw:{'root_owner_hwnd':t['hwnd'],'parent_hwnd':0,'uia':uia}
 try:
  value=n.execute_window_observer(source,direct_baseline=True)
@@ -145,6 +161,24 @@ def test_actual_child_timeout_is_reaped_and_never_accepts_partial_json(product_t
     receipt = caught.value.receipt
     assert receipt['diagnostic_code'] == 'child.timeout'
     assert receipt['child_process']['timed_out'] and receipt['child_process']['worker_reaped']
+
+
+@pytest.mark.parametrize('change',['','locale','unknown-button','extra-button','unknown-text','no-progress','body-incomplete','owner'])
+def test_actual_product_child_progress_role_is_readonly_and_source_exact(product_transport,monkeypatch,change,tmp_path):
+    image=tmp_path/'Update.exe'
+    image.write_bytes(b'synthetic signed baseline updater, not executable')
+    target=product_transport.target
+    target.update(path=str(image),bytes=3874440,sha256='3efb777551ccb3c9bdfbde6eadee65cfd35e9abaa1cdffd776242f139212ebde')
+    original=native.environment
+    monkeypatch.setattr(native,'environment',lambda:{**original(),'COSTFLOW_TEST_PRODUCT_LEGACY':'1'})
+    if change:
+        with pytest.raises(native.HistoricalChildFailure):
+            product_transport.run('updater-progress',change)
+    else:
+        value=product_transport.run('updater-progress')
+        assert native.valid_product_gui_binding(value,SOURCE,target,'updater-progress',runtime=True)
+        assert not value['target_root_facts']['root_nonmodal']
+        assert not any(k in json.dumps(value) for k in ('Installing Update','Updating to version','"body"'))
 
 
 @pytest.fixture
@@ -319,7 +353,7 @@ def test_current_unbound_and_expired_inputs_start_no_native_product(tmp_path, mo
     monkeypatch.setattr(qa.subprocess, "Popen", lambda *_a, **_kw: pytest.fail("no unbound/expired product launch"))
     context = {"version": owned.PRODUCT_VERSION, "product_source": dict(owned.PRODUCT_SOURCE),
                "valid_until_utc": (datetime.now(UTC) + timedelta(minutes=30)).isoformat()}
-    with pytest.raises(RuntimeError, match="immutable product input binding unavailable"):
+    with pytest.raises(KeyError, match="signed_input"):
         qa.functional_native_flow(context, {}, tmp_path, SOURCE, 0, {}, [], scope="owned-product")
     context['valid_until_utc'] = '2026-10-07T10:28:57Z'
     with pytest.raises(RuntimeError, match="product materials"):
