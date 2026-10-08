@@ -940,6 +940,14 @@ def test_signing_qa_exact_intake_separates_tokens_and_preserves_raw_outer(tmp_pa
 
     from scripts import cloud_windows_acceptance as qa
     binding = qa.payload_qa_binding(qa.cloud_dev.ROOT / 'scripts/cloud_windows_payload_qa_binding.json', qa.PAYLOAD_QA_BINDING_SHA256)
+    # Historical bytes are expired today; only this synthetic transport clock
+    # represents their original lifetime. Production expiry predicates stay exact.
+    class SyntheticClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 10, 7, 9, 0, tzinfo=UTC).astimezone(tz)
+    datetime = SyntheticClock
+    monkeypatch.setattr(assets.datetime, 'datetime', SyntheticClock)
     binding['artifact']['archive_bytes'] = len(BODY)
     binding['artifact']['verified_download_sha256'] = hashlib.sha256(BODY).hexdigest()
     rows = [assets.known_asset(i) for i in (598034903, 598034912)]

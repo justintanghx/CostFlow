@@ -398,7 +398,7 @@ def clear_functional_download_credentials() -> None:
     """End the narrowly scoped read phase before packing or any native execution."""
     if any("PFX" in name.upper() or name.upper().startswith("SIGNING_") for name in os.environ):
         raise RuntimeError("Functional QA must not receive signing configuration")
-    for name in ("GITHUB_TOKEN", "GH_TOKEN", "COSTFLOW_SOURCE_READ_TOKEN"):
+    for name in ("GITHUB_TOKEN", "GH_TOKEN", "COSTFLOW_SOURCE_READ_TOKEN", "COSTFLOW_SIGNING_READ_TOKEN"):
         os.environ.pop(name, None)
 
 
@@ -597,7 +597,7 @@ def diagnostic_state() -> dict:
 
 def write_functional_summary(path: Path, source: dict, bindings: dict, stages: dict,
                              pe_readbacks: list[dict], *, updater_observations: list | None = None,
-                             scope="full", diagnostic=None, functional_passed=False, validate_only=False) -> dict:
+                             scope="full", diagnostic=None, functional_passed=False, validate_only=False, failure=None) -> dict:
     """Only fixed public metadata is eligible for the <=2MiB, one-day report.
 
     Raw logs, desktop snapshots, API bodies, manifests and binaries remain on the
@@ -681,6 +681,18 @@ def write_functional_summary(path: Path, source: dict, bindings: dict, stages: d
         value["updater_windows"].update(policy="exact-owned-progress-read-only-v1",
             content_classification="source-bound-progress" if observations else "not-observed",
             unclassified=False, window_contract_qualified=bool(observations))
+    if failure is not None:
+        from scripts.cloud_windows_owned_product import failure_codes
+
+        if (scope != "owned-product" or type(failure) is not dict or set(failure) != {"checkpoint", "failure_code"}
+                or type(failure["checkpoint"]) is not str or failure["checkpoint"] not in names | {"completed"}
+                or failure["failure_code"] is not None and (type(failure["failure_code"]) is not str
+                    or failure["failure_code"] not in failure_codes())
+                or functional_passed and failure != {"checkpoint": "completed", "failure_code": None}
+                or not functional_passed and (failure["failure_code"] is None
+                    or stages.get(failure["checkpoint"]) not in {"blocked", "failed"})):
+            raise RuntimeError("Strict owned first refusal projection required")
+        value.update(schema="costflow.windows_payload_functional_summary.v3", failure=dict(failure))
     raw = (json.dumps(value, sort_keys=True, allow_nan=False) + "\n").encode()
     if len(raw) > 2097152 or path.is_symlink() or any(p.is_symlink() or p.is_junction() for p in path.parents):
         raise RuntimeError("Public functional summary output refused")
@@ -708,7 +720,8 @@ def check_safe_functional_summary(path: Path, expected_sha256: str, source: dict
         raise RuntimeError("Frozen public summary source required")
     projected = write_functional_summary(path, source, value["bindings"], value["stages"], value["pe_readbacks"],
         updater_observations=value["updater_windows"]["observations"], scope=value["scope"],
-        diagnostic=value["diagnostic"], functional_passed=value["functional_passed"], validate_only=True)
+        diagnostic=value["diagnostic"], functional_passed=value["functional_passed"], validate_only=True,
+        **({"failure": value["failure"]} if value.get("schema") == "costflow.windows_payload_functional_summary.v3" else {}))
     if json.dumps(projected, sort_keys=True, allow_nan=False) != json.dumps(value, sort_keys=True, allow_nan=False):
         raise RuntimeError("Unreviewed public summary fields refused")
     cloud_dev.check_source(**source)
@@ -1141,7 +1154,7 @@ def uia(verb: str, target: int, *arguments: str, env: dict | None = None,
 
 def functional_native_flow(context: dict, packed: dict, root: Path, source: dict,
                            started: float, stages: dict, readings: list, *, updater_observations=None,
-                           scope="full", diagnostic=None) -> None:
+                           scope="full", diagnostic=None, failure=None) -> None:
     """Three owned installation roots and the real shipping action; no fallback launch."""
     import uuid
     import xml.etree.ElementTree as ET
@@ -1730,6 +1743,8 @@ def functional_native_flow(context: dict, packed: dict, root: Path, source: dict
             old_gui = baseline_gui[0]
         transition_old_pid = old_gui.pid
         stages["baseline_for_shipping"] = "passed"
+        if execution_scope == "owned-product":
+            phase = "login_update_preflight"
         image = installed("baseline")
         proof = next(row for row in templates["baseline"] if row["path"] == "CostFlow.exe")
         readiness_deadline = time.monotonic() + budget(20)
@@ -1813,6 +1828,8 @@ def functional_native_flow(context: dict, packed: dict, root: Path, source: dict
                 raise RuntimeError("Product materials expired before terminal")
         stages["profile_preserved"] = "passed"
     except Exception as exc:
+        if execution_scope == "owned-product":
+            owned.record_failure(failure, phase, exc)
         if type(exc) is UpdaterWindowObserved and execution_scope == "shipping-observation":
             diagnostic["expected_window_observed"] = True
             diagnostic["other_window_guards_passed"] = True
@@ -1937,6 +1954,7 @@ def run_payload_functional(binding: dict, archive: Path, baseline_setup: Path, b
     stages["cleanup"] = "passed"
     readings, updater_observations, active = [], [], "owner_binding"
     diagnostic = diagnostic_state()
+    failure = {"checkpoint": "completed", "failure_code": None} if scope == "owned-product" else None
     bindings = {"owner_binding_sha256": PAYLOAD_QA_BINDING_SHA256,
                 "manifest_sha256": PAYLOAD_QA_RECEIPTS["unsigned-manifest.json"][1],
                 "receipt_aggregate_sha256": binding["success_receipts_canonical_sha256"]}
@@ -1963,8 +1981,11 @@ def run_payload_functional(binding: dict, archive: Path, baseline_setup: Path, b
         stages[active] = "passed"
         active = "baseline_for_shipping" if scope == "shipping-observation" else "candidate_first_install"
         functional_native_flow(context, packed, root, source, started, stages, readings,
-                               updater_observations=updater_observations, scope=scope, diagnostic=diagnostic)
-    except Exception:
+                               updater_observations=updater_observations, scope=scope, diagnostic=diagnostic,
+                               **({"failure": failure} if scope == "owned-product" else {}))
+    except Exception as exc:
+        if scope == "owned-product":
+            owned.record_failure(failure, active, exc)
         if stages[active] != "passed":
             stages[active] = "blocked"
     try:
@@ -1972,7 +1993,9 @@ def run_payload_functional(binding: dict, archive: Path, baseline_setup: Path, b
         functional_time_remaining(started)
         if scope == "owned-product" and datetime.now(UTC) >= datetime.fromisoformat(binding["artifact"]["expiry_utc"].replace("Z", "+00:00")):
             raise RuntimeError("Product input expired before cleanup terminal")
-    except Exception:
+    except Exception as exc:
+        if scope == "owned-product":
+            owned.record_failure(failure, "cleanup", exc)
         stages["cleanup"] = "failed"
         diagnostic["cleanup_failures"] += 1
         diagnostic["owned_cleanup_completed"] = False
@@ -1982,10 +2005,14 @@ def run_payload_functional(binding: dict, archive: Path, baseline_setup: Path, b
     if scope == "owned-product":
         passed = (all(state == "passed" for state in stages.values()) and diagnostic["owned_cleanup_completed"] is True
                   and diagnostic["cleanup_failures"] == 0 and diagnostic["forced_owned_stops"] == 0)
+    if scope == "owned-product" and not passed and failure["failure_code"] is None:
+        owned.record_failure(failure, "cleanup", owned.capability.Refusal("cleanup-failed"))
     summary = write_functional_summary(report_directory / "summary.json", source, bindings, stages, readings,
-        updater_observations=updater_observations, scope=scope, diagnostic=diagnostic, functional_passed=passed)
+        updater_observations=updater_observations, scope=scope, diagnostic=diagnostic, functional_passed=passed,
+        **({"failure": failure} if scope == "owned-product" else {}))
     return {"passed": passed, "scope": scope, "summary": summary, "stages": stages, "release_qualified": False,
-            "formal_trust_acceptance_qualified": False, "binary_upload": False, "retention_days_required": 1}
+            "formal_trust_acceptance_qualified": False, "binary_upload": False, "retention_days_required": 1,
+            **({"failure": dict(failure)} if scope == "owned-product" else {})}
 
 
 def execute(context: dict, output: str, confirmation: str) -> dict:

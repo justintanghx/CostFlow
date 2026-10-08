@@ -625,7 +625,8 @@ row={'FileName':full.name,'PackageId':'CostFlow','Version':version,'Type':'Full'
 def test_actual_cli_intake_driver_json_and_fourteen_stage_total(composed, case, capsys):
     exit_code, summary, cli = composed.run(case)
     assert len(summary["stages"]) == 14
-    assert summary["schema"] == "costflow.windows_payload_functional_summary.v2"
+    assert summary["schema"] == "costflow.windows_payload_functional_summary.v3"
+    assert (summary["failure"]["failure_code"] is None) == summary["functional_passed"]
     if case in {"", "absent-progress", "hooks-overlap", "restart-overlap", "hook-splash"}:
         assert exit_code == 0 and summary["functional_passed"]
         assert set(summary["stages"].values()) == {"passed"}

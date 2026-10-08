@@ -10,6 +10,7 @@
 /scripts/cloud_signing_native_approval.json text eol=lf
 /scripts/cloud_windows_owned_product_input.json text eol=lf
 /scripts/cloud_windows_owned_updater_source.json text eol=lf
+/docs/qualification/baseline-updater-static-source-binding-20261008.json text eol=lf
 /scripts/Invoke-SigningNativeRehearsal.ps1 text eol=lf
 /scripts/Invoke-PreparedSigning.ps1 text eol=lf
 /scripts/release_signing_preflight.py text eol=lf

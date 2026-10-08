@@ -173,11 +173,17 @@ independently of the basic capability probe's 100-second budget.
 | Application Update Now | Exactly one scoped InvokePattern, original GUI natural exit 0, verified updater ancestry/lifetime and exit 0, installed replacement, automatic restart descended from that updater. |
 | Cold startup | A fresh owned process, exact installed image and login control, natural close 0, unchanged synthetic profile/DPAPI readback. |
 
-A new v2 safe summary can assert `functional_passed=true` only after all fourteen
+A new v3 safe summary can assert `functional_passed=true` only after all fourteen
 existing matrix stages pass and owned cleanup completes naturally with no
 cleanup failure or forced stop. Formal trust and public release qualification
 remain false. A CLI receipt without application effect, reused PID, ambiguous
 control, missing restart or forced cleanup cannot satisfy that contract.
+Owned execution now retains the first fixed refusal code and its actual stage
+in both normal stdout and the strict safe-summary projection/validator. Only
+the existing input, capability and packing code enums are admitted; unknown
+exceptions become `operation-failed`, without exception text or private values.
+Cleanup cannot overwrite the first refusal. Historical v1/v2 summaries and the
+historical scopes retain their original meanings.
 
 The minimal compatible intake reuses the reviewed immutable binding metadata,
 existing thirteen Signing receipt schemas and existing PE signature verifier.
@@ -229,11 +235,47 @@ A separate required source-proof blob is fixed at
 in the same controls. Its exact fields are `image`, `build`, `package_title` and
 `provenance_evidence_sha256`. It must independently establish that the pinned
 baseline Update.exe corresponds to the reviewed Velopack/xdialog contract; a
-new vpk version or signature alone does not establish that mapping. No real new
-proof is present. Both input paths enforce LF checkout and are reread against
+new vpk version or signature alone does not establish that mapping. The prepared
+proof now references the independently supplied 4014-byte
+[static source receipt](qualification/baseline-updater-static-source-binding-20261008.json),
+SHA-256 `2455bdec572462b039c4d8daeb8566d0329c05dca277be3ad041a742a8018cb4`.
+Its actual official package member hash matches the fixed lock; the static PE
+Authenticode content hash matches the historical signed-image evidence. It
+preserves the original baseline raw hash. Official package-declared source
+metadata is not a reproducible source build, native trust or product result;
+the historical release binary/full certificate layout was not reacquired.
+The xdialog crate-to-commit mapping was not remeasured in that receipt and uses
+the previously reviewed fixed mapping above. Future W must still explicitly
+freeze and independently approve this proof's raw Git bytes/hash with S.
+Both input paths enforce LF checkout and are reread against
 raw Git blobs; downloaded receipts are never normalized. Missing controls,
 invalid controls/input, missing/rejected updater source and timeout have fixed
 public refusal codes; unclassified exceptions become `operation-failed`.
+
+The isolated `cloud_release_assets.py --owned-product` preparation entry reads
+that same 128KiB controls-authenticated manifest. Apply mode derives Signing
+run/artifact URLs only from the verified binding, reauthenticates before binary
+transfer and after acquisition, and retains exact hashes, metadata, safe staging
+and owned cleanup. Source/child checks and every transfer share the original
+batch deadline; each source command is capped at twelve seconds. Signing API
+requests use JSON Accept; its allowed Azure redirect receives only octet Accept,
+and baseline release binary requests use octet Accept. The legacy payload-qa
+entry and its frozen assets/contract are unchanged. New acquisition requires a
+separately authorized existing `COSTFLOW_SIGNING_READ_TOKEN` plus the CostFlow
+`GITHUB_TOKEN`; this preparation provides neither credential nor permission.
+Both are cleared before product children. No new assets or production controls
+are present, and no workflow/product execution is activated by this source.
+
+Future producer compatibility must be reviewed before spending CI/build/signing
+resources. The fixed producer requires CI `run.head_sha` to equal product source;
+historical successful run 37327558356 uses be96ac2128ad6cb3553d969e201a1de88d501ae5,
+not the current 90d14165 candidate. The latter's ci.yml SHA-256 is
+`9e9f0fd4775fcb516d3559c6f0b18255aba0672974de49a720c4255bcd85ceac`,
+which differs from the old producer's CI workflow pin. An ancestor qualification,
+different workflow checkout or new CI run alone cannot resolve that mismatch.
+The actual fixed producer policy and matching source/CI/authority contract need
+independent review and a new approval; disabled templates and old approval do
+not supply current signing authority.
 
 The read-only progress classifier follows Velopack 1.2.0 commit
 `f2edcbcafb81da5b3c884aaea330e225ad91d8b6` and xdialog 2.1.1 commit
@@ -496,7 +538,12 @@ than becoming generic ready-rejected. The failed receiver may await owned pipe E
 for at most 250ms inside the existing deadline; success still requires its normal
 finish/join. The five-second drain and 100-second total including cleanup are
 unchanged. Old v1/v2 failure bytes are preserved and do not gain v3 termination
-claims. The revised shutdown has only synthetic lower-boundary evidence so far.
+claims. The third independently verified native fixture run, 37728367123, used
+`fc06a91c37e39872fe9eee591a50bab23c38ad99`: all ten checks and three phases passed,
+observed IDOK focus and exact button ownership were recorded, and internal Cancel,
+destruction, HRESULT zero, natural exit and cleanup passed without forced stop.
+That fixture result does not qualify xdialog's shutdown or any product path and
+is not repeated by this preparation.
 
 Linux tests execute actual child CLI/JSON, reader, classifier and fixture callback
 logic over synthetic lower Win32/COM/process/Git facts. They do not execute Win32.

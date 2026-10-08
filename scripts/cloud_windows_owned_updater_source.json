@@ -1,0 +1,14 @@
+{
+  "build": {
+    "baseline_image_sha256": "3efb777551ccb3c9bdfbde6eadee65cfd35e9abaa1cdffd776242f139212ebde",
+    "velopack_commit": "f2edcbcafb81da5b3c884aaea330e225ad91d8b6",
+    "xdialog_commit": "06a82f95bfdbee7aa9dfc05c0afbd8aa75d86539",
+    "xdialog_crate_sha256": "2941029663fdd04046475aa22e0ab611c58453429e12927a8432f2a87b303b3b"
+  },
+  "image": {
+    "bytes": 3874440,
+    "sha256": "3efb777551ccb3c9bdfbde6eadee65cfd35e9abaa1cdffd776242f139212ebde"
+  },
+  "package_title": "CostFlow",
+  "provenance_evidence_sha256": "2455bdec572462b039c4d8daeb8566d0329c05dca277be3ad041a742a8018cb4"
+}

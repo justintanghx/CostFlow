@@ -101,6 +101,28 @@ def input_failure_code(error):
     return code if type(code) is str and code in INPUT_FAILURE_CODES else "operation-failed"
 
 
+def failure_codes():
+    from scripts.cloud_velopack_fixture import FAILURE_CODES
+
+    return INPUT_FAILURE_CODES | capability.CODES | FAILURE_CODES
+
+
+def failure_code(error):
+    """Known exception classes and fixed enums only; never exception text."""
+    from scripts.release_signing_preflight import PreparationError
+
+    if type(error) not in {InputRefusal, capability.Refusal, PreparationError}:
+        return "operation-failed"
+    attrs = object.__getattribute__(error, "__dict__")
+    code = attrs.get("code") if type(attrs) is dict else None
+    return code if type(code) is str and code in failure_codes() else "operation-failed"
+
+
+def record_failure(receipt, checkpoint, error):
+    if receipt is not None and receipt["failure_code"] is None:
+        receipt.update(checkpoint=checkpoint, failure_code=failure_code(error))
+
+
 def product_interpreter_preflight(*, timeout=12):
     try:
         _product_interpreter_preflight(timeout=timeout)

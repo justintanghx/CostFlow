@@ -559,8 +559,47 @@ def _validate_artifact_redirect(location) -> str:
     return location
 
 
+def acquire_owned_product_inputs(material: dict, source: dict, staging: Path, batch_started_utc: str,
+                                 *, transport=None) -> dict:
+    """Only the controls-authenticated owned input; no URL or artifact selector.
+
+    A separately authorized existing Signing read credential is required at run
+    time. This preparation grants no credential access and performs no signing.
+    """
+    return _acquire_owned_product_inputs(material, source, staging, batch_started_utc,
+                                        deadline=_owned_input_deadline(batch_started_utc), transport=transport)
+
+
+def _owned_input_deadline(batch_started_utc):
+    start = datetime.datetime.fromisoformat(batch_started_utc.replace("Z", "+00:00"))
+    if start.tzinfo is None:
+        raise AcquisitionError("Original UTC job clock required")
+    now = datetime.datetime.now(datetime.UTC)
+    elapsed = (now - start).total_seconds()
+    if not 0 <= elapsed < 1170:
+        raise AcquisitionError("Original job budget exhausted")
+    return time.monotonic() + min(TOTAL_TIMEOUT, 1170 - elapsed)
+
+
+def _acquire_owned_product_inputs(material, source, staging, batch_started_utc, *, deadline, transport=None):
+    from scripts import cloud_windows_owned_product as product
+
+    verified = product.read_input_binding(material["path"], material["sha256"], material["controls_source"],
+                                          timeout=_remaining(deadline))
+    if verified != material or source != verified["controls_source"]:
+        raise AcquisitionError("Authenticated product acquisition input differs")
+    return _acquire_payload_inputs(verified["binding"], source, staging, batch_started_utc,
+                                   transport=transport, material=verified, deadline=deadline)
+
+
 def acquire_payload_qa_inputs(binding: dict, source: dict, staging: Path, batch_started_utc: str,
                               *, environ=None, transport=None) -> dict:
+    return _acquire_payload_inputs(binding, source, staging, batch_started_utc,
+                                   environ=environ, transport=transport)
+
+
+def _acquire_payload_inputs(binding, source, staging, batch_started_utc, *, environ=None, transport=None, material=None,
+                            deadline=None):
     """Signing-hosted exact existing inputs only, with separate read credentials.
 
     This is not signing authority. The first job clock includes setup and all
@@ -576,11 +615,20 @@ def acquire_payload_qa_inputs(binding: dict, source: dict, staging: Path, batch_
                     "GITHUB_ACTOR": "justintanghx", "GITHUB_TRIGGERING_ACTOR": "justintanghx",
                     "GITHUB_WORKFLOW_REF": "justintanghx/CostFlow-Signing/" + PAYLOAD_QA_WORKFLOW_PATH + "@refs/heads/" + PAYLOAD_QA_BRANCH,
                     "FROZEN_SOURCE_SHA": source["commit"], "FROZEN_SOURCE_TREE": source["tree"]}
+        if material is not None:
+            expected = {"GITHUB_ACTIONS": "true", "GITHUB_REPOSITORY": "justintanghx/CostFlow",
+                        "GITHUB_RUN_ATTEMPT": "1", "RUNNER_ENVIRONMENT": "github-hosted", "RUNNER_OS": "Windows",
+                        "FROZEN_SOURCE_SHA": source["commit"], "FROZEN_SOURCE_TREE": source["tree"]}
         if (sys.platform != "win32" or any(env.get(k) != v for k, v in expected.items())
                 or re.fullmatch(r"[0-9a-f]{40}", env.get("GITHUB_SHA", "")) is None
                 or env.get("GITHUB_WORKFLOW_SHA") != env.get("GITHUB_SHA")):
             raise AcquisitionError("One exact registered Signing QA branch manual attempt required")
-        _source_check(source, "source-before")
+        if material is None:
+            _source_check(source, "source-before")
+        else:
+            from scripts import cloud_windows_uia_capability as capability
+
+            capability.bounded_source_check(source["commit"], source["tree"], deadline)
         scratch_value = env.get("RUNNER_TEMP", "")
         scratch, target = Path(scratch_value).absolute(), Path(staging).absolute()
         if (not scratch_value or not Path(scratch_value).is_absolute() or scratch_value.startswith("\\\\")
@@ -589,36 +637,40 @@ def acquire_payload_qa_inputs(binding: dict, source: dict, staging: Path, batch_
                 or any(p.is_symlink() or p.is_junction() for p in (target, *target.parents))):
             raise AcquisitionError("Fresh literal runner-temp input directory required")
         artifact = binding["artifact"]
-        if (binding["repository"] != "justintanghx/CostFlow-Signing" or binding["run_id"] != 37449626136
-                or binding["run_attempt"] != 1 or artifact["artifact_id"] != 11406935685):
+        provenance = binding if material is None else artifact
+        if (provenance["repository"] != "justintanghx/CostFlow-Signing" or provenance["run_attempt"] != 1
+                or material is None and (provenance["run_id"] != 37449626136 or artifact["artifact_id"] != 11406935685)):
             raise AcquisitionError("Exact already-signed artifact binding required")
         start = datetime.datetime.fromisoformat(batch_started_utc.replace("Z", "+00:00"))
         now = datetime.datetime.now(datetime.UTC)
         elapsed = (now - start).total_seconds()
         if start.tzinfo is None or not 0 <= elapsed < 1170 or now >= datetime.datetime.fromisoformat(artifact["expiry_utc"].replace("Z", "+00:00")):
             raise AcquisitionError("Original job budget or artifact lifetime exhausted")
-        own_token, source_token = env.get("GITHUB_TOKEN"), env.get("COSTFLOW_SOURCE_READ_TOKEN")
+        own_token, source_token = (env.get("GITHUB_TOKEN"), env.get("COSTFLOW_SOURCE_READ_TOKEN")) if material is None else (
+            env.get("COSTFLOW_SIGNING_READ_TOKEN"), env.get("GITHUB_TOKEN"))
         if not _valid_token(own_token) or not _valid_token(source_token) or own_token == source_token:
             raise AcquisitionError("Existing separate read credentials unavailable")
         headers = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2026-03-10", "Cache-Control": "no-cache"}
         own_headers = {**headers, "Authorization": "Bearer " + own_token}
         source_headers = {**headers, "Authorization": "Bearer " + source_token}
-        deadline = time.monotonic() + min(TOTAL_TIMEOUT, 1170 - elapsed)
+        if material is None:
+            deadline = time.monotonic() + min(TOTAL_TIMEOUT, 1170 - elapsed)
+        _remaining(deadline)
         transport = HttpTransport() if transport is None else transport
-        run = _json_response(transport, "https://api.github.com/repos/justintanghx/CostFlow-Signing/actions/runs/37449626136",
+        run = _json_response(transport, f"https://api.github.com/repos/justintanghx/CostFlow-Signing/actions/runs/{provenance['run_id']}",
                              own_headers, deadline, stage="asset-metadata", retries=retries)
         if (type(run.get("id")) is not int or type(run.get("run_attempt")) is not int
-                or run.get("id") != binding["run_id"] or run.get("run_attempt") != 1
-                or run.get("head_sha") != binding["signing_commit"] or run.get("conclusion") != "success"):
+                or run.get("id") != provenance["run_id"] or run.get("run_attempt") != 1
+                or run.get("head_sha") != provenance["signing_commit"] or run.get("conclusion") != "success"):
             raise AcquisitionError("Already-signed run provenance drift", kind="metadata-identity")
-        meta = _json_response(transport, "https://api.github.com/repos/justintanghx/CostFlow-Signing/actions/artifacts/11406935685",
+        meta = _json_response(transport, f"https://api.github.com/repos/justintanghx/CostFlow-Signing/actions/artifacts/{artifact['artifact_id']}",
                               own_headers, deadline, stage="asset-metadata", retries=retries)
         workflow = meta.get("workflow_run", {})
         if (meta.get("id") != artifact["artifact_id"] or type(meta.get("id")) is not int
                 or meta.get("name") != artifact["artifact_name"] or meta.get("expired") is not False
                 or meta.get("expires_at") != artifact["expiry_utc"] or type(workflow) is not dict
-                or type(workflow.get("id")) is not int or workflow.get("id") != binding["run_id"]
-                or workflow.get("head_sha") != binding["signing_commit"]):
+                or type(workflow.get("id")) is not int or workflow.get("id") != provenance["run_id"]
+                or workflow.get("head_sha") != provenance["signing_commit"]):
             raise AcquisitionError("Already-signed artifact provenance drift", kind="metadata-identity")
         rows = [known_asset(598034903), known_asset(598034912)]
         release = _json_response(transport, f"{API_ROOT}/399073136", source_headers, deadline, stage="release-metadata", retries=retries)
@@ -631,11 +683,22 @@ def acquire_payload_qa_inputs(binding: dict, source: dict, staging: Path, batch_
         directory, identity = _fresh_staging(staging)
         outer = {"asset_id": artifact["artifact_id"], "name": "signed-outer.zip", "bytes": artifact["archive_bytes"],
                  "sha256": artifact["verified_download_sha256"]}
-        _download(transport, outer, {**own_headers, "Accept": "application/octet-stream"}, directory, identity,
-                  owned, deadline, retries, signing_artifact=True)
+        _download(transport, outer, {**own_headers, "Accept": "application/octet-stream" if material is None else "application/vnd.github+json"}, directory, identity,
+                  owned, deadline, retries, signing_artifact=True, **({"material": material} if material is not None else {}))
         for row in rows:
             _download(transport, row, {**source_headers, "Accept": "application/octet-stream"}, directory, identity, owned, deadline, retries)
-        _source_check(source, "source-after")
+        if material is None:
+            _source_check(source, "source-after")
+        else:
+            capability.bounded_source_check(source["commit"], source["tree"], deadline)
+        if material is not None:
+            from scripts import cloud_windows_owned_product as product
+
+            final = product.read_input_binding(material["path"], material["sha256"], material["controls_source"],
+                                               timeout=_remaining(deadline))
+            if final != material:
+                raise AcquisitionError("Authenticated input changed during acquisition", kind="identity")
+            _remaining(deadline)
         _check_staging(directory, identity)
         if any(_is_link(p) or _identity(p) != ident for p, ident in owned.items()):
             raise AcquisitionError("Downloaded input identity changed", kind="identity")
@@ -694,11 +757,21 @@ def _check_staging(path: Path, identity: tuple):
 
 
 def _download(transport, row: dict, headers: dict, staging: Path, identity: tuple,
-              owned: dict, deadline: float, retries, *, signing_artifact=False) -> dict:
-    if type(signing_artifact) is not bool or signing_artifact and row.get("asset_id") != 11406935685:
+              owned: dict, deadline: float, retries, *, signing_artifact=False, material=None) -> dict:
+    if material is not None:
+        from scripts import cloud_windows_owned_product as product
+
+        verified = product.read_input_binding(material["path"], material["sha256"], material["controls_source"],
+                                              timeout=_remaining(deadline))
+        artifact = verified["binding"]["artifact"]
+        if (verified != material or signing_artifact is not True or row != {
+                "asset_id": artifact["artifact_id"], "name": "signed-outer.zip", "bytes": artifact["archive_bytes"],
+                "sha256": artifact["verified_download_sha256"]}):
+            raise AcquisitionError("Authenticated artifact download route differs")
+    if type(signing_artifact) is not bool or signing_artifact and material is None and row.get("asset_id") != 11406935685:
         raise AcquisitionError("Exact artifact download route required")
     stage = "binary-api-get"
-    url = ("https://api.github.com/repos/justintanghx/CostFlow-Signing/actions/artifacts/11406935685/zip"
+    url = (f"https://api.github.com/repos/justintanghx/CostFlow-Signing/actions/artifacts/{row['asset_id']}/zip"
            if signing_artifact else f"{API_ROOT}/assets/{row['asset_id']}")
     response, attempt = _open(transport, url, headers, deadline,
                               stage=stage, retries=retries)
@@ -892,6 +965,7 @@ def main(argv=None) -> int:
     parser.add_argument("--manifest", type=Path, required=True)
     parser.add_argument("--manifest-sha256", required=True)
     parser.add_argument("--output", type=Path)
+    parser.add_argument("--owned-product", action="store_true", help="Controls-bound new product inputs; separate read authorization required")
     parser.add_argument("--payload-qa", action="store_true", help="Exact existing Signing artifact and CostFlow 2.4.6 inputs only")
     parser.add_argument("--source-commit")
     parser.add_argument("--source-tree")
@@ -905,7 +979,7 @@ def main(argv=None) -> int:
     try:
         if (re.fullmatch(r"[0-9a-f]{64}", args.manifest_sha256) is None
                 or args.manifest.is_symlink() or not args.manifest.is_file()
-                or args.manifest.stat().st_size > 64 * 1024):
+                or args.manifest.stat().st_size > (128 if args.owned_product else 64) * 1024):
             raise AcquisitionError("Exact acquisition manifest required")
         payload = args.manifest.read_bytes()
         if hashlib.sha256(payload).hexdigest() != args.manifest_sha256:
@@ -913,6 +987,28 @@ def main(argv=None) -> int:
         stage = "manifest-decode"
         manifest = json.loads(payload)
         stage = "manifest-plan"
+        if args.owned_product:
+            from scripts import cloud_windows_owned_product as product
+
+            if args.payload_qa or args.metadata_only or args.metadata_use_existing_token:
+                raise AcquisitionError("Explicit isolated owned acquisition mode required")
+            source = {"commit": args.source_commit, "tree": args.source_tree}
+            deadline = None
+            if args.apply:
+                if args.output is None or args.batch_started_utc is None:
+                    raise AcquisitionError("Fresh owned output and original batch clock required")
+                deadline = _owned_input_deadline(args.batch_started_utc)
+            product.product_interpreter_preflight(timeout=12 if deadline is None else _remaining(deadline))
+            material = product.read_input_binding(args.manifest, args.manifest_sha256, source,
+                                                  timeout=12 if deadline is None else _remaining(deadline))
+            if args.apply:
+                result = _acquire_owned_product_inputs(material, source, args.output, args.batch_started_utc,
+                                                       deadline=deadline)
+            else:
+                result = {"prepared": True, "network_executed": False, "signing_performed": False, "qualified": False,
+                          "source": source, "input_binding_sha256": material["sha256"]}
+            print(json.dumps(result, sort_keys=True))
+            return 0
         if args.payload_qa:
             try:
                 from scripts import cloud_windows_acceptance as qa
