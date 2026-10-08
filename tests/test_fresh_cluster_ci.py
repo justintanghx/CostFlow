@@ -7,6 +7,7 @@ import signal
 import subprocess
 import sys
 from pathlib import Path
+from textwrap import dedent
 
 import pytest
 
@@ -361,13 +362,17 @@ def test_earlier_caller_timer_is_preserved_with_elapsed_time():
         signal.setitimer(signal.ITIMER_REAL, *old_timer)
 
 
-def test_pending_cancel_keeps_final_cleanup_evidence_and_false_acceptance(monkeypatch, tmp_path):
+def stub_success(monkeypatch):
     monkeypatch.setattr(ci.pg, 'ci_budget', lambda *_a, **_k: {})
     monkeypatch.setattr(ci.stack, 'verify_source', lambda _m: source())
     monkeypatch.setattr(ci.recovery, 'fresh_headroom', lambda: {})
     monkeypatch.setattr(ci, 'acquire', lambda m, *_a: m['compatibility_evidence']['image_ids'])
     monkeypatch.setattr(ci.stack, 'execute', lambda *_a, **_k: {'status':'protocol_passed',
         'real_auth_accepted':True,'synthetic_fresh_cluster_accepted':True,'cleanup':{'complete':True}})
+
+
+def test_pending_cancel_keeps_final_cleanup_evidence_and_false_acceptance(monkeypatch, tmp_path):
+    stub_success(monkeypatch)
     def cancelled_cleanup(_journal):
         os.kill(os.getpid(), signal.SIGTERM)
         return {'complete':True, 'errors':[], 'references_checked':0}
@@ -377,6 +382,164 @@ def test_pending_cancel_keeps_final_cleanup_evidence_and_false_acceptance(monkey
         r = ci.run(tmp_path / 'receipt', 'a' * 40, 'b' * 40, effective)
     assert r['image_cleanup']['complete'] is True
     assert r['failure'] == 'ci:interrupted'
+    assert r['image_cleanup']['attempted'] is True
+    assert r['cancellation'] == {'requested':True, 'signals':['SIGTERM'], 'stage':'image_cleanup'}
+    assert r['real_auth_accepted'] is r['synthetic_fresh_cluster_accepted'] is False
+    assert json.loads((tmp_path / 'receipt/ci-receipt.json').read_text()) == r
+
+
+@pytest.mark.parametrize('threaded', [False, True])
+@pytest.mark.parametrize('cancel_stage', ['image_cleanup', 'receipt'])
+def test_real_process_signal_is_deferred_through_cleanup_and_receipt(tmp_path, threaded, cancel_stage):
+    # The threaded case explicitly leaves another OS thread unmasked. A fresh
+    # subprocess makes the single-thread control real, without hiding the race
+    # by moving the retained in-process regression into a serial-only lane.
+    code = 'import sys;sys.path.insert(0,sys.argv[1]);\n' + dedent('''
+        import json,os,signal,threading,time
+        from pathlib import Path
+        from scripts import fresh_cluster_ci as ci
+        ci.pg.ci_budget=lambda *a,**k:{}
+        ci.stack.verify_source=lambda m:{'head':'a'*40,'tree':'b'*40,'python_version':'3.13.7',
+            'lock_manifest_sha256':ci.stack.LOCK_MANIFEST_SHA}
+        ci.recovery.fresh_headroom=lambda:{}
+        ci.acquire=lambda m,*a:m['compatibility_evidence']['image_ids']
+        ci.stack.execute=lambda *a,**k:{'status':'protocol_passed','real_auth_accepted':True,
+            'synthetic_fresh_cluster_accepted':True,'cleanup':{'complete':True}}
+        threaded=sys.argv[3]=='True'; cancel_stage=sys.argv[4]
+        stop=threading.Event();ready=threading.Event();thread=None
+        def worker():
+            signal.pthread_sigmask(signal.SIG_UNBLOCK,ci.pg.CANCEL_SIGNALS)
+            assert not set(ci.pg.CANCEL_SIGNALS).intersection(signal.pthread_sigmask(signal.SIG_BLOCK,[]))
+            ready.set();assert stop.wait(5)
+        if threaded:
+            thread=threading.Thread(target=worker);thread.start();assert ready.wait(2)
+        else:
+            assert len(list(Path('/proc/self/task').iterdir()))==1
+        completed=[];seen=[];writes=[];write_text=Path.write_text
+        def cleanup(journal):
+            assert ci.DEADLINE.get()==effective
+            if cancel_stage=='image_cleanup':
+                os.kill(os.getpid(),signal.SIGTERM)
+                time.sleep(.05)
+                assert (signal.SIGTERM not in signal.sigpending()) if threaded else (signal.SIGTERM in signal.sigpending())
+            completed.append(True)
+            return {'complete':True,'errors':[],'references_checked':0}
+        def write(path,payload,*a,**k):
+            if path.name=='ci-receipt.json':
+                writes.append(json.loads(payload))
+                if len(writes)==2 and cancel_stage=='receipt':
+                    os.kill(os.getpid(),signal.SIGTERM)
+                    time.sleep(.05)
+            return write_text(path,payload,*a,**k)
+        ci.cleanup_images=cleanup;Path.write_text=write
+        original_handlers={sig:signal.getsignal(sig) for sig in ci.pg.CANCEL_SIGNALS}
+        original_mask=signal.pthread_sigmask(signal.SIG_BLOCK,[])
+        try:
+            with ci.ci_signals(time.monotonic()+1000) as effective:
+                original=signal.getsignal(signal.SIGTERM)
+                def delivery(signum,frame):
+                    seen.append(json.loads((Path(sys.argv[2])/'ci-receipt.json').read_text()))
+                    original(signum,frame)
+                signal.signal(signal.SIGTERM,delivery)
+                receipt=ci.run(Path(sys.argv[2]),'a'*40,'b'*40,effective)
+            assert completed==[True] and seen
+            assert all(s['image_cleanup']['complete'] for s in seen)
+            if cancel_stage=='image_cleanup':
+                assert all(s['real_auth_accepted'] is False for s in seen)
+            assert receipt['failure']=='ci:interrupted'
+            assert receipt['error_type']=='Blocked' and receipt['failure_stage']==cancel_stage
+            assert receipt['cancellation']=={'requested':True,'signals':['SIGTERM'],'stage':cancel_stage}
+            assert receipt['image_cleanup']['attempted'] and receipt['image_cleanup']['complete']
+            assert receipt['real_auth_accepted'] is receipt['synthetic_fresh_cluster_accepted'] is False
+            assert json.loads((Path(sys.argv[2])/'ci-receipt.json').read_text())==receipt
+            assert ci.DEADLINE.get() is None and not ci.WORK_ALARM.get()
+            assert signal.pthread_sigmask(signal.SIG_BLOCK,[])==original_mask
+            assert {sig:signal.getsignal(sig) for sig in ci.pg.CANCEL_SIGNALS}==original_handlers
+        finally:
+            stop.set()
+            if thread:thread.join(2);assert not thread.is_alive()
+    ''')
+    result = subprocess.run([sys.executable, '-I', '-B', '-c', code, str(ci.ROOT),
+        str(tmp_path / 'receipt'), str(threaded), cancel_stage], timeout=10, text=True, capture_output=True)
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize('error,code,kind', [
+    (ci.pg.Blocked('cleanup:fixture_failed'), 'cleanup:fixture_failed', 'Blocked'),
+    (OSError('private diagnostic'), 'ci:image_cleanup_failed', 'OSError'),
+    (KeyboardInterrupt(), 'ci:image_cleanup_failed', 'KeyboardInterrupt'),
+])
+def test_cleanup_exception_retains_incomplete_evidence_and_stage(monkeypatch, tmp_path, error, code, kind):
+    stub_success(monkeypatch)
+    def cleanup(_journal):
+        raise error
+    monkeypatch.setattr(ci, 'cleanup_images', cleanup)
+    r = ci.run(tmp_path / 'receipt', 'a' * 40, 'b' * 40, ci.time.monotonic() + 1000)
+    assert r['status'] == 'cleanup_incomplete'
+    assert r['image_cleanup'] == {'attempted':True, 'complete':False, 'errors':[code], 'references_checked':0}
+    assert r['failure'] == code and r['failure_stage'] == 'image_cleanup' and r['error_type'] == kind
+    assert r['cancellation'] == {'requested':False, 'signals':[]}
+    assert r['real_auth_accepted'] is r['synthetic_fresh_cluster_accepted'] is False
+    assert json.loads((tmp_path / 'receipt/ci-receipt.json').read_text()) == r
+    assert 'private diagnostic' not in json.dumps(r)
+
+
+@pytest.mark.parametrize('cancel', [False, True])
+def test_final_receipt_write_failure_is_not_cancellation_or_success(monkeypatch, tmp_path, cancel):
+    stub_success(monkeypatch)
+    cleanup_calls, writes, write_text = [], [], Path.write_text
+    def cleanup(_journal):
+        cleanup_calls.append(True)
+        return {'complete':True, 'errors':[], 'references_checked':0}
+    def write(path, payload, *args, **kwargs):
+        if path.name == 'ci-receipt.json':
+            writes.append(json.loads(payload))
+            if len(writes) == 2:
+                if cancel:
+                    os.kill(os.getpid(), signal.SIGTERM)
+                    ci.time.sleep(.05)
+                raise OSError('private storage detail')
+        return write_text(path, payload, *args, **kwargs)
+    monkeypatch.setattr(ci, 'cleanup_images', cleanup)
+    monkeypatch.setattr(Path, 'write_text', write)
+    with ci.ci_signals(ci.time.monotonic() + 1000) as effective:
+        with pytest.raises(ci.pg.Blocked, match='^ci:receipt_write_failed$'):
+            ci.run(tmp_path / 'receipt', 'a' * 40, 'b' * 40, effective)
+    assert cleanup_calls == [True] and len(writes) == 2
+    assert writes[-1]['image_cleanup']['complete'] is True
+    assert writes[-1]['cancellation']['requested'] is False
+    assert json.loads((tmp_path / 'receipt/ci-receipt.json').read_text())['real_auth_accepted'] is False
+    assert ci.DEADLINE.get() is None and not ci.WORK_ALARM.get()
+
+
+def test_success_cleanup_keeps_acceptance_and_original_deadline(monkeypatch, tmp_path):
+    stub_success(monkeypatch)
+    deadline = ci.time.monotonic() + 1000
+    def cleanup(_journal):
+        assert ci.DEADLINE.get() == deadline
+        return {'complete':True, 'errors':[], 'references_checked':0}
+    monkeypatch.setattr(ci, 'cleanup_images', cleanup)
+    r = ci.run(tmp_path / 'receipt', 'a' * 40, 'b' * 40, deadline)
+    assert r['status'] == 'protocol_passed' and 'failure' not in r
+    assert r['image_cleanup'] == {'attempted':True, 'complete':True, 'errors':[], 'references_checked':0}
+    assert r['real_auth_accepted'] is r['synthetic_fresh_cluster_accepted'] is True
+    assert r['cancellation'] == {'requested':False, 'signals':[]}
+    assert json.loads((tmp_path / 'receipt/ci-receipt.json').read_text()) == r
+
+
+def test_cleanup_deadline_is_not_extended_for_cancellation(monkeypatch, tmp_path):
+    stub_success(monkeypatch)
+    deadline = ci.time.monotonic() + 1000
+    calls = []
+    def cleanup(_journal):
+        calls.append(ci.DEADLINE.get())
+        monkeypatch.setattr(ci.time, 'monotonic', lambda: deadline)
+        return {'complete':True, 'errors':[], 'references_checked':0}
+    monkeypatch.setattr(ci, 'cleanup_images', cleanup)
+    r = ci.run(tmp_path / 'receipt', 'a' * 40, 'b' * 40, deadline)
+    assert calls == [deadline] and r['image_cleanup']['complete']
+    assert r['status'] == 'cleanup_incomplete' and r['failure'] == 'ci:absolute_deadline'
+    assert r['failure_stage'] == 'image_cleanup' and r['error_type'] == 'Blocked'
     assert r['real_auth_accepted'] is r['synthetic_fresh_cluster_accepted'] is False
     assert json.loads((tmp_path / 'receipt/ci-receipt.json').read_text()) == r
 

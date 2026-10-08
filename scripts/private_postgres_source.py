@@ -93,13 +93,45 @@ def ci_budget(env, now=None, *, expected_ref=ACTIVATION_REF):
 
 
 @contextmanager
-def defer_cancellation():
-    """Do not deliver cancellation between spawn and ownership registration."""
+def defer_cancellation(*, on_cancel=None):
+    """Defer cancellation; an observer also protects against unmasked threads.
+
+    The opt-in observer runs without raising and records cancellation before
+    receipt persistence. Existing mask-only callers still receive the prior
+    mask for child exec. Python handlers are replayed after the protected work.
+    """
     previous = signal.pthread_sigmask(signal.SIG_BLOCK, CANCEL_SIGNALS)
+    handlers, delivered = {}, set()
+    def deferred(signum, _frame):
+        delivered.add(signum)
+        on_cancel(signum)
     try:
+        if on_cancel is not None:
+            for sig in CANCEL_SIGNALS:
+                handler = signal.getsignal(sig)
+                if callable(handler):
+                    handlers[sig] = handler
+                    signal.signal(sig, deferred)
         yield previous
     finally:
-        signal.pthread_sigmask(signal.SIG_SETMASK, previous)
+        active_error = sys.exc_info()[1]
+        if on_cancel is not None:
+            for sig in sorted(signal.sigpending().intersection(CANCEL_SIGNALS)):
+                on_cancel(sig)
+        for sig, handler in handlers.items():
+            signal.signal(sig, handler)
+        try:
+            signal.pthread_sigmask(signal.SIG_SETMASK, previous)
+            # Another thread can consume the process-pending signal even while
+            # this thread masks it. sigpending alone cannot detect that request.
+            for sig in sorted(delivered):
+                handlers[sig](sig, None)
+        except BaseException:
+            if on_cancel is not None and active_error is not None:
+                # Cancellation delivery must not conceal a receipt/cleanup
+                # failure already raised by the protected work.
+                raise active_error from None
+            raise
 
 
 @contextmanager

@@ -157,17 +157,46 @@ def run(output, commit, tree, deadline):
         "full_stack_qualified": False, "runtime_attempted": False, "images": journal}
 
     def persist():
-        (output / "ci-receipt.json").write_text(json.dumps(receipt, indent=2))
+        payload = json.dumps(receipt, indent=2)
+        (output / "ci-receipt.json").write_text(payload)
+        return payload
+
+    stage = "headroom"
+    receipt["cancellation"] = {"requested": False, "signals": []}
+
+    def failed(error, failure_stage, fallback):
+        code = str(error)
+        code = code if isinstance(error, (pg.Blocked, stack.contract.RehearsalBlocked)) and re.fullmatch(
+            r"[a-z][a-z0-9_]*(?::[a-z0-9_]+)+", code) else fallback
+        error_type = next(kind.__name__ for kind in (pg.Blocked, stack.contract.RehearsalBlocked,
+            OSError, KeyboardInterrupt, SystemExit, Exception, BaseException) if isinstance(error, kind))
+        receipt.setdefault("failures", []).append({"stage": failure_stage, "code": code, "error_type": error_type})
+        receipt.update(failure=code, failure_stage=failure_stage, error_type=error_type)
+        receipt["real_auth_accepted"] = receipt["synthetic_fresh_cluster_accepted"] = False
+
+    def cancelled(signum):
+        cancellation = receipt["cancellation"]
+        name = signal.Signals(signum).name
+        if name not in cancellation["signals"]:
+            cancellation["signals"].append(name)
+        if not cancellation["requested"]:
+            cancellation.update(requested=True, stage=stage)
+            failed(pg.Blocked("ci:absolute_deadline" if signum == signal.SIGALRM else "ci:interrupted"),
+                stage, "ci:interrupted")
+        receipt["status"] = "failed"
 
     persist()
     token = DEADLINE.set(deadline)
     try:
         receipt["headroom"] = recovery.fresh_headroom()  # Before pulls or containers.
+        stage = "acquisition"
         receipt["image_ids"] = acquire(manifest, journal, persist, deadline)
         pg.require(time.monotonic() + RUNTIME_AND_IMAGE_CLEANUP_SECONDS < deadline,
             "ci:runtime_cleanup_reserve")
+        stage = "manifest"
         (output / "manifest.json").write_text(json.dumps(manifest, indent=2))
         receipt["runtime_attempted"] = True
+        stage = "runtime"
         runtime = stack.execute(manifest, output / "runtime", synthetic_fresh_cluster=True)
         receipt["status"] = runtime["status"]
         receipt["real_auth_accepted"] = runtime.get("real_auth_accepted") is True
@@ -175,29 +204,59 @@ def run(output, commit, tree, deadline):
         receipt["runtime_cleanup_complete"] = runtime.get("cleanup", {}).get("complete") is True
     except BaseException as error:
         receipt["status"] = "blocked" if not receipt["runtime_attempted"] else "failed"
-        code = str(error)
-        receipt["failure"] = code if isinstance(error, (pg.Blocked, stack.contract.RehearsalBlocked)) and re.fullmatch(
-            r"[a-z][a-z0-9_]*(?::[a-z0-9_]+)+", code) else "ci:execution_failed"
+        failed(error, stage, "ci:execution_failed")
+        if isinstance(error, pg.Blocked) and str(error) in {"ci:interrupted", "ci:absolute_deadline"}:
+            receipt["cancellation"].update(requested=True, stage=stage)
     finally:
+        stage = "image_cleanup"
+        receipt["image_cleanup"] = {"attempted": False, "complete": False,
+            "errors": [], "references_checked": 0}
+        saved = None
         try:
-            with pg.defer_cancellation():
+            with pg.defer_cancellation(on_cancel=cancelled):
                 if WORK_ALARM.get():
                     signal.setitimer(signal.ITIMER_REAL, 0)
-                receipt["image_cleanup"] = cleanup_images(journal)
-                if not receipt["image_cleanup"]["complete"] or time.monotonic() >= deadline:
+                receipt["image_cleanup"]["attempted"] = True
+                try:
+                    receipt["image_cleanup"].update(cleanup_images(journal))
+                except BaseException as error:
+                    failed(error, stage, "ci:image_cleanup_failed")
+                    receipt["image_cleanup"]["errors"].append(receipt["failure"])
+                if not receipt["image_cleanup"]["complete"]:
                     receipt["status"] = "cleanup_incomplete"
-                if signal.sigpending().intersection(pg.CANCEL_SIGNALS):
+                if time.monotonic() >= deadline:
+                    failed(pg.Blocked("ci:absolute_deadline"), stage, "ci:absolute_deadline")
+                    receipt["status"] = "cleanup_incomplete"
+                for sig in sorted(signal.sigpending().intersection(pg.CANCEL_SIGNALS)):
+                    cancelled(sig)
+                if receipt["cancellation"]["requested"]:
                     receipt["status"] = "failed"
-                    receipt["failure"] = "ci:interrupted"
                 if receipt["status"] != "protocol_passed" or not receipt.get("runtime_cleanup_complete"):
                     receipt["real_auth_accepted"] = receipt["synthetic_fresh_cluster_accepted"] = False
-                persist()  # Persist cleanup before pending cancellation is delivered.
-        except BaseException:
-            receipt["status"] = "failed"
-            receipt["failure"] = "ci:interrupted"
-            receipt["real_auth_accepted"] = receipt["synthetic_fresh_cluster_accepted"] = False
-            with pg.defer_cancellation():
-                persist()
+                stage = "receipt"
+                try:
+                    saved = persist()  # Persist cleanup before cancellation is delivered.
+                except BaseException as error:
+                    failed(error, stage, "ci:receipt_write_failed")
+                    receipt["status"] = "failed"
+                    raise pg.Blocked("ci:receipt_write_failed") from None
+        except pg.Blocked as error:
+            if not receipt["cancellation"]["requested"] or str(error) not in {"ci:interrupted", "ci:absolute_deadline"}:
+                raise
+            # Delivery after successful cleanup is the expected cancellation
+            # terminal. A request arriving during persistence needs a final
+            # failed receipt; do not retry cleanup or extend its deadline.
+            if saved != json.dumps(receipt, indent=2):
+                try:
+                    with pg.defer_cancellation(on_cancel=cancelled):
+                        try:
+                            persist()
+                        except BaseException as write_error:
+                            failed(write_error, "receipt", "ci:receipt_write_failed")
+                            raise pg.Blocked("ci:receipt_write_failed") from None
+                except pg.Blocked as delivery:
+                    if str(delivery) not in {"ci:interrupted", "ci:absolute_deadline"}:
+                        raise
         finally:
             DEADLINE.reset(token)
     return receipt
