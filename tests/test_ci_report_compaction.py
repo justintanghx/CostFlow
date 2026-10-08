@@ -5,13 +5,14 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path, PureWindowsPath
 
 import pytest
 
 from scripts import ci_postgres_partition as report
-from scripts.phase7s_pytest_lanes import _merge_junit_reports
+from scripts.phase7s_pytest_lanes import _merge_junit_reports, junit_coverage_checks
 
 
 def _receipt(platform, lane, nodes, part="whole"):
@@ -116,7 +117,21 @@ def _b_report(tmp_path):
     return root
 
 
-def test_b_shards_stdout_and_selections_restore_byte_for_byte(tmp_path):
+@pytest.fixture(params=["\n", "\r\n"], ids=["lf-text-path", "crlf-text-path"])
+def junit_text_path_newline(request, monkeypatch):
+    # Exercise the real stdlib writer with either filesystem text newline policy.
+    # Only opening text output changes; serialization, equality and hashes do not.
+    real_open = open
+
+    def text_path_open(path, mode="r", **kwargs):
+        if mode == "w":
+            kwargs["newline"] = request.param
+        return real_open(path, mode, **kwargs)
+
+    monkeypatch.setattr(ET, "open", text_path_open, raising=False)
+
+
+def test_b_shards_stdout_and_selections_restore_byte_for_byte(tmp_path, junit_text_path_newline):
     root = _b_report(tmp_path)
     originals = {p.relative_to(tmp_path).as_posix(): p.read_bytes()
                  for p in root.rglob("*") if p.is_file()}
@@ -136,8 +151,9 @@ def test_b_shards_stdout_and_selections_restore_byte_for_byte(tmp_path):
     assert len(list(destination.rglob("shard-*.junit.xml"))) == 2
 
 
-@pytest.mark.parametrize("defect", ["canonical", "diagnostic", "shard", "recipe_hash", "recipe_index"])
-def test_reconstruction_rejects_tampering(tmp_path, defect):
+@pytest.mark.parametrize("defect", ["canonical", "diagnostic", "shard", "recipe_hash", "recipe_index",
+                                   "junit_recipe_hash", "junit_recipe_bytes", "junit_shard_hash"])
+def test_reconstruction_rejects_tampering(tmp_path, defect, junit_text_path_newline):
     _b_report(tmp_path)
     destination = tmp_path / "staged"
     report.stage_report("windows", tmp_path, destination)
@@ -150,16 +166,101 @@ def test_reconstruction_rejects_tampering(tmp_path, defect):
         if defect == "shard":
             target = "costflow-lane-b/lane-b/pytest.junit.xml"
     else:
+        if defect.startswith("junit_"):
+            target = "costflow-lane-b/lane-b/pytest.junit.xml"
         path = destination / "report-references.json"
         manifest = json.loads(path.read_bytes())
         recipe = manifest["files"][target]
-        if defect == "recipe_hash":
+        if defect in {"recipe_hash", "junit_recipe_hash"}:
             recipe["sha256"] = "0" * 64
+        elif defect == "junit_recipe_bytes":
+            recipe["bytes"] += 1
+        elif defect == "junit_shard_hash":
+            recipe["shards"][0]["sha256"] = "0" * 64
         else:
             recipe["nodes"][0][1] = 0
         path.write_text(json.dumps(manifest))
     with pytest.raises(AssertionError):
         report.reconstruct_report_file(destination, target)
+
+
+def test_merged_junit_keeps_unicode_outcomes_counts_and_exact_nodes(tmp_path, junit_text_path_newline):
+    nodes = ["tests/test_one.py::test_a[中文::nested]",
+             "tests/test_two.py::TestSuite::test_b", "tests/test_three.py::test_c"]
+    identities = [("tests.test_one", "test_a[中文::nested]"),
+                  ("tests.test_two.TestSuite", "test_b"), ("tests.test_three", "test_c")]
+    root = tmp_path / "costflow-lane-b"
+    _save(root, _receipt("windows", "b", nodes))
+    lane = root / "lane-b"
+    lane.mkdir()
+    paths, expected = [], []
+    for index, (outcome, identity) in enumerate(zip(("failure", "error", "skipped"), identities, strict=True)):
+        suite = ET.Element("testsuite", name=f"分片-{index}", tests="1",
+                           failures=str(int(outcome == "failure")),
+                           errors=str(int(outcome == "error")), skipped=str(int(outcome == "skipped")))
+        case = ET.SubElement(suite, "testcase", classname=identity[0], name=identity[1])
+        ET.SubElement(case, outcome, message="原始\r\nmessage").text = "FULL 中文 STACK\r\nline two\nline three"
+        ET.SubElement(case, "system-out").text = "原始 stdout\r\nlast line\n"
+        ET.SubElement(suite, "system-err").text = "原始 stderr\nlast line\n"
+        source = suite
+        if index:
+            source = ET.Element("testsuites")
+            source.append(suite)
+        path = lane / f"shard-{index:02d}-test.junit.xml"
+        path.write_bytes(ET.tostring(source, encoding="utf-8", xml_declaration=True))
+        paths.append(path)
+        parsed = ET.parse(path).getroot()
+        expected.append(parsed if parsed.tag == "testsuite" else parsed.find("testsuite"))
+    originals = [path.read_bytes() for path in paths]
+    merged = lane / "pytest.junit.xml"
+    _merge_junit_reports(paths, merged)
+    raw = merged.read_bytes()
+    assert b"\r\n" not in raw and "中文".encode() in raw
+    assert raw == report._merged_junit(originals)
+    actual = ET.fromstring(raw)
+    assert actual.attrib == {"tests": "3", "failures": "1", "errors": "1", "skipped": "1"}
+    for suite, original in zip(actual, expected, strict=True):
+        assert suite.attrib == original.attrib
+        assert suite.find("system-err").text == original.find("system-err").text
+        case, original_case = suite.find("testcase"), original.find("testcase")
+        assert case.attrib == original_case.attrib
+        assert [(child.tag, child.attrib, child.text) for child in case] == [
+            (child.tag, child.attrib, child.text) for child in original_case]
+    checks = junit_coverage_checks(merged, nodes, allowed_skips=frozenset({nodes[-1]}))
+    assert all(value for key, value in checks.items()
+               if key not in {"no_suite_failures_or_errors", "no_child_failures_or_errors"})
+    assert not checks["no_suite_failures_or_errors"] and not checks["no_child_failures_or_errors"]
+    destination = tmp_path / "staged"
+    report.stage_report("windows", tmp_path, destination)
+    name = "costflow-lane-b/lane-b/pytest.junit.xml"
+    assert report.reconstruct_report_file(destination, name) == raw
+    assert merged.read_bytes() == raw
+    assert [path.read_bytes() for path in paths] == originals
+    assert [(destination / path.relative_to(tmp_path)).read_bytes() for path in paths] == originals
+
+
+@pytest.mark.parametrize("variant", ["crlf", "declaration", "diagnostic"])
+def test_noncanonical_merged_junit_is_retained_verbatim(tmp_path, variant):
+    root = _b_report(tmp_path)
+    merged = root / "lane-b/pytest.junit.xml"
+    raw = merged.read_bytes()
+    if variant == "crlf":
+        raw = raw.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
+    elif variant == "declaration":
+        raw = raw.removeprefix(b"<?xml version='1.0' encoding='utf-8'?>\n")
+    else:
+        raw = raw.replace(b"</testsuite>", b"<system-err>extra original diagnostic</system-err></testsuite>", 1)
+    merged.write_bytes(raw)
+    shards = sorted((root / "lane-b").glob("shard-*.junit.xml"))
+    assert raw != report._merged_junit(path.read_bytes() for path in shards)
+    destination = tmp_path / "staged"
+    report.stage_report("windows", tmp_path, destination)
+    name = "costflow-lane-b/lane-b/pytest.junit.xml"
+    manifest = json.loads((destination / "report-references.json").read_bytes())
+    assert name not in manifest["files"]
+    assert (destination / name).read_bytes() == merged.read_bytes() == raw
+    with pytest.raises(KeyError):
+        report.reconstruct_report_file(destination, name)
 
 
 def _full_set(tmp_path, compact=True):

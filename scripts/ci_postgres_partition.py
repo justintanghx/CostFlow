@@ -13,7 +13,6 @@ import sys
 import time
 import xml.etree.ElementTree as ET
 from collections.abc import Mapping
-from io import BytesIO
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -24,6 +23,7 @@ from scripts.phase7s_pytest_lanes import (  # noqa: E402
     _run_captured,
     _run_lane,
     _sanitize_evidence_file,
+    _serialize_merged_junit,
     junit_coverage_checks,
     split_pytest_nodeid,
 )
@@ -260,10 +260,7 @@ def _merged_junit(raw_reports) -> bytes:
                 totals[name] += int(suite.get(name, "0"))
     for name, value in totals.items():
         root.set(name, str(value))
-    ET.indent(root)
-    stream = BytesIO()
-    ET.ElementTree(root).write(stream, encoding="utf-8", xml_declaration=True)
-    return stream.getvalue()
+    return _serialize_merged_junit(root)
 
 
 def _compact_report(files: Mapping[str, bytes], *, cap: int | None = None) -> dict[str, bytes]:
