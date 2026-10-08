@@ -1,0 +1,18 @@
+{
+  "version": "2.0",
+  "statement": [
+    {
+      "effect": "allow",
+      "action": ["tat:DescribeCommands"],
+      "resource": ["qcs::tat:<REGION>:uin/<OWNER_UIN>:command/<NEW_FIXED_COMMAND_ID>"]
+    },
+    {
+      "effect": "allow",
+      "action": ["tat:InvokeCommand", "tat:DescribeInvocationTasks"],
+      "resource": [
+        "qcs::tat:<REGION>:uin/<OWNER_UIN>:command/<NEW_FIXED_COMMAND_ID>",
+        "qcs::lighthouse:<REGION>:uin/<OWNER_UIN>:instance/<EXISTING_INSTANCE_ID>"
+      ]
+    }
+  ]
+}

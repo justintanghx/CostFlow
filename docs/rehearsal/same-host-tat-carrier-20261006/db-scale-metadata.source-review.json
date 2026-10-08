@@ -1,0 +1,205 @@
+{
+  "schema": "costflow.fixed_db_scale_metadata_source_review.v1",
+  "review_date_utc": "2026-10-08",
+  "source_commit": "e5ff6444998c45bd70c014039c982957f4f1b672",
+  "source_tree": "3f6d4e5be8c55d2d98f49dc240854b4034756884",
+  "scope": "repository_and_saved_sanitized_receipts_only_no_live_read",
+  "historically_observed": {
+    "postgres_container_name": "supabase-db",
+    "postgres_image_id": "sha256:8613ba8eab946dff6674a2db6aab75b80aa101da39035fe20f62b0c7591ab35d",
+    "report_observed_at": [
+      "2026-10-05T04:26:37Z",
+      "2026-10-07T08:41:50Z"
+    ],
+    "current_image_identity_verified": false,
+    "registry_digest_verified": false,
+    "owner_reported_pg_tag": "supabase/postgres:15.8.1.085",
+    "tag_source": "runtime.reference observed_facts owner supplied version inventory 2026-10-02; not production config read"
+  },
+  "unknown": [
+    "current_full_container_id",
+    "current_image_id_and_repo_digest",
+    "effective_application_database",
+    "actual_pooler_database_and_schema",
+    "existing_local_passwordless_db_identity_and_origin",
+    "existing_db_function_column_parameter_permissions",
+    "current_socket_and_os_identity",
+    "actual_current_backup_path_and_safe_file_identity",
+    "fresh_resource_and_pressure_admission",
+    "usable_existing_configuration_executor_and_full_effective_cam_isolation"
+  ],
+  "source_conventions_not_live_proofs": {
+    "application_database": "POSTGRES_DB with postgres fallback; unknown actual value",
+    "migration_ledger": "public.phase9_shadow_migrations; migration_version and sha256",
+    "backup_source": "admin_service/backup.sh defaults supabase-db and pg_dump -U postgres -d postgres; not authentication/permission proof",
+    "installed_backup_script_hash_equals_repository_script": false,
+    "installed_hash_comparison_note": "owner forwarded Oct3 /opt/costflow/backup.sh hash differs from this repository admin_service/backup.sh; comparison neither proves defects nor licenses execution",
+    "pooler": "_supabase / _supavisor in recovery and vendor definitions; actual deployment unverified"
+  },
+  "fixed_report_can_refresh": [
+    "container_name",
+    "image_id",
+    "state_health",
+    "host_memory_swap_root_disk_cpu_sample",
+    "per_container_resource_sample"
+  ],
+  "fixed_report_cannot_obtain": [
+    "full_container_id",
+    "registry_repo_digest",
+    "application_database_name",
+    "database_role_or_authentication",
+    "database_permissions",
+    "sql_or_wal_sizes",
+    "backup_files_or_completion"
+  ],
+  "minimum_additional_readonly_binding_observation": {
+    "executor": "already authorized existing administrator; none verified here; never blocked owner-browser bypass",
+    "os_selector": "literal supabase-db, Docker inspect format only Id and Image; no Config.Env/full inspect/free container selector",
+    "database_name_and_identity_origin": "existing owner nonsecret deployment record/attestation, exact DB/socket/OS identity privately frozen; never read .env/connection strings/credentials to infer; absence remains unknown",
+    "db_capability_observation": "one passwordless local connection per privately fixed application and _supabase database; readonly catalog-only DB/schema/ledger existence and booleans for CONNECT, pg_ls_waldir EXECUTE, ledger column SELECT and temp_file_limit SET; never output current_user/role names/ACL/account rows",
+    "load_and_output": "proposal only: <=30s/<=16KiB, SQL statement_timeout3s, fixed codes; does not qualify real PG behavior",
+    "covered_by_existing_fixed_report": false,
+    "new_db_os_role_grants_allowed": false
+  },
+  "new_one_approval": [
+    "explicit bounded setup binding observation via existing administrator if separately verified usable",
+    "create one new immutable no-parameter fixed metadata command",
+    "temporarily associate three exact-resource child actions only",
+    "one invoke plus filtered same-invocation reads; no retry/reissue",
+    "detach only new association and delete only new command; preserve existing deny and consumed 580 ledger"
+  ],
+  "native_sql_or_production_qualification": false,
+  "production_commands_executed_this_review": 0,
+  "new_permissions_executed_this_review": 0,
+  "retained_directed_checks": 29,
+  "tests_rerun_this_review": false,
+  "evidence": [
+    {
+      "path": "docs/rehearsal/live-host-report-20261005/host-inventory.report.json",
+      "sha256": "a1584aa42a2cae18427975ddd6cc404a44a6c267436230e291d6e89ca755d803",
+      "source_commit": "e5ff6444998c45bd70c014039c982957f4f1b672"
+    },
+    {
+      "path": "docs/rehearsal/same-host-tat-carrier-20261006/host-report-20261007.observation.json",
+      "sha256": "a878aa8d352ccc025ce6de23cb8e2d4244e2b660c74a3057c8b012c2e5204d6d",
+      "source_commit": "e5ff6444998c45bd70c014039c982957f4f1b672"
+    },
+    {
+      "path": "deployment/server-reference/runtime.reference.json",
+      "sha256": "a222a2af885b8270efe08ccca86eb0ccc6ab0ee0aa08ebded0e36e3176b0fd80",
+      "source_commit": "e5ff6444998c45bd70c014039c982957f4f1b672"
+    },
+    {
+      "path": "admin_service/backup.sh",
+      "sha256": "005b115ba5d04ca8cf553d5c55d4e4a42732df07675c2e12bd84c067b1c9b7d8",
+      "source_commit": "e5ff6444998c45bd70c014039c982957f4f1b672"
+    },
+    {
+      "path": "docs/rehearsal/owner-backup-metadata-v3-result-20261003/owner-forwarded-receipt.json",
+      "sha256": "7f82dd71cdca569dd02b3f7ea4fc0737345b66da67c0cc294d08ec9626ffaedd",
+      "source_commit": "e5ff6444998c45bd70c014039c982957f4f1b672"
+    },
+    {
+      "path": "scripts/ops_host_inventory.py",
+      "sha256": "13d581e1267786686892eb89667334473622715cf587fd4f2770191d78c02f6e",
+      "source_commit": "e5ff6444998c45bd70c014039c982957f4f1b672"
+    },
+    {
+      "path": "scripts/phase9_postgres_prepare.py",
+      "sha256": "97bfdfe82186e249e1c2becfce2d629300db7e183d04b836bb62f7f1b97f4a3d",
+      "source_commit": "e5ff6444998c45bd70c014039c982957f4f1b672"
+    },
+    {
+      "path": "scripts/phase9_shadow_gate.py",
+      "sha256": "6cdae8bcf8624a898a5f6332ee3d8afbd9197aae58b832df09e577938eac8b4b",
+      "source_commit": "e5ff6444998c45bd70c014039c982957f4f1b672"
+    }
+  ],
+  "ci_publication_review": {
+    "schema": "costflow.metadata_preparation_ci_scope_review.v1",
+    "source_commit": "e5ff6444998c45bd70c014039c982957f4f1b672",
+    "branch": "prep/low-resource-stream-review-20261007",
+    "workflow_event_stanzas": {
+      "ci.yml": {
+        "event_stanza_sha256": "f96fe9b5d500ebabe667ca0cc5a4bc65761b64047b6cf70f4841f4e985f443c0",
+        "target_branch_push_matched": false
+      },
+      "cloud-foundation-first-run.yml": {
+        "event_stanza_sha256": "75eaa867e6b181cb941d4068526237cb56aa84e61c0d76c2bf351f9733bfaf2f",
+        "target_branch_push_matched": false
+      },
+      "cloud-foundation.yml": {
+        "event_stanza_sha256": "fa298c04a49612b73b5af4487a486332c2dcb4ee4476d0a8a385384c1e6f7cb5",
+        "target_branch_push_matched": false
+      },
+      "cloud-perf-foundation-smoke.yml": {
+        "event_stanza_sha256": "9d5c8e12305030641a2de32e1f15c0010d1c5e5f84027c84bfbfff64232e21d1",
+        "target_branch_push_matched": false
+      },
+      "cloud-signing-native-rehearsal.yml": {
+        "event_stanza_sha256": "d241de365a02badb1ebe1f2bec0f38ec8efd2f6e5e8ea6ff151055cfb26e9a4f",
+        "target_branch_push_matched": false
+      },
+      "cloud-signing-prepared.yml": {
+        "event_stanza_sha256": "b07dcad8c329bed86d5492352c02861fe0f01e4b5404ec9253e5223f02169a9c",
+        "target_branch_push_matched": false
+      },
+      "cloud-signing-root-rehearsal.yml": {
+        "event_stanza_sha256": "60b32fb5ae95caa3d2df8c6518dd6e8bb466ba3b5204c58ac102aa73baf5a900",
+        "target_branch_push_matched": false
+      },
+      "cloud-unsigned-product.yml": {
+        "event_stanza_sha256": "9d7ef23a58e563e3a3c74e2514503b28c05bd376794e015cfdce859a0ed1ef37",
+        "target_branch_push_matched": false
+      },
+      "cloud-velopack-fixture.yml": {
+        "event_stanza_sha256": "4d0473a9e245a2a5e44fddcfd973235e07e393d57908c9b94cf88a16bd97e474",
+        "target_branch_push_matched": false
+      },
+      "cloud-windows-acceptance.yml": {
+        "event_stanza_sha256": "635c94a7155ca4795607e91528e787157c8151d076120a6dea440c1205cdce28",
+        "target_branch_push_matched": false
+      },
+      "cloud-windows-historical-diagnostic.yml": {
+        "event_stanza_sha256": "4b8125f4c15310831b325a2576289d2d28597314dd4670d9eea38d16209a5153",
+        "target_branch_push_matched": false
+      },
+      "cloud-windows-targeted-diagnostic.yml": {
+        "event_stanza_sha256": "7c5e21b27aa1ee4a3df3094cb652b5b19caa93b6b8bc8142b9df3a47504c58b7",
+        "target_branch_push_matched": false
+      },
+      "native-minimum-diagnostic.yml": {
+        "event_stanza_sha256": "aaaae7b331cb3978c86efd166133bbdc2ff3c32758e0eaf854befaef2d9976eb",
+        "target_branch_push_matched": false
+      },
+      "native-source-auth.yml": {
+        "event_stanza_sha256": "9ca1b9697b524f128db930ae4cf96a5cf1655c405d8b487ffc1198dc54feb798",
+        "target_branch_push_matched": false
+      },
+      "private-postgres-source.yml": {
+        "event_stanza_sha256": "6707e534ed22dcfdfd651956e046d2a9edc922a21545455fe1f1fbf626ecf13c",
+        "target_branch_push_matched": false
+      },
+      "same-host-components-synthetic.yml": {
+        "event_stanza_sha256": "e41e93306ec60ca500fd82564f1afe75242c2c30776915b7d90f487fdfeab73c",
+        "target_branch_push_matched": false
+      },
+      "same-host-recovery-synthetic.yml": {
+        "event_stanza_sha256": "94edec29252242f132a57facce6a80032567301b2d57c857f74cb3b849271a2f",
+        "target_branch_push_matched": false
+      },
+      "synthetic-fresh-cluster.yml": {
+        "event_stanza_sha256": "1a0092c5e57b21574c5fe29e1d183d50b4750a2698ecf0f3a1d3972ee2c85511",
+        "target_branch_push_matched": false
+      },
+      "ten-service-cloud-rehearsal.yml": {
+        "event_stanza_sha256": "3e8dbc3a2f64786363638a8b4551c1b5109108bbdfb63211cc72c706ecd10ff2",
+        "target_branch_push_matched": false
+      }
+    },
+    "target_branch_push_matched": false,
+    "commit_message_skip_ci": true,
+    "workflow_files_changed": false
+  },
+  "receipt_semantics": "Published validation is the unchanged historical 29-check local receipt; its github_publication=false describes validation time. This later archive publication does not create server qualification."
+}

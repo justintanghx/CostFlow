@@ -1,0 +1,130 @@
+{
+  "schema": "costflow.metadata_local_review_validation.v1",
+  "checks": [
+    "positive_closed_database_metadata",
+    "reject_account",
+    "reject_server_version_num",
+    "reject_catalog_limit_exceeded",
+    "reject_largest_index_total_bytes",
+    "reject_total_index_bytes",
+    "reject_duplicate_json",
+    "reject_nonfinite_json",
+    "positive_wal_metadata",
+    "reject_wal_overflow",
+    "positive_ledger_metadata",
+    "reject_ledger_secret_field",
+    "reject_ledger_overflow",
+    "reject_unbound_entry_before_access",
+    "fixed_client_stderr_discarded",
+    "privately_fixed_application_database_used_in_argv",
+    "application_database_injection_rejected_before_access",
+    "fixed_client_output_overflow_rejects_and_reaps",
+    "fixed_client_deadline_rejects_and_reaps",
+    "reject_arbitrary_exec_key",
+    "unbound_public_cli_zero_access_fixed_error",
+    "public_cli_arguments_rejected",
+    "backup_metadata_only_no_payload_no_account_fields",
+    "backup_identity_rotation_rejects_and_closes",
+    "policy_exact_new_resources_no_mutation_actions",
+    "create_template_parameters_off_no_cos",
+    "sql_fixed_readonly_no_ddl_dml_or_psql_meta_commands",
+    "shell_template_syntax_valid",
+    "repository_unchanged_clean"
+  ],
+  "check_count": 29,
+  "all_passed": true,
+  "source_commit": "e5ff6444998c45bd70c014039c982957f4f1b672",
+  "server_api_calls": 0,
+  "production_sql_calls": 0,
+  "production_backup_reads": 0,
+  "cam_mutations": 0,
+  "commands_created_modified_or_invoked": 0,
+  "github_publication": false,
+  "actions_runs": 0,
+  "sql_native_qualification": false,
+  "production_executor_qualification": false,
+  "unbound_runtime_result": {
+    "consistent_capture_proved": false,
+    "error": "binding_unverified",
+    "restore_admitted": false,
+    "schema": "costflow.fixed_db_scale_metadata.v1",
+    "status": "blocked"
+  },
+  "synthetic_child_cleanup_absent": true,
+  "files": {
+    "REVIEW.md": {
+      "bytes": 16989,
+      "sha256": "a9401234ae78a990205cd6f5b944a94494ab42dd6ed5f9bbf80953c6d86811c2"
+    },
+    "build-local-review.py": {
+      "bytes": 5119,
+      "sha256": "fe4efa69c73b8d9bd7b7f75b1ec0fa2c9afc8a53b4ad9f0225973a7d65f9dd1c"
+    },
+    "command.contract.json": {
+      "bytes": 3928,
+      "sha256": "66bd4f7aa4c771b24a398187413d0b00592ac12d9b8a0bea682d5dadc7cbbf40"
+    },
+    "command.launcher.template.sh": {
+      "bytes": 442,
+      "sha256": "f9287a2c3bf1dc1bf9fa9c25adc994784a3714fe59abb4726b763dcd6d7d9b19"
+    },
+    "command.unbound.txt": {
+      "bytes": 23501,
+      "sha256": "530e69a0ad0b0e8c012a5a89b250e3145eeb0eb7ebe9e5496791d55b3c302eca"
+    },
+    "database-catalog.body.sql": {
+      "bytes": 3303,
+      "sha256": "5f2ccf7c0d5071060b8bcfe4a446af758bbee8e56a987b64f49b7810d27e16d3"
+    },
+    "fixed-requests.template.json": {
+      "bytes": 530,
+      "sha256": "9a99c43d3e404a98b9dad1a28e6a8e78f60a48f75682e54ac750cc6dd1214966"
+    },
+    "metadata-core.template.py": {
+      "bytes": 15059,
+      "sha256": "a7c5e9773b68c5dd1a6a2e9c62ea759d7d55b43a86ecd6664277f7beba62f0d5"
+    },
+    "metadata-entry.unbound.py": {
+      "bytes": 23128,
+      "sha256": "65b04db7c9872859d46383ebfee6e64d58e5dd559b818324cf1d62affc576197"
+    },
+    "migration.body.sql": {
+      "bytes": 238,
+      "sha256": "52ab04c2f2bc92a6a77ce76d9b89141ec87d2986bbf2586335c503f40c823517"
+    },
+    "new-command.create.template.json": {
+      "bytes": 438,
+      "sha256": "09b2f250b35faa645a0fe74b337ceffb4650fe4def14989d13e0be07f2624a01"
+    },
+    "new-command.incremental-policy.template.json": {
+      "bytes": 506,
+      "sha256": "e6c03b720b0ebed78e5a70dd3bd7eb738265871b7ff9bcbc87e593e40bb16a36"
+    },
+    "reuse-and-source.json": {
+      "bytes": 1845,
+      "sha256": "fd0254db7014b7768aa947f5d828c62f5a2502a5e6fd57f812904b48cac5b337"
+    },
+    "secondary-catalog.body.sql": {
+      "bytes": 3325,
+      "sha256": "ed9c5c18574c773c47986beb53262b93dfa4213ef13c4f4d3aa7227e4071e4c0"
+    },
+    "session-prefix.sql": {
+      "bytes": 344,
+      "sha256": "3bc35bb6d223c333351292491e74810da9ff1cfde015f0315f40f9115899e7c7"
+    },
+    "session-suffix.sql": {
+      "bytes": 10,
+      "sha256": "3c41bb5fdf19c0e14c34a58b7dd7ee6c6a1ee9fb70b77b5ce0fe2788a689c8a8"
+    },
+    "validate-local-review.py": {
+      "bytes": 11686,
+      "sha256": "44a57a1c491dbc753be76f514209f19834fd1dfcd0cc855be43340877e8e8930"
+    },
+    "wal.body.sql": {
+      "bytes": 297,
+      "sha256": "f9ebfd55e2715df5b5d38005ea53e0dfd753a17028159c5f0231f4fa1014c63f"
+    }
+  },
+  "initial_static_check_corrected": "SQL escaped newline literal is not a psql meta-command; check now anchors command-line start",
+  "current_main_naming_check_commit": "916c85b88e7fe1d364d134a846fb624272cb1c58"
+}

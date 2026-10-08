@@ -1,0 +1,369 @@
+# Review-only draft: placeholders must be privately bound and exact bytes hashed.
+# Inline the narrow reviewed helper; no helper installation or file write in the command.
+exec /usr/bin/env -i LANG=C LC_ALL=C \
+  /usr/bin/timeout --signal=TERM --kill-after=1s 27s \
+  /usr/bin/python3.10 -I -S -B - 2>/dev/null <<'COSTFLOW_METADATA_FIXED_BODY'
+import hashlib, json, os, resource, selectors, signal, stat, subprocess, sys, time
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from types import SimpleNamespace
+COMPONENTS = ('opt', 'costflow', 'backups', 'daily')
+OLD_SELECTED = 'unused_historical_selection_never_probed'
+SHANGHAI_OFFSET = timezone(timedelta(hours=8))
+
+def _identity(info):
+    return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns, info.st_uid, info.st_gid, info.st_mode, info.st_nlink)
+
+def directory_identity(info):
+    return (info.st_dev, info.st_ino, info.st_uid, info.st_gid, info.st_mode)
+
+def fd_stat(fd, phase):
+    try:
+        return os.fstat(fd)
+    except OSError as error:
+        raise Rejected(phase, error=error) from None
+
+def open_directory():
+    fd = None
+    try:
+        try:
+            fd = os.open('/', os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+        except OSError as error:
+            raise Rejected('root_open', component=0, error=error) from None
+        identities = []
+        for index in range(len(COMPONENTS) + 1):
+            if index:
+                try:
+                    child = os.open(COMPONENTS[index - 1], os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC | (os.O_NOATIME if index == len(COMPONENTS) else 0), dir_fd=fd)
+                except OSError as error:
+                    raise Rejected('parent_open', component=index, error=error) from None
+                os.close(fd)
+                fd = child
+            try:
+                info = os.fstat(fd)
+            except OSError as error:
+                raise Rejected('parent_stat', component=index, error=error) from None
+            predicates = []
+            if not stat.S_ISDIR(info.st_mode):
+                predicates.append('not_directory')
+            if info.st_uid not in ((0,) if index == 0 else (0, 1000)):
+                predicates.append('parent_uid_not_allowed')
+            if info.st_mode & 18:
+                predicates.append('parent_group_or_other_writable')
+            if predicates:
+                raise Rejected('parent_predicates', component=index, predicates=predicates, identity=info)
+            identities.append(directory_identity(info))
+        return (fd, identities)
+    except Rejected:
+        if fd is not None:
+            os.close(fd)
+        raise
+
+def allowed_names(now):
+    date = now.astimezone(SHANGHAI_OFFSET).date()
+    today = 'costflow-' + date.strftime('%Y%m%d') + '.dump.zst'
+    previous = 'costflow-' + (date - timedelta(days=1)).strftime('%Y%m%d') + '.dump.zst'
+    allowed = {OLD_SELECTED, today, previous}
+    allowed.update((name + suffix for name in (today, previous) for suffix in ('.partial', '.tmp')))
+    return (today, previous, allowed)
+
+def _trusted(path: Path, kind: str='file') -> os.stat_result:
+    """No symlinks or non-root/group-writable ancestors at privileged paths."""
+    if not path.is_absolute():
+        _fail('untrusted_path')
+    for item in reversed((path, *path.parents)):
+        info = item.lstat()
+        leaf = item == path
+        expected = {'file': stat.S_ISREG, 'directory': stat.S_ISDIR, 'socket': stat.S_ISSOCK}
+        if info.st_uid != 0 or stat.S_ISLNK(info.st_mode):
+            _fail('untrusted_path')
+        if not leaf or kind != 'socket':
+            if info.st_mode & 18:
+                _fail('writable_path')
+        elif stat.S_IMODE(info.st_mode) != 432:
+            _fail('unsafe_socket_mode')
+        if not (expected[kind] if leaf else stat.S_ISDIR)(info.st_mode):
+            _fail('wrong_path_type')
+    return info
+identity = _identity
+preflight = SimpleNamespace(_identity=_identity)
+
+def _fail(code):
+    raise Failure('os_read_unavailable')
+'Unbound local review candidate; fixed metadata only, no general exec API.'
+PG_CONTAINER_ID = '<EXISTING_EXACT_PG_CONTAINER_ID>'
+PG_IMAGE_ID = '<EXISTING_EXACT_PG_IMAGE_ID>'
+PG_OS_ID = '<EXISTING_PG_OS_UID_GID>'
+PG_ROLE = '<EXISTING_PASSWORDLESS_METADATA_DB_IDENTITY>'
+PG_APPLICATION_DATABASE = '<EXISTING_EXACT_APPLICATION_DATABASE>'
+PG_SOCKET = '<EXISTING_PG_UNIX_SOCKET_DIRECTORY>'
+DOCKER_CONFIG = '<EXISTING_EMPTY_TRUSTED_DOCKER_CONFIG_DIRECTORY>'
+ERROR_CODES = {'binding_unverified', 'arguments_rejected', 'os_read_unavailable', 'backup_path_rejected', 'backup_file_rejected', 'backup_observation_changed', 'fixed_client_failed', 'deadline', 'sql_output_rejected', 'metadata_limit', 'output_limit', 'internal'}
+
+class Failure(Exception):
+    pass
+
+class Rejected(Exception):
+
+    def __init__(self, *args, **kwargs):
+        super().__init__('backup_path_rejected')
+
+def bound():
+    import re
+    if re.fullmatch('[0-9a-f]{64}', PG_CONTAINER_ID) is None or re.fullmatch('sha256:[0-9a-f]{64}', PG_IMAGE_ID) is None or re.fullmatch('[0-9]{1,10}:[0-9]{1,10}', PG_OS_ID) is None or (re.fullmatch('[a-z_][a-z0-9_]{0,62}', PG_ROLE) is None) or (re.fullmatch('[a-z_][a-z0-9_]{0,62}', PG_APPLICATION_DATABASE) is None) or any((re.fullmatch('/[A-Za-z0-9_/-]{1,128}', p) is None or '..' in p.split('/') for p in (PG_SOCKET, DOCKER_CONFIG))):
+        raise Failure('binding_unverified')
+
+def unique_object(pairs):
+    out = {}
+    for key, value in pairs:
+        if key in out:
+            raise Failure('sql_output_rejected')
+        out[key] = value
+    return out
+
+def integer(value, maximum=2 ** 63 - 1):
+    if type(value) is not int or not 0 <= value <= maximum:
+        raise Failure('sql_output_rejected')
+    return value
+
+def json_value(raw):
+
+    def invalid(_):
+        raise Failure('sql_output_rejected')
+    try:
+        return json.loads(raw, object_pairs_hook=unique_object, parse_constant=invalid)
+    except (ValueError, UnicodeError):
+        raise Failure('sql_output_rejected') from None
+
+def project_database(raw):
+    import re
+    x = json_value(raw)
+    keys = {'server_version_num', 'database_count_seen', 'index_count_seen', 'schema_attribute_count_seen', 'catalog_limit_exceeded', 'database_sizes_bytes', 'largest_index_total_bytes', 'total_index_bytes', 'schema_catalog_md5', 'migration_ledger_is_ordinary_non_rls_table'}
+    if type(x) is not dict or set(x) != keys:
+        raise Failure('sql_output_rejected')
+    if x['catalog_limit_exceeded'] is not False:
+        raise Failure('metadata_limit')
+    version = integer(x['server_version_num'])
+    if not 150000 <= version < 160000:
+        raise Failure('sql_output_rejected')
+    integer(x['database_count_seen'], 8)
+    integer(x['index_count_seen'], 1024)
+    integer(x['schema_attribute_count_seen'], 4096)
+    sizes, indexes = (x['database_sizes_bytes'], x['largest_index_total_bytes'])
+    if indexes is None and x['index_count_seen'] == 0:
+        indexes = []
+        x['largest_index_total_bytes'] = []
+    if type(sizes) is not list or not 1 <= len(sizes) <= 8 or len(sizes) != x['database_count_seen'] or (type(indexes) is not list) or (len(indexes) > 10) or (len(indexes) != min(10, x['index_count_seen'])) or (type(x['schema_catalog_md5']) is not str) or (re.fullmatch('[0-9a-f]{32}', x['schema_catalog_md5']) is None) or (type(x['migration_ledger_is_ordinary_non_rls_table']) is not bool):
+        raise Failure('sql_output_rejected')
+    for value in sizes + indexes:
+        integer(value)
+    integer(x['total_index_bytes'])
+    if sum(indexes) > x['total_index_bytes']:
+        raise Failure('sql_output_rejected')
+    if indexes != sorted(indexes, reverse=True):
+        raise Failure('sql_output_rejected')
+    return x
+
+def project_wal(raw):
+    x = json_value(raw)
+    if type(x) is not dict or set(x) != {'entry_count_seen', 'entry_limit_exceeded', 'bytes'}:
+        raise Failure('sql_output_rejected')
+    if x['entry_limit_exceeded'] is not False:
+        raise Failure('metadata_limit')
+    integer(x['entry_count_seen'], 4096)
+    integer(x['bytes'])
+    return x
+
+def project_ledger(raw):
+    import re
+    rows = json_value(raw)
+    if rows is None:
+        rows = []
+    if type(rows) is not list or len(rows) > 86:
+        raise Failure('metadata_limit')
+    previous = '000'
+    for row in rows:
+        if type(row) is not list or len(row) != 2 or any((type(v) is not str for v in row)) or (re.fullmatch('[0-9]{3}', row[0]) is None) or (not previous < row[0] <= '086') or (re.fullmatch('[0-9a-f]{64}', row[1]) is None):
+            raise Failure('sql_output_rejected')
+        previous = row[0]
+    raw = json.dumps(rows, separators=(',', ':')).encode('ascii')
+    return {'status': 'metadata_observation', 'entries': len(rows), 'maximum_version': previous if rows else None, 'version_checksum_metadata_sha256': hashlib.sha256(raw).hexdigest(), 'full_schema_verified': False}
+
+def backup_start():
+    directory, parents = open_directory()
+    before = os.fstat(directory)
+    today, yesterday, _ = allowed_names(datetime.now(timezone.utc))
+    names = tuple((n + suffix for n in (today, yesterday) for suffix in ('', '.partial', '.tmp')))
+    snapshots, opened, output = ({}, [], [])
+    try:
+        for name in names:
+            try:
+                info = os.stat(name, dir_fd=directory, follow_symlinks=False)
+            except FileNotFoundError:
+                snapshots[name] = None
+                output.append({'name': name, 'status': 'absent'})
+                continue
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_uid != 0 or info.st_mode & 18:
+                raise Failure('backup_file_rejected')
+            snapshots[name] = identity(info)
+            row = {'name': name, 'status': 'metadata_observation', 'bytes': info.st_size, 'mtime_ns': info.st_mtime_ns, 'incomplete_marker': name.endswith(('.tmp', '.partial'))}
+            if not row['incomplete_marker']:
+                fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC | os.O_NOATIME, dir_fd=directory)
+                opened.append((name, fd))
+                if identity(os.fstat(fd)) != snapshots[name]:
+                    raise Failure('backup_observation_changed')
+                row['readonly_fd_openable'] = True
+            output.append(row)
+        return (output, (directory, parents, identity(before), snapshots, opened))
+    except BaseException:
+        for _, fd in opened:
+            os.close(fd)
+        os.close(directory)
+        raise
+
+def backup_finish(state):
+    directory, parents, before, snapshots, opened = state
+    current = None
+    try:
+        current, current_parents = open_directory()
+        if current_parents != parents or identity(os.fstat(directory)) != before or identity(os.fstat(current)) != before:
+            raise Failure('backup_observation_changed')
+        for name, expected in snapshots.items():
+            try:
+                observed = identity(os.stat(name, dir_fd=current, follow_symlinks=False))
+            except FileNotFoundError:
+                observed = None
+            if observed != expected:
+                raise Failure('backup_observation_changed')
+        for name, fd in opened:
+            if identity(os.fstat(fd)) != snapshots[name]:
+                raise Failure('backup_observation_changed')
+    finally:
+        if current is not None:
+            os.close(current)
+        for _, fd in opened:
+            os.close(fd)
+        os.close(directory)
+
+def child_limits():
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    resource.setrlimit(resource.RLIMIT_FSIZE, (0, 0))
+    resource.setrlimit(resource.RLIMIT_CPU, (2, 2))
+    os.nice(10)
+
+def run_fixed(key, deadline):
+    base = ['/usr/bin/docker', '--config', DOCKER_CONFIG, '--host', 'unix:///run/docker.sock']
+    if key == 'identity':
+        argv = base + ['container', 'inspect', '--format', '{{.Id}}|{{.Image}}', PG_CONTAINER_ID]
+        payload, maximum = (b'', 256)
+    else:
+        cases = {'primary': (PG_APPLICATION_DATABASE, SQL_PRIMARY), 'secondary': ('_supabase', SQL_SECONDARY), 'wal': (PG_APPLICATION_DATABASE, SQL_WAL), 'ledger': (PG_APPLICATION_DATABASE, SQL_LEDGER)}
+        if key not in cases:
+            raise Failure('fixed_client_failed')
+        database, payload = cases[key]
+        argv = base + ['exec', '--user', PG_OS_ID, '--workdir', '/', '-i', PG_CONTAINER_ID, '/usr/bin/timeout', '--signal=TERM', '--kill-after=1s', '5s', '/usr/bin/env', '-i', 'LANG=C', 'LC_ALL=C', 'PGPASSFILE=/dev/null', 'PGSERVICEFILE=/dev/null', 'PGCONNECT_TIMEOUT=2', 'PGOPTIONS=-c default_transaction_read_only=on -c statement_timeout=3000', '/usr/bin/psql', '-X', '-w', '-A', '-t', '-q', '-v', 'ON_ERROR_STOP=1', '-h', PG_SOCKET, '-p', '5432', '-U', PG_ROLE, '-d', database, '--file=-']
+        maximum = 12288
+    if time.monotonic() >= deadline or len(payload) > 4096:
+        raise Failure('deadline')
+    finish = min(deadline, time.monotonic() + 6)
+    process = subprocess.Popen(argv, shell=False, cwd='/', env={'LANG': 'C', 'LC_ALL': 'C'}, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, close_fds=True, start_new_session=True, preexec_fn=child_limits)
+    collected = bytearray()
+    try:
+        process.stdin.write(payload)
+        process.stdin.close()
+        with selectors.DefaultSelector() as selector:
+            selector.register(process.stdout, selectors.EVENT_READ)
+            while selector.get_map():
+                remaining = finish - time.monotonic()
+                if remaining <= 0:
+                    raise Failure('deadline')
+                for event, _ in selector.select(remaining):
+                    block = os.read(event.fileobj.fileno(), 4096)
+                    if not block:
+                        selector.unregister(event.fileobj)
+                    else:
+                        collected.extend(block)
+                        if len(collected) > maximum:
+                            raise Failure('output_limit')
+        if process.wait(timeout=max(0.01, finish - time.monotonic())) != 0:
+            raise Failure('fixed_client_failed')
+    finally:
+        if process.poll() is None:
+            os.killpg(process.pid, signal.SIGKILL)
+        process.wait(timeout=2)
+        process.stdout.close()
+        if not process.stdin.closed:
+            process.stdin.close()
+    return bytes(collected).strip()
+
+def main():
+    state, record, code = (None, None, 1)
+    try:
+        if sys.argv[1:]:
+            raise Failure('arguments_rejected')
+        bound()
+        if (os.getuid(), os.geteuid(), os.getgid(), os.getegid()) != (0, 0, 0, 0):
+            raise Failure('os_read_unavailable')
+        os.environ.clear()
+        os.chdir('/')
+        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+        resource.setrlimit(resource.RLIMIT_FSIZE, (0, 0))
+        resource.setrlimit(resource.RLIMIT_AS, (128 * 1024 ** 2, 128 * 1024 ** 2))
+        resource.setrlimit(resource.RLIMIT_CPU, (5, 5))
+        resource.setrlimit(resource.RLIMIT_NOFILE, (32, 32))
+
+        def expired(*_):
+            raise Failure('deadline')
+        signal.signal(signal.SIGTERM, expired)
+        signal.signal(signal.SIGINT, expired)
+        deadline = time.monotonic() + 24
+        _trusted(Path('/usr/bin/docker'))
+        _trusted(Path('/run/docker.sock'), 'socket')
+        _trusted(Path(DOCKER_CONFIG), 'directory')
+        fd = os.open(DOCKER_CONFIG, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        try:
+            info = os.fstat(fd)
+            with os.scandir(fd) as entries:
+                nonempty = next(entries, None) is not None
+            if info.st_uid != 0 or info.st_mode & 18 or nonempty:
+                raise Failure('os_read_unavailable')
+        finally:
+            os.close(fd)
+        observed = run_fixed('identity', deadline)
+        if observed != (PG_CONTAINER_ID + '|' + PG_IMAGE_ID).encode('ascii'):
+            raise Failure('fixed_client_failed')
+        files, state = backup_start()
+        primary = project_database(run_fixed('primary', deadline))
+        secondary = project_database(run_fixed('secondary', deadline))
+        wal = project_wal(run_fixed('wal', deadline))
+        ledger = project_ledger(run_fixed('ledger', deadline)) if primary['migration_ledger_is_ordinary_non_rls_table'] else {'status': 'unavailable', 'error': 'migration_metadata_unavailable', 'full_schema_verified': False}
+        completed_state, state = (state, None)
+        backup_finish(completed_state)
+        record = {'schema': 'costflow.fixed_db_scale_metadata.v1', 'status': 'metadata_observation', 'observed_at': datetime.now(timezone.utc).isoformat().replace('+00:00', 'Z'), 'primary': primary, 'secondary': secondary, 'wal': wal, 'migration': ledger, 'backup_files': files, 'file_metadata_stable': True, 'backup_payload_bytes_read': 0, 'consistent_capture_proved': False, 'restore_admitted': False}
+        code = 0
+    except Failure as error:
+        error_code = str(error) if str(error) in ERROR_CODES else 'internal'
+        record = {'schema': 'costflow.fixed_db_scale_metadata.v1', 'status': 'blocked', 'error': error_code, 'consistent_capture_proved': False, 'restore_admitted': False}
+    except Rejected:
+        record = {'schema': 'costflow.fixed_db_scale_metadata.v1', 'status': 'blocked', 'error': 'backup_path_rejected', 'consistent_capture_proved': False, 'restore_admitted': False}
+    except BaseException:
+        record = {'schema': 'costflow.fixed_db_scale_metadata.v1', 'status': 'blocked', 'error': 'internal', 'consistent_capture_proved': False, 'restore_admitted': False}
+    finally:
+        if state is not None:
+            directory, _, _, _, opened = state
+            for _, fd in opened:
+                os.close(fd)
+            os.close(directory)
+    raw = (json.dumps(record, sort_keys=True, separators=(',', ':'), ensure_ascii=True) + '\n').encode('ascii')
+    if len(raw) > 16384:
+        raw = b'{"schema":"costflow.fixed_db_scale_metadata.v1","status":"blocked","error":"output_limit","consistent_capture_proved":false,"restore_admitted":false}\n'
+        code = 1
+    os.write(1, raw)
+    return code
+SQL_PRIMARY = b"BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;\nSET LOCAL search_path = pg_catalog;\nSET LOCAL statement_timeout = '3000ms';\nSET LOCAL lock_timeout = '500ms';\nSET LOCAL idle_in_transaction_session_timeout = '3000ms';\nSET LOCAL work_mem = '4MB';\nSET LOCAL temp_file_limit = 0;\nSET LOCAL max_parallel_workers_per_gather = 0;\nSET LOCAL jit = off;\nWITH\n  databases AS MATERIALIZED (\n    SELECT oid FROM pg_catalog.pg_database WHERE NOT datistemplate ORDER BY oid LIMIT 9\n  ),\n  indexes AS MATERIALIZED (\n    SELECT c.oid FROM pg_catalog.pg_class c\n    JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace\n    WHERE c.relkind = 'i' AND n.nspname <> 'pg_catalog'\n      AND n.nspname <> 'information_schema' AND n.nspname !~ '^pg_temp_'\n    ORDER BY c.oid LIMIT 1025\n  ),\n  index_sizes AS MATERIALIZED (\n    SELECT pg_catalog.pg_relation_size(oid, 'main') + pg_catalog.pg_relation_size(oid, 'fsm') +\n           pg_catalog.pg_relation_size(oid, 'vm') + pg_catalog.pg_relation_size(oid, 'init') AS bytes\n    FROM indexes WHERE (SELECT count(*) FROM indexes) <= 1024\n  ),\n  attributes AS MATERIALIZED (\n    SELECT n.nspname, c.relname, a.attname, a.attnum, a.atttypid,\n           a.atttypmod, a.attnotnull, a.attidentity, a.attgenerated\n    FROM pg_catalog.pg_attribute a\n    JOIN pg_catalog.pg_class c ON c.oid = a.attrelid\n    JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace\n    WHERE a.attnum > 0 AND NOT a.attisdropped AND c.relkind IN ('r', 'p')\n      AND n.nspname <> 'pg_catalog' AND n.nspname <> 'information_schema'\n      AND n.nspname !~ '^pg_(toast|temp)_'\n    ORDER BY n.nspname, c.relname, a.attnum LIMIT 4097\n  )\nSELECT pg_catalog.json_build_object(\n  'server_version_num', pg_catalog.current_setting('server_version_num')::integer,\n  'database_count_seen', (SELECT count(*) FROM databases),\n  'index_count_seen', (SELECT count(*) FROM indexes),\n  'schema_attribute_count_seen', (SELECT count(*) FROM attributes),\n  'catalog_limit_exceeded', ((SELECT count(*) FROM databases) > 8 OR\n      (SELECT count(*) FROM indexes) > 1024 OR (SELECT count(*) FROM attributes) > 4096),\n  'database_sizes_bytes', CASE WHEN (SELECT count(*) FROM databases) <= 8 THEN\n    (SELECT pg_catalog.json_agg(pg_catalog.pg_database_size(oid) ORDER BY oid) FROM databases) ELSE NULL END,\n  'total_index_bytes', CASE WHEN (SELECT count(*) FROM indexes) <= 1024 THEN\n    (SELECT coalesce(sum(bytes), 0) FROM index_sizes) ELSE NULL END,\n  'largest_index_total_bytes', CASE WHEN (SELECT count(*) FROM indexes) <= 1024 THEN\n    (SELECT pg_catalog.json_agg(bytes ORDER BY bytes DESC) FROM\n      (SELECT bytes FROM index_sizes ORDER BY bytes DESC LIMIT 10) sized)\n    ELSE NULL END,\n  'schema_catalog_md5', CASE WHEN (SELECT count(*) FROM attributes) <= 4096 THEN\n    (SELECT pg_catalog.md5(coalesce(pg_catalog.string_agg(\n      nspname || '|' || relname || '|' || attname || '|' || attnum::text || '|' || atttypid::text || '|' ||\n      atttypmod::text || '|' || attnotnull::text || '|' || attidentity::text || '|' || attgenerated::text,\n      E'\\n' ORDER BY nspname, relname, attnum), '')) FROM attributes) ELSE NULL END,\n  'migration_ledger_is_ordinary_non_rls_table', EXISTS (\n    SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace\n    WHERE n.nspname = 'public' AND c.relname = 'phase9_shadow_migrations'\n      AND c.relkind = 'r' AND NOT c.relrowsecurity\n      AND (SELECT count(*) FROM pg_catalog.pg_attribute a WHERE a.attrelid = c.oid\n        AND a.attname IN ('migration_version', 'sha256') AND NOT a.attisdropped\n        AND a.atttypid IN ('text'::pg_catalog.regtype, 'varchar'::pg_catalog.regtype)) = 2\n  )\n);\nROLLBACK;\n"
+SQL_WAL = b"BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;\nSET LOCAL search_path = pg_catalog;\nSET LOCAL statement_timeout = '3000ms';\nSET LOCAL lock_timeout = '500ms';\nSET LOCAL idle_in_transaction_session_timeout = '3000ms';\nSET LOCAL work_mem = '4MB';\nSET LOCAL temp_file_limit = 0;\nSET LOCAL max_parallel_workers_per_gather = 0;\nSET LOCAL jit = off;\nWITH entries AS MATERIALIZED (\n  SELECT size FROM pg_catalog.pg_ls_waldir() LIMIT 4097\n)\nSELECT pg_catalog.json_build_object(\n  'entry_count_seen', count(*),\n  'entry_limit_exceeded', count(*) > 4096,\n  'bytes', CASE WHEN count(*) <= 4096 THEN coalesce(sum(size), 0) ELSE NULL END\n) FROM entries;\nROLLBACK;\n"
+SQL_LEDGER = b"BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;\nSET LOCAL search_path = pg_catalog;\nSET LOCAL statement_timeout = '3000ms';\nSET LOCAL lock_timeout = '500ms';\nSET LOCAL idle_in_transaction_session_timeout = '3000ms';\nSET LOCAL work_mem = '4MB';\nSET LOCAL temp_file_limit = 0;\nSET LOCAL max_parallel_workers_per_gather = 0;\nSET LOCAL jit = off;\nSELECT pg_catalog.json_agg(pg_catalog.json_build_array(migration_version, sha256) ORDER BY migration_version)\nFROM (\n  SELECT migration_version, sha256 FROM public.phase9_shadow_migrations\n  ORDER BY migration_version LIMIT 87\n) bounded;\nROLLBACK;\n"
+SQL_SECONDARY = SQL_PRIMARY.replace(b'WHERE NOT datistemplate ORDER BY oid LIMIT 9', b'WHERE datname = pg_catalog.current_database() ORDER BY oid LIMIT 9')
+if __name__ == '__main__':
+    raise SystemExit(main())
+COSTFLOW_METADATA_FIXED_BODY
