@@ -111,3 +111,56 @@ def test_insufficient_capacity_blocks_download(tmp_path, monkeypatch):
     monkeypatch.setattr(cloud_dev, "urlopen", lambda *args, **kwargs: pytest.fail("download after failed preflight"))
     with pytest.raises(RuntimeError, match="headroom insufficient"):
         cloud_dev.prepare_test_runtime(tmp_path / "CostFlow-cloud-runtime-capacity", "pwsh")
+
+
+def test_pg9_preserves_existing_output(tmp_path):
+    runtime = tmp_path / "CostFlow-cloud-runtime-pg9-existing"
+    output = runtime / "evidence/pg9"
+    output.mkdir(parents=True)
+    (output / "first-failure").write_text("original")
+    with pytest.raises(RuntimeError, match="CF_PG9_OUTPUT"):
+        cloud_dev.pg9_container(runtime, output)
+    assert (output / "first-failure").read_text() == "original"
+
+
+def test_pg9_refuses_changed_cached_image_before_creation(tmp_path, monkeypatch):
+    runtime = tmp_path / "CostFlow-cloud-runtime-pg9-image"
+    (runtime / "evidence").mkdir(parents=True)
+    output = runtime / "evidence/pg9"
+    calls = []
+    monkeypatch.setattr(cloud_dev, "git_preflight", lambda *args, **kwargs: "f" * 40)
+    def wrong_image(argv, **kwargs):
+        calls.append(argv)
+        kwargs["stdout"].write(json.dumps([{"Id": "different"}]).encode())
+        return SimpleNamespace(returncode=0)
+    monkeypatch.setattr(cloud_dev.subprocess, "run", wrong_image)
+    with pytest.raises(RuntimeError, match="CF_PG9_IMAGE"):
+        cloud_dev.pg9_container(runtime, output)
+    receipt = json.loads((output / "receipt.json").read_text())
+    assert receipt["passed"] is False and receipt["container"]["state"] == "not_created"
+    assert len(calls) == 1 and "create" not in calls[0]
+
+
+def test_pg9_scope_has_original_nodes_and_no_private_source_directories():
+    definition = cloud_dev.runtime_definition()
+    files = definition["pg9_container"]["source_files"]
+    assert len(files) == len(set(files))
+    assert all(not name.startswith((".git/", ".aws/", ".codex/", ".agents/")) for name in files)
+    nodes = json.loads((cloud_dev.ROOT / "scripts/ci_native_nodeids.json").read_text())["pg9"]
+    assert len(nodes) == len(set(nodes)) == 9
+    assert all(node.split("::", 1)[0] in files for node in nodes)
+
+
+def test_pg9_reports_use_running_tmpfs_namespace_and_retain_missing_report(tmp_path):
+    calls = []
+    def read(stage, argv, **kwargs):
+        calls.append(argv)
+        if argv[-1].endswith("sql.json"):
+            return 1, "missing synthetic SQL report"
+        return 0, "{\"original\":true}\n"
+    missing = cloud_dev.collect_pg9_reports(read, ["docker"], "owned-container", "one", tmp_path)
+    assert missing == ["sql.json"]
+    assert (tmp_path / "one/identity.json").read_text() == '{"original":true}\n'
+    assert not (tmp_path / "one/sql.json").exists()
+    assert all(argv[:4] == ["docker", "exec", "owned-container", "/usr/bin/cat"] for argv in calls)
+    assert len(calls) == 4

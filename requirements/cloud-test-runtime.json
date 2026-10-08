@@ -77,5 +77,47 @@
       "COSTFLOW_TEST_PWSH"
     ],
     "original_host_prepare_paths_modified": false
+  },
+  "pg9_container": {
+    "uid": 1000,
+    "gid": 1000,
+    "cpus": 2,
+    "memory_bytes": 2147483648,
+    "pids": 128,
+    "tmp_bytes": 1073741824,
+    "identity_seconds": 30,
+    "one_seconds": 60,
+    "nine_seconds": 180,
+    "container_seconds": 270,
+    "source_files": [
+      ".python-version",
+      "pyproject.toml",
+      "requirements.txt",
+      "requirements-dev.txt",
+      "business_api/requirements.txt",
+      "requirements/cloud-dev.in",
+      "requirements/cloud-build.in",
+      "requirements/cloud-dev.lock",
+      "requirements/cloud-build.lock",
+      "requirements/cloud-locks.json",
+      "requirements/cloud-test-runtime.json",
+      "scripts/cloud_dev.py",
+      "scripts/ci_native_nodeids.json",
+      "scripts/phase9_local_dump_restore.py",
+      "scripts/staging_restore_binding.py",
+      "scripts/ops_backup_daily_diagnostics.py",
+      "scripts/ops_same_host_restore_preflight.py",
+      "tests/conftest.py",
+      "tests/test_backup_legacy_terminal.py",
+      "tests/test_component_sql_contract_native.py",
+      "tests/native_same_host_components_recovery.py",
+      "tests/native_same_host_supabase_recovery.py",
+      "tests/synthetic_recovery_paths.py",
+      "costflow/__init__.py",
+      "costflow/constants.py",
+      "costflow/db.py",
+      "costflow/schema.py",
+      "admin_service/backup.sh"
+    ]
   }
 }

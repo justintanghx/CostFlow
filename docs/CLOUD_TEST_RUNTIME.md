@@ -99,3 +99,49 @@ partial cache are preserved. Successful software/images are task caches, not
 backups; ordinary outputs follow the seven-day repository retention policy.
 This task does not publish a reusable environment or qualify Windows, root11,
 signing, restore, staging, production or the complete original native chain.
+
+## Retained PG9 in cached compatible userspace
+
+`cloud_dev.py pg9-container --runtime <runtime> --output <runtime>/evidence/<new-stage>`
+uses only the already cached PG16.15 image ID and digest, with `--pull=never`.
+The explicit `pg9_container.source_files` list is copied byte-for-byte into a
+task directory; that directory, a synthetic UID1000 passwd file and the existing
+Python/venv-linked prefixes are mounted read-only. No whole workspace, Git,
+credential directory, host library, root filesystem or Docker socket is mounted.
+The venv's original symlink target stays at its exact container-visible path.
+
+Before any tests, the execution side checks every staged source hash and nonce,
+UID/GID1000, Python3.13.7, all113 locked requirements and pip consistency. This
+also proves actual daemon bind visibility, rather than assuming matching hostnames.
+The container has network none, a read-only root, no capabilities/new privileges,
+2 CPUs, 2 GiB memory, 128 PIDs and a private 1 GiB `/tmp`; temporary executable
+backup adapters require that tmpfs to permit execution. The image's unused data
+volume is overridden by a separate 1 MiB tmpfs, so no anonymous volume is created.
+
+The driver first runs the original real-psql fixture node (60 seconds), then the
+exact nine manifest nodes once (180 seconds), only if that node passes. Identity
+has30 seconds and the whole container intrinsically expires at270 seconds.
+The original tests, conftest, clean child environment, socket-only cluster,
+share/hstore, assertions and skips are preserved. No Qt fixture/plugin or loader
+dependency is masked; a missing system library is a blocking result, not permission
+to add a host library or change RPATH. Source/output cannot overwrite an earlier
+stage. First failure logs and any partial result remain available.
+
+JUnit, SQL fixture lifecycle and process/socket readback are collected from the
+exact container. Cleanup verifies ID/image/name/user/nonce, removes only that
+container and its private tmpfs, and verifies container absence. Successful PG9
+in this userspace would qualify those nine retained contracts only; original
+host paths/host_checks, root11, full71 and production remain separate.
+
+The first cached-userspace attempt passed execution-side UID1000, exact bind
+content and113-lock/Python3.13.7 identity checks. Its one-node attempt exited3
+during pytest-qt configuration: `libglib-2.0.so.0` was missing. No PG test
+assertion or nine-node attempt ran. That original error is retained; no plugin,
+fixture, host library or RPATH was changed, and the exact container was removed.
+The daemon archive API could not retrieve the private tmpfs report directories;
+its two failures are retained. Identity stdout and the original pytest traceback
+remain intact, while the uncollected tmpfs JSON files are unavailable and must
+not be reconstructed as original evidence. The route now reads only four fixed
+report names through `docker exec cat` before cleanup, preserving any missing
+report. That collection repair has an offline test and has not been retried in
+a new real container during this phase.

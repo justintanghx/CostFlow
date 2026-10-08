@@ -800,6 +800,209 @@ printf 'CF_SOCKET_HSTORE_DUMP_LIST_STOP_PASSED\\n'
     return record
 
 
+def pg9_container_side(phase: str, output: Path) -> int:
+    """Run retained nodes unchanged in the already cached PG16 userspace."""
+    import pwd
+
+    output.mkdir(mode=0o700, parents=True)
+    manifest = json.loads((ROOT / "source-manifest.json").read_text())
+    if os.geteuid() != 1000 or os.getegid() != 1000 or pwd.getpwuid(1000).pw_name != "costflow":
+        raise RuntimeError("CF_PG9_UID")
+    for relative, digest in manifest["sha256"].items():
+        if hashlib.sha256((ROOT / relative).read_bytes()).hexdigest() != digest:
+            raise RuntimeError("CF_PG9_BIND_CONTENT")
+    check_python()
+    check_locks()
+    runtime = check_runtime()
+    identity = {"uid": os.geteuid(), "gid": os.getegid(), "python": sys.version.split()[0],
+                "executable": sys.executable, "base_prefix": sys.base_prefix,
+                "runtime": runtime, "bind_nonce": manifest["nonce"],
+                "source_hashes_checked": len(manifest["sha256"]),
+                "pg_bin": "/usr/lib/postgresql/16/bin", "pg_share": "/usr/share/postgresql/16",
+                "original_host_prepare_qualified": False}
+    (output / "identity.json").write_text(json.dumps(identity, indent=2) + "\n")
+    if phase == "identity":
+        print(json.dumps(identity))
+        return 0
+    import pytest
+
+    nodes = json.loads((ROOT / "scripts/ci_native_nodeids.json").read_text())["pg9"]
+    if len(nodes) != len(set(nodes)) or len(nodes) != 9:
+        raise RuntimeError("CF_PG9_NODES")
+    selected = nodes if phase == "nine" else [
+        "tests/test_component_sql_contract_native.py::test_real_psql_executor_catalog_variables_transactions_and_role_defaults"]
+    os.environ.update(COSTFLOW_TEST_PG_BIN=identity["pg_bin"], COSTFLOW_TEST_PG_SHARE=identity["pg_share"],
+                      COSTFLOW_TEST_SQL_EVIDENCE=str(output / "sql.json"))
+    code = pytest.main(["-q", "-p", "no:cacheprovider", "--basetemp=" + str(output / "pytest"),
+                       "--junitxml=" + str(output / "junit.xml"), *selected])
+    remaining = []
+    for entry in Path("/proc").iterdir():
+        if entry.name.isdigit():
+            try:
+                if (entry / "comm").read_text().strip() in {"postgres", "pg_ctl", "initdb"}:
+                    remaining.append(int(entry.name))
+            except FileNotFoundError:
+                continue
+    sockets = list(output.glob("pytest/**/socket/.s.PGSQL.*"))
+    record = {"pytest_exit": int(code), "selected_nodes": selected,
+              "remaining_postgres_pids": remaining, "remaining_pg_socket_files": len(sockets),
+              "temporary_data": "private container tmpfs; removal pending"}
+    (output / "process-cleanup.json").write_text(json.dumps(record, indent=2) + "\n")
+    if remaining or sockets:
+        raise RuntimeError("CF_PG9_PROCESS_CLEANUP")
+    if code:
+        return int(code)
+    cases = list(ET.parse(output / "junit.xml").getroot().iter("testcase"))
+    if len(cases) != len(selected) or any(case.find(tag) is not None for case in cases
+                                        for tag in ("failure", "error", "skipped")):
+        raise RuntimeError("CF_PG9_JUNIT")
+    return 0
+
+
+def collect_pg9_reports(command, docker: list[str], identifier: str, phase: str, output: Path) -> list[str]:
+    """Read fixed reports through the running namespace, including private tmpfs."""
+    missing = []
+    target = output / phase
+    target.mkdir(mode=0o700)
+    for name in ("identity.json", "junit.xml", "sql.json", "process-cleanup.json"):
+        code, content = command("collect-" + phase + "-" + name,
+            [*docker, "exec", identifier, "/usr/bin/cat", "/tmp/cf-pg9/" + phase + "/" + name], required=False)
+        if code:
+            missing.append(name)
+            continue
+        with (target / name).open("x") as stream:
+            stream.write(content)
+    return missing
+
+
+def pg9_container(value: Path, destination: Path) -> dict:
+    """One cached image, exact read-only binds, one real fixture then all PG9."""
+    if sys.platform != "linux" or os.geteuid() != 1000 or os.getegid() != 1000:
+        raise RuntimeError("CF_PG9_HOST_UID")
+    definition = runtime_definition()
+    bounds = definition["pg9_container"]
+    runtime, output = runtime_location(value), destination.absolute()
+    if (output != output.resolve() or output.is_symlink() or output.exists()
+            or runtime / "evidence" != output.parent):
+        raise RuntimeError("CF_PG9_OUTPUT")
+    if shutil.disk_usage(runtime).free < 4 * 1024**3:
+        raise RuntimeError("CF_PG9_DISK")
+    output.mkdir(mode=0o700)
+    record = {"passed": False, "container": {"state": "not_created"},
+              "source_commit": git_preflight(ROOT, "rev-parse", "HEAD", phase="pg9.commit").strip(),
+              "source_tree": git_preflight(ROOT, "rev-parse", "HEAD^{tree}", phase="pg9.tree").strip(),
+              "network_requests": 0, "original_host_prepare_qualified": False}
+    receipt = output / "receipt.json"
+
+    def persist():
+        receipt.write_text(json.dumps(record, indent=2) + "\n")
+
+    def command(stage, argv, seconds=20, *, required=True):
+        path = output / (stage + ".log")
+        with path.open("xb") as stream:
+            result = subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=stream, stderr=subprocess.STDOUT,
+                timeout=seconds, check=False, env={"PATH": "/usr/local/bin:/usr/bin:/bin", "LANG": "C", "LC_ALL": "C"})
+        if path.stat().st_size > 1024 * 1024:
+            raise RuntimeError("CF_PG9_LOG_LIMIT")
+        if required and result.returncode:
+            raise RuntimeError("CF_PG9_" + stage.upper())
+        return result.returncode, path.read_text()
+
+    persist()
+    docker = ["docker", "--host", "unix:///var/run/docker.sock", "--config", str(runtime / "docker-config")]
+    try:
+        _, raw = command("image", [*docker, "image", "inspect", definition["postgres"]["reference"]])
+        image = json.loads(raw)[0]
+        if (image["Id"] != "sha256:e8538db784b854a9baac5c1be6d059dcf0db257af2d94c8c5807b5fc15f11222"
+                or definition["postgres"]["reference"] not in image["RepoDigests"]
+                or (image["Os"], image["Architecture"]) != ("linux", "amd64")):
+            raise RuntimeError("CF_PG9_IMAGE")
+        staged = output / "source"
+        staged.mkdir(mode=0o700)
+        hashes = {}
+        for relative in bounds["source_files"]:
+            source_file = ROOT / relative
+            if source_file.is_symlink() or not source_file.is_file() or source_file.resolve() != source_file:
+                raise RuntimeError("CF_PG9_SOURCE_PATH")
+            content = source_file.read_bytes()
+            target = staged / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with target.open("xb") as stream:
+                stream.write(content)
+            hashes[relative] = hashlib.sha256(content).hexdigest()
+        nonce = uuid4().hex
+        (staged / "source-manifest.json").write_text(json.dumps({"nonce": nonce, "sha256": hashes}, indent=2) + "\n")
+        passwd = output / "passwd"
+        passwd.write_text("root:x:0:0:root:/root:/bin/sh\ncostflow:x:1000:1000:isolated fixture:/tmp:/bin/sh\n")
+        name = "costflow-pg9-" + uuid4().hex
+        record["container"] = {"state": "planned", "name": name, "nonce": nonce, "image_id": image["Id"]}
+        record["source_sha256"] = hashes
+        persist()
+        binds = [(staged, Path("/cf/source")), (passwd, Path("/etc/passwd")),
+                 (runtime / "python", runtime / "python"), (runtime / "venv-linked", runtime / "venv-linked")]
+        mount_args = []
+        for source_file, target in binds:
+            if source_file.is_symlink() or not source_file.exists():
+                raise RuntimeError("CF_PG9_BIND_PATH")
+            mount_args += ["--mount", f"type=bind,source={source_file},target={target},readonly"]
+        _, identifier = command("create", [*docker, "create", "--pull=never", "--name", name,
+            "--label", "costflow.pg9=" + nonce, "--network", "none", "--user", "1000:1000", "--read-only",
+            "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--cpus", str(bounds["cpus"]),
+            "--memory", str(bounds["memory_bytes"]), "--pids-limit", str(bounds["pids"]),
+            "--tmpfs", f"/tmp:rw,nosuid,nodev,size={bounds['tmp_bytes']},mode=1777,uid=1000,gid=1000",
+            "--tmpfs", "/var/lib/postgresql/data:rw,nosuid,nodev,noexec,size=1m,uid=1000,gid=1000",
+            *mount_args, "--entrypoint", "/usr/bin/timeout", image["Id"], "--signal=TERM", "--kill-after=5s",
+            str(bounds["container_seconds"]) + "s", "/bin/sleep", str(bounds["container_seconds"])])
+        identifier = identifier.strip()
+        record["container"].update(state="created", id=identifier)
+        persist()
+        try:
+            command("start", [*docker, "start", identifier])
+            record["phases"] = {}
+            for phase in ("identity", "one", "nine"):
+                seconds = bounds[phase + "_seconds"]
+                code, _ = command(phase, [*docker, "exec", "--workdir", "/cf/source", identifier,
+                    "/usr/bin/timeout", "--signal=TERM", "--kill-after=5s",
+                    str(seconds) + "s", "/usr/bin/env", "-i", "PATH=/usr/bin:/bin", "LANG=C", "LC_ALL=C",
+                    "PYTHONDONTWRITEBYTECODE=1", "QT_QPA_PLATFORM=offscreen", str(runtime / "venv-linked/bin/python"),
+                    "-I", "-B", "/cf/source/scripts/cloud_dev.py", "pg9-container-side", "--phase", phase,
+                    "--output", "/tmp/cf-pg9/" + phase], seconds + 10, required=False)
+                record["phases"][phase] = {"exit_code": code}
+                persist()
+                missing = collect_pg9_reports(command, docker, identifier, phase, output)
+                record["phases"][phase]["missing_reports"] = missing
+                persist()
+                if code:
+                    record["failure"] = {"code": "CF_PG9_" + phase.upper(), "original_log": phase + ".log"}
+                    raise RuntimeError(record["failure"]["code"])
+                required_reports = {"identity.json"} if phase == "identity" else {"identity.json", "junit.xml", "sql.json", "process-cleanup.json"}
+                if required_reports.intersection(missing):
+                    raise RuntimeError("CF_PG9_REPORTS")
+            record["passed"] = True
+        except BaseException as error:
+            record.setdefault("failure", {"code": "CF_PG9_EXECUTION", "type": type(error).__name__})
+            raise
+        finally:
+            _, raw = command("cleanup-identity", [*docker, "inspect", identifier])
+            identity = json.loads(raw)[0]
+            if (identity["Id"] != identifier or identity["Image"] != image["Id"]
+                    or identity["Name"] != "/" + name or identity["Config"]["User"] != "1000:1000"
+                    or identity["Config"]["Labels"].get("costflow.pg9") != nonce):
+                raise RuntimeError("CF_PG9_CLEANUP_IDENTITY")
+            command("remove", [*docker, "rm", "-f", "-v", identifier])
+            _, remaining = command("absence", [*docker, "ps", "-a", "--no-trunc", "--format", "{{.ID}}", "--filter", "id=" + identifier])
+            if remaining.strip():
+                raise RuntimeError("CF_PG9_ABSENCE")
+            record["container"].update(absent=True, private_tmpfs_removed=True)
+    except BaseException as error:
+        record.setdefault("failure", {"code": "CF_PG9_PREPARATION", "type": type(error).__name__})
+        record["passed"] = False
+        raise
+    finally:
+        persist()
+    return record
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -816,6 +1019,12 @@ def main() -> int:
     runtime_smoke = sub.add_parser("test-runtime-smoke", help="Synthetic isolated software checks only")
     runtime_smoke.add_argument("--runtime", type=Path, required=True)
     runtime_smoke.add_argument("--component", choices=("python", "postgres", "pwsh", "abi"), required=True)
+    pg9 = sub.add_parser("pg9-container", help="Retained PG9 in an existing isolated PG16 image; no network")
+    pg9.add_argument("--runtime", type=Path, required=True)
+    pg9.add_argument("--output", type=Path, required=True)
+    pg9_side = sub.add_parser("pg9-container-side", help=argparse.SUPPRESS)
+    pg9_side.add_argument("--phase", choices=("identity", "one", "nine"), required=True)
+    pg9_side.add_argument("--output", type=Path, required=True)
     sub.add_parser("static")
     for command in ("verify-source", "unsigned-evidence", "prepare-signing-policy"):
         child = sub.add_parser(command)
@@ -844,6 +1053,11 @@ def main() -> int:
     if args.command == "test-runtime-smoke":
         print(json.dumps(test_runtime_smoke(args.runtime, args.component), indent=2))
         return 0
+    if args.command == "pg9-container":
+        print(json.dumps(pg9_container(args.runtime, args.output), indent=2))
+        return 0
+    if args.command == "pg9-container-side":
+        return pg9_container_side(args.phase, args.output)
     if args.command == "doctor":
         runtime = check_runtime()
         print(json.dumps({**identity(), "runtime": runtime}, indent=2))
