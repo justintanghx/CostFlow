@@ -1,5 +1,6 @@
 """Actual offline CLI/JSON transport with synthetic Win32/COM facts, never native qualification."""
 
+import copy
 import hashlib
 import json
 import subprocess
@@ -56,7 +57,7 @@ def close(binding):
  if change=='cleanup':raise n.ObserverPrimitiveFailure('owned.handle.close')
 n.close_owned_handle=close
 def hwndpid(hwnd,pointer):
- ctypes.cast(pointer,ctypes.POINTER(ctypes.c_ulong))[0]=t['pid']+(change=='owner')
+ ctypes.cast(pointer,ctypes.POINTER(ctypes.c_uint32))[0]=t['pid']+(change=='owner')
  return 11
 def classname(hwnd,out,size):
  out.value='TkTopLevel' if request['product_role']=='splash' else 'QtSynthetic'
@@ -65,6 +66,10 @@ def title(hwnd,out,size):out.value='CostFlow_X';return len(out.value)
 api=type('API',(),{})()
 api.IsWindow=lambda hwnd:True
 api.IsWindowVisible=lambda hwnd:True
+api.IsWindowEnabled=lambda hwnd:True
+api.IsChild=lambda root,hwnd:root==t['hwnd'] and hwnd==50
+api.GetAncestor=lambda hwnd,flag:t['hwnd'] if hwnd==50 else hwnd
+api.GetParent=lambda hwnd:40 if hwnd==50 else 0
 api.GetWindowThreadProcessId=hwndpid
 api.GetClassNameW=classname
 api.GetWindowTextW=title
@@ -82,13 +87,19 @@ if request['product_role']=='updater-progress':
  uia.update(is_modal=True,is_dialog=True,private_name={'state':'measured','text':'CostFlow Update'})
  rows=[]
  for kind,text,handle in [(50020,'Installing Update',0),(50020,'Updating to version 2.4.7-rc.1, please wait...',0),(50012,'',40),(50000,'OK',50)]:
-  rows.append({'depth':1,'properties':{'pid':t['pid'],'native_hwnd':handle,'control_type_id':kind,'is_modal':False,'is_dialog':False,'window_pattern':False,'keyboard_focus':kind==50000},
+  rows.append({'depth':1,'properties':{'pid':t['pid'],'native_hwnd':handle,'control_type_id':kind,'enabled':True,'is_modal':False,'is_dialog':False,'window_pattern':False,'keyboard_focus':kind==50000},
    'name':{'state':'measured','text':text},'property_errors':{}})
  if change=='unknown-button':rows[-1]['name']['text']='Install'
  if change=='extra-button':rows.append(dict(rows[-1]))
  if change=='unknown-text':rows[0]['name']['text']='Allow security exception'
  if change=='no-progress':rows.pop(2)
  if change=='body-incomplete':rows[0]['property_errors']={'pid':'private API'}
+ if change.startswith('root-offscreen'):
+  uia['offscreen']=None
+  uia['property_errors']={'offscreen':{'kind':'NativeFailure','hresult':'0x00000000','predicate':'passive.uia.offscreen.unsupported'}}
+  if change=='root-offscreen-read':uia['property_errors']['offscreen']['hresult']='0x80004005'
+  if change=='root-offscreen-cleanup':uia['property_errors']['offscreen']['cleanup']=['passive.uia.offscreen.clear']
+  if change=='root-offscreen-unknown':uia['property_errors']['offscreen']['predicate']='PRIVATE'
  if change in {'unsupported','read-error','unsupported-cleanup','unknown-predicate','unsupported-window','titlebar','titlebar-child','titlebar-focus','titlebar-duplicate'}:
   for row in rows:
    for key in ('window_pattern','is_modal','is_dialog'):
@@ -192,7 +203,8 @@ def test_actual_child_timeout_is_reaped_and_never_accepts_partial_json(product_t
 
 
 @pytest.mark.parametrize('change',['','locale','unknown-button','extra-button','unknown-text','no-progress','body-incomplete','owner',
- 'unsupported','read-error','unsupported-cleanup','unknown-predicate','unsupported-window','titlebar','titlebar-child','titlebar-focus','titlebar-duplicate'])
+ 'unsupported','read-error','unsupported-cleanup','unknown-predicate','unsupported-window','titlebar','titlebar-child','titlebar-focus','titlebar-duplicate',
+ 'root-offscreen','root-offscreen-read','root-offscreen-cleanup','root-offscreen-unknown'])
 def test_actual_product_child_progress_role_is_readonly_and_source_exact(product_transport,monkeypatch,change,tmp_path):
     image=tmp_path/'Update.exe'
     image.write_bytes(b'synthetic signed baseline updater, not executable')
@@ -200,14 +212,44 @@ def test_actual_product_child_progress_role_is_readonly_and_source_exact(product
     target.update(path=str(image),bytes=3874440,sha256='3efb777551ccb3c9bdfbde6eadee65cfd35e9abaa1cdffd776242f139212ebde')
     original=native.environment
     monkeypatch.setattr(native,'environment',lambda:{**original(),'COSTFLOW_TEST_PRODUCT_LEGACY':'1'})
-    if change not in {'','unsupported','titlebar'}:
+    if change not in {'','unsupported','titlebar','root-offscreen'}:
         with pytest.raises(native.HistoricalChildFailure):
             product_transport.run('updater-progress',change)
     else:
-        value=product_transport.run('updater-progress')
+        value=product_transport.run('updater-progress',change)
         assert native.valid_product_gui_binding(value,SOURCE,target,'updater-progress',runtime=True)
         assert not value['target_root_facts']['root_nonmodal']
         assert not any(k in json.dumps(value) for k in ('Installing Update','Updating to version','"body"'))
+
+
+@pytest.mark.parametrize('case',['login','splash','hresult','cleanup','predicate','trusted-marker','property-state','extra-error'])
+def test_only_progress_receipt_accepts_exact_canonical_root_offscreen(product_transport,monkeypatch,tmp_path,case):
+    image=tmp_path/'Update.exe'
+    image.write_bytes(b'synthetic updater receipt evidence only')
+    target=product_transport.target
+    target.update(path=str(image),bytes=3874440,sha256='3efb777551ccb3c9bdfbde6eadee65cfd35e9abaa1cdffd776242f139212ebde')
+    original=native.environment
+    monkeypatch.setattr(native,'environment',lambda:{**original(),'COSTFLOW_TEST_PRODUCT_LEGACY':'1'})
+    value=product_transport.run('updater-progress','root-offscreen')
+    assert native.valid_product_gui_binding(value,SOURCE,target,'updater-progress',runtime=True)
+    bad=copy.deepcopy(value)
+    role='updater-progress'
+    error=bad['target_nonmodal_diagnostics']['property_errors']['offscreen']
+    if case in {'login','splash'}:
+        role=bad['product_role']=case
+    elif case=='hresult':
+        error['hresult']='0x80004005'
+    elif case=='cleanup':
+        error['cleanup_reported']=True
+    elif case=='predicate':
+        error['predicate']='passive.uia.offscreen.read'
+    elif case=='trusted-marker':
+        error['canonical_unsupported']=False
+    elif case=='property-state':
+        bad['target_nonmodal_diagnostics']['properties']['offscreen']='failed'
+    else:
+        bad['target_nonmodal_diagnostics']['property_errors']['is_modal']=dict(error)
+    assert not native.valid_product_gui_binding(bad,SOURCE,target,role,runtime=True)
 
 
 @pytest.fixture
@@ -503,10 +545,11 @@ def test_progress_real_native_window_com_reader_and_descendant_policy(monkeypatc
         out.value='en-US'
         return len(out.value)+1
     def pid(_h,pointer):
-        ctypes.cast(pointer,ctypes.POINTER(ctypes.c_ulong))[0]=42
+        ctypes.cast(pointer,ctypes.POINTER(ctypes.c_uint32))[0]=42
         return 7
-    api = SimpleNamespace(GetClassNameW=classname,GetAncestor=lambda *_:100,GetParent=lambda *_:0,
-        GetDlgItem=lambda *_:50,GetWindowThreadProcessId=pid,GetUserDefaultLocaleName=locale)
+    api = SimpleNamespace(GetClassNameW=classname,GetAncestor=lambda *_:100,GetParent=lambda hwnd:40 if hwnd==50 else 0,
+        GetDlgItem=lambda *_:50,GetWindowThreadProcessId=pid,GetUserDefaultLocaleName=locale,
+        IsChild=lambda root,hwnd:root==100 and hwnd==50,IsWindowVisible=lambda *_:True,IsWindowEnabled=lambda *_:True)
     monkeypatch.setattr(ctypes, 'WinDLL', lambda name, **_:com.ole if name=='ole32' else com.auto if name=='oleaut32' else api)
     monkeypatch.setattr(passive,'geometry',lambda _: {})
     monkeypatch.setattr(native,'gui_target_native_identity',lambda *_:('synthetic held identity',))

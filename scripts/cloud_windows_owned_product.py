@@ -273,17 +273,71 @@ def progress_root_facts(hwnd, pid, identity, proof, binding, checks, deadline):
     metadata = native.passive.native_window(hwnd, deadline=deadline, collect_body=True, operation_scope="read-only", private_root_text=True,
         private_owner_pid=pid, private_binding_check=lambda:
         native.gui_target_native_identity(hwnd, pid, identity, proof, binding, checks) == before)
-    user = ctypes.WinDLL("user32", use_last_error=True, winmode=0x800)
-    user.GetDlgItem.argtypes, user.GetDlgItem.restype = [wintypes.HWND, ctypes.c_int], wintypes.HWND
-    ok = int(user.GetDlgItem(hwnd, 1) or 0)
+    ok, button = taskdialog_button_binding(metadata, hwnd, pid, deadline,
+        lambda: native.gui_target_native_identity(hwnd, pid, identity, proof, binding, checks) == before)
+    require("target-popup-rejected", button["reason"] == "matched")
     taskdialog_metadata_contract(metadata, hwnd, pid, ok, title="CostFlow Update", heading="Installing Update",
                                  content="Updating to version 2.4.7-rc.1, please wait...")
-    user.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
-    user.GetWindowThreadProcessId.restype = wintypes.DWORD
-    button_pid = wintypes.DWORD()
-    require("target-popup-rejected", user.GetWindowThreadProcessId(ok, ctypes.byref(button_pid)) != 0 and button_pid.value == pid
-            and before == native.gui_target_native_identity(hwnd, pid, identity, proof, binding, checks))
+    require("target-popup-rejected", before == native.gui_target_native_identity(hwnd, pid, identity, proof, binding, checks))
     return metadata
+
+
+def taskdialog_button_binding(metadata, hwnd, pid, deadline, check_binding):
+    """Bind the sole already-read UIA button to this retained root; never act on it.
+
+    TaskDialog's logical default OK is not a promise of direct-child Win32 ID 1.
+    No desktop scan, focus operation or raw identity enters the public result.
+    """
+    api = ctypes.WinDLL("user32", use_last_error=True, winmode=0x800)
+    for name, args, result in (
+        ("GetDlgItem", [ctypes.c_void_p, ctypes.c_int32], ctypes.c_void_p),
+        ("GetWindowThreadProcessId", [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint32)], ctypes.c_uint32),
+        ("IsChild", [ctypes.c_void_p, ctypes.c_void_p], ctypes.c_int32),
+        ("GetAncestor", [ctypes.c_void_p, ctypes.c_uint32], ctypes.c_void_p),
+        ("GetParent", [ctypes.c_void_p], ctypes.c_void_p),
+        ("IsWindowVisible", [ctypes.c_void_p], ctypes.c_int32),
+        ("IsWindowEnabled", [ctypes.c_void_p], ctypes.c_int32)):
+        function = getattr(api, name)
+        function.argtypes, function.restype = args, result
+    capability.remaining(deadline)
+    require("ownership-rejected", check_binding() is True)
+    direct = int(api.GetDlgItem(hwnd, 1) or 0)
+    rows = metadata.get("uia", {}).get("body", {}).get("rows", [])
+    buttons = [row for row in rows if type(row) is dict and row.get("properties", {}).get("control_type_id") == 50000] if type(rows) is list else []
+    result = {"present":False,"owner_matches":False,"reason":"missing","direct_lookup_present":direct > 0,
+        "candidate_unique":len(buttons) == 1,"child_matches":False,"root_matches":False,
+        "visible":False,"enabled":False,"stable":False}
+    def finish(candidate):
+        require("ownership-rejected", check_binding() is True)
+        capability.remaining(deadline)
+        return candidate, result
+    if len(buttons) != 1:
+        result["reason"] = "ambiguous" if buttons else "missing"
+        return finish(0)
+    row = buttons[0]
+    properties, name = row.get("properties", {}), row.get("name", {})
+    candidate = properties.get("native_hwnd")
+    if (type(candidate) is not int or candidate <= 0 or properties.get("pid") != pid
+            or properties.get("enabled") is not True or name.get("state") != "measured"
+            or name.get("text") not in {"OK", "&OK"}):
+        result["reason"] = "candidate-rejected"
+        return finish(0)
+    result["present"] = True
+    def facts():
+        capability.remaining(deadline)
+        owner = ctypes.c_uint32()
+        tid = int(api.GetWindowThreadProcessId(candidate, ctypes.byref(owner)))
+        return (tid, owner.value, bool(api.IsChild(hwnd, candidate)), int(api.GetAncestor(candidate, 2) or 0),
+            int(api.GetParent(candidate) or 0), bool(api.IsWindowVisible(candidate)), bool(api.IsWindowEnabled(candidate)))
+    before, after = facts(), facts()
+    require("ownership-rejected", check_binding() is True)
+    capability.remaining(deadline)
+    result.update(owner_matches=before[0] > 0 and before[1] == pid, child_matches=before[2],root_matches=before[3] == hwnd,
+                  visible=before[5],enabled=before[6],stable=before == after)
+    result["reason"] = ("owner-unavailable" if before[0] == 0 else "owner-mismatch" if not result["owner_matches"] else
+        "relationship-rejected" if not result["child_matches"] or not result["root_matches"] or before[4] == 0 else
+        "state-rejected" if not result["visible"] or not result["enabled"] else "unstable" if not result["stable"] else "matched")
+    return finish(candidate if result["reason"] == "matched" else 0)
 
 
 def taskdialog_metadata_contract(metadata, hwnd, pid, ok, *, title, heading, content):
@@ -294,7 +348,9 @@ def taskdialog_metadata_contract(metadata, hwnd, pid, ok, *, title, heading, con
     """
     require("target-popup-rejected", type(ok) is int and ok > 0)
     uia, body = metadata.get("uia", {}), metadata.get("uia", {}).get("body", {})
-    require("target-popup-rejected", "error" not in metadata and "error" not in uia and not uia.get("property_errors")
+    root_errors = uia.get("property_errors", {})
+    require("target-popup-rejected", "error" not in metadata and "error" not in uia
+            and type(root_errors) is dict and (not root_errors or set(root_errors) == {"offscreen"} and native.passive.canonical_unknown(uia, "offscreen"))
             and metadata.get("root_owner_hwnd") == hwnd and metadata.get("parent_hwnd") == 0
             and uia.get("pid") == pid and uia.get("native_hwnd") == hwnd and uia.get("control_type_id") == 50032
             and uia.get("window_pattern") is True and type(uia.get("is_modal")) is bool and type(uia.get("is_dialog")) is bool

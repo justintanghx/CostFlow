@@ -51,7 +51,7 @@ CODES = {"host-rejected", "source-rejected", "runtime-rejected", "tool-rejected"
 REPORT_CAP = 16 * 1024  # Reserve the rest of the <=1 MiB artifact for its transport wrapper.
 BOOTSTRAP = ("import runpy,sys;sys.path.append(sys.argv.pop(1));sys.argv.pop(0);"
              "runpy.run_path(sys.argv[0],run_name='__main__')")
-TASK_SCHEMA = "costflow.owned_taskdialog_compatibility.v1"
+TASK_SCHEMA = "costflow.owned_taskdialog_compatibility.v2"
 TASK_CONFIRM = "RUN ONE OWNED TASKDIALOG COMPATIBILITY CHECK"
 TASK_CAP = 64 * 1024
 TASK_TEXT = ("CostFlow TaskDialog fixture", "Owned TaskDialog compatibility",
@@ -892,9 +892,6 @@ def taskdialog_observe(pid, hwnd, sentinel, identity, proof, binding, checks, de
     from scripts import cloud_windows_owned_product as owned
 
     user = ctypes.WinDLL("user32", use_last_error=True, winmode=0x800)
-    user.GetDlgItem.argtypes, user.GetDlgItem.restype = [ctypes.c_void_p, ctypes.c_int32], ctypes.c_void_p
-    user.GetWindowThreadProcessId.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint32)]
-    user.GetWindowThreadProcessId.restype = ctypes.c_uint32
     user.GetClassNameW.argtypes, user.GetClassNameW.restype = [ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_int32], ctypes.c_int32
     def read(window):
         remaining(deadline)
@@ -910,15 +907,13 @@ def taskdialog_observe(pid, hwnd, sentinel, identity, proof, binding, checks, de
         remaining(deadline)
         return metadata
     metadata = read(hwnd)
-    ok = int(user.GetDlgItem(hwnd, 1) or 0)
-    owner = ctypes.c_uint32()
-    owner_read = bool(ok > 0 and user.GetWindowThreadProcessId(ok, ctypes.byref(owner)) != 0)
-    owner_matches = owner_read and owner.value == pid
+    root_identity = native.gui_target_native_identity(hwnd, pid, identity, proof, binding, checks)
+    ok, mapping = owned.taskdialog_button_binding(metadata, hwnd, pid, deadline,
+        lambda: native.gui_target_native_identity(hwnd, pid, identity, proof, binding, checks) == root_identity)
     result = {"dialog": taskdialog_tree(metadata, pid, hwnd, ok), "sentinel": None, "classified": False,
-        "idok_mapping": {"present": ok > 0, "owner_matches": owner_matches,
-            "reason": "missing" if ok == 0 else "owner-unavailable" if not owner_read else "matched" if owner_matches else "owner-mismatch"}}
+        "idok_mapping": mapping}
     try:
-        require("properties-rejected", owner_matches)
+        require("properties-rejected", mapping["reason"] == "matched")
         owned.taskdialog_metadata_contract(metadata, hwnd, pid, ok, title=TASK_TEXT[0], heading=TASK_TEXT[1], content=TASK_TEXT[2])
         result["classified"] = True
     except (Refusal, owned.capability.Refusal):
@@ -1020,12 +1015,26 @@ def validate_taskdialog_observation(observation):
     require("properties-rejected", type(observation) is dict and set(observation) == {"dialog", "sentinel", "classified", "idok_mapping"}
             and type(observation["classified"]) is bool)
     mapping = observation["idok_mapping"]
-    require("properties-rejected", type(mapping) is dict and set(mapping) == {"present", "owner_matches", "reason"}
-            and type(mapping["present"]) is bool and type(mapping["owner_matches"]) is bool
-            and type(mapping["reason"]) is str and mapping["reason"] in {"matched", "missing", "owner-unavailable", "owner-mismatch"}
-            and mapping["present"] == (mapping["reason"] != "missing")
-            and mapping["owner_matches"] == (mapping["reason"] == "matched")
-            and (not observation["classified"] or mapping["owner_matches"]))
+    booleans = {"present","owner_matches","direct_lookup_present","candidate_unique","child_matches","root_matches","visible","enabled","stable"}
+    require("properties-rejected", type(mapping) is dict and set(mapping) == booleans | {"reason"}
+            and all(type(mapping[k]) is bool for k in booleans)
+            and type(mapping["reason"]) is str and mapping["reason"] in {"matched", "missing", "ambiguous", "candidate-rejected", "owner-unavailable",
+                "owner-mismatch", "relationship-rejected", "state-rejected", "unstable"}
+            and (mapping["reason"] != "matched" or all(mapping[k] for k in booleans - {"direct_lookup_present"}))
+            and (not observation["classified"] or mapping["reason"] == "matched"))
+    reason = mapping["reason"]
+    if reason in {"missing", "ambiguous", "candidate-rejected"}:
+        require("properties-rejected", not any(mapping[k] for k in booleans - {"direct_lookup_present", "candidate_unique"})
+                and mapping["candidate_unique"] == (reason == "candidate-rejected"))
+    else:
+        require("properties-rejected", mapping["present"] and mapping["candidate_unique"]
+                and mapping["owner_matches"] == (reason not in {"owner-unavailable", "owner-mismatch"}))
+        if reason == "state-rejected":
+            require("properties-rejected", mapping["child_matches"] and mapping["root_matches"]
+                    and not (mapping["visible"] and mapping["enabled"]))
+        if reason == "unstable":
+            require("properties-rejected", all(mapping[k] for k in ("child_matches", "root_matches", "visible", "enabled"))
+                    and not mapping["stable"])
     for key in ("dialog", "sentinel"):
         tree = observation[key]
         if key == "sentinel" and tree is None:
@@ -1081,7 +1090,8 @@ def taskdialog_projected_contract(observation):
                 "warning_text":False,"rows":rows[1:]}}}
     try:
         require("properties-rejected", observation["classified"] is True
-                and observation["idok_mapping"] == {"present":True,"owner_matches":True,"reason":"matched"})
+                and observation["idok_mapping"]["reason"] == "matched"
+                and all(v for k,v in observation["idok_mapping"].items() if k not in {"direct_lookup_present","reason"}))
         dialog = metadata(observation["dialog"],100,50)
         owned.taskdialog_metadata_contract(dialog,100,42,50,title=TASK_TEXT[0],heading=TASK_TEXT[1],content=TASK_TEXT[2])
         if observation["sentinel"] is not None:
@@ -1115,7 +1125,7 @@ def taskdialog_safe_summary(value):
         and observations["determinate"]["sentinel"] is None and observations["marquee"]["sentinel"] is None
         and observations["close-queued"]["sentinel"] is not None)
     focused = any(n["is_idok_handle"] and n["keyboard_focus"] is True
-        for o in observations.values() if o is not None and o["idok_mapping"]["owner_matches"] for n in o["dialog"]["nodes"])
+        for o in observations.values() if o is not None and o["idok_mapping"]["reason"] == "matched" for n in o["dialog"]["nodes"])
     return {"schema": TASK_SCHEMA, "source": dict(source), "fixture_only": True, "product": False, "release": False,
         "native_trust_qualified": False, "global_input_used": False,
         "status": "passed" if passed else "failed", "checkpoint": stage,

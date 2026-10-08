@@ -385,16 +385,25 @@ budget. Forced cleanup, missing states, unknown JSON, late success or cleanup
 failure cannot produce passed.
 
 The sole public report is `safe-summary.json`, schema
-`costflow.owned_taskdialog_compatibility.v1`, <=64 KiB. It contains every collected
+`costflow.owned_taskdialog_compatibility.v2`, <=64 KiB. It contains every collected
 self-owned node's hierarchy/control type, fixed name enum, ownership/handle
 booleans, nullable measured properties, fixed property predicate, uint32 HRESULT
 and cleanup-failure boolean. No text/path/PID/HWND/rectangle/exception/API body is
 published. Unknown strings become `unknown`; an oversized report fails with
 `report-limit` and explicit absent trees rather than a truncated full-tree pass.
-With a safely bound root, absent/unavailable/wrong-owner native IDOK mapping
-retains the already-read safe tree and returns `classified=false`, together with
-strict `idok_mapping` booleans and a fixed reason enum. Root identity drift still
-rejects the read; this fixture diagnostic changes no product classifier.
+With a safely bound root, rejected button mapping retains the already-read safe
+tree and returns `classified=false`, with strict `idok_mapping` booleans and a
+fixed reason enum. The candidate is the unique already-read UIA Button with the
+source-defined default OK text. Its native handle must have the retained PID,
+be an actual child/descendant of the retained root, have that GA_ROOT, and be
+visible/enabled with identical before/after native facts. Retained root identity
+is checked around the read. GetDlgItem(root, 1) is diagnostic only: logical
+TaskDialog IDOK does not establish a direct-child Win32 control ID. No observer
+button action occurs. Root identity drift still rejects the entire read.
+The shared TaskDialog classifier permits only the existing exact canonical
+Offscreen unsupported result at the root. Its production JSON receipt allowance
+is limited to updater-progress; login/splash and other property failures retain
+their original rejection. Product source/hash/held identity/trust gates remain.
 `focused_idok_coverage` is `observed` only when IDOK focus was actually read;
 otherwise it is `not-observed`. Focus is never manufactured. Private target IDs
 are used only for scoped child IPC and are not report/artifact fields.
@@ -430,17 +439,27 @@ probe exit and a separate final verdict keep the job failed. Product/release/tru
 remain false even when fixture compatibility passes. Local Python archive tests
 are synthetic transport evidence, not an actual downloaded GitHub artifact size.
 
-Registration is a separate future mutation: after approval, copy only this exact
-workflow file to main, with its reviewed bytes/SHA. It has only workflow_dispatch,
-no push/pull_request/schedule/workflow_run trigger, and its job condition excludes
-main. Registration alone therefore cannot automatically start this TaskDialog
-job. However, the actual frozen main `916c85b88e7fe1d364d134a846fb624272cb1c58`
-has `.github/workflows/ci.yml` with push branches `[main, master]` and no path
-filter: an ordinary main registration commit would trigger that existing CI.
-Its Windows/Linux jobs have 120/90-minute caps. Approval must account for that
-separate execution boundary; this preparation does not change or bypass it.
-Branch protection and other repository restrictions must be followed; this
-preparation checks no private policy and bypasses none.
+The exact workflow was separately registered on main at
+`d0b28eb3f588a16757019b27d3382e40cd2c5019` under the prior explicit registration
+approval. It has only workflow_dispatch, no push/pull_request/schedule/workflow_run
+trigger, and its job condition excludes main. This source correction changes no
+workflow bytes, main ref, registration or execution permission.
+
+The first authorized native run, 37721491267, used source
+`6734ab74df37d9ca19fb9cef1b6adc3b0d87e98f`. It failed at determinate / properties-rejected,
+after collecting a complete ten-node safe tree. Root Offscreen was the exact
+canonical unsupported result; the depth-two UIA default OK Button was measured
+enabled and focused, with a native handle and matching PID, while GetDlgItem(root,
+1) returned zero. Its private Win32 control ID/parent chain was not recorded, so
+the cause of that zero return is not established. The exact stdout safe JSON plus
+LF matched the summary's 6960 bytes / SHA-256
+`91b86138ccd274304984bb0200fceec8598b728cad728aeb0e7f12d32e1eae0d` and is retained at
+`tests/fixtures/cloud_windows_taskdialog_37721491267/safe-summary.json`.
+No artifact ZIP bytes were obtained locally. That v1 failure stays failed:
+marquee/queued-close were unentered, termination was forced, and natural exit was
+false. Tests using this tree supply explicitly synthetic unrecorded Win32 facts;
+they do not establish that the revised native relationship checks will pass.
+The v2 schema distinguishes their stronger mapping contract from that old report.
 Linux tests execute actual child CLI/JSON, reader, classifier and fixture callback
 logic over synthetic lower Win32/COM/process/Git facts. They do not execute Win32.
 Even a future native pass would prove only system TaskDialog/reader/classifier

@@ -21,6 +21,11 @@ from scripts import cloud_windows_uia_capability as probe
 
 SOURCE = {"commit": "a"*40, "tree": "b"*40}
 PID, HWND, SENTINEL = 42, 100, 200
+FIRST_FAILURE = Path(probe.ROOT)/"tests/fixtures/cloud_windows_taskdialog_37721491267/safe-summary.json"
+
+
+def matched_mapping():
+    return dict.fromkeys(("present","owner_matches","direct_lookup_present","candidate_unique","child_matches","root_matches","visible","enabled","stable"),True) | {"reason":"matched"}
 
 
 class FixtureUser:
@@ -116,7 +121,21 @@ def test_fixture_receiver_join_shares_deadline_and_rejects_nonterminal(monkeypat
 def install_com_facts(monkeypatch, image, case="normal"):
     """Only process/Win32/COM/file-path facts are synthetic. Retain real native reader."""
     native, passive = probe.native, probe.native.passive
+    native_rows = json.loads(FIRST_FAILURE.read_bytes())["observations"]["determinate"]["dialog"]["nodes"] if case.startswith("native-") else None
+    fixed_names = dict(zip(("title","heading","content","sentinel","empty","idok"),(*probe.TASK_TEXT,"","OK"),strict=True))
     class TaskCOM(BodyCOM):
+        def first(self, walker, parent, output):
+            if native_rows is None:
+                return super().first(walker,parent,output)
+            index = self.node_index[parent]
+            output.contents.value = self.elements[1 if index == 0 else 2] if index in {0,1} else None
+            return 0
+        def sibling(self, walker, node, output):
+            if native_rows is None:
+                return super().sibling(walker,node,output)
+            index = self.node_index[node]
+            output.contents.value = self.elements[9 if index == 1 else index+1] if index in range(1,8) else None
+            return 0
         def read(self, node, identifier, ignore_default, variant):
             index = self.node_index[int(node)]
             key = next((k for k,(number,_) in passive.PROPERTIES.items() if number == identifier),None)
@@ -124,13 +143,29 @@ def install_com_facts(monkeypatch, image, case="normal"):
                 return super().read(node,identifier,ignore_default,variant)
             self.events.append(("read",index,identifier,ignore_default))
             tag = ctypes.c_uint16.from_address(variant)
+            if native_rows is not None:
+                observed = native_rows[index]
+                if key in observed["property_errors"]:
+                    tag.value = 13
+                    return -2147467259 if case == "native-root-error" and index == 0 and key == "offscreen" else 0
+                if case == "native-extra-error" and index == 0 and key == "enabled":
+                    tag.value = 13
+                    return 0
+                kind = passive.PROPERTIES[key][1]
+                tag.value = 3 if kind is int else 11
+                if kind is int:
+                    value = PID if key == "pid" else observed[key] if key == "control_type_id" else HWND if index == 0 else 50 if index == 8 else 60+index if observed["native_handle_present"] else 0
+                    ctypes.c_int32.from_address(variant+8).value = value
+                else:
+                    ctypes.c_int16.from_address(variant+8).value = -1 if observed[key] else 0
+                return 0
             if case == "canonical" and index and key in {"is_modal","is_dialog","window_pattern"}:
                 tag.value = 13
                 return 0
             kind = passive.PROPERTIES[key][1]
             tag.value = 3 if kind is int else 11
             if kind is int:
-                value = {"pid":PID, "native_hwnd":HWND if index == 0 else 50 if index == 4 else 0,
+                value = {"pid":PID, "native_hwnd":HWND if index == 0 else 50 if index == 4 and case != "idok-missing" else 0,
                     "control_type_id":{0:50032,1:50020,2:50020,3:50012,4:50000}[index]}[key]
                 if case == "unknown-control" and index == 3 and key == "control_type_id":
                     value = 50005
@@ -140,8 +175,9 @@ def install_com_facts(monkeypatch, image, case="normal"):
                          or index == 4 and key == "keyboard_focus" and case != "unfocused")
                 ctypes.c_int16.from_address(variant+8).value = -1 if value else 0
             return 0
-    task = TaskCOM(monkeypatch,nodes=4)
-    for index, name in enumerate((*probe.TASK_TEXT[:3], "", "Install" if case == "unknown-button" else "OK")):
+    task = TaskCOM(monkeypatch,nodes=9 if native_rows else 4)
+    names = [fixed_names.get(row["name"],"synthetic information icon") for row in native_rows] if native_rows else (*probe.TASK_TEXT[:3], "", "Install" if case == "unknown-button" else "OK")
+    for index, name in enumerate(names):
         task.names[index] = ctypes.create_unicode_buffer(name)
     # Actual root_uia/walker also read the fixture's second STATIC root, zero descendants.
     sentinel = BodyCOM(monkeypatch,nodes=0)
@@ -177,14 +213,20 @@ def install_com_facts(monkeypatch, image, case="normal"):
     task.automation = automation
     proof = native.python_image(str(image))
     def owner(_window,pointer):
-        ctypes.cast(pointer,ctypes.POINTER(ctypes.c_uint32))[0] = PID+(case == "wrong-pid" or case == "idok-owner-mismatch" and _window == 50)
+        ctypes.cast(pointer,ctypes.POINTER(ctypes.c_uint32))[0] = PID+(case == "wrong-pid" or case in {"idok-owner-mismatch","native-wrong-owner"} and _window == 50)
         return 0 if case == "idok-owner-unavailable" and _window == 50 else 7
     def classname(window,out,_size):
         out.value = "STATIC" if window == SENTINEL else "#32770"
         return len(out.value)
-    user = SimpleNamespace(IsWindow=Call(lambda *_:1),IsWindowVisible=Call(lambda *_:1),
-        GetWindowThreadProcessId=Call(owner),GetClassNameW=Call(classname),GetDlgItem=Call(lambda *_:0 if case == "idok-missing" else 50),
-        GetAncestor=Call(lambda window,*_:window),GetParent=Call(lambda *_:0))
+    parent_reads = [0]
+    def parent(window):
+        parent_reads[0] += window == 50
+        return 77+(case == "native-unstable" and parent_reads[0] > 1) if window == 50 else 0
+    user = SimpleNamespace(IsWindow=Call(lambda *_:1),IsWindowVisible=Call(lambda window:not(case == "native-hidden" and window == 50)),
+        IsWindowEnabled=Call(lambda window:not(case == "native-disabled" and window == 50)),
+        IsChild=Call(lambda root,window:case != "native-no-child" and root == HWND and window == 50),
+        GetWindowThreadProcessId=Call(owner),GetClassNameW=Call(classname),GetDlgItem=Call(lambda *_:51 if case == "native-lookup-mismatch" else 0 if case == "idok-missing" or native_rows else 50),
+        GetAncestor=Call(lambda window,*_:HWND+(case == "native-wrong-root") if window == 50 else window),GetParent=Call(parent))
     reads = [0]
     def times(_handle,creation,exited,_kernel,_user):
         reads[0] += 1
@@ -226,8 +268,9 @@ def test_actual_native_reader_held_identity_shared_classifier_and_safe_tree(monk
         result = probe.taskdialog_observe(PID,HWND,SENTINEL,(1,image),proof,binding,{},time.monotonic()+10)
         probe.validate_taskdialog_observation(result)
         assert result["classified"] is (case not in {"unknown-control","unknown-button","idok-missing","idok-owner-unavailable","idok-owner-mismatch"})
-        reason = case.removeprefix("idok-") if case.startswith("idok-") else "matched"
-        assert result["idok_mapping"] == {"present":reason != "missing","owner_matches":reason == "matched","reason":reason}
+        reason = "candidate-rejected" if case in {"idok-missing","unknown-button"} else case.removeprefix("idok-") if case.startswith("idok-") else "matched"
+        assert result["idok_mapping"]["reason"] == reason
+        assert result["idok_mapping"]["present"] is (case not in {"idok-missing","unknown-button"})
         assert len(result["dialog"]["nodes"]) == 5 and len(result["sentinel"]["nodes"]) == 1
         assert result["dialog"]["nodes"][-1]["keyboard_focus"] is (case != "unfocused")
         assert all(e[3] == 1 for e in task.events if e[0] == "read")
@@ -235,10 +278,47 @@ def test_actual_native_reader_held_identity_shared_classifier_and_safe_tree(monk
             "observations":{phase:dict(copy.deepcopy(result),sentinel=result["sentinel"] if phase == "close-queued" else None) for phase in probe.TASK_PHASES},"status":"passed","checkpoint":"completed"}
         summary = probe.validate_taskdialog_summary(probe.taskdialog_safe_summary(report))
         assert summary["status"] == ("passed" if result["classified"] else "failed")
-        assert summary["focused_idok_coverage"] == ("not-observed" if case == "unfocused" or case.startswith("idok-") else "observed")
+        assert summary["focused_idok_coverage"] == ("not-observed" if case in {"unfocused","unknown-button"} or case.startswith("idok-") else "observed")
         assert len(json.dumps(summary).encode()) < probe.TASK_CAP
         assert not any(word in json.dumps(summary) for word in (str(image), "Install", "pid\"", "hwnd", "#32770"))
     probe.native.close_owned_handle(binding)
+
+
+def test_first_native_failure_is_preserved_exactly_without_promoting_results():
+    import hashlib
+    raw = FIRST_FAILURE.read_bytes()
+    assert len(raw) == 6960 and hashlib.sha256(raw).hexdigest() == "91b86138ccd274304984bb0200fceec8598b728cad728aeb0e7f12d32e1eae0d"
+    value = json.loads(raw)
+    assert value["status"] == "failed" and value["checkpoint"] == "determinate"
+    assert value["schema"] == "costflow.owned_taskdialog_compatibility.v1"
+    assert value["forced_cleanup"] is True and value["checks"]["natural_exit"] is False
+    assert value["observations"]["marquee"] is value["observations"]["close-queued"] is None
+
+
+@pytest.mark.parametrize("case",["native-normal","native-no-child","native-wrong-root","native-wrong-owner","native-hidden","native-disabled",
+                                "native-unstable","native-lookup-mismatch","native-root-error","native-extra-error"])
+def test_observed_ten_node_structure_through_real_com_reader_and_binding(monkeypatch,tmp_path,case):
+    """Actual safe structure, synthetic unrecorded names/handles/native relationships."""
+    image = tmp_path/"python.exe"
+    image.write_bytes(b"synthetic process image")
+    task, proof = install_com_facts(monkeypatch,image,case)
+    binding = probe.native.hold_owned_handle(PID,image)
+    try:
+        result = probe.taskdialog_observe(PID,HWND,0,(1,image),proof,binding,{},time.monotonic()+10)
+        probe.validate_taskdialog_observation(result)
+        assert len(result["dialog"]["nodes"]) == 10
+        assert [node["depth"] for node in result["dialog"]["nodes"]] == [0,1,2,2,2,2,2,2,2,1]
+        assert result["classified"] is (case in {"native-normal","native-lookup-mismatch"})
+        assert result["idok_mapping"]["direct_lookup_present"] is (case == "native-lookup-mismatch")
+        if case in {"native-normal","native-lookup-mismatch"}:
+            assert result["idok_mapping"]["reason"] == "matched" and result["dialog"]["nodes"][8]["is_idok_handle"]
+            assert probe.taskdialog_projected_contract(result)  # Same pure contract; no natural-exit/product claim.
+        else:
+            assert not probe.taskdialog_projected_contract(result)
+        assert not any(word in json.dumps(result) for word in ('"pid"','"hwnd"',str(image),'synthetic information'))
+        assert all(e[3] == 1 for e in task.events if e[0] == "read")
+    finally:
+        probe.native.close_owned_handle(binding)
 
 
 @pytest.mark.parametrize("case",["extra-root","foreign-linked","hidden-linked","wrong-pid","security"])
@@ -334,7 +414,7 @@ def test_product_source_and_proof_gates_still_precede_shared_classifier(monkeypa
 
 
 @pytest.mark.parametrize("case",["normal","queued-overlap","unknown-button","source-drift","receipt-drift","cleanup","timeout","runpy-normal","runpy-unknown-button",
-                                "idok-missing","idok-owner-unavailable","idok-owner-mismatch"])
+                                "idok-missing","idok-owner-unavailable","idok-owner-mismatch","native-normal"])
 def test_real_private_child_cli_json_consumer_and_reader_boundary(monkeypatch,tmp_path,case):
     """A real Linux child executes actual taskdialog-read routing, native reader and classifier.
 
@@ -352,7 +432,7 @@ from types import SimpleNamespace
 sys.path[:0]=[ROOT,str(Path(ROOT)/'tests'),SITE]
 from pytest import MonkeyPatch
 from test_cloud_windows_taskdialog_capability import install_com_facts,probe,SOURCE
-m=MonkeyPatch();install_com_facts(m,Path(IMAGE),'unknown-button' if CASE in {'unknown-button','runpy-unknown-button'} else CASE if CASE=='cleanup' or CASE.startswith('idok-') else 'normal')
+m=MonkeyPatch();install_com_facts(m,Path(IMAGE),'unknown-button' if CASE in {'unknown-button','runpy-unknown-button'} else CASE if CASE=='cleanup' or CASE.startswith(('idok-','native-')) else 'normal')
 import psutil
 old=psutil.Process
 expected=[IMAGE,'-I','-S','-B','-c',probe.BOOTSTRAP,SITE,str(Path(probe.__file__).resolve()),'taskdialog-fixture']
@@ -418,10 +498,10 @@ except Exception:
         result = probe.taskdialog_read_command(argv,request,deadline)
         assert result["classified"] is (case not in {"unknown-button","runpy-unknown-button","idok-missing","idok-owner-unavailable","idok-owner-mismatch"})
         assert (result["sentinel"] is not None) is (case == "queued-overlap")
-        assert len(result["dialog"]["nodes"]) == 5
-        reason = case.removeprefix("idok-") if case.startswith("idok-") else "matched"
-        assert result["idok_mapping"] == {"present":reason != "missing","owner_matches":reason == "matched","reason":reason}
-        assert not any(word in json.dumps(result) for word in (str(image),'"pid"','hwnd','#32770'))
+        assert len(result["dialog"]["nodes"]) == (10 if case == "native-normal" else 5)
+        reason = "candidate-rejected" if case in {"idok-missing","unknown-button","runpy-unknown-button"} else case.removeprefix("idok-") if case.startswith("idok-") else "matched"
+        assert result["idok_mapping"]["reason"] == reason
+        assert not any(word in json.dumps(result) for word in (str(image),'"pid"','"hwnd"','#32770'))
 
 
 def test_last_source_command_cannot_finish_late_as_passed(monkeypatch):
@@ -483,7 +563,7 @@ def synthetic_report():
     dialog, sentinel = tree(nodes), tree([node(50020,SENTINEL,probe.TASK_TEXT[3],0)])
     return {'source':SOURCE,'checks':dict.fromkeys(probe.TASK_CHECKS,True),'hashes':{'script':'c'*64,'python_image':'d'*64},
         'observations':{phase:{'dialog':copy.deepcopy(dialog),'sentinel':copy.deepcopy(sentinel) if phase == 'close-queued' else None,
-            'classified':True,'idok_mapping':{'present':True,'owner_matches':True,'reason':'matched'}}
+            'classified':True,'idok_mapping':matched_mapping()}
             for phase in probe.TASK_PHASES},'status':'passed','checkpoint':'completed'}
 
 
@@ -567,7 +647,8 @@ def test_fresh_runpy_module_refusal_identity_cannot_lose_public_rejection():
     assert summary['status'] == 'failed' and summary['failure_code'] == 'operation-failed'
 
 
-@pytest.mark.parametrize("case",["unknown-reason","wrong-type","extra-sensitive-key","missing-key","contradictory-classified"])
+@pytest.mark.parametrize("case",["unknown-reason","wrong-type","extra-sensitive-key","missing-key","contradictory-classified",
+    "missing-present","ambiguous-unique","candidate-owner","owner-unavailable-matches","state-accepted","unstable-accepted"])
 def test_idok_mapping_schema_rejects_unknown_or_contradictory_fields(case):
     observation = synthetic_report()["observations"]["determinate"]
     mapping = observation["idok_mapping"]
@@ -579,10 +660,41 @@ def test_idok_mapping_schema_rejects_unknown_or_contradictory_fields(case):
         mapping["hwnd"] = 123
     elif case == "missing-key":
         del mapping["owner_matches"]
-    else:
+    elif case == "contradictory-classified":
         mapping.update(present=False,owner_matches=False,reason="missing")
+    else:
+        observation["classified"] = False
+        if case == "missing-present":
+            mapping["reason"] = "missing"
+        elif case == "ambiguous-unique":
+            mapping.update({key:False for key in mapping if key != "reason"})
+            mapping.update(reason="ambiguous",candidate_unique=True)
+        elif case == "candidate-owner":
+            mapping.update({key:False for key in mapping if key != "reason"})
+            mapping.update(reason="candidate-rejected",candidate_unique=True,owner_matches=True)
+        elif case == "owner-unavailable-matches":
+            mapping["reason"] = "owner-unavailable"
+        elif case == "state-accepted":
+            mapping["reason"] = "state-rejected"
+        else:
+            mapping["reason"] = "unstable"
     with pytest.raises(probe.Refusal,match="properties-rejected"):
         probe.validate_taskdialog_observation(observation)
+
+
+@pytest.mark.parametrize("reason",["relationship-rejected","state-rejected","unstable"])
+def test_unbound_button_cannot_claim_focused_idok_coverage(reason):
+    report = synthetic_report()
+    for observation in report["observations"].values():
+        observation["classified"] = False
+        mapping = observation["idok_mapping"]
+        mapping["reason"] = reason
+        mapping[{"relationship-rejected":"child_matches","state-rejected":"visible","unstable":"stable"}[reason]] = False
+        for node in observation["dialog"]["nodes"]:
+            if node["is_idok_handle"]:
+                node["keyboard_focus"] = True
+    summary = probe.validate_taskdialog_summary(probe.taskdialog_safe_summary(report))
+    assert summary["status"] == "failed" and summary["focused_idok_coverage"] == "not-observed"
 
 
 def workflow_python(name):
@@ -608,7 +720,9 @@ def test_workflow_actual_report_validation_archive_and_independent_verdict(tmp_p
     if case in {"classified-failed","missing-idok"}:
         value["observations"]["determinate"]["classified"] = False
         if case == "missing-idok":
-            value["observations"]["determinate"]["idok_mapping"].update(present=False,owner_matches=False,reason="missing")
+            mapping = value["observations"]["determinate"]["idok_mapping"]
+            mapping.update({key:False for key in mapping if key != "reason"})
+            mapping["reason"] = "missing"
     value = probe.taskdialog_safe_summary(value)
     if case == "unknown-field":
         value["raw_path"] = "PRIVATE /path"

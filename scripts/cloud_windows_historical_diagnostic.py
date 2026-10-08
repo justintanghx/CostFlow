@@ -3717,7 +3717,11 @@ def valid_product_gui_binding(value, source, target, product_role, *, runtime=Fa
     facts = value["target_root_facts"]
     diagnostic = value["target_nonmodal_diagnostics"]
     properties = diagnostic["properties"]
-    return (diagnostic["unknown_property_error"] is False and diagnostic["property_errors"] == {}
+    errors_allowed = (diagnostic["property_errors"] == {} or product_role == "updater-progress"
+        and properties["offscreen"] == "unsupported" and diagnostic["property_errors"] == {
+            "offscreen":{"predicate":"passive.uia.offscreen.unsupported","hresult":"0x00000000",
+                         "cleanup_reported":False,"canonical_unsupported":True}})
+    return (diagnostic["unknown_property_error"] is False and errors_allowed
             and properties["window_pattern"] == "true"
             and all(properties[key] in {"true", "false"} for key in ("is_modal", "is_dialog"))
             and (product_role in {"login", "updater-progress"} or facts["root_nonmodal"] is True))
