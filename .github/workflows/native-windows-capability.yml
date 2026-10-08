@@ -1,6 +1,6 @@
 # Independent manual preparation entry; no run approval or main registration.
-name: Owned Qt UIA capability (preparation only)
-run-name: CostFlow owned Qt UIA capability ${{ inputs.source_commit }}
+name: Owned TaskDialog compatibility (preparation only)
+run-name: CostFlow owned TaskDialog compatibility ${{ inputs.source_commit }}
 'on':
   workflow_dispatch:
     inputs:
@@ -13,14 +13,14 @@ run-name: CostFlow owned Qt UIA capability ${{ inputs.source_commit }}
         required: true
         type: string
       confirmation:
-        description: Separate run approval; RUN ONE OWNED QT UIA CAPABILITY CHECK
+        description: Separate run approval; RUN ONE OWNED TASKDIALOG COMPATIBILITY CHECK
         required: true
         type: string
         default: ''
 permissions:
   contents: read
 concurrency:
-  group: costflow-owned-qt-uia-capability
+  group: costflow-owned-taskdialog-compatibility
   cancel-in-progress: false
 jobs:
   capability:
@@ -28,11 +28,11 @@ jobs:
       github.repository == 'justintanghx/CostFlow' && github.event_name == 'workflow_dispatch' &&
       github.actor == 'justintanghx' && github.triggering_actor == 'justintanghx' &&
       github.run_attempt == 1 && github.workflow_sha == github.sha &&
-      github.ref == 'refs/heads/prep/windows-uia-integration-20261007' &&
+      github.ref == 'refs/heads/cloud/windows-owned-product-acceptance-20261007' &&
       inputs.source_commit == github.sha &&
-      inputs.confirmation == 'RUN ONE OWNED QT UIA CAPABILITY CHECK'
+      inputs.confirmation == 'RUN ONE OWNED TASKDIALOG COMPATIBILITY CHECK'
     runs-on: windows-2025
-    timeout-minutes: 10
+    timeout-minutes: 7
     defaults:
       run:
         shell: pwsh
@@ -42,6 +42,7 @@ jobs:
       PYTHONDONTWRITEBYTECODE: '1'
       PIP_NO_CACHE_DIR: '1'
       WINAPP_CLI_UPDATE_CHECK: '0'
+      WINAPP_CLI_TELEMETRY_OPTOUT: '1'
       SOURCE_COMMIT: ${{ inputs.source_commit }}
       SOURCE_TREE: ${{ inputs.source_tree }}
       CAPABILITY_CONFIRMATION: ${{ inputs.confirmation }}
@@ -92,15 +93,27 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & "$env:RUNNER_TEMP/costflow-uia-venv/Scripts/python.exe" -m pip check
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          @'
+          import importlib.metadata
+          import psutil
+          from scripts import cloud_dev,cloud_windows_owned_product,cloud_windows_passive
+          from scripts import cloud_windows_uia_capability as probe
+          cloud_dev.check_python()
+          cloud_dev.check_locks()
+          assert psutil.__version__ == probe.RUNTIME['psutil']
+          for name in ('PyQt6','PyQt6-Qt6','PyQt6-sip','psutil'):
+              assert importlib.metadata.version(name) == probe.RUNTIME[name]
+          '@ | & "$env:RUNNER_TEMP/costflow-uia-venv/Scripts/python.exe" -
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: microsoft/setup-WinAppCli@07e45eaf0aaadc0334d061257805477991612ce6
         timeout-minutes: 2
         with:
           version: v0.7.0
-      - name: One owned native Qt button InvokePattern and counter readback
+      - name: Collect one read-only owned TaskDialog fixture compatibility report
         id: probe
         timeout-minutes: 3
         run: |
-          & "$env:RUNNER_TEMP/costflow-uia-venv/Scripts/python.exe" scripts/cloud_windows_uia_capability.py run --source-commit "$env:SOURCE_COMMIT" --source-tree "$env:SOURCE_TREE" --output "$env:RUNNER_TEMP/costflow-uia-capability" --confirm "$env:CAPABILITY_CONFIRMATION"
+          & "$env:RUNNER_TEMP/costflow-uia-venv/Scripts/python.exe" scripts/cloud_windows_uia_capability.py run-taskdialog --source-commit "$env:SOURCE_COMMIT" --source-tree "$env:SOURCE_TREE" --output "$env:RUNNER_TEMP/costflow-taskdialog-capability" --confirm "$env:CAPABILITY_CONFIRMATION"
           exit $LASTEXITCODE
       - name: Validate exactly one safe bounded report before upload
         id: report
@@ -108,23 +121,53 @@ jobs:
         timeout-minutes: 1
         run: |
           @'
-          import json,os
+          import io,json,os,zipfile
           from pathlib import Path
-          from scripts.cloud_windows_uia_capability import REPORT_CAP,validate_summary
-          out=Path(os.environ['RUNNER_TEMP'])/'costflow-uia-capability'
+          from scripts.cloud_windows_uia_capability import TASK_CAP,validate_taskdialog_summary
+          out=Path(os.environ['RUNNER_TEMP'])/'costflow-taskdialog-capability'
           path=out/'safe-summary.json'
-          if set(out.iterdir())!={path} or path.is_symlink() or not path.is_file() or not 0<path.stat().st_size<=REPORT_CAP:
+          if out.is_symlink() or not out.is_dir() or set(out.iterdir())!={path} or path.is_symlink() or not path.is_file() or not 0<path.stat().st_size<=TASK_CAP:
               raise RuntimeError('Exact safe report missing or cap/type differs')
-          validate_summary(json.loads(path.read_bytes()))
-          '@ | python -
+          raw=path.read_bytes()
+          value=validate_taskdialog_summary(json.loads(raw))
+          assert value['source']=={'commit':os.environ['SOURCE_COMMIT'],'tree':os.environ['SOURCE_TREE']}
+          buffer=io.BytesIO()
+          with zipfile.ZipFile(buffer,'w',compression=zipfile.ZIP_STORED) as package:
+              package.writestr('safe-summary.json',raw)
+          payload=buffer.getvalue()
+          # One <=64KiB report; reserve 4KiB for the pinned upload action's outer ZIP.
+          assert 0<len(payload)<=1024*1024-4096
+          archive=Path(os.environ['RUNNER_TEMP'])/'costflow-taskdialog-safe.zip'
+          with archive.open('xb') as stream:
+              stream.write(payload)
+              stream.flush()
+              os.fsync(stream.fileno())
+          assert archive.read_bytes()==payload
+          print(json.dumps({'report_collected':True,'fixture_status':value['status'],
+              'classified':{phase:None if observation is None else observation['classified'] for phase,observation in value['observations'].items()},
+              'focused_idok_coverage':value['focused_idok_coverage'],'cleanup_passed':value['checks']['cleanup_passed'],
+              'forced_cleanup':value['forced_cleanup'],'fixture_only':True,'product':False,'release':False}))
+          '@ | & "$env:RUNNER_TEMP/costflow-uia-venv/Scripts/python.exe" -
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         if: ${{ always() && steps.report.outcome == 'success' }}
         timeout-minutes: 1
         with:
-          name: costflow-owned-qt-uia-${{ github.run_id }}-attempt1
-          path: ${{ runner.temp }}/costflow-uia-capability/safe-summary.json
+          name: costflow-owned-taskdialog-${{ github.run_id }}-attempt1
+          path: ${{ runner.temp }}/costflow-taskdialog-safe.zip
           retention-days: 1
           compression-level: 0
           if-no-files-found: error
           overwrite: false
+      - name: Require fixture classification success independently of report collection
+        if: ${{ always() && steps.report.outcome == 'success' }}
+        timeout-minutes: 1
+        run: |
+          @'
+          import json,os
+          from pathlib import Path
+          from scripts.cloud_windows_uia_capability import validate_taskdialog_summary
+          value=validate_taskdialog_summary(json.loads((Path(os.environ['RUNNER_TEMP'])/'costflow-taskdialog-capability'/'safe-summary.json').read_bytes()))
+          raise SystemExit(0 if value['status']=='passed' else 1)
+          '@ | & "$env:RUNNER_TEMP/costflow-uia-venv/Scripts/python.exe" -
+          exit $LASTEXITCODE
