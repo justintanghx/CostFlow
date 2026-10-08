@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import hashlib
 import json
 import os
 import re
@@ -235,6 +236,92 @@ def pg_probe(commands):
             'oci_isolation_qualified': False, 'production_data_used': False}
 
 
+def compose_config_probe(commands, docker, environment):
+    """Keep syntax inspection separate from resolved, raw env-file rendering."""
+    raw_env = commands.task / 'compose.raw.env'
+    raw_env.write_text("CF_RAW='$CF_MUST_STAY_LITERAL'\n")
+    compose = commands.task / 'compose.json'
+    compose.write_text(json.dumps({'services': {'probe': {'image': IMAGE,
+        'env_file': [{'path': str(raw_env), 'required': True, 'format': 'raw'}],
+        'command': ['/bin/true']}}}))
+    base = [docker, 'compose', '--env-file', '/dev/null', '-f', str(compose),
+            '--profile', '*', 'config', '--format', 'json']
+    evidence = {}
+    for stage, flags in (('compose_parser', ['--no-interpolate', '--no-env-resolution']),
+                         ('compose_raw', [])):
+        output = commands.task / (stage + '-' + uuid4().hex + '.json')
+        diagnostic = {'probe': 'compose', 'substage': stage, 'returncode': None,
+                      'timeout': None, 'exception_type': None, 'bytes': 0, 'sha256': None,
+                      'has_environment': False, 'has_CF_RAW': False, 'sentinel_match': False}
+        code = 'CF_COMPOSE_CONFIG_FILE'
+        try:
+            output.touch(mode=0o600, exist_ok=False)
+            code = 'CF_COMPOSE_CONFIG_COMMAND'
+            # Commands merges stdout/stderr. Compose's dedicated output file
+            # keeps warnings out of the JSON without changing other callers.
+            commands.run(stage, [*base, *flags, '--output', str(output)], timeout=5, env=environment)
+            diagnostic.update(returncode=0, timeout=False)
+            code = 'CF_COMPOSE_CONFIG_FILE'
+            info = output.lstat()
+            diagnostic['bytes'] = info.st_size
+            require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1
+                    and info.st_size <= REPORT_BYTES, code)
+            with output.open('rb') as stream:
+                raw = stream.read(REPORT_BYTES + 1)
+            require(len(raw) <= REPORT_BYTES, code)
+            diagnostic.update(bytes=len(raw), sha256=hashlib.sha256(raw).hexdigest())
+            code = 'CF_COMPOSE_CONFIG_JSON'
+            model = json.loads(raw)
+            services = model.get('services', {}) if isinstance(model, dict) else {}
+            probe = services.get('probe', {}) if isinstance(services, dict) else {}
+            require(isinstance(probe, dict), code)
+            values = probe.get('environment')
+            diagnostic['has_environment'] = isinstance(values, dict)
+            diagnostic['has_CF_RAW'] = isinstance(values, dict) and 'CF_RAW' in values
+            # v2.38.2 config escapes each literal dollar for rendered Compose
+            # output. Compare this fixed sentinel exactly; never normalize it.
+            diagnostic['sentinel_match'] = (isinstance(values, dict)
+                and values.get('CF_RAW') == "'$$CF_MUST_STAY_LITERAL'")
+            if stage == 'compose_parser':
+                code = 'CF_COMPOSE_PARSER'
+                files = probe.get('env_file')
+                require(isinstance(files, list) and len(files) == 1
+                        and isinstance(files[0], dict) and files[0].get('format') == 'raw', code)
+            else:
+                code = 'CF_COMPOSE_RAW_ENV'
+                require(diagnostic['sentinel_match'], code)
+        except BaseException as error:
+            diagnostic.update(code=code, exception_type=safe_exception_type(error))
+            if isinstance(error, subprocess.TimeoutExpired):
+                diagnostic['timeout'] = True
+            receipt = getattr(commands, 'receipt', {})
+            for row in reversed(receipt.get('commands', [])):
+                if row.get('stage') == stage and type(row.get('returncode')) is int:
+                    diagnostic['returncode'] = row['returncode']
+                    break
+            for proc, name in reversed(getattr(commands, 'processes', [])):
+                if name == stage and type(proc.returncode) is int:
+                    diagnostic['returncode'] = proc.returncode
+                    break
+            # The shared executor intentionally combines timeout/interruption.
+            # Keep that status unknown rather than inventing a timeout result.
+            if diagnostic['returncode'] is not None and str(error) == stage + ':command_failed':
+                diagnostic['timeout'] = False
+            commands.native_diagnostic = diagnostic
+            if hasattr(commands, 'record_native_failure'):
+                commands.record_native_failure(error)
+            raise
+        evidence[stage] = diagnostic
+    return evidence
+
+
+def safe_exception_type(error):
+    name = type(error).__name__
+    return name if name in {'Blocked', 'JSONDecodeError', 'OSError', 'FileNotFoundError',
+        'PermissionError', 'TimeoutExpired', 'KeyboardInterrupt', 'RuntimeError',
+        'ValueError', 'TypeError', 'KeyError'} else 'OtherError'
+
+
 def compose_probe(commands, docker):
     config = commands.task / 'docker-config'
     config.mkdir(mode=0o700)
@@ -247,20 +334,7 @@ def compose_probe(commands, docker):
             and re.fullmatch(r'sha256:[0-9a-f]{64}', identity[0].get('Id', '')),
             'CF_COMPOSE_CACHE')
     commands.run('compose_version', [docker, 'compose', 'version'], timeout=5, env=environment)
-    raw_env = commands.task / 'compose.raw.env'
-    raw_env.write_text("CF_RAW='$CF_MUST_STAY_LITERAL'\n")
-    compose = commands.task / 'compose.json'
-    compose.write_text(json.dumps({'services': {'probe': {'image': IMAGE,
-        'env_file': [{'path': str(raw_env), 'required': True, 'format': 'raw'}],
-        'command': ['/bin/true']}}}))
-    parser = [docker, 'compose', '--env-file', '/dev/null', '-f', str(compose),
-              '--profile', '*', 'config', '--no-interpolate', '--format', 'json']
-    syntax = json.loads(commands.run('compose_parser', [*parser, '--no-env-resolution'],
-                                    timeout=5, env=environment))
-    require(syntax['services']['probe']['env_file'][0]['format'] == 'raw', 'CF_COMPOSE_PARSER')
-    resolved = json.loads(commands.run('compose_raw', parser, timeout=5, env=environment))
-    require(resolved['services']['probe']['environment']['CF_RAW'] == "'$CF_MUST_STAY_LITERAL'",
-            'CF_COMPOSE_RAW_ENV')
+    config_evidence = compose_config_probe(commands, docker, environment)
     name = 'costflow-ci-tool-probe-' + uuid4().hex
     query = [docker, 'container', 'ls', '--all', '--filter', 'name=^/' + name + '$',
              '--format', '{{.ID}}']
@@ -318,7 +392,7 @@ def compose_probe(commands, docker):
                 raise
     require(created, 'CF_COMPOSE_TOOLS')
     return {'image': IMAGE, 'image_id': identity[0]['Id'], 'owned_container_absent': True,
-            'parser_flags_and_raw_env_passed': True}
+            'parser_flags_and_raw_env_passed': True, 'config': config_evidence}
 
 
 def kernel_and_shim_probe(commands, tools):
@@ -423,6 +497,7 @@ def prepare(report, *, commands_factory=None, probes=None):
     commands.work_deadline = commands.deadline - CLEANUP_RESERVE_SECONDS
     persisted = False
     stage = 'work'
+    active_probe = 'controlled' if probes is not None else 'work'
     pending = report.with_suffix('.pending')
     # Match the existing receipt write-ahead guard: an earlier green snapshot
     # cannot qualify if a late write/deadline/cancellation prevents completion.
@@ -447,6 +522,10 @@ def prepare(report, *, commands_factory=None, probes=None):
             record['cancellation']['requested'] = True
             record['cancellation'].setdefault('stage', stage)
         record.setdefault('code', code)
+        record.setdefault('failure_diagnostic', getattr(commands, 'native_diagnostic', None) or {
+            'probe': active_probe, 'substage': stage, 'code': code,
+            'exception_type': safe_exception_type(error), 'returncode': None,
+            'timeout': True if code == 'CF_PREFLIGHT_TIMEOUT' else None})
         record['passed'] = False
     commands.record_native_failure = failed
 
@@ -466,11 +545,13 @@ def prepare(report, *, commands_factory=None, probes=None):
             write_report(report, record, deadline=commands.deadline)
 
     def execute():
+        nonlocal active_probe
         record['checks'] = {}
         for name, probe in (('pg', pg_probe),
                             ('compose', lambda c: compose_probe(c, facts['tools']['docker'])),
                             ('kernel_shim', lambda c: kernel_and_shim_probe(c, facts['tools'])),
                             ('other_device', other_device_probe)):
+            active_probe = name
             record['checks'][name] = probe(commands)
 
     try:

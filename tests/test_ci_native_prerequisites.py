@@ -13,6 +13,35 @@ from scripts import ci_native_prerequisites as native
 from scripts import private_postgres_source as pg
 
 
+def compose_output_double(stage, args, *, defect=None):
+    """Model the v2.38.2 argv routes; stdout may contain a non-JSON warning."""
+    model = json.loads(Path(args[args.index('-f') + 1]).read_text())
+    probe = model['services']['probe']
+    raw = Path(probe['env_file'][0]['path']).read_text()
+    assert raw == "CF_RAW='$CF_MUST_STAY_LITERAL'\n"
+    if '--no-interpolate' not in args and '--no-env-resolution' not in args:
+        probe.pop('env_file')
+        probe['environment'] = {'CF_RAW': "'$$CF_MUST_STAY_LITERAL'"}
+    if defect == 'parser':
+        probe['env_file'][0]['format'] = 'wrong'
+    elif defect == 'missing_environment':
+        probe.pop('environment', None)
+    elif defect == 'missing_CF_RAW':
+        probe['environment'] = {}
+    elif defect in {'single_dollar', 'host_replaced', 'quotes_removed', 'double_escape'}:
+        probe['environment'] = {'CF_RAW': {
+            'single_dollar': "'$CF_MUST_STAY_LITERAL'", 'host_replaced': "'HOST_VALUE'",
+            'quotes_removed': '$$CF_MUST_STAY_LITERAL',
+            'double_escape': "'$$$$CF_MUST_STAY_LITERAL'"}[defect]}
+    output = Path(args[args.index('--output') + 1])
+    if defect == 'stderr_only':
+        return json.dumps(model)
+    data = ('private-malformed-json' if defect == 'malformed' else
+            'x' * (native.REPORT_BYTES + 1) if defect == 'oversized' else json.dumps(model))
+    output.write_text(data)
+    return 'private-stderr-warning; never a JSON source'
+
+
 @pytest.fixture
 def pg_double(monkeypatch):
     import scripts
@@ -113,10 +142,8 @@ def test_cached_compose_probe_keeps_no_pull_mount_and_owned_cleanup(tmp_path, mo
         if stage == 'image_inspect':
             return json.dumps([{'Architecture': 'amd64', 'Os': 'linux',
                                 'RepoDigests': [native.IMAGE], 'Id': 'sha256:' + 'a' * 64}])
-        if stage == 'compose_parser':
-            return json.dumps({'services': {'probe': {'env_file': [{'format': 'raw'}]}}})
-        if stage == 'compose_raw':
-            return json.dumps({'services': {'probe': {'environment': {'CF_RAW': "'$CF_MUST_STAY_LITERAL'"}}}})
+        if stage in {'compose_parser', 'compose_raw'}:
+            return compose_output_double(stage, args)
         if stage == 'image_tools' and failed_run:
             raise RuntimeError('controlled Docker failure')
         if stage == 'container_owned':
@@ -139,6 +166,11 @@ def test_cached_compose_probe_keeps_no_pull_mount_and_owned_cleanup(tmp_path, mo
     assert '--mount' not in command and '--volume' not in command
     assert command[command.index('--network') + 1] == 'none'
     assert [stage for stage, _ in calls][-2:] == ['container_remove', 'container_after']
+    parser = next(args for stage, args in calls if stage == 'compose_parser')
+    resolved = next(args for stage, args in calls if stage == 'compose_raw')
+    assert '--no-interpolate' in parser and '--no-env-resolution' in parser
+    assert '--no-interpolate' not in resolved and '--no-env-resolution' not in resolved
+    assert parser[parser.index('--output') + 1] != resolved[resolved.index('--output') + 1]
 
 
 @pytest.mark.parametrize('probe_fails,cleanup_fails', [(False, False), (True, False), (False, True), (True, True)])
@@ -390,10 +422,8 @@ def test_owned_native_cleanup_uses_reserve_after_work_expiry(tmp_path, monkeypat
         if stage == 'image_inspect':
             return json.dumps([{'Architecture': 'amd64', 'Os': 'linux',
                                 'RepoDigests': [native.IMAGE], 'Id': 'sha256:' + 'a' * 64}])
-        if stage == 'compose_parser':
-            return json.dumps({'services': {'probe': {'env_file': [{'format': 'raw'}]}}})
-        if stage == 'compose_raw':
-            return json.dumps({'services': {'probe': {'environment': {'CF_RAW': "'$CF_MUST_STAY_LITERAL'"}}}})
+        if stage in {'compose_parser', 'compose_raw'}:
+            return compose_output_double(stage, args)
         if stage == 'container_before':
             name = args[args.index('--filter') + 1][7:-1]
             return ''
@@ -471,23 +501,71 @@ def test_kernel_shim_and_compression_functional_probe_rejects_failure(tmp_path, 
     assert calls[-1][0] == ('pwsh' if defect == 'shim' else 'zstd_decompress')
 
 
-@pytest.mark.parametrize('stage', ['compose_parser', 'compose_raw'])
-def test_compose_parser_and_raw_environment_are_required_before_container_creation(tmp_path, pg_double, stage):
+@pytest.mark.parametrize('stage,defect', [
+    ('compose_parser', 'parser'), ('compose_raw', 'missing_environment'),
+    ('compose_raw', 'missing_CF_RAW'), ('compose_raw', 'single_dollar'),
+    ('compose_raw', 'host_replaced'), ('compose_raw', 'quotes_removed'),
+    ('compose_raw', 'double_escape'), ('compose_raw', 'malformed'),
+    ('compose_raw', 'oversized'), ('compose_raw', 'stderr_only'),
+    ('compose_raw', 'old_argv'), ('compose_raw', 'unresolved_argv')])
+def test_compose_parser_and_raw_environment_are_required_before_container_creation(tmp_path, pg_double, stage, defect):
     calls = []
     def run(name, args, **kwargs):
         calls.append(name)
         if name == 'image_inspect':
             return json.dumps([{'Architecture': 'amd64', 'Os': 'linux',
                                 'RepoDigests': [native.IMAGE], 'Id': 'sha256:' + 'a' * 64}])
-        if name == 'compose_parser':
-            return json.dumps({'services': {'probe': {'env_file': [{'format': 'wrong' if stage == name else 'raw'}]}}})
-        if name == 'compose_raw':
-            return json.dumps({'services': {'probe': {'environment': {'CF_RAW': 'wrong'}}}})
+        if name in {'compose_parser', 'compose_raw'}:
+            flags = (['--no-interpolate'] if defect == 'old_argv' else
+                     ['--no-env-resolution'] if defect == 'unresolved_argv' else [])
+            return compose_output_double(name, [*args, *(flags if name == stage else [])],
+                                         defect=defect if name == stage else None)
         return ''
     executor = SimpleNamespace(task=tmp_path, run=run)
-    with pytest.raises(native.Blocked):
+    with pytest.raises((native.Blocked, json.JSONDecodeError)):
         native.compose_probe(executor, 'controlled-docker')
     assert 'image_tools' not in calls and 'container_before' not in calls
+    diagnostic = executor.native_diagnostic
+    assert diagnostic['probe'] == 'compose' and diagnostic['substage'] == stage
+    assert diagnostic['returncode'] == 0 and diagnostic['timeout'] is False
+    assert diagnostic['sentinel_match'] is False
+    assert 'private-' not in json.dumps(diagnostic)
+
+
+@pytest.mark.parametrize('defect', ['nonzero', 'timeout', 'interrupted', 'malformed', 'missing_environment'])
+def test_prepare_persists_safe_compose_substage_without_command_or_output(tmp_path, monkeypatch, defect):
+    monkeypatch.setenv('RUNNER_TEMP', str(tmp_path))
+    monkeypatch.setattr(native, 'source', lambda: {'commit': 'a' * 40, 'tree': 'b' * 40})
+    monkeypatch.setattr(native, 'host_checks', lambda: {'uid': 1001, 'gid': 1001})
+    class ControlledConfig(pg.Commands):
+        def run(self, stage, args, **kwargs):
+            if stage == 'compose_raw':
+                if defect == 'nonzero':
+                    self.receipt['commands'] = [{'stage': stage, 'returncode': 7,
+                        'argv': ['private-argument'], 'tail': 'private-stderr'}]
+                    raise pg.Blocked(stage + ':command_failed')
+                if defect == 'timeout':
+                    raise subprocess.TimeoutExpired(['private-command'], 5, output='private-output')
+                if defect == 'interrupted':
+                    raise pg.Blocked(stage + ':timeout_or_interrupted')
+            return compose_output_double(stage, args, defect=defect if stage == 'compose_raw' else None)
+    report = tmp_path / 'linux-native-prerequisites.json'
+    def probe(commands):
+        return native.compose_config_probe(commands, 'controlled-docker', native.clean_env())
+    with pytest.raises(native.Blocked):
+        native.prepare(report, commands_factory=ControlledConfig, probes=probe)
+    result = json.loads(report.read_text())
+    diagnostic = result['failure_diagnostic']
+    assert not result['passed'] and result['cleanup']['complete']
+    assert diagnostic['probe'] == 'compose' and diagnostic['substage'] == 'compose_raw'
+    assert diagnostic['returncode'] == (7 if defect == 'nonzero' else
+                                       0 if defect in {'malformed', 'missing_environment'} else None)
+    assert diagnostic['timeout'] is (True if defect == 'timeout' else
+                                     None if defect == 'interrupted' else False)
+    expected_type = {'timeout': 'TimeoutExpired', 'malformed': 'JSONDecodeError'}.get(defect, 'Blocked')
+    assert diagnostic['exception_type'] == expected_type
+    assert 'private-' not in report.read_text()
+    assert result['cleanup']['resources']['docker']['state'] == 'not_created'
 
 
 @pytest.mark.parametrize('wrong_device', [False, True])
@@ -538,10 +616,8 @@ def test_prepare_docker_failure_keeps_container_identity_and_task_evidence(
             if stage == 'image_inspect':
                 return json.dumps([{'Architecture': 'amd64', 'Os': 'linux',
                                     'RepoDigests': [native.IMAGE], 'Id': 'sha256:' + 'a' * 64}])
-            if stage == 'compose_parser':
-                return json.dumps({'services': {'probe': {'env_file': [{'format': 'raw'}]}}})
-            if stage == 'compose_raw':
-                return json.dumps({'services': {'probe': {'environment': {'CF_RAW': "'$CF_MUST_STAY_LITERAL'"}}}})
+            if stage in {'compose_parser', 'compose_raw'}:
+                return compose_output_double(stage, args)
             if stage == 'container_before':
                 self.name = args[args.index('--filter') + 1][7:-1]
             if stage == 'image_tools' and payload_failure:
