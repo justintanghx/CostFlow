@@ -3,17 +3,21 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 import importlib.metadata
 import json
 import os
 import re
+import selectors
 import shutil
+import signal
 import subprocess
 import sys
 import tarfile
 import tempfile
 import time
+import traceback
 import venv
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -27,6 +31,11 @@ UNSIGNED_RAW_LIMIT = 1024 * 1024
 UNSIGNED_UPLOAD_LIMIT = 2 * 1024 * 1024
 GIT_PREFLIGHT_TIMEOUT = 30
 GIT_PREFLIGHT_OUTPUT_LIMIT = 1024 * 1024
+PG9_STREAM_LIMIT = 4 * 1024 * 1024
+PG9_REPORT_LIMIT = 1024 * 1024
+PG9_REPORT_NAMES = ("identity.json", "qt.json", "junit.xml", "sql.json", "process-cleanup.json", "phase.json")
+PG9_FRAME_PREFIX = "CF_PG9_REPORT_V1 "
+PG9_PHASES = ("identity", "qt", "one", "nine")
 SMOKE = [
     "tests/test_source_refresh_field_protection.py",
     "tests/test_runtime_snapshot_transfer.py",
@@ -800,79 +809,248 @@ printf 'CF_SOCKET_HSTORE_DUMP_LIST_STOP_PASSED\\n'
     return record
 
 
+def pg9_command(argv: list[str], path: Path, seconds: float) -> tuple[int, str]:
+    """Capture both streams from process start; stop at the byte/time limit."""
+    deadline = time.monotonic() + seconds
+    with path.open("xb") as stream:
+        process = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT, start_new_session=True,
+            env={"PATH": "/usr/local/bin:/usr/bin:/bin", "LANG": "C", "LC_ALL": "C"})
+        total = 0
+        try:
+            with selectors.DefaultSelector() as selector:
+                selector.register(process.stdout, selectors.EVENT_READ)
+                while selector.get_map():
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise TimeoutError("CF_PG9_COMMAND_DEADLINE")
+                    for key, _ in selector.select(min(remaining, 0.1)):
+                        chunk = os.read(key.fd, 65536)
+                        if not chunk:
+                            selector.unregister(key.fileobj)
+                            continue
+                        available = PG9_STREAM_LIMIT - total
+                        stream.write(chunk[:available])
+                        stream.flush()
+                        total += min(len(chunk), available)
+                        if len(chunk) > available:
+                            raise RuntimeError("CF_PG9_LOG_LIMIT")
+                code = process.wait(timeout=max(0.01, deadline - time.monotonic()))
+        finally:
+            if process.poll() is None:
+                os.killpg(process.pid, signal.SIGKILL)
+            process.wait(timeout=5)
+            process.stdout.close()
+            stream.flush()
+            os.fsync(stream.fileno())
+    return code, path.read_bytes().decode("utf-8", errors="replace")
+
+
+def pg9_selected_nodes(phase: str) -> list[str]:
+    nodes = json.loads((ROOT / "scripts/ci_native_nodeids.json").read_text())["pg9"]
+    if len(nodes) != len(set(nodes)) or len(nodes) != 9:
+        raise RuntimeError("CF_PG9_NODES")
+    if phase in {"identity", "qt"}:
+        return []
+    if phase == "nine":
+        return nodes
+    if phase != "one":
+        raise RuntimeError("CF_PG9_PHASE")
+    node = "tests/test_component_sql_contract_native.py::test_real_psql_executor_catalog_variables_transactions_and_role_defaults"
+    if node not in nodes:
+        raise RuntimeError("CF_PG9_MINIMUM_NODE")
+    return [node]
+
+
+def export_pg9_reports(output: Path, phase: str, code: int, manifest: dict, selected: list[str]) -> None:
+    """Export only bounded fixed reports before this process/container exits."""
+    files = {}
+    total = 0
+    for name in PG9_REPORT_NAMES:
+        path = output / name
+        if not path.exists():
+            files[name] = {"state": "missing"}
+            continue
+        if path.is_symlink() or not path.is_file() or path.stat().st_size > PG9_REPORT_LIMIT:
+            raise RuntimeError("CF_PG9_REPORT_PATH_OR_SIZE")
+        data = path.read_bytes()
+        total += len(data)
+        if total > PG9_REPORT_LIMIT:
+            raise RuntimeError("CF_PG9_REPORT_LIMIT")
+        files[name] = {"state": "present", "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest(),
+                       "base64": base64.b64encode(data).decode("ascii")}
+    frame = {"schema": "costflow.pg9.report.v1", "run_id": manifest["nonce"], "phase": phase,
+             "source_sha256": manifest["sha256"], "selected_nodes": selected, "exit_code": code,
+             "files": files, "export_complete": True}
+    # A newline also separates the frame from pytest's progress line on failures.
+    print("\n" + PG9_FRAME_PREFIX + json.dumps(frame, separators=(",", ":")), flush=True)
+
+
 def pg9_container_side(phase: str, output: Path) -> int:
-    """Run retained nodes unchanged in the already cached PG16 userspace."""
+    """Keep real imports, plugins, fixtures and SQL assertions; export every exit."""
     import pwd
 
     output.mkdir(mode=0o700, parents=True)
     manifest = json.loads((ROOT / "source-manifest.json").read_text())
-    if os.geteuid() != 1000 or os.getegid() != 1000 or pwd.getpwuid(1000).pw_name != "costflow":
-        raise RuntimeError("CF_PG9_UID")
-    for relative, digest in manifest["sha256"].items():
-        if hashlib.sha256((ROOT / relative).read_bytes()).hexdigest() != digest:
-            raise RuntimeError("CF_PG9_BIND_CONTENT")
-    check_python()
-    check_locks()
-    runtime = check_runtime()
-    identity = {"uid": os.geteuid(), "gid": os.getegid(), "python": sys.version.split()[0],
-                "executable": sys.executable, "base_prefix": sys.base_prefix,
-                "runtime": runtime, "bind_nonce": manifest["nonce"],
-                "source_hashes_checked": len(manifest["sha256"]),
-                "pg_bin": "/usr/lib/postgresql/16/bin", "pg_share": "/usr/share/postgresql/16",
-                "original_host_prepare_qualified": False}
-    (output / "identity.json").write_text(json.dumps(identity, indent=2) + "\n")
-    if phase == "identity":
-        print(json.dumps(identity))
-        return 0
-    import pytest
+    selected = pg9_selected_nodes(phase)
+    code, pytest_exit = 1, None
+    failure = None
+    old_handler = signal.getsignal(signal.SIGTERM)
 
-    nodes = json.loads((ROOT / "scripts/ci_native_nodeids.json").read_text())["pg9"]
-    if len(nodes) != len(set(nodes)) or len(nodes) != 9:
-        raise RuntimeError("CF_PG9_NODES")
-    selected = nodes if phase == "nine" else [
-        "tests/test_component_sql_contract_native.py::test_real_psql_executor_catalog_variables_transactions_and_role_defaults"]
-    os.environ.update(COSTFLOW_TEST_PG_BIN=identity["pg_bin"], COSTFLOW_TEST_PG_SHARE=identity["pg_share"],
-                      COSTFLOW_TEST_SQL_EVIDENCE=str(output / "sql.json"))
-    code = pytest.main(["-q", "-p", "no:cacheprovider", "--basetemp=" + str(output / "pytest"),
-                       "--junitxml=" + str(output / "junit.xml"), *selected])
-    remaining = []
-    for entry in Path("/proc").iterdir():
-        if entry.name.isdigit():
-            try:
-                if (entry / "comm").read_text().strip() in {"postgres", "pg_ctl", "initdb"}:
-                    remaining.append(int(entry.name))
-            except FileNotFoundError:
-                continue
-    sockets = list(output.glob("pytest/**/socket/.s.PGSQL.*"))
-    record = {"pytest_exit": int(code), "selected_nodes": selected,
-              "remaining_postgres_pids": remaining, "remaining_pg_socket_files": len(sockets),
-              "temporary_data": "private container tmpfs; removal pending"}
-    (output / "process-cleanup.json").write_text(json.dumps(record, indent=2) + "\n")
-    if remaining or sockets:
-        raise RuntimeError("CF_PG9_PROCESS_CLEANUP")
-    if code:
-        return int(code)
-    cases = list(ET.parse(output / "junit.xml").getroot().iter("testcase"))
-    if len(cases) != len(selected) or any(case.find(tag) is not None for case in cases
-                                        for tag in ("failure", "error", "skipped")):
-        raise RuntimeError("CF_PG9_JUNIT")
+    def terminate(signum, frame):
+        raise InterruptedError("CF_PG9_TERMINATED")
+
+    signal.signal(signal.SIGTERM, terminate)
+    try:
+        if os.geteuid() != 1000 or os.getegid() != 1000 or pwd.getpwuid(1000).pw_name != "costflow":
+            raise RuntimeError("CF_PG9_UID")
+        for relative, digest in manifest["sha256"].items():
+            if hashlib.sha256((ROOT / relative).read_bytes()).hexdigest() != digest:
+                raise RuntimeError("CF_PG9_BIND_CONTENT")
+        check_python()
+        check_locks()
+        runtime = check_runtime()
+        identity = {"uid": os.geteuid(), "gid": os.getegid(), "python": sys.version.split()[0],
+                    "executable": sys.executable, "base_prefix": sys.base_prefix, "runtime": runtime,
+                    "bind_nonce": manifest["nonce"], "source_hashes_checked": len(manifest["sha256"]),
+                    "pg_bin": "/usr/lib/postgresql/16/bin", "pg_share": "/usr/share/postgresql/16",
+                    "original_host_prepare_qualified": False}
+        (output / "identity.json").write_text(json.dumps(identity, indent=2) + "\n")
+        if phase == "identity":
+            code = 0
+        elif phase == "qt":
+            from PyQt6 import QtCore, QtGui, QtWidgets
+
+            qt = {"modules": [module.__name__ for module in (QtCore, QtGui, QtWidgets)],
+                  "qt_version": QtCore.QT_VERSION_STR, "pyqt_version": QtCore.PYQT_VERSION_STR}
+            (output / "qt.json").write_text(json.dumps(qt, indent=2) + "\n")
+            code = 0
+        else:
+            import pytest
+
+            os.environ.update(COSTFLOW_TEST_PG_BIN=identity["pg_bin"], COSTFLOW_TEST_PG_SHARE=identity["pg_share"],
+                              COSTFLOW_TEST_SQL_EVIDENCE=str(output / "sql.json"))
+            pytest_exit = int(pytest.main(["-q", "-p", "no:cacheprovider", "--basetemp=" + str(output / "pytest"),
+                                          "--junitxml=" + str(output / "junit.xml"), *selected]))
+            code = pytest_exit
+            if code == 0:
+                cases = list(ET.parse(output / "junit.xml").getroot().iter("testcase"))
+                expected = {(node.split("::")[0][:-3].replace("/", "."), node.split("::")[-1]) for node in selected}
+                actual = {(case.get("classname"), case.get("name")) for case in cases}
+                if (actual != expected or len(cases) != len(selected)
+                        or any(case.find(tag) is not None for case in cases for tag in ("failure", "error", "skipped"))):
+                    raise RuntimeError("CF_PG9_JUNIT")
+    except BaseException as error:
+        failure = {"type": type(error).__name__, "message": str(error)}
+        traceback.print_exc()
+        code = code or 1
+    finally:
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        try:
+            remaining = []
+            for entry in Path("/proc").iterdir():
+                if entry.name.isdigit():
+                    try:
+                        if (entry / "comm").read_text().strip() in {"postgres", "pg_ctl", "initdb"}:
+                            remaining.append(int(entry.name))
+                    except FileNotFoundError:
+                        continue
+            sockets = list(output.glob("pytest/**/socket/.s.PGSQL.*"))
+            cleanup = {"pytest_exit": pytest_exit, "selected_nodes": selected,
+                       "remaining_postgres_pids": remaining, "remaining_pg_socket_files": len(sockets),
+                       "temporary_data": "private container tmpfs; removal pending"}
+            (output / "process-cleanup.json").write_text(json.dumps(cleanup, indent=2) + "\n")
+            if remaining or sockets:
+                failure = failure or {"type": "RuntimeError", "message": "CF_PG9_PROCESS_CLEANUP"}
+                code = code or 1
+        except BaseException as error:
+            failure = failure or {"type": type(error).__name__, "message": str(error)}
+            code = code or 1
+            traceback.print_exc()
+        try:
+            state = {"phase": phase, "exit_code": code, "pytest_exit": pytest_exit,
+                     "selected_nodes": selected, "failure": failure}
+            (output / "phase.json").write_text(json.dumps(state, indent=2) + "\n")
+            export_pg9_reports(output, phase, code, manifest, selected)
+        finally:
+            signal.signal(signal.SIGTERM, old_handler)
+    return code
+
+
+def pg9_container_entry(output: Path) -> int:
+    """Single attached entry: identity, Qt, one real node, then all nine once."""
+    deadline = time.monotonic() + runtime_definition()["pg9_container"]["container_seconds"] - 10
+    for phase in PG9_PHASES:
+        remaining = deadline - time.monotonic()
+        seconds = min(runtime_definition()["pg9_container"][phase + "_seconds"], int(remaining) - 5)
+        if seconds <= 0:
+            return 124
+        result = subprocess.run(["/usr/bin/timeout", "--signal=TERM", "--kill-after=5s", str(seconds) + "s",
+            sys.executable, "-I", "-B", str(ROOT / "scripts/cloud_dev.py"), "pg9-container-side",
+            "--phase", phase, "--output", str(output / phase)], stdin=subprocess.DEVNULL,
+            timeout=min(remaining, seconds + 6), check=False)
+        if result.returncode:
+            return result.returncode
     return 0
 
 
-def collect_pg9_reports(command, docker: list[str], identifier: str, phase: str, output: Path) -> list[str]:
-    """Read fixed reports through the running namespace, including private tmpfs."""
-    missing = []
-    target = output / phase
-    target.mkdir(mode=0o700)
-    for name in ("identity.json", "junit.xml", "sql.json", "process-cleanup.json"):
-        code, content = command("collect-" + phase + "-" + name,
-            [*docker, "exec", identifier, "/usr/bin/cat", "/tmp/cf-pg9/" + phase + "/" + name], required=False)
-        if code:
-            missing.append(name)
+def collect_pg9_reports(log: Path, output: Path, manifest: dict) -> dict:
+    """Validate and persist complete stdout frames before exact container cleanup."""
+    phases = {}
+    incomplete = []
+    for line in log.read_bytes().splitlines():
+        if not line.startswith(PG9_FRAME_PREFIX.encode()):
             continue
-        with (target / name).open("x") as stream:
-            stream.write(content)
-    return missing
+        try:
+            frame = json.loads(line[len(PG9_FRAME_PREFIX):])
+        except json.JSONDecodeError:
+            incomplete.append({"code": "CF_PG9_TRUNCATED_EXPORT", "captured_bytes": len(line)})
+            continue
+        phase = frame["phase"]
+        if (frame.get("schema") != "costflow.pg9.report.v1" or frame.get("export_complete") is not True
+                or phase not in PG9_PHASES or phase in phases or frame["run_id"] != manifest["nonce"]
+                or frame["source_sha256"] != manifest["sha256"]
+                or frame["selected_nodes"] != pg9_selected_nodes(phase)
+                or set(frame["files"]) != set(PG9_REPORT_NAMES)):
+            raise RuntimeError("CF_PG9_EXPORT_IDENTITY")
+        phase_dir = output / phase
+        phase_dir.mkdir(mode=0o700)
+        missing, total = [], 0
+        proof = {"exit_code": frame["exit_code"], "selected_nodes": frame["selected_nodes"],
+                 "run_id": frame["run_id"], "files": {}, "reports_persisted_before_cleanup": True}
+        for name, item in frame["files"].items():
+            if item["state"] == "missing":
+                missing.append(name)
+                proof["files"][name] = {"state": "missing"}
+                continue
+            if item["state"] != "present" or not isinstance(item["bytes"], int) or not 0 <= item["bytes"] <= PG9_REPORT_LIMIT:
+                raise RuntimeError("CF_PG9_EXPORT_SIZE")
+            data = base64.b64decode(item["base64"], validate=True)
+            total += len(data)
+            if len(data) != item["bytes"] or hashlib.sha256(data).hexdigest() != item["sha256"] or total > PG9_REPORT_LIMIT:
+                raise RuntimeError("CF_PG9_EXPORT_HASH")
+            path = phase_dir / name
+            with path.open("xb") as stream:
+                stream.write(data)
+                stream.flush()
+                os.fsync(stream.fileno())
+            if hashlib.sha256(path.read_bytes()).hexdigest() != item["sha256"]:
+                raise RuntimeError("CF_PG9_EXPORT_READBACK")
+            proof["files"][name] = {key: item[key] for key in ("state", "bytes", "sha256")}
+        proof["missing_reports"] = missing
+        phases[phase] = proof
+        with (phase_dir / "export-readback.json").open("x") as stream:
+            json.dump(proof, stream, indent=2)
+            stream.write("\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+    if incomplete:
+        with (output / "export-errors.json").open("x") as stream:
+            json.dump(incomplete, stream, indent=2)
+            stream.write("\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+    return phases
 
 
 def pg9_container(value: Path, destination: Path) -> dict:
@@ -895,18 +1073,21 @@ def pg9_container(value: Path, destination: Path) -> dict:
     receipt = output / "receipt.json"
 
     def persist():
-        receipt.write_text(json.dumps(record, indent=2) + "\n")
+        data = (json.dumps(record, indent=2) + "\n").encode()
+        pending = output / ("receipt-" + uuid4().hex + ".partial")
+        with pending.open("xb") as stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(pending, receipt)
+        if receipt.read_bytes() != data:
+            raise RuntimeError("CF_PG9_RECEIPT_READBACK")
 
     def command(stage, argv, seconds=20, *, required=True):
-        path = output / (stage + ".log")
-        with path.open("xb") as stream:
-            result = subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=stream, stderr=subprocess.STDOUT,
-                timeout=seconds, check=False, env={"PATH": "/usr/local/bin:/usr/bin:/bin", "LANG": "C", "LC_ALL": "C"})
-        if path.stat().st_size > 1024 * 1024:
-            raise RuntimeError("CF_PG9_LOG_LIMIT")
-        if required and result.returncode:
+        code, content = pg9_command(argv, output / (stage + ".log"), seconds)
+        if required and code:
             raise RuntimeError("CF_PG9_" + stage.upper())
-        return result.returncode, path.read_text()
+        return code, content
 
     persist()
     docker = ["docker", "--host", "unix:///var/run/docker.sock", "--config", str(runtime / "docker-config")]
@@ -951,49 +1132,85 @@ def pg9_container(value: Path, destination: Path) -> dict:
             "--memory", str(bounds["memory_bytes"]), "--pids-limit", str(bounds["pids"]),
             "--tmpfs", f"/tmp:rw,nosuid,nodev,size={bounds['tmp_bytes']},mode=1777,uid=1000,gid=1000",
             "--tmpfs", "/var/lib/postgresql/data:rw,nosuid,nodev,noexec,size=1m,uid=1000,gid=1000",
-            *mount_args, "--entrypoint", "/usr/bin/timeout", image["Id"], "--signal=TERM", "--kill-after=5s",
-            str(bounds["container_seconds"]) + "s", "/bin/sleep", str(bounds["container_seconds"])])
+            *mount_args, "--workdir", "/cf/source", "--entrypoint", "/usr/bin/timeout", image["Id"],
+            "--signal=TERM", "--kill-after=5s", str(bounds["container_seconds"]) + "s", "/usr/bin/env", "-i",
+            "PATH=/usr/bin:/bin", "LANG=C", "LC_ALL=C", "PYTHONDONTWRITEBYTECODE=1", "QT_QPA_PLATFORM=offscreen",
+            str(runtime / "venv-linked/bin/python"), "-I", "-B", "/cf/source/scripts/cloud_dev.py",
+            "pg9-container-entry", "--output", "/tmp/cf-pg9"])
         identifier = identifier.strip()
         record["container"].update(state="created", id=identifier)
+        record.update(phases={}, report_export_complete=False, execution_complete=False)
         persist()
         try:
-            command("start", [*docker, "start", identifier])
-            record["phases"] = {}
-            for phase in ("identity", "one", "nine"):
-                seconds = bounds[phase + "_seconds"]
-                code, _ = command(phase, [*docker, "exec", "--workdir", "/cf/source", identifier,
-                    "/usr/bin/timeout", "--signal=TERM", "--kill-after=5s",
-                    str(seconds) + "s", "/usr/bin/env", "-i", "PATH=/usr/bin:/bin", "LANG=C", "LC_ALL=C",
-                    "PYTHONDONTWRITEBYTECODE=1", "QT_QPA_PLATFORM=offscreen", str(runtime / "venv-linked/bin/python"),
-                    "-I", "-B", "/cf/source/scripts/cloud_dev.py", "pg9-container-side", "--phase", phase,
-                    "--output", "/tmp/cf-pg9/" + phase], seconds + 10, required=False)
-                record["phases"][phase] = {"exit_code": code}
-                persist()
-                missing = collect_pg9_reports(command, docker, identifier, phase, output)
-                record["phases"][phase]["missing_reports"] = missing
-                persist()
-                if code:
-                    record["failure"] = {"code": "CF_PG9_" + phase.upper(), "original_log": phase + ".log"}
-                    raise RuntimeError(record["failure"]["code"])
-                required_reports = {"identity.json"} if phase == "identity" else {"identity.json", "junit.xml", "sql.json", "process-cleanup.json"}
-                if required_reports.intersection(missing):
+            client_exit = None
+            try:
+                client_exit, _ = command("execution", [*docker, "start", "-a", identifier],
+                                         bounds["container_seconds"] + 10, required=False)
+            except BaseException as error:
+                record.setdefault("failure", {"code": "CF_PG9_CAPTURE", "type": type(error).__name__,
+                                              "message": str(error), "original_log": "execution.log"})
+                raise
+            finally:
+                # Reports already crossed stdout while tmpfs was mounted. Read back
+                # those host bytes before container removal, even after a hard kill.
+                try:
+                    _, state_raw = command("terminal-state", [*docker, "inspect", "--format", "{{json .State}}", identifier])
+                    terminal = json.loads(state_raw)
+                    code = terminal["ExitCode"] if not terminal["Running"] else None
+                    record["execution"] = {"client_exit_code": client_exit, "container_exit_code": code,
+                                           "state": terminal, "capture_finished": client_exit is not None}
+                    manifest = {"nonce": nonce, "sha256": hashes}
+                    record["phases"] = collect_pg9_reports(output / "execution.log", output, manifest)
+                    record["export_errors"] = json.loads((output / "export-errors.json").read_text()) if (output / "export-errors.json").exists() else []
+                    phases = record["phases"]
+                    ordered = list(phases)
+                    record["report_export_complete"] = bool(
+                        client_exit is not None and not record["export_errors"] and ordered and ordered == list(PG9_PHASES[:len(ordered)])
+                        and phases[ordered[-1]]["exit_code"] == code
+                        and (code != 0 or ordered == list(PG9_PHASES)))
+                    for phase, proof in phases.items():
+                        if proof["exit_code"]:
+                            record.setdefault("failure", {"code": "CF_PG9_" + phase.upper(),
+                                "exit_code": proof["exit_code"], "original_log": "execution.log",
+                                "phase_report": phase + "/phase.json"})
+                    record["execution_complete"] = bool(code == 0 and ordered == list(PG9_PHASES)
+                                                         and all(p["exit_code"] == 0 for p in phases.values()))
+                    persist()
+                except BaseException as error:
+                    record.setdefault("failure", {"code": "CF_PG9_EXPORT", "type": type(error).__name__,
+                                                  "message": str(error), "original_log": "execution.log"})
+                    persist()
+                    raise
+            if not record["report_export_complete"] or not record["execution_complete"] or record.get("failure"):
+                raise RuntimeError(record.get("failure", {}).get("code", "CF_PG9_INCOMPLETE"))
+            for phase, proof in record["phases"].items():
+                required = {"identity.json", "phase.json", "process-cleanup.json"}
+                required |= {"qt.json"} if phase == "qt" else {"junit.xml", "sql.json"} if phase in {"one", "nine"} else set()
+                if required.intersection(proof["missing_reports"]):
                     raise RuntimeError("CF_PG9_REPORTS")
-            record["passed"] = True
         except BaseException as error:
-            record.setdefault("failure", {"code": "CF_PG9_EXECUTION", "type": type(error).__name__})
+            record.setdefault("failure", {"code": "CF_PG9_EXECUTION", "type": type(error).__name__,
+                                          "message": str(error)})
             raise
         finally:
-            _, raw = command("cleanup-identity", [*docker, "inspect", identifier])
-            identity = json.loads(raw)[0]
-            if (identity["Id"] != identifier or identity["Image"] != image["Id"]
-                    or identity["Name"] != "/" + name or identity["Config"]["User"] != "1000:1000"
-                    or identity["Config"]["Labels"].get("costflow.pg9") != nonce):
-                raise RuntimeError("CF_PG9_CLEANUP_IDENTITY")
-            command("remove", [*docker, "rm", "-f", "-v", identifier])
-            _, remaining = command("absence", [*docker, "ps", "-a", "--no-trunc", "--format", "{{.ID}}", "--filter", "id=" + identifier])
-            if remaining.strip():
-                raise RuntimeError("CF_PG9_ABSENCE")
-            record["container"].update(absent=True, private_tmpfs_removed=True)
+            try:
+                _, raw = command("cleanup-identity", [*docker, "inspect", identifier])
+                identity = json.loads(raw)[0]
+                if (identity["Id"] != identifier or identity["Image"] != image["Id"]
+                        or identity["Name"] != "/" + name or identity["Config"]["User"] != "1000:1000"
+                        or identity["Config"]["Labels"].get("costflow.pg9") != nonce):
+                    raise RuntimeError("CF_PG9_CLEANUP_IDENTITY")
+                command("remove", [*docker, "rm", "-f", "-v", identifier])
+                _, remaining = command("absence", [*docker, "ps", "-a", "--no-trunc", "--format", "{{.ID}}", "--filter", "id=" + identifier])
+                if remaining.strip():
+                    raise RuntimeError("CF_PG9_ABSENCE")
+                record["container"].update(absent=True, private_tmpfs_removed=True)
+            except BaseException as error:
+                record["cleanup_failure"] = {"type": type(error).__name__, "message": str(error)}
+                raise
+            finally:
+                persist()
+        record["passed"] = True
     except BaseException as error:
         record.setdefault("failure", {"code": "CF_PG9_PREPARATION", "type": type(error).__name__})
         record["passed"] = False
@@ -1023,8 +1240,10 @@ def main() -> int:
     pg9.add_argument("--runtime", type=Path, required=True)
     pg9.add_argument("--output", type=Path, required=True)
     pg9_side = sub.add_parser("pg9-container-side", help=argparse.SUPPRESS)
-    pg9_side.add_argument("--phase", choices=("identity", "one", "nine"), required=True)
+    pg9_side.add_argument("--phase", choices=PG9_PHASES, required=True)
     pg9_side.add_argument("--output", type=Path, required=True)
+    pg9_entry = sub.add_parser("pg9-container-entry", help=argparse.SUPPRESS)
+    pg9_entry.add_argument("--output", type=Path, required=True)
     sub.add_parser("static")
     for command in ("verify-source", "unsigned-evidence", "prepare-signing-policy"):
         child = sub.add_parser(command)
@@ -1058,6 +1277,8 @@ def main() -> int:
         return 0
     if args.command == "pg9-container-side":
         return pg9_container_side(args.phase, args.output)
+    if args.command == "pg9-container-entry":
+        return pg9_container_entry(args.output)
     if args.command == "doctor":
         runtime = check_runtime()
         print(json.dumps({**identity(), "runtime": runtime}, indent=2))

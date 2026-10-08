@@ -1,6 +1,10 @@
 """Ordinary Unix installation boundaries; network and Docker operations are faked."""
 
+import io
 import json
+import signal
+import sys
+from contextlib import redirect_stdout
 from pathlib import Path
 from types import SimpleNamespace
 from urllib.error import HTTPError
@@ -129,11 +133,12 @@ def test_pg9_refuses_changed_cached_image_before_creation(tmp_path, monkeypatch)
     output = runtime / "evidence/pg9"
     calls = []
     monkeypatch.setattr(cloud_dev, "git_preflight", lambda *args, **kwargs: "f" * 40)
-    def wrong_image(argv, **kwargs):
+    def wrong_image(argv, path, seconds):
         calls.append(argv)
-        kwargs["stdout"].write(json.dumps([{"Id": "different"}]).encode())
-        return SimpleNamespace(returncode=0)
-    monkeypatch.setattr(cloud_dev.subprocess, "run", wrong_image)
+        content = json.dumps([{"Id": "different"}])
+        path.write_text(content)
+        return 0, content
+    monkeypatch.setattr(cloud_dev, "pg9_command", wrong_image)
     with pytest.raises(RuntimeError, match="CF_PG9_IMAGE"):
         cloud_dev.pg9_container(runtime, output)
     receipt = json.loads((output / "receipt.json").read_text())
@@ -151,16 +156,161 @@ def test_pg9_scope_has_original_nodes_and_no_private_source_directories():
     assert all(node.split("::", 1)[0] in files for node in nodes)
 
 
-def test_pg9_reports_use_running_tmpfs_namespace_and_retain_missing_report(tmp_path):
+def _frame(tmp_path, phase="identity", code=0, manifest=None):
+    manifest = manifest or {"nonce": "controlled-run", "sha256": {}}
+    producer = tmp_path / ("producer-" + phase)
+    producer.mkdir()
+    (producer / "identity.json").write_text('{"original":true}\n')
+    (producer / "phase.json").write_text(json.dumps({"exit_code": code}))
+    (producer / "process-cleanup.json").write_text('{"remaining_postgres_pids":[]}\n')
+    capture = io.StringIO()
+    with redirect_stdout(capture):
+        cloud_dev.export_pg9_reports(producer, phase, code, manifest, cloud_dev.pg9_selected_nodes(phase))
+    return capture.getvalue()
+
+
+def test_pg9_failed_pytest_exit_exports_missing_junit_without_success(tmp_path, monkeypatch, capsys):
+    import pwd
+
+    nodes = json.loads((cloud_dev.ROOT / "scripts/ci_native_nodeids.json").read_text())
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "scripts/ci_native_nodeids.json").write_text(json.dumps(nodes))
+    manifest = {"nonce": "failed-pytest", "sha256": {}}
+    (tmp_path / "source-manifest.json").write_text(json.dumps(manifest))
+    monkeypatch.setattr(cloud_dev, "ROOT", tmp_path)
+    monkeypatch.setattr(pwd, "getpwuid", lambda uid: SimpleNamespace(pw_name="costflow"))
+    monkeypatch.setattr(cloud_dev, "check_python", lambda: None)
+    monkeypatch.setattr(cloud_dev, "check_locks", lambda: None)
+    monkeypatch.setattr(cloud_dev, "check_runtime", lambda: {"active_locked_requirements": 113})
     calls = []
-    def read(stage, argv, **kwargs):
+    def failed_pytest(argv):
         calls.append(argv)
-        if argv[-1].endswith("sql.json"):
-            return 1, "missing synthetic SQL report"
-        return 0, "{\"original\":true}\n"
-    missing = cloud_dev.collect_pg9_reports(read, ["docker"], "owned-container", "one", tmp_path)
-    assert missing == ["sql.json"]
-    assert (tmp_path / "one/identity.json").read_text() == '{"original":true}\n'
-    assert not (tmp_path / "one/sql.json").exists()
-    assert all(argv[:4] == ["docker", "exec", "owned-container", "/usr/bin/cat"] for argv in calls)
-    assert len(calls) == 4
+        return 3
+    monkeypatch.setattr(pytest, "main", failed_pytest)
+    old_handler = signal.getsignal(signal.SIGTERM)
+    assert cloud_dev.pg9_container_side("one", tmp_path / "one") == 3
+    assert signal.getsignal(signal.SIGTERM) == old_handler
+    log = tmp_path / "captured.log"
+    log.write_text(capsys.readouterr().out)
+    saved = tmp_path / "saved"
+    saved.mkdir()
+    proof = cloud_dev.collect_pg9_reports(log, saved, manifest)["one"]
+    assert proof["exit_code"] == 3 and "junit.xml" in proof["missing_reports"]
+    assert json.loads((saved / "one/phase.json").read_text())["pytest_exit"] == 3
+    assert calls[0][-1] == nodes["pg9"][4]
+    assert not (saved / "one/junit.xml").exists()
+
+
+@pytest.mark.parametrize("hard_kill", [False, True])
+def test_pg9_real_child_exports_before_nonzero_exit_and_retains_partial_frame(tmp_path, hard_kill):
+    module = str(Path(cloud_dev.__file__).resolve())
+    script = f'''import importlib.util,os,signal
+from pathlib import Path
+s=importlib.util.spec_from_file_location("controlled_cloud_dev",{module!r})
+m=importlib.util.module_from_spec(s);s.loader.exec_module(m)
+p=Path({str(tmp_path / "producer")!r});p.mkdir()
+(p/"identity.json").write_text('{{"original":true}}\\n')
+m.export_pg9_reports(p,"identity",{0 if hard_kill else 7},{{"nonce":"controlled-run","sha256":{{}}}},[])
+'''
+    if hard_kill:
+        script += 'print(m.PG9_FRAME_PREFIX+\'{"phase":"qt"\',flush=True)\nos.kill(os.getpid(),signal.SIGKILL)\n'
+    else:
+        script += "raise SystemExit(7)\n"
+    log = tmp_path / "captured.log"
+    code, _ = cloud_dev.pg9_command([sys.executable, "-I", "-B", "-c", script], log, 5)
+    assert code == (-signal.SIGKILL if hard_kill else 7)
+    saved = tmp_path / "saved"
+    saved.mkdir()
+    proof = cloud_dev.collect_pg9_reports(log, saved, {"nonce": "controlled-run", "sha256": {}})
+    assert set(proof) == {"identity"}
+    assert (saved / "identity/identity.json").read_bytes() == b'{"original":true}\n'
+    assert "junit.xml" in proof["identity"]["missing_reports"]
+    if hard_kill:
+        assert json.loads((saved / "export-errors.json").read_text())[0]["code"] == "CF_PG9_TRUNCATED_EXPORT"
+        assert not (saved / "qt").exists()
+
+
+@pytest.mark.parametrize("failure", ["bytes", "sha256", "run_id"])
+def test_pg9_export_tampering_cannot_qualify_or_change_original_log(tmp_path, failure):
+    frame = json.loads(_frame(tmp_path).strip()[len(cloud_dev.PG9_FRAME_PREFIX):])
+    if failure == "run_id":
+        frame["run_id"] = "foreign-run"
+    else:
+        frame["files"]["identity.json"][failure] = 9 if failure == "bytes" else "0" * 64
+    log = tmp_path / "captured.log"
+    original = (cloud_dev.PG9_FRAME_PREFIX + json.dumps(frame) + "\n").encode()
+    log.write_bytes(original)
+    saved = tmp_path / "saved"
+    saved.mkdir()
+    with pytest.raises(RuntimeError, match="CF_PG9_EXPORT"):
+        cloud_dev.collect_pg9_reports(log, saved, {"nonce": "controlled-run", "sha256": {}})
+    assert log.read_bytes() == original
+    assert not (saved / "identity/identity.json").exists()
+
+
+def test_pg9_stream_cap_is_enforced_while_real_child_runs(tmp_path, monkeypatch):
+    monkeypatch.setattr(cloud_dev, "PG9_STREAM_LIMIT", 128)
+    log = tmp_path / "large.log"
+    with pytest.raises(RuntimeError, match="CF_PG9_LOG_LIMIT"):
+        cloud_dev.pg9_command([sys.executable, "-I", "-B", "-c", "import os;os.write(1,b'x'*1048576)"], log, 5)
+    assert log.read_bytes() == b"x" * 128
+
+
+def test_pg9_deadline_keeps_stdout_and_stderr_already_received(tmp_path):
+    log = tmp_path / "deadline.log"
+    with pytest.raises(TimeoutError, match="CF_PG9_COMMAND_DEADLINE"):
+        cloud_dev.pg9_command([sys.executable, "-I", "-B", "-c",
+            "import os,time;os.write(1,b'original stdout\\n');os.write(2,b'original stderr\\n');time.sleep(5)"], log, .3)
+    assert log.read_bytes() == b"original stdout\noriginal stderr\n"
+
+
+@pytest.mark.parametrize("capture_timeout", [False, True])
+def test_pg9_reports_are_read_back_before_exact_cleanup_and_first_failure_survives(tmp_path, monkeypatch, capture_timeout):
+    runtime = tmp_path / "CostFlow-cloud-runtime-pg9-order"
+    (runtime / "evidence").mkdir(parents=True)
+    (runtime / "python").mkdir()
+    (runtime / "venv-linked").mkdir()
+    output = runtime / "evidence/pg9"
+    definition = cloud_dev.runtime_definition()
+    image = "sha256:e8538db784b854a9baac5c1be6d059dcf0db257af2d94c8c5807b5fc15f11222"
+    calls = []
+    monkeypatch.setattr(cloud_dev, "git_preflight", lambda *args, **kwargs: "f" * 40)
+    def command(argv, path, seconds):
+        stage = path.stem
+        calls.append(stage)
+        content = ""
+        if stage == "image":
+            content = json.dumps([{"Id": image, "RepoDigests": [definition["postgres"]["reference"]], "Os": "linux", "Architecture": "amd64"}])
+        elif stage == "create":
+            content = "c" * 64
+            assert "--network" in argv and argv[argv.index("--network") + 1] == "none"
+        elif stage == "execution":
+            manifest = json.loads((output / "source/source-manifest.json").read_text())
+            content = _frame(tmp_path, "identity", 0, manifest)
+            if not capture_timeout:
+                content += _frame(tmp_path, "qt", 1, manifest)
+            path.write_text(content)
+            if capture_timeout:
+                raise TimeoutError("controlled capture timeout")
+            return 1, content
+        elif stage == "terminal-state":
+            content = json.dumps({"Running": False, "ExitCode": 124 if capture_timeout else 1})
+        elif stage == "cleanup-identity":
+            receipt = json.loads((output / "receipt.json").read_text())
+            assert (output / "identity/export-readback.json").exists()
+            assert receipt["phases"]["identity"]["reports_persisted_before_cleanup"] is True
+            owned = receipt["container"]
+            content = json.dumps([{"Id": "c" * 64, "Image": image, "Name": "/" + owned["name"],
+                "Config": {"User": "1000:1000", "Labels": {"costflow.pg9": owned["nonce"]}}}])
+        path.write_text(content)
+        return 0, content
+    monkeypatch.setattr(cloud_dev, "pg9_command", command)
+    with pytest.raises((RuntimeError, TimeoutError)):
+        cloud_dev.pg9_container(runtime, output)
+    receipt = json.loads((output / "receipt.json").read_text())
+    assert receipt["passed"] is False and receipt["execution_complete"] is False
+    assert receipt["failure"]["code"] == ("CF_PG9_CAPTURE" if capture_timeout else "CF_PG9_QT")
+    assert receipt["report_export_complete"] is (not capture_timeout)
+    assert receipt["container"]["absent"] is True
+    assert calls[-3:] == ["cleanup-identity", "remove", "absence"]
+    assert all("collect" not in name for name in calls)

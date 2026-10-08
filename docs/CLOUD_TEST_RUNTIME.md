@@ -118,7 +118,7 @@ The container has network none, a read-only root, no capabilities/new privileges
 backup adapters require that tmpfs to permit execution. The image's unused data
 volume is overridden by a separate 1 MiB tmpfs, so no anonymous volume is created.
 
-The driver first runs the original real-psql fixture node (60 seconds), then the
+The driver first imports QtCore/QtGui/QtWidgets (30 seconds), then runs the original real-psql fixture node (60 seconds), then the
 exact nine manifest nodes once (180 seconds), only if that node passes. Identity
 has30 seconds and the whole container intrinsically expires at270 seconds.
 The original tests, conftest, clean child environment, socket-only cluster,
@@ -141,7 +141,56 @@ fixture, host library or RPATH was changed, and the exact container was removed.
 The daemon archive API could not retrieve the private tmpfs report directories;
 its two failures are retained. Identity stdout and the original pytest traceback
 remain intact, while the uncollected tmpfs JSON files are unavailable and must
-not be reconstructed as original evidence. The route now reads only four fixed
-report names through `docker exec cat` before cleanup, preserving any missing
-report. That collection repair has an offline test and has not been retried in
-a new real container during this phase.
+not be reconstructed as original evidence. That checkpoint added a four-file
+`docker exec cat` collection repair with an offline test, without a real retry
+in that phase. The next bounded output repair below replaces that collection path.
+
+## Qt dependency and exit-time output repair — 2026-10-08
+
+One scan of all three installed PyQt6 extension modules and their bundled Qt
+libraries in the pinned PG16.15 userspace found nine missing SONAMEs:
+`libglib-2.0.so.0`, `libgthread-2.0.so.0`, `libGL.so.1`, `libEGL.so.1`,
+`libfontconfig.so.1`, `libX11.so.6`, `libxkbcommon.so.0`, `libfreetype.so.6`,
+and `libdbus-1.so.3`. The exact package mapping and preparation limits are in
+`requirements/cloud-test-runtime.json`. The earlier mistyped PyQt5 probe and
+its cleanup evidence remain failures, separate from the complete PyQt6 scan.
+
+The one official-source package preparation attempt used the existing image's
+signed repositories, an ordinary temporary image filesystem, bridge networking,
+2 CPUs, 512 MiB memory, 64 PIDs and a 300-second expiry. No host mounts or host
+packages were involved. Capacity was checked before creation. Index and archive
+tmpfs were each capped at64 MiB; total download/storage allowance was128 MiB.
+`Acquire::Retries=0` and `APT::Update::Error-Mode=any` reject stale/missing indexes.
+The signed-index step exited100: `Temporary failure resolving 'deb.debian.org'`
+and the image's existing PG repository hostname. No package installation or
+derived image was produced. Original errors and exact-container absence are
+preserved. No DNS/proxy/source replacement, host-network workaround or retry was
+performed. Exact package versions and SHA256 remain unavailable, not invented.
+Before a future installation, the authenticated resolver must enumerate all
+resolved versions, package SHA256 and total bytes, enforce the definition's
+bound, download those exact packages, verify them and install only those bytes
+in that isolated image. This definition alone does not prove a usable Qt layer.
+
+The test entry now runs identity, real Qt imports, the original one node and the
+original nine nodes in order, stopping at the first failure. The270-second
+container cap remains; the additional Qt phase consumes the same total budget.
+Fixtures, plugins,113 locks, node manifest and all SQL assertions are unchanged.
+The outer attached process captures combined stdout/stderr from startup with a
+4 MiB live limit and a deadline, instead of waiting for an unbounded log to finish.
+
+Before each phase process exits, including a nonzero pytest result, it exports
+only `identity.json`, `qt.json`, `junit.xml`, `sql.json`, `process-cleanup.json`
+and `phase.json`. Each frame binds run nonce, original source hashes, selected
+nodes, exit code, file lengths and SHA256; missing files are explicitly missing.
+All report bytes per phase are bounded at1 MiB. The host validates, fsyncs and
+reads back the captured report files and complete receipt before exact-container
+cleanup. It never expects stopped-container tmpfs to remain readable. A hard
+kill or truncated frame preserves earlier bytes and complete earlier frames,
+records incomplete export and cannot pass. A failed phase with a complete export
+still has `passed=false`; output completeness is separate from execution success.
+
+Focused offline verification covers pytest exit3 with missing JUnit, real child
+nonzero exit and SIGKILL, bounded stdout/stderr and deadline, export identity/hash
+tampering, and receipt/report readback before cleanup. It qualifies these output
+boundaries only. The blocked Qt layer does not qualify PG9, original host prepare,
+full71, root11, Windows, production or reusable environment publication.
