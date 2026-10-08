@@ -14,6 +14,7 @@ from types import SimpleNamespace
 import pytest
 
 from scripts import cloud_windows_uia_capability as probe
+from tests.synthetic_cli_fixture import write_synthetic_cli
 
 native = probe.native
 BINDING = {"source": {"commit": "a" * 40, "tree": "b" * 40},
@@ -309,8 +310,8 @@ def test_source_after_late_success_cannot_publish_completed_or_source_bound(monk
 # Test-only, stdlib child CLI: recorded v0.7.0 JSON shapes, no UIA/Windows claims.
 SYNTHETIC_CLI = '''import json,sys
 from pathlib import Path
-state_path=Path(__file__).with_suffix('.state')
-log_path=Path(__file__).with_suffix('.calls')
+state_path=Path(sys.argv[0]).with_suffix('.state')
+log_path=Path(sys.argv[0]).with_suffix('.calls')
 failure=FAILURE
 a=sys.argv[1:]
 assert a[0]=='ui' and a[-3:]==['-w','123','--json']
@@ -342,9 +343,7 @@ print(json.dumps(value))
                                         ("missing-pattern", "invoke-pattern-missing"),
                                         ("no-effect", "no-effect"), ("wrong-hwnd", "invoke-result-rejected")])
 def test_real_uia_helper_and_cli_subprocess_cross_action_boundary(tmp_path, failure, code):
-    tool = tmp_path / "synthetic-uia-cli"
-    tool.write_text("#!" + sys._base_executable + "\n" + SYNTHETIC_CLI.replace("FAILURE", repr(failure)))
-    tool.chmod(0o700)
+    tool = write_synthetic_cli(tmp_path / "synthetic-uia-cli", SYNTHETIC_CLI.replace("FAILURE", repr(failure)))
     def call(verb, *args):
         return probe.qa.uia(verb, 41, *args, window=123, env=native.environment(), timeout=3, executable=str(tool))
     checks = {}
