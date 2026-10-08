@@ -78,3 +78,12 @@ tests/fixtures/cloud_windows_uia_tool_version/v070-first-run-source-reconstructe
 /docs/rehearsal/ten-service-relay-exec-metadata-20261006/native-relay-repeat.py -text
 /docs/rehearsal/ten-service-session-scope-20261006/costflow-admin-sql-control-20261006.py -text
 /docs/rehearsal/ten-service-session-scope-20261006/native-session-scope-reproduction.py -text
+
+# Immutable shipping inputs and public native sources bind original blob bytes.
+# Disable conversion, including for materials whose original bytes contain CRLF/BOM.
+/scripts/qa/shipping-observation/* -text
+/scripts/cloud_windows_payload_qa_binding.json -text
+/scripts/CostFlowPublicRootObserver.cs -text
+/scripts/CostFlowPublicRootConfirmation.cs -text
+/docs/rehearsal/same-host-recovery-tat-proposal-20261003/resource-preflight.command.txt -text
+/docs/rehearsal/daily-diagnostic-owner-update-proposal-20261003/new.command.txt -text

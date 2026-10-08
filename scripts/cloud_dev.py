@@ -22,6 +22,18 @@ UNSIGNED_RAW_LIMIT = 1024 * 1024
 UNSIGNED_UPLOAD_LIMIT = 2 * 1024 * 1024
 GIT_PREFLIGHT_TIMEOUT = 30
 GIT_PREFLIGHT_OUTPUT_LIMIT = 1024 * 1024
+SOURCE_BYTE_MATERIALS = (
+    "scripts/qa/shipping-observation/install-plan.json",
+    "scripts/qa/shipping-observation/README.md",
+    "scripts/qa/shipping-observation/dispatch-plan.json",
+    "scripts/qa/shipping-observation/signing-shipping-observed-unqualified.yml",
+    "scripts/qa/shipping-observation/signing-shipping-dispatch-only.yml",
+    "scripts/cloud_windows_payload_qa_binding.json",
+    "scripts/CostFlowPublicRootObserver.cs",
+    "scripts/CostFlowPublicRootConfirmation.cs",
+    "docs/rehearsal/same-host-recovery-tat-proposal-20261003/resource-preflight.command.txt",
+    "docs/rehearsal/daily-diagnostic-owner-update-proposal-20261003/new.command.txt",
+)
 SMOKE = [
     "tests/test_source_refresh_field_protection.py",
     "tests/test_runtime_snapshot_transfer.py",
@@ -231,6 +243,31 @@ def git_preflight(repository: Path, *args: str, phase: str, env: dict | None = N
     return result
 
 
+def check_material_bytes() -> int:
+    """Compare only versioned fixed materials to HEAD, without text conversion."""
+    entries = git_preflight(ROOT, "ls-tree", "-z", "HEAD", "--", *SOURCE_BYTE_MATERIALS,
+                            phase="source.material-blobs").split("\0")
+    expected = {}
+    for entry in filter(None, entries):
+        metadata, name = entry.split("\t", 1)
+        mode, kind, blob = metadata.split()
+        if (name not in SOURCE_BYTE_MATERIALS or mode not in {"100644", "100755"}
+                or kind != "blob" or re.fullmatch(r"[0-9a-f]{40}", blob) is None):
+            raise SourceBindingError("Protected source material layout rejected", "SOURCE_MATERIAL_LAYOUT_REJECTED")
+        path = ROOT / name
+        if (not path.is_file() or any(part.is_symlink() or part.is_junction()
+                                     for part in (path, *path.parents) if part != ROOT)):
+            raise SourceBindingError("Protected source material layout rejected", "SOURCE_MATERIAL_LAYOUT_REJECTED")
+        expected[name] = blob
+    if expected:
+        # --no-filters binds the bytes actually used by the runner, not Git's clean view.
+        actual = git_preflight(ROOT, "hash-object", "--no-filters", "--", *expected,
+                               phase="source.material-worktree").splitlines()
+        if actual != list(expected.values()):
+            raise SourceBindingError("Protected working-tree bytes differ from source blobs", "SOURCE_WORKTREE_BYTES_DIFFER")
+    return len(expected)
+
+
 def check_source(commit: str, tree: str, attempt: str = "1") -> dict:
     """Bind an unsigned experiment to immutable, clean source before setup/build."""
     if any(not isinstance(value, str) or re.fullmatch(r"[0-9a-f]{40}", value) is None
@@ -246,6 +283,7 @@ def check_source(commit: str, tree: str, attempt: str = "1") -> dict:
         raise SourceBindingError("Unsigned source commit/tree mismatch", "SOURCE_COMMIT_TREE_DIFFER")
     if git_preflight(ROOT, "status", "--porcelain", "--untracked-files=all", phase="source.clean"):
         raise SourceBindingError("Unsigned source requires a clean checkout", "SOURCE_DIRTY_REJECTED")
+    check_material_bytes()
     return {**actual, "run_attempt": 1, "clean": True, "release_qualified": False}
 
 
@@ -464,6 +502,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("doctor")
+    sub.add_parser("verify-material-bytes")
     setup = sub.add_parser("setup")
     setup.add_argument(
         "--venv", required=True, help="New disposable virtualenv; existing paths refused"
@@ -491,6 +530,10 @@ def main() -> int:
     args = parser.parse_args()
     check_python()
     check_locks()
+    if args.command == "verify-material-bytes":
+        print(json.dumps({"protected_material_count": check_material_bytes(),
+                          "working_tree_bytes_match": True, "release_qualified": False}))
+        return 0
     if args.command == "doctor":
         runtime = check_runtime()
         print(json.dumps({**identity(), "runtime": runtime}, indent=2))

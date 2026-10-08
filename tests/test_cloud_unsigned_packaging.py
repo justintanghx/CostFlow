@@ -27,6 +27,8 @@ def source(monkeypatch):
 
     def git(repository, *args, **kwargs):
         calls.append(args)
+        if args[0] == "ls-tree":
+            return ""  # This legacy metadata fixture has no protected material entries.
         if args[0] == "status":
             return ""
         return COMMIT if args[-1] == "HEAD" else TREE
@@ -40,7 +42,8 @@ def test_clean_immutable_source(source):
         "commit": COMMIT, "tree": TREE, "run_attempt": 1,
         "clean": True, "release_qualified": False,
     }
-    assert source[-1] == ("status", "--porcelain", "--untracked-files=all")
+    assert source[-2] == ("status", "--porcelain", "--untracked-files=all")
+    assert source[-1][0] == "ls-tree"
 
 
 @pytest.mark.parametrize("commit,tree,attempt", [
