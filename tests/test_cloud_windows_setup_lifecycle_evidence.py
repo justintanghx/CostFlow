@@ -1,6 +1,6 @@
 """Synthetic action-scope and Setup exit regressions; no native execution."""
 
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from types import SimpleNamespace
 
 import psutil
@@ -11,6 +11,7 @@ from test_cloud_windows_window_guard import Function
 from scripts import cloud_windows_historical_diagnostic as d
 
 driver = driver_fixture
+SYNTHETIC_ROOT = Path("C:/synthetic") if d.sys.platform == "win32" else Path("/synthetic")
 
 
 def target_evidence(uia=None):
@@ -480,7 +481,7 @@ def test_direct_wait_retains_owned_handle_and_frozen_hash(direct_driver, monkeyp
 
 @pytest.fixture
 def target(monkeypatch):
-    image = Path("/synthetic/CostFlow.exe")
+    image = Path(GUI_TARGET["path"])
     state = SimpleNamespace(fault=None, owner_reads=0, hash_reads=0, metadata_reads=0)
     context = {
         "session_query_succeeded": True,
@@ -512,7 +513,7 @@ def target(monkeypatch):
         "Process",
         lambda _: SimpleNamespace(
             create_time=lambda: 99.0 if state.fault == "birth" else 8.0,
-            exe=lambda: "/synthetic/foreign.exe" if state.fault == "image" else str(image),
+            exe=lambda: str(image.with_name("foreign.exe")) if state.fault == "image" else str(image),
         ),
     )
 
@@ -602,7 +603,7 @@ def test_gui_target_rejects_ambiguous_reused_or_unbound_identity(target, fault):
 
 
 def test_candidate_enumeration_ignores_foreign_and_disappeared_window(monkeypatch):
-    image = Path("/synthetic/CostFlow.exe")
+    image = SYNTHETIC_ROOT / "CostFlow.exe"
 
     def owner(hwnd, pid):
         pid._obj.value = {1: 999, 2: 0, 3: 7, 4: 8}[hwnd]
@@ -618,7 +619,7 @@ def test_candidate_enumeration_ignores_foreign_and_disappeared_window(monkeypatc
         d.ctypes, "WINFUNCTYPE", lambda *a: lambda callback: callback, raising=False
     )
     assert d.owned_visible_windows(
-        {7: (8.0, image), 8: (9.0, Path("/synthetic/Update.exe"))}, image, {}
+        {7: (8.0, image), 8: (9.0, SYNTHETIC_ROOT / "Update.exe")}, image, {}
     ) == {3: 7}
 
 
@@ -627,7 +628,7 @@ GUI_TARGET = {
     "hwnd": 70,
     "pid": 7,
     "created": 8.0,
-    "path": "/synthetic/CostFlow.exe",
+    "path": str(SYNTHETIC_ROOT / "CostFlow.exe"),
     "bytes": 5,
     "sha256": "a" * 64,
     "native_creation_filetime": 8,
@@ -658,6 +659,65 @@ def target_worker(target, monkeypatch):
     target.closed = []
     monkeypatch.setattr(d, "close_owned_handle", lambda _: target.closed.append(True))
     return target
+
+
+@pytest.fixture
+def windows_target_worker(monkeypatch):
+    class WindowsPath(PureWindowsPath):
+        def resolve(self, strict=False):
+            # Windows resolution adds the current drive to rooted drive-less paths.
+            return self if self.is_absolute() else type(self)("C:/", self)
+
+    monkeypatch.setattr(d, "sys", SimpleNamespace(**{**vars(d.sys), "platform": "win32"}))
+    monkeypatch.setattr(d, "Path", WindowsPath)
+    monkeypatch.setitem(GUI_TARGET, "path", str(WindowsPath("C:/synthetic/CostFlow.exe")))
+    # Only this module's fixture constructor and the diagnostic backend use the injected paths.
+    monkeypatch.setitem(globals(), "Path", WindowsPath)
+    state = target.__wrapped__(monkeypatch)
+    return target_worker.__wrapped__(state, monkeypatch)
+
+
+@pytest.mark.parametrize("fault,code", [
+    (None, None), ("dialog", None), ("modal", None), ("unknown", None),
+    ("session", "guard.session"), ("splash", "window.kind"),
+    ("birth", "guard.process"), ("image", "guard.process"), ("handle", "process.track"),
+    ("gone", "window.alive"), ("hidden", "window.alive"), ("owner", "app.close_owner"),
+    ("uia-owner", "guard.passive"), ("uia-hwnd", "guard.passive"),
+    ("uia-type", "guard.passive"), ("root-owner", "guard.passive"),
+    ("parent", "guard.passive"), ("native-error", "guard.passive"),
+    ("thread-reuse", "guard.window_identity"), ("class-reuse", "guard.window_identity"),
+    ("hash", "guard.observe"),
+])
+def test_windows_target_fixture_reaches_binding_and_closes_handle(windows_target_worker, fault, code):
+    windows_target_worker.fault = fault
+    value = d.execute_window_observer(SOURCE, direct_baseline=True)
+    if code is None:
+        assert d.valid_gui_binding(value, SOURCE, GUI_TARGET)
+        assert windows_target_worker.metadata_reads == 1
+    else:
+        assert value["failure"]["infrastructure_code"] == code
+        assert value["failure"]["stage"] == "target-binding" and "bound" not in value
+    assert windows_target_worker.closed == [True]
+
+
+@pytest.mark.parametrize("fault", ["wrong-source", "missing-field", "relative-path", "bool-pid", "bad-hash"])
+def test_windows_target_fixture_keeps_request_rejection_before_handle(windows_target_worker, monkeypatch, fault):
+    test_worker_rejects_unbound_target_request_before_native_read(windows_target_worker, monkeypatch, fault)
+
+
+@pytest.mark.parametrize("path", ["/synthetic/CostFlow.exe", "C:synthetic/CostFlow.exe"])
+def test_windows_target_fixture_rejects_drive_less_request_before_native_read(windows_target_worker, monkeypatch, path):
+    import json
+
+    request = {"source": SOURCE, "target": {**GUI_TARGET, "path": path}}
+    monkeypatch.setenv("COSTFLOW_OBSERVER_GUI_TARGET", json.dumps(request))
+    value = d.execute_window_observer(SOURCE, direct_baseline=True)
+    assert value["failure"]["observer_primitive"] == "snapshot.json.envelope"
+    assert windows_target_worker.metadata_reads == 0 and windows_target_worker.closed == []
+
+
+def test_windows_target_fixture_preserves_primary_failure_on_cleanup_error(windows_target_worker, monkeypatch):
+    test_target_primary_failure_survives_handle_cleanup_failure(windows_target_worker, monkeypatch)
 
 
 def test_target_worker_early_return_is_source_bound_and_handle_closed(target_worker):

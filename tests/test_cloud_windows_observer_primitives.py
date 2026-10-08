@@ -18,8 +18,13 @@ SOURCE = {"commit": "1" * 40, "tree": "2" * 40}
 def owned(tmp_path, monkeypatch):
     import psutil
 
-    args = ("/synthetic/python", "-I", "-S", "-B", "-c", d.OBSERVER_BOOTSTRAP,
-            "/synthetic/site", "/synthetic/script", "--observe-windows",
+    image, site, script = tmp_path / "python.exe", tmp_path / "site", tmp_path / "observer.py"
+    image.write_bytes(b"synthetic-python")
+    (tmp_path / "different-python.exe").write_bytes(b"synthetic-other-python")
+    site.mkdir()
+    script.write_text("# synthetic observer")
+    args = (str(image), "-I", "-S", "-B", "-c", d.OBSERVER_BOOTSTRAP,
+            str(site), str(script), "--observe-windows",
             "--source-commit", SOURCE["commit"], "--source-tree", SOURCE["tree"])
     state = {"command": list(args), "parent": d.os.getpid(), "alive": True, "kills": 0, "proofs": 0}
     proof = {"pid": 123, "created": 100.0, "path": args[0], "sha256": "a" * 64, "session_id": 2}
@@ -51,7 +56,7 @@ def owned(tmp_path, monkeypatch):
 def test_each_identity_mismatch_fails_once_before_ack_and_reaps_owned_child(owned, monkeypatch, mode, code):
     args, state, proof, child, ready, ack = owned
     if mode == "path":
-        proof["path"] = "/synthetic/different-python"
+        proof["path"] = str(d.Path(args[0]).with_name("different-python.exe"))
     elif mode == "hash":
         proof["sha256"] = "b" * 64
     elif mode == "parent":
@@ -59,7 +64,7 @@ def test_each_identity_mismatch_fails_once_before_ack_and_reaps_owned_child(owne
     elif mode == "argv_length":
         state["command"].pop()
     elif mode == "argv0":
-        state["command"][0] = "/synthetic/different-python"
+        state["command"][0] = str(d.Path(args[0]).with_name("different-python.exe"))
     elif mode == "argv_tail":
         state["command"][5] += "SECRET-bootstrap"
     elif mode == "early_exit":
@@ -123,7 +128,7 @@ def test_only_windows_filesystem_arguments_normalize(owned, monkeypatch, field):
         def resolve(self, strict=False):
             assert strict
             return self
-    monkeypatch.setattr(d.sys, "platform", "win32")
+    monkeypatch.setattr(d, "sys", SimpleNamespace(**{**vars(d.sys), "platform": "win32"}))
     monkeypatch.setattr(d, "local_image_path", StrictPath)
     metadata = {}
     if field in {0, 6, 7}:
@@ -133,6 +138,52 @@ def test_only_windows_filesystem_arguments_normalize(owned, monkeypatch, field):
         with pytest.raises(d.ObserverPrimitiveFailure) as caught:
             d.verify_observer_argv(command, args, metadata)
         assert caught.value.code == "worker.argv_arguments"
+
+
+@pytest.fixture
+def windows_owned(owned, monkeypatch):
+    """Exercise the real path validator with local Windows semantics on any host."""
+    class StrictPath(PureWindowsPath):
+        def resolve(self, strict=False):
+            assert strict and self.is_absolute()
+            return self
+
+    args, state, proof, child, ready, ack = owned
+    command = list(args)
+    for index, name in ((0, "python.exe"), (6, "site"), (7, "observer.py")):
+        command[index] = str(StrictPath("C:/synthetic") / name)
+    state["command"] = command.copy()
+    proof["path"] = command[0]
+    monkeypatch.setattr(d, "sys", SimpleNamespace(**{**vars(d.sys), "platform": "win32"}))
+    monkeypatch.setattr(d, "Path", StrictPath)
+    api = SimpleNamespace(GetDriveTypeW=lambda _: 3, GetFileAttributesW=lambda _: 0x80)
+    monkeypatch.setattr(d.ctypes, "WinDLL", lambda *a, **k: api, raising=False)
+    return tuple(command), state, proof, child, ready, ack
+
+
+@pytest.mark.parametrize("mode,code", [
+    ("path", "worker.image_path"), ("hash", "worker.image_hash"), ("parent", "worker.parent"),
+    ("argv_length", "worker.argv_length"), ("argv0", "worker.argv_executable"),
+    ("argv_tail", "worker.argv_arguments"), ("birth", "worker.identity_match"),
+    ("early_exit", "worker.early_exit"), ("nonce", "worker.ready_nonce"), ("valid", None),
+])
+def test_windows_fixture_reaches_original_worker_predicates(windows_owned, monkeypatch, mode, code):
+    if mode == "valid":
+        test_ready_is_only_hint_all_bindings_still_required(windows_owned)
+    else:
+        test_each_identity_mismatch_fails_once_before_ack_and_reaps_owned_child(
+            windows_owned, monkeypatch, mode, code)
+
+
+@pytest.mark.parametrize("path,code", [
+    ("/synthetic/python.exe", "path.absolute"),
+    ("C:synthetic/python.exe", "path.absolute"),
+    ("//server/share/python.exe", "path.literal"),
+])
+def test_windows_fixture_keeps_drive_less_and_remote_paths_rejected(windows_owned, path, code):
+    with pytest.raises(d.ObserverPrimitiveFailure) as caught:
+        d.local_image_path(path)
+    assert caught.value.code == code
 
 
 def test_start_failure_measures_output_without_publishing_content(owned, monkeypatch):

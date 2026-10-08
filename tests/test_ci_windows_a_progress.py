@@ -121,12 +121,21 @@ def _capture(tmp_path, program, *, seconds=2, capture_limit=2 * 1024 * 1024):
 def test_controlled_normal_process_has_durable_receipt_and_redacted_output(tmp_path):
     result = _capture(tmp_path, "import sys; print('normal'); sys.stderr.write('postgresql://owner:SECRET@localhost/db')")
     value = json.loads((tmp_path / "process.json").read_text())
-    assert result.returncode == 0 and result.stdout == "normal\n"
+    newline = "\r\n" if sys.platform == "win32" else "\n"
+    assert result.returncode == 0 and result.stdout == "normal" + newline
     assert "SECRET" not in result.stderr
     assert value["state"] == "finished" and value["child_reaped"]
     assert value["cleanup_complete"] and value["capture_complete"]
     assert value["finished_monotonic"] >= value["started_monotonic"]
     assert "normal" not in json.dumps(value) and "SECRET" not in json.dumps(value)
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n"], ids=["lf", "crlf"])
+def test_raw_capture_preserves_controlled_child_line_endings(tmp_path, newline):
+    result = _capture(tmp_path, f"import sys; sys.stdout.reconfigure(newline={newline!r}); print('normal')")
+    value = json.loads((tmp_path / "process.json").read_text())
+    assert result.returncode == 0 and result.stdout == "normal" + newline
+    assert value["capture_complete"] and value["child_reaped"] and value["cleanup_complete"]
 
 
 def test_no_output_hang_times_out_reaps_and_preserves_failure(tmp_path):
