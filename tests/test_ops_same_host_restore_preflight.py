@@ -210,7 +210,12 @@ def test_bad_selected_schedule_keeps_verified_cron_hash():
 def native_files(monkeypatch):
     if os.getuid() not in (0,1000):
         pytest.skip("native fixture requires the approved filesystem UID policy")
-    parent=Path(__file__).resolve().parents[1]/".pytest_cache"
+    external=os.environ.get("COSTFLOW_TEST_NATIVE_FIXTURE_PARENT")
+    if external:
+        from scripts.ci_native_prerequisites import fixture_parent
+        parent=fixture_parent(Path(external))
+    else:
+        parent=Path(__file__).resolve().parents[1]/".pytest_cache"
     parent.mkdir(exist_ok=True)
     # These small owned fixtures remain under ordinary7day test-output retention.
     directory=Path(tempfile.mkdtemp(prefix="samehost-native-",dir=parent))

@@ -1,0 +1,87 @@
+{
+  "root4": [
+    "tests/test_ops_backup_metadata_v2.py::MetadataV2Tests::test_cron_ancestor_must_be_root_even_when_core_trusts_ubuntu",
+    "tests/test_ops_backup_metadata_v2.py::MetadataV2Tests::test_wrong_cron_leaf_owner_and_group",
+    "tests/test_ops_backup_metadata_v2.py::MetadataV2Tests::test_wrong_parent_owner_and_group",
+    "tests/test_ops_backup_metadata_v3.py::MetadataV3Tests::test_foreign_owner_artifact_is_observed_without_trust"
+  ],
+  "filesystem7": [
+    "tests/test_ops_same_host_restore_preflight.py::test_native_identity_or_size_drift_fails[ancestor]",
+    "tests/test_ops_same_host_restore_preflight.py::test_native_identity_or_size_drift_fails[growth]",
+    "tests/test_ops_same_host_restore_preflight.py::test_native_identity_or_size_drift_fails[leaf]",
+    "tests/test_ops_same_host_restore_preflight.py::test_native_link_changes_are_rejected[hardlink]",
+    "tests/test_ops_same_host_restore_preflight.py::test_native_link_changes_are_rejected[parent_symlink]",
+    "tests/test_ops_same_host_restore_preflight.py::test_native_link_changes_are_rejected[symlink]",
+    "tests/test_ops_same_host_restore_preflight.py::test_native_stable_file_hash_suppresses_content"
+  ],
+  "pg9": [
+    "tests/test_backup_legacy_terminal.py::test_native_archive_listing_accepts_real_dump_and_rejects_damaged_header",
+    "tests/test_component_sql_contract_native.py::test_real_component_failures_preserve_actual_operation_and_client_facts[database_collision]",
+    "tests/test_component_sql_contract_native.py::test_real_component_failures_preserve_actual_operation_and_client_facts[executor_sql]",
+    "tests/test_component_sql_contract_native.py::test_real_extension_event_trigger_membership_dump_acl_gap",
+    "tests/test_component_sql_contract_native.py::test_real_psql_executor_catalog_variables_transactions_and_role_defaults",
+    "tests/test_component_sql_contract_native.py::test_real_standalone_function_definition_owner_and_acl_roundtrip",
+    "tests/test_component_sql_contract_native.py::test_real_two_database_restore_sql_and_independent_failure_cases[components_positive]",
+    "tests/test_component_sql_contract_native.py::test_real_two_database_restore_sql_and_independent_failure_cases[corrupt_secondary_dump]",
+    "tests/test_component_sql_contract_native.py::test_real_two_database_restore_sql_and_independent_failure_cases[late_primary_oracle_drift]"
+  ],
+  "compose7": [
+    "tests/test_server_rebuild_reference.py::test_compose_native_parser_accepts_generated_synthetic_config_without_daemon_or_environment_reads",
+    "tests/test_server_rebuild_reference.py::test_native_compose_preserves_pooler_shell_and_stops_failed_stages[0-0-0]",
+    "tests/test_server_rebuild_reference.py::test_native_compose_preserves_pooler_shell_and_stops_failed_stages[0-9-9]",
+    "tests/test_server_rebuild_reference.py::test_native_compose_preserves_pooler_shell_and_stops_failed_stages[7-0-7]",
+    "tests/test_server_rebuild_reference.py::test_native_compose_waits_for_health_and_blocks_dependents_on_failure[delayed]",
+    "tests/test_server_rebuild_reference.py::test_native_compose_waits_for_health_and_blocks_dependents_on_failure[exited]",
+    "tests/test_server_rebuild_reference.py::test_native_compose_waits_for_health_and_blocks_dependents_on_failure[unhealthy]"
+  ],
+  "ordinary_docker2": [
+    "tests/test_ten_service_cloud_ci.py::test_real_readonly_docker_cli_address_space_boundary[fixed_prepare_boundary]",
+    "tests/test_ten_service_cloud_ci.py::test_real_readonly_docker_cli_address_space_boundary[inherited_256MiB]"
+  ],
+  "other_device1": [
+    "tests/test_ten_service_cloud_ci.py::test_sdk_real_other_device_root_is_refused_without_mutation"
+  ],
+  "public_root41": [
+    "tests/test_public_root_confirmation.py::test_actual_discovery_and_native_confirmation_scope_complete_thread_enumeration[1-]",
+    "tests/test_public_root_confirmation.py::test_actual_discovery_and_native_confirmation_scope_complete_thread_enumeration[10-final_button_binding_changed]",
+    "tests/test_public_root_confirmation.py::test_actual_discovery_and_native_confirmation_scope_complete_thread_enumeration[11-multiple_target_windows]",
+    "tests/test_public_root_confirmation.py::test_actual_discovery_and_native_confirmation_scope_complete_thread_enumeration[12-fresh_importer_binding_not_proved]",
+    "tests/test_public_root_confirmation.py::test_actual_discovery_and_native_confirmation_scope_complete_thread_enumeration[13-fresh_importer_binding_not_proved]",
+    "tests/test_public_root_confirmation.py::test_actual_discovery_and_native_confirmation_scope_complete_thread_enumeration[14-fresh_importer_binding_not_proved]",
+    "tests/test_public_root_confirmation.py::test_actual_discovery_and_native_confirmation_scope_complete_thread_enumeration[15-target_window_enumeration_failed]",
+    "tests/test_public_root_confirmation.py::test_actual_discovery_and_native_confirmation_scope_complete_thread_enumeration[16-target_window_enumeration_failed]",
+    "tests/test_public_root_confirmation.py::test_actual_discovery_and_native_confirmation_scope_complete_thread_enumeration[17-target_window_identity_changed]",
+    "tests/test_public_root_confirmation.py::test_actual_discovery_and_native_confirmation_scope_complete_thread_enumeration[18-target_window_enumeration_exception]",
+    "tests/test_public_root_confirmation.py::test_actual_discovery_and_native_confirmation_scope_complete_thread_enumeration[19-unexpected_target_window]",
+    "tests/test_public_root_confirmation.py::test_actual_discovery_and_native_confirmation_scope_complete_thread_enumeration[2-]",
+    "tests/test_public_root_confirmation.py::test_actual_discovery_and_native_confirmation_scope_complete_thread_enumeration[20-target_window_enumeration_timeout]",
+    "tests/test_public_root_confirmation.py::test_actual_discovery_and_native_confirmation_scope_complete_thread_enumeration[21-target_window_pending]",
+    "tests/test_public_root_confirmation.py::test_actual_discovery_and_native_confirmation_scope_complete_thread_enumeration[3-multiple_target_windows]",
+    "tests/test_public_root_confirmation.py::test_actual_discovery_and_native_confirmation_scope_complete_thread_enumeration[4-unexpected_target_window]",
+    "tests/test_public_root_confirmation.py::test_actual_discovery_and_native_confirmation_scope_complete_thread_enumeration[5-target_window_enumeration_failed]",
+    "tests/test_public_root_confirmation.py::test_actual_discovery_and_native_confirmation_scope_complete_thread_enumeration[6-target_window_enumeration_exception]",
+    "tests/test_public_root_confirmation.py::test_actual_discovery_and_native_confirmation_scope_complete_thread_enumeration[7-target_window_identity_changed]",
+    "tests/test_public_root_confirmation.py::test_actual_discovery_and_native_confirmation_scope_complete_thread_enumeration[8-target_window_identity_changed]",
+    "tests/test_public_root_confirmation.py::test_actual_discovery_and_native_confirmation_scope_complete_thread_enumeration[9-target_window_enumeration_timeout]",
+    "tests/test_public_root_confirmation.py::test_actual_observation_loop_waits_only_before_reservation_within_same_deadline[15]",
+    "tests/test_public_root_confirmation.py::test_actual_observation_loop_waits_only_before_reservation_within_same_deadline[21]",
+    "tests/test_public_root_confirmation.py::test_actual_observation_loop_waits_only_before_reservation_within_same_deadline[22]",
+    "tests/test_public_root_confirmation.py::test_actual_observation_loop_waits_only_before_reservation_within_same_deadline[23]",
+    "tests/test_public_root_confirmation.py::test_actual_observation_loop_waits_only_before_reservation_within_same_deadline[24]",
+    "tests/test_public_root_confirmation.py::test_actual_observation_loop_waits_only_before_reservation_within_same_deadline[25]",
+    "tests/test_public_root_confirmation.py::test_actual_observation_loop_waits_only_before_reservation_within_same_deadline[26]",
+    "tests/test_public_root_confirmation.py::test_actual_observation_loop_waits_only_before_reservation_within_same_deadline[27]",
+    "tests/test_public_root_confirmation.py::test_actual_observation_loop_waits_only_before_reservation_within_same_deadline[3]",
+    "tests/test_public_root_confirmation.py::test_actual_observation_loop_waits_only_before_reservation_within_same_deadline[7]",
+    "tests/test_public_root_confirmation.py::test_actual_ps_and_native_confirm_observed_exact_owned_root_delete_only[character_cap]",
+    "tests/test_public_root_confirmation.py::test_actual_ps_and_native_confirm_observed_exact_owned_root_delete_only[missing_fingerprint]",
+    "tests/test_public_root_confirmation.py::test_actual_ps_and_native_confirm_observed_exact_owned_root_delete_only[old_generic_question]",
+    "tests/test_public_root_confirmation.py::test_actual_ps_and_native_confirm_observed_exact_owned_root_delete_only[other_ca]",
+    "tests/test_public_root_confirmation.py::test_actual_ps_and_native_confirm_observed_exact_owned_root_delete_only[other_der]",
+    "tests/test_public_root_confirmation.py::test_actual_ps_and_native_confirm_observed_exact_owned_root_delete_only[other_operation]",
+    "tests/test_public_root_confirmation.py::test_actual_ps_and_native_confirm_observed_exact_owned_root_delete_only[other_sha1]",
+    "tests/test_public_root_confirmation.py::test_actual_ps_and_native_confirm_observed_exact_owned_root_delete_only[read_failure]",
+    "tests/test_public_root_confirmation.py::test_actual_ps_and_native_confirm_observed_exact_owned_root_delete_only[unowned_delete]",
+    "tests/test_public_root_confirmation.py::test_actual_ps_and_native_confirm_observed_exact_owned_root_delete_only[valid]"
+  ]
+}
