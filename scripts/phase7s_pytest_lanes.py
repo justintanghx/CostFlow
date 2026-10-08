@@ -210,6 +210,12 @@ def _sanitize_evidence_file(path: Path) -> None:
         tree.write(path, encoding="utf-8", xml_declaration=True)
 
 
+def _serialize_merged_junit(root: ET.Element) -> bytes:
+    """Give generated merged reports the same UTF-8/LF bytes on every platform."""
+    ET.indent(root)
+    return ET.tostring(root, encoding="utf-8", xml_declaration=True)
+
+
 def _merge_junit_reports(paths: list[Path], destination: Path) -> None:
     root = ET.Element("testsuites")
     totals = {name: 0 for name in ("tests", "failures", "errors", "skipped")}
@@ -224,8 +230,7 @@ def _merge_junit_reports(paths: list[Path], destination: Path) -> None:
                 totals[name] += int(suite.attrib.get(name, "0"))
     for name, value in totals.items():
         root.set(name, str(value))
-    ET.indent(root)
-    ET.ElementTree(root).write(destination, encoding="utf-8", xml_declaration=True)
+    destination.write_bytes(_serialize_merged_junit(root))
 
 
 def _run_captured(command: list[str], repo: Path, *, timeout: float | None = None,
