@@ -261,3 +261,83 @@ def test_shared_seed_commits_before_owner_statistics_and_keeps_no_statistics_con
     asyncio.run(flow._seed_complete_flow_rows(RUNTIME, 40000, analyze_seed=analyze_seed))
     assert events.count("seed-write") == 2 and events.count("seed-job") == 2
     assert ("owner-analyze" in events) is analyze_seed
+
+
+def test_rejected_secret_bindings_do_not_leak_in_real_pytest_failure_output(tmp_path):
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    # Uncaught failures exercise assertion rewriting, tracebacks and --showlocals.
+    # All bindings are synthetic; connect is replaced before any guard executes.
+    child = tmp_path / "test_secret_binding_failures.py"
+    child.write_text('''import asyncio
+import os
+import pytest
+from psycopg import AsyncConnection
+from psycopg.conninfo import make_conninfo
+pytest.register_assert_rewrite("tests.test_publication_flow_identity_postgres")
+from tests import test_publication_flow_identity_postgres as flow
+
+CASES = ["endpoint", "host", "port", "database", "runtime_role", "admin_role",
+         "route", "schema", "missing_schema", "invalid_runtime", "invalid_admin"]
+
+@pytest.fixture
+def binding(case, monkeypatch):
+    runtime = dict(host="127.0.0.1", port="55439", dbname="costflow_shadow",
+                   user="costflow_business", options="-c search_path=costflow_lane_a_abcdef",
+                   password=os.environ["FLOW_RUNTIME_FAKE_SECRET"])
+    admin = dict(host="127.0.0.1", port="55439", dbname="costflow_shadow",
+                 user="postgres", password=os.environ["FLOW_ADMIN_FAKE_SECRET"])
+    if case == "endpoint":
+        admin["port"] = "55440"
+    elif case == "host":
+        runtime["host"] = admin["host"] = "remote.invalid"
+    elif case == "port":
+        runtime["port"] = admin["port"] = "0"
+    elif case == "database":
+        runtime["dbname"] = admin["dbname"] = "production"
+    elif case == "runtime_role":
+        runtime["user"] = "postgres"
+    elif case == "admin_role":
+        admin["user"] = "costflow_business"
+    elif case == "route":
+        admin["hostaddr"] = "192.0.2.1"
+    elif case == "schema":
+        runtime["options"] = "-c search_path=public"
+    elif case == "missing_schema":
+        runtime.pop("options")
+    runtime_dsn = make_conninfo(**runtime)
+    admin_dsn = make_conninfo(**admin)
+    if case == "invalid_runtime":
+        runtime_dsn += " " + os.environ["FLOW_RUNTIME_FAKE_SECRET"] + "=bad"
+    elif case == "invalid_admin":
+        admin_dsn += " " + os.environ["FLOW_ADMIN_FAKE_SECRET"] + "=bad"
+    monkeypatch.setenv("FLOW_REJECTED_RUNTIME_DSN", runtime_dsn)
+    monkeypatch.setenv("COSTFLOW_TEST_POSTGRES_ADMIN_DSN", admin_dsn)
+    async def forbidden_connect(*args, **kwargs):
+        raise AssertionError("UnexpectedStatisticsConnection")
+    monkeypatch.setattr(AsyncConnection, "connect", forbidden_connect)
+
+@pytest.mark.parametrize("case", CASES)
+def test_rejected_binding(case, binding):
+    asyncio.run(flow._analyze_flow_fixture(os.environ["FLOW_REJECTED_RUNTIME_DSN"],
+                                          {"source_transactions": 40000}))
+''', encoding="utf-8")
+    environment = dict(os.environ)
+    environment["PYTHONPATH"] = str(Path(__file__).resolve().parents[1])
+    sentinels = ("FLOW_SYNTHETIC_RUNTIME_PASSWORD_7193", "FLOW_SYNTHETIC_ADMIN_PASSWORD_4721")
+    environment.update(FLOW_RUNTIME_FAKE_SECRET=sentinels[0], FLOW_ADMIN_FAKE_SECRET=sentinels[1])
+    result = subprocess.run([sys.executable, "-B", "-m", "pytest", "-q", "--showlocals",
+                             "-o", "addopts=", str(child)], env=environment,
+                            capture_output=True, text=True, timeout=30)
+    output = result.stdout + result.stderr
+    assert result.returncode == 1
+    assert "11 failed" in output
+    assert "UnexpectedStatisticsConnection" not in output
+    assert not any(secret in output for secret in sentinels)
+    for code in ("BindingInvalid", "EndpointMismatch", "HostRefused", "PortRefused",
+                 "DatabaseRefused", "RoleRefused", "AlternateRouteRefused", "SchemaRefused"):
+        assert "FlowFixture" + code in output
+    (tmp_path / "actual-pytest-failure-output.log").write_text(output, encoding="utf-8")

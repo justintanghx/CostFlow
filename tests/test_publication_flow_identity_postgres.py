@@ -70,28 +70,41 @@ def postgres_dsn(request, flow_record_property):
 
 
 async def _analyze_flow_fixture(dsn, minimum_rows, record_property=lambda *_: None):
+    # pytest otherwise renders the password-bearing dsn argument on failure.
+    __tracebackhide__ = True
     # Bulk fixture writes commit before the owner connection gathers statistics.
     # Keep the same host/port/database/schema binding as _seed_complete_flow_rows.
     import os
     import re
 
+    import psycopg
     from psycopg import AsyncConnection, sql
     from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
-    runtime_parts = conninfo_to_dict(dsn)
-    admin_dsn = os.environ["COSTFLOW_TEST_POSTGRES_ADMIN_DSN"]
-    admin_parts = conninfo_to_dict(admin_dsn)
-    assert all(runtime_parts.get(key) == admin_parts.get(key) for key in ("host", "port", "dbname"))
-    assert runtime_parts.get("host") in {"127.0.0.1", "localhost", "::1"}
-    assert runtime_parts.get("port", "").isdigit()
-    assert 0 < int(runtime_parts["port"]) < 65536
-    assert runtime_parts["dbname"] == "costflow_shadow"
-    assert runtime_parts.get("user") == "costflow_business"
-    assert admin_parts.get("user") == "postgres"
-    assert not any(key in parts for parts in (runtime_parts, admin_parts)
-                   for key in ("hostaddr", "service", "servicefile"))
-    match = re.fullmatch(r"-c search_path=(costflow_lane_a_[0-9a-f]+)", runtime_parts["options"])
-    assert match, "statistics require an isolated fixture schema"
+    # No rewritten assertions or raw parser diagnostics on secret-bearing input.
+    try:
+        runtime_parts = conninfo_to_dict(dsn)
+        admin_dsn = os.environ["COSTFLOW_TEST_POSTGRES_ADMIN_DSN"]
+        admin_parts = conninfo_to_dict(admin_dsn)
+    except (KeyError, ValueError, psycopg.ProgrammingError):
+        raise AssertionError("FlowFixtureBindingInvalid") from None
+    if not all(runtime_parts.get(key) == admin_parts.get(key) for key in ("host", "port", "dbname")):
+        raise AssertionError("FlowFixtureEndpointMismatch")
+    if runtime_parts.get("host") not in {"127.0.0.1", "localhost", "::1"}:
+        raise AssertionError("FlowFixtureHostRefused")
+    port = runtime_parts.get("port", "")
+    if not port.isdigit() or not 0 < int(port) < 65536:
+        raise AssertionError("FlowFixturePortRefused")
+    if runtime_parts.get("dbname") != "costflow_shadow":
+        raise AssertionError("FlowFixtureDatabaseRefused")
+    if runtime_parts.get("user") != "costflow_business" or admin_parts.get("user") != "postgres":
+        raise AssertionError("FlowFixtureRoleRefused")
+    if any(key in parts for parts in (runtime_parts, admin_parts)
+           for key in ("hostaddr", "service", "servicefile")):
+        raise AssertionError("FlowFixtureAlternateRouteRefused")
+    match = re.fullmatch(r"-c search_path=(costflow_lane_a_[0-9a-f]+)", runtime_parts.get("options", ""))
+    if match is None:
+        raise AssertionError("FlowFixtureSchemaRefused")
     expected_schema = match.group(1)
     assert minimum_rows and all(value > 0 for value in minimum_rows.values())
     admin_scoped = make_conninfo(admin_dsn, options=runtime_parts["options"])
@@ -99,7 +112,8 @@ async def _analyze_flow_fixture(dsn, minimum_rows, record_property=lambda *_: No
         async with await AsyncConnection.connect(admin_scoped) as conn:
             schema, database, role = await (await conn.execute(
                 "select current_schema(), current_database(), current_user")).fetchone()
-            assert (schema, database, role) == (expected_schema, "costflow_shadow", "postgres")
+            if (schema, database, role) != (expected_schema, "costflow_shadow", "postgres"):
+                raise AssertionError("FlowFixtureConnectedIdentityMismatch")
             await conn.execute("set local statement_timeout='15s'")
             await conn.execute("set local lock_timeout='2s'")
             for table, minimum in minimum_rows.items():
@@ -135,6 +149,7 @@ async def _explain_complete_flow(conn, query, params, settings):
 
 
 async def _seed_complete_flow_rows(dsn, extra_rows, *, analyze_seed=True):
+    __tracebackhide__ = True
     from business_api.authority_jobs import fingerprint_source_rows
     from business_api.vendor_supplier_jobs import rebuild_vendor_resolution
 
