@@ -11,8 +11,9 @@ the capability source/tests/fixture and two necessary existing interface deltas,
 retaining product `2.4.7-rc.1` and the full recovery contracts from `aea48842`.
 The standalone entry is `.github/workflows/native-windows-capability.yml` on
 `prep/windows-uia-integration-20261007`; its branch identity and existing test
-path contract are adapted together. The capability execution code otherwise
-retains the exact reviewed source. This new filename is not registered on main.
+path contract are adapted together. The legacy Qt mode retains its reviewed behavior and qualification meaning;
+later narrow guards and the separate TaskDialog mode are preparation and do not
+extend the frozen native result. This new filename is not registered on main.
 The existing `.github/workflows/native-minimum-diagnostic.yml` remains the
 original Windows PostgreSQL cleanup entry, byte-identical to `aea48842`.
 Linux controls use `.github/workflows/native-linux-helper-controls.yml`; their
@@ -321,3 +322,87 @@ execution still needs reviewed fresh product Signing assets, trusted controls,
 actual updater source provenance, an approved product workflow setup and separate
 run approval. This preparation changes no workflow and performs no asset
 acquisition, Signing, Actions or product execution.
+
+## Self-owned TaskDialog compatibility preparation
+
+The same capability module now has a separate `run-taskdialog` entry. It is code
+preparation only: no workflow is connected or changed, no native invocation is
+performed, and the consumed Qt run permission is not reused. The base is the
+reviewed combination `835dd444cbc44d296d35b91ac57436b156449dfa`, tree
+`a8eff824c3d08969f2625f9f0f6b5cf03e1b20ee`; `39e4588989dd87b1b37721148f6dd58492d380eb`
+is its ancestor. Product `2.4.7-rc.1`, the service locks and historical input
+bindings remain separate and unchanged by this fixture work.
+
+`progress_root_facts()` retains the exact Update.exe source/hash, locale,
+held-generation, HWND/PID and trust checks. Only its pure UIA metadata predicates
+are shared as `taskdialog_metadata_contract()`. Calling that pure function grants
+no process authority, trust, product input binding or product success.
+
+The fixture uses a private, temporary activation manifest for Common Controls v6
+and verifies `DllGetVersion.major == 6`. Its SDK-packed `TASKDIALOGCONFIG` has
+parent NULL, SIZE_TO_CONTENT/CALLBACK_TIMER/SHOW_PROGRESS_BAR, the information
+icon and zero custom/common buttons. Microsoft defines the resulting default
+IDOK. Sources:
+[TASKDIALOGCONFIG](https://learn.microsoft.com/en-us/windows/win32/api/commctrl/ns-commctrl-taskdialogconfig),
+[TaskDialogIndirect](https://learn.microsoft.com/en-us/windows/win32/api/commctrl/nf-commctrl-taskdialogindirect),
+[TDN_TIMER](https://learn.microsoft.com/en-us/windows/win32/controls/tdn-timer), and
+[SDK declarations](https://github.com/microsoft/win32metadata/blob/main/generation/WinSDK/RecompiledIdlHeaders/um/CommCtrl.h).
+These system API declarations do not define or prove a particular live UIA tree.
+
+Only the fixture's UI thread sends determinate/marquee messages and consumes its
+own queued close. After marquee, it creates one NOACTIVATE STATIC sentinel and
+queues close behind an explicit observation barrier. The observer reads the
+TaskDialog and sentinel together, then acknowledges the barrier; a later timer
+consumes close. Actual HWND disappearance is independently checked, followed by
+fixture-owned sentinel destruction and natural process exit zero. This deliberate
+barrier proves an observable fixture overlap, not xdialog's actual timer latency.
+The observer never invokes/clicks OK, closes a window, sends input, sets focus or
+forces foreground. `progress_mode_evidence=fixture-state-ack` describes the fixed
+fixture's message lifecycle; it is not a UIA range-value or visual-animation test.
+
+Private children have exact controller/fixture argv, source and image/script
+hash checks. Held handles, creation times, HWND/PID, parent relationship, default
+active desktop/session, UAC/SmartScreen and target-linked popup checks remain.
+Unrelated windows receive no UIA body collection or static comparison. Reading
+uses the actual `native_window`/COM descendant reader in a bounded child and the
+shared classifier; no WinApp or Qt probe is invoked by this mode. Unknown content,
+buttons, descendants or process/handle drift fail. The sentinel is separately
+bound to the fixture's exact STATIC HWND and fixed text, with an empty complete
+body and the existing narrow nonwindow-property policy.
+
+The 100-second control budget starts before application-module imports/CLI
+parsing. Work ends at 85 seconds, reserving 15 for retained owned cleanup. Each
+phase/read is capped at 10 seconds, close drain at 5, and each source command at
+12, always reduced to the remaining enclosing deadline. Final source readback,
+cleanup, report fsync/readback and the final status check share that same total
+budget. Forced cleanup, missing states, unknown JSON, late success or cleanup
+failure cannot produce passed.
+
+The sole public report is `safe-summary.json`, schema
+`costflow.owned_taskdialog_compatibility.v1`, <=64 KiB. It contains every collected
+self-owned node's hierarchy/control type, fixed name enum, ownership/handle
+booleans, nullable measured properties, fixed property predicate, uint32 HRESULT
+and cleanup-failure boolean. No text/path/PID/HWND/rectangle/exception/API body is
+published. Unknown strings become `unknown`; an oversized report fails with
+`report-limit` and explicit absent trees rather than a truncated full-tree pass.
+`focused_idok_coverage` is `observed` only when IDOK focus was actually read;
+otherwise it is `not-observed`. Focus is never manufactured. Private target IDs
+are used only for scoped child IPC and are not report/artifact fields.
+
+After independent workflow/run approval, the future supported invocation is
+exactly this argument order (the fixture checks its controller argv):
+
+```powershell
+python scripts/cloud_windows_uia_capability.py run-taskdialog --source-commit <approved-clean-commit> --source-tree <approved-tree> --output "$env:RUNNER_TEMP/costflow-taskdialog-capability" --confirm "RUN ONE OWNED TASKDIALOG COMPATIBILITY CHECK"
+```
+
+The hosted Windows manual-event/attempt1/source gates are required, with no
+Secrets, Signing credentials or tokens. This command is currently unconnected;
+it is not an execution instruction or approval. Future source/setup and resource
+limits must be reviewed and frozen before one separately authorized run.
+Linux tests execute actual child CLI/JSON, reader, classifier and fixture callback
+logic over synthetic lower Win32/COM/process/Git facts. They do not execute Win32.
+Even a future native pass would prove only system TaskDialog/reader/classifier
+compatibility on that source/environment. It would not prove the actual pinned
+Update.exe, old hook process/splash, product installation/upgrade, formal trust,
+DPAPI, business result or public release. Those original gates remain required.

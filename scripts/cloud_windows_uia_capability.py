@@ -4,19 +4,23 @@ from __future__ import annotations
 
 import argparse
 import ctypes
+import hashlib
 import importlib.metadata
 import json
 import os
+import queue
 import re
 import shutil
 import subprocess
 import sys
 import sysconfig
 import tempfile
+import threading
 import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+TASK_ENTRY_STARTED = time.monotonic()  # Includes application-module imports and CLI parsing in the 100s control budget.
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
@@ -47,6 +51,22 @@ CODES = {"host-rejected", "source-rejected", "runtime-rejected", "tool-rejected"
 REPORT_CAP = 16 * 1024  # Reserve the rest of the <=1 MiB artifact for its transport wrapper.
 BOOTSTRAP = ("import runpy,sys;sys.path.append(sys.argv.pop(1));sys.argv.pop(0);"
              "runpy.run_path(sys.argv[0],run_name='__main__')")
+TASK_SCHEMA = "costflow.owned_taskdialog_compatibility.v1"
+TASK_CONFIRM = "RUN ONE OWNED TASKDIALOG COMPATIBILITY CHECK"
+TASK_CAP = 64 * 1024
+TASK_TEXT = ("CostFlow TaskDialog fixture", "Owned TaskDialog compatibility",
+             "Synthetic fixture, no product update.", "CostFlow TaskDialog sentinel")
+TASK_PHASES = ("determinate", "marquee", "close-queued")
+TASK_CHECKS = {"source_bound", "runtime_locked", "child_bound", "common_controls_v6",
+               "determinate", "marquee", "close_queued_overlap", "drained", "natural_exit", "cleanup_passed"}
+TASK_STAGES = {"preflight", "launch", *TASK_PHASES, "drain", "cleanup", "source-after", "completed"}
+TASK_CODES = CODES | {"report-limit"}
+TASK_MANIFEST = b'''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+<assemblyIdentity type="win32" name="CostFlow.OwnedTaskDialogFixture" version="1.0.0.0"/>
+<dependency><dependentAssembly><assemblyIdentity type="win32" name="Microsoft.Windows.Common-Controls"
+ version="6.0.0.0" processorArchitecture="*" publicKeyToken="6595b64144ccf1df" language="*"/>
+</dependentAssembly></dependency></assembly>'''
 # Fixed public, redirected-console output of WinAppCli v0.7.0, commit 2fdd020c.
 # BannerHelper / FirstRunService / TextWriterLogger; never an arbitrary log prefix.
 WINAPP_FIRST_RUN = r"""
@@ -349,15 +369,17 @@ def root_facts(metadata, pid, hwnd):
             "visible": uia.get("offscreen") is False and uia.get("enabled") is True}
 
 
-def root_target_contract(parent, target, base_proof, argv, parent_argv, expected_argv, site, source, output):
+def root_target_contract(parent, target, base_proof, argv, parent_argv, expected_argv, site, source, output,
+                         *, mode="run", confirmation=CONFIRM):
+    require("ownership-rejected", (mode, confirmation) in {("run", CONFIRM), ("run-taskdialog", TASK_CONFIRM)})
     require("ownership-rejected", parent["image"] == target["image"] == base_proof
             and target["parent_pid"] == parent["pid"] and parent["created"] <= target["created"]
             and argv == list(expected_argv))
     require("ownership-rejected", len(parent_argv) == 11 and Path(parent_argv[0]).resolve() == site.parent.parent / "Scripts/python.exe"
             and Path(parent_argv[1]).resolve() == Path(__file__).resolve()
-            and parent_argv[2:8] == ["run", "--source-commit", source["commit"], "--source-tree", source["tree"], "--output"]
+            and parent_argv[2:8] == [mode, "--source-commit", source["commit"], "--source-tree", source["tree"], "--output"]
             and Path(parent_argv[8]).resolve() == output.resolve()
-            and parent_argv[9:] == ["--confirm", CONFIRM])
+            and parent_argv[9:] == ["--confirm", confirmation])
 
 
 def root_worker(pid, hwnd, creation, site, source):
@@ -618,9 +640,716 @@ def execute(commit, tree, output, confirmation):
     return write_summary(destination, report)
 
 
+def taskdialog_config(callback):
+    """The SDK's packed TASKDIALOGCONFIG; pointer-width fields, fixed 32-bit scalars."""
+    class Config(ctypes.Structure):
+        _pack_ = 1
+        _fields_ = [("cbSize", ctypes.c_uint32), ("hwndParent", ctypes.c_void_p), ("hInstance", ctypes.c_void_p),
+            ("dwFlags", ctypes.c_uint32), ("dwCommonButtons", ctypes.c_uint32), ("pszWindowTitle", ctypes.c_wchar_p),
+            ("pszMainIcon", ctypes.c_void_p), ("pszMainInstruction", ctypes.c_wchar_p), ("pszContent", ctypes.c_wchar_p),
+            ("cButtons", ctypes.c_uint32), ("pButtons", ctypes.c_void_p), ("nDefaultButton", ctypes.c_int32),
+            ("cRadioButtons", ctypes.c_uint32), ("pRadioButtons", ctypes.c_void_p), ("nDefaultRadioButton", ctypes.c_int32),
+            ("pszVerificationText", ctypes.c_wchar_p), ("pszExpandedInformation", ctypes.c_wchar_p),
+            ("pszExpandedControlText", ctypes.c_wchar_p), ("pszCollapsedControlText", ctypes.c_wchar_p),
+            ("pszFooterIcon", ctypes.c_void_p), ("pszFooter", ctypes.c_wchar_p),
+            ("pfCallback", ctypes.c_void_p), ("lpCallbackData", ctypes.c_ssize_t), ("cxWidth", ctypes.c_uint32)]
+    config = Config()
+    config.cbSize = ctypes.sizeof(Config)
+    config.dwFlags = 0x01000000 | 0x0800 | 0x0200  # SIZE_TO_CONTENT / CALLBACK_TIMER / SHOW_PROGRESS_BAR
+    config.pszWindowTitle, config.pszMainInstruction, config.pszContent = TASK_TEXT[:3]
+    config.pszMainIcon = 0xfffd  # MAKEINTRESOURCE(TD_INFORMATION_ICON), not a custom HICON.
+    config.pfCallback = ctypes.cast(callback, ctypes.c_void_p)
+    return config
+
+
+class TaskDialogFixtureState:
+    """Only this fixture's UI thread mutates its windows. The observer sends enums."""
+    def __init__(self, user, emit, deadline):
+        self.user, self.emit, self.deadline = user, emit, deadline
+        self.commands = queue.Queue(maxsize=4)
+        self.phase, self.hwnd, self.sentinel, self.consumed = None, 0, 0, False
+        self.failed, self.ready, self.close_queued = False, False, False
+
+    def publish(self):
+        self.emit({"phase": self.phase, "hwnd": self.hwnd, "sentinel": self.sentinel, "common_controls_v6": True})
+
+    def command(self, command):
+        expected = {"determinate": "marquee", "marquee": "queue-close", "close-queued": "release-close"}
+        require("ready-rejected", command == expected.get(self.phase))
+        if command == "marquee":
+            self.user.SendMessageW(self.hwnd, 0x0400+103, 1, 0)
+            self.user.SendMessageW(self.hwnd, 0x0400+107, 1, 30)
+            self.phase = "marquee"
+        elif command == "queue-close":
+            # Queueing close does NOT consume it. Hold both windows until the observer's ack.
+            self.sentinel = int(self.user.CreateWindowExW(0x08000000, "STATIC", TASK_TEXT[3],
+                0x90800000, 10, 10, 300, 60, None, None, None, None) or 0)
+            require("ready-rejected", self.sentinel > 0)
+            self.close_queued = True
+            self.phase = "close-queued"
+        else:
+            require("ready-rejected", self.close_queued)
+            self.consumed = True
+            require("cleanup-failed", bool(self.user.EndDialog(self.hwnd, -1)))
+            return
+        self.publish()
+
+    def callback(self, hwnd, message, _wparam, _lparam, _data):
+        try:
+            remaining(self.deadline)
+            if message == 0:  # TDN_CREATED
+                require("ready-rejected", self.phase is None)
+                self.hwnd, self.phase = int(hwnd), "determinate"
+                self.user.SendMessageW(hwnd, 0x0400+105, 0, 100 << 16)
+                self.user.SendMessageW(hwnd, 0x0400+106, 37, 0)
+            elif message == 4:  # TDN_TIMER, the only close consumer.
+                require("ready-rejected", not self.failed)
+                if not self.ready:
+                    require("ready-rejected", bool(self.user.IsWindowVisible(self.hwnd)))
+                    self.ready = True
+                    self.publish()
+                try:
+                    command = self.commands.get_nowait()
+                except queue.Empty:
+                    return 0
+                self.command(command)
+            elif message == 2:  # Reject external/default OK interaction; never Invoke it.
+                self.failed = True
+                return 1
+        except Exception:
+            self.failed = True
+            if self.hwnd:
+                self.user.EndDialog(self.hwnd, -1)
+        return 0
+
+
+def taskdialog_fixture():
+    """Real Common Controls v6, private activation context, no Qt or global input."""
+    require("host-rejected", sys.platform == "win32" and os.name == "nt")
+    cloud_dev.check_python()
+    import psutil
+
+    # The private CLI is not an independently selectable native fixture target.
+    deadline = time.monotonic()+85
+    controller, target = native.python_process(os.getppid()), native.python_process(os.getpid())
+    parent_argv, actual = psutil.Process(controller["pid"]).cmdline(), psutil.Process(target["pid"]).cmdline()
+    require("ownership-rejected", len(parent_argv) == 11 and len(actual) == 9)
+    source = {"commit": parent_argv[4], "tree": parent_argv[6]}
+    require("host-rejected", os.environ.get("GITHUB_ACTIONS") == "true" and os.environ.get("GITHUB_SHA") == source["commit"]
+            and os.environ.get("GITHUB_RUN_ATTEMPT") == "1")
+    base = native.local_image_path(sys._base_executable).resolve(strict=True)
+    site = native.local_image_path(actual[6]).resolve(strict=True)
+    expected = (str(base), "-I", "-S", "-B", "-c", BOOTSTRAP, str(site), str(Path(__file__).resolve()), "taskdialog-fixture")
+    root_target_contract(controller, target, native.python_image(str(base)), actual, parent_argv, expected, site, source,
+        Path(os.environ["RUNNER_TEMP"])/"costflow-taskdialog-capability", mode="run-taskdialog", confirmation=TASK_CONFIRM)
+    bounded_source_check(source["commit"], source["tree"], deadline)
+    user = ctypes.WinDLL("user32", use_last_error=True, winmode=0x800)
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True, winmode=0x800)
+    user.SendMessageW.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_size_t, ctypes.c_ssize_t]
+    user.SendMessageW.restype = ctypes.c_ssize_t
+    user.EndDialog.argtypes, user.EndDialog.restype = [ctypes.c_void_p, ctypes.c_ssize_t], ctypes.c_int32
+    user.DestroyWindow.argtypes, user.DestroyWindow.restype = [ctypes.c_void_p], ctypes.c_int32
+    user.IsWindowVisible.argtypes, user.IsWindowVisible.restype = [ctypes.c_void_p], ctypes.c_int32
+    user.CreateWindowExW.argtypes = [ctypes.c_uint32, ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_uint32,
+        ctypes.c_int32, ctypes.c_int32, ctypes.c_int32, ctypes.c_int32] + [ctypes.c_void_p]*4
+    user.CreateWindowExW.restype = ctypes.c_void_p
+    class ActCtx(ctypes.Structure):
+        _fields_ = [("cbSize", ctypes.c_uint32), ("dwFlags", ctypes.c_uint32), ("lpSource", ctypes.c_wchar_p),
+            ("architecture", ctypes.c_uint16), ("language", ctypes.c_uint16), ("assembly", ctypes.c_wchar_p),
+            ("resource", ctypes.c_wchar_p), ("application", ctypes.c_wchar_p), ("module", ctypes.c_void_p)]
+    kernel.CreateActCtxW.argtypes, kernel.CreateActCtxW.restype = [ctypes.POINTER(ActCtx)], ctypes.c_void_p
+    kernel.ActivateActCtx.argtypes, kernel.ActivateActCtx.restype = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_size_t)], ctypes.c_int32
+    kernel.DeactivateActCtx.argtypes, kernel.DeactivateActCtx.restype = [ctypes.c_uint32, ctypes.c_size_t], ctypes.c_int32
+    kernel.ReleaseActCtx.argtypes, kernel.ReleaseActCtx.restype = [ctypes.c_void_p], None
+    state = TaskDialogFixtureState(user, lambda value: print(json.dumps(value), flush=True), deadline)
+    def receive():
+        try:
+            while True:
+                line = sys.stdin.buffer.readline(65)
+                require("ready-rejected", line in {b"marquee\n", b"queue-close\n", b"release-close\n", b"finish\n"})
+                state.commands.put_nowait(line.strip().decode("ascii"))
+        except Exception:
+            state.failed = True
+    with tempfile.TemporaryDirectory(prefix="costflow-taskdialog-", dir=os.environ["RUNNER_TEMP"]) as temporary:
+        manifest = Path(temporary)/"common-controls.manifest"
+        manifest.write_bytes(TASK_MANIFEST)
+        require("runtime-rejected", manifest.read_bytes() == TASK_MANIFEST)
+        context = ActCtx(cbSize=ctypes.sizeof(ActCtx), lpSource=str(manifest))
+        handle, cookie, active = kernel.CreateActCtxW(ctypes.byref(context)), ctypes.c_size_t(), False
+        require("runtime-rejected", handle not in {None, ctypes.c_void_p(-1).value})
+        try:
+            require("runtime-rejected", bool(kernel.ActivateActCtx(handle, ctypes.byref(cookie))))
+            active = True
+            common = ctypes.WinDLL("comctl32", use_last_error=True, winmode=0x800)
+            class Version(ctypes.Structure):
+                _fields_ = [(k, ctypes.c_uint32) for k in ("size", "major", "minor", "build", "platform")]
+            version = Version(size=ctypes.sizeof(Version))
+            common.DllGetVersion.argtypes, common.DllGetVersion.restype = [ctypes.POINTER(Version)], ctypes.c_int32
+            require("runtime-rejected", common.DllGetVersion(ctypes.byref(version)) == 0 and version.major == 6)
+            callback = ctypes.WINFUNCTYPE(ctypes.c_int32, ctypes.c_void_p, ctypes.c_uint32,
+                ctypes.c_size_t, ctypes.c_ssize_t, ctypes.c_ssize_t)(state.callback)
+            config = taskdialog_config(callback)
+            common.TaskDialogIndirect.argtypes = [ctypes.POINTER(type(config))] + [ctypes.c_void_p]*3
+            common.TaskDialogIndirect.restype = ctypes.c_int32
+            threading.Thread(target=receive, daemon=True).start()
+            require("ready-rejected", common.TaskDialogIndirect(ctypes.byref(config), None, None, None) >= 0
+                    and state.consumed and not state.failed)
+            state.hwnd, state.phase = 0, "drained"
+            state.publish()
+            # This sentinel is a STATIC owned root; pump it without activating/focusing it.
+            class Message(ctypes.Structure):
+                _fields_ = [("hwnd", ctypes.c_void_p), ("message", ctypes.c_uint32), ("wparam", ctypes.c_size_t),
+                    ("lparam", ctypes.c_ssize_t), ("time", ctypes.c_uint32), ("x", ctypes.c_int32),
+                    ("y", ctypes.c_int32), ("private", ctypes.c_uint32)]
+            user.PeekMessageW.argtypes, user.PeekMessageW.restype = [ctypes.POINTER(Message), ctypes.c_void_p,
+                ctypes.c_uint32, ctypes.c_uint32, ctypes.c_uint32], ctypes.c_int32
+            user.TranslateMessage.argtypes, user.TranslateMessage.restype = [ctypes.POINTER(Message)], ctypes.c_int32
+            user.DispatchMessageW.argtypes, user.DispatchMessageW.restype = [ctypes.POINTER(Message)], ctypes.c_ssize_t
+            while True:
+                remaining(state.deadline)
+                require("cleanup-failed", not state.failed)
+                message = Message()
+                while user.PeekMessageW(ctypes.byref(message), None, 0, 0, 1):
+                    user.TranslateMessage(ctypes.byref(message))
+                    user.DispatchMessageW(ctypes.byref(message))
+                try:
+                    require("ready-rejected", state.commands.get_nowait() == "finish")
+                    break
+                except queue.Empty:
+                    time.sleep(0.01)
+            require("cleanup-failed", bool(user.DestroyWindow(state.sentinel)))
+            state.sentinel, state.phase = 0, "completed"
+            state.publish()
+        finally:
+            if state.sentinel:
+                user.DestroyWindow(state.sentinel)  # This exact fixture-created HWND only.
+            try:
+                if active:
+                    require("cleanup-failed", bool(kernel.DeactivateActCtx(0, cookie)))
+            finally:
+                kernel.ReleaseActCtx(handle)
+    return 0
+
+
+def taskdialog_node(properties, errors, name, depth, pid, hwnd, ok):
+    """Complete typed structure, no raw names, handles, IDs, rectangles or messages."""
+    properties, errors, name = (v if type(v) is dict else {} for v in (properties, errors, name))
+    text = name.get("text") if name.get("state") == "measured" else None
+    tokens = dict(zip((*TASK_TEXT, "", "OK", "&OK"), ("title", "heading", "content", "sentinel", "empty", "idok", "idok"), strict=True))
+    safe_errors = {}
+    for key in sorted(native.passive.PROPERTIES):
+        if key in errors:
+            error = errors[key] if type(errors[key]) is dict else {}
+            code, result = error.get("predicate"), error.get("hresult")
+            safe_errors[key] = {"predicate": code if type(code) is str and code in native.passive.PREDICATES else "unknown",
+                "hresult": int(result, 16) if type(result) is str and re.fullmatch(r"0x[0-9a-f]{8}", result) else None,
+                "cleanup_failed": bool(error.get("cleanup"))}
+    kind, handle = properties.get("control_type_id"), properties.get("native_hwnd")
+    return {"depth": depth if type(depth) is int and 0 <= depth <= 8 else None,
+            "control_type_id": kind if type(kind) is int and 50000 <= kind <= 50040 else None,
+            "name": tokens.get(text, "unknown") if type(text) is str else "unknown",
+            "name_measured": type(text) is str,
+            "pid_matches": type(properties.get("pid")) is int and properties["pid"] == pid,
+            "native_handle_present": type(handle) is int and handle > 0,
+            "is_root_handle": type(handle) is int and handle == hwnd,
+            "is_idok_handle": type(handle) is int and ok > 0 and handle == ok,
+            **{key: properties.get(key) if type(properties.get(key)) is bool else None
+               for key in ("enabled", "offscreen", "is_dialog", "window_pattern", "is_modal", "keyboard_focus")},
+            "property_errors": safe_errors}
+
+
+def taskdialog_tree(metadata, pid, hwnd, ok):
+    uia = metadata.get("uia", {})
+    body = uia.get("body", {})
+    rows = body.get("rows", [])
+    require("properties-rejected", type(rows) is list and len(rows) <= 128)
+    nodes = [taskdialog_node(uia, uia.get("property_errors"), uia.get("private_name"), 0, pid, hwnd, ok)]
+    nodes += [taskdialog_node(r.get("properties"), r.get("property_errors"), r.get("name"), r.get("depth"), pid, hwnd, ok)
+              for r in rows if type(r) is dict]
+    require("properties-rejected", len(nodes) == len(rows)+1)
+    return {"readable": "error" not in metadata and "error" not in uia,
+            "complete": body.get("complete") is True, "text_complete": body.get("text_complete") is True,
+            "readonly_policy": body.get("input_policy") == "no-global-input", "warning_text": body.get("warning_text") is not False,
+            "root_owner_matches": metadata.get("root_owner_hwnd") == hwnd and metadata.get("parent_hwnd") == 0,
+            "nodes": nodes}
+
+
+def taskdialog_observe(pid, hwnd, sentinel, identity, proof, binding, checks, deadline):
+    """Actual retained identity -> native COM reader -> shared classifier. No actions."""
+    from scripts import cloud_windows_owned_product as owned
+
+    user = ctypes.WinDLL("user32", use_last_error=True, winmode=0x800)
+    user.GetDlgItem.argtypes, user.GetDlgItem.restype = [ctypes.c_void_p, ctypes.c_int32], ctypes.c_void_p
+    user.GetWindowThreadProcessId.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint32)]
+    user.GetWindowThreadProcessId.restype = ctypes.c_uint32
+    user.GetClassNameW.argtypes, user.GetClassNameW.restype = [ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_int32], ctypes.c_int32
+    def read(window):
+        remaining(deadline)
+        before = native.gui_target_native_identity(window, pid, identity, proof, binding, checks)
+        native.default_desktop(checks)
+        context = native.desktop_context()
+        metadata = native.passive.native_window(window, deadline=deadline, collect_body=True, operation_scope="read-only",
+            private_root_text=True, private_owner_pid=pid, private_binding_check=lambda:
+            native.gui_target_native_identity(window, pid, identity, proof, binding, checks) == before)
+        require("ownership-rejected", before == native.gui_target_native_identity(window, pid, identity, proof, binding, checks))
+        native.default_desktop(checks)
+        require("security-rejected", context == native.desktop_context())
+        remaining(deadline)
+        return metadata
+    metadata = read(hwnd)
+    ok = int(user.GetDlgItem(hwnd, 1) or 0)
+    owner = ctypes.c_uint32()
+    require("ownership-rejected", ok > 0 and user.GetWindowThreadProcessId(ok, ctypes.byref(owner)) != 0 and owner.value == pid)
+    result = {"dialog": taskdialog_tree(metadata, pid, hwnd, ok), "sentinel": None, "classified": False}
+    try:
+        owned.taskdialog_metadata_contract(metadata, hwnd, pid, ok, title=TASK_TEXT[0], heading=TASK_TEXT[1], content=TASK_TEXT[2])
+        result["classified"] = True
+    except (Refusal, owned.capability.Refusal):
+        pass  # Retain the complete safe tree even when the exact metadata contract rejects it.
+    if sentinel:
+        measured = read(sentinel)
+        tree = taskdialog_tree(measured, pid, sentinel, 0)
+        result["sentinel"] = tree
+        uia = measured.get("uia", {})
+        classname = ctypes.create_unicode_buffer(256)
+        require("ownership-rejected", user.GetClassNameW(sentinel, classname, len(classname)) > 0 and classname.value.casefold() == "static")
+        result["classified"] = (result["classified"] and tree["readable"] and tree["complete"] and tree["root_owner_matches"]
+            and len(tree["nodes"]) == 1 and uia.get("pid") == pid and uia.get("native_hwnd") == sentinel
+            and type(uia.get("control_type_id")) is int and 50000 <= uia["control_type_id"] <= 50040
+            and uia.get("private_name", {}).get("state") == "measured" and uia["private_name"].get("text") == TASK_TEXT[3]
+            and native.passive.root_nonmodal(uia, allow_unsupported=True, allow_nonwindow_unknown=True))
+    remaining(deadline)
+    return result
+
+
+def taskdialog_scope(windows, pid, roots, relatives, security, *, relation_pids):
+    require("security-rejected", type(security) is dict and set(security) == native.SECURITY_PROCESSES
+            and all(type(v) is list and not v for v in security.values()))
+    require("ownership-rejected", all(type(w) is int and w > 0 and windows.get(w) == pid for w in roots))
+    require("ownership-rejected", set(relation_pids) == set(windows)
+            and all(type(owners) is dict and set(owners) == set(relatives[w]) - {0}
+                    and all(type(p) is int and p > 0 for p in owners.values()) for w,owners in relation_pids.items()))
+    require("target-popup-rejected", {w for w, p in windows.items() if p == pid} == set(roots)
+            and all(relatives[w] == (w, 0, 0) for w in roots)
+            and all(not (set(relation) & set(roots)) and pid not in relation_pids[w].values()
+                    for w, relation in relatives.items() if w not in roots))
+
+
+def taskdialog_reader(pid, hwnd, sentinel, creation, site, source, seconds):
+    """Private bounded child CLI. Accept only the controller's exact fixture argv/generation."""
+    import psutil
+
+    require("host-rejected", sys.platform == "win32" and os.name == "nt" and os.environ.get("GITHUB_ACTIONS") == "true"
+            and os.environ.get("GITHUB_SHA") == source["commit"] and os.environ.get("GITHUB_RUN_ATTEMPT") == "1")
+    require("timed-out", type(seconds) in (int, float) and 0 < seconds <= 10)
+    deadline, binding = time.monotonic()+seconds, None
+    try:
+        bounded_source_check(source["commit"], source["tree"], deadline)
+        cloud_dev.check_python()
+        site = native.local_image_path(site).resolve(strict=True)
+        base = native.local_image_path(sys._base_executable).resolve(strict=True)
+        proof = native.python_image(str(base))
+        argv = (str(base), "-I", "-S", "-B", "-c", BOOTSTRAP, str(site), str(Path(__file__).resolve()), "taskdialog-fixture")
+        target = native.python_process(pid)
+        controller = native.python_process(target["parent_pid"])
+        require("ownership-rejected", os.getppid() == controller["pid"] and native.python_process(os.getpid())["image"] == proof)
+        parent_argv = psutil.Process(controller["pid"]).cmdline()
+        root_target_contract(controller, target, proof, psutil.Process(pid).cmdline(), parent_argv, argv, site,
+            source, Path(os.environ["RUNNER_TEMP"])/"costflow-taskdialog-capability", mode="run-taskdialog", confirmation=TASK_CONFIRM)
+        binding = native.hold_owned_handle(pid, base)
+        require("ownership-rejected", binding["identity"]["creation"] == creation)
+        result = taskdialog_observe(pid, hwnd, sentinel, (target["created"], base), proof, binding, {}, deadline)
+        require("ownership-rejected", native.python_process(pid) == target and native.python_process(controller["pid"]) == controller
+                and psutil.Process(pid).cmdline() == list(argv) and psutil.Process(controller["pid"]).cmdline() == parent_argv)
+        bounded_source_check(source["commit"], source["tree"], deadline)
+        native.close_owned_handle(binding)
+        binding = None
+        remaining(deadline)
+        raw = json.dumps({"schema": TASK_SCHEMA, "source": source,
+            "target": {"pid": pid, "hwnd": hwnd, "sentinel": sentinel, "creation": creation}, "observation": result})
+        require("properties-rejected", len(raw.encode()) <= TASK_CAP)
+        print(raw, flush=True)
+        return 0
+    finally:
+        if binding is not None:
+            native.close_owned_handle(binding)
+
+
+def taskdialog_read_command(argv, request, deadline):
+    """Real subprocess and exact JSON consumer; no DPAPI/probe schema reuse."""
+    seconds = min(10, remaining(deadline))
+    with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
+        child = subprocess.run((*argv[:-1], "taskdialog-read", "--source-commit", request["source"]["commit"],
+            "--source-tree", request["source"]["tree"], "--target-pid", str(request["target"]["pid"]),
+            "--target-hwnd", str(request["target"]["hwnd"]), "--sentinel-hwnd", str(request["target"]["sentinel"]),
+            "--target-creation", str(request["target"]["creation"]), "--fixture-site", argv[6],
+            "--read-budget", str(seconds)), cwd=ROOT, env=native.environment(), stdin=subprocess.DEVNULL,
+            stdout=stdout, stderr=stderr, timeout=seconds, check=False)
+        remaining(deadline)
+        require("properties-rejected", child.returncode == 0 and os.fstat(stdout.fileno()).st_size <= TASK_CAP
+                and os.fstat(stderr.fileno()).st_size <= TASK_CAP)
+        stdout.seek(0)
+        value = json.loads(stdout.read(TASK_CAP+1))
+    require("ownership-rejected", type(value) is dict and set(value) == {"schema", "source", "target", "observation"}
+            and value["schema"] == TASK_SCHEMA and value["source"] == request["source"] and value["target"] == request["target"]
+            and all(type(v) is int for v in value["target"].values()))
+    observation = value["observation"]
+    validate_taskdialog_observation(observation)
+    remaining(deadline)
+    return observation
+
+
+def validate_taskdialog_observation(observation):
+    require("properties-rejected", type(observation) is dict and set(observation) == {"dialog", "sentinel", "classified"}
+            and type(observation["classified"]) is bool)
+    for key in ("dialog", "sentinel"):
+        tree = observation[key]
+        if key == "sentinel" and tree is None:
+            continue
+        require("properties-rejected", type(tree) is dict and set(tree) == {"readable", "complete", "text_complete", "readonly_policy", "warning_text", "root_owner_matches", "nodes"}
+                and all(type(tree[k]) is bool for k in tree if k != "nodes")
+                and type(tree["nodes"]) is list and 1 <= len(tree["nodes"]) <= 129)
+        for node in tree["nodes"]:
+            booleans = {"name_measured", "pid_matches", "native_handle_present", "is_root_handle", "is_idok_handle"}
+            optional = {"enabled", "offscreen", "is_dialog", "window_pattern", "is_modal", "keyboard_focus"}
+            require("properties-rejected", type(node) is dict and set(node) == booleans | optional | {"depth", "control_type_id", "name", "property_errors"}
+                    and all(type(node[k]) is bool for k in booleans)
+                    and all(node[k] is None or type(node[k]) is bool for k in optional)
+                    and (node["depth"] is None or type(node["depth"]) is int and 0 <= node["depth"] <= 8)
+                    and (node["control_type_id"] is None or type(node["control_type_id"]) is int and 50000 <= node["control_type_id"] <= 50040)
+                    and type(node["name"]) is str and node["name"] in {"title", "heading", "content", "sentinel", "empty", "idok", "unknown"}
+                    and (node["name_measured"] or node["name"] == "unknown")
+                    and type(node["property_errors"]) is dict and set(node["property_errors"]) <= set(native.passive.PROPERTIES))
+            for error in node["property_errors"].values():
+                require("properties-rejected", type(error) is dict and set(error) == {"predicate", "hresult", "cleanup_failed"}
+                        and type(error["predicate"]) is str and error["predicate"] in native.passive.PREDICATES | {"unknown"}
+                        and (error["hresult"] is None or type(error["hresult"]) is int and 0 <= error["hresult"] < 2**32)
+                        and type(error["cleanup_failed"]) is bool)
+    return observation
+
+
+def taskdialog_projected_contract(observation):
+    """Reapply the same pure classifier to public facts; no inferred native authority."""
+    from scripts import cloud_windows_owned_product as owned
+
+    texts = dict(zip(("title","heading","content","sentinel","empty","idok"), (*TASK_TEXT,"","OK"), strict=True))
+    def metadata(tree, hwnd, ok):
+        def node(row):
+            errors = {key:{"predicate":error["predicate"], "hresult":None if error["hresult"] is None else f"0x{error['hresult']:08x}",
+                **({"cleanup":["failed"]} if error["cleanup_failed"] else {})} for key,error in row["property_errors"].items()}
+            require("properties-rejected", not (row["is_root_handle"] and row["is_idok_handle"])
+                    and (not row["is_root_handle"] and not row["is_idok_handle"] or row["native_handle_present"])
+                    and row["control_type_id"] is not None)
+            handle = hwnd if row["is_root_handle"] else ok if row["is_idok_handle"] else 80 if row["native_handle_present"] else 0
+            properties = {key:row[key] for key in ("enabled","offscreen","is_dialog","window_pattern","is_modal","keyboard_focus")}
+            require("properties-rejected", all(v is not None or key in errors for key,v in properties.items()))
+            properties.update(pid=42 if row["pid_matches"] else 0, native_hwnd=None if "native_hwnd" in errors else handle,
+                              control_type_id=row["control_type_id"])
+            return {"depth":row["depth"],"properties":properties,"property_errors":errors,
+                    "name":{"state":"measured" if row["name_measured"] else "unavailable","text":texts.get(row["name"],"unknown")}}
+        require("properties-rejected", tree["readable"] and tree["complete"] and tree["text_complete"]
+                and tree["readonly_policy"] and not tree["warning_text"] and tree["root_owner_matches"]
+                and tree["nodes"][0]["depth"] == 0 and all(n["depth"] is not None and n["depth"] > 0 for n in tree["nodes"][1:]))
+        rows = [node(row) for row in tree["nodes"]]
+        root = rows[0]
+        return {"root_owner_hwnd":hwnd,"parent_hwnd":0,"uia":{**root["properties"],"property_errors":root["property_errors"],
+            "private_name":root["name"],"body":{"complete":True,"text_complete":True,"input_policy":"no-global-input",
+                "warning_text":False,"rows":rows[1:]}}}
+    try:
+        require("properties-rejected", observation["classified"] is True)
+        dialog = metadata(observation["dialog"],100,50)
+        owned.taskdialog_metadata_contract(dialog,100,42,50,title=TASK_TEXT[0],heading=TASK_TEXT[1],content=TASK_TEXT[2])
+        if observation["sentinel"] is not None:
+            sentinel = metadata(observation["sentinel"],200,0)["uia"]
+            require("properties-rejected", sentinel["pid"] == 42 and sentinel["native_hwnd"] == 200
+                and sentinel["private_name"]["state"] == "measured" and sentinel["private_name"]["text"] == TASK_TEXT[3]
+                and not sentinel["body"]["rows"]
+                and native.passive.root_nonmodal(sentinel,allow_unsupported=True,allow_nonwindow_unknown=True))
+        return True
+    except (Refusal, owned.capability.Refusal):
+        return False
+
+
+def taskdialog_safe_summary(value):
+    source = value.get("source", {})
+    require("source-rejected", type(source) is dict and set(source) == {"commit", "tree"}
+            and all(type(v) is str and re.fullmatch(r"[0-9a-f]{40}", v) for v in source.values()))
+    observations = {key: value.get("observations", {}).get(key) for key in TASK_PHASES}
+    for observation in observations.values():
+        if observation is not None:
+            validate_taskdialog_observation(observation)
+    checks = {key: value.get("checks", {}).get(key) is True for key in sorted(TASK_CHECKS)}
+    hashes = {key: value.get("hashes", {}).get(key) for key in ("script", "python_image")}
+    hashes = {key: v if type(v) is str and re.fullmatch(r"[0-9a-f]{64}", v) else None for key, v in hashes.items()}
+    stage, code = value.get("checkpoint"), value.get("failure_code")
+    stage = stage if type(stage) is str and stage in TASK_STAGES else "preflight"
+    forced = value.get("forced_cleanup") is True
+    passed = (value.get("status") == "passed" and stage == "completed" and code is None and all(checks.values())
+        and all(hashes.values()) and not forced and all(observations.values())
+        and all(taskdialog_projected_contract(o) for o in observations.values())
+        and observations["determinate"]["sentinel"] is None and observations["marquee"]["sentinel"] is None
+        and observations["close-queued"]["sentinel"] is not None)
+    focused = any(n["is_idok_handle"] and n["keyboard_focus"] is True
+        for o in observations.values() if o is not None for n in o["dialog"]["nodes"])
+    return {"schema": TASK_SCHEMA, "source": dict(source), "fixture_only": True, "product": False, "release": False,
+        "native_trust_qualified": False, "global_input_used": False,
+        "status": "passed" if passed else "failed", "checkpoint": stage,
+        "failure_code": None if passed else code if type(code) is str and code in TASK_CODES else "operation-failed",
+        "checks": checks, "hashes": hashes, "observations": observations, "forced_cleanup": forced,
+        "focused_idok_coverage": "observed" if focused else "not-observed",
+        "progress_mode_evidence": "fixture-state-ack", "budget_seconds": 100, "cleanup_reserve_seconds": 15,
+        "read_cap_seconds": 10, "drain_cap_seconds": 5,
+        "activation_manifest_sha256": hashlib.sha256(TASK_MANIFEST).hexdigest()}
+
+
+def validate_taskdialog_summary(value):
+    require("operation-failed", type(value) is dict and value == taskdialog_safe_summary(value)
+        and set(value) == set(taskdialog_safe_summary(value)) and set(value["checks"]) == TASK_CHECKS
+        and all(type(v) is bool for v in value["checks"].values())
+        and all(type(value[k]) is bool for k in ("fixture_only", "product", "release", "native_trust_qualified", "global_input_used", "forced_cleanup"))
+        and set(value["observations"]) == set(TASK_PHASES) and set(value["hashes"]) == {"script", "python_image"}
+        and all(type(value[k]) is int for k in ("budget_seconds", "cleanup_reserve_seconds", "read_cap_seconds", "drain_cap_seconds")))
+    require("properties-rejected", len(json.dumps(value, separators=(",", ":")).encode())+1 <= TASK_CAP)
+    return value
+
+
+def taskdialog_event(stdout, child, offset, expected, deadline):
+    while True:
+        remaining(deadline)
+        require("ready-rejected", child.poll() is None or expected == "completed" and child.poll() == 0)
+        require("ready-rejected", os.fstat(stdout.fileno()).st_size <= 4096)
+        stdout.seek(offset)
+        raw = stdout.readline(4097)
+        if raw.endswith(b"\n"):
+            event = json.loads(raw)
+            require("ready-rejected", type(event) is dict and set(event) == {"phase", "hwnd", "sentinel", "common_controls_v6"}
+                and event["phase"] == expected and event["common_controls_v6"] is True
+                and all(type(event[k]) is int and 0 <= event[k] < 2**64 for k in ("hwnd", "sentinel")))
+            live = expected in TASK_PHASES
+            require("ready-rejected", (event["hwnd"] > 0) == live and (event["sentinel"] > 0) == (expected in {"close-queued", "drained"})
+                    and (not live or event["hwnd"] != event["sentinel"]))
+            remaining(deadline)
+            return event, offset+len(raw)
+        time.sleep(min(0.01, remaining(deadline)))
+
+
+def taskdialog_guard(child, binding, identity, image_proof, script_proof, argv, deadline):
+    import psutil
+
+    user = ctypes.WinDLL("user32", use_last_error=True, winmode=0x800)
+    for key in ("GetAncestor", "GetWindow"):
+        getattr(user, key).argtypes, getattr(user, key).restype = [ctypes.c_void_p, ctypes.c_uint32], ctypes.c_void_p
+    user.GetParent.argtypes, user.GetParent.restype = [ctypes.c_void_p], ctypes.c_void_p
+    user.GetWindowThreadProcessId.argtypes = [ctypes.c_void_p,ctypes.POINTER(ctypes.c_uint32)]
+    user.GetWindowThreadProcessId.restype = ctypes.c_uint32
+    parent = psutil.Process(os.getpid())
+    parent_identity, roots_seen = (parent.create_time(), Path(parent.exe()).resolve()), {}
+    def guard(roots):
+        remaining(deadline)
+        checks = {}
+        native.default_desktop(checks)
+        context = native.desktop_context()
+        session = context.get("session_id")
+        require("security-rejected", all(context.get(k) is True for k in ("session_query_succeeded", "station_available",
+            "station_is_winsta0", "thread_desktop_available", "thread_desktop_is_default"))
+            and session == native.local_process_session(child.pid) == native.local_process_session(os.getpid())
+            and native.local_session_active(session) is True)
+        require("ownership-rejected", native.read_owned_handle(binding["api"], binding["handle"]) == binding["identity"]
+            and native.bind_owned_process(psutil, child, identity[1], image_proof, os.getpid(), parent_identity, checks) == identity
+            and child.poll() is None and psutil.Process(child.pid).cmdline() == list(argv) and psutil.Process(child.pid).children() == [])
+        signatures._bound_file(Path(__file__), script_proof["bytes"], script_proof["sha256"])
+        windows = native.visible_windows(checks)
+        relations = {w: (int(user.GetAncestor(w,3) or 0), int(user.GetWindow(w,4) or 0), int(user.GetParent(w) or 0)) for w in windows}
+        relation_pids = {}
+        for window,related in relations.items():
+            relation_pids[window] = {}
+            for handle in set(related)-{0}:
+                remaining(deadline)
+                owner = ctypes.c_uint32()
+                require("ownership-rejected", user.GetWindowThreadProcessId(handle,ctypes.byref(owner)) != 0 and owner.value > 0)
+                relation_pids[window][handle] = owner.value
+        security = native.security_process_names(psutil, deadline, owner_pids=set(windows.values()))
+        taskdialog_scope(windows, child.pid, roots, relations, security, relation_pids=relation_pids)
+        for window in roots:
+            current = native.gui_target_native_identity(window, child.pid, identity, image_proof, binding, checks)
+            require("ownership-rejected", roots_seen.get(window, current) == current)
+            roots_seen[window] = current
+        native.default_desktop(checks)
+        require("security-rejected", native.desktop_context() == context)
+        remaining(deadline)
+    return guard
+
+
+def taskdialog_cleanup(child, binding, deadline):
+    failed, forced = False, False
+    try:
+        if binding is not None:
+            forced = native.stop_owned_handle(binding, min(5, remaining(deadline)))
+        elif child.poll() is None:
+            child.kill()  # Retained Popen, never newly looked-up PID.
+            forced = True
+        require("cleanup-failed", child.wait(timeout=min(5, remaining(deadline))) == (1 if forced else 0))
+    except Exception:
+        failed = True
+        try:
+            if child.poll() is None:
+                child.kill()
+                forced = True
+            child.wait(timeout=min(5, remaining(deadline)))
+        except Exception:
+            pass
+    finally:
+        try:
+            if child.stdin is not None:
+                child.stdin.close()
+        except Exception:
+            failed = True
+        try:
+            if binding is not None:
+                native.close_owned_handle(binding)
+            remaining(deadline)
+        except Exception:
+            failed = True
+    return forced, not failed
+
+
+def write_taskdialog_summary(destination, report, deadline):
+    def deadline_failure():
+        if time.monotonic() >= deadline and report.get("failure_code") is None:
+            report.update(status="failed", checkpoint="source-after", failure_code="timed-out")
+    deadline_failure()
+    summary = taskdialog_safe_summary(report)
+    if len(json.dumps(summary,separators=(",", ":")).encode())+1 > TASK_CAP:
+        report.update(status="failed", failure_code=report.get("failure_code") or "report-limit", observations={})
+        summary = taskdialog_safe_summary(report)
+    validate_taskdialog_summary(summary)
+    path = destination/"safe-summary.json"
+    with path.open("xb") as handle:
+        raw = (json.dumps(summary, sort_keys=True, separators=(",", ":"))+"\n").encode()
+        handle.write(raw)
+        handle.flush()
+        os.fsync(handle.fileno())
+    require("operation-failed", path.read_bytes() == raw)
+    deadline_failure()
+    if report.get("failure_code") is not None and summary["failure_code"] != report["failure_code"]:
+        summary = validate_taskdialog_summary(taskdialog_safe_summary(report))
+        raw = (json.dumps(summary, sort_keys=True, separators=(",", ":"))+"\n").encode()
+        with path.open("r+b") as handle:
+            handle.write(raw)
+            handle.truncate()
+            handle.flush()
+            os.fsync(handle.fileno())
+        require("operation-failed", path.read_bytes() == raw)
+    print(raw.decode(),end="",flush=True)
+    return summary
+
+
+def execute_taskdialog(commit, tree, output, confirmation):
+    started = TASK_ENTRY_STARTED
+    total_deadline, work_deadline = started+100, started+85
+    source = {"commit": commit, "tree": tree}
+    report = {"source": source, "checks": {}, "hashes": {}, "checkpoint": "preflight", "status": "failed"}
+    taskdialog_safe_summary(report)
+    require("host-rejected", confirmation == TASK_CONFIRM and sys.platform == "win32" and os.name == "nt"
+        and os.environ.get("GITHUB_ACTIONS") == "true" and os.environ.get("RUNNER_OS") == "Windows"
+        and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted" and os.environ.get("GITHUB_RUN_ATTEMPT") == "1"
+        and os.environ.get("GITHUB_SHA") == commit and os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch"
+        and os.environ.get("GITHUB_REF") == "refs/heads/cloud/windows-owned-product-acceptance-20261007"
+        and not any("PFX" in key.upper() or key.upper().startswith("SIGNING_") or key in
+            {"GH_TOKEN", "GITHUB_TOKEN", "COSTFLOW_SOURCE_READ_TOKEN"} for key in os.environ))
+    destination = Path(output)
+    require("host-rejected", destination == Path(os.environ.get("RUNNER_TEMP", ""))/"costflow-taskdialog-capability")
+    remaining(work_deadline)
+    destination.mkdir(exist_ok=False)
+    child = binding = None
+    try:
+        bounded_source_check(commit, tree, work_deadline)
+        report["checks"]["source_bound"] = True
+        cloud_dev.check_python()
+        cloud_dev.check_locks()
+        require("runtime-rejected", importlib.metadata.version("psutil") == RUNTIME["psutil"])
+        base = native.local_image_path(sys._base_executable).resolve(strict=True)
+        site = native.local_image_path(sysconfig.get_path("purelib")).resolve(strict=True)
+        require("runtime-rejected", sys.prefix != sys.base_prefix and site.is_dir() and not native.observer_path_overrides(base))
+        image_proof, script_proof = native.python_image(str(base)), native.python_image(str(Path(__file__).resolve()))
+        require("runtime-rejected", native.python_process(os.getpid())["image"] == image_proof)
+        report["hashes"] = {"script": script_proof["sha256"], "python_image": image_proof["sha256"]}
+        report["checks"]["runtime_locked"] = True
+        argv = (str(base), "-I", "-S", "-B", "-c", BOOTSTRAP, str(site), str(Path(__file__).resolve()), "taskdialog-fixture")
+        report["checkpoint"] = "launch"
+        with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
+            remaining(work_deadline)
+            child = subprocess.Popen(argv, cwd=ROOT, env=native.environment(), stdin=subprocess.PIPE, stdout=stdout, stderr=stderr, shell=False)
+            binding = native.hold_owned_handle(child.pid, base, child, terminate_owned=True)
+            identity = (native.python_process(child.pid)["created"], base)
+            guard = taskdialog_guard(child, binding, identity, image_proof, script_proof, argv, work_deadline)
+            offset, dialog = 0, None
+            report["observations"] = {}
+            def send(command):
+                remaining(work_deadline)
+                child.stdin.write((command+"\n").encode("ascii"))
+                child.stdin.flush()
+                remaining(work_deadline)
+            for phase, command in zip(TASK_PHASES, (None, "marquee", "queue-close"), strict=True):
+                report["checkpoint"] = phase
+                if command:
+                    send(command)
+                phase_deadline = min(work_deadline, time.monotonic()+10)
+                event, offset = taskdialog_event(stdout, child, offset, phase, phase_deadline)
+                require("ownership-rejected", dialog is None or event["hwnd"] == dialog)
+                dialog = event["hwnd"]
+                roots = {w for w in (dialog,event["sentinel"]) if w}
+                guard(roots)
+                report["checks"].update(child_bound=True, common_controls_v6=True)
+                request = {"source": source, "target": {"pid": child.pid, "hwnd": dialog,
+                    "sentinel": event["sentinel"], "creation": binding["identity"]["creation"]}}
+                observation = taskdialog_read_command(argv, request, phase_deadline)
+                report["observations"][phase] = observation
+                guard(roots)
+                require("properties-rejected", observation["classified"] is True
+                        and (observation["sentinel"] is not None) == (phase == "close-queued"))
+                remaining(phase_deadline)
+                report["checks"][{"close-queued":"close_queued_overlap"}.get(phase,phase)] = True
+            report["checkpoint"] = "drain"
+            drain_deadline = min(work_deadline, time.monotonic()+5)
+            send("release-close")
+            event, offset = taskdialog_event(stdout, child, offset, "drained", drain_deadline)
+            require("ownership-rejected", event["sentinel"] == request["target"]["sentinel"])
+            guard({event["sentinel"]})  # Proves the original HWND is absent, not merely close-queued.
+            remaining(drain_deadline)
+            report["checks"]["drained"] = True
+            send("finish")
+            event, offset = taskdialog_event(stdout, child, offset, "completed", min(work_deadline, time.monotonic()+5))
+            child.wait(timeout=remaining(work_deadline))
+            terminal = native.read_owned_handle(binding["api"], binding["handle"], include_image=False)
+            require("cleanup-failed", terminal["exited"] is True and terminal["exit_code"] == child.returncode == 0
+                and (terminal["pid"],terminal["creation"]) == (child.pid,binding["identity"]["creation"])
+                and child.pid not in native.visible_windows({}).values()
+                and os.fstat(stdout.fileno()).st_size == offset and os.fstat(stderr.fileno()).st_size == 0)
+            remaining(work_deadline)
+            report["checks"]["natural_exit"] = True
+    except Exception as error:
+        report["failure_code"] = error.code if isinstance(error, Refusal) else "timed-out" if isinstance(error, subprocess.TimeoutExpired) else "operation-failed"
+    finally:
+        if child is not None:
+            if report.get("failure_code") is None:
+                report["checkpoint"] = "cleanup"
+            report["forced_cleanup"], report["checks"]["cleanup_passed"] = taskdialog_cleanup(child,binding,total_deadline)
+    try:
+        require("cleanup-failed", child is None or report["checks"]["cleanup_passed"] and not report["forced_cleanup"])
+        if report.get("failure_code") is None:
+            report["checkpoint"] = "source-after"
+            complete_source_check(report, commit, tree, total_deadline)
+        remaining(total_deadline)
+    except Exception as error:
+        if report.get("failure_code") is None:
+            report.update(status="failed", failure_code=error.code if isinstance(error, Refusal) else "operation-failed")
+    return write_taskdialog_summary(destination,report,total_deadline)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("prepare-lock", "fixture", "root-check", "run"))
+    parser.add_argument("mode", choices=("prepare-lock", "fixture", "root-check", "run", "run-taskdialog", "taskdialog-fixture", "taskdialog-read"))
     parser.add_argument("--source-commit")
     parser.add_argument("--source-tree")
     parser.add_argument("--output")
@@ -629,16 +1358,24 @@ def main():
     parser.add_argument("--target-hwnd", type=int)
     parser.add_argument("--target-creation", type=int)
     parser.add_argument("--fixture-site")
+    parser.add_argument("--sentinel-hwnd", type=int, default=0)
+    parser.add_argument("--read-budget", type=float, default=10)
     args = parser.parse_args()
     if args.mode == "fixture":
         return fixture()
+    if args.mode == "taskdialog-fixture":
+        return taskdialog_fixture()
+    if args.mode == "taskdialog-read":
+        return taskdialog_reader(args.target_pid, args.target_hwnd, args.sentinel_hwnd, args.target_creation,
+            args.fixture_site, {"commit": args.source_commit, "tree": args.source_tree}, args.read_budget)
     if args.mode == "root-check":
         return root_worker(args.target_pid, args.target_hwnd, args.target_creation, args.fixture_site,
                            {"commit": args.source_commit, "tree": args.source_tree})
     if args.mode == "prepare-lock":
         prepare_lock(args.output)
         return 0
-    result = execute(args.source_commit, args.source_tree, args.output, args.confirm)
+    runner = execute_taskdialog if args.mode == "run-taskdialog" else execute
+    result = runner(args.source_commit, args.source_tree, args.output, args.confirm)
     return 0 if result["status"] == "passed" else 1
 
 

@@ -273,21 +273,37 @@ def progress_root_facts(hwnd, pid, identity, proof, binding, checks, deadline):
     metadata = native.passive.native_window(hwnd, deadline=deadline, collect_body=True, operation_scope="read-only", private_root_text=True,
         private_owner_pid=pid, private_binding_check=lambda:
         native.gui_target_native_identity(hwnd, pid, identity, proof, binding, checks) == before)
+    user = ctypes.WinDLL("user32", use_last_error=True, winmode=0x800)
+    user.GetDlgItem.argtypes, user.GetDlgItem.restype = [wintypes.HWND, ctypes.c_int], wintypes.HWND
+    ok = int(user.GetDlgItem(hwnd, 1) or 0)
+    taskdialog_metadata_contract(metadata, hwnd, pid, ok, title="CostFlow Update", heading="Installing Update",
+                                 content="Updating to version 2.4.7-rc.1, please wait...")
+    user.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    user.GetWindowThreadProcessId.restype = wintypes.DWORD
+    button_pid = wintypes.DWORD()
+    require("target-popup-rejected", user.GetWindowThreadProcessId(ok, ctypes.byref(button_pid)) != 0 and button_pid.value == pid
+            and before == native.gui_target_native_identity(hwnd, pid, identity, proof, binding, checks))
+    return metadata
+
+
+def taskdialog_metadata_contract(metadata, hwnd, pid, ok, *, title, heading, content):
+    """Pure scoped UIA metadata contract, shared with the self-owned fixture.
+
+    This conveys no source, signature, process authority or product permission.
+    Production callers must independently establish those facts before/after it.
+    """
+    require("target-popup-rejected", type(ok) is int and ok > 0)
     uia, body = metadata.get("uia", {}), metadata.get("uia", {}).get("body", {})
     require("target-popup-rejected", "error" not in metadata and "error" not in uia and not uia.get("property_errors")
             and metadata.get("root_owner_hwnd") == hwnd and metadata.get("parent_hwnd") == 0
             and uia.get("pid") == pid and uia.get("native_hwnd") == hwnd and uia.get("control_type_id") == 50032
             and uia.get("window_pattern") is True and type(uia.get("is_modal")) is bool and type(uia.get("is_dialog")) is bool
             and uia.get("private_name", {}).get("state") == "measured"
-            and uia["private_name"].get("text") == "CostFlow Update"
+            and uia["private_name"].get("text") == title
             and body.get("complete") is True and body.get("text_complete") is True
             and body.get("input_policy") == "no-global-input" and body.get("warning_text") is False)
     rows = body.get("rows")
     require("target-popup-rejected", type(rows) is list and 0 < len(rows) <= 64)
-    user = ctypes.WinDLL("user32", use_last_error=True, winmode=0x800)
-    user.GetDlgItem.argtypes, user.GetDlgItem.restype = [wintypes.HWND, ctypes.c_int], wintypes.HWND
-    ok = int(user.GetDlgItem(hwnd, 1) or 0)  # IDOK: Microsoft adds this when both button sets are empty.
-    require("target-popup-rejected", ok > 0)
     names, progress, buttons, titlebars = set(), 0, [], 0
     for row in rows:
         properties, name = row.get("properties", {}), row.get("name", {})
@@ -313,19 +329,13 @@ def progress_root_facts(hwnd, pid, identity, proof, binding, checks, deadline):
         elif kind == 50012:
             progress += 1  # Value/percentage/marquee and geometry intentionally have no static predicate.
         elif kind != 50006:
-            require("target-popup-rejected", text in {"", "CostFlow Update", "Installing Update",
-                "Updating to version 2.4.7-rc.1, please wait..."})
+            require("target-popup-rejected", text in {"", title, heading, content})
             names.add(text)
     require("target-popup-rejected", progress == 1 and buttons == [ok]
-            and {"Installing Update", "Updating to version 2.4.7-rc.1, please wait..."} <= names)
+            and {heading, content} <= names)
     for index, row in enumerate(rows):
         if row["properties"]["control_type_id"] == 50037:
             require("target-popup-rejected", index+1 == len(rows) or rows[index+1].get("depth") == 1)
-    user.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
-    user.GetWindowThreadProcessId.restype = wintypes.DWORD
-    button_pid = wintypes.DWORD()
-    require("target-popup-rejected", user.GetWindowThreadProcessId(ok, ctypes.byref(button_pid)) != 0 and button_pid.value == pid
-            and before == native.gui_target_native_identity(hwnd, pid, identity, proof, binding, checks))
     return metadata
 
 
