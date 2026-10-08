@@ -143,13 +143,15 @@ def _write_partition(path: Path, receipt: dict) -> None:
 
 def _report_file(root: Path, name: str) -> Path:
     relative = Path(name)
-    if (relative.is_absolute() or "\\" in name or not relative.parts
+    if (relative.is_absolute() or relative.drive or ":" in name or "\\" in name or not relative.parts
             or any(part in {".", ".."} or part.startswith(".") for part in relative.parts)
             or relative.as_posix() != name):
         raise ValueError("Unsafe CI report reference")
     path = root / relative
     if any(p.is_symlink() or p.is_junction() for p in (root, path, *path.parents)):
         raise ValueError("Aliased CI report reference")
+    if not path.resolve().is_relative_to(root.resolve()):
+        raise ValueError("CI report reference escapes report root")
     if not path.is_file():
         raise ValueError("Missing CI report reference")
     return path

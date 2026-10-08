@@ -6,6 +6,7 @@ import json
 import subprocess
 import sys
 import zipfile
+from pathlib import Path, PureWindowsPath
 
 import pytest
 
@@ -349,3 +350,38 @@ def test_cli_failure_has_counters_and_no_path_or_parameter_traceback(tmp_path):
     assert str(root) not in result.stdout + result.stderr
     assert "private-parameter" not in result.stdout + result.stderr
     assert result.stderr == "CI report staging failed; nothing is uploaded\n"
+
+
+@pytest.mark.parametrize("name", ["C:outside", "D:outside", "C:", "C:/outside",
+                                  "folder/file:stream", "folder/C:outside"])
+def test_report_reference_rejects_windows_drive_and_colon_syntax(tmp_path, name):
+    # Pure path semantics only: this does not claim a native Windows reproduction.
+    if name in {"C:outside", "D:outside"}:
+        windows = PureWindowsPath(name)
+        assert windows.drive and not windows.is_absolute()
+    with pytest.raises(ValueError, match="Unsafe CI report reference"):
+        report._report_file(tmp_path, name)
+
+
+@pytest.mark.parametrize("name", ["nodeids.txt", "report-references.json",
+                                  "costflow-lane-b/lane-b/shard-01-test.junit.xml"])
+def test_report_reference_keeps_legal_paths_and_bytes(tmp_path, name):
+    path = tmp_path / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"original report bytes")
+    reference = report._report_file(tmp_path, name)
+    assert reference == path and reference.read_bytes() == b"original report bytes"
+    assert reference.resolve().is_relative_to(tmp_path.resolve())
+
+
+def test_report_reference_rejects_resolved_escape(tmp_path, monkeypatch):
+    path = tmp_path / "nodeids.txt"
+    path.write_bytes(b"original report bytes")
+    resolve = Path.resolve
+
+    def escaped(self, *args, **kwargs):
+        return tmp_path.parent / "outside" if self == path else resolve(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "resolve", escaped)
+    with pytest.raises(ValueError, match="escapes report root"):
+        report._report_file(tmp_path, "nodeids.txt")
