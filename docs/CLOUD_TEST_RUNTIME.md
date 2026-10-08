@@ -194,3 +194,61 @@ nonzero exit and SIGKILL, bounded stdout/stderr and deadline, export identity/ha
 tampering, and receipt/report readback before cleanup. It qualifies these output
 boundaries only. The blocked Qt layer does not qualify PG9, original host prepare,
 full71, root11, Windows, production or reusable environment publication.
+
+## Private signed Debian Qt closure — 2026-10-08
+
+The later host-route preparation keeps the earlier DNS failure intact. It uses
+the host's existing TLS/proxy transport only for official `deb.debian.org`
+metadata and package bytes, without copying proxy credentials into containers.
+`sqv --keyring /usr/share/keyrings/debian-archive-keyring.gpg --cleartext`
+verified all three InRelease signatures under its normal policy. The public
+signers are Debian's bookworm automatic/stable and trixie automatic archive keys.
+The authenticated Release SHA256 is
+`c8394efad1f4e1a7440d044a3598dee3266171d189990fb7b8a2331f346a3801`.
+Its date is 2026-07-11; it contains no Valid-Until header. Date and validity
+checks remain enabled. The signed SHA256 and sizes authenticate Packages.xz
+and its decompressed index before any package hash is accepted.
+
+`requirements/cloud-qt-dependencies.json` freezes the actual PG image's dpkg
+status hash, exact 51-package strong dependency closure, versions, official
+source URLs and SHA256. A fully private initial `APT_CONFIG`, lists, cache,
+sources and status resolved zero upgrades/removals and omitted recommendations.
+GL/EGL's Debian vendor dependencies require Mesa/LLVM in this closure. Total
+metadata/package download is48,061,155 bytes, below128 MiB; planned unpack is
+172,465,152 bytes, below256 MiB. Disk headroom must remain at least4 GiB.
+This file is the frozen pre-download plan; its `actual_package_download_started`
+field describes that checkpoint. Actual downloads and failures belong to the
+separate preparation receipt. Historical rejected source downloads are unchanged.
+
+For an independently verified preparation, save this exact plan as
+`<runtime>/qt-dependencies-<stage>/dependency-plan.json` and each authenticated
+package under `cache/archives/<official-basename>.deb`. Preserve the original
+InRelease, signed Release, package index, public-signature output, actual image
+status, resolver config and download receipt. Verify the trust chain and date
+at acquisition time; a saved plan alone does not replace signature verification.
+No host package installation is needed. Run the locked Python with `-I -B`:
+
+```text
+scripts/cloud_dev.py unpack-qt-dependencies --runtime <runtime> --qt-dependencies <runtime>/qt-dependencies-<stage>
+scripts/cloud_dev.py pg9-container --runtime <runtime> --qt-dependencies <runtime>/qt-dependencies-<stage> --output <runtime>/evidence/<new-stage>
+```
+
+Offline unpack has a300-second cap and verifies every original .deb before
+reading its filesystem tar. It rejects traversal/special files, preserves
+ordinary hardlinks, normalizes absolute package links into the private tree,
+and enforces256 MiB of unique regular bytes. It never runs maintainer scripts
+or edits dpkg status. Existing/failed unpack state is preserved and refused.
+The observed tree has170,538,595 unique regular bytes and19 normalized links.
+Before creating the test container, all tree hashes and links are checked again.
+Only `extracted` is added as a read-only `/cf/qt-deps` bind. Qt's parent Python
+uses the explicitly recorded private LD_LIBRARY_PATH. The actual base-image
+status is checked inside the container, and all nine PG tools must work with
+only PATH/LANG/LC_ALL. Original PG fixture environments remain unchanged.
+
+The Qt phase checks ldd for the Core/Gui/Widgets extensions, their three bundled
+Qt libraries and the offscreen plugin before really importing QtWidgets. It
+keeps pytest-qt, conftest, all113 locks and original SQL assertions. Existing
+phase/report/container limits and export-before-cleanup remain in force. A
+successful retained nine-node result would cover those contracts in this
+private compatible userspace only; host prepare/full71/root11, Windows,
+production and reusable environment publication remain separate.

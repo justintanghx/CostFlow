@@ -117,7 +117,8 @@
       "costflow/constants.py",
       "costflow/db.py",
       "costflow/schema.py",
-      "admin_service/backup.sh"
+      "admin_service/backup.sh",
+      "requirements/cloud-qt-dependencies.json"
     ],
     "qt_seconds": 30,
     "stream_limit_bytes": 4194304,

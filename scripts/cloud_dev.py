@@ -8,6 +8,7 @@ import hashlib
 import importlib.metadata
 import json
 import os
+import posixpath
 import re
 import selectors
 import shutil
@@ -862,6 +863,157 @@ def pg9_selected_nodes(phase: str) -> list[str]:
     return [node]
 
 
+def qt_dependency_location(runtime: Path, value: Path) -> Path:
+    root = value.absolute()
+    if (root != root.resolve() or root.is_symlink() or root.parent != runtime
+            or not root.name.startswith("qt-dependencies-") or not root.is_dir()):
+        raise RuntimeError("CF_QT_DEPENDENCY_PATH")
+    return root
+
+
+def qt_dependency_tree(root: Path) -> dict:
+    """Hash a private tree without following links outside it or counting hardlinks twice."""
+    files, inodes, total = {}, {}, 0
+    for path in sorted(root.rglob("*")):
+        relative = path.relative_to(root).as_posix()
+        if path.is_symlink():
+            if not path.resolve().is_relative_to(root):
+                raise RuntimeError("CF_QT_SYMLINK_ESCAPE")
+            files[relative] = {"symlink": os.readlink(path)}
+        elif path.is_file():
+            stat = path.stat()
+            inode = (stat.st_dev, stat.st_ino)
+            if inode in inodes:
+                files[relative] = {"hardlink": inodes[inode]}
+            else:
+                inodes[inode] = relative
+                total += stat.st_size
+                files[relative] = {"bytes": stat.st_size, "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+        elif not path.is_dir():
+            raise RuntimeError("CF_QT_SPECIAL_FILE")
+    return {"files": files, "unique_regular_bytes": total}
+
+
+def unpack_qt_dependencies(value: Path, dependency: Path) -> dict:
+    """Offline unpack of the reviewed signed package closure, with no dpkg installation."""
+    runtime = runtime_location(value)
+    root = qt_dependency_location(runtime, dependency)
+    lock_data = (ROOT / "requirements/cloud-qt-dependencies.json").read_bytes()
+    lock = json.loads(lock_data)
+    if (root / "dependency-plan.json").read_bytes() != lock_data:
+        raise RuntimeError("CF_QT_DEPENDENCY_LOCK")
+    destination = root / "extracted"
+    receipt = root / "unpack-receipt.json"
+    if receipt.exists() or destination.is_symlink() or (destination.exists() and any(destination.iterdir())):
+        raise RuntimeError("CF_QT_UNPACK_EXISTING")
+    if os.geteuid() != 1000 or os.getegid() != 1000:
+        raise RuntimeError("CF_QT_UNPACK_UID")
+    destination.mkdir(mode=0o700, exist_ok=True)
+    record = {"passed": False, "lock_sha256": hashlib.sha256(lock_data).hexdigest(),
+              "host_packages_modified": False, "maintainer_scripts_executed": False,
+              "packages": [], "normalized_absolute_symlinks": []}
+    deadline, total, links = time.monotonic() + 300, 0, []
+
+    def target(name):
+        relative = name.removeprefix("./")
+        if relative.startswith("/") or ".." in Path(relative).parts:
+            raise RuntimeError("CF_QT_ARCHIVE_ESCAPE")
+        path = destination / relative
+        if path.parent.resolve() != path.parent:
+            raise RuntimeError("CF_QT_ARCHIVE_PARENT")
+        return path
+
+    try:
+        if shutil.disk_usage(root).free < lock["bounds"]["minimum_disk_free_bytes"]:
+            raise RuntimeError("CF_QT_UNPACK_DISK")
+        for item in lock["packages"]:
+            archive = root / "cache/archives" / Path(item["filename"]).name
+            if (archive.is_symlink() or archive.stat().st_size != item["bytes"]
+                    or hashlib.sha256(archive.read_bytes()).hexdigest() != item["sha256"]):
+                raise RuntimeError("CF_QT_PACKAGE_HASH")
+            remaining = min(30, deadline - time.monotonic())
+            if remaining <= 0:
+                raise TimeoutError("CF_QT_UNPACK_DEADLINE")
+            with subprocess.Popen(["/usr/bin/timeout", "--kill-after=2s", str(remaining) + "s",
+                    "/usr/bin/dpkg-deb", "--fsys-tarfile", str(archive)], stdout=subprocess.PIPE,
+                    stderr=subprocess.DEVNULL, env={"PATH": "/usr/bin:/bin", "LANG": "C", "LC_ALL": "C"}) as child:
+                try:
+                    with tarfile.open(fileobj=child.stdout, mode="r|") as source:
+                        for member in source:
+                            if time.monotonic() >= deadline:
+                                raise TimeoutError("CF_QT_UNPACK_DEADLINE")
+                            path = target(member.name)
+                            if member.isdir():
+                                path.mkdir(mode=0o755, parents=True, exist_ok=True)
+                            elif member.isfile():
+                                total += member.size
+                                if total > lock["bounds"]["maximum_library_unpacked_bytes"]:
+                                    raise RuntimeError("CF_QT_UNPACK_LIMIT")
+                                path.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+                                with source.extractfile(member) as incoming, path.open("xb") as outgoing:
+                                    shutil.copyfileobj(incoming, outgoing, 65536)
+                                path.chmod(member.mode & 0o555 | 0o400)
+                            elif member.issym() or member.islnk():
+                                links.append((path, member.linkname, member.islnk()))
+                            else:
+                                raise RuntimeError("CF_QT_ARCHIVE_TYPE")
+                    if child.wait(timeout=3) != 0:
+                        raise RuntimeError("CF_QT_UNPACK_PROCESS")
+                finally:
+                    if child.poll() is None:
+                        child.kill()
+                    child.wait(timeout=3)
+        for path, name, hardlink in links:
+            path.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+            if hardlink:
+                original = target(name)
+                if original.is_symlink() or not original.is_file():
+                    raise RuntimeError("CF_QT_HARDLINK_TARGET")
+                os.link(original, path)
+            else:
+                normalized = posixpath.normpath(name.lstrip("/") if name.startswith("/")
+                                                else posixpath.join(path.parent.relative_to(destination).as_posix(), name))
+                if normalized == ".." or normalized.startswith("../"):
+                    raise RuntimeError("CF_QT_SYMLINK_ESCAPE")
+                relative = posixpath.relpath(normalized, path.parent.relative_to(destination).as_posix())
+                path.symlink_to(relative)
+                if name.startswith("/"):
+                    record["normalized_absolute_symlinks"].append({"path": path.relative_to(destination).as_posix(),
+                                                                  "original": name, "private_target": relative})
+        tree = qt_dependency_tree(destination)
+        record.update(tree=tree, packages=[{key: item[key] for key in ("package", "version", "sha256")}
+                                          for item in lock["packages"]], passed=True)
+    except BaseException as error:
+        record.setdefault("failure", {"type": type(error).__name__, "code": str(error)})
+        raise
+    finally:
+        with receipt.open("x") as stream:
+            json.dump(record, stream, indent=2)
+            stream.write("\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+    return record
+
+
+def pg9_qt_dependencies(runtime: Path, dependency: Path) -> tuple[Path, dict]:
+    root = qt_dependency_location(runtime, dependency)
+    lock_data = (ROOT / "requirements/cloud-qt-dependencies.json").read_bytes()
+    lock = json.loads(lock_data)
+    receipt = json.loads((root / "unpack-receipt.json").read_text())
+    tree = root / "extracted"
+    if (tree.is_symlink() or tree.resolve() != tree or receipt.get("passed") is not True
+            or receipt["lock_sha256"] != hashlib.sha256(lock_data).hexdigest()
+            or receipt["packages"] != [{key: item[key] for key in ("package", "version", "sha256")} for item in lock["packages"]]
+            or receipt["tree"]["unique_regular_bytes"] > lock["bounds"]["maximum_library_unpacked_bytes"]
+            or receipt["tree"] != qt_dependency_tree(tree)):
+        raise RuntimeError("CF_PG9_QT_DEPENDENCY_HASH")
+    return tree, {"lock_sha256": receipt["lock_sha256"], "unique_regular_bytes": receipt["tree"]["unique_regular_bytes"],
+                  "package_count": len(receipt["packages"]), "mount": "/cf/qt-deps",
+                  "base_status_sha256": lock.get("base_status", {}).get("sha256"),
+                  "loader_path": "/cf/qt-deps/usr/lib/x86_64-linux-gnu:/cf/qt-deps/lib/x86_64-linux-gnu",
+                  "postgres_child_environment": {"PATH": "/usr/bin:/bin", "LANG": "C", "LC_ALL": "C"}}
+
+
 def export_pg9_reports(output: Path, phase: str, code: int, manifest: dict, selected: list[str]) -> None:
     """Export only bounded fixed reports before this process/container exits."""
     files = {}
@@ -884,6 +1036,32 @@ def export_pg9_reports(output: Path, phase: str, code: int, manifest: dict, sele
              "files": files, "export_complete": True}
     # A newline also separates the frame from pytest's progress line on failures.
     print("\n" + PG9_FRAME_PREFIX + json.dumps(frame, separators=(",", ":")), flush=True)
+
+
+def pg9_qt_check(output: Path, dependencies: dict | None) -> dict:
+    """Inspect the complete retained offscreen Qt path, then really import Widgets."""
+    import PyQt6
+
+    base = Path(PyQt6.__file__).parent
+    targets = [next(base.glob(name + ".*.so")) for name in ("QtCore", "QtGui", "QtWidgets")]
+    targets += [base / "Qt6/lib" / ("libQt6" + name + ".so.6") for name in ("Core", "Gui", "Widgets")]
+    targets += [base / "Qt6/plugins/platforms/libqoffscreen.so"]
+    result = {"loader_path": os.environ.get("LD_LIBRARY_PATH"), "dependencies": dependencies, "ldd": []}
+    try:
+        for target in targets:
+            completed = subprocess.run(["/usr/bin/ldd", str(target)], capture_output=True, text=True,
+                                       timeout=3, check=False)
+            result["ldd"].append({"target": str(target), "exit_code": completed.returncode,
+                                  "output": completed.stdout + completed.stderr})
+            if completed.returncode or "not found" in completed.stdout + completed.stderr:
+                raise RuntimeError("CF_PG9_QT_LOADER")
+        from PyQt6 import QtCore, QtGui, QtWidgets
+
+        result.update(modules=[module.__name__ for module in (QtCore, QtGui, QtWidgets)],
+                      qt_version=QtCore.QT_VERSION_STR, pyqt_version=QtCore.PYQT_VERSION_STR)
+        return result
+    finally:
+        (output / "qt.json").write_text(json.dumps(result, indent=2) + "\n")
 
 
 def pg9_container_side(phase: str, output: Path) -> int:
@@ -915,15 +1093,25 @@ def pg9_container_side(phase: str, output: Path) -> int:
                     "bind_nonce": manifest["nonce"], "source_hashes_checked": len(manifest["sha256"]),
                     "pg_bin": "/usr/lib/postgresql/16/bin", "pg_share": "/usr/share/postgresql/16",
                     "original_host_prepare_qualified": False}
+        if manifest.get("qt_dependencies"):
+            if os.environ.get("LD_LIBRARY_PATH") != manifest["qt_dependencies"]["loader_path"]:
+                raise RuntimeError("CF_PG9_QT_LOADER_PATH")
+            if hashlib.sha256(Path("/var/lib/dpkg/status").read_bytes()).hexdigest() != manifest["qt_dependencies"]["base_status_sha256"]:
+                raise RuntimeError("CF_PG9_QT_BASE_STATUS")
+            identity["qt_dependencies"] = manifest["qt_dependencies"]
+        if phase == "identity":
+            clean = {"PATH": "/usr/bin:/bin", "LANG": "C", "LC_ALL": "C"}
+            identity["postgres_tool_environment"] = clean
+            identity["postgres_tool_versions"] = {}
+            for tool in runtime_definition()["postgres"]["tools"]:
+                version = subprocess.run([identity["pg_bin"] + "/" + tool, "--version"], env=clean,
+                                         capture_output=True, text=True, timeout=2, check=True)
+                identity["postgres_tool_versions"][tool] = version.stdout.strip()
         (output / "identity.json").write_text(json.dumps(identity, indent=2) + "\n")
         if phase == "identity":
             code = 0
         elif phase == "qt":
-            from PyQt6 import QtCore, QtGui, QtWidgets
-
-            qt = {"modules": [module.__name__ for module in (QtCore, QtGui, QtWidgets)],
-                  "qt_version": QtCore.QT_VERSION_STR, "pyqt_version": QtCore.PYQT_VERSION_STR}
-            (output / "qt.json").write_text(json.dumps(qt, indent=2) + "\n")
+            pg9_qt_check(output, manifest.get("qt_dependencies"))
             code = 0
         else:
             import pytest
@@ -1053,7 +1241,7 @@ def collect_pg9_reports(log: Path, output: Path, manifest: dict) -> dict:
     return phases
 
 
-def pg9_container(value: Path, destination: Path) -> dict:
+def pg9_container(value: Path, destination: Path, qt_dependencies: Path | None = None) -> dict:
     """One cached image, exact read-only binds, one real fixture then all PG9."""
     if sys.platform != "linux" or os.geteuid() != 1000 or os.getegid() != 1000:
         raise RuntimeError("CF_PG9_HOST_UID")
@@ -1112,7 +1300,15 @@ def pg9_container(value: Path, destination: Path) -> dict:
                 stream.write(content)
             hashes[relative] = hashlib.sha256(content).hexdigest()
         nonce = uuid4().hex
-        (staged / "source-manifest.json").write_text(json.dumps({"nonce": nonce, "sha256": hashes}, indent=2) + "\n")
+        manifest = {"nonce": nonce, "sha256": hashes}
+        extra_binds, loader_env = [], []
+        if qt_dependencies is not None:
+            private, dependency_identity = pg9_qt_dependencies(runtime, qt_dependencies)
+            extra_binds = [(private, Path(dependency_identity["mount"]))]
+            loader_env = ["LD_LIBRARY_PATH=" + dependency_identity["loader_path"]]
+            manifest["qt_dependencies"] = dependency_identity
+            record["qt_dependencies"] = dependency_identity
+        (staged / "source-manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
         passwd = output / "passwd"
         passwd.write_text("root:x:0:0:root:/root:/bin/sh\ncostflow:x:1000:1000:isolated fixture:/tmp:/bin/sh\n")
         name = "costflow-pg9-" + uuid4().hex
@@ -1120,7 +1316,7 @@ def pg9_container(value: Path, destination: Path) -> dict:
         record["source_sha256"] = hashes
         persist()
         binds = [(staged, Path("/cf/source")), (passwd, Path("/etc/passwd")),
-                 (runtime / "python", runtime / "python"), (runtime / "venv-linked", runtime / "venv-linked")]
+                 (runtime / "python", runtime / "python"), (runtime / "venv-linked", runtime / "venv-linked"), *extra_binds]
         mount_args = []
         for source_file, target in binds:
             if source_file.is_symlink() or not source_file.exists():
@@ -1135,6 +1331,7 @@ def pg9_container(value: Path, destination: Path) -> dict:
             *mount_args, "--workdir", "/cf/source", "--entrypoint", "/usr/bin/timeout", image["Id"],
             "--signal=TERM", "--kill-after=5s", str(bounds["container_seconds"]) + "s", "/usr/bin/env", "-i",
             "PATH=/usr/bin:/bin", "LANG=C", "LC_ALL=C", "PYTHONDONTWRITEBYTECODE=1", "QT_QPA_PLATFORM=offscreen",
+            *loader_env,
             str(runtime / "venv-linked/bin/python"), "-I", "-B", "/cf/source/scripts/cloud_dev.py",
             "pg9-container-entry", "--output", "/tmp/cf-pg9"])
         identifier = identifier.strip()
@@ -1239,6 +1436,10 @@ def main() -> int:
     pg9 = sub.add_parser("pg9-container", help="Retained PG9 in an existing isolated PG16 image; no network")
     pg9.add_argument("--runtime", type=Path, required=True)
     pg9.add_argument("--output", type=Path, required=True)
+    pg9.add_argument("--qt-dependencies", type=Path, help="Verified private Qt package tree; read-only bind")
+    qt_unpack = sub.add_parser("unpack-qt-dependencies", help="Offline private unpack of hash-locked Debian packages")
+    qt_unpack.add_argument("--runtime", type=Path, required=True)
+    qt_unpack.add_argument("--qt-dependencies", type=Path, required=True)
     pg9_side = sub.add_parser("pg9-container-side", help=argparse.SUPPRESS)
     pg9_side.add_argument("--phase", choices=PG9_PHASES, required=True)
     pg9_side.add_argument("--output", type=Path, required=True)
@@ -1273,7 +1474,11 @@ def main() -> int:
         print(json.dumps(test_runtime_smoke(args.runtime, args.component), indent=2))
         return 0
     if args.command == "pg9-container":
-        print(json.dumps(pg9_container(args.runtime, args.output), indent=2))
+        print(json.dumps(pg9_container(args.runtime, args.output, args.qt_dependencies), indent=2))
+        return 0
+    if args.command == "unpack-qt-dependencies":
+        result = unpack_qt_dependencies(args.runtime, args.qt_dependencies)
+        print(json.dumps({key: value for key, value in result.items() if key != "tree"}, indent=2))
         return 0
     if args.command == "pg9-container-side":
         return pg9_container_side(args.phase, args.output)

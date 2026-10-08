@@ -1,8 +1,11 @@
 """Ordinary Unix installation boundaries; network and Docker operations are faked."""
 
+import hashlib
 import io
 import json
+import os
 import signal
+import subprocess
 import sys
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -314,3 +317,99 @@ def test_pg9_reports_are_read_back_before_exact_cleanup_and_first_failure_surviv
     assert receipt["container"]["absent"] is True
     assert calls[-3:] == ["cleanup-identity", "remove", "absence"]
     assert all("collect" not in name for name in calls)
+
+
+@pytest.mark.parametrize("failure", [None, "size", "escape", "hash"])
+def test_private_qt_unpack_real_deb_links_bounds_and_failure_retention(tmp_path, monkeypatch, failure):
+    source = tmp_path / "source"
+    (source / "requirements").mkdir(parents=True)
+    runtime = tmp_path / "CostFlow-cloud-runtime-qt"
+    dependency = runtime / "qt-dependencies-test"
+    archives = dependency / "cache/archives"
+    archives.mkdir(parents=True)
+    package = tmp_path / "package"
+    (package / "DEBIAN").mkdir(parents=True)
+    (package / "DEBIAN").chmod(0o755)
+    (package / "DEBIAN/control").write_text(
+        "Package: controlled-qt\nVersion: 1\nArchitecture: all\nMaintainer: Test <test@example.invalid>\nDescription: controlled fixture\n")
+    (package / "DEBIAN/postinst").write_text("#!/bin/sh\nexit 93\n")
+    (package / "DEBIAN/postinst").chmod(0o755)
+    library = package / "usr/lib"
+    library.mkdir(parents=True)
+    (library / "original").write_bytes(b"controlled-library")
+    os.link(library / "original", library / "hardlink")
+    (library / "symbolic").symlink_to("/usr/lib/original" if failure != "escape" else "../../../../outside")
+    archive = archives / "controlled.deb"
+    subprocess.run(["/usr/bin/dpkg-deb", "--build", str(package), str(archive)],
+                   capture_output=True, check=True, timeout=5)
+    original = archive.read_bytes()
+    lock = {"packages": [{"package": "controlled-qt", "version": "1", "filename": "controlled.deb",
+                           "bytes": len(original), "sha256": hashlib.sha256(original).hexdigest()}],
+            "bounds": {"minimum_disk_free_bytes": 1, "maximum_library_unpacked_bytes": 1 if failure == "size" else 100}}
+    content = json.dumps(lock).encode()
+    (source / "requirements/cloud-qt-dependencies.json").write_bytes(content)
+    (dependency / "dependency-plan.json").write_bytes(content)
+    monkeypatch.setattr(cloud_dev, "ROOT", source)
+    if failure == "hash":
+        archive.write_bytes(b"x" + original[1:])
+    if failure:
+        with pytest.raises(RuntimeError, match="CF_QT_"):
+            cloud_dev.unpack_qt_dependencies(runtime, dependency)
+        receipt = (dependency / "unpack-receipt.json").read_bytes()
+        assert json.loads(receipt)["passed"] is False
+        with pytest.raises(RuntimeError, match="CF_QT_UNPACK_EXISTING"):
+            cloud_dev.unpack_qt_dependencies(runtime, dependency)
+        assert (dependency / "unpack-receipt.json").read_bytes() == receipt
+        assert archive.read_bytes() == (b"x" + original[1:] if failure == "hash" else original)
+        assert not (tmp_path / "outside").exists()
+    else:
+        result = cloud_dev.unpack_qt_dependencies(runtime, dependency)
+        assert result["passed"] is True
+        assert result["tree"]["unique_regular_bytes"] == len(b"controlled-library")
+        assert len(result["normalized_absolute_symlinks"]) == 1
+        extracted, identity = cloud_dev.pg9_qt_dependencies(runtime, dependency)
+        assert (extracted / "usr/lib/symbolic").read_bytes() == b"controlled-library"
+        assert identity["postgres_child_environment"] == {"PATH": "/usr/bin:/bin", "LANG": "C", "LC_ALL": "C"}
+        (extracted / "usr/lib/original").chmod(0o600)
+        (extracted / "usr/lib/original").write_bytes(b"changed")
+        with pytest.raises(RuntimeError, match="CF_PG9_QT_DEPENDENCY_HASH"):
+            cloud_dev.pg9_qt_dependencies(runtime, dependency)
+
+
+def test_qt_dependency_mount_refuses_symlink_and_non_task_child(tmp_path):
+    runtime = tmp_path / "CostFlow-cloud-runtime-qt-path"
+    runtime.mkdir()
+    outside = tmp_path / "qt-dependencies-outside"
+    outside.mkdir()
+    link = runtime / "qt-dependencies-link"
+    link.symlink_to(outside, target_is_directory=True)
+    for path in (outside, link, runtime):
+        with pytest.raises(RuntimeError, match="CF_QT_DEPENDENCY_PATH"):
+            cloud_dev.qt_dependency_location(runtime, path)
+
+
+def test_pg9_identity_checks_real_tool_commands_without_parent_loader_path(tmp_path, monkeypatch, capsys):
+    import pwd
+
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "scripts/ci_native_nodeids.json").write_bytes((cloud_dev.ROOT / "scripts/ci_native_nodeids.json").read_bytes())
+    (tmp_path / "source-manifest.json").write_text('{"nonce":"controlled-run","sha256":{}}')
+    monkeypatch.setattr(pwd, "getpwuid", lambda uid: SimpleNamespace(pw_name="costflow"))
+    monkeypatch.setattr(cloud_dev, "ROOT", tmp_path)
+    monkeypatch.setattr(cloud_dev, "check_python", lambda: None)
+    monkeypatch.setattr(cloud_dev, "check_locks", lambda: None)
+    monkeypatch.setattr(cloud_dev, "check_runtime", lambda: {"locked_packages": 113})
+    tools = ["initdb", "postgres", "psql", "pg_ctl", "pg_dump", "pg_restore", "pg_isready", "createdb", "pg_dumpall"]
+    monkeypatch.setattr(cloud_dev, "runtime_definition", lambda: {"postgres": {"tools": tools}})
+    monkeypatch.setenv("LD_LIBRARY_PATH", "/private/qt-parent-only")
+    calls = []
+    def version(argv, **kwargs):
+        calls.append(argv)
+        assert kwargs["env"] == {"PATH": "/usr/bin:/bin", "LANG": "C", "LC_ALL": "C"}
+        return SimpleNamespace(stdout="PostgreSQL 16.15\n")
+    monkeypatch.setattr(cloud_dev.subprocess, "run", version)
+    assert cloud_dev.pg9_container_side("identity", tmp_path / "identity") == 0
+    assert calls == [["/usr/lib/postgresql/16/bin/" + tool, "--version"] for tool in tools]
+    assert json.loads((tmp_path / "identity/identity.json").read_text())["postgres_tool_environment"] == {
+        "PATH": "/usr/bin:/bin", "LANG": "C", "LC_ALL": "C"}
+    assert "CF_PG9_REPORT_V1" in capsys.readouterr().out
