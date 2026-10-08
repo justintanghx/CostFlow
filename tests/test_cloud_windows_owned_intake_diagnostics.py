@@ -3,7 +3,9 @@
 import copy
 import inspect
 import json
+import os
 import subprocess
+import threading
 import time
 import zipfile
 from datetime import UTC, datetime, timedelta
@@ -507,3 +509,95 @@ def test_apply_cli_clock_precedes_real_preflight_and_uses_one_deadline(
         assert len(timeouts) == 3 and all(0 < value <= 3 for value in timeouts)
         assert timeouts == sorted(timeouts, reverse=True)
         assert len(deadlines) == 1 and 0 < deadlines[0] - before <= 3
+
+
+@pytest.mark.parametrize("unknown", [False, True])
+def test_actual_async_watcher_preserves_fixed_first_refusal_through_cleanup(
+    composed, monkeypatch, tmp_path_factory, capsys, unknown
+):
+    import psutil
+
+    from scripts import release_signing_preflight as signing
+
+    # Keep deliberately rejected files outside the product/tool fixture root,
+    # whose existing lower-byte provider inventories that complete root.
+    inventory = tmp_path_factory.mktemp("owned-watcher-inert")
+    original = inventory / "inert.txt"
+    original.write_text("synthetic data, not product binary")
+    os.link(original, inventory / "hardlink.txt")
+    finished = threading.Event()
+    owned_watcher = threading.local()
+    main = threading.current_thread()
+    original_iter = psutil.process_iter
+    clock = qa.time.monotonic
+    captured = []
+    record = owned.record_failure
+
+    def record_failure(receipt, checkpoint, error):
+        tb = error.__traceback__
+        functions = []
+        while tb is not None:
+            functions.append(tb.tb_frame.f_code.co_name)
+            tb = tb.tb_next
+        captured.append((checkpoint, type(error).__name__, functions))
+        return record(receipt, checkpoint, error)
+
+    class WatcherThread(composed.sim.originals["thread"]):
+        def __init__(self, *, target, **kwargs):
+            def run():
+                owned_watcher.active = True
+                try:
+                    target()  # Actual watcher, catch/projection and existing lock.
+                finally:
+                    finished.set()
+
+            super().__init__(target=run, **kwargs)
+
+    def processes(*args):
+        if getattr(owned_watcher, "active", False):
+            if unknown:
+                raise RuntimeError("PRIVATE path SID credentials")
+            signing.inventory_rows(inventory)  # Real FILE_HARDLINK_REFUSED predicate.
+            pytest.fail("actual inventory predicate unexpectedly accepted")
+        return original_iter(*args)
+
+    def monotonic():
+        caller = inspect.currentframe().f_back
+        if (
+            threading.current_thread() is main
+            and caller.f_code.co_name == "budget"
+            and caller.f_back.f_code.co_name == "guard"
+        ):
+            flow = caller
+            while flow is not None and flow.f_code.co_name != "functional_native_flow":
+                flow = flow.f_back
+            if (
+                flow is not None
+                and flow.f_locals.get("active_install") is not None
+                and not finished.is_set()
+            ):
+                assert finished.wait(1), "owned watcher did not reach its lower process facts"
+        return clock()
+
+    monkeypatch.setattr(qa.threading, "Thread", WatcherThread)
+    monkeypatch.setattr(psutil, "process_iter", processes)
+    monkeypatch.setattr(qa.time, "monotonic", monotonic)
+    monkeypatch.setattr(owned, "record_failure", record_failure)
+    status, summary, _ = composed.run("")
+    assert finished.is_set() and status == 1, captured
+    assert {"watcher", "discover"} <= set(captured[0][2])
+    assert summary["failure"] == {
+        "checkpoint": "candidate_first_install",
+        "failure_code": "operation-failed" if unknown else "FILE_HARDLINK_REFUSED",
+    }
+    assert summary["stages"]["candidate_first_install"] == "blocked"
+    assert summary["stages"]["cleanup"] == "failed"
+    assert qa.check_safe_functional_summary(
+        composed.output / "reports/summary.json",
+        qa.digest(composed.output / "reports/summary.json"),
+        summary["source"],
+    )["safe_public_summary"]
+    assert (
+        "PRIVATE"
+        not in (composed.output / "reports/summary.json").read_text() + capsys.readouterr().out
+    )

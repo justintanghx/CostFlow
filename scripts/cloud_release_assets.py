@@ -27,6 +27,9 @@ import urllib.request
 from pathlib import Path
 from urllib.parse import urlsplit
 
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
 try:
     from scripts import cloud_dev
 except ImportError:

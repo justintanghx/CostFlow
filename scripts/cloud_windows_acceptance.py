@@ -1369,8 +1369,13 @@ def functional_native_flow(context: dict, packed: dict, root: Path, source: dict
             try:
                 budget()
                 discover()
-            except Exception:
-                watcher_failure.append(True)
+            except Exception as exc:
+                if execution_scope == "owned-product":
+                    with lock:
+                        owned.record_failure(failure, phase, exc)
+                        watcher_failure.append({"checkpoint": phase, "failure_code": owned.failure_code(exc)})
+                else:
+                    watcher_failure.append(True)
                 return
             stop.wait(0.05)
 
@@ -1422,6 +1427,8 @@ def functional_native_flow(context: dict, packed: dict, root: Path, source: dict
 
     def guard():
         nonlocal progress_drain_deadline, progress_drained, progress_root
+        if execution_scope == "owned-product" and watcher_failure:
+            raise RuntimeError("Owned descendant watcher failed")
         budget()
         if progress_drain_deadline is not None and not progress_drained and time.monotonic() >= progress_drain_deadline:
             raise RuntimeError("Source-bound progress drain observation deadline exhausted")
@@ -1829,7 +1836,10 @@ def functional_native_flow(context: dict, packed: dict, root: Path, source: dict
         stages["profile_preserved"] = "passed"
     except Exception as exc:
         if execution_scope == "owned-product":
-            owned.record_failure(failure, phase, exc)
+            with lock:
+                owned.record_failure(failure, phase, exc)
+                if failure is not None:
+                    stages[failure["checkpoint"]] = "blocked"
         if type(exc) is UpdaterWindowObserved and execution_scope == "shipping-observation":
             diagnostic["expected_window_observed"] = True
             diagnostic["other_window_guards_passed"] = True
@@ -1854,6 +1864,8 @@ def functional_native_flow(context: dict, packed: dict, root: Path, source: dict
                 cleanup_failure()
         if watcher_failure:
             cleanup_failure()
+            if execution_scope == "owned-product" and failure is not None:
+                stages[failure["checkpoint"]] = "blocked"
         if server is not None:
             try:
                 historical.stop_loopback(server, checks)
