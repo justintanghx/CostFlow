@@ -423,6 +423,15 @@ def prepare(report, *, commands_factory=None, probes=None):
     commands.work_deadline = commands.deadline - CLEANUP_RESERVE_SECONDS
     persisted = False
     stage = 'work'
+    pending = report.with_suffix('.pending')
+    # Match the existing receipt write-ahead guard: an earlier green snapshot
+    # cannot qualify if a late write/deadline/cancellation prevents completion.
+    try:
+        pending.touch(mode=0o600, exist_ok=False)
+    except OSError:
+        failure = Blocked('CF_FINALIZATION_INCOMPLETE')
+        failure.recorded_report = report
+        raise failure from None
 
     def persist_resources():
         # The same failure report is the durable identity record before any
@@ -528,6 +537,13 @@ def prepare(report, *, commands_factory=None, probes=None):
         error = Blocked(record.get('code', 'CF_NATIVE_PROBE'))
         error.recorded_report = report
         raise error
+    try:
+        require(time.monotonic() < commands.deadline, 'CF_PREFLIGHT_TIMEOUT')
+        pending.unlink()
+    except BaseException as error:
+        failure = Blocked(str(error) if isinstance(error, Blocked) else 'CF_FINALIZATION_INCOMPLETE')
+        failure.recorded_report = report
+        raise failure from None
     return record
 
 
@@ -628,12 +644,15 @@ def root_run(output):
 def prepared():
     identity = source()
     path = Path(os.environ['RUNNER_TEMP']).resolve() / 'linux-native-prerequisites.json'
-    require(path.is_file() and not path.is_symlink() and path.stat().st_size <= REPORT_BYTES,
+    pending = path.with_suffix('.pending')
+    require(not pending.exists() and not pending.is_symlink()
+            and path.is_file() and not path.is_symlink() and path.stat().st_size <= REPORT_BYTES,
             'CF_PREFLIGHT_REQUIRED')
     report = json.loads(path.read_text())
     require(report.get('passed') is True and report.get('source') == identity
             and report.get('uid') == os.geteuid() != 0
-            and report.get('cleanup', {}).get('complete') is True, 'CF_PREFLIGHT_REQUIRED')
+            and report.get('cleanup', {}).get('complete') is True
+            and not pending.exists() and not pending.is_symlink(), 'CF_PREFLIGHT_REQUIRED')
     return identity
 
 

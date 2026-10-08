@@ -168,6 +168,7 @@ def test_prepare_failures_always_keep_false_result_and_cleanup_evidence(tmp_path
         assert native.prepare(report, commands_factory=factory, probes=probe)['passed']
     result = json.loads(report.read_text())
     assert result['passed'] is (not probe_fails and not cleanup_fails)
+    assert report.with_suffix('.pending').exists() is (probe_fails or cleanup_fails)
     assert result['cleanup']['complete'] is (not cleanup_fails)
     assert cleaned and 'private-' not in report.read_text()
     if probe_fails and cleanup_fails:
@@ -213,13 +214,18 @@ def test_native_three_slices_preserve_union_and_fail_closed_without_execution(tm
     monkeypatch.setattr(pg_double, 'cleanup_owned', cleanup)
     manifest = native.groups()
     roots = sorted(manifest['root4'] + manifest['filesystem7'])
-    selected = sorted(node for nodes in manifest.values() for node in nodes)
+    extra = ('tests/test_ci_native_prerequisites.py::'
+             'test_exact_native_manifest_preserves_all_71_nodes_and_nonroot_groups')
+    mandatory = [node for nodes in manifest.values() for node in nodes]
+    assert extra not in mandatory and len(mandatory) == 71
+    selected = sorted([*mandatory, extra])
     calls, executed = [], []
     def execute(command, repo, **kwargs):
         calls.append((command, kwargs))
         if command == ['controlled-root-entrypoint']:
             assert kwargs == {'timeout': 135, 'env': native.clean_env()}
             nodes = roots
+            assert extra not in nodes
             if failure == 'receipt':
                 raise RuntimeError('private-root-input')
             (tmp_path / 'root-execution.json').write_text(json.dumps({
@@ -234,10 +240,12 @@ def test_native_three_slices_preserve_union_and_fail_closed_without_execution(tm
             assert not set(nodes) & set(roots)
             if command[0] == '/usr/bin/timeout':
                 assert nodes == manifest['other_device1'] and '-n' not in command
+                assert extra not in nodes
                 if failure == 'timeout':
                     raise subprocess.TimeoutExpired(command, 135, output='private-timeout')
             else:
                 assert '-n' in command
+                assert extra in nodes
             junit = Path(next(arg.split('=', 1)[1] for arg in command if arg.startswith('--junitxml=')))
         executed.extend(nodes)
         suite = ET.Element('testsuite', tests=str(len(nodes)), failures='0', errors='0', skipped='0')
@@ -252,7 +260,8 @@ def test_native_three_slices_preserve_union_and_fail_closed_without_execution(tm
     assert result['exit_code'] == (0 if failure is None else 2)
     assert 'private-' not in ''.join(result['stderr'])
     if failure is None:
-        assert len(calls) == 3 and set(executed) == set(selected) and len(executed) == 71
+        assert len(calls) == 3 and set(executed) == set(selected)
+        assert len(executed) == len(set(executed)) == 72 and executed.count(extra) == 1
         combined = tmp_path / 'combined.xml'
         lanes._merge_junit_reports(result['junits'], combined)
         assert all(lanes.junit_coverage_checks(combined, selected, subtests_passed=0).values())
@@ -761,3 +770,71 @@ def test_native_module_has_exact_linux_owner_and_no_windows_collection_or_skip(r
     assert len(root) == len(set(root)) == 11
     assert set(root) <= set(nodes)
     assert all(partition.node_platform(node, 'a') == 'linux' for node in nodes)
+
+
+@pytest.mark.parametrize('timing', ['replace_then_deadline', 'late_sigterm_rewrite_denied'])
+def test_prepared_refuses_green_snapshot_after_finalization_failure(tmp_path, timing):
+    # Exactly two failure timings; ordinary bytes and real cancellation handlers.
+    # Neither the retained full cleanup proof nor the green JSON is overwritten.
+    code = r'''
+        import json, os, signal, sys, time
+        from pathlib import Path
+        from scripts import ci_native_prerequisites as native
+        root, timing = Path(sys.argv[2]), sys.argv[3]
+        assert os.geteuid() != 0
+        os.environ['RUNNER_TEMP'] = str(root)
+        identity = {'commit': 'a' * 40, 'tree': 'b' * 40, 'attempt': 1}
+        native.source = lambda: identity
+        native.host_checks = lambda: {'uid': os.geteuid(), 'gid': os.getegid()}
+        report = root / 'linux-native-prerequisites.json'
+        monotonic, original_replace, original_write = time.monotonic, Path.replace, native.write_report
+        expired, commands, writes = [], [], []
+        time.monotonic = lambda: expired[0] if expired else monotonic()
+        def replace(path, target):
+            result = original_replace(path, target)
+            if Path(target) == report and timing == 'replace_then_deadline':
+                expired.append(commands[0].deadline + .01)
+            return result
+        def write(path, record, **kwargs):
+            result = original_write(path, record, **kwargs)
+            writes.append(path.read_bytes())
+            if timing == 'late_sigterm_rewrite_denied' and not expired:
+                expired.append(kwargs['deadline'] + .01)
+                os.kill(os.getpid(), signal.SIGTERM)
+                os.kill(os.getpid(), signal.SIGTERM)
+                assert signal.SIGTERM in signal.sigpending()
+            return result
+        Path.replace, native.write_report = replace, write
+        def probe(value):
+            commands.append(value)
+            return {'controlled_bytes_only': True}
+        prepare = native.prepare
+        native.prepare = lambda path: prepare(path, probes=probe)
+        sys.argv = ['native', '--prepare', '--output', str(report)]
+        assert native.main() == 2
+        green = report.read_bytes()
+        saved = json.loads(green)
+        assert saved['passed'] is True and saved['source'] == identity
+        assert saved['cleanup']['complete'] and saved['cleanup']['resources']['task']['absent']
+        assert not Path(saved['cleanup']['resources']['task']['path']).exists()
+        assert report.with_suffix('.pending').is_file()
+        try:
+            native.prepared()
+        except native.Blocked as error:
+            assert str(error) == 'CF_PREFLIGHT_REQUIRED'
+        else:
+            raise AssertionError('unfinished green snapshot qualified')
+        assert report.read_bytes() == green
+        if timing == 'late_sigterm_rewrite_denied':
+            assert len(writes) == 1 and writes[0] == green
+        print(json.dumps({'timing': timing, 'prepare_exit_code': 2, 'snapshot_passed': True,
+                          'cleanup_evidence_preserved': True, 'pending_marker': True,
+                          'prepared_rejected': True, 'native_executed': False}))
+    '''
+    completed = subprocess.run([sys.executable, '-I', '-B', '-c',
+                                'import sys;sys.path.insert(0,sys.argv[1]);\n' + textwrap.dedent(code),
+                                str(native.ROOT), str(tmp_path), timing],
+                               env=native.clean_env(), capture_output=True, text=True, timeout=5)
+    assert completed.returncode == 0, completed.stderr
+    assert ('CF_REPORT_TIMEOUT' if timing == 'replace_then_deadline' else 'CF_CANCELLED') in completed.stderr
+    print(completed.stdout.strip())
