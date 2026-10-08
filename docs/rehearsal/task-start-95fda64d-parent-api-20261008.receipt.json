@@ -1,0 +1,123 @@
+{
+  "schema": "costflow.task_start_evidence.v1",
+  "parent_api_task_creation_and_continuation": "observed: parent-delegated task initialization and subsequent parent-issued continuation; no end-user command paste required",
+  "export": {
+    "receipt": "derived non-secret summary, not a byte-identical copy of the task-local receipt",
+    "omitted_metadata": [
+      "environment identifier",
+      "thread identifier",
+      "execution permission bindings"
+    ],
+    "raw_log": "byte-identical to original task-local protocol.log; no redaction",
+    "original_task_material": "preserved unchanged in the originating task; not all task files are exported",
+    "raw_log_sha256": "769241313652320b0db9ab2c313b1d1161e2ea2012160c79350fba1f3f35e0b5"
+  },
+  "start_definition": {
+    "commit_as_supplied": "6cdc60dd7c90bd8f7f88c8952d311102d6dd5f5a",
+    "sha256_as_supplied": "f413b15c6c55f0fef7d8a074255917b8f857814234b0009d6d59490b9fb64b61",
+    "independently_fetched": false,
+    "delivery": "complete fixed protocol supplied in parent task prompt"
+  },
+  "protocol_executions": 1,
+  "as_found": "dedicated_paths_absent",
+  "exit_code": 0,
+  "result": "passed",
+  "mode": "initialized_in_task",
+  "started_utc": "2026-10-08T02:26:12Z",
+  "finished_utc": "2026-10-08T02:27:01Z",
+  "elapsed_seconds": 49,
+  "installer": {
+    "commit": "74ba3e166dfc19c18bacaf181fc160ddd8bbb912",
+    "path": "docs/cloud-environment/validated-95fda64d-20261005/Install.sh",
+    "sha256": "14b74e11dc39b66305f2563fef3159d27b3d92fc67bbf5e2a4b4943aa1ac42e6",
+    "hash_verified_by_protocol": true,
+    "source_modified": false
+  },
+  "helper": {
+    "commit": "ce15e7364e4fd615b47489dc493a2904af02d3f9",
+    "tree": "88ca2d9e34e58d925407146f7457c4a6c685a3ce",
+    "sha256": "b824b9f5a67e688dff2fce663e396f250dddeb7c3c1ea67916583f10bc5b5b1d",
+    "hash_verified_by_protocol": true,
+    "status": "passed",
+    "report": {
+      "status": "passed",
+      "mode": "verify",
+      "source": {
+        "checkout": "/workspace/CostFlow-Recovery-task-95fda64d",
+        "commit": "95fda64de9e06ddd31be23edcf09319dee42740a",
+        "tree": "b95947a2c40e6131159b4c882e0fb7982ac72009",
+        "branch": "detached",
+        "git_status": "",
+        "lock_sha256": {
+          "requirements/cloud-locks.json": "0cdf6ccf7022ca3345ab4d28c58c3aac7596ae4ec41f69bfc7c65c3523475f01",
+          "requirements/cloud-build.lock": "bf8824b83da90e76b9bd4854d756d08ba3e85f934ffe13ca9ae529e83d500002",
+          "requirements/cloud-dev.lock": "f9b3e560dcd1f62a1ddde8c8f61447a1dd33944b3c9725b8a3e249fa19163477"
+        }
+      },
+      "runtime": {
+        "python_version": "3.13.7",
+        "prefix": "/workspace/CostFlow-Recovery-venv-95fda64d",
+        "executable": "/workspace/CostFlow-Recovery-venv-95fda64d/bin/python",
+        "active_locked_requirements": 113,
+        "lock_mismatches": 0,
+        "optional_tencent_sdk_in_application_venv": false,
+        "pip_check": "passed",
+        "dependencies_installed": false
+      }
+    }
+  },
+  "doctor": {
+    "result": "success",
+    "exit_code": 0,
+    "evidence": "final protocol passed line reached after explicit doctor command guarded by fail DoctorFailed",
+    "report": {
+      "python": "3.13.7",
+      "platform": "linux",
+      "required_python": "3.13.7",
+      "lock_sha256": {
+        "cloud-build.lock": "bf8824b83da90e76b9bd4854d756d08ba3e85f934ffe13ca9ae529e83d500002",
+        "cloud-dev.lock": "f9b3e560dcd1f62a1ddde8c8f61447a1dd33944b3c9725b8a3e249fa19163477"
+      },
+      "source_content_sha256": "f8adf73564e876160d9cf08ea9c8626cd834009d0f0a1506e57167388d4497fd",
+      "source_file_count": 2213,
+      "scripts_sha256": {
+        "cloud_dev.py": "5eb10d026aaf1ee1aa85416834092f3bc3ef7718a88b81e65e86bbf1bd7bb964",
+        "cloud_workload.py": "128c876441ef4652543db352c9bc0dcb58c0fc35785da5be8f57e81d464e0bd5"
+      },
+      "head": "95fda64de9e06ddd31be23edcf09319dee42740a",
+      "tree": "b95947a2c40e6131159b4c882e0fb7982ac72009",
+      "dirty": false,
+      "packages": {
+        "psycopg": "3.2.3",
+        "psycopg-pool": "3.3.3",
+        "fastapi": "0.115.6",
+        "starlette": "0.41.3",
+        "anyio": "4.15.1",
+        "pytest": "9.1.1"
+      },
+      "release_qualified": false,
+      "runtime": {
+        "active_locked_requirements": 113,
+        "lock_mismatches": 0,
+        "optional_tencent_sdk_in_application_venv": false,
+        "pip_check": "passed"
+      }
+    }
+  },
+  "platform": {
+    "automatic_install_execution": "unknown",
+    "automatic_start_injection": "unknown",
+    "published_filesystem_inheritance": "unknown",
+    "reusable_environment_updated": "unknown",
+    "independent_platform_evidence": false
+  },
+  "startup_scope": "Task-local old fixed-source preparation only; no product tests, source edits, Actions, signing or production operations.",
+  "documentation_scope": {
+    "branch": "docs/cloud-construction-handoff-20261006",
+    "base_commit": "b338830dcac5251abc16ce6ba63019e1594f3514",
+    "workflow_files_reviewed": 18,
+    "push_trigger_result": "all push branch filters exclude the docs branch; other events require a separate event; no dispatch or pull request requested",
+    "startup_not_reexecuted": true,
+    "latest_product_acceptance": "not established"
+  }
+}

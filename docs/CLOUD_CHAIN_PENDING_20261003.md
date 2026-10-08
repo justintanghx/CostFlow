@@ -4,6 +4,44 @@
 
 ## Current terminal — 2026-10-08
 
+### Parent API task creation and continuation — fixed Start evidence
+
+Parent API direct task creation and continuation were observed: the parent
+supplied the complete reviewed fixed Start protocol, the delegated cloud task
+executed it automatically once, and the parent subsequently continued that task
+for this documentation-only evidence closeout. No end-user command paste was
+required. The three dedicated paths were absent at initial observation; resource
+preflight passed. The complete fixed protocol took **49 seconds**, exited **0**,
+and reported `initialized_in_task`; standalone helper `status: passed` and doctor
+success were observed. Python **3.13.7**, **113 active locked requirements**, zero
+lock mismatches, pip check and optional Tencent SDK isolation passed.
+
+This preparation binds clean detached application commit
+`95fda64de9e06ddd31be23edcf09319dee42740a`, tree
+`b95947a2c40e6131159b4c882e0fb7982ac72009`. The
+[derived safe receipt](rehearsal/task-start-95fda64d-parent-api-20261008.receipt.json)
+retains exact installer/helper/source/lock hashes and runtime reports. It omits
+task, thread and execution-permission identifiers and is **not** a byte-identical
+copy of the task-local receipt. The
+[original protocol log](rehearsal/task-start-95fda64d-parent-api-20261008.log) is
+byte-identical, SHA256
+`769241313652320b0db9ab2c313b1d1161e2ea2012160c79350fba1f3f35e0b5`;
+the [checksum file](rehearsal/task-start-95fda64d-parent-api-20261008.sha256) binds
+both exports. Originals remain preserved in the originating task. Safety review
+found no secret, credential, login/permission-binding metadata or unrelated
+process information in the exported materials.
+
+**This was task-active initialization of the old fixed source.** Platform
+automatic Install execution or Start injection, published-environment filesystem
+inheritance and reusable-environment updates remain **unknown**. It does not
+qualify the latest product candidate, Windows, signing, restore, staging, full
+cloud-chain or production acceptance; the current rebuild-source gaps below
+remain intact. The documentation closeout did not rerun Start, installation or
+product tests. It extends the existing docs branch from `b338830d`; review of all
+18 workflow definitions confirms their push filters exclude this docs branch.
+No workflow, environment setting, product candidate or operational authority was
+changed, and no Actions dispatch or pull request was requested.
+
 <a id="complete-dump-integration-follow-up"></a>
 
 ### Complete-dump rc integration — offline software preparation
