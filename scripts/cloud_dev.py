@@ -8,13 +8,18 @@ import importlib.metadata
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
+import time
 import venv
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from urllib.parse import urlsplit
+from urllib.request import urlopen
+from uuid import uuid4
 
 ROOT = Path(__file__).resolve().parents[1]
 LOCK = ROOT / "requirements/cloud-dev.lock"
@@ -460,6 +465,341 @@ def prepare_signing_policy(expected_commit: str, expected_tree: str) -> dict:
     return policy
 
 
+def runtime_definition() -> dict:
+    """Reviewed public artifacts for a separate ordinary-user Linux runtime."""
+    definition = json.loads((ROOT / "requirements/cloud-test-runtime.json").read_text())
+    if (definition["schema"] != "costflow.cloud_test_runtime.v1"
+            or definition["platform"] != "linux/amd64"
+            or any(re.fullmatch(r"[a-z/]+@sha256:[0-9a-f]{64}", definition[key]["reference"]) is None
+                   for key in ("python", "postgres", "abi"))
+            or definition["pwsh"]["url"] != "https://github.com/PowerShell/PowerShell/releases/download/"
+            f"v{definition['pwsh']['version']}/powershell-{definition['pwsh']['version']}-linux-x64.tar.gz"
+            or re.fullmatch(r"[0-9a-f]{64}", definition["pwsh"]["sha256"]) is None):
+        raise RuntimeError("Cloud test runtime artifact definition rejected")
+    compressed = sum(definition[key]["compressed_bytes"] for key in ("python", "postgres", "abi"))
+    if compressed + definition["pwsh"]["bytes"] > definition["bounds"]["maximum_download_bytes"]:
+        raise RuntimeError("Cloud test runtime download budget exceeded")
+    return definition
+
+
+def runtime_location(value: Path) -> Path:
+    """Refuse symlinks, application checkouts and active interpreter locations."""
+    path = value.absolute()
+    prefix = Path(sys.prefix).resolve()
+    if (path != path.resolve() or any(item.is_symlink() for item in (path, *path.parents))
+            or path in (ROOT, prefix) or ROOT in path.parents or prefix in path.parents
+            or path in ROOT.parents
+            or (path in prefix.parents and prefix not in (path / "python", path / "venv-linked"))
+            or not path.name.startswith("CostFlow-cloud-runtime-")):
+        raise RuntimeError("Cloud test runtime requires an independent literal task directory")
+    return path
+
+
+def prepare_test_runtime(value: Path, component: str) -> dict:
+    """Install one pinned component once; failures/partial state are never retried."""
+    if sys.platform != "linux" or os.geteuid() == 0:
+        raise RuntimeError("Cloud test runtime requires ordinary Linux identity")
+    definition = runtime_definition()
+    runtime = runtime_location(value)
+    runtime.mkdir(mode=0o700, exist_ok=True)
+    if runtime.stat().st_uid != os.geteuid() or runtime.stat().st_mode & 0o077:
+        raise RuntimeError("Cloud test runtime ownership/mode mismatch")
+    if shutil.disk_usage(runtime).free < definition["bounds"]["minimum_free_bytes"]:
+        raise RuntimeError("Cloud test runtime disk headroom insufficient")
+    evidence = runtime / "evidence"
+    if evidence.is_symlink():
+        raise RuntimeError("Cloud test runtime evidence symlink refused")
+    evidence.mkdir(mode=0o700, exist_ok=True)
+    report = evidence / f"install-{component}.json"
+    if report.exists() or report.is_symlink():
+        raise RuntimeError("Cloud test runtime attempt already recorded; preserve and inspect it")
+    record = {"schema": "costflow.cloud_test_runtime_install.v1", "component": component,
+              "uid": os.geteuid(), "runtime": str(runtime), "passed": False,
+              "definition_sha256": hashlib.sha256(
+                  (ROOT / "requirements/cloud-test-runtime.json").read_bytes()).hexdigest(),
+              "stages": [], "container": {"state": "not_created"},
+              "production_used": False, "original_host_prepare_qualified": False}
+
+    def persist():
+        report.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+
+    def command(stage, argv, timeout=30):
+        entry = {"stage": stage, "complete": False}
+        record["stages"].append(entry)
+        persist()
+        # No inherited Python, credential, signing, Docker or package configuration.
+        environment = {"PATH": "/usr/local/bin:/usr/bin:/bin", "LANG": "C", "LC_ALL": "C",
+                       "PYTHONDONTWRITEBYTECODE": "1"}
+        if component == "dependencies":
+            # Preserve the platform's existing transport settings verbatim;
+            # never substitute a proxy, index, credentials or Python settings.
+            for key in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
+                        "http_proxy", "https_proxy", "all_proxy", "no_proxy"):
+                if key in os.environ:
+                    environment[key] = os.environ[key]
+        if component == "pwsh":
+            for category in ("CACHE", "CONFIG", "DATA"):
+                directory = runtime / ("pwsh-" + category.lower())
+                directory.mkdir(mode=0o700, exist_ok=True)
+                environment[f"XDG_{category}_HOME"] = str(directory)
+        output = evidence / f"{component}-{stage}.log"
+        start = time.monotonic()
+        with output.open("xb") as stream:
+            result = subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=stream,
+                                    stderr=subprocess.STDOUT, env=environment, timeout=timeout,
+                                    check=False)
+        entry.update(returncode=result.returncode, seconds=round(time.monotonic() - start, 3),
+                     complete=True, log_bytes=output.stat().st_size)
+        persist()
+        if output.stat().st_size > 1024 * 1024 or result.returncode:
+            raise RuntimeError(f"Cloud test runtime stage failed: {stage}")
+        return output.read_text(encoding="utf-8")
+
+    persist()
+    try:
+        if component == "pwsh":
+            item = definition[component]
+            archive, destination = runtime / "powershell.tar.gz", runtime / "pwsh"
+            if archive.exists() or destination.exists():
+                raise RuntimeError("Cloud test runtime artifact path already exists")
+            digest, count = hashlib.sha256(), 0
+            deadline = time.monotonic() + definition["bounds"]["download_timeout_seconds"]
+            # Official source denial terminates this attempt; no mirror/fallback.
+            with urlopen(item["url"], timeout=definition["bounds"]["download_timeout_seconds"]) as source:
+                with archive.open("xb") as output:
+                    while chunk := source.read(1024 * 1024):
+                        if time.monotonic() >= deadline:
+                            raise RuntimeError("PowerShell total download deadline exceeded")
+                        count += len(chunk)
+                        if count > item["bytes"]:
+                            raise RuntimeError("PowerShell download size exceeded")
+                        digest.update(chunk)
+                        output.write(chunk)
+            if count != item["bytes"] or digest.hexdigest() != item["sha256"]:
+                raise RuntimeError("PowerShell download identity mismatch")
+            record["archive"] = {"bytes": count, "sha256": digest.hexdigest(), "url": item["url"]}
+            persist()
+            destination.mkdir(mode=0o700)
+            with tarfile.open(archive) as source:
+                source.extractall(destination, filter="data")
+            # Microsoft's archive has no executable bit; installation grants
+            # only its owner execution, never system/user/group permissions.
+            (destination / "pwsh").chmod(0o700)
+            command("version", [str(destination / "pwsh"), "-NoLogo", "-NoProfile",
+                                "-NonInteractive", "-Command", "$PSVersionTable.PSVersion.ToString()"])
+        elif component == "dependencies":
+            command("setup", [str(runtime / "python/bin/python3.13"), "-I", "-B", str(ROOT / "scripts/cloud_dev.py"),
+                              "setup", "--symlinks", "--venv", str(runtime / "venv-linked")],
+                    definition["bounds"]["setup_timeout_seconds"])
+        else:
+            item = definition[component]
+            config = runtime / "docker-config"
+            if config.is_symlink():
+                raise RuntimeError("Cloud test runtime Docker configuration symlink refused")
+            config.mkdir(mode=0o700, exist_ok=True)
+            if any(config.iterdir()):
+                raise RuntimeError("Cloud test runtime Docker configuration must be empty")
+            docker = ["docker", "--host", "unix:///var/run/docker.sock", "--config", str(config)]
+            command("pull", [*docker, "pull", "--platform", definition["platform"], item["reference"]],
+                    definition["bounds"]["pull_timeout_seconds"])
+            image = json.loads(command("image", [*docker, "image", "inspect", item["reference"]]))[0]
+            if (image["Os"] != "linux" or image["Architecture"] != "amd64"
+                    or item["reference"] not in image["RepoDigests"]):
+                raise RuntimeError("Cloud test runtime image identity mismatch")
+            record["image"] = {key: image[key] for key in ("Id", "Os", "Architecture", "RepoDigests", "Size")}
+            persist()
+            if component == "python":
+                name, nonce = "costflow-runtime-" + uuid4().hex, uuid4().hex
+                record["container"] = {"state": "planned", "name": name, "nonce": nonce,
+                                       "image_id": image["Id"]}
+                persist()
+                identifier = command("create", [*docker, "create", "--name", name,
+                    "--label", "costflow.runtime=" + nonce, "--network", "none", "--user", "1000:1000",
+                    "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+                    "--cpus", str(definition["bounds"]["cpus"]), "--memory", str(definition["bounds"]["memory_bytes"]),
+                    "--pids-limit", str(definition["bounds"]["pids"]), "--entrypoint", "/bin/true", image["Id"]]).strip()
+                record["container"].update(state="created", id=identifier)
+                persist()
+                try:
+                    destination = runtime / component
+                    if destination.exists() or destination.is_symlink():
+                        raise RuntimeError("Cloud test runtime destination already exists")
+                    destination.mkdir(mode=0o700)
+                    command("copy", [*docker, "cp", identifier + ":/usr/local/.", str(destination)], 90)
+                    version = command("version", [str(destination / "bin/python3.13"), "-I", "-B", "--version"])
+                    if version.strip() != "Python " + item["version"]:
+                        raise RuntimeError("Cloud test runtime Python version mismatch")
+                except BaseException as error:
+                    record.setdefault("failure", {"type": type(error).__name__, "message": str(error)})
+                    raise
+                finally:
+                    identity = json.loads(command("container-identity", [*docker, "inspect", identifier]))[0]
+                    if (identity["Id"] != identifier or identity["Image"] != image["Id"]
+                            or identity["Name"] != "/" + name
+                            or identity["Config"]["Labels"].get("costflow.runtime") != nonce
+                            or identity["Config"]["User"] != "1000:1000"):
+                        raise RuntimeError("Cloud test runtime container cleanup identity mismatch")
+                    command("remove", [*docker, "rm", identifier])
+                    remaining = command("absence", [*docker, "ps", "-a", "--no-trunc", "--format", "{{.ID}}",
+                                                     "--filter", "id=" + identifier]).strip()
+                    if remaining:
+                        raise RuntimeError("Cloud test runtime container absence unproved")
+                    record["container"]["absent"] = True
+                    persist()
+        record["passed"] = True
+    except BaseException as error:
+        record.setdefault("failure", {"type": type(error).__name__, "message": str(error)})
+        raise
+    finally:
+        persist()
+    return record
+
+
+def test_runtime_smoke(value: Path, component: str) -> dict:
+    """Functional evidence for isolated software, never original native qualification."""
+    if sys.platform != "linux" or os.geteuid() == 0:
+        raise RuntimeError("Cloud runtime smoke requires ordinary Linux identity")
+    runtime, definition = runtime_location(value), runtime_definition()
+    output = runtime / "evidence" / f"smoke-{component}.json"
+    if (runtime.is_symlink() or (runtime / "evidence").is_symlink()
+            or runtime.stat().st_uid != os.geteuid() or runtime.stat().st_mode & 0o077):
+        raise RuntimeError("Cloud runtime smoke ownership/mode mismatch")
+    if output.exists() or output.is_symlink():
+        raise RuntimeError("Cloud runtime smoke already recorded; preserve first result")
+    record = {"component": component, "passed": False, "uid": os.geteuid(),
+              "original_host_prepare_qualified": False, "native_nodes_qualified": False,
+              "container": {"state": "not_created"}}
+    environment = {"PATH": "/usr/local/bin:/usr/bin:/bin", "LANG": "C", "LC_ALL": "C",
+                   "PYTHONDONTWRITEBYTECODE": "1"}
+
+    def persist():
+        output.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+
+    def run(stage, argv, timeout=30):
+        log = output.with_name(f"smoke-{component}-{stage}.log")
+        with log.open("xb") as stream:
+            result = subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=stream,
+                stderr=subprocess.STDOUT, env=environment, timeout=timeout, check=False)
+        if result.returncode or log.stat().st_size > 1024 * 1024:
+            raise RuntimeError(f"Cloud runtime smoke failed: {stage} ({result.returncode})")
+        return log.read_text()
+
+    persist()
+    try:
+        if component == "python":
+            code = (
+                "import os,fcntl,signal,json,sys; assert sys.version_info[:3]==(3,13,7); "
+                "fd=os.memfd_create('costflow-runtime',os.MFD_ALLOW_SEALING); "
+                "os.write(fd,b'owned'); "
+                "seals=fcntl.F_SEAL_SEAL|fcntl.F_SEAL_SHRINK|fcntl.F_SEAL_GROW|fcntl.F_SEAL_WRITE; "
+                "fcntl.fcntl(fd,fcntl.F_ADD_SEALS,seals); "
+                "assert fcntl.fcntl(fd,fcntl.F_GET_SEALS)==seals; "
+                "os.lseek(fd,0,0); assert os.read(fd,5)==b'owned'; os.close(fd); "
+                "pidfd=os.pidfd_open(os.getpid()); signal.pidfd_send_signal(pidfd,0); os.close(pidfd); "
+                "cpus=os.sched_getaffinity(0); os.sched_setaffinity(0,{min(cpus)}); "
+                "assert os.sched_getaffinity(0)=={min(cpus)}; "
+                "print(json.dumps({'memfd_seal_readback':True,'pidfd_open_and_signal0':True,"
+                "'affinity_readback':True,'fds_closed':True,'uid':os.geteuid()}))"
+            )
+            record["functional"] = json.loads(run("api", [str(runtime / "python/bin/python3.13"),
+                                                        "-I", "-B", "-c", code]))
+        elif component == "pwsh":
+            for category in ("CACHE", "CONFIG", "DATA"):
+                environment[f"XDG_{category}_HOME"] = str(runtime / ("pwsh-" + category.lower()))
+            source, library = runtime / "shim.c", runtime / "shim.so"
+            with source.open("x") as stream:
+                stream.write("int costflow_fixture(void){return 1;}\n")
+            run("gcc", ["gcc", "-shared", "-fPIC", "-Wall", "-Werror", str(source), "-o", str(library)])
+            code = ('using System.Runtime.InteropServices; public class CostFlowRuntimeProbe {'
+                    f'[DllImport({json.dumps(str(library))},EntryPoint="costflow_fixture")] '
+                    'public static extern int Value(); }')
+            if "'" in code or "\n" in code:
+                raise RuntimeError("Cloud runtime shim path rejected")
+            result = run("dllimport", [str(runtime / "pwsh/pwsh"), "-NoLogo", "-NoProfile",
+                "-NonInteractive", "-Command", "$ErrorActionPreference='Stop'; "
+                f"Add-Type -TypeDefinition '{code}'; "
+                "if ([CostFlowRuntimeProbe]::Value() -ne 1) {exit 2}; "
+                "$PSVersionTable.PSVersion.ToString()"])
+            if result.strip() != definition["pwsh"]["version"]:
+                raise RuntimeError("Cloud runtime PowerShell version mismatch")
+            record["functional"] = {"version": result.strip(), "gcc_add_type_dllimport_return": 1}
+        else:
+            docker = ["docker", "--host", "unix:///var/run/docker.sock", "--config", str(runtime / "docker-config")]
+            item = definition[component]
+            image = json.loads(run("image", [*docker, "image", "inspect", item["reference"]]))[0]
+            if (image["Os"] != "linux" or image["Architecture"] != "amd64"
+                    or item["reference"] not in image["RepoDigests"]):
+                raise RuntimeError("Cloud runtime smoke image mismatch")
+            name, nonce = "costflow-runtime-" + uuid4().hex, uuid4().hex
+            record["container"] = {"state": "planned", "name": name, "nonce": nonce, "image_id": image["Id"]}
+            persist()
+            payload = "set -eu; test \"$(id -u)\" != 0; timeout --version; bash --version; uname -m"
+            user = "1000:1000"
+            if component == "postgres":
+                user = "postgres"
+                payload = """set -eu
+test "$(id -u)" != 0
+export PATH=/usr/lib/postgresql/16/bin:/usr/bin:/bin
+for tool in initdb postgres psql pg_ctl pg_dump pg_restore pg_isready createdb pg_dumpall; do "$tool" --version; done
+test -f /usr/share/postgresql/16/postgres.bki
+test -f /usr/share/postgresql/16/extension/hstore.control
+test -f /usr/lib/postgresql/16/lib/hstore.so
+mkdir -m 700 /tmp/costflow /tmp/costflow/socket
+initdb -D /tmp/costflow/data -L /usr/share/postgresql/16 -U synthetic --auth-local=trust --auth-host=reject --no-locale --encoding=UTF8
+postgres -D /tmp/costflow/data -k /tmp/costflow/socket -p 55439 -c listen_addresses= -c shared_buffers=16MB -c max_connections=8 > /tmp/costflow/server.log 2>&1 &
+server=$!
+cleanup() { kill -TERM "$server" 2>/dev/null || true; wait "$server" || true; }
+trap cleanup EXIT HUP INT TERM
+ready=0
+for iteration in $(seq 1 100); do if pg_isready -h /tmp/costflow/socket -p 55439 -U synthetic >/dev/null; then ready=1; break; fi; sleep .05; done
+test "$ready" = 1
+createdb -h /tmp/costflow/socket -p 55439 -U synthetic synthetic
+psql -AtX -v ON_ERROR_STOP=1 -h /tmp/costflow/socket -p 55439 -U synthetic -d synthetic -c "CREATE EXTENSION hstore; CREATE TABLE fixture(id integer); INSERT INTO fixture VALUES(1); SELECT current_setting('server_version_num'), current_setting('listen_addresses'), 'a=>b'::hstore->'a';"
+pg_dump -h /tmp/costflow/socket -p 55439 -U synthetic -d synthetic -Fc -f /tmp/costflow/dump
+pg_restore --list /tmp/costflow/dump
+pg_dumpall -h /tmp/costflow/socket -p 55439 -U synthetic --globals-only > /tmp/costflow/globals.sql
+pg_ctl -D /tmp/costflow/data -m fast -w stop
+wait "$server"
+trap - EXIT HUP INT TERM
+if pg_isready -h /tmp/costflow/socket -p 55439 -U synthetic; then exit 9; fi
+printf 'CF_SOCKET_HSTORE_DUMP_LIST_STOP_PASSED\\n'
+"""
+            identifier = run("create", [*docker, "create", "--name", name, "--label", "costflow.runtime=" + nonce,
+                "--network", "none", "--user", user, "--read-only", "--cap-drop", "ALL",
+                "--security-opt", "no-new-privileges", "--cpus", str(definition["bounds"]["cpus"]),
+                "--memory", str(definition["bounds"]["memory_bytes"]), "--pids-limit", str(definition["bounds"]["pids"]),
+                "--tmpfs", "/tmp:rw,nosuid,nodev,noexec,size=192m,mode=1777", "--entrypoint", "/usr/bin/timeout",
+                image["Id"], "--signal=TERM", "--kill-after=5s", "50s", "/bin/sh", "-c", payload]).strip()
+            record["container"].update(state="created", id=identifier)
+            persist()
+            try:
+                result = run("functional", [*docker, "start", "-a", identifier], definition["bounds"]["smoke_timeout_seconds"])
+                if component == "postgres" and ("160015||b" not in result or "CF_SOCKET_HSTORE_DUMP_LIST_STOP_PASSED" not in result):
+                    raise RuntimeError("Cloud runtime PostgreSQL functional evidence incomplete")
+                record["functional"] = {"network": "none", "nonroot": True, "version": item.get("version"),
+                                        "socket_hstore_dump_list_stop": component == "postgres"}
+            except BaseException as error:
+                record.setdefault("failure", {"type": type(error).__name__, "message": str(error)})
+                raise
+            finally:
+                identity = json.loads(run("identity", [*docker, "inspect", identifier]))[0]
+                if (identity["Id"] != identifier or identity["Image"] != image["Id"]
+                        or identity["Config"]["User"] != user or identity["Name"] != "/" + name
+                        or identity["Config"]["Labels"].get("costflow.runtime") != nonce):
+                    raise RuntimeError("Cloud runtime smoke cleanup identity mismatch")
+                run("remove", [*docker, "rm", "-f", identifier])
+                if run("absence", [*docker, "ps", "-a", "--no-trunc", "--format", "{{.ID}}", "--filter", "id=" + identifier]).strip():
+                    raise RuntimeError("Cloud runtime smoke container absence unproved")
+                record["container"]["absent"] = True
+        record["passed"] = True
+    except BaseException as error:
+        record.setdefault("failure", {"type": type(error).__name__, "message": str(error)})
+        raise
+    finally:
+        persist()
+    return record
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -469,6 +809,13 @@ def main() -> int:
         "--venv", required=True, help="New disposable virtualenv; existing paths refused"
     )
     setup.add_argument("--ops-sdk", action="store_true", help="Separate hash-locked Tencent ops sidecar only")
+    setup.add_argument("--symlinks", action="store_true", help="Linux venv links keep relocated Python's own shared library")
+    runtime = sub.add_parser("prepare-test-runtime", help="One pinned ordinary-user component in an independent directory")
+    runtime.add_argument("--runtime", type=Path, required=True)
+    runtime.add_argument("--component", choices=("python", "postgres", "pwsh", "abi", "dependencies"), required=True)
+    runtime_smoke = sub.add_parser("test-runtime-smoke", help="Synthetic isolated software checks only")
+    runtime_smoke.add_argument("--runtime", type=Path, required=True)
+    runtime_smoke.add_argument("--component", choices=("python", "postgres", "pwsh", "abi"), required=True)
     sub.add_parser("static")
     for command in ("verify-source", "unsigned-evidence", "prepare-signing-policy"):
         child = sub.add_parser(command)
@@ -491,6 +838,12 @@ def main() -> int:
     args = parser.parse_args()
     check_python()
     check_locks()
+    if args.command == "prepare-test-runtime":
+        print(json.dumps(prepare_test_runtime(args.runtime, args.component), indent=2))
+        return 0
+    if args.command == "test-runtime-smoke":
+        print(json.dumps(test_runtime_smoke(args.runtime, args.component), indent=2))
+        return 0
     if args.command == "doctor":
         runtime = check_runtime()
         print(json.dumps({**identity(), "runtime": runtime}, indent=2))
@@ -511,13 +864,15 @@ def main() -> int:
         check_qualification_platform(args.command)
         check_qualification_database(args.command)
     if args.command == "setup":
+        if args.symlinks and os.name == "nt":
+            raise RuntimeError("Explicit linked runtime preparation requires Linux")
         if args.ops_sdk:
             setup_ops_sdk(Path(args.venv))
             return 0
         destination = Path(args.venv).resolve()
         if destination.exists():
             raise RuntimeError("Virtualenv already exists; choose a new path, do not overwrite it")
-        venv.EnvBuilder(with_pip=True).create(destination)
+        venv.EnvBuilder(with_pip=True, symlinks=args.symlinks).create(destination)
         python = destination / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
         run(
             str(python),

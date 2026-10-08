@@ -1,0 +1,81 @@
+{
+  "schema": "costflow.cloud_test_runtime.v1",
+  "platform": "linux/amd64",
+  "baseline": "96496fa5304f0b1f13c51e24d7580eb8d176d478",
+  "python": {
+    "version": "3.13.7",
+    "reference": "python@sha256:dff7bf7639ce459600e6e042228480eb9b6c627ce590e282c9b1d7c03fcad30b",
+    "compressed_bytes": 381925282,
+    "publisher": "Docker Official Image library/python",
+    "tag_source": "python:3.13.7-bookworm"
+  },
+  "postgres": {
+    "version": "16.15",
+    "mode": "isolated_container",
+    "reference": "postgres@sha256:ec9f656f17c8b4dfebf49e58cf5c46d493d4846d4ea6d8b85d0637f68ee33bfc",
+    "compressed_bytes": 157441416,
+    "publisher": "Docker Official Image library/postgres",
+    "tag_source": "postgres:16.15-bookworm",
+    "tools": [
+      "initdb",
+      "postgres",
+      "psql",
+      "pg_ctl",
+      "pg_dump",
+      "pg_restore",
+      "pg_isready",
+      "createdb",
+      "pg_dumpall"
+    ]
+  },
+  "abi": {
+    "reference": "supabase/postgres@sha256:af083ef64d0408c8f098ee6f5c364a59b26f36fbc0f3a334a62c5c1d57362e9b",
+    "platform_manifest": "sha256:caae3d066f437332d593011e3e7ecf78ab005ce9b89378efd53f97f0410563ad",
+    "compressed_bytes": 680776146
+  },
+  "pwsh": {
+    "version": "7.4.13",
+    "url": "https://github.com/PowerShell/PowerShell/releases/download/v7.4.13/powershell-7.4.13-linux-x64.tar.gz",
+    "bytes": 72482320,
+    "sha256": "59e5df675dacbfe45374c32c1bf2480168a33243423c9b19252d0476fd1b748c",
+    "publisher": "PowerShell/PowerShell",
+    "release_source": "https://github.com/PowerShell/PowerShell/releases/tag/v7.4.13"
+  },
+  "bounds": {
+    "minimum_free_bytes": 12884901888,
+    "maximum_download_bytes": 2147483648,
+    "cpus": 2,
+    "memory_bytes": 536870912,
+    "pids": 64,
+    "pull_timeout_seconds": 360,
+    "download_timeout_seconds": 180,
+    "smoke_timeout_seconds": 60,
+    "setup_timeout_seconds": 600
+  },
+  "blocked_source_downloads": [
+    {
+      "url": "https://www.python.org/ftp/python/3.13.7/Python-3.13.7.tar.xz",
+      "status": 403,
+      "operation": "source tarball download stopped"
+    },
+    {
+      "url": "https://ftp.postgresql.org/pub/source/v16.15/postgresql-16.15.tar.bz2",
+      "status": 403,
+      "operation": "source tarball download stopped"
+    }
+  ],
+  "path_wiring": {
+    "postgres_bin": "/usr/lib/postgresql/16/bin inside the pinned container",
+    "postgres_share": "/usr/share/postgresql/16 inside the pinned container",
+    "host_pg_fixture_paths_available": false,
+    "pwsh": "<runtime>/pwsh/pwsh",
+    "python": "<runtime>/python/bin/python3.13",
+    "venv": "<runtime>/venv-linked",
+    "fixture_variables": [
+      "COSTFLOW_TEST_PG_BIN",
+      "COSTFLOW_TEST_PG_SHARE",
+      "COSTFLOW_TEST_PWSH"
+    ],
+    "original_host_prepare_paths_modified": false
+  }
+}
