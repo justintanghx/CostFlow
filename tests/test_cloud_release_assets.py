@@ -12,6 +12,7 @@ import threading
 import time
 import traceback
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -934,9 +935,11 @@ def test_metadata_identity_failure_reports_exact_validation_stage(frozen, tmp_pa
     assert not (tmp_path / "fresh").exists()
 
 
-@pytest.mark.parametrize('drift', [None, 'attempt_float', 'workflow_id_float', 'run_failed', 'expired', 'head', 'outer_hash'])
+@pytest.mark.parametrize('drift', [None, 'attempt_float', 'workflow_id_float', 'run_failed', 'expired', 'head', 'outer_hash',
+                                  'expiry_boundary', 'expired_now'])
 def test_signing_qa_exact_intake_separates_tokens_and_preserves_raw_outer(tmp_path, monkeypatch, drift):
-    from datetime import UTC, datetime
+    import datetime as real_datetime
+    from datetime import UTC, datetime, timedelta
 
     from scripts import cloud_windows_acceptance as qa
     binding = qa.payload_qa_binding(qa.cloud_dev.ROOT / 'scripts/cloud_windows_payload_qa_binding.json', qa.PAYLOAD_QA_BINDING_SHA256)
@@ -961,6 +964,24 @@ def test_signing_qa_exact_intake_separates_tokens_and_preserves_raw_outer(tmp_pa
              'url': f"{assets.API_ROOT}/assets/{r['asset_id']}"} for r in rows]
     release = {'id': 399073136, 'tag_name': 'v2.4.6', 'target_commitish': rows[0]['source_sha'], 'draft': False, 'immutable': True, 'assets': meta}
     artifact = binding['artifact']
+    # This is an immutable historical synthetic artifact, not live authority.
+    # Replace only the consumer's module attribute; never patch stdlib datetime
+    # or time, so pytest and other tests retain their real clocks.
+    fixed_now = datetime(2026, 10, 6, 13, 9, 50, tzinfo=UTC)
+    expiry = datetime.fromisoformat(artifact['expiry_utc'].replace('Z', '+00:00'))
+    if drift in {'expiry_boundary', 'expired_now'}:
+        fixed_now = expiry + timedelta(seconds=1 if drift == 'expired_now' else 0)
+    else:
+        assert datetime.fromisoformat(artifact['creation_utc'].replace('Z', '+00:00')) < fixed_now < expiry
+
+    class FixtureDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return fixed_now.replace(tzinfo=None) if tz is None else fixed_now.astimezone(tz)
+
+    monkeypatch.setattr(assets, 'datetime', SimpleNamespace(datetime=FixtureDatetime, UTC=UTC))
+    assert real_datetime.datetime is datetime and assets.datetime is not real_datetime
+    started = fixed_now.isoformat()
     responses = [json_response({'id': binding['run_id'], 'run_attempt': 1, 'head_sha': binding['signing_commit'], 'conclusion': 'success'}),
         json_response({'id': artifact['artifact_id'], 'name': artifact['artifact_name'], 'expired': False, 'expires_at': artifact['expiry_utc'],
                        'workflow_run': {'id': binding['run_id'], 'head_sha': binding['signing_commit']}}), json_response(release),
@@ -969,6 +990,14 @@ def test_signing_qa_exact_intake_separates_tokens_and_preserves_raw_outer(tmp_pa
         Response(BODY), Response(BODY), Response(BODY)]
     transport = Transport(responses)
     staging = tmp_path / 'exact-inputs'
+    if drift in {'expiry_boundary', 'expired_now'}:
+        with pytest.raises(assets.AcquisitionError, match='Original job budget or artifact lifetime exhausted') as failure:
+            assets.acquire_payload_qa_inputs(binding, source, staging, started, environ=env, transport=transport)
+        # Elapsed time is zero: refusal must come from the unchanged real expiry
+        # condition, before any transport call or staging creation.
+        assert failure.value.cleanup == 'not-created' and not staging.exists()
+        assert transport.calls == [] and len(transport.responses) == len(responses)
+        return
     if drift is not None:
         if drift == 'outer_hash':
             responses[7].body = io.BytesIO(b'x' * len(BODY))
@@ -987,12 +1016,12 @@ def test_signing_qa_exact_intake_separates_tokens_and_preserves_raw_outer(tmp_pa
                 value['workflow_run']['head_sha'] = 'f' * 40
             responses[index].body = io.BytesIO(json.dumps(value).encode())
         with pytest.raises(assets.AcquisitionError) as failure:
-            assets.acquire_payload_qa_inputs(binding, source, staging, datetime.now(UTC).isoformat(), environ=env, transport=transport)
+            assets.acquire_payload_qa_inputs(binding, source, staging, started, environ=env, transport=transport)
         assert not staging.exists()
         assert failure.value.cleanup == ('removed' if drift == 'outer_hash' else 'not-created')
         assert all(secret not in json.dumps(failure.value.diagnostic()) for secret in ('synthetic-own-token', 'synthetic-source-token', 'sig='))
         return
-    result = assets.acquire_payload_qa_inputs(binding, source, staging, datetime.now(UTC).isoformat(), environ=env, transport=transport)
+    result = assets.acquire_payload_qa_inputs(binding, source, staging, started, environ=env, transport=transport)
     assert result['binary_hash_verified'] and result['downloaded_bytes'] == 3 * len(BODY) and not result['signing_performed']
     assert (staging / 'signed-outer.zip').read_bytes() == BODY
     assert len(checks) == 2 and not transport.responses
