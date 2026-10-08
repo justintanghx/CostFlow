@@ -226,7 +226,8 @@ def _merge_junit_reports(paths: list[Path], destination: Path) -> None:
     ET.ElementTree(root).write(destination, encoding="utf-8", xml_declaration=True)
 
 
-def _run_captured(command: list[str], repo: Path) -> subprocess.CompletedProcess[str]:
+def _run_captured(command: list[str], repo: Path, *, timeout: float | None = None,
+                  env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
     completed = subprocess.run(
         command,
         cwd=repo,
@@ -234,6 +235,8 @@ def _run_captured(command: list[str], repo: Path) -> subprocess.CompletedProcess
         encoding="utf-8",
         errors="replace",
         capture_output=True,
+        timeout=timeout,
+        env=env,
     )
     return subprocess.CompletedProcess(
         completed.args,
@@ -283,7 +286,10 @@ def _run_lane(
     nodeids_file: Path | None = None,
     collected_universe: list[str] | None = None,
     allowed_skips: frozenset[str] = frozenset(),
+    native_linux: bool = False,
 ) -> dict[str, Any]:
+    if native_linux and (lane != 'a' or not strict_coverage or sys.platform != 'linux'):
+        raise LaneConfigurationError('Native slices require strict Linux A coverage')
     if nodeids_file is not None and not strict_coverage:
         raise LaneConfigurationError("Node selection requires strict coverage")
     if strict_coverage and os.environ.get("PYTEST_ADDOPTS", "").strip():
@@ -332,7 +338,20 @@ def _run_lane(
         if collected_universe is None:
             _write_json(lane_root / "lane-universe.json", universe)
 
-    if lane in MODULE_ISOLATED_LANES:
+    native_cleanup = True
+    if native_linux:
+        from scripts.ci_native_prerequisites import run_slices
+        native = run_slices(repo, lane_root, nodeids, pytest_args, execute=_run_captured)
+        commands.extend(native['commands'])
+        shards.extend(native['shards'])
+        stdout_chunks.extend(native['stdout'])
+        stderr_chunks.extend(native['stderr'])
+        exit_code, native_cleanup = native['exit_code'], native['cleanup_complete']
+        for shard in native['junits']:
+            _sanitize_evidence_file(shard)
+        if len(native['junits']) == 3:
+            _merge_junit_reports(native['junits'], junit)
+    elif lane in MODULE_ISOLATED_LANES:
         collection_command = [
             sys.executable,
             "-m",
@@ -434,6 +453,8 @@ def _run_lane(
     if strict_coverage:
         coverage_checks = junit_coverage_checks(junit, nodeids, subtests_passed=subtests_passed,
                                                 allowed_skips=allowed_skips)
+        if native_linux:
+            coverage_checks['native_cleanup_complete'] = native_cleanup
         if not all(coverage_checks.values()):
             ready, status = False, "incomplete_node_coverage_or_outcome"
     skipped_optional = []

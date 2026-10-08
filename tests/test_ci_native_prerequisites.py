@@ -1,5 +1,7 @@
 """Controlled executors only: no sudo, /opt creation, hosted/native execution."""
 import json
+import subprocess
+import sys
 from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
@@ -7,6 +9,17 @@ from types import SimpleNamespace
 import pytest
 
 from scripts import ci_native_prerequisites as native
+
+
+@pytest.fixture
+def pg_double(monkeypatch):
+    import scripts
+    double = SimpleNamespace(bounded_execution=lambda *_: nullcontext(),
+                             bounded_resources=lambda: nullcontext(),
+                             defer_cancellation=lambda: nullcontext(), cleanup_owned=None)
+    monkeypatch.setitem(sys.modules, 'scripts.private_postgres_source', double)
+    monkeypatch.setattr(scripts, 'private_postgres_source', double, raising=False)
+    return double
 
 
 def test_exact_native_manifest_preserves_all_71_nodes_and_nonroot_groups():
@@ -36,6 +49,8 @@ def test_external_fixture_parent_preserves_real_ancestor_owner_and_type_policy(m
 class PGExecutor:
     def __init__(self, task, fail=False, version='16.15'):
         self.task, self.fail, self.version, self.calls = task, fail, version, []
+        self.deadline = native.time.monotonic() + 120
+        self.work_deadline = self.deadline - 30
 
     def run(self, stage, args, **kwargs):
         self.calls.append((stage, args, kwargs))
@@ -48,20 +63,25 @@ class PGExecutor:
             if self.fail:
                 raise RuntimeError('private-input-must-not-return')
             return 'CREATE EXTENSION\n160015|'
+        if stage == 'pg_dump':
+            Path(args[-1]).write_bytes(b'PGDMPcontrolled fixture')
+        if stage == 'pg_list':
+            return '123; 1259 456 TABLE public cf_native_probe postgres'
         if stage == 'pg_stop':
             (self.task / 'data/postmaster.pid').unlink()
         return ''
 
 
 @pytest.mark.parametrize('fail', [False, True])
-def test_pg16_probe_stops_controlled_cluster_on_sql_failure(tmp_path, fail):
+def test_pg16_probe_stops_controlled_cluster_on_sql_failure(tmp_path, pg_double, fail):
     executor = PGExecutor(tmp_path, fail)
     if fail:
         with pytest.raises(RuntimeError):
             native.pg_probe(executor)
     else:
         result = native.pg_probe(executor)
-        assert result == {'version': '16.15', 'supabase_pg15_image_qualified': False,
+        assert result == {'version': '16.15', 'dump_list_smoke_passed': True,
+                          'supabase_pg15_image_qualified': False,
                           'oci_isolation_qualified': False, 'production_data_used': False}
     assert executor.calls[-1][0] == 'pg_stop'
     assert not (tmp_path / 'data/postmaster.pid').exists()
@@ -78,13 +98,22 @@ def test_pg16_probe_has_no_version_fallback(tmp_path):
 
 
 @pytest.mark.parametrize('failed_run', [False, True])
-def test_cached_compose_probe_keeps_no_pull_mount_and_owned_cleanup(tmp_path, failed_run):
+def test_cached_compose_probe_keeps_no_pull_mount_and_owned_cleanup(tmp_path, monkeypatch, pg_double, failed_run):
+    monkeypatch.setattr(native.os, 'geteuid', lambda: 1001, raising=False)
+    monkeypatch.setattr(native.os, 'getegid', lambda: 1001, raising=False)
     calls = []
     def run(stage, args, **kwargs):
+        assert kwargs['env']['DOCKER_HOST'] == 'unix:///var/run/docker.sock'
+        assert kwargs['env']['DOCKER_CONFIG'] == str(tmp_path / 'docker-config')
+        assert set(kwargs['env']) == set(native.clean_env()) | {'DOCKER_HOST', 'DOCKER_CONFIG'}
         calls.append((stage, args))
         if stage == 'image_inspect':
             return json.dumps([{'Architecture': 'amd64', 'Os': 'linux',
                                 'RepoDigests': [native.IMAGE], 'Id': 'sha256:' + 'a' * 64}])
+        if stage == 'compose_parser':
+            return json.dumps({'services': {'probe': {'env_file': [{'format': 'raw'}]}}})
+        if stage == 'compose_raw':
+            return json.dumps({'services': {'probe': {'environment': {'CF_RAW': "'$CF_MUST_STAY_LITERAL'"}}}})
         if stage == 'image_tools' and failed_run:
             raise RuntimeError('controlled Docker failure')
         if stage == 'container_owned':
@@ -94,7 +123,9 @@ def test_cached_compose_probe_keeps_no_pull_mount_and_owned_cleanup(tmp_path, fa
             name = before[before.index('--filter') + 1][7:-1]
             return json.dumps([{'Name': '/' + name, 'Image': 'sha256:' + 'a' * 64}])
         return ''
-    executor = SimpleNamespace(task=tmp_path, run=run)
+    executor = SimpleNamespace(task=tmp_path, run=run,
+                               deadline=native.time.monotonic() + 120,
+                               work_deadline=native.time.monotonic() + 90)
     if failed_run:
         with pytest.raises(RuntimeError):
             native.compose_probe(executor, '/usr/bin/docker')
@@ -107,15 +138,12 @@ def test_cached_compose_probe_keeps_no_pull_mount_and_owned_cleanup(tmp_path, fa
     assert [stage for stage, _ in calls][-2:] == ['container_remove', 'container_after']
 
 
-@pytest.mark.parametrize('probe_fails,cleanup_fails', [(False, False), (True, False), (False, True)])
-def test_prepare_failures_always_keep_false_result_and_cleanup_evidence(tmp_path, monkeypatch,
+@pytest.mark.parametrize('probe_fails,cleanup_fails', [(False, False), (True, False), (False, True), (True, True)])
+def test_prepare_failures_always_keep_false_result_and_cleanup_evidence(tmp_path, monkeypatch, pg_double,
                                                                       probe_fails, cleanup_fails):
-    from scripts import private_postgres_source as pg
     monkeypatch.setenv('RUNNER_TEMP', str(tmp_path))
     monkeypatch.setattr(native, 'source', lambda: {'commit': 'a' * 40, 'tree': 'b' * 40})
     monkeypatch.setattr(native, 'host_checks', lambda: {'uid': 1001, 'gid': 1001})
-    monkeypatch.setattr(pg, 'bounded_execution', lambda *_: nullcontext())
-    monkeypatch.setattr(pg, 'bounded_resources', lambda: nullcontext())
     cleaned = []
     def cleanup(task, nonce, commands):
         cleaned.append(task)
@@ -139,3 +167,336 @@ def test_prepare_failures_always_keep_false_result_and_cleanup_evidence(tmp_path
     assert result['passed'] is (not probe_fails and not cleanup_fails)
     assert result['cleanup']['complete'] is (not cleanup_fails)
     assert cleaned and 'private-' not in report.read_text()
+    if probe_fails and cleanup_fails:
+        assert result['code'] == 'CF_NATIVE_PROBE' and result['cleanup_code'] == 'CF_CLEANUP_INCOMPLETE'
+
+
+def test_root_command_has_only_fixed_serial_entrypoint_and_no_credentials(tmp_path, monkeypatch):
+    app = tmp_path / 'costflow-ci-app/bin/python'
+    app.parent.mkdir(parents=True)
+    app.touch()
+    for key, value in {'RUNNER_TEMP': str(tmp_path), 'COSTFLOW_TEST_APPLICATION_PYTHON': str(app),
+                       'GITHUB_ACTIONS': 'true', 'GITHUB_REPOSITORY': 'justintanghx/CostFlow',
+                       'GITHUB_RUN_ID': '123', 'GITHUB_RUN_ATTEMPT': '1',
+                       'COSTFLOW_CI_SOURCE_COMMIT': 'a' * 40, 'GITHUB_TOKEN': 'SECRET',
+                       'COSTFLOW_TEST_POSTGRES_DSN': 'SECRET', 'TENCENTCLOUD_SECRET_KEY': 'SECRET'}.items():
+        monkeypatch.setenv(key, value)
+    command = native.root_command(tmp_path / 'costflow-lane-a-linux/lane-a')
+    assert command[:9] == ['/usr/bin/sudo', '-n', '--', '/usr/bin/timeout', '--signal=TERM',
+                          '--kill-after=5s', '120s', '/usr/bin/env', '-i']
+    assert command[command.index(str(app)) + 1:][:2] == ['-I', '-B']
+    assert '--root-run' in command and '-n' not in command[9:]
+    assert 'SECRET' not in ' '.join(command)
+    assert not any('SDK' in item or 'POSTGRES_DSN=' in item or 'TOKEN=' in item for item in command)
+
+
+@pytest.mark.parametrize('failure', [None, 'timeout', 'cleanup', 'receipt'])
+def test_native_three_slices_preserve_union_and_fail_closed_without_execution(tmp_path, monkeypatch, pg_double, failure):
+    from xml.etree import ElementTree as ET
+
+    from scripts import phase7s_pytest_lanes as lanes
+    identity = {'commit': 'a' * 40, 'tree': 'b' * 40, 'attempt': 1}
+    monkeypatch.setattr(native, 'prepared', lambda: identity)
+    monkeypatch.setattr(native, 'root_command', lambda output: ['controlled-root-entrypoint'])
+    other_task = tmp_path / 'controlled-other-device'
+    other_task.mkdir()
+    monkeypatch.setattr(native, 'new_other_fixture', lambda: (other_task, 'nonce'))
+    cleaned = []
+    def cleanup(task, nonce, **kwargs):
+        cleaned.append((task, nonce))
+        if failure == 'cleanup':
+            raise RuntimeError('private-data')
+        return {'complete': True}
+    monkeypatch.setattr(pg_double, 'cleanup_owned', cleanup)
+    manifest = native.groups()
+    roots = sorted(manifest['root4'] + manifest['filesystem7'])
+    selected = sorted(node for nodes in manifest.values() for node in nodes)
+    calls, executed = [], []
+    def execute(command, repo, **kwargs):
+        calls.append((command, kwargs))
+        if command == ['controlled-root-entrypoint']:
+            assert kwargs == {'timeout': 135, 'env': native.clean_env()}
+            nodes = roots
+            if failure == 'receipt':
+                raise RuntimeError('private-root-input')
+            (tmp_path / 'root-execution.json').write_text(json.dumps({
+                'source': identity, 'uid': 0, 'selected_nodeids': nodes,
+                'passed': True, 'cleanup': {'complete': True}}))
+            for stream in ('stdout', 'stderr'):
+                (tmp_path / f'root.pytest.{stream}.txt').write_text('')
+            junit = tmp_path / 'root.junit.xml'
+        else:
+            selection = next(arg[1:] for arg in command if arg.startswith('@'))
+            nodes = Path(selection).read_text().splitlines()
+            assert not set(nodes) & set(roots)
+            if command[0] == '/usr/bin/timeout':
+                assert nodes == manifest['other_device1'] and '-n' not in command
+                if failure == 'timeout':
+                    raise subprocess.TimeoutExpired(command, 135, output='private-timeout')
+            else:
+                assert '-n' in command
+            junit = Path(next(arg.split('=', 1)[1] for arg in command if arg.startswith('--junitxml=')))
+        executed.extend(nodes)
+        suite = ET.Element('testsuite', tests=str(len(nodes)), failures='0', errors='0', skipped='0')
+        for node in nodes:
+            module, *classes, function = node.split('::')
+            ET.SubElement(suite, 'testcase', classname='.'.join([module[:-3].replace('/', '.'), *classes]), name=function)
+        ET.ElementTree(suite).write(junit)
+        return subprocess.CompletedProcess(command, 0, '', '')
+    result = native.run_slices(tmp_path, tmp_path, selected,
+                               ['--strict-markers', '-m', 'gate_a', '-n', '2'], execute=execute)
+    assert cleaned == [(other_task, 'nonce')]
+    assert result['exit_code'] == (0 if failure is None else 2)
+    assert 'private-' not in ''.join(result['stderr'])
+    if failure is None:
+        assert len(calls) == 3 and set(executed) == set(selected) and len(executed) == 71
+        combined = tmp_path / 'combined.xml'
+        lanes._merge_junit_reports(result['junits'], combined)
+        assert all(lanes.junit_coverage_checks(combined, selected, subtests_passed=0).values())
+    else:
+        assert len(result['junits']) < 3
+        assert result['cleanup_complete'] is (failure == 'timeout')
+
+
+def test_native_partition_requires_preflight_before_collection(tmp_path, monkeypatch):
+    from scripts import ci_postgres_partition as partition
+    monkeypatch.delenv('PYTEST_ADDOPTS', raising=False)
+    def blocked():
+        raise native.Blocked('CF_PREFLIGHT_REQUIRED')
+    monkeypatch.setattr(native, 'prepared', blocked)
+    monkeypatch.setattr(partition.subprocess, 'run', lambda *a, **k: pytest.fail('collection started'))
+    with pytest.raises(native.Blocked, match='^CF_PREFLIGHT_REQUIRED$'):
+        partition.run_partition('linux', tmp_path / 'output', collect_only=False,
+                                lane='a', native_linux=True)
+    assert not (tmp_path / 'output').exists()
+
+
+@pytest.mark.parametrize('failure', [None, 'pytest', 'cleanup'])
+def test_root_receipt_never_qualifies_failed_execution_or_cleanup(tmp_path, monkeypatch, pg_double, failure):
+    monkeypatch.setenv('RUNNER_TEMP', str(tmp_path))
+    monkeypatch.setattr(native, 'source', lambda: {'commit': 'a' * 40, 'tree': 'b' * 40, 'attempt': 1})
+    monkeypatch.setattr(native.os, 'geteuid', lambda: 0, raising=False)
+    output = tmp_path / 'costflow-lane-a-linux/lane-a'
+    output.mkdir(parents=True)
+    # Ownership is observed on a real ordinary-user temporary directory. Only
+    # execution identity, fixture creation and privileged operations are doubles.
+    assert output.stat().st_uid != 0
+    task = tmp_path / 'controlled-root-fixture'
+    task.mkdir()
+    monkeypatch.setattr(native, 'new_root_fixture', lambda: (task, 'nonce'))
+    pg_double.Commands = lambda *args: SimpleNamespace()
+    seen = []
+    def pytest_double(destination, fixture, selected):
+        assert destination == output and fixture == task and len(selected) == 11
+        assert set(selected) == set(native.groups()['root4'] + native.groups()['filesystem7'])
+        seen.append('pytest')
+        if failure == 'pytest':
+            raise RuntimeError('private-pytest-output')
+        return 0
+    def cleanup(*args):
+        seen.append('cleanup')
+        if failure == 'cleanup':
+            raise RuntimeError('private-cleanup-output')
+        return {'complete': True}
+    monkeypatch.setattr(native, 'root_pytest', pytest_double)
+    monkeypatch.setattr(native, 'cleanup_task', cleanup)
+    changed = []
+    monkeypatch.setattr(native.os, 'chown', lambda path, uid, gid: changed.append(Path(path)), raising=False)
+    result = native.root_run(output)
+    assert seen == ['pytest', 'cleanup']
+    assert result['passed'] is (failure is None)
+    assert result['cleanup']['complete'] is (failure != 'cleanup')
+    assert changed == [output / 'root-execution.json']
+    assert 'private-' not in (output / 'root-execution.json').read_text()
+
+
+@pytest.mark.parametrize('defect', ['failed', 'source', 'root', 'cleanup', 'oversized'])
+def test_prepared_rejects_unqualified_preflight(tmp_path, monkeypatch, defect):
+    monkeypatch.setenv('RUNNER_TEMP', str(tmp_path))
+    identity = {'commit': 'a' * 40, 'tree': 'b' * 40, 'attempt': 1}
+    monkeypatch.setattr(native, 'source', lambda: identity)
+    monkeypatch.setattr(native.os, 'geteuid', lambda: 1001, raising=False)
+    record = {'passed': True, 'source': identity.copy(), 'uid': 1001, 'cleanup': {'complete': True}}
+    if defect == 'failed':
+        record['passed'] = False
+    elif defect == 'source':
+        record['source']['commit'] = 'c' * 40
+    elif defect == 'root':
+        record['uid'] = 0
+    elif defect == 'cleanup':
+        record['cleanup']['complete'] = False
+    else:
+        record['extra'] = 'x' * native.REPORT_BYTES
+    (tmp_path / 'linux-native-prerequisites.json').write_text(json.dumps(record))
+    with pytest.raises(native.Blocked, match='^CF_PREFLIGHT_REQUIRED$'):
+        native.prepared()
+
+
+@pytest.mark.parametrize('outer_failure', [False, True])
+def test_main_keeps_inner_source_and_real_cleanup_but_records_outer_failure(tmp_path, monkeypatch, pg_double, outer_failure):
+    monkeypatch.setenv('RUNNER_TEMP', str(tmp_path))
+    report = tmp_path / 'linux-native-prerequisites.json'
+    monkeypatch.setattr(sys, 'argv', ['native', '--prepare', '--output', str(report)])
+    identity = {'commit': 'a' * 40, 'tree': 'b' * 40, 'attempt': 1}
+    def source():
+        if outer_failure:
+            raise native.Blocked('CF_SOURCE_BINDING')
+        return identity
+    monkeypatch.setattr(native, 'source', source)
+    monkeypatch.setattr(native, 'host_checks', lambda: {'uid': 1001, 'gid': 1001})
+    monkeypatch.setattr(native, 'cleanup_task', lambda *args: {'complete': True, 'task_absent': True})
+    original = native.prepare
+    def fail_probe(commands):
+        raise RuntimeError('private-inner-failure')
+    monkeypatch.setattr(native, 'prepare', lambda path: original(path,
+        commands_factory=lambda *args: SimpleNamespace(), probes=fail_probe))
+    assert native.main() == 2
+    result = json.loads(report.read_text())
+    assert result['passed'] is False
+    assert result['cleanup']['complete'] is (not outer_failure)
+    if not outer_failure:
+        assert result['source'] == identity and result['code'] == 'CF_NATIVE_PROBE'
+    else:
+        assert result['code'] == 'CF_SOURCE_BINDING'
+    assert 'private-inner-failure' not in report.read_text()
+
+
+@pytest.mark.parametrize('cancelled,expired', [(False, False), (True, False), (False, True)])
+@pytest.mark.parametrize('kind', ['pg', 'compose'])
+def test_owned_native_cleanup_uses_reserve_after_work_expiry(tmp_path, monkeypatch, pg_double, kind, cancelled, expired):
+    monkeypatch.setattr(native.time, 'monotonic', lambda: 100)
+    monkeypatch.setattr(native.os, 'geteuid', lambda: 1001, raising=False)
+    monkeypatch.setattr(native.os, 'getegid', lambda: 1001, raising=False)
+    executor = PGExecutor(tmp_path)
+    executor.deadline, executor.work_deadline = 120, 90
+    original = executor.run
+    calls = []
+    name = None
+    def run(stage, args, **kwargs):
+        nonlocal name
+        calls.append(stage)
+        if stage == 'image_inspect':
+            return json.dumps([{'Architecture': 'amd64', 'Os': 'linux',
+                                'RepoDigests': [native.IMAGE], 'Id': 'sha256:' + 'a' * 64}])
+        if stage == 'compose_parser':
+            return json.dumps({'services': {'probe': {'env_file': [{'format': 'raw'}]}}})
+        if stage == 'compose_raw':
+            return json.dumps({'services': {'probe': {'environment': {'CF_RAW': "'$CF_MUST_STAY_LITERAL'"}}}})
+        if stage == 'container_before':
+            name = args[args.index('--filter') + 1][7:-1]
+            return ''
+        if stage in {'pg_sql', 'image_tools'}:
+            if expired:
+                executor.deadline = 99
+            raise KeyboardInterrupt() if cancelled else RuntimeError('work exhausted')
+        if stage in {'pg_stop', 'container_owned', 'container_identity', 'container_remove', 'container_after'}:
+            assert executor.work_deadline == executor.deadline == 120
+            if stage == 'container_owned':
+                return 'owned-id'
+            if stage == 'container_identity':
+                return json.dumps([{'Name': '/' + name, 'Image': 'sha256:' + 'a' * 64}])
+            if kind == 'compose':
+                return ''
+        return original(stage, args, **kwargs)
+    executor.run = run
+    with pytest.raises(native.Blocked if expired else KeyboardInterrupt if cancelled else RuntimeError):
+        if kind == 'pg':
+            native.pg_probe(executor)
+        else:
+            native.compose_probe(executor, '/usr/bin/docker')
+    assert executor.work_deadline == 90
+    if expired:
+        assert not any(stage in {'pg_stop', 'container_owned', 'container_remove'} for stage in calls)
+    else:
+        assert calls[-1] == ('pg_stop' if kind == 'pg' else 'container_after')
+        if kind == 'compose':
+            assert 'container_remove' in calls
+
+
+@pytest.mark.parametrize('stage', ['version_pg_isready', 'version_createdb', 'version_pg_dumpall',
+                                 'version_pg_ctl', 'pg_dump', 'pg_list'])
+def test_pg_functional_preflight_rejects_tool_and_archive_defects(tmp_path, pg_double, stage):
+    executor = PGExecutor(tmp_path)
+    original = executor.run
+    def run(name, args, **kwargs):
+        if name == stage:
+            if name.startswith('version_'):
+                return 'PostgreSQL 17.11'
+            if name == 'pg_dump':
+                Path(args[-1]).write_bytes(b'broken')
+                return ''
+            return 'missing synthetic table'
+        return original(name, args, **kwargs)
+    executor.run = run
+    with pytest.raises(native.Blocked):
+        native.pg_probe(executor)
+    if stage.startswith('version_'):
+        assert not any(name == 'initdb' for name, *_ in executor.calls)
+    else:
+        assert executor.calls[-1][0] == 'pg_stop'
+
+
+@pytest.mark.parametrize('defect', ['shim', 'roundtrip'])
+def test_kernel_shim_and_compression_functional_probe_rejects_failure(tmp_path, defect):
+    calls = []
+    def run(stage, args, **kwargs):
+        calls.append((stage, args))
+        if stage == 'pwsh':
+            assert 'DllImport(' in args[-1] and 'shim.so' in args[-1]
+            assert '[CostFlowProbe]::Value()' in args[-1]
+            if defect == 'shim':
+                raise native.Blocked('CF_NATIVE_PROBE')
+        if stage == 'kernel':
+            assert 'os.sched_setaffinity(' in args[-1] and 'os.sched_getaffinity(0)==set(' in args[-1]
+        if stage == 'zstd_decompress':
+            Path(args[-1]).write_bytes(b'damaged roundtrip')
+        return ''
+    executor = SimpleNamespace(task=tmp_path, run=run)
+    with pytest.raises(native.Blocked):
+        native.kernel_and_shim_probe(executor, {'gcc': 'controlled-gcc', 'pwsh': 'controlled-pwsh',
+                                              'zstd': 'controlled-zstd'})
+    assert calls[-1][0] == ('pwsh' if defect == 'shim' else 'zstd_decompress')
+
+
+@pytest.mark.parametrize('stage', ['compose_parser', 'compose_raw'])
+def test_compose_parser_and_raw_environment_are_required_before_container_creation(tmp_path, pg_double, stage):
+    calls = []
+    def run(name, args, **kwargs):
+        calls.append(name)
+        if name == 'image_inspect':
+            return json.dumps([{'Architecture': 'amd64', 'Os': 'linux',
+                                'RepoDigests': [native.IMAGE], 'Id': 'sha256:' + 'a' * 64}])
+        if name == 'compose_parser':
+            return json.dumps({'services': {'probe': {'env_file': [{'format': 'wrong' if stage == name else 'raw'}]}}})
+        if name == 'compose_raw':
+            return json.dumps({'services': {'probe': {'environment': {'CF_RAW': 'wrong'}}}})
+        return ''
+    executor = SimpleNamespace(task=tmp_path, run=run)
+    with pytest.raises(native.Blocked):
+        native.compose_probe(executor, 'controlled-docker')
+    assert 'image_tools' not in calls and 'container_before' not in calls
+
+
+@pytest.mark.parametrize('wrong_device', [False, True])
+def test_other_device_probe_requires_payload_readback_and_owned_cleanup(tmp_path, monkeypatch, pg_double, wrong_device):
+    # Controlled device metadata, ordinary temporary bytes; never /dev/shm.
+    monkeypatch.setattr(native, 'new_other_fixture', lambda: (tmp_path, 'nonce'))
+    original = Path.stat
+    root_device = Path('/').stat().st_dev
+    def stat_double(path, **kwargs):
+        if path == tmp_path / 'payload':
+            return SimpleNamespace(st_dev=root_device + (not wrong_device))
+        return original(path, **kwargs)
+    monkeypatch.setattr(Path, 'stat', stat_double)
+    cleaned = []
+    def cleanup(task, nonce, **kwargs):
+        assert task == tmp_path and nonce == 'nonce'
+        assert (task / 'payload').read_bytes() == b'actual other-device fixture'
+        cleaned.append(task)
+    monkeypatch.setattr(pg_double, 'cleanup_owned', cleanup)
+    if wrong_device:
+        with pytest.raises(native.Blocked, match='^CF_OTHER_DEVICE$'):
+            native.other_device_probe()
+    else:
+        assert native.other_device_probe()['device'] != root_device
+    assert cleaned == [tmp_path]

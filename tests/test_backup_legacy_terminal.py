@@ -355,7 +355,7 @@ def test_selected_existing_config_is_passed_without_exposing_values(tmp_path):
 
 
 def test_native_archive_listing_accepts_real_dump_and_rejects_damaged_header(real_pg, tmp_path):
-    """Only a new tiny Unix-socket fixture and real PG17 clients; no native OCI claim."""
+    """Only a new tiny Unix-socket fixture and actual local clients; no native OCI claim."""
     cluster, _root, evidence = real_pg
     with cluster("bk") as client:
         seeded = client("psql", ["-U", "supabase_admin", "-d", "postgres", "-X", "--set=ON_ERROR_STOP=1"],

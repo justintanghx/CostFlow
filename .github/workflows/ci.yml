@@ -139,7 +139,7 @@ jobs:
   postgres-linux:
     # Server PostgreSQL and Linux host/process contracts execute on their real OS.
     name: postgres-${{ matrix.partition }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
@@ -166,6 +166,7 @@ jobs:
       COSTFLOW_TEST_BASH: /usr/bin/bash
       COSTFLOW_TEST_POSTGRES_DSN: postgresql://costflow_business@127.0.0.1:55439/costflow_shadow
       COSTFLOW_TEST_POSTGRES_ADMIN_DSN: postgresql://postgres@127.0.0.1:55439/costflow_shadow
+      COSTFLOW_CI_SOURCE_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -173,6 +174,12 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.13.7"
+      - name: Fail fast on concrete Linux native prerequisites
+        if: ${{ matrix.partition == 'server' }}
+        timeout-minutes: 1
+        run: >-
+          python -I -B scripts/ci_native_prerequisites.py --host
+          --output "$RUNNER_TEMP/linux-native-prerequisites.json"
       - name: Install dependencies
         timeout-minutes: 8
         run: |
@@ -254,11 +261,26 @@ jobs:
               output.write(f"COSTFLOW_TEST_AGE_BINARY={binary}\nCOSTFLOW_TEST_NGINX_IMAGE={digests[0]}\n")
           (root / "linux-test-prerequisites.json").write_text(json.dumps({"age_binary_sha256": age_sha, "age_archive_sha256": hashlib.sha256(archive).hexdigest(), "nginx_version_tag": "nginx:1.27.5-alpine", "nginx_immutable_digest": digests[0]}))
           PY
+      - name: Probe and bind retained Linux native prerequisites
+        if: ${{ matrix.partition == 'server' }}
+        timeout-minutes: 3
+        run: |
+          "$COSTFLOW_TEST_APPLICATION_PYTHON" -B scripts/cloud_dev.py doctor
+          "$COSTFLOW_TEST_APPLICATION_PYTHON" -I -B scripts/ci_native_prerequisites.py --prepare --output "$RUNNER_TEMP/linux-native-prerequisites.json"
+          "$COSTFLOW_TEST_APPLICATION_PYTHON" -B scripts/cloud_dev.py doctor
+          python - <<'PY'
+          import os
+          from scripts import ci_native_prerequisites as native
+          native.prepared()
+          tools = native.host_checks()['tools']
+          with open(os.environ['GITHUB_ENV'], 'a') as output:
+              output.write(f'COSTFLOW_TEST_PG_BIN={native.PG_BIN}\nCOSTFLOW_TEST_PG_SHARE={native.PG_SHARE}\nCOSTFLOW_TEST_COMPOSE_IMAGE={native.IMAGE}\nCOSTFLOW_TEST_PWSH={tools["pwsh"]}\n')
+          PY
       - name: A Linux host and operational contracts
         if: ${{ !cancelled() && matrix.partition == 'server' }}
         run: >-
           "$RUNNER_TEMP/costflow-ci-sdk/bin/python" scripts/ci_postgres_partition.py
-          --lane a --workers 2 --platform linux --output "$RUNNER_TEMP/costflow-lane-a-linux"
+          --lane a --workers 2 --platform linux --native-linux --output "$RUNNER_TEMP/costflow-lane-a-linux"
       - name: B Linux native encryption
         if: ${{ !cancelled() && matrix.partition == 'server' }}
         run: >-

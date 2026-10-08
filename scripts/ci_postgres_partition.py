@@ -146,7 +146,7 @@ REPORT_INPUTS = {
     "windows": ("costflow-lane-a", "costflow-lane-b", "costflow-c-windows",
                 "touched-source-ruff.json", "costflow-ci-postgres.log", "costflow-ci-postgres-cleanup.json"),
     "linux": ("costflow-c-linux", "costflow-lane-a-linux", "costflow-lane-b-linux",
-              "linux-test-prerequisites.json"),
+              "linux-test-prerequisites.json", "linux-native-prerequisites.json"),
 }
 NODE_SCHEMA = "costflow.ci_partition.v2"
 
@@ -579,13 +579,19 @@ def execution_environment(platform: str) -> dict:
 
 
 def run_partition(platform: str, output: Path, *, collect_only: bool,
-                  lane: str = "c", workers: int = 2, partition: str = "whole") -> int:
+                  lane: str = "c", workers: int = 2, partition: str = "whole",
+                  native_linux: bool = False) -> int:
+    if native_linux and (platform, lane) != ('linux', 'a'):
+        raise ValueError('Native execution slices are only Linux A')
     if partition != "whole" and (platform, lane) != ("linux", "c"):
         raise ValueError("Only Linux C has separate server/publication jobs")
     if partition not in {"whole", "server", "publication"}:
         raise ValueError("Unknown CI partition")
     if os.environ.get("PYTEST_ADDOPTS", "").strip():
         raise ValueError("Remove PYTEST_ADDOPTS for complete qualification")
+    if native_linux and not collect_only:
+        from scripts.ci_native_prerequisites import prepared
+        prepared()
     environment = None if collect_only else execution_environment(platform)
     output.mkdir(parents=True, exist_ok=False)
     collected = subprocess.run(
@@ -647,10 +653,12 @@ def run_partition(platform: str, output: Path, *, collect_only: bool,
     assert os.environ.get("COSTFLOW_TEST_POSTGRES_DSN")
     assert os.environ.get("COSTFLOW_TEST_POSTGRES_ADMIN_DSN")
     if lane in {"a", "b"}:
+        options = {'native_linux': True} if native_linux else {}
         result = _run_lane(ROOT, output, lane, postgres_mode="explicit_dsn", workers=workers,
                            strict_coverage=True, nodeids_file=selection_file,
                            collected_universe=universe,
-                           allowed_skips=ORIGINAL_OPTIONAL_NODES if (platform, lane) == ("windows", "a") else frozenset())
+                           allowed_skips=ORIGINAL_OPTIONAL_NODES if (platform, lane) == ("windows", "a") else frozenset(),
+                           **options)
         receipt.update(executed=True, passed=result["ready"], exit_code=result["exit_code"],
                        counts=result["counts"], parent_nodes=len(result["collected_nodeids"]),
                        subtests_passed=result["subtests_passed"],
@@ -804,6 +812,7 @@ if __name__ == "__main__":
     parser.add_argument("--verify", nargs="+", type=Path)
     parser.add_argument("--stage-report", action="store_true")
     parser.add_argument("--report-root", type=Path)
+    parser.add_argument('--native-linux', action='store_true')
     args = parser.parse_args()
     if args.stage_report:
         assert args.platform and args.output and args.report_root and not args.verify
@@ -819,4 +828,5 @@ if __name__ == "__main__":
     else:
         assert args.platform and args.output
         raise SystemExit(run_partition(args.platform, args.output, collect_only=args.collect_only,
-                                       lane=args.lane, workers=args.workers, partition=args.partition))
+                                       lane=args.lane, workers=args.workers, partition=args.partition,
+                                       native_linux=args.native_linux))
