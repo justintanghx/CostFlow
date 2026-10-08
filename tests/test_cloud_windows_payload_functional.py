@@ -13,6 +13,7 @@ import pytest
 import yaml
 
 from scripts import cloud_release_assets as acquisition
+from scripts import cloud_shipping_observation as dispatch
 from scripts import cloud_velopack_fixture as packer
 from scripts import cloud_windows_acceptance as qa
 from scripts import cloud_windows_historical_diagnostic as historical
@@ -1360,6 +1361,11 @@ def test_portable_qa_template_keeps_one_isolated_read_only_unqualified_job():
 
 def test_portable_qa_plan_keeps_budget_ledgers_and_owner_read_scope_distinct():
     plan = json.loads((qa.cloud_dev.ROOT / 'scripts/qa/shipping-observation/install-plan.json').read_bytes())
+    # This archived v1 plan belongs to the tag-based ec31d0f8 controls, not the
+    # current branch-based acquisition API. Keep its historical identity exact.
+    assert plan['schema'] == 'costflow.shipping_observation_portable_install_plan.v1'
+    assert plan['controls']['commit'] == 'ec31d0f8ba53d4a10e161c2f653523d079625637'
+    assert plan['controls']['tree'] == '6abeafa4b2bd95af61d44fdbf2f4d73a42c2915a'
     assert plan['status'] == 'prepared-uninstalled-untriggered-unqualified'
     assert plan['acceptance']['native_executed'] is False and plan['acceptance']['functional_passed'] is False
     assert plan['acceptance']['formal_trust_acceptance_qualified'] is False and plan['acceptance']['release_qualified'] is False
@@ -1396,7 +1402,8 @@ def test_portable_qa_plan_keeps_budget_ledgers_and_owner_read_scope_distinct():
     activation = plan['manual_activation']
     assert activation['event'] == 'workflow_dispatch' and activation['registered_workflow_id'] == 373900761
     assert activation['registered_default_branch_path'] == acquisition.PAYLOAD_QA_WORKFLOW_PATH
-    assert activation['exact_ref'] == 'refs/tags/' + acquisition.PAYLOAD_QA_TAG
+    assert plan['template']['new_tag'] == 'qa-shipping-observed-unqualified-20261006-v1'
+    assert activation['exact_ref'] == 'refs/tags/qa-shipping-observed-unqualified-20261006-v1'
     assert activation['automatic_push_or_create_triggers'] is False and activation['tag_creation_is_not_execution'] is True
     assert activation['execution_authority_granted_here'] is False and activation['installed_or_dispatched_here'] is False
     assert activation['pre_dispatch_exact_tag_previous_run_count_required'] == 0
@@ -1409,3 +1416,73 @@ def test_portable_qa_plan_keeps_budget_ledgers_and_owner_read_scope_distinct():
     assert [w['id'] for w in owner['workflow_inventory']] == [374600393, 373900761]
     assert all(w['events'] == ['workflow_dispatch'] for w in owner['workflow_inventory'])
     assert snapshot['recheck_after_installation_and_immediately_before_manual_dispatch'] is True
+
+
+def _assert_current_shipping_dispatch_contract(plan, workflow):
+    assert plan['schema'] == 'costflow.shipping_observation_dispatch_plan.v2'
+    assert plan['status'] == 'offline-prepared-not-installed-not-dispatched'
+    assert plan['controls']['commit'] == '32d1aaf99743b2e4513363893ab92ad80c6cb7b6'
+    assert plan['controls']['tree'] == '09a79782d6e348b6f64731b0e193c8e5777b64b8'
+    assert plan['controls']['qualification_scope'] == 'shipping-observation'
+    branch = 'qa-shipping-observed-unqualified-20261006-v1'
+    ref = 'refs/heads/' + branch
+    assert plan['template']['ref_type'] == 'branch'
+    assert plan['template']['ref_name'] == acquisition.PAYLOAD_QA_BRANCH == dispatch.BRANCH == branch
+    assert plan['template']['ref'] == dispatch.BRANCH_REF == ref
+    assert plan['template']['registered_workflow_id'] == dispatch.WORKFLOW_ID == 373900761
+    assert plan['template']['destination_path'] == acquisition.PAYLOAD_QA_WORKFLOW_PATH == dispatch.PREPARED_PATH
+    assert 'branch input acceptance unproven' in plan['registration']
+    assert plan['acceptance'] == {'functional_passed': False,
+        'formal_trust_acceptance_qualified': False, 'release_qualified': False}
+    assert plan['frozen_existing_inputs']['inputs_downloaded_here'] is False
+    assert workflow['on'] == {'workflow_dispatch': {'inputs': {
+        name: {'required': 'true', 'type': 'string'}
+        for name in ('resource_admission_json', 'resource_admission_sha256')}}}
+    assert workflow['permissions'] == {} and set(workflow['jobs']) == {'observed_unqualified'}
+    job = workflow['jobs']['observed_unqualified']
+    expected_gate = (
+        "github.repository == 'justintanghx/CostFlow-Signing' && "
+        "github.event_name == 'workflow_dispatch' && "
+        "github.actor == 'justintanghx' && github.triggering_actor == 'justintanghx' && "
+        f"github.ref == '{ref}' && "
+        f"github.workflow_ref == 'justintanghx/CostFlow-Signing/{dispatch.PREPARED_PATH}@{ref}' && "
+        "github.run_attempt == 1 && github.workflow_sha == github.sha"
+    )
+    assert ' '.join(job['if'].split()) == expected_gate
+    assert job['env']['FROZEN_SOURCE_SHA'] == plan['controls']['commit']
+    assert job['env']['FROZEN_SOURCE_TREE'] == plan['controls']['tree']
+    assert job['permissions'] == {'actions': 'read'} and job['timeout-minutes'] == '20'
+
+
+def test_current_shipping_dispatch_plan_binds_branch_controls_without_qualification():
+    root = qa.cloud_dev.ROOT / 'scripts/qa/shipping-observation'
+    raw = (root / 'dispatch-plan.json').read_bytes()
+    plan = json.loads(raw)
+    template = (qa.cloud_dev.ROOT / plan['template']['path']).read_bytes()
+    assert hashlib.sha256(raw).hexdigest() == dispatch.STATIC_PLAN_SHA256
+    assert hashlib.sha256(template).hexdigest() == dispatch.STATIC_TEMPLATE_SHA256 == plan['template']['sha256']
+    assert len(template) == plan['template']['bytes']
+    _assert_current_shipping_dispatch_contract(plan, yaml.load(template, Loader=yaml.BaseLoader))
+
+
+@pytest.mark.parametrize('mutation', ['historical_controls', 'tag_type', 'tag_ref',
+    'qualified_status', 'qualified_acceptance', 'workflow_tag_ref'])
+def test_current_shipping_dispatch_static_contract_rejects_scope_drift(mutation):
+    root = qa.cloud_dev.ROOT / 'scripts/qa/shipping-observation'
+    plan = json.loads((root / 'dispatch-plan.json').read_bytes())
+    workflow = yaml.load((qa.cloud_dev.ROOT / plan['template']['path']).read_text(), Loader=yaml.BaseLoader)
+    if mutation == 'historical_controls':
+        plan['controls']['commit'] = 'ec31d0f8ba53d4a10e161c2f653523d079625637'
+    elif mutation == 'tag_type':
+        plan['template']['ref_type'] = 'tag'
+    elif mutation == 'tag_ref':
+        plan['template']['ref'] = plan['template']['ref'].replace('refs/heads/', 'refs/tags/')
+    elif mutation == 'qualified_status':
+        plan['status'] = 'installed-dispatched-qualified'
+    elif mutation == 'qualified_acceptance':
+        plan['acceptance']['functional_passed'] = True
+    elif mutation == 'workflow_tag_ref':
+        job = workflow['jobs']['observed_unqualified']
+        job['if'] = job['if'].replace('refs/heads/', 'refs/tags/')
+    with pytest.raises(AssertionError):
+        _assert_current_shipping_dispatch_contract(plan, workflow)

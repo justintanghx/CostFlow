@@ -1,5 +1,6 @@
 """Bounded offline contract evidence; simulated calls never qualify native UIA."""
 
+import copy
 import ctypes
 import json
 import subprocess
@@ -315,26 +316,144 @@ def test_linux_real_entry_is_blocked_without_child_or_native_pass(monkeypatch, t
     assert json.loads(capsys.readouterr().out) == result
 
 
-def test_workflow_independent_manual_path_and_resource_contract():
+def _taskdialog_registration():
     import yaml
 
-    path = Path(probe.ROOT) / ".github/workflows/native-windows-capability.yml"
-    value = yaml.safe_load(path.read_text())
+    path = Path(__file__).resolve().parents[1] / ".github/workflows/native-windows-capability.yml"
+    return yaml.safe_load(path.read_text())
+
+
+def _assert_taskdialog_registration_contract(value):
+    # Registration is the workflow shared with controller source 9aba3746, not
+    # this checkout's retained Qt probe. Controller behavior belongs to its own
+    # source tests; do not infer modes, ref or confirmation from local Qt constants.
     assert set(value["on"]) == {"workflow_dispatch"}
-    assert value["on"]["workflow_dispatch"]["inputs"]["confirmation"]["default"] == ""
+    inputs = value["on"]["workflow_dispatch"]["inputs"]
+    assert set(inputs) == {"source_commit", "source_tree", "confirmation"}
+    assert all(row["required"] is True and row["type"] == "string" for row in inputs.values())
+    assert inputs["confirmation"]["default"] == ""
     assert value["permissions"] == {"contents": "read"}
+    assert value["concurrency"] == {"group": "costflow-owned-taskdialog-compatibility", "cancel-in-progress": False}
     assert set(value["jobs"]) == {"capability"}
     job = value["jobs"]["capability"]
-    assert job["timeout-minutes"] == 10 and job["runs-on"] == "windows-2025"
-    assert "github.run_attempt == 1" in job["if"] and "inputs.source_commit == github.sha" in job["if"]
-    assert "refs/heads/" + probe.BRANCH in job["if"]
-    raw = path.read_text()
-    assert "secrets." not in raw and "cache" not in " ".join(row.get("uses", "") for row in job["steps"])
-    checkout = next(row for row in job["steps"] if row.get("uses", "").startswith("actions/checkout@"))
+    assert job["timeout-minutes"] == 7 and job["runs-on"] == "windows-2025"
+    expected_gate = (
+        "github.repository == 'justintanghx/CostFlow' && github.event_name == 'workflow_dispatch' && "
+        "github.actor == 'justintanghx' && github.triggering_actor == 'justintanghx' && "
+        "github.run_attempt == 1 && github.workflow_sha == github.sha && "
+        "github.ref == 'refs/heads/cloud/windows-owned-product-acceptance-20261007' && "
+        "inputs.source_commit == github.sha && "
+        "inputs.confirmation == 'RUN ONE OWNED TASKDIALOG COMPATIBILITY CHECK'"
+    )
+    assert " ".join(job["if"].split()) == expected_gate
+    assert job["defaults"] == {"run": {"shell": "pwsh", "working-directory": "source"}}
+    assert "environment" not in job and "strategy" not in job and "secrets." not in json.dumps(value)
+    assert job["env"]["SOURCE_COMMIT"] == "${{ inputs.source_commit }}"
+    assert job["env"]["SOURCE_TREE"] == "${{ inputs.source_tree }}"
+    assert job["env"]["CAPABILITY_CONFIRMATION"] == "${{ inputs.confirmation }}"
+    assert job["env"]["PIP_NO_CACHE_DIR"] == "1"
+    assert job["env"]["WINAPP_CLI_UPDATE_CHECK"] == "0" and job["env"]["WINAPP_CLI_TELEMETRY_OPTOUT"] == "1"
+    steps = job["steps"]
+    assert all("cache" not in row.get("uses", "").lower() and not row.get("with", {}).get("cache") for row in steps)
+    assert "$env:SOURCE_COMMIT -cne $env:GITHUB_SHA" in steps[0]["run"]
+    assert "$env:SOURCE_TREE -cnotmatch '^[0-9a-f]{40}$'" in steps[0]["run"]
+    assert "$env:GITHUB_RUN_ATTEMPT -ne '1'" in steps[0]["run"]
+    checkouts = [row for row in steps if row.get("uses", "").startswith("actions/checkout@")]
+    assert len(checkouts) == 1
+    checkout = checkouts[0]
+    assert checkout["with"]["ref"] == "${{ github.sha }}"
+    assert checkout["with"]["path"] == "source" and checkout["with"]["persist-credentials"] is False
+    assert checkout["with"]["fetch-depth"] == 1
     assert checkout["with"]["sparse-checkout-cone-mode"] is False
     assert "scripts/*.py" in checkout["with"]["sparse-checkout"] and "tests/" not in checkout["with"]["sparse-checkout"]
-    uploads = [row for row in job["steps"] if "upload-artifact@" in row.get("uses", "")]
-    assert len(uploads) == 1 and uploads[0]["with"]["retention-days"] == 1
-    assert uploads[0]["with"]["path"].endswith("/safe-summary.json")
-    assert any(row.get("uses") == "microsoft/setup-WinAppCli@" + probe.WINAPP_ACTION
-               and row["with"] == {"version": "v0.7.0"} for row in job["steps"])
+    source = next(row for row in steps if row.get("name") == "Bind source and derive only existing Qt/psutil locks")
+    assert 'verify-source --expected-commit "$env:SOURCE_COMMIT" --expected-tree "$env:SOURCE_TREE" --attempt "$env:GITHUB_RUN_ATTEMPT"' in source["run"]
+    assert "cloud_windows_uia_capability.py prepare-lock" in source["run"]
+    setup = next(row for row in steps if row.get("name") == "Minimal hash-locked setup without cache")
+    assert "--require-hashes --only-binary=:all: -r requirements/cloud-build.lock" in setup["run"]
+    assert "--no-deps --require-hashes --only-binary=:all:" in setup["run"] and "-m pip check" in setup["run"]
+    assert "cloud_dev.check_python()" in setup["run"] and "cloud_dev.check_locks()" in setup["run"]
+    assert any(row.get("uses") == "microsoft/setup-WinAppCli@07e45eaf0aaadc0334d061257805477991612ce6"
+               and row["with"] == {"version": "v0.7.0"} for row in steps)
+    probe_step = next(row for row in steps if row.get("id") == "probe")
+    assert probe_step["timeout-minutes"] == 3
+    assert 'cloud_windows_uia_capability.py run-taskdialog --source-commit "$env:SOURCE_COMMIT" --source-tree "$env:SOURCE_TREE" --output "$env:RUNNER_TEMP/costflow-taskdialog-capability" --confirm "$env:CAPABILITY_CONFIRMATION"' in probe_step["run"]
+    report = next(row for row in steps if row.get("id") == "report")
+    assert report["if"] == "${{ always() && steps.probe.outcome != 'skipped' }}"
+    assert report["timeout-minutes"] == 1
+    run = report["run"]
+    assert "from scripts.cloud_windows_uia_capability import TASK_CAP,validate_taskdialog_summary" in run
+    assert "set(out.iterdir())!={path}" in run and "path.is_symlink()" in run
+    assert "0<path.stat().st_size<=TASK_CAP" in run
+    validation = run.index("value=validate_taskdialog_summary(json.loads(raw))")
+    binding = run.index("assert value['source']=={'commit':os.environ['SOURCE_COMMIT'],'tree':os.environ['SOURCE_TREE']}")
+    packaging = run.index("with zipfile.ZipFile(buffer,'w',compression=zipfile.ZIP_STORED)")
+    assert validation < binding < packaging < run.index("package.writestr('safe-summary.json',raw)")
+    assert run.count("package.writestr(") == 1
+    assert "0<len(payload)<=1024*1024-4096" in run and "archive.open('xb')" in run
+    assert "os.fsync(stream.fileno())" in run and "assert archive.read_bytes()==payload" in run
+    assert "'fixture_only':True,'product':False,'release':False" in run
+    uploads = [row for row in steps if "upload-artifact@" in row.get("uses", "")]
+    assert len(uploads) == 1
+    upload = uploads[0]
+    assert upload["if"] == "${{ always() && steps.report.outcome == 'success' }}"
+    assert upload["timeout-minutes"] == 1
+    assert upload["with"]["path"] == "${{ runner.temp }}/costflow-taskdialog-safe.zip"
+    assert upload["with"]["retention-days"] == 1 and upload["with"]["compression-level"] == 0
+    assert upload["with"]["overwrite"] is False and upload["with"]["if-no-files-found"] == "error"
+    terminal = steps[-1]
+    assert terminal.get("name") == "Require fixture classification success independently of report collection"
+    assert terminal["if"] == upload["if"] and terminal["timeout-minutes"] == 1
+    assert "value=validate_taskdialog_summary(json.loads(" in terminal["run"]
+    assert "raise SystemExit(0 if value['status']=='passed' else 1)" in terminal["run"]
+    assert steps.index(checkout) < steps.index(source) < steps.index(probe_step) < steps.index(report) < steps.index(upload) < steps.index(terminal)
+
+
+def test_workflow_independent_manual_path_and_resource_contract():
+    _assert_taskdialog_registration_contract(_taskdialog_registration())
+
+
+@pytest.mark.parametrize("mutation", ["qt_timeout", "qt_ref", "qt_confirmation", "workflow_source",
+    "checkout_source", "tree_binding", "qt_mode", "summary_source", "extra_zip_member",
+    "compressed_zip", "report_cap", "upload_path", "retention", "compression", "overwrite",
+    "upload_requires_fixture_pass", "missing_fixture_terminal"])
+def test_taskdialog_registration_static_contract_rejects_drift(mutation):
+    value = copy.deepcopy(_taskdialog_registration())
+    job, steps = value["jobs"]["capability"], value["jobs"]["capability"]["steps"]
+    probe_step = next(row for row in steps if row.get("id") == "probe")
+    report = next(row for row in steps if row.get("id") == "report")
+    upload = next(row for row in steps if "upload-artifact@" in row.get("uses", ""))
+    if mutation == "qt_timeout":
+        job["timeout-minutes"] = 10
+    elif mutation == "qt_ref":
+        job["if"] = job["if"].replace("cloud/windows-owned-product-acceptance-20261007", "cloud/old-qt-capability")
+    elif mutation == "qt_confirmation":
+        job["if"] = job["if"].replace("RUN ONE OWNED TASKDIALOG COMPATIBILITY CHECK", "RUN ONE QT CHECK")
+    elif mutation == "workflow_source":
+        job["if"] = job["if"].replace("github.workflow_sha == github.sha", "true")
+    elif mutation == "checkout_source":
+        next(row for row in steps if "checkout@" in row.get("uses", ""))["with"]["ref"] = "main"
+    elif mutation == "tree_binding":
+        source = next(row for row in steps if row.get("name") == "Bind source and derive only existing Qt/psutil locks")
+        source["run"] = source["run"].replace('--expected-tree "$env:SOURCE_TREE"', '')
+    elif mutation == "qt_mode":
+        probe_step["run"] = probe_step["run"].replace(" run-taskdialog ", " run ")
+    elif mutation == "summary_source":
+        report["run"] = report["run"].replace("assert value['source']==", "assert value['source']!=")
+    elif mutation == "extra_zip_member":
+        report["run"] += "\npackage.writestr('private.json',raw)\n"
+    elif mutation == "compressed_zip":
+        report["run"] = report["run"].replace("zipfile.ZIP_STORED", "zipfile.ZIP_DEFLATED")
+    elif mutation == "report_cap":
+        report["run"] = report["run"].replace("<=TASK_CAP", "<=1024*1024")
+    elif mutation in {"upload_path", "retention", "compression", "overwrite"}:
+        key, bad = {"upload_path": ("path", "${{ runner.temp }}/safe-summary.json"),
+                    "retention": ("retention-days", 2), "compression": ("compression-level", 9),
+                    "overwrite": ("overwrite", True)}[mutation]
+        upload["with"][key] = bad
+    elif mutation == "upload_requires_fixture_pass":
+        upload["if"] = "${{ steps.probe.outcome == 'success' }}"
+    elif mutation == "missing_fixture_terminal":
+        steps.pop()
+    with pytest.raises((AssertionError, ValueError)):
+        _assert_taskdialog_registration_contract(value)
