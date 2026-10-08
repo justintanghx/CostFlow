@@ -2,6 +2,7 @@
 import json
 import subprocess
 import sys
+import textwrap
 from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
@@ -9,14 +10,16 @@ from types import SimpleNamespace
 import pytest
 
 from scripts import ci_native_prerequisites as native
+from scripts import private_postgres_source as pg
 
 
 @pytest.fixture
 def pg_double(monkeypatch):
     import scripts
-    double = SimpleNamespace(bounded_execution=lambda *_: nullcontext(),
+    double = SimpleNamespace(bounded_execution=pg.bounded_execution,
                              bounded_resources=lambda: nullcontext(),
-                             defer_cancellation=lambda: nullcontext(), cleanup_owned=None)
+                             defer_cancellation=pg.defer_cancellation, cleanup_owned=None,
+                             Blocked=pg.Blocked, CANCEL_SIGNALS=pg.CANCEL_SIGNALS)
     monkeypatch.setitem(sys.modules, 'scripts.private_postgres_source', double)
     monkeypatch.setattr(scripts, 'private_postgres_source', double, raising=False)
     return double
@@ -149,7 +152,7 @@ def test_prepare_failures_always_keep_false_result_and_cleanup_evidence(tmp_path
         cleaned.append(task)
         if cleanup_fails:
             raise RuntimeError('private-cleanup-argument')
-        return {'complete': True, 'processes_absent': True}
+        return {'complete': True, 'processes_absent': True, 'task_absent': True}
     monkeypatch.setattr(native, 'cleanup_task', cleanup)
     def probe(commands):
         if probe_fails:
@@ -399,7 +402,8 @@ def test_owned_native_cleanup_uses_reserve_after_work_expiry(tmp_path, monkeypat
                 return ''
         return original(stage, args, **kwargs)
     executor.run = run
-    with pytest.raises(native.Blocked if expired else KeyboardInterrupt if cancelled else RuntimeError):
+    error = native.Blocked if expired and kind == 'pg' else KeyboardInterrupt if cancelled else RuntimeError
+    with pytest.raises(error):
         if kind == 'pg':
             native.pg_probe(executor)
         else:
@@ -480,7 +484,10 @@ def test_compose_parser_and_raw_environment_are_required_before_container_creati
 @pytest.mark.parametrize('wrong_device', [False, True])
 def test_other_device_probe_requires_payload_readback_and_owned_cleanup(tmp_path, monkeypatch, pg_double, wrong_device):
     # Controlled device metadata, ordinary temporary bytes; never /dev/shm.
-    monkeypatch.setattr(native, 'new_other_fixture', lambda: (tmp_path, 'nonce'))
+    def fixture(*, resource, persist=None):
+        native.owned_directory(resource, tmp_path, 'nonce')
+        return tmp_path, 'nonce'
+    monkeypatch.setattr(native, 'new_other_fixture', fixture)
     original = Path.stat
     root_device = Path('/').stat().st_dev
     def stat_double(path, **kwargs):
@@ -493,10 +500,264 @@ def test_other_device_probe_requires_payload_readback_and_owned_cleanup(tmp_path
         assert task == tmp_path and nonce == 'nonce'
         assert (task / 'payload').read_bytes() == b'actual other-device fixture'
         cleaned.append(task)
+        return {'complete': True, 'task_absent': True}
     monkeypatch.setattr(pg_double, 'cleanup_owned', cleanup)
+    commands = PGExecutor(tmp_path)
     if wrong_device:
         with pytest.raises(native.Blocked, match='^CF_OTHER_DEVICE$'):
-            native.other_device_probe()
+            native.other_device_probe(commands)
     else:
-        assert native.other_device_probe()['device'] != root_device
+        assert native.other_device_probe(commands)['device'] != root_device
     assert cleaned == [tmp_path]
+
+
+@pytest.fixture
+def prepare_identity(tmp_path, monkeypatch):
+    monkeypatch.setenv('RUNNER_TEMP', str(tmp_path))
+    identity = {'commit': 'a' * 40, 'tree': 'b' * 40, 'attempt': 1}
+    monkeypatch.setattr(native, 'source', lambda: identity)
+    monkeypatch.setattr(native, 'host_checks', lambda: {'uid': 1000, 'gid': 1000})
+    return tmp_path / 'linux-native-prerequisites.json'
+
+
+@pytest.mark.parametrize('cleanup_failure', ['container_remove', 'container_after'])
+@pytest.mark.parametrize('payload_failure', [False, True])
+def test_prepare_docker_failure_keeps_container_identity_and_task_evidence(
+        tmp_path, prepare_identity, cleanup_failure, payload_failure):
+    class ControlledDocker(pg.Commands):
+        def run(self, stage, args, **kwargs):
+            if stage == 'image_inspect':
+                return json.dumps([{'Architecture': 'amd64', 'Os': 'linux',
+                                    'RepoDigests': [native.IMAGE], 'Id': 'sha256:' + 'a' * 64}])
+            if stage == 'compose_parser':
+                return json.dumps({'services': {'probe': {'env_file': [{'format': 'raw'}]}}})
+            if stage == 'compose_raw':
+                return json.dumps({'services': {'probe': {'environment': {'CF_RAW': "'$CF_MUST_STAY_LITERAL'"}}}})
+            if stage == 'container_before':
+                self.name = args[args.index('--filter') + 1][7:-1]
+            if stage == 'image_tools' and payload_failure:
+                raise native.Blocked('CF_CONTROLLED_PAYLOAD')
+            if stage == 'container_owned':
+                return 'abcdef'
+            if stage == 'container_identity':
+                return json.dumps([{'Name': '/' + self.name, 'Image': 'sha256:' + 'a' * 64}])
+            if stage == cleanup_failure:
+                raise native.Blocked('CF_CONTROLLED_CLEANUP')
+            return ''
+    with pytest.raises(native.Blocked) as raised:
+        native.prepare(prepare_identity, commands_factory=ControlledDocker,
+                       probes=lambda c: native.compose_probe(c, 'controlled-docker'))
+    saved = json.loads(prepare_identity.read_text())
+    assert saved['passed'] is False and saved['cleanup']['complete'] is False
+    assert saved['code'] == ('CF_CONTROLLED_PAYLOAD' if payload_failure else 'CF_CONTROLLED_CLEANUP')
+    assert raised.value.recorded_report == prepare_identity
+    resources = saved['cleanup']['resources']
+    docker = resources['docker']
+    assert docker['state'] == 'created' and docker['id'] == 'abcdef'
+    assert docker['image_id'] == 'sha256:' + 'a' * 64 and docker['identity_verified']
+    assert docker['name'].startswith('costflow-ci-tool-probe-')
+    assert docker.get('remove_succeeded', False) is (cleanup_failure == 'container_after')
+    assert docker['cleanup_code'] == 'CF_COMPOSE_CLEANUP' and not docker.get('absent')
+    assert resources['processes']['state'] == resources['other_device']['state'] == 'not_created'
+    task = resources['task']
+    assert task['preserved'] and Path(task['path']).is_dir()
+    assert (Path(task['path']) / '.owner').read_text() == task['nonce']
+    assert task['inode'] == Path(task['path']).stat().st_ino
+
+
+@pytest.mark.parametrize('payload_failure,cleanup_failure', [(False, False), (True, False),
+                                                            (False, True), (True, True)])
+def test_prepare_other_device_payload_and_cleanup_are_independent(
+        tmp_path, monkeypatch, prepare_identity, payload_failure, cleanup_failure):
+    other = tmp_path / 'controlled-other'
+    def fixture(*, resource, persist=None):
+        other.mkdir(mode=0o700)
+        native.owned_directory(resource, other, 'controlled-nonce')
+        if persist is not None:
+            persist()
+        (other / '.owner').write_text('controlled-nonce')
+        return other, 'controlled-nonce'
+    monkeypatch.setattr(native, 'new_other_fixture', fixture)
+    original_stat, original_cleanup = Path.stat, pg.cleanup_owned
+    root_device = Path('/').stat().st_dev
+    def metadata(path, **kwargs):
+        if path == other / 'payload':
+            return SimpleNamespace(st_dev=root_device + (not payload_failure),
+                                   st_mode=original_stat(path, **kwargs).st_mode)
+        return original_stat(path, **kwargs)
+    monkeypatch.setattr(Path, 'stat', metadata)
+    def cleanup(task, nonce, **kwargs):
+        if task == other and cleanup_failure:
+            raise native.Blocked('CF_CONTROLLED_OTHER_CLEANUP')
+        return original_cleanup(task, nonce, **kwargs)
+    monkeypatch.setattr(pg, 'cleanup_owned', cleanup)
+    if payload_failure or cleanup_failure:
+        with pytest.raises(native.Blocked):
+            native.prepare(prepare_identity, probes=native.other_device_probe)
+    else:
+        native.prepare(prepare_identity, probes=native.other_device_probe)
+    saved = json.loads(prepare_identity.read_text())
+    assert saved['passed'] is (not payload_failure and not cleanup_failure)
+    assert saved['cleanup']['complete'] is (not cleanup_failure)
+    resources = saved['cleanup']['resources']
+    owned = resources['other_device']
+    assert owned['path'] == str(other) and owned['nonce'] == 'controlled-nonce'
+    assert owned['state'] == ('created' if cleanup_failure else 'absent')
+    assert owned.get('absent', False) is (not cleanup_failure)
+    assert resources['docker']['state'] == resources['processes']['state'] == 'not_created'
+    if payload_failure:
+        assert saved['code'] == owned['probe_code'] == 'CF_OTHER_DEVICE'
+    if cleanup_failure:
+        assert other.is_dir() and owned['cleanup_code'] == 'CF_OTHER_DEVICE_CLEANUP'
+        assert resources['task']['preserved'] and Path(resources['task']['path']).is_dir()
+    else:
+        assert not other.exists() and resources['task']['evidence']['task_absent']
+
+
+@pytest.mark.parametrize('stage', ['work', 'cleanup_processes', 'cleanup_owned', 'report_before', 'report_after'])
+@pytest.mark.parametrize('repeated,prior_failure', [(False, False), (True, False), (True, True)])
+def test_actual_sigterm_keeps_complete_report_and_first_failure(tmp_path, stage, repeated, prior_failure):
+    # Fresh ordinary subprocess; real signal handlers, mask, timer, Commands
+    # cleanup and literal file cleanup. No native prerequisite is executed.
+    code = r'''
+        import json, os, signal, sys
+        from pathlib import Path
+        from scripts import ci_native_prerequisites as native
+        from scripts import private_postgres_source as pg
+        root, stage, repeated, prior = Path(sys.argv[2]), sys.argv[3], sys.argv[4] == 'True', sys.argv[5] == 'True'
+        assert os.geteuid() != 0
+        os.environ['RUNNER_TEMP'] = str(root)
+        identity = {'commit': 'a' * 40, 'tree': 'b' * 40, 'attempt': 1}
+        native.source = lambda: identity
+        native.host_checks = lambda: {'uid': os.geteuid(), 'gid': os.getegid()}
+        old_handlers = {s: signal.getsignal(s) for s in pg.CANCEL_SIGNALS}
+        old_mask = signal.pthread_sigmask(signal.SIG_BLOCK, [])
+        old_timer = signal.getitimer(signal.ITIMER_REAL)
+        original_processes, original_owned, original_write = pg.Commands.cleanup_processes, pg.cleanup_owned, native.write_report
+        sent, writes, tracked = [], [], []
+        def cancel(at):
+            if at in sent:
+                return
+            if at == stage or repeated and at in ('cleanup_processes', 'cleanup_owned', 'report_after'):
+                sent.append(at)
+                os.kill(os.getpid(), signal.SIGTERM)
+                if at != 'work':
+                    assert signal.SIGTERM in signal.sigpending()
+                    os.kill(os.getpid(), signal.SIGTERM)
+        def processes(self):
+            cancel('cleanup_processes')
+            return original_processes(self)
+        def owned(*args, **kwargs):
+            cancel('cleanup_owned')
+            return original_owned(*args, **kwargs)
+        def write(path, record, **kwargs):
+            assert tracked and kwargs['deadline'] == tracked[0].deadline
+            assert tracked[0].work_deadline == tracked[0].deadline - 30
+            cancel('report_before')
+            result = original_write(path, record, **kwargs)
+            writes.append(path.read_bytes())
+            cancel('report_after')
+            return result
+        pg.Commands.cleanup_processes, pg.cleanup_owned, native.write_report = processes, owned, write
+        def probe(commands):
+            tracked.append(commands)
+            commands.run('controlled_python', [sys.executable, '-I', '-B', '-c', 'pass'], timeout=2, env=native.clean_env())
+            if prior:
+                raise native.Blocked('CF_CONTROLLED_PAYLOAD')
+            cancel('work')
+            return {'controlled_python_only': True}
+        original_prepare = native.prepare
+        native.prepare = lambda path: original_prepare(path, probes=probe)
+        report = root / 'linux-native-prerequisites.json'
+        sys.argv = ['native', '--prepare', '--output', str(report)]
+        assert native.main() == 2
+        saved = json.loads(report.read_text())
+        assert not saved['passed'] and saved['source'] == identity
+        assert saved['code'] == ('CF_CONTROLLED_PAYLOAD' if prior else 'CF_CANCELLED')
+        assert saved['cancellation']['requested'] and saved['cancellation']['signals'] == ['SIGTERM']
+        assert saved['cleanup']['complete']
+        resources = saved['cleanup']['resources']
+        assert resources['task']['absent'] and not Path(resources['task']['path']).exists()
+        assert resources['docker']['state'] == resources['other_device']['state'] == 'not_created'
+        proc = resources['processes']
+        assert proc['state'] == 'absent' and proc['absent']
+        assert proc['owned_processes_absent'] and proc['owned_process_groups_absent'] and proc['owned_detached_processes_absent']
+        assert len(proc['registered']) == 1 and proc['registered'][0]['start_ticks']
+        pid = proc['registered'][0]['pid']
+        assert not Path('/proc', str(pid)).exists() and tracked[0].group_absent(pid)
+        assert writes and writes[-1] == report.read_bytes()
+        # An outer main fallback would lose source and every resource identity.
+        assert all('resources' in json.loads(raw)['cleanup'] for raw in writes)
+        assert signal.getitimer(signal.ITIMER_REAL) == old_timer
+        assert signal.pthread_sigmask(signal.SIG_BLOCK, []) == old_mask
+        assert all(signal.getsignal(s) == h for s, h in old_handlers.items())
+        assert not signal.sigpending().intersection(pg.CANCEL_SIGNALS)
+    '''
+    invocation = ('import sys;sys.path.insert(0,sys.argv[1]);\n' + textwrap.dedent(code))
+    completed = subprocess.run([sys.executable, '-I', '-B', '-c', invocation, str(native.ROOT),
+                                str(tmp_path), stage, str(repeated), str(prior_failure)],
+                               env=native.clean_env(), capture_output=True, text=True, timeout=10)
+    assert completed.returncode == 0, completed.stderr
+
+
+def test_actual_work_alarm_leaves_reserved_cleanup_and_full_report(tmp_path):
+    code = r'''
+        import json, os, signal, sys, time
+        from pathlib import Path
+        from scripts import ci_native_prerequisites as native
+        from scripts import private_postgres_source as pg
+        root = Path(sys.argv[2])
+        os.environ['RUNNER_TEMP'] = str(root)
+        assert os.geteuid() != 0
+        native.source = lambda: {'commit': 'a' * 40, 'tree': 'b' * 40}
+        native.host_checks = lambda: {'uid': os.geteuid(), 'gid': os.getegid()}
+        assert native.PROBE_SECONDS == native.ROOT_SECONDS == 120
+        native.PROBE_SECONDS, native.CLEANUP_RESERVE_SECONDS = 1.5, 1.35
+        original = pg.cleanup_owned
+        def cleanup(task, nonce, **kwargs):
+            assert 0 < kwargs['deadline'] - time.monotonic() <= 1.5
+            time.sleep(.2)
+            return original(task, nonce, **kwargs)
+        pg.cleanup_owned = cleanup
+        report = root / 'linux-native-prerequisites.json'
+        started = time.monotonic()
+        try:
+            native.prepare(report, probes=lambda commands: time.sleep(2))
+        except native.Blocked as error:
+            assert error.recorded_report == report
+        else:
+            raise AssertionError('work alarm did not interrupt')
+        saved = json.loads(report.read_text())
+        assert saved['code'] == 'CF_PREFLIGHT_TIMEOUT' and not saved['passed']
+        assert saved['cancellation']['signals'] == ['SIGALRM']
+        assert saved['cleanup']['complete'] and saved['cleanup']['resources']['task']['absent']
+        assert time.monotonic() - started < 1.5
+        assert not signal.sigpending().intersection(pg.CANCEL_SIGNALS)
+    '''
+    completed = subprocess.run([sys.executable, '-I', '-B', '-c',
+                                'import sys;sys.path.insert(0,sys.argv[1]);\n' + textwrap.dedent(code),
+                                str(native.ROOT), str(tmp_path)],
+                               env=native.clean_env(), capture_output=True, text=True, timeout=5)
+    assert completed.returncode == 0, completed.stderr
+
+
+def test_native_module_has_exact_linux_owner_and_no_windows_collection_or_skip(request):
+    from scripts import ci_postgres_partition as partition
+    from tests import conftest
+    module = 'tests/test_ci_native_prerequisites.py'
+    assert module in partition.LINUX_OWNER_MODULES
+    assert module.rsplit('/', 1)[1] in conftest._non_linux_owner_collect_ignore('win32')
+    assert conftest._non_linux_owner_collect_ignore('linux') == []
+    collected = [item.nodeid for item in request.session.items if item.nodeid.startswith(module + '::')]
+    assert collected and len(collected) == len(set(collected))
+    assert any('test_root_receipt_never_qualifies_failed_execution_or_cleanup' in node for node in collected)
+    for node in collected:
+        for lane in ('a', 'b', 'c'):
+            assert partition.node_platform(node, lane) == 'linux'
+    manifest = native.groups()
+    nodes = [node for values in manifest.values() for node in values]
+    assert len(nodes) == len(set(nodes)) == 71
+    root = manifest['root4'] + manifest['filesystem7']
+    assert len(root) == len(set(root)) == 11
+    assert set(root) <= set(nodes)
+    assert all(partition.node_platform(node, 'a') == 'linux' for node in nodes)

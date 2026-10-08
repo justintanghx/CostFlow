@@ -30,6 +30,8 @@ PUBLICATION_MODULE = "tests/test_publication_flow_identity_postgres.py"
 # These process, filesystem, CA and host contracts belong to the Linux server.
 # conftest excludes them before Windows imports; Linux receipts retain every node.
 LINUX_OWNER_MODULES = frozenset({
+    # Ordinary Unix ownership and actual pthread/SIGTERM cleanup contracts.
+    "tests/test_ci_native_prerequisites.py",
     "tests/test_backup_native_encryption.py",
     "tests/test_backup_encrypted_transfer.py",
     "tests/test_cloud_environment_bootstrap.py",

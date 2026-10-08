@@ -11,6 +11,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -28,6 +29,7 @@ IMAGE = 'supabase/postgres@sha256:af083ef64d0408c8f098ee6f5c364a59b26f36fbc0f3a3
 TOOL_PATH = '/usr/local/bin:/usr/bin:/bin'
 REPORT_BYTES = 16 * 1024
 PROBE_SECONDS = 120
+CLEANUP_RESERVE_SECONDS = 30
 ROOT_SECONDS = 120
 GROUP_COUNTS = {'root4': 4, 'filesystem7': 7, 'pg9': 9, 'compose7': 7,
                 'ordinary_docker2': 2, 'other_device1': 1, 'public_root41': 41}
@@ -100,25 +102,76 @@ def host_checks():
             'root_device': Path('/').stat().st_dev, 'other_device': shm.stat().st_dev}
 
 
-def write_report(path, record):
+def write_report(path, record, *, deadline=None):
+    require(deadline is None or time.monotonic() < deadline, 'CF_REPORT_TIMEOUT')
     raw = (json.dumps(record, sort_keys=True) + '\n').encode()
     require(len(raw) <= REPORT_BYTES, 'CF_REPORT_LIMIT')
     require(not path.is_symlink(), 'CF_REPORT_PATH')
     temporary = path.with_name(path.name + '.' + uuid4().hex + '.new')
     with temporary.open('xb') as output:
         output.write(raw)
+    require(deadline is None or time.monotonic() < deadline, 'CF_REPORT_TIMEOUT')
     temporary.replace(path)
+    require(deadline is None or time.monotonic() <= deadline, 'CF_REPORT_TIMEOUT')
+
+
+def owned_directory(resource, task, nonce):
+    resource.update(state='created', path=str(task), nonce=nonce)
+    info = task.lstat()
+    resource.update(uid=info.st_uid, gid=info.st_gid, device=info.st_dev, inode=info.st_ino)
+
+
+def probe_resource(commands, name):
+    if not hasattr(commands, 'native_resources'):
+        commands.native_resources = {}
+    return commands.native_resources.setdefault(name, {'state': 'not_created'})
+
+
+def resource_absent(resource):
+    return resource['state'] == 'not_created' or resource.get('absent') is True
+
+
+def process_evidence(commands):
+    resource = probe_resource(commands, 'processes')
+    registered = [{'pid': proc.pid, 'stage': stage,
+                   'start_ticks': commands.birth.get(proc.pid)}
+                  for proc, stage in getattr(commands, 'processes', [])]
+    detached = [{'pid': pid, 'start_ticks': ticks}
+                for pid, ticks in sorted(getattr(commands, 'descendants', {}).items())]
+    uncertain = getattr(commands, 'spawn_uncertain', False)
+    resource.update(registered=registered, detached=detached, spawn_uncertain=uncertain)
+    if registered or detached or uncertain:
+        resource['state'] = 'created' if not uncertain else 'creation_uncertain'
+    receipt = commands.receipt
+    keys = ('owned_processes_absent', 'owned_process_groups_absent',
+            'owned_detached_processes_absent')
+    resource.update({key: receipt.get(key) is True for key in keys})
+    resource['absent'] = not uncertain and all(resource[key] for key in keys)
+    if resource['absent'] and resource['state'] != 'not_created':
+        resource['state'] = 'absent'
 
 
 def cleanup_task(task, nonce, commands):
     # Reuse the independently reviewed cancellation/process and literal-file
     # cleanup boundaries, without acquiring or building PostgreSQL sources.
     from scripts import private_postgres_source as pg
-    commands.cleanup_processes()
-    result = pg.cleanup_owned(task, nonce, deadline=commands.deadline)
+    resources = getattr(commands, 'native_resources', None)
+    try:
+        commands.cleanup_processes()
+    finally:
+        if resources is not None:
+            process_evidence(commands)
+    if resources is not None:
+        # Keep the task's owner and command evidence if any external resource
+        # remains unproven. Its only identity record must survive write failure.
+        require(all(resource_absent(resources[name]) for name in ('docker', 'other_device')),
+                'CF_CLEANUP_INCOMPLETE')
     for key in ('owned_processes_absent', 'owned_process_groups_absent',
                 'owned_detached_processes_absent'):
         require(commands.receipt.get(key) is True, 'CF_CLEANUP_INCOMPLETE')
+    result = pg.cleanup_owned(task, nonce, deadline=commands.deadline)
+    for key in ('owned_processes_absent', 'owned_process_groups_absent',
+                'owned_detached_processes_absent'):
         result[key] = True
     return result
 
@@ -213,7 +266,13 @@ def compose_probe(commands, docker):
              '--format', '{{.ID}}']
     require(not commands.run('container_before', query, timeout=5, env=environment),
             'CF_COMPOSE_OWNERSHIP')
+    resource = probe_resource(commands, 'docker')
+    resource.update(state='creation_attempted', name=name, image_id=identity[0]['Id'],
+                    before_absent=True)
+    if hasattr(commands, 'persist_native_resources'):
+        commands.persist_native_resources()
     created = False
+    failure = None
     try:
         commands.run('image_tools', [docker, 'run', '--name', name, '--pull', 'never',
             '--network', 'none', '--read-only', '--cap-drop', 'ALL', '--security-opt',
@@ -224,21 +283,39 @@ def compose_probe(commands, docker):
             '/usr/bin/test 1 = 1; /bin/true; command -v sleep touch mkdir chmod cat'],
             timeout=15, env=environment)
         created = True
+        resource['state'] = 'created'
+    except BaseException as error:
+        failure = error
+        resource['probe_code'] = 'CF_COMPOSE_TOOLS'
+        if hasattr(commands, 'record_native_failure'):
+            commands.record_native_failure(error)
+        raise
     finally:
         # The exact name was proved absent before our attempted creation. Even
         # a failed/timeout docker run must inspect and remove only this name.
-        with cleanup_budget(commands):
-            ids = commands.run('container_owned', query, timeout=5, env=environment).splitlines()
-            require(len(ids) <= 1, 'CF_COMPOSE_OWNERSHIP')
-            if ids:
-                info = json.loads(commands.run('container_identity', [docker, 'inspect', ids[0]],
-                                              timeout=5, env=environment))[0]
-                require(info['Name'] == '/' + name and info['Image'] == identity[0]['Id'],
-                        'CF_COMPOSE_OWNERSHIP')
-                commands.run('container_remove', [docker, 'rm', '--force', ids[0]],
-                             timeout=5, env=environment)
-            require(not commands.run('container_after', query, timeout=5, env=environment),
-                    'CF_COMPOSE_CLEANUP')
+        try:
+            with cleanup_budget(commands):
+                ids = commands.run('container_owned', query, timeout=5, env=environment).splitlines()
+                require(len(ids) <= 1, 'CF_COMPOSE_OWNERSHIP')
+                if ids:
+                    resource.update(state='created', id=ids[0])
+                    info = json.loads(commands.run('container_identity', [docker, 'inspect', ids[0]],
+                                                  timeout=5, env=environment))[0]
+                    require(info['Name'] == '/' + name and info['Image'] == identity[0]['Id'],
+                            'CF_COMPOSE_OWNERSHIP')
+                    resource['identity_verified'] = True
+                    if hasattr(commands, 'persist_native_resources'):
+                        commands.persist_native_resources()
+                    commands.run('container_remove', [docker, 'rm', '--force', ids[0]],
+                                 timeout=5, env=environment)
+                    resource['remove_succeeded'] = True
+                require(not commands.run('container_after', query, timeout=5, env=environment),
+                        'CF_COMPOSE_CLEANUP')
+                resource.update(state='absent', absent=True)
+        except BaseException:
+            resource['cleanup_code'] = 'CF_COMPOSE_CLEANUP'
+            if failure is None:
+                raise
     require(created, 'CF_COMPOSE_TOOLS')
     return {'image': IMAGE, 'image_id': identity[0]['Id'], 'owned_container_absent': True,
             'parser_flags_and_raw_env_passed': True}
@@ -279,19 +356,26 @@ def kernel_and_shim_probe(commands, tools):
             'child_affinity_set_readback': True, 'zstd_roundtrip': True}
 
 
-def new_other_fixture():
+def new_other_fixture(*, resource=None, persist=None):
     require(os.geteuid() != 0 and Path('/dev/shm').stat().st_dev != Path('/').stat().st_dev,
             'CF_OTHER_DEVICE')
     task = Path('/dev/shm') / ('costflow-ci-other-' + uuid4().hex)
-    task.mkdir(mode=0o700)
     nonce = uuid4().hex
+    task.mkdir(mode=0o700)
+    if resource is not None:
+        owned_directory(resource, task, nonce)
+    if persist is not None:
+        persist()
     (task / '.owner').write_text(nonce)
     return task, nonce
 
 
-def other_device_probe():
+def other_device_probe(commands):
     from scripts import private_postgres_source as pg
-    task, nonce = new_other_fixture()
+    resource = probe_resource(commands, 'other_device')
+    task, nonce = new_other_fixture(resource=resource,
+                                    persist=getattr(commands, 'persist_native_resources', None))
+    failure = None
     try:
         payload = task / 'payload'
         with payload.open('xb') as output:
@@ -299,44 +383,147 @@ def other_device_probe():
         require(payload.read_bytes() == b'actual other-device fixture'
                 and payload.stat().st_dev != Path('/').stat().st_dev, 'CF_OTHER_DEVICE')
         return {'device': payload.stat().st_dev, 'root_device': Path('/').stat().st_dev}
+    except BaseException as error:
+        failure = error
+        resource['probe_code'] = 'CF_OTHER_DEVICE'
+        if hasattr(commands, 'record_native_failure'):
+            commands.record_native_failure(error)
+        raise
     finally:
-        pg.cleanup_owned(task, nonce, deadline=time.monotonic() + 5)
+        try:
+            with cleanup_budget(commands):
+                result = pg.cleanup_owned(task, nonce, deadline=min(commands.deadline, time.monotonic() + 5))
+                resource['evidence'] = result
+                require(result.get('complete') is True and result.get('task_absent') is True,
+                        'CF_OTHER_DEVICE_CLEANUP')
+                resource.update(state='absent', absent=True)
+        except BaseException:
+            resource['cleanup_code'] = 'CF_OTHER_DEVICE_CLEANUP'
+            if failure is None:
+                raise
 
 
 def prepare(report, *, commands_factory=None, probes=None):
+    deadline = time.monotonic() + PROBE_SECONDS
     identity, facts = source(), host_checks()
     require(report.parent == Path(os.environ['RUNNER_TEMP']).resolve()
             and report.name == 'linux-native-prerequisites.json', 'CF_REPORT_PATH')
     from scripts import private_postgres_source as pg
     task = report.parent / ('costflow-native-probe-' + uuid4().hex)
-    task.mkdir(mode=0o700)
     nonce = uuid4().hex
-    (task / '.owner').write_text(nonce)
+    resources = {name: {'state': 'not_created'}
+                 for name in ('task', 'processes', 'docker', 'other_device')}
     record = {'schema': 'costflow.ci_native_prerequisites.v1', 'source': identity,
-              'passed': False, 'uid': facts['uid'], 'gid': facts['gid'], 'cleanup': {'complete': False}}
+              'passed': False, 'uid': facts['uid'], 'gid': facts['gid'],
+              'cancellation': {'requested': False, 'signals': []},
+              'cleanup': {'complete': False, 'resources': resources}}
     commands = (commands_factory or pg.Commands)(task, {})
-    commands.deadline = time.monotonic() + PROBE_SECONDS
-    commands.work_deadline = commands.deadline - 30
-    execute = probes or (lambda c: {
-        'pg': pg_probe(c), 'compose': compose_probe(c, facts['tools']['docker']),
-        'kernel_shim': kernel_and_shim_probe(c, facts['tools']),
-        'other_device': other_device_probe()})
+    commands.native_resources = resources
+    commands.deadline = deadline
+    commands.work_deadline = commands.deadline - CLEANUP_RESERVE_SECONDS
+    persisted = False
+    stage = 'work'
+
+    def persist_resources():
+        # The same failure report is the durable identity record before any
+        # external deletion can remove that resource's local owner evidence.
+        process_evidence(commands)
+        write_report(report, record, deadline=commands.deadline)
+    commands.persist_native_resources = persist_resources
+
+    def failed(error):
+        code = str(error) if isinstance(error, Blocked) else 'CF_NATIVE_PROBE'
+        if isinstance(error, pg.Blocked) and str(error) in ('runtime:deadline', 'runtime:interrupted'):
+            code = 'CF_PREFLIGHT_TIMEOUT' if str(error) == 'runtime:deadline' else 'CF_CANCELLED'
+            record['cancellation']['requested'] = True
+            record['cancellation'].setdefault('stage', stage)
+        record.setdefault('code', code)
+        record['passed'] = False
+    commands.record_native_failure = failed
+
+    def cancelled(signum):
+        cancellation = record['cancellation']
+        name = signal.Signals(signum).name
+        changed = name not in cancellation['signals']
+        if changed:
+            cancellation['signals'].append(name)
+        cancellation.setdefault('stage', stage)
+        cancellation['requested'] = True
+        record.setdefault('code', 'CF_PREFLIGHT_TIMEOUT' if signum == signal.SIGALRM else 'CF_CANCELLED')
+        record['passed'] = False
+        # The observer runs before delivery, including signals received during
+        # report writing. Save that late failure without repeating cleanup.
+        if persisted and changed:
+            write_report(report, record, deadline=commands.deadline)
+
+    def execute():
+        record['checks'] = {}
+        for name, probe in (('pg', pg_probe),
+                            ('compose', lambda c: compose_probe(c, facts['tools']['docker'])),
+                            ('kernel_shim', lambda c: kernel_and_shim_probe(c, facts['tools'])),
+                            ('other_device', other_device_probe)):
+            record['checks'][name] = probe(commands)
+
     try:
-        with pg.bounded_execution(commands.work_deadline), pg.bounded_resources():
-            record['checks'] = execute(commands)
+        # Keep the handlers installed until final evidence has been saved.
+        with pg.bounded_execution(commands.work_deadline):
+            interrupt = signal.getsignal(signal.SIGTERM)
+            def interrupted(signum, frame):
+                cancelled(signum)
+                interrupt(signum, frame)
+            for sig in pg.CANCEL_SIGNALS:
+                signal.signal(sig, interrupted)
+            try:
+                with pg.bounded_resources():
+                    task.mkdir(mode=0o700)
+                    owned_directory(resources['task'], task, nonce)
+                    (task / '.owner').write_text(nonce)
+                    if probes is None:
+                        execute()
+                    else:
+                        record['checks'] = probes(commands)
+            except BaseException as error:
+                failed(error)
+            finally:
+                # One absolute finalization budget includes process/file
+                # cleanup, cancellation evidence and atomic report writes.
+                with pg.defer_cancellation(on_cancel=cancelled):
+                    signal.setitimer(signal.ITIMER_REAL, 0)
+                    while signal.sigtimedwait({signal.SIGALRM}, 0) is not None:
+                        record.setdefault('code', 'CF_PREFLIGHT_TIMEOUT')
+                    remaining = commands.deadline - time.monotonic()
+                    if remaining > 0:
+                        signal.setitimer(signal.ITIMER_REAL, remaining)
+                    stage = 'cleanup'
+                    try:
+                        result = cleanup_task(task, nonce, commands)
+                        resources['task']['evidence'] = result
+                        require(result.get('complete') is True and result.get('task_absent') is True,
+                                'CF_CLEANUP_INCOMPLETE')
+                        resources['task'].update(state='absent', absent=True)
+                    except BaseException:
+                        record.setdefault('code', 'CF_CLEANUP_INCOMPLETE')
+                        record['cleanup_code'] = 'CF_CLEANUP_INCOMPLETE'
+                        resources['task']['preserved'] = True
+                    record['cleanup']['complete'] = all(resource_absent(value) for value in resources.values())
+                    if time.monotonic() >= commands.deadline:
+                        record.setdefault('code', 'CF_PREFLIGHT_TIMEOUT')
+                        record['deadline_exceeded'] = True
+                    for sig in sorted(signal.sigpending().intersection(pg.CANCEL_SIGNALS)):
+                        cancelled(sig)
+                    record['passed'] = 'code' not in record and record['cleanup']['complete']
+                    stage = 'report'
+                    write_report(report, record, deadline=commands.deadline)
+                    persisted = True
     except BaseException as error:
-        record['code'] = str(error) if isinstance(error, Blocked) else 'CF_NATIVE_PROBE'
-    finally:
-        try:
-            record['cleanup'] = cleanup_task(task, nonce, commands)
-        except BaseException:
-            record.setdefault('code', 'CF_CLEANUP_INCOMPLETE')
-            record['cleanup_code'] = 'CF_CLEANUP_INCOMPLETE'
-        if time.monotonic() > commands.deadline:
-            record.setdefault('code', 'CF_PREFLIGHT_TIMEOUT')
-            record['deadline_exceeded'] = True
-        record['passed'] = 'code' not in record and record['cleanup'].get('complete') is True
-        write_report(report, record)
+        # Expected deferred cancellation already has its full failed report.
+        # Never let main replace it with its preflight-only fallback.
+        failed(error)
+        if not persisted:
+            record.setdefault('report_code', 'CF_REPORT_WRITE')
+        failure = Blocked(record.get('code', 'CF_NATIVE_PROBE'))
+        failure.recorded_report = report
+        raise failure from None
     if not record['passed']:
         error = Blocked(record.get('code', 'CF_NATIVE_PROBE'))
         error.recorded_report = report
