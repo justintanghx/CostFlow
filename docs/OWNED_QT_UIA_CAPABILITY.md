@@ -385,7 +385,7 @@ budget. Forced cleanup, missing states, unknown JSON, late success or cleanup
 failure cannot produce passed.
 
 The sole public report is `safe-summary.json`, schema
-`costflow.owned_taskdialog_compatibility.v2`, <=64 KiB. It contains every collected
+`costflow.owned_taskdialog_compatibility.v3`, <=64 KiB. It contains every collected
 self-owned node's hierarchy/control type, fixed name enum, ownership/handle
 booleans, nullable measured properties, fixed property predicate, uint32 HRESULT
 and cleanup-failure boolean. No text/path/PID/HWND/rectangle/exception/API body is
@@ -460,6 +460,44 @@ marquee/queued-close were unentered, termination was forced, and natural exit wa
 false. Tests using this tree supply explicitly synthetic unrecorded Win32 facts;
 they do not establish that the revised native relationship checks will pass.
 The v2 schema distinguishes their stronger mapping contract from that old report.
+
+The second authorized native run, 37724933481, used
+`852bd2f6abf07b5a102ea5191ca9a74f2294113a`. Determinate, marquee and queued-close
+overlap were actually classified: each dialog tree had ten nodes with the button
+mapping matched; the sentinel had one node and IDOK focus was observed. It still
+failed at drain / ready-rejected: drained and natural_exit were false, termination
+was forced, and cleanup passed. Its exact v2 stdout JSON plus LF is retained at
+`tests/fixtures/cloud_windows_taskdialog_37724933481/safe-summary.json`, 19664 bytes /
+SHA-256 `3c1f36c6c8009cd0c1b37c452999828eed0569a61b56eb5499b29efa4ab5f1a2`.
+The parent separately verified its artifact ZIP; no ZIP download was performed in
+this task. No fixture IPC, callback or HRESULT was saved in that artifact. The
+failure code is an event/shape/process rejection, not evidence of drain timeout
+or a particular EndDialog/HRESULT failure.
+
+The revised fixture uses the TaskDialog-specific programmatic Cancel protocol
+from [fixed Microsoft WinForms source](https://github.com/dotnet/dotnet/blob/b0f34d51fccc69fd334253924abd8d6853fad7aa/src/winforms/src/System.Windows.Forms/System/Windows/Forms/Dialogs/TaskDialog/TaskDialog.cs):
+Close and ClickButton at lines 669–686 / 772–791. After the overlap barrier, only
+the fixture's own UI thread sends TDM_CLICK_BUTTON(IDCANCEL) to its exact HWND.
+Only its one synchronous, flagged Cancel callback is allowed; default OK, other
+buttons, wrong HWND/thread and duplicate callbacks remain refusals. The observer
+continues to send only private phase enums, with no window action or global input.
+Constructed/created notifications may bind the same UI-thread HWND in either
+order; constructed alone never publishes readiness or performs an action.
+This is an alternative self-owned fixture shutdown design, not a test of
+xdialog's EndDialog implementation or proof of this run's unrecorded root cause.
+
+The v3 report adds one strict termination object: close_requested, cancel_callback,
+destroyed and failed booleans, nullable uint32 HRESULT, and a fixed button enum
+(unknown/unset/cancel/other). Drained admission requires the exact destruction
+notification, successful HRESULT and actual Cancel result without fixture failure;
+the original sentinel/held-process checks, zero natural exit and exact cleanup
+remain required. Fixed return refusals survive the real child JSON boundary rather
+than becoming generic ready-rejected. The failed receiver may await owned pipe EOF
+for at most 250ms inside the existing deadline; success still requires its normal
+finish/join. The five-second drain and 100-second total including cleanup are
+unchanged. Old v1/v2 failure bytes are preserved and do not gain v3 termination
+claims. The revised shutdown has only synthetic lower-boundary evidence so far.
+
 Linux tests execute actual child CLI/JSON, reader, classifier and fixture callback
 logic over synthetic lower Win32/COM/process/Git facts. They do not execute Win32.
 Even a future native pass would prove only system TaskDialog/reader/classifier

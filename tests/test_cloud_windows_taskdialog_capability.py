@@ -28,11 +28,17 @@ def matched_mapping():
     return dict.fromkeys(("present","owner_matches","direct_lookup_present","candidate_unique","child_matches","root_matches","visible","enabled","stable"),True) | {"reason":"matched"}
 
 
+def completed_termination():
+    return {"close_requested":True,"cancel_callback":True,"destroyed":True,"failed":False,"hresult":0,"button":"cancel"}
+
+
 class FixtureUser:
     def __init__(self):
         self.calls = []
     def SendMessageW(self, *args):
         self.calls.append(("send", *args))
+        if args[1] == 0x466 and hasattr(self,"callback"):
+            return self.callback(args[0],2,args[2],args[3],0)
         return 0
     def CreateWindowExW(self, *args):
         self.calls.append(("create", *args))
@@ -55,6 +61,7 @@ def test_real_config_abi_and_three_phase_callback_have_no_observer_actions():
                     config.nDefaultButton,config.cRadioButtons,config.pRadioButtons,config.cxWidth))
     user, events = FixtureUser(), []
     state = probe.TaskDialogFixtureState(user, events.append, time.monotonic()+10)
+    user.callback = state.callback
     state.callback(HWND,0,0,0,0)
     assert events == []  # Do not publish TDN_CREATED before visibility is established.
     state.callback(HWND,4,0,0,0)
@@ -67,8 +74,11 @@ def test_real_config_abi_and_three_phase_callback_have_no_observer_actions():
     state.commands.put_nowait("release-close")
     assert not state.consumed  # Queue is consumed by TDN_TIMER, never by the observer.
     state.callback(HWND,4,0,0,0)
-    assert state.consumed and user.calls[-1] == ("end",HWND,-1)
-    assert [c[2] for c in user.calls if c[0] == "send"] == [0x469,0x46a,0x467,0x46b]
+    assert state.consumed and state.cancel_callback and not state.close_inflight and not state.destroyed
+    assert user.calls[-1] == ("send",HWND,0x466,2,0)
+    state.callback(HWND,5,0,0,0)
+    assert state.destroyed and not state.failed
+    assert [c[2] for c in user.calls if c[0] == "send"] == [0x469,0x46a,0x467,0x46b,0x466]
     assert next(c for c in user.calls if c[0] == "create")[1] == 0x08000000  # NOACTIVATE sentinel.
 
 
@@ -275,7 +285,8 @@ def test_actual_native_reader_held_identity_shared_classifier_and_safe_tree(monk
         assert result["dialog"]["nodes"][-1]["keyboard_focus"] is (case != "unfocused")
         assert all(e[3] == 1 for e in task.events if e[0] == "read")
         report = {"source":SOURCE,"checks":dict.fromkeys(probe.TASK_CHECKS,True),"hashes":{"script":"c"*64,"python_image":"d"*64},
-            "observations":{phase:dict(copy.deepcopy(result),sentinel=result["sentinel"] if phase == "close-queued" else None) for phase in probe.TASK_PHASES},"status":"passed","checkpoint":"completed"}
+            "observations":{phase:dict(copy.deepcopy(result),sentinel=result["sentinel"] if phase == "close-queued" else None) for phase in probe.TASK_PHASES},
+            "termination":completed_termination(),"status":"passed","checkpoint":"completed"}
         summary = probe.validate_taskdialog_summary(probe.taskdialog_safe_summary(report))
         assert summary["status"] == ("passed" if result["classified"] else "failed")
         assert summary["focused_idok_coverage"] == ("not-observed" if case in {"unfocused","unknown-button"} or case.startswith("idok-") else "observed")
@@ -564,7 +575,7 @@ def synthetic_report():
     return {'source':SOURCE,'checks':dict.fromkeys(probe.TASK_CHECKS,True),'hashes':{'script':'c'*64,'python_image':'d'*64},
         'observations':{phase:{'dialog':copy.deepcopy(dialog),'sentinel':copy.deepcopy(sentinel) if phase == 'close-queued' else None,
             'classified':True,'idok_mapping':matched_mapping()}
-            for phase in probe.TASK_PHASES},'status':'passed','checkpoint':'completed'}
+            for phase in probe.TASK_PHASES},'termination':completed_termination(),'status':'passed','checkpoint':'completed'}
 
 
 @pytest.mark.parametrize('case',['late-write','first-error','report-limit'])

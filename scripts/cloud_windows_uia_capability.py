@@ -51,7 +51,7 @@ CODES = {"host-rejected", "source-rejected", "runtime-rejected", "tool-rejected"
 REPORT_CAP = 16 * 1024  # Reserve the rest of the <=1 MiB artifact for its transport wrapper.
 BOOTSTRAP = ("import runpy,sys;sys.path.append(sys.argv.pop(1));sys.argv.pop(0);"
              "runpy.run_path(sys.argv[0],run_name='__main__')")
-TASK_SCHEMA = "costflow.owned_taskdialog_compatibility.v2"
+TASK_SCHEMA = "costflow.owned_taskdialog_compatibility.v3"
 TASK_CONFIRM = "RUN ONE OWNED TASKDIALOG COMPATIBILITY CHECK"
 TASK_CAP = 64 * 1024
 TASK_TEXT = ("CostFlow TaskDialog fixture", "Owned TaskDialog compatibility",
@@ -60,7 +60,8 @@ TASK_PHASES = ("determinate", "marquee", "close-queued")
 TASK_CHECKS = {"source_bound", "runtime_locked", "child_bound", "common_controls_v6",
                "determinate", "marquee", "close_queued_overlap", "drained", "natural_exit", "cleanup_passed"}
 TASK_STAGES = {"preflight", "launch", *TASK_PHASES, "drain", "cleanup", "source-after", "completed"}
-TASK_CODES = CODES | {"report-limit"}
+TASK_TERMINAL_CODES = {"fixture-callback-rejected", "fixture-dialog-rejected", "fixture-close-rejected", "fixture-destroy-rejected"}
+TASK_CODES = CODES | TASK_TERMINAL_CODES | {"report-limit"}
 TASK_MANIFEST = b'''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
 <assemblyIdentity type="win32" name="CostFlow.OwnedTaskDialogFixture" version="1.0.0.0"/>
@@ -85,7 +86,7 @@ WINAPP_FIRST_RUN = r"""
 
 class Refusal(RuntimeError):
     def __init__(self, code):
-        self.code = code if code in CODES else "operation-failed"
+        self.code = code if code in CODES | TASK_TERMINAL_CODES else "operation-failed"
         super().__init__(self.code)
 
 
@@ -669,13 +670,20 @@ class TaskDialogFixtureState:
         self.commands = queue.Queue(maxsize=4)
         self.phase, self.hwnd, self.sentinel, self.consumed = None, 0, 0, False
         self.failed, self.ready, self.close_queued = False, False, False
+        self.ui_thread = threading.get_ident()
+        self.close_requested, self.close_inflight, self.cancel_callback, self.destroyed = False, False, False, False
+        self.constructed = False
 
-    def publish(self):
-        self.emit({"phase": self.phase, "hwnd": self.hwnd, "sentinel": self.sentinel, "common_controls_v6": True})
+    def publish(self, termination=None):
+        event = {"phase": self.phase, "hwnd": self.hwnd, "sentinel": self.sentinel, "common_controls_v6": True}
+        if termination is not None:
+            event["termination"] = termination
+        self.emit(event)
 
     def command(self, command):
         expected = {"determinate": "marquee", "marquee": "queue-close", "close-queued": "release-close"}
-        require("ready-rejected", command == expected.get(self.phase))
+        require("ready-rejected", threading.get_ident() == self.ui_thread and command == expected.get(self.phase)
+                and not self.failed and not self.destroyed and not self.close_requested)
         if command == "marquee":
             self.user.SendMessageW(self.hwnd, 0x0400+103, 1, 0)
             self.user.SendMessageW(self.hwnd, 0x0400+107, 1, 30)
@@ -688,17 +696,29 @@ class TaskDialogFixtureState:
             self.close_queued = True
             self.phase = "close-queued"
         else:
-            require("ready-rejected", self.close_queued)
-            self.consumed = True
-            require("cleanup-failed", bool(self.user.EndDialog(self.hwnd, -1)))
+            require("ready-rejected", self.close_queued and not self.consumed)
+            # TaskDialog-specific programmatic Cancel, on its own UI thread.
+            # This neither invokes nor clicks the default OK control.
+            self.close_requested, self.close_inflight = True, True
+            try:
+                self.user.SendMessageW(self.hwnd, 0x0400+102, 2, 0)
+            finally:
+                self.close_inflight = False
+            require("fixture-close-rejected", self.cancel_callback and self.consumed and not self.failed)
             return
         self.publish()
 
     def callback(self, hwnd, message, _wparam, _lparam, _data):
         try:
             remaining(self.deadline)
-            if message == 0:  # TDN_CREATED
-                require("ready-rejected", self.phase is None)
+            require("ready-rejected", threading.get_ident() == self.ui_thread
+                    and int(hwnd) > 0 and (self.hwnd in {0,int(hwnd)} if message in {0,7} else int(hwnd) == self.hwnd))
+            if message == 7:  # TDN_DIALOG_CONSTRUCTED: bind only, never publish readiness.
+                require("ready-rejected", not self.constructed and not self.ready and not self.close_requested
+                        and not self.destroyed and self.phase in {None,"determinate"} and _wparam == _lparam == 0)
+                self.hwnd, self.constructed = int(hwnd), True
+            elif message == 0:  # TDN_CREATED
+                require("ready-rejected", self.phase is None and _wparam == _lparam == 0)
                 self.hwnd, self.phase = int(hwnd), "determinate"
                 self.user.SendMessageW(hwnd, 0x0400+105, 0, 100 << 16)
                 self.user.SendMessageW(hwnd, 0x0400+106, 37, 0)
@@ -713,14 +733,22 @@ class TaskDialogFixtureState:
                 except queue.Empty:
                     return 0
                 self.command(command)
-            elif message == 2:  # Reject external/default OK interaction; never Invoke it.
+            elif message == 2:  # Only the synchronous fixture-owned Cancel is permitted.
+                if (not self.failed and self.close_inflight and self.close_requested and self.close_queued
+                        and self.phase == "close-queued" and not self.consumed and not self.destroyed
+                        and _wparam == 2 and _lparam == 0):
+                    self.close_inflight = False
+                    self.consumed, self.cancel_callback = True, True
+                    return 0
                 self.failed = True
                 return 1
+            elif message == 5:  # TDN_DESTROYED, separately observed from close acknowledgement.
+                require("fixture-destroy-rejected", self.close_requested and self.cancel_callback and self.consumed
+                        and not self.failed and not self.destroyed)
+                self.destroyed = True
         except Exception:
             self.failed = True
-            if self.hwnd:
-                self.user.EndDialog(self.hwnd, -1)
-        return 0
+        return 1 if message == 2 and self.failed else 0
 
 
 def taskdialog_receive(state, stream):
@@ -766,7 +794,6 @@ def taskdialog_fixture():
     kernel = ctypes.WinDLL("kernel32", use_last_error=True, winmode=0x800)
     user.SendMessageW.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_size_t, ctypes.c_ssize_t]
     user.SendMessageW.restype = ctypes.c_ssize_t
-    user.EndDialog.argtypes, user.EndDialog.restype = [ctypes.c_void_p, ctypes.c_ssize_t], ctypes.c_int32
     user.DestroyWindow.argtypes, user.DestroyWindow.restype = [ctypes.c_void_p], ctypes.c_int32
     user.IsWindowVisible.argtypes, user.IsWindowVisible.restype = [ctypes.c_void_p], ctypes.c_int32
     user.CreateWindowExW.argtypes = [ctypes.c_uint32, ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_uint32,
@@ -804,10 +831,20 @@ def taskdialog_fixture():
             common.TaskDialogIndirect.argtypes = [ctypes.POINTER(type(config))] + [ctypes.c_void_p]*3
             common.TaskDialogIndirect.restype = ctypes.c_int32
             receiver.start()
-            require("ready-rejected", common.TaskDialogIndirect(ctypes.byref(config), None, None, None) >= 0
-                    and state.consumed and not state.failed)
+            button = ctypes.c_int32()
+            hresult = int(common.TaskDialogIndirect(ctypes.byref(config), ctypes.byref(button), None, None))
+            termination = {"close_requested":state.close_requested, "cancel_callback":state.cancel_callback,
+                "destroyed":state.destroyed, "failed":state.failed, "hresult":hresult & 0xffffffff,
+                "button":"cancel" if button.value == 2 else "unset" if button.value == 0 else "other"}
+            code = ("fixture-dialog-rejected" if hresult < 0 else "fixture-callback-rejected" if state.failed else
+                "fixture-close-rejected" if not state.consumed or not state.cancel_callback or button.value != 2 else
+                "fixture-destroy-rejected" if not state.destroyed else None)
+            if code is not None:
+                print(json.dumps({"capability_entry":"failed", "failure_code":code, "termination":termination}),flush=True)
+                raise Refusal(code)
+            remaining(state.deadline)
             state.hwnd, state.phase = 0, "drained"
-            state.publish()
+            state.publish(termination)
             # This sentinel is a STATIC owned root; pump it without activating/focusing it.
             class Message(ctypes.Structure):
                 _fields_ = [("hwnd", ctypes.c_void_p), ("message", ctypes.c_uint32), ("wparam", ctypes.c_size_t),
@@ -836,6 +873,11 @@ def taskdialog_fixture():
         finally:
             if state.sentinel:
                 user.DestroyWindow(state.sentinel)  # This exact fixture-created HWND only.
+            # A refused return can leave the owned input receiver blocked. The
+            # controller closes this pipe on refusal; allow bounded EOF teardown
+            # before interpreter shutdown. The successful path already joined it.
+            if receiver.is_alive():
+                receiver.join(max(0, min(0.25, state.deadline-time.monotonic())))
             try:
                 if active:
                     require("cleanup-failed", bool(kernel.DeactivateActCtx(0, cookie)))
@@ -1105,6 +1147,21 @@ def taskdialog_projected_contract(observation):
         return False
 
 
+def taskdialog_termination(value=None):
+    if value is None:
+        return {"close_requested":False, "cancel_callback":False, "destroyed":False, "failed":False, "hresult":None, "button":"unknown"}
+    require("ready-rejected", type(value) is dict and set(value) == {"close_requested", "cancel_callback", "destroyed", "failed", "hresult", "button"}
+            and all(type(value[k]) is bool for k in ("close_requested", "cancel_callback", "destroyed", "failed"))
+            and (value["hresult"] is None or type(value["hresult"]) is int and 0 <= value["hresult"] < 2**32)
+            and type(value["button"]) is str and value["button"] in {"unknown", "unset", "cancel", "other"})
+    return dict(value)
+
+
+def taskdialog_termination_passed(value):
+    return (all(value[k] for k in ("close_requested", "cancel_callback", "destroyed"))
+            and not value["failed"] and value["hresult"] is not None and value["hresult"] < 2**31 and value["button"] == "cancel")
+
+
 def taskdialog_safe_summary(value):
     source = value.get("source", {})
     require("source-rejected", type(source) is dict and set(source) == {"commit", "tree"}
@@ -1119,11 +1176,12 @@ def taskdialog_safe_summary(value):
     stage, code = value.get("checkpoint"), value.get("failure_code")
     stage = stage if type(stage) is str and stage in TASK_STAGES else "preflight"
     forced = value.get("forced_cleanup") is True
+    termination = taskdialog_termination(value.get("termination"))
     passed = (value.get("status") == "passed" and stage == "completed" and code is None and all(checks.values())
         and all(hashes.values()) and not forced and all(observations.values())
         and all(taskdialog_projected_contract(o) for o in observations.values())
         and observations["determinate"]["sentinel"] is None and observations["marquee"]["sentinel"] is None
-        and observations["close-queued"]["sentinel"] is not None)
+        and observations["close-queued"]["sentinel"] is not None and taskdialog_termination_passed(termination))
     focused = any(n["is_idok_handle"] and n["keyboard_focus"] is True
         for o in observations.values() if o is not None and o["idok_mapping"]["reason"] == "matched" for n in o["dialog"]["nodes"])
     return {"schema": TASK_SCHEMA, "source": dict(source), "fixture_only": True, "product": False, "release": False,
@@ -1131,6 +1189,7 @@ def taskdialog_safe_summary(value):
         "status": "passed" if passed else "failed", "checkpoint": stage,
         "failure_code": None if passed else code if type(code) is str and code in TASK_CODES else "operation-failed",
         "checks": checks, "hashes": hashes, "observations": observations, "forced_cleanup": forced,
+        "termination": termination,
         "focused_idok_coverage": "observed" if focused else "not-observed",
         "progress_mode_evidence": "fixture-state-ack", "budget_seconds": 100, "cleanup_reserve_seconds": 15,
         "read_cap_seconds": 10, "drain_cap_seconds": 5,
@@ -1148,23 +1207,41 @@ def validate_taskdialog_summary(value):
     return value
 
 
-def taskdialog_event(stdout, child, offset, expected, deadline):
+def taskdialog_event(stdout, child, offset, expected, deadline, *, termination=None):
     while True:
         remaining(deadline)
-        require("ready-rejected", child.poll() is None or expected == "completed" and child.poll() == 0)
         require("ready-rejected", os.fstat(stdout.fileno()).st_size <= 4096)
         stdout.seek(offset)
         raw = stdout.readline(4097)
         if raw.endswith(b"\n"):
             event = json.loads(raw)
-            require("ready-rejected", type(event) is dict and set(event) == {"phase", "hwnd", "sentinel", "common_controls_v6"}
+            if expected == "drained" and type(event) is dict and set(event) == {"capability_entry", "failure_code", "termination"}:
+                require("ready-rejected", event["capability_entry"] == "failed"
+                        and type(event["failure_code"]) is str and event["failure_code"] in TASK_TERMINAL_CODES)
+                facts = taskdialog_termination(event["termination"])
+                if termination is not None:
+                    termination.update(facts)
+                raise Refusal(event["failure_code"])
+            if expected == "drained" and type(event) is dict and set(event) == {"capability_entry", "failure_code"}:
+                require("ready-rejected", event["capability_entry"] == "failed"
+                        and type(event["failure_code"]) is str and event["failure_code"] in TASK_CODES)
+                raise Refusal(event["failure_code"])
+            require("ready-rejected", child.poll() is None or expected == "completed" and child.poll() == 0)
+            keys = {"phase", "hwnd", "sentinel", "common_controls_v6"} | ({"termination"} if expected == "drained" else set())
+            require("ready-rejected", type(event) is dict and set(event) == keys
                 and event["phase"] == expected and event["common_controls_v6"] is True
                 and all(type(event[k]) is int and 0 <= event[k] < 2**64 for k in ("hwnd", "sentinel")))
             live = expected in TASK_PHASES
             require("ready-rejected", (event["hwnd"] > 0) == live and (event["sentinel"] > 0) == (expected in {"close-queued", "drained"})
                     and (not live or event["hwnd"] != event["sentinel"]))
+            if expected == "drained":
+                facts = taskdialog_termination(event["termination"])
+                if termination is not None:
+                    termination.update(facts)
+                require("ready-rejected", taskdialog_termination_passed(facts))
             remaining(deadline)
             return event, offset+len(raw)
+        require("ready-rejected", child.poll() is None or expected == "completed" and child.poll() == 0)
         time.sleep(min(0.01, remaining(deadline)))
 
 
@@ -1348,7 +1425,8 @@ def execute_taskdialog(commit, tree, output, confirmation):
             report["checkpoint"] = "drain"
             drain_deadline = min(work_deadline, time.monotonic()+5)
             send("release-close")
-            event, offset = taskdialog_event(stdout, child, offset, "drained", drain_deadline)
+            report["termination"] = taskdialog_termination()
+            event, offset = taskdialog_event(stdout, child, offset, "drained", drain_deadline, termination=report["termination"])
             require("ownership-rejected", event["sentinel"] == request["target"]["sentinel"])
             guard({event["sentinel"]})  # Proves the original HWND is absent, not merely close-queued.
             remaining(drain_deadline)
