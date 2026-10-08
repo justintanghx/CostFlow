@@ -4,10 +4,12 @@ import copy
 import ctypes
 import io
 import json
+import os
 import subprocess
 import sys
 import threading
 import time
+import zipfile
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -581,3 +583,65 @@ def test_idok_mapping_schema_rejects_unknown_or_contradictory_fields(case):
         mapping.update(present=False,owner_matches=False,reason="missing")
     with pytest.raises(probe.Refusal,match="properties-rejected"):
         probe.validate_taskdialog_observation(observation)
+
+
+def workflow_python(name):
+    import yaml
+    workflow = yaml.safe_load((probe.ROOT/".github/workflows/native-windows-capability.yml").read_text())
+    step = next(row for row in workflow["jobs"]["capability"]["steps"] if row.get("name") == name or row.get("id") == name)
+    return step["run"].split("@'\n",1)[1].split("\n'@",1)[0]
+
+
+def test_workflow_locked_import_preflight_executes_actual_shared_modules():
+    code = workflow_python("Minimal hash-locked setup without cache")
+    child = subprocess.run([sys.executable,"-B","-c",code],cwd=probe.ROOT,stdin=subprocess.DEVNULL,
+                           capture_output=True,timeout=12,check=False)
+    assert child.returncode == 0, child.stderr.decode()
+
+
+@pytest.mark.parametrize("case",["passed","classified-failed","missing-idok","wrong-source","extra-file","oversize","symlink","unknown-field"])
+def test_workflow_actual_report_validation_archive_and_independent_verdict(tmp_path,case):
+    """Run the actual workflow's Python consumers only; no fixture or native mode."""
+    out = tmp_path/"costflow-taskdialog-capability"
+    out.mkdir()
+    value = synthetic_report()
+    if case in {"classified-failed","missing-idok"}:
+        value["observations"]["determinate"]["classified"] = False
+        if case == "missing-idok":
+            value["observations"]["determinate"]["idok_mapping"].update(present=False,owner_matches=False,reason="missing")
+    value = probe.taskdialog_safe_summary(value)
+    if case == "unknown-field":
+        value["raw_path"] = "PRIVATE /path"
+    raw = json.dumps(value).encode()+(b" "*probe.TASK_CAP if case == "oversize" else b"")
+    path = out/"safe-summary.json"
+    path.write_bytes(raw)
+    if case == "extra-file":
+        (out/"unexpected.txt").write_text("PRIVATE SID")
+    if case == "symlink":
+        target = tmp_path/"other.json"
+        target.write_bytes(raw)
+        path.unlink()
+        path.symlink_to(target)
+    env = dict(os.environ,RUNNER_TEMP=str(tmp_path),SOURCE_COMMIT="e"*40 if case == "wrong-source" else SOURCE["commit"],SOURCE_TREE=SOURCE["tree"])
+    child = subprocess.run([sys.executable,"-B","-c",workflow_python("report")],cwd=probe.ROOT,env=env,
+                           stdin=subprocess.DEVNULL,capture_output=True,timeout=12,check=False)
+    archive = tmp_path/"costflow-taskdialog-safe.zip"
+    if case not in {"passed","classified-failed","missing-idok"}:
+        assert child.returncode != 0 and not archive.exists()
+        return
+    assert child.returncode == 0, child.stderr.decode()
+    collected = json.loads(child.stdout)
+    assert collected["report_collected"] is True and collected["fixture_only"] is True
+    assert collected["product"] is collected["release"] is False
+    assert collected["fixture_status"] == ("passed" if case == "passed" else "failed")
+    assert not any(word in child.stdout.decode() for word in ('"pid"','hwnd',str(tmp_path),'PRIVATE'))
+    with zipfile.ZipFile(archive) as package:
+        assert package.namelist() == ["safe-summary.json"] and package.read("safe-summary.json") == raw
+    # Exercise the pinned upload's one-file uncompressed envelope budget as well.
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer,"w",compression=zipfile.ZIP_STORED) as package:
+        package.writestr(archive.name,archive.read_bytes())
+    assert len(buffer.getvalue()) <= 1024*1024
+    verdict = subprocess.run([sys.executable,"-B","-c",workflow_python("Require fixture classification success independently of report collection")],
+        cwd=probe.ROOT,env=env,stdin=subprocess.DEVNULL,capture_output=True,timeout=12,check=False)
+    assert verdict.returncode == (0 if case == "passed" else 1)

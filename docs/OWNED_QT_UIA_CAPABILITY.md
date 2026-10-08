@@ -9,9 +9,11 @@ tree `801e5566e7b74fd3468d4c733a7dae08c975c09d`, from
 `cloud/windows-uia-capability-preparation-20261007`. This integration takes only
 the capability source/tests/fixture and two necessary existing interface deltas,
 retaining product `2.4.7-rc.1` and the full recovery contracts from `aea48842`.
-The standalone entry is `.github/workflows/native-windows-capability.yml` on
-`prep/windows-uia-integration-20261007`; its branch identity and existing test
-path contract are adapted together. The legacy Qt mode retains its reviewed behavior and qualification meaning;
+The earlier standalone Qt entry was `.github/workflows/native-windows-capability.yml`
+on `prep/windows-uia-integration-20261007`. That same preparation-only workflow
+is now wired exclusively to the independent TaskDialog mode on
+`cloud/windows-owned-product-acceptance-20261007`, as described below; it remains
+unregistered on main. The legacy Qt mode retains its reviewed behavior and qualification meaning;
 later narrow guards and the separate TaskDialog mode are preparation and do not
 extend the frozen native result. This new filename is not registered on main.
 The existing `.github/workflows/native-minimum-diagnostic.yml` remains the
@@ -21,9 +23,10 @@ execution body and historical source/entry guards are unchanged. These entries
 coexist rather than replacing each other. Existing fixed refs and receipts retain
 their original filenames/source hashes in history.
 
-Supply the selected preparation's complete `source_commit` and `source_tree`.
-`confirmation` defaults to empty. Only after separate resource/run approval
-supply `RUN ONE OWNED QT UIA CAPABILITY CHECK`. Commit must equal the workflow
+The earlier Qt entry required the selected preparation's complete `source_commit`
+and `source_tree`, with an empty default confirmation and separately approved
+`RUN ONE OWNED QT UIA CAPABILITY CHECK`. The current TaskDialog entry uses its
+different confirmation below and does not reuse that approval. Commit must equal the workflow
 commit; tree and clean checkout are read back. Hosted Windows 2025 and attempt1
 remain required. No run approval, registration, dispatch or token/Windows probe
 is performed by this integration. Moving source requires new review. Sparse
@@ -199,8 +202,8 @@ now performs read-only module/distribution version checks and isolated `pip chec
 with a shared <=12-second deadline before input-binding intake. Missing PyYAML
 refuses `runtime-required`; version or dependency inconsistency refuses
 `runtime-rejected`; timeout refuses `timed-out`. It never installs automatically.
-The Qt-only capability prepare-lock still does not supply PyYAML and the capability
-workflow is not changed or repurposed here. No lock or service dependency changes.
+The capability prepare-lock still does not supply PyYAML; the current TaskDialog
+workflow is not a product-intake entry. No lock or service dependency changes.
 Workflow W must freeze earlier clean controls S; `GITHUB_SHA` and
 `GITHUB_WORKFLOW_SHA` equal W, local HEAD/tree equal S, and W's immutable Git object
 must be made available by a separately reviewed checkout, without lazy fetch.
@@ -325,9 +328,10 @@ acquisition, Signing, Actions or product execution.
 
 ## Self-owned TaskDialog compatibility preparation
 
-The same capability module now has a separate `run-taskdialog` entry. It is code
-preparation only: no workflow is connected or changed, no native invocation is
-performed, and the consumed Qt run permission is not reused. The base is the
+The same capability module now has a separate `run-taskdialog` entry. Its existing
+manual capability workflow is connected on the preparation branch only; no main
+registration or native invocation is performed, and the consumed Qt run permission
+is not reused. The fixture implementation base is the
 reviewed combination `835dd444cbc44d296d35b91ac57436b156449dfa`, tree
 `a8eff824c3d08969f2625f9f0f6b5cf03e1b20ee`; `39e4588989dd87b1b37721148f6dd58492d380eb`
 is its ancestor. Product `2.4.7-rc.1`, the service locks and historical input
@@ -395,7 +399,7 @@ rejects the read; this fixture diagnostic changes no product classifier.
 otherwise it is `not-observed`. Focus is never manufactured. Private target IDs
 are used only for scoped child IPC and are not report/artifact fields.
 
-After independent workflow/run approval, the future supported invocation is
+After independent main registration and run approval, the supported invocation is
 exactly this argument order (the fixture checks its controller argv):
 
 ```powershell
@@ -403,9 +407,40 @@ python scripts/cloud_windows_uia_capability.py run-taskdialog --source-commit <a
 ```
 
 The hosted Windows manual-event/attempt1/source gates are required, with no
-Secrets, Signing credentials or tokens. This command is currently unconnected;
-it is not an execution instruction or approval. Future source/setup and resource
-limits must be reviewed and frozen before one separately authorized run.
+Secrets, Signing credentials or tokens. This command is not an execution
+instruction or approval. The manual workflow now checks the exact Windows
+preparation branch, owner/triggering owner, immutable source, workflow SHA and
+`RUN ONE OWNED TASKDIALOG COMPATIBILITY CHECK`, whose default remains empty.
+It uses a seven-minute job cap and the original fixed Python/action/WinApp pins,
+hash-extracts the same four existing Qt/psutil lock blocks and performs pip check,
+distribution versions and actual shared-module import preflight. TaskDialog's
+runtime path needs psutil; its imported shared modules use standard-library
+imports at module scope. PyYAML/cryptography and Qt GUI calls are in other paths,
+which are not invoked here. WinApp v0.7.0 is installed from the reviewed action
+but is not called or qualified by the TaskDialog mode.
+
+Report collection runs `validate_taskdialog_summary` in that same venv, checks
+the workflow source against the summary and accepts exactly one non-symlink
+`safe-summary.json` <=64KiB. It creates one ZIP_STORED safe ZIP, caps it below
+1MiB with 4KiB reserved for the pinned upload action's one-file outer ZIP, and
+uploads only that safe ZIP with compression zero and one-day retention. Collection
+stdout reports fixture status, each classification, observed-only IDOK focus and
+cleanup separately. Collection may succeed for a rejected fixture; the original
+probe exit and a separate final verdict keep the job failed. Product/release/trust
+remain false even when fixture compatibility passes. Local Python archive tests
+are synthetic transport evidence, not an actual downloaded GitHub artifact size.
+
+Registration is a separate future mutation: after approval, copy only this exact
+workflow file to main, with its reviewed bytes/SHA. It has only workflow_dispatch,
+no push/pull_request/schedule/workflow_run trigger, and its job condition excludes
+main. Registration alone therefore cannot automatically start this TaskDialog
+job. However, the actual frozen main `916c85b88e7fe1d364d134a846fb624272cb1c58`
+has `.github/workflows/ci.yml` with push branches `[main, master]` and no path
+filter: an ordinary main registration commit would trigger that existing CI.
+Its Windows/Linux jobs have 120/90-minute caps. Approval must account for that
+separate execution boundary; this preparation does not change or bypass it.
+Branch protection and other repository restrictions must be followed; this
+preparation checks no private policy and bypasses none.
 Linux tests execute actual child CLI/JSON, reader, classifier and fixture callback
 logic over synthetic lower Win32/COM/process/Git facts. They do not execute Win32.
 Even a future native pass would prove only system TaskDialog/reader/classifier

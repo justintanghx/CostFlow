@@ -325,9 +325,11 @@ def test_workflow_independent_manual_path_and_resource_contract():
     assert value["permissions"] == {"contents": "read"}
     assert set(value["jobs"]) == {"capability"}
     job = value["jobs"]["capability"]
-    assert job["timeout-minutes"] == 10 and job["runs-on"] == "windows-2025"
+    assert job["timeout-minutes"] == 7 and job["runs-on"] == "windows-2025"
     assert "github.run_attempt == 1" in job["if"] and "inputs.source_commit == github.sha" in job["if"]
-    assert "refs/heads/" + probe.BRANCH in job["if"]
+    assert "refs/heads/cloud/windows-owned-product-acceptance-20261007" in job["if"]
+    assert "inputs.confirmation == '" + probe.TASK_CONFIRM + "'" in job["if"]
+    assert value["concurrency"] == {"group":"costflow-owned-taskdialog-compatibility","cancel-in-progress":False}
     raw = path.read_text()
     assert "secrets." not in raw and "cache" not in " ".join(row.get("uses", "") for row in job["steps"])
     checkout = next(row for row in job["steps"] if row.get("uses", "").startswith("actions/checkout@"))
@@ -335,6 +337,16 @@ def test_workflow_independent_manual_path_and_resource_contract():
     assert "scripts/*.py" in checkout["with"]["sparse-checkout"] and "tests/" not in checkout["with"]["sparse-checkout"]
     uploads = [row for row in job["steps"] if "upload-artifact@" in row.get("uses", "")]
     assert len(uploads) == 1 and uploads[0]["with"]["retention-days"] == 1
-    assert uploads[0]["with"]["path"].endswith("/safe-summary.json")
+    assert uploads[0]["with"]["path"].endswith("/costflow-taskdialog-safe.zip")
+    assert uploads[0]["with"]["compression-level"] == 0 and uploads[0]["with"]["overwrite"] is False
     assert any(row.get("uses") == "microsoft/setup-WinAppCli@" + probe.WINAPP_ACTION
                and row["with"] == {"version": "v0.7.0"} for row in job["steps"])
+    run = next(row["run"] for row in job["steps"] if row.get("id") == "probe")
+    assert "cloud_windows_uia_capability.py run-taskdialog --source-commit" in run
+    assert "costflow-taskdialog-capability" in run and "costflow-uia-capability\"" not in run
+    report = next(row["run"] for row in job["steps"] if row.get("id") == "report")
+    assert "TASK_CAP,validate_taskdialog_summary" in report and "REPORT_CAP,validate_summary" not in report
+    assert "1024*1024-4096" in report and "zipfile.ZIP_STORED" in report
+    assert all("--require-hashes" in line for line in raw.splitlines() if "-m pip install" in line)
+    assert all("@" not in row.get("uses", "") or len(row["uses"].split("@")[1]) == 40 for row in job["steps"])
+    assert "FROZEN_OWNED" not in raw and "SIGNING_" not in raw and "PFX" not in raw
