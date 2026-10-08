@@ -1,5 +1,6 @@
 """Synthetic local Git/process regressions; no real remote or Windows executable."""
 
+import hashlib
 import json
 import os
 import stat
@@ -11,6 +12,7 @@ from pathlib import Path
 
 import psutil
 import pytest
+import yaml
 
 from scripts import cloud_dev
 
@@ -55,6 +57,8 @@ def test_real_untracked_temporary_file_cannot_be_ignored(repository, monkeypatch
                                   ("status", "--porcelain", "--untracked-files=normal"),
                                   ("status", "--porcelain"), ("rev-parse", "--show-toplevel"),
                                   ("rev-parse", "HEAD:tests/fixtures/inputs.zip"),
+                                  ("ls-tree", "-z", "HEAD", "--", "scripts/cloud_windows_payload_qa_binding.json"),
+                                  ("hash-object", "--no-filters", "--", "scripts/cloud_windows_payload_qa_binding.json"),
                                   ("ls-files", "--cached", "--others", "--exclude-standard", "-z")])
 def test_every_source_git_call_closes_stdin_and_times_out(repository, monkeypatch, args):
     root = repository[0]
@@ -194,8 +198,124 @@ def test_source_status_whitespace_is_not_accepted_as_clean(monkeypatch):
     commit, tree = "a" * 40, "b" * 40
 
     def output(repository, *args, **kwargs):
+        if args[0] == "ls-tree":
+            return ""  # This metadata-only fixture has no protected material entries.
         return " \r\n" if args[0] == "status" else (commit if args[-1] == "HEAD" else tree) + "\r\n"
 
     monkeypatch.setattr(cloud_dev, "git_preflight", output)
     with pytest.raises(RuntimeError, match="clean checkout"):
         cloud_dev.check_source(commit, tree)
+
+
+MATERIAL = "scripts/qa/shipping-observation/signing-shipping-observed-unqualified.yml"
+ATTRIBUTES = (cloud_dev.ROOT / ".gitattributes").read_bytes()
+BYTE_FORMS = [b"synthetic\nLF\n", "合成 UTF8\n".encode(),
+              b"\xef\xbb\xbfsynthetic BOM\n", b"original\r\nCRLF\r\n",
+              b"original mixed\r\nLF\n"]
+
+
+def material_git(root, *args, override=False):
+    """Real local Git, scoped config only; no network, credential or HOME edits."""
+    env = {**os.environ, "GIT_CONFIG_COUNT": "0", "GIT_CONFIG_GLOBAL": os.devnull,
+           "GIT_CONFIG_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0",
+           "GIT_ALLOW_PROTOCOL": "file", "GIT_NO_LAZY_FETCH": "1"}
+    if override:
+        env.update(GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="core.autocrlf", GIT_CONFIG_VALUE_0="false")
+    return subprocess.check_output(["git", "-C", str(root), *args], env=env,
+                                   stdin=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=5)
+
+
+def material_checkout(tmp_path, raw, *, protected, override=False):
+    source, checkout = tmp_path / "source", tmp_path / "checkout"
+    source.mkdir()
+    material_git(source, "init", "-q")
+    material_git(source, "config", "core.autocrlf", "false")
+    path = source / MATERIAL
+    path.parent.mkdir(parents=True)
+    path.write_bytes(raw)
+    if protected:
+        (source / ".gitattributes").write_bytes(ATTRIBUTES)
+    material_git(source, "add", ".")
+    material_git(source, "-c", "user.name=Synthetic", "-c", "user.email=synthetic@example.invalid",
+                 "commit", "-qm", "Synthetic fixed material")
+    material_git(tmp_path, "clone", "-q", "--no-checkout", "--no-hardlinks", str(source), str(checkout))
+    material_git(checkout, "config", "core.autocrlf", "true")
+    material_git(checkout, "checkout", "-q", "HEAD", override=override)
+    assert material_git(checkout, "show", "HEAD:" + MATERIAL) == raw
+    return checkout
+
+
+def test_real_shipping_lf_checkout_can_be_clean_with_different_bytes(tmp_path, monkeypatch):
+    raw = (cloud_dev.ROOT / MATERIAL).read_bytes()
+    assert len(raw) == 8954 and raw.count(b"\n") == 133 and b"\r" not in raw
+    assert hashlib.sha256(raw).hexdigest() == "62812d141decf472030fc88c87a3e45491263cc0a9fc8346f84758c0c3135bff"
+    root = material_checkout(tmp_path, raw, protected=False)
+    actual = (root / MATERIAL).read_bytes()
+    assert actual == raw.replace(b"\n", b"\r\n") and len(actual) == 9087
+    assert hashlib.sha256(actual).hexdigest() == "da4e82ae31be1fd97109f3d965849f88f6528c03416fb55229fcfdd43abc9f0f"
+    assert material_git(root, "status", "--porcelain") == b""
+    monkeypatch.setattr(cloud_dev, "ROOT", root)
+    commit = material_git(root, "rev-parse", "HEAD").decode().strip()
+    tree = material_git(root, "rev-parse", "HEAD^{tree}").decode().strip()
+    with pytest.raises(cloud_dev.SourceBindingError) as error:
+        cloud_dev.check_source(commit, tree)
+    assert error.value.code == "SOURCE_WORKTREE_BYTES_DIFFER"
+
+
+@pytest.mark.parametrize("raw", BYTE_FORMS)
+@pytest.mark.parametrize(("protected", "override"), [(True, False), (False, True)])
+def test_real_checkout_preserves_lf_utf8_bom_crlf_and_mixed_bytes(tmp_path, monkeypatch, raw, protected, override):
+    root = material_checkout(tmp_path, raw, protected=protected, override=override)
+    assert (root / MATERIAL).read_bytes() == raw
+    assert hashlib.sha256((root / MATERIAL).read_bytes()).digest() == hashlib.sha256(raw).digest()
+    assert material_git(root, "status", "--porcelain") == b""
+    monkeypatch.setattr(cloud_dev, "ROOT", root)
+    assert cloud_dev.check_material_bytes() == 1
+
+
+@pytest.mark.parametrize("change", ["bytes", "missing"])
+def test_real_protected_material_drift_is_rejected(tmp_path, monkeypatch, change):
+    root = material_checkout(tmp_path, b"synthetic fixed\n", protected=True)
+    path = root / MATERIAL
+    if change == "bytes":
+        path.write_bytes(b"synthetic wrong SHA\n")
+        assert hashlib.sha256(path.read_bytes()).digest() != hashlib.sha256(b"synthetic fixed\n").digest()
+    elif change == "missing":
+        path.unlink()  # Only the named synthetic fixture file.
+    monkeypatch.setattr(cloud_dev, "ROOT", root)
+    with pytest.raises(cloud_dev.SourceBindingError) as error:
+        cloud_dev.check_material_bytes()
+    assert error.value.code == ("SOURCE_WORKTREE_BYTES_DIFFER" if change == "bytes" else "SOURCE_MATERIAL_LAYOUT_REJECTED")
+
+
+def test_material_guard_ignores_untracked_private_file_and_logs_no_contents(tmp_path, monkeypatch, capsys):
+    root = material_checkout(tmp_path, b"synthetic fixed\n", protected=True)
+    (root / "synthetic-private.env").write_bytes(b"SYNTHETIC_PRIVATE_FILE_CONTENT")
+    monkeypatch.setattr(cloud_dev, "ROOT", root)
+    assert cloud_dev.check_material_bytes() == 1
+    captured = capsys.readouterr()
+    assert not captured.out
+    assert "SYNTHETIC_PRIVATE" not in captured.err and "synthetic-private.env" not in captured.err
+
+
+def test_material_attributes_and_windows_checkout_contract(tmp_path):
+    root = material_checkout(tmp_path, b"synthetic fixed\n", protected=True)
+    attrs = material_git(root, "check-attr", "text", "--", *cloud_dev.SOURCE_BYTE_MATERIALS).decode().splitlines()
+    assert len(attrs) == 10 and all(row.endswith(": text: unset") for row in attrs)
+    retained = ["deployment/server-reference/vendor/supabase/docker/docker-compose.yml",
+                "business_api/sql/001_example.sql", "scripts/CostFlowCurrentUserRoot.cs"]
+    attrs = material_git(root, "check-attr", "text", "eol", "--", *retained).decode().splitlines()
+    assert all(row.endswith(": text: set") or row.endswith(": eol: lf") for row in attrs)
+    workflow = yaml.safe_load((cloud_dev.ROOT / ".github/workflows/ci.yml").read_bytes())
+    job = workflow["jobs"]["windows-checks"]
+    assert {key: job["env"][key] for key in ("GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0")} == {
+        "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "core.autocrlf", "GIT_CONFIG_VALUE_0": "false"}
+    steps = job["steps"]
+    checkout = next(i for i, row in enumerate(steps) if row.get("uses", "").startswith("actions/checkout@"))
+    verify = next(i for i, row in enumerate(steps) if "verify-material-bytes" in row.get("run", ""))
+    setup = next(i for i, row in enumerate(steps) if row.get("name") == "Install dependencies and browser")
+    assert checkout < verify < setup
+    assert steps[verify]["id"] == "material_bytes" and steps[verify]["timeout-minutes"] == 1
+    for name in ("Retained lane A", "Retained lane B with module isolation", "C desktop and client PostgreSQL partition"):
+        condition = next(row["if"] for row in steps if row.get("name") == name)
+        assert "steps.material_bytes.outcome == 'success'" in condition and "!cancelled()" in condition

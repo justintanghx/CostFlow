@@ -31,6 +31,10 @@ jobs:
       QT_QPA_PLATFORM: offscreen
       PYTHONFAULTHANDLER: "1"
       PYTHONUTF8: "1"
+      # Apply before checkout; runner/global defaults must not alter source bytes.
+      GIT_CONFIG_COUNT: "1"
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: "false"
       COSTFLOW_TEST_BASH: C:\Program Files\Git\bin\bash.exe
       COSTFLOW_TEST_POSTGRES_DSN: postgresql://costflow_business@127.0.0.1:55439/costflow_shadow
       COSTFLOW_TEST_POSTGRES_ADMIN_DSN: postgresql://postgres@127.0.0.1:55439/costflow_shadow
@@ -50,6 +54,10 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.13.7"
+      - name: Verify protected working-tree material bytes before setup
+        id: material_bytes
+        timeout-minutes: 1
+        run: python -B scripts/cloud_dev.py verify-material-bytes
       - name: Install dependencies and browser
         timeout-minutes: 8
         run: |
@@ -100,17 +108,17 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python scripts/gen_docs.py --check
       - name: Retained lane A
-        if: ${{ !cancelled() && matrix.lane == 'a' }}
+        if: ${{ !cancelled() && steps.material_bytes.outcome == 'success' && matrix.lane == 'a' }}
         shell: pwsh
         run: >-
           python scripts/ci_postgres_partition.py --lane a --workers 2 --platform windows
           --job-started-file "$env:RUNNER_TEMP/costflow-windows-a-start.json"
           --output "$env:RUNNER_TEMP/costflow-lane-a"
       - name: Retained lane B with module isolation
-        if: ${{ !cancelled() && matrix.lane == 'b' }}
+        if: ${{ !cancelled() && steps.material_bytes.outcome == 'success' && matrix.lane == 'b' }}
         run: python scripts/ci_postgres_partition.py --lane b --platform windows --output "$env:RUNNER_TEMP/costflow-lane-b"
       - name: C desktop and client PostgreSQL partition
-        if: ${{ !cancelled() && matrix.lane == 'c' }}
+        if: ${{ !cancelled() && steps.material_bytes.outcome == 'success' && matrix.lane == 'c' }}
         run: python scripts/ci_postgres_partition.py --platform windows --output "$env:RUNNER_TEMP/costflow-c-windows"
       - name: Stop task PostgreSQL
         if: always()

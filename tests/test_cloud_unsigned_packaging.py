@@ -27,6 +27,8 @@ def source(monkeypatch):
 
     def git(repository, *args, **kwargs):
         calls.append(args)
+        if args[0] == "ls-tree":
+            return ""  # This legacy metadata fixture has no protected material entries.
         if args[0] == "status":
             return ""
         return COMMIT if args[-1] == "HEAD" else TREE
