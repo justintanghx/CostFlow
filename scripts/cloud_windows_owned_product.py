@@ -92,7 +92,10 @@ class InputRefusal(capability.Refusal):
 def input_failure_code(error):
     if type(error) not in {InputRefusal, capability.Refusal}:
         return "operation-failed"
-    code = object.__getattribute__(error, "__dict__").get("code")
+    attrs = object.__getattribute__(error, "__dict__")
+    if type(attrs) is not dict:
+        return "operation-failed"
+    code = attrs.get("code")
     return code if type(code) is str and code in INPUT_FAILURE_CODES else "operation-failed"
 
 

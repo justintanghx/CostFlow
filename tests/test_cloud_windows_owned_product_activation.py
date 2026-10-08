@@ -736,3 +736,13 @@ def test_unknown_refusal_subclass_never_evaluates_untrusted_property():
     error = Unknown.__new__(Unknown)
     RuntimeError.__init__(error, "private path SID API body")
     assert owned.input_failure_code(error) == "operation-failed"
+
+
+def test_failure_projection_never_calls_dict_subclass_get():
+    class Unknown(dict):
+        def get(self, *_args):
+            raise AssertionError("private path SID API body must never be evaluated")
+
+    error = owned.InputRefusal("controls-required")
+    error.__dict__ = Unknown(code="controls-required")
+    assert owned.input_failure_code(error) == "operation-failed"
