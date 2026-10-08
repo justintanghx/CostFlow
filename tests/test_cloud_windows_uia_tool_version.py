@@ -5,7 +5,6 @@ import hashlib
 import json
 import re
 import subprocess
-import sys
 import textwrap
 from pathlib import Path
 from types import SimpleNamespace
@@ -13,6 +12,7 @@ from types import SimpleNamespace
 import pytest
 
 from scripts import cloud_windows_uia_capability as probe
+from tests.synthetic_cli_fixture import write_synthetic_cli
 
 FIXTURE = Path(__file__).parent / "fixtures/cloud_windows_uia_tool_version/v070-first-run-source-reconstructed.stdout.txt"
 FIXTURE_SHA256 = "37ec42c883360bda6411d0c4e42dbf9d43bc9dc68d4a5d7a55cb4e0ee0f015fc"
@@ -41,10 +41,8 @@ def test_source_reconstructed_stdout_proves_old_whole_output_contract_mismatch()
 def test_real_cli_version_output_transport(tmp_path, value, expected):
     # An actual stdlib subprocess emits the fixed source-consistent public output.
     # No qa.command or subprocess.run mock and no claim to executing WinAppCli itself.
-    tool = tmp_path / "winapp.exe"
     program = "import sys\nassert sys.argv[1:]==['--version']\nsys.stdout.write(" + repr(value) + ")\n"
-    tool.write_text("#!" + sys._base_executable + "\n" + program)
-    tool.chmod(0o700)
+    tool = write_synthetic_cli(tmp_path / "winapp.exe", program)
     diagnostic = probe.public_tool_diagnostic({"resolved_expected_exe": True})
     if expected is None:
         with pytest.raises(probe.Refusal, match="tool-rejected"):
@@ -103,12 +101,11 @@ def test_tool_stage_real_synthetic_cli_preserves_primary_and_not_executed_cleanu
     monkeypatch.setattr(probe.cloud_dev, "check_python", lambda: None)
     monkeypatch.setattr(probe.cloud_dev, "check_locks", lambda: None)
     monkeypatch.setattr(probe.importlib.metadata, "version", lambda name: probe.RUNTIME[name])
-    tool = tmp_path / ("winapp.cmd" if case == "shim" else "winapp.exe")
     raw = "0.8.0\n" if case == "wrong-version" else "PRIVATE path API body\n0.7.0\n" if case == "unknown-prefix" else \
           "PRIVATE path SID API body\n" if case == "nonzero-private" else "0.7.0\n"
-    tool.write_text("#!" + sys._base_executable + "\nimport sys\nassert sys.argv[1:]==['--version']\n"
-                    "sys.stdout.write(" + repr(raw) + ")\nraise SystemExit(" + str(code or 0) + ")\n")
-    tool.chmod(0o700)
+    program = "import sys\nassert sys.argv[1:]==['--version']\n" \
+              "sys.stdout.write(" + repr(raw) + ")\nraise SystemExit(" + str(code or 0) + ")\n"
+    tool = write_synthetic_cli(tmp_path / ("winapp.cmd" if case == "shim" else "winapp.exe"), program)
     monkeypatch.setattr(probe.shutil, "which", lambda *_a, **_k: None if case == "missing" else str(tool))
     monkeypatch.setattr(probe.native, "local_image_path", Path)
     # Watch fixture launches only; version transport uses subprocess.run/Popen.
