@@ -281,9 +281,9 @@ def check_source(commit: str, tree: str, attempt: str = "1") -> dict:
     }
     if actual != {"commit": commit, "tree": tree}:
         raise SourceBindingError("Unsigned source commit/tree mismatch", "SOURCE_COMMIT_TREE_DIFFER")
-    check_material_bytes()
     if git_preflight(ROOT, "status", "--porcelain", "--untracked-files=all", phase="source.clean"):
         raise SourceBindingError("Unsigned source requires a clean checkout", "SOURCE_DIRTY_REJECTED")
+    check_material_bytes()
     return {**actual, "run_attempt": 1, "clean": True, "release_qualified": False}
 
 

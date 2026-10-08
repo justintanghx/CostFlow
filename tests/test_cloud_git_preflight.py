@@ -255,6 +255,7 @@ def test_real_shipping_lf_checkout_can_be_clean_with_different_bytes(tmp_path, m
     assert hashlib.sha256(actual).hexdigest() == "da4e82ae31be1fd97109f3d965849f88f6528c03416fb55229fcfdd43abc9f0f"
     assert material_git(root, "status", "--porcelain") == b""
     monkeypatch.setattr(cloud_dev, "ROOT", root)
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "0")  # Keep this real witness at autocrlf=true on CI too.
     commit = material_git(root, "rev-parse", "HEAD").decode().strip()
     tree = material_git(root, "rev-parse", "HEAD^{tree}").decode().strip()
     with pytest.raises(cloud_dev.SourceBindingError) as error:

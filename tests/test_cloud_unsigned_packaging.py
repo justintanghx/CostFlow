@@ -42,7 +42,8 @@ def test_clean_immutable_source(source):
         "commit": COMMIT, "tree": TREE, "run_attempt": 1,
         "clean": True, "release_qualified": False,
     }
-    assert source[-1] == ("status", "--porcelain", "--untracked-files=all")
+    assert source[-2] == ("status", "--porcelain", "--untracked-files=all")
+    assert source[-1][0] == "ls-tree"
 
 
 @pytest.mark.parametrize("commit,tree,attempt", [
