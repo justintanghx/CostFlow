@@ -2,10 +2,12 @@
 
 import ctypes
 import hashlib
+import importlib.metadata
 import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 from datetime import UTC, datetime
@@ -79,7 +81,7 @@ def trusted_controls(deadline):
             "manifest_bytes": int(config["FROZEN_OWNED_BINDING_BYTES"]),
             "updater_proof_sha256": config["FROZEN_OWNED_UPDATER_PROOF_SHA256"]}
 
-INPUT_FAILURE_CODES = {"controls-required", "controls-rejected", "input-rejected", "updater-source-required",
+INPUT_FAILURE_CODES = {"controls-required", "controls-rejected", "runtime-required", "runtime-rejected", "input-rejected", "updater-source-required",
                        "updater-source-rejected", "timed-out", "operation-failed"}
 
 
@@ -97,6 +99,35 @@ def input_failure_code(error):
         return "operation-failed"
     code = attrs.get("code")
     return code if type(code) is str and code in INPUT_FAILURE_CODES else "operation-failed"
+
+
+def product_interpreter_preflight(*, timeout=12):
+    try:
+        _product_interpreter_preflight(timeout=timeout)
+    except capability.Refusal:
+        raise
+    except Exception:
+        raise InputRefusal("operation-failed") from None
+
+
+def _product_interpreter_preflight(*, timeout):
+    """Read-only gate after the existing cloud_dev setup; never install here."""
+    deadline = time.monotonic() + min(12, qa._functional_timeout(timeout))
+    try:
+        import yaml
+
+        require("runtime-rejected", yaml.__version__ == importlib.metadata.version("PyYAML") == "6.0.3")
+    except (ImportError, importlib.metadata.PackageNotFoundError):
+        raise InputRefusal("runtime-required") from None
+    with tempfile.TemporaryFile() as output, tempfile.TemporaryFile() as errors:
+        try:
+            result = subprocess.run([sys.executable, "-I", "-B", "-m", "pip", "--isolated",
+                "--disable-pip-version-check", "check"], env=native.environment(), stdin=subprocess.DEVNULL,
+                stdout=output, stderr=errors, timeout=capability.remaining(deadline), check=False)
+        except subprocess.TimeoutExpired:
+            raise InputRefusal("timed-out") from None
+    capability.remaining(deadline)
+    require("runtime-rejected", result.returncode == 0)
 
 
 def read_input_binding(path, expected_sha256, controls_source, *, timeout=30):
@@ -239,7 +270,7 @@ def progress_root_facts(hwnd, pid, identity, proof, binding, checks, deadline):
     api.GetUserDefaultLocaleName.restype = ctypes.c_int
     locale = ctypes.create_unicode_buffer(85)
     require("target-popup-rejected", api.GetUserDefaultLocaleName(locale, len(locale)) > 0 and locale.value == "en-US")
-    metadata = native.passive.native_window(hwnd, deadline=deadline, collect_body=True, private_root_text=True,
+    metadata = native.passive.native_window(hwnd, deadline=deadline, collect_body=True, operation_scope="read-only", private_root_text=True,
         private_owner_pid=pid, private_binding_check=lambda:
         native.gui_target_native_identity(hwnd, pid, identity, proof, binding, checks) == before)
     uia, body = metadata.get("uia", {}), metadata.get("uia", {}).get("body", {})
@@ -257,15 +288,25 @@ def progress_root_facts(hwnd, pid, identity, proof, binding, checks, deadline):
     user.GetDlgItem.argtypes, user.GetDlgItem.restype = [wintypes.HWND, ctypes.c_int], wintypes.HWND
     ok = int(user.GetDlgItem(hwnd, 1) or 0)  # IDOK: Microsoft adds this when both button sets are empty.
     require("target-popup-rejected", ok > 0)
-    names, progress, buttons = set(), 0, []
+    names, progress, buttons, titlebars = set(), 0, [], 0
     for row in rows:
         properties, name = row.get("properties", {}), row.get("name", {})
-        require("target-popup-rejected", properties.get("pid") == pid and not row.get("property_errors")
+        child = {**properties, "property_errors": row.get("property_errors", {})}
+        require("target-popup-rejected", properties.get("pid") == pid
                 and name.get("state") == "measured" and type(name.get("text")) is str
-                and properties.get("control_type_id") in {50000, 50006, 50012, 50020, 50026, 50033}
-                and properties.get("is_modal") is False and properties.get("is_dialog") is False
-                and properties.get("window_pattern") is False)
+                and properties.get("control_type_id") in {50000, 50006, 50012, 50020, 50026, 50033, 50037}
+                and native.passive.root_nonmodal(child, allow_unsupported=True, allow_nonwindow_unknown=True)
+                and (properties.get("window_pattern") is False or native.passive.canonical_unknown(child, "window_pattern"))
+                and (type(properties.get("native_hwnd")) is int or native.passive.canonical_unknown(child, "native_hwnd")))
         kind, text = properties["control_type_id"], name["text"]
+        if kind == 50037:
+            # Microsoft defines TitleBar as empty, nonfocusable noncontent.
+            # Do not guess OS caption-button IDs or admit unmeasured children.
+            require("target-popup-rejected", row.get("depth") == 1 and text == ""
+                    and properties.get("keyboard_focus") is False)
+            titlebars += 1
+            require("target-popup-rejected", titlebars == 1)
+            continue
         if kind == 50000:
             require("target-popup-rejected", properties.get("native_hwnd") == ok and text.replace("&", "") == "OK")
             buttons.append(ok)
@@ -277,6 +318,9 @@ def progress_root_facts(hwnd, pid, identity, proof, binding, checks, deadline):
             names.add(text)
     require("target-popup-rejected", progress == 1 and buttons == [ok]
             and {"Installing Update", "Updating to version 2.4.7-rc.1, please wait..."} <= names)
+    for index, row in enumerate(rows):
+        if row["properties"]["control_type_id"] == 50037:
+            require("target-popup-rejected", index+1 == len(rows) or rows[index+1].get("depth") == 1)
     user.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
     user.GetWindowThreadProcessId.restype = wintypes.DWORD
     button_pid = wintypes.DWORD()

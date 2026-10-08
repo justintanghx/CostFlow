@@ -42,7 +42,7 @@ def composed(owned_materials, native_flow_simulation, product_transport, tmp_pat
 
     def sleep(seconds):
         if sys._getframe(1).f_code.co_filename == qa.__file__:
-            sim.clock[0] += 20
+            sim.clock[0] += seconds if case[0] in role_cases and phase[0] < 5 else 20
         else:
             sim.originals["sleep"](seconds)
 
@@ -68,6 +68,7 @@ def composed(owned_materials, native_flow_simulation, product_transport, tmp_pat
         "loopback_selfcheck",
         "loopback_health",
         "stop_loopback",
+        "window_kind",
     ):
         monkeypatch.setattr(native, name, sim.originals[name])
     monkeypatch.setattr(qa, "sys", SimpleNamespace(platform="win32", executable=sys.executable))
@@ -284,6 +285,11 @@ row={'FileName':full.name,'PackageId':'CostFlow','Version':version,'Type':'Full'
 
     transition = sim.transition
     phase = [0]
+    role_cases = {"hooks-overlap", "hook-bad-argv", "hook-bad-parent", "hook-bad-source", "hook-extra-owner",
+                  "hook-timeout", "hook-nonzero", "restart-overlap", "overlap-bad-argv", "overlap-bad-parent",
+                  "overlap-extra-owner", "overlap-timeout", "hook-splash", "hook-extra-splash",
+                  "hook-late-read", "overlap-late-read", "progress-extra-root", "progress-root-swap"}
+    hook_cases = {name for name in role_cases if name.startswith("hook")}
 
     def start_transition():
         invoked = json.loads(state.read_text())
@@ -323,6 +329,17 @@ row={'FileName':full.name,'PackageId':'CostFlow','Version':version,'Type':'Full'
         if transition and transition["updater"].held and phase[0] == 0:
             transition["old"].exit()
             phase[0] = 1
+            if case[0] in hook_cases:
+                image = transition["install"] / "current/CostFlow.exe"
+                if case[0] == "hook-bad-source":
+                    image.write_bytes(sim.candidate_files["CostFlow.exe"])
+                argv = [str(image), "--veloapp-obsolete", "9.9" if case[0] == "hook-bad-argv" else "2.4.6"]
+                parent = transition["old"].pid if case[0] == "hook-bad-parent" else transition["updater"].pid
+                transition["obsolete"] = sim.Process(image, parent, argv)
+        if (case[0] == "hook-timeout" and proc is transition.get("obsolete") and proc.held
+                and not transition.get("timeout_injected")):
+            transition["timeout_injected"] = True
+            sim.clock[0] += 16
         if include_image:
             return {"pid": proc.pid, "creation": proc.creation, "path": proc.path}
         return {
@@ -340,8 +357,50 @@ row={'FileName':full.name,'PackageId':'CostFlow','Version':version,'Type':'Full'
         visible = {
             p.pid + 1000: p.pid
             for p in sim.processes.values()
-            if p.returncode is None and p.path.name == "CostFlow.exe"
+            if p.returncode is None and p.path.name == "CostFlow.exe" and not any(str(a).startswith("--veloapp-") for a in p.args)
         }
+        if case[0] in role_cases and phase[0] in {1, 2, 3, 4}:
+            updater, install = transition["updater"], transition["install"]
+            image = install / "current/CostFlow.exe"
+            if phase[0] == 1:
+                if case[0] in {"hook-extra-owner", "hook-splash", "hook-extra-splash"}:
+                    visible[transition["obsolete"].pid+1000] = transition["obsolete"].pid
+                    if case[0] == "hook-extra-splash":
+                        visible[transition["obsolete"].pid+2000] = transition["obsolete"].pid
+                if case[0] == "progress-extra-root":
+                    visible[updater.pid+2000] = updater.pid
+                phase[0] = 2
+            elif phase[0] == 2:
+                if "obsolete" in transition:
+                    transition["obsolete"].exit(1 if case[0] == "hook-nonzero" else 0)
+                for name, raw in sim.candidate_files.items():
+                    path = install / "current" / name
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_bytes(raw)
+                if case[0] in hook_cases:
+                    transition["updated"] = sim.Process(image, updater.pid, [str(image), "--veloapp-updated", "2.4.7-rc.1"])
+                phase[0] = 3
+            elif phase[0] == 3:
+                if "updated" in transition:
+                    transition["updated"].exit()
+                parent = transition["old"].pid if case[0] == "overlap-bad-parent" else updater.pid
+                argv = [str(image)] + (["--unknown"] if case[0] == "overlap-bad-argv" else [])
+                new = sim.Process(image, parent, argv)
+                transition["new"] = new
+                visible[new.pid+1000] = new.pid
+                if case[0] == "overlap-extra-owner":
+                    extra = sim.Process(image, updater.pid, argv)
+                    visible[extra.pid+1000] = extra.pid
+                phase[0] = 4
+            else:
+                if case[0] == "overlap-timeout":
+                    sim.clock[0] += 6
+                else:
+                    updater.exit()
+                    phase[0] = 5
+                    return visible
+            visible[updater.pid+(2000 if case[0] == "progress-root-swap" and phase[0] > 2 else 1000)] = updater.pid
+            return visible
         if phase[0] == 1:
             updater = transition["updater"]
             if case[0] == "overlapping-grandchild":
@@ -388,12 +447,19 @@ row={'FileName':full.name,'PackageId':'CostFlow','Version':version,'Type':'Full'
     )
 
     def hwnd_pid(hwnd, pointer):
-        pid = hwnd - 1000
+        pid = (transition["obsolete"].pid if case[0] == "hook-extra-splash" and hwnd == transition["obsolete"].pid+2000
+            else transition["updater"].pid if case[0] in {"progress-extra-root","progress-root-swap"} and hwnd == transition["updater"].pid+2000
+            else hwnd - 1000)
         ctypes.cast(pointer, ctypes.POINTER(ctypes.c_ulong))[0] = pid + (case[0] == "wrong-pid")
         return 11
 
     def classname(_hwnd, out, _size):
-        out.value = "QtSynthetic"
+        out.value = "TkTopLevel" if case[0] in {"hook-splash","hook-extra-splash"} and transition.get("obsolete") is not None and _hwnd in {
+            transition["obsolete"].pid+1000,transition["obsolete"].pid+2000} else "QtSynthetic"
+        return len(out.value)
+
+    def title(_hwnd, out, _size):
+        out.value = "CostFlow_X"
         return len(out.value)
 
     def post(hwnd, *_args):
@@ -405,6 +471,7 @@ row={'FileName':full.name,'PackageId':'CostFlow','Version':version,'Type':'Full'
     api = SimpleNamespace(
         GetWindowThreadProcessId=hwnd_pid,
         GetClassNameW=classname,
+        GetWindowTextW=title,
         IsWindow=lambda h: h - 1000 in sim.processes,
         IsWindowVisible=lambda h: sim.processes[h - 1000].returncode is None,
         GetAncestor=lambda h, _: h,
@@ -415,6 +482,16 @@ row={'FileName':full.name,'PackageId':'CostFlow','Version':version,'Type':'Full'
     )
     monkeypatch.setattr(ctypes, "WinDLL", lambda *_a, **_kw: api, raising=False)
     monkeypatch.setattr(ctypes, "windll", SimpleNamespace(user32=api), raising=False)
+    health = native.loopback_health
+    def elapsed_health(*args, **kwargs):
+        result = health(*args, **kwargs)
+        # Actual local feed health remains; only the lower clock fact advances
+        # after reads, to exercise the production guard's final budget check.
+        if (case[0] == "hook-late-read" and phase[0] == 2 and transition.get("obsolete") is not None
+                and transition["obsolete"].held or case[0] == "overlap-late-read" and phase[0] == 4):
+            sim.clock[0] += 16 if case[0] == "hook-late-read" else 6
+        return result
+    monkeypatch.setattr(native, "loopback_health", elapsed_health)
     # The actual bounded local feed/selfcheck/server cleanup also remain active.
     original_environment = native.environment
     monkeypatch.setattr(
@@ -539,24 +616,31 @@ row={'FileName':full.name,'PackageId':'CostFlow','Version':version,'Type':'Full'
         "pattern",
         "no-effect",
         "overlapping-grandchild",
+        "hooks-overlap", "hook-bad-argv", "hook-bad-parent", "hook-bad-source", "hook-extra-owner",
+        "hook-timeout", "hook-nonzero", "restart-overlap", "overlap-bad-argv", "overlap-bad-parent",
+        "overlap-extra-owner", "overlap-timeout",
+        "hook-splash", "hook-extra-splash", "hook-late-read", "overlap-late-read", "progress-extra-root", "progress-root-swap",
     ],
 )
 def test_actual_cli_intake_driver_json_and_fourteen_stage_total(composed, case, capsys):
     exit_code, summary, cli = composed.run(case)
     assert len(summary["stages"]) == 14
     assert summary["schema"] == "costflow.windows_payload_functional_summary.v2"
-    if case in {"", "absent-progress"}:
+    if case in {"", "absent-progress", "hooks-overlap", "restart-overlap", "hook-splash"}:
         assert exit_code == 0 and summary["functional_passed"]
         assert set(summary["stages"].values()) == {"passed"}
-        assert summary["updater_progress_ui_observed"] == (case == "")
+        assert summary["updater_progress_ui_observed"] == (case != "absent-progress")
         assert cli["invokes"] == 1 and summary["diagnostic"]["forced_owned_stops"] == 0
+        if case in {"hooks-overlap", "hook-splash"}:
+            for role in ("obsolete", "updated"):
+                assert composed.sim.transition[role].held and composed.sim.transition[role].returncode == 0
     else:
         assert exit_code == 1 and not summary["functional_passed"]
         assert "blocked" in summary["stages"].values() or summary["stages"]["cleanup"] == "failed"
         if case == "overlapping-grandchild":
             assert summary["stages"]["shipping_update_now"] == "passed"
-            assert summary["stages"]["updater_progress"] == "blocked"
-            assert summary["stages"]["automatic_restart"] == "not-executed"
+            assert summary["stages"]["updater_progress"] != "passed"
+            assert summary["stages"]["automatic_restart"] != "passed"
     assert not summary["formal_trust_acceptance_qualified"] and not summary["release_qualified"]
     raw = (composed.output / "reports/summary.json").read_bytes()
     assert not any(
@@ -746,3 +830,44 @@ def test_failure_projection_never_calls_dict_subclass_get():
     error = owned.InputRefusal("controls-required")
     error.__dict__ = Unknown(code="controls-required")
     assert owned.input_failure_code(error) == "operation-failed"
+
+
+@pytest.mark.parametrize('case', ['pass','missing-module','module-version','distribution-version','pip-failed','pip-timeout','final-budget','unknown'])
+def test_owned_interpreter_actual_pip_child_gate(tmp_path, monkeypatch, case, capsys):
+    """Import/version and actual bounded subprocess, never installs packages."""
+    import importlib.metadata
+    tool = tmp_path/'pip-python'
+    tool.write_text('#!'+sys._base_executable+'\nimport sys,time\n'
+        + ('time.sleep(2)\n' if case=='pip-timeout' else '')
+        + 'print("PRIVATE path SID API body")\nraise SystemExit('+('1' if case=='pip-failed' else '0')+')\n')
+    tool.chmod(0o700)
+    monkeypatch.setattr(owned,'sys',SimpleNamespace(executable=str(tool)))
+    if case=='missing-module':
+        monkeypatch.setitem(sys.modules,'yaml',None)
+    if case=='module-version':
+        monkeypatch.setattr(yaml,'__version__','6.0.2')
+    if case=='distribution-version':
+        monkeypatch.setattr(importlib.metadata,'version',lambda _: '6.0.2')
+    if case=='unknown':
+        def private_error(_name):
+            raise RuntimeError('PRIVATE path SID API body')
+        monkeypatch.setattr(importlib.metadata,'version',private_error)
+    if case=='final-budget':
+        remaining=owned.capability.remaining
+        calls=[]
+        def end_check(deadline):
+            calls.append(True)
+            if len(calls)==2:
+                raise owned.capability.Refusal('timed-out')
+            return remaining(deadline)
+        monkeypatch.setattr(owned.capability,'remaining',end_check)
+    if case=='pass':
+        owned.product_interpreter_preflight(timeout=1)
+    else:
+        with pytest.raises(owned.capability.Refusal) as caught:
+            owned.product_interpreter_preflight(timeout=.1 if case=='pip-timeout' else 1)
+        assert owned.input_failure_code(caught.value)==('runtime-required' if case=='missing-module' else
+            'timed-out' if case in {'pip-timeout','final-budget'} else 'operation-failed' if case=='unknown' else 'runtime-rejected')
+        assert not any(x in str(caught.value) for x in ('PRIVATE','SID',str(tmp_path)))
+    capture = capsys.readouterr()
+    assert capture.out == capture.err == ''

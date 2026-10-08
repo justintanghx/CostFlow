@@ -1235,6 +1235,8 @@ def functional_native_flow(context: dict, packed: dict, root: Path, source: dict
     active_install, active_role, old_gui = None, None, None
     phase = "baseline_for_shipping" if execution_scope == "shipping-observation" else "candidate_first_install"
     updater_pid, updater_deadline, transition_old_pid = None, None, None
+    updater_children, progress_drain_deadline, progress_drained, progress_root = {}, None, False, None
+    hook_roots = {}
     server = None
 
     def state(row):
@@ -1245,7 +1247,7 @@ def functional_native_flow(context: dict, packed: dict, root: Path, source: dict
             raise RuntimeError("Held process object identity changed")
         return value
 
-    def track(process, proof, parent_pid, launcher=None):
+    def track(process, proof, parent_pid, launcher=None, *, role="gui", argv=None, role_deadline=None):
         binding = None
         try:
             path = Path(process.exe()).resolve()
@@ -1269,8 +1271,11 @@ def functional_native_flow(context: dict, packed: dict, root: Path, source: dict
                     raise RuntimeError("Child process binding changed")
             if process.pid in tracked or len(tracked) >= 64:
                 raise RuntimeError("Duplicate or excessive owned process identity")
+            if argv is not None and process.cmdline() != argv:
+                raise RuntimeError("Held updater child arguments changed")
             tracked[process.pid] = {"process": process, "path": path, "created": created,
-                                    "proof": proof, "binding": binding, "parent": parent_pid, "launcher": launcher}
+                                    "proof": proof, "binding": binding, "parent": parent_pid, "launcher": launcher,
+                                    "role": role, "argv": argv, "role_deadline": role_deadline}
         except Exception:
             stages["cleanup"] = "failed"  # an unbound descendant cannot be assumed gone
             if binding is not None:
@@ -1296,7 +1301,39 @@ def functional_native_flow(context: dict, packed: dict, root: Path, source: dict
                     sha = digest(path)
                     if sha not in allowed_images:
                         raise RuntimeError("Unbound owned GUI descendant")
-                    track(process, allowed_images[sha], parent_pid)
+                    if (owned_driver is not None and transition_old_pid is not None and active_install == root / "shipping"
+                            and stages["automatic_restart"] != "passed"):
+                        argv = process.info["cmdline"]
+                        proof = allowed_images[sha]
+                        if not state(tracked[transition_old_pid])["exited"] or state(tracked[transition_old_pid])["exit_code"] != 0:
+                            raise RuntimeError("Updater role preceded exact old GUI terminal")
+                        if parent_pid != updater_pid:
+                            raise RuntimeError("Unbound shipping application parent")
+                        baseline_proof = next(item for item in templates["baseline"] if item["path"] == "CostFlow.exe")
+                        candidate_proof = next(item for item in templates["candidate"] if item["path"] == "CostFlow.exe")
+                        if argv == [str(path), "--veloapp-obsolete", "2.4.6"] and proof == baseline_proof:
+                            role = "hook-obsolete"
+                        elif argv == [str(path), "--veloapp-updated", context["version"]] and proof == candidate_proof:
+                            role = "hook-updated"
+                        elif argv == [str(path)] and proof == candidate_proof:
+                            role = "restart"
+                        else:
+                            raise RuntimeError("Shipping application role/source/argv differs")
+                        if role in updater_children or (role == "hook-obsolete" and set(updater_children) & {"hook-updated", "restart"}
+                                or role == "hook-updated" and "restart" in updater_children):
+                            raise RuntimeError("Repeated or out-of-order updater role")
+                        if role != "hook-obsolete" and any(not state(item)["exited"] or state(item)["exit_code"] != 0
+                                for item in tracked.values() if item["role"].startswith("hook-")):
+                            raise RuntimeError("Updater advanced before held hook terminal")
+                        role_deadline = time.monotonic() + budget(15) if role.startswith("hook-") else None
+                        updater_children[role] = process.pid
+                        if role == "restart":
+                            if not state(tracked[transition_old_pid])["exited"] or state(tracked[transition_old_pid])["exit_code"] != 0:
+                                raise RuntimeError("Restart preceded exact old GUI terminal")
+                            installed("candidate")
+                        track(process, proof, parent_pid, role=role, argv=argv, role_deadline=role_deadline)
+                    else:
+                        track(process, allowed_images[sha], parent_pid)
                 elif path == (active_install / "Update.exe").resolve():
                     if old_gui is None or parent_pid != old_gui.pid:
                         raise RuntimeError("Unexpected owned updater descendant")
@@ -1306,7 +1343,8 @@ def functional_native_flow(context: dict, packed: dict, root: Path, source: dict
                     if process.info["cmdline"] != expected:
                         raise RuntimeError("Shipping apply argument contract differs")
                     historical.signatures._bound_file(expected_package, full_proof["bytes"], full_proof["sha256"])
-                    track(process, baseline_updater, parent_pid)
+                    track(process, baseline_updater, parent_pid, **({} if owned_driver is None else {
+                        "role": "updater", "argv": expected}))
                     if updater_pid is not None:
                         raise RuntimeError("Multiple shipping updater children")
                     updater_pid = process.pid
@@ -1370,14 +1408,22 @@ def functional_native_flow(context: dict, packed: dict, root: Path, source: dict
             active_install, active_role = install_root, role
 
     def guard():
+        nonlocal progress_drain_deadline, progress_drained, progress_root
         budget()
+        if progress_drain_deadline is not None and not progress_drained and time.monotonic() >= progress_drain_deadline:
+            raise RuntimeError("Source-bound progress drain observation deadline exhausted")
         discover()
         if watcher_failure:
             raise RuntimeError("Owned descendant watcher failed")
         with lock:
             rows = dict(tracked)
         for pid, row in rows.items():
-            if state(row)["exited"]:
+            terminal = state(row)
+            if row["role"].startswith("hook-"):
+                if (terminal["exited"] and terminal["exit_code"] != 0 or not terminal["exited"]
+                        and time.monotonic() >= row["role_deadline"]):
+                    raise RuntimeError("Held lifecycle hook failed or exceeded source timeout")
+            if terminal["exited"]:
                 for hwnd in [hwnd for hwnd, owner_row in logins.items() if owner_row["pid"] == pid]:
                     del logins[hwnd]
                 for hwnd in [hwnd for hwnd, owner_row in startups.items() if owner_row["pid"] == pid]:
@@ -1387,6 +1433,8 @@ def functional_native_flow(context: dict, packed: dict, root: Path, source: dict
             process = psutil.Process(pid)
             if (process.create_time(), Path(process.exe()).resolve()) != (row["created"], row["path"]):
                 raise RuntimeError("Live owned process identity changed")
+            if row["argv"] is not None and process.cmdline() != row["argv"]:
+                raise RuntimeError("Live updater role argv changed")
         # Never hold the discovery lock during the external observer/UIA reads:
         # it must retain the updater/new GUI objects while the old GUI exits.
         current = snapshot()
@@ -1407,9 +1455,32 @@ def functional_native_flow(context: dict, packed: dict, root: Path, source: dict
                     "path": str(row["path"]), "sha256": row["proof"]["sha256"],
                     "proof": {key: row["proof"][key] for key in ("bytes", "sha256")},
                     "binding": row["binding"], "role": "shipping-updater"}
+        if progress_drain_deadline is not None and not updater_windows and not progress_drained:
+            if time.monotonic() >= progress_drain_deadline:
+                raise RuntimeError("Progress disappearance not observed within drain budget")
+            progress_drained = True
+        if updater_windows and progress_drained:
+            raise RuntimeError("Progress root reappeared after source-bound close")
+        if updater_windows and any(row["role"] == "restart" and not state(row)["exited"] for row in rows.values()):
+            # Source orders Close enqueue before start_package. EndDialog occurs
+            # on a later TDN_TIMER; allow at most five seconds to drain, never
+            # interact with that window. This cap is stricter than the batch cap.
+            if progress_drain_deadline is None:
+                progress_drain_deadline = min(updater_deadline, time.monotonic() + budget(5))
+            if time.monotonic() >= progress_drain_deadline:
+                raise RuntimeError("Source-bound queued progress close did not drain")
+        hook_windows = {}
         for window in current["windows"].values():
             row = rows.get(window["pid"])
             if window["visible"] and row is not None and row["path"].name == "CostFlow.exe":
+                if row["role"].startswith("hook-"):
+                    hwnd, pid = window["hwnd"], window["pid"]
+                    if (state(row)["exited"] or historical.window_kind(hwnd, checks) != "shipping-splash"
+                            or pid in hook_roots and hook_roots[pid] != hwnd):
+                        raise RuntimeError("Unknown or multiple lifecycle hook windows")
+                    hook_roots[pid] = hwnd
+                    hook_windows[hwnd] = {"pid": pid, "binding": row["binding"], "role": "hook-splash"}
+                    continue
                 if state(row)["exited"]:
                     raise RuntimeError("Observed login exited during guard")
                 hwnd = window["hwnd"]
@@ -1442,24 +1513,37 @@ def functional_native_flow(context: dict, packed: dict, root: Path, source: dict
                     logins.pop(hwnd, None)
                     del owners[hwnd]
             if updater_windows:
-                # Official apply waits for the old GUI before showing progress,
-                # then closes progress before restarting the replacement.
+                # Official apply waits for old GUI exit; hooks run under the
+                # held updater. Close is queued before restart, not HWND destruction.
                 old = transition_old_pid
                 if old is None or not state(rows[old])["exited"] or state(rows[old])["exit_code"] != 0 or len(updater_windows) != 1:
                     raise RuntimeError("Updater progress before exact old GUI terminal or multiple roots")
+                hwnd = next(iter(updater_windows))
+                if progress_root is not None and hwnd != progress_root:
+                    raise RuntimeError("Exact updater progress root changed")
+                progress_root = hwnd
                 owners.update(updater_windows)
+            owners.update(hook_windows)
             owned.target_policy(current, owners, rows)
+            for hwnd, owner_row in hook_windows.items():
+                row = rows[owner_row["pid"]]
+                owned_driver.bind(hwnd, owner_row["pid"], (row["created"], row["path"]), row["proof"],
+                    row["binding"], checks, product_role="splash", deadline=row["role_deadline"])
             for hwnd, owner_row in updater_windows.items():
                 row = rows[owner_row["pid"]]
                 try:
+                    remaining_role_deadlines = [item["role_deadline"] for item in rows.values()
+                        if item["role"].startswith("hook-") and not state(item)["exited"]]
                     measured = owned_driver.bind(hwnd, owner_row["pid"], (row["created"], row["path"]), row["proof"],
-                        row["binding"], checks, product_role="updater-progress", deadline=updater_deadline)
+                        row["binding"], checks, product_role="updater-progress",
+                        deadline=min([updater_deadline] + remaining_role_deadlines
+                            + ([] if progress_drain_deadline is None else [progress_drain_deadline])))
                 except Exception:
                     stages["updater_progress"] = "blocked"
                     raise
-                if any(state(item)["exited"] is False for item in rows.values()
-                       if item["path"].name == "CostFlow.exe"):
-                    raise RuntimeError("Automatic restart overlapped visible updater progress")
+                if any(item["role"] not in {"hook-obsolete", "hook-updated", "restart"}
+                       and state(item)["exited"] is False for item in rows.values() if item["path"].name == "CostFlow.exe"):
+                    raise RuntimeError("Unknown application overlapped visible updater progress")
                 observation = {"window_identity_sha256": hashlib.sha256(json.dumps(measured).encode()).hexdigest(),
                     "class_sha256": measured[2], "control_type_id": 50032,
                     "is_dialog": None, "is_modal": None, "window_pattern": True}
@@ -1486,6 +1570,21 @@ def functional_native_flow(context: dict, packed: dict, root: Path, source: dict
                     raise RuntimeError("Owned remembered control changed")
             if server is not None:
                 historical.loopback_health(server, checks)
+            # Do not let a long observer read extend a captured hook's budget or
+            # hide its nonzero terminal. These are the same held objects, no scan.
+            for item in rows.values():
+                terminal = state(item)
+                if item["argv"] is not None and not terminal["exited"]:
+                    process = psutil.Process(item["process"].pid)
+                    if (process.cmdline() != item["argv"]
+                            or (process.create_time(), Path(process.exe()).resolve()) != (item["created"], item["path"])):
+                        raise RuntimeError("Updater role changed across scoped observation")
+                if item["role"].startswith("hook-"):
+                    if (terminal["exited"] and terminal["exit_code"] != 0 or not terminal["exited"]
+                            and time.monotonic() >= item["role_deadline"]):
+                        raise RuntimeError("Held lifecycle hook terminal or deadline rejected")
+            if progress_drain_deadline is not None and not progress_drained and time.monotonic() >= progress_drain_deadline:
+                raise RuntimeError("Queued progress close exceeded shared guard budget")
             return
         if owners:
             owner_row = next(iter(owners.values()))
@@ -1694,6 +1793,7 @@ def functional_native_flow(context: dict, packed: dict, root: Path, source: dict
         if state(tracked[updater_pid])["exit_code"] != 0:
             raise RuntimeError("Owned shipping updater failed")
         if execution_scope == "owned-product":
+            guard()  # exact progress HWND must be gone; a source Close call is not disappearance
             stages["updater_progress"] = "passed"
         stages["automatic_restart"] = "passed"
         if execution_scope == "owned-product":
@@ -2246,6 +2346,7 @@ def main() -> int:
         if args.payload_scope == "owned-product":
             from scripts import cloud_windows_owned_product as owned
 
+            owned.product_interpreter_preflight()
             signed_input = owned.read_input_binding(args.freeze, args.freeze_sha256,
                 {"commit": args.source_commit, "tree": args.source_tree})
             binding = signed_input["binding"]

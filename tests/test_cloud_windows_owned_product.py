@@ -82,15 +82,43 @@ if request['product_role']=='updater-progress':
  uia.update(is_modal=True,is_dialog=True,private_name={'state':'measured','text':'CostFlow Update'})
  rows=[]
  for kind,text,handle in [(50020,'Installing Update',0),(50020,'Updating to version 2.4.7-rc.1, please wait...',0),(50012,'',40),(50000,'OK',50)]:
-  rows.append({'properties':{'pid':t['pid'],'native_hwnd':handle,'control_type_id':kind,'is_modal':False,'is_dialog':False,'window_pattern':False},
+  rows.append({'depth':1,'properties':{'pid':t['pid'],'native_hwnd':handle,'control_type_id':kind,'is_modal':False,'is_dialog':False,'window_pattern':False,'keyboard_focus':kind==50000},
    'name':{'state':'measured','text':text},'property_errors':{}})
  if change=='unknown-button':rows[-1]['name']['text']='Install'
  if change=='extra-button':rows.append(dict(rows[-1]))
  if change=='unknown-text':rows[0]['name']['text']='Allow security exception'
  if change=='no-progress':rows.pop(2)
  if change=='body-incomplete':rows[0]['property_errors']={'pid':'private API'}
- uia['body']={'complete':True,'text_complete':True,'input_policy':'no-global-input','warning_text':False,'rows':rows}
-n.passive.native_window=lambda *a,**kw:{'root_owner_hwnd':t['hwnd'],'parent_hwnd':0,'uia':uia}
+ if change in {'unsupported','read-error','unsupported-cleanup','unknown-predicate','unsupported-window','titlebar','titlebar-child','titlebar-focus','titlebar-duplicate'}:
+  for row in rows:
+   for key in ('window_pattern','is_modal','is_dialog'):
+    row['properties'][key]=None
+    row['property_errors'][key]={'kind':'NativeFailure','hresult':'0x00000000','predicate':'passive.uia.'+key+'.unsupported'}
+  if change=='read-error':rows[0]['property_errors']['is_modal']['hresult']='0x80004005'
+  if change=='unsupported-cleanup':rows[0]['property_errors']['is_modal']['cleanup']=['passive.uia.is_modal.clear']
+  if change=='unknown-predicate':rows[0]['property_errors']['is_modal']['predicate']='PRIVATE SID'
+  if change=='unsupported-window':rows[0]['properties']['control_type_id']=50032
+  if change.startswith('titlebar'):
+   rows.append({'depth':1,'properties':dict(rows[0]['properties'],control_type_id=50037,keyboard_focus=change=='titlebar-focus'),
+     'name':{'state':'measured','text':''},'property_errors':dict(rows[0]['property_errors'])})
+   if change=='titlebar-child':rows.append({'depth':2,'properties':dict(rows[-1]['properties'],control_type_id=50000),
+     'name':{'state':'measured','text':'Close'},'property_errors':{}})
+   if change=='titlebar-duplicate':rows.append(dict(rows[-1]))
+ def native_window(*a,**kw):
+  # COM navigation/read facts are synthetic, but the production descendant
+  # traversal and rejection predicates run before the real role classifier.
+  collected=[]
+  def inspect(node,value,depth):collected.append(rows[node-1])
+  def read(node):return {**rows[node-1]['properties'],'property_errors':rows[node-1]['property_errors']}
+  scan=n.passive.bounded_descendant_scan(0,t['pid'],lambda root:1 if root==0 else None,
+    lambda node:node+1 if node<len(rows) else None,read,lambda node:None,lambda:True,
+    operation_scope=kw.get('operation_scope'),inspect_node=inspect)
+  uia['descendant_scan']=scan
+  uia['body']={'complete':True,'text_complete':True,'input_policy':scan.get('input_policy'),'warning_text':False,'rows':collected}
+  return {'root_owner_hwnd':t['hwnd'],'parent_hwnd':0,'uia':uia}
+else:
+ def native_window(*a,**kw):return {'root_owner_hwnd':t['hwnd'],'parent_hwnd':0,'uia':uia}
+n.passive.native_window=native_window
 try:
  value=n.execute_window_observer(source,direct_baseline=True)
  if change=='extra':value['PRIVATE']='path SID API body'
@@ -163,7 +191,8 @@ def test_actual_child_timeout_is_reaped_and_never_accepts_partial_json(product_t
     assert receipt['child_process']['timed_out'] and receipt['child_process']['worker_reaped']
 
 
-@pytest.mark.parametrize('change',['','locale','unknown-button','extra-button','unknown-text','no-progress','body-incomplete','owner'])
+@pytest.mark.parametrize('change',['','locale','unknown-button','extra-button','unknown-text','no-progress','body-incomplete','owner',
+ 'unsupported','read-error','unsupported-cleanup','unknown-predicate','unsupported-window','titlebar','titlebar-child','titlebar-focus','titlebar-duplicate'])
 def test_actual_product_child_progress_role_is_readonly_and_source_exact(product_transport,monkeypatch,change,tmp_path):
     image=tmp_path/'Update.exe'
     image.write_bytes(b'synthetic signed baseline updater, not executable')
@@ -171,7 +200,7 @@ def test_actual_product_child_progress_role_is_readonly_and_source_exact(product
     target.update(path=str(image),bytes=3874440,sha256='3efb777551ccb3c9bdfbde6eadee65cfd35e9abaa1cdffd776242f139212ebde')
     original=native.environment
     monkeypatch.setattr(native,'environment',lambda:{**original(),'COSTFLOW_TEST_PRODUCT_LEGACY':'1'})
-    if change:
+    if change not in {'','unsupported','titlebar'}:
         with pytest.raises(native.HistoricalChildFailure):
             product_transport.run('updater-progress',change)
     else:
@@ -425,3 +454,70 @@ def test_owned_summary_cannot_claim_success_without_all_stages_and_natural_clean
     monkeypatch.setattr(qa.cloud_dev, 'check_source', lambda **_:None)
     result = qa.check_safe_functional_summary(tmp_path/'prepared.json', receipt['sha256'], SOURCE)
     assert result['safe_public_summary'] and not result['qualified']
+
+
+@pytest.mark.parametrize('case', ['focused-ok', 'canonical', 'titlebar', 'focused-unknown',
+    'real-error', 'cleanup-error', 'real-modal', 'root-unsupported'])
+def test_progress_real_native_window_com_reader_and_descendant_policy(monkeypatch, tmp_path, case):
+    """Real native_window/root_uia/VARIANT/walker/classifier; COM/Win32 facts synthetic."""
+    import ctypes
+
+    from test_cloud_windows_coherent_body_native import BodyCOM
+
+    passive = native.passive
+    class TaskCOM(BodyCOM):
+        def read(self, node, identifier, ignore_defaults, variant):
+            index = self.node_index[node]
+            if identifier in {30005, 30001}:
+                return super().read(node, identifier, ignore_defaults, variant)
+            self.events.append(('read', index, identifier, ignore_defaults))
+            ctypes.memset(variant, 0, 24)
+            key, kind = next((key, kind) for key, (value, kind) in passive.PROPERTIES.items() if value == identifier)
+            tag = ctypes.c_uint16.from_address(variant)
+            if ((index and case in {'canonical', 'titlebar', 'real-error', 'cleanup-error'} or not index and case == 'root-unsupported')
+                    and key in {'is_modal', 'is_dialog', 'window_pattern'}):
+                tag.value = 13
+                return -2147467259 if case == 'real-error' and index == 1 else 0
+            tag.value = 3 if kind is int else 11
+            if kind is int:
+                value = {'pid':42, 'native_hwnd':100 if index == 0 else 50 if index == 4 else 0,
+                    'control_type_id':{0:50032,1:50020,2:50020,3:50012,4:50000,5:50037}[index]}[key]
+                ctypes.c_int32.from_address(variant+8).value = value
+            else:
+                value = (key == 'enabled' or key in {'is_modal','is_dialog','window_pattern'} and index == 0
+                    or key == 'keyboard_focus' and index == 4 or key == 'is_modal' and index == 1 and case == 'real-modal')
+                ctypes.c_int16.from_address(variant+8).value = -1 if value else 0
+            return 0
+        def clear(self, variant):
+            tag = ctypes.c_uint16.from_address(ctypes.cast(variant, ctypes.c_void_p).value).value
+            result = super().clear(variant)
+            return -2147467259 if case == 'cleanup-error' and tag == 13 else result
+    com = TaskCOM(monkeypatch, nodes=5 if case == 'titlebar' else 4)
+    for index, text in enumerate(['CostFlow Update','Installing Update','Updating to version 2.4.7-rc.1, please wait...','',
+                                  'Install' if case == 'focused-unknown' else 'OK',''][:com.count+1]):
+        com.names[index] = ctypes.create_unicode_buffer(text)
+    def classname(_h,out,_size):
+        out.value='#32770'
+        return len(out.value)
+    def locale(out,_size):
+        out.value='en-US'
+        return len(out.value)+1
+    def pid(_h,pointer):
+        ctypes.cast(pointer,ctypes.POINTER(ctypes.c_ulong))[0]=42
+        return 7
+    api = SimpleNamespace(GetClassNameW=classname,GetAncestor=lambda *_:100,GetParent=lambda *_:0,
+        GetDlgItem=lambda *_:50,GetWindowThreadProcessId=pid,GetUserDefaultLocaleName=locale)
+    monkeypatch.setattr(ctypes, 'WinDLL', lambda name, **_:com.ole if name=='ole32' else com.auto if name=='oleaut32' else api)
+    monkeypatch.setattr(passive,'geometry',lambda _: {})
+    monkeypatch.setattr(native,'gui_target_native_identity',lambda *_:('synthetic held identity',))
+    identity = (1, tmp_path/'Update.exe')
+    proof = {'bytes':3874440,'sha256':'3efb777551ccb3c9bdfbde6eadee65cfd35e9abaa1cdffd776242f139212ebde'}
+    if case in {'focused-ok','canonical','titlebar'}:
+        result = owned.progress_root_facts(100,42,identity,proof,{}, {}, time.monotonic()+12)
+        assert result['uia']['body']['complete'] and result['uia']['descendant_scan']['input_policy']=='no-global-input'
+        assert result['uia']['body']['rows'][3]['properties']['keyboard_focus'] is True
+        assert all(event[3] == 1 for event in com.events if event[0]=='read')  # ignoreDefaultValue=True
+    else:
+        with pytest.raises(owned.capability.Refusal):
+            owned.progress_root_facts(100,42,identity,proof,{}, {}, time.monotonic()+12)
+    assert {event[1] for event in com.events if event[0]=='release'} >= {0,'walker','automation'}

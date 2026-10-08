@@ -809,7 +809,7 @@ def native_flow_simulation(tmp_path, monkeypatch):
                      gui_identity=historical.gui_target_native_identity,pe=qa.observe_functional_pe,
                      monotonic=qa.time.monotonic,sleep=qa.time.sleep,thread=qa.threading.Thread)
     originals.update({name:getattr(historical,name) for name in (
-        'loopback_server','start_loopback','loopback_selfcheck','loopback_health','stop_loopback')})
+        'loopback_server','start_loopback','loopback_selfcheck','loopback_health','stop_loopback','window_kind')})
 
     root = tmp_path / "flow"
     packages = root / "pack/packages"
@@ -899,6 +899,8 @@ def native_flow_simulation(tmp_path, monkeypatch):
             return str(self.path)
         def ppid(self):
             return self.parent
+        def cmdline(self):
+            return list(self.args)
         def exit(self, code=0):
             self.exit_filetime, self.returncode = tick(), code
         def poll(self):
@@ -956,7 +958,7 @@ def native_flow_simulation(tmp_path, monkeypatch):
             file_path.parent.mkdir(parents=True,exist_ok=True)
             file_path.write_bytes(raw)
         if mode[0] != "missing_restart":
-            new = Process(install / "current/CostFlow.exe", updater.pid)
+            new = Process(install / "current/CostFlow.exe", updater.pid, [str(install / "current/CostFlow.exe")])
             transition["new"] = new
         updater.exit()
         if mode[0] == "parent_lifetime":

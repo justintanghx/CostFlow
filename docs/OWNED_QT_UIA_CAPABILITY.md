@@ -190,10 +190,18 @@ match. The job must contain literal `FROZEN_SOURCE_SHA`, `FROZEN_SOURCE_TREE`,
 `FROZEN_OWNED_UPDATER_PROOF_SHA256`. These must be independently reviewed and
 frozen configuration, never dispatch inputs or CLI claims. The current workflow
 has no such configuration and still runs only the independent capability entry;
-it is not a configured product execution workflow. The product job also needs
-PyYAML from the existing `requirements/cloud-dev.lock`; the minimal capability
-venv contains only the build/Qt/psutil closure and does not supply it. No lock or
-service dependency is changed here. Its immutable Git object
+it is not a configured product execution workflow. The product interpreter must
+be prepared with the existing `cloud_dev.py setup`
+application lock from clean controls S, including original hashes for
+`pyyaml==6.0.3`; Linux service locks are not substitutes. The normal owned CLI
+now performs read-only module/distribution version checks and isolated `pip check`
+with a shared <=12-second deadline before input-binding intake. Missing PyYAML
+refuses `runtime-required`; version or dependency inconsistency refuses
+`runtime-rejected`; timeout refuses `timed-out`. It never installs automatically.
+The Qt-only capability prepare-lock still does not supply PyYAML and the capability
+workflow is not changed or repurposed here. No lock or service dependency changes.
+Workflow W must freeze earlier clean controls S; `GITHUB_SHA` and
+`GITHUB_WORKFLOW_SHA` equal W, local HEAD/tree equal S, and W's immutable Git object
 must be made available by a separately reviewed checkout, without lazy fetch.
 
 The only manifest path is `scripts/cloud_windows_owned_product_input.json`;
@@ -230,7 +238,9 @@ The read-only progress classifier follows Velopack 1.2.0 commit
 [`apply.rs`](https://github.com/velopack/velopack/blob/f2edcbcafb81da5b3c884aaea330e225ad91d8b6/src/bins/src/commands/apply.rs)
 waits for the old GUI before
 [`apply_windows_impl.rs`](https://github.com/velopack/velopack/blob/f2edcbcafb81da5b3c884aaea330e225ad91d8b6/src/bins/src/commands/apply_windows_impl.rs)
-shows progress, changes percentage to indeterminate, closes progress and restarts.
+shows progress, changes percentage to indeterminate, runs the obsolete/updated
+hooks, requests progress close and then restarts. The close request is queued:
+xdialog consumes it later on TDN_TIMER, so HWND disappearance is not synchronous.
 [`xdialog taskdialog.rs`](https://github.com/velopack/xdialog/blob/06a82f95bfdbee7aa9dfc05c0afbd8aa75d86539/src/backends/win32/taskdialog.rs)
 uses a separate TaskDialog thread, null parent and no custom buttons.
 [Microsoft TASKDIALOGCONFIG](https://learn.microsoft.com/en-us/windows/win32/api/commctrl/ns-commctrl-taskdialogconfig)
@@ -242,10 +252,55 @@ body, one progress control and only the native default IDOK button. That button
 is never invoked, clicked or closed. Text is checked only after measuring OS
 locale en-US and binding packageTitle CostFlow and candidate version; CostFlow's
 ui.language is not OS locale. No Windows UIA class/name is asserted from source.
-Other visible locales or unknown dialogs/controls/properties still refuse.
+Other visible locales or unknown dialogs/controls still refuse. Descendants use
+the existing `read-only` operation scope, allowing a focused default IDOK without
+global input. Only non-Window descendants receive the existing canonical
+unsupported-property handling: None, exact unsupported predicate, zero HRESULT
+and no cleanup failure. Real property failures, modal/dialog true or a Window
+pattern are refused; the root Window retains strict measured facts. A measured
+bound-PID depth-one TitleBar is allowed only with empty name and focus false,
+without children and at most one TitleBar; this matches [Microsoft's noncontent TitleBar
+contract](https://learn.microsoft.com/en-us/dotnet/framework/ui-automation/ui-automation-support-for-the-titlebar-control-type). Unknown
+caption buttons are not guessed or exempted. All content and the one native IDOK
+remain subject to the source text/control contract.
 Percentage, marquee and geometry have no fixed-equality predicates. The old GUI
-must naturally exit 0 before progress; any live owned CostFlow generation while
-progress remains visible refuses, including updater grandchildren.
+must naturally exit 0 before any observed updater child role/progress. The fixed
+[`update.rs`](https://github.com/velopack/velopack/blob/f2edcbcafb81da5b3c884aaea330e225ad91d8b6/src/bins/src/update.rs)
+selects HookRunMode::All;
+[`windows/util.rs`](https://github.com/velopack/velopack/blob/f2edcbcafb81da5b3c884aaea330e225ad91d8b6/src/bins/src/windows/util.rs)
+runs exactly
+`--veloapp-obsolete 2.4.6` on the baseline image and
+`--veloapp-updated 2.4.7-rc.1` on the candidate image, with a 15-second hook wait.
+Observed hooks are separately held and source/hash/argv/parent/lifetime bound;
+they receive a <=15-second observation budget and must naturally exit 0. They
+never count as a GUI restart. The existing strict read-only `shipping-splash`
+contract may observe one exact held hook root with measured TkTopLevel/nonmodal
+facts and the remaining hook deadline; it is kept outside login/restart and GUI
+generation accounting. A login-like, unknown, repeated or extra hook root
+refuses. Candidate `.spec` enables native Splash before the Python hook fast
+return, so preparation covers this possible boundary without claiming that the
+actual baseline/candidate PE splash tree has been measured. That fixed-version
+hook process/splash observation is also a named native gate. Missing observation
+of a short-lived hook does not assert its individual success. Restart must have
+the exact candidate inventory and no extra argv, descended from the held updater.
+Each role must be a direct child of the held updater. No recursive hook/restart
+exemption is inferred from identical image/argv; an unproved additional process
+continues to refuse. Repeated roles, wrong parent/version/image,
+extra owned roots and premature restart remain rejected.
+
+For source-proven restart, exact read-only progress may remain visible while
+the queued Close drains. The acceptance controller applies a <=5-second shared
+drain deadline, bounded further by the updater/batch deadline; this is a stricter
+acceptance cap, not a claim about Windows timer scheduling. It never clicks,
+invokes or closes progress. Completion still requires that root to disappear,
+updater natural exit 0, exact replacement and correct automatic restart.
+
+The exact fixed-version native TaskDialog UIA tree remains a named observation
+gate before product execution: measured root, source-defined text/progress/IDOK,
+canonical unsupported fields and any OS nonclient subtree must be reviewed in
+that target environment. Synthetic four-row/COM trees prove validator paths,
+not that every actual TaskDialog surface detail has been measured. Unknown
+nonclient descendants still refuse rather than receiving an unmeasured exception.
 
 The locked locale reporter may use NoopProgressReporter if UI creation fails.
 A transient or absent progress UI can satisfy the updater lifecycle stage only
