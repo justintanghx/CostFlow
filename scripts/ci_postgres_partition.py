@@ -5,10 +5,12 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import os
 import stat
 import subprocess
 import sys
+import time
 import xml.etree.ElementTree as ET
 from collections.abc import Mapping
 from io import BytesIO
@@ -19,6 +21,7 @@ sys.path.insert(0, str(ROOT))
 
 from scripts import cloud_dev  # noqa: E402
 from scripts.phase7s_pytest_lanes import (  # noqa: E402
+    _run_captured,
     _run_lane,
     _sanitize_evidence_file,
     junit_coverage_checks,
@@ -151,6 +154,24 @@ REPORT_INPUTS = {
               "linux-test-prerequisites.json", "linux-native-prerequisites.json"),
 }
 NODE_SCHEMA = "costflow.ci_partition.v2"
+WINDOWS_A_JOB_SECONDS = 25 * 60
+# 15s tree termination/capture, 60s PG cleanup, 120s report, 60s upload, 45s margin.
+WINDOWS_A_RESERVE_SECONDS = 5 * 60
+
+
+def windows_a_deadline(started_file: Path) -> float:
+    if any(p.is_symlink() or p.is_junction() for p in (started_file, *started_file.parents)):
+        raise ValueError("Aliased A budget marker")
+    with started_file.open("rb") as stream:
+        raw = stream.read(257)
+    if len(raw) > 256:
+        raise ValueError("Oversize A budget marker")
+    value = json.loads(raw)
+    started = value["started_monotonic"]
+    if (value["schema"] != "costflow.ci_job_start.v1" or type(started) not in (float, int)
+            or not math.isfinite(started) or not 0 <= started <= time.monotonic()):
+        raise ValueError("Invalid A budget marker")
+    return started + WINDOWS_A_JOB_SECONDS - WINDOWS_A_RESERVE_SECONDS
 
 
 def _sha(raw: bytes) -> str:
@@ -425,13 +446,17 @@ def _report_category(name: str) -> str:
     return "other"
 
 
-def stage_report(platform: str, root: Path, destination: Path) -> dict:
+def stage_report(platform: str, root: Path, destination: Path, *, progress_only: bool = False) -> dict:
     """Bound the uncompressed snapshot, with safe counts even on every failure.
 
     Source files remain untouched. Only byte-proven duplicate representations
     become hash references. ZIP reservation, file and inventory caps are unchanged.
     """
     cap = REPORT_LIMITS[platform] - 1024 * 1024
+    if progress_only and platform != "windows":
+        raise ValueError("Progress fallback is only Windows A")
+    if progress_only:
+        cap = min(cap, 1024 * 1024)
     metrics = {
         "schema": "costflow.ci_report_inventory.v1", "platform": platform, "status": "failed",
         "inventory_complete": False, "entries": 0, "input_files": 0, "input_bytes": 0,
@@ -439,6 +464,8 @@ def stage_report(platform: str, root: Path, destination: Path) -> dict:
         "raw_byte_cap": cap, "file_cap": 256, "entry_cap": 512,
         "exceeded_flags": {"bytes": False, "files": False, "entries": False},
     }
+    if progress_only:
+        metrics["diagnostics_only"] = True
     try:
         for path in (root, destination, *root.parents, *destination.parents):
             if path.is_symlink() or path.is_junction():
@@ -448,7 +475,13 @@ def stage_report(platform: str, root: Path, destination: Path) -> dict:
         if not root.is_dir() or destination.exists() or destination.parent != root:
             raise ValueError("CI report destination must be a new direct child")
         files = {}
-        pending = [root / name for name in REPORT_INPUTS[platform] if (root / name).exists()
+        inputs = REPORT_INPUTS[platform]
+        if progress_only:
+            inputs = ("costflow-lane-a/process.json", "costflow-lane-a/lane-a/process.json",
+                      "costflow-ci-postgres-cleanup.json", *(
+                          f"costflow-lane-a/lane-a/progress/progress-{worker}.json"
+                          for worker in ("master", *(f"gw{i}" for i in range(8)))))
+        pending = [root / name for name in inputs if (root / name).exists()
                    or (root / name).is_symlink()]
         while pending:
             path = pending.pop()
@@ -582,7 +615,10 @@ def execution_environment(platform: str) -> dict:
 
 def run_partition(platform: str, output: Path, *, collect_only: bool,
                   lane: str = "c", workers: int = 2, partition: str = "whole",
-                  native_linux: bool = False) -> int:
+                  native_linux: bool = False, job_started_file: Path | None = None) -> int:
+    if job_started_file is not None and (platform, lane, collect_only, native_linux) != ("windows", "a", False, False):
+        raise ValueError("Job budget is only retained Windows A execution")
+    deadline = windows_a_deadline(job_started_file) if job_started_file is not None else None
     if native_linux and (platform, lane) != ('linux', 'a'):
         raise ValueError('Native execution slices are only Linux A')
     if partition != "whole" and (platform, lane) != ("linux", "c"):
@@ -596,8 +632,7 @@ def run_partition(platform: str, output: Path, *, collect_only: bool,
         prepared()
     environment = None if collect_only else execution_environment(platform)
     output.mkdir(parents=True, exist_ok=False)
-    collected = subprocess.run(
-        [
+    collection_command = [
             sys.executable,
             "-m",
             "pytest",
@@ -606,12 +641,13 @@ def run_partition(platform: str, output: Path, *, collect_only: bool,
             "--strict-markers",
             "-m",
             f"gate_{lane} and not performance_experiment",
-        ],
-        cwd=ROOT,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-    )
+        ]
+    if deadline is None:
+        collected = subprocess.run(collection_command, cwd=ROOT, capture_output=True,
+                                   text=True, encoding="utf-8")
+    else:
+        collected = _run_captured(collection_command, ROOT, deadline=deadline,
+                                  diagnostics=output / "process.json", capture_limit=4 * 1024 * 1024)
     (output / "collection.stdout.txt").write_text(collected.stdout, encoding="utf-8")
     (output / "collection.stderr.txt").write_text(collected.stderr, encoding="utf-8")
     if collected.returncode:
@@ -656,6 +692,8 @@ def run_partition(platform: str, output: Path, *, collect_only: bool,
     assert os.environ.get("COSTFLOW_TEST_POSTGRES_ADMIN_DSN")
     if lane in {"a", "b"}:
         options = {'native_linux': True} if native_linux else {}
+        if deadline is not None:
+            options["deadline"] = deadline
         result = _run_lane(ROOT, output, lane, postgres_mode="explicit_dsn", workers=workers,
                            strict_coverage=True, nodeids_file=selection_file,
                            collected_universe=universe,
@@ -813,13 +851,15 @@ if __name__ == "__main__":
     parser.add_argument("--workers", type=int, choices=(2, 4, 8), default=2)
     parser.add_argument("--verify", nargs="+", type=Path)
     parser.add_argument("--stage-report", action="store_true")
+    parser.add_argument("--progress-only", action="store_true")
+    parser.add_argument("--job-started-file", type=Path)
     parser.add_argument("--report-root", type=Path)
     parser.add_argument('--native-linux', action='store_true')
     args = parser.parse_args()
     if args.stage_report:
         assert args.platform and args.output and args.report_root and not args.verify
         try:
-            stage_report(args.platform, args.report_root, args.output)
+            stage_report(args.platform, args.report_root, args.output, progress_only=args.progress_only)
         except Exception:
             # Inventory JSON already gives safe fixed counters. Tracebacks from
             # filesystem/JSON errors could disclose paths or private parameters.
@@ -829,6 +869,7 @@ if __name__ == "__main__":
         verify(args.verify)
     else:
         assert args.platform and args.output
+        assert not args.progress_only
         raise SystemExit(run_partition(args.platform, args.output, collect_only=args.collect_only,
                                        lane=args.lane, workers=args.workers, partition=args.partition,
-                                       native_linux=args.native_linux))
+                                       native_linux=args.native_linux, job_started_file=args.job_started_file))

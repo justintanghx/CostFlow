@@ -239,7 +239,12 @@ def test_ci_has_one_controlled_attempt_without_new_caches_or_unbounded_reports()
             assert "cache" not in step.get("with", {})
             if step.get("uses", "").startswith("actions/upload-artifact@"):
                 assert name != "postgres-coverage"
-                assert step["if"] == "${{ always() && steps.report.outcome == 'success' }}"
+                expected = "${{ always() && steps.report.outcome == 'success' }}"
+                if name == "windows-checks":
+                    expected = ("${{ always() && matrix.lane == 'a' && (steps.report.outcome == 'success' || steps.report.outputs.progress_ready == 'true') }}"
+                                if step["name"] == "Upload Windows A evidence within reserved budget" else
+                                "${{ always() && matrix.lane != 'a' && steps.report.outcome == 'success' }}")
+                assert step["if"] == expected
                 assert step["with"]["retention-days"] == 1
                 assert step["with"]["compression-level"] == 0
                 assert step["with"]["overwrite"] is False

@@ -11,8 +11,10 @@ import argparse
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
+import threading
 import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -227,7 +229,14 @@ def _merge_junit_reports(paths: list[Path], destination: Path) -> None:
 
 
 def _run_captured(command: list[str], repo: Path, *, timeout: float | None = None,
-                  env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+                  env: dict[str, str] | None = None, deadline: float | None = None,
+                  diagnostics: Path | None = None, progress_dir: Path | None = None,
+                  capture_limit: int = 2 * 1024 * 1024) -> subprocess.CompletedProcess[str]:
+    if deadline is not None:
+        if diagnostics is None:
+            raise LaneConfigurationError("Bounded A execution requires diagnostics")
+        return _run_progress_captured(command, repo, deadline=deadline, diagnostics=diagnostics,
+                                      progress_dir=progress_dir, env=env, capture_limit=capture_limit)
     completed = subprocess.run(
         command,
         cwd=repo,
@@ -244,6 +253,186 @@ def _run_captured(command: list[str], repo: Path, *, timeout: float | None = Non
         redact_postgres_userinfo(completed.stdout),
         redact_postgres_userinfo(completed.stderr),
     )
+
+
+def _terminate_lane_process(process, *, grace: float = 3.0) -> dict[str, Any]:
+    """Bound termination of this runner's owned pytest tree, never by image name."""
+    result = {"tree_attempted": True, "tree_method": "taskkill_tree" if os.name == "nt" else "process_group",
+              "tree_exit_code": None, "cleanup_complete": False}
+    try:
+        if os.name == "nt":
+            stopped = subprocess.run(["taskkill", "/PID", str(process.pid), "/T", "/F"],
+                                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                     stderr=subprocess.DEVNULL, timeout=5)
+            result["tree_exit_code"] = stopped.returncode
+            process.wait(timeout=3)
+            result["cleanup_complete"] = stopped.returncode == 0
+        else:
+            try:
+                # Pytest handles interrupt by shutting down and reaping xdist;
+                # force killing the coordinator first can orphan worker zombies.
+                os.killpg(process.pid, signal.SIGINT)
+            except ProcessLookupError:
+                pass
+            try:
+                process.wait(timeout=grace)
+            except subprocess.TimeoutExpired:
+                pass
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            process.wait(timeout=3)
+            try:
+                os.killpg(process.pid, 0)
+            except ProcessLookupError:
+                result["cleanup_complete"] = True
+                result["tree_exit_code"] = 0
+    except (OSError, subprocess.SubprocessError):
+        # A direct-child fallback never certifies successful tree cleanup.
+        try:
+            process.kill()
+            process.wait(timeout=1)
+        except (OSError, subprocess.SubprocessError):
+            pass
+    return result
+
+
+def _run_progress_captured(command, repo, *, deadline, diagnostics, progress_dir=None,
+                           env=None, capture_limit=2 * 1024 * 1024):
+    """The existing A capture with live receipts, bounded tails and a soft deadline."""
+    from scripts.pytest_file_checkpoint_plugin import read_progress, write_progress
+
+    if not 0 < capture_limit <= 4 * 1024 * 1024:
+        raise LaneConfigurationError("Invalid A capture cap")
+    record = {"schema": "costflow.pytest_process.v1", "state": "starting",
+              "started_monotonic": time.monotonic(), "deadline_monotonic": deadline,
+              "cancel_requests": 0, "child_started": False, "child_reaped": False,
+              "cleanup_complete": False, "capture_complete": False,
+              "capture_limit_per_stream": capture_limit, "progress": read_progress(progress_dir) if progress_dir else None}
+    streams = [{"tail": bytearray(), "bytes": 0, "error": False, "closed": threading.Event(),
+                "lock": threading.Lock()} for _ in range(2)]
+    process = None
+    readers = []
+    handlers = {}
+
+    def cancel(signum, frame):
+        record["cancel_requests"] += 1
+
+    def drain(pipe, target):
+        try:
+            while chunk := pipe.read1(8192):
+                with target["lock"]:
+                    target["bytes"] += len(chunk)
+                    target["tail"].extend(chunk)
+                    del target["tail"][:-capture_limit]
+        except (OSError, ValueError):
+            target["error"] = True
+        finally:
+            pipe.close()
+            target["closed"].set()
+
+    def publish():
+        if progress_dir is not None:
+            value = read_progress(progress_dir)
+            # Retain the last valid activity if an interrupted/oversize file is seen.
+            if not value["read_errors"]:
+                record["progress"] = value
+            record["progress_read_errors"] = value["read_errors"]
+        record["observed_monotonic"] = time.monotonic()
+        record["stream_bytes"] = [target["bytes"] for target in streams]
+        record["stream_truncated_bytes"] = [max(0, target["bytes"] - capture_limit) for target in streams]
+        write_progress(diagnostics, record)
+
+    try:
+        signals = (signal.SIGINT, signal.SIGTERM)
+        if hasattr(signal, "SIGBREAK"):
+            signals += (signal.SIGBREAK,)
+        for signum in signals:
+            handlers[signum] = signal.signal(signum, cancel)
+        publish()
+        if time.monotonic() < deadline and not record["cancel_requests"]:
+            process = subprocess.Popen(command, cwd=repo, env=env, stdin=subprocess.DEVNULL,
+                                       stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                       start_new_session=os.name != "nt",
+                                       creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0)
+            record.update(child_started=True, state="running")
+            for pipe, target in zip((process.stdout, process.stderr), streams, strict=True):
+                reader = threading.Thread(target=drain, args=(pipe, target), daemon=True)
+                reader.start()
+                readers.append(reader)
+            next_snapshot = next_console = 0.0
+            while process.poll() is None and not record["cancel_requests"] and time.monotonic() < deadline:
+                now = time.monotonic()
+                if now >= next_snapshot:
+                    publish()
+                    next_snapshot = now + 1
+                if now >= next_console:
+                    print(json.dumps({"schema": "costflow.pytest_activity.v1", "state": record["state"],
+                                      "monotonic": now, "remaining_seconds": round(max(0, deadline - now), 3),
+                                      "progress": record["progress"]}), flush=True)
+                    next_console = now + 30
+                time.sleep(min(0.1, max(0, deadline - time.monotonic())))
+            if record["cancel_requests"] or process.poll() is None:
+                record["state"] = "cancelled" if record["cancel_requests"] else "timeout"
+                publish()  # Save the reason and active node before attempting termination.
+                record.update(_terminate_lane_process(process))
+            else:
+                record.update(state="finished", cleanup_complete=True, tree_attempted=False)
+                if os.name != "nt":
+                    try:
+                        os.killpg(process.pid, 0)
+                    except ProcessLookupError:
+                        pass
+                    else:
+                        record["state"] = "cleanup_failed"
+                        record.update(_terminate_lane_process(process))
+            record["child_exit_code"] = process.poll()
+            record["child_reaped"] = process.poll() is not None
+            for reader in readers:
+                reader.join(timeout=1)
+            if any(not target["closed"].is_set() for target in streams):
+                if not record.get("tree_attempted"):
+                    record.update(_terminate_lane_process(process))
+                record["cleanup_complete"] = False
+                record["state"] = "cleanup_failed"
+        else:
+            record.update(state="timeout", cleanup_complete=True)
+        record["capture_complete"] = all(target["closed"].is_set() and not target["error"]
+                                          and target["bytes"] <= capture_limit for target in streams) if process else True
+        if record["state"] == "finished" and not record["capture_complete"]:
+            record["state"] = "capture_incomplete"
+    except Exception:
+        record["state"] = "process_error"
+        if process is not None:
+            record.update(_terminate_lane_process(process))
+            record["child_reaped"] = process.poll() is not None
+    finally:
+        record["finished_monotonic"] = time.monotonic()
+        if record["cancel_requests"]:
+            record["state"] = "cancelled"
+        record["returned_exit_code"] = (
+            process.returncode if process is not None and record["state"] == "finished"
+            and record["cleanup_complete"] and record["capture_complete"] else
+            130 if record["cancel_requests"] else 124 if record["state"] == "timeout" else 1)
+        try:
+            publish()
+        finally:
+            for signum, handler in handlers.items():
+                signal.signal(signum, handler)
+    output = []
+    for target in streams:
+        with target["lock"]:
+            value = bytes(target["tail"]).decode("utf-8", errors="replace")
+            if not record["capture_complete"]:
+                value = "Captured output incomplete; content withheld.\n"
+            # The existing partition collection needs exact node identities;
+            # the separate progress/process receipts never contain this output.
+            output.append(value if "--collect-only" in command and not output
+                          else redact_postgres_userinfo(value))
+    completed = subprocess.CompletedProcess(command, record["returned_exit_code"], *output)
+    completed.execution = record
+    return completed
 
 
 def _lane_status(
@@ -287,7 +476,10 @@ def _run_lane(
     collected_universe: list[str] | None = None,
     allowed_skips: frozenset[str] = frozenset(),
     native_linux: bool = False,
+    deadline: float | None = None,
 ) -> dict[str, Any]:
+    if deadline is not None and (lane != "a" or native_linux or not strict_coverage or collected_universe is None):
+        raise LaneConfigurationError("Bounded progress requires strict non-native A")
     if native_linux and (lane != 'a' or not strict_coverage or sys.platform != 'linux'):
         raise LaneConfigurationError('Native slices require strict Linux A coverage')
     if nodeids_file is not None and not strict_coverage:
@@ -424,8 +616,20 @@ def _run_lane(
             f"--junit-xml={junit}",
         ]
         commands.append(command)
-        completed = _run_captured(command, repo)
-        _sanitize_evidence_file(junit)
+        bounded = {}
+        if deadline is not None:
+            from scripts.pytest_file_checkpoint_plugin import PROGRESS_ENV
+            command[3:3] = ["-p", "scripts.pytest_file_checkpoint_plugin"]
+            bounded = {"deadline": deadline, "diagnostics": lane_root / "process.json",
+                       "progress_dir": lane_root / "progress",
+                       "env": {**os.environ, PROGRESS_ENV: str((lane_root / "progress").resolve())}}
+        completed = _run_captured(command, repo, **bounded)
+        try:
+            _sanitize_evidence_file(junit)
+        except LaneConfigurationError:
+            if deadline is None:
+                raise
+            junit = lane_root / "missing-valid-junit.xml"
         exit_code = completed.returncode
         stdout_chunks.append(completed.stdout)
         stderr_chunks.append(completed.stderr)
@@ -455,6 +659,13 @@ def _run_lane(
                                                 allowed_skips=allowed_skips)
         if native_linux:
             coverage_checks['native_cleanup_complete'] = native_cleanup
+        if deadline is not None:
+            coverage_checks.update(managed_process_finished=completed.execution["state"] == "finished",
+                                   managed_process_cleanup_complete=completed.execution["cleanup_complete"],
+                                   managed_capture_complete=completed.execution["capture_complete"],
+                                   managed_progress_readback=(completed.execution.get("progress_read_errors", 1) == 0
+                                       and completed.execution["progress"]["completed"] == len(nodeids)
+                                       and all(worker["active"] is None for worker in completed.execution["progress"]["workers"])))
         if not all(coverage_checks.values()):
             ready, status = False, "incomplete_node_coverage_or_outcome"
     skipped_optional = []
