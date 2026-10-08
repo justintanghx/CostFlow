@@ -150,6 +150,14 @@ def run(output, commit, tree, deadline):
     manifest = qualified_manifest(commit, tree)
     source = stack.verify_source(manifest)
     output.mkdir(mode=0o700)
+    pending_receipt = output / "ci-receipt.pending"
+    # A later failed correction must not expose an earlier green snapshot to
+    # standalone validation. Keep this write-ahead guard until final delivery
+    # and every required receipt write have completed successfully.
+    try:
+        pending_receipt.touch(mode=0o600, exist_ok=False)
+    except OSError:
+        raise pg.Blocked("ci:receipt_write_failed") from None
     journal = []
     receipt = {"schema": SCHEMA, "source": source, "ci_budget": budget, "status": "blocked",
         "real_auth_accepted": False, "synthetic_fresh_cluster_accepted": False,
@@ -259,10 +267,17 @@ def run(output, commit, tree, deadline):
                         raise
         finally:
             DEADLINE.reset(token)
+    try:
+        pending_receipt.unlink()
+    except OSError as error:
+        failed(error, "receipt", "ci:receipt_write_failed")
+        receipt["status"] = "failed"
+        raise pg.Blocked("ci:receipt_write_failed") from None
     return receipt
 
 
 def validate(output):
+    pg.require(not os.path.lexists(output / "ci-receipt.pending"), "receipt:uncommitted")
     allowed = [output / name for name in ("ci-receipt.json", "manifest.json",
         "runtime/result.json", "runtime/owned-resources.json")]
     existing = [path for path in allowed if path.exists()]

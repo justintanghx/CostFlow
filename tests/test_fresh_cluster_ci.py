@@ -509,6 +509,53 @@ def test_final_receipt_write_failure_is_not_cancellation_or_success(monkeypatch,
     assert writes[-1]['image_cleanup']['complete'] is True
     assert writes[-1]['cancellation']['requested'] is False
     assert json.loads((tmp_path / 'receipt/ci-receipt.json').read_text())['real_auth_accepted'] is False
+    with pytest.raises(ci.pg.Blocked, match='^receipt:uncommitted$'):
+        ci.validate(tmp_path / 'receipt')
+    assert ci.DEADLINE.get() is None and not ci.WORK_ALARM.get()
+
+
+def test_cancelled_success_with_failed_correction_cannot_validate_old_green(monkeypatch, tmp_path):
+    stub_success(monkeypatch)
+    proof = tmp_path / 'proof'
+    proof.mkdir()
+    outer, runtime = success_files(proof)
+    def acquire(_manifest, journal, *_args):
+        journal.extend(copy.deepcopy(outer['images']))
+        return outer['image_ids']
+    def execute(_manifest, output, **_kwargs):
+        output.mkdir()
+        for name in ('result.json', 'owned-resources.json'):
+            (output / name).write_bytes((proof / 'runtime' / name).read_bytes())
+        return runtime
+    monkeypatch.setattr(ci, 'acquire', acquire)
+    monkeypatch.setattr(ci.stack, 'execute', execute)
+    monkeypatch.setattr(ci, 'cleanup_images', lambda _journal: {
+        'complete':True, 'errors':[], 'references_checked':4})
+    writes, write_text = [], Path.write_text
+    def write(path, payload, *args, **kwargs):
+        if path.name == 'ci-receipt.json':
+            writes.append(json.loads(payload))
+            if len(writes) == 2:
+                os.kill(os.getpid(), signal.SIGTERM)
+                ci.time.sleep(.05)
+            if len(writes) == 3:
+                raise OSError('correction failed before writing')
+        return write_text(path, payload, *args, **kwargs)
+    monkeypatch.setattr(Path, 'write_text', write)
+    output = tmp_path / 'receipt'
+    with ci.ci_signals(ci.time.monotonic() + 1000) as effective:
+        with pytest.raises(ci.pg.Blocked, match='^ci:receipt_write_failed$'):
+            ci.run(output, 'a' * 40, 'b' * 40, effective)
+    assert len(writes) == 3 and writes[1]['synthetic_fresh_cluster_accepted'] is True
+    assert writes[2]['cancellation']['requested'] and writes[2]['synthetic_fresh_cluster_accepted'] is False
+    # The failed write leaves a byte-valid, fully proven old success. Independent
+    # validation must still reject it, including a workflow's always() path.
+    assert json.loads((output / 'ci-receipt.json').read_text())['synthetic_fresh_cluster_accepted'] is True
+    with pytest.raises(ci.pg.Blocked, match='^receipt:uncommitted$'):
+        ci.validate(output)
+    validator = subprocess.run([sys.executable, '-I', '-B', str(ci.ROOT / 'scripts/fresh_cluster_ci.py'),
+        '--output', str(output), '--validate-only'], timeout=10, text=True, capture_output=True)
+    assert validator.returncode != 0 and 'receipt:uncommitted' in validator.stderr
     assert ci.DEADLINE.get() is None and not ci.WORK_ALARM.get()
 
 
@@ -525,6 +572,123 @@ def test_success_cleanup_keeps_acceptance_and_original_deadline(monkeypatch, tmp
     assert r['real_auth_accepted'] is r['synthetic_fresh_cluster_accepted'] is True
     assert r['cancellation'] == {'requested':False, 'signals':[]}
     assert json.loads((tmp_path / 'receipt/ci-receipt.json').read_text()) == r
+    assert not (tmp_path / 'receipt/ci-receipt.pending').exists()
+
+
+def test_receipt_commit_failure_leaves_validation_blocked(monkeypatch, tmp_path):
+    stub_success(monkeypatch)
+    monkeypatch.setattr(ci, 'cleanup_images', lambda _journal: {'complete':True, 'errors':[], 'references_checked':0})
+    unlink = Path.unlink
+    def fail_commit(path, *args, **kwargs):
+        if path.name == 'ci-receipt.pending':
+            raise OSError('commit failed')
+        return unlink(path, *args, **kwargs)
+    monkeypatch.setattr(Path, 'unlink', fail_commit)
+    with pytest.raises(ci.pg.Blocked, match='^ci:receipt_write_failed$'):
+        ci.run(tmp_path / 'receipt', 'a' * 40, 'b' * 40, ci.time.monotonic() + 1000)
+    assert json.loads((tmp_path / 'receipt/ci-receipt.json').read_text())['synthetic_fresh_cluster_accepted'] is True
+    with pytest.raises(ci.pg.Blocked, match='^receipt:uncommitted$'):
+        ci.validate(tmp_path / 'receipt')
+
+
+@pytest.mark.parametrize('symlink', [False, True])
+def test_pending_receipt_guard_rejects_even_fully_proven_success(tmp_path, symlink):
+    success_files(tmp_path)
+    assert len(ci.validate(tmp_path)) == 4
+    pending = tmp_path / 'ci-receipt.pending'
+    if symlink:
+        pending.symlink_to(tmp_path / 'absent')
+    else:
+        pending.touch()
+    with pytest.raises(ci.pg.Blocked, match='^receipt:uncommitted$'):
+        ci.validate(tmp_path)
+
+
+@pytest.mark.parametrize('mode,threaded', [
+    ('nested', False), ('nested', True), ('observer', False), ('observer', True),
+    ('body', False), ('install', False), ('restore_fault', False),
+    ('restore_cancel', True), ('restore_cancel_body', True),
+    ('outer_exception', False), ('worker', True),
+])
+def test_deferred_observer_restores_handlers_masks_and_error_boundaries(tmp_path, mode, threaded):
+    code = 'import sys;sys.path.insert(0,sys.argv[1]);\n' + dedent('''
+        import os,signal,threading,time
+        from unittest.mock import patch
+        from scripts import private_postgres_source as pg
+        mode=sys.argv[2];threaded=sys.argv[3]=='True'
+        initial={sig:signal.getsignal(sig) for sig in pg.CANCEL_SIGNALS}
+        mask=signal.pthread_sigmask(signal.SIG_BLOCK,[])
+        calls=[];observed=[];stop=threading.Event();ready=threading.Event()
+        def handler(signum,frame):
+            calls.append(signum)
+            raise pg.Blocked('runtime:fixture_cancelled')
+        for sig in pg.CANCEL_SIGNALS:signal.signal(sig,handler)
+        def observer(sig):
+            observed.append(sig)
+            if mode in ('observer','body'):raise ValueError('observer failed')
+        def worker():
+            signal.pthread_sigmask(signal.SIG_UNBLOCK,pg.CANCEL_SIGNALS)
+            if mode=='worker':
+                before=signal.pthread_sigmask(signal.SIG_BLOCK,[])
+                try:
+                    with pg.defer_cancellation(on_cancel=observer):
+                        raise AssertionError('non-main observer admitted')
+                except pg.Blocked as error:
+                    assert str(error)=='runtime:cancellation_main_thread_required'
+                assert before==signal.pthread_sigmask(signal.SIG_BLOCK,[])
+            ready.set();assert stop.wait(5)
+        thread=None
+        if threaded:thread=threading.Thread(target=worker);thread.start();assert ready.wait(2)
+        original=signal.signal;install_calls=[];restore_injected=[]
+        def change(sig,target):
+            install_calls.append((sig,target))
+            if mode=='install' and len(install_calls)==2:raise OSError('partial install failed')
+            if mode=='restore_fault' and target is handler and not restore_injected:
+                restore_injected.append(True);raise OSError('one restore failed')
+            result=original(sig,target)
+            if mode in ('restore_cancel','restore_cancel_body') and sig==signal.SIGTERM and target is handler:
+                os.kill(os.getpid(),signal.SIGTERM);time.sleep(.05)
+            return result
+        error=None
+        try:
+            if mode!='worker':
+                try:
+                    with patch.object(signal,'signal',change):
+                        if mode=='outer_exception':
+                            try:raise LookupError('outer handled error')
+                            except LookupError:
+                                with pg.defer_cancellation(on_cancel=observer):
+                                    os.kill(os.getpid(),signal.SIGTERM)
+                        else:
+                            with pg.defer_cancellation(on_cancel=observer):
+                                if mode=='nested':
+                                    with pg.defer_cancellation(on_cancel=lambda sig:observed.append(('inner',sig))):
+                                        os.kill(os.getpid(),signal.SIGTERM);time.sleep(.05)
+                                elif mode in ('observer','body'):
+                                    os.kill(os.getpid(),signal.SIGTERM)
+                                    if mode=='body':raise RuntimeError('original body error')
+                                    time.sleep(.05)
+                                elif mode=='restore_cancel_body':raise RuntimeError('original body error')
+                except BaseException as caught:error=caught
+                expected={'observer':ValueError,'body':RuntimeError,'install':OSError,'restore_fault':OSError,
+                    'restore_cancel_body':RuntimeError}.get(mode,pg.Blocked)
+                assert type(error) is expected,(mode,type(error),error)
+                if expected is pg.Blocked:assert str(error)=='runtime:fixture_cancelled'
+                if mode in ('body','restore_cancel_body'):assert str(error)=='original body error'
+                if mode=='nested':
+                    assert signal.SIGTERM in observed and ('inner',signal.SIGTERM) in observed
+                    assert calls==[signal.SIGTERM]
+            assert signal.pthread_sigmask(signal.SIG_BLOCK,[])==mask
+            assert all(signal.getsignal(sig) is handler for sig in pg.CANCEL_SIGNALS)
+        finally:
+            stop.set()
+            if thread:thread.join(2);assert not thread.is_alive()
+            for sig,old in initial.items():original(sig,old)
+            signal.pthread_sigmask(signal.SIG_SETMASK,mask)
+    ''')
+    result = subprocess.run([sys.executable, '-I', '-B', '-c', code, str(ci.ROOT), mode, str(threaded)],
+        timeout=10, text=True, capture_output=True)
+    assert result.returncode == 0, result.stderr
 
 
 def test_cleanup_deadline_is_not_extended_for_cancellation(monkeypatch, tmp_path):
