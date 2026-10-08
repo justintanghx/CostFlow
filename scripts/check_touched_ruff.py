@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import ast
 import difflib
+import hashlib
 import json
 import subprocess
 import sys
@@ -22,6 +23,38 @@ from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
+
+# These reproductions are immutable archived evidence, not maintained entrypoints.
+# Their original archive manifests bind these exact paths, sizes and bytes.
+FROZEN_EVIDENCE_PYTHON = {
+    "docs/rehearsal/daily-file-diagnostic-preparation-20261003/daily-diagnostic.standalone.py":
+        (20323, "0df2519d02b9ee7c0072174ad2b9617d29c4058e31734c780715c93596a26a53"),
+    "docs/rehearsal/ten-service-relay-exec-metadata-20261006/native-relay-repeat.py":
+        (492, "9021727b0c1a5a657dac53751a1cfe87a8cf3ee336649670b258925bb8b7cf47"),
+    "docs/rehearsal/ten-service-session-scope-20261006/costflow-admin-sql-control-20261006.py":
+        (13268, "aa79da360693c4199aaf86f238c72a0d245139bdfd04c3f0cabb26b425d96e38"),
+    "docs/rehearsal/ten-service-session-scope-20261006/native-session-scope-reproduction.py":
+        (21453, "3ab1c820d31064673f1d6ee1e326dea8875e7f2049555b75fa67fd4d2a1018c4"),
+}
+
+
+def _frozen_evidence(relative: str, content: bytes) -> bool:
+    expected = FROZEN_EVIDENCE_PYTHON.get(relative)
+    if expected is None:
+        return False
+    if (len(content), hashlib.sha256(content).hexdigest()) != expected:
+        raise RuntimeError(f"Frozen archived evidence bytes changed: {relative}")
+    return True
+
+
+def _reject_deleted_evidence(*diff_args: str) -> None:
+    # Restrict the diff to original paths so a move outside the archive is also
+    # observed as removal, rather than inheriting debt at an unrelated new path.
+    deleted = _git_text("diff", "--name-only", "--diff-filter=D", *diff_args,
+                        "--", *FROZEN_EVIDENCE_PYTHON)
+    for relative in deleted.splitlines():
+        if relative in FROZEN_EVIDENCE_PYTHON:
+            raise RuntimeError(f"Frozen archived evidence deleted: {relative}")
 
 
 def _run(args: list[str], *, text: bool = True) -> subprocess.CompletedProcess[Any]:
@@ -295,9 +328,11 @@ def _write_json(path: Path, payload: dict[str, object]) -> None:
 
 def _check_staged() -> int:
     """Apply the retained source-debt rule to exact index bytes at commit time."""
+    _reject_deleted_evidence("--cached")
     touched = _git_text(
         "diff", "--cached", "--name-only", "--diff-filter=ACMR", "--", "*.py"
     ).splitlines()
+    archived = []
     with tempfile.TemporaryDirectory(prefix="costflow-ruff-index-") as raw_temp:
         root = Path(raw_temp).resolve()
         current_root, baseline_root = root / "index", root / "base"
@@ -315,6 +350,9 @@ def _check_staged() -> int:
                     if target_root == baseline_root:
                         continue
                     raise RuntimeError(f"unable to read staged Python file: {relative}")
+                if target_root == current_root and _frozen_evidence(relative, content.stdout):
+                    archived.append(relative)
+                    break
                 target = target_root / relative
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(content.stdout)
@@ -333,7 +371,7 @@ def _check_staged() -> int:
         print(f"{item['path']}:{item['row']} {item['code']} {item['message']}")
     if introduced:
         return 1
-    print(f"Staged Ruff GREEN: files={len(touched)} diagnostics_added=0")
+    print(f"Staged Ruff GREEN: files={len(touched)} archived={len(archived)} diagnostics_added=0")
     return 0
 
 
@@ -351,17 +389,32 @@ def main() -> int:
 
     base = _resolve_commit(args.base)
     head = _resolve_commit(args.head)
+    _reject_deleted_evidence(f"{base}...{head}")
     touched = _changed_python_files(base, head)
     current_paths = [ROOT / path for path in touched]
     missing = [str(path) for path in current_paths if not path.is_file()]
     if missing:
         raise RuntimeError(f"touched Python files are missing: {missing}")
 
+    archived = []
+    for relative in touched:
+        if relative not in FROZEN_EVIDENCE_PYTHON:
+            continue
+        committed = _run(["git", "show", f"{head}:{relative}"], text=False)
+        if committed.returncode:
+            raise RuntimeError(f"unable to read candidate archived evidence: {relative}")
+        # A working-tree restoration must not hide drift in the selected commit.
+        _frozen_evidence(relative, committed.stdout)
+        _frozen_evidence(relative, (ROOT / relative).read_bytes())
+        archived.append(relative)
+    maintained = [relative for relative in touched if relative not in archived]
+    current_paths = [ROOT / relative for relative in maintained]
+
     current = _ruff(current_paths)
     with tempfile.TemporaryDirectory(prefix="costflow-ruff-base-") as raw_temp:
         baseline_root = Path(raw_temp)
         baseline_paths: list[Path] = []
-        for relative in touched:
+        for relative in maintained:
             exists = _run(["git", "cat-file", "-e", f"{base}:{relative}"])
             if exists.returncode != 0:
                 continue
@@ -386,6 +439,10 @@ def main() -> int:
         "base_commit": base,
         "head_commit": head,
         "touched_python_files": touched,
+        "archived_evidence_files": [
+            {"path": relative, "bytes": FROZEN_EVIDENCE_PYTHON[relative][0],
+             "sha256": FROZEN_EVIDENCE_PYTHON[relative][1]} for relative in archived
+        ],
         "baseline_diagnostic_count": len(baseline),
         "current_diagnostic_count": len(current),
         "new_diagnostic_count": len(introduced),

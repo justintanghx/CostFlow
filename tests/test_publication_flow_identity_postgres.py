@@ -1,5 +1,7 @@
 """Batch publication identities retain the independently read FLOW semantics."""
 
+from contextlib import AsyncExitStack, contextmanager, nullcontext
+
 import pytest
 
 from business_api.dependency_scopes import DependencyScope, acquire_scope, validate_projection_scope
@@ -11,10 +13,143 @@ from tests.test_business_api_postgres_roundtrip import _run_async
 from tests.test_business_api_postgres_roundtrip import postgres_dsn as _postgres_dsn
 from tests.test_project_analysis_outputs_postgres import _seed
 
-postgres_dsn = _postgres_dsn
+
+@contextmanager
+def _flow_fixture_stage(record_property, stage):
+    import json
+    from time import perf_counter
+
+    def emit(value):
+        # Flush outside pytest capture so cancellation retains the active phase.
+        with getattr(record_property, "live_output", nullcontext)():
+            print(json.dumps(value), flush=True)
+
+    started = perf_counter()
+    emit({"flow_fixture_stage": stage, "state": "start"})
+    outcome = "failed"
+    try:
+        yield
+        outcome = "passed"
+    finally:
+        elapsed = (perf_counter() - started) * 1000
+        record_property(stage + "_ms", elapsed)
+        emit({"flow_fixture_stage": stage, "state": outcome, "wall_ms": elapsed})
+
+
+@pytest.fixture
+def flow_record_property(record_property, capsys):
+    def report(name, value):
+        record_property(name, value)
+
+    report.live_output = capsys.disabled
+    return report
+
+
+@pytest.fixture
+def postgres_dsn(request, flow_record_property):
+    record_property = flow_record_property
+    # Delegate to the retained function-scoped fixture: no shared mutable DB.
+    fixture = _postgres_dsn.__wrapped__(request)
+    measured = request.node.originalname in {
+        "test_complete_flow_one_detail_query_matches_legacy_pages",
+        "test_flow_content_index_scoped_updates_and_rollback",
+    }
+    if measured:
+        with _flow_fixture_stage(record_property, "schema_migration_setup"):
+            dsn = next(fixture)
+    else:
+        dsn = next(fixture)
+    try:
+        yield dsn
+    finally:
+        if measured:
+            with _flow_fixture_stage(record_property, "schema_teardown"):
+                fixture.close()
+        else:
+            fixture.close()
+
+
+async def _analyze_flow_fixture(dsn, minimum_rows, record_property=lambda *_: None):
+    # pytest otherwise renders the password-bearing dsn argument on failure.
+    __tracebackhide__ = True
+    # Bulk fixture writes commit before the owner connection gathers statistics.
+    # Keep the same host/port/database/schema binding as _seed_complete_flow_rows.
+    import os
+    import re
+
+    import psycopg
+    from psycopg import AsyncConnection, sql
+    from psycopg.conninfo import conninfo_to_dict, make_conninfo
+
+    # No rewritten assertions or raw parser diagnostics on secret-bearing input.
+    try:
+        runtime_parts = conninfo_to_dict(dsn)
+        admin_dsn = os.environ["COSTFLOW_TEST_POSTGRES_ADMIN_DSN"]
+        admin_parts = conninfo_to_dict(admin_dsn)
+    except (KeyError, ValueError, psycopg.ProgrammingError):
+        raise AssertionError("FlowFixtureBindingInvalid") from None
+    if not all(runtime_parts.get(key) == admin_parts.get(key) for key in ("host", "port", "dbname")):
+        raise AssertionError("FlowFixtureEndpointMismatch")
+    if runtime_parts.get("host") not in {"127.0.0.1", "localhost", "::1"}:
+        raise AssertionError("FlowFixtureHostRefused")
+    port = runtime_parts.get("port", "")
+    if not port.isdigit() or not 0 < int(port) < 65536:
+        raise AssertionError("FlowFixturePortRefused")
+    if runtime_parts.get("dbname") != "costflow_shadow":
+        raise AssertionError("FlowFixtureDatabaseRefused")
+    if runtime_parts.get("user") != "costflow_business" or admin_parts.get("user") != "postgres":
+        raise AssertionError("FlowFixtureRoleRefused")
+    if any(key in parts for parts in (runtime_parts, admin_parts)
+           for key in ("hostaddr", "service", "servicefile")):
+        raise AssertionError("FlowFixtureAlternateRouteRefused")
+    match = re.fullmatch(r"-c search_path=(costflow_lane_a_[0-9a-f]+)", runtime_parts.get("options", ""))
+    if match is None:
+        raise AssertionError("FlowFixtureSchemaRefused")
+    expected_schema = match.group(1)
+    assert minimum_rows and all(value > 0 for value in minimum_rows.values())
+    admin_scoped = make_conninfo(admin_dsn, options=runtime_parts["options"])
+    with _flow_fixture_stage(record_property, "fixture_analyze"):
+        async with await AsyncConnection.connect(admin_scoped) as conn:
+            schema, database, role = await (await conn.execute(
+                "select current_schema(), current_database(), current_user")).fetchone()
+            if (schema, database, role) != (expected_schema, "costflow_shadow", "postgres"):
+                raise AssertionError("FlowFixtureConnectedIdentityMismatch")
+            await conn.execute("set local statement_timeout='15s'")
+            await conn.execute("set local lock_timeout='2s'")
+            for table, minimum in minimum_rows.items():
+                relation = sql.SQL("{}.{}").format(sql.Identifier(schema), sql.Identifier(table))
+                count_before, = await (await conn.execute(sql.SQL("select count(*) from {}").format(relation))).fetchone()
+                assert count_before >= minimum, (table, count_before, minimum)
+                estimate_before, = await (await conn.execute(
+                    "select reltuples from pg_class where oid=%s::regclass", (f"{schema}.{table}",))).fetchone()
+                await conn.execute(sql.SQL("analyze {}").format(relation))
+                estimate_after, = await (await conn.execute(
+                    "select reltuples from pg_class where oid=%s::regclass", (f"{schema}.{table}",))).fetchone()
+                count_after, = await (await conn.execute(sql.SQL("select count(*) from {}").format(relation))).fetchone()
+                record_property(table + "_statistics", {
+                    "rows_before": count_before, "rows_after": count_after,
+                    "estimate_before": estimate_before, "estimate_after": estimate_after,
+                })
+                assert count_after == count_before
+                assert estimate_after >= minimum, (table, estimate_after, minimum)
+
+
+async def _explain_complete_flow(conn, query, params, settings):
+    # Match the actual complete-read transaction, including its unchanged cap.
+    await conn.execute("set transaction isolation level repeatable read read only")
+    for name in ("jit", "enable_nestloop", "statement_timeout"):
+        await conn.execute("select set_config(%s,%s,true)", (name, settings[name]))
+    actual = await (await conn.execute("select current_setting('jit') as jit, "
+        "current_setting('enable_nestloop') as enable_nestloop, "
+        "current_setting('statement_timeout') as statement_timeout, "
+        "current_setting('transaction_isolation') as transaction_isolation, "
+        "current_setting('transaction_read_only') as transaction_read_only")).fetchone()
+    assert dict(actual) == settings
+    return await (await conn.execute("explain (analyze, format json) " + query, params)).fetchone()
 
 
 async def _seed_complete_flow_rows(dsn, extra_rows, *, analyze_seed=True):
+    __tracebackhide__ = True
     from business_api.authority_jobs import fingerprint_source_rows
     from business_api.vendor_supplier_jobs import rebuild_vendor_resolution
 
@@ -35,27 +170,9 @@ async def _seed_complete_flow_rows(dsn, extra_rows, *, analyze_seed=True):
     finally:
         await repository._pool.close()
     if extra_rows and analyze_seed:
-        # The application role deliberately cannot maintain admin-owned fixture
-        # tables. ANALYZE under that role only warns and leaves reltuples=-1,
-        # making this scale fixture measure an unintended one-row query plan.
-        import os
-
-        from psycopg import AsyncConnection, sql
-        from psycopg.conninfo import conninfo_to_dict, make_conninfo
-
-        runtime_parts = conninfo_to_dict(dsn)
-        admin_dsn = os.environ["COSTFLOW_TEST_POSTGRES_ADMIN_DSN"]
-        admin_parts = conninfo_to_dict(admin_dsn)
-        assert all(runtime_parts.get(key) == admin_parts.get(key) for key in ("host", "port", "dbname"))
-        assert runtime_parts["dbname"] == "costflow_shadow"
-        admin_scoped = make_conninfo(admin_dsn, options=runtime_parts["options"])
-        async with await AsyncConnection.connect(admin_scoped) as conn:
-            schema, = await (await conn.execute("select current_schema()")).fetchone()
-            for table in ("source_transactions", "business_flow_projection_leaf_rows"):
-                await conn.execute(sql.SQL("analyze {}.{}").format(sql.Identifier(schema), sql.Identifier(table)))
-                estimate, = await (await conn.execute(
-                    "select reltuples from pg_class where oid=%s::regclass", (f"{schema}.{table}",))).fetchone()
-                assert estimate >= extra_rows
+        await _analyze_flow_fixture(dsn, {
+            "source_transactions": extra_rows, "business_flow_projection_leaf_rows": extra_rows,
+        })
 
 
 def _isolated_flow_server(dsn, pipe, stop):
@@ -2265,7 +2382,8 @@ def test_flow_digest_check_migration_is_equivalent_preserves_rows_and_rolls_back
 
 @pytest.mark.parametrize("postgres_dsn", ["080", "086"], indirect=True)
 @pytest.mark.parametrize("extra_nodes", [0, 40000], ids=["small", "complete-nodes-40000"])
-def test_flow_content_index_scoped_updates_and_rollback(postgres_dsn, extra_nodes, record_property):
+def test_flow_content_index_scoped_updates_and_rollback(postgres_dsn, extra_nodes, flow_record_property):
+    record_property = flow_record_property
     from dataclasses import replace
     from time import perf_counter
 
@@ -2281,28 +2399,29 @@ def test_flow_content_index_scoped_updates_and_rollback(postgres_dsn, extra_node
     from costflow.services.flow_bundle import read_flow_bundle
     from tests.test_flow_bundle import _root_fixture
 
-    _, _, encoded = _root_fixture()
-    store = read_flow_bundle([encoded])["payload"]["rows"]
-    if extra_nodes:
-        from costflow.services.flow_row_store import FlowRowStore
+    with _flow_fixture_stage(record_property, "index_seed_build"):
+        _, _, encoded = _root_fixture()
+        store = read_flow_bundle([encoded])["payload"]["rows"]
+        if extra_nodes:
+            from costflow.services.flow_row_store import FlowRowStore
 
-        store = FlowRowStore(store.context,
-            [*store, *({"row_key": f"complete-node-{number}", "values": {"amount": number}}
-                       for number in range(extra_nodes))])
-    scope = FlowContentScope("local", "__org__", "editor", ("p1", "p2"), (), (), "fixture.v1")
-    peer_scope = replace(scope, source_keys=("ramp",))
-    context = {**store.context, "payload_metadata": {**store.context["payload_metadata"],
-                                                   "presentation_contract_version": "fixture.v1"}}
-    index = FlowBucketIndex(context, store)
-    replacement = {**store[0], "values": {**store[0]["values"], "split_amount": 35}}
-    target_context = {**context, "revision": "2"}
-    target_index = index.changed(context=target_context, upserts=[replacement])
+            store = FlowRowStore(store.context,
+                [*store, *({"row_key": f"complete-node-{number}", "values": {"amount": number}}
+                           for number in range(extra_nodes))])
+        scope = FlowContentScope("local", "__org__", "editor", ("p1", "p2"), (), (), "fixture.v1")
+        peer_scope = replace(scope, source_keys=("ramp",))
+        context = {**store.context, "payload_metadata": {**store.context["payload_metadata"],
+                                                       "presentation_contract_version": "fixture.v1"}}
+        index = FlowBucketIndex(context, store)
+        replacement = {**store[0], "values": {**store[0]["values"], "split_amount": 35}}
+        target_context = {**context, "revision": "2"}
+        target_index = index.changed(context=target_context, upserts=[replacement])
 
     async def scenario():
         repository = PostgresBusinessRepository(postgres_dsn)
         try:
             async with repository._pool.connection() as conn:
-                async with conn.cursor() as cur:
+                async with conn.cursor() as cur, AsyncExitStack() as stages:
                     for selected in (scope, peer_scope):
                         class InitialCursor:
                             def __getattr__(self, name):
@@ -2313,22 +2432,30 @@ def test_flow_content_index_scoped_updates_and_rollback(postgres_dsn, extra_node
                                 return await cur.execute(query, params)
 
                         started = perf_counter()
-                        first = await persist_flow_content_index(InitialCursor(), scope=selected, context=context,
-                            index=index, event_sequence=1)
+                        with _flow_fixture_stage(record_property, "index_registration_" + selected.scope_hash[:8]):
+                            first = await persist_flow_content_index(InitialCursor(), scope=selected, context=context,
+                                index=index, event_sequence=1)
                         record_property("initial_node_registration_ms", (perf_counter() - started) * 1000)
                         record_property("initial_node_count", len(store))
                         assert first["rows_written"] == 1 + len(store)
                     await conn.commit()
+                    if extra_nodes:
+                        await _analyze_flow_fixture(postgres_dsn, {
+                            "business_flow_content_nodes": 2 * len(store),
+                            "business_flow_content_heads": 2,
+                        }, record_property)
 
                     async def state():
-                        await cur.execute("select scope_hash,row_id,bucket_id,row_hash,xmin::text as physical "
-                                          "from business_flow_content_nodes order by scope_hash,row_id")
-                        nodes = await cur.fetchall()
-                        await cur.execute("select scope_hash,revision,event_sequence,delta_sequence,manifest,"
-                                          "last_operation_id,xmin::text as physical "
-                                          "from business_flow_content_heads order by scope_hash")
-                        return nodes, await cur.fetchall()
+                        with _flow_fixture_stage(record_property, "index_state_read"):
+                            await cur.execute("select scope_hash,row_id,bucket_id,row_hash,xmin::text as physical "
+                                              "from business_flow_content_nodes order by scope_hash,row_id")
+                            nodes = await cur.fetchall()
+                            await cur.execute("select scope_hash,revision,event_sequence,delta_sequence,manifest,"
+                                              "last_operation_id,xmin::text as physical "
+                                              "from business_flow_content_heads order by scope_hash")
+                            return nodes, await cur.fetchall()
 
+                    stages.enter_context(_flow_fixture_stage(record_property, "index_updates_and_rollback"))
                     baseline = await state()
                     identical = await persist_flow_content_index(cur, scope=scope, context=context,
                         index=index, event_sequence=1)
@@ -2454,7 +2581,8 @@ def test_flow_content_index_scoped_updates_and_rollback(postgres_dsn, extra_node
                     assert [r for r in reduced_state[0] if r["scope_hash"] == scope.scope_hash] == [
                         r for r in rebased[0] if r["scope_hash"] == scope.scope_hash and r["row_id"] != removed_id]
         finally:
-            await repository._pool.close()
+            with _flow_fixture_stage(record_property, "index_teardown"):
+                await repository._pool.close()
 
     _run_async(scenario())
 
@@ -3177,7 +3305,8 @@ async def _assert_publication_flow_identities(dsn, *, mode):
 
 @pytest.mark.parametrize("projects,row_count", [((), 1010), (("project-1",), 1010),
     (("empty-project",), 1010), pytest.param((), 40000, id="complete-40000")])
-def test_complete_flow_one_detail_query_matches_legacy_pages(postgres_dsn, projects, row_count, monkeypatch, record_property):
+def test_complete_flow_one_detail_query_matches_legacy_pages(postgres_dsn, projects, row_count, monkeypatch, flow_record_property):
+    record_property = flow_record_property
     monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", "deferred_v1")
     import asyncio
     from time import perf_counter
@@ -3189,11 +3318,27 @@ def test_complete_flow_one_detail_query_matches_legacy_pages(postgres_dsn, proje
                 self.complete_query = (sql, params)
                 self.complete_connection_pid = self._read_context.connection.info.backend_pid
                 assert self._read_context.connection.execute("show jit").fetchone()["jit"] == "off"
+                conn = self._read_context.connection
+                conn.execute("set local statement_timeout='15s'")
+                self.complete_settings = dict(conn.execute(
+                    "select current_setting('jit') as jit, "
+                    "current_setting('enable_nestloop') as enable_nestloop, "
+                    "current_setting('statement_timeout') as statement_timeout, "
+                    "current_setting('transaction_isolation') as transaction_isolation, "
+                    "current_setting('transaction_read_only') as transaction_read_only").fetchone())
+                assert self.complete_settings == {
+                    "jit": "off", "enable_nestloop": "off", "statement_timeout": "15s",
+                    "transaction_isolation": "repeatable read", "transaction_read_only": "on",
+                }
+                record_property("complete_transaction_settings", self.complete_settings)
                 if row_count == 40000:
                     import json
-                    plan = self._read_context.connection.execute("explain (format json) " + sql, params).fetchone()
-                    record_property("complete_estimated_plan", json.dumps(plan))
-                self._read_context.connection.execute("set local statement_timeout='15s'")
+                    with _flow_fixture_stage(record_property, "complete_estimated_explain"):
+                        plan = conn.execute("explain (format json) " + sql, params).fetchone()
+                        record_property("complete_estimated_plan", json.dumps(plan))
+                with _flow_fixture_stage(record_property, "complete_detail_read"):
+                    yield from super()._iter_rows(sql, params, **kwargs)
+                return
             yield from super()._iter_rows(sql, params, **kwargs)
 
     async def scenario():
@@ -3201,59 +3346,61 @@ def test_complete_flow_one_detail_query_matches_legacy_pages(postgres_dsn, proje
         provider = CountedProvider(postgres_dsn)
         provider.queries = []
         try:
-            await _seed(repository)
-            async with repository._pool.connection() as conn:
-                await conn.execute("update source_transactions set desc_details=%s "
-                    "where source_key='ramp' and record_key='published-1'", ('["unchanged",1,null]',))
-                await conn.execute("insert into source_transactions(source_key,record_key,amount,flow_type,status) "
-                    "select 'ramp','complete-'||n,'1','Ramp','Approved' from generate_series(1,%s) n", (row_count,))
-                await conn.execute("insert into business_flow_projection_leaf_rows(org_id,source_key,record_key,record_id,"
-                    "row_id,level,sort_order,is_leaf,recognized_project_id,split_amount,output_revision) "
-                    "select 'local','ramp','complete-'||n,10000+n,'complete-'||n,0,0,true,'project-1',1,1 "
-                    "from generate_series(1,%s) n", (row_count,))
-                await conn.execute("insert into business_flow_projection_leaf_rows(org_id,source_key,record_key,record_id,"
-                    "row_id,level,sort_order,is_leaf,recognized_project_id,split_amount,output_revision) values "
-                    "('local','ramp','published-1',901,'shared-other-project',0,3,true,'project-2',10,1),"
-                    "('foreign','ramp','published-1',901,'foreign-private-row',0,0,true,'private-project',10,1)")
-                await conn.execute("insert into source_transactions(source_key,record_key,amount,is_deleted) "
-                    "values('ramp','deleted-complete-source','1',1)")
-                await conn.execute("insert into business_flow_projection_leaf_rows(org_id,source_key,record_key,record_id,"
-                    "row_id,level,sort_order,is_leaf,recognized_project_id,split_amount,output_revision) values "
-                    "('local','ramp','deleted-complete-source',999999,'deleted-complete-leaf',0,0,true,'project-1',1,1)")
-                await conn.execute("insert into business_contract_attribution_rows(org_id,row_id,contract_ids_json,output_revision) "
-                    "values('local','published-1-0','[\"auto\"]',9),"
-                    "('local','published-1-1','[\"automatic-replaced\"]',9),"
-                    "('foreign','published-2-0','[\"private-contract\"]',99)")
-                await conn.execute("insert into cloud_contract_row_overrides(org_id,row_id,contract_ids_json,revision) "
-                    "values('local','published-1-1','[\"manual\"]',12)")
-                await conn.execute("update source_transactions set sw_cost_code=case "
-                    "when record_key='published-1' then '01-01-0010 Labor | missing' "
-                    "when record_key='published-2' then '' else '001-0110' end, "
-                    "desc_cost_code='01-01-0000' where source_key='ramp'")
-                for key, reference, payload in (
-                    ("h1", "published-1-0", {"row_id": "published-1-0", "record_id": "901", "old_value": "a", "new_value": "b"}),
-                    ("h2", "published-1", {"old_value": "a", "new_value": "b"}),
-                    ("h3", "902", {"old_value": "x", "new_value": "y"}),
-                    ("h4", "unrelated", {"row_id": "published-1-1", "old_value": "c", "new_value": "d"}),
-                ):
-                    import json
-                    await conn.execute("insert into business_adjustment_history(source_key,source_name,reference_key,payload,migrated_at) "
-                        "values(%s,'fixture',%s,%s::jsonb,'2026-09-13T00:00:00Z')", (key, reference, json.dumps(payload)))
-                await conn.execute("insert into business_adjustment_history(source_key,source_name,reference_key,payload) "
-                    "select 'unrelated-'||n,'fixture','unrelated-'||n,'{}'::jsonb from generate_series(1,10000) n")
-                # The fixture just bulk-created its entire dataset. Give the
-                # planner the cardinality a populated database normally has;
-                # do not benchmark an estimated one-row empty-schema plan.
-                for table in ("source_transactions", "business_flow_projection_leaf_rows", "business_adjustment_history"):
-                    await conn.execute("analyze " + table)
+            with _flow_fixture_stage(record_property, "fixture_seed"):
+                await _seed(repository)
+                async with repository._pool.connection() as conn:
+                    await conn.execute("update source_transactions set desc_details=%s "
+                        "where source_key='ramp' and record_key='published-1'", ('["unchanged",1,null]',))
+                    await conn.execute("insert into source_transactions(source_key,record_key,amount,flow_type,status) "
+                        "select 'ramp','complete-'||n,'1','Ramp','Approved' from generate_series(1,%s) n", (row_count,))
+                    await conn.execute("insert into business_flow_projection_leaf_rows(org_id,source_key,record_key,record_id,"
+                        "row_id,level,sort_order,is_leaf,recognized_project_id,split_amount,output_revision) "
+                        "select 'local','ramp','complete-'||n,10000+n,'complete-'||n,0,0,true,'project-1',1,1 "
+                        "from generate_series(1,%s) n", (row_count,))
+                    await conn.execute("insert into business_flow_projection_leaf_rows(org_id,source_key,record_key,record_id,"
+                        "row_id,level,sort_order,is_leaf,recognized_project_id,split_amount,output_revision) values "
+                        "('local','ramp','published-1',901,'shared-other-project',0,3,true,'project-2',10,1),"
+                        "('foreign','ramp','published-1',901,'foreign-private-row',0,0,true,'private-project',10,1)")
+                    await conn.execute("insert into source_transactions(source_key,record_key,amount,is_deleted) "
+                        "values('ramp','deleted-complete-source','1',1)")
+                    await conn.execute("insert into business_flow_projection_leaf_rows(org_id,source_key,record_key,record_id,"
+                        "row_id,level,sort_order,is_leaf,recognized_project_id,split_amount,output_revision) values "
+                        "('local','ramp','deleted-complete-source',999999,'deleted-complete-leaf',0,0,true,'project-1',1,1)")
+                    await conn.execute("insert into business_contract_attribution_rows(org_id,row_id,contract_ids_json,output_revision) "
+                        "values('local','published-1-0','[\"auto\"]',9),"
+                        "('local','published-1-1','[\"automatic-replaced\"]',9),"
+                        "('foreign','published-2-0','[\"private-contract\"]',99)")
+                    await conn.execute("insert into cloud_contract_row_overrides(org_id,row_id,contract_ids_json,revision) "
+                        "values('local','published-1-1','[\"manual\"]',12)")
+                    await conn.execute("update source_transactions set sw_cost_code=case "
+                        "when record_key='published-1' then '01-01-0010 Labor | missing' "
+                        "when record_key='published-2' then '' else '001-0110' end, "
+                        "desc_cost_code='01-01-0000' where source_key='ramp'")
+                    for key, reference, payload in (
+                        ("h1", "published-1-0", {"row_id": "published-1-0", "record_id": "901", "old_value": "a", "new_value": "b"}),
+                        ("h2", "published-1", {"old_value": "a", "new_value": "b"}),
+                        ("h3", "902", {"old_value": "x", "new_value": "y"}),
+                        ("h4", "unrelated", {"row_id": "published-1-1", "old_value": "c", "new_value": "d"}),
+                    ):
+                        import json
+                        await conn.execute("insert into business_adjustment_history(source_key,source_name,reference_key,payload,migrated_at) "
+                            "values(%s,'fixture',%s,%s::jsonb,'2026-09-13T00:00:00Z')", (key, reference, json.dumps(payload)))
+                    await conn.execute("insert into business_adjustment_history(source_key,source_name,reference_key,payload) "
+                        "select 'unrelated-'||n,'fixture','unrelated-'||n,'{}'::jsonb from generate_series(1,10000) n")
+            await _analyze_flow_fixture(postgres_dsn, {
+                "source_transactions": row_count,
+                "business_flow_projection_leaf_rows": row_count,
+                "business_adjustment_history": 10004,
+            }, record_property)
             started = perf_counter()
-            with monkeypatch.context() as complete_path:
-                def forbidden_native_encoding(*args, **kwargs):
-                    raise AssertionError("complete runtime inputs encoded a discarded native checksum")
+            with _flow_fixture_stage(record_property, "complete_reader_total"):
+                with monkeypatch.context() as complete_path:
+                    def forbidden_native_encoding(*args, **kwargs):
+                        raise AssertionError("complete runtime inputs encoded a discarded native checksum")
 
-                complete_path.setattr("business_api.postgres_read_models._flow_canonical_hash", forbidden_native_encoding)
-                complete = await asyncio.to_thread(provider.read_complete_flow_projection_at_event,
-                    project_ids=projects, event_sequence=7)
+                    complete_path.setattr("business_api.postgres_read_models._flow_canonical_hash", forbidden_native_encoding)
+                    complete = await asyncio.to_thread(provider.read_complete_flow_projection_at_event,
+                        project_ids=projects, event_sequence=7)
             with provider._connection_pool().connection() as reused:
                 assert reused.info.backend_pid == provider.complete_connection_pid
                 assert reused.execute("show jit").fetchone()["jit"] == "on"
@@ -3287,9 +3434,10 @@ def test_complete_flow_one_detail_query_matches_legacy_pages(postgres_dsn, proje
                 assert rows["published-1-0"]["adjustment_log"] == "a → b\na → b"
                 assert rows["published-1-1"]["adjustment_log"] == "a → b\na → b\nc → d"
                 assert rows["published-2-0"]["adjustment_log"] == "x → y"
-                async with repository._pool.connection() as conn:
-                    query, params = provider.complete_query
-                    plan_row = await (await conn.execute("explain (analyze, format json) " + query, params)).fetchone()
+                with _flow_fixture_stage(record_property, "complete_diagnostic_explain"):
+                    async with repository._pool.connection() as conn:
+                        query, params = provider.complete_query
+                        plan_row = await _explain_complete_flow(conn, query, params, provider.complete_settings)
                 explained = next(iter(plan_row.values()))[0]
                 record_property("complete_sql_execution_ms", explained["Execution Time"])
                 record_property("complete_sql_planning_ms", explained["Planning Time"])
@@ -3320,21 +3468,23 @@ def test_complete_flow_one_detail_query_matches_legacy_pages(postgres_dsn, proje
             assert not any("attribution_lookup" in sql or "attribution_map" in sql for sql in provider.queries)
             assert sum("as canonical_content_row" in sql for sql in provider.queries) == 1
             assert not any(") canonical_rows order by" in sql for sql in provider.queries)
-            pages = []
-            cursor = ""
-            while True:
-                page = await asyncio.to_thread(provider.complete_flow_projection_at_event,
-                    project_ids=projects, event_sequence=7, limit=1000, cursor=cursor)
-                pages.extend(page["details"])
-                for key in ("full_content_hash", "total_count", "authoritative_footer", "logical_hash", "rollups"):
-                    assert page[key] == complete[key], key
-                if not page["has_more"]:
-                    break
-                cursor = page["next_cursor"]
-            assert pages == complete["details"]
+            with _flow_fixture_stage(record_property, "legacy_pages"):
+                pages = []
+                cursor = ""
+                while True:
+                    page = await asyncio.to_thread(provider.complete_flow_projection_at_event,
+                        project_ids=projects, event_sequence=7, limit=1000, cursor=cursor)
+                    pages.extend(page["details"])
+                    for key in ("full_content_hash", "total_count", "authoritative_footer", "logical_hash", "rollups"):
+                        assert page[key] == complete[key], key
+                    if not page["has_more"]:
+                        break
+                    cursor = page["next_cursor"]
+                assert pages == complete["details"]
         finally:
-            provider.close()
-            await repository._pool.close()
+            with _flow_fixture_stage(record_property, "reader_teardown"):
+                provider.close()
+                await repository._pool.close()
 
     _run_async(scenario())
 

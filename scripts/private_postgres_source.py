@@ -24,6 +24,7 @@ import struct
 import subprocess
 import sys
 import tarfile
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -93,13 +94,79 @@ def ci_budget(env, now=None, *, expected_ref=ACTIVATION_REF):
 
 
 @contextmanager
-def defer_cancellation():
-    """Do not deliver cancellation between spawn and ownership registration."""
+def defer_cancellation(*, on_cancel=None):
+    """Defer cancellation; an observer also protects against unmasked threads.
+
+    The opt-in observer runs without raising and records cancellation before
+    receipt persistence. Existing mask-only callers still receive the prior
+    mask for child exec. Python handlers are replayed after the protected work.
+    """
+    if on_cancel is None:
+        previous = signal.pthread_sigmask(signal.SIG_BLOCK, CANCEL_SIGNALS)
+        try:
+            yield previous
+        finally:
+            signal.pthread_sigmask(signal.SIG_SETMASK, previous)
+        return
+    require(threading.current_thread() is threading.main_thread(), "runtime:cancellation_main_thread_required")
     previous = signal.pthread_sigmask(signal.SIG_BLOCK, CANCEL_SIGNALS)
+    handlers, delivered = {}, set()
+    active_error = None
+    def deferred(signum, _frame):
+        delivered.add(signum)
+        on_cancel(signum)
     try:
+        for sig in CANCEL_SIGNALS:
+            handler = signal.getsignal(sig)
+            if callable(handler):
+                handlers[sig] = handler
+                signal.signal(sig, deferred)
         yield previous
+    except BaseException as error:
+        active_error = error
+        raise
     finally:
-        signal.pthread_sigmask(signal.SIG_SETMASK, previous)
+        delivery_error = None
+        try:
+            try:
+                for sig in sorted(signal.sigpending().intersection(CANCEL_SIGNALS)):
+                    on_cancel(sig)
+            except BaseException as error:
+                delivery_error = error
+            finally:
+                for sig, handler in handlers.items():
+                    # A signal can raise during signal.signal after some
+                    # handlers were restored. Always finish the other slots;
+                    # retry a slot only if readback still shows it changed.
+                    for _attempt in range(2):
+                        try:
+                            signal.signal(sig, handler)
+                            break
+                        except BaseException as error:
+                            if delivery_error is None:
+                                delivery_error = error
+                            if signal.getsignal(sig) is handler:
+                                break
+        finally:
+            try:
+                signal.pthread_sigmask(signal.SIG_SETMASK, previous)
+            except BaseException as error:
+                if delivery_error is None:
+                    delivery_error = error
+        try:
+            # Another thread can consume the process-pending signal even while
+            # this thread masks it. sigpending alone cannot detect that request.
+            for sig in sorted(delivered):
+                handlers[sig](sig, None)
+        except BaseException as error:
+            if delivery_error is None:
+                delivery_error = error
+        if delivery_error is not None:
+            if active_error is not None:
+                # Cancellation delivery must not conceal a receipt/cleanup
+                # failure already raised by the protected work.
+                raise active_error from None
+            raise delivery_error from None
 
 
 @contextmanager
