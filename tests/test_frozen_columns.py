@@ -534,7 +534,14 @@ def test_scrollbar_arrow_clicks_step_both_axes_with_frozen_columns(qtbot):
         for control, increasing in ((QStyle.SubControl.SC_ScrollBarAddLine, True), (QStyle.SubControl.SC_ScrollBarSubLine, False)):
             before = bar.value()
             option = QStyleOptionSlider()
-            bar.initStyleOption(option)
+            option.initFrom(bar)
+            option.orientation = bar.orientation()
+            option.minimum, option.maximum = bar.minimum(), bar.maximum()
+            option.sliderPosition, option.sliderValue = bar.sliderPosition(), bar.value()
+            option.singleStep, option.pageStep = bar.singleStep(), bar.pageStep()
+            option.upsideDown = bar.invertedAppearance()
+            if option.orientation == Qt.Orientation.Horizontal:
+                option.state |= QStyle.StateFlag.State_Horizontal
             rect = bar.style().subControlRect(QStyle.ComplexControl.CC_ScrollBar, option, control, bar)
             assert not rect.isEmpty() and bar.rect().contains(rect.center())
             qtbot.mouseClick(bar, Qt.MouseButton.LeftButton, pos=rect.center())

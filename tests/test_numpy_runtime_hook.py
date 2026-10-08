@@ -28,7 +28,7 @@ def test_numpy_runtime_hook_registers_frozen_numpy_libs(monkeypatch, tmp_path: P
         calls.append(path)
         return handle
 
-    monkeypatch.setattr("os.add_dll_directory", add_directory)
+    monkeypatch.setattr(os, "add_dll_directory", add_directory, raising=False)
 
     namespace = runpy.run_path(str(HOOK))
 
@@ -41,7 +41,7 @@ def test_numpy_runtime_hook_skips_missing_numpy_libs(monkeypatch, tmp_path: Path
     calls: list[str] = []
 
     monkeypatch.setattr(sys, "_MEIPASS", str(tmp_path), raising=False)
-    monkeypatch.setattr("os.add_dll_directory", calls.append)
+    monkeypatch.setattr(os, "add_dll_directory", calls.append, raising=False)
 
     runpy.run_path(str(HOOK))
 

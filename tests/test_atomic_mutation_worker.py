@@ -17,6 +17,35 @@ from costflow.services.cloud_runtime import (
 from costflow.workers.cloud_runtime_worker import CloudMutationWorker
 
 
+@pytest.fixture
+def synthetic_pending_history(monkeypatch, qtbot):
+    """Local encrypted retry dependency for these logic tests; no DPAPI qualification."""
+    from cryptography.fernet import Fernet
+
+    from costflow.app.controllers.cloud_authority import CloudAuthorityMixin
+    from costflow.services.edit_history_pending import PendingHistoryStore
+    from tests import test_personal_edit_history_ui as history_fixture
+
+    cipher = Fernet(Fernet.generate_key())
+
+    class Protector:
+        def protect(self, plaintext):
+            return cipher.encrypt(plaintext)
+
+        def unprotect(self, ciphertext):
+            return cipher.decrypt(ciphertext)
+
+    class Window(CloudAuthorityMixin, history_fixture.QWidget):
+        pass
+
+    class History(history_fixture.PersonalEditHistory):
+        def __init__(self, window):
+            super().__init__(window, store=PendingHistoryStore(window.script_dir(), protector=Protector()))
+
+    monkeypatch.setattr(history_fixture, "QWidget", Window)
+    monkeypatch.setattr(history_fixture, "PersonalEditHistory", History)
+
+
 def _commands():
     return tuple(MutationCommand(
         operation="upsert", entity_type="off_process_cost", entity_id=f"row-{index}", field_key="amount",
@@ -75,7 +104,8 @@ def test_worker_refuses_nonatomic_fallback_before_any_child_is_sent(qtbot):
 
 
 @pytest.mark.parametrize("closed, rejected, elsewhere", [(False, False, False), (True, False, False), (False, True, False), (False, False, True)])
-def test_payment_dialog_unknown_result_recovers_original_request_and_ack(qtbot, tmp_path, closed, rejected, elsewhere):
+def test_payment_dialog_unknown_result_recovers_original_request_and_ack(qtbot, tmp_path, closed, rejected, elsewhere,
+                                                                       synthetic_pending_history):
     import weakref
 
     from costflow.app.controllers.cloud_authority import CloudAuthorityMixin
@@ -143,7 +173,8 @@ def test_payment_dialog_unknown_result_recovers_original_request_and_ack(qtbot, 
 
 
 @pytest.mark.parametrize("single", [False, True])
-def test_lost_batch_response_recovers_original_request_from_menu_after_reopen(qtbot, tmp_path, single):
+def test_lost_batch_response_recovers_original_request_from_menu_after_reopen(qtbot, tmp_path, single,
+                                                                          synthetic_pending_history):
     from costflow.app.controllers.cloud_authority import CloudAuthorityMixin
     from costflow.services.edit_history_pending import PendingHistoryStore
     from tests.test_personal_edit_history_ui import HistoryServer, _window

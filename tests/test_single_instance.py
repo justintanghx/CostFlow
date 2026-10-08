@@ -6,6 +6,7 @@ import ast
 import ctypes
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import costflow.services.single_instance as single_instance
 from costflow.services.single_instance import instance_app_id
@@ -173,8 +174,15 @@ def test_explicit_app_user_model_id_uses_declared_velopack_identity(monkeypatch)
     class _Shell32:
         SetCurrentProcessExplicitAppUserModelID = _Setter()
 
-    monkeypatch.setattr(sys, "platform", "win32")
-    monkeypatch.setattr(ctypes, "WinDLL", lambda *_args, **_kwargs: _Shell32())
+    host_platform = sys.platform
+    platform_double = SimpleNamespace(platform="win32")
+    monkeypatch.setattr(single_instance, "sys", platform_double)
+    monkeypatch.setattr(ctypes, "WinDLL", lambda *_args, **_kwargs: _Shell32(), raising=False)
 
     assert single_instance.set_process_app_user_model_id()
     assert calls == ["velopack.CostFlow"]
+    assert sys.platform == host_platform
+    platform_double.platform = "linux"
+    calls.clear()
+    assert not single_instance.set_process_app_user_model_id()
+    assert calls == []
