@@ -237,7 +237,7 @@ def test_other_source_target_session_or_checkpoint_is_not_reusable(packet, field
     assert run(packet)["cases"]["upgrade"]["terminal_status"] == "blocked"
 
 
-@pytest.mark.parametrize("change", ["hash", "missing", "link", "hardlink", "expired", "source", "wrapper", "version", "true"])
+@pytest.mark.parametrize("change", ["hash", "missing", "expired", "source", "wrapper", "version", "true"])
 def test_checkpoint_prerequisites_cannot_be_painted_green(packet, change):
     root, checkpoint, _ = packet
     asset = checkpoint["artifacts"]["candidate_setup"]
@@ -246,11 +246,6 @@ def test_checkpoint_prerequisites_cannot_be_painted_green(packet, change):
         path.write_bytes(b"tamper")
     elif change == "missing":
         path.unlink()
-    elif change == "link":
-        path.unlink()
-        path.symlink_to(root / checkpoint["artifacts"]["candidate_exe"]["file"]["name"])
-    elif change == "hardlink":
-        (root / "alias.fixture").hardlink_to(path)
     elif change == "expired":
         asset["available_until_utc"] = "2026-10-09T12:00:00Z"
     elif change == "source":
@@ -262,6 +257,52 @@ def test_checkpoint_prerequisites_cannot_be_painted_green(packet, change):
     else:
         checkpoint["ready"] = True
         checkpoint["native_acceptance_qualified"] = True
+    report = run(packet)
+    assert report["terminal_status"] == "blocked" and not report["contract_consistent"]
+    assert report["native_acceptance_qualified"] is False
+
+
+@pytest.mark.parametrize("link_kind", ["symlink", "hardlink"])
+def test_native_linux_checkpoint_filesystem_links_are_rejected(packet, link_kind):
+    # Exact Linux owner function; no optional skip or Windows privilege change.
+    assert sys.platform == "linux"
+    root, checkpoint, _ = packet
+    path = root / checkpoint["artifacts"]["candidate_setup"]["file"]["name"]
+    if link_kind == "symlink":
+        path.unlink()
+        path.symlink_to(root / checkpoint["artifacts"]["candidate_exe"]["file"]["name"])
+    else:
+        (root / "alias.fixture").hardlink_to(path)
+    report = run(packet)
+    assert report["terminal_status"] == "blocked" and not report["contract_consistent"]
+    assert report["native_acceptance_qualified"] is False
+
+
+@pytest.mark.parametrize("claim", ["symlink", "junction", "hardlink", "relative_escape", "windows_absolute"])
+def test_checkpoint_rejects_link_and_unsafe_path_claims_without_native_links(packet, monkeypatch, claim):
+    from pathlib import Path
+
+    root, checkpoint, _ = packet
+    descriptor = checkpoint["artifacts"]["candidate_setup"]["file"]
+    selected = root / descriptor["name"]
+    if claim in {"symlink", "junction"}:
+        method = "is_symlink" if claim == "symlink" else "is_junction"
+        original = getattr(Path, method)
+        monkeypatch.setattr(Path, method, lambda path: path == selected or original(path))
+    elif claim == "hardlink":
+        original_stat = Path.stat
+
+        def linked_metadata(path, *args, **kwargs):
+            metadata = original_stat(path, *args, **kwargs)
+            if path == selected:
+                values = list(metadata)
+                values[3] = 2  # st_nlink; no actual hardlink is created.
+                return os.stat_result(values)
+            return metadata
+
+        monkeypatch.setattr(Path, "stat", linked_metadata)
+    else:
+        descriptor["name"] = "../synthetic-path.fixture" if claim == "relative_escape" else r"C:\synthetic\path.fixture"
     report = run(packet)
     assert report["terminal_status"] == "blocked" and not report["contract_consistent"]
     assert report["native_acceptance_qualified"] is False
