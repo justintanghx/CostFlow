@@ -647,7 +647,7 @@ def execute(args, root, report):
                     "container_check_failed")
             if inputs_only:
                 item["runtime_limits"] = ai_database_validation.check_runtime_limits(
-                    rows[0].get("runtime_limits", ""), postgres=False)
+                    rows[0].get("runtime_limits", ""), postgres=False, inputs_only=True)
             if service != "ai_gateway":
                 require(uvicorn_shutdown_verdict(rows[0]["uvicorn_health_shutdown"]), "uvicorn_shutdown_terminal_failed")
             item.update(image_id=image["Id"], archive_sha256=archive_hash, derived_recipe_sha256=recipe_hash,

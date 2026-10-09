@@ -35,6 +35,7 @@ def test_plan_and_real_cli_are_read_only_default(monkeypatch, capsys, tmp_path):
     report = ai.plan(args, ROOT)
     assert report["status"] == "planned" and report["plan_network_calls"] == 0
     assert report["limits"]["total_seconds"] == 240 and report["limits"]["cleanup_reserved_seconds"] == 60
+    assert ai.AI_CPUS == report["limits"]["ai_cpus"] == report["limits"]["postgres_cpus"] == 1
     assert "minimum_effective_cpu_millicores" not in report["limits"]
     assert "unknown" in report["limits"]["cpu_capacity"]
     assert "observed visible" in report["limits"]["memory_admission"]
@@ -319,7 +320,7 @@ def test_memory_snapshot_unknown_or_malformed_inputs_do_not_pass(memory_view, fa
 @pytest.mark.parametrize("fault", ["none", "memory", "swap", "cpu", "unlimited", "malformed"])
 def test_container_effective_cpu_memory_controls_are_required(postgres, fault):
     memory = (768 if postgres else 384) * 1024**2
-    quota = 100000 if postgres else 20000
+    quota = 100000
     raw = f"{memory}\n0\n{quota} 100000"
     raw = {"memory": f"{memory - 1}\n0\n{quota} 100000",
            "swap": f"{memory}\n1\n{quota} 100000", "cpu": f"{memory}\n0\n{quota + 1} 100000",
@@ -329,6 +330,40 @@ def test_container_effective_cpu_memory_controls_are_required(postgres, fault):
     else:
         with pytest.raises(component.ComponentBlocked, match="^ai_database_effective_limits$"):
             ai.check_runtime_limits(raw, postgres=postgres)
+
+
+@pytest.mark.parametrize("inputs_only,quota,passes", [(False, 100000, True), (False, 20000, False),
+                                                     (True, 20000, True), (True, 100000, False)])
+def test_functional_and_input_cpu_profiles_reject_each_others_limit(inputs_only, quota, passes):
+    raw = f"{384 * 1024**2}\n0\n{quota} 100000"
+    if passes:
+        assert ai.check_runtime_limits(raw, postgres=False, inputs_only=inputs_only)["cpu_quota_us"] == quota
+    else:
+        with pytest.raises(component.ComponentBlocked, match="^ai_database_effective_limits$"):
+            ai.check_runtime_limits(raw, postgres=False, inputs_only=inputs_only)
+    with pytest.raises(component.ComponentBlocked, match="^ai_database_effective_limits$"):
+        ai.check_runtime_limits(f"{768 * 1024**2}\n0\n100000 100000", postgres=True, inputs_only=True)
+
+
+@pytest.mark.parametrize("cpus,passes", [(1000000000, True), (200000000, False), (1100000000, False)])
+def test_functional_host_cpu_cap_is_exactly_one(cpus, passes):
+    network, run_id = "cf-ai-" + "e" * 32, "e" * 32
+    image = "sha256:" + "d" * 64
+    run = SimpleNamespace(run_id=run_id, ai_image_id=image, owner=SimpleNamespace(network=network))
+    info = copy.deepcopy(json.loads((ROOT / "tests/fixtures/service_component_docker_json.json").read_bytes())["container"])
+    info.update(Image=image, Name="/" + network + "-ai")
+    info["Config"].update(User="1000:1000", Labels={"com.costflow.auth-rehearsal": run_id})
+    info["HostConfig"].update(NetworkMode=network, Memory=384 * 1024**2, MemorySwap=384 * 1024**2,
+        NanoCpus=cpus, PidsLimit=64, ReadonlyRootfs=True, CapDrop=["ALL"], CapAdd=None,
+        Privileged=False, SecurityOpt=["no-new-privileges"], LogConfig={"Type": "none"},
+        RestartPolicy={"Name": "no"}, PortBindings={}, Tmpfs={"/tmp": "rw,noexec,nosuid,size=16m"})
+    info["NetworkSettings"] = {"Networks": {network: {}}, "Ports": {}}
+    info["Mounts"] = []
+    if passes:
+        ai.check_isolation(info, run, postgres=False)
+    else:
+        with pytest.raises(component.ComponentBlocked, match="^ai_database_runtime_isolation$"):
+            ai.check_isolation(info, run, postgres=False)
 
 
 def sql_sample(initial=False):
@@ -762,7 +797,7 @@ def test_diagnostic_cgroup_counters_only_return_fixed_bounded_integer_fields(tmp
 
 def test_actual_payload_parser_preserves_observation_on_coded_terminal_failure():
     observed = {"lifecycle": {"shutdown_timeout": True}, "application_bytes": "passed", "active_pins": 9,
-                "runtime_limits": ai.check_runtime_limits(f"{384 * 1024**2}\n0\n20000 100000", postgres=False)}
+                "runtime_limits": ai.check_runtime_limits(f"{384 * 1024**2}\n0\n100000 100000", postgres=False)}
     failure = {"status": "failed", "error": "ai_worker_lifecycle_failed"}
     row, passed = ai.payload_result("No broken requirements found.\n" + json.dumps(observed))
     assert row == observed and passed
@@ -925,7 +960,7 @@ def test_control_path_uses_owned_pg_and_exec_sql_then_cleans_after_ai_failure(mo
                                  Env=Path(option("--env-file")).read_text().splitlines())
             tmpfs = [tail[i + 1] if v == "--tmpfs" else v.partition("=")[2] for i, v in enumerate(tail) if v == "--tmpfs" or v.startswith("--tmpfs=")]
             row["HostConfig"].update(NetworkMode=run.owner.network, Memory=(768 if postgres else 384) * 1024**2,
-                MemorySwap=(768 if postgres else 384) * 1024**2, NanoCpus=1000000000 if postgres else 200000000,
+                MemorySwap=(768 if postgres else 384) * 1024**2, NanoCpus=1000000000,
                 PidsLimit=128 if postgres else 64, ReadonlyRootfs=True, Privileged=False,
                 RestartPolicy={"Name": "no"}, LogConfig={"Type": "none"}, Tmpfs=dict(v.split(":", 1) for v in tmpfs))
             row["Mounts"] = []
@@ -941,7 +976,7 @@ def test_control_path_uses_owned_pg_and_exec_sql_then_cleans_after_ai_failure(mo
                 assert any(v.startswith("/var/lib/postgresql/data:rw,nosuid,size=512m,uid=999,gid=999") for v in tmpfs)
                 assert any(v.startswith("/var/run/postgresql:rw,nosuid,size=8m,uid=999,gid=999") for v in tmpfs)
             else:
-                assert option("--cpus") == "0.2" and "--pull=never" in tail
+                assert option("--cpus") == "1" and "--pull=never" in tail
                 assert "--workers" not in tail  # Payload launches the exact shipping two-worker command.
             assert not any(v.startswith("--publish") for v in tail)
             return reply(argv, row["Id"])

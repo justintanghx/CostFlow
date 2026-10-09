@@ -192,7 +192,7 @@ def test_ai_input_container_payload_emits_actual_limit_readback(monkeypatch, tmp
     row = json.loads(capsys.readouterr().out)
     from scripts import ai_database_validation as database
 
-    assert database.check_runtime_limits(row["runtime_limits"], postgres=False)["cpu_quota_us"] == 20000
+    assert database.check_runtime_limits(row["runtime_limits"], postgres=False, inputs_only=True)["cpu_quota_us"] == 20000
 
 
 @pytest.mark.parametrize("exit_code,stderr,absent,missing", [

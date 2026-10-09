@@ -243,3 +243,31 @@ The exact pinned PostgreSQL cache may be reused after its existing checks.
 Actual AI lifespans, PostgreSQL business terminals and container resource
 behavior require a separately authorized real run. Linux controlled processes
 do not constitute Windows or PostgreSQL acceptance.
+
+The subsequent functional-resource preparation based on
+`a1636d66dc40eee52a03b4b4281f9770c29747c8` sets this mode's AI CPU cap to
+`AI_CPUS = 1`. Plan reporting, Docker creation, inspected NanoCpus and both
+container/host quota readbacks derive their functional target from that one
+constant. PostgreSQL stays at 1CPU; the two container caps total 2CPU, with no
+capacity guarantee. The existing `ai-inputs` network-none check retains 0.2CPU
+through its explicit input-only parser branch. Three-components, original native,
+recovery and ten-service resource policies remain unchanged.
+
+The correction follows the separately archived single-variable comparison on
+the same exact a163 AI/PG cache: 0.2CPU failed at a child-death trigger, while
+1CPU completed both worker lifecycles, health/stability and the original database
+terminal checks. That comparison used a hash-bound external diagnostic copy;
+every qualification field remained false. Both 0.2CPU failures and the 1CPU
+diagnostic are immutable historical evidence, not results for this new source.
+The comparison establishes configuration sensitivity, not unique ping-timeout
+causality or guaranteed CPU capacity.
+
+Only this disposable functional profile changes. Two workers, shipping command,
+memory/swap/PID limits, internal network, time budgets, cleanup ownership and
+every success assertion stay intact. The input-only branch cannot admit 1CPU,
+and the functional default cannot admit 0.2CPU. This preparation runs only
+focused offline checks and the three plan-only modes. A later actual result
+must bind a new normally built image to the final candidate commit/tree; the
+cached a163 image cannot be relabeled or accepted for the new source. No actual
+build/container execution, production setting, workflow or global trust change
+is performed by this preparation.

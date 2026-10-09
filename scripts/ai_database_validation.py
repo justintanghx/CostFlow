@@ -25,6 +25,7 @@ else:
 
 require = component.require
 TOTAL_SECONDS, CLEANUP_SECONDS = 240, 60
+AI_CPUS = 1  # Disposable functional mode only; input-only checks retain their existing 0.2CPU profile.
 MEMORY_MIB = 2432
 PG_REF = "registry-1.docker.io/library/postgres@sha256:2c0d947901cfeaee8121e4f2f60fc55a4d1d6835708a21c9c70fec8eaf3f3dcb"
 PG_ID = "sha256:f5d14bcd5e0c590ecdb08b07284fb9470d3b94df5ee55da61964c3e88068fd1d"
@@ -193,7 +194,7 @@ def plan(args, root):
                          "schema": "ai_gateway", "initial_tables": [], "expected_tables": list(TABLES),
                          "role_sql_sha256": component.sha256((root / "admin_service/ai_gateway_role.sql").read_bytes())},
             "limits": {"total_seconds": TOTAL_SECONDS, "cleanup_reserved_seconds": CLEANUP_SECONDS,
-                       "postgres_memory_mib": 768, "postgres_cpus": 1, "ai_memory_mib": 384, "ai_cpus": 0.2,
+                       "postgres_memory_mib": 768, "postgres_cpus": 1, "ai_memory_mib": 384, "ai_cpus": AI_CPUS,
                        "minimum_available_memory_mib": MEMORY_MIB, "disk_reserve_gib": 8,
                        "memory_admission": "observed visible headroom snapshot; hidden ancestors unknown; no guarantee",
                        "cpu_capacity": "unknown; visible upper bounds are diagnostics, not reservations",
@@ -247,7 +248,7 @@ def check_isolation(info, run, *, postgres, mounts=()):
             and set(info["NetworkSettings"]["Networks"]) == {run.owner.network}
             and not host.get("PortBindings") and not any(info["NetworkSettings"].get("Ports", {}).values())
             and host["Memory"] == host["MemorySwap"] == (768 if postgres else 384) * 1024**2
-            and host["NanoCpus"] == (1000000000 if postgres else 200000000)
+            and host["NanoCpus"] == (1000000000 if postgres else AI_CPUS * 10**9)
             and host["PidsLimit"] == (128 if postgres else 64)
             and host["ReadonlyRootfs"] is True and host["CapDrop"] == ["ALL"] and not host.get("CapAdd")
             and host.get("Privileged") is False and "no-new-privileges" in host["SecurityOpt"]
@@ -264,14 +265,16 @@ def health_response(status, raw):
     require(isinstance(body, dict) and set(body) == {"ok"} and body["ok"] is True, "ai_health_response")
 
 
-def check_runtime_limits(raw, *, postgres):
+def check_runtime_limits(raw, *, postgres, inputs_only=False):
+    require(type(inputs_only) is bool and (not inputs_only or not postgres), "ai_database_effective_limits")
+    ai_cpus = 0.2 if inputs_only else AI_CPUS
     lines = raw.splitlines()
     require(len(lines) == 3 and len(lines[2].split()) == 2, "ai_database_effective_limits")
     memory, swap, cpu = lines
     quota, period = cpu.split()
     require(memory.isdigit() and int(memory) == (768 if postgres else 384) * 1024**2
             and swap == "0" and quota.isdigit() and period.isdigit() and int(period) > 0
-            and int(quota) * 1000 == int(period) * (1000 if postgres else 200),
+            and int(quota) * 1000 == int(period) * (1000 if postgres else int(ai_cpus * 1000)),
             "ai_database_effective_limits")
     return {"memory_max_bytes": int(memory), "memory_swap_max_bytes": 0,
             "cpu_quota_us": int(quota), "cpu_period_us": int(period)}
@@ -645,7 +648,7 @@ def run_checks(run, args, root, report, *, proc=Path("/proc")):
     argv = ["create", "--name", name, "--label", "com.costflow.auth-rehearsal=" + run.run_id,
         "--pull=never", "--platform=linux/amd64", "--network=" + run.owner.network, "--user=1000:1000",
         "--env-file", str(env_file), "--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges",
-        "--memory=384m", "--memory-swap=384m", "--cpus=0.2", "--pids-limit=64", "--restart=no", "--log-driver=none",
+        "--memory=384m", "--memory-swap=384m", f"--cpus={AI_CPUS}", "--pids-limit=64", "--restart=no", "--log-driver=none",
         "--tmpfs=/tmp:rw,noexec,nosuid,size=16m,uid=1000,gid=1000", "--entrypoint=/usr/bin/timeout"]
     for path, target in mounts:
         argv.extend(["--mount", f"type=bind,source={path},target={target},readonly"])
