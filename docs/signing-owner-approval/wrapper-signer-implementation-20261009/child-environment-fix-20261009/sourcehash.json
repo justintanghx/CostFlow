@@ -1,0 +1,88 @@
+{
+  "schema": "costflow.wrapper_child_environment_sourcehash.v1",
+  "base_commit": "0626596149ebaeb7a28b4821be11307c66b6560f",
+  "base_tree": "8ab4935f1ec15f4c808b2e69c49d9d31ba30801a",
+  "files": [
+    {
+      "path": "docs/signing-owner-approval/wrapper-signer-implementation-20261009/child-environment-fix-20261009/README.md",
+      "bytes": 6585,
+      "sha256": "9afd6a6a6de0dd8e369d5811a6b759a2384b33aa320d400f9ae2662d8e953bd0"
+    },
+    {
+      "path": "docs/signing-owner-approval/wrapper-signer-implementation-20261009/child-environment-fix-20261009/offline-validation.json",
+      "bytes": 4732,
+      "sha256": "5d1eca7aed23c533e23126d0a0abc2e59f668a50bd18fcccdfb199fc23620705"
+    },
+    {
+      "path": "scripts/Invoke-PreparedSigning.ps1",
+      "bytes": 45157,
+      "sha256": "8d38c8bca5138048d79540c8eb27f9128d70f95872401b256a4bcdc7cbda40b9"
+    },
+    {
+      "path": "tests/test_prepared_signing_child_environment.py",
+      "bytes": 9949,
+      "sha256": "beaa8bfe99657c9376ad0e9b3d00192c26c400fed6af07a101983c2e567d7cc9"
+    }
+  ],
+  "unchanged": [
+    {
+      "path": "scripts/cloud_wrapper_signing.py",
+      "bytes": 23367,
+      "sha256": "e87b927355e0eb28466a80e87fc4acae264ce249f894fe59031afe7a8a5bdf9b",
+      "unchanged_from_06265961": true
+    },
+    {
+      "path": "scripts/cloud_wrapper_signing_policy.disabled.json",
+      "bytes": 1081,
+      "sha256": "60f19d07f5cf8f072c0d5560ae0bd8a75ad3840c0889851cc72ea6fc53702b3f",
+      "unchanged_from_06265961": true
+    },
+    {
+      "path": "scripts/cloud_signing_policy.json",
+      "bytes": 1750,
+      "sha256": "a6cb3d16e8b2d0aacc4640842d68ed35d58c29802b69df7f95c9cbee7018d84b",
+      "unchanged_from_06265961": true
+    },
+    {
+      "path": "scripts/cloud_signing_approval.json",
+      "bytes": 1752,
+      "sha256": "0ba17f84b1a714466a8df5542ee68019f32eaaf0da5be18e048fe95c7a02f37d",
+      "unchanged_from_06265961": true
+    },
+    {
+      "path": "scripts/read_inno_payload.py",
+      "bytes": 12186,
+      "sha256": "755a801cee5554b099bfbbcb408a9ada4b0f87ebb0e979c1b6c673d140047649",
+      "unchanged_from_06265961": true
+    },
+    {
+      "path": "tests/test_signing_cleanup_ownership.py",
+      "bytes": 3014,
+      "sha256": "82ff46fce88abf123df853cb172581443e3fc1c596d08bb8b4f8eb8e69fa4b4c",
+      "unchanged_from_06265961": true
+    },
+    {
+      "path": "tests/prepared_signing_ownership.ps1",
+      "bytes": 23420,
+      "sha256": "e1d5d60e11be7e0568d3f1d164869b33beba5a029d5c4c76bcff061e4156cd86",
+      "unchanged_from_06265961": true
+    },
+    {
+      "path": "scripts/Invoke-SigningNativeRehearsal.ps1",
+      "bytes": 30411,
+      "sha256": "97eafd649737db24f3abeb0b3ff27a9d646f845980cef176d364dcb5d17407b5",
+      "unchanged_from_06265961": true
+    },
+    {
+      "path": "docs/signing-owner-approval/wrapper-signer-implementation-20261009/sourcehash.json",
+      "bytes": 4027,
+      "sha256": "8eb039f7af2006a6e65b80e15cdbbb9c98236d95790116b83cc73b2e498d3692",
+      "unchanged_from_06265961": true
+    }
+  ],
+  "definition": "SHA256 of sorted rows compact UTF8 JSON with sorted keys; excludes self and external patches/archive",
+  "sourcehash": "4928ae989fc86cc3b68d9edfebd4425be30858293afbaa3b0affe55a2312d2c8",
+  "enabled": false,
+  "signing_allowed": false,
+  "key_handoff_approved": false
+}

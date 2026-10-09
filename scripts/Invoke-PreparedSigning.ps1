@@ -77,6 +77,33 @@ function Write-NewJson([string]$Path, $Value) {
         $stream.Write($bytes, 0, $bytes.Length)
     } finally { $stream.Dispose() }
 }
+function Read-PublicGit([string[]]$Arguments) {
+    if (-not $WrapperMode) {
+        # The retained EXE path captured and cleared private values at entry.
+        $reply = & git -C $repo @Arguments 2>$null
+        if ($LASTEXITCODE -ne 0) { throw 'Git implementation readback failed' }
+        return ($reply -join "`n").Trim()
+    }
+    # Wrapper capture is deliberately deferred until approval. Git must therefore
+    # use the same public environment as every other pre-approval child.
+    $git = (Get-Command git -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+    $start = [Diagnostics.ProcessStartInfo]::new($git)
+    $start.UseShellExecute = $false; $start.WorkingDirectory = $repo
+    $start.RedirectStandardOutput = $true; $start.RedirectStandardError = $true
+    Set-PublicChildEnvironment $start
+    foreach ($arg in (@('-C', $repo) + $Arguments)) { $start.ArgumentList.Add($arg) }
+    $process = [Diagnostics.Process]::new(); $process.StartInfo = $start
+    try {
+        if (-not $process.Start()) { throw 'Git implementation readback start failed' }
+        $stdout = $process.StandardOutput.ReadToEndAsync(); $stderr = $process.StandardError.ReadToEndAsync()
+        if (-not $process.WaitForExit(30000)) {
+            $process.Kill($true); $process.WaitForExit(); throw 'Git implementation readback timeout'
+        }
+        $reply = $stdout.GetAwaiter().GetResult(); [void]$stderr.GetAwaiter().GetResult()
+        if ($process.ExitCode -ne 0 -or $reply.Length -gt 4194304) { throw 'Git implementation readback failed' }
+        return $reply.Trim()
+    } finally { $process.Dispose() }
+}
 function Check-Python([string[]]$Arguments) {
     if ($WrapperMode) {
         # Only owner-pinned Python and ordinary ancestors, before private capture.
@@ -493,8 +520,8 @@ try {
         actor=$env:GITHUB_ACTOR; triggering_actor=$env:GITHUB_TRIGGERING_ACTOR;
         attempt=[int]$env:GITHUB_RUN_ATTEMPT; workflow_sha=$env:GITHUB_WORKFLOW_SHA;
         approved_workflow_sha=$env:APPROVED_WORKFLOW_SHA; ref=$env:GITHUB_REF;
-        implementation=@{commit=((& git -C $repo rev-parse HEAD).Trim()); tree=((& git -C $repo rev-parse 'HEAD^{tree}').Trim())}}
-    if ($LASTEXITCODE -ne 0 -or @(& git -C $repo status --porcelain).Count -ne 0) { throw 'Clean implementation required' }
+        implementation=@{commit=(Read-PublicGit @('rev-parse','HEAD')); tree=(Read-PublicGit @('rev-parse','HEAD^{tree}'))}}
+    if ((Read-PublicGit @('status','--porcelain')).Length -ne 0) { throw 'Clean implementation required' }
     [CostFlowSigningNative]::CreateDirectoryExclusive($output); $outputOwned = $true
     Write-NewJson (Join-Path $output 'context.json') $context
     $base = @('--policy', $policyPath, '--policy-sha256', $PolicySha256,
