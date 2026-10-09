@@ -1,0 +1,130 @@
+--- a/.github/workflows/cloud-signing-fixed.yml
++++ b/.github/workflows/cloud-signing-fixed.yml
+@@ -17,12 +17,12 @@
+   cancel-in-progress: false
+ jobs:
+   sign:
+-    # Owner-installed exact candidate. Native acceptance remains pending.
++    # Disabled next-version preparation; no installation or execution authority.
+     if: >-
+-      github.repository == 'justintanghx/CostFlow-Signing' &&
++      false && github.repository == 'justintanghx/CostFlow-Signing' &&
+       github.event_name == 'workflow_dispatch' && github.actor == 'justintanghx' &&
+       github.triggering_actor == 'justintanghx' && github.run_attempt == 1 &&
+-      github.ref == 'refs/tags/costflow-signing-fixed-v7' &&
++      github.ref == 'refs/tags/costflow-signing-fixed-v8' &&
+       github.workflow_sha == vars.COSTFLOW_FIXED_WORKFLOW_SHA
+     runs-on: windows-2025
+     timeout-minutes: 12
+--- a/scripts/Get-CostFlowFixedSigningMetadata.ps1
++++ b/scripts/Get-CostFlowFixedSigningMetadata.ps1
+@@ -185,7 +185,7 @@
+     if($env:GITHUB_ACTIONS -cne 'true' -or $env:GITHUB_REPOSITORY -cne 'justintanghx/CostFlow-Signing' -or
+         $env:GITHUB_EVENT_NAME -cne 'workflow_dispatch' -or $env:GITHUB_ACTOR -cne 'justintanghx' -or
+         $env:GITHUB_TRIGGERING_ACTOR -cne 'justintanghx' -or $env:GITHUB_RUN_ATTEMPT -cne '1' -or
+-        $env:GITHUB_JOB -cne 'sign' -or $env:GITHUB_REF -cne 'refs/tags/costflow-signing-fixed-v7' -or
++        $env:GITHUB_JOB -cne 'sign' -or $env:GITHUB_REF -cne 'refs/tags/costflow-signing-fixed-v8' -or
+         $env:GITHUB_WORKFLOW_SHA -cnotmatch '^[0-9a-f]{40}$' -or
+         $env:GITHUB_WORKFLOW_SHA -cne $env:APPROVED_WORKFLOW_SHA -or -not $sourceToken -or -not $historyToken) {
+         throw 'Fixed owner dispatch authority unavailable'
+--- a/scripts/cloud_fixed_signing.py
++++ b/scripts/cloud_fixed_signing.py
+@@ -18,7 +18,7 @@
+ SOURCE = "justintanghx/CostFlow"
+ DESTINATION = "justintanghx/CostFlow-Signing"
+ WORKFLOW = "cloud-signing-fixed.yml"
+-REF = "costflow-signing-fixed-v7"
++REF = "costflow-signing-fixed-v8"
+ FIELDS = {
+     "build_run_id",
+     "artifact_id",
+--- a/scripts/cloud_fixed_signing_policy.json
++++ b/scripts/cloud_fixed_signing_policy.json
+@@ -1,15 +1,15 @@
+ {
+   "authorizations": {
+-    "controller_pat_custody": true,
+-    "history_integrity_boundary": true,
+-    "native_standing_adapter": true,
+-    "persistent_pfx_custody": true,
+-    "resource_budget": true,
+-    "source_read_pat_custody": true,
+-    "standing_signing_scope": true,
+-    "workflow_installation": true
++    "controller_pat_custody": false,
++    "history_integrity_boundary": false,
++    "native_standing_adapter": false,
++    "persistent_pfx_custody": false,
++    "resource_budget": false,
++    "source_read_pat_custody": false,
++    "standing_signing_scope": false,
++    "workflow_installation": false
+   },
+-  "execution_enabled": true,
++  "execution_enabled": false,
+   "intake": {
+     "commit": "d32fc2f3047186a798e19dd55917cd991d84b211",
+     "tree": "5fab76fd24a9e5c7946c7515a20f1f27735dfb8a"
+@@ -32,16 +32,16 @@
+     "artifact_name": "costflow-unsigned-product",
+     "branch_prefixes": [],
+     "branches": [
+-      "costflow-unsigned-generic-v6"
++      "costflow-unsigned-generic-v7"
+     ],
+-    "code_commit": "363b7da6395b3bcd162b4ceb7cb2f4c8b4516454",
++    "code_commit": "",
+     "events": [
+       "workflow_dispatch"
+     ],
+     "workflow_path": ".github/workflows/cloud-unsigned-generic.yml",
+-    "workflow_sha256": "d3e98d7592a27397dc5303389e64e64a2fed9ad5924055cf66356dc6b232ecf7"
++    "workflow_sha256": "54cacb7bffc81dfb701e05364e852614a0d3882e03283e194ff3b4e5f8d7b737"
+   },
+-  "ref": "costflow-signing-fixed-v7",
++  "ref": "costflow-signing-fixed-v8",
+   "required_ci": [
+     {
+       "actors": [
+@@ -68,7 +68,7 @@
+       ],
+       "source_route": "main-or-owner-product-pr-v1",
+       "workflow_path": ".github/workflows/ci.yml",
+-      "workflow_sha256": "9e9f0fd4775fcb516d3559c6f0b18255aba0672974de49a720c4255bcd85ceac"
++      "workflow_sha256": "b1a8ce43ebf6f1b482089e58fa2fbf39aefea49a66b33b9092a4af217e38bbf0"
+     }
+   ],
+   "schema": "costflow.fixed_signing_preparation.v1",
+--- a/scripts/fixed_signing_runtime/Invoke-CostFlowCurrentUserRoot.ps1
++++ b/scripts/fixed_signing_runtime/Invoke-CostFlowCurrentUserRoot.ps1
+@@ -51,7 +51,7 @@
+     $repository = $(if ($signing) {'justintanghx/CostFlow-Signing'} else {'justintanghx/CostFlow'})
+     $ref = $(if ($signing) {'refs/heads/cloud/signing-owner-activation'} else {'refs/heads/cloud/signing-root-rehearsal-activation-v7'})
+     if (-not $internalInput -or $Mode -cne 'Sign') { throw 'Fixed internal signing route only' }
+-    $ref = 'refs/tags/costflow-signing-fixed-v7'
++    $ref = 'refs/tags/costflow-signing-fixed-v8'
+     $eventName = $(if ($signing) {'workflow_dispatch'} else {'push'})
+     $job = $(if ($signing) {'sign'} else {'root_rehearsal'})
+     if ($env:GITHUB_ACTIONS -cne 'true' -or $env:GITHUB_REPOSITORY -cne $repository -or
+--- a/scripts/fixed_signing_runtime/release_signing_preflight.py
++++ b/scripts/fixed_signing_runtime/release_signing_preflight.py
+@@ -450,7 +450,7 @@
+                              "refs/tags/costflow-signing-fixed-v4",
+                              "refs/tags/costflow-signing-fixed-v5",
+                              "refs/tags/costflow-signing-fixed-v6",
+-                             "refs/tags/costflow-signing-fixed-v7"},
++                             "refs/tags/costflow-signing-fixed-v8"},
+              "Explicit signing route required")
+     implementation = approval["implementation"]
+     _require(set(implementation) == {"commit", "tree"}
+--- a/scripts/fixed_signing_runtime/source_contract.py
++++ b/scripts/fixed_signing_runtime/source_contract.py
+@@ -37,7 +37,7 @@
+     "actors",
+ }
+ GENERIC_PRODUCER_PATH = ".github/workflows/cloud-unsigned-generic.yml"
+-GENERIC_PRODUCER_BRANCH = "costflow-unsigned-generic-v6"
++GENERIC_PRODUCER_BRANCH = "costflow-unsigned-generic-v7"
+ CI_SOURCE_ROUTE = "main-or-owner-product-pr-v1"
+ CI_JOBS = ["windows-a", "windows-b", "windows-c", "postgres-server", "postgres-publication", "postgres-coverage"]
+ MAX_PROOF_BYTES = 4 * 1024 * 1024

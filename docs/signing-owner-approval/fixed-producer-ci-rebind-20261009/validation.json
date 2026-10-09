@@ -1,0 +1,87 @@
+{
+  "schema": "costflow.fixed_signing_disabled_rebind_offline_validation.v1",
+  "preparation_only": true,
+  "execution_authorized": false,
+  "signing_authorized": false,
+  "reference_read_and_39_text_hashes": "passed",
+  "public_der_bytes": "not_available_metadata_only",
+  "patch_zero_fuzz_application": "passed",
+  "changed_source_files": 7,
+  "original_39_text_files_unchanged": "passed",
+  "candidate_39_text_hashes_match_manifest": "passed",
+  "candidate_python_ast": "passed",
+  "retained_contracts": {
+    "passed": 39,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0,
+    "exit_code": 0,
+    "seconds": 0.266,
+    "command": "COSTFLOW_SIGNING_TEXT_REFERENCE=<verified-39-text-dir> COSTFLOW_PRODUCER_TEXT_REFERENCE=<clean-7e628f5a-checkout> PYTHONDONTWRITEBYTECODE=1 /workspace/CostFlow-Recovery-venv-95fda64d/bin/python -B -m pytest -q -p no:cacheprovider docs/signing-owner-approval/fixed-producer-ci-rebind-20261009/test_rebind_contract.py",
+    "scope": "inert API/Git/run/artifact fixtures; future installation commit cccc is synthetic and not written to policy"
+  },
+  "ruff": {
+    "exit_code": 0,
+    "result": "passed",
+    "initial_E731": "corrected in local test helper; source patch unchanged"
+  },
+  "startup": {
+    "mode": "initialized_in_task",
+    "exit_code": 0,
+    "helper_status": "passed",
+    "doctor": "passed",
+    "runtime": "/workspace/CostFlow-Recovery-venv-95fda64d/bin/python",
+    "python": "3.13.7",
+    "locked_distributions": 113,
+    "platform_install_behavior": "unverified",
+    "original_log": "../fixed-producer-ci-rebind-20261009-blocked/startup.log"
+  },
+  "new_actual_CI_or_Actions_runs": 0,
+  "production_native_signing_or_certificate_operations": 0,
+  "product_full_gate": "not_run_no_product_code_change_offline_disabled_preparation_scope",
+  "fixed_tag_installation_and_real_current_CI": "pending",
+  "certificate_profile_native_acceptance": "pending",
+  "installer_wrapper_signing": "unimplemented_not_authorized",
+  "files": {
+    ".gitattributes": {
+      "bytes": 90,
+      "sha256": "240070faf7dc82206491c4abe1549968cd9e5628460e02c68bd374cc0fe39ce4"
+    },
+    "README.md": {
+      "bytes": 8376,
+      "sha256": "8b60145df9e399de0d0232969fdd982bfc46c28cdec959c6055ed72fec3cdaf6"
+    },
+    "disabled-v8-rebind.patch": {
+      "bytes": 6123,
+      "sha256": "ef15a1ae92ef8072ed933340203c52575a243e873d48b9ee48081a6c5537ce9c"
+    },
+    "policy.disabled.proposed.json": {
+      "bytes": 2220,
+      "sha256": "50a8831a9cd7f67f8fc390109b30b51b81034d93aa2c7bedd7610610d44da5b1"
+    },
+    "rebind-contract-gate.log": {
+      "bytes": 99,
+      "sha256": "952e2eb2bcc64b50675094495d0c93078c5d96be9627afd26903aa8099cba022"
+    },
+    "rebind-contract-gate.xml": {
+      "bytes": 7976,
+      "sha256": "d5edbf37cdcabe9bb2e6b6db8a4fd8ba2118e871d5e184fe0379e675b98b8c61"
+    },
+    "rebind-ruff-gate.log": {
+      "bytes": 19,
+      "sha256": "82b3e6a6c090a57601d22943bd23fca9218d1031dbe5a7b754092f9a156b4f18"
+    },
+    "sourcehash.json": {
+      "bytes": 29623,
+      "sha256": "72d8f37b0e2506c518a84ef5c33e7d90da9dd9c0c6fb2b5b3317ff1db818edb0"
+    },
+    "test_rebind_contract.py": {
+      "bytes": 14105,
+      "sha256": "cd30bd216a0fea80e32eb3d5f01f8893624954b2b6dade8a26780b12f8af1563"
+    },
+    "text-source-verification.json": {
+      "bytes": 17353,
+      "sha256": "552f00ea1849b0d15fe798355291446c232e6f751e161e93e5c4539c7afe3059"
+    }
+  }
+}

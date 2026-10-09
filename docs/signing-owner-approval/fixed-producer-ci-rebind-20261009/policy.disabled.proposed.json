@@ -1,0 +1,82 @@
+{
+  "authorizations": {
+    "controller_pat_custody": false,
+    "history_integrity_boundary": false,
+    "native_standing_adapter": false,
+    "persistent_pfx_custody": false,
+    "resource_budget": false,
+    "source_read_pat_custody": false,
+    "standing_signing_scope": false,
+    "workflow_installation": false
+  },
+  "execution_enabled": false,
+  "intake": {
+    "commit": "d32fc2f3047186a798e19dd55917cd991d84b211",
+    "tree": "5fab76fd24a9e5c7946c7515a20f1f27735dfb8a"
+  },
+  "limits": {
+    "history_runs": 1000,
+    "job_minutes": 12,
+    "max_attempts": 1,
+    "max_files": 10007,
+    "max_incremental_usd": 0,
+    "max_jobs": 1,
+    "retention_days": 1,
+    "transport_bytes": 249561088,
+    "unpacked_bytes": 1073741824
+  },
+  "producer_policy": {
+    "actors": [
+      "justintanghx"
+    ],
+    "artifact_name": "costflow-unsigned-product",
+    "branch_prefixes": [],
+    "branches": [
+      "costflow-unsigned-generic-v7"
+    ],
+    "code_commit": "",
+    "events": [
+      "workflow_dispatch"
+    ],
+    "workflow_path": ".github/workflows/cloud-unsigned-generic.yml",
+    "workflow_sha256": "54cacb7bffc81dfb701e05364e852614a0d3882e03283e194ff3b4e5f8d7b737"
+  },
+  "ref": "costflow-signing-fixed-v8",
+  "required_ci": [
+    {
+      "actors": [
+        "justintanghx"
+      ],
+      "branch_prefixes": [
+        "cloud/generic-product/"
+      ],
+      "branches": [
+        "main",
+        "master"
+      ],
+      "events": [
+        "push",
+        "pull_request"
+      ],
+      "required_job_names": [
+        "windows-a",
+        "windows-b",
+        "windows-c",
+        "postgres-server",
+        "postgres-publication",
+        "postgres-coverage"
+      ],
+      "source_route": "main-or-owner-product-pr-v1",
+      "workflow_path": ".github/workflows/ci.yml",
+      "workflow_sha256": "b1a8ce43ebf6f1b482089e58fa2fbf39aefea49a66b33b9092a4af217e38bbf0"
+    }
+  ],
+  "schema": "costflow.fixed_signing_preparation.v1",
+  "signer": {
+    "commit": "9aaa38c36c8f8d01fb904815fc9856820a92df85",
+    "tree": "48498dd37d1693705ce98e926f1f1a910ac89066"
+  },
+  "signing_repository": "justintanghx/CostFlow-Signing",
+  "source_repository": "justintanghx/CostFlow",
+  "workflow": "cloud-signing-fixed.yml"
+}
