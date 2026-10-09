@@ -1,0 +1,232 @@
+{
+  "schema": "costflow.full_setup_integration_validation.v1",
+  "target_branch": "prep/cloud-chain-integration-20261009",
+  "target_before": {
+    "commit": "a23d39834f7002f24c76428bd51e5a2164114a5e",
+    "tree": "785f48e7f2815da08c366081d6db89c29a337668"
+  },
+  "reviewed_source": {
+    "commit": "84fb3470691969089baa6eab17f13f40d89b2c51",
+    "tree": "ac0ddbceacc931fa0d305b20616298c8ae5be7f9",
+    "limited_source_review_accepted_by_parent": true
+  },
+  "merge_base": "a23d39834f7002f24c76428bd51e5a2164114a5e",
+  "merge_type": "ordinary no-ff non-force",
+  "conflicts": 0,
+  "merged_tree_before_evidence": "ac0ddbceacc931fa0d305b20616298c8ae5be7f9",
+  "incoming_paths": [
+    {
+      "path": "docs/CLOUD_FULL_PLAN_STATUS.md",
+      "source_blob": "84045e9a013f22a96c8ea366ec0d5c6f297e2e0a",
+      "source_sha256": "d4993b0764029efaf757b3de6174fcdde94491221f83bbdeea0f8048e9c5c1f0",
+      "verbatim_source_in_merge_index": true
+    },
+    {
+      "path": "docs/signing-owner-approval/full-setup-import-20261009/README.md",
+      "source_blob": "354ca331f0d7ed0a6692170c4f85883aeae4172b",
+      "source_sha256": "34ec502152d7f4f34a05e88eccda7c4c5b16e70ab79750ade5e851337359d5a3",
+      "verbatim_source_in_merge_index": true
+    },
+    {
+      "path": "docs/signing-owner-approval/full-setup-import-20261009/checkpoint.disabled.json",
+      "source_blob": "c71f8fdac69ab8697cf1652b9892caeda6bf70d9",
+      "source_sha256": "883ec7ff6e9f64dde29effdcdd7b74597bc41fd42408f336647de41fc036bf96",
+      "verbatim_source_in_merge_index": true
+    },
+    {
+      "path": "docs/signing-owner-approval/full-setup-import-20261009/focused-gate.log",
+      "source_blob": "a32694c4f304683b1b1bd079b5780332aa14b53c",
+      "source_sha256": "42242807978b1dbc9a2c13a4cf64a3e4d12eadd379b6ce26fbdfd0770a4eb29b",
+      "verbatim_source_in_merge_index": true
+    },
+    {
+      "path": "docs/signing-owner-approval/full-setup-import-20261009/focused-gate.xml",
+      "source_blob": "cd898671d5fb225d2f8088d8cd25dc8dc0ca707c",
+      "source_sha256": "137c5459524d10502fabfaec49e9940c09025964d91b7215374914c3dc754ced",
+      "verbatim_source_in_merge_index": true
+    },
+    {
+      "path": "docs/signing-owner-approval/full-setup-import-20261009/implementation.patch",
+      "source_blob": "e3de2d487e4af86d18c7fc626c6fb4c6a2bcdeea",
+      "source_sha256": "c57c87bf4716d5ec6d4f8bad28d48829e18f6abc2884034d6cd3fbee9630bfde",
+      "verbatim_source_in_merge_index": true
+    },
+    {
+      "path": "docs/signing-owner-approval/full-setup-import-20261009/phase-order-repair-20261009/README.md",
+      "source_blob": "3f8ffffadbf721bbec06c87cac5838665e761cb4",
+      "source_sha256": "e9f9d216cceb2345caa76d0904c530a2b75ecaa06788b31dd5bd6c1f2f54aa0d",
+      "verbatim_source_in_merge_index": true
+    },
+    {
+      "path": "docs/signing-owner-approval/full-setup-import-20261009/phase-order-repair-20261009/focused-gate.log",
+      "source_blob": "4d6b91a7f30f9aecb97d851f1886084f398b82bf",
+      "source_sha256": "58a128e0f436413a7ff2274ac415e3e5185d84f3fc2707219ad8073215ce5885",
+      "verbatim_source_in_merge_index": true
+    },
+    {
+      "path": "docs/signing-owner-approval/full-setup-import-20261009/phase-order-repair-20261009/focused-gate.xml",
+      "source_blob": "561eb861f451684a927f56e2abc7451657476a5f",
+      "source_sha256": "aa3f49d2192cd8917966a6dc400560133bbacdb251ceed90c02d856be3ae71ea",
+      "verbatim_source_in_merge_index": true
+    },
+    {
+      "path": "docs/signing-owner-approval/full-setup-import-20261009/phase-order-repair-20261009/repair.patch",
+      "source_blob": "1a93482482a63355ea11f90fcee19127fa0ae9b0",
+      "source_sha256": "8e70d3181c5791434409cbfb16fc8c462f8f2ee181a846138e20b83969411357",
+      "verbatim_source_in_merge_index": true
+    },
+    {
+      "path": "docs/signing-owner-approval/full-setup-import-20261009/phase-order-repair-20261009/sourcehash.json",
+      "source_blob": "d59fa36fd837cee2c834c4d96bd5c957bde53b80",
+      "source_sha256": "0e0385019ac1926536be76d8b7a0d2ab44408fa94b17616502a1d939961679cb",
+      "verbatim_source_in_merge_index": true
+    },
+    {
+      "path": "docs/signing-owner-approval/full-setup-import-20261009/phase-order-repair-20261009/static-check.log",
+      "source_blob": "8d8dde6f14ffbcf4564676e2dec4360a22ecc145",
+      "source_sha256": "ddfcc4b4ebe4b848b4c08d4e690bfaa06a4c10086df41016ebc9874b2af6bad6",
+      "verbatim_source_in_merge_index": true
+    },
+    {
+      "path": "docs/signing-owner-approval/full-setup-import-20261009/phase-order-repair-20261009/validation.json",
+      "source_blob": "8a297f27ebdb5f834fb284b8123efce2b50aa592",
+      "source_sha256": "3efc924ac02effc2edc4975932c5e5f6c3b381093eabdf551ff669095afeb794",
+      "verbatim_source_in_merge_index": true
+    },
+    {
+      "path": "docs/signing-owner-approval/full-setup-import-20261009/sourcehash.json",
+      "source_blob": "c3dd895c9ce6bd2b3efb36b0733f6f1370dd72c8",
+      "source_sha256": "748c9a26741e2edafc77c458ed7d0845a44ddf6c1c21f3e310531e5b0f676195",
+      "verbatim_source_in_merge_index": true
+    },
+    {
+      "path": "docs/signing-owner-approval/full-setup-import-20261009/static-check.log",
+      "source_blob": "f8f6e39e3d037419d2c7cd333fc2f7640993e43e",
+      "source_sha256": "d083b2d826a09ee1a2f6ce48eff158a7cbb6133f6c06b530cbbe49a6046988ee",
+      "verbatim_source_in_merge_index": true
+    },
+    {
+      "path": "docs/signing-owner-approval/full-setup-import-20261009/validation.json",
+      "source_blob": "606a527b22f7894359e5ffe32d6ff948b2789dbe",
+      "source_sha256": "eb560a1c754db5bef183f7505d2230e3d11a9a4d0588ea13bf4a3d92306dff8a",
+      "verbatim_source_in_merge_index": true
+    },
+    {
+      "path": "scripts/Verify-CostFlowWrapperSignature.ps1",
+      "source_blob": "f308dee6f133413039e027f488199dc4eb4cafc4",
+      "source_sha256": "130fd911c23d687b790b373cb341b8443c42c937ee6c97ff1b7ca489e8f9abdd",
+      "verbatim_source_in_merge_index": true
+    },
+    {
+      "path": "scripts/build_full_setup.py",
+      "source_blob": "e0bf061b93d2658d2b618dab8c11f0cc5c18059a",
+      "source_sha256": "16b8fd7f2f8198b2bf34aa86ead43ef659fe8f4118257272918385739148fe35",
+      "verbatim_source_in_merge_index": true
+    },
+    {
+      "path": "scripts/cloud_full_setup.py",
+      "source_blob": "48935ebcf137e126386755e1b2a6e36bfbab8b9b",
+      "source_sha256": "0f8be1f9ea54804f73b3f7e5eee09ab28662dee3d6e216944275c657754ec047",
+      "verbatim_source_in_merge_index": true
+    },
+    {
+      "path": "scripts/cloud_inno_compiler_lock.json",
+      "source_blob": "bc282e1dee70f81078bcb437a95b6caeaf1da8e2",
+      "source_sha256": "1920ef28f98acf432b5d6d22d18dbc335674e105203d59e51d4ccc48193188ae",
+      "verbatim_source_in_merge_index": true
+    },
+    {
+      "path": "scripts/cloud_inno_extract_windows_lock.json",
+      "source_blob": "193b043ddcd2b65cd335c27398eded49fb7e6b78",
+      "source_sha256": "949432e942b97473145714ae872df801d179ca847b9a4d6df2323a67c7ff0742",
+      "verbatim_source_in_merge_index": true
+    },
+    {
+      "path": "scripts/cloud_velopack_fixture.py",
+      "source_blob": "1227b34ce1fc05286af0f99061306d024d7ca046",
+      "source_sha256": "7f21a3c8b9b5554bfc24eea0bc029d04ba7650c2a1123c19c75d797903475f38",
+      "verbatim_source_in_merge_index": true
+    },
+    {
+      "path": "scripts/cloud_wrapper_checkpoint.py",
+      "source_blob": "9f6e30a2a8db8da71e5b37b4c9c59eec37ec5a40",
+      "source_sha256": "d1425beb04e54929cf59d0a8863ab509a46c600317d5bc10d0e8e10eb0c12823",
+      "verbatim_source_in_merge_index": true
+    },
+    {
+      "path": "scripts/read_inno_payload.py",
+      "source_blob": "14c01d6ac79f8923b84efd1d16bf1a2c0235f7c3",
+      "source_sha256": "549199efc5e56b74044a0f983baad6b9832fe297038ba7190f16324e01c62e5e",
+      "verbatim_source_in_merge_index": true
+    },
+    {
+      "path": "tests/test_cloud_full_setup.py",
+      "source_blob": "892867583c602a2e1b175fa53650e0120646b8a4",
+      "source_sha256": "883fb0e00c82b555d13e5eb128a39d6926b80bb45d57d1300aa0408dcf9be196",
+      "verbatim_source_in_merge_index": true
+    }
+  ],
+  "sourcehash_verified": "659f368dfc3b47bf1a6c427290c4b9e49a76462bff58b35300ed7d72e5e1e13b",
+  "protected_target_paths_unchanged": [
+    ".github",
+    "AGENTS.md",
+    "scripts/cloud_release_assets.py",
+    "scripts/cloud_windows_acceptance.py",
+    "scripts/release_signing_preflight.py",
+    "scripts/encrypted_backup_restore.py",
+    "scripts/phase9_local_dump_restore.py",
+    "tests/test_cloud_release_assets.py",
+    "tests/test_cloud_windows_payload_functional.py",
+    "tests/test_encrypted_backup_restore.py",
+    "scripts/cloud_inno_extract_lock.json",
+    "installer/CostFlow-Full-Setup.iss",
+    "velopack_poc/InstallCert.ps1",
+    "docs/signing-owner-approval/fixed-producer-ci-rebind-20261009"
+  ],
+  "evidence_reused": [
+    {
+      "path": "docs/signing-owner-approval/full-setup-import-20261009/focused-gate.xml",
+      "sha256": "137c5459524d10502fabfaec49e9940c09025964d91b7215374914c3dc754ced",
+      "tests": 48,
+      "rerun": false,
+      "qualification": "offline synthetic/selected interface evidence only"
+    },
+    {
+      "path": "docs/signing-owner-approval/full-setup-import-20261009/phase-order-repair-20261009/focused-gate.xml",
+      "sha256": "aa3f49d2192cd8917966a6dc400560133bbacdb251ceed90c02d856be3ae71ea",
+      "tests": 46,
+      "rerun": false,
+      "qualification": "offline synthetic/selected interface evidence only"
+    }
+  ],
+  "interface_merge_differences": [],
+  "tests_or_native_tools_rerun": false,
+  "new_runtime_qualification": false,
+  "authorized_index_changes": [
+    "docs/CLOUD_DEVELOPMENT_HANDOFF.md",
+    "docs/CLOUD_FULL_PLAN_STATUS.md",
+    "docs/signing-owner-approval/full-setup-import-20261009/integration-20261009/validation.json"
+  ],
+  "default_switches": {
+    "enabled": false,
+    "assembly_approved": false,
+    "import_approved": false,
+    "signing_allowed": false,
+    "promotion_allowed": false
+  },
+  "windows_tool_locks_ready": false,
+  "pending": [
+    "fixed complete Windows ISCC distribution inventory",
+    "Windows extractor binary and dependencies",
+    "native unsigned compile, complete extraction/version/signature/Job qualification",
+    "real wrapper signature production/custody and full cloud chain acceptance"
+  ],
+  "independent_windows_preflight": {
+    "fixed_source": "048f00a4c1235cc625620f41767d5d135aa4b34d",
+    "branch_modified": false,
+    "results_consumed_or_extrapolated": false
+  },
+  "actions_or_installed_signing_permissions_or_main_or_tags_changed": false,
+  "domain_changes_or_gen_docs": false,
+  "lifecycle": "No new worktree or build output; preparation worktrees retained for current review and retired within 24h after archival; ordinary evidence output expires in 7 days."
+}

@@ -81,11 +81,19 @@ def extracted_inventory(destination: Path) -> dict:
     return files
 
 
-def extract_known(tool: Path, lock: dict, installer: Path, manifest: dict, output: Path) -> dict:
-    require(signing._same(lock, json.loads((ROOT / 'scripts/cloud_inno_extract_lock.json').read_text())),
+def extract_known(tool: Path, lock: dict, installer: Path, manifest: dict, output: Path,
+                  *, run=None) -> dict:
+    windows = sys.platform == "win32"
+    lock_name = ('scripts/cloud_inno_extract_windows_lock.json' if windows
+                 else 'scripts/cloud_inno_extract_lock.json')
+    require(signing._same(lock, json.loads((ROOT / lock_name).read_text())),
             "INNO_TOOL_LOCK_DIFFER")
-    require(sys.platform == "linux" and lock.get("schema") == "costflow.inno_extract_tool.v1"
-            and lock.get("platform") == "linux-x86_64", "INNO_PLATFORM_REJECTED")
+    require(lock.get("schema") == "costflow.inno_extract_tool.v1" and
+            ((sys.platform == "linux" and lock.get("platform") == "linux-x86_64") or
+             (windows and lock.get("platform") == "windows-x86_64"
+              and lock.get("ready") is True and lock.get("windows_qualified") is True
+              and run is not None)), "INNO_PLATFORM_REJECTED")
+    run = run_read if run is None else run
     for path, pin in ((tool, lock["binary"]), (installer, manifest["installer"])):
         signing._ordinary(path)
         require(type(pin["bytes"]) is int and 0 < pin["bytes"] <= MAX_BYTES
@@ -94,9 +102,9 @@ def extract_known(tool: Path, lock: dict, installer: Path, manifest: dict, outpu
     require(manifest.get("schema") == "costflow.inno_known_input.v1", "INNO_MANIFEST_REJECTED")
     require(installer.suffix.lower() == '.exe', "INNO_INSTALLER_TYPE_REJECTED")
     expected = known_inventory(manifest["files"])
-    version = run_read(tool, ["--data-version", str(installer)]).strip()
+    version = run(tool, ["--data-version", str(installer)]).strip()
     require(version in lock["qualified_setup_data_versions"], "INNO_VERSION_REJECTED")
-    listing = run_read(tool, ["--silent", "--list", "--list-sizes", "--no-extract-unknown",
+    listing = run(tool, ["--silent", "--list", "--list-sizes", "--no-extract-unknown",
                             "--collisions", "error", "--", str(installer)])
     listed = {}
     for line in listing.splitlines():
@@ -105,7 +113,7 @@ def extract_known(tool: Path, lock: dict, installer: Path, manifest: dict, outpu
         listed[match[2]] = int(match[1])
     require(listed == {name: row["bytes"] for name, row in expected.items()}, "INNO_LIST_COVERAGE_DIFFER")
     destination = cloud_dev.fresh_output(str(output))
-    run_read(tool, ["--silent", "--extract", "--test", "--no-extract-unknown", "--collisions", "error",
+    run(tool, ["--silent", "--extract", "--test", "--no-extract-unknown", "--collisions", "error",
                     "--timestamps", "none", "--output-dir", str(destination), "--", str(installer)])
     files = extracted_inventory(destination)
     require(files == expected, "INNO_EXTRACTED_BYTES_DIFFER")

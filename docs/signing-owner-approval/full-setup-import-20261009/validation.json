@@ -1,0 +1,117 @@
+{
+  "schema": "costflow.full_setup_preparation_validation.v1",
+  "branch": "prep/full-setup-signing-import-20261009",
+  "base_commit": "a23d39834f7002f24c76428bd51e5a2164114a5e",
+  "base_tree": "785f48e7f2815da08c366081d6db89c29a337668",
+  "startup": {
+    "mode": "verified_existing",
+    "as_found": "dedicated_paths_present",
+    "exit_code": 0,
+    "helper_status": "passed",
+    "doctor": "passed",
+    "python": "3.13.7",
+    "active_locked_requirements": 113,
+    "task_initialization_performed": false,
+    "platform_automatic_install_or_start_proved": false
+  },
+  "sourcehash": "0dc2796cd74b70c91e1bdb6e8f26be45f9ee3a91cff8490dfc79722fd374567d",
+  "implementation_patch": {
+    "bytes": 56467,
+    "sha256": "c57c87bf4716d5ec6d4f8bad28d48829e18f6abc2884034d6cd3fbee9630bfde",
+    "changed_paths": [
+      "docs/signing-owner-approval/full-setup-import-20261009/checkpoint.disabled.json",
+      "scripts/Verify-CostFlowWrapperSignature.ps1",
+      "scripts/build_full_setup.py",
+      "scripts/cloud_full_setup.py",
+      "scripts/cloud_inno_compiler_lock.json",
+      "scripts/cloud_inno_extract_windows_lock.json",
+      "scripts/cloud_velopack_fixture.py",
+      "scripts/cloud_wrapper_checkpoint.py",
+      "scripts/read_inno_payload.py",
+      "tests/test_cloud_full_setup.py"
+    ],
+    "format": "git binary full-index zero-context unified diff",
+    "apply_option": "--unidiff-zero"
+  },
+  "focused_tests": {
+    "tests": "48",
+    "failures": "0",
+    "errors": "0",
+    "skipped": "0",
+    "time": "1.711"
+  },
+  "layers": {
+    "new_inert_contracts": 43,
+    "necessary_retained_interfaces": 5,
+    "ast_files": 6,
+    "imported_modules": 5,
+    "ruff": "passed",
+    "git_diff_check": "passed",
+    "real_linux_public_stdin_and_timeout_cleanup": true,
+    "iscc_invoked": false,
+    "innoextract_invoked": false,
+    "native_windows_or_signatures_qualified": false,
+    "product_or_full_cloud_qualified": false
+  },
+  "initial_checks": {
+    "first_inert_run": "32 passed; 1 deadline fixture failure; revoked invocation checked before further extraction and corrected",
+    "ruff_fixture_import": "corrected before final gate",
+    "final_gate": "48 passed; 0 failures; 0 errors; no old complete suite rerun"
+  },
+  "protected_base_paths_unchanged": [
+    ".github",
+    "AGENTS.md",
+    "pyproject.toml",
+    "requirements.in",
+    "requirements.txt",
+    "requirements.lock",
+    "scripts/cloud_inno_extract_lock.json",
+    "installer/CostFlow-Full-Setup.iss",
+    "velopack_poc/InstallCert.ps1",
+    "docs/signing-owner-approval/fixed-producer-ci-rebind-20261009"
+  ],
+  "official_compiler_asset": {
+    "release": "https://github.com/jrsoftware/issrc/releases/tag/is-6_4_0",
+    "commit": "eb3d2680dec55206f62f3c414669e2b76905d8d7",
+    "tree": "bd9f5bb2f6d0597360069b26347db5dd82d2edc8",
+    "bytes": 6225328,
+    "sha256": "a360db165cfb1d42d195b020700181e7eaf5db45c1249a24edb51c3c33e9d659",
+    "independently_downloaded_and_hashed": true,
+    "executed": false
+  },
+  "pending": [
+    "complete reviewed compiler distribution byte inventory",
+    "Windows extractor binary and full dependency identity from the locked source",
+    "native Windows unsigned compile and complete signed/unsigned extraction",
+    "native version, Job cleanup, PowerShell public stdin and PE/SIP/CMS/RFC3161/strict online chains",
+    "real signed stub/Setup/Full Setup and native result artifacts with same source/tag/current CI",
+    "separate import review and actual wrapper signature production/custody"
+  ],
+  "authority": {
+    "enabled": false,
+    "assembly_approved": false,
+    "import_approved": false,
+    "signing_allowed": false,
+    "promotion_allowed": false,
+    "installed_signing_permission_changed": false,
+    "actions_invoked": false,
+    "secrets_or_keys_read": false,
+    "main_or_tags_or_pr_changed": false
+  },
+  "resource_lifecycle": {
+    "worktree": "/workspace/CostFlow-full-setup-prep",
+    "active_task_worktrees": 4,
+    "previous_merged_worktree_retired_by_clean_git_worktree_remove": true,
+    "artifact_retention": "ordinary preparation outputs 7 days; worktree retire within 24h after archival; Git/Library retain delivery"
+  },
+  "documentation": {
+    "progress_append": "docs/CLOUD_FULL_PLAN_STATUS.md",
+    "gen_docs_required": false,
+    "reason": "scripts/tests preparation only; no costflow domain changes"
+  },
+  "review_packet_checks": {
+    "initial_packet": "two .log evidence files ignored by repository rule; embedded context blank lines flagged by git diff --check",
+    "repair": "force-add only those two generated non-secret logs; regenerate exact source patch with zero context; reverse check using --unidiff-zero passed; code and tests unchanged",
+    "no_source_or_test_rerun_needed": true
+  }
+}

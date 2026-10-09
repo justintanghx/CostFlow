@@ -8,6 +8,7 @@ import re
 import shutil
 import subprocess
 import sys
+from pathlib import Path
 
 ISCC_CANDIDATES = [
     os.path.expandvars(r"%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe"),
@@ -40,6 +41,30 @@ def find_signtool() -> str | None:
         if hits:
             return hits[0]
     return None
+
+
+def stage_public_inputs(staging: Path, installer: Path, setup: Path, ca: Path,
+                        install_script: Path | None) -> Path:
+    """Shared three-file layout; the controlled caller supplies a fresh root."""
+    installer_dir, dist = staging / "installer", staging / "dist_full"
+    installer_dir.mkdir(exist_ok=True)
+    dist.mkdir(exist_ok=True)
+    staged = installer_dir / installer.name
+    shutil.copy2(installer, staged)
+    for source, name in ((setup, "CostFlow-Setup.exe"), (ca, "costflow_ca.cer"),
+                         (install_script, "InstallCert.ps1")):
+        if source is not None:
+            shutil.copy2(source, dist / name)
+    return staged
+
+
+def compiler_arguments(iscc, version, output, installer):
+    """One version mapping for the legacy builder and disabled cloud import."""
+    if re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-rc\.[1-9][0-9]*)?", version) is None:
+        raise ValueError("Explicit numeric release or rc candidate version required")
+    return [str(iscc), f"/dMyAppVersion={version}",
+            f"/dMyAppNumericVersion={version.split('-')[0]}",
+            f"/dOutputDir={Path(output).absolute()}", str(installer)]
 
 
 def main(argv: list[str]) -> int:
@@ -114,32 +139,27 @@ def main(argv: list[str]) -> int:
     if not os.path.isfile(installer_iss):
         print(f"[ERROR] Inno Setup 配置找不到: {installer_iss}")
         return 2
-    if args.staging_dir:
-        staging_root = os.path.abspath(args.staging_dir)
-        staged_installer_dir = os.path.join(staging_root, "installer")
-        os.makedirs(staged_installer_dir, exist_ok=True)
-        staged_installer_iss = os.path.join(
-            staged_installer_dir,
-            os.path.basename(installer_iss),
-        )
-        shutil.copy2(installer_iss, staged_installer_iss)
-        installer_iss = staged_installer_iss
-        dist_full = os.path.join(staging_root, "dist_full")
-    else:
-        dist_full = os.path.abspath("dist_full")
-    os.makedirs(dist_full, exist_ok=True)
     # ============================================================================
     # Step 2: 拷其它素材到 dist_full/
     # ============================================================================
     print("[2/3] 拷素材到 dist_full/")
-    shutil.copy2(args.velopack_setup, os.path.join(dist_full, "CostFlow-Setup.exe"))
-    shutil.copy2(args.ca_cer, os.path.join(dist_full, "costflow_ca.cer"))
     install_cert_src = os.path.join(
         os.path.dirname(__file__), "..", "velopack_poc", "InstallCert.ps1"
     )
-    if os.path.isfile(install_cert_src):
-        shutil.copy2(install_cert_src, os.path.join(dist_full, "InstallCert.ps1"))
+    install_cert = Path(install_cert_src) if os.path.isfile(install_cert_src) else None
+    if args.staging_dir:
+        staging_root = Path(args.staging_dir).absolute()
+        staging_root.mkdir(parents=True, exist_ok=True)
+        installer_iss = str(stage_public_inputs(staging_root, Path(installer_iss),
+                            Path(args.velopack_setup), Path(args.ca_cer), install_cert))
     else:
+        dist_full = Path("dist_full").absolute()
+        dist_full.mkdir(exist_ok=True)
+        shutil.copy2(args.velopack_setup, dist_full / "CostFlow-Setup.exe")
+        shutil.copy2(args.ca_cer, dist_full / "costflow_ca.cer")
+        if install_cert is not None:
+            shutil.copy2(install_cert, dist_full / "InstallCert.ps1")
+    if install_cert is None:
         print(f"[WARN] InstallCert.ps1 没找到: {install_cert_src}")
 
     # ============================================================================
@@ -148,13 +168,7 @@ def main(argv: list[str]) -> int:
     print(f"[3/3] ISCC 编译 {installer_iss}")
     output_dir = os.path.abspath(args.output_dir)
     os.makedirs(output_dir, exist_ok=True)
-    iscc_args = [
-        iscc_path,
-        f"/dMyAppVersion={args.version}",
-        f"/dMyAppNumericVersion={args.version.split('-')[0]}",
-        f"/dOutputDir={output_dir}",
-        installer_iss,
-    ]
+    iscc_args = compiler_arguments(iscc_path, args.version, output_dir, installer_iss)
     # ★不再用 ISCC 内联 /Ssigntool(需 .iss SignTool= 指令配合 + 易静默失败), 改为构建后 signtool 直接补签。
     print("  $", " ".join(iscc_args))
     rc = subprocess.call(iscc_args)

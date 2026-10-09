@@ -633,3 +633,18 @@ bundle约14秒，两次验证各约6秒。不是Qt可见时间，不能把各轮
 原frozen43及首轮61文件组合补丁保留不变，新修订补丁另存，不覆盖旧检查点。
 GitHub仓库已确认private；非main/master新分支push不匹配已检查的CI触发器，PR会触发。
 外部webhook/集成未完整枚举，尚无任何远端写入或CI启动。
+
+# Full Setup 默认禁用准备的审查后集成 — 2026-10-09
+
+在指定集成基点 `a23d39834f7002f24c76428bd51e5a2164114a5e` 上普通合并已通过限定
+源码复审的 `84fb3470691969089baa6eab17f13f40d89b2c51`（tree
+`ac0ddbceacc931fa0d305b20616298c8ae5be7f9`）。无冲突，所有实现与测试字节保持
+审查来源；仅增加本交接索引、进度说明和[集成证据](signing-owner-approval/full-setup-import-20261009/integration-20261009/validation.json)。
+复用原 48 项历史准备检查和阶段顺序修复的 46 项检查，未重跑测试或增加运行资格。
+当前入口区分固定预计划与本轮完成后选择的 completion；完整新鲜 seal、原政策 SHA、
+native result 依赖及嵌套内容仍严格核对。所有默认执行/导入/签名/提升授权仍禁用。
+Windows 编译器目录锁、抽取器身份以及原生编译/抽取/版本/验签/Job 资格仍 pending；
+真实 wrapper 签名生产与完整云链未验收。独立无密钥 Windows 前置任务的固定来源
+`048f00a4c1235cc625620f41767d5d135aa4b34d` 不属于本次合并，未修改该分支，也未把
+其检查结果外推到 Full Setup。此前 accepted 来源与证据保留；无 Actions、权限、main
+或标签变更。

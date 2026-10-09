@@ -264,23 +264,30 @@ class WindowsJob:
 
 
 # The trusted launcher cannot start vpk until its retained handle is assigned.
-_LAUNCHER = ("import json,subprocess,sys; args=json.loads(sys.stdin.readline()); "
-             "sys.exit(subprocess.call(args,stdin=subprocess.DEVNULL))")
+_LAUNCHER = ("import json,subprocess,sys; request=json.loads(sys.stdin.readline()); "
+             "incoming=open(request['stdin_path'],'rb') if request.get('stdin_path') else subprocess.DEVNULL; "
+             "sys.exit(subprocess.call(request['args'],stdin=incoming))")
 
 
 class OwnedCommand:
-    def __init__(self, args, cwd, env, stream):
+    def __init__(self, args, cwd, env, stream, stdin_path=None):
         self.job = WindowsJob() if os.name == "nt" else None
         self.process = None
         try:
-            self.process = subprocess.Popen(
-                [sys.executable, "-I", "-B", "-c", _LAUNCHER] if self.job else args,
-                cwd=cwd, env=env, stdin=subprocess.PIPE if self.job else subprocess.DEVNULL,
-                stdout=stream, stderr=subprocess.STDOUT, start_new_session=self.job is None,
-            )
+            incoming = open(stdin_path, "rb") if stdin_path is not None and not self.job else None
+            try:
+                self.process = subprocess.Popen(
+                    [sys.executable, "-I", "-B", "-c", _LAUNCHER] if self.job else args,
+                    cwd=cwd, env=env, stdin=subprocess.PIPE if self.job else (incoming or subprocess.DEVNULL),
+                    stdout=stream, stderr=subprocess.STDOUT, start_new_session=self.job is None,
+                )
+            finally:
+                if incoming is not None:
+                    incoming.close()
             if self.job:
                 self.job.assign(self.process)
-                self.process.stdin.write((json.dumps(args) + "\n").encode())
+                self.process.stdin.write((json.dumps({"args": args, "stdin_path": str(stdin_path)
+                                                     if stdin_path is not None else None}) + "\n").encode())
                 self.process.stdin.close()
             from scripts.phase7s_pytest_lanes import _lane_process_identity
             self.birth = _lane_process_identity(self.process.pid)
@@ -331,7 +338,7 @@ class OwnedCommand:
             require(result["cleanup_complete"] is True, "TREE_CLEANUP_INCOMPLETE")
 
 
-def owned_command(args, cwd, env, stream, timeout_seconds, context=None, diagnostics=None):
+def owned_command(args, cwd, env, stream, timeout_seconds, context=None, diagnostics=None, *, stdin_path=None):
     state = invocation(context) if context is not None else None
     deadline = min(time.monotonic() + timeout_seconds, state.deadline if state else float("inf"))
     if state:
@@ -340,7 +347,7 @@ def owned_command(args, cwd, env, stream, timeout_seconds, context=None, diagnos
     if diagnostics is not None:
         diagnostics["tree_cleanup_complete"] = False
     try:
-        owner = OwnedCommand(args, cwd, env, stream)
+        owner = OwnedCommand(args, cwd, env, stream, stdin_path) if stdin_path is not None else OwnedCommand(args, cwd, env, stream)
     except BaseException:
         if state:
             state.cancelled = True
@@ -590,7 +597,7 @@ def verify_result(plan, role):
     require(gate._same(result["native_codes"], NATIVE_CODES), "NATIVE_CLEANUP")
 
 
-def verify_signature(path, role, plan, *, deadline):
+def verify_signature(path, role, plan, *, deadline, owned=False, diagnostics=None):
     """Read-only PE/SIP, pinned leaf/root, strict chains and RFC3161 verification."""
     require(sys.platform == "win32", "NATIVE_WINDOWS_REQUIRED")
     from scripts.cloud_velopack_fixture import child_environment
@@ -607,27 +614,35 @@ def verify_signature(path, role, plan, *, deadline):
         "signer": gate.SIGNER,
         "deadline": deadline,
     }
+    if role == "full_setup":
+        request["version"] = plan["version"]
     with tempfile.TemporaryFile() as incoming, tempfile.TemporaryFile() as outgoing:
         incoming.write(json.dumps(request).encode())
         incoming.seek(0)
-        result = subprocess.run(
-            [
+        arguments = [
                 str(tools["pwsh"]),
                 "-NoLogo",
                 "-NoProfile",
                 "-NonInteractive",
                 "-File",
                 str(ROOT / VERIFIER),
-            ],
-            stdin=incoming,
-            stdout=outgoing,
-            stderr=subprocess.DEVNULL,
-            timeout=budget(deadline),
-            check=False,
-            env=child_environment(os.environ),
-        )
+            ]
+        if owned:
+            fd, name = tempfile.mkstemp(prefix="costflow-public-native-request-", suffix=".json")
+            temporary = Path(name)
+            try:
+                with os.fdopen(fd, "wb") as stream:
+                    stream.write(json.dumps(request).encode())
+                code = owned_command(arguments, ROOT, child_environment(os.environ), outgoing,
+                                     budget(deadline), diagnostics=diagnostics, stdin_path=temporary)
+            finally:
+                temporary.unlink()
+        else:
+            result = subprocess.run(arguments, stdin=incoming, stdout=outgoing, stderr=subprocess.DEVNULL,
+                timeout=budget(deadline), check=False, env=child_environment(os.environ))
+            code = result.returncode
         require(
-            result.returncode == 0 and os.fstat(outgoing.fileno()).st_size <= 4096,
+            code == 0 and os.fstat(outgoing.fileno()).st_size <= 4096,
             "NATIVE_REJECTED",
         )
         outgoing.seek(0)

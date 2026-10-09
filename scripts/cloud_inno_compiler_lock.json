@@ -1,0 +1,20 @@
+{
+  "schema": "costflow.inno_compiler_tool.v1",
+  "platform": "windows-x86_64",
+  "ready": false,
+  "version": "6.4.0",
+  "source": {
+    "repository": "jrsoftware/issrc",
+    "tag": "is-6_4_0",
+    "commit": "eb3d2680dec55206f62f3c414669e2b76905d8d7",
+    "tree": "bd9f5bb2f6d0597360069b26347db5dd82d2edc8",
+    "release": "https://github.com/jrsoftware/issrc/releases/tag/is-6_4_0",
+    "asset": "innosetup-6.4.0.exe",
+    "bytes": 6225328,
+    "sha256": "a360db165cfb1d42d195b020700181e7eaf5db45c1249a24edb51c3c33e9d659"
+  },
+  "members": null,
+  "pending": ["reviewed complete compiler distribution inventory", "native unsigned Windows compile"],
+  "installer_execution_allowed": false,
+  "signing_allowed": false
+}

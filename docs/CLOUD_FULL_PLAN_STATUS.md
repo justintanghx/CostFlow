@@ -2105,3 +2105,27 @@ out of public summaries and the regression fixture. All preparation gates remain
 disabled/blank; v7 is consumed. Real signing/custody, publisher revocation, outside
 runner trust, installation/upgrade, abrupt loss and release remain unqualified.
 No new CI, activation, key or trust-store action occurred in this integration.
+
+# Full Setup continuation preparation — 2026-10-09
+
+From integration `a23d3983…`, `prep/full-setup-signing-import-20261009` prepares
+the optional signed-inner-pack → unsigned Full Setup assembly → exact outer
+signed-byte import path. The [review packet](signing-owner-approval/full-setup-import-20261009/README.md)
+reuses the shipping Inno builder, extraction and wrapper native gates. All
+execution/import/signing/promotion switches remain disabled; compiler distribution
+and Windows extractor locks remain explicitly pending. Offline synthetic checks
+and narrow interfaces do not qualify native Windows compile/extraction/signature,
+activate wrapper signature production, change installed EXE-only Signing authority,
+or complete full cloud acceptance. Existing progress/evidence above is retained.
+
+The [Full Setup phase-order repair](signing-owner-approval/full-setup-import-20261009/phase-order-repair-20261009/README.md)
+separates the fixed pre-pack input policy from the actual post-pack completion
+seal/native result. The public API now checks both stages without predicting a
+future UUID or changing the fixed policy SHA. The prior entry test's gap is
+recorded; real public-API synthetic completion and replay/input negatives cover
+the repaired path. Default authority and pending native/tool boundaries remain.
+
+已在 `a23d3983…` 集成基点普通合并限定源码审查通过的 `84fb3470…`，无冲突、
+实现与测试字节一致；[集成证据](signing-owner-approval/full-setup-import-20261009/integration-20261009/validation.json)
+记录复用 48/46 检查及保留的基点内容，未重跑测试。此合并不增加 native 或完整
+云链资格；独立 Windows 前置任务来源 `048f00a4…` 与其分支未修改、结果未外推。

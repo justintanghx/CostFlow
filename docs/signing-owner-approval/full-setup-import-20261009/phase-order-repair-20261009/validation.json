@@ -1,0 +1,84 @@
+{
+  "schema": "costflow.full_setup_phase_order_validation.v1",
+  "base_commit": "c7ee07dca97fd86e0c5557fc4b7a31e88704b63a",
+  "base_tree": "c1d5c0efa9d706de56b643dce8e7e0279ff2ee3a",
+  "branch": "prep/full-setup-signing-import-20261009",
+  "sourcehash": "659f368dfc3b47bf1a6c427290c4b9e49a76462bff58b35300ed7d72e5e1e13b",
+  "repair_patch": {
+    "bytes": 21385,
+    "sha256": "8e70d3181c5791434409cbfb16fc8c462f8f2ee181a846138e20b83969411357",
+    "apply_option": "--unidiff-zero",
+    "reverse_check": "passed"
+  },
+  "focused_gate": {
+    "tests": "46",
+    "failures": "0",
+    "errors": "0",
+    "skipped": "0",
+    "time": "2.035"
+  },
+  "static_gate": {
+    "ast_files": 3,
+    "imported_modules": 2,
+    "ruff": "passed",
+    "diff_check": "passed",
+    "default_v2_policy_rejection": "FULL_SETUP_DISABLED"
+  },
+  "confirmed_defect": "v1 pre-pack fixed SHA required a future invocation UUID and event hashes; earlier interface test mocked the actual Full Setup continuation",
+  "repair": "fixed v2 policy binds existing inner checkpoint and inputs; separately selected SHA-bound post-pack completion must equal recomputed current protected finish and original policy SHA; native result dependency includes actual complete seal",
+  "public_api_integration": {
+    "actual_pack_verified_payload_used": true,
+    "actual_read_plan_load_policy_load_plan_finish_complete_full_setup_used": true,
+    "legitimate_two_phase_completion": true,
+    "fixed_policy_sha_unchanged": true,
+    "fresh_uuid_generated_inside_public_api": true,
+    "single_pack_only": true,
+    "previous_receipt_rejected": true,
+    "old_native_result_under_fresh_seal_rejected": true,
+    "post_pack_input_replacement_rejected": true,
+    "native_result_failure_diagnostics_and_cleanup": true,
+    "doubles_only": [
+      "external dotnet/vpk/tool delivery",
+      "ISCC/innoextract processes",
+      "native verification",
+      "retained synthetic first-stage handoff authentication",
+      "retained fixture-only Velopack lock validation"
+    ],
+    "precreated_placeholder_execution_identity": false,
+    "real_producer_authorization_proved": false
+  },
+  "prior_gate": "48 checks retained as historical c7 evidence; full suites not rerun",
+  "authority": {
+    "enabled": false,
+    "assembly_approved": false,
+    "import_approved": false,
+    "signing_allowed": false,
+    "promotion_allowed": false,
+    "installed_signing_permissions_changed": false,
+    "keys_or_secrets_or_trust_access": false,
+    "actions_tags_pr_release": false
+  },
+  "pending": [
+    "reviewed fixed ISCC distribution inventory",
+    "Windows extractor and dependencies from locked source",
+    "real native Windows compile/extraction/version/Job/signature qualification",
+    "real wrapper signature production/custody and reviewed result-selection execution"
+  ],
+  "protected_paths_unchanged": [
+    "scripts/build_full_setup.py",
+    "scripts/read_inno_payload.py",
+    "scripts/cloud_wrapper_checkpoint.py",
+    "scripts/Verify-CostFlowWrapperSignature.ps1",
+    "scripts/cloud_inno_compiler_lock.json",
+    "scripts/cloud_inno_extract_windows_lock.json",
+    "scripts/cloud_inno_extract_lock.json",
+    ".github",
+    "AGENTS.md",
+    "installer/CostFlow-Full-Setup.iss",
+    "velopack_poc/InstallCert.ps1",
+    "docs/signing-owner-approval/full-setup-import-20261009/sourcehash.json",
+    "docs/signing-owner-approval/full-setup-import-20261009/validation.json",
+    "docs/signing-owner-approval/full-setup-import-20261009/implementation.patch"
+  ],
+  "documentation": "operative README and progress updated; earlier sourcehash/validation/patch/tests preserved; no domain changes or gen_docs"
+}
