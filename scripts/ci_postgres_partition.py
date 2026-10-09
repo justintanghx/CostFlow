@@ -39,6 +39,7 @@ LINUX_OWNER_MODULES = frozenset({
     "tests/test_backup_encrypted_transfer.py",
     "tests/test_cloud_environment_bootstrap.py",
     "tests/test_cloud_test_runtime.py",
+    "tests/test_service_component_validation.py",
     "tests/test_fresh_cluster_ci.py",
     "tests/test_native_auth_integration.py",
     "tests/test_native_auth_source_postgres.py",

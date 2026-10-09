@@ -3,6 +3,68 @@
 <a id="current-cloud-entry-20261009"></a>
 <a id="当前启动入口与独立验收边界"></a>
 
+## 三组件可复用入口候选：2026-10-09
+
+`prep/cloud-component-entry-20261009` 基于冻结候选
+`239db8047fdae317ad324297cb4cb2803c60f6bf` / tree
+`0aa42f45e21557abd99f73fa80e8285434351007`，新增
+[`cloud_dev.py verify-components`](../scripts/cloud_dev.py) 薄接线与
+[`service_component_validation.py`](../scripts/service_component_validation.py)。
+范围仅 Business API、Admin、AI Gateway 的 Linux 组件，没有完整十服务执行、PG、
+AI lifespan、伪造 GitHub runner 身份、发布或部署入口。main、PR4、Actions 接线不变。
+
+协调 agent 仍先执行下文 canonical Start、核对本轮独立 source，再调用
+`verify-components --expected-commit <固定commit> --expected-tree <固定tree>`。
+默认只读本地输入、OCI 绑定与 wheel closure 并打印计划，不调用 Git、Docker、网络或 API，
+不创建输出目录、不自动发现 CA/代理。计划的 `source.verified=false` 表示未执行 Git 源绑定，
+不能当作干净检出证明。执行必须另行显式 `--execute --output <新外部目录>`：普通 Linux
+用户、既有 Docker socket 权限/资源帽、准确干净源码、缓存的官方固定 base image 和
+至少 8GiB Docker 存储余量均须通过；缺失明确失败，不下载修补或扩大权限。
+
+三服务串行构建，每次 180 秒、1GiB/1CPU；总预算 1200 秒内留 60 秒收尾。
+复用既有 Git archive 路径/大小校验、受管 capture runner 与 OwnedStack 身份清理。
+逐阶段写小报告，执行中的每个子进程更新有界 receipt，每流捕获最多 2MiB。
+运行客户端配置为空、network=none、64 PID、cap-drop=ALL；Business/AI 为 384MiB/0.2CPU，
+Admin 为 192MiB/0.1CPU，资源/挂载/代理隔离必须回读。Business/Admin 检查健康和
+Uvicorn 0.34.0 单 worker CLI 收尾：TERM 要求 `-15`，INT 要求 `0`，同时要求完整关闭日志、
+实际子进程回收和原进程组消失。错误、超时、强杀、截断、残留或清理失败均失败；
+AI 仅 pin、pip check、import，不启动 lifespan。
+classic builder 超时/取消后若不能证明 daemon 构建结束，即使已清除本任务随机 label 的
+容器，cleanup gate 仍失败。镜像只留本地缓存，沿用 7 天生命周期，不成为部署载荷。
+
+`--build-proxy-config` 只从显式给定的既有配置提取无凭据的 `proxies.default`
+httpProxy/httpsProxy/noProxy，原值转交且丢弃 auths。私有配置 0600、登记路径清理，
+不输出代理值；不改 DNS、镜像源或网络白名单。需要单根公共 CA 时，调用者必须取得
+**本轮明确授权**，同时提供 `--trust-existing-proxy-ca --ca-file --ca-sha256 --ca-der-sha256
+--ca-authorization`，说明格式 `current-task:<本轮id>:<本轮授权范围说明>`。
+布尔开关、说明字符串或历史 receipt 都不自行授予授权。仓库外 CA 拒绝 symlink、私钥、
+多证书与错误 PEM/DER SHA-256；默认不扩大信任，不读取全宿主信任库、不改系统 CA。
+临时派生 recipe 在依赖 RUN 中使用 stock bundle 加唯一批准根、显式 pip `--cert`、trap 删除，
+保留 isolated/require-hashes/only-binary/官方 PyPI，源码 Dockerfile 与锁保持原样。
+classic builder 会把公共 CA 写入镜像 history，批准此模式前必须接受该可见性。
+报告只留指纹、授权说明哈希及 source/archive/原 Dockerfile/派生 recipe/image 绑定，
+不留证书字节、代理值、私有配置或 server 原始日志。
+
+### 既有实测与新入口的区别
+
+此前临时验证在 `239db804… / 0aa42f45…` 完成单 CA 派生 recipe 三组件实测：
+Business 构建 72.36 秒，复用同一原 image 重验健康/收尾 12.64 秒；Admin 构建 36.93 秒、
+检查 15.94 秒；AI 构建 35.44 秒、pin/pip/import 4.82 秒，没有 AI lifespan。
+Business/Admin 实际 TERM 均 `-15`，进程回收、进程组消失、容器清理通过。
+原始失败和修正顺序保留，不能回填最早错误的 zero-exit 判断为通过。
+
+非 secret 证据索引：Library `libfile_01268ff059ac8191b39ee25685a93846`，version **4**，
+`CostFlow-three-component-single-ca-verified-20261009.zip`，1338228 字节 / 566 entries，
+SHA-256 `4a0ecac62b23a03d5e51a34dd44e634eb421ed2d9ec8c4c283ee34e43ebde04a`。
+不把旧证据 ZIP、CA 字节或配置搬入 Git。
+
+**新入口本轮只做离线正反例、plan-only CLI、分区归属和四个真实 Uvicorn 子进程回归；
+没有经新入口重新构建或运行三组件 Docker 链。** 旧临时 runner 的结果不自动继承给新代码。
+仍需同一冻结新源码的真实 Linux 三组件执行、classic builder 取消/清理及原 image 精确绑定
+复用边界；此入口没有复用 mutable tag 的捷径。完整 native chain、Windows、PG、恢复、
+生产和迁移资格未证明。新测试整模块 Linux owner、Windows 导入前排除，四个历史 optional
+skip、其他 job、270 上限、55MiB 与 1day 契约不扩大。
+
 ## 当前入口：先验证 bootstrap，再选择冻结工作源码
 
 换电脑、AI 或云 agent 时，先读本节。协调 agent 自动取得并核验

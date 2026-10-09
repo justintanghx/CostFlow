@@ -1796,6 +1796,17 @@ def main() -> int:
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("doctor")
     sub.add_parser("verify-material-bytes")
+    components = sub.add_parser("verify-components", help="Plan-only by default; Linux three-service component checks")
+    components.add_argument("--expected-commit", required=True)
+    components.add_argument("--expected-tree", required=True)
+    components.add_argument("--execute", action="store_true")
+    components.add_argument("--output", type=Path)
+    components.add_argument("--build-proxy-config", type=Path)
+    components.add_argument("--trust-existing-proxy-ca", action="store_true")
+    components.add_argument("--ca-file", type=Path)
+    components.add_argument("--ca-sha256")
+    components.add_argument("--ca-der-sha256")
+    components.add_argument("--ca-authorization", help="Current task approval description; a flag is not approval")
     setup = sub.add_parser("setup")
     setup.add_argument(
         "--venv", required=True, help="New disposable virtualenv; existing paths refused"
@@ -1846,6 +1857,11 @@ def main() -> int:
     args = parser.parse_args()
     check_python()
     check_locks()
+    if args.command == "verify-components":
+        sys.path.insert(0, str(ROOT))
+        from scripts import service_component_validation
+
+        return service_component_validation.entry(args, ROOT)
     if args.command == "verify-material-bytes":
         print(json.dumps({"protected_material_count": check_material_bytes(),
                           "working_tree_bytes_match": True, "release_qualified": False}))

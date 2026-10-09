@@ -1,5 +1,14 @@
 # GitHub 优先、仅云端执行的开发基础
 
+**2026-10-09 三组件入口候选：** `prep/cloud-component-entry-20261009` 的
+`scripts/cloud_dev.py verify-components` 默认 plan-only，不调用 Git/Docker/网络；
+显式执行仅 Linux Business/Admin/AI 的 bounded 组件检查，复用现有 archive、runner、
+receipt 和 owned cleanup。单根外部 CA 必须有本轮授权说明及准确 PEM/DER 指纹，
+代理仅转交既有无凭据 default、运行配置为空和 network=none，原 Dockerfile/锁不变。
+详见[当前交接](CLOUD_DEVELOPMENT_HANDOFF.md#三组件可复用入口候选2026-10-09)。
+旧 Library v4 记载临时 runner 的三组件实测；新入口本轮只有离线/四进程 Uvicorn 回归，
+未实际构建 Docker 链，不是 native、Windows、PG、恢复、部署或生产通过。
+
 **2026-10-09 当前启动入口：**先读 [云端交接当前入口](CLOUD_DEVELOPMENT_HANDOFF.md#current-cloud-entry-20261009)。
 协调 agent 自动携带完整 hash-verified canonical Start 到新任务并执行，不要求用户粘贴命令。
 稳定 bootstrap 固定 `95fda64de9e06ddd31be23edcf09319dee42740a` / tree

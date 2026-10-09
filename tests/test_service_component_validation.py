@@ -1,0 +1,451 @@
+"""Offline contracts and four real Linux Uvicorn processes; no Docker/PG calls."""
+from __future__ import annotations
+
+import datetime
+import hashlib
+import json
+import os
+import re
+import signal
+import socket
+import subprocess
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.x509.oid import NameOID
+
+from scripts import ci_postgres_partition, cloud_dev
+from scripts import service_component_validation as component
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def arguments(**changes):
+    values = dict(expected_commit="a" * 40, expected_tree="b" * 40, execute=False, output=None,
+        build_proxy_config=None, trust_existing_proxy_ca=False, ca_file=None, ca_sha256=None,
+        ca_der_sha256=None, ca_authorization=None)
+    values.update(changes)
+    return SimpleNamespace(**values)
+
+
+@pytest.fixture
+def ca(tmp_path):
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "controlled-component-fixture")])
+    now = datetime.datetime.now(datetime.UTC)
+    certificate = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
+        .serial_number(1).not_valid_before(now - datetime.timedelta(days=1))
+        .not_valid_after(now + datetime.timedelta(days=1))
+        .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True).sign(key, hashes.SHA256()))
+    pem = certificate.public_bytes(serialization.Encoding.PEM)
+    path = tmp_path / "public-fixture.pem"
+    path.write_bytes(pem)
+    return arguments(trust_existing_proxy_ca=True, ca_file=path, ca_sha256=hashlib.sha256(pem).hexdigest(),
+        ca_der_sha256=hashlib.sha256(certificate.public_bytes(serialization.Encoding.DER)).hexdigest(),
+        ca_authorization="current-task:offline-fixture:Explicit approval of this synthetic public fixture")
+
+
+def test_default_plan_has_no_process_socket_or_trust_expansion(monkeypatch):
+    def forbidden(*args, **kwargs):
+        pytest.fail("plan attempted an external operation")
+    monkeypatch.setattr(subprocess, "Popen", forbidden)
+    monkeypatch.setattr(subprocess, "run", forbidden)
+    monkeypatch.setattr(socket, "socket", forbidden)
+    report = component.plan(arguments(), ROOT)
+    assert report["status"] == "planned" and report["network_calls"] == 0
+    assert report["ca"] == {"additional_ca_count": 0}
+    assert report["runtime_client_config"] == "empty" and report["runtime_network"] == "none"
+    assert [row["service"] for row in report["services"]] == list(component.SERVICES)
+    assert report["services"][-1]["checks"] == ["active_pins", "pip_check", "import"]
+    assert report["source"]["verified"] is False
+    assert not any(report["qualification"].values())
+
+
+@pytest.mark.parametrize("field,value,code", [
+    ("expected_commit", "HEAD", "source_pin_format"),
+    ("expected_tree", "latest", "source_pin_format"),
+    ("execute", True, "execute_fresh_output_required"),
+    ("ca_authorization", "historical authorization", "ca_explicit_switch_required"),
+    ("trust_existing_proxy_ca", True, "ca_current_task_authorization_and_fingerprints_required"),
+])
+def test_plan_rejects_ambiguous_source_or_authority(field, value, code):
+    with pytest.raises(component.ComponentBlocked, match=code):
+        component.plan(arguments(**{field: value}), ROOT)
+
+
+def test_ca_is_one_bound_external_public_root_and_note_is_not_saved(ca):
+    approved = component.approved_ca(ca, ROOT)
+    assert approved["additional_ca_count"] == 1
+    assert approved["pem"] == ca.ca_file.read_bytes()
+    report = component.plan(ca, ROOT)
+    assert "pem" not in report["ca"]
+    assert ca.ca_authorization not in json.dumps(report)
+    assert ca.ca_file.read_text() not in json.dumps(report)
+
+
+@pytest.mark.parametrize("change,code", [
+    ({"trust_existing_proxy_ca": False}, "ca_explicit_switch_required"),
+    ({"ca_sha256": "0" * 64}, "ca_pem_fingerprint_mismatch"),
+    ({"ca_der_sha256": "0" * 64}, "ca_der_fingerprint_mismatch"),
+    ({"ca_authorization": "Approved by a previous task"}, "ca_current_task_authorization_description_required"),
+    ({"ca_authorization": "yes"}, "ca_current_task_authorization_description_required"),
+    ({"ca_sha256": "latest"}, "ca_fingerprint_format"),
+])
+def test_ca_rejects_old_boolean_or_mismatched_authority(ca, change, code):
+    for key, value in change.items():
+        setattr(ca, key, value)
+    with pytest.raises(component.ComponentBlocked, match=code):
+        component.approved_ca(ca, ROOT)
+
+
+@pytest.mark.parametrize("suffix", [b"-----BEGIN PRIVATE KEY-----\nfixture", b"\nSECOND ROOT\n"])
+def test_ca_rejects_private_or_extra_certificate_material(ca, suffix):
+    ca.ca_file.write_bytes(ca.ca_file.read_bytes() + suffix)
+    ca.ca_sha256 = hashlib.sha256(ca.ca_file.read_bytes()).hexdigest()
+    with pytest.raises(component.ComponentBlocked, match="ca_single_public_certificate_required"):
+        component.approved_ca(ca, ROOT)
+
+
+def test_external_inputs_refuse_symlink_repository_and_size(tmp_path):
+    original = tmp_path / "input"
+    original.write_bytes(b"fixture")
+    link = tmp_path / "link"
+    link.symlink_to(original)
+    for path, maximum, code in ((link, 10, "external_input_path"), (ROOT / "AGENTS.md", 20000, "external_input_path"),
+                                (original, 2, "external_input_size")):
+        with pytest.raises(component.ComponentBlocked, match=code):
+            component.external_bytes(path, ROOT, maximum)
+
+
+def test_proxy_transfer_discards_auth_and_preserves_only_existing_default(tmp_path):
+    path = tmp_path / "docker.json"
+    default = {"httpProxy": "http://fixture.invalid:8080", "httpsProxy": "http://fixture.invalid:8080",
+               "noProxy": "localhost,127.0.0.1"}
+    path.write_text(json.dumps({"proxies": {"default": default}, "auths": {"unrelated": "private-fixture"}}))
+    result = component.build_proxy_config(path, ROOT)
+    assert result == {"proxies": {"default": default}}
+    assert "private-fixture" not in json.dumps(result)
+
+
+@pytest.mark.parametrize("default", [
+    {"httpProxy": "http://username:password@fixture.invalid"}, {"httpsProxy": "http://fixture.invalid/?token=value"},
+    {"httpProxy": "socks5://fixture.invalid"}, {"allProxy": "http://fixture.invalid"},
+    {"httpProxy": "http://fixture.invalid\nBAD=value"}, {"noProxy": "username:password@fixture.invalid"}, {},
+])
+def test_proxy_refuses_credentials_or_new_scope(tmp_path, default):
+    path = tmp_path / "docker.json"
+    path.write_text(json.dumps({"proxies": {"default": default}}))
+    with pytest.raises(component.ComponentBlocked, match="proxy_"):
+        component.build_proxy_config(path, ROOT)
+
+
+@pytest.mark.parametrize("service", component.SERVICES)
+def test_derived_recipe_keeps_hashes_pins_and_ephemeral_cert(ca, service):
+    original = (ROOT / service / "Dockerfile").read_bytes()
+    default = component.derived_recipe(ROOT, service, "c" * 32, None).decode()
+    trusted = component.derived_recipe(ROOT, service, "c" * 32, component.approved_ca(ca, ROOT)).decode()
+    assert "--cert" not in default and "costflow-build-ca" not in default
+    for retained in ("--require-hashes", "--only-binary=:all:", "--isolated install", "-r requirements.lock",
+                     "--retries 0", "--timeout 15", "https://pypi.org/simple"):
+        assert retained in trusted
+    assert '--cert "$cf_bundle"' in trusted and "trap 'rm -f" in trusted
+    assert "update-ca-certificates" not in trusted and "PIP_CERT=" not in trusted
+    assert "${PIP_INDEX_URL}" not in trusted
+    assert "release-qualified=\"false\"" in trusted
+    assert (ROOT / service / "Dockerfile").read_bytes() == original
+
+
+def test_execute_prerequisites_refuse_root_or_missing_docker_without_mutation(monkeypatch, tmp_path):
+    monkeypatch.setattr(os, "geteuid", lambda: 0)
+    args = arguments(execute=True, output=tmp_path / "not-created")
+    with pytest.raises(component.ComponentBlocked, match="ordinary_linux_user_required"):
+        component.execute(args, ROOT, {})
+    monkeypatch.setattr(os, "geteuid", lambda: 1000)
+    monkeypatch.setattr(component.shutil, "which", lambda *a, **k: None)
+    with pytest.raises(component.ComponentBlocked, match="docker_missing"):
+        component.execute(args, ROOT, {})
+    assert not args.output.exists()
+
+
+def test_existing_managed_runner_private_clients_and_cleanup_are_reused(monkeypatch, tmp_path):
+    from scripts import phase7s_pytest_lanes
+
+    calls = []
+    def captured(argv, repo, **kwargs):
+        calls.append((argv, kwargs))
+        return subprocess.CompletedProcess(argv, 0, "", "")
+    monkeypatch.setattr(phase7s_pytest_lanes, "_run_progress_captured", captured)
+    run = component.ComponentRun(ROOT, tmp_path, component.time.monotonic() + 1200)
+    private = run.private
+    try:
+        run.prepare({"proxies": {"default": {"httpsProxy": "http://fixture.invalid:8080"}}})
+        assert json.loads((run.runtime_config / "config.json").read_bytes()) == {}
+        assert (run.build_config / "config.json").stat().st_mode & 0o777 == 0o600
+        run.command(["docker", "build", "--quiet", "fixture"], timeout=180)
+        argv, kwargs = calls[-1]
+        assert argv[1:3] == ["--config", str(run.build_config)]
+        assert kwargs["env"]["DOCKER_BUILDKIT"] == "0"
+        assert "httpsProxy" not in kwargs["env"] and "HTTP_PROXY" not in kwargs["env"]
+        assert kwargs["capture_limit"] == 2 * 1024**2
+        run.command(["docker", "info"])
+        assert calls[-1][0][2] == str(run.runtime_config)
+        assert "DOCKER_BUILDKIT" not in calls[-1][1]["env"]
+        assert run.cleanup()["complete"] is True
+        assert not private.exists()
+    finally:
+        if private.exists():
+            run.cleanup()
+
+
+def test_cleanup_failure_keeps_foreign_file_and_fails_gate(monkeypatch, tmp_path):
+    from scripts import phase7s_pytest_lanes
+
+    monkeypatch.setattr(phase7s_pytest_lanes, "_run_progress_captured",
+        lambda argv, repo, **kw: subprocess.CompletedProcess(argv, 0, "", ""))
+    run = component.ComponentRun(ROOT, tmp_path, component.time.monotonic() + 1200)
+    run.prepare({})
+    foreign = run.private / "caller-owned-fixture"
+    foreign.write_text("must be retained")
+    result = run.cleanup()
+    assert not result["complete"] and "private_root_cleanup_failed" in result["errors"]
+    assert foreign.read_text() == "must be retained"
+    foreign.unlink()  # Explicit test-fixture ownership, after asserting preservation.
+    run.private.rmdir()
+
+
+def isolation_info(image="sha256:" + "d" * 64):
+    return {"Image": image, "HostConfig": {"NetworkMode": "none", "Memory": 192 * 1024**2,
+        "MemorySwap": 192 * 1024**2, "NanoCpus": 100000000, "PidsLimit": 64, "ReadonlyRootfs": True,
+        "CapDrop": ["ALL"], "SecurityOpt": ["no-new-privileges"], "LogConfig": {"Type": "none"}, "PortBindings": {}},
+        "Config": {"Env": ["PATH=/usr/bin"]}, "Mounts": [{"Source": "/fixture/expected.json",
+            "Destination": "/opt/expected.json", "Type": "bind", "RW": False}]}
+
+
+@pytest.mark.parametrize("field,value", [("NetworkMode", "bridge"), ("Memory", 0), ("MemorySwap", -1),
+    ("NanoCpus", 0), ("PidsLimit", 0), ("ReadonlyRootfs", False), ("CapDrop", []), ("SecurityOpt", []),
+    ("PortBindings", {"8080/tcp": [{"HostPort": "8080"}]})])
+def test_runtime_readback_rejects_ignored_isolation(field, value):
+    info = isolation_info()
+    mounts = [("/fixture/expected.json", "/opt/expected.json")]
+    component.check_runtime_isolation(info, info["Image"], 192, 0.1, mounts)
+    info["HostConfig"][field] = value
+    with pytest.raises(component.ComponentBlocked, match="runtime_resource_isolation"):
+        component.check_runtime_isolation(info, info["Image"], 192, 0.1, mounts)
+
+
+def test_runtime_readback_rejects_proxy_or_writable_extra_mount():
+    info = isolation_info()
+    info["Config"]["Env"].append("HTTP_PROXY=http://fixture.invalid")
+    with pytest.raises(component.ComponentBlocked, match="runtime_proxy_refused"):
+        component.check_runtime_isolation(info, info["Image"], 192, 0.1, [("/fixture/expected.json", "/opt/expected.json")])
+    info["Config"]["Env"] = []
+    info["Mounts"][0]["RW"] = True
+    with pytest.raises(component.ComponentBlocked, match="runtime_mount_isolation"):
+        component.check_runtime_isolation(info, info["Image"], 192, 0.1, [("/fixture/expected.json", "/opt/expected.json")])
+
+
+@pytest.mark.parametrize("failure", ["none", "runtime", "cleanup", "source_changed"])
+def test_mocked_execute_stops_on_failure_and_never_promotes_cleanup_or_source_failure(monkeypatch, tmp_path, failure):
+    """Wire real checks/receipts through a daemon substitute; no Docker calls."""
+    from scripts import service_build_inputs
+
+    source_checks, commands = [], []
+    original_signal_handlers = {sig: signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGTERM)}
+    def check_source(commit, tree):
+        source_checks.append((commit, tree))
+        if failure == "source_changed" and len(source_checks) > 1:
+            raise RuntimeError("controlled source change")
+        return {"commit": commit, "tree": tree}
+    monkeypatch.setattr(cloud_dev, "check_source", check_source)
+    monkeypatch.setattr(os, "geteuid", lambda: 1000)
+    monkeypatch.setattr(Path, "is_socket", lambda _: True)
+    monkeypatch.setattr(os, "access", lambda *a: True)
+    monkeypatch.setattr(component.shutil, "which", lambda *a, **k: "/fixture/docker")
+    monkeypatch.setattr(component.shutil, "disk_usage", lambda _: SimpleNamespace(free=16 * 1024**3))
+    class DaemonSubstitute:
+        def __init__(self, root, output, deadline):
+            self.private = tmp_path / "mock-private"
+            self.private.mkdir()
+            self.files, self.dirs = [], [self.private]
+            self.owner = SimpleNamespace(containers=[])
+            self.run_id, self.diagnostics = "f" * 32, []
+            self.labels, self.names, self.image_ids = {}, {}, {}
+        def prepare(self, proxies):
+            assert proxies == {}
+        def context(self, service, paths):
+            context = self.private / service
+            context.mkdir()
+            nested = context / service
+            nested.mkdir()
+            self.dirs.extend((context, nested))
+            self.file(self.private / (service + ".tar"), b"controlled archive")
+            return context
+        def file(self, path, raw):
+            self.files.append(path)
+            path.write_bytes(raw)
+            return path
+        def docker(self, *argv, seconds=30):
+            commands.append(argv)
+            assert not any("postgres" in str(arg) for arg in argv)
+            if argv[0] == "info":
+                return json.dumps({"OSType": "linux", "Architecture": "amd64", "MemoryLimit": True,
+                    "CPUCfsQuota": True, "DockerRootDir": "/fixture/docker-root"})
+            if argv[0] == "build":
+                service = next(s for s in component.SERVICES if s in argv[argv.index("--tag") + 1])
+                recipe = Path(argv[argv.index("--file") + 1]).read_bytes()
+                def label(key):
+                    return re.search(re.escape(key) + r'="([^"]+)"', recipe.decode())[1]
+                bindings = {key.lower().replace("_", "-"): next(v.partition("=")[2] for v in argv
+                    if v.startswith("COSTFLOW_SOURCE_" + key + "=")) for key in ("COMMIT", "TREE", "ARCHIVE_SHA256")}
+                self.labels[service] = {component.SOURCE_LABEL + k: v for k, v in bindings.items()}
+                self.labels[service].update({component.COMPONENT_LABEL + k: label(component.COMPONENT_LABEL + k)
+                    for k in ("original-dockerfile-sha256", "additional-ca-count", "ca-pem-sha256", "ca-der-sha256")})
+                self.labels[service][component.COMPONENT_LABEL + "derived-recipe-sha256"] = hashlib.sha256(recipe).hexdigest()
+                return ""
+            if argv[0] == "create":
+                cid = f"{len(self.names) + 1:064x}"
+                name = argv[argv.index("--name") + 1]
+                self.names[cid] = name
+                self.image_ids[cid] = next(value for value in argv if value.startswith("sha256:"))
+                return cid
+            if argv[0] == "start":
+                return json.dumps("e" * 64)
+            pytest.fail("unexpected daemon operation")
+        def inspect(self, kind, identity):
+            if kind == "image" and identity.startswith("python@"):
+                base = service_build_inputs.verified_inputs(ROOT / ("business_api" if "bf44" in identity else "admin_service"))
+                return {"Id": base["image_id"], "Os": "linux", "Architecture": "amd64"}
+            if kind == "image":
+                service = next(s for s in component.SERVICES if s in identity)
+                return {"Id": "sha256:" + "d" * 64, "Size": 1000, "Config": {"Labels": self.labels[service]}}
+            if kind == "container":
+                info = isolation_info(self.image_ids[identity])
+                name = self.names[identity]
+                service = next(s for s in component.SERVICES if s in name)
+                if service != "admin_service":
+                    info["HostConfig"].update(Memory=384 * 1024**2, MemorySwap=384 * 1024**2, NanoCpus=200000000)
+                info["Mounts"] = [{"Type": "bind", "RW": False, "Source": str(self.private / (service + suffix)),
+                    "Destination": destination} for suffix, destination in
+                    (("-expected.json", "/opt/expected.json"), ("-validator.py", "/opt/component-validator.py"))]
+                info["State"] = {"Running": False, "ExitCode": 0, "OOMKilled": False}
+                return info
+            pytest.fail("unexpected inspection")
+        def command(self, argv, timeout):
+            name = self.names[argv[-1]]
+            service = next(s for s in component.SERVICES if s in name)
+            record = {"service": service, "uvicorn_health_shutdown": {"fixture": True}}
+            return subprocess.CompletedProcess(argv, 1 if failure == "runtime" else 0, json.dumps(record), "")
+        def cleanup(self):
+            # Delete only files created by this controlled substitute.
+            for path in reversed(self.files):
+                path.unlink()
+            for path in reversed(self.dirs):
+                path.rmdir()
+            return {"complete": failure != "cleanup", "errors": ["controlled cleanup failure"] if failure == "cleanup" else []}
+    monkeypatch.setattr(component, "ComponentRun", DaemonSubstitute)
+    monkeypatch.setattr(component, "uvicorn_shutdown_verdict", lambda record: record == {"fixture": True})
+    args = arguments(execute=True, output=tmp_path / "receipt")
+    report = component.execute(args, ROOT, component.plan(args, ROOT))
+    assert report["status"] == ("passed" if failure == "none" else "failed")
+    saved = json.loads((args.output / "components.json").read_bytes())
+    assert saved == report and len(source_checks) == 2
+    assert not (tmp_path / "mock-private").exists()
+    assert {sig: signal.getsignal(sig) for sig in original_signal_handlers} == original_signal_handlers
+    if failure == "runtime":
+        assert report["completed_services"] == []
+        assert report["services"][0]["runtime_diagnostics"][0]["uvicorn_health_shutdown"] == {"fixture": True}
+        assert sum(argv[0] == "build" for argv in commands) == 1
+    else:
+        assert report["completed_services"] == list(component.SERVICES)
+
+
+FIXTURE_APP = '''
+import asyncio,os
+async def app(scope,receive,send):
+    if scope['type']=='lifespan':
+        while True:
+            message=await receive()
+            if message['type']=='lifespan.startup':
+                await send({'type':'lifespan.startup.complete'})
+            elif message['type']=='lifespan.shutdown':
+                mode=os.environ['CF_SHUTDOWN_FIXTURE']
+                if mode=='hang': await asyncio.Event().wait()
+                if mode=='failed': await send({'type':'lifespan.shutdown.failed','message':'controlled failure'})
+                else: await send({'type':'lifespan.shutdown.complete'})
+                return
+    elif scope['type']=='http':
+        await send({'type':'http.response.start','status':200,'headers':[(b'content-type',b'application/json')]})
+        await send({'type':'http.response.body','body':b'{"ok":true,"configured":false}'})
+'''
+
+
+@pytest.mark.parametrize("mode,requested,expected_code,passed", [
+    ("normal", signal.SIGTERM, -15, True), ("normal", signal.SIGINT, 0, True),
+    ("failed", signal.SIGTERM, -15, False), ("hang", signal.SIGTERM, -9, False),
+])
+def test_real_uvicorn_cli_shutdown_preserves_terminal_and_reaps(tmp_path, mode, requested, expected_code, passed, record_property):
+    (tmp_path / "fixture_app.py").write_text(FIXTURE_APP)
+    with socket.socket() as reservation:
+        reservation.bind(("127.0.0.1", 0))
+        port = reservation.getsockname()[1]
+    env = {"PATH": os.defpath, "PYTHONDONTWRITEBYTECODE": "1", "CF_SHUTDOWN_FIXTURE": mode}
+    record = component.check_uvicorn_health_shutdown([sys.executable, "-m", "uvicorn", "fixture_app:app",
+        "--host", "127.0.0.1", "--port", str(port)], cwd=tmp_path, requested_signal=requested,
+        shutdown_wait_seconds=0.75 if mode == "hang" else 3, port=port, env=env)
+    record_property("uvicorn_terminal", json.dumps(record, sort_keys=True))
+    assert record["child_returncode"] == expected_code
+    assert component.uvicorn_shutdown_verdict(record) is passed
+    assert record["child_reaped"] and record["child_identity_gone"] and not record["process_group_remaining"]
+    assert "server_logs" not in record and len(record["server_logs_sha256"]) == 64
+    if mode == "failed":
+        assert record["shutdown_error"] and not record["shutdown_complete"]
+    if mode == "hang":
+        assert record["shutdown_timeout"] and record["forced_kill"]
+    if mode == "normal" and requested == signal.SIGTERM:
+        for mutation in ({"child_returncode": 0}, {"child_returncode": 7}, {"child_returncode": -9},
+                         {"shutdown_timeout": True}, {"forced_kill": True}, {"shutdown_complete": False},
+                         {"finished_server_process": False}, {"process_group_remaining": [{"pid": 1}]},
+                         {"child_reaped": False}, {"child_identity_gone": False},
+                         {"capture_complete": False}, {"capture_limit_reached": True}):
+            assert component.uvicorn_shutdown_verdict({**record, **mutation}) is False
+
+
+def test_uvicorn_version_or_workers_drift_refused_before_spawn(monkeypatch):
+    monkeypatch.setattr(component.importlib.metadata, "version", lambda _: "0.35.0")
+    monkeypatch.setattr(subprocess, "Popen", lambda *a, **k: pytest.fail("must not spawn"))
+    argv = [sys.executable, "-m", "uvicorn", "fixture:app", "--host", "127.0.0.1", "--port", "8080"]
+    with pytest.raises(component.ComponentBlocked, match="fixed_uvicorn_version_drift"):
+        component.check_uvicorn_health_shutdown(argv)
+    monkeypatch.setattr(component.importlib.metadata, "version", lambda _: "0.34.0")
+    with pytest.raises(component.ComponentBlocked, match="uvicorn_cli_single_worker_required"):
+        component.check_uvicorn_health_shutdown([*argv[:4], "--workers", "2", *argv[4:]])
+
+
+def test_every_new_test_is_linux_owned_before_windows_import():
+    from tests import conftest
+
+    module = "tests/test_service_component_validation.py"
+    functions = [name for name in globals() if name.startswith("test_")]
+    assert functions
+    for function in functions:
+        for lane in ("a", "b", "c"):
+            assert ci_postgres_partition.node_platform(module + "::" + function, lane) == "linux"
+            assert ci_postgres_partition.node_platform(module + "::" + function + "[fixture]", lane) == "linux"
+    assert Path(module).name in conftest._non_linux_owner_collect_ignore("win32")
+    assert len(ci_postgres_partition.ORIGINAL_OPTIONAL_NODES) == 4
+
+
+def test_cloud_entry_is_thin_plan_only_and_coded_failure(monkeypatch, capsys):
+    monkeypatch.setattr(sys, "argv", ["cloud_dev.py", "verify-components", "--expected-commit", "a" * 40,
+                                    "--expected-tree", "b" * 40])
+    assert cloud_dev.main() == 0
+    assert json.loads(capsys.readouterr().out)["status"] == "planned"
+    monkeypatch.setattr(sys, "argv", ["cloud_dev.py", "verify-components", "--expected-commit", "HEAD",
+                                    "--expected-tree", "b" * 40])
+    assert cloud_dev.main() == 1
+    assert json.loads(capsys.readouterr().out)["error"] == "source_pin_format"
