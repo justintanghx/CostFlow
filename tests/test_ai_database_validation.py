@@ -5,6 +5,8 @@ import base64
 import copy
 import json
 import os
+import secrets
+import shlex
 import socket
 import subprocess
 import sys
@@ -33,6 +35,8 @@ def test_plan_and_real_cli_are_read_only_default(monkeypatch, capsys, tmp_path):
     report = ai.plan(args, ROOT)
     assert report["status"] == "planned" and report["plan_network_calls"] == 0
     assert report["limits"]["total_seconds"] == 240 and report["limits"]["cleanup_reserved_seconds"] == 60
+    assert "minimum_effective_cpu_millicores" not in report["limits"]
+    assert "unknown" in report["limits"]["cpu_capacity"]
     assert report["host_ports"] == 0 and report["database"]["initial_tables"] == []
     assert report["ai"]["command"] == ai.AI_COMMAND and report["ai"]["uvicorn"] == "0.32.1"
     monkeypatch.setattr(sys, "argv", ["cloud_dev.py", "verify-components", "--mode", "ai-database",
@@ -57,11 +61,16 @@ def test_plan_refuses_execution_and_scope_drift(changes, code):
 
 
 def image_sample(args, archive):
-    # Real historical Docker JSON field shape, explicitly controlled bindings.
+    # Historical inspect shape plus exact maintained builder output/pinned OCI
+    # Env. Rebind only controlled source labels/ENV; do not drop production keys.
     fixture = json.loads((ROOT / "tests/fixtures/service_component_docker_json.json").read_bytes())
     value = fixture["cached_component_images"]["ai_gateway"]
     value["Id"] = args.ai_image_id
-    value["Config"].update(Cmd=ai.AI_COMMAND.copy(), WorkingDir="/app", Entrypoint=None, Env=["PATH=/usr/local/bin:/usr/bin:/bin"])
+    config = json.loads((ROOT / "tests/fixtures/ai_component_builder_environment.json").read_bytes())["Config"]
+    bindings = {"COSTFLOW_IMAGE_SOURCE_COMMIT": args.expected_commit, "COSTFLOW_IMAGE_SOURCE_TREE": args.expected_tree,
+                "COSTFLOW_IMAGE_SOURCE_ARCHIVE_SHA256": archive}
+    config["Env"] = [row.partition("=")[0] + "=" + bindings.get(row.partition("=")[0], row.partition("=")[2]) for row in config["Env"]]
+    value["Config"].update(config)
     value["Config"]["Labels"].update({component.SOURCE_LABEL + key: val for key, val in
         (("commit", args.expected_commit), ("tree", args.expected_tree), ("archive-sha256", archive))})
     return value
@@ -92,9 +101,111 @@ def test_cached_image_parsing_rejects_historical_source_and_command_drift(fault,
         image["Config"]["Env"].append("DEEPSEEK_API_KEY=controlled-test-string")
     if code:
         with pytest.raises(component.ComponentBlocked, match="^" + code + "$"):
-            ai.check_cached_images(image, pg, args, "c" * 64)
+            ai.check_cached_images(image, pg, args, "c" * 64, ROOT)
     else:
-        ai.check_cached_images(image, pg, args, "c" * 64)
+        ai.check_cached_images(image, pg, args, "c" * 64, ROOT)
+
+
+def test_environment_fixture_matches_exact_maintained_builder_and_oci_bytes():
+    sample = json.loads((ROOT / "tests/fixtures/ai_component_builder_environment.json").read_bytes())
+    base = ROOT / sample["provenance"]["base_config"]
+    recipe = component.derived_recipe(ROOT, "ai_gateway", "e" * 32, None)
+    assert component.sha256(base.read_bytes()) == sample["provenance"]["base_config_sha256"]
+    assert component.sha256(recipe) == sample["provenance"]["derived_recipe_sha256"]
+    env = dict(row.split("=", 1) for row in json.loads(base.read_bytes())["config"]["Env"])
+    bindings = {"COSTFLOW_SOURCE_COMMIT": "a" * 40, "COSTFLOW_SOURCE_TREE": "b" * 40, "COSTFLOW_SOURCE_ARCHIVE_SHA256": "c" * 64}
+    for line in recipe.decode().replace("\\\n", "").splitlines():
+        if line.startswith("ENV "):
+            for item in shlex.split(line[4:]):
+                key, value = item.split("=", 1)
+                for name, binding in bindings.items():
+                    value = value.replace("${" + name + "}", binding)
+                env[key] = value
+    assert sample["Config"]["Env"] == [key + "=" + value for key, value in env.items()]
+    assert len(env) == 16 and all(env[key] == value for key, value in ai.BUILD_ENV.items())
+
+
+@pytest.mark.parametrize("key", list(ai.BUILD_ENV))
+@pytest.mark.parametrize("fault", ["value", "missing", "duplicate"])
+def test_fixed_pip_fields_require_exact_keys_values_and_uniqueness(key, fault):
+    args = arguments(ai_image_id="sha256:" + "d" * 64)
+    image = image_sample(args, "c" * 64)
+    rows = image["Config"]["Env"]
+    original = next(row for row in rows if row.startswith(key + "="))
+    if fault == "value":
+        rows[rows.index(original)] = key + "=unreviewed-value"
+    elif fault == "missing":
+        rows.remove(original)
+    else:
+        rows.append(original)
+    with pytest.raises(component.ComponentBlocked, match="^ai_image_environment_scope$"):
+        ai.check_cached_images(image, {"Id": ai.PG_ID, "Os": "linux", "Architecture": "amd64"}, args, "c" * 64, ROOT)
+
+
+@pytest.mark.parametrize("key", [*ai.PROVIDER_KEYS, "HTTP_PROXY", "https_proxy", "ALL_PROXY", "NO_PROXY", "PIP_CERT", "PIP_TRUSTED_HOST", "PIP_CONFIG_FILE"])
+def test_unreviewed_pip_proxy_and_secret_environment_remains_refused(key):
+    args = arguments(ai_image_id="sha256:" + "d" * 64)
+    image = image_sample(args, "c" * 64)
+    image["Config"]["Env"].append(key + "=unreviewed-test-value")
+    with pytest.raises(component.ComponentBlocked, match="^ai_image_environment_scope$"):
+        ai.check_cached_images(image, {"Id": ai.PG_ID, "Os": "linux", "Architecture": "amd64"}, args, "c" * 64, ROOT)
+
+
+def test_old_190_source_image_cannot_qualify_new_candidate():
+    args = arguments(ai_image_id="sha256:" + "d" * 64, expected_commit="3563a11ca6a3d5880599c337dc5b98b1eec2a9f4",
+                     expected_tree="b1a4f7e0791db2a39ff78346cc11e6758159a6c0")
+    old = arguments(ai_image_id=args.ai_image_id, expected_commit="190bb42ba0cfc4a46ab95ca20197cbb31746f349",
+                    expected_tree="6e6c8d6e5c3eb37cd4c8c5bd75cc74dca5a6dfc2")
+    with pytest.raises(component.ComponentBlocked, match="^ai_cached_source_identity$"):
+        ai.check_cached_images(image_sample(old, "c" * 64), {"Id": ai.PG_ID, "Os": "linux", "Architecture": "amd64"}, args, "c" * 64, ROOT)
+
+
+@pytest.mark.parametrize("case,quota", [("exact", "120000 100000"),
+    ("short", "10000 100000"), ("hidden_root", "200000 100000"),
+    ("hidden_mount", "400000 100000"), ("affinity", "200000 100000"),
+    ("missing_info", "200000 100000")])
+def test_cpu_diagnostics_preserve_visible_bounds_without_capacity_admission(monkeypatch, tmp_path, case, quota):
+    from scripts import phase9_synthetic_api_rehearsal as runtime
+    from tests.test_ten_service_cpu_hierarchy import hierarchy
+
+    make = hierarchy.__wrapped__(tmp_path, monkeypatch)
+    hidden = case in {"hidden_root", "hidden_mount"}
+    proc, base = make(group="/" if hidden else "/parent/task",
+        quotas=(quota,) if hidden else (None, quota, "max 100000"),
+        mount_root="/.." if case == "hidden_mount" else "/")
+    (base / "cpuset.cpus.effective").write_text("0-4\n")
+    if case == "affinity":
+        monkeypatch.setattr(runtime.os, "sched_getaffinity", lambda _: {7})
+    info = {} if case == "missing_info" else {"NCPU": 64}
+    value = ai.cpu_diagnostics(info, proc=proc)
+    assert value["capacity"] == "unknown" and value["admission_gate"] is False
+    assert "required_millicores" not in value and "verified" not in value
+    assert value["visible_controls"][-1]["cpuset.cpus.effective"] == "0-4"
+    assert quota in [row["cpu.max"] for row in value["visible_controls"]]
+    assert value["ancestors_unverified"] is (hidden or case == "missing_info")
+    if case in {"hidden_mount", "missing_info"}:
+        assert value["strict_reader"] == "unverified"
+    else:
+        assert value["strict_reader"]["effective_millicores"] == (
+            100 if case == "short" else 1000 if case == "affinity" else 1200 if case == "exact" else 2000)
+    if case == "hidden_mount":
+        assert value["mount_root"] == "/.." and value["hierarchy_complete"] is False
+
+
+@pytest.mark.parametrize("postgres", [False, True])
+@pytest.mark.parametrize("fault", ["none", "memory", "swap", "cpu", "unlimited", "malformed"])
+def test_container_effective_cpu_memory_controls_are_required(postgres, fault):
+    memory = (768 if postgres else 384) * 1024**2
+    quota = 100000 if postgres else 20000
+    raw = f"{memory}\n0\n{quota} 100000"
+    raw = {"memory": f"{memory - 1}\n0\n{quota} 100000",
+           "swap": f"{memory}\n1\n{quota} 100000", "cpu": f"{memory}\n0\n{quota + 1} 100000",
+           "unlimited": f"{memory}\n0\nmax 100000", "malformed": "missing"}.get(fault, raw)
+    if fault == "none":
+        assert ai.check_runtime_limits(raw, postgres=postgres)["cpu_quota_us"] == quota
+    else:
+        with pytest.raises(component.ComponentBlocked, match="^ai_database_effective_limits$"):
+            ai.check_runtime_limits(raw, postgres=postgres)
 
 
 def sql_sample(initial=False):
@@ -151,8 +262,110 @@ def test_sql_transport_uses_exec_only_and_never_puts_password_in_argv():
     argv = calls[0]
     assert argv[:2] == ("exec", "cf-ai-controlled-postgres")
     assert base64.b64decode(argv[-2]).decode() == sql
-    assert 'role_password="$CF_AI_PASSWORD"' in argv[4]
+    assert 'role_password="$CF_AI_PASSWORD"' not in argv[4] and "role_password=" not in argv[4]
+    assert "-h 127.0.0.1" in argv[4]
     assert not any("5432" in arg or "postgresql://" in arg for arg in argv)
+
+
+@pytest.fixture
+def sql_utilities(tmp_path):
+    """Execute the actual inner shell against controlled PG utility samples."""
+    from scripts import phase7s_pytest_lanes
+
+    bin_path = tmp_path / "bin"
+    bin_path.mkdir()
+    audit = tmp_path / "audit.jsonl"
+    ready = '''
+import json,os,sys
+from pathlib import Path
+path=Path(os.environ['CF_SQL_AUDIT'])
+rows=[json.loads(row) for row in path.read_text().splitlines()] if path.exists() else []
+tcp='-h' in sys.argv
+previous=sum(row.get('kind')=='tcp' for row in rows)
+code=0 if not tcp or previous else 1
+if tcp:
+    assert sys.argv[sys.argv.index('-h')+1]=='127.0.0.1'
+    assert sys.argv[sys.argv.index('-t')+1]=='1'
+with path.open('a') as output: output.write(json.dumps({'kind':'tcp' if tcp else 'socket','exit':code,'argv':sys.argv[1:]})+'\\n')
+sys.exit(code)
+'''
+    psql = r'''
+import json,os,sys
+from pathlib import Path
+sql=sys.stdin.read(); password=os.environ['CF_AI_PASSWORD']; admin=os.environ['POSTGRES_PASSWORD']
+seed='CREATE ROLE ai_gw' in sql
+row={'kind':'seed' if seed else 'identity','argv':[arg.replace(password,'<redacted>').replace(admin,'<redacted>') for arg in sys.argv[1:]],
+     'secret_in_argv':any(password in arg or admin in arg for arg in sys.argv[1:]),
+     'secret_in_sql':password in sql or admin in sql,
+     'getenv_used':r'\getenv role_password CF_AI_PASSWORD' in sql,
+     'admin_password_environment_matches':os.environ.get('PGPASSWORD')==admin,
+     'error_statement_logging_suppressed':"SET log_min_error_statement = 'panic';" in sql}
+with Path(os.environ['CF_SQL_AUDIT']).open('a') as output: output.write(json.dumps(row)+'\n')
+if seed:
+    if os.environ.get('CF_SQL_FAILURE')=='1':
+        print(password); print(admin,file=sys.stderr); sys.exit(9)
+    assert row['getenv_used'] and row['error_statement_logging_suppressed']; sys.exit(0)
+assert 'current_database()' in sql
+print(json.dumps({'database':os.environ.get('CF_SQL_DATABASE',sys.argv[-1]),'version':int(os.environ.get('CF_SQL_VERSION','150008'))}))
+'''
+    for name, code in (("pg_isready", ready), ("psql", psql)):
+        path = bin_path / name
+        path.write_text("#!" + sys.executable + "\n" + code)
+        path.chmod(0o700)
+    env = {"PATH": str(bin_path) + os.pathsep + os.defpath, "PYTHONDONTWRITEBYTECODE": "1",
+           "CF_SQL_AUDIT": str(audit), "CF_AI_PASSWORD": secrets.token_hex(24), "POSTGRES_PASSWORD": secrets.token_hex(24)}
+    results = []
+    def command(argv, **kwargs):
+        assert argv[:3] == ["docker", "exec", "cf-ai-controlled-postgres"]
+        inner = argv[3:]
+        result = phase7s_pytest_lanes._run_progress_captured(inner, tmp_path,
+            deadline=component.time.monotonic() + 5, diagnostics=tmp_path / f"process-{len(results)}.json", env=env)
+        assert result.execution["child_reaped"] and result.execution["cleanup_complete"]
+        results.append(result)
+        return result
+    def docker(*args):
+        result = command(["docker", *args])
+        component.require(result.returncode == 0, "docker_command_failed")
+        return result.stdout
+    run = SimpleNamespace(owner=SimpleNamespace(network="cf-ai-controlled"), command=command, docker=docker)
+    return run, env, results, audit
+
+
+def test_formal_tcp_readiness_waits_past_temporary_socket_and_checks_target_before_seed(sql_utilities):
+    run, env, results, audit = sql_utilities
+    socket_ready = run.command(["docker", "exec", "cf-ai-controlled-postgres", "pg_isready", "-U", "postgres", "-d", "cf_ai_test"])
+    assert socket_ready.returncode == 0
+    assert ai.wait_for_database(run, "cf_ai_test") == {"database": "cf_ai_test", "version": 150008}
+    ai.database_sql(run, "cf_ai_test", "SELECT format('CREATE ROLE ai_gw LOGIN PASSWORD %L NOINHERIT', :'role_password') \\gexec\n", seed=True)
+    rows = [json.loads(row) for row in audit.read_text().splitlines()]
+    assert [(row["kind"], row.get("exit")) for row in rows] == [("socket", 0), ("tcp", 1), ("tcp", 0), ("identity", None), ("seed", None)]
+    seed = rows[-1]
+    assert seed["getenv_used"] and seed["admin_password_environment_matches"] and seed["error_statement_logging_suppressed"]
+    assert not seed["secret_in_argv"] and not seed["secret_in_sql"]
+    assert seed["argv"] == ["-X", "-qAt", "-v", "ON_ERROR_STOP=1", "-h", "127.0.0.1", "-U", "postgres", "-d", "cf_ai_test"]
+    assert all(env["CF_AI_PASSWORD"] not in result.stdout + result.stderr and env["POSTGRES_PASSWORD"] not in result.stdout + result.stderr for result in results)
+
+
+@pytest.mark.parametrize("field,value", [("CF_SQL_DATABASE", "unintended_db"), ("CF_SQL_VERSION", "150009")])
+def test_tcp_ready_is_insufficient_when_target_database_or_version_is_wrong(sql_utilities, field, value):
+    run, env, _, audit = sql_utilities
+    env[field] = value
+    with pytest.raises(component.ComponentBlocked, match="^postgres_target_database_identity$"):
+        ai.wait_for_database(run, "cf_ai_test")
+    rows = [json.loads(row) for row in audit.read_text().splitlines()]
+    assert [(row["kind"], row.get("exit")) for row in rows] == [("tcp", 1), ("tcp", 0), ("identity", None)]
+    assert all(row["kind"] != "seed" for row in rows)
+
+
+def test_actual_inner_psql_failure_discards_secret_output_and_keeps_passwords_out_of_argv(sql_utilities):
+    run, env, results, audit = sql_utilities
+    env["CF_SQL_FAILURE"] = "1"
+    with pytest.raises(component.ComponentBlocked, match="^docker_command_failed$"):
+        ai.database_sql(run, "cf_ai_test", "SELECT format('CREATE ROLE ai_gw LOGIN PASSWORD %L NOINHERIT', :'role_password') \\gexec\n", seed=True)
+    row = json.loads(audit.read_text())
+    assert row["getenv_used"] and not row["secret_in_argv"] and not row["secret_in_sql"]
+    assert results[-1].stdout == "" and results[-1].stderr == "ai_database_seed_failed\n"
+    assert env["CF_AI_PASSWORD"] not in results[-1].stderr and env["POSTGRES_PASSWORD"] not in results[-1].stderr
 
 
 SYNTHETIC_SUPERVISOR = '''
@@ -230,7 +443,8 @@ def test_actual_log_parser_classifies_failure_or_respawn(marker):
 
 
 def test_actual_payload_parser_preserves_observation_on_coded_terminal_failure():
-    observed = {"lifecycle": {"shutdown_timeout": True}, "application_bytes": "passed", "active_pins": 9}
+    observed = {"lifecycle": {"shutdown_timeout": True}, "application_bytes": "passed", "active_pins": 9,
+                "runtime_limits": ai.check_runtime_limits(f"{384 * 1024**2}\n0\n20000 100000", postgres=False)}
     failure = {"status": "failed", "error": "ai_worker_lifecycle_failed"}
     row, passed = ai.payload_result("No broken requirements found.\n" + json.dumps(observed))
     assert row == observed and passed
@@ -276,6 +490,7 @@ def test_real_file_bytes_and_dependency_inventory_before_application_import(monk
 @pytest.mark.parametrize("fault", ["memory", "missing_image", "foreign_source"])
 def test_real_component_capture_context_and_cached_admission_stop_before_network(monkeypatch, tmp_path, fault):
     from scripts import phase7s_pytest_lanes, real_auth_recovery
+    from scripts import phase9_synthetic_api_rehearsal as runtime
 
     original = phase7s_pytest_lanes._run_progress_captured
     calls = []
@@ -287,7 +502,7 @@ def test_real_component_capture_context_and_cached_admission_stop_before_network
         calls.append(tail)
         if tail[0] == "info":
             fixture = json.loads((ROOT / "tests/fixtures/service_component_docker_json.json").read_bytes())
-            return subprocess.CompletedProcess(argv, 0, json.dumps(fixture["info"]), "")
+            return subprocess.CompletedProcess(argv, 0, json.dumps({**fixture["info"], "NCPU": 4}), "")
         if tail[:2] == ["image", "inspect"]:
             if fault == "missing_image":
                 return subprocess.CompletedProcess(argv, 1, "", "Error: No such image: controlled")
@@ -301,6 +516,7 @@ def test_real_component_capture_context_and_cached_admission_stop_before_network
         pytest.fail("mutation reached before cached-only admission")
     monkeypatch.setattr(phase7s_pytest_lanes, "_run_progress_captured", captured)
     monkeypatch.setattr(component.shutil, "disk_usage", lambda _: SimpleNamespace(free=8 * 1024**3))
+    monkeypatch.setattr(runtime, "ten_service_cpu_headroom", lambda **kw: {"hierarchy_complete": True, "effective_millicores": 1200})
     monkeypatch.setattr(real_auth_recovery, "memory_headroom", lambda: {"effective_available_bytes": (ai.MEMORY_MIB - (fault == "memory")) * 1024**2})
     run = component.ComponentRun(ROOT, tmp_path, component.time.monotonic() + 240)
     private = run.private
@@ -340,6 +556,7 @@ def test_unknown_container_identity_is_retained_by_owned_cleanup(monkeypatch, tm
 def test_control_path_uses_owned_pg_and_exec_sql_then_cleans_after_ai_failure(monkeypatch, tmp_path):
     """Real orchestration/parser, controlled Docker/SQL boundary; no fake success payload."""
     from scripts import phase7s_pytest_lanes, real_auth_recovery, real_auth_stack
+    from scripts import phase9_synthetic_api_rehearsal as runtime
 
     original = phase7s_pytest_lanes._run_progress_captured
     fixture = json.loads((ROOT / "tests/fixtures/service_component_docker_json.json").read_bytes())
@@ -354,7 +571,7 @@ def test_control_path_uses_owned_pg_and_exec_sql_then_cleans_after_ai_failure(mo
         tail = argv[5:]
         commands.append(tail)
         if tail[0] == "info":
-            return reply(argv, json.dumps(fixture["info"]))
+            return reply(argv, json.dumps({**fixture["info"], "NCPU": 4}))
         if tail[:2] == ["image", "inspect"]:
             image = ({"Id": ai.PG_ID, "Os": "linux", "Architecture": "amd64"} if tail[-1] == ai.PG_REF
                      else image_sample(args, component.sha256((run.private / "ai_gateway.tar").read_bytes())))
@@ -363,6 +580,8 @@ def test_control_path_uses_owned_pg_and_exec_sql_then_cleans_after_ai_failure(mo
             return reply(argv, json.dumps([network])) if network else reply(argv, code=1, error="Error: No such object: " + tail[-1])
         if tail[:2] == ["network", "create"]:
             assert "--internal" in tail
+            assert run.owner.private is None and run.owner.network_pending
+            assert run.owner.network == "cf-ai-" + run.run_id and run.owner.image_ids == {"postgres": ai.PG_ID}
             network = {"Id": "9" * 64, "Internal": True, "Labels": {real_auth_stack.LABEL: run.run_id}, "Containers": {}}
             return reply(argv, network["Id"])
         if tail[:2] == ["network", "rm"]:
@@ -377,6 +596,13 @@ def test_control_path_uses_owned_pg_and_exec_sql_then_cleans_after_ai_failure(mo
                 inline = next((v.split("=", 1)[1] for v in tail if v.startswith(name + "=")), None)
                 return inline if inline is not None else tail[tail.index(name) + 1]
             postgres = ai.PG_REF in tail
+            env_path = Path(option("--env-file"))
+            assert run.owner.private is not None and run.owner.private != run.private
+            assert env_path.parent == run.owner.private and env_path in run.owner.files
+            assert env_path.stat().st_mode & 0o777 == 0o600
+            assert run.owner.private.stat().st_mode & 0o777 == 0o700
+            assert run.owner.run_id == run.run_id and run.owner.runner == run.command
+            assert run.owner.deadline == run.deadline and run.owner.cleanup_mode is False
             row = copy.deepcopy(fixture["container"])
             row.update(Id=str(len(containers) + 1) * 64, Name="/" + option("--name"), Image=ai.PG_ID if postgres else args.ai_image_id)
             row["Config"].update(User=option("--user"), Labels={real_auth_stack.LABEL: run.run_id},
@@ -410,14 +636,21 @@ def test_control_path_uses_owned_pg_and_exec_sql_then_cleans_after_ai_failure(mo
                 return reply(argv)
             return reply(argv, json.dumps({"status": "failed", "error": "controlled_ai_start_failure"}), code=7)
         if tail[0] == "exec":
+            if tail[-1] == "cat /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory.swap.max /sys/fs/cgroup/cpu.max":
+                assert tail[1] in containers and containers[tail[1]]["Image"] == ai.PG_ID
+                return reply(argv, f"{768 * 1024**2}\n0\n100000 100000")
             if "pg_isready" in tail:
+                assert tail[tail.index("pg_isready") + 1:] == ["-h", "127.0.0.1", "-t", "1", "-U", "postgres", "-d", "cf_ai_" + run.run_id]
                 return reply(argv)
             sql = base64.b64decode(tail[-2]).decode()
             sql_inputs.append(sql)
+            if "current_database()" in sql:
+                return reply(argv, json.dumps({"database": "cf_ai_" + run.run_id, "version": 150008}))
             if "json_build_object" in sql:
                 return reply(argv, json.dumps(sql_sample(initial=True)))
             assert "CREATE ROLE ai_gw" in sql and (ROOT / "admin_service/ai_gateway_role.sql").read_text() in sql
             assert "CREATE TABLE" not in sql
+            assert "\\getenv role_password CF_AI_PASSWORD" in sql and "role_password=" not in tail[4]
             return reply(argv)
         if tail[0] == "rm":
             del containers[tail[-1]]
@@ -425,8 +658,10 @@ def test_control_path_uses_owned_pg_and_exec_sql_then_cleans_after_ai_failure(mo
         pytest.fail("unrecognized controlled boundary operation")
     monkeypatch.setattr(phase7s_pytest_lanes, "_run_progress_captured", captured)
     monkeypatch.setattr(component.shutil, "disk_usage", lambda _: SimpleNamespace(free=8 * 1024**3))
+    monkeypatch.setattr(runtime, "ten_service_cpu_headroom", lambda **kw: {"hierarchy_complete": True, "effective_millicores": 1200})
     monkeypatch.setattr(real_auth_recovery, "memory_headroom", lambda: {"effective_available_bytes": ai.MEMORY_MIB * 1024**2})
     run = component.ComponentRun(ROOT, tmp_path, component.time.monotonic() + 240)
+    assert isinstance(run.owner, real_auth_stack.OwnedStack) and run.owner.private is None
     report = {}
     try:
         run.prepare({})
@@ -434,9 +669,10 @@ def test_control_path_uses_owned_pg_and_exec_sql_then_cleans_after_ai_failure(mo
             ai.run_checks(run, args, ROOT, report)
         assert report["initial_database"] == sql_sample(initial=True)
         assert report["ai_result"]["status"] == "failed"
-        assert len(sql_inputs) == 2
+        assert len(sql_inputs) == 3 and "current_database()" in sql_inputs[0]
+        owned_private = run.owner.private
         assert run.cleanup(discover_builds=False)["complete"]
-        assert not containers and network is None and not run.private.exists()
+        assert not containers and network is None and not run.private.exists() and not owned_private.exists()
         assert not any(tail[0] in {"build", "pull", "run", "rmi"} for tail in commands)
     finally:
         if run.private.exists():

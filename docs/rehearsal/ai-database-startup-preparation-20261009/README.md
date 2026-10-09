@@ -55,13 +55,17 @@ there is no new Windows skip or change to historical optional/native nodes.
   Docker is asked to inspect the full reference; the fixed image ID binds bytes,
   without assuming Docker's optional RepoDigests alias spelling.
 - AI cache identity requires exact commit/tree/archive labels, Linux amd64,
-  shipping WORKDIR/entrypoint/CMD, allowed image environment and explicit image
+  shipping WORKDIR/entrypoint/CMD, exact image environment and explicit image
   ID. The payload verifies every archived application/dependency input byte,
   marker-aware active pins, installed Uvicorn 0.32.1 and `pip check`, then uses
   the verified `/app` import. Existing `__pycache__` cannot be read via the
   separate temporary cache prefix. Missing/mismatched cache fails; no fallback
   pull, rebuild, mutable tag or historical image shortcut exists. A future
   candidate image must match the candidate's own commit/tree/archive identity.
+  The complete 16-field environment comes from the pinned public OCI base,
+  shipping Dockerfile and maintained builder. The six fixed PIP fields require
+  exact values and unique keys; other PIP/proxy/provider fields are refused.
+  The new fixture is an offline expansion of those bytes, not an accepted image.
 - A random ownership label and `--internal` network connect only this run's
   disposable PostgreSQL and AI observer. No published port, host network or
   relay is used. PostgreSQL keeps the helper's UID 999, read-only root,
@@ -72,10 +76,16 @@ there is no new Windows skip or change to historical optional/native nodes.
 - Passwords are freshly generated only during explicit execution. Owned 0600
   environment files are deleted during cleanup; password values never enter
   command arguments, reports or Library. Public SQL travels through `docker
-  exec` and local psql, with the role password substituted inside the temporary
-  PG container. The reviewed `admin_service/ai_gateway_role.sql` is reused
+  exec` and local psql. PG15 psql reads the role password using `\getenv`;
+  the admin password enters psql through its environment. The temporary seed
+  session disables statement/error-context logging before substitution and
+  discards raw client streams, exporting only a fixed failure code. The
+  reviewed `admin_service/ai_gateway_role.sql` is reused
   unchanged after creating the temporary login. It retains NOINHERIT,
   schema grants, public revocation and `search_path=ai_gateway`.
+- Readiness uses in-container TCP `pg_isready -h 127.0.0.1 -t 1`, then queries
+  the actual target database name and exact server version before seeding.
+  The entrypoint's temporary socket-only init server cannot admit this sequence.
 - All application tables must initially be absent. No application DDL is seeded.
   Two real AI lifespans must run `store.init()` and its advisory-lock DDL.
   `/ai/health` must return HTTP 200 and exact boolean `ok=true`; two workers
@@ -97,13 +107,22 @@ there is no new Windows skip or change to historical optional/native nodes.
   ancestor-aware headroom function is reused and fails closed on unverified
   controls. These are proposed boundaries, **not measured minimums**; admission
   and cached image availability were not probed live in this task.
+  CPU quota, cpuset and affinity are diagnostic upper bounds; CPU capacity is
+  unknown even with complete ancestry. Hidden ancestors are recorded without
+  granting any change to the existing native hierarchy gate. There is no new
+  1.2 CPU admission minimum. Both containers must match their Docker limits and
+  actual cgroup v2 CPU/memory/swap controls. The same deadline fails on a slow
+  run; no delayed retry is added.
 
 ## Verification and evidence
 
 See [validation.json](validation.json), [final-candidate.xml](final-candidate.xml)
 and [startup.txt](startup.txt). Source hashes bind the tested implementation;
 the published commit/tree are read back separately to avoid a self-reference.
-The final relevant retained gate returned 0: **346 passed, 1 existing Windows
+These original receipts are frozen to preparation commit
+`3563a11ca6a3d5880599c337dc5b98b1eec2a9f4`, tree
+`b1a4f7e0791db2a39ff78346cc11e6758159a6c0`; they do not bind the later fixes.
+That retained gate returned 0: **346 passed, 1 existing Windows
 DPAPI skip**, including **58/58 new-mode nodes**. Ruff, compilation/import,
 plan-only CLI and the 113 active dependency pins passed. Eighteen JUnit
 `record_property`/xunit2 compatibility warnings are retained. The first run's
@@ -122,6 +141,20 @@ refusals, missing cache/memory, role/catalog/health failures, cancellation,
 source drift, foreign-object refusal and partial terminal rejection are covered.
 Real AI 0.32.1 lifespans, PostgreSQL advisory-lock DDL, permissions, live schema,
 connections, container OOM/state and resource cleanup remain unaccepted.
+
+The narrow review correction is recorded in
+[review-fixes-validation.json](review-fixes-validation.json) and
+[review-fixes.xml](review-fixes.xml): **70 passed, 42 deselected, no skip**.
+It corrects the complete builder environment, formal TCP readiness and inner
+psql argv/failure handling. CPU observations remain diagnostic; actual container
+limit parsing is tested with controlled samples. Real managed subprocesses
+execute the actual inner shell with controlled pg_isready/psql utilities,
+including socket-ready/TCP-not-ready and password-bearing error suppression.
+Every managed child was reaped with complete cleanup. These utilities do not
+constitute PostgreSQL acceptance. OwnedStack's lazy private directory behavior
+was already correct and is unchanged; the review found a potential argv issue,
+not an observed production credential disclosure. The 346-item gate was not
+rerun or relabeled. The old 190 image identity remains refused for a new source.
 
 Ruff, compilation/import, plan-only CLI and relevant retained contracts are the
 preparation gate. The complete product/real PostgreSQL/native gate is outside

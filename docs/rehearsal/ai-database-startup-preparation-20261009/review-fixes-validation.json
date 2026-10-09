@@ -1,0 +1,339 @@
+{
+  "schema": "costflow.ai_database_review_fixes.v1",
+  "date": "2026-10-09",
+  "parent_commit": "3563a11ca6a3d5880599c337dc5b98b1eec2a9f4",
+  "parent_tree": "b1a4f7e0791db2a39ff78346cc11e6758159a6c0",
+  "branch": "prep/ai-database-startup-20261009",
+  "tested_source_sha256": {
+    "scripts/ai_database_validation.py": "341e11059ad0af7c0c010b192aa39b4bc0c28838647f5fc67058dd8fb03559ea",
+    "tests/test_ai_database_validation.py": "a96da489a04a42213bc775d8b85672c5e834bfbf274d5820897688613ec910e5",
+    "tests/fixtures/ai_component_builder_environment.json": "8e78eb0ed4ca7e9024684061cb2d9d375ab85d2c46fd7db9fb8a32c5820e6deb"
+  },
+  "changes": [
+    "exact 16-field maintained-builder/pinned-OCI Env with six fixed PIP values",
+    "formal in-container TCP readiness plus actual target database/version before role seed",
+    "PG15 psql getenv and environment-only admin password; suppress password-bearing raw failure streams",
+    "CPU visible quota/cpuset/affinity diagnostics; capacity unknown, no 1.2 CPU minimum",
+    "required per-container actual cgroup CPU/memory/swap controls in addition to exact Docker HostConfig"
+  ],
+  "focused_gate": {
+    "exit_code": 0,
+    "passed": 70,
+    "deselected": 42,
+    "skipped": 0,
+    "failures": 0,
+    "errors": 0,
+    "seconds": 2.633,
+    "selection": "cached_image_parsing or environment_fixture or fixed_pip or unreviewed_pip or old_190 or cpu_diagnostics or container_effective or sql_transport or formal_tcp or tcp_ready or actual_inner_psql or cached_admission or control_path_uses_owned or actual_payload_parser or plan_and_real",
+    "ruff": "passed",
+    "compile": "passed",
+    "imports": "passed",
+    "plan_only": "passed in real CLI test; subprocess creation prohibited"
+  },
+  "actual_read_only_cpu_diagnostics": {
+    "capacity": "unknown",
+    "admission_gate": false,
+    "hierarchy_complete": false,
+    "strict_reader": "unverified",
+    "affinity_cpus": [
+      0,
+      1,
+      2,
+      3,
+      4
+    ],
+    "mount_root": "/..",
+    "group": "/",
+    "visible_controls": [
+      {
+        "relative_path": ".",
+        "cpu.max": "400000 100000",
+        "cpuset.cpus.effective": "0-4"
+      }
+    ],
+    "ancestors_unverified": true
+  },
+  "managed_inner_command_cleanup": {
+    "exit_code": 0,
+    "tests": 4,
+    "managed_subprocesses": [
+      {
+        "node": "tests/test_ai_database_validation.py::test_formal_tcp_readiness_waits_past_temporary_socket_and_checks_target_before_seed",
+        "exit_code": 0,
+        "spawn_identity": {
+          "pid": 3031,
+          "boot_id": "2981d979-f214-4a0c-bb10-ef362faeea4a",
+          "ppid": 3026,
+          "pgid": 3031,
+          "sid": 3031,
+          "state": "R",
+          "starttime_ticks": 405246,
+          "uid": 1000
+        },
+        "child_reaped": true,
+        "cleanup_complete": true,
+        "capture_complete": true,
+        "state": "finished",
+        "original_identity_gone_at_final_readback": true
+      },
+      {
+        "node": "tests/test_ai_database_validation.py::test_formal_tcp_readiness_waits_past_temporary_socket_and_checks_target_before_seed",
+        "exit_code": 1,
+        "spawn_identity": {
+          "pid": 3034,
+          "boot_id": "2981d979-f214-4a0c-bb10-ef362faeea4a",
+          "ppid": 3026,
+          "pgid": 3034,
+          "sid": 3034,
+          "state": "R",
+          "starttime_ticks": 405257,
+          "uid": 1000
+        },
+        "child_reaped": true,
+        "cleanup_complete": true,
+        "capture_complete": true,
+        "state": "finished",
+        "original_identity_gone_at_final_readback": true
+      },
+      {
+        "node": "tests/test_ai_database_validation.py::test_formal_tcp_readiness_waits_past_temporary_socket_and_checks_target_before_seed",
+        "exit_code": 0,
+        "spawn_identity": {
+          "pid": 3037,
+          "boot_id": "2981d979-f214-4a0c-bb10-ef362faeea4a",
+          "ppid": 3026,
+          "pgid": 3037,
+          "sid": 3037,
+          "state": "R",
+          "starttime_ticks": 405287,
+          "uid": 1000
+        },
+        "child_reaped": true,
+        "cleanup_complete": true,
+        "capture_complete": true,
+        "state": "finished",
+        "original_identity_gone_at_final_readback": true
+      },
+      {
+        "node": "tests/test_ai_database_validation.py::test_formal_tcp_readiness_waits_past_temporary_socket_and_checks_target_before_seed",
+        "exit_code": 0,
+        "spawn_identity": {
+          "pid": 3040,
+          "boot_id": "2981d979-f214-4a0c-bb10-ef362faeea4a",
+          "ppid": 3026,
+          "pgid": 3040,
+          "sid": 3040,
+          "state": "R",
+          "starttime_ticks": 405297,
+          "uid": 1000
+        },
+        "child_reaped": true,
+        "cleanup_complete": true,
+        "capture_complete": true,
+        "state": "finished",
+        "original_identity_gone_at_final_readback": true
+      },
+      {
+        "node": "tests/test_ai_database_validation.py::test_formal_tcp_readiness_waits_past_temporary_socket_and_checks_target_before_seed",
+        "exit_code": 0,
+        "spawn_identity": {
+          "pid": 3046,
+          "boot_id": "2981d979-f214-4a0c-bb10-ef362faeea4a",
+          "ppid": 3026,
+          "pgid": 3046,
+          "sid": 3046,
+          "state": "R",
+          "starttime_ticks": 405307,
+          "uid": 1000
+        },
+        "child_reaped": true,
+        "cleanup_complete": true,
+        "capture_complete": true,
+        "state": "finished",
+        "original_identity_gone_at_final_readback": true
+      },
+      {
+        "node": "tests/test_ai_database_validation.py::test_tcp_ready_is_insufficient_when_target_database_or_version_is_wrong[CF_SQL_DATABASE-unintended_db]",
+        "exit_code": 1,
+        "spawn_identity": {
+          "pid": 3052,
+          "boot_id": "2981d979-f214-4a0c-bb10-ef362faeea4a",
+          "ppid": 3026,
+          "pgid": 3052,
+          "sid": 3052,
+          "state": "R",
+          "starttime_ticks": 405318,
+          "uid": 1000
+        },
+        "child_reaped": true,
+        "cleanup_complete": true,
+        "capture_complete": true,
+        "state": "finished",
+        "original_identity_gone_at_final_readback": true
+      },
+      {
+        "node": "tests/test_ai_database_validation.py::test_tcp_ready_is_insufficient_when_target_database_or_version_is_wrong[CF_SQL_DATABASE-unintended_db]",
+        "exit_code": 0,
+        "spawn_identity": {
+          "pid": 3055,
+          "boot_id": "2981d979-f214-4a0c-bb10-ef362faeea4a",
+          "ppid": 3026,
+          "pgid": 3055,
+          "sid": 3055,
+          "state": "R",
+          "starttime_ticks": 405348,
+          "uid": 1000
+        },
+        "child_reaped": true,
+        "cleanup_complete": true,
+        "capture_complete": true,
+        "state": "finished",
+        "original_identity_gone_at_final_readback": true
+      },
+      {
+        "node": "tests/test_ai_database_validation.py::test_tcp_ready_is_insufficient_when_target_database_or_version_is_wrong[CF_SQL_DATABASE-unintended_db]",
+        "exit_code": 0,
+        "spawn_identity": {
+          "pid": 3058,
+          "boot_id": "2981d979-f214-4a0c-bb10-ef362faeea4a",
+          "ppid": 3026,
+          "pgid": 3058,
+          "sid": 3058,
+          "state": "R",
+          "starttime_ticks": 405358,
+          "uid": 1000
+        },
+        "child_reaped": true,
+        "cleanup_complete": true,
+        "capture_complete": true,
+        "state": "finished",
+        "original_identity_gone_at_final_readback": true
+      },
+      {
+        "node": "tests/test_ai_database_validation.py::test_tcp_ready_is_insufficient_when_target_database_or_version_is_wrong[CF_SQL_VERSION-150009]",
+        "exit_code": 1,
+        "spawn_identity": {
+          "pid": 3064,
+          "boot_id": "2981d979-f214-4a0c-bb10-ef362faeea4a",
+          "ppid": 3026,
+          "pgid": 3064,
+          "sid": 3064,
+          "state": "R",
+          "starttime_ticks": 405369,
+          "uid": 1000
+        },
+        "child_reaped": true,
+        "cleanup_complete": true,
+        "capture_complete": true,
+        "state": "finished",
+        "original_identity_gone_at_final_readback": true
+      },
+      {
+        "node": "tests/test_ai_database_validation.py::test_tcp_ready_is_insufficient_when_target_database_or_version_is_wrong[CF_SQL_VERSION-150009]",
+        "exit_code": 0,
+        "spawn_identity": {
+          "pid": 3067,
+          "boot_id": "2981d979-f214-4a0c-bb10-ef362faeea4a",
+          "ppid": 3026,
+          "pgid": 3067,
+          "sid": 3067,
+          "state": "R",
+          "starttime_ticks": 405399,
+          "uid": 1000
+        },
+        "child_reaped": true,
+        "cleanup_complete": true,
+        "capture_complete": true,
+        "state": "finished",
+        "original_identity_gone_at_final_readback": true
+      },
+      {
+        "node": "tests/test_ai_database_validation.py::test_tcp_ready_is_insufficient_when_target_database_or_version_is_wrong[CF_SQL_VERSION-150009]",
+        "exit_code": 0,
+        "spawn_identity": {
+          "pid": 3070,
+          "boot_id": "2981d979-f214-4a0c-bb10-ef362faeea4a",
+          "ppid": 3026,
+          "pgid": 3070,
+          "sid": 3070,
+          "state": "R",
+          "starttime_ticks": 405409,
+          "uid": 1000
+        },
+        "child_reaped": true,
+        "cleanup_complete": true,
+        "capture_complete": true,
+        "state": "finished",
+        "original_identity_gone_at_final_readback": true
+      },
+      {
+        "node": "tests/test_ai_database_validation.py::test_actual_inner_psql_failure_discards_secret_output_and_keeps_passwords_out_of_argv",
+        "exit_code": 1,
+        "spawn_identity": {
+          "pid": 3076,
+          "boot_id": "2981d979-f214-4a0c-bb10-ef362faeea4a",
+          "ppid": 3026,
+          "pgid": 3076,
+          "sid": 3076,
+          "state": "R",
+          "starttime_ticks": 405420,
+          "uid": 1000
+        },
+        "child_reaped": true,
+        "cleanup_complete": true,
+        "capture_complete": true,
+        "state": "finished",
+        "original_identity_gone_at_final_readback": true
+      }
+    ],
+    "real_postgresql": false,
+    "no_raw_environment_or_client_streams": true
+  },
+  "unchanged_from_parent": [
+    "scripts/real_auth_stack.py",
+    "scripts/phase9_synthetic_api_rehearsal.py",
+    "scripts/ten_service_cloud_ci.py",
+    "scripts/service_component_validation.py",
+    "scripts/cloud_dev.py",
+    "scripts/ci_postgres_partition.py",
+    "ai_gateway/store.py",
+    "ai_gateway/Dockerfile",
+    "admin_service/ai_gateway_role.sql",
+    "docs/rehearsal/ai-database-startup-preparation-20261009/validation.json",
+    "docs/rehearsal/ai-database-startup-preparation-20261009/final-candidate.xml"
+  ],
+  "original_full_gate": {
+    "frozen_commit": "3563a11ca6a3d5880599c337dc5b98b1eec2a9f4",
+    "passed": 346,
+    "existing_windows_skip": 1,
+    "rerun": false,
+    "rebound_to_review_fix_source": false
+  },
+  "review_boundaries": {
+    "ownedstack_lazy_private_creation": "already correct; unchanged",
+    "observed_production_credential_disclosure": false,
+    "old_190_cache_accepted_for_new_source": false,
+    "ordinary_subprocess_samples": "controlled utilities, not real PostgreSQL"
+  },
+  "actual_operations": {
+    "docker_pull_build_run": 0,
+    "containers_created": 0,
+    "networks_created": 0,
+    "actions_dispatched": 0,
+    "real_database_connections": 0,
+    "provider_calls": 0,
+    "new_trust_host_firewall_iam": 0
+  },
+  "acceptance": {
+    "real_ai_0_32_1_two_workers": false,
+    "real_postgres_ddl_roles_connections": false,
+    "live_container_limits_or_cleanup": false,
+    "native71_or_windows_change": false
+  },
+  "remaining": [
+    "Independent review and separately arranged execution with exact new source cached images",
+    "No cached-image availability, actual container controls or live functional acceptance was probed",
+    "Visible executor CPU upper bounds do not reserve capacity; hidden ancestry remains unverified",
+    "Existing memory/disk/admission guards and total deadline remain applicable"
+  ]
+}

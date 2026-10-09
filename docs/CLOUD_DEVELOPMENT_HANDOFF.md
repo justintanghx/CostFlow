@@ -13,6 +13,9 @@
 0.34 单 worker 规则和 GHA 十服务入口不变。新选项要求真实 0.32.1 两 worker 完整
 生命周期、五表/索引/owner、无 provider-secret 行、连接释放及 owned cleanup；
 本轮只做代码和离线验证，不创建网络/容器、不运行 Actions 或访问数据库。
+独审修复使用完整 builder Env 精确匹配、PG 正式 TCP/目标库核验和 psql `\getenv`；
+CPU 可见配额与 cpuset 只作容量未知诊断，不新增 1.2 CPU 余量门槛。
+两容器自身 cgroup 限制必须匹配，既有时限、清理和 native 层级门禁保持不变。
 历史三组件通过不绑定到此新源码，AI/PG 真实验收仍待独审后的授权执行。
 详见[边界、固定镜像与离线证据](rehearsal/ai-database-startup-preparation-20261009/README.md)。
 

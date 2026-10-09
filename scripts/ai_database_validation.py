@@ -16,7 +16,7 @@ import subprocess
 import sys
 import time
 import urllib.request
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 if __package__:
     from scripts import service_component_validation as component
@@ -33,6 +33,9 @@ TABLES = ("provider_secrets", "result_cache", "runtime_config", "usage_daily", "
 INDEXES = tuple(sorted([name + "_pkey" for name in TABLES] + ["result_cache_last_hit_idx"]))
 MANIFEST = "docs/rehearsal/container-auth-qualified-20261002/full-manifest.json"
 PROVIDER_KEYS = ("ZHIPU_API_KEY", "DASHSCOPE_API_KEY", "DEEPSEEK_API_KEY", "TENCENT_SECRET_ID", "TENCENT_SECRET_KEY")
+BUILD_ENV = {"PIP_INDEX_URL": "https://pypi.org/simple", "PIP_EXTRA_INDEX_URL": "",
+             "PIP_ONLY_BINARY": ":all:", "PIP_RETRIES": "0", "PIP_DEFAULT_TIMEOUT": "15",
+             "PIP_DISABLE_PIP_VERSION_CHECK": "1"}
 
 
 def plan(args, root):
@@ -62,12 +65,13 @@ def plan(args, root):
             "limits": {"total_seconds": TOTAL_SECONDS, "cleanup_reserved_seconds": CLEANUP_SECONDS,
                        "postgres_memory_mib": 768, "postgres_cpus": 1, "ai_memory_mib": 384, "ai_cpus": 0.2,
                        "minimum_available_memory_mib": MEMORY_MIB, "disk_reserve_gib": 8,
+                       "cpu_capacity": "unknown; visible upper bounds are diagnostics, not reservations",
                        "measured_minimum": False, "command_capture_bytes_per_stream": component.CAPTURE_BYTES},
             "qualification": {"native_chain": False, "windows": False, "release": False,
                               "ai_database_live_acceptance": False}}
 
 
-def check_cached_images(ai, pg, args, archive_sha):
+def check_cached_images(ai, pg, args, archive_sha, root):
     # The caller inspects the full immutable reference. Docker may normalize
     # RepoDigests to 'postgres@...'; the fixed amd64 ID is the byte identity.
     require(pg.get("Id") == PG_ID and pg.get("Os") == "linux" and pg.get("Architecture") == "amd64", "postgres_cached_image_identity")
@@ -80,10 +84,22 @@ def check_cached_images(ai, pg, args, archive_sha):
             "ai_cached_source_identity")
     require(config.get("Cmd") == AI_COMMAND and config.get("WorkingDir") == "/app"
             and not config.get("Entrypoint"), "ai_shipping_command_identity")
-    # Never transfer arbitrary caller/image environment into this disposable test.
-    allowed = {"PATH", "LANG", "GPG_KEY", "PYTHON_VERSION", "PYTHON_SHA256", "PYTHONUNBUFFERED", "PIP_NO_CACHE_DIR",
-               "COSTFLOW_IMAGE_SOURCE_COMMIT", "COSTFLOW_IMAGE_SOURCE_TREE", "COSTFLOW_IMAGE_SOURCE_ARCHIVE_SHA256"}
-    require(all(isinstance(row, str) and row.partition("=")[0] in allowed for row in config.get("Env", [])),
+    from scripts import service_build_inputs
+
+    service_build_inputs.verified_inputs(root / "ai_gateway")
+    # Exact pinned OCI base + shipping ENV + maintained builder ENV. Reject
+    # duplicates, missing fields, alternate values and all other PIP/proxy/secret
+    # variables rather than granting a prefix-wide environment exception.
+    expected = dict(row.split("=", 1) for row in json.loads(
+        (root / "ai_gateway/base-image.amd64.config.json").read_bytes())["config"]["Env"])
+    expected.update(BUILD_ENV)
+    expected.update(PYTHONUNBUFFERED="1", PIP_NO_CACHE_DIR="1",
+                    COSTFLOW_IMAGE_SOURCE_COMMIT=args.expected_commit,
+                    COSTFLOW_IMAGE_SOURCE_TREE=args.expected_tree,
+                    COSTFLOW_IMAGE_SOURCE_ARCHIVE_SHA256=archive_sha)
+    rows = config.get("Env")
+    require(isinstance(rows, list) and all(isinstance(row, str) and "=" in row for row in rows)
+            and len(rows) == len(expected) and dict(row.split("=", 1) for row in rows) == expected,
             "ai_image_environment_scope")
 
 
@@ -115,6 +131,19 @@ def health_response(status, raw):
     require(status == 200 and len(raw) <= 4096, "ai_health_response")
     body = json.loads(raw)
     require(isinstance(body, dict) and set(body) == {"ok"} and body["ok"] is True, "ai_health_response")
+
+
+def check_runtime_limits(raw, *, postgres):
+    lines = raw.splitlines()
+    require(len(lines) == 3 and len(lines[2].split()) == 2, "ai_database_effective_limits")
+    memory, swap, cpu = lines
+    quota, period = cpu.split()
+    require(memory.isdigit() and int(memory) == (768 if postgres else 384) * 1024**2
+            and swap == "0" and quota.isdigit() and period.isdigit() and int(period) > 0
+            and int(quota) * 1000 == int(period) * (1000 if postgres else 200),
+            "ai_database_effective_limits")
+    return {"memory_max_bytes": int(memory), "memory_swap_max_bytes": 0,
+            "cpu_quota_us": int(quota), "cpu_period_us": int(period)}
 
 
 def lifecycle_logs(raw, supervisor_pid):
@@ -229,7 +258,7 @@ def shutdown_verdict(record):
 def payload_result(raw):
     rows = [json.loads(line) for line in raw.splitlines() if line.startswith("{")]
     require(1 <= len(rows) <= 2 and all(isinstance(row, dict) for row in rows), "ai_payload_record")
-    observations = [row for row in rows if set(row) == {"lifecycle", "application_bytes", "active_pins"}]
+    observations = [row for row in rows if set(row) == {"lifecycle", "application_bytes", "active_pins", "runtime_limits"}]
     errors = [row for row in rows if set(row) == {"status", "error"} and row["status"] == "failed"
               and isinstance(row["error"], str) and re.fullmatch(r"[A-Za-z_]{1,80}", row["error"])]
     require(len(observations) <= 1 and len(observations) + len(errors) == len(rows), "ai_payload_record")
@@ -253,20 +282,50 @@ def check_application_inputs(expected, application_root=Path("/app")):
 def container_check(expected_file):
     expected = json.loads(Path(expected_file).read_bytes())
     actual = check_application_inputs(expected)
+    controls = Path("/sys/fs/cgroup")
+    limits = check_runtime_limits("\n".join((controls / name).read_text().strip()
+        for name in ("memory.max", "memory.swap.max", "cpu.max")), postgres=False)
     component.import_component_app("ai_gateway")
     record = observe_supervisor(AI_COMMAND)
     record["uvicorn_version"] = actual["uvicorn"]
-    print(json.dumps({"lifecycle": record, "application_bytes": "passed", "active_pins": len(expected["pins"])}), flush=True)
+    print(json.dumps({"lifecycle": record, "application_bytes": "passed", "active_pins": len(expected["pins"]),
+                      "runtime_limits": limits}), flush=True)
     require(shutdown_verdict(record), "ai_worker_lifecycle_failed")
 
 
-def database_sql(run, database, sql):
+def database_sql(run, database, sql, *, seed=False):
+    if seed:
+        # Suppress statement/error-context logging before substituting a password
+        # in this one disposable admin session. psql reads its own environment;
+        # neither shell expansion nor psql -v puts a password into process argv.
+        sql = ("SET log_statement = 'none';\nSET log_min_error_statement = 'panic';\n"
+               "SET log_min_duration_statement = -1;\nSET log_error_verbosity = 'terse';\n"
+               "\\getenv role_password CF_AI_PASSWORD\n" + sql)
     encoded = base64.b64encode(sql.encode()).decode("ascii")
-    # Only public SQL is in argv. The temporary password stays in the owned PG
-    # container environment, and psql substitution is outside dollar-quoted SQL.
-    return run.docker("exec", run.owner.network + "-postgres", "sh", "-c",
-        'printf %s "$1" | base64 -d | psql -X -qAt -v ON_ERROR_STOP=1 -v role_password="$CF_AI_PASSWORD" -U postgres -d "$2"',
-        "cf-ai-sql", encoded, database).strip()
+    command = ('printf %s "$1" | base64 -d | PGPASSWORD="$POSTGRES_PASSWORD" '
+               'psql -X -qAt -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres -d "$2"')
+    if seed:
+        # gexec/client failures can echo expanded SQL. Discard both raw streams
+        # for the password-bearing session and export only a fixed failure code.
+        command += " >/dev/null 2>&1 || { printf '%s\\n' 'ai_database_seed_failed' >&2; exit 1; }"
+    return run.docker("exec", run.owner.network + "-postgres", "sh", "-c", command,
+                      "cf-ai-sql", encoded, database).strip()
+
+
+def wait_for_database(run, database):
+    for _ in range(30):
+        # Official entrypoint's temporary init server listens only on a Unix
+        # socket. TCP admission must precede the actual target-database query.
+        result = run.command(["docker", "exec", run.owner.network + "-postgres", "pg_isready",
+                              "-h", "127.0.0.1", "-t", "1", "-U", "postgres", "-d", database], timeout=2)
+        if result.returncode == 0:
+            row = json.loads(database_sql(run, database, "SELECT json_build_object('database', current_database(), "
+                                           "'version', current_setting('server_version_num')::int);"))
+            require(isinstance(row, dict) and row.get("database") == database
+                    and type(row.get("version")) is int and row["version"] == 150008, "postgres_target_database_identity")
+            return row
+        time.sleep(0.2)
+    raise component.ComponentBlocked("postgres_readiness_timeout")
 
 
 def catalog_sql():
@@ -295,16 +354,63 @@ def check_catalog(row, *, initial):
             "ai_database_indexes")
 
 
+def cpu_diagnostics(info, *, proc=Path("/proc")):
+    """Read visible controls without interpreting an upper bound as capacity."""
+    row = {"capacity": "unknown", "admission_gate": False, "hierarchy_complete": False}
+    try:
+        from scripts import phase9_synthetic_api_rehearsal as runtime
+
+        row["strict_reader"] = runtime.ten_service_cpu_headroom(docker_cpu_count=info.get("NCPU"), proc=proc)
+        row["hierarchy_complete"] = row["strict_reader"]["hierarchy_complete"]
+    except Exception:
+        row["strict_reader"] = "unverified"
+    try:
+        row["affinity_cpus"] = sorted(os.sched_getaffinity(0))
+        groups = [line.split(":", 2) for line in (proc / "self/cgroup").read_text().splitlines()]
+        groups = [parts[2] for parts in groups if parts[:2] == ["0", ""]]
+        mounts = [line.split(" - ", 1) for line in (proc / "self/mountinfo").read_text().splitlines()]
+        mounts = [before.split() for before, after in mounts if after.split()[0] == "cgroup2"]
+        require(len(groups) == len(mounts) == 1, "cpu_diagnostic_layout")
+        def unescape(value):
+            return re.sub(r"\\([0-7]{3})", lambda match: chr(int(match[1], 8)), value)
+        group, mount_root = PurePosixPath(groups[0]), PurePosixPath(unescape(mounts[0][3]))
+        base = Path(unescape(mounts[0][4]))
+        require(group.is_absolute() and ".." not in group.parts and base.is_absolute()
+                and base.resolve() == base, "cpu_diagnostic_layout")
+        # /.. is a namespace view with hidden ancestors; it is read only as a
+        # visible view. Neither these samples nor a complete quota reserve CPU.
+        relative = group.relative_to("/" if str(mount_root) == "/.." else mount_root)
+        path = base / relative
+        row.update(mount_root=str(mount_root), group=str(group), visible_controls=[])
+        while True:
+            require(path.resolve() == path and path.is_relative_to(base), "cpu_diagnostic_layout")
+            values = {"relative_path": str(path.relative_to(base))}
+            for name in ("cpu.max", "cpuset.cpus.effective"):
+                control = path / name
+                require(not control.is_symlink(), "cpu_diagnostic_layout")
+                values[name] = control.read_text().strip() if control.exists() else None
+            row["visible_controls"].append(values)
+            if path == base:
+                break
+            path = path.parent
+    except Exception:
+        row["visible_controls_error"] = "unverified"
+    row["ancestors_unverified"] = not row["hierarchy_complete"]
+    return row
+
+
 def run_checks(run, args, root, report):
     from scripts import real_auth_recovery
 
-    report["capacity"] = component.check_docker_capacity(json.loads(run.docker("info", "--format", "{{json .}}")))
+    info = json.loads(run.docker("info", "--format", "{{json .}}"))
+    report["capacity"] = component.check_docker_capacity(info)
+    report["capacity"]["cpu"] = cpu_diagnostics(info)
     memory = real_auth_recovery.memory_headroom()
     require(memory["effective_available_bytes"] >= MEMORY_MIB * 1024**2, "ai_database_memory_headroom")
     report["capacity"]["memory"] = memory
     context = run.context("ai_gateway", ["ai_gateway"]) / "ai_gateway"
     archive_sha = component.sha256((run.private / "ai_gateway.tar").read_bytes())
-    check_cached_images(run.inspect("image", args.ai_image_id), run.inspect("image", PG_REF), args, archive_sha)
+    check_cached_images(run.inspect("image", args.ai_image_id), run.inspect("image", PG_REF), args, archive_sha, root)
     expected = run.file(run.private / "ai-expected.json", json.dumps({"pins": component.active_service_pins(root, "ai_gateway"),
         "files": {str(p.relative_to(context)): component.sha256(p.read_bytes()) for p in context.rglob("*") if p.is_file()}}).encode())
     payload = run.file(run.private / "ai_database_validation.py", Path(__file__).read_bytes())
@@ -324,18 +430,14 @@ def run_checks(run, args, root, report):
     pg_info = run.inspect("container", pg_name)
     check_isolation(pg_info, run, postgres=True)
     run.owner.containers[-1] = (pg_info["Id"], PG_ID)
-    for _ in range(30):
-        result = run.command(["docker", "exec", pg_name, "pg_isready", "-U", "postgres", "-d", database], timeout=2)
-        if result.returncode == 0:
-            break
-        time.sleep(0.2)
-    else:
-        raise component.ComponentBlocked("postgres_readiness_timeout")
+    report["postgres_runtime_limits"] = check_runtime_limits(run.docker("exec", pg_info["Id"], "sh", "-c",
+        "cat /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory.swap.max /sys/fs/cgroup/cpu.max").strip(), postgres=True)
+    report["database_identity"] = wait_for_database(run, database)
     role_sql = (root / "admin_service/ai_gateway_role.sql").read_text()
     # The reviewed role script sees the already-created temporary role and keeps
     # its grants/revokes/search_path intact. No application DDL is seeded here.
     seed = "SELECT format('CREATE ROLE ai_gw LOGIN PASSWORD %L NOINHERIT', :'role_password') \\gexec\n" + role_sql
-    database_sql(run, database, seed)
+    database_sql(run, database, seed, seed=True)
     initial = json.loads(database_sql(run, database, catalog_sql()))
     check_catalog(initial, initial=True)
     report["initial_database"] = initial
@@ -363,6 +465,10 @@ def run_checks(run, args, root, report):
     state = run.inspect("container", cid)
     observed, complete = payload_result(result.stdout)
     report["ai_result"] = observed
+    if complete:
+        limits = observed.get("runtime_limits") or {}
+        check_runtime_limits(f"{limits.get('memory_max_bytes')}\n{limits.get('memory_swap_max_bytes')}\n"
+                             f"{limits.get('cpu_quota_us')} {limits.get('cpu_period_us')}", postgres=False)
     require(result.returncode == 0 and state["Id"] == cid and state["State"]["Running"] is False and state["State"]["ExitCode"] == 0
             and state["State"]["OOMKilled"] is False and state["RestartCount"] == 0
             and complete and observed.get("application_bytes") == "passed" and shutdown_verdict(observed.get("lifecycle", {})), "ai_runtime_terminal")

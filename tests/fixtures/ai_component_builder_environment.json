@@ -1,0 +1,42 @@
+{
+  "provenance": {
+    "kind": "offline expansion of exact maintained builder output and pinned public OCI config; no Docker execution",
+    "base_config": "ai_gateway/base-image.amd64.config.json",
+    "base_config_sha256": "df18428df8a0f9189c84e7424d214b4c50092af1f9dca5842a00c41c39bda316",
+    "builder": "service_component_validation.derived_recipe(ai_gateway, run_id=e*32, ca=None)",
+    "derived_recipe_sha256": "4cb9c582ec240d47ca7d79c6b487c425a638b9ade7d0bc4d5763edc866dae3d4",
+    "source_bindings": "controlled a*40 / b*40 / c*64; not a historically accepted image identity"
+  },
+  "Config": {
+    "Env": [
+      "PATH=/usr/local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+      "LANG=C.UTF-8",
+      "GPG_KEY=7169605F62C751356D054A26A821E680E5FA6305",
+      "PYTHON_VERSION=3.12.15",
+      "PYTHON_SHA256=c2c4321961fab0fb999d66e0cecf521c2ab3994c7992873ea99e306c1094fd5a",
+      "PIP_INDEX_URL=https://pypi.org/simple",
+      "PIP_EXTRA_INDEX_URL=",
+      "PIP_ONLY_BINARY=:all:",
+      "PIP_RETRIES=0",
+      "PIP_DEFAULT_TIMEOUT=15",
+      "PIP_DISABLE_PIP_VERSION_CHECK=1",
+      "PYTHONUNBUFFERED=1",
+      "PIP_NO_CACHE_DIR=1",
+      "COSTFLOW_IMAGE_SOURCE_COMMIT=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "COSTFLOW_IMAGE_SOURCE_TREE=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "COSTFLOW_IMAGE_SOURCE_ARCHIVE_SHA256=cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    ],
+    "Cmd": [
+      "uvicorn",
+      "ai_gateway.app:app",
+      "--host",
+      "0.0.0.0",
+      "--port",
+      "8080",
+      "--workers",
+      "2"
+    ],
+    "WorkingDir": "/app",
+    "Entrypoint": null
+  }
+}
