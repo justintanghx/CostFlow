@@ -1,0 +1,73 @@
+{
+  "schema": "costflow.full_setup_sourcehash.v1",
+  "base_commit": "a23d39834f7002f24c76428bd51e5a2164114a5e",
+  "base_tree": "785f48e7f2815da08c366081d6db89c29a337668",
+  "files": [
+    {
+      "path": "docs/signing-owner-approval/full-setup-import-20261009/checkpoint.disabled.json",
+      "bytes": 864,
+      "sha256": "5262a8d8ad4931772ef1ebf2452a25d75934a9a9cf6ccde3806344beb047bbe5"
+    },
+    {
+      "path": "installer/CostFlow-Full-Setup.iss",
+      "bytes": 8644,
+      "sha256": "65dafa2754538ed99d52e8038a7d7e73b68d857a1f345af4bfdd2df27875d55a"
+    },
+    {
+      "path": "scripts/Verify-CostFlowWrapperSignature.ps1",
+      "bytes": 8712,
+      "sha256": "130fd911c23d687b790b373cb341b8443c42c937ee6c97ff1b7ca489e8f9abdd"
+    },
+    {
+      "path": "scripts/build_full_setup.py",
+      "bytes": 11598,
+      "sha256": "16b8fd7f2f8198b2bf34aa86ead43ef659fe8f4118257272918385739148fe35"
+    },
+    {
+      "path": "scripts/cloud_full_setup.py",
+      "bytes": 16731,
+      "sha256": "9fe48137a3fce7748c094a4df431b278e40f83756f3adaf1b8a920a04e53a643"
+    },
+    {
+      "path": "scripts/cloud_inno_compiler_lock.json",
+      "bytes": 720,
+      "sha256": "1920ef28f98acf432b5d6d22d18dbc335674e105203d59e51d4ccc48193188ae"
+    },
+    {
+      "path": "scripts/cloud_inno_extract_windows_lock.json",
+      "bytes": 631,
+      "sha256": "949432e942b97473145714ae872df801d179ca847b9a4d6df2323a67c7ff0742"
+    },
+    {
+      "path": "scripts/cloud_velopack_fixture.py",
+      "bytes": 63402,
+      "sha256": "b0f5ea269756a262b6225e9b27e8ea563c7dc88f602e1c7873a5cb03421aadfc"
+    },
+    {
+      "path": "scripts/cloud_wrapper_checkpoint.py",
+      "bytes": 37951,
+      "sha256": "d1425beb04e54929cf59d0a8863ab509a46c600317d5bc10d0e8e10eb0c12823"
+    },
+    {
+      "path": "scripts/read_inno_payload.py",
+      "bytes": 7952,
+      "sha256": "549199efc5e56b74044a0f983baad6b9832fe297038ba7190f16324e01c62e5e"
+    },
+    {
+      "path": "scripts/release_signing_preflight.py",
+      "bytes": 82008,
+      "sha256": "f352e4f4f63dda613600e2e42083a03267c42c5a258543ca26cbe453f5762c31"
+    },
+    {
+      "path": "tests/test_cloud_full_setup.py",
+      "bytes": 21292,
+      "sha256": "3e369d966e5ab0e8ab1a546cf6db053b4ea6f9a6386a0b7f6544666c29b2e1bf"
+    },
+    {
+      "path": "velopack_poc/InstallCert.ps1",
+      "bytes": 2664,
+      "sha256": "162af7974c774d68a3ba84f9e97ddd9a06bdbcadd5c643d075d6a942a5070ae9"
+    }
+  ],
+  "sourcehash": "0dc2796cd74b70c91e1bdb6e8f26be45f9ee3a91cff8490dfc79722fd374567d"
+}

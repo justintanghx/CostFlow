@@ -1,0 +1,402 @@
+"""Inert Full Setup contracts. Native/compiler/extractor doubles are explicit."""
+import copy
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+import pytest
+
+from scripts import cloud_full_setup as full
+from scripts import cloud_wrapper_checkpoint as wrapper
+from scripts import release_signing_preflight as gate
+from tests import test_cloud_wrapper_checkpoint as wrapper_tests
+from tests.test_cloud_wrapper_checkpoint import (
+    document,
+    finish_pack,
+    pe,
+    put,
+    start_setup,
+    start_stub,
+    synthetic_signature,
+)
+
+prepared = wrapper_tests.prepared
+
+@pytest.fixture
+def assembled(prepared, tmp_path, monkeypatch):
+    start_stub(prepared)
+    start_setup(prepared)
+    packages, sealed = finish_pack(prepared)
+    control = tmp_path / "full-control"
+    for name in full.CODE:
+        target = control / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(full.ROOT / name, target)
+    compiler = tmp_path / "compiler"
+    for name in ("ISCC.exe", "ISCmplr.dll", "ISPP.dll", "Default.isl"):
+        put(compiler / name, b"inert fixture compiler distribution " + name.encode())
+    compiler_lock = json.loads((control / full.COMPILER_LOCK).read_text())
+    compiler_lock.update(ready=True, members=gate.inventory_rows(compiler), pending=[])
+    document(control / full.COMPILER_LOCK, compiler_lock)
+    extractor = tmp_path / "extractor/innoextract.exe"
+    put(extractor, b"inert fixture extractor, never executed")
+    extractor_lock = json.loads((control / full.EXTRACTOR_LOCK).read_text())
+    extractor_lock.update(ready=True, windows_qualified=True, binary=wrapper.identity(extractor),
+                          qualified_setup_data_versions=["6.4.0.1 (unicode)"],
+                          members=gate.inventory_rows(extractor.parent), pending=[])
+    document(control / full.EXTRACTOR_LOCK, extractor_lock)
+    ca = put(tmp_path / "fixed-public-root.cer", b"inert public CA fixture, no private certificate")
+    monkeypatch.setitem(gate.SIGNER, "root_sha256", ca["sha256"])
+    monkeypatch.setattr(full, "ROOT", control)
+    monkeypatch.setattr(full.inno, "ROOT", control)
+    monkeypatch.setattr(full, "sys", type("Platform", (), {"platform": "win32"}))
+    monkeypatch.setattr(full.inno, "sys", type("Platform", (), {"platform": "win32"}))
+    for key, value in {"GITHUB_ACTIONS": "true", "RUNNER_OS": "Windows",
+                       "RUNNER_ENVIRONMENT": "github-hosted", "GITHUB_RUN_ATTEMPT": "1"}.items():
+        monkeypatch.setenv(key, value)
+    raw = pe(b"inert Inno envelope, version " + prepared["context"]["version"].encode())
+    unsigned = put(tmp_path / "fixture-unsigned.exe", raw)
+    signed = put(tmp_path / "fixture-signed.exe", synthetic_signature(raw))
+    plan = {"schema": full.SCHEMA, "enabled": True, "assembly_approved": True, "import_approved": True,
+            "signing_allowed": False, "promotion_allowed": False,
+            "source": prepared["plan"]["source"], "version": prepared["context"]["version"],
+            "pack": sealed, "code": {name: gate._sha256(control / name) for name in full.CODE},
+            "inputs": {"ca": ca, "installer": {"path": str(control / full.ISS), **wrapper.identity(control / full.ISS)},
+                       "install_script": {"path": str(control / full.INSTALL_SCRIPT), **wrapper.identity(control / full.INSTALL_SCRIPT)}},
+            "compiler_root": str(compiler), "extractor": {"path": str(extractor), **wrapper.identity(extractor)},
+            "verification_tools": prepared["plan"]["verification_tools"],
+            "target": {"unsigned": {key: unsigned[key] for key in ("bytes", "sha256")},
+                       "signed": signed, "result": {}, "dependency": {}}}
+    plan["target"]["dependency"] = full.dependency(plan)
+    result = {"schema": "costflow.wrapper_signed_result.v1", "source": plan["source"], "role": "full_setup",
+              "unsigned": plan["target"]["unsigned"], "signed": wrapper.identity(Path(signed["path"])),
+              "dependency": plan["target"]["dependency"], "cleanup": wrapper.CLEANUP,
+              "native_codes": wrapper.NATIVE_CODES, "succeeded": True,
+              "release_qualified": False, "promotion_allowed": False}
+    plan["target"]["result"] = document(tmp_path / "full-result.json", result)
+    path = tmp_path / "full-plan.json"
+    document(path, plan)
+    calls = []
+
+    def native(path, role, plan, *, deadline, owned, diagnostics):
+        assert owned is True and deadline == prepared["context"]["_invocation"].deadline
+        wrapper.budget(deadline)
+        diagnostics["tree_cleanup_complete"] = True  # Explicit double, no native proof.
+        calls.append(("native", role))
+        return {"verified": True, "role": role, **wrapper.identity(path)}
+
+    def command(args, work, log, deadline, diagnostics):
+        assert deadline == prepared["context"]["_invocation"].deadline
+        wrapper.budget(deadline)
+        diagnostics["tree_cleanup_complete"] = True
+        calls.append(tuple(args))
+        if Path(args[0]).name == "ISCC.exe":
+            assert f"/dMyAppVersion={plan['version']}" in args
+            destination = Path(next(a.split("=", 1)[1] for a in args if a.startswith("/dOutputDir=")))
+            put(destination / f"CostFlow-Full-Setup-{plan['version']}.exe", raw)
+            reply = "synthetic compile; no binary executed\n"
+        elif "--data-version" in args:
+            reply = "6.4.0.1 (unicode)\n"
+        elif "--list" in args:
+            reply = "".join(f"{p.stat().st_size} tmp/{p.name}\n" for p in sorted((work / "dist_full").iterdir()))
+        else:
+            destination = Path(args[args.index("--output-dir") + 1]) / "tmp"
+            destination.mkdir()
+            for p in (work / "dist_full").iterdir():
+                shutil.copyfile(p, destination / p.name)
+            reply = ""
+        log.write_text(reply)
+        return reply
+
+    monkeypatch.setattr(wrapper, "verify_signature", native)
+    monkeypatch.setattr(full, "command", command)
+    return {"context": prepared["context"], "packages": packages, "sealed": sealed,
+            "plan": plan, "path": path, "calls": calls, "native": native, "command": command,
+            "output": Path(prepared["context"]["output"]) / "full-setup"}
+
+
+def run(value):
+    return full.complete_full_setup(value["context"], value["packages"], value["sealed"],
+                                    value["path"], gate._sha256(value["path"]))
+
+
+def test_full_setup_orders_inner_compile_readback_outer_and_keeps_authority_false(assembled):
+    value = run(assembled)
+    assert value["succeeded"] is True and value["temporary_cleanup_complete"] is True
+    assert all(value[key] is False for key in full.FLAGS)
+    assert value["full_setup_signature_import_verified"] is True
+    assert [c for c in assembled["calls"] if c[0] == "native"] == [
+        ("native", "setup"), ("native", "full_setup"), ("native", "full_setup")]
+    assert len([c for c in assembled["calls"] if c[0] != "native"]) == 10
+    assert assembled["calls"][0] == ("native", "setup")
+    assert Path(assembled["calls"][1][0]).name == "ISCC.exe"
+    assert not any(p.name.startswith("inno-owned-") for p in assembled["output"].iterdir())
+    proof = value["readback"]
+    assert proof["extraction"]["file_count"] == 3
+    assert proof["nested"]["inno_payload"]["embedded_files_match"] is True
+    assert proof["nested"]["pack_readback"]["invocation"] == value["invocation"]
+    with pytest.raises(gate.PreparationError, match="REPLAY"):
+        run(assembled)
+
+
+@pytest.mark.parametrize("change", ["disabled", "assembly", "import", "integer", "signing", "promotion",
+                                   "source", "version", "pack", "code", "extra_target", "dependency",
+                                   "ca", "script", "verifier", "compiler", "extractor"])
+def test_binding_and_pending_tools_reject_before_output(assembled, change):
+    plan = copy.deepcopy(assembled["plan"])
+    if change in {"disabled", "assembly", "import"}:
+        plan[{"disabled": "enabled", "assembly": "assembly_approved", "import": "import_approved"}[change]] = False
+    elif change == "integer":
+        plan["enabled"] = 1
+    elif change in {"signing", "promotion"}:
+        plan[change + "_allowed"] = True
+    elif change == "source":
+        plan["source"]["commit"] = "9" * 40
+    elif change == "version":
+        plan["version"] = "0.0.3"
+    elif change == "pack":
+        plan["pack"]["invocation"] = "copied-old-run"
+    elif change == "code":
+        plan["code"][full.ISS] = "0" * 64
+    elif change == "extra_target":
+        plan["target"]["other.exe"] = {}
+    elif change == "dependency":
+        plan["target"]["dependency"]["sha256"] = "0" * 64
+    elif change in {"ca", "script"}:
+        name = "ca" if change == "ca" else "install_script"
+        plan["inputs"][name] = put(assembled["path"].parent / "replacement.txt", b"wrong input")
+    elif change == "verifier":
+        plan["verification_tools"]["signtool"] = put(assembled["path"].parent / "wrong-tool.exe", b"wrong")
+    elif change == "compiler":
+        put(Path(plan["compiler_root"]) / "extra.dll", b"unlocked compiler dependency")
+    else:
+        put(Path(plan["extractor"]["path"]).parent / "extra.dll", b"unlocked extractor dependency")
+    document(assembled["path"], plan)
+    with pytest.raises((gate.PreparationError, full.inno.ExtractionError)):
+        run(assembled)
+    assert not assembled["output"].exists() and not assembled["calls"]
+
+
+@pytest.mark.parametrize("change", ["result_source", "result_dependency", "cleanup", "native", "native_final",
+                                   "unsigned", "pe_body", "nested", "extra", "deadline", "staged_script"])
+def test_failures_preserve_diagnostics_and_never_accept_signed_output(assembled, monkeypatch, change):
+    plan = assembled["plan"]
+    if change in {"result_source", "result_dependency", "cleanup"}:
+        path = Path(plan["target"]["result"]["path"])
+        value = json.loads(path.read_text())
+        if change == "cleanup":
+            value["cleanup"]["certificate_absent"] = False
+        elif change == "result_source":
+            value["source"]["tree"] = "9" * 40
+        else:
+            value["dependency"]["sha256"] = "0" * 64
+        plan["target"]["result"] = document(path, value)
+        document(assembled["path"], plan)
+    if change == "pe_body":
+        path = Path(plan["target"]["signed"]["path"])
+        raw = bytearray(path.read_bytes())
+        raw[512] ^= 1
+        path.write_bytes(raw)
+        # Rebind both public descriptors before intake. Their consistency still
+        # cannot authorize replacement of the compiled unsigned PE's resources.
+        plan["target"]["signed"] = {"path": str(path), **wrapper.identity(path)}
+        result_path = Path(plan["target"]["result"]["path"])
+        value = json.loads(result_path.read_text())
+        value["signed"] = wrapper.identity(path)
+        plan["target"]["result"] = document(result_path, value)
+        document(assembled["path"], plan)
+    native_count = 0
+
+    def native(*args, **kwargs):
+        nonlocal native_count
+        native_count += 1
+        if (change == "native" and native_count == 2) or (change == "native_final" and native_count == 3):
+            gate._require(False, "Synthetic native rejection", "NATIVE_TEST_REJECTED")
+        return assembled["native"](*args, **kwargs)
+
+    def command(args, work, log, deadline, diagnostics):
+        value = assembled["command"](args, work, log, deadline, diagnostics)
+        if Path(args[0]).name == "ISCC.exe":
+            if change == "deadline":
+                assembled["context"]["_invocation"].deadline = time.monotonic() - 1
+            elif change in {"unsigned", "staged_script"}:
+                target = (next((work / "compiled").iterdir()) if change == "unsigned"
+                          else work / "dist_full/InstallCert.ps1")
+                target.write_bytes(target.read_bytes() + b"tampered")
+        if "--extract" in args and change in {"nested", "extra"}:
+            destination = Path(args[args.index("--output-dir") + 1])
+            if change == "nested":
+                (destination / "tmp/CostFlow-Setup.exe").write_bytes(b"old unsigned or other-source Setup")
+            else:
+                (destination / "unapproved.exe").write_bytes(b"extra target")
+        return value
+
+    monkeypatch.setattr(wrapper, "verify_signature", native)
+    monkeypatch.setattr(full, "command", command)
+    with pytest.raises((gate.PreparationError, full.inno.ExtractionError)):
+        run(assembled)
+    output = assembled["output"]
+    diagnostics = json.loads((output / "diagnostics.json").read_text())
+    assert diagnostics["succeeded"] is False and diagnostics["failure_code"]
+    assert not list((output / "signed").glob("*.exe"))
+    assert diagnostics["temporary_cleanup_complete"] is (change != "extra")
+    assert assembled["context"]["_invocation"].cancelled is True
+    if change == "pe_body":
+        assert diagnostics["failure_code"] == "WRAPPER_PE_CONTENT_DIFFER"
+
+
+def test_public_pack_receipt_cannot_restore_protected_controller(assembled):
+    context = {key: value for key, value in assembled["context"].items() if key != "_invocation"}
+    with pytest.raises(gate.PreparationError, match="INVOCATION_REQUIRED"):
+        full.complete_full_setup(context, assembled["packages"], assembled["sealed"],
+                                 assembled["path"], gate._sha256(assembled["path"]))
+    assert not assembled["output"].exists()
+
+
+@pytest.mark.parametrize("change", ["unfinished", "inner_setup", "committed_disabled", "compiler_pending", "extractor_pending"])
+def test_order_and_actual_disabled_contract_block_before_any_tool(assembled, change):
+    plan = copy.deepcopy(assembled["plan"])
+    if change == "unfinished":
+        assembled["context"]["_invocation"].completed = False
+    elif change == "inner_setup":
+        (assembled["packages"] / wrapper.SETUP).write_bytes(b"other or unsigned Setup")
+    elif change == "committed_disabled":
+        root = Path(__file__).resolve().parents[1]
+        document(assembled["path"], json.loads((root /
+            "docs/signing-owner-approval/full-setup-import-20261009/checkpoint.disabled.json").read_text()))
+    else:
+        name = full.COMPILER_LOCK if change == "compiler_pending" else full.EXTRACTOR_LOCK
+        lock_path = full.ROOT / name
+        lock = json.loads(lock_path.read_text())
+        lock["ready"] = False
+        document(lock_path, lock)
+        plan["code"][name] = gate._sha256(lock_path)
+        plan["target"]["dependency"] = full.dependency(plan)
+        document(assembled["path"], plan)
+    with pytest.raises(gate.PreparationError):
+        run(assembled)
+    assert not assembled["output"].exists() and not assembled["calls"]
+
+
+def test_full_native_request_binds_version_and_owns_public_transport(assembled, monkeypatch):
+    from scripts import cloud_windows_signature
+
+    monkeypatch.setattr(cloud_windows_signature, "_cms_payload", lambda _: b"inert CMS request fixture")
+    monkeypatch.setattr(wrapper, "sys", type("Platform", (), {"platform": "win32"}))
+    seen = []
+
+    def owner(args, cwd, env, outgoing, timeout, *, diagnostics, stdin_path):
+        request = json.loads(stdin_path.read_text())
+        seen.append((request, stdin_path))
+        assert args[-1] == str(wrapper.ROOT / wrapper.VERIFIER)
+        diagnostics["tree_cleanup_complete"] = True
+        outgoing.write(json.dumps({"verified": True, "role": request["role"], "bytes": request["bytes"],
+            "sha256": request["sha256"], "signer_thumbprint": gate.SIGNER["thumbprint"]}).encode())
+        return 0
+
+    monkeypatch.setattr(wrapper, "owned_command", owner)
+    # Invoke the retained real Python verifier with an explicit native double.
+    path = Path(assembled["plan"]["target"]["signed"]["path"])
+    diagnostics = {}
+    wrapper_tests.NATIVE_VERIFIER(path, "full_setup", assembled["plan"],
+        deadline=assembled["context"]["_invocation"].deadline, owned=True, diagnostics=diagnostics)
+    assert seen[0][0]["version"] == assembled["plan"]["version"]
+    assert not seen[0][1].exists() and diagnostics["tree_cleanup_complete"] is True
+
+
+def test_committed_tool_locks_cannot_be_replaced_with_guessed_versions():
+    root = Path(__file__).resolve().parents[1]
+    compiler = json.loads((root / full.COMPILER_LOCK).read_text())
+    extractor = json.loads((root / full.EXTRACTOR_LOCK).read_text())
+    assert compiler["ready"] is False and compiler["members"] is None
+    assert compiler["source"]["sha256"] == "a360db165cfb1d42d195b020700181e7eaf5db45c1249a24edb51c3c33e9d659"
+    assert extractor["ready"] is extractor["windows_qualified"] is False
+    assert extractor["binary"] is None and extractor["qualified_setup_data_versions"] == []
+
+
+@pytest.mark.parametrize("change", ["disabled", "missing_sha", "missing_wrapper"])
+def test_optional_full_pack_entry_blocks_before_tool_discovery(prepared, tmp_path, monkeypatch, change):
+    packer = wrapper_tests.packer
+    monkeypatch.setattr(packer, "sys", type("Platform", (), {"platform": "win32"}))
+    for key, value in {"GITHUB_ACTIONS": "true", "RUNNER_OS": "Windows", "RUNNER_ENVIRONMENT": "github-hosted",
+                       "GITHUB_RUN_ATTEMPT": "1", "RUNNER_TEMP": str(tmp_path)}.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.setattr(packer.shutil, "which", lambda _: pytest.fail("disabled Full Setup reached discovery"))
+    root = Path(__file__).resolve().parents[1]
+    path = root / "docs/signing-owner-approval/full-setup-import-20261009/checkpoint.disabled.json"
+    arguments = {"full_setup_checkpoint": path}
+    if change != "missing_sha":
+        arguments["full_setup_checkpoint_sha256"] = gate._sha256(path)
+    if change != "missing_wrapper":
+        arguments.update(wrapper_checkpoint=prepared["plan_path"],
+                         wrapper_checkpoint_sha256=gate._sha256(prepared["plan_path"]))
+    output = tmp_path / "full-disabled-entry"
+    with pytest.raises(gate.PreparationError):
+        packer.pack_verified_payload(prepared["payload"], prepared["context"]["version"], output,
+                                     prepared["context"]["inventory"], **arguments)
+    assert not output.exists()
+
+
+def test_optional_full_pack_entry_passes_live_controller_after_sealing(prepared, tmp_path, monkeypatch):
+    packer = wrapper_tests.packer
+    original = packer.pack_verified_payload
+    calls, replies = [], []
+    path = tmp_path / "inert-full-plan.json"
+    document(path, {"test_double": "public inert plan; never an approval"})
+
+    def preflight(candidate, sha):
+        assert candidate == path and sha == gate._sha256(path)
+        calls.append("preflight")
+
+    def complete(context, packages, sealed, candidate, sha):
+        assert wrapper.invocation(context).completed is True
+        assert sealed == wrapper.finish(context, packages)
+        assert candidate == path and sha == gate._sha256(path)
+        calls.append("complete")
+        return {"synthetic_full_interface_only": True, **full.FLAGS}
+
+    def entry(*args, **kwargs):
+        reply = original(*args, **kwargs, full_setup_checkpoint=path,
+                         full_setup_checkpoint_sha256=gate._sha256(path))
+        replies.append(reply)
+        return reply
+
+    monkeypatch.setattr(full, "read_plan", preflight)
+    monkeypatch.setattr(full, "complete_full_setup", complete)
+    monkeypatch.setattr(packer, "pack_verified_payload", entry)
+    # Reuse the retained single-pack fixture and its assertions without rerunning
+    # a suite or duplicating the Velopack fixture construction.
+    wrapper_tests.test_existing_pack_entry_uses_one_official_pack_and_returns_bound_wrapper_readback(
+        prepared, monkeypatch, tmp_path)
+    assert calls == ["preflight", "complete"]
+    assert replies[0]["full_setup_import"]["synthetic_full_interface_only"] is True
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Linux inert stdin transport interface only")
+def test_native_public_request_transport_uses_existing_owned_command(tmp_path):
+    incoming = tmp_path / "public-request.json"
+    incoming.write_bytes(b'{"public":"fixture"}')
+    diagnostics = {}
+    with tempfile.TemporaryFile() as stream:
+        assert wrapper.owned_command([sys.executable, "-I", "-c",
+                                      "import sys; sys.stdout.buffer.write(sys.stdin.buffer.read())"],
+                                     tmp_path, {}, stream, 3, diagnostics=diagnostics,
+                                     stdin_path=incoming) == 0
+        stream.seek(0)
+        assert stream.read() == incoming.read_bytes()
+    assert diagnostics["tree_cleanup_complete"] is True
+
+
+def test_owned_request_transport_failure_retains_cleanup_proof(tmp_path):
+    incoming = tmp_path / "public-request.json"
+    incoming.write_bytes(b"public only")
+    diagnostics = {}
+    with tempfile.TemporaryFile() as stream, pytest.raises(subprocess.TimeoutExpired):
+        wrapper.owned_command([sys.executable, "-I", "-c", "import time; time.sleep(3)"],
+                              tmp_path, {}, stream, .1, diagnostics=diagnostics, stdin_path=incoming)
+    assert diagnostics["tree_cleanup_complete"] is True

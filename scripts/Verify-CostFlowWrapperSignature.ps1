@@ -68,6 +68,16 @@ try {
     if ($request.role -cnotin @('stub','setup','full_setup') -or
         (Get-Item -LiteralPath $request.file).Length -ne $request.bytes -or
         (Hash-File $request.file) -cne $request.sha256) { throw 'binding' }
+    if ($request.role -ceq 'full_setup') {
+        if ($request.version -cnotmatch '^[0-9]+\.[0-9]+\.[0-9]+(?:-rc\.[1-9][0-9]*)?$') { throw 'version' }
+        $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($request.file)
+        $numeric = $request.version.Split('-')[0] + '.0'
+        $fileNumeric = "$($info.FileMajorPart).$($info.FileMinorPart).$($info.FileBuildPart).$($info.FilePrivatePart)"
+        $productNumeric = "$($info.ProductMajorPart).$($info.ProductMinorPart).$($info.ProductBuildPart).$($info.ProductPrivatePart)"
+        if ($info.FileVersion -cne $request.version -or $info.ProductVersion -cne $request.version -or
+            $fileNumeric -cne $numeric -or $productNumeric -cne $numeric -or
+            $info.ProductName -cne 'CostFlow') { throw 'version' }
+    }
     $process = [Diagnostics.Process]::new()
     try {
         $process.StartInfo.FileName = $request.signtool

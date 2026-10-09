@@ -1,0 +1,29 @@
+{
+  "schema": "costflow.full_setup_import.v1",
+  "enabled": false,
+  "assembly_approved": false,
+  "import_approved": false,
+  "signing_allowed": false,
+  "promotion_allowed": false,
+  "source": {},
+  "version": "",
+  "pack": {},
+  "code": {},
+  "inputs": {
+    "ca": {"path": "", "bytes": 0, "sha256": ""},
+    "install_script": {"path": "", "bytes": 0, "sha256": ""},
+    "installer": {"path": "", "bytes": 0, "sha256": ""}
+  },
+  "compiler_root": "",
+  "extractor": {"path": "", "bytes": 0, "sha256": ""},
+  "verification_tools": {
+    "pwsh": {"path": "", "bytes": 0, "sha256": ""},
+    "signtool": {"path": "", "bytes": 0, "sha256": ""}
+  },
+  "target": {
+    "unsigned": {"bytes": 0, "sha256": ""},
+    "signed": {"path": "", "bytes": 0, "sha256": ""},
+    "result": {"path": "", "bytes": 0, "sha256": ""},
+    "dependency": {"bytes": 0, "sha256": ""}
+  }
+}

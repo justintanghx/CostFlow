@@ -1,0 +1,1142 @@
+diff --git a/docs/signing-owner-approval/full-setup-import-20261009/checkpoint.disabled.json b/docs/signing-owner-approval/full-setup-import-20261009/checkpoint.disabled.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..8deb5d8242dad2c0399519314bfd31fc95318737
+--- /dev/null
++++ b/docs/signing-owner-approval/full-setup-import-20261009/checkpoint.disabled.json
+@@ -0,0 +1,29 @@
++{
++  "schema": "costflow.full_setup_import.v1",
++  "enabled": false,
++  "assembly_approved": false,
++  "import_approved": false,
++  "signing_allowed": false,
++  "promotion_allowed": false,
++  "source": {},
++  "version": "",
++  "pack": {},
++  "code": {},
++  "inputs": {
++    "ca": {"path": "", "bytes": 0, "sha256": ""},
++    "install_script": {"path": "", "bytes": 0, "sha256": ""},
++    "installer": {"path": "", "bytes": 0, "sha256": ""}
++  },
++  "compiler_root": "",
++  "extractor": {"path": "", "bytes": 0, "sha256": ""},
++  "verification_tools": {
++    "pwsh": {"path": "", "bytes": 0, "sha256": ""},
++    "signtool": {"path": "", "bytes": 0, "sha256": ""}
++  },
++  "target": {
++    "unsigned": {"bytes": 0, "sha256": ""},
++    "signed": {"path": "", "bytes": 0, "sha256": ""},
++    "result": {"path": "", "bytes": 0, "sha256": ""},
++    "dependency": {"bytes": 0, "sha256": ""}
++  }
++}
+diff --git a/scripts/Verify-CostFlowWrapperSignature.ps1 b/scripts/Verify-CostFlowWrapperSignature.ps1
+index 5227a132c73afdc08436f7cae99e57b4ba1e2a55..f308dee6f133413039e027f488199dc4eb4cafc4 100644
+--- a/scripts/Verify-CostFlowWrapperSignature.ps1
++++ b/scripts/Verify-CostFlowWrapperSignature.ps1
+@@ -68,6 +68,16 @@ try {
+     if ($request.role -cnotin @('stub','setup','full_setup') -or
+         (Get-Item -LiteralPath $request.file).Length -ne $request.bytes -or
+         (Hash-File $request.file) -cne $request.sha256) { throw 'binding' }
++    if ($request.role -ceq 'full_setup') {
++        if ($request.version -cnotmatch '^[0-9]+\.[0-9]+\.[0-9]+(?:-rc\.[1-9][0-9]*)?$') { throw 'version' }
++        $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($request.file)
++        $numeric = $request.version.Split('-')[0] + '.0'
++        $fileNumeric = "$($info.FileMajorPart).$($info.FileMinorPart).$($info.FileBuildPart).$($info.FilePrivatePart)"
++        $productNumeric = "$($info.ProductMajorPart).$($info.ProductMinorPart).$($info.ProductBuildPart).$($info.ProductPrivatePart)"
++        if ($info.FileVersion -cne $request.version -or $info.ProductVersion -cne $request.version -or
++            $fileNumeric -cne $numeric -or $productNumeric -cne $numeric -or
++            $info.ProductName -cne 'CostFlow') { throw 'version' }
++    }
+     $process = [Diagnostics.Process]::new()
+     try {
+         $process.StartInfo.FileName = $request.signtool
+diff --git a/scripts/build_full_setup.py b/scripts/build_full_setup.py
+index bc0f402b7ad6be9606413ea6c8feb333de140053..e0bf061b93d2658d2b618dab8c11f0cc5c18059a 100644
+--- a/scripts/build_full_setup.py
++++ b/scripts/build_full_setup.py
+@@ -8,6 +8,7 @@ import re
+ import shutil
+ import subprocess
+ import sys
++from pathlib import Path
+ 
+ ISCC_CANDIDATES = [
+     os.path.expandvars(r"%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe"),
+@@ -42,6 +43,30 @@ def find_signtool() -> str | None:
+     return None
+ 
+ 
++def stage_public_inputs(staging: Path, installer: Path, setup: Path, ca: Path,
++                        install_script: Path | None) -> Path:
++    """Shared three-file layout; the controlled caller supplies a fresh root."""
++    installer_dir, dist = staging / "installer", staging / "dist_full"
++    installer_dir.mkdir(exist_ok=True)
++    dist.mkdir(exist_ok=True)
++    staged = installer_dir / installer.name
++    shutil.copy2(installer, staged)
++    for source, name in ((setup, "CostFlow-Setup.exe"), (ca, "costflow_ca.cer"),
++                         (install_script, "InstallCert.ps1")):
++        if source is not None:
++            shutil.copy2(source, dist / name)
++    return staged
++
++
++def compiler_arguments(iscc, version, output, installer):
++    """One version mapping for the legacy builder and disabled cloud import."""
++    if re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-rc\.[1-9][0-9]*)?", version) is None:
++        raise ValueError("Explicit numeric release or rc candidate version required")
++    return [str(iscc), f"/dMyAppVersion={version}",
++            f"/dMyAppNumericVersion={version.split('-')[0]}",
++            f"/dOutputDir={Path(output).absolute()}", str(installer)]
++
++
+ def main(argv: list[str]) -> int:
+     ap = argparse.ArgumentParser(description="构建 CostFlow Full Setup 引导器")
+     ap.add_argument("version", help="发布版本号 (e.g., 2.1.12)")
+@@ -114,32 +139,27 @@ def main(argv: list[str]) -> int:
+     if not os.path.isfile(installer_iss):
+         print(f"[ERROR] Inno Setup 配置找不到: {installer_iss}")
+         return 2
+-    if args.staging_dir:
+-        staging_root = os.path.abspath(args.staging_dir)
+-        staged_installer_dir = os.path.join(staging_root, "installer")
+-        os.makedirs(staged_installer_dir, exist_ok=True)
+-        staged_installer_iss = os.path.join(
+-            staged_installer_dir,
+-            os.path.basename(installer_iss),
+-        )
+-        shutil.copy2(installer_iss, staged_installer_iss)
+-        installer_iss = staged_installer_iss
+-        dist_full = os.path.join(staging_root, "dist_full")
+-    else:
+-        dist_full = os.path.abspath("dist_full")
+-    os.makedirs(dist_full, exist_ok=True)
+     # ============================================================================
+     # Step 2: 拷其它素材到 dist_full/
+     # ============================================================================
+     print("[2/3] 拷素材到 dist_full/")
+-    shutil.copy2(args.velopack_setup, os.path.join(dist_full, "CostFlow-Setup.exe"))
+-    shutil.copy2(args.ca_cer, os.path.join(dist_full, "costflow_ca.cer"))
+     install_cert_src = os.path.join(
+         os.path.dirname(__file__), "..", "velopack_poc", "InstallCert.ps1"
+     )
+-    if os.path.isfile(install_cert_src):
+-        shutil.copy2(install_cert_src, os.path.join(dist_full, "InstallCert.ps1"))
++    install_cert = Path(install_cert_src) if os.path.isfile(install_cert_src) else None
++    if args.staging_dir:
++        staging_root = Path(args.staging_dir).absolute()
++        staging_root.mkdir(parents=True, exist_ok=True)
++        installer_iss = str(stage_public_inputs(staging_root, Path(installer_iss),
++                            Path(args.velopack_setup), Path(args.ca_cer), install_cert))
+     else:
++        dist_full = Path("dist_full").absolute()
++        dist_full.mkdir(exist_ok=True)
++        shutil.copy2(args.velopack_setup, dist_full / "CostFlow-Setup.exe")
++        shutil.copy2(args.ca_cer, dist_full / "costflow_ca.cer")
++        if install_cert is not None:
++            shutil.copy2(install_cert, dist_full / "InstallCert.ps1")
++    if install_cert is None:
+         print(f"[WARN] InstallCert.ps1 没找到: {install_cert_src}")
+ 
+     # ============================================================================
+@@ -148,13 +168,7 @@ def main(argv: list[str]) -> int:
+     print(f"[3/3] ISCC 编译 {installer_iss}")
+     output_dir = os.path.abspath(args.output_dir)
+     os.makedirs(output_dir, exist_ok=True)
+-    iscc_args = [
+-        iscc_path,
+-        f"/dMyAppVersion={args.version}",
+-        f"/dMyAppNumericVersion={args.version.split('-')[0]}",
+-        f"/dOutputDir={output_dir}",
+-        installer_iss,
+-    ]
++    iscc_args = compiler_arguments(iscc_path, args.version, output_dir, installer_iss)
+     # ★不再用 ISCC 内联 /Ssigntool(需 .iss SignTool= 指令配合 + 易静默失败), 改为构建后 signtool 直接补签。
+     print("  $", " ".join(iscc_args))
+     rc = subprocess.call(iscc_args)
+diff --git a/scripts/cloud_full_setup.py b/scripts/cloud_full_setup.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..aeb4827563961e0bd0cf31dc15e20aea9bf8bdc8
+--- /dev/null
++++ b/scripts/cloud_full_setup.py
+@@ -0,0 +1,299 @@
++"""Disabled Full Setup assembly and exact public signed-byte import.
++
++Callable only from the live, completed wrapper packing controller. No signing,
++certificate import, installer execution, CLI or workflow activation is provided.
++The repository's pending Windows tool locks reject execution before output.
++"""
++from __future__ import annotations
++
++import hashlib
++import json
++import os
++import shutil
++import sys
++import tempfile
++from pathlib import Path
++
++from scripts import build_full_setup as builder
++from scripts import cloud_wrapper_checkpoint as wrapper
++from scripts import read_inno_payload as inno
++from scripts import release_signing_preflight as gate
++
++ROOT = Path(__file__).resolve().parents[1]
++SCHEMA = "costflow.full_setup_import.v1"
++COMPILER_LOCK = "scripts/cloud_inno_compiler_lock.json"
++EXTRACTOR_LOCK = "scripts/cloud_inno_extract_windows_lock.json"
++ISS = "installer/CostFlow-Full-Setup.iss"
++INSTALL_SCRIPT = "velopack_poc/InstallCert.ps1"
++CODE = ("scripts/cloud_full_setup.py", "scripts/build_full_setup.py",
++        "scripts/read_inno_payload.py", "scripts/release_signing_preflight.py", "scripts/cloud_velopack_fixture.py",
++        wrapper.MODULE, wrapper.VERIFIER, COMPILER_LOCK, EXTRACTOR_LOCK, ISS, INSTALL_SCRIPT)
++FLAGS = {"signing_performed": False, "private_key_used": False,
++         "installer_executed": False, "trust_store_changed": False,
++         "release_qualified": False, "full_setup_qualified": False, "promotion_allowed": False}
++
++
++def require(condition, code):
++    gate._require(condition, "Full Setup rejected: " + code, "FULL_SETUP_" + code)
++
++
++def dependency(plan):
++    """Bind the outer result to this source/version/pack invocation and inputs."""
++    value = {key: plan[key] for key in ("source", "version", "pack", "code", "inputs",
++                                        "compiler_root", "extractor", "verification_tools")}
++    value["unsigned"] = plan["target"]["unsigned"]
++    raw = json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
++    return {"bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest()}
++
++
++def tools(plan):
++    compiler = json.loads((ROOT / COMPILER_LOCK).read_text())
++    extractor = json.loads((ROOT / EXTRACTOR_LOCK).read_text())
++    require(compiler.get("ready") is True and compiler.get("members")
++            and compiler.get("schema") == "costflow.inno_compiler_tool.v1"
++            and compiler.get("platform") == "windows-x86_64"
++            and compiler.get("version") == "6.4.0"
++            and compiler.get("signing_allowed") is False
++            and compiler.get("installer_execution_allowed") is False, "COMPILER_PIN_PENDING")
++    root = Path(plan["compiler_root"])
++    require(root.is_absolute() and ".." not in root.parts and root.is_dir()
++            and not any(p.is_symlink() or p.is_junction() for p in (root, *root.parents)),
++            "COMPILER_ROOT")
++    expected = inno.known_inventory(compiler["members"])
++    require({"ISCC.exe", "ISCmplr.dll", "ISPP.dll", "Default.isl"} <= set(expected),
++            "COMPILER_DISTRIBUTION")
++    require(inno.extracted_inventory(root) == expected, "COMPILER_DRIFT")
++    require(extractor.get("ready") is True and extractor.get("windows_qualified") is True
++            and extractor.get("schema") == "costflow.inno_extract_tool.v1"
++            and extractor.get("platform") == "windows-x86_64"
++            and extractor.get("unknown_versions_refused") is True
++            and extractor.get("installer_execution_allowed") is False
++            and extractor.get("qualified_setup_data_versions") == ["6.4.0.1 (unicode)"],
++            "EXTRACTOR_PIN_PENDING")
++    executable = wrapper.bound(plan["extractor"])
++    require(wrapper.identity(executable) == extractor["binary"], "EXTRACTOR_DRIFT")
++    # A reviewed Windows distribution must pin every adjacent dependency too.
++    require(extractor.get("members") and
++            inno.extracted_inventory(executable.parent) == inno.known_inventory(extractor["members"]),
++            "EXTRACTOR_DISTRIBUTION")
++    return root / "ISCC.exe", executable, extractor
++
++
++def read_plan(path, sha256):
++    """Static gate also used before any optional pack/tool/output side effect."""
++    plan = gate._json(Path(path), sha256)
++    require(set(plan) == {"schema", "enabled", "assembly_approved", "import_approved",
++                          "signing_allowed", "promotion_allowed", "source", "version", "pack",
++                          "code", "inputs", "compiler_root", "extractor", "verification_tools", "target"}
++            and plan["schema"] == SCHEMA, "PLAN_SCHEMA")
++    require(plan["enabled"] is True and plan["assembly_approved"] is True
++            and plan["import_approved"] is True, "DISABLED")
++    require(plan["signing_allowed"] is False and plan["promotion_allowed"] is False, "AUTHORITY")
++    builder.compiler_arguments("not-executed", plan["version"], ROOT, ROOT / ISS)
++    require(set(plan["code"]) == set(CODE), "CODE_PINS")
++    for name, digest in plan["code"].items():
++        require(gate._hex(digest) and gate._sha256(ROOT / name) == digest, "CODE_DRIFT")
++    require(set(plan["inputs"]) == {"ca", "install_script", "installer"}, "INPUT_SCOPE")
++    inputs = {name: wrapper.bound(row) for name, row in plan["inputs"].items()}
++    require(inputs["installer"] == ROOT / ISS and inputs["install_script"] == ROOT / INSTALL_SCRIPT,
++            "INPUT_SOURCE")
++    require(plan["inputs"]["ca"]["sha256"] == gate.SIGNER["root_sha256"], "CA_BINDING")
++    require(set(plan["verification_tools"]) == {"pwsh", "signtool"}, "VERIFIER_SCOPE")
++    for row in plan["verification_tools"].values():
++        wrapper.bound(row)
++    require(isinstance(plan["target"], dict) and set(plan["target"]) == {"unsigned", "signed", "result", "dependency"},
++            "TARGET_SCOPE")
++    wrapper.content(plan["target"]["unsigned"])
++    require(plan["target"]["dependency"] == dependency(plan), "DEPENDENCY")
++    wrapper.bound(plan["target"]["signed"])
++    wrapper.bound(plan["target"]["result"])
++    tools(plan)
++    return plan, inputs
++
++
++def load_plan(path, sha256, context, packages, sealed_pack):
++    state = wrapper.invocation(context)
++    wrapper.budget(state.deadline)
++    current = wrapper.finish(context, packages)
++    require(gate._same(current, sealed_pack), "STALE_PACK")
++    plan, inputs = read_plan(path, sha256)
++    require(gate._same(plan["source"], context["plan_value"]["source"]), "SOURCE")
++    require(plan["version"] == context["version"]
++            and plan["source"]["release_version"] == context["version"], "VERSION")
++    require(gate._same(plan["pack"], current), "PACK_BINDING")
++    require(gate._same(plan["verification_tools"], context["plan_value"]["verification_tools"]),
++            "VERIFIER_BINDING")
++    return plan, inputs
++
++
++def command(args, work, log, deadline, diagnostics):
++    """Use the retained process-tree owner and shared deadline, never a shell."""
++    from scripts.cloud_velopack_fixture import child_environment
++
++    with log.open("xb") as stream:
++        code = wrapper.owned_command(args, work, child_environment(os.environ), stream,
++                                     wrapper.budget(deadline, 120), diagnostics=diagnostics)
++    require(code == 0, "TOOL_EXIT")
++    require(log.stat().st_size <= inno.MAX_LOG, "TOOL_LOG_CAP")
++    wrapper.budget(deadline)
++    return log.read_text(encoding="utf-8", errors="strict")
++
++
++def cleanup(work, filename, output, succeeded):
++    """Delete only this invocation's literal known temporary files, with manifest."""
++    expected = {"installer/CostFlow-Full-Setup.iss", "dist_full/CostFlow-Setup.exe",
++                "dist_full/costflow_ca.cer", "dist_full/InstallCert.ps1", "compiled/" + filename}
++    for phase in ("unsigned-readback", "signed-readback", "final-readback"):
++        expected.update(phase + "/tmp/" + name for name in
++                        ("CostFlow-Setup.exe", "costflow_ca.cer", "InstallCert.ps1"))
++    directories = {"installer", "dist_full", "compiled", "unsigned-readback", "unsigned-readback/tmp",
++                   "signed-readback", "signed-readback/tmp", "final-readback", "final-readback/tmp"}
++    paths = list(work.rglob("*"))
++    require(not any(p.is_symlink() or p.is_junction() for p in (work, *paths)), "CLEANUP_LINK")
++    require(all(p.relative_to(work).as_posix() in (directories if p.is_dir() else expected)
++                for p in paths), "CLEANUP_SCOPE")
++    rows = [{"path": str(p), **wrapper.identity(p)} for p in paths if p.is_file()]
++    candidate = output / "signed" / filename
++    if not succeeded and candidate.exists():
++        rows.append({"path": str(candidate), **wrapper.identity(candidate)})
++    wrapper.write_json(output / "cleanup-manifest.json", {"files": rows, "owned_root": str(work)})
++    for row in rows:
++        path = wrapper.bound(row)
++        path.unlink()
++    for path in sorted((p for p in paths if p.is_dir()), key=lambda p: len(p.parts), reverse=True):
++        path.rmdir()
++    work.rmdir()
++    require(not work.exists() and (succeeded or not candidate.exists()), "CLEANUP_INCOMPLETE")
++
++
++def complete_full_setup(context, packages, sealed_pack, plan_path, plan_sha256):
++    """Continue a live signed inner pack, build unsigned outer, import exact signed outer.
++
++    There is one target, one fresh output and no restoration from JSON receipts.
++    Native signature verification is compulsory before and after publication.
++    Tool pins are checked before creating output and again at every readback.
++    """
++    packages = Path(packages)
++    plan, inputs = load_plan(plan_path, plan_sha256, context, packages, sealed_pack)
++    require(sys.platform == "win32" and os.environ.get("GITHUB_ACTIONS") == "true"
++            and os.environ.get("RUNNER_OS") == "Windows"
++            and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted"
++            and os.environ.get("GITHUB_RUN_ATTEMPT") == "1", "HOST")
++    state = wrapper.invocation(context)
++    deadline = state.deadline  # Never renew the completed pack's budget.
++    output = Path(state.output) / "full-setup"
++    require(not output.exists() and not output.is_symlink(), "REPLAY")
++    output.mkdir()
++    logs = output / "logs"
++    logs.mkdir()
++    work = Path(tempfile.mkdtemp(prefix="inno-owned-", dir=output))
++    filename = f"CostFlow-Full-Setup-{plan['version']}.exe"
++    diagnostics = {"schema": "costflow.full_setup_readback.v1", "succeeded": False,
++                   "stage": "inner-signature", "temporary_cleanup_complete": False,
++                   "full_setup_signature_import_verified": False,
++                   "source": plan["source"], "version": plan["version"],
++                   "invocation": state.id, "plan_sha256": plan_sha256, **FLAGS}
++    primary_error = None
++    try:
++        wrapper.verify_signature(packages / wrapper.SETUP, "setup", plan, deadline=deadline,
++                                 owned=True, diagnostics=diagnostics)
++        staged = builder.stage_public_inputs(work, inputs["installer"], packages / wrapper.SETUP,
++                                              inputs["ca"], inputs["install_script"])
++        staged_rows = gate.inventory_rows(work)
++        require(len(staged_rows) == 4, "STAGING_SCOPE")
++        # Recheck source inputs and pack after copying, before the compiler sees them.
++        load_plan(plan_path, plan_sha256, context, packages, sealed_pack)
++        for source, target in ((inputs["installer"], staged), (inputs["ca"], work / "dist_full/costflow_ca.cer"),
++                               (inputs["install_script"], work / "dist_full/InstallCert.ps1"),
++                               (packages / wrapper.SETUP, work / "dist_full/CostFlow-Setup.exe")):
++            require(wrapper.identity(source) == wrapper.identity(target), "STAGING_DRIFT")
++        compiled = work / "compiled"
++        compiled.mkdir()
++        diagnostics["stage"] = "compile"
++        iscc, extractor, lock = tools(plan)
++        command(builder.compiler_arguments(iscc, plan["version"], compiled, staged), work,
++                logs / "compile.log", deadline, diagnostics)
++        wrapper.invocation(context)
++        require({p.name for p in compiled.iterdir()} == {filename}, "COMPILED_SCOPE")
++        unsigned = compiled / filename
++        require(wrapper.identity(unsigned) == plan["target"]["unsigned"], "UNSIGNED_BINDING")
++        # Signing cannot silently change the staged Setup, root or scripts.
++        for row in staged_rows:
++            require(wrapper.identity(work / row["path"]) == {key: row[key] for key in ("bytes", "sha256")},
++                    "STAGING_DRIFT")
++        (output / "unsigned").mkdir()
++        shutil.copyfile(unsigned, output / "unsigned" / filename)
++        require(wrapper.identity(output / "unsigned" / filename) == plan["target"]["unsigned"], "UNSIGNED_COPY")
++        rows = [{"path": "tmp/" + name, **wrapper.identity(path)} for name, path in
++                (("CostFlow-Setup.exe", packages / wrapper.SETUP), ("costflow_ca.cer", inputs["ca"]),
++                 ("InstallCert.ps1", inputs["install_script"]))]
++        counter = 0
++
++        def extract(installer, phase):
++            nonlocal counter
++            wrapper.invocation(context)
++            _, selected, current_lock = tools(plan)
++            require(selected == extractor and gate._same(current_lock, lock), "TOOL_DRIFT")
++
++            def run(tool, args):
++                nonlocal counter
++                counter += 1
++                return command([str(tool), *args], work, logs / f"extract-{counter}.log", deadline, diagnostics)
++
++            destination = work / (phase + "-readback")
++            readback = inno.extract_known(extractor, lock, installer,
++                {"schema": "costflow.inno_known_input.v1", "installer": wrapper.identity(installer), "files": rows},
++                destination, run=run)
++            proof = wrapper.full_setup_inputs(context, packages, sealed_pack, destination,
++                                              inputs["ca"], inputs["install_script"])
++            return {"extraction": readback, "nested": proof}
++
++        diagnostics["stage"] = "unsigned-readback"
++        extract(unsigned, "unsigned")
++        diagnostics["stage"] = "outer-signature"
++        target = plan["target"]
++        verification_plan = {**plan, "stages": {"full_setup": target}}
++        wrapper.verify_result(verification_plan, "full_setup")
++        signed = wrapper.bound(target["signed"])
++        wrapper.verify_signed_image(unsigned, signed)
++        wrapper.verify_signature(signed, "full_setup", plan, deadline=deadline,
++                                 owned=True, diagnostics=diagnostics)
++        extract(signed, "signed")
++        # The authenticated plan/inputs/results are re-read before public copying.
++        load_plan(plan_path, plan_sha256, context, packages, sealed_pack)
++        wrapper.verify_result(verification_plan, "full_setup")
++        (output / "signed").mkdir()
++        final = output / "signed" / filename
++        with final.open("xb") as outgoing, signed.open("rb") as incoming:
++            shutil.copyfileobj(incoming, outgoing)
++        require(wrapper.identity(final) == {key: target["signed"][key] for key in ("bytes", "sha256")}, "FINAL_DRIFT")
++        wrapper.verify_signed_image(unsigned, final)
++        wrapper.verify_signature(final, "full_setup", plan, deadline=deadline,
++                                 owned=True, diagnostics=diagnostics)
++        diagnostics["stage"] = "final-readback"
++        proof = extract(final, "final")
++        load_plan(plan_path, plan_sha256, context, packages, sealed_pack)
++        require(wrapper.identity(final) == wrapper.identity(signed), "FINAL_DRIFT")
++        require(wrapper.identity(output / "unsigned" / filename) == target["unsigned"], "UNSIGNED_DRIFT")
++        wrapper.budget(deadline)
++        diagnostics.update(unsigned=target["unsigned"], signed=wrapper.identity(final),
++                           dependency=target["dependency"], readback=proof, succeeded=True, stage="complete",
++                           full_setup_signature_import_verified=True)
++    except BaseException as error:
++        primary_error = error
++        state.cancelled = True
++        diagnostics["failure_code"] = getattr(error, "code", "FULL_SETUP_REJECTED")
++    finally:
++        try:
++            cleanup(work, filename, output, diagnostics["succeeded"])
++            diagnostics["temporary_cleanup_complete"] = True
++        except BaseException as error:
++            diagnostics["succeeded"] = False
++            state.cancelled = True
++            diagnostics["cleanup_failure_code"] = getattr(error, "code", "FULL_SETUP_CLEANUP_REJECTED")
++            if primary_error is None:
++                primary_error = error
++        wrapper.write_json(output / "diagnostics.json", diagnostics)
++    if primary_error is not None:
++        raise primary_error
++    return diagnostics
+diff --git a/scripts/cloud_inno_compiler_lock.json b/scripts/cloud_inno_compiler_lock.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..bc282e1dee70f81078bcb437a95b6caeaf1da8e2
+--- /dev/null
++++ b/scripts/cloud_inno_compiler_lock.json
+@@ -0,0 +1,20 @@
++{
++  "schema": "costflow.inno_compiler_tool.v1",
++  "platform": "windows-x86_64",
++  "ready": false,
++  "version": "6.4.0",
++  "source": {
++    "repository": "jrsoftware/issrc",
++    "tag": "is-6_4_0",
++    "commit": "eb3d2680dec55206f62f3c414669e2b76905d8d7",
++    "tree": "bd9f5bb2f6d0597360069b26347db5dd82d2edc8",
++    "release": "https://github.com/jrsoftware/issrc/releases/tag/is-6_4_0",
++    "asset": "innosetup-6.4.0.exe",
++    "bytes": 6225328,
++    "sha256": "a360db165cfb1d42d195b020700181e7eaf5db45c1249a24edb51c3c33e9d659"
++  },
++  "members": null,
++  "pending": ["reviewed complete compiler distribution inventory", "native unsigned Windows compile"],
++  "installer_execution_allowed": false,
++  "signing_allowed": false
++}
+diff --git a/scripts/cloud_inno_extract_windows_lock.json b/scripts/cloud_inno_extract_windows_lock.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..193b043ddcd2b65cd335c27398eded49fb7e6b78
+--- /dev/null
++++ b/scripts/cloud_inno_extract_windows_lock.json
+@@ -0,0 +1,17 @@
++{
++  "schema": "costflow.inno_extract_tool.v1",
++  "platform": "windows-x86_64",
++  "ready": false,
++  "binary": null,
++  "source": {
++    "repository": "dscharrer/innoextract",
++    "commit": "6e9e34ed0876014fdb46e684103ef8c3605e382e",
++    "tree": "ee08c5426b737a31eb7fe9e4511a0650fee6fbfa",
++    "archive_sha256": "4d885b27e452dcb137a9d97736b19478447f172bcfed1aa98d80138e9a4c08ae"
++  },
++  "qualified_setup_data_versions": [],
++  "unknown_versions_refused": true,
++  "installer_execution_allowed": false,
++  "windows_qualified": false,
++  "pending": ["reviewed Windows extractor binary and dependencies", "native 6.4.0.1 complete readback"]
++}
+diff --git a/scripts/cloud_velopack_fixture.py b/scripts/cloud_velopack_fixture.py
+index 8462a3765260a1f81c108e1703b7cc0a04c06b37..636004930b347efa11aaafe484a675fb46398423 100644
+--- a/scripts/cloud_velopack_fixture.py
++++ b/scripts/cloud_velopack_fixture.py
+@@ -716,7 +716,9 @@ def validate_fixture_assets(payload: Path, full: Path, portable: Path, setup: Pa
+ def pack_verified_payload(payload: Path, version: str, output: Path,
+                           expected_inventory: list[dict], *, deadline: float | None = None,
+                           wrapper_checkpoint: Path | None = None,
+-                          wrapper_checkpoint_sha256: str | None = None) -> dict:
++                          wrapper_checkpoint_sha256: str | None = None,
++                          full_setup_checkpoint: Path | None = None,
++                          full_setup_checkpoint_sha256: str | None = None) -> dict:
+     """One ephemeral pack of already verified bytes; no build, signing or installation.
+ 
+     The caller authenticates the signing manifest and its complete inventory.
+@@ -755,12 +757,19 @@ def pack_verified_payload(payload: Path, version: str, output: Path,
+     signing._require((payload / "_internal/_baked_version.txt").read_text().strip() == version,
+                      "Actual baked version differs", "PAYLOAD_PACK_BAKED_VERSION")
+     wrapper = None
++    signing._require((full_setup_checkpoint is None) == (full_setup_checkpoint_sha256 is None),
++                     "Exact optional Full Setup plan and SHA required", "PAYLOAD_PACK_FULL_PLAN")
++    signing._require(full_setup_checkpoint is None or wrapper_checkpoint is not None,
++                     "Full Setup requires the live signed inner wrapper pack", "PAYLOAD_PACK_FULL_ORDER")
+     signing._require((wrapper_checkpoint is None) == (wrapper_checkpoint_sha256 is None),
+                      "Exact optional wrapper plan and SHA required", "PAYLOAD_PACK_WRAPPER_PLAN")
+     if wrapper_checkpoint is not None:
+         from scripts import cloud_wrapper_checkpoint as checkpoint
+         wrapper = checkpoint.prepare(wrapper_checkpoint, wrapper_checkpoint_sha256,
+                                      payload, version, before, output)
++    if full_setup_checkpoint is not None:
++        from scripts import cloud_full_setup as full_setup
++        full_setup.read_plan(full_setup_checkpoint, full_setup_checkpoint_sha256)
+     lock = json.loads((ROOT / LOCK_NAME).read_text())
+     validate_lock(lock)
+     dotnet = shutil.which("dotnet.exe")
+@@ -822,12 +831,16 @@ def pack_verified_payload(payload: Path, version: str, output: Path,
+                      "Pack readback changed", "PAYLOAD_PACK_READBACK_DRIFT")
+     remaining(1)
+     wrapper_readback = checkpoint.finish(wrapper, packages) if wrapper is not None else None
++    full_readback = (full_setup.complete_full_setup(wrapper, packages, wrapper_readback,
++                     full_setup_checkpoint, full_setup_checkpoint_sha256)
++                     if full_setup_checkpoint is not None else None)
+     remaining(1)
+     return {"version": version, "pack_calls": 1, "patch_calls": 0,
+             "packages": package_inventory, "readback": readback, "feed_sha256": signing._sha256(feed_path),
+             "installer_executed": False, "generated_setup_signing_qualified": False,
+             "release_qualified": False, "trust_store_changed": False, "private_key_used": False,
+-            **({"wrapper_import": wrapper_readback} if wrapper_readback is not None else {})}
++            **({"wrapper_import": wrapper_readback} if wrapper_readback is not None else {}),
++            **({"full_setup_import": full_readback} if full_readback is not None else {})}
+ 
+ 
+ def host_context(environ, implementation: dict) -> dict:
+diff --git a/scripts/cloud_wrapper_checkpoint.py b/scripts/cloud_wrapper_checkpoint.py
+index 9721a668600e81e128fef7f7aa6a02931ca665ca..9f6e30a2a8db8da71e5b37b4c9c59eec37ec5a40 100644
+--- a/scripts/cloud_wrapper_checkpoint.py
++++ b/scripts/cloud_wrapper_checkpoint.py
+@@ -264,23 +264,30 @@ class WindowsJob:
+ 
+ 
+ # The trusted launcher cannot start vpk until its retained handle is assigned.
+-_LAUNCHER = ("import json,subprocess,sys; args=json.loads(sys.stdin.readline()); "
+-             "sys.exit(subprocess.call(args,stdin=subprocess.DEVNULL))")
++_LAUNCHER = ("import json,subprocess,sys; request=json.loads(sys.stdin.readline()); "
++             "incoming=open(request['stdin_path'],'rb') if request.get('stdin_path') else subprocess.DEVNULL; "
++             "sys.exit(subprocess.call(request['args'],stdin=incoming))")
+ 
+ 
+ class OwnedCommand:
+-    def __init__(self, args, cwd, env, stream):
++    def __init__(self, args, cwd, env, stream, stdin_path=None):
+         self.job = WindowsJob() if os.name == "nt" else None
+         self.process = None
+         try:
+-            self.process = subprocess.Popen(
+-                [sys.executable, "-I", "-B", "-c", _LAUNCHER] if self.job else args,
+-                cwd=cwd, env=env, stdin=subprocess.PIPE if self.job else subprocess.DEVNULL,
+-                stdout=stream, stderr=subprocess.STDOUT, start_new_session=self.job is None,
+-            )
++            incoming = open(stdin_path, "rb") if stdin_path is not None and not self.job else None
++            try:
++                self.process = subprocess.Popen(
++                    [sys.executable, "-I", "-B", "-c", _LAUNCHER] if self.job else args,
++                    cwd=cwd, env=env, stdin=subprocess.PIPE if self.job else (incoming or subprocess.DEVNULL),
++                    stdout=stream, stderr=subprocess.STDOUT, start_new_session=self.job is None,
++                )
++            finally:
++                if incoming is not None:
++                    incoming.close()
+             if self.job:
+                 self.job.assign(self.process)
+-                self.process.stdin.write((json.dumps(args) + "\n").encode())
++                self.process.stdin.write((json.dumps({"args": args, "stdin_path": str(stdin_path)
++                                                     if stdin_path is not None else None}) + "\n").encode())
+                 self.process.stdin.close()
+             from scripts.phase7s_pytest_lanes import _lane_process_identity
+             self.birth = _lane_process_identity(self.process.pid)
+@@ -331,7 +338,7 @@ class OwnedCommand:
+             require(result["cleanup_complete"] is True, "TREE_CLEANUP_INCOMPLETE")
+ 
+ 
+-def owned_command(args, cwd, env, stream, timeout_seconds, context=None, diagnostics=None):
++def owned_command(args, cwd, env, stream, timeout_seconds, context=None, diagnostics=None, *, stdin_path=None):
+     state = invocation(context) if context is not None else None
+     deadline = min(time.monotonic() + timeout_seconds, state.deadline if state else float("inf"))
+     if state:
+@@ -340,7 +347,7 @@ def owned_command(args, cwd, env, stream, timeout_seconds, context=None, diagnos
+     if diagnostics is not None:
+         diagnostics["tree_cleanup_complete"] = False
+     try:
+-        owner = OwnedCommand(args, cwd, env, stream)
++        owner = OwnedCommand(args, cwd, env, stream, stdin_path) if stdin_path is not None else OwnedCommand(args, cwd, env, stream)
+     except BaseException:
+         if state:
+             state.cancelled = True
+@@ -590,7 +597,7 @@ def verify_result(plan, role):
+     require(gate._same(result["native_codes"], NATIVE_CODES), "NATIVE_CLEANUP")
+ 
+ 
+-def verify_signature(path, role, plan, *, deadline):
++def verify_signature(path, role, plan, *, deadline, owned=False, diagnostics=None):
+     """Read-only PE/SIP, pinned leaf/root, strict chains and RFC3161 verification."""
+     require(sys.platform == "win32", "NATIVE_WINDOWS_REQUIRED")
+     from scripts.cloud_velopack_fixture import child_environment
+@@ -607,27 +614,35 @@ def verify_signature(path, role, plan, *, deadline):
+         "signer": gate.SIGNER,
+         "deadline": deadline,
+     }
++    if role == "full_setup":
++        request["version"] = plan["version"]
+     with tempfile.TemporaryFile() as incoming, tempfile.TemporaryFile() as outgoing:
+         incoming.write(json.dumps(request).encode())
+         incoming.seek(0)
+-        result = subprocess.run(
+-            [
++        arguments = [
+                 str(tools["pwsh"]),
+                 "-NoLogo",
+                 "-NoProfile",
+                 "-NonInteractive",
+                 "-File",
+                 str(ROOT / VERIFIER),
+-            ],
+-            stdin=incoming,
+-            stdout=outgoing,
+-            stderr=subprocess.DEVNULL,
+-            timeout=budget(deadline),
+-            check=False,
+-            env=child_environment(os.environ),
+-        )
++            ]
++        if owned:
++            fd, name = tempfile.mkstemp(prefix="costflow-public-native-request-", suffix=".json")
++            temporary = Path(name)
++            try:
++                with os.fdopen(fd, "wb") as stream:
++                    stream.write(json.dumps(request).encode())
++                code = owned_command(arguments, ROOT, child_environment(os.environ), outgoing,
++                                     budget(deadline), diagnostics=diagnostics, stdin_path=temporary)
++            finally:
++                temporary.unlink()
++        else:
++            result = subprocess.run(arguments, stdin=incoming, stdout=outgoing, stderr=subprocess.DEVNULL,
++                timeout=budget(deadline), check=False, env=child_environment(os.environ))
++            code = result.returncode
+         require(
+-            result.returncode == 0 and os.fstat(outgoing.fileno()).st_size <= 4096,
++            code == 0 and os.fstat(outgoing.fileno()).st_size <= 4096,
+             "NATIVE_REJECTED",
+         )
+         outgoing.seek(0)
+diff --git a/scripts/read_inno_payload.py b/scripts/read_inno_payload.py
+index 28ac153e9411836c0f480a6ece75196cb4cac0b8..14c01d6ac79f8923b84efd1d16bf1a2c0235f7c3 100644
+--- a/scripts/read_inno_payload.py
++++ b/scripts/read_inno_payload.py
+@@ -81,11 +81,19 @@ def extracted_inventory(destination: Path) -> dict:
+     return files
+ 
+ 
+-def extract_known(tool: Path, lock: dict, installer: Path, manifest: dict, output: Path) -> dict:
+-    require(signing._same(lock, json.loads((ROOT / 'scripts/cloud_inno_extract_lock.json').read_text())),
++def extract_known(tool: Path, lock: dict, installer: Path, manifest: dict, output: Path,
++                  *, run=None) -> dict:
++    windows = sys.platform == "win32"
++    lock_name = ('scripts/cloud_inno_extract_windows_lock.json' if windows
++                 else 'scripts/cloud_inno_extract_lock.json')
++    require(signing._same(lock, json.loads((ROOT / lock_name).read_text())),
+             "INNO_TOOL_LOCK_DIFFER")
+-    require(sys.platform == "linux" and lock.get("schema") == "costflow.inno_extract_tool.v1"
+-            and lock.get("platform") == "linux-x86_64", "INNO_PLATFORM_REJECTED")
++    require(lock.get("schema") == "costflow.inno_extract_tool.v1" and
++            ((sys.platform == "linux" and lock.get("platform") == "linux-x86_64") or
++             (windows and lock.get("platform") == "windows-x86_64"
++              and lock.get("ready") is True and lock.get("windows_qualified") is True
++              and run is not None)), "INNO_PLATFORM_REJECTED")
++    run = run_read if run is None else run
+     for path, pin in ((tool, lock["binary"]), (installer, manifest["installer"])):
+         signing._ordinary(path)
+         require(type(pin["bytes"]) is int and 0 < pin["bytes"] <= MAX_BYTES
+@@ -94,9 +102,9 @@ def extract_known(tool: Path, lock: dict, installer: Path, manifest: dict, outpu
+     require(manifest.get("schema") == "costflow.inno_known_input.v1", "INNO_MANIFEST_REJECTED")
+     require(installer.suffix.lower() == '.exe', "INNO_INSTALLER_TYPE_REJECTED")
+     expected = known_inventory(manifest["files"])
+-    version = run_read(tool, ["--data-version", str(installer)]).strip()
++    version = run(tool, ["--data-version", str(installer)]).strip()
+     require(version in lock["qualified_setup_data_versions"], "INNO_VERSION_REJECTED")
+-    listing = run_read(tool, ["--silent", "--list", "--list-sizes", "--no-extract-unknown",
++    listing = run(tool, ["--silent", "--list", "--list-sizes", "--no-extract-unknown",
+                             "--collisions", "error", "--", str(installer)])
+     listed = {}
+     for line in listing.splitlines():
+@@ -105,7 +113,7 @@ def extract_known(tool: Path, lock: dict, installer: Path, manifest: dict, outpu
+         listed[match[2]] = int(match[1])
+     require(listed == {name: row["bytes"] for name, row in expected.items()}, "INNO_LIST_COVERAGE_DIFFER")
+     destination = cloud_dev.fresh_output(str(output))
+-    run_read(tool, ["--silent", "--extract", "--test", "--no-extract-unknown", "--collisions", "error",
++    run(tool, ["--silent", "--extract", "--test", "--no-extract-unknown", "--collisions", "error",
+                     "--timestamps", "none", "--output-dir", str(destination), "--", str(installer)])
+     files = extracted_inventory(destination)
+     require(files == expected, "INNO_EXTRACTED_BYTES_DIFFER")
+diff --git a/tests/test_cloud_full_setup.py b/tests/test_cloud_full_setup.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..717984c966d17c60098103f3fac294a50db16b99
+--- /dev/null
++++ b/tests/test_cloud_full_setup.py
+@@ -0,0 +1,402 @@
++"""Inert Full Setup contracts. Native/compiler/extractor doubles are explicit."""
++import copy
++import json
++import os
++import shutil
++import subprocess
++import sys
++import tempfile
++import time
++from pathlib import Path
++
++import pytest
++
++from scripts import cloud_full_setup as full
++from scripts import cloud_wrapper_checkpoint as wrapper
++from scripts import release_signing_preflight as gate
++from tests import test_cloud_wrapper_checkpoint as wrapper_tests
++from tests.test_cloud_wrapper_checkpoint import (
++    document,
++    finish_pack,
++    pe,
++    put,
++    start_setup,
++    start_stub,
++    synthetic_signature,
++)
++
++prepared = wrapper_tests.prepared
++
++@pytest.fixture
++def assembled(prepared, tmp_path, monkeypatch):
++    start_stub(prepared)
++    start_setup(prepared)
++    packages, sealed = finish_pack(prepared)
++    control = tmp_path / "full-control"
++    for name in full.CODE:
++        target = control / name
++        target.parent.mkdir(parents=True, exist_ok=True)
++        shutil.copyfile(full.ROOT / name, target)
++    compiler = tmp_path / "compiler"
++    for name in ("ISCC.exe", "ISCmplr.dll", "ISPP.dll", "Default.isl"):
++        put(compiler / name, b"inert fixture compiler distribution " + name.encode())
++    compiler_lock = json.loads((control / full.COMPILER_LOCK).read_text())
++    compiler_lock.update(ready=True, members=gate.inventory_rows(compiler), pending=[])
++    document(control / full.COMPILER_LOCK, compiler_lock)
++    extractor = tmp_path / "extractor/innoextract.exe"
++    put(extractor, b"inert fixture extractor, never executed")
++    extractor_lock = json.loads((control / full.EXTRACTOR_LOCK).read_text())
++    extractor_lock.update(ready=True, windows_qualified=True, binary=wrapper.identity(extractor),
++                          qualified_setup_data_versions=["6.4.0.1 (unicode)"],
++                          members=gate.inventory_rows(extractor.parent), pending=[])
++    document(control / full.EXTRACTOR_LOCK, extractor_lock)
++    ca = put(tmp_path / "fixed-public-root.cer", b"inert public CA fixture, no private certificate")
++    monkeypatch.setitem(gate.SIGNER, "root_sha256", ca["sha256"])
++    monkeypatch.setattr(full, "ROOT", control)
++    monkeypatch.setattr(full.inno, "ROOT", control)
++    monkeypatch.setattr(full, "sys", type("Platform", (), {"platform": "win32"}))
++    monkeypatch.setattr(full.inno, "sys", type("Platform", (), {"platform": "win32"}))
++    for key, value in {"GITHUB_ACTIONS": "true", "RUNNER_OS": "Windows",
++                       "RUNNER_ENVIRONMENT": "github-hosted", "GITHUB_RUN_ATTEMPT": "1"}.items():
++        monkeypatch.setenv(key, value)
++    raw = pe(b"inert Inno envelope, version " + prepared["context"]["version"].encode())
++    unsigned = put(tmp_path / "fixture-unsigned.exe", raw)
++    signed = put(tmp_path / "fixture-signed.exe", synthetic_signature(raw))
++    plan = {"schema": full.SCHEMA, "enabled": True, "assembly_approved": True, "import_approved": True,
++            "signing_allowed": False, "promotion_allowed": False,
++            "source": prepared["plan"]["source"], "version": prepared["context"]["version"],
++            "pack": sealed, "code": {name: gate._sha256(control / name) for name in full.CODE},
++            "inputs": {"ca": ca, "installer": {"path": str(control / full.ISS), **wrapper.identity(control / full.ISS)},
++                       "install_script": {"path": str(control / full.INSTALL_SCRIPT), **wrapper.identity(control / full.INSTALL_SCRIPT)}},
++            "compiler_root": str(compiler), "extractor": {"path": str(extractor), **wrapper.identity(extractor)},
++            "verification_tools": prepared["plan"]["verification_tools"],
++            "target": {"unsigned": {key: unsigned[key] for key in ("bytes", "sha256")},
++                       "signed": signed, "result": {}, "dependency": {}}}
++    plan["target"]["dependency"] = full.dependency(plan)
++    result = {"schema": "costflow.wrapper_signed_result.v1", "source": plan["source"], "role": "full_setup",
++              "unsigned": plan["target"]["unsigned"], "signed": wrapper.identity(Path(signed["path"])),
++              "dependency": plan["target"]["dependency"], "cleanup": wrapper.CLEANUP,
++              "native_codes": wrapper.NATIVE_CODES, "succeeded": True,
++              "release_qualified": False, "promotion_allowed": False}
++    plan["target"]["result"] = document(tmp_path / "full-result.json", result)
++    path = tmp_path / "full-plan.json"
++    document(path, plan)
++    calls = []
++
++    def native(path, role, plan, *, deadline, owned, diagnostics):
++        assert owned is True and deadline == prepared["context"]["_invocation"].deadline
++        wrapper.budget(deadline)
++        diagnostics["tree_cleanup_complete"] = True  # Explicit double, no native proof.
++        calls.append(("native", role))
++        return {"verified": True, "role": role, **wrapper.identity(path)}
++
++    def command(args, work, log, deadline, diagnostics):
++        assert deadline == prepared["context"]["_invocation"].deadline
++        wrapper.budget(deadline)
++        diagnostics["tree_cleanup_complete"] = True
++        calls.append(tuple(args))
++        if Path(args[0]).name == "ISCC.exe":
++            assert f"/dMyAppVersion={plan['version']}" in args
++            destination = Path(next(a.split("=", 1)[1] for a in args if a.startswith("/dOutputDir=")))
++            put(destination / f"CostFlow-Full-Setup-{plan['version']}.exe", raw)
++            reply = "synthetic compile; no binary executed\n"
++        elif "--data-version" in args:
++            reply = "6.4.0.1 (unicode)\n"
++        elif "--list" in args:
++            reply = "".join(f"{p.stat().st_size} tmp/{p.name}\n" for p in sorted((work / "dist_full").iterdir()))
++        else:
++            destination = Path(args[args.index("--output-dir") + 1]) / "tmp"
++            destination.mkdir()
++            for p in (work / "dist_full").iterdir():
++                shutil.copyfile(p, destination / p.name)
++            reply = ""
++        log.write_text(reply)
++        return reply
++
++    monkeypatch.setattr(wrapper, "verify_signature", native)
++    monkeypatch.setattr(full, "command", command)
++    return {"context": prepared["context"], "packages": packages, "sealed": sealed,
++            "plan": plan, "path": path, "calls": calls, "native": native, "command": command,
++            "output": Path(prepared["context"]["output"]) / "full-setup"}
++
++
++def run(value):
++    return full.complete_full_setup(value["context"], value["packages"], value["sealed"],
++                                    value["path"], gate._sha256(value["path"]))
++
++
++def test_full_setup_orders_inner_compile_readback_outer_and_keeps_authority_false(assembled):
++    value = run(assembled)
++    assert value["succeeded"] is True and value["temporary_cleanup_complete"] is True
++    assert all(value[key] is False for key in full.FLAGS)
++    assert value["full_setup_signature_import_verified"] is True
++    assert [c for c in assembled["calls"] if c[0] == "native"] == [
++        ("native", "setup"), ("native", "full_setup"), ("native", "full_setup")]
++    assert len([c for c in assembled["calls"] if c[0] != "native"]) == 10
++    assert assembled["calls"][0] == ("native", "setup")
++    assert Path(assembled["calls"][1][0]).name == "ISCC.exe"
++    assert not any(p.name.startswith("inno-owned-") for p in assembled["output"].iterdir())
++    proof = value["readback"]
++    assert proof["extraction"]["file_count"] == 3
++    assert proof["nested"]["inno_payload"]["embedded_files_match"] is True
++    assert proof["nested"]["pack_readback"]["invocation"] == value["invocation"]
++    with pytest.raises(gate.PreparationError, match="REPLAY"):
++        run(assembled)
++
++
++@pytest.mark.parametrize("change", ["disabled", "assembly", "import", "integer", "signing", "promotion",
++                                   "source", "version", "pack", "code", "extra_target", "dependency",
++                                   "ca", "script", "verifier", "compiler", "extractor"])
++def test_binding_and_pending_tools_reject_before_output(assembled, change):
++    plan = copy.deepcopy(assembled["plan"])
++    if change in {"disabled", "assembly", "import"}:
++        plan[{"disabled": "enabled", "assembly": "assembly_approved", "import": "import_approved"}[change]] = False
++    elif change == "integer":
++        plan["enabled"] = 1
++    elif change in {"signing", "promotion"}:
++        plan[change + "_allowed"] = True
++    elif change == "source":
++        plan["source"]["commit"] = "9" * 40
++    elif change == "version":
++        plan["version"] = "0.0.3"
++    elif change == "pack":
++        plan["pack"]["invocation"] = "copied-old-run"
++    elif change == "code":
++        plan["code"][full.ISS] = "0" * 64
++    elif change == "extra_target":
++        plan["target"]["other.exe"] = {}
++    elif change == "dependency":
++        plan["target"]["dependency"]["sha256"] = "0" * 64
++    elif change in {"ca", "script"}:
++        name = "ca" if change == "ca" else "install_script"
++        plan["inputs"][name] = put(assembled["path"].parent / "replacement.txt", b"wrong input")
++    elif change == "verifier":
++        plan["verification_tools"]["signtool"] = put(assembled["path"].parent / "wrong-tool.exe", b"wrong")
++    elif change == "compiler":
++        put(Path(plan["compiler_root"]) / "extra.dll", b"unlocked compiler dependency")
++    else:
++        put(Path(plan["extractor"]["path"]).parent / "extra.dll", b"unlocked extractor dependency")
++    document(assembled["path"], plan)
++    with pytest.raises((gate.PreparationError, full.inno.ExtractionError)):
++        run(assembled)
++    assert not assembled["output"].exists() and not assembled["calls"]
++
++
++@pytest.mark.parametrize("change", ["result_source", "result_dependency", "cleanup", "native", "native_final",
++                                   "unsigned", "pe_body", "nested", "extra", "deadline", "staged_script"])
++def test_failures_preserve_diagnostics_and_never_accept_signed_output(assembled, monkeypatch, change):
++    plan = assembled["plan"]
++    if change in {"result_source", "result_dependency", "cleanup"}:
++        path = Path(plan["target"]["result"]["path"])
++        value = json.loads(path.read_text())
++        if change == "cleanup":
++            value["cleanup"]["certificate_absent"] = False
++        elif change == "result_source":
++            value["source"]["tree"] = "9" * 40
++        else:
++            value["dependency"]["sha256"] = "0" * 64
++        plan["target"]["result"] = document(path, value)
++        document(assembled["path"], plan)
++    if change == "pe_body":
++        path = Path(plan["target"]["signed"]["path"])
++        raw = bytearray(path.read_bytes())
++        raw[512] ^= 1
++        path.write_bytes(raw)
++        # Rebind both public descriptors before intake. Their consistency still
++        # cannot authorize replacement of the compiled unsigned PE's resources.
++        plan["target"]["signed"] = {"path": str(path), **wrapper.identity(path)}
++        result_path = Path(plan["target"]["result"]["path"])
++        value = json.loads(result_path.read_text())
++        value["signed"] = wrapper.identity(path)
++        plan["target"]["result"] = document(result_path, value)
++        document(assembled["path"], plan)
++    native_count = 0
++
++    def native(*args, **kwargs):
++        nonlocal native_count
++        native_count += 1
++        if (change == "native" and native_count == 2) or (change == "native_final" and native_count == 3):
++            gate._require(False, "Synthetic native rejection", "NATIVE_TEST_REJECTED")
++        return assembled["native"](*args, **kwargs)
++
++    def command(args, work, log, deadline, diagnostics):
++        value = assembled["command"](args, work, log, deadline, diagnostics)
++        if Path(args[0]).name == "ISCC.exe":
++            if change == "deadline":
++                assembled["context"]["_invocation"].deadline = time.monotonic() - 1
++            elif change in {"unsigned", "staged_script"}:
++                target = (next((work / "compiled").iterdir()) if change == "unsigned"
++                          else work / "dist_full/InstallCert.ps1")
++                target.write_bytes(target.read_bytes() + b"tampered")
++        if "--extract" in args and change in {"nested", "extra"}:
++            destination = Path(args[args.index("--output-dir") + 1])
++            if change == "nested":
++                (destination / "tmp/CostFlow-Setup.exe").write_bytes(b"old unsigned or other-source Setup")
++            else:
++                (destination / "unapproved.exe").write_bytes(b"extra target")
++        return value
++
++    monkeypatch.setattr(wrapper, "verify_signature", native)
++    monkeypatch.setattr(full, "command", command)
++    with pytest.raises((gate.PreparationError, full.inno.ExtractionError)):
++        run(assembled)
++    output = assembled["output"]
++    diagnostics = json.loads((output / "diagnostics.json").read_text())
++    assert diagnostics["succeeded"] is False and diagnostics["failure_code"]
++    assert not list((output / "signed").glob("*.exe"))
++    assert diagnostics["temporary_cleanup_complete"] is (change != "extra")
++    assert assembled["context"]["_invocation"].cancelled is True
++    if change == "pe_body":
++        assert diagnostics["failure_code"] == "WRAPPER_PE_CONTENT_DIFFER"
++
++
++def test_public_pack_receipt_cannot_restore_protected_controller(assembled):
++    context = {key: value for key, value in assembled["context"].items() if key != "_invocation"}
++    with pytest.raises(gate.PreparationError, match="INVOCATION_REQUIRED"):
++        full.complete_full_setup(context, assembled["packages"], assembled["sealed"],
++                                 assembled["path"], gate._sha256(assembled["path"]))
++    assert not assembled["output"].exists()
++
++
++@pytest.mark.parametrize("change", ["unfinished", "inner_setup", "committed_disabled", "compiler_pending", "extractor_pending"])
++def test_order_and_actual_disabled_contract_block_before_any_tool(assembled, change):
++    plan = copy.deepcopy(assembled["plan"])
++    if change == "unfinished":
++        assembled["context"]["_invocation"].completed = False
++    elif change == "inner_setup":
++        (assembled["packages"] / wrapper.SETUP).write_bytes(b"other or unsigned Setup")
++    elif change == "committed_disabled":
++        root = Path(__file__).resolve().parents[1]
++        document(assembled["path"], json.loads((root /
++            "docs/signing-owner-approval/full-setup-import-20261009/checkpoint.disabled.json").read_text()))
++    else:
++        name = full.COMPILER_LOCK if change == "compiler_pending" else full.EXTRACTOR_LOCK
++        lock_path = full.ROOT / name
++        lock = json.loads(lock_path.read_text())
++        lock["ready"] = False
++        document(lock_path, lock)
++        plan["code"][name] = gate._sha256(lock_path)
++        plan["target"]["dependency"] = full.dependency(plan)
++        document(assembled["path"], plan)
++    with pytest.raises(gate.PreparationError):
++        run(assembled)
++    assert not assembled["output"].exists() and not assembled["calls"]
++
++
++def test_full_native_request_binds_version_and_owns_public_transport(assembled, monkeypatch):
++    from scripts import cloud_windows_signature
++
++    monkeypatch.setattr(cloud_windows_signature, "_cms_payload", lambda _: b"inert CMS request fixture")
++    monkeypatch.setattr(wrapper, "sys", type("Platform", (), {"platform": "win32"}))
++    seen = []
++
++    def owner(args, cwd, env, outgoing, timeout, *, diagnostics, stdin_path):
++        request = json.loads(stdin_path.read_text())
++        seen.append((request, stdin_path))
++        assert args[-1] == str(wrapper.ROOT / wrapper.VERIFIER)
++        diagnostics["tree_cleanup_complete"] = True
++        outgoing.write(json.dumps({"verified": True, "role": request["role"], "bytes": request["bytes"],
++            "sha256": request["sha256"], "signer_thumbprint": gate.SIGNER["thumbprint"]}).encode())
++        return 0
++
++    monkeypatch.setattr(wrapper, "owned_command", owner)
++    # Invoke the retained real Python verifier with an explicit native double.
++    path = Path(assembled["plan"]["target"]["signed"]["path"])
++    diagnostics = {}
++    wrapper_tests.NATIVE_VERIFIER(path, "full_setup", assembled["plan"],
++        deadline=assembled["context"]["_invocation"].deadline, owned=True, diagnostics=diagnostics)
++    assert seen[0][0]["version"] == assembled["plan"]["version"]
++    assert not seen[0][1].exists() and diagnostics["tree_cleanup_complete"] is True
++
++
++def test_committed_tool_locks_cannot_be_replaced_with_guessed_versions():
++    root = Path(__file__).resolve().parents[1]
++    compiler = json.loads((root / full.COMPILER_LOCK).read_text())
++    extractor = json.loads((root / full.EXTRACTOR_LOCK).read_text())
++    assert compiler["ready"] is False and compiler["members"] is None
++    assert compiler["source"]["sha256"] == "a360db165cfb1d42d195b020700181e7eaf5db45c1249a24edb51c3c33e9d659"
++    assert extractor["ready"] is extractor["windows_qualified"] is False
++    assert extractor["binary"] is None and extractor["qualified_setup_data_versions"] == []
++
++
++@pytest.mark.parametrize("change", ["disabled", "missing_sha", "missing_wrapper"])
++def test_optional_full_pack_entry_blocks_before_tool_discovery(prepared, tmp_path, monkeypatch, change):
++    packer = wrapper_tests.packer
++    monkeypatch.setattr(packer, "sys", type("Platform", (), {"platform": "win32"}))
++    for key, value in {"GITHUB_ACTIONS": "true", "RUNNER_OS": "Windows", "RUNNER_ENVIRONMENT": "github-hosted",
++                       "GITHUB_RUN_ATTEMPT": "1", "RUNNER_TEMP": str(tmp_path)}.items():
++        monkeypatch.setenv(key, value)
++    monkeypatch.setattr(packer.shutil, "which", lambda _: pytest.fail("disabled Full Setup reached discovery"))
++    root = Path(__file__).resolve().parents[1]
++    path = root / "docs/signing-owner-approval/full-setup-import-20261009/checkpoint.disabled.json"
++    arguments = {"full_setup_checkpoint": path}
++    if change != "missing_sha":
++        arguments["full_setup_checkpoint_sha256"] = gate._sha256(path)
++    if change != "missing_wrapper":
++        arguments.update(wrapper_checkpoint=prepared["plan_path"],
++                         wrapper_checkpoint_sha256=gate._sha256(prepared["plan_path"]))
++    output = tmp_path / "full-disabled-entry"
++    with pytest.raises(gate.PreparationError):
++        packer.pack_verified_payload(prepared["payload"], prepared["context"]["version"], output,
++                                     prepared["context"]["inventory"], **arguments)
++    assert not output.exists()
++
++
++def test_optional_full_pack_entry_passes_live_controller_after_sealing(prepared, tmp_path, monkeypatch):
++    packer = wrapper_tests.packer
++    original = packer.pack_verified_payload
++    calls, replies = [], []
++    path = tmp_path / "inert-full-plan.json"
++    document(path, {"test_double": "public inert plan; never an approval"})
++
++    def preflight(candidate, sha):
++        assert candidate == path and sha == gate._sha256(path)
++        calls.append("preflight")
++
++    def complete(context, packages, sealed, candidate, sha):
++        assert wrapper.invocation(context).completed is True
++        assert sealed == wrapper.finish(context, packages)
++        assert candidate == path and sha == gate._sha256(path)
++        calls.append("complete")
++        return {"synthetic_full_interface_only": True, **full.FLAGS}
++
++    def entry(*args, **kwargs):
++        reply = original(*args, **kwargs, full_setup_checkpoint=path,
++                         full_setup_checkpoint_sha256=gate._sha256(path))
++        replies.append(reply)
++        return reply
++
++    monkeypatch.setattr(full, "read_plan", preflight)
++    monkeypatch.setattr(full, "complete_full_setup", complete)
++    monkeypatch.setattr(packer, "pack_verified_payload", entry)
++    # Reuse the retained single-pack fixture and its assertions without rerunning
++    # a suite or duplicating the Velopack fixture construction.
++    wrapper_tests.test_existing_pack_entry_uses_one_official_pack_and_returns_bound_wrapper_readback(
++        prepared, monkeypatch, tmp_path)
++    assert calls == ["preflight", "complete"]
++    assert replies[0]["full_setup_import"]["synthetic_full_interface_only"] is True
++
++
++@pytest.mark.skipif(os.name == "nt", reason="Linux inert stdin transport interface only")
++def test_native_public_request_transport_uses_existing_owned_command(tmp_path):
++    incoming = tmp_path / "public-request.json"
++    incoming.write_bytes(b'{"public":"fixture"}')
++    diagnostics = {}
++    with tempfile.TemporaryFile() as stream:
++        assert wrapper.owned_command([sys.executable, "-I", "-c",
++                                      "import sys; sys.stdout.buffer.write(sys.stdin.buffer.read())"],
++                                     tmp_path, {}, stream, 3, diagnostics=diagnostics,
++                                     stdin_path=incoming) == 0
++        stream.seek(0)
++        assert stream.read() == incoming.read_bytes()
++    assert diagnostics["tree_cleanup_complete"] is True
++
++
++def test_owned_request_transport_failure_retains_cleanup_proof(tmp_path):
++    incoming = tmp_path / "public-request.json"
++    incoming.write_bytes(b"public only")
++    diagnostics = {}
++    with tempfile.TemporaryFile() as stream, pytest.raises(subprocess.TimeoutExpired):
++        wrapper.owned_command([sys.executable, "-I", "-c", "import time; time.sleep(3)"],
++                              tmp_path, {}, stream, .1, diagnostics=diagnostics, stdin_path=incoming)
++    assert diagnostics["tree_cleanup_complete"] is True

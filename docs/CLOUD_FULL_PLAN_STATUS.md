@@ -2105,3 +2105,15 @@ out of public summaries and the regression fixture. All preparation gates remain
 disabled/blank; v7 is consumed. Real signing/custody, publisher revocation, outside
 runner trust, installation/upgrade, abrupt loss and release remain unqualified.
 No new CI, activation, key or trust-store action occurred in this integration.
+
+# Full Setup continuation preparation — 2026-10-09
+
+From integration `a23d3983…`, `prep/full-setup-signing-import-20261009` prepares
+the optional signed-inner-pack → unsigned Full Setup assembly → exact outer
+signed-byte import path. The [review packet](signing-owner-approval/full-setup-import-20261009/README.md)
+reuses the shipping Inno builder, extraction and wrapper native gates. All
+execution/import/signing/promotion switches remain disabled; compiler distribution
+and Windows extractor locks remain explicitly pending. Offline synthetic checks
+and narrow interfaces do not qualify native Windows compile/extraction/signature,
+activate wrapper signature production, change installed EXE-only Signing authority,
+or complete full cloud acceptance. Existing progress/evidence above is retained.
