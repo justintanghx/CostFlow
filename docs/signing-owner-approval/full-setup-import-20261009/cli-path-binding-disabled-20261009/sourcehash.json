@@ -1,0 +1,38 @@
+{
+  "base_commit": "556c04b66895762975905e9d90f5737cf6294ba1",
+  "enabled": false,
+  "signing_allowed": false,
+  "tests": 262,
+  "files": [
+    {
+      "path": "scripts/read_inno_payload.py",
+      "bytes": 12186,
+      "sha256": "755a801cee5554b099bfbbcb408a9ada4b0f87ebb0e979c1b6c673d140047649",
+      "base_sha256": "65141039a263f9c94e5ec3edddf5959322b6c744644c39f7c03a4a29d455a7e1"
+    },
+    {
+      "path": "tests/test_read_inno_payload.py",
+      "bytes": 23970,
+      "sha256": "336abf99ae27e47e7cbe6ef7c15d1a41e051257c281f989681713c0404b10a24",
+      "base_sha256": "0a0cc4ac686de30ee8c5539e72d0fbd7d7ff972b9eeffb348c128744495b487a"
+    },
+    {
+      "path": ".github/diagnostics/inno-tool-qualification.inputs.json",
+      "bytes": 5666,
+      "sha256": "b72922356826227bb7214b0e4155cfbcaab0d5263ae10caacc6a7045ddead837",
+      "base_sha256": "2e0a78026deeb8a7c3247cbdc165fdec8956ec3a2780d508b47efd0851713dc4"
+    },
+    {
+      "path": ".github/workflows/native-minimum-diagnostic.yml",
+      "bytes": 8597,
+      "sha256": "02b350034d65c333be543d9b163d6a72e9ed49448a55ff36a25fb05c502a84cb",
+      "base_sha256": "fb6296aa42068a5a0d1b382c478af39f8325325469e8a716d9e243abd37d5f60"
+    },
+    {
+      "path": "docs/signing-owner-approval/full-setup-import-20261009/cli-path-binding-disabled-20261009/README.md",
+      "bytes": 1354,
+      "sha256": "3250fcbe626c4ca8425b2129d9dc4d6fe801c94af0cf5ed45c2bc6f4ef2467c1"
+    }
+  ],
+  "self_hash": "External delivery only."
+}

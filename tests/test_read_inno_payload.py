@@ -101,7 +101,7 @@ def windows_cli(extracted, monkeypatch):
         return original_budget(deadline, cap)
 
     def owned(args, cwd, env, stream, timeout_seconds, diagnostics):
-        assert args[0] == str(tool) and cwd == inno.ROOT and 0 < timeout_seconds <= 120
+        assert Path(args[0]).samefile(tool) and cwd == inno.ROOT and 0 < timeout_seconds <= 120
         assert not any(name.startswith(('COSTFLOW_', 'GITHUB_', 'AWS_')) for name in env)
         control['commands'].append(args)
         diagnostics['tree_cleanup_complete'] = control['mode'] != 'cleanup'
@@ -129,6 +129,45 @@ def test_windows_cli_reuses_job_owner_for_every_command_and_one_deadline(windows
     assert len(set(control['deadlines'])) == 1
     assert control['commands'][-1][control['commands'][-1].index('--timestamps') + 1] == 'utc'
     assert (extracted[4] / 'tmp/CostFlow-Setup.exe').read_bytes() == b'MZ!'
+
+
+def test_windows_cli_binds_caller_relative_paths_before_root_cwd_launch(windows_cli, monkeypatch, capsys):
+    arguments, control, extracted = windows_cli
+    caller = inno.ROOT / 'caller'
+    caller.mkdir()
+    monkeypatch.chdir(caller)
+    # Every CLI path is relative to the caller; ROOT has a different cwd.
+    for name in ('--tool', '--lock', '--installer', '--manifest', '--output'):
+        index = arguments.index(name) + 1
+        arguments[index] = '../' + Path(arguments[index]).relative_to(inno.ROOT).as_posix()
+    arguments[arguments.index('--output') + 1] = 'out'
+    verified = []
+    original = signing._sha256
+
+    def readback(path):
+        verified.append(path)
+        return original(path)
+
+    monkeypatch.setattr(signing, '_sha256', readback)
+    assert inno.main(arguments) == 0 and json.loads(capsys.readouterr().out)['passed'] is True
+    for args in control['commands']:
+        assert Path(args[0]).is_absolute() and Path(args[-1]).is_absolute()
+        assert Path(args[0]) in verified and Path(args[-1]) in verified
+        assert Path(args[0]) == caller / '../tools/innoextract'
+        assert Path(args[-1]) == caller / '../public.exe'
+    assert (caller / 'out/tmp/CostFlow-Setup.exe').read_bytes() == b'MZ!'
+
+
+def test_windows_cli_relative_link_is_not_resolved_away(windows_cli, monkeypatch):
+    arguments, control, extracted = windows_cli
+    caller = inno.ROOT / 'caller'
+    caller.mkdir()
+    (caller / 'linked').symlink_to(extracted[0].parent, target_is_directory=True)
+    monkeypatch.chdir(caller)
+    arguments[arguments.index('--tool') + 1] = 'linked/' + extracted[0].name
+    with pytest.raises(signing.PreparationError, match='Link input refused'):
+        inno.main(arguments)
+    assert not control['commands'] and not extracted[4].exists()
 
 
 @pytest.mark.parametrize('mode,code', [
