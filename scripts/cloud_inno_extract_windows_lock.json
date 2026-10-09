@@ -2,7 +2,10 @@
   "schema": "costflow.inno_extract_tool.v1",
   "platform": "windows-x86_64",
   "ready": false,
-  "binary": null,
+  "binary": {
+    "bytes": 2241051,
+    "sha256": "666bbba852b5428e1d2dc502c48cc9df96cade556271dca349f3fcc6115985d3"
+  },
   "source": {
     "repository": "dscharrer/innoextract",
     "commit": "6e9e34ed0876014fdb46e684103ef8c3605e382e",
@@ -11,13 +14,88 @@
     "archive_url": "https://codeload.github.com/dscharrer/innoextract/tar.gz/6e9e34ed0876014fdb46e684103ef8c3605e382e",
     "archive_bytes": 215658
   },
-  "qualified_setup_data_versions": [],
+  "qualified_setup_data_versions": [
+    "6.4.0.1 (unicode)"
+  ],
   "unknown_versions_refused": true,
   "installer_execution_allowed": false,
   "windows_qualified": false,
   "pending": [
-    "reviewed Windows build and complete dependency inventory from fixed 6e9e34ed source; official 1.9 has different source and does not establish 6.4 support",
-    "native 6.4.0.1 complete readback"
+    "Changed operational CLI and Full Setup consumers need their own exact native byte/version/Job/cleanup validation.",
+    "Separate owner review is required before operational readiness; no signing or installer execution authority."
   ],
-  "audit_evidence": "docs/signing-owner-approval/full-setup-import-20261009/tool-byte-locks-20261009/official-innoextract-1.9-windows-inventory.json"
+  "audit_evidence": "docs/signing-owner-approval/full-setup-import-20261009/tool-byte-locks-20261009/official-innoextract-1.9-windows-inventory.json",
+  "members": [
+    {
+      "path": "README.txt",
+      "bytes": 434,
+      "sha256": "e7a3714a8253f65f2119c8d7e583963c98805fe4f3bc14b61cc054180017d265"
+    },
+    {
+      "path": "innoextract.exe",
+      "bytes": 2241051,
+      "sha256": "666bbba852b5428e1d2dc502c48cc9df96cade556271dca349f3fcc6115985d3"
+    },
+    {
+      "path": "licenses/Boost-LICENSE_1_0.txt",
+      "bytes": 1338,
+      "sha256": "c9bff75738922193e67fa726fa225535870d2aa1059f91452c411736284ad566"
+    },
+    {
+      "path": "licenses/GCC-runtime-copyright.txt",
+      "bytes": 75729,
+      "sha256": "a481f772f7a53335f13b32c6c54eb1c8577ce97704edd3757ab7ed4287a8e96a"
+    },
+    {
+      "path": "licenses/GPL-2.txt",
+      "bytes": 17984,
+      "sha256": "edaef632cbb643e4e7a221717a6c441a4c1a7c918e6e4d56debc3d8739b233f6"
+    },
+    {
+      "path": "licenses/GPL-3.txt",
+      "bytes": 35149,
+      "sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
+    },
+    {
+      "path": "licenses/MinGW-w64-copyright.txt",
+      "bytes": 37808,
+      "sha256": "af23297b7d17e8e31817a5d58088de6fdafe34705bb5a7d1d330f08711b31314"
+    },
+    {
+      "path": "licenses/bzip2-LICENSE.txt",
+      "bytes": 1896,
+      "sha256": "c6dbbf828498be844a89eaa3b84adbab3199e342eb5cb2ed2f0d4ba7ec0f38a3"
+    },
+    {
+      "path": "licenses/innoextract-LICENSE.txt",
+      "bytes": 886,
+      "sha256": "7cd6f3bf0c83f2c3ce8438aab20a4827a5de934fb87dd7966f6f3f2651685127"
+    },
+    {
+      "path": "licenses/liblzma-COPYING.txt",
+      "bytes": 3330,
+      "sha256": "72d7ef9c98be319fd34ce88b45203b36d5936f9c49e82bf3198ffee5e0c7d87e"
+    },
+    {
+      "path": "licenses/zlib-README.txt",
+      "bytes": 5313,
+      "sha256": "b9b5cb6c619ae9553f87336c8bb0760662d55db66b21b08a62b360a72e6a0abe"
+    }
+  ],
+  "enabled": false,
+  "signing_allowed": false,
+  "provenance": {
+    "native_tool_diagnostic": {
+      "run_id": 38000991945,
+      "source_commit": "4f4aec62417c92d3ef4c4030d32f13b666b32e11",
+      "source_tree": "068069d9b108af4f72c6c6431a7aa186f4adfd4f",
+      "artifact_library_id": "libfile_c95d7cd989f88191a38f356fe84bad85",
+      "artifact_sha256": "2401f2b3d9f50dce5e21f8c3564bd873f8cce87305e8c1e8cdec307d25afefbb",
+      "evidence_class": "Coordinator verified original diagnostic report; independent GitHub metadata retained. Consumer materialization failed; no local report bytes."
+    },
+    "file_count": 11,
+    "unpacked_bytes": 2420918,
+    "candidate_evidence": "docs/signing-owner-approval/full-setup-import-20261009/windows-extractor-candidate-20261009/candidate.windows.disabled.json",
+    "consumer_qualified": false
+  }
 }

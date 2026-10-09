@@ -1,0 +1,154 @@
+{
+  "schema": "costflow.disabled_wrapper_signer_gap_audit.v1",
+  "enabled": false,
+  "signing_allowed": false,
+  "approved_signer_can_be_directly_wired_for_wrappers": false,
+  "wrapper_signature_producer_implemented": false,
+  "source_reference": {
+    "source_commit": "4c39068ff2e5691da20cebba5f959406b87b088d",
+    "source_tree": "d0fefbe9fdc7e544ed0f506cb06a5b475e2f1f72",
+    "evidence_class": "Git tree reconstructed from official tar full file bytes and executable bits; not a direct GitHub Git object API response",
+    "nonsecret_text_files_reverified_unchanged": 39,
+    "public_DER_bytes_unavailable_no_native_qualification_claim": true
+  },
+  "verified_reference_sources": [
+    {
+      "path": "scripts/cloud_fixed_signing.py",
+      "bytes": 15597,
+      "sha256": "72233b9a4f7111a9c153f0a6333fa86167100acc432fbf37f53ed56ce667f7ed"
+    },
+    {
+      "path": "scripts/cloud_fixed_signing_runtime.py",
+      "bytes": 40005,
+      "sha256": "bc186d90cd0e58c883a3a9572b361f7de729008a6449148dd8a2acd07af409f4"
+    },
+    {
+      "path": "scripts/fixed_signing_runtime/Invoke-PreparedSigning.ps1",
+      "bytes": 50145,
+      "sha256": "947d707f09b1fecc6a45c94d3cdb716a1e5da26c93137efc1e265cd731bff0d2"
+    },
+    {
+      "path": "scripts/fixed_signing_runtime/intake_contract.py",
+      "bytes": 5548,
+      "sha256": "8c9bfb80723ed52aaab5d9fcfbed2f21574b9ee6e0977e63ee4d37ea41b85fe0"
+    },
+    {
+      "path": "scripts/fixed_signing_runtime/source_contract.py",
+      "bytes": 21241,
+      "sha256": "3df7950f156c111020a2552bd404852719666f7acd247f01823f3ddba6b439ca"
+    },
+    {
+      "path": "scripts/fixed_signing_runtime/release_signing_preflight.py",
+      "bytes": 85676,
+      "sha256": "9c668099dcb3b8aeb7f0851b5214326240ebf8afd45795af402c1ef27dd18add"
+    }
+  ],
+  "unchanged_costflow_sources": [
+    {
+      "path": "scripts/cloud_wrapper_checkpoint.py",
+      "bytes": 37951,
+      "sha256": "d1425beb04e54929cf59d0a8863ab509a46c600317d5bc10d0e8e10eb0c12823"
+    },
+    {
+      "path": "scripts/cloud_velopack_fixture.py",
+      "bytes": 64143,
+      "sha256": "7f21a3c8b9b5554bfc24eea0bc029d04ba7650c2a1123c19c75d797903475f38"
+    },
+    {
+      "path": "scripts/Invoke-PreparedSigning.ps1",
+      "bytes": 37426,
+      "sha256": "75708a00651288266ce35a3c2ae75edda2002043b6960e0441d7dba21e76770e"
+    },
+    {
+      "path": "scripts/release_signing_preflight.py",
+      "bytes": 82008,
+      "sha256": "f352e4f4f63dda613600e2e42083a03267c42c5a258543ca26cbe453f5762c31"
+    },
+    {
+      "path": "scripts/Verify-CostFlowWrapperSignature.ps1",
+      "bytes": 8712,
+      "sha256": "130fd911c23d687b790b373cb341b8443c42c937ee6c97ff1b7ca489e8f9abdd"
+    }
+  ],
+  "blocking_existing_interfaces": [
+    {
+      "function": "cloud_fixed_signing.verify_bytes",
+      "predicate": "manifest.sign_targets == [CostFlow.exe]",
+      "rejection": "FIXED_MANIFEST_SCOPE"
+    },
+    {
+      "function": "cloud_fixed_signing_runtime.normalized_inventory/intake",
+      "behavior": "Constructs normalized/internal native input with sole CostFlow.exe target and product build evidence."
+    },
+    {
+      "function": "cloud_fixed_signing_runtime.verify_input",
+      "predicate": "internal input exact scope and sign_targets == [CostFlow.exe]",
+      "rejection": "FIXED_NATIVE_INPUT"
+    },
+    {
+      "function": "cloud_fixed_signing_runtime.verify_readback",
+      "predicate": "fixed-artifact-request-v1 and sole CostFlow.exe target",
+      "rejection": "FIXED_READBACK_SCOPE"
+    },
+    {
+      "function": "legacy release_signing_preflight._input_contract",
+      "predicate": "Product input requires CostFlow.exe; no wrapper-only approved schema."
+    },
+    {
+      "function": "cloud_wrapper_checkpoint.verify_result",
+      "behavior": "Imports exact existing source/role/unsigned/signed/dependency/cleanup/native_codes result, not a signer."
+    }
+  ],
+  "minimal_concrete_successor_edits": [
+    {
+      "component": "Wrapper producer at official vpk signTemplate and Full Setup unsigned compile boundary",
+      "change": "Capture one exact role/literal name/unsigned size+SHA, frozen source and current phase dependency into a separate disabled wrapper artifact; bind exact source/CI/producer run/attempt1/artifact and original bytes; reject arbitrary targets."
+    },
+    {
+      "component": "Separate fixed wrapper source/intake/profile adapter",
+      "change": "Validate that new schema without mutating the standing EXE-only route. Carry latest/same-source/all-CI-job/subject/time/size/replay checks and immutable implementation pins; execution remains disabled."
+    },
+    {
+      "component": "Adapter around preserved native Invoke-PreparedSigning key-owner/timestamp/cleanup engine",
+      "change": "Only after separately approved wrapper scope, pass its exact target and verify original bytes each retry. Reuse captured creation handles and native cleanup; do not create another credential/signing framework."
+    },
+    {
+      "component": "Actual signer receipt to existing costflow.wrapper_signed_result.v1",
+      "change": "Bind real native signer output artifact/readback/result hashes to source, role, unsigned/signed bytes, dependency and current invocation. Emit success only after exact content, native signature/timestamp and owned cleanup; retain importer verification."
+    }
+  ],
+  "disabled_code_and_fixture_work_authority": "May prepare separate disabled contract/adapter and fixture tests without any credentials; current conditional integration is unavailable, so no dummy/unsafe callback was added.",
+  "activation_authority": "Wrapper target scope, signer execution, real receipt generation and operational readiness need separate owner signing approval; none granted by this task.",
+  "forbidden_shortcuts": [
+    "rename wrapper to CostFlow.exe",
+    "forge product build or signer receipt",
+    "extend an active target list",
+    "lookup/delete unrelated key or certificate",
+    "invoke Secrets/PFX/signing/dispatch"
+  ],
+  "offline_boundary_tests": {
+    "tests": 42,
+    "wrapper_target_cases": [
+      "CostFlow-Setup.exe",
+      "stub.exe",
+      "CostFlow_ExecutionStub.exe",
+      "CostFlow-win-Setup.exe",
+      "CostFlow-Full-Setup-2.4.7-rc.1.exe"
+    ],
+    "rehashed_manifest_extra_targets_rejected": "FIXED_MANIFEST_SCOPE",
+    "source_bytes_and_fixed_old_policies_unchanged": true
+  },
+  "remaining_real_bindings": [
+    "immutable reviewed wrapper producer contract",
+    "real source/CI/artifact",
+    "actual signer receipt and signed bytes",
+    "actual consumer native invocation and cleanup",
+    "actual blank checkpoint completion"
+  ],
+  "changed_consumer_source": {
+    "path": "scripts/cloud_full_setup.py",
+    "bytes": 17620,
+    "sha256": "b8a95c5a24589d22a1a5592c978192c878566769fe1f06d034b47879875f80cd",
+    "change": "Tool preflight also requires enabled, preserving operational disable independently of readiness."
+  }
+}

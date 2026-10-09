@@ -120,7 +120,10 @@ def test_actual_candidate_11_compiler_93_and_installer_95_pins_remain_disabled(m
     assert len(candidate['members']) == 11 and len(payload) == 95 and len(compiler) == 93
     assert candidate['ready'] is False and candidate['windows_qualified'] is False
     installed = json.loads((ROOT / 'scripts/cloud_inno_extract_windows_lock.json').read_text())
-    assert installed['ready'] is False and installed['binary'] is None
+    assert installed['ready'] is installed['enabled'] is installed['windows_qualified'] is False
+    assert installed['signing_allowed'] is installed['installer_execution_allowed'] is False
+    assert installed['binary'] == candidate['binary'] and installed['members'] == candidate['members']
+    assert installed['qualified_setup_data_versions'] == ['6.4.0.1 (unicode)']
 
 
 @pytest.mark.parametrize('change', ['license', 'extra-target', 'probe', 'compiler-lock'])

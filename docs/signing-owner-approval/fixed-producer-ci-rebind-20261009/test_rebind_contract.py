@@ -196,7 +196,8 @@ def test_retained_target_size_and_original_byte_rejections(modules, tmp_path, mo
     retained.test_complete_byte_source_unique_target_and_final_readback(fixture, monkeypatch, kind)
 
 
-@pytest.mark.parametrize("target", ["CostFlow-Setup.exe", "stub.exe"])
+@pytest.mark.parametrize("target", ["CostFlow-Setup.exe", "stub.exe", "CostFlow_ExecutionStub.exe",
+    "CostFlow-win-Setup.exe", "CostFlow-Full-Setup-2.4.7-rc.1.exe"])
 def test_setup_and_stub_cannot_be_added_even_with_rehashed_manifest(modules, tmp_path, target):
     fixture = modules["byte_tests"].candidate.__wrapped__(tmp_path)
     request, policy, _, artifact, _, _, path, outer, transport = fixture

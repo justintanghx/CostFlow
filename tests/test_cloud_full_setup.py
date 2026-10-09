@@ -56,12 +56,12 @@ def assembled(prepared, tmp_path, monkeypatch):
     for name in ("ISCC.exe", "ISCmplr.dll", "ISPP.dll", "Default.isl"):
         put(compiler / name, b"inert fixture compiler distribution " + name.encode())
     compiler_lock = json.loads((control / full.COMPILER_LOCK).read_text())
-    compiler_lock.update(ready=True, members=gate.inventory_rows(compiler), pending=[])
+    compiler_lock.update(ready=True, enabled=True, members=gate.inventory_rows(compiler), pending=[])
     document(control / full.COMPILER_LOCK, compiler_lock)
     extractor = tmp_path / "extractor/innoextract.exe"
     put(extractor, b"inert fixture extractor, never executed")
     extractor_lock = json.loads((control / full.EXTRACTOR_LOCK).read_text())
-    extractor_lock.update(ready=True, windows_qualified=True, binary=wrapper.identity(extractor),
+    extractor_lock.update(ready=True, enabled=True, windows_qualified=True, binary=wrapper.identity(extractor),
                           qualified_setup_data_versions=["6.4.0.1 (unicode)"],
                           members=gate.inventory_rows(extractor.parent), pending=[])
     document(control / full.EXTRACTOR_LOCK, extractor_lock)
@@ -281,7 +281,8 @@ def test_public_pack_receipt_cannot_restore_protected_controller(assembled):
     assert not assembled["output"].exists()
 
 
-@pytest.mark.parametrize("change", ["unfinished", "inner_setup", "committed_disabled", "compiler_pending", "extractor_pending"])
+@pytest.mark.parametrize("change", ["unfinished", "inner_setup", "committed_disabled", "compiler_pending", "extractor_pending",
+    "compiler_disabled", "extractor_disabled"])
 def test_order_and_actual_disabled_contract_block_before_any_tool(assembled, change):
     plan = copy.deepcopy(assembled["plan"])
     if change == "unfinished":
@@ -293,10 +294,10 @@ def test_order_and_actual_disabled_contract_block_before_any_tool(assembled, cha
         document(assembled["path"], json.loads((root /
             "docs/signing-owner-approval/full-setup-import-20261009/checkpoint.disabled.json").read_text()))
     else:
-        name = full.COMPILER_LOCK if change == "compiler_pending" else full.EXTRACTOR_LOCK
+        name = full.COMPILER_LOCK if change.startswith("compiler_") else full.EXTRACTOR_LOCK
         lock_path = full.ROOT / name
         lock = json.loads(lock_path.read_text())
-        lock["ready"] = False
+        lock["enabled" if change.endswith("disabled") else "ready"] = False
         document(lock_path, lock)
         plan["code"][name] = gate._sha256(lock_path)
         document(assembled["path"], plan)
@@ -350,7 +351,13 @@ def test_committed_tool_locks_cannot_be_replaced_with_guessed_versions():
     assert {row["path"].removeprefix("app/"): {"bytes": row["bytes"], "sha256": row["sha256"]}
             for row in evidence["payload_members"] if row["path"].startswith("app/")} == members
     assert extractor["ready"] is extractor["windows_qualified"] is False
-    assert extractor["binary"] is None and extractor["qualified_setup_data_versions"] == []
+    assert extractor["enabled"] is extractor["signing_allowed"] is False
+    assert extractor["binary"] == {"bytes": 2241051,
+        "sha256": "666bbba852b5428e1d2dc502c48cc9df96cade556271dca349f3fcc6115985d3"}
+    assert extractor["qualified_setup_data_versions"] == ["6.4.0.1 (unicode)"]
+    candidate = json.loads((root / 'docs/signing-owner-approval/full-setup-import-20261009'
+                           '/windows-extractor-candidate-20261009/candidate.windows.disabled.json').read_text())
+    assert extractor["members"] == candidate["members"]
     rejected = json.loads((root / extractor["audit_evidence"]).read_text())
     assert rejected["sha256"] == "6989342c9b026a00a72a38f23b62a8e6a22cc5de69805cf47d68ac2fec993065"
     assert rejected["accepted_for_6_4"] is rejected["source_commit_matches_locked_6e9"] is False

@@ -16,7 +16,8 @@ def descriptor(path):
 
 @pytest.fixture
 def extracted(tmp_path, monkeypatch):
-    tool = tmp_path / 'innoextract'
+    tool = tmp_path / 'tools/innoextract'
+    tool.parent.mkdir()
     tool.write_bytes(b'reviewed synthetic extractor bytes, never executed')
     setup = tmp_path / 'public.exe'
     setup.write_bytes(b'MZ public fixture bytes, never executed')
@@ -48,7 +49,8 @@ def extracted(tmp_path, monkeypatch):
 def test_only_pinned_extractor_runs_and_extracted_programs_are_data(extracted, monkeypatch, windows):
     if windows:
         lock = extracted[1]
-        lock.update(platform='windows-x86_64', ready=True, windows_qualified=True)
+        lock.update(platform='windows-x86_64', ready=True, enabled=True, windows_qualified=True,
+                    members=[{'path': extracted[0].name, **descriptor(extracted[0])}])
         (inno.ROOT / 'scripts/cloud_inno_extract_windows_lock.json').write_text(json.dumps(lock))
         monkeypatch.setattr(inno, 'sys', type('Platform', (), {'platform': 'win32'}))
     result = inno.extract_known(*extracted[:5], run=inno.run_read if windows else None)
@@ -61,10 +63,11 @@ def test_only_pinned_extractor_runs_and_extracted_programs_are_data(extracted, m
     assert command[command.index('--timestamps') + 1] == ('utc' if windows else 'none')
 
 
-@pytest.mark.parametrize('pending', ['ready', 'windows_qualified', 'runner'])
+@pytest.mark.parametrize('pending', ['ready', 'enabled', 'windows_qualified', 'runner'])
 def test_pending_windows_reader_refuses_before_any_command(extracted, monkeypatch, pending):
     lock = extracted[1]
-    lock.update(platform='windows-x86_64', ready=True, windows_qualified=True)
+    lock.update(platform='windows-x86_64', ready=True, enabled=True, windows_qualified=True,
+                members=[{'path': extracted[0].name, **descriptor(extracted[0])}])
     if pending != 'runner':
         lock[pending] = False
     (inno.ROOT / 'scripts/cloud_inno_extract_windows_lock.json').write_text(json.dumps(lock))
@@ -72,6 +75,138 @@ def test_pending_windows_reader_refuses_before_any_command(extracted, monkeypatc
     with pytest.raises(inno.ExtractionError, match='INNO_PLATFORM_REJECTED'):
         inno.extract_known(*extracted[:5], run=None if pending == 'runner' else inno.run_read)
     assert not extracted[5] and not extracted[4].exists()
+
+
+@pytest.fixture
+def windows_cli(extracted, monkeypatch):
+    from scripts import cloud_wrapper_checkpoint as wrapper
+
+    tool, lock, setup, manifest, output, _ = extracted
+    lock.update(platform='windows-x86_64', ready=True, enabled=True, windows_qualified=True,
+                members=[{'path': tool.name, **descriptor(tool)}])
+    lock_path = inno.ROOT / 'scripts/cloud_inno_extract_windows_lock.json'
+    lock_path.write_text(json.dumps(lock))
+    manifest_path = inno.ROOT / 'input.json'
+    manifest_path.write_text(json.dumps(manifest))
+    monkeypatch.setattr(inno, 'sys', type('Platform', (), {'platform': 'win32'}))
+    control = {'mode': '', 'commands': [], 'deadlines': []}
+    original_budget = wrapper.budget
+
+    def budget(deadline, cap=90):
+        control['deadlines'].append(deadline)
+        if control['mode'] == 'deadline_before' or (
+                control['mode'] == 'deadline_after' and len(control['deadlines']) == 2) or (
+                control['mode'] == 'deadline_completion' and len(control['deadlines']) == 7):
+            raise signing.PreparationError('explicit expired deadline model', 'WRAPPER_DEADLINE')
+        return original_budget(deadline, cap)
+
+    def owned(args, cwd, env, stream, timeout_seconds, diagnostics):
+        assert args[0] == str(tool) and cwd == inno.ROOT and 0 < timeout_seconds <= 120
+        assert not any(name.startswith(('COSTFLOW_', 'GITHUB_', 'AWS_')) for name in env)
+        control['commands'].append(args)
+        diagnostics['tree_cleanup_complete'] = control['mode'] != 'cleanup'
+        if control['mode'] == 'timeout':
+            raise inno.subprocess.TimeoutExpired('explicit owned-command model', timeout_seconds)
+        text = 'A' * (inno.MAX_LOG + 1) if control['mode'] == 'cap' else inno.run_read(tool, args[1:])
+        stream.write(text.encode())
+        return 2 if control['mode'] == 'exit' else 0
+
+    monkeypatch.setattr(wrapper, 'budget', budget)
+    monkeypatch.setattr(wrapper, 'owned_command', owned)
+    arguments = ['--tool', str(tool), '--lock', str(lock_path), '--lock-sha256', descriptor(lock_path)['sha256'],
+                 '--installer', str(setup), '--manifest', str(manifest_path),
+                 '--manifest-sha256', descriptor(manifest_path)['sha256'], '--output', str(output)]
+    return arguments, control, extracted
+
+
+def test_windows_cli_reuses_job_owner_for_every_command_and_one_deadline(windows_cli, capsys):
+    arguments, control, extracted = windows_cli
+    assert inno.main(arguments) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result['passed'] is True and result['real_signing_qualified'] is False
+    assert result['installer_executed'] is False and result['full_setup_qualified'] is False
+    assert len(control['commands']) == 3 and len(control['deadlines']) == 7
+    assert len(set(control['deadlines'])) == 1
+    assert control['commands'][-1][control['commands'][-1].index('--timestamps') + 1] == 'utc'
+    assert (extracted[4] / 'tmp/CostFlow-Setup.exe').read_bytes() == b'MZ!'
+
+
+@pytest.mark.parametrize('mode,code', [
+    ('exit', 'INNO_TOOL_EXIT_REJECTED'), ('cleanup', 'INNO_TREE_CLEANUP_INCOMPLETE'),
+    ('cap', 'INNO_TOOL_OUTPUT_CAP'), ('timeout', 'INNO_TOOL_TIMEOUT'),
+    ('deadline_before', 'WRAPPER_DEADLINE'), ('deadline_after', 'WRAPPER_DEADLINE'),
+])
+def test_windows_cli_rejects_job_exit_cleanup_output_cap_and_expired_budget(windows_cli, mode, code):
+    arguments, control, extracted = windows_cli
+    control['mode'] = mode
+    with pytest.raises(inno.ExtractionError, match=code):
+        inno.main(arguments)
+    assert not extracted[4].exists()
+    assert len(set(control['deadlines'])) == 1
+    assert len(control['commands']) == (0 if mode == 'deadline_before' else 1)
+
+
+def test_windows_cli_disabled_operational_lock_refuses_before_owned_command(extracted, monkeypatch):
+    from scripts import cloud_wrapper_checkpoint as wrapper
+
+    root = Path(__file__).resolve().parents[1]
+    lock = json.loads((root / 'scripts/cloud_inno_extract_windows_lock.json').read_text())
+    lock_path = inno.ROOT / 'scripts/cloud_inno_extract_windows_lock.json'
+    lock_path.write_text(json.dumps(lock))
+    manifest_path = inno.ROOT / 'input.json'
+    manifest_path.write_text(json.dumps(extracted[3]))
+    monkeypatch.setattr(inno, 'sys', type('Platform', (), {'platform': 'win32'}))
+    monkeypatch.setattr(wrapper, 'owned_command', lambda *a, **k: pytest.fail('disabled lock started a command'))
+    with pytest.raises(inno.ExtractionError, match='INNO_PLATFORM_REJECTED'):
+        inno.main(['--tool', str(extracted[0]), '--lock', str(lock_path),
+                   '--lock-sha256', descriptor(lock_path)['sha256'], '--installer', str(extracted[2]),
+                   '--manifest', str(manifest_path), '--manifest-sha256', descriptor(manifest_path)['sha256'],
+                   '--output', str(extracted[4])])
+    assert not extracted[4].exists() and not extracted[5]
+
+
+def test_windows_cli_final_readback_cannot_outlive_original_deadline(windows_cli, capsys):
+    arguments, control, _ = windows_cli
+    control['mode'] = 'deadline_completion'
+    with pytest.raises(inno.ExtractionError, match='WRAPPER_DEADLINE'):
+        inno.main(arguments)
+    assert capsys.readouterr().out == '' and len(control['commands']) == 3
+    assert len(set(control['deadlines'])) == 1
+
+
+@pytest.mark.parametrize('change', ['extra', 'drift', 'link', 'final_extra', 'final_drift'])
+def test_windows_complete_tool_distribution_checked_before_commands_and_after_readback(
+        extracted, monkeypatch, change):
+    tool, lock, _, _, output, calls = extracted
+    dependency = tool.parent / 'license.txt'
+    dependency.write_bytes(b'fixed public distribution member')
+    lock.update(platform='windows-x86_64', ready=True, enabled=True, windows_qualified=True,
+                members=[{'path': path.name, **descriptor(path)} for path in (tool, dependency)])
+    (inno.ROOT / 'scripts/cloud_inno_extract_windows_lock.json').write_text(json.dumps(lock))
+    monkeypatch.setattr(inno, 'sys', type('Platform', (), {'platform': 'win32'}))
+    if change == 'extra':
+        (tool.parent / 'extra.txt').write_bytes(b'unapproved')
+    elif change == 'drift':
+        dependency.write_bytes(b'changed')
+    elif change == 'link':
+        (tool.parent / 'link').symlink_to(dependency)
+    else:
+        original = inno.run_read
+
+        def run(tool, args):
+            result = original(tool, args)
+            if '--extract' in args:
+                if change == 'final_extra':
+                    (tool.parent / 'extra.txt').write_bytes(b'unapproved')
+                else:
+                    dependency.write_bytes(b'changed')
+            return result
+
+        monkeypatch.setattr(inno, 'run_read', run)
+    with pytest.raises(inno.ExtractionError):
+        inno.extract_known(*extracted[:5], run=inno.run_read)
+    if not change.startswith('final_'):
+        assert not calls and not output.exists()
 
 
 def test_retained_exact_95_accepts_real_windows_listing_shape():
@@ -173,7 +308,8 @@ def test_extracted_bytes_rechecked_after_final_tool_readback(extracted, monkeypa
 def test_extractor_drift_and_unknown_formats_cannot_qualify(extracted, monkeypatch, change, windows):
     tool, lock, setup, manifest, output, calls = extracted
     if windows:
-        lock.update(platform='windows-x86_64', ready=True, windows_qualified=True)
+        lock.update(platform='windows-x86_64', ready=True, enabled=True, windows_qualified=True,
+                    members=[{'path': extracted[0].name, **descriptor(extracted[0])}])
         (inno.ROOT / 'scripts/cloud_inno_extract_windows_lock.json').write_text(json.dumps(lock))
         monkeypatch.setattr(inno, 'sys', type('Platform', (), {'platform': 'win32'}))
     original = inno.run_read

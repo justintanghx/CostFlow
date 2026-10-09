@@ -481,7 +481,7 @@
     }
   ],
   "pending": [
-    "native unsigned Windows compile using this exact complete distribution"
+    "Changed operational Full Setup consumer needs exact native compilation/payload/signature/Job/cleanup validation; independent public probe tool success does not qualify it."
   ],
   "installer_execution_allowed": false,
   "signing_allowed": false,
@@ -492,6 +492,10 @@
     "unpacked_bytes": 15548807,
     "evidence": "docs/signing-owner-approval/full-setup-import-20261009/tool-byte-locks-20261009/official-compiler-byte-readback.json",
     "inventory_method": "two Linux read-only complete listing/CRC extractions of exact public release bytes",
-    "native_windows_compile": false
-  }
+    "native_windows_compile": false,
+    "native_tool_diagnostic_run_id": 38000991945,
+    "native_diagnostic_micro_compile": true,
+    "native_full_setup_consumer_compile": false
+  },
+  "enabled": false
 }

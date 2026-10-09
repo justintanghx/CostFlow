@@ -1,0 +1,182 @@
+{
+  "schema": "costflow.disabled_operational_bindings_sourcehash.v1",
+  "base_commit": "b65ff6514df77b6d080ae5a115c17207464b0213",
+  "base_tree": "c0d5ab60e8f218652a693256646aa005ac97bd97",
+  "enabled": false,
+  "signing_allowed": false,
+  "changed_consumers_native_qualified": false,
+  "files": [
+    {
+      "path": "scripts/read_inno_payload.py",
+      "prepared": {
+        "bytes": 11743,
+        "sha256": "65141039a263f9c94e5ec3edddf5959322b6c744644c39f7c03a4a29d455a7e1"
+      },
+      "base": {
+        "bytes": 9699,
+        "sha256": "528543441f59ef10c94cbdfd838a77692be91559748a3df2eda02d2d1325d0c0"
+      }
+    },
+    {
+      "path": "scripts/cloud_full_setup.py",
+      "prepared": {
+        "bytes": 17620,
+        "sha256": "b8a95c5a24589d22a1a5592c978192c878566769fe1f06d034b47879875f80cd"
+      },
+      "base": {
+        "bytes": 17535,
+        "sha256": "0f8be1f9ea54804f73b3f7e5eee09ab28662dee3d6e216944275c657754ec047"
+      }
+    },
+    {
+      "path": "scripts/cloud_inno_extract_windows_lock.json",
+      "prepared": {
+        "bytes": 3833,
+        "sha256": "60a33e5680ec18cafff8a12deb72ba948eab39f56f562ccd440e955229301cc9"
+      },
+      "base": {
+        "bytes": 1046,
+        "sha256": "d37ed8b4a175520bf223dca2ea179d77449969334d8f81d9c0b9fd8476037f64"
+      }
+    },
+    {
+      "path": "scripts/cloud_inno_compiler_lock.json",
+      "prepared": {
+        "bytes": 16039,
+        "sha256": "d7ee21ecd7eb4cadaa26730effd981a97506288a541a4aa645c2c72fed9f363b"
+      },
+      "base": {
+        "bytes": 15774,
+        "sha256": "5747d652137cd3e5b1f7ac1f548059176216bd8a99283a79570f49736a186c0b"
+      }
+    },
+    {
+      "path": "tests/test_read_inno_payload.py",
+      "prepared": {
+        "bytes": 22168,
+        "sha256": "0a0cc4ac686de30ee8c5539e72d0fbd7d7ff972b9eeffb348c128744495b487a"
+      },
+      "base": {
+        "bytes": 14881,
+        "sha256": "a43967f75e945740d76504f26385fe834031992552ce8259d498331ee748d68f"
+      }
+    },
+    {
+      "path": "tests/test_cloud_full_setup.py",
+      "prepared": {
+        "bytes": 27746,
+        "sha256": "f07bc156b46b4481026a2f16b680b8c3ccd40c47883b2cfc9e7b88a8d31c2009"
+      },
+      "base": {
+        "bytes": 27163,
+        "sha256": "117a00e051a7a71c7589e14923734fb60d57b7f6787aaf1b01fc8be807d9d486"
+      }
+    },
+    {
+      "path": "tests/test_native_inno_tool_qualification.py",
+      "prepared": {
+        "bytes": 29519,
+        "sha256": "961a7daff6136c9f676b9832df779286360819e007e2b7d2945a84f2816c9543"
+      },
+      "base": {
+        "bytes": 29218,
+        "sha256": "69db22c67a3b727ab162592769556ede75a7ebce6b1ce121128a9eec6de48367"
+      }
+    },
+    {
+      "path": ".github/diagnostics/inno-tool-qualification.inputs.json",
+      "prepared": {
+        "bytes": 5666,
+        "sha256": "2e0a78026deeb8a7c3247cbdc165fdec8956ec3a2780d508b47efd0851713dc4"
+      },
+      "base": {
+        "bytes": 5665,
+        "sha256": "f4914053e0155548bb81573129614968a06e0ca39e08177da28645369ea9f485"
+      }
+    },
+    {
+      "path": ".github/workflows/native-minimum-diagnostic.yml",
+      "prepared": {
+        "bytes": 8597,
+        "sha256": "fb6296aa42068a5a0d1b382c478af39f8325325469e8a716d9e243abd37d5f60"
+      },
+      "base": {
+        "bytes": 8597,
+        "sha256": "c3ff7765c50d61964570d9ef09906cd9eddb8bcf8a46e2f9ac38031e5aff3156"
+      }
+    },
+    {
+      "path": "docs/signing-owner-approval/fixed-producer-ci-rebind-20261009/test_rebind_contract.py",
+      "prepared": {
+        "bytes": 14203,
+        "sha256": "cbf1cb25e9cac12ac112dd4ab055bdca21ad9f58f89e8201dfcb5e24d092adb7"
+      },
+      "base": {
+        "bytes": 14105,
+        "sha256": "cd30bd216a0fea80e32eb3d5f01f8893624954b2b6dade8a26780b12f8af1563"
+      }
+    },
+    {
+      "path": "docs/signing-owner-approval/full-setup-import-20261009/operational-bindings-disabled-20261009/README.md",
+      "prepared": {
+        "bytes": 7442,
+        "sha256": "bb88415889a0807fbddcb939fcd34505fc8d395dd74be996ea85de0277320e16"
+      }
+    },
+    {
+      "path": "docs/signing-owner-approval/full-setup-import-20261009/operational-bindings-disabled-20261009/offline-validation.json",
+      "prepared": {
+        "bytes": 1554,
+        "sha256": "609ae81bada7c94ff050b3e5aa505b631a9d33caa5a288f62881f1b263c1cdff"
+      }
+    },
+    {
+      "path": "docs/signing-owner-approval/full-setup-import-20261009/operational-bindings-disabled-20261009/signer-gap-audit.disabled.json",
+      "prepared": {
+        "bytes": 6914,
+        "sha256": "5424529a43fca221d6b2749fd4dce624de33f6e09d2cdb345d0c6493b9538cc3"
+      }
+    },
+    {
+      "path": "docs/signing-owner-approval/full-setup-import-20261009/operational-bindings-disabled-20261009/tool-bindings.disabled.json",
+      "prepared": {
+        "bytes": 19574,
+        "sha256": "7c20571931d40ed651bd83c374cbda6230c0eab715f54083b0872b156aba0c93"
+      }
+    }
+  ],
+  "unchanged_consumers_signer_engine_and_checkpoint": [
+    {
+      "path": "scripts/cloud_wrapper_checkpoint.py",
+      "bytes": 37951,
+      "sha256": "d1425beb04e54929cf59d0a8863ab509a46c600317d5bc10d0e8e10eb0c12823"
+    },
+    {
+      "path": "scripts/cloud_velopack_fixture.py",
+      "bytes": 64143,
+      "sha256": "7f21a3c8b9b5554bfc24eea0bc029d04ba7650c2a1123c19c75d797903475f38"
+    },
+    {
+      "path": "scripts/Invoke-PreparedSigning.ps1",
+      "bytes": 37426,
+      "sha256": "75708a00651288266ce35a3c2ae75edda2002043b6960e0441d7dba21e76770e"
+    },
+    {
+      "path": "scripts/release_signing_preflight.py",
+      "bytes": 82008,
+      "sha256": "f352e4f4f63dda613600e2e42083a03267c42c5a258543ca26cbe453f5762c31"
+    },
+    {
+      "path": "scripts/Verify-CostFlowWrapperSignature.ps1",
+      "bytes": 8712,
+      "sha256": "130fd911c23d687b790b373cb341b8443c42c937ee6c97ff1b7ca489e8f9abdd"
+    },
+    {
+      "path": "docs/signing-owner-approval/full-setup-import-20261009/checkpoint.disabled.json",
+      "bytes": 812,
+      "sha256": "883ec7ff6e9f64dde29effdcdd7b74597bc41fd42408f336647de41fc036bf96"
+    }
+  ],
+  "reference_identity": "signer-gap-audit.disabled.json",
+  "self_hash": "External final delivery only; excludes itself."
+}

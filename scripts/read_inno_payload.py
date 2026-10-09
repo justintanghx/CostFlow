@@ -9,6 +9,8 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
+from functools import partial
 from pathlib import Path
 from zipfile import ZipInfo
 
@@ -43,6 +45,31 @@ def run_read(tool: Path, arguments: list[str]) -> str:
         except subprocess.TimeoutExpired:
             raise ExtractionError("INNO_TOOL_TIMEOUT") from None
         require(result.returncode == 0, "INNO_TOOL_EXIT_REJECTED")
+        output.seek(0)
+        raw = output.read(MAX_LOG + 1)
+    require(len(raw) <= MAX_LOG, "INNO_TOOL_OUTPUT_CAP")
+    return raw.decode("utf-8", errors="strict")
+
+
+def run_read_windows(tool: Path, arguments: list[str], *, deadline: float) -> str:
+    """Reuse the retained Windows Job owner and one shared CLI deadline."""
+    from scripts import cloud_wrapper_checkpoint as wrapper
+    from scripts.cloud_velopack_fixture import child_environment
+
+    require(sys.platform == "win32", "INNO_PLATFORM_REJECTED")
+    diagnostics = {}
+    with tempfile.TemporaryFile() as output:
+        try:
+            code = wrapper.owned_command([str(tool), *arguments], ROOT,
+                child_environment(os.environ), output, wrapper.budget(deadline, 120),
+                diagnostics=diagnostics)
+            require(diagnostics.get("tree_cleanup_complete") is True, "INNO_TREE_CLEANUP_INCOMPLETE")
+            require(code == 0, "INNO_TOOL_EXIT_REJECTED")
+            wrapper.budget(deadline)
+        except subprocess.TimeoutExpired:
+            raise ExtractionError("INNO_TOOL_TIMEOUT") from None
+        except signing.PreparationError as error:
+            raise ExtractionError(error.code) from None
         output.seek(0)
         raw = output.read(MAX_LOG + 1)
     require(len(raw) <= MAX_LOG, "INNO_TOOL_OUTPUT_CAP")
@@ -126,7 +153,7 @@ def extract_known(tool: Path, lock: dict, installer: Path, manifest: dict, outpu
             ((sys.platform == "linux" and lock.get("platform") == "linux-x86_64") or
              (windows and lock.get("platform") == "windows-x86_64"
               and lock.get("ready") is True and lock.get("windows_qualified") is True
-              and run is not None)), "INNO_PLATFORM_REJECTED")
+              and lock.get("enabled") is True and run is not None)), "INNO_PLATFORM_REJECTED")
     run = run_read if run is None else run
     for path, pin in ((tool, lock["binary"]), (installer, manifest["installer"])):
         signing._ordinary(path)
@@ -136,6 +163,10 @@ def extract_known(tool: Path, lock: dict, installer: Path, manifest: dict, outpu
     require(manifest.get("schema") == "costflow.inno_known_input.v1", "INNO_MANIFEST_REJECTED")
     require(installer.suffix.lower() == '.exe', "INNO_INSTALLER_TYPE_REJECTED")
     expected = known_inventory(manifest["files"])
+    if windows:
+        tool_files = known_inventory(lock.get("members"))
+        require(tool_files.get(tool.name) == lock["binary"]
+                and extracted_inventory(tool.parent) == tool_files, "INNO_TOOL_DISTRIBUTION_DIFFER")
     version = run(tool, ["--data-version", str(installer)]).strip()
     require(version in lock["qualified_setup_data_versions"], "INNO_VERSION_REJECTED")
     listing = run(tool, ["--silent", "--list", "--list-sizes", "--no-extract-unknown",
@@ -151,6 +182,8 @@ def extract_known(tool: Path, lock: dict, installer: Path, manifest: dict, outpu
     require(signing._sha256(tool) == lock["binary"]["sha256"]
             and signing._sha256(installer) == manifest["installer"]["sha256"], "INNO_FINAL_INPUT_CHANGED")
     require(extracted_inventory(destination) == expected, "INNO_FINAL_OUTPUT_CHANGED")
+    if windows:
+        require(extracted_inventory(tool.parent) == tool_files, "INNO_FINAL_TOOL_DISTRIBUTION_CHANGED")
     return {"schema": "costflow.inno_extract_readback.v1", "passed": True,
             "tool_sha256": lock["binary"]["sha256"], "installer_sha256": manifest["installer"]["sha256"],
             "setup_data_version": version, "file_count": len(files),
@@ -170,8 +203,16 @@ def main(argv=None):
     parser.add_argument("--manifest-sha256", required=True)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args(argv)
+    deadline = time.monotonic() + 360 if sys.platform == "win32" else None
+    run = partial(run_read_windows, deadline=deadline) if deadline is not None else None
     result = extract_known(args.tool, signing._json(args.lock, args.lock_sha256), args.installer,
-                           signing._json(args.manifest, args.manifest_sha256), args.output)
+                           signing._json(args.manifest, args.manifest_sha256), args.output, run=run)
+    if deadline is not None:
+        from scripts.cloud_wrapper_checkpoint import budget
+        try:
+            budget(deadline)
+        except signing.PreparationError as error:
+            raise ExtractionError(error.code) from None
     print(json.dumps(result, indent=2))
     return 0
 

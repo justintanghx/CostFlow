@@ -105,13 +105,13 @@
     },
     {
       "path": "scripts/cloud_inno_compiler_lock.json",
-      "bytes": 15774,
-      "sha256": "5747d652137cd3e5b1f7ac1f548059176216bd8a99283a79570f49736a186c0b"
+      "bytes": 16039,
+      "sha256": "d7ee21ecd7eb4cadaa26730effd981a97506288a541a4aa645c2c72fed9f363b"
     },
     {
       "path": "scripts/cloud_inno_extract_windows_lock.json",
-      "bytes": 1046,
-      "sha256": "d37ed8b4a175520bf223dca2ea179d77449969334d8f81d9c0b9fd8476037f64"
+      "bytes": 3833,
+      "sha256": "60a33e5680ec18cafff8a12deb72ba948eab39f56f562ccd440e955229301cc9"
     },
     {
       "path": "scripts/cloud_release_assets.py",
@@ -135,8 +135,8 @@
     },
     {
       "path": "scripts/read_inno_payload.py",
-      "bytes": 9699,
-      "sha256": "528543441f59ef10c94cbdfd838a77692be91559748a3df2eda02d2d1325d0c0"
+      "bytes": 11743,
+      "sha256": "65141039a263f9c94e5ec3edddf5959322b6c744644c39f7c03a4a29d455a7e1"
     },
     {
       "path": "scripts/release_226_feed.py",
