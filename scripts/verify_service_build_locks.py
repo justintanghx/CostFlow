@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import email
 import hashlib
+import importlib.util
 import json
 import re
 from pathlib import Path
@@ -17,6 +18,10 @@ from packaging.utils import canonicalize_name, parse_wheel_filename
 
 ROOT = Path(__file__).resolve().parents[1]
 SERVICES = ("business_api", "admin_service", "ai_gateway")
+
+_input_spec = importlib.util.spec_from_file_location("service_build_inputs", Path(__file__).with_name("service_build_inputs.py"))
+service_inputs = importlib.util.module_from_spec(_input_spec)
+_input_spec.loader.exec_module(service_inputs)
 
 
 def require(condition: object, message: str) -> None:
@@ -179,6 +184,7 @@ def verify_service(root: Path, service: str, evidence: Path | None = None) -> di
     require(sha256(directory / image["manifest_file"]) == image["digest"].removeprefix("sha256:"), "Base manifest digest")
     index = json.loads((directory / image["manifest_file"]).read_bytes())
     require(official(image["url"], {"registry-1.docker.io"}), "Unofficial Docker source")
+    identity = service_inputs.verified_inputs(directory)
     require(manifest["pypi"]["index_url"] == "https://pypi.org/simple", "Unofficial index")
     lock_keys = {f"{canonicalize_name(r.name)}=={next(iter(r.specifier)).version}"
                  for r, _ in requirements(directory / "requirements.lock", locked=True)}
@@ -208,6 +214,7 @@ def verify_service(root: Path, service: str, evidence: Path | None = None) -> di
     if evidence:
         verify_source_evidence(manifest, evidence)
     return {"service": service, "source_snapshots": "passed" if evidence else "not_supplied",
+            "base_amd64_identity": identity,
             "source_identity_wiring": "passed", "frozen_source_and_image_readback": "not_executed",
             "targets": [verify_target(directory, manifest, arch) for arch in ("x86_64", "aarch64")]}
 

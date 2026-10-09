@@ -3,8 +3,11 @@
 This preparation starts at commit `55abd62e85d675549648f01aad04a0bc2ac9d93f`,
 tree `084ac7ee8ef8eddd4e558c0fbfa6454fe8507334`, on
 `prep/service-build-locks-20261009`. It locks future service builds. It does
-not reproduce or inventory any current production image. No production
-reference, dump, server, credentials, CI runner or desktop lock is changed.
+not reproduce or inventory any current production image. Observed production
+facts, dumps, servers, credentials and desktop locks remain unchanged.
+The disabled source reference receives only the three changed Dockerfile SHA-256
+bindings. The existing acquisition adapter receives the build-input integration
+described below; no workflow or operational activation is changed.
 
 ## Candidate inputs
 
@@ -17,7 +20,25 @@ reference, dump, server, credentials, CI runner or desktop lock is changed.
 The official OCI index annotations identify Python **3.13.16-slim-trixie**
 and **3.12.15-slim-trixie** on amd64 and arm64. The immutable index retains
 the base's architecture selection. Other architectures in that index have
-not been checked for dependency wheel availability. This does not bind the
+not been checked for dependency wheel availability. Official small metadata also
+binds the amd64 descriptor to its platform manifest and config (image ID):
+
+| Python | amd64 platform manifest digest | config digest / image ID |
+| --- | --- | --- |
+| 3.13 | `sha256:8fb4cfa1a2616d7b8e0c2175cc6ad68f5729c34ea8488c0b360d2934b7be9024` | `sha256:ce3ff9524414289fc922d9d5dc1de87abc77a39ff2ff5007435839f2af1d7569` |
+| 3.12 | `sha256:2b4f19dae3a777dfc3b76730bda1e82e1f66ab2a2686fa93ca78edbfb4f04ffe` | `sha256:df18428df8a0f9189c84e7424d214b4c50092af1f9dca5842a00c41c39bda316` |
+
+Exact `base-image.amd64.manifest.json` and `base-image.amd64.config.json`
+bytes are checked against the immutable index/config descriptor SHA-256 and
+sizes. Config OS/architecture and declared Python version must agree. Only
+these small metadata responses were downloaded; no image layers were fetched.
+Registry config requests followed Docker's documented official
+`production.cloudfront.docker.com` CDN redirect. The initial local URL guard
+rejection remains in the evidence; it was not a registry/platform denial.
+[Docker's official allowlist](https://docs.docker.com/desktop/enterprise/allow-list/)
+documents that CDN. No alternative registry endpoint was used.
+
+This does not bind the
 candidate to the task bootstrap's Python 3.13.7.
 
 All three original `requirements.txt` files remain byte-for-byte unchanged.
@@ -68,8 +89,9 @@ its separately reviewed frozen commit/tree, reject any tracked/untracked
 changes, and create/read back a full `git archive --format=tar HEAD` SHA-256.
 Export service contexts only from that same verified commit. This reuses the
 source contract in `scripts/ten_service_cloud_ci.py::verify_source` and its
-`context`/`build` archive/argument vocabulary; that existing managed runner is
-unchanged and was not run. Supply the derived values to **every** service:
+`context`/`build` archive/argument vocabulary. The existing adapter's narrow
+input integration was tested with external effects faked; the runner was not
+operationally executed. Supply the derived values to **every** service:
 
 ```sh
 # Future builder only: source_commit/source_tree/source_archive_sha256
@@ -148,8 +170,34 @@ another base are refused. Historical tag recipes retain their original checks
 and bytes; frontend, single-stage, ownership, source and resource controls
 remain intact. The previously recorded runner refusal is preserved as evidence
 of the old seam, not a current qualification result. This parser/adapter
-integration is tested offline; actual acquisition, builds and image readback
-still need a separately reviewed future run.
+integration is tested offline. `Acquisition.execute` now resolves the three
+candidate bases before acquisition side effects, verifies the official
+index → amd64 manifest → config chain using the shared stdlib-only
+`scripts/service_build_inputs.py`, and supplies the derived config image ID
+to the existing pull identity guard and the matching index ref to `build`.
+`build` repeats the input/identity checks before context creation. Historical
+floating source recipes continue using their original metadata; the retained
+2026-10-05 `image-metadata.json` is untouched. New candidate digests never reuse
+an old image ID. Entry tests exercise this real selection, pull guard and
+build checks with Docker, resource samples and context/archive effects faked.
+Wrong refs, platform bindings, config IDs/bytes and absent metadata are refused.
+Actual acquisition, builds and image readback still need a separately reviewed
+future run.
+
+`context()` remains unchanged: its whole-service Git archive includes the
+new files without a new packaging list. `recovery_audit().source_files` now
+includes all declared dependency/base build inputs and the original source
+definition, with input hashes and OCI identity chain checked before reporting
+actual hashes. This is not a list of every application file copied into an
+image, nor production image verification. Shared Business workers receive the
+same declared build-input inventory. Production parameters remain 152 nulls;
+readiness, execution, activation and qualification remain false.
+
+The only reference hash changes are `business_api/Dockerfile`,
+`admin_service/Dockerfile` and `ai_gateway/Dockerfile`. The audit/adapter and
+new helper are not reference-bound artifact paths. Every retained upstream,
+numbered migration and project artifact is checked as a complete closure;
+single-byte Dockerfile and build-input drift tests reject altered bytes.
 
 **Not executed:** Docker pull/build, fresh service dependency installation,
 pip check inside an image, service startup/API/DB/AI-provider paths, native

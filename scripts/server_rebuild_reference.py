@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -12,6 +13,10 @@ import sys
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
+
+_build_spec = importlib.util.spec_from_file_location("service_build_inputs", Path(__file__).with_name("service_build_inputs.py"))
+service_inputs = importlib.util.module_from_spec(_build_spec)
+_build_spec.loader.exec_module(service_inputs)
 
 ROOT = Path(__file__).resolve().parents[1]
 UTC = timezone.utc  # noqa: UP017 -- shared private-file adapter also runs on server Python3.10.
@@ -374,11 +379,19 @@ def recovery_audit(definition, *, root=ROOT):
         refs = referenced(service)
         build = "business_api" if name in {"business_api", "projection_job_executor", "diagnostics_retention"} else name
         build_files = [build + "/Dockerfile", build + "/requirements.txt"] if build in {"business_api", "admin_service", "ai_gateway"} else []
+        if build_files and ((root / build / "build-lock.json").exists()
+                            or any(line.startswith("FROM python:") and "@sha256:" in line
+                                   for line in (root / build_files[0]).read_text().splitlines())):
+            try:
+                inputs = service_inputs.verified_inputs(root / build)
+            except (OSError, ValueError, KeyError, TypeError) as error:
+                raise ReferenceError("service_build_inputs_changed") from error
+            build_files = [build + "/" + leaf for leaf in inputs["source_files"]]
         files = sorted(set(build_files + [service["source_definition"]]))
         rows[name] = {
             "source_files": [{"path": path, "sha256": hashlib.sha256((root / path).read_bytes()).hexdigest()} for path in files],
             "build_context": "." if build == "business_api" else build if build_files else None,
-            "dockerfile_base": next((line[5:] for line in (root / build_files[0]).read_text().splitlines() if line.startswith("FROM ")), None) if build_files else None,
+            "dockerfile_base": next((line[5:] for line in (root / build / "Dockerfile").read_text().splitlines() if line.startswith("FROM ")), None) if build_files else None,
             "observed_tag": service["observed_tag"], "immutable_image_input": service["image"]["input"],
             "image_identity_verified": False, "configuration_verified": service["configuration_verified"],
             "command_input": service["command"]["input"], "startup_after": service["startup_after"],
