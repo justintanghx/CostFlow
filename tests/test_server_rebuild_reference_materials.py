@@ -1,6 +1,8 @@
 """Keep reviewed material hashes bound to repository bytes, independently per reference."""
 from __future__ import annotations
 
+import shutil
+
 import pytest
 
 from scripts import server_rebuild_reference as mod
@@ -22,6 +24,28 @@ def test_repository_material_matches_protected_manifest(row):
     # Read the checked-in binding unchanged; never derive expected hashes from
     # the current file. Each node names the material whose binding has drifted.
     mod.checked_artifact(row, mod.ROOT)
+
+
+@pytest.mark.parametrize("dockerfile", ["business_api/Dockerfile", "admin_service/Dockerfile", "ai_gateway/Dockerfile"])
+def test_complete_reference_rejects_single_dockerfile_byte_drift(tmp_path, dockerfile):
+    definition = mod.read_definition(mod.DEFAULT)
+    rows = (definition["upstream"]["files"] + definition["migrations"]["numbered_business"]
+            + definition["migrations"]["project_artifacts"])
+    for row in rows:
+        target = tmp_path / row["path"]
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(mod.ROOT / row["path"], target)
+    validated = mod.validate(definition, root=tmp_path)
+    assert validated["definition_valid"] is True and validated["ready"] is False
+    assert validated["execution_supported"] is False
+    assert len(definition["production_parameters"]) == 152
+    assert all(row["value"] is None for row in definition["production_parameters"].values())
+    target = tmp_path / dockerfile
+    data = bytearray(target.read_bytes())
+    data[0] ^= 1
+    target.write_bytes(data)
+    with pytest.raises(mod.ReferenceError, match="^artifact_changed$"):
+        mod.validate(definition, root=tmp_path)
 
 
 @pytest.mark.parametrize("path,stale_sha256", [
