@@ -1,11 +1,12 @@
 # CostFlow AI 网关 —— 纯 API 中继, 无 ML 库, 镜像 ~150MB, 运行内存 ~0.3G
-FROM python:3.12-slim
+FROM python:3.12-slim@sha256:05cda9777409a9c3ffddd94a4c476b79f0769a0b4857f0c7ed9226b6800b0d6f
 
 WORKDIR /app
 ENV PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1
 
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+COPY requirements.txt build-constraints.txt requirements.lock build-lock.json ./
+RUN python -c "import hashlib,json,pathlib,sys; m=json.loads(pathlib.Path('build-lock.json').read_text()); sys.exit(0 if all(hashlib.sha256(pathlib.Path(n).read_bytes()).hexdigest()==h for n,h in m['sha256'].items()) else 'Dependency input/lock drift')" \
+    && python -m pip --isolated install --no-cache-dir --require-hashes --only-binary=:all: --index-url https://pypi.org/simple -r requirements.lock
 
 # 包目录(app.py/providers.py/... 拷进 /app/ai_gateway/)
 COPY . /app/ai_gateway/

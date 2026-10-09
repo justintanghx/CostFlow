@@ -1,11 +1,12 @@
-FROM python:3.13-slim
+FROM python:3.13-slim@sha256:bf44cdfcb76cd3b41e879bc058fc37ec5872002ccfde7fcb765e218cde0cd79c
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
 
 WORKDIR /app
-COPY business_api/requirements.txt /app/requirements.txt
-RUN pip install --no-cache-dir -r /app/requirements.txt
+COPY business_api/requirements.txt business_api/requirements.lock business_api/build-lock.json /app/
+RUN python -c "import hashlib,json,pathlib,sys; m=json.loads(pathlib.Path('build-lock.json').read_text()); sys.exit(0 if all(hashlib.sha256(pathlib.Path(n).read_bytes()).hexdigest()==h for n,h in m['sha256'].items()) else 'Dependency input/lock drift')" \
+    && python -m pip --isolated install --no-cache-dir --require-hashes --only-binary=:all: --index-url https://pypi.org/simple -r requirements.lock
 
 # Source identity must not invalidate the unchanged dependency layer.
 ARG COSTFLOW_SOURCE_COMMIT=""

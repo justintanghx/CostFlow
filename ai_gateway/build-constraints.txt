@@ -1,0 +1,6 @@
+# Future build candidate: keep shared API libraries at existing repository pins.
+# These versions satisfy requirements.txt; this is not a production inventory.
+# fastapi/pydantic/psycopg pins come from business_api/requirements.txt.
+fastapi==0.115.6
+pydantic==2.10.4
+psycopg==3.2.3
