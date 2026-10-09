@@ -1,0 +1,52 @@
+{
+  "schema": "costflow.disabled_consumer_remaining_gaps.v1",
+  "enabled": false,
+  "signing_allowed": false,
+  "production_consumer_qualified": false,
+  "known_flush_and_separator_source_gaps": "Closed in this combined preparation; pending native consumer qualification.",
+  "implementation_gaps": [
+    {
+      "entry": "scripts/read_inno_payload.py:main",
+      "gap": "Windows CLI passes no explicit bounded runner. extract_known therefore always rejects Windows CLI before commands even if a reviewed lock becomes ready.",
+      "scope": "Existing Full Setup controller supplies its bounded command runner; no runner added in this repair."
+    },
+    {
+      "entry": "Signing V7/V8 EXE-only contract",
+      "gap": "Installer wrapper/stub signature production is still unimplemented and unactivated. No Setup/stub target or signing authority was added."
+    }
+  ],
+  "unpopulated_disabled_bindings": [
+    {
+      "path": "scripts/cloud_inno_extract_windows_lock.json",
+      "ready": false,
+      "windows_qualified": false,
+      "binary": null,
+      "qualified_setup_data_versions": [],
+      "gap": "Production lock has no adopted candidate binary/version bindings; independent tool diagnostic does not populate or activate it."
+    },
+    {
+      "path": "scripts/cloud_inno_compiler_lock.json",
+      "ready": false,
+      "gap": "Complete pinned compiler inventory remains disabled; readiness unchanged."
+    },
+    {
+      "path": "docs/signing-owner-approval/full-setup-import-20261009/checkpoint.disabled.json",
+      "gap": "Disabled blank source/code/input/tool/unsigned/signed checkpoint requires separate reviewed real bindings for exact changed source and current invocation."
+    }
+  ],
+  "native_consumer_qualification_pending": [
+    "Actual shared consumer with bounded Windows runner and unchanged complete tool/input inventories",
+    "Exact current unsigned/signed/final Full Setup payload readbacks and signatures",
+    "UTC SetFileTime/warning implications and exact input/output rechecks",
+    "Real current invocation, dependency, process tree and literal file cleanup"
+  ],
+  "evidence_blocker": "Original native diagnostic Library identity resolves, but first materialization and one retry failed to download in this consumer environment; no local receipt byte verification.",
+  "full_chain_acceptance_pending": [
+    "Full Setup",
+    "wrapper signatures",
+    "install",
+    "upgrade",
+    "publication"
+  ],
+  "tool_diagnostic_does_not_qualify_changed_consumer": true
+}

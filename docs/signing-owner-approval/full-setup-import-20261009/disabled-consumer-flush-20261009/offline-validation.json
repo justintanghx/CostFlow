@@ -1,10 +1,10 @@
 {
   "static_and_offline_only": true,
-  "tests": 310,
+  "tests": 369,
   "failures": 0,
   "errors": 0,
   "skipped": 0,
-  "pytest_seconds": "5.057",
+  "pytest_seconds": "4.953",
   "ruff": "passed",
   "ast": "passed",
   "yaml": "parsed",
@@ -17,5 +17,10 @@
   "compiler93_real_static_byte_readback": "passed",
   "native_windows_execution_this_task": false,
   "wine_execution_this_task": false,
-  "full_product_integration_gate": "Not run; disabled assembly reader, existing test contracts and source-backed static evidence only."
+  "full_product_integration_gate": "Not run; disabled assembly reader, existing test contracts and source-backed static evidence only.",
+  "safe_windows_listing_and_exact95": "passed_explicit_model",
+  "unsafe_raw_paths_before_output": "passed",
+  "separator_case_prefix_and_file_directory_collisions": "passed",
+  "windows_and_linux_byte_version_extra_file_drift_refusals": "passed",
+  "unchanged_fixed_input_and_delegating_source_identities": 22
 }

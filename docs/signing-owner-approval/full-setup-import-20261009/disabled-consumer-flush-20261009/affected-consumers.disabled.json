@@ -20,26 +20,29 @@
       "entry": "scripts/read_inno_payload.py:main",
       "path": "CLI -> extract_known",
       "selection": "Windows utc; Linux none unchanged",
-      "authority": "Native Windows still requires ready and windows_qualified plus an explicit bounded runner; CLI supplies no Windows runner."
+      "authority": "Native Windows still requires ready and windows_qualified plus an explicit bounded runner; CLI supplies no Windows runner.",
+      "listing_selection": "Shared safe separator parser; exact case-sensitive expected names and sizes, original content byte locks."
     },
     {
       "entry": "scripts/cloud_full_setup.py:complete_full_setup",
       "path": "unsigned -> signed import -> final copy -> inno.extract_known",
       "extraction_count": 3,
       "selection": "Windows utc inherited from shared function",
-      "authority": "Repository compiler/extractor locks and checkpoint remain disabled."
+      "authority": "Repository compiler/extractor locks and checkpoint remain disabled.",
+      "listing_selection": "Shared safe separator parser; exact case-sensitive expected names and sizes, original content byte locks."
     },
     {
       "entry": "scripts/cloud_velopack_fixture.py:pack_signed_payload",
       "path": "Optional Full Setup policy/controller -> cloud_full_setup -> inno.extract_known",
       "selection": "Windows utc inherited",
-      "authority": "Optional plan/input/current invocation gates retained; disabled tool locks reject before output."
+      "authority": "Optional plan/input/current invocation gates retained; disabled tool locks reject before output.",
+      "listing_selection": "Shared safe separator parser; exact case-sensitive expected names and sizes, original content byte locks."
     }
   ],
   "changed_shared_reader": {
     "path": "scripts/read_inno_payload.py",
-    "bytes": 8089,
-    "sha256": "8080c41baee7aa3401f7027d25c74fa9f1b17a69cd569facc51c9418bda1db66"
+    "bytes": 9699,
+    "sha256": "528543441f59ef10c94cbdfd838a77692be91559748a3df2eda02d2d1325d0c0"
   },
   "unchanged_delegating_sources": [
     {
@@ -62,8 +65,12 @@
   "authority_flags_changed": false,
   "historical_policies_and_sourcehashes_rewritten": false,
   "future_policy_binding": "Existing cloud_full_setup CODE pins include read_inno_payload.py; future reviewed policies must bind its new hash. Old bindings continue to reject drift.",
-  "separate_existing_gap": "Operational listing parser still requires exact forward-slash names. Fixed Windows reader emits backslashes. This timestamp-only patch does not adopt the diagnostic normalized parser; reviewed operational separator repair remains pending before activation.",
   "native_windows_qualified": false,
   "signing_allowed": false,
-  "enabled": false
+  "enabled": false,
+  "separator_predecessor_commit": "93d4e75ecb6c165108b20400138d790cdac5ebad",
+  "separator_predecessor_tree": "56190c89dedb5e1660afee0f9f5cf064473be09b",
+  "windows_listing_gap": "Closed in shared consumer source by diagnostic-equivalent safe separator parsing; consumers remain unqualified.",
+  "listing_semantics": "Validate unsafe raw components first; only slash/backslash separators normalize. Exact case-sensitive set, sizes, collisions and SHA-256 readbacks remain mandatory.",
+  "remaining_actual_gaps": "remaining-implementation-gaps.disabled.json"
 }

@@ -9,8 +9,8 @@
     {
       "path": "scripts/read_inno_payload.py",
       "prepared": {
-        "bytes": 8089,
-        "sha256": "8080c41baee7aa3401f7027d25c74fa9f1b17a69cd569facc51c9418bda1db66"
+        "bytes": 9699,
+        "sha256": "528543441f59ef10c94cbdfd838a77692be91559748a3df2eda02d2d1325d0c0"
       },
       "base": {
         "bytes": 7952,
@@ -20,8 +20,8 @@
     {
       "path": "tests/test_read_inno_payload.py",
       "prepared": {
-        "bytes": 10465,
-        "sha256": "3caa51de359fece2c8c5e6f9911c1231225f38a8b2e46d265bf11b9513e20e6c"
+        "bytes": 14881,
+        "sha256": "a43967f75e945740d76504f26385fe834031992552ce8259d498331ee748d68f"
       },
       "base": {
         "bytes": 9181,
@@ -31,8 +31,8 @@
     {
       "path": "tests/test_cloud_full_setup.py",
       "prepared": {
-        "bytes": 27160,
-        "sha256": "8a43944f20c04541ea97b4f0a939d784a42655bb72bef19682ce3b3b3e6e5a6e"
+        "bytes": 27163,
+        "sha256": "117a00e051a7a71c7589e14923734fb60d57b7f6787aaf1b01fc8be807d9d486"
       },
       "base": {
         "bytes": 26911,
@@ -43,7 +43,7 @@
       "path": ".github/diagnostics/inno-tool-qualification.inputs.json",
       "prepared": {
         "bytes": 5665,
-        "sha256": "9a6a642901d8dbb3cdd347edb22d341bd5d01e31cf29fa84766f708d6f754cc3"
+        "sha256": "f4914053e0155548bb81573129614968a06e0ca39e08177da28645369ea9f485"
       },
       "base": {
         "bytes": 5665,
@@ -54,7 +54,7 @@
       "path": ".github/workflows/native-minimum-diagnostic.yml",
       "prepared": {
         "bytes": 8597,
-        "sha256": "52b74eb6c647f8a232ec6169996f34d3b90ae6afd4957b424c249ac8226bd5c9"
+        "sha256": "c3ff7765c50d61964570d9ef09906cd9eddb8bcf8a46e2f9ac38031e5aff3156"
       },
       "base": {
         "bytes": 8597,
@@ -64,15 +64,15 @@
     {
       "path": "docs/signing-owner-approval/full-setup-import-20261009/disabled-consumer-flush-20261009/README.md",
       "prepared": {
-        "bytes": 7016,
-        "sha256": "3c5896574afba01c8d5d7266e8324148f384f1b19a2bc7ca806c42a855e300ee"
+        "bytes": 9469,
+        "sha256": "531052ea9cc714c64681f27241dca93469e35e0434fdf711983f45d435f9e628"
       }
     },
     {
       "path": "docs/signing-owner-approval/full-setup-import-20261009/disabled-consumer-flush-20261009/affected-consumers.disabled.json",
       "prepared": {
-        "bytes": 3225,
-        "sha256": "d39b2712d63ee32a9f2f5ebd4dd3808b3fa7df3c7cbc876eea361863677ceaa2"
+        "bytes": 3905,
+        "sha256": "0ab0a0fbc755f99d7a61dbd196d40e5e6d454bd006b219b9cb8b5ed2d46f9a93"
       }
     },
     {
@@ -92,15 +92,29 @@
     {
       "path": "docs/signing-owner-approval/full-setup-import-20261009/disabled-consumer-flush-20261009/native-tool-prior-run.evidence.json",
       "prepared": {
-        "bytes": 4761,
-        "sha256": "1a0a62b4b8823fd70c17a47f1087404a75e424ceba0bb84bd841977c39468b69"
+        "bytes": 5929,
+        "sha256": "02dc41f671b14daf2513429df4ce81e5eb4e73a0d29a20c47be3307347dbd7a6"
       }
     },
     {
       "path": "docs/signing-owner-approval/full-setup-import-20261009/disabled-consumer-flush-20261009/offline-validation.json",
       "prepared": {
-        "bytes": 822,
-        "sha256": "6979ce890521e1ee6d90a6ade792c18f8300eb5e9f8744628934e47b80b98558"
+        "bytes": 1134,
+        "sha256": "029b9d4bdd4e556dea4f7089eaba6dffa8f3707efa45812cfcf391df00820f32"
+      }
+    },
+    {
+      "path": "docs/signing-owner-approval/full-setup-import-20261009/disabled-consumer-flush-20261009/listing-path-semantics.disabled.json",
+      "prepared": {
+        "bytes": 2195,
+        "sha256": "b75fe6f01a756df662e1183673a0215e10588d30c0a561a26691c2845f6a364a"
+      }
+    },
+    {
+      "path": "docs/signing-owner-approval/full-setup-import-20261009/disabled-consumer-flush-20261009/remaining-implementation-gaps.disabled.json",
+      "prepared": {
+        "bytes": 2508,
+        "sha256": "ee529f70e4ebd96c36c7881a31785d9b65019f506a7098967b38ee373b6cd3d4"
       }
     }
   ],
@@ -216,5 +230,7 @@
       "sha256": "b9b5cb6c619ae9553f87336c8bb0760662d55db66b21b08a62b360a72e6a0abe"
     }
   ],
-  "self_hash": "External delivery/readback only; this document excludes itself."
+  "self_hash": "External delivery/readback only; this document excludes itself.",
+  "separator_predecessor_commit": "93d4e75ecb6c165108b20400138d790cdac5ebad",
+  "separator_predecessor_tree": "56190c89dedb5e1660afee0f9f5cf064473be09b"
 }

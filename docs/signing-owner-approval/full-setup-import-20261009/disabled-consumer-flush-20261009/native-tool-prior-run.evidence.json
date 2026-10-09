@@ -112,7 +112,7 @@
       }
     ]
   },
-  "report_source": "Coordinator supplied verified original report; original Library receipt identity pending.",
+  "report_source": "Coordinator supplied verified original report and exact Library identity; independent GitHub metadata retained. Consumer local Library materialization failed twice, so original report bytes were not independently read here.",
   "reported_checks": {
     "native_tool_qualified": true,
     "checks_passed": true,
@@ -135,5 +135,32 @@
   "this_task_did_not_dispatch": true,
   "qualification_scope": "Fixed tools in this diagnostic only; new production consumer, Full Setup/signing/install/upgrade acceptance remains false.",
   "consumer_enabled": false,
-  "signing_allowed": false
+  "signing_allowed": false,
+  "original_library_receipt": {
+    "library_file_id": "libfile_c95d7cd989f88191a38f356fe84bad85",
+    "file_id": "file_000000009cec8206ac5ae9f035c75f32",
+    "version": 0,
+    "file_name": "costflow-native-inno-tool-check-38000991945-attempt1.zip",
+    "bytes": 1867,
+    "expected_sha256": "2401f2b3d9f50dce5e21f8c3564bd873f8cce87305e8c1e8cdec307d25afefbb",
+    "expected_sha_source": "Coordinator identity and independent retained GitHub artifact digest.",
+    "library_metadata_resolved": true,
+    "materialization_attempts": [
+      {
+        "attempt": 1,
+        "supported_route": "prepare_materialize plus current skill helper",
+        "exit_code": 1,
+        "error": "download failed"
+      },
+      {
+        "attempt": 2,
+        "supported_route": "one refreshed consumer-local prepare_materialize plus same current helper",
+        "exit_code": 1,
+        "error": "download failed"
+      }
+    ],
+    "local_bytes_read": false,
+    "local_sha_verified": false,
+    "alternative_url_or_access_route_used": false
+  }
 }

@@ -114,7 +114,7 @@ def assembled(prepared, tmp_path, monkeypatch):
         elif "--data-version" in args:
             reply = "6.4.0.1 (unicode)\n"
         elif "--list" in args:
-            reply = "".join(f"{p.stat().st_size} tmp/{p.name}\n" for p in sorted((work / "dist_full").iterdir()))
+            reply = "".join(f"{p.stat().st_size} tmp\\{p.name}\r\n" for p in sorted((work / "dist_full").iterdir()))
         else:
             destination = Path(args[args.index("--output-dir") + 1]) / "tmp"
             destination.mkdir()

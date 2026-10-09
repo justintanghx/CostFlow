@@ -1,16 +1,21 @@
-# Disabled production consumers: fixed-reader UTC flush preparation
+# Disabled production consumers: UTC flush and safe Windows listing preparation
 
 The shared production reader now selects `--timestamps utc` on Windows. Linux
-keeps `none`. All original expected filenames, sizes and SHA-256 values remain
+keeps `none`. Its shared listing parser also accepts Windows separators after
+rejecting unsafe raw path components, using the reviewed diagnostic semantics.
+All original expected filenames, sizes and SHA-256 values remain
 unchanged, including compiler 93, official payload 95, candidate 11 and the
 public probe. Native tool locks, Full Setup checkpoint and signing authority
 remain disabled. This branch is based on `4f4aec62417c92d3ef4c4030d32f13b666b32e11`,
 tree `068069d9b108af4f72c6c6431a7aa186f4adfd4f`.
+The separator follow-up extends prepared commit
+`93d4e75ecb6c165108b20400138d790cdac5ebad`, tree
+`56190c89dedb5e1660afee0f9f5cf064473be09b`, on the same disabled branch.
 
 | Affected consumer | Shared call path | Preparation behavior |
 | --- | --- | --- |
-| `read_inno_payload.py` CLI | `main -> extract_known` | Windows UTC selection; missing bounded Windows runner still rejects before output |
-| `cloud_full_setup.py` | unsigned, signed import and final copy -> `extract_known` | All three readbacks inherit UTC; existing source, byte, invocation, signature and cleanup gates remain |
+| `read_inno_payload.py` CLI | `main -> extract_known` | Safe Windows listing and UTC; missing bounded Windows runner still rejects before output |
+| `cloud_full_setup.py` | unsigned, signed import and final copy -> `extract_known` | All three readbacks inherit safe listing and UTC; existing source, byte, invocation, signature and cleanup gates remain |
 | `cloud_velopack_fixture.py` | optional Full Setup controller -> `cloud_full_setup` | Inherits the same repair; disabled plan/tool locks still reject |
 
 Tracked-code search found one production extraction command emitter and the
@@ -21,6 +26,20 @@ diagnostic input manifest and workflow input hash were refreshed to bind the
 new shared-reader bytes. Historical policies/sourcehashes were preserved; a
 future reviewed Full Setup policy must pin the changed reader, while an old
 code binding continues to reject drift.
+
+The listing repair is in the shared consumer, with no per-caller replacement.
+It validates raw ASCII/CRLF format, length, drive/UNC paths, forbidden Windows
+characters, empty/dot/parent components, device names and trailing dots/spaces
+before any separator conversion. The sole accepted transformation is joining
+the existing slash or backslash components with `/`. It never strips,
+collapses, resolves, lowercases or removes components. Duplicate names after
+conversion, case aliases, differently cased directory prefixes and file versus
+directory collisions reject before an output directory is created. The
+normalized set must exactly equal the case-sensitive expected names and sizes;
+per-file/count/total bounds and both complete SHA-256 disk readbacks remain.
+[Listing semantics](listing-path-semantics.disabled.json) records the exact
+diagnostic source reused and retained original 95-member listing. Tests model
+the observed Windows backslash/CRLF shape; no Windows executable ran here.
 
 The exact upstream flush path is now source-backed:
 
@@ -76,24 +95,39 @@ at the exact base commit succeeded. GitHub job/artifact metadata was independent
 read; the coordinating task supplied its verified original report: two exact
 95/93 readbacks and CRCs, ISCC unsigned probe 1,819,026 bytes, SHA-256
 `31e1155f53984fa84197d0a351e37302def5482e2de51602f6db2ac36cc16e58`,
-one-file probe CRC/readback and cleanup of 209 files. Original Library receipt
-identity is pending in [the evidence record](native-tool-prior-run.evidence.json).
+one-file probe CRC/readback and cleanup of 209 files. The original Library
+receipt is `libfile_c95d7cd989f88191a38f356fe84bad85`, version 0, ZIP 1,867 bytes,
+SHA-256 `2401f2b3d9f50dce5e21f8c3564bd873f8cce87305e8c1e8cdec307d25afefbb`.
+Its Library metadata resolved, but this consumer environment's supported
+materialization failed on the first download and one retry. No receipt bytes
+were read here, and no alternative URL or access route was used. These report
+claims therefore still come from the coordinating task, with independent
+GitHub metadata readback, as [the evidence record](native-tool-prior-run.evidence.json)
+explicitly distinguishes.
 That success qualifies only the fixed tools in that diagnostic. Prior Wine
 WoW64 failures are not native Windows failures. This task installed no Wine
 components and ran neither Wine nor native tools.
 
-[Offline validation](offline-validation.json): 310 tests, zero
-failures/errors/skips; Windows UTC/Linux none, all three Full Setup readbacks,
+[Offline validation](offline-validation.json): 369 tests, zero
+failures/errors/skips; safe Windows backslash/CRLF listing, all exact 95 members,
+raw malicious paths and separator/case/prefix/file-directory collisions,
+Windows UTC/Linux none, all three Full Setup readbacks,
 pending qualification/runner refusal, and retained drift/replay/signature/extra
 target/cleanup checks passed. Ruff, AST, YAML and all 29 diagnostic source pins
 passed. Product code and generated product docs were unchanged; the full product
 integration gate was outside this focused disabled-reader preparation.
 
-Remaining consumer work includes the separate known Windows listing gap:
-the operational parser still expects forward slashes, while this fixed reader
-emits backslashes. This timestamp-only patch does not adopt the diagnostic
-separator normalization. Reviewed separator repair is needed before activation.
-Native-only consumer checks remain actual bounded reader execution, exact
+The known listing incompatibility is now closed in source; the changed consumers
+remain unqualified. [Actual remaining gaps](remaining-implementation-gaps.disabled.json)
+include the Windows CLI's absent bounded runner and the disabled production
+Windows lock's null binary and empty data-version list. The existing Full Setup
+controller does pass its bounded runner; no runner was added or execution
+authority changed by this repair. Compiler/extractor readiness and the blank
+checkpoint need separately reviewed, real bindings for the exact changed
+consumer source. Native-only consumer checks remain actual bounded reader execution, exact
 unsigned/signed/final payload readback, timestamp warning handling, signature
-and current-invocation binding, and process/file cleanup. Full Setup, wrapper
-signing, install/upgrade and publication acceptance remain pending and disabled.
+and current-invocation binding, and process/file cleanup. Installer-wrapper
+signature production remains unimplemented and unactivated; EXE-only Signing
+V7/V8 still grants no Setup/stub signing target. Full Setup, install/upgrade and
+publication acceptance remain pending and disabled. Fixed-tool diagnostic
+success cannot qualify this changed shared reader or its delegating consumers.
