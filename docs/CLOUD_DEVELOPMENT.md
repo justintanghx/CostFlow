@@ -1,6 +1,15 @@
 # GitHub 优先、仅云端执行的开发基础
 
-当前隔离基础状态以 [性能栈交接](CLOUD_PERFORMANCE_FOUNDATION.md) 和
+**2026-10-09 当前启动入口：**先读 [云端交接当前入口](CLOUD_DEVELOPMENT_HANDOFF.md#current-cloud-entry-20261009)。
+协调 agent 自动携带完整 hash-verified canonical Start 到新任务并执行，不要求用户粘贴命令。
+稳定 bootstrap 固定 `95fda64de9e06ddd31be23edcf09319dee42740a` / tree
+`b95947a2c40e6131159b4c882e0fb7982ac72009`、Python3.13.7 和113锁；工作 source
+另选完整 commit/tree，在独立工作树核对，本轮基线为 `55abd62e85d675549648f01aad04a0bc2ac9d93f`
+/ tree `084ac7ee8ef8eddd4e558c0fbfa6454fe8507334`。任务内初始化不能证明平台自动 Install/Start。
+已发布保存环境的 config/version、外置控制定义、无 secret 恢复和未验证验收项统一见该入口。
+以下历史性能/CI 结果与底层命令参考不授予启动、重跑或生产权限。
+
+历史隔离性能基础状态以 [性能栈交接](CLOUD_PERFORMANCE_FOUNDATION.md) 和
 `.devcontainer/perf/foundation.json` 为准：run36858782580已通过真实Linux容器
 1k源行/1.5k叶行/四编辑器场景，75项计算任务全部成功，无跳过。
 支持入口会自动调用产品构建器初始化空FLOW，再释放真实worker；无须手工初始化数据库。
@@ -39,7 +48,11 @@ GitHub标准Windows runner是Server2025/2022、管理员/UAC关闭；私有仓�
 均不等于用户4CPU/4GB或实际桌面。Codespaces为Linux，不能提供Windows资格。
 以实际账户配额、runner元数据和计费规则为准，不承诺零费用。
 
-## 审计发现
+<a id="审计发现"></a>
+
+## 历史基础审计发现 — 2026-10-01
+
+本节 main/CI/镜像叙述是当时检查点，不代表当前远端；本轮不修改 CI，相关修正由独立任务负责。
 
 - 远端 `origin/main` 只读核对为 `1178b2ccca247d526ae3dd564d209f341b588ab3`；
   `v2.4.6` 为annotated tag `1b03f1173239b27f833b4521fbe532b53a722fec`，
@@ -57,6 +70,10 @@ GitHub标准Windows runner是Server2025/2022、管理员/UAC关闭；私有仓�
 
 ## 一次性环境与统一命令
 
+本节是既有 `cloud_dev.py` 的底层 API 参考。新 CostFlow 任务先执行
+[当前 canonical Start](CLOUD_DEVELOPMENT_HANDOFF.md#current-cloud-entry-20261009)，不把下面 setup
+当作 Start 缺失、partial 状态或失败后的替代路径；当前协议禁止自动重试与原地修复。
+
 基础目标为Python **3.13.7**，这是显式选择的复现基线，不声称最新安全版。
 `requirements/cloud-dev.lock`是通用平台、完整传递依赖与distribution hash锁；
 `cloud-build.lock`锁pip/setuptools/wheel。`crcmod==1.7`是保留COS SDK的源码依赖，
@@ -73,17 +90,26 @@ python scripts/cloud_dev.py setup --venv /tmp/costflow-task-venv
 ```
 
 Windows云端对应新目录 `D:\task\venv`，解释器路径为 `D:\task\venv\Scripts\python.exe`。
-setup拒绝覆盖已有虚拟环境；失败目录保留，选择新目录重试。输出目录必须新建且在仓库外。
+setup拒绝覆盖已有虚拟环境；失败目录保留。新的独立安装需有对应授权，不能用于掩盖当前
+Start 的原始失败或自动重试。输出目录必须新建且在仓库外。
 `requirements/cloud-locks.json`绑定输入及lock哈希；输入变化不重新锁定会拒绝执行。
 setup结束前在新解释器执行同一个doctor。doctor先检查准确Python版本、七文件锁绑定、
 当前平台适用的全部锁定distribution版本、应用环境中的可选Tencent SDK隔离，以及有界
 `pip --isolated check`；通过才报告版本/哈希/脏状态，不打印环境变量或DSN。
 错误解释器、缺失/漂移包和依赖冲突均返回非零。新建checkout的当前运行顺序与
-最新独立验收边界统一见[云端开发交接](CLOUD_DEVELOPMENT_HANDOFF.md#当前启动入口与独立验收边界)。
+当前启动与独立验收边界统一见[云端开发交接](CLOUD_DEVELOPMENT_HANDOFF.md#current-cloud-entry-20261009)。
 static是编译、新工具Ruff、生成文档和diff检查；不是所有产品源文件lint/完整gate。
 smoke是字段保护、编码、bundle和缓存定向测试，不是业务发布资格。
 
-### Published filesystem and task source identity
+<a id="published-filesystem-and-task-source-identity"></a>
+
+### Historical published filesystem and task source identity — 2026-10-02
+
+This section preserves the e7 observation and lifecycle description at that
+checkpoint. The current 95fda bootstrap, saved config/version and canonical
+task-start extension are in the [current handoff](CLOUD_DEVELOPMENT_HANDOFF.md#current-cloud-entry-20261009).
+Neither this historical e7 report nor a task-local initialization establishes
+automatic platform Install/Start or fresh inheritance for the current version.
 
 [Official Cloud Environments lifecycle](https://learn.chatgpt.com/docs/environments/cloud-environments)
 distinguishes saved configuration from published prepared files. Editing Install

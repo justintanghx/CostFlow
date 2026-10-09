@@ -5,10 +5,15 @@ Architecture details live in [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md); stora
 and machine-replacement rules live in
 [`docs/STORAGE_LIFECYCLE_RUNBOOK.md`](docs/STORAGE_LIFECYCLE_RUNBOOK.md).
 
-Cloud-only development starts with [`docs/CLOUD_DEVELOPMENT_HANDOFF.md`](docs/CLOUD_DEVELOPMENT_HANDOFF.md)
-and [`docs/CLOUD_DEVELOPMENT.md`](docs/CLOUD_DEVELOPMENT.md). Keep the frozen
-product candidate separate from environment changes. Linux/headless checks do
-not qualify Windows DPAPI, interactive desktop, installation or upgrades.
+Cloud-only development starts with the [current handoff](docs/CLOUD_DEVELOPMENT_HANDOFF.md#current-cloud-entry-20261009).
+The coordinating agent carries the complete hash-verified canonical Start text
+into each new task and executes it before dependent work; do not ask the user to
+paste startup commands. A link alone does not prove Start injection. Verify the
+fixed 95fda64d bootstrap first, then use a separate worktree at the task's explicit
+source commit/tree; never substitute a moving branch HEAD. Runtime reference and
+historical evidence live in [`docs/CLOUD_DEVELOPMENT.md`](docs/CLOUD_DEVELOPMENT.md).
+Linux/headless checks do not qualify Windows DPAPI, interactive desktop,
+installation or upgrades.
 
 ## 0. Authority and safety
 
