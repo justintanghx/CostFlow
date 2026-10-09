@@ -292,21 +292,26 @@ def _lane_group_observation(spawn: dict[str, Any]) -> dict[str, Any]:
         return result
     stop = time.monotonic() + 0.05
     scanned = 0
-    for path in Path("/proc").iterdir():
-        if not path.name.isdigit():
-            continue
-        if scanned >= 512 or time.monotonic() >= stop:
-            result["truncated"] = True
-            break
-        scanned += 1
-        member = _lane_process_identity(int(path.name))
-        if member.get("identity_error"):
-            result["read_errors"] += 1
-        elif member.get("pgid") == spawn["pgid"] and member.get("sid") == spawn["sid"]:
-            if len(result["members"]) < 8:
-                result["members"].append(member)
-            else:
+    try:
+        for path in Path("/proc").iterdir():
+            if not path.name.isdigit():
+                continue
+            if scanned >= 512 or time.monotonic() >= stop:
                 result["truncated"] = True
+                break
+            scanned += 1
+            member = _lane_process_identity(int(path.name))
+            if member.get("identity_error"):
+                result["read_errors"] += 1
+            elif member.get("pgid") == spawn["pgid"] and member.get("sid") == spawn["sid"]:
+                if len(result["members"]) < 8:
+                    result["members"].append(member)
+                else:
+                    result["truncated"] = True
+    except OSError as error:
+        # Observation failure must not prevent the owned process's cleanup.
+        result.update(available=False, truncated=True, observation_error=type(error).__name__,
+                      observation_errno=error.errno, read_errors=result["read_errors"] + 1)
     return result
 
 

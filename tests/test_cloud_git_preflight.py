@@ -3,10 +3,12 @@
 import hashlib
 import json
 import os
+import signal
 import stat
 import subprocess
 import sys
 import tempfile
+import textwrap
 import time
 from pathlib import Path
 
@@ -79,45 +81,129 @@ def test_every_source_git_call_closes_stdin_and_times_out(repository, monkeypatc
     assert time.monotonic() - started < 2
 
 
-def test_descendant_inherited_output_does_not_extend_timeout(tmp_path, monkeypatch):
+def _descendant_timeout_fixture(tmp_path, *, failure=None, child_seconds=2):
     child = tmp_path / "synthetic_child.py"
     child_marker = tmp_path / "child.json"
     child.write_text(
         "import json,os,time\nfrom pathlib import Path\n"
         f"s=os.fstat(1);Path({str(child_marker)!r}).write_text(json.dumps({{'pid':os.getpid(),"
-        "'stdout_device':s.st_dev,'stdout_inode':s.st_ino}))\ntime.sleep(2)\n", encoding="utf-8")
+        f"'ppid':os.getppid(),'stdout_device':s.st_dev,'stdout_inode':s.st_ino}}))\ntime.sleep({child_seconds!r})\n",
+        encoding="utf-8")
     marker = tmp_path / "owned-child-pid"
     timed_out = tmp_path / "parent-timeout.json"
     reaped = tmp_path / "supervisor-reaped.json"
+    cleanup = tmp_path / "supervisor-cleanup.json"
+    request = tmp_path / "supervisor-cleanup-request"
     supervisor_source = tmp_path / "supervisor.py"
-    program = ("import pathlib,subprocess,sys,time; "
-               "p=subprocess.Popen([sys.executable,sys.argv[1]]); "
-               "pathlib.Path(sys.argv[2]).write_text(str(p.pid)); time.sleep(5)")
-    # Linux adoption belongs only to this new supervisor, never to pytest or PID1.
-    supervisor_source.write_text(
-        "import ctypes,json,os,subprocess,sys,time\nfrom pathlib import Path\n"
-        "if sys.platform=='linux':\n"
-        "    libc=ctypes.CDLL(None,use_errno=True)\n"
-        "    if libc.prctl(36,1,0,0,0)!=0: raise OSError(ctypes.get_errno(),'subreaper refused')\n"
-        f"marker=Path({str(marker)!r});timed=Path({str(timed_out)!r});reaped=Path({str(reaped)!r})\n"
-        f"program={program!r}\n"
-        "try:\n"
-        "    subprocess.run([sys.executable,'-B','-c',program,sys.argv[1],str(marker)],timeout=.3,check=True)\n"
-        "except subprocess.TimeoutExpired:\n"
-        "    pid=int(marker.read_text());timed.write_text(json.dumps({'pid':pid,'parent_timed_out':True}))\n"
-        "    identity={'pid':pid}\n"
-        "    if sys.platform=='linux':\n"
-        "        raw=Path('/proc/'+str(pid)+'/stat').read_text();parts=raw[raw.rfind(')')+2:].split()\n"
-        "        identity.update(ppid=int(parts[1]),pgid=int(parts[2]),sid=int(parts[3]),starttime_ticks=int(parts[19]),"
-        "boot_id=Path('/proc/sys/kernel/random/boot_id').read_text().strip())\n"
-        "        assert identity['ppid']==os.getpid()\n"
-        "        waited,status=os.waitpid(pid,0);code=os.waitstatus_to_exitcode(status)\n"
-        "    else:\n"
-        "        import psutil\n"
-        "        waited=pid;code=psutil.Process(pid).wait(timeout=5)\n"
-        "    reaped.write_text(json.dumps({'pid':pid,'waited_pid':waited,'exit_code':code,"
-        "'supervisor_pid':os.getpid(),'descendant_identity_before_wait':identity}))\n"
-        "else: raise AssertionError('probe parent did not time out')\n", encoding="utf-8")
+    config = dict(marker=str(marker), request=str(request), reaped=str(reaped), cleanup=str(cleanup), failure=failure)
+    # This new supervisor is the probe parent and the descendant's direct owner
+    # on every platform. Pytest and PID1 never adopt the fixture's children.
+    supervisor_source.write_text("CONFIG=" + repr(config) + "\n" + textwrap.dedent('''\
+        import json,os,signal,subprocess,sys,time
+        from pathlib import Path
+        marker=Path(CONFIG['marker']);request=Path(CONFIG['request']);reaped=Path(CONFIG['reaped'])
+        deadline=time.monotonic()+5
+        child=None;exit_code=0;closing=False
+        receipt={'supervisor_pid':os.getpid(),'cleanup_complete':False,'cancel_requests':0,'errors':[],'reaped':[]}
+        def error(exc):
+            if len(receipt['errors'])<8:
+                receipt['errors'].append({'type':type(exc).__name__,'errno':getattr(exc,'errno',None)})
+        def interrupt(signum,frame):
+            receipt['cancel_requests']+=1
+        def collect(limit):
+            while time.monotonic()<limit:
+                if receipt['cancel_requests'] and not closing:raise KeyboardInterrupt
+                if os.name=='posix':
+                    waited,status=os.waitpid(child.pid,os.WNOHANG)
+                    if waited:
+                        code=os.waitstatus_to_exitcode(status);child.returncode=code
+                        return {'pid':child.pid,'waited_pid':waited,'exit_code':code,'reap_method':'waitpid'}
+                    time.sleep(.01)
+                else:
+                    try:
+                        code=child.wait(timeout=min(.05,max(.01,limit-time.monotonic())))
+                        return {'pid':child.pid,'exit_code':code,'reap_method':'Popen.wait'}
+                    except subprocess.TimeoutExpired:pass
+            raise subprocess.TimeoutExpired('owned wait',5)
+        handled=(signal.SIGINT,signal.SIGTERM)
+        if hasattr(signal,'SIGBREAK'):handled+=(signal.SIGBREAK,)
+        try:
+            for sig in handled:signal.signal(sig,interrupt)
+            child=subprocess.Popen([sys.executable,'-B',sys.argv[1]],stdin=subprocess.DEVNULL)
+            receipt['child_pid']=child.pid
+            marker.write_text(str(child.pid))
+            while not request.exists() and time.monotonic()<deadline-1:
+                if receipt['cancel_requests']:raise KeyboardInterrupt
+                time.sleep(.01)
+            if receipt['cancel_requests']:raise KeyboardInterrupt
+            if not request.exists():raise subprocess.TimeoutExpired('owned cleanup request',4)
+            if CONFIG['failure']=='identity':raise PermissionError(13,'controlled identity read')
+            if CONFIG['failure']=='receipt':
+                (request.parent/'missing'/'receipt.json').write_text('{}')
+            if CONFIG['failure']=='interrupt':signal.raise_signal(signal.SIGINT)
+            if receipt['cancel_requests']:raise KeyboardInterrupt
+            identity={'pid':child.pid,'ppid':os.getpid()}
+            if sys.platform=='linux':
+                raw=Path('/proc/'+str(child.pid)+'/stat').read_text();parts=raw[raw.rfind(')')+2:].split()
+                identity.update(ppid=int(parts[1]),pgid=int(parts[2]),sid=int(parts[3]),starttime_ticks=int(parts[19]),
+                                boot_id=Path('/proc/sys/kernel/random/boot_id').read_text().strip())
+                assert identity['ppid']==os.getpid()
+            proof=collect(deadline-1)
+            receipt['reaped'].append(proof)
+            reaped.write_text(json.dumps({**proof,'supervisor_pid':os.getpid(),'descendant_identity_before_wait':identity}))
+        except BaseException as exc:
+            error(exc);exit_code=1
+        finally:
+            # Process-local signal handlers protect reaping from repeated interrupts.
+            closing=True
+            for sig in handled:signal.signal(sig,signal.SIG_IGN)
+            if CONFIG['failure']=='interrupt':
+                signal.raise_signal(signal.SIGINT);signal.raise_signal(signal.SIGINT)
+            if child is None:
+                receipt['cleanup_complete']=True
+            else:
+                try:
+                    if child.returncode is None:
+                        # This Popen owns a direct, unreaped child; no PID/name selection.
+                        if os.name=='posix':os.kill(child.pid,signal.SIGKILL)
+                        else:child.kill()
+                        proof=collect(deadline)
+                        receipt['reaped'].append(proof)
+                    receipt['cleanup_complete']=child.returncode is not None
+                except (OSError,subprocess.SubprocessError) as exc:
+                    error(exc);exit_code=1
+            if not receipt['cleanup_complete']:exit_code=1
+            Path(CONFIG['cleanup']).write_text(json.dumps(receipt))
+        sys.exit(exit_code)
+        '''), encoding="utf-8")
+    return child, marker, child_marker, timed_out, reaped, cleanup, request, supervisor_source
+
+
+def _finish_descendant_supervisor(process, request, *, first_wait=5):
+    """Ask the exact fixture owner to reap, including after an outer wait timeout."""
+    deadline = time.monotonic() + 6
+    events = []
+    process._fixture_cleanup_events = events
+    try:
+        request.write_text("cleanup", encoding="ascii")
+    except OSError as error:
+        events.append({"operation": "request", "type": type(error).__name__, "errno": error.errno})
+    try:
+        return process.wait(timeout=min(first_wait, max(0.01, deadline - time.monotonic())))
+    except subprocess.TimeoutExpired:
+        events.append({"operation": "wait", "type": "TimeoutExpired", "errno": None})
+        signum = signal.SIGTERM if os.name != "nt" else signal.CTRL_BREAK_EVENT
+        try:
+            process.send_signal(signum)
+            events.append({"operation": "signal_owned_supervisor", "signal": int(signum), "errno": None})
+        except OSError as error:
+            events.append({"operation": "signal_owned_supervisor", "type": type(error).__name__, "errno": error.errno})
+        # Its signal handler enters finally and reaps before the owner exits.
+        return process.wait(timeout=max(0.01, deadline - time.monotonic()))
+
+
+def test_descendant_inherited_output_does_not_extend_timeout(tmp_path, monkeypatch):
+    child, marker, child_marker, timed_out, reaped, cleanup, request, supervisor_source = _descendant_timeout_fixture(tmp_path)
     supervisors = []
     output_identity = []
 
@@ -125,15 +211,16 @@ def test_descendant_inherited_output_does_not_extend_timeout(tmp_path, monkeypat
         output = os.fstat(kwargs["stdout"].fileno())
         output_identity.append((output.st_dev, output.st_ino))
         supervisor = subprocess.Popen([sys.executable, "-B", str(supervisor_source), str(child)],
-                                      stdin=subprocess.DEVNULL, stdout=kwargs["stdout"], stderr=kwargs["stderr"])
+                                      stdin=subprocess.DEVNULL, stdout=kwargs["stdout"], stderr=kwargs["stderr"],
+                                      creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0)
         supervisors.append(supervisor)
-        stop = time.monotonic() + 1
-        while not timed_out.exists():
-            assert supervisor.poll() is None, "owned supervisor failed before the parent timeout"
-            assert time.monotonic() < stop
-            time.sleep(0.005)
-        assert json.loads(timed_out.read_text())["parent_timed_out"]
-        raise subprocess.TimeoutExpired(command, kwargs["timeout"])
+        try:
+            supervisor.wait(timeout=kwargs["timeout"])
+        except subprocess.TimeoutExpired:
+            timed_out.write_text(json.dumps({"pid": int(marker.read_text()), "parent_pid": supervisor.pid,
+                                             "parent_timed_out": True}))
+            raise
+        raise AssertionError("probe parent did not time out")
 
     monkeypatch.setattr(cloud_dev.subprocess, "run", stalled)
     monkeypatch.setattr(cloud_dev, "GIT_PREFLIGHT_TIMEOUT", 0.3)
@@ -143,16 +230,67 @@ def test_descendant_inherited_output_does_not_extend_timeout(tmp_path, monkeypat
             cloud_dev.git_preflight(tmp_path, "status", phase="synthetic.descendant")
         assert time.monotonic() - started < 1.5
         assert supervisors[0].poll() is None and psutil.pid_exists(int(marker.read_text()))
+        assert json.loads(timed_out.read_text())["parent_timed_out"] is True
     finally:
         for supervisor in supervisors:
-            assert supervisor.wait(timeout=6) == 0
+            assert _finish_descendant_supervisor(supervisor, request) == 0
     proof = json.loads(reaped.read_text())
     descendant = json.loads(child_marker.read_text())
-    assert proof["pid"] == proof["waited_pid"] == descendant["pid"] == int(marker.read_text())
+    assert proof["pid"] == descendant["pid"] == int(marker.read_text())
     assert proof["exit_code"] == 0 and not psutil.pid_exists(proof["pid"])
+    assert descendant["ppid"] == proof["supervisor_pid"] == supervisors[0].pid
+    if os.name == "posix":
+        assert proof["reap_method"] == "waitpid" and proof["waited_pid"] == proof["pid"]
+    else:
+        assert proof["reap_method"] == "Popen.wait" and "waited_pid" not in proof
     if sys.platform == "linux":
         assert proof["descendant_identity_before_wait"]["ppid"] == proof["supervisor_pid"]
     assert (descendant["stdout_device"], descendant["stdout_inode"]) == output_identity[0]
+    assert json.loads(cleanup.read_text())["cleanup_complete"] is True
+
+
+@pytest.mark.parametrize("failure", ["identity", "receipt", "interrupt", "group_interrupt", "outer_timeout"])
+def test_descendant_supervisor_exception_reaps_only_its_owned_children(tmp_path, failure):
+    fault = failure if failure in ("identity", "receipt", "interrupt") else None
+    child, marker, child_marker, timed_out, reaped, cleanup, request, supervisor_source = _descendant_timeout_fixture(
+        tmp_path, failure=fault, child_seconds=60)
+    started = time.monotonic()
+    process = subprocess.Popen([sys.executable, "-B", str(supervisor_source), str(child)],
+                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                               start_new_session=os.name != "nt",
+                               creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0)
+    try:
+        with pytest.raises(subprocess.TimeoutExpired):
+            process.wait(timeout=0.3)
+        descendant = json.loads(child_marker.read_text())
+        assert descendant["pid"] == int(marker.read_text()) and descendant["ppid"] == process.pid
+        if failure == "group_interrupt":
+            if os.name == "posix":
+                assert process.poll() is None and os.getpgid(process.pid) == process.pid
+                os.killpg(process.pid, signal.SIGINT)
+            else:
+                process.send_signal(signal.CTRL_BREAK_EVENT)
+    finally:
+        code = _finish_descendant_supervisor(process, request, first_wait=0.01 if failure == "outer_timeout" else 5)
+    assert code == 1 and time.monotonic() - started < 6
+    receipt = json.loads(cleanup.read_text())
+    descendant = json.loads(child_marker.read_text())
+    assert receipt["supervisor_pid"] == process.pid and receipt["cleanup_complete"] is True
+    assert receipt["child_pid"] == descendant["pid"] == int(marker.read_text())
+    assert [row["pid"] for row in receipt["reaped"]] == [descendant["pid"]]
+    assert not psutil.pid_exists(descendant["pid"])
+    for proof in receipt["reaped"]:
+        if os.name == "posix":
+            assert proof["reap_method"] == "waitpid" and proof["waited_pid"] == proof["pid"]
+        else:
+            assert proof["reap_method"] == "Popen.wait" and "waited_pid" not in proof
+    expected = {"identity": ("PermissionError", 13), "receipt": ("FileNotFoundError", 2),
+                "interrupt": ("KeyboardInterrupt", None), "group_interrupt": ("KeyboardInterrupt", None),
+                "outer_timeout": ("KeyboardInterrupt", None)}[failure]
+    assert (receipt["errors"][0]["type"], receipt["errors"][0]["errno"]) == expected
+    assert not reaped.exists()
+    if failure == "outer_timeout":
+        assert [row["operation"] for row in process._fixture_cleanup_events] == ["wait", "signal_owned_supervisor"]
 
 
 def test_crlf_output_and_windows_argument_are_not_rewritten(tmp_path, monkeypatch, capsys):

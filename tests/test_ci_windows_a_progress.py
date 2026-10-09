@@ -270,6 +270,7 @@ def test_cleanup_identity_mismatch_refuses_signals_for_new_owned_child(monkeypat
 
 
 def test_zombie_observation_never_becomes_success_or_errno_exit_code(monkeypatch):
+    from types import SimpleNamespace
     spawn = {"pid": 1234, "pgid": 1234, "sid": 1234, "starttime_ticks": 1,
              "boot_id": "controlled", "creation_time": 1}
     class Process:
@@ -278,8 +279,8 @@ def test_zombie_observation_never_becomes_success_or_errno_exit_code(monkeypatch
         def poll(self): return 0
         def wait(self, timeout): return 0
     with monkeypatch.context() as patch:
-        patch.setattr(lanes.os, "name", "posix")
-        patch.setattr(lanes.os, "killpg", lambda *args: None, raising=False)
+        patch.setattr(lanes, "os", SimpleNamespace(name="posix", killpg=lambda *args: None))
+        patch.setattr(lanes, "signal", SimpleNamespace(SIGINT=2, SIGKILL=9))
         patch.setattr(lanes, "_lane_process_identity", lambda pid: spawn)
         patch.setattr(lanes, "_lane_group_observation", lambda identity:
                       {"spawn_identity": identity, "members": [{**spawn, "state": "Z"}]})
@@ -287,6 +288,46 @@ def test_zombie_observation_never_becomes_success_or_errno_exit_code(monkeypatch
     assert value["cleanup_complete"] is False and value["tree_exit_code"] is None
     assert value["group_after_cleanup"]["members"][0]["state"] == "Z"
     assert all(event["errno"] is None and event["outcome"] == "ok" for event in value["cleanup_calls"])
+
+
+@pytest.mark.parametrize("stage", ["open", "iteration"])
+def test_proc_enumeration_error_is_retained_without_preventing_owned_cleanup(monkeypatch, stage):
+    from types import SimpleNamespace
+    spawn = {"pid": 1234, "pgid": 1234, "sid": 1234, "starttime_ticks": 1, "boot_id": "controlled"}
+    calls = []
+    def entries():
+        if stage == "open":
+            raise PermissionError(13, "SYNTHETIC_PRIVATE_ARGUMENT")
+        def iterate():
+            yield SimpleNamespace(name="1234")
+            raise PermissionError(13, "SYNTHETIC_PRIVATE_ARGUMENT")
+        return iterate()
+    def killpg(pid, signum):
+        assert pid == spawn["pid"]
+        calls.append(signum)
+        if signum == 0:
+            raise ProcessLookupError(3, "controlled absent group")
+    class Process:
+        pid = 1234
+        _costflow_spawn_identity = spawn
+        def poll(self): return 0
+        def wait(self, timeout): return 0
+    with monkeypatch.context() as patch:
+        # Replace only the runner's platform surfaces, never shared os/signal/sys.
+        patch.setattr(lanes, "os", SimpleNamespace(name="posix", killpg=killpg))
+        patch.setattr(lanes, "signal", SimpleNamespace(SIGINT=2, SIGKILL=9))
+        patch.setattr(lanes, "sys", SimpleNamespace(platform="linux"))
+        patch.setattr(lanes, "Path", lambda path: SimpleNamespace(iterdir=entries))
+        patch.setattr(lanes, "_lane_process_identity", lambda pid: spawn)
+        value = lanes._terminate_lane_process(Process())
+    assert calls == [2, 9, 0]
+    for field in ("group_before_cleanup", "group_after_cleanup"):
+        observed = value[field]
+        assert observed["available"] is False and observed["truncated"]
+        assert observed["observation_errno"] == 13 and observed["read_errors"] == 1
+    assert value["tree_exit_code"] == 0 and value["cleanup_complete"] is True
+    assert value["cleanup_calls"][-1]["errno"] == 3
+    assert "SYNTHETIC_PRIVATE_ARGUMENT" not in json.dumps(value)
 
 
 def test_cleanup_diagnostic_calls_are_bounded():
