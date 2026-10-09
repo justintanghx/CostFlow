@@ -203,6 +203,14 @@ def main(argv=None):
     parser.add_argument("--manifest-sha256", required=True)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args(argv)
+    # Preserve lexical components for no-follow checks, and bind the caller cwd
+    # before the Windows owner launches with a different working directory.
+    caller = Path.cwd()
+    for name in ("tool", "lock", "installer", "manifest", "output"):
+        path = getattr(args, name)
+        if not path.is_absolute():
+            setattr(args, name, caller / path)
+        require(getattr(args, name).is_absolute(), "INNO_CLI_PATH_REJECTED")
     deadline = time.monotonic() + 360 if sys.platform == "win32" else None
     run = partial(run_read_windows, deadline=deadline) if deadline is not None else None
     result = extract_known(args.tool, signing._json(args.lock, args.lock_sha256), args.installer,

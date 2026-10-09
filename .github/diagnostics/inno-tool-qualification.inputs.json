@@ -135,8 +135,8 @@
     },
     {
       "path": "scripts/read_inno_payload.py",
-      "bytes": 11743,
-      "sha256": "65141039a263f9c94e5ec3edddf5959322b6c744644c39f7c03a4a29d455a7e1"
+      "bytes": 12186,
+      "sha256": "755a801cee5554b099bfbbcb408a9ada4b0f87ebb0e979c1b6c673d140047649"
     },
     {
       "path": "scripts/release_226_feed.py",
