@@ -49,6 +49,40 @@ false; the full cloud chain, Windows/release/consumer qualification and the
 remaining real-input/recovery gates stay open. No test, new Actions run or
 implementation change was performed for this progress update.
 
+<a id="encrypted-backup-intake-preparation-20261009"></a>
+
+## Reviewed encrypted backup intake preparation — 2026-10-09
+
+Reviewed source `84ec2ac2548919dc88d78502fb2f65eac446d828`, tree
+`8104651d8225105ab8a8f3733d39125f17661315`, adds the bounded
+[encrypted backup intake adapter](../scripts/encrypted_backup_restore.py) on
+base `f8defc81a9f13bb0422fad7bc91cd62f69af8729`. It reuses the existing
+encrypted-copy receipt, age/rclone format, managed process runner and private
+file/hash/tar validation. Default local plan performs no download or restore;
+explicit fetch verifies ciphertext and independently expected plaintext hash/
+size before publication. Only a reverified PGDMP may enter the retained current
+staging restore **plan**, preserving owner/ACL and existing source gates.
+
+The source's **118 focused tests passed in 14.05 seconds**, including synthetic
+integrity/format, wrong-key, truncation/size, traversal, target collision,
+interruption and cleanup failures; native age 1.3.2 with ephemeral synthetic
+keys and the rclone local backend passed. Its 095e488 incremental Ruff check
+covered 122 Python files with zero new diagnostics. Library evidence is
+`libfile_83de5778a23c8191a96047545dcd572b`, version 0,
+`CostFlow-encrypted-restore-adapter-20261009.zip`; locally verified SHA-256
+`2c157681f42e3f9d1e013da9980759f4a7356784c71c0e7f1336fa2d671fade1`.
+Library creation succeeded; remote ZIP bytes were not independently read back.
+
+The ordinary integration onto `6a1e29be26773536264a70ccdfd417b080fe033c` had
+no conflicts and retains the exact reviewed implementation/test bytes. It
+reuses those 118-test results rather than repeating them; integration checks
+are source parity, compile/import/CLI compatibility and Ruff. The Staging
+run37961551103 record and original S/K qualification above remain unchanged.
+Real key custody, selected OneDrive object and OAuth refresh compatibility,
+full component coverage, PostgreSQL semantic restore/migrations/oracles and
+cleanup remain **unaccepted**. No real backup/provider access, restore, Actions,
+production call, permission change or operating-ledger change was performed.
+
 <a id="latest-qualification-native-ten-service-synthetic-chain"></a>
 
 ## Retained qualification: native ten-service synthetic chain — 2026-10-06

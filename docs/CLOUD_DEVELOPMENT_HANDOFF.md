@@ -63,6 +63,27 @@ Library证据 `libfile_e42babac109881919cebd24797e4c777`，
 [当前有限验收与边界](CLOUD_FULL_PLAN_STATUS.md#latest-ten-service-staging-20261009)。
 旧Library上传失败记录保留；本次不运行测试、不修改实现、不执行Actions或签名。
 
+## 加密备份接入准备与整合：2026-10-09
+
+独立审查已接受 `84ec2ac2548919dc88d78502fb2f65eac446d828`，tree
+`8104651d8225105ab8a8f3733d39125f17661315` 的有限接入/隔离恢复计划用途。
+[既有格式的接入适配器](../scripts/encrypted_backup_restore.py) 默认本地 plan；
+显式 fetch 才下载、核验密文和独立明文 SHA/大小并解密。仅复核后的 PGDMP 可进入
+原 current staging plan，owner/ACL、来源、coverage 和 cleanup 门禁保持。
+tar 不自动解包或映射组件，不执行真实恢复。
+
+来源定向 **118 passed / 14.05秒**，包括完整性/格式与失败清理反例；真实 age1.3.2
+加临时合成密钥/rclone 本地后端通过。095e488 增量 Ruff 覆盖122个 Python 文件、
+新增诊断0。普通合并至原 `6a1e29be26773536264a70ccdfd417b080fe033c` 无冲突，
+实现与测试字节不变；整合复用118项证据，只核对字节、compile/import/CLI 和 Ruff。
+上方 Staging run37961551103 的原 S/K 绑定及进度记录保持。
+
+Library `libfile_83de5778a23c8191a96047545dcd572b` version0 保存审查证据；
+本地 ZIP SHA、通过范围及边界见[既有进度记录](CLOUD_FULL_PLAN_STATUS.md#encrypted-backup-intake-preparation-20261009)。
+真实密钥 custody、OneDrive/OAuth 刷新、完整组件 coverage 和 PostgreSQL 语义恢复/
+迁移/oracle/cleanup **仍未验收**；本次不访问真实备份、生产或 provider，不激活恢复、
+不执行 Actions，不修改原运维权限、命令或台账。
+
 ## AI 与固定 PG 镜像输入入口：2026-10-09
 
 独立准备选项 `cloud_dev.py verify-components --mode ai-inputs` 默认 plan-only，
