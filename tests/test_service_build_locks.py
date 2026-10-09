@@ -26,8 +26,9 @@ def save_manifest(directory, manifest):
 
 
 def rebind_lock(directory, manifest, text):
-    (directory / "requirements.lock").write_text(text)
-    manifest["sha256"]["requirements.lock"] = hashlib.sha256(text.encode()).hexdigest()
+    data = text.encode("utf-8")
+    (directory / "requirements.lock").write_bytes(data)
+    manifest["sha256"]["requirements.lock"] = hashlib.sha256(data).hexdigest()
     save_manifest(directory, manifest)
 
 
@@ -113,4 +114,22 @@ def test_docker_missing_lock_copy_is_rejected(candidate):
     path = directory / "Dockerfile"
     path.write_text(path.read_text().replace("COPY requirements.txt requirements.lock build-lock.json ./", "COPY requirements.txt build-lock.json ./"))
     with pytest.raises(ValueError, match="Missing dependency COPY inputs"):
+        verify.verify_service(root, "admin_service")
+
+
+def test_hardcoded_preparation_source_is_rejected(candidate):
+    root, directory, _ = candidate
+    path = directory / "Dockerfile"
+    path.write_text(path.read_text().replace('ARG COSTFLOW_SOURCE_COMMIT=""',
+                                           'ARG COSTFLOW_SOURCE_COMMIT="55abd62e85d675549648f01aad04a0bc2ac9d93f"'))
+    with pytest.raises(ValueError, match="Source identity argument contract: COMMIT"):
+        verify.verify_service(root, "admin_service")
+
+
+def test_missing_source_label_is_rejected(candidate):
+    root, directory, _ = candidate
+    path = directory / "Dockerfile"
+    path.write_text(path.read_text().replace("com.costflow.source.tree=${COSTFLOW_SOURCE_TREE}",
+                                           "com.costflow.source.tree=unbound"))
+    with pytest.raises(ValueError, match="Source identity ENV/label contract"):
         verify.verify_service(root, "admin_service")

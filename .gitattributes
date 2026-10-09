@@ -87,3 +87,18 @@ tests/fixtures/cloud_windows_uia_tool_version/v070-first-run-source-reconstructe
 /scripts/CostFlowPublicRootConfirmation.cs -text
 /docs/rehearsal/same-host-recovery-tat-proposal-20261003/resource-preflight.command.txt -text
 /docs/rehearsal/daily-diagnostic-owner-update-proposal-20261003/new.command.txt -text
+
+# New service build candidate materials bind LF bytes on every checkout platform.
+/business_api/requirements.lock text eol=lf
+/business_api/build-lock.json text eol=lf
+/business_api/base-image.manifest.json text eol=lf
+/admin_service/requirements.lock text eol=lf
+/admin_service/build-lock.json text eol=lf
+/admin_service/base-image.manifest.json text eol=lf
+/ai_gateway/requirements.lock text eol=lf
+/ai_gateway/build-lock.json text eol=lf
+/ai_gateway/base-image.manifest.json text eol=lf
+/ai_gateway/build-constraints.txt text eol=lf
+/scripts/verify_service_build_locks.py text eol=lf
+/tests/test_service_build_locks.py text eol=lf
+/docs/SERVICE_BUILD_LOCKS.md text eol=lf

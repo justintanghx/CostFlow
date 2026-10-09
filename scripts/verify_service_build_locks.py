@@ -69,6 +69,22 @@ def active(req: Requirement, env: dict, extras: set[str]) -> bool:
     )
 
 
+def verify_source_wiring(docker: str) -> None:
+    fields = ("COMMIT", "TREE", "ARCHIVE_SHA256")
+    for field in fields:
+        require(re.search(rf'^ARG COSTFLOW_SOURCE_{field}=""$', docker, re.M),
+                f"Source identity argument contract: {field}")
+    logical = " ".join(docker.replace("\\\n", " ").split())
+    env = "ENV " + " ".join(
+        f"COSTFLOW_IMAGE_SOURCE_{field}=${{COSTFLOW_SOURCE_{field}}}" for field in fields)
+    labels = "LABEL " + " ".join(
+        f"com.costflow.source.{label}=${{COSTFLOW_SOURCE_{field}}}" for label, field in
+        zip(("commit", "tree", "archive-sha256"), fields, strict=True))
+    require(env in logical and labels in logical, "Source identity ENV/label contract")
+    require(docker.index("--require-hashes") < docker.index('ARG COSTFLOW_SOURCE_COMMIT=""')
+            < docker.rindex("COPY "), "Source identity/dependency layer ordering")
+
+
 def verify_target(directory: Path, manifest: dict, arch: str) -> dict:
     full = manifest["python_manifest_version"]
     minor = int(manifest["python_minor"].split(".")[1])
@@ -188,9 +204,11 @@ def verify_service(root: Path, service: str, evidence: Path | None = None) -> di
     require("--require-hashes" in docker and "--only-binary=:all:" in docker
             and "--isolated install" in docker and "-r requirements.lock" in docker
             and "m['sha256'].items()" in docker, "Docker hashed install/input guard")
+    verify_source_wiring(docker)
     if evidence:
         verify_source_evidence(manifest, evidence)
     return {"service": service, "source_snapshots": "passed" if evidence else "not_supplied",
+            "source_identity_wiring": "passed", "frozen_source_and_image_readback": "not_executed",
             "targets": [verify_target(directory, manifest, arch) for arch in ("x86_64", "aarch64")]}
 
 

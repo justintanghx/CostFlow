@@ -39,6 +39,12 @@ in the task's Library evidence archive; the verifier can consume those raw
 snapshots offline. Hashes establish byte identity, not signatures, absence
 of vulnerabilities or a guarantee of bit-for-bit image builds.
 
+Here, base/dependency provenance means the official manifest and distribution
+sources above. `build-lock.json`'s `source_commit`/`source_tree` identify the
+dependency-input preparation baseline **55abd62e**, not the source of every
+future application image. Application image source identity uses the separate
+dynamic build arguments below.
+
 ## Build behavior and contexts
 
 Dockerfiles copy their declared inputs, lock and manifest into the existing
@@ -52,20 +58,43 @@ mirror fallback, extra index or TLS bypass. Any separately approved index
 must supply the same hash-bound distributions.
 
 Use a clean, exact Git source export with no credentials or `.env` files.
-Existing contexts and commands remain:
+Admin/AI now reuse Business's three `COSTFLOW_SOURCE_*` arguments, matching
+`COSTFLOW_IMAGE_SOURCE_*` ENV fields and `com.costflow.source.*` labels. Defaults
+remain empty; an unbound build has no source qualification. All identity
+arguments stay after the dependency layer and before application COPY.
+
+A future builder must compare the actual clean checkout's HEAD/tree against
+its separately reviewed frozen commit/tree, reject any tracked/untracked
+changes, and create/read back a full `git archive --format=tar HEAD` SHA-256.
+Export service contexts only from that same verified commit. This reuses the
+source contract in `scripts/ten_service_cloud_ci.py::verify_source` and its
+`context`/`build` archive/argument vocabulary; that existing managed runner is
+unchanged and was not run. Supply the derived values to **every** service:
 
 ```sh
-# Commands for a future separately authorized build, NOT run in this task.
-docker build -f business_api/Dockerfile <repository-root-export>
-docker build <repository-root-export>/admin_service
-docker build <repository-root-export>/ai_gateway
+# Future builder only: source_commit/source_tree/source_archive_sha256
+# must come from the reviewed, clean frozen checkout and archive above.
+docker build --build-arg "COSTFLOW_SOURCE_COMMIT=$source_commit" \
+  --build-arg "COSTFLOW_SOURCE_TREE=$source_tree" \
+  --build-arg "COSTFLOW_SOURCE_ARCHIVE_SHA256=$source_archive_sha256" \
+  -f <repository-root-export>/business_api/Dockerfile <repository-root-export>
+docker build --build-arg "COSTFLOW_SOURCE_COMMIT=$source_commit" \
+  --build-arg "COSTFLOW_SOURCE_TREE=$source_tree" \
+  --build-arg "COSTFLOW_SOURCE_ARCHIVE_SHA256=$source_archive_sha256" \
+  <repository-root-export>/admin_service
+docker build --build-arg "COSTFLOW_SOURCE_COMMIT=$source_commit" \
+  --build-arg "COSTFLOW_SOURCE_TREE=$source_tree" \
+  --build-arg "COSTFLOW_SOURCE_ARCHIVE_SHA256=$source_archive_sha256" \
+  <repository-root-export>/ai_gateway
 ```
 
-Business's source identity ARG/ENV/LABEL wiring, all service entry commands,
+Business's existing source identity ARG/ENV/LABEL wiring, all service entry commands,
 ports, worker count and application sources are preserved. A future builder
-must supply the real candidate source commit/tree/archive hash to Business's
-existing source arguments and record the resulting image digest. Never build
-on a production server.
+must read back all three source labels/ENV fields from each actual resulting
+image against the approved source binding, record the image digest, and
+verify application contents against the frozen archive. Filling labels alone
+does not establish content trust or completed provenance. Actual build and
+image readback remain unexecuted. Never build on a production server.
 
 ## Offline checks and regeneration
 
@@ -96,6 +125,17 @@ on **linux/amd64 and linux/arm64**, base index digest and Python annotations,
 Docker COPY sources and hash-install/input guards. Wheel checks conservatively
 accept manylinux baselines up to 2.28 or pure Python. They do not inspect
 native shared-library loading or execute the base interpreter.
+
+The 2026-10-09 review follow-up fixes negative-test lock rewrites to emit
+explicit UTF-8 bytes, so Windows text newline translation cannot cause an
+unrelated input-drift failure. New candidate files have explicit LF Git
+attributes; the pre-existing Dockerfile LF rules and all other existing
+material rules remain unchanged. Existing Admin/AI `requirements.txt` files
+have no explicit LF attributes. Their byte identity on an `autocrlf=true`
+checkout remains a migration gap under the follow-up's new-files-only
+attribute scope; do not normalize their bytes in the verifier or assume a
+Windows checkout passes. Current CI uses `autocrlf=false`; this is not an
+observed current-CI failure. No native Windows test was executed in this task.
 
 **Not executed:** Docker pull/build, fresh service dependency installation,
 pip check inside an image, service startup/API/DB/AI-provider paths, native

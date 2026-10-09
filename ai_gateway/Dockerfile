@@ -8,6 +8,17 @@ COPY requirements.txt build-constraints.txt requirements.lock build-lock.json ./
 RUN python -c "import hashlib,json,pathlib,sys; m=json.loads(pathlib.Path('build-lock.json').read_text()); sys.exit(0 if all(hashlib.sha256(pathlib.Path(n).read_bytes()).hexdigest()==h for n,h in m['sha256'].items()) else 'Dependency input/lock drift')" \
     && python -m pip --isolated install --no-cache-dir --require-hashes --only-binary=:all: --index-url https://pypi.org/simple -r requirements.lock
 
+# Source identity must not invalidate the unchanged dependency layer.
+ARG COSTFLOW_SOURCE_COMMIT=""
+ARG COSTFLOW_SOURCE_TREE=""
+ARG COSTFLOW_SOURCE_ARCHIVE_SHA256=""
+ENV COSTFLOW_IMAGE_SOURCE_COMMIT=${COSTFLOW_SOURCE_COMMIT} \
+    COSTFLOW_IMAGE_SOURCE_TREE=${COSTFLOW_SOURCE_TREE} \
+    COSTFLOW_IMAGE_SOURCE_ARCHIVE_SHA256=${COSTFLOW_SOURCE_ARCHIVE_SHA256}
+LABEL com.costflow.source.commit=${COSTFLOW_SOURCE_COMMIT} \
+      com.costflow.source.tree=${COSTFLOW_SOURCE_TREE} \
+      com.costflow.source.archive-sha256=${COSTFLOW_SOURCE_ARCHIVE_SHA256}
+
 # 包目录(app.py/providers.py/... 拷进 /app/ai_gateway/)
 COPY . /app/ai_gateway/
 
