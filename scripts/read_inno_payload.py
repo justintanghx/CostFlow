@@ -81,6 +81,40 @@ def extracted_inventory(destination: Path) -> dict:
     return files
 
 
+def listed_inventory(text: str, expected: dict) -> dict:
+    require(len(text) <= MAX_LOG and all(char in '\r\n' or 32 <= ord(char) < 127 for char in text)
+            and re.search(r'\r(?!\n)', text) is None, "INNO_LIST_REJECTED")
+    rows, folded, spellings = {}, set(), {}
+    for line in text.splitlines():
+        match = re.fullmatch(r"([0-9]+) (.+)", line)
+        require(match is not None, "INNO_LIST_REJECTED")
+        raw = match[2]
+        # Match the reviewed diagnostic: reject unsafe raw components first.
+        # Only separators change; never strip, collapse, resolve or lowercase.
+        parts = re.split(r'[/\\]', raw)
+        require(len(raw) <= 240 and ':' not in raw and not any(char in raw for char in '<>"|?*')
+                and all(part not in {'', '.', '..'} for part in parts), "INNO_LIST_PATH_REJECTED")
+        name = '/'.join(parts)
+        try:
+            require(_safe_member(ZipInfo(name)) == name, "INNO_LIST_PATH_REJECTED")
+        except ValueError:
+            raise ExtractionError("INNO_LIST_PATH_REJECTED") from None
+        require(name.casefold() not in folded, "INNO_LIST_COLLISION")
+        for index in range(1, len(parts) + 1):
+            prefix = '/'.join(parts[:index])
+            require(spellings.get(prefix.casefold(), prefix) == prefix, "INNO_LIST_COLLISION")
+            spellings[prefix.casefold()] = prefix
+        size = int(match[1])
+        require(0 <= size <= MAX_BYTES and len(rows) < MAX_FILES, "INNO_LIST_CAP")
+        rows[name] = size
+        folded.add(name.casefold())
+    require(sum(rows.values()) <= MAX_BYTES, "INNO_LIST_CAP")
+    require(not any('/'.join(name.split('/')[:index]).casefold() in folded
+                    for name in rows for index in range(1, len(name.split('/')))), "INNO_LIST_COLLISION")
+    require(rows == {name: row["bytes"] for name, row in expected.items()}, "INNO_LIST_COVERAGE_DIFFER")
+    return rows
+
+
 def extract_known(tool: Path, lock: dict, installer: Path, manifest: dict, output: Path,
                   *, run=None) -> dict:
     windows = sys.platform == "win32"
@@ -106,15 +140,12 @@ def extract_known(tool: Path, lock: dict, installer: Path, manifest: dict, outpu
     require(version in lock["qualified_setup_data_versions"], "INNO_VERSION_REJECTED")
     listing = run(tool, ["--silent", "--list", "--list-sizes", "--no-extract-unknown",
                             "--collisions", "error", "--", str(installer)])
-    listed = {}
-    for line in listing.splitlines():
-        match = re.fullmatch(r"([0-9]+) (.+)", line)
-        require(match is not None and match[2] not in listed, "INNO_LIST_REJECTED")
-        listed[match[2]] = int(match[1])
-    require(listed == {name: row["bytes"] for name, row in expected.items()}, "INNO_LIST_COVERAGE_DIFFER")
+    listed_inventory(listing, expected)
     destination = cloud_dev.fresh_output(str(output))
+    # The fixed Windows reader needs the explicit close path used by UTC preservation.
+    timestamps = "utc" if windows else "none"
     run(tool, ["--silent", "--extract", "--test", "--no-extract-unknown", "--collisions", "error",
-                    "--timestamps", "none", "--output-dir", str(destination), "--", str(installer)])
+                    "--timestamps", timestamps, "--output-dir", str(destination), "--", str(installer)])
     files = extracted_inventory(destination)
     require(files == expected, "INNO_EXTRACTED_BYTES_DIFFER")
     require(signing._sha256(tool) == lock["binary"]["sha256"]

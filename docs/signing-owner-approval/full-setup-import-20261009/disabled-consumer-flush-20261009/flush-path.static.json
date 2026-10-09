@@ -1,0 +1,107 @@
+{
+  "schema": "costflow.fixed_windows_output_flush_source_audit.v1",
+  "source_static_analysis": true,
+  "no_extractor_rebuild": true,
+  "innoextract_commit": "6e9e34ed0876014fdb46e684103ef8c3605e382e",
+  "innoextract_tree": "ee08c5426b737a31eb7fe9e4511a0650fee6fbfa",
+  "innoextract_files": [
+    {
+      "path": "src/cli/main.cpp",
+      "bytes": 16012,
+      "sha256": "37a942988db94cbcd30ce35596cef1320bf65a1a1bee8573828616cb75754748"
+    },
+    {
+      "path": "src/cli/extract.cpp",
+      "bytes": 41752,
+      "sha256": "548d16ea78296c2ce48de2bcc210ebf6500b5d867be320b539ad8a43ca1fa7be"
+    },
+    {
+      "path": "src/util/fstream.hpp",
+      "bytes": 3633,
+      "sha256": "8cc782085a81eb689d5718ecf69f25782be406352d9d7a799533f8c676609e56"
+    },
+    {
+      "path": "src/util/time.cpp",
+      "bytes": 7522,
+      "sha256": "9177496792b72b53de0a5212e72b90fa1773dd87182158942d253cb348f8dcf1"
+    }
+  ],
+  "boost_version": "1.83.0",
+  "boost_source_archive": {
+    "bytes": 77376520,
+    "sha256": "404df4b4072fc7f2d4483d4fc2d61ff6f554dd80c9a812652684d5952e881c91",
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/b/boost1.83/boost1.83_1.83.0.orig.tar.xz"
+  },
+  "boost_files": [
+    {
+      "path": "boost/iostreams/stream.hpp",
+      "archive_member": "boost/libs/iostreams/include/boost/iostreams/stream.hpp",
+      "bytes": 6133,
+      "sha256": "45ca0f459248f6adcf4ae0514baaaf937817cdd10a87ec1f607179e3e031971c",
+      "source_archive_match": true
+    },
+    {
+      "path": "boost/iostreams/stream_buffer.hpp",
+      "archive_member": "boost/libs/iostreams/include/boost/iostreams/stream_buffer.hpp",
+      "bytes": 3904,
+      "sha256": "f1191190a284a284a68b3b33360bad2cc80b053cffaf3d18289da80042704429",
+      "source_archive_match": true
+    },
+    {
+      "path": "boost/iostreams/detail/streambuf/indirect_streambuf.hpp",
+      "archive_member": "boost/libs/iostreams/include/boost/iostreams/detail/streambuf/indirect_streambuf.hpp",
+      "bytes": 15850,
+      "sha256": "7245c2f464438f27076b5cf599d3f4752e9064c66c10cdd98632b91e27e4e34c",
+      "source_archive_match": true
+    },
+    {
+      "path": "boost/iostreams/detail/functional.hpp",
+      "archive_member": "boost/libs/iostreams/include/boost/iostreams/detail/functional.hpp",
+      "bytes": 5775,
+      "sha256": "b82fc1113d57dc285ceba6abd3b5b4524661fb598693b8ecf73198fe1294de8f",
+      "source_archive_match": true
+    },
+    {
+      "path": "boost/iostreams/constants.hpp",
+      "archive_member": "boost/libs/iostreams/include/boost/iostreams/constants.hpp",
+      "bytes": 1363,
+      "sha256": "6ed0fa992eb8f7740020e1884fd5763f46f34619a548b45488b580246c1b9c43",
+      "source_archive_match": true
+    },
+    {
+      "path": "libs/iostreams/src/file_descriptor.cpp",
+      "archive_member": "boost/libs/iostreams/src/file_descriptor.cpp",
+      "bytes": 20597,
+      "sha256": "d45eb1a00ae1f98560dfb5cdfd969ce0e47f3792c0428829369d225bab8d3a19",
+      "source_archive_match": true
+    }
+  ],
+  "flag_path": {
+    "initial_flags": 4,
+    "before_reopen": "path_fstream::open -> base::close -> indirect_streambuf::close -> clear_flags sets all flags to zero, including f_auto_close.",
+    "reopen_flags": 3,
+    "reopen_auto_close": false,
+    "why": "open sets f_open=1 and f_output_buffered=2 without restoring f_auto_close=4.",
+    "destructor": "stream_buffer closes only if is_open AND auto_close, so reopening the Windows wrapper disables its automatic final flush.",
+    "explicit_utc_flush": "preserve_file_times=true -> file_output::close -> stream_.close -> Boost stream_buffer close -> output close_impl -> sync -> sync_impl -> file_descriptor write -> WriteFile, then handle close and SetFileTime.",
+    "none": "preserve_file_times=false skips this explicit close; full buffers reach WriteFile but final tails remain in memory.",
+    "crc": "file_output::write updates CRC from input bytes before disk finalization; successful CRC does not attest complete disk content.",
+    "buffer_size_explanation": "4096 device buffer plus 4-byte putback buffer shared by seekable file_descriptor = 4100; matches earlier Wine truncation boundaries."
+  },
+  "timestamp_metadata": {
+    "windows_utc_preserves": true,
+    "local_timezone_conversion": false,
+    "source": "archive data.timestamp and timestamp_nsec",
+    "windows_fields": [
+      "creation",
+      "last_access",
+      "last_write"
+    ],
+    "precision": "Windows FILETIME 100 ns",
+    "expected_content_bytes_and_sha256": "unchanged",
+    "linux_mode": "none, unchanged",
+    "qualification": "Content/name/size/hash gates do not assert metadata timestamps; native SetFileTime behavior and warnings remain to be checked.",
+    "authenticode_or_ci_receipt_timestamp_rules": "unchanged"
+  },
+  "evidence_limits": "Source analysis explains the fixed candidate flush path; this task performs no Wine or native Windows execution."
+}

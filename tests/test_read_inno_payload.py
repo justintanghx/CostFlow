@@ -34,7 +34,8 @@ def extracted(tmp_path, monkeypatch):
         if '--data-version' in args:
             return '6.4.0.1 (unicode)\n'
         if '--list' in args:
-            return '3 tmp/CostFlow-Setup.exe\n'
+            return ('3 tmp\\CostFlow-Setup.exe\r\n' if inno.sys.platform == 'win32'
+                    else '3 tmp/CostFlow-Setup.exe\n')
         output = Path(args[args.index('--output-dir')+1])
         (output / 'tmp').mkdir()
         (output / rows[0]['path']).write_bytes(b'MZ!')
@@ -43,13 +44,109 @@ def extracted(tmp_path, monkeypatch):
     return tool, lock, setup, manifest, tmp_path / 'out', calls
 
 
-def test_only_pinned_extractor_runs_and_extracted_programs_are_data(extracted):
-    result = inno.extract_known(*extracted[:5])
+@pytest.mark.parametrize('windows', [False, True])
+def test_only_pinned_extractor_runs_and_extracted_programs_are_data(extracted, monkeypatch, windows):
+    if windows:
+        lock = extracted[1]
+        lock.update(platform='windows-x86_64', ready=True, windows_qualified=True)
+        (inno.ROOT / 'scripts/cloud_inno_extract_windows_lock.json').write_text(json.dumps(lock))
+        monkeypatch.setattr(inno, 'sys', type('Platform', (), {'platform': 'win32'}))
+    result = inno.extract_known(*extracted[:5], run=inno.run_read if windows else None)
     assert result['file_count'] == 1 and result['passed'] is True
     assert result['installer_executed'] is False and result['trust_store_changed'] is False
     assert len(extracted[5]) == 3
     assert all('--gog' not in args for args in extracted[5])
     assert '--test' in extracted[5][-1] and '--no-extract-unknown' in extracted[5][-1]
+    command = extracted[5][-1]
+    assert command[command.index('--timestamps') + 1] == ('utc' if windows else 'none')
+
+
+@pytest.mark.parametrize('pending', ['ready', 'windows_qualified', 'runner'])
+def test_pending_windows_reader_refuses_before_any_command(extracted, monkeypatch, pending):
+    lock = extracted[1]
+    lock.update(platform='windows-x86_64', ready=True, windows_qualified=True)
+    if pending != 'runner':
+        lock[pending] = False
+    (inno.ROOT / 'scripts/cloud_inno_extract_windows_lock.json').write_text(json.dumps(lock))
+    monkeypatch.setattr(inno, 'sys', type('Platform', (), {'platform': 'win32'}))
+    with pytest.raises(inno.ExtractionError, match='INNO_PLATFORM_REJECTED'):
+        inno.extract_known(*extracted[:5], run=None if pending == 'runner' else inno.run_read)
+    assert not extracted[5] and not extracted[4].exists()
+
+
+def test_retained_exact_95_accepts_real_windows_listing_shape():
+    root = Path(__file__).resolve().parents[1]
+    packet = root / 'docs/signing-owner-approval/full-setup-import-20261009'
+    expected = inno.known_inventory(json.loads(
+        (packet / 'tool-byte-locks-20261009/official-compiler-byte-readback.json').read_text())['payload_members'])
+    raw = (packet / 'native-listing-diagnosis-20261009/reused-linux-original-listing.txt').read_bytes()
+    assert hashlib.sha256(raw).hexdigest() == 'cb1b971d04aa8df948f28c07a626a9b2d0e5137c40626a2948e8150825f7900b'
+    linux = raw.decode('ascii')
+    windows = linux.replace('/', '\\').replace('\n', '\r\n')
+    assert inno.listed_inventory(linux, expected) == inno.listed_inventory(windows, expected)
+    assert len(expected) == 95 and sum(row['bytes'] for row in expected.values()) == 15554931
+
+
+@pytest.mark.parametrize('name', [
+    '/tmp/CostFlow-Setup.exe', r'\tmp\CostFlow-Setup.exe', 'C:/tmp/CostFlow-Setup.exe',
+    r'C:tmp\CostFlow-Setup.exe', r'\\server\tmp\CostFlow-Setup.exe',
+    r'\\?\C:\tmp\CostFlow-Setup.exe', '//server/tmp/CostFlow-Setup.exe',
+    'tmp//CostFlow-Setup.exe', r'tmp\\CostFlow-Setup.exe', 'tmp/\\CostFlow-Setup.exe',
+    'tmp/', 'tmp\\', './tmp/CostFlow-Setup.exe', 'tmp/./CostFlow-Setup.exe',
+    r'tmp\..\tmp\CostFlow-Setup.exe', 'tmp/../tmp/CostFlow-Setup.exe',
+    'tmp/CostFlow-Setup.exe.', 'tmp/CostFlow-Setup.exe ', 'tmp/CON.exe', r'tmp\AUX\payload.txt',
+    'tmp/CostFlow-Setup.exe:stream', 'tmp/pay?load.exe', 'tmp/pay*load.exe', 'tmp/pay|load.exe',
+    'tmp/pay<load.exe', 'tmp/pay>load.exe', 'tmp/pay"load.exe', 'tmp/pay\tload.exe',
+    'tmp/CostFlow-Setup.exe\x00', 'tmp/CostFlow-Setup.exe\x7f', 'tmp/CostFlow-Setup.exe\v',
+    'tmp/CostFlow-Setup.exe\u0085', 'tmp/pay\rload.exe', 'tmp/' + 'x' * 237,
+])
+def test_unsafe_raw_listing_refused_before_output(extracted, monkeypatch, name):
+    original = inno.run_read
+
+    def run(tool, args):
+        return '3 ' + name + '\n' if '--list' in args else original(tool, args)
+
+    monkeypatch.setattr(inno, 'run_read', run)
+    with pytest.raises(inno.ExtractionError, match='INNO_LIST_(PATH_REJECTED|REJECTED)'):
+        inno.extract_known(*extracted[:5])
+    assert not extracted[4].exists() and len(extracted[5]) == 1
+
+
+@pytest.mark.parametrize('names', [
+    ['app/payload.txt', 'app/payload.txt'], ['app/payload.txt', r'app\payload.txt'],
+    [r'app\dir\payload.txt', r'app/dir\payload.txt'], ['app/payload.txt', r'app\Payload.txt'],
+    ['app/Dir/a.txt', r'app\dir\b.txt'], ['app/payload.txt', r'app\payload.txt\child.txt'],
+    [r'app\payload.txt\child.txt', 'app/payload.txt'],
+])
+def test_listing_refuses_duplicate_case_prefix_and_file_directory_collisions(names):
+    with pytest.raises(inno.ExtractionError, match='INNO_LIST_COLLISION'):
+        inno.listed_inventory('\r\n'.join('3 ' + name for name in names), {})
+
+
+@pytest.mark.parametrize('listing', [
+    '4 tmp\\CostFlow-Setup.exe\r\n', '3 tmp\\costflow-setup.exe\r\n',
+    '3 Tmp\\CostFlow-Setup.exe\r\n', '3 tmp\\CostFlow-Setup.exe\r\n1 tmp\\extra.exe\r\n', '',
+])
+def test_normalized_listing_still_requires_exact_case_set_and_sizes(extracted, monkeypatch, listing):
+    original = inno.run_read
+
+    def run(tool, args):
+        return listing if '--list' in args else original(tool, args)
+
+    monkeypatch.setattr(inno, 'run_read', run)
+    with pytest.raises(inno.ExtractionError, match='INNO_LIST_COVERAGE_DIFFER'):
+        inno.extract_known(*extracted[:5])
+    assert not extracted[4].exists() and len(extracted[5]) == 1
+
+
+@pytest.mark.parametrize('listing', [
+    f'{inno.MAX_BYTES + 1} app/payload.txt',
+    f'{inno.MAX_BYTES} app/one.txt\n1 app/two.txt',
+    '\n'.join(f'0 app/{index}.txt' for index in range(inno.MAX_FILES + 1)),
+])
+def test_listing_caps_apply_before_exact_inventory_comparison(listing):
+    with pytest.raises(inno.ExtractionError, match='INNO_LIST_CAP'):
+        inno.listed_inventory(listing, {})
 
 
 def test_extracted_bytes_rechecked_after_final_tool_readback(extracted, monkeypatch):
@@ -72,8 +169,13 @@ def test_extracted_bytes_rechecked_after_final_tool_readback(extracted, monkeypa
 
 
 @pytest.mark.parametrize('change', ['tool', 'installer', 'lock', 'unknown', 'listing', 'missing', 'tamper', 'extra', 'link'])
-def test_extractor_drift_and_unknown_formats_cannot_qualify(extracted, monkeypatch, change):
+@pytest.mark.parametrize('windows', [False, True])
+def test_extractor_drift_and_unknown_formats_cannot_qualify(extracted, monkeypatch, change, windows):
     tool, lock, setup, manifest, output, calls = extracted
+    if windows:
+        lock.update(platform='windows-x86_64', ready=True, windows_qualified=True)
+        (inno.ROOT / 'scripts/cloud_inno_extract_windows_lock.json').write_text(json.dumps(lock))
+        monkeypatch.setattr(inno, 'sys', type('Platform', (), {'platform': 'win32'}))
     original = inno.run_read
     if change == 'tool':
         tool.write_bytes(b'changed')
@@ -105,7 +207,7 @@ def test_extractor_drift_and_unknown_formats_cannot_qualify(extracted, monkeypat
             return result
         monkeypatch.setattr(inno, 'run_read', run)
     with pytest.raises((inno.ExtractionError, signing.PreparationError)):
-        inno.extract_known(tool, lock, setup, manifest, output)
+        inno.extract_known(tool, lock, setup, manifest, output, run=inno.run_read if windows else None)
     if change in {'tool', 'installer', 'lock'}:
         assert not calls and not output.exists()
     if change in {'unknown', 'listing'}:

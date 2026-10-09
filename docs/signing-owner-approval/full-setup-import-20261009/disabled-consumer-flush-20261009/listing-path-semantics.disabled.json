@@ -1,0 +1,49 @@
+{
+  "schema": "costflow.disabled_inno_listing_semantics.v1",
+  "enabled": false,
+  "production_consumer_qualified": false,
+  "signing_allowed": false,
+  "consumer": {
+    "path": "scripts/read_inno_payload.py",
+    "bytes": 9699,
+    "sha256": "528543441f59ef10c94cbdfd838a77692be91559748a3df2eda02d2d1325d0c0"
+  },
+  "reviewed_diagnostic": {
+    "path": ".github/diagnostics/native-inno-tool-qualification.py",
+    "bytes": 33977,
+    "sha256": "78062502368c85c6d0f24539da2fbeec2ac7a7e7d41a4a1939c36711c7ab3dbf",
+    "function": "listing",
+    "source_unchanged": true
+  },
+  "raw_validation_before_normalization": [
+    "ASCII plus LF/CRLF only; no bare CR; existing output cap",
+    "Raw member length <=240; no drive/ADS colon or forbidden Windows characters",
+    "Split on slash or backslash, reject empty, dot or parent component",
+    "Existing safe-member validator rejects reserved devices and trailing dot/space"
+  ],
+  "only_transform": "Join validated components with slash; no strip, collapse, resolve, lowercase or dot removal.",
+  "collision_checks": [
+    "exact duplicate",
+    "separator alias",
+    "case alias",
+    "inconsistent directory-prefix case",
+    "file-directory collision in either listing order"
+  ],
+  "coverage": "Exact case-sensitive expected member set and sizes; no unknown or missing members.",
+  "bounds": {
+    "files": 256,
+    "single_and_total_bytes": 1073741824,
+    "log_chars": 262144
+  },
+  "content_verification": "Both complete disk size/SHA256 readbacks and final tool/installer byte rechecks unchanged.",
+  "retained_original_listing": {
+    "path": "docs/signing-owner-approval/full-setup-import-20261009/native-listing-diagnosis-20261009/reused-linux-original-listing.txt",
+    "bytes": 2982,
+    "sha256": "cb1b971d04aa8df948f28c07a626a9b2d0e5137c40626a2948e8150825f7900b",
+    "members": 95,
+    "unpacked_bytes": 15554931
+  },
+  "windows_shape_test": "Retained exact original listing transformed only to backslash+CRLF model; explicit doubles, no Windows runtime proof.",
+  "full_setup_test": "Existing full flow now supplies backslash+CRLF for unsigned, signed and final listings.",
+  "expected_payloads_or_byte_locks_changed": false
+}
