@@ -117,11 +117,16 @@ def as_pr(proof):
 def test_installation_workflow_and_policy_have_only_fixed_read_scope():
     policy = p.load(ROOT / p.POLICY_PATH)
     expected = p.policy_template()
-    expected.update(enabled=True, authorizations=dict.fromkeys(p.AUTHORIZATIONS, True))
     assert policy == expected
+    assert policy["enabled"] is False and not any(policy["authorizations"].values())
     p.check_policy(policy)
     p.verify_control_files(policy)
-    workflow = yaml.safe_load((ROOT / p.WORKFLOW).read_bytes())
+    registered = (ROOT / p.WORKFLOW).read_bytes()
+    assert p.sha(registered) == "d3e98d7592a27397dc5303389e64e64a2fed9ad5924055cf66356dc6b232ecf7"
+    prepared = (ROOT / "docs/generic-producer/registration-v7.prepared.yml").read_bytes()
+    assert registered.count(b"costflow-unsigned-generic-v6") == 2
+    assert prepared == registered.replace(b"costflow-unsigned-generic-v6", p.REF.encode())
+    workflow = yaml.safe_load(prepared)
     assert list(workflow["on"]) == ["workflow_dispatch"]
     assert set(workflow["on"]["workflow_dispatch"]["inputs"]) == {"source_commit", "authorization_batch"}
     assert workflow["permissions"] == {"contents": "read", "actions": "read", "pull-requests": "read"}
@@ -141,7 +146,7 @@ def test_installation_workflow_and_policy_have_only_fixed_read_scope():
     for step in job["steps"]:
         if "uses" in step:
             assert len(step["uses"].split("@")[1]) == 40
-    assert "secrets." not in (ROOT / p.WORKFLOW).read_text()
+    assert "secrets." not in prepared.decode()
     assert set(job["outputs"]) == {"source_commit", "build_run_id", "artifact_id", "artifact_sha256", "manifest_sha256", "inventory_sha256"}
 
 

@@ -27,7 +27,7 @@ from urllib.parse import quote
 ROOT = Path(__file__).resolve().parents[2]
 REPOSITORY = "justintanghx/CostFlow"
 OWNER = "justintanghx"
-REF = "costflow-unsigned-generic-v6"
+REF = "costflow-unsigned-generic-v7"
 WORKFLOW = ".github/workflows/cloud-unsigned-generic.yml"
 CI = ".github/workflows/ci.yml"
 ARTIFACT = "costflow-unsigned-product"
@@ -50,7 +50,7 @@ LIMITS = {"max_jobs": 1, "max_attempts": 1, "job_minutes": 40, "max_weighted_min
           "pack_calls": 1, "patch_calls": 0, "pack_timeout_seconds": 600,
           "max_incremental_usd": 0}
 CI_RULE = {"workflow_path": CI,
-           "workflow_sha256": "9e9f0fd4775fcb516d3559c6f0b18255aba0672974de49a720c4255bcd85ceac",
+           "workflow_sha256": "b1a8ce43ebf6f1b482089e58fa2fbf39aefea49a66b33b9092a4af217e38bbf0",
            "branches": ["main", "master"], "branch_prefixes": ["cloud/generic-product/"],
            "events": ["push", "pull_request"], "actors": [OWNER],
            "required_job_names": ["windows-a", "windows-b", "windows-c", "postgres-server", "postgres-publication", "postgres-coverage"],
