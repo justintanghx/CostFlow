@@ -1,0 +1,214 @@
+{
+  "schema": "costflow.native_inno_consumer_plan.v1",
+  "enabled": false,
+  "ready": false,
+  "signing_allowed": false,
+  "installer_execution_allowed": false,
+  "promotion_allowed": false,
+  "consumer_source": {
+    "commit": "cf5017c9d0b76cfb2f8d550754a8b48b346c8e30",
+    "tree": "b6c3fffe89732113db1eac5d7ad4cc7d7f8a2bd4",
+    "files": [
+      {
+        "path": "scripts/read_inno_payload.py",
+        "bytes": 9699,
+        "sha256": "528543441f59ef10c94cbdfd838a77692be91559748a3df2eda02d2d1325d0c0"
+      },
+      {
+        "path": "scripts/release_signing_preflight.py",
+        "bytes": 82008,
+        "sha256": "f352e4f4f63dda613600e2e42083a03267c42c5a258543ca26cbe453f5762c31"
+      },
+      {
+        "path": "scripts/cloud_wrapper_checkpoint.py",
+        "bytes": 37951,
+        "sha256": "d1425beb04e54929cf59d0a8863ab509a46c600317d5bc10d0e8e10eb0c12823"
+      },
+      {
+        "path": "scripts/cloud_velopack_fixture.py",
+        "bytes": 64143,
+        "sha256": "7f21a3c8b9b5554bfc24eea0bc029d04ba7650c2a1123c19c75d797903475f38"
+      }
+    ]
+  },
+  "qualified_tool_source": {
+    "commit": "4f4aec62417c92d3ef4c4030d32f13b666b32e11",
+    "tree": "068069d9b108af4f72c6c6431a7aa186f4adfd4f",
+    "run_id": 38000991945,
+    "scope": "Fixed diagnostic tools only; no changed consumer or signatures.",
+    "extractor_binary": {
+      "bytes": 2241051,
+      "sha256": "666bbba852b5428e1d2dc502c48cc9df96cade556271dca349f3fcc6115985d3"
+    },
+    "candidate_manifest": {
+      "path": "docs/signing-owner-approval/full-setup-import-20261009/windows-extractor-candidate-20261009/candidate.windows.disabled.json",
+      "bytes": 3351,
+      "sha256": "e5167b0efa907dce4dffe55bbe2b14ca6faf2538b49a1978a6f665dc74737dd2"
+    },
+    "extractor_members": [
+      {
+        "path": "README.txt",
+        "bytes": 434,
+        "sha256": "e7a3714a8253f65f2119c8d7e583963c98805fe4f3bc14b61cc054180017d265"
+      },
+      {
+        "path": "innoextract.exe",
+        "bytes": 2241051,
+        "sha256": "666bbba852b5428e1d2dc502c48cc9df96cade556271dca349f3fcc6115985d3"
+      },
+      {
+        "path": "licenses/Boost-LICENSE_1_0.txt",
+        "bytes": 1338,
+        "sha256": "c9bff75738922193e67fa726fa225535870d2aa1059f91452c411736284ad566"
+      },
+      {
+        "path": "licenses/GCC-runtime-copyright.txt",
+        "bytes": 75729,
+        "sha256": "a481f772f7a53335f13b32c6c54eb1c8577ce97704edd3757ab7ed4287a8e96a"
+      },
+      {
+        "path": "licenses/GPL-2.txt",
+        "bytes": 17984,
+        "sha256": "edaef632cbb643e4e7a221717a6c441a4c1a7c918e6e4d56debc3d8739b233f6"
+      },
+      {
+        "path": "licenses/GPL-3.txt",
+        "bytes": 35149,
+        "sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
+      },
+      {
+        "path": "licenses/MinGW-w64-copyright.txt",
+        "bytes": 37808,
+        "sha256": "af23297b7d17e8e31817a5d58088de6fdafe34705bb5a7d1d330f08711b31314"
+      },
+      {
+        "path": "licenses/bzip2-LICENSE.txt",
+        "bytes": 1896,
+        "sha256": "c6dbbf828498be844a89eaa3b84adbab3199e342eb5cb2ed2f0d4ba7ec0f38a3"
+      },
+      {
+        "path": "licenses/innoextract-LICENSE.txt",
+        "bytes": 886,
+        "sha256": "7cd6f3bf0c83f2c3ce8438aab20a4827a5de934fb87dd7966f6f3f2651685127"
+      },
+      {
+        "path": "licenses/liblzma-COPYING.txt",
+        "bytes": 3330,
+        "sha256": "72d7ef9c98be319fd34ce88b45203b36d5936f9c49e82bf3198ffee5e0c7d87e"
+      },
+      {
+        "path": "licenses/zlib-README.txt",
+        "bytes": 5313,
+        "sha256": "b9b5cb6c619ae9553f87336c8bb0760662d55db66b21b08a62b360a72e6a0abe"
+      }
+    ],
+    "official_compiler_installer": {
+      "bytes": 6225328,
+      "sha256": "a360db165cfb1d42d195b020700181e7eaf5db45c1249a24edb51c3c33e9d659"
+    },
+    "setup_data_version": "6.4.0.1 (unicode)",
+    "payload_files": 95,
+    "payload_bytes": 15554931,
+    "compiler_files": 93,
+    "complete_inventory": {
+      "path": "docs/signing-owner-approval/full-setup-import-20261009/tool-byte-locks-20261009/official-compiler-byte-readback.json",
+      "bytes": 30765,
+      "sha256": "1c30fc964f44aa43e972b56d6606f56b3f2fb056cfb0d4bc7025aafdde118b14"
+    },
+    "process_requirement": {
+      "path": ".github/diagnostics/inno-tool-process.requirements.txt",
+      "bytes": 317,
+      "sha256": "d4997cea130e03820992a3684b983a1ca58753a93c6158b15c7ae57c8414ff60"
+    },
+    "driver": {
+      "path": ".github/diagnostics/native-inno-tool-qualification.py",
+      "bytes": 33977,
+      "sha256": "78062502368c85c6d0f24539da2fbeec2ac7a7e7d41a4a1939c36711c7ab3dbf"
+    },
+    "workflow": {
+      "path": ".github/workflows/native-minimum-diagnostic.yml",
+      "bytes": 8597,
+      "sha256": "73f3ec849f127ddd88c8914102d31cce73459a2d78cc6cf2c494d91553557c37"
+    }
+  },
+  "mandatory_check": {
+    "actual_function": "scripts.read_inno_payload.extract_known",
+    "independent_extraction_directories": 1,
+    "expected_files": 95,
+    "tool_commands": [
+      "data-version",
+      "listing",
+      "extract+test"
+    ],
+    "require_windows_backslash_listing": true,
+    "complete_reader_disk_readbacks": 2,
+    "repeat_prior_micro_compile": false,
+    "prior_parallel_diagnostic_listing_parser_used_for_consumer": false
+  },
+  "optional_outer_content": {
+    "included": false,
+    "native_full_setup_controller": false,
+    "outer_files": [
+      "tmp/CostFlow-Setup.exe",
+      "tmp/costflow_ca.cer",
+      "tmp/InstallCert.ps1"
+    ],
+    "nested_function": "scripts.release_signing_preflight.verify_velopack_setup_bound",
+    "fixture_input_total_cap_bytes": 1048576,
+    "unsigned_output_cap_bytes": 4194304,
+    "compile_commands": 1,
+    "tool_readback_commands": 3,
+    "fixture_signatures_validated": false,
+    "public_ca_authenticated": false,
+    "existing_signer_root_hash_must_not_change": true,
+    "files": [
+      {
+        "path": "scripts/build_full_setup.py",
+        "bytes": 11598,
+        "sha256": "16b8fd7f2f8198b2bf34aa86ead43ef659fe8f4118257272918385739148fe35"
+      },
+      {
+        "path": "installer/CostFlow-Full-Setup.iss",
+        "bytes": 8644,
+        "sha256": "65dafa2754538ed99d52e8038a7d7e73b68d857a1f345af4bfdd2df27875d55a"
+      },
+      {
+        "path": "velopack_poc/InstallCert.ps1",
+        "bytes": 2664,
+        "sha256": "162af7974c774d68a3ba84f9e97ddd9a06bdbcadd5c643d075d6a942a5070ae9"
+      }
+    ]
+  },
+  "bounds": {
+    "job_hard_seconds": 600,
+    "deadline_from_first_step_seconds": 390,
+    "diagnostic_window_max_seconds": 300,
+    "cleanup_reserved_inside_window_seconds": 60,
+    "operation_window_max_seconds": 240,
+    "owned_command_max_seconds": 60,
+    "report_max_bytes": 32768,
+    "artifact_reserve_bytes": 65536,
+    "retention_days": 1,
+    "prior_owner_included_standard_units": 20,
+    "consumer_files": 256,
+    "consumer_total_bytes": 1073741824,
+    "consumer_log_chars": 262144
+  },
+  "pending_dependencies": [
+    "Separately reviewed tool-lock/source-root binding intake; current committed Windows locks still reject before any tool.",
+    "Diagnostic driver/manifest amendment binds actual prepared control source and fixed 4f4 tool source independently.",
+    "Fresh explicit native-only approval and allowance; no dispatch authority exists in this preparation.",
+    "Optional outer fixture admission and literal cleanup paths within the same operation deadline."
+  ],
+  "readiness_claims_if_native_check_later_passes": [
+    "Fixed cf5017c9 reader bytes processed real Windows backslash listing and exact known 95-file payload with complete CRC/disk readbacks.",
+    "Existing owned process and literal filesystem cleanup terminals both complete; host/source/input checks stay bound."
+  ],
+  "claims_not_established": [
+    "Standalone CLI tool-lock path binding",
+    "Operational flags/readiness or source-bound checkpoint rebinding",
+    "Native signature/trust/CA validation",
+    "Real Velopack wrapper intake or authoritative pack identity",
+    "Full Setup controller, signing, installation/upgrade, product/full-chain acceptance"
+  ]
+}
