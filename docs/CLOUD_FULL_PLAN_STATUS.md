@@ -2117,3 +2117,10 @@ and Windows extractor locks remain explicitly pending. Offline synthetic checks
 and narrow interfaces do not qualify native Windows compile/extraction/signature,
 activate wrapper signature production, change installed EXE-only Signing authority,
 or complete full cloud acceptance. Existing progress/evidence above is retained.
+
+The [Full Setup phase-order repair](signing-owner-approval/full-setup-import-20261009/phase-order-repair-20261009/README.md)
+separates the fixed pre-pack input policy from the actual post-pack completion
+seal/native result. The public API now checks both stages without predicting a
+future UUID or changing the fixed policy SHA. The prior entry test's gap is
+recorded; real public-API synthetic completion and replay/input negatives cover
+the repaired path. Default authority and pending native/tool boundaries remain.

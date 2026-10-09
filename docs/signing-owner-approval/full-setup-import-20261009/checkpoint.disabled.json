@@ -1,5 +1,5 @@
 {
-  "schema": "costflow.full_setup_import.v1",
+  "schema": "costflow.full_setup_import.v2",
   "enabled": false,
   "assembly_approved": false,
   "import_approved": false,
@@ -7,7 +7,7 @@
   "promotion_allowed": false,
   "source": {},
   "version": "",
-  "pack": {},
+  "inner_checkpoint": {"path": "", "bytes": 0, "sha256": ""},
   "code": {},
   "inputs": {
     "ca": {"path": "", "bytes": 0, "sha256": ""},
@@ -22,8 +22,6 @@
   },
   "target": {
     "unsigned": {"bytes": 0, "sha256": ""},
-    "signed": {"path": "", "bytes": 0, "sha256": ""},
-    "result": {"path": "", "bytes": 0, "sha256": ""},
-    "dependency": {"bytes": 0, "sha256": ""}
+    "signed": {"path": "", "bytes": 0, "sha256": ""}
   }
 }

@@ -1,5 +1,6 @@
 """Inert Full Setup contracts. Native/compiler/extractor doubles are explicit."""
 import copy
+import hashlib
 import json
 import os
 import shutil
@@ -26,6 +27,20 @@ from tests.test_cloud_wrapper_checkpoint import (
 )
 
 prepared = wrapper_tests.prepared
+
+
+def make_completion(value, sealed):
+    plan, path = value["plan"], value["path"]
+    policy_sha = gate._sha256(path)
+    result = {"schema": "costflow.wrapper_signed_result.v1", "source": plan["source"], "role": "full_setup",
+              "unsigned": plan["target"]["unsigned"], "signed": wrapper.identity(Path(plan["target"]["signed"]["path"])),
+              "dependency": full.dependency(plan, sealed, policy_sha), "cleanup": wrapper.CLEANUP,
+              "native_codes": wrapper.NATIVE_CODES, "succeeded": True,
+              "release_qualified": False, "promotion_allowed": False}
+    native_result = document(path.parent / "full-result.json", result)
+    return document(path.parent / "full-completion.json", {"schema": "costflow.full_setup_completion.v1",
+        "policy_sha256": policy_sha, "pack": sealed, "result": native_result})
+
 
 @pytest.fixture
 def assembled(prepared, tmp_path, monkeypatch):
@@ -65,28 +80,24 @@ def assembled(prepared, tmp_path, monkeypatch):
     plan = {"schema": full.SCHEMA, "enabled": True, "assembly_approved": True, "import_approved": True,
             "signing_allowed": False, "promotion_allowed": False,
             "source": prepared["plan"]["source"], "version": prepared["context"]["version"],
-            "pack": sealed, "code": {name: gate._sha256(control / name) for name in full.CODE},
+            "inner_checkpoint": {"path": str(prepared["plan_path"]), **wrapper.identity(prepared["plan_path"])},
+            "code": {name: gate._sha256(control / name) for name in full.CODE},
             "inputs": {"ca": ca, "installer": {"path": str(control / full.ISS), **wrapper.identity(control / full.ISS)},
                        "install_script": {"path": str(control / full.INSTALL_SCRIPT), **wrapper.identity(control / full.INSTALL_SCRIPT)}},
             "compiler_root": str(compiler), "extractor": {"path": str(extractor), **wrapper.identity(extractor)},
             "verification_tools": prepared["plan"]["verification_tools"],
             "target": {"unsigned": {key: unsigned[key] for key in ("bytes", "sha256")},
-                       "signed": signed, "result": {}, "dependency": {}}}
-    plan["target"]["dependency"] = full.dependency(plan)
-    result = {"schema": "costflow.wrapper_signed_result.v1", "source": plan["source"], "role": "full_setup",
-              "unsigned": plan["target"]["unsigned"], "signed": wrapper.identity(Path(signed["path"])),
-              "dependency": plan["target"]["dependency"], "cleanup": wrapper.CLEANUP,
-              "native_codes": wrapper.NATIVE_CODES, "succeeded": True,
-              "release_qualified": False, "promotion_allowed": False}
-    plan["target"]["result"] = document(tmp_path / "full-result.json", result)
+                       "signed": signed}}
     path = tmp_path / "full-plan.json"
     document(path, plan)
     calls = []
 
-    def native(path, role, plan, *, deadline, owned, diagnostics):
-        assert owned is True and deadline == prepared["context"]["_invocation"].deadline
+    def native(path, role, plan, *, deadline, owned=False, diagnostics=None):
+        assert deadline == prepared["context"]["_invocation"].deadline
         wrapper.budget(deadline)
-        diagnostics["tree_cleanup_complete"] = True  # Explicit double, no native proof.
+        if diagnostics is not None:
+            assert owned is True
+            diagnostics["tree_cleanup_complete"] = True  # Explicit double, no native proof.
         calls.append(("native", role))
         return {"verified": True, "role": role, **wrapper.identity(path)}
 
@@ -115,14 +126,17 @@ def assembled(prepared, tmp_path, monkeypatch):
 
     monkeypatch.setattr(wrapper, "verify_signature", native)
     monkeypatch.setattr(full, "command", command)
-    return {"context": prepared["context"], "packages": packages, "sealed": sealed,
+    value = {"context": prepared["context"], "packages": packages, "sealed": sealed, "prepared": prepared,
             "plan": plan, "path": path, "calls": calls, "native": native, "command": command,
             "output": Path(prepared["context"]["output"]) / "full-setup"}
+    value["completion"] = make_completion(value, sealed)
+    return value
 
 
 def run(value):
     return full.complete_full_setup(value["context"], value["packages"], value["sealed"],
-                                    value["path"], gate._sha256(value["path"]))
+                                    value["path"], gate._sha256(value["path"]),
+                                    value["completion"]["path"], gate._sha256(Path(value["completion"]["path"])))
 
 
 def test_full_setup_orders_inner_compile_readback_outer_and_keeps_authority_false(assembled):
@@ -160,13 +174,19 @@ def test_binding_and_pending_tools_reject_before_output(assembled, change):
     elif change == "version":
         plan["version"] = "0.0.3"
     elif change == "pack":
-        plan["pack"]["invocation"] = "copied-old-run"
+        path = Path(assembled["completion"]["path"])
+        value = json.loads(path.read_text())
+        value["pack"]["invocation"] = "copied-old-run"
+        document(path, value)
     elif change == "code":
         plan["code"][full.ISS] = "0" * 64
     elif change == "extra_target":
         plan["target"]["other.exe"] = {}
     elif change == "dependency":
-        plan["target"]["dependency"]["sha256"] = "0" * 64
+        path = Path(assembled["completion"]["path"])
+        value = json.loads(path.read_text())
+        value["policy_sha256"] = "0" * 64
+        document(path, value)
     elif change in {"ca", "script"}:
         name = "ca" if change == "ca" else "install_script"
         plan["inputs"][name] = put(assembled["path"].parent / "replacement.txt", b"wrong input")
@@ -186,8 +206,10 @@ def test_binding_and_pending_tools_reject_before_output(assembled, change):
                                    "unsigned", "pe_body", "nested", "extra", "deadline", "staged_script"])
 def test_failures_preserve_diagnostics_and_never_accept_signed_output(assembled, monkeypatch, change):
     plan = assembled["plan"]
+    completion_path = Path(assembled["completion"]["path"])
+    completion = json.loads(completion_path.read_text())
     if change in {"result_source", "result_dependency", "cleanup"}:
-        path = Path(plan["target"]["result"]["path"])
+        path = Path(completion["result"]["path"])
         value = json.loads(path.read_text())
         if change == "cleanup":
             value["cleanup"]["certificate_absent"] = False
@@ -195,8 +217,8 @@ def test_failures_preserve_diagnostics_and_never_accept_signed_output(assembled,
             value["source"]["tree"] = "9" * 40
         else:
             value["dependency"]["sha256"] = "0" * 64
-        plan["target"]["result"] = document(path, value)
-        document(assembled["path"], plan)
+        completion["result"] = document(path, value)
+        document(completion_path, completion)
     if change == "pe_body":
         path = Path(plan["target"]["signed"]["path"])
         raw = bytearray(path.read_bytes())
@@ -205,11 +227,8 @@ def test_failures_preserve_diagnostics_and_never_accept_signed_output(assembled,
         # Rebind both public descriptors before intake. Their consistency still
         # cannot authorize replacement of the compiled unsigned PE's resources.
         plan["target"]["signed"] = {"path": str(path), **wrapper.identity(path)}
-        result_path = Path(plan["target"]["result"]["path"])
-        value = json.loads(result_path.read_text())
-        value["signed"] = wrapper.identity(path)
-        plan["target"]["result"] = document(result_path, value)
         document(assembled["path"], plan)
+        assembled["completion"] = make_completion(assembled, assembled["sealed"])
     native_count = 0
 
     def native(*args, **kwargs):
@@ -254,7 +273,8 @@ def test_public_pack_receipt_cannot_restore_protected_controller(assembled):
     context = {key: value for key, value in assembled["context"].items() if key != "_invocation"}
     with pytest.raises(gate.PreparationError, match="INVOCATION_REQUIRED"):
         full.complete_full_setup(context, assembled["packages"], assembled["sealed"],
-                                 assembled["path"], gate._sha256(assembled["path"]))
+                                 assembled["path"], gate._sha256(assembled["path"]),
+                                 assembled["completion"]["path"], gate._sha256(Path(assembled["completion"]["path"])))
     assert not assembled["output"].exists()
 
 
@@ -276,7 +296,6 @@ def test_order_and_actual_disabled_contract_block_before_any_tool(assembled, cha
         lock["ready"] = False
         document(lock_path, lock)
         plan["code"][name] = gate._sha256(lock_path)
-        plan["target"]["dependency"] = full.dependency(plan)
         document(assembled["path"], plan)
     with pytest.raises(gate.PreparationError):
         run(assembled)
@@ -342,39 +361,97 @@ def test_optional_full_pack_entry_blocks_before_tool_discovery(prepared, tmp_pat
     assert not output.exists()
 
 
-def test_optional_full_pack_entry_passes_live_controller_after_sealing(prepared, tmp_path, monkeypatch):
+@pytest.mark.parametrize("change", [None, "old_receipt", "old_result", "replace_input"])
+def test_public_pack_api_completes_two_phases_without_predicting_future_seal(assembled, tmp_path, monkeypatch, change):
+    prepared = assembled["prepared"]
     packer = wrapper_tests.packer
-    original = packer.pack_verified_payload
-    calls, replies = [], []
-    path = tmp_path / "inert-full-plan.json"
-    document(path, {"test_double": "public inert plan; never an approval"})
+    monkeypatch.setattr(packer, "sys", type("Platform", (), {"platform": "win32"}))
+    monkeypatch.setenv("RUNNER_TEMP", str(tmp_path))
+    monkeypatch.setattr(packer.shutil, "which", lambda _: "inert-dotnet")
+    raw_tool, raw_archive = b"inert vpk dll", b"inert public package archive"
+    lock_path = Path(packer.LOCK_NAME)
+    lock = json.loads(lock_path.read_text())
+    lock["members"]["tools/net8.0/any/vpk.dll"] = {
+        "bytes": len(raw_tool), "sha256": hashlib.sha256(raw_tool).hexdigest()}
+    lock["package"] = {"sha256": hashlib.sha256(raw_archive).hexdigest()}
+    document(lock_path, lock)
+    monkeypatch.setattr(packer, "download_tool", lambda path, _: path.write_bytes(raw_archive))
 
-    def preflight(candidate, sha):
-        assert candidate == path and sha == gate._sha256(path)
-        calls.append("preflight")
+    def extract(_archive, destination, _lock):
+        put(destination / "vendor/update.exe", prepared["files"]["lib/app/Squirrel.exe"])
+        put(destination / "tools/net8.0/any/vpk.dll", raw_tool)
+        return destination / "tools/net8.0/any/vpk.dll"
 
-    def complete(context, packages, sealed, candidate, sha):
-        assert wrapper.invocation(context).completed is True
-        assert sealed == wrapper.finish(context, packages)
-        assert candidate == path and sha == gate._sha256(path)
-        calls.append("complete")
-        return {"synthetic_full_interface_only": True, **full.FLAGS}
+    pack_calls, selected_seals = [], []
+    policy_sha = gate._sha256(assembled["path"])
+    old_seal = copy.deepcopy(assembled["sealed"])
+    old_manifest = json.loads(Path(assembled["completion"]["path"]).read_text())
+    old_result = put(tmp_path / "old-result.json", Path(old_manifest["result"]["path"]).read_bytes())
+    assert "pack" not in assembled["plan"] and "result" not in assembled["plan"]["target"]
 
-    def entry(*args, **kwargs):
-        reply = original(*args, **kwargs, full_setup_checkpoint=path,
-                         full_setup_checkpoint_sha256=gate._sha256(path))
-        replies.append(reply)
-        return reply
+    def pack_command(args, cwd, *_args, **kwargs):
+        if args[-1] == "--list-runtimes":
+            return "Microsoft.NETCore.App 8.0.1"
+        pack_calls.append(args)
+        context = kwargs["wrapper_context"]
+        prepared["context"] = context
+        temporary = cwd / "vpk-temp/temp.1"
+        shutil.copytree(prepared["temporary"], temporary)
+        stub = temporary / "PreprocessPackDirWin" / wrapper.STUB
+        put(stub, pe(b"synthetic generated stub"))
+        local = {**prepared, "temporary": temporary, "stub": stub}
+        start_stub(local)
+        start_setup(local)
+        finish_pack(local)  # Explicit inert tool exit; real protected finish is used.
+        return "inert single pack; no native executable ran"
 
-    monkeypatch.setattr(full, "read_plan", preflight)
-    monkeypatch.setattr(full, "complete_full_setup", complete)
-    monkeypatch.setattr(packer, "pack_verified_payload", entry)
-    # Reuse the retained single-pack fixture and its assertions without rerunning
-    # a suite or duplicating the Velopack fixture construction.
-    wrapper_tests.test_existing_pack_entry_uses_one_official_pack_and_returns_bound_wrapper_readback(
-        prepared, monkeypatch, tmp_path)
-    assert calls == ["preflight", "complete"]
-    assert replies[0]["full_setup_import"]["synthetic_full_interface_only"] is True
+    def select_completion(sealed):
+        assert len(pack_calls) == 1
+        assert sealed["invocation"] != old_seal["invocation"]
+        assert gate._sha256(assembled["path"]) == policy_sha
+        selected_seals.append(copy.deepcopy(sealed))
+        if change == "replace_input":
+            Path(assembled["plan"]["inputs"]["install_script"]["path"]).write_bytes(b"substituted script")
+        selected = make_completion(assembled, old_seal if change == "old_receipt" else sealed)
+        if change == "old_result":
+            # Even a completion with the correct current seal cannot replay a
+            # native result bound to the prior invocation/event identities.
+            path = Path(selected["path"])
+            manifest = json.loads(path.read_text())
+            manifest["result"] = old_result
+            selected = document(path, manifest)
+        return selected
+
+    monkeypatch.setattr(packer, "extract_locked_tool", extract)
+    monkeypatch.setattr(packer, "command", pack_command)
+    output = tmp_path / "public-two-phase-entry"
+
+    def invoke():
+        return packer.pack_verified_payload(prepared["payload"], assembled["plan"]["version"], output,
+            gate.inventory_rows(prepared["payload"]), wrapper_checkpoint=prepared["plan_path"],
+            wrapper_checkpoint_sha256=gate._sha256(prepared["plan_path"]),
+            full_setup_checkpoint=assembled["path"], full_setup_checkpoint_sha256=policy_sha,
+            full_setup_completion=select_completion)
+
+    if change:
+        expected = {"old_receipt": "PACK_BINDING", "old_result": "RESULT_BINDING", "replace_input": "CODE_DRIFT"}[change]
+        with pytest.raises(gate.PreparationError, match=expected):
+            invoke()
+        if change == "old_result":
+            diagnostic = json.loads((output / "full-setup/diagnostics.json").read_text())
+            assert diagnostic["succeeded"] is False and diagnostic["temporary_cleanup_complete"] is True
+            assert not (output / "full-setup/signed").exists()
+        else:
+            assert not (output / "full-setup").exists()
+    else:
+        reply = invoke()
+        assert reply["pack_calls"] == 1 and reply["full_setup_import"]["succeeded"] is True
+        assert reply["wrapper_import"] == selected_seals[0]
+        assert reply["full_setup_import"]["invocation"] == selected_seals[0]["invocation"]
+        assert reply["full_setup_import"]["readback"]["nested"]["pack_readback"] == selected_seals[0]
+        assert all(reply["full_setup_import"][key] is False for key in full.FLAGS)
+    assert gate._sha256(assembled["path"]) == policy_sha
+    assert len(pack_calls) == len(selected_seals) == 1
 
 
 @pytest.mark.skipif(os.name == "nt", reason="Linux inert stdin transport interface only")

@@ -27,12 +27,14 @@ historical signing contract or first-stage EXE target list was changed.
   verification additionally checks native numeric/text product/file version.
   The new calls use the existing process-tree owner for PowerShell/Signtool as
   well as ISCC/extraction; the public JSON stdin transport has no key material.
-- `cloud_velopack_fixture.pack_verified_payload` has two optional keyword
-  parameters, `full_setup_checkpoint` and `full_setup_checkpoint_sha256`.
-  They default to `None`. When supplied, a signed inner wrapper checkpoint is
+- `cloud_velopack_fixture.pack_verified_payload` has optional keyword
+  parameters `full_setup_checkpoint`, `full_setup_checkpoint_sha256`, and
+  `full_setup_completion`. They default to `None`. When supplied, a signed inner wrapper checkpoint is
   mandatory and static Full Setup preflight runs before tool discovery/download.
-  After the one inner pack completes, its live protected context and freshly
-  sealed readback are passed to `cloud_full_setup.complete_full_setup`.
+  After the one inner pack completes, the completion selector receives a detached
+  copy of its newly verified public seal and returns an exact public completion
+  file descriptor. The live protected context, actual seal, fixed policy SHA and
+  separately selected completion SHA reach `cloud_full_setup.complete_full_setup`.
   No public receipt can reconstruct this context. No CLI or Actions entry is
   enabled, and no second pack or application build is introduced.
 
@@ -41,10 +43,14 @@ historical signing contract or first-stage EXE target list was changed.
 The reviewed future plan must pin all eleven code/script/lock inputs, the fixed
 public root, repository `InstallCert.ps1` and shipping `.iss`, complete compiler
 and extractor distributions, and the same native verifier tools as the inner
-checkpoint. Its source/version/pack seal must equal the current completed
-controller, including invocation, full package, signed Setup, portable and feed.
-`dependency(plan)` computes the public canonical JSON identity of these inputs
-and the exact expected unsigned Full Setup. The native result must bind that
+checkpoint. The fixed v2 policy pins that existing inner checkpoint, source,
+version and expected unsigned/signed Full Setup bytes; it contains no future UUID
+or event hash. After the current pack completes, a separate completion must pin
+that unchanged policy SHA and equal the current full execution seal, including
+invocation, events, full package, signed Setup, portable and feed.
+`dependency(plan, sealed_pack, policy_sha256)` computes the public canonical JSON
+identity of the fixed policy SHA, actual seal and expected unsigned Full Setup.
+The completion's native result must bind that
 identity, source, the single `full_setup` role and both byte identities, with
 all retained native cleanup assertions. JSON assertions alone never verify a
 signature.
@@ -112,6 +118,9 @@ does not establish the complete signing or full cloud acceptance chain.
 
 ## Verification
 
+The [phase-order repair](phase-order-repair-20261009/README.md) is the current
+evidence for the two-stage public API. The root packet below remains evidence
+for earlier candidate `c7ee07dc…`, whose entry test missed the phase-order defect.
 See `validation.json`, `focused-gate.xml`, `focused-gate.log`, `sourcehash.json`
 and `implementation.patch` (zero-context Git diff; use `git apply --unidiff-zero`).
 Tests use inert PE/ZIP/public-root bytes and explicit

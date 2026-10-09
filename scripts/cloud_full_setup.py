@@ -20,7 +20,7 @@ from scripts import read_inno_payload as inno
 from scripts import release_signing_preflight as gate
 
 ROOT = Path(__file__).resolve().parents[1]
-SCHEMA = "costflow.full_setup_import.v1"
+SCHEMA = "costflow.full_setup_import.v2"
 COMPILER_LOCK = "scripts/cloud_inno_compiler_lock.json"
 EXTRACTOR_LOCK = "scripts/cloud_inno_extract_windows_lock.json"
 ISS = "installer/CostFlow-Full-Setup.iss"
@@ -37,11 +37,10 @@ def require(condition, code):
     gate._require(condition, "Full Setup rejected: " + code, "FULL_SETUP_" + code)
 
 
-def dependency(plan):
-    """Bind the outer result to this source/version/pack invocation and inputs."""
-    value = {key: plan[key] for key in ("source", "version", "pack", "code", "inputs",
-                                        "compiler_root", "extractor", "verification_tools")}
-    value["unsigned"] = plan["target"]["unsigned"]
+def dependency(plan, sealed_pack, policy_sha256):
+    """Post-pack identity: fixed policy plus the actual current execution seal."""
+    value = {"policy_sha256": policy_sha256, "pack": sealed_pack,
+             "unsigned": plan["target"]["unsigned"]}
     raw = json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
     return {"bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest()}
 
@@ -83,7 +82,7 @@ def read_plan(path, sha256):
     """Static gate also used before any optional pack/tool/output side effect."""
     plan = gate._json(Path(path), sha256)
     require(set(plan) == {"schema", "enabled", "assembly_approved", "import_approved",
-                          "signing_allowed", "promotion_allowed", "source", "version", "pack",
+                          "signing_allowed", "promotion_allowed", "source", "version", "inner_checkpoint",
                           "code", "inputs", "compiler_root", "extractor", "verification_tools", "target"}
             and plan["schema"] == SCHEMA, "PLAN_SCHEMA")
     require(plan["enabled"] is True and plan["assembly_approved"] is True
@@ -101,29 +100,44 @@ def read_plan(path, sha256):
     require(set(plan["verification_tools"]) == {"pwsh", "signtool"}, "VERIFIER_SCOPE")
     for row in plan["verification_tools"].values():
         wrapper.bound(row)
-    require(isinstance(plan["target"], dict) and set(plan["target"]) == {"unsigned", "signed", "result", "dependency"},
+    wrapper.bound(plan["inner_checkpoint"])
+    require(isinstance(plan["target"], dict) and set(plan["target"]) == {"unsigned", "signed"},
             "TARGET_SCOPE")
     wrapper.content(plan["target"]["unsigned"])
-    require(plan["target"]["dependency"] == dependency(plan), "DEPENDENCY")
     wrapper.bound(plan["target"]["signed"])
-    wrapper.bound(plan["target"]["result"])
     tools(plan)
     return plan, inputs
 
 
-def load_plan(path, sha256, context, packages, sealed_pack):
+def load_policy(path, sha256, context):
+    """Bind preflight inputs before packing; no future invocation data required."""
+    plan, inputs = read_plan(path, sha256)
+    inner = plan["inner_checkpoint"]
+    require(inner["path"] == context["plan"]["path"]
+            and inner["sha256"] == context["plan"]["sha256"], "INNER_CHECKPOINT")
+    require(gate._same(plan["source"], context["plan_value"]["source"]), "SOURCE")
+    require(plan["version"] == context["version"]
+            and plan["source"]["release_version"] == context["version"], "VERSION")
+    require(gate._same(plan["verification_tools"], context["plan_value"]["verification_tools"]),
+            "VERIFIER_BINDING")
+    return plan, inputs
+
+
+def load_plan(path, sha256, context, packages, sealed_pack, completion_path, completion_sha256):
     state = wrapper.invocation(context)
     wrapper.budget(state.deadline)
     current = wrapper.finish(context, packages)
     require(gate._same(current, sealed_pack), "STALE_PACK")
-    plan, inputs = read_plan(path, sha256)
-    require(gate._same(plan["source"], context["plan_value"]["source"]), "SOURCE")
-    require(plan["version"] == context["version"]
-            and plan["source"]["release_version"] == context["version"], "VERSION")
-    require(gate._same(plan["pack"], current), "PACK_BINDING")
-    require(gate._same(plan["verification_tools"], context["plan_value"]["verification_tools"]),
-            "VERIFIER_BINDING")
-    return plan, inputs
+    plan, inputs = load_policy(path, sha256, context)
+    completion = gate._json(Path(completion_path), completion_sha256)
+    require(set(completion) == {"schema", "policy_sha256", "pack", "result"}
+            and completion["schema"] == "costflow.full_setup_completion.v1", "COMPLETION_SCHEMA")
+    require(completion["policy_sha256"] == sha256, "COMPLETION_POLICY")
+    require(gate._same(completion["pack"], current), "PACK_BINDING")
+    wrapper.bound(completion["result"])
+    target = {**plan["target"], "result": completion["result"],
+              "dependency": dependency(plan, current, sha256)}
+    return {**plan, "target": target}, inputs
 
 
 def command(args, work, log, deadline, diagnostics):
@@ -166,7 +180,8 @@ def cleanup(work, filename, output, succeeded):
     require(not work.exists() and (succeeded or not candidate.exists()), "CLEANUP_INCOMPLETE")
 
 
-def complete_full_setup(context, packages, sealed_pack, plan_path, plan_sha256):
+def complete_full_setup(context, packages, sealed_pack, plan_path, plan_sha256,
+                        completion_path, completion_sha256):
     """Continue a live signed inner pack, build unsigned outer, import exact signed outer.
 
     There is one target, one fresh output and no restoration from JSON receipts.
@@ -174,7 +189,11 @@ def complete_full_setup(context, packages, sealed_pack, plan_path, plan_sha256):
     Tool pins are checked before creating output and again at every readback.
     """
     packages = Path(packages)
-    plan, inputs = load_plan(plan_path, plan_sha256, context, packages, sealed_pack)
+    def reload():
+        return load_plan(plan_path, plan_sha256, context, packages, sealed_pack,
+                         completion_path, completion_sha256)
+
+    plan, inputs = reload()
     require(sys.platform == "win32" and os.environ.get("GITHUB_ACTIONS") == "true"
             and os.environ.get("RUNNER_OS") == "Windows"
             and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted"
@@ -192,7 +211,8 @@ def complete_full_setup(context, packages, sealed_pack, plan_path, plan_sha256):
                    "stage": "inner-signature", "temporary_cleanup_complete": False,
                    "full_setup_signature_import_verified": False,
                    "source": plan["source"], "version": plan["version"],
-                   "invocation": state.id, "plan_sha256": plan_sha256, **FLAGS}
+                   "invocation": state.id, "plan_sha256": plan_sha256,
+                   "completion_sha256": completion_sha256, **FLAGS}
     primary_error = None
     try:
         wrapper.verify_signature(packages / wrapper.SETUP, "setup", plan, deadline=deadline,
@@ -202,7 +222,7 @@ def complete_full_setup(context, packages, sealed_pack, plan_path, plan_sha256):
         staged_rows = gate.inventory_rows(work)
         require(len(staged_rows) == 4, "STAGING_SCOPE")
         # Recheck source inputs and pack after copying, before the compiler sees them.
-        load_plan(plan_path, plan_sha256, context, packages, sealed_pack)
+        reload()
         for source, target in ((inputs["installer"], staged), (inputs["ca"], work / "dist_full/costflow_ca.cer"),
                                (inputs["install_script"], work / "dist_full/InstallCert.ps1"),
                                (packages / wrapper.SETUP, work / "dist_full/CostFlow-Setup.exe")):
@@ -260,7 +280,7 @@ def complete_full_setup(context, packages, sealed_pack, plan_path, plan_sha256):
                                  owned=True, diagnostics=diagnostics)
         extract(signed, "signed")
         # The authenticated plan/inputs/results are re-read before public copying.
-        load_plan(plan_path, plan_sha256, context, packages, sealed_pack)
+        reload()
         wrapper.verify_result(verification_plan, "full_setup")
         (output / "signed").mkdir()
         final = output / "signed" / filename
@@ -272,7 +292,7 @@ def complete_full_setup(context, packages, sealed_pack, plan_path, plan_sha256):
                                  owned=True, diagnostics=diagnostics)
         diagnostics["stage"] = "final-readback"
         proof = extract(final, "final")
-        load_plan(plan_path, plan_sha256, context, packages, sealed_pack)
+        reload()
         require(wrapper.identity(final) == wrapper.identity(signed), "FINAL_DRIFT")
         require(wrapper.identity(output / "unsigned" / filename) == target["unsigned"], "UNSIGNED_DRIFT")
         wrapper.budget(deadline)

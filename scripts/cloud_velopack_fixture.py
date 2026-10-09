@@ -718,7 +718,8 @@ def pack_verified_payload(payload: Path, version: str, output: Path,
                           wrapper_checkpoint: Path | None = None,
                           wrapper_checkpoint_sha256: str | None = None,
                           full_setup_checkpoint: Path | None = None,
-                          full_setup_checkpoint_sha256: str | None = None) -> dict:
+                          full_setup_checkpoint_sha256: str | None = None,
+                          full_setup_completion=None) -> dict:
     """One ephemeral pack of already verified bytes; no build, signing or installation.
 
     The caller authenticates the signing manifest and its complete inventory.
@@ -761,6 +762,8 @@ def pack_verified_payload(payload: Path, version: str, output: Path,
                      "Exact optional Full Setup plan and SHA required", "PAYLOAD_PACK_FULL_PLAN")
     signing._require(full_setup_checkpoint is None or wrapper_checkpoint is not None,
                      "Full Setup requires the live signed inner wrapper pack", "PAYLOAD_PACK_FULL_ORDER")
+    signing._require(full_setup_checkpoint is not None or full_setup_completion is None,
+                     "Completion requires a fixed Full Setup policy", "PAYLOAD_PACK_FULL_COMPLETION")
     signing._require((wrapper_checkpoint is None) == (wrapper_checkpoint_sha256 is None),
                      "Exact optional wrapper plan and SHA required", "PAYLOAD_PACK_WRAPPER_PLAN")
     if wrapper_checkpoint is not None:
@@ -769,7 +772,9 @@ def pack_verified_payload(payload: Path, version: str, output: Path,
                                      payload, version, before, output)
     if full_setup_checkpoint is not None:
         from scripts import cloud_full_setup as full_setup
-        full_setup.read_plan(full_setup_checkpoint, full_setup_checkpoint_sha256)
+        full_setup.load_policy(full_setup_checkpoint, full_setup_checkpoint_sha256, wrapper)
+        signing._require(callable(full_setup_completion), "Post-pack completion selection required",
+                         "PAYLOAD_PACK_FULL_COMPLETION")
     lock = json.loads((ROOT / LOCK_NAME).read_text())
     validate_lock(lock)
     dotnet = shutil.which("dotnet.exe")
@@ -831,9 +836,14 @@ def pack_verified_payload(payload: Path, version: str, output: Path,
                      "Pack readback changed", "PAYLOAD_PACK_READBACK_DRIFT")
     remaining(1)
     wrapper_readback = checkpoint.finish(wrapper, packages) if wrapper is not None else None
-    full_readback = (full_setup.complete_full_setup(wrapper, packages, wrapper_readback,
-                     full_setup_checkpoint, full_setup_checkpoint_sha256)
-                     if full_setup_checkpoint is not None else None)
+    full_readback = None
+    if full_setup_checkpoint is not None:
+        # Expose a detached public seal only after finish proves this live run.
+        # The fixed preflight policy is never edited to insert future identities.
+        selected = full_setup_completion(json.loads(json.dumps(wrapper_readback)))
+        completion_path = checkpoint.bound(selected)
+        full_readback = full_setup.complete_full_setup(wrapper, packages, wrapper_readback,
+            full_setup_checkpoint, full_setup_checkpoint_sha256, completion_path, selected["sha256"])
     remaining(1)
     return {"version": version, "pack_calls": 1, "patch_calls": 0,
             "packages": package_inventory, "readback": readback, "feed_sha256": signing._sha256(feed_path),

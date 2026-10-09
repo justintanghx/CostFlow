@@ -1,0 +1,342 @@
+diff --git a/docs/signing-owner-approval/full-setup-import-20261009/checkpoint.disabled.json b/docs/signing-owner-approval/full-setup-import-20261009/checkpoint.disabled.json
+index 8deb5d8242dad2c0399519314bfd31fc95318737..c71f8fdac69ab8697cf1652b9892caeda6bf70d9 100644
+--- a/docs/signing-owner-approval/full-setup-import-20261009/checkpoint.disabled.json
++++ b/docs/signing-owner-approval/full-setup-import-20261009/checkpoint.disabled.json
+@@ -2 +2 @@
+-  "schema": "costflow.full_setup_import.v1",
++  "schema": "costflow.full_setup_import.v2",
+@@ -10 +10 @@
+-  "pack": {},
++  "inner_checkpoint": {"path": "", "bytes": 0, "sha256": ""},
+@@ -25,3 +25 @@
+-    "signed": {"path": "", "bytes": 0, "sha256": ""},
+-    "result": {"path": "", "bytes": 0, "sha256": ""},
+-    "dependency": {"bytes": 0, "sha256": ""}
++    "signed": {"path": "", "bytes": 0, "sha256": ""}
+diff --git a/scripts/cloud_full_setup.py b/scripts/cloud_full_setup.py
+index aeb4827563961e0bd0cf31dc15e20aea9bf8bdc8..48935ebcf137e126386755e1b2a6e36bfbab8b9b 100644
+--- a/scripts/cloud_full_setup.py
++++ b/scripts/cloud_full_setup.py
+@@ -23 +23 @@ ROOT = Path(__file__).resolve().parents[1]
+-SCHEMA = "costflow.full_setup_import.v1"
++SCHEMA = "costflow.full_setup_import.v2"
+@@ -40,5 +40,4 @@ def require(condition, code):
+-def dependency(plan):
+-    """Bind the outer result to this source/version/pack invocation and inputs."""
+-    value = {key: plan[key] for key in ("source", "version", "pack", "code", "inputs",
+-                                        "compiler_root", "extractor", "verification_tools")}
+-    value["unsigned"] = plan["target"]["unsigned"]
++def dependency(plan, sealed_pack, policy_sha256):
++    """Post-pack identity: fixed policy plus the actual current execution seal."""
++    value = {"policy_sha256": policy_sha256, "pack": sealed_pack,
++             "unsigned": plan["target"]["unsigned"]}
+@@ -86 +85 @@ def read_plan(path, sha256):
+-                          "signing_allowed", "promotion_allowed", "source", "version", "pack",
++                          "signing_allowed", "promotion_allowed", "source", "version", "inner_checkpoint",
+@@ -104 +103,2 @@ def read_plan(path, sha256):
+-    require(isinstance(plan["target"], dict) and set(plan["target"]) == {"unsigned", "signed", "result", "dependency"},
++    wrapper.bound(plan["inner_checkpoint"])
++    require(isinstance(plan["target"], dict) and set(plan["target"]) == {"unsigned", "signed"},
+@@ -107 +106,0 @@ def read_plan(path, sha256):
+-    require(plan["target"]["dependency"] == dependency(plan), "DEPENDENCY")
+@@ -109 +107,0 @@ def read_plan(path, sha256):
+-    wrapper.bound(plan["target"]["result"])
+@@ -114,5 +112,2 @@ def read_plan(path, sha256):
+-def load_plan(path, sha256, context, packages, sealed_pack):
+-    state = wrapper.invocation(context)
+-    wrapper.budget(state.deadline)
+-    current = wrapper.finish(context, packages)
+-    require(gate._same(current, sealed_pack), "STALE_PACK")
++def load_policy(path, sha256, context):
++    """Bind preflight inputs before packing; no future invocation data required."""
+@@ -119,0 +115,3 @@ def load_plan(path, sha256, context, packages, sealed_pack):
++    inner = plan["inner_checkpoint"]
++    require(inner["path"] == context["plan"]["path"]
++            and inner["sha256"] == context["plan"]["sha256"], "INNER_CHECKPOINT")
+@@ -123 +120,0 @@ def load_plan(path, sha256, context, packages, sealed_pack):
+-    require(gate._same(plan["pack"], current), "PACK_BINDING")
+@@ -128,0 +126,17 @@ def load_plan(path, sha256, context, packages, sealed_pack):
++def load_plan(path, sha256, context, packages, sealed_pack, completion_path, completion_sha256):
++    state = wrapper.invocation(context)
++    wrapper.budget(state.deadline)
++    current = wrapper.finish(context, packages)
++    require(gate._same(current, sealed_pack), "STALE_PACK")
++    plan, inputs = load_policy(path, sha256, context)
++    completion = gate._json(Path(completion_path), completion_sha256)
++    require(set(completion) == {"schema", "policy_sha256", "pack", "result"}
++            and completion["schema"] == "costflow.full_setup_completion.v1", "COMPLETION_SCHEMA")
++    require(completion["policy_sha256"] == sha256, "COMPLETION_POLICY")
++    require(gate._same(completion["pack"], current), "PACK_BINDING")
++    wrapper.bound(completion["result"])
++    target = {**plan["target"], "result": completion["result"],
++              "dependency": dependency(plan, current, sha256)}
++    return {**plan, "target": target}, inputs
++
++
+@@ -169 +183,2 @@ def cleanup(work, filename, output, succeeded):
+-def complete_full_setup(context, packages, sealed_pack, plan_path, plan_sha256):
++def complete_full_setup(context, packages, sealed_pack, plan_path, plan_sha256,
++                        completion_path, completion_sha256):
+@@ -177 +192,5 @@ def complete_full_setup(context, packages, sealed_pack, plan_path, plan_sha256):
+-    plan, inputs = load_plan(plan_path, plan_sha256, context, packages, sealed_pack)
++    def reload():
++        return load_plan(plan_path, plan_sha256, context, packages, sealed_pack,
++                         completion_path, completion_sha256)
++
++    plan, inputs = reload()
+@@ -195 +214,2 @@ def complete_full_setup(context, packages, sealed_pack, plan_path, plan_sha256):
+-                   "invocation": state.id, "plan_sha256": plan_sha256, **FLAGS}
++                   "invocation": state.id, "plan_sha256": plan_sha256,
++                   "completion_sha256": completion_sha256, **FLAGS}
+@@ -205 +225 @@ def complete_full_setup(context, packages, sealed_pack, plan_path, plan_sha256):
+-        load_plan(plan_path, plan_sha256, context, packages, sealed_pack)
++        reload()
+@@ -263 +283 @@ def complete_full_setup(context, packages, sealed_pack, plan_path, plan_sha256):
+-        load_plan(plan_path, plan_sha256, context, packages, sealed_pack)
++        reload()
+@@ -275 +295 @@ def complete_full_setup(context, packages, sealed_pack, plan_path, plan_sha256):
+-        load_plan(plan_path, plan_sha256, context, packages, sealed_pack)
++        reload()
+diff --git a/scripts/cloud_velopack_fixture.py b/scripts/cloud_velopack_fixture.py
+index 636004930b347efa11aaafe484a675fb46398423..1227b34ce1fc05286af0f99061306d024d7ca046 100644
+--- a/scripts/cloud_velopack_fixture.py
++++ b/scripts/cloud_velopack_fixture.py
+@@ -721 +721,2 @@ def pack_verified_payload(payload: Path, version: str, output: Path,
+-                          full_setup_checkpoint_sha256: str | None = None) -> dict:
++                          full_setup_checkpoint_sha256: str | None = None,
++                          full_setup_completion=None) -> dict:
+@@ -763,0 +765,2 @@ def pack_verified_payload(payload: Path, version: str, output: Path,
++    signing._require(full_setup_checkpoint is not None or full_setup_completion is None,
++                     "Completion requires a fixed Full Setup policy", "PAYLOAD_PACK_FULL_COMPLETION")
+@@ -772 +775,3 @@ def pack_verified_payload(payload: Path, version: str, output: Path,
+-        full_setup.read_plan(full_setup_checkpoint, full_setup_checkpoint_sha256)
++        full_setup.load_policy(full_setup_checkpoint, full_setup_checkpoint_sha256, wrapper)
++        signing._require(callable(full_setup_completion), "Post-pack completion selection required",
++                         "PAYLOAD_PACK_FULL_COMPLETION")
+@@ -834,3 +839,8 @@ def pack_verified_payload(payload: Path, version: str, output: Path,
+-    full_readback = (full_setup.complete_full_setup(wrapper, packages, wrapper_readback,
+-                     full_setup_checkpoint, full_setup_checkpoint_sha256)
+-                     if full_setup_checkpoint is not None else None)
++    full_readback = None
++    if full_setup_checkpoint is not None:
++        # Expose a detached public seal only after finish proves this live run.
++        # The fixed preflight policy is never edited to insert future identities.
++        selected = full_setup_completion(json.loads(json.dumps(wrapper_readback)))
++        completion_path = checkpoint.bound(selected)
++        full_readback = full_setup.complete_full_setup(wrapper, packages, wrapper_readback,
++            full_setup_checkpoint, full_setup_checkpoint_sha256, completion_path, selected["sha256"])
+diff --git a/tests/test_cloud_full_setup.py b/tests/test_cloud_full_setup.py
+index 717984c966d17c60098103f3fac294a50db16b99..892867583c602a2e1b175fa53650e0120646b8a4 100644
+--- a/tests/test_cloud_full_setup.py
++++ b/tests/test_cloud_full_setup.py
+@@ -2,0 +3 @@ import copy
++import hashlib
+@@ -29,0 +31,14 @@ prepared = wrapper_tests.prepared
++
++def make_completion(value, sealed):
++    plan, path = value["plan"], value["path"]
++    policy_sha = gate._sha256(path)
++    result = {"schema": "costflow.wrapper_signed_result.v1", "source": plan["source"], "role": "full_setup",
++              "unsigned": plan["target"]["unsigned"], "signed": wrapper.identity(Path(plan["target"]["signed"]["path"])),
++              "dependency": full.dependency(plan, sealed, policy_sha), "cleanup": wrapper.CLEANUP,
++              "native_codes": wrapper.NATIVE_CODES, "succeeded": True,
++              "release_qualified": False, "promotion_allowed": False}
++    native_result = document(path.parent / "full-result.json", result)
++    return document(path.parent / "full-completion.json", {"schema": "costflow.full_setup_completion.v1",
++        "policy_sha256": policy_sha, "pack": sealed, "result": native_result})
++
++
+@@ -68 +83,2 @@ def assembled(prepared, tmp_path, monkeypatch):
+-            "pack": sealed, "code": {name: gate._sha256(control / name) for name in full.CODE},
++            "inner_checkpoint": {"path": str(prepared["plan_path"]), **wrapper.identity(prepared["plan_path"])},
++            "code": {name: gate._sha256(control / name) for name in full.CODE},
+@@ -74,8 +90 @@ def assembled(prepared, tmp_path, monkeypatch):
+-                       "signed": signed, "result": {}, "dependency": {}}}
+-    plan["target"]["dependency"] = full.dependency(plan)
+-    result = {"schema": "costflow.wrapper_signed_result.v1", "source": plan["source"], "role": "full_setup",
+-              "unsigned": plan["target"]["unsigned"], "signed": wrapper.identity(Path(signed["path"])),
+-              "dependency": plan["target"]["dependency"], "cleanup": wrapper.CLEANUP,
+-              "native_codes": wrapper.NATIVE_CODES, "succeeded": True,
+-              "release_qualified": False, "promotion_allowed": False}
+-    plan["target"]["result"] = document(tmp_path / "full-result.json", result)
++                       "signed": signed}}
+@@ -86,2 +95,2 @@ def assembled(prepared, tmp_path, monkeypatch):
+-    def native(path, role, plan, *, deadline, owned, diagnostics):
+-        assert owned is True and deadline == prepared["context"]["_invocation"].deadline
++    def native(path, role, plan, *, deadline, owned=False, diagnostics=None):
++        assert deadline == prepared["context"]["_invocation"].deadline
+@@ -89 +98,3 @@ def assembled(prepared, tmp_path, monkeypatch):
+-        diagnostics["tree_cleanup_complete"] = True  # Explicit double, no native proof.
++        if diagnostics is not None:
++            assert owned is True
++            diagnostics["tree_cleanup_complete"] = True  # Explicit double, no native proof.
+@@ -118 +129 @@ def assembled(prepared, tmp_path, monkeypatch):
+-    return {"context": prepared["context"], "packages": packages, "sealed": sealed,
++    value = {"context": prepared["context"], "packages": packages, "sealed": sealed, "prepared": prepared,
+@@ -120,0 +132,2 @@ def assembled(prepared, tmp_path, monkeypatch):
++    value["completion"] = make_completion(value, sealed)
++    return value
+@@ -125 +138,2 @@ def run(value):
+-                                    value["path"], gate._sha256(value["path"]))
++                                    value["path"], gate._sha256(value["path"]),
++                                    value["completion"]["path"], gate._sha256(Path(value["completion"]["path"])))
+@@ -163 +177,4 @@ def test_binding_and_pending_tools_reject_before_output(assembled, change):
+-        plan["pack"]["invocation"] = "copied-old-run"
++        path = Path(assembled["completion"]["path"])
++        value = json.loads(path.read_text())
++        value["pack"]["invocation"] = "copied-old-run"
++        document(path, value)
+@@ -169 +186,4 @@ def test_binding_and_pending_tools_reject_before_output(assembled, change):
+-        plan["target"]["dependency"]["sha256"] = "0" * 64
++        path = Path(assembled["completion"]["path"])
++        value = json.loads(path.read_text())
++        value["policy_sha256"] = "0" * 64
++        document(path, value)
+@@ -188,0 +209,2 @@ def test_failures_preserve_diagnostics_and_never_accept_signed_output(assembled,
++    completion_path = Path(assembled["completion"]["path"])
++    completion = json.loads(completion_path.read_text())
+@@ -190 +212 @@ def test_failures_preserve_diagnostics_and_never_accept_signed_output(assembled,
+-        path = Path(plan["target"]["result"]["path"])
++        path = Path(completion["result"]["path"])
+@@ -198,2 +220,2 @@ def test_failures_preserve_diagnostics_and_never_accept_signed_output(assembled,
+-        plan["target"]["result"] = document(path, value)
+-        document(assembled["path"], plan)
++        completion["result"] = document(path, value)
++        document(completion_path, completion)
+@@ -208,4 +229,0 @@ def test_failures_preserve_diagnostics_and_never_accept_signed_output(assembled,
+-        result_path = Path(plan["target"]["result"]["path"])
+-        value = json.loads(result_path.read_text())
+-        value["signed"] = wrapper.identity(path)
+-        plan["target"]["result"] = document(result_path, value)
+@@ -212,0 +231 @@ def test_failures_preserve_diagnostics_and_never_accept_signed_output(assembled,
++        assembled["completion"] = make_completion(assembled, assembled["sealed"])
+@@ -257 +276,2 @@ def test_public_pack_receipt_cannot_restore_protected_controller(assembled):
+-                                 assembled["path"], gate._sha256(assembled["path"]))
++                                 assembled["path"], gate._sha256(assembled["path"]),
++                                 assembled["completion"]["path"], gate._sha256(Path(assembled["completion"]["path"])))
+@@ -279 +298,0 @@ def test_order_and_actual_disabled_contract_block_before_any_tool(assembled, cha
+-        plan["target"]["dependency"] = full.dependency(plan)
+@@ -345 +364,3 @@ def test_optional_full_pack_entry_blocks_before_tool_discovery(prepared, tmp_pat
+-def test_optional_full_pack_entry_passes_live_controller_after_sealing(prepared, tmp_path, monkeypatch):
++@pytest.mark.parametrize("change", [None, "old_receipt", "old_result", "replace_input"])
++def test_public_pack_api_completes_two_phases_without_predicting_future_seal(assembled, tmp_path, monkeypatch, change):
++    prepared = assembled["prepared"]
+@@ -347,31 +368,87 @@ def test_optional_full_pack_entry_passes_live_controller_after_sealing(prepared,
+-    original = packer.pack_verified_payload
+-    calls, replies = [], []
+-    path = tmp_path / "inert-full-plan.json"
+-    document(path, {"test_double": "public inert plan; never an approval"})
+-
+-    def preflight(candidate, sha):
+-        assert candidate == path and sha == gate._sha256(path)
+-        calls.append("preflight")
+-
+-    def complete(context, packages, sealed, candidate, sha):
+-        assert wrapper.invocation(context).completed is True
+-        assert sealed == wrapper.finish(context, packages)
+-        assert candidate == path and sha == gate._sha256(path)
+-        calls.append("complete")
+-        return {"synthetic_full_interface_only": True, **full.FLAGS}
+-
+-    def entry(*args, **kwargs):
+-        reply = original(*args, **kwargs, full_setup_checkpoint=path,
+-                         full_setup_checkpoint_sha256=gate._sha256(path))
+-        replies.append(reply)
+-        return reply
+-
+-    monkeypatch.setattr(full, "read_plan", preflight)
+-    monkeypatch.setattr(full, "complete_full_setup", complete)
+-    monkeypatch.setattr(packer, "pack_verified_payload", entry)
+-    # Reuse the retained single-pack fixture and its assertions without rerunning
+-    # a suite or duplicating the Velopack fixture construction.
+-    wrapper_tests.test_existing_pack_entry_uses_one_official_pack_and_returns_bound_wrapper_readback(
+-        prepared, monkeypatch, tmp_path)
+-    assert calls == ["preflight", "complete"]
+-    assert replies[0]["full_setup_import"]["synthetic_full_interface_only"] is True
++    monkeypatch.setattr(packer, "sys", type("Platform", (), {"platform": "win32"}))
++    monkeypatch.setenv("RUNNER_TEMP", str(tmp_path))
++    monkeypatch.setattr(packer.shutil, "which", lambda _: "inert-dotnet")
++    raw_tool, raw_archive = b"inert vpk dll", b"inert public package archive"
++    lock_path = Path(packer.LOCK_NAME)
++    lock = json.loads(lock_path.read_text())
++    lock["members"]["tools/net8.0/any/vpk.dll"] = {
++        "bytes": len(raw_tool), "sha256": hashlib.sha256(raw_tool).hexdigest()}
++    lock["package"] = {"sha256": hashlib.sha256(raw_archive).hexdigest()}
++    document(lock_path, lock)
++    monkeypatch.setattr(packer, "download_tool", lambda path, _: path.write_bytes(raw_archive))
++
++    def extract(_archive, destination, _lock):
++        put(destination / "vendor/update.exe", prepared["files"]["lib/app/Squirrel.exe"])
++        put(destination / "tools/net8.0/any/vpk.dll", raw_tool)
++        return destination / "tools/net8.0/any/vpk.dll"
++
++    pack_calls, selected_seals = [], []
++    policy_sha = gate._sha256(assembled["path"])
++    old_seal = copy.deepcopy(assembled["sealed"])
++    old_manifest = json.loads(Path(assembled["completion"]["path"]).read_text())
++    old_result = put(tmp_path / "old-result.json", Path(old_manifest["result"]["path"]).read_bytes())
++    assert "pack" not in assembled["plan"] and "result" not in assembled["plan"]["target"]
++
++    def pack_command(args, cwd, *_args, **kwargs):
++        if args[-1] == "--list-runtimes":
++            return "Microsoft.NETCore.App 8.0.1"
++        pack_calls.append(args)
++        context = kwargs["wrapper_context"]
++        prepared["context"] = context
++        temporary = cwd / "vpk-temp/temp.1"
++        shutil.copytree(prepared["temporary"], temporary)
++        stub = temporary / "PreprocessPackDirWin" / wrapper.STUB
++        put(stub, pe(b"synthetic generated stub"))
++        local = {**prepared, "temporary": temporary, "stub": stub}
++        start_stub(local)
++        start_setup(local)
++        finish_pack(local)  # Explicit inert tool exit; real protected finish is used.
++        return "inert single pack; no native executable ran"
++
++    def select_completion(sealed):
++        assert len(pack_calls) == 1
++        assert sealed["invocation"] != old_seal["invocation"]
++        assert gate._sha256(assembled["path"]) == policy_sha
++        selected_seals.append(copy.deepcopy(sealed))
++        if change == "replace_input":
++            Path(assembled["plan"]["inputs"]["install_script"]["path"]).write_bytes(b"substituted script")
++        selected = make_completion(assembled, old_seal if change == "old_receipt" else sealed)
++        if change == "old_result":
++            # Even a completion with the correct current seal cannot replay a
++            # native result bound to the prior invocation/event identities.
++            path = Path(selected["path"])
++            manifest = json.loads(path.read_text())
++            manifest["result"] = old_result
++            selected = document(path, manifest)
++        return selected
++
++    monkeypatch.setattr(packer, "extract_locked_tool", extract)
++    monkeypatch.setattr(packer, "command", pack_command)
++    output = tmp_path / "public-two-phase-entry"
++
++    def invoke():
++        return packer.pack_verified_payload(prepared["payload"], assembled["plan"]["version"], output,
++            gate.inventory_rows(prepared["payload"]), wrapper_checkpoint=prepared["plan_path"],
++            wrapper_checkpoint_sha256=gate._sha256(prepared["plan_path"]),
++            full_setup_checkpoint=assembled["path"], full_setup_checkpoint_sha256=policy_sha,
++            full_setup_completion=select_completion)
++
++    if change:
++        expected = {"old_receipt": "PACK_BINDING", "old_result": "RESULT_BINDING", "replace_input": "CODE_DRIFT"}[change]
++        with pytest.raises(gate.PreparationError, match=expected):
++            invoke()
++        if change == "old_result":
++            diagnostic = json.loads((output / "full-setup/diagnostics.json").read_text())
++            assert diagnostic["succeeded"] is False and diagnostic["temporary_cleanup_complete"] is True
++            assert not (output / "full-setup/signed").exists()
++        else:
++            assert not (output / "full-setup").exists()
++    else:
++        reply = invoke()
++        assert reply["pack_calls"] == 1 and reply["full_setup_import"]["succeeded"] is True
++        assert reply["wrapper_import"] == selected_seals[0]
++        assert reply["full_setup_import"]["invocation"] == selected_seals[0]["invocation"]
++        assert reply["full_setup_import"]["readback"]["nested"]["pack_readback"] == selected_seals[0]
++        assert all(reply["full_setup_import"][key] is False for key in full.FLAGS)
++    assert gate._sha256(assembled["path"]) == policy_sha
++    assert len(pack_calls) == len(selected_seals) == 1
