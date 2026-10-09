@@ -1,0 +1,21 @@
+{
+  "schema": "costflow.ai_memory_as_found.v1",
+  "source_commit": "71937a02f9947869786b63d1d3242fdc640ec786",
+  "source_tree": "cfa2a698cf63fe0803bfb9951463263ce8f53d36",
+  "operation": "actual read-only recovery memory helper; no Docker",
+  "proc_cgroup": "0::/",
+  "cgroup2_mountinfo": [
+    "92 91 0:24 /.. /sys/fs/cgroup ro,nosuid,nodev,noexec,relatime master:8 - cgroup2 cgroup2 rw,nsdelegate"
+  ],
+  "visible_memory": {
+    "memory.max": "17179869184",
+    "memory.current": "1983176704",
+    "memory.events": "low 0\nhigh 0\nmax 0\noom 0\noom_kill 0\noom_group_kill 0"
+  },
+  "recovery_source_sha256": "bb20f60ed04e45aa84024ceee97df28563e0f99d5f41c052b792a23d12881093",
+  "actual_recovery_memory_result": {
+    "status": "rejected",
+    "exception": "RehearsalBlocked",
+    "reason": "fresh_cluster:hidden_memory_ancestors"
+  }
+}

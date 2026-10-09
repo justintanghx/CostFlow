@@ -37,6 +37,7 @@ def test_plan_and_real_cli_are_read_only_default(monkeypatch, capsys, tmp_path):
     assert report["limits"]["total_seconds"] == 240 and report["limits"]["cleanup_reserved_seconds"] == 60
     assert "minimum_effective_cpu_millicores" not in report["limits"]
     assert "unknown" in report["limits"]["cpu_capacity"]
+    assert "observed visible" in report["limits"]["memory_admission"]
     assert report["host_ports"] == 0 and report["database"]["initial_tables"] == []
     assert report["ai"]["command"] == ai.AI_COMMAND and report["ai"]["uvicorn"] == "0.32.1"
     monkeypatch.setattr(sys, "argv", ["cloud_dev.py", "verify-components", "--mode", "ai-database",
@@ -190,6 +191,107 @@ def test_cpu_diagnostics_preserve_visible_bounds_without_capacity_admission(monk
             100 if case == "short" else 1000 if case == "affinity" else 1200 if case == "exact" else 2000)
     if case == "hidden_mount":
         assert value["mount_root"] == "/.." and value["hierarchy_complete"] is False
+
+
+@pytest.fixture
+def memory_view(tmp_path):
+    counter = 0
+    def make(*, root_limit="max", parent_limit="max", leaf_limit="max", used=0, host_kib=16 * 1024**2, mount_root="/.."):
+        nonlocal counter
+        folder = tmp_path / ("memory-" + str(counter))
+        counter += 1
+        proc, base = folder / "proc", folder / "cgroup"
+        (proc / "self").mkdir(parents=True)
+        (proc / "self/cgroup").write_text("0::/parent/task\n")
+        (proc / "self/mountinfo").write_text(f"1 0 0:1 {mount_root} {base} rw - cgroup2 cgroup rw\n")
+        (proc / "meminfo").write_text(f"MemTotal: 16777216 kB\nMemAvailable: {host_kib} kB\n")
+        for path, limit in ((base, root_limit), (base / "parent", parent_limit), (base / "parent/task", leaf_limit)):
+            path.mkdir(parents=True, exist_ok=True)
+            (path / "memory.max").write_text(str(limit) + "\n")
+            (path / "memory.current").write_text(str(used) + "\n")
+        return proc, base
+    return make
+
+
+@pytest.mark.parametrize("bound", ["root", "parent", "leaf", "host", "docker", "all_declared_max", "usage_exceeds_limit"])
+@pytest.mark.parametrize("sufficient", [False, True])
+def test_memory_snapshot_checks_all_visible_ancestors_host_and_docker(memory_view, bound, sufficient):
+    required = ai.MEMORY_MIB * 1024**2
+    remaining = required if sufficient else required - (1024 if bound == "host" else 1)
+    values = {}
+    info = {"MemTotal": 16 * 1024**3}
+    if bound in {"root", "parent", "leaf"}:
+        values[bound + "_limit"] = remaining + 8192
+    elif bound == "host":
+        values["host_kib"] = remaining // 1024
+    elif bound in {"docker", "all_declared_max"}:
+        info["MemTotal"] = remaining
+    else:
+        values["leaf_limit"] = 8192 + required if sufficient else 1
+    proc, _ = memory_view(used=8192, **values)
+    capacity = {}
+    if sufficient:
+        row = ai.check_memory_capacity(info, capacity, proc=proc)
+        assert row["threshold_passed"]
+    else:
+        with pytest.raises(component.ComponentBlocked, match="^ai_database_memory_headroom$"):
+            ai.check_memory_capacity(info, capacity, proc=proc)
+    row = capacity["memory"]
+    assert row["scope"] == "observed_visible_headroom" and row["status"] == "observed"
+    assert row["hidden_ancestors"] == "unknown" and row["hierarchy_complete"] is row["guaranteed"] is False
+    assert "effective_available_bytes" not in row
+    assert row["threshold_passed"] is sufficient
+    assert [level["relative_path"] for level in row["visible_controls"]] == ["parent/task", "parent", "."]
+    assert all(level["usage_bytes"] == 8192 for level in row["visible_controls"])
+    assert row["observed_visible_headroom_bytes"] == (0 if bound == "usage_exceeds_limit" and not sufficient else remaining)
+    assert row["mount_root"] == "/.."
+
+
+@pytest.mark.parametrize("fault", ["missing_root_limit", "missing_parent_usage", "missing_leaf_limit", "bad_limit",
+    "negative_usage", "missing_memavailable", "duplicate_memavailable", "bad_memavailable_unit", "missing_docker",
+    "bool_docker", "zero_docker", "duplicate_mount", "symlink_control", "missing_mountinfo", "traversal"])
+def test_memory_snapshot_unknown_or_malformed_inputs_do_not_pass(memory_view, fault):
+    proc, base = memory_view()
+    info = {"MemTotal": 16 * 1024**3}
+    if fault == "missing_root_limit":
+        (base / "memory.max").unlink()
+    elif fault == "missing_parent_usage":
+        (base / "parent/memory.current").unlink()
+    elif fault == "missing_leaf_limit":
+        (base / "parent/task/memory.max").unlink()
+    elif fault == "bad_limit":
+        (base / "memory.max").write_text("unknown\n")
+    elif fault == "negative_usage":
+        (base / "parent/memory.current").write_text("-1\n")
+    elif fault == "missing_memavailable":
+        (proc / "meminfo").write_text("MemTotal: 16777216 kB\n")
+    elif fault == "duplicate_memavailable":
+        (proc / "meminfo").write_text("MemAvailable: 16777216 kB\n" * 2)
+    elif fault == "bad_memavailable_unit":
+        (proc / "meminfo").write_text("MemAvailable: 16777216 bytes\n")
+    elif fault == "missing_docker":
+        info = {}
+    elif fault == "bool_docker":
+        info["MemTotal"] = True
+    elif fault == "zero_docker":
+        info["MemTotal"] = 0
+    elif fault == "duplicate_mount":
+        path = proc / "self/mountinfo"
+        path.write_text(path.read_text() * 2)
+    elif fault == "missing_mountinfo":
+        (proc / "self/mountinfo").unlink()
+    elif fault == "traversal":
+        (proc / "self/cgroup").write_text("0::/../outside\n")
+    else:
+        path = base / "memory.max"
+        path.unlink()
+        path.symlink_to(base / "parent/memory.max")
+    capacity = {}
+    with pytest.raises(component.ComponentBlocked, match="^ai_database_memory_snapshot_unverified$"):
+        ai.check_memory_capacity(info, capacity, proc=proc)
+    row = capacity["memory"]
+    assert row["status"] == "unverified" and "threshold_passed" not in row
+    assert row["guaranteed"] is False and row["hidden_ancestors"] == "unknown"
 
 
 @pytest.mark.parametrize("postgres", [False, True])
@@ -488,9 +590,8 @@ def test_real_file_bytes_and_dependency_inventory_before_application_import(monk
 
 
 @pytest.mark.parametrize("fault", ["memory", "missing_image", "foreign_source"])
-def test_real_component_capture_context_and_cached_admission_stop_before_network(monkeypatch, tmp_path, fault):
-    from scripts import phase7s_pytest_lanes, real_auth_recovery
-    from scripts import phase9_synthetic_api_rehearsal as runtime
+def test_real_component_capture_context_and_cached_admission_stop_before_network(monkeypatch, tmp_path, memory_view, fault):
+    from scripts import phase7s_pytest_lanes
 
     original = phase7s_pytest_lanes._run_progress_captured
     calls = []
@@ -502,7 +603,7 @@ def test_real_component_capture_context_and_cached_admission_stop_before_network
         calls.append(tail)
         if tail[0] == "info":
             fixture = json.loads((ROOT / "tests/fixtures/service_component_docker_json.json").read_bytes())
-            return subprocess.CompletedProcess(argv, 0, json.dumps({**fixture["info"], "NCPU": 4}), "")
+            return subprocess.CompletedProcess(argv, 0, json.dumps({**fixture["info"], "NCPU": 4, "MemTotal": 16 * 1024**3}), "")
         if tail[:2] == ["image", "inspect"]:
             if fault == "missing_image":
                 return subprocess.CompletedProcess(argv, 1, "", "Error: No such image: controlled")
@@ -516,15 +617,14 @@ def test_real_component_capture_context_and_cached_admission_stop_before_network
         pytest.fail("mutation reached before cached-only admission")
     monkeypatch.setattr(phase7s_pytest_lanes, "_run_progress_captured", captured)
     monkeypatch.setattr(component.shutil, "disk_usage", lambda _: SimpleNamespace(free=8 * 1024**3))
-    monkeypatch.setattr(runtime, "ten_service_cpu_headroom", lambda **kw: {"hierarchy_complete": True, "effective_millicores": 1200})
-    monkeypatch.setattr(real_auth_recovery, "memory_headroom", lambda: {"effective_available_bytes": (ai.MEMORY_MIB - (fault == "memory")) * 1024**2})
+    proc, _ = memory_view(parent_limit=(ai.MEMORY_MIB - (fault == "memory")) * 1024**2)
     run = component.ComponentRun(ROOT, tmp_path, component.time.monotonic() + 240)
     private = run.private
     try:
         run.prepare({})
         with pytest.raises(component.ComponentBlocked, match={"memory": "ai_database_memory_headroom",
             "missing_image": "docker_command_failed", "foreign_source": "ai_cached_source_identity"}[fault]):
-            ai.run_checks(run, args, ROOT, {})
+            ai.run_checks(run, args, ROOT, {}, proc=proc)
         assert not run.owner.network_pending and not run.owner.containers
         assert run.cleanup(discover_builds=False)["complete"]
         assert not private.exists()
@@ -553,10 +653,9 @@ def test_unknown_container_identity_is_retained_by_owned_cleanup(monkeypatch, tm
     assert not run.private.exists()
 
 
-def test_control_path_uses_owned_pg_and_exec_sql_then_cleans_after_ai_failure(monkeypatch, tmp_path):
+def test_control_path_uses_owned_pg_and_exec_sql_then_cleans_after_ai_failure(monkeypatch, tmp_path, memory_view):
     """Real orchestration/parser, controlled Docker/SQL boundary; no fake success payload."""
-    from scripts import phase7s_pytest_lanes, real_auth_recovery, real_auth_stack
-    from scripts import phase9_synthetic_api_rehearsal as runtime
+    from scripts import phase7s_pytest_lanes, real_auth_stack
 
     original = phase7s_pytest_lanes._run_progress_captured
     fixture = json.loads((ROOT / "tests/fixtures/service_component_docker_json.json").read_bytes())
@@ -571,7 +670,7 @@ def test_control_path_uses_owned_pg_and_exec_sql_then_cleans_after_ai_failure(mo
         tail = argv[5:]
         commands.append(tail)
         if tail[0] == "info":
-            return reply(argv, json.dumps({**fixture["info"], "NCPU": 4}))
+            return reply(argv, json.dumps({**fixture["info"], "NCPU": 4, "MemTotal": 16 * 1024**3}))
         if tail[:2] == ["image", "inspect"]:
             image = ({"Id": ai.PG_ID, "Os": "linux", "Architecture": "amd64"} if tail[-1] == ai.PG_REF
                      else image_sample(args, component.sha256((run.private / "ai_gateway.tar").read_bytes())))
@@ -658,15 +757,14 @@ def test_control_path_uses_owned_pg_and_exec_sql_then_cleans_after_ai_failure(mo
         pytest.fail("unrecognized controlled boundary operation")
     monkeypatch.setattr(phase7s_pytest_lanes, "_run_progress_captured", captured)
     monkeypatch.setattr(component.shutil, "disk_usage", lambda _: SimpleNamespace(free=8 * 1024**3))
-    monkeypatch.setattr(runtime, "ten_service_cpu_headroom", lambda **kw: {"hierarchy_complete": True, "effective_millicores": 1200})
-    monkeypatch.setattr(real_auth_recovery, "memory_headroom", lambda: {"effective_available_bytes": ai.MEMORY_MIB * 1024**2})
+    proc, _ = memory_view(parent_limit=ai.MEMORY_MIB * 1024**2)
     run = component.ComponentRun(ROOT, tmp_path, component.time.monotonic() + 240)
     assert isinstance(run.owner, real_auth_stack.OwnedStack) and run.owner.private is None
     report = {}
     try:
         run.prepare({})
         with pytest.raises(component.ComponentBlocked, match="^ai_runtime_terminal$"):
-            ai.run_checks(run, args, ROOT, report)
+            ai.run_checks(run, args, ROOT, report, proc=proc)
         assert report["initial_database"] == sql_sample(initial=True)
         assert report["ai_result"]["status"] == "failed"
         assert len(sql_inputs) == 3 and "current_database()" in sql_inputs[0]

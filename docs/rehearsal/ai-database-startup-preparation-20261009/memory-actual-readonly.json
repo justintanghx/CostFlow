@@ -1,0 +1,74 @@
+{
+  "schema": "costflow.ai_memory_actual_readonly.v1",
+  "parent_commit": "71937a02f9947869786b63d1d3242fdc640ec786",
+  "source_sha256": "48af340beb31b489cd3a08c6475bd4f40f3c73e59c95786a01a5ac2c4c79185d",
+  "operation": "single read-only docker info plus actual proc/cgroup memory path",
+  "docker_resources_created": 0,
+  "real_database_connections": 0,
+  "no_mocked_memory_reader": true,
+  "total_budget_seconds": 240,
+  "cleanup_reserved_seconds": 60,
+  "docker_info_field": {
+    "MemTotal": 18882699264,
+    "type": "int"
+  },
+  "capacity": {
+    "memory": {
+      "scope": "observed_visible_headroom",
+      "hierarchy_complete": false,
+      "hidden_ancestors": "unknown",
+      "guaranteed": false,
+      "status": "observed",
+      "required_bytes": 2550136832,
+      "host_mem_available_bytes": 18000871424,
+      "docker_mem_total_bytes": 18882699264,
+      "mount_root": "/..",
+      "group": "/",
+      "visible_controls": [
+        {
+          "relative_path": ".",
+          "memory.max": "17179869184",
+          "memory.current": "1992032256",
+          "usage_bytes": 1992032256,
+          "declared_unlimited": false,
+          "limit_bytes": 17179869184,
+          "headroom_bytes": 15187836928
+        }
+      ],
+      "observed_visible_headroom_bytes": 15187836928,
+      "threshold_passed": true
+    }
+  },
+  "status": "snapshot_threshold_passed",
+  "cleanup": {
+    "complete": true,
+    "errors": [],
+    "resources": {
+      "processes": [],
+      "containers": [],
+      "network": null,
+      "ports": []
+    }
+  },
+  "command_diagnostics": [],
+  "private_path_gone": true,
+  "managed_info_process": {
+    "state": "finished",
+    "child_started": true,
+    "child_reaped": true,
+    "cleanup_complete": true,
+    "capture_complete": true,
+    "spawn_identity": {
+      "pid": 3755,
+      "boot_id": "2981d979-f214-4a0c-bb10-ef362faeea4a",
+      "ppid": 3754,
+      "pgid": 3755,
+      "sid": 3755,
+      "state": "R",
+      "starttime_ticks": 500496,
+      "uid": 1000
+    },
+    "returned_exit_code": 0
+  },
+  "info_original_identity_gone_at_final_readback": true
+}

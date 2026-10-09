@@ -16,6 +16,8 @@
 独审修复使用完整 builder Env 精确匹配、PG 正式 TCP/目标库核验和 psql `\getenv`；
 CPU 可见配额与 cpuset 只作容量未知诊断，不新增 1.2 CPU 余量门槛。
 两容器自身 cgroup 限制必须匹配，既有时限、清理和 native 层级门禁保持不变。
+新模式内存准入读取可见 cgroup 各层、主机 MemAvailable 与 Docker MemTotal 的快照，
+保留 2432MiB 阈值；隐藏祖先未知，不称作完整有效余量或保证。原恢复函数不改。
 历史三组件通过不绑定到此新源码，AI/PG 真实验收仍待独审后的授权执行。
 详见[边界、固定镜像与离线证据](rehearsal/ai-database-startup-preparation-20261009/README.md)。
 
