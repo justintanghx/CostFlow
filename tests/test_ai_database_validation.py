@@ -213,18 +213,18 @@ def memory_view(tmp_path):
     return make
 
 
-@pytest.mark.parametrize("bound", ["root", "parent", "leaf", "host", "docker", "all_declared_max", "usage_exceeds_limit"])
+@pytest.mark.parametrize("bound", ["root", "parent", "leaf", "host", "docker", "usage_exceeds_limit"])
 @pytest.mark.parametrize("sufficient", [False, True])
 def test_memory_snapshot_checks_all_visible_ancestors_host_and_docker(memory_view, bound, sufficient):
     required = ai.MEMORY_MIB * 1024**2
     remaining = required if sufficient else required - (1024 if bound == "host" else 1)
-    values = {}
+    values = {"root_limit": 16 * 1024**3} if bound in {"host", "docker"} else {}
     info = {"MemTotal": 16 * 1024**3}
     if bound in {"root", "parent", "leaf"}:
         values[bound + "_limit"] = remaining + 8192
     elif bound == "host":
         values["host_kib"] = remaining // 1024
-    elif bound in {"docker", "all_declared_max"}:
+    elif bound == "docker":
         info["MemTotal"] = remaining
     else:
         values["leaf_limit"] = 8192 + required if sufficient else 1
@@ -245,6 +245,27 @@ def test_memory_snapshot_checks_all_visible_ancestors_host_and_docker(memory_vie
     assert all(level["usage_bytes"] == 8192 for level in row["visible_controls"])
     assert row["observed_visible_headroom_bytes"] == (0 if bound == "usage_exceeds_limit" and not sufficient else remaining)
     assert row["mount_root"] == "/.."
+
+
+@pytest.mark.parametrize("finite_layer", [None, "root", "parent", "leaf"])
+def test_memory_snapshot_requires_at_least_one_finite_visible_budget(memory_view, finite_layer):
+    required = ai.MEMORY_MIB * 1024**2
+    limits = {} if finite_layer is None else {finite_layer + "_limit": required + 8192}
+    proc, _ = memory_view(used=8192, **limits)
+    capacity = {}
+    if finite_layer is None:
+        with pytest.raises(component.ComponentBlocked, match="^ai_database_visible_finite_memory_budget_missing$"):
+            ai.check_memory_capacity({"MemTotal": 16 * 1024**3}, capacity, proc=proc)
+        row = capacity["memory"]
+        assert row["status"] == "visible_finite_budget_missing" and row["threshold_passed"] is False
+        assert row["finite_visible_budget_count"] == 0 and "observed_visible_headroom_bytes" not in row
+        assert all(level["declared_unlimited"] for level in row["visible_controls"])
+        assert row["host_mem_available_bytes"] > required and row["docker_mem_total_bytes"] > required
+    else:
+        row = ai.check_memory_capacity({"MemTotal": 16 * 1024**3}, capacity, proc=proc)
+        assert row["finite_visible_budget_count"] == 1 and row["threshold_passed"]
+        assert row["observed_visible_headroom_bytes"] == required
+    assert row["hierarchy_complete"] is row["guaranteed"] is False and row["hidden_ancestors"] == "unknown"
 
 
 @pytest.mark.parametrize("fault", ["missing_root_limit", "missing_parent_usage", "missing_leaf_limit", "bad_limit",

@@ -106,8 +106,10 @@ there is no new Windows skip or change to historical optional/native nodes.
   memory headroom at least 2432MiB and Docker disk reserve 8GiB. The memory
   snapshot takes the minimum of host MemAvailable, Docker MemTotal and all
   visible finite cgroup (memory.max - memory.current) bounds. Missing/malformed
-  controls fail; an explicit `max` is recorded as declared unlimited, never
-  substituted for unknown input. Hidden ancestors remain unknown; this is
+  controls fail; at least one readable finite visible cgroup budget is required.
+  An explicit `max` is recorded as declared unlimited, but an all-`max` view
+  fails with `ai_database_visible_finite_memory_budget_missing`, regardless of
+  host/Docker values. Hidden ancestors remain unknown; this is
   **observed visible headroom**, not full effective or guaranteed capacity.
   These are proposed boundaries, **not measured minimums**. The later read-only
   snapshot below does not qualify cache availability or a real startup.
@@ -185,6 +187,18 @@ An earlier probe mistakenly allocated only the cleanup-reserved budget and
 started no child; its failure record is retained in the Library bundle. The
 corrected probe uses the unchanged 240/60-second entry budget. No functional
 test timeout was delayed or retried.
+
+The memory snapshot receipts above remain frozen to
+`ebe7724b08e1d974f43bb12ce29bdd4df4e8bfb8`, tree
+`35ddc0677fbd1726dc25a3c275fa69fe289d050a`. A subsequent narrow correction
+requires at least one finite visible cgroup budget; host/Docker values cannot
+admit an all-`max` view. Positive cases cover a finite root, parent or leaf
+alongside declared-`max` layers. See
+[finite-memory-budget-validation.json](finite-memory-budget-validation.json)
+and [finite-memory-budget.xml](finite-memory-budget.xml):
+**31 passed, 112 deselected, no skip**. No Docker operation or actual snapshot
+was rerun for this correction; the original finite 16GiB sample stays bound to
+its original source. Recovery/native gates and runtime limits remain unchanged.
 
 Ruff, compilation/import, plan-only CLI and relevant retained contracts are the
 preparation gate. The complete product/real PostgreSQL/native gate is outside

@@ -432,10 +432,14 @@ def check_memory_capacity(info, capacity, *, proc=Path("/proc")):
             level["headroom_bytes"] = None if limit == "max" else max(0, int(limit) - int(used))
             if limit != "max":
                 bounds.append(level["headroom_bytes"])
-        row.update(status="observed", observed_visible_headroom_bytes=min(bounds),
-                   threshold_passed=min(bounds) >= row["required_bytes"])
+        row["finite_visible_budget_count"] = len(bounds) - 2
     except (OSError, ValueError, IndexError, component.ComponentBlocked):
         raise component.ComponentBlocked("ai_database_memory_snapshot_unverified") from None
+    if not row["finite_visible_budget_count"]:
+        row.update(status="visible_finite_budget_missing", threshold_passed=False)
+        raise component.ComponentBlocked("ai_database_visible_finite_memory_budget_missing")
+    row.update(status="observed", observed_visible_headroom_bytes=min(bounds),
+               threshold_passed=min(bounds) >= row["required_bytes"])
     require(row["observed_visible_headroom_bytes"] >= row["required_bytes"], "ai_database_memory_headroom")
     return row
 
