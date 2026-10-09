@@ -1,0 +1,865 @@
+{
+  "files": 95,
+  "exact_prefix_files": 95,
+  "empty_files": 33,
+  "all_sizes_multiple_4100": true,
+  "total_actual_bytes": 15399600,
+  "total_removed_tail_bytes": 155331,
+  "rows": [
+    {
+      "path": "app/Compil32.exe",
+      "expected_bytes": 4157872,
+      "actual_bytes": 4157400,
+      "removed_tail_bytes": 472,
+      "actual_is_exact_expected_prefix": true,
+      "actual_bytes_mod_4100": 0,
+      "missing_tail_sha256": "d991ce4572c90efa7c03ce83da06a0e8f86c0380446a0daad823c16983ccd05a"
+    },
+    {
+      "path": "app/Default.isl",
+      "expected_bytes": 20968,
+      "actual_bytes": 20500,
+      "removed_tail_bytes": 468,
+      "actual_is_exact_expected_prefix": true,
+      "actual_bytes_mod_4100": 0,
+      "missing_tail_sha256": "4c282c9366c307dd8467c482ad7ddd5047b75de396557a72e403a4f248814140"
+    },
+    {
+      "path": "app/Examples/64Bit.iss",
+      "expected_bytes": 1263,
+      "actual_bytes": 0,
+      "removed_tail_bytes": 1263,
+      "actual_is_exact_expected_prefix": true,
+      "actual_bytes_mod_4100": 0,
+      "missing_tail_sha256": "490d30481b27770c7f6bc5c51add8696c5bc4a977cc64562c20136782f614fdf"
+    },
+    {
+      "path": "app/Examples/64BitThreeArch.iss",
+      "expected_bytes": 2313,
+      "actual_bytes": 0,
+      "removed_tail_bytes": 2313,
+      "actual_is_exact_expected_prefix": true,
+      "actual_bytes_mod_4100": 0,
+      "missing_tail_sha256": "7ce9953f57b62bba20554bf435d067c2ce2df44061ab48edc892be27a9f90201"
+    },
+    {
+      "path": "app/Examples/64BitTwoArch.iss",
+      "expected_bytes": 1760,
+      "actual_bytes": 0,
+      "removed_tail_bytes": 1760,
+      "actual_is_exact_expected_prefix": true,
+      "actual_bytes_mod_4100": 0,
+      "missing_tail_sha256": "9a767798e84ae6bc6b7d00e9626f5a2ca3eacc152cc7a5bdc14815469f504c16"
+    },
+    {
+      "path": "app/Examples/AllPagesExample.iss",
+      "expected_bytes": 4385,
+      "actual_bytes": 4100,
+      "removed_tail_bytes": 285,
+      "actual_is_exact_expected_prefix": true,
+      "actual_bytes_mod_4100": 0,
+      "missing_tail_sha256": "05e4c2997f063f3d2041a19b56fb1f0b8968ccecce0a22dbb80c64cfa656a4c2"
+    },
+    {
+      "path": "app/Examples/CodeAutomation.iss",
+      "expected_bytes": 11341,
+      "actual_bytes": 8200,
+      "removed_tail_bytes": 3141,
+      "actual_is_exact_expected_prefix": true,
+      "actual_bytes_mod_4100": 0,
+      "missing_tail_sha256": "9210d98503e5c1c64678ae7fd6b31d3fb2952aa189e37c858689c83fc2b76a91"
+    },
+    {
+      "path": "app/Examples/CodeAutomation2.iss",
+      "expected_bytes": 10845,
+      "actual_bytes": 8200,
+      "removed_tail_bytes": 2645,
+      "actual_is_exact_expected_prefix": true,
+      "actual_bytes_mod_4100": 0,
+      "missing_tail_sha256": "02e52e9b1d69e8928b83e32a50d46879208694d3ddcfed9d696b1aa1ec525f42"
+    },
+    {
+      "path": "app/Examples/CodeClasses.iss",
+      "expected_bytes": 17270,
+      "actual_bytes": 16400,
+      "removed_tail_bytes": 870,
+      "actual_is_exact_expected_prefix": true,
+      "actual_bytes_mod_4100": 0,
+      "missing_tail_sha256": "0fc92a2f8ca91cd80b718a4036656b149f42ecb0e754afa585abcd4ee178130f"
+    },
+    {
+      "path": "app/Examples/CodeDlg.iss",
+      "expected_bytes": 7682,
+      "actual_bytes": 4100,
+      "removed_tail_bytes": 3582,
+      "actual_is_exact_expected_prefix": true,
+      "actual_bytes_mod_4100": 0,
+      "missing_tail_sha256": "a6537d84bf28695cc73fe809eef092b7b4106d6f59aa1dedbc17c94ce5731e3b"
+    },
+    {
+      "path": "app/Examples/CodeDll.iss",
+      "expected_bytes": 3653,
+      "actual_bytes": 0,
+      "removed_tail_bytes": 3653,
+      "actual_is_exact_expected_prefix": true,
+      "actual_bytes_mod_4100": 0,
+      "missing_tail_sha256": "f458adde314ff9bbbb2f3728e66c8365c503bb2bda70f91ceec5cc193afc7399"
+    },
+    {
+      "path": "app/Examples/CodeDownloadFiles.iss",
+      "expected_bytes": 2272,
+      "actual_bytes": 0,
+      "removed_tail_bytes": 2272,
+      "actual_is_exact_expected_prefix": true,
+      "actual_bytes_mod_4100": 0,
+      "missing_tail_sha256": "64e4d6d6fc8195aba88715733c148581379518a35d3b91762814ff611f17393e"
+    },
+    {
+      "path": "app/Examples/CodeExample1.iss",
+      "expected_bytes": 6378,
+      "actual_bytes": 4100,
+      "removed_tail_bytes": 2278,
+      "actual_is_exact_expected_prefix": true,
+      "actual_bytes_mod_4100": 0,
+      "missing_tail_sha256": "40fd325433aba9b7b14a3e627e11d368f80b98e368dd076ae2506bbb49d86cd8"
+    },
+    {
+      "path": "app/Examples/CodePrepareToInstall.iss",
+      "expected_bytes": 4041,
+      "actual_bytes": 0,
+      "removed_tail_bytes": 4041,
+      "actual_is_exact_expected_prefix": true,
+      "actual_bytes_mod_4100": 0,
+      "missing_tail_sha256": "e2a3bd397444af6dbfbe3d10ebfe5bbd8de0cd870c5c4036e20d94e470816dbd"
+    },
+    {
+      "path": "app/Examples/Components.iss",
+      "expected_bytes": 1271,
+      "actual_bytes": 0,
+      "removed_tail_bytes": 1271,
+      "actual_is_exact_expected_prefix": true,
+      "actual_bytes_mod_4100": 0,
+      "missing_tail_sha256": "8030aed62c63c4d5f626d80cce475091f19458e0c6db193de5e97aa932a3f200"
+    },
+    {
+      "path": "app/Examples/Example1.iss",
+      "expected_bytes": 622,
+      "actual_bytes": 0,
+      "removed_tail_bytes": 622,
+      "actual_is_exact_expected_prefix": true,
+      "actual_bytes_mod_4100": 0,
+      "missing_tail_sha256": "51bbe9a848916fbd57d75afa428b1c74680bf7ed018cba2b0f8cbe14d0ac105e"
+    },
+    {
+      "path": "app/Examples/Example2.iss",
+      "expected_bytes": 902,
+      "actual_bytes": 0,
+      "removed_tail_bytes": 902,
+      "actual_is_exact_expected_prefix": true,
+      "actual_bytes_mod_4100": 0,
+      "missing_tail_sha256": "b99b691381a3534edb09c3b3b2580f1a16a6a7e0cdf1725a759ac5921bc3afcf"
+    },
+    {
+      "path": "app/Examples/Example3.iss",
+      "expected_bytes": 3437,
+      "actual_bytes": 0,
+      "removed_tail_bytes": 3437,
+      "actual_is_exact_expected_prefix": true,
+      "actual_bytes_mod_4100": 0,
+      "missing_tail_sha256": "ce6274e5fb2b861ff86dc86747f72a85163b5d20f233e04697846c5f90c01236"
+    },
+    {
+      "path": "app/Examples/ISPPExample1.iss",
+      "expected_bytes": 1078,
+      "actual_bytes": 0,
+      "removed_tail_bytes": 1078,
+      "actual_is_exact_expected_prefix": true,
+      "actual_bytes_mod_4100": 0,
+      "missing_tail_sha256": "b75ce663f3787c64fd8f723c9868e7d8d14412a6fe64d573f61c57043119d43a"
+    },
+    {
+      "path": "app/Examples/ISPPExample1License.txt",
+      "expected_bytes": 75,
+      "actual_bytes": 0,
+      "removed_tail_bytes": 75,
+      "actual_is_exact_expected_prefix": true,
+      "actual_bytes_mod_4100": 0,
+      "missing_tail_sha256": "ad9c38e411d3faf71c3e2a6c34f8547ff7f215d41d888c04d8c6dc812b838e83"
+    },
+    {
+      "path": "app/Examples/Languages.iss",
+      "expected_bytes": 1962,
+      "actual_bytes": 0,
+      "removed_tail_bytes": 1962,
+      "actual_is_exact_expected_prefix": true,
+      "actual_bytes_mod_4100": 0,
+      "missing_tail_sha256": "c1f34fae816a806717e16077e22c6a07ceb561014082fba1b6bf040c1fd778bd"
+    },
+    {
+      "path": "app/Examples/License.txt",
+      "expected_bytes": 42,
+      "actual_bytes": 0,
+      "removed_tail_bytes": 42,
+      "actual_is_exact_expected_prefix": true,
+      "actual_bytes_mod_4100": 0,
+      "missing_tail_sha256": "603cac0aa33f63b50d12fa7a071a3376499498b9929c1dab2f2d5daff4903313"
+    },
+    {
+      "path": "app/Examples/MyDll/C/MyDll.c",
+      "expected_bytes": 155,
+      "actual_bytes": 0,
+      "removed_tail_bytes": 155,
+      "actual_is_exact_expected_prefix": true,
+      "actual_bytes_mod_4100": 0,
+      "missing_tail_sha256": "46b8532187053872f0e10822bd1d3692b6c33ca06b14463036901fbc3c0d9b8b"
+    },
+    {
+      "path": "app/Examples/MyDll/C/MyDll.def",
+      "expected_bytes": 20,
+      "actual_bytes": 0,
+      "removed_tail_bytes": 20,
+      "actual_is_exact_expected_prefix": true,
+      "actual_bytes_mod_4100": 0,
+      "missing_tail_sha256": "0e885b880199a19c38fe3eae6f17443bb568c1596bd5fe05951c73a09589e90e"
+    },
+    {
+      "path": "app/Examples/MyDll/C/MyDll.dsp",
+      "expected_bytes": 2622,
+      "actual_bytes": 0,
+      "removed_tail_bytes": 2622,
+      "actual_is_exact_expected_prefix": true,
+      "actual_bytes_mod_4100": 0,
+      "missing_tail_sha256": "3235009b304c2f08ddb056e08e15f51e321a367df4d8ec02688400c23093393a"
+    },
+    {
+      "path": "app/Examples/MyDll/C#/MyDll.cs",
+      "expected_bytes": 843,
+      "actual_bytes": 0,
+      "removed_tail_bytes": 843,
+      "actual_is_exact_expected_prefix": true,
+      "actual_bytes_mod_4100": 0,
+      "missing_tail_sha256": "9e28bead7c5361312e8428401b04fccb738bcdb9b7facd73a3b2b9596808cd76"
+    },
+    {
+      "path": "app/Examples/MyDll/C#/MyDll.csproj",
+      "expected_bytes": 3015,
+      "actual_bytes": 0,
+      "removed_tail_bytes": 3015,
+      "actual_is_exact_expected_prefix": true,
+      "actual_bytes_mod_4100": 0,
+      "missing_tail_sha256": "1291ff5b355118a033a3f4ece18dc24091bb7bf94628261035a36d625aae6ce0"
+    },
+    {
+      "path": "app/Examples/MyDll/C#/MyDll.sln",
+      "expected_bytes": 978,
+      "actual_bytes": 0,
+      "removed_tail_bytes": 978,
+      "actual_is_exact_expected_prefix": true,
+      "actual_bytes_mod_4100": 0,
+      "missing_tail_sha256": "db53eeaeede0ffb05627efcdb29b247b34281d88683e55c11fac25afce6986d4"
+    },
+    {
+      "path": "app/Examples/MyDll/C#/Properties/AssemblyInfo.cs",
+      "expected_bytes": 1422,
+      "actual_bytes": 0,
+      "removed_tail_bytes": 1422,
+      "actual_is_exact_expected_prefix": true,
+      "actual_bytes_mod_4100": 0,
+      "missing_tail_sha256": "298fd8c4feed0b5aa00d38bb67baa547cab1dc2f58710c5ff9e180a8530a1222"
+    },
+    {
+      "path": "app/Examples/MyDll/C#/packages.config",
+      "expected_bytes": 143,
+      "actual_bytes": 0,
+      "removed_tail_bytes": 143,
+      "actual_is_exact_expected_prefix": true,
+      "actual_bytes_mod_4100": 0,
+      "missing_tail_sha256": "ddca8ecb97d5f2f30b779ebe6cc28485d4b0002911ba59f9acd85e6dee8c4954"
+    },
+    {
+      "path": "app/Examples/MyDll/Delphi/MyDll.dpr",
+      "expected_bytes": 229,
+      "actual_bytes": 0,
+      "removed_tail_bytes": 229,
+      "actual_is_exact_expected_prefix": true,
+      "actual_bytes_mod_4100": 0,
+      "missing_tail_sha256": "93e27469d273642d584c9a5696bd8f677df4626fd7cc2a76a07d7f9fa75b02bf"
+    },
+    {
+      "path": "app/Examples/MyDll.dll",
+      "expected_bytes": 21280,
+      "actual_bytes": 20500,
+      "removed_tail_bytes": 780,
+      "actual_is_exact_expected_prefix": true,
+      "actual_bytes_mod_4100": 0,
+      "missing_tail_sha256": "43fd3edfb7be83fde27d070fff8cc15ad7deeaaed144d160493b595beb3500f9"
+    },
+    {
+      "path": "app/Examples/MyProg-Arm64.exe",
+      "expected_bytes": 85608,
+      "actual_bytes": 82000,
+      "removed_tail_bytes": 3608,
+      "actual_is_exact_expected_prefix": true,
+      "actual_bytes_mod_4100": 0,
+      "missing_tail_sha256": "eb08fed3cc34db2baa6a24d6b2e7ed87d92e9843ef0acbd86e6f6a4edadbfed5"
+    },
+    {
+      "path": "app/Examples/MyProg-x64.exe",
+      "expected_bytes": 85608,
+      "actual_bytes": 82000,
+      "removed_tail_bytes": 3608,
+      "actual_is_exact_expected_prefix": true,
+      "actual_bytes_mod_4100": 0,
+      "missing_tail_sha256": "390a19c8fd551df20d09f2c5816bacaea5c505511fbcfde23d5797275fa1cfab"
+    },
+    {
+      "path": "app/Examples/MyProg.chm",
+      "expected_bytes": 12503,
+      "actual_bytes": 12300,
+      "removed_tail_bytes": 203,
+      "actual_is_exact_expected_prefix": true,
+      "actual_bytes_mod_4100": 0,
+      "missing_tail_sha256": "6716ddbf5ffa9b98953b85ea7a387e60bfd07382b8457253ab51084b22faa25d"
+    },
+    {
+      "path": "app/Examples/MyProg.exe",
+      "expected_bytes": 86632,
+      "actual_bytes": 86100,
+      "removed_tail_bytes": 532,
+      "actual_is_exact_expected_prefix": true,
+      "actual_bytes_mod_4100": 0,
+      "missing_tail_sha256": "d7984ebe7e04b90440161c48254f258bf668ccd3bcfc1442378aec8de3b5fd7d"
+    },
+    {
+      "path": "app/Examples/PowerShell.iss",
+      "expected_bytes": 2920,
+      "actual_bytes": 0,
+      "removed_tail_bytes": 2920,
+      "actual_is_exact_expected_prefix": true,
+      "actual_bytes_mod_4100": 0,
+      "missing_tail_sha256": "b14daba15f6088715dbc5c3b4fa26bdf1d25a188f7eb45a4a831fbfc57055d31"
+    },
+    {
+      "path": "app/Examples/Readme-Dutch.txt",
+      "expected_bytes": 43,
+      "actual_bytes": 0,
+      "removed_tail_bytes": 43,
+      "actual_is_exact_expected_prefix": true,
+      "actual_bytes_mod_4100": 0,
+      "missing_tail_sha256": "c1a3c3c9fe7251f290c173ee35e7a76af68133328d5a3309136d937a60170619"
+    },
+    {
+      "path": "app/Examples/Readme-German.txt",
+      "expected_bytes": 45,
+      "actual_bytes": 0,
+      "removed_tail_bytes": 45,
+      "actual_is_exact_expected_prefix": true,
+      "actual_bytes_mod_4100": 0,
+      "missing_tail_sha256": "85b0678b9f6879a3fdd0dafa6a2556eb5deed3d4c467f10273b5fdef6adb9a41"
+    },
+    {
+      "path": "app/Examples/Readme.txt",
+      "expected_bytes": 41,
+      "actual_bytes": 0,
+      "removed_tail_bytes": 41,
+      "actual_is_exact_expected_prefix": true,
+      "actual_bytes_mod_4100": 0,
+      "missing_tail_sha256": "95b1274839c0cf1653a31d54610d7e16183dc154fe4b42901fdd262aec2268c6"
+    },
+    {
+      "path": "app/Examples/UnicodeExample1.iss",
+      "expected_bytes": 1002,
+      "actual_bytes": 0,
+      "removed_tail_bytes": 1002,
+      "actual_is_exact_expected_prefix": true,
+      "actual_bytes_mod_4100": 0,
+      "missing_tail_sha256": "da939b032cec47cc61f124fb5a7ecb06c1a71d99accae5d4fd08f25c5bdbbee5"
+    },
+    {
+      "path": "app/Examples/UninstallCodeExample1.iss",
+      "expected_bytes": 1497,
+      "actual_bytes": 0,
+      "removed_tail_bytes": 1497,
+      "actual_is_exact_expected_prefix": true,
+      "actual_bytes_mod_4100": 0,
+      "missing_tail_sha256": "ae37290c5e0e7f445f7062604b9f28d1d7a4db88a6e4e1b03e88309354924a02"
+    },
+    {
+      "path": "app/ISCC.exe",
+      "expected_bytes": 893872,
+      "actual_bytes": 893800,
+      "removed_tail_bytes": 72,
+      "actual_is_exact_expected_prefix": true,
+      "actual_bytes_mod_4100": 0,
+      "missing_tail_sha256": "807595fbe23ef0bb78599800daaa81238c4ce58f69ab2c42afdb23c9924a01c8"
+    },
+    {
+      "path": "app/ISCmplr.dll",
+      "expected_bytes": 1517488,
+      "actual_bytes": 1517000,
+      "removed_tail_bytes": 488,
+      "actual_is_exact_expected_prefix": true,
+      "actual_bytes_mod_4100": 0,
+      "missing_tail_sha256": "9125591d4efff69cd023d5b284a21455c46733fc8edc57e03c689c33642e1104"
+    },
+    {
+      "path": "app/ISPP.dll",
+      "expected_bytes": 976816,
+      "actual_bytes": 975800,
+      "removed_tail_bytes": 1016,
+      "actual_is_exact_expected_prefix": true,
+      "actual_bytes_mod_4100": 0,
+      "missing_tail_sha256": "03e8d76abf352f037fce714ebd5870dfbc8b159f58a956a314e72d3a86ef12b9"
+    },
+    {
+      "path": "app/ISPPBuiltins.iss",
+      "expected_bytes": 10471,
+      "actual_bytes": 8200,
+      "removed_tail_bytes": 2271,
+      "actual_is_exact_expected_prefix": true,
+      "actual_bytes_mod_4100": 0,
+      "missing_tail_sha256": "c90c7c62731b61cefc2d2fb5fe5e0dfad9f5ef6a1bec04fa1aa9a6617e6b1809"
+    },
+    {
+      "path": "app/ISetup-dark.chm",
+      "expected_bytes": 474310,
+      "actual_bytes": 471500,
+      "removed_tail_bytes": 2810,
+      "actual_is_exact_expected_prefix": true,
+      "actual_bytes_mod_4100": 0,
+      "missing_tail_sha256": "063d12bc9cae72c7dd7fbc0b8fe1a6bea2b32d5c31fed5a5fb46b3c12d3cdeb7"
+    },
+    {
+      "path": "app/ISetup.chm",
+      "expected_bytes": 474748,
+      "actual_bytes": 471500,
+      "removed_tail_bytes": 3248,
+      "actual_is_exact_expected_prefix": true,
+      "actual_bytes_mod_4100": 0,
+      "missing_tail_sha256": "2825a835a299f98a3a3182f454bb1e6cf2b486a5e415eeacaf5085b7b026fa0a"
+    },
+    {
+      "path": "app/Languages/Armenian.isl",
+      "expected_bytes": 28841,
+      "actual_bytes": 28700,
+      "removed_tail_bytes": 141,
+      "actual_is_exact_expected_prefix": true,
+      "actual_bytes_mod_4100": 0,
+      "missing_tail_sha256": "0c57a4abe94a92c4a6cfb86813473d37608810431641aaa4693db2fabc98ee76"
+    },
+    {
+      "path": "app/Languages/BrazilianPortuguese.isl",
+      "expected_bytes": 22661,
+      "actual_bytes": 20500,
+      "removed_tail_bytes": 2161,
+      "actual_is_exact_expected_prefix": true,
+      "actual_bytes_mod_4100": 0,
+      "missing_tail_sha256": "28d3d02475e05ccb7477bc64f4105d5f40ebe392c709386bd660005a3e84624b"
+    },
+    {
+      "path": "app/Languages/Bulgarian.isl",
+      "expected_bytes": 34678,
+      "actual_bytes": 32800,
+      "removed_tail_bytes": 1878,
+      "actual_is_exact_expected_prefix": true,
+      "actual_bytes_mod_4100": 0,
+      "missing_tail_sha256": "54e97d603b6a1b1798a55418cc0387fb8536d1dc30accbbe081060803343ca7a"
+    },
+    {
+      "path": "app/Languages/Catalan.isl",
+      "expected_bytes": 21516,
+      "actual_bytes": 20500,
+      "removed_tail_bytes": 1016,
+      "actual_is_exact_expected_prefix": true,
+      "actual_bytes_mod_4100": 0,
+      "missing_tail_sha256": "7d471aa0376c56dc90266cdace014ac558345f82cbb224909a1dcb514d198415"
+    },
+    {
+      "path": "app/Languages/Corsican.isl",
+      "expected_bytes": 25383,
+      "actual_bytes": 24600,
+      "removed_tail_bytes": 783,
+      "actual_is_exact_expected_prefix": true,
+      "actual_bytes_mod_4100": 0,
+      "missing_tail_sha256": "7abbc6ab645731b48941cbcb55b4db8b6ce2fcaceb29c436c759fb337c361fd7"
+    },
+    {
+      "path": "app/Languages/Czech.isl",
+      "expected_bytes": 22972,
+      "actual_bytes": 20500,
+      "removed_tail_bytes": 2472,
+      "actual_is_exact_expected_prefix": true,
+      "actual_bytes_mod_4100": 0,
+      "missing_tail_sha256": "332836ff69287dbd7235e6b373587f5d51b16570ad2d8443bc11e8da54ce312d"
+    },
+    {
+      "path": "app/Languages/Danish.isl",
+      "expected_bytes": 21496,
+      "actual_bytes": 20500,
+      "removed_tail_bytes": 996,
+      "actual_is_exact_expected_prefix": true,
+      "actual_bytes_mod_4100": 0,
+      "missing_tail_sha256": "e2951233aef43acd1c311491d0523b8e1fd9d94c71c7d541cf2df98a06a34c01"
+    },
+    {
+      "path": "app/Languages/Dutch.isl",
+      "expected_bytes": 21419,
+      "actual_bytes": 20500,
+      "removed_tail_bytes": 919,
+      "actual_is_exact_expected_prefix": true,
+      "actual_bytes_mod_4100": 0,
+      "missing_tail_sha256": "1e54b47cd05b28b7ca8736e5cb7fe0fcb5f1a2a1a156dda1a3fb356aec53221f"
+    },
+    {
+      "path": "app/Languages/Finnish.isl",
+      "expected_bytes": 20271,
+      "actual_bytes": 16400,
+      "removed_tail_bytes": 3871,
+      "actual_is_exact_expected_prefix": true,
+      "actual_bytes_mod_4100": 0,
+      "missing_tail_sha256": "b640caa143b3f0ef92029086b3fb47aa821205b8d1d21ad00cba5fcbae2bb4c1"
+    },
+    {
+      "path": "app/Languages/French.isl",
+      "expected_bytes": 26088,
+      "actual_bytes": 24600,
+      "removed_tail_bytes": 1488,
+      "actual_is_exact_expected_prefix": true,
+      "actual_bytes_mod_4100": 0,
+      "missing_tail_sha256": "b379df10a5715fc74726d0308b6ec95641638c27b3b91bed30c36c83ae26bc22"
+    },
+    {
+      "path": "app/Languages/German.isl",
+      "expected_bytes": 24919,
+      "actual_bytes": 24600,
+      "removed_tail_bytes": 319,
+      "actual_is_exact_expected_prefix": true,
+      "actual_bytes_mod_4100": 0,
+      "missing_tail_sha256": "c9b20491af4b5f7ed05fe03a91d8a5998876095b131e707d1318e955b78395f9"
+    },
+    {
+      "path": "app/Languages/Hebrew.isl",
+      "expected_bytes": 17984,
+      "actual_bytes": 16400,
+      "removed_tail_bytes": 1584,
+      "actual_is_exact_expected_prefix": true,
+      "actual_bytes_mod_4100": 0,
+      "missing_tail_sha256": "2ea3cc00bbaa44e244a4c7cf25079b73d0197f0859adcda4ad523e669b6a2bb3"
+    },
+    {
+      "path": "app/Languages/Hungarian.isl",
+      "expected_bytes": 23170,
+      "actual_bytes": 20500,
+      "removed_tail_bytes": 2670,
+      "actual_is_exact_expected_prefix": true,
+      "actual_bytes_mod_4100": 0,
+      "missing_tail_sha256": "ccdd5aa22777cceab4946e21313e2fa631acf5a36146fef6e87f0b8678258317"
+    },
+    {
+      "path": "app/Languages/Icelandic.isl",
+      "expected_bytes": 20982,
+      "actual_bytes": 20500,
+      "removed_tail_bytes": 482,
+      "actual_is_exact_expected_prefix": true,
+      "actual_bytes_mod_4100": 0,
+      "missing_tail_sha256": "779b9fc834269242c0652c6e149c0f6f6134c25d7dbd1f6667950a5bcc031abd"
+    },
+    {
+      "path": "app/Languages/Italian.isl",
+      "expected_bytes": 22969,
+      "actual_bytes": 20500,
+      "removed_tail_bytes": 2469,
+      "actual_is_exact_expected_prefix": true,
+      "actual_bytes_mod_4100": 0,
+      "missing_tail_sha256": "d0ac114658794a262680b6710a07db78bacf1f631623c9badca91fa16a50d2ef"
+    },
+    {
+      "path": "app/Languages/Japanese.isl",
+      "expected_bytes": 21100,
+      "actual_bytes": 20500,
+      "removed_tail_bytes": 600,
+      "actual_is_exact_expected_prefix": true,
+      "actual_bytes_mod_4100": 0,
+      "missing_tail_sha256": "a0b764485f193f506ac431fcd4140397691f941e7e8ade48824f8d84786d4f54"
+    },
+    {
+      "path": "app/Languages/Korean.isl",
+      "expected_bytes": 24184,
+      "actual_bytes": 20500,
+      "removed_tail_bytes": 3684,
+      "actual_is_exact_expected_prefix": true,
+      "actual_bytes_mod_4100": 0,
+      "missing_tail_sha256": "8cdd3fdd5fe03480898cef1c7fa2b591a928acb624cf717f44f98aa318ca754f"
+    },
+    {
+      "path": "app/Languages/Norwegian.isl",
+      "expected_bytes": 21203,
+      "actual_bytes": 20500,
+      "removed_tail_bytes": 703,
+      "actual_is_exact_expected_prefix": true,
+      "actual_bytes_mod_4100": 0,
+      "missing_tail_sha256": "04ab21c468240cec89bfb05455c24b44831369ccbbe0d66fd4f1271cf30ebcfd"
+    },
+    {
+      "path": "app/Languages/Polish.isl",
+      "expected_bytes": 23661,
+      "actual_bytes": 20500,
+      "removed_tail_bytes": 3161,
+      "actual_is_exact_expected_prefix": true,
+      "actual_bytes_mod_4100": 0,
+      "missing_tail_sha256": "2793413cf6241bc1a5c85d4d812f0435d2cb030d3728f1d27f67431eeeed81ee"
+    },
+    {
+      "path": "app/Languages/Portuguese.isl",
+      "expected_bytes": 22213,
+      "actual_bytes": 20500,
+      "removed_tail_bytes": 1713,
+      "actual_is_exact_expected_prefix": true,
+      "actual_bytes_mod_4100": 0,
+      "missing_tail_sha256": "9e2378ba1a06c8c9e3420d648d6abd04fa3c723dfb10fec70e69e468a8769069"
+    },
+    {
+      "path": "app/Languages/Russian.isl",
+      "expected_bytes": 21466,
+      "actual_bytes": 20500,
+      "removed_tail_bytes": 966,
+      "actual_is_exact_expected_prefix": true,
+      "actual_bytes_mod_4100": 0,
+      "missing_tail_sha256": "03a21867045aeb878e80823eac32d626223e1ec215396f6412440b2b9220c724"
+    },
+    {
+      "path": "app/Languages/Slovak.isl",
+      "expected_bytes": 25009,
+      "actual_bytes": 24600,
+      "removed_tail_bytes": 409,
+      "actual_is_exact_expected_prefix": true,
+      "actual_bytes_mod_4100": 0,
+      "missing_tail_sha256": "11fcf544afba6d9b2f4e11f02aa851530c467751f688fbeca63af125422ca613"
+    },
+    {
+      "path": "app/Languages/Slovenian.isl",
+      "expected_bytes": 20685,
+      "actual_bytes": 20500,
+      "removed_tail_bytes": 185,
+      "actual_is_exact_expected_prefix": true,
+      "actual_bytes_mod_4100": 0,
+      "missing_tail_sha256": "5bb03cabfc600d87c39d813a26289210a2eb17bf66bec2fb0e44ed2ceb47dfab"
+    },
+    {
+      "path": "app/Languages/Spanish.isl",
+      "expected_bytes": 23038,
+      "actual_bytes": 20500,
+      "removed_tail_bytes": 2538,
+      "actual_is_exact_expected_prefix": true,
+      "actual_bytes_mod_4100": 0,
+      "missing_tail_sha256": "618132bd505a7e685b689b97c8f5aa393f691bd99c11c94f05ac95f446c724bf"
+    },
+    {
+      "path": "app/Languages/Swedish.isl",
+      "expected_bytes": 21807,
+      "actual_bytes": 20500,
+      "removed_tail_bytes": 1307,
+      "actual_is_exact_expected_prefix": true,
+      "actual_bytes_mod_4100": 0,
+      "missing_tail_sha256": "5931e36cb03e554ca372e819c13eb6b82de2b9037f5cf81ee703f02153c0bbbc"
+    },
+    {
+      "path": "app/Languages/Tamil.isl",
+      "expected_bytes": 45487,
+      "actual_bytes": 45100,
+      "removed_tail_bytes": 387,
+      "actual_is_exact_expected_prefix": true,
+      "actual_bytes_mod_4100": 0,
+      "missing_tail_sha256": "8a0293eb5bde5db12a6442b51bdfc0820ba4279180fbb41a8d0bfe930795c844"
+    },
+    {
+      "path": "app/Languages/Turkish.isl",
+      "expected_bytes": 23235,
+      "actual_bytes": 20500,
+      "removed_tail_bytes": 2735,
+      "actual_is_exact_expected_prefix": true,
+      "actual_bytes_mod_4100": 0,
+      "missing_tail_sha256": "4f205002233e33a02d3c598dc7bd718364c80f5eb8f761a4560dc737fa774d9e"
+    },
+    {
+      "path": "app/Languages/Ukrainian.isl",
+      "expected_bytes": 31813,
+      "actual_bytes": 28700,
+      "removed_tail_bytes": 3113,
+      "actual_is_exact_expected_prefix": true,
+      "actual_bytes_mod_4100": 0,
+      "missing_tail_sha256": "14a3238db435ae253adff6bb008ed1af38f596afddefa28b901ae61de92be7d2"
+    },
+    {
+      "path": "app/Setup.e32",
+      "expected_bytes": 3518464,
+      "actual_bytes": 3517800,
+      "removed_tail_bytes": 664,
+      "actual_is_exact_expected_prefix": true,
+      "actual_bytes_mod_4100": 0,
+      "missing_tail_sha256": "03a46526acf0a26755b65da801a8d96ff44dcdd5059e16758fd77a9417fa6199"
+    },
+    {
+      "path": "app/SetupClassicIcon.ico",
+      "expected_bytes": 4710,
+      "actual_bytes": 4100,
+      "removed_tail_bytes": 610,
+      "actual_is_exact_expected_prefix": true,
+      "actual_bytes_mod_4100": 0,
+      "missing_tail_sha256": "cae9ded41720122dca7a1986abf0b5f97b8b613406d20f81bc53748c4dc1a796"
+    },
+    {
+      "path": "app/SetupLdr.e32",
+      "expected_bytes": 844800,
+      "actual_bytes": 844600,
+      "removed_tail_bytes": 200,
+      "actual_is_exact_expected_prefix": true,
+      "actual_bytes_mod_4100": 0,
+      "missing_tail_sha256": "6d9c54dee5660c46886f32d80e57e9dd0ffa57ee0cd2a762b036d9c8e0c3a33a"
+    },
+    {
+      "path": "app/WizClassicImage-IS.bmp",
+      "expected_bytes": 52574,
+      "actual_bytes": 49200,
+      "removed_tail_bytes": 3374,
+      "actual_is_exact_expected_prefix": true,
+      "actual_bytes_mod_4100": 0,
+      "missing_tail_sha256": "1adeab48166199d30af2b06a93a1c49764aefac3d7cca3b14d9b159d15bc0eb9"
+    },
+    {
+      "path": "app/WizClassicImage.bmp",
+      "expected_bytes": 26494,
+      "actual_bytes": 24600,
+      "removed_tail_bytes": 1894,
+      "actual_is_exact_expected_prefix": true,
+      "actual_bytes_mod_4100": 0,
+      "missing_tail_sha256": "15aa80c8ccb6854e679851be34df6ffed643f823ef442480045293471ea1fe39"
+    },
+    {
+      "path": "app/WizClassicSmallImage-IS.bmp",
+      "expected_bytes": 4158,
+      "actual_bytes": 4100,
+      "removed_tail_bytes": 58,
+      "actual_is_exact_expected_prefix": true,
+      "actual_bytes_mod_4100": 0,
+      "missing_tail_sha256": "893face89e7c300d412fc55925f255a1d1e627844b575c194662fc6c9dc595cd"
+    },
+    {
+      "path": "app/WizClassicSmallImage.bmp",
+      "expected_bytes": 1658,
+      "actual_bytes": 0,
+      "removed_tail_bytes": 1658,
+      "actual_is_exact_expected_prefix": true,
+      "actual_bytes_mod_4100": 0,
+      "missing_tail_sha256": "a7e560d419e85daf80cce980baa124ef7c73197d0f51a59a19f1866ee8edfe8c"
+    },
+    {
+      "path": "app/isbunzip.dll",
+      "expected_bytes": 35616,
+      "actual_bytes": 32800,
+      "removed_tail_bytes": 2816,
+      "actual_is_exact_expected_prefix": true,
+      "actual_bytes_mod_4100": 0,
+      "missing_tail_sha256": "b64ee2b690cb3d3a054b810198f8b7023aaefc88e933f111914988a4590ccdc2"
+    },
+    {
+      "path": "app/isbzip.dll",
+      "expected_bytes": 39200,
+      "actual_bytes": 36900,
+      "removed_tail_bytes": 2300,
+      "actual_is_exact_expected_prefix": true,
+      "actual_bytes_mod_4100": 0,
+      "missing_tail_sha256": "641d7df39c5f4fc9c811fc713f81d372c32924e4deb4036d7d944e593155600f"
+    },
+    {
+      "path": "app/islzma.dll",
+      "expected_bytes": 134576,
+      "actual_bytes": 131200,
+      "removed_tail_bytes": 3376,
+      "actual_is_exact_expected_prefix": true,
+      "actual_bytes_mod_4100": 0,
+      "missing_tail_sha256": "80832e231767335b13d6a082af0354242a762741a4afb4ae57c0df760fb3f1de"
+    },
+    {
+      "path": "app/islzma32.exe",
+      "expected_bytes": 198064,
+      "actual_bytes": 196800,
+      "removed_tail_bytes": 1264,
+      "actual_is_exact_expected_prefix": true,
+      "actual_bytes_mod_4100": 0,
+      "missing_tail_sha256": "c05a5620129f0ad201cb0a6a2a78f3bae02abb8e1c688248e7133655efd9ea16"
+    },
+    {
+      "path": "app/islzma64.exe",
+      "expected_bytes": 229296,
+      "actual_bytes": 225500,
+      "removed_tail_bytes": 3796,
+      "actual_is_exact_expected_prefix": true,
+      "actual_bytes_mod_4100": 0,
+      "missing_tail_sha256": "c911b96d6635f711f762641046718b6022cb48f7f11bd7a53e3e477a2907d370"
+    },
+    {
+      "path": "app/isscint.dll",
+      "expected_bytes": 782256,
+      "actual_bytes": 779000,
+      "removed_tail_bytes": 3256,
+      "actual_is_exact_expected_prefix": true,
+      "actual_bytes_mod_4100": 0,
+      "missing_tail_sha256": "148139ebd371711f1ffdc4f58d14e27a8b510db99ab8e1582598727cc4edb362"
+    },
+    {
+      "path": "app/isunzlib.dll",
+      "expected_bytes": 29472,
+      "actual_bytes": 28700,
+      "removed_tail_bytes": 772,
+      "actual_is_exact_expected_prefix": true,
+      "actual_bytes_mod_4100": 0,
+      "missing_tail_sha256": "34e75c36854fc8a683587edc5353c02129b3461daa28f662cb850834504e811f"
+    },
+    {
+      "path": "app/iszlib.dll",
+      "expected_bytes": 34592,
+      "actual_bytes": 32800,
+      "removed_tail_bytes": 1792,
+      "actual_is_exact_expected_prefix": true,
+      "actual_bytes_mod_4100": 0,
+      "missing_tail_sha256": "461da04f8a5bd7637526da8b39fa7c09f73483048caeb2f579fc182d41e0b9df"
+    },
+    {
+      "path": "app/license.txt",
+      "expected_bytes": 1521,
+      "actual_bytes": 0,
+      "removed_tail_bytes": 1521,
+      "actual_is_exact_expected_prefix": true,
+      "actual_bytes_mod_4100": 0,
+      "missing_tail_sha256": "a7f97b166be34fc8bf04e79617b9f56b2aa7903a2808f94155e449c80bdfdcc2"
+    },
+    {
+      "path": "app/whatsnew.htm",
+      "expected_bytes": 15363,
+      "actual_bytes": 12300,
+      "removed_tail_bytes": 3063,
+      "actual_is_exact_expected_prefix": true,
+      "actual_bytes_mod_4100": 0,
+      "missing_tail_sha256": "20eb11ef303c0cc247450bcbdfd274a74e75718abbaa78efe46cdbb888285d64"
+    },
+    {
+      "path": "tmp/isdonate.bmp",
+      "expected_bytes": 3062,
+      "actual_bytes": 0,
+      "removed_tail_bytes": 3062,
+      "actual_is_exact_expected_prefix": true,
+      "actual_bytes_mod_4100": 0,
+      "missing_tail_sha256": "c925160c8686390a4420ff9c35ded0654e2b7d4b432b0bf18290b843fc2e5b12"
+    },
+    {
+      "path": "tmp/ismail.bmp",
+      "expected_bytes": 3062,
+      "actual_bytes": 0,
+      "removed_tail_bytes": 3062,
+      "actual_is_exact_expected_prefix": true,
+      "actual_bytes_mod_4100": 0,
+      "missing_tail_sha256": "d1fda1c1367616fecb4436ce14e693e49f5ae596bf2ad6b518035bc2e07732a2"
+    }
+  ]
+}

@@ -241,6 +241,8 @@ def test_modeled_complete_flow_only_executes_reader_and_extracted_compiler(model
     assert report['ready'] is False and report['full_signing_chain_qualified'] is False
     assert not (output / 'owned').exists() and (root / native.CANDIDATE / 'innoextract.exe').exists()
     assert sum('--extract' in args for args in calls) == 3
+    # UTC preservation uses the fixed reader's explicit close path; none loses buffered tails.
+    assert all(args[args.index('--timestamps') + 1] == 'utc' for args in calls if '--extract' in args)
     assert all(args[0] == 'git' or '--download-official' in args or args[0].endswith('innoextract.exe')
                or args[0].endswith('extract-a/app/ISCC.exe') for args in calls)
     assert len((output / 'summary.json').read_bytes()) <= 32768

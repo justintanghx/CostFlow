@@ -1,0 +1,382 @@
+{
+  "app/SetupLdr.e32": {
+    "bytes": 844800,
+    "sha256": "ba1d702a01c0af775ccb3f365fd5451af644bf78e4326c288906be553e091363"
+  },
+  "app/ISPPBuiltins.iss": {
+    "bytes": 10471,
+    "sha256": "e281b50b8c9152802dbb6ecbd29198641e71a1fd842f873b0a6274208eb6c91f"
+  },
+  "app/ISetup-dark.chm": {
+    "bytes": 474310,
+    "sha256": "b6c71e7b4f1e381c320bbdf7d039a784e780682197a917e9dfdf97572dd0d094"
+  },
+  "app/license.txt": {
+    "bytes": 1521,
+    "sha256": "a7f97b166be34fc8bf04e79617b9f56b2aa7903a2808f94155e449c80bdfdcc2"
+  },
+  "app/WizClassicSmallImage.bmp": {
+    "bytes": 1658,
+    "sha256": "a7e560d419e85daf80cce980baa124ef7c73197d0f51a59a19f1866ee8edfe8c"
+  },
+  "app/Default.isl": {
+    "bytes": 20968,
+    "sha256": "7ee2c288450b40821d84ebd75deebe755a976cc99ddc6979b9369cdb4872d46e"
+  },
+  "app/iszlib.dll": {
+    "bytes": 34592,
+    "sha256": "14c0d4a2a41572384f8309cdf03de5c6e7ed46bef64cce70d989b2665eff1a47"
+  },
+  "app/ISetup.chm": {
+    "bytes": 474748,
+    "sha256": "08553cb2064347bd31178759e63f2681741b6fb63352b70e1357d66a0c06fb7a"
+  },
+  "app/WizClassicImage.bmp": {
+    "bytes": 26494,
+    "sha256": "d148dc2569e9abc4b4da650b1920ef1ffdc10bbd6bc2e20a97ce44b1f9f78aea"
+  },
+  "app/WizClassicImage-IS.bmp": {
+    "bytes": 52574,
+    "sha256": "1b73df0b89a2943f34582cf81c2d8ed7b1ce4cfb54d86ce58ebd6dd0e1e05f5d"
+  },
+  "app/SetupClassicIcon.ico": {
+    "bytes": 4710,
+    "sha256": "fa07ed17dff186a5b46c16861158bf3a36b67d84ff7a7bf9a58eaad28143d827"
+  },
+  "app/isscint.dll": {
+    "bytes": 782256,
+    "sha256": "d8bd0a043a056b24b0e617678992fec51db561c2d7db878e4939bc56555115c0"
+  },
+  "app/isbzip.dll": {
+    "bytes": 39200,
+    "sha256": "8072e83385afc4a84006271a87a11fc0a22b149cbd77322669ca56c470d28ced"
+  },
+  "app/whatsnew.htm": {
+    "bytes": 15363,
+    "sha256": "7717ff35de80856b9a406f8d6dc0f0cac8a15b2c922c70391f6e6e2b14c43d83"
+  },
+  "app/isunzlib.dll": {
+    "bytes": 29472,
+    "sha256": "8287d0e287a66ee78537c8d1d98e426562b95c50f569b92cea9ce36a9fa57e64"
+  },
+  "app/islzma.dll": {
+    "bytes": 134576,
+    "sha256": "68c4f34a93e8f993b7c5430f713d369f537d8ee9d58ac47ae770e2567cbe1be0"
+  },
+  "app/Setup.e32": {
+    "bytes": 3518464,
+    "sha256": "54d80b9bcb483f01cb1b172e05ab1b0062d5507b9f6318bcd5493b77d5bb5e1f"
+  },
+  "app/islzma32.exe": {
+    "bytes": 198064,
+    "sha256": "c287f84adf2076d805d53a0cb8653b1155882314f8a3481a7642cc468afc4d0e"
+  },
+  "app/ISCC.exe": {
+    "bytes": 893872,
+    "sha256": "e2f864add2524bd71cdd92f310927ac273544aa4c398cdff8e4aa661e121aa02"
+  },
+  "app/isbunzip.dll": {
+    "bytes": 35616,
+    "sha256": "31d04c1e4bfdfa34704c142fa98f80c0a3076e4b312d6ada57c4be9d9c7dcf26"
+  },
+  "app/ISCmplr.dll": {
+    "bytes": 1517488,
+    "sha256": "fef54350cd17c793df71e7b1df3576386d27a6c769fcc4f479460a93f853ed5b"
+  },
+  "app/Compil32.exe": {
+    "bytes": 4157872,
+    "sha256": "8fa9074cd74cbcedc44b12999dbc5f4e51ea82caa24be18b073686229f1f9db8"
+  },
+  "app/ISPP.dll": {
+    "bytes": 976816,
+    "sha256": "b8f7b43c21e6689ea9b09c1d2b0252fc62c08d417f54e92ee3539ba1142cf42a"
+  },
+  "app/islzma64.exe": {
+    "bytes": 229296,
+    "sha256": "56ecc392241bd81d9845c2ac9f91958e928d045117253849921e87f318fe56e1"
+  },
+  "app/WizClassicSmallImage-IS.bmp": {
+    "bytes": 4158,
+    "sha256": "ae94cd61179bc1869d0082b1fa8c189f8487d106712b48a2a6c6a035d370bfb4"
+  },
+  "tmp/isdonate.bmp": {
+    "bytes": 3062,
+    "sha256": "c925160c8686390a4420ff9c35ded0654e2b7d4b432b0bf18290b843fc2e5b12"
+  },
+  "tmp/ismail.bmp": {
+    "bytes": 3062,
+    "sha256": "d1fda1c1367616fecb4436ce14e693e49f5ae596bf2ad6b518035bc2e07732a2"
+  },
+  "app/Languages/Tamil.isl": {
+    "bytes": 45487,
+    "sha256": "40e53a2fe2ca39799ed054f471ba6811402111489ad6149d36a35ca1d5442ef3"
+  },
+  "app/Languages/Czech.isl": {
+    "bytes": 22972,
+    "sha256": "93b74840736d0f389776c3d7fb8a6dc1e7b9ecc350ebc657d09a5a371e6455d2"
+  },
+  "app/Languages/Slovenian.isl": {
+    "bytes": 20685,
+    "sha256": "2dfee0c4b796354df746f4b3fff829d79b7a1289e3a253351735f33f8912b2d2"
+  },
+  "app/Languages/Italian.isl": {
+    "bytes": 22969,
+    "sha256": "5145646ac141a2c9a451749d95b0b569994d0ddd45706b182476fd2d435b6289"
+  },
+  "app/Languages/German.isl": {
+    "bytes": 24919,
+    "sha256": "2bfd410491043e4a5d72d1aa5d89b5b70f24a1beea2c8226de1c9e1b7ffcb1fe"
+  },
+  "app/Languages/BrazilianPortuguese.isl": {
+    "bytes": 22661,
+    "sha256": "a12c227216da7d9c5d1bc167ddd0f66e1550562739a21ae01b2849613e2a4590"
+  },
+  "app/Languages/Swedish.isl": {
+    "bytes": 21807,
+    "sha256": "9c85449a865e05135fe145f2726e71ccc5c691a0f3a21228f44438ab65d1ee7a"
+  },
+  "app/Languages/French.isl": {
+    "bytes": 26088,
+    "sha256": "4ff4bae179f59c6f4932f01616a598b3cf2d548ed0239972bac4a40240341c6b"
+  },
+  "app/Languages/Dutch.isl": {
+    "bytes": 21419,
+    "sha256": "6da15301e47924982ef6d1c137b8c354247cf4a72d8e1a1bacbdc580ad9717e5"
+  },
+  "app/Languages/Hebrew.isl": {
+    "bytes": 17984,
+    "sha256": "b3c80cc042a4cc92b1582b240fdf792a5da4ea538f8c44dc475f73e5b41e2a34"
+  },
+  "app/Languages/Armenian.isl": {
+    "bytes": 28841,
+    "sha256": "f15b7407d9949a91829a27a536f7bdeadf87bc0ffe3598b077b88522458dde00"
+  },
+  "app/Languages/Norwegian.isl": {
+    "bytes": 21203,
+    "sha256": "924a5175c418e23a7173eca9849b73f4fe6953e555f5cdc809df00088372fc10"
+  },
+  "app/Languages/Danish.isl": {
+    "bytes": 21496,
+    "sha256": "93cef2256ecb4a3e87dda0cb52ede05864075f927246190047bb4342f9ba61f4"
+  },
+  "app/Languages/Spanish.isl": {
+    "bytes": 23038,
+    "sha256": "b2684b7ba4a97771e079ff07de1c8dea328d8778d395fd2c05b100b7eeab3098"
+  },
+  "app/Languages/Korean.isl": {
+    "bytes": 24184,
+    "sha256": "5f1943b370d639e30c3b53eab5dc6b94b7ebf771fef8506f3610473d47ba11d0"
+  },
+  "app/Languages/Bulgarian.isl": {
+    "bytes": 34678,
+    "sha256": "3db6d2f8733d67d92f05c7f065c6713fed4ebde1132d422b4aea5a68064351da"
+  },
+  "app/Languages/Hungarian.isl": {
+    "bytes": 23170,
+    "sha256": "5e19cec24dbd150ff19917473fe30d27f183182a019224f25993163d4dffe1a2"
+  },
+  "app/Languages/Catalan.isl": {
+    "bytes": 21516,
+    "sha256": "67cd5957aa99820cc104ed1ed265f4d43bc82b5f101b8d0427fb0c34a2120cea"
+  },
+  "app/Languages/Japanese.isl": {
+    "bytes": 21100,
+    "sha256": "fdf1dec907c4ead5f6181c1727ec03e81688610a67c103901a9e6fad4f633016"
+  },
+  "app/Languages/Finnish.isl": {
+    "bytes": 20271,
+    "sha256": "dcf50878e66dcdda7e1cbe72909670c4bd57596ab88bd8469674e3b21397a937"
+  },
+  "app/Languages/Corsican.isl": {
+    "bytes": 25383,
+    "sha256": "fe3815191e99f0a5669d7d3522c7f3e1a2d7b14804a9a227e483740a87bff887"
+  },
+  "app/Languages/Turkish.isl": {
+    "bytes": 23235,
+    "sha256": "132de72afc3bee1684b3e90032c1a6a3603bfcba87f1ac4e6121fc830f9fe945"
+  },
+  "app/Languages/Ukrainian.isl": {
+    "bytes": 31813,
+    "sha256": "c380809a2b53e4001b64aa889ee0b43ad8a93b03acf3a733bb4fcd91315a4c9a"
+  },
+  "app/Languages/Polish.isl": {
+    "bytes": 23661,
+    "sha256": "1c69425eaeadbba032fbeb14c3d79ad6c3420ff8c7628ab411f4c247f18c6d8d"
+  },
+  "app/Languages/Slovak.isl": {
+    "bytes": 25009,
+    "sha256": "61906ff0f1e015f5462cc12bdfba11efa39e204730f21035292743474eb3ffd2"
+  },
+  "app/Languages/Icelandic.isl": {
+    "bytes": 20982,
+    "sha256": "8cc5b9560f255fe6616dd649ca7f2a9ee8508fc3222596f4bd0e55fe1543e084"
+  },
+  "app/Languages/Portuguese.isl": {
+    "bytes": 22213,
+    "sha256": "b7b2f82e057d7741c3a5d5b9d57c93565b2eef2ccf98c36b15a0a719ddc15a39"
+  },
+  "app/Languages/Russian.isl": {
+    "bytes": 21466,
+    "sha256": "1898de9dc0701319087505bb7ccdbe9464a1d532a23e2791b8fb10de0c28bfc0"
+  },
+  "app/Examples/Readme.txt": {
+    "bytes": 41,
+    "sha256": "95b1274839c0cf1653a31d54610d7e16183dc154fe4b42901fdd262aec2268c6"
+  },
+  "app/Examples/Languages.iss": {
+    "bytes": 1962,
+    "sha256": "c1f34fae816a806717e16077e22c6a07ceb561014082fba1b6bf040c1fd778bd"
+  },
+  "app/Examples/PowerShell.iss": {
+    "bytes": 2920,
+    "sha256": "b14daba15f6088715dbc5c3b4fa26bdf1d25a188f7eb45a4a831fbfc57055d31"
+  },
+  "app/Examples/MyProg.chm": {
+    "bytes": 12503,
+    "sha256": "fc47e3f35ce2f2db1ad85dc320200424c406a3c7cb9c17fb5fd91af865644021"
+  },
+  "app/Examples/CodeAutomation.iss": {
+    "bytes": 11341,
+    "sha256": "e422a99149b752c93a49c2de5e472de98897d75147b194f1dc92cae9e86ee1e0"
+  },
+  "app/Examples/CodeDownloadFiles.iss": {
+    "bytes": 2272,
+    "sha256": "64e4d6d6fc8195aba88715733c148581379518a35d3b91762814ff611f17393e"
+  },
+  "app/Examples/Components.iss": {
+    "bytes": 1271,
+    "sha256": "8030aed62c63c4d5f626d80cce475091f19458e0c6db193de5e97aa932a3f200"
+  },
+  "app/Examples/AllPagesExample.iss": {
+    "bytes": 4385,
+    "sha256": "491c2ce7db9f0a76069ad62c8b525c2de56d68c264d36ef75328ab6cdc85c67f"
+  },
+  "app/Examples/UninstallCodeExample1.iss": {
+    "bytes": 1497,
+    "sha256": "ae37290c5e0e7f445f7062604b9f28d1d7a4db88a6e4e1b03e88309354924a02"
+  },
+  "app/Examples/MyProg-Arm64.exe": {
+    "bytes": 85608,
+    "sha256": "22e5d22b6ae09ee0a8c3130b901b0187a6927ee998d83a71d14a3656238b261d"
+  },
+  "app/Examples/MyDll.dll": {
+    "bytes": 21280,
+    "sha256": "f4e549ef947c33a61520a38c855583e48cfd1702303815123662f7e2e4e73e09"
+  },
+  "app/Examples/License.txt": {
+    "bytes": 42,
+    "sha256": "603cac0aa33f63b50d12fa7a071a3376499498b9929c1dab2f2d5daff4903313"
+  },
+  "app/Examples/Example1.iss": {
+    "bytes": 622,
+    "sha256": "51bbe9a848916fbd57d75afa428b1c74680bf7ed018cba2b0f8cbe14d0ac105e"
+  },
+  "app/Examples/Example2.iss": {
+    "bytes": 902,
+    "sha256": "b99b691381a3534edb09c3b3b2580f1a16a6a7e0cdf1725a759ac5921bc3afcf"
+  },
+  "app/Examples/UnicodeExample1.iss": {
+    "bytes": 1002,
+    "sha256": "da939b032cec47cc61f124fb5a7ecb06c1a71d99accae5d4fd08f25c5bdbbee5"
+  },
+  "app/Examples/Readme-Dutch.txt": {
+    "bytes": 43,
+    "sha256": "c1a3c3c9fe7251f290c173ee35e7a76af68133328d5a3309136d937a60170619"
+  },
+  "app/Examples/CodeAutomation2.iss": {
+    "bytes": 10845,
+    "sha256": "0f06eccdd4d794d4bbb8c3637004d6787b9ac879f09635bf4d06d03476dbe1e5"
+  },
+  "app/Examples/CodePrepareToInstall.iss": {
+    "bytes": 4041,
+    "sha256": "e2a3bd397444af6dbfbe3d10ebfe5bbd8de0cd870c5c4036e20d94e470816dbd"
+  },
+  "app/Examples/CodeDll.iss": {
+    "bytes": 3653,
+    "sha256": "f458adde314ff9bbbb2f3728e66c8365c503bb2bda70f91ceec5cc193afc7399"
+  },
+  "app/Examples/64BitThreeArch.iss": {
+    "bytes": 2313,
+    "sha256": "7ce9953f57b62bba20554bf435d067c2ce2df44061ab48edc892be27a9f90201"
+  },
+  "app/Examples/CodeClasses.iss": {
+    "bytes": 17270,
+    "sha256": "5437d1bfef97a470ea61b88f80e0afb287dd88660a4f38eafce89cfb46d25b1a"
+  },
+  "app/Examples/ISPPExample1.iss": {
+    "bytes": 1078,
+    "sha256": "b75ce663f3787c64fd8f723c9868e7d8d14412a6fe64d573f61c57043119d43a"
+  },
+  "app/Examples/Readme-German.txt": {
+    "bytes": 45,
+    "sha256": "85b0678b9f6879a3fdd0dafa6a2556eb5deed3d4c467f10273b5fdef6adb9a41"
+  },
+  "app/Examples/CodeDlg.iss": {
+    "bytes": 7682,
+    "sha256": "90f45b356c198c3194d361589ca4a0b6ca895eed72c3669dfbe0f40f0e151fb6"
+  },
+  "app/Examples/64BitTwoArch.iss": {
+    "bytes": 1760,
+    "sha256": "9a767798e84ae6bc6b7d00e9626f5a2ca3eacc152cc7a5bdc14815469f504c16"
+  },
+  "app/Examples/ISPPExample1License.txt": {
+    "bytes": 75,
+    "sha256": "ad9c38e411d3faf71c3e2a6c34f8547ff7f215d41d888c04d8c6dc812b838e83"
+  },
+  "app/Examples/CodeExample1.iss": {
+    "bytes": 6378,
+    "sha256": "933ba8d04bb93112b88744e71c2c90f4ef52f9ffd04fa777fc4796c6329c511c"
+  },
+  "app/Examples/64Bit.iss": {
+    "bytes": 1263,
+    "sha256": "490d30481b27770c7f6bc5c51add8696c5bc4a977cc64562c20136782f614fdf"
+  },
+  "app/Examples/MyProg.exe": {
+    "bytes": 86632,
+    "sha256": "f7a6b9e71f505664ef431bd206267c1d4705efa28db44792ba346da8dccccea1"
+  },
+  "app/Examples/MyProg-x64.exe": {
+    "bytes": 85608,
+    "sha256": "39da6b9d4f23e879e31d698d14c21e0644c9256505c22a68577cd513f6afcab9"
+  },
+  "app/Examples/Example3.iss": {
+    "bytes": 3437,
+    "sha256": "ce6274e5fb2b861ff86dc86747f72a85163b5d20f233e04697846c5f90c01236"
+  },
+  "app/Examples/MyDll/C#/MyDll.cs": {
+    "bytes": 843,
+    "sha256": "9e28bead7c5361312e8428401b04fccb738bcdb9b7facd73a3b2b9596808cd76"
+  },
+  "app/Examples/MyDll/C#/MyDll.csproj": {
+    "bytes": 3015,
+    "sha256": "1291ff5b355118a033a3f4ece18dc24091bb7bf94628261035a36d625aae6ce0"
+  },
+  "app/Examples/MyDll/C#/MyDll.sln": {
+    "bytes": 978,
+    "sha256": "db53eeaeede0ffb05627efcdb29b247b34281d88683e55c11fac25afce6986d4"
+  },
+  "app/Examples/MyDll/C#/packages.config": {
+    "bytes": 143,
+    "sha256": "ddca8ecb97d5f2f30b779ebe6cc28485d4b0002911ba59f9acd85e6dee8c4954"
+  },
+  "app/Examples/MyDll/Delphi/MyDll.dpr": {
+    "bytes": 229,
+    "sha256": "93e27469d273642d584c9a5696bd8f677df4626fd7cc2a76a07d7f9fa75b02bf"
+  },
+  "app/Examples/MyDll/C/MyDll.def": {
+    "bytes": 20,
+    "sha256": "0e885b880199a19c38fe3eae6f17443bb568c1596bd5fe05951c73a09589e90e"
+  },
+  "app/Examples/MyDll/C/MyDll.c": {
+    "bytes": 155,
+    "sha256": "46b8532187053872f0e10822bd1d3692b6c33ca06b14463036901fbc3c0d9b8b"
+  },
+  "app/Examples/MyDll/C/MyDll.dsp": {
+    "bytes": 2622,
+    "sha256": "3235009b304c2f08ddb056e08e15f51e321a367df4d8ec02688400c23093393a"
+  },
+  "app/Examples/MyDll/C#/Properties/AssemblyInfo.cs": {
+    "bytes": 1422,
+    "sha256": "298fd8c4feed0b5aa00d38bb67baa547cab1dc2f58710c5ff9e180a8530a1222"
+  }
+}

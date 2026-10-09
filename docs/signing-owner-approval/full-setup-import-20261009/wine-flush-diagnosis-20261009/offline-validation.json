@@ -1,0 +1,16 @@
+{
+  "offline_only": true,
+  "tests": 197,
+  "failures": 0,
+  "errors": 0,
+  "skipped": 0,
+  "pytest_seconds": "2.583",
+  "ruff": "passed",
+  "ast": "passed",
+  "yaml": "parsed",
+  "all_input_manifest_bytes": "passed",
+  "exact95_and_93_utc_readbacks": "passed_twice",
+  "negative_inventory_version_signature_extra_output_cleanup_contracts": "retained_and_passed",
+  "native_windows_qualified": false,
+  "full_product_gate": "Not run; only public diagnostic command/pins, existing contract test and evidence changed."
+}

@@ -1,0 +1,107 @@
+{
+  "schema": "costflow.wine_fixed_reader_diagnosis.v1",
+  "enabled": false,
+  "ready": false,
+  "signing_allowed": false,
+  "native_windows_qualified": false,
+  "full_signing_chain_qualified": false,
+  "installer_executed": false,
+  "actions_dispatched": false,
+  "host_security_or_credentials_changed": false,
+  "base_commit": "b3530f00ec93d4b56ec7a86e538de51bd31d03e6",
+  "base_tree": "d11dee928c3ad424f7404b27685a85e87fb40fb9",
+  "canonical_start": {
+    "as_found": "dedicated_paths_present",
+    "mode": "verified_existing",
+    "exit_code": 0,
+    "helper_status": "passed",
+    "doctor_passed": true,
+    "python": "3.13.7",
+    "active_locked_requirements": 113,
+    "source": "Current task Start tool execution before dependent work; not historical startup evidence."
+  },
+  "wine": {
+    "version": "10.0~repack-6",
+    "source": "Debian trixie signed official package metadata",
+    "system_install": false,
+    "maintainer_scripts_run": false,
+    "private_prefix": true,
+    "runtime_byte_cap": 4294967296,
+    "per_command_second_cap": 60,
+    "per_runner_second_cap": 480,
+    "maximum_measured_runtime_bytes": 3382541358
+  },
+  "fixed_reader": {
+    "bytes": 2241051,
+    "sha256": "666bbba852b5428e1d2dc502c48cc9df96cade556271dca349f3fcc6115985d3"
+  },
+  "official_input": {
+    "bytes": 6225328,
+    "sha256": "a360db165cfb1d42d195b020700181e7eaf5db45c1249a24edb51c3c33e9d659"
+  },
+  "none": {
+    "independent_outputs": 2,
+    "listing_exit": 0,
+    "crc_exits": [
+      0,
+      0
+    ],
+    "expected_files": 95,
+    "expected_bytes": 15554931,
+    "actual_files": 95,
+    "actual_bytes": 15399600,
+    "missing_files": 0,
+    "unexpected_files": 0,
+    "directory_mismatches": 0,
+    "size_mismatches": 95,
+    "sha256_mismatches": 95,
+    "exact_expected_prefix_files": 95,
+    "empty_files": 33,
+    "all_actual_sizes_multiple_of": 4100,
+    "removed_tail_bytes": 155331,
+    "actual_inventory_sha256": "0626be1866aeee99dde96ee493cd735c446f108b1fd23831c6643274063d85a0"
+  },
+  "utc": {
+    "independent_outputs": 2,
+    "listing_exit": 0,
+    "crc_exits": [
+      0,
+      0
+    ],
+    "payload_files": 95,
+    "payload_bytes": 15554931,
+    "compiler_files": 93,
+    "compiler_bytes": 15548807,
+    "full_name_size_sha256_and_directory_comparison": "passed_twice",
+    "inventory_sha256": "7a73526773ce87d5af78464e4961d4ac345e7ab67e3839733a863fe1be02d28f"
+  },
+  "cause": {
+    "observed": "With timestamps none, every actual file is an exact truncated prefix; UTC restores exact disk bytes in two independent outputs.",
+    "source_supported": "Fixed source closes file_output explicitly only when preserve_file_times is true; CRC is updated from incoming decompressed data. Windows util::fstream uses a Boost file_descriptor stream while Linux uses filesystem fstream.",
+    "inference": "The fixed Windows binary leaves final output-buffer tails unwritten when its explicit close path is skipped. The controlled timestamps change establishes a preparation repair; exact Boost destructor/compiler/Wine internals have not been isolated.",
+    "native_failure_relation": "Consistent with prior native listing/CRC success and inventory failure; original native receipt lacks per-file mismatch evidence, so no native per-file root cause is claimed."
+  },
+  "micro_compile": {
+    "attempted": true,
+    "compiler_inventory_exact_before_and_after": true,
+    "public_probe_only": true,
+    "inno_sign_tools_registry_root_absent": true,
+    "exit_codes": [
+      1,
+      1,
+      1
+    ],
+    "output_count": 0,
+    "passed": false,
+    "last_observation": "Wine experimental WoW64 maps ISCC and 32-bit ntdll, then start.exe ShellExecuteEx reports failure/FormatMessage failed; exact downstream cause remains unresolved.",
+    "first_observation": "Without i386 PE runtime: syswow64 ntdll.dll c0000135.",
+    "extra_system_or_loader_install": false
+  },
+  "pending": [
+    "Fresh explicitly authorized native Windows exact listing, two CRC/95+93 inventory readbacks, ISCC compile, unsigned PE and payload readback, bounded cleanup.",
+    "Native actual inventory evidence for the original failed run remains unavailable; prior failure remains failed.",
+    "Micro compile/runtime acceptance unresolved under disposable Wine.",
+    "Operational Windows reader remains disabled. Its read_inno_payload.py still uses timestamps none and its listing map lacks the diagnostic separator normalization; reviewed consumer repair and byte/pin refresh remain pending before activation.",
+    "Installer wrapper signing is unimplemented and unactivated; this tool diagnostic is not a full signing chain."
+  ]
+}

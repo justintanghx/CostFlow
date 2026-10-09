@@ -485,7 +485,7 @@ def qualify(output):
         destination = work / phase
         destination.mkdir(exist_ok=False)
         run(phase + '-crc', [str(tool), '--silent', '--extract', '--test', '--no-extract-unknown',
-            '--collisions', 'error', '--timestamps', 'none', '--output-dir', str(destination), '--', str(path)])
+            '--collisions', 'error', '--timestamps', 'utc', '--output-dir', str(destination), '--', str(path)])
         exact_inventory(destination, inventory, report, phase + '-payload')
         return destination
 

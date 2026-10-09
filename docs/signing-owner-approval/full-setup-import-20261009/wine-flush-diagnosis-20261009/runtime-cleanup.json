@@ -1,0 +1,13 @@
+{
+  "complete": true,
+  "literal_root": "/workspace/costflow-signing-v8-input/inno-wine-diagnosis-20261009/runtime",
+  "literal_entries_removed": 4073,
+  "regular_bytes_removed": 3382541358,
+  "manifest_sha256": "d9a2ab918ec3f5eedd038263d7fe978e99cb8c11ad9bdb94240dd35ad533e490",
+  "symlinks_unlinked_without_traversal": 21,
+  "owned_processes_active": 0,
+  "broad_recursive_deletion_used": false,
+  "original_source_fixtures_preserved": true,
+  "canonical_95fda64d_checkout_venv_helper_preserved": true,
+  "temporary_prefixes_and_packages_retained": false
+}
