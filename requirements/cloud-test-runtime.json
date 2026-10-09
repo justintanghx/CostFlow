@@ -1,0 +1,171 @@
+{
+  "schema": "costflow.cloud_test_runtime.v1",
+  "platform": "linux/amd64",
+  "baseline": "96496fa5304f0b1f13c51e24d7580eb8d176d478",
+  "python": {
+    "version": "3.13.7",
+    "reference": "python@sha256:dff7bf7639ce459600e6e042228480eb9b6c627ce590e282c9b1d7c03fcad30b",
+    "compressed_bytes": 381925282,
+    "publisher": "Docker Official Image library/python",
+    "tag_source": "python:3.13.7-bookworm"
+  },
+  "postgres": {
+    "version": "16.15",
+    "mode": "isolated_container",
+    "reference": "postgres@sha256:ec9f656f17c8b4dfebf49e58cf5c46d493d4846d4ea6d8b85d0637f68ee33bfc",
+    "compressed_bytes": 157441416,
+    "publisher": "Docker Official Image library/postgres",
+    "tag_source": "postgres:16.15-bookworm",
+    "tools": [
+      "initdb",
+      "postgres",
+      "psql",
+      "pg_ctl",
+      "pg_dump",
+      "pg_restore",
+      "pg_isready",
+      "createdb",
+      "pg_dumpall"
+    ]
+  },
+  "abi": {
+    "reference": "supabase/postgres@sha256:af083ef64d0408c8f098ee6f5c364a59b26f36fbc0f3a334a62c5c1d57362e9b",
+    "platform_manifest": "sha256:caae3d066f437332d593011e3e7ecf78ab005ce9b89378efd53f97f0410563ad",
+    "compressed_bytes": 680776146
+  },
+  "pwsh": {
+    "version": "7.4.13",
+    "url": "https://github.com/PowerShell/PowerShell/releases/download/v7.4.13/powershell-7.4.13-linux-x64.tar.gz",
+    "bytes": 72482320,
+    "sha256": "59e5df675dacbfe45374c32c1bf2480168a33243423c9b19252d0476fd1b748c",
+    "publisher": "PowerShell/PowerShell",
+    "release_source": "https://github.com/PowerShell/PowerShell/releases/tag/v7.4.13"
+  },
+  "bounds": {
+    "minimum_free_bytes": 12884901888,
+    "maximum_download_bytes": 2147483648,
+    "cpus": 2,
+    "memory_bytes": 536870912,
+    "pids": 64,
+    "pull_timeout_seconds": 360,
+    "download_timeout_seconds": 180,
+    "smoke_timeout_seconds": 60,
+    "setup_timeout_seconds": 600
+  },
+  "blocked_source_downloads": [
+    {
+      "url": "https://www.python.org/ftp/python/3.13.7/Python-3.13.7.tar.xz",
+      "status": 403,
+      "operation": "source tarball download stopped"
+    },
+    {
+      "url": "https://ftp.postgresql.org/pub/source/v16.15/postgresql-16.15.tar.bz2",
+      "status": 403,
+      "operation": "source tarball download stopped"
+    }
+  ],
+  "path_wiring": {
+    "postgres_bin": "/usr/lib/postgresql/16/bin inside the pinned container",
+    "postgres_share": "/usr/share/postgresql/16 inside the pinned container",
+    "host_pg_fixture_paths_available": false,
+    "pwsh": "<runtime>/pwsh/pwsh",
+    "python": "<runtime>/python/bin/python3.13",
+    "venv": "<runtime>/venv-linked",
+    "fixture_variables": [
+      "COSTFLOW_TEST_PG_BIN",
+      "COSTFLOW_TEST_PG_SHARE",
+      "COSTFLOW_TEST_PWSH"
+    ],
+    "original_host_prepare_paths_modified": false
+  },
+  "pg9_container": {
+    "uid": 1000,
+    "gid": 1000,
+    "cpus": 2,
+    "memory_bytes": 2147483648,
+    "pids": 128,
+    "tmp_bytes": 1073741824,
+    "identity_seconds": 30,
+    "one_seconds": 60,
+    "nine_seconds": 180,
+    "container_seconds": 270,
+    "source_files": [
+      ".python-version",
+      "pyproject.toml",
+      "requirements.txt",
+      "requirements-dev.txt",
+      "business_api/requirements.txt",
+      "requirements/cloud-dev.in",
+      "requirements/cloud-build.in",
+      "requirements/cloud-dev.lock",
+      "requirements/cloud-build.lock",
+      "requirements/cloud-locks.json",
+      "requirements/cloud-test-runtime.json",
+      "scripts/cloud_dev.py",
+      "scripts/ci_native_nodeids.json",
+      "scripts/phase9_local_dump_restore.py",
+      "scripts/server_rebuild_reference.py",
+      "scripts/staging_restore_binding.py",
+      "scripts/ops_backup_daily_diagnostics.py",
+      "scripts/ops_same_host_restore_preflight.py",
+      "tests/conftest.py",
+      "tests/test_backup_legacy_terminal.py",
+      "tests/test_component_sql_contract_native.py",
+      "tests/native_same_host_components_recovery.py",
+      "tests/native_same_host_supabase_recovery.py",
+      "tests/synthetic_recovery_paths.py",
+      "costflow/__init__.py",
+      "costflow/constants.py",
+      "costflow/db.py",
+      "costflow/schema.py",
+      "admin_service/backup.sh",
+      "requirements/cloud-qt-dependencies.json",
+      "docs/recovery_coverage_manifest.template.json"
+    ],
+    "qt_seconds": 30,
+    "stream_limit_bytes": 4194304,
+    "report_limit_bytes": 1048576,
+    "qt_runtime_packages": {
+      "libglib2.0-0": [
+        "libglib-2.0.so.0",
+        "libgthread-2.0.so.0"
+      ],
+      "libgl1": [
+        "libGL.so.1"
+      ],
+      "libegl1": [
+        "libEGL.so.1"
+      ],
+      "libfontconfig1": [
+        "libfontconfig.so.1"
+      ],
+      "libx11-6": [
+        "libX11.so.6"
+      ],
+      "libxkbcommon0": [
+        "libxkbcommon.so.0"
+      ],
+      "libfreetype6": [
+        "libfreetype.so.6"
+      ],
+      "libdbus-1-3": [
+        "libdbus-1.so.3"
+      ]
+    },
+    "qt_package_preparation_bounds": {
+      "minimum_free_bytes": 4294967296,
+      "apt_lists_bytes": 67108864,
+      "apt_archives_bytes": 67108864,
+      "maximum_download_bytes": 134217728,
+      "timeout_seconds": 300,
+      "cpus": 2,
+      "memory_bytes": 536870912,
+      "pids": 64,
+      "sources": "existing signed image repositories; no source/proxy replacement",
+      "host_packages_modified": false
+    },
+    "frozen_source_sha256": {
+      "docs/recovery_coverage_manifest.template.json": "b0e2cdd9a51f33904120274f2b0ba10dded1c6c7d7ea4afbda0b603004e30250"
+    }
+  }
+}
