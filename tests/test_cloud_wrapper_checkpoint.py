@@ -3,8 +3,12 @@
 import copy
 import hashlib
 import json
+import os
 import shutil
 import struct
+import subprocess
+import sys
+import time
 import zipfile
 from pathlib import Path
 from types import SimpleNamespace
@@ -182,7 +186,8 @@ def prepared(tmp_path, monkeypatch):
     put(preprocess / "sq.version", nuspec)
     calls = []
 
-    def native(path, role, _plan):
+    def native(path, role, _plan, *, deadline):
+        wrapper.budget(deadline)
         calls.append((role, wrapper.identity(path)))
         return {"verified": True, "role": role, **wrapper.identity(path)}
 
@@ -237,6 +242,9 @@ def finish_pack(prepared):
     row = {key: value for key, value in packer.feed._local_identity(full).items() if key != "path"}
     row.update(PackageId="CostFlow", Version=VERSION, Type="Full", FileName=full.name)
     document(packages / "releases.win.json", {"Assets": [row]})
+    # Synthetic lifecycle stands in for the owned command's exit/cleanup only;
+    # the real subprocess tests below exercise its protected completion path.
+    prepared["context"]["_invocation"].completed = True
     return packages, wrapper.finish(prepared["context"], packages)
 
 
@@ -331,7 +339,7 @@ def test_only_bound_native_verified_results_can_release_stub_checkpoint(
     if change == "hash":
         prepared["stub"].write_bytes(pe(b"changed generated stub"))
     elif change == "native_false":
-        monkeypatch.setattr(wrapper, "verify_signature", lambda *_: {"verified": False})
+        monkeypatch.setattr(wrapper, "verify_signature", lambda *_, **__: {"verified": False})
     elif change in {"cleanup", "native_codes", "receipt"}:
         result = json.loads(Path(stage["result"]["path"]).read_text())
         if change == "cleanup":
@@ -419,7 +427,7 @@ def test_full_setup_requires_finalized_signed_setup_and_fresh_pack_receipt(
     prepared, tmp_path, monkeypatch
 ):
     context = prepared["context"]
-    with pytest.raises(gate.PreparationError, match="PHASE_ORDER"):
+    with pytest.raises(gate.PreparationError, match="OUTPUT_BINDING"):
         wrapper.full_setup_inputs(context, tmp_path, {}, tmp_path, tmp_path, tmp_path)
     start_stub(prepared)
     start_setup(prepared)
@@ -564,3 +572,248 @@ def test_existing_pack_entry_uses_one_official_pack_and_returns_bound_wrapper_re
     assert "--signTemplate" in commands[-1] and "--signParams" not in commands[-1]
     assert reply["wrapper_import"]["signature_import_verified"] is True
     assert reply["generated_setup_signing_qualified"] is reply["private_key_used"] is False
+
+
+def test_old_events_and_packages_cannot_restore_a_fresh_invocation(prepared, tmp_path):
+    start_stub(prepared)
+    start_setup(prepared)
+    packages, old_receipt = finish_pack(prepared)
+    old = prepared["context"]
+    output = tmp_path / "replay-pack"
+    fresh = wrapper.prepare(old["plan"]["path"], old["plan"]["sha256"],
+                            Path(old["payload"]), VERSION, old["inventory"], output)
+    output.mkdir()
+    wrapper.attach(fresh)
+    for role in ("stub", "setup"):
+        source = Path(old["output"]) / "wrapper-events" / (role + ".json")
+        shutil.copyfile(source, output / "wrapper-events" / source.name)
+    shutil.copytree(packages, output / "packages")
+    assert fresh["invocation"] != old_receipt["invocation"]
+    with pytest.raises(gate.PreparationError, match="EVENT_NOT_OBSERVED"):
+        wrapper.finish(fresh, output / "packages")
+    with pytest.raises(gate.PreparationError, match="EVENT_NOT_OBSERVED"):
+        wrapper.full_setup_inputs(fresh, output / "packages", old_receipt,
+                                  tmp_path, tmp_path, tmp_path)
+    # Even rewriting the public run ID and recomputing file hashes cannot
+    # manufacture the controller's in-memory callback completion evidence.
+    for path in (output / "wrapper-events").glob("*.json"):
+        value = json.loads(path.read_text())
+        value["invocation"] = fresh["invocation"]
+        path.write_text(json.dumps(value))
+    with pytest.raises(gate.PreparationError, match="EVENT_NOT_OBSERVED"):
+        wrapper.finish(fresh, output / "packages")
+
+
+def test_disk_context_alone_cannot_finish_or_accept_old_sealed_readback(prepared):
+    start_stub(prepared)
+    start_setup(prepared)
+    packages, sealed = finish_pack(prepared)
+    public = {key: value for key, value in prepared["context"].items() if key != "_invocation"}
+    with pytest.raises(gate.PreparationError, match="INVOCATION_REQUIRED"):
+        wrapper.finish(public, packages)
+    altered = {**sealed, "invocation": "0" * 32}
+    with pytest.raises(gate.PreparationError, match="STALE_PACK_RECEIPT"):
+        wrapper.full_setup_inputs(prepared["context"], packages, altered,
+                                  packages, packages, packages)
+
+
+def test_old_sealed_readback_rejects_after_both_callbacks_in_a_new_invocation(prepared, tmp_path):
+    start_stub(prepared)
+    start_setup(prepared)
+    _, old_receipt = finish_pack(prepared)
+    old = prepared["context"]
+    output = tmp_path / "second-pack"
+    fresh = wrapper.prepare(old["plan"]["path"], old["plan"]["sha256"],
+                            Path(old["payload"]), VERSION, old["inventory"], output)
+    output.mkdir()
+    wrapper.attach(fresh)
+    temporary = output / "vpk-temp/temp.1"
+    shutil.copytree(prepared["temporary"], temporary)
+    stub = temporary / "PreprocessPackDirWin" / wrapper.STUB
+    put(stub, pe(b"synthetic generated stub"))
+    local = {**prepared, "context": fresh, "temporary": temporary, "stub": stub}
+    start_stub(local)
+    start_setup(local)
+    packages, new_receipt = finish_pack(local)
+    assert new_receipt["full"] == old_receipt["full"]
+    assert new_receipt["invocation"] != old_receipt["invocation"]
+    with pytest.raises(gate.PreparationError, match="STALE_PACK_RECEIPT"):
+        wrapper.full_setup_inputs(fresh, packages, old_receipt, tmp_path, tmp_path, tmp_path)
+
+
+def test_native_timeout_prevents_import_and_event_even_if_verifier_returns_true(prepared, monkeypatch):
+    unsigned = prepared["stub"].read_bytes()
+
+    def expired(_path, _role, _plan, *, deadline):
+        prepared["context"]["_invocation"].deadline = time.monotonic() - 1
+        return {"verified": True}
+
+    monkeypatch.setattr(wrapper, "verify_signature", expired)
+    with pytest.raises(gate.PreparationError, match="DEADLINE"):
+        start_stub(prepared)
+    assert prepared["stub"].read_bytes() == unsigned
+    assert not (Path(prepared["context"]["output"]) / "wrapper-events/stub.json").exists()
+
+
+def test_cleanup_failure_invalidates_completed_in_memory_events(prepared, monkeypatch):
+    packages = Path(prepared["context"]["output"]) / "packages"
+
+    class Owner:
+        process = SimpleNamespace(poll=lambda: 0, returncode=0)
+
+        def close(self):
+            wrapper.require(False, "TREE_CLEANUP_INCOMPLETE")
+
+    monkeypatch.setattr(wrapper, "OwnedCommand", lambda *_: Owner())
+    diagnostics = {}
+    with pytest.raises(gate.PreparationError, match="TREE_CLEANUP_INCOMPLETE"):
+        wrapper.owned_command([], packages, {}, None, 1, prepared["context"], diagnostics)
+    assert diagnostics == {"tree_cleanup_complete": False}
+    with pytest.raises(gate.PreparationError, match="INVOCATION"):
+        wrapper.finish(prepared["context"], packages)
+
+
+def test_events_do_not_seal_pack_before_owned_command_has_exited(prepared):
+    start_stub(prepared)
+    start_setup(prepared)
+    packages, _ = finish_pack(prepared)
+    prepared["context"]["_invocation"].completed = False
+    with pytest.raises(gate.PreparationError, match="COMMAND_INCOMPLETE"):
+        wrapper.finish(prepared["context"], packages)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Linux inert owned-group evidence only")
+def test_real_timeout_reaps_owned_descendant_and_prevents_late_write(tmp_path):
+    late = tmp_path / "late.txt"
+    pid_file = tmp_path / "child.pid"
+    worker = tmp_path / "inert.py"
+    worker.write_text(
+        "import pathlib,subprocess,sys,time\n"
+        "child=subprocess.Popen([sys.executable,'-c',"
+        "'import pathlib,time; time.sleep(0.6); pathlib.Path('+repr(sys.argv[1])+').write_text(\"late\")'])\n"
+        "pathlib.Path(sys.argv[2]).write_text(str(child.pid))\n"
+        "try: child.wait()\n"
+        "except KeyboardInterrupt: child.wait()\n"
+    )
+    diagnostics = {}
+    with (tmp_path / "log.txt").open("xb") as stream:
+        with pytest.raises(subprocess.TimeoutExpired):
+            wrapper.owned_command([sys.executable, str(worker), str(late), str(pid_file)],
+                                  tmp_path, os.environ.copy(), stream, 0.2,
+                                  diagnostics=diagnostics)
+    assert diagnostics["tree_cleanup_complete"] is True
+    assert not Path("/proc/" + pid_file.read_text()).exists()
+    time.sleep(0.5)
+    assert not late.exists()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Linux ownership rejection evidence only")
+def test_public_fresh_nonce_cannot_ack_a_callback_outside_the_owned_tree(prepared, tmp_path):
+    context = prepared["context"]
+    state = context["_invocation"]
+    wrapper.write_json(Path(context["output"]) / "wrapper-events/stub.ready.json", {
+        "invocation": state.id, "pid": os.getpid(), "role": "stub",
+        "config_sha256": state.config_sha,
+    })
+    diagnostics = {}
+    with (tmp_path / "ownership-log.txt").open("xb") as stream:
+        with pytest.raises(gate.PreparationError, match="CALLBACK_OWNER"):
+            wrapper.owned_command([sys.executable, "-c", "import time; time.sleep(3)"],
+                                  tmp_path, os.environ.copy(), stream, 1, context, diagnostics)
+    assert not state.accepted and state.cancelled
+    assert not (Path(context["output"]) / "wrapper-events/stub.start.json").exists()
+    assert diagnostics["tree_cleanup_complete"] is True
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Linux inert callback handshake evidence only")
+def test_owned_callback_handshake_records_completion_only_while_child_is_alive(
+    prepared, tmp_path, monkeypatch
+):
+    worker = tmp_path / "inert-callback.py"
+    worker.write_text(
+        "import json,sys\n"
+        f"sys.path.insert(0,{str(wrapper.ROOT)!r})\n"
+        "from pathlib import Path\n"
+        "from scripts import cloud_wrapper_checkpoint as w\n"
+        "c=json.loads(Path(sys.argv[2]).read_text()); c['_config_sha']=sys.argv[4]\n"
+        "reply=w.barrier(c,'stub','ready',{'config_sha256':sys.argv[4]})\n"
+        "c['deadline']=reply['deadline']\n"
+        "p=Path(c['output'])/'wrapper-events/stub.json'\n"
+        "w.write_json(p,{'inert_test':True})\n"
+        "w.barrier(c,'stub','done',{'event_sha256':w.gate._sha256(p)})\n"
+    )
+    monkeypatch.setattr(wrapper, "MODULE", str(worker))
+    context = prepared["context"]
+    config = Path(context["output"]) / "wrapper-context.json"
+    args = [sys.executable, "-I", "-B", str(worker), "--context", str(config),
+            "--context-sha256", gate._sha256(config), "--target", str(prepared["stub"])]
+    diagnostics = {}
+    with (tmp_path / "callback-log.txt").open("xb") as stream:
+        assert wrapper.owned_command(args, tmp_path, os.environ.copy(), stream, 2,
+                                     context, diagnostics) == 0
+    assert set(context["_invocation"].started) == set(context["_invocation"].accepted) == {"stub"}
+    assert diagnostics["tree_cleanup_complete"] is True
+
+
+@pytest.mark.parametrize("failure", ["terminate", "query", "active", "close"])
+def test_windows_job_cleanup_never_reports_success_without_membership_zero(monkeypatch, failure):
+    calls = []
+
+    def terminate(*_):
+        calls.append("terminate")
+        return failure != "terminate"
+
+    def query(_handle, _kind, row, *_):
+        calls.append("query")
+        row.active = 1 if failure == "active" else 0
+        return failure != "query"
+
+    def close(*_):
+        calls.append("close")
+        return failure != "close"
+
+    job = wrapper.WindowsJob.__new__(wrapper.WindowsJob)
+    job.handle = 123  # Fake handle only; no Windows API runs on Linux.
+    job.api = SimpleNamespace(TerminateJobObject=terminate, QueryInformationJobObject=query,
+                              CloseHandle=close)
+    job.ctypes = SimpleNamespace(byref=lambda value: value, sizeof=lambda _: 48)
+    job.accounting = lambda: SimpleNamespace(active=None)
+    clock = iter(range(0, 20, 2))
+    monkeypatch.setattr(wrapper.time, "monotonic", lambda: next(clock))
+    monkeypatch.setattr(wrapper.time, "sleep", lambda _: None)
+    with pytest.raises(gate.PreparationError, match="JOB_TERMINATE|JOB_QUERY|TREE_CLEANUP_INCOMPLETE"):
+        job.close()
+    assert calls[-1] == "close" and job.handle is None
+
+
+@pytest.mark.parametrize("assignment_succeeds", [True, False])
+def test_windows_launcher_cannot_start_tool_before_job_assignment(monkeypatch, assignment_succeeds):
+    calls = []
+
+    class Job:
+        def assign(self, _):
+            calls.append("assign")
+            wrapper.require(assignment_succeeds, "JOB_ASSIGN")
+
+        def close(self):
+            calls.append("close_job")
+
+    class Process:
+        pid = os.getpid()
+        stdin = SimpleNamespace(write=lambda _: calls.append("ack"), close=lambda: None)
+        poll = lambda _: None  # noqa: E731
+        kill = lambda _: calls.append("kill_launcher")  # noqa: E731
+        wait = lambda _, **__: calls.append("reap_launcher")  # noqa: E731
+
+    monkeypatch.setattr(wrapper, "os", SimpleNamespace(name="nt"))
+    monkeypatch.setattr(wrapper, "WindowsJob", Job)
+    monkeypatch.setattr(wrapper.subprocess, "Popen", lambda *_, **__: Process())
+    if assignment_succeeds:
+        owner = wrapper.OwnedCommand(["inert-tool"], Path.cwd(), {}, None)
+        assert calls == ["assign", "ack"]
+        owner.close()
+    else:
+        with pytest.raises(gate.PreparationError, match="JOB_ASSIGN"):
+            wrapper.OwnedCommand(["inert-tool"], Path.cwd(), {}, None)
+        assert "ack" not in calls
+    assert calls[-3:] == ["close_job", "kill_launcher", "reap_launcher"]

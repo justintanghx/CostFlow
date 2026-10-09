@@ -1,0 +1,37 @@
+{
+  "actions_requested": false,
+  "base_commit": "23fc2680c0c561812117364f7cf83f78be159b33",
+  "checks": {
+    "ast": {
+      "exit_code": 0,
+      "log_sha256": "2fefbd59060c82ae299e9a42d8dbbef466167a2f71dd66288818e5111ab493e2"
+    },
+    "focused-gate": {
+      "exit_code": 0,
+      "log_sha256": "952607c508629748af3c4b0166e7756bdfea5f2b080b90fa221be906f86e7088"
+    },
+    "ruff": {
+      "exit_code": 0,
+      "log_sha256": "82b3e6a6c090a57601d22943bd23fca9218d1031dbe5a7b754092f9a156b4f18"
+    }
+  },
+  "focused_passes": 133,
+  "full_product_gate_run": false,
+  "native_windows_job_rehearsal": false,
+  "pending": [
+    "native Windows job inheritance and member-zero cleanup rehearsal",
+    "real locked vpk callback and timeout rehearsal",
+    "PowerShell/native signature qualification",
+    "Full Setup signing/build/installation qualification"
+  ],
+  "permissions_changed": false,
+  "powershell_parsed_or_executed": false,
+  "real_linux_inert_process_tests": true,
+  "release_qualified": false,
+  "retained_packer_cases": 83,
+  "scope": "Two review findings; no product/domain changes or old producer/rebinding test rerun.",
+  "signing_performed": false,
+  "windows_job_api_test_doubles": true,
+  "workflow_enabled": false,
+  "wrapper_cases": 50
+}

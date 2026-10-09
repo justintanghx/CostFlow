@@ -1,0 +1,2 @@
+# Preserve literal unified-diff context markers (a blank context line is one space).
+repair.patch -text whitespace=-blank-at-eol

@@ -515,22 +515,34 @@ def child_environment(environ) -> dict:
 
 
 def command(args: list[str], cwd: Path, env: dict, logs: Path, label: str,
-            diagnostics: dict | None = None, *, timeout_seconds: int = 120) -> str:
+            diagnostics: dict | None = None, *, timeout_seconds: int = 120,
+            wrapper_context: dict | None = None) -> str:
     log = logs / (label + ".txt")
     with log.open("xb") as stream:
         try:
-            completed = subprocess.run(args, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=stream,
-                stderr=subprocess.STDOUT, timeout=timeout_seconds, check=False)
+            if wrapper_context is None:
+                completed = subprocess.run(args, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=stream,
+                    stderr=subprocess.STDOUT, timeout=timeout_seconds, check=False)
+                code = completed.returncode
+            else:
+                from scripts.cloud_wrapper_checkpoint import owned_command
+                cleanup = {}
+                try:
+                    code = owned_command(args, cwd, env, stream, timeout_seconds,
+                                         wrapper_context, cleanup)
+                finally:
+                    if diagnostics is not None:
+                        diagnostics["owned_process_cleanup"] = cleanup
         except subprocess.TimeoutExpired:
             if diagnostics is not None:
                 diagnostics.setdefault("commands", {})[label] = {"exit_code": None, "timed_out": True,
                     "timeout_seconds": timeout_seconds}
             raise
     if diagnostics is not None:
-        diagnostics.setdefault("commands", {})[label] = {"exit_code": completed.returncode,
+        diagnostics.setdefault("commands", {})[label] = {"exit_code": code,
                                                          "log_bytes": log.stat().st_size}
     signing._require(log.stat().st_size <= 1048576, "Tool command log cap exceeded", "FIXTURE_COMMAND_LOG_CAP")
-    signing._require(completed.returncode == 0, "Tool command failed", "FIXTURE_COMMAND_EXIT_REJECTED")
+    signing._require(code == 0, "Tool command failed", "FIXTURE_COMMAND_EXIT_REJECTED")
     return log.read_text(encoding="utf-8", errors="replace")
 
 
@@ -773,7 +785,8 @@ def pack_verified_payload(payload: Path, version: str, output: Path,
              "--packDir", str(payload), "--mainExe", "CostFlow.exe", "--runtime", "win-x64",
              "--outputDir", str(packages), "--packTitle", "CostFlow",
              "--packAuthors", "CostFlow Internal", "--skipVeloAppCheck", "--noDefaultExclude", *wrapper_args],
-            output, env, logs, "pack", diagnostics, timeout_seconds=remaining(240))
+            output, env, logs, "pack", diagnostics, timeout_seconds=remaining(240),
+            **({"wrapper_context": wrapper} if wrapper is not None else {}))
     signing._require(signing.inventory_rows(payload) == before,
                      "Packing changed signed payload", "PAYLOAD_PACK_MUTATED_INPUT")
     package_inventory = signing.inventory_rows(packages)

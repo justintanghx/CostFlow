@@ -1,0 +1,79 @@
+{
+  "aggregate_definition": "SHA256 of sorted UTF-8 lines: sha256 + two spaces + repo path + LF; manifest excludes itself.",
+  "base_commit": "23fc2680c0c561812117364f7cf83f78be159b33",
+  "content_source_sha256": "ca70154c69541308f2430c416f7d25b215cf6e9232dc343ff25022692b6c75de",
+  "files": [
+    {
+      "bytes": 129,
+      "git_blob_sha1": "3a02562879c304522c9b4144db0a7962ba809674",
+      "path": "docs/signing-owner-approval/wrapper-checkpoint-20261009/review-repair-20261009/.gitattributes",
+      "sha256": "f5619c1d29fb826f8e9704c0c8fc0aed02b9166dfa5630b50cb983d943d978ec"
+    },
+    {
+      "bytes": 5565,
+      "git_blob_sha1": "f78d0d357b2a4bb92a3bc43ec33731a6365ccf93",
+      "path": "docs/signing-owner-approval/wrapper-checkpoint-20261009/review-repair-20261009/README.md",
+      "sha256": "026c5595459b806314f1283cf6637daf5bcc5de43b2c7584f094baae76b15ace"
+    },
+    {
+      "bytes": 76,
+      "git_blob_sha1": "9e1326cc9c3f7672fefeb48ce9d3d12477f48c23",
+      "path": "docs/signing-owner-approval/wrapper-checkpoint-20261009/review-repair-20261009/ast.log",
+      "sha256": "2fefbd59060c82ae299e9a42d8dbbef466167a2f71dd66288818e5111ab493e2"
+    },
+    {
+      "bytes": 180,
+      "git_blob_sha1": "18338c3dca1ec73a1f6d4e343cc295c3cff1ff32",
+      "path": "docs/signing-owner-approval/wrapper-checkpoint-20261009/review-repair-20261009/focused-gate.log",
+      "sha256": "952607c508629748af3c4b0166e7756bdfea5f2b080b90fa221be906f86e7088"
+    },
+    {
+      "bytes": 21407,
+      "git_blob_sha1": "80f2fd9d0c0a2e25b778fdd6b3988ff6245b76ef",
+      "path": "docs/signing-owner-approval/wrapper-checkpoint-20261009/review-repair-20261009/focused-gate.xml",
+      "sha256": "edfac8c285a09e69ef0a4c4f92d4d0f2fd4ed40bfa3b752ca5f7563a37e0158d"
+    },
+    {
+      "bytes": 43199,
+      "git_blob_sha1": "4581b147e684b2dae3638c9d9788dbeaa21e0b17",
+      "path": "docs/signing-owner-approval/wrapper-checkpoint-20261009/review-repair-20261009/repair.patch",
+      "sha256": "7c4d3c1fc1282a412d00b06290488f3c3e27634de1fbaaddb0e3a3640cebc788"
+    },
+    {
+      "bytes": 19,
+      "git_blob_sha1": "1f5f344d054fae10f39140fb7199c99321d9190a",
+      "path": "docs/signing-owner-approval/wrapper-checkpoint-20261009/review-repair-20261009/ruff.log",
+      "sha256": "82b3e6a6c090a57601d22943bd23fca9218d1031dbe5a7b754092f9a156b4f18"
+    },
+    {
+      "bytes": 1260,
+      "git_blob_sha1": "d5ef35b12b50e40a3ed36cbdf59c000b8982538f",
+      "path": "docs/signing-owner-approval/wrapper-checkpoint-20261009/review-repair-20261009/validation.json",
+      "sha256": "a6b04308dbdb99dc318256cd23972dd7bf290bb95d64c6fe458e156a3423e6d4"
+    },
+    {
+      "bytes": 7920,
+      "git_blob_sha1": "5227a132c73afdc08436f7cae99e57b4ba1e2a55",
+      "path": "scripts/Verify-CostFlowWrapperSignature.ps1",
+      "sha256": "fc99611cb7d93a17a836cb41519eaf9e3ffabe851412d7686210c29c20367828"
+    },
+    {
+      "bytes": 62366,
+      "git_blob_sha1": "8462a3765260a1f81c108e1703b7cc0a04c06b37",
+      "path": "scripts/cloud_velopack_fixture.py",
+      "sha256": "6095ec6f847a2cb712723197ccce23d9ce13131f2b6d8f634efb30b9d5dbf22c"
+    },
+    {
+      "bytes": 35567,
+      "git_blob_sha1": "63d74fdd049ee60ceb21b8e505d7e62e282dcae7",
+      "path": "scripts/cloud_wrapper_checkpoint.py",
+      "sha256": "1f4de25b339a0dfded5d33b88c9aee20ac5a773b9193eb826a6085d1867bd4eb"
+    },
+    {
+      "bytes": 34360,
+      "git_blob_sha1": "730d8b3de65176627b95d0f66be1f322c02405d7",
+      "path": "tests/test_cloud_wrapper_checkpoint.py",
+      "sha256": "b6f3aa2d77778ba1843a6eac72ad215e68bc972eed18f39e295ff0c0bbbec5f2"
+    }
+  ]
+}

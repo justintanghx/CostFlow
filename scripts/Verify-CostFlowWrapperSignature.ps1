@@ -4,6 +4,11 @@
 # this is a new independent verifier, not an edit to its EXE-only adapter.
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
+function Remaining([double]$Cap) {
+    $left = [double]$request.deadline - ([Diagnostics.Stopwatch]::GetTimestamp() / [double][Diagnostics.Stopwatch]::Frequency)
+    if ([double]::IsNaN($left) -or [double]::IsInfinity($left) -or $left -le 0) { throw 'deadline' }
+    return [Math]::Min($Cap, $left)
+}
 function Hash-Bytes([byte[]]$Bytes) {
     $hash = [Security.Cryptography.SHA256]::Create()
     try { return ([BitConverter]::ToString($hash.ComputeHash($Bytes))).Replace('-','').ToLowerInvariant() }
@@ -42,9 +47,10 @@ function Check-Chain($Certificate, [string]$Purpose, [DateTime]$At, $Signer) {
         $chain.ChainPolicy.RevocationFlag = 'ExcludeRoot'
         $chain.ChainPolicy.VerificationFlags = 'NoFlag'
         $chain.ChainPolicy.VerificationTime = $At
-        $chain.ChainPolicy.UrlRetrievalTimeout = [TimeSpan]::FromSeconds(15)
+        $chain.ChainPolicy.UrlRetrievalTimeout = [TimeSpan]::FromSeconds((Remaining 15))
         [void]$chain.ChainPolicy.ApplicationPolicy.Add([Security.Cryptography.Oid]::new($Purpose))
         if (-not $chain.Build($Certificate)) { throw 'native-chain' }
+        [void](Remaining 90)
         if ($Purpose -ceq '1.3.6.1.5.5.7.3.3') {
             $root = $chain.ChainElements[$chain.ChainElements.Count - 1].Certificate
             $constraints = @($root.Extensions | Where-Object {$_.Oid.Value -eq '2.5.29.19'})
@@ -58,6 +64,7 @@ try {
     if (-not $IsWindows) { throw 'windows' }
     Add-Type -AssemblyName System.Security.Cryptography.Pkcs
     $request = [Console]::In.ReadToEnd() | ConvertFrom-Json
+    [void](Remaining 90)
     if ($request.role -cnotin @('stub','setup','full_setup') -or
         (Get-Item -LiteralPath $request.file).Length -ne $request.bytes -or
         (Hash-File $request.file) -cne $request.sha256) { throw 'binding' }
@@ -72,11 +79,16 @@ try {
         if (-not $process.Start()) { throw 'start' }
         $stdout = $process.StandardOutput.ReadToEndAsync()
         $stderr = $process.StandardError.ReadToEndAsync()
-        if (-not $process.WaitForExit(30000)) { $process.Kill($true); throw 'timeout' }
+        if (-not $process.WaitForExit([int]([Math]::Floor((Remaining 30) * 1000)))) {
+            $process.Kill($true)
+            if (-not $process.WaitForExit(3000)) { throw 'cleanup-incomplete' }
+            throw 'timeout'
+        }
         if ($process.ExitCode -ne 0) { throw 'native-pe' }
         [void]$stdout.GetAwaiter().GetResult(); [void]$stderr.GetAwaiter().GetResult()
     } finally { $process.Dispose() }
     $signature = Get-AuthenticodeSignature -LiteralPath $request.file
+    [void](Remaining 90)
     if ($signature.Status -ne 'Valid') { throw 'authenticode' }
     Check-Leaf $signature.SignerCertificate $request.signer
     Check-Chain $signature.SignerCertificate '1.3.6.1.5.5.7.3.3' ([DateTime]::UtcNow) $request.signer
@@ -101,6 +113,7 @@ try {
     $eku = @($authority.Extensions | Where-Object {$_.Oid.Value -eq '2.5.29.37'})
     if ($eku.Count -ne 1 -or '1.3.6.1.5.5.7.3.8' -notin @($eku[0].EnhancedKeyUsages.Value)) { throw 'tsa-eku' }
     Check-Chain $authority '1.3.6.1.5.5.7.3.8' $at.UtcDateTime $request.signer
+    [void](Remaining 90)
     if ((Get-Item -LiteralPath $request.file).Length -ne $request.bytes -or
         (Hash-File $request.file) -cne $request.sha256) { throw 'changed' }
     @{verified=$true; role=$request.role; bytes=$request.bytes; sha256=$request.sha256;
