@@ -1,11 +1,130 @@
-# 云端开发交接 — 2026-10-04
+# 云端开发交接 — 当前入口 2026-10-09
+
+<a id="current-cloud-entry-20261009"></a>
+<a id="当前启动入口与独立验收边界"></a>
+
+## 当前入口：先验证 bootstrap，再选择冻结工作源码
+
+换电脑、AI 或云 agent 时，先读本节。协调 agent 自动取得并核验
+[canonical Start 全文](https://github.com/justintanghx/CostFlow/blob/6cdc60dd7c90bd8f7f88c8952d311102d6dd5f5a/docs/cloud-environment/task-start-95fda64d-20261005/Start.md)，
+在环境 Start-skill 注入不可观察时，把**完整文本**带入新任务 prompt 并执行其中完整协议。
+仓库链接本身不证明新任务收到了协议；不要求用户再次粘贴命令或向环境编辑器会话发送命令。
+这份协议是外置控制定义，不在本轮冻结源码树中；不要创建本地假副本或改用 latest HEAD。
+
+| 身份 | 固定值与用途 |
+| --- | --- |
+| canonical Start | commit `6cdc60dd7c90bd8f7f88c8952d311102d6dd5f5a`；path `docs/cloud-environment/task-start-95fda64d-20261005/Start.md`；Git blob `cd6c093d5589406be41ea5fe3e9947305459dd81`；SHA-256 `f413b15c6c55f0fef7d8a074255917b8f857814234b0009d6d59490b9fb64b61` |
+| 稳定 bootstrap application | commit `95fda64de9e06ddd31be23edcf09319dee42740a`；tree `b95947a2c40e6131159b4c882e0fb7982ac72009`；干净 detached `/workspace/CostFlow-Recovery-task-95fda64d` |
+| bootstrap runtime | Python **3.13.7**；`/workspace/CostFlow-Recovery-venv-95fda64d/bin/python`；113 个当前 Linux 适用锁定依赖；pip check 通过；应用 venv 无可选 Tencent SDK |
+| 外置 helper | [固定定义](https://github.com/justintanghx/CostFlow/blob/ce15e7364e4fd615b47489dc493a2904af02d3f9/scripts/cloud_environment_bootstrap.py)：commit `ce15e7364e4fd615b47489dc493a2904af02d3f9`，tree `88ca2d9e34e58d925407146f7457c4a6c685a3ce`；SHA-256 `b824b9f5a67e688dff2fce663e396f250dddeb7c3c1ea67916583f10bc5b5b1d`；执行位置 `/workspace/CostFlow-Recovery-bootstrap-b824b9f5a67e.py` |
+| 固定 Install | [Install.sh](https://github.com/justintanghx/CostFlow/blob/74ba3e166dfc19c18bacaf181fc160ddd8bbb912/docs/cloud-environment/validated-95fda64d-20261005/Install.sh)：commit `74ba3e166dfc19c18bacaf181fc160ddd8bbb912`；SHA-256 `14b74e11dc39b66305f2563fef3159d27b3d92fc67bbf5e2a4b4943aa1ac42e6` |
+| 本轮独立冻结工作 source | commit `55abd62e85d675549648f01aad04a0bc2ac9d93f`；tree `084ac7ee8ef8eddd4e558c0fbfa6454fe8507334`；本轮 docs-only 分支 `prep/cloud-handoff-refresh-20261009` |
+
+上述 Start/blob/SHA、Install SHA、helper tree/SHA 和工作 source/tree 已在本轮通过实际
+Git 对象读取核对。bootstrap 是稳定的启动基线，**工作 source 是独立冻结候选**，
+不是 bootstrap HEAD，也不自动继承历史候选、main、Windows 或生产资格。
+本轮文档提交会形成自己的新 commit/tree；`55abd62… / 084ac7…` 始终指修改前工作基线。
+
+### 自动启动的执行与报告
+
+canonical Start 先记录三条专用路径的 as-found 状态：checkout、venv、helper 均不存在时，
+本任务明确授权唯一一次固定 Install；三条路径全部存在时仅严格 verify，不安装。
+部分存在、symlink、dirty、错误 source/helper/运行时均拒绝，原状和失败保留。
+失败停止后续依赖工作；不重试、不 reset/覆盖/修依赖，不回退 e7/2c 或移动分支 HEAD，
+也不为访问失败改变网络、凭据或权限。
+
+只有 exit 0、helper 的 `status: passed` 和 doctor 成功同时满足，才继续工作。
+verify 绑定实际 cwd、干净 detached commit/tree、七项依赖输入/锁、解释器和 venv 身份、
+113 个适用锁定依赖、pip check 与 Tencent SDK 隔离。不要执行 application checkout
+中的历史 `scripts/cloud_environment_bootstrap.py`；只执行上表 SHA 验证后的外置 helper。
+
+本 docs-only 任务实测三条路径均不存在，唯一一次初始化及严格 verify/doctor 返回 0，
+因此记为 **`initialized_in_task`**。完整有效状态的后续验证才记为 `verified_existing`。
+两种结果都只证明任务内准备/身份核验；都不证明平台自动执行 Install、注入 Start、
+继承已发布文件系统、更新可复用环境或完成产品验收。
+
+### 已保存环境与历史定义
+
+协调任务交接记录的已发布保存环境为 **CostFlow-Recovery**：
+
+- config：`3115a433-67bd-4254-b7a9-a301c3e96374~asenvcfg_00391ccd87988191be40374d87d01166`
+- version：`263744a6-11b3-41aa-a0d1-90e9ac171c77~cecfgver_6ac59dd48c8881a091d7e8c3c716190c`
+
+本 docs-only 任务没有读取平台当前配置或发布环境；上述保存身份来自协调交接，
+**平台自动 Install/Start 行为仍未验证**。保存 config/version、Git 定义保存、任务内初始化
+和新任务 as-found 继承是四种独立证据，不能相互替代。
+
+[95fda Install/Start 原始归档](https://github.com/justintanghx/CostFlow/blob/74ba3e166dfc19c18bacaf181fc160ddd8bbb912/docs/cloud-environment/validated-95fda64d-20261005/README.md)
+及其 `settings-pair.json` 的 `candidate_not_published` 描述该归档当时的准备状态，
+原 Start SHA 为 `6fbe0bee…`，并非上表扩展任务协议的 SHA；不能把它改写为当时已发布。
+仓库内 [2c 环境候选 JSON](cloud_environment_installation_settings.candidate.json) 仍为
+`owner_review_only_not_installed`；[2c 候选叙述](CLOUD_FULL_PLAN_STATUS.md#bootstrap-repin-and-migration-candidate--2026-10-02)
+和下文 e7 材料均是历史，不是当前启动配置。本轮原样保留这些定义和失败记录。
+
+### 无 secret 的恢复与工作 source 选择
+
+GitHub 保存应用源码、锁、外置 helper/Install/Start 的可核定义，云环境保存 config/version
+及已发布准备状态。私密凭据继续在既有 owner 管理的 Secrets/凭据存储中；浏览器凭据、
+profile 和 Windows DPAPI 留在原桌面安全边界。Git、文档、Library 证据和任务日志不保存真实
+密钥、token、DSN、私有配置或生产备份字节。公开定义不能重建这些私密材料。
+
+协调 agent 在已有授权 Git/package 访问下完成以下步骤，不依赖用户手动粘贴启动命令：
+
+1. 从固定 commit/path 读取 canonical Start，核对 Git blob 和 SHA-256，把完整协议传给
+   新任务；如环境也提供 Start，核对实际注入内容，不能仅凭环境名称推定一致。
+2. 按协议记录 as-found 并运行唯一初始化或 verify。保留 stage/error 和退出码；权限或
+   访问不足就停在原始失败，不扩大权限。完整 preflight 通过后才进入所选工作 source。
+3. 在 bootstrap 之外的新路径建立独立仓库/工作树。先 fetch 明确的源码 commit，核对
+   `commit^{tree}` 等于任务指定 tree，再 `git worktree add -b <任务分支> <新路径> <commit>`。
+   记录 cwd/root/branch/HEAD/tree/dirty；本轮为 `55abd62… / 084ac7…`，路径
+   `/workspace/CostFlow-cloud-handoff-refresh-20261009`。bootstrap 保持干净 detached 不作开发编辑。
+4. 以后选择其他 source 时，新任务必须明确给出完整 commit **和** tree，并单独核对。
+   分支仅供发现和保存，不能默默跟随 latest HEAD；保存新 docs 提交也不改变 bootstrap pin。
+   本轮核得 source 与 bootstrap 的七项依赖输入/锁及 manifest 字节相同，但运行时功能、
+   系统库和完整 gate 仍需对应 source 的证据。[Linux runtime 准备](CLOUD_TEST_RUNTIME.md)
+   是独立测试能力，不能冒充保存环境自动配置或稳定 bootstrap 全功能通过。
+5. 按改动层选择必要检查，把完成工作普通非 force、带预期旧 SHA 检查地保存到任务分支，
+   再回读远端 commit/tree/文件；保留 diff、检查结果和 Library 代码证据。旧任务/partial
+   目录保留，不原地迁移。仅文档交接不启动 Actions、完整 pytest、镜像下载或生产操作。
+
+| 锁的位置（固定 bootstrap source 下） | SHA-256 |
+| --- | --- |
+| [requirements/cloud-locks.json](https://github.com/justintanghx/CostFlow/blob/95fda64de9e06ddd31be23edcf09319dee42740a/requirements/cloud-locks.json) | `0cdf6ccf7022ca3345ab4d28c58c3aac7596ae4ec41f69bfc7c65c3523475f01` |
+| [requirements/cloud-build.lock](https://github.com/justintanghx/CostFlow/blob/95fda64de9e06ddd31be23edcf09319dee42740a/requirements/cloud-build.lock) | `bf8824b83da90e76b9bd4854d756d08ba3e85f934ffe13ca9ae529e83d500002` |
+| [requirements/cloud-dev.lock](https://github.com/justintanghx/CostFlow/blob/95fda64de9e06ddd31be23edcf09319dee42740a/requirements/cloud-dev.lock) | `f9b3e560dcd1f62a1ddde8c8f61447a1dd33944b3c9725b8a3e249fa19163477` |
+
+### 当前验收状态与待证明事项
+
+协调任务已核 Linux 分项：PG9 在 runtime3301；41 个 ABI 分项及 21 个增量分项；
+合并 109 项在 `55abd62e85d675549648f01aad04a0bc2ac9d93f` 真实通过，6.43 秒。
+这些是协调交接的源绑定结果，本 docs-only 任务不重复测试，未取得其原始 JUnit 的独立回读。
+[runtime 文档](CLOUD_TEST_RUNTIME.md) 中 October8/早期 October9 的缺库、下载、权限和
+source closure 失败仍属各自检查点；后续分项结果不抹去原始失败，也不扩大资格。
+
+| 迁移/开发验收项 | 当前状态 | 仍需真实证据 |
+| --- | --- | --- |
+| 固定 Git 定义与本任务 bootstrap | 本任务核对并初始化通过，范围仅 source/runtime | 后续任务仍须原样记录 as-found 和严格检查 |
+| 已发布环境自动 Install/Start、Start 注入与文件继承 | **未验证** | 新任务在任何修复前观察 config/version、实际注入内容、三条路径和运行报告，区分自动行为与显式任务初始化 |
+| 换电脑/AI 后继续指定工作 source | **完整迁移验收未验证** | 新环境实际取到指定 commit/tree，完成所需运行时与本层检查、保存分支并回读；不依赖旧会话或未提交目录 |
+| Linux 当前分项 | 协调交接分项通过；本任务未复跑 | 分项不等于 retained full Gate、完整 native chain 或完整 CI |
+| 当前候选真实 Windows/完整 CI | **未验证** | 同一冻结源码的完整平台覆盖、真实 DPAPI/GUI/安装升级与完整 CI 原始结果；历史 Windows 结果不继承 |
+| 生产备份/恢复/迁移/部署/回滚 | **未验证** | [既有 owner 恢复页](../deployment/server-reference/OWNER_RECOVERY_SETUP.md) 中真实私有输入、覆盖、独立 oracle 和实际终点；本任务不执行 |
+
+这套交接减少重新找定义和粘贴命令的工作，不承诺服务器、私密凭据、AI 上下文或整机秒迁移。
+本轮只改交接文档及必要 AGENTS 指向；CI 和 Linux 三节点 owner 的并行任务继续各自保存。
+不改执行脚本、锁、CI、生产 reference、凭据、环境发布、main、PR4 或 tags。
+
+## 历史交接 — 2026-10-04 至 2026-10-06（原始材料保留）
+
+以下“最新”“当前”“保持”和命令均属于所标历史批次，不代表 2026-10-09 的远端或启动身份。
+尤其旧分支 clone/setup 不是当前 Start，不得据此选择移动 HEAD 或重跑既有资格。
 
 2026-10-06 最新资格统一见[既有完整方案资格表](CLOUD_FULL_PLAN_STATUS.md#latest-qualification-native-ten-service-synthetic-chain)：
 native 十服务 synthetic run37412719979 已通过，原 summary/安全审计已归入既有目录，停止重跑。
 生产备份/恢复/迁移/部署/回滚仍待[现有 owner 恢复页](../deployment/server-reference/OWNER_RECOVERY_SETUP.md#read-only-recovery-inventory--2026-10-06)
 中的真实私有输入和实际执行终点。下列开发身份与历史批次不自动继承最新固定源码资格。
 
-## 当前启动入口与独立验收边界
+## 历史启动入口与独立验收边界 — 2026-10-04
 
 云端开发继续推进，不以签名待批为总开关。GitHub `main` 保持
 `1178b2ccca247d526ae3dd564d209f341b588ab3` / tree

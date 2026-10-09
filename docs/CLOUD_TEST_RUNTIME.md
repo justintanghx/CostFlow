@@ -1,5 +1,16 @@
 # Isolated Linux test runtime
 
+Current task startup uses the [cloud handoff](CLOUD_DEVELOPMENT_HANDOFF.md#current-cloud-entry-20261009),
+with stable 95fda bootstrap and a separately frozen work source. This runtime
+recipe and its dated failures do not configure or publish that environment.
+The coordinating task's 2026-10-09 readout records PG9 in runtime3301, 41 ABI and
+21 incremental checks, and the combined 109 passing on `55abd62e85d675549648f01aad04a0bc2ac9d93f`
+/ tree `084ac7ee8ef8eddd4e558c0fbfa6454fe8507334` in 6.43 s. This docs-only task
+does not rerun those checks or independently read their original JUnit.
+Earlier failed attempts below retain their original checkpoint status; the later
+scoped result does not qualify automatic Install/Start, Windows, full CI or
+production recovery. Those items remain unverified in the current handoff.
+
 This preparation recipe lives on `prep/cloud-test-runtime-20261008`, based on
 `96496fa5304f0b1f13c51e24d7580eb8d176d478`. It prepares ordinary-user software
 outside the checkout. It does not replace the published Recovery checkout,

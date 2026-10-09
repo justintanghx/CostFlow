@@ -1,5 +1,10 @@
 # Cloud-chain development status — 2026-10-06
 
+For **2026-10-09 task startup and migration**, use the
+[current cloud handoff](CLOUD_DEVELOPMENT_HANDOFF.md#current-cloud-entry-20261009).
+The e7/2c environment sections below preserve their dated evidence/candidate
+status; they are not the current 95fda bootstrap or canonical Start definition.
+
 ## Latest qualification: native ten-service synthetic chain
 
 [Run37412719979, attempt1](https://github.com/justintanghx/CostFlow/actions/runs/37412719979)
@@ -616,6 +621,13 @@ not alter secrets, network/owner settings, servers, main, PRs or Actions.
 
 ## Bootstrap repin and migration candidate — 2026-10-02
 
+**Historical review candidate.** The linked 2c settings remain unchanged and
+`owner_review_only_not_installed`. Current bootstrap/helper/Install/Start and
+saved environment identities are separately bound in the
+[current handoff](CLOUD_DEVELOPMENT_HANDOFF.md#current-cloud-entry-20261009);
+later publication or task initialization does not change what this candidate
+had proved at this checkpoint.
+
 Local-only branch `cloud/bootstrap-repin-candidate-20261002` starts from
 published `2c56322e67256647ccafb540c9e614921fdba4b3`, tree
 `cc3b9b1dcf2fbe2cf9c9df61159754c96d8e9130`. The actual published environment
@@ -625,7 +637,7 @@ that directory nor base `/workspace/CostFlow` is the new prepared source.
 Python 3.13.7, both application hash locks, their manifest and `cloud_dev.py`
 are byte-identical across those checkpoints; no dependency refresh is needed.
 
-[Review settings](cloud_environment_installation_settings.candidate.json) pin
+[Historical 2c review settings](cloud_environment_installation_settings.candidate.json) pin
 the application source to the published 2c commit/tree, with a new directory
 `/workspace/CostFlow-Recovery-task-2c56322e`, an exact detached checkout, and
 existing `/workspace/CostFlow-Recovery-venv/bin/python`. The branch name is only
