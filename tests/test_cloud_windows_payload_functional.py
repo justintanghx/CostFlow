@@ -358,6 +358,30 @@ def test_current_plan_never_reads_credentials_network_or_claims_ready(synthetic_
     assert "synthetic-sensitive" not in output.out + output.err
 
 
+@pytest.mark.parametrize("current", [False, True])
+def test_acquisition_plan_preserves_source_as_controller_alias(synthetic_intake, monkeypatch, capsys, current):
+    controller = {"commit": "d" * 40, "tree": "e" * 40}
+    monkeypatch.setattr(acquisition, "_source_check", lambda *args: None)
+    monkeypatch.setattr(acquisition, "HttpTransport", lambda: pytest.fail("Plan has no network"))
+    monkeypatch.setattr(acquisition, "_hosted_token", lambda *args: pytest.fail("Plan reads no token"))
+    if current:
+        path, _, _ = synthetic_intake(current=True)
+        application = json.loads(path.read_bytes())["binding"]["source"]
+        arguments = ["--current-source", "--expected-application-commit", application["commit"],
+            "--expected-application-tree", application["tree"],
+            "--expected-application-version", application["release_version"]]
+    else:
+        path = Path(qa.__file__).with_name("cloud_windows_payload_qa_binding.json")
+        application = json.loads(path.read_bytes())["source"]
+        arguments = ["--payload-qa"]
+    assert acquisition.main([*arguments, "--manifest", str(path), "--manifest-sha256", qa.digest(path),
+        "--source-commit", controller["commit"], "--source-tree", controller["tree"]]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["source"] == result["controller_source"] == controller
+    assert result["application_source"] == application
+    assert result["source"] != result["application_source"]
+
+
 def test_pack_manifest_lists_wrappers_separately_without_product_signing_claim():
     def row(name):
         return {"path": name, "bytes": 1, "sha256": "a" * 64}

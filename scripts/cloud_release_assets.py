@@ -972,7 +972,7 @@ def main(argv=None) -> int:
                 result = {"prepared": True, "network_executed": False, "signing_performed": False,
                           "execution_ready": False, "qualified": False, "release_qualified": False,
                           "native_trust_qualified": False, "consumer_qualified": False, "wrapper_signed": False,
-                          "required_host_repository": binding["repository"], "controller_source": source,
+                          "required_host_repository": binding["repository"], "source": source, "controller_source": source,
                           "application_source": binding["source"]}
             print(json.dumps(result, sort_keys=True))
             return 0
