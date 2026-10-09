@@ -38,7 +38,9 @@ The replacement integration test calls the real public `pack_verified_payload`
 and real policy/completion/Full Setup functions. It does not replace `finish`,
 policy loading, completion validation or the Full Setup implementation. Only
 external dotnet/vpk, compiler/extractor and native verification use explicit inert
-doubles. It pre-fixes the policy SHA, starts a genuinely new controller UUID,
+doubles. The retained fixture also supplies synthetic first-stage handoff
+authentication and a fixture-only Velopack tool lock; it proves no real producer
+authorization. It pre-fixes the policy SHA, starts a genuinely new controller UUID,
 completes one inner pack, selects the actual seal afterward and completes the
 outer pipeline with the unchanged policy SHA. Negative runs reject the previous
 seal, a previous native result under the current seal, and script replacement

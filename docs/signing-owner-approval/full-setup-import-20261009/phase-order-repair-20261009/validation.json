@@ -40,9 +40,12 @@
     "doubles_only": [
       "external dotnet/vpk/tool delivery",
       "ISCC/innoextract processes",
-      "native verification"
+      "native verification",
+      "retained synthetic first-stage handoff authentication",
+      "retained fixture-only Velopack lock validation"
     ],
-    "precreated_placeholder_execution_identity": false
+    "precreated_placeholder_execution_identity": false,
+    "real_producer_authorization_proved": false
   },
   "prior_gate": "48 checks retained as historical c7 evidence; full suites not rerun",
   "authority": {
