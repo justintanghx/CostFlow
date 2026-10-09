@@ -113,7 +113,8 @@ does not establish the complete signing or full cloud acceptance chain.
 ## Verification
 
 See `validation.json`, `focused-gate.xml`, `focused-gate.log`, `sourcehash.json`
-and `implementation.patch`. Tests use inert PE/ZIP/public-root bytes and explicit
+and `implementation.patch` (zero-context Git diff; use `git apply --unidiff-zero`).
+Tests use inert PE/ZIP/public-root bytes and explicit
 compiler/extractor/native doubles. Only public JSON stdin transport and timeout
 cleanup use real Linux Python subprocesses. No ISCC/extractor/native Windows,
 Setup, CA installation, key, secret, signing, Actions or publishing operation ran.

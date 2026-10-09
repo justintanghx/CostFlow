@@ -16,8 +16,8 @@
   },
   "sourcehash": "0dc2796cd74b70c91e1bdb6e8f26be45f9ee3a91cff8490dfc79722fd374567d",
   "implementation_patch": {
-    "bytes": 62050,
-    "sha256": "e06719aa2c13b37d1ecb453589d452465ba6c7d55c3d87ae96f15888764364b9",
+    "bytes": 56467,
+    "sha256": "c57c87bf4716d5ec6d4f8bad28d48829e18f6abc2884034d6cd3fbee9630bfde",
     "changed_paths": [
       "docs/signing-owner-approval/full-setup-import-20261009/checkpoint.disabled.json",
       "scripts/Verify-CostFlowWrapperSignature.ps1",
@@ -29,7 +29,9 @@
       "scripts/cloud_wrapper_checkpoint.py",
       "scripts/read_inno_payload.py",
       "tests/test_cloud_full_setup.py"
-    ]
+    ],
+    "format": "git binary full-index zero-context unified diff",
+    "apply_option": "--unidiff-zero"
   },
   "focused_tests": {
     "tests": "48",
@@ -106,5 +108,10 @@
     "progress_append": "docs/CLOUD_FULL_PLAN_STATUS.md",
     "gen_docs_required": false,
     "reason": "scripts/tests preparation only; no costflow domain changes"
+  },
+  "review_packet_checks": {
+    "initial_packet": "two .log evidence files ignored by repository rule; embedded context blank lines flagged by git diff --check",
+    "repair": "force-add only those two generated non-secret logs; regenerate exact source patch with zero context; reverse check using --unidiff-zero passed; code and tests unchanged",
+    "no_source_or_test_rerun_needed": true
   }
 }
