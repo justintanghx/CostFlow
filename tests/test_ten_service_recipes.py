@@ -2,6 +2,7 @@
 import hashlib
 import json
 import re
+import shlex
 import shutil
 import subprocess
 import time
@@ -155,6 +156,30 @@ def candidate_recipe(service="business_api"):
     lock = json.loads((directory / "build-lock.json").read_bytes())
     return ((directory / "Dockerfile").read_text(), "python@" + lock["base_image"]["digest"],
             lock, (directory / "base-image.manifest.json").read_bytes())
+
+
+@pytest.mark.parametrize("service", ["business_api", "admin_service", "ai_gateway"])
+def test_isolated_shipping_pip_parses_explicit_bounds_despite_environment(monkeypatch, service):
+    from pip._internal.commands import create_command
+
+    raw, base, lock, manifest = candidate_recipe(service)
+    output = controller.recipe(raw, base, "a" * 32, base_lock=lock, base_manifest=manifest)
+    install = next(line.strip()[3:] for line in output.splitlines()
+                   if line.strip().startswith("&& python -m pip "))
+    argv = shlex.split(install)
+    assert argv[:5] == ["python", "-m", "pip", "--isolated", "install"]
+    if service == "admin_service":
+        index = next(line.split("=", 1)[1] for line in raw.splitlines()
+                     if line.startswith("ARG PIP_INDEX_URL="))
+        argv = [index if value == "${PIP_INDEX_URL}" else value for value in argv]
+    monkeypatch.setenv("PIP_RETRIES", "37")
+    monkeypatch.setenv("PIP_DEFAULT_TIMEOUT", "91")
+    monkeypatch.setenv("PIP_DISABLE_PIP_VERSION_CHECK", "0")
+    options, arguments = create_command("install", isolated=True).parse_args(argv[5:])
+    assert arguments == [] and options.retries == 0 and options.timeout == 15
+    assert options.disable_pip_version_check and options.require_hashes
+    assert options.index_url == "https://pypi.org/simple"
+    assert options.format_control.only_binary == {":all:"}
 
 
 @pytest.mark.parametrize("service", ["business_api", "admin_service", "ai_gateway"])

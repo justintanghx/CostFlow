@@ -71,7 +71,11 @@ dynamic build arguments below.
 Dockerfiles copy their declared inputs, lock and manifest into the existing
 dependency layer. The first command rejects input/lock byte drift. pip then
 uses `--isolated`, `--require-hashes` and `--only-binary=:all:` against
-`https://pypi.org/simple`. Binary-only installation refuses a missing wheel
+`https://pypi.org/simple`. Connection retries, socket timeout and pip version
+checks use explicit `--retries 0 --timeout 15 --disable-pip-version-check`;
+`--isolated` ignores the adapter's equivalent environment configuration
+([pip's option contract](https://pip.pypa.io/en/stable/cli/pip/#cmdoption-isolated)).
+Binary-only installation refuses a missing wheel
 instead of silently introducing an unlocked source build/backend. pip itself
 comes from the immutable base; no floating pip upgrade is added. Admin
 retains its existing public-index build argument and default. There is no

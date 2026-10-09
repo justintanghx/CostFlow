@@ -5,7 +5,7 @@ COPY requirements.txt requirements.lock build-lock.json ./
 # Build-time approved public index only; never put credentials in build args.
 ARG PIP_INDEX_URL=https://pypi.org/simple
 RUN python -c "import hashlib,json,pathlib,sys; m=json.loads(pathlib.Path('build-lock.json').read_text()); sys.exit(0 if all(hashlib.sha256(pathlib.Path(n).read_bytes()).hexdigest()==h for n,h in m['sha256'].items()) else 'Dependency input/lock drift')" \
-    && python -m pip --isolated install --no-cache-dir --require-hashes --only-binary=:all: --index-url ${PIP_INDEX_URL} -r requirements.lock
+    && python -m pip --isolated install --retries 0 --timeout 15 --disable-pip-version-check --no-cache-dir --require-hashes --only-binary=:all: --index-url ${PIP_INDEX_URL} -r requirements.lock
 
 # Source identity must not invalidate the unchanged dependency layer.
 ARG COSTFLOW_SOURCE_COMMIT=""
