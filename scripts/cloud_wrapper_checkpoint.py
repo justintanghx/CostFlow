@@ -127,9 +127,36 @@ class Invocation:
                 write_json(directory / (role + ".accepted.json"), {"invocation": self.id})
 
 
+def publish_json(pending, path):
+    """Atomic same-directory rename, refusing every existing destination."""
+    if os.name == "nt":
+        # Windows rename refuses an existing destination; never use replace.
+        os.rename(pending, path)
+    else:
+        import ctypes
+
+        require(sys.platform == "linux", "ATOMIC_PUBLISH_UNSUPPORTED")
+        rename = ctypes.CDLL(None, use_errno=True).renameat2
+        rename.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p,
+                           ctypes.c_uint]
+        rename.restype = ctypes.c_int
+        # AT_FDCWD, RENAME_NOREPLACE. No link/unlink window with st_nlink=2.
+        if rename(-100, os.fsencode(pending), -100, os.fsencode(path), 1) != 0:
+            error = ctypes.get_errno()
+            raise OSError(error, os.strerror(error), str(path))
+
+
 def write_json(path, value):
-    with path.open("x", encoding="utf-8") as stream:
-        json.dump(value, stream, sort_keys=True)
+    fd, name = tempfile.mkstemp(prefix="." + path.name + ".", suffix=".pending", dir=path.parent)
+    pending = Path(name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            json.dump(value, stream, sort_keys=True)
+            stream.flush()
+            os.fsync(stream.fileno())
+        publish_json(pending, path)
+    finally:
+        pending.unlink(missing_ok=True)
 
 
 def invocation(context):

@@ -10,7 +10,10 @@ import subprocess
 import sys
 import time
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from pathlib import Path
+from threading import Event
 from types import SimpleNamespace
 
 import pytest
@@ -817,3 +820,146 @@ def test_windows_launcher_cannot_start_tool_before_job_assignment(monkeypatch, a
             wrapper.OwnedCommand(["inert-tool"], Path.cwd(), {}, None)
         assert "ack" not in calls
     assert calls[-3:] == ["close_job", "kill_launcher", "reap_launcher"]
+
+
+@pytest.fixture
+def paused_json(monkeypatch):
+    @contextmanager
+    def pause(path, value):
+        reached, release = Event(), Event()
+        dump = wrapper.json.dump
+
+        def slow_dump(other, stream, **kwargs):
+            if other != value:
+                return dump(other, stream, **kwargs)
+            raw = json.dumps(other, **kwargs)
+            stream.write(raw[:1])
+            stream.flush()
+            reached.set()
+            assert release.wait(2), "paused test writer was not released"
+            stream.write(raw[1:])
+
+        with monkeypatch.context() as patch, ThreadPoolExecutor(max_workers=1) as pool:
+            patch.setattr(wrapper.json, "dump", slow_dump)
+            future = pool.submit(wrapper.write_json, path, value)
+            try:
+                assert reached.wait(2), "writer did not reach partial JSON"
+                yield future, release
+            finally:
+                release.set()
+    return pause
+
+
+@pytest.mark.parametrize("phase", ["ready", "start", "done", "accepted"])
+def test_handshake_json_first_visibility_is_complete_and_single_link(
+    tmp_path, monkeypatch, paused_json, phase
+):
+    path = tmp_path / ("stub." + phase + ".json")
+    value = {"invocation": "current invocation", "phase": phase}
+    observed = []
+    publish = wrapper.publish_json
+
+    def read_at_publication(pending, target):
+        publish(pending, target)
+        # Read synchronously at the publication boundary, before write_json
+        # returns or removes its pending pathname.
+        observed.append(gate._json(target, gate._sha256(target)))
+        assert target.stat().st_nlink == 1
+
+    monkeypatch.setattr(wrapper, "publish_json", read_at_publication)
+    with paused_json(path, value) as (future, release):
+        assert not path.exists()
+        pending, = tmp_path.glob("*.pending")
+        assert pending.read_text() == "{"
+        release.set()
+        future.result(timeout=2)
+    assert observed == [value]
+    assert not list(tmp_path.glob("*.pending"))
+
+
+@pytest.mark.parametrize("phase", ["ready", "done"])
+def test_controller_poll_waits_for_complete_child_handshake(prepared, paused_json, phase):
+    context = prepared["context"]
+    state = context["_invocation"]
+    directory = Path(context["output"]) / "wrapper-events"
+    birth = {"pid": os.getpid()}
+    owner = SimpleNamespace(callback_identity=lambda *_: birth)
+    value = {"invocation": state.id, "role": "stub", **birth}
+    if phase == "ready":
+        value["config_sha256"] = state.config_sha
+    else:
+        state.started["stub"] = birth
+        event_path = directory / "stub.json"
+        wrapper.write_json(event_path, {"inert_test": True})
+        value["event_sha256"] = gate._sha256(event_path)
+    path = directory / ("stub." + phase + ".json")
+    with paused_json(path, value) as (future, release):
+        state.poll(context, owner)  # Partial JSON is still unpublished.
+        assert not state.accepted and not (directory / "stub.accepted.json").exists()
+        if phase == "ready":
+            assert not state.started
+        release.set()
+        future.result(timeout=2)
+    state.poll(context, owner)
+    assert "stub" in (state.started if phase == "ready" else state.accepted)
+
+
+@pytest.mark.parametrize("phase", ["ready", "done"])
+def test_callback_barrier_waits_for_complete_controller_reply(prepared, paused_json, phase):
+    context = {**prepared["context"], "deadline": time.monotonic() + 1}
+    directory = Path(context["output"]) / "wrapper-events"
+    reply = directory / ("stub.start.json" if phase == "ready" else "stub.accepted.json")
+    value = {"invocation": context["invocation"]}
+    with paused_json(reply, value) as (writer, release), ThreadPoolExecutor(max_workers=1) as pool:
+        reader = pool.submit(wrapper.barrier, context, "stub", phase, {})
+        # Observe the real reader's wait, without relying on scheduling sleeps.
+        request = directory / ("stub." + phase + ".json")
+        until = time.monotonic() + 1
+        while not request.exists() and time.monotonic() < until:
+            time.sleep(0.001)
+        assert request.exists() and not reply.exists() and not reader.done()
+        release.set()
+        writer.result(timeout=2)
+        assert reader.result(timeout=2) == value
+
+
+@pytest.mark.parametrize("kind", ["file", "symlink"])
+def test_atomic_publication_refuses_destination_created_while_writer_is_paused(
+    tmp_path, paused_json, kind
+):
+    path = tmp_path / "stub.ready.json"
+    hostile = b'{"invocation":"another invocation"}'
+    with paused_json(path, {"invocation": "current invocation"}) as (future, release):
+        if kind == "file":
+            path.write_bytes(hostile)
+        else:
+            victim = tmp_path / "existing.json"
+            victim.write_bytes(hostile)
+            path.symlink_to(victim)
+        release.set()
+        with pytest.raises(FileExistsError):
+            future.result(timeout=2)
+    assert path.read_bytes() == hostile
+    assert not list(tmp_path.glob("*.pending"))
+
+
+def test_unpublished_reply_wait_remains_bounded_by_shared_deadline(prepared, paused_json):
+    context = {**prepared["context"], "deadline": time.monotonic() + 0.05}
+    reply = Path(context["output"]) / "wrapper-events/stub.start.json"
+    with paused_json(reply, {"invocation": context["invocation"]}) as (future, release):
+        with pytest.raises(gate.PreparationError, match="DEADLINE"):
+            wrapper.barrier(context, "stub", "ready", {})
+        assert not reply.exists()
+        release.set()
+        future.result(timeout=2)
+    assert not context["_invocation"].accepted
+
+
+@pytest.mark.parametrize("hostile", ['{"invocation":', '{"invocation":"another invocation"}'])
+def test_attacker_reply_is_rejected_without_json_retry(prepared, hostile):
+    context = prepared["context"]
+    reply = Path(context["output"]) / "wrapper-events/stub.start.json"
+    reply.write_text(hostile)
+    with pytest.raises((json.JSONDecodeError, gate.PreparationError)):
+        wrapper.barrier(context, "stub", "ready", {})
+    assert not context["_invocation"].accepted
