@@ -8,8 +8,10 @@ import html
 import json
 import re
 import shutil
+import sys
 import zipfile
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -61,6 +63,310 @@ RELEASE_BINDING_FIELDS = (
     "oracle_profile_hash",
     "database_fingerprint",
 )
+
+# Offline inventory of the existing manual matrix, never a release PASS input.
+WINDOWS_CHECKPOINT_SCHEMA = "costflow.windows_acceptance_checkpoint.v1"
+WINDOWS_OBSERVATION_SCHEMA = "costflow.windows_acceptance_observation.v1"
+WINDOWS_CASE_ENTRIES = {
+    "fresh_install": "full-setup-wizard",
+    "launch": "authenticated-shipping-gui",
+    "uac_accept": "full-setup-uac-accept",
+    "uac_deny": "full-setup-uac-deny",
+    "upgrade": "shipping-update-now",
+    "automatic_update": "shipping-startup-background-update",
+    "cancel_install": "full-setup-wizard-cancel",
+    "cancel_update": "shipping-update-ui-cancel",
+    "cancel_uninstall": "registered-uninstaller-cancel",
+    "uninstall": "registered-uninstaller",
+    "rollback": "approved-client-and-fixture-recovery",
+}
+WINDOWS_EVIDENCE_PARTS = (
+    "target", "entry_terminal", "before_state", "after_state", "signatures", "data", "dpapi",
+)
+WINDOWS_ARTIFACT_ROLES = {
+    "candidate_setup", "candidate_full_setup", "candidate_full", "candidate_exe",
+    "candidate_updater", "candidate_feed", "baseline_setup", "baseline_full",
+    "baseline_exe", "baseline_updater",
+}
+
+
+def audit_windows_checkpoint(
+    path: Path, expected_sha256: str, expected_source: dict[str, str], *, now: datetime,
+) -> dict:
+    """Check selected local evidence bytes/claims; authenticity remains unverified.
+
+    Reuse the signing preparation's strict JSON/file checks and acceptance's
+    immutable descriptors. No native calls, network, credentials or writes.
+    The seven observations per manual case remain separate source-labelled
+    records; a synthetically perfect packet still cannot qualify Windows.
+    """
+    try:
+        from scripts import cloud_windows_acceptance as native_inputs
+        from scripts import release_signing_preflight as signing
+    except ImportError:
+        import cloud_windows_acceptance as native_inputs
+        import release_signing_preflight as signing
+
+    class CheckpointError(ValueError):
+        """Only fixed contract codes may reach the public report."""
+
+    def require(condition: bool, code: str) -> None:
+        if not condition:
+            raise CheckpointError(code)
+
+    def keys(value: object, fields: set[str], code: str) -> None:
+        require(type(value) is dict and set(value) == fields, code)
+
+    def source(value: object) -> None:
+        keys(value, {"commit", "tree", "release_version"}, "source.fields")
+        require(all(signing._hex(value[key], 40) for key in ("commit", "tree"))
+                and isinstance(value["release_version"], str)
+                and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-rc\.[0-9]+)?", value["release_version"]) is not None,
+                "source.identity")
+
+    def file(row: dict) -> Path:
+        # Refuse links/private material before bound_file opens anything.
+        require(type(row) is dict and isinstance(row.get("name"), str)
+                and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,159}", row["name"]) is not None
+                and ".." not in row["name"] and type(row.get("bytes")) is int
+                and 0 < row["bytes"] <= signing.MAX_BYTES, "file.descriptor")
+        selected = path.absolute().parent / row["name"]
+        signing._ordinary(selected)
+        return native_inputs.bound_file(path.absolute().parent, row)
+
+    def stamp(value: object) -> datetime:
+        require(isinstance(value, str) and re.fullmatch(
+            r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", value) is not None, "time.format")
+        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+    result = {
+        "schema": WINDOWS_CHECKPOINT_SCHEMA, "source": None,
+        "checkpoint_sha256": None, "contract_consistent": False,
+        "ready": False, "terminal_status": "blocked", "receipt_authenticated": False,
+        "native_acceptance_qualified": False, "release_qualified": False,
+        "execution_supported": False, "missing_or_conflicting": [],
+        "cases": {case: {"terminal_status": "blocked", "issues": ["prerequisites.blocked"], "origins": {}}
+                  for case in WINDOWS_CASE_ENTRIES},
+        "required_artifacts": sorted(WINDOWS_ARTIFACT_ROLES),
+        "required_evidence_parts": list(WINDOWS_EVIDENCE_PARTS),
+        "manual_endpoint": "Release owner must independently review original observations and real Windows terminals.",
+    }
+    issues = result["missing_or_conflicting"]
+    try:
+        source(expected_source)
+        require(signing._hex(expected_sha256), "checkpoint.sha256_format")
+        # Publish only validated canonical pins, never the caller's raw values
+        # or mutable source object, including on a later rejection.
+        expected_source = {key: expected_source[key] for key in ("commit", "tree", "release_version")}
+        result["source"] = expected_source
+        result["checkpoint_sha256"] = expected_sha256
+        require(now.tzinfo is not None, "time.utc_required")
+        checkpoint = signing._json(path, expected_sha256)
+        keys(checkpoint, {"schema", "source", "baseline_source", "artifacts", "cases"}, "checkpoint.fields")
+        require(checkpoint["schema"] == WINDOWS_CHECKPOINT_SCHEMA, "checkpoint.schema")
+        source(checkpoint["source"])
+        source(checkpoint["baseline_source"])
+        require(checkpoint["source"] == expected_source, "checkpoint.current_source")
+        from packaging.version import Version
+
+        require(Version(checkpoint["baseline_source"]["release_version"]) < Version(expected_source["release_version"]),
+                "checkpoint.baseline_version")
+        require(all(checkpoint["baseline_source"][key] != expected_source[key] for key in ("commit", "tree")),
+                "checkpoint.baseline_source")
+        artifacts = checkpoint["artifacts"]
+        require(type(artifacts) is dict, "artifacts.fields")
+        require(WINDOWS_ARTIFACT_ROLES <= set(artifacts),
+                "artifacts.missing:" + ",".join(sorted(WINDOWS_ARTIFACT_ROLES - set(artifacts))))
+        require(not set(artifacts) - WINDOWS_ARTIFACT_ROLES - {"candidate_delta"}, "artifacts.fields")
+        for role, asset in artifacts.items():
+            keys(asset, {"source", "file", "available_until_utc"}, f"artifact.{role}.fields")
+            require(asset["source"] == checkpoint["baseline_source" if role.startswith("baseline_") else "source"],
+                    f"artifact.{role}.source")
+            require(now < stamp(asset["available_until_utc"]), f"artifact.{role}.expired")
+            try:
+                file(asset["file"])
+            except (ValueError, RuntimeError, OSError, TypeError, KeyError):
+                raise CheckpointError(f"artifact.{role}.bytes_missing_or_changed") from None
+        require(len({asset["file"]["name"].casefold() for asset in artifacts.values()}) == len(artifacts),
+                "artifacts.duplicate")
+        artifact_set = hashlib.sha256(json.dumps(artifacts, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        cases = checkpoint["cases"]
+        require(type(cases) is dict and not set(cases) - set(WINDOWS_CASE_ENTRIES), "cases.fields")
+    except (ValueError, RuntimeError, OSError, TypeError, KeyError, OverflowError) as exc:
+        # Do not echo arbitrary input text or paths in a shareable report.
+        issues.append(str(exc) if isinstance(exc, CheckpointError) else
+                      "checkpoint.inputs_missing_conflicting_or_expired")
+        return result
+
+    seen_checkpoints, seen_files = set(), set()
+    for case, entry in WINDOWS_CASE_ENTRIES.items():
+        failures, origins, facts, times = [], {}, {}, {}
+        result["cases"][case] = {"terminal_status": "blocked", "issues": failures, "origins": origins}
+        try:
+            row = cases.get(case)
+            keys(row, {"checkpoint_id", "target_id", "session_id", "evidence"}, "case.fields")
+            require(all(signing._hex(row[key]) for key in ("checkpoint_id", "target_id", "session_id")), "case.identity")
+            require(row["checkpoint_id"] not in seen_checkpoints, "case.independent_checkpoint")
+            seen_checkpoints.add(row["checkpoint_id"])
+            require(type(row["evidence"]) is dict and not set(row["evidence"]) - set(WINDOWS_EVIDENCE_PARTS),
+                    "case.evidence_fields")
+        except (ValueError, TypeError, KeyError):
+            failures.append("case.missing_or_invalid")
+            continue
+        binding = {"source": checkpoint["source"], "baseline_source": checkpoint["baseline_source"],
+                   "artifact_set_sha256": artifact_set, "case": case,
+                   **{key: row[key] for key in ("checkpoint_id", "target_id", "session_id")}}
+        for part in WINDOWS_EVIDENCE_PARTS:
+            try:
+                descriptor = row["evidence"].get(part)
+                record_path = file(descriptor)
+                require(record_path.name.casefold() not in seen_files, "evidence.reused")
+                seen_files.add(record_path.name.casefold())
+                record = signing._json(record_path, descriptor["sha256"])
+                keys(record, {"schema", "binding", "part", "origin", "producer_sha256", "observed_utc", "capture", "facts"},
+                     "evidence.fields")
+                require(record["schema"] == WINDOWS_OBSERVATION_SCHEMA and record["binding"] == binding
+                        and record["part"] == part, "evidence.binding")
+                origin = "manual_declaration" if part == "entry_terminal" else "tool_measurement"
+                require(record["origin"] == origin and signing._hex(record["producer_sha256"]), "evidence.origin")
+                times[part] = stamp(record["observed_utc"])
+                require(timedelta(0) <= now - times[part] <= timedelta(days=7), "evidence.stale_or_future")
+                capture = file(record["capture"])
+                require(capture.name.casefold() not in seen_files, "evidence.capture_reused")
+                seen_files.add(capture.name.casefold())
+                require(type(record["facts"]) is dict, "evidence.facts")
+                facts[part], origins[part] = record["facts"], origin
+            except (ValueError, RuntimeError, OSError, TypeError, KeyError, OverflowError) as exc:
+                code = str(exc) if isinstance(exc, CheckpointError) else "missing_invalid_stale_or_conflicting"
+                failures.append(f"{part}.{code}")
+        if failures:
+            continue
+        try:
+            target = facts["target"]
+            keys(target, {"os", "build", "product_type", "architecture", "account", "elevated", "uac", "interactive"}, "target.fields")
+            require(target["os"] in {"Windows 10", "Windows 11"} and type(target["product_type"]) is int
+                    and target["product_type"] == 1 and target["architecture"] == "AMD64"
+                    and isinstance(target["build"], str) and re.fullmatch(r"[0-9]{5,6}(?:\.[0-9]+)?", target["build"]) is not None
+                    and target["account"] == "standard" and target["elevated"] is False
+                    and target["uac"] is True and target["interactive"] is True, "target.consumer_user_uac")
+            terminal = facts["entry_terminal"]
+            keys(terminal, {"entry", "terminal", "exit_code", "timed_out", "launched_image_sha256", "pid", "coverage",
+                            "package_role", "download_sha256", "feed_sha256", "restart_image_sha256", "check_interval_seconds"}, "entry.fields")
+            expected_terminal = "cancelled" if case.startswith("cancel_") or case == "uac_deny" else (
+                "removed" if case == "uninstall" else "recovered" if case == "rollback" else "completed")
+            launched_role = "candidate_full_setup" if case in {"fresh_install", "uac_accept", "uac_deny", "cancel_install"} else (
+                "baseline_exe" if case in {"upgrade", "automatic_update", "cancel_update"} else (
+                    "candidate_updater" if case in {"uninstall", "cancel_uninstall"} else (
+                        "baseline_setup" if case == "rollback" else "candidate_exe")))
+            require(terminal["entry"] == entry and terminal["terminal"] == expected_terminal
+                    and terminal["timed_out"] is False and type(terminal["exit_code"]) is int
+                    and type(terminal["pid"]) is int and 0 < terminal["pid"] < 2**32
+                    and terminal["launched_image_sha256"] == artifacts[launched_role]["file"]["sha256"]
+                    and terminal["coverage"] == "all-supported-boundaries", "entry.terminal")
+            if case in {"upgrade", "automatic_update"}:
+                package = terminal["package_role"]
+                require(package in {"candidate_full", "candidate_delta"} and package in artifacts
+                        and terminal["download_sha256"] == artifacts[package]["file"]["sha256"]
+                        and terminal["feed_sha256"] == artifacts["candidate_feed"]["file"]["sha256"]
+                        and terminal["restart_image_sha256"] == artifacts["candidate_exe"]["file"]["sha256"]
+                        and type(terminal["check_interval_seconds"]) is int and terminal["check_interval_seconds"] > 0,
+                        "update.feed_package_restart")
+            else:
+                require(all(terminal[key] is None for key in ("package_role", "download_sha256", "feed_sha256", "restart_image_sha256", "check_interval_seconds")),
+                        "entry.update_fields")
+            before, after = facts["before_state"], facts["after_state"]
+            before_image = "absent" if case in {"fresh_install", "uac_accept", "uac_deny", "cancel_install"} else (
+                "candidate_exe" if case in {"uninstall", "cancel_uninstall", "rollback", "launch"} else "baseline_exe")
+            after_image = "absent" if case in {"uac_deny", "cancel_install", "uninstall"} else (
+                "baseline_exe" if case in {"cancel_update", "rollback"} else "candidate_exe")
+            for state, image in ((before, before_image), (after, after_image)):
+                keys(state, {"image", "image_sha256", "inventory_sha256", "registration", "shortcuts", "running_processes",
+                             "trust_store_sha256", "acl_sha256", "profile_sha256", "unowned_files_sha256"}, "state.fields")
+                require(state["image"] == image and type(state["running_processes"]) is int
+                        and 0 <= state["running_processes"] <= 2 and signing._hex(state["inventory_sha256"])
+                        and all(signing._hex(state[key]) for key in
+                                ("trust_store_sha256", "acl_sha256", "profile_sha256", "unowned_files_sha256"))
+                        and state["image_sha256"] == (None if image == "absent" else artifacts[image]["file"]["sha256"])
+                        and state["registration"] == ("absent" if image == "absent" else "present")
+                        and state["shortcuts"] == state["registration"], "state.image_registration")
+                require(image != "absent" or state["running_processes"] == 0, "state.orphan_process")
+            if case.startswith("cancel_") or case == "uac_deny":
+                require(before == after, "cancellation.state_drift")
+            require(before["unowned_files_sha256"] == after["unowned_files_sha256"], "state.unowned_files_drift")
+            if case == "uninstall":
+                require(before["profile_sha256"] == after["profile_sha256"], "state.uninstall_profile_drift")
+            require(times["before_state"] <= times["entry_terminal"] <= times["after_state"], "state.time_order")
+            require(times["target"] <= times["entry_terminal"] and times["signatures"] <= times["entry_terminal"]
+                    and times["data"] >= times["entry_terminal"] and times["dpapi"] >= times["entry_terminal"],
+                    "state.prerequisite_readback_time_order")
+            signatures = facts["signatures"]
+            pe_roles = {role for role in artifacts if role.endswith(("exe", "setup", "updater"))}
+            keys(signatures, pe_roles, "signatures.coverage")
+            for role, signature in signatures.items():
+                keys(signature, {"sha256", "signer", "authenticode", "chain", "timestamp_utc"}, "signature.fields")
+                require(signature["sha256"] == artifacts[role]["file"]["sha256"] and signature["signer"] == signing.SIGNER
+                        and signature["authenticode"] == "Valid" and signature["chain"] == "native-observed"
+                        and stamp(signature["timestamp_utc"]) <= times["signatures"], "signature.identity_trust_timestamp")
+            data = facts["data"]
+            keys(data, {"before", "after", "rollback_checkpoint_sha256", "compatibility"}, "data.fields")
+            for state in (data["before"], data["after"]):
+                keys(state, {"scope", "business", "manual_cells", "ledger", "config"}, "data.state_fields")
+                require(all(signing._hex(value) for value in state.values()), "data.hashes")
+            require(data["before"]["scope"] == data["after"]["scope"], "data.scope")
+            if case not in {"fresh_install", "uac_accept"}:
+                require(data["before"] == data["after"], "data.preservation")
+            require(data["compatibility"] == "observed" and (signing._hex(data["rollback_checkpoint_sha256"])
+                    if case == "rollback" else data["rollback_checkpoint_sha256"] is None), "data.rollback_compatibility")
+            dpapi = facts["dpapi"]
+            keys(dpapi, {"before_sha256", "after_sha256", "same_account_readback", "other_account_rejection"}, "dpapi.fields")
+            empty_store = case in {"uac_deny", "cancel_install"}
+            dpapi_observation = "absent-store-observed" if empty_store else "observed"
+            require(all(signing._hex(dpapi[key]) for key in ("before_sha256", "after_sha256"))
+                    and dpapi["same_account_readback"] == dpapi_observation
+                    and dpapi["other_account_rejection"] == dpapi_observation,
+                    "dpapi.readback_isolation")
+            if empty_store:
+                require(dpapi["after_sha256"] == hashlib.sha256(b"").hexdigest(), "dpapi.empty_store")
+            if case not in {"fresh_install", "uac_accept"}:
+                require(dpapi["before_sha256"] == dpapi["after_sha256"], "dpapi.preservation")
+            result["cases"][case]["terminal_status"] = "unverified"
+        except (ValueError, TypeError, KeyError, OverflowError) as exc:
+            failures.append(str(exc) if isinstance(exc, CheckpointError) else "case.facts_invalid")
+    issues.extend(f"{case}:{issue}" for case, row in result["cases"].items() for issue in row["issues"])
+    result["contract_consistent"] = not issues
+    result["terminal_status"] = "blocked" if issues else "unverified"
+    return result
+
+
+def _audit_checkpoint_cli(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(description="Read-only current-source Windows evidence audit; never native PASS.")
+    parser.add_argument("--checkpoint", type=Path, required=True)
+    parser.add_argument("--checkpoint-sha256", required=True)
+    parser.add_argument("--source-commit", required=True)
+    parser.add_argument("--source-tree", required=True)
+    parser.add_argument("--release-version", required=True)
+    args = parser.parse_args(argv)
+    try:
+        from scripts import cloud_dev
+    except ImportError:
+        import cloud_dev
+    try:
+        cloud_dev.check_source(commit=args.source_commit, tree=args.source_tree)
+        # Direct script execution has scripts/, not the repository, on sys.path.
+        # Read the verified source bytes without importing application code.
+        version = re.search(r'^__version__\s*=\s*"([^"]+)"',
+                            (ROOT / "costflow/__init__.py").read_text(encoding="utf-8"), re.MULTILINE)
+        if version is None or args.release_version != version[1]:
+            raise ValueError("current version mismatch")
+        report = audit_windows_checkpoint(args.checkpoint, args.checkpoint_sha256,
+            {"commit": args.source_commit, "tree": args.source_tree, "release_version": args.release_version}, now=datetime.now(UTC))
+        cloud_dev.check_source(commit=args.source_commit, tree=args.source_tree)
+    except (RuntimeError, ValueError, OSError):
+        report = {"ready": False, "terminal_status": "blocked", "native_acceptance_qualified": False,
+                  "release_qualified": False, "missing_or_conflicting": ["current_checkout_or_version_mismatch"]}
+    print(json.dumps(report, sort_keys=True))
+    # Every result still needs the independently reviewed manual terminal.
+    return 3
 
 
 @dataclass(frozen=True)
@@ -1352,6 +1658,8 @@ def write_host_acceptance_script(
 
 
 def main() -> int:
+    if sys.argv[1:2] == ["audit-checkpoint"]:
+        return _audit_checkpoint_cli(sys.argv[2:])
     parser = argparse.ArgumentParser(description="Generate Phase 9 Windows Sandbox config.")
     parser.add_argument(
         "--output",

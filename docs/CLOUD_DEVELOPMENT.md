@@ -692,8 +692,114 @@ The existing generated v2 aggregate deliberately keeps
 `launch_interactive`, `uninstall` and `rollback` as `unverified`, with
 `ready=false`/`terminal_status=unverified`, even when scoped GUI checks succeed.
 Do not edit that receipt to mark manual rows passed. Retain independently
-reviewed observations; a complete schema-backed manual aggregate is a remaining
-acceptance-tooling requirement if the release owner needs a machine PASS.
+reviewed observations. The read-only checkpoint below inventories those
+observations; it cannot supply a machine PASS.
+
+#### Current rc/source-bound offline checkpoint — 2026-10-09
+
+The current source version is **2.4.7-rc.1**. The W246 labels above describe
+the retained manual cases, not current rc qualification. Reuse the existing
+native install/Setup upgrade/shipping update/restart implementation in
+`scripts/cloud_windows_acceptance.py`; its payload functional entry still
+requires the isolated github-hosted Signing job. Do not broaden it to a desktop
+or relabel its Server result as consumer/UAC, authenticated BUSINESS GUI or true
+rollback. The current generator's 2.4.6 full-Gate/BUSINESS checks and deliberately
+unverified v2 aggregate remain unchanged.
+
+The missing seam is now an **offline audit mode in the existing generator**:
+
+```text
+python scripts/phase9_windows_sandbox_config.py audit-checkpoint
+  --checkpoint <PRIVATE_LOCAL_CHECKPOINT_JSON>
+  --checkpoint-sha256 <INDEPENDENTLY_SELECTED_SHA256>
+  --source-commit <APPROVED_CURRENT_COMMIT> --source-tree <APPROVED_CURRENT_TREE>
+  --release-version 2.4.7-rc.1
+```
+
+This is an argument inventory. Audit reads local ordinary files only and prints
+JSON; it does not generate/run PowerShell, install, log in, sign, fetch artifacts,
+change trust/ACL or grant execution authority. The CLI checks a clean exact
+checkout/tree and its actual version before and after reading. It always exits
+**3**: complete consistent inputs produce `contract_consistent=true` with
+`terminal_status=unverified`; missing, conflicting or expired inputs produce
+`blocked` and named `missing_or_conflicting` items. `ready`,
+`receipt_authenticated`, `native_acceptance_qualified`, `release_qualified` and
+`execution_supported` remain false in both cases.
+
+The local checkpoint contract is defined by `audit_windows_checkpoint` in that
+same file, with synthetic examples in `tests/test_windows_acceptance_checkpoint.py`.
+Those fixtures are contract examples only, never inputs to a release gate.
+It reuses `release_signing_preflight`'s duplicate/nonfinite JSON rejection,
+owner-selected hash and ordinary-file checks, plus the existing acceptance
+asset descriptor validator. It does not replace the existing whole-payload,
+packaging, signed-build, full-Gate, BUSINESS or native signature validators.
+
+- Top-level fields are exactly `schema=costflow.windows_acceptance_checkpoint.v1`,
+  `source`, `baseline_source`, `artifacts`, `cases`. Both sources contain exact
+  `commit`, `tree`, `release_version`; the baseline must have different source
+  identities and an older version. This is claimed build/source consistency,
+  not independent proof of binary provenance.
+- Required artifact roles are `candidate_setup`, `candidate_full_setup`,
+  `candidate_full`, `candidate_exe`, `candidate_updater`, `candidate_feed`,
+  `baseline_setup`, `baseline_full`, `baseline_exe`, `baseline_updater`.
+  `candidate_delta` is optional. Each has `source`, `file` and
+  `available_until_utc`; `file` is the existing flat `{name,bytes,sha256}`
+  descriptor. Exact local bytes, distinct names, links/private-material rejection,
+  source agreement and availability strictly after audit time are required.
+- Case keys are `fresh_install`, `launch`, `uac_accept`, `uac_deny`, `upgrade`,
+  `automatic_update`, `cancel_install`, `cancel_update`, `cancel_uninstall`,
+  `uninstall`, `rollback`. Each has distinct hashed `checkpoint_id` and hashed
+  `target_id`, `session_id`, plus `evidence` descriptors for seven separate
+  records: `target`, `entry_terminal`, `before_state`, `after_state`,
+  `signatures`, `data`, `dpapi`. Missing cases/parts are blocked individually.
+- Each record has exactly `schema=costflow.windows_acceptance_observation.v1`,
+  `binding`, `part`, `origin`, `producer_sha256`, `observed_utc`, `capture`,
+  `facts`. Binding repeats both sources, case/checkpoint/target/session and
+  `artifact_set_sha256`, computed as SHA256 of UTF-8
+  `json.dumps(artifacts,sort_keys=True,separators=(",",":"))` without a newline.
+  `capture` binds separate original local observation bytes using the same file
+  descriptor. Reusing a record/capture for another part or case is rejected.
+  Observations must be UTC, no future timestamp and at most seven days old;
+  prerequisite, before, terminal and after readback order is checked.
+- `entry_terminal` is a `manual_declaration`; the other six are labelled
+  `tool_measurement`. These labels and producer hashes **do not authenticate
+  who measured anything**. Preserve original sanitized captures and private
+  operator/tool provenance for independent review; never promote a transcript
+  or manually filled booleans into a measured native PASS.
+
+The bounded facts checks require consumer Windows 10/11 x64 `product_type=1`,
+an interactive standard user with UAC enabled and an unelevated starting session.
+They bind the actual entry image, native exit/timeout observation, shipping
+Update Now versus startup/background detection, downloaded full/delta/feed and
+restarted candidate image. Before/after records include image/inventory,
+registration, shortcuts, process count, trust-store/ACL/profile and unowned-file
+hashes. Cancel/denial require unchanged state; uninstall requires no owned
+image/registration/shortcuts/process and retained profile/unowned files.
+Every PE role, including Setup/Full Setup/updaters, needs its own hash-bound
+Valid/native-chain/timestamp record with the existing complete signer identity;
+the payload EXE's signature never covers its wrapper.
+Data scope/business/manual-cell/ledger/config hashes and DPAPI same-account
+readback/other-account rejection are separate records, with preservation checked
+for upgrade, cancel, uninstall and rollback. Empty denied/cancelled-install
+stores are explicitly labelled absent rather than claiming a DPAPI round trip.
+Rollback also requires its coordinated checkpoint hash and observed compatibility.
+Raw captures must enumerate supported cancel phases, noncancellable terminals,
+background offline/no-update/cancel behavior and exact native UAC behavior.
+The audit cannot independently prove those capture contents or producer truth.
+
+**Manual endpoint remains mandatory.** The release owner must review originals,
+authority and recovery scope against every row above and the unchanged product
+release gates. A format-complete packet, even one filled entirely with fabricated
+positive values, stays unverified. No automation PASS emitter is introduced.
+Current missing inputs include current-source signed payload **and wrappers**,
+unexpired artifact availability, separately authorized consumer/standard-user
+observations, all eleven cases with data/DPAPI readbacks, and independent original
+evidence review. The retained payload-247 binding names source `be96ac21...`
+and artifact expiry `2026-10-07T10:28:57Z`; it is a different source from this
+task's `55abd62...` baseline and is expired at this checkpoint. Its
+`product_installer_present=false` also cannot establish signed wrapper identity.
+Keep that binding, historical packets and results byte-for-byte; this audit
+does not renew them, reconstruct software, or authorize another run.
 
 Operational blockers remain exact isolated gateway/auth/PG/worker ownership,
 initialized normal synthetic business-schema/auth/session/API/worker readiness,
