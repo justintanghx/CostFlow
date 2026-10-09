@@ -1,6 +1,6 @@
 diff --git a/docs/signing-owner-approval/full-setup-import-20261009/tool-byte-locks-20261009/official-compiler-byte-readback.json b/docs/signing-owner-approval/full-setup-import-20261009/tool-byte-locks-20261009/official-compiler-byte-readback.json
 new file mode 100644
-index 00000000..516eb93f
+index 0000000000000000000000000000000000000000..516eb93f5e653a06c2efefb43eecd8680567b027
 --- /dev/null
 +++ b/docs/signing-owner-approval/full-setup-import-20261009/tool-byte-locks-20261009/official-compiler-byte-readback.json
 @@ -0,0 +1,974 @@
@@ -980,7 +980,7 @@ index 00000000..516eb93f
 +}
 diff --git a/docs/signing-owner-approval/full-setup-import-20261009/tool-byte-locks-20261009/official-innoextract-1.9-windows-inventory.json b/docs/signing-owner-approval/full-setup-import-20261009/tool-byte-locks-20261009/official-innoextract-1.9-windows-inventory.json
 new file mode 100644
-index 00000000..ada9683c
+index 0000000000000000000000000000000000000000..ada9683cdc949918ed1b629a2bb806703243722c
 --- /dev/null
 +++ b/docs/signing-owner-approval/full-setup-import-20261009/tool-byte-locks-20261009/official-innoextract-1.9-windows-inventory.json
 @@ -0,0 +1,60 @@
@@ -1045,13 +1045,10 @@ index 00000000..ada9683c
 +  "source_commit_matches_locked_6e9": false
 +}
 diff --git a/scripts/cloud_inno_compiler_lock.json b/scripts/cloud_inno_compiler_lock.json
-index bc282e1d..69b363ea 100644
+index bc282e1dee70f81078bcb437a95b6caeaf1da8e2..69b363ea3ecb012ad5b71235d8dfd555a71b9c9f 100644
 --- a/scripts/cloud_inno_compiler_lock.json
 +++ b/scripts/cloud_inno_compiler_lock.json
-@@ -13,8 +13,485 @@
-     "bytes": 6225328,
-     "sha256": "a360db165cfb1d42d195b020700181e7eaf5db45c1249a24edb51c3c33e9d659"
-   },
+@@ -16,2 +16,470 @@
 -  "members": null,
 -  "pending": ["reviewed complete compiler distribution inventory", "native unsigned Windows compile"],
 +  "members": [
@@ -1524,7 +1521,7 @@ index bc282e1d..69b363ea 100644
 +  "pending": [
 +    "native unsigned Windows compile using this exact complete distribution"
 +  ],
-   "installer_execution_allowed": false,
+@@ -19 +487,10 @@
 -  "signing_allowed": false
 +  "signing_allowed": false,
 +  "provenance": {
@@ -1536,42 +1533,30 @@ index bc282e1d..69b363ea 100644
 +    "inventory_method": "two Linux read-only complete listing/CRC extractions of exact public release bytes",
 +    "native_windows_compile": false
 +  }
- }
 diff --git a/scripts/cloud_inno_extract_windows_lock.json b/scripts/cloud_inno_extract_windows_lock.json
-index 193b043d..64c12be2 100644
+index 193b043ddcd2b65cd335c27398eded49fb7e6b78..64c12be2de260c649d552dc77fbba1732b1e4c5d 100644
 --- a/scripts/cloud_inno_extract_windows_lock.json
 +++ b/scripts/cloud_inno_extract_windows_lock.json
-@@ -7,11 +7,17 @@
-     "repository": "dscharrer/innoextract",
-     "commit": "6e9e34ed0876014fdb46e684103ef8c3605e382e",
-     "tree": "ee08c5426b737a31eb7fe9e4511a0650fee6fbfa",
+@@ -10 +10,3 @@
 -    "archive_sha256": "4d885b27e452dcb137a9d97736b19478447f172bcfed1aa98d80138e9a4c08ae"
 +    "archive_sha256": "4d885b27e452dcb137a9d97736b19478447f172bcfed1aa98d80138e9a4c08ae",
 +    "archive_url": "https://codeload.github.com/dscharrer/innoextract/tar.gz/6e9e34ed0876014fdb46e684103ef8c3605e382e",
 +    "archive_bytes": 215658
-   },
-   "qualified_setup_data_versions": [],
-   "unknown_versions_refused": true,
-   "installer_execution_allowed": false,
-   "windows_qualified": false,
+@@ -16 +18,5 @@
 -  "pending": ["reviewed Windows extractor binary and dependencies", "native 6.4.0.1 complete readback"]
 +  "pending": [
 +    "reviewed Windows build and complete dependency inventory from fixed 6e9e34ed source; official 1.9 has different source and does not establish 6.4 support",
 +    "native 6.4.0.1 complete readback"
 +  ],
 +  "audit_evidence": "docs/signing-owner-approval/full-setup-import-20261009/tool-byte-locks-20261009/official-innoextract-1.9-windows-inventory.json"
- }
 diff --git a/tests/test_cloud_full_setup.py b/tests/test_cloud_full_setup.py
-index 89286758..059eecff 100644
+index 892867583c602a2e1b175fa53650e0120646b8a4..059eecff8c270f0586894b8b594ba1fe8e10ee97 100644
 --- a/tests/test_cloud_full_setup.py
 +++ b/tests/test_cloud_full_setup.py
-@@ -332,10 +332,25 @@ def test_committed_tool_locks_cannot_be_replaced_with_guessed_versions():
-     root = Path(__file__).resolve().parents[1]
-     compiler = json.loads((root / full.COMPILER_LOCK).read_text())
-     extractor = json.loads((root / full.EXTRACTOR_LOCK).read_text())
+@@ -335 +335 @@ def test_committed_tool_locks_cannot_be_replaced_with_guessed_versions():
 -    assert compiler["ready"] is False and compiler["members"] is None
 +    assert compiler["ready"] is compiler["installer_execution_allowed"] is compiler["signing_allowed"] is False
-     assert compiler["source"]["sha256"] == "a360db165cfb1d42d195b020700181e7eaf5db45c1249a24edb51c3c33e9d659"
+@@ -336,0 +337,12 @@ def test_committed_tool_locks_cannot_be_replaced_with_guessed_versions():
 +    members = full.inno.known_inventory(compiler["members"])
 +    assert len(members) == 93 and sum(row["bytes"] for row in members.values()) == 15548807
 +    assert {"ISCC.exe", "ISCmplr.dll", "ISPP.dll", "Default.isl"} <= set(members)
@@ -1584,11 +1569,7 @@ index 89286758..059eecff 100644
 +    assert evidence["crc_test_passed"] is True and evidence["native_windows_compile"] is False
 +    assert {row["path"].removeprefix("app/"): {"bytes": row["bytes"], "sha256": row["sha256"]}
 +            for row in evidence["payload_members"] if row["path"].startswith("app/")} == members
-     assert extractor["ready"] is extractor["windows_qualified"] is False
-     assert extractor["binary"] is None and extractor["qualified_setup_data_versions"] == []
+@@ -338,0 +351,3 @@ def test_committed_tool_locks_cannot_be_replaced_with_guessed_versions():
 +    rejected = json.loads((root / extractor["audit_evidence"]).read_text())
 +    assert rejected["sha256"] == "6989342c9b026a00a72a38f23b62a8e6a22cc5de69805cf47d68ac2fec993065"
 +    assert rejected["accepted_for_6_4"] is rejected["source_commit_matches_locked_6e9"] is False
- 
- 
- @pytest.mark.parametrize("change", ["disabled", "missing_sha", "missing_wrapper"])

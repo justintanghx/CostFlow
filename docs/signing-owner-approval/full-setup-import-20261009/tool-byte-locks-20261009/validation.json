@@ -2,7 +2,7 @@
   "schema": "costflow.inno_tool_byte_validation.v1",
   "base_commit": "4e59709705e4c125b6d9dabb2cdd5ddb106c1240",
   "base_tree": "449ccc98a6262e614d3f55eab184c89d64e433c3",
-  "sourcehash": "ae5da89f8a724eafb62ee43cec7c0a7751821237a3b7e53bdbf2c71c7cfc7d63",
+  "sourcehash": "797620adde11981971b41735eacd30c9b733c322faffa87a6b8aeb1a96a85491",
   "start": {
     "as_found": "dedicated_paths_present",
     "mode": "verified_existing",
@@ -43,7 +43,10 @@
     "exit_code": 0
   },
   "diff_check": {
-    "exit_code": 0
+    "exit_code": 0,
+    "scope": "complete final base-to-candidate source/evidence change",
+    "initial_full_staged_check": "failed on raw generated text tail whitespace and standard patch empty-line context; local commit 105cea0d preceded correction, never pushed separately",
+    "correction": "normalized trailing whitespace in Git text copies, preserved raw files; regenerated full-ID zero-context patch and repeated forward/reverse checks"
   },
   "byte_and_static_checks": {
     "actual_compiler_inventory_matches_committed_lock": true,
@@ -71,12 +74,12 @@
   "patch": {
     "descriptor": {
       "path": "docs/signing-owner-approval/full-setup-import-20261009/tool-byte-locks-20261009/tool-locks.patch",
-      "bytes": 54532,
-      "sha256": "9a1cb4958a443d6adf1fba0931574a7f648fb3db27d5af0040ee14c93c0923c0"
+      "bytes": 54042,
+      "sha256": "fe36702d1e230da60ab3498db899a9104b02461f47c7f249d2a0709207e8599d"
     },
-    "scope": "five files: two locks, retained test, two byte evidence dependencies",
-    "forward_check_against_base": "passed with separate temporary index",
-    "reverse_check_against_candidate": "passed"
+    "scope": "five files: two locks, retained test, two byte evidence dependencies; zero context/full blob IDs; --unidiff-zero required",
+    "forward_check_against_base": "passed with separate temporary index and --unidiff-zero",
+    "reverse_check_against_candidate": "passed with --unidiff-zero"
   },
   "authority": {
     "enabled": false,

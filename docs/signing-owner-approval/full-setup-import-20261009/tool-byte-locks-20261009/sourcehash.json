@@ -3,7 +3,7 @@
   "base_commit": "4e59709705e4c125b6d9dabb2cdd5ddb106c1240",
   "base_tree": "449ccc98a6262e614d3f55eab184c89d64e433c3",
   "branch": "prep/inno-tool-byte-locks-20261009",
-  "sourcehash": "ae5da89f8a724eafb62ee43cec7c0a7751821237a3b7e53bdbf2c71c7cfc7d63",
+  "sourcehash": "797620adde11981971b41735eacd30c9b733c322faffa87a6b8aeb1a96a85491",
   "encoding": "SHA256 of compact sorted-key JSON files array, UTF-8",
   "files": [
     {
@@ -23,8 +23,8 @@
     },
     {
       "path": "docs/signing-owner-approval/full-setup-import-20261009/tool-byte-locks-20261009/README.md",
-      "bytes": 9301,
-      "sha256": "98e36d62a305be7d7a8a6f8f4bb11d49c03a5e2bb01a00f37abe9b0e1671c9c0"
+      "bytes": 9546,
+      "sha256": "e93b2b496b380654089d24673781995f80e85b08642f5b54d4c1fca05ed1d4db"
     },
     {
       "path": "docs/signing-owner-approval/full-setup-import-20261009/tool-byte-locks-20261009/linux-build-package-inputs.json",
@@ -38,13 +38,13 @@
     },
     {
       "path": "docs/signing-owner-approval/full-setup-import-20261009/tool-byte-locks-20261009/linux-reader-compile-flags.txt",
-      "bytes": 1154,
-      "sha256": "acc0359624f6fa8a08339d9c931ec2a5ad455463ddcc588d209028ebbee9c9d6"
+      "bytes": 1153,
+      "sha256": "28d30645830c3118ab0909373dd3900c04dd166caafffd053744940ea04a9f87"
     },
     {
       "path": "docs/signing-owner-approval/full-setup-import-20261009/tool-byte-locks-20261009/linux-reader-link-command.txt",
-      "bytes": 3713,
-      "sha256": "3f4cd14081dcddddda42b760329844b056f13eebcca43060364761bad5c8428b"
+      "bytes": 3712,
+      "sha256": "a945d900490b9721a01cf50881394867ebca54f81ecbb1ae2b9831273b3a7c90"
     },
     {
       "path": "docs/signing-owner-approval/full-setup-import-20261009/tool-byte-locks-20261009/official-compiler-byte-readback.json",

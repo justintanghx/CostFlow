@@ -65,7 +65,9 @@ parser contains the 6.4.0.1 entry and actually completed this 6.4 readback.
 
 [Build evidence](linux-reader-build-record.json), [compile flags](linux-reader-compile-flags.txt),
 [link command](linux-reader-link-command.txt) and [package inputs](linux-build-package-inputs.json)
-record actual source/compiler/ELF/runtime hashes and dependencies. Official Ubuntu
+record actual source/compiler/ELF/runtime hashes and dependencies. Trailing text
+whitespace is normalized in these two Git evidence copies; original generated
+files remain in the Library bundle. Official Ubuntu
 package bytes were checked against the downloaded official index and only
 extracted into a task-local prefix. No package hooks/system installation,
 dependency repair or frozen Python/environment modification occurred. This is
@@ -144,7 +146,9 @@ keep pending/default-disabled, drift/extra-file, unknown-format, source/input an
 replay refusal. Actual byte readback above uses public release bytes; existing
 native/process/compiler doubles remain synthetic. `validation.json`,
 `focused-gate.xml`, `sourcehash.json` and `tool-locks.patch` record final checks
-and patch. No new framework/runtime entry or `costflow/` edit was introduced;
+and patch. The minimal patch uses zero context and full blob IDs; apply against
+the exact base with `git apply --unidiff-zero`. No new framework/runtime entry or
+`costflow/` edit was introduced;
 generated-document regeneration is inapplicable.
 
 Task-local package/build output follows the seven-day build-output lifetime;
