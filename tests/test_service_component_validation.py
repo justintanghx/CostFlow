@@ -57,7 +57,8 @@ def test_default_plan_has_no_process_socket_or_trust_expansion(monkeypatch):
     monkeypatch.setattr(subprocess, "run", forbidden)
     monkeypatch.setattr(socket, "socket", forbidden)
     report = component.plan(arguments(), ROOT)
-    assert report["status"] == "planned" and report["network_calls"] == 0
+    assert report["status"] == "planned" and report["plan_network_calls"] == 0
+    assert "network_calls" not in report
     assert report["ca"] == {"additional_ca_count": 0}
     assert report["runtime_client_config"] == "empty" and report["runtime_network"] == "none"
     assert [row["service"] for row in report["services"]] == list(component.SERVICES)
@@ -449,3 +450,121 @@ def test_cloud_entry_is_thin_plan_only_and_coded_failure(monkeypatch, capsys):
                                     "--expected-tree", "b" * 40])
     assert cloud_dev.main() == 1
     assert json.loads(capsys.readouterr().out)["error"] == "source_pin_format"
+
+
+@pytest.mark.parametrize("service", component.SERVICES)
+@pytest.mark.parametrize("fault", ["none", "wrong_cwd", "missing_app", "shadow_module", "shadow_package"])
+def test_script_mode_app_import_is_bound_to_verified_cwd(tmp_path, service, fault):
+    """Actual file-mode interpreter, separate /opt-like script and /app-like cwd."""
+    scripts, application = tmp_path / "opt", tmp_path / "app"
+    scripts.mkdir()
+    application.mkdir()
+    validator = scripts / "component_validator.py"
+    validator.write_bytes(Path(component.__file__).read_bytes())
+    module_name = "app" if service == "admin_service" else service + ".app"
+    target = application / ("app.py" if service == "admin_service" else service + "/app.py")
+    if service != "admin_service":
+        target.parent.mkdir()
+        (target.parent / "__init__.py").write_text("")
+    target.write_text(f"SERVICE_TOKEN = {service!r}\n")
+    if fault == "missing_app":
+        target.unlink()
+    sentinel = tmp_path / "shadow-was-executed"
+    shadow = "from pathlib import Path\nPath(" + repr(str(sentinel)) + ").write_text('wrong module')\n"
+    top_name = module_name.split(".")[0]
+    if fault == "shadow_module":
+        (scripts / (top_name + ".py")).write_text(shadow)
+    if fault == "shadow_package":
+        package = scripts / top_name
+        package.mkdir()
+        (package / "__init__.py").write_text(shadow)
+    runner = scripts / "import_probe.py"
+    runner.write_text("import importlib.util,json,sys\nfrom pathlib import Path\n"
+        "from component_validator import ComponentBlocked,import_component_app\n"
+        "prior=importlib.util.find_spec(sys.argv[1].split('.')[0])\n"
+        "try:\n"
+        "    app=import_component_app(sys.argv[2],Path(sys.argv[3]))\n"
+        "except ComponentBlocked as error:\n"
+        "    print(json.dumps({'status':'failed','error':str(error)})); sys.exit(1)\n"
+        "print(json.dumps({'status':'passed','origin':app.__file__,'token':app.SERVICE_TOKEN,"
+        "'prior_spec_missing':prior is None,'pythonpath_present':'PYTHONPATH' in __import__('os').environ}))\n")
+    result = subprocess.run([sys.executable, "-B", str(runner), module_name, service, str(application)],
+        cwd=tmp_path if fault == "wrong_cwd" else application, stdin=subprocess.DEVNULL,
+        capture_output=True, text=True, timeout=10,
+        env={"PATH": os.defpath, "PYTHONDONTWRITEBYTECODE": "1"})
+    observed = json.loads(result.stdout)
+    assert not sentinel.exists() and not result.stderr
+    if fault == "none":
+        assert result.returncode == 0 and observed == {"status": "passed", "origin": str(target),
+            "token": service, "prior_spec_missing": True, "pythonpath_present": False}
+    else:
+        assert result.returncode == 1 and observed["status"] == "failed"
+        assert observed["error"] == {"wrong_cwd": "application_workdir", "missing_app": "application_layout",
+            "shadow_module": "application_import_shadow", "shadow_package": "application_import_shadow"}[fault]
+
+
+@pytest.mark.parametrize("service,count", [("business_api", 34), ("admin_service", 20), ("ai_gateway", 24)])
+def test_reviewed_linux_marker_selection_retains_exact_active_pins(service, count):
+    pins = component.active_service_pins(ROOT, service)
+    assert len(pins) == count and "colorama" not in pins
+    assert ("tzdata" in pins) is (service == "business_api")
+    manifest = json.loads((ROOT / service / "build-lock.json").read_bytes())
+    assert all(name + "==" + version in manifest["pypi"]["packages"] for name, version in pins.items())
+
+
+@pytest.mark.parametrize("service", component.SERVICES)
+@pytest.mark.parametrize("fault", ["none", "missing_pin", "wrong_version", "inactive_pin"])
+def test_real_payload_pin_and_import_paths_with_controlled_distribution_files(tmp_path, service, fault, record_property):
+    """Real payload and file-backed metadata, isolated from differing host wheels.
+
+    Fixture METADATA is a controlled protocol input, not an installed-wheel or
+    Docker acceptance claim. Production pin/version/hash predicates are intact.
+    """
+    scripts, application = tmp_path / "opt", tmp_path / "app"
+    scripts.mkdir()
+    application.mkdir()
+    (scripts / "component_validator.py").write_bytes(Path(component.__file__).read_bytes())
+    target = application / ("app.py" if service == "admin_service" else service + "/app.py")
+    if service != "admin_service":
+        target.parent.mkdir()
+        (target.parent / "__init__.py").write_text("")
+    target.write_text(FIXTURE_APP)
+    pins = component.active_service_pins(ROOT, service)
+    assert len(pins) == {"business_api": 34, "admin_service": 20, "ai_gateway": 24}[service]
+    assert "colorama" not in pins and ("tzdata" in pins) is (service == "business_api")
+    affected = next(iter(pins))
+    for name, version in pins.items():
+        if fault == "missing_pin" and name == affected:
+            continue
+        metadata = scripts / (name.replace("-", "_") + "-" + version + ".dist-info")
+        metadata.mkdir()
+        observed_version = "0.0.0" if fault == "wrong_version" and name == affected else version
+        (metadata / "METADATA").write_text(f"Metadata-Version: 2.1\nName: {name}\nVersion: {observed_version}\n")
+    if fault == "inactive_pin":
+        pins = {**pins, "colorama": "0.4.6"}
+    expected = scripts / "expected.json"
+    expected.write_text(json.dumps({"pins": pins,
+        "stock_ca_sha256": hashlib.sha256(Path("/etc/ssl/certs/ca-certificates.crt").read_bytes()).hexdigest()}))
+    runner = scripts / "payload_probe.py"
+    runner.write_text("import json,sys\nfrom pathlib import Path\nimport component_validator as payload\n"
+        "try:\n"
+        "    payload.container_check(sys.argv[1],sys.argv[2],application_root=Path(sys.argv[3]))\n"
+        "except payload.ComponentBlocked as error:\n"
+        "    print(json.dumps({'payload_status':'failed','error':str(error)})); sys.exit(1)\n"
+        "print(json.dumps({'payload_status':'passed'}))\n")
+    # -S narrows metadata discovery to these real fixture directories; no
+    # PYTHONPATH, package installation, mocked checker or daemon substitute.
+    result = subprocess.run([sys.executable, "-S", "-B", str(runner), service, str(expected), str(application)],
+        cwd=application, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=25,
+        env={"PATH": os.defpath, "PYTHONDONTWRITEBYTECODE": "1", "CF_SHUTDOWN_FIXTURE": "normal"})
+    rows = [json.loads(line) for line in result.stdout.splitlines()]
+    assert not result.stderr
+    record_property("real_payload_result", json.dumps({"service": service, "fault": fault,
+        "exit_code": result.returncode, "records": rows}, sort_keys=True))
+    if fault == "none":
+        assert result.returncode == 0 and rows[-1] == {"payload_status": "passed"}
+        assert rows[0]["service"] == service and rows[0]["active_pins"] == len(pins) and rows[0]["import"] == "passed"
+        if service != "ai_gateway":
+            assert component.uvicorn_shutdown_verdict(rows[0]["uvicorn_health_shutdown"])
+    else:
+        assert result.returncode == 1 and rows == [{"payload_status": "failed", "error": "active_pin_inventory"}]

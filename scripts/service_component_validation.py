@@ -8,6 +8,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import importlib.metadata
+import importlib.util
 import json
 import os
 import re
@@ -122,7 +123,7 @@ def plan(args, root):
                          + (["health", "uvicorn_cli_shutdown"] if service != "ai_gateway" else [])})
     return {"schema": "costflow.service_components.v1", "status": "planned",
             "source": {"commit": args.expected_commit, "tree": args.expected_tree, "verified": False},
-            "services": services, "execution": "explicit_execute_required", "network_calls": 0,
+            "services": services, "execution": "explicit_execute_required", "plan_network_calls": 0,
             "runtime_network": "none", "runtime_client_config": "empty",
             "build_proxy": "existing_default_only" if proxies else "none",
             "ca": {k: v for k, v in ca.items() if k != "pem"} if ca else {"additional_ca_count": 0},
@@ -301,7 +302,55 @@ def check_runtime_isolation(info, image_id, memory_mib, cpus, mounts):
                     for value in info["Config"]["Env"]), "runtime_proxy_refused")
 
 
-def container_check(service, expected_file):
+def import_component_app(service, application_root=Path("/app")):
+    """Bind script-mode imports to the shipping WORKDIR before executing code."""
+    require(service in SERVICES, "application_service")
+    root = Path(application_root).absolute()
+    require(root.is_dir() and root == root.resolve() and Path.cwd() == root
+            and not any(path.is_symlink() for path in (root, *root.parents)), "application_workdir")
+    module_name = "app" if service == "admin_service" else service + ".app"
+    target = root / ("app.py" if service == "admin_service" else service + "/app.py")
+    top_target = target if service == "admin_service" else root / service / "__init__.py"
+    require(all(path.is_file() and not path.is_symlink() and path == path.resolve()
+                for path in (target, top_target)), "application_layout")
+    try:
+        prior = importlib.util.find_spec(module_name.split(".")[0])
+    except (ImportError, ValueError):
+        raise ComponentBlocked("application_import_shadow") from None
+    require(prior is None or (prior.origin is not None and Path(prior.origin) == top_target),
+            "application_import_shadow")
+    # The mounted validator is in /opt. Only the verified /app WORKDIR is added;
+    # caller PYTHONPATH and arbitrary search roots are never required.
+    sys.path.insert(0, str(root))
+    spec = importlib.util.find_spec(module_name)
+    require(spec is not None and spec.origin is not None and Path(spec.origin) == target,
+            "application_import_origin")
+    application = importlib.import_module(module_name)
+    require(Path(application.__file__) == target, "application_import_origin")
+    return application
+
+
+def active_service_pins(root, service):
+    """Use the reviewed lock/marker checks for the exact shipping Linux target."""
+    from scripts import verify_service_build_locks as verify
+
+    require(service in SERVICES, "application_service")
+    directory = root / service
+    closure = verify.verify_service(root, service)
+    manifest = json.loads((directory / "build-lock.json").read_bytes())
+    full = manifest["python_manifest_version"]
+    env = {**verify.default_environment(), "sys_platform": "linux", "os_name": "posix",
+           "platform_system": "Linux", "platform_machine": "x86_64", "implementation_name": "cpython",
+           "platform_python_implementation": "CPython", "python_version": manifest["python_minor"],
+           "python_full_version": full, "implementation_version": full}
+    pins = {verify.canonicalize_name(req.name): next(iter(req.specifier)).version
+            for req, _ in verify.requirements(directory / "requirements.lock", locked=True)
+            if verify.active(req, env, set())}
+    require(len(pins) == closure["targets"][0]["active_pins"], "active_pin_selection")
+    return pins
+
+
+def container_check(service, expected_file, *, application_root=Path("/app")):
     """No credentials, proxies, external sockets, PostgreSQL or AI lifespan."""
     expected = json.loads(Path(expected_file).read_bytes())
     def canonical(name):
@@ -311,7 +360,7 @@ def container_check(service, expected_file):
     bundle = Path("/etc/ssl/certs/ca-certificates.crt")
     require(sha256(bundle.read_bytes()) == expected["stock_ca_sha256"]
             and not list(Path("/tmp").glob("costflow-build-ca.*")), "temporary_ca_persisted")
-    importlib.import_module(service + ".app" if service != "admin_service" else "app")
+    import_component_app(service, application_root)
     result = {"service": service, "active_pins": len(expected["pins"]), "import": "passed"}
     if service != "ai_gateway":
         record = check_uvicorn_health_shutdown([sys.executable, "-m", "uvicorn",
@@ -446,7 +495,8 @@ def execute(args, root, report):
     report["source"] = {**cloud_dev.check_source(args.expected_commit, args.expected_tree), "verified": True}
     require(root.resolve() == cloud_dev.ROOT.resolve(), "entry_source_root_mismatch")
     output = cloud_dev.fresh_output(str(args.output))
-    report.update(status="running", execution="linux_three_components", completed_services=[])
+    report.update(status="running", execution="linux_three_components", completed_services=[],
+                  execution_network="official_PyPI_HTTPS; actual_call_count_not_measured")
     run = None
     ca = approved_ca(args, root)
     def interrupted(signum, frame):
@@ -503,8 +553,7 @@ def execute(args, root, report):
                 and labels.get(COMPONENT_LABEL + "additional-ca-count") == ("1" if ca else "0")
                 and labels.get(COMPONENT_LABEL + "ca-pem-sha256") == (ca["pem_sha256"] if ca else "none")
                 and labels.get(COMPONENT_LABEL + "ca-der-sha256") == (ca["der_sha256"] if ca else "none"), "built_image_binding")
-            manifest = json.loads((root / service / "build-lock.json").read_bytes())
-            pins = dict(pin.split("==") for pin in manifest["pypi"]["packages"])
+            pins = active_service_pins(root, service)
             expected = run.file(run.private / (service + "-expected.json"),
                 json.dumps({"pins": pins, "stock_ca_sha256": base_ca}).encode())
             expected.chmod(0o644)
