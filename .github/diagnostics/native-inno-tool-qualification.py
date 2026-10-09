@@ -126,8 +126,8 @@ def exact_inventory(root, expected):
             'DIRECTORY_SCOPE')
 
 
-def listing_difference(rows, expected):
-    """Public virtual member names/sizes only; transforms classify, never accept."""
+def listing_difference(rows, expected, raw_rows=None):
+    """Bounded public differences after validation; raw separator examples only."""
     def public_name(name):
         parts = name.replace('\\', '/').split('/')
         return (len(name) <= 240 and len(parts) >= 2 and parts[0] in {'app', 'tmp'}
@@ -140,7 +140,9 @@ def listing_difference(rows, expected):
     missing = sorted(expected.keys() - rows.keys())
     extra = sorted(rows.keys() - expected.keys())
     sizes = sorted(name for name in expected.keys() & rows.keys() if rows[name] != expected[name])
-    separator_pairs = [(name, name.replace('\\', '/')) for name in safe
+    source = raw_rows if raw_rows is not None else rows
+    separator_pairs = [(name, name.replace('\\', '/')) for name in source
+                       if public_name(name) and 0 <= source[name] <= inno.MAX_BYTES
                        if '\\' in name and name.replace('\\', '/') in expected]
     by_case = {name.casefold(): name for name in expected}
     case_pairs = [(name, by_case[name.replace('\\', '/').casefold()]) for name in safe
@@ -149,15 +151,16 @@ def listing_difference(rows, expected):
     result = {'comparison': 'exact_name_and_size', 'expected_count': len(expected), 'actual_count': len(rows),
               'missing_count': len(missing), 'unexpected_count': len(extra), 'size_mismatch_count': len(sizes),
               'separator_name_pairs': len(separator_pairs),
-              'separator_same_size_pairs': sum(rows[a] == expected[b] for a, b in separator_pairs),
+              'separator_same_size_pairs': sum(source[a] == expected[b] for a, b in separator_pairs),
               'case_name_pairs': len(case_pairs), 'withheld_nonpublic_or_out_of_range_count': len(rows) - len(safe),
-              'sample_limit': 6, 'normalization_accepted': False,
+              'sample_limit': 6, 'normalization_accepted': raw_rows is not None,
               'missing': [{'path': name, 'expected_bytes': expected[name]} for name in missing[:6]],
               'unexpected': [{'path': name, 'actual_bytes': safe[name]} for name in extra if name in safe][:6],
               'size_mismatches': [{'path': name, 'expected_bytes': expected[name], 'actual_bytes': safe[name]}
                                   for name in sizes if name in safe][:6]}
     for label, pairs in (('separator_examples', separator_pairs), ('case_examples', case_pairs)):
-        result[label] = [{'actual_path': a, 'expected_path': b, 'actual_bytes': rows[a], 'expected_bytes': expected[b]}
+        actual = source if label == 'separator_examples' else rows
+        result[label] = [{'actual_path': a, 'expected_path': b, 'actual_bytes': actual[a], 'expected_bytes': expected[b]}
                          for a, b in sorted(pairs)[:6]]
     members = [{'path': name, 'bytes': size} for name, size in sorted(safe.items())]
     # The fixed 95-file installer fits; anomalous large input only gets samples.
@@ -171,15 +174,40 @@ def listing_difference(rows, expected):
 
 
 def listing(text, expected, diagnostics=None, role=None):
-    rows = {}
+    require(len(text) <= inno.MAX_LOG and all(char in '\r\n' or 32 <= ord(char) < 127 for char in text)
+            and re.search(r'\r(?!\n)', text) is None, 'LIST_FORMAT')
+    rows, raw_rows, folded, spellings = {}, {}, set(), {}
     for line in text.splitlines():
         match = re.fullmatch(r'([0-9]+) (.+)', line)
-        require(match is not None and match[2] not in rows, 'LIST_FORMAT')
-        rows[match[2]] = int(match[1])
+        require(match is not None, 'LIST_FORMAT')
+        raw = match[2]
+        # Validate the raw components before the only permitted transform.
+        # Never strip, collapse, resolve, lowercase or remove dot components.
+        parts = re.split(r'[/\\]', raw)
+        require(len(raw) <= 240 and ':' not in raw and not any(char in raw for char in '<>"|?*')
+                and all(part not in {'', '.', '..'} for part in parts), 'LIST_PATH')
+        name = '/'.join(parts)
+        try:
+            require(not name.endswith('/') and inno._safe_member(inno.ZipInfo(name)) == name, 'LIST_PATH')
+        except ValueError:
+            raise inno.ExtractionError('NATIVE_INNO_LIST_PATH') from None
+        require(name.casefold() not in folded, 'LIST_COLLISION')
+        for index in range(1, len(parts) + 1):
+            prefix = '/'.join(parts[:index])
+            require(spellings.get(prefix.casefold(), prefix) == prefix, 'LIST_COLLISION')
+            spellings[prefix.casefold()] = prefix
+        size = int(match[1])
+        require(0 <= size <= inno.MAX_BYTES and len(rows) < inno.MAX_FILES, 'LIST_CAP')
+        rows[name], raw_rows[raw] = size, size
+        folded.add(name.casefold())
+    require(sum(rows.values()) <= inno.MAX_BYTES, 'LIST_CAP')
+    require(not any('/'.join(name.split('/')[:index]).casefold() in folded
+                    for name in rows for index in range(1, len(name.split('/')))), 'LIST_COLLISION')
     sizes = {name: row['bytes'] for name, row in expected.items()}
     if rows != sizes and diagnostics is not None:
-        diagnostics.setdefault('listing_differences', {})[role] = listing_difference(rows, sizes)
+        diagnostics.setdefault('listing_differences', {})[role] = listing_difference(rows, sizes, raw_rows)
     require(rows == sizes, 'LIST_COVERAGE')
+    return rows
 
 
 def unsigned_pe(path):

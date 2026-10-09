@@ -75,8 +75,8 @@
     },
     {
       "path": ".github/diagnostics/native-inno-tool-qualification.py",
-      "bytes": 28350,
-      "sha256": "530bc07925daafe12c38b6b10a1b0dfcb0c246136f2174d8464228f96d737fb9"
+      "bytes": 30156,
+      "sha256": "69d96e0daf7d30717a00a7a3fe4f29d4579352944973d391bbb22b9ef16a3849"
     },
     {
       "path": "costflow/__init__.py",

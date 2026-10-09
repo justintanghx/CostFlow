@@ -176,7 +176,8 @@ def modeled_commands(tmp_path, monkeypatch):
     installer_bytes = b'public modeled official input'
     monkeypatch.setattr(native, 'INSTALLER', {k: v for k, v in row('installer', installer_bytes).items() if k != 'path'})
     calls = []
-    control = {'extra': False, 'cleanup': True, 'compile_drift': False, 'worker_failure': False}
+    control = {'extra': False, 'cleanup': True, 'compile_drift': False, 'worker_failure': False,
+               'windows_listing': False}
 
     def owned_command(args, cwd, env, stream, timeout_seconds, diagnostics):
         calls.append(args)
@@ -199,6 +200,8 @@ def modeled_commands(tmp_path, monkeypatch):
                 data = (probe / 'payload.txt').read_bytes() if args[-1].endswith(native.OUTPUT_NAME) else payload_data
                 name = 'payload.txt' if args[-1].endswith(native.OUTPUT_NAME) else 'ISCC.exe'
                 text = f'{len(data)} app/{name}\n'
+                if control['windows_listing']:
+                    text = text.replace('/', '\\').replace('\n', '\r\n')
             else:
                 output = Path(args[args.index('--output-dir') + 1])
                 (output / 'app').mkdir()
@@ -222,8 +225,10 @@ def modeled_commands(tmp_path, monkeypatch):
     return root, tmp_path / 'report', calls, control
 
 
-def test_modeled_complete_flow_only_executes_reader_and_extracted_compiler(modeled_commands):
-    root, output, calls, _ = modeled_commands
+@pytest.mark.parametrize('windows_listing', [False, True])
+def test_modeled_complete_flow_only_executes_reader_and_extracted_compiler(modeled_commands, windows_listing):
+    root, output, calls, control = modeled_commands
+    control['windows_listing'] = windows_listing
     report = native.qualify(output)
     assert report['passed'] is True and report['cleanup']['complete'] is True
     assert report['ready'] is False and report['full_signing_chain_qualified'] is False
@@ -343,29 +348,70 @@ def test_official_download_refuses_credentials_library_and_unreviewed_origins(ur
         native.OfficialRedirect().redirect_request(request, None, 302, 'found', {}, url)
 
 
-def test_source_derived_windows_95_listing_still_refused_with_complete_public_difference():
+def test_retained_linux_original_and_windows_separator_model_are_the_same_exact_95():
     packet = ROOT / native.READBACK
     expected = native.inno.known_inventory(json.loads(packet.read_text())['payload_members'])
-    text = '\n'.join(str(value['bytes']) + ' ' + name.replace('/', '\\') for name, value in expected.items())
+    original = (ROOT / native.PACKET / 'native-listing-diagnosis-20261009/reused-linux-original-listing.txt').read_bytes()
+    assert native.hashlib.sha256(original).hexdigest() == 'cb1b971d04aa8df948f28c07a626a9b2d0e5137c40626a2948e8150825f7900b'
+    linux = original.decode('ascii')
+    windows = linux.replace('/', '\\').replace('\n', '\r\n')
     report = {}
-    with pytest.raises(native.inno.ExtractionError, match='NATIVE_INNO_LIST_COVERAGE'):
-        native.listing(text, expected, report, 'extract-a-listing')
+    left = native.listing(linux, expected, report, 'linux-model')
+    right = native.listing(windows, expected, report, 'windows-model')
+    assert left == right == {name: value['bytes'] for name, value in expected.items()}
+    assert len(left) == 95 and sum(left.values()) == 15554931 and report == {}
+    # A real byte difference still fails after the separator transform.
+    first = windows.splitlines()[0]
+    changed = windows.replace(first, str(int(first.split(' ', 1)[0]) + 1) + ' ' + first.split(' ', 1)[1], 1)
+    with pytest.raises(native.inno.ExtractionError, match='LIST_COVERAGE'):
+        native.listing(changed, expected, report, 'extract-a-listing')
     delta = report['listing_differences']['extract-a-listing']
     assert delta['expected_count'] == delta['actual_count'] == 95
-    assert delta['missing_count'] == delta['unexpected_count'] == delta['separator_same_size_pairs'] == 95
-    assert delta['normalization_accepted'] is False and delta['case_name_pairs'] == 0
+    assert delta['missing_count'] == delta['unexpected_count'] == delta['case_name_pairs'] == 0
+    assert delta['size_mismatch_count'] == 1 and delta['separator_same_size_pairs'] == 94
+    assert delta['normalization_accepted'] is True and delta['separator_name_pairs'] == 95
     assert delta['actual_members_complete'] is True and len(delta['actual_members']) == 95
     assert len(json.dumps(delta).encode()) <= 12288 and len(delta['separator_examples']) == 6
 
 
+@pytest.mark.parametrize('separator', ['/', '\\'])
 @pytest.mark.parametrize('text,field', [('4 app/payload.txt', 'size_mismatch_count'),
-    ('3 app/Payload.txt', 'case_name_pairs'), ('3 app/payload.txt\n1 app/extra.txt', 'unexpected_count')])
-def test_difference_diagnostic_never_ignores_size_case_or_extra_mismatch(text, field):
+    ('3 app/Payload.txt', 'case_name_pairs'), ('3 app/payload.txt\n1 app/extra.txt', 'unexpected_count'),
+    ('', 'missing_count')])
+def test_difference_diagnostic_never_ignores_size_case_extra_or_missing_mismatch(text, field, separator):
     expected = {'app/payload.txt': {'bytes': 3, 'sha256': 'a' * 64}}
     report = {}
     with pytest.raises(native.inno.ExtractionError, match='LIST_COVERAGE'):
-        native.listing(text, expected, report, 'extract-a-listing')
+        native.listing(text.replace('/', separator), expected, report, 'extract-a-listing')
     assert report['listing_differences']['extract-a-listing'][field] == 1
+
+
+@pytest.mark.parametrize('name', [
+    '/app/payload.txt', r'\app\payload.txt', 'C:/app/payload.txt', r'C:app\payload.txt',
+    r'\\server\app\payload.txt', r'\\?\C:\app\payload.txt', '//server/app/payload.txt',
+    'app//payload.txt', r'app\\payload.txt', 'app/\\payload.txt', 'app/', 'app\\',
+    './app/payload.txt', 'app/./payload.txt', r'app\..\app\payload.txt', 'app/../app/payload.txt',
+    'app/payload.txt.', 'app/payload.txt ', 'app/CON.txt', r'app\AUX\payload.txt',
+    'app/payload.txt:stream', 'app/pay?load.txt', 'app/pay*load.txt', 'app/pay|load.txt',
+    'app/pay<load.txt', 'app/pay>load.txt', 'app/pay"load.txt', 'app/pay\tload.txt',
+    'app/payload.txt\x00', 'app/payload.txt\x7f', 'app/payload.txt\v', 'app/payload.txt\u0085',
+    'app/pay\rload.txt', 'app/' + 'x' * 237,
+])
+def test_listing_rejects_unsafe_raw_paths_before_normalizing(name):
+    expected = {'app/payload.txt': {'bytes': 3, 'sha256': 'a' * 64}}
+    with pytest.raises(native.inno.ExtractionError, match='LIST_(PATH|FORMAT)'):
+        native.listing('3 ' + name + '\n', expected)
+
+
+@pytest.mark.parametrize('names', [
+    ['app/payload.txt', 'app/payload.txt'], ['app/payload.txt', r'app\payload.txt'],
+    [r'app\dir\payload.txt', r'app/dir\payload.txt'], ['app/payload.txt', r'app\Payload.txt'],
+    ['app/Dir/a.txt', r'app\dir\b.txt'], ['app/payload.txt', r'app\payload.txt\child.txt'],
+])
+def test_listing_rejects_separator_case_and_file_directory_collisions(names):
+    expected = {name.replace('\\', '/'): {'bytes': 3, 'sha256': 'a' * 64} for name in names}
+    with pytest.raises(native.inno.ExtractionError, match='LIST_COLLISION'):
+        native.listing('\n'.join('3 ' + name for name in names), expected)
 
 
 def test_listing_diagnostic_withholds_host_private_and_overlarge_member_data():

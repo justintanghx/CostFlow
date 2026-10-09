@@ -57,7 +57,7 @@ jobs:
       CF_INCLUDED_ARTIFACT_BYTES: ${{ inputs.included_artifact_bytes_remaining }}
       CF_ZERO_INCREMENTAL_SPEND: ${{ inputs.confirm_zero_incremental_spend }}
       CF_CONFIRM_TOOL_CHECK: ${{ inputs.confirm_native_tool_check }}
-      CF_INPUTS_SHA256: 2187380eac0836153ab8d1cc99a84a030e1064cbf9f76a7ca2ba67ff59719d2d
+      CF_INPUTS_SHA256: 548fa1a0a69163030fbde1d053b12e616bcc8dfb81d4a76109e6fbce1ce59308
       CF_WORKFLOW_SHA: ${{ github.workflow_sha }}
     steps:
       - name: Require fresh owner allowance on hosted native Windows

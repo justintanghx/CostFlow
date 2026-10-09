@@ -1,0 +1,63 @@
+{
+  "schema": "costflow.native_listing_separator_fix_preparation.v1",
+  "base_commit": "78efafbb0c9ed9b30ebdcae95219859bb998c06c",
+  "base_tree": "01c822aafdcdbe2f39c65b0f4ef6111f39269fa6",
+  "branch": "prep/inno-native-listing-separator-fix-20261009",
+  "startup": {
+    "mode": "verified_existing",
+    "exit_code": 0,
+    "helper_status": "passed",
+    "doctor_success": true
+  },
+  "tests": 180,
+  "failures": 0,
+  "errors": 0,
+  "skipped": 0,
+  "pytest_seconds": 2.57,
+  "test_modules": [
+    "tests/test_native_inno_tool_qualification.py",
+    "tests/test_read_inno_payload.py",
+    "tests/test_cloud_wrapper_checkpoint.py"
+  ],
+  "ruff": "passed",
+  "ast_yaml_inputs_check": "passed",
+  "input_manifest_sha256": "548fa1a0a69163030fbde1d053b12e616bcc8dfb81d4a76109e6fbce1ce59308",
+  "unchanged_pinned_files": 28,
+  "expected_inventory_unchanged": true,
+  "bounded_raw_path_validation": true,
+  "separator_only_normalization": true,
+  "exact_comparison": true,
+  "negative_cases": [
+    "absolute/drive/UNC/device",
+    "empty/dot/parent components",
+    "controls/streams/forbidden/reserved Windows names",
+    "trailing dot/space",
+    "duplicate/mixed separator aliases",
+    "case/directory prefix conflicts",
+    "file/directory conflict",
+    "missing/extra/size/case differences"
+  ],
+  "diagnostic_bytes_cap": 12288,
+  "full_member_inventory_bytes_cap": 8192,
+  "samples_per_category": 6,
+  "new_framework": false,
+  "new_tool_compilation": false,
+  "native_run_dispatched": false,
+  "old_execution_ref_guard_retained": true,
+  "preparation_branch_execution_disabled": true,
+  "ready": false,
+  "signing_allowed": false,
+  "promotion_allowed": false,
+  "original_run": {
+    "id": "37990898993",
+    "attempt": 1,
+    "status": "failed",
+    "reclassified": false
+  },
+  "remaining": [
+    "independent review",
+    "native Windows differences/readbacks/micro compile unqualified",
+    "original raw listing/ZIP not materialized",
+    "installer-wrapper signing unimplemented and unactivated"
+  ]
+}

@@ -1,0 +1,18 @@
+{
+  "schema": "costflow.native_listing_separator_equivalence.v1",
+  "source_listing": "docs/signing-owner-approval/full-setup-import-20261009/native-listing-diagnosis-20261009/reused-linux-original-listing.txt",
+  "linux_original_sha256": "cb1b971d04aa8df948f28c07a626a9b2d0e5137c40626a2948e8150825f7900b",
+  "windows_input": "deterministic model, not native observation",
+  "windows_model_transform": "replace / with backslash; LF with CRLF only",
+  "windows_model_sha256": "a144b2b180de10223b028f06ae84d2f9663bb28bd04dac48aafcc7d0b9708998",
+  "file_count": 95,
+  "unpacked_bytes": 15554931,
+  "canonical_inventory_sha256": "dc3e2cb0f433f2849a2f2a6d7ab8fd31e5c06c58effcc39d012d564a9ae22572",
+  "equal_exact_names_sizes_counts": true,
+  "expected_manifest_unchanged": true,
+  "missing": 0,
+  "extra": 0,
+  "size_mismatches": 0,
+  "expected_manifest_sha256": "1c30fc964f44aa43e972b56d6606f56b3f2fb056cfb0d4bc7025aafdde118b14",
+  "native_executed": false
+}

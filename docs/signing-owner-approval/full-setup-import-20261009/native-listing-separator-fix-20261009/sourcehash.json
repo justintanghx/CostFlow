@@ -1,0 +1,44 @@
+{
+  "schema": "costflow.preparation_sourcehash.v1",
+  "base_commit": "78efafbb0c9ed9b30ebdcae95219859bb998c06c",
+  "files": [
+    {
+      "path": ".github/diagnostics/inno-tool-qualification.inputs.json",
+      "bytes": 5665,
+      "sha256": "548fa1a0a69163030fbde1d053b12e616bcc8dfb81d4a76109e6fbce1ce59308"
+    },
+    {
+      "path": ".github/diagnostics/native-inno-tool-qualification.py",
+      "bytes": 30156,
+      "sha256": "69d96e0daf7d30717a00a7a3fe4f29d4579352944973d391bbb22b9ef16a3849"
+    },
+    {
+      "path": ".github/workflows/native-minimum-diagnostic.yml",
+      "bytes": 8597,
+      "sha256": "240002232030b1ef5fdbae798a7a58636f9105cee6de13aac13a65fc5eab5347"
+    },
+    {
+      "path": "docs/signing-owner-approval/full-setup-import-20261009/native-listing-separator-fix-20261009/README.md",
+      "bytes": 3296,
+      "sha256": "49daf557d34790b0967b433abda8ab3a314d07faa83999edaf96935583c3b2da"
+    },
+    {
+      "path": "docs/signing-owner-approval/full-setup-import-20261009/native-listing-separator-fix-20261009/listing-equivalence.json",
+      "bytes": 955,
+      "sha256": "582ccd453c171e2fb20ff97ebb988f0de286e0a0269a7d6f4097f37290f3426b"
+    },
+    {
+      "path": "docs/signing-owner-approval/full-setup-import-20261009/native-listing-separator-fix-20261009/offline-validation.json",
+      "bytes": 2012,
+      "sha256": "1acc7364eb41ded8b41949399f534af3c378669158348e9fabddcbf8afabc274"
+    },
+    {
+      "path": "tests/test_native_inno_tool_qualification.py",
+      "bytes": 22196,
+      "sha256": "90fbd55bd3b48dcbdedaadf90d4f16ef77696344dbed2130b2fe443adf2f286a"
+    }
+  ],
+  "sourcehash_sha256": "0932f2de76ff0afe4235c79c64a464b7f998b4e7497d4f14e573618dc0152831",
+  "digest_definition": "SHA256 of sorted files array, JSON sort_keys=True separators=(comma,colon)",
+  "excluded_self": "sourcehash.json"
+}
