@@ -102,7 +102,7 @@ signing, restore, staging, production or the complete original native chain.
 
 ## Retained PG9 in cached compatible userspace
 
-`cloud_dev.py pg9-container --runtime <runtime> --output <runtime>/evidence/<new-stage>`
+`cloud_dev.py pg9-container --legacy-exec --runtime <runtime> --output <runtime>/evidence/<new-stage>`
 uses only the already cached PG16.15 image ID and digest, with `--pull=never`.
 The explicit `pg9_container.source_files` list is copied byte-for-byte into a
 task directory; that directory, a synthetic UID1000 passwd file and the existing
@@ -114,8 +114,12 @@ Before any tests, the execution side checks every staged source hash and nonce,
 UID/GID1000, Python3.13.7, all113 locked requirements and pip consistency. This
 also proves actual daemon bind visibility, rather than assuming matching hostnames.
 The container has network none, a read-only root, no capabilities/new privileges,
-2 CPUs, 2 GiB memory, 128 PIDs and a private 1 GiB `/tmp`; temporary executable
-backup adapters require that tmpfs to permit execution. The image's unused data
+2 CPUs, 2 GiB memory and 128 PIDs. The unchanged 1 GiB temporary budget is split
+into896 MiB `/tmp` with `noexec` and128 MiB dedicated
+`/tmp/costflow-pg9-legacy` with `exec`, mode0700 and UID/GID1000. Both retain
+`nosuid,nodev`; only legacy1 uses the dedicated pytest temporary directory.
+`--legacy-exec` requires explicit task authority; without it the driver refuses
+before any Docker command. The image's unused data
 volume is overridden by a separate 1 MiB tmpfs, so no anonymous volume is created.
 
 The driver first imports QtCore/QtGui/QtWidgets (30 seconds), then runs the original real-psql fixture node (60 seconds), then the
@@ -230,7 +234,7 @@ No host package installation is needed. Run the locked Python with `-I -B`:
 
 ```text
 scripts/cloud_dev.py unpack-qt-dependencies --runtime <runtime> --qt-dependencies <runtime>/qt-dependencies-<stage>
-scripts/cloud_dev.py pg9-container --runtime <runtime> --qt-dependencies <runtime>/qt-dependencies-<stage> --output <runtime>/evidence/<new-stage>
+scripts/cloud_dev.py pg9-container --legacy-exec --runtime <runtime> --qt-dependencies <runtime>/qt-dependencies-<stage> --output <runtime>/evidence/<new-stage>
 ```
 
 Offline unpack has a300-second cap and verifies every original .deb before
@@ -252,3 +256,58 @@ phase/report/container limits and export-before-cleanup remain in force. A
 successful retained nine-node result would cover those contracts in this
 private compatible userspace only; host prepare/full71/root11, Windows,
 production and reusable environment publication remain separate.
+
+## Module output isolation and read-only diagnostics preparation — 2026-10-08
+
+Baseline97bd49ba's single nine-node pytest invocation reused one
+COSTFLOW_TEST_SQL_EVIDENCE across two module-scope real_pg fixture instances.
+Their original O_EXCL/O_NOFOLLOW writes collided. It also omitted the actual
+source dependency `docs/recovery_coverage_manifest.template.json`, read by
+native_same_host_components_recovery.py's coverage adapter. The unchanged
+template is now in the exact source list, frozen at SHA256
+`b0e2cdd9a51f33904120274f2b0ba10dded1c6c7d7ea4afbda0b603004e30250`.
+Missing/changed source blocks preparation. The original bytes cross the source
+snapshot, SHA manifest and execution-side bind readback; no default coverage
+manifest or vendor directory is generated.
+
+The nine stage now starts component8 and then legacy1 in separate Python/pytest
+processes. Each gets a fresh `nine/<group>` directory, pytest temporary directory,
+original `sql.json` and JUnit. They share the existing180-second stage budget,
+including finalization; the270-second container cap is unchanged. A failed group
+stops further execution and preserves its original report. Both group frames
+export before their processes exit, so an abrupt later exit can retain complete
+earlier reports. The fixed host paths are `nine/component8/sql.json` and
+`nine/legacy1/sql.json`; each bounded, fsynced export is read back before cleanup.
+
+The parent nine/sql.json is a path/size/SHA index of both full originals, never a
+dictionary merge. The original JUnits are retained alongside the aggregate.
+Successful aggregation requires exactly the original nine node identities,
+with no missing/extra/duplicate cases, failures, errors or skips. Host readback
+also checks both original SQL hashes and both module JUnits. Source/test/plugin,
+clean PG child environments, SQL assertions and exclusive fixture writes stay
+unchanged. The4 MiB stream and1 MiB per-frame limits still apply.
+
+Legacy read-only diagnostics record relevant `/proc/self/mountinfo` lines, each
+date adapter's actual device/inode/mode and the shebang interpreter's identity.
+Missing adapters are explicitly not_found. The diagnostic neither executes
+the adapter nor changes its mode or mount. It exports only the fixed additional
+legacy-diagnostics.json report, with8 adapter and64 KiB mountinfo limits.
+At that preparation checkpoint `/tmp` remained explicitly noexec, with no exec
+subtree enabled. Permission126 was retained as a blocking original result.
+
+This checkpoint has only controlled offline process/flow/integrity verification.
+It does not run PostgreSQL, Docker, a legacy adapter or the original native nine
+nodes. The separately requested exec permission was pending at that checkpoint. No native
+PG9, Windows, Actions, full71/root11, production or reusable environment
+qualification follows from these offline checks.
+
+The user subsequently approved only a dedicated legacy tmpfs execution scope.
+The opt-in above now binds its exact path and128 MiB capacity into the source
+manifest. Before legacy pytest starts, actual mountinfo and statvfs must prove
+that this directory is a UID/GID1000 mode0700 tmpfs with `nosuid,nodev` and
+without `noexec`, while root/source stay read-only and `/tmp` and the unused
+data tmpfs stay `noexec`. Component8 keeps its original noexec temporary
+directory. SQL/JUnit remain in distinct original output directories; both
+processes still share180 seconds. Diagnostics retain actual mount lines and
+date device/inode/mode/shebang target identities before container cleanup.
+The approved change does not alter host mounts, permissions or credentials.

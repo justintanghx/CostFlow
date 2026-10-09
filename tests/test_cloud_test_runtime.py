@@ -143,10 +143,24 @@ def test_pg9_refuses_changed_cached_image_before_creation(tmp_path, monkeypatch)
         return 0, content
     monkeypatch.setattr(cloud_dev, "pg9_command", wrong_image)
     with pytest.raises(RuntimeError, match="CF_PG9_IMAGE"):
-        cloud_dev.pg9_container(runtime, output)
+        cloud_dev.pg9_container(runtime, output, legacy_exec=True)
     receipt = json.loads((output / "receipt.json").read_text())
     assert receipt["passed"] is False and receipt["container"]["state"] == "not_created"
     assert len(calls) == 1 and "create" not in calls[0]
+
+
+def test_pg9_requires_explicit_legacy_exec_before_any_docker_command(tmp_path, monkeypatch):
+    runtime = tmp_path / "CostFlow-cloud-runtime-pg9-no-approval"
+    (runtime / "evidence").mkdir(parents=True)
+    output = runtime / "evidence/pg9"
+    monkeypatch.setattr(cloud_dev, "git_preflight", lambda *args, **kwargs: "f" * 40)
+    monkeypatch.setattr(cloud_dev, "pg9_command", lambda *args: pytest.fail("Docker called without exec authority"))
+    with pytest.raises(RuntimeError, match="CF_PG9_LEGACY_EXEC_APPROVAL_REQUIRED"):
+        cloud_dev.pg9_container(runtime, output)
+    receipt = json.loads((output / "receipt.json").read_text())
+    assert receipt["passed"] is False and receipt["legacy_exec_authorized"] is False
+    assert receipt["container"]["state"] == "not_created"
+    assert not (output / "source").exists()
 
 
 def test_pg9_scope_has_original_nodes_and_no_private_source_directories():
@@ -287,6 +301,21 @@ def test_pg9_reports_are_read_back_before_exact_cleanup_and_first_failure_surviv
         elif stage == "create":
             content = "c" * 64
             assert "--network" in argv and argv[argv.index("--network") + 1] == "none"
+            template = "docs/recovery_coverage_manifest.template.json"
+            manifest = json.loads((output / "source/source-manifest.json").read_text())
+            assert (output / "source" / template).read_bytes() == (cloud_dev.ROOT / template).read_bytes()
+            assert manifest["sha256"][template] == definition["pg9_container"]["frozen_source_sha256"][template]
+            mounts = [argv[i + 1] for i, value in enumerate(argv) if value == "--tmpfs"]
+            assert mounts == [
+                "/tmp:rw,nosuid,nodev,noexec,size=939524096,mode=1777,uid=1000,gid=1000",
+                "/tmp/costflow-pg9-legacy:rw,nosuid,nodev,exec,size=134217728,mode=0700,uid=1000,gid=1000",
+                "/var/lib/postgresql/data:rw,nosuid,nodev,noexec,size=1m,uid=1000,gid=1000"]
+            assert 939524096 + cloud_dev.PG9_LEGACY_TMP_BYTES == definition["pg9_container"]["tmp_bytes"]
+            assert manifest["legacy_exec"] == {"path": str(cloud_dev.PG9_LEGACY_TMP), "bytes": 134217728}
+            for flag, value in (("--user", "1000:1000"), ("--cpus", "2"), ("--memory", "2147483648"), ("--pids-limit", "128")):
+                assert argv[argv.index(flag) + 1] == value
+            assert "--read-only" in argv and "no-new-privileges" in argv
+            assert all("readonly" in argv[i + 1] for i, item in enumerate(argv) if item == "--mount")
         elif stage == "execution":
             manifest = json.loads((output / "source/source-manifest.json").read_text())
             content = _frame(tmp_path, "identity", 0, manifest)
@@ -309,7 +338,7 @@ def test_pg9_reports_are_read_back_before_exact_cleanup_and_first_failure_surviv
         return 0, content
     monkeypatch.setattr(cloud_dev, "pg9_command", command)
     with pytest.raises((RuntimeError, TimeoutError)):
-        cloud_dev.pg9_container(runtime, output)
+        cloud_dev.pg9_container(runtime, output, legacy_exec=True)
     receipt = json.loads((output / "receipt.json").read_text())
     assert receipt["passed"] is False and receipt["execution_complete"] is False
     assert receipt["failure"]["code"] == ("CF_PG9_CAPTURE" if capture_timeout else "CF_PG9_QT")
@@ -413,3 +442,270 @@ def test_pg9_identity_checks_real_tool_commands_without_parent_loader_path(tmp_p
     assert json.loads((tmp_path / "identity/identity.json").read_text())["postgres_tool_environment"] == {
         "PATH": "/usr/bin:/bin", "LANG": "C", "LC_ALL": "C"}
     assert "CF_PG9_REPORT_V1" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("damaged", ["missing", "changed"])
+def test_pg9_missing_or_changed_frozen_manifest_blocks_creation_without_default(tmp_path, monkeypatch, damaged):
+    runtime = tmp_path / "CostFlow-cloud-runtime-manifest"
+    (runtime / "evidence").mkdir(parents=True)
+    source = tmp_path / "source"
+    source.mkdir()
+    definition = cloud_dev.runtime_definition()
+    relative = "docs/recovery_coverage_manifest.template.json"
+    definition["pg9_container"]["source_files"] = [relative]
+    if damaged == "changed":
+        (source / "docs").mkdir()
+        (source / relative).write_text('{"manufactured":true}')
+    monkeypatch.setattr(cloud_dev, "ROOT", source)
+    monkeypatch.setattr(cloud_dev, "runtime_definition", lambda: definition)
+    monkeypatch.setattr(cloud_dev, "git_preflight", lambda *args, **kwargs: "f" * 40)
+    calls = []
+    def image_only(argv, path, seconds):
+        calls.append(path.stem)
+        raw = json.dumps([{"Id": "sha256:e8538db784b854a9baac5c1be6d059dcf0db257af2d94c8c5807b5fc15f11222",
+                           "RepoDigests": [definition["postgres"]["reference"]], "Os": "linux", "Architecture": "amd64"}])
+        path.write_text(raw)
+        return 0, raw
+    monkeypatch.setattr(cloud_dev, "pg9_command", image_only)
+    with pytest.raises(RuntimeError, match="CF_PG9_(SOURCE_PATH|FROZEN_SOURCE)"):
+        cloud_dev.pg9_container(runtime, runtime / "evidence/controlled", legacy_exec=True)
+    assert calls == ["image"]
+    assert not (runtime / "evidence/controlled/source" / relative).exists()
+    assert json.loads((runtime / "evidence/controlled/receipt.json").read_text())["container"]["state"] == "not_created"
+
+
+def _controlled_module_source(tmp_path):
+    source = tmp_path / "controlled-source"
+    (source / "scripts").mkdir(parents=True)
+    (source / "docs").mkdir()
+    template = "docs/recovery_coverage_manifest.template.json"
+    for relative in ("scripts/ci_native_nodeids.json", template):
+        (source / relative).write_bytes((cloud_dev.ROOT / relative).read_bytes())
+    manifest = {"nonce": "controlled-modules", "sha256": {template: hashlib.sha256((source / template).read_bytes()).hexdigest()}}
+    (source / "source-manifest.json").write_text(json.dumps(manifest))
+    return source, manifest
+
+
+@pytest.mark.parametrize("failed_group", [None, "component8"])
+def test_pg9_real_controlled_module_children_preserve_both_sql_and_exact_nine(tmp_path, monkeypatch, failed_group):
+    source, manifest = _controlled_module_source(tmp_path)
+    output = tmp_path / "producer-nine"
+    output.mkdir()
+    original_run = subprocess.run
+    module = str(Path(cloud_dev.__file__).resolve())
+    starts, limits, pids = [], [], []
+    def controlled_child(argv, **kwargs):
+        group = argv[argv.index("--phase") + 1]
+        destination = Path(argv[argv.index("--output") + 1])
+        starts.append(group)
+        limits.append(float(argv[argv.index("--budget-seconds") + 1]))
+        script = f'''import importlib.util,json,os,pwd,sys
+from pathlib import Path
+from types import SimpleNamespace
+import pytest
+s=importlib.util.spec_from_file_location("controlled_cloud_dev",{module!r})
+m=importlib.util.module_from_spec(s);s.loader.exec_module(m)
+m.ROOT=Path({str(source)!r})
+m.check_python=lambda:None;m.check_locks=lambda:None;m.check_runtime=lambda:{{"controlled_offline":True}}
+pwd.getpwuid=lambda uid:SimpleNamespace(pw_name="costflow")
+group={group!r};code={7 if failed_group == group else 0}
+def controlled_pytest(args):
+    selected=m.pg9_selected_nodes(group)
+    assert args[-len(selected):]==selected
+    path=Path(os.environ["COSTFLOW_TEST_SQL_EVIDENCE"])
+    fd=os.open(path,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
+    data={{"controlled_offline":True,"group":group,"pid":os.getpid(),"checks":{{"same_key":group}},"cases":{{group:{{"complete":True}}}},"clusters":[{{"module":group}}]}}
+    try:os.write(fd,(json.dumps(data,sort_keys=True)+"\\n").encode());os.fsync(fd)
+    finally:os.close(fd)
+    report=Path(next(value.split("=",1)[1] for value in args if value.startswith("--junitxml=")))
+    suites=m.ET.Element("testsuites");suite=m.ET.SubElement(suites,"testsuite",tests=str(len(selected)))
+    for node in selected:
+        case=m.ET.SubElement(suite,"testcase",classname=node.split("::")[0][:-3].replace("/","."),name=node.split("::")[-1])
+        if code and node==selected[0]:m.ET.SubElement(case,"failure",message="controlled failure")
+    m.ET.ElementTree(suites).write(report,encoding="utf-8",xml_declaration=True)
+    if group=="legacy1":
+        date=path.parent/"pytest/case/valid/bin/date";date.parent.mkdir(parents=True)
+        date.write_text("#!"+sys.executable+"\\n# diagnostic fixture; never executed\\n")
+    return code
+pytest.main=controlled_pytest
+raise SystemExit(m.pg9_container_side(group,Path({str(destination)!r})))
+'''
+        completed = original_run([sys.executable, "-I", "-B", "-c", script], capture_output=True,
+                                 text=True, stdin=subprocess.DEVNULL, timeout=kwargs["timeout"], check=False,
+                                 env={"PATH": "/usr/bin:/bin", "LANG": "C", "LC_ALL": "C"})
+        assert completed.stderr == "", completed.stderr
+        print(completed.stdout, end="")
+        pids.append(json.loads((destination / "sql.json").read_text())["pid"])
+        return completed
+    monkeypatch.setattr(cloud_dev.subprocess, "run", controlled_child)
+    capture = io.StringIO()
+    with redirect_stdout(capture):
+        if failed_group:
+            with pytest.raises(RuntimeError, match="CF_PG9_GROUP_COMPONENT8_EXIT_7"):
+                cloud_dev.pg9_module_sequence(output, 15)
+        else:
+            assert cloud_dev.pg9_module_sequence(output, 15) == 0
+        cloud_dev.export_pg9_reports(output, "nine", 7 if failed_group else 0, manifest, cloud_dev.pg9_selected_nodes("nine"))
+    assert starts == (["component8"] if failed_group else ["component8", "legacy1"])
+    assert len(pids) == len(set(pids))
+    if not failed_group:
+        assert 0 < limits[1] < limits[0] < 15
+    saved = tmp_path / "saved"
+    saved.mkdir()
+    prefix = "".join(_frame(tmp_path, phase, 0, manifest) for phase in ("identity", "qt", "one"))
+    log = tmp_path / "captured.log"
+    log.write_text(prefix + capture.getvalue())
+    proofs = cloud_dev.collect_pg9_reports(log, saved, manifest)
+    assert cloud_dev.pg9_export_order(proofs)
+    index = json.loads((saved / "nine/sql.json").read_text())
+    for group in starts:
+        original = (output / group / "sql.json").read_bytes()
+        assert (saved / "nine" / group / "sql.json").read_bytes() == original
+        data = json.loads(original)
+        assert data["checks"]["same_key"] == group and data["cases"][group]["complete"]
+        assert index["module_reports"][group]["sha256"] == hashlib.sha256(original).hexdigest()
+    if failed_group:
+        assert index["module_reports"]["legacy1"]["state"] == "missing"
+        assert not (output / "legacy1").exists()
+        assert proofs["component8"]["exit_code"] == 7
+    else:
+        assert list(proofs) == list(cloud_dev.PG9_EXPORT_PHASES)
+        cloud_dev.pg9_check_module_readback(saved)
+        diagnostics = json.loads((saved / "nine/legacy1/legacy-diagnostics.json").read_text())
+        assert diagnostics["exec_authorized"] is False and diagnostics["date_files"]
+
+
+@pytest.mark.parametrize("damage", ["missing", "duplicate", "extra", "skipped", "error"])
+def test_pg9_aggregate_rejects_incomplete_or_duplicate_nine_without_merging_sql(tmp_path, damage):
+    output = tmp_path / "nine"
+    output.mkdir()
+    originals = {}
+    for group in cloud_dev.PG9_MODULE_GROUPS:
+        folder = output / group
+        folder.mkdir()
+        originals[group] = json.dumps({"checks": {"same_key": group}, "cases": {group: [1, 2, 3]}}).encode()
+        (folder / "sql.json").write_bytes(originals[group])
+        tree = cloud_dev.ET.Element("testsuites")
+        suite = cloud_dev.ET.SubElement(tree, "testsuite")
+        nodes = cloud_dev.pg9_selected_nodes(group)
+        if group == "component8":
+            if damage == "missing":
+                nodes = nodes[1:]
+            elif damage in {"duplicate", "extra"}:
+                nodes = [*nodes, nodes[0] if damage == "duplicate" else "tests/test_extra.py::test_extra"]
+        for node in nodes:
+            case = cloud_dev.ET.SubElement(suite, "testcase", classname=node.split("::")[0][:-3].replace("/", "."), name=node.split("::")[-1])
+            if group == "legacy1" and damage in {"skipped", "error"}:
+                cloud_dev.ET.SubElement(case, damage)
+        cloud_dev.ET.ElementTree(tree).write(folder / "junit.xml")
+    cloud_dev.pg9_aggregate_modules(output)
+    with pytest.raises(RuntimeError, match="CF_PG9_JUNIT"):
+        cloud_dev.pg9_check_junit(output / "junit.xml", cloud_dev.pg9_selected_nodes("nine"))
+    for group in cloud_dev.PG9_MODULE_GROUPS:
+        assert (output / group / "sql.json").read_bytes() == originals[group]
+    index = json.loads((output / "sql.json").read_text())
+    assert set(index["module_reports"]) == set(cloud_dev.PG9_MODULE_GROUPS)
+
+
+def test_pg9_diagnostics_read_mounts_inode_mode_and_shebang_without_execution(tmp_path, monkeypatch):
+    date = tmp_path / "legacy1/pytest/case/valid/bin/date"
+    date.parent.mkdir(parents=True)
+    date.write_text("#!" + sys.executable + "\nraise SystemExit('must never execute')\n")
+    before = (date.stat().st_ino, date.stat().st_mode, date.read_bytes())
+    monkeypatch.setattr(cloud_dev.subprocess, "run", lambda *args, **kwargs: pytest.fail("diagnostics executed a process"))
+    result = cloud_dev.pg9_legacy_diagnostics(tmp_path / "legacy1")
+    assert result["mounts"] and result["exec_authorized"] is False and result["mount_or_mode_changed"] is False
+    observed = result["date_files"][0]
+    assert observed["inode"] == before[0] and observed["mode"] == oct(before[1])
+    assert observed["shebang_targets"][0]["resolved"] == str(Path(sys.executable).resolve())
+    assert before == (date.stat().st_ino, date.stat().st_mode, date.read_bytes())
+
+
+@pytest.mark.parametrize("damage", [None, "legacy_noexec", "parent_exec", "data_exec", "source_rw", "root_rw", "legacy_device", "legacy_suid", "capacity"])
+def test_pg9_legacy_scope_requires_exact_private_exec_mount_without_executing_date(tmp_path, monkeypatch, damage):
+    scratch = tmp_path / "legacy"
+    scratch.mkdir(mode=0o700)
+    date = scratch / "pytest/case/valid/bin/date"
+    date.parent.mkdir(parents=True)
+    date.write_text("#!" + sys.executable + "\nraise SystemExit('must never execute')\n")
+    date.chmod(0o700)
+    before = (date.stat().st_dev, date.stat().st_ino, date.stat().st_mode, date.read_bytes())
+    source = tmp_path / "source"
+    source.mkdir()
+    mounts = {"/": ("ro", "overlay"), str(source): ("ro", "bind"),
+              "/tmp": ("rw,nosuid,nodev,noexec", "tmpfs"),
+              "/var/lib/postgresql/data": ("rw,nosuid,nodev,noexec", "tmpfs"),
+              str(scratch): ("rw,nosuid,nodev", "tmpfs")}
+    if damage == "legacy_noexec":
+        mounts[str(scratch)] = ("rw,nosuid,nodev,noexec", "tmpfs")
+    elif damage == "legacy_suid":
+        mounts[str(scratch)] = ("rw,nodev", "tmpfs")
+    elif damage == "legacy_device":
+        mounts[str(scratch)] = ("rw,nosuid,nodev", "ext4")
+    elif damage in {"parent_exec", "data_exec"}:
+        mounts["/tmp" if damage == "parent_exec" else "/var/lib/postgresql/data"] = ("rw,nosuid,nodev", "tmpfs")
+    elif damage in {"source_rw", "root_rw"}:
+        mounts[str(source) if damage == "source_rw" else "/"] = ("rw", "bind")
+    raw = "".join(f"{index} 1 0:1 / {path} {options} - {kind} controlled rw\n"
+                  for index, (path, (options, kind)) in enumerate(mounts.items(), 2))
+    original_open, original_statvfs = Path.open, os.statvfs
+    def read_mounts(path, *args, **kwargs):
+        return io.StringIO(raw) if str(path) == "/proc/self/mountinfo" else original_open(path, *args, **kwargs)
+    def capacity(path):
+        if Path(path) == scratch:
+            return SimpleNamespace(f_blocks=32768 if damage != "capacity" else 32769, f_frsize=4096, f_flag=0)
+        return original_statvfs(path)
+    monkeypatch.setattr(Path, "open", read_mounts)
+    monkeypatch.setattr(os, "statvfs", capacity)
+    monkeypatch.setattr(cloud_dev, "PG9_LEGACY_TMP", scratch)
+    monkeypatch.setattr(cloud_dev, "ROOT", source)
+    monkeypatch.setattr(cloud_dev.subprocess, "run", lambda *args, **kwargs: pytest.fail("scope diagnostics executed a process"))
+    result = cloud_dev.pg9_legacy_diagnostics(tmp_path / "reports", scratch / "pytest", exec_authorized=True)
+    assert result["date_files"][0]["inode"] == before[1]
+    if damage is None:
+        cloud_dev.pg9_check_legacy_scope(result)
+    else:
+        with pytest.raises(RuntimeError, match="CF_PG9_LEGACY_EXEC_(SCOPE|MOUNT)"):
+            cloud_dev.pg9_check_legacy_scope(result)
+    assert before == (date.stat().st_dev, date.stat().st_ino, date.stat().st_mode, date.read_bytes())
+
+
+def test_pg9_frozen_template_bind_drift_blocks_pytest_and_exports_failure(tmp_path, monkeypatch, capsys):
+    import pwd
+
+    source, _manifest = _controlled_module_source(tmp_path)
+    (source / "docs/recovery_coverage_manifest.template.json").write_text('{"changed":true}')
+    monkeypatch.setattr(cloud_dev, "ROOT", source)
+    monkeypatch.setattr(pwd, "getpwuid", lambda uid: SimpleNamespace(pw_name="costflow"))
+    monkeypatch.setattr(pytest, "main", lambda *args, **kwargs: pytest.fail("pytest ran after frozen input drift"))
+    output = tmp_path / "one"
+    assert cloud_dev.pg9_container_side("one", output) == 1
+    state = json.loads((output / "phase.json").read_text())
+    assert state["failure"]["message"] == "CF_PG9_BIND_CONTENT"
+    assert not (output / "sql.json").exists()
+    assert cloud_dev.PG9_FRAME_PREFIX in capsys.readouterr().out
+
+
+def test_pg9_module_budget_exhaustion_preserves_first_sql_and_does_not_start_legacy(tmp_path, monkeypatch):
+    output = tmp_path / "nine"
+    output.mkdir()
+    commands = []
+    original = b'{"checks":{"component_only":true},"cases":{"all_eight":true}}\n'
+    def controlled(argv, **kwargs):
+        commands.append(argv)
+        folder = Path(argv[argv.index("--output") + 1])
+        folder.mkdir()
+        (folder / "sql.json").write_bytes(original)
+        (folder / "junit.xml").write_text('<testsuites><testsuite/></testsuites>')
+        return SimpleNamespace(returncode=0)
+    times = iter([0, 1, 180])
+    with monkeypatch.context() as patch:
+        patch.setattr(cloud_dev.time, "monotonic", lambda: next(times))
+        patch.setattr(cloud_dev.subprocess, "run", controlled)
+        with pytest.raises(TimeoutError, match="CF_PG9_MODULE_DEADLINE"):
+            cloud_dev.pg9_module_sequence(output, 180)
+    assert len(commands) == 1 and commands[0][commands[0].index("--phase") + 1] == "component8"
+    assert float(commands[0][commands[0].index("--budget-seconds") + 1]) < 180
+    assert (output / "component8/sql.json").read_bytes() == original
+    assert not (output / "legacy1").exists()
+    assert json.loads((output / "sql.json").read_text())["module_reports"]["legacy1"]["state"] == "missing"

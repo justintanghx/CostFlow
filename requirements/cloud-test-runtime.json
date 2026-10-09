@@ -118,7 +118,8 @@
       "costflow/db.py",
       "costflow/schema.py",
       "admin_service/backup.sh",
-      "requirements/cloud-qt-dependencies.json"
+      "requirements/cloud-qt-dependencies.json",
+      "docs/recovery_coverage_manifest.template.json"
     ],
     "qt_seconds": 30,
     "stream_limit_bytes": 4194304,
@@ -161,6 +162,9 @@
       "pids": 64,
       "sources": "existing signed image repositories; no source/proxy replacement",
       "host_packages_modified": false
+    },
+    "frozen_source_sha256": {
+      "docs/recovery_coverage_manifest.template.json": "b0e2cdd9a51f33904120274f2b0ba10dded1c6c7d7ea4afbda0b603004e30250"
     }
   }
 }
