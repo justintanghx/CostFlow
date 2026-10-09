@@ -54,12 +54,27 @@ The accompanying offline tests import the original V6 and candidate V7 functions
 without invoking producer `main`, authenticate inert metadata and Git blobs, and
 compare preserved rejection codes. They do not execute product recipes.
 
-The retained V6 Ruff gate was also run from the fixed `095e488d` base. It reports
-11 diagnostics in the unchanged archived `daily-diagnostic.standalone.py` and
-therefore exits 1. Those exact 20,323 bytes match the already reviewed immutable
-archive exemption (`0df2519d02b9ee7c0072174ad2b9617d29c4058e31734c780715c93596a26a53`)
-from the reviewed CI candidate. No other touched source has a diagnostic.
-This preparation preserves the original failed gate result and changes neither
-the old gate nor its exemptions. The newer gate requires three further archive
-paths absent from V6; they are not fabricated here. The historical gate mismatch
-remains an activation blocker requiring separate review.
+An additional repository review for this preparation ran the retained V6 Ruff
+gate from the fixed `095e488d` base. It reports 11 diagnostics in
+`docs/rehearsal/daily-file-diagnostic-preparation-20261003/daily-diagnostic.standalone.py`
+and exits 1. The unchanged archive is 20,323 bytes, SHA-256
+`0df2519d02b9ee7c0072174ad2b9617d29c4058e31734c780715c93596a26a53`.
+The other 108 touched source paths have no diagnostics. The original exit-1
+reports and diagnoses are retained as a known historical repository-check
+failure. Producer startup and registration neither invoke this fixed-base scan
+nor consume its report; it is not an independent activation requirement.
+
+The reviewed new product CI runs Ruff in Windows A: `python -m ruff check tests`
+and `scripts/check_touched_ruff.py --base $base --head HEAD`. Its base is selected
+with `git describe --tags --abbrev=0 --match 'v[0-9]*' HEAD^`, and the gate code
+comes from the product source. The gate reviewed at
+`a4ed8173b7170ee7659a60656acb0e40e51a2b6a` has SHA-256
+`7fe62a39b16222de6817058476209652ee24190e6fc75a1c1a64d73c0209e539`.
+It validates the four existing fixed archive paths, sizes and SHA-256 hashes in
+the selected commit and worktree, rejects deletion or byte drift, and separates
+those exact archives from maintained-source Ruff. Maintained-source incremental
+checks and test Ruff remain intact. This preparation changes no gate, exemption
+or archive and does not fabricate the three later archive paths absent from V6.
+Actual final same-source CI must still satisfy the existing latest-run,
+attempt-1 and all-six-required-jobs-success contract; this historical local
+failure neither replaces nor adds to that qualification requirement.
