@@ -17,6 +17,19 @@
 /scripts/cloud_velopack_tool_lock.json text eol=lf
 /scripts/cloud_velopack_fixture.py text eol=lf
 /scripts/cloud_dev.py text eol=lf
+/.github/diagnostics/inno-tool-candidate-20261009/** -text
+# Original third-party copyright whitespace is part of the reviewed bytes.
+/.github/diagnostics/inno-tool-candidate-20261009/licenses/* whitespace=-trailing-space,-space-before-tab,-blank-at-eof
+/.github/diagnostics/inno-tool-probe/* -text
+/.github/diagnostics/native-inno-tool-qualification.py text eol=lf
+/.github/diagnostics/inno-tool-qualification.inputs.json text eol=lf
+/.github/diagnostics/inno-tool-process.requirements.txt text eol=lf
+/.github/workflows/native-minimum-diagnostic.yml text eol=lf
+/scripts/cloud_inno_compiler_lock.json text eol=lf
+/docs/signing-owner-approval/full-setup-import-20261009/windows-extractor-candidate-20261009/candidate.windows.disabled.json text eol=lf
+/docs/signing-owner-approval/full-setup-import-20261009/tool-byte-locks-20261009/official-compiler-byte-readback.json text eol=lf
+/scripts/cloud_wrapper_checkpoint.py text eol=lf
+/scripts/phase7s_pytest_lanes.py text eol=lf
 /scripts/cloud_release_assets.py text eol=lf
 /scripts/release_226_feed.py text eol=lf
 /costflow/services/package_content.py text eol=lf

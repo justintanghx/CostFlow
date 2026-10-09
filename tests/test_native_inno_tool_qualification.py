@@ -1,0 +1,343 @@
+"""Offline diagnostic contracts; command doubles are not native Windows evidence."""
+import datetime
+import importlib.util
+import json
+import shutil
+import struct
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+spec = importlib.util.spec_from_file_location('native_inno', ROOT / '.github/diagnostics/native-inno-tool-qualification.py')
+native = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(native)
+
+
+def pe_bytes(signed=False):
+    value = bytearray(4096)
+    value[:2] = b'MZ'
+    struct.pack_into('<I', value, 60, 128)
+    value[128:132] = b'PE\0\0'
+    struct.pack_into('<H', value, 132, 0x8664)
+    struct.pack_into('<H', value, 152, 0x20B)
+    struct.pack_into('<II', value, 152 + 112 + 32, 512 if signed else 0, 20 if signed else 0)
+    return bytes(value)
+
+
+def row(path, data):
+    return {'path': path, 'bytes': len(data), 'sha256': native.hashlib.sha256(data).hexdigest()}
+
+
+def budget_env():
+    return {'CF_ZERO_INCREMENTAL_SPEND': 'true', 'CF_ZERO_SPEND_SHA256': 'a' * 64,
+            'CF_BUDGET_REVIEWED_AT': '2026-10-09T10:00:00Z', 'CF_INCLUDED_MINUTES': '20',
+            'CF_INCLUDED_ARTIFACT_BYTES': '2097152'}
+
+
+@pytest.mark.parametrize('field,value', [
+    ('CF_ZERO_INCREMENTAL_SPEND', 'false'), ('CF_ZERO_SPEND_SHA256', 'A' * 64),
+    ('CF_INCLUDED_MINUTES', '19'), ('CF_INCLUDED_ARTIFACT_BYTES', '2097151'),
+    ('CF_BUDGET_REVIEWED_AT', '2026-10-09T08:00:00Z'),
+    ('CF_BUDGET_REVIEWED_AT', '2026-10-09T11:00:00Z'),
+    ('CF_BUDGET_REVIEWED_AT', '2026-10-09T10:00:00'),
+])
+def test_budget_rejects_missing_authority_or_insufficient_fresh_allowance(field, value):
+    env = budget_env()
+    now = datetime.datetime(2026, 10, 9, 10, 30, tzinfo=datetime.UTC)
+    native.budget_review(env, now)
+    env[field] = value
+    with pytest.raises((native.inno.ExtractionError, ValueError)):
+        native.budget_review(env, now)
+
+
+@pytest.mark.parametrize('field,value', [('GITHUB_RUN_ATTEMPT', '2'), ('GITHUB_REF', 'refs/heads/main'),
+    ('CF_WORKFLOW_SHA', 'b' * 40), ('CF_CONFIRM_TOOL_CHECK', 'false'), ('GITHUB_ACTOR', 'someone-else')])
+def test_native_authority_refuses_replay_source_and_scope(monkeypatch, field, value):
+    env = {**budget_env(), 'GITHUB_ACTIONS': 'true', 'RUNNER_OS': 'Windows', 'RUNNER_ARCH': 'X64',
+           'RUNNER_ENVIRONMENT': 'github-hosted', 'GITHUB_REPOSITORY': 'justintanghx/CostFlow',
+           'GITHUB_ACTOR': 'justintanghx', 'GITHUB_TRIGGERING_ACTOR': 'justintanghx',
+           'GITHUB_RUN_ATTEMPT': '1', 'GITHUB_EVENT_NAME': 'workflow_dispatch',
+           'GITHUB_REF': native.BRANCH, 'CF_CONFIRM_TOOL_CHECK': 'true',
+           'GITHUB_SHA': 'a' * 40, 'CF_WORKFLOW_SHA': 'a' * 40}
+    monkeypatch.setattr(native, 'sys', SimpleNamespace(platform='win32', version='3.13.7'))
+    monkeypatch.setattr(native, 'os', SimpleNamespace(name='nt'))
+    monkeypatch.setattr(native, 'budget_review', lambda env: None)
+    native.host(env)
+    env[field] = value
+    with pytest.raises(native.inno.ExtractionError):
+        native.host(env)
+
+
+@pytest.mark.parametrize('text', ['3 app/payload.txt\n3 app/payload.txt\n', '4 app/payload.txt\n',
+                                  '3 tmp/payload.txt\n', '3 app/payload.txt\n1 app/extra.txt\n'])
+def test_listing_requires_exact_unique_fixed_paths_and_sizes(text):
+    expected = {'app/payload.txt': {'bytes': 3, 'sha256': 'a' * 64}}
+    native.listing('3 app/payload.txt\n', expected)
+    with pytest.raises(native.inno.ExtractionError):
+        native.listing(text, expected)
+
+
+def test_unsigned_probe_rejects_embedded_signature(tmp_path):
+    path = tmp_path / 'probe.exe'
+    path.write_bytes(pe_bytes())
+    assert native.unsigned_pe(path)['certificate_table_absent'] is True
+    path.write_bytes(pe_bytes(signed=True))
+    with pytest.raises(native.inno.ExtractionError, match='UNSIGNED_PE'):
+        native.unsigned_pe(path)
+
+
+@pytest.mark.parametrize('foreign', ['extra.txt', 'link'])
+def test_literal_cleanup_preserves_unknown_or_link_state(tmp_path, foreign):
+    work = tmp_path / 'owned'
+    work.mkdir()
+    (work / 'known.txt').write_bytes(b'public')
+    if foreign == 'link':
+        (work / foreign).symlink_to(work / 'known.txt')
+    else:
+        (work / foreign).write_bytes(b'foreign')
+    with pytest.raises(native.inno.ExtractionError, match='CLEANUP'):
+        native.cleanup(work, {'known.txt'}, {})
+    assert (work / 'known.txt').read_bytes() == b'public'
+    assert (work / foreign).exists()
+
+
+def test_literal_cleanup_handles_empty_successful_command_log(tmp_path):
+    work = tmp_path / 'owned'
+    work.mkdir()
+    (work / 'source-clean.txt').write_bytes(b'')
+    report = {}
+    native.cleanup(work, {'source-clean.txt'}, report)
+    assert report['cleanup']['complete'] is True and not work.exists()
+
+
+def test_actual_candidate_11_compiler_93_and_installer_95_pins_remain_disabled(monkeypatch):
+    manifest = ROOT / native.INPUTS
+    monkeypatch.setenv('CF_INPUTS_SHA256', native.hashlib.sha256(manifest.read_bytes()).hexdigest())
+    candidate, payload, compiler = native.pins()
+    assert len(candidate['members']) == 11 and len(payload) == 95 and len(compiler) == 93
+    assert candidate['ready'] is False and candidate['windows_qualified'] is False
+    installed = json.loads((ROOT / 'scripts/cloud_inno_extract_windows_lock.json').read_text())
+    assert installed['ready'] is False and installed['binary'] is None
+
+
+@pytest.mark.parametrize('change', ['license', 'extra-target', 'probe', 'compiler-lock'])
+def test_complete_input_pins_reject_adjacent_candidate_and_public_input_drift(tmp_path, monkeypatch, change):
+    manifest = json.loads((ROOT / native.INPUTS).read_text())
+    for descriptor in manifest['files']:
+        target = tmp_path / descriptor['path']
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(ROOT / descriptor['path'], target)
+    target_manifest = tmp_path / native.INPUTS
+    target_manifest.write_bytes((ROOT / native.INPUTS).read_bytes())
+    monkeypatch.setattr(native, 'ROOT', tmp_path)
+    monkeypatch.setenv('CF_INPUTS_SHA256', native.hashlib.sha256(target_manifest.read_bytes()).hexdigest())
+    native.pins()
+    targets = {'license': native.CANDIDATE + '/licenses/innoextract-LICENSE.txt',
+               'extra-target': native.CANDIDATE + '/Setup.exe',
+               'probe': native.PROBE + '/payload.txt', 'compiler-lock': native.COMPILER_LOCK}
+    (tmp_path / targets[change]).write_bytes(b'changed public input')
+    with pytest.raises(native.inno.ExtractionError):
+        native.pins()
+
+
+@pytest.fixture
+def modeled_commands(tmp_path, monkeypatch):
+    root = tmp_path / 'source'
+    tool = root / native.CANDIDATE / 'innoextract.exe'
+    tool.parent.mkdir(parents=True)
+    tool.write_bytes(pe_bytes())
+    probe = root / native.PROBE
+    probe.mkdir(parents=True)
+    (probe / 'payload.txt').write_bytes(b'public probe\n')
+    (probe / 'probe.iss').write_bytes(b'fixed public modeled ISS')
+    payload_data = b'public modeled compiler bytes'
+    expected = native.inno.known_inventory([row('app/ISCC.exe', payload_data)])
+    compiler = {'ISCC.exe': expected['app/ISCC.exe']}
+    candidate = {'binary': native.wrapper.identity(tool), 'members': [row('innoextract.exe', pe_bytes())]}
+    monkeypatch.setattr(native, 'ROOT', root)
+    monkeypatch.setattr(native, 'pins', lambda: (candidate, expected, compiler))
+    monkeypatch.setattr(native, 'host', lambda env: None)
+    monkeypatch.setattr(native, 'system_identity', lambda: {'modeled': True})
+    monkeypatch.setattr(native, 'registry_guard', lambda: [])
+    monkeypatch.setattr(native, 'registry_cleanup', lambda absent: None)
+    deadline = (datetime.datetime.now(datetime.UTC) + datetime.timedelta(seconds=380)).isoformat()
+    public = {'GITHUB_ACTIONS': 'true', 'RUNNER_OS': 'Windows', 'RUNNER_ARCH': 'X64',
+              'RUNNER_ENVIRONMENT': 'github-hosted', 'GITHUB_REPOSITORY': 'justintanghx/CostFlow',
+              'GITHUB_ACTOR': 'justintanghx', 'GITHUB_TRIGGERING_ACTOR': 'justintanghx',
+              'GITHUB_RUN_ATTEMPT': '1', 'GITHUB_EVENT_NAME': 'workflow_dispatch',
+              'GITHUB_REF': native.BRANCH, 'CF_CONFIRM_TOOL_CHECK': 'true',
+              'CF_INPUTS_SHA256': 'a' * 64, 'RUNNER_TEMP': str(tmp_path)}
+    for key, value in {**budget_env(), **public, 'GITHUB_SHA': 'a' * 40, 'CF_WORKFLOW_SHA': 'a' * 40,
+                       'GITHUB_RUN_ID': '1', 'CF_DIAGNOSTIC_DEADLINE': deadline}.items():
+        monkeypatch.setenv(key, value)
+    installer_bytes = b'public modeled official input'
+    monkeypatch.setattr(native, 'INSTALLER', {k: v for k, v in row('installer', installer_bytes).items() if k != 'path'})
+    calls = []
+    control = {'extra': False, 'cleanup': True, 'compile_drift': False, 'worker_failure': False}
+
+    def owned_command(args, cwd, env, stream, timeout_seconds, diagnostics):
+        calls.append(args)
+        diagnostics['tree_cleanup_complete'] = control['cleanup']
+        if '--download-official' in args:
+            if control['worker_failure']:
+                stream.write(json.dumps({'passed': False, 'failure_code': 'NATIVE_INNO_DOWNLOAD_CAP',
+                                         'error_type': 'ExtractionError'}).encode())
+                return 1
+            Path(args[-1]).write_bytes(installer_bytes)
+            text = ''
+        elif args[0] == 'git':
+            text = 'a' * 40 + '\n' if 'rev-parse' in args else ''
+        elif args[0] == str(tool):
+            if '--version' in args:
+                text = 'innoextract 1.10-dev\nExtracts installers created by Inno Setup 1.2.10 to 6.3.3\n'
+            elif '--data-version' in args:
+                text = native.VERSION + '\n'
+            elif '--list' in args:
+                data = (probe / 'payload.txt').read_bytes() if args[-1].endswith(native.OUTPUT_NAME) else payload_data
+                name = 'payload.txt' if args[-1].endswith(native.OUTPUT_NAME) else 'ISCC.exe'
+                text = f'{len(data)} app/{name}\n'
+            else:
+                output = Path(args[args.index('--output-dir') + 1])
+                (output / 'app').mkdir()
+                is_probe = args[-1].endswith(native.OUTPUT_NAME)
+                data = (probe / 'payload.txt').read_bytes() if is_probe else payload_data
+                (output / 'app' / ('payload.txt' if is_probe else 'ISCC.exe')).write_bytes(data)
+                if control['extra']:
+                    (output / 'extra.txt').write_bytes(b'foreign')
+                text = ''
+        else:
+            assert args[0].endswith('extract-a/app/ISCC.exe')
+            output = Path(args[1][2:])
+            (output / native.OUTPUT_NAME).write_bytes(pe_bytes())
+            if control['compile_drift']:
+                (Path(args[0]).parent / 'ISCC.exe').write_bytes(b'drift')
+            text = 'Compiler engine version: Inno Setup 6.4.0\n'
+        stream.write(text.encode())
+        return 0
+
+    monkeypatch.setattr(native.wrapper, 'owned_command', owned_command)
+    return root, tmp_path / 'report', calls, control
+
+
+def test_modeled_complete_flow_only_executes_reader_and_extracted_compiler(modeled_commands):
+    root, output, calls, _ = modeled_commands
+    report = native.qualify(output)
+    assert report['passed'] is True and report['cleanup']['complete'] is True
+    assert report['ready'] is False and report['full_signing_chain_qualified'] is False
+    assert not (output / 'owned').exists() and (root / native.CANDIDATE / 'innoextract.exe').exists()
+    assert sum('--extract' in args for args in calls) == 3
+    assert all(args[0] == 'git' or '--download-official' in args or args[0].endswith('innoextract.exe')
+               or args[0].endswith('extract-a/app/ISCC.exe') for args in calls)
+    assert len((output / 'summary.json').read_bytes()) <= 32768
+
+
+@pytest.mark.parametrize('failure', ['extra', 'cleanup', 'compile_drift'])
+def test_modeled_failure_cannot_qualify_and_preserves_small_actual_failure_report(modeled_commands, failure):
+    _, output, _, control = modeled_commands
+    control[failure] = False if failure == 'cleanup' else True
+    report = native.qualify(output)
+    assert report['passed'] is False and report['native_tool_qualified'] is False
+    assert report['ready'] is False and report['installer_executed'] is False
+    assert report['failure_code'] and (output / 'summary.json').is_file()
+    if failure == 'extra':
+        assert report['cleanup']['complete'] is False
+        assert (output / 'owned/extract-a/extra.txt').read_bytes() == b'foreign'
+    if failure == 'cleanup':
+        assert report['cleanup']['complete'] is False and (output / 'owned').exists()
+
+
+def test_modeled_global_deadline_never_renews(modeled_commands, monkeypatch):
+    _, output, _, _ = modeled_commands
+    deadlines = []
+    def budget(deadline, cap=90):
+        deadlines.append(deadline)
+        if len(deadlines) >= 7:
+            raise native.inno.ExtractionError('MODELED_DEADLINE')
+        return min(cap, 60)
+    monkeypatch.setattr(native.wrapper, 'budget', budget)
+    report = native.qualify(output)
+    assert report['passed'] is False and report['failure_code'] == 'MODELED_DEADLINE'
+    assert len(set(deadlines)) == 1 and report['cleanup']['complete'] is True
+
+
+def test_model_exhausted_setup_window_refuses_before_tool_or_download(modeled_commands, monkeypatch):
+    _, output, calls, _ = modeled_commands
+    deadline = (datetime.datetime.now(datetime.UTC) + datetime.timedelta(seconds=59)).isoformat()
+    monkeypatch.setenv('CF_DIAGNOSTIC_DEADLINE', deadline)
+    report = native.qualify(output)
+    assert report['passed'] is False and not calls and report['cleanup']['complete'] is True
+    assert report['failure_code'] == 'NATIVE_INNO_JOB_REMAINING_BUDGET'
+
+
+def test_modeled_download_worker_preserves_fixed_public_error_code(modeled_commands):
+    _, output, _, control = modeled_commands
+    control['worker_failure'] = True
+    report = native.qualify(output)
+    assert report['passed'] is False and report['failure_code'] == 'NATIVE_INNO_DOWNLOAD_CAP'
+    assert report['commands'][-1]['worker_failure_code'] == 'NATIVE_INNO_DOWNLOAD_CAP'
+    assert report['cleanup']['complete'] is True
+
+
+def test_failure_report_preserves_owned_process_cleanup_and_timeout_codes():
+    error = native.wrapper.gate.PreparationError('public fixed message', code='WRAPPER_TREE_CLEANUP_INCOMPLETE')
+    assert native.failure(error)['failure_code'] == 'WRAPPER_TREE_CLEANUP_INCOMPLETE'
+    assert native.failure(native.subprocess.TimeoutExpired('owned public command', 60))['failure_code'] == 'NATIVE_INNO_PROCESS_TIMEOUT'
+
+
+@pytest.fixture
+def modeled_registry(monkeypatch):
+    keys, queried, deleted = {}, [], []
+    class Handle:
+        def __init__(self, name):
+            self.name = name
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+    def open_key(root, name, reserved, access):
+        if name not in keys:
+            raise FileNotFoundError
+        return Handle(name)
+    def info(handle):
+        queried.append(handle.name)
+        return (*keys[handle.name], 0)
+    def delete(root, name, view, reserved):
+        deleted.append(name)
+        del keys[name]
+    api = SimpleNamespace(HKEY_CURRENT_USER=1, KEY_WOW64_32KEY=32, KEY_WOW64_64KEY=64, KEY_READ=1,
+                          OpenKey=open_key, QueryInfoKey=info, DeleteKeyEx=delete)
+    monkeypatch.setitem(sys.modules, 'winreg', api)
+    return keys, queried, deleted
+
+
+def test_existing_iscc_config_refused_without_reading_values(modeled_registry):
+    keys, queried, deleted = modeled_registry
+    keys[r'Software\Jordan Russell\Inno Setup'] = (0, 1)
+    with pytest.raises(native.inno.ExtractionError, match='ISCC_CONFIG_PRESENT'):
+        native.registry_guard()
+    assert not queried and not deleted
+
+
+def test_registry_cleanup_only_removes_new_literal_empty_keys(modeled_registry):
+    keys, _, deleted = modeled_registry
+    parents = native.registry_guard()
+    parent = r'Software\Jordan Russell'
+    root = parent + r'\Inno Setup'
+    keys.update({parent: (0, 0), root: (0, 0), root + r'\SignTools': (0, 0)})
+    native.registry_cleanup(parents)
+    assert not keys and set(deleted) == {parent, root, root + r'\SignTools'}
+    keys[root] = (0, 1)
+    with pytest.raises(native.inno.ExtractionError, match='ISCC_CONFIG_CLEANUP_SCOPE'):
+        native.registry_cleanup([])
+    assert root in keys
+
+
+@pytest.mark.parametrize('url', ['http://release-assets.githubusercontent.com/file',
+    'https://library-download.example/file', 'https://user:password@release-assets.githubusercontent.com/file'])
+def test_official_download_refuses_credentials_library_and_unreviewed_origins(url):
+    request = native.urllib.request.Request(native.INSTALLER_URL)
+    with pytest.raises(native.inno.ExtractionError, match='DOWNLOAD_REDIRECT'):
+        native.OfficialRedirect().redirect_request(request, None, 302, 'found', {}, url)

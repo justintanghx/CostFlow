@@ -1,0 +1,59 @@
+{
+  "schema": "costflow.native_inno_tool_preparation.v1",
+  "branch": "prep/inno-windows-tool-qualification-20261009",
+  "base_commit": "c67b0d75d7118f27e1686b387e62c0106dfc25f9",
+  "base_tree": "8fca9770cf55b1c306d4394488646ef61dd7e18a",
+  "startup": {
+    "mode": "verified_existing",
+    "as_found": "dedicated_paths_present",
+    "exit_code": 0,
+    "helper_status": "passed",
+    "doctor_exit_code": 0
+  },
+  "input_manifest_sha256": "34d90294eab09c81dc34163ac9ad660b9c6ac6a02cb6d5fdc5d04db7f157f982",
+  "input_pin_count": 29,
+  "tests": {
+    "tests": 112,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0
+  },
+  "test_seconds": 2.81,
+  "new_offline_contract_cases": 38,
+  "retained_reader_full_setup_cases": 74,
+  "ruff": "passed",
+  "workflow_static": "passed",
+  "byte_pin_check": "passed",
+  "historical_operational_code_locks_unchanged": true,
+  "source_only_review": "no remaining preparation blocker; native qualification not established",
+  "first_test_run": {
+    "tests": 106,
+    "passed": 105,
+    "failed": 1,
+    "cause": "test assumed null binary descriptor was an object; actual existing lock binary is null, corrected assertion"
+  },
+  "intermediate_deadline_model_failure": {
+    "cause": "pre-start budget rejection was incorrectly marked as an unsettled process; budget now checked before appending command observation"
+  },
+  "native_execution_performed": false,
+  "actions_dispatched": false,
+  "dispatch_approved": false,
+  "ready": false,
+  "signing_allowed": false,
+  "installer_executed": false,
+  "trust_store_changed": false,
+  "full_setup_qualified": false,
+  "full_signing_chain_qualified": false,
+  "pending": [
+    "final independent source/input/budget approval",
+    "fresh owner included allowance review",
+    "explicit one-run native diagnostic authorization",
+    "actual native Windows tool qualification and cleanup",
+    "separate operational lock review",
+    "CostFlow installation/upgrade and installer-wrapper signing acceptance"
+  ],
+  "vendor_whitespace_check": {
+    "initial_check": "rejected original license trailing whitespace/indent/EOF",
+    "resolution": "unchanged vendor bytes, narrow license-only whitespace attributes; source checks retained"
+  }
+}
