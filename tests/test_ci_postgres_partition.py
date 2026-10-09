@@ -300,6 +300,21 @@ def test_only_exact_platform_fixture_functions_have_linux_ownership(node):
         assert partition.node_platform("tests/test_other.py::" + function, lane) == "windows"
 
 
+@pytest.mark.parametrize("fault", ["assertion", "interrupt", "timeout"])
+def test_promisor_supervisor_parameters_are_retained_only_on_linux(fault):
+    module = "tests/test_cloud_git_preflight.py"
+    function = "test_promisor_owned_supervisor_keeps_failure_and_reaps_real_git_helpers"
+    node = f"{module}::{function}[{fault}]"
+    neighbor = f"{module}::{function}_neighbor[{fault}]"
+    assert module not in partition.LINUX_OWNER_MODULES
+    assert node not in partition.ORIGINAL_OPTIONAL_NODES
+    for lane in ("a", "b"):
+        nodes = [node, neighbor]
+        assert partition._selection({"platform": "linux", "lane": lane}, nodes) == [node]
+        assert partition._selection({"platform": "windows", "lane": lane}, nodes) == [neighbor]
+        assert partition.node_platform("tests/test_other.py::" + function, lane) == "windows"
+
+
 def test_exact_platform_fixture_ownership_preserves_complete_union_and_rejects_misrouting(tmp_path):
     values, paths = _full_receipts(tmp_path)
     for value in values:
