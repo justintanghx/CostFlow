@@ -697,7 +697,10 @@ def build_contract_ledger_rows(
 
         block_rows: List[GridRow] = []
 
-        def _new_line_row(line, pid: str, pidx: int) -> GridRow:
+        def _new_line_row(
+            line, pid: str, pidx: int, *, cid=cid, merge=merge,
+            c_method=c_method, c_name=c_name,
+        ) -> GridRow:
             line_id = str(line["id"]) if line is not None else ""
             row = GridRow(
                 row_id=f"ledger-{cid}::{line_id}",

@@ -102,7 +102,7 @@ def _read_csv(path: str) -> pd.DataFrame:
     last_error: Optional[Exception] = None
     for enc in encodings:
         try:
-            with open(path, "r", encoding=enc, newline="") as fh:
+            with open(path, encoding=enc, newline="") as fh:
                 sample = fh.read(4096)
                 fh.seek(0)
                 try:

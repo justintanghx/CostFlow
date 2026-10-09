@@ -92,7 +92,7 @@ def main():
         cols = [col for col in _cols(c, t) if col != "content_hash"]
         sel = ",".join(cols)
         for row in c.execute(f"SELECT {sel} FROM {t}"):
-            row_hash(dict(zip(cols, row)))
+            row_hash(dict(zip(cols, row, strict=False)))
             n_hashed += 1
     dt_backfill = time.perf_counter() - t0
     print(f"  对全部 {n_hashed:,} 行各算一次 row_hash 总耗时: {dt_backfill:.2f} s")
@@ -103,7 +103,7 @@ def main():
     print("\n=== (C) 单行哈希微基准 (典型 split_rows 行) ===")
     sample_cols = [col for col in _cols(c, "split_rows") if col != "content_hash"]
     sample_row = c.execute(f"SELECT {','.join(sample_cols)} FROM split_rows LIMIT 1").fetchone()
-    sample = dict(zip(sample_cols, sample_row)) if sample_row else {"a": 1, "b": "x"}
+    sample = dict(zip(sample_cols, sample_row, strict=False)) if sample_row else {"a": 1, "b": "x"}
     N = 100_000
     t0 = time.perf_counter()
     for _ in range(N):

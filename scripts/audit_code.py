@@ -97,7 +97,7 @@ def iter_python_files(root: str = ROOT) -> Iterable[str]:
 
 def parse_file(path: str) -> tuple[Optional[ast.Module], Optional[str]]:
     try:
-        with open(path, "r", encoding="utf-8") as handle:
+        with open(path, encoding="utf-8") as handle:
             return ast.parse(handle.read()), None
     except Exception as exc:  # pragma: no cover - audit diagnostics only
         return None, str(exc)

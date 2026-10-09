@@ -116,7 +116,7 @@ def _revision_cache_for_db(db: Database) -> Dict[str, str]:
     cache = getattr(db, "_split_revision_cache", None)
     if cache is None:
         cache = {}
-        setattr(db, "_split_revision_cache", cache)
+        db._split_revision_cache = cache
     return cache
 
 

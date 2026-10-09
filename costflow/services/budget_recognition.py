@@ -680,7 +680,7 @@ def _explain_feats(text) -> set:
         if len(w) >= 3 and w not in _EXPLAIN_STOP
     ]
     feats = set(ws)
-    for a, b in zip(ws, ws[1:]):
+    for a, b in zip(ws, ws[1:], strict=False):
         feats.add(f"{a} {b}")
     return feats
 

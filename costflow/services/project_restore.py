@@ -174,7 +174,7 @@ def _is_active(row: Any) -> bool:
     keys = row.keys()
     if "is_deleted" not in keys:
         return True
-    return int((row["is_deleted"] or 0)) == 0
+    return int(row["is_deleted"] or 0) == 0
 
 
 def _updated_at(row: Any) -> float:

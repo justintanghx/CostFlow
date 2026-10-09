@@ -68,8 +68,7 @@ def _run_git(root: Path, args: list[str]) -> list[str]:
             text=True,
             encoding="utf-8",
             errors="replace",
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+            capture_output=True,
         )
     except Exception:
         return []
@@ -86,8 +85,7 @@ def repo_root(start: Path | None = None) -> Path:
             text=True,
             encoding="utf-8",
             errors="replace",
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+            capture_output=True,
         )
         return Path(result.stdout.strip()).resolve()
     except Exception:

@@ -3465,7 +3465,7 @@ class FlowTransactionDAO:
             return [{key: row[key] for key in row.keys()} for row in rows]
         # 修#14: 列名取一次, 各行按位置 zip 打包(等价: 单表 SELECT* 无重名列)。
         keys = rows[0].keys()
-        return [dict(zip(keys, row)) for row in rows]
+        return [dict(zip(keys, row, strict=False)) for row in rows]
 
     def count(self) -> int:
         if self._cloud_source_cache_disabled():

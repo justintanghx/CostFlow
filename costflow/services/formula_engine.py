@@ -140,7 +140,7 @@ def _eval_node(node: ast.AST, ctx: FormulaContext) -> Any:
         return op(float(_eval_node(node.operand, ctx) or 0.0))
     if isinstance(node, ast.Compare):
         left = _eval_node(node.left, ctx)
-        for op_node, right_node in zip(node.ops, node.comparators):
+        for op_node, right_node in zip(node.ops, node.comparators, strict=False):
             op = _CMP_OPS.get(type(op_node))
             if not op:
                 raise FormulaError(f"不支持的比较: {type(op_node).__name__}")
