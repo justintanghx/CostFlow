@@ -25,6 +25,108 @@ from scripts import service_component_validation as component
 ROOT = Path(__file__).resolve().parents[1]
 
 
+@pytest.fixture
+def docker_json():
+    return json.loads((ROOT / "tests/fixtures/service_component_docker_json.json").read_bytes())
+
+
+def test_docker_json_capacity_uses_live_field_spelling_and_exact_disk_floor(docker_json, monkeypatch):
+    directories = []
+    def disk_usage(directory):
+        directories.append(directory)
+        return SimpleNamespace(free=8 * 1024**3)
+    monkeypatch.setattr(component.shutil, "disk_usage", disk_usage)
+    capacity = component.check_docker_capacity(docker_json["info"])
+    assert capacity["memory_limit_available"] is True and capacity["cpu_cfs_quota_available"] is True
+    assert capacity["free_disk_bytes"] == capacity["minimum_free_disk_bytes"] == 8 * 1024**3
+    assert directories == [docker_json["info"]["DockerRootDir"]]
+
+
+@pytest.mark.parametrize("field", ["MemoryLimit", "CpuCfsQuota"])
+@pytest.mark.parametrize("fault", ["missing", "false", "null", "integer", "string"])
+def test_docker_json_capacity_requires_explicit_boolean_capabilities(docker_json, monkeypatch, field, fault):
+    info = docker_json["info"]
+    if fault == "missing":
+        info.pop(field)
+    else:
+        info[field] = {"false": False, "null": None, "integer": 1, "string": "true"}[fault]
+    def forbidden(*args):
+        pytest.fail("disk admission reached without resource capabilities")
+    monkeypatch.setattr(component.shutil, "disk_usage", forbidden)
+    with pytest.raises(component.ComponentBlocked, match="^docker_platform_or_limits$"):
+        component.check_docker_capacity(info)
+
+
+def test_docker_json_old_cpu_alias_cannot_supply_missing_capability(docker_json):
+    info = docker_json["info"]
+    info["CPUCfsQuota"] = info.pop("CpuCfsQuota")
+    with pytest.raises(component.ComponentBlocked, match="^docker_platform_or_limits$"):
+        component.check_docker_capacity(info)
+
+
+@pytest.mark.parametrize("info", [None, [], {}, {"OSType": "windows"}, {"Architecture": "arm64"}])
+def test_docker_json_capacity_rejects_wrong_platform_or_info_schema(docker_json, info):
+    if isinstance(info, dict) and info:
+        info = {**docker_json["info"], **info}
+    with pytest.raises(component.ComponentBlocked, match="^docker_platform_or_limits$"):
+        component.check_docker_capacity(info)
+
+
+@pytest.mark.parametrize("root", [None, 0, "", "relative/docker"])
+def test_docker_json_capacity_rejects_unreadable_root_schema(docker_json, root):
+    info = docker_json["info"]
+    info["DockerRootDir"] = root
+    with pytest.raises(component.ComponentBlocked, match="^docker_root_directory_schema$"):
+        component.check_docker_capacity(info)
+
+
+@pytest.mark.parametrize("fault,code", [("below_floor", "docker_disk_headroom"),
+    ("read_error", "docker_disk_readback_failed")])
+def test_docker_json_capacity_rejects_short_or_unavailable_disk(docker_json, monkeypatch, fault, code):
+    def disk_usage(directory):
+        if fault == "read_error":
+            raise PermissionError("controlled unavailable filesystem")
+        return SimpleNamespace(free=8 * 1024**3 - 1)
+    monkeypatch.setattr(component.shutil, "disk_usage", disk_usage)
+    with pytest.raises(component.ComponentBlocked, match="^" + code + "$"):
+        component.check_docker_capacity(docker_json["info"])
+
+
+def test_docker_json_real_inspect_fields_and_historical_isolation_rejection(docker_json):
+    from scripts import service_build_inputs
+
+    for service in component.SERVICES:
+        image = docker_json["images"][service]
+        assert image["Id"] == service_build_inputs.verified_inputs(ROOT / service)["image_id"]
+        assert image["Os"] == "linux" and image["Architecture"] == "amd64"
+        previous = docker_json["cached_component_images"][service]
+        assert re.fullmatch(r"sha256:[0-9a-f]{64}", previous["Id"]) and isinstance(previous["Size"], int)
+        labels = previous["Config"]["Labels"]
+        assert all(isinstance(labels[component.SOURCE_LABEL + key], str)
+                   for key in ("commit", "tree", "archive-sha256"))
+        # These real cached images predate this validator and cannot satisfy its label binding.
+        assert component.COMPONENT_LABEL + "derived-recipe-sha256" not in labels
+    container = docker_json["container"]
+    assert re.fullmatch(r"[0-9a-f]{64}", container["Id"]) and container["Name"].startswith("/")
+    assert isinstance(container["Image"], str) and isinstance(container["Config"]["Labels"], dict)
+    assert all(value.endswith("=<redacted>") for value in container["Config"]["Env"])
+    assert isinstance(container["Mounts"], list) and isinstance(container["NetworkSettings"]["Ports"], dict)
+    assert container["State"] == {"Running": False, "ExitCode": 0, "OOMKilled": False}
+    host = container["HostConfig"]
+    assert all(isinstance(host[key], int) for key in ("Memory", "MemorySwap", "NanoCpus", "PidsLimit"))
+    assert host["NetworkMode"] == "none" and host["CapDrop"] == ["ALL"]
+    assert host["SecurityOpt"] == ["no-new-privileges"] and host["PortBindings"] == {}
+    assert host["ReadonlyRootfs"] is False and host["LogConfig"]["Type"] == "json-file"
+    with pytest.raises(component.ComponentBlocked, match="^runtime_resource_isolation$"):
+        component.check_runtime_isolation(container, container["Image"], 192, 0.1, [])
+    mount = docker_json["bind_mount"]
+    assert mount["Type"] == "bind" and mount["RW"] is False
+    assert mount["Source"].startswith("/<redacted>/") and mount["Destination"].startswith("/opt/")
+    assert docker_json["provenance"]["execute_version_fields_consumed"] == []
+    assert all(isinstance(docker_json["version"][side][key], str)
+               for side in ("Client", "Server") for key in ("Version", "ApiVersion", "Os", "Arch"))
+
+
 def arguments(**changes):
     values = dict(expected_commit="a" * 40, expected_tree="b" * 40, execute=False, output=None,
         build_proxy_config=None, trust_existing_proxy_ca=False, ca_file=None, ca_sha256=None,
@@ -295,7 +397,7 @@ def test_mocked_execute_stops_on_failure_and_never_promotes_cleanup_or_source_fa
             assert not any("postgres" in str(arg) for arg in argv)
             if argv[0] == "info":
                 return json.dumps({"OSType": "linux", "Architecture": "amd64", "MemoryLimit": True,
-                    "CPUCfsQuota": True, "DockerRootDir": "/fixture/docker-root"})
+                    "CpuCfsQuota": True, "DockerRootDir": "/fixture/docker-root"})
             if argv[0] == "build":
                 service = next(s for s in component.SERVICES if s in argv[argv.index("--tag") + 1])
                 recipe = Path(argv[argv.index("--file") + 1]).read_bytes()

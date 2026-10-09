@@ -1,0 +1,189 @@
+{
+  "provenance": {
+    "info_version_images": "live read-only Docker CLI in original environment; empty private client config; raw info/env not saved",
+    "container": "historical real read-only Docker inspect from this environment; existing container removed before current task; not claimed live",
+    "execute_version_fields_consumed": [],
+    "container_source_sha256": "89af6ca245e6a3fd72b7d3ab2eded8078548841d16cf1b1c7313d5c3546f31a3",
+    "bind_mount": "historical real read-only mount inspect from same environment; source path redacted",
+    "bind_mount_source_sha256": "d887b3a99dc443334e7f24000cfb1f836f216e9c3ac7aac401f82b05dbf53a0f",
+    "cached_component_images": "live read-only inspect of previous actual v4 images; labels preserved as historical source, no retag or reuse acceptance"
+  },
+  "info": {
+    "OSType": "linux",
+    "Architecture": "x86_64",
+    "MemoryLimit": true,
+    "CpuCfsQuota": true,
+    "DockerRootDir": "/var/lib/docker"
+  },
+  "version": {
+    "Client": {
+      "Version": "28.4.0",
+      "ApiVersion": "1.51",
+      "Os": "linux",
+      "Arch": "amd64"
+    },
+    "Server": {
+      "Version": "28.4.0",
+      "ApiVersion": "1.51",
+      "Os": "linux",
+      "Arch": "amd64"
+    }
+  },
+  "images": {
+    "business_api": {
+      "Id": "sha256:ce3ff9524414289fc922d9d5dc1de87abc77a39ff2ff5007435839f2af1d7569",
+      "Os": "linux",
+      "Architecture": "amd64",
+      "Size": 118299860,
+      "Config": {
+        "Labels": null
+      }
+    },
+    "admin_service": {
+      "Id": "sha256:df18428df8a0f9189c84e7424d214b4c50092af1f9dca5842a00c41c39bda316",
+      "Os": "linux",
+      "Architecture": "amd64",
+      "Size": 119431103,
+      "Config": {
+        "Labels": null
+      }
+    },
+    "ai_gateway": {
+      "Id": "sha256:df18428df8a0f9189c84e7424d214b4c50092af1f9dca5842a00c41c39bda316",
+      "Os": "linux",
+      "Architecture": "amd64",
+      "Size": 119431103,
+      "Config": {
+        "Labels": null
+      }
+    }
+  },
+  "container": {
+    "Id": "5f2034a641b7993ba91930da584cd978a26a3430fb199c310e9f3d3a5c500a84",
+    "Name": "/cf-component-292bd2489c994c09b277b85e49bcbfe4-admin_service",
+    "Image": "sha256:49b72b263edf5c73eb8a8af173c01fbdeed028fdbeaf2cc83b957f2c2a7d5ad4",
+    "HostConfig": {
+      "NetworkMode": "none",
+      "Memory": 201326592,
+      "MemorySwap": 201326592,
+      "NanoCpus": 100000000,
+      "PidsLimit": 64,
+      "ReadonlyRootfs": false,
+      "CapDrop": [
+        "ALL"
+      ],
+      "SecurityOpt": [
+        "no-new-privileges"
+      ],
+      "LogConfig": {
+        "Type": "json-file",
+        "Config": {
+          "max-file": "1",
+          "max-size": "1m"
+        }
+      },
+      "PortBindings": {}
+    },
+    "State": {
+      "Running": false,
+      "ExitCode": 0,
+      "OOMKilled": false
+    },
+    "Mounts": [],
+    "Config": {
+      "Labels": {
+        "com.costflow.component-prevalidation": "292bd2489c994c09b277b85e49bcbfe4",
+        "com.costflow.source.archive-sha256": "d46b6de48ba6b4e42bcb71fbabbb96b973834b4e02ea47a4e6a59278940a882c",
+        "com.costflow.source.commit": "239db8047fdae317ad324297cb4cb2803c60f6bf",
+        "com.costflow.source.tree": "0aa42f45e21557abd99f73fa80e8285434351007",
+        "com.costflow.validation.additional-ca-count": "1",
+        "com.costflow.validation.ca-der-sha256": "c71b4d1e9d7775c538c688ab10cea9ce417d7312e89838f9d15ff73256cd7fc3",
+        "com.costflow.validation.global-trust-store-changed": "false",
+        "com.costflow.validation.kind": "temporary-single-existing-ca-derived-recipe",
+        "com.costflow.validation.original-dockerfile-sha256": "c8a92cc1059b53bd2721c79dce73169c257db892d8c165f961d6a680b8c6b991",
+        "com.costflow.validation.recipe-sha256": "fbca4d642062bb6d0249134f7f9bcbfb549b1bb34eab90dac5fd3d2654fd20a1"
+      },
+      "Env": [
+        "PATH=<redacted>",
+        "LANG=<redacted>",
+        "GPG_KEY=<redacted>",
+        "PYTHON_VERSION=<redacted>",
+        "PYTHON_SHA256=<redacted>",
+        "COSTFLOW_IMAGE_SOURCE_COMMIT=<redacted>",
+        "COSTFLOW_IMAGE_SOURCE_TREE=<redacted>",
+        "COSTFLOW_IMAGE_SOURCE_ARCHIVE_SHA256=<redacted>"
+      ]
+    },
+    "NetworkSettings": {
+      "Ports": {}
+    }
+  },
+  "bind_mount": {
+    "Type": "bind",
+    "Source": "/<redacted>/selected-public-proxy-ca.crt",
+    "Destination": "/opt/costflow-existing-proxy-ca.crt",
+    "RW": false
+  },
+  "cached_component_images": {
+    "business_api": {
+      "Id": "sha256:415a631896c51f9931acff10c5439cbcbef28c8036fb79051c2b82dbc67c2115",
+      "Os": "linux",
+      "Architecture": "amd64",
+      "Size": 340579118,
+      "Config": {
+        "Labels": {
+          "com.costflow.component-prevalidation": "ca8b4bd6bcd9431f9e57b30e626fa8b7",
+          "com.costflow.source.archive-sha256": "31ea38e768078d2c33389cab6b824cd1d5a89f332ec91004d3e96d09ca8fab16",
+          "com.costflow.source.commit": "239db8047fdae317ad324297cb4cb2803c60f6bf",
+          "com.costflow.source.tree": "0aa42f45e21557abd99f73fa80e8285434351007",
+          "com.costflow.validation.additional-ca-count": "1",
+          "com.costflow.validation.ca-der-sha256": "c71b4d1e9d7775c538c688ab10cea9ce417d7312e89838f9d15ff73256cd7fc3",
+          "com.costflow.validation.global-trust-store-changed": "false",
+          "com.costflow.validation.kind": "temporary-single-existing-ca-derived-recipe",
+          "com.costflow.validation.original-dockerfile-sha256": "74ccedab783bd1139b3e57c52ee460757fbde50f161d836e8d3bbb5d2b4ac799",
+          "com.costflow.validation.recipe-sha256": "3cce66993b8a7072d2735e05c1605550fca325282f9ead5e106698391f19ff34"
+        }
+      }
+    },
+    "admin_service": {
+      "Id": "sha256:49b72b263edf5c73eb8a8af173c01fbdeed028fdbeaf2cc83b957f2c2a7d5ad4",
+      "Os": "linux",
+      "Architecture": "amd64",
+      "Size": 168154858,
+      "Config": {
+        "Labels": {
+          "com.costflow.component-prevalidation": "292bd2489c994c09b277b85e49bcbfe4",
+          "com.costflow.source.archive-sha256": "d46b6de48ba6b4e42bcb71fbabbb96b973834b4e02ea47a4e6a59278940a882c",
+          "com.costflow.source.commit": "239db8047fdae317ad324297cb4cb2803c60f6bf",
+          "com.costflow.source.tree": "0aa42f45e21557abd99f73fa80e8285434351007",
+          "com.costflow.validation.additional-ca-count": "1",
+          "com.costflow.validation.ca-der-sha256": "c71b4d1e9d7775c538c688ab10cea9ce417d7312e89838f9d15ff73256cd7fc3",
+          "com.costflow.validation.global-trust-store-changed": "false",
+          "com.costflow.validation.kind": "temporary-single-existing-ca-derived-recipe",
+          "com.costflow.validation.original-dockerfile-sha256": "c8a92cc1059b53bd2721c79dce73169c257db892d8c165f961d6a680b8c6b991",
+          "com.costflow.validation.recipe-sha256": "fbca4d642062bb6d0249134f7f9bcbfb549b1bb34eab90dac5fd3d2654fd20a1"
+        }
+      }
+    },
+    "ai_gateway": {
+      "Id": "sha256:944c48a4c7b9a043b9c31ad75b48a2abd7e162ab7a3e05afa0f1ae7015df6f60",
+      "Os": "linux",
+      "Architecture": "amd64",
+      "Size": 181966817,
+      "Config": {
+        "Labels": {
+          "com.costflow.component-prevalidation": "292bd2489c994c09b277b85e49bcbfe4",
+          "com.costflow.source.archive-sha256": "62a714a2a1bfbf4ee0b2fc7fe9ed0bbf0ee4ecd70e38b32c9d10908f6409a38e",
+          "com.costflow.source.commit": "239db8047fdae317ad324297cb4cb2803c60f6bf",
+          "com.costflow.source.tree": "0aa42f45e21557abd99f73fa80e8285434351007",
+          "com.costflow.validation.additional-ca-count": "1",
+          "com.costflow.validation.ca-der-sha256": "c71b4d1e9d7775c538c688ab10cea9ce417d7312e89838f9d15ff73256cd7fc3",
+          "com.costflow.validation.global-trust-store-changed": "false",
+          "com.costflow.validation.kind": "temporary-single-existing-ca-derived-recipe",
+          "com.costflow.validation.original-dockerfile-sha256": "6788458f6d5740028086fd9155344b8fb3a4b3acac00955132d87b17e5762294",
+          "com.costflow.validation.recipe-sha256": "a33f46e24e8cb618eaec0058fd4afd5c9f15e6b6299b6eba8feefb98c1ef8f89"
+        }
+      }
+    }
+  }
+}

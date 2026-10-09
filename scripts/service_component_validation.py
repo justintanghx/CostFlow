@@ -373,6 +373,23 @@ def container_check(service, expected_file, *, application_root=Path("/app")):
         print(json.dumps(result), flush=True)
 
 
+def check_docker_capacity(info):
+    """Read actual Docker JSON names; absent capabilities fail closed."""
+    require(isinstance(info, dict) and info.get("OSType") == "linux"
+            and info.get("Architecture") in {"x86_64", "amd64"}
+            and info.get("MemoryLimit") is True and info.get("CpuCfsQuota") is True,
+            "docker_platform_or_limits")
+    directory = info.get("DockerRootDir")
+    require(isinstance(directory, str) and Path(directory).is_absolute(), "docker_root_directory_schema")
+    try:
+        free = shutil.disk_usage(directory).free
+    except OSError:
+        raise ComponentBlocked("docker_disk_readback_failed") from None
+    require(free >= 8 * 1024**3, "docker_disk_headroom")
+    return {"platform": "linux/amd64", "memory_limit_available": True, "cpu_cfs_quota_available": True,
+            "free_disk_bytes": free, "minimum_free_disk_bytes": 8 * 1024**3}
+
+
 class ComponentRun:
     """Three-component wiring over the existing capture/archive/owned cleanup."""
 
@@ -508,9 +525,7 @@ def execute(args, root, report):
         run.prepare(build_proxy_config(args.build_proxy_config, root))
         (output / "components.json").write_text(json.dumps(report, indent=2) + "\n")
         info = json.loads(run.docker("info", "--format", "{{json .}}"))
-        require(info["OSType"] == "linux" and info["Architecture"] in {"x86_64", "amd64"}
-                and info["MemoryLimit"] and info["CPUCfsQuota"], "docker_platform_or_limits")
-        require(shutil.disk_usage(info["DockerRootDir"]).free >= 8 * 1024**3, "docker_disk_headroom")
+        report["capacity"] = check_docker_capacity(info)
         for item in report["services"]:
             service, base = item["service"], item["base"]
             item.update(status="running", stage="base_and_build", started_monotonic=time.monotonic())
