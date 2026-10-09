@@ -87,7 +87,7 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
       - name: Native Python 3.13.7 without cache
-        timeout-minutes: 1
+        timeout-minutes: 3
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
         with:
           python-version: '3.13.7'
