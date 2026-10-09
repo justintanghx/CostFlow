@@ -5,6 +5,72 @@ For **2026-10-09 task startup and migration**, use the
 The e7/2c environment sections below preserve their dated evidence/candidate
 status; they are not the current 95fda bootstrap or canonical Start definition.
 
+<a id="accepted-synthetic-encrypted-restore-37986034913"></a>
+
+## Accepted synthetic encrypted PostgreSQL restore — 2026-10-09
+
+[Run37986034913](https://github.com/justintanghx/CostFlow/actions/runs/37986034913)
+**passed once, attempt 1**, using registered workflow `375069873` and its sole
+job `114008151578` on hosted Linux X64. The exact source is
+`6bb7734d24339a4f22133c8e89da57db2362c6d7`, tree
+`19fca0fba9637833f5110243075efb75c3bc5efd`, on
+`prep/synthetic-encrypted-pg-restore-20261009`. The complete run took **54 seconds**
+(20:17:57–20:18:51 UTC); the coordinating parent's accepted job observation is
+**50 seconds**. All eight source-bound stages passed:
+
+| Stage | Accepted observation |
+| --- | --- |
+| Original fresh headroom | Unmodified `real_auth_recovery.fresh_headroom()` passed on the hosted VM. |
+| Locked tools and image | Fixed tools and official PG15.8 image verified. |
+| Two owned isolated clusters | Separate new source/target PG clusters with an empty target. |
+| Fixed synthetic rows and PG dump | Three synthetic rows produced a real custom-format PG dump. |
+| Existing encrypted copy | Ephemeral synthetic age material and rclone local simulated remote; ciphertext readback verified. |
+| Verified download/decrypt | Existing intake bound ciphertext and the independently expected plaintext hash/size. |
+| Restore preserving owner/ACL | Actual isolated target `pg_restore` completed. |
+| Independent predefined oracle | Exact rows/amounts, indexes, owner and reader permissions matched. |
+
+The target oracle reports three rows, sum **25.00**, exact ID/amount pairs
+`(1,10.25)`, `(2,20.50)`, `(3,-5.75)`, indexes `probe_amount_idx` and
+`probe_ledger_pkey`, owner `probe_owner`, reader SELECT allowed and INSERT
+denied. Source was clean before/after. Terminal
+`synthetic_encrypted_restore_qualified=true`, `cleanup.complete=true`,
+`owned_clusters=2`, `ephemeral_material_retained=false`,
+`production_touched=false` and **`real_backup_restore_qualified=false`**.
+GitHub reports success for the report/upload, post-Python/checkout and complete
+job steps. The existing 180-second work / 300-second total budgets, 10-minute job
+maximum and 16 KiB / one-day safe-report limit were retained.
+
+Evidence: artifact `11642729143`, ZIP **1208 bytes**, API SHA-256
+`be2542256beef51b7d3e0a08c96fe2be78b8d6bcf3d2b3f1d3e700fc77446aeb`;
+safe summary **2199 bytes**, coordinating parent's supplied SHA-256
+`d8035c5e9478fd2ebde7a908162356c688d05de6a2a66ceb47073bfb9be76ff9`.
+Library `libfile_9b0cbe65da2c8191959049e03291f979`,
+`costflow-synthetic-restore-37986034913-safe-summary.json`, retains the complete
+summary. This update read that complete Library content and GitHub run/job/
+artifact metadata; it did not download the ZIP or independently rehash its bytes
+or the summary. At **20:19 UTC**, the coordinating parent's billing observation
+was **USD 0 payable**. Exact per-run included-unit consumption remains
+unconfirmed; 54 seconds is elapsed time, not a billing calculation or another
+execution authorization.
+
+The earlier cloud-container attempt at integration `11418620385e51b38ae11ff988fbe9fca05d64ae`
+stopped at **`fresh_cluster:hidden_memory_ancestors`**, before any key, dump or
+PG container was created. Its original failure remains retained in preparation
+Library `libfile_1a4498976d348191b663a96d0f94cf8b`; no gate was relaxed and that
+environment was not retried. The subsequent hosted success does not erase the
+container visibility boundary or guarantee admission on another executor.
+
+This documentation-only update starts at integration
+`11418620385e51b38ae11ff988fbe9fca05d64ae`, tree
+`2d8ecd83d006f8316c76b5cfa82bdec488218980`. It indexes the independent 6bb source;
+it does **not** merge its specialized probe/tests/workflow or qualify the
+integration successor. Real key custody, selected OneDrive/OAuth inputs,
+complete component coverage, real-backup semantic restore/migrations/oracles,
+production recovery and the full cloud chain remain unaccepted. Separate
+Windows and Staging results retain their own source-bound acceptance scopes.
+No implementation change, test rerun, new Actions dispatch, production call,
+permission change or main/tag/frozen-source mutation is part of this update.
+
 <a id="windows-wrapper-prerequisite-37977065881"></a>
 
 ## Accepted Windows wrapper prerequisite — 2026-10-09
@@ -153,7 +219,9 @@ are source parity, compile/import/CLI compatibility and Ruff. The Staging
 run37961551103 record and original S/K qualification above remain unchanged.
 Real key custody, selected OneDrive object and OAuth refresh compatibility,
 full component coverage, PostgreSQL semantic restore/migrations/oracles and
-cleanup remain **unaccepted**. No real backup/provider access, restore, Actions,
+cleanup remain **unaccepted for real-backup inputs**. The subsequent independent
+[synthetic chain](#accepted-synthetic-encrypted-restore-37986034913) is accepted
+only within its own exact source and scope. No real backup/provider access, restore, Actions,
 production call, permission change or operating-ledger change was performed.
 
 <a id="disabled-signing-wrapper-integration-20261009"></a>

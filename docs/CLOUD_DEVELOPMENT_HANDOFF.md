@@ -14,6 +14,7 @@
 | 隔离 Linux AI/PG 功能入口 | `cda0fff0bbd49599e67908735289e5cf6cf708bf` / `cdffda97b4050d3e28aa190c5d85f7673d4f0c38` | 正常新镜像构建、0.2CPU 输入检查及 AI1CPU/PG1CPU 正式入口通过；仅该精确来源的隔离组件验收 |
 | 十服务临时 Staging | S=`a8e49b8d3d0f79d2ce1b5a0d64c80147a5f747a0` / tree=`2ffce31f84ebc2cfd0b2943e775813423b86a452`；K=`58becaff214cc3f5a471b6863f024e14bbf8a724` | 唯一 run37961551103 **有限验收通过**；runtime/总清理完成，无生产调用；不覆盖新 Windows 准备改造、真实签名、安装升级或生产恢复 |
 | 独立 Windows wrapper 前置 | `048f00a4c1235cc625620f41767d5d135aa4b34d` / `3089bbd17c2107c06e3b9059919a725c7a00a331` | run37977065881 attempt1 七项全过、零 skip；仅原子发布/Job 后代清理资格，不外推到 4e 整合、签名、Full Setup、完整 CI 或生产 |
+| 独立合成加密 PG 恢复 | `6bb7734d24339a4f22133c8e89da57db2362c6d7` / `19fca0fba9637833f5110243075efb75c3bc5efd` | run37986034913 attempt1 八阶段通过、两个自有 PG 集群清理完成；仅临时合成密钥/rclone 本地模拟远端/真实隔离 PG 贯通，真实备份恢复 qualification 仍 false，不外推到整合来源 |
 
 总准备集成分支 `prep/cloud-chain-integration-20261009` 在此前组件集成步骤已普通非 force 快进至
 上述 cda 来源，推送时旧值 190 和远端回读均核验，其余远端引用未变化。
@@ -64,6 +65,34 @@ Library证据 `libfile_e42babac109881919cebd24797e4c777`，
 [当前有限验收与边界](CLOUD_FULL_PLAN_STATUS.md#latest-ten-service-staging-20261009)。
 旧Library上传失败记录保留；本次不运行测试、不修改实现、不执行Actions或签名。
 
+<a id="synthetic-encrypted-restore-37986034913"></a>
+
+## 合成加密 PostgreSQL 恢复实跑索引：2026-10-09
+
+[唯一运行37986034913](https://github.com/justintanghx/CostFlow/actions/runs/37986034913)
+attempt1、workflow `375069873`、单 job `114008151578` 成功；总54秒，父任务记录
+job50秒。精确来源为上表6bb commit/tree；原 headroom、固定工具/镜像、两个隔离
+PG 集群、真实 dump、既有加密复制、核验下载/解密、保留 owner/ACL 的实际恢复及
+独立 oracle 八阶段全通过。三行总金额25.00、逐行10.25/20.50/-5.75、两索引、
+`probe_owner`、SELECT允许/INSERT拒绝均匹配。
+
+`synthetic_encrypted_restore_qualified=true`；`cleanup.complete=true`、
+`owned_clusters=2`、`ephemeral_material_retained=false`；来源前后干净，
+`production_touched=false`，**`real_backup_restore_qualified=false`**。
+原容器环境 `fresh_cluster:hidden_memory_ancestors` 失败保留，未放宽门禁或重试该环境。
+本轮成功仅绑定 hosted 上的精确6bb来源和合成范围。
+
+Library `libfile_9b0cbe65da2c8191959049e03291f979` 保存2199字节完整安全摘要；
+ZIP1208字节、摘要和ZIP SHA、八阶段、历史失败及验收边界见
+[已接受合成贯通记录](CLOUD_FULL_PLAN_STATUS.md#accepted-synthetic-encrypted-restore-37986034913)。
+本次只读核对完整 Library 摘要和 GitHub run/job/artifact 元数据，不重新下载或核验
+ZIP字节。20:19UTC父任务账单观测应付0；本轮精确扣量未确认，不能从54秒推算实际计费。
+
+这次只在预期整合 `11418620385e51b38ae11ff988fbe9fca05d64ae` 上更新进度/交接索引，
+不合并独立6bb的专用脚本、测试或 workflow。整合后继没有实跑资格；真实密钥 custody、
+OneDrive/OAuth、完整组件 coverage、真实备份语义恢复/迁移/oracle/cleanup、完整云链
+与生产恢复仍待验收。本次不重跑，不修改实现，不启动任何运行，不改 main 或标签。
+
 ## 加密备份接入准备与整合：2026-10-09
 
 独立审查已接受 `84ec2ac2548919dc88d78502fb2f65eac446d828`，tree
@@ -82,7 +111,9 @@ tar 不自动解包或映射组件，不执行真实恢复。
 Library `libfile_83de5778a23c8191a96047545dcd572b` version0 保存审查证据；
 本地 ZIP SHA、通过范围及边界见[既有进度记录](CLOUD_FULL_PLAN_STATUS.md#encrypted-backup-intake-preparation-20261009)。
 真实密钥 custody、OneDrive/OAuth 刷新、完整组件 coverage 和 PostgreSQL 语义恢复/
-迁移/oracle/cleanup **仍未验收**；本次不访问真实备份、生产或 provider，不激活恢复、
+迁移/oracle/cleanup **在真实备份范围仍未验收**；后续独立合成贯通仅按
+[37986034913精确范围](#synthetic-encrypted-restore-37986034913)接受。
+本次不访问真实备份、生产或 provider，不激活恢复、
 不执行 Actions，不修改原运维权限、命令或台账。
 
 ## 禁用签名合同与 wrapper 检查点整合：2026-10-09
