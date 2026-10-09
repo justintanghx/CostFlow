@@ -130,12 +130,26 @@ The 2026-10-09 review follow-up fixes negative-test lock rewrites to emit
 explicit UTF-8 bytes, so Windows text newline translation cannot cause an
 unrelated input-drift failure. New candidate files have explicit LF Git
 attributes; the pre-existing Dockerfile LF rules and all other existing
-material rules remain unchanged. Existing Admin/AI `requirements.txt` files
-have no explicit LF attributes. Their byte identity on an `autocrlf=true`
-checkout remains a migration gap under the follow-up's new-files-only
-attribute scope; do not normalize their bytes in the verifier or assume a
-Windows checkout passes. Current CI uses `autocrlf=false`; this is not an
-observed current-CI failure. No native Windows test was executed in this task.
+material rules remain unchanged. With subsequent explicit authority, exact LF
+attributes also cover the two existing Admin/AI input files, preserving their
+Git blobs and versions. Native Git exports/checkouts with both `autocrlf`
+values must match each manifest's input hashes. The earlier true-mode mismatch
+remains in the Library evidence; current CI uses `autocrlf=false`, and no
+current-CI failure is claimed. No native Windows test was executed in this task.
+
+`scripts/ten_service_cloud_ci.py::recipe` originally refused digest FROM lines
+because its header regex only accepted a tag. Its new digest path accepts only
+the two reviewed official index digests in the table above. `Acquisition.build`
+reads the frozen service's `build-lock.json` and exact raw index bytes before
+creating a context. The header repo/tag/digest, approved base argument,
+official registry URL, manifest filename, Python minor and manifest SHA-256
+must agree. Unknown images, absent/drifted/forged manifests, and retargeting to
+another base are refused. Historical tag recipes retain their original checks
+and bytes; frontend, single-stage, ownership, source and resource controls
+remain intact. The previously recorded runner refusal is preserved as evidence
+of the old seam, not a current qualification result. This parser/adapter
+integration is tested offline; actual acquisition, builds and image readback
+still need a separately reviewed future run.
 
 **Not executed:** Docker pull/build, fresh service dependency installation,
 pip check inside an image, service startup/API/DB/AI-provider paths, native

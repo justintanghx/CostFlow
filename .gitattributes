@@ -102,3 +102,7 @@ tests/fixtures/cloud_windows_uia_tool_version/v070-first-run-source-reconstructe
 /scripts/verify_service_build_locks.py text eol=lf
 /tests/test_service_build_locks.py text eol=lf
 /docs/SERVICE_BUILD_LOCKS.md text eol=lf
+
+# Existing service inputs: preserve their original Git blob bytes for hash locks.
+/admin_service/requirements.txt text eol=lf
+/ai_gateway/requirements.txt text eol=lf

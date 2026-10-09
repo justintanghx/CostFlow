@@ -1335,7 +1335,10 @@ def test_all_embedded_workflow_python_blocks_compile():
 
 def test_bound_recipe_keeps_shipping_command_without_mirror_or_tls_exception():
     raw = (ROOT / "business_api/Dockerfile").read_text()
-    output = mod.recipe(raw, "python@sha256:" + "a" * 64, "b" * 32)
+    lock = json.loads((ROOT / "business_api/build-lock.json").read_bytes())
+    manifest = (ROOT / "business_api/base-image.manifest.json").read_bytes()
+    output = mod.recipe(raw, "python@" + lock["base_image"]["digest"], "b" * 32,
+                        base_lock=lock, base_manifest=manifest)
     assert output.startswith("FROM python@sha256:")
     assert raw.split("\n", 1)[1] in output
     assert "PIP_ONLY_BINARY=:all:" in output and "https://pypi.org/simple" in output
@@ -1375,11 +1378,15 @@ def test_actual_build_adapter_emits_bounded_shipping_recipe_and_current_labels(t
     owner.inspect = lambda kind, target, absent=False: None if absent else image if kind == "image" else {"State": {"Running": False, "ExitCode": 0, "OOMKilled": False}}
     owner.helper = lambda *a, **k: ("0" * 64, '[["fastapi", "0.115.6"]]')
     owner.remove_helper = lambda *a: calls.append(("helper_removed", {}))
-    result = owner.build(service, "python@sha256:" + "1" * 64, "2" * 64)
+    lock = json.loads((ROOT / service / "build-lock.json").read_bytes())
+    base = "python@" + lock["base_image"]["digest"]
+    result = owner.build(service, base, "2" * 64)
     build = calls[0][0]
     assert build[0] == "build" and "--memory" in build and build[build.index("--memory") + 1] == "1024m"
     assert "--memory-swap" in build and "--cpu-quota" in build and "--pull=false" in build
     assert "--no-cache" in build and "--quiet" in build and "--force-rm" in build
+    bound = (context / "Dockerfile.bound").read_text()
+    assert next(line for line in bound.splitlines() if line.startswith("FROM ")) == "FROM " + base
     assert result["source_commit"] == env["CF_SOURCE_SHA"] and result["declared_volumes"] == []
     assert result["dependency_inventory_sha256"] == rt.smoke.digest([["fastapi", "0.115.6"]])
     raw = (ROOT / service / "Dockerfile").read_text()

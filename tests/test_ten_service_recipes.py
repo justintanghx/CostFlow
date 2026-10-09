@@ -14,6 +14,93 @@ from scripts import ten_service_cloud_ci as controller
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def candidate_recipe(service="business_api"):
+    directory = ROOT / service
+    lock = json.loads((directory / "build-lock.json").read_bytes())
+    return ((directory / "Dockerfile").read_text(), "python@" + lock["base_image"]["digest"],
+            lock, (directory / "base-image.manifest.json").read_bytes())
+
+
+@pytest.mark.parametrize("service", ["business_api", "admin_service", "ai_gateway"])
+def test_current_digest_recipe_requires_and_preserves_official_binding(service):
+    raw, base, lock, manifest = candidate_recipe(service)
+    output = controller.recipe(raw, base, "a" * 32, base_lock=lock, base_manifest=manifest)
+    first = next(line for line in output.splitlines() if line.startswith("FROM "))
+    assert first == "FROM " + base
+    assert output.endswith(raw.split("FROM python:", 1)[1].split("\n", 1)[1])
+    assert "--require-hashes" in output and "com.costflow.source.commit=${COSTFLOW_SOURCE_COMMIT}" in output
+
+
+@pytest.mark.parametrize("mutation", [
+    "from_repo", "from_tag", "from_digest", "unreviewed_tag", "missing_lock", "missing_manifest",
+    "manifest_drift", "lock_url", "lock_digest", "manifest_name", "override_base", "forged_manifest",
+])
+def test_digest_recipe_rejects_unreviewed_or_unbound_image(mutation):
+    raw, base, lock, manifest = candidate_recipe()
+    expected = lock["base_image"]["digest"]
+    if mutation == "from_repo":
+        raw = raw.replace("FROM python:", "FROM foreign:", 1)
+    elif mutation == "from_tag":
+        raw = raw.replace("FROM python:3.13-slim@", "FROM python:3.12-slim@", 1)
+    elif mutation == "from_digest":
+        raw = raw.replace(expected, "sha256:" + "0" * 64, 1)
+    elif mutation == "unreviewed_tag":
+        raw = raw.replace("FROM python:3.13-slim@", "FROM python:3.14-slim@", 1)
+        lock["base_image"]["tag"] = "3.14-slim"
+    elif mutation == "missing_lock":
+        lock = None
+    elif mutation == "missing_manifest":
+        manifest = None
+    elif mutation == "manifest_drift":
+        manifest += b"\n"
+    elif mutation == "lock_url":
+        lock["base_image"]["url"] = "https://registry-1.docker.io/v2/library/foreign/manifests/3.13-slim"
+    elif mutation == "lock_digest":
+        lock["base_image"]["digest"] = "sha256:" + "0" * 64
+    elif mutation == "manifest_name":
+        lock["base_image"]["manifest_file"] = "../base-image.manifest.json"
+    elif mutation == "override_base":
+        base = "python@sha256:" + "0" * 64
+    elif mutation == "forged_manifest":
+        manifest = b'{"manifests": []}\n'
+        forged = "sha256:" + hashlib.sha256(manifest).hexdigest()
+        raw = raw.replace(expected, forged, 1)
+        lock["base_image"]["digest"], base = forged, "python@" + forged
+    with pytest.raises(controller.Blocked):
+        controller.recipe(raw, base, "a" * 32, base_lock=lock, base_manifest=manifest)
+
+
+@pytest.mark.parametrize("prefix,extra", [
+    ("# syntax=docker/dockerfile:1\n", ""),
+    ("", "FROM foreign:latest\n"),
+    ("", "FR\\\nOM foreign:latest\n"),
+])
+def test_digest_recipe_retains_frontend_and_single_stage_checks(prefix, extra):
+    raw, base, lock, manifest = candidate_recipe()
+    with pytest.raises(controller.Blocked, match="reviewed_single_stage_recipe_required"):
+        controller.recipe(prefix + raw + extra, base, "a" * 32, base_lock=lock, base_manifest=manifest)
+
+
+@pytest.mark.parametrize("missing_manifest", [False, True])
+def test_build_rejects_wrong_or_missing_binding_before_context_or_docker(tmp_path, missing_manifest):
+    owner = controller.Acquisition.__new__(controller.Acquisition)
+    owner.source, owner.run_id = ROOT, "a" * 32
+    _, base, _, _ = candidate_recipe()
+    if missing_manifest:
+        owner.source = tmp_path
+        directory = tmp_path / "business_api"
+        directory.mkdir()
+        (directory / "Dockerfile").write_bytes((ROOT / "business_api/Dockerfile").read_bytes())
+    else:
+        base = "python@sha256:" + "0" * 64
+    calls = []
+    owner.context = lambda *args: calls.append("context")
+    owner.docker = lambda *args, **kwargs: calls.append("docker")
+    with pytest.raises(controller.Blocked, match="reviewed_base_manifest"):
+        owner.build("business_api", base, "b" * 64)
+    assert calls == []
+
+
 @pytest.mark.parametrize("service,base_index", [("business_api", 0), ("admin_service", 1), ("ai_gateway", 1)])
 def test_every_frozen_shipping_recipe_preserves_tail_and_exact_image_binding(service, base_index):
     source = controller.SDK_UNUSED_SOURCE[0]
