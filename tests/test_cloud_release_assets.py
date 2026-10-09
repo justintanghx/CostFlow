@@ -937,7 +937,8 @@ def test_metadata_identity_failure_reports_exact_validation_stage(frozen, tmp_pa
 
 @pytest.mark.parametrize('drift', [None, 'attempt_float', 'workflow_id_float', 'run_failed', 'expired', 'head', 'outer_hash',
                                   'expiry_boundary', 'expired_now'])
-def test_signing_qa_exact_intake_separates_tokens_and_preserves_raw_outer(tmp_path, monkeypatch, drift):
+@pytest.mark.parametrize('current', [False, True])
+def test_signing_qa_exact_intake_separates_tokens_and_preserves_raw_outer(tmp_path, monkeypatch, drift, current):
     import datetime as real_datetime
     from datetime import UTC, datetime, timedelta
 
@@ -953,6 +954,12 @@ def test_signing_qa_exact_intake_separates_tokens_and_preserves_raw_outer(tmp_pa
     checks = []
     monkeypatch.setattr(assets.cloud_dev, 'check_source', lambda *args: checks.append(args))
     source = {'commit': COMMIT, 'tree': TREE}
+    current_input = None
+    if current:
+        # Deliberately synthetic IDs, never submitted to a live API.
+        binding['run_id'] = 900001
+        binding['artifact']['artifact_id'] = 900002
+        current_input = {'input': {'controller_source': source, 'binding': binding}}
     env = {'GITHUB_ACTIONS': 'true', 'GITHUB_REPOSITORY': 'justintanghx/CostFlow-Signing', 'GITHUB_RUN_ATTEMPT': '1',
         'RUNNER_ENVIRONMENT': 'github-hosted', 'RUNNER_OS': 'Windows', 'GITHUB_EVENT_NAME': 'workflow_dispatch',
         'GITHUB_ACTOR': 'justintanghx', 'GITHUB_TRIGGERING_ACTOR': 'justintanghx',
@@ -988,11 +995,18 @@ def test_signing_qa_exact_intake_separates_tokens_and_preserves_raw_outer(tmp_pa
         *[json_response(m) for m in meta], json_response({'ref': 'refs/tags/v2.4.6', 'object': {'type': 'commit', 'sha': rows[0]['source_sha']}}),
         Response(status=302, headers={'Location': 'https://synthetic.blob.core.windows.net/frozen?sig=synthetic-sensitive'}),
         Response(BODY), Response(BODY), Response(BODY)]
+    if current:
+        run = json.loads(responses[0].body.getvalue())
+        run.update(status='completed', event='workflow_dispatch', path='.github/workflows/cloud-signing-fixed.yml', head_branch=binding['signing_tag'],
+                   repository={'full_name': binding['repository']}, head_repository={'full_name': binding['repository']},
+                   actor={'login': 'justintanghx'}, triggering_actor={'login': 'justintanghx'})
+        responses[0].body = io.BytesIO(json.dumps(run).encode())
     transport = Transport(responses)
     staging = tmp_path / 'exact-inputs'
     if drift in {'expiry_boundary', 'expired_now'}:
         with pytest.raises(assets.AcquisitionError, match='Original job budget or artifact lifetime exhausted') as failure:
-            assets.acquire_payload_qa_inputs(binding, source, staging, started, environ=env, transport=transport)
+            assets.acquire_payload_qa_inputs(binding, source, staging, started, environ=env, transport=transport,
+                                             current_input=current_input)
         # Elapsed time is zero: refusal must come from the unchanged real expiry
         # condition, before any transport call or staging creation.
         assert failure.value.cleanup == 'not-created' and not staging.exists()
@@ -1016,16 +1030,22 @@ def test_signing_qa_exact_intake_separates_tokens_and_preserves_raw_outer(tmp_pa
                 value['workflow_run']['head_sha'] = 'f' * 40
             responses[index].body = io.BytesIO(json.dumps(value).encode())
         with pytest.raises(assets.AcquisitionError) as failure:
-            assets.acquire_payload_qa_inputs(binding, source, staging, started, environ=env, transport=transport)
+            assets.acquire_payload_qa_inputs(binding, source, staging, started, environ=env, transport=transport,
+                                             current_input=current_input)
         assert not staging.exists()
         assert failure.value.cleanup == ('removed' if drift == 'outer_hash' else 'not-created')
         assert all(secret not in json.dumps(failure.value.diagnostic()) for secret in ('synthetic-own-token', 'synthetic-source-token', 'sig='))
         return
-    result = assets.acquire_payload_qa_inputs(binding, source, staging, started, environ=env, transport=transport)
+    result = assets.acquire_payload_qa_inputs(binding, source, staging, started, environ=env, transport=transport,
+                                            current_input=current_input)
     assert result['binary_hash_verified'] and result['downloaded_bytes'] == 3 * len(BODY) and not result['signing_performed']
     assert (staging / 'signed-outer.zip').read_bytes() == BODY
     assert len(checks) == 2 and not transport.responses
     assert any('/git/ref/tags/v2.4.6' in url for url, _, _ in transport.calls)
+    if current:
+        assert any('/actions/runs/900001' in url for url, _, _ in transport.calls)
+        assert any('/actions/artifacts/900002/zip' in url for url, _, _ in transport.calls)
+        assert not any('/actions/runs/37449626136' in url or '/actions/artifacts/11406935685' in url for url, _, _ in transport.calls)
     assert all('/artifacts/11387335504' not in url and '/artifacts/11387235747' not in url for url, _, _ in transport.calls)
     for url, headers, _ in transport.calls:
         if '.blob.core.windows.net' in url:
@@ -1085,3 +1105,39 @@ def test_signing_qa_intake_blocks_before_any_network_or_output(tmp_path, monkeyp
     with pytest.raises(assets.AcquisitionError):
         assets.acquire_payload_qa_inputs(binding, source, staging, start.isoformat(), environ=env, transport=transport)
     assert not transport.calls and not staging.exists()
+
+
+@pytest.mark.parametrize('boundary', ['controller', 'binding', 'signing_configuration'])
+def test_current_source_substitution_blocks_before_reading_credential_values(tmp_path, monkeypatch, boundary):
+    from datetime import UTC, datetime
+
+    from scripts import cloud_windows_acceptance as qa
+    binding = qa.payload_qa_binding(qa.cloud_dev.ROOT / 'scripts/cloud_windows_payload_qa_binding.json', qa.PAYLOAD_QA_BINDING_SHA256)
+    source = {'commit': COMMIT, 'tree': TREE}
+    current = {'input': {'controller_source': dict(source), 'binding': binding}}
+    if boundary == 'controller':
+        current['input']['controller_source']['commit'] = '0' * 40
+    elif boundary == 'binding':
+        current['input']['binding'] = {**binding, 'run_id': 900003}
+
+    class NameOnlyEnvironment(dict):
+        def get(self, key, *args):
+            if key in {'GITHUB_TOKEN', 'COSTFLOW_SOURCE_READ_TOKEN', 'SIGNING_PFX'}:
+                pytest.fail('No credential value access before source/isolation checks')
+            return super().get(key, *args)
+
+    env = NameOnlyEnvironment({'GITHUB_ACTIONS': 'true', 'GITHUB_REPOSITORY': 'justintanghx/CostFlow-Signing',
+        'GITHUB_RUN_ATTEMPT': '1', 'RUNNER_ENVIRONMENT': 'github-hosted', 'RUNNER_OS': 'Windows',
+        'GITHUB_EVENT_NAME': 'workflow_dispatch', 'GITHUB_REF': 'refs/heads/' + assets.PAYLOAD_QA_BRANCH,
+        'GITHUB_ACTOR': 'justintanghx', 'GITHUB_TRIGGERING_ACTOR': 'justintanghx',
+        'GITHUB_WORKFLOW_REF': 'justintanghx/CostFlow-Signing/' + assets.PAYLOAD_QA_WORKFLOW_PATH + '@refs/heads/' + assets.PAYLOAD_QA_BRANCH,
+        'GITHUB_SHA': 'a' * 40, 'GITHUB_WORKFLOW_SHA': 'a' * 40, 'FROZEN_SOURCE_SHA': COMMIT, 'FROZEN_SOURCE_TREE': TREE})
+    if boundary == 'signing_configuration':
+        env['SIGNING_PFX'] = object()
+    monkeypatch.setattr(assets.sys, 'platform', 'win32')
+    transport = Transport([])
+    with pytest.raises(assets.AcquisitionError) as failure:
+        assets.acquire_payload_qa_inputs(binding, source, tmp_path / 'never-created', datetime.now(UTC).isoformat(),
+                                         environ=env, transport=transport, current_input=current)
+    assert failure.value.cleanup == 'not-created' and not transport.calls
+    assert 'PFX' not in json.dumps(failure.value.diagnostic())

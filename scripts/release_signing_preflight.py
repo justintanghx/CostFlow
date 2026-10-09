@@ -643,10 +643,19 @@ def verify_publication(policy: dict, receipt: dict, root: Path, unsigned: dict,
                        readback_sha256: str) -> dict:
     """Check native-result/cleanup consistency after key removal, before upload."""
     verify_readback(policy, receipt, root, unsigned, unsigned_sha256)
+    return verify_publication_result(policy, unsigned, unsigned_sha256, result, approval_sha256, readback_sha256)
+
+
+def verify_publication_result(policy: dict, unsigned: dict, unsigned_sha256: str,
+                              result: dict, approval_sha256: str, readback_sha256: str, *,
+                              result_schema: str = "costflow.prepared_signing_result.v3") -> dict:
+    """Shared native cleanup/TSA receipt check; authenticity is the caller's boundary."""
+    _require(result_schema in {"costflow.prepared_signing_result.v3", "costflow.internal_test_signing_result.v1"},
+             "Explicit native result schema required")
     _require(set(result) == {"schema", "stage", "succeeded", "source", "approval_sha256",
                             "unsigned_manifest_sha256", "readback_sha256", "attempts", "cleanup", "native_codes",
                             "release_qualified", "promotion_allowed"}
-             and result["schema"] == "costflow.prepared_signing_result.v3"
+             and result["schema"] == result_schema
              and result["stage"] == "complete" and result["succeeded"] is True
              and result["source"] == policy["source"] and _hex(approval_sha256)
              and result["approval_sha256"] == approval_sha256

@@ -48,6 +48,7 @@ TARGET_SOURCE = {"commit": "336b9983e44f358c4497cf3879104ee278a688bf",
                  "tree": "4e96e7b2867d015f283a9ebbd4b4a13536eca807"}
 PAYLOAD_QA_BINDING_SHA256 = "59128844693cc764d4daa3945034f4b74b61e6b39d0135ce089942a2a42082c8"
 PAYLOAD_QA_CONFIRM = "RUN ONE IMMUTABLE COSTFLOW PAYLOAD FUNCTIONAL DIAGNOSTIC"
+CURRENT_PAYLOAD_SCHEMA = "costflow.current_source_payload_qa_input.v1"
 PAYLOAD_QA_RECEIPTS = {
     "approval.json": (4093, "3700e210f207daa561e392205a60fe7b6f3d7e3fc8ad321b52d531c1928743ea", "costflow.internal_test_signing_approval.v1"),
     "authority.json": (3668, "664332b52fe54bedec435f1ad2b2ece904eae43dbdb1baa324b97cfb123b1827", "costflow.fixed_signing_authority.v1"),
@@ -430,6 +431,281 @@ def payload_canonical_sha256(rows: list[dict]) -> str:
     return hashlib.sha256(encoded).hexdigest()
 
 
+def current_source_payload_input(path: Path, sha256: str, controller_source: dict,
+                                 application_source: dict) -> dict:
+    """Owner-authenticated input bytes; never discover IDs or substitute checkout HEAD.
+
+    The independent SHA must identify an accepted fixed signing output, including
+    all receipt hashes. A plan validates metadata only and grants no execution.
+    """
+    from scripts import release_signing_preflight as signing
+
+    value = signing._json(path, sha256)
+    if (set(value) != {"schema", "enabled", "controller_source", "binding", "receipts"}
+            or value["schema"] != CURRENT_PAYLOAD_SCHEMA or value["enabled"] is not False
+            or value["controller_source"] != controller_source
+            or set(controller_source) != {"commit", "tree"}
+            or any(not signing._hex(item, 40) for item in controller_source.values())
+            or set(application_source) != {"commit", "tree", "release_version"}
+            or any(not signing._hex(application_source[key], 40) for key in ("commit", "tree"))
+            or not isinstance(application_source["release_version"], str)
+            or re.fullmatch(r"\d+\.\d+\.\d+(?:-rc\.[1-9][0-9]*)?", application_source["release_version"]) is None):
+        raise RuntimeError("Exact disabled current-source input and independent source pins required")
+    binding = value["binding"]
+    if (not isinstance(binding, dict)
+            or binding.get("schema") != "costflow.immutable_signed_directory_payload_qa_binding.v1"
+            or binding.get("repository") != signing.SIGNING_REPOSITORY
+            or binding.get("signed_targets") != ["CostFlow.exe"]
+            or binding.get("verification_scope") != "internal-disposable-test-v1"
+            or binding.get("application_format") != "directory-package"
+            or binding.get("application_top_level_entries") != ["CostFlow.exe", "_internal/"]
+            or binding.get("product_installer_present") is not False
+            or binding.get("promotion_allowed") is not False or binding.get("release_qualified") is not False
+            or type(binding.get("run_id")) is not int or binding["run_id"] <= 0
+            or type(binding.get("run_attempt")) is not int or binding["run_attempt"] != 1
+            or not isinstance(binding.get("signing_tag"), str)
+            or re.fullmatch(r"costflow-signing-fixed-v[1-9][0-9]*", binding["signing_tag"]) is None
+            or any(not signing._hex(binding.get(key), 40) for key in ("signing_commit", "signing_tree"))
+            or any(not signing._hex(binding.get(key)) for key in
+                   ("controller_raw_sha256", "workflow_raw_sha256", "native_result_raw_sha256", "readback_raw_sha256"))):
+        raise RuntimeError("Accepted fixed signing output required")
+    source = binding.get("source")
+    if (not isinstance(source, dict) or set(source) !=
+            {"commit", "tree", "release_version", "python", "lock_manifest_sha256"}
+            or any(source.get(key) != item for key, item in application_source.items())
+            or source["python"] != "3.13.7" or not signing._hex(source["lock_manifest_sha256"])):
+        raise RuntimeError("Application source differs from explicit expected commit/tree/version")
+    index = value["receipts"]
+    if (not isinstance(index, dict) or set(index) != set(PAYLOAD_QA_RECEIPTS)
+            or any(not isinstance(row, dict) or set(row) != {"bytes", "sha256", "schema"}
+                   or type(row["bytes"]) is not int or not 0 < row["bytes"] <= signing.MAX_JSON
+                   or not signing._hex(row["sha256"]) or row["schema"] != PAYLOAD_QA_RECEIPTS[name][2]
+                   for name, row in index.items())
+            or index["result.json"]["sha256"] != binding["native_result_raw_sha256"]
+            or index["readback.json"]["sha256"] != binding["readback_raw_sha256"]):
+        raise RuntimeError("Complete accepted signing receipt index required")
+    request = binding.get("unsigned_build_request")
+    if (not isinstance(request, dict) or set(request) != {"artifact_id", "artifact_sha256", "build_run_id",
+                                                       "inventory_sha256", "manifest_sha256", "source_commit"}
+            or any(not isinstance(request[key], str) or re.fullmatch(r"[1-9][0-9]*", request[key]) is None
+                   for key in ("artifact_id", "build_run_id"))
+            or any(not signing._hex(request[key]) for key in ("artifact_sha256", "inventory_sha256", "manifest_sha256"))
+            or request["source_commit"] != source["commit"]
+            or request["manifest_sha256"] != index["normalized-input.json"]["sha256"]):
+        raise RuntimeError("Accepted unsigned producer request differs")
+    signing._declared_inventory([binding.get("signed_executable")])
+    if binding["signed_executable"]["path"] != "CostFlow.exe":
+        raise RuntimeError("Sole signed executable required")
+    receipt_rows = [{"path": "receipts/success/" + name, "bytes": row["bytes"], "sha256": row["sha256"]}
+                    for name, row in index.items()]
+    artifact, transport = binding.get("artifact"), binding.get("transport")
+    if (not isinstance(artifact, dict) or type(artifact.get("artifact_id")) is not int or artifact["artifact_id"] <= 0
+            or not isinstance(artifact.get("artifact_name"), str)
+            or re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,159}", artifact["artifact_name"]) is None
+            or type(artifact.get("archive_bytes")) is not int or not 0 < artifact["archive_bytes"] <= 1024**3
+            or not signing._hex(artifact.get("verified_download_sha256"))
+            or not isinstance(transport, dict)
+            or transport.get("format") != "github-outer-zip-with-one-inner-zip"
+            or transport.get("outer_exact_members") != ["costflow-fixed-result.zip"]
+            or transport.get("inner_payload_directory") != "payload/"
+            or transport.get("inner_success_receipt_names") != sorted(index)
+            or type(transport.get("inner_archive_bytes")) is not int
+            or not 0 < transport["inner_archive_bytes"] <= 1024**3
+            or not signing._hex(transport.get("inner_archive_sha256"))
+            or type(binding.get("success_receipts_count")) is not int or binding["success_receipts_count"] != 13
+            or binding.get("success_receipts_total_bytes") != sum(row["bytes"] for row in receipt_rows)
+            or binding.get("success_receipts_canonical_sha256") != payload_canonical_sha256(receipt_rows)
+            or type(binding.get("payload_file_count")) is not int or not 1 <= binding["payload_file_count"] <= 10000
+            or type(binding.get("payload_total_file_bytes")) is not int
+            or not 0 < binding["payload_total_file_bytes"] <= 1024**3
+            or not signing._hex(binding.get("payload_files_canonical_sha256"))):
+        raise RuntimeError("Current-source transport or receipt binding differs")
+    try:
+        expiry = datetime.fromisoformat(artifact["expiry_utc"].replace("Z", "+00:00"))
+        creation = datetime.fromisoformat(artifact["creation_utc"].replace("Z", "+00:00"))
+        now = datetime.now(UTC)
+        if (creation.tzinfo is None or expiry.tzinfo is None or not creation <= now < expiry
+                or not 0 < (expiry - creation).total_seconds() <= 86400
+                or type(artifact.get("retention_days")) is not int or artifact["retention_days"] != 1
+                or artifact.get("expired_at_usage_check") is not False):
+            raise ValueError
+    except (KeyError, TypeError, ValueError, AttributeError):
+        raise RuntimeError("Current signed input missing or expired") from None
+    # Keep the authenticated envelope separate from application/signing sources.
+    return {"input": value, "sha256": sha256}
+
+
+def payload_receipt_index(current_input: dict | None = None) -> dict:
+    if current_input is None:
+        return PAYLOAD_QA_RECEIPTS
+    return {name: (row["bytes"], row["sha256"], row["schema"])
+            for name, row in current_input["input"]["receipts"].items()}
+
+
+def payload_input_bindings(binding: dict, current_input: dict | None = None) -> dict:
+    return {"owner_binding_sha256": PAYLOAD_QA_BINDING_SHA256 if current_input is None else current_input["sha256"],
+            "manifest_sha256": payload_receipt_index(current_input)["unsigned-manifest.json"][1],
+            "receipt_aggregate_sha256": binding["success_receipts_canonical_sha256"]}
+
+
+def payload_pack_manifest(context: dict, packed: dict, controller_source: dict) -> dict:
+    """Public Setup/full/feed/stub identities; application signing never covers wrappers."""
+    rows = {row["path"]: row for row in packed["packages"]}
+    files = {row["path"]: row for row in packed["readback"]["fixture_files"]}
+    stub = files["CostFlow_ExecutionStub.exe"]
+    if (packed["generated_setup_signing_qualified"] is not False
+            or packed["readback"]["generated_stub_signing_qualified"] is not False
+            or stub["sha256"] != packed["readback"]["generated_stub_sha256"]):
+        raise RuntimeError("Pack-generated wrappers must remain unsigned and hash-bound")
+    return {"schema": "costflow.windows_payload_pack_manifest.v1", "controller_source": controller_source,
+            "application_source": context["binding"]["source"], "bindings": context["bindings"],
+            "version": context["version"], "assets": {
+                "setup": rows["CostFlow-win-Setup.exe"],
+                "full": rows[f"CostFlow-{context['version']}-full.nupkg"],
+                "feed": rows["releases.win.json"], "stub": stub},
+            "wrapper_signed": False, "generated_setup_signing_qualified": False,
+            "generated_stub_signing_qualified": False, "release_qualified": False,
+            "native_trust_qualified": False, "consumer_qualified": False}
+
+
+def current_payload_receipts(binding: dict, receipts: dict, index: dict) -> None:
+    """Fixed-runtime schema and cross-binding checks, before any extraction.
+
+    Reviewed against V7 runtime bc186d90... and its unchanged native contracts.
+    The owner-selected input hash authenticates these receipts; this does not
+    authorize signing or relax the producer verifier that emitted them.
+    """
+    from scripts import cloud_signing_trust as trust
+    from scripts import release_signing_preflight as signing
+
+    shapes = {
+        "context.json": "repository event actor triggering_actor attempt workflow_sha approved_workflow_sha ref implementation",
+        "authority.json": "schema enabled policy_sha256 workflow_sha implementation native_rehearsal_authorization_sha256 approval_template execution_scope authorization_batch",
+        "approval.json": "schema repository source policy_sha256 custody signing confirmation qualification promotion_allowed limits enabled implementation internal_manifest_sha256 payload_inventory_sha256 fixed_request",
+        "unsigned-manifest.json": "schema scope source recipe_sha256 producer artifact source_archive files sign_targets original_evidence qualification request",
+        "normalized-input.json": "schema source files sign_targets transport_metadata",
+        "readback.json": "schema source unsigned_manifest_sha256 files signatures verification_policy",
+        "private-diagnostic.json": "schema primary_failure cleanup_errors cleanup_errors_truncated",
+        "synthetic-profile.json": "schema passed platform powershell dotnet rows public_leaf test_trust_scope production_chain_policy_changed windows_synthetic_qualified real_private_values_used os_store_mutated system_trust_qualified real_key_qualified actual_pfx_iterations_known actual_pfx_provider_attributes_known automatic_retry",
+    }
+    if any(set(receipts[name]) != set(fields.split()) for name, fields in shapes.items()):
+        raise RuntimeError("Current fixed signing receipt field set differs")
+    context, authority, approval = (receipts[name] for name in ("context.json", "authority.json", "approval.json"))
+    policy, unsigned, normalized = (receipts[name] for name in ("request-policy.json", "unsigned-manifest.json", "normalized-input.json"))
+    request = binding["unsigned_build_request"]
+    implementation = {"commit": binding["signing_commit"], "tree": binding["signing_tree"]}
+    expected_context = {"repository": binding["repository"], "event": "workflow_dispatch",
+        "actor": "justintanghx", "triggering_actor": "justintanghx", "attempt": 1,
+        "workflow_sha": binding["signing_commit"], "approved_workflow_sha": binding["signing_commit"],
+        "ref": "refs/tags/" + binding["signing_tag"], "implementation": implementation}
+    signing._require(signing._same(context, expected_context) and authority["enabled"] is True
+        and authority["workflow_sha"] == binding["signing_commit"] and authority["implementation"] == implementation
+        and authority["authorization_batch"] == binding["authorization_batch"]
+        and signing._hex(authority["authorization_batch"]) and signing._hex(authority["policy_sha256"])
+        and signing._hex(authority["native_rehearsal_authorization_sha256"]), "Signing controller/context differs")
+    scope = authority["execution_scope"]
+    signing._require(isinstance(scope, dict) and set(scope) ==
+        {"mode", "artifacts", "accepted_receipt_sha256", "accepted_implementation"}
+        and (scope["mode"] == "acceptance-only" and scope["artifacts"] == [request["artifact_id"]]
+             and scope["accepted_receipt_sha256"] == "" and scope["accepted_implementation"] == {"commit": "", "tree": ""}
+             or scope["mode"] == "standing" and scope["artifacts"] == []
+             and signing._hex(scope["accepted_receipt_sha256"]) and scope["accepted_implementation"] == implementation),
+        "Accepted signing request scope differs")
+    signing.check_policy(policy)
+    false = {key: False for key in ("product_acceptance_qualified", "release_qualified", "signing_qualified",
+        "timestamp_qualified", "cleanup_qualified", "promotion_allowed", "key_operations_performed",
+        "input_application_executed", "trust_store_changed")}
+    template = authority["approval_template"]
+    template_fields = set(shapes["approval.json"].split()) - {"enabled", "implementation", "internal_manifest_sha256",
+                                                             "payload_inventory_sha256", "fixed_request"}
+    signing._require(isinstance(template, dict) and set(template) == template_fields
+        and template["schema"] == index["approval.json"][2] and template["repository"] == binding["repository"]
+        and signing._same(template["qualification"], false) and template["promotion_allowed"] is False,
+        "Fixed approval template scope differs")
+    signing._require(template["custody"].get("approved") is True and template["signing"].get("approved") is True
+        and template["confirmation"].get("approved") is True and signing._same(template["limits"], {
+            "job_minutes": 12, "max_weighted_minutes": 24, "max_jobs": 1, "max_attempts": 1,
+            "transport_bytes": 249561088, "upload_bytes": 251658240, "retention_days": 1,
+            "max_incremental_usd": 0, "application_execution_allowed": False,
+            "installer_execution_allowed": False, "machine_trust_allowed": False}), "Fixed signing scope differs")
+    trust.check_trust_policy(template["signing"]["trust"])
+    signing._require(template["signing"]["trust"]["mode"] == trust.INTERNAL_MODE, "Internal signing scope required")
+    def canonical(value):
+        return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=False,
+            separators=(",", ":"), allow_nan=False).encode()).hexdigest()
+    expected_approval = {**template, "enabled": True, "source": binding["source"], "policy_sha256": canonical(policy),
+        "implementation": implementation, "internal_manifest_sha256": index["unsigned-manifest.json"][1],
+        "payload_inventory_sha256": request["inventory_sha256"], "fixed_request": {
+            "inputs": request, "fingerprint": canonical(request), "signing_run_id": str(binding["run_id"]),
+            "authority_sha256": index["authority.json"][1], "authorization_batch": authority["authorization_batch"],
+            "native_rehearsal_authorization_sha256": authority["native_rehearsal_authorization_sha256"]}}
+    signing._require(signing._same(approval, expected_approval) and unsigned["request"] == request
+        and unsigned["scope"] == "fixed-artifact-request-v1" and unsigned["recipe_sha256"] == policy["recipe_sha256"]
+        and signing._same(unsigned["qualification"], false)
+        and normalized["source"] == {key: binding["source"][key] for key in ("commit", "tree")},
+        "Accepted approval/producer request replay or substitution")
+    producer, artifact = unsigned["producer"], unsigned["artifact"]
+    signing._require(isinstance(producer, dict) and set(producer) == {"run_id", "workflow_commit", "workflow_path", "branch"}
+        and type(producer["run_id"]) is int and producer["run_id"] == int(request["build_run_id"])
+        and signing._hex(producer["workflow_commit"], 40)
+        and producer["workflow_path"] in {".github/workflows/cloud-unsigned-generic.yml", ".github/workflows/cloud-unsigned-product.yml"}
+        and isinstance(producer["branch"], str) and 0 < len(producer["branch"]) <= 160
+        and isinstance(artifact, dict) and set(artifact) == {"id", "name", "bytes", "sha256"}
+        and type(artifact["id"]) is int and artifact["id"] == int(request["artifact_id"])
+        and type(artifact["bytes"]) is int and 0 < artifact["bytes"] <= 249561088
+        and artifact["sha256"] == request["artifact_sha256"], "Accepted producer identity differs")
+    metadata = signing._declared_inventory(normalized["transport_metadata"])
+    signing._require("source.zip" in metadata and unsigned["source_archive"] ==
+        {key: metadata["source.zip"][key] for key in ("bytes", "sha256")}
+        and unsigned["original_evidence"] == [row for row in normalized["transport_metadata"] if row["path"] != "source.zip"],
+        "Original producer evidence differs")
+    record = receipts["readback.json"]["signatures"][0]
+    signing._require(set(record) == {"path", "sha256", "signer", "code_signing_eku", "authenticode", "native_trust",
+                                    "signtool_exit_code", "timestamp", "internal_verification"}
+        and record["sha256"] == binding["signed_executable"]["sha256"] and record["code_signing_eku"] is True
+        and record["authenticode"] == "Valid" and record["native_trust"] is True
+        and type(record["signtool_exit_code"]) is int and record["signtool_exit_code"] == 0,
+        "Fixed native signature identity differs")
+    trust.check_internal_verification(record["internal_verification"])
+    timestamp = record["timestamp"]
+    signing._require(set(timestamp) == {"protocol", "digest", "verified", "authority_certificate_sha256", "utc"}
+        and timestamp["protocol"] == "RFC3161" and timestamp["digest"] == "sha256"
+        and isinstance(timestamp["utc"], str) and re.fullmatch(
+            r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,7})?Z", timestamp["utc"]) is not None,
+        "Fixed verified timestamp schema differs")
+    datetime.fromisoformat(timestamp["utc"].replace("Z", "+00:00"))
+    signing.verify_publication_result(policy, unsigned, index["unsigned-manifest.json"][1], receipts["result.json"],
+        index["approval.json"][1], index["readback.json"][1], result_schema=index["result.json"][2])
+    trust.check_root_receipt(receipts["root-result.json"], index["approval.json"][1], mode="Sign")
+    private = receipts["private-diagnostic.json"]
+    signing._require(private["primary_failure"] is None and private["cleanup_errors"] == []
+        and private["cleanup_errors_truncated"] is False, "Signing cleanup diagnostic is not clean")
+    supervisor, synthetic = receipts["supervisor.json"], receipts["synthetic-profile.json"]
+    importer = supervisor.get("importer")
+    signing._require(set(supervisor) == set("schema observer_ready observer_stopped importer wrapper_exit_code consent_sent cleanup_qualified release_qualified importer_stopped actual_importer_exit_code observer_exit_code confirmation_count".split())
+        and supervisor.get("observer_ready") is True and supervisor.get("observer_stopped") is True
+        and supervisor["importer_stopped"] is True and type(supervisor["actual_importer_exit_code"]) is int
+        and supervisor["actual_importer_exit_code"] == 0 and type(supervisor["consent_sent"]) is bool
+        and type(supervisor["confirmation_count"]) is int and 0 <= supervisor["confirmation_count"] <= 2
+        and isinstance(importer, dict) and set(importer) == set("timed_out exit_code stage native_tid child_pid importer_started_ticks owned_cleanup reported_context elapsed_ms stage_updates kill_issued termination_confirmed stage_seconds total_seconds".split())
+        and importer["timed_out"] is False and importer["kill_issued"] is False and importer["termination_confirmed"] is True
+        and type(importer["exit_code"]) is int and importer["exit_code"] == 0
+        and type(importer["child_pid"]) is int and importer["child_pid"] > 0
+        and type(importer["importer_started_ticks"]) is int and importer["importer_started_ticks"] > 0
+        and type(importer["elapsed_ms"]) is int and 0 <= importer["elapsed_ms"] < 540000
+        and type(importer["stage_updates"]) is int and 0 <= importer["stage_updates"] <= 32
+        and type(importer["stage_seconds"]) is int and importer["stage_seconds"] == 60
+        and type(importer["total_seconds"]) is int and importer["total_seconds"] == 540
+        and type(supervisor.get("wrapper_exit_code")) is int and supervisor["wrapper_exit_code"] == 0
+        and type(supervisor.get("observer_exit_code")) is int and supervisor["observer_exit_code"] == 0
+        and supervisor.get("release_qualified") is False
+        and synthetic["test_trust_scope"] == "process-local-CustomRootTrust"
+        and synthetic["passed"] is True and synthetic["platform"] == "Windows" and synthetic["windows_synthetic_qualified"] is True
+        and all(synthetic[key] is False for key in ("production_chain_policy_changed", "real_private_values_used",
+            "os_store_mutated", "system_trust_qualified", "real_key_qualified", "actual_pfx_iterations_known",
+            "actual_pfx_provider_attributes_known", "automatic_retry")), "Fixed observer/synthetic profile differs")
+
+
 def _payload_zip_members(archive: zipfile.ZipFile, expected: set[str], max_bytes: int) -> dict:
     from scripts import release_signing_preflight as signing
 
@@ -456,11 +732,15 @@ def _payload_zip_members(archive: zipfile.ZipFile, expected: set[str], max_bytes
 
 
 def prepare_payload_context(binding: dict, archive_path: Path, destination: Path,
-                            baseline_setup: Path, baseline_full: Path, *, started: float) -> dict:
+                            baseline_setup: Path, baseline_full: Path, *, started: float,
+                            current_input: dict | None = None) -> dict:
     """Read authenticated two-ZIP bytes and all 13 receipts; no packaged code."""
     from scripts import cloud_release_assets as acquisition
     from scripts import release_signing_preflight as signing
 
+    index = payload_receipt_index(current_input)
+    if current_input is not None and current_input["input"]["binding"] != binding:
+        raise RuntimeError("Current-source binding substituted")
     functional_time_remaining(started)
     if datetime.now(UTC) >= datetime.fromisoformat(binding["artifact"]["expiry_utc"].replace("Z", "+00:00")):
         raise RuntimeError("Signed artifact expired; no rebuild, retention extension or re-signing")
@@ -471,10 +751,10 @@ def prepare_payload_context(binding: dict, archive_path: Path, destination: Path
     if destination.exists() or any(p.is_symlink() or p.is_junction() for p in (destination, *destination.parents)):
         raise RuntimeError("Fresh ordinary payload preparation output required")
     receipt_rows = [{"path": "receipts/success/" + name, "bytes": row[0], "sha256": row[1]}
-                    for name, row in PAYLOAD_QA_RECEIPTS.items()]
+                    for name, row in index.items()]
     if (payload_canonical_sha256(receipt_rows) != binding["success_receipts_canonical_sha256"]
             or sum(row["bytes"] for row in receipt_rows) != binding["success_receipts_total_bytes"]
-            or sorted(PAYLOAD_QA_RECEIPTS) != binding["transport"]["inner_success_receipt_names"]):
+            or sorted(index) != binding["transport"]["inner_success_receipt_names"]):
         raise RuntimeError("Fixed receipt index differs from owner binding")
     with zipfile.ZipFile(archive_path) as outer:
         members = _payload_zip_members(outer, set(binding["transport"]["outer_exact_members"]),
@@ -487,7 +767,7 @@ def prepare_payload_context(binding: dict, archive_path: Path, destination: Path
         raise RuntimeError("Signed inner ZIP hash differs")
     receipts = {}
     with zipfile.ZipFile(io.BytesIO(inner)) as archive:
-        for name, (size, sha, schema) in PAYLOAD_QA_RECEIPTS.items():
+        for name, (size, sha, schema) in index.items():
             entries = [entry for entry in archive.infolist() if entry.filename == name]
             if len(entries) != 1 or entries[0].file_size != size:
                 raise RuntimeError("Fixed signing receipt unavailable")
@@ -502,15 +782,17 @@ def prepare_payload_context(binding: dict, archive_path: Path, destination: Path
         readback, unsigned = receipts["readback.json"], receipts["unsigned-manifest.json"]
         normalized, result = receipts["normalized-input.json"], receipts["result.json"]
         approval, policy = receipts["approval.json"], receipts["request-policy.json"]
+        normalized_source = binding["source"] if current_input is None else {
+            key: binding["source"][key] for key in ("commit", "tree")}
         if (readback["source"] != binding["source"] or unsigned["source"] != binding["source"]
-                or normalized["source"] != binding["source"] or policy["source"] != binding["source"]
+                or normalized["source"] != normalized_source or policy["source"] != binding["source"]
                 or result["source"] != binding["source"] or receipts["request.json"] != binding["unsigned_build_request"]
-                or readback["unsigned_manifest_sha256"] != PAYLOAD_QA_RECEIPTS["unsigned-manifest.json"][1]
-                or result["unsigned_manifest_sha256"] != PAYLOAD_QA_RECEIPTS["unsigned-manifest.json"][1]
-                or approval["internal_manifest_sha256"] != PAYLOAD_QA_RECEIPTS["unsigned-manifest.json"][1]
+                or readback["unsigned_manifest_sha256"] != index["unsigned-manifest.json"][1]
+                or result["unsigned_manifest_sha256"] != index["unsigned-manifest.json"][1]
+                or approval["internal_manifest_sha256"] != index["unsigned-manifest.json"][1]
                 or approval["payload_inventory_sha256"] != binding["unsigned_build_request"]["inventory_sha256"]
-                or result["readback_sha256"] != PAYLOAD_QA_RECEIPTS["readback.json"][1]
-                or result["approval_sha256"] != PAYLOAD_QA_RECEIPTS["approval.json"][1]
+                or result["readback_sha256"] != index["readback.json"][1]
+                or result["approval_sha256"] != index["approval.json"][1]
                 or result["succeeded"] is not True or result["release_qualified"] is not False
                 or result["promotion_allowed"] is not False or policy["signer"] != signing.SIGNER
                 or unsigned["sign_targets"] != ["CostFlow.exe"] or normalized["sign_targets"] != ["CostFlow.exe"]
@@ -527,21 +809,27 @@ def prepare_payload_context(binding: dict, archive_path: Path, destination: Path
                 or payload_canonical_sha256(list(unsigned_rows.values())) != binding["unsigned_build_request"]["inventory_sha256"]
                 or declared["CostFlow.exe"] != binding["signed_executable"]):
             raise RuntimeError("Complete signed payload or sole signing target inventory differs")
+        if current_input is not None and any(name != "CostFlow.exe" and not name.startswith("_internal/") for name in declared):
+            raise RuntimeError("Current signed application layout differs")
         signatures = readback["signatures"]
         if (not isinstance(signatures, list) or len(signatures) != 1
                 or signatures[0].get("path") != "CostFlow.exe" or signatures[0].get("signer") != signing.SIGNER
                 or not isinstance(signatures[0].get("internal_verification"), dict)
                 or signatures[0].get("timestamp", {}).get("verified") is not True
-                or signatures[0]["timestamp"].get("authority_certificate_sha256") != "2da09da7f4131f9fe72db6c5e6e9c9656755af043f1ea742cc0d2120e141ebfc"
+                or (current_input is None and signatures[0]["timestamp"].get("authority_certificate_sha256") !=
+                    "2da09da7f4131f9fe72db6c5e6e9c9656755af043f1ea742cc0d2120e141ebfc")
+                or (current_input is not None and not signing._hex(signatures[0]["timestamp"].get("authority_certificate_sha256")))
                 or receipts["root-result.json"].get("passed") is not True
                 or receipts["root-result.json"].get("cleanup_confirmed") is not True
                 or receipts["supervisor.json"].get("cleanup_qualified") is not True):
             raise RuntimeError("Authenticated signing/public identity/cleanup receipt differs")
-        expected = {"payload/" + name for name in declared} | set(PAYLOAD_QA_RECEIPTS)
+        expected = {"payload/" + name for name in declared} | set(index)
         members = _payload_zip_members(archive, expected, binding["payload_total_file_bytes"]
                                        + binding["success_receipts_total_bytes"])
         if any(members["payload/" + name].file_size != row["bytes"] for name, row in declared.items()):
             raise RuntimeError("Signed payload ZIP member length differs")
+        if current_input is not None:
+            current_payload_receipts(binding, receipts, index)
         destination.mkdir()
         payload = destination / "payload"
         payload.mkdir()
@@ -564,9 +852,7 @@ def prepare_payload_context(binding: dict, archive_path: Path, destination: Path
     functional_time_remaining(started)
     return {"binding": binding, "payload": payload, "inventory": sorted(declared.values(), key=lambda row: row["path"]),
             "baseline": baselines, "version": binding["source"]["release_version"],
-            "bindings": {"owner_binding_sha256": PAYLOAD_QA_BINDING_SHA256,
-                         "manifest_sha256": PAYLOAD_QA_RECEIPTS["unsigned-manifest.json"][1],
-                         "receipt_aggregate_sha256": binding["success_receipts_canonical_sha256"]}}
+            "bindings": payload_input_bindings(binding, current_input)}
 
 
 class UpdaterWindowObserved(RuntimeError):
@@ -1650,7 +1936,8 @@ def functional_native_flow(context: dict, packed: dict, root: Path, source: dict
 
 
 def run_payload_functional(binding: dict, archive: Path, baseline_setup: Path, baseline_full: Path,
-                           output: str, source: dict, confirmation: str, batch_started_utc: str, *, scope="full") -> dict:
+                           output: str, source: dict, confirmation: str, batch_started_utc: str, *, scope="full",
+                           current_input: dict | None = None) -> dict:
     """One explicit fresh Signing QA job; binaries stay on its ephemeral runner."""
     if (scope not in {"full", "shipping-observation"} or confirmation != PAYLOAD_QA_CONFIRM or sys.platform != "win32"
             or os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("RUNNER_OS") != "Windows"
@@ -1659,6 +1946,12 @@ def run_payload_functional(binding: dict, archive: Path, baseline_setup: Path, b
             or os.environ.get("GITHUB_REPOSITORY") != "justintanghx/CostFlow-Signing"
             or os.environ.get("QT_QPA_PLATFORM", "").casefold() in {"offscreen", "minimal"}):
         raise RuntimeError("One isolated native hosted Signing QA job required")
+    if current_input is not None:
+        from scripts import cloud_release_assets as acquisition
+
+        if current_input["input"]["controller_source"] != source:
+            raise RuntimeError("Current-source controller substituted")
+        acquisition.payload_qa_host(source, os.environ)
     beginning = datetime.fromisoformat(batch_started_utc.replace("Z", "+00:00"))
     if beginning.tzinfo is None:
         raise RuntimeError("Job beginning UTC required")
@@ -1682,13 +1975,12 @@ def run_payload_functional(binding: dict, archive: Path, baseline_setup: Path, b
     stages["cleanup"] = "passed"
     readings, updater_observations, active = [], [], "owner_binding"
     diagnostic = diagnostic_state()
-    bindings = {"owner_binding_sha256": PAYLOAD_QA_BINDING_SHA256,
-                "manifest_sha256": PAYLOAD_QA_RECEIPTS["unsigned-manifest.json"][1],
-                "receipt_aggregate_sha256": binding["success_receipts_canonical_sha256"]}
+    bindings = payload_input_bindings(binding, current_input)
     try:
         stages["owner_binding"] = "passed"
         active = "payload_readback"
-        context = prepare_payload_context(binding, archive, root / "intake", baseline_setup, baseline_full, started=started)
+        context = prepare_payload_context(binding, archive, root / "intake", baseline_setup, baseline_full,
+                                          started=started, current_input=current_input)
         if functional_time_remaining(started) < 60:
             raise RuntimeError("Signature/readback budget unavailable")
         image = context["payload"] / "CostFlow.exe"
@@ -1700,6 +1992,11 @@ def run_payload_functional(binding: dict, archive: Path, baseline_setup: Path, b
 
         packed = packer.pack_verified_payload(context["payload"], context["version"], root / "pack", context["inventory"],
                                               deadline=started + 1170)
+        if current_input is not None:
+            # Only bounded package metadata leaves the runner, never binary bytes.
+            with (report_directory / "package-manifest.json").open("x") as output_file:
+                output_file.write(json.dumps(payload_pack_manifest(context, packed, source),
+                                            sort_keys=True, allow_nan=False) + "\n")
         stages[active] = "passed"
         active = "baseline_for_shipping" if scope == "shipping-observation" else "candidate_first_install"
         functional_native_flow(context, packed, root, source, started, stages, readings,
@@ -1720,7 +2017,8 @@ def run_payload_functional(binding: dict, archive: Path, baseline_setup: Path, b
     summary = write_functional_summary(report_directory / "summary.json", source, bindings, stages, readings,
         updater_observations=updater_observations, scope=scope, diagnostic=diagnostic, functional_passed=passed)
     return {"passed": passed, "scope": scope, "summary": summary, "stages": stages, "release_qualified": False,
-            "formal_trust_acceptance_qualified": False, "binary_upload": False, "retention_days_required": 1}
+            "formal_trust_acceptance_qualified": False, "native_trust_qualified": False,
+            "consumer_qualified": False, "binary_upload": False, "retention_days_required": 1}
 
 
 def execute(context: dict, output: str, confirmation: str) -> dict:
@@ -2056,7 +2354,7 @@ def execute(context: dict, output: str, confirmation: str) -> dict:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--profile", choices=("setup-245", "staged-244-245", "payload-247"), default="setup-245")
+    parser.add_argument("--profile", choices=("setup-245", "staged-244-245", "payload-247", "current-source"), default="setup-245")
     parser.add_argument("--freeze", type=Path, required=True)
     parser.add_argument("--freeze-sha256", required=True)
     parser.add_argument("--output")
@@ -2067,6 +2365,9 @@ def main() -> int:
     parser.add_argument("--baseline-full", type=Path)
     parser.add_argument("--source-commit")
     parser.add_argument("--source-tree")
+    parser.add_argument("--expected-application-commit")
+    parser.add_argument("--expected-application-tree")
+    parser.add_argument("--expected-application-version")
     parser.add_argument("--batch-started-utc")
     parser.add_argument("--payload-scope", choices=("full", "shipping-observation"), default="full")
     parser.add_argument("--check-observed-summary", type=Path)
@@ -2076,8 +2377,22 @@ def main() -> int:
     args = parser.parse_args()
     cloud_dev.check_python()
     cloud_dev.check_locks()
-    if args.profile == "payload-247":
-        binding = payload_qa_binding(args.freeze, args.freeze_sha256)
+    if args.profile in {"payload-247", "current-source"}:
+        current_input = None
+        if args.profile == "current-source":
+            if args.check_safe_summary or args.check_observed_summary:
+                raise RuntimeError("Historical summary checks do not accept current-source receipts")
+            current_input = current_source_payload_input(args.freeze, args.freeze_sha256,
+                {"commit": args.source_commit, "tree": args.source_tree},
+                {"commit": args.expected_application_commit, "tree": args.expected_application_tree,
+                 "release_version": args.expected_application_version})
+            binding = current_input["input"]["binding"]
+            cloud_dev.check_source(args.source_commit, args.source_tree)
+        else:
+            if any(value is not None for value in (args.expected_application_commit, args.expected_application_tree,
+                                                  args.expected_application_version)):
+                raise RuntimeError("Expected application pins require current-source mode")
+            binding = payload_qa_binding(args.freeze, args.freeze_sha256)
         if args.check_safe_summary:
             if args.apply or args.check_observed_summary or args.source_commit is None or args.source_tree is None:
                 raise RuntimeError("Readonly public summary check requires exact source")
@@ -2091,17 +2406,20 @@ def main() -> int:
                 {"commit": args.source_commit, "tree": args.source_tree}, args.diagnostic_exit_code)))
             return 0
         if not args.apply:
-            print(json.dumps({"prepared": True, "executed": False, "owner_binding_sha256": args.freeze_sha256,
+            print(json.dumps({"prepared": True, "executed": False, "execution_ready": False,
+                              "network_executed": False, "owner_binding_sha256": args.freeze_sha256,
                               "product_source": binding["source"], "signed_target_count": 1,
                               "receipt_count": 13, "scope": args.payload_scope,
-                              "native_trust": "unverified", "release_qualified": False}))
+                              "native_trust": "unverified", "wrapper_signed": False,
+                              "release_qualified": False, "native_trust_qualified": False,
+                              "consumer_qualified": False}))
             return 0
         if any(value is None for value in (args.signed_archive, args.baseline_setup, args.baseline_full,
                                           args.output, args.source_commit, args.source_tree, args.batch_started_utc)):
             raise RuntimeError("Exact downloaded inputs, controls source and original job clock required")
         result = run_payload_functional(binding, args.signed_archive, args.baseline_setup, args.baseline_full,
             args.output, {"commit": args.source_commit, "tree": args.source_tree}, args.confirm, args.batch_started_utc,
-            scope=args.payload_scope)
+            scope=args.payload_scope, current_input=current_input)
         print(json.dumps(result))
         return 0 if result["passed"] else 1
     if args.payload_scope != "full":
