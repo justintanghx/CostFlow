@@ -31,11 +31,15 @@ from itertools import chain, islice
 from pathlib import Path
 
 if __package__:
+    from . import service_build_inputs as service_inputs
     from . import storage_lifecycle_audit as storage
 else:
     _storage_spec = importlib.util.spec_from_file_location("costflow_storage_inventory", Path(__file__).with_name("storage_lifecycle_audit.py"))
     storage = importlib.util.module_from_spec(_storage_spec)
     _storage_spec.loader.exec_module(storage)
+    _inputs_spec = importlib.util.spec_from_file_location("costflow_service_build_inputs", Path(__file__).with_name("service_build_inputs.py"))
+    service_inputs = importlib.util.module_from_spec(_inputs_spec)
+    _inputs_spec.loader.exec_module(service_inputs)
 
 GIB, MIB = 1024**3, 1024**2
 PUBLIC_LIMIT = 64 * 1024
@@ -1057,13 +1061,34 @@ class Samples:
         require(not self.thread.is_alive(), "sampler_not_reaped")
 
 
-def recipe(raw, base, run_id):
+REVIEWED_SERVICE_BASES = service_inputs.REVIEWED_BASES
+
+
+def recipe(raw, base, run_id, *, base_lock=None, base_manifest=None):
     lines = raw.splitlines(keepends=True)
     first = next((index for index, line in enumerate(lines) if line.strip() and not line.lstrip().startswith("#")), len(lines))
     prefix, tail = "".join(lines[:first]), "".join(lines[first + 1:])
     logical_tail = re.sub(r"(?<!\\)\\[ \t]*\r?\n", "", "\n".join(
         line for line in tail.split("\n") if line.strip() and not line.lstrip().startswith("#")))
-    require(first < len(lines) and re.fullmatch(r"FROM python:[A-Za-z0-9_.-]+\r?\n", lines[first])
+    header = lines[first] if first < len(lines) else ""
+    header_ok = re.fullmatch(r"FROM python:[A-Za-z0-9_.-]+\r?\n", header)
+    pinned = re.fullmatch(r"FROM python:([A-Za-z0-9_.-]+)@(sha256:[0-9a-f]{64})\r?\n", header)
+    if pinned:
+        require(isinstance(base_lock, dict) and isinstance(base_manifest, bytes),
+                "reviewed_base_manifest_required")
+        image = base_lock.get("base_image")
+        require(isinstance(image, dict), "reviewed_base_manifest_binding_required")
+        tag, from_digest = pinned.groups()
+        expected = REVIEWED_SERVICE_BASES.get(tag)
+        require(expected is not None and from_digest == expected and base == "python@" + expected
+                and image.get("tag") == tag and image.get("digest") == expected
+                and image.get("url") == "https://registry-1.docker.io/v2/library/python/manifests/" + tag
+                and image.get("manifest_file") == "base-image.manifest.json"
+                and base_lock.get("python_minor") == tag.removesuffix("-slim")
+                and "sha256:" + digest(base_manifest) == expected,
+                "reviewed_base_manifest_binding_required")
+        header_ok = True
+    require(header_ok
             and len(re.findall(r"(?im)^[ \t]*FROM(?:[ \t]|$)", raw)) == 1
             and re.fullmatch(r"python@sha256:[0-9a-f]{64}", base)
             and not re.search(r"(?im)^\s*FROM(?:\s|$)", logical_tail)
@@ -1362,10 +1387,19 @@ class Acquisition:
     def build(self, service, base, archive_hash):
         self.stage = "build_" + service
         paths = ["business_api", "costflow"] if service == "business_api" else [service]
+        raw = (self.source / service / "Dockerfile").read_text()
+        base_lock, base_manifest = None, None
+        if (self.source / service / "build-lock.json").exists() or re.search(r"(?m)^FROM python:[^\s]+@sha256:", raw):
+            try:
+                identity = service_inputs.verified_inputs(self.source / service)
+                require(base == identity["immutable_ref"], "reviewed_base_manifest_binding_required")
+                base_lock = json.loads((self.source / service / "build-lock.json").read_bytes())
+                base_manifest = (self.source / service / "base-image.manifest.json").read_bytes()
+            except (OSError, ValueError, KeyError, TypeError, StopIteration) as error:
+                raise Blocked("reviewed_base_manifest_required") from error
+        adapted = recipe(raw, base, self.run_id, base_lock=base_lock, base_manifest=base_manifest).encode()
         context = self.context(service, paths)
         cwd = context if service == "business_api" else context / service
-        raw = (self.source / service / "Dockerfile").read_text()
-        adapted = recipe(raw, base, self.run_id).encode()
         dockerfile = self.file(context / "Dockerfile.bound", adapted)
         tag = "costflow-ten-" + self.run_id + "-" + service + ":synthetic"
         require(self.inspect("image", tag, absent=True) is None, "build_tag_collision")
@@ -1411,7 +1445,24 @@ class Acquisition:
             "included_minutes_remaining": min(int(self.review["CF_INCLUDED_MINUTES"]), math.floor(left / 60)),
             "job_seconds_remaining": int(left) - 90}
 
+    def python_bases(self, metadata):
+        """Use candidate OCI/config bindings; retain historical floating recipes."""
+        bases = {}
+        for service in ("business_api", "admin_service", "ai_gateway"):
+            raw = (self.source / service / "Dockerfile").read_text()
+            if (self.source / service / "build-lock.json").exists() or re.search(r"(?m)^FROM python:[^\s]+@sha256:", raw):
+                try:
+                    bases[service] = service_inputs.verified_inputs(self.source / service)
+                except (OSError, ValueError, KeyError, TypeError, StopIteration) as error:
+                    raise Blocked("reviewed_base_identity_required") from error
+            else:
+                bases[service] = metadata["python_base_images"][0 if service == "business_api" else 1]
+        return bases
+
     def execute(self):
+        # Resolve all candidate identities before any acquisition side effects.
+        metadata = json.loads((self.source / "docs/rehearsal/ten-service-runner-admission-20261005/image-metadata.json").read_text())
+        bases = self.python_bases(metadata)
         info = json.loads(self.docker("info", "--format", "{{json .}}"))
         root_free = shutil.disk_usage("/").free
         remaining = math.floor(self.deadline - time.monotonic())
@@ -1455,13 +1506,11 @@ class Acquisition:
         self.phase.started = datetime.fromisoformat(initial["observed_at"])
         self.phase.root_baseline = initial["root_available_bytes"]
         self.phase.begin()
-        metadata = json.loads((self.source / "docs/rehearsal/ten-service-runner-admission-20261005/image-metadata.json").read_text())
         for vendor in metadata["images"]:
             if vendor["service"] != "db":
                 self.substage = "external_image_" + vendor["service"] if vendor["service"] in self.rt.TEN_VENDOR_IDS else "external_image"
                 self.pull(vendor["frozen_ref"], "sha256:" + vendor["config_sha256"])
-        bases = metadata["python_base_images"]
-        for base in bases:
+        for base in {row["immutable_ref"]: row for row in bases.values()}.values():
             self.substage = "python_base_pull_and_identity"
             self.pull(base["immutable_ref"], base["image_id"])
         self.substage = "copy_helper_bytes"
@@ -1474,7 +1523,7 @@ class Acquisition:
             "declared_volumes": []} for name, identity in self.rt.TEN_VENDOR_IDS.items()}
         for service in ("business_api", "admin_service", "ai_gateway"):
             self.substage = "build_" + service
-            images[service] = self.build(service, bases[0 if service == "business_api" else 1]["immutable_ref"],
+            images[service] = self.build(service, bases[service]["immutable_ref"],
                                          digest(archive_path.read_bytes()))
         for service in ("projection_job_executor", "diagnostics_retention"):
             images[service] = dict(images["business_api"])
