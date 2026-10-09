@@ -5,6 +5,9 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import os
+import subprocess
+import sys
 from datetime import UTC, datetime
 
 import pytest
@@ -353,3 +356,23 @@ def test_cli_is_readonly_always_nonzero_and_checks_current_source(packet, monkey
     assert audit._audit_checkpoint_cli(args) == 3
     result = json.loads(capsys.readouterr().out)
     assert result["missing_or_conflicting"] == ["current_checkout_or_version_mismatch"]
+
+
+def test_direct_script_version_check_uses_source_bytes_without_application_import(tmp_path):
+    # Synthetic Git preflight adapter only; this is not source qualification.
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    script = scripts / "phase9_windows_sandbox_config.py"
+    script.write_bytes((audit.ROOT / "scripts/phase9_windows_sandbox_config.py").read_bytes())
+    (scripts / "cloud_dev.py").write_text("def check_source(**kwargs):\n    return None\n")
+    (tmp_path / "costflow").mkdir()
+    (tmp_path / "costflow/__init__.py").write_text(
+        '__version__ = "2.4.7-rc.1"\nraise RuntimeError("Application code must not be imported")\n')
+    environment = {key: value for key, value in os.environ.items() if key != "PYTHONPATH"}
+    command = [sys.executable, "-B", str(script), "audit-checkpoint", "--checkpoint", str(tmp_path / "absent.json"),
+               "--checkpoint-sha256", "f" * 64, "--source-commit", "a" * 40, "--source-tree", "b" * 40,
+               "--release-version", "2.4.6"]
+    result = subprocess.run(command, cwd=scripts, env=environment, capture_output=True, text=True, timeout=15)
+    assert result.returncode == 3
+    assert json.loads(result.stdout)["missing_or_conflicting"] == ["current_checkout_or_version_mismatch"]
+    assert "Traceback" not in result.stderr

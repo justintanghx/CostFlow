@@ -346,9 +346,11 @@ def _audit_checkpoint_cli(argv: list[str]) -> int:
         import cloud_dev
     try:
         cloud_dev.check_source(commit=args.source_commit, tree=args.source_tree)
-        from costflow import __version__
-
-        if args.release_version != __version__:
+        # Direct script execution has scripts/, not the repository, on sys.path.
+        # Read the verified source bytes without importing application code.
+        version = re.search(r'^__version__\s*=\s*"([^"]+)"',
+                            (ROOT / "costflow/__init__.py").read_text(encoding="utf-8"), re.MULTILINE)
+        if version is None or args.release_version != version[1]:
             raise ValueError("current version mismatch")
         report = audit_windows_checkpoint(args.checkpoint, args.checkpoint_sha256,
             {"commit": args.source_commit, "tree": args.source_tree, "release_version": args.release_version}, now=datetime.now(UTC))
