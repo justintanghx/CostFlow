@@ -28,9 +28,9 @@ The registered `.github/workflows/cloud-unsigned-generic.yml` is retained byte
 for byte as V6. `registration-v7.prepared.yml` is outside the workflow directory
 and changes only its two V6 ref literals; it is a future review template.
 
-The latest same-source CI run must still be one successful attempt 1 with exactly
-the six successful jobs: `windows-a`, `windows-b`, `windows-c`, `postgres-server`,
-`postgres-publication`, `postgres-coverage`. A skipped job, older green run,
+The latest same-source CI run must still be one successful attempt 1 where
+all six required jobs succeed: `windows-a`, `windows-b`, `windows-c`, `postgres-server`,
+`postgres-publication`, `postgres-coverage`. A skipped required job, older green run,
 diagnostic run, cross-run stitching or different source cannot qualify. Source,
 tree, locks and artifact identity remain bound by the original contract.
 
