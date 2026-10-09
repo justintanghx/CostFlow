@@ -13,6 +13,7 @@
 | Linux Business API、Admin、AI Gateway 三组件入口 | `190bb42ba0cfc4a46ab95ca20197cbb31746f349` / `6e6c8d6e5c3eb37cd4c8c5bd75cc74dca5a6dfc2` | 正式入口三组件通过、清理通过；AI 仅 pin/pip/import，未在此轮启动 AI lifespan 或 PG |
 | 隔离 Linux AI/PG 功能入口 | `cda0fff0bbd49599e67908735289e5cf6cf708bf` / `cdffda97b4050d3e28aa190c5d85f7673d4f0c38` | 正常新镜像构建、0.2CPU 输入检查及 AI1CPU/PG1CPU 正式入口通过；仅该精确来源的隔离组件验收 |
 | 十服务临时 Staging | S=`a8e49b8d3d0f79d2ce1b5a0d64c80147a5f747a0` / tree=`2ffce31f84ebc2cfd0b2943e775813423b86a452`；K=`58becaff214cc3f5a471b6863f024e14bbf8a724` | 唯一 run37961551103 **有限验收通过**；runtime/总清理完成，无生产调用；不覆盖新 Windows 准备改造、真实签名、安装升级或生产恢复 |
+| 独立 Windows wrapper 前置 | `048f00a4c1235cc625620f41767d5d135aa4b34d` / `3089bbd17c2107c06e3b9059919a725c7a00a331` | run37977065881 attempt1 七项全过、零 skip；仅原子发布/Job 后代清理资格，不外推到 4e 整合、签名、Full Setup、完整 CI 或生产 |
 
 总准备集成分支 `prep/cloud-chain-integration-20261009` 在此前组件集成步骤已普通非 force 快进至
 上述 cda 来源，推送时旧值 190 和远端回读均核验，其余远端引用未变化。
@@ -96,8 +97,9 @@ Library `libfile_83de5778a23c8191a96047545dcd572b` version0 保存审查证据�
 
 所有合同、导入、签名和 promotion 执行授权仍为 false，未知固定安装/tag/真实 CI
 与 authority pins 仍 pending。当前 Windows QA 调用仍未接入 wrapper opt-in，不能把
-EXE 合同重绑或 wrapper import 准备标成完整签名通过。Windows rename/Job/vpk 和
-原生签名仍待实测；真正的 wrapper 签名及 Full Setup 签名/build/消费者链仍待实现或实测。
+EXE 合同重绑或 wrapper import 准备标成完整签名通过。当时 Windows rename/Job 尚待
+实测；后续独立 048 来源的有限通过见[Windows 前置实跑索引](#windows-wrapper-prerequisite-37977065881)。
+vpk/原生签名、真正的 wrapper 签名及 Full Setup 签名/build/消费者链仍待实现或实测。
 本整合不触发 Actions，不启用合同，不改变 main、tags、权限、凭据或生产。
 
 ## AI 与固定 PG 镜像输入入口：2026-10-09
@@ -633,6 +635,32 @@ bundle约14秒，两次验证各约6秒。不是Qt可见时间，不能把各轮
 原frozen43及首轮61文件组合补丁保留不变，新修订补丁另存，不覆盖旧检查点。
 GitHub仓库已确认private；非main/master新分支push不匹配已检查的CI触发器，PR会触发。
 外部webhook/集成未完整枚举，尚无任何远端写入或CI启动。
+
+<a id="windows-wrapper-prerequisite-37977065881"></a>
+
+## 独立 Windows wrapper 前置实跑索引 — 2026-10-09
+
+[run37977065881](https://github.com/justintanghx/CostFlow/actions/runs/37977065881)
+在 hosted Windows 2025 X64、attempt1 实际成功；固定来源/tree 为上表 048/3089，
+冻结分支 `prep/windows-native-prerequisite-20261009`。七项 exact cases 全通过、零 skip，
+源前后干净；原子发布、真实 Job 成员及零 active、PID/创建时间消失、句柄关闭和迟到
+写入检查通过，post-job cleanup 成功，无自动重试。120 秒为协作式测试预算，外层
+probe step 3 分钟/job 10 分钟硬限制保持，报告上限16KiB/保留1天。
+
+artifact `11639756922`：ZIP1962B，SHA-256
+`cef85fb3d987c811260a32656c5aabd99ac42a8613ff1964fbf3c9b04ed37de8`；summary1814B，
+提供的SHA-256 `107360ffad4a0fda396768c03d5ab191195944bd419a479c26344f82d0319f48`。
+Library `libfile_e631bd9196608191b735399e9c4b2400`，
+`windows-prerequisite-37977065881-safe-summary.json` v0；本轮只读核对完整摘要和运行/
+job/artifact元数据，未重下载ZIP或重跑测试。19:02:31UTC账户1870.7/2000、剩129.3，
+应付0美元；较执行前增长3.4额度单位，仅账户观测，不是逐任务独立计费证明。
+
+本次仅从指定整合 HEAD `4e59709705e4c125b6d9dabb2cdd5ddb106c1240` 更新两个既有
+文档，保留 Full Setup 合并和历史证据，不修改实现、诊断 workflow 或冻结前置分支。
+确切文件 SHA 比较显示整合的 wrapper/packer 已不同，探针 runner/tests 不在整合中；
+不能把整个整合或本次文档提交冒报通过。哈希、七项名单与边界见
+[建设进度](CLOUD_FULL_PLAN_STATUS.md#windows-wrapper-prerequisite-37977065881)。
+真实签名、vpk 回调、Full Setup、完整 CI/云链和生产仍未验收，不新增重跑授权。
 
 # Full Setup 默认禁用准备的审查后集成 — 2026-10-09
 

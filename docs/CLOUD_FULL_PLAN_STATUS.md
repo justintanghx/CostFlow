@@ -5,9 +5,82 @@ For **2026-10-09 task startup and migration**, use the
 The e7/2c environment sections below preserve their dated evidence/candidate
 status; they are not the current 95fda bootstrap or canonical Start definition.
 
+<a id="windows-wrapper-prerequisite-37977065881"></a>
+
+## Accepted Windows wrapper prerequisite — 2026-10-09
+
+[Run37977065881](https://github.com/justintanghx/CostFlow/actions/runs/37977065881)
+**passed once, attempt 1**, on hosted Windows 2025 X64. The registered
+`native-minimum-diagnostic.yml` entry (workflow ID `375069873`) ran only job
+`113977941241`, 18:59:07–19:01:03 UTC. Its exact source is
+`048f00a4c1235cc625620f41767d5d135aa4b34d`, tree
+`3089bbd17c2107c06e3b9059919a725c7a00a331`, on frozen branch
+`prep/windows-native-prerequisite-20261009`; Python 3.13.7 and locked psutil 7.2.2.
+The seven exact cases all passed with **zero skips**:
+
+| Exact case | Accepted observation |
+| --- | --- |
+| `test_atomic_first_visibility_four_phases` | First visible ready/start/done/accepted JSON is complete. |
+| `test_atomic_raced_destination_is_preserved` | A competing destination is refused and preserved. |
+| `test_atomic_concurrent_writers_have_one_winner` | Exactly one concurrent publisher succeeds. |
+| `test_native_normal_tree_completion` | Normal owned process-tree completion and cleanup. |
+| `test_native_timeout_reaps_tree_and_blocks_late_writes` | Timeout reaps the owned descendants; delayed writes remain absent. |
+| `test_native_parent_exit_reaps_live_descendants` | Early parent exit still reaps live descendants. |
+| `test_native_assignment_rejection_prevents_tool_start` | Deliberately injected assignment rejection prevents tool start and cleans the waiting launcher. |
+
+The Job cases retain actual kernel membership, zero-active accounting, PID plus
+creation-time disappearance, closed handles and late-write checks. Source was
+clean before and after execution. The source-bound summary reports
+`native_prerequisite_verified`, `atomic_publication_verified` and
+`job_object_tree_cleanup_verified=true`; its actual run/workflow/runner identity
+matches the pins above. Post-job Python/checkout cleanup and the complete job
+succeeded. No automatic retry occurred. The 120-second test budget is
+**cooperative**, with start/end/final checks and no overrun; the outer hard limits
+remain 3 minutes for the probe step and 10 minutes for the job. Only the safe
+summary is retained, capped at 16 KiB for one day; no keys or signing authority
+were used.
+
+Evidence: artifact `11639756922`, ZIP 1962 bytes, API digest
+`cef85fb3d987c811260a32656c5aabd99ac42a8613ff1964fbf3c9b04ed37de8`;
+summary 1814 bytes, supplied SHA-256
+`107360ffad4a0fda396768c03d5ab191195944bd419a479c26344f82d0319f48`.
+Library `libfile_e631bd9196608191b735399e9c4b2400`,
+`windows-prerequisite-37977065881-safe-summary.json`, version 0, preserves the
+summary. This documentation task read the complete Library summary and GitHub
+run/job/artifact metadata; it did not redownload the ZIP or rerun tests.
+
+At **19:02:31 UTC**, the coordinating parent's account readback was
+**1870.7/2000 included units used, 129.3 remaining, USD 0 payable**. The account
+increased by 3.4 units relative to its pre-execution observation. That is an
+account-level observation, not independently attributed per-task billing or
+authorization for another run.
+
+This update starts at integration `4e59709705e4c125b6d9dabb2cdd5ddb106c1240`
+and changes documentation only. Exact file SHA-256 comparison with the tested
+048 source gives:
+
+| File | Tested 048 SHA-256 | Integration 4e SHA-256 |
+| --- | --- | --- |
+| `scripts/cloud_wrapper_checkpoint.py` | `5c1404079608015f2cbaad329349545ca260da59984be30a4f9c39a1617bc6df` | `d1425beb04e54929cf59d0a8863ab509a46c600317d5bc10d0e8e10eb0c12823` |
+| `scripts/cloud_velopack_fixture.py` | `6095ec6f847a2cb712723197ccce23d9ce13131f2b6d8f634efb30b9d5dbf22c` | `7f21a3c8b9b5554bfc24eea0bc029d04ba7650c2a1123c19c75d797903475f38` |
+| `scripts/cloud_full_plan_preflight.py` | `94f30c219bfb4a11db186c1770bd7bb42b1e73520a73defdfce4ee61f8a45e28` | identical |
+| `scripts/pytest_file_checkpoint_plugin.py` | `aed5663096e1e17047c7795ba17402b783a1e5b01cc70f0ea0a4707fea8243f6` | identical |
+| `scripts/windows_wrapper_native_probe.py` | `88bd4fb3b5f7f230c47d560d4df751e70f1fb8c0da31245b89e1d89cad8d0d9b` | absent |
+| `tests/native_windows_wrapper_prerequisite.py` | `f7611a31cd8ba887d0790f83bed0e3fb73219f3499dc3fb87e6943e52cfde388` | absent |
+| `.github/workflows/native-minimum-diagnostic.yml` | `570b000052ed9146a878cc4e6f09cda200ba084b473ac27002b17656f07de0e1` | `7156b02bfdf8a007eb8a2d27b87396a27725539e8bc89e4aa63c6e3dc4a29050` |
+
+Shared preflight/progress bytes are unchanged, but that parity alone supplies no
+whole-integration qualification. The wrapper/packer files differ and the probe
+runner/tests are absent from 4e; this run therefore **does not qualify 4e or this
+documentation successor**. Original Staging S/K and other accepted sources stay
+bound to their own evidence. Real signing, vpk callbacks, Full Setup,
+full CI/cloud-chain and production acceptance remain false/unaccepted. No
+implementation/workflow change, test rerun, new Actions dispatch or frozen-branch
+mutation is part of this progress update.
+
 <a id="latest-ten-service-staging-20261009"></a>
 
-## Latest accepted gate: bounded ten-service Staging — 2026-10-09
+## Latest accepted Staging gate: bounded ten-service Staging — 2026-10-09
 
 The coordinating parent's accepted execution summary marks the single
 [run37961551103](https://github.com/justintanghx/CostFlow/actions/runs/37961551103)
@@ -122,10 +195,12 @@ compatibility and source parity checks. Their scope and hashes are recorded in
 [integration validation](signing-owner-approval/wrapper-checkpoint-20261009/integration-20261009/validation.json).
 The historical Staging S/K/run37961551103 qualification remains unchanged.
 
-**Complete signing and cloud delivery remain unaccepted.** Actual Windows atomic
-rename, Job Object inheritance/member-zero cleanup, locked vpk callback boundaries
-and PowerShell/native PE/SIP/leaf/root/RFC3161/revocation/timeouts still require
-explicitly authorized native rehearsal. Actual wrapper signature production,
+**Complete signing and cloud delivery remain unaccepted.** At this preparation
+stage Windows atomic rename/Job cleanup still needed native rehearsal; the later
+048 source's bounded success is recorded [above](#windows-wrapper-prerequisite-37977065881)
+with its exact-byte integration boundary. Locked vpk callbacks and
+PowerShell/native PE/SIP/leaf/root/RFC3161/revocation/timeouts remain unaccepted.
+Actual wrapper signature production,
 Full Setup compiler/extractor/build/signature chain and consumer installation/
 upgrade/rollback remain unimplemented or untested and unactivated. No Actions,
 signing, trust mutation, main/tag/permission change or production operation is
