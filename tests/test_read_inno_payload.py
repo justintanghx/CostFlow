@@ -43,13 +43,34 @@ def extracted(tmp_path, monkeypatch):
     return tool, lock, setup, manifest, tmp_path / 'out', calls
 
 
-def test_only_pinned_extractor_runs_and_extracted_programs_are_data(extracted):
-    result = inno.extract_known(*extracted[:5])
+@pytest.mark.parametrize('windows', [False, True])
+def test_only_pinned_extractor_runs_and_extracted_programs_are_data(extracted, monkeypatch, windows):
+    if windows:
+        lock = extracted[1]
+        lock.update(platform='windows-x86_64', ready=True, windows_qualified=True)
+        (inno.ROOT / 'scripts/cloud_inno_extract_windows_lock.json').write_text(json.dumps(lock))
+        monkeypatch.setattr(inno, 'sys', type('Platform', (), {'platform': 'win32'}))
+    result = inno.extract_known(*extracted[:5], run=inno.run_read if windows else None)
     assert result['file_count'] == 1 and result['passed'] is True
     assert result['installer_executed'] is False and result['trust_store_changed'] is False
     assert len(extracted[5]) == 3
     assert all('--gog' not in args for args in extracted[5])
     assert '--test' in extracted[5][-1] and '--no-extract-unknown' in extracted[5][-1]
+    command = extracted[5][-1]
+    assert command[command.index('--timestamps') + 1] == ('utc' if windows else 'none')
+
+
+@pytest.mark.parametrize('pending', ['ready', 'windows_qualified', 'runner'])
+def test_pending_windows_reader_refuses_before_any_command(extracted, monkeypatch, pending):
+    lock = extracted[1]
+    lock.update(platform='windows-x86_64', ready=True, windows_qualified=True)
+    if pending != 'runner':
+        lock[pending] = False
+    (inno.ROOT / 'scripts/cloud_inno_extract_windows_lock.json').write_text(json.dumps(lock))
+    monkeypatch.setattr(inno, 'sys', type('Platform', (), {'platform': 'win32'}))
+    with pytest.raises(inno.ExtractionError, match='INNO_PLATFORM_REJECTED'):
+        inno.extract_known(*extracted[:5], run=None if pending == 'runner' else inno.run_read)
+    assert not extracted[5] and not extracted[4].exists()
 
 
 def test_extracted_bytes_rechecked_after_final_tool_readback(extracted, monkeypatch):

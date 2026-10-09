@@ -147,6 +147,9 @@ def test_full_setup_orders_inner_compile_readback_outer_and_keeps_authority_fals
     assert [c for c in assembled["calls"] if c[0] == "native"] == [
         ("native", "setup"), ("native", "full_setup"), ("native", "full_setup")]
     assert len([c for c in assembled["calls"] if c[0] != "native"]) == 10
+    extractions = [c for c in assembled["calls"] if "--extract" in c]
+    assert len(extractions) == 3  # Unsigned, signed import and final copy share the repaired reader.
+    assert all(c[c.index("--timestamps") + 1] == "utc" for c in extractions)
     assert assembled["calls"][0] == ("native", "setup")
     assert Path(assembled["calls"][1][0]).name == "ISCC.exe"
     assert not any(p.name.startswith("inno-owned-") for p in assembled["output"].iterdir())

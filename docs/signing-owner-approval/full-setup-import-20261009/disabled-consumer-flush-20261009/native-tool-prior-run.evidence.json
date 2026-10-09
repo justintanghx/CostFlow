@@ -1,0 +1,139 @@
+{
+  "schema": "costflow.native_tool_prior_run_evidence.v1",
+  "run_id": 38000991945,
+  "source_commit": "4f4aec62417c92d3ef4c4030d32f13b666b32e11",
+  "source_tree": "068069d9b108af4f72c6c6431a7aa186f4adfd4f",
+  "github_jobs_readback": {
+    "jobs": [
+      {
+        "id": 114058729936,
+        "name": "native_inno_tool",
+        "status": "completed",
+        "conclusion": "success",
+        "run_id": 38000991945,
+        "logs_url": null,
+        "steps": [
+          {
+            "name": "Set up job",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 1
+          },
+          {
+            "name": "Require fresh owner allowance on hosted native Windows",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 2
+          },
+          {
+            "name": "Checkout exact reviewed diagnostic source and fixed public candidate bytes",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 3
+          },
+          {
+            "name": "Native Python 3.13.7 without cache",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 4
+          },
+          {
+            "name": "Bind exact source and public inputs before any package or tool execution",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 5
+          },
+          {
+            "name": "One existing hash-locked Windows process identity wheel",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 6
+          },
+          {
+            "name": "Fixed candidate, two CRC readbacks and unsigned public micro compile",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 7
+          },
+          {
+            "name": "Require bounded actual report before exact artifact upload",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 8
+          },
+          {
+            "name": "Upload only small public summary for one day",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 9
+          },
+          {
+            "name": "Post Native Python 3.13.7 without cache",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 17
+          },
+          {
+            "name": "Post Checkout exact reviewed diagnostic source and fixed public candidate bytes",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 18
+          },
+          {
+            "name": "Complete job",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 19
+          }
+        ]
+      }
+    ]
+  },
+  "github_artifacts_readback": {
+    "artifacts": [
+      {
+        "id": 11649241824,
+        "name": "costflow-native-inno-tool-check-38000991945-attempt1",
+        "size_in_bytes": 1867,
+        "url": "https://api.github.com/repos/justintanghx/CostFlow/actions/artifacts/11649241824",
+        "archive_download_url": "https://api.github.com/repos/justintanghx/CostFlow/actions/artifacts/11649241824/zip",
+        "expired": false,
+        "created_at": "2026-10-09T22:47:43Z",
+        "expires_at": "2026-10-10T22:47:42Z",
+        "updated_at": "2026-10-09T22:47:43Z",
+        "digest": "sha256:2401f2b3d9f50dce5e21f8c3564bd873f8cce87305e8c1e8cdec307d25afefbb",
+        "workflow_run": {
+          "id": 38000991945,
+          "repository_id": 1250301815,
+          "head_repository_id": 1250301815,
+          "head_branch": "prep/inno-windows-tool-qualification-20261009",
+          "head_sha": "4f4aec62417c92d3ef4c4030d32f13b666b32e11"
+        }
+      }
+    ]
+  },
+  "report_source": "Coordinator supplied verified original report; original Library receipt identity pending.",
+  "reported_checks": {
+    "native_tool_qualified": true,
+    "checks_passed": true,
+    "passed": true,
+    "independent_official_extractions": 2,
+    "payload_files": 95,
+    "compiler_files": 93,
+    "crc_checks_passed": 2,
+    "micro_compile_passed": true,
+    "unsigned_probe_bytes": 1819026,
+    "unsigned_probe_sha256": "31e1155f53984fa84197d0a351e37302def5482e2de51602f6db2ac36cc16e58",
+    "probe_files": 1,
+    "probe_crc_passed": true,
+    "inputs_unchanged": true,
+    "source_clean": true,
+    "cleanup_files": 209,
+    "cleanup_complete": true,
+    "diagnostic_seconds": 10.819
+  },
+  "this_task_did_not_dispatch": true,
+  "qualification_scope": "Fixed tools in this diagnostic only; new production consumer, Full Setup/signing/install/upgrade acceptance remains false.",
+  "consumer_enabled": false,
+  "signing_allowed": false
+}

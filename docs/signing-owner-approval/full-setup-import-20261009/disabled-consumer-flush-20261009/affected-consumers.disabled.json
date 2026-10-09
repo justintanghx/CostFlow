@@ -1,0 +1,69 @@
+{
+  "schema": "costflow.disabled_inno_consumer_audit.v1",
+  "base_commit": "4f4aec62417c92d3ef4c4030d32f13b666b32e11",
+  "base_tree": "068069d9b108af4f72c6c6431a7aa186f4adfd4f",
+  "production_command_emitters": [
+    "scripts/read_inno_payload.py:extract_known"
+  ],
+  "diagnostic_command_emitters": [
+    ".github/diagnostics/native-inno-tool-qualification.py:qualify/readback (already utc at base)"
+  ],
+  "all_tracked_timestamp_command_or_test_paths": [
+    ".github/diagnostics/native-inno-tool-qualification.py",
+    "scripts/read_inno_payload.py",
+    "tests/test_cloud_full_setup.py",
+    "tests/test_native_inno_tool_qualification.py",
+    "tests/test_read_inno_payload.py"
+  ],
+  "affected_consumers": [
+    {
+      "entry": "scripts/read_inno_payload.py:main",
+      "path": "CLI -> extract_known",
+      "selection": "Windows utc; Linux none unchanged",
+      "authority": "Native Windows still requires ready and windows_qualified plus an explicit bounded runner; CLI supplies no Windows runner."
+    },
+    {
+      "entry": "scripts/cloud_full_setup.py:complete_full_setup",
+      "path": "unsigned -> signed import -> final copy -> inno.extract_known",
+      "extraction_count": 3,
+      "selection": "Windows utc inherited from shared function",
+      "authority": "Repository compiler/extractor locks and checkpoint remain disabled."
+    },
+    {
+      "entry": "scripts/cloud_velopack_fixture.py:pack_signed_payload",
+      "path": "Optional Full Setup policy/controller -> cloud_full_setup -> inno.extract_known",
+      "selection": "Windows utc inherited",
+      "authority": "Optional plan/input/current invocation gates retained; disabled tool locks reject before output."
+    }
+  ],
+  "changed_shared_reader": {
+    "path": "scripts/read_inno_payload.py",
+    "bytes": 8089,
+    "sha256": "8080c41baee7aa3401f7027d25c74fa9f1b17a69cd569facc51c9418bda1db66"
+  },
+  "unchanged_delegating_sources": [
+    {
+      "path": "scripts/cloud_full_setup.py",
+      "bytes": 17535,
+      "sha256": "0f8be1f9ea54804f73b3f7e5eee09ab28662dee3d6e216944275c657754ec047"
+    },
+    {
+      "path": "scripts/cloud_velopack_fixture.py",
+      "bytes": 64143,
+      "sha256": "7f21a3c8b9b5554bfc24eea0bc029d04ba7650c2a1123c19c75d797903475f38"
+    },
+    {
+      "path": ".github/diagnostics/native-inno-tool-qualification.py",
+      "bytes": 33977,
+      "sha256": "78062502368c85c6d0f24539da2fbeec2ac7a7e7d41a4a1939c36711c7ab3dbf"
+    }
+  ],
+  "input_and_payload_byte_expectations": "All exact compiler93, public payload95, candidate11 files and probe bytes unchanged.",
+  "authority_flags_changed": false,
+  "historical_policies_and_sourcehashes_rewritten": false,
+  "future_policy_binding": "Existing cloud_full_setup CODE pins include read_inno_payload.py; future reviewed policies must bind its new hash. Old bindings continue to reject drift.",
+  "separate_existing_gap": "Operational listing parser still requires exact forward-slash names. Fixed Windows reader emits backslashes. This timestamp-only patch does not adopt the diagnostic normalized parser; reviewed operational separator repair remains pending before activation.",
+  "native_windows_qualified": false,
+  "signing_allowed": false,
+  "enabled": false
+}

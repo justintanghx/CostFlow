@@ -1,0 +1,288 @@
+{
+  "schema": "costflow.inno_micro_compile_static_prerequisites.v1",
+  "static_only": true,
+  "native_windows_qualified": false,
+  "signing_allowed": false,
+  "installer_executed": false,
+  "wine_components_installed_this_task": false,
+  "wine_commands_run_this_task": false,
+  "compiler93_exact_byte_inventory": "passed",
+  "compiler93_count": 93,
+  "compiler93_bytes": 15548807,
+  "compiler_source_commit": "eb3d2680dec55206f62f3c414669e2b76905d8d7",
+  "pe_files": [
+    {
+      "name": "ISCC.exe",
+      "bytes": 893872,
+      "sha256": "e2f864add2524bd71cdd92f310927ac273544aa4c398cdff8e4aa661e121aa02",
+      "machine": 332,
+      "machine_name": "i386",
+      "optional_magic": 267,
+      "pe_kind": "PE32",
+      "imports": [
+        "ISCmplr.dll",
+        "advapi32.dll",
+        "kernel32.dll",
+        "oleaut32.dll",
+        "user32.dll"
+      ],
+      "role": "compiler_entry"
+    },
+    {
+      "name": "ISCmplr.dll",
+      "bytes": 1517488,
+      "sha256": "fef54350cd17c793df71e7b1df3576386d27a6c769fcc4f479460a93f853ed5b",
+      "machine": 332,
+      "machine_name": "i386",
+      "optional_magic": 267,
+      "pe_kind": "PE32",
+      "imports": [
+        "advapi32.dll",
+        "kernel32.dll",
+        "oleaut32.dll",
+        "shell32.dll",
+        "user32.dll",
+        "version.dll"
+      ],
+      "role": "compiler_dll",
+      "required_exports_present": [
+        "ISDllCompileScriptW",
+        "ISDllGetVersion"
+      ]
+    },
+    {
+      "name": "ISPP.dll",
+      "bytes": 976816,
+      "sha256": "b8f7b43c21e6689ea9b09c1d2b0252fc62c08d417f54e92ee3539ba1142cf42a",
+      "machine": 332,
+      "machine_name": "i386",
+      "optional_magic": 267,
+      "pe_kind": "PE32",
+      "imports": [
+        "advapi32.dll",
+        "kernel32.dll",
+        "oleaut32.dll",
+        "user32.dll",
+        "version.dll"
+      ],
+      "role": "compiler_dll",
+      "required_exports_present": [
+        "ISPreprocessScriptW"
+      ]
+    },
+    {
+      "name": "islzma.dll",
+      "bytes": 134576,
+      "sha256": "68c4f34a93e8f993b7c5430f713d369f537d8ee9d58ac47ae770e2567cbe1be0",
+      "machine": 332,
+      "machine_name": "i386",
+      "optional_magic": 267,
+      "pe_kind": "PE32",
+      "imports": [
+        "KERNEL32.dll"
+      ],
+      "role": "compiler_dll",
+      "required_exports_present": [
+        "LZMA_Init3",
+        "LZMA_SetProps3",
+        "LZMA_Encode3",
+        "LZMA_End3"
+      ]
+    },
+    {
+      "name": "iszlib.dll",
+      "bytes": 34592,
+      "sha256": "14c0d4a2a41572384f8309cdf03de5c6e7ed46bef64cce70d989b2665eff1a47",
+      "machine": 332,
+      "machine_name": "i386",
+      "optional_magic": 267,
+      "pe_kind": "PE32",
+      "imports": [
+        "KERNEL32.dll"
+      ],
+      "role": "compiler_dll"
+    },
+    {
+      "name": "isbzip.dll",
+      "bytes": 39200,
+      "sha256": "8072e83385afc4a84006271a87a11fc0a22b149cbd77322669ca56c470d28ced",
+      "machine": 332,
+      "machine_name": "i386",
+      "optional_magic": 267,
+      "pe_kind": "PE32",
+      "imports": [
+        "KERNEL32.dll"
+      ],
+      "role": "compiler_dll"
+    },
+    {
+      "name": "islzma32.exe",
+      "bytes": 198064,
+      "sha256": "c287f84adf2076d805d53a0cb8653b1155882314f8a3481a7642cc468afc4d0e",
+      "machine": 332,
+      "machine_name": "i386",
+      "optional_magic": 267,
+      "pe_kind": "PE32",
+      "imports": [
+        "KERNEL32.dll",
+        "SHLWAPI.dll",
+        "USER32.dll"
+      ],
+      "role": "conditional_compression_worker"
+    },
+    {
+      "name": "islzma64.exe",
+      "bytes": 229296,
+      "sha256": "56ecc392241bd81d9845c2ac9f91958e928d045117253849921e87f318fe56e1",
+      "machine": 34404,
+      "machine_name": "amd64",
+      "optional_magic": 523,
+      "pe_kind": "PE32+",
+      "imports": [
+        "KERNEL32.dll",
+        "SHLWAPI.dll",
+        "USER32.dll"
+      ],
+      "role": "conditional_compression_worker"
+    },
+    {
+      "name": "Setup.e32",
+      "bytes": 3518464,
+      "sha256": "54d80b9bcb483f01cb1b172e05ab1b0062d5507b9f6318bcd5493b77d5bb5e1f",
+      "machine": 332,
+      "machine_name": "i386",
+      "optional_magic": 267,
+      "pe_kind": "PE32",
+      "imports": [
+        "advapi32.dll",
+        "comctl32.dll",
+        "comdlg32.dll",
+        "gdi32.dll",
+        "kernel32.dll",
+        "mpr.dll",
+        "msvcrt.dll",
+        "ntdll.dll",
+        "ole32.dll",
+        "oleaut32.dll",
+        "shell32.dll",
+        "user32.dll",
+        "version.dll",
+        "winhttp.dll"
+      ],
+      "role": "embedded_template_data_never_executed"
+    },
+    {
+      "name": "SetupLdr.e32",
+      "bytes": 844800,
+      "sha256": "ba1d702a01c0af775ccb3f365fd5451af644bf78e4326c288906be553e091363",
+      "machine": 332,
+      "machine_name": "i386",
+      "optional_magic": 267,
+      "pe_kind": "PE32",
+      "imports": [
+        "advapi32.dll",
+        "comctl32.dll",
+        "kernel32.dll",
+        "oleaut32.dll",
+        "user32.dll"
+      ],
+      "role": "embedded_template_data_never_executed"
+    }
+  ],
+  "source_files": [
+    {
+      "name": "ISCC.dpr",
+      "bytes": 20981,
+      "sha256": "a7d8821d803c068cb7f23128ae479921a870a26ff21f384582b3605efcf1d011",
+      "release_commit": "eb3d2680dec55206f62f3c414669e2b76905d8d7"
+    },
+    {
+      "name": "Shared.SignToolsFunc.pas",
+      "bytes": 954,
+      "sha256": "b9498194deef39687a8a07cc638be5dbcb1201d0efbb54b62200d1ee47d90e64",
+      "release_commit": "eb3d2680dec55206f62f3c414669e2b76905d8d7"
+    },
+    {
+      "name": "Shared.ConfigIniFile.pas",
+      "bytes": 1116,
+      "sha256": "027402fddd9baceda5a12acc1d11ca24161c669dea6eb6998f675964aaf76630",
+      "release_commit": "eb3d2680dec55206f62f3c414669e2b76905d8d7"
+    },
+    {
+      "name": "Compiler.SetupCompiler.pas",
+      "bytes": 301759,
+      "sha256": "a409e73dd4c61f6bcc274c08f2235232ab11df7397a503d85414710941c3e6f6",
+      "release_commit": "eb3d2680dec55206f62f3c414669e2b76905d8d7"
+    },
+    {
+      "name": "Shared.Struct.pas",
+      "bytes": 16705,
+      "sha256": "d5c93efb1a098373db3fca977a23cb3faeb7fb406cfc9c5981e1a452b10a13b8",
+      "release_commit": "eb3d2680dec55206f62f3c414669e2b76905d8d7"
+    },
+    {
+      "name": "Shared.CompilerInt.pas",
+      "bytes": 8899,
+      "sha256": "55a9b45cdb2b75af7fe1adff13f3362c717054e4b369c32fd4b39aca0bb53aa1",
+      "release_commit": "eb3d2680dec55206f62f3c414669e2b76905d8d7",
+      "url": "https://raw.githubusercontent.com/jrsoftware/issrc/eb3d2680dec55206f62f3c414669e2b76905d8d7/Projects/Src/Shared.CompilerInt.pas"
+    },
+    {
+      "name": "Compression.LZMACompressor.pas",
+      "bytes": 38988,
+      "sha256": "0b6573418d2c33e05324aae723566cd076e969739a78d380aad9cbf81de5a966",
+      "release_commit": "eb3d2680dec55206f62f3c414669e2b76905d8d7",
+      "url": "https://raw.githubusercontent.com/jrsoftware/issrc/eb3d2680dec55206f62f3c414669e2b76905d8d7/Projects/Src/Compression.LZMACompressor.pas"
+    }
+  ],
+  "required_adjacent_dlls": [
+    "ISCmplr.dll",
+    "ISPP.dll",
+    "islzma.dll"
+  ],
+  "compression_alternatives_pinned": [
+    "iszlib.dll",
+    "isbzip.dll"
+  ],
+  "required_public_data": [
+    "Default.isl",
+    "ISPPBuiltins.iss",
+    "Setup.e32",
+    "SetupLdr.e32"
+  ],
+  "system_dll_union_for_compiler_entry_and_dlls": [
+    "advapi32.dll",
+    "kernel32.dll",
+    "oleaut32.dll",
+    "shell32.dll",
+    "user32.dll",
+    "version.dll"
+  ],
+  "native_requirements": [
+    "Native Windows x64 runner must support this fixed PE32/i386 ISCC and its matching 32-bit DLLs; existence/export/loader acceptance is not inferred from Wine.",
+    "Exact compiler93/tool distribution and dependencies must remain pinned before and after each command.",
+    "Actual version banner must be Inno Setup 6.4.0; the fixed 68-byte public payload and probe.iss remain unchanged.",
+    "Fresh writable bounded output; actual generated output must satisfy the retained 4 MiB cap, unsigned PE and exact payload readback.",
+    "Fresh native Inno SignTools configuration root absence must be checked; ISCC imports IDE-configured SignTools automatically.",
+    "No Setup/template/generated installer execution; compiler child processes, if any, need the retained ownership and cleanup checks."
+  ],
+  "wine_failure_interpretation": "Prior experimental WoW64 startup failures are Wine-only observations and do not establish native Windows failure.",
+  "public_probe_compression": {
+    "compression": "lzma2",
+    "separate_process_directive": "absent",
+    "pinned_6_4_source_worker_selection": "WorkerProcessFilename empty chooses TLZMAWorkerThread; nonempty chooses TLZMAWorkerProcess. Constructor does not set WorkerProcessFilename; it remains the initialized empty string.",
+    "worker_binaries": "islzma32.exe and islzma64.exe remain in the exact 93-file distribution but are not requested by this unchanged public probe.",
+    "islzma_dll_required": true,
+    "system_or_runtime_dll_acceptance": "Native Windows-only check remains pending; static imports/exports do not qualify loading."
+  },
+  "micro_compile_executed_this_task": false,
+  "prior_native_fixed_tool_success": {
+    "run_id": 38000991945,
+    "source_commit": "4f4aec62417c92d3ef4c4030d32f13b666b32e11",
+    "micro_compile_passed_reported_by_coordinator": true,
+    "github_job_conclusion_independently_read": "success",
+    "original_receipt_library_identity": "pending",
+    "evidence": "native-tool-prior-run.evidence.json",
+    "consumer_qualified": false
+  }
+}

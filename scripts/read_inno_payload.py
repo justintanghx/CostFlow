@@ -113,8 +113,10 @@ def extract_known(tool: Path, lock: dict, installer: Path, manifest: dict, outpu
         listed[match[2]] = int(match[1])
     require(listed == {name: row["bytes"] for name, row in expected.items()}, "INNO_LIST_COVERAGE_DIFFER")
     destination = cloud_dev.fresh_output(str(output))
+    # The fixed Windows reader needs the explicit close path used by UTC preservation.
+    timestamps = "utc" if windows else "none"
     run(tool, ["--silent", "--extract", "--test", "--no-extract-unknown", "--collisions", "error",
-                    "--timestamps", "none", "--output-dir", str(destination), "--", str(installer)])
+                    "--timestamps", timestamps, "--output-dir", str(destination), "--", str(installer)])
     files = extracted_inventory(destination)
     require(files == expected, "INNO_EXTRACTED_BYTES_DIFFER")
     require(signing._sha256(tool) == lock["binary"]["sha256"]

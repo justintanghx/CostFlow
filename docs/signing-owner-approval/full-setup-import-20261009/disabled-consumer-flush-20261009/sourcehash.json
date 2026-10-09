@@ -1,0 +1,220 @@
+{
+  "schema": "costflow.disabled_consumer_flush_sourcehash.v1",
+  "base_commit": "4f4aec62417c92d3ef4c4030d32f13b666b32e11",
+  "base_tree": "068069d9b108af4f72c6c6431a7aa186f4adfd4f",
+  "enabled": false,
+  "signing_allowed": false,
+  "production_consumer_qualified": false,
+  "files": [
+    {
+      "path": "scripts/read_inno_payload.py",
+      "prepared": {
+        "bytes": 8089,
+        "sha256": "8080c41baee7aa3401f7027d25c74fa9f1b17a69cd569facc51c9418bda1db66"
+      },
+      "base": {
+        "bytes": 7952,
+        "sha256": "549199efc5e56b74044a0f983baad6b9832fe297038ba7190f16324e01c62e5e"
+      }
+    },
+    {
+      "path": "tests/test_read_inno_payload.py",
+      "prepared": {
+        "bytes": 10465,
+        "sha256": "3caa51de359fece2c8c5e6f9911c1231225f38a8b2e46d265bf11b9513e20e6c"
+      },
+      "base": {
+        "bytes": 9181,
+        "sha256": "d3042d62f817cfbb27f5fc12955831e734f589f3222c68e5f7c17a831cac82f6"
+      }
+    },
+    {
+      "path": "tests/test_cloud_full_setup.py",
+      "prepared": {
+        "bytes": 27160,
+        "sha256": "8a43944f20c04541ea97b4f0a939d784a42655bb72bef19682ce3b3b3e6e5a6e"
+      },
+      "base": {
+        "bytes": 26911,
+        "sha256": "fffa79b0fcf09e0c7802e0c1015547936744ba26b29a71a37fdea19a257bdc38"
+      }
+    },
+    {
+      "path": ".github/diagnostics/inno-tool-qualification.inputs.json",
+      "prepared": {
+        "bytes": 5665,
+        "sha256": "9a6a642901d8dbb3cdd347edb22d341bd5d01e31cf29fa84766f708d6f754cc3"
+      },
+      "base": {
+        "bytes": 5665,
+        "sha256": "4cb9dbfe1fac1528ec8494a0cc73c9880f984ed38e8fa2265c93e172cf11ef33"
+      }
+    },
+    {
+      "path": ".github/workflows/native-minimum-diagnostic.yml",
+      "prepared": {
+        "bytes": 8597,
+        "sha256": "52b74eb6c647f8a232ec6169996f34d3b90ae6afd4957b424c249ac8226bd5c9"
+      },
+      "base": {
+        "bytes": 8597,
+        "sha256": "73f3ec849f127ddd88c8914102d31cce73459a2d78cc6cf2c494d91553557c37"
+      }
+    },
+    {
+      "path": "docs/signing-owner-approval/full-setup-import-20261009/disabled-consumer-flush-20261009/README.md",
+      "prepared": {
+        "bytes": 7016,
+        "sha256": "3c5896574afba01c8d5d7266e8324148f384f1b19a2bc7ca806c42a855e300ee"
+      }
+    },
+    {
+      "path": "docs/signing-owner-approval/full-setup-import-20261009/disabled-consumer-flush-20261009/affected-consumers.disabled.json",
+      "prepared": {
+        "bytes": 3225,
+        "sha256": "d39b2712d63ee32a9f2f5ebd4dd3808b3fa7df3c7cbc876eea361863677ceaa2"
+      }
+    },
+    {
+      "path": "docs/signing-owner-approval/full-setup-import-20261009/disabled-consumer-flush-20261009/flush-path.static.json",
+      "prepared": {
+        "bytes": 4885,
+        "sha256": "37f7a846649acf2f4c33d0b733428f6b72ca027ffabf4b96c4585ba219c5eff7"
+      }
+    },
+    {
+      "path": "docs/signing-owner-approval/full-setup-import-20261009/disabled-consumer-flush-20261009/micro-compile-prerequisites.static.json",
+      "prepared": {
+        "bytes": 9416,
+        "sha256": "45bbc7a6271dc356fe5bb299d83c47c462a4eea5dae7afb08b939605f69a430c"
+      }
+    },
+    {
+      "path": "docs/signing-owner-approval/full-setup-import-20261009/disabled-consumer-flush-20261009/native-tool-prior-run.evidence.json",
+      "prepared": {
+        "bytes": 4761,
+        "sha256": "1a0a62b4b8823fd70c17a47f1087404a75e424ceba0bb84bd841977c39468b69"
+      }
+    },
+    {
+      "path": "docs/signing-owner-approval/full-setup-import-20261009/disabled-consumer-flush-20261009/offline-validation.json",
+      "prepared": {
+        "bytes": 822,
+        "sha256": "6979ce890521e1ee6d90a6ade792c18f8300eb5e9f8744628934e47b80b98558"
+      }
+    }
+  ],
+  "unchanged_delegating_sources_and_fixed_original_inputs": [
+    {
+      "path": "scripts/cloud_full_setup.py",
+      "bytes": 17535,
+      "sha256": "0f8be1f9ea54804f73b3f7e5eee09ab28662dee3d6e216944275c657754ec047"
+    },
+    {
+      "path": "scripts/cloud_velopack_fixture.py",
+      "bytes": 64143,
+      "sha256": "7f21a3c8b9b5554bfc24eea0bc029d04ba7650c2a1123c19c75d797903475f38"
+    },
+    {
+      "path": ".github/diagnostics/native-inno-tool-qualification.py",
+      "bytes": 33977,
+      "sha256": "78062502368c85c6d0f24539da2fbeec2ac7a7e7d41a4a1939c36711c7ab3dbf"
+    },
+    {
+      "path": "scripts/cloud_inno_compiler_lock.json",
+      "bytes": 15774,
+      "sha256": "5747d652137cd3e5b1f7ac1f548059176216bd8a99283a79570f49736a186c0b"
+    },
+    {
+      "path": "scripts/cloud_inno_extract_windows_lock.json",
+      "bytes": 1046,
+      "sha256": "d37ed8b4a175520bf223dca2ea179d77449969334d8f81d9c0b9fd8476037f64"
+    },
+    {
+      "path": "scripts/cloud_inno_extract_lock.json",
+      "bytes": 582,
+      "sha256": "ad424bf80225d6fc4a5ac4dc3b2f34cf666f6799e0d582b16a507759045a4458"
+    },
+    {
+      "path": "docs/signing-owner-approval/full-setup-import-20261009/checkpoint.disabled.json",
+      "bytes": 812,
+      "sha256": "883ec7ff6e9f64dde29effdcdd7b74597bc41fd42408f336647de41fc036bf96"
+    },
+    {
+      "path": "docs/signing-owner-approval/full-setup-import-20261009/tool-byte-locks-20261009/official-compiler-byte-readback.json",
+      "bytes": 30765,
+      "sha256": "1c30fc964f44aa43e972b56d6606f56b3f2fb056cfb0d4bc7025aafdde118b14"
+    },
+    {
+      "path": "docs/signing-owner-approval/full-setup-import-20261009/windows-extractor-candidate-20261009/candidate.windows.disabled.json",
+      "bytes": 3351,
+      "sha256": "e5167b0efa907dce4dffe55bbe2b14ca6faf2538b49a1978a6f665dc74737dd2"
+    },
+    {
+      "path": ".github/diagnostics/inno-tool-probe/probe.iss",
+      "bytes": 420,
+      "sha256": "6c1021cbd1db173b9540c9199ebe940c4a4375f837640cbc55059c07142376bb"
+    },
+    {
+      "path": ".github/diagnostics/inno-tool-probe/payload.txt",
+      "bytes": 68,
+      "sha256": "f1018fd1059412fa0dd16595bf858d738e9275ef8efabfb263038d1e3539fb75"
+    },
+    {
+      "path": ".github/diagnostics/inno-tool-candidate-20261009/README.txt",
+      "bytes": 434,
+      "sha256": "e7a3714a8253f65f2119c8d7e583963c98805fe4f3bc14b61cc054180017d265"
+    },
+    {
+      "path": ".github/diagnostics/inno-tool-candidate-20261009/innoextract.exe",
+      "bytes": 2241051,
+      "sha256": "666bbba852b5428e1d2dc502c48cc9df96cade556271dca349f3fcc6115985d3"
+    },
+    {
+      "path": ".github/diagnostics/inno-tool-candidate-20261009/licenses/Boost-LICENSE_1_0.txt",
+      "bytes": 1338,
+      "sha256": "c9bff75738922193e67fa726fa225535870d2aa1059f91452c411736284ad566"
+    },
+    {
+      "path": ".github/diagnostics/inno-tool-candidate-20261009/licenses/GCC-runtime-copyright.txt",
+      "bytes": 75729,
+      "sha256": "a481f772f7a53335f13b32c6c54eb1c8577ce97704edd3757ab7ed4287a8e96a"
+    },
+    {
+      "path": ".github/diagnostics/inno-tool-candidate-20261009/licenses/GPL-2.txt",
+      "bytes": 17984,
+      "sha256": "edaef632cbb643e4e7a221717a6c441a4c1a7c918e6e4d56debc3d8739b233f6"
+    },
+    {
+      "path": ".github/diagnostics/inno-tool-candidate-20261009/licenses/GPL-3.txt",
+      "bytes": 35149,
+      "sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
+    },
+    {
+      "path": ".github/diagnostics/inno-tool-candidate-20261009/licenses/MinGW-w64-copyright.txt",
+      "bytes": 37808,
+      "sha256": "af23297b7d17e8e31817a5d58088de6fdafe34705bb5a7d1d330f08711b31314"
+    },
+    {
+      "path": ".github/diagnostics/inno-tool-candidate-20261009/licenses/bzip2-LICENSE.txt",
+      "bytes": 1896,
+      "sha256": "c6dbbf828498be844a89eaa3b84adbab3199e342eb5cb2ed2f0d4ba7ec0f38a3"
+    },
+    {
+      "path": ".github/diagnostics/inno-tool-candidate-20261009/licenses/innoextract-LICENSE.txt",
+      "bytes": 886,
+      "sha256": "7cd6f3bf0c83f2c3ce8438aab20a4827a5de934fb87dd7966f6f3f2651685127"
+    },
+    {
+      "path": ".github/diagnostics/inno-tool-candidate-20261009/licenses/liblzma-COPYING.txt",
+      "bytes": 3330,
+      "sha256": "72d7ef9c98be319fd34ce88b45203b36d5936f9c49e82bf3198ffee5e0c7d87e"
+    },
+    {
+      "path": ".github/diagnostics/inno-tool-candidate-20261009/licenses/zlib-README.txt",
+      "bytes": 5313,
+      "sha256": "b9b5cb6c619ae9553f87336c8bb0760662d55db66b21b08a62b360a72e6a0abe"
+    }
+  ],
+  "self_hash": "External delivery/readback only; this document excludes itself."
+}

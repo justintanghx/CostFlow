@@ -1,0 +1,21 @@
+{
+  "static_and_offline_only": true,
+  "tests": 310,
+  "failures": 0,
+  "errors": 0,
+  "skipped": 0,
+  "pytest_seconds": "5.057",
+  "ruff": "passed",
+  "ast": "passed",
+  "yaml": "parsed",
+  "all29_diagnostic_input_byte_pins": "passed",
+  "unchanged_original_fixed_input_files": 19,
+  "windows_utc_and_linux_none_commands": "passed",
+  "three_full_setup_readbacks_windows_utc": "passed",
+  "pending_windows_lock_or_runner_refused_before_output": "passed",
+  "retained_byte_version_signature_extra_target_source_replay_cleanup_contracts": "passed",
+  "compiler93_real_static_byte_readback": "passed",
+  "native_windows_execution_this_task": false,
+  "wine_execution_this_task": false,
+  "full_product_integration_gate": "Not run; disabled assembly reader, existing test contracts and source-backed static evidence only."
+}
