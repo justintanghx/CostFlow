@@ -172,13 +172,14 @@ def test_pg9_scope_has_original_nodes_and_no_private_source_directories():
     definition = cloud_dev.runtime_definition()
     files = definition["pg9_container"]["source_files"]
     assert len(files) == len(set(files))
+    assert "scripts/service_build_inputs.py" in files
     assert all(not name.startswith((".git/", ".aws/", ".codex/", ".agents/")) for name in files)
     nodes = json.loads((cloud_dev.ROOT / "scripts/ci_native_nodeids.json").read_text())["pg9"]
     assert len(nodes) == len(set(nodes)) == 9
     assert all(node.split("::", 1)[0] in files for node in nodes)
 
 
-@pytest.mark.parametrize("damage", [None, "delayed_module", "delayed_symbol", "coverage_resource"])
+@pytest.mark.parametrize("damage", [None, "eager_module", "delayed_module", "delayed_symbol", "coverage_resource"])
 def test_pg9_source_preflight_real_child_checks_delayed_symbols_and_all_nine_without_database(tmp_path, damage):
     source = tmp_path / "source"
     source.mkdir(mode=0o700)
@@ -186,8 +187,14 @@ def test_pg9_source_preflight_real_child_checks_delayed_symbols_and_all_nine_wit
         target = source / name
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes((cloud_dev.ROOT / name).read_bytes())
-    assert (source / "scripts/server_rebuild_reference.py").stat().st_size == 54723
-    if damage == "delayed_module":
+    for relative in ("scripts/server_rebuild_reference.py", "scripts/service_build_inputs.py"):
+        raw = (source / relative).read_bytes()
+        blob = cloud_dev.git_preflight(cloud_dev.ROOT, "rev-parse", "HEAD:" + relative,
+                                      phase="test.pg9-source-blob").strip()
+        assert hashlib.sha1(f"blob {len(raw)}\0".encode() + raw).hexdigest() == blob
+    if damage == "eager_module":
+        (source / "scripts/service_build_inputs.py").unlink()
+    elif damage == "delayed_module":
         (source / "scripts/server_rebuild_reference.py").unlink()
     elif damage == "coverage_resource":
         (source / "docs/recovery_coverage_manifest.template.json").unlink()
@@ -195,7 +202,7 @@ def test_pg9_source_preflight_real_child_checks_delayed_symbols_and_all_nine_wit
     output.mkdir(mode=0o700)
     program = f'''import importlib.util,json,sys
 from pathlib import Path
-s=importlib.util.spec_from_file_location("preflight_cloud_dev",{str(Path(cloud_dev.__file__).resolve())!r})
+s=importlib.util.spec_from_file_location("preflight_cloud_dev",{str(source / "scripts/cloud_dev.py")!r})
 m=importlib.util.module_from_spec(s);s.loader.exec_module(m);m.ROOT=Path({str(source)!r})
 sys.path.insert(0,str(m.ROOT))
 if {damage!r} == "delayed_symbol":
@@ -206,6 +213,8 @@ def no_database(event,args):
         raise RuntimeError("preflight attempted external execution or database connection")
 sys.addaudithook(no_database)
 m.pg9_source_preflight(Path({str(output)!r}))
+import scripts.server_rebuild_reference as reference
+assert Path(reference.service_inputs.__file__).resolve() == m.ROOT / "scripts/service_build_inputs.py"
 '''
     child = subprocess.run([sys.executable, "-I", "-B", "-c", program], capture_output=True, timeout=15,
                            env={"PATH": "/usr/bin:/bin", "LANG": "C", "LC_ALL": "C", "QT_QPA_PLATFORM": "offscreen"})

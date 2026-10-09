@@ -325,6 +325,10 @@ The approved change does not alter host mounts, permissions or credentials.
 
 ## Source closure and private-path preflight — 2026-10-09
 
+The following31-file account records the earlier pre-service-integration
+checkpoint. It is retained as historical evidence; the current32-file update
+is described separately below.
+
 The retained failed attempt reached four real SQL contracts but another four
 stopped at a delayed import of `scripts.server_rebuild_reference.py`. That
 unchanged54723-byte helper is now the31st explicit source file. Review of all
@@ -333,6 +337,18 @@ repository-relative reads found no other reachable missing source/resource.
 The helper imports only the standard library; importing it does not load any
 production definition/vendor file. Those inactive CLI resources are not copied.
 No package directory, workspace file, credential, .env or dump is added.
+
+**Integration source-closure update — 2026-10-09:** the reviewed service change
+adds an eager `scripts/service_build_inputs.py` import to
+`server_rebuild_reference.py`. The explicit Git-bound PG9 source package now
+includes that helper as its32nd file. Its imports are standard-library only, so
+no further repository source or service manifest/config resource is needed to
+import the PG9 modules and delayed symbols. Existing per-file Git blob, SHA256,
+frozen-resource and readback rules apply unchanged. The no-database preflight
+loads `cloud_dev.py` from the isolated copied package, resolves the actual helper
+from that package and still collects exactly the original nine nodes without
+running fixtures. Removing the helper is an additional refusing negative case.
+This repairs package closure; it does not report another native PG9 run.
 
 Each staged file must match its blob in the fixed source commit, in addition to
 SHA256 and frozen-resource checks. The source manifest records every Git blob,
