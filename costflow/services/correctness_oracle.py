@@ -21,8 +21,8 @@ from __future__ import annotations
 import os
 import shutil
 import tempfile
+from collections.abc import Sequence
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Sequence, Tuple
 
 ORG_ID = "local"
 DEFAULT_TOL = 0.005
@@ -58,7 +58,7 @@ _AMOUNT_KEYS = (
 )
 
 
-def _to_amt(cell) -> Optional[float]:
+def _to_amt(cell) -> float | None:
     if cell is None or cell == "":
         return None
     try:
@@ -74,7 +74,7 @@ def _to_amt(cell) -> Optional[float]:
 class Snapshot:
     """各视角真值: view -> {(row_id, key) -> amount}。页脚 row_id='__totals__'。"""
 
-    cells: Dict[str, Dict[Tuple[str, str], float]] = field(default_factory=dict)
+    cells: dict[str, dict[tuple[str, str], float]] = field(default_factory=dict)
 
     def total_cell_count(self) -> int:
         return sum(len(v) for v in self.cells.values())
@@ -82,9 +82,9 @@ class Snapshot:
 
 def snapshot_equal(
     a: Snapshot, b: Snapshot, tol: float = DEFAULT_TOL
-) -> Tuple[bool, List[str]]:
+) -> tuple[bool, list[str]]:
     """逐项比 a vs b; 返回 (相等?, 差异列表[最多前 50 条])。键集不同也算差异。"""
-    diffs: List[str] = []
+    diffs: list[str] = []
     views = set(a.cells) | set(b.cells)
     for view in sorted(views):
         ca = a.cells.get(view, {})
@@ -119,7 +119,7 @@ class OracleContext:
     contracts_by_row: dict
 
 
-def _copy_db_readonly(src_path: str) -> Optional[str]:
+def _copy_db_readonly(src_path: str) -> str | None:
     if not os.path.isfile(src_path):
         return None
     tmpdir = tempfile.mkdtemp(prefix="costflow_oracle_")
@@ -196,7 +196,7 @@ def _build_contracts_by_row(db, records, engine, project_resolver) -> dict:
     return dict(result.contracts_by_row)
 
 
-def load_headless(db_path: str, *, copy_first: bool = True) -> Optional[OracleContext]:
+def load_headless(db_path: str, *, copy_first: bool = True) -> OracleContext | None:
     """无界面、只读地复刻 app 加载管线。``copy_first`` 时拷副本(默认, 绝不碰线上库)。"""
     from ..cost_code import load_cost_codes_from_db
     from ..db import Database
@@ -235,7 +235,7 @@ def load_headless(db_path: str, *, copy_first: bool = True) -> Optional[OracleCo
 # ---------------------------------------------------------------------------
 # Snapshot builder
 # ---------------------------------------------------------------------------
-def view_snapshot(ctx: OracleContext, records: Optional[Sequence] = None) -> Snapshot:
+def view_snapshot(ctx: OracleContext, records: Sequence | None = None) -> Snapshot:
     """跑 build_rows + build_footer_row 各视角, 抽全部金额单元格成可比对快照。
 
     ``records`` 缺省=全部(全量真值)。提速修复的「快路径」结果可用同函数取快照后与之比对。
@@ -259,7 +259,7 @@ def view_snapshot(ctx: OracleContext, records: Optional[Sequence] = None) -> Sna
         except Exception as e:  # noqa: BLE001 — 某视角构建失败不应中断其它视角的取证
             snap.cells[f"{vm.value}!ERROR"] = {("__error__", "msg"): float(len(str(e)))}
             continue
-        view_cells: Dict[Tuple[str, str], float] = {}
+        view_cells: dict[tuple[str, str], float] = {}
         all_rows = list(rows) + ([footer] if footer else [])
         for row in all_rows:
             rid = str(getattr(row, "row_id", "") or "")
@@ -273,7 +273,7 @@ def view_snapshot(ctx: OracleContext, records: Optional[Sequence] = None) -> Sna
     return snap
 
 
-def snapshot_from_db(db_path: str) -> Optional[Snapshot]:
+def snapshot_from_db(db_path: str) -> Snapshot | None:
     """一步到位: 从 DB 路径(拷副本只读)算出全量真值快照。无库返回 None。"""
     ctx = load_headless(db_path)
     if ctx is None:

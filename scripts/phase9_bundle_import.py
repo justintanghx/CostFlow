@@ -24,11 +24,12 @@ if str(ROOT) not in sys.path:
 if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from phase9_postgres_prepare import _docker_cmd, _psql_cmd, _ssh_base  # noqa: E402
+from phase9_prepare_env import DEFAULT_ENV_PATH, _parse_env  # noqa: E402
+
 from costflow.services.cloud_migration_bundle_verify import (  # noqa: E402
     verify_cloud_migration_bundle,
 )
-from phase9_postgres_prepare import _docker_cmd, _psql_cmd, _ssh_base  # noqa: E402
-from phase9_prepare_env import DEFAULT_ENV_PATH, _parse_env  # noqa: E402
 
 TARGET_DSN_ENV = {
     "staging": "PHASE9_STAGING_DB_DSN",

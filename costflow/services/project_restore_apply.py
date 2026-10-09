@@ -32,8 +32,9 @@ from __future__ import annotations
 
 import sqlite3
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any
 
 from . import mirror_write
 from .project_restore import RestoreChange, key_cols_for
@@ -44,33 +45,33 @@ class RestoreApplyResult:
     """一次写回的结果计数(供 UI 汇报 + 测试断言)。"""
 
     applied: int = 0  # 实际写回的行数(change/revive/soft_delete 合计)
-    by_kind: Dict[str, int] = field(
+    by_kind: dict[str, int] = field(
         default_factory=lambda: {"change": 0, "revive": 0, "soft_delete": 0}
     )
     skipped_lane_a: int = 0  # cell_state 等 Lane A → v1 不写回(如实上报)
     skipped_unknown: int = 0  # 非镜像表(不认识)→ 跳过上报
     skipped_scope: int = 0  # 作用域防线拦下(行归属不匹配 / 判不定归属)
     skipped_missing: int = 0  # 快照/当前该行已不在(无可写)→ 跳过
-    errors: List[str] = field(default_factory=list)
+    errors: list[str] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
 class _TableCtx:
     """某镜像表一次性预算的写回上下文(免逐行重算 schema)。"""
 
-    key_cols: Tuple[str, ...]
-    biz_cols: Tuple[str, ...]
+    key_cols: tuple[str, ...]
+    biz_cols: tuple[str, ...]
     num_cols: frozenset
-    live_cols: Tuple[str, ...]
-    attr_col: Optional[str]  # 归属列(project_id / recognized_project_id / None=判不定)
+    live_cols: tuple[str, ...]
+    attr_col: str | None  # 归属列(project_id / recognized_project_id / None=判不定)
     has_deleted_at: bool
     has_content_hash: bool
     has_created_at: bool
     force_user_modified: bool  # split_rows: 写回强制 is_user_modified=1
-    col_defaults: Dict[str, Any]  # 列 → DB 默认值(INSERT 缺列时算 content_hash 用)
+    col_defaults: dict[str, Any]  # 列 → DB 默认值(INSERT 缺列时算 content_hash 用)
 
 
-def _columns(conn: sqlite3.Connection, table: str) -> List[str]:
+def _columns(conn: sqlite3.Connection, table: str) -> list[str]:
     try:
         return [str(r[1]) for r in conn.execute(f"PRAGMA table_info({table})")]  # r[1]=name
     except sqlite3.Error:
@@ -96,8 +97,8 @@ def _parse_default(dflt: Any) -> Any:
         return s
 
 
-def _column_defaults(conn: sqlite3.Connection, table: str) -> Dict[str, Any]:
-    out: Dict[str, Any] = {}
+def _column_defaults(conn: sqlite3.Connection, table: str) -> dict[str, Any]:
+    out: dict[str, Any] = {}
     try:
         for r in conn.execute(f"PRAGMA table_info({table})"):  # (cid,name,type,notnull,dflt,pk)
             out[str(r[1])] = _parse_default(r[4])
@@ -106,7 +107,7 @@ def _column_defaults(conn: sqlite3.Connection, table: str) -> Dict[str, Any]:
     return out
 
 
-def _attr_col(cols: set) -> Optional[str]:
+def _attr_col(cols: set) -> str | None:
     """该表的项目归属列。多数表 project_id; split_rows 经 recognized_project_id; 都没有 → None(判不定)。"""
     if "project_id" in cols:
         return "project_id"
@@ -124,7 +125,7 @@ def _row_get(row: Any, col: str) -> Any:
     return row[col] if col in keys else None
 
 
-def _mirror_tables() -> Dict[str, Tuple[str, ...]]:
+def _mirror_tables() -> dict[str, tuple[str, ...]]:
     """镜像表名 → 主键列。取自 sync_engine.MIRROR_ENTITIES(Lane B 全集)。取不到 → 空。"""
     try:
         from .sync_engine import MIRROR_ENTITIES
@@ -139,8 +140,8 @@ def _key_where(key_cols: Sequence[str]) -> str:
 
 
 def _fetch_by_key(
-    conn: sqlite3.Connection, table: str, key_cols: Sequence[str], key: Tuple
-) -> Optional[sqlite3.Row]:
+    conn: sqlite3.Connection, table: str, key_cols: Sequence[str], key: tuple
+) -> sqlite3.Row | None:
     try:
         return conn.execute(
             f"SELECT * FROM {table} WHERE {_key_where(key_cols)}",  # noqa: S608 — table/列来自固定注册表
@@ -153,19 +154,19 @@ def _fetch_by_key(
 def _resulting_business(
     biz_cols: Sequence[str],
     write_cols: Sequence[str],
-    live_row: Optional[Any],
-    snap_row: Optional[Any],
+    live_row: Any | None,
+    snap_row: Any | None,
     *,
     is_deleted: int,
-    defaults: Optional[Dict[str, Any]] = None,
-) -> Dict[str, Any]:
+    defaults: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     """写回后该行的业务列字典(供 content_hash 重算, 与落库后实际行口径一致)。
 
     - 写到库里的列(``write_cols``)取**快照值**; 其余业务列保持**当前值**(live_row)。
     - 新增行(live_row=None)且某业务列不在快照 → 取该列 **DB 默认值**(``defaults``, 非 None)→ 与 INSERT
       让 DB 默认值填该列后的实际行一致(否则 None 算的指纹与落库行不符 = 过期)。
     - ``is_deleted`` 由调用方按操作类型定(change/revive=0, soft_delete=1), 覆盖前面来源。"""
-    out: Dict[str, Any] = {}
+    out: dict[str, Any] = {}
     for c in biz_cols:
         if c in write_cols and snap_row is not None:
             out[c] = _row_get(snap_row, c)
@@ -187,11 +188,11 @@ def _scope_ok(row: Any, ctx: _TableCtx, project_id: str, res: RestoreApplyResult
 
 
 def _meta_set(
-    ctx: _TableCtx, now: str, *, is_delete: bool, chash: Optional[str]
-) -> Tuple[List[str], List[Any]]:
+    ctx: _TableCtx, now: str, *, is_delete: bool, chash: str | None
+) -> tuple[list[str], list[Any]]:
     """UPDATE 的元数据 SET 片段(按列存在动态拼装, 防写不存在的 deleted_at/content_hash)。"""
-    parts: List[str] = ["updated_at=?", "revision=COALESCE(revision,0)+1"]
-    vals: List[Any] = [now]
+    parts: list[str] = ["updated_at=?", "revision=COALESCE(revision,0)+1"]
+    vals: list[Any] = [now]
     if ctx.has_deleted_at:
         parts.append("deleted_at=?")
         vals.append(now if is_delete else None)
@@ -259,7 +260,7 @@ def _restore_one(
         # 不强塞 None → 避开"快照旧 schema 缺某 NOT NULL 列"把整批回滚)。
         live_set = set(ctx.live_cols)
         insert_cols = [c for c in ctx.live_cols if c in snap_cols]
-        vals_d: Dict[str, Any] = {c: _row_get(snap_row, c) for c in insert_cols}
+        vals_d: dict[str, Any] = {c: _row_get(snap_row, c) for c in insert_cols}
 
         def _override(col: str, v: Any) -> None:
             if col in live_set:
@@ -311,7 +312,7 @@ def _restore_one(
 
 
 def _build_ctx(
-    conn: sqlite3.Connection, live_db, table: str, key_cols_hint: Tuple[str, ...]
+    conn: sqlite3.Connection, live_db, table: str, key_cols_hint: tuple[str, ...]
 ) -> _TableCtx:
     live_cols = _columns(conn, table)
     live_set = set(live_cols)
@@ -349,7 +350,7 @@ def apply_restore(
     if not changes:
         return res
 
-    per_table: Dict[str, List[RestoreChange]] = {}
+    per_table: dict[str, list[RestoreChange]] = {}
     for ch in changes:
         per_table.setdefault(ch.table, []).append(ch)
 

@@ -13,8 +13,9 @@ from __future__ import annotations
 
 import json
 import uuid
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
-from typing import Iterable, List, Literal, Optional, Sequence, Tuple
+from typing import Literal
 
 from ..db import Database, MasterDataMirrorDAO
 from ..master_data_sync import LOCAL_ORG_ID
@@ -38,8 +39,8 @@ def row_parent_id(row) -> str:
 
 @dataclass
 class MasterSavePlan:
-    upserts: List[Tuple[str, str]] = field(default_factory=list)  # (id, name)
-    deletes: List[str] = field(default_factory=list)  # ids removed from the table
+    upserts: list[tuple[str, str]] = field(default_factory=list)  # (id, name)
+    deletes: list[str] = field(default_factory=list)  # ids removed from the table
 
 
 @dataclass(frozen=True)
@@ -47,13 +48,13 @@ class ProjectMasterRecord:
     project_id: str
     project_number: str
     project_name: str
-    explicit_parent: Optional[str] = None
+    explicit_parent: str | None = None
     is_sub_row: bool = False
 
     @classmethod
-    def from_row(cls, row) -> "ProjectMasterRecord":
+    def from_row(cls, row) -> ProjectMasterRecord:
         project_id = str(row["project_id"] or "").strip()
-        explicit_parent: Optional[str] = None
+        explicit_parent: str | None = None
         is_sub_row = False
         raw = row["raw_json"] if row is not None else None
         if raw:
@@ -93,7 +94,7 @@ class VendorMasterRecord:
     scope_of_work: str = ""
 
     @classmethod
-    def from_row(cls, row) -> "VendorMasterRecord":
+    def from_row(cls, row) -> VendorMasterRecord:
         vendor_id = str(row["vendor_id"] or "").strip()
         return cls(
             vendor_id=vendor_id,
@@ -321,7 +322,7 @@ class MasterDataEditService:
             )
         raise MasterDataUnsupportedEditError(request.col_key)
 
-    def _project_record(self, project_id: str) -> Optional[ProjectMasterRecord]:
+    def _project_record(self, project_id: str) -> ProjectMasterRecord | None:
         row = next(
             (
                 item
@@ -352,12 +353,12 @@ def compute_master_save_plan(
     return MasterSavePlan(upserts=upserts, deletes=deletes)
 
 
-def validate_rows(rows: Sequence[Sequence[str]]) -> List[str]:
+def validate_rows(rows: Sequence[Sequence[str]]) -> list[str]:
     """Return human-readable problems blocking save: 空编号 / 重复编号 / **重复名称**。
 
     名称是识别关联的核心键(owner) → 完全同名(strip 后精确相同)强制阻止。
     """
-    problems: List[str] = []
+    problems: list[str] = []
     ids = [str(r[0]).strip() for r in rows]
     if any(not i for i in ids):
         problems.append("有行的编号为空，请填写或删除该行。")

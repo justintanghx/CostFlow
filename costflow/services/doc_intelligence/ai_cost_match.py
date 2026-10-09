@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import json
 import re
-from typing import Callable, Dict, List, Optional, Tuple
+from collections.abc import Callable
 
 # 每个码释义在提示词里最多带多少字(释义平均 ~175 字, 留点余量即可; 太长则截断省 token)。
 _MAX_SCOPE_CHARS = 220
@@ -59,7 +59,7 @@ def build_dict_block(index, *, max_scope: int = _MAX_SCOPE_CHARS) -> str:
     return "\n".join(lines)
 
 
-def build_match_messages(index, descs: List[str], *, doc_type: str = "") -> List[dict]:
+def build_match_messages(index, descs: list[str], *, doc_type: str = "") -> list[dict]:
     """组 /ai/chat 的 messages: 系统设定 + (字典释义 + 编号明细行) + 严格 JSON 输出约束。"""
     dict_block = build_dict_block(index)
     numbered = "\n".join(f"{i}. {_clean(d)}" for i, d in enumerate(descs))
@@ -89,7 +89,7 @@ def build_match_messages(index, descs: List[str], *, doc_type: str = "") -> List
     ]
 
 
-def parse_match_reply(reply: str, index, n_lines: int) -> Dict[int, str]:
+def parse_match_reply(reply: str, index, n_lines: int) -> dict[int, str]:
     """解析模型回复 → ``{行号: 已核验的 code}``。**逐码核验必在字典**, 不在则丢弃(防幻觉假码)。
 
     宽松抠 JSON(容 ```json 围栏 / 前后废话); 坏 JSON / 非数组 → 返回空(上层退本地)。
@@ -110,7 +110,7 @@ def parse_match_reply(reply: str, index, n_lines: int) -> Dict[int, str]:
                 data = None
     if not isinstance(data, list):
         return {}
-    out: Dict[int, str] = {}
+    out: dict[int, str] = {}
     for item in data:
         if not isinstance(item, dict):
             continue
@@ -131,12 +131,12 @@ def parse_match_reply(reply: str, index, n_lines: int) -> Dict[int, str]:
 
 
 def match_line_codes(
-    chat_fn: Callable[[List[dict]], str],
+    chat_fn: Callable[[list[dict]], str],
     index,
-    descs: List[str],
+    descs: list[str],
     *,
     doc_type: str = "",
-) -> Dict[int, str]:
+) -> dict[int, str]:
     """把明细行交 AI 按释义配码 → ``{行号: 核验后的 code}``。任何异常/空回复 → {}(退本地)。
 
     ``chat_fn``: ``(messages)->reply_text`` —— 控制层把它接到网关 ``GatewayClient.chat``。
@@ -156,8 +156,8 @@ def match_line_codes(
 
 
 def annotate_document_codes(
-    document, index, chat_fn: Callable[[List[dict]], str]
-) -> Tuple[int, int]:
+    document, index, chat_fn: Callable[[list[dict]], str]
+) -> tuple[int, int]:
     """就地把 ``document.line_items[*].cost_code`` 填上 AI 配的码(已核验)。返回 (配中行数, 总行数)。
 
     只填**有金额或有描述**的行; 配中的行打 ``code_source="ai_dict"``。配不中的行保持空 →
@@ -179,7 +179,7 @@ def annotate_document_codes(
     return (n, len(items))
 
 
-def make_gateway_chat_fn(client) -> Optional[Callable[[List[dict]], str]]:
+def make_gateway_chat_fn(client) -> Callable[[list[dict]], str] | None:
     """把网关客户端包成 ``(messages)->reply`` 的 ``chat_fn``; 客户端不可用 → None(上层走本地)。
 
     控制层用法::
@@ -198,7 +198,7 @@ def make_gateway_chat_fn(client) -> Optional[Callable[[List[dict]], str]]:
     except Exception:  # noqa: BLE001
         return None
 
-    def _chat(messages: List[dict]) -> str:
+    def _chat(messages: list[dict]) -> str:
         resp = client.chat(messages)
         return str((resp or {}).get("reply") or "")
 

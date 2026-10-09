@@ -26,7 +26,8 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-from typing import Any, Dict, Optional, Sequence
+from collections.abc import Sequence
+from typing import Any
 
 #: S2 集中写入闸总开关。开(默认)= no-op 写被早返跳过; 置 ``COSTFLOW_GATED_UPSERT=0`` 反向回到
 #: "每次都写"老行为(零数据变, 仅退化为旧的 churn), 供出问题时一键回退。
@@ -54,7 +55,7 @@ META_COLS = frozenset(
 )
 
 
-def content_hash(values: Dict[str, Any]) -> str:
+def content_hash(values: dict[str, Any]) -> str:
     """业务列 → 规范 JSON → sha256。与 stable JSON encoding 同源口径(排序键 + 紧凑分隔 + ``default=str``)。
 
     仅用于顺手写入 ``content_hash`` 列(守卫/未来服务器侧增量), **不参与跳过判定**(判定走 :func:`is_noop`)。
@@ -77,7 +78,7 @@ _NON_BUSINESS_COMMON = set(META_COLS) | {"org_id", "source_file_hash", "import_b
 
 #: 个别表额外的「非业务列」(控制标志 / 身份引用 / 结构, 非内容)。**人只维护这份小而稳的排除集**;
 #: 其余列由 :func:`business_cols` 自动枚举。新列冒出 → CI 守卫(tests/test_row_hash_guard.py)报红让人分类。
-_NON_BUSINESS_PER_TABLE: Dict[str, frozenset] = {
+_NON_BUSINESS_PER_TABLE: dict[str, frozenset] = {
     # split_rows: 自动派生表(非标准镜像)。row_id=主键(key_cols); record_id/record_key/parent_row_id =
     # 「属于哪条流程/父行」的身份与结构; is_user_modified = 控制标志 —— 都非内容。
     "split_rows": frozenset({"record_id", "record_key", "parent_row_id", "is_user_modified"}),
@@ -129,7 +130,7 @@ _GATED_TABLES: frozenset = frozenset(
 #:   (c) **无本地写路径**: 表存在于 schema/MIRROR_ENTITIES 但本地无任何 INSERT/UPDATE/upsert(功能已去除,
 #:       仅 sync pull 落地)→ 本地零 churn、**无 upsert 调用点可接闸**, 永久留此(不是"待接", 是"无可接")。
 #: 高 churn 表(合同/明细/项目/供应商/工人/无流程成本)早已接闸, 故下列暂缓**不影响**当初的卡顿根治。
-GATE_DEFERRED: Dict[str, str] = {
+GATE_DEFERRED: dict[str, str] = {
     "cloud_rescue_requests": "(b)local rescue workflow; request/status rows are stateful and manually enqueued, not normal row upsert gate",
     "cloud_project_profile": "(a)服务层(editing+project_views 2 处写)手动 audit+enqueue, 多写点待统一接",
     "cloud_vendor_mapping": "(c)无本地写路径(映射逻辑已去除, 收款单位改取 per-flow recognized_vendor, 见 analysis_views._vendor_for_flow)→ 仅 sync pull 落地, 本地零 churn, 无 upsert 调用点可接闸",
@@ -179,7 +180,7 @@ def _norm_value(v: Any) -> str:
     return str(v)
 
 
-def row_hash(values: Dict[str, Any]) -> str:
+def row_hash(values: dict[str, Any]) -> str:
     """对**业务列字典** ``values``(调用方已投影到业务列)算 sha256 内容指纹 —— 哈希统一方案的核心。
 
     键排序 + ``\\x1f`` 分隔 + 每值 :func:`_norm_value` 规范化 → **各机同内容必同哈希**(确定性·跨机一致)。
@@ -292,7 +293,7 @@ def _val_eq(a: Any, b: Any) -> bool:
     return str(a) == str(b)
 
 
-def is_noop(existing: Optional[Any], resulting: Dict[str, Any]) -> bool:
+def is_noop(existing: Any | None, resulting: dict[str, Any]) -> bool:
     """库里现有行 ``existing``(sqlite Row / dict / None)与即将写入的业务列结果 ``resulting`` 是否**逐列相同**。
 
     - ``existing is None``(行不存在)→ 非 no-op(要插入)→ 返回 False。
@@ -319,7 +320,7 @@ def evaluate_upsert(
     table: str,
     where_sql: str,
     key_vals: Sequence[Any],
-    resulting: Dict[str, Any],
+    resulting: dict[str, Any],
 ) -> tuple[bool, str]:
     """读现有行, 判断这次 upsert 是否 no-op。返回 ``(可跳过?, 本次内容指纹)``。
 
@@ -354,7 +355,7 @@ def bulk_set_unchanged(
     table: str,
     org_id: str,
     key_col: str,
-    incoming_by_key: Dict[str, Dict[str, Any]],
+    incoming_by_key: dict[str, dict[str, Any]],
     content_cols: Sequence[str],
 ) -> bool:
     """整批替换闸(replace_projects/replace_vendors 用): 现有 **active** 行集合与传入集合是否**完全一致**。
@@ -371,7 +372,7 @@ def bulk_set_unchanged(
     if not GATED_UPSERT:
         return False
     cols_sql = ", ".join([key_col] + list(content_cols))
-    existing: Dict[str, Any] = {}
+    existing: dict[str, Any] = {}
     for r in conn.execute(
         f"SELECT {cols_sql} FROM {table} "  # noqa: S608 — 表/列名来自固定 DAO 调用方
         f"WHERE org_id=? AND COALESCE(is_deleted,0)=0",
@@ -389,8 +390,8 @@ def bulk_set_unchanged(
 
 
 def verify_content_hash(
-    db, *, repair: bool = True, tables: Optional[Sequence[str]] = None
-) -> Dict[str, int]:
+    db, *, repair: bool = True, tables: Sequence[str] | None = None
+) -> dict[str, int]:
     """H2 体检守卫: 逐镜像表逐行用 business_cols 投影重算 content_hash 与存的比, 不一致则(可选)修+计数+报警。
 
     让 content_hash "永不过期"可信(owner D3): 任何写路径漏更新哈希 / H1 旧口径残留 → 这里重算对账修正,

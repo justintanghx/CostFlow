@@ -8,8 +8,8 @@ field keys instead of inventing local names.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
-from typing import Dict, Iterable, List, Optional, Tuple
 
 
 @dataclass(frozen=True)
@@ -24,7 +24,7 @@ class FieldDefinition:
     label: str
     prefix: str
     source: str = ""
-    source_columns: Tuple[str, ...] = ()
+    source_columns: tuple[str, ...] = ()
     editable: bool = False
     audit: str = ""
     description: str = ""
@@ -33,7 +33,7 @@ class FieldDefinition:
 FLOW_COST_CODE = "flow_cost_code"
 SCOPE_COST_CODE = "scope_cost_code"
 
-FIELD_PREFIXES: Tuple[FieldPrefix, ...] = (
+FIELD_PREFIXES: tuple[FieldPrefix, ...] = (
     FieldPrefix("flow", "Source transaction or flow-level value"),
     FieldPrefix("source", "Raw source artifact or token metadata"),
     FieldPrefix("recognized", "System-recognized local SQL cache values"),
@@ -47,10 +47,10 @@ FIELD_PREFIXES: Tuple[FieldPrefix, ...] = (
     FieldPrefix("override", "User override of a formula/default"),
     FieldPrefix("audit", "Audit and conflict metadata"),
 )
-FIELD_PREFIX_BY_KEY: Dict[str, FieldPrefix] = {item.prefix: item for item in FIELD_PREFIXES}
+FIELD_PREFIX_BY_KEY: dict[str, FieldPrefix] = {item.prefix: item for item in FIELD_PREFIXES}
 
 
-FIELD_DEFINITIONS: Tuple[FieldDefinition, ...] = (
+FIELD_DEFINITIONS: tuple[FieldDefinition, ...] = (
     FieldDefinition(
         "record_key", "Source Record Key", "source", "flow_transactions", ("record_key",)
     ),
@@ -408,9 +408,9 @@ FIELD_DEFINITIONS: Tuple[FieldDefinition, ...] = (
     FieldDefinition("audit_created_at", "Audit Created At", "audit", "audit_log", ("created_at",)),
 )
 
-FIELD_CATALOG: Dict[str, FieldDefinition] = {field.key: field for field in FIELD_DEFINITIONS}
+FIELD_CATALOG: dict[str, FieldDefinition] = {field.key: field for field in FIELD_DEFINITIONS}
 
-LEGACY_GRID_FIELD_MAP: Dict[str, str] = {
+LEGACY_GRID_FIELD_MAP: dict[str, str] = {
     "cc_code": SCOPE_COST_CODE,
     "metric_cc_code": SCOPE_COST_CODE,
     "fee_cc_code": SCOPE_COST_CODE,
@@ -447,24 +447,24 @@ def get_field(key: str) -> FieldDefinition:
     return FIELD_CATALOG[key]
 
 
-def maybe_field(key: str) -> Optional[FieldDefinition]:
+def maybe_field(key: str) -> FieldDefinition | None:
     return FIELD_CATALOG.get(key)
 
 
-def fields_by_prefix(prefix: str) -> List[FieldDefinition]:
+def fields_by_prefix(prefix: str) -> list[FieldDefinition]:
     return [field for field in FIELD_DEFINITIONS if field.prefix == prefix]
 
 
-def physical_columns_for(field_key: str) -> Tuple[str, ...]:
+def physical_columns_for(field_key: str) -> tuple[str, ...]:
     return get_field(field_key).source_columns
 
 
-def standard_field_key_for_grid_key(grid_key: str) -> Optional[str]:
+def standard_field_key_for_grid_key(grid_key: str) -> str | None:
     return LEGACY_GRID_FIELD_MAP.get(grid_key)
 
 
-def validate_field_catalog(fields: Iterable[FieldDefinition] = FIELD_DEFINITIONS) -> List[str]:
-    errors: List[str] = []
+def validate_field_catalog(fields: Iterable[FieldDefinition] = FIELD_DEFINITIONS) -> list[str]:
+    errors: list[str] = []
     seen: set[str] = set()
     for field in fields:
         if field.key in seen:

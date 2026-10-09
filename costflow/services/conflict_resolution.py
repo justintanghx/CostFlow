@@ -3,18 +3,17 @@
 from __future__ import annotations
 
 import time
-from typing import Dict
 
 from ..db import ConflictLogDAO, SyncQueueDAO
 from ..master_data_sync import LOCAL_ORG_ID
 
 
-def _payload(conflict: Dict[str, object]) -> Dict[str, object]:
+def _payload(conflict: dict[str, object]) -> dict[str, object]:
     obj = conflict.get("payload") or {}
     return obj if isinstance(obj, dict) else {}
 
 
-def adopt_cloud(db, conflict: Dict[str, object], *, resolved_by: str) -> None:
+def adopt_cloud(db, conflict: dict[str, object], *, resolved_by: str) -> None:
     """Confirm the cloud-displayed value and close the conflict."""
     ConflictLogDAO(db).resolve(
         int(conflict["id"]),
@@ -23,7 +22,7 @@ def adopt_cloud(db, conflict: Dict[str, object], *, resolved_by: str) -> None:
     )
 
 
-def force_local_over_cloud(db, conflict: Dict[str, object], *, resolved_by: str) -> bool:
+def force_local_over_cloud(db, conflict: dict[str, object], *, resolved_by: str) -> bool:
     """Queue the saved local draft as an explicit overwrite of the current cloud row."""
     payload = _payload(conflict)
     etype = str(payload.get("entity_type") or conflict.get("entity_type") or "")
@@ -40,7 +39,7 @@ def force_local_over_cloud(db, conflict: Dict[str, object], *, resolved_by: str)
     return ok
 
 
-def _force_cell_state(db, conflict: Dict[str, object], payload: Dict[str, object]) -> bool:
+def _force_cell_state(db, conflict: dict[str, object], payload: dict[str, object]) -> bool:
     local_row = payload.get("local_row") if isinstance(payload.get("local_row"), dict) else None
     record_id = (local_row.get("record_id") if local_row else payload.get("record_id")) or str(
         conflict.get("entity_key") or ""
@@ -81,7 +80,7 @@ def _force_cell_state(db, conflict: Dict[str, object], payload: Dict[str, object
     return True
 
 
-def _force_mirror_row(db, etype: str, payload: Dict[str, object]) -> bool:
+def _force_mirror_row(db, etype: str, payload: dict[str, object]) -> bool:
     from .sync_engine import MIRROR_ENTITIES, SyncEngine
 
     mirror = MIRROR_ENTITIES.get(etype)
@@ -93,7 +92,7 @@ def _force_mirror_row(db, etype: str, payload: Dict[str, object]) -> bool:
     if any(v is None for v in keyvals):
         return False
     cols = {r["name"] for r in db.fetchall(f"PRAGMA table_info({mirror.table})")}
-    data: Dict[str, object] = {k: v for k, v in local_row.items() if k in cols}
+    data: dict[str, object] = {k: v for k, v in local_row.items() if k in cols}
     if "org_id" in cols:
         data["org_id"] = org_id
     if "updated_at" in cols:

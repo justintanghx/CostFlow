@@ -25,9 +25,9 @@ from __future__ import annotations
 import os
 import re
 import threading
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
-from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 import pandas as pd
 
@@ -96,7 +96,7 @@ class Project:
     project_id: str
     name: str
     door_number: str = ""  # leading numeric token in Name
-    street_tokens: List[str] = field(default_factory=list)
+    street_tokens: list[str] = field(default_factory=list)
     is_parent: bool = True  # False only when an explicit parent_id is stored
     parent_id: str | None = None  # explicit hidden parent UID for children
     project_number: str = ""  # display-only number; recognition uses name
@@ -114,7 +114,7 @@ class ProjectMatch:
     raw_match: Project | None = None  # same project before presentation
     method: str = ""  # exact_name / door / fuzzy / none
     score: float = 0.0
-    ambiguous: List[Project] = field(default_factory=list)
+    ambiguous: list[Project] = field(default_factory=list)
 
     @property
     def is_matched(self) -> bool:
@@ -129,7 +129,7 @@ class ProjectResolution:
     state: str = "unmatched"  # confirmed / suggested / unmatched / ambiguous / ignored
     method: str = ""
     score: float = 0.0
-    candidates: List[Project] = field(default_factory=list)
+    candidates: list[Project] = field(default_factory=list)
 
     @property
     def key(self) -> str:
@@ -174,7 +174,7 @@ def _leading_number(text: str) -> str:
     return m.group(1) if m else ""
 
 
-def _tokenize_address(text: str) -> List[str]:
+def _tokenize_address(text: str) -> list[str]:
     if not text:
         return []
     tokens = re.split(r"[\s,，\.;/\\\-_#]+", text.lower())
@@ -186,7 +186,7 @@ def _normalize_token(tok: str) -> str:
     return _STREET_SUFFIX_MAP.get(tok, tok)
 
 
-def _address_tokens(text: str) -> List[str]:
+def _address_tokens(text: str) -> list[str]:
     """Split an address string into normalized tokens."""
     if not text:
         return []
@@ -226,7 +226,7 @@ def normalize_address_core(text: str) -> str:
         "materials",
         "fee",
     }
-    core: List[str] = []
+    core: list[str] = []
     for tok in tokens:
         if tok in stop_tokens:
             break
@@ -236,7 +236,7 @@ def normalize_address_core(text: str) -> str:
     return " ".join(core).strip()
 
 
-def expanded_address_cores(text: str) -> List[str]:
+def expanded_address_cores(text: str) -> list[str]:
     """Return canonical address cores plus split-door variants.
 
     Project parent names sometimes combine multiple lots/doors in one label,
@@ -247,7 +247,7 @@ def expanded_address_cores(text: str) -> List[str]:
     core = normalize_address_core(text)
     if not core:
         return []
-    out: List[str] = [core]
+    out: list[str] = [core]
     tokens = core.split()
     if len(tokens) < 3:
         return out
@@ -288,7 +288,7 @@ def _doors_compatible(a: str, b: str) -> bool:
     return True
 
 
-def _doors_compatible_multi(input_str: str, project: "Project") -> bool:
+def _doors_compatible_multi(input_str: str, project: Project) -> bool:
     """★Owner 2026-06-24 铁律(项目名称识别·门牌号严格匹配): 多门牌号项目版门牌号闸。
 
     ``input`` 的门牌号必须**等于**项目所有 expanded address cores 提取出的门牌号集合中的**任一**;
@@ -318,19 +318,19 @@ class ProjectIndex:
         *,
         legacy_fuzzy_identity_labels: bool = False,
     ):
-        self.all: List[Project] = list(projects)
+        self.all: list[Project] = list(projects)
         self.legacy_fuzzy_identity_labels = bool(legacy_fuzzy_identity_labels)
-        self.by_id: Dict[str, Project] = {p.project_id.upper(): p for p in self.all if p.project_id}
-        self.by_number: Dict[str, Project] = {
+        self.by_id: dict[str, Project] = {p.project_id.upper(): p for p in self.all if p.project_id}
+        self.by_number: dict[str, Project] = {
             p.project_number.upper(): p for p in self.all if p.project_number
         }
-        self.by_name_lower: Dict[str, Project] = {p.name.lower(): p for p in self.all if p.name}
-        self.by_name_lower_all: Dict[str, List[Project]] = {}
+        self.by_name_lower: dict[str, Project] = {p.name.lower(): p for p in self.all if p.name}
+        self.by_name_lower_all: dict[str, list[Project]] = {}
         for project in self.all:
             if project.name:
                 self.by_name_lower_all.setdefault(project.name.lower(), []).append(project)
         # Door-number -> every project name sharing that leading number.
-        self.by_door: Dict[str, List[Project]] = {}
+        self.by_door: dict[str, list[Project]] = {}
         for p in self.all:
             doors = {
                 _door_number(core) for core in expanded_address_cores(p.name) if _door_number(core)
@@ -341,29 +341,29 @@ class ProjectIndex:
                 self.by_door.setdefault(door, []).append(p)
         # Explicit hierarchy is presentation metadata only.  It may never
         # rewrite the project selected by name recognition.
-        self.child_to_parent: Dict[str, Project] = {}
+        self.child_to_parent: dict[str, Project] = {}
         for p in self.all:
             if p.parent_id and p.parent_id.upper() in self.by_id:
                 self.child_to_parent[p.project_id.upper()] = self.by_id[p.parent_id.upper()]
         # Cache the fuzzy choice list once (full label + normalized street core).
-        self._fuzzy_choices: List[Tuple[str, Project]] = [
+        self._fuzzy_choices: list[tuple[str, Project]] = [
             (p.name.lower(), p)
             for p in self.all
             if p.name
         ]
         self._fuzzy_choice_labels = [choice for choice, _project in self._fuzzy_choices]
-        self._norm_core_choices: List[Tuple[str, Project]] = [
+        self._norm_core_choices: list[tuple[str, Project]] = [
             (core, p) for p in self.all if p.name for core in expanded_address_cores(p.name)
         ]
         self._norm_core_choice_labels = [choice for choice, _project in self._norm_core_choices]
-        self._prefix_core_choices: List[Tuple[str, Project]] = [
+        self._prefix_core_choices: list[tuple[str, Project]] = [
             (address_prefix_core(core), p)
             for core, p in self._norm_core_choices
             if address_prefix_core(core)
         ]
         # 修#13: 按门牌号预分桶(只在构建时一次), 供 _normalized_core_hits 收窄扫描范围。
-        self._norm_core_by_door: Dict[str, List[Tuple[str, Project]]] = {}
-        self._norm_core_doorless: List[Tuple[str, Project]] = []
+        self._norm_core_by_door: dict[str, list[tuple[str, Project]]] = {}
+        self._norm_core_doorless: list[tuple[str, Project]] = []
         for _core, _p in self._norm_core_choices:
             _d = _door_number(_core)
             if _d:
@@ -452,12 +452,12 @@ class ProjectIndex:
 
         return ProjectMatch(token=token, matched=None, method="none")
 
-    def _normalized_core_hits(self, token: str) -> List[Project]:
+    def _normalized_core_hits(self, token: str) -> list[Project]:
         core = normalize_address_core(token)
         if not core:
             return []
-        hits: List[Project] = []
-        seen: Set[str] = set()
+        hits: list[Project] = []
+        seen: set[str] = set()
         # 修#13: token 有门牌号 d → 只需扫「同门牌号桶 + 无门牌号桶」(其余候选必被 _doors_compatible 丢);
         # token 无门牌号 → _doors_compatible 对所有候选放行, 必须扫全量。循环体内 _doors_compatible 保留
         # (桶已保证兼容, 冗余但零风险)。fuzzy 兜底仍用全量 _norm_core_choices(不变)。
@@ -498,12 +498,12 @@ class ProjectIndex:
             ]
         return []
 
-    def _prefix_core_hits(self, token: str) -> List[Project]:
+    def _prefix_core_hits(self, token: str) -> list[Project]:
         prefix = address_prefix_core(token)
         if not prefix:
             return []
-        hits: List[Project] = []
-        seen: Set[str] = set()
+        hits: list[Project] = []
+        seen: set[str] = set()
         for candidate_prefix, project in self._prefix_core_choices:
             if not candidate_prefix or candidate_prefix != prefix:
                 continue
@@ -517,7 +517,7 @@ class ProjectIndex:
         self,
         token: str,
         threshold: float = 75.0,
-        choices: Optional[Sequence[Tuple[str, Project]]] = None,
+        choices: Sequence[tuple[str, Project]] | None = None,
     ) -> tuple[list[Project], float] | None:
         pool = choices or self._fuzzy_choices
         if not pool:
@@ -577,18 +577,18 @@ class ProjectIndex:
         )
 
     # ---- multi-token (pipe-delimited) ----------------------------------
-    def resolve(self, addr_text: str) -> List[ProjectMatch]:
+    def resolve(self, addr_text: str) -> list[ProjectMatch]:
         tokens = [t.strip() for t in (addr_text or "").split("|") if t.strip()]
         return [self.resolve_one(t) for t in tokens]
 
     # ---- conveniences for the UI --------------------------------------
-    def dropdown_options(self) -> List[str]:
+    def dropdown_options(self) -> list[str]:
         """Strings shown in the project filter dropdown."""
         return [p.display for p in self.all if p.is_parent]
 
-    def parent_projects(self) -> List[Project]:
-        seen: Set[str] = set()
-        out: List[Project] = []
+    def parent_projects(self) -> list[Project]:
+        seen: set[str] = set()
+        out: list[Project] = []
         for p in self.all:
             if not p.is_parent:
                 continue
@@ -610,10 +610,10 @@ class ProjectResolver:
 
     def __init__(
         self,
-        index: Optional[ProjectIndex],
+        index: ProjectIndex | None,
         *,
-        aliases: Optional[Dict[str, str]] = None,
-        ignores: Optional[Iterable[str]] = None,
+        aliases: dict[str, str] | None = None,
+        ignores: Iterable[str] | None = None,
     ):
         self.index = index or ProjectIndex([])
         self.aliases = {
@@ -621,7 +621,7 @@ class ProjectResolver:
             for k, v in (aliases or {}).items()
         }
         self.ignores = {str(v or "").strip().casefold() for v in (ignores or [])}
-        self._cache: Dict[str, ProjectResolution] = {}
+        self._cache: dict[str, ProjectResolution] = {}
 
     def resolve_token(self, token: str) -> ProjectResolution:
         raw = str(token or "").strip()
@@ -661,7 +661,7 @@ class ProjectResolver:
         self._cache[cache_key] = res
         return res
 
-    def resolve_text(self, text: str) -> List[ProjectResolution]:
+    def resolve_text(self, text: str) -> list[ProjectResolution]:
         tokens = [t.strip() for t in (text or "").split("|") if t.strip()]
         return [self.resolve_token(t) for t in tokens]
 
@@ -713,7 +713,7 @@ class SplitProjectRecognition:
 
 
 def recognize_split_project(
-    resolver: "ProjectResolver", project_name: str
+    resolver: ProjectResolver, project_name: str
 ) -> SplitProjectRecognition:
     """Recognize a 二级行's already-split project name against the master Project
     list.
@@ -818,17 +818,17 @@ def _vendor_profile(name: str) -> dict:
 
 class VendorIndex:
     def __init__(self, vendors: Sequence[Vendor]):
-        self.all: List[Vendor] = list(vendors)
-        self.by_id: Dict[str, Vendor] = {v.vendor_id.upper(): v for v in self.all if v.vendor_id}
-        self.by_number: Dict[str, Vendor] = {
+        self.all: list[Vendor] = list(vendors)
+        self.by_id: dict[str, Vendor] = {v.vendor_id.upper(): v for v in self.all if v.vendor_id}
+        self.by_number: dict[str, Vendor] = {
             v.vendor_number.upper(): v for v in self.all if v.vendor_number
         }
-        self.by_name_lower: Dict[str, Vendor] = {v.name.casefold(): v for v in self.all if v.name}
+        self.by_name_lower: dict[str, Vendor] = {v.name.casefold(): v for v in self.all if v.name}
         self._name_candidates: dict[str, dict[str, Vendor]] = {}
         for vendor in self.all:
             if vendor.name:
                 self._name_candidates.setdefault(vendor.name.casefold(), {})[vendor.vendor_id] = vendor
-        self._profiles: List[Tuple[dict, Vendor]] = [
+        self._profiles: list[tuple[dict, Vendor]] = [
             (_vendor_profile(v.name), v) for v in self.all if v.name
         ]
 
@@ -850,7 +850,7 @@ class VendorIndex:
         if len(substring_hits) == 1:
             return self._wrap(raw, substring_hits[0], "contains", 0.92, "confirmed")
         profile = _vendor_profile(raw)
-        scored: List[Tuple[float, Vendor, str]] = []
+        scored: list[tuple[float, Vendor, str]] = []
         for vendor_profile, vendor in self._profiles:
             score, method = self._profile_score(profile, vendor_profile)
             if score >= 0.86:
@@ -867,7 +867,7 @@ class VendorIndex:
         return self._wrap(raw, vendor, method, score, state)
 
     @staticmethod
-    def _profile_score(a: dict, b: dict) -> Tuple[float, str]:
+    def _profile_score(a: dict, b: dict) -> tuple[float, str]:
         if a.get("key") and a["key"] == b.get("key"):
             return 1.0, "normalized"
         if a.get("key") and b.get("acronym") and a["key"] == b["acronym"]:
@@ -930,12 +930,12 @@ DEFAULT_FUZZY_BLOCK_TOKENS = frozenset({"supereva", "geoengineering"})
 # **不可变** → 跨线程读安全; ② 写同键幂等(GIL 下 dict 赋值原子) → 跨线程写安全; ③ 指纹覆盖全部
 # 解析输入(resolve_one 只用 by_id/by_name_lower/_vendor_profile(name), 都源自 vendors) → 绝不串内容。
 # 守卫测试(test_resolver_shared_memo)钉死"memo 命中结果 == 全新实例结果"。
-_VENDOR_RESOLVE_MEMO: "Dict[str, Dict[str, VendorResolution]]" = {}
-_VENDOR_RESOLVE_MEMO_ORDER: "List[str]" = []
+_VENDOR_RESOLVE_MEMO: dict[str, dict[str, VendorResolution]] = {}
+_VENDOR_RESOLVE_MEMO_ORDER: list[str] = []
 _RESOLVE_MEMO_MAX = 4  # 同时只留最近几套主数据的 memo(换主数据/别名即换指纹, 旧的淘汰)
 
 
-def _shared_vendor_resolve_memo(index, aliases, fuzzy_block_tokens) -> "Dict[str, VendorResolution]":
+def _shared_vendor_resolve_memo(index, aliases, fuzzy_block_tokens) -> dict[str, VendorResolution]:
     """按 (供应商 id+名, 别名, 模糊排除 token) 内容指纹返回进程级共享 resolve memo。指纹算不出 → 退回
     独立空 dict(行为同旧, 不共享但不出错)。"""
     try:
@@ -974,10 +974,10 @@ def _shared_vendor_resolve_memo(index, aliases, fuzzy_block_tokens) -> "Dict[str
 class VendorResolver:
     def __init__(
         self,
-        index: Optional[VendorIndex],
+        index: VendorIndex | None,
         *,
-        aliases: Optional[Dict[str, str]] = None,
-        fuzzy_block_tokens: Optional[set] = None,
+        aliases: dict[str, str] | None = None,
+        fuzzy_block_tokens: set | None = None,
     ):
         self.index = index or VendorIndex([])
         self.aliases = {
@@ -991,7 +991,7 @@ class VendorResolver:
             if str(t or "").strip()
         }
         # 按内容指纹共享 memo(见上): 同主数据的"每次新建冷解析器"复用已算结果 → 去掉冷模糊重算。
-        self._cache: Dict[str, VendorResolution] = _shared_vendor_resolve_memo(
+        self._cache: dict[str, VendorResolution] = _shared_vendor_resolve_memo(
             self.index, self.aliases, self.fuzzy_block_tokens
         )
 
@@ -1024,7 +1024,7 @@ class VendorResolver:
 # ---------------------------------------------------------------------------
 
 
-def _resolve_column(df: pd.DataFrame, candidates: Sequence[str]) -> Optional[str]:
+def _resolve_column(df: pd.DataFrame, candidates: Sequence[str]) -> str | None:
     cmap = {str(c).strip().casefold(): c for c in df.columns}
     for cand in candidates:
         if cand.casefold() in cmap:
@@ -1032,7 +1032,7 @@ def _resolve_column(df: pd.DataFrame, candidates: Sequence[str]) -> Optional[str
     return None
 
 
-def _project_workbook_path(excel_path: str, script_dir: Optional[str] = None) -> str:
+def _project_workbook_path(excel_path: str, script_dir: str | None = None) -> str:
     """Prefer the shared Master Data workbook for Project definitions."""
     candidates = []
     if script_dir:
@@ -1049,9 +1049,9 @@ def _project_workbook_path(excel_path: str, script_dir: Optional[str] = None) ->
 def make_project(
     project_id: str,
     name: str,
-    parent_id: Optional[str] = None,
+    parent_id: str | None = None,
     *,
-    project_number: Optional[str] = None,
+    project_number: str | None = None,
 ) -> Project:
     """Build a ``Project`` from a raw id + name (deriving door_number / street
     tokens / explicit parent-child metadata).
@@ -1079,14 +1079,14 @@ def make_project(
     )
 
 
-def make_vendor(vendor_id: str, name: str, *, vendor_number: Optional[str] = None) -> Vendor:
+def make_vendor(vendor_id: str, name: str, *, vendor_number: str | None = None) -> Vendor:
     """Build a ``Vendor`` from a raw id + name (shared by xlsx and DB loaders)."""
     vid = str(vendor_id or "").strip()
     number = str(vid if vendor_number is None else vendor_number or "").strip()
     return Vendor(vendor_id=vid, name=str(name or "").strip(), vendor_number=number)
 
 
-def load_projects(excel_path: str, script_dir: Optional[str] = None) -> ProjectIndex:
+def load_projects(excel_path: str, script_dir: str | None = None) -> ProjectIndex:
     """Read project names and display numbers from the Project sheet.
 
     Excel project numbers are business metadata, not hidden entity identifiers.
@@ -1122,7 +1122,7 @@ def load_projects(excel_path: str, script_dir: Optional[str] = None) -> ProjectI
     if col_name is None:
         return ProjectIndex([])
 
-    projects: List[Project] = []
+    projects: list[Project] = []
     for _, row in df.iterrows():
         raw_number = row.get(col_number, "") if col_number is not None else ""
         raw_name = row.get(col_name, "")
@@ -1135,7 +1135,7 @@ def load_projects(excel_path: str, script_dir: Optional[str] = None) -> ProjectI
     return ProjectIndex(projects)
 
 
-def load_vendors(excel_path: str, script_dir: Optional[str] = None) -> VendorIndex:
+def load_vendors(excel_path: str, script_dir: str | None = None) -> VendorIndex:
     """Read the Vendor sheet from Master Data."""
     source_path = _project_workbook_path(excel_path, script_dir)
     if not os.path.isfile(source_path):
@@ -1171,7 +1171,7 @@ def load_vendors(excel_path: str, script_dir: Optional[str] = None) -> VendorInd
     )
     if col_id is None and col_name is None:
         return VendorIndex([])
-    vendors: List[Vendor] = []
+    vendors: list[Vendor] = []
     seen = set()
     for _, row in df.iterrows():
         vendor_id = str(row.get(col_id, "") or "").strip() if col_id is not None else ""
@@ -1194,7 +1194,7 @@ def load_vendors(excel_path: str, script_dir: Optional[str] = None) -> VendorInd
 def resolve_record_addresses(
     addr_text: str,
     index: ProjectIndex,
-) -> Tuple[List[ProjectMatch], List[str]]:
+) -> tuple[list[ProjectMatch], list[str]]:
     """Resolve a multi-token address field. Returns ``(matches, unmatched_tokens)``.
 
     ``unmatched_tokens`` keeps any token that didn't find a unique match;

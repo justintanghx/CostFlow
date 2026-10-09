@@ -18,11 +18,9 @@ from __future__ import annotations
 
 import os
 import re
-from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Tuple
+from dataclasses import dataclass
 
 import pandas as pd
-
 
 SCOPE_FILENAME = "Explanation of Scope 中英文.xlsx"
 
@@ -87,17 +85,17 @@ def classify_level(code: str) -> int:
 
 
 class CostCodeIndex:
-    def __init__(self, entries: List[CostCodeEntry]):
-        self.ordered: List[CostCodeEntry] = entries
-        self.by_code: Dict[str, CostCodeEntry] = {}
-        self.by_combined: Dict[str, CostCodeEntry] = {}
+    def __init__(self, entries: list[CostCodeEntry]):
+        self.ordered: list[CostCodeEntry] = entries
+        self.by_code: dict[str, CostCodeEntry] = {}
+        self.by_combined: dict[str, CostCodeEntry] = {}
         for e in entries:
             if e.code:
                 self.by_code[e.code] = e
                 self.by_combined[e.combined] = e
 
     # ---- lookups ---------------------------------------------------------
-    def get(self, code_or_combined: str) -> Optional[CostCodeEntry]:
+    def get(self, code_or_combined: str) -> CostCodeEntry | None:
         if not code_or_combined:
             return None
         key = code_or_combined.strip()
@@ -111,17 +109,17 @@ class CostCodeIndex:
             return self.by_code[m.group(1)]
         return None
 
-    def explain(self, code_or_combined: str) -> Tuple[str, str]:
+    def explain(self, code_or_combined: str) -> tuple[str, str]:
         """Return (English, Chinese) explanation for the popup."""
         entry = self.get(code_or_combined)
         if not entry:
             return ("", "")
         return (entry.scope_en, entry.scope_zh)
 
-    def dropdown_options(self) -> List[str]:
+    def dropdown_options(self) -> list[str]:
         return [e.combined for e in self.ordered if e.code]
 
-    def level_palette(self, code_or_combined: str) -> Tuple[str, str]:
+    def level_palette(self, code_or_combined: str) -> tuple[str, str]:
         """Return (text_color, background_color) for the cell."""
         entry = self.get(code_or_combined)
         if not entry:
@@ -133,7 +131,7 @@ class CostCodeIndex:
 # Loading
 # ---------------------------------------------------------------------------
 
-def _resolve_column(df: pd.DataFrame, candidates: List[str]) -> Optional[str]:
+def _resolve_column(df: pd.DataFrame, candidates: list[str]) -> str | None:
     cols = {c.strip().casefold(): c for c in df.columns}
     for cand in candidates:
         if cand.strip().casefold() in cols:
@@ -191,7 +189,7 @@ def load_cost_codes(folder_or_path: str) -> CostCodeIndex:
         s = str(v).strip()
         return "" if s.lower() in {"nan", "none"} else s
 
-    entries: List[CostCodeEntry] = []
+    entries: list[CostCodeEntry] = []
     for i, row in df.iterrows():
         d = row.to_dict()
         code = _val(d, col_code)
@@ -238,7 +236,7 @@ def load_cost_codes_from_db(db, org_id: str = "local") -> CostCodeIndex:
         )
     except Exception:
         return CostCodeIndex([])
-    entries: List[CostCodeEntry] = []
+    entries: list[CostCodeEntry] = []
     for i, r in enumerate(rows):
         code = str(r["code"] or "").strip()
         if not code:

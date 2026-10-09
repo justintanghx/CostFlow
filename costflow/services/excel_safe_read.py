@@ -15,7 +15,7 @@ from __future__ import annotations
 import io
 import re
 import zipfile
-from typing import Any, Optional
+from typing import Any
 
 _STYLES_ARC = "xl/styles.xml"
 # openpyxl 接受的合法 aRGB(见 styles/colors.py:46): 6 或 8 位十六进制。
@@ -39,7 +39,7 @@ def _coerce_argb(value: str) -> str:
 _RGB_ATTR_RE = re.compile(r'rgb="([^"]*)"')
 
 
-def _repair_styles_bytes(raw: bytes) -> Optional[bytes]:
+def _repair_styles_bytes(raw: bytes) -> bytes | None:
     """修 ``styles.xml`` 里 openpyxl 严格校验会拒的颜色值。无可修复返回 None。
 
     lxml 可用时优先用它(顺带 ``recover`` 真正畸形的 XML); 没装 lxml(CI / 打包件常如此)则退回
@@ -51,7 +51,7 @@ def _repair_styles_bytes(raw: bytes) -> Optional[bytes]:
     return _repair_styles_with_regex(raw)
 
 
-def _repair_styles_with_lxml(raw: bytes) -> Optional[bytes]:
+def _repair_styles_with_lxml(raw: bytes) -> bytes | None:
     """lxml 路径(可 recover 畸形 XML)。lxml 不可用 / 无需修复 → 返回 None。"""
     try:
         from lxml import etree
@@ -71,7 +71,7 @@ def _repair_styles_with_lxml(raw: bytes) -> Optional[bytes]:
     return etree.tostring(root, xml_declaration=True, encoding="UTF-8", standalone=True)
 
 
-def _repair_styles_with_regex(raw: bytes) -> Optional[bytes]:
+def _repair_styles_with_regex(raw: bytes) -> bytes | None:
     """无 lxml 时的兜底: 直接在字节上把非法 ``rgb="..."`` 属性值规整成合法 aRGB。无可修复返回 None。"""
     try:
         text = raw.decode("utf-8")
@@ -79,7 +79,7 @@ def _repair_styles_with_regex(raw: bytes) -> Optional[bytes]:
         return None
     changed = False
 
-    def _sub(m: "re.Match[str]") -> str:
+    def _sub(m: re.Match[str]) -> str:
         nonlocal changed
         val = m.group(1)
         if _ARGB_RE.match(val) is None:
@@ -93,7 +93,7 @@ def _repair_styles_with_regex(raw: bytes) -> Optional[bytes]:
     return new.encode("utf-8")
 
 
-def _repair_xlsx(path: str) -> Optional[io.BytesIO]:
+def _repair_xlsx(path: str) -> io.BytesIO | None:
     """复制整个 xlsx 到内存, 只把 ``styles.xml`` 换成修好的版本, 其余原样。失败返回 None。"""
     try:
         with zipfile.ZipFile(path, "r") as zin:

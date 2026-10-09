@@ -6,7 +6,7 @@ adjustment_log 表已在每次单元格编辑时记录 old→new + 用户 + 时�
 
 from __future__ import annotations
 
-from typing import Sequence
+from collections.abc import Sequence
 
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (

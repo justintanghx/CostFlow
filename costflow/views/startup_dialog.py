@@ -7,8 +7,8 @@ checkbox offers to also pull the latest cloud-synced cells.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import datetime
-from typing import Callable, Dict, List, Optional
 
 from PyQt6.QtWidgets import (
     QCheckBox,
@@ -39,8 +39,8 @@ class StartupDialog(QDialog):
         parent=None,
         *,
         cloud_enabled: bool = False,
-        source_meta: Optional[Dict] = None,
-        on_import: Optional[Callable[[str], bool]] = None,
+        source_meta: dict | None = None,
+        on_import: Callable[[str], bool] | None = None,
     ):
         super().__init__(parent)
 
@@ -52,7 +52,7 @@ class StartupDialog(QDialog):
         layout.addWidget(QLabel(_ui_t("ui.chrome.update_these_databases_multi_select")))
 
         self.checks = {}
-        self._status_labels: Dict[str, QLabel] = {}
+        self._status_labels: dict[str, QLabel] = {}
         for key, label in REFRESH_KEYS:
             cb = QCheckBox(label, self)
             self.checks[key] = cb
@@ -120,7 +120,7 @@ class StartupDialog(QDialog):
             if cb is not None:
                 cb.setChecked(False)
 
-    def selected(self) -> List[str]:
+    def selected(self) -> list[str]:
         return [k for k, cb in self.checks.items() if cb.isChecked()]
 
     def pull_cloud(self) -> bool:

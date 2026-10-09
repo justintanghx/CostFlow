@@ -48,10 +48,9 @@ def main(argv):
     from costflow.cost_code import load_cost_codes_from_db
     from costflow.db import ContractLedgerDAO, Database
     from costflow.master_data_sync import load_projects_from_db
-    from costflow.project_map import ProjectResolver, recognize_split_project
+    from costflow.project_map import ProjectResolver
     from costflow.services.budget_recognition import (
         recognize_contract_leaf_code,
-        recognize_contract_scope,
     )
 
     db = Database(dst)

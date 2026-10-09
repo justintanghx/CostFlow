@@ -9,8 +9,6 @@
 
 from __future__ import annotations
 
-from typing import Dict, List, Optional
-
 from PyQt6.QtWidgets import (
     QCheckBox,
     QDialog,
@@ -37,7 +35,7 @@ from .grid_columns import (
 
 def _column_options(mode: ViewMode):
     """该视图可配置列: [(key, 中文标签)], 按显示顺序。COST_CODE 用版面顺序, 其它用 visible_columns。"""
-    out: List[tuple] = []
+    out: list[tuple] = []
     seen = set()
     if mode == ViewMode.COST_CODE:
         for _sid, keys in COST_CODE_LAYOUT:
@@ -59,15 +57,15 @@ class CostCodeColumnLevelDialog(QDialog):
 
     def __init__(
         self,
-        custom: Optional[Dict[int, List[str]]] = None,
+        custom: dict[int, list[str]] | None = None,
         parent=None,
         mode: ViewMode = ViewMode.COST_CODE,
         *,
-        options: Optional[List[tuple]] = None,
-        mandatory: Optional[List[str]] = None,
-        defaults: Optional[Dict[int, List[str]]] = None,
+        options: list[tuple] | None = None,
+        mandatory: list[str] | None = None,
+        defaults: dict[int, list[str]] | None = None,
         levels: tuple = (1, 2, 3),
-        title: Optional[str] = None,
+        title: str | None = None,
     ):
         super().__init__(parent)
         # 条1: 可传 options/levels 复用于项目预算等「动态列」表(默认仍按 ViewMode 取主网格列)。
@@ -79,7 +77,7 @@ class CostCodeColumnLevelDialog(QDialog):
             set(mandatory) if mandatory is not None else set(COLUMN_LEVEL_MANDATORY_BY_MODE.get(mode, ()))
         )
         self._levels = tuple(levels)
-        self._checks: Dict[int, Dict[str, QCheckBox]] = {lv: {} for lv in self._levels}
+        self._checks: dict[int, dict[str, QCheckBox]] = {lv: {} for lv in self._levels}
 
         # 当前生效列集(自定义覆盖出厂默认)。
         sets = dict(defaults if defaults is not None else COLUMN_LEVELS_BY_MODE.get(mode, {}))
@@ -125,10 +123,10 @@ class CostCodeColumnLevelDialog(QDialog):
         btns.rejected.connect(self.reject)
         root.addWidget(btns)
 
-    def result_sets(self) -> Dict[int, List[str]]:
+    def result_sets(self) -> dict[int, list[str]]:
         """返回每级勾选的列 key(按显示顺序), 恒含身份列。"""
         order = [k for k, _ in self._options]
-        out: Dict[int, List[str]] = {}
+        out: dict[int, list[str]] = {}
         for lv in self._levels:
             chosen = {k for k, cb in self._checks[lv].items() if cb.isChecked()}
             chosen |= self._mandatory

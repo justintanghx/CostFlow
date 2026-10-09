@@ -16,8 +16,8 @@ from __future__ import annotations
 
 import os
 from collections import defaultdict
+from collections.abc import Sequence
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Sequence, Set, Tuple
 
 # 修#8.5 (卡顿·2026-06-24): _contract_dict 原 `splits: list(c.lines)` 每命中 leaf 都拷贝一份 list
 # (40k leaves × ~30 splits = 1.2M list-copy ops)。c.lines 是 List[Tuple] 不可变元组, 全部
@@ -74,29 +74,29 @@ class LedgerContract:
     signed_date: str = ""
     contract_method: str = ""  # contracting_method 承包方式(Task#45 owner: 科目视角合同范围列显示)
     award_status: str = ""  # 投标状态(owner 2026-06-20 承诺口径: 仅「已中标」计已发生)
-    lines: List[Tuple[str, float]] = field(default_factory=list)  # (裸 scope_cost_code, split_amount)
+    lines: list[tuple[str, float]] = field(default_factory=list)  # (裸 scope_cost_code, split_amount)
 
-    def codes(self) -> Set[str]:
+    def codes(self) -> set[str]:
         return {str(c).strip() for c, _ in self.lines if str(c).strip()}
 
 
 @dataclass
 class ContractMatchResult:
-    contracts_by_row: Dict[str, dict]
-    incurred_by_code: Dict[str, float]
-    uncontracted_by_code: Dict[str, float]
-    contract_names_by_code: Dict[str, List[str]]
-    ambiguous_row_ids: Set[str]
+    contracts_by_row: dict[str, dict]
+    incurred_by_code: dict[str, float]
+    uncontracted_by_code: dict[str, float]
+    contract_names_by_code: dict[str, list[str]]
+    ambiguous_row_ids: set[str]
     # 第二验收批·本批5: 同一聚合再按「项目」分桶, 供科目视角按当前在册项目 scoped 取合同范围/
     # 合同金额, 避免全局聚合把别项目的合同(如 560 没有的 SWPPP)算进来 + 金额离谱。
     # key=(归一化项目, 裸 Cost Code)。项目取合同台账 project_id 文本(控制层已规范成主数据项目名)。
-    incurred_by_project_code: Dict[Tuple[str, str], float] = field(default_factory=dict)
-    names_by_project_code: Dict[Tuple[str, str], List[str]] = field(default_factory=dict)
+    incurred_by_project_code: dict[tuple[str, str], float] = field(default_factory=dict)
+    names_by_project_code: dict[tuple[str, str], list[str]] = field(default_factory=dict)
     # ★Owner 2026-06-24 科目视角合同范围列 metadata 补漏: names_by_project_code 只存 name, 无 vendor/
     # method/total_amount, 致 _g_contract_names 走 Branch B(无流程合同) 时 metadata 全空。这里加一份
     # 同 key 下的**完整合同 dict 列表**(_contract_dict 形状), 供 presenter Branch B 走与 Branch A 同款
     # formatter。一个 contract_id 在同一 (proj, code) 只入一次。
-    dicts_by_project_code: Dict[Tuple[str, str], List[dict]] = field(default_factory=dict)
+    dicts_by_project_code: dict[tuple[str, str], list[dict]] = field(default_factory=dict)
 
 
 def _contract_dict(c: LedgerContract, code: str = "", amount_override=None) -> dict:
@@ -129,7 +129,7 @@ def _contract_dict(c: LedgerContract, code: str = "", amount_override=None) -> d
     }
 
 
-def _hier_match(contract_codes: Set[str], leaf_code: str):
+def _hier_match(contract_codes: set[str], leaf_code: str):
     """本批6: 叶子码 → 覆盖它的最具体合同码。返回 (level, matched_code) 或 None。
 
     合同台账常把范围记在 section 级码(06-11-0000), 而流程叶子识别到叶子码(06-11-0010);
@@ -154,7 +154,7 @@ def _hier_match(contract_codes: Set[str], leaf_code: str):
 def match_contracts(
     leaves: Sequence[LeafKey],
     contracts: Sequence[LedgerContract],
-    overrides: Optional[Dict[str, List[str]]] = None,
+    overrides: dict[str, list[str]] | None = None,
 ) -> ContractMatchResult:
     overrides = overrides or {}
     # 索引按 (合同号, 归一项目): 一个合同跨多项目时 load_ledger_contracts 拆成多份(同 contract_id 不同
@@ -164,13 +164,13 @@ def match_contracts(
     # 预计算: 每合同的码集 + 按(归一化项目,归一化供应商)建索引。避免对每条叶子线性扫描全部
     # 合同(O(叶子×合同)) —— 大台账(数千合同)× 数万叶子下那正是 owner 报障「切换/刷新卡 73 秒」
     # 的根因(每条叶子都重算 _norm 两次 + 重建 c.codes() 集)。索引后每条叶子≈O(候选数)。
-    codes_by_key: Dict[Tuple[str, str], Set[str]] = {
+    codes_by_key: dict[tuple[str, str], set[str]] = {
         (c.contract_id, _norm(c.project)): c.codes() for c in contracts
     }
     # 本批6: 改为按「项目」索引(供应商不再是命中前提, 只在同项目同码多合同时做区分)。owner:
     # 归属合同应「据合同台账拆分 cost code 自动填」——台账某项目某码有合同, 该项目该码(含其叶子)
     # 的流程就归属它; 供应商识别不全不该让归属落空(真实库 560: 必带供应商→仅 4 命中, 放宽→57)。
-    by_project: Dict[str, List[LedgerContract]] = defaultdict(list)
+    by_project: dict[str, list[LedgerContract]] = defaultdict(list)
     normalized_vendor_by_key: dict[tuple[str, str], str] = {}
     for c in contracts:
         project = _norm(c.project)
@@ -178,15 +178,15 @@ def match_contracts(
         normalized_vendor_by_key[(c.contract_id, project)] = _vendor_norm(c.vendor)
 
     # 已签订金额 + 各码合同名: 纯台账聚合, 与流程匹配无关。
-    incurred_by_code: Dict[str, float] = defaultdict(float)
-    contract_names_by_code: Dict[str, List[str]] = defaultdict(list)
+    incurred_by_code: dict[str, float] = defaultdict(float)
+    contract_names_by_code: dict[str, list[str]] = defaultdict(list)
     # 本批5: 同一聚合按项目分桶。
-    incurred_by_project_code: Dict[Tuple[str, str], float] = defaultdict(float)
-    names_by_project_code: Dict[Tuple[str, str], List[str]] = defaultdict(list)
+    incurred_by_project_code: dict[tuple[str, str], float] = defaultdict(float)
+    names_by_project_code: dict[tuple[str, str], list[str]] = defaultdict(list)
     # ★Owner 2026-06-24 合同范围列 metadata 补漏: 按 (proj, code) 索引一份**完整合同 dict 列表**,
     # 供 presenter 无流程合同分支显完整 metadata(合同金额/供应商/承包方式), 与有流程合同同款。
-    dicts_by_project_code: Dict[Tuple[str, str], List[dict]] = defaultdict(list)
-    _seen_cid_in_pkey: Dict[Tuple[str, str], Set[str]] = defaultdict(set)
+    dicts_by_project_code: dict[tuple[str, str], list[dict]] = defaultdict(list)
+    _seen_cid_in_pkey: dict[tuple[str, str], set[str]] = defaultdict(set)
     for c in contracts:
         proj = _norm(c.project)
         for code, amt in c.lines:
@@ -206,9 +206,9 @@ def match_contracts(
                 _seen_cid_in_pkey[pkey].add(_cid)
                 dicts_by_project_code[pkey].append(_contract_dict(c, code))
 
-    contracts_by_row: Dict[str, dict] = {}
-    uncontracted_by_code: Dict[str, float] = defaultdict(float)
-    ambiguous: Set[str] = set()
+    contracts_by_row: dict[str, dict] = {}
+    uncontracted_by_code: dict[str, float] = defaultdict(float)
+    ambiguous: set[str] = set()
 
     def _attribute(c: LedgerContract, code: str, matched_code: str) -> dict:
         # 叶子码本身命中合同码 → 按码取承诺额; 归到上级 section 码 → 0(纯展示, 不动已发生口径)。

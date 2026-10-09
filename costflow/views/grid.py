@@ -22,29 +22,9 @@ from __future__ import annotations
 
 import os
 import time
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
-
-from costflow.services.cloud_dropdown_candidates import (
-    parse_candidate_source,
-    source_key_for_field,
-)
-from costflow.services.download_selection import (
-    DOWNLOAD_CHECK_KEY,
-    DownloadSelection,
-    visible_download_rows,
-)
-from costflow.services.i18n import t as _ui_t
-from costflow.services.i18n import t_for_language as _ui_t_for_language
-
-# 修#10 (卡顿·2026-06-24): 自 2026-06-20 单控件 frozen-column refactor 后, self._frozen_view
-# 是一个**永久隐藏**的 QTableView (init 后 hide(), 从未 show()); frozen columns 现在通过
-# Grid.paintEvent → paint_frozen_columns 原地画。但代码仍把每次 setSpan/setRowHidden/
-# setColumnHidden/setColumnWidth 镜像到这个死视角 — 40k 行折叠时 40k × 2 次 setRowHidden
-# 是纯浪费。本 flag = "1" 跳过镜像调用 (默认 ON), = "0" 退回老镜像行为 (回退用)。
-# 已 audit: 没有任何代码读 _frozen_view 的几何/列宽/隐藏状态 (grep 0 个 .columnWidth/.isHidden/
-# .geometry 调用), 故跳过镜像零功能影响。
-_FROZEN_VIEW_MIRROR_OFF = os.environ.get("COSTFLOW_DROP_FROZEN_VIEW_MIRROR", "1") != "0"
+from typing import Any
 
 from PyQt6.QtCore import (
     QAbstractTableModel,
@@ -92,6 +72,17 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from costflow.services.cloud_dropdown_candidates import (
+    parse_candidate_source,
+    source_key_for_field,
+)
+from costflow.services.download_selection import (
+    DOWNLOAD_CHECK_KEY,
+    DownloadSelection,
+    visible_download_rows,
+)
+from costflow.services.i18n import t as _ui_t
+from costflow.services.i18n import t_for_language as _ui_t_for_language
 from costflow.services.outline import compute_outline_groups
 from costflow.ui_colors import HIGHLIGHT_JUMP
 
@@ -109,13 +100,22 @@ from .grid_columns import (
 from .outline_corner import OutlineCornerControl
 from .outline_header import OutlineHeader
 
+# 修#10 (卡顿·2026-06-24): 自 2026-06-20 单控件 frozen-column refactor 后, self._frozen_view
+# 是一个**永久隐藏**的 QTableView (init 后 hide(), 从未 show()); frozen columns 现在通过
+# Grid.paintEvent → paint_frozen_columns 原地画。但代码仍把每次 setSpan/setRowHidden/
+# setColumnHidden/setColumnWidth 镜像到这个死视角 — 40k 行折叠时 40k × 2 次 setRowHidden
+# 是纯浪费。本 flag = "1" 跳过镜像调用 (默认 ON), = "0" 退回老镜像行为 (回退用)。
+# 已 audit: 没有任何代码读 _frozen_view 的几何/列宽/隐藏状态 (grep 0 个 .columnWidth/.isHidden/
+# .geometry 调用), 故跳过镜像零功能影响。
+_FROZEN_VIEW_MIRROR_OFF = os.environ.get("COSTFLOW_DROP_FROZEN_VIEW_MIRROR", "1") != "0"
+
 # 运行时矩阵组覆盖:GroupedHeader / GridModel 在画 group band 时优先看这个
 # 字典,再回退到 GROUP_BY_ID。Grid.set_matrix_columns() 会写入这里;
 # Grid.clear_matrix_columns() 清空回静态结构。
-_GROUP_OVERRIDES: Dict[str, GridGroup] = {}
+_GROUP_OVERRIDES: dict[str, GridGroup] = {}
 
 
-def _resolve_group(group_id: str) -> Optional[GridGroup]:
+def _resolve_group(group_id: str) -> GridGroup | None:
     grp = _GROUP_OVERRIDES.get(group_id)
     if grp is not None:
         return grp
@@ -150,12 +150,12 @@ class GroupedHeader(QHeaderView):
         self, columns: Sequence[GridColumn], orientation=Qt.Orientation.Horizontal, parent=None
     ):
         super().__init__(orientation, parent)
-        self._columns: List[GridColumn] = list(columns)
-        self._marked_keys: Set[str] = set()
-        self._collapsed_groups: Set[str] = set()
+        self._columns: list[GridColumn] = list(columns)
+        self._marked_keys: set[str] = set()
+        self._collapsed_groups: set[str] = set()
         # 单控件冻结(owner 2026-06-20): 要钉在最左、不随横滚的可见逻辑列索引(前 N 个)。空=未冻结。
         # paintEvent 末尾在固定 x 把这几列表头原地重画; logicalIndexAt 把冻结带内的点击映射回这几列。
-        self._frozen_cols: List[int] = []
+        self._frozen_cols: list[int] = []
         self._zoom: float = 1.0  # 视角内缩放(owner 2026-06-20): 表头字号/高度按此倍率
         self.setSectionsClickable(True)
         self.setStretchLastSection(False)
@@ -170,11 +170,11 @@ class GroupedHeader(QHeaderView):
         self.updateGeometries()
         self.viewport().update()
 
-    def set_marked_keys(self, keys: Set[str]) -> None:
+    def set_marked_keys(self, keys: set[str]) -> None:
         self._marked_keys = set(keys or ())
         self.viewport().update()
 
-    def set_collapsed_groups(self, group_ids: Set[str]) -> None:
+    def set_collapsed_groups(self, group_ids: set[str]) -> None:
         self._collapsed_groups = set(group_ids or ())
         self.viewport().update()
 
@@ -185,9 +185,9 @@ class GroupedHeader(QHeaderView):
             self._frozen_cols = new
             self.viewport().update()
 
-    def _frozen_x_by_col(self) -> Dict[int, int]:
+    def _frozen_x_by_col(self) -> dict[int, int]:
         """冻结列 → 其在冻结带内的固定 x(从 0 累加 sectionSize)。"""
-        out: Dict[int, int] = {}
+        out: dict[int, int] = {}
         x = 0
         for c in self._frozen_cols:
             out[c] = x
@@ -638,15 +638,15 @@ class GridModel(QAbstractTableModel):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self._rows: List[GridRow] = []
+        self._rows: list[GridRow] = []
         self._flat_row_positions: dict[str, int] | None = {}
-        self._cols: List[GridColumn] = list(COLUMNS)
+        self._cols: list[GridColumn] = list(COLUMNS)
         self._mode: ViewMode = ViewMode.COST_SUMMARY  # placeholder; set_view_mode 启动即覆盖
-        self._hidden_keys: Set[str] = set()
-        self._retry_rows: Set[str] = set()  # yellow highlight (item 16)
+        self._hidden_keys: set[str] = set()
+        self._retry_rows: set[str] = set()  # yellow highlight (item 16)
         # WPS 式撤销/重做定位: 撤销或重做到某步后高亮被改的那一格(瞬时, ~1.8s 后清)。
         # (row_id, col_key) or None; data() 的 BG_ROLE 命中即上 HIGHLIGHT_JUMP 亮琥珀。
-        self._highlight_cell: Optional[Tuple[str, str]] = None
+        self._highlight_cell: tuple[str, str] | None = None
         # 多项目矩阵模式开关:为真时 columns() 来自外部注入而非 visible_columns()。
         self._matrix_mode: bool = False
         # ② 管理员放开数据列编辑：为真时 ADMIN_EDITABLE_KEYS 里的数据列在真实数据行
@@ -738,7 +738,7 @@ class GridModel(QAbstractTableModel):
         return False
 
     # ---- row + column updates --------------------------------------------
-    def set_view_mode(self, mode: ViewMode, hidden_keys: Optional[Set[str]] = None) -> None:
+    def set_view_mode(self, mode: ViewMode, hidden_keys: set[str] | None = None) -> None:
         self.beginResetModel()
         self._mode = mode
         self._hidden_keys = set(hidden_keys or ())
@@ -747,7 +747,7 @@ class GridModel(QAbstractTableModel):
         self._sync_download_column()
         self.endResetModel()
 
-    def set_hidden(self, hidden_keys: Set[str]) -> None:
+    def set_hidden(self, hidden_keys: set[str]) -> None:
         if self._matrix_mode:
             # 矩阵模式下不允许通过 hidden_keys 控制列;调用方应改走
             # set_runtime_columns() 重新生成。
@@ -769,9 +769,9 @@ class GridModel(QAbstractTableModel):
         self,
         *,
         rows: Sequence[GridRow],
-        mode: Optional[ViewMode] = None,
-        hidden_keys: Optional[Set[str]] = None,
-        runtime_columns: Optional[Sequence[GridColumn]] = None,
+        mode: ViewMode | None = None,
+        hidden_keys: set[str] | None = None,
+        runtime_columns: Sequence[GridColumn] | None = None,
     ) -> None:
         """Apply columns and rows in one reset to avoid Qt relayout storms."""
         self._remember_collapsed_row_ids()
@@ -1053,10 +1053,10 @@ class GridModel(QAbstractTableModel):
         """{开关行: (start, end)} 当前可折叠分组(供 Grid 控件做行隐藏)。"""
         return dict(self._groups)
 
-    def rows(self) -> List[GridRow]:
+    def rows(self) -> list[GridRow]:
         return list(self._rows)
 
-    def columns(self) -> List[GridColumn]:
+    def columns(self) -> list[GridColumn]:
         return list(self._cols)
 
     def patch_cells(self, updates: dict[str, dict[str, str]]) -> None:
@@ -1086,7 +1086,7 @@ class GridModel(QAbstractTableModel):
                 [Qt.ItemDataRole.DisplayRole, Qt.ItemDataRole.EditRole],
             )
 
-    def mark_retry(self, row_ids: Set[str]) -> None:
+    def mark_retry(self, row_ids: set[str]) -> None:
         self._retry_rows = set(row_ids)
         if self._rows:
             self.dataChanged.emit(
@@ -1098,7 +1098,7 @@ class GridModel(QAbstractTableModel):
         self._highlight_cell = (str(row_id), str(col_key))
         self._emit_row_changed(str(row_id))
 
-    def clear_highlight_cell(self, row_id: Optional[str] = None, col_key: Optional[str] = None) -> None:
+    def clear_highlight_cell(self, row_id: str | None = None, col_key: str | None = None) -> None:
         """清掉定位高亮。给了 (row_id,col_key) 只在仍是该格时清(防清掉后续新的高亮);
         不给参数则无条件清(视图重置/切换时兜底)。"""
         if self._highlight_cell is None:
@@ -1301,7 +1301,7 @@ class GridModel(QAbstractTableModel):
         return True
 
     # ---- helpers used by Grid ---------------------------------------------
-    def row_for_id(self, row_id: str) -> Optional[int]:
+    def row_for_id(self, row_id: str) -> int | None:
         if self._flat_row_positions is not None:
             return self._flat_row_positions.get(row_id)
         for i, r in enumerate(self._rows):
@@ -1338,12 +1338,12 @@ def _readable(widget, pt: int = _EDITOR_FONT_PT):
     return widget
 
 
-def _selected_first(options: "Sequence[str]", chosen: "Set[str]") -> "List[str]":
+def _selected_first(options: Sequence[str], chosen: set[str]) -> list[str]:
     """把已选/已勾选项排到列表最前(bug3: 一眼看到当前值, 不用翻半天找), 其余保持原序。
 
     匹配既认完整显示串, 也认其首段裸码(如 "06-11-0010 Framing" 的 "06-11-0010")。"""
-    head: List[str] = []
-    tail: List[str] = []
+    head: list[str] = []
+    tail: list[str] = []
     for o in options:
         token = str(o).split(" ", 1)[0].strip()
         (head if (o in chosen or token in chosen) else tail).append(o)
@@ -1503,13 +1503,13 @@ class FilterDropdownEditor(QFrame):
 class _DropdownHeader:
     """下拉编辑器顶栏(bug3): 「已选」摘要 QLabel + 「清空选项」按钮。两种编辑器共用。"""
 
-    def __init__(self, layout: "QHBoxLayout", summary: QLabel, clear_btn: QToolButton):
+    def __init__(self, layout: QHBoxLayout, summary: QLabel, clear_btn: QToolButton):
         self.layout = layout
         self.summary = summary
         self.clear_btn = clear_btn
 
 
-def _build_dropdown_header(parent: QWidget) -> "_DropdownHeader":
+def _build_dropdown_header(parent: QWidget) -> _DropdownHeader:
     row = QHBoxLayout()
     row.setSpacing(4)
     row.setContentsMargins(0, 0, 0, 0)
@@ -1610,7 +1610,7 @@ class MultiFilterDropdownEditor(QFrame):
         return " | ".join(self._checked_texts())
 
     # ---- internal ----------------------------------------------------------
-    def _checked_texts(self) -> List[str]:
+    def _checked_texts(self) -> list[str]:
         return [
             self._list.item(i).text()
             for i in range(self._list.count())
@@ -1695,7 +1695,7 @@ class MultiSelectComboBox(QComboBox):
         self.setEditText(str(value or ""))
 
     def selected_text(self) -> str:
-        selected: List[str] = []
+        selected: list[str] = []
         model = self.model()
         for row in range(model.rowCount()):
             item = model.item(row)
@@ -1737,7 +1737,7 @@ def _apply_dropdown_candidate_state(editor: QWidget, state: str, message: str) -
 
 
 class GridDelegate(QStyledItemDelegate):
-    def __init__(self, provider: Optional[DropdownProvider] = None, parent=None):
+    def __init__(self, provider: DropdownProvider | None = None, parent=None):
         super().__init__(parent)
         self._provider = provider or (lambda key, row: [])
         # 视角内缩放(owner 2026-06-20): Grid._apply_zoom 把当前倍率写到这里, 单元格字号据此放缩。
@@ -2179,7 +2179,7 @@ class FreezeAwareHeaderView(QHeaderView):
 
     def __init__(self, orientation=Qt.Orientation.Horizontal, parent=None):
         super().__init__(orientation, parent)
-        self._frozen_cols: List[int] = []
+        self._frozen_cols: list[int] = []
         self.setSectionsClickable(True)
 
     def set_frozen_cols(self, cols: Sequence[int]) -> None:
@@ -2231,7 +2231,7 @@ class _FrozenPaintTableView(QTableView):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self._frozen_provider: Optional[Callable[[], Sequence[int]]] = None
+        self._frozen_provider: Callable[[], Sequence[int]] | None = None
         self._frozen_n: int = 0
         self._frozen_scroll_guard = False
         self._frozen_scroll_boundaries: tuple[int, ...] = (0,)
@@ -2240,15 +2240,15 @@ class _FrozenPaintTableView(QTableView):
         self.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         self.horizontalScrollBar().valueChanged.connect(self._on_frozen_hscroll)
 
-    def set_frozen_provider(self, fn: Optional[Callable[[], Sequence[int]]]) -> None:
+    def set_frozen_provider(self, fn: Callable[[], Sequence[int]] | None) -> None:
         self._frozen_provider = fn
 
-    def _visible_cols(self) -> List[int]:
+    def _visible_cols(self) -> list[int]:
         m = self.model()
         n = m.columnCount() if m is not None else 0
         return [c for c in range(n) if not self.isColumnHidden(c)]
 
-    def _frozen_cols(self) -> List[int]:
+    def _frozen_cols(self) -> list[int]:
         if self._frozen_provider is not None:
             try:
                 return [int(c) for c in (self._frozen_provider() or []) if c is not None and c >= 0]
@@ -2403,7 +2403,7 @@ class _FrozenPaintTableView(QTableView):
             return
         super().scrollTo(index, hint)
 
-    def frozen_cell_rect(self, index) -> Optional[QRect]:
+    def frozen_cell_rect(self, index) -> QRect | None:
         cols = self._frozen_cols()
         if (
             not index.isValid()
@@ -2431,7 +2431,7 @@ class Grid(QTableView):
     groupToggleRequested = pyqtSignal(str)  # group_id; Excel 风格列组 +/- 触发
     zoomChanged = pyqtSignal(float)  # 视角内缩放倍率变化(供状态栏显示缩放 % + 让其它视角同步)
 
-    def __init__(self, dropdown_provider: Optional[DropdownProvider] = None, parent=None):
+    def __init__(self, dropdown_provider: DropdownProvider | None = None, parent=None):
         super().__init__(parent)
         self._model = GridModel(self)
         self._model.dataChanged.connect(self._on_download_check_changed)
@@ -2570,9 +2570,9 @@ class Grid(QTableView):
         self._cc_row_level = 4  # 当前视图纵向层级(默认 4 = 全展开, owner: 树默认全部展开)
         self._cc_col_level = 4  # 当前视图横向列集(默认 4 = 全部列)
         # 大改造III(owner 2026-06-13 推广多视图): 行/列级别 与 自定义列集 都按视图(ViewMode)记。
-        self._levels_by_mode: Dict[Any, Tuple[int, int]] = {}  # {mode: (row_level, col_level)}
-        self._col_sets_by_mode: Dict[Any, Dict[int, List[str]]] = {}  # {mode: 自定义列集覆盖}
-        self._cc_level_persist: Optional[Callable] = None  # 控制器持久化钩子
+        self._levels_by_mode: dict[Any, tuple[int, int]] = {}  # {mode: (row_level, col_level)}
+        self._col_sets_by_mode: dict[Any, dict[int, list[str]]] = {}  # {mode: 自定义列集覆盖}
+        self._cc_level_persist: Callable | None = None  # 控制器持久化钩子
         self._corner = _OutlineCornerControl(self)
         self._corner.rowLevelClicked.connect(self._on_corner_row_level)
         self._corner.colLevelClicked.connect(self._on_corner_col_level)
@@ -2716,7 +2716,7 @@ class Grid(QTableView):
         if changed:
             self._queue_download_rebind()
 
-    def set_view_mode(self, mode: ViewMode, hidden_keys: Optional[Set[str]] = None) -> None:
+    def set_view_mode(self, mode: ViewMode, hidden_keys: set[str] | None = None) -> None:
         # 视角切换时清理旧 overlay 状态：不同视角的列结构不同，沿用旧 _frozen_count
         # 会让另一视角的冻结列“漏”到当前视角里。调用方（MainWindow._v2_apply_frozen_count_for_mode）
         # 会在 set_view_mode 之后按当前视角恢复正确的冻结数量。
@@ -2743,7 +2743,7 @@ class Grid(QTableView):
     def set_matrix_columns(
         self,
         cols: Sequence[GridColumn],
-        groups: Optional[Dict[str, GridGroup]] = None,
+        groups: dict[str, GridGroup] | None = None,
     ) -> None:
         """切换到多项目矩阵列结构。
 
@@ -2813,7 +2813,7 @@ class Grid(QTableView):
             return
         collapsed = getattr(self._model, "_collapsed", set()) or set()
         total = self._model.rowCount()
-        hidden: Set[int] = set()
+        hidden: set[int] = set()
         for t in collapsed:
             rng = groups.get(t)
             if rng:
@@ -3178,7 +3178,7 @@ class Grid(QTableView):
             collapsed_rows=collapsed_rows,
         )
 
-    def set_footer_row(self, row: Optional[GridRow]) -> None:
+    def set_footer_row(self, row: GridRow | None) -> None:
         if row is None:
             self._footer_active = False
             self._footer_model.set_rows([])
@@ -3259,13 +3259,13 @@ class Grid(QTableView):
         self,
         *,
         rows: Sequence[GridRow],
-        footer: Optional[GridRow] = None,
-        mode: Optional[ViewMode] = None,
-        hidden_keys: Optional[Set[str]] = None,
-        matrix_columns: Optional[Sequence[GridColumn]] = None,
-        matrix_groups: Optional[Dict[str, GridGroup]] = None,
-        frozen_count: Optional[int] = None,
-        collapsed_groups: Optional[Set[str]] = None,
+        footer: GridRow | None = None,
+        mode: ViewMode | None = None,
+        hidden_keys: set[str] | None = None,
+        matrix_columns: Sequence[GridColumn] | None = None,
+        matrix_groups: dict[str, GridGroup] | None = None,
+        frozen_count: int | None = None,
+        collapsed_groups: set[str] | None = None,
     ) -> None:
         """Batch a full grid refresh into the minimum number of model resets."""
         start = time.perf_counter()
@@ -3531,17 +3531,17 @@ class Grid(QTableView):
         finally:
             self.setUpdatesEnabled(True)
 
-    def set_marked_header_keys(self, keys: Set[str]) -> None:
+    def set_marked_header_keys(self, keys: set[str]) -> None:
         self._header.set_marked_keys(set(keys or ()))
         self._frozen_header.set_marked_keys(set(keys or ()))
 
-    def set_collapsed_groups(self, group_ids: Set[str]) -> None:
+    def set_collapsed_groups(self, group_ids: set[str]) -> None:
         """同步两个表头的折叠状态，仅影响 +/- 图标显示；
         真正的列可见性由调用方更新 hidden_keys 并触发 set_view_mode/set_rows。"""
         self._header.set_collapsed_groups(set(group_ids or ()))
         self._frozen_header.set_collapsed_groups(set(group_ids or ()))
 
-    def mark_retry(self, row_ids: Set[str]) -> None:
+    def mark_retry(self, row_ids: set[str]) -> None:
         self._model.mark_retry(row_ids)
 
     def grid_model(self) -> GridModel:
@@ -3690,7 +3690,7 @@ class Grid(QTableView):
                             x += w
         return super().indexAt(point)
 
-    def frozen_cell_rect(self, index) -> Optional[QRect]:
+    def frozen_cell_rect(self, index) -> QRect | None:
         """冻结列单元格的**固定**(viewport 坐标, 不随横滚)矩形; 非冻结列返回 ``None``。供编辑器定位。"""
         if self._frozen_count <= 0 or not index.isValid():
             return None
@@ -4032,7 +4032,7 @@ class Grid(QTableView):
                 j += 1
             if j - i > 1:
                 shared = base.shared_columns or set()
-                override_keys: Set[str] = set()
+                override_keys: set[str] = set()
                 for r in rows[i:j]:
                     override_keys.update(getattr(r, "span_overrides", None) or {})
                 for col_idx, c in enumerate(cols):
@@ -4063,14 +4063,14 @@ class Grid(QTableView):
                     self._frozen_view.setSpan(k, col_idx, m - k, 1)
             k = m
 
-    def _visible_logical_columns(self) -> List[int]:
+    def _visible_logical_columns(self) -> list[int]:
         """主视图当前「看得见」(未被 setColumnHidden)的列逻辑索引, 按显示顺序。
 
         注: 手动「隐藏非关键列」(hidden_keys)的列根本不在 model.columns() 里(见
         grid_columns.visible_columns), 故此处只剩 列集(apply_column_level)/折叠 隐藏的列被排除。"""
         return [i for i in range(len(self._model.columns())) if not self.isColumnHidden(i)]
 
-    def _frozen_logical_columns(self) -> List[int]:
+    def _frozen_logical_columns(self) -> list[int]:
         """要冻结的列 = 前 ``frozen_count`` 个「可见」列(Excel 语义: 冻结左侧 N 列 = 前 N 个看得见的列)。
 
         ★这是冻结 bug 根治的核心: 按「可见列」而非「逻辑列 0..n-1」取, 故隐藏/列集切换后,

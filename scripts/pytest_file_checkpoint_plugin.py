@@ -167,7 +167,7 @@ class FileCheckpointPlugin:
     def pytest_collection_modifyitems(self, session, config, items) -> None:
         if self._bounded:
             return
-        file_rows: "OrderedDict[str, dict[str, Any]]" = OrderedDict()
+        file_rows: OrderedDict[str, dict[str, Any]] = OrderedDict()
         for item in items:
             file_path = self._file_for_nodeid(item.nodeid)
             row = file_rows.setdefault(

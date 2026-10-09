@@ -10,8 +10,9 @@ from __future__ import annotations
 import json
 import time
 import uuid
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
-from typing import Any, Iterable, Mapping
+from typing import Any
 
 from ..cost_logic import compute_area_metric
 from ..db import AuditLogDAO, Database, SyncQueueDAO
@@ -173,7 +174,7 @@ class CostSummaryFilter:
     project_ids: frozenset[str] = frozenset()
 
     @classmethod
-    def empty(cls) -> "CostSummaryFilter":
+    def empty(cls) -> CostSummaryFilter:
         return cls()
 
     def matches(self, values: Mapping[str, Any]) -> bool:
@@ -462,7 +463,7 @@ class CostSummaryPresenter:
         *,
         ui_row_overrides: Mapping[str, str] | None = None,
         commitment_incurred: float | None = None,
-        level_three: "tuple | None" = None,
+        level_three: tuple | None = None,
         total_only_pending_override: bool = False,
     ) -> tuple[dict[str, Any], dict[str, FormulaLineage]]:
         project_id = str(project["project_id"])
@@ -1746,7 +1747,7 @@ def _commitment_incurred_by_project(
     assignments_by_project: Mapping[str, list[LeafSplitAssignment]],
     *,
     flow_rows: Iterable[Mapping[str, Any]] = (),
-    per_code_out: "dict | None" = None,
+    per_code_out: dict | None = None,
 ) -> dict[str, float]:
     """承诺口径「已发生」(每项目) —— P1 财务单一口径(#5/#7)。
 

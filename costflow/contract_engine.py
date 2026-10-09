@@ -25,11 +25,10 @@ from __future__ import annotations
 
 import time
 import uuid
+from collections.abc import Iterable
 from dataclasses import dataclass, field
-from typing import Dict, Iterable, List, Optional, Tuple
 
 from .db import Database
-
 
 KIND_PRIMARY = "主合同"
 KIND_CHANGE = "变更合同"
@@ -44,14 +43,14 @@ class ContractMeta:
     cost_code: str = ""
     kind: str = KIND_PRIMARY
     standalone_change: bool = False
-    amount_override: Optional[float] = None
+    amount_override: float | None = None
     amount_confirmed: bool = False  # Phase 5.3 — true once user clicks 确认正确
     # 项目 8.2 — 合约规划金额（用户在合约视角第一栏填入的预算数字）。
     planned_no: str = ""
     planned_name: str = ""
-    planned_amount: Optional[float] = None
+    planned_amount: float | None = None
     split_subject: str = ""
-    split_amount: Optional[float] = None
+    split_amount: float | None = None
     updated_at: float = 0.0
 
 
@@ -75,10 +74,10 @@ class ContractAggregate:
     # 项目 8.2 — 合约规划金额（pass-through，从 ContractMeta 取）。
     planned_no: str = ""
     planned_name: str = ""
-    planned_amount: Optional[float] = None
+    planned_amount: float | None = None
     split_subject: str = ""
-    split_amount: Optional[float] = None
-    row_ids: List[str] = field(default_factory=list)
+    split_amount: float | None = None
+    row_ids: list[str] = field(default_factory=list)
 
 
 class ContractEngine:
@@ -90,10 +89,10 @@ class ContractEngine:
 
     def __init__(self, db: Database):
         self.db = db
-        self.meta_by_id: Dict[str, ContractMeta] = {}
-        self.rows_by_contract: Dict[str, List[str]] = {}   # contract_id -> row_ids
-        self.contract_for_row: Dict[str, str] = {}         # row_id -> contract_id
-        self.splits_by_contract: Dict[str, List[Tuple[str, Optional[float]]]] = {}
+        self.meta_by_id: dict[str, ContractMeta] = {}
+        self.rows_by_contract: dict[str, list[str]] = {}   # contract_id -> row_ids
+        self.contract_for_row: dict[str, str] = {}         # row_id -> contract_id
+        self.splits_by_contract: dict[str, list[tuple[str, float | None]]] = {}
 
     # ---- persistence ------------------------------------------------------
     def reload(self) -> None:
@@ -194,14 +193,14 @@ class ContractEngine:
         )
         self.reload()
 
-    def set_amount_override(self, contract_id: str, amount: Optional[float]) -> None:
+    def set_amount_override(self, contract_id: str, amount: float | None) -> None:
         self.db.execute(
             "UPDATE contracts SET amount_override=?, updated_at=? WHERE contract_id=?",
             (amount, time.time(), contract_id),
         )
         self.reload()
 
-    def set_planned_amount(self, contract_id: str, amount: Optional[float]) -> None:
+    def set_planned_amount(self, contract_id: str, amount: float | None) -> None:
         """项目 8.2 — 合约规划金额回写（用户在第一栏填入的预算数字）。"""
         self.db.execute(
             "UPDATE contracts SET planned_amount=?, updated_at=? WHERE contract_id=?",
@@ -223,7 +222,7 @@ class ContractEngine:
         )
         self.reload()
 
-    def set_split(self, contract_id: str, subject: str, amount: Optional[float]) -> None:
+    def set_split(self, contract_id: str, subject: str, amount: float | None) -> None:
         subject = str(subject or "").strip()
         if not subject:
             self.db.execute("DELETE FROM contract_splits WHERE contract_id=?", (contract_id,))
@@ -248,13 +247,13 @@ class ContractEngine:
         self.reload()
 
     # ---- aggregation -----------------------------------------------------
-    def aggregate(self, split_rows_by_id: Dict[str, object]) -> List[ContractAggregate]:
+    def aggregate(self, split_rows_by_id: dict[str, object]) -> list[ContractAggregate]:
         """Compute per-contract totals.
 
         ``split_rows_by_id`` should be ``SplitEngine.all_rows`` (a mapping
         from row_id to :class:`SplitRow`-like object with ``split_amount``).
         """
-        out: List[ContractAggregate] = []
+        out: list[ContractAggregate] = []
         for cid, meta in self.meta_by_id.items():
             row_ids = self.rows_by_contract.get(cid, [])
             rows = [split_rows_by_id[rid] for rid in row_ids if rid in split_rows_by_id]
@@ -334,7 +333,7 @@ class ContractEngine:
         )
         return contract_id
 
-    def contract_for(self, row_id: str) -> Optional[ContractMeta]:
+    def contract_for(self, row_id: str) -> ContractMeta | None:
         cid = self.contract_for_row.get(row_id)
         if not cid:
             return None

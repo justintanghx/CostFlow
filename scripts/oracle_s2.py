@@ -21,7 +21,6 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from costflow.db import (  # noqa: E402
     ContractLedgerDAO,
-    MasterDataMirrorDAO,
     OffProcessCostDAO,
     open_db,
 )

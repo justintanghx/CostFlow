@@ -34,11 +34,12 @@ from __future__ import annotations
 
 import os
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Callable, Dict, List, Optional
 
 from ..db import ConflictLogDAO, SyncQueueDAO
 from ..master_data_sync import LOCAL_ORG_ID
+
 #: 同一条队列项试满几次仍失败就跳过(留队列, 不无限重试)。
 MAX_ATTEMPTS = 5
 
@@ -84,7 +85,7 @@ class _Mirror:
 #: service_role)与源数据/预算整批(后续子步)不在此。随各子步逐步扩充。
 #: id 主键表(contract_ledger/lines)也走这套——它们仍有 ``org_id`` 列, 故用 ``key_cols=('id',)``
 #: 时重读条件 ``org_id=? AND id=?`` 照样命中(id 全局唯一, 多一个 org_id 过滤无害)。
-MIRROR_ENTITIES: Dict[str, _Mirror] = {
+MIRROR_ENTITIES: dict[str, _Mirror] = {
     # 视角内编辑(已有入队点, M4.0)
     "project_profile": _Mirror("cloud_project_profile", ("project_id",)),
     "project_cost_override": _Mirror("cloud_project_cost_overrides", ("project_id", "field_key")),
@@ -158,14 +159,14 @@ class SyncEngine:
     def push(
         self,
         *,
-        progress: Optional[Callable[[str], None]] = None,
+        progress: Callable[[str], None] | None = None,
         limit: int = 200,
-    ) -> Dict[str, object]:
+    ) -> dict[str, object]:
         """把待同步队列抽干推到云端, 再推一次 cell_state 水位线。返回一份计数小结。
 
         未配置 / 未登录 → 直接返回 ``status='offline'`` 空转(队列原封不动)。"""
         progress = progress or (lambda m: None)
-        result: Dict[str, object] = {
+        result: dict[str, object] = {
             "status": "ok",
             "pushed": 0,
             "deleted": 0,
@@ -282,8 +283,8 @@ class SyncEngine:
 
     # ---- helpers ----
     def _canonical_row(
-        self, mirror: _Mirror, row: Dict[str, object]
-    ) -> Optional[Dict[str, object]]:
+        self, mirror: _Mirror, row: dict[str, object]
+    ) -> dict[str, object] | None:
         """按队列 payload 里的主键值, 从本地镜像表重读完整当前行(用于 upsert 体)。
 
         取不到主键值 / 本地行已不存在 → 返回 ``None`` (调用方据此销账)。"""
@@ -291,7 +292,7 @@ class SyncEngine:
         if not isinstance(payload, dict):
             return None
         org_id = str(payload.get("org_id") or LOCAL_ORG_ID)
-        keyvals: List[object] = []
+        keyvals: list[object] = []
         for col in mirror.key_cols:
             val = payload.get(col)
             if val is None:
@@ -343,7 +344,7 @@ class SyncEngine:
     _SPLIT_EMPTY_TEXT_COLS = frozenset(set(_SPLIT_CONTENT_COLS) - {"split_amount", "is_deleted"})
 
     @classmethod
-    def _split_content_differs(cls, local, remote: Dict[str, object]) -> bool:
+    def _split_content_differs(cls, local, remote: dict[str, object]) -> bool:
         """本地手改拆分行(sqlite Row)与远端(dict)的**内容**是否不同(任一内容列不等即真)。"""
         try:
             lkeys = set(local.keys())
@@ -367,7 +368,7 @@ class SyncEngine:
     _CELL_STATE_CONTENT_COLS = ("value", "is_deleted")
 
     @classmethod
-    def _cell_state_content_differs(cls, local, remote: Dict[str, object]) -> bool:
+    def _cell_state_content_differs(cls, local, remote: dict[str, object]) -> bool:
         """本地手改单元格(sqlite Row)与远端(dict)的**内容**是否不同(value/is_deleted 任一不等即真)。
 
         S5: 与 ``_split_content_differs`` 同款, 用 ``_val_eq`` 健壮相等(数值型文本如 '00' vs '0' 精确比,
@@ -391,7 +392,7 @@ class SyncEngine:
         return False
 
     @classmethod
-    def _mirror_content_differs(cls, mirror: _Mirror, local, remote: Dict[str, object]) -> bool:
+    def _mirror_content_differs(cls, mirror: _Mirror, local, remote: dict[str, object]) -> bool:
         """Whether local cached content differs from the cloud row, ignoring sync metadata."""
 
         if local is None:
@@ -422,7 +423,7 @@ class SyncEngine:
         return False
 
     @staticmethod
-    def _row_to_plain_dict(row) -> Dict[str, object]:
+    def _row_to_plain_dict(row) -> dict[str, object]:
         return {key: row[key] for key in row.keys()}
 
     def _conflict_actor(self) -> str:
@@ -442,9 +443,9 @@ class SyncEngine:
         self,
         mirror: _Mirror,
         etype: str,
-        body: Optional[Dict[str, object]],
+        body: dict[str, object] | None,
         qid: int,
-        result: Dict[str, object],
+        result: dict[str, object],
     ) -> bool:
         """服务器 OCC 拒了陈旧写 → 云端权威 + 本地草稿留底。
 
@@ -460,7 +461,7 @@ class SyncEngine:
             keyvals = [body.get(c) for c in mirror.key_cols]
             if any(v is None for v in keyvals):
                 return False
-            eq: Dict[str, object] = {"org_id": org_id}
+            eq: dict[str, object] = {"org_id": org_id}
             eq.update({c: body.get(c) for c in mirror.key_cols})
             server = self.cloud.fetch_one(mirror.table, **eq)
             if not server:
@@ -508,14 +509,14 @@ class SyncEngine:
     def pull(
         self,
         *,
-        progress: Optional[Callable[[str], None]] = None,
+        progress: Callable[[str], None] | None = None,
         limit: int = 500,
-    ) -> Dict[str, object]:
+    ) -> dict[str, object]:
         """拉取云端镜像表并按云端权威显示/冲突草稿策略应用本地, 再拉一次 cell_state。
 
         未配置 / 未登录 → ``status='offline'`` 空转。``limit`` 透传给 cloud(每表上限)。"""
         progress = progress or (lambda m: None)
-        result: Dict[str, object] = {
+        result: dict[str, object] = {
             "status": "ok",
             "applied": 0,
             # #9(B 端刷视图): 本轮真正应用了哪些实体类型(set)。UI 线程据此补刷那几张不在
@@ -545,7 +546,7 @@ class SyncEngine:
         # 卡顿根治(2026-06-23): 收集本周期要推进的各表水位线, 循环结束后**一个事务一次性写**。原先
         # 每表一条独立 INSERT OR REPLACE INTO sync_state 各抢一次全局写锁 → 十几条串行抢锁、每条等 1-6s,
         # 把主线程的状态栏刷新饿死几十秒(日志 _safe_sync 写风暴)。批量只把 N 次抢锁并成 1 次, 不改写入内容。
-        watermarks_to_advance: List[tuple] = []
+        watermarks_to_advance: list[tuple] = []
         # 注册表顺序即「主表先于子表」(contract_ledger 在 lines 前), dict 保序。
         for etype, mirror in () if mirror_pull_skipped else self._mirror_entities().items():
             try:
@@ -655,8 +656,8 @@ class SyncEngine:
         return result
 
     def sync(
-        self, *, progress: Optional[Callable[[str], None]] = None
-    ) -> Dict[str, Dict[str, object]]:
+        self, *, progress: Callable[[str], None] | None = None
+    ) -> dict[str, dict[str, object]]:
         """一键双向: **先 push 后 pull**(先把本地改动推上去, 再拉别人的下来, 减少无谓冲突)。"""
         push_res = self.push(progress=progress)
         pull_res = self.pull(progress=progress)
@@ -673,7 +674,7 @@ class SyncEngine:
         return {"push": push_res, "pull": pull_res}
 
     @staticmethod
-    def _tick_wrote(push_res: Dict[str, object], pull_res: Dict[str, object]) -> bool:
+    def _tick_wrote(push_res: dict[str, object], pull_res: dict[str, object]) -> bool:
         """这轮 sync 是否对本地/云端真写了行(决定要不要回收 WAL)。空转(全 0)→ False。
 
         统计**写动作**: 上行 推/删/单元格, 下行 应用/单元格/手改拆分行/整批源替换(source_applied 是 list)。
@@ -706,8 +707,8 @@ class SyncEngine:
         return " AND ".join(f"{c}=?" for c in mirror.key_cols)
 
     def _local_row_dict(
-        self, mirror: _Mirror, org_id: str, keyvals: List[object]
-    ) -> Optional[Dict[str, object]]:
+        self, mirror: _Mirror, org_id: str, keyvals: list[object]
+    ) -> dict[str, object] | None:
         row = self.db.fetchone(
             f"SELECT * FROM {mirror.table} WHERE org_id=? AND {self._where(mirror)}",  # noqa: S608
             (org_id, *keyvals),
@@ -721,13 +722,13 @@ class SyncEngine:
         etype: str,
         ekey: str,
         field_key: str,
-        local_row: Optional[Dict[str, object]],
-        remote: Dict[str, object],
+        local_row: dict[str, object] | None,
+        remote: dict[str, object],
         local_value: str,
         remote_value: str,
         lts: float,
         rts: float,
-        result: Dict[str, object],
+        result: dict[str, object],
     ) -> None:
         ConflictLogDAO(self.db).append(
             entity_type=etype,
@@ -789,14 +790,14 @@ class SyncEngine:
         self,
         mirror: _Mirror,
         etype: str,
-        remote: Dict[str, object],
+        remote: dict[str, object],
         rts: float,
         pending: set,
-        result: Dict[str, object],
+        result: dict[str, object],
     ) -> None:
         """把一条远端行应用到本地镜像表; 远端覆盖本地草稿时先记冲突。"""
         org_id = str(remote.get("org_id") or LOCAL_ORG_ID)
-        keyvals: List[object] = []
+        keyvals: list[object] = []
         for c in mirror.key_cols:
             v = remote.get(c)
             if v is None:
@@ -935,9 +936,9 @@ class SyncEngine:
     def _write_remote(
         self,
         mirror: _Mirror,
-        remote: Dict[str, object],
+        remote: dict[str, object],
         org_id: str,
-        keyvals: List[object],
+        keyvals: list[object],
     ) -> None:
         """整行替换式落地远端行: 先按主键删本地行再插完整远端行(PK 无关, 兼容 org+key / id 两种主键)。
 
@@ -960,8 +961,8 @@ class SyncEngine:
             )
 
     def converge_if_needed(
-        self, *, progress: Optional[Callable[[str], None]] = None
-    ) -> Dict[str, object]:
+        self, *, progress: Callable[[str], None] | None = None
+    ) -> dict[str, object]:
         """开机/登录后**自动与云端对齐**: 先轻量对账(各表行数), 有不一致才跑一次安全补齐, 都一致则只做
         普通增量 sync。让「打开软件 = 自动对齐」, 用户无需点「一键全量补齐」按钮; 已对齐时只付增量 sync 的
         轻量代价(不做全量重拉)。返回里始终带 ``pull`` 键, 供后台同步完成回调判断是否需要重载视图。
@@ -1066,7 +1067,7 @@ class SyncEngine:
             self._set_pull_watermark(etype, 0.0)
 
     def enqueue_missing_local_rows(
-        self, *, progress: Optional[Callable[[str], None]] = None
+        self, *, progress: Callable[[str], None] | None = None
     ) -> int:
         """把「云端没有」的本地镜像行入队上推(安全补缺: 纯新增, 不碰两边都有的行)。返回入队条数。
 
@@ -1102,8 +1103,8 @@ class SyncEngine:
         return n
 
     def reconcile_and_converge(
-        self, *, progress: Optional[Callable[[str], None]] = None
-    ) -> Dict[str, object]:
+        self, *, progress: Callable[[str], None] | None = None
+    ) -> dict[str, object]:
         """数据对账「一键全量补齐」: 安全双向补缺口(拉下云端独有 + 上推本地独有), 不覆盖两边都有的行。
 
         未配置 / 未登录 → 空转返回 ``status='offline'``。"""
@@ -1139,7 +1140,7 @@ class SyncEngine:
         progress("上传本地缺失数据 …")
         pushed_total = 0
         deleted_total = 0
-        last: Dict[str, object] = {}
+        last: dict[str, object] = {}
         for _ in range(1000):  # 硬上限防极端情况死循环(1000×200=20万行, 远超实际)
             last = self.push(progress=progress)
             moved = int(last.get("pushed", 0)) + int(last.get("deleted", 0))
@@ -1159,7 +1160,7 @@ class SyncEngine:
         }
 
     def _enqueue_demoted_cloud_manual_split_rows(
-        self, *, progress: Optional[Callable[[str], None]] = None
+        self, *, progress: Callable[[str], None] | None = None
     ) -> int:
         """★Bug5 收口(owner 2026-06-26): 修「手改→自动(或删)的转变没传到云端」造成的云端过期手改孤儿。
 

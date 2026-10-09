@@ -13,7 +13,6 @@ deduplicates and preserves first-seen order.
 from __future__ import annotations
 
 import os
-from typing import List
 
 try:
     import pandas as pd
@@ -21,7 +20,7 @@ except Exception:  # pragma: no cover
     pd = None
 
 
-DEFAULT_UNITS: List[str] = [
+DEFAULT_UNITS: list[str] = [
     "EA", "SF", "SY", "CY", "LF", "VLF", "MSF", "TON", "LB", "GAL",
     "HR", "DAY", "WK", "MO", "LS", "PCS", "SET", "BAG", "BOX", "PR",
     "STORY", "ROOM", "UNIT", "M2", "M3", "KG", "MM", "CM", "M", "INCH", "FT",
@@ -34,9 +33,9 @@ UNIT_FILE_CANDIDATES = (
 )
 
 
-def load_units(script_dir: str) -> List[str]:
+def load_units(script_dir: str) -> list[str]:
     """Return an ordered list of unique units for the dropdown."""
-    units: List[str] = []
+    units: list[str] = []
     if pd is not None:
         for fname in UNIT_FILE_CANDIDATES:
             path = os.path.join(script_dir, fname)

@@ -15,8 +15,8 @@ owner 反馈: 旧版导入承包范围只用 **精确**(casefold)名称匹配已
 
 from __future__ import annotations
 
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from typing import Callable, List, Sequence, Tuple
 
 from ..project_map import Vendor, VendorIndex
 
@@ -33,9 +33,9 @@ class VendorScopeAssign:
 
 @dataclass
 class VendorScopePlan:
-    assignments: List[VendorScopeAssign] = field(default_factory=list)
-    new_vendors: List[Tuple[str, str]] = field(default_factory=list)  # (vid, name) 需先 upsert
-    ambiguous: List[str] = field(default_factory=list)  # 多义名称(不猜, 报告给 owner)
+    assignments: list[VendorScopeAssign] = field(default_factory=list)
+    new_vendors: list[tuple[str, str]] = field(default_factory=list)  # (vid, name) 需先 upsert
+    ambiguous: list[str] = field(default_factory=list)  # 多义名称(不猜, 报告给 owner)
 
     @property
     def n_exact(self) -> int:
@@ -51,7 +51,7 @@ class VendorScopePlan:
 
 
 def plan_vendor_scope_import(
-    pairs: Sequence[Tuple[str, str]],
+    pairs: Sequence[tuple[str, str]],
     vendors: Sequence[Vendor],
     *,
     new_vendor_id: Callable[[str], str],

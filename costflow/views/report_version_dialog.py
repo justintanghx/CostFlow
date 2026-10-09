@@ -27,6 +27,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+
 class ReportVersionDialog(QDialog):
     """按项目选择 本次/上次对比 动态快照版本 + 预算版本(后评估用)。"""
 

@@ -21,7 +21,6 @@ from __future__ import annotations
 from collections.abc import MutableMapping, MutableSet, Sequence
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Dict, List, Optional, Set, Tuple
 
 from costflow.field_catalog import standard_field_key_for_grid_key
 from costflow.services.i18n import t as _ui_t
@@ -144,10 +143,10 @@ G_DYNAMIC = G_DYN_CODE
 class GridGroup:
     group_id: str
     label: str
-    visible_modes: Set[ViewMode] = field(
+    visible_modes: set[ViewMode] = field(
         default_factory=lambda: {ViewMode.COST_CODE}
     )
-    parent_group: Optional[str] = None  # for nested headers (no longer used after 项目 8)
+    parent_group: str | None = None  # for nested headers (no longer used after 项目 8)
     # 项目 6 — 浅色商务配色：浅底 + 深字。
     bg: str = "#DCE7F7"
     fg: str = "#1A3A6C"
@@ -156,7 +155,7 @@ class GridGroup:
     # 并在表头第二行把它的列名改显「合计」，其余列隐藏；展开即恢复。None=该组无金额合计，
     # 折叠退回「保留首列」旧行为(科目代码/识别码等纯文本组)。代表列须是该组语义上的总额列，
     # 避免把单价/已发生/待发生等子项相加造成双计(财务铁律)。
-    collapse_total_key: Optional[str] = None
+    collapse_total_key: str | None = None
 
 
 @dataclass
@@ -167,17 +166,17 @@ class GridColumn:
     editable: bool = False
     width: int = 120
     align: str = "left"  # left / right / center
-    visible_modes: Set[ViewMode] = field(
+    visible_modes: set[ViewMode] = field(
         default_factory=lambda: {ViewMode.COST_CODE}
     )
-    dropdown: Optional[str] = None  # dropdown key — resolved by the dropdown provider
+    dropdown: str | None = None  # dropdown key — resolved by the dropdown provider
     multi_select: bool = False
     is_amount: bool = False
     is_percent: bool = False
     # 条7: 单价/比率类金额列——是金额但「相加无意义」, 固定合计行不对其求和(留空)。
     no_footer_sum: bool = False
     description: str = ""
-    field_key: Optional[str] = None
+    field_key: str | None = None
 
     def visible_in(self, mode: ViewMode) -> bool:
         return mode in self.visible_modes
@@ -228,7 +227,7 @@ def group_title(group_id: str, default: str) -> str:
 # Group + column registry — 项目 8 列结构
 # ---------------------------------------------------------------------------
 
-GROUPS: List[GridGroup] = [
+GROUPS: list[GridGroup] = [
     GridGroup("cost_summary_detail", "成本汇总明细", visible_modes={ViewMode.COST_SUMMARY_DETAIL}),
     # ----- 科目视角专属（最左两栏）-----
     GridGroup(
@@ -440,7 +439,7 @@ GROUPS: List[GridGroup] = [
 ]
 
 
-COLUMNS: List[GridColumn] = [
+COLUMNS: list[GridColumn] = [
     # ----- 科目代码栏 (cost_code view only) -----
     # 动态成本大改造 M6/需求3: Cost Code 与 Code Description 合并成一列——cc_code 单元格直接显示
     # "科目释义Cost Code␠Description"(加宽), cc_desc 列隐藏(visible_modes 清空)。中文描述列保留。
@@ -2089,7 +2088,7 @@ for _pi_col in COLUMNS:
 # 归属合同(attributed_contract)owner 未单列 → 归「流程信息」(剩余, 是逐流程列), 待 owner 确认。
 # visible_columns(COST_CODE) 按此重排 + 把每列 group_id remap 到所属大类; +/- 折叠与列菜单
 # 经 group_member_keys 也据此取大类成员。**改这里即改科目视角列布局, 不影响任何其它视角。**
-COST_CODE_LAYOUT: List[Tuple[str, List[str]]] = [
+COST_CODE_LAYOUT: list[tuple[str, list[str]]] = [
     (G_CC_SUBJECT, ["cc_code", "cc_desc_zh"]),
     (
         G_CC_BUDGET,
@@ -2148,7 +2147,7 @@ COST_CODE_LAYOUT: List[Tuple[str, List[str]]] = [
 ]
 
 
-def group_member_keys(group_id: str, mode: ViewMode) -> List[str]:
+def group_member_keys(group_id: str, mode: ViewMode) -> list[str]:
     """该视角下属于 ``group_id`` 的全部列 key(含当前被隐藏的), 供 +/- 折叠/展开取成员。
 
     科目视角重做 A: COST_CODE 视角的列被 remap 到 4 个 super-group, 故按 COST_CODE_LAYOUT 取;
@@ -2187,13 +2186,13 @@ _CC_COL_L3 = _CC_COL_L2 + [
     "include_in_dynamic",
     "recognized_vendor_name",
 ]
-COST_CODE_COLUMN_LEVELS: Dict[int, List[str]] = {1: _CC_COL_L1, 2: _CC_COL_L2, 3: _CC_COL_L3}
+COST_CODE_COLUMN_LEVELS: dict[int, list[str]] = {1: _CC_COL_L1, 2: _CC_COL_L2, 3: _CC_COL_L3}
 # 身份列: 配置弹窗里恒勾、不可取消(否则一行没了 Cost Code 没法看)。
 COST_CODE_COLUMN_MANDATORY = ("cc_code",)
 
 # ★大改造III(owner 2026-06-13): 把左上角行列 outline 推广到多视图。各视图一套出厂默认列集
 # (列①最简→列④全部); 用户右键角落可改、按视图持久化。第 4 级恒=全部列(不在表里)。
-COLUMN_LEVELS_BY_MODE: Dict[ViewMode, Dict[int, List[str]]] = {
+COLUMN_LEVELS_BY_MODE: dict[ViewMode, dict[int, list[str]]] = {
     ViewMode.COST_CODE: COST_CODE_COLUMN_LEVELS,
     # 科目释义字典(5 列): code+中文 → +英文 → +中文范围 → 全部(+英文范围)。
     ViewMode.COST_CODE_DICT: {
@@ -2228,7 +2227,7 @@ COLUMN_LEVELS_BY_MODE: Dict[ViewMode, Dict[int, List[str]]] = {
     },
 }
 # 各视图的身份列(配置弹窗恒勾不可取消)。
-COLUMN_LEVEL_MANDATORY_BY_MODE: Dict[ViewMode, tuple] = {
+COLUMN_LEVEL_MANDATORY_BY_MODE: dict[ViewMode, tuple] = {
     ViewMode.COST_CODE: COST_CODE_COLUMN_MANDATORY,
     ViewMode.COST_CODE_DICT: ("ccd_code",),
     ViewMode.FEE_CATEGORY: ("fee_category", "fee_cc_code"),
@@ -2240,7 +2239,7 @@ def view_has_column_levels(mode: ViewMode) -> bool:
     return mode in COLUMN_LEVELS_BY_MODE
 
 
-def column_level_keys(mode: ViewMode, level: int, custom: Optional[Dict[int, List[str]]] = None):
+def column_level_keys(mode: ViewMode, level: int, custom: dict[int, list[str]] | None = None):
     """某视图第 ``level`` 级横向 outline 应显示的列 key 集合(恒含该视图身份列)。
 
     ``level`` ≥ 4 或无该级定义 → 返回 ``None`` = 显示全部列。``custom`` 为用户右键配置覆盖。
@@ -2256,7 +2255,7 @@ def column_level_keys(mode: ViewMode, level: int, custom: Optional[Dict[int, Lis
     return set(keys) | set(COLUMN_LEVEL_MANDATORY_BY_MODE.get(mode, ()))
 
 
-def cost_code_column_level_keys(level: int, custom: Optional[Dict[int, List[str]]] = None):
+def cost_code_column_level_keys(level: int, custom: dict[int, list[str]] | None = None):
     """COST_CODE 视角列级别(保留兼容旧调用/测试; = column_level_keys(COST_CODE, ...))。"""
     return column_level_keys(ViewMode.COST_CODE, level, custom)
 
@@ -2306,7 +2305,7 @@ ADMIN_EDITABLE_KEYS = {
 SUPPLIER_VISIBLE_KEYS = ("vendor_id", "supplier_name", "vendor_scope_of_work", "vendor_scope_cost_codes", "split_amount")
 
 
-def _group_collapse_keep_key(group_id: str, keys: Sequence[str], hidden: Set[str]) -> str:
+def _group_collapse_keep_key(group_id: str, keys: Sequence[str], hidden: set[str]) -> str:
     """折叠时该组要保留可见的「代表列」键(item4)。
 
     优先用该组 ``collapse_total_key``(语义总额列, 折叠后显示「合计」); 若该组未配置或代表列
@@ -2324,10 +2323,10 @@ def _group_collapse_keep_key(group_id: str, keys: Sequence[str], hidden: Set[str
 def apply_group_toggle(
     group_id: str,
     group_keys: Sequence[str],
-    hidden_keys: Set[str],
-    collapsed_groups: Set[str],
+    hidden_keys: set[str],
+    collapsed_groups: set[str],
     collapse_hidden_by_group: dict,
-) -> Tuple[Set[str], Set[str], dict]:
+) -> tuple[set[str], set[str], dict]:
     """Excel 列组折叠/展开的纯逻辑（动态成本大改造 II, R5; item4 收成合计列）。
 
     - **折叠**: 隐藏该组「除代表列外、且当前未被用户手动隐藏」的列, 并记录本次折叠隐藏了哪些键;
@@ -2358,7 +2357,7 @@ def apply_group_toggle(
 
 
 def collapsed_total_label(
-    group_id: str, col_key: str, collapsed_groups: Set[str], default_label: str
+    group_id: str, col_key: str, collapsed_groups: set[str], default_label: str
 ) -> str:
     """折叠态下该组「代表列」显示「合计」(item4 横向折叠收成合计列); 其余列/未折叠原样。
 
@@ -2373,13 +2372,13 @@ def collapsed_total_label(
     return default_label
 
 
-def visible_columns(mode: ViewMode, hidden_keys: Optional[Set[str]] = None) -> List[GridColumn]:
+def visible_columns(mode: ViewMode, hidden_keys: set[str] | None = None) -> list[GridColumn]:
     import dataclasses
 
     hidden = set(hidden_keys or ())
     if mode == ViewMode.SUPPLIER:
         by_key = {c.key: c for c in COLUMNS}
-        cols: List[GridColumn] = []
+        cols: list[GridColumn] = []
         for key in SUPPLIER_VISIBLE_KEYS:
             if key in hidden or key not in by_key:
                 continue
@@ -2405,13 +2404,13 @@ def visible_columns(mode: ViewMode, hidden_keys: Optional[Set[str]] = None) -> L
     return [c for c in COLUMNS if c.visible_in(mode) and c.key not in hidden]
 
 
-def visible_groups(mode: ViewMode, hidden_keys: Optional[Set[str]] = None) -> List[GridGroup]:
+def visible_groups(mode: ViewMode, hidden_keys: set[str] | None = None) -> list[GridGroup]:
     cols = visible_columns(mode, hidden_keys)
     groups_with_cols = {c.group_id for c in cols}
     return [g for g in GROUPS if g.group_id in groups_with_cols]
 
 
-def column_span_for_group(group_id: str, cols: Sequence[GridColumn]) -> Tuple[int, int]:
+def column_span_for_group(group_id: str, cols: Sequence[GridColumn]) -> tuple[int, int]:
     """Return (start_idx, span) for a group within ``cols``. (0,0) if absent."""
     start = -1
     end = -1

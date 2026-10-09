@@ -8,10 +8,10 @@ should format the returned numbers, not recalculate them independently.
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from math import isfinite
-from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 _CODE_RE = re.compile(r"^\s*(\d+)-(\d+)-(\d+)\s*$")
 
@@ -50,15 +50,15 @@ def _strict_pending_override(value: object) -> float:
     return float(_strict_pending_decimal(value))
 
 
-def leaf_items(bucket: Sequence[Tuple[object, object]]) -> List[Tuple[object, object]]:
+def leaf_items(bucket: Sequence[tuple[object, object]]) -> list[tuple[object, object]]:
     """Return leaf split rows from a bucket, excluding visible parents."""
     child_parent_ids = {
         getattr(sr, "parent_row_id", None)
         for _rec, sr in bucket
         if getattr(sr, "parent_row_id", None)
     }
-    seen_rows: Set[str] = set()
-    out: List[Tuple[object, object]] = []
+    seen_rows: set[str] = set()
+    out: list[tuple[object, object]] = []
     for rec, sr in bucket:
         row_id = str(getattr(sr, "row_id", "") or "")
         if not row_id or row_id in seen_rows or row_id in child_parent_ids:
@@ -87,9 +87,9 @@ def project_recognition_row(leaf, engine):
     return leaf
 
 
-def flow_amount(bucket: Sequence[Tuple[object, object]]) -> float:
+def flow_amount(bucket: Sequence[tuple[object, object]]) -> float:
     """Sum source flow Amount once per record."""
-    seen: Set[int] = set()
+    seen: set[int] = set()
     total = 0.0
     for rec, _sr in bucket:
         record_id = int(getattr(rec, "record_id", -1))
@@ -101,7 +101,7 @@ def flow_amount(bucket: Sequence[Tuple[object, object]]) -> float:
     return round(total, 2)
 
 
-def split_amount(bucket: Sequence[Tuple[object, object]]) -> float:
+def split_amount(bucket: Sequence[tuple[object, object]]) -> float:
     """Sum leaf split amounts once."""
     return round(
         sum(to_float(getattr(sr, "split_amount", 0.0)) for _rec, sr in leaf_items(bucket)), 2
@@ -109,9 +109,9 @@ def split_amount(bucket: Sequence[Tuple[object, object]]) -> float:
 
 
 def contract_incurred_amount(
-    bucket: Sequence[Tuple[object, object]],
-    contracts_by_row: Dict[str, dict],
-    commitment_by_code: Optional[Dict[str, float]] = None,
+    bucket: Sequence[tuple[object, object]],
+    contracts_by_row: dict[str, dict],
+    commitment_by_code: dict[str, float] | None = None,
 ) -> float:
     """已发生成本（动态成本大改造 II, R16; 承诺口径统一 owner 2026-06-20）。
 
@@ -131,7 +131,7 @@ def contract_incurred_amount(
     每 ``(contract_id, code)`` = ``max(台账拆分额, Σ归属流程额)`` + 无合同付款(``contracts_by_row``
     把叶子映射到归属合同, ``amount``=该码台账拆分额, ``cost_code``=叶子码)。"""
     if commitment_by_code is not None:
-        paid_by_code: Dict[str, float] = {}
+        paid_by_code: dict[str, float] = {}
         for _rec, sr in leaf_items(bucket):
             code = str(
                 getattr(sr, "recognized_cost_code", "") or getattr(sr, "cost_code", "") or ""
@@ -147,8 +147,8 @@ def contract_incurred_amount(
             # 有承诺码: 承诺为底取大(退款不抵消合同义务); 无承诺码: 实付净额(退款负数照实减, 不夹 0)。
             total += max(commit, paid) if commit > 0 else paid
         return round(total, 2)
-    ledger_by_key: Dict[Tuple[str, str], float] = {}
-    flow_by_key: Dict[Tuple[str, str], float] = {}
+    ledger_by_key: dict[tuple[str, str], float] = {}
+    flow_by_key: dict[tuple[str, str], float] = {}
     uncontracted = 0.0
     for _rec, sr in leaf_items(bucket):
         split = to_float(getattr(sr, "split_amount", 0.0))
@@ -168,7 +168,7 @@ def contract_incurred_amount(
 
 
 def paid_amount(
-    bucket: Sequence[Tuple[object, object]], contracts_by_row: Dict[str, dict]
+    bucket: Sequence[tuple[object, object]], contracts_by_row: dict[str, dict]
 ) -> float:
     """Payment total uses the actual leaf split rows."""
     return split_amount(bucket)
@@ -187,7 +187,7 @@ class DynamicCost:
 # ---------------------------------------------------------------------------
 
 
-def code_ancestors(code: str) -> List[str]:
+def code_ancestors(code: str) -> list[str]:
     """该 Cost Code 的上级码（不含自身）: 三级 ``aa-bb-cccc`` → [``aa-bb-0000``, ``aa-00-0000``];
     二级 ``aa-bb-0000`` → [``aa-00-0000``]; 一级 ``aa-00-0000`` → []。
 
@@ -198,7 +198,7 @@ def code_ancestors(code: str) -> List[str]:
     aa, bb, cc = m.group(1), m.group(2), m.group(3)
     l1 = f"{aa}-00-0000"
     l2 = f"{aa}-{bb}-0000"
-    anc: List[str] = []
+    anc: list[str] = []
     if int(cc) != 0 and code != l2:  # 三级 → 上挂二级
         anc.append(l2)
     if int(bb) != 0 and code != l1:  # 二级/三级 → 上挂一级
@@ -207,10 +207,10 @@ def code_ancestors(code: str) -> List[str]:
 
 
 def hierarchy_rollup(
-    own_by_code: Dict[str, Dict[str, float]],
-    target_codes: Optional[Iterable[str]] = None,
-    columns: Optional[Iterable[str]] = None,
-) -> Dict[str, Dict[str, float]]:
+    own_by_code: dict[str, dict[str, float]],
+    target_codes: Iterable[str] | None = None,
+    columns: Iterable[str] | None = None,
+) -> dict[str, dict[str, float]]:
     """把「每个码自己的金额」按 Cost Code 层级**纯求和**卷成「每个码的汇总金额」。
 
     ``own_by_code[code][col]`` = 该码**自己的**某成本列金额（只来自直接识别在该码上的取数行,
@@ -224,16 +224,16 @@ def hierarchy_rollup(
     **纯函数, 无 Qt 依赖。原始重复预算不能直接传入；预算必须先经
     ``budget_leaf_codes`` 去重为互不重复的 own 贡献后再卷动。**"""
     if columns is None:
-        cols: Set[str] = set()
+        cols: set[str] = set()
         for vals in own_by_code.values():
             cols.update(vals.keys())
     else:
         cols = set(columns)
-    targets: Set[str] = set(target_codes or ()) | set(own_by_code.keys())
+    targets: set[str] = set(target_codes or ()) | set(own_by_code.keys())
     # 有数据的码, 其上级码自动成为结果行(科目视角要显示该父级的层级小计), 即便父级本身无数据。
     for code in list(own_by_code.keys()):
         targets.update(code_ancestors(code))
-    rolled: Dict[str, Dict[str, float]] = {c: {k: 0.0 for k in cols} for c in targets}
+    rolled: dict[str, dict[str, float]] = {c: {k: 0.0 for k in cols} for c in targets}
     for code, vals in own_by_code.items():
         nodes = [code] + code_ancestors(code)
         for node in nodes:
@@ -267,7 +267,7 @@ def budget_leaf_codes(
         if declared_codes is not None
         else {str(c) for c, b in (budget_by_code or {}).items() if to_float(b)}
     )
-    out: Set[str] = set()
+    out: set[str] = set()
     for code in coded:
         anc_is_self = code  # 若存在 d!=code 且 code 是 d 的祖先(d 是 code 的下级)且 d 有预算 → 跳过
         has_budgeted_descendant = any(
@@ -308,8 +308,8 @@ def compute_three_cols(
     budget,
     override_unincurred=None,
     *,
-    has_budget: Optional[bool] = None,
-) -> Tuple[Optional[float], Optional[float], Optional[float]]:
+    has_budget: bool | None = None,
+) -> tuple[float | None, float | None, float | None]:
     """Return a subject's ``(pending, overrun, surplus)`` formula result.
 
     Pending defaults to ``max(budget - incurred, 0)`` and therefore remains a
@@ -336,8 +336,8 @@ def compute_three_cols(
     )
     dyn = round(i + un_val, 2)
 
-    overrun: Optional[float] = round(dyn - b, 2) if dyn > b else None
-    surplus: Optional[float] = round(b - dyn, 2) if b > dyn else None
+    overrun: float | None = round(dyn - b, 2) if dyn > b else None
+    surplus: float | None = round(b - dyn, 2) if b > dyn else None
     return (un_val, overrun, surplus)
 
 
@@ -357,13 +357,13 @@ def code_level(code: str) -> int:
 
 
 def sum_three_cols(
-    triples: Iterable[Tuple[Optional[float], Optional[float], Optional[float]]],
-) -> Tuple[Optional[float], Optional[float], Optional[float]]:
+    triples: Iterable[tuple[float | None, float | None, float | None]],
+) -> tuple[float | None, float | None, float | None]:
     """None-aware 求和三元组 (待发生, 超支, 结余): None 当 0 加, 但某列**全** None → 该列保 None(空白)。
 
     供「项目合计 = Σ 一级权威值」等**互不重叠范围**的 None-aware
     汇总复用。不得用它把同一棵树的父子完整范围相加。纯函数, 无副作用。"""
-    accs: List[List[float]] = [[0.0, False], [0.0, False], [0.0, False]]  # type: ignore[list-item]
+    accs: list[list[float]] = [[0.0, False], [0.0, False], [0.0, False]]  # type: ignore[list-item]
     for triple in triples:
         if not triple:
             continue
@@ -376,13 +376,13 @@ def sum_three_cols(
 
 
 def three_cols_by_level(
-    rolled_incurred_by_code: Dict[str, float],
-    rolled_budget_by_code: Dict[str, float],
+    rolled_incurred_by_code: dict[str, float],
+    rolled_budget_by_code: dict[str, float],
     *,
     budget_presence_by_code: dict[str, object] | None = None,
-    unincurred_override_by_code: Optional[Dict[str, object]] = None,
-    target_codes: Optional[Iterable[str]] = None,
-) -> Dict[str, Tuple[Optional[float], Optional[float], Optional[float], float]]:
+    unincurred_override_by_code: dict[str, object] | None = None,
+    target_codes: Iterable[str] | None = None,
+) -> dict[str, tuple[float | None, float | None, float | None, float]]:
     """Return the authoritative subject-level forecast and variance tuple.
 
     Inputs are already-rolled incurred and de-duplicated budget values.  L1,
@@ -404,7 +404,7 @@ def three_cols_by_level(
     def _nonblank(value: object) -> bool:
         return value is not None and str(value).strip() != ""
 
-    codes: Set[str] = (
+    codes: set[str] = (
         set(rolled_incurred_by_code)
         | set(rolled_budget_by_code)
         | set(budget_presence or {})
@@ -459,7 +459,7 @@ def three_cols_by_level(
                 pending = round(max(base_pending[c] + descendant_delta, 0.0), 2)
             effective_pending[c] = pending
 
-    out: Dict[str, Tuple[Optional[float], Optional[float], Optional[float], float]] = {}
+    out: dict[str, tuple[float | None, float | None, float | None, float]] = {}
     for c in codes:
         lvl = code_level(c)
         inc = _inc(c)

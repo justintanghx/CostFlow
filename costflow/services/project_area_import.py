@@ -15,7 +15,6 @@ owner 锁定规则:
 from __future__ import annotations
 
 import re
-from typing import Dict, List, Tuple
 
 # 表头列别名: name=属性名列, value=数值/文本列, project=项目名列。
 AREA_COL_ALIASES = {
@@ -26,7 +25,7 @@ AREA_COL_ALIASES = {
 
 # 属性名前缀 → (ProjectProfile 字段, 模式)。mode: "sum"=跨 Unit/Lot 求和; "take"=取非空值。
 # 顺序即匹配优先级(更具体的前缀在前: "construction type" 必须先于 "construction")。
-AREA_FIELD_RULES: List[Tuple[str, str, str]] = [
+AREA_FIELD_RULES: list[tuple[str, str, str]] = [
     ("construction type", "construction_type", "take"),
     ("construction", "project_type", "take"),
     ("occupancy group", "occupancy_group", "take"),
@@ -53,9 +52,9 @@ def _norm(v) -> str:
     return str(v or "").strip().casefold()
 
 
-def detect_area_columns(header: List) -> Dict[str, int]:
+def detect_area_columns(header: list) -> dict[str, int]:
     """表头行 → ``{name/value/project: 列号}``(子串匹配, 每项取最先命中)。"""
-    out: Dict[str, int] = {}
+    out: dict[str, int] = {}
     cells = [_norm(h) for h in header]
     for field, aliases in AREA_COL_ALIASES.items():
         na = [_norm(a) for a in aliases]
@@ -66,7 +65,7 @@ def detect_area_columns(header: List) -> Dict[str, int]:
     return out
 
 
-def field_and_mode(name) -> Tuple[str, str]:
+def field_and_mode(name) -> tuple[str, str]:
     """属性名 → (字段, 模式)。无对应=("", "")。前缀匹配, 避免「Total Building Area」「Lot
     Coverage」「Total Area Incl. Garage」「Proposed FAR」等无关属性被误入。"""
     n = _norm(name)
@@ -91,10 +90,10 @@ def _to_float(v):
         return None
 
 
-def parse_area_rows(values: List[List], name_col, value_col, project_col) -> Dict[str, Dict]:
+def parse_area_rows(values: list[list], name_col, value_col, project_col) -> dict[str, dict]:
     """竖排面积表 → ``{Project名: {字段: 值}}``。面积字段跨 Unit/Lot 求和、文本属性取非空值,
     并派生 floor_count(楼层数)。"""
-    acc: Dict[str, Dict] = {}
+    acc: dict[str, dict] = {}
     for row in values or []:
 
         def cell(i, _row=row):

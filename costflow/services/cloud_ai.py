@@ -54,7 +54,7 @@ class GatewayForbidden(GatewayError):
     """403: 非超级管理员调了 /ai/admin/* → 调用方提示需要超管权限。"""
 
 
-def _num(x) -> Optional[float]:
+def _num(x) -> float | None:
     if x is None or x == "":
         return None
     try:
@@ -72,14 +72,14 @@ class GatewayClient:
 
     def __init__(
         self,
-        gateway_url: Optional[str],
-        token_provider: Optional[Callable[[], Optional[str]]] = None,
+        gateway_url: str | None,
+        token_provider: Callable[[], str | None] | None = None,
         *,
         version_provider: Callable[[], str] | None = None,
-        transport: Optional[Transport] = None,
+        transport: Transport | None = None,
         timeout: int = 60,
         verify_tls: bool = True,
-        ca_cert: Optional[str] = None,
+        ca_cert: str | None = None,
     ):
         self._url = str(gateway_url or "").rstrip("/")
         self._token_provider = token_provider or (lambda: None)
@@ -90,7 +90,7 @@ class GatewayClient:
         self._ca_cert = ca_cert
 
     # ---- 可用性 ----
-    def _token(self) -> Optional[str]:
+    def _token(self) -> str | None:
         try:
             tok = self._token_provider()
         except Exception:  # noqa: BLE001 — 取 token 失败按未登录处理, 绝不崩
@@ -103,8 +103,8 @@ class GatewayClient:
 
     # ---- HTTP ----
     def _raw_request(
-        self, method: str, url: str, *, headers: dict, body: Optional[bytes]
-    ) -> "tuple[int, str]":
+        self, method: str, url: str, *, headers: dict, body: bytes | None
+    ) -> tuple[int, str]:
         if self._transport is not None:  # 单测/将来换实现
             return self._transport(method, url, headers, body)
         req = urllib.request.Request(url, data=body, headers=headers, method=method)
@@ -210,7 +210,7 @@ class GatewayClient:
         return self._get(f"/ai/admin/quota/{user_id}")
 
     def admin_set_quota(
-        self, user_id: str, daily_limit: Optional[int], monthly_limit: Optional[int]
+        self, user_id: str, daily_limit: int | None, monthly_limit: int | None
     ) -> dict:
         """设某用户 日/月 上限(None=用全员默认 / 0=不限 / >0=上限)。"""
         return self._post(
@@ -336,7 +336,7 @@ def save_gateway_url(db, url: str) -> None:
 
 
 def build_gateway_client(
-    db, token_provider: Optional[Callable[[], Optional[str]]] = None, **kwargs
+    db, token_provider: Callable[[], str | None] | None = None, **kwargs
 ) -> GatewayClient:
     """Build a gateway client; explicit ``ca_cert`` is dev/test-only."""
     return GatewayClient(load_gateway_url(db), token_provider, **kwargs)

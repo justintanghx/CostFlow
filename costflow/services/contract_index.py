@@ -11,8 +11,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Dict, List, Optional, Sequence, Tuple
 
 from ..cost_code import CostCodeIndex
 from .budget_recognition import classify_contracting_method, recognize_contract_leaf_code
@@ -31,7 +31,7 @@ def _section_of(code: str) -> str:
     return f"{p[0]}-{p[1]}-0000" if len(p) == 3 else ""
 
 
-def vendor_key(resolver, raw_name) -> Tuple[str, str]:
+def vendor_key(resolver, raw_name) -> tuple[str, str]:
     """``(key, 标准名)``: 解析到标准供应商 → key=vendor_id; 否则 key=归一原名(同基准兜底)。
 
     流程侧对齐时用同款 key(识别 vendor_id 优先, 缺则归一名), 保证合同↔流程同基准比对。"""
@@ -64,11 +64,11 @@ class RecognizedContract:
 
 
 class ContractIndex:
-    def __init__(self, recognized: List[RecognizedContract]):
+    def __init__(self, recognized: list[RecognizedContract]):
         self.recognized = recognized
-        self.commitment_by_project_code: Dict[Tuple[str, str], float] = {}
-        self.names_by_project_code: Dict[Tuple[str, str], List[str]] = {}
-        self._by_project_section: Dict[Tuple[str, str], List[RecognizedContract]] = {}
+        self.commitment_by_project_code: dict[tuple[str, str], float] = {}
+        self.names_by_project_code: dict[tuple[str, str], list[str]] = {}
+        self._by_project_section: dict[tuple[str, str], list[RecognizedContract]] = {}
         for rc in recognized:
             if not rc.signed or not rc.leaf_code:
                 continue  # 仅已签计入承诺/对齐
@@ -83,7 +83,7 @@ class ContractIndex:
         for lst in self._by_project_section.values():
             lst.sort(key=lambda r: r.contract_id)  # 确定性
 
-    def commitment_for_project(self, project) -> Dict[str, float]:
+    def commitment_for_project(self, project) -> dict[str, float]:
         """某项目 ``{叶子码: 承诺额}``(仅已签)。供视角承诺口径 commitment_by_code。"""
         key = _norm(project)
         return {
@@ -92,7 +92,7 @@ class ContractIndex:
             if proj == key
         }
 
-    def align(self, project, flow_code, vk) -> Optional[RecognizedContract]:
+    def align(self, project, flow_code, vk) -> RecognizedContract | None:
         """R3: 把流程(``flow_code``)按「识别供应商名称 ``vk``」归到唯一已签合同; 无匹配/歧义/无 vk → None。
 
         owner 2026-06-20(统一规则, section 与 division 一致): 收款单位匹配的流程 ——
@@ -141,8 +141,8 @@ class ContractIndex:
         contracts: Sequence[LedgerContract],
         cost_code_index: CostCodeIndex,
         vendor_resolver,
-    ) -> "ContractIndex":
-        recognized: List[RecognizedContract] = []
+    ) -> ContractIndex:
+        recognized: list[RecognizedContract] = []
         for c in contracts:
             signed = _is_signed(getattr(c, "award_status", ""))
             vk, vname = vendor_key(vendor_resolver, getattr(c, "vendor", ""))
@@ -171,7 +171,7 @@ class ContractIndex:
         return cls(recognized)
 
 
-def _dedup_ledger_contracts(contracts: List[LedgerContract]) -> List[LedgerContract]:
+def _dedup_ledger_contracts(contracts: list[LedgerContract]) -> list[LedgerContract]:
     """owner 2026-06-21「项目名称是唯一索引」: 同一合同因【项目名两种拼写】被录多份 → 承诺翻倍。
 
     按 ``(规范项目名, 合同名, 供应商, 金额)`` 签名去重 —— 项目名须先经 ``project_canon`` 归一为标准名
@@ -179,7 +179,7 @@ def _dedup_ledger_contracts(contracts: List[LedgerContract]) -> List[LedgerContr
     台账行把承诺/已发生算两遍。**不同真实项目**(不同地址, 归一后规范名不同)签名不同 → 绝不误并(守住
     Valnor 63 vs 61 Irving Ave 这类同名同额不同房的合法两份合同)。与既有 ``contract_stable_id`` 同四元组
     口径一致(仅项目名由原文换成归一标准名)。"""
-    seen: Dict[Tuple[str, str, str, float], LedgerContract] = {}
+    seen: dict[tuple[str, str, str, float], LedgerContract] = {}
     # 决胜偏好(审计 B3, 2026-06-21): 同签名重复时优先保留**有明细行**的那份, 其次明细带**非空登记码**的那份,
     # 末位仍 min(contract_id) 保确定性/同步幂等。否则可能留「空明细孪生」(重导入残留)→ ContractIndex.build
     # 空 lines 回退按合同名模糊取码 → 承诺落到**错误 Cost Code**(违反「按登记码入账」铁律)。仅改决胜挑选,
@@ -227,7 +227,7 @@ def _default_project_canon(db, org_id):
         return lambda t: str(t or "")
 
 
-def _h1_recanon_ambiguous(db, org_id, contracts: List[LedgerContract]) -> List[LedgerContract]:
+def _h1_recanon_ambiguous(db, org_id, contracts: list[LedgerContract]) -> list[LedgerContract]:
     """审计 H1 安全修: 同一物理项目以两种原文拼写录入, 其一 resolve 成 **ambiguous/unmatched** 时 canon 退回
     原文 → 与 confirmed 标准名签名不同 → 去重不并 → 承诺按项目视角被算两次(真实库 S0120「1059 Ernst Way」歧义
     拼写 vs「…Concord CA 94518」确认拼写, 同 4 份合同 $66,360 双算成 $132,720)。
@@ -251,7 +251,7 @@ def _h1_recanon_ambiguous(db, org_id, contracts: List[LedgerContract]) -> List[L
         )
 
     # 已确认拼写的 (名,供应商,金额) → 标准项目名。
-    confirmed: Dict[Tuple[str, str, float], str] = {}
+    confirmed: dict[tuple[str, str, float], str] = {}
     for c in contracts:
         try:
             r = pr.resolve_token(str(getattr(c, "project", "") or ""))
@@ -280,7 +280,7 @@ def _h1_recanon_ambiguous(db, org_id, contracts: List[LedgerContract]) -> List[L
     return contracts
 
 
-def load_ledger_contracts(db, org_id, project_canon=None) -> List[LedgerContract]:
+def load_ledger_contracts(db, org_id, project_canon=None) -> list[LedgerContract]:
     """读合同台账 → **去重后**的 ``LedgerContract`` 列表(承诺索引/合同匹配/成本汇总 三处共用)。
 
     ``project_canon(token)->规范项目名``; 缺省 ``None`` → :func:`_default_project_canon` 按项目主数据
@@ -298,7 +298,7 @@ def load_ledger_contracts(db, org_id, project_canon=None) -> List[LedgerContract
         if str(row["vendor_id"] or "").strip() and str(row["vendor_name"] or "").strip()
     }
     override_vendor_ids = ledger_dao.recognized_vendor_overrides(org_id)
-    contracts: List[LedgerContract] = []
+    contracts: list[LedgerContract] = []
     for c, lines in ledger_dao.list_with_lines(org_id):
         keys = c.keys()
         head_proj = project_canon(str(c["project_id"] or ""))
@@ -306,7 +306,7 @@ def load_ledger_contracts(db, org_id, project_canon=None) -> List[LedgerContract
         # 分组, **每个项目出一份** LedgerContract(同 contract_id 不同 project)→ 承诺/合同金额/归属按项目
         # 分别归集。配套 match_contracts 索引按 (contract_id, 项目) 建键避免撞键。明细行无 project_id(旧行)
         # → 落合同头项目。单项目合同(全部明细同项目)→ 仍只一份, 与单项目时行为完全一致。
-        by_proj: Dict[str, list] = {}
+        by_proj: dict[str, list] = {}
         for ln in lines:
             lkeys = ln.keys()
             lp = (

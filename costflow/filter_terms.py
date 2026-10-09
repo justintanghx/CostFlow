@@ -8,10 +8,10 @@ or an unescaped ``||`` token, or paste a JSON string array.
 from __future__ import annotations
 
 import json
-from typing import Iterable, List
+from collections.abc import Iterable
 
 
-def parse_filter_terms(value, *, keep_empty: bool = False) -> List[str]:
+def parse_filter_terms(value, *, keep_empty: bool = False) -> list[str]:
     """Parse a filter input into terms without splitting on commas.
 
     Supported forms:
@@ -45,8 +45,8 @@ def join_filter_terms(terms: Iterable[str]) -> str:
     return "\n".join(str(term or "") for term in terms)
 
 
-def _clean_terms(terms: Iterable[str], *, keep_empty: bool) -> List[str]:
-    out: List[str] = []
+def _clean_terms(terms: Iterable[str], *, keep_empty: bool) -> list[str]:
+    out: list[str] = []
     for term in terms:
         cleaned = str(term or "").strip()
         if cleaned or keep_empty:
@@ -54,9 +54,9 @@ def _clean_terms(terms: Iterable[str], *, keep_empty: bool) -> List[str]:
     return out
 
 
-def _split_plain_terms(raw: str) -> List[str]:
-    terms: List[str] = []
-    buf: List[str] = []
+def _split_plain_terms(raw: str) -> list[str]:
+    terms: list[str] = []
+    buf: list[str] = []
     i = 0
     while i < len(raw):
         ch = raw[i]

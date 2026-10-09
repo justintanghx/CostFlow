@@ -26,7 +26,7 @@ from __future__ import annotations
 
 import time
 import uuid
-from typing import Any, Dict, List
+from typing import Any
 
 from ..master_data_sync import LOCAL_ORG_ID
 
@@ -71,7 +71,7 @@ class AuditSyncService:
         self.org_id = org_id
 
     # ---- push: 把本机 synced=0 的审计行追加推到云端 ----
-    def push(self, *, limit: int = 500) -> Dict[str, int]:
+    def push(self, *, limit: int = 500) -> dict[str, int]:
         """推本机新产生(``synced=0``)的审计行到 ``cloud_audit_log``(按 ``uid`` upsert, 幂等)。
 
         成功后才把这些行置 ``synced=1``(push_rows 抛错→不置→下次重推)。返回 ``{"pushed": n}``。"""
@@ -81,8 +81,8 @@ class AuditSyncService:
         )
         if not rows:
             return result
-        bodies: List[Dict[str, Any]] = []
-        ids: List[int] = []
+        bodies: list[dict[str, Any]] = []
+        ids: list[int] = []
         now = str(time.time())
         for r in rows:
             uid = r["uid"]
@@ -90,7 +90,7 @@ class AuditSyncService:
                 # 旧库旧行(v26 之前产生)uid 为 NULL → 惰性补一个稳定唯一键。
                 uid = uuid.uuid4().hex
                 self.db.execute("UPDATE audit_log SET uid=? WHERE id=?", (uid, int(r["id"])))
-            body: Dict[str, Any] = {
+            body: dict[str, Any] = {
                 "org_id": self.org_id,
                 "uid": uid,
                 "updated_at": now,  # 水位线列(restore 再推时刷新 → 别机据此重新拉到补「已恢复」)
@@ -112,7 +112,7 @@ class AuditSyncService:
         return result
 
     # ---- pull: 拉云端新审计行, 按 uid 去重追加(+ 仅补「已恢复」标记) ----
-    def pull(self) -> Dict[str, int]:
+    def pull(self) -> dict[str, int]:
         """拉 ``cloud_audit_log`` 里 ``updated_at`` 过水位线的远端行, 按 ``uid`` 去重:
         本地没有 → 追加插入(``synced=1``, 不回推); 已有且远端带 ``restored_at`` 本地没有 →
         只补「已恢复」标记。**绝不覆盖**本地任何原值。

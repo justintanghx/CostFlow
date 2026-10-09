@@ -10,7 +10,7 @@ Step 2 把科目视角收成严格「一行一码一预算」——小计行只�
 
 from __future__ import annotations
 
-from typing import List, Sequence
+from collections.abc import Sequence
 
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
@@ -60,12 +60,12 @@ def _fmt_amount(v) -> str:
     return "" if not f else f"{f:,.2f}"  # None / 0 → 空(与 presenter._fmt_amount 同口径)
 
 
-def budget_detail_rows(wb_rows: Sequence) -> List[dict]:
+def budget_detail_rows(wb_rows: Sequence) -> list[dict]:
     """规范化该码预算明细行供弹窗显示(纯函数, 可单测)。
 
     保留原始顺序; 给缩进拆解行(``is_breakdown``)的清单项前缀 ``↳ ``, 让 owner 看清
     「科目行 + 其拆解」的从属结构。金额/工程量/单价的显示文本就地格式化。"""
-    out: List[dict] = []
+    out: list[dict] = []
     for r in wb_rows or []:
         item = str(r.get("item") or "")
         if r.get("is_breakdown") and item:

@@ -29,8 +29,9 @@ import re
 import sqlite3
 import tempfile
 import zipfile
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any
 
 from .mirror_write import (
     _NON_BUSINESS_COMMON,
@@ -48,7 +49,7 @@ _SNAP_DB_ARCNAME = "costflow.db"
 
 #: 非 MIRROR_ENTITIES 但需纳入按项目恢复的表(主键)。``cell_state``(Lane A 单元格覆盖, 无项目列 → 经
 #: split_rows 反查) —— split_rows 本身已在 MIRROR_ENTITIES。
-_EXTRA_TABLES: List[Tuple[str, Tuple[str, ...]]] = [("cell_state", ("record_id", "column"))]
+_EXTRA_TABLES: list[tuple[str, tuple[str, ...]]] = [("cell_state", ("record_id", "column"))]
 
 
 @dataclass(frozen=True)
@@ -65,16 +66,16 @@ class RestoreChange:
     """预览里的一条"将发生的改动"。``kind`` ∈ {change, revive, soft_delete}。"""
 
     table: str
-    key: Tuple  # 主键值(不含 org)
+    key: tuple  # 主键值(不含 org)
     kind: str
     contested: bool  # 快照后被别人改过(默认不勾,防覆盖他人新改动)
 
 
-def list_snapshots(cache_dir: str) -> List[RestoreSnapshot]:
+def list_snapshots(cache_dir: str) -> list[RestoreSnapshot]:
     """枚举 ``cache_dir`` 下的快照, 按时间**从新到旧**排序(供"选时间点")。目录不存在 → 空。"""
     import time as _time
 
-    out: List[RestoreSnapshot] = []
+    out: list[RestoreSnapshot] = []
     try:
         names = os.listdir(cache_dir)
     except OSError:
@@ -95,7 +96,7 @@ def list_snapshots(cache_dir: str) -> List[RestoreSnapshot]:
     return out
 
 
-def open_snapshot_db(zip_path: str) -> Tuple[sqlite3.Connection, str]:
+def open_snapshot_db(zip_path: str) -> tuple[sqlite3.Connection, str]:
     """从快照 zip 解出 ``costflow.db`` 到临时文件, **只读**打开(不经迁移, 不动快照)。
 
     返回 ``(conn, tmp_path)``; 调用方用完须 ``conn.close()`` 并删 ``tmp_path``(见 :func:`close_snapshot_db`)。"""
@@ -121,26 +122,26 @@ def close_snapshot_db(conn: sqlite3.Connection, tmp_path: str) -> None:
         pass
 
 
-def _columns(conn: sqlite3.Connection, table: str) -> List[str]:
+def _columns(conn: sqlite3.Connection, table: str) -> list[str]:
     try:
         return [str(r[1]) for r in conn.execute(f"PRAGMA table_info({table})")]  # r[1]=name
     except sqlite3.Error:
         return []
 
 
-def _business_cols(conn: sqlite3.Connection, table: str, key_cols: Sequence[str]) -> List[str]:
+def _business_cols(conn: sqlite3.Connection, table: str, key_cols: Sequence[str]) -> list[str]:
     """该表业务列(同 mirror_write.business_cols 口径: 全列 − 主键 − 非业务列)—— 用 raw sqlite 算, 免迁移包装。"""
     exclude = set(key_cols) | _NON_BUSINESS_COMMON | _NON_BUSINESS_PER_TABLE.get(table, frozenset())
     return sorted(c for c in _columns(conn, table) if c not in exclude)
 
 
-def _row_key(row: Any, key_cols: Sequence[str]) -> Tuple:
+def _row_key(row: Any, key_cols: Sequence[str]) -> tuple:
     return tuple(row[c] if c in row.keys() else None for c in key_cols)
 
 
 def _scoped_rows(
     conn: sqlite3.Connection, table: str, key_cols: Sequence[str], project_id: str
-) -> Dict[Tuple, sqlite3.Row]:
+) -> dict[tuple, sqlite3.Row]:
     """某表里**属于该项目**的行(键 → 行)。三种归属判定(实测 schema 2026-06-26):
     ①带 ``project_id`` 列(多数 cloud_* 表)→ 直接过滤; ②``split_rows`` 自带 ``recognized_project_id`` → 直接过滤;
     ③``cell_state`` 只有 ``record_id``(无项目列)→ 经 ``split_rows.recognized_project_id`` 反查该项目的 record_id
@@ -174,7 +175,7 @@ def _is_active(row: Any) -> bool:
     keys = row.keys()
     if "is_deleted" not in keys:
         return True
-    return int((row["is_deleted"] or 0)) == 0
+    return int(row["is_deleted"] or 0) == 0
 
 
 def _updated_at(row: Any) -> float:
@@ -184,7 +185,7 @@ def _updated_at(row: Any) -> float:
         return 0.0
 
 
-def key_cols_for(table: str) -> Tuple[str, ...]:
+def key_cols_for(table: str) -> tuple[str, ...]:
     """该表主键列(恢复写回定位行用)。``cell_state`` 等非 MIRROR_ENTITIES 表查 ``_EXTRA_TABLES``; 余查注册表。"""
     for t, kc in _EXTRA_TABLES:
         if t == table:
@@ -194,7 +195,7 @@ def key_cols_for(table: str) -> Tuple[str, ...]:
     return _key_cols_for(table)
 
 
-def _mirror_tables() -> List[Tuple[str, Tuple[str, ...]]]:
+def _mirror_tables() -> list[tuple[str, tuple[str, ...]]]:
     """(表名, 主键列) 列表 —— 取自 sync_engine.MIRROR_ENTITIES。取不到 → 空。"""
     try:
         from .sync_engine import MIRROR_ENTITIES
@@ -209,8 +210,8 @@ def preview_project_restore(
     snap_conn: sqlite3.Connection,
     project_id: str,
     snapshot_ts: float,
-    tables: Optional[Sequence[Tuple[str, Tuple[str, ...]]]] = None,
-) -> List[RestoreChange]:
+    tables: Sequence[tuple[str, tuple[str, ...]]] | None = None,
+) -> list[RestoreChange]:
     """**只读**预览: 把该项目从当前库恢复到快照时间点, 会发生哪些改动。
 
     逐(带 project_id 的)镜像表, 把快照-该项目-行 与 当前-该项目-行 比:
@@ -219,7 +220,7 @@ def preview_project_restore(
     - 当前有效 & 快照里没有(=快照后新增) → ``soft_delete``(``contested`` = 当前 updated_at > 快照时间)。
     业务内容相同 → 不列(无改动)。**绝不写库**。"""
     table_list = list(tables) if tables is not None else (_mirror_tables() + _EXTRA_TABLES)
-    out: List[RestoreChange] = []
+    out: list[RestoreChange] = []
     for table, key_cols in table_list:
         snap = _scoped_rows(snap_conn, table, key_cols, project_id)
         live = _scoped_rows(live_conn, table, key_cols, project_id)

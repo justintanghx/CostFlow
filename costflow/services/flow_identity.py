@@ -17,8 +17,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass, field
-from typing import Any, Dict, Iterable, List, Set
+from typing import Any
 
 from costflow.schema import _record_key_part, record_id_for_key
 
@@ -56,8 +57,8 @@ class IdentityMatch:
 class IdentityPlan:
     """对齐结果: ``migrations`` 高把握自动迁移; ``reviews`` 中等把握转人工复核。"""
 
-    migrations: List[IdentityMatch] = field(default_factory=list)
-    reviews: List[IdentityMatch] = field(default_factory=list)
+    migrations: list[IdentityMatch] = field(default_factory=list)
+    reviews: list[IdentityMatch] = field(default_factory=list)
 
 
 def _is_fp_key(rk: Any) -> bool:
@@ -95,7 +96,7 @@ def _amount_exact(a: Any, b: Any) -> bool:
     return fa == fb
 
 
-def similarity(v: Dict[str, Any], a: Dict[str, Any]) -> float:
+def similarity(v: dict[str, Any], a: dict[str, Any]) -> float:
     """旧流程 ``v`` 与新流程 ``a`` 的相似度 [0,1]。
 
     审计 #12 张冠李戴根治三道: ①空字段不计分(:func:`_field_eq` 均非空才算) ②金额非精确相等 → 封顶 REVIEW
@@ -121,15 +122,15 @@ def similarity(v: Dict[str, Any], a: Dict[str, Any]) -> float:
     return score
 
 
-def _bucket(r: Dict[str, Any]) -> str:
+def _bucket(r: dict[str, Any]) -> str:
     """弱指纹分桶 = 收款方(避免 O(n²); 不同收款方本就不该自动配, 分到不同桶天然不互比)。"""
     return _t(r.get("payee"))
 
 
 def align_identities(
-    prev_rows: Iterable[Dict[str, Any]],
-    new_rows: Iterable[Dict[str, Any]],
-    record_ids_with_user_data: Set[int],
+    prev_rows: Iterable[dict[str, Any]],
+    new_rows: Iterable[dict[str, Any]],
+    record_ids_with_user_data: set[int],
 ) -> IdentityPlan:
     """把"消失的旧指纹键流程 ↔ 新出现的指纹键流程"按相似度双向唯一配对。
 
@@ -156,11 +157,11 @@ def align_identities(
     if not vanished or not appeared:
         return IdentityPlan()
 
-    buckets: Dict[str, List[Dict[str, Any]]] = {}
+    buckets: dict[str, list[dict[str, Any]]] = {}
     for a in appeared:
         buckets.setdefault(_bucket(a), []).append(a)
 
-    pairs: List[tuple] = []  # (score, v, a)
+    pairs: list[tuple] = []  # (score, v, a)
     for v in vanished:
         for a in buckets.get(_bucket(v), []):
             s = similarity(v, a)
@@ -170,18 +171,18 @@ def align_identities(
 
     # 审计 #12 歧义检测: 收集每个 v / a 的全部候选分。某流程若有两个分数相近(差 < _AMBIGUITY_MARGIN)的
     # 候选 → 无法确信配哪个 → 不自动迁移、只复核(原代码靠 DB 行序破平, 等于盲选一个 = 张冠李戴风险)。
-    v_cands: Dict[str, List[float]] = {}
-    a_cands: Dict[str, List[float]] = {}
+    v_cands: dict[str, list[float]] = {}
+    a_cands: dict[str, list[float]] = {}
     for s, v, a in pairs:
         v_cands.setdefault(str(v.get("record_key") or ""), []).append(s)
         a_cands.setdefault(str(a.get("record_key") or ""), []).append(s)
 
-    def _contested(scores: List[float], top: float) -> bool:
+    def _contested(scores: list[float], top: float) -> bool:
         """除头名外, 还有候选落在 [top-margin, top] → 有歧义。"""
         return sum(1 for x in scores if x >= top - _AMBIGUITY_MARGIN) >= 2
 
-    used_v: Set[str] = set()
-    used_a: Set[str] = set()
+    used_v: set[str] = set()
+    used_a: set[str] = set()
     plan = IdentityPlan()
     for s, v, a in pairs:
         vk = str(v.get("record_key") or "")
@@ -203,11 +204,11 @@ def align_identities(
 # 全有或全无: 任一对迁移异常 → 整事务回滚, 退化成今天的孤儿(人工可救), 绝不半迁致财务张冠李戴。
 
 
-def record_ids_with_user_data(db) -> Set[int]:
+def record_ids_with_user_data(db) -> set[int]:
     """有**用户手改**的 record_id 集合 = ``cell_state`` ∪ ``split_rows`` 的 is_user_modified=1。
 
     只迁这些(缩小误配面: 没手改的旧流程消失就让它消失, 无需迁; 云端/刷新来源的非用户覆盖会自行重建)。"""
-    ids: Set[int] = set()
+    ids: set[int] = set()
     for sql in (
         "SELECT DISTINCT record_id FROM cell_state WHERE is_user_modified=1",
         "SELECT DISTINCT record_id FROM split_rows WHERE is_user_modified=1",

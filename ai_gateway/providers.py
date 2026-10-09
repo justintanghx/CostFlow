@@ -6,7 +6,6 @@ key 从 config(env) 读, 绝不硬编码、绝不进日志。每家一个适配�
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 from collections.abc import Callable

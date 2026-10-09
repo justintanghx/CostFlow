@@ -20,23 +20,24 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
-from typing import Any, Callable, Dict, Iterable, List, Tuple
+from typing import Any
 
 from costflow.schema import _norm_amount, _record_key_part, record_id_for_key
 
 #: 事实列(源说了算·驱动重算): field → 中文标签。用户改过 → 强制复核。
-FACT_FIELDS: Dict[str, str] = {"amount": "金额", "status": "流程状态"}
+FACT_FIELDS: dict[str, str] = {"amount": "金额", "status": "流程状态"}
 
 #: 解释列(用户手改胜出·但告知源变): field → 中文标签。
-INTERP_FIELDS: Dict[str, str] = {
+INTERP_FIELDS: dict[str, str] = {
     "sw_cost_code": "成本码",
     "desc_cost_code": "成本码(描述)",
     "sw_project_addr": "项目地址",
     "desc_project_addr": "项目地址(描述)",
 }
 
-_LABELS: Dict[str, str] = {**FACT_FIELDS, **INTERP_FIELDS}
+_LABELS: dict[str, str] = {**FACT_FIELDS, **INTERP_FIELDS}
 
 
 @dataclass
@@ -45,7 +46,7 @@ class ReimportConflict:
 
     record_key: str
     kind: str  # 'fact' | 'interp'
-    changed: Dict[str, Tuple[Any, Any]]  # field → (旧源值, 新源值)
+    changed: dict[str, tuple[Any, Any]]  # field → (旧源值, 新源值)
 
 
 def _norm(field_key: str, v: Any) -> str:
@@ -53,8 +54,8 @@ def _norm(field_key: str, v: Any) -> str:
     return _norm_amount(v) if field_key == "amount" else _record_key_part(v)
 
 
-def _changed(old: Dict[str, Any], new: Dict[str, Any], fields: Iterable[str]) -> Dict[str, Tuple[Any, Any]]:
-    out: Dict[str, Tuple[Any, Any]] = {}
+def _changed(old: dict[str, Any], new: dict[str, Any], fields: Iterable[str]) -> dict[str, tuple[Any, Any]]:
+    out: dict[str, tuple[Any, Any]] = {}
     for f in fields:
         ov, nv = old.get(f), new.get(f)
         if _norm(f, ov) != _norm(f, nv):
@@ -63,17 +64,17 @@ def _changed(old: Dict[str, Any], new: Dict[str, Any], fields: Iterable[str]) ->
 
 
 def diagnose_conflicts(
-    prev_rows: Iterable[Dict[str, Any]],
-    new_rows: Iterable[Dict[str, Any]],
+    prev_rows: Iterable[dict[str, Any]],
+    new_rows: Iterable[dict[str, Any]],
     has_user_data: Callable[[int], bool],
-) -> List[ReimportConflict]:
+) -> list[ReimportConflict]:
     """对**两侧都在**(身份不变)且**用户改过**的流程, 检出事实/解释列的源值变化。
 
     只看 record_key 同时在 prev 和 new 的流程(身份稳定者); 改了身份的无单号流程归 R1 迁移, 不在此列。
     事实列变 → kind='fact'(强制复核, 优先); 仅解释列变 → kind='interp'(手改胜出但告知)。"""
     prev_by = {str(r.get("record_key") or ""): r for r in prev_rows}
     new_by = {str(r.get("record_key") or ""): r for r in new_rows}
-    conflicts: List[ReimportConflict] = []
+    conflicts: list[ReimportConflict] = []
     for rk in sorted(set(prev_by) & set(new_by)):
         if not rk or not has_user_data(record_id_for_key(rk)):
             continue
@@ -88,7 +89,7 @@ def diagnose_conflicts(
     return conflicts
 
 
-def _summarize(changed: Dict[str, Tuple[Any, Any]]) -> str:
+def _summarize(changed: dict[str, tuple[Any, Any]]) -> str:
     return "; ".join(
         f"{_LABELS.get(f, f)} {ov}→{nv}" for f, (ov, nv) in changed.items()
     )

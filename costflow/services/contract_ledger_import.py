@@ -8,10 +8,9 @@
 from __future__ import annotations
 
 import re
-from typing import Dict, List
 
 # 目标字段 → 表头别名(子串匹配, 大小写/空白无关)。顺序即列匹配对话框的展示顺序。
-CONTRACT_FIELD_ALIASES: Dict[str, List[str]] = {
+CONTRACT_FIELD_ALIASES: dict[str, list[str]] = {
     "project": ["项目名称", "项目名", "项目", "project name", "project"],
     "scope": ["合同范围", "合同名称", "承包范围", "范围", "scope of work", "scope"],
     "vendor": [
@@ -53,7 +52,7 @@ def _norm(value) -> str:
     return str(value or "").strip().casefold()
 
 
-def detect_parent_items_columns(header: List) -> List[int]:
+def detect_parent_items_columns(header: list) -> list[int]:
     """返回所有「Parent items[ N]」列号(父供应商列), 升序。"""
     return [i for i, h in enumerate(header) if _PARENT_ITEMS_RE.fullmatch(str(h or "").strip())]
 
@@ -79,7 +78,7 @@ _AWARDED_TRUE = {"1", "1.0", "y", "yes", "true", "是", "中标"}
 _AWARDED_FALSE = {"0", "0.0", "n", "no", "false", "否", "未中标"}
 
 
-def detect_contract_format(header: List) -> str:
+def detect_contract_format(header: list) -> str:
     """识别合同台账格式: 同时有 Awarded(旗标) + Awarded Bidder 两列 → 'apex_home'; 否则 'al_homes'。"""
     cols = detect_contract_columns(header)
     if "awarded_flag" in cols and "awarded_bidder" in cols:
@@ -157,9 +156,9 @@ def _alias_matches(cell: str, alias: str) -> bool:
     return alias in cell
 
 
-def detect_contract_columns(header: List) -> Dict[str, int]:
+def detect_contract_columns(header: list) -> dict[str, int]:
     """表头行 → ``{字段: 列号}``。先精确匹配，再用安全长别名子串匹配。"""
-    out: Dict[str, int] = {}
+    out: dict[str, int] = {}
     cells = [_norm(h) for h in header]
     for field, aliases in CONTRACT_FIELD_ALIASES.items():
         norm_aliases = [_norm(a) for a in aliases]
@@ -175,7 +174,7 @@ def detect_contract_columns(header: List) -> Dict[str, int]:
     return out
 
 
-def detect_header_row(values: List[List], max_scan: int = 12) -> int:
+def detect_header_row(values: list[list], max_scan: int = 12) -> int:
     """表头行 = 前 ``max_scan`` 行里匹配到字段最多的那行(0-based; 找不到=0)。"""
     best_i, best_n = 0, 0
     for i in range(min(len(values or []), max_scan)):
@@ -186,12 +185,12 @@ def detect_header_row(values: List[List], max_scan: int = 12) -> int:
 
 
 def parse_contract_rows(
-    values: List[List], header_idx: int, colmap: Dict[str, int], parent_cols=None
-) -> List[dict]:
+    values: list[list], header_idx: int, colmap: dict[str, int], parent_cols=None
+) -> list[dict]:
     """表头下每数据行 → 合同头 dict。``_parents`` = 该行各「Parent items」非空值(父供应商,
     owner #9)。合同范围+供应商+各金额+父供应商全空的行跳过。"""
     parent_cols = list(parent_cols or [])
-    out: List[dict] = []
+    out: list[dict] = []
     for r in range(header_idx + 1, len(values or [])):
         row = values[r]
 
@@ -222,7 +221,7 @@ def parse_contract_rows(
     return out
 
 
-def parse_amount(text) -> "float | None":
+def parse_amount(text) -> float | None:
     """"$12,300.50" / "12300" → float; 空/非数 → None。"""
     s = str(text or "").strip().replace(",", "").replace("$", "").replace("￥", "")
     if not s:

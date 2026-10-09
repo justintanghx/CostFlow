@@ -129,7 +129,7 @@ def main(argv):
                 proj_to_rids.setdefault(pid, set()).add(rid)
                 break
     if proj_to_rids:
-        sizes = sorted((len(v) for v in proj_to_rids.values()))
+        sizes = sorted(len(v) for v in proj_to_rids.values())
         print(f"  项目数={len(proj_to_rids)}  每项目 record 数: min={sizes[0]} 中位={sizes[len(sizes)//2]} max={sizes[-1]}")
         # 取最大项目, 模拟"只重识别该项目"(用临时子集引擎遍历模拟; 真实现会在 re_recognize_flows 加 only_record_ids)
         big_pid = max(proj_to_rids, key=lambda p: len(proj_to_rids[p]))

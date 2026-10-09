@@ -13,11 +13,11 @@
 
 from __future__ import annotations
 
-from typing import Dict, List, Optional, Sequence
+from collections.abc import Sequence
 
 # 内置种子：覆盖建筑业常见工种 / 材料 / 状态。一个中文词 → 多个英文词(尽量丰富)。
 # 用户可经 FilterSynonymDAO 继续增量，无需改码。
-SEED_SYNONYMS: Dict[str, List[str]] = {
+SEED_SYNONYMS: dict[str, list[str]] = {
     # —— 木作 / 框架 ——
     "木工": ["carpenter", "carpentry", "framing", "framer", "wood", "woodwork"],
     "木作": ["carpentry", "woodwork", "millwork", "joinery"],
@@ -262,10 +262,10 @@ SEED_SYNONYMS: Dict[str, List[str]] = {
 
 # 用户增量同义词(FilterSynonymDAO)与 科目释义字典派生同义词(owner 建议: 借鉴科目释义),
 # 由 app 在加载/字典变更时经 set_user_synonyms / set_dict_synonyms 注入; 与 SEED 合并后缓存。
-_USER_SYNONYMS: Dict[str, List[str]] = {}
-_DICT_SYNONYMS: Dict[str, List[str]] = {}
-_ACTIVE_CACHE: Optional[Dict[str, List[str]]] = None
-_ACTIVE_SORTED: Optional[List[str]] = None  # 合并表的中文键按长度降序, 缓存(避免逐键查时重排)
+_USER_SYNONYMS: dict[str, list[str]] = {}
+_DICT_SYNONYMS: dict[str, list[str]] = {}
+_ACTIVE_CACHE: dict[str, list[str]] | None = None
+_ACTIVE_SORTED: list[str] | None = None  # 合并表的中文键按长度降序, 缓存(避免逐键查时重排)
 
 
 def _invalidate_active() -> None:
@@ -274,7 +274,7 @@ def _invalidate_active() -> None:
     _ACTIVE_SORTED = None
 
 
-def set_user_synonyms(extra: Optional[Dict[str, Sequence[str]]] = None) -> None:
+def set_user_synonyms(extra: dict[str, Sequence[str]] | None = None) -> None:
     """注入用户增量同义词(通常 ``FilterSynonymDAO.all_synonyms(org)``)并清缓存。"""
     global _USER_SYNONYMS
     _USER_SYNONYMS = {
@@ -292,7 +292,7 @@ def set_dict_synonyms(pairs) -> None:
     中→英同义词对, 让用户输入中文(如「钢楼梯」)能命中含其英文描述的选项(如 Cost Code 下拉的
     "XX-XX-XXXX Steel Stairs")。覆盖范围随字典自动增长, 无需手工堆词。"""
     global _DICT_SYNONYMS
-    out: Dict[str, List[str]] = {}
+    out: dict[str, list[str]] = {}
     for pair in pairs or ():
         try:
             zh, en = pair
@@ -309,7 +309,7 @@ def set_dict_synonyms(pairs) -> None:
     _invalidate_active()
 
 
-def _active_synonyms() -> Dict[str, List[str]]:
+def _active_synonyms() -> dict[str, list[str]]:
     """当前生效的合并同义词(SEED + 用户增量 + 科目释义字典派生), 缓存。"""
     global _ACTIVE_CACHE, _ACTIVE_SORTED
     if _ACTIVE_CACHE is None:
@@ -341,12 +341,12 @@ def _has_cjk(text: str) -> bool:
 
 
 def merged_synonyms(
-    extra: Optional[Dict[str, Sequence[str]]] = None,
-) -> Dict[str, List[str]]:
+    extra: dict[str, Sequence[str]] | None = None,
+) -> dict[str, list[str]]:
     """种子 + 用户增量(``extra``, 通常来自 ``FilterSynonymDAO.all_synonyms``)合并。
 
     用户行追加到种子同义词之后；不覆盖、只扩充(去重)。"""
-    merged: Dict[str, List[str]] = {k: list(v) for k, v in SEED_SYNONYMS.items()}
+    merged: dict[str, list[str]] = {k: list(v) for k, v in SEED_SYNONYMS.items()}
     for zh, ens in (extra or {}).items():
         z = str(zh or "").strip()
         if not z:
@@ -360,8 +360,8 @@ def merged_synonyms(
 
 
 def expand_query(
-    text: str, *, synonyms: Optional[Dict[str, Sequence[str]]] = None
-) -> List[str]:
+    text: str, *, synonyms: dict[str, Sequence[str]] | None = None
+) -> list[str]:
     """把一个搜索词扩展成「待匹配词」列表(全部小写)。
 
     - **含中文**：返回 ``[原词]`` + 文本中出现的每个中文同义词条目对应的英文词。
@@ -382,7 +382,7 @@ def expand_query(
     else:
         table = _active_synonyms()
         keys = _ACTIVE_SORTED or sorted(table.keys(), key=len, reverse=True)
-    terms: List[str] = [low]
+    terms: list[str] = [low]
     # 双向匹配: 词条是输入的子串(如输「钢楼梯安装」含「钢楼梯」), 或(输入≥2字时)输入是词条
     # 子串(如输「楼梯」命中字典「钢楼梯」)。后者让短词也能找到更具体的科目, 避免搜索为空。
     bidi = len(raw) >= 2

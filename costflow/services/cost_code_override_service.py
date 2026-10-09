@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import time
 from decimal import Decimal, InvalidOperation
-from typing import Dict, List, Optional
 
 from ..cost_rollup import code_level
 from ..db import (
@@ -28,7 +27,7 @@ from ..db import (
 )
 
 # 旧 JSON blob 里的列名 → 新表 field_key 的映射 (键随 owner 2026-06-24 改造前的 cc-{code} 内嵌格式)
-_LEGACY_FIELD_MAP: Dict[str, str] = {
+_LEGACY_FIELD_MAP: dict[str, str] = {
     "subject_unincurred_dynamic_cost": "unincurred",
     "subject_incurred_dynamic_cost": "incurred",
     "subject_unincurred_remark": "unincurred_remark",
@@ -131,8 +130,8 @@ class CostCodeOverrideService:
         self,
         project_id: str,
         *,
-        legacy_analysis_overrides: Optional[Dict[str, Dict[str, str]]] = None,
-    ) -> Dict[str, Dict[str, str]]:
+        legacy_analysis_overrides: dict[str, dict[str, str]] | None = None,
+    ) -> dict[str, dict[str, str]]:
         """返回该项目所有覆盖, 形为 ``{cc-{code}: {col_key: value}}`` (与旧 analysis_overrides 同形)。
 
         Presenter 直接当 analysis_overrides 用, 零改造接入。lazy 迁移触发条件:
@@ -145,10 +144,10 @@ class CostCodeOverrideService:
         self._lazy_migrate(project_id, legacy_analysis_overrides)
         by_code = self.dao.by_code(self.org_id, project_id)
         # 反向把 field_key → 旧列名, 拼成 cc-{code}: {col_key: value} 形 (旧 presenter 直读)
-        out: Dict[str, Dict[str, str]] = {}
+        out: dict[str, dict[str, str]] = {}
         reverse_map = {v: k for k, v in _LEGACY_FIELD_MAP.items()}
         for code, fields in by_code.items():
-            row: Dict[str, str] = {}
+            row: dict[str, str] = {}
             for fk, val in fields.items():
                 if not _effective_override_field(code, fk):
                     continue
@@ -158,7 +157,7 @@ class CostCodeOverrideService:
                 out[f"cc-{code}"] = row
         return out
 
-    def get(self, project_id: str, cost_code: str, field_key: str) -> Optional[str]:
+    def get(self, project_id: str, cost_code: str, field_key: str) -> str | None:
         if not _effective_override_field(cost_code, field_key):
             return None
         rec = self.dao.get(self.org_id, project_id, cost_code, field_key)
@@ -174,10 +173,10 @@ class CostCodeOverrideService:
         field_key: str,
         value,
         *,
-        user_id: Optional[str] = None,
+        user_id: str | None = None,
         default_value_at_edit=None,
-        reason: Optional[str] = None,
-    ) -> List[str]:
+        reason: str | None = None,
+    ) -> list[str]:
         """Write one pending lock without deleting any ancestor lock."""
         _validate_writable_override(cost_code, field_key)
         if field_key == "unincurred":
@@ -220,11 +219,11 @@ class CostCodeOverrideService:
         field_key: str,
         value,
         *,
-        all_descendants: List[str],
-        user_id: Optional[str] = None,
+        all_descendants: list[str],
+        user_id: str | None = None,
         default_value_at_edit=None,
-        reason: Optional[str] = None,
-    ) -> List[str]:
+        reason: str | None = None,
+    ) -> list[str]:
         """Write one pending lock without deleting descendant or ancestor locks.
 
         ``all_descendants`` is retained in the API for compatibility with
@@ -273,7 +272,7 @@ class CostCodeOverrideService:
         cost_code: str,
         field_key: str,
         *,
-        user_id: Optional[str] = None,
+        user_id: str | None = None,
     ) -> bool:
         """Apply the field's user-visible clear semantics to one node.
 
@@ -325,22 +324,22 @@ class CostCodeOverrideService:
         return was_present
 
     # ------------------------------------------------------------------ undo 支持
-    def export_project(self, project_id: str) -> List[Dict]:
+    def export_project(self, project_id: str) -> list[dict]:
         """Snapshot all project overrides for ``SnapshotOverrideEditCommand``."""
         return list(self.dao.list_for_project(self.org_id, project_id, include_deleted=True))
 
-    def restore_project(self, project_id: str, snapshot: List[Dict]) -> None:
+    def restore_project(self, project_id: str, snapshot: list[dict]) -> None:
         """把 ``export_project`` 的快照原样写回(撤销用):
           * 快照里活跃的 → upsert 回原值(重新激活);
           * 快照里软删 / 快照里根本没有(=这次编辑后新建的) 且当前仍活跃 → 软删。
         每条真正改动同样入队同步 + 失效成本缓存, 跨机收敛与正常写入一致。"""
-        snap_by_key: Dict[tuple, Dict] = {}
+        snap_by_key: dict[tuple, dict] = {}
         for row in snapshot or []:
             snap_by_key[(str(row.get("cost_code", "")), str(row.get("field_key", "")))] = row
-        cur_by_key: Dict[tuple, Dict] = {}
+        cur_by_key: dict[tuple, dict] = {}
         for row in self.dao.list_for_project(self.org_id, project_id, include_deleted=True):
             cur_by_key[(str(row.get("cost_code", "")), str(row.get("field_key", "")))] = row
-        touched: List[tuple] = []
+        touched: list[tuple] = []
         for key in set(snap_by_key) | set(cur_by_key):
             code, fk = key
             snap = snap_by_key.get(key)
@@ -404,9 +403,9 @@ class CostCodeOverrideService:
         field_key: str,
         value,
         *,
-        user_id: Optional[str],
+        user_id: str | None,
         old_value,
-        extra_cleared: List[str],
+        extra_cleared: list[str],
         kind: str,
     ) -> None:
         # 1) 同步入队 (每个写入的码各排一条; cleared 旁路的码也排上, 让别机 LWW 收敛到软删)。
@@ -469,7 +468,7 @@ class CostCodeOverrideService:
     def _lazy_migrate(
         self,
         project_id: str,
-        legacy_analysis_overrides: Optional[Dict[str, Dict[str, str]]],
+        legacy_analysis_overrides: dict[str, dict[str, str]] | None,
     ) -> None:
         if not legacy_analysis_overrides:
             return

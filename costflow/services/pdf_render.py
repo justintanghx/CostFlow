@@ -9,7 +9,6 @@ AI 大清洗时删掉了整套 OCR/小票识别链路, 但 ``rasterize_pdf`` 本
 from __future__ import annotations
 
 import os
-from typing import List
 
 
 def pymupdf_available() -> bool:
@@ -21,7 +20,7 @@ def pymupdf_available() -> bool:
         return False
 
 
-def rasterize_pdf(path: str, *, dpi: int = 200, max_pages: int = 10) -> List[str]:
+def rasterize_pdf(path: str, *, dpi: int = 200, max_pages: int = 10) -> list[str]:
     """把(扫描)PDF 各页渲成临时 PNG 路径列表(pymupdf)。缺库/失败 → []。
 
     仅当 PDF **无文字层**时才需要走这条。
@@ -33,7 +32,7 @@ def rasterize_pdf(path: str, *, dpi: int = 200, max_pages: int = 10) -> List[str
 
     import fitz
 
-    out: List[str] = []
+    out: list[str] = []
     try:
         doc = fitz.open(path)
     except Exception:  # noqa: BLE001 — 打不开就当无法栅格化, 返回空降级

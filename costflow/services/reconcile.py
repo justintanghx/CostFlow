@@ -13,8 +13,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Callable, Dict, List, Optional
 
 from ..master_data_sync import LOCAL_ORG_ID
 from ..services.sync_engine import MIRROR_ENTITIES
@@ -55,9 +55,9 @@ def _has_is_deleted(db, table: str) -> bool:
         return False
 
 
-def _count_clauses(db, table: str) -> List[str]:
+def _count_clauses(db, table: str) -> list[str]:
     """该表参与对账的过滤条件: 排除软删 tombstone(有该列才加) + 该上云子集额外条件。"""
-    clauses: List[str] = []
+    clauses: list[str] = []
     if _has_is_deleted(db, table):
         clauses.append("COALESCE(is_deleted,0)=0")
     extra = _LOCAL_COUNT_FILTER.get(table)
@@ -78,15 +78,15 @@ def reconcile(
     db,
     *,
     tables: tuple[str, ...] = RECONCILE_TABLES,
-    progress: Optional[Callable[[str], None]] = None,
-) -> List[TableReconcile]:
+    progress: Callable[[str], None] | None = None,
+) -> list[TableReconcile]:
     """逐表比对本机行数 vs 云端行数。未配置/未登录 → 抛 RuntimeError 由调用方提示先登录。
 
     单表查询失败(如该表云端不存在)只记到该行的 ``error``, 不连累其余表。"""
     if not (getattr(cloud, "is_configured", False) and getattr(cloud, "is_logged_in", False)):
         raise RuntimeError("请先登录云端账号再对账")
     progress = progress or (lambda m: None)
-    out: List[TableReconcile] = []
+    out: list[TableReconcile] = []
     for t in tables:
         progress(f"对账 {t} …")
         try:
@@ -108,7 +108,7 @@ def reconcile(
     return out
 
 
-def summarize(results: List[TableReconcile]) -> tuple[int, int]:
+def summarize(results: list[TableReconcile]) -> tuple[int, int]:
     """(对得上的表数, 对不上/出错的表数)。"""
     ok = sum(1 for r in results if r.match)
     return ok, len(results) - ok
@@ -138,9 +138,9 @@ class ContentReconcile:
 
     table: str
     entity_type: str
-    local_only: List[str] = field(default_factory=list)  # 仅本地有(推漏/缺触发器)
-    remote_only: List[str] = field(default_factory=list)  # 仅云端有(拉漏/水位线)
-    rev_mismatch: List[str] = field(default_factory=list)  # 两边都有、版本不同(同数不同内容)
+    local_only: list[str] = field(default_factory=list)  # 仅本地有(推漏/缺触发器)
+    remote_only: list[str] = field(default_factory=list)  # 仅云端有(拉漏/水位线)
+    rev_mismatch: list[str] = field(default_factory=list)  # 两边都有、版本不同(同数不同内容)
     error: str = ""
 
     @property
@@ -154,13 +154,13 @@ class ContentReconcile:
         return len(self.local_only) + len(self.remote_only) + len(self.rev_mismatch)
 
 
-def _local_fingerprints(db, etype: str, mirror) -> Dict[str, str]:
+def _local_fingerprints(db, etype: str, mirror) -> dict[str, str]:
     """本地某镜像表的 {主键 → 版本指纹}(只数有效行; split_rows 仅手动行、指纹留空只比存在性)。"""
     key_cols = list(mirror.key_cols)
     presence_only = etype in _PRESENCE_ONLY_ENTITIES
     select_cols = key_cols + ([] if presence_only else ["revision"])
     clauses = ["org_id = ?"]
-    params: List[object] = [LOCAL_ORG_ID]
+    params: list[object] = [LOCAL_ORG_ID]
     if _has_is_deleted(db, mirror.table):
         clauses.append("COALESCE(is_deleted,0)=0")
     extra = _LOCAL_COUNT_FILTER.get(mirror.table)
@@ -170,14 +170,14 @@ def _local_fingerprints(db, etype: str, mirror) -> Dict[str, str]:
         f"SELECT {', '.join(select_cols)} FROM {mirror.table} "  # noqa: S608 — 列/表来自固定 registry
         f"WHERE {' AND '.join(clauses)}"
     )
-    out: Dict[str, str] = {}
+    out: dict[str, str] = {}
     for r in db.fetchall(sql, params):
         key = ":".join(str(r[c]) for c in key_cols)
         out[key] = "" if presence_only else str(r["revision"])
     return out
 
 
-def _remote_fingerprints(cloud, etype: str, mirror) -> Dict[str, str]:
+def _remote_fingerprints(cloud, etype: str, mirror) -> dict[str, str]:
     """云端某镜像表的 {主键 → 版本指纹}(分页只取主键+revision+is_deleted, 滤掉软删)。"""
     key_cols = list(mirror.key_cols)
     presence_only = etype in _PRESENCE_ONLY_ENTITIES
@@ -187,7 +187,7 @@ def _remote_fingerprints(cloud, etype: str, mirror) -> Dict[str, str]:
     cols = key_cols + ["is_deleted"] + ([] if presence_only else ["revision"])
     if user_mod_only and "is_user_modified" not in cols:
         cols = cols + ["is_user_modified"]
-    out: Dict[str, str] = {}
+    out: dict[str, str] = {}
     # order_by=主键 → 分页全序稳定(否则 >1000 行的表跨页跳/重行造成假分叉, 评审 REAL#3/#7/#8)。
     for r in cloud.pull_rows_columns(mirror.table, 0.0, cols, order_by=tuple(key_cols)):
         if int(r.get("is_deleted") or 0) != 0:
@@ -203,8 +203,8 @@ def content_reconcile(
     cloud,
     db,
     *,
-    progress: Optional[Callable[[str], None]] = None,
-) -> List[ContentReconcile]:
+    progress: Callable[[str], None] | None = None,
+) -> list[ContentReconcile]:
     """逐镜像表比**内容**(主键+revision 集合差), 抓「同数不同内容」。未配置/未登录 → 抛 RuntimeError。
 
     单表失败(云端无此表/网络)只记到该表 ``error``, 不连累其余。"""
@@ -214,7 +214,7 @@ def content_reconcile(
     # 复用源数据指纹的成熟哈希助手(不另造): 先比整表集合哈希, 不一致再 set-diff 定位。
     from .source_versioning import collection_hash
 
-    out: List[ContentReconcile] = []
+    out: list[ContentReconcile] = []
     for etype, mirror in MIRROR_ENTITIES.items():
         progress(f"内容对账 {mirror.table} …")
         try:
@@ -246,7 +246,7 @@ def content_reconcile(
     return out
 
 
-def summarize_content(results: List[ContentReconcile]) -> tuple[int, int]:
+def summarize_content(results: list[ContentReconcile]) -> tuple[int, int]:
     """(逐行一致的表数, 分叉/出错的表数)。"""
     ok = sum(1 for r in results if r.match)
     return ok, len(results) - ok

@@ -7,7 +7,6 @@ owner 铁律(回应「小模型会不会识别错」): 抽取约束成**固定 J
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import List, Optional
 
 # 单项金额校验容差(绝对额或相对额, 取大者), 容浮点/四舍五入零头。
 _ABS_TOL = 0.05
@@ -17,9 +16,9 @@ _REL_TOL = 0.005
 @dataclass
 class LineItem:
     description: str = ""
-    quantity: Optional[float] = None
-    unit_price: Optional[float] = None
-    amount: Optional[float] = None
+    quantity: float | None = None
+    unit_price: float | None = None
+    amount: float | None = None
     trade: str = ""  # 云端 AI 逐行判的工种(中文, 如"电气"); 下游优先用它配码, 缺则关键词兜底
     # ★AI 按「科目释义」直接配到的 Cost Code(owner 2026-06-18: 字典就 277 码, 整本交 AI 对号)。
     # 已经过**代码核验**(必在科目释义字典里, 否则丢弃留空); 下游 split 优先用它, 缺/断网退本地匹配。
@@ -36,11 +35,11 @@ class ExtractedDocument:
     project: str = ""  # 文件里读到的项目名称(看到才有, 没有留空)
     date: str = ""
     currency: str = ""
-    line_items: List[LineItem] = field(default_factory=list)
-    total: Optional[float] = None
+    line_items: list[LineItem] = field(default_factory=list)
+    total: float | None = None
     # ★(7) 识别小票数量(照妖镜): 图中小票/发票张数 + 每张总金额。数量/金额不对 → 结果大概率不可信。
-    receipt_count: Optional[int] = None
-    receipts: List[float] = field(default_factory=list)
+    receipt_count: int | None = None
+    receipts: list[float] = field(default_factory=list)
     raw_text: str = ""
     source_path: str = ""
     # 本次"读取方式"(给用户看的铁证): 「云端 AI 视觉」/「本地 OCR(云端未启用)」/「本地 OCR(云端失败:…)」
@@ -52,15 +51,15 @@ class ExtractedDocument:
 class ValidationResult:
     ok: bool
     confidence: float  # 0..1, 1=代码核对全过
-    issues: List[str] = field(default_factory=list)
-    computed_total: Optional[float] = None
+    issues: list[str] = field(default_factory=list)
+    computed_total: float | None = None
 
 
 def _close(a: float, b: float) -> bool:
     return abs(a - b) <= max(_ABS_TOL, _REL_TOL * max(abs(a), abs(b)))
 
 
-def _num(x) -> Optional[float]:
+def _num(x) -> float | None:
     if x is None:
         return None
     try:
@@ -69,7 +68,7 @@ def _num(x) -> Optional[float]:
         return None
 
 
-def line_amount(item: LineItem) -> Optional[float]:
+def line_amount(item: LineItem) -> float | None:
     """该行的权威金额: 有 amount 用 amount; 否则 quantity×unit_price; 都缺 → None。"""
     amt = _num(item.amount)
     if amt is not None:
@@ -85,7 +84,7 @@ def validate_document(doc: ExtractedDocument) -> ValidationResult:
 
     每发现一处对不上记一条 issue 并降置信; 无可校验项(缺金额)→ 置信 0.5(需人工看)。
     """
-    issues: List[str] = []
+    issues: list[str] = []
     items = doc.line_items or []
     checkable = 0
     # ① 行内 数量×单价 vs 金额。
@@ -153,7 +152,7 @@ class ReconItem:
     checked: bool = False
 
 
-def recon_status(items: List["ReconItem"]) -> str:
+def recon_status(items: list[ReconItem]) -> str:
     """汇总一组 ReconItem 的总体状态: 有 mismatch→mismatch; 有 warn/missing→warn; 否则 ok。"""
     its = list(items or [])
     if any(it.verdict == VERDICT_MISMATCH for it in its):

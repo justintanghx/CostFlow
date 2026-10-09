@@ -22,10 +22,10 @@ All return one entry per project token (in the order the user gave).
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import ROUND_HALF_EVEN, Decimal
 from functools import lru_cache
-from typing import Dict, List, Optional, Sequence, Tuple
 
 # Basis labels (Chinese, displayed verbatim in the 拆分金额依据 column). 用户视角
 # 只分 3 类：CALC/RATIO/FLOW 都属"分析计算拆分"(代码算出来的)，故共用同一显示值。
@@ -141,7 +141,7 @@ _RE_SUMMARY_LINE = re.compile(
 )
 
 
-def _combined_day_weight(seg: str) -> Optional[float]:
+def _combined_day_weight(seg: str) -> float | None:
     """该段的工天合计 = 天 + 工时/8 + 分钟/(8*60)，half day/半天 计 0.5。
 
     把"3 days 1h"正确合并为 3.125 天 (旧代码只抓到 "1h"→1，导致按 1 分配金额而出错)。
@@ -198,7 +198,7 @@ def _project_alias_tuple(project: str) -> tuple[str, ...]:
     details often use just the leading door number ("1049 $1400").  Prefer the
     full token, then its first numeric id, while keeping order deterministic.
     """
-    aliases: List[str] = []
+    aliases: list[str] = []
     token = (project or "").strip()
     if token:
         aliases.append(token)
@@ -208,7 +208,7 @@ def _project_alias_tuple(project: str) -> tuple[str, ...]:
     return tuple(dict.fromkeys(a for a in aliases if a))
 
 
-def _project_aliases(project: str) -> List[str]:
+def _project_aliases(project: str) -> list[str]:
     return list(_project_alias_tuple(project))
 
 
@@ -231,7 +231,7 @@ def _project_alias_boundary_pattern(alias: str) -> re.Pattern[str]:
     )
 
 
-def _explicit_project_amounts(details: str, project_tokens: Sequence[str]) -> Optional[List[AmountSplit]]:
+def _explicit_project_amounts(details: str, project_tokens: Sequence[str]) -> list[AmountSplit] | None:
     """Parse details that already list project amounts and sum repeats.
 
     This handles multi-person labor details where each person has their own
@@ -242,8 +242,8 @@ def _explicit_project_amounts(details: str, project_tokens: Sequence[str]) -> Op
     if not text or not project_tokens:
         return None
 
-    totals: Dict[int, float] = {i: 0.0 for i in range(len(project_tokens))}
-    hits: Dict[int, int] = {i: 0 for i in range(len(project_tokens))}
+    totals: dict[int, float] = {i: 0.0 for i in range(len(project_tokens))}
+    hits: dict[int, int] = {i: 0 for i in range(len(project_tokens))}
 
     for i, project in enumerate(project_tokens):
         aliases = _project_aliases(project)
@@ -285,7 +285,7 @@ def _contains_other_project_alias(text: str, project_tokens: Sequence[str], curr
 # Segment parsing
 # ---------------------------------------------------------------------------
 
-def _split_segments(details: str) -> List[str]:
+def _split_segments(details: str) -> list[str]:
     """Break details into per-project segments.
 
     Strategy:
@@ -311,7 +311,7 @@ def _split_segments(details: str) -> List[str]:
     return lines or [text]
 
 
-def _segment_amount(seg: str, fallback_rate: float = 0.0) -> Tuple[Optional[float], Optional[float], str]:
+def _segment_amount(seg: str, fallback_rate: float = 0.0) -> tuple[float | None, float | None, str]:
     """Return ``(amount, weight_in_days, label)`` for one segment.
 
     weight_in_days = 该段工天合计 (天 + 工时/8)，是按比例分配的权重；裸项目门牌号
@@ -375,7 +375,7 @@ _RE_LEADING_UNIT = re.compile(
 )
 
 
-def _door_key(token: str) -> Optional[str]:
+def _door_key(token: str) -> str | None:
     """Leading door number of a project token ("2469 Richard" → "2469",
     "8 fern Way" → "8"); ``None`` when the token has no leading number."""
     m = re.match(r"\s*(\d+)", str(token or ""))
@@ -392,7 +392,7 @@ def _seg_references(seg: str, key: str) -> bool:
     return False
 
 
-def _segment_single_dollar(seg: str) -> Optional[float]:
+def _segment_single_dollar(seg: str) -> float | None:
     """The one explicit ``$amount`` in a segment, or ``None`` (only trust a
     single occurrence — multi-``$`` segments go through the legacy
     ``_explicit_project_amounts`` per-alias parser)."""
@@ -402,7 +402,7 @@ def _segment_single_dollar(seg: str) -> Optional[float]:
     return None
 
 
-def _maybe_split_slash(seg: str, keys: Sequence[Optional[str]]) -> List[str]:
+def _maybe_split_slash(seg: str, keys: Sequence[str | None]) -> list[str]:
     """Split ``seg`` on "/" only when EVERY resulting piece names a door number
     and carries a 工天/工时 weight (so "372 17hrs/1467 28hrs" splits into
     per-project pieces, but "4 days at 1270/1250" — where "1250" has no weight —
@@ -420,7 +420,7 @@ def _maybe_split_slash(seg: str, keys: Sequence[Optional[str]]) -> List[str]:
     return pieces if all(_ok(p) for p in pieces) else [seg]
 
 
-def _keying_segments(text: str, keys: Sequence[Optional[str]]) -> List[str]:
+def _keying_segments(text: str, keys: Sequence[str | None]) -> list[str]:
     """Break ``text`` into per-project segments for door-number keying: by
     ``|`` else by newline, then apply the guarded "/" split per segment."""
     text = (text or "").strip()
@@ -432,7 +432,7 @@ def _keying_segments(text: str, keys: Sequence[Optional[str]]) -> List[str]:
             base = [text]
     else:
         base = [s.strip() for s in re.split(r"[\r\n]+", text) if s.strip()] or [text]
-    out: List[str] = []
+    out: list[str] = []
     for seg in base:
         out.extend(_maybe_split_slash(seg, keys))
     return out
@@ -446,7 +446,7 @@ def _unit_hint(text: str) -> str:
     return "hour" if hours > days else "day"
 
 
-def _detect_day_rate(reason: str, hint: str) -> Optional[float]:
+def _detect_day_rate(reason: str, hint: str) -> float | None:
     """A per-WORKDAY rate from the reason line, normalising 工时 rates ×8.
     Returns ``None`` when no rate is stated (so no mismatch check is made)."""
     t = reason or ""
@@ -478,7 +478,7 @@ def _percentage_amounts(
     project_text: str,
     project_tokens: Sequence[str],
     total: float,
-) -> Optional[List[AmountSplit]]:
+) -> list[AmountSplit] | None:
     """④ 百分比拆分 — when every project has a "<project> … N%" and the
     percentages sum to ~100, allocate ``total × pct``.  Single stray
     "10% downpayment" fragments never qualify (need ≥2 projects summing to 100).
@@ -490,7 +490,7 @@ def _percentage_amounts(
     if total <= 0:
         return None
     text = "，".join(p for p in (project_text, details, reason) if p)
-    pcts: Dict[int, float] = {}
+    pcts: dict[int, float] = {}
     for i, token in enumerate(project_tokens):
         key = _door_key(token)
         tok = str(token or "").strip()
@@ -524,7 +524,7 @@ def _percentage_amounts(
 
 def _keyed_amounts(
     reason: str, details: str, project_tokens: Sequence[str], total: float
-) -> Optional[List[AmountSplit]]:
+) -> list[AmountSplit] | None:
     """①②③⑤ — distribute ``total`` to each project by its 工天/工时 weight,
     matching detail segments to projects by door number.  Succeeds only when a
     weight is found for EVERY project (partial coverage falls through to the
@@ -574,7 +574,7 @@ def _keyed_amounts(
 
 def _positional_amounts(
     reason: str, details: str, project_tokens: Sequence[str], total: float
-) -> Optional[List[AmountSplit]]:
+) -> list[AmountSplit] | None:
     """Legacy by-position parser, kept only for project tokens WITHOUT door
     numbers (synthetic labels).  Requires one parseable segment per project so
     it can no longer emit the "1 amount, rest blank" bug (which came from
@@ -627,7 +627,7 @@ def classify_and_split(
     project_tokens: Sequence[str],
     total_amount: float,
     project_text: str = "",
-) -> List[AmountSplit]:
+) -> list[AmountSplit]:
     """Compute per-project amount splits (Phase B v2).
 
     Resolution order, highest-trust first:

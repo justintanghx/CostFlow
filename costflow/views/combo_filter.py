@@ -20,7 +20,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import date
-from typing import List, Optional, Set, Tuple
 
 from PyQt6.QtCore import QDate, Qt, pyqtSignal
 from PyQt6.QtGui import QStandardItem, QStandardItemModel
@@ -48,12 +47,12 @@ from ..filter_terms import join_filter_terms, parse_filter_terms
 
 @dataclass
 class ComboCondition:
-    keys: List[str] = field(default_factory=list)   # column keys to search in
+    keys: list[str] = field(default_factory=list)   # column keys to search in
     exclude: bool = False                            # 包含 / 不包含
     all_fields: bool = False                         # 任一列 / 全部列
-    terms: List[str] = field(default_factory=list)  # parsed keywords
-    date_from: Optional[date] = None
-    date_to: Optional[date] = None
+    terms: list[str] = field(default_factory=list)  # parsed keywords
+    date_from: date | None = None
+    date_to: date | None = None
 
     def is_empty(self) -> bool:
         return not self.terms and not (self.date_from or self.date_to)
@@ -98,7 +97,7 @@ class KeyedCheckCombo(QComboBox):
         self.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
         self.retranslate_ui()
 
-    def set_items(self, items: List[Tuple[str, str]]) -> None:
+    def set_items(self, items: list[tuple[str, str]]) -> None:
         self._fallback_labels = {key: label for key, label in items}
         self._model.clear()
         for key, label in items:
@@ -143,9 +142,9 @@ class KeyedCheckCombo(QComboBox):
         else:
             self.setCurrentText(", ".join(labels))
 
-    def checked_keys(self) -> List[str]:
+    def checked_keys(self) -> list[str]:
         # ④ 只认勾选(CheckState)，不再把高亮选中的行算成已选。
-        keys: List[str] = []
+        keys: list[str] = []
         for i in range(self._model.rowCount()):
             item = self._model.item(i)
             if item.checkState() == Qt.CheckState.Checked:
@@ -154,7 +153,7 @@ class KeyedCheckCombo(QComboBox):
                     keys.append(key)
         return keys
 
-    def set_checked_keys(self, keys: Set[str]) -> None:
+    def set_checked_keys(self, keys: set[str]) -> None:
         for i in range(self._model.rowCount()):
             it = self._model.item(i)
             k = it.data(Qt.ItemDataRole.UserRole + 1)
@@ -172,9 +171,9 @@ class _ConditionRow(QFrame):
 
     def __init__(
         self,
-        available_fields: List[Tuple[str, str]],
+        available_fields: list[tuple[str, str]],
         date_field_key: str,
-        default_keys: Optional[Set[str]] = None,
+        default_keys: set[str] | None = None,
         parent=None,
     ):
         super().__init__(parent)
@@ -320,12 +319,12 @@ class _ConditionRow(QFrame):
 class ComboFilterPanel(QWidget):
     filterChanged = pyqtSignal()
 
-    def __init__(self, available_fields: List[Tuple[str, str]],
+    def __init__(self, available_fields: list[tuple[str, str]],
                  date_field_key: str = "request_no", parent=None):
         super().__init__(parent)
         self._fields = available_fields
         self._date_key = date_field_key
-        self._default_keys: Set[str] = {"flow_detail", "payee", "project_name", "sw_cost_code"}
+        self._default_keys: set[str] = {"flow_detail", "payee", "project_name", "sw_cost_code"}
         self._logic = LOGIC_ALL
         self._applied_conditions: list[ComboCondition] = []
         self._applied_logic = LOGIC_ALL
@@ -360,7 +359,7 @@ class ComboFilterPanel(QWidget):
         outer.addLayout(bar)
 
         # Scroll area containing rows (item 21 fix #2)
-        self._rows: List[_ConditionRow] = []
+        self._rows: list[_ConditionRow] = []
         self._scroll = QScrollArea(self)
         self._scroll.setWidgetResizable(True)
         self._scroll.setFrameShape(QFrame.Shape.NoFrame)
@@ -414,8 +413,8 @@ class ComboFilterPanel(QWidget):
         self.add_row()
         self.apply()
 
-    def conditions(self) -> List[ComboCondition]:
-        conditions: List[ComboCondition] = []
+    def conditions(self) -> list[ComboCondition]:
+        conditions: list[ComboCondition] = []
         for row in self._rows:
             cond = row.to_condition()
             if not cond.is_empty():
@@ -445,7 +444,7 @@ class ComboFilterPanel(QWidget):
     # ------------------------------------------------------------------
     # Phase 7.2 — populate default filters after a workbook load.
     # ------------------------------------------------------------------
-    def apply_default_conditions(self, defaults: List[ComboCondition]) -> None:
+    def apply_default_conditions(self, defaults: list[ComboCondition]) -> None:
         """Replace the current rows with the supplied default conditions.
 
         Each ``ComboCondition`` becomes one row; ``terms`` are joined with

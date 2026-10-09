@@ -28,8 +28,8 @@ from __future__ import annotations
 import logging
 import re
 import time
+from collections.abc import Iterable
 from dataclasses import dataclass, field
-from typing import Iterable, List, Set
 
 from PyQt6.QtCore import QEvent, QPoint, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QAction
@@ -104,7 +104,7 @@ def _project_identity_display(value: object) -> str:
     return _ui_t(key) if key else identity
 
 
-def _split_terms(text: str) -> List[str]:
+def _split_terms(text: str) -> list[str]:
     """Split a refinement input into individual keyword terms.
 
     Commas are treated as normal text. Use newlines, ``||``, or a JSON array
@@ -124,7 +124,7 @@ class FilterGroup:
     """
 
     label: str
-    members: Set[str] = field(default_factory=set)
+    members: set[str] = field(default_factory=set)
 
     def is_empty(self) -> bool:
         return not self.members
@@ -139,17 +139,17 @@ class ProjectFilterState:
     为按"添加批次"分组的展现入口; 若用户没有分批次添加, 默认只有 1 个 group。
     """
 
-    selected_names: Set[str] = field(default_factory=set)
+    selected_names: set[str] = field(default_factory=set)
     keyword: str = ""
-    include_terms: List[str] = field(default_factory=list)
-    exclude_terms: List[str] = field(default_factory=list)
+    include_terms: list[str] = field(default_factory=list)
+    exclude_terms: list[str] = field(default_factory=list)
     mode: str = MODE_INCLUDE
     match_mode: str = MATCH_EXACT
     confirmed: bool = False
-    groups: List[FilterGroup] = field(default_factory=list)
+    groups: list[FilterGroup] = field(default_factory=list)
     # 兼容旧字段（不再使用，恒为空）。
-    selected_ids: Set[str] = field(default_factory=set)
-    selected_unmatched: Set[str] = field(default_factory=set)
+    selected_ids: set[str] = field(default_factory=set)
+    selected_unmatched: set[str] = field(default_factory=set)
 
     def is_empty(self) -> bool:
         return not self.selected_names
@@ -162,15 +162,15 @@ class ProjectFilterWidget(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self._all_names: List[str] = []
+        self._all_names: list[str] = []
         # casefold keys of items the user explicitly unchecked.
-        self._user_unchecked: Set[str] = set()
-        self._filter_terms: List[str] = []
+        self._user_unchecked: set[str] = set()
+        self._filter_terms: list[str] = []
         # 每次「添加筛选项目」固化一个 FilterGroup; 未确认时存在 pending 中。
-        self._pending_groups: List[FilterGroup] = []
-        self._confirmed_terms: List[str] = []
-        self._confirmed_selected_names: Set[str] = set()
-        self._confirmed_groups: List[FilterGroup] = []
+        self._pending_groups: list[FilterGroup] = []
+        self._confirmed_terms: list[str] = []
+        self._confirmed_selected_names: set[str] = set()
+        self._confirmed_groups: list[FilterGroup] = []
         self._confirmed_mode = MODE_INCLUDE
         self._confirmed_match_mode = MATCH_EXACT
         self._confirmed = False
@@ -489,8 +489,8 @@ class ProjectFilterWidget(QWidget):
         Duplicates are collapsed case-insensitively. The list is sorted
         by case-folded name so the UI is stable across reloads.
         """
-        seen: Set[str] = set()
-        ordered: List[str] = []
+        seen: set[str] = set()
+        ordered: list[str] = []
         for n in names or []:
             s = str(n or "").strip()
             if not s:
@@ -526,7 +526,7 @@ class ProjectFilterWidget(QWidget):
         return
 
     def state(self) -> ProjectFilterState:
-        selected: Set[str] = set(self._confirmed_selected_names)
+        selected: set[str] = set(self._confirmed_selected_names)
         groups = [FilterGroup(label=g.label, members=set(g.members))
                   for g in self._confirmed_groups if g.members]
         return ProjectFilterState(
@@ -673,7 +673,7 @@ class ProjectFilterWidget(QWidget):
         # 去掉已经在 pending_groups 里出现过的成员, 避免重复
         already_in_groups = set().union(*(g.members for g in self._pending_groups))
         stray -= already_in_groups
-        groups: List[FilterGroup] = list(self._pending_groups)
+        groups: list[FilterGroup] = list(self._pending_groups)
         if stray:
             label = current or (
                 sorted(stray, key=str.casefold)[0]
@@ -718,12 +718,12 @@ class ProjectFilterWidget(QWidget):
         f.setFrameShadow(QFrame.Shadow.Sunken)
         return f
 
-    def _matched_names(self) -> List[str]:
+    def _matched_names(self) -> list[str]:
         q = self.search.text().strip()
         term_filters = list(self._filter_terms)
         inc = _split_terms(self.include_input.text())
         exc = _split_terms(self.exclude_input.text())
-        matched: List[str] = []
+        matched: list[str] = []
         for n in self._all_names:
             primary_terms = [t for t in term_filters + ([q] if q else []) if t]
             if primary_terms and not any(self._name_matches(n, t) for t in primary_terms):
@@ -812,8 +812,8 @@ class ProjectFilterWidget(QWidget):
                 _ui_t("project_filter.stats").format(candidate_count=real, selected_count=checked, total_count=len(self._all_names))
             )
 
-    def _checked_visible_names(self) -> List[str]:
-        names: List[str] = []
+    def _checked_visible_names(self) -> list[str]:
+        names: list[str] = []
         for i in range(self.list_widget.count()):
             item = self.list_widget.item(i)
             if item.checkState() != Qt.CheckState.Checked:
@@ -942,14 +942,14 @@ class ProjectFilterWidget(QWidget):
         self._refresh_chips()
         self._refresh_list()
 
-    def _chip_names(self) -> List[str]:
+    def _chip_names(self) -> list[str]:
         """⑦ 「已添加」要显示的项目名 = 当前(pending 优先, 否则已确认)分组成员 +
         外部固化的 confirmed_selected_names 之并集, 去重后一名一 chip(不再合并成 "N项")。"""
         groups = self._pending_groups if self._pending_groups else (
             self._confirmed_groups if self._confirmed else []
         )
         seen: set = set()
-        out: List[str] = []
+        out: list[str] = []
         for g in groups:
             for m in g.members:
                 k = str(m).casefold()
@@ -1034,7 +1034,7 @@ class ProjectFilterWidget(QWidget):
         btn.clicked.connect(lambda _c=False, t=term: self._remove_term(t))
         return btn
 
-    def _all_visible_groups(self) -> List[FilterGroup]:
+    def _all_visible_groups(self) -> list[FilterGroup]:
         """返回 _refresh_chips 实际正在展示的 groups 列表的引用,以便编辑。"""
         if self._pending_groups:
             return self._pending_groups

@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 _BJ_OFFSET = timedelta(hours=8)
 
 
-def _to_utc_naive(value) -> "datetime | None":
+def _to_utc_naive(value) -> datetime | None:
     """把输入解析成 **UTC 的 naive datetime**; 解析不出返回 None。
 
     顺序: 先按 epoch 秒(UTC); 失败再按 ISO 串(带时区→换算成 UTC; 无时区→视为 UTC)。"""

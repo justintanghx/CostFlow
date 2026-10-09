@@ -12,7 +12,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass
-from typing import Callable, List, Optional
+from typing import Callable, Optional
 
 from .dispatch import SourceKind
 from .schema import ExtractedDocument, LineItem, ValidationResult
@@ -31,9 +31,9 @@ ModelCaller = Callable[[str, Optional[str]], str]
 @dataclass
 class ExtractionResult:
     kind: SourceKind
-    document: Optional[ExtractedDocument] = None
-    rows: Optional[list] = None  # 结构化文件的行(list[list])
-    validation: Optional[ValidationResult] = None
+    document: ExtractedDocument | None = None
+    rows: list | None = None  # 结构化文件的行(list[list])
+    validation: ValidationResult | None = None
     needs_model: bool = False  # 该文件需本地模型但未提供 → 提示装 Ollama
     error: str = ""
     ocr_text: str = ""  # 图片/扫描件 OCR 出的整页文字(供缓存 + 全文搜索 M5)
@@ -75,7 +75,7 @@ def _extract_json_object(text: str) -> dict:
 def parse_model_json(text: str, *, source_path: str = "", raw_text: str = "") -> ExtractedDocument:
     """把模型 JSON 文本映射成 ``ExtractedDocument``(健壮于多余文字/缺字段/格式抖动)。"""
     obj = _extract_json_object(text)
-    items: List[LineItem] = []
+    items: list[LineItem] = []
     for li in obj.get("line_items") or []:
         if not isinstance(li, dict):
             continue
@@ -127,8 +127,8 @@ _NOISE_RE = re.compile(
 )
 
 
-def _money_in(text: str) -> List[float]:
-    out: List[float] = []
+def _money_in(text: str) -> list[float]:
+    out: list[float] = []
     for m in _MONEY_RE.finditer(str(text or "")):
         v = _to_num(m.group(0))
         if v is not None:
@@ -169,7 +169,7 @@ def parse_text_document(text: str, *, source_path: str = "") -> ExtractedDocumen
     # total: 取"合计/total"关键词行(排除 subtotal/小计)的金额; 关键词行本身无金额则看下一行
     # (竖排小票 "Total\n$33.23")。**找不到明确合计就留空, 绝不拿全文最大额瞎猜**(否则会抓到
     # 订单号/电话号里的大数字, 真实票据实测教训)。
-    labeled: List[float] = []
+    labeled: list[float] = []
     for i, ln in enumerate(lines):
         if not _TOTAL_HINT.search(ln) or _SUBTOTAL_RE.search(ln) or _TOTAL_EXCLUDE.search(ln):
             continue
@@ -182,7 +182,7 @@ def parse_text_document(text: str, *, source_path: str = "") -> ExtractedDocumen
     total = max(labeled) if labeled else None
     # line_items: 行内既有描述又有金额 → 末尾金额当行额; 描述行(有字无钱)后紧跟纯金额行 → 配对
     # (竖排小票 "Pacifico 18\n28.99")。合计/小计行不当明细。
-    items: List[LineItem] = []
+    items: list[LineItem] = []
     n = len(lines)
     i = 0
     while i < n:

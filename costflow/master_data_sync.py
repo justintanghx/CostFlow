@@ -10,8 +10,8 @@ from __future__ import annotations
 import json
 import os
 import uuid
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from typing import Dict, Iterable, List, Mapping, Optional
 
 from .db import Database, MasterDataMirrorDAO
 from .project_map import (
@@ -587,10 +587,10 @@ class FlowRecognitionService:
         project_index: ProjectIndex,
         vendor_index: VendorIndex,
         *,
-        project_aliases: Optional[Dict[str, str]] = None,
-        project_ignores: Optional[Iterable[str]] = None,
-        vendor_aliases: Optional[Dict[str, str]] = None,
-    ) -> "FlowRecognitionService":
+        project_aliases: dict[str, str] | None = None,
+        project_ignores: Iterable[str] | None = None,
+        vendor_aliases: dict[str, str] | None = None,
+    ) -> FlowRecognitionService:
         return cls(
             ProjectResolver(project_index, aliases=project_aliases, ignores=project_ignores),
             VendorResolver(vendor_index, aliases=vendor_aliases),
@@ -607,7 +607,7 @@ class FlowRecognitionService:
         tokens = _project_tokens(row)
         if not tokens:
             return ProjectResolution(raw_token="", state="unmatched", method="none", score=0.0)
-        resolutions: List[ProjectResolution] = []
+        resolutions: list[ProjectResolution] = []
         for token in tokens:
             resolutions.extend(self.project_resolver.resolve_text(token) or [])
         if not resolutions:
@@ -663,7 +663,7 @@ class FlowRecognitionService:
             return VendorResolution(raw_name="", state="unmatched", method="none", score=0.0)
         return self.vendor_resolver.resolve(raw_name)
 
-    def recognize_flow_transactions(self, db: Database) -> List[FlowRecognitionResult]:
+    def recognize_flow_transactions(self, db: Database) -> list[FlowRecognitionResult]:
         from costflow.recovery.runtime_mode import local_flow_recovery_explicitly_enabled
 
         if not local_flow_recovery_explicitly_enabled(db):
@@ -681,7 +681,7 @@ class FlowRecognitionService:
         progress=None,
         should_abort=None,
         batch_size: int = 2000,
-    ) -> Dict[str, int]:
+    ) -> dict[str, int]:
         """Recognize every flow row and persist the result, batching the writes.
 
         Designed for a background worker: recognition itself is in-memory
@@ -705,15 +705,15 @@ class FlowRecognitionService:
         )
 
 
-def _row_values(row_or_record: Mapping[str, object] | Record) -> Dict[str, object]:
+def _row_values(row_or_record: Mapping[str, object] | Record) -> dict[str, object]:
     if isinstance(row_or_record, Record):
-        data: Dict[str, object] = dict(row_or_record.effective)
+        data: dict[str, object] = dict(row_or_record.effective)
         data["record_key"] = row_or_record.record_key
         return data
     return dict(row_or_record)
 
 
-def _project_tokens(row: Mapping[str, object]) -> List[str]:
+def _project_tokens(row: Mapping[str, object]) -> list[str]:
     values = [
         _clean(row.get("source_project_token")),
         _clean(row.get("source_project_text")),
@@ -722,7 +722,7 @@ def _project_tokens(row: Mapping[str, object]) -> List[str]:
         _clean(row.get("desc_project")),
     ]
     seen: set[str] = set()
-    out: List[str] = []
+    out: list[str] = []
     for value in values:
         if not value:
             continue

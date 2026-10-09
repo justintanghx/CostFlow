@@ -12,7 +12,7 @@ owner 要项目并排按组展示, 表头分级合并:
 
 from __future__ import annotations
 
-from typing import Dict, List, Optional, Sequence, Tuple
+from collections.abc import Sequence
 
 from PyQt6.QtCore import QRect, Qt
 from PyQt6.QtGui import QColor, QPainter, QPen
@@ -43,17 +43,17 @@ class MetricsHeaderView(QHeaderView):
     def __init__(
         self,
         columns: Sequence[GridColumn],
-        group_labels: Dict[str, str],
-        mid_labels: Optional[Dict[str, Tuple[str, str]]] = None,
+        group_labels: dict[str, str],
+        mid_labels: dict[str, tuple[str, str]] | None = None,
         parent=None,
     ):
         super().__init__(Qt.Orientation.Horizontal, parent)
-        self._cols: List[GridColumn] = list(columns)
+        self._cols: list[GridColumn] = list(columns)
         self._group_labels = dict(group_labels or {})
         self._mid_labels = dict(mid_labels or {})
         self._levels = 3 if self._mid_labels else 2
         # 单控件冻结(owner 2026-06-20): 要钉在最左、不随横滚的可见逻辑列(前 N 个)。
-        self._frozen_cols: List[int] = []
+        self._frozen_cols: list[int] = []
         self.setSectionsClickable(True)
         self.setStretchLastSection(False)
         self.setDefaultAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -118,14 +118,14 @@ class MetricsHeaderView(QHeaderView):
             return metric_mid_title_for_language(spec, language) if spec else ""
         return metric_column_title_for_language(col, language)
 
-    def _level_colors(self, level: int) -> Tuple[QColor, QColor]:
+    def _level_colors(self, level: int) -> tuple[QColor, QColor]:
         if level == 0:
             return QColor(_TOP_BG), QColor(_TOP_FG)
         if level == 1 and self._levels == 3:
             return QColor(_MID_BG), QColor(_MID_FG)
         return QColor(_LEAF_BG), QColor(_LEAF_FG)
 
-    def _span_run(self, idx: int, level: int) -> Tuple[int, int]:
+    def _span_run(self, idx: int, level: int) -> tuple[int, int]:
         """该列在某层所属合并跨度的 [起列, 止列](含)。"""
         key = self._span_key(idx, level)
         start = idx
@@ -189,7 +189,7 @@ class MetricsHeaderView(QHeaderView):
         if not cols:
             return
         total_h = _ROW_H * self._levels
-        x_by: Dict[int, int] = {}
+        x_by: dict[int, int] = {}
         x = 0
         for c in cols:
             x_by[c] = x

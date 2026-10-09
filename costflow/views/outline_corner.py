@@ -8,7 +8,7 @@
 
 from __future__ import annotations
 
-from typing import Callable, Dict, List, Optional, Sequence
+from collections.abc import Callable, Sequence
 
 from PyQt6.QtCore import QObject, Qt, pyqtSignal
 from PyQt6.QtWidgets import QFrame, QLabel, QTableView, QToolButton
@@ -63,14 +63,14 @@ class OutlineCornerControl(QFrame):
         self._row_label.setStyleSheet(
             "color:#5b6573; font-size:9px; font-weight:bold; background:transparent;"
         )
-        self._col_btns: List[QToolButton] = self._make_btns(self.colLevelClicked)
-        self._row_btns: List[QToolButton] = self._make_btns(self.rowLevelClicked)
+        self._col_btns: list[QToolButton] = self._make_btns(self.colLevelClicked)
+        self._row_btns: list[QToolButton] = self._make_btns(self.rowLevelClicked)
         self._show_row = True
         self._show_col = True
         self.retranslate()
 
-    def _make_btns(self, sig) -> "List[QToolButton]":
-        btns: List[QToolButton] = []
+    def _make_btns(self, sig) -> list[QToolButton]:
+        btns: list[QToolButton] = []
         for n in (1, 2, 3, 4):
             b = QToolButton(self)
             b.setText(str(n))
@@ -164,14 +164,14 @@ class TableOutlineCorner(QObject):
         view: QTableView,
         *,
         levels_provider: Callable[[], Sequence[int]],
-        col_field: Callable[[int], Optional[str]],
-        column_sets: Dict[int, List[str]],
+        col_field: Callable[[int], str | None],
+        column_sets: dict[int, list[str]],
         mandatory: Sequence[str] = (),
         extra_views: Sequence[QTableView] = (),
-        base_hidden: Optional[Callable[[int], bool]] = None,
-        position_view: Optional[QTableView] = None,
-        on_change: Optional[Callable[[int, int], None]] = None,
-        on_config: Optional[Callable[[], None]] = None,
+        base_hidden: Callable[[int], bool] | None = None,
+        position_view: QTableView | None = None,
+        on_change: Callable[[int, int], None] | None = None,
+        on_config: Callable[[], None] | None = None,
         parent=None,
     ):
         super().__init__(parent or view)
@@ -210,7 +210,7 @@ class TableOutlineCorner(QObject):
     def column_sets(self):
         return dict(self._column_sets)
 
-    def set_column_sets(self, sets: Dict[int, List[str]]) -> None:
+    def set_column_sets(self, sets: dict[int, list[str]]) -> None:
         self._column_sets = {int(k): list(v) for k, v in (sets or {}).items() if v}
 
     def reapply(self) -> None:

@@ -30,7 +30,7 @@ CostFlow 2.2.2 shipping runtime 不得安装或触发这些业务 outbox：
 
 from __future__ import annotations
 
-from typing import Iterable, List, Sequence, Tuple
+from collections.abc import Iterable, Sequence
 
 #: 触发器只在「本机已接入云同步」时才入队。单机/未配置/测试默认**不武装**(outbox_enabled='0')→
 #: 触发器空转、队列不积压(等价于旧 `_v2_enqueue_sync` 的 `if not cloud.is_configured: return` 闸)。
@@ -96,7 +96,7 @@ def _insert_body(entity_type: str, key_cols: Sequence[str], action_expr: str) ->
     )
 
 
-def trigger_statements(entity_type: str, table: str, key_cols: Sequence[str]) -> List[str]:
+def trigger_statements(entity_type: str, table: str, key_cols: Sequence[str]) -> list[str]:
     """某实体的 4 条 DDL: drop+create(AFTER INSERT) + drop+create(AFTER UPDATE)。
 
     每次开库 DROP IF EXISTS + CREATE 重刷, 故注册表/列变更自动跟上(无陈旧触发器残留)。
@@ -130,16 +130,16 @@ def trigger_statements(entity_type: str, table: str, key_cols: Sequence[str]) ->
     ]
 
 
-def trigger_names(table: str) -> Tuple[str, str]:
+def trigger_names(table: str) -> tuple[str, str]:
     """该表两个触发器名(给守卫测试核对「每镜像表都装齐」用)。"""
     return f"{_PREFIX}_{table}_ins", f"{_PREFIX}_{table}_upd"
 
 
-def build_all(specs: Iterable[Tuple[str, str, Sequence[str]]]) -> List[str]:
+def build_all(specs: Iterable[tuple[str, str, Sequence[str]]]) -> list[str]:
     """传入 (entity_type, table, key_cols) 序列, 返回全部 DDL 语句(已含 drop+create)。
 
     自动跳过 ``OUTBOX_SKIP_ENTITIES`` 里的实体。"""
-    out: List[str] = []
+    out: list[str] = []
     for entity_type, table, key_cols in specs:
         if entity_type in OUTBOX_SKIP_ENTITIES:
             continue
