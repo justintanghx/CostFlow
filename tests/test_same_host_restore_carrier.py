@@ -117,9 +117,34 @@ def test_code_packet_deterministic_closed_and_identity_free(tmp_path):
             assert member.mode == 0o644 and not member.uname and not member.gname
         helper = archive.extractfile("scripts/phase9_local_dump_restore.py").read()
         assert b"DIAGNOSTIC_INSTANCE = None" in helper and b"lhins-aj1j9uqu" not in first
+        build_helper = archive.extractfile("scripts/service_build_inputs.py").read()
+        source = (packet.ROOT / "scripts/service_build_inputs.py").read_bytes()
+        assert build_helper == source
+        row = next(item for item in packet.strict(manifest)["files"] if item["path"] == "scripts/service_build_inputs.py")
+        assert row == {"path": "scripts/service_build_inputs.py", "bytes": len(source),
+                       "sha256": packet.digest(source), "source_sha256": packet.digest(source)}
         assert re.search(rb"(?:lhins-|cmd-|qcs::|AKID)[A-Za-z0-9_-]+", first) is None
         archive.extractall(tmp_path, filter="data")
-    probe = "import sys;sys.path.insert(0,sys.argv[1]);from scripts import phase9_local_dump_restore as m;assert m.DIAGNOSTIC_INSTANCE is None;from scripts import ops_backup_daily_diagnostics,server_rebuild_reference"
+    probe = """
+import os, sys
+from pathlib import Path
+assert sys.flags.isolated and sys.flags.dont_write_bytecode and sys.flags.no_site
+def inert_import(event, args):
+    if event in {"subprocess.Popen", "os.system", "os.posix_spawn", "socket.connect", "socket.bind",
+                 "os.mkdir", "os.remove", "os.rename"}:
+        raise AssertionError("import attempted execution or mutation: " + event)
+    if event == "open" and args[2] & (os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND):
+        raise AssertionError("import attempted file write")
+sys.addaudithook(inert_import)
+root = Path(sys.argv[1]).resolve()
+sys.path.insert(0, str(root))
+from scripts import phase9_local_dump_restore as m, ops_backup_daily_diagnostics
+from scripts import server_rebuild_reference as reference, service_build_inputs as build
+assert m.DIAGNOSTIC_INSTANCE is None
+assert Path(reference.__file__).resolve() == root / "scripts/server_rebuild_reference.py"
+assert Path(build.__file__).resolve() == root / "scripts/service_build_inputs.py"
+assert Path(reference.service_inputs.__file__).resolve() == Path(build.__file__).resolve()
+"""
     completed = subprocess.run([sys.executable, "-I", "-B", "-S", "-c", probe, str(tmp_path)],
                                capture_output=True, timeout=10)
     assert completed.returncode == 0, completed.stderr
@@ -157,12 +182,13 @@ def extracted_packet(tmp_path, monkeypatch):
     return root, manifest_sha
 
 
-@pytest.mark.parametrize("change", ["code", "manifest", "extra_file", "cache_symlink", "extra_directory"])
+@pytest.mark.parametrize("change", ["code", "build_helper", "manifest", "extra_file", "cache_symlink", "extra_directory"])
 def test_packet_validation_rejects_mutation_and_unverified_import_paths(extracted_packet, change):
     root, manifest_sha = extracted_packet
     assert packet.verify_package(manifest_sha)["policy"]["apply_enabled"] is False
-    if change in {"code", "manifest"}:
-        name = "manifest.json" if change == "manifest" else "scripts/staging_restore_binding.py"
+    if change in {"code", "build_helper", "manifest"}:
+        name = {"code": "scripts/staging_restore_binding.py", "build_helper": "scripts/service_build_inputs.py",
+                "manifest": "manifest.json"}[change]
         with (root / name).open("ab") as output:
             output.write(b"\n")
     if change == "extra_file":
@@ -173,6 +199,21 @@ def test_packet_validation_rejects_mutation_and_unverified_import_paths(extracte
         (root / "other").mkdir()
     with pytest.raises(packet.CarrierError):
         packet.verify_package(manifest_sha)
+
+
+def test_missing_build_helper_rejects_package_and_isolated_reference_import(extracted_packet):
+    root, manifest_sha = extracted_packet
+    helper = root / "scripts/service_build_inputs.py"
+    helper.unlink()
+    with pytest.raises(FileNotFoundError) as missing:
+        packet.verify_package(manifest_sha)
+    assert Path(missing.value.filename) == helper
+    probe = "import sys;sys.path.insert(0,sys.argv[1]);from scripts import server_rebuild_reference"
+    result = subprocess.run([sys.executable, "-I", "-B", "-S", "-c", probe, str(root)],
+                            capture_output=True, timeout=10)
+    assert result.returncode != 0 and str(helper).encode() in result.stderr
+    assert b"FileNotFoundError" in result.stderr
+    assert not list(root.rglob("__pycache__"))
 
 
 @pytest.mark.parametrize("apply", [False, True])

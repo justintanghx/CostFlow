@@ -1790,7 +1790,7 @@ def test_fixed_source_package_namespace_imports_without_cache_or_execution(batch
     scripts = package / "scripts"
     scripts.mkdir(parents=True, mode=0o700)
     for name in ("ops_backup_daily_diagnostics.py", "ops_same_host_restore_preflight.py", "phase9_local_dump_restore.py",
-                 "staging_restore_binding.py", "server_rebuild_reference.py"):
+                 "staging_restore_binding.py", "server_rebuild_reference.py", "service_build_inputs.py"):
         (scripts / name).write_bytes((mod.ROOT / "scripts" / name).read_bytes())
     packet = copy.deepcopy(batch_inputs["packet"])
     packet["restore_budget"]["image"] = "supabase/postgres@sha256:af083ef64d0408c8f098ee6f5c364a59b26f36fbc0f3a334a62c5c1d57362e9b"
@@ -1805,4 +1805,26 @@ def test_fixed_source_package_namespace_imports_without_cache_or_execution(batch
         cwd=package, env={"PATH": "/usr/bin:/bin", "PYTHONPATH": str(foreign.parent)}, capture_output=True, timeout=10, check=True)
     record = json.loads(result.stdout)
     assert record["status"] == "planned" and record["restore_admitted"] is False
+    probe = """
+import os, sys
+from pathlib import Path
+assert sys.flags.isolated and sys.flags.dont_write_bytecode and sys.flags.no_site
+def inert_import(event, args):
+    if event in {"subprocess.Popen", "os.system", "os.posix_spawn", "socket.connect", "socket.bind",
+                 "os.mkdir", "os.remove", "os.rename"}:
+        raise AssertionError("import attempted execution or mutation: " + event)
+    if event == "open" and args[2] & (os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND):
+        raise AssertionError("import attempted file write")
+sys.addaudithook(inert_import)
+root = Path(sys.argv[1]).resolve()
+sys.path.insert(0, str(root))
+from scripts import server_rebuild_reference as reference, service_build_inputs as build
+assert Path(reference.__file__).resolve() == root / "scripts/server_rebuild_reference.py"
+assert Path(build.__file__).resolve() == root / "scripts/service_build_inputs.py"
+assert Path(reference.service_inputs.__file__).resolve() == Path(build.__file__).resolve()
+"""
+    imported = subprocess.run([mod.sys.executable, "-I", "-B", "-S", "-c", probe, str(package)],
+        cwd=foreign.parent, env={"PATH": "/usr/bin:/bin", "PYTHONPATH": str(foreign.parent)},
+        capture_output=True, timeout=10)
+    assert imported.returncode == 0, imported.stderr
     assert not list(package.rglob("__pycache__")) and not list(tmp_path.glob("batch-*"))

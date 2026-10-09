@@ -32,6 +32,7 @@ FILES = (
     "scripts/phase9_local_dump_restore.py",
     "scripts/same_host_restore_carrier.py",
     "scripts/server_rebuild_reference.py",
+    "scripts/service_build_inputs.py",
     "scripts/staging_restore_binding.py",
 )
 HEX = re.compile(r"[0-9a-f]{64}")
