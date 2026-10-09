@@ -3,7 +3,43 @@
 <a id="current-cloud-entry-20261009"></a>
 <a id="当前启动入口与独立验收边界"></a>
 
-## AI 与固定 PG 镜像输入准备：2026-10-09
+## 当前已接受组件与冻结来源
+
+已接受结果分别绑定下列实跑来源，**本次文档收口的新 commit/tree 没有实跑**。
+默认 plan-only 和每轮显式执行授权仍有效，历史结果不授权重跑或扩大范围。
+
+| 已接受范围 | 实跑 commit / tree | 终态与边界 |
+| --- | --- | --- |
+| Linux Business API、Admin、AI Gateway 三组件入口 | `190bb42ba0cfc4a46ab95ca20197cbb31746f349` / `6e6c8d6e5c3eb37cd4c8c5bd75cc74dca5a6dfc2` | 正式入口三组件通过、清理通过；AI 仅 pin/pip/import，未在此轮启动 AI lifespan 或 PG |
+| 隔离 Linux AI/PG 功能入口 | `cda0fff0bbd49599e67908735289e5cf6cf708bf` / `cdffda97b4050d3e28aa190c5d85f7673d4f0c38` | 正常新镜像构建、0.2CPU 输入检查及 AI1CPU/PG1CPU 正式入口通过；仅该精确来源的隔离组件验收 |
+
+总准备集成分支 `prep/cloud-chain-integration-20261009` 已普通非 force 快进至
+上述 cda 来源，推送时旧值 190 和远端回读均核验，其余远端引用未变化。
+这次 ref 移动没有复跑或验收 cda 的完整云链，也未改变 main、PR4、tags 或 CI。
+
+最终 AI/PG 一次执行合计 **65.44 秒**：构建/输入入口 47.47 秒（正常构建 36.35 秒），
+正式功能入口含收尾 **17.96 秒**。观察器在约 **4.05/4.11 秒**看到两个 worker 启动完成；
+这是相对观察器启动的单调轮询时间，不是服务器精确发出日志的时刻。
+健康与稳定 worker、完整启动/关闭、五表/六个有效 ready 索引及 owner/权限、
+provider-secret 行数为零、连接归零均通过；无强杀、超时、OOM、重启或捕获截断。
+四个受管容器、一个内部网络、临时目录和 81 个受管宿主进程组均已清理并回读缺失。
+
+新 AI image 为 `sha256:d589f6fd26257c653debeb68b238cc19b2928e48cea2979b05bee5d42653f5da`，
+固定 PG cache 为 `sha256:f5d14bcd5e0c590ecdb08b07284fb9470d3b94df5ee55da61964c3e88068fd1d`；
+未复用或重标记旧 a163 AI 镜像。两次 0.2CPU 失败及同源 1CPU 对照保留，支持修正
+隔离测试的资源配置；**不能证明唯一的 ping 死因或保证 CPU 容量**。
+2 worker、384/768MiB、no-swap、PID、时限、数据库/生命周期/cleanup 断言保持原有约束；
+ai-inputs 仍为 0.2CPU，生产业务、native/recovery 和十服务门禁未改变。
+
+同一证据 Library 文件 `libfile_a29ab91734448191bdc5411539e45d15`，
+`CostFlow-cloud-component-entry-offline-20261009.zip` 的 version14 保留完整历史。
+三组件实测见 `actual-entry-190/execute/components.json`，最终 AI/PG 见
+`actual-ai-functional-cda0fff0/database/ai-database.json`，集成回执见
+`final-source-integration-cda0fff0/integration-receipt.json`。仅最终隔离 AI/PG 报告的
+`ai_database_live_acceptance=true`；完整云链、Windows、native、release 和生产恢复尚未验收。
+来源、镜像、历史准备与后续实测细节见[已有 AI README](rehearsal/ai-database-startup-preparation-20261009/README.md)。
+
+## AI 与固定 PG 镜像输入入口：2026-10-09
 
 独立准备选项 `cloud_dev.py verify-components --mode ai-inputs` 默认 plan-only，
 只计划 AI Gateway 构建/无网络依赖检查与固定官方 PostgreSQL 15.8 digest 获取。
@@ -16,9 +52,11 @@
 AI 容器实际 memory/swap/CPU 限制必须回读一致。旧三组件默认及 native 门禁不变。
 准备报告中的 AI image ID 可交给同一源码的 `--mode ai-database --ai-image-id <ID>`。
 单 CA/代理参数只用于输入构建；数据库选项不得携带这些参数。输入准备通过不等于
-AI 临时数据库、Windows、原生或完整云链验收；本轮尚未执行实际 pull/build/run。
+AI 临时数据库、Windows、原生或完整云链验收。上表 cda 来源的最终输入入口已实际
+正常构建新 AI 镜像并通过 0.2CPU 导入检查，精确复用 PG 缓存，pull 次数为零。
+本次文档收口不重建镜像或复跑该入口。
 
-## AI 临时数据库选项准备：2026-10-09
+## AI 临时数据库选项：准备历史与已接受实测
 
 在 `190bb42ba0cfc4a46ab95ca20197cbb31746f349` / tree
 `6e6c8d6e5c3eb37cd4c8c5bd75cc74dca5a6dfc2` 上准备一个独立
@@ -27,16 +65,18 @@ AI 临时数据库、Windows、原生或完整云链验收；本轮尚未执行�
 和 OwnedStack 内部网络、PG tmpfs/nonroot 及身份清理。原 network=none 三组件模式、
 0.34 单 worker 规则和 GHA 十服务入口不变。新选项要求真实 0.32.1 两 worker 完整
 生命周期、五表/索引/owner、无 provider-secret 行、连接释放及 owned cleanup；
-本轮只做代码和离线验证，不创建网络/容器、不运行 Actions 或访问数据库。
+最初准备阶段只做代码和离线验证，其原始回执保留；上表 cda 的后续一次授权实测
+已通过独审接受，运行时仅创建隔离临时数据库与受管资源，不访问生产或运行 Actions。
 独审修复使用完整 builder Env 精确匹配、PG 正式 TCP/目标库核验和 psql `\getenv`；
 CPU 可见配额与 cpuset 只作容量未知诊断，不新增 1.2 CPU 余量门槛。
 两容器自身 cgroup 限制必须匹配，既有时限、清理和 native 层级门禁保持不变。
 新模式内存准入读取可见 cgroup 各层、主机 MemAvailable 与 Docker MemTotal 的快照，
 保留 2432MiB 阈值；隐藏祖先未知，不称作完整有效余量或保证。原恢复函数不改。
-历史三组件通过不绑定到此新源码，AI/PG 真实验收仍待独审后的授权执行。
-详见[边界、固定镜像与离线证据](rehearsal/ai-database-startup-preparation-20261009/README.md)。
+190 三组件结果保留其原始来源；最终 cda AI/PG 功能验收有独立来源/镜像绑定，
+两者均不绑定本次新文档 commit，也不提供完整 Windows/native/release/生产恢复资格。
+详见[边界、固定镜像与历史及实际证据](rehearsal/ai-database-startup-preparation-20261009/README.md)。
 
-## 三组件可复用入口候选：2026-10-09
+## 三组件可复用入口：准备历史与 190 实测
 
 `prep/cloud-component-entry-20261009` 基于冻结候选
 `239db8047fdae317ad324297cb4cb2803c60f6bf` / tree
@@ -78,7 +118,7 @@ classic builder 会把公共 CA 写入镜像 history，批准此模式前必须�
 报告只留指纹、授权说明哈希及 source/archive/原 Dockerfile/派生 recipe/image 绑定，
 不留证书字节、代理值、私有配置或 server 原始日志。
 
-### 既有实测与新入口的区别
+### 历史临时验证与 190 正式入口
 
 此前临时验证在 `239db804… / 0aa42f45…` 完成单 CA 派生 recipe 三组件实测：
 Business 构建 72.36 秒，复用同一原 image 重验健康/收尾 12.64 秒；Admin 构建 36.93 秒、
@@ -91,11 +131,12 @@ Business/Admin 实际 TERM 均 `-15`，进程回收、进程组消失、容器�
 SHA-256 `4a0ecac62b23a03d5e51a34dd44e634eb421ed2d9ec8c4c283ee34e43ebde04a`。
 不把旧证据 ZIP、CA 字节或配置搬入 Git。
 
-**新入口本轮只做离线正反例、plan-only CLI、分区归属和四个真实 Uvicorn 子进程回归；
-没有经新入口重新构建或运行三组件 Docker 链。** 旧临时 runner 的结果不自动继承给新代码。
-仍需同一冻结新源码的真实 Linux 三组件执行、classic builder 取消/清理及原 image 精确绑定
-复用边界；此入口没有复用 mutable tag 的捷径。完整 native chain、Windows、PG、恢复、
-生产和迁移资格未证明。新测试整模块 Linux owner、Windows 导入前排除，四个历史 optional
+**新入口最初准备阶段只做离线正反例、plan-only CLI、分区归属和四个真实 Uvicorn 子进程回归，
+当时未重新运行三组件 Docker 链。** 随后上表 190 冻结来源经正式维护入口完成
+真实 Linux 三组件执行，三组件及清理均通过；旧临时 runner 结果未被回填为正式入口结果。
+classic builder 取消/清理与精确 image 复用约束继续有效，没有 mutable tag 捷径。
+完整 native chain、Windows、恢复、生产和迁移资格未证明；AI/PG 后续验收只绑定上表 cda。
+新测试整模块 Linux owner、Windows 导入前排除，四个历史 optional
 skip、其他 job、270 上限、55MiB 与 1day 契约不扩大。
 
 ## 当前入口：先验证 bootstrap，再选择冻结工作源码
@@ -113,12 +154,13 @@ skip、其他 job、270 上限、55MiB 与 1day 契约不扩大。
 | bootstrap runtime | Python **3.13.7**；`/workspace/CostFlow-Recovery-venv-95fda64d/bin/python`；113 个当前 Linux 适用锁定依赖；pip check 通过；应用 venv 无可选 Tencent SDK |
 | 外置 helper | [固定定义](https://github.com/justintanghx/CostFlow/blob/ce15e7364e4fd615b47489dc493a2904af02d3f9/scripts/cloud_environment_bootstrap.py)：commit `ce15e7364e4fd615b47489dc493a2904af02d3f9`，tree `88ca2d9e34e58d925407146f7457c4a6c685a3ce`；SHA-256 `b824b9f5a67e688dff2fce663e396f250dddeb7c3c1ea67916583f10bc5b5b1d`；执行位置 `/workspace/CostFlow-Recovery-bootstrap-b824b9f5a67e.py` |
 | 固定 Install | [Install.sh](https://github.com/justintanghx/CostFlow/blob/74ba3e166dfc19c18bacaf181fc160ddd8bbb912/docs/cloud-environment/validated-95fda64d-20261005/Install.sh)：commit `74ba3e166dfc19c18bacaf181fc160ddd8bbb912`；SHA-256 `14b74e11dc39b66305f2563fef3159d27b3d92fc67bbf5e2a4b4943aa1ac42e6` |
-| 本轮独立冻结工作 source | commit `55abd62e85d675549648f01aad04a0bc2ac9d93f`；tree `084ac7ee8ef8eddd4e558c0fbfa6454fe8507334`；本轮 docs-only 分支 `prep/cloud-handoff-refresh-20261009` |
+| 本次文档修改前冻结 source | commit `cda0fff0bbd49599e67908735289e5cf6cf708bf`；tree `cdffda97b4050d3e28aa190c5d85f7673d4f0c38`；独立 docs-only 分支 `prep/cloud-handoff-component-acceptance-20261009` |
 
-上述 Start/blob/SHA、Install SHA、helper tree/SHA 和工作 source/tree 已在本轮通过实际
-Git 对象读取核对。bootstrap 是稳定的启动基线，**工作 source 是独立冻结候选**，
+上述 Start/blob/SHA、Install SHA、helper tree/SHA 保留此前任务的核验身份；本次文档
+修改前 source/tree 通过 Git 对象读取核对。bootstrap 是稳定的启动基线，**工作 source 是独立冻结候选**，
 不是 bootstrap HEAD，也不自动继承历史候选、main、Windows 或生产资格。
-本轮文档提交会形成自己的新 commit/tree；`55abd62… / 084ac7…` 始终指修改前工作基线。
+本次文档提交形成自己的新 commit/tree，未重跑已接受组件；验收仍分别绑定上表 190/cda。
+早期交接任务的 `55abd62… / 084ac7…` 和 `prep/cloud-handoff-refresh-20261009` 保留为历史身份。
 
 ### 自动启动的执行与报告
 
@@ -133,10 +175,12 @@ verify 绑定实际 cwd、干净 detached commit/tree、七项依赖输入/锁�
 113 个适用锁定依赖、pip check 与 Tencent SDK 隔离。不要执行 application checkout
 中的历史 `scripts/cloud_environment_bootstrap.py`；只执行上表 SHA 验证后的外置 helper。
 
-本 docs-only 任务实测三条路径均不存在，唯一一次初始化及严格 verify/doctor 返回 0，
+早期 docs-only 交接任务实测三条路径均不存在，唯一一次初始化及严格 verify/doctor 返回 0，
 因此记为 **`initialized_in_task`**。完整有效状态的后续验证才记为 `verified_existing`。
 两种结果都只证明任务内准备/身份核验；都不证明平台自动执行 Install、注入 Start、
 继承已发布文件系统、更新可复用环境或完成产品验收。
+后续组件任务在原 boot 严格验证完整既有状态，记录 `verified_existing`。本次文档收口
+复用该工作区，仅做文档校验；没有初始化、修补运行时或复跑组件。
 
 ### 已保存环境与历史定义
 
@@ -145,7 +189,7 @@ verify 绑定实际 cwd、干净 detached commit/tree、七项依赖输入/锁�
 - config：`3115a433-67bd-4254-b7a9-a301c3e96374~asenvcfg_00391ccd87988191be40374d87d01166`
 - version：`263744a6-11b3-41aa-a0d1-90e9ac171c77~cecfgver_6ac59dd48c8881a091d7e8c3c716190c`
 
-本 docs-only 任务没有读取平台当前配置或发布环境；上述保存身份来自协调交接，
+本次文档收口没有读取平台当前配置或发布环境；上述保存身份来自协调交接，
 **平台自动 Install/Start 行为仍未验证**。保存 config/version、Git 定义保存、任务内初始化
 和新任务 as-found 继承是四种独立证据，不能相互替代。
 
@@ -171,11 +215,13 @@ profile 和 Windows DPAPI 留在原桌面安全边界。Git、文档、Library �
    访问不足就停在原始失败，不扩大权限。完整 preflight 通过后才进入所选工作 source。
 3. 在 bootstrap 之外的新路径建立独立仓库/工作树。先 fetch 明确的源码 commit，核对
    `commit^{tree}` 等于任务指定 tree，再 `git worktree add -b <任务分支> <新路径> <commit>`。
-   记录 cwd/root/branch/HEAD/tree/dirty；本轮为 `55abd62… / 084ac7…`，路径
-   `/workspace/CostFlow-cloud-handoff-refresh-20261009`。bootstrap 保持干净 detached 不作开发编辑。
+   记录 cwd/root/branch/HEAD/tree/dirty。早期交接任务为 `55abd62… / 084ac7…`，路径
+   `/workspace/CostFlow-cloud-handoff-refresh-20261009`；本次文档任务复用已核且干净的
+   `/workspace/CostFlow-CI-integration-20261008`，在上表 cda 基线新建独立文档分支，
+   未创建重复 worktree。bootstrap 保持干净 detached 不作开发编辑。
 4. 以后选择其他 source 时，新任务必须明确给出完整 commit **和** tree，并单独核对。
    分支仅供发现和保存，不能默默跟随 latest HEAD；保存新 docs 提交也不改变 bootstrap pin。
-   本轮核得 source 与 bootstrap 的七项依赖输入/锁及 manifest 字节相同，但运行时功能、
+   早期交接核得 source 与 bootstrap 的七项依赖输入/锁及 manifest 字节相同，但运行时功能、
    系统库和完整 gate 仍需对应 source 的证据。[Linux runtime 准备](CLOUD_TEST_RUNTIME.md)
    是独立测试能力，不能冒充保存环境自动配置或稳定 bootstrap 全功能通过。
 5. 按改动层选择必要检查，把完成工作普通非 force、带预期旧 SHA 检查地保存到任务分支，
@@ -190,24 +236,36 @@ profile 和 Windows DPAPI 留在原桌面安全边界。Git、文档、Library �
 
 ### 当前验收状态与待证明事项
 
+新 Recovery 任务的迁移观察已有初始记录：默认 cwd 无有效 checkout，默认 Python
+为 **3.12.14**，三条专用路径初始均缺失。它原样执行显式任务初始化，耗时
+**257.843 秒**，并只读取得冻结 cda0fff0 来源。当前正在单独候选 checkout 上做
+doctor 与 plan-only，尚未取得候选检查终态或完整迁移验收。这些记录证明显式任务
+准备的观察，**不证明自动 Install/Start 注入、已发布文件继承或完整迁移通过**；
+本次文档交付不等待该独立观察任务，也不提前将其标为已验收。
+
 协调任务已核 Linux 分项：PG9 在 runtime3301；41 个 ABI 分项及 21 个增量分项；
 合并 109 项在 `55abd62e85d675549648f01aad04a0bc2ac9d93f` 真实通过，6.43 秒。
-这些是协调交接的源绑定结果，本 docs-only 任务不重复测试，未取得其原始 JUnit 的独立回读。
+这些是较早协调交接的源绑定结果，保留在其原来源上；本次文档任务不重复测试。
+190 正式三组件与 cda 最终隔离 AI/PG 的报告已从同一 Library 归档回读，当前接受范围见本页上表。
 [runtime 文档](CLOUD_TEST_RUNTIME.md) 中 October8/早期 October9 的缺库、下载、权限和
 source closure 失败仍属各自检查点；后续分项结果不抹去原始失败，也不扩大资格。
 
 | 迁移/开发验收项 | 当前状态 | 仍需真实证据 |
 | --- | --- | --- |
-| 固定 Git 定义与本任务 bootstrap | 本任务核对并初始化通过，范围仅 source/runtime | 后续任务仍须原样记录 as-found 和严格检查 |
-| 已发布环境自动 Install/Start、Start 注入与文件继承 | **未验证** | 新任务在任何修复前观察 config/version、实际注入内容、三条路径和运行报告，区分自动行为与显式任务初始化 |
-| 换电脑/AI 后继续指定工作 source | **完整迁移验收未验证** | 新环境实际取到指定 commit/tree，完成所需运行时与本层检查、保存分支并回读；不依赖旧会话或未提交目录 |
-| Linux 当前分项 | 协调交接分项通过；本任务未复跑 | 分项不等于 retained full Gate、完整 native chain 或完整 CI |
-| 当前候选真实 Windows/完整 CI | **未验证** | 同一冻结源码的完整平台覆盖、真实 DPAPI/GUI/安装升级与完整 CI 原始结果；历史 Windows 结果不继承 |
+| 固定 Git 定义与既有 bootstrap | 历史唯一初始化及后续 `verified_existing` 通过，范围仅 source/runtime | 后续任务仍须原样记录 as-found 和严格检查 |
+| 已发布环境自动 Install/Start、Start 注入与文件继承 | **新云任务迁移观察进行中，尚未验收** | 在任何修复前观察 config/version、实际注入内容、三条路径和运行报告，区分自动行为与显式任务初始化；保留失败，不重初始化遮盖原状 |
+| 换电脑/AI 后继续指定工作 source | **迁移观察进行中；完整迁移验收未完成** | 新环境实际取到指定 commit/tree，完成所需运行时与本层检查、保存分支并回读；不依赖旧会话或未提交目录 |
+| Linux 已接受组件 | 上表 190 三组件与 cda 隔离 AI/PG 已接受；本次文档不复跑 | 不等于 cda 完整云链、retained full Gate、native chain 或完整 CI |
+| 发布完整保留门禁 | **预算与执行范围待核对，尚未运行** | 冻结 source，核对完整保留节点/分区、平台前置、时限与可读资源/费用预算并取得当前授权；270 上限、55MiB/1day 及原始覆盖/失败/cleanup gate 不扩大 |
+| 当前候选真实 Windows/完整 CI | **未验收；有独立平台前提** | 精确冻结来源、真实 Windows/runtime 前置、完整节点覆盖、DPAPI/GUI/安装升级和原始 CI/清理回执；Linux 组件及历史 Windows 结果不继承 |
+| 签名与 release | **未验收；有独立载荷和 owner 前提** | 可用且来源/hash/签名可核的固定载荷、明确 owner 授权、签名门禁及部署/回滚准备；不复用过期 artifact 或把 unsigned 结果当作签名通过 |
 | 生产备份/恢复/迁移/部署/回滚 | **未验证** | [既有 owner 恢复页](../deployment/server-reference/OWNER_RECOVERY_SETUP.md) 中真实私有输入、覆盖、独立 oracle 和实际终点；本任务不执行 |
 
 这套交接减少重新找定义和粘贴命令的工作，不承诺服务器、私密凭据、AI 上下文或整机秒迁移。
-本轮只改交接文档及必要 AGENTS 指向；CI 和 Linux 三节点 owner 的并行任务继续各自保存。
-不改执行脚本、锁、CI、生产 reference、凭据、环境发布、main、PR4 或 tags。
+本次收口只改本文件及已有 AI 启动准备 README，在独立文档准备分支保存。
+不移动总集成分支，不改业务、执行脚本、测试、锁、CI、AGENTS、生产 reference、凭据、
+环境发布、main、PR4 或 tags；不重建镜像或复跑已接受组件。恢复仍须既有 owner 页的
+真实私有输入、覆盖、独立 oracle 和实际终点，不因文档更新取得授权或验收。
 
 ## 历史交接 — 2026-10-04 至 2026-10-06（原始材料保留）
 
