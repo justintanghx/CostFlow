@@ -34,11 +34,20 @@ all six required jobs succeed: `windows-a`, `windows-b`, `windows-c`, `postgres-
 diagnostic run, cross-run stitching or different source cannot qualify. Source,
 tree, locks and artifact identity remain bound by the original contract.
 
+The current product candidate awaiting acceptance is commit
+`6544023f6ffcd6eb42182856f437b5bd10f9aae1`, tree
+`c09c1616b26d812f4a5e34a62239e31a29c9c580`, on
+`prep/cloud-chain-integration-20261009`. Its CI remains the exact 46,225-byte
+definition and SHA-256 above. Independent final review is in progress; published
+source/tree identities do not establish CI or native acceptance. This record
+grants no tag, installation, registration, Actions run or enabling authority.
+
 ## Separate activation review still required
 
-1. Freeze and review the final product source commit/tree after all product
-   work is complete. This preparation leaves both final identities unspecified;
-   the original producer continues to derive them from authenticated input.
+1. Complete independent final review of the current product candidate before
+   treating its source commit/tree as accepted. The original producer continues
+   to derive and validate product identities from authenticated input; the
+   candidate identities above are preparation metadata, not execution pins.
 2. Review actual latest same-source CI evidence with the exact new CI bytes and
    all six successful jobs in one attempt-1 run. Offline fixtures provide no
    real GitHub or native acceptance.
