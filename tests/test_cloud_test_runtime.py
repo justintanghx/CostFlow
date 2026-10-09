@@ -135,7 +135,12 @@ def test_pg9_refuses_changed_cached_image_before_creation(tmp_path, monkeypatch)
     (runtime / "evidence").mkdir(parents=True)
     output = runtime / "evidence/pg9"
     calls = []
-    monkeypatch.setattr(cloud_dev, "git_preflight", lambda *args, **kwargs: "f" * 40)
+    def source_git(repository, *args, **kwargs):
+        if args[0] == "rev-parse" and ":" in args[1]:
+            data = (cloud_dev.ROOT / args[1].split(":", 1)[1]).read_bytes()
+            return hashlib.sha1(f"blob {len(data)}\0".encode() + data).hexdigest()
+        return "f" * 40
+    monkeypatch.setattr(cloud_dev, "git_preflight", source_git)
     def wrong_image(argv, path, seconds):
         calls.append(argv)
         content = json.dumps([{"Id": "different"}])
@@ -171,6 +176,81 @@ def test_pg9_scope_has_original_nodes_and_no_private_source_directories():
     nodes = json.loads((cloud_dev.ROOT / "scripts/ci_native_nodeids.json").read_text())["pg9"]
     assert len(nodes) == len(set(nodes)) == 9
     assert all(node.split("::", 1)[0] in files for node in nodes)
+
+
+@pytest.mark.parametrize("damage", [None, "delayed_module", "delayed_symbol", "coverage_resource"])
+def test_pg9_source_preflight_real_child_checks_delayed_symbols_and_all_nine_without_database(tmp_path, damage):
+    source = tmp_path / "source"
+    source.mkdir(mode=0o700)
+    for name in cloud_dev.runtime_definition()["pg9_container"]["source_files"]:
+        target = source / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes((cloud_dev.ROOT / name).read_bytes())
+    assert (source / "scripts/server_rebuild_reference.py").stat().st_size == 54723
+    if damage == "delayed_module":
+        (source / "scripts/server_rebuild_reference.py").unlink()
+    elif damage == "coverage_resource":
+        (source / "docs/recovery_coverage_manifest.template.json").unlink()
+    output = tmp_path / "preflight"
+    output.mkdir(mode=0o700)
+    program = f'''import importlib.util,json,sys
+from pathlib import Path
+s=importlib.util.spec_from_file_location("preflight_cloud_dev",{str(Path(cloud_dev.__file__).resolve())!r})
+m=importlib.util.module_from_spec(s);s.loader.exec_module(m);m.ROOT=Path({str(source)!r})
+sys.path.insert(0,str(m.ROOT))
+if {damage!r} == "delayed_symbol":
+    import scripts.server_rebuild_reference as reference
+    del reference.unique_object
+def no_database(event,args):
+    if event in {{"subprocess.Popen","socket.connect","sqlite3.connect","os.system","os.posix_spawn"}}:
+        raise RuntimeError("preflight attempted external execution or database connection")
+sys.addaudithook(no_database)
+m.pg9_source_preflight(Path({str(output)!r}))
+'''
+    child = subprocess.run([sys.executable, "-I", "-B", "-c", program], capture_output=True, timeout=15,
+                           env={"PATH": "/usr/bin:/bin", "LANG": "C", "LC_ALL": "C", "QT_QPA_PLATFORM": "offscreen"})
+    report = json.loads((output / "source-preflight.json").read_text())
+    assert report["database_started"] is False and report["fixtures_executed"] is False
+    if damage is None:
+        assert child.returncode == 0, child.stderr.decode()
+        assert report["passed"] is True and report["private_file_adapter_checked"] is True
+        assert len(report["collected_nodes"]) == 9 and set(report["collected_nodes"]) == set(cloud_dev.pg9_selected_nodes("nine"))
+        assert {"ReferenceError", "_private_parent", "unique_object"} <= {r["symbol"] for r in report["delayed_symbols"]}
+    else:
+        assert child.returncode != 0 and report["passed"] is False
+        expected = "AttributeError" if damage == "delayed_symbol" else "ModuleNotFoundError" if damage == "delayed_module" else "FileNotFoundError"
+        assert report["failure"]["type"] == expected
+
+
+def test_pg9_worktree_drift_cannot_replace_the_pinned_git_blob(tmp_path, monkeypatch):
+    relative = "scripts/server_rebuild_reference.py"
+    data = (cloud_dev.ROOT / relative).read_bytes()
+    source = tmp_path / "source"
+    (source / "scripts").mkdir(parents=True)
+    (source / relative).write_bytes(data + b"\n# controlled worktree drift\n")
+    (source / ".env").write_text("synthetic-untracked-sentinel")
+    definition = cloud_dev.runtime_definition()
+    definition["pg9_container"]["source_files"] = [relative]
+    runtime = tmp_path / "CostFlow-cloud-runtime-git-blob"
+    (runtime / "evidence").mkdir(parents=True)
+    monkeypatch.setattr(cloud_dev, "ROOT", source)
+    monkeypatch.setattr(cloud_dev, "runtime_definition", lambda: definition)
+    monkeypatch.setattr(cloud_dev, "git_preflight", lambda repository, *args, **kwargs:
+                        "116ae97e2a3780391c9d5681768426b3a7ea033a" if ":" in args[-1] else "f" * 40)
+    calls = []
+    def image_only(argv, path, seconds):
+        calls.append(path.stem)
+        assert path.stem == "image"
+        raw = json.dumps([{"Id": "sha256:e8538db784b854a9baac5c1be6d059dcf0db257af2d94c8c5807b5fc15f11222",
+                           "RepoDigests": [definition["postgres"]["reference"]], "Os": "linux", "Architecture": "amd64"}])
+        path.write_text(raw)
+        return 0, raw
+    monkeypatch.setattr(cloud_dev, "pg9_command", image_only)
+    output = runtime / "evidence/stage"
+    with pytest.raises(RuntimeError, match="CF_PG9_SOURCE_GIT_BLOB"):
+        cloud_dev.pg9_container(runtime, output, legacy_exec=True)
+    assert calls == ["image"]
+    assert not (output / "source" / relative).exists() and not (output / "source/.env").exists()
 
 
 def _frame(tmp_path, phase="identity", code=0, manifest=None):
@@ -291,7 +371,12 @@ def test_pg9_reports_are_read_back_before_exact_cleanup_and_first_failure_surviv
     definition = cloud_dev.runtime_definition()
     image = "sha256:e8538db784b854a9baac5c1be6d059dcf0db257af2d94c8c5807b5fc15f11222"
     calls = []
-    monkeypatch.setattr(cloud_dev, "git_preflight", lambda *args, **kwargs: "f" * 40)
+    def source_git(repository, *args, **kwargs):
+        if args[0] == "rev-parse" and ":" in args[1]:
+            data = (cloud_dev.ROOT / args[1].split(":", 1)[1]).read_bytes()
+            return hashlib.sha1(f"blob {len(data)}\0".encode() + data).hexdigest()
+        return "f" * 40
+    monkeypatch.setattr(cloud_dev, "git_preflight", source_git)
     def command(argv, path, seconds):
         stage = path.stem
         calls.append(stage)
@@ -307,7 +392,7 @@ def test_pg9_reports_are_read_back_before_exact_cleanup_and_first_failure_surviv
             assert manifest["sha256"][template] == definition["pg9_container"]["frozen_source_sha256"][template]
             mounts = [argv[i + 1] for i, value in enumerate(argv) if value == "--tmpfs"]
             assert mounts == [
-                "/tmp:rw,nosuid,nodev,noexec,size=939524096,mode=1777,uid=1000,gid=1000",
+                "/tmp:rw,nosuid,nodev,noexec,size=939524096,mode=1777,uid=0,gid=0",
                 "/tmp/costflow-pg9-legacy:rw,nosuid,nodev,exec,size=134217728,mode=0700,uid=1000,gid=1000",
                 "/var/lib/postgresql/data:rw,nosuid,nodev,noexec,size=1m,uid=1000,gid=1000"]
             assert 939524096 + cloud_dev.PG9_LEGACY_TMP_BYTES == definition["pg9_container"]["tmp_bytes"]
@@ -428,6 +513,7 @@ def test_pg9_identity_checks_real_tool_commands_without_parent_loader_path(tmp_p
     monkeypatch.setattr(cloud_dev, "check_python", lambda: None)
     monkeypatch.setattr(cloud_dev, "check_locks", lambda: None)
     monkeypatch.setattr(cloud_dev, "check_runtime", lambda: {"locked_packages": 113})
+    monkeypatch.setattr(cloud_dev, "pg9_source_preflight", lambda output: None)
     tools = ["initdb", "postgres", "psql", "pg_ctl", "pg_dump", "pg_restore", "pg_isready", "createdb", "pg_dumpall"]
     monkeypatch.setattr(cloud_dev, "runtime_definition", lambda: {"postgres": {"tools": tools}})
     monkeypatch.setenv("LD_LIBRARY_PATH", "/private/qt-parent-only")

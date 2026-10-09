@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import argparse
+import ast
 import base64
 import hashlib
 import importlib.metadata
+import io
 import json
 import os
 import posixpath
@@ -22,6 +24,7 @@ import time
 import traceback
 import venv
 import xml.etree.ElementTree as ET
+from contextlib import redirect_stdout
 from pathlib import Path
 from urllib.parse import urlsplit
 from urllib.request import urlopen
@@ -35,7 +38,7 @@ GIT_PREFLIGHT_TIMEOUT = 30
 GIT_PREFLIGHT_OUTPUT_LIMIT = 1024 * 1024
 PG9_STREAM_LIMIT = 4 * 1024 * 1024
 PG9_REPORT_LIMIT = 1024 * 1024
-PG9_REPORT_NAMES = ("identity.json", "qt.json", "junit.xml", "sql.json", "process-cleanup.json", "phase.json", "legacy-diagnostics.json")
+PG9_REPORT_NAMES = ("identity.json", "qt.json", "junit.xml", "sql.json", "process-cleanup.json", "phase.json", "legacy-diagnostics.json", "source-preflight.json")
 PG9_FRAME_PREFIX = "CF_PG9_REPORT_V1 "
 PG9_PHASES = ("identity", "qt", "one", "nine")
 PG9_MODULE_GROUPS = ("component8", "legacy1")
@@ -1231,6 +1234,81 @@ def pg9_qt_check(output: Path, dependencies: dict | None) -> dict:
         (output / "qt.json").write_text(json.dumps(result, indent=2) + "\n")
 
 
+def pg9_source_preflight(output: Path) -> dict:
+    """No database: delayed symbols, original path predicates, resources and nine collectors."""
+    sys.path.insert(0, str(ROOT))
+    report = {"passed": False, "database_started": False, "fixtures_executed": False, "ancestors": []}
+    for path in dict.fromkeys([Path("/"), Path("/tmp"), *reversed(output.parents), output]):
+        info = path.lstat()
+        report["ancestors"].append({"path": str(path), "device": info.st_dev, "inode": info.st_ino,
+                                    "mode": oct(info.st_mode), "uid": info.st_uid, "gid": info.st_gid})
+    try:
+        symbols = []
+        for node in ast.walk(ast.parse((ROOT / "scripts/phase9_local_dump_restore.py").read_bytes())):
+            if not isinstance(node, ast.ImportFrom) or not (node.module or "").startswith("scripts"):
+                continue
+            for alias in node.names:
+                module = importlib.import_module(node.module + "." + alias.name if node.module == "scripts" else node.module)
+                if node.module != "scripts":
+                    getattr(module, alias.name)
+                symbols.append({"line": node.lineno, "module": module.__name__, "symbol": alias.name})
+        report["delayed_symbols"] = symbols
+        restore = importlib.import_module("scripts.phase9_local_dump_restore")
+        marker = output / "source-preflight-marker.json"
+        raw = b'{"preflight":"owned-file-only"}\n'
+        fd = os.open(marker, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        try:
+            os.write(fd, raw)
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        digest = hashlib.sha256(raw).hexdigest()
+        if (restore._component_read({"path": str(marker), "bytes": len(raw), "sha256": digest},
+                                    maximum=1024, collect=True)[1] != raw
+                or restore._component_record(marker, digest) != {"preflight": "owned-file-only"}):
+            raise RuntimeError("CF_PG9_PREFLIGHT_PRIVATE_FILE")
+        report["private_file_adapter_checked"] = True
+        resources = {}
+        for relative in ("admin_service/backup.sh", "docs/recovery_coverage_manifest.template.json"):
+            data = (ROOT / relative).read_bytes()
+            if relative.endswith(".json"):
+                json.loads(data)
+            elif not data.startswith(b"#!/"):
+                raise RuntimeError("CF_PG9_BACKUP_SOURCE")
+            resources[relative] = {"bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+        report["resources"] = resources
+        import pytest
+
+        class CollectOnly:
+            nodes = []
+
+            def pytest_collection_modifyitems(self, items):
+                self.nodes = [item.nodeid for item in items]
+
+            def pytest_fixture_setup(self, fixturedef, request):
+                raise RuntimeError("CF_PG9_PREFLIGHT_FIXTURE_EXECUTION")
+
+            def pytest_runtest_setup(self, item):
+                raise RuntimeError("CF_PG9_PREFLIGHT_TEST_EXECUTION")
+
+        collector = CollectOnly()
+        with redirect_stdout(io.StringIO()) as captured:
+            code = pytest.main(["--collect-only", "-q", "-p", "no:cacheprovider", *pg9_selected_nodes("nine")],
+                               plugins=[collector])
+        report.update(collected_nodes=collector.nodes, collection_stdout=captured.getvalue()[:8192])
+        if code or len(collector.nodes) != 9 or set(collector.nodes) != set(pg9_selected_nodes("nine")):
+            raise RuntimeError("CF_PG9_SOURCE_PREFLIGHT_COLLECTION")
+        report["passed"] = True
+        return report
+    except BaseException as error:
+        report["failure"] = {"type": type(error).__name__, "message": str(error)}
+        raise
+    finally:
+        with (output / "source-preflight.json").open("x") as stream:
+            json.dump(report, stream, indent=2)
+            stream.write("\n")
+
+
 def pg9_container_side(phase: str, output: Path, budget_seconds: float | None = None) -> int:
     """Keep real imports, plugins, fixtures and SQL assertions; export every exit."""
     import pwd
@@ -1252,8 +1330,11 @@ def pg9_container_side(phase: str, output: Path, budget_seconds: float | None = 
         if os.geteuid() != 1000 or os.getegid() != 1000 or pwd.getpwuid(1000).pw_name != "costflow":
             raise RuntimeError("CF_PG9_UID")
         for relative, digest in manifest["sha256"].items():
-            if hashlib.sha256((ROOT / relative).read_bytes()).hexdigest() != digest:
+            data = (ROOT / relative).read_bytes()
+            if hashlib.sha256(data).hexdigest() != digest:
                 raise RuntimeError("CF_PG9_BIND_CONTENT")
+            if "git_blobs" in manifest and hashlib.sha1(f"blob {len(data)}\0".encode() + data).hexdigest() != manifest["git_blobs"][relative]:
+                raise RuntimeError("CF_PG9_BIND_GIT_BLOB")
         check_python()
         check_locks()
         runtime = check_runtime()
@@ -1262,6 +1343,11 @@ def pg9_container_side(phase: str, output: Path, budget_seconds: float | None = 
                     "bind_nonce": manifest["nonce"], "source_hashes_checked": len(manifest["sha256"]),
                     "pg_bin": "/usr/lib/postgresql/16/bin", "pg_share": "/usr/share/postgresql/16",
                     "original_host_prepare_qualified": False}
+        if "git_blobs" in manifest:
+            if set(manifest["git_blobs"]) != set(manifest["sha256"]):
+                raise RuntimeError("CF_PG9_BIND_GIT_INVENTORY")
+            identity.update(source_git_blobs=manifest["git_blobs"], source_commit=manifest["source_commit"],
+                            source_tree=manifest["source_tree"])
         if legacy_exec:
             if manifest["legacy_exec"] != {"path": str(PG9_LEGACY_TMP), "bytes": PG9_LEGACY_TMP_BYTES}:
                 raise RuntimeError("CF_PG9_LEGACY_EXEC_BIND")
@@ -1277,6 +1363,7 @@ def pg9_container_side(phase: str, output: Path, budget_seconds: float | None = 
                 raise RuntimeError("CF_PG9_QT_BASE_STATUS")
             identity["qt_dependencies"] = manifest["qt_dependencies"]
         if phase == "identity":
+            pg9_source_preflight(output)
             clean = {"PATH": "/usr/bin:/bin", "LANG": "C", "LC_ALL": "C"}
             identity["postgres_tool_environment"] = clean
             identity["postgres_tool_versions"] = {}
@@ -1350,10 +1437,10 @@ def pg9_container_side(phase: str, output: Path, budget_seconds: float | None = 
     return code
 
 
-def pg9_container_entry(output: Path) -> int:
+def pg9_container_entry(output: Path, *, source_preflight_only: bool = False) -> int:
     """Single attached entry: identity, Qt, one real node, then all nine once."""
     deadline = time.monotonic() + runtime_definition()["pg9_container"]["container_seconds"] - 10
-    for phase in PG9_PHASES:
+    for phase in (("identity",) if source_preflight_only else PG9_PHASES):
         remaining = deadline - time.monotonic()
         seconds = min(runtime_definition()["pg9_container"][phase + "_seconds"], int(remaining) - 5)
         if seconds <= 0:
@@ -1459,7 +1546,8 @@ def pg9_check_module_readback(output: Path) -> None:
     pg9_check_junit(output / "nine/junit.xml", pg9_selected_nodes("nine"))
 
 
-def pg9_container(value: Path, destination: Path, qt_dependencies: Path | None = None, *, legacy_exec: bool = False) -> dict:
+def pg9_container(value: Path, destination: Path, qt_dependencies: Path | None = None, *, legacy_exec: bool = False,
+                  source_preflight_only: bool = False) -> dict:
     """One cached image, exact read-only binds, one real fixture then all PG9."""
     if sys.platform != "linux" or os.geteuid() != 1000 or os.getegid() != 1000:
         raise RuntimeError("CF_PG9_HOST_UID")
@@ -1476,7 +1564,9 @@ def pg9_container(value: Path, destination: Path, qt_dependencies: Path | None =
               "source_commit": git_preflight(ROOT, "rev-parse", "HEAD", phase="pg9.commit").strip(),
               "source_tree": git_preflight(ROOT, "rev-parse", "HEAD^{tree}", phase="pg9.tree").strip(),
               "network_requests": 0, "original_host_prepare_qualified": False,
-              "legacy_exec_authorized": legacy_exec is True}
+              "legacy_exec_authorized": legacy_exec is True, "source_preflight_only": source_preflight_only,
+              "native_nodes_qualified": False}
+    expected_phases = ["identity"] if source_preflight_only else list(PG9_EXPORT_PHASES)
     receipt = output / "receipt.json"
 
     def persist():
@@ -1509,7 +1599,7 @@ def pg9_container(value: Path, destination: Path, qt_dependencies: Path | None =
             raise RuntimeError("CF_PG9_IMAGE")
         staged = output / "source"
         staged.mkdir(mode=0o700)
-        hashes = {}
+        hashes, blobs = {}, {}
         for relative in bounds["source_files"]:
             source_file = ROOT / relative
             if source_file.is_symlink() or not source_file.is_file() or source_file.resolve() != source_file:
@@ -1518,13 +1608,19 @@ def pg9_container(value: Path, destination: Path, qt_dependencies: Path | None =
             digest = hashlib.sha256(content).hexdigest()
             if relative in bounds.get("frozen_source_sha256", {}) and digest != bounds["frozen_source_sha256"][relative]:
                 raise RuntimeError("CF_PG9_FROZEN_SOURCE")
+            blob = git_preflight(ROOT, "rev-parse", record["source_commit"] + ":" + relative,
+                                 phase="pg9.source_blob").strip()
+            if hashlib.sha1(f"blob {len(content)}\0".encode() + content).hexdigest() != blob:
+                raise RuntimeError("CF_PG9_SOURCE_GIT_BLOB")
+            blobs[relative] = blob
             target = staged / relative
             target.parent.mkdir(parents=True, exist_ok=True)
             with target.open("xb") as stream:
                 stream.write(content)
             hashes[relative] = digest
         nonce = uuid4().hex
-        manifest = {"nonce": nonce, "sha256": hashes,
+        manifest = {"nonce": nonce, "sha256": hashes, "git_blobs": blobs,
+                    "source_commit": record["source_commit"], "source_tree": record["source_tree"],
                     "legacy_exec": {"path": str(PG9_LEGACY_TMP), "bytes": PG9_LEGACY_TMP_BYTES}}
         extra_binds, loader_env = [], []
         if qt_dependencies is not None:
@@ -1539,6 +1635,7 @@ def pg9_container(value: Path, destination: Path, qt_dependencies: Path | None =
         name = "costflow-pg9-" + uuid4().hex
         record["container"] = {"state": "planned", "name": name, "nonce": nonce, "image_id": image["Id"]}
         record["source_sha256"] = hashes
+        record["source_git_blobs"] = blobs
         record["legacy_tmpfs"] = manifest["legacy_exec"]
         persist()
         binds = [(staged, Path("/cf/source")), (passwd, Path("/etc/passwd")),
@@ -1552,7 +1649,7 @@ def pg9_container(value: Path, destination: Path, qt_dependencies: Path | None =
             "--label", "costflow.pg9=" + nonce, "--network", "none", "--user", "1000:1000", "--read-only",
             "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--cpus", str(bounds["cpus"]),
             "--memory", str(bounds["memory_bytes"]), "--pids-limit", str(bounds["pids"]),
-            "--tmpfs", f"/tmp:rw,nosuid,nodev,noexec,size={bounds['tmp_bytes'] - PG9_LEGACY_TMP_BYTES},mode=1777,uid=1000,gid=1000",
+            "--tmpfs", f"/tmp:rw,nosuid,nodev,noexec,size={bounds['tmp_bytes'] - PG9_LEGACY_TMP_BYTES},mode=1777,uid=0,gid=0",
             "--tmpfs", f"{PG9_LEGACY_TMP}:rw,nosuid,nodev,exec,size={PG9_LEGACY_TMP_BYTES},mode=0700,uid=1000,gid=1000",
             "--tmpfs", "/var/lib/postgresql/data:rw,nosuid,nodev,noexec,size=1m,uid=1000,gid=1000",
             *mount_args, "--workdir", "/cf/source", "--entrypoint", "/usr/bin/timeout", image["Id"],
@@ -1560,7 +1657,7 @@ def pg9_container(value: Path, destination: Path, qt_dependencies: Path | None =
             "PATH=/usr/bin:/bin", "LANG=C", "LC_ALL=C", "PYTHONDONTWRITEBYTECODE=1", "QT_QPA_PLATFORM=offscreen",
             *loader_env,
             str(runtime / "venv-linked/bin/python"), "-I", "-B", "/cf/source/scripts/cloud_dev.py",
-            "pg9-container-entry", "--output", "/tmp/cf-pg9"])
+            "pg9-container-entry", "--output", "/tmp/cf-pg9", *(["--source-preflight-only"] if source_preflight_only else [])])
         identifier = identifier.strip()
         record["container"].update(state="created", id=identifier)
         record.update(phases={}, report_export_complete=False, execution_complete=False)
@@ -1591,13 +1688,13 @@ def pg9_container(value: Path, destination: Path, qt_dependencies: Path | None =
                     record["report_export_complete"] = bool(
                         client_exit is not None and not record["export_errors"] and ordered and pg9_export_order(phases)
                         and phases[ordered[-1]]["exit_code"] == code
-                        and (code != 0 or ordered == list(PG9_EXPORT_PHASES)))
+                        and (code != 0 or ordered == expected_phases))
                     for phase, proof in phases.items():
                         if proof["exit_code"]:
                             record.setdefault("failure", {"code": "CF_PG9_" + phase.upper(),
                                 "exit_code": proof["exit_code"], "original_log": "execution.log",
                                 "phase_report": phase + "/phase.json"})
-                    record["execution_complete"] = bool(code == 0 and ordered == list(PG9_EXPORT_PHASES)
+                    record["execution_complete"] = bool(code == 0 and ordered == expected_phases
                                                          and all(p["exit_code"] == 0 for p in phases.values()))
                     persist()
                 except BaseException as error:
@@ -1609,12 +1706,20 @@ def pg9_container(value: Path, destination: Path, qt_dependencies: Path | None =
                 raise RuntimeError(record.get("failure", {}).get("code", "CF_PG9_INCOMPLETE"))
             for phase, proof in record["phases"].items():
                 required = {"identity.json", "phase.json", "process-cleanup.json"}
+                if phase == "identity":
+                    required.add("source-preflight.json")
                 required |= {"qt.json"} if phase == "qt" else {"junit.xml", "sql.json"} if phase in {"one", "nine", *PG9_MODULE_GROUPS} else set()
                 if phase == "legacy1":
                     required.add("legacy-diagnostics.json")
                 if required.intersection(proof["missing_reports"]):
                     raise RuntimeError("CF_PG9_REPORTS")
-            pg9_check_module_readback(output)
+            preflight = json.loads((output / "identity/source-preflight.json").read_text())
+            if (preflight["passed"] is not True or preflight["database_started"] is not False
+                    or preflight["fixtures_executed"] is not False or len(preflight["collected_nodes"]) != 9
+                    or set(preflight["collected_nodes"]) != set(pg9_selected_nodes("nine"))):
+                raise RuntimeError("CF_PG9_SOURCE_PREFLIGHT_READBACK")
+            if not source_preflight_only:
+                pg9_check_module_readback(output)
         except BaseException as error:
             record.setdefault("failure", {"code": "CF_PG9_EXECUTION", "type": type(error).__name__,
                                           "message": str(error)})
@@ -1638,6 +1743,7 @@ def pg9_container(value: Path, destination: Path, qt_dependencies: Path | None =
             finally:
                 persist()
         record["passed"] = True
+        record["native_nodes_qualified"] = not source_preflight_only
     except BaseException as error:
         record.setdefault("failure", {"code": "CF_PG9_PREPARATION", "type": type(error).__name__})
         record["passed"] = False
@@ -1668,6 +1774,7 @@ def main() -> int:
     pg9.add_argument("--output", type=Path, required=True)
     pg9.add_argument("--qt-dependencies", type=Path, help="Verified private Qt package tree; read-only bind")
     pg9.add_argument("--legacy-exec", action="store_true", help="Requires task approval: exec only in the bounded private legacy tmpfs")
+    pg9.add_argument("--source-preflight-only", action="store_true", help="Collect nine nodes and check delayed imports/resources; no database fixtures")
     qt_unpack = sub.add_parser("unpack-qt-dependencies", help="Offline private unpack of hash-locked Debian packages")
     qt_unpack.add_argument("--runtime", type=Path, required=True)
     qt_unpack.add_argument("--qt-dependencies", type=Path, required=True)
@@ -1677,6 +1784,7 @@ def main() -> int:
     pg9_side.add_argument("--budget-seconds", type=float)
     pg9_entry = sub.add_parser("pg9-container-entry", help=argparse.SUPPRESS)
     pg9_entry.add_argument("--output", type=Path, required=True)
+    pg9_entry.add_argument("--source-preflight-only", action="store_true")
     sub.add_parser("static")
     for command in ("verify-source", "unsigned-evidence", "prepare-signing-policy"):
         child = sub.add_parser(command)
@@ -1706,7 +1814,8 @@ def main() -> int:
         print(json.dumps(test_runtime_smoke(args.runtime, args.component), indent=2))
         return 0
     if args.command == "pg9-container":
-        print(json.dumps(pg9_container(args.runtime, args.output, args.qt_dependencies, legacy_exec=args.legacy_exec), indent=2))
+        print(json.dumps(pg9_container(args.runtime, args.output, args.qt_dependencies, legacy_exec=args.legacy_exec,
+                                      source_preflight_only=args.source_preflight_only), indent=2))
         return 0
     if args.command == "unpack-qt-dependencies":
         result = unpack_qt_dependencies(args.runtime, args.qt_dependencies)
@@ -1715,7 +1824,7 @@ def main() -> int:
     if args.command == "pg9-container-side":
         return pg9_container_side(args.phase, args.output, args.budget_seconds)
     if args.command == "pg9-container-entry":
-        return pg9_container_entry(args.output)
+        return pg9_container_entry(args.output, source_preflight_only=args.source_preflight_only)
     if args.command == "doctor":
         runtime = check_runtime()
         print(json.dumps({**identity(), "runtime": runtime}, indent=2))

@@ -311,3 +311,39 @@ directory. SQL/JUnit remain in distinct original output directories; both
 processes still share180 seconds. Diagnostics retain actual mount lines and
 date device/inode/mode/shebang target identities before container cleanup.
 The approved change does not alter host mounts, permissions or credentials.
+
+## Source closure and private-path preflight — 2026-10-09
+
+The retained failed attempt reached four real SQL contracts but another four
+stopped at a delayed import of `scripts.server_rebuild_reference.py`. That
+unchanged54723-byte helper is now the31st explicit source file. Review of all
+phase9 function-local imports, the nine tests, their fixture/helper imports and
+repository-relative reads found no other reachable missing source/resource.
+The helper imports only the standard library; importing it does not load any
+production definition/vendor file. Those inactive CLI resources are not copied.
+No package directory, workspace file, credential, .env or dump is added.
+
+Each staged file must match its blob in the fixed source commit, in addition to
+SHA256 and frozen-resource checks. The source manifest records every Git blob,
+commit and tree; execution rechecks both hashes from the actual read-only bind.
+The production recovery manifests and private-path validators stay unchanged.
+
+Identity now resolves every repository-local import and symbol in the restore
+module, including function-local imports, exercises the original _component_read
+and _component_record predicates with an owned0600 marker, reads the two explicit
+repository resources, and collects exactly all nine original nodes with fixture
+execution prohibited. Its bounded source-preflight.json is exported on success
+or failure with actual ancestor device/inode/mode/UID/GID observations. Missing
+modules, symbols, resources or Git blob drift block before database fixtures.
+
+`pg9-container --source-preflight-only --legacy-exec` uses the same cached image,
+source/runtime/Qt read-only binds and isolation settings, then stops after this
+identity preflight. It never qualifies native nodes. The full chain repeats the
+preflight before its original Qt/one/nine phases; all phase/container caps remain.
+
+The disposable container's ordinary /tmp tmpfs is owned by namespace UID/GID0
+with1777 sticky mode, nosuid/nodev/noexec. This matches the unchanged private-path
+validator's root-owner contract. All executing processes remain UID/GID1000;
+the dedicated legacy exec tmpfs remains UID/GID1000 and0700. This is only private
+test-container directory metadata; host mounts, users, privileges and production
+paths are unchanged.

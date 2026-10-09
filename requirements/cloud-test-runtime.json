@@ -104,6 +104,7 @@
       "scripts/cloud_dev.py",
       "scripts/ci_native_nodeids.json",
       "scripts/phase9_local_dump_restore.py",
+      "scripts/server_rebuild_reference.py",
       "scripts/staging_restore_binding.py",
       "scripts/ops_backup_daily_diagnostics.py",
       "scripts/ops_same_host_restore_preflight.py",
