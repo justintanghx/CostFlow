@@ -1,0 +1,386 @@
+{
+  "actions_requested": false,
+  "checks": {
+    "AST_files": 10,
+    "imports": 8,
+    "initial_static_check": {
+      "cause": "Checker expected packer as module attribute; it is a function-local import. Checker corrected, no implementation edit.",
+      "exit": 1
+    },
+    "interface_cases": 8,
+    "interface_exit": 0,
+    "ruff": "Reuse unchanged reviewed code/config results; no new lint or broad test rerun.",
+    "source_parity_exit": 0,
+    "static_exit": 0
+  },
+  "conflicts": [],
+  "current_source_QA_still_omits_wrapper_options": true,
+  "execution_authorities_remain_false": true,
+  "full_cloud_chain_qualified": false,
+  "full_product_gate_run": false,
+  "handwritten_code_resolution": false,
+  "historical_blocked_reference_records": "Retained exact reviewed provenance; not current status; V8 README/validation reference original startup.log.",
+  "incoming_source_parity": [
+    {
+      "bytes": 6458,
+      "git_blob_sha1": "7c05a651f847df03d96b43a28aa40e9cbc44c973",
+      "path": ".gitattributes",
+      "sha256": "269261b8d833c8450fd2f555a9b588e0f2ea7701cbb8bef2b5a61b5621c55730"
+    },
+    {
+      "bytes": 4742,
+      "git_blob_sha1": "e59dc8b976a65a4d7a9adba012d9bbaced23b7db",
+      "path": "docs/signing-owner-approval/fixed-producer-ci-rebind-20261009-blocked/README.md",
+      "sha256": "dad570fe05eaa01c077e8a881fd9fde6d3f668a1f30717bbd5bedb7f0ac18814"
+    },
+    {
+      "bytes": 99,
+      "git_blob_sha1": "991f4849d9b60b86ee249d7705240c237227e25f",
+      "path": "docs/signing-owner-approval/fixed-producer-ci-rebind-20261009-blocked/producer-ci-binding.log",
+      "sha256": "8b28a8c8c77db2fb44dad0aa663effd3672bc1197b2376cd6ff12bb10c8a7528"
+    },
+    {
+      "bytes": 4529,
+      "git_blob_sha1": "a07b89dacfd05e2050e98d20b518ce7c8c36eea5",
+      "path": "docs/signing-owner-approval/fixed-producer-ci-rebind-20261009-blocked/producer-ci-binding.xml",
+      "sha256": "5ae1a10f739c5d345af625cdbc89ead04ac69a1091f3273c7188f32d9161e220"
+    },
+    {
+      "bytes": 10598,
+      "git_blob_sha1": "f7b97a92cb9f98268209191023dd499dec3c2277",
+      "path": "docs/signing-owner-approval/fixed-producer-ci-rebind-20261009-blocked/source-audit.json",
+      "sha256": "2ffc09685da0bc3fc39826eab48421a4de1afcf3ecf8535e9bffe277377dbe10"
+    },
+    {
+      "bytes": 6328,
+      "git_blob_sha1": "15210dc9f624827d3dfc208bf8da36258fdb3937",
+      "path": "docs/signing-owner-approval/fixed-producer-ci-rebind-20261009-blocked/startup.log",
+      "sha256": "204c49a6325c3c4471ed3690734459d3a53fd4442749a66c69806844219842f5"
+    },
+    {
+      "bytes": 1681,
+      "git_blob_sha1": "e9e2cf0fd14b1364138865ec4a001d1da0c0834c",
+      "path": "docs/signing-owner-approval/fixed-producer-ci-rebind-20261009-blocked/validation.json",
+      "sha256": "d132e6ffc6ac18da780ec59444f63daef62c01d4544b49737c24b86f6126c727"
+    },
+    {
+      "bytes": 90,
+      "git_blob_sha1": "2b3b3e4ca4ae5b54bb15b87be07717b0530eace0",
+      "path": "docs/signing-owner-approval/fixed-producer-ci-rebind-20261009/.gitattributes",
+      "sha256": "240070faf7dc82206491c4abe1549968cd9e5628460e02c68bd374cc0fe39ce4"
+    },
+    {
+      "bytes": 8376,
+      "git_blob_sha1": "062daf6d296d1cbe359eb8d597c47beefd2d8efa",
+      "path": "docs/signing-owner-approval/fixed-producer-ci-rebind-20261009/README.md",
+      "sha256": "8b60145df9e399de0d0232969fdd982bfc46c28cdec959c6055ed72fec3cdaf6"
+    },
+    {
+      "bytes": 6123,
+      "git_blob_sha1": "558b823451d75834514342b56616cd04f12421ff",
+      "path": "docs/signing-owner-approval/fixed-producer-ci-rebind-20261009/disabled-v8-rebind.patch",
+      "sha256": "ef15a1ae92ef8072ed933340203c52575a243e873d48b9ee48081a6c5537ce9c"
+    },
+    {
+      "bytes": 2220,
+      "git_blob_sha1": "b8ac16ab2c9ca6a823b17baa305482491364f517",
+      "path": "docs/signing-owner-approval/fixed-producer-ci-rebind-20261009/policy.disabled.proposed.json",
+      "sha256": "50a8831a9cd7f67f8fc390109b30b51b81034d93aa2c7bedd7610610d44da5b1"
+    },
+    {
+      "bytes": 99,
+      "git_blob_sha1": "16d16b698387a5338e7f4ebbc4db17c4cc5dc875",
+      "path": "docs/signing-owner-approval/fixed-producer-ci-rebind-20261009/rebind-contract-gate.log",
+      "sha256": "952e2eb2bcc64b50675094495d0c93078c5d96be9627afd26903aa8099cba022"
+    },
+    {
+      "bytes": 7976,
+      "git_blob_sha1": "d7d750a26f7e1dc5b82db538425602f8f807ce40",
+      "path": "docs/signing-owner-approval/fixed-producer-ci-rebind-20261009/rebind-contract-gate.xml",
+      "sha256": "d5edbf37cdcabe9bb2e6b6db8a4fd8ba2118e871d5e184fe0379e675b98b8c61"
+    },
+    {
+      "bytes": 19,
+      "git_blob_sha1": "1f5f344d054fae10f39140fb7199c99321d9190a",
+      "path": "docs/signing-owner-approval/fixed-producer-ci-rebind-20261009/rebind-ruff-gate.log",
+      "sha256": "82b3e6a6c090a57601d22943bd23fca9218d1031dbe5a7b754092f9a156b4f18"
+    },
+    {
+      "bytes": 29623,
+      "git_blob_sha1": "d9626cd53a5229298f46bdbf123fe57379608256",
+      "path": "docs/signing-owner-approval/fixed-producer-ci-rebind-20261009/sourcehash.json",
+      "sha256": "72d8f37b0e2506c518a84ef5c33e7d90da9dd9c0c6fb2b5b3317ff1db818edb0"
+    },
+    {
+      "bytes": 14105,
+      "git_blob_sha1": "969ac2dede23576c032f38152e69424f4c7d68a7",
+      "path": "docs/signing-owner-approval/fixed-producer-ci-rebind-20261009/test_rebind_contract.py",
+      "sha256": "cd30bd216a0fea80e32eb3d5f01f8893624954b2b6dade8a26780b12f8af1563"
+    },
+    {
+      "bytes": 17353,
+      "git_blob_sha1": "08346e638b9500b902d34038f5052c1cfa8dd6e7",
+      "path": "docs/signing-owner-approval/fixed-producer-ci-rebind-20261009/text-source-verification.json",
+      "sha256": "552f00ea1849b0d15fe798355291446c232e6f751e161e93e5c4539c7afe3059"
+    },
+    {
+      "bytes": 3410,
+      "git_blob_sha1": "54b725e55ee4bc8150597ac9366d4192d25c967d",
+      "path": "docs/signing-owner-approval/fixed-producer-ci-rebind-20261009/validation.json",
+      "sha256": "1a8ba66bd7a6f9338fd265b51910f8ba0711368d784eae9e7656c3e4bb5f172c"
+    },
+    {
+      "bytes": 8,
+      "git_blob_sha1": "fa1385d99a319b43c06f5309d1aae9fdd3adea46",
+      "path": "docs/signing-owner-approval/wrapper-checkpoint-20261009/.gitattributes",
+      "sha256": "705fd4d6451a31d36b3df7de96f83f30ac976c9b4a6d1e51671d8e2f33e2d0da"
+    },
+    {
+      "bytes": 8137,
+      "git_blob_sha1": "2a933786e06ff4603fe0be7c37bc17c71656c489",
+      "path": "docs/signing-owner-approval/wrapper-checkpoint-20261009/README.md",
+      "sha256": "8d28dcb4f83eb2b684cfb77d3ea27919a62413b1b06aefcf1bc6730fbcf9902f"
+    },
+    {
+      "bytes": 2049,
+      "git_blob_sha1": "8daee81f8b58ac89541dbc33e53c79c425d9d4df",
+      "path": "docs/signing-owner-approval/wrapper-checkpoint-20261009/atomic-handshake-20261009/README.md",
+      "sha256": "d58476068aff46fa3142e9364fc09b60e6c94a539a8293b6432c63da66796b46"
+    },
+    {
+      "bytes": 975,
+      "git_blob_sha1": "5c99308c54bcb3a4175f8d1d12cb11f611c4a28f",
+      "path": "docs/signing-owner-approval/wrapper-checkpoint-20261009/checkpoint.disabled.json",
+      "sha256": "9b72d455ddce70f496c05373c1a870afb5cd80ab606e801d646d205675984109"
+    },
+    {
+      "bytes": 500,
+      "git_blob_sha1": "6940106cab2049f29ea6d8358197a03483fa0a71",
+      "path": "docs/signing-owner-approval/wrapper-checkpoint-20261009/contract-gate.log",
+      "sha256": "336f5cad0fd44587957466cf65e07476e4d6cd460c2c5e2bec0ca3b5ba8d65ca"
+    },
+    {
+      "bytes": 65586,
+      "git_blob_sha1": "1544457ab7fab9bb3c7e7f0079fea48d4b574703",
+      "path": "docs/signing-owner-approval/wrapper-checkpoint-20261009/contract-gate.xml",
+      "sha256": "d336d37d7fa544f6905826941902afb31135e744e2bae7e3e8f8f9d6109e8ce3"
+    },
+    {
+      "bytes": 129,
+      "git_blob_sha1": "3a02562879c304522c9b4144db0a7962ba809674",
+      "path": "docs/signing-owner-approval/wrapper-checkpoint-20261009/review-repair-20261009/.gitattributes",
+      "sha256": "f5619c1d29fb826f8e9704c0c8fc0aed02b9166dfa5630b50cb983d943d978ec"
+    },
+    {
+      "bytes": 5565,
+      "git_blob_sha1": "f78d0d357b2a4bb92a3bc43ec33731a6365ccf93",
+      "path": "docs/signing-owner-approval/wrapper-checkpoint-20261009/review-repair-20261009/README.md",
+      "sha256": "026c5595459b806314f1283cf6637daf5bcc5de43b2c7584f094baae76b15ace"
+    },
+    {
+      "bytes": 76,
+      "git_blob_sha1": "9e1326cc9c3f7672fefeb48ce9d3d12477f48c23",
+      "path": "docs/signing-owner-approval/wrapper-checkpoint-20261009/review-repair-20261009/ast.log",
+      "sha256": "2fefbd59060c82ae299e9a42d8dbbef466167a2f71dd66288818e5111ab493e2"
+    },
+    {
+      "bytes": 180,
+      "git_blob_sha1": "18338c3dca1ec73a1f6d4e343cc295c3cff1ff32",
+      "path": "docs/signing-owner-approval/wrapper-checkpoint-20261009/review-repair-20261009/focused-gate.log",
+      "sha256": "952607c508629748af3c4b0166e7756bdfea5f2b080b90fa221be906f86e7088"
+    },
+    {
+      "bytes": 21407,
+      "git_blob_sha1": "80f2fd9d0c0a2e25b778fdd6b3988ff6245b76ef",
+      "path": "docs/signing-owner-approval/wrapper-checkpoint-20261009/review-repair-20261009/focused-gate.xml",
+      "sha256": "edfac8c285a09e69ef0a4c4f92d4d0f2fd4ed40bfa3b752ca5f7563a37e0158d"
+    },
+    {
+      "bytes": 43199,
+      "git_blob_sha1": "4581b147e684b2dae3638c9d9788dbeaa21e0b17",
+      "path": "docs/signing-owner-approval/wrapper-checkpoint-20261009/review-repair-20261009/repair.patch",
+      "sha256": "7c4d3c1fc1282a412d00b06290488f3c3e27634de1fbaaddb0e3a3640cebc788"
+    },
+    {
+      "bytes": 19,
+      "git_blob_sha1": "1f5f344d054fae10f39140fb7199c99321d9190a",
+      "path": "docs/signing-owner-approval/wrapper-checkpoint-20261009/review-repair-20261009/ruff.log",
+      "sha256": "82b3e6a6c090a57601d22943bd23fca9218d1031dbe5a7b754092f9a156b4f18"
+    },
+    {
+      "bytes": 3600,
+      "git_blob_sha1": "bd5c3c3e448fbacf9e5d8e887e740d9646e82f42",
+      "path": "docs/signing-owner-approval/wrapper-checkpoint-20261009/review-repair-20261009/sourcehash.json",
+      "sha256": "8014caceaf49cfeedd95d233dff2d00534e7f831aaff483c39d444d9c057e714"
+    },
+    {
+      "bytes": 1260,
+      "git_blob_sha1": "d5ef35b12b50e40a3ed36cbdf59c000b8982538f",
+      "path": "docs/signing-owner-approval/wrapper-checkpoint-20261009/review-repair-20261009/validation.json",
+      "sha256": "a6b04308dbdb99dc318256cd23972dd7bf290bb95d64c6fe458e156a3423e6d4"
+    },
+    {
+      "bytes": 19,
+      "git_blob_sha1": "1f5f344d054fae10f39140fb7199c99321d9190a",
+      "path": "docs/signing-owner-approval/wrapper-checkpoint-20261009/ruff.log",
+      "sha256": "82b3e6a6c090a57601d22943bd23fca9218d1031dbe5a7b754092f9a156b4f18"
+    },
+    {
+      "bytes": 3334,
+      "git_blob_sha1": "fadccabb0f01d96e9d08b2caeaee480d88217517",
+      "path": "docs/signing-owner-approval/wrapper-checkpoint-20261009/source-audit.json",
+      "sha256": "5936c18e4a59468cf1d54c3b224e0911058dc77ba169e85713ba4ef3c76d9080"
+    },
+    {
+      "bytes": 3104,
+      "git_blob_sha1": "109d476dd94808491cb2f0a63eb734f3a603bcdd",
+      "path": "docs/signing-owner-approval/wrapper-checkpoint-20261009/sourcehash.json",
+      "sha256": "cb329912845f4aea7bd468ee916942c3265d9a26fe80eaed71fa11ac5e937131"
+    },
+    {
+      "bytes": 1000,
+      "git_blob_sha1": "edd0ee570ee495d0a694c38460b7e6b927db62bc",
+      "path": "docs/signing-owner-approval/wrapper-checkpoint-20261009/validation.json",
+      "sha256": "8b53dc7a4f2d1dd9703b6d263b341be60acce364c5f000924f9f63d3e1cbf003"
+    },
+    {
+      "bytes": 7920,
+      "git_blob_sha1": "5227a132c73afdc08436f7cae99e57b4ba1e2a55",
+      "path": "scripts/Verify-CostFlowWrapperSignature.ps1",
+      "sha256": "fc99611cb7d93a17a836cb41519eaf9e3ffabe851412d7686210c29c20367828"
+    },
+    {
+      "bytes": 62366,
+      "git_blob_sha1": "8462a3765260a1f81c108e1703b7cc0a04c06b37",
+      "path": "scripts/cloud_velopack_fixture.py",
+      "sha256": "6095ec6f847a2cb712723197ccce23d9ce13131f2b6d8f634efb30b9d5dbf22c"
+    },
+    {
+      "bytes": 36705,
+      "git_blob_sha1": "9721a668600e81e128fef7f7aa6a02931ca665ca",
+      "path": "scripts/cloud_wrapper_checkpoint.py",
+      "sha256": "5c1404079608015f2cbaad329349545ca260da59984be30a4f9c39a1617bc6df"
+    },
+    {
+      "bytes": 40571,
+      "git_blob_sha1": "31f6bdd555ee43f97232d2987dfdca94a69f10ab",
+      "path": "tests/test_cloud_wrapper_checkpoint.py",
+      "sha256": "52915286daf068581a1d41ed13c7f808e1bd9a901625cc6730cd20878a3dac67"
+    }
+  ],
+  "logs": {
+    "interface-gate.log": {
+      "bytes": 98,
+      "sha256": "1f0824b64c1f114930cbe6e3c627b590b6062ba0ee77df832457d1d486d17222"
+    },
+    "interface-gate.xml": {
+      "bytes": 1498,
+      "sha256": "a3bbb8b40734a0b2a434cbb7925d10816181bcaa7bafc11faca3c5b78f2a695e"
+    },
+    "static-check.log": {
+      "bytes": 288,
+      "sha256": "c8fbf0ea305f1ba8d953b560b32f636acf25216462a7d95d462538f547eb9f80"
+    }
+  },
+  "merge_base": "a8e49b8d3d0f79d2ce1b5a0d64c80147a5f747a0",
+  "normal_merge": true,
+  "pending": [
+    "Native Windows rename behavior",
+    "Windows Job inheritance and positive member-zero cleanup",
+    "Locked vpk callback/layout/readback rehearsal",
+    "PowerShell/native signature PE/SIP/leaf/root/RFC3161/revocation and timeouts",
+    "Actual wrapper signing custody/producer",
+    "Full Setup compiler/extractor/build/signature and consumer installation/upgrade/rollback"
+  ],
+  "progress_documents_append_only": [
+    "11\t0\tdocs/CLOUD_DEVELOPMENT.md",
+    "16\t0\tdocs/CLOUD_DEVELOPMENT_HANDOFF.md",
+    "48\t0\tdocs/CLOUD_FULL_PLAN_STATUS.md"
+  ],
+  "real_signing_performed": false,
+  "release_qualified": false,
+  "resolution_pending_review": [],
+  "reuse_boundary": "Original results keep their source bindings; f010 atomic-publication supplement is preserved byte-for-byte. No fresh 39/133/17 or full-suite claim.",
+  "reused_evidence": [
+    {
+      "cases": 39,
+      "commit": "2352652a2508212828f8cc04d5442bcde03649ba",
+      "path": "docs/signing-owner-approval/fixed-producer-ci-rebind-20261009/validation.json"
+    },
+    {
+      "cases": 133,
+      "commit": "d8d522effabb1c1659c435b3b4f2e1e680bb97f9",
+      "path": "docs/signing-owner-approval/wrapper-checkpoint-20261009/review-repair-20261009/validation.json"
+    },
+    {
+      "archive_sha256": "d9723a40dcbd1e9e1feb87339443f3cc3fddfc27848c3aa79aff62285ccac928",
+      "cases": 17,
+      "commit": "f0101e27284fa83256bd9f5ec661ee9bc1f38eed",
+      "library_file_id": "libfile_8b36555b494c8191afebdd52bcc815ff",
+      "version": 0
+    }
+  ],
+  "reviewed_source_parent": "f0101e27284fa83256bd9f5ec661ee9bc1f38eed",
+  "reviewed_source_tree": "7e431987a1d7262101998fdf8d7c05ac140d08d8",
+  "schema": "costflow.disabled_signing_wrapper_integration.v1",
+  "startup": {
+    "doctor": "passed",
+    "exit": 0,
+    "helper_status": "passed",
+    "mode": "verified_existing",
+    "reinstalled": false
+  },
+  "target_code_preserved": [
+    {
+      "bytes": 55103,
+      "git_blob_sha1": "2eefd6f812bb84f79ac757ea9d2b0fa2ab5d6c8a",
+      "path": "scripts/cloud_release_assets.py",
+      "sha256": "76f3f721dc049165fc776290c8736b06d3bc0a8e03f819df4ff774a384a94d4b"
+    },
+    {
+      "bytes": 156396,
+      "git_blob_sha1": "de6c61b59c2f7f9ebd4309d5785c6d62417981dc",
+      "path": "scripts/cloud_windows_acceptance.py",
+      "sha256": "8c62b612dd53e1ac931988b0e37bb0c67e3981707e835b2cd0ee4af1b5046b93"
+    },
+    {
+      "bytes": 19683,
+      "git_blob_sha1": "134701fb176e7cff9895d47d0b9931b315ac7b49",
+      "path": "scripts/encrypted_backup_restore.py",
+      "sha256": "50df3849cbd9ca2e30bc656bd975b445ed627b6b43870afcdf0dee013139f45c"
+    },
+    {
+      "bytes": 244322,
+      "git_blob_sha1": "cff45e3a6269919b6bfed9989bb54cf3cefde25b",
+      "path": "scripts/phase9_local_dump_restore.py",
+      "sha256": "079064ed36b3c3887f380f02ea6a9d80ad4456f42a1fd8c5c1c520de8304795d"
+    },
+    {
+      "bytes": 82008,
+      "git_blob_sha1": "68d46d9b0fefdc660055af953332659d8297ff13",
+      "path": "scripts/release_signing_preflight.py",
+      "sha256": "f352e4f4f63dda613600e2e42083a03267c42c5a258543ca26cbe453f5762c31"
+    },
+    {
+      "bytes": 58950,
+      "git_blob_sha1": "4e1a9e7e4b1e3d3f244dd80b1149cb0cf18e90ef",
+      "path": "tests/test_cloud_release_assets.py",
+      "sha256": "48183e73d7a0b16d67db22c4ec380e6ec515f40c4d73a43ca2a14eef4badcbfa"
+    },
+    {
+      "bytes": 107866,
+      "git_blob_sha1": "3b88cff4e0c1584a5ab3d84d050e87a2042d77bc",
+      "path": "tests/test_cloud_windows_payload_functional.py",
+      "sha256": "8e18c96a7159d1a9a13f3ebe0e5042f587faec962af68f5ca05880f6a340d006"
+    },
+    {
+      "bytes": 20196,
+      "git_blob_sha1": "abb873925b74d2d6cff8e277ff5cf4ae7d7f3a0c",
+      "path": "tests/test_encrypted_backup_restore.py",
+      "sha256": "1969bfe61e82f97926306b7b389df166ef84ea906867bb922c3a5a95866bbfaf"
+    }
+  ],
+  "target_parent": "d92906d506222f604241cfb806a68e2b34af891c",
+  "target_tree": "606e6ae280b58e873e931025038f3665b20fc269",
+  "workflow_main_tags_credentials_permissions_changes": false
+}

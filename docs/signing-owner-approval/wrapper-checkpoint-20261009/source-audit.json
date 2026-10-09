@@ -1,0 +1,83 @@
+{
+  "repository": "https://github.com/velopack/velopack",
+  "commit": "f2edcbcafb81da5b3c884aaea330e225ad91d8b6",
+  "tree": "f9058689705070dfe3c2c57e5bbad3c35f49ef35",
+  "project_lock": "scripts/cloud_velopack_tool_lock.json",
+  "project_lock_sha256": "c312511cefc053d2499ba2eddfdc914532b6cda7077b985debe4f98901838dec",
+  "files": [
+    {
+      "path": "src/vpk/Velopack.Packaging/PackageBuilder.cs",
+      "bytes": 18044,
+      "sha256": "d6dbd79c808f4f2b17958fb11a1452e9e666d2d2bac413b7539c685209fc53fe",
+      "blob": "74f3f5478a50c8b69e27842ca3105d7429d0d2bb"
+    },
+    {
+      "path": "src/vpk/Velopack.Packaging.Windows/Commands/WindowsPackCommandRunner.cs",
+      "bytes": 15991,
+      "sha256": "330196538d2df14652ca59ba5d256d662a286496f4080a5a4f49f5320cecae31",
+      "blob": "c1602206252a41c7cff5ea453b0bf215b614af78"
+    },
+    {
+      "path": "src/vpk/Velopack.Packaging.Windows/CodeSign.cs",
+      "bytes": 6912,
+      "sha256": "2b984ebf7b05b511478eda5b008013a7d28a312b87e5a54346316e7dc41461dc",
+      "blob": "1ab628a25b9999beb8ff983adb44f30888419981"
+    },
+    {
+      "path": "src/vpk/Velopack.Vpk/Commands/Packaging/WindowsPackCommand.cs",
+      "bytes": 6354,
+      "sha256": "04bdc0ab959bb46c22031a4aa1d55ba7c0bc67b6744a3989be9a7e8655f46895",
+      "blob": "1d56781f39e854629d4e25b2265c610bd16f9e40"
+    },
+    {
+      "path": "src/vpk/Velopack.Packaging.Windows/SetupBundle.cs",
+      "bytes": 10965,
+      "sha256": "aa1beb6a74c11c25e28201b22610c71683c59a1aae101e6ced7a5425ba70c404",
+      "blob": "e141c1ac34056f4ce7f6d189857830715735f69a"
+    },
+    {
+      "path": "src/vpk/Velopack.Packaging/ReleaseEntryHelper.cs",
+      "bytes": 9107,
+      "sha256": "45e9071f936ca079343bfc8552c43a9fa9681a66a2b0bd5e4487ee2c8de0d8d9",
+      "blob": "2b27ee82fa8c2e62469cdb7e3a352b6a0e56c66c"
+    },
+    {
+      "path": "src/vpk/Velopack.Core/BuildAssets.cs",
+      "bytes": 2671,
+      "sha256": "90c8613742bff0c3a21b99972bb81ddffea3fc3f4fbf364f99207ff8cafbe1d5",
+      "blob": "07a7bd67a0f5aa8bf8e9048bf7d04cc04996c77a"
+    },
+    {
+      "path": "src/lib-csharp/Util/TempUtil.cs",
+      "bytes": 3381,
+      "sha256": "c1cbfba6c29a4c15daf3f39a1648086f04c9bf82174161ee800c69ebeb17a109",
+      "blob": "a21441bcc70c53c3ae11aff8d8ab06efec8c2ce4"
+    }
+  ],
+  "observed_order": [
+    "preprocess copies signed payload and generates stub",
+    "CodeSign applies SignExclude and synchronous single-file signTemplate",
+    "portable and full consume modified preprocessed tree",
+    "Setup embeds full then invokes same signTemplate",
+    "optional delta consumes full",
+    "await portable and Setup",
+    "move assets and regenerate package checksums/feed"
+  ],
+  "binary_reproducibility_proved": false,
+  "native_vpk_executed": false,
+  "actual_signing_performed": false,
+  "startup": {
+    "mode": "verified_existing",
+    "as_found": "dedicated_paths_present",
+    "helper_status": "passed",
+    "doctor_success": true,
+    "exit_code": 0,
+    "checkout": "/workspace/CostFlow-Recovery-task-95fda64d",
+    "commit": "95fda64de9e06ddd31be23edcf09319dee42740a",
+    "tree": "b95947a2c40e6131159b4c882e0fb7982ac72009",
+    "helper_sha256": "b824b9f5a67e688dff2fce663e396f250dddeb7c3c1ea67916583f10bc5b5b1d",
+    "python": "3.13.7",
+    "active_locked_requirements": 113,
+    "platform_install_behavior": "unverified"
+  }
+}

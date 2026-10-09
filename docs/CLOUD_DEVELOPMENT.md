@@ -849,6 +849,17 @@ verified V7 runtime/authority/context contracts, including original producer
 request, per-run approval, native key cleanup and public Root cleanup; they do
 not replace authentication of the actual future run/artifact/receipt bytes.
 
+The October 9 integration also retains the independently reviewed, default-disabled
+[V8 and wrapper preparation](CLOUD_FULL_PLAN_STATUS.md#disabled-signing-wrapper-integration-20261009).
+`pack_verified_payload` adds optional `wrapper_checkpoint` and
+`wrapper_checkpoint_sha256` arguments; omitted arguments preserve this QA entry's
+unsigned wrappers and qualification flags. This entry does not forward either
+option or activate a contract. The prepared import path binds current invocation,
+atomic exclusive JSON publication, owned descendants and shared deadlines.
+Windows rename/Job/vpk/native signature behavior still needs native rehearsal;
+actual wrapper signing and the Full Setup build/signature/consumer chain remain
+unimplemented or unqualified and unactivated. An EXE rebind is not a complete chain.
+
 Operational blockers remain exact isolated gateway/auth/PG/worker ownership,
 initialized normal synthetic business-schema/auth/session/API/worker readiness,
 Windows-local loopback transport, existing TLS trust/key custody, no-charge

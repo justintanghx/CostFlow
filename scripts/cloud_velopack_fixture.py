@@ -75,6 +75,7 @@ FAILURE_CODES = {
     'PAYLOAD_PACK_RUNTIME',
     'PAYLOAD_PACK_TOOL_DRIFT',
     'PAYLOAD_PACK_VERSION',
+    'PAYLOAD_PACK_WRAPPER_PLAN',
     'FEED_ASSETS_REQUIRED',
     'FEED_ASSET_OBJECT_REQUIRED',
     'FEED_DUPLICATE_IDENTITIES',
@@ -514,22 +515,34 @@ def child_environment(environ) -> dict:
 
 
 def command(args: list[str], cwd: Path, env: dict, logs: Path, label: str,
-            diagnostics: dict | None = None, *, timeout_seconds: int = 120) -> str:
+            diagnostics: dict | None = None, *, timeout_seconds: int = 120,
+            wrapper_context: dict | None = None) -> str:
     log = logs / (label + ".txt")
     with log.open("xb") as stream:
         try:
-            completed = subprocess.run(args, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=stream,
-                stderr=subprocess.STDOUT, timeout=timeout_seconds, check=False)
+            if wrapper_context is None:
+                completed = subprocess.run(args, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=stream,
+                    stderr=subprocess.STDOUT, timeout=timeout_seconds, check=False)
+                code = completed.returncode
+            else:
+                from scripts.cloud_wrapper_checkpoint import owned_command
+                cleanup = {}
+                try:
+                    code = owned_command(args, cwd, env, stream, timeout_seconds,
+                                         wrapper_context, cleanup)
+                finally:
+                    if diagnostics is not None:
+                        diagnostics["owned_process_cleanup"] = cleanup
         except subprocess.TimeoutExpired:
             if diagnostics is not None:
                 diagnostics.setdefault("commands", {})[label] = {"exit_code": None, "timed_out": True,
                     "timeout_seconds": timeout_seconds}
             raise
     if diagnostics is not None:
-        diagnostics.setdefault("commands", {})[label] = {"exit_code": completed.returncode,
+        diagnostics.setdefault("commands", {})[label] = {"exit_code": code,
                                                          "log_bytes": log.stat().st_size}
     signing._require(log.stat().st_size <= 1048576, "Tool command log cap exceeded", "FIXTURE_COMMAND_LOG_CAP")
-    signing._require(completed.returncode == 0, "Tool command failed", "FIXTURE_COMMAND_EXIT_REJECTED")
+    signing._require(code == 0, "Tool command failed", "FIXTURE_COMMAND_EXIT_REJECTED")
     return log.read_text(encoding="utf-8", errors="replace")
 
 
@@ -701,7 +714,9 @@ def validate_fixture_assets(payload: Path, full: Path, portable: Path, setup: Pa
 
 
 def pack_verified_payload(payload: Path, version: str, output: Path,
-                          expected_inventory: list[dict], *, deadline: float | None = None) -> dict:
+                          expected_inventory: list[dict], *, deadline: float | None = None,
+                          wrapper_checkpoint: Path | None = None,
+                          wrapper_checkpoint_sha256: str | None = None) -> dict:
     """One ephemeral pack of already verified bytes; no build, signing or installation.
 
     The caller authenticates the signing manifest and its complete inventory.
@@ -739,6 +754,13 @@ def pack_verified_payload(payload: Path, version: str, output: Path,
                      "Complete signed payload inventory required", "PAYLOAD_PACK_INVENTORY")
     signing._require((payload / "_internal/_baked_version.txt").read_text().strip() == version,
                      "Actual baked version differs", "PAYLOAD_PACK_BAKED_VERSION")
+    wrapper = None
+    signing._require((wrapper_checkpoint is None) == (wrapper_checkpoint_sha256 is None),
+                     "Exact optional wrapper plan and SHA required", "PAYLOAD_PACK_WRAPPER_PLAN")
+    if wrapper_checkpoint is not None:
+        from scripts import cloud_wrapper_checkpoint as checkpoint
+        wrapper = checkpoint.prepare(wrapper_checkpoint, wrapper_checkpoint_sha256,
+                                     payload, version, before, output)
     lock = json.loads((ROOT / LOCK_NAME).read_text())
     validate_lock(lock)
     dotnet = shutil.which("dotnet.exe")
@@ -748,6 +770,10 @@ def pack_verified_payload(payload: Path, version: str, output: Path,
     logs.mkdir()
     packages.mkdir()
     env = child_environment(os.environ)
+    wrapper_args = []
+    if wrapper is not None:
+        wrapper_args, wrapper_env = checkpoint.attach(wrapper)
+        env.update(wrapper_env)
     runtimes = command([dotnet, "--list-runtimes"], output, env, logs, "runtimes", timeout_seconds=remaining(30))
     signing._require(any(row.startswith("Microsoft.NETCore.App 8.0.") for row in runtimes.splitlines()),
                      "Preinstalled .NET 8 required", "PAYLOAD_PACK_RUNTIME")
@@ -758,8 +784,9 @@ def pack_verified_payload(payload: Path, version: str, output: Path,
     command([dotnet, str(tool), "pack", "--packId", "CostFlow", "--packVersion", version,
              "--packDir", str(payload), "--mainExe", "CostFlow.exe", "--runtime", "win-x64",
              "--outputDir", str(packages), "--packTitle", "CostFlow",
-             "--packAuthors", "CostFlow Internal", "--skipVeloAppCheck", "--noDefaultExclude"],
-            output, env, logs, "pack", diagnostics, timeout_seconds=remaining(240))
+             "--packAuthors", "CostFlow Internal", "--skipVeloAppCheck", "--noDefaultExclude", *wrapper_args],
+            output, env, logs, "pack", diagnostics, timeout_seconds=remaining(240),
+            **({"wrapper_context": wrapper} if wrapper is not None else {}))
     signing._require(signing.inventory_rows(payload) == before,
                      "Packing changed signed payload", "PAYLOAD_PACK_MUTATED_INPUT")
     package_inventory = signing.inventory_rows(packages)
@@ -794,10 +821,13 @@ def pack_verified_payload(payload: Path, version: str, output: Path,
                      and signing._sha256(archive) == lock["package"]["sha256"],
                      "Pack readback changed", "PAYLOAD_PACK_READBACK_DRIFT")
     remaining(1)
+    wrapper_readback = checkpoint.finish(wrapper, packages) if wrapper is not None else None
+    remaining(1)
     return {"version": version, "pack_calls": 1, "patch_calls": 0,
             "packages": package_inventory, "readback": readback, "feed_sha256": signing._sha256(feed_path),
             "installer_executed": False, "generated_setup_signing_qualified": False,
-            "release_qualified": False, "trust_store_changed": False, "private_key_used": False}
+            "release_qualified": False, "trust_store_changed": False, "private_key_used": False,
+            **({"wrapper_import": wrapper_readback} if wrapper_readback is not None else {})}
 
 
 def host_context(environ, implementation: dict) -> dict:

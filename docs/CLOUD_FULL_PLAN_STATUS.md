@@ -83,6 +83,54 @@ full component coverage, PostgreSQL semantic restore/migrations/oracles and
 cleanup remain **unaccepted**. No real backup/provider access, restore, Actions,
 production call, permission change or operating-ledger change was performed.
 
+<a id="disabled-signing-wrapper-integration-20261009"></a>
+
+## Reviewed disabled Signing V8 and wrapper preparation — 2026-10-09
+
+The integration starts at `d92906d506222f604241cfb806a68e2b34af891c`, tree
+`606e6ae280b58e873e931025038f3665b20fc269`, and ordinarily merges reviewed
+source `f0101e27284fa83256bd9f5ec661ee9bc1f38eed`, tree
+`7e431987a1d7262101998fdf8d7c05ac140d08d8`. Their common ancestor is
+`a8e49b8d3d0f79d2ce1b5a0d64c80147a5f747a0`. The complete incoming difference
+is confined to signing preparation/source evidence, wrapper code/tests and their
+LF pins. No obsolete total-progress document is imported. The earlier blocked
+reference records remain dated provenance for the V8 package, not current status.
+
+The ordinary merge has **no conflicts or handwritten code resolution**. Current
+Windows source/intake/receipt adapters, the controller/application source alias,
+encrypted backup intake and restore-plan adapters retain their exact target bytes.
+The reviewed wrapper and V8 preparation retain their exact source bytes.
+The fixed native EXE signing target and existing producer/CI/history gates remain;
+all V8 execution authorizations and wrapper enabled/import/signing/promotion
+switches stay false. Unresolved producer installation/tag/CI/authority pins remain
+pending, never inferred from a preparation commit.
+
+The [V8 rebind](signing-owner-approval/fixed-producer-ci-rebind-20261009/README.md)
+and [wrapper checkpoint](signing-owner-approval/wrapper-checkpoint-20261009/README.md)
+are offline preparation. Wrapper code includes current-invocation acceptance,
+owned process/deadline handling and atomic no-overwrite JSON publication. It
+imports independently bound signed public artifacts only after native validation;
+it implements no signer or credential custody. The current-source Windows QA
+entry still omits wrapper opt-in arguments and emits unsigned-wrapper metadata.
+
+Existing 39-case V8 and 133-case wrapper/packer evidence retain their original
+source identities; the 17-case atomic-publication result supplements the reviewed
+f0101e27 endpoint. Integration preserves that endpoint's bytes and reuses these
+bounded results without claiming a new full-suite pass. Integration adds
+only eight selected current-source/packing interface checks plus AST/import/API
+compatibility and source parity checks. Their scope and hashes are recorded in
+[integration validation](signing-owner-approval/wrapper-checkpoint-20261009/integration-20261009/validation.json).
+The historical Staging S/K/run37961551103 qualification remains unchanged.
+
+**Complete signing and cloud delivery remain unaccepted.** Actual Windows atomic
+rename, Job Object inheritance/member-zero cleanup, locked vpk callback boundaries
+and PowerShell/native PE/SIP/leaf/root/RFC3161/revocation/timeouts still require
+explicitly authorized native rehearsal. Actual wrapper signature production,
+Full Setup compiler/extractor/build/signature chain and consumer installation/
+upgrade/rollback remain unimplemented or untested and unactivated. No Actions,
+signing, trust mutation, main/tag/permission change or production operation is
+performed by this integration. Product/domain code and generated docs are unchanged.
+
 <a id="latest-qualification-native-ten-service-synthetic-chain"></a>
 
 ## Retained qualification: native ten-service synthetic chain — 2026-10-06

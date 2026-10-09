@@ -1,0 +1,1 @@
+{"AST_files": 10, "imports": 8, "pack_default_and_opt_in_signatures": "passed", "QA_calls_default_without_opt_in": true, "native_result_helper_signature": "passed", "disabled_switches": "passed", "producer_installation_pin": "still_pending", "CI_sha256": "unchanged", "execution": false}

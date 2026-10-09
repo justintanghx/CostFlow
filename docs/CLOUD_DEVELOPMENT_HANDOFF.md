@@ -84,6 +84,22 @@ Library `libfile_83de5778a23c8191a96047545dcd572b` version0 保存审查证据�
 迁移/oracle/cleanup **仍未验收**；本次不访问真实备份、生产或 provider，不激活恢复、
 不执行 Actions，不修改原运维权限、命令或台账。
 
+## 禁用签名合同与 wrapper 检查点整合：2026-10-09
+
+在预期整合 HEAD `d92906d506222f604241cfb806a68e2b34af891c` 上普通合并已审查
+`f0101e27284fa83256bd9f5ec661ee9bc1f38eed`；共同祖先为 `a8e49b8d…`。
+无冲突、无手写代码解决；保留 Windows 当前来源/回执和 controller/application alias、
+加密备份接入/恢复计划的原字节，未用旧进度文档覆盖已有 Staging 或恢复记录。
+新增 V8 禁用重绑定、wrapper 调用/进程/截止时间及原子发布准备，原历史来源证据封存。
+39/133/17 项通过证据随不变源码复用；仅补充八项交叉接口及静态兼容核对。
+具体范围、回执和待项见[当前禁用准备状态](CLOUD_FULL_PLAN_STATUS.md#disabled-signing-wrapper-integration-20261009)。
+
+所有合同、导入、签名和 promotion 执行授权仍为 false，未知固定安装/tag/真实 CI
+与 authority pins 仍 pending。当前 Windows QA 调用仍未接入 wrapper opt-in，不能把
+EXE 合同重绑或 wrapper import 准备标成完整签名通过。Windows rename/Job/vpk 和
+原生签名仍待实测；真正的 wrapper 签名及 Full Setup 签名/build/消费者链仍待实现或实测。
+本整合不触发 Actions，不启用合同，不改变 main、tags、权限、凭据或生产。
+
 ## AI 与固定 PG 镜像输入入口：2026-10-09
 
 独立准备选项 `cloud_dev.py verify-components --mode ai-inputs` 默认 plan-only，

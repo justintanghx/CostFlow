@@ -1,0 +1,43 @@
+{
+  "status": "partial_delivery_with_original_blocker",
+  "source_audit": "passed",
+  "evidence_validation_exit_code": 0,
+  "startup_exit_code": 0,
+  "producer_contract_tests": {
+    "command": "PYTHONDONTWRITEBYTECODE=1 QT_QPA_PLATFORM=offscreen /workspace/CostFlow-Recovery-venv-95fda64d/bin/python -B -m pytest -q -p no:cacheprovider tests/test_generic_producer_ci_binding.py --junitxml=/workspace/costflow-signing-v8-input/producer-ci-binding.xml",
+    "checkout": "/workspace/CostFlow-producer-v7-reference",
+    "commit": "7e628f5a8d036beeee997f8f3596d487ddab11ec",
+    "tree": "fecfd6b37488d2ca11f9b782c9ab9e61fd7fb1d9",
+    "exit_code": 0,
+    "passed": 30,
+    "errors": 0,
+    "failed": 0,
+    "skipped": 0,
+    "seconds": 0.84,
+    "scope": "existing inert producer CI metadata contracts; no next Signing contract"
+  },
+  "next_signing_contract_tests": "not_run_reference_unavailable",
+  "full_product_gate": "not_run_no_product_changes_offline_preparation_scope",
+  "files": {
+    "README.md": {
+      "bytes": 4742,
+      "sha256": "dad570fe05eaa01c077e8a881fd9fde6d3f668a1f30717bbd5bedb7f0ac18814"
+    },
+    "producer-ci-binding.log": {
+      "bytes": 99,
+      "sha256": "8b28a8c8c77db2fb44dad0aa663effd3672bc1197b2376cd6ff12bb10c8a7528"
+    },
+    "producer-ci-binding.xml": {
+      "bytes": 4529,
+      "sha256": "5ae1a10f739c5d345af625cdbc89ead04ac69a1091f3273c7188f32d9161e220"
+    },
+    "source-audit.json": {
+      "bytes": 10598,
+      "sha256": "2ffc09685da0bc3fc39826eab48421a4de1afcf3ecf8535e9bffe277377dbe10"
+    },
+    "startup.log": {
+      "bytes": 6328,
+      "sha256": "204c49a6325c3c4471ed3690734459d3a53fd4442749a66c69806844219842f5"
+    }
+  }
+}

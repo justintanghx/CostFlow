@@ -1,0 +1,429 @@
+{
+  "library_file_id": "libfile_7bf9c8a9be4c8191981833c45e44cd25",
+  "version": 0,
+  "bytes": 710990,
+  "sha256": "68b42a2c7aaf5257b0b830bce76b01fc1381a59c19f72d698ef607ddcfe9c780",
+  "lines": 9996,
+  "pages": 10,
+  "read_line_windows_contiguous": true,
+  "pagination_line_boundaries_restored_full_hash_matches": true,
+  "source_commit": "4c39068ff2e5691da20cebba5f959406b87b088d",
+  "tree": "d0fefbe9fdc7e544ed0f506cb06a5b475e2f1f72",
+  "tree_evidence_class": "Git tree reconstructed from official tar full file bytes and executable bits; not a direct GitHub Git object API response",
+  "source_tree_not_independently_reconstructed_from_all_bytes": true,
+  "verified_text_files": [
+    {
+      "path": ".gitattributes",
+      "bytes": 1878,
+      "sha256": "de6354c1fe02f8956a6e87cb20b0e16c886fecf157553162b5c793704a71706e",
+      "git_blob_sha1": "0cddb248d73c0f2c1b94761385b854297b0ef59f",
+      "git_mode": "100644",
+      "transferable": true,
+      "encoding": "utf-8",
+      "content_format": "ordered_text_lines_with_original_line_endings"
+    },
+    {
+      "path": ".github/workflows/.gitattributes",
+      "bytes": 105,
+      "sha256": "f064ff1e3b1dd7942c164d1aa15dac77a3e90a5c9b207c8fcaa54bd4173b017c",
+      "git_blob_sha1": "2abd9a4f4c2e73a720710255e58f3efa3d956df3",
+      "git_mode": "100644",
+      "transferable": true,
+      "encoding": "utf-8",
+      "content_format": "ordered_text_lines_with_original_line_endings"
+    },
+    {
+      "path": ".github/workflows/cloud-signing-fixed.yml",
+      "bytes": 15720,
+      "sha256": "50b344fa89937b3cbfe4f4eb4ab405b02899e263df3744dfead48d0195b3117b",
+      "git_blob_sha1": "ed81fcf56b97dde65b7ad7d0240defb2d18f1b81",
+      "git_mode": "100644",
+      "transferable": true,
+      "encoding": "utf-8",
+      "content_format": "ordered_text_lines_with_original_line_endings"
+    },
+    {
+      "path": ".github/workflows/cloud-signing-prepared.yml",
+      "bytes": 14615,
+      "sha256": "901d7ca7314fa10ce928334385767e505d24105b12f7664039f30311b281d5bd",
+      "git_blob_sha1": "46447918a6638d73682302d67a47ff9c1c42f246",
+      "git_mode": "100644",
+      "transferable": true,
+      "encoding": "utf-8",
+      "content_format": "ordered_text_lines_with_original_line_endings"
+    },
+    {
+      "path": "README.md",
+      "bytes": 321,
+      "sha256": "b3021ddb902bc886954f538bf76cede65052294feacda3e4b35000fae9c4db9e",
+      "git_blob_sha1": "5aeac0369b33c76cf88defe292ca9b7d972dc886",
+      "git_mode": "100644",
+      "transferable": true,
+      "encoding": "utf-8",
+      "content_format": "ordered_text_lines_with_original_line_endings"
+    },
+    {
+      "path": "costflow/__init__.py",
+      "bytes": 237,
+      "sha256": "93b7979db1cd3be54d4baa90b8329454cc40c85fd6da77c349cf73dea98331a7",
+      "git_blob_sha1": "20ffe5ac9eaeea670bf0ab8d263752b246911bff",
+      "git_mode": "100644",
+      "transferable": true,
+      "encoding": "utf-8",
+      "content_format": "ordered_text_lines_with_original_line_endings"
+    },
+    {
+      "path": "costflow/services/__init__.py",
+      "bytes": 1,
+      "sha256": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b",
+      "git_blob_sha1": "8b137891791fe96927ad78e64b0aad7bded08bdc",
+      "git_mode": "100644",
+      "transferable": true,
+      "encoding": "utf-8",
+      "content_format": "ordered_text_lines_with_original_line_endings"
+    },
+    {
+      "path": "costflow/services/package_content.py",
+      "bytes": 6311,
+      "sha256": "c0a3659ad7f5a9c1211dca860d54a747587bfedb0467b067b975390c4d53775a",
+      "git_blob_sha1": "4d4df37f62cb97e28777ef3824a65cb6d8195f82",
+      "git_mode": "100644",
+      "transferable": true,
+      "encoding": "utf-8",
+      "content_format": "ordered_text_lines_with_original_line_endings"
+    },
+    {
+      "path": "scripts/.gitattributes",
+      "bytes": 805,
+      "sha256": "5158f5bc85322f5cc8e0592f3a8d676533a6b02f13b6f45d6a47123b8a51537b",
+      "git_blob_sha1": "434511d591bdfa44b2ad59facca24cc8688b40ad",
+      "git_mode": "100644",
+      "transferable": true,
+      "encoding": "utf-8",
+      "content_format": "ordered_text_lines_with_original_line_endings"
+    },
+    {
+      "path": "scripts/CostFlowCurrentUserRoot.cs",
+      "bytes": 8042,
+      "sha256": "afcab80085ebffbaf316b05becb7179072ab761c59737a5af03d19fce050b0c9",
+      "git_blob_sha1": "9fa8f8426cfc9d2af1b471ca41e5efaf9902c972",
+      "git_mode": "100644",
+      "transferable": true,
+      "encoding": "utf-8",
+      "content_format": "ordered_text_lines_with_original_line_endings"
+    },
+    {
+      "path": "scripts/CostFlowPublicRootConfirmation.cs",
+      "bytes": 11174,
+      "sha256": "a944fdd21bfa27a11e6c47655e150041812ad218ee7a60c0393c56b06a455c63",
+      "git_blob_sha1": "d1acd3d5681c6659b2a02dba1d1e2e7638588d13",
+      "git_mode": "100644",
+      "transferable": true,
+      "encoding": "utf-8",
+      "content_format": "ordered_text_lines_with_original_line_endings"
+    },
+    {
+      "path": "scripts/CostFlowPublicRootObserver.cs",
+      "bytes": 5908,
+      "sha256": "aa2f6547253a2c77e0497b4fe18818302fc7c3a434e2221810ccd1ab5bc10f2b",
+      "git_blob_sha1": "143a84d4a7fb55be10eee824f3c45afce41485dd",
+      "git_mode": "100644",
+      "transferable": true,
+      "encoding": "utf-8",
+      "content_format": "ordered_text_lines_with_original_line_endings"
+    },
+    {
+      "path": "scripts/Get-CostFlowFixedSigningMetadata.ps1",
+      "bytes": 20870,
+      "sha256": "8cb2f8c5fc72c568c57fe19765cb234635180c6549906eaef5aae789055e5f56",
+      "git_blob_sha1": "b0d55e2535118d121999c6d3a60d0abf7e8aec13",
+      "git_mode": "100644",
+      "transferable": true,
+      "encoding": "utf-8",
+      "content_format": "ordered_text_lines_with_original_line_endings"
+    },
+    {
+      "path": "scripts/cloud_fixed_signing.py",
+      "bytes": 15597,
+      "sha256": "72233b9a4f7111a9c153f0a6333fa86167100acc432fbf37f53ed56ce667f7ed",
+      "git_blob_sha1": "5631b222d7a717178aa8ec104aa420f339fa0c0a",
+      "git_mode": "100644",
+      "transferable": true,
+      "encoding": "utf-8",
+      "content_format": "ordered_text_lines_with_original_line_endings"
+    },
+    {
+      "path": "scripts/cloud_fixed_signing_authority.json",
+      "bytes": 4079,
+      "sha256": "b43350ad81368e3354f035bca8b6b91fda5e5a3614377e9531e72161dbcb44fe",
+      "git_blob_sha1": "9b3ba01adb2284e3448e59a0e153175acb5798e2",
+      "git_mode": "100644",
+      "transferable": true,
+      "encoding": "utf-8",
+      "content_format": "ordered_text_lines_with_original_line_endings"
+    },
+    {
+      "path": "scripts/cloud_fixed_signing_core_readiness.json",
+      "bytes": 661,
+      "sha256": "fe1ab7c9905928dcf750ac62689eecab2823f350a0453356e0c988d8caa2ba7f",
+      "git_blob_sha1": "134b812ddb9edd7b70acee26cd9235b934c37944",
+      "git_mode": "100644",
+      "transferable": true,
+      "encoding": "utf-8",
+      "content_format": "ordered_text_lines_with_original_line_endings"
+    },
+    {
+      "path": "scripts/cloud_fixed_signing_policy.json",
+      "bytes": 2251,
+      "sha256": "62d3ea81297af8b82b66e4b5c08c96b7652c030659efc3446178589425e1bbea",
+      "git_blob_sha1": "7ffb37bdf7433a948fafa4a5c2fe01bebf422f0f",
+      "git_mode": "100644",
+      "transferable": true,
+      "encoding": "utf-8",
+      "content_format": "ordered_text_lines_with_original_line_endings"
+    },
+    {
+      "path": "scripts/cloud_fixed_signing_runtime.py",
+      "bytes": 40005,
+      "sha256": "bc186d90cd0e58c883a3a9572b361f7de729008a6449148dd8a2acd07af409f4",
+      "git_blob_sha1": "9feeb6aacdb18e5fa8682f9b2d8622292736527e",
+      "git_mode": "100644",
+      "transferable": true,
+      "encoding": "utf-8",
+      "content_format": "ordered_text_lines_with_original_line_endings"
+    },
+    {
+      "path": "scripts/cloud_signing_approval.json",
+      "bytes": 3972,
+      "sha256": "d0fe12ad1c841b371d697b9362909ebf9441afd3c0eda401718218a5a036e07a",
+      "git_blob_sha1": "cefbd537f54756df9fe89af3978fe2990b28209c",
+      "git_mode": "100644",
+      "transferable": true,
+      "encoding": "utf-8",
+      "content_format": "ordered_text_lines_with_original_line_endings"
+    },
+    {
+      "path": "scripts/cloud_signing_policy.json",
+      "bytes": 1755,
+      "sha256": "1565367b851c7aa7e2f889d8b31643d3dad70eada6ddc178ae4efd5cd4549d75",
+      "git_blob_sha1": "af9c427f8e8ddc4275425a9f1ee1814b461d7e97",
+      "git_mode": "100644",
+      "transferable": true,
+      "encoding": "utf-8",
+      "content_format": "ordered_text_lines_with_original_line_endings"
+    },
+    {
+      "path": "scripts/cloud_signing_trust.py",
+      "bytes": 5934,
+      "sha256": "2a6dee4692ef166b00ff98675ebf09aa7ffc2db41210b6d60de05856aaede343",
+      "git_blob_sha1": "0395645762a3a9c86946853b505bd267e782489c",
+      "git_mode": "100644",
+      "transferable": true,
+      "encoding": "utf-8",
+      "content_format": "ordered_text_lines_with_original_line_endings"
+    },
+    {
+      "path": "scripts/cloud_windows_signature.py",
+      "bytes": 22572,
+      "sha256": "933ba518a547404c1bc2bf2f59d06bf836475b2f9d0fe611c62116ea33e63786",
+      "git_blob_sha1": "57723a2947340aa40d61199a2dacc99155aad30a",
+      "git_mode": "100644",
+      "transferable": true,
+      "encoding": "utf-8",
+      "content_format": "ordered_text_lines_with_original_line_endings"
+    },
+    {
+      "path": "scripts/fixed_signing_runtime/Invoke-BoundedPublicRootRehearsal.ps1",
+      "bytes": 21298,
+      "sha256": "b70f0eb6771817e88a59b769a7ae33afd7067ab847587d643e24825b78b14282",
+      "git_blob_sha1": "de8ba20210e810ee6516a1b72df27a7e6b4ad64b",
+      "git_mode": "100644",
+      "transferable": true,
+      "encoding": "utf-8",
+      "content_format": "ordered_text_lines_with_original_line_endings"
+    },
+    {
+      "path": "scripts/fixed_signing_runtime/Invoke-CostFlowCurrentUserRoot.ps1",
+      "bytes": 15048,
+      "sha256": "8da2bf80fe73954d76f6ee09bb92a11329bbb4efd66ec7fa2d9986d6319b45e0",
+      "git_blob_sha1": "318b6ab0514f3bcbaeb4e487c60796f273004e36",
+      "git_mode": "100644",
+      "transferable": true,
+      "encoding": "utf-8",
+      "content_format": "ordered_text_lines_with_original_line_endings"
+    },
+    {
+      "path": "scripts/fixed_signing_runtime/Invoke-PreparedSigning.ps1",
+      "bytes": 50145,
+      "sha256": "947d707f09b1fecc6a45c94d3cdb716a1e5da26c93137efc1e265cd731bff0d2",
+      "git_blob_sha1": "033dcd43f21020d4c42620985a94d3d50334f70e",
+      "git_mode": "100644",
+      "transferable": true,
+      "encoding": "utf-8",
+      "content_format": "ordered_text_lines_with_original_line_endings"
+    },
+    {
+      "path": "scripts/fixed_signing_runtime/Observe-PublicRootDialog.ps1",
+      "bytes": 17967,
+      "sha256": "0af7df9958beb55124e8b0df2e62f29cc92e5c4388889d441f3d128e2a5adfb4",
+      "git_blob_sha1": "7afdebfb6803d9dfdbe4c10698a301f5709d8564",
+      "git_mode": "100644",
+      "transferable": true,
+      "encoding": "utf-8",
+      "content_format": "ordered_text_lines_with_original_line_endings"
+    },
+    {
+      "path": "scripts/fixed_signing_runtime/PublicRootConfirmation.ps1",
+      "bytes": 10158,
+      "sha256": "ad9986e0af4473a4fc11aca3138e25ec56cae7f1f0148ae88d62864d122a2ac0",
+      "git_blob_sha1": "a624155a263b955e0a764e62d30f36bef4ae2eeb",
+      "git_mode": "100644",
+      "transferable": true,
+      "encoding": "utf-8",
+      "content_format": "ordered_text_lines_with_original_line_endings"
+    },
+    {
+      "path": "scripts/fixed_signing_runtime/Test-PrivateLeafProfile.ps1",
+      "bytes": 21548,
+      "sha256": "c224069a8ae6c85d6c21e9e6cdc69fccadf74732f8ba25ef8122cb3a6365eb67",
+      "git_blob_sha1": "b5bfcc0c3192863e1d9abb636549345b53cc21bf",
+      "git_mode": "100644",
+      "transferable": true,
+      "encoding": "utf-8",
+      "content_format": "ordered_text_lines_with_original_line_endings"
+    },
+    {
+      "path": "scripts/fixed_signing_runtime/cloud_internal_signing.py",
+      "bytes": 289,
+      "sha256": "cd653b1cbf96bc51a1db0b290f31c5bdbbf05bbb7cc34530ff9ebe677a77a5c4",
+      "git_blob_sha1": "bd2746d72617fe74d3427bcc0fe17a1df851b1ce",
+      "git_mode": "100644",
+      "transferable": true,
+      "encoding": "utf-8",
+      "content_format": "ordered_text_lines_with_original_line_endings"
+    },
+    {
+      "path": "scripts/fixed_signing_runtime/cloud_signing_diagnostics.py",
+      "bytes": 18706,
+      "sha256": "2d3be0dd69992bb731d361d5943c9c2b871c93150b47f2681593150d399515a9",
+      "git_blob_sha1": "1deb28ad0e840f79bb2a14403d7c162c30dadb9a",
+      "git_mode": "100644",
+      "transferable": true,
+      "encoding": "utf-8",
+      "content_format": "ordered_text_lines_with_original_line_endings"
+    },
+    {
+      "path": "scripts/fixed_signing_runtime/cloud_signing_policy.json",
+      "bytes": 1755,
+      "sha256": "1565367b851c7aa7e2f889d8b31643d3dad70eada6ddc178ae4efd5cd4549d75",
+      "git_blob_sha1": "af9c427f8e8ddc4275425a9f1ee1814b461d7e97",
+      "git_mode": "100644",
+      "transferable": true,
+      "encoding": "utf-8",
+      "content_format": "ordered_text_lines_with_original_line_endings"
+    },
+    {
+      "path": "scripts/fixed_signing_runtime/intake_contract.py",
+      "bytes": 5548,
+      "sha256": "8c9bfb80723ed52aaab5d9fcfbed2f21574b9ee6e0977e63ee4d37ea41b85fe0",
+      "git_blob_sha1": "64e4f2be027119d27dc4ec739f4e7fe88b16102b",
+      "git_mode": "100644",
+      "transferable": true,
+      "encoding": "utf-8",
+      "content_format": "ordered_text_lines_with_original_line_endings"
+    },
+    {
+      "path": "scripts/fixed_signing_runtime/release_signing_preflight.py",
+      "bytes": 85676,
+      "sha256": "9c668099dcb3b8aeb7f0851b5214326240ebf8afd45795af402c1ef27dd18add",
+      "git_blob_sha1": "76ff0a8a18ec3827707b0063fcc4567ca46b10a3",
+      "git_mode": "100644",
+      "transferable": true,
+      "encoding": "utf-8",
+      "content_format": "ordered_text_lines_with_original_line_endings"
+    },
+    {
+      "path": "scripts/fixed_signing_runtime/source-map.json",
+      "bytes": 12727,
+      "sha256": "b04327069bc2e6d59b650a4b2f10bfc1fd0ac93feec1a5bea977694e930004b2",
+      "git_blob_sha1": "4481f8d0bd702c562c827bd330f9918292b5246f",
+      "git_mode": "100644",
+      "transferable": true,
+      "encoding": "utf-8",
+      "content_format": "ordered_text_lines_with_original_line_endings"
+    },
+    {
+      "path": "scripts/fixed_signing_runtime/source_contract.py",
+      "bytes": 21241,
+      "sha256": "3df7950f156c111020a2552bd404852719666f7acd247f01823f3ddba6b439ca",
+      "git_blob_sha1": "869d80b5b8c9d969cb17948f87afb092e8bca961",
+      "git_mode": "100644",
+      "transferable": true,
+      "encoding": "utf-8",
+      "content_format": "ordered_text_lines_with_original_line_endings"
+    },
+    {
+      "path": "scripts/fixed_signing_runtime/synthetic/legacy-leaf-check.ps1",
+      "bytes": 1721,
+      "sha256": "7c3604327b77bdde5ea4ecda6af406b31ea0379168765f2cbf7635e861a8d718",
+      "git_blob_sha1": "15518b5e63b488976a314078deb41f743a38d3ab",
+      "git_mode": "100644",
+      "transferable": true,
+      "encoding": "utf-8",
+      "content_format": "ordered_text_lines_with_original_line_endings"
+    },
+    {
+      "path": "scripts/fixed_signing_runtime/synthetic/owner-format.ps1",
+      "bytes": 6056,
+      "sha256": "a4ffa44ec1e408e4331a7b9b6a6a7ff9e3be86204f19ab3228d459528d2f0ce9",
+      "git_blob_sha1": "f69993f71c47713c4357ee2d0dbb9a67571bdce6",
+      "git_mode": "100644",
+      "transferable": true,
+      "encoding": "utf-8",
+      "content_format": "ordered_text_lines_with_original_line_endings"
+    },
+    {
+      "path": "scripts/fixed_signing_runtime/synthetic/provenance.json",
+      "bytes": 998,
+      "sha256": "a13f70b84a7748d8a726141acedb7c8ccd76b159fd39d6a5b8d9373893980a76",
+      "git_blob_sha1": "60a6034e3ec03897b2584e0500e4729942b3691d",
+      "git_mode": "100644",
+      "transferable": true,
+      "encoding": "utf-8",
+      "content_format": "ordered_text_lines_with_original_line_endings"
+    },
+    {
+      "path": "scripts/release_signing_preflight.py",
+      "bytes": 81332,
+      "sha256": "10550f19d8024f5164f2dba7c4055f161b2cb8427cac6d38fac131e4de7ba2e7",
+      "git_blob_sha1": "b1792e9e56d9780d1eeda99bcbc38f166c6f6854",
+      "git_mode": "100644",
+      "transferable": true,
+      "encoding": "utf-8",
+      "content_format": "ordered_text_lines_with_original_line_endings"
+    }
+  ],
+  "metadata_only_certificates": [
+    {
+      "path": "scripts/fixed_signing_runtime/synthetic/costflow_signer_leaf.public.cer",
+      "bytes": 1396,
+      "sha256": "7b250c5ba84981a81d2077fb3a5392be0d6610903c3e7bf6557e34e426b3e19e",
+      "git_blob_sha1": "0d07014bd12c4cf5a785690c0bc06a78e324344a",
+      "git_mode": "100644",
+      "transferable": false,
+      "encoding": null,
+      "reason": "Binary public DER certificate; metadata only in this text-format handoff. No replacement bytes supplied or implied."
+    },
+    {
+      "path": "scripts/public/costflow_ca.cer",
+      "bytes": 1382,
+      "sha256": "5d4e6ba6d3bb0ac2a39e270874f3ea6a9afa3239c05cb9d706583b0cbd44e5a9",
+      "git_blob_sha1": "cbd01bec5cefef62ed40c509a58957a299d1745f",
+      "git_mode": "100644",
+      "transferable": false,
+      "encoding": null,
+      "reason": "Binary public DER certificate; metadata only in this text-format handoff. No replacement bytes supplied or implied."
+    }
+  ],
+  "original_zip_download_failed_and_not_retried": true
+}

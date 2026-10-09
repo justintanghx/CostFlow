@@ -1,0 +1,82 @@
+{
+  "definition": "SHA256 of canonical UTF-8 JSON sorted {path,bytes,sha256} rows, excluding sourcehash.json itself",
+  "base_commit": "2352652a2508212828f8cc04d5442bcde03649ba",
+  "files": [
+    {
+      "path": ".gitattributes",
+      "bytes": 6458,
+      "sha256": "269261b8d833c8450fd2f555a9b588e0f2ea7701cbb8bef2b5a61b5621c55730"
+    },
+    {
+      "path": "docs/signing-owner-approval/wrapper-checkpoint-20261009/.gitattributes",
+      "bytes": 8,
+      "sha256": "705fd4d6451a31d36b3df7de96f83f30ac976c9b4a6d1e51671d8e2f33e2d0da"
+    },
+    {
+      "path": "docs/signing-owner-approval/wrapper-checkpoint-20261009/README.md",
+      "bytes": 8137,
+      "sha256": "8d28dcb4f83eb2b684cfb77d3ea27919a62413b1b06aefcf1bc6730fbcf9902f"
+    },
+    {
+      "path": "docs/signing-owner-approval/wrapper-checkpoint-20261009/checkpoint.disabled.json",
+      "bytes": 975,
+      "sha256": "9b72d455ddce70f496c05373c1a870afb5cd80ab606e801d646d205675984109"
+    },
+    {
+      "path": "docs/signing-owner-approval/wrapper-checkpoint-20261009/contract-gate.log",
+      "bytes": 500,
+      "sha256": "336f5cad0fd44587957466cf65e07476e4d6cd460c2c5e2bec0ca3b5ba8d65ca"
+    },
+    {
+      "path": "docs/signing-owner-approval/wrapper-checkpoint-20261009/contract-gate.xml",
+      "bytes": 65586,
+      "sha256": "d336d37d7fa544f6905826941902afb31135e744e2bae7e3e8f8f9d6109e8ce3"
+    },
+    {
+      "path": "docs/signing-owner-approval/wrapper-checkpoint-20261009/ruff.log",
+      "bytes": 19,
+      "sha256": "82b3e6a6c090a57601d22943bd23fca9218d1031dbe5a7b754092f9a156b4f18"
+    },
+    {
+      "path": "docs/signing-owner-approval/wrapper-checkpoint-20261009/source-audit.json",
+      "bytes": 3334,
+      "sha256": "5936c18e4a59468cf1d54c3b224e0911058dc77ba169e85713ba4ef3c76d9080"
+    },
+    {
+      "path": "docs/signing-owner-approval/wrapper-checkpoint-20261009/validation.json",
+      "bytes": 1000,
+      "sha256": "8b53dc7a4f2d1dd9703b6d263b341be60acce364c5f000924f9f63d3e1cbf003"
+    },
+    {
+      "path": "scripts/Verify-CostFlowWrapperSignature.ps1",
+      "bytes": 7354,
+      "sha256": "3232d06104fb959e3383835da68753d56d0985deae080e6a5dffa736bd3f7eb2"
+    },
+    {
+      "path": "scripts/cloud_velopack_fixture.py",
+      "bytes": 61744,
+      "sha256": "c57a64d7052bc15ad73f6f27077dbc304a34aebde088074f1fd7c531c78da9dd"
+    },
+    {
+      "path": "scripts/cloud_wrapper_checkpoint.py",
+      "bytes": 21189,
+      "sha256": "c5f0009a8c72fe45fbfcb2d6942a8158f254895bea54696a377718df31fb50e0"
+    },
+    {
+      "path": "tests/test_cloud_wrapper_checkpoint.py",
+      "bytes": 22588,
+      "sha256": "5a6612b1562bedf853baf66e8c61cb2e292cdbdaceae8039a6fcd8e06806eda8"
+    }
+  ],
+  "tests": {
+    "total": 408,
+    "by_module": {
+      "tests.test_cloud_wrapper_checkpoint": 35,
+      "tests.test_cloud_velopack_fixture": 83,
+      "tests.test_cloud_windows_payload_functional": 201,
+      "tests.test_release_signing_preflight": 89
+    }
+  },
+  "all_execution_and_signing_authority_remains_disabled": true,
+  "content_source_sha256": "6e4a93326ee63489f2a241fa1ce4d30090f5b2fa2a3c1eb095fa1674c4200740"
+}
