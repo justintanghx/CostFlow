@@ -655,3 +655,11 @@ Windows 编译器目录锁、抽取器身份以及原生编译/抽取/版本/验
 其真实大小/SHA256 已入锁。Windows 官方 1.9 便携包虽核对真实字节，但来源/支持
 不符合固定合同，接受工具身份仍未知。所有 ready、执行/签名/提升授权保持 false；
 无 Actions 或 Windows 安装，`048f00a4…` 冻结来源与分支未改。
+
+固定 `6e9e34ed…` 源码的 [Windows 候选审查包](signing-owner-approval/full-setup-import-20261009/windows-extractor-candidate-20261009/README.md)
+已通过 Linux 交叉编译取得实际 AMD64 PE（2,241,051 字节，SHA256
+`666bbba852b5428e1d2dc502c48cc9df96cade556271dca349f3fcc6115985d3`）。
+独立分支从 `2e696a67…` 准备，原 93 文件编译器锁和现行 Windows/Linux 抽取锁
+字节未变。完整输入/静态依赖/imports/分发清单可审；ready 与原生资格仍 false。
+下一步仅可另行批准精确候选的 Windows 6.4 数据/95 文件 CRC 回读和无签名
+ISCC 检查；尚无候选 Windows 执行、签名、信任安装、Actions 或完整云链验收。

@@ -1,0 +1,116 @@
+{
+  "schema": "costflow.inno_windows_candidate_validation.v1",
+  "base_commit": "2e696a678791b9079d48c7d4e5aa55a98fc58826",
+  "base_tree": "6d5132bcfbeb98016d455d11282b963727bfffbd",
+  "sourcehash": "868d64aa71ce57c9a5d97113f98bb9e3f7c9aa8dae8608b18df11aa0a9eb4a6c",
+  "source_fixed": "6e9e34ed0876014fdb46e684103ef8c3605e382e",
+  "Start": {
+    "as_found": "dedicated_paths_present",
+    "mode": "verified_existing",
+    "exit_code": 0,
+    "helper_status": "passed",
+    "doctor_exit_code": 0,
+    "source_commit": "95fda64de9e06ddd31be23edcf09319dee42740a",
+    "source_tree": "b95947a2c40e6131159b4c882e0fb7982ac72009",
+    "source_dirty": false,
+    "python": "3.13.7",
+    "active_locked_requirements": 113,
+    "lock_mismatches": 0,
+    "pip_check": "passed",
+    "optional_tencent_sdk": false,
+    "installed": false,
+    "platform_install_behavior": "unverified"
+  },
+  "build_steps": {
+    "MinGW_packages": "7 verified packages, extraction only",
+    "Boost_host_b2": "same-version official Ubuntu package after diagnosed absent generated parser",
+    "Boost_target_static": "exit 0; five requested components plus atomic/zlib/bzip2",
+    "LZMA_configure": "exit 0, actual cross-compilation",
+    "LZMA_build": "exit 0 after diagnosed task-local driver alias remedy",
+    "inno_CMake_configure": "exit 0",
+    "inno_CMake_build": "exit 0, [100%] Built target innoextract",
+    "postprocess": "verified strip --strip-unneeded, original preserved"
+  },
+  "candidate_binary": {
+    "bytes": 2241051,
+    "sha256": "666bbba852b5428e1d2dc502c48cc9df96cade556271dca349f3fcc6115985d3"
+  },
+  "distribution_files": 11,
+  "built_target_archives": 9,
+  "linker_loaded_archives": 27,
+  "imports": [
+    "KERNEL32.dll",
+    "msvcrt.dll",
+    "SHELL32.dll"
+  ],
+  "source_code_or_operational_locks_changed": false,
+  "offline_checks": {
+    "candidate_complete_inventory_equal": true,
+    "distribution_files": 11,
+    "all_candidate_authorities_false": true,
+    "candidate_rejected_by_installed_lock_before_output": "INNO_TOOL_LOCK_DIFFER",
+    "full_setup_default_block": "FULL_SETUP_COMPILER_PIN_PENDING",
+    "fixed_source_archive_files_unchanged_after_build": 151,
+    "protected_diff_empty": true,
+    "protected_paths": [
+      "AGENTS.md",
+      ".github",
+      "scripts",
+      "tests",
+      "costflow",
+      "installer",
+      "velopack_poc",
+      "docs/signing-owner-approval/full-setup-import-20261009/tool-byte-locks-20261009",
+      "docs/signing-owner-approval/full-setup-import-20261009/checkpoint.disabled.json"
+    ],
+    "real_windows_or_wine_execution": false,
+    "native_qualification": false,
+    "reused_contract_evidence": {
+      "source": "2e696a678791b9079d48c7d4e5aa55a98fc58826",
+      "checks": 74,
+      "rerun": false,
+      "scope": "unchanged implementation only; no new native candidate acceptance"
+    }
+  },
+  "patch": {
+    "descriptor": {
+      "path": "docs/signing-owner-approval/full-setup-import-20261009/windows-extractor-candidate-20261009/candidate-proposal.patch",
+      "bytes": 52851,
+      "sha256": "1dd0340f8d60e7b62dd56850e95134c79c052f42d52df3353ab37c7a5ee218ca"
+    },
+    "scope": "three candidate/evidence documents; no installation or operational source mutation",
+    "forward_base_check": "passed with separate temporary index and --unidiff-zero",
+    "reverse_candidate_check": "passed with --unidiff-zero"
+  },
+  "diff_check": {
+    "exit_code": 0,
+    "scope": "complete staged and base-to-candidate change"
+  },
+  "environment_disconnect_notification": {
+    "original_build_completed_before_notification": true,
+    "original_build_exit_code": 0,
+    "workspace_readback_after_notification": "passed; exact candidate/source/checkpoints readable",
+    "rebuild_or_environment_reinitialization": false
+  },
+  "native_acceptance": {
+    "Windows_or_Wine_executed": false,
+    "data_version_passed": false,
+    "listing_95_passed": false,
+    "two_crc_readbacks_passed": false,
+    "ISCC_unsigned_compile_passed": false,
+    "ready": false,
+    "operational_lock_installed": false,
+    "signing_allowed": false,
+    "installer_executed": false,
+    "trust_modified": false,
+    "Actions_dispatched": false,
+    "full_cloud_chain_qualified": false
+  },
+  "runtime_gate": "not rerun: unchanged implementation, 74 contracts reused only as prior offline evidence; candidate-specific real byte/inventory/disabled checks performed",
+  "generated_docs": "inapplicable: no costflow/ edit",
+  "resource_lifecycle": {
+    "active_worktrees": 5,
+    "build_output_limit_days": 7,
+    "nonsecret_candidate_delivery": "Library bundle"
+  }
+}

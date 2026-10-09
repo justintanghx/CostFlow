@@ -1,0 +1,1062 @@
+diff --git a/docs/signing-owner-approval/full-setup-import-20261009/windows-extractor-candidate-20261009/candidate-pe-readback.json b/docs/signing-owner-approval/full-setup-import-20261009/windows-extractor-candidate-20261009/candidate-pe-readback.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..b0ba35d5701acdf5e9a24a1d94aaed70493e9542
+--- /dev/null
++++ b/docs/signing-owner-approval/full-setup-import-20261009/windows-extractor-candidate-20261009/candidate-pe-readback.json
+@@ -0,0 +1,282 @@
++{
++  "schema": "costflow.inno_windows_candidate_pe.v1",
++  "binary": {
++    "bytes": 2241051,
++    "sha256": "666bbba852b5428e1d2dc502c48cc9df96cade556271dca349f3fcc6115985d3"
++  },
++  "unstripped_binary": {
++    "bytes": 28034522,
++    "sha256": "fccfd5fc5d03d15c2fd17faefd2e96d6ea02e49b60aa2fd25427d942cb1ddb80"
++  },
++  "postprocess": {
++    "tool": {
++      "bytes": 1512904,
++      "sha256": "ccb06b79fdf9c5f9ac0398e9603d5e09a5eb5bd370994d87fa809da8f527fff8"
++    },
++    "arguments": [
++      "--strip-unneeded"
++    ],
++    "original_preserved": true,
++    "COFF_timestamp_rewritten_by_strip": true,
++    "repeatability_claimed": false
++  },
++  "machine": "0x8664",
++  "optional_magic": "0x020b",
++  "COFF_timestamp": 1791575367,
++  "sections": 10,
++  "security_directory": {
++    "offset": 0,
++    "bytes": 0
++  },
++  "imports": [
++    "KERNEL32.dll",
++    "msvcrt.dll",
++    "SHELL32.dll"
++  ],
++  "runtime_DLLs_supplied": [],
++  "contiguous_ascii_6_4_0_1_marker_present": false,
++  "parser_source_entry_present": true,
++  "parser_object_linked": true,
++  "compile_configuration": {
++    "LZMA": true,
++    "Win32_charset": true,
++    "iconv": false,
++    "crosscompiling": true,
++    "static": true,
++    "BUILD_TESTS": false,
++    "RUN_TESTS": false,
++    "RUN_TARGET": ""
++  },
++  "linked_archives": [
++    {
++      "path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/windows-reader-build/CMakeFiles/innoextract.dir/objects.a",
++      "resolved_path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/windows-reader-build/CMakeFiles/innoextract.dir/objects.a",
++      "bytes": 32590672,
++      "sha256": "7ef9cae66014938e2537e459516d2ee52f0e65346c172de140178183f609f9f5"
++    },
++    {
++      "path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/lzma-build/src/liblzma/.libs/liblzma.a",
++      "resolved_path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/lzma-build/src/liblzma/.libs/liblzma.a",
++      "bytes": 1386318,
++      "sha256": "48571bafd764995bd2fff7c415e7b6a633e65d1eeea0b685036c0e5b324add28"
++    },
++    {
++      "path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/boost-stage/lib/libboost_iostreams.a",
++      "resolved_path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/boost-stage/lib/libboost_iostreams.a",
++      "bytes": 255148,
++      "sha256": "c9c68e87ded1efb7662d3af21e6093831152066b91b15b7c2041a93a1e7b334c"
++    },
++    {
++      "path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/boost-stage/lib/libboost_filesystem.a",
++      "resolved_path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/boost-stage/lib/libboost_filesystem.a",
++      "bytes": 511560,
++      "sha256": "c31bef1de029a08b951ed23962d525f0cbe98634c5a7db03984d2a71386da3c6"
++    },
++    {
++      "path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/boost-stage/lib/libboost_date_time.a",
++      "resolved_path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/boost-stage/lib/libboost_date_time.a",
++      "bytes": 920,
++      "sha256": "4364b9aaaaefde779f16ea4481a5e0c63b66d60afa05b5719e0c8bec0abda108"
++    },
++    {
++      "path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/boost-stage/lib/libboost_system.a",
++      "resolved_path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/boost-stage/lib/libboost_system.a",
++      "bytes": 892,
++      "sha256": "64f2b9ba0fc6f37b93d8191e3683b203e28c48ee492d70dda99d267568798377"
++    },
++    {
++      "path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/boost-stage/lib/libboost_program_options.a",
++      "resolved_path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/boost-stage/lib/libboost_program_options.a",
++      "bytes": 1130444,
++      "sha256": "326ce7f018626465b991756901cf9229eb016347cebb87cc613ea452307c19de"
++    },
++    {
++      "path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/boost-stage/lib/libboost_zlib.a",
++      "resolved_path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/boost-stage/lib/libboost_zlib.a",
++      "bytes": 127090,
++      "sha256": "1cd4935d981ee8274e2c0e74881e39c7b27cd40b284ed4ea96f01e6ab8c5a09a"
++    },
++    {
++      "path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/boost-stage/lib/libboost_bzip2.a",
++      "resolved_path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/boost-stage/lib/libboost_bzip2.a",
++      "bytes": 99590,
++      "sha256": "fc973efdea3d0d6e0754a374d6f2efae7254e791d3f06867ca8ce0218a065c39"
++    },
++    {
++      "path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/toolchain/usr/bin/../lib/gcc/x86_64-w64-mingw32/13-posix/../../../../x86_64-w64-mingw32/lib/libkernel32.a",
++      "resolved_path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/toolchain/usr/x86_64-w64-mingw32/lib/libkernel32.a",
++      "bytes": 1538740,
++      "sha256": "e75503ace322f177406489227c6109c6e6589410ae98a8ee07a6b6f89aa22113"
++    },
++    {
++      "path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/toolchain/usr/bin/../lib/gcc/x86_64-w64-mingw32/13-posix/../../../../x86_64-w64-mingw32/lib/libuser32.a",
++      "resolved_path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/toolchain/usr/x86_64-w64-mingw32/lib/libuser32.a",
++      "bytes": 740006,
++      "sha256": "da33e7803fcffe77c7192ef0386f286dbeb49e993d40bf97237ca0b20c4d8da0"
++    },
++    {
++      "path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/toolchain/usr/bin/../lib/gcc/x86_64-w64-mingw32/13-posix/../../../../x86_64-w64-mingw32/lib/libgdi32.a",
++      "resolved_path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/toolchain/usr/x86_64-w64-mingw32/lib/libgdi32.a",
++      "bytes": 750604,
++      "sha256": "87a31c0ece001104fffe9d7e4c191ea1505ec6eaa0f67836a693fb33796f0b99"
++    },
++    {
++      "path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/toolchain/usr/bin/../lib/gcc/x86_64-w64-mingw32/13-posix/../../../../x86_64-w64-mingw32/lib/libwinspool.a",
++      "resolved_path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/toolchain/usr/x86_64-w64-mingw32/lib/libwinspool.a",
++      "bytes": 155362,
++      "sha256": "4739865beb5458df820338a36049d27da4ea1ede58292b76209a3fa8f6981c48"
++    },
++    {
++      "path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/toolchain/usr/bin/../lib/gcc/x86_64-w64-mingw32/13-posix/../../../../x86_64-w64-mingw32/lib/libshell32.a",
++      "resolved_path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/toolchain/usr/x86_64-w64-mingw32/lib/libshell32.a",
++      "bytes": 309190,
++      "sha256": "b0ff7139afbc6dcf012a972dcd5545ed984776cd0b1f5f28031c1bd0576468bc"
++    },
++    {
++      "path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/toolchain/usr/bin/../lib/gcc/x86_64-w64-mingw32/13-posix/../../../../x86_64-w64-mingw32/lib/libole32.a",
++      "resolved_path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/toolchain/usr/x86_64-w64-mingw32/lib/libole32.a",
++      "bytes": 413420,
++      "sha256": "2b34534ab0803a7aed39ed426498eba37b937a03a1a5dc2c658e70479cad8912"
++    },
++    {
++      "path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/toolchain/usr/bin/../lib/gcc/x86_64-w64-mingw32/13-posix/../../../../x86_64-w64-mingw32/lib/liboleaut32.a",
++      "resolved_path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/toolchain/usr/x86_64-w64-mingw32/lib/liboleaut32.a",
++      "bytes": 313672,
++      "sha256": "d3334a81870cf29dfa2bda7f060604584b956e85db164bfdd230c7004b17d8b6"
++    },
++    {
++      "path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/toolchain/usr/bin/../lib/gcc/x86_64-w64-mingw32/13-posix/../../../../x86_64-w64-mingw32/lib/libuuid.a",
++      "resolved_path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/toolchain/usr/x86_64-w64-mingw32/lib/libuuid.a",
++      "bytes": 1256116,
++      "sha256": "2300d57163714d95f6586419302d106003cd74f86746e893cd02cc69357c3b70"
++    },
++    {
++      "path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/toolchain/usr/bin/../lib/gcc/x86_64-w64-mingw32/13-posix/../../../../x86_64-w64-mingw32/lib/libcomdlg32.a",
++      "resolved_path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/toolchain/usr/x86_64-w64-mingw32/lib/libcomdlg32.a",
++      "bytes": 21154,
++      "sha256": "08f4c140d25792ca755869eccb2ac25f0573ed48bc345039435726b1dad6e979"
++    },
++    {
++      "path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/toolchain/usr/bin/../lib/gcc/x86_64-w64-mingw32/13-posix/../../../../x86_64-w64-mingw32/lib/libadvapi32.a",
++      "resolved_path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/toolchain/usr/x86_64-w64-mingw32/lib/libadvapi32.a",
++      "bytes": 685420,
++      "sha256": "1c822541aec872d47c4989cd612c6b6c8d4bfe9a4aec230fbe4f9de976bd0a50"
++    },
++    {
++      "path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/toolchain/usr/bin/../lib/gcc/x86_64-w64-mingw32/13-posix/libstdc++.a",
++      "resolved_path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/toolchain/usr/lib/gcc/x86_64-w64-mingw32/13-posix/libstdc++.a",
++      "bytes": 6820700,
++      "sha256": "b8212bed7472ad2e3ddca7927db62f64b47615af14ab0c1a2058da434463205e"
++    },
++    {
++      "path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/toolchain/usr/bin/../lib/gcc/x86_64-w64-mingw32/13-posix/../../../../x86_64-w64-mingw32/lib/libmingw32.a",
++      "resolved_path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/toolchain/usr/x86_64-w64-mingw32/lib/libmingw32.a",
++      "bytes": 151518,
++      "sha256": "91d43fcc2e4445bf7c0a07c8f5e282f9a617b9f5024096d54b39f36c1fe1b0d7"
++    },
++    {
++      "path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/toolchain/usr/bin/../lib/gcc/x86_64-w64-mingw32/13-posix/libgcc.a",
++      "resolved_path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/toolchain/usr/lib/gcc/x86_64-w64-mingw32/13-posix/libgcc.a",
++      "bytes": 2851342,
++      "sha256": "6dbb62ccecc0011e71cb258ed84adb7f5b6078ef4fa6b21b66fcd4375af004af"
++    },
++    {
++      "path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/toolchain/usr/bin/../lib/gcc/x86_64-w64-mingw32/13-posix/libgcc_eh.a",
++      "resolved_path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/toolchain/usr/lib/gcc/x86_64-w64-mingw32/13-posix/libgcc_eh.a",
++      "bytes": 9918,
++      "sha256": "df7345dd6c17ec84d1f9585ac5942ab026864f25195bb85f55e830209d525a14"
++    },
++    {
++      "path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/toolchain/usr/bin/../lib/gcc/x86_64-w64-mingw32/13-posix/../../../../x86_64-w64-mingw32/lib/libmoldname.a",
++      "resolved_path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/toolchain/usr/x86_64-w64-mingw32/lib/libmoldname.a",
++      "bytes": 1744,
++      "sha256": "de3f7ca0e0c2255f8929773a06a401275027764ac456050c4bb475bc21320669"
++    },
++    {
++      "path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/toolchain/usr/bin/../lib/gcc/x86_64-w64-mingw32/13-posix/../../../../x86_64-w64-mingw32/lib/libmingwex.a",
++      "resolved_path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/toolchain/usr/x86_64-w64-mingw32/lib/libmingwex.a",
++      "bytes": 2300900,
++      "sha256": "6ceb2a7d0c436561870b249cd60e858ac7e4a9f5206b1e52d9c3f1326eb6ec43"
++    },
++    {
++      "path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/toolchain/usr/bin/../lib/gcc/x86_64-w64-mingw32/13-posix/../../../../x86_64-w64-mingw32/lib/libmsvcrt.a",
++      "resolved_path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/toolchain/usr/x86_64-w64-mingw32/lib/libmsvcrt.a",
++      "bytes": 1478094,
++      "sha256": "b1839170e5541602c47487019f09c05461eea9389e59b44c815f3060ac894af6"
++    },
++    {
++      "path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/toolchain/usr/bin/../lib/gcc/x86_64-w64-mingw32/13-posix/../../../../x86_64-w64-mingw32/lib/libpthread.a",
++      "resolved_path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/toolchain/usr/x86_64-w64-mingw32/lib/libpthread.a",
++      "bytes": 284444,
++      "sha256": "9e012c59a71861f568ea87bf4a905d2e07402c334ce8ce0dd7d884056896713c"
++    }
++  ],
++  "distribution_members": [
++    {
++      "path": "README.txt",
++      "bytes": 434,
++      "sha256": "e7a3714a8253f65f2119c8d7e583963c98805fe4f3bc14b61cc054180017d265"
++    },
++    {
++      "path": "innoextract.exe",
++      "bytes": 2241051,
++      "sha256": "666bbba852b5428e1d2dc502c48cc9df96cade556271dca349f3fcc6115985d3"
++    },
++    {
++      "path": "licenses/Boost-LICENSE_1_0.txt",
++      "bytes": 1338,
++      "sha256": "c9bff75738922193e67fa726fa225535870d2aa1059f91452c411736284ad566"
++    },
++    {
++      "path": "licenses/GCC-runtime-copyright.txt",
++      "bytes": 75729,
++      "sha256": "a481f772f7a53335f13b32c6c54eb1c8577ce97704edd3757ab7ed4287a8e96a"
++    },
++    {
++      "path": "licenses/GPL-2.txt",
++      "bytes": 17984,
++      "sha256": "edaef632cbb643e4e7a221717a6c441a4c1a7c918e6e4d56debc3d8739b233f6"
++    },
++    {
++      "path": "licenses/GPL-3.txt",
++      "bytes": 35149,
++      "sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
++    },
++    {
++      "path": "licenses/MinGW-w64-copyright.txt",
++      "bytes": 37808,
++      "sha256": "af23297b7d17e8e31817a5d58088de6fdafe34705bb5a7d1d330f08711b31314"
++    },
++    {
++      "path": "licenses/bzip2-LICENSE.txt",
++      "bytes": 1896,
++      "sha256": "c6dbbf828498be844a89eaa3b84adbab3199e342eb5cb2ed2f0d4ba7ec0f38a3"
++    },
++    {
++      "path": "licenses/innoextract-LICENSE.txt",
++      "bytes": 886,
++      "sha256": "7cd6f3bf0c83f2c3ce8438aab20a4827a5de934fb87dd7966f6f3f2651685127"
++    },
++    {
++      "path": "licenses/liblzma-COPYING.txt",
++      "bytes": 3330,
++      "sha256": "72d7ef9c98be319fd34ce88b45203b36d5936f9c49e82bf3198ffee5e0c7d87e"
++    },
++    {
++      "path": "licenses/zlib-README.txt",
++      "bytes": 5313,
++      "sha256": "b9b5cb6c619ae9553f87336c8bb0760662d55db66b21b08a62b360a72e6a0abe"
++    }
++  ],
++  "Windows_or_Wine_executed": false,
++  "native_6_4_listing_or_CRC_qualified": false,
++  "ISCC_compile_qualified": false,
++  "signed": false,
++  "ready": false,
++  "operational_lock_updated": false,
++  "audit_checker_notes": [
++    "strip changed zero linker timestamp: actual value recorded; -D probe confirmed option governs archives; no repeatability claim",
++    "contiguous version literal absent: no static format-support assertion; exact source/parser object binding retained, native data-version/readback mandatory",
++    "relative archive LOAD path and flat archive member name resolved from actual link working directory"
++  ]
++}
+diff --git a/docs/signing-owner-approval/full-setup-import-20261009/windows-extractor-candidate-20261009/candidate.windows.disabled.json b/docs/signing-owner-approval/full-setup-import-20261009/windows-extractor-candidate-20261009/candidate.windows.disabled.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..eff61d2d8569e0ef54c2cad65c046acfda6b2bb3
+--- /dev/null
++++ b/docs/signing-owner-approval/full-setup-import-20261009/windows-extractor-candidate-20261009/candidate.windows.disabled.json
+@@ -0,0 +1,90 @@
++{
++  "schema": "costflow.inno_extract_tool.v1",
++  "platform": "windows-x86_64",
++  "source": {
++    "repository": "dscharrer/innoextract",
++    "commit": "6e9e34ed0876014fdb46e684103ef8c3605e382e",
++    "tree": "ee08c5426b737a31eb7fe9e4511a0650fee6fbfa",
++    "archive_sha256": "4d885b27e452dcb137a9d97736b19478447f172bcfed1aa98d80138e9a4c08ae",
++    "archive_url": "https://codeload.github.com/dscharrer/innoextract/tar.gz/6e9e34ed0876014fdb46e684103ef8c3605e382e",
++    "archive_bytes": 215658
++  },
++  "unknown_versions_refused": true,
++  "installer_execution_allowed": false,
++  "ready": false,
++  "enabled": false,
++  "signing_allowed": false,
++  "windows_qualified": false,
++  "binary": {
++    "bytes": 2241051,
++    "sha256": "666bbba852b5428e1d2dc502c48cc9df96cade556271dca349f3fcc6115985d3"
++  },
++  "members": [
++    {
++      "path": "README.txt",
++      "bytes": 434,
++      "sha256": "e7a3714a8253f65f2119c8d7e583963c98805fe4f3bc14b61cc054180017d265"
++    },
++    {
++      "path": "innoextract.exe",
++      "bytes": 2241051,
++      "sha256": "666bbba852b5428e1d2dc502c48cc9df96cade556271dca349f3fcc6115985d3"
++    },
++    {
++      "path": "licenses/Boost-LICENSE_1_0.txt",
++      "bytes": 1338,
++      "sha256": "c9bff75738922193e67fa726fa225535870d2aa1059f91452c411736284ad566"
++    },
++    {
++      "path": "licenses/GCC-runtime-copyright.txt",
++      "bytes": 75729,
++      "sha256": "a481f772f7a53335f13b32c6c54eb1c8577ce97704edd3757ab7ed4287a8e96a"
++    },
++    {
++      "path": "licenses/GPL-2.txt",
++      "bytes": 17984,
++      "sha256": "edaef632cbb643e4e7a221717a6c441a4c1a7c918e6e4d56debc3d8739b233f6"
++    },
++    {
++      "path": "licenses/GPL-3.txt",
++      "bytes": 35149,
++      "sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
++    },
++    {
++      "path": "licenses/MinGW-w64-copyright.txt",
++      "bytes": 37808,
++      "sha256": "af23297b7d17e8e31817a5d58088de6fdafe34705bb5a7d1d330f08711b31314"
++    },
++    {
++      "path": "licenses/bzip2-LICENSE.txt",
++      "bytes": 1896,
++      "sha256": "c6dbbf828498be844a89eaa3b84adbab3199e342eb5cb2ed2f0d4ba7ec0f38a3"
++    },
++    {
++      "path": "licenses/innoextract-LICENSE.txt",
++      "bytes": 886,
++      "sha256": "7cd6f3bf0c83f2c3ce8438aab20a4827a5de934fb87dd7966f6f3f2651685127"
++    },
++    {
++      "path": "licenses/liblzma-COPYING.txt",
++      "bytes": 3330,
++      "sha256": "72d7ef9c98be319fd34ce88b45203b36d5936f9c49e82bf3198ffee5e0c7d87e"
++    },
++    {
++      "path": "licenses/zlib-README.txt",
++      "bytes": 5313,
++      "sha256": "b9b5cb6c619ae9553f87336c8bb0760662d55db66b21b08a62b360a72e6a0abe"
++    }
++  ],
++  "qualified_setup_data_versions": [],
++  "candidate_only": true,
++  "operational_lock_installed": false,
++  "expected_native_setup_data_version": "6.4.0.1 (unicode)",
++  "audit_evidence": "docs/signing-owner-approval/full-setup-import-20261009/windows-extractor-candidate-20261009/candidate-pe-readback.json",
++  "build_evidence": "docs/signing-owner-approval/full-setup-import-20261009/windows-extractor-candidate-20261009/windows-build-inputs.json",
++  "pending": [
++    "native exact candidate --data-version, complete 95-file listing and two CRC/hash readbacks",
++    "independent unsigned Windows ISCC compile using the reviewed exact 93-file compiler directory",
++    "native process/cleanup qualification and reviewed operational lock acceptance; no execution authorization implied"
++  ]
++}
+diff --git a/docs/signing-owner-approval/full-setup-import-20261009/windows-extractor-candidate-20261009/windows-build-inputs.json b/docs/signing-owner-approval/full-setup-import-20261009/windows-extractor-candidate-20261009/windows-build-inputs.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..6ee5624570225b22b7bf25147af73800a71b3ac4
+--- /dev/null
++++ b/docs/signing-owner-approval/full-setup-import-20261009/windows-extractor-candidate-20261009/windows-build-inputs.json
+@@ -0,0 +1,672 @@
++{
++  "schema": "costflow.inno_windows_cross_build_inputs.v1",
++  "source": {
++    "repository": "dscharrer/innoextract",
++    "commit": "6e9e34ed0876014fdb46e684103ef8c3605e382e",
++    "tree": "ee08c5426b737a31eb7fe9e4511a0650fee6fbfa",
++    "archive": {
++      "path": "/workspace/costflow-signing-v8-input/inno-tool-byte-locks-20261009/innoextract-6e9e34e-source.tar.gz",
++      "resolved_path": "/workspace/costflow-signing-v8-input/inno-tool-byte-locks-20261009/innoextract-6e9e34e-source.tar.gz",
++      "bytes": 215658,
++      "sha256": "4d885b27e452dcb137a9d97736b19478447f172bcfed1aa98d80138e9a4c08ae"
++    },
++    "archive_files_unchanged": 151
++  },
++  "target": "x86_64-w64-mingw32",
++  "compiler_package_version": "13.2.0-6ubuntu1+26.1",
++  "compiler_banner": "x86_64-w64-mingw32-g++-posix (GCC) 13-posix",
++  "mingw_headers_crt_version": "11.0.1-3build1",
++  "boost_version": "1.83.0",
++  "liblzma_version": "5.4.5",
++  "zlib_version": "1.3",
++  "bzip2_version": "1.0.8",
++  "cmake_version": "3.28.3",
++  "package_inputs": {
++    "index_url": "https://archive.ubuntu.com/ubuntu/dists/noble/universe/binary-amd64/Packages.xz",
++    "index_bytes": 15037908,
++    "index_sha256": "ba9057fa1b91438cc8a1d26808d00c85389fe101d0c1496254df97236405599a",
++    "packages": [
++      {
++        "Package": "binutils-mingw-w64-x86-64",
++        "Version": "2.41.90.20240122-1ubuntu1+11.4",
++        "Filename": "pool/universe/b/binutils-mingw-w64/binutils-mingw-w64-x86-64_2.41.90.20240122-1ubuntu1+11.4_amd64.deb",
++        "Size": "6053282",
++        "SHA256": "28bfabbf64a68813a56360bca056072af9ff71ef4090a4b8a8a085afcda3e4dd",
++        "Depends": "libc6 (>= 2.38), libzstd1 (>= 1.5.5), zlib1g (>= 1:1.2.0), binutils-common (>= 2.41.90.20240122)"
++      },
++      {
++        "Package": "g++-mingw-w64-x86-64-posix",
++        "Version": "13.2.0-6ubuntu1+26.1",
++        "Filename": "pool/universe/g/gcc-mingw-w64/g++-mingw-w64-x86-64-posix_13.2.0-6ubuntu1+26.1_amd64.deb",
++        "Size": "14701014",
++        "SHA256": "52c3613f386e462ae71105d1a0b2a48d866ccb048ad253acff629c5a2291252d",
++        "Depends": "gcc-mingw-w64-x86-64-posix (= 13.2.0-6ubuntu1+26.1), gcc-mingw-w64-x86-64-posix-runtime (= 13.2.0-6ubuntu1+26.1), gcc-mingw-w64-base (= 13.2.0-6ubuntu1+26.1), libc6 (>= 2.38), libgcc-s1 (>= 4.2), libgmp10 (>= 2:6.3.0+dfsg), libisl23 (>= 0.15), libmpc3 (>= 1.1.0), libmpfr6 (>= 3.1.3), libstdc++6 (>= 5.2), libzstd1 (>= 1.5.5), zlib1g (>= 1:1.1.4)"
++      },
++      {
++        "Package": "gcc-mingw-w64-base",
++        "Version": "13.2.0-6ubuntu1+26.1",
++        "Filename": "pool/universe/g/gcc-mingw-w64/gcc-mingw-w64-base_13.2.0-6ubuntu1+26.1_amd64.deb",
++        "Size": "188046",
++        "SHA256": "a30c07e807e9874ea93909448c5d6d37f9569ebe60ad32de8e490aad198538a3"
++      },
++      {
++        "Package": "gcc-mingw-w64-x86-64-posix",
++        "Version": "13.2.0-6ubuntu1+26.1",
++        "Filename": "pool/universe/g/gcc-mingw-w64/gcc-mingw-w64-x86-64-posix_13.2.0-6ubuntu1+26.1_amd64.deb",
++        "Size": "35401298",
++        "SHA256": "0855fa1d4a618550faac3a3e4352aa3226833b28184ad3c3b496a68a22c4eda2",
++        "Depends": "binutils-mingw-w64-x86-64 (>= 2.30~), mingw-w64-x86-64-dev, gcc-mingw-w64-x86-64-posix-runtime (= 13.2.0-6ubuntu1+26.1), gcc-mingw-w64-base (= 13.2.0-6ubuntu1+26.1), libc6 (>= 2.38), libgcc-s1 (>= 4.2), libgmp10 (>= 2:6.3.0+dfsg), libisl23 (>= 0.15), libmpc3 (>= 1.1.0), libmpfr6 (>= 3.1.3), libstdc++6 (>= 11), libzstd1 (>= 1.5.5), zlib1g (>= 1:1.1.4)"
++      },
++      {
++        "Package": "gcc-mingw-w64-x86-64-posix-runtime",
++        "Version": "13.2.0-6ubuntu1+26.1",
++        "Filename": "pool/universe/g/gcc-mingw-w64/gcc-mingw-w64-x86-64-posix-runtime_13.2.0-6ubuntu1+26.1_amd64.deb",
++        "Size": "14036962",
++        "SHA256": "aca6b438e0b55b11cedcf1170a1ee26e7979e34192e34f6e6389e560908a5bfc",
++        "Depends": "gcc-mingw-w64-base (= 13.2.0-6ubuntu1+26.1)"
++      },
++      {
++        "Package": "mingw-w64-common",
++        "Version": "11.0.1-3build1",
++        "Filename": "pool/universe/m/mingw-w64/mingw-w64-common_11.0.1-3build1_all.deb",
++        "Size": "5580230",
++        "SHA256": "4a42fd30fbc3838c58c929d8a4882682fc12408bb7a0e6cafa913c0f0a57c187"
++      },
++      {
++        "Package": "mingw-w64-x86-64-dev",
++        "Version": "11.0.1-3build1",
++        "Filename": "pool/universe/m/mingw-w64/mingw-w64-x86-64-dev_11.0.1-3build1_all.deb",
++        "Size": "3786378",
++        "SHA256": "018480a62907fcca19c6bf2975ae01f5c92c23dee8c3cf7a8355c10bf7d42c6f",
++        "Depends": "mingw-w64-common"
++      }
++    ]
++  },
++  "boost_source_input": {
++    "source_index": "ubuntu-noble-main-Sources.xz",
++    "official_archive_attempt": {
++      "url": "https://archives.boost.io/release/1.83.0/source/boost_1_83_0.tar.bz2.json",
++      "error": "URLError: Tunnel connection failed: 403 Forbidden",
++      "retries": 0,
++      "network_or_credentials_modified": false
++    },
++    "trusted_repository_fallback": {
++      "package": "boost1.83",
++      "version": "1.83.0-2.1ubuntu3",
++      "source_archives": [
++        {
++          "filename": "boost1.83_1.83.0.orig.tar.xz",
++          "bytes": 77376520,
++          "sha256": "404df4b4072fc7f2d4483d4fc2d61ff6f554dd80c9a812652684d5952e881c91",
++          "url": "https://archive.ubuntu.com/ubuntu/pool/main/b/boost1.83/boost1.83_1.83.0.orig.tar.xz"
++        }
++      ]
++    }
++  },
++  "boost_host_b2_input": {
++    "index_url": "https://archive.ubuntu.com/ubuntu/dists/noble/main/binary-amd64/Packages.xz",
++    "index_bytes": 1401160,
++    "index_sha256": "2a6a199e1031a5c279cb346646d594993f35b1c03dd4a82aaa0323980dd92451",
++    "package": {
++      "Package": "libboost1.83-tools-dev",
++      "Version": "1.83.0-2.1ubuntu3",
++      "Filename": "pool/main/b/boost1.83/libboost1.83-tools-dev_1.83.0-2.1ubuntu3_amd64.deb",
++      "Size": "1401878",
++      "SHA256": "62e7b918d0ff3ad81699b8121fe9284ee378d3878e533078c76dc62c96835629",
++      "Depends": "libc6 (>= 2.38), libgcc-s1 (>= 3.3.1), libstdc++6 (>= 13.1)"
++    },
++    "reason": "Ubuntu source archive omits generated jamgram.cpp/hpp; use its packaged Linux B2 engine rather than changing parser sources"
++  },
++  "compression_source_inputs": {
++    "index_url": "https://archive.ubuntu.com/ubuntu/dists/noble/main/source/Sources.xz",
++    "index_bytes": 1383940,
++    "index_sha256": "4f8e45d8f84dd2a6b7ce87695c70336114b9e96e6fd6db066c115f758e39308e",
++    "sources": [
++      {
++        "package": "bzip2",
++        "version": "1.0.8-5.1",
++        "source_archives": [
++          {
++            "filename": "bzip2_1.0.8.orig.tar.gz",
++            "bytes": 810029,
++            "sha256": "ab5a03176ee106d3f0fa90e381da478ddae405918153cca248e682cd0c4a2269",
++            "url": "https://archive.ubuntu.com/ubuntu/pool/main/b/bzip2/bzip2_1.0.8.orig.tar.gz"
++          }
++        ]
++      },
++      {
++        "package": "xz-utils",
++        "version": "5.6.1+really5.4.5-1",
++        "source_archives": [
++          {
++            "filename": "xz-utils_5.6.1+really5.4.5.orig.tar.xz",
++            "bytes": 1680520,
++            "sha256": "da9dec6c12cf2ecf269c31ab65b5de18e8e52b96f35d5bcd08c12b43e6878803",
++            "url": "https://archive.ubuntu.com/ubuntu/pool/main/x/xz-utils/xz-utils_5.6.1+really5.4.5.orig.tar.xz"
++          }
++        ]
++      },
++      {
++        "package": "zlib",
++        "version": "1:1.3.dfsg-3.1ubuntu2",
++        "source_archives": [
++          {
++            "filename": "zlib_1.3.dfsg.orig.tar.xz",
++            "bytes": 1128572,
++            "sha256": "5eea0322c1c21c75cad3b607ac1c43ff5c71e014b8ac4a34300b5e2b80d02e70",
++            "url": "https://archive.ubuntu.com/ubuntu/pool/main/z/zlib/zlib_1.3.dfsg.orig.tar.xz"
++          }
++        ]
++      }
++    ]
++  },
++  "reused_cmake_package_inputs": {
++    "index_url": "https://archive.ubuntu.com/ubuntu/dists/noble/main/binary-amd64/Packages.xz",
++    "index_sha256": "2a6a199e1031a5c279cb346646d594993f35b1c03dd4a82aaa0323980dd92451",
++    "index_bytes": 1401160,
++    "packages": [
++      {
++        "Package": "cmake",
++        "Version": "3.28.3-1build7",
++        "Filename": "pool/main/c/cmake/cmake_3.28.3-1build7_amd64.deb",
++        "Size": "11190006",
++        "SHA256": "4b0a7f8c0daf27b26b46997d994ae5d1ee7a3d11dfcda9f7627bb1462c162295"
++      },
++      {
++        "Package": "cmake-data",
++        "Version": "3.28.3-1build7",
++        "Filename": "pool/main/c/cmake/cmake-data_3.28.3-1build7_all.deb",
++        "Size": "2154936",
++        "SHA256": "20a3b644211ce82f35c24f1f5052199adeb0ac159978a8740fd6c0959611557f"
++      },
++      {
++        "Package": "libboost1.83-dev",
++        "Version": "1.83.0-2.1ubuntu3",
++        "Filename": "pool/main/b/boost1.83/libboost1.83-dev_1.83.0-2.1ubuntu3_amd64.deb",
++        "Size": "10746098",
++        "SHA256": "747b364a7d578babed9efa4c40446be4ba3470ac5b2c9951b0e3bde3d7bb47d6"
++      },
++      {
++        "Package": "libbz2-dev",
++        "Version": "1.0.8-5.1",
++        "Filename": "pool/main/b/bzip2/libbz2-dev_1.0.8-5.1_amd64.deb",
++        "Size": "33604",
++        "SHA256": "26f4b10a9e6e4fb7f4a2b34f6ef50eb80e8b43af2d2206aaf14237667472b2e0"
++      },
++      {
++        "Package": "liblzma-dev",
++        "Version": "5.6.1+really5.4.5-1",
++        "Filename": "pool/main/x/xz-utils/liblzma-dev_5.6.1+really5.4.5-1_amd64.deb",
++        "Size": "176242",
++        "SHA256": "4e1aa1d1d475fbc3fbed957a88eac90b3abbeefd48e878efef351e8e893d5000"
++      },
++      {
++        "Package": "libboost-system1.83.0",
++        "Version": "1.83.0-2.1ubuntu3",
++        "Filename": "pool/main/b/boost1.83/libboost-system1.83.0_1.83.0-2.1ubuntu3_amd64.deb",
++        "Size": "236078",
++        "SHA256": "8a342235990817cf02da4bb36c606030aaf7607201b527990bc792f0c38f1777"
++      },
++      {
++        "Package": "libjsoncpp25",
++        "Version": "1.9.5-6build1",
++        "Filename": "pool/main/libj/libjsoncpp/libjsoncpp25_1.9.5-6build1_amd64.deb",
++        "Size": "82754",
++        "SHA256": "8efea5b75952f3ad1c40e6b5b31de687c297ea29f87f8b63efebb55e13467211"
++      },
++      {
++        "Package": "librhash0",
++        "Version": "1.4.3-3build1",
++        "Filename": "pool/main/r/rhash/librhash0_1.4.3-3build1_amd64.deb",
++        "Size": "128748",
++        "SHA256": "e9ee69963ff1a56378b9c5ffdd21ea0feaec9647c522349b7612b25103490528"
++      },
++      {
++        "Package": "libuv1t64",
++        "Version": "1.48.0-1.1build1",
++        "Filename": "pool/main/libu/libuv1/libuv1t64_1.48.0-1.1build1_amd64.deb",
++        "Size": "97288",
++        "SHA256": "72a1856b30af1e533494ab90742a2446f4491b15ddebcade6661a6e8d61b4359"
++      },
++      {
++        "Package": "libboost-date-time1.83.0",
++        "Version": "1.83.0-2.1ubuntu3",
++        "Filename": "pool/main/b/boost1.83/libboost-date-time1.83.0_1.83.0-2.1ubuntu3_amd64.deb",
++        "Size": "236034",
++        "SHA256": "1077fe14825ce00565edf6df4b7a52e338381347a9304c070feb179e17050175"
++      }
++    ]
++  },
++  "host_tools": [
++    {
++      "path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/toolchain/usr/bin/x86_64-w64-mingw32-g++-posix",
++      "resolved_path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/toolchain/usr/bin/x86_64-w64-mingw32-g++-posix",
++      "bytes": 1767344,
++      "sha256": "43befe0a8b6f3b40f54b5fac3717b4bf1cf56a2373b7b9bbbe21956211c16046"
++    },
++    {
++      "path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/toolchain/usr/bin/x86_64-w64-mingw32-gcc-posix",
++      "resolved_path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/toolchain/usr/bin/x86_64-w64-mingw32-gcc-posix",
++      "bytes": 1594728,
++      "sha256": "fccf18fc711b8b20ce898d5e420a6d08c17b7ab775107fa0883160ad1cfc8b88"
++    },
++    {
++      "path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/toolchain/usr/bin/x86_64-w64-mingw32-ld",
++      "resolved_path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/toolchain/usr/bin/x86_64-w64-mingw32-ld",
++      "bytes": 2032240,
++      "sha256": "24ae8dc9ce6a34df398a7ddff2ba4a7d159eb18e4c60dd8f1c06687461ce1daa"
++    },
++    {
++      "path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/toolchain/usr/bin/x86_64-w64-mingw32-ar",
++      "resolved_path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/toolchain/usr/bin/x86_64-w64-mingw32-ar",
++      "bytes": 1394056,
++      "sha256": "8719f227e268da8e4c2b31125d87f64c6a0203a9faa01143395ff672281a8165"
++    },
++    {
++      "path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/toolchain/usr/bin/x86_64-w64-mingw32-windres",
++      "resolved_path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/toolchain/usr/bin/x86_64-w64-mingw32-windres",
++      "bytes": 1488464,
++      "sha256": "7eeabae2d8ea9a3909aecfc6abc9e59e7465cb5b84e391fb4006e1544aac6920"
++    },
++    {
++      "path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/toolchain/usr/bin/x86_64-w64-mingw32-strip",
++      "resolved_path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/toolchain/usr/bin/x86_64-w64-mingw32-strip",
++      "bytes": 1512904,
++      "sha256": "ccb06b79fdf9c5f9ac0398e9603d5e09a5eb5bd370994d87fa809da8f527fff8"
++    },
++    {
++      "path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/toolchain/usr/bin/b2",
++      "resolved_path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/toolchain/usr/bin/b2",
++      "bytes": 290864,
++      "sha256": "3c4a7b6fa0380a1c2708038b1e7d3859a5de0bc1ec4c8d25b130c49ef4ba2ef0"
++    },
++    {
++      "path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/toolchain/usr/lib/gcc/x86_64-w64-mingw32/13-posix/cc1plus",
++      "resolved_path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/toolchain/usr/lib/gcc/x86_64-w64-mingw32/13-posix/cc1plus",
++      "bytes": 36483568,
++      "sha256": "c16f17b4bd2d2ca5d2e0203fab5e590c0e4635d0d750e10188717554ddd9cf9c"
++    },
++    {
++      "path": "/workspace/costflow-signing-v8-input/inno-tool-byte-locks-20261009/linux-build-inputs/usr/bin/cmake",
++      "resolved_path": "/workspace/costflow-signing-v8-input/inno-tool-byte-locks-20261009/linux-build-inputs/usr/bin/cmake",
++      "bytes": 11796472,
++      "sha256": "1c5227af4edd22d8d689def545e18ee458260c0fd579eba2187967f38817e638"
++    }
++  ],
++  "host_runtime_libraries": [
++    {
++      "path": "/lib/x86_64-linux-gnu/libc.so.6",
++      "resolved_path": "/usr/lib/x86_64-linux-gnu/libc.so.6",
++      "bytes": 1995216,
++      "sha256": "fa430b8f298f817a266046af84a77533185ad6fc4406c7d3787b5a0a0c207826"
++    },
++    {
++      "path": "/lib64/ld-linux-x86-64.so.2",
++      "resolved_path": "/usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2",
++      "bytes": 225672,
++      "sha256": "438c546d8e8cc48496bf3a95f753051afd9db66a629a74e31a9ded71586b56e0"
++    },
++    {
++      "path": "/lib/x86_64-linux-gnu/libstdc++.so.6",
++      "resolved_path": "/usr/lib/x86_64-linux-gnu/libstdc++.so.6.0.33",
++      "bytes": 2497768,
++      "sha256": "972bb2a18b71140dab0240f8a1f68ab3fb1d56bcd4c4f824a91b70888faf5a00"
++    },
++    {
++      "path": "/lib/x86_64-linux-gnu/libgcc_s.so.1",
++      "resolved_path": "/usr/lib/x86_64-linux-gnu/libgcc_s.so.1",
++      "bytes": 182856,
++      "sha256": "30c61ab012a4241bed033725a09b61f5fdd3bb7df95ee852d0b096520524c7af"
++    },
++    {
++      "path": "/lib/x86_64-linux-gnu/libm.so.6",
++      "resolved_path": "/usr/lib/x86_64-linux-gnu/libm.so.6",
++      "bytes": 977112,
++      "sha256": "6d567d53e895273ca14a1f9dc164fc6c8d39aed2f60aa46a733c2784228915f3"
++    },
++    {
++      "path": "/lib/x86_64-linux-gnu/libz.so.1",
++      "resolved_path": "/usr/lib/x86_64-linux-gnu/libz.so.1.3.1",
++      "bytes": 125376,
++      "sha256": "85590dd58edf5445e18bc7193e5ebc01ac5841f1ae187e97705a662e90c6421e"
++    },
++    {
++      "path": "/lib/x86_64-linux-gnu/libzstd.so.1",
++      "resolved_path": "/usr/lib/x86_64-linux-gnu/libzstd.so.1.5.7",
++      "bytes": 825336,
++      "sha256": "27f07c9a49c2c956bcfb64cd4712976586a66facbf15fc7f09bc37413b5f2b21"
++    },
++    {
++      "path": "/lib/x86_64-linux-gnu/libisl.so.23",
++      "resolved_path": "/usr/lib/x86_64-linux-gnu/libisl.so.23.4.0",
++      "bytes": 2086872,
++      "sha256": "2c3414e22aef73d2955be7acc1e6213c3e12953d9b6b5f748381bb1e326a8147"
++    },
++    {
++      "path": "/lib/x86_64-linux-gnu/libmpc.so.3",
++      "resolved_path": "/usr/lib/x86_64-linux-gnu/libmpc.so.3.3.1",
++      "bytes": 139160,
++      "sha256": "0b478209dd7a8bc37b4f4627795f9214f02572393bacbac04b8fe610ea22e5d0"
++    },
++    {
++      "path": "/lib/x86_64-linux-gnu/libmpfr.so.6",
++      "resolved_path": "/usr/lib/x86_64-linux-gnu/libmpfr.so.6.2.2",
++      "bytes": 794992,
++      "sha256": "4e3ccf5b442fc91054b0153140fe62939009f98ca1367f45de62376d5b18d28c"
++    },
++    {
++      "path": "/lib/x86_64-linux-gnu/libgmp.so.10",
++      "resolved_path": "/usr/lib/x86_64-linux-gnu/libgmp.so.10.5.0",
++      "bytes": 566080,
++      "sha256": "d15e1585c6c267296459570c8ac217ca9123044bcd4e896d2f686b32333445d2"
++    },
++    {
++      "path": "/lib/x86_64-linux-gnu/libcurl.so.4",
++      "resolved_path": "/usr/lib/x86_64-linux-gnu/libcurl.so.4.8.0",
++      "bytes": 983720,
++      "sha256": "4fdc50a9c87bff66d16ca11c5f9f575239e72ee6081a1f36d7b819b97d69341f"
++    },
++    {
++      "path": "/lib/x86_64-linux-gnu/libarchive.so.13",
++      "resolved_path": "/usr/lib/x86_64-linux-gnu/libarchive.so.13.7.4",
++      "bytes": 833536,
++      "sha256": "9b8d5d966c7544aeaef792c4a3568ee9ae58f807b9d71922754d024a59ff37b9"
++    },
++    {
++      "path": "/workspace/costflow-signing-v8-input/inno-tool-byte-locks-20261009/linux-build-inputs/usr/lib/x86_64-linux-gnu/librhash.so.0",
++      "resolved_path": "/workspace/costflow-signing-v8-input/inno-tool-byte-locks-20261009/linux-build-inputs/usr/lib/x86_64-linux-gnu/librhash.so.0",
++      "bytes": 218496,
++      "sha256": "a02aee7fd2f933294f8b7af54c7cc1f35952a966f449cf1a39c670c7beb294c4"
++    },
++    {
++      "path": "/workspace/costflow-signing-v8-input/inno-tool-byte-locks-20261009/linux-build-inputs/usr/lib/x86_64-linux-gnu/libuv.so.1",
++      "resolved_path": "/workspace/costflow-signing-v8-input/inno-tool-byte-locks-20261009/linux-build-inputs/usr/lib/x86_64-linux-gnu/libuv.so.1.0.0",
++      "bytes": 211032,
++      "sha256": "11933a4a53d7cc817afb01610242b59a0e2e1b2bd64589a2203c1f84bbf7083f"
++    },
++    {
++      "path": "/workspace/costflow-signing-v8-input/inno-tool-byte-locks-20261009/linux-build-inputs/usr/lib/x86_64-linux-gnu/libjsoncpp.so.25",
++      "resolved_path": "/workspace/costflow-signing-v8-input/inno-tool-byte-locks-20261009/linux-build-inputs/usr/lib/x86_64-linux-gnu/libjsoncpp.so.1.9.5",
++      "bytes": 219304,
++      "sha256": "72527df2ef55a4af661f691e8be0eeece16a8e9bfc9a2a21971d41738e84b67b"
++    },
++    {
++      "path": "/lib/x86_64-linux-gnu/libnghttp3.so.9",
++      "resolved_path": "/usr/lib/x86_64-linux-gnu/libnghttp3.so.9.2.6",
++      "bytes": 173392,
++      "sha256": "37ecaa050c23fee92d563eec8701164505ef880c00a513cbd6d1d03beeb8fa29"
++    },
++    {
++      "path": "/lib/x86_64-linux-gnu/libnghttp2.so.14",
++      "resolved_path": "/usr/lib/x86_64-linux-gnu/libnghttp2.so.14.28.3",
++      "bytes": 199152,
++      "sha256": "207268890b5be3043575c97af4e08c8326a12321a8a83e7278681b6b6f7d5ea8"
++    },
++    {
++      "path": "/lib/x86_64-linux-gnu/libidn2.so.0",
++      "resolved_path": "/usr/lib/x86_64-linux-gnu/libidn2.so.0.4.0",
++      "bytes": 202872,
++      "sha256": "299cdc741f1dd0834a49d5cb44f3da26b1960bb110c1f521a084400d9b603cbf"
++    },
++    {
++      "path": "/lib/x86_64-linux-gnu/librtmp.so.1",
++      "resolved_path": "/usr/lib/x86_64-linux-gnu/librtmp.so.1",
++      "bytes": 122256,
++      "sha256": "7d4c54c51f62085d79a4c96c7ad52f680f1f2e6d38ff7c8b8fa18d57f89df130"
++    },
++    {
++      "path": "/lib/x86_64-linux-gnu/libssh2.so.1",
++      "resolved_path": "/usr/lib/x86_64-linux-gnu/libssh2.so.1.0.1",
++      "bytes": 297472,
++      "sha256": "56f074036efa31cb9e9aa27db4a3699f5905fe923db5bdb511b4ed286fab197c"
++    },
++    {
++      "path": "/lib/x86_64-linux-gnu/libpsl.so.5",
++      "resolved_path": "/usr/lib/x86_64-linux-gnu/libpsl.so.5.3.4",
++      "bytes": 75616,
++      "sha256": "d9a6975db1b66ed34bdc04195a92a77b7d29b8d6affe4c35c05d7eafe5424fef"
++    },
++    {
++      "path": "/lib/x86_64-linux-gnu/libssl.so.3",
++      "resolved_path": "/usr/lib/x86_64-linux-gnu/libssl.so.3",
++      "bytes": 1101760,
++      "sha256": "4b34859318555bf96d518131bed5fc4d5e35fefa4e1729f49eaa26bd05263850"
++    },
++    {
++      "path": "/lib/x86_64-linux-gnu/libcrypto.so.3",
++      "resolved_path": "/usr/lib/x86_64-linux-gnu/libcrypto.so.3",
++      "bytes": 6517312,
++      "sha256": "8bb5f3fdffe280d4453eb79a4663c2c47af70b7c247fe2e94e2da703cee1fd3d"
++    },
++    {
++      "path": "/lib/x86_64-linux-gnu/libgssapi_krb5.so.2",
++      "resolved_path": "/usr/lib/x86_64-linux-gnu/libgssapi_krb5.so.2.2",
++      "bytes": 346904,
++      "sha256": "c290f761873ebeac539911010526e1c5db86218bfcb29672760da46841741de0"
++    },
++    {
++      "path": "/lib/x86_64-linux-gnu/libldap.so.2",
++      "resolved_path": "/usr/lib/x86_64-linux-gnu/libldap.so.2.0.200",
++      "bytes": 400912,
++      "sha256": "e8f34e65087f24f296fa7a65a8c65383f4a7e2b532c46e40463d4e59a206c20a"
++    },
++    {
++      "path": "/lib/x86_64-linux-gnu/liblber.so.2",
++      "resolved_path": "/usr/lib/x86_64-linux-gnu/liblber.so.2.0.200",
++      "bytes": 63824,
++      "sha256": "ca319704dd4f58b5b3fc8510738850f03f18940544ba04bebf2fa8a23a798346"
++    },
++    {
++      "path": "/lib/x86_64-linux-gnu/libbrotlidec.so.1",
++      "resolved_path": "/usr/lib/x86_64-linux-gnu/libbrotlidec.so.1.1.0",
++      "bytes": 51376,
++      "sha256": "06530583d5927000480f4214d80d0213fec3d34cc448527f932a6eceb50cefef"
++    },
++    {
++      "path": "/lib/x86_64-linux-gnu/libnettle.so.8",
++      "resolved_path": "/usr/lib/x86_64-linux-gnu/libnettle.so.8.10",
++      "bytes": 346216,
++      "sha256": "34ac695c167a593d3587bd88592d33d53e5dc4035984f84446100962f57376fd"
++    },
++    {
++      "path": "/lib/x86_64-linux-gnu/libacl.so.1",
++      "resolved_path": "/usr/lib/x86_64-linux-gnu/libacl.so.1.1.2302",
++      "bytes": 38832,
++      "sha256": "3c03774961231d8485a4dba36ec359a95939a84719799c58cd26173e44bbde90"
++    },
++    {
++      "path": "/lib/x86_64-linux-gnu/liblzma.so.5",
++      "resolved_path": "/usr/lib/x86_64-linux-gnu/liblzma.so.5.8.1",
++      "bytes": 198832,
++      "sha256": "01e05a4b5268805a10a2414a8904fb1fb45c60626dce53b5ea19c1d491049b99"
++    },
++    {
++      "path": "/lib/x86_64-linux-gnu/liblz4.so.1",
++      "resolved_path": "/usr/lib/x86_64-linux-gnu/liblz4.so.1.10.0",
++      "bytes": 154096,
++      "sha256": "67bf8b84af77e962e09be661944f7c61393c4806746734e36db9fbdaebc1de36"
++    },
++    {
++      "path": "/lib/x86_64-linux-gnu/libbz2.so.1.0",
++      "resolved_path": "/usr/lib/x86_64-linux-gnu/libbz2.so.1.0.4",
++      "bytes": 74688,
++      "sha256": "c630f057efedc12f848710d71f40283895591e5b4608539f387895c64e0553da"
++    },
++    {
++      "path": "/lib/x86_64-linux-gnu/libxml2.so.2",
++      "resolved_path": "/usr/lib/x86_64-linux-gnu/libxml2.so.2.9.14",
++      "bytes": 1799256,
++      "sha256": "8f2643af68a9eba917929046806dabd1848867068d0eee0f6799288a8e886963"
++    },
++    {
++      "path": "/lib/x86_64-linux-gnu/libunistring.so.5",
++      "resolved_path": "/usr/lib/x86_64-linux-gnu/libunistring.so.5.2.0",
++      "bytes": 1996840,
++      "sha256": "9c200ec975ff24c0a259d4f6cf0d0fc1736d0c86da30fff3d499ad3d9a368b65"
++    },
++    {
++      "path": "/lib/x86_64-linux-gnu/libgnutls.so.30",
++      "resolved_path": "/usr/lib/x86_64-linux-gnu/libgnutls.so.30.40.3",
++      "bytes": 2246712,
++      "sha256": "4b14edde42e7cbeefd8a6d88d035e096f2e6412a535388bb1d073a1c196e2822"
++    },
++    {
++      "path": "/lib/x86_64-linux-gnu/libhogweed.so.6",
++      "resolved_path": "/usr/lib/x86_64-linux-gnu/libhogweed.so.6.10",
++      "bytes": 305144,
++      "sha256": "2663d9bdca20ba67d2d72f1d4c24b6fd0a3e97d5ee23e7b739788176cf904380"
++    },
++    {
++      "path": "/lib/x86_64-linux-gnu/libkrb5.so.3",
++      "resolved_path": "/usr/lib/x86_64-linux-gnu/libkrb5.so.3.3",
++      "bytes": 883984,
++      "sha256": "c4ab64e6bc2874a83e649e4439be752465da027a0041e2bb5343f81c80f0882d"
++    },
++    {
++      "path": "/lib/x86_64-linux-gnu/libk5crypto.so.3",
++      "resolved_path": "/usr/lib/x86_64-linux-gnu/libk5crypto.so.3.1",
++      "bytes": 187144,
++      "sha256": "c4c3221d0350f882cee0430b58d5fb289a5776c684d3156964864c8a9719dff1"
++    },
++    {
++      "path": "/lib/x86_64-linux-gnu/libcom_err.so.2",
++      "resolved_path": "/usr/lib/x86_64-linux-gnu/libcom_err.so.2.1",
++      "bytes": 18344,
++      "sha256": "dc4828400674492839b630c001db424cd38e5cecfcf46dbf705a637647e04bea"
++    },
++    {
++      "path": "/lib/x86_64-linux-gnu/libkrb5support.so.0",
++      "resolved_path": "/usr/lib/x86_64-linux-gnu/libkrb5support.so.0.1",
++      "bytes": 52208,
++      "sha256": "f559f051ee5d39f151a57d79f2cde475c484030098b0c73f9f7035b421b187c4"
++    },
++    {
++      "path": "/lib/x86_64-linux-gnu/libsasl2.so.2",
++      "resolved_path": "/usr/lib/x86_64-linux-gnu/libsasl2.so.2.0.25",
++      "bytes": 109232,
++      "sha256": "3f93968591811eb3972c3467c69c2968dd9cb2b51f7b7bb48de22ba8e17d13fd"
++    },
++    {
++      "path": "/lib/x86_64-linux-gnu/libbrotlicommon.so.1",
++      "resolved_path": "/usr/lib/x86_64-linux-gnu/libbrotlicommon.so.1.1.0",
++      "bytes": 141496,
++      "sha256": "7b0b0de90d8d3d4f07b99738c0285c6a0dbb6611d774ca44e7ea53a19a01ea68"
++    },
++    {
++      "path": "/lib/x86_64-linux-gnu/libxxhash.so.0",
++      "resolved_path": "/usr/lib/x86_64-linux-gnu/libxxhash.so.0.8.3",
++      "bytes": 71592,
++      "sha256": "7dd49b353facbee50c371d0559ce29db5afee5ac33249ca5c7068420fb642762"
++    },
++    {
++      "path": "/lib/x86_64-linux-gnu/libp11-kit.so.0",
++      "resolved_path": "/usr/lib/x86_64-linux-gnu/libp11-kit.so.0.4.1",
++      "bytes": 1705664,
++      "sha256": "e4ae39be74740511cf8e49e80fdfc16aeee7b822ee313793da1b78ce148ba05f"
++    },
++    {
++      "path": "/lib/x86_64-linux-gnu/libtasn1.so.6",
++      "resolved_path": "/usr/lib/x86_64-linux-gnu/libtasn1.so.6.6.4",
++      "bytes": 88064,
++      "sha256": "cea637336b0855f91260714181894bcea9f345a3a97ce68d6447f6031728cabd"
++    },
++    {
++      "path": "/lib/x86_64-linux-gnu/libkeyutils.so.1",
++      "resolved_path": "/usr/lib/x86_64-linux-gnu/libkeyutils.so.1.10",
++      "bytes": 22448,
++      "sha256": "e5d5a7450d08eff7d4bbcaac75ef2b94d3447c81a1b2ddf3ab85d2de4709a9a8"
++    },
++    {
++      "path": "/lib/x86_64-linux-gnu/libresolv.so.2",
++      "resolved_path": "/usr/lib/x86_64-linux-gnu/libresolv.so.2",
++      "bytes": 63936,
++      "sha256": "d41dd4adacf5a35df426461dd8a92d7bdd5ba29bb61a1c3531bec0ada386f8dd"
++    },
++    {
++      "path": "/lib/x86_64-linux-gnu/libffi.so.8",
++      "resolved_path": "/usr/lib/x86_64-linux-gnu/libffi.so.8.1.4",
++      "bytes": 47576,
++      "sha256": "922024ec5a23f7de1095b1cff2f6cbfb377b5d58cd51fd0ec2e8fe35427653e2"
++    }
++  ],
++  "built_target_archives": [
++    {
++      "path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/boost-stage/lib/libboost_atomic.a",
++      "resolved_path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/boost-stage/lib/libboost_atomic.a",
++      "bytes": 12650,
++      "sha256": "5d2657b7f1a1e61ac6172977cb0d955d991d09b4421f5d9f51aad0f7bf0afd05"
++    },
++    {
++      "path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/boost-stage/lib/libboost_bzip2.a",
++      "resolved_path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/boost-stage/lib/libboost_bzip2.a",
++      "bytes": 99590,
++      "sha256": "fc973efdea3d0d6e0754a374d6f2efae7254e791d3f06867ca8ce0218a065c39"
++    },
++    {
++      "path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/boost-stage/lib/libboost_date_time.a",
++      "resolved_path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/boost-stage/lib/libboost_date_time.a",
++      "bytes": 920,
++      "sha256": "4364b9aaaaefde779f16ea4481a5e0c63b66d60afa05b5719e0c8bec0abda108"
++    },
++    {
++      "path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/boost-stage/lib/libboost_filesystem.a",
++      "resolved_path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/boost-stage/lib/libboost_filesystem.a",
++      "bytes": 511560,
++      "sha256": "c31bef1de029a08b951ed23962d525f0cbe98634c5a7db03984d2a71386da3c6"
++    },
++    {
++      "path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/boost-stage/lib/libboost_iostreams.a",
++      "resolved_path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/boost-stage/lib/libboost_iostreams.a",
++      "bytes": 255148,
++      "sha256": "c9c68e87ded1efb7662d3af21e6093831152066b91b15b7c2041a93a1e7b334c"
++    },
++    {
++      "path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/boost-stage/lib/libboost_program_options.a",
++      "resolved_path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/boost-stage/lib/libboost_program_options.a",
++      "bytes": 1130444,
++      "sha256": "326ce7f018626465b991756901cf9229eb016347cebb87cc613ea452307c19de"
++    },
++    {
++      "path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/boost-stage/lib/libboost_system.a",
++      "resolved_path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/boost-stage/lib/libboost_system.a",
++      "bytes": 892,
++      "sha256": "64f2b9ba0fc6f37b93d8191e3683b203e28c48ee492d70dda99d267568798377"
++    },
++    {
++      "path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/boost-stage/lib/libboost_zlib.a",
++      "resolved_path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/boost-stage/lib/libboost_zlib.a",
++      "bytes": 127090,
++      "sha256": "1cd4935d981ee8274e2c0e74881e39c7b27cd40b284ed4ea96f01e6ab8c5a09a"
++    },
++    {
++      "path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/lzma-build/src/liblzma/.libs/liblzma.a",
++      "resolved_path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/lzma-build/src/liblzma/.libs/liblzma.a",
++      "bytes": 1386318,
++      "sha256": "48571bafd764995bd2fff7c415e7b6a633e65d1eeea0b685036c0e5b324add28"
++    }
++  ],
++  "input_security": "official Ubuntu HTTPS/index SHA verification; no signed-metadata verification claim",
++  "inno_source_modified": false,
++  "system_packages_installed": false,
++  "global_trust_modified": false,
++  "credentials_modified": false,
++  "Windows_executed": false,
++  "initial_failures": [
++    {
++      "stage": "official Boost archive metadata delivery",
++      "error": "Tunnel connection failed: 403 Forbidden",
++      "resolution": "same 1.83.0 original source from user-authorized official Ubuntu repository; no retry/bypass/access changes"
++    },
++    {
++      "stage": "Boost native bootstrap",
++      "error": "jamgram.cpp/hpp absent from Ubuntu original archive",
++      "resolution": "official same-version Ubuntu packaged Linux B2; no parser source changes"
++    },
++    {
++      "stage": "LZMA resource compilation",
++      "error": "windres preprocessing: x86_64-w64-mingw32-gcc not found",
++      "resolution": "two fresh task-local aliases to verified posix drivers; no global alternatives"
++    }
++  ],
++  "host_CMake_LD_LIBRARY_PATH": "/workspace/costflow-signing-v8-input/inno-tool-byte-locks-20261009/linux-build-inputs/usr/lib/x86_64-linux-gnu"
++}

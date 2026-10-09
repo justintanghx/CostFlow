@@ -1,0 +1,282 @@
+{
+  "schema": "costflow.inno_windows_candidate_pe.v1",
+  "binary": {
+    "bytes": 2241051,
+    "sha256": "666bbba852b5428e1d2dc502c48cc9df96cade556271dca349f3fcc6115985d3"
+  },
+  "unstripped_binary": {
+    "bytes": 28034522,
+    "sha256": "fccfd5fc5d03d15c2fd17faefd2e96d6ea02e49b60aa2fd25427d942cb1ddb80"
+  },
+  "postprocess": {
+    "tool": {
+      "bytes": 1512904,
+      "sha256": "ccb06b79fdf9c5f9ac0398e9603d5e09a5eb5bd370994d87fa809da8f527fff8"
+    },
+    "arguments": [
+      "--strip-unneeded"
+    ],
+    "original_preserved": true,
+    "COFF_timestamp_rewritten_by_strip": true,
+    "repeatability_claimed": false
+  },
+  "machine": "0x8664",
+  "optional_magic": "0x020b",
+  "COFF_timestamp": 1791575367,
+  "sections": 10,
+  "security_directory": {
+    "offset": 0,
+    "bytes": 0
+  },
+  "imports": [
+    "KERNEL32.dll",
+    "msvcrt.dll",
+    "SHELL32.dll"
+  ],
+  "runtime_DLLs_supplied": [],
+  "contiguous_ascii_6_4_0_1_marker_present": false,
+  "parser_source_entry_present": true,
+  "parser_object_linked": true,
+  "compile_configuration": {
+    "LZMA": true,
+    "Win32_charset": true,
+    "iconv": false,
+    "crosscompiling": true,
+    "static": true,
+    "BUILD_TESTS": false,
+    "RUN_TESTS": false,
+    "RUN_TARGET": ""
+  },
+  "linked_archives": [
+    {
+      "path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/windows-reader-build/CMakeFiles/innoextract.dir/objects.a",
+      "resolved_path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/windows-reader-build/CMakeFiles/innoextract.dir/objects.a",
+      "bytes": 32590672,
+      "sha256": "7ef9cae66014938e2537e459516d2ee52f0e65346c172de140178183f609f9f5"
+    },
+    {
+      "path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/lzma-build/src/liblzma/.libs/liblzma.a",
+      "resolved_path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/lzma-build/src/liblzma/.libs/liblzma.a",
+      "bytes": 1386318,
+      "sha256": "48571bafd764995bd2fff7c415e7b6a633e65d1eeea0b685036c0e5b324add28"
+    },
+    {
+      "path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/boost-stage/lib/libboost_iostreams.a",
+      "resolved_path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/boost-stage/lib/libboost_iostreams.a",
+      "bytes": 255148,
+      "sha256": "c9c68e87ded1efb7662d3af21e6093831152066b91b15b7c2041a93a1e7b334c"
+    },
+    {
+      "path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/boost-stage/lib/libboost_filesystem.a",
+      "resolved_path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/boost-stage/lib/libboost_filesystem.a",
+      "bytes": 511560,
+      "sha256": "c31bef1de029a08b951ed23962d525f0cbe98634c5a7db03984d2a71386da3c6"
+    },
+    {
+      "path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/boost-stage/lib/libboost_date_time.a",
+      "resolved_path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/boost-stage/lib/libboost_date_time.a",
+      "bytes": 920,
+      "sha256": "4364b9aaaaefde779f16ea4481a5e0c63b66d60afa05b5719e0c8bec0abda108"
+    },
+    {
+      "path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/boost-stage/lib/libboost_system.a",
+      "resolved_path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/boost-stage/lib/libboost_system.a",
+      "bytes": 892,
+      "sha256": "64f2b9ba0fc6f37b93d8191e3683b203e28c48ee492d70dda99d267568798377"
+    },
+    {
+      "path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/boost-stage/lib/libboost_program_options.a",
+      "resolved_path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/boost-stage/lib/libboost_program_options.a",
+      "bytes": 1130444,
+      "sha256": "326ce7f018626465b991756901cf9229eb016347cebb87cc613ea452307c19de"
+    },
+    {
+      "path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/boost-stage/lib/libboost_zlib.a",
+      "resolved_path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/boost-stage/lib/libboost_zlib.a",
+      "bytes": 127090,
+      "sha256": "1cd4935d981ee8274e2c0e74881e39c7b27cd40b284ed4ea96f01e6ab8c5a09a"
+    },
+    {
+      "path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/boost-stage/lib/libboost_bzip2.a",
+      "resolved_path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/boost-stage/lib/libboost_bzip2.a",
+      "bytes": 99590,
+      "sha256": "fc973efdea3d0d6e0754a374d6f2efae7254e791d3f06867ca8ce0218a065c39"
+    },
+    {
+      "path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/toolchain/usr/bin/../lib/gcc/x86_64-w64-mingw32/13-posix/../../../../x86_64-w64-mingw32/lib/libkernel32.a",
+      "resolved_path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/toolchain/usr/x86_64-w64-mingw32/lib/libkernel32.a",
+      "bytes": 1538740,
+      "sha256": "e75503ace322f177406489227c6109c6e6589410ae98a8ee07a6b6f89aa22113"
+    },
+    {
+      "path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/toolchain/usr/bin/../lib/gcc/x86_64-w64-mingw32/13-posix/../../../../x86_64-w64-mingw32/lib/libuser32.a",
+      "resolved_path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/toolchain/usr/x86_64-w64-mingw32/lib/libuser32.a",
+      "bytes": 740006,
+      "sha256": "da33e7803fcffe77c7192ef0386f286dbeb49e993d40bf97237ca0b20c4d8da0"
+    },
+    {
+      "path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/toolchain/usr/bin/../lib/gcc/x86_64-w64-mingw32/13-posix/../../../../x86_64-w64-mingw32/lib/libgdi32.a",
+      "resolved_path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/toolchain/usr/x86_64-w64-mingw32/lib/libgdi32.a",
+      "bytes": 750604,
+      "sha256": "87a31c0ece001104fffe9d7e4c191ea1505ec6eaa0f67836a693fb33796f0b99"
+    },
+    {
+      "path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/toolchain/usr/bin/../lib/gcc/x86_64-w64-mingw32/13-posix/../../../../x86_64-w64-mingw32/lib/libwinspool.a",
+      "resolved_path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/toolchain/usr/x86_64-w64-mingw32/lib/libwinspool.a",
+      "bytes": 155362,
+      "sha256": "4739865beb5458df820338a36049d27da4ea1ede58292b76209a3fa8f6981c48"
+    },
+    {
+      "path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/toolchain/usr/bin/../lib/gcc/x86_64-w64-mingw32/13-posix/../../../../x86_64-w64-mingw32/lib/libshell32.a",
+      "resolved_path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/toolchain/usr/x86_64-w64-mingw32/lib/libshell32.a",
+      "bytes": 309190,
+      "sha256": "b0ff7139afbc6dcf012a972dcd5545ed984776cd0b1f5f28031c1bd0576468bc"
+    },
+    {
+      "path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/toolchain/usr/bin/../lib/gcc/x86_64-w64-mingw32/13-posix/../../../../x86_64-w64-mingw32/lib/libole32.a",
+      "resolved_path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/toolchain/usr/x86_64-w64-mingw32/lib/libole32.a",
+      "bytes": 413420,
+      "sha256": "2b34534ab0803a7aed39ed426498eba37b937a03a1a5dc2c658e70479cad8912"
+    },
+    {
+      "path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/toolchain/usr/bin/../lib/gcc/x86_64-w64-mingw32/13-posix/../../../../x86_64-w64-mingw32/lib/liboleaut32.a",
+      "resolved_path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/toolchain/usr/x86_64-w64-mingw32/lib/liboleaut32.a",
+      "bytes": 313672,
+      "sha256": "d3334a81870cf29dfa2bda7f060604584b956e85db164bfdd230c7004b17d8b6"
+    },
+    {
+      "path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/toolchain/usr/bin/../lib/gcc/x86_64-w64-mingw32/13-posix/../../../../x86_64-w64-mingw32/lib/libuuid.a",
+      "resolved_path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/toolchain/usr/x86_64-w64-mingw32/lib/libuuid.a",
+      "bytes": 1256116,
+      "sha256": "2300d57163714d95f6586419302d106003cd74f86746e893cd02cc69357c3b70"
+    },
+    {
+      "path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/toolchain/usr/bin/../lib/gcc/x86_64-w64-mingw32/13-posix/../../../../x86_64-w64-mingw32/lib/libcomdlg32.a",
+      "resolved_path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/toolchain/usr/x86_64-w64-mingw32/lib/libcomdlg32.a",
+      "bytes": 21154,
+      "sha256": "08f4c140d25792ca755869eccb2ac25f0573ed48bc345039435726b1dad6e979"
+    },
+    {
+      "path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/toolchain/usr/bin/../lib/gcc/x86_64-w64-mingw32/13-posix/../../../../x86_64-w64-mingw32/lib/libadvapi32.a",
+      "resolved_path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/toolchain/usr/x86_64-w64-mingw32/lib/libadvapi32.a",
+      "bytes": 685420,
+      "sha256": "1c822541aec872d47c4989cd612c6b6c8d4bfe9a4aec230fbe4f9de976bd0a50"
+    },
+    {
+      "path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/toolchain/usr/bin/../lib/gcc/x86_64-w64-mingw32/13-posix/libstdc++.a",
+      "resolved_path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/toolchain/usr/lib/gcc/x86_64-w64-mingw32/13-posix/libstdc++.a",
+      "bytes": 6820700,
+      "sha256": "b8212bed7472ad2e3ddca7927db62f64b47615af14ab0c1a2058da434463205e"
+    },
+    {
+      "path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/toolchain/usr/bin/../lib/gcc/x86_64-w64-mingw32/13-posix/../../../../x86_64-w64-mingw32/lib/libmingw32.a",
+      "resolved_path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/toolchain/usr/x86_64-w64-mingw32/lib/libmingw32.a",
+      "bytes": 151518,
+      "sha256": "91d43fcc2e4445bf7c0a07c8f5e282f9a617b9f5024096d54b39f36c1fe1b0d7"
+    },
+    {
+      "path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/toolchain/usr/bin/../lib/gcc/x86_64-w64-mingw32/13-posix/libgcc.a",
+      "resolved_path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/toolchain/usr/lib/gcc/x86_64-w64-mingw32/13-posix/libgcc.a",
+      "bytes": 2851342,
+      "sha256": "6dbb62ccecc0011e71cb258ed84adb7f5b6078ef4fa6b21b66fcd4375af004af"
+    },
+    {
+      "path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/toolchain/usr/bin/../lib/gcc/x86_64-w64-mingw32/13-posix/libgcc_eh.a",
+      "resolved_path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/toolchain/usr/lib/gcc/x86_64-w64-mingw32/13-posix/libgcc_eh.a",
+      "bytes": 9918,
+      "sha256": "df7345dd6c17ec84d1f9585ac5942ab026864f25195bb85f55e830209d525a14"
+    },
+    {
+      "path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/toolchain/usr/bin/../lib/gcc/x86_64-w64-mingw32/13-posix/../../../../x86_64-w64-mingw32/lib/libmoldname.a",
+      "resolved_path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/toolchain/usr/x86_64-w64-mingw32/lib/libmoldname.a",
+      "bytes": 1744,
+      "sha256": "de3f7ca0e0c2255f8929773a06a401275027764ac456050c4bb475bc21320669"
+    },
+    {
+      "path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/toolchain/usr/bin/../lib/gcc/x86_64-w64-mingw32/13-posix/../../../../x86_64-w64-mingw32/lib/libmingwex.a",
+      "resolved_path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/toolchain/usr/x86_64-w64-mingw32/lib/libmingwex.a",
+      "bytes": 2300900,
+      "sha256": "6ceb2a7d0c436561870b249cd60e858ac7e4a9f5206b1e52d9c3f1326eb6ec43"
+    },
+    {
+      "path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/toolchain/usr/bin/../lib/gcc/x86_64-w64-mingw32/13-posix/../../../../x86_64-w64-mingw32/lib/libmsvcrt.a",
+      "resolved_path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/toolchain/usr/x86_64-w64-mingw32/lib/libmsvcrt.a",
+      "bytes": 1478094,
+      "sha256": "b1839170e5541602c47487019f09c05461eea9389e59b44c815f3060ac894af6"
+    },
+    {
+      "path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/toolchain/usr/bin/../lib/gcc/x86_64-w64-mingw32/13-posix/../../../../x86_64-w64-mingw32/lib/libpthread.a",
+      "resolved_path": "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/toolchain/usr/x86_64-w64-mingw32/lib/libpthread.a",
+      "bytes": 284444,
+      "sha256": "9e012c59a71861f568ea87bf4a905d2e07402c334ce8ce0dd7d884056896713c"
+    }
+  ],
+  "distribution_members": [
+    {
+      "path": "README.txt",
+      "bytes": 434,
+      "sha256": "e7a3714a8253f65f2119c8d7e583963c98805fe4f3bc14b61cc054180017d265"
+    },
+    {
+      "path": "innoextract.exe",
+      "bytes": 2241051,
+      "sha256": "666bbba852b5428e1d2dc502c48cc9df96cade556271dca349f3fcc6115985d3"
+    },
+    {
+      "path": "licenses/Boost-LICENSE_1_0.txt",
+      "bytes": 1338,
+      "sha256": "c9bff75738922193e67fa726fa225535870d2aa1059f91452c411736284ad566"
+    },
+    {
+      "path": "licenses/GCC-runtime-copyright.txt",
+      "bytes": 75729,
+      "sha256": "a481f772f7a53335f13b32c6c54eb1c8577ce97704edd3757ab7ed4287a8e96a"
+    },
+    {
+      "path": "licenses/GPL-2.txt",
+      "bytes": 17984,
+      "sha256": "edaef632cbb643e4e7a221717a6c441a4c1a7c918e6e4d56debc3d8739b233f6"
+    },
+    {
+      "path": "licenses/GPL-3.txt",
+      "bytes": 35149,
+      "sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
+    },
+    {
+      "path": "licenses/MinGW-w64-copyright.txt",
+      "bytes": 37808,
+      "sha256": "af23297b7d17e8e31817a5d58088de6fdafe34705bb5a7d1d330f08711b31314"
+    },
+    {
+      "path": "licenses/bzip2-LICENSE.txt",
+      "bytes": 1896,
+      "sha256": "c6dbbf828498be844a89eaa3b84adbab3199e342eb5cb2ed2f0d4ba7ec0f38a3"
+    },
+    {
+      "path": "licenses/innoextract-LICENSE.txt",
+      "bytes": 886,
+      "sha256": "7cd6f3bf0c83f2c3ce8438aab20a4827a5de934fb87dd7966f6f3f2651685127"
+    },
+    {
+      "path": "licenses/liblzma-COPYING.txt",
+      "bytes": 3330,
+      "sha256": "72d7ef9c98be319fd34ce88b45203b36d5936f9c49e82bf3198ffee5e0c7d87e"
+    },
+    {
+      "path": "licenses/zlib-README.txt",
+      "bytes": 5313,
+      "sha256": "b9b5cb6c619ae9553f87336c8bb0760662d55db66b21b08a62b360a72e6a0abe"
+    }
+  ],
+  "Windows_or_Wine_executed": false,
+  "native_6_4_listing_or_CRC_qualified": false,
+  "ISCC_compile_qualified": false,
+  "signed": false,
+  "ready": false,
+  "operational_lock_updated": false,
+  "audit_checker_notes": [
+    "strip changed zero linker timestamp: actual value recorded; -D probe confirmed option governs archives; no repeatability claim",
+    "contiguous version literal absent: no static format-support assertion; exact source/parser object binding retained, native data-version/readback mandatory",
+    "relative archive LOAD path and flat archive member name resolved from actual link working directory"
+  ]
+}

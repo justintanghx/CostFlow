@@ -1,0 +1,17 @@
+{
+  "as_found": "dedicated_paths_present",
+  "mode": "verified_existing",
+  "exit_code": 0,
+  "helper_status": "passed",
+  "doctor_exit_code": 0,
+  "source_commit": "95fda64de9e06ddd31be23edcf09319dee42740a",
+  "source_tree": "b95947a2c40e6131159b4c882e0fb7982ac72009",
+  "source_dirty": false,
+  "python": "3.13.7",
+  "active_locked_requirements": 113,
+  "lock_mismatches": 0,
+  "pip_check": "passed",
+  "optional_tencent_sdk": false,
+  "installed": false,
+  "platform_install_behavior": "unverified"
+}

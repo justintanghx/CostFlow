@@ -2136,3 +2136,11 @@ the repaired path. Default authority and pending native/tool boundaries remain.
 官方 Windows innoextract 1.9 的 10 文件字节也已核对，但旧来源/格式不符合固定
 6e9e34ed/6.4 合同，未填作接受工具。所有 ready/执行授权仍 false；Windows 抽取器
 真实构建、原生编译/抽取及 wrapper 签名仍 pending，未修改独立 Windows 冻结来源。
+
+随后从已审查 `2e696a67…` 独立准备
+[固定源码 Windows 抽取器候选](signing-owner-approval/full-setup-import-20261009/windows-extractor-candidate-20261009/README.md)：
+Linux 交叉构建已产出 2,241,051 字节 AMD64 PE，完整静态构建输入、27 个链接
+archive 身份、三项系统 DLL imports 及 11 文件分发清单已核对。候选从未在
+Windows/Wine 执行，未替换现行抽取锁；所有 ready/权限仍 false。后续须精确
+候选识别 6.4.0.1、95 项 listing/两次 CRC 回读及独立无签名 ISCC 编译，不能将
+Linux 构建或此前 Windows 来源结果外推为这些原生步骤通过。

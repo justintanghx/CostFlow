@@ -1,0 +1,2 @@
+using gcc : mingw : "/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/toolchain/usr/bin/x86_64-w64-mingw32-g++-posix" ;
+using lzma : 5.4.5 : <include>/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/source/xz-5.4.5/src/liblzma/api <search>/workspace/costflow-signing-v8-input/inno-windows-cross-candidate-20261009/lzma-build/src/liblzma/.libs <name>lzma : <define>LZMA_API_STATIC ;

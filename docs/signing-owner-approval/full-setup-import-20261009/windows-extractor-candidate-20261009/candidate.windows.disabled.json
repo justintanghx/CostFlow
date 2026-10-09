@@ -1,0 +1,90 @@
+{
+  "schema": "costflow.inno_extract_tool.v1",
+  "platform": "windows-x86_64",
+  "source": {
+    "repository": "dscharrer/innoextract",
+    "commit": "6e9e34ed0876014fdb46e684103ef8c3605e382e",
+    "tree": "ee08c5426b737a31eb7fe9e4511a0650fee6fbfa",
+    "archive_sha256": "4d885b27e452dcb137a9d97736b19478447f172bcfed1aa98d80138e9a4c08ae",
+    "archive_url": "https://codeload.github.com/dscharrer/innoextract/tar.gz/6e9e34ed0876014fdb46e684103ef8c3605e382e",
+    "archive_bytes": 215658
+  },
+  "unknown_versions_refused": true,
+  "installer_execution_allowed": false,
+  "ready": false,
+  "enabled": false,
+  "signing_allowed": false,
+  "windows_qualified": false,
+  "binary": {
+    "bytes": 2241051,
+    "sha256": "666bbba852b5428e1d2dc502c48cc9df96cade556271dca349f3fcc6115985d3"
+  },
+  "members": [
+    {
+      "path": "README.txt",
+      "bytes": 434,
+      "sha256": "e7a3714a8253f65f2119c8d7e583963c98805fe4f3bc14b61cc054180017d265"
+    },
+    {
+      "path": "innoextract.exe",
+      "bytes": 2241051,
+      "sha256": "666bbba852b5428e1d2dc502c48cc9df96cade556271dca349f3fcc6115985d3"
+    },
+    {
+      "path": "licenses/Boost-LICENSE_1_0.txt",
+      "bytes": 1338,
+      "sha256": "c9bff75738922193e67fa726fa225535870d2aa1059f91452c411736284ad566"
+    },
+    {
+      "path": "licenses/GCC-runtime-copyright.txt",
+      "bytes": 75729,
+      "sha256": "a481f772f7a53335f13b32c6c54eb1c8577ce97704edd3757ab7ed4287a8e96a"
+    },
+    {
+      "path": "licenses/GPL-2.txt",
+      "bytes": 17984,
+      "sha256": "edaef632cbb643e4e7a221717a6c441a4c1a7c918e6e4d56debc3d8739b233f6"
+    },
+    {
+      "path": "licenses/GPL-3.txt",
+      "bytes": 35149,
+      "sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
+    },
+    {
+      "path": "licenses/MinGW-w64-copyright.txt",
+      "bytes": 37808,
+      "sha256": "af23297b7d17e8e31817a5d58088de6fdafe34705bb5a7d1d330f08711b31314"
+    },
+    {
+      "path": "licenses/bzip2-LICENSE.txt",
+      "bytes": 1896,
+      "sha256": "c6dbbf828498be844a89eaa3b84adbab3199e342eb5cb2ed2f0d4ba7ec0f38a3"
+    },
+    {
+      "path": "licenses/innoextract-LICENSE.txt",
+      "bytes": 886,
+      "sha256": "7cd6f3bf0c83f2c3ce8438aab20a4827a5de934fb87dd7966f6f3f2651685127"
+    },
+    {
+      "path": "licenses/liblzma-COPYING.txt",
+      "bytes": 3330,
+      "sha256": "72d7ef9c98be319fd34ce88b45203b36d5936f9c49e82bf3198ffee5e0c7d87e"
+    },
+    {
+      "path": "licenses/zlib-README.txt",
+      "bytes": 5313,
+      "sha256": "b9b5cb6c619ae9553f87336c8bb0760662d55db66b21b08a62b360a72e6a0abe"
+    }
+  ],
+  "qualified_setup_data_versions": [],
+  "candidate_only": true,
+  "operational_lock_installed": false,
+  "expected_native_setup_data_version": "6.4.0.1 (unicode)",
+  "audit_evidence": "docs/signing-owner-approval/full-setup-import-20261009/windows-extractor-candidate-20261009/candidate-pe-readback.json",
+  "build_evidence": "docs/signing-owner-approval/full-setup-import-20261009/windows-extractor-candidate-20261009/windows-build-inputs.json",
+  "pending": [
+    "native exact candidate --data-version, complete 95-file listing and two CRC/hash readbacks",
+    "independent unsigned Windows ISCC compile using the reviewed exact 93-file compiler directory",
+    "native process/cleanup qualification and reviewed operational lock acceptance; no execution authorization implied"
+  ]
+}

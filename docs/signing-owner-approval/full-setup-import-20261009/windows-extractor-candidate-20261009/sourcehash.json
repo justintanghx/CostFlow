@@ -1,0 +1,70 @@
+{
+  "schema": "costflow.inno_windows_candidate_sourcehash.v1",
+  "base_commit": "2e696a678791b9079d48c7d4e5aa55a98fc58826",
+  "base_tree": "6d5132bcfbeb98016d455d11282b963727bfffbd",
+  "branch": "prep/inno-windows-cross-candidate-20261009",
+  "sourcehash": "868d64aa71ce57c9a5d97113f98bb9e3f7c9aa8dae8608b18df11aa0a9eb4a6c",
+  "encoding": "SHA256 of compact sorted-key JSON files array, UTF-8",
+  "files": [
+    {
+      "path": "docs/CLOUD_DEVELOPMENT_HANDOFF.md",
+      "bytes": 57866,
+      "sha256": "50c788ad66ab0545bf78548ce35b0fb93fbab7fdc635a8f7a8193e47d050fb88"
+    },
+    {
+      "path": "docs/CLOUD_FULL_PLAN_STATUS.md",
+      "bytes": 150993,
+      "sha256": "4b595a91b32519cda9b4f11667c602b5d0a288e95b0037363adb49bfeb4df04a"
+    },
+    {
+      "path": "docs/signing-owner-approval/full-setup-import-20261009/windows-extractor-candidate-20261009/README.md",
+      "bytes": 8989,
+      "sha256": "b1dc93ab5bb6c22e4c1f6990405ef3af54de83fe4860b720b7d20a1732af96ef"
+    },
+    {
+      "path": "docs/signing-owner-approval/full-setup-import-20261009/windows-extractor-candidate-20261009/candidate-pe-readback.json",
+      "bytes": 15517,
+      "sha256": "92d42aa3817a3226595fce152a7aa2bb5eb542a606f481451da2efe58f7ed261"
+    },
+    {
+      "path": "docs/signing-owner-approval/full-setup-import-20261009/windows-extractor-candidate-20261009/candidate.windows.disabled.json",
+      "bytes": 3351,
+      "sha256": "e5167b0efa907dce4dffe55bbe2b14ca6faf2538b49a1978a6f665dc74737dd2"
+    },
+    {
+      "path": "docs/signing-owner-approval/full-setup-import-20261009/windows-extractor-candidate-20261009/compile-configuration.hpp",
+      "bytes": 1324,
+      "sha256": "2ca8a5d33db7272c50849cac3c06d6346823f606788a34adf8a8080ee795d4fb"
+    },
+    {
+      "path": "docs/signing-owner-approval/full-setup-import-20261009/windows-extractor-candidate-20261009/compile-flags.txt",
+      "bytes": 1057,
+      "sha256": "ca2b41cc0013b1dd60bf0fa685d4ac56708fa83d49e09600e11a3a575fb67aba"
+    },
+    {
+      "path": "docs/signing-owner-approval/full-setup-import-20261009/windows-extractor-candidate-20261009/link-command.txt",
+      "bytes": 1521,
+      "sha256": "b8705c53bbfb18808e6c78a60bb3f1b873d503133da4178b19be961a7c5ee839"
+    },
+    {
+      "path": "docs/signing-owner-approval/full-setup-import-20261009/windows-extractor-candidate-20261009/mingw-toolchain.cmake",
+      "bytes": 1176,
+      "sha256": "7f5c7dfbdd856889c01fbb5cfb31aa212d306507d7094761097c2bff9a0960f9"
+    },
+    {
+      "path": "docs/signing-owner-approval/full-setup-import-20261009/windows-extractor-candidate-20261009/mingw-user-config.jam",
+      "bytes": 434,
+      "sha256": "8aeef7f3d3a534d1f7284ee2cfe0ffec4076d4dc601344c65bdf05f4aaa4c1a6"
+    },
+    {
+      "path": "docs/signing-owner-approval/full-setup-import-20261009/windows-extractor-candidate-20261009/start-verification.json",
+      "bytes": 504,
+      "sha256": "6611f1cc8c5e0d372ca9666aab958dbb29f916229020c2f7361c04735bd6f52b"
+    },
+    {
+      "path": "docs/signing-owner-approval/full-setup-import-20261009/windows-extractor-candidate-20261009/windows-build-inputs.json",
+      "bytes": 31368,
+      "sha256": "d04b2ff15e3f56c80c6cbc5a824ef467b3f9168a117907aa6fa811ee042f1cb2"
+    }
+  ]
+}
