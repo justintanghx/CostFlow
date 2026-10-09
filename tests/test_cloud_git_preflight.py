@@ -327,8 +327,7 @@ def test_git_errors_do_not_expose_child_output(tmp_path, monkeypatch, capsys):
     assert "synthetic-private" not in str(error.value) + capsys.readouterr().err
 
 
-@pytest.mark.skipif(os.name == "nt", reason="Synthetic shell remote-helper witness runs on Linux")
-def test_missing_promisor_tree_can_fetch_but_preflight_forbids_it(repository, tmp_path, monkeypatch):
+def _assert_promisor_contract(repository, tmp_path, monkeypatch):
     root, git, commit, tree = repository
     marker = tmp_path / "synthetic-remote-called"
     helper = tmp_path / "git-remote-synthetic"
@@ -351,6 +350,174 @@ def test_missing_promisor_tree_can_fetch_but_preflight_forbids_it(repository, tm
     with pytest.raises(RuntimeError, match="preflight failed: source.tree"):
         cloud_dev.check_source(commit, tree)
     assert not marker.exists()
+
+
+def _owned_promisor_contract(repository, tmp_path, *, fault=None):
+    """Linux-only owner for this exact synthetic Git error-helper contract."""
+    root, _, commit, tree = repository
+    started = time.monotonic()
+    receipt_path = tmp_path / "promisor-owner.json"
+    supervisor = tmp_path / "promisor-owner.py"
+    config = dict(root=str(root), tmp=str(tmp_path), commit=commit, tree=tree, receipt=str(receipt_path),
+                  module=str(Path(__file__).resolve()), repo=str(cloud_dev.ROOT),
+                  deadline=started + 5, fault=fault)
+    supervisor.write_text("CONFIG=" + repr(config) + "\n" + textwrap.dedent('''\
+        import ctypes,json,os,runpy,signal,subprocess,sys,time
+        from pathlib import Path
+        import pytest
+        sys.path.insert(0,CONFIG['repo'])
+        from scripts import phase7s_pytest_lanes as lanes
+        from scripts.pytest_file_checkpoint_plugin import write_progress
+        receipt={'contract_passed':False,'cleanup_complete':False,'spawned':[],'direct_waits':[],
+                 'reaped':[],'errors':[],'cancel_requests':0,'dropped':0}
+        spawn=lanes._lane_process_identity(os.getpid())
+        receipt['supervisor_identity']=spawn
+        def error(exc):
+            if len(receipt['errors'])<8:
+                receipt['errors'].append({'type':type(exc).__name__,'errno':getattr(exc,'errno',None)})
+        def interrupt(signum,frame):
+            receipt['cancel_requests']+=1
+            raise KeyboardInterrupt
+        def expired(signum,frame):
+            raise subprocess.TimeoutExpired('synthetic promisor contract',5)
+        OriginalPopen=subprocess.Popen
+        class ObservedPopen(OriginalPopen):
+            def __init__(self,*args,**kwargs):
+                operation=next((x for x in args[0] if x in ('config','rev-parse')),'other')
+                if CONFIG['fault']=='timeout' and args[0]==['git','-C',CONFIG['root'],'rev-parse','HEAD^{tree}']:
+                    helper=Path(CONFIG['tmp'])/'git-remote-synthetic'
+                    original=helper.read_text();assert original.endswith('exit 1\\n')
+                    helper.write_text(original[:-7]+'sleep 60\\n')
+                    receipt['controlled_timeout_helper']=True
+                super().__init__(*args,**kwargs)
+                self._owned_identity=lanes._lane_process_identity(self.pid)
+                self._owned_wait_recorded=False
+                if len(receipt['spawned'])<16:
+                    receipt['spawned'].append({'caller_pid':os.getpid(),'operation':operation,'identity':self._owned_identity})
+                else:receipt['dropped']+=1
+            def wait(self,*args,**kwargs):
+                code=super().wait(*args,**kwargs)
+                if not getattr(self,'_owned_wait_recorded',False):
+                    self._owned_wait_recorded=True
+                    if len(receipt['direct_waits'])<16:
+                        receipt['direct_waits'].append({'pid':self.pid,'exit_code':code,'method':'Popen.wait'})
+                    else:receipt['dropped']+=1
+                return code
+        code=1
+        try:
+            for sig in (signal.SIGINT,signal.SIGTERM):signal.signal(sig,interrupt)
+            signal.signal(signal.SIGALRM,expired)
+            libc=ctypes.CDLL(None,use_errno=True)
+            if libc.prctl(36,1,0,0,0)!=0:raise OSError(ctypes.get_errno(),'subreaper refused')
+            signal.setitimer(signal.ITIMER_REAL,max(.001,CONFIG['deadline']-time.monotonic()))
+            subprocess.Popen=ObservedPopen
+            namespace=runpy.run_path(CONFIG['module'])
+            root=Path(CONFIG['root'])
+            def git(*args):
+                return subprocess.check_output(['git','-C',str(root),*args],stdin=subprocess.DEVNULL,
+                                               timeout=5,text=True).strip()
+            with pytest.MonkeyPatch.context() as patch:
+                namespace['_assert_promisor_contract']((root,git,CONFIG['commit'],CONFIG['tree']),Path(CONFIG['tmp']),patch)
+            receipt['contract_passed']=True
+            if CONFIG['fault']=='assertion':raise AssertionError('controlled contract tail')
+            if CONFIG['fault']=='interrupt':signal.raise_signal(signal.SIGINT)
+            code=0
+        except BaseException as exc:error(exc)
+        finally:
+            for sig in (signal.SIGINT,signal.SIGTERM,signal.SIGALRM):signal.signal(sig,signal.SIG_IGN)
+            signal.setitimer(signal.ITIMER_REAL,0)
+            limit=CONFIG['deadline']+1
+            known={}
+            while time.monotonic()<limit:
+                observed=lanes._lane_group_observation(spawn)
+                receipt['last_group_observation']=observed
+                known.update({m['pid']:m for m in observed['members'] if m['pid']!=os.getpid()})
+                for member in observed['members']:
+                    if member.get('ppid')!=os.getpid():continue
+                    pid=member['pid'];known[pid]=member
+                    try:
+                        waited,status=os.waitpid(pid,os.WNOHANG)
+                        if waited:
+                            if len(receipt['reaped'])<16:
+                                receipt['reaped'].append({'waited_pid':waited,'exit_code':os.waitstatus_to_exitcode(status),
+                                                         'identity':member,'owner_pid':os.getpid()})
+                            else:receipt['dropped']+=1
+                        else:
+                            # Kernel wait ownership holds this PID until real collection.
+                            os.kill(pid,signal.SIGKILL)
+                    except ChildProcessError:pass
+                    except OSError as exc:error(exc)
+                try:
+                    waited,status=os.waitpid(-1,os.WNOHANG)
+                except ChildProcessError:
+                    receipt['cleanup_complete']=True;break
+                if waited:
+                    if len(receipt['reaped'])<16:
+                        receipt['reaped'].append({'waited_pid':waited,'exit_code':os.waitstatus_to_exitcode(status),
+                                                 'identity':known.get(waited),'owner_pid':os.getpid()})
+                    else:receipt['dropped']+=1
+                else:time.sleep(.005)
+            if not receipt['cleanup_complete']:code=1
+            write_progress(Path(CONFIG['receipt']),receipt)
+        sys.exit(code)
+        '''), encoding="utf-8")
+    process = subprocess.Popen([sys.executable, "-B", str(supervisor)], stdin=subprocess.DEVNULL,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    try:
+        code = process.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        process.send_signal(signal.SIGTERM)
+        code = process.wait(timeout=max(.01, started + 6 - time.monotonic()))
+    finally:
+        if process.poll() is None:
+            process.send_signal(signal.SIGTERM)
+            process.wait(timeout=max(.01, started + 6 - time.monotonic()))
+    assert time.monotonic() - started < 6
+    from scripts.pytest_file_checkpoint_plugin import PROGRESS_LIMIT
+    with receipt_path.open("rb") as stream:
+        raw = stream.read(PROGRESS_LIMIT + 1)
+    assert len(raw) <= PROGRESS_LIMIT
+    receipt = json.loads(raw)
+    assert receipt["supervisor_identity"]["pid"] == process.pid
+    assert receipt["cleanup_complete"] and receipt["dropped"] == 0
+    owner = receipt["supervisor_identity"]
+    for row in receipt["spawned"]:
+        child = row["identity"]
+        assert child["ppid"] == row["caller_pid"] == owner["pid"]
+        assert child["pgid"] == child["sid"] == owner["pid"]
+        assert child["boot_id"] == owner["boot_id"] and child["starttime_ticks"] >= owner["starttime_ticks"]
+    assert {row["pid"] for row in receipt["direct_waits"]} == {row["identity"]["pid"] for row in receipt["spawned"]}
+    for proof in receipt["reaped"]:
+        assert proof["owner_pid"] == process.pid
+        if proof["identity"] is not None:
+            assert proof["identity"]["pid"] == proof["waited_pid"]
+            assert proof["identity"]["pgid"] == proof["identity"]["sid"] == owner["pid"]
+            assert proof["identity"]["boot_id"] == owner["boot_id"]
+            assert proof["identity"]["starttime_ticks"] >= owner["starttime_ticks"]
+        assert not psutil.pid_exists(proof["waited_pid"])
+    return code, receipt
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Synthetic shell remote-helper witness runs on Linux")
+def test_missing_promisor_tree_can_fetch_but_preflight_forbids_it(repository, tmp_path, monkeypatch):
+    if sys.platform != "linux":
+        _assert_promisor_contract(repository, tmp_path, monkeypatch)
+        return
+    code, receipt = _owned_promisor_contract(repository, tmp_path)
+    assert code == 0 and receipt["contract_passed"] and receipt["errors"] == []
+
+
+@pytest.mark.parametrize("fault", ["assertion", "interrupt", "timeout"])
+@pytest.mark.skipif(sys.platform != "linux", reason="Test-owned Linux subreaper regression")
+def test_promisor_owned_supervisor_keeps_failure_and_reaps_real_git_helpers(repository, tmp_path, monkeypatch, fault):
+    code, receipt = _owned_promisor_contract(repository, tmp_path, fault=fault)
+    assert code == 1 and receipt["cleanup_complete"]
+    assert receipt["contract_passed"] is (fault != "timeout")
+    if fault == "timeout":
+        assert receipt["controlled_timeout_helper"] is True
+    assert receipt["errors"][0]["type"] == {"assertion": "AssertionError", "interrupt": "KeyboardInterrupt",
+                                            "timeout": "TimeoutExpired"}[fault]
+
 
 
 def test_preflight_output_cap_fails_closed(tmp_path, monkeypatch):
