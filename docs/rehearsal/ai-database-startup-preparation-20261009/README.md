@@ -207,3 +207,39 @@ generated symbol/architecture documentation was not regenerated. This operating
 document records the new option without rewriting historical receipts. Ordinary
 test/private outputs retain the repository's seven-day lifecycle; only selected
 non-secret receipts and source are published.
+
+The diagnostic candidate based on `ee3960ebe34dc29d718e8438c74f905b2f104378`
+adds `costflow.ai_observer_diagnostics.v1` to the existing lifecycle observation.
+It records a fixed first-error category and relative observation time, normalized
+lifecycle events and numeric PIDs, the relative TERM time, and before/after
+integer fields from `cpu.stat`, `memory.events` and `pids.events`. Each counter
+file is read at most 4097 bytes; unavailable or oversized data grants no
+capacity. The existing container inspection supplies only running, exit code,
+OOM and restart fields, saved before the original terminal assertion.
+
+Server text stays inside the existing bounded temporary capture. Diagnostics
+scan at most 512 lines and retain at most 64 events, eight fixed exception
+classes and 32 frames. Frames contain only an exact known package module and a
+numeric line. Messages, source lines, arbitrary paths/classes, environment,
+DSNs and passwords are never emitted; unidentified triggers retain `unknown`
+and a SHA-256. Truncation is explicit. Event times indicate the observer's first
+poll that saw a complete event, not the server's own emission time. Interleaved
+startup/shutdown messages without PIDs are not assigned to a worker. Counter
+changes are observations, not a causal explanation or admission gate.
+
+The original lifecycle parser, shutdown verdict, HTTP probe ordering, shipping
+two-worker command, 0.2 CPU quota, timeouts and cleanup gates remain unchanged.
+Offline regressions use real controlled subprocesses plus the pinned Uvicorn
+0.32.1 logger templates and hostile fake-secret samples. The template sample is
+not the unrecoverable 544-byte capture from the failed source-bound attempt.
+That attempt's error-marker failure remains unresolved: one observed worker
+start is not an excess-worker failure, an unissued HTTP probe is not an HTTP
+failure, and unformed worker identities do not establish a leak.
+
+This candidate performs no image build or container execution. After review,
+any actual AI attempt must build a new image against this candidate's exact
+source; the old AI image remains bound to `ee3960eb` and cannot be relabeled.
+The exact pinned PostgreSQL cache may be reused after its existing checks.
+Actual AI lifespans, PostgreSQL business terminals and container resource
+behavior require a separately authorized real run. Linux controlled processes
+do not constitute Windows or PostgreSQL acceptance.

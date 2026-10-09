@@ -545,6 +545,15 @@ def test_real_synthetic_two_worker_process_capture_and_cleanup(tmp_path, mode, r
     assert record["worker_identities_gone"] and record["supervisor_identity_gone"]
     assert record["process_group_remaining"] == [] and record["process_group_read_errors"] == 0
     assert record["capture_complete"] and record["startup_count"] == record["shutdown_count"] == 2
+    diagnostic = record["diagnostics"]
+    assert diagnostic["schema"] == "costflow.ai_observer_diagnostics.v1"
+    assert diagnostic["term_sent_seconds"] > 0 and diagnostic["logs"]["first_error"] is None
+    assert set(diagnostic["resource_counters"]) == {"before", "after"}
+    assert all(set(row) == {"cpu.stat", "memory.events", "pids.events"}
+               for row in diagnostic["resource_counters"].values())
+    assert {e["pid"] for e in diagnostic["logs"]["events"] if e["event"] == "worker_started"} == set(record["started_workers"])
+    assert all(0 <= e["observed_seconds"] for e in diagnostic["logs"]["events"])
+    assert len(json.dumps(diagnostic).encode()) <= 16384
     assert "uvicorn_version" not in record  # This fixture is not a real Uvicorn 0.32.1 run.
     controlled = {**record, "uvicorn_version": "0.32.1"}
     assert ai.shutdown_verdict(controlled) is (mode == "normal")
@@ -560,9 +569,195 @@ def test_real_synthetic_two_worker_process_capture_and_cleanup(tmp_path, mode, r
         assert record["child_returncode"] == -9 and record["forced_kill"] and record["shutdown_timeout"]
 
 
+def test_real_controlled_observer_unknown_exception_is_hashed_and_still_fails(monkeypatch, tmp_path):
+    secret = "FixturePassword_UnknownClass"
+    fixture = tmp_path / "synthetic_supervisor.py"
+    fixture.write_text(SYNTHETIC_SUPERVISOR)
+    with socket.socket() as reservation:
+        reservation.bind(("127.0.0.1", 0))
+        port = reservation.getsockname()[1]
+    error = type(secret, (Exception,), {})
+    def rejected(*args):
+        raise error("postgresql://ai_gw:" + secret + "@postgres/db")
+    monkeypatch.setattr(ai, "worker_snapshot", rejected)
+    record = ai.observe_supervisor([sys.executable, str(fixture), str(port), "normal"], cwd=tmp_path,
+        env={"PATH": os.defpath, "PYTHONDONTWRITEBYTECODE": "1"}, port=port, startup_seconds=5,
+        shutdown_seconds=3)
+    first = record["diagnostics"]["logs"]["first_error"]
+    assert record["observer_error"] == first["category"] == "unknown"
+    assert first["exception_type_sha256"] == component.sha256(secret.encode())
+    assert record["signal_sent"] and record["child_reaped"] and record["supervisor_identity_gone"]
+    assert record["process_group_remaining"] == [] and record["process_group_read_errors"] == 0
+    assert "health_passed" in record and not record["health_passed"]  # Probe was never issued.
+    assert not ai.shutdown_verdict({**record, "uvicorn_version": "0.32.1"})
+    assert secret not in json.dumps(record) and "postgresql" not in json.dumps(record)
+
+
+def test_real_controlled_observer_malformed_pid_keeps_safe_failed_diagnostics(tmp_path):
+    fixture = tmp_path / "synthetic_supervisor.py"
+    fixture.write_text(SYNTHETIC_SUPERVISOR.replace("children=[subprocess.Popen",
+        "print('Started server process ['+'9'*6000+']',flush=True)\nchildren=[subprocess.Popen"))
+    with socket.socket() as reservation:
+        reservation.bind(("127.0.0.1", 0))
+        port = reservation.getsockname()[1]
+    record = ai.observe_supervisor([sys.executable, str(fixture), str(port), "normal"], cwd=tmp_path,
+        env={"PATH": os.defpath, "PYTHONDONTWRITEBYTECODE": "1"}, port=port, startup_seconds=5,
+        shutdown_seconds=3)
+    assert record["observer_error"] == record["diagnostics"]["logs"]["first_error"]["category"] == "unknown"
+    assert record["signal_sent"] and record["child_reaped"] and record["capture_complete"]
+    assert record["process_group_remaining"] == [] and record["process_group_read_errors"] == 0
+    assert not ai.shutdown_verdict({**record, "uvicorn_version": "0.32.1"})
+    assert "9" * 100 not in json.dumps(record) and len(json.dumps(record["diagnostics"]).encode()) <= 16384
+
+
 @pytest.mark.parametrize("marker", ["ERROR: controlled failure", "Traceback", "Child process [123] died", "respawn"])
 def test_actual_log_parser_classifies_failure_or_respawn(marker):
     assert ai.lifecycle_logs(marker.encode(), 1)["startup_or_shutdown_error"] is True
+
+
+# Exact default logger templates from the pinned 0.32.1 server/supervisor/lifespan source.
+# This sample is not the deleted 544-byte capture or another real container run.
+UVICORN_0321_LOG_SAMPLE = b"""INFO:     Started parent process [10]
+INFO:     Started server process [13]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     Started server process [14]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     Received SIGTERM, exiting.
+INFO:     Terminated child process [13]
+INFO:     Terminated child process [14]
+INFO:     Waiting for application shutdown.
+INFO:     Application shutdown complete.
+INFO:     Finished server process [13]
+INFO:     Waiting for application shutdown.
+INFO:     Application shutdown complete.
+INFO:     Finished server process [14]
+INFO:     Waiting for child process [13]
+INFO:     Waiting for child process [14]
+INFO:     Stopping parent process [10]
+"""
+
+
+def test_diagnostic_pinned_lifecycle_sample_keeps_normalized_events_and_original_counts():
+    first = ai.log_diagnostics(UVICORN_0321_LOG_SAMPLE.splitlines(keepends=True)[0], .125)
+    result = ai.log_diagnostics(UVICORN_0321_LOG_SAMPLE, 4.5, first)
+    assert result["first_error"] is None and not result["truncated"]
+    assert result["events"][0] == {"line": 0, "event": "parent_started", "pid": 10, "observed_seconds": .125}
+    assert result["events"][1]["observed_seconds"] == 4.5
+    assert [e["pid"] for e in result["events"] if e["event"] == "worker_started"] == [13, 14]
+    assert all(e["pid"] is None for e in result["events"] if e["event"] == "startup_complete")
+    original = ai.lifecycle_logs(UVICORN_0321_LOG_SAMPLE, 10)
+    assert original["started_workers"] == original["finished_workers"] == [13, 14]
+    assert original["startup_count"] == original["shutdown_count"] == 2
+    assert original["parent_started"] and original["parent_finished"] and not original["startup_or_shutdown_error"]
+
+
+@pytest.mark.parametrize("message,category", [
+    ("INFO:     Child process [12] died", "worker_died"),
+    ("ERROR:    Application startup failed. Exiting.", "startup_failed"),
+    ("ERROR:    Application shutdown failed. Exiting.", "shutdown_failed"),
+    ("INFO:     ASGI 'lifespan' protocol appears unsupported.", "lifespan_unsupported"),
+    ("ERROR:    Cancel 2 running task(s), timeout graceful shutdown exceeded", "graceful_shutdown_timeout"),
+    ("private text containing respawn", "unknown"),
+])
+def test_diagnostic_first_error_category_is_fixed_and_keeps_original_failure(message, category):
+    raw = message.encode()
+    result = ai.log_diagnostics(raw, .25)
+    later = ai.log_diagnostics(raw + b"\nINFO:     Child process [17] died", 3, result)
+    assert result["first_error"]["category"] == category
+    assert later["first_error"] == result["first_error"] and later["first_error"]["observed_seconds"] == .25
+    assert ai.lifecycle_logs(raw, 10)["startup_or_shutdown_error"] is True
+    assert message not in json.dumps(result)
+
+
+@pytest.mark.parametrize("colored", [False, True])
+def test_diagnostic_secret_messages_source_lines_unknown_paths_and_classes_never_leave_capture(colored):
+    secret = "FixturePassword_7319"
+    dsn = "postgresql://ai_gw:" + secret + "@postgres/db"
+    raw = ("ERROR:    private " + dsn + "\nTraceback (most recent call last):\n"
+           '  File "/app/ai_gateway/store.py", line 73, in ' + secret + "\n"
+           '    connection.execute("password=' + secret + '")\n'
+           '  File "/usr/local/lib/python3.12/site-packages/psycopg/connection_async.py", line 91, in execute\n'
+           '  File "/app/ai_gateway/' + secret + '.py", line 12, in private\n'
+           '  File "/tmp/' + secret + '/ai_gateway/store.py", line 13, in private\n'
+           "psycopg.errors.InsufficientPrivilege: " + dsn + "\n"
+           "Private" + secret + "Error: " + dsn + "\n"
+           "PASSWORD=" + secret + "\n"
+           "{\"events\":[\"" + secret + "\"]}\n").encode()
+    if colored:
+        raw = b"\x1b[31m" + raw + b"\x1b[0m"
+    result = ai.log_diagnostics(raw, .75)
+    encoded = json.dumps(result)
+    assert all(value not in encoded for value in (secret, dsn, "postgresql", "PASSWORD", "connection.execute", "/app/", "/tmp/"))
+    assert result["first_error"]["category"] == "unknown" and len(result["first_error"]["capture_sha256"]) == 64
+    assert result["exception_types"] == ["psycopg.errors.InsufficientPrivilege"]
+    assert result["frames"] == [{"module": "ai_gateway.store", "line": 73}, {"module": "psycopg.connection_async", "line": 91}]
+    assert result["unknown_frames"] == 2 and result["unknown_errors"] >= 2
+    assert ai.lifecycle_logs(raw, 10)["startup_or_shutdown_error"] is True
+
+
+@pytest.mark.parametrize("raw", [b"\xffERROR secret", b"Child process [" + b"9" * 6000 + b"] died",
+                                  b"Started server process [9999999999] secret", b"\x00respawn hidden\n"])
+def test_diagnostic_malformed_and_unknown_log_input_is_bounded_without_text_fallback(raw):
+    result = ai.log_diagnostics(raw, 1)
+    assert "secret" not in json.dumps(result) and "hidden" not in json.dumps(result)
+    assert result["frames"] == result["exception_types"] == result["events"] == []
+    if b"ERROR" in raw or b"died" in raw or b"respawn" in raw:
+        assert result["first_error"]["category"] == "unknown"
+
+
+def test_diagnostic_output_caps_preserve_capture_and_original_respawn_failure():
+    raw = (b"INFO:     Child process [12] died\n" * 80
+           + b'  File "/app/ai_gateway/store.py", line 73, in init\n' * 40
+           + b"unused private content\n" * 6000)
+    result = ai.log_diagnostics(raw, 2)
+    assert result["truncated"] and len(result["events"]) == 64 and len(result["frames"]) == 32
+    assert len(json.dumps(result).encode()) <= 16384 and "private" not in json.dumps(result)
+    assert ai.lifecycle_logs(raw[:component.SERVER_CAPTURE_BYTES], 10)["startup_or_shutdown_error"] is True
+
+
+def test_diagnostic_exception_type_cap_never_emits_messages():
+    raw = ("Traceback (most recent call last):\n" + "\n".join(name + ": FixturePassword"
+           for name in sorted(ai.DIAGNOSTIC_EXCEPTIONS))).encode()
+    result = ai.log_diagnostics(raw, 1)
+    assert result["truncated"] and len(result["exception_types"]) == 8
+    assert set(result["exception_types"]) <= ai.DIAGNOSTIC_EXCEPTIONS and "FixturePassword" not in json.dumps(result)
+    assert ai.lifecycle_logs(raw, 10)["startup_or_shutdown_error"] is True
+
+
+@pytest.mark.parametrize("fault", ["none", "oversize", "duplicate", "invalid", "missing", "unknown",
+                                  "negative", "overflow", "digits", "non_ascii"])
+def test_diagnostic_cgroup_counters_only_return_fixed_bounded_integer_fields(tmp_path, fault):
+    (tmp_path / "cpu.stat").write_text("usage_usec 100\nnr_periods 2\nnr_throttled 1\nthrottled_usec 7\n")
+    (tmp_path / "memory.events").write_text("oom 0\noom_kill 0\n")
+    (tmp_path / "pids.events").write_text("max 0\n")
+    path = tmp_path / "cpu.stat"
+    if fault == "oversize":
+        path.write_text("x" * 4097)
+    elif fault == "duplicate":
+        path.write_text("usage_usec 1\nusage_usec 2\n")
+    elif fault == "invalid":
+        path.write_text("usage_usec FixturePassword\n")
+    elif fault == "missing":
+        path.unlink()
+    elif fault == "unknown":
+        path.write_text("usage_usec 100\nFixturePassword postgresql://private\n")
+    elif fault == "negative":
+        path.write_text("usage_usec -1\n")
+    elif fault == "overflow":
+        path.write_text("usage_usec 18446744073709551616\n")
+    elif fault == "digits":
+        path.write_text("usage_usec " + "9" * 21 + "\n")
+    elif fault == "non_ascii":
+        path.write_bytes(b"usage_usec 100\n\xff 1\n")
+    result = ai.observer_counters(tmp_path)
+    assert "FixturePassword" not in json.dumps(result) and "postgresql" not in json.dumps(result)
+    if fault in {"none", "unknown"}:
+        assert result["cpu.stat"]["status"] == "observed" and result["cpu.stat"]["values"]["usage_usec"] == 100
+    else:
+        assert result["cpu.stat"]["values"] == {} and result["cpu.stat"]["status"] != "observed"
+    assert result["memory.events"]["values"] == {"oom": 0, "oom_kill": 0}
 
 
 def test_actual_payload_parser_preserves_observation_on_coded_terminal_failure():
@@ -674,7 +869,8 @@ def test_unknown_container_identity_is_retained_by_owned_cleanup(monkeypatch, tm
     assert not run.private.exists()
 
 
-def test_control_path_uses_owned_pg_and_exec_sql_then_cleans_after_ai_failure(monkeypatch, tmp_path, memory_view):
+@pytest.mark.parametrize("ai_terminal", [(0, False, 0), (137, True, 2)])
+def test_control_path_uses_owned_pg_and_exec_sql_then_cleans_after_ai_failure(monkeypatch, tmp_path, memory_view, ai_terminal):
     """Real orchestration/parser, controlled Docker/SQL boundary; no fake success payload."""
     from scripts import phase7s_pytest_lanes, real_auth_stack
 
@@ -754,6 +950,8 @@ def test_control_path_uses_owned_pg_and_exec_sql_then_cleans_after_ai_failure(mo
             if row["Image"] == ai.PG_ID:
                 row["State"]["Running"] = True
                 return reply(argv)
+            row["State"].update(ExitCode=ai_terminal[0], OOMKilled=ai_terminal[1])
+            row["RestartCount"] = ai_terminal[2]
             return reply(argv, json.dumps({"status": "failed", "error": "controlled_ai_start_failure"}), code=7)
         if tail[0] == "exec":
             if tail[-1] == "cat /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory.swap.max /sys/fs/cgroup/cpu.max":
@@ -788,6 +986,13 @@ def test_control_path_uses_owned_pg_and_exec_sql_then_cleans_after_ai_failure(mo
             ai.run_checks(run, args, ROOT, report, proc=proc)
         assert report["initial_database"] == sql_sample(initial=True)
         assert report["ai_result"]["status"] == "failed"
+        terminal = {"running": False, "exit_code": ai_terminal[0], "oom_killed": ai_terminal[1], "restart_count": ai_terminal[2]}
+        assert report["ai_container_terminal"] == terminal
+        saved = json.loads((tmp_path / "ai-database.json").read_text())
+        assert saved["ai_container_terminal"] == terminal
+        assert "Config" not in saved and "Env" not in saved
+        assert all(value.partition("=")[2] not in json.dumps(saved) for row in containers.values()
+                   for value in row["Config"]["Env"] if value.startswith(("CF_AI_PASSWORD=", "POSTGRES_PASSWORD=")))
         assert len(sql_inputs) == 3 and "current_database()" in sql_inputs[0]
         owned_private = run.owner.private
         assert run.cleanup(discover_builds=False)["complete"]

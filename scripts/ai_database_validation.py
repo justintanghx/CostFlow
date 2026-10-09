@@ -36,6 +36,136 @@ PROVIDER_KEYS = ("ZHIPU_API_KEY", "DASHSCOPE_API_KEY", "DEEPSEEK_API_KEY", "TENC
 BUILD_ENV = {"PIP_INDEX_URL": "https://pypi.org/simple", "PIP_EXTRA_INDEX_URL": "",
              "PIP_ONLY_BINARY": ":all:", "PIP_RETRIES": "0", "PIP_DEFAULT_TIMEOUT": "15",
              "PIP_DISABLE_PIP_VERSION_CHECK": "1"}
+DIAGNOSTIC_MODULES = (
+    "ai_gateway.app", "ai_gateway.store", "ai_gateway.config", "ai_gateway.auth", "ai_gateway.providers",
+    "uvicorn.server", "uvicorn.config", "uvicorn.importer", "uvicorn.lifespan.on", "uvicorn.supervisors.multiprocess",
+    "starlette.routing", "starlette.applications", "fastapi.applications", "psycopg.connection",
+    "psycopg.connection_async", "psycopg.cursor", "psycopg.cursor_async", "psycopg._cursor_base",
+    "psycopg._connection_base", "psycopg_pool.pool_async", "psycopg_pool.base", "asyncio.base_events",
+    "asyncio.runners", "multiprocessing.spawn", "multiprocessing.process", "threading",
+)
+DIAGNOSTIC_EXCEPTIONS = frozenset((
+    "PermissionError", "OSError", "RuntimeError", "ValueError", "TimeoutError", "MemoryError", "ImportError",
+    "ModuleNotFoundError", "psycopg.OperationalError", "psycopg.InterfaceError", "psycopg.errors.InsufficientPrivilege",
+    "psycopg.errors.DuplicateTable", "psycopg.errors.UndefinedTable", "psycopg.errors.DeadlockDetected",
+    "psycopg.errors.SerializationFailure", "psycopg_pool.PoolTimeout", "asyncio.exceptions.CancelledError",
+))
+DIAGNOSTIC_EVENTS = (
+    (r"Started parent process \[(\d{1,10})\]", "parent_started", None),
+    (r"Stopping parent process \[(\d{1,10})\]", "parent_finished", None),
+    (r"Started server process \[(\d{1,10})\]", "worker_started", None),
+    (r"Finished server process \[(\d{1,10})\]", "worker_finished", None),
+    (r"Waiting for child process \[(\d{1,10})\]", "child_wait", None),
+    (r"Terminated child process \[(\d{1,10})\]", "child_terminated", None),
+    (r"Child process \[(\d{1,10})\] died", "worker_died", "worker_died"),
+    (r"Waiting for application startup\.", "startup_wait", None),
+    (r"Application startup complete\.", "startup_complete", None),
+    (r"Waiting for application shutdown\.", "shutdown_wait", None),
+    (r"Application shutdown complete\.", "shutdown_complete", None),
+    (r"Application startup failed\. Exiting\.", "startup_failed", "startup_failed"),
+    (r"Application shutdown failed\. Exiting\.", "shutdown_failed", "shutdown_failed"),
+    (r"ASGI 'lifespan' protocol appears unsupported\.", "lifespan_unsupported", "lifespan_unsupported"),
+    (r"Received SIGTERM, exiting\.", "term_received", None),
+    (r"Cancel \d{1,10} running task\(s\), timeout graceful shutdown exceeded",
+     "graceful_shutdown_timeout", "graceful_shutdown_timeout"),
+)
+
+
+def observer_counters(controls=Path("/sys/fs/cgroup")):
+    """Fixed integer fields only; unavailable counters never grant capacity."""
+    fields = {"cpu.stat": ("usage_usec", "user_usec", "system_usec", "nr_periods", "nr_throttled", "throttled_usec"),
+              "memory.events": ("low", "high", "max", "oom", "oom_kill", "oom_group_kill"), "pids.events": ("max",)}
+    result = {}
+    for name, allowed in fields.items():
+        row = result[name] = {"status": "unavailable", "values": {}}
+        try:
+            with (controls / name).open("rb") as stream:
+                raw = stream.read(4097)
+            if len(raw) > 4096:
+                row["status"] = "size_limit"
+                continue
+            values = {}
+            for line in raw.splitlines():
+                parts = line.split()
+                if parts and parts[0].decode("ascii") in allowed:
+                    key = parts[0].decode("ascii")
+                    if len(parts) != 2 or key in values or not parts[1].isdigit() or len(parts[1]) > 20:
+                        raise ValueError
+                    number = int(parts[1])
+                    if number > 2**64 - 1:
+                        raise ValueError
+                    values[key] = number
+            row.update(status="observed", values=values)
+        except (OSError, ValueError, UnicodeError):
+            row.update(status="unavailable", values={})
+    return result
+
+
+def log_diagnostics(raw, elapsed, previous=None):
+    """Classify in memory; arbitrary text is never a diagnostic output field."""
+    previous = previous or {}
+    text = re.sub(r"\x1b\[[0-9;]{0,32}m", "", raw[:component.SERVER_CAPTURE_BYTES].decode("utf-8", errors="replace"))
+    lines = text.splitlines()
+    prior_times = {(e["line"], e["event"], e["pid"]): e["observed_seconds"] for e in previous.get("events", [])}
+    frames, exceptions, events = [], [], []
+    first = previous.get("first_error")
+    unknown, unknown_frames, truncated, traceback = 0, 0, len(raw) > component.SERVER_CAPTURE_BYTES or len(lines) > 512, False
+    files = {}
+    for module in DIAGNOSTIC_MODULES:
+        prefix = ("/app/" if module.startswith("ai_gateway.") else "/usr/local/lib/python3.12/"
+                  + ("" if module.split(".")[0] in {"asyncio", "multiprocessing", "threading"} else "site-packages/"))
+        files[prefix + module.replace(".", "/") + ".py"] = module
+    for number, line in enumerate(lines[:512]):
+        prefix = re.match(r"^(INFO|WARNING|ERROR|CRITICAL|DEBUG):\s+(.*)$", line)
+        message = prefix[2] if prefix else line
+        category = None
+        for pattern, event, failure in DIAGNOSTIC_EVENTS:
+            match = re.fullmatch(pattern, message)
+            if match and (not match.groups() or 0 < int(match[1]) <= 2**31 - 1):
+                pid = int(match[1]) if match.groups() else None
+                if len(events) < 64:
+                    events.append({"line": number, "event": event, "pid": pid,
+                                   "observed_seconds": prior_times.get((number, event, pid), elapsed)})
+                else:
+                    truncated = True
+                category = failure
+                break
+        frame = re.fullmatch(r'\s*File "([^"\r\n]{1,512})", line (\d{1,7})(?:, in [^\r\n]{0,512})?', line)
+        if frame:
+            module = files.get(frame[1])
+            if module and 0 < int(frame[2]) and len(frames) < 32:
+                frames.append({"module": module, "line": int(frame[2])})
+            else:
+                unknown_frames += 1
+                truncated |= len(frames) >= 32
+        name = message.partition(":")[0]
+        if ":" in message and name in DIAGNOSTIC_EXCEPTIONS:
+            if name not in exceptions:
+                if len(exceptions) < 8:
+                    exceptions.append(name)
+                else:
+                    truncated = True
+            category = category or "exception"
+        elif traceback and not prefix and re.match(r"^[A-Za-z_][A-Za-z0-9_.]{0,127}:", message):
+            category = category or "unknown"
+        if message == "Traceback (most recent call last):":
+            traceback, category = True, category or "traceback"
+        if prefix and prefix[1] in {"ERROR", "CRITICAL"}:
+            category = category or "unknown"
+        if category == "unknown":
+            unknown += 1
+        if category and first is None:
+            first = {"category": category, "observed_seconds": elapsed,
+                     "capture_sha256": component.sha256(raw[:component.SERVER_CAPTURE_BYTES + 1])}
+    # Preserve unidentified broad gate triggers without echoing their text or relaxing the gate.
+    if first is None and any(marker in text for marker in
+            ("ERROR", "Traceback", "Application startup failed", "Application shutdown failed",
+             "lifespan' protocol appears unsupported", "timeout graceful shutdown exceeded", "died", "respawn")):
+        first = {"category": "unknown", "observed_seconds": elapsed,
+                 "capture_sha256": component.sha256(raw[:component.SERVER_CAPTURE_BYTES + 1])}
+        unknown += 1
+    return {"first_error": first, "events": events, "frames": frames, "exception_types": exceptions,
+            "unknown_errors": unknown, "unknown_frames": unknown_frames, "truncated": truncated}
 
 
 def plan(args, root):
@@ -176,8 +306,12 @@ def observe_supervisor(argv, *, cwd=None, env=None, port=8080, startup_seconds=4
     import tempfile
 
     require(sys.platform == "linux" and 0 < startup_seconds <= 40 and 0 < shutdown_seconds <= 15, "ai_observer_bounds")
+    began = time.monotonic()
+    diagnostic = {"schema": "costflow.ai_observer_diagnostics.v1", "term_sent_seconds": None,
+                  "resource_counters": {"before": observer_counters()}, "logs": log_diagnostics(b"", 0)}
     record = {"requested_signal": "SIGTERM", "health_passed": False, "stable_workers": False, "startup_timeout": False,
               "signal_sent": False, "forced_kill": False, "shutdown_timeout": False, "child_reaped": False}
+    record["diagnostics"] = diagnostic
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     with tempfile.TemporaryFile() as capture:
         process = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=capture,
@@ -189,7 +323,13 @@ def observe_supervisor(argv, *, cwd=None, env=None, port=8080, startup_seconds=4
             record["supervisor_identity"] = identity
             end, previous, stable_since = time.monotonic() + startup_seconds, None, None
             while process.poll() is None and time.monotonic() < end:
-                logs = lifecycle_logs(os.pread(capture.fileno(), component.SERVER_CAPTURE_BYTES, 0), process.pid)
+                raw = os.pread(capture.fileno(), component.SERVER_CAPTURE_BYTES, 0)
+                elapsed = round(time.monotonic() - began, 6)
+                diagnostic["logs"] = log_diagnostics(raw, elapsed, diagnostic["logs"])
+                logs = lifecycle_logs(raw, process.pid)
+                if len(logs["started_workers"]) > 2 and diagnostic["logs"]["first_error"] is None:
+                    diagnostic["logs"]["first_error"] = {"category": "additional_worker_start",
+                        "observed_seconds": elapsed, "capture_sha256": component.sha256(raw)}
                 require(not logs["startup_or_shutdown_error"] and len(logs["started_workers"]) <= 2, "ai_startup_error_or_respawn")
                 if len(logs["started_workers"]) == 2 and logs["startup_count"] == 2:
                     workers = worker_snapshot(logs["started_workers"], process.pid)
@@ -208,12 +348,19 @@ def observe_supervisor(argv, *, cwd=None, env=None, port=8080, startup_seconds=4
             if not record["stable_workers"] and process.poll() is None:
                 record["startup_timeout"] = True
         except (Exception, KeyboardInterrupt) as error:
-            record["observer_error"] = str(error) if isinstance(error, component.ComponentBlocked) else type(error).__name__
+            code = str(error) if isinstance(error, component.ComponentBlocked) else None
+            record["observer_error"] = code if code in {"ai_supervisor_identity", "ai_startup_error_or_respawn",
+                "ai_worker_identity", "ai_worker_parent_identity", "ai_health_response"} else "unknown"
+            if diagnostic["logs"]["first_error"] is None:
+                diagnostic["logs"]["first_error"] = {"category": "unknown",
+                    "observed_seconds": round(time.monotonic() - began, 6),
+                    "exception_type_sha256": component.sha256(type(error).__name__.encode())}
         finally:
             if process.poll() is None:
                 require(component.proc_identity(process.pid) == identity, "ai_supervisor_identity_changed")
                 process.send_signal(signal.SIGTERM)
                 record["signal_sent"] = True
+                diagnostic["term_sent_seconds"] = round(time.monotonic() - began, 6)
             try:
                 process.wait(timeout=shutdown_seconds)
                 record["child_reaped"] = True
@@ -237,7 +384,12 @@ def observe_supervisor(argv, *, cwd=None, env=None, port=8080, startup_seconds=4
                 os.killpg(process.pid, signal.SIGKILL)
             size = os.fstat(capture.fileno()).st_size
             raw = os.pread(capture.fileno(), component.SERVER_CAPTURE_BYTES + 1, 0)
-            record.update(lifecycle_logs(raw, process.pid))
+            diagnostic["logs"] = log_diagnostics(raw, round(time.monotonic() - began, 6), diagnostic["logs"])
+            diagnostic["resource_counters"]["after"] = observer_counters()
+            try:
+                record.update(lifecycle_logs(raw, process.pid))
+            except ValueError:
+                record["observer_error"] = "unknown"  # Malformed PID text fails, but safe diagnostics still leave the payload.
             record.update(captured_bytes=size, capture_complete=len(raw) == size,
                           capture_limit_reached=size >= component.SERVER_CAPTURE_BYTES)
     return record
@@ -504,6 +656,16 @@ def run_checks(run, args, root, report, *, proc=Path("/proc")):
     check_isolation(run.inspect("container", cid), run, postgres=False, mounts=mounts)
     result = run.command(["docker", "start", "--attach", cid], timeout=80)
     state = run.inspect("container", cid)
+    terminal = state["State"]
+    report["ai_container_terminal"] = {
+        "running": terminal.get("Running") if type(terminal.get("Running")) is bool else None,
+        "exit_code": terminal.get("ExitCode") if type(terminal.get("ExitCode")) is int
+            and -2**31 <= terminal["ExitCode"] < 2**31 else None,
+        "oom_killed": terminal.get("OOMKilled") if type(terminal.get("OOMKilled")) is bool else None,
+        "restart_count": state.get("RestartCount") if type(state.get("RestartCount")) is int
+            and 0 <= state["RestartCount"] < 2**31 else None,
+    }
+    (run.output / "ai-database.json").write_text(json.dumps(report, indent=2) + "\n")
     observed, complete = payload_result(result.stdout)
     report["ai_result"] = observed
     if complete:
