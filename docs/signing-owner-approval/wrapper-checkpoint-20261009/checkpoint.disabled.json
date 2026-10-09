@@ -1,0 +1,32 @@
+{
+  "schema": "costflow.wrapper_checkpoint.v1",
+  "enabled": false,
+  "import_approved": false,
+  "signing_allowed": false,
+  "promotion_allowed": false,
+  "source": {},
+  "version": "",
+  "parent_handoff": {"path": "", "bytes": 0, "sha256": ""},
+  "code": {
+    "scripts/cloud_wrapper_checkpoint.py": "",
+    "scripts/Verify-CostFlowWrapperSignature.ps1": ""
+  },
+  "verification_tools": {
+    "pwsh": {"path": "", "bytes": 0, "sha256": ""},
+    "signtool": {"path": "", "bytes": 0, "sha256": ""}
+  },
+  "stages": {
+    "stub": {
+      "unsigned": {"bytes": 0, "sha256": ""},
+      "signed": {"path": "", "bytes": 0, "sha256": ""},
+      "result": {"path": "", "bytes": 0, "sha256": ""},
+      "dependency": {"bytes": 0, "sha256": ""}
+    },
+    "setup": {
+      "unsigned": {"bytes": 0, "sha256": ""},
+      "signed": {"path": "", "bytes": 0, "sha256": ""},
+      "result": {"path": "", "bytes": 0, "sha256": ""},
+      "dependency": {"bytes": 0, "sha256": ""}
+    }
+  }
+}

@@ -113,3 +113,7 @@ tests/fixtures/cloud_windows_uia_tool_version/v070-first-run-source-reconstructe
 /ai_gateway/base-image.amd64.manifest.json text eol=lf
 /ai_gateway/base-image.amd64.config.json text eol=lf
 /scripts/service_build_inputs.py text eol=lf
+# Disabled wrapper checkpoint code pins must match raw source bytes on Windows.
+/scripts/cloud_wrapper_checkpoint.py text eol=lf
+/scripts/Verify-CostFlowWrapperSignature.ps1 text eol=lf
+/tests/test_cloud_wrapper_checkpoint.py text eol=lf

@@ -1,0 +1,27 @@
+{
+  "base_commit": "2352652a2508212828f8cc04d5442bcde03649ba",
+  "checks": {
+    "contract-gate": {
+      "exit_code": 0,
+      "log_sha256": "336f5cad0fd44587957466cf65e07476e4d6cd460c2c5e2bec0ca3b5ba8d65ca"
+    },
+    "ruff": {
+      "exit_code": 0,
+      "log_sha256": "82b3e6a6c090a57601d22943bd23fca9218d1031dbe5a7b754092f9a156b4f18"
+    },
+    "compile_ast": {
+      "exit_code": 0,
+      "scope": "three changed Python files; no code execution or bytecode writes"
+    }
+  },
+  "verification_scope": "offline synthetic contracts and affected retained pack/payload/preflight tests",
+  "real_signing_performed": false,
+  "native_vpk_executed": false,
+  "powershell_parsed_or_executed": false,
+  "windows_native_qualified": false,
+  "full_product_gate_run": false,
+  "full_product_gate_reason": "scripts/preparation only; no product/domain, PostgreSQL, GUI or Windows operations authorized in this task",
+  "workflow_enabled": false,
+  "permissions_changed": false,
+  "release_qualified": false
+}
