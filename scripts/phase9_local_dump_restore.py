@@ -2536,37 +2536,61 @@ def _component_sql(descriptor, *, kind, check=lambda: None):
 
 def _component_archive(descriptor, *, maximum_bytes, check=lambda: None):
     import io
-    from pathlib import PurePosixPath
 
     raw = _component_read(descriptor, maximum=16 * 1024**2, collect=True, check=check)[1]
-    members, names, total = [], set(), 0
     try:
         with tarfile.open(fileobj=io.BytesIO(raw), mode="r:") as archive:
-            for member in archive:
-                check()
-                name = member.name.removesuffix("/")
-                parts = PurePosixPath(name).parts
-                if (not parts or name.startswith("/") or "\\" in name or "//" in name
-                        or any(part in (".", "..") for part in name.split("/"))
-                        or any(ord(char) < 32 or ord(char) == 127 for char in name)
-                        or len(name) > 1024 or len(parts) > 16 or name in names or len(names) >= 512
-                        or member.type not in (tarfile.REGTYPE, tarfile.AREGTYPE, tarfile.DIRTYPE)
-                        or member.pax_headers or member.sparse is not None
-                        or member.offset_data - member.offset != 512
-                        or not 0 <= member.mode <= 0o777 or not 0 <= member.uid <= 2**31 - 1
-                        or not 0 <= member.gid <= 2**31 - 1 or not 0 <= member.size <= 16 * 1024**2
-                        or member.isdir() and member.size != 0):
-                    raise RestoreFailure("component_archive_member_rejected")
-                names.add(name)
-                total += member.size
-                if total > maximum_bytes:
-                    raise RestoreFailure("component_archive_size_exceeded")
-                payload = b"" if member.isdir() else archive.extractfile(member).read(member.size + 1)
-                if len(payload) != member.size:
-                    raise RestoreFailure("component_archive_truncated")
-                members.append({"name": name, "directory": member.isdir(), "bytes": member.size,
-                                "sha256": hashlib.sha256(payload).hexdigest(), "mode": member.mode,
-                                "uid": member.uid, "gid": member.gid, "payload": payload})
+            return _component_tar_members(archive, maximum_bytes=maximum_bytes, check=check)
+    except (tarfile.TarError, OSError, ValueError) as exc:
+        raise RestoreFailure("component_archive_rejected") from exc
+
+
+def _component_tar_members(archive, *, maximum_bytes, check=lambda: None,
+                           retain_payload=True, maximum_member_bytes=16 * 1024**2):
+    """Retain the component tar rules for bounded, unextracted backup intake too."""
+    from pathlib import PurePosixPath
+
+    members, names, total = [], set(), 0
+    try:
+        for member in archive:
+            check()
+            name = member.name.removesuffix("/")
+            parts = PurePosixPath(name).parts
+            if (not parts or name.startswith("/") or "\\" in name or "//" in name
+                    or any(part in (".", "..") for part in name.split("/"))
+                    or any(ord(char) < 32 or ord(char) == 127 for char in name)
+                    or len(name) > 1024 or len(parts) > 16 or name in names or len(names) >= 512
+                    or member.type not in (tarfile.REGTYPE, tarfile.AREGTYPE, tarfile.DIRTYPE)
+                    or member.pax_headers or member.sparse is not None
+                    or member.offset_data - member.offset != 512
+                    or not 0 <= member.mode <= 0o777 or not 0 <= member.uid <= 2**31 - 1
+                    or not 0 <= member.gid <= 2**31 - 1 or not 0 <= member.size <= maximum_member_bytes
+                    or member.isdir() and member.size != 0):
+                raise RestoreFailure("component_archive_member_rejected")
+            names.add(name)
+            total += member.size
+            if total > maximum_bytes:
+                raise RestoreFailure("component_archive_size_exceeded")
+            payload, digest, count = bytearray(), hashlib.sha256(), 0
+            stream = None if member.isdir() else archive.extractfile(member)
+            try:
+                while stream is not None and count < member.size:
+                    check()
+                    chunk = stream.read(min(65536, member.size - count))
+                    if not chunk:
+                        raise RestoreFailure("component_archive_truncated")
+                    count += len(chunk)
+                    digest.update(chunk)
+                    if retain_payload:
+                        payload.extend(chunk)
+            finally:
+                if stream is not None:
+                    stream.close()
+            row = {"name": name, "directory": member.isdir(), "bytes": member.size,
+                   "sha256": digest.hexdigest(), "mode": member.mode, "uid": member.uid, "gid": member.gid}
+            if retain_payload:
+                row["payload"] = bytes(payload)
+            members.append(row)
         # A file may never act as an ancestor of another member.
         files = {member["name"] for member in members if not member["directory"]}
         if any(any(str(parent) in files for parent in PurePosixPath(name).parents) for name in names):
