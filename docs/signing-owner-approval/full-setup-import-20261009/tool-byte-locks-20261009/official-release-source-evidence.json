@@ -1,0 +1,570 @@
+{
+  "retrieved_utc": "2026-10-09T19:14:35.480290+00:00",
+  "sources": {
+    "inno_release": {
+      "url": "https://api.github.com/repos/jrsoftware/issrc/releases/tags/is-6_4_0",
+      "bytes": 3475,
+      "sha256": "aaa06035688ed216c5f58ed155bc3c0652cb6ec40956c4e856dc650f2ff31fb7",
+      "releases": [
+        {
+          "tag_name": "is-6_4_0",
+          "target_commitish": "main",
+          "published_at": "2026-03-17T12:39:24Z",
+          "assets": [
+            {
+              "name": "innosetup-6.4.0.exe",
+              "size": 6225328,
+              "digest": "sha256:a360db165cfb1d42d195b020700181e7eaf5db45c1249a24edb51c3c33e9d659",
+              "url": "https://github.com/jrsoftware/issrc/releases/download/is-6_4_0/innosetup-6.4.0.exe"
+            }
+          ]
+        }
+      ]
+    },
+    "inno_tag": {
+      "url": "https://api.github.com/repos/jrsoftware/issrc/git/ref/tags/is-6_4_0",
+      "bytes": 339,
+      "sha256": "d7c447f1240faa7316d7147c72d2c60d6d1e69fe6b182a8ab7b27c156a490ab6",
+      "binding": {
+        "object": {
+          "sha": "0fc659604589777d7c9f918b6b9409a1c4c1d5ff",
+          "type": "tag",
+          "url": "https://api.github.com/repos/jrsoftware/issrc/git/tags/0fc659604589777d7c9f918b6b9409a1c4c1d5ff"
+        }
+      }
+    },
+    "inno_commit": {
+      "url": "https://api.github.com/repos/jrsoftware/issrc/git/commits/eb3d2680dec55206f62f3c414669e2b76905d8d7",
+      "bytes": 1679,
+      "sha256": "4522cf42784c76cca3646e85c3fa776e04d2128c2d1b1bba949c86b8e3794138",
+      "binding": {
+        "sha": "eb3d2680dec55206f62f3c414669e2b76905d8d7",
+        "tree": {
+          "sha": "bd9f5bb2f6d0597360069b26347db5dd82d2edc8",
+          "url": "https://api.github.com/repos/jrsoftware/issrc/git/trees/bd9f5bb2f6d0597360069b26347db5dd82d2edc8"
+        }
+      }
+    },
+    "extractor_releases": {
+      "url": "https://api.github.com/repos/dscharrer/innoextract/releases?per_page=100",
+      "bytes": 119125,
+      "sha256": "5f82a77726db4a77b2f6f30358d86672b9ec425337aed3dbb2c42e71c01445c9",
+      "releases": [
+        {
+          "tag_name": "1.9",
+          "target_commitish": "master",
+          "published_at": "2020-08-09T19:02:47Z",
+          "assets": [
+            {
+              "name": "innoextract-1.9-linux.tar.xz",
+              "size": 890320,
+              "digest": null,
+              "url": "https://github.com/dscharrer/innoextract/releases/download/1.9/innoextract-1.9-linux.tar.xz"
+            },
+            {
+              "name": "innoextract-1.9-linux.tar.xz.sig",
+              "size": 566,
+              "digest": null,
+              "url": "https://github.com/dscharrer/innoextract/releases/download/1.9/innoextract-1.9-linux.tar.xz.sig"
+            },
+            {
+              "name": "innoextract-1.9-windows.zip",
+              "size": 520705,
+              "digest": null,
+              "url": "https://github.com/dscharrer/innoextract/releases/download/1.9/innoextract-1.9-windows.zip"
+            },
+            {
+              "name": "innoextract-1.9-windows.zip.sig",
+              "size": 566,
+              "digest": null,
+              "url": "https://github.com/dscharrer/innoextract/releases/download/1.9/innoextract-1.9-windows.zip.sig"
+            },
+            {
+              "name": "innoextract-1.9.tar.gz",
+              "size": 206931,
+              "digest": null,
+              "url": "https://github.com/dscharrer/innoextract/releases/download/1.9/innoextract-1.9.tar.gz"
+            },
+            {
+              "name": "innoextract-1.9.tar.gz.sig",
+              "size": 566,
+              "digest": null,
+              "url": "https://github.com/dscharrer/innoextract/releases/download/1.9/innoextract-1.9.tar.gz.sig"
+            }
+          ]
+        },
+        {
+          "tag_name": "1.8",
+          "target_commitish": "master",
+          "published_at": "2019-09-15T08:21:47Z",
+          "assets": [
+            {
+              "name": "innoextract-1.8-freebsd.tar.xz",
+              "size": 728620,
+              "digest": null,
+              "url": "https://github.com/dscharrer/innoextract/releases/download/1.8/innoextract-1.8-freebsd.tar.xz"
+            },
+            {
+              "name": "innoextract-1.8-freebsd.tar.xz.sig",
+              "size": 566,
+              "digest": null,
+              "url": "https://github.com/dscharrer/innoextract/releases/download/1.8/innoextract-1.8-freebsd.tar.xz.sig"
+            },
+            {
+              "name": "innoextract-1.8-linux.tar.xz",
+              "size": 909072,
+              "digest": null,
+              "url": "https://github.com/dscharrer/innoextract/releases/download/1.8/innoextract-1.8-linux.tar.xz"
+            },
+            {
+              "name": "innoextract-1.8-linux.tar.xz.sig",
+              "size": 566,
+              "digest": null,
+              "url": "https://github.com/dscharrer/innoextract/releases/download/1.8/innoextract-1.8-linux.tar.xz.sig"
+            },
+            {
+              "name": "innoextract-1.8-windows.zip",
+              "size": 508755,
+              "digest": null,
+              "url": "https://github.com/dscharrer/innoextract/releases/download/1.8/innoextract-1.8-windows.zip"
+            },
+            {
+              "name": "innoextract-1.8-windows.zip.sig",
+              "size": 566,
+              "digest": null,
+              "url": "https://github.com/dscharrer/innoextract/releases/download/1.8/innoextract-1.8-windows.zip.sig"
+            },
+            {
+              "name": "innoextract-1.8.tar.gz",
+              "size": 205553,
+              "digest": null,
+              "url": "https://github.com/dscharrer/innoextract/releases/download/1.8/innoextract-1.8.tar.gz"
+            },
+            {
+              "name": "innoextract-1.8.tar.gz.sig",
+              "size": 566,
+              "digest": null,
+              "url": "https://github.com/dscharrer/innoextract/releases/download/1.8/innoextract-1.8.tar.gz.sig"
+            }
+          ]
+        },
+        {
+          "tag_name": "1.7",
+          "target_commitish": "master",
+          "published_at": "2018-06-12T19:11:06Z",
+          "assets": [
+            {
+              "name": "innoextract-1.7-freebsd.tar.xz",
+              "size": 697920,
+              "digest": null,
+              "url": "https://github.com/dscharrer/innoextract/releases/download/1.7/innoextract-1.7-freebsd.tar.xz"
+            },
+            {
+              "name": "innoextract-1.7-freebsd.tar.xz.sig",
+              "size": 566,
+              "digest": null,
+              "url": "https://github.com/dscharrer/innoextract/releases/download/1.7/innoextract-1.7-freebsd.tar.xz.sig"
+            },
+            {
+              "name": "innoextract-1.7-linux.tar.xz",
+              "size": 939796,
+              "digest": null,
+              "url": "https://github.com/dscharrer/innoextract/releases/download/1.7/innoextract-1.7-linux.tar.xz"
+            },
+            {
+              "name": "innoextract-1.7-linux.tar.xz.sig",
+              "size": 566,
+              "digest": null,
+              "url": "https://github.com/dscharrer/innoextract/releases/download/1.7/innoextract-1.7-linux.tar.xz.sig"
+            },
+            {
+              "name": "innoextract-1.7-windows.zip",
+              "size": 480297,
+              "digest": null,
+              "url": "https://github.com/dscharrer/innoextract/releases/download/1.7/innoextract-1.7-windows.zip"
+            },
+            {
+              "name": "innoextract-1.7-windows.zip.sig",
+              "size": 566,
+              "digest": null,
+              "url": "https://github.com/dscharrer/innoextract/releases/download/1.7/innoextract-1.7-windows.zip.sig"
+            },
+            {
+              "name": "innoextract-1.7.tar.gz",
+              "size": 195123,
+              "digest": null,
+              "url": "https://github.com/dscharrer/innoextract/releases/download/1.7/innoextract-1.7.tar.gz"
+            },
+            {
+              "name": "innoextract-1.7.tar.gz.sig",
+              "size": 566,
+              "digest": null,
+              "url": "https://github.com/dscharrer/innoextract/releases/download/1.7/innoextract-1.7.tar.gz.sig"
+            }
+          ]
+        },
+        {
+          "tag_name": "1.6",
+          "target_commitish": "master",
+          "published_at": "2016-03-24T23:52:59Z",
+          "assets": [
+            {
+              "name": "innoextract-1.6-freebsd.tar.xz",
+              "size": 635844,
+              "digest": null,
+              "url": "https://github.com/dscharrer/innoextract/releases/download/1.6/innoextract-1.6-freebsd.tar.xz"
+            },
+            {
+              "name": "innoextract-1.6-freebsd.tar.xz.sig",
+              "size": 543,
+              "digest": null,
+              "url": "https://github.com/dscharrer/innoextract/releases/download/1.6/innoextract-1.6-freebsd.tar.xz.sig"
+            },
+            {
+              "name": "innoextract-1.6-linux.tar.xz",
+              "size": 891316,
+              "digest": null,
+              "url": "https://github.com/dscharrer/innoextract/releases/download/1.6/innoextract-1.6-linux.tar.xz"
+            },
+            {
+              "name": "innoextract-1.6-linux.tar.xz.sig",
+              "size": 543,
+              "digest": null,
+              "url": "https://github.com/dscharrer/innoextract/releases/download/1.6/innoextract-1.6-linux.tar.xz.sig"
+            },
+            {
+              "name": "innoextract-1.6-windows.zip",
+              "size": 463336,
+              "digest": null,
+              "url": "https://github.com/dscharrer/innoextract/releases/download/1.6/innoextract-1.6-windows.zip"
+            },
+            {
+              "name": "innoextract-1.6-windows.zip.sig",
+              "size": 543,
+              "digest": null,
+              "url": "https://github.com/dscharrer/innoextract/releases/download/1.6/innoextract-1.6-windows.zip.sig"
+            },
+            {
+              "name": "innoextract-1.6.tar.gz",
+              "size": 183380,
+              "digest": null,
+              "url": "https://github.com/dscharrer/innoextract/releases/download/1.6/innoextract-1.6.tar.gz"
+            },
+            {
+              "name": "innoextract-1.6.tar.gz.sig",
+              "size": 543,
+              "digest": null,
+              "url": "https://github.com/dscharrer/innoextract/releases/download/1.6/innoextract-1.6.tar.gz.sig"
+            }
+          ]
+        },
+        {
+          "tag_name": "1.5",
+          "target_commitish": "master",
+          "published_at": "2015-09-25T07:26:45Z",
+          "assets": [
+            {
+              "name": "innoextract-1.5-freebsd.tar.xz",
+              "size": 634104,
+              "digest": null,
+              "url": "https://github.com/dscharrer/innoextract/releases/download/1.5/innoextract-1.5-freebsd.tar.xz"
+            },
+            {
+              "name": "innoextract-1.5-freebsd.tar.xz.sig",
+              "size": 543,
+              "digest": null,
+              "url": "https://github.com/dscharrer/innoextract/releases/download/1.5/innoextract-1.5-freebsd.tar.xz.sig"
+            },
+            {
+              "name": "innoextract-1.5-linux.tar.xz",
+              "size": 886732,
+              "digest": null,
+              "url": "https://github.com/dscharrer/innoextract/releases/download/1.5/innoextract-1.5-linux.tar.xz"
+            },
+            {
+              "name": "innoextract-1.5-linux.tar.xz.sig",
+              "size": 543,
+              "digest": null,
+              "url": "https://github.com/dscharrer/innoextract/releases/download/1.5/innoextract-1.5-linux.tar.xz.sig"
+            },
+            {
+              "name": "innoextract-1.5-windows.zip",
+              "size": 458415,
+              "digest": null,
+              "url": "https://github.com/dscharrer/innoextract/releases/download/1.5/innoextract-1.5-windows.zip"
+            },
+            {
+              "name": "innoextract-1.5-windows.zip.sig",
+              "size": 543,
+              "digest": null,
+              "url": "https://github.com/dscharrer/innoextract/releases/download/1.5/innoextract-1.5-windows.zip.sig"
+            },
+            {
+              "name": "innoextract-1.5.tar.gz",
+              "size": 179582,
+              "digest": null,
+              "url": "https://github.com/dscharrer/innoextract/releases/download/1.5/innoextract-1.5.tar.gz"
+            },
+            {
+              "name": "innoextract-1.5.tar.gz.sig",
+              "size": 543,
+              "digest": null,
+              "url": "https://github.com/dscharrer/innoextract/releases/download/1.5/innoextract-1.5.tar.gz.sig"
+            }
+          ]
+        },
+        {
+          "tag_name": "1.4-windows-r2",
+          "target_commitish": "master",
+          "published_at": "2015-09-25T07:25:17Z",
+          "assets": [
+            {
+              "name": "innoextract-1.4-windows-r2.zip",
+              "size": 1132444,
+              "digest": null,
+              "url": "https://github.com/dscharrer/innoextract/releases/download/1.4-windows-r2/innoextract-1.4-windows-r2.zip"
+            },
+            {
+              "name": "innoextract-1.4-windows-r2.zip.sig",
+              "size": 543,
+              "digest": null,
+              "url": "https://github.com/dscharrer/innoextract/releases/download/1.4-windows-r2/innoextract-1.4-windows-r2.zip.sig"
+            }
+          ]
+        },
+        {
+          "tag_name": "1.4-windows-r1",
+          "target_commitish": "master",
+          "published_at": "2015-09-25T07:24:44Z",
+          "assets": [
+            {
+              "name": "innoextract-1.4-windows-r1.zip",
+              "size": 1113041,
+              "digest": null,
+              "url": "https://github.com/dscharrer/innoextract/releases/download/1.4-windows-r1/innoextract-1.4-windows-r1.zip"
+            },
+            {
+              "name": "innoextract-1.4-windows-r1.zip.sig",
+              "size": 543,
+              "digest": null,
+              "url": "https://github.com/dscharrer/innoextract/releases/download/1.4-windows-r1/innoextract-1.4-windows-r1.zip.sig"
+            }
+          ]
+        },
+        {
+          "tag_name": "1.4",
+          "target_commitish": "master",
+          "published_at": "2015-09-25T07:21:55Z",
+          "assets": [
+            {
+              "name": "innoextract-1.4-freebsd.tar.xz",
+              "size": 1236760,
+              "digest": null,
+              "url": "https://github.com/dscharrer/innoextract/releases/download/1.4/innoextract-1.4-freebsd.tar.xz"
+            },
+            {
+              "name": "innoextract-1.4-freebsd.tar.xz.sig",
+              "size": 543,
+              "digest": null,
+              "url": "https://github.com/dscharrer/innoextract/releases/download/1.4/innoextract-1.4-freebsd.tar.xz.sig"
+            },
+            {
+              "name": "innoextract-1.4-linux.tar.xz",
+              "size": 914344,
+              "digest": null,
+              "url": "https://github.com/dscharrer/innoextract/releases/download/1.4/innoextract-1.4-linux.tar.xz"
+            },
+            {
+              "name": "innoextract-1.4-linux.tar.xz.sig",
+              "size": 543,
+              "digest": null,
+              "url": "https://github.com/dscharrer/innoextract/releases/download/1.4/innoextract-1.4-linux.tar.xz.sig"
+            },
+            {
+              "name": "innoextract-1.4-windows.zip",
+              "size": 1117855,
+              "digest": null,
+              "url": "https://github.com/dscharrer/innoextract/releases/download/1.4/innoextract-1.4-windows.zip"
+            },
+            {
+              "name": "innoextract-1.4-windows.zip.sig",
+              "size": 543,
+              "digest": null,
+              "url": "https://github.com/dscharrer/innoextract/releases/download/1.4/innoextract-1.4-windows.zip.sig"
+            },
+            {
+              "name": "innoextract-1.4.tar.gz",
+              "size": 151230,
+              "digest": null,
+              "url": "https://github.com/dscharrer/innoextract/releases/download/1.4/innoextract-1.4.tar.gz"
+            },
+            {
+              "name": "innoextract-1.4.tar.gz.sig",
+              "size": 543,
+              "digest": null,
+              "url": "https://github.com/dscharrer/innoextract/releases/download/1.4/innoextract-1.4.tar.gz.sig"
+            }
+          ]
+        },
+        {
+          "tag_name": "1.3",
+          "target_commitish": "master",
+          "published_at": "2015-09-25T07:19:27Z",
+          "assets": [
+            {
+              "name": "innoextract-1.3-linux.tar.xz",
+              "size": 821672,
+              "digest": null,
+              "url": "https://github.com/dscharrer/innoextract/releases/download/1.3/innoextract-1.3-linux.tar.xz"
+            },
+            {
+              "name": "innoextract-1.3-linux.tar.xz.sig",
+              "size": 543,
+              "digest": null,
+              "url": "https://github.com/dscharrer/innoextract/releases/download/1.3/innoextract-1.3-linux.tar.xz.sig"
+            },
+            {
+              "name": "innoextract-1.3.tar.gz",
+              "size": 130613,
+              "digest": null,
+              "url": "https://github.com/dscharrer/innoextract/releases/download/1.3/innoextract-1.3.tar.gz"
+            },
+            {
+              "name": "innoextract-1.3.tar.gz.sig",
+              "size": 543,
+              "digest": null,
+              "url": "https://github.com/dscharrer/innoextract/releases/download/1.3/innoextract-1.3.tar.gz.sig"
+            }
+          ]
+        },
+        {
+          "tag_name": "1.2",
+          "target_commitish": "master",
+          "published_at": "2015-09-25T07:18:12Z",
+          "assets": [
+            {
+              "name": "innoextract-1.2-linux.tar.xz",
+              "size": 818092,
+              "digest": null,
+              "url": "https://github.com/dscharrer/innoextract/releases/download/1.2/innoextract-1.2-linux.tar.xz"
+            },
+            {
+              "name": "innoextract-1.2-linux.tar.xz.sig",
+              "size": 543,
+              "digest": null,
+              "url": "https://github.com/dscharrer/innoextract/releases/download/1.2/innoextract-1.2-linux.tar.xz.sig"
+            },
+            {
+              "name": "innoextract-1.2.tar.gz",
+              "size": 106162,
+              "digest": null,
+              "url": "https://github.com/dscharrer/innoextract/releases/download/1.2/innoextract-1.2.tar.gz"
+            },
+            {
+              "name": "innoextract-1.2.tar.gz.sig",
+              "size": 543,
+              "digest": null,
+              "url": "https://github.com/dscharrer/innoextract/releases/download/1.2/innoextract-1.2.tar.gz.sig"
+            }
+          ]
+        },
+        {
+          "tag_name": "1.1",
+          "target_commitish": "master",
+          "published_at": "2015-09-25T07:17:19Z",
+          "assets": [
+            {
+              "name": "innoextract-1.1.tar.gz",
+              "size": 106052,
+              "digest": null,
+              "url": "https://github.com/dscharrer/innoextract/releases/download/1.1/innoextract-1.1.tar.gz"
+            },
+            {
+              "name": "innoextract-1.1.tar.gz.sig",
+              "size": 543,
+              "digest": null,
+              "url": "https://github.com/dscharrer/innoextract/releases/download/1.1/innoextract-1.1.tar.gz.sig"
+            }
+          ]
+        },
+        {
+          "tag_name": "1.0",
+          "target_commitish": "master",
+          "published_at": "2015-09-25T07:14:53Z",
+          "assets": [
+            {
+              "name": "innoextract-1.0.tar.gz",
+              "size": 104522,
+              "digest": null,
+              "url": "https://github.com/dscharrer/innoextract/releases/download/1.0/innoextract-1.0.tar.gz"
+            },
+            {
+              "name": "innoextract-1.0.tar.gz.sig",
+              "size": 543,
+              "digest": null,
+              "url": "https://github.com/dscharrer/innoextract/releases/download/1.0/innoextract-1.0.tar.gz.sig"
+            }
+          ]
+        }
+      ]
+    },
+    "extractor_commit": {
+      "url": "https://api.github.com/repos/dscharrer/innoextract/git/commits/6e9e34ed0876014fdb46e684103ef8c3605e382e",
+      "bytes": 1146,
+      "sha256": "b9414454c949d3bba3f59a2e21e1ce6a6e4813d035c8bc3fa1f68c534de3c35f",
+      "binding": {
+        "sha": "6e9e34ed0876014fdb46e684103ef8c3605e382e",
+        "tree": {
+          "sha": "ee08c5426b737a31eb7fe9e4511a0650fee6fbfa",
+          "url": "https://api.github.com/repos/dscharrer/innoextract/git/trees/ee08c5426b737a31eb7fe9e4511a0650fee6fbfa"
+        }
+      }
+    },
+    "extractor_tag": {
+      "url": "https://api.github.com/repos/dscharrer/innoextract/git/ref/tags/1.9",
+      "bytes": 331,
+      "sha256": "e28aca177967e67f24932d6e9c9f6514ee54693dc4de7c66a16b02d5dfb0c6da",
+      "binding": {
+        "object": {
+          "sha": "f5f2b02a117c4bca35a71ff6660dea20dc860216",
+          "type": "tag",
+          "url": "https://api.github.com/repos/dscharrer/innoextract/git/tags/f5f2b02a117c4bca35a71ff6660dea20dc860216"
+        }
+      }
+    },
+    "inno_annotated_tag": {
+      "url": "https://api.github.com/repos/jrsoftware/issrc/git/tags/0fc659604589777d7c9f918b6b9409a1c4c1d5ff",
+      "bytes": 1352,
+      "sha256": "a0c9700cf9a91f9a75cf7e1fcbf9b9a2b64a04744b08e983c9fc011400b60a3c",
+      "binding": {
+        "sha": "0fc659604589777d7c9f918b6b9409a1c4c1d5ff",
+        "tag": "is-6_4_0",
+        "object": {
+          "sha": "eb3d2680dec55206f62f3c414669e2b76905d8d7",
+          "type": "commit",
+          "url": "https://api.github.com/repos/jrsoftware/issrc/git/commits/eb3d2680dec55206f62f3c414669e2b76905d8d7"
+        }
+      }
+    },
+    "extractor_annotated_tag": {
+      "url": "https://api.github.com/repos/dscharrer/innoextract/git/tags/f5f2b02a117c4bca35a71ff6660dea20dc860216",
+      "bytes": 2546,
+      "sha256": "0fd29015e79304161558ee06d21ed09d2d9b1a4c2f0fce8a4720931b675508bf",
+      "binding": {
+        "sha": "f5f2b02a117c4bca35a71ff6660dea20dc860216",
+        "tag": "1.9",
+        "object": {
+          "sha": "81fd9b95b76ee5115ce116bfdbc3bc6b887b809d",
+          "type": "commit",
+          "url": "https://api.github.com/repos/dscharrer/innoextract/git/commits/81fd9b95b76ee5115ce116bfdbc3bc6b887b809d"
+        }
+      }
+    }
+  },
+  "rejected_windows_release": {
+    "version_text": "innoextract 1.9\r\n\r\nKnown working Inno Setup versions:\r\nInno Setup 1.2.10 to 6.0.5\r\n\r\nBug tracker:\r\nhttps://innoextract.constexpr.org/issues\r\n",
+    "machine_hex": "0x14c",
+    "pe_optional_magic_hex": "0x10b",
+    "executed": false
+  }
+}

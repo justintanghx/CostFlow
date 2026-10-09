@@ -332,10 +332,25 @@ def test_committed_tool_locks_cannot_be_replaced_with_guessed_versions():
     root = Path(__file__).resolve().parents[1]
     compiler = json.loads((root / full.COMPILER_LOCK).read_text())
     extractor = json.loads((root / full.EXTRACTOR_LOCK).read_text())
-    assert compiler["ready"] is False and compiler["members"] is None
+    assert compiler["ready"] is compiler["installer_execution_allowed"] is compiler["signing_allowed"] is False
     assert compiler["source"]["sha256"] == "a360db165cfb1d42d195b020700181e7eaf5db45c1249a24edb51c3c33e9d659"
+    members = full.inno.known_inventory(compiler["members"])
+    assert len(members) == 93 and sum(row["bytes"] for row in members.values()) == 15548807
+    assert {"ISCC.exe", "ISCmplr.dll", "ISPP.dll", "Default.isl"} <= set(members)
+    assert hashlib.sha256(json.dumps(compiler["members"], sort_keys=True,
+                                    separators=(",", ":")).encode()).hexdigest() == (
+        "b33b80a18702a3984efbc4946c5f270e4015f411b0943507268b8043b8d7e6e3")
+    evidence = json.loads((root / compiler["provenance"]["evidence"]).read_text())
+    assert evidence["compiler_members"] == compiler["members"]
+    assert evidence["payload_files"] == 95 and evidence["extraction_passes"] == 2
+    assert evidence["crc_test_passed"] is True and evidence["native_windows_compile"] is False
+    assert {row["path"].removeprefix("app/"): {"bytes": row["bytes"], "sha256": row["sha256"]}
+            for row in evidence["payload_members"] if row["path"].startswith("app/")} == members
     assert extractor["ready"] is extractor["windows_qualified"] is False
     assert extractor["binary"] is None and extractor["qualified_setup_data_versions"] == []
+    rejected = json.loads((root / extractor["audit_evidence"]).read_text())
+    assert rejected["sha256"] == "6989342c9b026a00a72a38f23b62a8e6a22cc5de69805cf47d68ac2fec993065"
+    assert rejected["accepted_for_6_4"] is rejected["source_commit_matches_locked_6e9"] is False
 
 
 @pytest.mark.parametrize("change", ["disabled", "missing_sha", "missing_wrapper"])

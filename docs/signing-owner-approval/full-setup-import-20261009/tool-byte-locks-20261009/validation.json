@@ -1,0 +1,112 @@
+{
+  "schema": "costflow.inno_tool_byte_validation.v1",
+  "base_commit": "4e59709705e4c125b6d9dabb2cdd5ddb106c1240",
+  "base_tree": "449ccc98a6262e614d3f55eab184c89d64e433c3",
+  "sourcehash": "ae5da89f8a724eafb62ee43cec7c0a7751821237a3b7e53bdbf2c71c7cfc7d63",
+  "start": {
+    "as_found": "dedicated_paths_present",
+    "mode": "verified_existing",
+    "exit_code": 0,
+    "helper_status": "passed",
+    "doctor": "exit 0; final Start result passed",
+    "platform_install_behavior": "unverified",
+    "log_sha256": "1a9426cd59ed1ca71df87a4c0dc8601a75a7a939c776acc73ac6bd646091f1e4"
+  },
+  "public_byte_audit": {
+    "compiler_payload_files": 95,
+    "compiler_directory_files": 93,
+    "compiler_directory_bytes": 15548807,
+    "extraction_passes": 2,
+    "crc": "passed",
+    "repeated_sha_inventory": "equal",
+    "Windows_1_9_zip_crc": "passed",
+    "Windows_1_9_candidate_accepted": false
+  },
+  "offline_contract_gate": {
+    "command": "QT_QPA_PLATFORM=offscreen PYTHONDONTWRITEBYTECODE=1 <fixed-python> -I -B -m pytest tests/test_cloud_full_setup.py tests/test_read_inno_payload.py -q -p no:cacheprovider --junitxml=<review>/focused-gate.xml",
+    "exit_code": 0,
+    "passed": 74,
+    "failed": 0,
+    "skipped": 0,
+    "seconds": 2.387,
+    "junit": {
+      "path": "docs/signing-owner-approval/full-setup-import-20261009/tool-byte-locks-20261009/focused-gate.xml",
+      "bytes": 10612,
+      "sha256": "4cfc0d1fa4785f7eb41864b9b701f33bd6fab1d1fef2eb634a7cdb6788656d90"
+    },
+    "scope": "complete retained Full Setup/extraction modules; native/process/compiler doubles remain synthetic"
+  },
+  "ruff": {
+    "files": [
+      "tests/test_cloud_full_setup.py"
+    ],
+    "exit_code": 0
+  },
+  "diff_check": {
+    "exit_code": 0
+  },
+  "byte_and_static_checks": {
+    "actual_compiler_inventory_matches_committed_lock": true,
+    "source_archive_files_unchanged": 151,
+    "disabled_compiler_gate": "FULL_SETUP_COMPILER_PIN_PENDING before tool invocation",
+    "ast_files": 3,
+    "protected_paths": [
+      "AGENTS.md",
+      ".github",
+      "scripts/cloud_inno_extract_lock.json",
+      "scripts/cloud_full_setup.py",
+      "scripts/read_inno_payload.py",
+      "scripts/build_full_setup.py",
+      "scripts/cloud_wrapper_checkpoint.py",
+      "scripts/cloud_velopack_fixture.py",
+      "scripts/Verify-CostFlowWrapperSignature.ps1",
+      "installer/CostFlow-Full-Setup.iss",
+      "velopack_poc/InstallCert.ps1",
+      "docs/signing-owner-approval/full-setup-import-20261009/checkpoint.disabled.json",
+      "costflow"
+    ],
+    "protected_diff_empty": true,
+    "initial_ad_hoc_check": "wrong exception type name in checker corrected; product correctly rejected disabled tools"
+  },
+  "patch": {
+    "descriptor": {
+      "path": "docs/signing-owner-approval/full-setup-import-20261009/tool-byte-locks-20261009/tool-locks.patch",
+      "bytes": 54532,
+      "sha256": "9a1cb4958a443d6adf1fba0931574a7f648fb3db27d5af0040ee14c93c0923c0"
+    },
+    "scope": "five files: two locks, retained test, two byte evidence dependencies",
+    "forward_check_against_base": "passed with separate temporary index",
+    "reverse_check_against_candidate": "passed"
+  },
+  "authority": {
+    "enabled": false,
+    "assembly_approved": false,
+    "import_approved": false,
+    "signing_allowed": false,
+    "promotion_allowed": false,
+    "compiler_ready": false,
+    "extractor_ready": false,
+    "extractor_windows_qualified": false,
+    "installer_executed": false,
+    "extracted_files_executed": false,
+    "Actions_dispatched": false,
+    "native_Windows_executed": false,
+    "trust_store_changed": false,
+    "credentials_or_permissions_changed": false,
+    "wrapper_signature_production_implemented_or_activated": false
+  },
+  "remaining": [
+    "reviewed Windows build/dependency bytes from fixed 6e9e34ed source, not official old 1.9",
+    "native exact 6.4 complete extraction and unsigned ISCC compile",
+    "real current wrapper/signing chain, version/signature/Job qualification and full cloud acceptance"
+  ],
+  "final_product_gate": "not run: offline disabled tool byte preparation; no application or pipeline implementation changes",
+  "generated_docs": "not run: no costflow/ changes",
+  "resource_lifecycle": {
+    "active_worktrees": 5,
+    "old_merged_full_setup_worktree_retired_without_force": true,
+    "build_output_max_days": 7,
+    "review_bundle": "nonsecret Library delivery"
+  },
+  "evidence_checker_note": "initial Start evidence checker assumed textual banners; corrected to actual JSON helper/doctor and final Start reports"
+}

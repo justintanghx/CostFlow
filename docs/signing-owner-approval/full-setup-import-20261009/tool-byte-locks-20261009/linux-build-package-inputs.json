@@ -1,0 +1,77 @@
+{
+  "index_url": "https://archive.ubuntu.com/ubuntu/dists/noble/main/binary-amd64/Packages.xz",
+  "index_sha256": "2a6a199e1031a5c279cb346646d594993f35b1c03dd4a82aaa0323980dd92451",
+  "index_bytes": 1401160,
+  "packages": [
+    {
+      "Package": "cmake",
+      "Version": "3.28.3-1build7",
+      "Filename": "pool/main/c/cmake/cmake_3.28.3-1build7_amd64.deb",
+      "Size": "11190006",
+      "SHA256": "4b0a7f8c0daf27b26b46997d994ae5d1ee7a3d11dfcda9f7627bb1462c162295"
+    },
+    {
+      "Package": "cmake-data",
+      "Version": "3.28.3-1build7",
+      "Filename": "pool/main/c/cmake/cmake-data_3.28.3-1build7_all.deb",
+      "Size": "2154936",
+      "SHA256": "20a3b644211ce82f35c24f1f5052199adeb0ac159978a8740fd6c0959611557f"
+    },
+    {
+      "Package": "libboost1.83-dev",
+      "Version": "1.83.0-2.1ubuntu3",
+      "Filename": "pool/main/b/boost1.83/libboost1.83-dev_1.83.0-2.1ubuntu3_amd64.deb",
+      "Size": "10746098",
+      "SHA256": "747b364a7d578babed9efa4c40446be4ba3470ac5b2c9951b0e3bde3d7bb47d6"
+    },
+    {
+      "Package": "libbz2-dev",
+      "Version": "1.0.8-5.1",
+      "Filename": "pool/main/b/bzip2/libbz2-dev_1.0.8-5.1_amd64.deb",
+      "Size": "33604",
+      "SHA256": "26f4b10a9e6e4fb7f4a2b34f6ef50eb80e8b43af2d2206aaf14237667472b2e0"
+    },
+    {
+      "Package": "liblzma-dev",
+      "Version": "5.6.1+really5.4.5-1",
+      "Filename": "pool/main/x/xz-utils/liblzma-dev_5.6.1+really5.4.5-1_amd64.deb",
+      "Size": "176242",
+      "SHA256": "4e1aa1d1d475fbc3fbed957a88eac90b3abbeefd48e878efef351e8e893d5000"
+    },
+    {
+      "Package": "libboost-system1.83.0",
+      "Version": "1.83.0-2.1ubuntu3",
+      "Filename": "pool/main/b/boost1.83/libboost-system1.83.0_1.83.0-2.1ubuntu3_amd64.deb",
+      "Size": "236078",
+      "SHA256": "8a342235990817cf02da4bb36c606030aaf7607201b527990bc792f0c38f1777"
+    },
+    {
+      "Package": "libjsoncpp25",
+      "Version": "1.9.5-6build1",
+      "Filename": "pool/main/libj/libjsoncpp/libjsoncpp25_1.9.5-6build1_amd64.deb",
+      "Size": "82754",
+      "SHA256": "8efea5b75952f3ad1c40e6b5b31de687c297ea29f87f8b63efebb55e13467211"
+    },
+    {
+      "Package": "librhash0",
+      "Version": "1.4.3-3build1",
+      "Filename": "pool/main/r/rhash/librhash0_1.4.3-3build1_amd64.deb",
+      "Size": "128748",
+      "SHA256": "e9ee69963ff1a56378b9c5ffdd21ea0feaec9647c522349b7612b25103490528"
+    },
+    {
+      "Package": "libuv1t64",
+      "Version": "1.48.0-1.1build1",
+      "Filename": "pool/main/libu/libuv1/libuv1t64_1.48.0-1.1build1_amd64.deb",
+      "Size": "97288",
+      "SHA256": "72a1856b30af1e533494ab90742a2446f4491b15ddebcade6661a6e8d61b4359"
+    },
+    {
+      "Package": "libboost-date-time1.83.0",
+      "Version": "1.83.0-2.1ubuntu3",
+      "Filename": "pool/main/b/boost1.83/libboost-date-time1.83.0_1.83.0-2.1ubuntu3_amd64.deb",
+      "Size": "236034",
+      "SHA256": "1077fe14825ce00565edf6df4b7a52e338381347a9304c070feb179e17050175"
+    }
+  ]
+}

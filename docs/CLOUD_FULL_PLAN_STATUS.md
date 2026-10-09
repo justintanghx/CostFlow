@@ -2129,3 +2129,10 @@ the repaired path. Default authority and pending native/tool boundaries remain.
 实现与测试字节一致；[集成证据](signing-owner-approval/full-setup-import-20261009/integration-20261009/validation.json)
 记录复用 48/46 检查及保留的基点内容，未重跑测试。此合并不增加 native 或完整
 云链资格；独立 Windows 前置任务来源 `048f00a4…` 与其分支未修改、结果未外推。
+
+在独立 `prep/inno-tool-byte-locks-20261009` 分支基于 `4e597097…` 完成
+[工具字节审计](signing-owner-approval/full-setup-import-20261009/tool-byte-locks-20261009/README.md)：
+官方 Inno 6.4.0 真实发布字节经两次 Linux 只读 CRC 解包，93 文件编译器目录锁已填实。
+官方 Windows innoextract 1.9 的 10 文件字节也已核对，但旧来源/格式不符合固定
+6e9e34ed/6.4 合同，未填作接受工具。所有 ready/执行授权仍 false；Windows 抽取器
+真实构建、原生编译/抽取及 wrapper 签名仍 pending，未修改独立 Windows 冻结来源。

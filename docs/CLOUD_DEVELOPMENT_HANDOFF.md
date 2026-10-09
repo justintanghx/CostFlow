@@ -648,3 +648,10 @@ Windows 编译器目录锁、抽取器身份以及原生编译/抽取/版本/验
 `048f00a4c1235cc625620f41767d5d135aa4b34d` 不属于本次合并，未修改该分支，也未把
 其检查结果外推到 Full Setup。此前 accepted 来源与证据保留；无 Actions、权限、main
 或标签变更。
+
+后续独立工具锁分支从 `4e59709705e4c125b6d9dabb2cdd5ddb106c1240` 准备
+[Inno 工具字节审查包](signing-owner-approval/full-setup-import-20261009/tool-byte-locks-20261009/README.md)。
+官方 6.4.0 原始 EXE 未执行；两次只读 CRC 解包确认完整编译器目录 93 文件，
+其真实大小/SHA256 已入锁。Windows 官方 1.9 便携包虽核对真实字节，但来源/支持
+不符合固定合同，接受工具身份仍未知。所有 ready、执行/签名/提升授权保持 false；
+无 Actions 或 Windows 安装，`048f00a4…` 冻结来源与分支未改。

@@ -7,11 +7,17 @@
     "repository": "dscharrer/innoextract",
     "commit": "6e9e34ed0876014fdb46e684103ef8c3605e382e",
     "tree": "ee08c5426b737a31eb7fe9e4511a0650fee6fbfa",
-    "archive_sha256": "4d885b27e452dcb137a9d97736b19478447f172bcfed1aa98d80138e9a4c08ae"
+    "archive_sha256": "4d885b27e452dcb137a9d97736b19478447f172bcfed1aa98d80138e9a4c08ae",
+    "archive_url": "https://codeload.github.com/dscharrer/innoextract/tar.gz/6e9e34ed0876014fdb46e684103ef8c3605e382e",
+    "archive_bytes": 215658
   },
   "qualified_setup_data_versions": [],
   "unknown_versions_refused": true,
   "installer_execution_allowed": false,
   "windows_qualified": false,
-  "pending": ["reviewed Windows extractor binary and dependencies", "native 6.4.0.1 complete readback"]
+  "pending": [
+    "reviewed Windows build and complete dependency inventory from fixed 6e9e34ed source; official 1.9 has different source and does not establish 6.4 support",
+    "native 6.4.0.1 complete readback"
+  ],
+  "audit_evidence": "docs/signing-owner-approval/full-setup-import-20261009/tool-byte-locks-20261009/official-innoextract-1.9-windows-inventory.json"
 }

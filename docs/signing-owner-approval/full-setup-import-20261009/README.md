@@ -89,8 +89,11 @@ resolves to commit `eb3d2680dec55206f62f3c414669e2b76905d8d7`, tree
 `bd9f5bb2f6d0597360069b26347db5dd82d2edc8`. Its public
 `innosetup-6.4.0.exe` asset was downloaded read-only: 6,225,328 bytes, SHA-256
 `a360db165cfb1d42d195b020700181e7eaf5db45c1249a24edb51c3c33e9d659`, matching
-official API metadata. It was never run, installed or trusted. The complete
-compiler distribution inventory remains null/pending. The new path supplies only
+official API metadata. It was never run, installed or trusted. At the original
+preparation source, the complete compiler distribution inventory was null/pending.
+The later [tool byte audit](tool-byte-locks-20261009/README.md) fills all 93 actual
+compiler-directory descriptors through Linux read-only CRC extraction; native
+unsigned Windows compilation and readiness remain pending. The new path supplies only
 the retained compiler defines, no SignTool command; the fixed script has no
 SignTool/SignedUninstaller directive. The fixed 6.4 source was checked rather
 than assuming today's newer command-line options apply.

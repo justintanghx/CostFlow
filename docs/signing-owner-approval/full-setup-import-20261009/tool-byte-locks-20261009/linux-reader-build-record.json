@@ -1,0 +1,118 @@
+{
+  "schema": "costflow.inno_research_reader_build.v1",
+  "purpose": "read-only public compiler distribution byte audit; not a shipping tool lock",
+  "source": {
+    "repository": "dscharrer/innoextract",
+    "commit": "6e9e34ed0876014fdb46e684103ef8c3605e382e",
+    "tree": "ee08c5426b737a31eb7fe9e4511a0650fee6fbfa",
+    "archive_url": "https://codeload.github.com/dscharrer/innoextract/tar.gz/6e9e34ed0876014fdb46e684103ef8c3605e382e",
+    "archive": {
+      "path": "/workspace/costflow-signing-v8-input/inno-tool-byte-locks-20261009/innoextract-6e9e34e-source.tar.gz",
+      "resolved_path": "/workspace/costflow-signing-v8-input/inno-tool-byte-locks-20261009/innoextract-6e9e34e-source.tar.gz",
+      "bytes": 215658,
+      "sha256": "4d885b27e452dcb137a9d97736b19478447f172bcfed1aa98d80138e9a4c08ae"
+    }
+  },
+  "binary": {
+    "path": "/workspace/costflow-signing-v8-input/inno-tool-byte-locks-20261009/linux-reader-build/innoextract",
+    "resolved_path": "/workspace/costflow-signing-v8-input/inno-tool-byte-locks-20261009/linux-reader-build/innoextract",
+    "bytes": 16067264,
+    "sha256": "bc66b8b61d636eb4cedbf61034747e505df5c9bd1fdbc5998b07795a08ba7a3f"
+  },
+  "compiler": {
+    "path": "/usr/bin/g++",
+    "resolved_path": "/usr/bin/x86_64-linux-gnu-g++-14",
+    "bytes": 1166360,
+    "sha256": "6b3696e4dcb85e1c949c732a02befa50e3983ecf94ce7e8e58d9d503b954b79d"
+  },
+  "compiler_version": "g++ (Debian 14.2.0-19) 14.2.0\nCopyright (C) 2024 Free Software Foundation, Inc.\nThis is free software; see the source for copying conditions.  There is NO\nwarranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.\n\n",
+  "cmake_version": "3.28.3",
+  "cmake_package_metadata": "linux-build-package-inputs.json",
+  "build_type": "Release",
+  "USE_LTO": false,
+  "WITH_CONV": "iconv",
+  "source_modified": false,
+  "system_packages_installed": false,
+  "frozen_runtime_modified": false,
+  "runtime_dependencies": [
+    {
+      "path": "/lib/x86_64-linux-gnu/libboost_filesystem.so.1.83.0",
+      "resolved_path": "/usr/lib/x86_64-linux-gnu/libboost_filesystem.so.1.83.0",
+      "bytes": 157928,
+      "sha256": "2c7b57a0b57199accc88c1882db981a2181f313b2ad15e5a40a0e28914bf78fd"
+    },
+    {
+      "path": "/lib/x86_64-linux-gnu/libboost_iostreams.so.1.83.0",
+      "resolved_path": "/usr/lib/x86_64-linux-gnu/libboost_iostreams.so.1.83.0",
+      "bytes": 100368,
+      "sha256": "c4d60b030e19d2874fda6b165944f6a45b3d0ffab8770a5b810b30659e7fafa4"
+    },
+    {
+      "path": "/lib/x86_64-linux-gnu/libboost_program_options.so.1.83.0",
+      "resolved_path": "/usr/lib/x86_64-linux-gnu/libboost_program_options.so.1.83.0",
+      "bytes": 444440,
+      "sha256": "354c882597083950d0df032f1c0e14e56b827565860185f3440cf5b23ae1ce41"
+    },
+    {
+      "path": "/lib/x86_64-linux-gnu/libbz2.so.1.0",
+      "resolved_path": "/usr/lib/x86_64-linux-gnu/libbz2.so.1.0.4",
+      "bytes": 74688,
+      "sha256": "c630f057efedc12f848710d71f40283895591e5b4608539f387895c64e0553da"
+    },
+    {
+      "path": "/lib/x86_64-linux-gnu/libc.so.6",
+      "resolved_path": "/usr/lib/x86_64-linux-gnu/libc.so.6",
+      "bytes": 1995216,
+      "sha256": "fa430b8f298f817a266046af84a77533185ad6fc4406c7d3787b5a0a0c207826"
+    },
+    {
+      "path": "/lib/x86_64-linux-gnu/libgcc_s.so.1",
+      "resolved_path": "/usr/lib/x86_64-linux-gnu/libgcc_s.so.1",
+      "bytes": 182856,
+      "sha256": "30c61ab012a4241bed033725a09b61f5fdd3bb7df95ee852d0b096520524c7af"
+    },
+    {
+      "path": "/lib/x86_64-linux-gnu/liblzma.so.5",
+      "resolved_path": "/usr/lib/x86_64-linux-gnu/liblzma.so.5.8.1",
+      "bytes": 198832,
+      "sha256": "01e05a4b5268805a10a2414a8904fb1fb45c60626dce53b5ea19c1d491049b99"
+    },
+    {
+      "path": "/lib/x86_64-linux-gnu/libm.so.6",
+      "resolved_path": "/usr/lib/x86_64-linux-gnu/libm.so.6",
+      "bytes": 977112,
+      "sha256": "6d567d53e895273ca14a1f9dc164fc6c8d39aed2f60aa46a733c2784228915f3"
+    },
+    {
+      "path": "/lib/x86_64-linux-gnu/libstdc++.so.6",
+      "resolved_path": "/usr/lib/x86_64-linux-gnu/libstdc++.so.6.0.33",
+      "bytes": 2497768,
+      "sha256": "972bb2a18b71140dab0240f8a1f68ab3fb1d56bcd4c4f824a91b70888faf5a00"
+    },
+    {
+      "path": "/lib/x86_64-linux-gnu/libz.so.1",
+      "resolved_path": "/usr/lib/x86_64-linux-gnu/libz.so.1.3.1",
+      "bytes": 125376,
+      "sha256": "85590dd58edf5445e18bc7193e5ebc01ac5841f1ae187e97705a662e90c6421e"
+    },
+    {
+      "path": "/lib/x86_64-linux-gnu/libzstd.so.1",
+      "resolved_path": "/usr/lib/x86_64-linux-gnu/libzstd.so.1.5.7",
+      "bytes": 825336,
+      "sha256": "27f07c9a49c2c956bcfb64cd4712976586a66facbf15fc7f09bc37413b5f2b21"
+    },
+    {
+      "path": "/lib64/ld-linux-x86-64.so.2",
+      "resolved_path": "/usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2",
+      "bytes": 225672,
+      "sha256": "438c546d8e8cc48496bf3a95f753051afd9db66a629a74e31a9ded71586b56e0"
+    }
+  ],
+  "version_output": "innoextract 1.10-dev\nExtracts installers created by Inno Setup 1.2.10 to 6.3.3",
+  "operational_linux_lock_changed": false,
+  "windows_binary_generated": false,
+  "windows_qualified": false,
+  "first_configure": "failed: missing Boost date_time; log retained",
+  "second_configure": "exit 0",
+  "build": "exit 0"
+}

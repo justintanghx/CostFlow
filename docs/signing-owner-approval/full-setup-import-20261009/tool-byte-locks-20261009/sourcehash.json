@@ -1,0 +1,80 @@
+{
+  "schema": "costflow.inno_tool_byte_sourcehash.v1",
+  "base_commit": "4e59709705e4c125b6d9dabb2cdd5ddb106c1240",
+  "base_tree": "449ccc98a6262e614d3f55eab184c89d64e433c3",
+  "branch": "prep/inno-tool-byte-locks-20261009",
+  "sourcehash": "ae5da89f8a724eafb62ee43cec7c0a7751821237a3b7e53bdbf2c71c7cfc7d63",
+  "encoding": "SHA256 of compact sorted-key JSON files array, UTF-8",
+  "files": [
+    {
+      "path": "docs/CLOUD_DEVELOPMENT_HANDOFF.md",
+      "bytes": 57161,
+      "sha256": "57ce1a143c1e4b334c42754f0bc603323c4ca2efadd036a23b769f0c618ed1d2"
+    },
+    {
+      "path": "docs/CLOUD_FULL_PLAN_STATUS.md",
+      "bytes": 150342,
+      "sha256": "7a92e6f065c21d2e11dfd51084c160061732ac40eee7a79a477f8baad61e84cb"
+    },
+    {
+      "path": "docs/signing-owner-approval/full-setup-import-20261009/README.md",
+      "bytes": 9111,
+      "sha256": "0d26c50c323ac0273e0d9ce00de1277adc0d88844135174e21482c80e9eda509"
+    },
+    {
+      "path": "docs/signing-owner-approval/full-setup-import-20261009/tool-byte-locks-20261009/README.md",
+      "bytes": 9301,
+      "sha256": "98e36d62a305be7d7a8a6f8f4bb11d49c03a5e2bb01a00f37abe9b0e1671c9c0"
+    },
+    {
+      "path": "docs/signing-owner-approval/full-setup-import-20261009/tool-byte-locks-20261009/linux-build-package-inputs.json",
+      "bytes": 2938,
+      "sha256": "f3e65b933a7313542f4b6616a054e9c2b0830ac99ef76bc03ef9b185400942ec"
+    },
+    {
+      "path": "docs/signing-owner-approval/full-setup-import-20261009/tool-byte-locks-20261009/linux-reader-build-record.json",
+      "bytes": 5235,
+      "sha256": "382c199060e3e9d890b12f9982ef5220f53c0d313f7e14a9ddfe34b4350703bd"
+    },
+    {
+      "path": "docs/signing-owner-approval/full-setup-import-20261009/tool-byte-locks-20261009/linux-reader-compile-flags.txt",
+      "bytes": 1154,
+      "sha256": "acc0359624f6fa8a08339d9c931ec2a5ad455463ddcc588d209028ebbee9c9d6"
+    },
+    {
+      "path": "docs/signing-owner-approval/full-setup-import-20261009/tool-byte-locks-20261009/linux-reader-link-command.txt",
+      "bytes": 3713,
+      "sha256": "3f4cd14081dcddddda42b760329844b056f13eebcca43060364761bad5c8428b"
+    },
+    {
+      "path": "docs/signing-owner-approval/full-setup-import-20261009/tool-byte-locks-20261009/official-compiler-byte-readback.json",
+      "bytes": 30765,
+      "sha256": "1c30fc964f44aa43e972b56d6606f56b3f2fb056cfb0d4bc7025aafdde118b14"
+    },
+    {
+      "path": "docs/signing-owner-approval/full-setup-import-20261009/tool-byte-locks-20261009/official-innoextract-1.9-windows-inventory.json",
+      "bytes": 1905,
+      "sha256": "8639ef4cce4c613e3c4d4828572999c77e0f5a391ed46f2621acbb395991bd8b"
+    },
+    {
+      "path": "docs/signing-owner-approval/full-setup-import-20261009/tool-byte-locks-20261009/official-release-source-evidence.json",
+      "bytes": 22719,
+      "sha256": "abdd0c8cddabe0e30be5e5aa060e914c8423f7f51bb73f805e4ec4f6d9052352"
+    },
+    {
+      "path": "scripts/cloud_inno_compiler_lock.json",
+      "bytes": 15774,
+      "sha256": "5747d652137cd3e5b1f7ac1f548059176216bd8a99283a79570f49736a186c0b"
+    },
+    {
+      "path": "scripts/cloud_inno_extract_windows_lock.json",
+      "bytes": 1046,
+      "sha256": "d37ed8b4a175520bf223dca2ea179d77449969334d8f81d9c0b9fd8476037f64"
+    },
+    {
+      "path": "tests/test_cloud_full_setup.py",
+      "bytes": 26911,
+      "sha256": "fffa79b0fcf09e0c7802e0c1015547936744ba26b29a71a37fdea19a257bdc38"
+    }
+  ]
+}
