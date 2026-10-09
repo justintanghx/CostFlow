@@ -105,24 +105,24 @@ _Contract bookkeeping for the 科目视角 contract columns (Phase 5).._
 
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
-| class | `ContractMeta` | 39 | Per-contract metadata persisted via the ``contracts`` table. |
-| class | `ContractAggregate` | 59 | Result of summing one contract's rows. |
-| class | `ContractEngine` | 84 | Manages contract groupings + per-contract aggregation. |
-| method | `ContractEngine.__init__ `(private)`` | 91 |  |
-| method | `ContractEngine.reload` | 99 |  |
-| method | `ContractEngine.assign` | 147 | Assign ``row_ids`` to a contract; create the contract if absent. |
-| method | `ContractEngine.unassign` | 175 |  |
-| method | `ContractEngine.set_kind` | 181 |  |
-| method | `ContractEngine.set_standalone` | 190 |  |
-| method | `ContractEngine.set_amount_override` | 197 |  |
-| method | `ContractEngine.set_planned_amount` | 204 | 项目 8.2 — 合约规划金额回写（用户在第一栏填入的预算数字）。 |
-| method | `ContractEngine.set_planned_no` | 212 |  |
-| method | `ContractEngine.set_planned_name` | 219 |  |
-| method | `ContractEngine.set_split` | 226 |  |
-| method | `ContractEngine.delete_split` | 243 |  |
-| method | `ContractEngine.aggregate` | 251 | Compute per-contract totals. |
-| method | `ContractEngine._find_or_create `(private)`` | 309 |  |
-| method | `ContractEngine.contract_for` | 337 |  |
+| class | `ContractMeta` | 38 | Per-contract metadata persisted via the ``contracts`` table. |
+| class | `ContractAggregate` | 58 | Result of summing one contract's rows. |
+| class | `ContractEngine` | 83 | Manages contract groupings + per-contract aggregation. |
+| method | `ContractEngine.__init__ `(private)`` | 90 |  |
+| method | `ContractEngine.reload` | 98 |  |
+| method | `ContractEngine.assign` | 146 | Assign ``row_ids`` to a contract; create the contract if absent. |
+| method | `ContractEngine.unassign` | 174 |  |
+| method | `ContractEngine.set_kind` | 180 |  |
+| method | `ContractEngine.set_standalone` | 189 |  |
+| method | `ContractEngine.set_amount_override` | 196 |  |
+| method | `ContractEngine.set_planned_amount` | 203 | 项目 8.2 — 合约规划金额回写（用户在第一栏填入的预算数字）。 |
+| method | `ContractEngine.set_planned_no` | 211 |  |
+| method | `ContractEngine.set_planned_name` | 218 |  |
+| method | `ContractEngine.set_split` | 225 |  |
+| method | `ContractEngine.delete_split` | 242 |  |
+| method | `ContractEngine.aggregate` | 250 | Compute per-contract totals. |
+| method | `ContractEngine._find_or_create `(private)`` | 308 |  |
+| method | `ContractEngine.contract_for` | 336 |  |
 
 ### `costflow/cost_code.py`
 
@@ -130,21 +130,21 @@ _Loader and resolver for ``Explanation of Scope 中英文.xlsx``.._
 
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
-| class | `CostCodeEntry` | 53 |  |
-| method | `CostCodeEntry.combined` | 63 |  |
-| method | `CostCodeEntry.color` | 66 |  |
-| method | `CostCodeEntry.background` | 69 |  |
-| function | `classify_level` | 73 | Return 1/2/3 based on the structure of a Cost Code. |
-| class | `CostCodeIndex` | 89 |  |
-| method | `CostCodeIndex.__init__ `(private)`` | 90 |  |
-| method | `CostCodeIndex.get` | 100 |  |
-| method | `CostCodeIndex.explain` | 114 | Return (English, Chinese) explanation for the popup. |
-| method | `CostCodeIndex.dropdown_options` | 121 |  |
-| method | `CostCodeIndex.level_palette` | 124 | Return (text_color, background_color) for the cell. |
-| function | `_resolve_column `(private)`` | 136 |  |
-| function | `load_cost_codes` | 149 | Load and parse ``Explanation of Scope 中英文.xlsx``. |
-| function | `load_cost_codes_from_db` | 224 | Build a :class:`CostCodeIndex` from ``cloud_cost_code_dict`` (DB). |
-| function | `seed_dict_if_empty` | 274 | Return the DB-backed dictionary, seeding once from the xlsx if empty. |
+| class | `CostCodeEntry` | 51 |  |
+| method | `CostCodeEntry.combined` | 61 |  |
+| method | `CostCodeEntry.color` | 64 |  |
+| method | `CostCodeEntry.background` | 67 |  |
+| function | `classify_level` | 71 | Return 1/2/3 based on the structure of a Cost Code. |
+| class | `CostCodeIndex` | 87 |  |
+| method | `CostCodeIndex.__init__ `(private)`` | 88 |  |
+| method | `CostCodeIndex.get` | 98 |  |
+| method | `CostCodeIndex.explain` | 112 | Return (English, Chinese) explanation for the popup. |
+| method | `CostCodeIndex.dropdown_options` | 119 |  |
+| method | `CostCodeIndex.level_palette` | 122 | Return (text_color, background_color) for the cell. |
+| function | `_resolve_column `(private)`` | 134 |  |
+| function | `load_cost_codes` | 147 | Load and parse ``Explanation of Scope 中英文.xlsx``. |
+| function | `load_cost_codes_from_db` | 222 | Build a :class:`CostCodeIndex` from ``cloud_cost_code_dict`` (DB). |
+| function | `seed_dict_if_empty` | 272 | Return the DB-backed dictionary, seeding once from the xlsx if empty. |
 
 ### `costflow/cost_code_display.py`
 
@@ -215,319 +215,319 @@ _Legacy/migration SQLite schema plus the device-private settings store.._
 
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
-| class | `CloudAuthorityLocalWriteError` | 72 | A normal cloud runtime attempted to mutate shared SQLite business state. |
-| class | `CloudAuthorityLocalReadError` | 76 | A normal cloud runtime attempted to read shared SQLite business state. |
-| function | `_chunks `(private)`` | 80 | 把序列切成每 n 个一块 (SQLite IN-list 参数上限保护)。 |
-| function | `_epoch `(private)`` | 132 | 把以字符串存的时间戳(``str(time.time())``)安全解析成数值供 LWW/排序比较; 无法解析→0。 |
-| class | `Database` | 145 | Thread-safe SQLite wrapper. |
-| method | `Database.__init__ `(private)`` | 153 |  |
-| method | `Database.enable_cloud_authority_write_guard` | 217 | Permanently deny shared-business SQLite writes on this connection. |
-| method | `Database.cloud_authority_guard_active` | 255 |  |
-| method | `Database.cloud_authority_runtime_counters` | 258 |  |
-| method | `Database._increment_cloud_authority_counter `(private)`` | 262 |  |
-| method | `Database._cloud_authority_setting_is_allowed `(private)`` | 267 |  |
-| method | `Database.assert_cloud_authority_setting_allowed` | 273 |  |
-| method | `Database.cloud_authority_setting_value` | 288 | Read one allowlisted device setting without exposing the SQLite table. |
-| method | `Database._install_cloud_authority_setting_guards `(private)`` | 299 |  |
-| method | `Database._cloud_authority_update_setting_cache `(private)`` | 356 |  |
-| method | `Database._cloud_authority_setting_allowed_for_trigger `(private)`` | 367 |  |
-| method | `Database._cloud_authority_authorizer `(private)`` | 378 |  |
-| method | `Database._clear_cloud_authority_denial `(private)`` | 465 |  |
-| method | `Database._raise_cloud_authority_denial `(private)`` | 469 |  |
-| method | `Database._acquire_lock_timed `(private)`` | 485 |  |
-| method | `Database.transaction` | 500 | 显式事务(BEGIN IMMEDIATE…COMMIT/ROLLBACK), 全程持锁。 |
-| method | `Database._set_suppress_outbox `(private)`` | 527 | 在当前(持锁的)事务里翻转 outbox 触发器抑制开关。仅供 ``transaction(suppress_outbox=True)``。 |
-| method | `Database.suppress_outbox` | 544 | 便捷上下文: 在一个被抑制的事务里执行写(= ``transaction(suppress_outbox=True)``)。 |
-| method | `Database.set_outbox_enabled` | 551 | 武装/解除 outbox 触发器(持久)。仅在本机已接入云同步时 on=True(workbook 在云端配置好时调)。 |
-| method | `Database.is_outbox_enabled` | 568 |  |
-| method | `Database.execute` | 572 |  |
-| method | `Database.executemany` | 583 |  |
-| method | `Database.fetchall` | 594 |  |
-| method | `Database.fetchone` | 608 |  |
-| method | `Database._ro_conn_for_thread `(private)`` | 620 | 取本线程专属只读连接(懒建)。建失败返回 None(调用方回退加锁读)。 |
-| method | `Database.fetchall_ro` | 654 | 只读查询: 走**本线程专属**只读连接, 完全不碰写锁、也不与其它只读读串行(WAL 并发读)。 |
-| method | `Database.fetchone_ro` | 667 | 单行只读查询(同 :meth:`fetchall_ro` 语义)。 |
-| method | `Database.checkpoint` | 678 |  |
-| method | `Database.close` | 683 |  |
-| method | `Database._ensure_device_settings_schema `(private)`` | 709 | Create only the local device-settings table for cloud startup. |
-| method | `Database._retire_translation_cache_v1 `(private)`` | 720 | Remove only the retired feature's derived cache and private settings. |
-| method | `Database._migrate `(private)`` | 745 |  |
-| method | `Database._apply_v1 `(private)`` | 791 |  |
-| method | `Database._apply_v2 `(private)`` | 888 | Phase 1.5 — persistent split-row cache fingerprint table. |
-| method | `Database._apply_v3 `(private)`` | 906 | 项目 8.1 — contracts 表新增 planned_amount 列（合约规划金额）。 |
-| method | `Database._apply_v4 `(private)`` | 924 | Budget band now stores list item + list description. |
-| method | `Database._apply_v5 `(private)`` | 937 | Per-source refresh metadata for independent update tasks. |
-| method | `Database._apply_v6 `(private)`` | 951 | Effective per-cell adjustment journal for the 调整记录 column. |
-| method | `Database._apply_v7 `(private)`` | 975 | Contract split subject / amount rows for dynamic-cost grouping. |
-| method | `Database._apply_v8 `(private)`` | 989 | Retired v8 external-cost snapshot table. |
-| method | `Database._apply_v9 `(private)`` | 993 | Contract split remarks for allocation audit trail. |
-| method | `Database._apply_v10 `(private)`` | 1005 | Contract planning metadata: user-visible plan no/name. |
-| method | `Database._apply_v11 `(private)`` | 1018 | Online source ingestion canonical transaction table. |
-| method | `Database._apply_v12 `(private)`` | 1063 | UI redesign Phase 1 local data foundation. |
-| method | `Database._apply_v15 `(private)`` | 1631 | Split-row stable record_key for incremental cache invalidation. |
-| method | `Database._apply_v14 `(private)`` | 1672 | UI redesign Phase 15 release-hardening indexes. |
-| method | `Database._ensure_current_schema `(private)`` | 1695 | Repair partially migrated local DBs without touching user data. |
-| method | `Database._ensure_rescue_requests `(private)`` | 1740 | Idempotently create the local-data rescue request mirror table. |
-| method | `Database._ensure_cell_state_sync_columns `(private)`` | 1771 | S5: 给 ``cell_state`` 补镜像同步列(``org_id``/``revision``/``is_deleted``/``content_hash``)—— |
-| method | `Database._ensure_contract_ledger_link_columns `(private)`` | 1799 | 合同台账「预览链接 / 下载链接」两列(owner 2026-06-27): 守卫式 ALTER、幂等、**不升 SCHEMA_VERSION** |
-| method | `Database._ensure_outbox_triggers `(private)`` | 1816 | 同步根治 第1层: 由 ``MIRROR_ENTITIES`` 注册表生成「写镜像表即入队」的 SQLite 触发器。 |
-| method | `Database._ensure_split_recognition_columns `(private)`` | 1882 | Idempotently add the per-split-row project-recognition columns (1C-2). |
-| method | `Database._ensure_split_cost_code_recognition_columns `(private)`` | 1895 | Idempotently add the per-split-row cost-code-recognition columns |
-| method | `Database._apply_v18 `(private)`` | 1907 | v18 — 动态成本大改造地基. |
-| method | `Database._apply_v16 `(private)`` | 1932 | Backfill ``split_rows.record_key`` for legacy rows. |
-| method | `Database._apply_v17 `(private)`` | 1971 | v17 — 科目释义可编辑字典 + 项目预算工作簿存储 (本批新增). |
-| method | `Database._apply_v19 `(private)`` | 2045 | v19 — 动态成本大改造 II 地基 (16 需求, M0)。 |
-| method | `Database._apply_v20 `(private)`` | 2090 | v20 — owner 第3批: 面积表扩列 + 合同投标状态(守卫式 ALTER, 幂等)。 |
-| method | `Database._apply_v21 `(private)`` | 2111 | v21 — 大改造III D 批: 成本拍照(snapshot)基础设施。 |
-| method | `Database._apply_v22 `(private)`` | 2141 | v22 — 大改造III 第三验收批 Step 1b: 预算「手动汇总行」标志(守卫式 ALTER, 幂等)。 |
-| method | `Database._apply_v23 `(private)`` | 2157 | v23 — 修复批 条23: 每项目「修改记录 + 恢复被删行」(复用既有 ``audit_log``, 不新建大表)。 |
-| method | `Database._apply_v24 `(private)`` | 2186 | v24 — 登录/权限/同步 大批 地基 (Phase 0). |
-| method | `Database._apply_v25 `(private)`` | 2260 | v25 — 大改造III F(本地 AI 修复+补齐): 文档智能 4 张本地表(纯本机, 不出本机)。 |
-| method | `Database._apply_v26 `(private)`` | 2318 | v26 — 审计重做 Step2(上云): 给 ``audit_log`` 加 ``uid``(全局唯一键) + ``synced``(同步标记)。 |
-| method | `Database._apply_v27 `(private)`` | 2347 | v27 — 新增主数据表 无流程成本(cloud_off_process_cost)。纯增量、CREATE IF NOT EXISTS, 幂等。 |
-| method | `Database._apply_v28 `(private)`` | 2377 | v28 — 让「用户手动改过的拆分行」(is_user_modified=1) 能上云同步。 |
-| method | `Database._apply_v29 `(private)`` | 2417 | v29 — 新增 cloud_cost_code_overrides 表(2026-06-24 owner 大改造)。 |
-| method | `Database._apply_v30 `(private)`` | 2453 | v30 — 新增表 ``ai_cost_analysis``: 云端 AI 造价分析结果的持久化 + 多机同步。 |
-| method | `Database._apply_v31 `(private)`` | 2525 | v31 — 同步增量化重做: 27 张镜像表加 ``content_hash TEXT``(守卫式 ALTER, 幂等)。 |
-| method | `Database._apply_v32 `(private)`` | 2537 | v32 - project profile display flag and ADU exterior/roof area fields. |
-| method | `Database._apply_v34 `(private)`` | 2556 | v34 - display-only project/vendor number columns for master rows. |
-| method | `Database._apply_v35 `(private)`` | 2560 | v35 - retire local external-cost snapshot storage. |
-| method | `Database._apply_v36 `(private)`` | 2564 | v36 - retire local source-row delta staging. |
-| method | `Database._apply_v37 `(private)`` | 2568 | v37 - local bridge table matching cloud source_transactions. |
-| method | `Database._ensure_flow_recognition_columns `(private)`` | 2626 |  |
-| method | `Database._ensure_master_source_columns `(private)`` | 2632 | Idempotently add the ``source`` 来源标记 column to the master tables |
-| method | `Database._table_columns `(private)`` | 2656 |  |
-| method | `Database._dedup_target_id `(private)`` | 2670 | 按表算一行的「确定性内容标识」(身份元组只在 schema.py 一处定义, 此处转发)。 |
-| method | `Database._dedup_enqueue `(private)`` | 2700 | 把一条改动(幸存 upsert / 旧 id 墓碑 / 重指行)排进 ``sync_queue`` 待推。 |
-| method | `Database._dedup_one_table `(private)`` | 2719 | 把 ``table`` 的活行(is_deleted=0)按确定性标识去重收敛, 返回 ``{旧 id: 幸存 id}`` 重指图。 |
-| method | `Database._dedup_repoint_contract_children `(private)`` | 2812 | 合同旧 id 收敛后, 把子表外键从旧 id 重指到幸存 id(先重指、后跑明细去重)。 |
-| method | `Database._dedup_stable_ids_once `(private)`` | 2871 | 一次性把存量主数据收敛到「确定性内容标识」(MDM 黄金记录去重), 根治跨机重复。 |
-| method | `Database._dedup_work_pending `(private)`` | 2923 | 只读快检: 四表里是否存在「活行 id ≠ 其内容 target」(即需归一/去重的行)。 |
-| method | `Database._backup_before_dedup `(private)`` | 2944 | 去重前用 SQLite 在线 ``backup()`` API(WAL 安全, 非裸 copy)备份到带时间戳的 .bak 文件。 |
-| class | `CellOverride` | 2971 |  |
-| class | `CellStateDAO` | 2980 | Cell-level override storage with the user > cloud > refresh resolution. |
-| method | `CellStateDAO.__init__ `(private)`` | 2983 |  |
-| method | `CellStateDAO.upsert` | 2986 |  |
-| method | `CellStateDAO.all_overrides` | 3029 |  |
-| method | `CellStateDAO.is_user_modified` | 3042 |  |
-| class | `AdjustmentLogDAO` | 3050 | Append-only edit log with final-effective summaries for grid display. |
-| method | `AdjustmentLogDAO.__init__ `(private)`` | 3053 |  |
-| method | `AdjustmentLogDAO.append` | 3056 |  |
-| method | `AdjustmentLogDAO.effective_by_row` | 3101 |  |
-| method | `AdjustmentLogDAO.for_cell` | 3115 | All edit-history rows for one cell (record_id + column), oldest first. |
-| method | `AdjustmentLogDAO._norm `(private)`` | 3125 |  |
-| method | `AdjustmentLogDAO._format_row `(private)`` | 3129 |  |
-| class | `SplitRowDAO` | 3140 |  |
-| method | `SplitRowDAO.__init__ `(private)`` | 3141 |  |
-| method | `SplitRowDAO.replace_for_record` | 3144 |  |
-| method | `SplitRowDAO.upsert_one` | 3186 |  |
-| method | `SplitRowDAO.delete` | 3224 |  |
-| method | `SplitRowDAO.for_record` | 3229 |  |
-| method | `SplitRowDAO.all_rows` | 3236 |  |
-| class | `DownloadsIndexDAO` | 3244 |  |
-| method | `DownloadsIndexDAO.__init__ `(private)`` | 3245 |  |
-| method | `DownloadsIndexDAO.mark_downloaded` | 3248 |  |
-| method | `DownloadsIndexDAO.is_downloaded` | 3257 |  |
-| method | `DownloadsIndexDAO.first_existing_path` | 3264 | 该 record 任一**已下载且仍存在**的附件路径(F-M4 本地核对取附件; 最近下载优先)。 |
-| method | `DownloadsIndexDAO.clear_record` | 3275 |  |
-| class | `SettingsDAO` | 3281 |  |
-| method | `SettingsDAO.__init__ `(private)`` | 3282 |  |
-| method | `SettingsDAO.get` | 3285 |  |
-| method | `SettingsDAO.set` | 3293 |  |
-| class | `DataSourceMetaDAO` | 3301 |  |
-| method | `DataSourceMetaDAO.__init__ `(private)`` | 3302 |  |
-| method | `DataSourceMetaDAO.set` | 3305 |  |
-| method | `DataSourceMetaDAO.get` | 3323 |  |
-| method | `DataSourceMetaDAO.all` | 3338 |  |
-| class | `FlowTransactionDAO` | 3351 | Canonical online Speed/Payment/Ramp transaction rows. |
-| method | `FlowTransactionDAO.__init__ `(private)`` | 3403 |  |
-| method | `FlowTransactionDAO._cloud_source_cache_disabled `(private)`` | 3406 |  |
-| method | `FlowTransactionDAO.record_keys_for_source` | 3416 | 该数据源现有的全部 record_key 集合(R13: replace 前取一次, 与导入行 diff 出"新增")。 |
-| method | `FlowTransactionDAO.identity_rows_for_source` | 3427 | 该源现有流程的**重导诊断相关字段**(replace_source **之前**取一次, 一份快照供 R1+R2)。 |
-| method | `FlowTransactionDAO.all_rows` | 3455 |  |
-| method | `FlowTransactionDAO.count` | 3470 |  |
-| method | `FlowTransactionDAO.update_recognition_cache` | 3476 |  |
-| method | `FlowTransactionDAO.update_project_recognition` | 3543 |  |
-| method | `FlowTransactionDAO.update_vendor_recognition` | 3590 |  |
-| method | `FlowTransactionDAO._coerce_value `(private)`` | 3636 |  |
-| class | `MasterDataMirrorDAO` | 3650 | Local mirror writes for Project/Vendor master data. |
-| method | `MasterDataMirrorDAO.__init__ `(private)`` | 3653 |  |
-| method | `MasterDataMirrorDAO.replace_projects` | 3656 |  |
-| method | `MasterDataMirrorDAO.replace_vendors` | 3827 |  |
-| method | `MasterDataMirrorDAO.project_count` | 3989 |  |
-| method | `MasterDataMirrorDAO.vendor_count` | 3996 |  |
-| method | `MasterDataMirrorDAO.list_projects` | 4009 |  |
-| method | `MasterDataMirrorDAO.upsert_project` | 4020 |  |
-| method | `MasterDataMirrorDAO.set_project_sub_row` | 4100 | Persist presentation hierarchy without inventing a business parent UID. |
-| method | `MasterDataMirrorDAO.update_project_number` | 4140 |  |
-| method | `MasterDataMirrorDAO.soft_delete_project` | 4173 |  |
-| method | `MasterDataMirrorDAO.restore_project` | 4182 | 条23: 恢复被软删的标准项目(翻 is_deleted=0)。镜像 soft_delete_project。 |
-| method | `MasterDataMirrorDAO.list_vendors` | 4192 |  |
-| method | `MasterDataMirrorDAO.upsert_vendor` | 4203 |  |
-| method | `MasterDataMirrorDAO.update_vendor_number` | 4267 |  |
-| method | `MasterDataMirrorDAO.soft_delete_vendor` | 4301 |  |
-| method | `MasterDataMirrorDAO.restore_vendor` | 4310 | 条23: 恢复被软删的标准供应商(翻 is_deleted=0)。镜像 soft_delete_vendor。 |
-| method | `MasterDataMirrorDAO.vendor_scope_map` | 4320 | {vendor_id → 承包范围(scope_of_work)}（动态成本大改造 II, R3）。 |
-| method | `MasterDataMirrorDAO.set_vendor_scope` | 4333 | 只改某供应商的承包范围, 不动名称/编号(R3, 可手改/可导入)。 |
-| function | `_normalize_master_name `(private)`` | 4344 |  |
-| class | `CostCodeDictDAO` | 4348 | Editable local mirror for the 科目释义 Cost Code dictionary. |
-| method | `CostCodeDictDAO.__init__ `(private)`` | 4358 |  |
-| method | `CostCodeDictDAO.count` | 4361 |  |
-| method | `CostCodeDictDAO.list` | 4369 |  |
-| method | `CostCodeDictDAO.get` | 4379 |  |
-| method | `CostCodeDictDAO._next_sort_index `(private)`` | 4385 |  |
-| method | `CostCodeDictDAO.upsert` | 4392 |  |
-| method | `CostCodeDictDAO.soft_delete` | 4463 |  |
-| method | `CostCodeDictDAO.restore` | 4472 | 条23: 恢复被软删的科目释义条目(翻 is_deleted=0)。镜像 soft_delete。 |
-| method | `CostCodeDictDAO.seed_from_index` | 4482 | One-time bulk seed from a parsed ``CostCodeIndex`` (call only when empty). |
-| method | `CostCodeDictDAO.merge_import` | 4515 | Merge parsed entries by ``code``; skip rows the user manually edited. |
-| class | `ContractLedgerDAO` | 4587 | 合同台账（动态成本大改造 M3）：可编辑主数据。 |
-| method | `ContractLedgerDAO.__init__ `(private)`` | 4596 |  |
-| method | `ContractLedgerDAO.recognized_vendor_overrides` | 4599 | Return active contract-to-vendor identities, separate from imported suppliers. |
-| method | `ContractLedgerDAO.set_recognized_vendor_override` | 4612 | Persist a selection or undo it without rewriting the source contract. |
-| method | `ContractLedgerDAO.list_contracts` | 4669 |  |
-| method | `ContractLedgerDAO.lines_for` | 4682 |  |
-| method | `ContractLedgerDAO.list_with_lines` | 4689 |  |
-| method | `ContractLedgerDAO.upsert_contract` | 4715 |  |
-| method | `ContractLedgerDAO.upsert_line` | 4848 |  |
-| method | `ContractLedgerDAO.soft_delete_contract` | 4921 |  |
-| method | `ContractLedgerDAO.soft_delete_line` | 4935 |  |
-| method | `ContractLedgerDAO.restore_contract` | 4944 | 条23: 恢复被软删的合同(含其全部 Cost Code 明细, 级联翻 is_deleted=0)。 |
-| method | `ContractLedgerDAO.set_remark` | 4960 | 只改合同头备注(指标·合同单方备注 ↔ 合同台账备注双向同步, 大改造III C2h)。 |
-| class | `ContractRowOverrideDAO` | 4974 | 人工指定某条流程(叶子 split row)归属哪个合同的覆盖（动态成本大改造 M4）。 |
-| method | `ContractRowOverrideDAO.__init__ `(private)`` | 4981 |  |
-| method | `ContractRowOverrideDAO.all_overrides` | 4984 |  |
-| method | `ContractRowOverrideDAO.set` | 4998 |  |
-| method | `ContractRowOverrideDAO.clear` | 5031 |  |
-| class | `OffProcessCostDAO` | 5043 | 无流程成本 主数据 (scaffold 生成)。与其它 cloud_* 主数据同构: |
-| method | `OffProcessCostDAO.__init__ `(private)`` | 5050 |  |
-| method | `OffProcessCostDAO.list` | 5053 |  |
-| method | `OffProcessCostDAO.get` | 5064 |  |
-| method | `OffProcessCostDAO.upsert` | 5069 |  |
-| method | `OffProcessCostDAO.soft_delete` | 5161 |  |
-| method | `OffProcessCostDAO.restore` | 5168 |  |
-| class | `CostCodeOverrideDAO` | 5176 | 科目码级覆盖 (owner 2026-06-24 大改造)。 |
-| method | `CostCodeOverrideDAO.__init__ `(private)`` | 5188 |  |
-| method | `CostCodeOverrideDAO.list_for_project` | 5191 |  |
-| method | `CostCodeOverrideDAO.get` | 5205 |  |
-| method | `CostCodeOverrideDAO.upsert` | 5213 |  |
-| method | `CostCodeOverrideDAO.soft_delete` | 5282 | 软删一条覆盖。返回是否真的命中并改了一行(用于父级写入时判级联是否需要)。 |
-| method | `CostCodeOverrideDAO.soft_delete_many` | 5295 | 批量软删一组 cost_code 的同 field_key 覆盖, 返回真正命中的 cost_code 列表。 |
-| method | `CostCodeOverrideDAO.by_code` | 5324 | 整项目快照, 返回 ``{cost_code: {field_key: override_value}}``。 |
-| class | `AICostAnalysisDAO` | 5346 | 云端 AI 造价分析结果(待确认 / 已应用 / 已弃用) + 多机同步。 |
-| method | `AICostAnalysisDAO.__init__ `(private)`` | 5363 |  |
-| method | `AICostAnalysisDAO._enqueue `(private)`` | 5367 | 把单行入同步队列(主键 ``id``, payload 只带 org_id + id, 抽干时按键重读权威整行)。 |
-| method | `AICostAnalysisDAO.list_pending` | 5379 | 待确认(status='pending' 且未删)的分析结果, 给汇总窗重开。新→旧。 |
-| method | `AICostAnalysisDAO.get` | 5387 |  |
-| method | `AICostAnalysisDAO.upsert` | 5392 | 新增/更新一份分析结果。回传 ``id``(空则生成 uuid4)。编辑回传原 id → 冻结主键。 |
-| method | `AICostAnalysisDAO.mark_applied` | 5449 | 把结果标为已应用(status='applied')。bump revision + 入队。 |
-| method | `AICostAnalysisDAO.soft_delete` | 5463 | 弃用一份结果(status='discarded' + is_deleted=1)。bump revision + 入队(action=delete)。 |
-| class | `FilterSynonymDAO` | 5478 | 组合筛选中文搜的「中文→英文」用户同义词（动态成本大改造 II, R14）。 |
-| method | `FilterSynonymDAO.__init__ `(private)`` | 5486 |  |
-| method | `FilterSynonymDAO.all_synonyms` | 5489 |  |
-| method | `FilterSynonymDAO.upsert` | 5505 |  |
-| method | `FilterSynonymDAO.soft_delete` | 5552 |  |
-| class | `CostSnapshotDAO` | 5568 | 成本拍照(大改造III D 批): 冻结某项目某时点的成本汇总。**不可变**——只增、只软删, |
-| method | `CostSnapshotDAO.__init__ `(private)`` | 5573 |  |
-| method | `CostSnapshotDAO.create_snapshot` | 5576 | 新建一条不可变成本拍照, 返回其 id。``created_at`` 缺省取当前时间(可传入显式时间戳, |
-| method | `CostSnapshotDAO.list_snapshots` | 5618 | 某 org(可限项目)的历次拍照, 最新在前。 |
-| method | `CostSnapshotDAO.get_snapshot` | 5632 |  |
-| method | `CostSnapshotDAO.soft_delete_snapshot` | 5638 |  |
-| class | `ReportVersionDAO` | 5647 | 成本报告版本(大改造III 反馈6): 把生成的「动态成本报告 / 成本后评估」缓存进 cloud_report_versions |
-| method | `ReportVersionDAO.__init__ `(private)`` | 5653 |  |
-| method | `ReportVersionDAO.create_version` | 5656 | 新建一条报告版本, 返回 id。``report_type`` ∈ {"dynamic","post_eval"}; ``html`` = 报告正文 |
-| method | `ReportVersionDAO.list_versions` | 5704 | 某 org(可限报告类型)的历次报告版本, 最新在前。 |
-| method | `ReportVersionDAO.get_version` | 5718 |  |
-| method | `ReportVersionDAO.soft_delete_version` | 5724 |  |
-| class | `ProjectBudgetVersionDAO` | 5733 | Per-project budget version snapshots for the 项目预算 工作簿 (Feature 2). |
-| method | `ProjectBudgetVersionDAO.__init__ `(private)`` | 5745 |  |
-| method | `ProjectBudgetVersionDAO._enqueue_project `(private)`` | 5749 | 把该项目全部预算版本行 + 标签行入队镜像同步(导入/编辑/设当前/删标签 都调, |
-| method | `ProjectBudgetVersionDAO.list_tabs` | 5773 |  |
-| method | `ProjectBudgetVersionDAO.current_for_project` | 5780 |  |
-| method | `ProjectBudgetVersionDAO.current_for_projects` | 5787 | 批量取多项目「当前预算版本」(卡顿·修#9.2: 替代逐 pid ``current_for_project`` 的 N+1)。 |
-| method | `ProjectBudgetVersionDAO.history_for_project` | 5821 |  |
-| method | `ProjectBudgetVersionDAO.get_version` | 5828 |  |
-| method | `ProjectBudgetVersionDAO.add_version` | 5835 | Insert a new version as current (old → history) and ensure the tab. |
-| method | `ProjectBudgetVersionDAO.set_current` | 5929 | 把某个历史版本提升为当前执行版(owner 需求5)。 |
-| method | `ProjectBudgetVersionDAO.update_current` | 5958 | In-place edit of the CURRENT version (cell edits / label / summary-row changes). |
-| method | `ProjectBudgetVersionDAO.soft_delete_tab` | 6011 | Hide a project's tab (history kept; recoverable via :meth:`restore_tab`). |
-| method | `ProjectBudgetVersionDAO.restore_tab` | 6022 | Un-hide a previously soft-deleted tab (all its versions are intact). |
-| method | `ProjectBudgetVersionDAO.deleted_tabs` | 6033 | Soft-deleted tabs (for the「恢复已删标签」picker)。 |
-| method | `ProjectBudgetVersionDAO.hard_delete_tab` | 6045 | 真删除一个项目的全部预算(标签 + 所有版本快照): 本地物理删除 + **为同步留软删 tombstone**。 |
-| method | `ProjectBudgetVersionDAO.rename_tab` | 6105 | Re-match a tab to ANOTHER project (owner decision #9: 重命名=重匹配到另一项目). |
-| class | `SyncQueueDAO` | 6192 | Local-first queue for writes that must later sync to Supabase. |
-| method | `SyncQueueDAO.__init__ `(private)`` | 6195 |  |
-| method | `SyncQueueDAO.enqueue` | 6198 |  |
-| method | `SyncQueueDAO._payload_with_change_envelope `(private)`` | 6242 |  |
-| method | `SyncQueueDAO.pending` | 6262 |  |
-| method | `SyncQueueDAO.mark_failed` | 6274 |  |
-| method | `SyncQueueDAO.mark_done` | 6286 |  |
-| method | `SyncQueueDAO.mark_done_for_entity` | 6292 | Retire pending writes for one entity key after cloud-authoritative convergence. |
-| method | `SyncQueueDAO.mark_dead` | 6303 | 试满 MAX_ATTEMPTS 仍失败的「毒丸」项 → 终态 ``dead``(同步硬化B6)。 |
-| method | `SyncQueueDAO.dead_count` | 6320 | 卡死(dead)的同步项数 —— 非 0 说明有改动同步不出去, 该提醒管理员。 |
-| method | `SyncQueueDAO.dead_items` | 6325 | 卡死项列表(给「同步失败」面板看): 位置(实体类型+键)+失败真因+尝试次数+时间。最久先列。 |
-| method | `SyncQueueDAO.retry_dead` | 6337 | 把全部卡死(dead)项复活成 pending(attempts 归零、清旧错), 下个同步周期重推。返回复活条数。 |
-| method | `SyncQueueDAO.purge_terminal` | 6348 | 删掉早于 N 秒的**已完成**(done)行, 防队列无界增长。返回删除条数。 |
-| method | `SyncQueueDAO._row_to_dict `(private)`` | 6361 |  |
-| class | `AuditLogDAO` | 6370 | Append-only business audit log for user and sync-visible changes. |
-| method | `AuditLogDAO.__init__ `(private)`` | 6373 |  |
-| method | `AuditLogDAO.append` | 6376 |  |
-| method | `AuditLogDAO.for_entity` | 6418 |  |
-| method | `AuditLogDAO._row_to_dict `(private)`` | 6430 |  |
-| class | `ChangeLogDAO` | 6464 | 条23 每项目「修改记录 + 恢复被删行」—— 建在既有 append-only ``audit_log`` 之上。 |
-| method | `ChangeLogDAO.__init__ `(private)`` | 6476 |  |
-| method | `ChangeLogDAO.log_insert` | 6480 |  |
-| method | `ChangeLogDAO.log_modify` | 6502 |  |
-| method | `ChangeLogDAO.log_delete` | 6528 | 记一笔删除; ``payload`` = 被删行的整行快照(供恢复, 尤其硬删的拆分行)。 |
-| method | `ChangeLogDAO.log_restore` | 6551 | 把某条 delete 记录标记为「已恢复」(写 ``restored_at/by``), 并追加一条 restore 记录 |
-| method | `ChangeLogDAO.get` | 6578 |  |
-| method | `ChangeLogDAO._kind_clause `(private)`` | 6583 | ``kind`` ∈ {data, admin, all} → 追加的 entity_type 过滤 SQL 片段 + 参数。 |
-| method | `ChangeLogDAO.list_by_project` | 6594 |  |
-| method | `ChangeLogDAO.list_global` | 6605 |  |
-| method | `ChangeLogDAO.deleted_restorable` | 6614 | action=delete 且尚未恢复(``restored_at IS NULL``)的记录 = 可恢复列表。 |
-| class | `ConflictLogDAO` | 6630 | Local/remote conflict records resolved explicitly by sync code or users. |
-| method | `ConflictLogDAO.__init__ `(private)`` | 6633 |  |
-| method | `ConflictLogDAO.append` | 6636 |  |
-| method | `ConflictLogDAO.unresolved` | 6665 |  |
-| method | `ConflictLogDAO.unresolved_count` | 6675 | 未处理冲突条数(给账户菜单角标/收件箱标题用, 比拉全表轻)。 |
-| method | `ConflictLogDAO.has_unresolved` | 6682 | 该 (类型, 键) 是否已有未处理冲突。 |
-| method | `ConflictLogDAO.has_unresolved_value` | 6697 | Whether the exact same unresolved conflict value pair is already recorded. |
-| method | `ConflictLogDAO.resolve` | 6719 |  |
-| method | `ConflictLogDAO.resolve_all` | 6731 | 一键把所有未处理冲突标记已处理(收件箱「全部标记已处理」)。返回处理条数。 |
-| method | `ConflictLogDAO._row_to_dict `(private)`` | 6743 |  |
-| class | `SplitCacheMetaDAO` | 6752 | Fingerprint store for the persistent split-row cache (Phase 1.5). |
-| method | `SplitCacheMetaDAO.__init__ `(private)`` | 6755 |  |
-| method | `SplitCacheMetaDAO.get` | 6758 |  |
-| method | `SplitCacheMetaDAO.set` | 6773 |  |
-| method | `SplitCacheMetaDAO.clear` | 6789 |  |
-| class | `OcrTextCacheDAO` | 6798 | 附件 OCR 文字缓存(F-M1): 同一文件只 OCR 一次; 支撑全文搜索(M5)。 |
-| method | `OcrTextCacheDAO.__init__ `(private)`` | 6803 |  |
-| method | `OcrTextCacheDAO.get` | 6806 |  |
-| method | `OcrTextCacheDAO.put` | 6820 |  |
-| method | `OcrTextCacheDAO.search` | 6839 | 全文(子串)搜索 OCR 文字, 返回命中文件(M5 附件全文搜索)。 |
-| class | `CostCodeEmbeddingDAO` | 6859 | 科目释义描述的嵌入向量缓存(F-M3): 字典描述算一次, 之后秒级语义匹配。 |
-| method | `CostCodeEmbeddingDAO.__init__ `(private)`` | 6864 |  |
-| method | `CostCodeEmbeddingDAO.get` | 6867 |  |
-| method | `CostCodeEmbeddingDAO.put` | 6874 |  |
-| method | `CostCodeEmbeddingDAO.all_for_model` | 6894 |  |
-| method | `CostCodeEmbeddingDAO.clear_model` | 6900 |  |
-| method | `CostCodeEmbeddingDAO._row `(private)`` | 6904 |  |
-| class | `ReconciliationResultDAO` | 6916 | 本地对账结果缓存(F-M2/M4): 每行最近一次对账(系统值/AI值/判定/建议 JSON)。 |
-| method | `ReconciliationResultDAO.__init__ `(private)`` | 6921 |  |
-| method | `ReconciliationResultDAO.get` | 6924 |  |
-| method | `ReconciliationResultDAO.put` | 6930 |  |
-| method | `ReconciliationResultDAO.all` | 6948 |  |
-| method | `ReconciliationResultDAO.clear` | 6956 |  |
-| method | `ReconciliationResultDAO._row `(private)`` | 6960 |  |
-| class | `KnowledgeBaseDAO` | 6971 | 本地知识库(F-M7): 对话/笔记条目, 可带嵌入向量做语义检索(RAG)。 |
-| method | `KnowledgeBaseDAO.__init__ `(private)`` | 6976 |  |
-| method | `KnowledgeBaseDAO.add` | 6979 |  |
-| method | `KnowledgeBaseDAO.all` | 7000 |  |
-| method | `KnowledgeBaseDAO.search` | 7008 |  |
-| method | `KnowledgeBaseDAO.delete` | 7018 |  |
-| method | `KnowledgeBaseDAO._row `(private)`` | 7022 |  |
-| function | `open_db` | 7043 | Open (or return the cached) database for ``path``. |
-| function | `default_db_path` | 7065 |  |
+| class | `CloudAuthorityLocalWriteError` | 73 | A normal cloud runtime attempted to mutate shared SQLite business state. |
+| class | `CloudAuthorityLocalReadError` | 77 | A normal cloud runtime attempted to read shared SQLite business state. |
+| function | `_chunks `(private)`` | 81 | 把序列切成每 n 个一块 (SQLite IN-list 参数上限保护)。 |
+| function | `_epoch `(private)`` | 133 | 把以字符串存的时间戳(``str(time.time())``)安全解析成数值供 LWW/排序比较; 无法解析→0。 |
+| class | `Database` | 146 | Thread-safe SQLite wrapper. |
+| method | `Database.__init__ `(private)`` | 154 |  |
+| method | `Database.enable_cloud_authority_write_guard` | 218 | Permanently deny shared-business SQLite writes on this connection. |
+| method | `Database.cloud_authority_guard_active` | 256 |  |
+| method | `Database.cloud_authority_runtime_counters` | 259 |  |
+| method | `Database._increment_cloud_authority_counter `(private)`` | 263 |  |
+| method | `Database._cloud_authority_setting_is_allowed `(private)`` | 268 |  |
+| method | `Database.assert_cloud_authority_setting_allowed` | 274 |  |
+| method | `Database.cloud_authority_setting_value` | 289 | Read one allowlisted device setting without exposing the SQLite table. |
+| method | `Database._install_cloud_authority_setting_guards `(private)`` | 300 |  |
+| method | `Database._cloud_authority_update_setting_cache `(private)`` | 357 |  |
+| method | `Database._cloud_authority_setting_allowed_for_trigger `(private)`` | 368 |  |
+| method | `Database._cloud_authority_authorizer `(private)`` | 379 |  |
+| method | `Database._clear_cloud_authority_denial `(private)`` | 466 |  |
+| method | `Database._raise_cloud_authority_denial `(private)`` | 470 |  |
+| method | `Database._acquire_lock_timed `(private)`` | 486 |  |
+| method | `Database.transaction` | 501 | 显式事务(BEGIN IMMEDIATE…COMMIT/ROLLBACK), 全程持锁。 |
+| method | `Database._set_suppress_outbox `(private)`` | 528 | 在当前(持锁的)事务里翻转 outbox 触发器抑制开关。仅供 ``transaction(suppress_outbox=True)``。 |
+| method | `Database.suppress_outbox` | 545 | 便捷上下文: 在一个被抑制的事务里执行写(= ``transaction(suppress_outbox=True)``)。 |
+| method | `Database.set_outbox_enabled` | 552 | 武装/解除 outbox 触发器(持久)。仅在本机已接入云同步时 on=True(workbook 在云端配置好时调)。 |
+| method | `Database.is_outbox_enabled` | 569 |  |
+| method | `Database.execute` | 573 |  |
+| method | `Database.executemany` | 584 |  |
+| method | `Database.fetchall` | 595 |  |
+| method | `Database.fetchone` | 609 |  |
+| method | `Database._ro_conn_for_thread `(private)`` | 621 | 取本线程专属只读连接(懒建)。建失败返回 None(调用方回退加锁读)。 |
+| method | `Database.fetchall_ro` | 655 | 只读查询: 走**本线程专属**只读连接, 完全不碰写锁、也不与其它只读读串行(WAL 并发读)。 |
+| method | `Database.fetchone_ro` | 668 | 单行只读查询(同 :meth:`fetchall_ro` 语义)。 |
+| method | `Database.checkpoint` | 679 |  |
+| method | `Database.close` | 684 |  |
+| method | `Database._ensure_device_settings_schema `(private)`` | 710 | Create only the local device-settings table for cloud startup. |
+| method | `Database._retire_translation_cache_v1 `(private)`` | 721 | Remove only the retired feature's derived cache and private settings. |
+| method | `Database._migrate `(private)`` | 746 |  |
+| method | `Database._apply_v1 `(private)`` | 792 |  |
+| method | `Database._apply_v2 `(private)`` | 889 | Phase 1.5 — persistent split-row cache fingerprint table. |
+| method | `Database._apply_v3 `(private)`` | 907 | 项目 8.1 — contracts 表新增 planned_amount 列（合约规划金额）。 |
+| method | `Database._apply_v4 `(private)`` | 925 | Budget band now stores list item + list description. |
+| method | `Database._apply_v5 `(private)`` | 938 | Per-source refresh metadata for independent update tasks. |
+| method | `Database._apply_v6 `(private)`` | 952 | Effective per-cell adjustment journal for the 调整记录 column. |
+| method | `Database._apply_v7 `(private)`` | 976 | Contract split subject / amount rows for dynamic-cost grouping. |
+| method | `Database._apply_v8 `(private)`` | 990 | Retired v8 external-cost snapshot table. |
+| method | `Database._apply_v9 `(private)`` | 994 | Contract split remarks for allocation audit trail. |
+| method | `Database._apply_v10 `(private)`` | 1006 | Contract planning metadata: user-visible plan no/name. |
+| method | `Database._apply_v11 `(private)`` | 1019 | Online source ingestion canonical transaction table. |
+| method | `Database._apply_v12 `(private)`` | 1064 | UI redesign Phase 1 local data foundation. |
+| method | `Database._apply_v15 `(private)`` | 1632 | Split-row stable record_key for incremental cache invalidation. |
+| method | `Database._apply_v14 `(private)`` | 1673 | UI redesign Phase 15 release-hardening indexes. |
+| method | `Database._ensure_current_schema `(private)`` | 1696 | Repair partially migrated local DBs without touching user data. |
+| method | `Database._ensure_rescue_requests `(private)`` | 1741 | Idempotently create the local-data rescue request mirror table. |
+| method | `Database._ensure_cell_state_sync_columns `(private)`` | 1772 | S5: 给 ``cell_state`` 补镜像同步列(``org_id``/``revision``/``is_deleted``/``content_hash``)—— |
+| method | `Database._ensure_contract_ledger_link_columns `(private)`` | 1800 | 合同台账「预览链接 / 下载链接」两列(owner 2026-06-27): 守卫式 ALTER、幂等、**不升 SCHEMA_VERSION** |
+| method | `Database._ensure_outbox_triggers `(private)`` | 1817 | 同步根治 第1层: 由 ``MIRROR_ENTITIES`` 注册表生成「写镜像表即入队」的 SQLite 触发器。 |
+| method | `Database._ensure_split_recognition_columns `(private)`` | 1883 | Idempotently add the per-split-row project-recognition columns (1C-2). |
+| method | `Database._ensure_split_cost_code_recognition_columns `(private)`` | 1896 | Idempotently add the per-split-row cost-code-recognition columns |
+| method | `Database._apply_v18 `(private)`` | 1908 | v18 — 动态成本大改造地基. |
+| method | `Database._apply_v16 `(private)`` | 1933 | Backfill ``split_rows.record_key`` for legacy rows. |
+| method | `Database._apply_v17 `(private)`` | 1972 | v17 — 科目释义可编辑字典 + 项目预算工作簿存储 (本批新增). |
+| method | `Database._apply_v19 `(private)`` | 2046 | v19 — 动态成本大改造 II 地基 (16 需求, M0)。 |
+| method | `Database._apply_v20 `(private)`` | 2091 | v20 — owner 第3批: 面积表扩列 + 合同投标状态(守卫式 ALTER, 幂等)。 |
+| method | `Database._apply_v21 `(private)`` | 2112 | v21 — 大改造III D 批: 成本拍照(snapshot)基础设施。 |
+| method | `Database._apply_v22 `(private)`` | 2142 | v22 — 大改造III 第三验收批 Step 1b: 预算「手动汇总行」标志(守卫式 ALTER, 幂等)。 |
+| method | `Database._apply_v23 `(private)`` | 2158 | v23 — 修复批 条23: 每项目「修改记录 + 恢复被删行」(复用既有 ``audit_log``, 不新建大表)。 |
+| method | `Database._apply_v24 `(private)`` | 2187 | v24 — 登录/权限/同步 大批 地基 (Phase 0). |
+| method | `Database._apply_v25 `(private)`` | 2261 | v25 — 大改造III F(本地 AI 修复+补齐): 文档智能 4 张本地表(纯本机, 不出本机)。 |
+| method | `Database._apply_v26 `(private)`` | 2319 | v26 — 审计重做 Step2(上云): 给 ``audit_log`` 加 ``uid``(全局唯一键) + ``synced``(同步标记)。 |
+| method | `Database._apply_v27 `(private)`` | 2348 | v27 — 新增主数据表 无流程成本(cloud_off_process_cost)。纯增量、CREATE IF NOT EXISTS, 幂等。 |
+| method | `Database._apply_v28 `(private)`` | 2378 | v28 — 让「用户手动改过的拆分行」(is_user_modified=1) 能上云同步。 |
+| method | `Database._apply_v29 `(private)`` | 2418 | v29 — 新增 cloud_cost_code_overrides 表(2026-06-24 owner 大改造)。 |
+| method | `Database._apply_v30 `(private)`` | 2454 | v30 — 新增表 ``ai_cost_analysis``: 云端 AI 造价分析结果的持久化 + 多机同步。 |
+| method | `Database._apply_v31 `(private)`` | 2526 | v31 — 同步增量化重做: 27 张镜像表加 ``content_hash TEXT``(守卫式 ALTER, 幂等)。 |
+| method | `Database._apply_v32 `(private)`` | 2538 | v32 - project profile display flag and ADU exterior/roof area fields. |
+| method | `Database._apply_v34 `(private)`` | 2557 | v34 - display-only project/vendor number columns for master rows. |
+| method | `Database._apply_v35 `(private)`` | 2561 | v35 - retire local external-cost snapshot storage. |
+| method | `Database._apply_v36 `(private)`` | 2565 | v36 - retire local source-row delta staging. |
+| method | `Database._apply_v37 `(private)`` | 2569 | v37 - local bridge table matching cloud source_transactions. |
+| method | `Database._ensure_flow_recognition_columns `(private)`` | 2627 |  |
+| method | `Database._ensure_master_source_columns `(private)`` | 2633 | Idempotently add the ``source`` 来源标记 column to the master tables |
+| method | `Database._table_columns `(private)`` | 2657 |  |
+| method | `Database._dedup_target_id `(private)`` | 2671 | 按表算一行的「确定性内容标识」(身份元组只在 schema.py 一处定义, 此处转发)。 |
+| method | `Database._dedup_enqueue `(private)`` | 2701 | 把一条改动(幸存 upsert / 旧 id 墓碑 / 重指行)排进 ``sync_queue`` 待推。 |
+| method | `Database._dedup_one_table `(private)`` | 2720 | 把 ``table`` 的活行(is_deleted=0)按确定性标识去重收敛, 返回 ``{旧 id: 幸存 id}`` 重指图。 |
+| method | `Database._dedup_repoint_contract_children `(private)`` | 2813 | 合同旧 id 收敛后, 把子表外键从旧 id 重指到幸存 id(先重指、后跑明细去重)。 |
+| method | `Database._dedup_stable_ids_once `(private)`` | 2872 | 一次性把存量主数据收敛到「确定性内容标识」(MDM 黄金记录去重), 根治跨机重复。 |
+| method | `Database._dedup_work_pending `(private)`` | 2924 | 只读快检: 四表里是否存在「活行 id ≠ 其内容 target」(即需归一/去重的行)。 |
+| method | `Database._backup_before_dedup `(private)`` | 2945 | 去重前用 SQLite 在线 ``backup()`` API(WAL 安全, 非裸 copy)备份到带时间戳的 .bak 文件。 |
+| class | `CellOverride` | 2972 |  |
+| class | `CellStateDAO` | 2981 | Cell-level override storage with the user > cloud > refresh resolution. |
+| method | `CellStateDAO.__init__ `(private)`` | 2984 |  |
+| method | `CellStateDAO.upsert` | 2987 |  |
+| method | `CellStateDAO.all_overrides` | 3030 |  |
+| method | `CellStateDAO.is_user_modified` | 3043 |  |
+| class | `AdjustmentLogDAO` | 3051 | Append-only edit log with final-effective summaries for grid display. |
+| method | `AdjustmentLogDAO.__init__ `(private)`` | 3054 |  |
+| method | `AdjustmentLogDAO.append` | 3057 |  |
+| method | `AdjustmentLogDAO.effective_by_row` | 3102 |  |
+| method | `AdjustmentLogDAO.for_cell` | 3116 | All edit-history rows for one cell (record_id + column), oldest first. |
+| method | `AdjustmentLogDAO._norm `(private)`` | 3126 |  |
+| method | `AdjustmentLogDAO._format_row `(private)`` | 3130 |  |
+| class | `SplitRowDAO` | 3141 |  |
+| method | `SplitRowDAO.__init__ `(private)`` | 3142 |  |
+| method | `SplitRowDAO.replace_for_record` | 3145 |  |
+| method | `SplitRowDAO.upsert_one` | 3187 |  |
+| method | `SplitRowDAO.delete` | 3225 |  |
+| method | `SplitRowDAO.for_record` | 3230 |  |
+| method | `SplitRowDAO.all_rows` | 3237 |  |
+| class | `DownloadsIndexDAO` | 3245 |  |
+| method | `DownloadsIndexDAO.__init__ `(private)`` | 3246 |  |
+| method | `DownloadsIndexDAO.mark_downloaded` | 3249 |  |
+| method | `DownloadsIndexDAO.is_downloaded` | 3258 |  |
+| method | `DownloadsIndexDAO.first_existing_path` | 3265 | 该 record 任一**已下载且仍存在**的附件路径(F-M4 本地核对取附件; 最近下载优先)。 |
+| method | `DownloadsIndexDAO.clear_record` | 3276 |  |
+| class | `SettingsDAO` | 3282 |  |
+| method | `SettingsDAO.__init__ `(private)`` | 3283 |  |
+| method | `SettingsDAO.get` | 3286 |  |
+| method | `SettingsDAO.set` | 3294 |  |
+| class | `DataSourceMetaDAO` | 3302 |  |
+| method | `DataSourceMetaDAO.__init__ `(private)`` | 3303 |  |
+| method | `DataSourceMetaDAO.set` | 3306 |  |
+| method | `DataSourceMetaDAO.get` | 3324 |  |
+| method | `DataSourceMetaDAO.all` | 3339 |  |
+| class | `FlowTransactionDAO` | 3352 | Canonical online Speed/Payment/Ramp transaction rows. |
+| method | `FlowTransactionDAO.__init__ `(private)`` | 3404 |  |
+| method | `FlowTransactionDAO._cloud_source_cache_disabled `(private)`` | 3407 |  |
+| method | `FlowTransactionDAO.record_keys_for_source` | 3417 | 该数据源现有的全部 record_key 集合(R13: replace 前取一次, 与导入行 diff 出"新增")。 |
+| method | `FlowTransactionDAO.identity_rows_for_source` | 3428 | 该源现有流程的**重导诊断相关字段**(replace_source **之前**取一次, 一份快照供 R1+R2)。 |
+| method | `FlowTransactionDAO.all_rows` | 3456 |  |
+| method | `FlowTransactionDAO.count` | 3471 |  |
+| method | `FlowTransactionDAO.update_recognition_cache` | 3477 |  |
+| method | `FlowTransactionDAO.update_project_recognition` | 3544 |  |
+| method | `FlowTransactionDAO.update_vendor_recognition` | 3591 |  |
+| method | `FlowTransactionDAO._coerce_value `(private)`` | 3637 |  |
+| class | `MasterDataMirrorDAO` | 3651 | Local mirror writes for Project/Vendor master data. |
+| method | `MasterDataMirrorDAO.__init__ `(private)`` | 3654 |  |
+| method | `MasterDataMirrorDAO.replace_projects` | 3657 |  |
+| method | `MasterDataMirrorDAO.replace_vendors` | 3828 |  |
+| method | `MasterDataMirrorDAO.project_count` | 3990 |  |
+| method | `MasterDataMirrorDAO.vendor_count` | 3997 |  |
+| method | `MasterDataMirrorDAO.list_projects` | 4010 |  |
+| method | `MasterDataMirrorDAO.upsert_project` | 4021 |  |
+| method | `MasterDataMirrorDAO.set_project_sub_row` | 4101 | Persist presentation hierarchy without inventing a business parent UID. |
+| method | `MasterDataMirrorDAO.update_project_number` | 4141 |  |
+| method | `MasterDataMirrorDAO.soft_delete_project` | 4174 |  |
+| method | `MasterDataMirrorDAO.restore_project` | 4183 | 条23: 恢复被软删的标准项目(翻 is_deleted=0)。镜像 soft_delete_project。 |
+| method | `MasterDataMirrorDAO.list_vendors` | 4193 |  |
+| method | `MasterDataMirrorDAO.upsert_vendor` | 4204 |  |
+| method | `MasterDataMirrorDAO.update_vendor_number` | 4268 |  |
+| method | `MasterDataMirrorDAO.soft_delete_vendor` | 4302 |  |
+| method | `MasterDataMirrorDAO.restore_vendor` | 4311 | 条23: 恢复被软删的标准供应商(翻 is_deleted=0)。镜像 soft_delete_vendor。 |
+| method | `MasterDataMirrorDAO.vendor_scope_map` | 4321 | {vendor_id → 承包范围(scope_of_work)}（动态成本大改造 II, R3）。 |
+| method | `MasterDataMirrorDAO.set_vendor_scope` | 4334 | 只改某供应商的承包范围, 不动名称/编号(R3, 可手改/可导入)。 |
+| function | `_normalize_master_name `(private)`` | 4345 |  |
+| class | `CostCodeDictDAO` | 4349 | Editable local mirror for the 科目释义 Cost Code dictionary. |
+| method | `CostCodeDictDAO.__init__ `(private)`` | 4359 |  |
+| method | `CostCodeDictDAO.count` | 4362 |  |
+| method | `CostCodeDictDAO.list` | 4370 |  |
+| method | `CostCodeDictDAO.get` | 4380 |  |
+| method | `CostCodeDictDAO._next_sort_index `(private)`` | 4386 |  |
+| method | `CostCodeDictDAO.upsert` | 4393 |  |
+| method | `CostCodeDictDAO.soft_delete` | 4464 |  |
+| method | `CostCodeDictDAO.restore` | 4473 | 条23: 恢复被软删的科目释义条目(翻 is_deleted=0)。镜像 soft_delete。 |
+| method | `CostCodeDictDAO.seed_from_index` | 4483 | One-time bulk seed from a parsed ``CostCodeIndex`` (call only when empty). |
+| method | `CostCodeDictDAO.merge_import` | 4516 | Merge parsed entries by ``code``; skip rows the user manually edited. |
+| class | `ContractLedgerDAO` | 4588 | 合同台账（动态成本大改造 M3）：可编辑主数据。 |
+| method | `ContractLedgerDAO.__init__ `(private)`` | 4597 |  |
+| method | `ContractLedgerDAO.recognized_vendor_overrides` | 4600 | Return active contract-to-vendor identities, separate from imported suppliers. |
+| method | `ContractLedgerDAO.set_recognized_vendor_override` | 4613 | Persist a selection or undo it without rewriting the source contract. |
+| method | `ContractLedgerDAO.list_contracts` | 4670 |  |
+| method | `ContractLedgerDAO.lines_for` | 4683 |  |
+| method | `ContractLedgerDAO.list_with_lines` | 4690 |  |
+| method | `ContractLedgerDAO.upsert_contract` | 4716 |  |
+| method | `ContractLedgerDAO.upsert_line` | 4849 |  |
+| method | `ContractLedgerDAO.soft_delete_contract` | 4922 |  |
+| method | `ContractLedgerDAO.soft_delete_line` | 4936 |  |
+| method | `ContractLedgerDAO.restore_contract` | 4945 | 条23: 恢复被软删的合同(含其全部 Cost Code 明细, 级联翻 is_deleted=0)。 |
+| method | `ContractLedgerDAO.set_remark` | 4961 | 只改合同头备注(指标·合同单方备注 ↔ 合同台账备注双向同步, 大改造III C2h)。 |
+| class | `ContractRowOverrideDAO` | 4975 | 人工指定某条流程(叶子 split row)归属哪个合同的覆盖（动态成本大改造 M4）。 |
+| method | `ContractRowOverrideDAO.__init__ `(private)`` | 4982 |  |
+| method | `ContractRowOverrideDAO.all_overrides` | 4985 |  |
+| method | `ContractRowOverrideDAO.set` | 4999 |  |
+| method | `ContractRowOverrideDAO.clear` | 5032 |  |
+| class | `OffProcessCostDAO` | 5044 | 无流程成本 主数据 (scaffold 生成)。与其它 cloud_* 主数据同构: |
+| method | `OffProcessCostDAO.__init__ `(private)`` | 5051 |  |
+| method | `OffProcessCostDAO.list` | 5054 |  |
+| method | `OffProcessCostDAO.get` | 5065 |  |
+| method | `OffProcessCostDAO.upsert` | 5070 |  |
+| method | `OffProcessCostDAO.soft_delete` | 5162 |  |
+| method | `OffProcessCostDAO.restore` | 5169 |  |
+| class | `CostCodeOverrideDAO` | 5177 | 科目码级覆盖 (owner 2026-06-24 大改造)。 |
+| method | `CostCodeOverrideDAO.__init__ `(private)`` | 5189 |  |
+| method | `CostCodeOverrideDAO.list_for_project` | 5192 |  |
+| method | `CostCodeOverrideDAO.get` | 5206 |  |
+| method | `CostCodeOverrideDAO.upsert` | 5214 |  |
+| method | `CostCodeOverrideDAO.soft_delete` | 5283 | 软删一条覆盖。返回是否真的命中并改了一行(用于父级写入时判级联是否需要)。 |
+| method | `CostCodeOverrideDAO.soft_delete_many` | 5296 | 批量软删一组 cost_code 的同 field_key 覆盖, 返回真正命中的 cost_code 列表。 |
+| method | `CostCodeOverrideDAO.by_code` | 5325 | 整项目快照, 返回 ``{cost_code: {field_key: override_value}}``。 |
+| class | `AICostAnalysisDAO` | 5347 | 云端 AI 造价分析结果(待确认 / 已应用 / 已弃用) + 多机同步。 |
+| method | `AICostAnalysisDAO.__init__ `(private)`` | 5364 |  |
+| method | `AICostAnalysisDAO._enqueue `(private)`` | 5368 | 把单行入同步队列(主键 ``id``, payload 只带 org_id + id, 抽干时按键重读权威整行)。 |
+| method | `AICostAnalysisDAO.list_pending` | 5380 | 待确认(status='pending' 且未删)的分析结果, 给汇总窗重开。新→旧。 |
+| method | `AICostAnalysisDAO.get` | 5388 |  |
+| method | `AICostAnalysisDAO.upsert` | 5393 | 新增/更新一份分析结果。回传 ``id``(空则生成 uuid4)。编辑回传原 id → 冻结主键。 |
+| method | `AICostAnalysisDAO.mark_applied` | 5450 | 把结果标为已应用(status='applied')。bump revision + 入队。 |
+| method | `AICostAnalysisDAO.soft_delete` | 5464 | 弃用一份结果(status='discarded' + is_deleted=1)。bump revision + 入队(action=delete)。 |
+| class | `FilterSynonymDAO` | 5479 | 组合筛选中文搜的「中文→英文」用户同义词（动态成本大改造 II, R14）。 |
+| method | `FilterSynonymDAO.__init__ `(private)`` | 5487 |  |
+| method | `FilterSynonymDAO.all_synonyms` | 5490 |  |
+| method | `FilterSynonymDAO.upsert` | 5506 |  |
+| method | `FilterSynonymDAO.soft_delete` | 5553 |  |
+| class | `CostSnapshotDAO` | 5569 | 成本拍照(大改造III D 批): 冻结某项目某时点的成本汇总。**不可变**——只增、只软删, |
+| method | `CostSnapshotDAO.__init__ `(private)`` | 5574 |  |
+| method | `CostSnapshotDAO.create_snapshot` | 5577 | 新建一条不可变成本拍照, 返回其 id。``created_at`` 缺省取当前时间(可传入显式时间戳, |
+| method | `CostSnapshotDAO.list_snapshots` | 5619 | 某 org(可限项目)的历次拍照, 最新在前。 |
+| method | `CostSnapshotDAO.get_snapshot` | 5633 |  |
+| method | `CostSnapshotDAO.soft_delete_snapshot` | 5639 |  |
+| class | `ReportVersionDAO` | 5648 | 成本报告版本(大改造III 反馈6): 把生成的「动态成本报告 / 成本后评估」缓存进 cloud_report_versions |
+| method | `ReportVersionDAO.__init__ `(private)`` | 5654 |  |
+| method | `ReportVersionDAO.create_version` | 5657 | 新建一条报告版本, 返回 id。``report_type`` ∈ {"dynamic","post_eval"}; ``html`` = 报告正文 |
+| method | `ReportVersionDAO.list_versions` | 5705 | 某 org(可限报告类型)的历次报告版本, 最新在前。 |
+| method | `ReportVersionDAO.get_version` | 5719 |  |
+| method | `ReportVersionDAO.soft_delete_version` | 5725 |  |
+| class | `ProjectBudgetVersionDAO` | 5734 | Per-project budget version snapshots for the 项目预算 工作簿 (Feature 2). |
+| method | `ProjectBudgetVersionDAO.__init__ `(private)`` | 5746 |  |
+| method | `ProjectBudgetVersionDAO._enqueue_project `(private)`` | 5750 | 把该项目全部预算版本行 + 标签行入队镜像同步(导入/编辑/设当前/删标签 都调, |
+| method | `ProjectBudgetVersionDAO.list_tabs` | 5774 |  |
+| method | `ProjectBudgetVersionDAO.current_for_project` | 5781 |  |
+| method | `ProjectBudgetVersionDAO.current_for_projects` | 5788 | 批量取多项目「当前预算版本」(卡顿·修#9.2: 替代逐 pid ``current_for_project`` 的 N+1)。 |
+| method | `ProjectBudgetVersionDAO.history_for_project` | 5822 |  |
+| method | `ProjectBudgetVersionDAO.get_version` | 5829 |  |
+| method | `ProjectBudgetVersionDAO.add_version` | 5836 | Insert a new version as current (old → history) and ensure the tab. |
+| method | `ProjectBudgetVersionDAO.set_current` | 5930 | 把某个历史版本提升为当前执行版(owner 需求5)。 |
+| method | `ProjectBudgetVersionDAO.update_current` | 5959 | In-place edit of the CURRENT version (cell edits / label / summary-row changes). |
+| method | `ProjectBudgetVersionDAO.soft_delete_tab` | 6012 | Hide a project's tab (history kept; recoverable via :meth:`restore_tab`). |
+| method | `ProjectBudgetVersionDAO.restore_tab` | 6023 | Un-hide a previously soft-deleted tab (all its versions are intact). |
+| method | `ProjectBudgetVersionDAO.deleted_tabs` | 6034 | Soft-deleted tabs (for the「恢复已删标签」picker)。 |
+| method | `ProjectBudgetVersionDAO.hard_delete_tab` | 6046 | 真删除一个项目的全部预算(标签 + 所有版本快照): 本地物理删除 + **为同步留软删 tombstone**。 |
+| method | `ProjectBudgetVersionDAO.rename_tab` | 6106 | Re-match a tab to ANOTHER project (owner decision #9: 重命名=重匹配到另一项目). |
+| class | `SyncQueueDAO` | 6193 | Local-first queue for writes that must later sync to Supabase. |
+| method | `SyncQueueDAO.__init__ `(private)`` | 6196 |  |
+| method | `SyncQueueDAO.enqueue` | 6199 |  |
+| method | `SyncQueueDAO._payload_with_change_envelope `(private)`` | 6243 |  |
+| method | `SyncQueueDAO.pending` | 6263 |  |
+| method | `SyncQueueDAO.mark_failed` | 6275 |  |
+| method | `SyncQueueDAO.mark_done` | 6287 |  |
+| method | `SyncQueueDAO.mark_done_for_entity` | 6293 | Retire pending writes for one entity key after cloud-authoritative convergence. |
+| method | `SyncQueueDAO.mark_dead` | 6304 | 试满 MAX_ATTEMPTS 仍失败的「毒丸」项 → 终态 ``dead``(同步硬化B6)。 |
+| method | `SyncQueueDAO.dead_count` | 6321 | 卡死(dead)的同步项数 —— 非 0 说明有改动同步不出去, 该提醒管理员。 |
+| method | `SyncQueueDAO.dead_items` | 6326 | 卡死项列表(给「同步失败」面板看): 位置(实体类型+键)+失败真因+尝试次数+时间。最久先列。 |
+| method | `SyncQueueDAO.retry_dead` | 6338 | 把全部卡死(dead)项复活成 pending(attempts 归零、清旧错), 下个同步周期重推。返回复活条数。 |
+| method | `SyncQueueDAO.purge_terminal` | 6349 | 删掉早于 N 秒的**已完成**(done)行, 防队列无界增长。返回删除条数。 |
+| method | `SyncQueueDAO._row_to_dict `(private)`` | 6362 |  |
+| class | `AuditLogDAO` | 6371 | Append-only business audit log for user and sync-visible changes. |
+| method | `AuditLogDAO.__init__ `(private)`` | 6374 |  |
+| method | `AuditLogDAO.append` | 6377 |  |
+| method | `AuditLogDAO.for_entity` | 6419 |  |
+| method | `AuditLogDAO._row_to_dict `(private)`` | 6431 |  |
+| class | `ChangeLogDAO` | 6465 | 条23 每项目「修改记录 + 恢复被删行」—— 建在既有 append-only ``audit_log`` 之上。 |
+| method | `ChangeLogDAO.__init__ `(private)`` | 6477 |  |
+| method | `ChangeLogDAO.log_insert` | 6481 |  |
+| method | `ChangeLogDAO.log_modify` | 6503 |  |
+| method | `ChangeLogDAO.log_delete` | 6529 | 记一笔删除; ``payload`` = 被删行的整行快照(供恢复, 尤其硬删的拆分行)。 |
+| method | `ChangeLogDAO.log_restore` | 6552 | 把某条 delete 记录标记为「已恢复」(写 ``restored_at/by``), 并追加一条 restore 记录 |
+| method | `ChangeLogDAO.get` | 6579 |  |
+| method | `ChangeLogDAO._kind_clause `(private)`` | 6584 | ``kind`` ∈ {data, admin, all} → 追加的 entity_type 过滤 SQL 片段 + 参数。 |
+| method | `ChangeLogDAO.list_by_project` | 6595 |  |
+| method | `ChangeLogDAO.list_global` | 6606 |  |
+| method | `ChangeLogDAO.deleted_restorable` | 6615 | action=delete 且尚未恢复(``restored_at IS NULL``)的记录 = 可恢复列表。 |
+| class | `ConflictLogDAO` | 6631 | Local/remote conflict records resolved explicitly by sync code or users. |
+| method | `ConflictLogDAO.__init__ `(private)`` | 6634 |  |
+| method | `ConflictLogDAO.append` | 6637 |  |
+| method | `ConflictLogDAO.unresolved` | 6666 |  |
+| method | `ConflictLogDAO.unresolved_count` | 6676 | 未处理冲突条数(给账户菜单角标/收件箱标题用, 比拉全表轻)。 |
+| method | `ConflictLogDAO.has_unresolved` | 6683 | 该 (类型, 键) 是否已有未处理冲突。 |
+| method | `ConflictLogDAO.has_unresolved_value` | 6698 | Whether the exact same unresolved conflict value pair is already recorded. |
+| method | `ConflictLogDAO.resolve` | 6720 |  |
+| method | `ConflictLogDAO.resolve_all` | 6732 | 一键把所有未处理冲突标记已处理(收件箱「全部标记已处理」)。返回处理条数。 |
+| method | `ConflictLogDAO._row_to_dict `(private)`` | 6744 |  |
+| class | `SplitCacheMetaDAO` | 6753 | Fingerprint store for the persistent split-row cache (Phase 1.5). |
+| method | `SplitCacheMetaDAO.__init__ `(private)`` | 6756 |  |
+| method | `SplitCacheMetaDAO.get` | 6759 |  |
+| method | `SplitCacheMetaDAO.set` | 6774 |  |
+| method | `SplitCacheMetaDAO.clear` | 6790 |  |
+| class | `OcrTextCacheDAO` | 6799 | 附件 OCR 文字缓存(F-M1): 同一文件只 OCR 一次; 支撑全文搜索(M5)。 |
+| method | `OcrTextCacheDAO.__init__ `(private)`` | 6804 |  |
+| method | `OcrTextCacheDAO.get` | 6807 |  |
+| method | `OcrTextCacheDAO.put` | 6821 |  |
+| method | `OcrTextCacheDAO.search` | 6840 | 全文(子串)搜索 OCR 文字, 返回命中文件(M5 附件全文搜索)。 |
+| class | `CostCodeEmbeddingDAO` | 6860 | 科目释义描述的嵌入向量缓存(F-M3): 字典描述算一次, 之后秒级语义匹配。 |
+| method | `CostCodeEmbeddingDAO.__init__ `(private)`` | 6865 |  |
+| method | `CostCodeEmbeddingDAO.get` | 6868 |  |
+| method | `CostCodeEmbeddingDAO.put` | 6875 |  |
+| method | `CostCodeEmbeddingDAO.all_for_model` | 6895 |  |
+| method | `CostCodeEmbeddingDAO.clear_model` | 6901 |  |
+| method | `CostCodeEmbeddingDAO._row `(private)`` | 6905 |  |
+| class | `ReconciliationResultDAO` | 6917 | 本地对账结果缓存(F-M2/M4): 每行最近一次对账(系统值/AI值/判定/建议 JSON)。 |
+| method | `ReconciliationResultDAO.__init__ `(private)`` | 6922 |  |
+| method | `ReconciliationResultDAO.get` | 6925 |  |
+| method | `ReconciliationResultDAO.put` | 6931 |  |
+| method | `ReconciliationResultDAO.all` | 6949 |  |
+| method | `ReconciliationResultDAO.clear` | 6957 |  |
+| method | `ReconciliationResultDAO._row `(private)`` | 6961 |  |
+| class | `KnowledgeBaseDAO` | 6972 | 本地知识库(F-M7): 对话/笔记条目, 可带嵌入向量做语义检索(RAG)。 |
+| method | `KnowledgeBaseDAO.__init__ `(private)`` | 6977 |  |
+| method | `KnowledgeBaseDAO.add` | 6980 |  |
+| method | `KnowledgeBaseDAO.all` | 7001 |  |
+| method | `KnowledgeBaseDAO.search` | 7009 |  |
+| method | `KnowledgeBaseDAO.delete` | 7019 |  |
+| method | `KnowledgeBaseDAO._row `(private)`` | 7023 |  |
+| function | `open_db` | 7044 | Open (or return the cached) database for ``path``. |
+| function | `default_db_path` | 7066 |  |
 
 ### `costflow/dynamic_cost.py`
 
@@ -752,28 +752,28 @@ _Canonical physical schema for ``Lark&Ramp_total``.._
 
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
-| function | `_record_key_part `(private)`` | 69 |  |
-| function | `build_record_key` | 73 | Return a stable business key for cloud sync and downloaded-file indexes. |
-| function | `record_id_for_key` | 104 | Stable, globally-unique in-memory ``record_id`` derived from the business |
-| function | `_record_id_for_key_cached `(private)`` | 136 | 已 strip 的非空 key → 稳定 id(record_id_for_key 的被缓存核心)。 |
-| function | `_norm_amount `(private)`` | 149 | 金额规范化(各机必须算出同一字符串): None/空 → ""; 否则去千分位逗号后定点两位 |
-| function | `stable_hex_id` | 163 | 从业务字段算确定性 32 位 hex 标识。``domain`` 区隔实体类型(合同/工人…绝不互撞), |
-| function | `contract_stable_id` | 170 | 合同确定性标识 = 项目 + 合同名称 + 供应商 + 金额(规范化)。身份全空 → 返回 "" |
-| function | `contract_line_stable_id` | 182 | 合同明细行确定性标识 = 父合同 id + 科目 + 拆分金额 + 项目。 |
-| function | `off_process_stable_id` | 195 | 无流程成本确定性标识 = 项目 + 科目 + 金额 + 付款时间 + 收款单位 + 费用项 + 费用描述。 |
-| function | `display_flow_type_of` | 222 | Raw 流程类型 → 6 个展示类别(与 Record.display_flow_type 同口径, 供非 Record 路径复用)。 |
-| function | `flow_type_group_of` | 235 | 粗分组: Speed Lark / Ramp / Payment Lark。 |
-| function | `status_text_of` | 241 | 流程状态文本(Ramp 流程默认 "Ramp")。与 Record.status_text 同口径。 |
-| class | `Record` | 268 | A single row from ``Lark&Ramp_total`` enriched in-memory. |
-| method | `Record.get` | 286 |  |
-| method | `Record.raw_get` | 289 |  |
-| method | `Record.display_flow_type` | 293 | One of the 6 display categories. |
-| method | `Record.flow_type_group` | 298 | Coarse grouping: Speed Lark / Ramp / Payment Lark. |
-| method | `Record.status_text` | 303 |  |
-| method | `Record.link` | 307 |  |
-| method | `Record.has_url` | 311 |  |
-| function | `validate_header` | 315 | Return list of warnings if the workbook header does not match the |
-| function | `split_multi_token` | 333 | Split a multi-value cell (project names, cost codes) on the pipe |
+| function | `_record_key_part `(private)`` | 68 |  |
+| function | `build_record_key` | 72 | Return a stable business key for cloud sync and downloaded-file indexes. |
+| function | `record_id_for_key` | 103 | Stable, globally-unique in-memory ``record_id`` derived from the business |
+| function | `_record_id_for_key_cached `(private)`` | 135 | 已 strip 的非空 key → 稳定 id(record_id_for_key 的被缓存核心)。 |
+| function | `_norm_amount `(private)`` | 148 | 金额规范化(各机必须算出同一字符串): None/空 → ""; 否则去千分位逗号后定点两位 |
+| function | `stable_hex_id` | 162 | 从业务字段算确定性 32 位 hex 标识。``domain`` 区隔实体类型(合同/工人…绝不互撞), |
+| function | `contract_stable_id` | 169 | 合同确定性标识 = 项目 + 合同名称 + 供应商 + 金额(规范化)。身份全空 → 返回 "" |
+| function | `contract_line_stable_id` | 181 | 合同明细行确定性标识 = 父合同 id + 科目 + 拆分金额 + 项目。 |
+| function | `off_process_stable_id` | 194 | 无流程成本确定性标识 = 项目 + 科目 + 金额 + 付款时间 + 收款单位 + 费用项 + 费用描述。 |
+| function | `display_flow_type_of` | 221 | Raw 流程类型 → 6 个展示类别(与 Record.display_flow_type 同口径, 供非 Record 路径复用)。 |
+| function | `flow_type_group_of` | 234 | 粗分组: Speed Lark / Ramp / Payment Lark。 |
+| function | `status_text_of` | 240 | 流程状态文本(Ramp 流程默认 "Ramp")。与 Record.status_text 同口径。 |
+| class | `Record` | 267 | A single row from ``Lark&Ramp_total`` enriched in-memory. |
+| method | `Record.get` | 285 |  |
+| method | `Record.raw_get` | 288 |  |
+| method | `Record.display_flow_type` | 292 | One of the 6 display categories. |
+| method | `Record.flow_type_group` | 297 | Coarse grouping: Speed Lark / Ramp / Payment Lark. |
+| method | `Record.status_text` | 302 |  |
+| method | `Record.link` | 306 |  |
+| method | `Record.has_url` | 310 |  |
+| function | `validate_header` | 314 | Return list of warnings if the workbook header does not match the |
+| function | `split_multi_token` | 332 | Split a multi-value cell (project names, cost codes) on the pipe |
 
 ### `costflow/split_engine.py`
 
@@ -781,77 +781,77 @@ _Hierarchical 一级 / 二级 / 三级 row engine (item 1, bullets ①–⑭).._
 
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
-| function | `_strip_labour_prefix `(private)`` | 85 | Drop a leading ``"N days/hours … at "`` labour phrase from a 流程详情 |
-| function | `_strip_labour_phrases `(private)`` | 95 | Strip BOTH the leading ``"N hrs at "`` prefix AND the trailing ``" 9 hrs"`` |
-| function | `project_name_from_detail` | 108 | Map a 流程详情 segment back to the canonical project name from |
-| class | `SplitRow` | 135 |  |
-| method | `SplitRow.background` | 172 |  |
-| method | `SplitRow.level_label` | 182 |  |
-| class | `Propagation` | 193 | One side-effect produced by ``on_cell_changed``. |
-| class | `Issue` | 210 |  |
-| class | `RestructureResult` | 216 | 识别项目名称多选重构(S2)的结果摘要。 |
-| class | `ReceiptSplitResult` | 225 | 一键小票拆分(req1)的结果: 成不成 / 生成几行 / 锚定总额 / 余额 / 失败原因。 |
-| class | `SplitEngine` | 241 | Manages the hierarchical splits for all records. |
-| method | `SplitEngine.__init__ `(private)`` | 249 |  |
-| method | `SplitEngine.set_contract_index` | 265 | 注入/刷新已签合同索引(ContractIndex)。台账变了重建后调本方法即可重对齐(配合 re_recognize_flows)。 |
-| method | `SplitEngine._ensure_project_resolver `(private)`` | 270 |  |
-| method | `SplitEngine._recognize_row `(private)`` | 277 | Recognize a 无需拆分行(level 0) / 二级行(level 2)'s split project name |
-| method | `SplitEngine._recognize_cost_code_row `(private)`` | 292 | 识别取数叶子(level 0 / 3)的 Cost Code（动态成本大改造 M1）。 |
-| method | `SplitEngine._contract_hit_for_row `(private)`` | 342 | P3-3b: 按 ``_align_to_contract`` **同一口径**找该行当前码对应的已签合同(``RecognizedContract``) |
-| method | `SplitEngine._align_to_contract `(private)`` | 371 | 流程识别码「向合同对齐」(owner 2026-06-20, 防虚高)。 |
-| method | `SplitEngine.re_recognize_flows` | 395 | 用当前 ``cost_code_index`` 就地重识别所有【非手改】叶子行(level 0/3)的 Cost Code（不重拆）。 |
-| method | `SplitEngine.set_recognized_project` | 469 | 人工确认/修改 一个 无需拆分行(0)/二级行(2) 的识别项目名称（item 1C-2 S1）。 |
-| method | `SplitEngine._set_recognized_project_uid `(private)`` | 495 | Carry an already-frozen hidden project UID during internal rebuilds. |
-| method | `SplitEngine._set_recognized_project_from_rebuild_pick `(private)`` | 509 |  |
-| method | `SplitEngine.set_recognized_cost_code` | 516 | 人工确认/修改 一个取数叶子(L0/L3)的识别Cost Code（单选·重贴标签）。 |
-| method | `SplitEngine._resolve_cost_code_picks `(private)`` | 540 | 下拉值(str 'a\|b' 或列表, 元素为 'code␠desc' 或裸码) → 去重保序的裸码列表。 |
-| method | `SplitEngine._restamp_recognized_after_restructure `(private)`` | 552 | 重构后给取数叶子(L0/L3)重新识别 Cost Code：用户点选的码标 user(粘性紫)， |
-| method | `SplitEngine.apply_recognized_cost_codes` | 564 | 识别Cost Code 编辑统一分派（动态成本大改造 M1b）。 |
-| method | `SplitEngine._equal_split `(private)`` | 587 | 把 total 平均分成 n 份(各保留 2 位)，末位吃舍入余数，使和恒=round(total,2)。 |
-| method | `SplitEngine._prior_basis_is_calc `(private)`` | 598 | L1 视为「分析计算」当且仅当其有子行且每条子行依据都是 BASIS_CALC(分析计算拆分)。 |
-| method | `SplitEngine._normalize_picks `(private)`` | 604 | 规范化用户多选项目：按 \| 切、去空白、去重保序、丢弃合成标签(空/无法对应)。 |
-| method | `SplitEngine._resolve_pick `(private)`` | 618 | 解析一个用户选择的项目串 → ProjectResolution。 |
-| method | `SplitEngine._pick_clean_name `(private)`` | 634 | 项目显示名(用于 SplitRow.project_name)：命中主数据→主数据名；否则去掉 |
-| method | `SplitEngine.apply_recognized_projects` | 644 | 方案甲: 按用户在「识别项目名称」列的选择重构拆分(项目维度)。 |
-| method | `SplitEngine._reattach_l2_project `(private)`` | 689 | 拆分项目行单选改项目: 改本分支项目名+识别(state=user), 子拆分科目行项目名跟随, 上卷。 |
-| method | `SplitEngine._equal_project_branches `(private)`` | 701 | 构造"每项目平均分总额、各挂1条共享码拆分科目行(标红)"的 branches。 |
-| method | `SplitEngine._user_recog_key `(private)`` | 714 | (项目key, 裸 cost_code) 稳定配对键 —— 项目用冻结 ``recognized_project_id`` 否则项目名 casefold |
-| method | `SplitEngine._snapshot_user_recog_marks `(private)`` | 724 | 重构前: 快照该流程现有取数叶子(L0/L3)中 ``state='user'`` 的手改识别 Cost Code, |
-| method | `SplitEngine._restamp_preexisting_user_recog `(private)`` | 750 | 重构后: 仅对 (项目key, 裸码) **逐字精确命中**快照的新叶子 restamp 旧手改识别码(state='user')。 |
-| method | `SplitEngine.rebuild_record_structure` | 764 | 两层中枢: 按 branches 重建一条流程(编辑路径与 auto_split 同构)。 |
-| method | `SplitEngine._kid_key `(private)`` | 847 | 二级行的配对键：优先冻结的 recognized_project_id，否则项目名(casefold)。 |
-| method | `SplitEngine._resolve_picks_for_l1 `(private)`` | 851 | [(clean_name, project_id, key, pick), ...]。key 与 _kid_key 同口径用于增/减对账。 |
-| method | `SplitEngine._record_leaf_rows `(private)`` | 862 | 某流程的取数叶子(无子行的行)。 |
-| method | `SplitEngine._l1_shared_code `(private)`` | 869 |  |
-| method | `SplitEngine._branch_codes `(private)`` | 873 | 某拆分项目行当前的科目明细 [(code, amt, basis, flags)]: 取其拆分科目行(L3); |
-| method | `SplitEngine._group_codes `(private)`` | 899 | 一个项目(其取数叶子集)的科目明细 [(code, amt, basis, flags)]。两层版 _branch_codes。 |
-| method | `SplitEngine._apply_l1_projects `(private)`` | 911 | 流程行(L1)按用户多选重构项目集(owner 金额矩阵, 方案甲嵌套)： |
-| method | `SplitEngine._normalize_codes `(private)`` | 1007 | 规范化用户选择的成本码: 按 \| 切、去空白、去重保序。 |
-| method | `SplitEngine.apply_cost_codes` | 1019 | 两层: 按用户在「流程Cost Code」列的选择重构拆分(成本科目维度)。 |
-| method | `SplitEngine.apply_receipt_split` | 1130 | req1: 把 AI 读零售小票得到的「各工种 Cost Code → 金额」一键落成多条拆分科目行。 |
-| method | `SplitEngine.reset_record_to_auto` | 1191 | 返回初始(item #4 S3)：把一条流程的拆分恢复为系统自动拆分，丢弃人工拆分/识别。 |
-| method | `SplitEngine.rerecognize_unmatched` | 1196 | 第二批 ④ + ① 动态识别: 重新识别"没认出来"或"指向已删项目"的叶子行。 |
-| method | `SplitEngine.auto_split` | 1244 | Build the initial tree for ``record`` (item 1, bullets ①–③). |
-| method | `SplitEngine.subtree_row_ids` | 1469 | Return ``row_id`` plus every descendant split-row id (二级/三级). |
-| method | `SplitEngine.insert_child` | 1490 |  |
-| method | `SplitEngine.delete_row` | 1527 |  |
-| method | `SplitEngine.snapshot_subtree` | 1567 | 条23: 删除某拆分行**前**, 把该行 + 其全部后代快照成 dict 列表(供恢复)。 |
-| method | `SplitEngine.restore_rows` | 1586 | 条23: 把 ``snapshot_subtree`` 的行恢复进引擎, **强制 is_user_modified=True**(否则下次 |
-| method | `SplitEngine._snapshot_to_row `(private)`` | 1611 |  |
-| method | `SplitEngine.on_cell_changed` | 1632 | Apply mutation rules ③ ④ ⑤ ⑥ ⑦ ⑨ from item 1. |
-| method | `SplitEngine.rows_to_hide_when_split_hidden` | 1761 | 工具栏「隐藏被拆分行」: 方案甲下隐藏所有"有子行的"行(流程行 + 有科目行的拆分 |
-| method | `SplitEngine._install `(private)`` | 1773 |  |
-| method | `SplitEngine._mark_unknown_cost_codes `(private)`` | 1781 |  |
-| method | `SplitEngine._split_amount_limit `(private)`` | 1789 |  |
-| method | `SplitEngine._next_sort_order `(private)`` | 1802 |  |
-| method | `SplitEngine._collect_descendants `(private)`` | 1806 |  |
-| method | `SplitEngine._next_child_index `(private)`` | 1817 | Return the next numeric suffix without reusing deleted row ids. |
-| method | `SplitEngine._row_suffix_int `(private)`` | 1835 |  |
-| method | `SplitEngine._recompute_aggregate `(private)`` | 1841 | 两层聚合: 流程行(L1) = Σ其取数叶子(无子行的行)。无需拆分行(L0)不动。 |
-| method | `SplitEngine._rebuild_parent_aggregate_str `(private)`` | 1863 |  |
-| method | `SplitEngine._propagate_l1_collapse `(private)`` | 1870 | Bullets ⑤ ⑥: 流程行的多项目/多科目被改回单值 → 删掉其拆分科目行(叶子)。 |
-| method | `SplitEngine.to_dict_rows` | 1898 |  |
-| method | `SplitEngine.hydrate_from_db_rows` | 1924 | Restore previously persisted split rows. |
+| function | `_strip_labour_prefix `(private)`` | 84 | Drop a leading ``"N days/hours … at "`` labour phrase from a 流程详情 |
+| function | `_strip_labour_phrases `(private)`` | 94 | Strip BOTH the leading ``"N hrs at "`` prefix AND the trailing ``" 9 hrs"`` |
+| function | `project_name_from_detail` | 107 | Map a 流程详情 segment back to the canonical project name from |
+| class | `SplitRow` | 134 |  |
+| method | `SplitRow.background` | 171 |  |
+| method | `SplitRow.level_label` | 181 |  |
+| class | `Propagation` | 192 | One side-effect produced by ``on_cell_changed``. |
+| class | `Issue` | 209 |  |
+| class | `RestructureResult` | 215 | 识别项目名称多选重构(S2)的结果摘要。 |
+| class | `ReceiptSplitResult` | 224 | 一键小票拆分(req1)的结果: 成不成 / 生成几行 / 锚定总额 / 余额 / 失败原因。 |
+| class | `SplitEngine` | 240 | Manages the hierarchical splits for all records. |
+| method | `SplitEngine.__init__ `(private)`` | 248 |  |
+| method | `SplitEngine.set_contract_index` | 264 | 注入/刷新已签合同索引(ContractIndex)。台账变了重建后调本方法即可重对齐(配合 re_recognize_flows)。 |
+| method | `SplitEngine._ensure_project_resolver `(private)`` | 269 |  |
+| method | `SplitEngine._recognize_row `(private)`` | 276 | Recognize a 无需拆分行(level 0) / 二级行(level 2)'s split project name |
+| method | `SplitEngine._recognize_cost_code_row `(private)`` | 291 | 识别取数叶子(level 0 / 3)的 Cost Code（动态成本大改造 M1）。 |
+| method | `SplitEngine._contract_hit_for_row `(private)`` | 341 | P3-3b: 按 ``_align_to_contract`` **同一口径**找该行当前码对应的已签合同(``RecognizedContract``) |
+| method | `SplitEngine._align_to_contract `(private)`` | 370 | 流程识别码「向合同对齐」(owner 2026-06-20, 防虚高)。 |
+| method | `SplitEngine.re_recognize_flows` | 394 | 用当前 ``cost_code_index`` 就地重识别所有【非手改】叶子行(level 0/3)的 Cost Code（不重拆）。 |
+| method | `SplitEngine.set_recognized_project` | 468 | 人工确认/修改 一个 无需拆分行(0)/二级行(2) 的识别项目名称（item 1C-2 S1）。 |
+| method | `SplitEngine._set_recognized_project_uid `(private)`` | 494 | Carry an already-frozen hidden project UID during internal rebuilds. |
+| method | `SplitEngine._set_recognized_project_from_rebuild_pick `(private)`` | 508 |  |
+| method | `SplitEngine.set_recognized_cost_code` | 515 | 人工确认/修改 一个取数叶子(L0/L3)的识别Cost Code（单选·重贴标签）。 |
+| method | `SplitEngine._resolve_cost_code_picks `(private)`` | 539 | 下拉值(str 'a\|b' 或列表, 元素为 'code␠desc' 或裸码) → 去重保序的裸码列表。 |
+| method | `SplitEngine._restamp_recognized_after_restructure `(private)`` | 551 | 重构后给取数叶子(L0/L3)重新识别 Cost Code：用户点选的码标 user(粘性紫)， |
+| method | `SplitEngine.apply_recognized_cost_codes` | 563 | 识别Cost Code 编辑统一分派（动态成本大改造 M1b）。 |
+| method | `SplitEngine._equal_split `(private)`` | 586 | 把 total 平均分成 n 份(各保留 2 位)，末位吃舍入余数，使和恒=round(total,2)。 |
+| method | `SplitEngine._prior_basis_is_calc `(private)`` | 597 | L1 视为「分析计算」当且仅当其有子行且每条子行依据都是 BASIS_CALC(分析计算拆分)。 |
+| method | `SplitEngine._normalize_picks `(private)`` | 603 | 规范化用户多选项目：按 \| 切、去空白、去重保序、丢弃合成标签(空/无法对应)。 |
+| method | `SplitEngine._resolve_pick `(private)`` | 617 | 解析一个用户选择的项目串 → ProjectResolution。 |
+| method | `SplitEngine._pick_clean_name `(private)`` | 633 | 项目显示名(用于 SplitRow.project_name)：命中主数据→主数据名；否则去掉 |
+| method | `SplitEngine.apply_recognized_projects` | 643 | 方案甲: 按用户在「识别项目名称」列的选择重构拆分(项目维度)。 |
+| method | `SplitEngine._reattach_l2_project `(private)`` | 688 | 拆分项目行单选改项目: 改本分支项目名+识别(state=user), 子拆分科目行项目名跟随, 上卷。 |
+| method | `SplitEngine._equal_project_branches `(private)`` | 700 | 构造"每项目平均分总额、各挂1条共享码拆分科目行(标红)"的 branches。 |
+| method | `SplitEngine._user_recog_key `(private)`` | 713 | (项目key, 裸 cost_code) 稳定配对键 —— 项目用冻结 ``recognized_project_id`` 否则项目名 casefold |
+| method | `SplitEngine._snapshot_user_recog_marks `(private)`` | 723 | 重构前: 快照该流程现有取数叶子(L0/L3)中 ``state='user'`` 的手改识别 Cost Code, |
+| method | `SplitEngine._restamp_preexisting_user_recog `(private)`` | 749 | 重构后: 仅对 (项目key, 裸码) **逐字精确命中**快照的新叶子 restamp 旧手改识别码(state='user')。 |
+| method | `SplitEngine.rebuild_record_structure` | 763 | 两层中枢: 按 branches 重建一条流程(编辑路径与 auto_split 同构)。 |
+| method | `SplitEngine._kid_key `(private)`` | 846 | 二级行的配对键：优先冻结的 recognized_project_id，否则项目名(casefold)。 |
+| method | `SplitEngine._resolve_picks_for_l1 `(private)`` | 850 | [(clean_name, project_id, key, pick), ...]。key 与 _kid_key 同口径用于增/减对账。 |
+| method | `SplitEngine._record_leaf_rows `(private)`` | 861 | 某流程的取数叶子(无子行的行)。 |
+| method | `SplitEngine._l1_shared_code `(private)`` | 868 |  |
+| method | `SplitEngine._branch_codes `(private)`` | 872 | 某拆分项目行当前的科目明细 [(code, amt, basis, flags)]: 取其拆分科目行(L3); |
+| method | `SplitEngine._group_codes `(private)`` | 898 | 一个项目(其取数叶子集)的科目明细 [(code, amt, basis, flags)]。两层版 _branch_codes。 |
+| method | `SplitEngine._apply_l1_projects `(private)`` | 910 | 流程行(L1)按用户多选重构项目集(owner 金额矩阵, 方案甲嵌套)： |
+| method | `SplitEngine._normalize_codes `(private)`` | 1006 | 规范化用户选择的成本码: 按 \| 切、去空白、去重保序。 |
+| method | `SplitEngine.apply_cost_codes` | 1018 | 两层: 按用户在「流程Cost Code」列的选择重构拆分(成本科目维度)。 |
+| method | `SplitEngine.apply_receipt_split` | 1129 | req1: 把 AI 读零售小票得到的「各工种 Cost Code → 金额」一键落成多条拆分科目行。 |
+| method | `SplitEngine.reset_record_to_auto` | 1190 | 返回初始(item #4 S3)：把一条流程的拆分恢复为系统自动拆分，丢弃人工拆分/识别。 |
+| method | `SplitEngine.rerecognize_unmatched` | 1195 | 第二批 ④ + ① 动态识别: 重新识别"没认出来"或"指向已删项目"的叶子行。 |
+| method | `SplitEngine.auto_split` | 1243 | Build the initial tree for ``record`` (item 1, bullets ①–③). |
+| method | `SplitEngine.subtree_row_ids` | 1468 | Return ``row_id`` plus every descendant split-row id (二级/三级). |
+| method | `SplitEngine.insert_child` | 1489 |  |
+| method | `SplitEngine.delete_row` | 1521 |  |
+| method | `SplitEngine.snapshot_subtree` | 1561 | 条23: 删除某拆分行**前**, 把该行 + 其全部后代快照成 dict 列表(供恢复)。 |
+| method | `SplitEngine.restore_rows` | 1580 | 条23: 把 ``snapshot_subtree`` 的行恢复进引擎, **强制 is_user_modified=True**(否则下次 |
+| method | `SplitEngine._snapshot_to_row `(private)`` | 1605 |  |
+| method | `SplitEngine.on_cell_changed` | 1626 | Apply mutation rules ③ ④ ⑤ ⑥ ⑦ ⑨ from item 1. |
+| method | `SplitEngine.rows_to_hide_when_split_hidden` | 1755 | 工具栏「隐藏被拆分行」: 方案甲下隐藏所有"有子行的"行(流程行 + 有科目行的拆分 |
+| method | `SplitEngine._install `(private)`` | 1767 |  |
+| method | `SplitEngine._mark_unknown_cost_codes `(private)`` | 1775 |  |
+| method | `SplitEngine._split_amount_limit `(private)`` | 1783 |  |
+| method | `SplitEngine._next_sort_order `(private)`` | 1796 |  |
+| method | `SplitEngine._collect_descendants `(private)`` | 1800 |  |
+| method | `SplitEngine._next_child_index `(private)`` | 1811 | Return the next numeric suffix without reusing deleted row ids. |
+| method | `SplitEngine._row_suffix_int `(private)`` | 1829 |  |
+| method | `SplitEngine._recompute_aggregate `(private)`` | 1835 | 两层聚合: 流程行(L1) = Σ其取数叶子(无子行的行)。无需拆分行(L0)不动。 |
+| method | `SplitEngine._rebuild_parent_aggregate_str `(private)`` | 1857 |  |
+| method | `SplitEngine._propagate_l1_collapse `(private)`` | 1864 | Bullets ⑤ ⑥: 流程行的多项目/多科目被改回单值 → 删掉其拆分科目行(叶子)。 |
+| method | `SplitEngine.to_dict_rows` | 1892 |  |
+| method | `SplitEngine.hydrate_from_db_rows` | 1918 | Restore previously persisted split rows. |
 
 ### `costflow/text_utils.py`
 
@@ -891,7 +891,7 @@ _Unit dropdown loader (Phase 6.4).._
 
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
-| function | `load_units` | 37 | Return an ordered list of unique units for the dropdown. |
+| function | `load_units` | 36 | Return an ordered list of unique units for the dropdown. |
 
 ## Cluster: `costflow/app` {#cluster-costflow-app}
 
@@ -3148,18 +3148,18 @@ _Strict Budget CSV/Excel import.._
 
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
-| class | `BudgetImportReport` | 42 |  |
-| function | `detect_columns` | 53 | Best-effort header-alias detection. Returns ``{field: source_col}``. |
-| function | `read_tabular_file` | 70 | Read a CSV/XLS/XLSX file and return ``(df, error)``. |
-| function | `_read_csv `(private)`` | 100 |  |
-| function | `import_budget_file` | 122 | Read a budget file and upsert into ``budgets`` after strict validation. |
-| function | `_mapping_needs_manual_help `(private)`` | 197 |  |
-| function | `_validate_budget_rows `(private)`` | 205 |  |
-| function | `_normalise_cost_code `(private)`` | 271 |  |
-| function | `_looks_like_cost_code `(private)`` | 275 |  |
-| function | `_as_float `(private)`` | 279 |  |
-| function | `_as_text `(private)`` | 293 |  |
-| function | `_limit_text `(private)`` | 305 |  |
+| class | `BudgetImportReport` | 41 |  |
+| function | `detect_columns` | 52 | Best-effort header-alias detection. Returns ``{field: source_col}``. |
+| function | `read_tabular_file` | 69 | Read a CSV/XLS/XLSX file and return ``(df, error)``. |
+| function | `_read_csv `(private)`` | 99 |  |
+| function | `import_budget_file` | 121 | Read a budget file and upsert into ``budgets`` after strict validation. |
+| function | `_mapping_needs_manual_help `(private)`` | 196 |  |
+| function | `_validate_budget_rows `(private)`` | 204 |  |
+| function | `_normalise_cost_code `(private)`` | 270 |  |
+| function | `_looks_like_cost_code `(private)`` | 274 |  |
+| function | `_as_float `(private)`` | 278 |  |
+| function | `_as_text `(private)`` | 292 |  |
+| function | `_limit_text `(private)`` | 304 |  |
 
 ### `costflow/services/budget_recognition.py`
 
@@ -3167,32 +3167,32 @@ _Dictionary-based Cost Code recognition for project-budget rows (Feature 2).._
 
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
-| function | `_normalise_text `(private)`` | 42 | Lowercase, keep alnum + CJK, collapse runs of other chars to a space. |
-| function | `_ancestor_codes `(private)`` | 49 | 该码的上级(祖先)码, **近→远**: ``12-30-0040`` → ``["12-30-0000", "12-00-0000"]``; |
-| function | `_exact_name_index `(private)`` | 64 | 缓存在 index 上: 规范化字典名(description / desc_zh) → ``[entry, …]``。供「名称完全相等」查找 |
-| function | `_pick_by_suffix `(private)`` | 86 | 多个同名字典条目时按原码**后缀(末段)消歧**(owner 2026-06-13): 原码 01-54-0000(末段 0000) |
-| function | `recognize_budget_row` | 100 | Return ``(code, desc_zh)`` for a budget row, or ``("", "")`` if no match. |
-| function | `_sig_words `(private)`` | 193 | 提取 ≥4 字母的英文实词(小写), 用于判断两段描述是否真有词汇重叠。 |
-| function | `_share_significant_word `(private)`` | 198 |  |
-| function | `_fuzzy_candidates `(private)`` | 202 | 预计算并缓存在 index 上的模糊匹配候选: ``[(entry, 归一化候选文本, 复用的 SequenceMatcher), |
-| function | `_indel_superset_candidate `(private)`` | 224 | Reject only candidates that cannot reach the exact difflib threshold. |
-| function | `_fuzzy_candidate_metadata `(private)`` | 253 |  |
-| function | `_indel_superset_indices `(private)`` | 273 | Return the safe candidate superset in one C-level RapidFuzz batch. |
-| function | `_substring_automaton `(private)`` | 325 |  |
-| function | `_contained_candidate_indices `(private)`` | 357 |  |
-| function | `recognize_split_cost_code` | 369 | Recognize a flow split row's Cost Code (动态成本大改造 M1). |
-| function | `_recognize_split_impl `(private)`` | 403 |  |
-| function | `_costtype_leaf_mismatch `(private)`` | 479 | 合同范围段配到「成本类型叶子」(…人工/材料/分包, 尾段 0010/0020/0030)但**段本身没提**该成本 |
-| function | `_refine_contract_code `(private)`` | 490 | 成本类型叶子错配 → **升级到其 section 父码**(字典有且与段仍词汇重叠), 否则原样保留(总比留空 |
-| function | `_costtype_to_section `(private)`` | 503 | 预算识别用: 模糊命中了成本类型叶子(…0010人工/0020材料/0030分包)但预算名称里**没提**该成本 |
-| function | `recognize_contract_scope` | 516 | 识别合同范围(R1)里涉及的**多个** Cost Code, 返回有序去重的 ``[(code, desc_zh), …]``。 |
-| function | `classify_contracting_method` | 607 | 承包方式(自由文本) → 三级叶子尾段 ``"0010"``(人工)/``"0020"``(材料)/``"0030"``(分包商)。 |
-| function | `recognize_contract_leaf_code` | 633 | Resolve only the entered dictionary code; preserve unknown/blank as unclassified. |
-| function | `_explain_feats `(private)`` | 675 | 文本 → 特征集 = 单词(≥3字母、非停用词)∪ 相邻单词词组(bigram)。 |
-| class | `_ExplanationMatcher `(private)`` | 688 | 从科目释义字典构建一次(按 IDF 加权关键词/词组), 把流程描述保守匹配到一个 Cost Code。 |
-| method | `_ExplanationMatcher.__init__ `(private)`` | 691 |  |
-| method | `_ExplanationMatcher.match` | 716 | 返回最佳匹配的 CostCodeEntry 或 None(保守: 达不到阈值/甩不开第二名→None)。 |
-| function | `_explanation_matcher `(private)`` | 788 | 惰性构建并缓存在 index 上(字典变更→index 重建→缓存自动刷新)。 |
+| function | `_normalise_text `(private)`` | 41 | Lowercase, keep alnum + CJK, collapse runs of other chars to a space. |
+| function | `_ancestor_codes `(private)`` | 48 | 该码的上级(祖先)码, **近→远**: ``12-30-0040`` → ``["12-30-0000", "12-00-0000"]``; |
+| function | `_exact_name_index `(private)`` | 63 | 缓存在 index 上: 规范化字典名(description / desc_zh) → ``[entry, …]``。供「名称完全相等」查找 |
+| function | `_pick_by_suffix `(private)`` | 85 | 多个同名字典条目时按原码**后缀(末段)消歧**(owner 2026-06-13): 原码 01-54-0000(末段 0000) |
+| function | `recognize_budget_row` | 99 | Return ``(code, desc_zh)`` for a budget row, or ``("", "")`` if no match. |
+| function | `_sig_words `(private)`` | 192 | 提取 ≥4 字母的英文实词(小写), 用于判断两段描述是否真有词汇重叠。 |
+| function | `_share_significant_word `(private)`` | 197 |  |
+| function | `_fuzzy_candidates `(private)`` | 201 | 预计算并缓存在 index 上的模糊匹配候选: ``[(entry, 归一化候选文本, 复用的 SequenceMatcher), |
+| function | `_indel_superset_candidate `(private)`` | 223 | Reject only candidates that cannot reach the exact difflib threshold. |
+| function | `_fuzzy_candidate_metadata `(private)`` | 252 |  |
+| function | `_indel_superset_indices `(private)`` | 272 | Return the safe candidate superset in one C-level RapidFuzz batch. |
+| function | `_substring_automaton `(private)`` | 324 |  |
+| function | `_contained_candidate_indices `(private)`` | 356 |  |
+| function | `recognize_split_cost_code` | 368 | Recognize a flow split row's Cost Code (动态成本大改造 M1). |
+| function | `_recognize_split_impl `(private)`` | 402 |  |
+| function | `_costtype_leaf_mismatch `(private)`` | 478 | 合同范围段配到「成本类型叶子」(…人工/材料/分包, 尾段 0010/0020/0030)但**段本身没提**该成本 |
+| function | `_refine_contract_code `(private)`` | 489 | 成本类型叶子错配 → **升级到其 section 父码**(字典有且与段仍词汇重叠), 否则原样保留(总比留空 |
+| function | `_costtype_to_section `(private)`` | 502 | 预算识别用: 模糊命中了成本类型叶子(…0010人工/0020材料/0030分包)但预算名称里**没提**该成本 |
+| function | `recognize_contract_scope` | 515 | 识别合同范围(R1)里涉及的**多个** Cost Code, 返回有序去重的 ``[(code, desc_zh), …]``。 |
+| function | `classify_contracting_method` | 606 | 承包方式(自由文本) → 三级叶子尾段 ``"0010"``(人工)/``"0020"``(材料)/``"0030"``(分包商)。 |
+| function | `recognize_contract_leaf_code` | 632 | Resolve only the entered dictionary code; preserve unknown/blank as unclassified. |
+| function | `_explain_feats `(private)`` | 674 | 文本 → 特征集 = 单词(≥3字母、非停用词)∪ 相邻单词词组(bigram)。 |
+| class | `_ExplanationMatcher `(private)`` | 687 | 从科目释义字典构建一次(按 IDF 加权关键词/词组), 把流程描述保守匹配到一个 Cost Code。 |
+| method | `_ExplanationMatcher.__init__ `(private)`` | 690 |  |
+| method | `_ExplanationMatcher.match` | 715 | 返回最佳匹配的 CostCodeEntry 或 None(保守: 达不到阈值/甩不开第二名→None)。 |
+| function | `_explanation_matcher `(private)`` | 787 | 惰性构建并缓存在 index 上(字典变更→index 重建→缓存自动刷新)。 |
 
 ### `costflow/services/business_api_client.py`
 
@@ -4249,11 +4249,11 @@ _Explicit conflict resolution actions for cloud-authoritative sync.._
 
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
-| function | `_payload `(private)`` | 12 |  |
-| function | `adopt_cloud` | 17 | Confirm the cloud-displayed value and close the conflict. |
-| function | `force_local_over_cloud` | 26 | Queue the saved local draft as an explicit overwrite of the current cloud row. |
-| function | `_force_cell_state `(private)`` | 43 |  |
-| function | `_force_mirror_row `(private)`` | 84 |  |
+| function | `_payload `(private)`` | 11 |  |
+| function | `adopt_cloud` | 16 | Confirm the cloud-displayed value and close the conflict. |
+| function | `force_local_over_cloud` | 25 | Queue the saved local draft as an explicit overwrite of the current cloud row. |
+| function | `_force_cell_state `(private)`` | 42 |  |
+| function | `_force_mirror_row `(private)`` | 83 |  |
 
 ### `costflow/services/contract_display.py`
 
@@ -4292,19 +4292,19 @@ _合同台账导入(owner #1): 识别 sheet 的表头行 + 列 → 解析合同�
 
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
-| function | `_norm `(private)`` | 52 |  |
-| function | `detect_parent_items_columns` | 56 | 返回所有「Parent items[ N]」列号(父供应商列), 升序。 |
-| function | `classify_award_status` | 61 | Award Status 原值 → 'won'(中标) / 'reviewing'(在投标中) / 'lost'(未中标) / 'unknown'(空/未知)。 |
-| function | `detect_contract_format` | 82 | 识别合同台账格式: 同时有 Awarded(旗标) + Awarded Bidder 两列 → 'apex_home'; 否则 'al_homes'。 |
-| function | `resolve_award_category` | 90 | 合同行投标状态分类(跨两种格式) → 'won'/'reviewing'/'lost'/'unknown'。 |
-| function | `award_label` | 108 | 'won'/'reviewing' → 中文标签; 其它 → 空。 |
-| function | `resolve_amount` | 113 | owner #7: Final Contract Price 非空→以它为准; 否则 Proposal Amount; 再否则旧式 amount。 |
-| function | `resolve_vendor` | 122 | 供应商显式列优先；Parent items 仅在没有显式供应商/中标方时兜底。 |
-| function | `_alias_matches `(private)`` | 150 |  |
-| function | `detect_contract_columns` | 160 | 表头行 → ``{字段: 列号}``。先精确匹配，再用安全长别名子串匹配。 |
-| function | `detect_header_row` | 178 | 表头行 = 前 ``max_scan`` 行里匹配到字段最多的那行(0-based; 找不到=0)。 |
-| function | `parse_contract_rows` | 188 | 表头下每数据行 → 合同头 dict。``_parents`` = 该行各「Parent items」非空值(父供应商, |
-| function | `parse_amount` | 225 | "$12,300.50" / "12300" → float; 空/非数 → None。 |
+| function | `_norm `(private)`` | 51 |  |
+| function | `detect_parent_items_columns` | 55 | 返回所有「Parent items[ N]」列号(父供应商列), 升序。 |
+| function | `classify_award_status` | 60 | Award Status 原值 → 'won'(中标) / 'reviewing'(在投标中) / 'lost'(未中标) / 'unknown'(空/未知)。 |
+| function | `detect_contract_format` | 81 | 识别合同台账格式: 同时有 Awarded(旗标) + Awarded Bidder 两列 → 'apex_home'; 否则 'al_homes'。 |
+| function | `resolve_award_category` | 89 | 合同行投标状态分类(跨两种格式) → 'won'/'reviewing'/'lost'/'unknown'。 |
+| function | `award_label` | 107 | 'won'/'reviewing' → 中文标签; 其它 → 空。 |
+| function | `resolve_amount` | 112 | owner #7: Final Contract Price 非空→以它为准; 否则 Proposal Amount; 再否则旧式 amount。 |
+| function | `resolve_vendor` | 121 | 供应商显式列优先；Parent items 仅在没有显式供应商/中标方时兜底。 |
+| function | `_alias_matches `(private)`` | 149 |  |
+| function | `detect_contract_columns` | 159 | 表头行 → ``{字段: 列号}``。先精确匹配，再用安全长别名子串匹配。 |
+| function | `detect_header_row` | 177 | 表头行 = 前 ``max_scan`` 行里匹配到字段最多的那行(0-based; 找不到=0)。 |
+| function | `parse_contract_rows` | 187 | 表头下每数据行 → 合同头 dict。``_parents`` = 该行各「Parent items」非空值(父供应商, |
+| function | `parse_amount` | 224 | "$12,300.50" / "12300" → float; 空/非数 → None。 |
 
 ### `costflow/services/contract_ledger_split.py`
 
@@ -4360,23 +4360,23 @@ _Project-scoped cost-code pending override persistence.._
 
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
-| function | `_effective_override_field `(private)`` | 41 | Whether a historical row may participate in current calculations. |
-| function | `_validate_writable_override `(private)`` | 50 |  |
-| function | `_blank_override_value `(private)`` | 61 | Whether UI input is blank and therefore means an explicit zero lock. |
-| function | `_normalize_pending_override_value `(private)`` | 66 | Validate and canonicalize a non-blank pending amount like PostgreSQL. |
-| function | `_to_float `(private)`` | 78 |  |
-| function | `_active_override_write_is_noop `(private)`` | 85 | Whether an upsert would leave the active business value unchanged. |
-| class | `CostCodeOverrideService` | 105 | Override service with target-only writes, sync, audit, and cache invalidation. |
-| method | `CostCodeOverrideService.__init__ `(private)`` | 112 |  |
-| method | `CostCodeOverrideService.snapshot_overrides_for_project` | 130 | 返回该项目所有覆盖, 形为 ``{cc-{code}: {col_key: value}}`` (与旧 analysis_overrides 同形)。 |
-| method | `CostCodeOverrideService.get` | 161 |  |
-| method | `CostCodeOverrideService.set_leaf` | 170 | Write one pending lock without deleting any ancestor lock. |
-| method | `CostCodeOverrideService.set_parent` | 216 | Write one pending lock without deleting descendant or ancestor locks. |
-| method | `CostCodeOverrideService.clear` | 270 | Apply the field's user-visible clear semantics to one node. |
-| method | `CostCodeOverrideService.export_project` | 328 | Snapshot all project overrides for ``SnapshotOverrideEditCommand``. |
-| method | `CostCodeOverrideService.restore_project` | 332 | 把 ``export_project`` 的快照原样写回(撤销用): |
-| method | `CostCodeOverrideService._post_write `(private)`` | 400 |  |
-| method | `CostCodeOverrideService._lazy_migrate `(private)`` | 469 |  |
+| function | `_effective_override_field `(private)`` | 40 | Whether a historical row may participate in current calculations. |
+| function | `_validate_writable_override `(private)`` | 49 |  |
+| function | `_blank_override_value `(private)`` | 60 | Whether UI input is blank and therefore means an explicit zero lock. |
+| function | `_normalize_pending_override_value `(private)`` | 65 | Validate and canonicalize a non-blank pending amount like PostgreSQL. |
+| function | `_to_float `(private)`` | 77 |  |
+| function | `_active_override_write_is_noop `(private)`` | 84 | Whether an upsert would leave the active business value unchanged. |
+| class | `CostCodeOverrideService` | 104 | Override service with target-only writes, sync, audit, and cache invalidation. |
+| method | `CostCodeOverrideService.__init__ `(private)`` | 111 |  |
+| method | `CostCodeOverrideService.snapshot_overrides_for_project` | 129 | 返回该项目所有覆盖, 形为 ``{cc-{code}: {col_key: value}}`` (与旧 analysis_overrides 同形)。 |
+| method | `CostCodeOverrideService.get` | 160 |  |
+| method | `CostCodeOverrideService.set_leaf` | 169 | Write one pending lock without deleting any ancestor lock. |
+| method | `CostCodeOverrideService.set_parent` | 215 | Write one pending lock without deleting descendant or ancestor locks. |
+| method | `CostCodeOverrideService.clear` | 269 | Apply the field's user-visible clear semantics to one node. |
+| method | `CostCodeOverrideService.export_project` | 327 | Snapshot all project overrides for ``SnapshotOverrideEditCommand``. |
+| method | `CostCodeOverrideService.restore_project` | 331 | 把 ``export_project`` 的快照原样写回(撤销用): |
+| method | `CostCodeOverrideService._post_write `(private)`` | 399 |  |
+| method | `CostCodeOverrideService._lazy_migrate `(private)`` | 468 |  |
 
 ### `costflow/services/cost_code_utils.py`
 
@@ -4561,15 +4561,15 @@ _文档智能 —— 统一结构化 schema + **代码做算术**校验(大改�
 
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
-| class | `LineItem` | 18 |  |
-| class | `ExtractedDocument` | 31 | 模型/解析抽出的统一文档结构(发票/小票/合同等)。金额字段都是数值或 None。 |
-| class | `ValidationResult` | 52 |  |
-| function | `_close `(private)`` | 59 |  |
-| function | `_num `(private)`` | 63 |  |
-| function | `line_amount` | 72 | 该行的权威金额: 有 amount 用 amount; 否则 quantity×unit_price; 都缺 → None。 |
-| function | `validate_document` | 83 | **代码做算术**校验抽取结果: ① 每行 quantity×unit_price ?= amount ② 各行金额之和 ?= total。 |
-| class | `ReconItem` | 136 | 一行某字段的对账结果(供 req1 审阅弹窗: 左=系统值 / 中=AI提议值 / 右=勾选)。 |
-| function | `recon_status` | 156 | 汇总一组 ReconItem 的总体状态: 有 mismatch→mismatch; 有 warn/missing→warn; 否则 ok。 |
+| class | `LineItem` | 17 |  |
+| class | `ExtractedDocument` | 30 | 模型/解析抽出的统一文档结构(发票/小票/合同等)。金额字段都是数值或 None。 |
+| class | `ValidationResult` | 51 |  |
+| function | `_close `(private)`` | 58 |  |
+| function | `_num `(private)`` | 62 |  |
+| function | `line_amount` | 71 | 该行的权威金额: 有 amount 用 amount; 否则 quantity×unit_price; 都缺 → None。 |
+| function | `validate_document` | 82 | **代码做算术**校验抽取结果: ① 每行 quantity×unit_price ?= amount ② 各行金额之和 ?= total。 |
+| class | `ReconItem` | 135 | 一行某字段的对账结果(供 req1 审阅弹窗: 左=系统值 / 中=AI提议值 / 右=勾选)。 |
+| function | `recon_status` | 155 | 汇总一组 ReconItem 的总体状态: 有 mismatch→mismatch; 有 warn/missing→warn; 否则 ok。 |
 
 ### `costflow/services/doc_intelligence/vision_eye.py`
 
@@ -4966,19 +4966,19 @@ _R1 流程身份迁移(重导取数正确性·缺口A·owner D7) —— 无单�
 
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
-| class | `IdentityMatch` | 45 | 一对"旧流程 → 新流程"的身份配对(及把握度)。``*_rid`` 为 cell_state/split_rows 用的 record_id。 |
-| class | `IdentityPlan` | 56 | 对齐结果: ``migrations`` 高把握自动迁移; ``reviews`` 中等把握转人工复核。 |
-| function | `_is_fp_key `(private)`` | 63 |  |
-| function | `_t `(private)`` | 67 | 文本规范化(复用认重口径: trim/折叠空白/casefold)。 |
-| function | `_field_eq `(private)`` | 72 | 两侧规范化后**均非空且相等**才算匹配。 |
-| function | `_amount_exact `(private)`` | 82 | 金额是否**精确相等**(规范化数值; 非数则文本精确且非空)。 |
-| function | `similarity` | 98 | 旧流程 ``v`` 与新流程 ``a`` 的相似度 [0,1]。 |
-| function | `_bucket `(private)`` | 124 | 弱指纹分桶 = 收款方(避免 O(n²); 不同收款方本就不该自动配, 分到不同桶天然不互比)。 |
-| function | `align_identities` | 129 | 把"消失的旧指纹键流程 ↔ 新出现的指纹键流程"按相似度双向唯一配对。 |
-| function | `record_ids_with_user_data` | 206 | 有**用户手改**的 record_id 集合 = ``cell_state`` ∪ ``split_rows`` 的 is_user_modified=1。 |
-| function | `_rewrite_prefix `(private)`` | 225 | ``{old_rid}-…`` 形式的 row_id/parent_row_id 前缀改写成 ``{new_rid}-…``; 不符前缀则原样返回。 |
-| function | `_migrate_one `(private)`` | 231 | 把单对(旧→新)的用户手改在已开事务的 ``conn`` 上原地改键。调用方负责事务/回滚。 |
-| function | `migrate_identities` | 281 | 执行 ``plan.migrations`` 全部高把握配对的手改迁移。返回成功迁移的对数。 |
+| class | `IdentityMatch` | 46 | 一对"旧流程 → 新流程"的身份配对(及把握度)。``*_rid`` 为 cell_state/split_rows 用的 record_id。 |
+| class | `IdentityPlan` | 57 | 对齐结果: ``migrations`` 高把握自动迁移; ``reviews`` 中等把握转人工复核。 |
+| function | `_is_fp_key `(private)`` | 64 |  |
+| function | `_t `(private)`` | 68 | 文本规范化(复用认重口径: trim/折叠空白/casefold)。 |
+| function | `_field_eq `(private)`` | 73 | 两侧规范化后**均非空且相等**才算匹配。 |
+| function | `_amount_exact `(private)`` | 83 | 金额是否**精确相等**(规范化数值; 非数则文本精确且非空)。 |
+| function | `similarity` | 99 | 旧流程 ``v`` 与新流程 ``a`` 的相似度 [0,1]。 |
+| function | `_bucket `(private)`` | 125 | 弱指纹分桶 = 收款方(避免 O(n²); 不同收款方本就不该自动配, 分到不同桶天然不互比)。 |
+| function | `align_identities` | 130 | 把"消失的旧指纹键流程 ↔ 新出现的指纹键流程"按相似度双向唯一配对。 |
+| function | `record_ids_with_user_data` | 207 | 有**用户手改**的 record_id 集合 = ``cell_state`` ∪ ``split_rows`` 的 is_user_modified=1。 |
+| function | `_rewrite_prefix `(private)`` | 226 | ``{old_rid}-…`` 形式的 row_id/parent_row_id 前缀改写成 ``{new_rid}-…``; 不符前缀则原样返回。 |
+| function | `_migrate_one `(private)`` | 232 | 把单对(旧→新)的用户手改在已开事务的 ``conn`` 上原地改键。调用方负责事务/回滚。 |
+| function | `migrate_identities` | 282 | 执行 ``plan.migrations`` 全部高把握配对的手改迁移。返回成功迁移的对数。 |
 
 ### `costflow/services/flow_row_profiles.py`
 
@@ -5273,30 +5273,30 @@ _主数据(标准项目 / 标准供应商)编辑的纯逻辑 + Excel 导入封�
 
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
-| function | `row_parent_id` | 23 | Return only the explicitly stored hidden parent UID for a project. |
-| class | `MasterSavePlan` | 40 |  |
-| class | `ProjectMasterRecord` | 46 |  |
-| method | `ProjectMasterRecord.from_row` | 54 |  |
-| class | `VendorMasterRecord` | 89 |  |
-| method | `VendorMasterRecord.from_row` | 96 |  |
-| class | `ProjectMasterEditRequest` | 109 |  |
-| class | `VendorMasterEditRequest` | 116 |  |
-| class | `MasterDataEditResult` | 123 |  |
-| class | `MasterDataEditError` | 132 | Base class for recoverable master-data edit failures. |
-| class | `MasterDataNotFoundError` | 136 | The target row no longer exists. |
-| class | `MasterDataUnsupportedEditError` | 140 | The controller asked for an unsupported master-data field edit. |
-| class | `MasterDataUserError` | 144 | A user-facing validation or workflow message. |
-| method | `MasterDataUserError.__init__ `(private)`` | 147 |  |
-| class | `MasterDataEditService` | 153 | Qt-free use-case service for project/vendor master-data edits. |
-| method | `MasterDataEditService.__init__ `(private)`` | 156 |  |
-| method | `MasterDataEditService.save_project_field` | 161 |  |
-| method | `MasterDataEditService.save_vendor_field` | 221 |  |
-| method | `MasterDataEditService._project_record `(private)`` | 324 |  |
-| method | `MasterDataEditService._vendor_number_exists `(private)`` | 336 |  |
-| function | `compute_master_save_plan` | 340 | Diff the edited table against what was loaded. |
-| function | `validate_rows` | 355 | Return human-readable problems blocking save: 空编号 / 重复编号 / **重复名称**。 |
-| function | `name_conflict` | 387 | 新名称是否与现有名称(集合)**完全相同**(strip 后精确匹配)。 |
-| function | `import_master_from_excel` | 405 | 读取一个含 Project / Vendor 工作表的 Excel 并导入主数据(合并/覆盖)。 |
+| function | `row_parent_id` | 24 | Return only the explicitly stored hidden parent UID for a project. |
+| class | `MasterSavePlan` | 41 |  |
+| class | `ProjectMasterRecord` | 47 |  |
+| method | `ProjectMasterRecord.from_row` | 55 |  |
+| class | `VendorMasterRecord` | 90 |  |
+| method | `VendorMasterRecord.from_row` | 97 |  |
+| class | `ProjectMasterEditRequest` | 110 |  |
+| class | `VendorMasterEditRequest` | 117 |  |
+| class | `MasterDataEditResult` | 124 |  |
+| class | `MasterDataEditError` | 133 | Base class for recoverable master-data edit failures. |
+| class | `MasterDataNotFoundError` | 137 | The target row no longer exists. |
+| class | `MasterDataUnsupportedEditError` | 141 | The controller asked for an unsupported master-data field edit. |
+| class | `MasterDataUserError` | 145 | A user-facing validation or workflow message. |
+| method | `MasterDataUserError.__init__ `(private)`` | 148 |  |
+| class | `MasterDataEditService` | 154 | Qt-free use-case service for project/vendor master-data edits. |
+| method | `MasterDataEditService.__init__ `(private)`` | 157 |  |
+| method | `MasterDataEditService.save_project_field` | 162 |  |
+| method | `MasterDataEditService.save_vendor_field` | 222 |  |
+| method | `MasterDataEditService._project_record `(private)`` | 325 |  |
+| method | `MasterDataEditService._vendor_number_exists `(private)`` | 337 |  |
+| function | `compute_master_save_plan` | 341 | Diff the edited table against what was loaded. |
+| function | `validate_rows` | 356 | Return human-readable problems blocking save: 空编号 / 重复编号 / **重复名称**。 |
+| function | `name_conflict` | 388 | 新名称是否与现有名称(集合)**完全相同**(strip 后精确匹配)。 |
+| function | `import_master_from_excel` | 406 | 读取一个含 Project / Vendor 工作表的 Excel 并导入主数据(合并/覆盖)。 |
 
 ### `costflow/services/mirror_write.py`
 
@@ -5304,21 +5304,21 @@ _同步重做 集中写入闸 (gated mirror upsert) —— 没变就不写、不
 
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
-| function | `content_hash` | 57 | 业务列 → 规范 JSON → sha256。与 stable JSON encoding 同源口径(排序键 + 紧凑分隔 + ``default=str``)。 |
-| function | `business_cols` | 150 | **代码派生**某镜像表的业务列(参与内容指纹的列)= 全部列 − 主键 − 非业务列(元数据/凭证/控制标志)。 |
-| function | `_norm_value `(private)`` | 163 | 单值规范化 —— 与 :func:`_val_eq` 的**同类型相等语义对齐**(row_hash(A)==row_hash(B) ⟺ 各列 _val_eq, 同类型时)。 |
-| function | `row_hash` | 182 | 对**业务列字典** ``values``(调用方已投影到业务列)算 sha256 内容指纹 —— 哈希统一方案的核心。 |
-| function | `_key_cols_for `(private)`` | 204 | 某镜像表主键列(business_cols 排除用)。惰性查 MIRROR_ENTITIES(免改 evaluate_upsert 签名/调用方)。 |
-| function | `_row_keys `(private)`` | 217 | sqlite Row / dict / None → 列名集合。 |
-| function | `_numeric_business_cols `(private)`` | 227 | 该表里**数值亲和**(INTEGER/REAL/NUMERIC)的列。写时入参常是字符串(如 amount='1500'), DB 按列亲和 |
-| function | `_coerce_num `(private)`` | 243 | 数值列的值归一: bool/int/float/数字文本 → float(与 DB 存储后读回同型); 非数字文本 → 原样 |
-| function | `_hash_row_cached `(private)`` | 258 | 用**预算好的** business_cols(``cols``)+ 数值列集(``nums``)对一行算权威指纹 —— 体检守卫批量循环走它, |
-| function | `content_hash_for_db_row` | 267 | 从一条 **DB 行**(含全列)按 business_cols 投影算**权威·可重算**内容指纹 —— 体检守卫/同步集合判/Realtime 用。 |
-| function | `_val_eq `(private)`` | 278 | 健壮相等(同 ``sync_engine._val_eq`` 口径, 防类型差误判)。 |
-| function | `is_noop` | 295 | 库里现有行 ``existing``(sqlite Row / dict / None)与即将写入的业务列结果 ``resulting`` 是否**逐列相同**。 |
-| function | `evaluate_upsert` | 317 | 读现有行, 判断这次 upsert 是否 no-op。返回 ``(可跳过?, 本次内容指纹)``。 |
-| function | `bulk_set_unchanged` | 352 | 整批替换闸(replace_projects/replace_vendors 用): 现有 **active** 行集合与传入集合是否**完全一致**。 |
-| function | `verify_content_hash` | 391 | H2 体检守卫: 逐镜像表逐行用 business_cols 投影重算 content_hash 与存的比, 不一致则(可选)修+计数+报警。 |
+| function | `content_hash` | 58 | 业务列 → 规范 JSON → sha256。与 stable JSON encoding 同源口径(排序键 + 紧凑分隔 + ``default=str``)。 |
+| function | `business_cols` | 151 | **代码派生**某镜像表的业务列(参与内容指纹的列)= 全部列 − 主键 − 非业务列(元数据/凭证/控制标志)。 |
+| function | `_norm_value `(private)`` | 164 | 单值规范化 —— 与 :func:`_val_eq` 的**同类型相等语义对齐**(row_hash(A)==row_hash(B) ⟺ 各列 _val_eq, 同类型时)。 |
+| function | `row_hash` | 183 | 对**业务列字典** ``values``(调用方已投影到业务列)算 sha256 内容指纹 —— 哈希统一方案的核心。 |
+| function | `_key_cols_for `(private)`` | 205 | 某镜像表主键列(business_cols 排除用)。惰性查 MIRROR_ENTITIES(免改 evaluate_upsert 签名/调用方)。 |
+| function | `_row_keys `(private)`` | 218 | sqlite Row / dict / None → 列名集合。 |
+| function | `_numeric_business_cols `(private)`` | 228 | 该表里**数值亲和**(INTEGER/REAL/NUMERIC)的列。写时入参常是字符串(如 amount='1500'), DB 按列亲和 |
+| function | `_coerce_num `(private)`` | 244 | 数值列的值归一: bool/int/float/数字文本 → float(与 DB 存储后读回同型); 非数字文本 → 原样 |
+| function | `_hash_row_cached `(private)`` | 259 | 用**预算好的** business_cols(``cols``)+ 数值列集(``nums``)对一行算权威指纹 —— 体检守卫批量循环走它, |
+| function | `content_hash_for_db_row` | 268 | 从一条 **DB 行**(含全列)按 business_cols 投影算**权威·可重算**内容指纹 —— 体检守卫/同步集合判/Realtime 用。 |
+| function | `_val_eq `(private)`` | 279 | 健壮相等(同 ``sync_engine._val_eq`` 口径, 防类型差误判)。 |
+| function | `is_noop` | 296 | 库里现有行 ``existing``(sqlite Row / dict / None)与即将写入的业务列结果 ``resulting`` 是否**逐列相同**。 |
+| function | `evaluate_upsert` | 318 | 读现有行, 判断这次 upsert 是否 no-op。返回 ``(可跳过?, 本次内容指纹)``。 |
+| function | `bulk_set_unchanged` | 353 | 整批替换闸(replace_projects/replace_vendors 用): 现有 **active** 行集合与传入集合是否**完全一致**。 |
+| function | `verify_content_hash` | 392 | H2 体检守卫: 逐镜像表逐行用 business_cols 投影重算 content_hash 与存的比, 不一致则(可选)修+计数+报警。 |
 
 ### `costflow/services/off_process_cost.py`
 
@@ -5401,8 +5401,8 @@ _PDF 栅格化 —— 从已删的 doc_intelligence/ocr.py 抢救出的纯 pymup
 
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
-| function | `pymupdf_available` | 15 |  |
-| function | `rasterize_pdf` | 24 | 把(扫描)PDF 各页渲成临时 PNG 路径列表(pymupdf)。缺库/失败 → []。 |
+| function | `pymupdf_available` | 14 |  |
+| function | `rasterize_pdf` | 23 | 把(扫描)PDF 各页渲成临时 PNG 路径列表(pymupdf)。缺库/失败 → []。 |
 
 ### `costflow/services/pending_edit.py`
 
@@ -5562,11 +5562,11 @@ _项目面积导入(owner #2 / M8): 解析「竖排」面积表 → 按 Project 
 
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
-| function | `_norm `(private)`` | 52 |  |
-| function | `detect_area_columns` | 56 | 表头行 → ``{name/value/project: 列号}``(子串匹配, 每项取最先命中)。 |
-| function | `field_and_mode` | 69 | 属性名 → (字段, 模式)。无对应=("", "")。前缀匹配, 避免「Total Building Area」「Lot |
-| function | `_to_float `(private)`` | 79 | 从单元格提取首个数字: "9615 SF"→9615 / "1,234.5"→1234.5 / "No Garage"→None。 |
-| function | `parse_area_rows` | 94 | 竖排面积表 → ``{Project名: {字段: 值}}``。面积字段跨 Unit/Lot 求和、文本属性取非空值, |
+| function | `_norm `(private)`` | 51 |  |
+| function | `detect_area_columns` | 55 | 表头行 → ``{name/value/project: 列号}``(子串匹配, 每项取最先命中)。 |
+| function | `field_and_mode` | 68 | 属性名 → (字段, 模式)。无对应=("", "")。前缀匹配, 避免「Total Building Area」「Lot |
+| function | `_to_float `(private)`` | 78 | 从单元格提取首个数字: "9615 SF"→9615 / "1,234.5"→1234.5 / "No Garage"→None。 |
+| function | `parse_area_rows` | 93 | 竖排面积表 → ``{Project名: {字段: 值}}``。面积字段跨 Unit/Lot 求和、文本属性取非空值, |
 
 ### `costflow/services/project_block_cache.py`
 
@@ -5846,20 +5846,20 @@ _按项目数据恢复(救命功能·owner 第1问·计划 §5/§5.5)—— **�
 
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
-| class | `RestoreSnapshot` | 55 | 一个可恢复时间点(本地快照)。 |
-| class | `RestoreChange` | 64 | 预览里的一条"将发生的改动"。``kind`` ∈ {change, revive, soft_delete}。 |
-| function | `list_snapshots` | 73 | 枚举 ``cache_dir`` 下的快照, 按时间**从新到旧**排序(供"选时间点")。目录不存在 → 空。 |
-| function | `open_snapshot_db` | 98 | 从快照 zip 解出 ``costflow.db`` 到临时文件, **只读**打开(不经迁移, 不动快照)。 |
-| function | `close_snapshot_db` | 111 | 关连接 + 清临时文件(尽力, 不抛)。 |
-| function | `_columns `(private)`` | 124 |  |
-| function | `_business_cols `(private)`` | 131 | 该表业务列(同 mirror_write.business_cols 口径: 全列 − 主键 − 非业务列)—— 用 raw sqlite 算, 免迁移包装。 |
-| function | `_row_key `(private)`` | 137 |  |
-| function | `_scoped_rows `(private)`` | 141 | 某表里**属于该项目**的行(键 → 行)。三种归属判定(实测 schema 2026-06-26): |
-| function | `_is_active `(private)`` | 173 |  |
-| function | `_updated_at `(private)`` | 180 |  |
-| function | `key_cols_for` | 187 | 该表主键列(恢复写回定位行用)。``cell_state`` 等非 MIRROR_ENTITIES 表查 ``_EXTRA_TABLES``; 余查注册表。 |
-| function | `_mirror_tables `(private)`` | 197 | (表名, 主键列) 列表 —— 取自 sync_engine.MIRROR_ENTITIES。取不到 → 空。 |
-| function | `preview_project_restore` | 207 | **只读**预览: 把该项目从当前库恢复到快照时间点, 会发生哪些改动。 |
+| class | `RestoreSnapshot` | 56 | 一个可恢复时间点(本地快照)。 |
+| class | `RestoreChange` | 65 | 预览里的一条"将发生的改动"。``kind`` ∈ {change, revive, soft_delete}。 |
+| function | `list_snapshots` | 74 | 枚举 ``cache_dir`` 下的快照, 按时间**从新到旧**排序(供"选时间点")。目录不存在 → 空。 |
+| function | `open_snapshot_db` | 99 | 从快照 zip 解出 ``costflow.db`` 到临时文件, **只读**打开(不经迁移, 不动快照)。 |
+| function | `close_snapshot_db` | 112 | 关连接 + 清临时文件(尽力, 不抛)。 |
+| function | `_columns `(private)`` | 125 |  |
+| function | `_business_cols `(private)`` | 132 | 该表业务列(同 mirror_write.business_cols 口径: 全列 − 主键 − 非业务列)—— 用 raw sqlite 算, 免迁移包装。 |
+| function | `_row_key `(private)`` | 138 |  |
+| function | `_scoped_rows `(private)`` | 142 | 某表里**属于该项目**的行(键 → 行)。三种归属判定(实测 schema 2026-06-26): |
+| function | `_is_active `(private)`` | 174 |  |
+| function | `_updated_at `(private)`` | 181 |  |
+| function | `key_cols_for` | 188 | 该表主键列(恢复写回定位行用)。``cell_state`` 等非 MIRROR_ENTITIES 表查 ``_EXTRA_TABLES``; 余查注册表。 |
+| function | `_mirror_tables `(private)`` | 198 | (表名, 主键列) 列表 —— 取自 sync_engine.MIRROR_ENTITIES。取不到 → 空。 |
+| function | `preview_project_restore` | 208 | **只读**预览: 把该项目从当前库恢复到快照时间点, 会发生哪些改动。 |
 
 ### `costflow/services/project_restore_apply.py`
 
@@ -5867,22 +5867,22 @@ _按项目数据恢复(救命功能·owner 第1问·计划 §5/§5.5)—— **�
 
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
-| class | `RestoreApplyResult` | 43 | 一次写回的结果计数(供 UI 汇报 + 测试断言)。 |
-| class | `_TableCtx `(private)`` | 58 | 某镜像表一次性预算的写回上下文(免逐行重算 schema)。 |
-| function | `_columns `(private)`` | 73 |  |
-| function | `_parse_default `(private)`` | 80 | PRAGMA table_info 的 dflt_value(SQL 字面量文本)→ Python 值。NULL/空→None;'x'→x;数字→数。 |
-| function | `_column_defaults `(private)`` | 99 |  |
-| function | `_attr_col `(private)`` | 109 | 该表的项目归属列。多数表 project_id; split_rows 经 recognized_project_id; 都没有 → None(判不定)。 |
-| function | `_row_get `(private)`` | 118 | sqlite Row / dict → 取列值(缺列返 None)。 |
-| function | `_mirror_tables `(private)`` | 127 | 镜像表名 → 主键列。取自 sync_engine.MIRROR_ENTITIES(Lane B 全集)。取不到 → 空。 |
-| function | `_key_where `(private)`` | 137 |  |
-| function | `_fetch_by_key `(private)`` | 141 |  |
-| function | `_resulting_business `(private)`` | 153 | 写回后该行的业务列字典(供 content_hash 重算, 与落库后实际行口径一致)。 |
-| function | `_scope_ok `(private)`` | 181 | 归属核验: 行归属==所选项目才放行。判不定归属(无归属列)=保守跳过。不放行则计 skipped_scope。 |
-| function | `_meta_set `(private)`` | 189 | UPDATE 的元数据 SET 片段(按列存在动态拼装, 防写不存在的 deleted_at/content_hash)。 |
-| function | `_restore_one `(private)`` | 206 | 写回一条改动。**必须在已开的事务 conn 内调用**(本函数不自开事务)。 |
-| function | `_build_ctx `(private)`` | 313 |  |
-| function | `apply_restore` | 333 | 把 ``changes``(:func:`project_restore.preview_project_restore` 产出、调用方已按决策①过滤掉 contested) |
+| class | `RestoreApplyResult` | 44 | 一次写回的结果计数(供 UI 汇报 + 测试断言)。 |
+| class | `_TableCtx `(private)`` | 59 | 某镜像表一次性预算的写回上下文(免逐行重算 schema)。 |
+| function | `_columns `(private)`` | 74 |  |
+| function | `_parse_default `(private)`` | 81 | PRAGMA table_info 的 dflt_value(SQL 字面量文本)→ Python 值。NULL/空→None;'x'→x;数字→数。 |
+| function | `_column_defaults `(private)`` | 100 |  |
+| function | `_attr_col `(private)`` | 110 | 该表的项目归属列。多数表 project_id; split_rows 经 recognized_project_id; 都没有 → None(判不定)。 |
+| function | `_row_get `(private)`` | 119 | sqlite Row / dict → 取列值(缺列返 None)。 |
+| function | `_mirror_tables `(private)`` | 128 | 镜像表名 → 主键列。取自 sync_engine.MIRROR_ENTITIES(Lane B 全集)。取不到 → 空。 |
+| function | `_key_where `(private)`` | 138 |  |
+| function | `_fetch_by_key `(private)`` | 142 |  |
+| function | `_resulting_business `(private)`` | 154 | 写回后该行的业务列字典(供 content_hash 重算, 与落库后实际行口径一致)。 |
+| function | `_scope_ok `(private)`` | 182 | 归属核验: 行归属==所选项目才放行。判不定归属(无归属列)=保守跳过。不放行则计 skipped_scope。 |
+| function | `_meta_set `(private)`` | 190 | UPDATE 的元数据 SET 片段(按列存在动态拼装, 防写不存在的 deleted_at/content_hash)。 |
+| function | `_restore_one `(private)`` | 207 | 写回一条改动。**必须在已开的事务 conn 内调用**(本函数不自开事务)。 |
+| function | `_build_ctx `(private)`` | 314 |  |
+| function | `apply_restore` | 334 | 把 ``changes``(:func:`project_restore.preview_project_restore` 产出、调用方已按决策①过滤掉 contested) |
 
 ### `costflow/services/project_views.py`
 
@@ -5890,94 +5890,94 @@ _Project-level presenters and edit services for the UI redesign.._
 
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
-| function | `_emit_perf `(private)`` | 84 |  |
-| class | `FormulaLineage` | 130 |  |
-| class | `PresentedRow` | 146 |  |
-| class | `PresentedView` | 154 |  |
-| method | `PresentedView.confirmed_rows` | 161 |  |
-| method | `PresentedView.unconfirmed_rows` | 165 |  |
-| class | `CostSummaryFilter` | 170 |  |
-| method | `CostSummaryFilter.empty` | 176 |  |
-| method | `CostSummaryFilter.matches` | 179 |  |
-| class | `LeafSplitAssignment` | 193 |  |
-| method | `LeafSplitAssignment.is_confirmed` | 205 |  |
-| class | `ProjectInfoPresenter` | 209 | Build the Project Info view from project master and project profile. |
-| method | `ProjectInfoPresenter.__init__ `(private)`` | 212 |  |
-| method | `ProjectInfoPresenter.build_view` | 216 |  |
-| class | `CostSummaryPresenter` | 242 | Read-only project cost summary presenter for Phase 4. |
-| method | `CostSummaryPresenter.__init__ `(private)`` | 245 |  |
-| method | `CostSummaryPresenter.build_view` | 256 | ``cached_only=True``: 只取已缓存结果, 缓存未命中返回 None(不在调用线程同步重建)。 |
-| method | `CostSummaryPresenter._timed_build_view_uncached `(private)`` | 290 |  |
-| method | `CostSummaryPresenter._build_view_uncached `(private)`` | 307 |  |
-| method | `CostSummaryPresenter._summary_row `(private)`` | 451 |  |
-| method | `CostSummaryPresenter._unconfirmed_row `(private)`` | 626 |  |
-| class | `ProjectProfileService` | 659 | Writable project profile API for Phase 5/6 editable fields. |
-| method | `ProjectProfileService.__init__ `(private)`` | 662 |  |
-| method | `ProjectProfileService.update_field` | 669 |  |
-| method | `ProjectProfileService.set_pending_cost_override` | 732 |  |
-| method | `ProjectProfileService.set_pending_cost_note` | 744 |  |
-| method | `ProjectProfileService._upsert_override `(private)`` | 754 |  |
-| class | `ColumnPreferenceService` | 871 | Persist show/hide preferences per user and view. |
-| method | `ColumnPreferenceService.__init__ `(private)`` | 874 |  |
-| method | `ColumnPreferenceService.set_hidden_columns` | 881 |  |
-| method | `ColumnPreferenceService.hidden_columns` | 888 |  |
-| method | `ColumnPreferenceService.view_preferences` | 891 |  |
-| method | `ColumnPreferenceService.set_view_preferences` | 911 |  |
-| method | `ColumnPreferenceService.header_channel` | 983 |  |
-| method | `ColumnPreferenceService.set_header_channel` | 994 |  |
-| method | `ColumnPreferenceService.clear_filters` | 1014 |  |
-| class | `CustomColumnService` | 1018 | View-scoped custom column definitions. |
-| method | `CustomColumnService.__init__ `(private)`` | 1021 |  |
-| method | `CustomColumnService._enqueue_custom_column `(private)`` | 1029 |  |
-| method | `CustomColumnService.add_column` | 1069 |  |
-| method | `CustomColumnService.soft_delete_column` | 1163 |  |
-| method | `CustomColumnService.list_columns` | 1206 |  |
-| class | `ProjectMappingService` | 1219 | Data-layer API for the source project token mapping editor. |
-| method | `ProjectMappingService.__init__ `(private)`` | 1222 |  |
-| method | `ProjectMappingService.add_token_to_project` | 1243 |  |
-| method | `ProjectMappingService.remove_token_from_project` | 1253 |  |
-| method | `ProjectMappingService.restore_automatic_recognition` | 1262 |  |
-| method | `ProjectMappingService._commit_authoritative_mapping `(private)`` | 1271 | Commit through the API, then require its canonical mapping snapshot. |
-| function | `fixed_columns_for_view` | 1346 |  |
-| function | `project_info_values` | 1354 |  |
-| function | `_effective_show_in_cost_summary `(private)`` | 1411 |  |
-| function | `_normalize_area_type `(private)`` | 1423 |  |
-| function | `_area_type_label `(private)`` | 1432 |  |
-| function | `_project_is_sub_row `(private)`` | 1439 | 项目是否为「子行」；展示标记与真实父 UID 均须来自显式元数据。 |
-| function | `_project_master_rows `(private)`` | 1457 | 标准项目表行。``non_sub_row_only=True`` → 只返回非子行(顶层、参与识别)项目 |
-| function | `_profile_by_project `(private)`` | 1478 |  |
-| function | `_budget_totals `(private)`` | 1491 | Return each project's detail-reconciled current workbook budget. |
-| function | `_budget_ids `(private)`` | 1550 |  |
-| function | `_signed_contract_totals `(private)`` | 1564 |  |
-| function | `_signed_contract_ids `(private)`` | 1579 |  |
-| function | `ui_analysis_overrides_by_project` | 1593 | Map project_id -> cost-summary cells stored in the legacy UI override settings. |
-| function | `_cost_overrides `(private)`` | 1623 |  |
-| function | `_pending_overrides_by_project `(private)`` | 1638 | Load every active L1/L2/L3 pending lock in one query. |
-| function | `_legacy_contract_row_ids `(private)`` | 1661 |  |
-| function | `_cost_summary_cache_key `(private)`` | 1665 |  |
-| function | `_leaf_split_assignments `(private)`` | 1679 |  |
-| class | `_BucketLeaf `(private)`` | 1730 | contract_incurred_amount 只读的轻量叶子(纯 DB 无引擎)。承诺口径(v18)按 recognized_cost_code |
-| method | `_BucketLeaf.__init__ `(private)`` | 1736 |  |
-| function | `_commitment_incurred_by_project `(private)`` | 1743 | 承诺口径「已发生」(每项目) —— P1 财务单一口径(#5/#7)。 |
-| function | `_budget_own_by_project_code `(private)`` | 1913 | 每(项目,科目码)的 own 预算 ``{pid: {code: own_budget}}`` —— 与科目视角逐码预算同口径 |
-| function | `_proj_level_three `(private)`` | 1960 | Return one project's pending and independent L1 overrun/surplus totals. |
-| function | `_row_str `(private)`` | 2033 | 读 sqlite Row / dict 的列, 列缺失或空 → 空串。 |
-| function | `_assign_leaf_split `(private)`` | 2041 |  |
-| function | `_unconfirmed_assignment `(private)`` | 2191 |  |
-| function | `_flow_rows_by_record_id `(private)`` | 2213 |  |
-| function | `_presenter_flow_rows `(private)`` | 2224 | Resolve presenter rows without ever falling back in Business-API mode. |
-| function | `_project_mappings `(private)`` | 2240 |  |
-| function | `_projects_by_name `(private)`` | 2253 |  |
-| function | `_flow_unconfirmed_without_split_rows `(private)`` | 2267 |  |
-| function | `_source_tokens_from_flow `(private)`` | 2307 |  |
-| function | `_project_info_lineage `(private)`` | 2325 |  |
-| function | `_metric_or_none `(private)`` | 2352 |  |
-| function | `_summary_field_with_ui_override `(private)`` | 2357 |  |
-| function | `_to_float `(private)`` | 2367 |  |
-| function | `_number_or_none `(private)`` | 2381 |  |
-| function | `_to_int `(private)`` | 2387 |  |
-| function | `_clean_token `(private)`` | 2394 |  |
-| function | `_stringify `(private)`` | 2398 |  |
+| function | `_emit_perf `(private)`` | 85 |  |
+| class | `FormulaLineage` | 131 |  |
+| class | `PresentedRow` | 147 |  |
+| class | `PresentedView` | 155 |  |
+| method | `PresentedView.confirmed_rows` | 162 |  |
+| method | `PresentedView.unconfirmed_rows` | 166 |  |
+| class | `CostSummaryFilter` | 171 |  |
+| method | `CostSummaryFilter.empty` | 177 |  |
+| method | `CostSummaryFilter.matches` | 180 |  |
+| class | `LeafSplitAssignment` | 194 |  |
+| method | `LeafSplitAssignment.is_confirmed` | 206 |  |
+| class | `ProjectInfoPresenter` | 210 | Build the Project Info view from project master and project profile. |
+| method | `ProjectInfoPresenter.__init__ `(private)`` | 213 |  |
+| method | `ProjectInfoPresenter.build_view` | 217 |  |
+| class | `CostSummaryPresenter` | 243 | Read-only project cost summary presenter for Phase 4. |
+| method | `CostSummaryPresenter.__init__ `(private)`` | 246 |  |
+| method | `CostSummaryPresenter.build_view` | 257 | ``cached_only=True``: 只取已缓存结果, 缓存未命中返回 None(不在调用线程同步重建)。 |
+| method | `CostSummaryPresenter._timed_build_view_uncached `(private)`` | 291 |  |
+| method | `CostSummaryPresenter._build_view_uncached `(private)`` | 308 |  |
+| method | `CostSummaryPresenter._summary_row `(private)`` | 452 |  |
+| method | `CostSummaryPresenter._unconfirmed_row `(private)`` | 627 |  |
+| class | `ProjectProfileService` | 660 | Writable project profile API for Phase 5/6 editable fields. |
+| method | `ProjectProfileService.__init__ `(private)`` | 663 |  |
+| method | `ProjectProfileService.update_field` | 670 |  |
+| method | `ProjectProfileService.set_pending_cost_override` | 733 |  |
+| method | `ProjectProfileService.set_pending_cost_note` | 745 |  |
+| method | `ProjectProfileService._upsert_override `(private)`` | 755 |  |
+| class | `ColumnPreferenceService` | 872 | Persist show/hide preferences per user and view. |
+| method | `ColumnPreferenceService.__init__ `(private)`` | 875 |  |
+| method | `ColumnPreferenceService.set_hidden_columns` | 882 |  |
+| method | `ColumnPreferenceService.hidden_columns` | 889 |  |
+| method | `ColumnPreferenceService.view_preferences` | 892 |  |
+| method | `ColumnPreferenceService.set_view_preferences` | 912 |  |
+| method | `ColumnPreferenceService.header_channel` | 984 |  |
+| method | `ColumnPreferenceService.set_header_channel` | 995 |  |
+| method | `ColumnPreferenceService.clear_filters` | 1015 |  |
+| class | `CustomColumnService` | 1019 | View-scoped custom column definitions. |
+| method | `CustomColumnService.__init__ `(private)`` | 1022 |  |
+| method | `CustomColumnService._enqueue_custom_column `(private)`` | 1030 |  |
+| method | `CustomColumnService.add_column` | 1070 |  |
+| method | `CustomColumnService.soft_delete_column` | 1164 |  |
+| method | `CustomColumnService.list_columns` | 1207 |  |
+| class | `ProjectMappingService` | 1220 | Data-layer API for the source project token mapping editor. |
+| method | `ProjectMappingService.__init__ `(private)`` | 1223 |  |
+| method | `ProjectMappingService.add_token_to_project` | 1244 |  |
+| method | `ProjectMappingService.remove_token_from_project` | 1254 |  |
+| method | `ProjectMappingService.restore_automatic_recognition` | 1263 |  |
+| method | `ProjectMappingService._commit_authoritative_mapping `(private)`` | 1272 | Commit through the API, then require its canonical mapping snapshot. |
+| function | `fixed_columns_for_view` | 1347 |  |
+| function | `project_info_values` | 1355 |  |
+| function | `_effective_show_in_cost_summary `(private)`` | 1412 |  |
+| function | `_normalize_area_type `(private)`` | 1424 |  |
+| function | `_area_type_label `(private)`` | 1433 |  |
+| function | `_project_is_sub_row `(private)`` | 1440 | 项目是否为「子行」；展示标记与真实父 UID 均须来自显式元数据。 |
+| function | `_project_master_rows `(private)`` | 1458 | 标准项目表行。``non_sub_row_only=True`` → 只返回非子行(顶层、参与识别)项目 |
+| function | `_profile_by_project `(private)`` | 1479 |  |
+| function | `_budget_totals `(private)`` | 1492 | Return each project's detail-reconciled current workbook budget. |
+| function | `_budget_ids `(private)`` | 1551 |  |
+| function | `_signed_contract_totals `(private)`` | 1565 |  |
+| function | `_signed_contract_ids `(private)`` | 1580 |  |
+| function | `ui_analysis_overrides_by_project` | 1594 | Map project_id -> cost-summary cells stored in the legacy UI override settings. |
+| function | `_cost_overrides `(private)`` | 1624 |  |
+| function | `_pending_overrides_by_project `(private)`` | 1639 | Load every active L1/L2/L3 pending lock in one query. |
+| function | `_legacy_contract_row_ids `(private)`` | 1662 |  |
+| function | `_cost_summary_cache_key `(private)`` | 1666 |  |
+| function | `_leaf_split_assignments `(private)`` | 1680 |  |
+| class | `_BucketLeaf `(private)`` | 1731 | contract_incurred_amount 只读的轻量叶子(纯 DB 无引擎)。承诺口径(v18)按 recognized_cost_code |
+| method | `_BucketLeaf.__init__ `(private)`` | 1737 |  |
+| function | `_commitment_incurred_by_project `(private)`` | 1744 | 承诺口径「已发生」(每项目) —— P1 财务单一口径(#5/#7)。 |
+| function | `_budget_own_by_project_code `(private)`` | 1914 | 每(项目,科目码)的 own 预算 ``{pid: {code: own_budget}}`` —— 与科目视角逐码预算同口径 |
+| function | `_proj_level_three `(private)`` | 1961 | Return one project's pending and independent L1 overrun/surplus totals. |
+| function | `_row_str `(private)`` | 2034 | 读 sqlite Row / dict 的列, 列缺失或空 → 空串。 |
+| function | `_assign_leaf_split `(private)`` | 2042 |  |
+| function | `_unconfirmed_assignment `(private)`` | 2192 |  |
+| function | `_flow_rows_by_record_id `(private)`` | 2214 |  |
+| function | `_presenter_flow_rows `(private)`` | 2225 | Resolve presenter rows without ever falling back in Business-API mode. |
+| function | `_project_mappings `(private)`` | 2241 |  |
+| function | `_projects_by_name `(private)`` | 2254 |  |
+| function | `_flow_unconfirmed_without_split_rows `(private)`` | 2268 |  |
+| function | `_source_tokens_from_flow `(private)`` | 2308 |  |
+| function | `_project_info_lineage `(private)`` | 2326 |  |
+| function | `_metric_or_none `(private)`` | 2353 |  |
+| function | `_summary_field_with_ui_override `(private)`` | 2358 |  |
+| function | `_to_float `(private)`` | 2368 |  |
+| function | `_number_or_none `(private)`` | 2382 |  |
+| function | `_to_int `(private)`` | 2388 |  |
+| function | `_clean_token `(private)`` | 2395 |  |
+| function | `_stringify `(private)`` | 2399 |  |
 
 ### `costflow/services/raw_file_import_client.py`
 
@@ -6056,13 +6056,13 @@ _R2 重导取数正确性·缺口B —— 源改 vs 用户手改 冲突分诊(ow
 
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
-| class | `ReimportConflict` | 43 | 一笔"源改 ∩ 用户改过"的冲突。``kind='fact'`` 强制复核; ``'interp'`` 手改胜出但告知。 |
-| function | `_norm `(private)`` | 51 | 金额按 _norm_amount 归一(6200==6200.0, 防假变); 其余文本 trim/折叠/casefold。 |
-| function | `_changed `(private)`` | 56 |  |
-| function | `diagnose_conflicts` | 65 | 对**两侧都在**(身份不变)且**用户改过**的流程, 检出事实/解释列的源值变化。 |
-| function | `_summarize `(private)`` | 91 |  |
-| function | `record_conflicts` | 97 | 把冲突写入 conflict_log(复用现成箱)。一个流程已有未处理冲突则跳过(去重)。返回新写条数。 |
-| function | `adopt_source` | 127 | R3「采用源值」(owner D6·重导冲突专用·最安全): 清除该流程在**变化字段**上的用户单格手改 |
+| class | `ReimportConflict` | 44 | 一笔"源改 ∩ 用户改过"的冲突。``kind='fact'`` 强制复核; ``'interp'`` 手改胜出但告知。 |
+| function | `_norm `(private)`` | 52 | 金额按 _norm_amount 归一(6200==6200.0, 防假变); 其余文本 trim/折叠/casefold。 |
+| function | `_changed `(private)`` | 57 |  |
+| function | `diagnose_conflicts` | 66 | 对**两侧都在**(身份不变)且**用户改过**的流程, 检出事实/解释列的源值变化。 |
+| function | `_summarize `(private)`` | 92 |  |
+| function | `record_conflicts` | 98 | 把冲突写入 conflict_log(复用现成箱)。一个流程已有未处理冲突则跳过(去重)。返回新写条数。 |
+| function | `adopt_source` | 128 | R3「采用源值」(owner D6·重导冲突专用·最安全): 清除该流程在**变化字段**上的用户单格手改 |
 
 ### `costflow/services/report_export.py`
 
@@ -6317,25 +6317,25 @@ _Scope filtering services for independent CostFlow windows.._
 
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
-| class | `Scope` | 25 |  |
-| method | `Scope.keys` | 30 |  |
-| function | `scoped_column_view_key` | 35 | Stable ColumnPreferenceService view_key for a scoped workbench mode. |
-| class | `ScopedWindowEntry` | 43 |  |
-| class | `ScopedViewService` | 48 | Applies cost_owner/project_type/project_id scopes to existing presenters. |
-| method | `ScopedViewService.__init__ `(private)`` | 51 |  |
-| method | `ScopedViewService.open_scope` | 62 |  |
-| method | `ScopedViewService.project_ids_for_scope` | 65 |  |
-| method | `ScopedViewService._project_ids_from_profile `(private)`` | 76 |  |
-| method | `ScopedViewService._project_ids_from_cost_summary `(private)`` | 100 |  |
-| method | `ScopedViewService.cost_summary` | 108 |  |
-| method | `ScopedViewService.filter_analysis_view` | 119 |  |
-| method | `ScopedViewService.analysis_view` | 130 |  |
-| method | `ScopedViewService.labor_entries` | 134 |  |
-| method | `ScopedViewService.contract_ledger` | 149 |  |
-| method | `ScopedViewService.can_edit_scope` | 164 |  |
-| method | `ScopedViewService._cost_summary_filter `(private)`` | 182 |  |
-| function | `_project_ids_from_ui_overrides `(private)`` | 193 | Match legacy grid override cells when profile scope columns are blank. |
-| function | `_filter_analysis_row `(private)`` | 211 |  |
+| class | `Scope` | 26 |  |
+| method | `Scope.keys` | 31 |  |
+| function | `scoped_column_view_key` | 36 | Stable ColumnPreferenceService view_key for a scoped workbench mode. |
+| class | `ScopedWindowEntry` | 44 |  |
+| class | `ScopedViewService` | 49 | Applies cost_owner/project_type/project_id scopes to existing presenters. |
+| method | `ScopedViewService.__init__ `(private)`` | 52 |  |
+| method | `ScopedViewService.open_scope` | 63 |  |
+| method | `ScopedViewService.project_ids_for_scope` | 66 |  |
+| method | `ScopedViewService._project_ids_from_profile `(private)`` | 77 |  |
+| method | `ScopedViewService._project_ids_from_cost_summary `(private)`` | 101 |  |
+| method | `ScopedViewService.cost_summary` | 109 |  |
+| method | `ScopedViewService.filter_analysis_view` | 120 |  |
+| method | `ScopedViewService.analysis_view` | 131 |  |
+| method | `ScopedViewService.labor_entries` | 135 |  |
+| method | `ScopedViewService.contract_ledger` | 150 |  |
+| method | `ScopedViewService.can_edit_scope` | 165 |  |
+| method | `ScopedViewService._cost_summary_filter `(private)`` | 183 |  |
+| function | `_project_ids_from_ui_overrides `(private)`` | 194 | Match legacy grid override cells when profile scope columns are blank. |
+| function | `_filter_analysis_row `(private)`` | 212 |  |
 
 ### `costflow/services/session.py`
 
@@ -6454,10 +6454,10 @@ _Describe committed import receipts without claiming publication or repaint.._
 
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
-| function | `compute_row_hash` | 13 | Stable hash for read-only reconciliation of source-like row payloads. |
-| function | `collection_hash` | 21 | Stable hash for comparing already-built fingerprint maps. |
-| function | `sha256_bytes` | 29 |  |
-| function | `sanitize_log_message` | 33 |  |
+| function | `compute_row_hash` | 14 | Stable hash for read-only reconciliation of source-like row payloads. |
+| function | `collection_hash` | 22 | Stable hash for comparing already-built fingerprint maps. |
+| function | `sha256_bytes` | 30 |  |
+| function | `sanitize_log_message` | 34 |  |
 
 ### `costflow/services/split_cache.py`
 
@@ -6608,39 +6608,39 @@ _已退休的本地同步引擎，仅保留给迁移、回滚和历史测试。.
 
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
-| function | `_to_float `(private)`` | 62 | 把镜像表里以字符串存的 ``updated_at`` (``str(time.time())``) 安全解析成数值供 LWW 比较。 |
-| class | `_Mirror `(private)`` | 71 | 一类业务实体 → 云端镜像表 的同步描述。 |
-| class | `SyncEngine` | 141 | 抽干 `sync_queue` 并推到云端镜像表 + 顺带推 cell_state 水位线。 |
-| method | `SyncEngine.__init__ `(private)`` | 144 |  |
-| method | `SyncEngine._mirror_entities `(private)`` | 152 | Return active mirror entities for this client, including gray-gated lanes. |
-| method | `SyncEngine.push` | 158 | 把待同步队列抽干推到云端, 再推一次 cell_state 水位线。返回一份计数小结。 |
-| method | `SyncEngine._canonical_row `(private)`` | 284 | 按队列 payload 里的主键值, 从本地镜像表重读完整当前行(用于 upsert 体)。 |
-| method | `SyncEngine._val_eq `(private)`` | 315 | OCC 内容比较的健壮相等。两边皆 None 相等; 仅一边 None 不等。 |
-| method | `SyncEngine._split_content_differs `(private)`` | 346 | 本地手改拆分行(sqlite Row)与远端(dict)的**内容**是否不同(任一内容列不等即真)。 |
-| method | `SyncEngine._cell_state_content_differs `(private)`` | 370 | 本地手改单元格(sqlite Row)与远端(dict)的**内容**是否不同(value/is_deleted 任一不等即真)。 |
-| method | `SyncEngine._mirror_content_differs `(private)`` | 394 | Whether local cached content differs from the cloud row, ignoring sync metadata. |
-| method | `SyncEngine._row_to_plain_dict `(private)`` | 425 |  |
-| method | `SyncEngine._conflict_actor `(private)`` | 428 |  |
-| method | `SyncEngine._handle_occ_reject `(private)`` | 441 | 服务器 OCC 拒了陈旧写 → 云端权威 + 本地草稿留底。 |
-| method | `SyncEngine.pull` | 508 | 拉取云端镜像表并按云端权威显示/冲突草稿策略应用本地, 再拉一次 cell_state。 |
-| method | `SyncEngine.sync` | 657 | 一键双向: **先 push 后 pull**(先把本地改动推上去, 再拉别人的下来, 减少无谓冲突)。 |
-| method | `SyncEngine._tick_wrote `(private)`` | 676 | 这轮 sync 是否对本地/云端真写了行(决定要不要回收 WAL)。空转(全 0)→ False。 |
-| method | `SyncEngine._where `(private)`` | 705 |  |
-| method | `SyncEngine._local_row_dict `(private)`` | 708 |  |
-| method | `SyncEngine._record_cloud_authority_conflict `(private)`` | 717 |  |
-| method | `SyncEngine._table_has_revision `(private)`` | 768 | 该镜像表的 ``revision`` 列是否可作 pull 比较的**权威主序**(A3: revision OCC vs 纯墙钟)。 |
-| method | `SyncEngine._apply_remote `(private)`` | 788 | 把一条远端行应用到本地镜像表; 远端覆盖本地草稿时先记冲突。 |
-| method | `SyncEngine._write_remote `(private)`` | 935 | 整行替换式落地远端行: 先按主键删本地行再插完整远端行(PK 无关, 兼容 org+key / id 两种主键)。 |
-| method | `SyncEngine.converge_if_needed` | 962 | 开机/登录后**自动与云端对齐**: 先轻量对账(各表行数), 有不一致才跑一次安全补齐, 都一致则只做 |
-| method | `SyncEngine._pending_keys `(private)`` | 998 | 该 entity_type 当前仍 ``pending`` 的 entity_key 集合(= 本地脏未推的键, 用于冲突提醒)。 |
-| method | `SyncEngine._idle_precheck_says_no_changes `(private)`` | 1006 | P1 空转预检: 服务器是否**确认**「无任何镜像表有 ``updated_at > 本表水位线`` 的行」(可跳过 27 |
-| method | `SyncEngine._log_watermark_held_back `(private)`` | 1022 | #6: 某表 pull 水位线因 apply 失败 held-back 时写一条**持久**警告日志(打包版可查)。 |
-| method | `SyncEngine._pull_watermark `(private)`` | 1046 |  |
-| method | `SyncEngine._set_pull_watermark `(private)`` | 1050 |  |
-| method | `SyncEngine.reset_all_pull_watermarks` | 1063 | 把所有镜像表的拉取水位线清零 → 下次 pull 全量重取(对账补齐用)。 |
-| method | `SyncEngine.enqueue_missing_local_rows` | 1068 | 把「云端没有」的本地镜像行入队上推(安全补缺: 纯新增, 不碰两边都有的行)。返回入队条数。 |
-| method | `SyncEngine.reconcile_and_converge` | 1104 | 数据对账「一键全量补齐」: 安全双向补缺口(拉下云端独有 + 上推本地独有), 不覆盖两边都有的行。 |
-| method | `SyncEngine._enqueue_demoted_cloud_manual_split_rows `(private)`` | 1161 | ★Bug5 收口(owner 2026-06-26): 修「手改→自动(或删)的转变没传到云端」造成的云端过期手改孤儿。 |
+| function | `_to_float `(private)`` | 63 | 把镜像表里以字符串存的 ``updated_at`` (``str(time.time())``) 安全解析成数值供 LWW 比较。 |
+| class | `_Mirror `(private)`` | 72 | 一类业务实体 → 云端镜像表 的同步描述。 |
+| class | `SyncEngine` | 142 | 抽干 `sync_queue` 并推到云端镜像表 + 顺带推 cell_state 水位线。 |
+| method | `SyncEngine.__init__ `(private)`` | 145 |  |
+| method | `SyncEngine._mirror_entities `(private)`` | 153 | Return active mirror entities for this client, including gray-gated lanes. |
+| method | `SyncEngine.push` | 159 | 把待同步队列抽干推到云端, 再推一次 cell_state 水位线。返回一份计数小结。 |
+| method | `SyncEngine._canonical_row `(private)`` | 285 | 按队列 payload 里的主键值, 从本地镜像表重读完整当前行(用于 upsert 体)。 |
+| method | `SyncEngine._val_eq `(private)`` | 316 | OCC 内容比较的健壮相等。两边皆 None 相等; 仅一边 None 不等。 |
+| method | `SyncEngine._split_content_differs `(private)`` | 347 | 本地手改拆分行(sqlite Row)与远端(dict)的**内容**是否不同(任一内容列不等即真)。 |
+| method | `SyncEngine._cell_state_content_differs `(private)`` | 371 | 本地手改单元格(sqlite Row)与远端(dict)的**内容**是否不同(value/is_deleted 任一不等即真)。 |
+| method | `SyncEngine._mirror_content_differs `(private)`` | 395 | Whether local cached content differs from the cloud row, ignoring sync metadata. |
+| method | `SyncEngine._row_to_plain_dict `(private)`` | 426 |  |
+| method | `SyncEngine._conflict_actor `(private)`` | 429 |  |
+| method | `SyncEngine._handle_occ_reject `(private)`` | 442 | 服务器 OCC 拒了陈旧写 → 云端权威 + 本地草稿留底。 |
+| method | `SyncEngine.pull` | 509 | 拉取云端镜像表并按云端权威显示/冲突草稿策略应用本地, 再拉一次 cell_state。 |
+| method | `SyncEngine.sync` | 658 | 一键双向: **先 push 后 pull**(先把本地改动推上去, 再拉别人的下来, 减少无谓冲突)。 |
+| method | `SyncEngine._tick_wrote `(private)`` | 677 | 这轮 sync 是否对本地/云端真写了行(决定要不要回收 WAL)。空转(全 0)→ False。 |
+| method | `SyncEngine._where `(private)`` | 706 |  |
+| method | `SyncEngine._local_row_dict `(private)`` | 709 |  |
+| method | `SyncEngine._record_cloud_authority_conflict `(private)`` | 718 |  |
+| method | `SyncEngine._table_has_revision `(private)`` | 769 | 该镜像表的 ``revision`` 列是否可作 pull 比较的**权威主序**(A3: revision OCC vs 纯墙钟)。 |
+| method | `SyncEngine._apply_remote `(private)`` | 789 | 把一条远端行应用到本地镜像表; 远端覆盖本地草稿时先记冲突。 |
+| method | `SyncEngine._write_remote `(private)`` | 936 | 整行替换式落地远端行: 先按主键删本地行再插完整远端行(PK 无关, 兼容 org+key / id 两种主键)。 |
+| method | `SyncEngine.converge_if_needed` | 963 | 开机/登录后**自动与云端对齐**: 先轻量对账(各表行数), 有不一致才跑一次安全补齐, 都一致则只做 |
+| method | `SyncEngine._pending_keys `(private)`` | 999 | 该 entity_type 当前仍 ``pending`` 的 entity_key 集合(= 本地脏未推的键, 用于冲突提醒)。 |
+| method | `SyncEngine._idle_precheck_says_no_changes `(private)`` | 1007 | P1 空转预检: 服务器是否**确认**「无任何镜像表有 ``updated_at > 本表水位线`` 的行」(可跳过 27 |
+| method | `SyncEngine._log_watermark_held_back `(private)`` | 1023 | #6: 某表 pull 水位线因 apply 失败 held-back 时写一条**持久**警告日志(打包版可查)。 |
+| method | `SyncEngine._pull_watermark `(private)`` | 1047 |  |
+| method | `SyncEngine._set_pull_watermark `(private)`` | 1051 |  |
+| method | `SyncEngine.reset_all_pull_watermarks` | 1064 | 把所有镜像表的拉取水位线清零 → 下次 pull 全量重取(对账补齐用)。 |
+| method | `SyncEngine.enqueue_missing_local_rows` | 1069 | 把「云端没有」的本地镜像行入队上推(安全补缺: 纯新增, 不碰两边都有的行)。返回入队条数。 |
+| method | `SyncEngine.reconcile_and_converge` | 1105 | 数据对账「一键全量补齐」: 安全双向补缺口(拉下云端独有 + 上推本地独有), 不覆盖两边都有的行。 |
+| method | `SyncEngine._enqueue_demoted_cloud_manual_split_rows `(private)`` | 1162 | ★Bug5 收口(owner 2026-06-26): 修「手改→自动(或删)的转变没传到云端」造成的云端过期手改孤儿。 |
 
 ### `costflow/services/time_format.py`
 
@@ -7393,37 +7393,37 @@ _Combo filter widget — fixes item 21 bugs.._
 
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
-| class | `ComboCondition` | 50 |  |
-| method | `ComboCondition.is_empty` | 58 |  |
-| class | `KeyedCheckCombo` | 74 | Like the legacy CheckableComboBox but stores (key, label) tuples |
-| method | `KeyedCheckCombo.__init__ `(private)`` | 79 |  |
-| method | `KeyedCheckCombo.set_items` | 101 |  |
-| method | `KeyedCheckCombo.retranslate_ui` | 111 |  |
-| method | `KeyedCheckCombo._on_pressed `(private)`` | 120 |  |
-| method | `KeyedCheckCombo.hidePopup` | 131 |  |
-| method | `KeyedCheckCombo._refresh_display `(private)`` | 137 |  |
-| method | `KeyedCheckCombo.checked_keys` | 146 |  |
-| method | `KeyedCheckCombo.set_checked_keys` | 157 |  |
-| class | `_ConditionRow `(private)`` | 169 |  |
-| method | `_ConditionRow.__init__ `(private)`` | 173 |  |
-| method | `_ConditionRow.retranslate_ui` | 263 |  |
-| method | `_ConditionRow._emit_changed `(private)`` | 276 |  |
-| method | `_ConditionRow._on_date_enabled_changed `(private)`` | 279 |  |
-| method | `_ConditionRow.to_condition` | 283 |  |
-| method | `_ConditionRow.restore` | 302 |  |
-| class | `ComboFilterPanel` | 320 |  |
-| method | `ComboFilterPanel.__init__ `(private)`` | 323 |  |
-| method | `ComboFilterPanel.retranslate_ui` | 380 |  |
-| method | `ComboFilterPanel.add_row` | 396 |  |
-| method | `ComboFilterPanel.remove_row` | 404 |  |
-| method | `ComboFilterPanel.clear` | 410 |  |
-| method | `ComboFilterPanel.conditions` | 417 |  |
-| method | `ComboFilterPanel.logic` | 425 |  |
-| method | `ComboFilterPanel.applied_conditions` | 428 |  |
-| method | `ComboFilterPanel.applied_logic` | 433 |  |
-| method | `ComboFilterPanel.apply` | 436 |  |
-| method | `ComboFilterPanel._on_logic_toggled `(private)`` | 441 |  |
-| method | `ComboFilterPanel.apply_default_conditions` | 448 | Replace the current rows with the supplied default conditions. |
+| class | `ComboCondition` | 49 |  |
+| method | `ComboCondition.is_empty` | 57 |  |
+| class | `KeyedCheckCombo` | 73 | Like the legacy CheckableComboBox but stores (key, label) tuples |
+| method | `KeyedCheckCombo.__init__ `(private)`` | 78 |  |
+| method | `KeyedCheckCombo.set_items` | 100 |  |
+| method | `KeyedCheckCombo.retranslate_ui` | 110 |  |
+| method | `KeyedCheckCombo._on_pressed `(private)`` | 119 |  |
+| method | `KeyedCheckCombo.hidePopup` | 130 |  |
+| method | `KeyedCheckCombo._refresh_display `(private)`` | 136 |  |
+| method | `KeyedCheckCombo.checked_keys` | 145 |  |
+| method | `KeyedCheckCombo.set_checked_keys` | 156 |  |
+| class | `_ConditionRow `(private)`` | 168 |  |
+| method | `_ConditionRow.__init__ `(private)`` | 172 |  |
+| method | `_ConditionRow.retranslate_ui` | 262 |  |
+| method | `_ConditionRow._emit_changed `(private)`` | 275 |  |
+| method | `_ConditionRow._on_date_enabled_changed `(private)`` | 278 |  |
+| method | `_ConditionRow.to_condition` | 282 |  |
+| method | `_ConditionRow.restore` | 301 |  |
+| class | `ComboFilterPanel` | 319 |  |
+| method | `ComboFilterPanel.__init__ `(private)`` | 322 |  |
+| method | `ComboFilterPanel.retranslate_ui` | 379 |  |
+| method | `ComboFilterPanel.add_row` | 395 |  |
+| method | `ComboFilterPanel.remove_row` | 403 |  |
+| method | `ComboFilterPanel.clear` | 409 |  |
+| method | `ComboFilterPanel.conditions` | 416 |  |
+| method | `ComboFilterPanel.logic` | 424 |  |
+| method | `ComboFilterPanel.applied_conditions` | 427 |  |
+| method | `ComboFilterPanel.applied_logic` | 432 |  |
+| method | `ComboFilterPanel.apply` | 435 |  |
+| method | `ComboFilterPanel._on_logic_toggled `(private)`` | 440 |  |
+| method | `ComboFilterPanel.apply_default_conditions` | 447 | Replace the current rows with the supplied default conditions. |
 
 ### `costflow/views/conflict_inbox_dialog.py`
 
@@ -7487,10 +7487,10 @@ _横向 outline「列集配置」弹窗 (大改造III Step5 + owner 2026-06-13 �
 
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
-| function | `_column_options `(private)`` | 38 | 该视图可配置列: [(key, 中文标签)], 按显示顺序。COST_CODE 用版面顺序, 其它用 visible_columns。 |
-| class | `CostCodeColumnLevelDialog` | 57 | 为某视图的列级别 1/2/3 勾选显示哪些列; ``result_sets()`` 返回 ``{1:[...],2:[...],3:[...]}``。 |
-| method | `CostCodeColumnLevelDialog.__init__ `(private)`` | 60 |  |
-| method | `CostCodeColumnLevelDialog.result_sets` | 128 | 返回每级勾选的列 key(按显示顺序), 恒含身份列。 |
+| function | `_column_options `(private)`` | 36 | 该视图可配置列: [(key, 中文标签)], 按显示顺序。COST_CODE 用版面顺序, 其它用 visible_columns。 |
+| class | `CostCodeColumnLevelDialog` | 55 | 为某视图的列级别 1/2/3 勾选显示哪些列; ``result_sets()`` 返回 ``{1:[...],2:[...],3:[...]}``。 |
+| method | `CostCodeColumnLevelDialog.__init__ `(private)`` | 58 |  |
+| method | `CostCodeColumnLevelDialog.result_sets` | 126 | 返回每级勾选的列 key(按显示顺序), 恒含身份列。 |
 
 ### `costflow/views/cost_report_widget.py`
 
@@ -7877,27 +7877,27 @@ _Column definitions for the dynamic-cost grid (item 8 + 项目 6 + 项目 8).._
 
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
-| class | `ViewMode` | 30 |  |
-| class | `GridRow` | 48 | Transport-neutral row payload shared by presenters and the Qt grid. |
-| method | `GridRow.__deepcopy__ `(private)`` | 76 | Isolate mutable display state while retaining immutable row metadata. |
-| class | `GridGroup` | 144 |  |
-| class | `GridColumn` | 163 |  |
-| method | `GridColumn.visible_in` | 182 |  |
-| method | `GridColumn.__post_init__ `(private)`` | 185 |  |
-| function | `column_title_for_language` | 190 | Return a system column title by canonical column identity. |
-| function | `column_title` | 203 | Return a system column title in the current UI language. |
-| function | `group_title_for_language` | 211 | Return a system header-band title by canonical group identity. |
-| function | `group_title` | 219 | Return a system header-band title in the current UI language. |
-| function | `group_member_keys` | 2151 | 该视角下属于 ``group_id`` 的全部列 key(含当前被隐藏的), 供 +/- 折叠/展开取成员。 |
-| function | `view_has_column_levels` | 2238 | 该视图是否启用横向「列级别」outline(左上角竖排列按钮)。 |
-| function | `column_level_keys` | 2243 | 某视图第 ``level`` 级横向 outline 应显示的列 key 集合(恒含该视图身份列)。 |
-| function | `cost_code_column_level_keys` | 2259 | COST_CODE 视角列级别(保留兼容旧调用/测试; = column_level_keys(COST_CODE, ...))。 |
-| function | `_group_collapse_keep_key `(private)`` | 2309 | 折叠时该组要保留可见的「代表列」键(item4)。 |
-| function | `apply_group_toggle` | 2324 | Excel 列组折叠/展开的纯逻辑（动态成本大改造 II, R5; item4 收成合计列）。 |
-| function | `collapsed_total_label` | 2360 | 折叠态下该组「代表列」显示「合计」(item4 横向折叠收成合计列); 其余列/未折叠原样。 |
-| function | `visible_columns` | 2376 |  |
-| function | `visible_groups` | 2408 |  |
-| function | `column_span_for_group` | 2414 | Return (start_idx, span) for a group within ``cols``. (0,0) if absent. |
+| class | `ViewMode` | 29 |  |
+| class | `GridRow` | 47 | Transport-neutral row payload shared by presenters and the Qt grid. |
+| method | `GridRow.__deepcopy__ `(private)`` | 75 | Isolate mutable display state while retaining immutable row metadata. |
+| class | `GridGroup` | 143 |  |
+| class | `GridColumn` | 162 |  |
+| method | `GridColumn.visible_in` | 181 |  |
+| method | `GridColumn.__post_init__ `(private)`` | 184 |  |
+| function | `column_title_for_language` | 189 | Return a system column title by canonical column identity. |
+| function | `column_title` | 202 | Return a system column title in the current UI language. |
+| function | `group_title_for_language` | 210 | Return a system header-band title by canonical group identity. |
+| function | `group_title` | 218 | Return a system header-band title in the current UI language. |
+| function | `group_member_keys` | 2150 | 该视角下属于 ``group_id`` 的全部列 key(含当前被隐藏的), 供 +/- 折叠/展开取成员。 |
+| function | `view_has_column_levels` | 2237 | 该视图是否启用横向「列级别」outline(左上角竖排列按钮)。 |
+| function | `column_level_keys` | 2242 | 某视图第 ``level`` 级横向 outline 应显示的列 key 集合(恒含该视图身份列)。 |
+| function | `cost_code_column_level_keys` | 2258 | COST_CODE 视角列级别(保留兼容旧调用/测试; = column_level_keys(COST_CODE, ...))。 |
+| function | `_group_collapse_keep_key `(private)`` | 2308 | 折叠时该组要保留可见的「代表列」键(item4)。 |
+| function | `apply_group_toggle` | 2323 | Excel 列组折叠/展开的纯逻辑（动态成本大改造 II, R5; item4 收成合计列）。 |
+| function | `collapsed_total_label` | 2359 | 折叠态下该组「代表列」显示「合计」(item4 横向折叠收成合计列); 其余列/未折叠原样。 |
+| function | `visible_columns` | 2375 |  |
+| function | `visible_groups` | 2407 |  |
+| function | `column_span_for_group` | 2413 | Return (start_idx, span) for a group within ``cols``. (0,0) if absent. |
 
 ### `costflow/views/grid_context_menu.py`
 
@@ -8263,74 +8263,74 @@ _Build ``GridRow`` payloads for the grid (item 8).._
 | function | `build_off_process_rows_from_source` | 424 | Build off-process grid rows from a provided row list. |
 | function | `contract_project_ids` | 498 | 合同头多选的项目清单(R1)。优先 ``raw_json['project_ids']``, 回退单 ``project_id``。 |
 | function | `build_contract_ledger_rows` | 524 | 合同台账视角行（动态成本大改造 II, R1: 两层嵌套 合同→拆分项目→Cost Code）。 |
-| function | `build_cost_summary_rows` | 817 | Adapt the redesign ``CostSummaryPresenter`` rows to the shared PyQt grid. |
-| function | `_g_recognition_name `(private)`` | 958 |  |
-| function | `_set_recognition_name_map `(private)`` | 962 |  |
-| function | `_g_cost_code_combined `(private)`` | 972 |  |
-| function | `_set_cost_code_combined_map `(private)`` | 976 |  |
-| function | `_g_contract_names `(private)`` | 991 |  |
-| function | `_g_contract_ambiguous `(private)`` | 995 |  |
-| function | `_g_contract_amount `(private)`` | 999 |  |
-| function | `_g_contract_commitment `(private)`` | 1003 |  |
-| function | `_g_contract_dicts `(private)`` | 1007 | ★Owner 2026-06-24 科目视角合同范围列 metadata 补漏: 各 Cost Code 的合同 dict 列表(含 |
-| function | `set_contract_match_context` | 1014 |  |
-| function | `_scope_commitment `(private)`` | 1030 | v18 承诺口径: 当前范围内给定码集合的「已签合同承诺额」子集, 喂 contract_incurred_amount 的 |
-| function | `_recognized_leaf_display `(private)`` | 1040 | 叶子行(L0/L2)的识别项目显示名：按冻结 id 取主数据现名 → 退回快照名 → ''。 |
-| function | `_g_l1_recognized `(private)`` | 1050 |  |
-| function | `_set_l1_recognized_map `(private)`` | 1054 |  |
-| function | `build_rows` | 1082 | Produce a flat ordered list of ``GridRow`` for the grid. |
-| function | `build_footer_row` | 1247 | Build a footer total from the rows currently visible in the grid. |
-| function | `_populate `(private)`` | 1442 |  |
-| function | `_compose_detail `(private)`` | 1761 | Merge Reason + Details + PROJECT into one read-only cell. |
-| function | `_compose_attachment `(private)`` | 1780 | Phase 3.4 — display 有/N or 无 (URL hidden, double-click opens it). |
-| function | `_fmt_amount `(private)`` | 1790 |  |
-| function | `_to_float `(private)`` | 1802 |  |
-| function | `_format_contract_scope_line `(private)`` | 1818 | ★Owner 2026-06-24 科目视角合同范围列统一 formatter: name + 合同金额 + 供应商 + 承包方式。 |
-| function | `_format_amount_or_dash `(private)`` | 1840 | ★Owner 2026-06-24 拍板: 已付为 0(合同未付款)→ 显「—」表「未发生」; 否则常规千分位 .2f。 |
-| function | `_paid_for_contract `(private)`` | 1845 | ★Owner 2026-06-24 拍板口径: 该合同的「已付」= 归属合同 = ``contract_id`` 的所有 split row 的 |
-| function | `_split_amount_tokens `(private)`` | 1865 |  |
-| function | `_display_split_amount `(private)`` | 1873 | 统一流程拆分金额：所有视角都以 ``sr.split_amount``（拆分行金额）为准。 |
-| function | `_rollup_cost_code_keys `(private)`` | 1887 | 该码 + 其全部下级码（科目视角 小计行求和范围）。 |
-| function | `_sum_leaf_split_amount `(private)`` | 1914 | Sum visible leaf split rows once, avoiding parent/child double-counting. |
-| function | `_sum_unique_flow_amount `(private)`` | 1919 |  |
-| function | `_leaf_items `(private)`` | 1923 | Return leaf rows from a visible bucket, avoiding parent double counts. |
-| function | `_contract_subject_matches `(private)`` | 1928 |  |
-| function | `_subject_matches_codes `(private)`` | 1946 |  |
-| function | `_contract_split_amount_for_codes `(private)`` | 1955 | Return only the explicit contract split amount mapped to ``codes``. |
-| function | `_incurred_dynamic_for_code `(private)`` | 1972 | 科目视角已发生成本. |
-| function | `_grouping_code `(private)`` | 2005 | 动态成本大改造 M2: 汇总/分组用的 Cost Code = 识别裸码(join 键)。 |
-| function | `_grouping_cost_code `(private)`` | 2013 | Use the shared flow recognition, retaining its existing raw fallback. |
-| function | `_group_flat_by_cost_code `(private)`` | 2018 | Group split rows by dynamic Cost Code and return display order. |
-| function | `_build_flow_cost_code_view `(private)`` | 2041 | FLOW-mode-only grouping by dynamic Cost Code order. |
-| function | `_cost_code_outline_level `(private)`` | 2108 | 科目视角左侧折叠层级。 |
-| function | `_build_cost_code_view `(private)`` | 2119 |  |
-| function | `_budget_total_for_project `(private)`` | 2594 |  |
-| function | `_project_area_from_overrides `(private)`` | 2602 |  |
-| function | `_build_cost_summary_view `(private)`` | 2619 | Build cost-summary rows. |
-| function | `_build_supplier_view `(private)`` | 2921 | 供应商视角 = 可编辑的标准供应商主数据表 + 每个收款单位的流程汇总(owner 2026-06-07)。 |
-| function | `_recognized_payee_name `(private)`` | 3079 | 一条流程的「识别供应商名称」: 冻结识别名(rec.derived) → 回退原始 payee。 |
-| function | `_norm_name `(private)`` | 3088 |  |
-| function | `_supplier_project_name `(private)`` | 3094 |  |
-| function | `_supplier_project_summary `(private)`` | 3101 |  |
-| function | `_supplier_profile `(private)`` | 3142 | Build a normalized supplier-name profile used for automatic grouping. |
-| function | `_supplier_profiles_match `(private)`` | 3163 |  |
-| function | `_supplier_display_name `(private)`` | 3197 |  |
-| function | `_normalise_scope_code `(private)`` | 3217 |  |
-| function | `_contract_split_amounts_by_code `(private)`` | 3222 |  |
-| function | `_uncontracted_split_amounts_by_code `(private)`` | 3242 |  |
-| function | `_parent_codes `(private)`` | 3258 | 有下级的 Cost Code(父码)集合, 供费用类别叶子去重(R8): 一级码若有任何二/三级子 → |
-| function | `_budget_contrib_rows `(private)`` | 3274 | 预算求和「计入行」: 把该码的行按「科目行」(预算表里 Cost Code 单元格非空、``is_breakdown`` |
-| function | `_code_budget_contrib `(private)`` | 3295 | 该码计入预算求和的「行集」(own-aware 去重)。金额(_code_budget_own)与科目视角显示(bg_amount) |
-| function | `_code_budget_own `(private)`` | 3311 | 该码自己的预算金额(= ``_code_budget_contrib`` 计入行金额之和)。 |
-| function | `_cc_strict_under `(private)`` | 3318 | ``code`` 是否是 ``parent`` 的**严格下级**(在其分部/段内、且不等于它本身)。 |
-| function | `_cc_under `(private)`` | 3332 | 非严格: ``code`` 在 ``parent`` 之下**或等于它本身**。判断「是否仍属于 P」。 |
-| function | `_crossfence_budget_adjustments `(private)`` | 3337 | owner 2026-06-13 #2「校验复核统计」: 跨围栏识别(预算行写明的码与识别码分属不同分部/段)后, |
-| function | `_budget_amount_for_code `(private)`` | 3379 | 该码预算金额(与科目视角同源, 保证 R8 金额一致): 项目预算工作簿按码求和优先, 否则 |
-| function | `subject_amounts_for_code` | 3411 | 单个 Cost Code 的 (预算, 已发生, 待发生, 动态, 有无预算) —— 科目视角口径单一来源(R8/R16)。 |
-| function | `subject_amounts_for_code_v2` | 3458 | owner 2026-06-24 大改造: 富版返 dict, 含「显示空白语义」三列 (unincurred/overrun/surplus)。 |
-| function | `subject_amounts_by_code` | 3543 | 每个叶子 Cost Code 的 (预算/已发生/待发生/动态/有无预算/描述) —— 科目视角口径的可复用聚合。 |
-| function | `_build_fee_category_view `(private)`` | 3715 | 费用类别成本视角。 |
-| function | `_build_metrics_view `(private)`` | 3887 |  |
+| function | `build_cost_summary_rows` | 819 | Adapt the redesign ``CostSummaryPresenter`` rows to the shared PyQt grid. |
+| function | `_g_recognition_name `(private)`` | 960 |  |
+| function | `_set_recognition_name_map `(private)`` | 964 |  |
+| function | `_g_cost_code_combined `(private)`` | 974 |  |
+| function | `_set_cost_code_combined_map `(private)`` | 978 |  |
+| function | `_g_contract_names `(private)`` | 993 |  |
+| function | `_g_contract_ambiguous `(private)`` | 997 |  |
+| function | `_g_contract_amount `(private)`` | 1001 |  |
+| function | `_g_contract_commitment `(private)`` | 1005 |  |
+| function | `_g_contract_dicts `(private)`` | 1009 | ★Owner 2026-06-24 科目视角合同范围列 metadata 补漏: 各 Cost Code 的合同 dict 列表(含 |
+| function | `set_contract_match_context` | 1016 |  |
+| function | `_scope_commitment `(private)`` | 1032 | v18 承诺口径: 当前范围内给定码集合的「已签合同承诺额」子集, 喂 contract_incurred_amount 的 |
+| function | `_recognized_leaf_display `(private)`` | 1042 | 叶子行(L0/L2)的识别项目显示名：按冻结 id 取主数据现名 → 退回快照名 → ''。 |
+| function | `_g_l1_recognized `(private)`` | 1052 |  |
+| function | `_set_l1_recognized_map `(private)`` | 1056 |  |
+| function | `build_rows` | 1084 | Produce a flat ordered list of ``GridRow`` for the grid. |
+| function | `build_footer_row` | 1249 | Build a footer total from the rows currently visible in the grid. |
+| function | `_populate `(private)`` | 1444 |  |
+| function | `_compose_detail `(private)`` | 1763 | Merge Reason + Details + PROJECT into one read-only cell. |
+| function | `_compose_attachment `(private)`` | 1782 | Phase 3.4 — display 有/N or 无 (URL hidden, double-click opens it). |
+| function | `_fmt_amount `(private)`` | 1792 |  |
+| function | `_to_float `(private)`` | 1804 |  |
+| function | `_format_contract_scope_line `(private)`` | 1820 | ★Owner 2026-06-24 科目视角合同范围列统一 formatter: name + 合同金额 + 供应商 + 承包方式。 |
+| function | `_format_amount_or_dash `(private)`` | 1842 | ★Owner 2026-06-24 拍板: 已付为 0(合同未付款)→ 显「—」表「未发生」; 否则常规千分位 .2f。 |
+| function | `_paid_for_contract `(private)`` | 1847 | ★Owner 2026-06-24 拍板口径: 该合同的「已付」= 归属合同 = ``contract_id`` 的所有 split row 的 |
+| function | `_split_amount_tokens `(private)`` | 1867 |  |
+| function | `_display_split_amount `(private)`` | 1875 | 统一流程拆分金额：所有视角都以 ``sr.split_amount``（拆分行金额）为准。 |
+| function | `_rollup_cost_code_keys `(private)`` | 1889 | 该码 + 其全部下级码（科目视角 小计行求和范围）。 |
+| function | `_sum_leaf_split_amount `(private)`` | 1916 | Sum visible leaf split rows once, avoiding parent/child double-counting. |
+| function | `_sum_unique_flow_amount `(private)`` | 1921 |  |
+| function | `_leaf_items `(private)`` | 1925 | Return leaf rows from a visible bucket, avoiding parent double counts. |
+| function | `_contract_subject_matches `(private)`` | 1930 |  |
+| function | `_subject_matches_codes `(private)`` | 1948 |  |
+| function | `_contract_split_amount_for_codes `(private)`` | 1957 | Return only the explicit contract split amount mapped to ``codes``. |
+| function | `_incurred_dynamic_for_code `(private)`` | 1974 | 科目视角已发生成本. |
+| function | `_grouping_code `(private)`` | 2007 | 动态成本大改造 M2: 汇总/分组用的 Cost Code = 识别裸码(join 键)。 |
+| function | `_grouping_cost_code `(private)`` | 2015 | Use the shared flow recognition, retaining its existing raw fallback. |
+| function | `_group_flat_by_cost_code `(private)`` | 2020 | Group split rows by dynamic Cost Code and return display order. |
+| function | `_build_flow_cost_code_view `(private)`` | 2043 | FLOW-mode-only grouping by dynamic Cost Code order. |
+| function | `_cost_code_outline_level `(private)`` | 2110 | 科目视角左侧折叠层级。 |
+| function | `_build_cost_code_view `(private)`` | 2121 |  |
+| function | `_budget_total_for_project `(private)`` | 2596 |  |
+| function | `_project_area_from_overrides `(private)`` | 2604 |  |
+| function | `_build_cost_summary_view `(private)`` | 2621 | Build cost-summary rows. |
+| function | `_build_supplier_view `(private)`` | 2923 | 供应商视角 = 可编辑的标准供应商主数据表 + 每个收款单位的流程汇总(owner 2026-06-07)。 |
+| function | `_recognized_payee_name `(private)`` | 3081 | 一条流程的「识别供应商名称」: 冻结识别名(rec.derived) → 回退原始 payee。 |
+| function | `_norm_name `(private)`` | 3090 |  |
+| function | `_supplier_project_name `(private)`` | 3096 |  |
+| function | `_supplier_project_summary `(private)`` | 3103 |  |
+| function | `_supplier_profile `(private)`` | 3144 | Build a normalized supplier-name profile used for automatic grouping. |
+| function | `_supplier_profiles_match `(private)`` | 3165 |  |
+| function | `_supplier_display_name `(private)`` | 3199 |  |
+| function | `_normalise_scope_code `(private)`` | 3219 |  |
+| function | `_contract_split_amounts_by_code `(private)`` | 3224 |  |
+| function | `_uncontracted_split_amounts_by_code `(private)`` | 3244 |  |
+| function | `_parent_codes `(private)`` | 3260 | 有下级的 Cost Code(父码)集合, 供费用类别叶子去重(R8): 一级码若有任何二/三级子 → |
+| function | `_budget_contrib_rows `(private)`` | 3276 | 预算求和「计入行」: 把该码的行按「科目行」(预算表里 Cost Code 单元格非空、``is_breakdown`` |
+| function | `_code_budget_contrib `(private)`` | 3297 | 该码计入预算求和的「行集」(own-aware 去重)。金额(_code_budget_own)与科目视角显示(bg_amount) |
+| function | `_code_budget_own `(private)`` | 3313 | 该码自己的预算金额(= ``_code_budget_contrib`` 计入行金额之和)。 |
+| function | `_cc_strict_under `(private)`` | 3320 | ``code`` 是否是 ``parent`` 的**严格下级**(在其分部/段内、且不等于它本身)。 |
+| function | `_cc_under `(private)`` | 3334 | 非严格: ``code`` 在 ``parent`` 之下**或等于它本身**。判断「是否仍属于 P」。 |
+| function | `_crossfence_budget_adjustments `(private)`` | 3339 | owner 2026-06-13 #2「校验复核统计」: 跨围栏识别(预算行写明的码与识别码分属不同分部/段)后, |
+| function | `_budget_amount_for_code `(private)`` | 3381 | 该码预算金额(与科目视角同源, 保证 R8 金额一致): 项目预算工作簿按码求和优先, 否则 |
+| function | `subject_amounts_for_code` | 3413 | 单个 Cost Code 的 (预算, 已发生, 待发生, 动态, 有无预算) —— 科目视角口径单一来源(R8/R16)。 |
+| function | `subject_amounts_for_code_v2` | 3460 | owner 2026-06-24 大改造: 富版返 dict, 含「显示空白语义」三列 (unincurred/overrun/surplus)。 |
+| function | `subject_amounts_by_code` | 3545 | 每个叶子 Cost Code 的 (预算/已发生/待发生/动态/有无预算/描述) —— 科目视角口径的可复用聚合。 |
+| function | `_build_fee_category_view `(private)`` | 3717 | 费用类别成本视角。 |
+| function | `_build_metrics_view `(private)`` | 3889 |  |
 
 ### `costflow/views/project_filter.py`
 
@@ -8433,9 +8433,9 @@ _报告版本选择弹窗 —— 大改造III 第二验收批 item1 + 全量上�
 
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
-| class | `ReportVersionDialog` | 30 | 按项目选择 本次/上次对比 动态快照版本 + 预算版本(后评估用)。 |
-| method | `ReportVersionDialog.__init__ `(private)`` | 33 | ``projects`` = ``[{pid, name, snapshots:[{id,label}], budget_versions:[{id,label}]}]`` |
-| method | `ReportVersionDialog.selections` | 94 | ``{pid: {"current": id, "previous": id_or_"", "budget_version_id": id_or_""}}``。 |
+| class | `ReportVersionDialog` | 31 | 按项目选择 本次/上次对比 动态快照版本 + 预算版本(后评估用)。 |
+| method | `ReportVersionDialog.__init__ `(private)`` | 34 | ``projects`` = ``[{pid, name, snapshots:[{id,label}], budget_versions:[{id,label}]}]`` |
+| method | `ReportVersionDialog.selections` | 95 | ``{pid: {"current": id, "previous": id_or_"", "budget_version_id": id_or_""}}``。 |
 
 ### `costflow/views/restore_dialog.py`
 
