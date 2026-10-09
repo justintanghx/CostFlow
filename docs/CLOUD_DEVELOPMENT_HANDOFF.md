@@ -3,6 +3,19 @@
 <a id="current-cloud-entry-20261009"></a>
 <a id="当前启动入口与独立验收边界"></a>
 
+## AI 临时数据库选项准备：2026-10-09
+
+在 `190bb42ba0cfc4a46ab95ca20197cbb31746f349` / tree
+`6e6c8d6e5c3eb37cd4c8c5bd75cc74dca5a6dfc2` 上准备一个独立
+`verify-components --mode ai-database` 选项，默认 plan-only、cached-only。
+执行另需显式开关、精确源码/AI image 身份与新输出目录；沿用 ComponentRun capture
+和 OwnedStack 内部网络、PG tmpfs/nonroot 及身份清理。原 network=none 三组件模式、
+0.34 单 worker 规则和 GHA 十服务入口不变。新选项要求真实 0.32.1 两 worker 完整
+生命周期、五表/索引/owner、无 provider-secret 行、连接释放及 owned cleanup；
+本轮只做代码和离线验证，不创建网络/容器、不运行 Actions 或访问数据库。
+历史三组件通过不绑定到此新源码，AI/PG 真实验收仍待独审后的授权执行。
+详见[边界、固定镜像与离线证据](rehearsal/ai-database-startup-preparation-20261009/README.md)。
+
 ## 三组件可复用入口候选：2026-10-09
 
 `prep/cloud-component-entry-20261009` 基于冻结候选

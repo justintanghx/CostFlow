@@ -1,0 +1,195 @@
+{
+  "schema": "costflow.ai_database_preparation.v1",
+  "date": "2026-10-09",
+  "source_parent_commit": "190bb42ba0cfc4a46ab95ca20197cbb31746f349",
+  "source_parent_tree": "6e6c8d6e5c3eb37cd4c8c5bd75cc74dca5a6dfc2",
+  "branch": "prep/ai-database-startup-20261009",
+  "tested_source_sha256": {
+    "scripts/ai_database_validation.py": "ed0e7f2d23c11c2f061c0bf42d287c6926a7453b88d2e9dd65b873ed7e008e75",
+    "scripts/service_component_validation.py": "aca6161dccfd31b77aa0886cfda88fcaf8289a129d09ef24d62769aceb71e042",
+    "scripts/cloud_dev.py": "3fbaa9da422eebe5bfa59699baa625497ee30c5d77abbfa02b07c30a3ac5fb79",
+    "scripts/ci_postgres_partition.py": "86e05e67e7412aafb01b8e15e6fa5763caebcc2577a24c049e5446bedff6c35b",
+    "tests/test_ai_database_validation.py": "975cafd0ea41ce47a2325264311633cd32576c4cdd764981e24c2e88f1a6fdf6"
+  },
+  "startup": {
+    "as_found": "dedicated_paths_absent",
+    "mode": "initialized_in_task",
+    "exit_code": 0,
+    "helper_status": "passed",
+    "doctor": "passed",
+    "platform_install_start_inheritance": "unverified"
+  },
+  "runtime": {
+    "python": "3.13.7",
+    "active_locked_requirements": 113,
+    "lock_mismatches": 0,
+    "optional_tencent_sdk_in_application_venv": false,
+    "pip_check": "passed"
+  },
+  "offline_gate": {
+    "exit_code": 0,
+    "counts": {
+      "tests": 347,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 1
+    },
+    "passed": 346,
+    "new_mode_passed": 58,
+    "seconds": 13.003,
+    "warnings": "18 existing/new record_property xunit2 compatibility warnings",
+    "existing_skip": [
+      {
+        "class": "tests.test_cloud_dev_contract",
+        "name": "test_real_cloud_windows_dpapi_roundtrip",
+        "reason": "Real Windows DPAPI required"
+      }
+    ],
+    "ruff": "passed",
+    "compile": "passed",
+    "imports": "passed",
+    "plan_only_cli": "passed; source.verified=false; no execution",
+    "git_diff_check": "passed"
+  },
+  "earlier_failure_preserved": {
+    "file": "focused-first.xml in Library bundle",
+    "passed": 46,
+    "failures": 1,
+    "reason": "test mistakenly prohibited read-only container inspect during foreign-identity cleanup; corrected mutation assertion"
+  },
+  "real_process_cleanup_readback": [
+    {
+      "test": "test_real_synthetic_two_worker_process_capture_and_cleanup[normal]",
+      "kind": "real_synthetic_python_supervisor",
+      "identities": [
+        {
+          "pgrp": 1637,
+          "pid": 1637,
+          "starttime_ticks": 160958
+        },
+        {
+          "pgrp": 1637,
+          "pid": 1639,
+          "starttime_ticks": 160961
+        },
+        {
+          "pgrp": 1637,
+          "pid": 1638,
+          "starttime_ticks": 160961
+        }
+      ],
+      "all_original_identities_gone_at_final_readback": true,
+      "observed_returncode": 0,
+      "expected_failure_path_forced_kill": false
+    },
+    {
+      "test": "test_real_synthetic_two_worker_process_capture_and_cleanup[hang]",
+      "kind": "real_synthetic_python_supervisor",
+      "identities": [
+        {
+          "pgrp": 1641,
+          "pid": 1641,
+          "starttime_ticks": 161122
+        },
+        {
+          "pgrp": 1641,
+          "pid": 1642,
+          "starttime_ticks": 161126
+        },
+        {
+          "pgrp": 1641,
+          "pid": 1643,
+          "starttime_ticks": 161126
+        }
+      ],
+      "all_original_identities_gone_at_final_readback": true,
+      "observed_returncode": -9,
+      "expected_failure_path_forced_kill": true
+    },
+    {
+      "test": "test_real_uvicorn_cli_shutdown_preserves_terminal_and_reaps[normal-15--15-True]",
+      "kind": "real_uvicorn_0.34.0",
+      "identities": [
+        {
+          "pgrp": 1654,
+          "pid": 1654,
+          "starttime_ticks": 161450
+        }
+      ],
+      "all_original_identities_gone_at_final_readback": true,
+      "observed_returncode": -15,
+      "expected_failure_path_forced_kill": false
+    },
+    {
+      "test": "test_real_uvicorn_cli_shutdown_preserves_terminal_and_reaps[normal-2-0-True]",
+      "kind": "real_uvicorn_0.34.0",
+      "identities": [
+        {
+          "pgrp": 1659,
+          "pid": 1659,
+          "starttime_ticks": 161482
+        }
+      ],
+      "all_original_identities_gone_at_final_readback": true,
+      "observed_returncode": 0,
+      "expected_failure_path_forced_kill": false
+    },
+    {
+      "test": "test_real_uvicorn_cli_shutdown_preserves_terminal_and_reaps[failed-15--15-False]",
+      "kind": "real_uvicorn_0.34.0",
+      "identities": [
+        {
+          "pgrp": 1664,
+          "pid": 1664,
+          "starttime_ticks": 161515
+        }
+      ],
+      "all_original_identities_gone_at_final_readback": true,
+      "observed_returncode": -15,
+      "expected_failure_path_forced_kill": false
+    },
+    {
+      "test": "test_real_uvicorn_cli_shutdown_preserves_terminal_and_reaps[hang-15--9-False]",
+      "kind": "real_uvicorn_0.34.0",
+      "identities": [
+        {
+          "pgrp": 1669,
+          "pid": 1669,
+          "starttime_ticks": 161548
+        }
+      ],
+      "all_original_identities_gone_at_final_readback": true,
+      "observed_returncode": -9,
+      "expected_failure_path_forced_kill": true
+    }
+  ],
+  "docker_sql_http_boundary_samples": "controlled offline samples and substitutions; no Docker/PostgreSQL qualification",
+  "actual_operations": {
+    "docker_pull_build_run": 0,
+    "containers_created": 0,
+    "networks_created": 0,
+    "actions_dispatched": 0,
+    "real_database_connections": 0,
+    "provider_calls": 0,
+    "ca_host_firewall_iam_changes": 0
+  },
+  "unchanged_qualification": {
+    "native71": true,
+    "historical_optional_nodes": 4,
+    "windows_skips_added": 0
+  },
+  "acceptance": {
+    "ai_uvicorn_0_32_1_real_two_workers": false,
+    "postgresql_advisory_ddl_and_roles_live": false,
+    "live_database_connection_release": false,
+    "live_container_cleanup": false,
+    "full_product_gate": false,
+    "production": false,
+    "historical_three_components_rebound_to_candidate": false
+  },
+  "remaining": [
+    "Independent review; separately authorized real execution with exact cached AI/PG images and verified admission",
+    "No live cache/admission availability has been probed; missing/mismatched cache fails without acquisition"
+  ],
+  "retention": "ordinary local/private test outputs: seven days; exact owned resource cleanup only"
+}

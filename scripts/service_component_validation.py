@@ -463,14 +463,15 @@ class ComponentRun:
         require(isinstance(rows, list) and len(rows) == 1 and isinstance(rows[0], dict), "docker_inspection")
         return rows[0]
 
-    def cleanup(self):
+    def cleanup(self, *, discover_builds=True):
         self.owner.cleanup_mode = True
         # The random task label is installed before any RUN. Discover only these
         # owned classic-builder containers, including a failed build's remnants.
         try:
             from scripts.real_auth_stack import LABEL
 
-            ids = self.docker("container", "ls", "--all", "--quiet", "--no-trunc", "--filter", "label=" + LABEL + "=" + self.run_id).split()
+            ids = (self.docker("container", "ls", "--all", "--quiet", "--no-trunc", "--filter", "label=" + LABEL + "=" + self.run_id).split()
+                   if discover_builds else [])
             require(len(ids) <= 16 and all(re.fullmatch(r"[0-9a-f]{64}", cid) for cid in ids), "owned_container_inventory_bound")
             for cid in ids:
                 info = self.inspect("container", cid)
@@ -633,9 +634,17 @@ def execute(args, root, report):
 
 def entry(args, root):
     try:
-        report = plan(args, root)
-        if args.execute:
-            report = execute(args, root, report)
+        if getattr(args, "mode", "three-components") == "ai-database":
+            from scripts import ai_database_validation
+
+            report = ai_database_validation.plan(args, root)
+            if args.execute:
+                report = ai_database_validation.execute(args, root, report)
+        else:
+            require(not getattr(args, "ai_image_id", None), "ai_image_requires_database_mode")
+            report = plan(args, root)
+            if args.execute:
+                report = execute(args, root, report)
     except (Exception, KeyboardInterrupt) as error:
         report = {"status": "failed", "error": str(error) if isinstance(error, ComponentBlocked) else type(error).__name__,
                   "qualification": {"native_chain": False, "windows": False, "release": False}}

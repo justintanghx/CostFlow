@@ -1,0 +1,426 @@
+"""Cached-only AI lifespan rehearsal, separate from the network=none lane.
+
+The same file is the mounted, standard-library-only process observer. SQL and
+Docker execution require the explicit cloud_dev switch, never plan construction.
+"""
+from __future__ import annotations
+
+import base64
+import importlib.metadata
+import json
+import os
+import re
+import secrets
+import signal
+import subprocess
+import sys
+import time
+import urllib.request
+from pathlib import Path
+
+if __package__:
+    from scripts import service_component_validation as component
+else:
+    import service_component_validation as component
+
+require = component.require
+TOTAL_SECONDS, CLEANUP_SECONDS = 240, 60
+MEMORY_MIB = 2432
+PG_REF = "registry-1.docker.io/library/postgres@sha256:2c0d947901cfeaee8121e4f2f60fc55a4d1d6835708a21c9c70fec8eaf3f3dcb"
+PG_ID = "sha256:f5d14bcd5e0c590ecdb08b07284fb9470d3b94df5ee55da61964c3e88068fd1d"
+AI_COMMAND = ["uvicorn", "ai_gateway.app:app", "--host", "0.0.0.0", "--port", "8080", "--workers", "2"]
+TABLES = ("provider_secrets", "result_cache", "runtime_config", "usage_daily", "user_quota")
+INDEXES = tuple(sorted([name + "_pkey" for name in TABLES] + ["result_cache_last_hit_idx"]))
+MANIFEST = "docs/rehearsal/container-auth-qualified-20261002/full-manifest.json"
+PROVIDER_KEYS = ("ZHIPU_API_KEY", "DASHSCOPE_API_KEY", "DEEPSEEK_API_KEY", "TENCENT_SECRET_ID", "TENCENT_SECRET_KEY")
+
+
+def plan(args, root):
+    require(all(re.fullmatch(r"[0-9a-f]{40}", value or "")
+                for value in (args.expected_commit, args.expected_tree)), "source_pin_format")
+    require(not args.execute or args.output is not None, "execute_fresh_output_required")
+    require(not any(getattr(args, key, None) for key in ("trust_existing_proxy_ca", "ca_file", "ca_sha256",
+            "ca_der_sha256", "ca_authorization", "build_proxy_config")), "ai_database_ca_or_proxy_refused")
+    image = getattr(args, "ai_image_id", None)
+    require(image is None or re.fullmatch(r"sha256:[0-9a-f]{64}", image), "ai_cached_image_id_format")
+    require(not args.execute or image is not None, "ai_cached_image_id_required")
+    pg = json.loads((root / MANIFEST).read_bytes())["images"]["postgres"]
+    require(pg["repository"] + "@" + pg["digest"] == PG_REF and pg["local_image_id"] == PG_ID
+            and pg["observed_server_version_num"] == 150008, "postgres_reviewed_manifest_drift")
+    pins = component.active_service_pins(root, "ai_gateway")
+    require(pins.get("uvicorn") == "0.32.1", "ai_uvicorn_pin_drift")
+    return {"schema": "costflow.ai_database_components.v1", "status": "planned",
+            "source": {"commit": args.expected_commit, "tree": args.expected_tree, "verified": False},
+            "execution": "explicit_execute_required", "plan_network_calls": 0,
+            "images": {"policy": "cached-only; missing_or_mismatched_fails; no_pull_or_build",
+                       "ai_image_id": image, "postgres_reference": PG_REF, "postgres_image_id": PG_ID},
+            "ai": {"command": AI_COMMAND, "uvicorn": "0.32.1", "active_pins": len(pins)},
+            "runtime_network": "unique_owned_internal_only", "host_ports": 0, "relay": False,
+            "database": {"disposable": True, "server_version_num": 150008, "role": "ai_gw",
+                         "schema": "ai_gateway", "initial_tables": [], "expected_tables": list(TABLES),
+                         "role_sql_sha256": component.sha256((root / "admin_service/ai_gateway_role.sql").read_bytes())},
+            "limits": {"total_seconds": TOTAL_SECONDS, "cleanup_reserved_seconds": CLEANUP_SECONDS,
+                       "postgres_memory_mib": 768, "postgres_cpus": 1, "ai_memory_mib": 384, "ai_cpus": 0.2,
+                       "minimum_available_memory_mib": MEMORY_MIB, "disk_reserve_gib": 8,
+                       "measured_minimum": False, "command_capture_bytes_per_stream": component.CAPTURE_BYTES},
+            "qualification": {"native_chain": False, "windows": False, "release": False,
+                              "ai_database_live_acceptance": False}}
+
+
+def check_cached_images(ai, pg, args, archive_sha):
+    # The caller inspects the full immutable reference. Docker may normalize
+    # RepoDigests to 'postgres@...'; the fixed amd64 ID is the byte identity.
+    require(pg.get("Id") == PG_ID and pg.get("Os") == "linux" and pg.get("Architecture") == "amd64", "postgres_cached_image_identity")
+    require(ai.get("Id") == args.ai_image_id and ai.get("Os") == "linux" and ai.get("Architecture") == "amd64"
+            and type(ai.get("Size")) is int and 0 < ai["Size"] <= 512 * 1024**2, "ai_cached_image_identity")
+    config = ai.get("Config") or {}
+    labels = config.get("Labels") or {}
+    require(all(labels.get(component.SOURCE_LABEL + key) == value for key, value in
+                (("commit", args.expected_commit), ("tree", args.expected_tree), ("archive-sha256", archive_sha))),
+            "ai_cached_source_identity")
+    require(config.get("Cmd") == AI_COMMAND and config.get("WorkingDir") == "/app"
+            and not config.get("Entrypoint"), "ai_shipping_command_identity")
+    # Never transfer arbitrary caller/image environment into this disposable test.
+    allowed = {"PATH", "LANG", "GPG_KEY", "PYTHON_VERSION", "PYTHON_SHA256", "PYTHONUNBUFFERED", "PIP_NO_CACHE_DIR",
+               "COSTFLOW_IMAGE_SOURCE_COMMIT", "COSTFLOW_IMAGE_SOURCE_TREE", "COSTFLOW_IMAGE_SOURCE_ARCHIVE_SHA256"}
+    require(all(isinstance(row, str) and row.partition("=")[0] in allowed for row in config.get("Env", [])),
+            "ai_image_environment_scope")
+
+
+def check_isolation(info, run, *, postgres, mounts=()):
+    from scripts.real_auth_stack import LABEL
+
+    host = info["HostConfig"]
+    expected_tmpfs = ({"/tmp", "/var/lib/postgresql/data", "/var/run/postgresql"} if postgres else {"/tmp"})
+    require(info["Image"] == (PG_ID if postgres else run.ai_image_id)
+            and re.fullmatch(r"[0-9a-f]{64}", info["Id"]) and info["Name"] == "/" + run.owner.network + ("-postgres" if postgres else "-ai")
+            and info["Config"]["Labels"].get(LABEL) == run.run_id
+            and info["Config"]["User"] == ("999:999" if postgres else "1000:1000")
+            and host["NetworkMode"] == run.owner.network
+            and set(info["NetworkSettings"]["Networks"]) == {run.owner.network}
+            and not host.get("PortBindings") and not any(info["NetworkSettings"].get("Ports", {}).values())
+            and host["Memory"] == host["MemorySwap"] == (768 if postgres else 384) * 1024**2
+            and host["NanoCpus"] == (1000000000 if postgres else 200000000)
+            and host["PidsLimit"] == (128 if postgres else 64)
+            and host["ReadonlyRootfs"] is True and host["CapDrop"] == ["ALL"] and not host.get("CapAdd")
+            and host.get("Privileged") is False and "no-new-privileges" in host["SecurityOpt"]
+            and host["LogConfig"]["Type"] == "none" and host["RestartPolicy"]["Name"] == "no"
+            and set(host.get("Tmpfs") or {}) == expected_tmpfs, "ai_database_runtime_isolation")
+    observed = [(row["Source"], row["Destination"]) for row in info["Mounts"] if row["Type"] == "bind" and row["RW"] is False]
+    require(sorted(observed) == sorted(mounts) and all(row["Type"] in {"bind", "tmpfs"} for row in info["Mounts"])
+            and sum(row["Type"] == "bind" for row in info["Mounts"]) == len(mounts), "ai_database_mount_isolation")
+
+
+def health_response(status, raw):
+    require(status == 200 and len(raw) <= 4096, "ai_health_response")
+    body = json.loads(raw)
+    require(isinstance(body, dict) and set(body) == {"ok"} and body["ok"] is True, "ai_health_response")
+
+
+def lifecycle_logs(raw, supervisor_pid):
+    text = raw.decode("utf-8", errors="replace")
+    started = [int(pid) for pid in re.findall(r"Started server process \[(\d+)\]", text)]
+    finished = [int(pid) for pid in re.findall(r"Finished server process \[(\d+)\]", text)]
+    return {"started_workers": started, "finished_workers": finished,
+            "parent_started": text.count(f"Started parent process [{supervisor_pid}]") == 1,
+            "parent_finished": text.count(f"Stopping parent process [{supervisor_pid}]") == 1,
+            "startup_count": text.count("Application startup complete."),
+            "shutdown_count": text.count("Application shutdown complete."),
+            "startup_or_shutdown_error": any(marker in text for marker in
+                ("ERROR", "Traceback", "Application startup failed", "Application shutdown failed",
+                 "lifespan' protocol appears unsupported", "timeout graceful shutdown exceeded", "died", "respawn")),
+            "logs_sha256": component.sha256(raw)}
+
+
+def worker_snapshot(pids, parent):
+    rows = [component.proc_identity(pid) for pid in pids]
+    require(len(pids) == 2 and len(set(pids)) == 2 and all(row and row["pgrp"] == parent for row in rows),
+            "ai_worker_identity")
+    require(all(int(Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[1]) == parent for pid in pids),
+            "ai_worker_parent_identity")
+    return rows
+
+
+def observe_supervisor(argv, *, cwd=None, env=None, port=8080, startup_seconds=40, shutdown_seconds=15):
+    """Observe real child/group identities and complete logs, never supervisor exit alone."""
+    import tempfile
+
+    require(sys.platform == "linux" and 0 < startup_seconds <= 40 and 0 < shutdown_seconds <= 15, "ai_observer_bounds")
+    record = {"requested_signal": "SIGTERM", "health_passed": False, "stable_workers": False, "startup_timeout": False,
+              "signal_sent": False, "forced_kill": False, "shutdown_timeout": False, "child_reaped": False}
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    with tempfile.TemporaryFile() as capture:
+        process = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=capture,
+            stderr=subprocess.STDOUT, start_new_session=True, preexec_fn=component.server_file_limit)
+        identity = component.proc_identity(process.pid)
+        workers = []
+        try:
+            require(identity and identity["pgrp"] == process.pid, "ai_supervisor_identity")
+            record["supervisor_identity"] = identity
+            end, previous, stable_since = time.monotonic() + startup_seconds, None, None
+            while process.poll() is None and time.monotonic() < end:
+                logs = lifecycle_logs(os.pread(capture.fileno(), component.SERVER_CAPTURE_BYTES, 0), process.pid)
+                require(not logs["startup_or_shutdown_error"] and len(logs["started_workers"]) <= 2, "ai_startup_error_or_respawn")
+                if len(logs["started_workers"]) == 2 and logs["startup_count"] == 2:
+                    workers = worker_snapshot(logs["started_workers"], process.pid)
+                    try:
+                        with opener.open(f"http://127.0.0.1:{port}/ai/health", timeout=0.5) as response:
+                            health_response(response.status, response.read(4097))
+                        record["health_passed"] = True
+                        if workers != previous:
+                            previous, stable_since = workers, time.monotonic()
+                        elif time.monotonic() - stable_since >= 1:
+                            record.update(stable_workers=True, worker_identities=workers)
+                            break
+                    except (OSError, TimeoutError):
+                        pass
+                time.sleep(0.05)
+            if not record["stable_workers"] and process.poll() is None:
+                record["startup_timeout"] = True
+        except (Exception, KeyboardInterrupt) as error:
+            record["observer_error"] = str(error) if isinstance(error, component.ComponentBlocked) else type(error).__name__
+        finally:
+            if process.poll() is None:
+                require(component.proc_identity(process.pid) == identity, "ai_supervisor_identity_changed")
+                process.send_signal(signal.SIGTERM)
+                record["signal_sent"] = True
+            try:
+                process.wait(timeout=shutdown_seconds)
+                record["child_reaped"] = True
+            except subprocess.TimeoutExpired:
+                record.update(shutdown_timeout=True, forced_kill=True)
+                require(component.proc_identity(process.pid) == identity, "ai_supervisor_identity_changed_before_kill")
+                os.killpg(identity["pgrp"], signal.SIGKILL)
+                process.wait(timeout=2)
+                record["child_reaped"] = True
+            record["child_returncode"] = process.returncode
+            record["supervisor_identity_gone"] = component.proc_identity(process.pid) != identity
+            record["worker_identities_gone"] = len(workers) == 2 and all(component.proc_identity(row["pid"]) != row for row in workers)
+            remaining, errors = component.observe_group(process.pid)
+            settle = time.monotonic() + 2
+            while remaining and not errors and time.monotonic() < settle:
+                time.sleep(0.05)
+                remaining, errors = component.observe_group(process.pid)
+            record.update(process_group_remaining=remaining, process_group_read_errors=errors)
+            if remaining and not errors and all(component.proc_identity(row["pid"]) == row for row in remaining):
+                record["forced_kill"] = True
+                os.killpg(process.pid, signal.SIGKILL)
+            size = os.fstat(capture.fileno()).st_size
+            raw = os.pread(capture.fileno(), component.SERVER_CAPTURE_BYTES + 1, 0)
+            record.update(lifecycle_logs(raw, process.pid))
+            record.update(captured_bytes=size, capture_complete=len(raw) == size,
+                          capture_limit_reached=size >= component.SERVER_CAPTURE_BYTES)
+    return record
+
+
+def shutdown_verdict(record):
+    workers = [row.get("pid") for row in record.get("worker_identities", [])]
+    return bool(record.get("uvicorn_version") == "0.32.1" and record.get("requested_signal") == "SIGTERM"
+        and record.get("child_returncode") == 0 and len(workers) == len(set(workers)) == 2
+        and record.get("started_workers") == workers and sorted(record.get("finished_workers", [])) == sorted(workers)
+        and record.get("startup_count") == record.get("shutdown_count") == 2
+        and all(record.get(key) is True for key in ("health_passed", "stable_workers", "signal_sent", "child_reaped",
+            "supervisor_identity_gone", "worker_identities_gone", "parent_started", "parent_finished", "capture_complete"))
+        and all(record.get(key) is False for key in ("forced_kill", "startup_timeout", "shutdown_timeout", "startup_or_shutdown_error", "capture_limit_reached"))
+        and record.get("process_group_remaining") == [] and record.get("process_group_read_errors") == 0
+        and "observer_error" not in record)
+
+
+def payload_result(raw):
+    rows = [json.loads(line) for line in raw.splitlines() if line.startswith("{")]
+    require(1 <= len(rows) <= 2 and all(isinstance(row, dict) for row in rows), "ai_payload_record")
+    observations = [row for row in rows if set(row) == {"lifecycle", "application_bytes", "active_pins"}]
+    errors = [row for row in rows if set(row) == {"status", "error"} and row["status"] == "failed"
+              and isinstance(row["error"], str) and re.fullmatch(r"[A-Za-z_]{1,80}", row["error"])]
+    require(len(observations) <= 1 and len(observations) + len(errors) == len(rows), "ai_payload_record")
+    # Preserve the observer's classified terminal even when it is followed by
+    # the payload's coded failure. Raw application/server logs never leave it.
+    return (observations[0] if observations else errors[0]), len(rows) == 1 and bool(observations)
+
+
+def check_application_inputs(expected, application_root=Path("/app")):
+    root = application_root / "ai_gateway"
+    require(root.is_dir() and root == root.resolve() and all(not path.is_symlink() for path in root.rglob("*")), "ai_application_layout")
+    files = {str(path.relative_to(root)): component.sha256(path.read_bytes()) for path in root.rglob("*")
+             if path.is_file() and "__pycache__" not in path.parts}
+    require(files == expected["files"], "ai_application_bytes")
+    actual = {re.sub(r"[-_.]+", "-", d.metadata["Name"]).lower(): d.version for d in importlib.metadata.distributions()}
+    require(all(actual.get(name) == version for name, version in expected["pins"].items()), "ai_active_pin_inventory")
+    require(actual.get("uvicorn") == "0.32.1", "ai_uvicorn_version_drift")
+    return actual
+
+
+def container_check(expected_file):
+    expected = json.loads(Path(expected_file).read_bytes())
+    actual = check_application_inputs(expected)
+    component.import_component_app("ai_gateway")
+    record = observe_supervisor(AI_COMMAND)
+    record["uvicorn_version"] = actual["uvicorn"]
+    print(json.dumps({"lifecycle": record, "application_bytes": "passed", "active_pins": len(expected["pins"])}), flush=True)
+    require(shutdown_verdict(record), "ai_worker_lifecycle_failed")
+
+
+def database_sql(run, database, sql):
+    encoded = base64.b64encode(sql.encode()).decode("ascii")
+    # Only public SQL is in argv. The temporary password stays in the owned PG
+    # container environment, and psql substitution is outside dollar-quoted SQL.
+    return run.docker("exec", run.owner.network + "-postgres", "sh", "-c",
+        'printf %s "$1" | base64 -d | psql -X -qAt -v ON_ERROR_STOP=1 -v role_password="$CF_AI_PASSWORD" -U postgres -d "$2"',
+        "cf-ai-sql", encoded, database).strip()
+
+
+def catalog_sql():
+    return """SELECT json_build_object(
+      'version', current_setting('server_version_num')::int,
+      'tables', (SELECT coalesce(json_agg(json_build_object('name',c.relname,'owner',pg_get_userbyid(c.relowner)) ORDER BY c.relname),'[]')
+                 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='ai_gateway' AND c.relkind='r'),
+      'indexes', (SELECT coalesce(json_agg(json_build_object('name',c.relname,'owner',pg_get_userbyid(c.relowner),
+                    'valid',i.indisvalid,'ready',i.indisready) ORDER BY c.relname),'[]') FROM pg_class c
+                 JOIN pg_namespace n ON n.oid=c.relnamespace JOIN pg_index i ON i.indexrelid=c.oid WHERE n.nspname='ai_gateway'),
+      'role_safe', (SELECT NOT rolsuper AND NOT rolcreatedb AND NOT rolcreaterole AND NOT rolreplication AND NOT rolbypassrls
+                     AND NOT rolinherit AND rolcanlogin AND rolconfig=ARRAY['search_path=ai_gateway'] FROM pg_roles WHERE rolname='ai_gw'),
+      'schema_create', has_schema_privilege('ai_gw','ai_gateway','CREATE'),
+      'public_create', has_schema_privilege('ai_gw','public','CREATE'),
+      'sessions', (SELECT count(*) FROM pg_stat_activity WHERE usename='ai_gw'));
+    """
+
+
+def check_catalog(row, *, initial):
+    require(type(row.get("version")) is int and row["version"] == 150008 and row.get("role_safe") is True
+            and row.get("schema_create") is True and row.get("public_create") is False
+            and type(row.get("sessions")) is int and row["sessions"] == 0, "ai_database_role_or_connections")
+    tables, indexes = row.get("tables"), row.get("indexes")
+    require(tables == ([] if initial else [{"name": name, "owner": "ai_gw"} for name in TABLES]), "ai_database_tables")
+    require(indexes == ([] if initial else [{"name": name, "owner": "ai_gw", "valid": True, "ready": True} for name in INDEXES]),
+            "ai_database_indexes")
+
+
+def run_checks(run, args, root, report):
+    from scripts import real_auth_recovery
+
+    report["capacity"] = component.check_docker_capacity(json.loads(run.docker("info", "--format", "{{json .}}")))
+    memory = real_auth_recovery.memory_headroom()
+    require(memory["effective_available_bytes"] >= MEMORY_MIB * 1024**2, "ai_database_memory_headroom")
+    report["capacity"]["memory"] = memory
+    context = run.context("ai_gateway", ["ai_gateway"]) / "ai_gateway"
+    archive_sha = component.sha256((run.private / "ai_gateway.tar").read_bytes())
+    check_cached_images(run.inspect("image", args.ai_image_id), run.inspect("image", PG_REF), args, archive_sha)
+    expected = run.file(run.private / "ai-expected.json", json.dumps({"pins": component.active_service_pins(root, "ai_gateway"),
+        "files": {str(p.relative_to(context)): component.sha256(p.read_bytes()) for p in context.rglob("*") if p.is_file()}}).encode())
+    payload = run.file(run.private / "ai_database_validation.py", Path(__file__).read_bytes())
+    shared = run.file(run.private / "service_component_validation.py", Path(component.__file__).read_bytes())
+    for path in (expected, payload, shared):
+        path.chmod(0o644)
+    run.ai_image_id = args.ai_image_id
+    run.owner.image_ids = {"postgres": PG_ID}
+    # ComponentRun replaces run_id; rebind the network before its first mutation.
+    run.owner.network = "cf-ai-" + run.run_id
+    run.owner.create_network()
+    database = "cf_ai_" + run.run_id
+    admin_password, ai_password = secrets.token_hex(24), secrets.token_hex(24)
+    run.owner.create("postgres", PG_REF, {"POSTGRES_PASSWORD": admin_password, "CF_AI_PASSWORD": ai_password,
+        "POSTGRES_DB": database, "POSTGRES_INITDB_ARGS": "--auth-host=scram-sha-256 --auth-local=trust"})
+    pg_name = run.owner.network + "-postgres"
+    pg_info = run.inspect("container", pg_name)
+    check_isolation(pg_info, run, postgres=True)
+    run.owner.containers[-1] = (pg_info["Id"], PG_ID)
+    for _ in range(30):
+        result = run.command(["docker", "exec", pg_name, "pg_isready", "-U", "postgres", "-d", database], timeout=2)
+        if result.returncode == 0:
+            break
+        time.sleep(0.2)
+    else:
+        raise component.ComponentBlocked("postgres_readiness_timeout")
+    role_sql = (root / "admin_service/ai_gateway_role.sql").read_text()
+    # The reviewed role script sees the already-created temporary role and keeps
+    # its grants/revokes/search_path intact. No application DDL is seeded here.
+    seed = "SELECT format('CREATE ROLE ai_gw LOGIN PASSWORD %L NOINHERIT', :'role_password') \\gexec\n" + role_sql
+    database_sql(run, database, seed)
+    initial = json.loads(database_sql(run, database, catalog_sql()))
+    check_catalog(initial, initial=True)
+    report["initial_database"] = initial
+    env_file = run.owner.private_file("ai.env", "AI_GW_DSN=postgresql://ai_gw:" + ai_password + "@postgres:5432/" + database
+        + "?options=-c%20search_path%3Dai_gateway\nPYTHONDONTWRITEBYTECODE=1\nPYTHONPYCACHEPREFIX=/tmp/pycache\n"
+        + "".join(key + "=\n" for key in (*PROVIDER_KEYS, "SUPABASE_ANON_KEY", "ADMIN_USER_IDS")))
+    name = run.owner.network + "-ai"
+    require(run.owner.inspect("container", name, absent_ok=True) is None, "ai_container_name_collision")
+    run.owner.containers.append((name, args.ai_image_id))
+    mounts = [(str(path), target) for path, target in ((expected, "/opt/ai-expected.json"),
+        (payload, "/opt/ai_database_validation.py"), (shared, "/opt/service_component_validation.py"))]
+    argv = ["create", "--name", name, "--label", "com.costflow.auth-rehearsal=" + run.run_id,
+        "--pull=never", "--platform=linux/amd64", "--network=" + run.owner.network, "--user=1000:1000",
+        "--env-file", str(env_file), "--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges",
+        "--memory=384m", "--memory-swap=384m", "--cpus=0.2", "--pids-limit=64", "--restart=no", "--log-driver=none",
+        "--tmpfs=/tmp:rw,noexec,nosuid,size=16m,uid=1000,gid=1000", "--entrypoint=/usr/bin/timeout"]
+    for path, target in mounts:
+        argv.extend(["--mount", f"type=bind,source={path},target={target},readonly"])
+    cid = run.docker(*argv, args.ai_image_id, "-s", "TERM", "-k", "3", "75", "sh", "-c",
+        "python -m pip --isolated check && python -B /opt/ai_database_validation.py --container-check /opt/ai-expected.json").strip()
+    require(re.fullmatch(r"[0-9a-f]{64}", cid), "ai_container_id")
+    run.owner.containers[-1] = (cid, args.ai_image_id)
+    check_isolation(run.inspect("container", cid), run, postgres=False, mounts=mounts)
+    result = run.command(["docker", "start", "--attach", cid], timeout=80)
+    state = run.inspect("container", cid)
+    observed, complete = payload_result(result.stdout)
+    report["ai_result"] = observed
+    require(result.returncode == 0 and state["Id"] == cid and state["State"]["Running"] is False and state["State"]["ExitCode"] == 0
+            and state["State"]["OOMKilled"] is False and state["RestartCount"] == 0
+            and complete and observed.get("application_bytes") == "passed" and shutdown_verdict(observed.get("lifecycle", {})), "ai_runtime_terminal")
+    final = json.loads(database_sql(run, database, catalog_sql()))
+    check_catalog(final, initial=False)
+    require(database_sql(run, database, "SELECT count(*) FROM ai_gateway.provider_secrets;") == "0", "ai_provider_secret_rows")
+    pg_final = run.inspect("container", pg_info["Id"])
+    require(pg_final["State"]["Running"] is True and pg_final["State"]["OOMKilled"] is False
+            and pg_final["RestartCount"] == 0, "postgres_runtime_terminal")
+    report.update(final_database=final, provider_secret_rows=0, ai_archive_sha256=archive_sha, status="passed")
+
+
+def execute(args, root, report):
+    from scripts import cloud_dev, real_auth_stack
+
+    require(sys.platform == "linux" and os.geteuid() != 0, "ordinary_linux_user_required")
+    require(component.shutil.which("docker", path=real_auth_stack.clean_env()["PATH"]) is not None, "docker_missing")
+    require(Path("/var/run/docker.sock").is_socket() and os.access("/var/run/docker.sock", os.R_OK | os.W_OK), "docker_socket_permission")
+    require(root.resolve() == cloud_dev.ROOT.resolve(), "entry_source_root_mismatch")
+    report["source"] = {**cloud_dev.check_source(args.expected_commit, args.expected_tree), "verified": True}
+    output = cloud_dev.fresh_output(str(args.output))
+    report.update(status="running", execution="linux_ai_disposable_database")
+    run = None
+    def interrupted(signum, frame):
+        raise component.ComponentBlocked("ai_database_interrupted")
+    handlers = {sig: signal.signal(sig, interrupted) for sig in (signal.SIGINT, signal.SIGTERM)}
+    try:
+        (output / "ai-database.json").write_text(json.dumps(report, indent=2) + "\n")
+        run = component.ComponentRun(root, output, time.monotonic() + TOTAL_SECONDS)
+        run.prepare({})
+        run_checks(run, args, root, report)
+    except (Exception, KeyboardInterrupt) as error:
+        report.update(status="failed", error=str(error) if isinstance(error, component.ComponentBlocked) else type(error).__name__)
+    finally:
+        try:
+            with real_auth_stack.deferred_signals():
+                report["cleanup"] = run.cleanup(discover_builds=False) if run else {"complete": True, "errors": []}
+                report["command_diagnostics"] = run.diagnostics if run else []
+                report["images_retained_local_cache"] = True
+                try:
+                    cloud_dev.check_source(args.expected_commit, args.expected_tree)
+                    report["source_unchanged"] = True
+                except Exception:
+                    report.update(status="failed", source_unchanged=False)
+                if not report["cleanup"]["complete"] or signal.sigpending() & {signal.SIGINT, signal.SIGTERM}:
+                    report["status"] = "failed"
+                report["qualification"]["ai_database_live_acceptance"] = report["status"] == "passed"
+                (output / "ai-database.json").write_text(json.dumps(report, indent=2) + "\n")
+        finally:
+            for sig, handler in handlers.items():
+                signal.signal(sig, handler)
+    return report
+
+
+if __name__ == "__main__":
+    try:
+        require(len(sys.argv) == 3 and sys.argv[1] == "--container-check", "internal_ai_payload_only")
+        container_check(sys.argv[2])
+    except Exception as error:
+        print(json.dumps({"status": "failed", "error": str(error) if isinstance(error, component.ComponentBlocked) else type(error).__name__}), flush=True)
+        raise SystemExit(1) from None

@@ -1800,6 +1800,8 @@ def main() -> int:
     components.add_argument("--expected-commit", required=True)
     components.add_argument("--expected-tree", required=True)
     components.add_argument("--execute", action="store_true")
+    components.add_argument("--mode", choices=("three-components", "ai-database"), default="three-components")
+    components.add_argument("--ai-image-id", help="Exact cached AI image ID; required for ai-database execution")
     components.add_argument("--output", type=Path)
     components.add_argument("--build-proxy-config", type=Path)
     components.add_argument("--trust-existing-proxy-ca", action="store_true")

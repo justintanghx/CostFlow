@@ -1,0 +1,164 @@
+CostFlow task startup: as_found=dedicated_paths_absent inheritance=unverified
+{
+  "status": "passed",
+  "mode": "prepare",
+  "source": {
+    "checkout": "/workspace/CostFlow-Recovery-task-95fda64d",
+    "commit": "95fda64de9e06ddd31be23edcf09319dee42740a",
+    "tree": "b95947a2c40e6131159b4c882e0fb7982ac72009",
+    "branch": "detached",
+    "git_status": "",
+    "lock_sha256": {
+      "requirements/cloud-locks.json": "0cdf6ccf7022ca3345ab4d28c58c3aac7596ae4ec41f69bfc7c65c3523475f01",
+      "requirements/cloud-build.lock": "bf8824b83da90e76b9bd4854d756d08ba3e85f934ffe13ca9ae529e83d500002",
+      "requirements/cloud-dev.lock": "f9b3e560dcd1f62a1ddde8c8f61447a1dd33944b3c9725b8a3e249fa19163477"
+    }
+  },
+  "runtime": {
+    "python_version": "3.13.7",
+    "prefix": "/workspace/CostFlow-Recovery-venv-95fda64d",
+    "executable": "/workspace/CostFlow-Recovery-venv-95fda64d/bin/python",
+    "active_locked_requirements": 113,
+    "lock_mismatches": 0,
+    "optional_tencent_sdk_in_application_venv": false,
+    "pip_check": "passed",
+    "dependencies_installed": true
+  },
+  "local_source_validation": false
+}
+{
+  "status": "passed",
+  "mode": "verify",
+  "source": {
+    "checkout": "/workspace/CostFlow-Recovery-task-95fda64d",
+    "commit": "95fda64de9e06ddd31be23edcf09319dee42740a",
+    "tree": "b95947a2c40e6131159b4c882e0fb7982ac72009",
+    "branch": "detached",
+    "git_status": "",
+    "lock_sha256": {
+      "requirements/cloud-locks.json": "0cdf6ccf7022ca3345ab4d28c58c3aac7596ae4ec41f69bfc7c65c3523475f01",
+      "requirements/cloud-build.lock": "bf8824b83da90e76b9bd4854d756d08ba3e85f934ffe13ca9ae529e83d500002",
+      "requirements/cloud-dev.lock": "f9b3e560dcd1f62a1ddde8c8f61447a1dd33944b3c9725b8a3e249fa19163477"
+    }
+  },
+  "runtime": {
+    "python_version": "3.13.7",
+    "prefix": "/workspace/CostFlow-Recovery-venv-95fda64d",
+    "executable": "/workspace/CostFlow-Recovery-venv-95fda64d/bin/python",
+    "active_locked_requirements": 113,
+    "lock_mismatches": 0,
+    "optional_tencent_sdk_in_application_venv": false,
+    "pip_check": "passed",
+    "dependencies_installed": false
+  }
+}
+{"git_preflight": "identity.files", "state": "start"}
+{"git_preflight": "identity.files", "state": "complete"}
+{"git_preflight": "identity.commit", "state": "start"}
+{"git_preflight": "identity.commit", "state": "complete"}
+{"git_preflight": "identity.tree", "state": "start"}
+{"git_preflight": "identity.tree", "state": "complete"}
+{"git_preflight": "identity.clean", "state": "start"}
+{"git_preflight": "identity.clean", "state": "complete"}
+{
+  "python": "3.13.7",
+  "platform": "linux",
+  "required_python": "3.13.7",
+  "lock_sha256": {
+    "cloud-build.lock": "bf8824b83da90e76b9bd4854d756d08ba3e85f934ffe13ca9ae529e83d500002",
+    "cloud-dev.lock": "f9b3e560dcd1f62a1ddde8c8f61447a1dd33944b3c9725b8a3e249fa19163477"
+  },
+  "source_content_sha256": "f8adf73564e876160d9cf08ea9c8626cd834009d0f0a1506e57167388d4497fd",
+  "source_file_count": 2213,
+  "scripts_sha256": {
+    "cloud_dev.py": "5eb10d026aaf1ee1aa85416834092f3bc3ef7718a88b81e65e86bbf1bd7bb964",
+    "cloud_workload.py": "128c876441ef4652543db352c9bc0dcb58c0fc35785da5be8f57e81d464e0bd5"
+  },
+  "head": "95fda64de9e06ddd31be23edcf09319dee42740a",
+  "tree": "b95947a2c40e6131159b4c882e0fb7982ac72009",
+  "dirty": false,
+  "packages": {
+    "psycopg": "3.2.3",
+    "psycopg-pool": "3.3.3",
+    "fastapi": "0.115.6",
+    "starlette": "0.41.3",
+    "anyio": "4.15.1",
+    "pytest": "9.1.1"
+  },
+  "release_qualified": false,
+  "runtime": {
+    "active_locked_requirements": 113,
+    "lock_mismatches": 0,
+    "optional_tencent_sdk_in_application_venv": false,
+    "pip_check": "passed"
+  }
+}
+{
+  "status": "passed",
+  "mode": "verify",
+  "source": {
+    "checkout": "/workspace/CostFlow-Recovery-task-95fda64d",
+    "commit": "95fda64de9e06ddd31be23edcf09319dee42740a",
+    "tree": "b95947a2c40e6131159b4c882e0fb7982ac72009",
+    "branch": "detached",
+    "git_status": "",
+    "lock_sha256": {
+      "requirements/cloud-locks.json": "0cdf6ccf7022ca3345ab4d28c58c3aac7596ae4ec41f69bfc7c65c3523475f01",
+      "requirements/cloud-build.lock": "bf8824b83da90e76b9bd4854d756d08ba3e85f934ffe13ca9ae529e83d500002",
+      "requirements/cloud-dev.lock": "f9b3e560dcd1f62a1ddde8c8f61447a1dd33944b3c9725b8a3e249fa19163477"
+    }
+  },
+  "runtime": {
+    "python_version": "3.13.7",
+    "prefix": "/workspace/CostFlow-Recovery-venv-95fda64d",
+    "executable": "/workspace/CostFlow-Recovery-venv-95fda64d/bin/python",
+    "active_locked_requirements": 113,
+    "lock_mismatches": 0,
+    "optional_tencent_sdk_in_application_venv": false,
+    "pip_check": "passed",
+    "dependencies_installed": false
+  }
+}
+{"git_preflight": "identity.files", "state": "start"}
+{"git_preflight": "identity.files", "state": "complete"}
+{"git_preflight": "identity.commit", "state": "start"}
+{"git_preflight": "identity.commit", "state": "complete"}
+{"git_preflight": "identity.tree", "state": "start"}
+{"git_preflight": "identity.tree", "state": "complete"}
+{"git_preflight": "identity.clean", "state": "start"}
+{"git_preflight": "identity.clean", "state": "complete"}
+{
+  "python": "3.13.7",
+  "platform": "linux",
+  "required_python": "3.13.7",
+  "lock_sha256": {
+    "cloud-build.lock": "bf8824b83da90e76b9bd4854d756d08ba3e85f934ffe13ca9ae529e83d500002",
+    "cloud-dev.lock": "f9b3e560dcd1f62a1ddde8c8f61447a1dd33944b3c9725b8a3e249fa19163477"
+  },
+  "source_content_sha256": "f8adf73564e876160d9cf08ea9c8626cd834009d0f0a1506e57167388d4497fd",
+  "source_file_count": 2213,
+  "scripts_sha256": {
+    "cloud_dev.py": "5eb10d026aaf1ee1aa85416834092f3bc3ef7718a88b81e65e86bbf1bd7bb964",
+    "cloud_workload.py": "128c876441ef4652543db352c9bc0dcb58c0fc35785da5be8f57e81d464e0bd5"
+  },
+  "head": "95fda64de9e06ddd31be23edcf09319dee42740a",
+  "tree": "b95947a2c40e6131159b4c882e0fb7982ac72009",
+  "dirty": false,
+  "packages": {
+    "psycopg": "3.2.3",
+    "psycopg-pool": "3.3.3",
+    "fastapi": "0.115.6",
+    "starlette": "0.41.3",
+    "anyio": "4.15.1",
+    "pytest": "9.1.1"
+  },
+  "release_qualified": false,
+  "runtime": {
+    "active_locked_requirements": 113,
+    "lock_mismatches": 0,
+    "optional_tencent_sdk_in_application_venv": false,
+    "pip_check": "passed"
+  }
+}
+CostFlow task startup: result=passed mode=initialized_in_task platform_install_behavior=unverified
+protocol_exit_code=0

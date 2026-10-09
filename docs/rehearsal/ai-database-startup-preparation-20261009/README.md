@@ -1,0 +1,132 @@
+# AI + temporary PostgreSQL startup preparation — 2026-10-09
+
+This is one additional component option, prepared from commit
+`190bb42ba0cfc4a46ab95ca20197cbb31746f349`, tree
+`6e6c8d6e5c3eb37cd4c8c5bd75cc74dca5a6dfc2`, on
+`prep/ai-database-startup-20261009`. It has **offline verification only**. The
+earlier three-component Docker success keeps its original source identity and
+does not qualify this source or AI/database startup. Independent review and a
+separately authorized real run remain outstanding.
+
+The fixed Start protocol found all three dedicated paths absent, performed its
+one authorized installation, and passed with exit 0, helper `status: passed`,
+doctor success, Python 3.13.7 and 113 active locked requirements. The result is
+`initialized_in_task`; platform Install/Start injection, filesystem inheritance
+and reusable environment publication remain unverified. The bootstrap checkout,
+helper and venv were preserved; this work uses an independent source copy.
+Neither workspace nor source checkout had `.agents/skills` files. Repository
+`AGENTS.md` was read; secrets and session directories were not inspected.
+
+## Entry and boundaries
+
+```text
+python scripts/cloud_dev.py verify-components --mode ai-database \
+  --expected-commit <reviewed full commit> --expected-tree <reviewed full tree>
+```
+
+The default reads local source/locks and prints a plan, with
+`source.verified=false`; it creates no output, subprocess, container or network.
+Execution additionally requires `--execute --output <fresh external directory>
+--ai-image-id sha256:<exact cached AI image ID>`. These flags are execution
+controls, not a grant of operational approval. **No execute command was run in
+this preparation task.** No Docker pull/build/run, network/container creation,
+Actions dispatch, production/database access, trust/host/firewall/IAM change or
+provider call took place.
+
+The original default `three-components` mode, `network=none` guard and Uvicorn
+0.34.0 single-worker TERM `-15` / INT `0` rules stay intact. The ten-service GHA
+entry and runner-identity checks are unchanged; this component option supplies
+no GitHub identity and confers no native71, Windows, restore or release
+qualification. New tests join `LINUX_OWNER_MODULES` before Windows imports;
+there is no new Windows skip or change to historical optional/native nodes.
+
+## Runtime contract prepared for later review
+
+- Reuse `ComponentRun`'s bounded command capture, clean Docker clients, tracked
+  Git archive and exact private-file cleanup. Reuse `OwnedStack.create_network`,
+  PostgreSQL creation, ownership checks and cleanup. This mode disables discovery
+  of build remnants: only registered resources can be removed. Known container
+  IDs replace names after readback; unknown labels/images are refused. Images
+  remain cache, not deployment artifacts.
+- PostgreSQL uses exactly
+  `registry-1.docker.io/library/postgres@sha256:2c0d947901cfeaee8121e4f2f60fc55a4d1d6835708a21c9c70fec8eaf3f3dcb`,
+  amd64 ID `sha256:f5d14bcd5e0c590ecdb08b07284fb9470d3b94df5ee55da61964c3e88068fd1d`,
+  server version `150008`. The source's reviewed `full-manifest.json` must match.
+  Docker is asked to inspect the full reference; the fixed image ID binds bytes,
+  without assuming Docker's optional RepoDigests alias spelling.
+- AI cache identity requires exact commit/tree/archive labels, Linux amd64,
+  shipping WORKDIR/entrypoint/CMD, allowed image environment and explicit image
+  ID. The payload verifies every archived application/dependency input byte,
+  marker-aware active pins, installed Uvicorn 0.32.1 and `pip check`, then uses
+  the verified `/app` import. Existing `__pycache__` cannot be read via the
+  separate temporary cache prefix. Missing/mismatched cache fails; no fallback
+  pull, rebuild, mutable tag or historical image shortcut exists. A future
+  candidate image must match the candidate's own commit/tree/archive identity.
+- A random ownership label and `--internal` network connect only this run's
+  disposable PostgreSQL and AI observer. No published port, host network or
+  relay is used. PostgreSQL keeps the helper's UID 999, read-only root,
+  cap-drop/no-new-privileges and tmpfs PGDATA/socket mechanisms. AI uses UID
+  1000, read-only root, cap-drop/no-new-privileges, bounded tmpfs and an outer
+  timeout around the observer. The observer starts the **unchanged** shipping
+  `uvicorn ai_gateway.app:app --host 0.0.0.0 --port 8080 --workers 2` command.
+- Passwords are freshly generated only during explicit execution. Owned 0600
+  environment files are deleted during cleanup; password values never enter
+  command arguments, reports or Library. Public SQL travels through `docker
+  exec` and local psql, with the role password substituted inside the temporary
+  PG container. The reviewed `admin_service/ai_gateway_role.sql` is reused
+  unchanged after creating the temporary login. It retains NOINHERIT,
+  schema grants, public revocation and `search_path=ai_gateway`.
+- All application tables must initially be absent. No application DDL is seeded.
+  Two real AI lifespans must run `store.init()` and its advisory-lock DDL.
+  `/ai/health` must return HTTP 200 and exact boolean `ok=true`; two workers
+  must keep the same PID/start-time/parent/group identities across a stable
+  interval. Terminal checks require five `ai_gw`-owned tables, six ready/valid
+  owned indexes, no provider-secret rows and zero `ai_gw` sessions, read through
+  `docker exec` in PostgreSQL. Provider credentials are empty and no AI endpoint
+  that calls providers is used.
+- Uvicorn **0.32.1 multiprocess** supervisor TERM must return `0`, with both
+  workers' complete startup/shutdown/finished-process logs and identities gone,
+  parent startup/stop, complete bounded capture, no additional worker starts,
+  error, timeout, forced kill, OOM, restart or residual process group. The
+  supervisor return code alone cannot pass. PostgreSQL must still be running
+  without OOM/restart; all owned resources must then disappear. Failed lifecycle
+  observations are retained even when followed by a coded payload error.
+- Conservative test boundaries: PostgreSQL 768MiB/1CPU (matching the helper), AI
+  384MiB/0.2CPU, total 240 seconds with 60 reserved for cleanup, effective memory
+  headroom at least 2432MiB and Docker disk reserve 8GiB. The existing cgroup
+  ancestor-aware headroom function is reused and fails closed on unverified
+  controls. These are proposed boundaries, **not measured minimums**; admission
+  and cached image availability were not probed live in this task.
+
+## Verification and evidence
+
+See [validation.json](validation.json), [final-candidate.xml](final-candidate.xml)
+and [startup.txt](startup.txt). Source hashes bind the tested implementation;
+the published commit/tree are read back separately to avoid a self-reference.
+The final relevant retained gate returned 0: **346 passed, 1 existing Windows
+DPAPI skip**, including **58/58 new-mode nodes**. Ruff, compilation/import,
+plan-only CLI and the 113 active dependency pins passed. Eighteen JUnit
+`record_property`/xunit2 compatibility warnings are retained. The first run's
+46 passes and one corrected test-assertion failure are retained in the Library
+bundle; no failed evidence is rewritten. Final `/proc` readback confirms all ten
+original identities from the six real process regressions are gone.
+SQL/HTTP samples and Docker boundary substitutions test actual parsers and
+control flow, including original OwnedStack PostgreSQL argv and exact cleanup
+after AI failure. They are explicitly **not real PostgreSQL or Docker evidence**.
+
+The six real process regressions comprise four existing Uvicorn 0.34.0
+single-worker paths and two ordinary Python synthetic two-worker supervisors
+(normal and hanging parent). Synthetic observations have no claimed Uvicorn
+version. Normal/forced cleanup, full group disappearance, application byte/pin
+refusals, missing cache/memory, role/catalog/health failures, cancellation,
+source drift, foreign-object refusal and partial terminal rejection are covered.
+Real AI 0.32.1 lifespans, PostgreSQL advisory-lock DDL, permissions, live schema,
+connections, container OOM/state and resource cleanup remain unaccepted.
+
+Ruff, compilation/import, plan-only CLI and relevant retained contracts are the
+preparation gate. The complete product/real PostgreSQL/native gate is outside
+this authorized offline task and was not run. No `costflow/` code changed, so
+generated symbol/architecture documentation was not regenerated. This operating
+document records the new option without rewriting historical receipts. Ordinary
+test/private outputs retain the repository's seven-day lifecycle; only selected
+non-secret receipts and source are published.
