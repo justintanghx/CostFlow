@@ -1,11 +1,57 @@
-# Cloud-chain development status — 2026-10-06
+# Cloud-chain development status — 2026-10-09
 
 For **2026-10-09 task startup and migration**, use the
 [current cloud handoff](CLOUD_DEVELOPMENT_HANDOFF.md#current-cloud-entry-20261009).
 The e7/2c environment sections below preserve their dated evidence/candidate
 status; they are not the current 95fda bootstrap or canonical Start definition.
 
-## Latest qualification: native ten-service synthetic chain
+<a id="latest-ten-service-staging-20261009"></a>
+
+## Latest accepted gate: bounded ten-service Staging — 2026-10-09
+
+The coordinating parent's accepted execution summary marks the single
+[run37961551103](https://github.com/justintanghx/CostFlow/actions/runs/37961551103)
+**passed for the bounded ten-service Staging gate only**. Its one job took
+6 minutes 22 seconds; the complete run took 6 minutes 27 seconds. Construction K
+is `58becaff214cc3f5a471b6863f024e14bbf8a724`, application source S is
+`a8e49b8d3d0f79d2ce1b5a0d64c80147a5f747a0`, and source tree is
+`2ffce31f84ebc2cfd0b2943e775813423b86a452`.
+
+| Accepted observation | Result and boundary |
+| --- | --- |
+| Concurrent ten-service snapshots | Both snapshots normal; OOM and restart counts 0. |
+| Shipping authentication/session and Admin operations | All 15 authentication/session cases, Admin operations and rejection checks passed. |
+| Independent SQL/provider amount | Both read 50.00. |
+| TLS and retention | TLS 1.2/1.3 and staging retention passed. |
+| Runtime and final owned cleanup | `runtime.cleanup_complete=true`; total cleanup complete, 65 owned images removed, 6 original images preserved, no terminal cleanup errors and no production calls. |
+
+Two command observations have `returncode=1`; their causes have not been
+verified. The accepted final cleanup does not mean every intermediate command
+succeeded. Final destruction of GitHub's temporary VM was not directly observed.
+
+Evidence index: Library `libfile_e42babac109881919cebd24797e4c777`,
+`ten-service-cloud-summary-37961551103.zip`, 5286 bytes; supplied SHA-256
+`37271081b545e409037d4e5bb046a4276c690bddcac715a57c84f6b365a7b801`.
+Library read-only metadata confirmed the filename/size; one supported download
+failed and was not retried. This documentation update uses the supplied accepted
+summary; it did not independently recheck ZIP bytes or that hash.
+
+At 16:55 UTC on October 9, the account observation was 1867.3/2000 included minutes,
+132.7 remaining, an increase of 7 minutes from the preceding observation, and
+USD 0 payable. This is account-level evidence, not per-task billing attribution
+or authorization for another run.
+
+This result remains bound to the original S/K/tree. It does **not** cover the
+Windows preparation merged at `f8defc81a9f13bb0422fad7bc91cd62f69af8729`, its
+documentation successors, current signed payloads, real signing, installation
+or upgrades, or production recovery. Production recovery qualification remains
+false; the full cloud chain, Windows/release/consumer qualification and the
+remaining real-input/recovery gates stay open. No test, new Actions run or
+implementation change was performed for this progress update.
+
+<a id="latest-qualification-native-ten-service-synthetic-chain"></a>
+
+## Retained qualification: native ten-service synthetic chain — 2026-10-06
 
 [Run37412719979, attempt1](https://github.com/justintanghx/CostFlow/actions/runs/37412719979)
 **passed**, including main execution, first owned cleanup, evidence upload and
@@ -106,8 +152,9 @@ then54 controls cases passed; the final related modules passed148 tests,0 skips.
 A real owned-child pidfd test passed on the existing
 system interpreter; root0600 readback could not run locally without sudo. Code
 checkpoint776b0ed8 is published; no dispatch or production operation occurred.
-No further ten-service rerun is requested or authorized. This file is the single
-latest qualification entry; the dated records below retain their own identities.
+No further ten-service rerun is requested or authorized. The current accepted
+scope is listed above; this October6 section and the dated records below retain
+their own identities.
 
 ## Retained Linux milestones and remaining gates
 
@@ -125,7 +172,7 @@ It does not complete the full cloud qualification or a release.
 | Gate | Current evidence and boundary |
 | --- | --- |
 | Cache-independent Linux native auth/session chain | **Passed.** Ten PG checks, six provider/Admin/PostgREST/SQL component checks, all 15 shipping session checks, 69 auth migrations and six least-privilege roles. Five native services, the PG supervisor/foreground/group/detached workers, loopback listeners and owned PG/artifact roots were positively cleaned up. |
-| Exact Docker/Kong/Supabase ten-service stack | **Passed bounded synthetic native ten-service gate** on exact S/T/K above:32 public oracle fields, all15 shipping session cases, TLS1.2/1.3, Supavisor metadata/tenant, Admin/MFA, bootstrap/import/provider totals and retention; two snapshots prove all ten simultaneously running with fixed identities/limits, no OOM or restarts, over25.765901seconds. First cleanup passed, removing55 owned images and preserving6 baseline images. [Original successful summary and safe audit](rehearsal/ten-service-cleanup-wait-20261006/README.md#accepted-native-ten-service-run--2026-10-06). The [earlier four-container pass](rehearsal/container-auth-qualified-20261002/README.md) and [failed compatibility history](rehearsal/container-auth-20261002/README.md) remain separate. Production parity, real-data recovery, persistent production TLS/permissions, performance and Windows release remain unqualified. |
+| Exact Docker/Kong/Supabase ten-service stack | **Passed bounded ten-service Staging gate** on the [October 9 original S/K/tree](#latest-ten-service-staging-20261009): two normal snapshots, OOM/restarts 0, 15 authentication/session cases, Admin operations/rejections, SQL/provider 50.00, TLS 1.2/1.3 and staging retention. Runtime/final cleanup complete, 65 owned images removed and 6 original images retained. Two intermediate returncode 1 observations remain unexplained; final temporary-VM destruction is unobserved. The [October 6 original successful summary and safe audit](rehearsal/ten-service-cleanup-wait-20261006/README.md#accepted-native-ten-service-run--2026-10-06), [earlier four-container pass](rehearsal/container-auth-qualified-20261002/README.md) and [failed compatibility history](rehearsal/container-auth-20261002/README.md) retain their original bindings. New Windows preparation, actual signing/installation/upgrades and production recovery remain unqualified. |
 | Synthetic database restore and native API loopback TLS | **Passed on the existing owned PG cluster.** Frozen `aaee1dc` passed all15 session checks in13.989seconds, exit0. Its443,147-byte private custom dump restored143 auth/public tables,160 rows and74 migration ledger entries with strict logical schema, data, ownership/ACL/RLS, policies/functions/sequences, database/default settings and existing roles matching. Real provider/REST/SQL and shipping Business/Admin readback passed TLS1.2/1.3 plus certificate/plaintext/bearer rejection; final SQL proved restored-session revocation while the retained source stayed active. Six PIDs/listeners, four containers, one network and private files were absent after cleanup. [Failed and passed originals plus hash index](rehearsal/synthetic-restore-tls-20261002/README.md) remain distinct. This same-cluster receipt alone does not qualify fresh-cluster reconstruction; the separately qualified synthetic path is below. Production globals/restore remain unqualified. |
 | Fresh synthetic PG cluster reconstruction | **Passed bounded synthetic cold-image qualification.** [Run37082582776, attempt1](https://github.com/justintanghx/CostFlow/actions/runs/37082582776), activation `47c9943d`, frozen source `f83fe16b`/tree `940a1e88`, completed in132seconds. Four exact official images were initially absent, acquired once and removed; distinct source/target PG identities, all15 provider/shipping session checks, all17 fresh proofs and TLS1.2/1.3 passed. Ten tracked processes, eight containers, two networks, eight listeners, owned private files/directories and all four image references/IDs were positively absent. [Original four receipts and hash index](qualification/archive/2026-10-03-fresh-cluster-qualified/README.md). Earlier saved-executor resource block and first hosted setup failure remain separate failed evidence. This does not qualify a new physical server or production globals/backup. |
 | Production backup and isolated application restore | **Unqualified.** Earlier tiny synthetic API/worker, dump/restore and 086 rehearsals retain their own evidence. Actual backup provenance/coverage, approved isolated target, current expected BUSINESS manifest and executed application/rollback readback remain required by the existing restore gate. The production server rebuild definition remains inert and reference-only. |

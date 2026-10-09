@@ -12,10 +12,16 @@
 | --- | --- | --- |
 | Linux Business API、Admin、AI Gateway 三组件入口 | `190bb42ba0cfc4a46ab95ca20197cbb31746f349` / `6e6c8d6e5c3eb37cd4c8c5bd75cc74dca5a6dfc2` | 正式入口三组件通过、清理通过；AI 仅 pin/pip/import，未在此轮启动 AI lifespan 或 PG |
 | 隔离 Linux AI/PG 功能入口 | `cda0fff0bbd49599e67908735289e5cf6cf708bf` / `cdffda97b4050d3e28aa190c5d85f7673d4f0c38` | 正常新镜像构建、0.2CPU 输入检查及 AI1CPU/PG1CPU 正式入口通过；仅该精确来源的隔离组件验收 |
+| 十服务临时 Staging | S=`a8e49b8d3d0f79d2ce1b5a0d64c80147a5f747a0` / tree=`2ffce31f84ebc2cfd0b2943e775813423b86a452`；K=`58becaff214cc3f5a471b6863f024e14bbf8a724` | 唯一 run37961551103 **有限验收通过**；runtime/总清理完成，无生产调用；不覆盖新 Windows 准备改造、真实签名、安装升级或生产恢复 |
 
 总准备集成分支 `prep/cloud-chain-integration-20261009` 在此前组件集成步骤已普通非 force 快进至
 上述 cda 来源，推送时旧值 190 和远端回读均核验，其余远端引用未变化。
 这次 ref 移动没有复跑或验收 cda 的完整云链，也未改变 main、PR4、tags 或 CI。
+
+随后总准备集成分支普通合并 Windows 准备任务，整合提交为
+`f8defc81a9f13bb0422fad7bc91cd62f69af8729`，tree
+`ea6b2bead014dfbec109b7e154a58fe42bc7b1e0`。该准备合并及本次文档后继提交均未获得
+上述 Staging 实跑资格；Staging 的原 S/K 绑定保持，生产恢复 qualification 仍为 false。
 
 最终 AI/PG 一次执行合计 **65.44 秒**：构建/输入入口 47.47 秒（正常构建 36.35 秒），
 正式功能入口含收尾 **17.96 秒**。观察器在约 **4.05/4.11 秒**看到两个 worker 启动完成；
@@ -38,6 +44,24 @@ ai-inputs 仍为 0.2CPU，生产业务、native/recovery 和十服务门禁未�
 `final-source-integration-cda0fff0/integration-receipt.json`。仅最终隔离 AI/PG 报告的
 `ai_database_live_acceptance=true`；完整云链、Windows、native、release 和生产恢复尚未验收。
 来源、镜像、历史准备与后续实测细节见[已有 AI README](rehearsal/ai-database-startup-preparation-20261009/README.md)。
+
+## 十服务 Staging 实跑证据索引：2026-10-09
+
+[唯一运行37961551103](https://github.com/justintanghx/CostFlow/actions/runs/37961551103)
+单 job6分22秒、总6分27秒。十服务双快照正常、OOM/restart0；15项认证/会话、
+管理操作及拒绝、SQL/provider金额50.00一致、TLS1.2/1.3及staging retention通过。
+`runtime.cleanup_complete=true`、总清理complete；65个自有镜像清理、6个原有镜像保留。
+摘要两条命令returncode1的原因未核实，终态清理无错误不能推出所有中间命令成功；
+GitHub临时VM最终销毁未直接观察。16:55UTC账户1867.3/2000分钟、剩132.7，
+相较前次增加7分钟，应付0美元；仅账户级观测，不是逐任务计费证明或重跑授权。
+
+Library证据 `libfile_e42babac109881919cebd24797e4c777`，
+`ten-service-cloud-summary-37961551103.zip`，5286字节，提供的SHA-256
+`37271081b545e409037d4e5bb046a4276c690bddcac715a57c84f6b365a7b801`。
+本轮只读确认Library名称/大小；受支持下载一次失败，未重试，未重新核验ZIP字节/哈希。
+记录依据已提供的实跑摘要。通过范围与仍待真实输入的事项见
+[当前有限验收与边界](CLOUD_FULL_PLAN_STATUS.md#latest-ten-service-staging-20261009)。
+旧Library上传失败记录保留；本次不运行测试、不修改实现、不执行Actions或签名。
 
 ## AI 与固定 PG 镜像输入入口：2026-10-09
 
