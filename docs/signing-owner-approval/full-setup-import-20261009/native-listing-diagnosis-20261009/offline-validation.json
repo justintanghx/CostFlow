@@ -1,0 +1,32 @@
+{
+  "schema": "costflow.native_listing_diagnostic_preparation.v1",
+  "base_commit": "5c32b22311bf6b797cecec229a6677e124415990",
+  "base_tree": "d0abb12518a33f398af4c59c84aebc0c8e9d144b",
+  "branch": "prep/inno-native-listing-diagnosis-20261009",
+  "tests": 117,
+  "failures": 0,
+  "errors": 0,
+  "skipped": 0,
+  "pytest_seconds": 2.86,
+  "ruff": "passed",
+  "input_manifest_sha256": "2187380eac0836153ab8d1cc99a84a030e1064cbf9f76a7ca2ba67ff59719d2d",
+  "linux_original_listing_reused": true,
+  "new_tool_compilation": false,
+  "native_observation_performed": false,
+  "native_retry_dispatched": false,
+  "comparison_still_exact": true,
+  "normalization_accepted": false,
+  "new_fields_only_public_member_names_sizes": true,
+  "diagnostic_bytes_cap": 12288,
+  "full_member_inventory_bytes_cap": 8192,
+  "samples_per_category": 6,
+  "old_run_branch_guard_retained": true,
+  "new_branch_execution_disabled_by_existing_ref_guard": true,
+  "ready": false,
+  "signing_allowed": false,
+  "original_failure_reclassified": false,
+  "actual_remaining_evidence": [
+    "Windows raw listing membership/sizes absent from original report",
+    "original ZIP not locally materialized: supported transfer failed; preserved exact artifact identity and reported failure facts"
+  ]
+}

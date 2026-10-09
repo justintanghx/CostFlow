@@ -126,13 +126,60 @@ def exact_inventory(root, expected):
             'DIRECTORY_SCOPE')
 
 
-def listing(text, expected):
+def listing_difference(rows, expected):
+    """Public virtual member names/sizes only; transforms classify, never accept."""
+    def public_name(name):
+        parts = name.replace('\\', '/').split('/')
+        return (len(name) <= 240 and len(parts) >= 2 and parts[0] in {'app', 'tmp'}
+                and all(part not in {'', '.', '..'} and ':' not in part for part in parts)
+                and Path(parts[-1]).suffix.lower() not in wrapper.gate.PRIVATE_SUFFIXES
+                and all(32 <= ord(char) < 127 for char in name))
+
+    safe = {name: size for name, size in rows.items()
+            if public_name(name) and 0 <= size <= inno.MAX_BYTES}
+    missing = sorted(expected.keys() - rows.keys())
+    extra = sorted(rows.keys() - expected.keys())
+    sizes = sorted(name for name in expected.keys() & rows.keys() if rows[name] != expected[name])
+    separator_pairs = [(name, name.replace('\\', '/')) for name in safe
+                       if '\\' in name and name.replace('\\', '/') in expected]
+    by_case = {name.casefold(): name for name in expected}
+    case_pairs = [(name, by_case[name.replace('\\', '/').casefold()]) for name in safe
+                  if name.replace('\\', '/') not in expected
+                  and name.replace('\\', '/').casefold() in by_case]
+    result = {'comparison': 'exact_name_and_size', 'expected_count': len(expected), 'actual_count': len(rows),
+              'missing_count': len(missing), 'unexpected_count': len(extra), 'size_mismatch_count': len(sizes),
+              'separator_name_pairs': len(separator_pairs),
+              'separator_same_size_pairs': sum(rows[a] == expected[b] for a, b in separator_pairs),
+              'case_name_pairs': len(case_pairs), 'withheld_nonpublic_or_out_of_range_count': len(rows) - len(safe),
+              'sample_limit': 6, 'normalization_accepted': False,
+              'missing': [{'path': name, 'expected_bytes': expected[name]} for name in missing[:6]],
+              'unexpected': [{'path': name, 'actual_bytes': safe[name]} for name in extra if name in safe][:6],
+              'size_mismatches': [{'path': name, 'expected_bytes': expected[name], 'actual_bytes': safe[name]}
+                                  for name in sizes if name in safe][:6]}
+    for label, pairs in (('separator_examples', separator_pairs), ('case_examples', case_pairs)):
+        result[label] = [{'actual_path': a, 'expected_path': b, 'actual_bytes': rows[a], 'expected_bytes': expected[b]}
+                         for a, b in sorted(pairs)[:6]]
+    members = [{'path': name, 'bytes': size} for name, size in sorted(safe.items())]
+    # The fixed 95-file installer fits; anomalous large input only gets samples.
+    result['actual_members_complete'] = len(safe) == len(rows) and len(json.dumps(members).encode()) <= 8192
+    if result['actual_members_complete']:
+        result['actual_members'] = members
+    if len(json.dumps(result).encode()) > 12288:
+        result.pop('actual_members', None)
+        result['actual_members_complete'] = False
+    return result
+
+
+def listing(text, expected, diagnostics=None, role=None):
     rows = {}
     for line in text.splitlines():
         match = re.fullmatch(r'([0-9]+) (.+)', line)
         require(match is not None and match[2] not in rows, 'LIST_FORMAT')
         rows[match[2]] = int(match[1])
-    require(rows == {name: row['bytes'] for name, row in expected.items()}, 'LIST_COVERAGE')
+    sizes = {name: row['bytes'] for name, row in expected.items()}
+    if rows != sizes and diagnostics is not None:
+        diagnostics.setdefault('listing_differences', {})[role] = listing_difference(rows, sizes)
+    require(rows == sizes, 'LIST_COVERAGE')
 
 
 def unsigned_pe(path):
@@ -353,7 +400,7 @@ def qualify(output):
                 'DATA_VERSION')
         text = run(phase + '-listing', [str(tool), '--silent', '--list', '--list-sizes',
                    '--no-extract-unknown', '--collisions', 'error', '--', str(path)])
-        listing(text, inventory)
+        listing(text, inventory, report, phase + '-listing')
         destination = work / phase
         destination.mkdir(exist_ok=False)
         run(phase + '-crc', [str(tool), '--silent', '--extract', '--test', '--no-extract-unknown',

@@ -1,0 +1,58 @@
+{
+  "schema": "costflow.preparation_sourcehash.v1",
+  "base_commit": "5c32b22311bf6b797cecec229a6677e124415990",
+  "files": [
+    {
+      "path": ".github/diagnostics/inno-tool-qualification.inputs.json",
+      "bytes": 5665,
+      "sha256": "2187380eac0836153ab8d1cc99a84a030e1064cbf9f76a7ca2ba67ff59719d2d"
+    },
+    {
+      "path": ".github/diagnostics/native-inno-tool-qualification.py",
+      "bytes": 28350,
+      "sha256": "530bc07925daafe12c38b6b10a1b0dfcb0c246136f2174d8464228f96d737fb9"
+    },
+    {
+      "path": ".github/workflows/native-minimum-diagnostic.yml",
+      "bytes": 8597,
+      "sha256": "f96c09e1a08ad79ef53d968aebe562c7280f430739b2f4ab5969a7e5be318198"
+    },
+    {
+      "path": "docs/signing-owner-approval/full-setup-import-20261009/native-listing-diagnosis-20261009/README.md",
+      "bytes": 7271,
+      "sha256": "143bd824a16142443bc6a47d54a61150138093961535495a10f4ce3e99856e43"
+    },
+    {
+      "path": "docs/signing-owner-approval/full-setup-import-20261009/native-listing-diagnosis-20261009/offline-validation.json",
+      "bytes": 1265,
+      "sha256": "cabf21de725bb99b4bc711400b7d48aba001189371eb7f6273b3e760ea517524"
+    },
+    {
+      "path": "docs/signing-owner-approval/full-setup-import-20261009/native-listing-diagnosis-20261009/original-native-failure-facts.json",
+      "bytes": 1525,
+      "sha256": "aa79b55a20e4ea8b4ec493717309aec9ffc18c6bdfeaf445dfe47696e0f5c9f9"
+    },
+    {
+      "path": "docs/signing-owner-approval/full-setup-import-20261009/native-listing-diagnosis-20261009/reused-linux-original-listing.txt",
+      "bytes": 2982,
+      "sha256": "cb1b971d04aa8df948f28c07a626a9b2d0e5137c40626a2948e8150825f7900b"
+    },
+    {
+      "path": "docs/signing-owner-approval/full-setup-import-20261009/native-listing-diagnosis-20261009/source-derived-windows-listing.model.txt",
+      "bytes": 2982,
+      "sha256": "8c4e67e6ef53a0756b22433992717b679f1540246652fee310d66afa5367154b"
+    },
+    {
+      "path": "docs/signing-owner-approval/full-setup-import-20261009/native-listing-diagnosis-20261009/source-listing-comparison.json",
+      "bytes": 1127,
+      "sha256": "1c57e5cb8591d56f80717a8f159937002c6078677ab8d57bfec145503df3c07c"
+    },
+    {
+      "path": "tests/test_native_inno_tool_qualification.py",
+      "bytes": 19253,
+      "sha256": "c3af47b066bfca7d2b10f88d6e8cd21ba677f99e81ba15f3b7e517644b9cea61"
+    }
+  ],
+  "sourcehash_sha256": "6d9308b05bab9aae18912fec01d2a9167872e2564c79e05a4c28fa80022af17d",
+  "excluded_self": "sourcehash.json"
+}

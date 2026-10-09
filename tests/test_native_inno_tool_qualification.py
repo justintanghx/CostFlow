@@ -341,3 +341,40 @@ def test_official_download_refuses_credentials_library_and_unreviewed_origins(ur
     request = native.urllib.request.Request(native.INSTALLER_URL)
     with pytest.raises(native.inno.ExtractionError, match='DOWNLOAD_REDIRECT'):
         native.OfficialRedirect().redirect_request(request, None, 302, 'found', {}, url)
+
+
+def test_source_derived_windows_95_listing_still_refused_with_complete_public_difference():
+    packet = ROOT / native.READBACK
+    expected = native.inno.known_inventory(json.loads(packet.read_text())['payload_members'])
+    text = '\n'.join(str(value['bytes']) + ' ' + name.replace('/', '\\') for name, value in expected.items())
+    report = {}
+    with pytest.raises(native.inno.ExtractionError, match='NATIVE_INNO_LIST_COVERAGE'):
+        native.listing(text, expected, report, 'extract-a-listing')
+    delta = report['listing_differences']['extract-a-listing']
+    assert delta['expected_count'] == delta['actual_count'] == 95
+    assert delta['missing_count'] == delta['unexpected_count'] == delta['separator_same_size_pairs'] == 95
+    assert delta['normalization_accepted'] is False and delta['case_name_pairs'] == 0
+    assert delta['actual_members_complete'] is True and len(delta['actual_members']) == 95
+    assert len(json.dumps(delta).encode()) <= 12288 and len(delta['separator_examples']) == 6
+
+
+@pytest.mark.parametrize('text,field', [('4 app/payload.txt', 'size_mismatch_count'),
+    ('3 app/Payload.txt', 'case_name_pairs'), ('3 app/payload.txt\n1 app/extra.txt', 'unexpected_count')])
+def test_difference_diagnostic_never_ignores_size_case_or_extra_mismatch(text, field):
+    expected = {'app/payload.txt': {'bytes': 3, 'sha256': 'a' * 64}}
+    report = {}
+    with pytest.raises(native.inno.ExtractionError, match='LIST_COVERAGE'):
+        native.listing(text, expected, report, 'extract-a-listing')
+    assert report['listing_differences']['extract-a-listing'][field] == 1
+
+
+def test_listing_diagnostic_withholds_host_private_and_overlarge_member_data():
+    rows = {r'C:\Users\unrelated\private.pfx': 1, 'app/key.pfx': 1,
+            'tmp/../host-file': 1, 'app/overlarge.txt': native.inno.MAX_BYTES + 1}
+    rows.update({'app/' + 'x' * 230 + str(index): 1 for index in range(200)})
+    delta = native.listing_difference(rows, {'app/payload.txt': 3})
+    encoded = json.dumps(delta)
+    assert 'Users' not in encoded and 'private.pfx' not in encoded and 'key.pfx' not in encoded
+    assert delta['withheld_nonpublic_or_out_of_range_count'] >= 4
+    assert delta['actual_members_complete'] is False and 'actual_members' not in delta
+    assert len(encoded.encode()) <= 12288

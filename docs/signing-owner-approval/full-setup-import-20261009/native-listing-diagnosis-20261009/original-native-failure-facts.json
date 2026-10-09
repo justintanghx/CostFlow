@@ -1,0 +1,41 @@
+{
+  "schema": "costflow.native_inno_preserved_failure_facts.v1",
+  "record_kind": "delegated report facts and read-only GitHub job/artifact metadata; not reconstructed summary.json",
+  "run_id": 37990898993,
+  "job_id": 114024477572,
+  "attempt": 1,
+  "source_commit": "5c32b22311bf6b797cecec229a6677e124415990",
+  "source_tree": "d0abb12518a33f398af4c59c84aebc0c8e9d144b",
+  "conclusion": "failure",
+  "phase": "two-official-readbacks",
+  "command": "extract-a-listing",
+  "command_exit_code": 0,
+  "error_type": "ExtractionError",
+  "failure_code": "NATIVE_INNO_LIST_COVERAGE",
+  "native_elapsed_seconds_reported": 4.251,
+  "job_elapsed_seconds_reported": 82,
+  "run_elapsed_seconds_reported": 88,
+  "cleanup_complete": true,
+  "cleanup_files_reported": 8,
+  "stage_qualified": false,
+  "native_tool_qualified": false,
+  "crc_hash_readbacks_completed": 0,
+  "microcompile_completed": false,
+  "listing_members_observed": false,
+  "job_log_sanitized_observation": {
+    "observed_utc": "2026-10-09T21:03:14.8504391Z",
+    "passed": false,
+    "failure_code": "NATIVE_INNO_LIST_COVERAGE",
+    "cleanup_complete": true,
+    "process_completed_exit_code": 1
+  },
+  "artifact": {
+    "artifact_id": 11645351462,
+    "zip_bytes": 1488,
+    "sha256": "7b1a5cfac1b50b05d2d6b89e4054deae5beb6a64f0b07834442acc376a2ce202",
+    "expires_at": "2026-10-10T21:03:15Z",
+    "local_materialization": "failed download; no guessed URL or alternate transport retry"
+  },
+  "original_failure_reclassified": false,
+  "retry_dispatched": false
+}

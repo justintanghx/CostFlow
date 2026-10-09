@@ -1,0 +1,30 @@
+{
+  "source_archive_sha256": "4d885b27e452dcb137a9d97736b19478447f172bcfed1aa98d80138e9a4c08ae",
+  "source_files_unchanged": 151,
+  "linux_existing_listing_sha256": "cb1b971d04aa8df948f28c07a626a9b2d0e5137c40626a2948e8150825f7900b",
+  "linux_expected_count": 95,
+  "linux_count": 95,
+  "linux_missing": [],
+  "linux_unexpected": [],
+  "linux_size_mismatch": [],
+  "windows_source_prediction": {
+    "native_observation": false,
+    "row_count": 95,
+    "all_95_names_have_platform_separator_difference": true,
+    "model_strict_missing": 95,
+    "model_strict_unexpected": 95,
+    "separator_only_correspondence": 95,
+    "size_and_case_changed_by_model": false
+  },
+  "native_original_listing_available": false,
+  "native_artifact_preservation": {
+    "artifact_id": 11645351462,
+    "zip_bytes": 1488,
+    "sha256": "7b1a5cfac1b50b05d2d6b89e4054deae5beb6a64f0b07834442acc376a2ce202",
+    "expires_at": "2026-10-10T21:03:15Z",
+    "local_materialization": "failed download; no guessed URL or alternate transport retry"
+  },
+  "installer_unchanged": true,
+  "linux_tool_not_rebuilt": true,
+  "native_retry_dispatched": false
+}
