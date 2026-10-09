@@ -259,6 +259,8 @@ class OfflineEntryContracts(unittest.TestCase):
         self.assertFalse(plan["actions_started"])
         self.assertFalse(plan["vpk_included"])
         self.assertEqual(plan["job_minutes"], 10)
+        self.assertEqual(plan["test_budget_mode"], "cooperative")
+        self.assertEqual(plan["step_hard_minutes"], 3)
 
     def test_execute_without_hosted_authority_creates_no_output(self):
         from scripts import windows_wrapper_native_probe as entry
@@ -285,7 +287,8 @@ class OfflineEntryContracts(unittest.TestCase):
 
     def test_manual_workflow_has_one_capped_job_and_only_public_result(self):
         from scripts import windows_wrapper_native_probe as entry
-        raw = (entry.ROOT / ".github/workflows/windows-wrapper-native-prerequisite.yml").read_text()
+        raw = (entry.ROOT / ".github/workflows/native-minimum-diagnostic.yml").read_text()
+        self.assertFalse((entry.ROOT / ".github/workflows/windows-wrapper-native-prerequisite.yml").exists())
         self.assertIn("  workflow_dispatch:", raw)
         self.assertNotIn("  push:", raw)
         self.assertNotIn("  pull_request:", raw)
@@ -297,6 +300,67 @@ class OfflineEntryContracts(unittest.TestCase):
         self.assertIn("/wrapper-native-probe/safe-summary.json", raw)
         self.assertNotIn("secrets.", raw)
         self.assertNotIn("Import-Certificate", raw)
+
+    def test_cooperative_overrun_never_qualifies_and_report_binds_identity(self):
+        from scripts import windows_wrapper_native_probe as entry
+        commit, tree = "1" * 40, "2" * 40
+        env = {"RUNNER_OS": "Windows", "RUNNER_ARCH": "X64", "RUNNER_ENVIRONMENT": "github-hosted",
+               "GITHUB_ACTIONS": "true", "GITHUB_REPOSITORY": "justintanghx/CostFlow",
+               "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_RUN_ATTEMPT": "1", "GITHUB_RUN_ID": "123456",
+               "GITHUB_REF": entry.BRANCH, "GITHUB_SHA": commit, "GITHUB_WORKFLOW_SHA": commit,
+               "GITHUB_WORKFLOW_REF": entry.WORKFLOW}
+        for phase in ("case-end", "final-check"):
+            with self.subTest(phase=phase):
+                clock, checked = [0.0], []
+                source = {"commit": commit, "tree": tree, "clean": True}
+                def source_check(*args, checked=checked, phase=phase, clock=clock, source=source):
+                    checked.append(args)
+                    if phase == "final-check" and len(checked) == 2:
+                        clock[0] = 121.0
+                    return source.copy()
+                class InertBudgetCase(unittest.TestCase):
+                    def test_synthetic_budget(self, phase=phase, clock=clock):
+                        if phase == "case-end":
+                            clock[0] = 121.0
+                # Offline entry failure contracts only: no native API is mocked
+                # into successful cleanup or published as Windows acceptance.
+                module = {"CASES": ("test_synthetic_budget",), "NativePrerequisite": InertBudgetCase}
+                output = Path(tempfile.mkdtemp(prefix="costflow-wrapper-budget-")) / "report"
+                with patch.dict(entry.os.environ, env, clear=True), patch.object(entry.sys, "platform", "win32"), \
+                     patch.object(entry.cloud_dev, "check_python"), patch.object(entry.cloud_dev, "check_locks"), \
+                     patch.object(entry.importlib.metadata, "version", return_value="7.2.2"), \
+                     patch.object(entry, "source_check", side_effect=source_check), \
+                     patch.object(entry.runpy, "run_path", return_value=module), \
+                     patch.object(entry.time, "monotonic", side_effect=lambda clock=clock: clock[0]):
+                    self.assertEqual(entry.run(commit, tree, output, entry.CONFIRM, True), 1)
+                record = json.loads((output / "safe-summary.json").read_bytes())
+                self.assertEqual(record["source"], source)
+                self.assertEqual(record["status"], "failed")
+                self.assertTrue(record["test_budget"]["overrun"])
+                self.assertFalse(record["native_prerequisite_verified"])
+                self.assertFalse(record["atomic_publication_verified"])
+                self.assertFalse(record["job_object_tree_cleanup_verified"])
+                for key in ("GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT", "GITHUB_WORKFLOW_REF", "GITHUB_WORKFLOW_SHA",
+                            "RUNNER_OS", "RUNNER_ARCH"):
+                    self.assertEqual(record["run_identity"][key.lower().removeprefix("github_")], env[key])
+                self.assertNotIn("secret", json.dumps(record).lower())
+
+    def test_mismatched_workflow_identity_blocks_before_output(self):
+        from scripts import windows_wrapper_native_probe as entry
+        commit, tree = "1" * 40, "2" * 40
+        env = {"RUNNER_OS": "Windows", "RUNNER_ARCH": "X64", "RUNNER_ENVIRONMENT": "github-hosted",
+               "GITHUB_ACTIONS": "true", "GITHUB_REPOSITORY": "justintanghx/CostFlow",
+               "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_RUN_ATTEMPT": "1", "GITHUB_RUN_ID": "123456",
+               "GITHUB_REF": entry.BRANCH, "GITHUB_SHA": commit, "GITHUB_WORKFLOW_SHA": commit,
+               "GITHUB_WORKFLOW_REF": entry.WORKFLOW}
+        for key in ("GITHUB_WORKFLOW_SHA", "GITHUB_WORKFLOW_REF"):
+            with self.subTest(key=key):
+                output = Path(tempfile.mkdtemp(prefix="costflow-wrapper-identity-")) / "must-not-exist"
+                with patch.dict(entry.os.environ, {**env, key: "mismatch"}, clear=True), \
+                     patch.object(entry.sys, "platform", "win32"):
+                    with self.assertRaisesRegex(ValueError, "first-attempt-hosted-source-required"):
+                        entry.run(commit, tree, output, entry.CONFIRM, True)
+                self.assertFalse(output.exists())
 
 
 if __name__ == "__main__":
