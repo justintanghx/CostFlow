@@ -208,20 +208,24 @@ def test_ci_has_one_controlled_attempt_without_new_caches_or_unbounded_reports()
 
     workflow = yaml.safe_load((partition.ROOT / ".github/workflows/ci.yml").read_bytes())
     jobs = workflow["jobs"]
-    assert set(jobs) == {"windows-checks", "postgres-linux", "postgres-coverage"}
+    assert set(jobs) == {"windows-checks", "windows-b", "windows-c", "postgres-linux",
+                         "postgres-publication", "postgres-coverage"}
     windows = jobs["windows-checks"]
     linux = jobs["postgres-linux"]
-    assert windows["strategy"] == {"fail-fast": False, "matrix": {"include": [
-        {"lane": "a", "timeout": 25}, {"lane": "b", "timeout": 35}, {"lane": "c", "timeout": 40}]}}
-    assert linux["strategy"] == {"fail-fast": False, "matrix": {"include": [
-        {"partition": "server", "timeout": 40}, {"partition": "publication", "timeout": 25}]}}
+    for name, lane, timeout in (("windows-checks", "a", 25), ("windows-b", "b", 35), ("windows-c", "c", 40)):
+        assert jobs[name]["strategy"] == {"fail-fast": False, "matrix": {"include": [
+            {"lane": lane, "timeout": timeout}]}}
+    for name, selected, timeout in (("postgres-linux", "server", 40), ("postgres-publication", "publication", 25)):
+        assert jobs[name]["strategy"] == {"fail-fast": False, "matrix": {"include": [
+            {"partition": selected, "timeout": timeout}]}}
     assert windows["name"] == "windows-${{ matrix.lane }}"
     assert linux["name"] == "postgres-${{ matrix.partition }}"
     assert windows["timeout-minutes"] == linux["timeout-minutes"] == "${{ matrix.timeout }}"
     assert jobs["postgres-coverage"]["timeout-minutes"] == 5
-    assert (2 * sum(row["timeout"] for row in windows["strategy"]["matrix"]["include"])
-            + sum(row["timeout"] for row in linux["strategy"]["matrix"]["include"]) + 5) == 270
-    assert jobs["postgres-coverage"]["needs"] == ["windows-checks", "postgres-linux"]
+    assert sum((2 if name.startswith("windows") else 1) * job["strategy"]["matrix"]["include"][0]["timeout"]
+               for name, job in jobs.items() if "strategy" in job) + 5 == 270
+    assert jobs["postgres-coverage"]["needs"] == [
+        "postgres-linux", "windows-checks", "postgres-publication", "windows-b", "windows-c"]
     downloads = [step["with"]["name"] for step in jobs["postgres-coverage"]["steps"]
                  if step.get("uses", "").startswith("actions/download-artifact@")]
     assert downloads == ["costflow-windows-a", "costflow-windows-b", "costflow-windows-c",
@@ -240,7 +244,7 @@ def test_ci_has_one_controlled_attempt_without_new_caches_or_unbounded_reports()
             if step.get("uses", "").startswith("actions/upload-artifact@"):
                 assert name != "postgres-coverage"
                 expected = "${{ always() && steps.report.outcome == 'success' }}"
-                if name == "windows-checks":
+                if name.startswith("windows"):
                     expected = ("${{ always() && matrix.lane == 'a' && (steps.report.outcome == 'success' || steps.report.outputs.progress_ready == 'true') }}"
                                 if step["name"] == "Upload Windows A evidence within reserved budget" else
                                 "${{ always() && matrix.lane != 'a' && steps.report.outcome == 'success' }}")

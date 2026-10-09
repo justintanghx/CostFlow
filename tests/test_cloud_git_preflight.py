@@ -668,4 +668,5 @@ def test_material_attributes_and_windows_checkout_contract(tmp_path):
     assert steps[verify]["id"] == "material_bytes" and steps[verify]["timeout-minutes"] == 1
     for name in ("Retained lane A", "Retained lane B with module isolation", "C desktop and client PostgreSQL partition"):
         condition = next(row["if"] for row in steps if row.get("name") == name)
-        assert "steps.material_bytes.outcome == 'success'" in condition and "!cancelled()" in condition
+        assert "steps.material_bytes.outcome == 'success'" in condition and "success()" in condition
+        assert "!cancelled()" not in condition
