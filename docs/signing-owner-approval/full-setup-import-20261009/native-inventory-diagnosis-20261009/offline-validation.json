@@ -1,0 +1,103 @@
+{
+  "schema": "costflow.native_inventory_diagnostic_preparation.v1",
+  "base_commit": "655a326ed50bbd77ee58c32ebfd86752157b0ee8",
+  "base_tree": "74a21d6947f34149fcef9abd6dc132c81fe78a2d",
+  "branch": "prep/inno-inventory-diagnostics-20261009",
+  "start": {
+    "mode": "verified_existing",
+    "exit_code": 0,
+    "helper_status": "passed",
+    "doctor": "passed"
+  },
+  "tests": 197,
+  "failures": 0,
+  "errors": 0,
+  "skipped": 0,
+  "pytest_seconds": 2.934,
+  "ruff": "passed",
+  "ast_yaml_pins": "passed",
+  "unchanged_pinned_source_files": 28,
+  "expected_members_sizes_hashes_unchanged": true,
+  "linux_fixtures": [
+    {
+      "fixture": "compiler-extract-a",
+      "files": 95,
+      "bytes": 15554931,
+      "inventory_sha256": "7a73526773ce87d5af78464e4961d4ac345e7ab67e3839733a863fe1be02d28f",
+      "directories": [
+        "app",
+        "app/Examples",
+        "app/Examples/MyDll",
+        "app/Examples/MyDll/C",
+        "app/Examples/MyDll/C#",
+        "app/Examples/MyDll/C#/Properties",
+        "app/Examples/MyDll/Delphi",
+        "app/Languages",
+        "tmp"
+      ],
+      "exact_names_sizes_sha256_and_directories": true
+    },
+    {
+      "fixture": "compiler-extract-a/app",
+      "files": 93,
+      "bytes": 15548807,
+      "inventory_sha256": "9100c8d965d94bbcde5ac2d69154208538bb8573c18957cd01191e54e6c4bee9",
+      "directories": [
+        "Examples",
+        "Examples/MyDll",
+        "Examples/MyDll/C",
+        "Examples/MyDll/C#",
+        "Examples/MyDll/C#/Properties",
+        "Examples/MyDll/Delphi",
+        "Languages"
+      ],
+      "exact_names_sizes_sha256_and_directories": true
+    },
+    {
+      "fixture": "compiler-extract-b",
+      "files": 95,
+      "bytes": 15554931,
+      "inventory_sha256": "7a73526773ce87d5af78464e4961d4ac345e7ab67e3839733a863fe1be02d28f",
+      "directories": [
+        "app",
+        "app/Examples",
+        "app/Examples/MyDll",
+        "app/Examples/MyDll/C",
+        "app/Examples/MyDll/C#",
+        "app/Examples/MyDll/C#/Properties",
+        "app/Examples/MyDll/Delphi",
+        "app/Languages",
+        "tmp"
+      ],
+      "exact_names_sizes_sha256_and_directories": true
+    },
+    {
+      "fixture": "compiler-extract-b/app",
+      "files": 93,
+      "bytes": 15548807,
+      "inventory_sha256": "9100c8d965d94bbcde5ac2d69154208538bb8573c18957cd01191e54e6c4bee9",
+      "directories": [
+        "Examples",
+        "Examples/MyDll",
+        "Examples/MyDll/C",
+        "Examples/MyDll/C#",
+        "Examples/MyDll/C#/Properties",
+        "Examples/MyDll/Delphi",
+        "Languages"
+      ],
+      "exact_names_sizes_sha256_and_directories": true
+    }
+  ],
+  "input_manifest_sha256": "4a06a2898055e8e03efe0a5c9941eb704af7211e063aa9d91d80adb72e8dcff0",
+  "diagnostic_cap_bytes": 12288,
+  "sample_max_per_category": 6,
+  "unsafe_paths_or_bytes_reported": false,
+  "acceptance_predicates_unchanged": true,
+  "original_run_remains_failed": true,
+  "new_native_run": false,
+  "original_ZIP_materialization": "supported transfer failed; identity preserved",
+  "unresolved": "actual native mismatched file/size/SHA256; no retained inventory to reconstruct it",
+  "ready": false,
+  "signing_allowed": false,
+  "promotion_allowed": false
+}

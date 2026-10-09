@@ -158,7 +158,7 @@ def modeled_commands(tmp_path, monkeypatch):
     compiler = {'ISCC.exe': expected['app/ISCC.exe']}
     candidate = {'binary': native.wrapper.identity(tool), 'members': [row('innoextract.exe', pe_bytes())]}
     monkeypatch.setattr(native, 'ROOT', root)
-    monkeypatch.setattr(native, 'pins', lambda: (candidate, expected, compiler))
+    monkeypatch.setattr(native, 'pins', lambda diagnostics=None: (candidate, expected, compiler))
     monkeypatch.setattr(native, 'host', lambda env: None)
     monkeypatch.setattr(native, 'system_identity', lambda: {'modeled': True})
     monkeypatch.setattr(native, 'registry_guard', lambda: [])
@@ -177,7 +177,9 @@ def modeled_commands(tmp_path, monkeypatch):
     monkeypatch.setattr(native, 'INSTALLER', {k: v for k, v in row('installer', installer_bytes).items() if k != 'path'})
     calls = []
     control = {'extra': False, 'cleanup': True, 'compile_drift': False, 'worker_failure': False,
-               'windows_listing': False}
+               'windows_listing': False, 'extract_drift': False, 'drift_phase': '',
+               'wrong_compiler_version': False, 'signed_output': False, 'extra_output': False,
+               'wrong_probe_version': False}
 
     def owned_command(args, cwd, env, stream, timeout_seconds, diagnostics):
         calls.append(args)
@@ -195,7 +197,8 @@ def modeled_commands(tmp_path, monkeypatch):
             if '--version' in args:
                 text = 'innoextract 1.10-dev\nExtracts installers created by Inno Setup 1.2.10 to 6.3.3\n'
             elif '--data-version' in args:
-                text = native.VERSION + '\n'
+                text = ('6.3.3 (unicode)' if control['wrong_probe_version']
+                        and args[-1].endswith(native.OUTPUT_NAME) else native.VERSION) + '\n'
             elif '--list' in args:
                 data = (probe / 'payload.txt').read_bytes() if args[-1].endswith(native.OUTPUT_NAME) else payload_data
                 name = 'payload.txt' if args[-1].endswith(native.OUTPUT_NAME) else 'ISCC.exe'
@@ -207,6 +210,8 @@ def modeled_commands(tmp_path, monkeypatch):
                 (output / 'app').mkdir()
                 is_probe = args[-1].endswith(native.OUTPUT_NAME)
                 data = (probe / 'payload.txt').read_bytes() if is_probe else payload_data
+                if control['extract_drift'] or output.name == control['drift_phase']:
+                    data = b'X' * len(data)
                 (output / 'app' / ('payload.txt' if is_probe else 'ISCC.exe')).write_bytes(data)
                 if control['extra']:
                     (output / 'extra.txt').write_bytes(b'foreign')
@@ -214,10 +219,12 @@ def modeled_commands(tmp_path, monkeypatch):
         else:
             assert args[0].endswith('extract-a/app/ISCC.exe')
             output = Path(args[1][2:])
-            (output / native.OUTPUT_NAME).write_bytes(pe_bytes())
+            (output / native.OUTPUT_NAME).write_bytes(pe_bytes(signed=control['signed_output']))
+            if control['extra_output']:
+                (output / 'unexpected.txt').write_bytes(b'public')
             if control['compile_drift']:
                 (Path(args[0]).parent / 'ISCC.exe').write_bytes(b'drift')
-            text = 'Compiler engine version: Inno Setup 6.4.0\n'
+            text = 'Compiler engine version: Inno Setup ' + ('6.4.1' if control['wrong_compiler_version'] else '6.4.0') + '\n'
         stream.write(text.encode())
         return 0
 
@@ -266,6 +273,116 @@ def test_modeled_global_deadline_never_renews(modeled_commands, monkeypatch):
     report = native.qualify(output)
     assert report['passed'] is False and report['failure_code'] == 'MODELED_DEADLINE'
     assert len(set(deadlines)) == 1 and report['cleanup']['complete'] is True
+
+
+def test_successful_crc_command_cannot_hide_same_size_hash_drift_or_its_scope(modeled_commands):
+    _, output, calls, control = modeled_commands
+    control['windows_listing'] = control['extract_drift'] = True
+    report = native.qualify(output)
+    assert report['passed'] is False and report['cleanup']['complete'] is True
+    assert report['failure_code'] == 'NATIVE_INNO_INVENTORY'
+    assert report['inventory_failure']['scope'] == 'compiler-after-extract-a-crc'
+    assert report['commands'][-1]['role'] == 'extract-a-crc' and report['commands'][-1]['exit_code'] == 0
+    delta = report['inventory_difference']
+    assert delta['expected_count'] == delta['actual_count'] == 1
+    assert delta['missing_count'] == delta['unexpected_count'] == delta['size_mismatch_count'] == 0
+    assert delta['sha256_mismatch_count'] == 1 and delta['sha256_mismatches'][0]['path'] == 'ISCC.exe'
+    assert sum('--extract' in args for args in calls) == 1
+    assert report['ready'] is False and report['full_signing_chain_qualified'] is False
+    assert len((output / 'summary.json').read_bytes()) <= 32768
+
+
+@pytest.mark.parametrize('phase,scope', [('extract-b', 'extract-b-payload'),
+                                       ('probe-readback', 'probe-readback-payload')])
+def test_later_readbacks_keep_exact_hash_checks_and_failure_location(modeled_commands, phase, scope):
+    _, output, _, control = modeled_commands
+    control['windows_listing'] = True
+    control['drift_phase'] = phase
+    report = native.qualify(output)
+    assert report['passed'] is False and report['cleanup']['complete'] is True
+    assert report['inventory_failure']['scope'] == scope
+    assert report['inventory_difference']['sha256_mismatch_count'] == 1
+    assert report['inventory_difference']['size_mismatch_count'] == 0
+    assert report['failure_code'] == 'NATIVE_INNO_INVENTORY'
+
+
+@pytest.mark.parametrize('change,code', [('wrong_compiler_version', 'COMPILER_VERSION'),
+    ('signed_output', 'UNSIGNED_PE'), ('extra_output', 'COMPILE_OUTPUT_SCOPE'),
+    ('wrong_probe_version', 'DATA_VERSION')])
+def test_micro_compile_and_probe_readback_still_refuse_version_signature_or_extra_output(modeled_commands, change, code):
+    _, output, _, control = modeled_commands
+    control[change] = True
+    control['windows_listing'] = True
+    report = native.qualify(output)
+    assert report['passed'] is False and report['ready'] is False and report['signing_allowed'] is False
+    assert report['failure_code'] == 'NATIVE_INNO_' + code
+    assert report['cleanup']['complete'] is (change != 'extra_output')
+
+
+@pytest.mark.parametrize('change,code,field', [
+    ('missing', 'INVENTORY', 'missing_count'), ('extra', 'INVENTORY', 'unexpected_count'),
+    ('size', 'INVENTORY', 'size_mismatch_count'), ('hash', 'INVENTORY', 'sha256_mismatch_count'),
+    ('case', 'INVENTORY', 'case_name_pairs'), ('directory', 'DIRECTORY_SCOPE', 'unexpected_directory_count'),
+])
+def test_inventory_difference_keeps_strict_bytes_names_and_directories(tmp_path, change, code, field):
+    (tmp_path / 'app').mkdir()
+    target = tmp_path / 'app/payload.txt'
+    target.write_bytes(b'aaa')
+    expected = native.inno.known_inventory([row('app/payload.txt', b'aaa')])
+    native.exact_inventory(tmp_path, expected)
+    if change == 'missing':
+        target.unlink()
+    elif change == 'extra':
+        (tmp_path / 'app/extra.txt').write_bytes(b'public')
+    elif change == 'size':
+        target.write_bytes(b'aaaa')
+    elif change == 'hash':
+        target.write_bytes(b'bbb')
+    elif change == 'case':
+        target.rename(tmp_path / 'app/Payload.txt')
+    else:
+        (tmp_path / 'empty-extra-directory').mkdir()
+    report = {}
+    with pytest.raises(native.inno.ExtractionError, match='NATIVE_INNO_' + code):
+        native.exact_inventory(tmp_path, expected, report, 'fixed-fixture')
+    assert report['inventory_failure']['scope'] == 'fixed-fixture'
+    assert report['inventory_difference'][field] == 1
+    assert str(tmp_path) not in json.dumps(report)
+
+
+@pytest.mark.parametrize('unsafe', ['link', 'hardlink', 'private'])
+def test_inventory_security_failure_retains_scope_without_reading_or_reporting_unsafe_paths(tmp_path, unsafe):
+    target = tmp_path / 'payload.txt'
+    target.write_bytes(b'public')
+    expected = native.inno.known_inventory([row('payload.txt', b'public')])
+    if unsafe == 'link':
+        (tmp_path / 'unrelated').symlink_to(target)
+    elif unsafe == 'hardlink':
+        (tmp_path / 'unrelated').hardlink_to(target)
+    else:
+        (tmp_path / 'private.pfx').write_bytes(b'not a real credential')
+    report = {}
+    with pytest.raises(ValueError):
+        native.exact_inventory(tmp_path, expected, report, 'fixed-fixture')
+    assert report['inventory_failure']['scope'] == 'fixed-fixture'
+    assert 'inventory_difference' not in report and 'private.pfx' not in json.dumps(report)
+    assert str(tmp_path) not in json.dumps(report)
+
+
+def test_inventory_diagnostic_samples_are_bounded_and_withhold_nonpublic_names():
+    expected = {f'app/{"a" * 210}{index:03d}.txt': {'bytes': 3, 'sha256': 'a' * 64} for index in range(50)}
+    expected.update({f'app/{"b" * 210}{index:03d}.txt': {'bytes': 3, 'sha256': 'b' * 64} for index in range(50)})
+    actual = {name: {'bytes': 4, 'sha256': 'c' * 64} for name in expected if '/a' in name}
+    actual.update({name.upper(): {'bytes': 3, 'sha256': 'b' * 64} for name in expected if '/b' in name})
+    actual.update({r'C:\Users\private.pfx': {'bytes': 1, 'sha256': 'd' * 64},
+                   'app/key.pfx': {'bytes': 1, 'sha256': 'd' * 64}})
+    delta = native.inventory_difference(actual, expected, {'x' * 230 + str(i) for i in range(30)},
+                                         {'y' * 230 + str(i) for i in range(30)})
+    assert delta['size_mismatch_count'] == delta['sha256_mismatch_count'] == 50
+    assert delta['missing_count'] == delta['case_name_pairs'] == 50 and delta['unexpected_count'] == 52
+    assert delta['withheld_nonpublic_names'] == 2 and delta['samples_truncated_for_bytes'] is True
+    encoded = json.dumps(delta)
+    assert 'Users' not in encoded and 'key.pfx' not in encoded and len(encoded.encode()) <= 12288
 
 
 def test_model_exhausted_setup_window_refuses_before_tool_or_download(modeled_commands, monkeypatch):

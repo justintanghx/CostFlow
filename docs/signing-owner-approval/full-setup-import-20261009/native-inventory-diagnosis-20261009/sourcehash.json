@@ -1,0 +1,43 @@
+{
+  "schema": "costflow.preparation_sourcehash.v1",
+  "base_commit": "655a326ed50bbd77ee58c32ebfd86752157b0ee8",
+  "files": [
+    {
+      "path": ".github/diagnostics/inno-tool-qualification.inputs.json",
+      "bytes": 5665,
+      "sha256": "4a06a2898055e8e03efe0a5c9941eb704af7211e063aa9d91d80adb72e8dcff0"
+    },
+    {
+      "path": ".github/diagnostics/native-inno-tool-qualification.py",
+      "bytes": 33978,
+      "sha256": "b9565bd5073229b47255e7b8f05ab13f41f0eeb61dc6d9d8b0555558a17f4927"
+    },
+    {
+      "path": ".github/workflows/native-minimum-diagnostic.yml",
+      "bytes": 8597,
+      "sha256": "fc13244629357f529ba2581da6d3b92426501ca8f97f563e245ac4890e6343ae"
+    },
+    {
+      "path": "docs/signing-owner-approval/full-setup-import-20261009/native-inventory-diagnosis-20261009/README.md",
+      "bytes": 4340,
+      "sha256": "561eb2cccb74cf1a5ac8d854edfb0afaa6fcaeb9a5e3830ed400d918b664aa7e"
+    },
+    {
+      "path": "docs/signing-owner-approval/full-setup-import-20261009/native-inventory-diagnosis-20261009/offline-validation.json",
+      "bytes": 3216,
+      "sha256": "d32c156bbc3af4fdcd97b37285aa80bf6402aeed40f50de29f8cf10efccca989"
+    },
+    {
+      "path": "docs/signing-owner-approval/full-setup-import-20261009/native-inventory-diagnosis-20261009/remaining-check-audit.json",
+      "bytes": 6276,
+      "sha256": "5b47376dc51cc59c62c11cc0841e4b6be4400345aa766e7d411dda0cb91707a0"
+    },
+    {
+      "path": "tests/test_native_inno_tool_qualification.py",
+      "bytes": 29020,
+      "sha256": "d012dd28053743e3a271970afa62e102857967d05cafbb779f684aa6c19a4d24"
+    }
+  ],
+  "sourcehash_sha256": "5061f76a604e608aa91934f5ff47d40e87027f29b06c5fa284fffd8a44571a6f",
+  "excluded_self": "sourcehash.json"
+}

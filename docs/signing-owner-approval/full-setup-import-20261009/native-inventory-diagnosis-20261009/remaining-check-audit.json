@@ -1,0 +1,145 @@
+{
+  "schema": "costflow.native_inno_remaining_check_audit.v1",
+  "innoextract_source_commit": "6e9e34ed0876014fdb46e684103ef8c3605e382e",
+  "inno_source_files": [
+    {
+      "path": "src/cli/main.cpp",
+      "sha256": "37a942988db94cbcd30ce35596cef1320bf65a1a1bee8573828616cb75754748"
+    },
+    {
+      "path": "src/cli/extract.cpp",
+      "sha256": "548d16ea78296c2ce48de2bcc210ebf6500b5d867be320b539ad8a43ca1fa7be"
+    },
+    {
+      "path": "src/util/fstream.hpp",
+      "sha256": "8cc782085a81eb689d5718ecf69f25782be406352d9d7a799533f8c676609e56"
+    },
+    {
+      "path": "src/setup/filename.hpp",
+      "sha256": "d4735ade1c68289eaecf5e9196f725324b25b77851be2660a0e7c25f320bbbae"
+    },
+    {
+      "path": "src/setup/filename.cpp",
+      "sha256": "e570ddd52608262256b3b78e69a3098d8fb6f004f57298c797d8759a156cab24"
+    }
+  ],
+  "issrc_source_commit": "eb3d2680dec55206f62f3c414669e2b76905d8d7",
+  "public_sources": [
+    {
+      "name": "ISCC.dpr",
+      "bytes": 20981,
+      "sha256": "a7d8821d803c068cb7f23128ae479921a870a26ff21f384582b3605efcf1d011",
+      "release_commit": "eb3d2680dec55206f62f3c414669e2b76905d8d7"
+    },
+    {
+      "name": "Shared.SignToolsFunc.pas",
+      "bytes": 954,
+      "sha256": "b9498194deef39687a8a07cc638be5dbcb1201d0efbb54b62200d1ee47d90e64",
+      "release_commit": "eb3d2680dec55206f62f3c414669e2b76905d8d7"
+    },
+    {
+      "name": "Shared.ConfigIniFile.pas",
+      "bytes": 1116,
+      "sha256": "027402fddd9baceda5a12acc1d11ca24161c669dea6eb6998f675964aaf76630",
+      "release_commit": "eb3d2680dec55206f62f3c414669e2b76905d8d7"
+    },
+    {
+      "name": "Compiler.SetupCompiler.pas",
+      "bytes": 301759,
+      "sha256": "a409e73dd4c61f6bcc274c08f2235232ab11df7397a503d85414710941c3e6f6",
+      "release_commit": "eb3d2680dec55206f62f3c414669e2b76905d8d7"
+    },
+    {
+      "name": "Shared.Struct.pas",
+      "bytes": 16705,
+      "sha256": "d5c93efb1a098373db3fca977a23cb3faeb7fb406cfc9c5981e1a452b10a13b8",
+      "release_commit": "eb3d2680dec55206f62f3c414669e2b76905d8d7"
+    }
+  ],
+  "checks": [
+    {
+      "check": "candidate scope and byte pins",
+      "evidence": "11 exact fixed files; all 29 source descriptors remain hash checked; scope now labeled",
+      "limits": "offline pins passed; native prior checks passed"
+    },
+    {
+      "check": "data version for official A/B and probe",
+      "evidence": "same extractor code; fixed Shared.Struct SetupID=6.4.0.1; probe negative retains rejection",
+      "limits": "probe native version still pending"
+    },
+    {
+      "check": "exact listing A/B and probe",
+      "evidence": "validated separator transform only; count/name/size matching unchanged; no filter/lowercase option",
+      "limits": "original A listing passed; B/probe pending"
+    },
+    {
+      "check": "extract plus CRC, A/B/probe",
+      "evidence": "main.cpp selects extract and test independently; extract.cpp writes binary and fails integrity tests",
+      "limits": "original A exit0; Linux existing readbacks match; B/probe pending"
+    },
+    {
+      "check": "timestamps and extracted bytes",
+      "evidence": "none disables timestamp preservation; no supported evidence of content conversion; Windows stream differs from Linux but native output unavailable",
+      "limits": "no flag/content fix justified"
+    },
+    {
+      "check": "compiler inventory before/after every command",
+      "evidence": "93-member subtree hash/size equality retained; scope identifies each before/after check",
+      "limits": "native mismatch member/size/hash still unknown"
+    },
+    {
+      "check": "full payload and directories",
+      "evidence": "95 exact files; all directory names exact; Linux A/B independently inspected",
+      "limits": "Linux passed; native exact difference not retained"
+    },
+    {
+      "check": "independent second extraction",
+      "evidence": "fresh separate directory, same strict listing/CRC/bytes/dirs",
+      "limits": "modeled later drift rejected; no native B execution"
+    },
+    {
+      "check": "registry SignTools authority",
+      "evidence": "ISCC automatically reads IDE SignTools; fixed config root matches both-view absence gate; no values read",
+      "limits": "source compatible; actual registry behavior unqualified"
+    },
+    {
+      "check": "compiler arguments and output encoding",
+      "evidence": "ISCC /O override and script SourcePath; redirected stdout explicitly UTF8",
+      "limits": "source compatible; native compile unexecuted"
+    },
+    {
+      "check": "compiler banner/version",
+      "evidence": "ISCC writes retained Compiler engine version line; Shared.Struct SetupVersion=6.4.0",
+      "limits": "modeled wrong version rejected"
+    },
+    {
+      "check": "micro script source and membership",
+      "evidence": "one explicit public payload; Uninstallable=no; no SignTool; actual 93-member compiler inventory includes needed resources",
+      "limits": "generated probe membership still pending; no looser set"
+    },
+    {
+      "check": "generated output scope/cap/unsigned header",
+      "evidence": "exact output basename; >0 and <=4MiB; PE32/PE32+ headers, certificate directory absent; two fixed templates inspected",
+      "limits": "models reject signed/extra output; actual output/cap pending"
+    },
+    {
+      "check": "probe readback and immutability",
+      "evidence": "one exact payload hash; exit0 does not bypass inventory; compiled output pin unchanged after readback",
+      "limits": "modeled same-size probe drift rejected; native pending"
+    },
+    {
+      "check": "final A/B/probe/input/source checks",
+      "evidence": "all repeated exact inventories, installer hash, pins and clean source retained",
+      "limits": "modeled full flow only; native final checks pending"
+    },
+    {
+      "check": "process/time/cleanup/report gates",
+      "evidence": "same inherited deadline, per-command cap, owner/same-source/attempt1; all command trees cleaned; literal names/ordinary files/registry emptiness; report 32KiB",
+      "limits": "unchanged; unknown extra/link cleanup still fails and preserves contents"
+    }
+  ],
+  "new_supported_acceptance_fix": null,
+  "diagnostic_scope_ambiguity_fixed": true,
+  "native_byte_discrepancy_resolved": false,
+  "actions_dispatched": false
+}

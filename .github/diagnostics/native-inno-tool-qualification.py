@@ -85,7 +85,7 @@ def host(env):
     budget_review(env)
 
 
-def pins():
+def pins(diagnostics=None):
     path = ROOT / INPUTS
     require(wrapper.identity(path)['sha256'] == os.environ['CF_INPUTS_SHA256'], 'INPUT_MANIFEST')
     value = json.loads(path.read_text())
@@ -110,7 +110,7 @@ def pins():
     compiler_inventory = inno.known_inventory(compiler['members'])
     require({k[4:]: v for k, v in inventory.items() if k.startswith('app/')} == compiler_inventory,
             'COMPILER_PAYLOAD')
-    exact_inventory(ROOT / CANDIDATE, inno.known_inventory(candidate['members']))
+    exact_inventory(ROOT / CANDIDATE, inno.known_inventory(candidate['members']), diagnostics, 'candidate')
     require(wrapper.identity(ROOT / CANDIDATE / 'innoextract.exe') == candidate['binary'], 'CANDIDATE_BINARY')
     return candidate, inventory, compiler_inventory
 
@@ -119,11 +119,64 @@ def directories(names):
     return {parent.as_posix() for name in names for parent in Path(name).parents if parent.as_posix() != '.'}
 
 
-def exact_inventory(root, expected):
-    require(not root.is_symlink() and not root.is_junction(), 'INPUT_LINK')
-    require(inno.extracted_inventory(root) == expected, 'INVENTORY')
-    require({p.relative_to(root).as_posix() for p in root.rglob('*') if p.is_dir()} == directories(expected),
-            'DIRECTORY_SCOPE')
+def inventory_difference(actual, expected, actual_dirs, expected_dirs):
+    """Counts and at most six public relative names/hashes; never host paths."""
+    def public(name):
+        try:
+            return (0 < len(name) <= 240 and all(32 <= ord(char) < 127 for char in name)
+                    and not name.endswith('/') and inno._safe_member(inno.ZipInfo(name)) == name
+                    and Path(name).suffix.lower() not in wrapper.gate.PRIVATE_SUFFIXES)
+        except ValueError:
+            return False
+
+    missing, extra = sorted(expected.keys() - actual.keys()), sorted(actual.keys() - expected.keys())
+    common = expected.keys() & actual.keys()
+    sizes = sorted(name for name in common if actual[name]['bytes'] != expected[name]['bytes'])
+    hashes = sorted(name for name in common if actual[name]['sha256'] != expected[name]['sha256'])
+    by_case = {name.casefold(): name for name in expected}
+    case_pairs = [(name, by_case[name.casefold()]) for name in extra if name.casefold() in by_case]
+    result = {'comparison': 'exact_name_size_sha256_and_directories', 'sample_limit': 6,
+              'expected_count': len(expected), 'actual_count': len(actual),
+              'missing_count': len(missing), 'unexpected_count': len(extra),
+              'size_mismatch_count': len(sizes), 'sha256_mismatch_count': len(hashes),
+              'case_name_pairs': len(case_pairs), 'actual_inventory_sha256': digest(actual),
+              'missing_directory_count': len(expected_dirs - actual_dirs),
+              'unexpected_directory_count': len(actual_dirs - expected_dirs),
+              'withheld_nonpublic_names': sum(not public(name) for name in set(actual) | set(expected))}
+    for label, names in (('missing', missing), ('unexpected', extra),
+                         ('size_mismatches', sizes), ('sha256_mismatches', hashes)):
+        result[label] = [{'path': name,
+                          **({'expected': expected[name]} if name in expected else {}),
+                          **({'actual': actual[name]} if name in actual else {})}
+                         for name in names if public(name)][:6]
+    result['case_examples'] = [{'actual_path': a, 'expected_path': b} for a, b in sorted(case_pairs)
+                               if public(a) and public(b)][:6]
+    result['missing_directories'] = [name for name in sorted(expected_dirs - actual_dirs) if public(name)][:6]
+    result['unexpected_directories'] = [name for name in sorted(actual_dirs - expected_dirs) if public(name)][:6]
+    for key in ('missing', 'unexpected', 'size_mismatches', 'sha256_mismatches', 'case_examples',
+                'missing_directories', 'unexpected_directories'):
+        if len(json.dumps(result).encode()) > 12288:
+            result[key] = result[key][:1]
+            result['samples_truncated_for_bytes'] = True
+    require(len(json.dumps(result).encode()) <= 12288, 'INVENTORY_DIAGNOSTIC_CAP')
+    return result
+
+
+def exact_inventory(root, expected, diagnostics=None, role=None):
+    try:
+        require(not root.is_symlink() and not root.is_junction(), 'INPUT_LINK')
+        # Keep the existing ordinary-file/link/private-material checks before hashing.
+        actual = inno.extracted_inventory(root)
+        actual_dirs = {p.relative_to(root).as_posix() for p in root.rglob('*') if p.is_dir()}
+        expected_dirs = directories(expected)
+        if diagnostics is not None and (actual != expected or actual_dirs != expected_dirs):
+            diagnostics['inventory_difference'] = inventory_difference(actual, expected, actual_dirs, expected_dirs)
+        require(actual == expected, 'INVENTORY')
+        require(actual_dirs == expected_dirs, 'DIRECTORY_SCOPE')
+    except Exception as error:
+        if diagnostics is not None:
+            diagnostics['inventory_failure'] = {'scope': role, **failure(error)}
+        raise
 
 
 def listing_difference(rows, expected, raw_rows=None):
@@ -380,12 +433,12 @@ def qualify(output):
     installer = work / 'official-innosetup-6.4.0.exe'
 
     def run(label, args):
-        pins()
+        pins(report)
         if installer.exists():
             require(wrapper.identity(installer) == INSTALLER, 'INSTALLER_DRIFT')
         compiler_root = work / 'extract-a/app'
         if compiler_root.exists():
-            exact_inventory(compiler_root, compiler)
+            exact_inventory(compiler_root, compiler, report, 'compiler-before-' + label)
         timeout_seconds = wrapper.budget(deadline, 60)
         log = work / (label + '.txt')
         owned.add(log.name)
@@ -418,9 +471,9 @@ def qualify(output):
                     raise inno.ExtractionError(code)
         require(observation['exit_code'] == 0 and observation['tree_cleanup_complete'] is True, 'COMMAND')
         wrapper.budget(deadline)
-        pins()
+        pins(report)
         if compiler_root.exists():
-            exact_inventory(compiler_root, compiler)
+            exact_inventory(compiler_root, compiler, report, 'compiler-after-' + label)
         return log.read_text(encoding='utf-8', errors='strict')
 
     def readback(path, inventory, phase):
@@ -433,7 +486,7 @@ def qualify(output):
         destination.mkdir(exist_ok=False)
         run(phase + '-crc', [str(tool), '--silent', '--extract', '--test', '--no-extract-unknown',
             '--collisions', 'error', '--timestamps', 'none', '--output-dir', str(destination), '--', str(path)])
-        exact_inventory(destination, inventory)
+        exact_inventory(destination, inventory, report, phase + '-payload')
         return destination
 
     try:
@@ -459,8 +512,8 @@ def qualify(output):
         report['stage'] = 'two-official-readbacks'
         a = readback(installer, expected, 'extract-a')
         b = readback(installer, expected, 'extract-b')
-        exact_inventory(a / 'app', compiler)
-        exact_inventory(b / 'app', compiler)
+        exact_inventory(a / 'app', compiler, report, 'extract-a-compiler')
+        exact_inventory(b / 'app', compiler, report, 'extract-b-compiler')
         report['official'] = {'installer': INSTALLER, 'data_version': VERSION, 'files': 95,
                               'compiler_files': 93, 'crc_passes': 2, 'independent_directories': 2,
                               'inventory_sha256': digest(expected), 'compiler_inventory_sha256': digest(compiler)}
@@ -482,10 +535,10 @@ def qualify(output):
         require(wrapper.identity(result) == probe_pin, 'PROBE_DRIFT')
         report['probe'] = {'unsigned_output': probe_pin, 'pe': pe, 'files': 1,
                            'inventory_sha256': digest(probe_expected), 'crc_passes': 1}
-        exact_inventory(a, expected)
-        exact_inventory(b, expected)
-        exact_inventory(probe, probe_expected)
-        pins()
+        exact_inventory(a, expected, report, 'extract-a-final')
+        exact_inventory(b, expected, report, 'extract-b-final')
+        exact_inventory(probe, probe_expected, report, 'probe-final')
+        pins(report)
         require(wrapper.identity(installer) == INSTALLER, 'FINAL_INSTALLER_DRIFT')
         require(not run('final-source-clean', ['git', '-C', str(ROOT), 'status', '--porcelain',
                                              '--untracked-files=all']).strip(), 'FINAL_SOURCE_DIRTY')
