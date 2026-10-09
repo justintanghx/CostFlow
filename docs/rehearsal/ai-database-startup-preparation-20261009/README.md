@@ -102,11 +102,17 @@ there is no new Windows skip or change to historical optional/native nodes.
   without OOM/restart; all owned resources must then disappear. Failed lifecycle
   observations are retained even when followed by a coded payload error.
 - Conservative test boundaries: PostgreSQL 768MiB/1CPU (matching the helper), AI
-  384MiB/0.2CPU, total 240 seconds with 60 reserved for cleanup, effective memory
-  headroom at least 2432MiB and Docker disk reserve 8GiB. The existing cgroup
-  ancestor-aware headroom function is reused and fails closed on unverified
-  controls. These are proposed boundaries, **not measured minimums**; admission
-  and cached image availability were not probed live in this task.
+  384MiB/0.2CPU, total 240 seconds with 60 reserved for cleanup, observed visible
+  memory headroom at least 2432MiB and Docker disk reserve 8GiB. The memory
+  snapshot takes the minimum of host MemAvailable, Docker MemTotal and all
+  visible finite cgroup (memory.max - memory.current) bounds. Missing/malformed
+  controls fail; at least one readable finite visible cgroup budget is required.
+  An explicit `max` is recorded as declared unlimited, but an all-`max` view
+  fails with `ai_database_visible_finite_memory_budget_missing`, regardless of
+  host/Docker values. Hidden ancestors remain unknown; this is
+  **observed visible headroom**, not full effective or guaranteed capacity.
+  These are proposed boundaries, **not measured minimums**. The later read-only
+  snapshot below does not qualify cache availability or a real startup.
   CPU quota, cpuset and affinity are diagnostic upper bounds; CPU capacity is
   unknown even with complete ancestry. Hidden ancestors are recorded without
   granting any change to the existing native hierarchy gate. There is no new
@@ -145,6 +151,8 @@ connections, container OOM/state and resource cleanup remain unaccepted.
 The narrow review correction is recorded in
 [review-fixes-validation.json](review-fixes-validation.json) and
 [review-fixes.xml](review-fixes.xml): **70 passed, 42 deselected, no skip**.
+Those receipts remain frozen to `71937a02f9947869786b63d1d3242fdc640ec786`,
+tree `cfa2a698cf63fe0803bfb9951463263ce8f53d36`.
 It corrects the complete builder environment, formal TCP readiness and inner
 psql argv/failure handling. CPU observations remain diagnostic; actual container
 limit parsing is tested with controlled samples. Real managed subprocesses
@@ -155,6 +163,42 @@ constitute PostgreSQL acceptance. OwnedStack's lazy private directory behavior
 was already correct and is unchanged; the review found a potential argv issue,
 not an observed production credential disclosure. The 346-item gate was not
 rerun or relabeled. The old 190 image identity remains refused for a new source.
+
+The subsequent memory correction removes only this new mode's inappropriate
+dependency on the strict production recovery admission. The actual as-found
+`71937a02` call rejected the executor's `/..` view before image/network work:
+[memory-as-found-71937a02.json](memory-as-found-71937a02.json).
+The original recovery/native modules remain unchanged. The CPU diagnostic's
+existing visible-path reader is shared with the new memory snapshot, which
+records every visible layer's limit and usage and keeps the 2432MiB threshold.
+Its controlled-file regressions cover format, missing values, insufficient
+headroom and leaf/parent/root bounds; the orchestration tests no longer replace
+the whole memory helper. See
+[memory-snapshot-validation.json](memory-snapshot-validation.json) and
+[memory-fixes.xml](memory-fixes.xml): **52 passed, 89 deselected, no skip**.
+
+[memory-actual-readonly.json](memory-actual-readonly.json) binds the actual new
+path to its source hash. One read-only Docker info operation supplied its real
+MemTotal; unmodified proc/cgroup reads observed 15187836928 bytes of visible
+headroom against 2550136832 required bytes. The hidden ancestry stays unknown,
+with hierarchy_complete=false and guaranteed=false. The info process was reaped
+and its private client files removed. No Docker resource or database was created.
+An earlier probe mistakenly allocated only the cleanup-reserved budget and
+started no child; its failure record is retained in the Library bundle. The
+corrected probe uses the unchanged 240/60-second entry budget. No functional
+test timeout was delayed or retried.
+
+The memory snapshot receipts above remain frozen to
+`ebe7724b08e1d974f43bb12ce29bdd4df4e8bfb8`, tree
+`35ddc0677fbd1726dc25a3c275fa69fe289d050a`. A subsequent narrow correction
+requires at least one finite visible cgroup budget; host/Docker values cannot
+admit an all-`max` view. Positive cases cover a finite root, parent or leaf
+alongside declared-`max` layers. See
+[finite-memory-budget-validation.json](finite-memory-budget-validation.json)
+and [finite-memory-budget.xml](finite-memory-budget.xml):
+**31 passed, 112 deselected, no skip**. No Docker operation or actual snapshot
+was rerun for this correction; the original finite 16GiB sample stays bound to
+its original source. Recovery/native gates and runtime limits remain unchanged.
 
 Ruff, compilation/import, plan-only CLI and relevant retained contracts are the
 preparation gate. The complete product/real PostgreSQL/native gate is outside

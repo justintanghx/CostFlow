@@ -1,0 +1,79 @@
+{
+  "schema": "costflow.ai_memory_snapshot_preparation.v1",
+  "date": "2026-10-09",
+  "parent_commit": "71937a02f9947869786b63d1d3242fdc640ec786",
+  "parent_tree": "cfa2a698cf63fe0803bfb9951463263ce8f53d36",
+  "branch": "prep/ai-database-startup-20261009",
+  "tested_source_sha256": {
+    "scripts/ai_database_validation.py": "48af340beb31b489cd3a08c6475bd4f40f3c73e59c95786a01a5ac2c4c79185d",
+    "tests/test_ai_database_validation.py": "472ec1e2f6f1d0f2e173b2fb98f3f3c523bea885844b9665938cc329387b9b21"
+  },
+  "focused_gate": {
+    "exit_code": 0,
+    "passed": 52,
+    "deselected": 89,
+    "skipped": 0,
+    "failures": 0,
+    "errors": 0,
+    "seconds": 0.811,
+    "ruff": "passed",
+    "compile": "passed",
+    "imports": "passed",
+    "plan_only_cli_test": "passed",
+    "no_full_gate_rerun": true
+  },
+  "memory_semantics": {
+    "scope": "observed_visible_headroom",
+    "threshold_mib": 2432,
+    "unknown_data": "rejected; no default infinity or pass",
+    "explicit_max": "declared unlimited, still bounded by known host/Docker snapshot",
+    "hidden_ancestors": "unknown",
+    "hierarchy_complete": false,
+    "guaranteed": false
+  },
+  "real_readonly": {
+    "file": "memory-actual-readonly.json",
+    "status": "snapshot_threshold_passed",
+    "docker_info_calls_executed": 1,
+    "process_reaped": true,
+    "original_identity_gone": true,
+    "exact_private_cleanup": true,
+    "observed_visible_headroom_bytes": 15187836928
+  },
+  "earlier_probe_preserved": {
+    "file": "memory-actual-readonly.json in supporting Library directory",
+    "child_started": false,
+    "reason": "probe budget 60 seconds consumed by existing 60-second cleanup reserve",
+    "corrected_probe_uses_existing_entry_budget": "240 seconds including 60 cleanup"
+  },
+  "as_found_real_recovery_rejection": "memory-as-found-71937a02.json",
+  "unchanged_from_parent": [
+    "scripts/real_auth_recovery.py",
+    "scripts/real_auth_stack.py",
+    "scripts/phase9_synthetic_api_rehearsal.py",
+    "scripts/ten_service_cloud_ci.py",
+    "scripts/service_component_validation.py",
+    "scripts/cloud_dev.py",
+    "scripts/ci_postgres_partition.py",
+    "ai_gateway/store.py",
+    "ai_gateway/Dockerfile",
+    "admin_service/ai_gateway_role.sql",
+    "docs/rehearsal/ai-database-startup-preparation-20261009/validation.json",
+    "docs/rehearsal/ai-database-startup-preparation-20261009/final-candidate.xml",
+    "docs/rehearsal/ai-database-startup-preparation-20261009/review-fixes-validation.json",
+    "docs/rehearsal/ai-database-startup-preparation-20261009/review-fixes.xml"
+  ],
+  "frozen_receipts": [
+    "3563: 346 passed plus one existing Windows skip",
+    "719: 70 passed, 42 deselected, no skip"
+  ],
+  "docker_resources_created": 0,
+  "actions_dispatched": 0,
+  "real_database_connections": 0,
+  "provider_calls": 0,
+  "remaining": [
+    "Independent review; separately authorized actual AI/PG startup with exact new-source cached images",
+    "Read-only memory snapshot does not qualify hidden ancestors, live container behavior, startup or cleanup"
+  ],
+  "retention": "ordinary private process/test outputs: seven days; exact tracked private cleanup only"
+}

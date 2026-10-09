@@ -1,0 +1,67 @@
+{
+  "schema": "costflow.ai_finite_memory_budget.v1",
+  "date": "2026-10-09",
+  "parent_commit": "ebe7724b08e1d974f43bb12ce29bdd4df4e8bfb8",
+  "parent_tree": "35ddc0677fbd1726dc25a3c275fa69fe289d050a",
+  "branch": "prep/ai-database-startup-20261009",
+  "tested_source_sha256": {
+    "scripts/ai_database_validation.py": "7147534425ddbe2fa3345ac29590a29e99d9280d9b3bb84ceb70df5eb004d4c9",
+    "tests/test_ai_database_validation.py": "5709099cd0641926fac4cd13e8c1474075d9ef978a2bdec9dd4e1dc614115444"
+  },
+  "change": "At least one readable finite visible cgroup memory budget required; all-max rejected before host/Docker fallback",
+  "failure_code": "ai_database_visible_finite_memory_budget_missing",
+  "focused_gate": {
+    "exit_code": 0,
+    "selection": "memory_snapshot",
+    "passed": 31,
+    "deselected": 112,
+    "skipped": 0,
+    "failures": 0,
+    "errors": 0,
+    "seconds": 0.249,
+    "ruff": "passed",
+    "compile": "passed",
+    "imports": "passed"
+  },
+  "coverage": [
+    "all declared max with abundant host/Docker values rejects without observed_visible_headroom_bytes",
+    "finite root/parent/leaf alongside declared-max levels passes exact threshold",
+    "host/Docker insufficiency cases retain an explicit finite cgroup budget",
+    "format/missing/insufficient/all-visible-ancestor regressions"
+  ],
+  "unchanged_from_parent": [
+    "scripts/real_auth_recovery.py",
+    "scripts/phase9_synthetic_api_rehearsal.py",
+    "scripts/real_auth_stack.py",
+    "scripts/ten_service_cloud_ci.py",
+    "scripts/service_component_validation.py",
+    "scripts/cloud_dev.py",
+    "scripts/ci_postgres_partition.py",
+    "ai_gateway/store.py",
+    "ai_gateway/Dockerfile",
+    "admin_service/ai_gateway_role.sql",
+    "docs/rehearsal/ai-database-startup-preparation-20261009/memory-actual-readonly.json",
+    "docs/rehearsal/ai-database-startup-preparation-20261009/memory-snapshot-validation.json",
+    "docs/rehearsal/ai-database-startup-preparation-20261009/memory-fixes.xml",
+    "docs/rehearsal/ai-database-startup-preparation-20261009/memory-as-found-71937a02.json",
+    "docs/rehearsal/ai-database-startup-preparation-20261009/review-fixes-validation.json",
+    "docs/rehearsal/ai-database-startup-preparation-20261009/review-fixes.xml",
+    "docs/rehearsal/ai-database-startup-preparation-20261009/validation.json",
+    "docs/rehearsal/ai-database-startup-preparation-20261009/final-candidate.xml"
+  ],
+  "threshold_mib": 2432,
+  "hidden_ancestors": "unknown",
+  "guaranteed": false,
+  "historical_actual_snapshot": {
+    "commit": "ebe7724b08e1d974f43bb12ce29bdd4df4e8bfb8",
+    "finite_visible_limit_bytes": 17179869184,
+    "rerun": false,
+    "rebound_to_new_source": false
+  },
+  "docker_operations_this_correction": 0,
+  "docker_resources_created": 0,
+  "real_database_connections": 0,
+  "full_offline_gate_rerun": false,
+  "original_ebe_evidence_preserved": true,
+  "acceptance": "offline narrow correction only; actual AI/PG startup remains unaccepted"
+}

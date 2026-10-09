@@ -65,6 +65,7 @@ def plan(args, root):
             "limits": {"total_seconds": TOTAL_SECONDS, "cleanup_reserved_seconds": CLEANUP_SECONDS,
                        "postgres_memory_mib": 768, "postgres_cpus": 1, "ai_memory_mib": 384, "ai_cpus": 0.2,
                        "minimum_available_memory_mib": MEMORY_MIB, "disk_reserve_gib": 8,
+                       "memory_admission": "observed visible headroom snapshot; hidden ancestors unknown; no guarantee",
                        "cpu_capacity": "unknown; visible upper bounds are diagnostics, not reservations",
                        "measured_minimum": False, "command_capture_bytes_per_stream": component.CAPTURE_BYTES},
             "qualification": {"native_chain": False, "windows": False, "release": False,
@@ -354,6 +355,38 @@ def check_catalog(row, *, initial):
             "ai_database_indexes")
 
 
+def visible_controls(*, proc, names):
+    """Sample this namespace's visible ancestors; never infer hidden controls."""
+    groups = [line.split(":", 2) for line in (proc / "self/cgroup").read_text().splitlines()]
+    require(all(len(parts) == 3 for parts in groups)
+            and not any("memory" in parts[1].split(",") for parts in groups), "visible_cgroup_layout")
+    groups = [parts[2] for parts in groups if parts[:2] == ["0", ""]]
+    mounts = [line.split(" - ", 1) for line in (proc / "self/mountinfo").read_text().splitlines()]
+    mounts = [before.split() for before, after in mounts if after.split()[0] == "cgroup2"]
+    require(len(groups) == len(mounts) == 1, "visible_cgroup_layout")
+    def unescape(value):
+        return re.sub(r"\\([0-7]{3})", lambda match: chr(int(match[1], 8)), value)
+    group, mount_root = PurePosixPath(groups[0]), PurePosixPath(unescape(mounts[0][3]))
+    base = Path(unescape(mounts[0][4]))
+    require(group.is_absolute() and ".." not in group.parts and base.is_absolute()
+            and base.resolve() == base, "visible_cgroup_layout")
+    # /.. is read only as the visible namespace view, never a complete hierarchy.
+    relative = group.relative_to("/" if str(mount_root) == "/.." else mount_root)
+    path = base / relative
+    row = {"mount_root": str(mount_root), "group": str(group), "visible_controls": []}
+    while True:
+        require(path.resolve() == path and path.is_relative_to(base), "visible_cgroup_layout")
+        values = {"relative_path": str(path.relative_to(base))}
+        for name in names:
+            control = path / name
+            require(not control.is_symlink(), "visible_cgroup_layout")
+            values[name] = control.read_text().strip() if control.exists() else None
+        row["visible_controls"].append(values)
+        if path == base:
+            return row
+        path = path.parent
+
+
 def cpu_diagnostics(info, *, proc=Path("/proc")):
     """Read visible controls without interpreting an upper bound as capacity."""
     row = {"capacity": "unknown", "admission_gate": False, "hierarchy_complete": False}
@@ -366,48 +399,56 @@ def cpu_diagnostics(info, *, proc=Path("/proc")):
         row["strict_reader"] = "unverified"
     try:
         row["affinity_cpus"] = sorted(os.sched_getaffinity(0))
-        groups = [line.split(":", 2) for line in (proc / "self/cgroup").read_text().splitlines()]
-        groups = [parts[2] for parts in groups if parts[:2] == ["0", ""]]
-        mounts = [line.split(" - ", 1) for line in (proc / "self/mountinfo").read_text().splitlines()]
-        mounts = [before.split() for before, after in mounts if after.split()[0] == "cgroup2"]
-        require(len(groups) == len(mounts) == 1, "cpu_diagnostic_layout")
-        def unescape(value):
-            return re.sub(r"\\([0-7]{3})", lambda match: chr(int(match[1], 8)), value)
-        group, mount_root = PurePosixPath(groups[0]), PurePosixPath(unescape(mounts[0][3]))
-        base = Path(unescape(mounts[0][4]))
-        require(group.is_absolute() and ".." not in group.parts and base.is_absolute()
-                and base.resolve() == base, "cpu_diagnostic_layout")
-        # /.. is a namespace view with hidden ancestors; it is read only as a
-        # visible view. Neither these samples nor a complete quota reserve CPU.
-        relative = group.relative_to("/" if str(mount_root) == "/.." else mount_root)
-        path = base / relative
-        row.update(mount_root=str(mount_root), group=str(group), visible_controls=[])
-        while True:
-            require(path.resolve() == path and path.is_relative_to(base), "cpu_diagnostic_layout")
-            values = {"relative_path": str(path.relative_to(base))}
-            for name in ("cpu.max", "cpuset.cpus.effective"):
-                control = path / name
-                require(not control.is_symlink(), "cpu_diagnostic_layout")
-                values[name] = control.read_text().strip() if control.exists() else None
-            row["visible_controls"].append(values)
-            if path == base:
-                break
-            path = path.parent
+        row.update(visible_controls(proc=proc, names=("cpu.max", "cpuset.cpus.effective")))
     except Exception:
         row["visible_controls_error"] = "unverified"
     row["ancestors_unverified"] = not row["hierarchy_complete"]
     return row
 
 
-def run_checks(run, args, root, report):
-    from scripts import real_auth_recovery
+def check_memory_capacity(info, capacity, *, proc=Path("/proc")):
+    """Require an observed visible snapshot, not full effective/guaranteed RAM."""
+    row = {"scope": "observed_visible_headroom", "hierarchy_complete": False,
+           "hidden_ancestors": "unknown", "guaranteed": False, "status": "unverified",
+           "required_bytes": MEMORY_MIB * 1024**2}
+    capacity["memory"] = row
+    try:
+        fields = [line.split() for line in (proc / "meminfo").read_text().splitlines()
+                  if line.startswith("MemAvailable:")]
+        require(len(fields) == 1 and len(fields[0]) == 3 and fields[0][2] == "kB"
+                and re.fullmatch(r"[0-9]+", fields[0][1]) is not None
+                and type(info.get("MemTotal")) is int and info["MemTotal"] > 0, "memory_snapshot_format")
+        host = int(fields[0][1]) * 1024
+        row.update(host_mem_available_bytes=host, docker_mem_total_bytes=info["MemTotal"])
+        row.update(visible_controls(proc=proc, names=("memory.max", "memory.current")))
+        bounds = [host, info["MemTotal"]]
+        for level in row["visible_controls"]:
+            limit, used = level["memory.max"], level["memory.current"]
+            require(isinstance(limit, str) and (limit == "max" or re.fullmatch(r"[0-9]+", limit) is not None)
+                    and isinstance(used, str) and re.fullmatch(r"[0-9]+", used) is not None, "memory_snapshot_format")
+            level["usage_bytes"] = int(used)
+            level["declared_unlimited"] = limit == "max"
+            level["limit_bytes"] = None if limit == "max" else int(limit)
+            level["headroom_bytes"] = None if limit == "max" else max(0, int(limit) - int(used))
+            if limit != "max":
+                bounds.append(level["headroom_bytes"])
+        row["finite_visible_budget_count"] = len(bounds) - 2
+    except (OSError, ValueError, IndexError, component.ComponentBlocked):
+        raise component.ComponentBlocked("ai_database_memory_snapshot_unverified") from None
+    if not row["finite_visible_budget_count"]:
+        row.update(status="visible_finite_budget_missing", threshold_passed=False)
+        raise component.ComponentBlocked("ai_database_visible_finite_memory_budget_missing")
+    row.update(status="observed", observed_visible_headroom_bytes=min(bounds),
+               threshold_passed=min(bounds) >= row["required_bytes"])
+    require(row["observed_visible_headroom_bytes"] >= row["required_bytes"], "ai_database_memory_headroom")
+    return row
 
+
+def run_checks(run, args, root, report, *, proc=Path("/proc")):
     info = json.loads(run.docker("info", "--format", "{{json .}}"))
     report["capacity"] = component.check_docker_capacity(info)
-    report["capacity"]["cpu"] = cpu_diagnostics(info)
-    memory = real_auth_recovery.memory_headroom()
-    require(memory["effective_available_bytes"] >= MEMORY_MIB * 1024**2, "ai_database_memory_headroom")
-    report["capacity"]["memory"] = memory
+    report["capacity"]["cpu"] = cpu_diagnostics(info, proc=proc)
+    check_memory_capacity(info, report["capacity"], proc=proc)
     context = run.context("ai_gateway", ["ai_gateway"]) / "ai_gateway"
     archive_sha = component.sha256((run.private / "ai_gateway.tar").read_bytes())
     check_cached_images(run.inspect("image", args.ai_image_id), run.inspect("image", PG_REF), args, archive_sha, root)
