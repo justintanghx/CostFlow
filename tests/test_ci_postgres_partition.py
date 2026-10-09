@@ -319,6 +319,21 @@ def test_promisor_supervisor_parameters_are_retained_only_on_linux(fault):
         assert partition.node_platform("tests/test_other.py::" + function, lane) == "windows"
 
 
+@pytest.mark.parametrize("link_kind", ["symlink", "hardlink"])
+def test_windows_checkpoint_native_links_are_retained_only_on_linux(link_kind):
+    module = "tests/test_windows_acceptance_checkpoint.py"
+    function = "test_native_linux_checkpoint_filesystem_links_are_rejected"
+    node = f"{module}::{function}[{link_kind}]"
+    neighbor = f"{module}::{function}_neighbor[{link_kind}]"
+    assert module not in partition.LINUX_OWNER_MODULES
+    assert node not in partition.ORIGINAL_OPTIONAL_NODES
+    for lane in ("a", "b"):
+        nodes = [node, neighbor]
+        assert partition._selection({"platform": "linux", "lane": lane}, nodes) == [node]
+        assert partition._selection({"platform": "windows", "lane": lane}, nodes) == [neighbor]
+        assert partition.node_platform("tests/test_other.py::" + function, lane) == "windows"
+
+
 def test_exact_platform_fixture_ownership_preserves_complete_union_and_rejects_misrouting(tmp_path):
     values, paths = _full_receipts(tmp_path)
     for value in values:

@@ -103,6 +103,7 @@ LINUX_FUNCTIONS = frozenset({
     ("tests/test_cloud_perf_guards.py", "test_output_handoff_refuses_symlink_and_existing_files"),
     ("tests/test_cloud_git_preflight.py", "test_missing_promisor_tree_can_fetch_but_preflight_forbids_it"),
     ("tests/test_cloud_git_preflight.py", "test_promisor_owned_supervisor_keeps_failure_and_reaps_real_git_helpers"),
+    ("tests/test_windows_acceptance_checkpoint.py", "test_native_linux_checkpoint_filesystem_links_are_rejected"),
     ("tests/test_cloud_windows_historical_diagnostic.py", "test_linux_cannot_execute_historical_native_profile_or_touch_output"),
     ("tests/test_cloud_windows_catalog.py", "test_linux_is_not_native_qualification"),
     ("tests/test_public_root_confirmation.py", "test_actual_discovery_and_native_confirmation_scope_complete_thread_enumeration"),
