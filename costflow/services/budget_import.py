@@ -12,19 +12,18 @@ import csv
 import os
 import re
 import time
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
-from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
 import pandas as pd
 
 from costflow.db import Database
 from costflow.services.cost_code_utils import looks_like_cost_code, normalise_cost_code
 
-
 # Header aliases per target field — first match wins (existing aliases kept first
 # so the tested importer's behaviour is unchanged; common real-world synonyms
 # 如 Name/UoM/Amount/Price 追加在后, 以提升项目预算导入的自动识别命中率)。
-ALIASES: Dict[str, Tuple[str, ...]] = {
+ALIASES: dict[str, tuple[str, ...]] = {
     "cost_code":  ("cost code", "cost codes", "cost_code", "costcode", "costcodes",
                    "科目代码", "科目编码", "科目码", "成本科目", "code", "codes", "科目"),
     "item":       ("item", "budget item", "清单项", "预算清单项", "name", "项目名称", "名称"),
@@ -42,21 +41,21 @@ ALIASES: Dict[str, Tuple[str, ...]] = {
 class BudgetImportReport:
     rows_imported: int = 0
     rows_skipped: int = 0
-    matched_columns: Dict[str, str] = field(default_factory=dict)
-    errors: List[str] = field(default_factory=list)
-    warnings: List[str] = field(default_factory=list)
+    matched_columns: dict[str, str] = field(default_factory=dict)
+    errors: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
     needs_manual_mapping: bool = False
-    source_columns: List[str] = field(default_factory=list)
-    preview_rows: List[Dict[str, object]] = field(default_factory=list)
+    source_columns: list[str] = field(default_factory=list)
+    preview_rows: list[dict[str, object]] = field(default_factory=list)
 
 
-def detect_columns(source_columns: List[str]) -> Dict[str, str]:
+def detect_columns(source_columns: list[str]) -> dict[str, str]:
     """Best-effort header-alias detection. Returns ``{field: source_col}``.
 
     Missing fields are omitted, not blank, so the caller can detect if a
     required field couldn't be located.
     """
-    out: Dict[str, str] = {}
+    out: dict[str, str] = {}
     normalised = {str(c).strip().casefold(): str(c) for c in source_columns}
     for key, alias_set in ALIASES.items():
         for alias in alias_set:
@@ -67,7 +66,7 @@ def detect_columns(source_columns: List[str]) -> Dict[str, str]:
     return out
 
 
-def read_tabular_file(path: str) -> Tuple[Optional[pd.DataFrame], Optional[str]]:
+def read_tabular_file(path: str) -> tuple[pd.DataFrame | None, str | None]:
     """Read a CSV/XLS/XLSX file and return ``(df, error)``.
 
     Extension checks are not trusted as validation; parser errors are surfaced
@@ -99,10 +98,10 @@ def read_tabular_file(path: str) -> Tuple[Optional[pd.DataFrame], Optional[str]]
 
 def _read_csv(path: str) -> pd.DataFrame:
     encodings = ("utf-8-sig", "utf-8", "gb18030", "gbk")
-    last_error: Optional[Exception] = None
+    last_error: Exception | None = None
     for enc in encodings:
         try:
-            with open(path, "r", encoding=enc, newline="") as fh:
+            with open(path, encoding=enc, newline="") as fh:
                 sample = fh.read(4096)
                 fh.seek(0)
                 try:
@@ -124,8 +123,8 @@ def import_budget_file(
     db: Database,
     *,
     project_key: str = "*",
-    column_map: Optional[Dict[str, str]] = None,
-    valid_cost_codes: Optional[Iterable[str]] = None,
+    column_map: dict[str, str] | None = None,
+    valid_cost_codes: Iterable[str] | None = None,
 ) -> BudgetImportReport:
     """Read a budget file and upsert into ``budgets`` after strict validation.
 
@@ -194,7 +193,7 @@ def import_budget_file(
     return report
 
 
-def _mapping_needs_manual_help(mapping: Dict[str, str]) -> bool:
+def _mapping_needs_manual_help(mapping: dict[str, str]) -> bool:
     if "cost_code" not in mapping:
         return True
     has_budget = bool(mapping.get("budget"))
@@ -204,17 +203,17 @@ def _mapping_needs_manual_help(mapping: Dict[str, str]) -> bool:
 
 def _validate_budget_rows(
     df: pd.DataFrame,
-    mapping: Dict[str, str],
+    mapping: dict[str, str],
     *,
     valid_cost_codes: Sequence[str],
-) -> Tuple[List[Dict[str, object]], List[str], int]:
-    errors: List[str] = []
-    cleaned: List[Dict[str, object]] = []
+) -> tuple[list[dict[str, object]], list[str], int]:
+    errors: list[str] = []
+    cleaned: list[dict[str, object]] = []
     skipped = 0
-    seen_codes: Dict[str, int] = {}
+    seen_codes: dict[str, int] = {}
     valid_lookup = {str(c).strip() for c in valid_cost_codes if str(c).strip()}
 
-    def col(name: str) -> Optional[str]:
+    def col(name: str) -> str | None:
         mapped = mapping.get(name)
         return mapped if mapped in df.columns else None
 
@@ -276,7 +275,7 @@ def _looks_like_cost_code(value: str) -> bool:
     return looks_like_cost_code(value)
 
 
-def _as_float(value) -> Optional[float]:
+def _as_float(value) -> float | None:
     if value is None or (isinstance(value, float) and value != value):  # NaN
         return None
     try:

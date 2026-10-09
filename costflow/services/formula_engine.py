@@ -21,7 +21,7 @@ import ast
 import math
 import operator
 from dataclasses import dataclass
-from typing import Any, Dict
+from typing import Any
 
 
 class FormulaError(Exception):
@@ -90,7 +90,7 @@ _BUILTINS = {
 @dataclass
 class FormulaContext:
     """Variable bindings made available to expressions."""
-    variables: Dict[str, Any]
+    variables: dict[str, Any]
 
 
 def is_formula(text: str) -> bool:
@@ -111,7 +111,7 @@ def evaluate(expression: str, context: FormulaContext) -> Any:
     try:
         tree = ast.parse(src, mode="eval")
     except SyntaxError as e:
-        raise FormulaError(f"语法错误: {e.msg}")
+        raise FormulaError(f"语法错误: {e.msg}") from e
     return _eval_node(tree.body, context)
 
 
@@ -140,7 +140,7 @@ def _eval_node(node: ast.AST, ctx: FormulaContext) -> Any:
         return op(float(_eval_node(node.operand, ctx) or 0.0))
     if isinstance(node, ast.Compare):
         left = _eval_node(node.left, ctx)
-        for op_node, right_node in zip(node.ops, node.comparators):
+        for op_node, right_node in zip(node.ops, node.comparators, strict=False):
             op = _CMP_OPS.get(type(op_node))
             if not op:
                 raise FormulaError(f"不支持的比较: {type(op_node).__name__}")
@@ -158,7 +158,7 @@ def _eval_node(node: ast.AST, ctx: FormulaContext) -> Any:
     raise FormulaError(f"不支持的表达式节点: {type(node).__name__}")
 
 
-def safe_eval(expression: str, variables: Dict[str, Any]) -> Any:
+def safe_eval(expression: str, variables: dict[str, Any]) -> Any:
     """Convenience wrapper: returns ``None`` on error instead of raising."""
     try:
         return evaluate(expression, FormulaContext(variables=variables))

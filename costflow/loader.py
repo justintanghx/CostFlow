@@ -15,9 +15,9 @@ from __future__ import annotations
 
 import os
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date, datetime
-from typing import Dict, List, Mapping, Optional, Tuple
 
 import pandas as pd
 
@@ -90,7 +90,7 @@ def _clean(value) -> str:
     return text
 
 
-def _parse_payment_date(value: str) -> Optional[date]:
+def _parse_payment_date(value: str) -> date | None:
     digits = re.sub(r"\D", "", value or "")
     if len(digits) < 8:
         return None
@@ -108,8 +108,8 @@ def _parse_payment_date(value: str) -> Optional[date]:
 
 @dataclass
 class LoadResult:
-    records: List[Record]
-    header_warnings: List[str]
+    records: list[Record]
+    header_warnings: list[str]
     raw_path: str
 
 
@@ -140,7 +140,7 @@ def _is_empty_request_no(value: str) -> bool:
 
 def load_total_sheet(
     excel_path: str,
-    db: Optional[Database] = None,
+    db: Database | None = None,
     *,
     skip_header_rows: int = 1,
 ) -> LoadResult:
@@ -181,7 +181,7 @@ def load_total_sheet(
             engine="openpyxl",
             engine_kwargs={"read_only": True, "data_only": True},
         )
-    except (TypeError, ValueError) as e:
+    except (TypeError, ValueError):
         # Either pandas/openpyxl version doesn't accept engine_kwargs,
         # or the workbook contains structures incompatible with read_only.
         df = pd.read_excel(
@@ -193,14 +193,14 @@ def load_total_sheet(
             engine="openpyxl",
         )
 
-    overrides: Dict[Tuple[int, str], str] = {}
+    overrides: dict[tuple[int, str], str] = {}
     if db is not None:
         for (rid, col), ov in CellStateDAO(db).all_overrides().items():
             overrides[(rid, col)] = ov.value
 
-    records: List[Record] = []
+    records: list[Record] = []
     for i, row in enumerate(df.itertuples(index=False, name=None)):
-        raw: Dict[str, str] = {}
+        raw: dict[str, str] = {}
         for j, key in enumerate(COLUMN_KEYS):
             raw[key] = _clean(row[j]) if j < len(row) else ""
 
@@ -290,11 +290,11 @@ EFFECTIVE_SOURCE_OVERRIDE_FIELDS = frozenset(
 )
 
 
-def _recognition_derived(row) -> Dict[str, object]:
+def _recognition_derived(row) -> dict[str, object]:
     """Lift the persisted recognition cache columns into ``Record.derived`` so the
     grid can surface 识别项目名称 / 识别供应商名称 (and highlight ambiguous matches)
     without re-running the ~1.3ms/row recognition on the UI thread."""
-    out: Dict[str, object] = {}
+    out: dict[str, object] = {}
     for key in RECOGNITION_DERIVED_KEYS:
         val = row.get(key)
         if val is not None and val != "":
@@ -307,13 +307,13 @@ def load_flow_transactions(
 ) -> LoadResult:
     """Read canonical online-source rows from SQLite and return ``Record`` objects."""
     rows = FlowTransactionDAO(db).all_rows()
-    overrides: Dict[Tuple[int, str], str] = {}
+    overrides: dict[tuple[int, str], str] = {}
     for (rid, col), ov in CellStateDAO(db).all_overrides().items():
         overrides[(rid, col)] = ov.value
 
-    records: List[Record] = []
+    records: list[Record] = []
     for idx, row in enumerate(rows):
-        raw: Dict[str, str] = {}
+        raw: dict[str, str] = {}
         for key in COLUMN_KEYS:
             raw[key] = _clean(row.get(key))
 

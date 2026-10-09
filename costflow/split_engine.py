@@ -22,16 +22,15 @@ from __future__ import annotations
 import json
 import os
 import re
-import time
 import uuid
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 from . import amount_classifier as ac
 from . import ui_colors
 from .constants import EMPTY_PROJECT_LABEL, UNMATCHED_PROJECT_LABEL
 from .cost_code import CostCodeIndex
-from .project_map import ProjectIndex, ProjectMatch
+from .project_map import ProjectIndex
 from .schema import Record, split_multi_token
 
 # P3(增补15/16) 增量重识别 + un-sign 回退 总开关。默认开('1'); 置 "0" 退回原行为(align-only
@@ -135,14 +134,14 @@ def project_name_from_detail(segment: str, l1_tokens: Sequence[str]) -> str:
 class SplitRow:
     row_id: str
     record_id: int
-    parent_row_id: Optional[str]
+    parent_row_id: str | None
     level: int  # 1, 2, or 3 (0 = unsplit, treated as level 1 visually)
     sort_order: int
     project_name: str = ""
     cost_code: str = ""
     split_amount: float = 0.0
     split_basis: str = ""
-    warning_flags: List[str] = field(default_factory=list)
+    warning_flags: list[str] = field(default_factory=list)
     is_user_modified: bool = False
     # Per-row project recognition (item 1C-2). Frozen MAPPING = recognized_project_id;
     # the 识别项目名称 column shows the master's CURRENT name for that id (live), so a
@@ -218,7 +217,7 @@ class RestructureResult:
 
     record_id: int
     changed: bool = False
-    warnings: List[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -250,12 +249,12 @@ class SplitEngine:
         self,
         project_index: ProjectIndex,
         cost_code_index: CostCodeIndex,
-        warn_callback: Optional[Callable[[str], None]] = None,
+        warn_callback: Callable[[str], None] | None = None,
     ):
         self.project_index = project_index
         self.cost_code_index = cost_code_index
-        self.rows_by_record: Dict[int, List[SplitRow]] = {}
-        self.all_rows: Dict[str, SplitRow] = {}
+        self.rows_by_record: dict[int, list[SplitRow]] = {}
+        self.all_rows: dict[str, SplitRow] = {}
         self.warn_callback = warn_callback or (lambda msg: None)
         self._project_resolver = None  # lazily built ProjectResolver (item 1C-2)
         # 合同口径(owner 2026-06-20): 已签合同索引。非 None 时, 识别叶子码后按「同二级 + 识别供应商名称
@@ -466,7 +465,7 @@ class SplitEngine:
         self.last_realigned_record_ids = changed_rids
         return changed
 
-    def set_recognized_project(self, row_id: str, name: str) -> Optional["SplitRow"]:
+    def set_recognized_project(self, row_id: str, name: str) -> SplitRow | None:
         """人工确认/修改 一个 无需拆分行(0)/二级行(2) 的识别项目名称（item 1C-2 S1）。
 
         把用户输入/选择的名字解析到主数据项目：命中则记录冻结的 ``recognized_project_id``
@@ -492,7 +491,7 @@ class SplitEngine:
         return row
 
     # ---- 识别Cost Code 编辑（动态成本大改造 M1b）-------------------------
-    def _set_recognized_project_uid(self, row_id: str, project_id: str) -> Optional["SplitRow"]:
+    def _set_recognized_project_uid(self, row_id: str, project_id: str) -> SplitRow | None:
         """Carry an already-frozen hidden project UID during internal rebuilds."""
         row = self.all_rows.get(row_id)
         if row is None or row.level not in (0, 3):
@@ -508,12 +507,12 @@ class SplitEngine:
 
     def _set_recognized_project_from_rebuild_pick(
         self, row_id: str, pick: str
-    ) -> Optional["SplitRow"]:
+    ) -> SplitRow | None:
         if self._set_recognized_project_uid(row_id, pick) is not None:
             return self.all_rows.get(row_id)
         return self.set_recognized_project(row_id, pick)
 
-    def set_recognized_cost_code(self, row_id: str, picked) -> Optional["SplitRow"]:
+    def set_recognized_cost_code(self, row_id: str, picked) -> SplitRow | None:
         """人工确认/修改 一个取数叶子(L0/L3)的识别Cost Code（单选·重贴标签）。
 
         把下拉选项("code␠Description" 或裸码)解析到「科目释义」字典裸码：命中记
@@ -537,10 +536,10 @@ class SplitEngine:
         row.is_user_modified = True
         return row
 
-    def _resolve_cost_code_picks(self, picks) -> List[str]:
+    def _resolve_cost_code_picks(self, picks) -> list[str]:
         """下拉值(str 'a|b' 或列表, 元素为 'code␠desc' 或裸码) → 去重保序的裸码列表。"""
         items = picks.split("|") if isinstance(picks, str) else list(picks or [])
-        out: List[str] = []
+        out: list[str] = []
         for it in items:
             s = str(it or "").strip()
             if not s:
@@ -561,7 +560,7 @@ class SplitEngine:
             if str(r.recognized_cost_code or "").strip() in user_set:
                 r.recognized_cost_code_state = "user"
 
-    def apply_recognized_cost_codes(self, row_id: str, picks, record=None) -> "RestructureResult":
+    def apply_recognized_cost_codes(self, row_id: str, picks, record=None) -> RestructureResult:
         """识别Cost Code 编辑统一分派（动态成本大改造 M1b）。
 
         D5: 多选行为与「流程Cost Code」完全一致。
@@ -584,7 +583,7 @@ class SplitEngine:
 
     # ---- S2 识别多选重构：纯函数(无 Qt/DB，易测) ---------------------------
     @staticmethod
-    def _equal_split(total, n: int) -> List[float]:
+    def _equal_split(total, n: int) -> list[float]:
         """把 total 平均分成 n 份(各保留 2 位)，末位吃舍入余数，使和恒=round(total,2)。"""
         if n <= 0:
             return []
@@ -601,13 +600,13 @@ class SplitEngine:
         return bool(kids) and all((c.split_basis or "") == ac.BASIS_CALC for c in kids)
 
     @staticmethod
-    def _normalize_picks(picks) -> List[str]:
+    def _normalize_picks(picks) -> list[str]:
         """规范化用户多选项目：按 | 切、去空白、去重保序、丢弃合成标签(空/无法对应)。
         每个 pick 仍保留下拉原串(可能是 "Number␠␠Name")，由调用方按名称解析。"""
         if isinstance(picks, str):
             picks = [picks]
         drop = {EMPTY_PROJECT_LABEL, UNMATCHED_PROJECT_LABEL}
-        out: List[str] = []
+        out: list[str] = []
         for p in picks or ():
             for tok in str(p).split("|"):
                 t = tok.strip()
@@ -698,7 +697,7 @@ class SplitEngine:
         self.set_recognized_project(l2.row_id, pick)
         self._recompute_aggregate(l2.record_id)
 
-    def _equal_project_branches(self, names: List[str], total, shared_code: str):
+    def _equal_project_branches(self, names: list[str], total, shared_code: str):
         """构造"每项目平均分总额、各挂1条共享码拆分科目行(标红)"的 branches。"""
         clean = [self._pick_clean_name(p) for p in names]
         shares = self._equal_split(total, len(names))
@@ -848,7 +847,7 @@ class SplitEngine:
         """二级行的配对键：优先冻结的 recognized_project_id，否则项目名(casefold)。"""
         return kid.recognized_project_id or (kid.project_name or "").strip().casefold()
 
-    def _resolve_picks_for_l1(self, names: List[str]):
+    def _resolve_picks_for_l1(self, names: list[str]):
         """[(clean_name, project_id, key, pick), ...]。key 与 _kid_key 同口径用于增/减对账。"""
         out = []
         for pick in names:
@@ -859,7 +858,7 @@ class SplitEngine:
             out.append((cname, pid, key, pick))
         return out
 
-    def _record_leaf_rows(self, rid: int) -> List[SplitRow]:
+    def _record_leaf_rows(self, rid: int) -> list[SplitRow]:
         """某流程的取数叶子(无子行的行)。"""
         rows = self.rows_by_record.get(rid, [])
         parent_ids = {r.parent_row_id for r in rows if r.parent_row_id}
@@ -908,7 +907,7 @@ class SplitEngine:
             for lf in leaves
         ]
 
-    def _apply_l1_projects(self, l1: SplitRow, names: List[str], record=None) -> RestructureResult:
+    def _apply_l1_projects(self, l1: SplitRow, names: list[str], record=None) -> RestructureResult:
         """流程行(L1)按用户多选重构项目集(owner 金额矩阵, 方案甲嵌套)：
         选 1 → 合并回无需拆分行(L0)、拆分金额=流程金额。
         选 ≥2 → 与当前拆分项目行集对账(经 rebuild_record_structure 落地)：
@@ -922,7 +921,7 @@ class SplitEngine:
             return RestructureResult(record_id=rid, changed=False)
         # 两层: "当前项目" = 取数叶子按项目键分组。
         leaves = self._record_leaf_rows(rid)
-        groups: Dict[str, List[SplitRow]] = {}
+        groups: dict[str, list[SplitRow]] = {}
         for lf in leaves:
             groups.setdefault(self._kid_key(lf), []).append(lf)
 
@@ -958,7 +957,7 @@ class SplitEngine:
         if removed or not prior_calc:
             # 重新平均分: 每项目 total/N; 项目内按现有科目集等分, 标红。
             shares = self._equal_split(total, len(resolved))
-            for idx, (cname, pid, key, pick) in enumerate(resolved):
+            for idx, (cname, _pid, key, pick) in enumerate(resolved):
                 existing = groups.get(key)
                 codes = (
                     [lf.cost_code for lf in existing]
@@ -979,7 +978,7 @@ class SplitEngine:
                 )
         else:
             # 仅新增且原全为分析计算: 保留原科目明细; 新增项目 → 1条共享码 0 元 + 标红待填。
-            for cname, pid, key, pick in resolved:
+            for cname, _pid, key, pick in resolved:
                 existing = groups.get(key)
                 if existing is not None:
                     branches.append(
@@ -1004,11 +1003,11 @@ class SplitEngine:
         return RestructureResult(record_id=rid, changed=True)
 
     @staticmethod
-    def _normalize_codes(codes) -> List[str]:
+    def _normalize_codes(codes) -> list[str]:
         """规范化用户选择的成本码: 按 | 切、去空白、去重保序。"""
         if isinstance(codes, str):
             codes = [codes]
-        out: List[str] = []
+        out: list[str] = []
         for c in codes or ():
             for tok in str(c).split("|"):
                 t = tok.strip()
@@ -1037,8 +1036,8 @@ class SplitEngine:
             # 多选 → 把本叶子所属项目按新科目集平均分成多条叶子, 其它项目不变(两层)。
             leaves = self._record_leaf_rows(rid)
             target_key = self._kid_key(row)
-            groups: Dict[str, List[SplitRow]] = {}
-            order: List[str] = []
+            groups: dict[str, list[SplitRow]] = {}
+            order: list[str] = []
             for lf in leaves:
                 k = self._kid_key(lf)
                 if k not in groups:
@@ -1133,7 +1132,7 @@ class SplitEngine:
         code_amounts,
         *,
         record=None,
-    ) -> "ReceiptSplitResult":
+    ) -> ReceiptSplitResult:
         """req1: 把 AI 读零售小票得到的「各工种 Cost Code → 金额」一键落成多条拆分科目行。
 
         ``code_amounts``: ``[(code, amount), ...]``(来自 ``TradeSplit.allocated_by_code``,
@@ -1188,12 +1187,12 @@ class SplitEngine:
             remainder=remainder if abs(remainder) >= 0.01 else 0.0,
         )
 
-    def reset_record_to_auto(self, record) -> List[SplitRow]:
+    def reset_record_to_auto(self, record) -> list[SplitRow]:
         """返回初始(item #4 S3)：把一条流程的拆分恢复为系统自动拆分，丢弃人工拆分/识别。
         auto_split 内部 _install 会覆盖该 record 的现有行(含用户行)。"""
         return self.auto_split(record)
 
-    def rerecognize_unmatched(self) -> List[int]:
+    def rerecognize_unmatched(self) -> list[int]:
         """第二批 ④ + ① 动态识别: 重新识别"没认出来"或"指向已删项目"的叶子行。
 
         重识别范围(owner 确认+扩展):
@@ -1215,7 +1214,7 @@ class SplitEngine:
         valid_ids = {
             str(p.project_id) for p in getattr(self.project_index, "all", []) if p.project_id
         }
-        changed: List[int] = []
+        changed: list[int] = []
         for record_id, rows in self.rows_by_record.items():
             touched = False
             for row in rows:
@@ -1241,7 +1240,7 @@ class SplitEngine:
         return changed
 
     # ---- public API --------------------------------------------------------
-    def auto_split(self, record: Record) -> List[SplitRow]:
+    def auto_split(self, record: Record) -> list[SplitRow]:
         """Build the initial tree for ``record`` (item 1, bullets ①–③).
 
         Fix 5: collapse duplicate tokens before deciding to split. A cell with
@@ -1333,7 +1332,7 @@ class SplitEngine:
             split_amount=total,
             split_basis="",
         )
-        children: List[SplitRow] = [l1]
+        children: list[SplitRow] = [l1]
 
         def _amounts_for(tokens):
             """Allocate amounts to ``tokens``. When 流程拆分金额 supplies exactly one
@@ -1487,15 +1486,10 @@ class SplitEngine:
         return subtree
 
     # ---- mutations --------------------------------------------------------
-    def insert_child(self, parent_row_id: str) -> Optional[SplitRow]:
+    def insert_child(self, parent_row_id: str) -> SplitRow | None:
         parent = self.all_rows.get(parent_row_id)
         if not parent or parent.level >= 3:
             return None
-        siblings = [
-            r
-            for r in self.rows_by_record.get(parent.record_id, [])
-            if r.parent_row_id == parent_row_id
-        ]
         # 两层: 只在流程行(L1)下插拆分科目行(L3叶子)。无需拆分行(L0)先升为流程行。
         if parent.level == 0:
             parent.level = 1
@@ -1524,8 +1518,8 @@ class SplitEngine:
         self._recompute_aggregate(parent.record_id)
         return new_row
 
-    def delete_row(self, row_id: str) -> List[str]:
-        warnings: List[str] = []
+    def delete_row(self, row_id: str) -> list[str]:
+        warnings: list[str] = []
         row = self.all_rows.get(row_id)
         if not row:
             return warnings
@@ -1564,7 +1558,7 @@ class SplitEngine:
         "recognized_cost_code_desc",
     )
 
-    def snapshot_subtree(self, row_id: str) -> List[Dict]:
+    def snapshot_subtree(self, row_id: str) -> list[dict]:
         """条23: 删除某拆分行**前**, 把该行 + 其全部后代快照成 dict 列表(供恢复)。
 
         拆分行是唯一**硬删**数据, 删了不存快照就找不回。返回 ``[]`` 表示找不到该行。
@@ -1574,7 +1568,7 @@ class SplitEngine:
             return []
         rows = self.rows_by_record.get(row.record_id, [])
         subtree = {row_id} | self._collect_descendants(rows, row_id)
-        out: List[Dict] = []
+        out: list[dict] = []
         for r in rows:
             if r.row_id not in subtree:
                 continue
@@ -1583,16 +1577,16 @@ class SplitEngine:
             out.append(d)
         return out
 
-    def restore_rows(self, snapshot: Sequence[Dict]) -> List[int]:
+    def restore_rows(self, snapshot: Sequence[dict]) -> list[int]:
         """条23: 把 ``snapshot_subtree`` 的行恢复进引擎, **强制 is_user_modified=True**(否则下次
         重拆 ``update_for_records`` 安全阀会把它当自动行再删掉), 与存活行合并后按 sort_order
         ``_install``。返回受影响的 record_id 列表(供持久化)。已存在同 row_id 的跳过(幂等)。"""
         if not snapshot:
             return []
-        by_record: Dict[int, List[Dict]] = {}
+        by_record: dict[int, list[dict]] = {}
         for d in snapshot:
             by_record.setdefault(int(d.get("record_id")), []).append(d)
-        affected: List[int] = []
+        affected: list[int] = []
         for rid, dicts in by_record.items():
             existing = list(self.rows_by_record.get(rid, []))
             existing_ids = {r.row_id for r in existing}
@@ -1608,7 +1602,7 @@ class SplitEngine:
         return affected
 
     @staticmethod
-    def _snapshot_to_row(d: Dict) -> "SplitRow":
+    def _snapshot_to_row(d: dict) -> SplitRow:
         return SplitRow(
             row_id=str(d.get("row_id")),
             record_id=int(d.get("record_id")),
@@ -1635,9 +1629,9 @@ class SplitEngine:
         column: str,
         old_value: str,
         new_value: str,
-    ) -> List[Propagation]:
+    ) -> list[Propagation]:
         """Apply mutation rules ③ ④ ⑤ ⑥ ⑦ ⑨ from item 1."""
-        out: List[Propagation] = []
+        out: list[Propagation] = []
         row = self.all_rows.get(row_id)
         if not row:
             return out
@@ -1758,10 +1752,10 @@ class SplitEngine:
 
 
     # ---- "hide split rows" helper (bullet ⑪) ------------------------------
-    def rows_to_hide_when_split_hidden(self) -> List[str]:
+    def rows_to_hide_when_split_hidden(self) -> list[str]:
         """工具栏「隐藏被拆分行」: 方案甲下隐藏所有"有子行的"行(流程行 + 有科目行的拆分
         项目行), 只留最末级叶子(拆分科目行 / 叶子拆分项目行 / 无需拆分行)。"""
-        out: List[str] = []
+        out: list[str] = []
         for rows in self.rows_by_record.values():
             parent_ids = {r.parent_row_id for r in rows if r.parent_row_id}
             for r in rows:
@@ -1786,7 +1780,7 @@ class SplitEngine:
             if "unknown_cost_code" not in row.warning_flags:
                 row.warning_flags.append("unknown_cost_code")
 
-    def _split_amount_limit(self, row: SplitRow) -> Optional[float]:
+    def _split_amount_limit(self, row: SplitRow) -> float | None:
         if row.level <= 1:
             return None
         parent = self.all_rows.get(row.parent_row_id or "")
@@ -1815,7 +1809,7 @@ class SplitEngine:
         return out
 
     def _next_child_index(
-        self, record_id: int, level_tag: str, parent_idx: Optional[int] = None
+        self, record_id: int, level_tag: str, parent_idx: int | None = None
     ) -> int:
         """Return the next numeric suffix without reusing deleted row ids."""
         prefix = f"{record_id}-{level_tag}-"
@@ -1867,7 +1861,7 @@ class SplitEngine:
         ]
         setattr(parent, attr, " | ".join(dict.fromkeys(kids)))
 
-    def _propagate_l1_collapse(self, l1: SplitRow, out: List[Propagation], *, dim: str) -> None:
+    def _propagate_l1_collapse(self, l1: SplitRow, out: list[Propagation], *, dim: str) -> None:
         """Bullets ⑤ ⑥: 流程行的多项目/多科目被改回单值 → 删掉其拆分科目行(叶子)。"""
         tokens = split_multi_token(l1.project_name if dim == "project" else l1.cost_code)
         if len(tokens) <= 1:
@@ -1895,8 +1889,8 @@ class SplitEngine:
                 )
 
     # ---- persistence helpers ----------------------------------------------
-    def to_dict_rows(self, record_id: int) -> List[Dict]:
-        out: List[Dict] = []
+    def to_dict_rows(self, record_id: int) -> list[dict]:
+        out: list[dict] = []
         for r in self.rows_by_record.get(record_id, []):
             out.append(
                 {
@@ -1932,7 +1926,7 @@ class SplitEngine:
             except (KeyError, IndexError):
                 return ""
 
-        groups: Dict[int, List[SplitRow]] = {}
+        groups: dict[int, list[SplitRow]] = {}
         for r in db_rows:
             row = SplitRow(
                 row_id=r["row_id"],

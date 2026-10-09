@@ -20,7 +20,6 @@ import re
 from collections import deque
 from difflib import SequenceMatcher
 from functools import lru_cache
-from typing import List, Tuple
 
 try:
     from rapidfuzz import fuzz as _rf_fuzz
@@ -46,14 +45,14 @@ def _normalise_text(value) -> str:
     return " ".join(text.split())
 
 
-def _ancestor_codes(code) -> List[str]:
+def _ancestor_codes(code) -> list[str]:
     """该码的上级(祖先)码, **近→远**: ``12-30-0040`` → ``["12-30-0000", "12-00-0000"]``;
     ``03-30-0000`` → ``["03-00-0000"]``; 一级码 → ``[]``(无上级)。"""
     parts = str(code or "").split("-")
     if len(parts) != 3:
         return []
     a, b, c = parts
-    out: List[str] = []
+    out: list[str] = []
     if c != "0000" and b != "00":  # 三级 → 先它的二级父码
         out.append(f"{a}-{b}-0000")
     if not (b == "00" and c == "0000"):  # 非一级 → 再它的一级父码
@@ -513,7 +512,7 @@ def _costtype_to_section(code: str, name_text: str, index: CostCodeIndex) -> str
     return section if index.get(section) is not None else code
 
 
-def recognize_contract_scope(scope_text, index: CostCodeIndex) -> List[Tuple[str, str]]:
+def recognize_contract_scope(scope_text, index: CostCodeIndex) -> list[tuple[str, str]]:
     """识别合同范围(R1)里涉及的**多个** Cost Code, 返回有序去重的 ``[(code, desc_zh), …]``。
 
     一份合同的「合同范围」常列多个子范围(如 "板式基础 人工, 板式基础 材料" 或
@@ -544,7 +543,7 @@ def recognize_contract_scope(scope_text, index: CostCodeIndex) -> List[Tuple[str
         return (code, getattr(ent, "desc_zh", desc) if ent is not None else desc)
 
     segments = [s.strip() for s in _SCOPE_SPLIT_RE.split(text) if s.strip()]
-    out: List[Tuple[str, str]] = []
+    out: list[tuple[str, str]] = []
     seen: set = set()
     for seg in segments:
         hit = _resolve(seg)
@@ -632,7 +631,7 @@ def classify_contracting_method(method_text) -> str:
 
 def recognize_contract_leaf_code(
     scope_cost_code, contracting_method, contract_name, index: CostCodeIndex
-) -> Tuple[str, str]:
+) -> tuple[str, str]:
     """Resolve only the entered dictionary code; preserve unknown/blank as unclassified.
 
     Contract names and contracting methods do not supply or change allocation
@@ -680,7 +679,7 @@ def _explain_feats(text) -> set:
         if len(w) >= 3 and w not in _EXPLAIN_STOP
     ]
     feats = set(ws)
-    for a, b in zip(ws, ws[1:]):
+    for a, b in zip(ws, ws[1:], strict=False):
         feats.add(f"{a} {b}")
     return feats
 
@@ -785,7 +784,7 @@ class _ExplanationMatcher:
         return self.entries[bi]
 
 
-def _explanation_matcher(index: CostCodeIndex) -> "_ExplanationMatcher":
+def _explanation_matcher(index: CostCodeIndex) -> _ExplanationMatcher:
     """惰性构建并缓存在 index 上(字典变更→index 重建→缓存自动刷新)。"""
     if index is None:
         return _ExplanationMatcher(None)  # type: ignore[arg-type]

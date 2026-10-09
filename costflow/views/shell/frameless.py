@@ -188,11 +188,11 @@ def disable_frameless(window) -> None:
     if not getattr(window, "_frameless_on", False):
         return
     was_max = window.isMaximized()
-    for attr, action in (
-        ("_frameless_controls", lambda w: w.setParent(None)),
-        ("_frameless_grips", None),
-        ("_frameless_drag", None),
-        ("_frameless_resize_filter", None),
+    for attr in (
+        "_frameless_controls",
+        "_frameless_grips",
+        "_frameless_drag",
+        "_frameless_resize_filter",
     ):
         obj = getattr(window, attr, None)
         if obj is None:

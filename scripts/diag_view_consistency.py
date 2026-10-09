@@ -24,7 +24,6 @@ import sys
 import tempfile
 from collections import defaultdict
 
-
 # Ensure the repo root (parent of this scripts/ dir) is importable when run directly.
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _REPO_ROOT not in sys.path:
@@ -355,7 +354,7 @@ def _records_for_flat(flat):
 # Footer builders (mirror tests/test_footer_fee_category.py usage)
 # ---------------------------------------------------------------------------
 def _build_footer(ld: LoadedDB, flat, view_mode, pbc, budget_grand_total):
-    from costflow.views.grid_columns import ViewMode, visible_columns
+    from costflow.views.grid_columns import visible_columns
     from costflow.views.presenter import build_footer_row, build_rows
 
     records = _records_for_flat(flat)
@@ -550,7 +549,7 @@ def report_project(ld: LoadedDB, canonical: dict, pid: str):
             print(f"  {str(code):<28}{d['amount']:>14,.2f}  {d['reason']}")
         print()
         print("  per-leaf detail of dropped rows:")
-        for code, d in sorted(dropped_by_code.items(), key=lambda kv: -kv[1]["amount"]):
+        for d in sorted(dropped_by_code.values(), key=lambda value: -value["amount"]):
             for r in d["rows"]:
                 print(
                     f"    row_id={r['row_id']:<22} rec={r['record_id']:<8} "

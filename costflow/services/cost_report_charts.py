@@ -83,7 +83,7 @@ def _bar_value_labels(ax, xs, values, *, color="#202124") -> None:
     if not vals:
         return
     off = (max(vals) or 0.0) * 0.02
-    for x, v in zip(xs, vals):
+    for x, v in zip(xs, vals, strict=False):
         ax.text(x, v + off, _fmt_amount(v), ha="center", va="bottom", fontsize=7, color=color)
 
 

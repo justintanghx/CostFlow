@@ -1,13 +1,11 @@
 from __future__ import annotations
 
 import argparse
-from pathlib import Path
 import sys
+from pathlib import Path
 
-
-ROOT = Path(__file__).resolve().parents[1]
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
+if str(Path(__file__).resolve().parents[1]) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from costflow.db import open_db
 from costflow.paths import db_path
@@ -15,6 +13,8 @@ from costflow.services.cloud_migration_readiness import (
     build_cloud_migration_readiness,
     write_cloud_migration_readiness_report,
 )
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def main() -> int:

@@ -36,6 +36,14 @@ class FormulaEngineTest(unittest.TestCase):
         self.assertIsNone(safe_eval("=missing + 1", {}))
         self.assertEqual(safe_eval("=ABS(-5)", {}), 5.0)
 
+    def test_syntax_error_keeps_parser_cause_and_public_error_contract(self):
+        with self.assertRaises(FormulaError) as caught:
+            evaluate("=SUM(", FormulaContext({}))
+        error = caught.exception
+        self.assertIsInstance(error.__cause__, SyntaxError)
+        self.assertEqual(str(error), f"语法错误: {error.__cause__.msg}")
+        self.assertIsNone(safe_eval("=SUM(", {}))
+
 
 if __name__ == "__main__":
     unittest.main()

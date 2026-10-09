@@ -33,6 +33,7 @@ helpers below so callers never write raw SQL.
 
 from __future__ import annotations
 
+import builtins
 import glob
 import json
 import os
@@ -44,7 +45,7 @@ from collections.abc import Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 from .constants import (
     CLOUD_AUTHORITY_DEVICE_SETTING_ALLOWLIST,
@@ -190,7 +191,7 @@ class Database:
         # 关到调用线程那条; 后台线程(如 store_all 的 writer)建的 RO 连接若不登记就永不关闭 →
         # Windows 下持有库文件句柄, 临时库删不掉(WinError 32)。_ro_conns_lock 仅护这个 list,
         # **只在「建新连接」(每线程一次)和 close() 时取**, 完全不在只读热路径上、与 _lock 无关。
-        self._ro_conns: List[sqlite3.Connection] = []
+        self._ro_conns: list[sqlite3.Connection] = []
         self._ro_conns_lock = threading.Lock()
         # 每线程「当前是否在写事务内」深度。fetchall/fetchone 据此自动路由: 事务内(读自己未提交)
         # 走写连接保证正确; 事务外(纯读)走只读连接不等写锁。零审计风险、所有读一次性受益。
@@ -591,7 +592,7 @@ class Database:
         finally:
             self._lock.release()
 
-    def fetchall(self, sql: str, params: Iterable = ()) -> List[sqlite3.Row]:
+    def fetchall(self, sql: str, params: Iterable = ()) -> list[sqlite3.Row]:
         # 自动路由(卡顿根治): 写事务内 → 写连接(读自己未提交, 正确); 事务外 → 本线程只读连接,
         # 不等写锁。这让全仓所有只读查询一次性绕开写锁, 且读后写永远正确, 无需逐点改。
         if getattr(self._txn_local, "depth", 0) > 0:
@@ -605,7 +606,7 @@ class Database:
         except sqlite3.DatabaseError as exc:
             self._raise_cloud_authority_denial(exc)
 
-    def fetchone(self, sql: str, params: Iterable = ()) -> Optional[sqlite3.Row]:
+    def fetchone(self, sql: str, params: Iterable = ()) -> sqlite3.Row | None:
         if getattr(self._txn_local, "depth", 0) > 0:
             return self.execute(sql, params).fetchone()
         ro = self._ro_conn_for_thread()
@@ -617,7 +618,7 @@ class Database:
         except sqlite3.DatabaseError as exc:
             self._raise_cloud_authority_denial(exc)
 
-    def _ro_conn_for_thread(self) -> Optional[sqlite3.Connection]:
+    def _ro_conn_for_thread(self) -> sqlite3.Connection | None:
         """取本线程专属只读连接(懒建)。建失败返回 None(调用方回退加锁读)。"""
         # 内存库特例: ``:memory:`` / 无路径库每开一条连接都是**各自独立的私有空库**, 另开只读连接
         # 看不到写连接已建的表与已提交的数据(读到空库 → "no such table" 或读不到刚写的值)。
@@ -651,7 +652,7 @@ class Database:
                 self._ro_conns.append(ro)
         return ro
 
-    def fetchall_ro(self, sql: str, params: Iterable = ()) -> List[sqlite3.Row]:
+    def fetchall_ro(self, sql: str, params: Iterable = ()) -> list[sqlite3.Row]:
         """只读查询: 走**本线程专属**只读连接, 完全不碰写锁、也不与其它只读读串行(WAL 并发读)。
         仅用于纯 SELECT 的显示/缓存/指纹/水合类读 —— 看到的是已提交快照(最多滞后写连接一次提交,
         这类读完全可接受)。连接建失败 → 回退加锁读(仍正确)。**绝不可用于「读自己刚写未提交的数据」。**"""
@@ -664,7 +665,7 @@ class Database:
         except sqlite3.DatabaseError as exc:
             self._raise_cloud_authority_denial(exc)
 
-    def fetchone_ro(self, sql: str, params: Iterable = ()) -> Optional[sqlite3.Row]:
+    def fetchone_ro(self, sql: str, params: Iterable = ()) -> sqlite3.Row | None:
         """单行只读查询(同 :meth:`fetchall_ro` 语义)。"""
         ro = self._ro_conn_for_thread()
         if ro is None:
@@ -743,7 +744,7 @@ class Database:
             raise
 
     def _migrate(self) -> None:
-        cur = self._conn.execute(
+        self._conn.execute(
             "CREATE TABLE IF NOT EXISTS schema_meta (key TEXT PRIMARY KEY, value TEXT)"
         )
         row = self._conn.execute("SELECT value FROM schema_meta WHERE key='version'").fetchone()
@@ -2653,7 +2654,7 @@ class Database:
                     "WHERE vendor_number IS NULL"
                 )
 
-    def _table_columns(self, table_name: str) -> List[str]:
+    def _table_columns(self, table_name: str) -> list[str]:
         try:
             return [row["name"] for row in self._conn.execute(f"PRAGMA table_info({table_name})")]
         except Exception:
@@ -2667,7 +2668,7 @@ class Database:
         {"id", "created_at", "updated_at", "revision", "is_deleted", "deleted_at", "org_id"}
     )
 
-    def _dedup_target_id(self, table: str, rec: Dict[str, object]) -> str:
+    def _dedup_target_id(self, table: str, rec: dict[str, object]) -> str:
         """按表算一行的「确定性内容标识」(身份元组只在 schema.py 一处定义, 此处转发)。
 
         身份全空 → 返回 ""(调用方据此**跳过不动**, 避免多条空行撞到同一常量 id)。"""
@@ -2717,8 +2718,8 @@ class Database:
         )
 
     def _dedup_one_table(
-        self, conn, table: str, etype: str, stats: Dict[str, object]
-    ) -> Dict[str, str]:
+        self, conn, table: str, etype: str, stats: dict[str, object]
+    ) -> dict[str, str]:
         """把 ``table`` 的活行(is_deleted=0)按确定性标识去重收敛, 返回 ``{旧 id: 幸存 id}`` 重指图。
 
         每组(同 org_id+target_id): 取 LWW(updated_at 最新)内容写到 ``id=target_id`` 的幸存行
@@ -2730,7 +2731,7 @@ class Database:
         raw = conn.execute(
             f"SELECT * FROM {table} WHERE COALESCE(is_deleted,0)=0"  # noqa: S608 — 固定表名
         ).fetchall()
-        groups: Dict[tuple, List[Dict[str, object]]] = {}
+        groups: dict[tuple, list[dict[str, object]]] = {}
         for row in raw:
             rec = {c: row[c] for c in cols}
             tid = self._dedup_target_id(table, rec)
@@ -2739,7 +2740,7 @@ class Database:
             org = rec.get("org_id")
             groups.setdefault((str(org), tid), []).append(rec)
 
-        id_map: Dict[str, str] = {}
+        id_map: dict[str, str] = {}
         now = str(time.time())
         survivors = tombstoned = 0
         active_before = len(raw)
@@ -2810,7 +2811,7 @@ class Database:
         return id_map
 
     def _dedup_repoint_contract_children(
-        self, conn, id_map: Dict[str, str], stats: Dict[str, object]
+        self, conn, id_map: dict[str, str], stats: dict[str, object]
     ) -> None:
         """合同旧 id 收敛后, 把子表外键从旧 id 重指到幸存 id(先重指、后跑明细去重)。
 
@@ -2868,7 +2869,7 @@ class Database:
                 ov_repointed += 1
         stats["overrides_repointed"] = ov_repointed
 
-    def _dedup_stable_ids_once(self, *, force: bool = False) -> Dict[str, object]:
+    def _dedup_stable_ids_once(self, *, force: bool = False) -> dict[str, object]:
         """一次性把存量主数据收敛到「确定性内容标识」(MDM 黄金记录去重), 根治跨机重复。
 
         根因: 合同/明细/工人/无流程成本 的历史行主键是导入时随机 uuid → 同一逻辑记录在多台机
@@ -2901,7 +2902,7 @@ class Database:
         # B1 安全网: 真正动手前先在线 backup() 一份(WAL 安全), 可一键回退。备份失败则中止迁移
         # (宁可不迁移也不在无备份下动财务数据), 留待下次开库重试。
         backup_path = self._backup_before_dedup()
-        stats: Dict[str, object] = {"status": "ok", "backup": backup_path}
+        stats: dict[str, object] = {"status": "ok", "backup": backup_path}
         with self.transaction() as conn:
             id_map = self._dedup_one_table(conn, "cloud_contract_ledger", "contract_ledger", stats)
             self._dedup_repoint_contract_children(conn, id_map, stats)
@@ -2941,7 +2942,7 @@ class Database:
                     return True
         return False
 
-    def _backup_before_dedup(self) -> Optional[str]:
+    def _backup_before_dedup(self) -> str | None:
         """去重前用 SQLite 在线 ``backup()`` API(WAL 安全, 非裸 copy)备份到带时间戳的 .bak 文件。
 
         返回备份路径(``:memory:``/无路径库 → None, 跳过)。已存在本轮 .bak 则不重复备份(失败重试场景)。
@@ -3026,8 +3027,8 @@ class CellStateDAO:
             (record_id, column, value, source, ts, is_user, 1 if is_user else 0),
         )
 
-    def all_overrides(self) -> Dict[Tuple[int, str], CellOverride]:
-        out: Dict[Tuple[int, str], CellOverride] = {}
+    def all_overrides(self) -> dict[tuple[int, str], CellOverride]:
+        out: dict[tuple[int, str], CellOverride] = {}
         for row in self.db.fetchall("SELECT * FROM cell_state"):
             out[(row["record_id"], row["column"])] = CellOverride(
                 record_id=row["record_id"],
@@ -3098,21 +3099,21 @@ class AdjustmentLogDAO:
             ),
         )
 
-    def effective_by_row(self) -> Dict[str, str]:
+    def effective_by_row(self) -> dict[str, str]:
         rows = self.db.fetchall("SELECT * FROM adjustment_log ORDER BY id ASC")
-        effective: Dict[Tuple[str, str], sqlite3.Row] = {}
+        effective: dict[tuple[str, str], sqlite3.Row] = {}
         for row in rows:
             key = (row["row_id"] or str(row["record_id"]), row["column_key"])
             if self._norm(row["new_value"]) == self._norm(row["original_value"]):
                 effective.pop(key, None)
             else:
                 effective[key] = row
-        by_row: Dict[str, List[str]] = {}
+        by_row: dict[str, list[str]] = {}
         for (row_id, _column), row in effective.items():
             by_row.setdefault(row_id, []).append(self._format_row(row))
         return {row_id: "；".join(parts) for row_id, parts in by_row.items()}
 
-    def for_cell(self, record_id: int, column_key: str) -> List[sqlite3.Row]:
+    def for_cell(self, record_id: int, column_key: str) -> list[sqlite3.Row]:
         """All edit-history rows for one cell (record_id + column), oldest first.
         Backs the 单元格历史右键查看 feature."""
         return self.db.fetchall(
@@ -3141,7 +3142,7 @@ class SplitRowDAO:
     def __init__(self, db: Database):
         self.db = db
 
-    def replace_for_record(self, record_id: int, rows: List[Dict]) -> None:
+    def replace_for_record(self, record_id: int, rows: list[dict]) -> None:
         with self.db.transaction() as conn:
             conn.execute(
                 "DELETE FROM split_rows WHERE record_id=? AND is_user_modified=0", (record_id,)
@@ -3183,7 +3184,7 @@ class SplitRowDAO:
                     ),
                 )
 
-    def upsert_one(self, row: Dict) -> None:
+    def upsert_one(self, row: dict) -> None:
         # v28 同步: 总带 org_id='local' + is_deleted=0(写回=未删态; tombstone 由删除流程独立 UPDATE 打,
         # 不经此路径)。同步键=row_id, 无需 sync_uid。
         self.db.execute(
@@ -3226,14 +3227,14 @@ class SplitRowDAO:
             "DELETE FROM split_rows WHERE row_id=? OR parent_row_id=?", (row_id, row_id)
         )
 
-    def for_record(self, record_id: int) -> List[sqlite3.Row]:
+    def for_record(self, record_id: int) -> list[sqlite3.Row]:
         # v28: 软删 tombstone(is_deleted=1)不进引擎/视图(它只为把删除同步到别机而保留)。
         return self.db.fetchall(
             "SELECT * FROM split_rows WHERE record_id=? AND COALESCE(is_deleted,0)=0 ORDER BY sort_order",
             (record_id,),
         )
 
-    def all_rows(self) -> List[sqlite3.Row]:
+    def all_rows(self) -> list[sqlite3.Row]:
         # v28: hydrate/读取一律排除软删 tombstone(is_deleted=1)。
         # 卡顿根治: 4.3 万行的水合大读走只读连接, 不被写锁卡(纯批量读, 无读后写)。
         return self.db.fetchall_ro(
@@ -3254,14 +3255,14 @@ class DownloadsIndexDAO:
             (record_id, link_hash, file_path, time.time()),
         )
 
-    def is_downloaded(self, record_id: int, link_hash: str) -> Optional[str]:
+    def is_downloaded(self, record_id: int, link_hash: str) -> str | None:
         row = self.db.fetchone(
             "SELECT file_path FROM downloads_index WHERE record_id=? AND link_hash=?",
             (record_id, link_hash),
         )
         return row["file_path"] if row else None
 
-    def first_existing_path(self, record_id: int) -> Optional[str]:
+    def first_existing_path(self, record_id: int) -> str | None:
         """该 record 任一**已下载且仍存在**的附件路径(F-M4 本地核对取附件; 最近下载优先)。"""
         for row in self.db.fetchall(
             "SELECT file_path FROM downloads_index WHERE record_id=? ORDER BY downloaded_at DESC",
@@ -3282,7 +3283,7 @@ class SettingsDAO:
     def __init__(self, db: Database):
         self.db = db
 
-    def get(self, key: str, default: Optional[str] = None) -> Optional[str]:
+    def get(self, key: str, default: str | None = None) -> str | None:
         if self.db.cloud_authority_guard_active:
             return self.db.cloud_authority_setting_value(key, default)
         # 卡顿根治: 走只读连接, 不被写锁卡(心跳/同步每轮都读 settings)。set 是 autocommit,
@@ -3309,7 +3310,7 @@ class DataSourceMetaDAO:
         status: str,
         detail: str = "",
         excel_path: str = "",
-        updated_at: Optional[float] = None,
+        updated_at: float | None = None,
     ) -> None:
         self.db.execute(
             """
@@ -3320,7 +3321,7 @@ class DataSourceMetaDAO:
             (source_key, updated_at or time.time(), status, detail, excel_path),
         )
 
-    def get(self, source_key: str) -> Optional[Dict[str, object]]:
+    def get(self, source_key: str) -> dict[str, object] | None:
         row = self.db.fetchone(
             "SELECT * FROM data_source_meta WHERE source_key=?",
             (source_key,),
@@ -3335,7 +3336,7 @@ class DataSourceMetaDAO:
             "excel_path": row["excel_path"] or "",
         }
 
-    def all(self) -> Dict[str, Dict[str, object]]:
+    def all(self) -> dict[str, dict[str, object]]:
         return {
             row["source_key"]: {
                 "source_key": row["source_key"],
@@ -3413,7 +3414,7 @@ class FlowTransactionDAO:
         except Exception:
             return False
 
-    def record_keys_for_source(self, source_key: str) -> "set[str]":
+    def record_keys_for_source(self, source_key: str) -> set[str]:
         """该数据源现有的全部 record_key 集合(R13: replace 前取一次, 与导入行 diff 出"新增")。"""
         if self._cloud_source_cache_disabled():
             return set()
@@ -3424,7 +3425,7 @@ class FlowTransactionDAO:
             )
         }
 
-    def identity_rows_for_source(self, source_key: str) -> List[Dict[str, object]]:
+    def identity_rows_for_source(self, source_key: str) -> list[dict[str, object]]:
         """该源现有流程的**重导诊断相关字段**(replace_source **之前**取一次, 一份快照供 R1+R2)。
 
         R1 身份迁移(align_identities)用 record_key + 收付款/项目/原因/详情/金额; R2 冲突分诊
@@ -3452,7 +3453,7 @@ class FlowTransactionDAO:
             )
         ]
 
-    def all_rows(self) -> List[Dict[str, object]]:
+    def all_rows(self) -> list[dict[str, object]]:
         if self._cloud_source_cache_disabled():
             return []
         rows = self.db.fetchall(
@@ -3465,7 +3466,7 @@ class FlowTransactionDAO:
             return [{key: row[key] for key in row.keys()} for row in rows]
         # 修#14: 列名取一次, 各行按位置 zip 打包(等价: 单表 SELECT* 无重名列)。
         keys = rows[0].keys()
-        return [dict(zip(keys, row)) for row in rows]
+        return [dict(zip(keys, row, strict=False)) for row in rows]
 
     def count(self) -> int:
         if self._cloud_source_cache_disabled():
@@ -3477,16 +3478,16 @@ class FlowTransactionDAO:
         self,
         record_key: str,
         *,
-        project_id: Optional[str] = None,
-        project_name: Optional[str] = None,
-        project_state: Optional[str] = None,
-        project_method: Optional[str] = None,
-        project_score: Optional[float] = None,
-        vendor_id: Optional[str] = None,
-        vendor_name: Optional[str] = None,
-        vendor_state: Optional[str] = None,
-        vendor_method: Optional[str] = None,
-        vendor_score: Optional[float] = None,
+        project_id: str | None = None,
+        project_name: str | None = None,
+        project_state: str | None = None,
+        project_method: str | None = None,
+        project_score: float | None = None,
+        vendor_id: str | None = None,
+        vendor_name: str | None = None,
+        vendor_state: str | None = None,
+        vendor_method: str | None = None,
+        vendor_score: float | None = None,
     ) -> None:
         if self._cloud_source_cache_disabled():
             return
@@ -3871,7 +3872,7 @@ class MasterDataMirrorDAO:
                 if int(r["is_deleted"] or 0) == 0
             }
             existing_by_id = {str(r["vendor_id"]): r for r in existing_rows}
-            existing_by_name: Dict[str, sqlite3.Row] = {}
+            existing_by_name: dict[str, sqlite3.Row] = {}
             for row in existing_rows:
                 key = _normalize_master_name(row["vendor_name"])
                 if not key:
@@ -4006,7 +4007,7 @@ class MasterDataMirrorDAO:
     # the soft-delete flag. Deletes are SOFT (is_deleted=1) so a row never
     # silently vanishes and edits remain auditable/syncable.
 
-    def list_projects(self, org_id: str, *, include_deleted: bool = False) -> List[sqlite3.Row]:
+    def list_projects(self, org_id: str, *, include_deleted: bool = False) -> list[sqlite3.Row]:
         sql = (
             "SELECT project_id, project_number, project_name, raw_json, source, revision, "
             "updated_at, is_deleted "
@@ -4024,7 +4025,7 @@ class MasterDataMirrorDAO:
         project_name: str,
         parent_id=None,
         *,
-        project_number: Optional[str] = None,
+        project_number: str | None = None,
         source: str = "manual",
     ) -> str:
         # source: 'manual'(默认,管理界面手动新增/修改) 或 'import'(从 Excel 导入)。
@@ -4189,7 +4190,7 @@ class MasterDataMirrorDAO:
                 (now, org_id, str(project_id or "").strip()),
             )
 
-    def list_vendors(self, org_id: str, *, include_deleted: bool = False) -> List[sqlite3.Row]:
+    def list_vendors(self, org_id: str, *, include_deleted: bool = False) -> list[sqlite3.Row]:
         sql = (
             "SELECT vendor_id, vendor_number, vendor_name, normalized_vendor_name, scope_of_work, source, "
             "revision, updated_at, is_deleted "
@@ -4206,7 +4207,7 @@ class MasterDataMirrorDAO:
         vendor_id: str,
         vendor_name: str,
         *,
-        vendor_number: Optional[str] = None,
+        vendor_number: str | None = None,
         source: str = "manual",
     ) -> None:
         # source: 'manual'(默认) 或 'import'。来源标记见 upsert_project (第二批 base)。
@@ -4317,9 +4318,9 @@ class MasterDataMirrorDAO:
                 (now, org_id, str(vendor_id or "").strip()),
             )
 
-    def vendor_scope_map(self, org_id: str) -> "Dict[str, str]":
+    def vendor_scope_map(self, org_id: str) -> dict[str, str]:
         """{vendor_id → 承包范围(scope_of_work)}（动态成本大改造 II, R3）。"""
-        out: Dict[str, str] = {}
+        out: dict[str, str] = {}
         for r in self.db.fetchall(
             "SELECT vendor_id, scope_of_work FROM cloud_vendor_master "
             "WHERE org_id=? AND COALESCE(is_deleted,0)=0",
@@ -4355,7 +4356,7 @@ class CostCodeDictDAO:
     Deletes are SOFT。``code`` 是唯一键(识别查表的 key)。
     """
 
-    def __init__(self, db: "Database"):
+    def __init__(self, db: Database):
         self.db = db
 
     def count(self, org_id: str) -> int:
@@ -4366,7 +4367,7 @@ class CostCodeDictDAO:
         )
         return int(row["n"] if row else 0)
 
-    def list(self, org_id: str, *, include_deleted: bool = False) -> List[sqlite3.Row]:
+    def list(self, org_id: str, *, include_deleted: bool = False) -> builtins.list[sqlite3.Row]:
         sql = (
             "SELECT code, description, desc_zh, scope_en, scope_zh, level, sort_index, "
             "source, revision, updated_at, is_deleted FROM cloud_cost_code_dict WHERE org_id=?"
@@ -4376,7 +4377,7 @@ class CostCodeDictDAO:
         sql += " ORDER BY sort_index, code"
         return self.db.fetchall(sql, (org_id,))
 
-    def get(self, org_id: str, code: str) -> Optional[sqlite3.Row]:
+    def get(self, org_id: str, code: str) -> sqlite3.Row | None:
         return self.db.fetchone(
             "SELECT * FROM cloud_cost_code_dict WHERE org_id=? AND code=?",
             (org_id, str(code or "").strip()),
@@ -4398,8 +4399,8 @@ class CostCodeDictDAO:
         desc_zh: str = "",
         scope_en: str = "",
         scope_zh: str = "",
-        level: Optional[int] = None,
-        sort_index: Optional[int] = None,
+        level: int | None = None,
+        sort_index: int | None = None,
         source: str = "manual",
     ) -> None:
         from .cost_code import classify_level
@@ -4514,7 +4515,7 @@ class CostCodeDictDAO:
 
     def merge_import(
         self, org_id: str, entries: Iterable[object], *, protect_manual: bool = True
-    ) -> Tuple[int, int]:
+    ) -> tuple[int, int]:
         """Merge parsed entries by ``code``; skip rows the user manually edited.
 
         Mirrors 主数据 merge import (⑤导入不覆盖手动行). Returns
@@ -4593,7 +4594,7 @@ class ContractLedgerDAO:
     仿 ``MasterDataMirrorDAO`` / ``CostCodeDictDAO``。``id`` 为内部 UUID 主键。
     """
 
-    def __init__(self, db: "Database"):
+    def __init__(self, db: Database):
         self.db = db
 
     def recognized_vendor_overrides(self, org_id: str) -> dict[str, str]:
@@ -4667,10 +4668,10 @@ class ContractLedgerDAO:
         return True
 
     def list_contracts(
-        self, org_id: str, *, project_id: Optional[str] = None, include_deleted: bool = False
-    ) -> List[sqlite3.Row]:
+        self, org_id: str, *, project_id: str | None = None, include_deleted: bool = False
+    ) -> list[sqlite3.Row]:
         sql = "SELECT * FROM cloud_contract_ledger WHERE org_id=?"
-        params: List[object] = [org_id]
+        params: list[object] = [org_id]
         if project_id is not None:
             sql += " AND COALESCE(project_id,'')=?"
             params.append(str(project_id))
@@ -4679,7 +4680,7 @@ class ContractLedgerDAO:
         sql += " ORDER BY created_at, id"
         return self.db.fetchall(sql, tuple(params))
 
-    def lines_for(self, contract_id: str, *, include_deleted: bool = False) -> List[sqlite3.Row]:
+    def lines_for(self, contract_id: str, *, include_deleted: bool = False) -> list[sqlite3.Row]:
         sql = "SELECT * FROM cloud_contract_ledger_lines WHERE contract_id=?"
         if not include_deleted:
             sql += " AND COALESCE(is_deleted,0)=0"
@@ -4687,8 +4688,8 @@ class ContractLedgerDAO:
         return self.db.fetchall(sql, (str(contract_id),))
 
     def list_with_lines(
-        self, org_id: str, *, project_id: Optional[str] = None
-    ) -> List[Tuple[sqlite3.Row, List[sqlite3.Row]]]:
+        self, org_id: str, *, project_id: str | None = None
+    ) -> list[tuple[sqlite3.Row, list[sqlite3.Row]]]:
         contracts = self.list_contracts(org_id, project_id=project_id)
         if not _BATCH_DB_PREFETCH:
             # 老行为: 每合同 1 次 lines_for (1080 合同 = 1081 SQL)
@@ -4697,7 +4698,7 @@ class ContractLedgerDAO:
         # 分桶。返回行集与逐条 lines_for 完全相同 (同 WHERE is_deleted=0, 同 ORDER BY created_at,id
         # 在 chunk 内保留; 跨合同顺序无关——caller 按 contract_id 分桶取)。
         cids = [str(c["id"]) for c in contracts]
-        lines_by_cid: Dict[str, List[sqlite3.Row]] = {cid: [] for cid in cids}
+        lines_by_cid: dict[str, list[sqlite3.Row]] = {cid: [] for cid in cids}
         for chunk in _chunks(cids):
             if not chunk:
                 continue
@@ -4715,12 +4716,12 @@ class ContractLedgerDAO:
     def upsert_contract(
         self,
         org_id: str,
-        contract_id: Optional[str] = None,
+        contract_id: str | None = None,
         *,
         contract_name: str = "",
         vendor_id: str = "",
         vendor_name: str = "",
-        contract_amount: Optional[float] = None,
+        contract_amount: float | None = None,
         signed_date: str = "",
         project_id: str = "",
         contract_no: str = "",
@@ -4730,7 +4731,7 @@ class ContractLedgerDAO:
         award_status: str = "",
         preview_url: str = "",
         download_url: str = "",
-        raw_json: Optional[str] = None,
+        raw_json: str | None = None,
         resurrect_deleted: bool = True,
     ) -> str:
         import uuid
@@ -4850,11 +4851,11 @@ class ContractLedgerDAO:
         org_id: str,
         contract_id: str,
         *,
-        line_id: Optional[str] = None,
+        line_id: str | None = None,
         scope_cost_code: str = "",
-        split_amount: Optional[float] = None,
+        split_amount: float | None = None,
         project_id: str = "",
-        raw_json: Optional[str] = None,
+        raw_json: str | None = None,
     ) -> str:
         import uuid
 
@@ -4978,11 +4979,11 @@ class ContractRowOverrideDAO:
     (同 ``is_user_modified`` 哲学)。``contract_ids_json`` 存合同 id 列表(支持一行归多合同)。
     """
 
-    def __init__(self, db: "Database"):
+    def __init__(self, db: Database):
         self.db = db
 
-    def all_overrides(self, org_id: str) -> "Dict[str, List[str]]":
-        out: Dict[str, List[str]] = {}
+    def all_overrides(self, org_id: str) -> dict[str, list[str]]:
+        out: dict[str, list[str]] = {}
         for r in self.db.fetchall(
             "SELECT row_id, contract_ids_json FROM cloud_contract_row_overrides "
             "WHERE org_id=? AND COALESCE(is_deleted,0)=0",
@@ -4995,7 +4996,7 @@ class ContractRowOverrideDAO:
             out[str(r["row_id"])] = [str(i) for i in ids if str(i).strip()]
         return out
 
-    def set(self, org_id: str, row_id: str, contract_ids: "Sequence[str]") -> None:
+    def set(self, org_id: str, row_id: str, contract_ids: Sequence[str]) -> None:
         now = str(time.time())
         payload = json.dumps([str(i) for i in (contract_ids or []) if str(i).strip()])
         # S2 集中写入闸(#50 批3): 同一行归属合同列表全等重写 → 早返不写/不入队/不重盖 + 顺手存 content_hash。
@@ -5047,7 +5048,7 @@ class OffProcessCostDAO:
     记录“费用确实发生但没走 Lark/Ramp 线上流程”的成本; 每行被合成为一条虚拟流程拆分计入动态成本。
     """
 
-    def __init__(self, db: "Database"):
+    def __init__(self, db: Database):
         self.db = db
 
     def list(self, org_id: str, include_deleted: bool = False) -> list:
@@ -5185,7 +5186,7 @@ class CostCodeOverrideDAO:
     软删 + revision + raw_json + TEXT(epoch) 时间戳, 与其它 cloud_* 同口径。
     """
 
-    def __init__(self, db: "Database"):
+    def __init__(self, db: Database):
         self.db = db
 
     def list_for_project(
@@ -5194,7 +5195,7 @@ class CostCodeOverrideDAO:
         project_id: str,
         *,
         include_deleted: bool = False,
-    ) -> "List[Dict]":
+    ) -> list[dict]:
         sql = "SELECT * FROM cloud_cost_code_overrides WHERE org_id=? AND project_id=?"
         params: list = [org_id, project_id]
         if not include_deleted:
@@ -5202,7 +5203,7 @@ class CostCodeOverrideDAO:
         sql += " ORDER BY cost_code, field_key"
         return [dict(r) for r in self.db.fetchall(sql, tuple(params))]
 
-    def get(self, org_id: str, project_id: str, cost_code: str, field_key: str) -> "Optional[Dict]":
+    def get(self, org_id: str, project_id: str, cost_code: str, field_key: str) -> dict | None:
         row = self.db.fetchone(
             "SELECT * FROM cloud_cost_code_overrides "
             "WHERE org_id=? AND project_id=? AND cost_code=? AND field_key=?",
@@ -5296,16 +5297,16 @@ class CostCodeOverrideDAO:
         self,
         org_id: str,
         project_id: str,
-        cost_codes: "Iterable[str]",
+        cost_codes: Iterable[str],
         field_key: str,
-    ) -> "List[str]":
+    ) -> list[str]:
         """批量软删一组 cost_code 的同 field_key 覆盖, 返回真正命中的 cost_code 列表。
 
         仅供显式批量管理或历史兼容调用。当前待发生编辑不会调用它；用户清空
         待发生会在服务边界写成活跃数字 0 锁。此 DAO 方法保留软删能力，供撤销恢复
         或非待发生字段的管理操作使用。
         """
-        cleared: List[str] = []
+        cleared: list[str] = []
         now = str(time.time())
         with self.db.transaction() as conn:
             for code in cost_codes:
@@ -5327,12 +5328,12 @@ class CostCodeOverrideDAO:
         project_id: str,
         *,
         include_deleted: bool = False,
-    ) -> "Dict[str, Dict[str, str]]":
+    ) -> dict[str, dict[str, str]]:
         """整项目快照, 返回 ``{cost_code: {field_key: override_value}}``。
 
         Presenter 一次性读, 别每格 N+1 查询。值为 ``override_value`` 字符串原样(不解析数值,
         保留 _to_float 在表现层做)。软删行不出现在结果里(LWW 已收敛)。"""
-        out: Dict[str, Dict[str, str]] = {}
+        out: dict[str, dict[str, str]] = {}
         for row in self.list_for_project(org_id, project_id, include_deleted=include_deleted):
             code = str(row.get("cost_code") or "")
             fk = str(row.get("field_key") or "")
@@ -5360,7 +5361,7 @@ class AICostAnalysisDAO:
     也能验证「每写必入队」, 并与 ``ProjectBudgetVersionDAO`` 一致。
     """
 
-    def __init__(self, db: "Database"):
+    def __init__(self, db: Database):
         self.db = db
         self.sync_queue = SyncQueueDAO(db)
 
@@ -5376,7 +5377,7 @@ class AICostAnalysisDAO:
         except Exception as e:  # noqa: BLE001 — 入队失败不连累本地写入
             print(f"AICostAnalysisDAO enqueue warning: {e}")
 
-    def list_pending(self, org_id: str) -> List[sqlite3.Row]:
+    def list_pending(self, org_id: str) -> list[sqlite3.Row]:
         """待确认(status='pending' 且未删)的分析结果, 给汇总窗重开。新→旧。"""
         return self.db.fetchall(
             "SELECT * FROM ai_cost_analysis WHERE org_id=? AND status='pending' "
@@ -5384,7 +5385,7 @@ class AICostAnalysisDAO:
             (org_id,),
         )
 
-    def get(self, id: str) -> Optional[sqlite3.Row]:
+    def get(self, id: str) -> sqlite3.Row | None:
         return self.db.fetchone(
             "SELECT * FROM ai_cost_analysis WHERE id=?", (str(id or "").strip(),)
         )
@@ -5394,14 +5395,14 @@ class AICostAnalysisDAO:
         id: str = "",
         *,
         org_id: str = "local",
-        record_id: Optional[int] = None,
-        project_id: Optional[str] = None,
+        record_id: int | None = None,
+        project_id: str | None = None,
         status: str = "pending",
-        reported_total: Optional[float] = None,
-        rows_json: Optional[str] = None,
-        advice: Optional[str] = None,
-        warnings_json: Optional[str] = None,
-        created_by: Optional[str] = None,
+        reported_total: float | None = None,
+        rows_json: str | None = None,
+        advice: str | None = None,
+        warnings_json: str | None = None,
+        created_by: str | None = None,
     ) -> str:
         """新增/更新一份分析结果。回传 ``id``(空则生成 uuid4)。编辑回传原 id → 冻结主键。"""
         kid = str(id or "").strip() or uuid.uuid4().hex
@@ -5483,11 +5484,11 @@ class FilterSynonymDAO:
     软删；``(org_id, zh, en)`` 逻辑唯一(经查找去重，物理主键为 UUID ``id``)。
     """
 
-    def __init__(self, db: "Database"):
+    def __init__(self, db: Database):
         self.db = db
 
-    def all_synonyms(self, org_id: str) -> "Dict[str, List[str]]":
-        out: Dict[str, List[str]] = {}
+    def all_synonyms(self, org_id: str) -> dict[str, list[str]]:
+        out: dict[str, list[str]] = {}
         for r in self.db.fetchall(
             "SELECT zh, en FROM cloud_filter_synonyms "
             "WHERE org_id=? AND COALESCE(is_deleted,0)=0 ORDER BY zh, en",
@@ -5570,7 +5571,7 @@ class CostSnapshotDAO:
     永不改已存快照(决策3: 已生成的拍照定格不变)。``snapshot_json`` 由控制器在拍照时把
     成本汇总(逐码 预算/已发生/动态 + 合计)序列化存入; 报告据历次拍照对比生成。"""
 
-    def __init__(self, db: "Database"):
+    def __init__(self, db: Database):
         self.db = db
 
     def create_snapshot(
@@ -5582,9 +5583,9 @@ class CostSnapshotDAO:
         label: str = "",
         budget_version_id: str = "",
         author: str = "",
-        total_budget: Optional[float] = None,
-        total_dynamic: Optional[float] = None,
-        created_at: Optional[str] = None,
+        total_budget: float | None = None,
+        total_dynamic: float | None = None,
+        created_at: str | None = None,
     ) -> str:
         """新建一条不可变成本拍照, 返回其 id。``created_at`` 缺省取当前时间(可传入显式时间戳,
         供历次趋势排序/测试用)。"""
@@ -5616,11 +5617,11 @@ class CostSnapshotDAO:
         return sid
 
     def list_snapshots(
-        self, org_id: str, *, project_id: Optional[str] = None, include_deleted: bool = False
-    ) -> List[sqlite3.Row]:
+        self, org_id: str, *, project_id: str | None = None, include_deleted: bool = False
+    ) -> list[sqlite3.Row]:
         """某 org(可限项目)的历次拍照, 最新在前。"""
         sql = "SELECT * FROM cloud_cost_snapshots WHERE org_id=?"
-        params: List[object] = [org_id]
+        params: list[object] = [org_id]
         if project_id is not None:
             sql += " AND COALESCE(project_id,'')=?"
             params.append(str(project_id))
@@ -5629,7 +5630,7 @@ class CostSnapshotDAO:
         sql += " ORDER BY created_at DESC, id DESC"
         return self.db.fetchall(sql, tuple(params))
 
-    def get_snapshot(self, snapshot_id: str) -> Optional[sqlite3.Row]:
+    def get_snapshot(self, snapshot_id: str) -> sqlite3.Row | None:
         rows = self.db.fetchall(
             "SELECT * FROM cloud_cost_snapshots WHERE id=?", (str(snapshot_id),)
         )
@@ -5650,7 +5651,7 @@ class ReportVersionDAO:
 
     与拍照一样不改已存版本——只增、只软删, 历次报告留痕可回看。"""
 
-    def __init__(self, db: "Database"):
+    def __init__(self, db: Database):
         self.db = db
 
     def create_version(
@@ -5664,8 +5665,8 @@ class ReportVersionDAO:
         scope_type: str = "project",
         scope_key: str = "",
         period_key: str = "",
-        generated_at: Optional[str] = None,
-        extra: Optional[dict] = None,
+        generated_at: str | None = None,
+        extra: dict | None = None,
     ) -> str:
         """新建一条报告版本, 返回 id。``report_type`` ∈ {"dynamic","post_eval"}; ``html`` = 报告正文
         (预览=导出零差异的单一来源); ``extra`` 合并进 raw_json(如对比的快照 id/预算版本)。"""
@@ -5702,11 +5703,11 @@ class ReportVersionDAO:
         return rid
 
     def list_versions(
-        self, org_id: str, *, report_type: Optional[str] = None, include_deleted: bool = False
-    ) -> List[sqlite3.Row]:
+        self, org_id: str, *, report_type: str | None = None, include_deleted: bool = False
+    ) -> list[sqlite3.Row]:
         """某 org(可限报告类型)的历次报告版本, 最新在前。"""
         sql = "SELECT * FROM cloud_report_versions WHERE org_id=?"
-        params: List[object] = [org_id]
+        params: list[object] = [org_id]
         if report_type is not None:
             sql += " AND COALESCE(report_type,'')=?"
             params.append(str(report_type))
@@ -5715,7 +5716,7 @@ class ReportVersionDAO:
         sql += " ORDER BY generated_at DESC, id DESC"
         return self.db.fetchall(sql, tuple(params))
 
-    def get_version(self, version_id: str) -> Optional[sqlite3.Row]:
+    def get_version(self, version_id: str) -> sqlite3.Row | None:
         rows = self.db.fetchall(
             "SELECT * FROM cloud_report_versions WHERE id=?", (str(version_id),)
         )
@@ -5742,7 +5743,7 @@ class ProjectBudgetVersionDAO:
     ``cloud_budget_*`` tables are left untouched.
     """
 
-    def __init__(self, db: "Database"):
+    def __init__(self, db: Database):
         self.db = db
         self.sync_queue = SyncQueueDAO(db)  # 全量上云: 预算版本/标签镜像同步
 
@@ -5770,21 +5771,21 @@ class ProjectBudgetVersionDAO:
         except Exception as e:  # noqa: BLE001 — 入队失败不连累本地写入
             print(f"ProjectBudgetVersionDAO enqueue warning: {e}")
 
-    def list_tabs(self, org_id: str) -> List[sqlite3.Row]:
+    def list_tabs(self, org_id: str) -> list[sqlite3.Row]:
         return self.db.fetchall(
             "SELECT project_id, tab_alias, tab_order FROM cloud_project_budget_tabs "
             "WHERE org_id=? AND COALESCE(is_deleted,0)=0 ORDER BY tab_order, project_id",
             (org_id,),
         )
 
-    def current_for_project(self, org_id: str, project_id: str) -> Optional[sqlite3.Row]:
+    def current_for_project(self, org_id: str, project_id: str) -> sqlite3.Row | None:
         return self.db.fetchone(
             "SELECT * FROM cloud_project_budget_versions WHERE org_id=? AND project_id=? "
             "AND is_current=1 AND COALESCE(is_deleted,0)=0",
             (org_id, project_id),
         )
 
-    def current_for_projects(self, org_id: str, project_ids) -> Dict[str, sqlite3.Row]:
+    def current_for_projects(self, org_id: str, project_ids) -> dict[str, sqlite3.Row]:
         """批量取多项目「当前预算版本」(卡顿·修#9.2: 替代逐 pid ``current_for_project`` 的 N+1)。
 
         返回 ``{project_id: row}``; 没有当前版本 / 被软删的项目不出现在 dict 里。
@@ -5793,7 +5794,7 @@ class ProjectBudgetVersionDAO:
         (``add_version`` 设新版本 current 时把旧版翻 history), 故同 pid 至多一行; 防御性地
         「首行优先」与 ``fetchone`` 行为一致。``COSTFLOW_BATCH_DB_PREFETCH=0`` 时逐条回退,
         与老路径逐字节相同。"""
-        out: Dict[str, sqlite3.Row] = {}
+        out: dict[str, sqlite3.Row] = {}
         pids = [str(p) for p in (project_ids or [])]
         if not pids:
             return out
@@ -5818,14 +5819,14 @@ class ProjectBudgetVersionDAO:
                     out[pid] = r
         return out
 
-    def history_for_project(self, org_id: str, project_id: str) -> List[sqlite3.Row]:
+    def history_for_project(self, org_id: str, project_id: str) -> list[sqlite3.Row]:
         return self.db.fetchall(
             "SELECT * FROM cloud_project_budget_versions WHERE org_id=? AND project_id=? "
             "AND COALESCE(is_deleted,0)=0 ORDER BY imported_at DESC, version_id DESC",
             (org_id, project_id),
         )
 
-    def get_version(self, org_id: str, project_id: str, version_id: str) -> Optional[sqlite3.Row]:
+    def get_version(self, org_id: str, project_id: str, version_id: str) -> sqlite3.Row | None:
         return self.db.fetchone(
             "SELECT * FROM cloud_project_budget_versions "
             "WHERE org_id=? AND project_id=? AND version_id=?",
@@ -6030,7 +6031,7 @@ class ProjectBudgetVersionDAO:
             )
         self._enqueue_project(org_id, project_id)
 
-    def deleted_tabs(self, org_id: str) -> List[sqlite3.Row]:
+    def deleted_tabs(self, org_id: str) -> list[sqlite3.Row]:
         """Soft-deleted tabs (for the「恢复已删标签」picker)。
 
         ``tab_alias IS NOT NULL`` 排除 :meth:`hard_delete_tab` 留下的最小同步 tombstone(无别名、无版本),
@@ -6201,7 +6202,7 @@ class SyncQueueDAO:
         entity_type: str,
         entity_key: str,
         action: str,
-        payload: Dict[str, object],
+        payload: dict[str, object],
     ) -> int:
         now = time.time()
         # 入队折叠: 同一 (entity_type, entity_key) 待推只留最新一条(部分唯一索引
@@ -6244,8 +6245,8 @@ class SyncQueueDAO:
         entity_type: str,
         entity_key: str,
         action: str,
-        payload: Dict[str, object],
-    ) -> Dict[str, object]:
+        payload: dict[str, object],
+    ) -> dict[str, object]:
         try:
             from costflow.services.business_edit_service import ensure_change_envelope_payload
 
@@ -6259,7 +6260,7 @@ class SyncQueueDAO:
         except Exception:
             return dict(payload or {})
 
-    def pending(self, *, limit: int = 100) -> List[Dict[str, object]]:
+    def pending(self, *, limit: int = 100) -> list[dict[str, object]]:
         rows = self.db.fetchall(
             """
             SELECT * FROM sync_queue
@@ -6322,7 +6323,7 @@ class SyncQueueDAO:
         row = self.db.fetchone("SELECT COUNT(*) AS n FROM sync_queue WHERE status='dead'")
         return int(row["n"]) if row else 0
 
-    def dead_items(self, *, limit: int = 500) -> List[Dict[str, object]]:
+    def dead_items(self, *, limit: int = 500) -> list[dict[str, object]]:
         """卡死项列表(给「同步失败」面板看): 位置(实体类型+键)+失败真因+尝试次数+时间。最久先列。"""
         rows = self.db.fetchall(
             """
@@ -6358,7 +6359,7 @@ class SyncQueueDAO:
         return int(cur.rowcount or 0)
 
     @staticmethod
-    def _row_to_dict(row: sqlite3.Row) -> Dict[str, object]:
+    def _row_to_dict(row: sqlite3.Row) -> dict[str, object]:
         out = {key: row[key] for key in row.keys()}
         try:
             out["payload"] = json.loads(row["payload_json"] or "{}")
@@ -6386,7 +6387,7 @@ class AuditLogDAO:
         created_by: str = "",
         project_id: str = "",
         project_name: str = "",
-        payload: Optional[Dict[str, object]] = None,
+        payload: dict[str, object] | None = None,
     ) -> int:
         cur = self.db.execute(
             """
@@ -6415,7 +6416,7 @@ class AuditLogDAO:
         )
         return int(cur.lastrowid)
 
-    def for_entity(self, entity_type: str, entity_key: str) -> List[Dict[str, object]]:
+    def for_entity(self, entity_type: str, entity_key: str) -> list[dict[str, object]]:
         rows = self.db.fetchall(
             """
             SELECT * FROM audit_log
@@ -6427,7 +6428,7 @@ class AuditLogDAO:
         return [self._row_to_dict(row) for row in rows]
 
     @staticmethod
-    def _row_to_dict(row: sqlite3.Row) -> Dict[str, object]:
+    def _row_to_dict(row: sqlite3.Row) -> dict[str, object]:
         out = {key: row[key] for key in row.keys()}
         try:
             out["payload"] = json.loads(row["payload_json"] or "{}")
@@ -6473,7 +6474,7 @@ class ChangeLogDAO:
     (供应商/科目释义/工人)无项目维度 → ``project_id=""``, 在弹窗「全局主数据」区展示。
     """
 
-    def __init__(self, db: "Database"):
+    def __init__(self, db: Database):
         self.db = db
         self._audit = AuditLogDAO(db)
 
@@ -6486,7 +6487,7 @@ class ChangeLogDAO:
         project_name: str = "",
         created_by: str = "",
         source_window: str = "",
-        payload: Optional[Dict[str, object]] = None,
+        payload: dict[str, object] | None = None,
     ) -> int:
         return self._audit.append(
             entity_type=entity_type,
@@ -6534,7 +6535,7 @@ class ChangeLogDAO:
         project_name: str = "",
         created_by: str = "",
         source_window: str = "",
-        payload: Optional[Dict[str, object]] = None,
+        payload: dict[str, object] | None = None,
     ) -> int:
         """记一笔删除; ``payload`` = 被删行的整行快照(供恢复, 尤其硬删的拆分行)。"""
         return self._audit.append(
@@ -6575,12 +6576,12 @@ class ChangeLogDAO:
             )
         return new_id
 
-    def get(self, audit_id: int) -> Optional[Dict[str, object]]:
+    def get(self, audit_id: int) -> dict[str, object] | None:
         row = self.db.fetchone("SELECT * FROM audit_log WHERE id=?", (int(audit_id),))
         return AuditLogDAO._row_to_dict(row) if row is not None else None
 
     @staticmethod
-    def _kind_clause(kind: str) -> "tuple[str, list]":
+    def _kind_clause(kind: str) -> tuple[str, list]:
         """``kind`` ∈ {data, admin, all} → 追加的 entity_type 过滤 SQL 片段 + 参数。
 
         ``data`` = 只数据改动(主修改记录默认); ``admin`` = 只管理操作(权限/角色等, 管理日志);
@@ -6593,7 +6594,7 @@ class ChangeLogDAO:
 
     def list_by_project(
         self, project_id: str, *, limit: int = 500, kind: str = "data"
-    ) -> List[Dict[str, object]]:
+    ) -> list[dict[str, object]]:
         clause, params = self._kind_clause(kind)
         rows = self.db.fetchall(
             f"SELECT * FROM audit_log WHERE project_id=?{clause} "  # noqa: S608 — registry 值
@@ -6602,7 +6603,7 @@ class ChangeLogDAO:
         )
         return [AuditLogDAO._row_to_dict(r) for r in rows]
 
-    def list_global(self, *, limit: int = 500, kind: str = "data") -> List[Dict[str, object]]:
+    def list_global(self, *, limit: int = 500, kind: str = "data") -> list[dict[str, object]]:
         clause, params = self._kind_clause(kind)
         rows = self.db.fetchall(
             f"SELECT * FROM audit_log WHERE 1=1{clause} "  # noqa: S608 — registry 值
@@ -6612,12 +6613,12 @@ class ChangeLogDAO:
         return [AuditLogDAO._row_to_dict(r) for r in rows]
 
     def deleted_restorable(
-        self, *, project_id: Optional[str] = None, limit: int = 500
-    ) -> List[Dict[str, object]]:
+        self, *, project_id: str | None = None, limit: int = 500
+    ) -> list[dict[str, object]]:
         """action=delete 且尚未恢复(``restored_at IS NULL``)的记录 = 可恢复列表。
         ``project_id=None`` 取全部; 传值则只取该项目(全局主数据传 "")。"""
         sql = "SELECT * FROM audit_log WHERE action='delete' AND restored_at IS NULL"
-        params: List[object] = []
+        params: list[object] = []
         if project_id is not None:
             sql += " AND project_id=?"
             params.append(str(project_id))
@@ -6641,7 +6642,7 @@ class ConflictLogDAO:
         field_key: str,
         local_value: str,
         remote_value: str,
-        payload: Optional[Dict[str, object]] = None,
+        payload: dict[str, object] | None = None,
     ) -> int:
         cur = self.db.execute(
             """
@@ -6662,7 +6663,7 @@ class ConflictLogDAO:
         )
         return int(cur.lastrowid)
 
-    def unresolved(self) -> List[Dict[str, object]]:
+    def unresolved(self) -> list[dict[str, object]]:
         rows = self.db.fetchall(
             """
             SELECT * FROM conflict_log
@@ -6740,7 +6741,7 @@ class ConflictLogDAO:
         return int(cur.rowcount or 0)
 
     @staticmethod
-    def _row_to_dict(row: sqlite3.Row) -> Dict[str, object]:
+    def _row_to_dict(row: sqlite3.Row) -> dict[str, object]:
         out = {key: row[key] for key in row.keys()}
         try:
             out["payload"] = json.loads(row["payload_json"] or "{}")
@@ -6755,7 +6756,7 @@ class SplitCacheMetaDAO:
     def __init__(self, db: Database):
         self.db = db
 
-    def get(self, excel_path: str) -> Optional[Dict[str, object]]:
+    def get(self, excel_path: str) -> dict[str, object] | None:
         row = self.db.fetchone(
             "SELECT * FROM split_cache_meta WHERE excel_path=?",
             (excel_path,),
@@ -6803,7 +6804,7 @@ class OcrTextCacheDAO:
     def __init__(self, db: Database):
         self.db = db
 
-    def get(self, file_hash: str) -> Optional[Dict[str, object]]:
+    def get(self, file_hash: str) -> dict[str, object] | None:
         row = self.db.fetchone("SELECT * FROM ocr_text_cache WHERE file_hash=?", (file_hash,))
         if not row:
             return None
@@ -6824,7 +6825,7 @@ class OcrTextCacheDAO:
         ocr_text: str,
         *,
         ocr_engine: str = "",
-        record_id: Optional[int] = None,
+        record_id: int | None = None,
         line_count: int = 0,
     ) -> None:
         self.db.execute(
@@ -6836,7 +6837,7 @@ class OcrTextCacheDAO:
             (file_hash, file_path, record_id, ocr_text, ocr_engine, int(line_count), time.time()),
         )
 
-    def search(self, query: str, *, limit: int = 50) -> List[Dict[str, object]]:
+    def search(self, query: str, *, limit: int = 50) -> list[dict[str, object]]:
         """全文(子串)搜索 OCR 文字, 返回命中文件(M5 附件全文搜索)。"""
         q = f"%{str(query or '').strip()}%"
         rows = self.db.fetchall(
@@ -6864,7 +6865,7 @@ class CostCodeEmbeddingDAO:
     def __init__(self, db: Database):
         self.db = db
 
-    def get(self, code: str, text_kind: str, model: str) -> Optional[Dict[str, object]]:
+    def get(self, code: str, text_kind: str, model: str) -> dict[str, object] | None:
         row = self.db.fetchone(
             "SELECT * FROM cost_code_embeddings WHERE code=? AND text_kind=? AND model=?",
             (code, text_kind, model),
@@ -6891,7 +6892,7 @@ class CostCodeEmbeddingDAO:
             (code, text_kind, model, int(dim), vector, text_hash, source_text, time.time()),
         )
 
-    def all_for_model(self, model: str) -> List[Dict[str, object]]:
+    def all_for_model(self, model: str) -> list[dict[str, object]]:
         return [
             self._row(r)
             for r in self.db.fetchall("SELECT * FROM cost_code_embeddings WHERE model=?", (model,))
@@ -6901,7 +6902,7 @@ class CostCodeEmbeddingDAO:
         self.db.execute("DELETE FROM cost_code_embeddings WHERE model=?", (model,))
 
     @staticmethod
-    def _row(r) -> Dict[str, object]:
+    def _row(r) -> dict[str, object]:
         return {
             "code": r["code"],
             "text_kind": r["text_kind"],
@@ -6921,7 +6922,7 @@ class ReconciliationResultDAO:
     def __init__(self, db: Database):
         self.db = db
 
-    def get(self, record_id: int) -> Optional[Dict[str, object]]:
+    def get(self, record_id: int) -> dict[str, object] | None:
         row = self.db.fetchone(
             "SELECT * FROM reconciliation_results WHERE record_id=?", (int(record_id),)
         )
@@ -6933,7 +6934,7 @@ class ReconciliationResultDAO:
         *,
         status: str,
         payload: str,
-        confidence: Optional[float] = None,
+        confidence: float | None = None,
         source_file: str = "",
     ) -> None:
         self.db.execute(
@@ -6945,7 +6946,7 @@ class ReconciliationResultDAO:
             (int(record_id), status, confidence, payload, source_file, time.time()),
         )
 
-    def all(self) -> List[Dict[str, object]]:
+    def all(self) -> list[dict[str, object]]:
         return [
             self._row(r)
             for r in self.db.fetchall(
@@ -6957,7 +6958,7 @@ class ReconciliationResultDAO:
         self.db.execute("DELETE FROM reconciliation_results WHERE record_id=?", (int(record_id),))
 
     @staticmethod
-    def _row(r) -> Dict[str, object]:
+    def _row(r) -> dict[str, object]:
         return {
             "record_id": int(r["record_id"]),
             "status": r["status"],
@@ -6982,7 +6983,7 @@ class KnowledgeBaseDAO:
         *,
         title: str = "",
         tags: str = "",
-        embedding: Optional[bytes] = None,
+        embedding: bytes | None = None,
         embed_model: str = "",
         author: str = "",
     ) -> int:
@@ -6997,7 +6998,7 @@ class KnowledgeBaseDAO:
         )
         return int(cur.lastrowid)
 
-    def all(self) -> List[Dict[str, object]]:
+    def all(self) -> list[dict[str, object]]:
         return [
             self._row(r)
             for r in self.db.fetchall(
@@ -7005,7 +7006,7 @@ class KnowledgeBaseDAO:
             )
         ]
 
-    def search(self, query: str, *, limit: int = 20) -> List[Dict[str, object]]:
+    def search(self, query: str, *, limit: int = 20) -> list[dict[str, object]]:
         q = f"%{str(query or '').strip()}%"
         rows = self.db.fetchall(
             "SELECT * FROM knowledge_base_entries "
@@ -7019,7 +7020,7 @@ class KnowledgeBaseDAO:
         self.db.execute("DELETE FROM knowledge_base_entries WHERE id=?", (int(entry_id),))
 
     @staticmethod
-    def _row(r) -> Dict[str, object]:
+    def _row(r) -> dict[str, object]:
         return {
             "id": int(r["id"]),
             "title": r["title"] or "",
@@ -7037,7 +7038,7 @@ class KnowledgeBaseDAO:
 # Module-level singleton accessor
 # ---------------------------------------------------------------------------
 
-_db_instance: Optional[Database] = None
+_db_instance: Database | None = None
 
 
 def open_db(path: str, *, device_settings_only: bool = False) -> Database:

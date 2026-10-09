@@ -3,9 +3,8 @@ from __future__ import annotations
 import ast
 import collections
 import os
+from collections.abc import Iterable
 from dataclasses import dataclass, field
-from typing import Dict, Iterable, List, Optional, Set
-
 
 ROOT = "."
 REPORT_PATH = "code_audit_report.txt"
@@ -21,7 +20,7 @@ class Symbol:
     start_line: int
     end_line: int
     parent: str = ""
-    calls: Set[str] = field(default_factory=set)
+    calls: set[str] = field(default_factory=set)
 
     @property
     def line_count(self) -> int:
@@ -30,7 +29,7 @@ class Symbol:
 
 class CallCollector(ast.NodeVisitor):
     def __init__(self) -> None:
-        self.calls: Set[str] = set()
+        self.calls: set[str] = set()
 
     def visit_Call(self, node: ast.Call) -> None:
         name = call_name(node.func)
@@ -42,8 +41,8 @@ class CallCollector(ast.NodeVisitor):
 class SymbolCollector(ast.NodeVisitor):
     def __init__(self, file_path: str) -> None:
         self.file_path = file_path
-        self.stack: List[str] = []
-        self.symbols: List[Symbol] = []
+        self.stack: list[str] = []
+        self.symbols: list[Symbol] = []
 
     def visit_ClassDef(self, node: ast.ClassDef) -> None:
         self._add_symbol("class", node)
@@ -95,16 +94,16 @@ def iter_python_files(root: str = ROOT) -> Iterable[str]:
                 yield os.path.normpath(os.path.join(dirpath, file_name))
 
 
-def parse_file(path: str) -> tuple[Optional[ast.Module], Optional[str]]:
+def parse_file(path: str) -> tuple[ast.Module | None, str | None]:
     try:
-        with open(path, "r", encoding="utf-8") as handle:
+        with open(path, encoding="utf-8") as handle:
             return ast.parse(handle.read()), None
     except Exception as exc:  # pragma: no cover - audit diagnostics only
         return None, str(exc)
 
 
-def collect_imports(tree: ast.Module) -> List[str]:
-    imports: List[str] = []
+def collect_imports(tree: ast.Module) -> list[str]:
+    imports: list[str] = []
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             imports.extend(alias.name for alias in node.names)
@@ -114,10 +113,10 @@ def collect_imports(tree: ast.Module) -> List[str]:
     return sorted(set(imports))
 
 
-def collect_symbols() -> tuple[List[Symbol], Dict[str, List[str]], Dict[str, str]]:
-    all_symbols: List[Symbol] = []
-    imports_by_file: Dict[str, List[str]] = {}
-    errors: Dict[str, str] = {}
+def collect_symbols() -> tuple[list[Symbol], dict[str, list[str]], dict[str, str]]:
+    all_symbols: list[Symbol] = []
+    imports_by_file: dict[str, list[str]] = {}
+    errors: dict[str, str] = {}
     for path in sorted(iter_python_files()):
         tree, error = parse_file(path)
         if error or tree is None:
@@ -130,12 +129,12 @@ def collect_symbols() -> tuple[List[Symbol], Dict[str, List[str]], Dict[str, str
     return all_symbols, imports_by_file, errors
 
 
-def build_call_index(symbols: List[Symbol]) -> Dict[str, List[Symbol]]:
-    by_simple_name: Dict[str, List[Symbol]] = collections.defaultdict(list)
+def build_call_index(symbols: list[Symbol]) -> dict[str, list[Symbol]]:
+    by_simple_name: dict[str, list[Symbol]] = collections.defaultdict(list)
     for symbol in symbols:
         by_simple_name[symbol.name].append(symbol)
 
-    callers: Dict[str, List[Symbol]] = collections.defaultdict(list)
+    callers: dict[str, list[Symbol]] = collections.defaultdict(list)
     for symbol in symbols:
         for called in symbol.calls:
             simple = called.split(".")[-1]
@@ -148,8 +147,8 @@ def build_call_index(symbols: List[Symbol]) -> Dict[str, List[Symbol]]:
 def write_report() -> None:
     symbols, imports_by_file, errors = collect_symbols()
     callers = build_call_index(symbols)
-    by_file: Dict[str, List[Symbol]] = collections.defaultdict(list)
-    by_name: Dict[str, List[Symbol]] = collections.defaultdict(list)
+    by_file: dict[str, list[Symbol]] = collections.defaultdict(list)
+    by_name: dict[str, list[Symbol]] = collections.defaultdict(list)
     for symbol in symbols:
         by_file[symbol.file_path].append(symbol)
         by_name[symbol.name].append(symbol)

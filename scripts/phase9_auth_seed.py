@@ -13,14 +13,16 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-ROOT = Path(__file__).resolve().parents[1]
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
-if str(ROOT / "scripts") not in sys.path:
-    sys.path.insert(0, str(ROOT / "scripts"))
+if str(Path(__file__).resolve().parents[1]) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+if str(Path(__file__).resolve().parents[1] / "scripts") not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+
+from phase9_prepare_env import DEFAULT_ENV_PATH, _parse_env, _render, _strong_password
 
 from costflow.services.cloud import _cloud_ssl_context
-from phase9_prepare_env import DEFAULT_ENV_PATH, _parse_env, _render, _strong_password
+
+ROOT = Path(__file__).resolve().parents[1]
 
 INTERNAL_EMAIL_DOMAIN = "costflow.local"
 

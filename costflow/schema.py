@@ -13,14 +13,13 @@ import hashlib
 import os
 import re
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Tuple
 
 # Column key -> (Excel column index 0-based, header in workbook)
 # Order MUST match the actual sheet order. Headers are matched case-insensitively
 # with whitespace collapsed.
 TOTAL_SHEET_NAME = "Lark&Ramp_total"
 
-COLUMNS: List[Tuple[str, str]] = [
+COLUMNS: list[tuple[str, str]] = [
     ("flow_type",          "流程类型"),
     ("request_no",         "Request No."),
     ("status",             "Status"),
@@ -47,10 +46,10 @@ COLUMNS: List[Tuple[str, str]] = [
     ("remark",             "备注"),
 ]
 
-COLUMN_KEYS: List[str] = [k for k, _ in COLUMNS]
-COLUMN_INDEX: Dict[str, int] = {k: i for i, k in enumerate(COLUMN_KEYS)}
-COLUMN_HEADERS: Dict[str, str] = {k: h for k, h in COLUMNS}
-HEADER_TO_KEY: Dict[str, str] = {h.casefold().replace(" ", ""): k for k, h in COLUMNS}
+COLUMN_KEYS: list[str] = [k for k, _ in COLUMNS]
+COLUMN_INDEX: dict[str, int] = {k: i for i, k in enumerate(COLUMN_KEYS)}
+COLUMN_HEADERS: dict[str, str] = {k: h for k, h in COLUMNS}
+HEADER_TO_KEY: dict[str, str] = {h.casefold().replace(" ", ""): k for k, h in COLUMNS}
 
 # Columns the user is allowed to edit in the UI grid.
 EDITABLE_KEYS = {
@@ -59,7 +58,7 @@ EDITABLE_KEYS = {
 }
 
 # Mapping pairs: copy descriptor -> software-analysis column when latter empty.
-DESC_TO_SW_COPIES: List[Tuple[str, str]] = [
+DESC_TO_SW_COPIES: list[tuple[str, str]] = [
     ("desc_cost_code",    "sw_cost_code"),
     ("desc_project_addr", "sw_project_addr"),
     ("amount",            "sw_split_amount"),
@@ -70,7 +69,7 @@ def _record_key_part(value: str) -> str:
     return re.sub(r"\s+", " ", str(value or "").strip()).casefold()
 
 
-def build_record_key(raw: Dict[str, str]) -> str:
+def build_record_key(raw: dict[str, str]) -> str:
     """Return a stable business key for cloud sync and downloaded-file indexes.
 
     ``record_id`` is assigned by current load order and can shift after Excel
@@ -132,7 +131,7 @@ def record_id_for_key(record_key: str) -> int:
 _RID_CACHE_ENABLED = os.environ.get("perf_record_id_cache", "1") != "0"
 
 
-@functools.lru_cache(maxsize=None)
+@functools.cache
 def _record_id_for_key_cached(key: str) -> int:
     """已 strip 的非空 key → 稳定 id(record_id_for_key 的被缓存核心)。"""
     return int(hashlib.sha1(key.encode("utf-8")).hexdigest()[:16], 16) & 0x7FFFFFFFFFFFFFFF or 1
@@ -276,11 +275,11 @@ class Record:
 
     record_id: int
     excel_row: int
-    raw: Dict[str, str]
-    effective: Dict[str, str]
+    raw: dict[str, str]
+    effective: dict[str, str]
     record_key: str = ""
-    payment_date: Optional[object] = None
-    derived: Dict[str, object] = field(default_factory=dict)
+    payment_date: object | None = None
+    derived: dict[str, object] = field(default_factory=dict)
 
     # ---- convenience accessors ------------------------------------------------
     def get(self, key: str, default: str = "") -> str:
@@ -312,25 +311,25 @@ class Record:
         return bool(self.link)
 
 
-def validate_header(header_row: List[str]) -> List[str]:
+def validate_header(header_row: list[str]) -> list[str]:
     """Return list of warnings if the workbook header does not match the
     canonical 21-column schema. Empty list = OK.
     """
-    warnings: List[str] = []
+    warnings: list[str] = []
     if header_row is None or len(header_row) < len(COLUMNS):
         warnings.append(
             f"Lark&Ramp_total 表头只有 {0 if header_row is None else len(header_row)} 列，"
             f"少于预期的 {len(COLUMNS)} 列。"
         )
         return warnings
-    for i, (key, expected) in enumerate(COLUMNS):
+    for i, (_key, expected) in enumerate(COLUMNS):
         actual = (header_row[i] or "").strip() if i < len(header_row) else ""
         if actual.casefold().replace(" ", "") != expected.casefold().replace(" ", ""):
             warnings.append(f"第 {i+1} 列表头不匹配：期望「{expected}」，实际「{actual}」。")
     return warnings
 
 
-def split_multi_token(value: str, sep: str = "|") -> List[str]:
+def split_multi_token(value: str, sep: str = "|") -> list[str]:
     """Split a multi-value cell (project names, cost codes) on the pipe
     separator, trimming whitespace and dropping empties."""
     if not value:

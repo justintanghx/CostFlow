@@ -13,7 +13,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-
 REPO_ROOT = Path(__file__).resolve().parents[1]
 TEST_ROOT = REPO_ROOT / "tests"
 
@@ -112,11 +111,7 @@ def collect_nodeids(python_exe: str) -> tuple[list[str], dict[str, Any]]:
 
     if result.returncode != 0:
         raise RuntimeError(
-            "pytest collect failed with exit code {code}\nSTDOUT:\n{stdout}\nSTDERR:\n{stderr}".format(
-                code=result.returncode,
-                stdout=stdout_text,
-                stderr=stderr_text,
-            )
+            f"pytest collect failed with exit code {result.returncode}\nSTDOUT:\n{stdout_text}\nSTDERR:\n{stderr_text}"
         )
 
     if not nodeids:
@@ -131,8 +126,8 @@ def collect_nodeids(python_exe: str) -> tuple[list[str], dict[str, Any]]:
 
 
 def build_file_rows(nodeids: list[str]) -> list[FileRow]:
-    grouped: "OrderedDict[str, list[str]]" = OrderedDict()
-    for index, nodeid in enumerate(nodeids):
+    grouped: OrderedDict[str, list[str]] = OrderedDict()
+    for nodeid in nodeids:
         file_path = nodeid.split("::", 1)[0].replace("\\", "/")
         grouped.setdefault(file_path, []).append(nodeid)
 

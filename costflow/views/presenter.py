@@ -18,7 +18,7 @@ import threading
 from collections import defaultdict
 from collections.abc import Sequence
 from difflib import SequenceMatcher
-from typing import TYPE_CHECKING, Dict, List, Optional, Set, Tuple
+from typing import TYPE_CHECKING
 
 from costflow.services.i18n import t as _ui_t
 from costflow.services.runtime_presentation import (
@@ -213,7 +213,7 @@ _PROJECT_INFO_EDITABLE_GRID_KEYS = {
 # ---------------------------------------------------------------------------
 
 
-def build_project_info_rows(db, *, presented_view: PresentedView | None = None) -> List[GridRow]:
+def build_project_info_rows(db, *, presented_view: PresentedView | None = None) -> list[GridRow]:
     """Adapt ``ProjectInfoPresenter`` rows to the shared PyQt grid."""
     from costflow.services.project_views import ProjectInfoPresenter
 
@@ -233,7 +233,7 @@ def build_project_info_rows(db, *, presented_view: PresentedView | None = None) 
             )
         }
     )
-    rows: List[GridRow] = []
+    rows: list[GridRow] = []
     for presented in view.rows:
         values = dict(presented.values)
         project_id = str(values.get("project_id") or presented.row_key or "")
@@ -328,7 +328,7 @@ def build_project_info_draft_row(draft: dict, ordinal: int) -> GridRow:
 _COST_CODE_DICT_GRID_KEYS = ("ccd_code", "ccd_desc", "ccd_desc_zh", "ccd_scope_en", "ccd_scope_zh")
 
 
-def build_cost_code_dict_rows(db) -> List[GridRow]:
+def build_cost_code_dict_rows(db) -> list[GridRow]:
     """Rows for the editable 科目释义 dictionary view (``cloud_cost_code_dict``).
 
     One GridRow per dictionary entry; all five columns are editable. Rows are
@@ -337,7 +337,7 @@ def build_cost_code_dict_rows(db) -> List[GridRow]:
     from costflow.db import CostCodeDictDAO
     from costflow.services.cost_code_utils import normalise_cost_code
 
-    rows: List[GridRow] = []
+    rows: list[GridRow] = []
     if db is None:
         return rows
 
@@ -405,7 +405,7 @@ _OFF_PROCESS_GRID_KEYS = (
 )
 
 
-def build_off_process_rows(db) -> List[GridRow]:
+def build_off_process_rows(db) -> list[GridRow]:
     """无流程成本视角行(``cloud_off_process_cost``)。每行一条可编辑记录 + 末尾空「新增」行。
 
     项目/Cost Code/收款单位显示为可读值(下拉单选编辑); 是否计入动态默认「是」。手动录入没走
@@ -426,7 +426,7 @@ def build_off_process_rows_from_source(
     cost_codes: CostCodeIndex | None = None,
 ) -> list[GridRow]:
     """Build off-process grid rows from a provided row list."""
-    rows: List[GridRow] = []
+    rows: list[GridRow] = []
     for r in source_rows:
         oid = str(r["id"] or "")
         row = GridRow(
@@ -495,11 +495,11 @@ def build_off_process_rows_from_source(
     return rows
 
 
-def contract_project_ids(contract) -> List[str]:
+def contract_project_ids(contract) -> list[str]:
     """合同头多选的项目清单(R1)。优先 ``raw_json['project_ids']``, 回退单 ``project_id``。"""
     import json
 
-    out: List[str] = []
+    out: list[str] = []
     raw = None
     try:
         raw = contract["raw_json"]
@@ -523,7 +523,7 @@ def contract_project_ids(contract) -> List[str]:
 
 def build_contract_ledger_rows(
     db, org_id: str = "local", cost_codes=None, project_resolver=None, vendor_resolver=None
-) -> List[GridRow]:
+) -> list[GridRow]:
     """合同台账视角行（动态成本大改造 II, R1: 两层嵌套 合同→拆分项目→Cost Code）。
 
     每份合同一块(merge_group)：头列(序号/项目名称/合同范围/供应商/承包方式/金额/日期/备注)
@@ -536,7 +536,7 @@ def build_contract_ledger_rows(
     from costflow.db import ContractLedgerDAO, MasterDataMirrorDAO
     from costflow.services.budget_recognition import recognize_contract_leaf_code
 
-    rows: List[GridRow] = []
+    rows: list[GridRow] = []
     if db is None:
         return rows
 
@@ -695,9 +695,11 @@ def build_contract_ledger_rows(
         except (KeyError, IndexError):
             c_method = ""
 
-        block_rows: List[GridRow] = []
+        block_rows: list[GridRow] = []
 
-        def _new_line_row(line, pid: str, pidx: int) -> GridRow:
+        def _new_line_row(
+            line, pid: str, pidx: int, *, cid=cid, merge=merge, c_method=c_method, c_name=c_name
+        ) -> GridRow:
             line_id = str(line["id"]) if line is not None else ""
             row = GridRow(
                 row_id=f"ledger-{cid}::{line_id}",
@@ -821,7 +823,7 @@ def build_cost_summary_rows(
     user_id: str = "local",
     include_unconfirmed: bool = True,
     presented_view: PresentedView | None = None,
-) -> List[GridRow]:
+) -> list[GridRow]:
     """Adapt the redesign ``CostSummaryPresenter`` rows to the shared PyQt grid."""
     from costflow.services.project_views import CostSummaryPresenter
 
@@ -855,7 +857,7 @@ def build_cost_summary_rows(
         ),
     )
     unconfirmed = [row for row in view.rows if row.section != "confirmed"]
-    rows: List[GridRow] = []
+    rows: list[GridRow] = []
     for presented in [*confirmed, *unconfirmed]:
         values = dict(presented.values)
         project_id = str(values.get("summary_project_id") or "")
@@ -955,7 +957,7 @@ _DYN_FLAT_VIEWS = frozenset({ViewMode.COST_CODE, ViewMode.METRICS, ViewMode.FEE_
 
 # item 1C-2: project_id → current master name, refreshed per build_rows() call and
 # read by _populate() so 识别项目名称 reflects a live master rename without re-recognising.
-def _g_recognition_name() -> Dict[str, str]:
+def _g_recognition_name() -> dict[str, str]:
     return getattr(_TLS, "recognition_name_by_id", None) or {}
 
 
@@ -969,7 +971,7 @@ def _set_recognition_name_map(project_resolver) -> None:
 
 # 动态成本大改造 M1: bare cost code → "code␠Description"，每次 build_rows 刷新，供
 # _populate 把 识别Cost Code 单元格显示成 combined 形式(随字典改名实时跟随)。
-def _g_cost_code_combined() -> Dict[str, str]:
+def _g_cost_code_combined() -> dict[str, str]:
     return getattr(_TLS, "cost_code_combined", None) or {}
 
 
@@ -988,23 +990,23 @@ def _set_cost_code_combined_map(cost_codes) -> None:
 # R6: _CONTRACT_AMOUNT_BY_CODE=各 Cost Code 合同金额(台账拆分承诺额 incurred_by_code), 供科目「合同金额」列。
 # v18 承诺口径(owner 2026-06-20): _CONTRACT_COMMITMENT_BY_CODE=当前范围每叶子码「已签合同承诺额」。
 # None=未提供(回退旧逐(合同,码)口径); dict(可空)=承诺口径(每码 max(承诺,实付), 已签未付计全额, 无流程合同码也计)。
-def _g_contract_names() -> Dict[str, List[str]]:
+def _g_contract_names() -> dict[str, list[str]]:
     return getattr(_TLS, "contract_names_by_code", None) or {}
 
 
-def _g_contract_ambiguous() -> Set[str]:
+def _g_contract_ambiguous() -> set[str]:
     return getattr(_TLS, "contract_ambiguous_rows", None) or set()
 
 
-def _g_contract_amount() -> Dict[str, float]:
+def _g_contract_amount() -> dict[str, float]:
     return getattr(_TLS, "contract_amount_by_code", None) or {}
 
 
-def _g_contract_commitment() -> Optional[Dict[str, float]]:
+def _g_contract_commitment() -> dict[str, float] | None:
     return getattr(_TLS, "contract_commitment_by_code", None)
 
 
-def _g_contract_dicts() -> Dict[str, List[dict]]:
+def _g_contract_dicts() -> dict[str, list[dict]]:
     """★Owner 2026-06-24 科目视角合同范围列 metadata 补漏: 各 Cost Code 的合同 dict 列表(含
     vendor/contract_method/total_amount/splits, 形状同 contract_matching._contract_dict)。
     Branch B(无流程合同)用此显完整 metadata, 与 Branch A 同款。空 dict = 未提供, 退回旧 names。"""
@@ -1027,7 +1029,7 @@ def set_contract_match_context(
     _TLS.contract_dicts_by_code = dict(dicts_by_code or {})
 
 
-def _scope_commitment(codes) -> Optional[Dict[str, float]]:
+def _scope_commitment(codes) -> dict[str, float] | None:
     """v18 承诺口径: 当前范围内给定码集合的「已签合同承诺额」子集, 喂 contract_incurred_amount 的
     ``commitment_by_code``(每码 max(承诺,实付))。上下文未提供承诺(None)→ 返回 None(回退旧逐(合同,码)
     口径, 零行为改变)。各码独立加性 → 逐码 own 求和的合计与成本汇总/状态栏一致(明细==合计)。"""
@@ -1047,12 +1049,12 @@ def _recognized_leaf_display(sr: SplitRow) -> str:
 # C1: 一级行(L1) row_id → (识别项目名称合成串, 背景色)。一级行本身不识别，其识别项目集
 # = 各二级子行识别名去重保序后 | 连接。供 _populate 显示一级行识别格 + 给多选编辑器预勾。
 # thread-local handoff(见 _TLS 说明), 后台线程安全。
-def _g_l1_recognized() -> Dict[str, Tuple[str, str]]:
+def _g_l1_recognized() -> dict[str, tuple[str, str]]:
     return getattr(_TLS, "l1_recognized_by_row", None) or {}
 
 
 def _set_l1_recognized_map(records: Sequence[Record], split_engine: SplitEngine) -> None:
-    by_parent: Dict[str, List[SplitRow]] = defaultdict(list)
+    by_parent: dict[str, list[SplitRow]] = defaultdict(list)
     by_record = split_engine.rows_by_record
     for rec in records:
         rows = by_record.get(rec.record_id) or ()
@@ -1061,9 +1063,9 @@ def _set_l1_recognized_map(records: Sequence[Record], split_engine: SplitEngine)
             # (兼容遗留三层: L1 的直接子为 level2 拆分项目行时, 也合成自它们。)
             if sr.level in (2, 3) and sr.parent_row_id:
                 by_parent[sr.parent_row_id].append(sr)
-    out: Dict[str, Tuple[str, str]] = {}
+    out: dict[str, tuple[str, str]] = {}
     for pid, kids in by_parent.items():
-        names: List[str] = []
+        names: list[str] = []
         for k in kids:
             disp = _recognized_leaf_display(k)
             if disp and disp not in names:
@@ -1085,21 +1087,21 @@ def build_rows(
     cost_codes: CostCodeIndex,
     *,
     view_mode: ViewMode,
-    contracts_by_row: Optional[Dict[str, dict]] = None,  # row_id -> contract dict
-    budgets: Optional[Dict[Tuple[str, str], dict]] = None,  # (project, code) -> budget dict
-    download_status: Optional[Dict[int, dict]] = None,
-    hide_split_row_ids: Optional[Set[str]] = None,
+    contracts_by_row: dict[str, dict] | None = None,  # row_id -> contract dict
+    budgets: dict[tuple[str, str], dict] | None = None,  # (project, code) -> budget dict
+    download_status: dict[int, dict] | None = None,
+    hide_split_row_ids: set[str] | None = None,
     flow_group_by_cost_code: bool = False,
-    user_modified_cells: Optional[Set[Tuple[int, str]]] = None,
-    adjustment_logs: Optional[Dict[str, str]] = None,
-    analysis_overrides: Optional[Dict[str, Dict[str, str]]] = None,
+    user_modified_cells: set[tuple[int, str]] | None = None,
+    adjustment_logs: dict[str, str] | None = None,
+    analysis_overrides: dict[str, dict[str, str]] | None = None,
     metric_mode: str = "unit_price",
     project_resolver=None,
     vendor_resolver=None,
-    cost_summary_token_overrides: Optional[Dict[str, str]] = None,
-    project_budgets_by_code: Optional[Dict[str, list]] = None,
-    vendor_scope_by_id: Optional[Dict[str, str]] = None,
-) -> List[GridRow]:
+    cost_summary_token_overrides: dict[str, str] | None = None,
+    project_budgets_by_code: dict[str, list] | None = None,
+    vendor_scope_by_id: dict[str, str] | None = None,
+) -> list[GridRow]:
     """Produce a flat ordered list of ``GridRow`` for the grid.
 
     The presenter is read-only over its inputs — it never mutates the
@@ -1119,7 +1121,7 @@ def build_rows(
     analysis_overrides = analysis_overrides or {}
 
     # Flatten: one entry per record per split row, ordered.
-    flat: List[Tuple[Record, SplitRow]] = []
+    flat: list[tuple[Record, SplitRow]] = []
     by_record = split_engine.rows_by_record
     for rec in records:
         # 修#8.9: 原 `by_record.get(rid) or split_engine.auto_split(rec)` 把 [](空列表, falsy)
@@ -1248,9 +1250,9 @@ def build_footer_row(
     rows: Sequence[GridRow],
     columns: Sequence[object],
     view_mode: ViewMode,
-    budget_grand_total: Optional[float] = None,
-    incurred_grand_total: Optional[float] = None,
-) -> Optional[GridRow]:
+    budget_grand_total: float | None = None,
+    incurred_grand_total: float | None = None,
+) -> GridRow | None:
     """Build a footer total from the rows currently visible in the grid.
 
     ``budget_grand_total`` (owner 2026-06-13「求和身份证」, 仅科目视角无表头筛选时由控制器传入):
@@ -1309,7 +1311,7 @@ def build_footer_row(
             if value is None:
                 footer.tooltips[key] = _ui_t("summary_detail.zero_budget" if key == "csd_rate" else "summary_detail.area_missing")
         return footer
-    parent_row_ids: Set[str] = set()
+    parent_row_ids: set[str] = set()
     row_ids = {str(r.row_id or "") for r in rows}
     for row in rows:
         rid = str(row.row_id or "")
@@ -1325,7 +1327,7 @@ def build_footer_row(
     # 指标矩阵(审计 B1, 2026-06-21): 成本列(``::dynamic``)经 hierarchy_rollup 卷出父级层级小计, 父级行带
     # 非 0 dynamic。合计若把父级小计与其叶子重复相加 → 2~3 倍虚高。预计算「父级码」= 行集内**是另一行码祖先**
     # 的码; 合计 ``::dynamic`` 列时跳过这些父级行(只加叶子, 等价 Σ叶子)。预算列(``::budget``)是 own 不卷, 照常全加。
-    _metrics_parent_codes: Set[str] = set()
+    _metrics_parent_codes: set[str] = set()
     if view_mode == ViewMode.METRICS:
         _mx_codes = {
             str((getattr(r, "raw_cells", None) or {}).get("cost_code") or "")
@@ -1340,8 +1342,8 @@ def build_footer_row(
     for key in amount_keys:
         total = 0.0
         has_value = False
-        seen_flow_records: Set[int] = set()
-        seen_split_rows: Set[str] = set()
+        seen_flow_records: set[int] = set()
+        seen_split_rows: set[str] = set()
         for row in rows:
             if row.row_id == "__totals__":
                 continue
@@ -1442,10 +1444,10 @@ def build_footer_row(
 def _populate(
     rec: Record,
     sr: SplitRow,
-    contract: Optional[dict],
-    download: Optional[dict],
-    user_modified_cells: Optional[Set[Tuple[int, str]]] = None,
-    adjustment_logs: Optional[Dict[str, str]] = None,
+    contract: dict | None,
+    download: dict | None,
+    user_modified_cells: set[tuple[int, str]] | None = None,
+    adjustment_logs: dict[str, str] | None = None,
 ) -> GridRow:
     user_modified_cells = user_modified_cells or set()
     adjustment_logs = adjustment_logs or {}
@@ -1767,7 +1769,7 @@ def _compose_detail(rec: Record) -> str:
     project = (rec.get("desc_project") or "").strip()
     reason = (rec.get("desc_reason") or "").strip()
     detail = (rec.get("desc_details") or "").strip()
-    parts: List[str] = []
+    parts: list[str] = []
     if reason:
         parts.append(_ui_t("flow_detail.reason").format(value=reason))
     if detail:
@@ -1827,7 +1829,7 @@ def _format_contract_scope_line(c: dict) -> str:
         _l1 += "　　" + _ui_t("presenter.contract.amount").format(
             value=_fmt_amount(c.get("total_amount"))
         )
-    _bits: List[str] = []
+    _bits: list[str] = []
     if c.get("vendor"):
         _bits.append(_ui_t("presenter.contract.vendor").format(value=c.get("vendor")))
     if c.get("contract_method"):
@@ -1843,8 +1845,8 @@ def _format_amount_or_dash(v: float) -> str:
 
 
 def _paid_for_contract(
-    bucket: Sequence[Tuple[Record, SplitRow]],
-    contracts_by_row: Dict[str, dict],
+    bucket: Sequence[tuple[Record, SplitRow]],
+    contracts_by_row: dict[str, dict],
     contract_id: str,
 ) -> float:
     """★Owner 2026-06-24 拍板口径: 该合同的「已付」= 归属合同 = ``contract_id`` 的所有 split row 的
@@ -1862,15 +1864,15 @@ def _paid_for_contract(
     return round(s, 2)
 
 
-def _split_amount_tokens(text: str) -> List[float]:
-    values: List[float] = []
+def _split_amount_tokens(text: str) -> list[float]:
+    values: list[float] = []
     for token in split_multi_token(text):
         amount = _to_float(token)
         values.append(amount)
     return values
 
 
-def _display_split_amount(rec: Record, sr: SplitRow) -> Tuple[str, float]:
+def _display_split_amount(rec: Record, sr: SplitRow) -> tuple[str, float]:
     """统一流程拆分金额：所有视角都以 ``sr.split_amount``（拆分行金额）为准。
 
     返回 (展示文本, 用于比对的合计数值)。比对数值仍取一级行的原始
@@ -1884,7 +1886,7 @@ def _display_split_amount(rec: Record, sr: SplitRow) -> Tuple[str, float]:
     return _fmt_amount(sr.split_amount), float(sr.split_amount or 0.0)
 
 
-def _rollup_cost_code_keys(code: str, cost_codes: CostCodeIndex) -> List[str]:
+def _rollup_cost_code_keys(code: str, cost_codes: CostCodeIndex) -> list[str]:
     """该码 + 其全部下级码（科目视角 小计行求和范围）。
 
     一级 ``aa-00-0000`` → 整个 ``aa-`` 段（全部下级二/三级 + 自身）;
@@ -1911,16 +1913,16 @@ def _rollup_cost_code_keys(code: str, cost_codes: CostCodeIndex) -> List[str]:
     return [code]  # 三级(叶子): 只它自己, 绝不卷入同段兄弟
 
 
-def _sum_leaf_split_amount(bucket: Sequence[Tuple[Record, SplitRow]]) -> float:
+def _sum_leaf_split_amount(bucket: Sequence[tuple[Record, SplitRow]]) -> float:
     """Sum visible leaf split rows once, avoiding parent/child double-counting."""
     return cost_rollup.split_amount(bucket)
 
 
-def _sum_unique_flow_amount(bucket: Sequence[Tuple[Record, SplitRow]]) -> float:
+def _sum_unique_flow_amount(bucket: Sequence[tuple[Record, SplitRow]]) -> float:
     return cost_rollup.flow_amount(bucket)
 
 
-def _leaf_items(bucket: Sequence[Tuple[Record, SplitRow]]) -> List[Tuple[Record, SplitRow]]:
+def _leaf_items(bucket: Sequence[tuple[Record, SplitRow]]) -> list[tuple[Record, SplitRow]]:
     """Return leaf rows from a visible bucket, avoiding parent double counts."""
     return cost_rollup.leaf_items(bucket)
 
@@ -1970,8 +1972,8 @@ def _contract_split_amount_for_codes(contract: dict, codes) -> float:
 
 
 def _incurred_dynamic_for_code(
-    bucket: Sequence[Tuple[Record, SplitRow]],
-    contracts_by_row: Dict[str, dict],
+    bucket: Sequence[tuple[Record, SplitRow]],
+    contracts_by_row: dict[str, dict],
     codes,
 ) -> float:
     """科目视角已发生成本.
@@ -1980,7 +1982,7 @@ def _incurred_dynamic_for_code(
     payment rows contribute their own flow split amount.
     """
     total = 0.0
-    seen_contracts: Set[str] = set()
+    seen_contracts: set[str] = set()
     for _rec, sr in _leaf_items(bucket):
         contract = contracts_by_row.get(sr.row_id)
         if contract:
@@ -2016,11 +2018,11 @@ def _grouping_cost_code(sr) -> str:
 
 
 def _group_flat_by_cost_code(
-    flat: Sequence[Tuple[Record, SplitRow]],
+    flat: Sequence[tuple[Record, SplitRow]],
     cost_codes: CostCodeIndex,
-) -> Tuple[Dict[str, List[Tuple[Record, SplitRow]]], List[str]]:
+) -> tuple[dict[str, list[tuple[Record, SplitRow]]], list[str]]:
     """Group split rows by dynamic Cost Code and return display order."""
-    grouped: Dict[str, List[Tuple[Record, SplitRow]]] = defaultdict(list)
+    grouped: dict[str, list[tuple[Record, SplitRow]]] = defaultdict(list)
     for rec, sr in flat:
         code_tokens = split_multi_token(_grouping_cost_code(sr)) or [
             _NO_COST_CODE_LABEL
@@ -2039,16 +2041,16 @@ def _group_flat_by_cost_code(
 
 
 def _build_flow_cost_code_view(
-    flat: Sequence[Tuple[Record, SplitRow]],
+    flat: Sequence[tuple[Record, SplitRow]],
     cost_codes: CostCodeIndex,
-    contracts_by_row: Dict[str, dict],
-    download_status: Dict[int, dict],
-    user_modified_cells: Optional[Set[Tuple[int, str]]] = None,
-    adjustment_logs: Optional[Dict[str, str]] = None,
-) -> List[GridRow]:
+    contracts_by_row: dict[str, dict],
+    download_status: dict[int, dict],
+    user_modified_cells: set[tuple[int, str]] | None = None,
+    adjustment_logs: dict[str, str] | None = None,
+) -> list[GridRow]:
     """FLOW-mode-only grouping by dynamic Cost Code order."""
     grouped, iter_order = _group_flat_by_cost_code(flat, cost_codes)
-    out: List[GridRow] = []
+    out: list[GridRow] = []
     seen = set()
     for code in iter_order:
         if code in seen:
@@ -2117,16 +2119,16 @@ def _cost_code_outline_level(code: str, semantic_level: int) -> int:
 
 
 def _build_cost_code_view(
-    flat: Sequence[Tuple[Record, SplitRow]],
+    flat: Sequence[tuple[Record, SplitRow]],
     cost_codes: CostCodeIndex,
-    budgets: Dict[Tuple[str, str], dict],
-    contracts_by_row: Dict[str, dict],
-    download_status: Dict[int, dict],
-    user_modified_cells: Optional[Set[Tuple[int, str]]] = None,
-    adjustment_logs: Optional[Dict[str, str]] = None,
-    analysis_overrides: Optional[Dict[str, Dict[str, str]]] = None,
-    project_budgets_by_code: Optional[Dict[str, list]] = None,
-) -> List[GridRow]:
+    budgets: dict[tuple[str, str], dict],
+    contracts_by_row: dict[str, dict],
+    download_status: dict[int, dict],
+    user_modified_cells: set[tuple[int, str]] | None = None,
+    adjustment_logs: dict[str, str] | None = None,
+    analysis_overrides: dict[str, dict[str, str]] | None = None,
+    project_budgets_by_code: dict[str, list] | None = None,
+) -> list[GridRow]:
     # Group rows by their leaf cost code (taking the first token if multi-coded).
     grouped, iter_order = _group_flat_by_cost_code(flat, cost_codes)
     # 合计行去重(owner 2026-06-12): 各小计行(header)会按 L1/L2/L3 各出一行, 直接相加→翻倍。
@@ -2168,15 +2170,15 @@ def _build_cost_code_view(
     # 再由 three_cols_by_level 一次回填，避免各视角重新分析。
     _overrides_by_row: dict[str, dict[str, str]] = analysis_overrides or {}
     _disp_inc_by_code: dict[str, float] = {}  # 每码显示的已发生(只来自流程与合同台账)
-    _disp_bud_by_code: Dict[str, float] = {}  # 每码显示的预算(rolled/auto-roll, 与预算列字面一致)
-    _un_override_by_code: Dict[str, object] = {}  # 待发生手改(键=码), 喂 three_cols_by_level
-    _row_by_code: Dict[str, GridRow] = {}  # 码 → 小计行(header), 供后处理回填三列/动态
-    _flow_rows_by_code: Dict[str, List[GridRow]] = {}  # 码 → 其流程明细行(合并块同步显示值)
-    _own_inc_footer_by_code: Dict[
+    _disp_bud_by_code: dict[str, float] = {}  # 每码显示的预算(rolled/auto-roll, 与预算列字面一致)
+    _un_override_by_code: dict[str, object] = {}  # 待发生手改(键=码), 喂 three_cols_by_level
+    _row_by_code: dict[str, GridRow] = {}  # 码 → 小计行(header), 供后处理回填三列/动态
+    _flow_rows_by_code: dict[str, list[GridRow]] = {}  # 码 → 其流程明细行(合并块同步显示值)
+    _own_inc_footer_by_code: dict[
         str, float
     ] = {}  # 码 own 已发生(footer: 动态 = Σ own已发生 + Σ待发生)
 
-    out: List[GridRow] = []
+    out: list[GridRow] = []
     # Iterate by Explanation-of-Scope order
     seen = set()
     for code in iter_order:
@@ -2295,7 +2297,7 @@ def _build_cost_code_view(
         # split rows are excluded so L1/L2 rows do not double-count children.
         # R9: 小计行无流程信息 → 「流程Cost Code」列留空(不再误取本组码), 与流程视角一致。
         header.cells["sw_cost_code"] = ""
-        total_bucket: List[Tuple[Record, SplitRow]] = []
+        total_bucket: list[tuple[Record, SplitRow]] = []
         rollup_keys = _rollup_cost_code_keys(code, cost_codes)
         for rollup_key in rollup_keys:
             total_bucket.extend(grouped.get(rollup_key) or [])
@@ -2345,16 +2347,16 @@ def _build_cost_code_view(
         # 无流程合同(B1: 签了合同即已发生, 从台账 _g_contract_dicts 按码补出完整 dict)。「归属合同」
         # attributed_contract 列另按各流程自身显示(M5), 与本「合同范围」列独立。合同范围/金额整块竖向
         # 合并成「该码一组合同」, 多 cell 用 \n 分行, 两列必须**逐行严格对齐**(单段循环写双列保证)。
-        _ct_for_code: Dict[str, dict] = {}  # contract_id → 合同info(其拆分码落在本码含 rollup)
+        _ct_for_code: dict[str, dict] = {}  # contract_id → 合同info(其拆分码落在本码含 rollup)
         for _c in contracts_by_row.values():
             _cid = str(_c.get("contract_id") or "")
             if not _cid or _cid in _ct_for_code:
                 continue
             if {str(_sc).strip() for _sc, _ in (_c.get("splits") or [])} & _rollup_set:
                 _ct_for_code[_cid] = _c
-        _scope_lines: List[str] = []
-        _amount_lines: List[str] = []
-        _have_names: Set[str] = set()  # 同一段循环里两列共用去重集, 保证逐行对齐。
+        _scope_lines: list[str] = []
+        _amount_lines: list[str] = []
+        _have_names: set[str] = set()  # 同一段循环里两列共用去重集, 保证逐行对齐。
         # owner 2026-06-26 (Bug1): **一级行**(_cc_semantic_level==1)把下属各合同的合同额/已付**求和成一行**,
         # 不再逐合同分行列出(截图: 一级行原显两行 4,780/— 与 14,350/—, 应合成 19,130/19,130)。
         # 二级/三级仍逐合同显示。翻成 `code in _footer_parents` 即可扩到二级(owner 现仅要一级)。
@@ -2591,7 +2593,7 @@ def _build_cost_code_view(
 # ---------------------------------------------------------------------------
 
 
-def _budget_total_for_project(project_id: str, budgets: Dict[Tuple[str, str], dict]) -> float:
+def _budget_total_for_project(project_id: str, budgets: dict[tuple[str, str], dict]) -> float:
     total = 0.0
     for (project_key, _code), budget in budgets.items():
         if project_key == project_id:
@@ -2600,7 +2602,7 @@ def _budget_total_for_project(project_id: str, budgets: Dict[Tuple[str, str], di
 
 
 def _project_area_from_overrides(
-    project_id: str, project_name: str, analysis_overrides: Dict[str, Dict[str, str]]
+    project_id: str, project_name: str, analysis_overrides: dict[str, dict[str, str]]
 ) -> float:
     keys = {
         str(project_id or ""),
@@ -2617,16 +2619,16 @@ def _project_area_from_overrides(
 
 
 def _build_cost_summary_view(
-    flat: Sequence[Tuple[Record, SplitRow]],
-    budgets: Dict[Tuple[str, str], dict],
-    contracts_by_row: Dict[str, dict],
+    flat: Sequence[tuple[Record, SplitRow]],
+    budgets: dict[tuple[str, str], dict],
+    contracts_by_row: dict[str, dict],
     analysis_overrides: dict[str, dict[str, str]] | None = None,
     project_resolver=None,
-    token_overrides: Optional[Dict[str, str]] = None,
+    token_overrides: dict[str, str] | None = None,
     split_engine=None,
     cost_codes: CostCodeIndex | None = None,
     project_budgets_by_code: dict[str, list] | None = None,
-) -> List[GridRow]:
+) -> list[GridRow]:
     """Build cost-summary rows.
 
     ``token_overrides`` 把 sw_project_addr 拆分后的 token (casefold) 重路由到
@@ -2637,7 +2639,7 @@ def _build_cost_summary_view(
     token_overrides = {
         str(k or "").strip().casefold(): str(v or "") for k, v in (token_overrides or {}).items()
     }
-    buckets: Dict[str, dict] = {}
+    buckets: dict[str, dict] = {}
     index = getattr(project_resolver, "index", None)
     # item 1C-2/Step B: project_id → CURRENT master name, so a bucket's label
     # follows a master rename and rows stay grouped by the frozen id.
@@ -2736,7 +2738,7 @@ def _build_cost_summary_view(
         natural = tuple(int(p) if p.isdigit() else p for p in parts)
         return (0, natural, str(bucket.get("project_name") or "").casefold())
 
-    out: List[GridRow] = []
+    out: list[GridRow] = []
     populated_bucket_count = sum(
         1 for bucket in buckets.values() if bucket.get("record_ids")
     )
@@ -2919,14 +2921,14 @@ def _build_cost_summary_view(
 
 
 def _build_supplier_view(
-    flat: Sequence[Tuple[Record, SplitRow]],
-    contracts_by_row: Dict[str, dict],
-    download_status: Dict[int, dict],
-    user_modified_cells: Optional[Set[Tuple[int, str]]] = None,
-    adjustment_logs: Optional[Dict[str, str]] = None,
+    flat: Sequence[tuple[Record, SplitRow]],
+    contracts_by_row: dict[str, dict],
+    download_status: dict[int, dict],
+    user_modified_cells: set[tuple[int, str]] | None = None,
+    adjustment_logs: dict[str, str] | None = None,
     vendor_resolver=None,
-    vendor_scope_by_id: Optional[Dict[str, str]] = None,
-) -> List[GridRow]:
+    vendor_scope_by_id: dict[str, str] | None = None,
+) -> list[GridRow]:
     """供应商视角 = 可编辑的标准供应商主数据表 + 每个收款单位的流程汇总(owner 2026-06-07)。
 
     每个收款单位只出 1 行(无明细行), 仅 4 列(Vendor ID / 收款单位 / 流程金额 / 流程拆分金额)。
@@ -2939,8 +2941,8 @@ def _build_supplier_view(
     流程金额 = 同一收款单位下**去重流程**金额(按 record_id); 流程拆分金额 = 取数叶子拆分额之和。
     """
     EMPTY_KEY = "__empty__"
-    clusters: Dict[str, dict] = {}
-    order: List[str] = []
+    clusters: dict[str, dict] = {}
+    order: list[str] = []
 
     def _cluster(
         key,
@@ -2967,7 +2969,7 @@ def _build_supplier_view(
 
     # 1) 标准供应商库做种子(含 0 流程的供应商也要出行)。
     vendor_index = getattr(vendor_resolver, "index", None)
-    master_key_by_vid: Dict[str, str] = {}
+    master_key_by_vid: dict[str, str] = {}
     if vendor_index is not None:
         for vendor in vendor_index.all:
             vid = str(getattr(vendor, "vendor_id", "") or "").strip()
@@ -3009,7 +3011,7 @@ def _build_supplier_view(
             str(c["vendor_number"] or ""),
         )
 
-    out: List[GridRow] = []
+    out: list[GridRow] = []
     for key in sorted(order, key=_sort_key):
         c = clusters[key]
         bucket = c["bucket"]
@@ -3098,14 +3100,14 @@ def _supplier_project_name(rec: Record, sr: SplitRow) -> str:
     return str(rec.get("sw_project_addr") or rec.get("desc_project_addr") or "(未填写项目)").strip()
 
 
-def _supplier_project_summary(bucket: Sequence[Tuple[Record, SplitRow]]) -> Dict[str, str]:
-    by_project: Dict[str, List[Tuple[Record, SplitRow]]] = defaultdict(list)
+def _supplier_project_summary(bucket: Sequence[tuple[Record, SplitRow]]) -> dict[str, str]:
+    by_project: dict[str, list[tuple[Record, SplitRow]]] = defaultdict(list)
     for rec, sr in bucket:
         by_project[_supplier_project_name(rec, sr)].append((rec, sr))
     names = sorted(by_project.keys(), key=str.casefold)
-    flow_counts: List[str] = []
-    flow_amounts: List[str] = []
-    split_amounts: List[str] = []
+    flow_counts: list[str] = []
+    flow_amounts: list[str] = []
+    split_amounts: list[str] = []
     for name in names:
         rows = by_project[name]
         flow_ids = {rec.record_id for rec, _ in rows}
@@ -3220,11 +3222,11 @@ def _normalise_scope_code(value: str, cost_codes: CostCodeIndex) -> str:
 
 
 def _contract_split_amounts_by_code(
-    contracts_by_row: Dict[str, dict],
+    contracts_by_row: dict[str, dict],
     cost_codes: CostCodeIndex,
-) -> Dict[str, float]:
-    totals: Dict[str, float] = defaultdict(float)
-    seen_contracts: Set[str] = set()
+) -> dict[str, float]:
+    totals: dict[str, float] = defaultdict(float)
+    seen_contracts: set[str] = set()
     for contract in contracts_by_row.values():
         cid = str(contract.get("contract_id") or "")
         if not cid or cid in seen_contracts:
@@ -3240,11 +3242,11 @@ def _contract_split_amounts_by_code(
 
 
 def _uncontracted_split_amounts_by_code(
-    flat: Sequence[Tuple[Record, SplitRow]],
-    contracts_by_row: Dict[str, dict],
+    flat: Sequence[tuple[Record, SplitRow]],
+    contracts_by_row: dict[str, dict],
     cost_codes: CostCodeIndex,
-) -> Dict[str, float]:
-    totals: Dict[str, float] = defaultdict(float)
+) -> dict[str, float]:
+    totals: dict[str, float] = defaultdict(float)
     for _rec, sr in _leaf_items(flat):
         if contracts_by_row.get(sr.row_id):
             continue
@@ -3255,11 +3257,11 @@ def _uncontracted_split_amounts_by_code(
     return {code: round(amount, 2) for code, amount in totals.items()}
 
 
-def _parent_codes(cost_codes: CostCodeIndex) -> Set[str]:
+def _parent_codes(cost_codes: CostCodeIndex) -> set[str]:
     """有下级的 Cost Code(父码)集合, 供费用类别叶子去重(R8): 一级码若有任何二/三级子 →
     父; 二级码若有三级子 → 父。叶子 = 不在本集合(隐藏一级/有子二级, 留无子二级+全部三级)。"""
     code_set = {str(e.code) for e in cost_codes.ordered if e.code}
-    parents: Set[str] = set()
+    parents: set[str] = set()
     for c in code_set:
         parts = str(c).split("-")
         if len(parts) != 3:
@@ -3334,7 +3336,7 @@ def _cc_under(code: str, parent: str) -> bool:
     return code == parent or _cc_strict_under(code, parent)
 
 
-def _crossfence_budget_adjustments(project_budgets_by_code) -> Dict[str, float]:
+def _crossfence_budget_adjustments(project_budgets_by_code) -> dict[str, float]:
     """owner 2026-06-13 #2「校验复核统计」: 跨围栏识别(预算行写明的码与识别码分属不同分部/段)后,
     一级/二级科目小计要反映「移出/移入」。返回 ``{父级码: 净增减}``(移入正、移出负), display-only,
     **不动存储预算**。
@@ -3349,7 +3351,7 @@ def _crossfence_budget_adjustments(project_budgets_by_code) -> Dict[str, float]:
 
     Stucco 09-24→07-24: 09-00-0000 −43,008 / 07-00-0000 +43,008 → 显示 09=136,625−43,008=93,616、
     07=75,406+43,008=118,415(真实库 S0042 验证, 与 owner 期望一致)。叶子码不在父级集合 → 不应用。"""
-    adj: Dict[str, float] = {}
+    adj: dict[str, float] = {}
 
     def _parents(code):
         p = str(code or "").split("-")
@@ -3376,7 +3378,7 @@ def _crossfence_budget_adjustments(project_budgets_by_code) -> Dict[str, float]:
     return adj
 
 
-def _budget_amount_for_code(code, ent, project_budgets_by_code, budgets) -> Tuple[float, bool]:
+def _budget_amount_for_code(code, ent, project_budgets_by_code, budgets) -> tuple[float, bool]:
     """该码预算金额(与科目视角同源, 保证 R8 金额一致): 项目预算工作簿按码求和优先, 否则
     旧 ``budgets`` 表(无金额时 qty*price 兜底)。返回 ``(amount, has_budget)``。
 
@@ -3419,7 +3421,7 @@ def subject_amounts_for_code(
     budget_override=None,
     budget_override_present=None,
     commitment_by_code=None,
-) -> Tuple[float, float, float, float, bool]:
+) -> tuple[float, float, float, float, bool]:
     """单个 Cost Code 的 (预算, 已发生, 待发生, 动态, 有无预算) —— 科目视角口径单一来源(R8/R16)。
 
     已发生 = (承诺口径统一 owner 2026-06-20)``commitment_by_code`` 不为 None 时 = ``max(本码合同承诺额,
@@ -3547,7 +3549,7 @@ def subject_amounts_by_code(
     project_budgets_by_code,
     budgets,
     analysis_overrides=None,
-) -> Dict[str, dict]:
+) -> dict[str, dict]:
     """每个叶子 Cost Code 的 (预算/已发生/待发生/动态/有无预算/描述) —— 科目视角口径的可复用聚合。
 
     供付款视角「预算金额/动态成本」列、指标分析「建面/基准单方」等复用同一口径, 保证全软件逐码金额
@@ -3589,17 +3591,17 @@ def subject_amounts_by_code(
     # 费用类别 = 与费用类别视角同口径(按合同台账拆分额判分包商, 否则按码/描述判人工/材料/其他)。
     # 在此一次性算好挂到每码, 供成本报告拍照定格(报告饼图按费用类别构成, 大改造III D-M2)。
     contract_by_code = _contract_split_amounts_by_code(contracts_by_row, cost_codes)
-    out: Dict[str, dict] = {}
+    out: dict[str, dict] = {}
     # 全软件共享的科目财务取数：budget/incurred 保持每码 own；用于项目合计的
     # pending 仍只让 L1 持有一次。display 字段则是各层重叠范围的展示事实，
     # L1/L2/L3 都显示本级范围已发生+待发生，绝不能跨层求和。
-    _raw_own_inc: Dict[str, float] = {}
-    _disp_bud_lvl: Dict[str, float] = {}
-    _un_ov_lvl: Dict[str, object] = {}
-    _meta_by_code: Dict[str, tuple] = {}  # 暂存每码 own 金额 + 描述, filter 推迟到层级三列算好后
+    _raw_own_inc: dict[str, float] = {}
+    _disp_bud_lvl: dict[str, float] = {}
+    _un_ov_lvl: dict[str, object] = {}
+    _meta_by_code: dict[str, tuple] = {}  # 暂存每码 own 金额 + 描述, filter 推迟到层级三列算好后
     # owner 2026-06-20(P1 数据错误): 按 iter_order(字典码 + 未识别/空码 extras)迭代, 与科目/费用类别
     # 视角同口径 → 未识别码/无码叶子的金额不再从付款/指标/报告消失(extras 有数据才出, 无预算)。
-    seen: Set[str] = set()
+    seen: set[str] = set()
     for code in iter_order:
         if not code or code in seen:
             continue
@@ -3713,13 +3715,13 @@ def subject_amounts_by_code(
 
 
 def _build_fee_category_view(
-    flat: Sequence[Tuple[Record, SplitRow]],
+    flat: Sequence[tuple[Record, SplitRow]],
     cost_codes: CostCodeIndex,
-    budgets: Dict[Tuple[str, str], dict],
-    contracts_by_row: Dict[str, dict],
-    analysis_overrides: Optional[Dict[str, Dict[str, str]]] = None,
-    project_budgets_by_code: Optional[Dict[str, list]] = None,
-) -> List[GridRow]:
+    budgets: dict[tuple[str, str], dict],
+    contracts_by_row: dict[str, dict],
+    analysis_overrides: dict[str, dict[str, str]] | None = None,
+    project_budgets_by_code: dict[str, list] | None = None,
+) -> list[GridRow]:
     """费用类别成本视角。
 
     Cost Code+描述合并一列；预算和已发生按互不重叠的科目 own 事实归类。
@@ -3759,7 +3761,7 @@ def _build_fee_category_view(
 
     # 费用类别只归类可直接加总的 own 预算/已发生。层级待发生是重叠范围事实，
     # 不得分派到任何费用类别，也不得由类别二次重算。
-    seen_codes: Set[str] = set()
+    seen_codes: set[str] = set()
     for code in iter_order:
         if code in seen_codes:
             continue
@@ -3804,7 +3806,7 @@ def _build_fee_category_view(
                 "incurred": incurred,
             }
         )
-    out: List[GridRow] = []
+    out: list[GridRow] = []
     for category in FEE_CATEGORIES:
         bucket = buckets[category]
         if not bucket["rows"]:
@@ -3885,18 +3887,18 @@ def _build_fee_category_view(
 
 
 def _build_metrics_view(
-    flat: Sequence[Tuple[Record, SplitRow]],
+    flat: Sequence[tuple[Record, SplitRow]],
     cost_codes: CostCodeIndex,
-    budgets: Dict[Tuple[str, str], dict],
-    contracts_by_row: Dict[str, dict],
-    download_status: Dict[int, dict],
-    user_modified_cells: Optional[Set[Tuple[int, str]]] = None,
-    adjustment_logs: Optional[Dict[str, str]] = None,
-    analysis_overrides: Optional[Dict[str, Dict[str, str]]] = None,
+    budgets: dict[tuple[str, str], dict],
+    contracts_by_row: dict[str, dict],
+    download_status: dict[int, dict],
+    user_modified_cells: set[tuple[int, str]] | None = None,
+    adjustment_logs: dict[str, str] | None = None,
+    analysis_overrides: dict[str, dict[str, str]] | None = None,
     metric_mode: str = "unit_price",
-) -> List[GridRow]:
+) -> list[GridRow]:
     grouped_by_code, iter_order = _group_flat_by_cost_code(flat, cost_codes)
-    grouped: Dict[str, List[Tuple[Record, SplitRow]]] = defaultdict(list)
+    grouped: dict[str, list[tuple[Record, SplitRow]]] = defaultdict(list)
     selected_projects = sorted(
         {
             (
@@ -3910,7 +3912,7 @@ def _build_metrics_view(
     ) or ["*"]
     for code, bucket in grouped_by_code.items():
         grouped[code].extend(bucket)
-    out: List[GridRow] = []
+    out: list[GridRow] = []
     base_order = [e.code for e in cost_codes.ordered] or iter_order
     extras = [code for code in iter_order if code not in set(base_order)]
     for code in base_order + extras:

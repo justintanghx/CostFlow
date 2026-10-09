@@ -31,8 +31,8 @@ import hashlib
 import logging
 import os
 import time
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from typing import Dict, Iterable, List, Sequence
 
 from ..db import Database, SplitCacheMetaDAO, SplitRowDAO
 from ..recovery.legacy_split_flow_runtime import SQLITE_FLOW_SOURCE
@@ -112,11 +112,11 @@ def _local_recovery_enabled(db: Database) -> bool:
     return local_flow_recovery_explicitly_enabled(db)
 
 
-def _revision_cache_for_db(db: Database) -> Dict[str, str]:
+def _revision_cache_for_db(db: Database) -> dict[str, str]:
     cache = getattr(db, "_split_revision_cache", None)
     if cache is None:
         cache = {}
-        setattr(db, "_split_revision_cache", cache)
+        db._split_revision_cache = cache
     return cache
 
 
@@ -260,7 +260,7 @@ def _flow_row_is_visible(request_no: object) -> bool:
         return bool(text)
 
 
-def build_legacy_seq_to_source_row(db: Database) -> Dict[int, int]:
+def build_legacy_seq_to_source_row(db: Database) -> dict[int, int]:
     """Map old 0-based load-order indices to ``source_row`` (matches loader.py)."""
     if not _local_recovery_enabled(db):
         return {}
@@ -271,7 +271,7 @@ def build_legacy_seq_to_source_row(db: Database) -> Dict[int, int]:
     return build_legacy_map(db)
 
 
-def flow_record_key_to_id(db: Database) -> Dict[str, int]:
+def flow_record_key_to_id(db: Database) -> dict[str, int]:
     """Map business ``record_key`` → current ``record_id`` (hash of record_key)."""
     if not _local_recovery_enabled(db):
         return {}
@@ -326,7 +326,7 @@ def compute_cache_fingerprint(db: Database, source_path: str) -> str:
     return compute_fingerprint(source_path)
 
 
-def flow_record_key_map(db: Database) -> Dict[int, str]:
+def flow_record_key_map(db: Database) -> dict[int, str]:
     """Map stable ``record_id`` (hash of record_key) → business ``record_key``.
 
     卡顿根治: 此前每次编辑(金额/项目/科目)经 update_for_records 都全表扫 flow_transactions(3万行)
@@ -515,12 +515,12 @@ class SplitCacheService:
 
     def _remap_hydrate_rows(
         self,
-        rows: List[Dict],
+        rows: list[dict],
         records: Sequence | None,
-    ) -> List[Dict]:
+    ) -> list[dict]:
         """Align persisted ``record_id`` values with current in-memory ids."""
         valid_ids: set[int] = set()
-        key_to_id: Dict[str, int] = {}
+        key_to_id: dict[str, int] = {}
         if records:
             for rec in records:
                 try:
@@ -537,7 +537,7 @@ class SplitCacheService:
         key_to_id.update(flow_record_key_to_id(self.db))
         seq_map = build_legacy_seq_to_source_row(self.db)
 
-        out: List[Dict] = []
+        out: list[dict] = []
         for row in rows:
             item = dict(row)
             try:
@@ -557,7 +557,7 @@ class SplitCacheService:
         return out
 
     # ---- whole-table load -------------------------------------------------
-    def load_all(self) -> List[Dict]:
+    def load_all(self) -> list[dict]:
         """Return the persisted split-row rows ready for ``SplitEngine.hydrate_from_db_rows``."""
         if not _local_recovery_enabled(self.db):
             return []

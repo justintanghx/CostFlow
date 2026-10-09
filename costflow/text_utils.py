@@ -194,7 +194,7 @@ def parse_excel_records_from_df(df):
         idx = row[0]
         values = row[1:]
 
-        def value_at(pos):
+        def value_at(pos, *, values=values):
             return values[pos] if pos < len(values) else ""
 
         col_a = clean_text(value_at(0))

@@ -9,24 +9,26 @@ users already carrying the current password policy version are skipped unless
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import ssl
 import sys
-import hashlib
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-ROOT = Path(__file__).resolve().parents[1]
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
-if str(ROOT / "scripts") not in sys.path:
-    sys.path.insert(0, str(ROOT / "scripts"))
+if str(Path(__file__).resolve().parents[1]) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+if str(Path(__file__).resolve().parents[1] / "scripts") not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
-from costflow.services.cloud import PASSWORD_POLICY_VERSION, _cloud_ssl_context
 from phase9_auth_seed import _list_users, _request
 from phase9_prepare_env import DEFAULT_ENV_PATH, _parse_env
+
+from costflow.services.cloud import PASSWORD_POLICY_VERSION, _cloud_ssl_context
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 @dataclass(frozen=True)
