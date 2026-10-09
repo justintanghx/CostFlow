@@ -260,46 +260,140 @@ def _run_captured(command: list[str], repo: Path, *, timeout: float | None = Non
     )
 
 
+def _lane_process_identity(pid: int) -> dict[str, Any]:
+    """Kernel identity only; never command lines, environment or test arguments."""
+    value: dict[str, Any] = {"pid": pid}
+    try:
+        if sys.platform == "linux":
+            value["boot_id"] = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+            path = Path(f"/proc/{pid}")
+            with (path / "stat").open() as stream:
+                raw = stream.read(4096)
+            fields = raw[raw.rfind(")") + 2:].split()
+            value.update(ppid=int(fields[1]), pgid=int(fields[2]), sid=int(fields[3]),
+                         state=fields[0], starttime_ticks=int(fields[19]), uid=path.stat().st_uid)
+        else:
+            import psutil
+            try:
+                value.update(creation_time=psutil.Process(pid).create_time(), pgid=None, sid=None,
+                             starttime_ticks=None, boot_id=None, linux_identity_available=False)
+            except psutil.Error as error:
+                value.update(identity_error=type(error).__name__, errno=getattr(error, "errno", None))
+    except (OSError, ValueError, IndexError) as error:
+        value.update(identity_error=type(error).__name__, errno=getattr(error, "errno", None))
+    return value
+
+
+def _lane_group_observation(spawn: dict[str, Any]) -> dict[str, Any]:
+    """Bounded same-session observations, not ancestry certification by image name."""
+    result: dict[str, Any] = {"spawn_identity": spawn, "members": [], "truncated": False, "read_errors": 0}
+    if sys.platform != "linux" or os.name == "nt" or "starttime_ticks" not in spawn or spawn.get("identity_error"):
+        result["available"] = False
+        return result
+    stop = time.monotonic() + 0.05
+    scanned = 0
+    for path in Path("/proc").iterdir():
+        if not path.name.isdigit():
+            continue
+        if scanned >= 512 or time.monotonic() >= stop:
+            result["truncated"] = True
+            break
+        scanned += 1
+        member = _lane_process_identity(int(path.name))
+        if member.get("identity_error"):
+            result["read_errors"] += 1
+        elif member.get("pgid") == spawn["pgid"] and member.get("sid") == spawn["sid"]:
+            if len(result["members"]) < 8:
+                result["members"].append(member)
+            else:
+                result["truncated"] = True
+    return result
+
+
+def _lane_cleanup_call(process, operation, function, *args):
+    """Retain bounded syscall/wait outcomes without exception text or argv."""
+    calls = process._costflow_cleanup_calls
+    event = {"operation": operation, "started_monotonic": time.monotonic(),
+             "target_pid": process.pid, "errno": None}
+    try:
+        value = function(*args)
+        event.update(outcome="ok", return_code=value.returncode if isinstance(value, subprocess.CompletedProcess)
+                     else value if type(value) is int else None)
+        return value
+    except (OSError, subprocess.SubprocessError) as error:
+        event.update(outcome="error", exception_type=type(error).__name__, errno=getattr(error, "errno", None))
+        raise
+    finally:
+        event["finished_monotonic"] = time.monotonic()
+        if len(calls) < 16:
+            calls.append(event)
+        else:
+            process._costflow_cleanup_calls_dropped += 1
+
+
 def _terminate_lane_process(process, *, grace: float = 3.0) -> dict[str, Any]:
     """Bound termination of this runner's owned pytest tree, never by image name."""
     result = {"tree_attempted": True, "tree_method": "taskkill_tree" if os.name == "nt" else "process_group",
               "tree_exit_code": None, "cleanup_complete": False}
+    spawn = getattr(process, "_costflow_spawn_identity", None)
+    if not hasattr(process, "_costflow_cleanup_calls"):
+        process._costflow_cleanup_calls = []
+        process._costflow_cleanup_calls_dropped = 0
+    result["cleanup_calls"] = process._costflow_cleanup_calls
+    result["spawn_identity"] = spawn
+    current = _lane_process_identity(process.pid)
+    result["cleanup_identity"] = current
+    keys = ("pid", "pgid", "sid", "starttime_ticks", "boot_id") if sys.platform == "linux" else ("pid", "creation_time")
+    matches = bool(spawn) and not spawn.get("identity_error") and (
+        all(current.get(key) == spawn.get(key) for key in keys)
+        or current.get("errno") == 2 and current.get("boot_id") == spawn.get("boot_id")
+        and process.poll() is not None)
+    result["cleanup_identity_verified"] = matches
+    if not matches:
+        result["cleanup_blocked"] = "spawn_identity_missing_or_mismatched"
+        return result
+    result["group_before_cleanup"] = _lane_group_observation(spawn)
+    def call(operation, function, *args):
+        return _lane_cleanup_call(process, operation, function, *args)
     try:
         if os.name == "nt":
-            stopped = subprocess.run(["taskkill", "/PID", str(process.pid), "/T", "/F"],
-                                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                     stderr=subprocess.DEVNULL, timeout=5)
+            stopped = call("taskkill_tree", lambda: subprocess.run(
+                ["taskkill", "/PID", str(process.pid), "/T", "/F"],
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL, timeout=5))
             result["tree_exit_code"] = stopped.returncode
-            process.wait(timeout=3)
+            call("wait_direct", lambda: process.wait(timeout=3))
             result["cleanup_complete"] = stopped.returncode == 0
         else:
             try:
                 # Pytest handles interrupt by shutting down and reaping xdist;
                 # force killing the coordinator first can orphan worker zombies.
-                os.killpg(process.pid, signal.SIGINT)
+                call("group_interrupt", os.killpg, process.pid, signal.SIGINT)
             except ProcessLookupError:
                 pass
             try:
-                process.wait(timeout=grace)
+                call("wait_grace", lambda: process.wait(timeout=grace))
             except subprocess.TimeoutExpired:
                 pass
             try:
-                os.killpg(process.pid, signal.SIGKILL)
+                call("group_kill", os.killpg, process.pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
-            process.wait(timeout=3)
+            call("wait_direct", lambda: process.wait(timeout=3))
             try:
-                os.killpg(process.pid, 0)
+                call("group_absence", os.killpg, process.pid, 0)
             except ProcessLookupError:
                 result["cleanup_complete"] = True
                 result["tree_exit_code"] = 0
     except (OSError, subprocess.SubprocessError):
         # A direct-child fallback never certifies successful tree cleanup.
         try:
-            process.kill()
-            process.wait(timeout=1)
+            call("direct_fallback_kill", process.kill)
+            call("direct_fallback_wait", lambda: process.wait(timeout=1))
         except (OSError, subprocess.SubprocessError):
             pass
+    result["cleanup_calls_dropped"] = process._costflow_cleanup_calls_dropped
+    result["group_after_cleanup"] = _lane_group_observation(spawn)
     return result
 
 
@@ -361,6 +455,11 @@ def _run_progress_captured(command, repo, *, deadline, diagnostics, progress_dir
                                        stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                        start_new_session=os.name != "nt",
                                        creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0)
+            process._costflow_spawn_identity = _lane_process_identity(process.pid)
+            process._costflow_cleanup_calls = []
+            process._costflow_cleanup_calls_dropped = 0
+            record["spawn_identity"] = process._costflow_spawn_identity
+            record["cleanup_calls"] = process._costflow_cleanup_calls
             record.update(child_started=True, state="running")
             for pipe, target in zip((process.stdout, process.stderr), streams, strict=True):
                 reader = threading.Thread(target=drain, args=(pipe, target), daemon=True)
@@ -386,7 +485,7 @@ def _run_progress_captured(command, repo, *, deadline, diagnostics, progress_dir
                 record.update(state="finished", cleanup_complete=True, tree_attempted=False)
                 if os.name != "nt":
                     try:
-                        os.killpg(process.pid, 0)
+                        _lane_cleanup_call(process, "post_exit_group_probe", os.killpg, process.pid, 0)
                     except ProcessLookupError:
                         pass
                     else:
@@ -394,6 +493,7 @@ def _run_progress_captured(command, repo, *, deadline, diagnostics, progress_dir
                         record.update(_terminate_lane_process(process))
             record["child_exit_code"] = process.poll()
             record["child_reaped"] = process.poll() is not None
+            record["group_final_observation"] = _lane_group_observation(process._costflow_spawn_identity)
             for reader in readers:
                 reader.join(timeout=1)
             if any(not target["closed"].is_set() for target in streams):

@@ -81,15 +81,59 @@ def test_every_source_git_call_closes_stdin_and_times_out(repository, monkeypatc
 
 def test_descendant_inherited_output_does_not_extend_timeout(tmp_path, monkeypatch):
     child = tmp_path / "synthetic_child.py"
-    child.write_text("import time\ntime.sleep(2)\n", encoding="utf-8")
+    child_marker = tmp_path / "child.json"
+    child.write_text(
+        "import json,os,time\nfrom pathlib import Path\n"
+        f"s=os.fstat(1);Path({str(child_marker)!r}).write_text(json.dumps({{'pid':os.getpid(),"
+        "'stdout_device':s.st_dev,'stdout_inode':s.st_ino}))\ntime.sleep(2)\n", encoding="utf-8")
     marker = tmp_path / "owned-child-pid"
-    real_run = subprocess.run
-    program = ("import pathlib, subprocess, sys, time; "
-               "p=subprocess.Popen([sys.executable, sys.argv[1]]); "
+    timed_out = tmp_path / "parent-timeout.json"
+    reaped = tmp_path / "supervisor-reaped.json"
+    supervisor_source = tmp_path / "supervisor.py"
+    program = ("import pathlib,subprocess,sys,time; "
+               "p=subprocess.Popen([sys.executable,sys.argv[1]]); "
                "pathlib.Path(sys.argv[2]).write_text(str(p.pid)); time.sleep(5)")
+    # Linux adoption belongs only to this new supervisor, never to pytest or PID1.
+    supervisor_source.write_text(
+        "import ctypes,json,os,subprocess,sys,time\nfrom pathlib import Path\n"
+        "if sys.platform=='linux':\n"
+        "    libc=ctypes.CDLL(None,use_errno=True)\n"
+        "    if libc.prctl(36,1,0,0,0)!=0: raise OSError(ctypes.get_errno(),'subreaper refused')\n"
+        f"marker=Path({str(marker)!r});timed=Path({str(timed_out)!r});reaped=Path({str(reaped)!r})\n"
+        f"program={program!r}\n"
+        "try:\n"
+        "    subprocess.run([sys.executable,'-B','-c',program,sys.argv[1],str(marker)],timeout=.3,check=True)\n"
+        "except subprocess.TimeoutExpired:\n"
+        "    pid=int(marker.read_text());timed.write_text(json.dumps({'pid':pid,'parent_timed_out':True}))\n"
+        "    identity={'pid':pid}\n"
+        "    if sys.platform=='linux':\n"
+        "        raw=Path('/proc/'+str(pid)+'/stat').read_text();parts=raw[raw.rfind(')')+2:].split()\n"
+        "        identity.update(ppid=int(parts[1]),pgid=int(parts[2]),sid=int(parts[3]),starttime_ticks=int(parts[19]),"
+        "boot_id=Path('/proc/sys/kernel/random/boot_id').read_text().strip())\n"
+        "        assert identity['ppid']==os.getpid()\n"
+        "        waited,status=os.waitpid(pid,0);code=os.waitstatus_to_exitcode(status)\n"
+        "    else:\n"
+        "        import psutil\n"
+        "        waited=pid;code=psutil.Process(pid).wait(timeout=5)\n"
+        "    reaped.write_text(json.dumps({'pid':pid,'waited_pid':waited,'exit_code':code,"
+        "'supervisor_pid':os.getpid(),'descendant_identity_before_wait':identity}))\n"
+        "else: raise AssertionError('probe parent did not time out')\n", encoding="utf-8")
+    supervisors = []
+    output_identity = []
 
     def stalled(command, **kwargs):
-        return real_run([sys.executable, "-c", program, str(child), str(marker)], **kwargs)
+        output = os.fstat(kwargs["stdout"].fileno())
+        output_identity.append((output.st_dev, output.st_ino))
+        supervisor = subprocess.Popen([sys.executable, "-B", str(supervisor_source), str(child)],
+                                      stdin=subprocess.DEVNULL, stdout=kwargs["stdout"], stderr=kwargs["stderr"])
+        supervisors.append(supervisor)
+        stop = time.monotonic() + 1
+        while not timed_out.exists():
+            assert supervisor.poll() is None, "owned supervisor failed before the parent timeout"
+            assert time.monotonic() < stop
+            time.sleep(0.005)
+        assert json.loads(timed_out.read_text())["parent_timed_out"]
+        raise subprocess.TimeoutExpired(command, kwargs["timeout"])
 
     monkeypatch.setattr(cloud_dev.subprocess, "run", stalled)
     monkeypatch.setattr(cloud_dev, "GIT_PREFLIGHT_TIMEOUT", 0.3)
@@ -98,17 +142,17 @@ def test_descendant_inherited_output_does_not_extend_timeout(tmp_path, monkeypat
         with pytest.raises(RuntimeError, match="timed out"):
             cloud_dev.git_preflight(tmp_path, "status", phase="synthetic.descendant")
         assert time.monotonic() - started < 1.5
+        assert supervisors[0].poll() is None and psutil.pid_exists(int(marker.read_text()))
     finally:
-        if marker.exists():
-            pid = int(marker.read_text())
-            deadline = time.monotonic() + 3
-            while psutil.pid_exists(pid):
-                process = psutil.Process(pid)
-                if process.status() == psutil.STATUS_ZOMBIE:
-                    break
-                assert str(child) in process.cmdline()
-                assert time.monotonic() < deadline
-                time.sleep(0.02)
+        for supervisor in supervisors:
+            assert supervisor.wait(timeout=6) == 0
+    proof = json.loads(reaped.read_text())
+    descendant = json.loads(child_marker.read_text())
+    assert proof["pid"] == proof["waited_pid"] == descendant["pid"] == int(marker.read_text())
+    assert proof["exit_code"] == 0 and not psutil.pid_exists(proof["pid"])
+    if sys.platform == "linux":
+        assert proof["descendant_identity_before_wait"]["ppid"] == proof["supervisor_pid"]
+    assert (descendant["stdout_device"], descendant["stdout_inode"]) == output_identity[0]
 
 
 def test_crlf_output_and_windows_argument_are_not_rewritten(tmp_path, monkeypatch, capsys):

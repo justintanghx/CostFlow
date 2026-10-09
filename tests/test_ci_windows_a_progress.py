@@ -126,6 +126,14 @@ def test_controlled_normal_process_has_durable_receipt_and_redacted_output(tmp_p
     assert "SECRET" not in result.stderr
     assert value["state"] == "finished" and value["child_reaped"]
     assert value["cleanup_complete"] and value["capture_complete"]
+    assert value["spawn_identity"]["pid"] > 0
+    if sys.platform == "linux":
+        spawn = value["spawn_identity"]
+        assert spawn["pid"] == spawn["pgid"] == spawn["sid"]
+        assert spawn["starttime_ticks"] > 0 and len(spawn["boot_id"]) == 36
+        assert value["cleanup_calls"][0]["operation"] == "post_exit_group_probe"
+        assert value["cleanup_calls"][0]["errno"] == 3
+        assert value["group_final_observation"]["members"] == []
     assert value["finished_monotonic"] >= value["started_monotonic"]
     assert "normal" not in json.dumps(value) and "SECRET" not in json.dumps(value)
 
@@ -220,13 +228,16 @@ def test_tree_cleanup_failure_stays_failed_and_is_retained(tmp_path, monkeypatch
 
 def test_tree_cleanup_error_fallback_reaps_direct_child_without_certifying_tree(tmp_path, monkeypatch):
     def denied(*args, **kwargs):
-        raise PermissionError("SYNTHETIC_PRIVATE_ARGUMENT")
+        raise PermissionError(13, "SYNTHETIC_PRIVATE_ARGUMENT")
 
     # Simulate the Windows taskkill refusal without executing Windows commands.
+    process = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    spawn = lanes._lane_process_identity(process.pid)
+    process._costflow_spawn_identity = spawn
     with monkeypatch.context() as patch:
         patch.setattr(lanes.os, "name", "nt")
+        patch.setattr(lanes, "_lane_process_identity", lambda pid: spawn)
         patch.setattr(lanes.subprocess, "run", denied)
-        process = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
         try:
             value = lanes._terminate_lane_process(process)
         finally:
@@ -234,7 +245,78 @@ def test_tree_cleanup_error_fallback_reaps_direct_child_without_certifying_tree(
                 process.kill()
                 process.wait(timeout=5)
     assert process.poll() is not None and value["cleanup_complete"] is False
+    assert value["cleanup_calls"][0]["errno"] == 13
+    assert value["tree_exit_code"] is None
     assert "SYNTHETIC_PRIVATE_ARGUMENT" not in json.dumps(value)
+
+
+def test_cleanup_identity_mismatch_refuses_signals_for_new_owned_child(monkeypatch):
+    process = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    spawn = lanes._lane_process_identity(process.pid)
+    process._costflow_spawn_identity = spawn
+    changed = {**spawn, "starttime_ticks": -1, "creation_time": -1}
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(lanes, "_lane_process_identity", lambda pid: changed)
+            patch.setattr(lanes.os, "killpg", lambda *args: pytest.fail("signal after identity mismatch"), raising=False)
+            patch.setattr(lanes.subprocess, "run", lambda *args, **kwargs: pytest.fail("taskkill after mismatch"))
+            value = lanes._terminate_lane_process(process)
+        assert value["cleanup_complete"] is False and value["cleanup_calls"] == []
+        assert value["cleanup_blocked"] == "spawn_identity_missing_or_mismatched"
+        assert process.poll() is None
+    finally:
+        process.kill()
+        process.wait(timeout=5)
+
+
+def test_zombie_observation_never_becomes_success_or_errno_exit_code(monkeypatch):
+    spawn = {"pid": 1234, "pgid": 1234, "sid": 1234, "starttime_ticks": 1,
+             "boot_id": "controlled", "creation_time": 1}
+    class Process:
+        pid = 1234
+        _costflow_spawn_identity = spawn
+        def poll(self): return 0
+        def wait(self, timeout): return 0
+    with monkeypatch.context() as patch:
+        patch.setattr(lanes.os, "name", "posix")
+        patch.setattr(lanes.os, "killpg", lambda *args: None, raising=False)
+        patch.setattr(lanes, "_lane_process_identity", lambda pid: spawn)
+        patch.setattr(lanes, "_lane_group_observation", lambda identity:
+                      {"spawn_identity": identity, "members": [{**spawn, "state": "Z"}]})
+        value = lanes._terminate_lane_process(Process())
+    assert value["cleanup_complete"] is False and value["tree_exit_code"] is None
+    assert value["group_after_cleanup"]["members"][0]["state"] == "Z"
+    assert all(event["errno"] is None and event["outcome"] == "ok" for event in value["cleanup_calls"])
+
+
+def test_cleanup_diagnostic_calls_are_bounded():
+    process = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    process._costflow_cleanup_calls = []
+    process._costflow_cleanup_calls_dropped = 0
+    try:
+        for _ in range(40):
+            lanes._lane_cleanup_call(process, "controlled", lambda: None)
+        assert len(process._costflow_cleanup_calls) == 16 and process._costflow_cleanup_calls_dropped == 24
+        assert len(json.dumps(process._costflow_cleanup_calls).encode()) < checkpoints.PROGRESS_LIMIT
+    finally:
+        process.kill()
+        process.wait(timeout=5)
+
+
+def test_cleanup_group_observation_bounds_matching_members(monkeypatch):
+    from types import SimpleNamespace
+    spawn = {"pid": 1234, "pgid": 1234, "sid": 1234, "starttime_ticks": 1, "boot_id": "controlled"}
+    if sys.platform != "linux":
+        assert lanes._lane_group_observation(spawn)["available"] is False
+        return
+    with monkeypatch.context() as patch:
+        patch.setattr(lanes, "Path", lambda path: SimpleNamespace(iterdir=lambda:
+                      (SimpleNamespace(name=str(pid)) for pid in range(2000, 3000))))
+        patch.setattr(lanes, "_lane_process_identity", lambda pid: {**spawn, "pid": pid, "state": "Z"})
+        value = lanes._lane_group_observation(spawn)
+    assert value["truncated"] is True and len(value["members"]) == 8
+    assert value["spawn_identity"] == spawn and value["read_errors"] == 0
+    assert len(json.dumps(value).encode()) < checkpoints.PROGRESS_LIMIT
 
 
 def _fixture(tmp_path, nodes, program, *, seconds=12):
