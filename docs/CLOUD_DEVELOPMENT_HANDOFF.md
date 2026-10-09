@@ -5,7 +5,8 @@
 
 ## 当前已接受组件与冻结来源
 
-已接受结果分别绑定下列实跑来源，**本次文档收口的新 commit/tree 没有实跑**。
+已接受结果分别绑定下列实跑来源；本次后继只有 Linux 定向/静态检查，
+**没有新增 native、Staging 或完整云链实跑**。
 默认 plan-only 和每轮显式执行授权仍有效，历史结果不授权重跑或扩大范围。
 
 | 已接受范围 | 实跑 commit / tree | 终态与边界 |
@@ -15,6 +16,29 @@
 | 十服务临时 Staging | S=`a8e49b8d3d0f79d2ce1b5a0d64c80147a5f747a0` / tree=`2ffce31f84ebc2cfd0b2943e775813423b86a452`；K=`58becaff214cc3f5a471b6863f024e14bbf8a724` | 唯一 run37961551103 **有限验收通过**；runtime/总清理完成，无生产调用；不覆盖新 Windows 准备改造、真实签名、安装升级或生产恢复 |
 | 独立 Windows wrapper 前置 | `048f00a4c1235cc625620f41767d5d135aa4b34d` / `3089bbd17c2107c06e3b9059919a725c7a00a331` | run37977065881 attempt1 七项全过、零 skip；仅原子发布/Job 后代清理资格，不外推到 4e 整合、签名、Full Setup、完整 CI 或生产 |
 | 独立合成加密 PG 恢复 | `6bb7734d24339a4f22133c8e89da57db2362c6d7` / `19fca0fba9637833f5110243075efb75c3bc5efd` | run37986034913 attempt1 八阶段通过、两个自有 PG 集群清理完成；仅临时合成密钥/rclone 本地模拟远端/真实隔离 PG 贯通，真实备份恢复 qualification 仍 false，不外推到整合来源 |
+| 独立原生 Inno 工具 | `4f4aec62417c92d3ef4c4030d32f13b666b32e11` / `068069d9b108af4f72c6c6431a7aa186f4adfd4f` | run38000991945 attempt1 成功、总96秒；父任务摘要来源干净/209清理，仅工具资格；不覆盖 operational consumer、Full Setup、签名或安装升级 |
+
+## 当前安全 lint 整合与工具验收边界 — 2026-10-09
+
+在远端回读确认 `797fbd798233ff67c6cd4cda71cdcb318aaacae9` 后，仅普通快进已独审接受的
+`4a4ddf50365abb43b3216b183e357b25a8b609ef`，tree
+`49a0f1276acd990dbb8b6126d22ae9ff64f999fd`。14 个 Python 文件的狭窄等价修复保持
+原注解/导入、运行时别名、Enum、ProjectMatch 导出及 FormulaError 原异常链；
+生成 SYMBOLS 保持已核验字节。只清除23项全量lint，**全量 Ruff 仍1955项、退出1**；
+base095增量592→568、新增0。安全来源208项及2项subtests通过，13模块608对象元数据
+比较一致；这不是完整产品或 Windows 验收。最终文档后继来源及离线检查由任务回执绑定。
+
+广泛改造 `e8adfc33…` 原准备了1728项减少，但反射兼容未建立，**冻结且不合入**。
+安全补丁 Library `libfile_b95e3048cbf88191a7504e5f108119a9` v0、独立复核 Library
+`libfile_5f9d75670b0c81919e3503e005af40e8` v0 保留证据。
+详细计数、原始失败探针与边界见[安全整合状态](CLOUD_FULL_PLAN_STATUS.md#safe-lint-integration-20261009)。
+
+原生 Inno 的 GitHub run/job/artifact 与精确4f4/tree068069已只读核实；原 Library
+`libfile_c95d7cd989f88191a38f356fe84bad85` 保留1867字节 ZIP。正文读取无可读内容，
+一次受支持下载失败且未重试；来源干净/209清理按父任务已接受摘要记录，未声称独立复验
+ZIP字节。该结果仅工具资格，consumer接线/Full Setup/签名/安装升级与完整云链仍待验收，
+见[精确工具记录](CLOUD_FULL_PLAN_STATUS.md#accepted-native-inno-tools-38000991945)。
+本任务不运行Actions、不合入工具probe或广泛注解改造、不改变main、tags或生产。
 
 总准备集成分支 `prep/cloud-chain-integration-20261009` 在此前组件集成步骤已普通非 force 快进至
 上述 cda 来源，推送时旧值 190 和远端回读均核验，其余远端引用未变化。

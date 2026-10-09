@@ -5,6 +5,97 @@ For **2026-10-09 task startup and migration**, use the
 The e7/2c environment sections below preserve their dated evidence/candidate
 status; they are not the current 95fda bootstrap or canonical Start definition.
 
+<a id="safe-lint-integration-20261009"></a>
+
+## Accepted narrow lint integration — 2026-10-09
+
+Independent review accepted `4a4ddf50365abb43b3216b183e357b25a8b609ef`, tree
+`49a0f1276acd990dbb8b6126d22ae9ff64f999fd`, with no blocking code findings.
+After readback confirmed integration was exactly
+`797fbd798233ff67c6cd4cda71cdcb318aaacae9`, tree
+`b4812941d8484d18c82b6554282ab45b462c1a79`, the integration branch
+`prep/cloud-chain-integration-20261009` fast-forwarded only that accepted commit.
+This documentation successor keeps its implementation and generated SYMBOLS
+bytes unchanged; final successor identities and offline checks are retained in
+the task's source-bound integration receipt. No broad-modernization commit was
+merged.
+
+The patch changes 14 Python files (24 added / 23 removed lines), plus 68 generated
+SYMBOLS line references. It makes zip truncation explicit, binds current values
+in two synchronously called local helpers, and preserves equivalent file-read,
+subprocess-capture and cleanup behavior. All original annotation expressions,
+evaluation mode, import order/bindings, runtime Callable aliases, str/Enum
+behavior and the previously importable `costflow.split_engine.ProjectMatch`
+remain. `FormulaError` retains its original implicit SyntaxError context, with
+no new explicit cause. There is no new suppression, lint configuration,
+workflow or frozen-artifact change.
+
+Locked Python 3.13.7 / Ruff 0.15.15 reproduce **1978 → 1955 full-repository
+findings: only 23 cleared**. Full Ruff still exits 1; 232 frozen findings and
+1723 maintained findings remain. The 095e488 incremental gate selects 139
+Python files, validates/excludes four frozen archives and checks 135 maintained
+files: **592 → 568, zero introduced findings**. The same scope at 797 contains
+591 findings; its 23-count reduction is this patch, while the extra one-count
+release-baseline difference belongs to earlier integration work.
+
+The accepted safe source passed **208 tests plus two subtests**, zero skips,
+in 14.35 seconds. Its metadata check compared 608 exposed objects across 13
+Linux-importable changed modules and retained raw annotations, resolved
+representations and exposed signatures. The Windows-only benchmark's existing
+USERPROFILE requirement was preserved rather than fabricated on Linux.
+Library `libfile_b95e3048cbf88191a7504e5f108119a9`, version 0,
+`CostFlow-ruff-safe-repair-20261009-evidence.zip`, retains commands, JUnit,
+bounded process/progress and cleanup receipts, source comparisons and readback.
+These focused checks provide no measured line/branch coverage or complete
+product/native/production acceptance.
+
+The earlier `e8adfc33f222f35fee5919036f0b61715e1e47ba`, tree
+`a8ed1051a51c429e2442b23c6b18088aa132d8bd`, prepared a 1728-count reduction
+(1978 → 250), but is **deliberately frozen and not merged**. Its 544 raw
+annotation-map changes, 611 resolved representations and DropdownProvider
+runtime-object change did not establish reflection compatibility. That review
+is retained in Library `libfile_5f9d75670b0c81919e3503e005af40e8`, version 0,
+`CostFlow-ruff-independent-review-20261009-evidence.zip`. A normalized executable
+AST or equal semantic type shape does not establish reflection/API equivalence.
+The historical "172" lint count still lacks a bound command/version/source/scope
+receipt and is not attributed to a tool-version change.
+
+<a id="accepted-native-inno-tools-38000991945"></a>
+
+## Accepted native Inno tools only — 2026-10-09
+
+[Run38000991945](https://github.com/justintanghx/CostFlow/actions/runs/38000991945)
+**passed once, attempt 1**, on exact source
+`4f4aec62417c92d3ef4c4030d32f13b666b32e11`, tree
+`068069d9b108af4f72c6c6431a7aa186f4adfd4f`, branch
+`prep/inno-windows-tool-qualification-20261009`. The registered diagnostic
+workflow `375069873` ran sole job `114058729936` (`native_inno_tool`). Total run
+elapsed time was **96 seconds**, 22:46:15–22:47:51 UTC. Exact-source binding,
+fixed-candidate/two CRC readbacks/unsigned public micro compile, bounded summary
+upload, post-Python/checkout and complete-job steps all report success.
+
+The coordinating parent's accepted summary records source clean before/after
+and **209 managed cleanup observations**. This update independently read GitHub
+run/job/artifact metadata and exact commit/tree; the source-clean/209 detail is
+from that supplied accepted summary. Original Library
+`libfile_c95d7cd989f88191a38f356fe84bad85` retains
+`costflow-native-inno-tool-check-38000991945-attempt1.zip`, 1867 bytes.
+Artifact `11649241824` has API SHA-256
+`2401f2b3d9f50dce5e21f8c3564bd873f8cce87305e8c1e8cdec307d25afefbb`.
+Library text read returned no readable ZIP content; one supported materialization
+failed and was not retried. This task did not independently inspect/rehash the
+ZIP bytes or report body and retains that delivery gap.
+
+Qualification is **only those tools on the exact 4f4 source**. It does not
+qualify an operational consumer, the integration successor, actual Full Setup
+assembly/extraction, wrapper signature production, signing authority/custody,
+installation/upgrade, full CI/cloud-chain or production recovery. No Inno probe,
+tool lock, workflow or native implementation is imported by this lint merge.
+Existing independently accepted Windows prerequisite, Staging and synthetic
+restore sources below retain their original scopes. This task performs no new
+Actions run, native tool execution, production access, main/tag change or
+permission change.
+
 <a id="accepted-synthetic-encrypted-restore-37986034913"></a>
 
 ## Accepted synthetic encrypted PostgreSQL restore — 2026-10-09
