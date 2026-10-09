@@ -13,7 +13,7 @@
 | Linux Business API、Admin、AI Gateway 三组件入口 | `190bb42ba0cfc4a46ab95ca20197cbb31746f349` / `6e6c8d6e5c3eb37cd4c8c5bd75cc74dca5a6dfc2` | 正式入口三组件通过、清理通过；AI 仅 pin/pip/import，未在此轮启动 AI lifespan 或 PG |
 | 隔离 Linux AI/PG 功能入口 | `cda0fff0bbd49599e67908735289e5cf6cf708bf` / `cdffda97b4050d3e28aa190c5d85f7673d4f0c38` | 正常新镜像构建、0.2CPU 输入检查及 AI1CPU/PG1CPU 正式入口通过；仅该精确来源的隔离组件验收 |
 
-总准备集成分支 `prep/cloud-chain-integration-20261009` 已普通非 force 快进至
+总准备集成分支 `prep/cloud-chain-integration-20261009` 在此前组件集成步骤已普通非 force 快进至
 上述 cda 来源，推送时旧值 190 和远端回读均核验，其余远端引用未变化。
 这次 ref 移动没有复跑或验收 cda 的完整云链，也未改变 main、PR4、tags 或 CI。
 
@@ -236,12 +236,15 @@ profile 和 Windows DPAPI 留在原桌面安全边界。Git、文档、Library �
 
 ### 当前验收状态与待证明事项
 
-新 Recovery 任务的迁移观察已有初始记录：默认 cwd 无有效 checkout，默认 Python
-为 **3.12.14**，三条专用路径初始均缺失。它原样执行显式任务初始化，耗时
-**257.843 秒**，并只读取得冻结 cda0fff0 来源。当前正在单独候选 checkout 上做
-doctor 与 plan-only，尚未取得候选检查终态或完整迁移验收。这些记录证明显式任务
-准备的观察，**不证明自动 Install/Start 注入、已发布文件继承或完整迁移通过**；
-本次文档交付不等待该独立观察任务，也不提前将其标为已验收。
+新 Recovery 任务已取得独审后的**受限终态**：默认 cwd 初始无有效 checkout，
+默认 Python 为 **3.12.14**，三条专用路径初始均缺失。原样显式 Start 一次通过，
+耗时 **257.843 秒**。冻结 cda0fff0 的独立干净 detached checkout 中，9 项依赖文件
+与所用 runtime 一致；候选 doctor 与三个 plan-only 合计 **1.461513 秒**，退出码均为 0。
+首次候选 clone 无 refs 的 exit128 保留为历史，随后在新的 `-2` 路径 exact fetch 成功；
+这是候选源码获取的两个独立记录，**不是 Start 初始化失败后的重试**。
+迁移证据 Library ID 为 `libfile_a1c115afd7248191b481515b210949af`。
+受限通过只覆盖显式准备、冻结源码/依赖一致性及 doctor/plan：自动 Install/Start 注入、
+保存文件继承、该新环境实际服务运行及完整迁移仍未验证，不继承原环境的组件实跑资格。
 
 协调任务已核 Linux 分项：PG9 在 runtime3301；41 个 ABI 分项及 21 个增量分项；
 合并 109 项在 `55abd62e85d675549648f01aad04a0bc2ac9d93f` 真实通过，6.43 秒。
@@ -253,8 +256,8 @@ source closure 失败仍属各自检查点；后续分项结果不抹去原始�
 | 迁移/开发验收项 | 当前状态 | 仍需真实证据 |
 | --- | --- | --- |
 | 固定 Git 定义与既有 bootstrap | 历史唯一初始化及后续 `verified_existing` 通过，范围仅 source/runtime | 后续任务仍须原样记录 as-found 和严格检查 |
-| 已发布环境自动 Install/Start、Start 注入与文件继承 | **新云任务迁移观察进行中，尚未验收** | 在任何修复前观察 config/version、实际注入内容、三条路径和运行报告，区分自动行为与显式任务初始化；保留失败，不重初始化遮盖原状 |
-| 换电脑/AI 后继续指定工作 source | **迁移观察进行中；完整迁移验收未完成** | 新环境实际取到指定 commit/tree，完成所需运行时与本层检查、保存分支并回读；不依赖旧会话或未提交目录 |
+| 已发布环境自动 Install/Start、Start 注入与文件继承 | **仍未验证；显式 Start 一次通过** | 初始三路径 absent 与任务显式初始化不能证明自动注入或保存文件继承；仍需平台行为及原始 as-found 证据，不重初始化遮盖原状 |
+| 换电脑/AI 后继续指定工作 source | **冻结 cda 获取、9 依赖一致及 doctor/三个 plan-only 受限通过；完整迁移未验收** | 保留首次 clone exit128 与新 `-2` 路径 exact fetch 两个记录；新环境实际服务运行、完整门禁与迁移终点仍须独立证据 |
 | Linux 已接受组件 | 上表 190 三组件与 cda 隔离 AI/PG 已接受；本次文档不复跑 | 不等于 cda 完整云链、retained full Gate、native chain 或完整 CI |
 | 发布完整保留门禁 | **预算与执行范围待核对，尚未运行** | 冻结 source，核对完整保留节点/分区、平台前置、时限与可读资源/费用预算并取得当前授权；270 上限、55MiB/1day 及原始覆盖/失败/cleanup gate 不扩大 |
 | 当前候选真实 Windows/完整 CI | **未验收；有独立平台前提** | 精确冻结来源、真实 Windows/runtime 前置、完整节点覆盖、DPAPI/GUI/安装升级和原始 CI/清理回执；Linux 组件及历史 Windows 结果不继承 |
@@ -263,7 +266,8 @@ source closure 失败仍属各自检查点；后续分项结果不抹去原始�
 
 这套交接减少重新找定义和粘贴命令的工作，不承诺服务器、私密凭据、AI 上下文或整机秒迁移。
 本次收口只改本文件及已有 AI 启动准备 README，在独立文档准备分支保存。
-不移动总集成分支，不改业务、执行脚本、测试、锁、CI、AGENTS、生产 reference、凭据、
+文档分支回读后，仅在远端总集成仍精确 cda0fff0 时按当前授权普通非 force 快进到文档最终提交；
+远端已变就停止，验收始终绑定 190/cda，不追认新文档提交。不改业务、执行脚本、测试、锁、CI、AGENTS、生产 reference、凭据、
 环境发布、main、PR4 或 tags；不重建镜像或复跑已接受组件。恢复仍须既有 owner 页的
 真实私有输入、覆盖、独立 oracle 和实际终点，不因文档更新取得授权或验收。
 

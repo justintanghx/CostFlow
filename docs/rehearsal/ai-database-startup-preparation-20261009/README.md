@@ -49,13 +49,19 @@ The same Library file `libfile_a29ab91734448191bdc5411539e45d15`,
 `final-source-integration-cda0fff0/integration-receipt.json`, with all previous
 members byte-preserved. No ZIP, credential or private config is copied into Git.
 See the [current handoff and next-step boundaries](../../CLOUD_DEVELOPMENT_HANDOFF.md#当前已接受组件与冻结来源).
-New Recovery-task migration observation is in progress and remains unaccepted.
+The new Recovery task reached an independently reviewed limited terminal result.
 As found, its default cwd had no valid checkout, default Python was 3.12.14 and
-all three dedicated paths were absent. Unmodified explicit task initialization
-took 257.843s, followed by read-only acquisition of cda0fff0. Doctor and plan-only
-checks on a separate candidate checkout are still in progress. This does not
-prove automatic Install/Start injection, saved-file inheritance or complete
-migration acceptance; this documentation delivery does not wait for that task.
+all three dedicated paths were absent. Unmodified explicit Start passed once in
+257.843s. The independent clean detached cda0fff0 checkout's nine dependency
+files matched its runtime; candidate doctor plus three plan-only checks took
+1.461513s in total, all with exit 0. The first candidate clone with no refs kept
+its exit128 history; exact fetch succeeded in a new `-2` path. Those source
+acquisition records are not a failed Start initialization retry. Migration
+evidence Library ID: `libfile_a1c115afd7248191b481515b210949af`.
+This limited result does not prove automatic Install/Start injection, saved-file
+inheritance, actual service execution in that new environment or complete
+migration acceptance, and does not inherit the original environment's actual
+component qualification.
 Publishing/running the retained full gate requires a scope and budget check;
 real Windows, signing and recovery each have independent platform, owner and
 input/oracle prerequisites. This document update rebuilds no image and reruns
@@ -351,4 +357,8 @@ execution accepted at exact cda commit/tree above. Its subsequent actual review
 accepted only that isolated Linux component. The cached a163 image was not
 relabeled or used for cda. This documentation closeout only reconciles status
 and links, keeps all historical receipts and does not rebuild/retest or change
-production, workflow, trust or the total integration ref.
+production, workflow or trust. After remote document readback, the separately
+authorized ordinary fast-forward of the preparation integration ref is allowed
+only if its remote head is still exact cda0fff0; otherwise it must stop. Such a
+ref move does not qualify this new documentation commit or broaden the accepted
+190/cda component scope.
