@@ -1,0 +1,60 @@
+{
+  "schema": "costflow.wrapper_signer_offline_validation.v1",
+  "enabled": false,
+  "signing_allowed": false,
+  "key_handoff_approved": false,
+  "actions_dispatched": false,
+  "real_signing_performed": false,
+  "real_receipt_generated": false,
+  "installed_signing_modified": false,
+  "operational_candidate_preserved": "556c04b66895762975905e9d90f5737cf6294ba1",
+  "cli_fix_commit": "f265ca2218d93dac79b3895cfd88476e8c82b3e7",
+  "wrapper_base_commit": "53ef0a528a5ccf991dac96cb51dd1f6de98e4372",
+  "wrapper_base_tree": "a813a26c4084d00df81333d52f2cb8960249ac68",
+  "startup_mode": "verified_existing",
+  "junit": {
+    "final-consumer-tests.xml": {
+      "tests": 751,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "fixed-exe-scope-tests.xml": {
+      "tests": 42,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "native-owner-availability.xml": {
+      "tests": 53,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 53
+    },
+    "initial-consumer-tests.xml": {
+      "tests": 726,
+      "failures": 5,
+      "errors": 0,
+      "skipped": 0
+    }
+  },
+  "ruff": "passed",
+  "python_AST": "passed",
+  "diagnostic_manifest_pins": 29,
+  "diagnostic_YAML": "passed",
+  "native_owner_byte_identical": true,
+  "native_owner_sha256": "df8c56c8569b93f845860b8535fbd9d2a360f6ad1d14bd4c85f95803ea2fb989",
+  "pending": [
+    "fixed wrapper producer tag/commit/tree/workflow hash readback",
+    "explicit owner-reviewed immutable product source/version and three dependencies",
+    "real authenticated API snapshots and latest/complete history",
+    "PowerShell7 syntax and 53 retained native owner cases",
+    "Windows native signing and trust/version/cleanup readback",
+    "packaging/cloud-chain acceptance and activation authority"
+  ],
+  "initial_failure": "5 disabled diagnostic tests rejected the old shared-helper source pin; refreshed only that byte pin and its workflow manifest hash; initial JUnit preserved",
+  "initial_collection_error": "one invocation named nonexistent tests/test_cloud_native_inno_tool.py; zero tests ran; corrected to retained tests/test_native_inno_tool_qualification.py",
+  "initial_ruff": "22 new-test formatting/unused-import findings corrected before final verification",
+  "product_code_changed": false,
+  "full_product_native_postgres_gate": "outside explicitly offline scope; not run"
+}

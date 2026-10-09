@@ -1,0 +1,103 @@
+{
+  "schema": "costflow.wrapper_signer_sourcehash.v1",
+  "enabled": false,
+  "signing_allowed": false,
+  "key_handoff_approved": false,
+  "base_commit": "53ef0a528a5ccf991dac96cb51dd1f6de98e4372",
+  "base_tree": "a813a26c4084d00df81333d52f2cb8960249ac68",
+  "definition": "SHA256 of canonical UTF8 sorted rows JSON using sort_keys and compact separators; excludes this sourcehash and external patches/archive",
+  "files": [
+    {
+      "path": ".github/diagnostics/inno-tool-qualification.inputs.json",
+      "bytes": 5666,
+      "sha256": "cc0379c0b67e6fc86f21b5a70b33387745478d9d018aec732c07a8be56e0bb17"
+    },
+    {
+      "path": ".github/workflows/native-minimum-diagnostic.yml",
+      "bytes": 8597,
+      "sha256": "cb84abad55a4005988a4406e94558a4ff0c297d1c229934cb6649a5feb18f571"
+    },
+    {
+      "path": "docs/signing-owner-approval/wrapper-signer-implementation-20261009/README.md",
+      "bytes": 7099,
+      "sha256": "3d944f5700fb67df135901f0c62632fc4459664421552a49782f736d8567f569"
+    },
+    {
+      "path": "docs/signing-owner-approval/wrapper-signer-implementation-20261009/approval.disabled.template.json",
+      "bytes": 1425,
+      "sha256": "adee4a765289b88340cee18619a182002ae3f98d75c65206808be5edfc5f5303"
+    },
+    {
+      "path": "docs/signing-owner-approval/wrapper-signer-implementation-20261009/offline-validation.json",
+      "bytes": 2373,
+      "sha256": "c27145d4211eb53f8135222d335ee49ed4fb8e5b1c0282041ae17eaa504daf1c"
+    },
+    {
+      "path": "scripts/Invoke-PreparedSigning.ps1",
+      "bytes": 43546,
+      "sha256": "f4096c46619c6d80eecf567277d29579cb32e77bee4c2d1556b39dae8ee977fc"
+    },
+    {
+      "path": "scripts/cloud_wrapper_signing.py",
+      "bytes": 23367,
+      "sha256": "e87b927355e0eb28466a80e87fc4acae264ce249f894fe59031afe7a8a5bdf9b"
+    },
+    {
+      "path": "scripts/cloud_wrapper_signing_policy.disabled.json",
+      "bytes": 1081,
+      "sha256": "60f19d07f5cf8f072c0d5560ae0bd8a75ad3840c0889851cc72ea6fc53702b3f"
+    },
+    {
+      "path": "scripts/release_signing_preflight.py",
+      "bytes": 82209,
+      "sha256": "c6962fa13d16cf3a159925cec13a27232269e3815360423476797bc6d4f6afce"
+    },
+    {
+      "path": "tests/test_cloud_wrapper_signing.py",
+      "bytes": 19418,
+      "sha256": "7ec3efe5e49279352f7caa52cedb8ecbfdf5fcc8d3d6b1be9efe57926e3cf13d"
+    }
+  ],
+  "unchanged": [
+    {
+      "path": "scripts/cloud_signing_policy.json",
+      "bytes": 1750,
+      "sha256": "a6cb3d16e8b2d0aacc4640842d68ed35d58c29802b69df7f95c9cbee7018d84b",
+      "unchanged_from_556c04": true
+    },
+    {
+      "path": "scripts/cloud_signing_approval.json",
+      "bytes": 1752,
+      "sha256": "0ba17f84b1a714466a8df5542ee68019f32eaaf0da5be18e048fe95c7a02f37d",
+      "unchanged_from_556c04": true
+    },
+    {
+      "path": "scripts/cloud_wrapper_checkpoint.py",
+      "bytes": 37951,
+      "sha256": "d1425beb04e54929cf59d0a8863ab509a46c600317d5bc10d0e8e10eb0c12823",
+      "unchanged_from_556c04": true
+    },
+    {
+      "path": "scripts/Verify-CostFlowWrapperSignature.ps1",
+      "bytes": 8712,
+      "sha256": "130fd911c23d687b790b373cb341b8443c42c937ee6c97ff1b7ca489e8f9abdd",
+      "unchanged_from_556c04": true
+    },
+    {
+      "path": "docs/signing-owner-approval/fixed-producer-ci-rebind-20261009/disabled-v8-rebind.patch",
+      "bytes": 6123,
+      "sha256": "ef15a1ae92ef8072ed933340203c52575a243e873d48b9ee48081a6c5537ce9c",
+      "unchanged_from_556c04": true
+    },
+    {
+      "path": "docs/signing-owner-approval/fixed-producer-ci-rebind-20261009/policy.disabled.proposed.json",
+      "bytes": 2220,
+      "sha256": "50a8831a9cd7f67f8fc390109b30b51b81034d93aa2c7bedd7610610d44da5b1",
+      "unchanged_from_556c04": true
+    }
+  ],
+  "verified_signing_reference_text_files": 39,
+  "metadata_only_DER": 2,
+  "source_tree_evidence_class": "Git tree reconstructed from official tar full file bytes and executable bits; not a direct GitHub Git object API response",
+  "sourcehash": "d8c7b2d99bfe37b63f34eefa4a970f907a75f5541854491b0ce04b48abb9e14c"
+}

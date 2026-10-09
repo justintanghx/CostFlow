@@ -145,8 +145,8 @@
     },
     {
       "path": "scripts/release_signing_preflight.py",
-      "bytes": 82008,
-      "sha256": "f352e4f4f63dda613600e2e42083a03267c42c5a258543ca26cbe453f5762c31"
+      "bytes": 82209,
+      "sha256": "c6962fa13d16cf3a159925cec13a27232269e3815360423476797bc6d4f6afce"
     }
   ]
 }
