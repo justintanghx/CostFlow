@@ -277,6 +277,69 @@ def test_duplicate_json_keys_and_wrong_selected_hash_rejected(packet):
         assert report["terminal_status"] == "blocked"
 
 
+@pytest.mark.parametrize("bad_hash", [
+    "/private/synthetic/SYNTHETIC_PRIVATE_MARKER.json",
+    r"C:\Users\synthetic\SYNTHETIC_PRIVATE_MARKER\checkpoint.json",
+    "SYNTHETIC_PRIVATE_MARKER\n" + "a" * 64,
+    "A" * 64,
+    True,
+])
+def test_bad_public_hash_is_rejected_before_read_and_never_echoed(tmp_path, monkeypatch, bad_hash):
+    def forbidden(*args, **kwargs):
+        pytest.fail("Invalid public pins must be rejected before checkpoint reads")
+
+    monkeypatch.setattr(signing, "_json", forbidden)
+    report = audit.audit_windows_checkpoint(tmp_path / "absent.json", bad_hash, SOURCE, now=NOW)
+    assert report["source"] is None and report["checkpoint_sha256"] is None
+    assert report["missing_or_conflicting"] == ["checkpoint.sha256_format"]
+    assert report["terminal_status"] == "blocked" and not report["native_acceptance_qualified"]
+    assert "SYNTHETIC_PRIVATE_MARKER" not in json.dumps(report)
+
+
+@pytest.mark.parametrize("bad_source", [
+    {**SOURCE, "commit": "/private/SYNTHETIC_PRIVATE_MARKER"},
+    {**SOURCE, "tree": r"C:\SYNTHETIC_PRIVATE_MARKER"},
+    {**SOURCE, "release_version": "SYNTHETIC_PRIVATE_MARKER"},
+    {**SOURCE, "private": "SYNTHETIC_PRIVATE_MARKER"},
+    "SYNTHETIC_PRIVATE_MARKER",
+])
+def test_unvalidated_source_never_reaches_public_result(tmp_path, monkeypatch, bad_source):
+    monkeypatch.setattr(signing, "_json", lambda *args: pytest.fail("Unvalidated source read"))
+    report = audit.audit_windows_checkpoint(tmp_path / "absent.json", "f" * 64, bad_source, now=NOW)
+    assert report["source"] is None and report["checkpoint_sha256"] is None
+    assert report["terminal_status"] == "blocked"
+    assert report["missing_or_conflicting"] in (["source.identity"], ["source.fields"])
+    assert "SYNTHETIC_PRIVATE_MARKER" not in json.dumps(report)
+
+
+@pytest.mark.parametrize("bad_hash", [
+    "/private/synthetic/SYNTHETIC_PRIVATE_MARKER.json",
+    r"C:\Users\synthetic\SYNTHETIC_PRIVATE_MARKER\checkpoint.json",
+])
+def test_cli_bad_hash_stdout_contains_only_validated_pins_and_fixed_codes(tmp_path, monkeypatch, capsys, bad_hash):
+    from scripts import cloud_dev
+
+    monkeypatch.setattr(cloud_dev, "check_source", lambda **kwargs: None)
+    args = ["--checkpoint", str(tmp_path / "absent.json"), "--checkpoint-sha256", bad_hash,
+            "--source-commit", SOURCE["commit"], "--source-tree", SOURCE["tree"],
+            "--release-version", SOURCE["release_version"]]
+    assert audit._audit_checkpoint_cli(args) == 3
+    output = capsys.readouterr().out
+    assert bad_hash not in output and "SYNTHETIC_PRIVATE_MARKER" not in output
+    report = json.loads(output)
+    assert report["missing_or_conflicting"] == ["checkpoint.sha256_format"]
+    assert report["checkpoint_sha256"] is None and report["source"] is None
+    assert report["terminal_status"] == "blocked" and not report["ready"]
+
+
+def test_validated_source_projection_does_not_alias_the_caller(packet):
+    selected = copy.deepcopy(SOURCE)
+    report = run(packet, selected)
+    selected["commit"] = "SYNTHETIC_PRIVATE_MARKER"
+    assert report["source"] == SOURCE
+    assert "SYNTHETIC_PRIVATE_MARKER" not in json.dumps(report)
+
+
 def test_same_checkpoint_or_reused_observation_is_not_independent(packet):
     packet[1]["cases"]["rollback"]["checkpoint_id"] = packet[1]["cases"]["upgrade"]["checkpoint_id"]
     assert run(packet)["cases"]["rollback"]["terminal_status"] == "blocked"

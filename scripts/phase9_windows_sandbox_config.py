@@ -140,8 +140,8 @@ def audit_windows_checkpoint(
         return datetime.fromisoformat(value.replace("Z", "+00:00"))
 
     result = {
-        "schema": WINDOWS_CHECKPOINT_SCHEMA, "source": expected_source,
-        "checkpoint_sha256": expected_sha256, "contract_consistent": False,
+        "schema": WINDOWS_CHECKPOINT_SCHEMA, "source": None,
+        "checkpoint_sha256": None, "contract_consistent": False,
         "ready": False, "terminal_status": "blocked", "receipt_authenticated": False,
         "native_acceptance_qualified": False, "release_qualified": False,
         "execution_supported": False, "missing_or_conflicting": [],
@@ -154,6 +154,12 @@ def audit_windows_checkpoint(
     issues = result["missing_or_conflicting"]
     try:
         source(expected_source)
+        require(signing._hex(expected_sha256), "checkpoint.sha256_format")
+        # Publish only validated canonical pins, never the caller's raw values
+        # or mutable source object, including on a later rejection.
+        expected_source = {key: expected_source[key] for key in ("commit", "tree", "release_version")}
+        result["source"] = expected_source
+        result["checkpoint_sha256"] = expected_sha256
         require(now.tzinfo is not None, "time.utc_required")
         checkpoint = signing._json(path, expected_sha256)
         keys(checkpoint, {"schema", "source", "baseline_source", "artifacts", "cases"}, "checkpoint.fields")
