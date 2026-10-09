@@ -135,6 +135,97 @@ def arguments(**changes):
     return SimpleNamespace(**values)
 
 
+def test_ai_input_plan_and_public_cli_have_no_mutations(monkeypatch, capsys):
+    def forbidden(*args, **kwargs):
+        pytest.fail("AI input plan attempted a process or network operation")
+    monkeypatch.setattr(subprocess, "Popen", forbidden)
+    monkeypatch.setattr(subprocess, "run", forbidden)
+    monkeypatch.setattr(socket, "socket", forbidden)
+    report = component.plan(arguments(mode="ai-inputs"), ROOT)
+    assert [s["service"] for s in report["services"]] == ["ai_gateway"]
+    assert report["services"][0]["checks"] == ["active_pins", "pip_check", "import"]
+    assert report["postgres_input"]["reference"].endswith(
+        "@sha256:2c0d947901cfeaee8121e4f2f60fc55a4d1d6835708a21c9c70fec8eaf3f3dcb")
+    assert report["postgres_input"]["image_id"] == "sha256:f5d14bcd5e0c590ecdb08b07284fb9470d3b94df5ee55da61964c3e88068fd1d"
+    assert report["plan_network_calls"] == 0 and not report["database_started"] and not report["ai_lifespan_started"]
+    assert not any(report["qualification"].values())
+    monkeypatch.setattr(sys, "argv", ["cloud_dev.py", "verify-components", "--mode", "ai-inputs",
+        "--expected-commit", "a" * 40, "--expected-tree", "b" * 40])
+    assert cloud_dev.main() == 0
+    assert json.loads(capsys.readouterr().out) == report
+
+
+@pytest.mark.parametrize("field,value", [("digest", "sha256:" + "0" * 64),
+    ("local_image_id", "sha256:" + "0" * 64), ("observed_server_version_num", 160000)])
+def test_ai_input_plan_refuses_fixed_postgres_manifest_drift(monkeypatch, field, value):
+    from scripts import ai_database_validation as database
+
+    path = ROOT / database.MANIFEST
+    manifest = json.loads(path.read_bytes())
+    manifest["images"]["postgres"][field] = value
+    original = Path.read_bytes
+    monkeypatch.setattr(Path, "read_bytes", lambda p: json.dumps(manifest).encode() if p == path else original(p))
+    with pytest.raises(component.ComponentBlocked, match="postgres_reviewed_manifest_drift"):
+        component.plan(arguments(mode="ai-inputs"), ROOT)
+
+
+@pytest.mark.parametrize("switch", ["trust_existing_proxy_ca", "execute"])
+def test_ai_input_plan_retains_ca_and_fresh_output_requirements(switch):
+    with pytest.raises(component.ComponentBlocked, match=("ca_current_task_authorization_and_fingerprints_required"
+            if switch == "trust_existing_proxy_ca" else "execute_fresh_output_required")):
+        component.plan(arguments(mode="ai-inputs", **{switch: True}), ROOT)
+
+
+def test_ai_input_container_payload_emits_actual_limit_readback(monkeypatch, tmp_path, capsys):
+    expected = tmp_path / "expected.json"
+    expected.write_text(json.dumps({"pins": {"fixture": "1"}, "stock_ca_sha256": component.sha256(b"stock"),
+                                   "observe_runtime_limits": True}))
+    monkeypatch.setattr(component.importlib.metadata, "distributions",
+        lambda: [SimpleNamespace(metadata={"Name": "fixture"}, version="1")])
+    original_bytes, original_text = Path.read_bytes, Path.read_text
+    monkeypatch.setattr(Path, "read_bytes", lambda p: b"stock" if str(p) == "/etc/ssl/certs/ca-certificates.crt" else original_bytes(p))
+    values = {"memory.max": "402653184", "memory.swap.max": "0", "cpu.max": "20000 100000"}
+    monkeypatch.setattr(Path, "read_text", lambda p: values[p.name] if p.parent == Path("/sys/fs/cgroup") else original_text(p))
+    monkeypatch.setattr(Path, "glob", lambda *args: [])
+    monkeypatch.setattr(component, "import_component_app", lambda service, root: None)
+    component.container_check("ai_gateway", expected)
+    row = json.loads(capsys.readouterr().out)
+    from scripts import ai_database_validation as database
+
+    assert database.check_runtime_limits(row["runtime_limits"], postgres=False)["cpu_quota_us"] == 20000
+
+
+@pytest.mark.parametrize("exit_code,stderr,absent,missing", [
+    (1, "Error response from daemon: No such image: exact", True, True),
+    (1, "Error: No such image: exact", True, True),
+    (1, "Error: No such object: exact", True, True),
+    (1, "Error response from daemon: No such image: other", True, False),
+    (1, "permission denied", True, False),
+    (2, "Error: No such image: exact", True, False),
+    (1, "Error: No such image: exact", False, False),
+])
+def test_ai_input_missing_image_requires_exact_classification(monkeypatch, tmp_path, exit_code, stderr, absent, missing):
+    from scripts import phase7s_pytest_lanes
+
+    def captured(argv, repo, **kwargs):
+        assert kwargs["capture_limit"] == 2 * 1024**2
+        assert kwargs["deadline"] <= component.time.monotonic() + 30
+        if argv[-3:] == ["image", "inspect", "exact"]:
+            return subprocess.CompletedProcess(argv, exit_code, "[]\n", stderr)
+        pytest.fail("unexpected Docker operation")
+    monkeypatch.setattr(phase7s_pytest_lanes, "_run_progress_captured", captured)
+    run = component.ComponentRun(ROOT, tmp_path, component.time.monotonic() + 180)
+    try:
+        run.prepare({})
+        if missing:
+            assert run.inspect("image", "exact", absent=absent) is None
+        else:
+            with pytest.raises(component.ComponentBlocked, match="docker_command_failed"):
+                run.inspect("image", "exact", absent=absent)
+    finally:
+        assert run.cleanup(discover_builds=False)["complete"] is True
+
+
 @pytest.fixture
 def ca(tmp_path):
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
@@ -179,6 +270,35 @@ def test_default_plan_has_no_process_socket_or_trust_expansion(monkeypatch):
 def test_plan_rejects_ambiguous_source_or_authority(field, value, code):
     with pytest.raises(component.ComponentBlocked, match=code):
         component.plan(arguments(**{field: value}), ROOT)
+
+
+def test_ai_input_reuses_approved_single_ca_recipe_without_new_trust(ca):
+    ca.mode = "ai-inputs"
+    report = component.plan(ca, ROOT)
+    approved = component.approved_ca(ca, ROOT)
+    recipe = component.derived_recipe(ROOT, "ai_gateway", "f" * 32, approved)
+    assert report["ca"]["additional_ca_count"] == 1 and len(report["services"]) == 1
+    assert b'--isolated install --cert "$cf_bundle"' in recipe and b"https://pypi.org/simple" in recipe
+    assert b"trap 'rm -f" in recipe and b"--require-hashes" in recipe
+    assert b"update-ca-certificates" not in recipe and b"--trusted-host" not in recipe
+
+
+@pytest.mark.parametrize("state,uncertain", [("finished", False), ("timed_out", True), ("capture_limit", True)])
+def test_ai_input_managed_build_uncertainty_preserves_cleanup_gate(monkeypatch, tmp_path, state, uncertain):
+    from scripts import phase7s_pytest_lanes
+
+    def captured(argv, repo, **kwargs):
+        assert kwargs["capture_limit"] == 2 * 1024**2 and kwargs["env"]["DOCKER_BUILDKIT"] == "0"
+        result = subprocess.CompletedProcess(argv, 1, "", "controlled failure")
+        result.execution = {"state": state}
+        return result
+    monkeypatch.setattr(phase7s_pytest_lanes, "_run_progress_captured", captured)
+    run = component.ComponentRun(ROOT, tmp_path, component.time.monotonic() + 1200)
+    run.prepare({})
+    assert run.command(["docker", "build", "--quiet", "controlled"], timeout=180).returncode == 1
+    cleanup = run.cleanup(discover_builds=False)
+    assert run.build_completion_unverified is uncertain and cleanup["complete"] is not uncertain
+    assert not run.private.exists()
 
 
 def test_ca_is_one_bound_external_public_root_and_note_is_not_saved(ca):
@@ -352,9 +472,16 @@ def test_runtime_readback_rejects_proxy_or_writable_extra_mount():
         component.check_runtime_isolation(info, info["Image"], 192, 0.1, [("/fixture/expected.json", "/opt/expected.json")])
 
 
-@pytest.mark.parametrize("failure", ["none", "runtime", "cleanup", "source_changed"])
-def test_mocked_execute_stops_on_failure_and_never_promotes_cleanup_or_source_failure(monkeypatch, tmp_path, failure):
+@pytest.mark.parametrize("mode,cached_pg,failure", [
+    (mode, cached, failure) for mode, cached in
+    (("three-components", False), ("ai-inputs", False), ("ai-inputs", True))
+    for failure in ("none", "runtime", "cleanup", "source_changed")
+] + [("ai-inputs", False, failure) for failure in
+     ("pull_failure", "pull_cancelled", "pg_identity", "effective_limits", "alias_collision", "image_binding")]
+  + [("ai-inputs", True, "cached_architecture")])
+def test_mocked_execute_stops_on_failure_and_never_promotes_cleanup_or_source_failure(monkeypatch, tmp_path, failure, mode, cached_pg):
     """Wire real checks/receipts through a daemon substitute; no Docker calls."""
+    from scripts import ai_database_validation as database
     from scripts import service_build_inputs
 
     source_checks, commands = [], []
@@ -370,6 +497,8 @@ def test_mocked_execute_stops_on_failure_and_never_promotes_cleanup_or_source_fa
     monkeypatch.setattr(os, "access", lambda *a: True)
     monkeypatch.setattr(component.shutil, "which", lambda *a, **k: "/fixture/docker")
     monkeypatch.setattr(component.shutil, "disk_usage", lambda _: SimpleNamespace(free=16 * 1024**3))
+    monkeypatch.setattr(database, "cpu_diagnostics", lambda info: {"capacity": "unknown", "admission_gate": False,
+        "visible_controls": [{"cpu.max": "10000 100000", "cpuset.cpus.effective": "0"}]})
     class DaemonSubstitute:
         def __init__(self, root, output, deadline):
             self.private = tmp_path / "mock-private"
@@ -378,6 +507,7 @@ def test_mocked_execute_stops_on_failure_and_never_promotes_cleanup_or_source_fa
             self.owner = SimpleNamespace(containers=[])
             self.run_id, self.diagnostics = "f" * 32, []
             self.labels, self.names, self.image_ids = {}, {}, {}
+            self.pg_cached = cached_pg
         def prepare(self, proxies):
             assert proxies == {}
         def context(self, service, paths):
@@ -394,7 +524,21 @@ def test_mocked_execute_stops_on_failure_and_never_promotes_cleanup_or_source_fa
             return path
         def docker(self, *argv, seconds=30):
             commands.append(argv)
-            assert not any("postgres" in str(arg) for arg in argv)
+            if mode == "three-components":
+                assert not any("postgres" in str(arg) for arg in argv)
+            if argv[:2] == ("image", "ls"):
+                return database.PG_ID if self.pg_cached or failure == "alias_collision" else ""
+            if argv[0] == "pull":
+                assert argv == ("pull", "--quiet", "--platform", "linux/amd64", database.PG_REF)
+                assert seconds == 180
+                assert self.pulls == [{"reference": database.PG_REF, "image_id": database.PG_ID, "completed": False}]
+                assert json.loads((tmp_path / "receipt/components.json").read_bytes())["pulls"] == self.pulls
+                if failure == "pull_failure":
+                    raise component.ComponentBlocked("controlled_pull_failure")
+                if failure == "pull_cancelled":
+                    raise KeyboardInterrupt
+                self.pg_cached = True
+                return database.PG_ID
             if argv[0] == "info":
                 return json.dumps({"OSType": "linux", "Architecture": "amd64", "MemoryLimit": True,
                     "CpuCfsQuota": True, "DockerRootDir": "/fixture/docker-root"})
@@ -406,6 +550,8 @@ def test_mocked_execute_stops_on_failure_and_never_promotes_cleanup_or_source_fa
                 bindings = {key.lower().replace("_", "-"): next(v.partition("=")[2] for v in argv
                     if v.startswith("COSTFLOW_SOURCE_" + key + "=")) for key in ("COMMIT", "TREE", "ARCHIVE_SHA256")}
                 self.labels[service] = {component.SOURCE_LABEL + k: v for k, v in bindings.items()}
+                if failure == "image_binding":
+                    self.labels[service][component.SOURCE_LABEL + "commit"] = "190bb42ba0cfc4a46ab95ca20197cbb31746f349"
                 self.labels[service].update({component.COMPONENT_LABEL + k: label(component.COMPONENT_LABEL + k)
                     for k in ("original-dockerfile-sha256", "additional-ca-count", "ca-pem-sha256", "ca-der-sha256")})
                 self.labels[service][component.COMPONENT_LABEL + "derived-recipe-sha256"] = hashlib.sha256(recipe).hexdigest()
@@ -419,7 +565,13 @@ def test_mocked_execute_stops_on_failure_and_never_promotes_cleanup_or_source_fa
             if argv[0] == "start":
                 return json.dumps("e" * 64)
             pytest.fail("unexpected daemon operation")
-        def inspect(self, kind, identity):
+        def inspect(self, kind, identity, absent=False):
+            if kind == "image" and identity == database.PG_REF:
+                if not self.pg_cached:
+                    assert absent is True
+                    return None
+                return {"Id": database.PG_ID if failure != "pg_identity" else "sha256:" + "0" * 64,
+                        "Os": "linux", "Architecture": "arm64" if failure == "cached_architecture" else "amd64"}
             if kind == "image" and identity.startswith("python@"):
                 base = service_build_inputs.verified_inputs(ROOT / ("business_api" if "bf44" in identity else "admin_service"))
                 return {"Id": base["image_id"], "Os": "linux", "Architecture": "amd64"}
@@ -442,6 +594,9 @@ def test_mocked_execute_stops_on_failure_and_never_promotes_cleanup_or_source_fa
             name = self.names[argv[-1]]
             service = next(s for s in component.SERVICES if s in name)
             record = {"service": service, "uvicorn_health_shutdown": {"fixture": True}}
+            if mode == "ai-inputs":
+                record["runtime_limits"] = "402653184\n0\n" + (
+                    "max 100000" if failure == "effective_limits" else "20000 100000")
             return subprocess.CompletedProcess(argv, 1 if failure == "runtime" else 0, json.dumps(record), "")
         def cleanup(self):
             # Delete only files created by this controlled substitute.
@@ -452,19 +607,34 @@ def test_mocked_execute_stops_on_failure_and_never_promotes_cleanup_or_source_fa
             return {"complete": failure != "cleanup", "errors": ["controlled cleanup failure"] if failure == "cleanup" else []}
     monkeypatch.setattr(component, "ComponentRun", DaemonSubstitute)
     monkeypatch.setattr(component, "uvicorn_shutdown_verdict", lambda record: record == {"fixture": True})
-    args = arguments(execute=True, output=tmp_path / "receipt")
+    args = arguments(execute=True, output=tmp_path / "receipt", mode=mode)
     report = component.execute(args, ROOT, component.plan(args, ROOT))
     assert report["status"] == ("passed" if failure == "none" else "failed")
     saved = json.loads((args.output / "components.json").read_bytes())
     assert saved == report and len(source_checks) == 2
     assert not (tmp_path / "mock-private").exists()
     assert {sig: signal.getsignal(sig) for sig in original_signal_handlers} == original_signal_handlers
-    if failure == "runtime":
+    selected = list(component.SERVICES) if mode == "three-components" else ["ai_gateway"]
+    if failure in {"runtime", "effective_limits"}:
         assert report["completed_services"] == []
         assert report["services"][0]["runtime_diagnostics"][0]["uvicorn_health_shutdown"] == {"fixture": True}
         assert sum(argv[0] == "build" for argv in commands) == 1
+    elif failure in {"pull_failure", "pull_cancelled", "pg_identity"}:
+        assert report["completed_services"] == [] and not any(argv[0] == "build" for argv in commands)
+        assert not report["cleanup"]["complete"] and "daemon_pull_completion_unverified" in report["cleanup"]["errors"]
+    elif failure in {"alias_collision", "cached_architecture", "image_binding"}:
+        assert report["completed_services"] == [] and report["cleanup"]["complete"]
+        if failure != "image_binding":
+            assert not any(argv[0] in {"pull", "build"} for argv in commands)
     else:
-        assert report["completed_services"] == list(component.SERVICES)
+        assert report["completed_services"] == selected
+    if mode == "ai-inputs" and failure not in {"pull_failure", "pull_cancelled", "pg_identity", "alias_collision", "cached_architecture"}:
+        assert report["postgres_input"]["verified"] is True
+        assert sum(argv[0] == "build" for argv in commands) == 1
+        assert all("business_api" not in str(argv) and "admin_service" not in str(argv) for argv in commands)
+        assert report["capacity"]["cpu"]["admission_gate"] is False
+        if failure == "none":
+            assert report["services"][0]["runtime_limits"]["cpu_quota_us"] == 20000
 
 
 FIXTURE_APP = '''

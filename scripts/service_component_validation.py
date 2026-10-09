@@ -113,15 +113,16 @@ def plan(args, root):
     require(not args.execute or args.output is not None, "execute_fresh_output_required")
     ca = approved_ca(args, root)
     proxies = build_proxy_config(args.build_proxy_config, root)
+    inputs_only = getattr(args, "mode", "three-components") == "ai-inputs"
     services = []
-    for service in SERVICES:
+    for service in (("ai_gateway",) if inputs_only else SERVICES):
         identity = service_build_inputs.verified_inputs(root / service)
         closure = verify_service_build_locks.verify_service(root, service)
         services.append({"service": service, "base": identity, "closure": closure["targets"],
                          "dockerfile_sha256": sha256((root / service / "Dockerfile").read_bytes()),
                          "checks": ["active_pins", "pip_check", "import"]
                          + (["health", "uvicorn_cli_shutdown"] if service != "ai_gateway" else [])})
-    return {"schema": "costflow.service_components.v1", "status": "planned",
+    report = {"schema": "costflow.service_components.v1", "status": "planned",
             "source": {"commit": args.expected_commit, "tree": args.expected_tree, "verified": False},
             "services": services, "execution": "explicit_execute_required", "plan_network_calls": 0,
             "runtime_network": "none", "runtime_client_config": "empty",
@@ -133,6 +134,18 @@ def plan(args, root):
                        "command_capture_bytes_per_stream": CAPTURE_BYTES,
                        "server_capture_bytes": SERVER_CAPTURE_BYTES, "container_pids": 64},
             "qualification": {"native_chain": False, "windows": False, "release": False}}
+    if inputs_only:
+        from scripts import ai_database_validation
+
+        pg = json.loads((root / ai_database_validation.MANIFEST).read_bytes())["images"]["postgres"]
+        require(pg["repository"] + "@" + pg["digest"] == ai_database_validation.PG_REF
+                and pg["local_image_id"] == ai_database_validation.PG_ID
+                and pg["observed_server_version_num"] == 150008, "postgres_reviewed_manifest_drift")
+        report.update(mode="ai-inputs", postgres_input={"reference": ai_database_validation.PG_REF,
+            "image_id": ai_database_validation.PG_ID, "platform": "linux/amd64",
+            "policy": "exact_cached_identity_or_one_bounded_official_pull; no_alias_or_fallback",
+            "pull_seconds": 180}, database_started=False, ai_lifespan_started=False)
+    return report
 
 
 def derived_recipe(root, service, run_id, ca):
@@ -362,6 +375,10 @@ def container_check(service, expected_file, *, application_root=Path("/app")):
             and not list(Path("/tmp").glob("costflow-build-ca.*")), "temporary_ca_persisted")
     import_component_app(service, application_root)
     result = {"service": service, "active_pins": len(expected["pins"]), "import": "passed"}
+    if expected.get("observe_runtime_limits"):
+        require(service == "ai_gateway", "runtime_limits_ai_input_only")
+        result["runtime_limits"] = "\n".join((Path("/sys/fs/cgroup") / name).read_text().strip()
+            for name in ("memory.max", "memory.swap.max", "cpu.max"))
     if service != "ai_gateway":
         record = check_uvicorn_health_shutdown([sys.executable, "-m", "uvicorn",
             service + ".app:app" if service == "business_api" else "app:app",
@@ -453,13 +470,21 @@ class ComponentRun:
             result.stdout = archive_file.read_bytes()
         return result
 
-    def docker(self, *argv, seconds=30):
+    def docker(self, *argv, seconds=30, absent=False):
         result = self.command(["docker", *argv], timeout=seconds)
+        if absent and argv[:2] == ("image", "inspect") and result.returncode == 1:
+            expected = {"Error: No such image: " + argv[-1], "Error: No such object: " + argv[-1],
+                        "Error response from daemon: No such image: " + argv[-1]}
+            if result.stderr.strip() in expected:
+                return None
         require(result.returncode == 0, "docker_command_failed")
         return result.stdout
 
-    def inspect(self, kind, identity):
-        rows = json.loads(self.docker(kind, "inspect", identity))
+    def inspect(self, kind, identity, absent=False):
+        raw = self.docker(kind, "inspect", identity, absent=absent)
+        if raw is None:
+            return None
+        rows = json.loads(raw)
         require(isinstance(rows, list) and len(rows) == 1 and isinstance(rows[0], dict), "docker_inspection")
         return rows[0]
 
@@ -527,6 +552,24 @@ def execute(args, root, report):
         (output / "components.json").write_text(json.dumps(report, indent=2) + "\n")
         info = json.loads(run.docker("info", "--format", "{{json .}}"))
         report["capacity"] = check_docker_capacity(info)
+        inputs_only = report.get("mode") == "ai-inputs"
+        if inputs_only:
+            from scripts import ai_database_validation, ten_service_cloud_ci
+
+            report["execution"] = "linux_ai_input_preparation"
+            report["capacity"]["cpu"] = ai_database_validation.cpu_diagnostics(info)
+            run.baseline_images = set(run.docker("image", "ls", "--all", "--quiet", "--no-trunc").split())
+            require(len(run.baseline_images) <= 256 and all(re.fullmatch(r"sha256:[0-9a-f]{64}", i)
+                    for i in run.baseline_images), "baseline_image_inventory_bound")
+            run.pulls = report["pulls"] = []
+            run.journal = lambda: (output / "components.json").write_text(json.dumps(report, indent=2) + "\n")
+            pg = report["postgres_input"]
+            ten_service_cloud_ci.Acquisition.pull(run, pg["reference"], pg["image_id"])
+            observed = run.inspect("image", pg["reference"])
+            require(observed["Id"] == pg["image_id"] and observed["Os"] == "linux"
+                    and observed["Architecture"] == "amd64", "postgres_acquired_image_identity")
+            report["postgres_input"]["verified"] = True
+            run.journal()
         for item in report["services"]:
             service, base = item["service"], item["base"]
             item.update(status="running", stage="base_and_build", started_monotonic=time.monotonic())
@@ -570,8 +613,10 @@ def execute(args, root, report):
                 and labels.get(COMPONENT_LABEL + "ca-pem-sha256") == (ca["pem_sha256"] if ca else "none")
                 and labels.get(COMPONENT_LABEL + "ca-der-sha256") == (ca["der_sha256"] if ca else "none"), "built_image_binding")
             pins = active_service_pins(root, service)
-            expected = run.file(run.private / (service + "-expected.json"),
-                json.dumps({"pins": pins, "stock_ca_sha256": base_ca}).encode())
+            expected_data = {"pins": pins, "stock_ca_sha256": base_ca}
+            if inputs_only:
+                expected_data["observe_runtime_limits"] = True
+            expected = run.file(run.private / (service + "-expected.json"), json.dumps(expected_data).encode())
             expected.chmod(0o644)
             payload = run.file(run.private / (service + "-validator.py"), Path(__file__).read_bytes())
             payload.chmod(0o644)
@@ -600,6 +645,9 @@ def execute(args, root, report):
             require(result.returncode == 0 and not state["Running"] and state["ExitCode"] == 0
                     and not state["OOMKilled"] and len(rows) == 1 and rows[0]["service"] == service,
                     "container_check_failed")
+            if inputs_only:
+                item["runtime_limits"] = ai_database_validation.check_runtime_limits(
+                    rows[0].get("runtime_limits", ""), postgres=False)
             if service != "ai_gateway":
                 require(uvicorn_shutdown_verdict(rows[0]["uvicorn_health_shutdown"]), "uvicorn_shutdown_terminal_failed")
             item.update(image_id=image["Id"], archive_sha256=archive_hash, derived_recipe_sha256=recipe_hash,
@@ -614,6 +662,9 @@ def execute(args, root, report):
         try:
             with real_auth_stack.deferred_signals():
                 report["cleanup"] = run.cleanup() if run else {"complete": True, "errors": []}
+                if report.get("mode") == "ai-inputs" and run and any(not p["completed"] for p in getattr(run, "pulls", [])):
+                    report["cleanup"]["errors"].append("daemon_pull_completion_unverified")
+                    report["cleanup"]["complete"] = False
                 report["command_diagnostics"] = run.diagnostics if run else []
                 report["images_retained_local_cache"] = True
                 if not report["cleanup"]["complete"]:

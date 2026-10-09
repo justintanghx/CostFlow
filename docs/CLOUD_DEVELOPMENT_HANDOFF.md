@@ -3,6 +3,21 @@
 <a id="current-cloud-entry-20261009"></a>
 <a id="当前启动入口与独立验收边界"></a>
 
+## AI 与固定 PG 镜像输入准备：2026-10-09
+
+独立准备选项 `cloud_dev.py verify-components --mode ai-inputs` 默认 plan-only，
+只计划 AI Gateway 构建/无网络依赖检查与固定官方 PostgreSQL 15.8 digest 获取。
+执行必须另获本轮授权，绑定独审后的精确 commit/tree，先 plan，再对同一参数加
+`--execute --output <新外部目录>`；需要时沿用已批准的单 CA 指纹/说明和既有无认证
+`--build-proxy-config`。该选项复用 ComponentRun、derived_recipe 与既有精确 pull：
+缺失仅拉取固定官方 digest 一次（180 秒），精确 ID/platform 回读；禁止 alias/fallback。
+仅构建 AI，不构建 Business/Admin，不启动 PG 或 AI lifespan；保留来源/archive/recipe、
+锁/HTTPS、资源及 cleanup 门禁，未确认拉取完成仍失败。CPU 可见诊断不代表保底容量，
+AI 容器实际 memory/swap/CPU 限制必须回读一致。旧三组件默认及 native 门禁不变。
+准备报告中的 AI image ID 可交给同一源码的 `--mode ai-database --ai-image-id <ID>`。
+单 CA/代理参数只用于输入构建；数据库选项不得携带这些参数。输入准备通过不等于
+AI 临时数据库、Windows、原生或完整云链验收；本轮尚未执行实际 pull/build/run。
+
 ## AI 临时数据库选项准备：2026-10-09
 
 在 `190bb42ba0cfc4a46ab95ca20197cbb31746f349` / tree
