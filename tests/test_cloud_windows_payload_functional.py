@@ -14,6 +14,7 @@ import yaml
 
 from scripts import cloud_release_assets as acquisition
 from scripts import cloud_shipping_observation as dispatch
+from scripts import cloud_signing_trust as trust
 from scripts import cloud_velopack_fixture as packer
 from scripts import cloud_windows_acceptance as qa
 from scripts import cloud_windows_historical_diagnostic as historical
@@ -25,7 +26,7 @@ def synthetic_intake(tmp_path, monkeypatch):
     """Tiny fake owner/transport records; none of these bytes is executable."""
     actual = qa.payload_qa_binding(Path(qa.__file__).with_name("cloud_windows_payload_qa_binding.json"),
                                    qa.PAYLOAD_QA_BINDING_SHA256)
-    def build(change=None):
+    def build(change=None, *, current=False):
         binding = copy.deepcopy(actual)
         blobs = {"CostFlow.exe": b"synthetic signed main", "_internal/module.dat": b"synthetic unchanged data",
                  "_internal/_baked_version.txt": b"2.4.7-rc.1"}
@@ -36,17 +37,69 @@ def synthetic_intake(tmp_path, monkeypatch):
         if change == "other_signed_target":
             unsigned[1]["sha256"] = "2" * 64
         source = binding["source"]
+        if current:
+            source.update(commit="a" * 40, tree="b" * 40, release_version="2.4.8-rc.1")
+            binding["unsigned_build_request"]["source_commit"] = source["commit"]
+            blobs["_internal/_baked_version.txt"] = source["release_version"].encode()
+            rows[-1].update(bytes=len(blobs["_internal/_baked_version.txt"]),
+                            sha256=hashlib.sha256(blobs["_internal/_baked_version.txt"]).hexdigest())
+            unsigned[-1] = copy.deepcopy(rows[-1])
         documents = {name: {"schema": row[2]} if row[2] else {} for name, row in qa.PAYLOAD_QA_RECEIPTS.items()}
         def encode(value):
-            return json.dumps(value, sort_keys=True).encode()
+            return json.dumps(value, sort_keys=True, **({"separators": (",", ":"), "ensure_ascii": False} if current else {})).encode()
         def sha(name):
             return hashlib.sha256(encode(documents[name])).hexdigest()
         for name in ("readback.json", "unsigned-manifest.json", "normalized-input.json", "result.json", "request-policy.json"):
             documents[name]["source"] = source
+        if current:
+            documents["normalized-input.json"]["source"] = {key: source[key] for key in ("commit", "tree")}
         for name in ("unsigned-manifest.json", "normalized-input.json"):
             documents[name].update(files=unsigned, sign_targets=["CostFlow.exe"])
         binding["unsigned_build_request"]["inventory_sha256"] = qa.payload_canonical_sha256(unsigned)
         documents["request.json"] = binding["unsigned_build_request"]
+        if current:
+            # Exact public schema fixtures; no executable, certificate or private key bytes.
+            false = {key: False for key in ("product_acceptance_qualified", "release_qualified", "signing_qualified",
+                "timestamp_qualified", "cleanup_qualified", "promotion_allowed", "key_operations_performed",
+                "input_application_executed", "trust_store_changed")}
+            policy = json.loads(Path(qa.__file__).with_name("cloud_signing_policy.json").read_text())
+            policy["source"] = source
+            documents["request-policy.json"] = policy
+            metadata = [{"path": "source.zip", "bytes": 1, "sha256": "a" * 64}]
+            documents["normalized-input.json"]["transport_metadata"] = metadata
+            documents["unsigned-manifest.json"].update(scope="fixed-artifact-request-v1",
+                recipe_sha256=policy["recipe_sha256"], producer={"run_id": int(binding["unsigned_build_request"]["build_run_id"]),
+                    "workflow_commit": "c" * 40, "workflow_path": ".github/workflows/cloud-unsigned-generic.yml", "branch": "synthetic-v6"},
+                artifact={"id": int(binding["unsigned_build_request"]["artifact_id"]), "name": "synthetic-never-live",
+                    "bytes": 1, "sha256": binding["unsigned_build_request"]["artifact_sha256"]},
+                source_archive={"bytes": 1, "sha256": "a" * 64}, original_evidence=[], qualification=false,
+                request=binding["unsigned_build_request"])
+            implementation = {"commit": binding["signing_commit"], "tree": binding["signing_tree"]}
+            template = {"schema": documents["approval.json"]["schema"], "repository": binding["repository"],
+                "source": source, "policy_sha256": "a" * 64, "custody": {"approved": True},
+                "signing": {"approved": True, "trust": {"mode": trust.INTERNAL_MODE, "root_sha256": trust.ROOT_SHA256,
+                    "repository": binding["repository"], "runner": "windows-2025", "location": "CurrentUser", "store": "Root",
+                    "max_jobs": 1, "max_attempts": 1, "remove_only_new_exact_context": True, **trust.INTERNAL_VERIFICATION,
+                    "native_rehearsal_sha256": "b" * 64}}, "confirmation": {"approved": True},
+                "qualification": false, "promotion_allowed": False, "limits": {
+                    "job_minutes": 12, "max_weighted_minutes": 24, "max_jobs": 1, "max_attempts": 1,
+                    "transport_bytes": 249561088, "upload_bytes": 251658240, "retention_days": 1,
+                    "max_incremental_usd": 0, "application_execution_allowed": False,
+                    "installer_execution_allowed": False, "machine_trust_allowed": False}}
+            documents["authority.json"].update(enabled=True, policy_sha256="a" * 64, workflow_sha=binding["signing_commit"],
+                implementation=implementation, native_rehearsal_authorization_sha256="b" * 64, approval_template=template,
+                execution_scope={"mode": "acceptance-only", "artifacts": [binding["unsigned_build_request"]["artifact_id"]],
+                    "accepted_receipt_sha256": "", "accepted_implementation": {"commit": "", "tree": ""}},
+                authorization_batch=binding["authorization_batch"])
+            documents["context.json"] = {"repository": binding["repository"], "event": "workflow_dispatch",
+                "actor": "justintanghx", "triggering_actor": "justintanghx", "attempt": 1,
+                "workflow_sha": binding["signing_commit"], "approved_workflow_sha": binding["signing_commit"],
+                "ref": "refs/tags/" + binding["signing_tag"], "implementation": implementation}
+            documents["private-diagnostic.json"].update(primary_failure=None, cleanup_errors=[], cleanup_errors_truncated=False)
+            documents["synthetic-profile.json"].update(passed=True, platform="Windows", powershell="7.5.0", dotnet="8.0.0",
+                rows={}, public_leaf={}, test_trust_scope="process-local-CustomRootTrust", windows_synthetic_qualified=True,
+                **{key: False for key in ("production_chain_policy_changed", "real_private_values_used", "os_store_mutated",
+                    "system_trust_qualified", "real_key_qualified", "actual_pfx_iterations_known", "actual_pfx_provider_attributes_known", "automatic_retry")})
         unsigned_sha = sha("unsigned-manifest.json")
         documents["approval.json"].update(internal_manifest_sha256=unsigned_sha,
                                           payload_inventory_sha256=binding["unsigned_build_request"]["inventory_sha256"])
@@ -60,8 +113,78 @@ def synthetic_intake(tmp_path, monkeypatch):
             approval_sha256=sha("approval.json"), succeeded=True, release_qualified=False, promotion_allowed=False)
         documents["root-result.json"].update(passed=True, cleanup_confirmed=True)
         documents["supervisor.json"]["cleanup_qualified"] = True
+        if current:
+            approval = documents["approval.json"]
+            approval.update(template, enabled=True, implementation=implementation, source=source, policy_sha256=sha("request-policy.json"),
+                internal_manifest_sha256=unsigned_sha, payload_inventory_sha256=binding["unsigned_build_request"]["inventory_sha256"],
+                fixed_request={"inputs": binding["unsigned_build_request"], "fingerprint": sha("request.json"),
+                    "signing_run_id": str(binding["run_id"]), "authority_sha256": sha("authority.json"),
+                    "authorization_batch": binding["authorization_batch"], "native_rehearsal_authorization_sha256": "b" * 64})
+            documents["readback.json"]["signatures"][0].update(sha256=rows[0]["sha256"], code_signing_eku=True,
+                authenticode="Valid", native_trust=True, signtool_exit_code=0,
+                internal_verification={"mode": "internal-disposable-test-v1", **trust.INTERNAL_VERIFICATION,
+                    **{key: True for key in ("publisher_chain_valid", "leaf_identity_valid", "code_signing_eku_valid",
+                        "certificate_constraints_valid", "current_validity_valid", "cms_signature_valid", "pe_content_digest_valid",
+                        "rfc3161_sha256_imprint_valid", "timestamp_signature_valid", "timestamp_eku_valid", "timestamp_chain_valid",
+                        "timestamp_time_binding_valid", "timestamp_authority_revocation_qualified")},
+                    "authenticode": "Valid", "signtool_exit_code": 0, "public_smartscreen_reputation_qualified": False})
+            documents["readback.json"]["signatures"][0]["timestamp"].update(protocol="RFC3161", digest="sha256", utc="2026-10-09T00:00:00Z")
+            documents["root-result.json"].update(approval_sha256=sha("approval.json"), root_sha256=trust.ROOT_SHA256,
+                scope="CurrentUser/Root", mode="Sign", preexisting=True, created=False, mutation_known=True,
+                introduced_absent=True, baseline_preserved=True, store_closed=True,
+                native_codes={"add": None, "add_error": None, "delete": False, "delete_error": None}, core_exit_code=0,
+                abrupt_termination_proved=False, release_qualified=False, promotion_allowed=False)
+            documents["supervisor.json"].update(observer_ready=True, observer_stopped=True, wrapper_exit_code=0,
+                observer_exit_code=0, release_qualified=False, importer_stopped=True, actual_importer_exit_code=0,
+                consent_sent=False, confirmation_count=0, importer={"timed_out": False, "exit_code": 0,
+                    "stage": "close store returned", "native_tid": 1, "child_pid": 2, "importer_started_ticks": 3,
+                    "owned_cleanup": False, "reported_context": {}, "elapsed_ms": 1, "stage_updates": 1,
+                    "kill_issued": False, "termination_confirmed": True, "stage_seconds": 60, "total_seconds": 540})
+            documents["result.json"].update(stage="complete", approval_sha256=sha("approval.json"),
+                attempts=[{"path": "CostFlow.exe", "endpoint": policy["timestamp"]["servers"][0], "exit_code": 0}],
+                cleanup={**{key: True for key in ("certificate_absent", "key_container_absent", "mutation_outcome_known", "key_creation_confirmed",
+                    "certificate_creation_confirmed", "ownership_identity_verified", "key_handle_delete_succeeded", "certificate_context_delete_succeeded",
+                    "provider_release_succeeded", "key_finalized", "buffer_clear_attempted", "secret_references_released")},
+                    "script_private_blob_file_created": False, "abrupt_termination_proved": False},
+                native_codes={**{key: "0x00000000" for key in ("ProviderOpen", "Create", "NativeCreate", "LoadPrivateBlob", "ExportPolicy", "Finalize",
+                    "KeyDelete", "ProviderFree", "CertificateAddError", "CertificateDeleteError")}, "KeyFree": None, "CertificateAdd": True,
+                    "CertificateDelete": True, "ExceptionOperations": []})
         if change == "promotion":
             documents["result.json"]["promotion_allowed"] = True
+        if current and change == "wrong_source":
+            documents["result.json"]["source"] = {**source, "commit": "c" * 40}
+        if current and change == "normalized_extra_source":
+            documents["normalized-input.json"]["source"] = source
+        if current and change == "signature":
+            documents["readback.json"]["signatures"][0]["signer"] = {**packer.signing.SIGNER, "thumbprint": "F" * 40}
+        if current and change == "timestamp":
+            documents["readback.json"]["signatures"][0]["timestamp"]["verified"] = False
+        if current and change == "rotated_timestamp":
+            documents["readback.json"]["signatures"][0]["timestamp"]["authority_certificate_sha256"] = "f" * 64
+        if current and change == "controller_receipt_source":
+            documents["context.json"]["implementation"] = {"commit": "0" * 40, "tree": "0" * 40}
+        if current and change == "run_receipt_replay":
+            documents["approval.json"]["fixed_request"]["signing_run_id"] = "900003"
+        if current and change == "key_cleanup":
+            documents["result.json"]["cleanup"]["key_container_absent"] = False
+        if current and change == "root_cleanup":
+            documents["root-result.json"]["baseline_preserved"] = False
+        if current and change == "observer_timeout":
+            documents["supervisor.json"]["importer"]["timed_out"] = True
+        if current and change == "internal_signature":
+            documents["readback.json"]["signatures"][0]["internal_verification"]["pe_content_digest_valid"] = False
+        if current and change == "schema_extra":
+            documents["unsigned-manifest.json"]["unknown"] = "synthetic-sensitive-never-returned"
+        if current:
+            documents["result.json"]["readback_sha256"] = sha("readback.json")
+            binding["unsigned_build_request"]["manifest_sha256"] = sha("normalized-input.json")
+            # Request changes propagate through unsigned/approval cross-hashes.
+            documents["approval.json"]["internal_manifest_sha256"] = sha("unsigned-manifest.json")
+            documents["approval.json"]["fixed_request"]["fingerprint"] = sha("request.json")
+            documents["readback.json"]["unsigned_manifest_sha256"] = sha("unsigned-manifest.json")
+            documents["result.json"].update(unsigned_manifest_sha256=sha("unsigned-manifest.json"),
+                approval_sha256=sha("approval.json"), readback_sha256=sha("readback.json"))
+            documents["root-result.json"]["approval_sha256"] = sha("approval.json")
         raw_documents = {name: encode(value) for name, value in documents.items()}
         if change == "duplicate_json":
             raw_documents["private-diagnostic.json"] = b'{"schema":"costflow.signing_private_diagnostic.v1","duplicate":1,"duplicate":2}'
@@ -74,12 +197,16 @@ def synthetic_intake(tmp_path, monkeypatch):
             payload_files_canonical_sha256=qa.payload_canonical_sha256(rows), signed_executable=rows[0],
             success_receipts_canonical_sha256=qa.payload_canonical_sha256(receipts),
             success_receipts_total_bytes=sum(row["bytes"] for row in receipts))
+        if current:
+            binding.update(native_result_raw_sha256=index["result.json"][1], readback_raw_sha256=index["readback.json"][1])
         inner = io.BytesIO()
         with zipfile.ZipFile(inner, "w") as archive:
             for name, raw in raw_documents.items():
                 archive.writestr(("receipts/success/" if change == "receipt_path" else "") + name, raw)
             for name, raw in blobs.items():
                 archive.writestr("payload/" + name, raw)
+            if change == "extra_member":
+                archive.writestr("payload/unaccepted.bin", b"synthetic extra")
         binding["transport"].update(inner_archive_bytes=len(inner.getvalue()),
                                      inner_archive_sha256=hashlib.sha256(inner.getvalue()).hexdigest())
         archive_path = tmp_path / "synthetic-outer.zip"
@@ -87,12 +214,23 @@ def synthetic_intake(tmp_path, monkeypatch):
             archive.writestr("costflow-fixed-result.zip", inner.getvalue())
         binding["artifact"].update(archive_bytes=archive_path.stat().st_size, verified_download_sha256=qa.digest(archive_path),
                                   expiry_utc=(datetime.now(UTC) + timedelta(days=1)).isoformat())
+        if current:
+            now = datetime.now(UTC)
+            binding["artifact"].update(creation_utc=now.isoformat(), expiry_utc=(now + timedelta(hours=23)).isoformat())
         baselines = []
         for asset_id, name in ((598034903, "synthetic-old.exe"), (598034912, "synthetic-old.nupkg")):
             path = tmp_path / name
             path.write_bytes(b"synthetic old asset never executed")
             monkeypatch.setitem(acquisition.KNOWN_ASSETS, asset_id, {"bytes": path.stat().st_size, "sha256": qa.digest(path)})
             baselines.append(path)
+        if current:
+            envelope = {"schema": qa.CURRENT_PAYLOAD_SCHEMA, "enabled": False,
+                "controller_source": {"commit": "d" * 40, "tree": "e" * 40}, "binding": binding,
+                "receipts": {name: {"bytes": row[0], "sha256": row[1], "schema": row[2]}
+                             for name, row in index.items()}}
+            path = tmp_path / "synthetic-current-input.json"
+            path.write_bytes(encode(envelope))
+            return path, archive_path, baselines
         return binding, archive_path, baselines
     return build
 
@@ -137,6 +275,103 @@ def test_transport_drift_and_expiry_block_before_extract(synthetic_intake, tmp_p
     with pytest.raises(RuntimeError):
         qa.prepare_payload_context(binding, archive, tmp_path / "intake", *baseline, started=qa.time.monotonic())
     assert not (tmp_path / "intake").exists()
+
+
+def load_synthetic_current(path):
+    return qa.current_source_payload_input(path, qa.digest(path),
+        {"commit": "d" * 40, "tree": "e" * 40},
+        {"commit": "a" * 40, "tree": "b" * 40, "release_version": "2.4.8-rc.1"})
+
+
+@pytest.mark.parametrize("change", [None, "rotated_timestamp", "wrong_source", "normalized_extra_source",
+                                   "signature", "timestamp", "extra_member", "receipt_path", "promotion",
+                                   "controller_receipt_source", "run_receipt_replay", "key_cleanup", "root_cleanup",
+                                   "observer_timeout", "internal_signature", "schema_extra"])
+def test_current_source_intake_keeps_exact_receipts_and_application_source(synthetic_intake, tmp_path, change):
+    path, archive, baseline = synthetic_intake(change, current=True)
+    current = load_synthetic_current(path)
+    output = tmp_path / "current-intake"
+    if change not in {None, "rotated_timestamp"}:
+        with pytest.raises((RuntimeError, ValueError)):
+            qa.prepare_payload_context(current["input"]["binding"], archive, output, *baseline,
+                                       started=qa.time.monotonic(), current_input=current)
+        assert not output.exists()
+        return
+    context = qa.prepare_payload_context(current["input"]["binding"], archive, output, *baseline,
+                                         started=qa.time.monotonic(), current_input=current)
+    assert context["version"] == "2.4.8-rc.1"
+    assert context["bindings"]["owner_binding_sha256"] == qa.digest(path)
+    assert packer.signing.inventory_rows(context["payload"]) == context["inventory"]
+    assert current["input"]["controller_source"] != context["binding"]["source"]
+
+
+@pytest.mark.parametrize("drift", ["expected_commit", "expected_tree", "expected_version", "controller",
+                                   "hash", "missing", "expired", "replay_result", "receipt_missing", "enabled"])
+def test_current_source_owner_input_requires_independent_pins_and_complete_fresh_receipts(synthetic_intake, drift):
+    path, _, _ = synthetic_intake(current=True)
+    raw = json.loads(path.read_bytes())
+    expected = {"commit": "a" * 40, "tree": "b" * 40, "release_version": "2.4.8-rc.1"}
+    controller = {"commit": "d" * 40, "tree": "e" * 40}
+    if drift.startswith("expected_"):
+        expected[{"expected_commit": "commit", "expected_tree": "tree", "expected_version": "release_version"}[drift]] = "HEAD"
+    elif drift == "controller":
+        controller["commit"] = "a" * 40
+    elif drift == "expired":
+        raw["binding"]["artifact"]["expiry_utc"] = "2020-01-01T00:00:00Z"
+    elif drift == "replay_result":
+        raw["receipts"]["result.json"]["sha256"] = "0" * 64
+    elif drift == "receipt_missing":
+        raw["receipts"].pop("context.json")
+    elif drift == "enabled":
+        raw["enabled"] = True
+    path.write_text(json.dumps(raw))
+    sha = "0" * 64 if drift == "hash" else qa.digest(path)
+    if drift == "missing":
+        path = path.with_name("missing.json")
+    with pytest.raises((RuntimeError, ValueError, OSError)):
+        qa.current_source_payload_input(path, sha, controller, expected)
+
+
+@pytest.mark.parametrize("entry", ["windows", "assets"])
+def test_current_plan_never_reads_credentials_network_or_claims_ready(synthetic_intake, monkeypatch, capsys, entry):
+    path, _, _ = synthetic_intake(current=True)
+    monkeypatch.setattr(qa.cloud_dev, "check_python", lambda: None)
+    monkeypatch.setattr(qa.cloud_dev, "check_locks", lambda: None)
+    sources = []
+    monkeypatch.setattr(qa.cloud_dev, "check_source", lambda *args: sources.append(args))
+    monkeypatch.setattr(acquisition, "HttpTransport", lambda: pytest.fail("Plan has no network"))
+    monkeypatch.setenv("GH_TOKEN", "synthetic-sensitive-never-read")
+    arguments = ["--source-commit", "d" * 40,
+        "--source-tree", "e" * 40, "--expected-application-commit", "a" * 40,
+        "--expected-application-tree", "b" * 40, "--expected-application-version", "2.4.8-rc.1"]
+    if entry == "windows":
+        monkeypatch.setattr(qa.sys, "argv", ["cloud_windows_acceptance", "--profile", "current-source",
+            "--freeze", str(path), "--freeze-sha256", qa.digest(path), *arguments])
+        assert qa.main() == 0
+    else:
+        assert acquisition.main(["--current-source", "--manifest", str(path),
+                                 "--manifest-sha256", qa.digest(path), *arguments]) == 0
+    output = capsys.readouterr()
+    result = json.loads(output.out)
+    assert result["execution_ready"] is result["network_executed"] is result["wrapper_signed"] is False
+    assert sources == ([("d" * 40, "e" * 40)] if entry == "windows" else [("d" * 40, "e" * 40, "1")])
+    assert "synthetic-sensitive" not in output.out + output.err
+
+
+def test_pack_manifest_lists_wrappers_separately_without_product_signing_claim():
+    def row(name):
+        return {"path": name, "bytes": 1, "sha256": "a" * 64}
+    packed = {"packages": [row(name) for name in ("CostFlow-win-Setup.exe", "CostFlow-2.4.8-rc.1-full.nupkg", "releases.win.json")],
+        "generated_setup_signing_qualified": False, "readback": {
+            "fixture_files": [row("CostFlow_ExecutionStub.exe")], "generated_stub_sha256": "a" * 64,
+            "generated_stub_signing_qualified": False}}
+    context = {"binding": {"source": {"commit": "b" * 40, "tree": "c" * 40}}, "bindings": {}, "version": "2.4.8-rc.1"}
+    manifest = qa.payload_pack_manifest(context, packed, {"commit": "d" * 40, "tree": "e" * 40})
+    assert set(manifest["assets"]) == {"setup", "full", "feed", "stub"}
+    assert all(manifest[key] is False for key in ("wrapper_signed", "release_qualified", "native_trust_qualified", "consumer_qualified"))
+    packed["generated_setup_signing_qualified"] = True
+    with pytest.raises(RuntimeError):
+        qa.payload_pack_manifest(context, packed, {})
 
 
 @pytest.mark.parametrize("name", ["../entry", "Entry", "unapproved/entry", "entry:stream"])

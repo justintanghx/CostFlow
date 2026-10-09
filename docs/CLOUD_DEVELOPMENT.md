@@ -810,6 +810,45 @@ task's `55abd62...` baseline and is expired at this checkpoint. Its
 Keep that binding, historical packets and results byte-for-byte; this audit
 does not renew them, reconstruct software, or authorize another run.
 
+The optional `cloud_windows_acceptance.py --profile current-source` and
+`cloud_release_assets.py --current-source` reuse the existing payload QA path;
+neither changes a workflow or enables a run. They require explicit controller
+`--source-commit/--source-tree`, separate `--expected-application-commit`,
+`--expected-application-tree`, `--expected-application-version`, and an independent
+SHA-256 for the accepted input (`--freeze-sha256` or `--manifest-sha256`). The
+controller checkout is checked against its own pins; it never supplies the
+application identity from HEAD. Plans make no network or credential reads and
+always report `execution_ready=false`.
+
+The input envelope has schema `costflow.current_source_payload_qa_input.v1`,
+`enabled=false`, `controller_source={commit,tree}`, an actual accepted immutable
+signing `binding`, and `receipts` containing the same thirteen root JSON names,
+each with `bytes`, `sha256`, and its exact schema (null for request/context).
+Its run/artifact IDs, signing commit/tree/tag, both ZIP hashes and receipt hashes
+must come from independently authenticated accepted output. Missing or expired
+software cannot be recovered from this metadata. Receipt source checks retain
+the full five-field application source, except normalized-input's exact
+`{commit,tree}` schema. A verified timestamp binds its actual authority SHA-256,
+rather than requiring the historical V6 timestamp leaf. New producer output
+still needs acceptance by the fixed signing controller; this adapter does not
+relax that controller's producer pins.
+
+An authorized future Windows execution packs the complete verified directory
+with `cloud_velopack_fixture.pack_verified_payload`, records Setup/full/feed/stub
+identities in `reports/package-manifest.json`, and preserves the existing native
+signature, isolation, deadline and updater-window guards. Setup and stub remain
+explicitly unsigned. Release, native trust and consumer qualification remain
+false. Offline fixtures demonstrate adapter behavior only; this preparation has
+no current signed payload, Windows execution or installation acceptance.
+The reference ZIP download and one consumer retry returned `download failed`.
+Supported Library text reads then reconstructed the complete 710990-byte JSON
+(SHA-256 `68b42a2c7aaf5257b0b830bce76b01fc1381a59c19f72d698ef607ddcfe9c780`)
+and verified all 39 UTF-8 source files by bytes, SHA-256 and Git blob SHA-1.
+The two DER certificates remain metadata-only. Receipt schema checks use the
+verified V7 runtime/authority/context contracts, including original producer
+request, per-run approval, native key cleanup and public Root cleanup; they do
+not replace authentication of the actual future run/artifact/receipt bytes.
+
 Operational blockers remain exact isolated gateway/auth/PG/worker ownership,
 initialized normal synthetic business-schema/auth/session/API/worker readiness,
 Windows-local loopback transport, existing TLS trust/key custody, no-charge
