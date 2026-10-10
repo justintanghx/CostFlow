@@ -211,7 +211,10 @@ class FakeTransport:
                     matches.append({**matches[0], "id": 900, "conclusion": "cancelled", "status": "completed"})
                 body = {"total_count": len(matches), "workflow_runs": matches}
             else:
-                body = {"total_count": 1, "workflow_runs": [run(f, "producer", request["build_run_id"])]}
+                runs = [run(f, "producer", request["build_run_id"])]
+                if f["changes"].get("newer_producer"):
+                    runs.append({**runs[0], "id": int(request["build_run_id"]) + 1})
+                body = {"total_count": len(runs), "workflow_runs": runs}
         elif route.endswith("/jobs"):
             jobs = [{"id": i + 1, "run_id": 903, "name": name, "status": "completed", "conclusion": "success"} for i, name in enumerate(sorted(owner.legacy.JOBS))]
             if f["changes"].get("missing_job"):
@@ -514,6 +517,144 @@ def test_original_deadline_exhaustion_rejects_before_token_and_output(chain, tmp
         intake.consume_signed_package(owner.ROOT / owner.POLICY, chain["descriptor"]["sha256"], chain["stage_run"], 904,
             "a" * 64, tmp_path / "never-created", deadline=time.monotonic() - 1)
     assert rejected.value.code == "WRAPPER_DEADLINE" and not (tmp_path / "never-created").exists()
+
+
+@pytest.mark.parametrize("phase", ["outer", "verified"])
+def test_each_intake_extraction_uses_the_original_deadline(chain, tmp_path, monkeypatch, phase):
+    f = complete_chain(chain, tmp_path, monkeypatch)
+    clock = [time.monotonic()]
+    deadline = clock[0] + 120
+    monkeypatch.setattr(time, "monotonic", lambda: clock[0])
+    original = owner.unzip
+    calls = []
+    def extract(path, destination, cap, *, deadline=None):
+        calls.append(destination.name)
+        assert deadline == clock[0] + 120
+        if destination.name == phase:
+            clock[0] = deadline + 1
+        return original(path, destination, cap, deadline=deadline)
+    monkeypatch.setattr(owner, "unzip", extract)
+    destination = tmp_path / "expired-extraction"
+    with pytest.raises(gate.PreparationError) as rejected:
+        intake.consume_signed_package(owner.ROOT / owner.POLICY, f["descriptor"]["sha256"], f["stage_run"], 904,
+            hashlib.sha256(f["package_bytes"]).hexdigest(), destination, deadline=deadline)
+    assert rejected.value.code == "WRAPPER_DEADLINE"
+    assert calls == (["outer"] if phase == "outer" else ["outer", "verified"])
+    assert not (destination / phase).exists() and not (destination / "intake-readback.json").exists()
+
+
+def test_extraction_checks_deadline_after_each_bounded_read(tmp_path, monkeypatch):
+    path = tmp_path / "archive.zip"
+    path.write_bytes(zipped({"payload.bin": b"x" * (2 * 1024 * 1024)}))
+    clock, reads = [0], []
+    monkeypatch.setattr(time, "monotonic", lambda: clock[0])
+    original = zipfile.ZipExtFile.read
+    def read(stream, size=-1):
+        reads.append(size)
+        block = original(stream, size)
+        clock[0] = 11
+        return block
+    monkeypatch.setattr(zipfile.ZipExtFile, "read", read)
+    output = tmp_path / "partial"
+    with pytest.raises(gate.PreparationError) as rejected:
+        owner.unzip(path, output, 3 * 1024 * 1024, deadline=10)
+    assert rejected.value.code == "WRAPPER_DEADLINE" and reads == [1024 * 1024]
+    assert (output / "payload.bin").stat().st_size == 0
+
+
+@pytest.mark.parametrize("change", ["oversized", "compressed_bomb", "duplicate_receipt", "duplicate_outer", "unknown_member"])
+def test_embedded_root_metadata_rejected_before_receipt_decompression(chain, tmp_path, monkeypatch, change):
+    f = complete_chain(chain, tmp_path, monkeypatch)
+    with zipfile.ZipFile(io.BytesIO(f["package_bytes"])) as outer:
+        with zipfile.ZipFile(io.BytesIO(outer.read("costflow-derived-package.zip"))) as archive:
+            blobs = {name: archive.read(name) for name in archive.namelist()}
+    with zipfile.ZipFile(io.BytesIO(blobs["input/root-artifact.zip"])) as outer:
+        with zipfile.ZipFile(io.BytesIO(outer.read("costflow-fixed-result.zip"))) as archive:
+            original = {name: archive.read(name) for name in archive.namelist()}
+    if change in {"oversized", "compressed_bomb"}:
+        original["readback.json"] = b" " * (gate.MAX_JSON + 1)
+    elif change == "unknown_member":
+        original["unapproved.json"] = b"{}"
+    stream = io.BytesIO()
+    compression = zipfile.ZIP_DEFLATED if change == "compressed_bomb" else zipfile.ZIP_STORED
+    with zipfile.ZipFile(stream, "w", compression=compression) as archive:
+        for name, raw in sorted(original.items()):
+            archive.writestr(name, raw)
+        if change == "duplicate_receipt":
+            with pytest.warns(UserWarning, match="Duplicate name"):
+                archive.writestr("readback.json", original["readback.json"])
+    inner = stream.getvalue()
+    if change == "compressed_bomb":
+        assert len(inner) < gate.MAX_JSON // 10
+    blobs["input/root-artifact.zip"] = zipped({"costflow-fixed-result.zip": inner})
+    if change == "duplicate_outer":
+        stream = io.BytesIO(blobs["input/root-artifact.zip"])
+        with zipfile.ZipFile(stream, "a") as archive, pytest.warns(UserWarning, match="Duplicate name"):
+            archive.writestr("costflow-fixed-result.zip", inner)
+        blobs["input/root-artifact.zip"] = stream.getvalue()
+    acquired = json.loads(blobs["evidence/acquisition.json"])
+    acquired["root_archive"] = {"bytes": len(blobs["input/root-artifact.zip"]),
+        "sha256": hashlib.sha256(blobs["input/root-artifact.zip"]).hexdigest()}
+    blobs["evidence/acquisition.json"] = encoded(acquired)
+    manifest = json.loads(blobs.pop("package-manifest.json"))
+    manifest["files"] = rows(blobs)
+    blobs["package-manifest.json"] = encoded(manifest)
+    package = tmp_path / "altered.zip"
+    package.write_bytes(zipped(blobs))
+    directory = tmp_path / "verified-altered"
+    owner.unzip(package, directory, f["value"]["limits"]["expanded_bytes"], deadline=f["deadline"])
+    real_open, real_read = zipfile.ZipFile.open, zipfile.ZipFile.read
+    def guarded_open(archive, name, *args, **kwargs):
+        filename = name.filename if isinstance(name, zipfile.ZipInfo) else name
+        if filename in owner.RECEIPTS:
+            pytest.fail("invalid metadata must reject before opening any embedded receipt")
+        return real_open(archive, name, *args, **kwargs)
+    monkeypatch.setattr(zipfile.ZipFile, "open", guarded_open)
+    def guarded_read(archive, name, *args, **kwargs):
+        filename = name.filename if isinstance(name, zipfile.ZipInfo) else name
+        if filename in owner.RECEIPTS or filename == "costflow-fixed-result.zip":
+            pytest.fail("root verification must use bounded reads")
+        return real_read(archive, name, *args, **kwargs)
+    monkeypatch.setattr(zipfile.ZipFile, "read", guarded_read)
+    with pytest.raises((gate.PreparationError, RuntimeError)) as rejected:
+        owner.verify_package(f["value"], directory, f["deadline"])
+    if change in {"oversized", "compressed_bomb"}:
+        assert rejected.value.code == "DERIVED_ROOT_RECEIPT_CAP"
+    elif change == "unknown_member":
+        assert rejected.value.code == "DERIVED_ROOT_SCOPE"
+    else:
+        assert "overlapping immutable ZIP member" in str(rejected.value)
+
+
+def test_bounded_member_read_rejects_stream_size_drift_and_expiry(monkeypatch):
+    class Archive:
+        def open(self, entry):
+            return io.BytesIO(b"abcde")
+    with pytest.raises(gate.PreparationError) as rejected:
+        owner.read_zip_member(Archive(), SimpleNamespace(file_size=3), 3, time.monotonic() + 10)
+    assert rejected.value.code == "DERIVED_ZIP_MEMBER_CAP"
+    monkeypatch.setattr(time, "monotonic", lambda: 11)
+    with pytest.raises(gate.PreparationError) as rejected:
+        owner.read_zip_member(Archive(), SimpleNamespace(file_size=3), 3, 10)
+    assert rejected.value.code == "WRAPPER_DEADLINE"
+
+
+def test_latest_producer_is_rechecked_after_second_full_verification(chain, tmp_path, monkeypatch):
+    f = complete_chain(chain, tmp_path, monkeypatch)
+    original, calls = owner.verify_package, []
+    def verify(value, directory, deadline):
+        result = original(value, directory, deadline)
+        calls.append(directory)
+        if len(calls) == 2:
+            f["changes"]["newer_producer"] = True
+        return result
+    monkeypatch.setattr(owner, "verify_package", verify)
+    destination = tmp_path / "new-producer-at-barrier"
+    with pytest.raises(gate.PreparationError) as rejected:
+        intake.consume_signed_package(owner.ROOT / owner.POLICY, f["descriptor"]["sha256"], f["stage_run"], 904,
+            hashlib.sha256(f["package_bytes"]).hexdigest(), destination, deadline=time.monotonic() + 120)
+    assert rejected.value.code == "DERIVED_LATEST_PRODUCER" and len(calls) == 2
+    assert not (destination / "intake-readback.json").exists()
 
 
 @pytest.mark.parametrize("field,value", [("timed_out", True), ("cancelled", True), ("worker_stopped", False),

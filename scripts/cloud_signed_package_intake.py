@@ -39,10 +39,10 @@ def consume_signed_package(policy_path, policy_sha256, owner_run_id, artifact_id
     destination.mkdir()
     archive = destination / "github-artifact.zip"
     api.download(value["stage"], artifact, archive)
-    owner.require(owner.unzip(archive, destination / "outer", value["limits"]["package_artifact_bytes"])
+    owner.require(owner.unzip(archive, destination / "outer", value["limits"]["package_artifact_bytes"], deadline=deadline)
         == {"costflow-derived-package.zip"}, "PACKAGE_OUTER_SCOPE")
     package = destination / "outer/costflow-derived-package.zip"
-    owner.unzip(package, destination / "verified", value["limits"]["expanded_bytes"])
+    owner.unzip(package, destination / "verified", value["limits"]["expanded_bytes"], deadline=deadline)
     directory = destination / "verified"
     result = owner.verify_package(value, directory, deadline)
     ids = result["manifest"]["root"]
@@ -60,6 +60,10 @@ def consume_signed_package(policy_path, policy_sha256, owner_run_id, artifact_id
     owner.require(owner.verify_package(value, directory, deadline)["manifest"] == result["manifest"], "INTAKE_DRIFT")
     owner.authenticate_root(api, ids["root_run_id"], ids["root_artifact_id"], ids["root_artifact_sha256"],
         owner_run_id, completed=True)
+    final_producer = owner.authenticate_producer(api, ids["request"])
+    owner.require(all(final_producer[key] == producer[key] for key in ("id", "name", "size_in_bytes", "digest")),
+        "FINAL_AUTHENTICATED_PRODUCER")
+    wrapper.budget(deadline)
     readback = {"schema": "costflow.signed_package_intake.v1", "source": value["source"],
         "owner_run_id": str(owner_run_id), "artifact_id": artifact_id, "artifact": wrapper.identity(archive),
         "package": wrapper.identity(package), "manifest": wrapper.identity(directory / "package-manifest.json"),

@@ -307,6 +307,8 @@ def unzip(path, destination, cap, *, deadline=None):
     require(not destination.exists() and not destination.is_symlink(), "EXTRACTION_REPLAY")
     require(destination.is_absolute() and ".." not in destination.parts
         and not any(p.is_symlink() or p.is_junction() for p in destination.parents), "EXTRACTION_ROOT")
+    if deadline is not None:
+        wrapper.budget(deadline)
     with zipfile.ZipFile(path) as archive:
         expected = {entry.filename for entry in archive.infolist() if not entry.is_dir()}
         entries = _payload_zip_members(archive, expected, cap)
@@ -316,21 +318,44 @@ def unzip(path, destination, cap, *, deadline=None):
             target_path = destination.joinpath(*name.split("/"))
             target_path.parent.mkdir(parents=True, exist_ok=True)
             with archive.open(entry) as incoming, target_path.open("xb") as outgoing:
-                while block := incoming.read(1024 * 1024):
+                while True:
                     if deadline is not None:
                         wrapper.budget(deadline)
+                    block = incoming.read(1024 * 1024)
+                    if deadline is not None:
+                        wrapper.budget(deadline)
+                    if not block:
+                        break
                     outgoing.write(block)
     return expected
 
 
-def read_root(value, outer, destination):
+def read_zip_member(archive, entry, cap, deadline):
+    """Only validated metadata enters this bounded, shared-deadline read."""
+    require(0 < entry.file_size <= cap, "ZIP_MEMBER_CAP")
+    wrapper.budget(deadline)
+    result = io.BytesIO()
+    with archive.open(entry) as incoming:
+        while True:
+            wrapper.budget(deadline)
+            block = incoming.read(min(1024 * 1024, cap - result.tell() + 1))
+            wrapper.budget(deadline)
+            if not block:
+                break
+            require(result.tell() + len(block) <= cap, "ZIP_MEMBER_CAP")
+            result.write(block)
+    require(result.tell() == entry.file_size, "ZIP_MEMBER_SIZE")
+    return result.getvalue()
+
+
+def read_root(value, outer, destination, *, deadline=None):
     """Original fixed-runtime two-ZIP EXE receipts, checked without schema projection."""
     from scripts import cloud_windows_acceptance as qa
 
-    require(unzip(outer, destination, value["limits"]["root_artifact_bytes"])
+    require(unzip(outer, destination, value["limits"]["root_artifact_bytes"], deadline=deadline)
             == {"costflow-fixed-result.zip"}, "ROOT_OUTER_SCOPE")
     inner = destination / "costflow-fixed-result.zip"
-    members = unzip(inner, destination / "inner", value["limits"]["expanded_bytes"])
+    members = unzip(inner, destination / "inner", value["limits"]["expanded_bytes"], deadline=deadline)
     root = destination / "inner"
     require(RECEIPTS <= members and all(name in RECEIPTS or name.startswith("payload/") for name in members), "ROOT_SCOPE")
     receipts, index = {}, {}
@@ -390,14 +415,14 @@ def acquire_root(value, run_id, artifact_id, digest, stage_run, destination, dea
     require(not destination.exists() and not destination.is_symlink(), "OUTPUT_EXISTS")
     destination.mkdir()
     api.download(value["root_signing"], artifact, destination / "root-artifact.zip")
-    root = read_root(value, destination / "root-artifact.zip", destination / "root")
+    root = read_root(value, destination / "root-artifact.zip", destination / "root", deadline=deadline)
     require(root["run_id"] == str(run_id), "ROOT_RUN_SUBSTITUTION")
     require(artifact["name"] == f"costflow-fixed-signed-{root['request']['artifact_id']}-{run_id}", "ROOT_ARTIFACT_NAME")
     unsigned_artifact = authenticate_producer(api, root["request"])
     api.download(value["producer"], unsigned_artifact, destination / "producer-artifact.zip")
-    require(unzip(destination / "producer-artifact.zip", destination / "producer", value["limits"]["unsigned_artifact_bytes"])
+    require(unzip(destination / "producer-artifact.zip", destination / "producer", value["limits"]["unsigned_artifact_bytes"], deadline=deadline)
         == {"unsigned-product.zip"}, "PRODUCER_OUTER_SCOPE")
-    unzip(destination / "producer/unsigned-product.zip", destination / "producer/inner", value["limits"]["expanded_bytes"])
+    unzip(destination / "producer/unsigned-product.zip", destination / "producer/inner", value["limits"]["expanded_bytes"], deadline=deadline)
     source = destination / "producer/inner/source.zip"
     wrapper.identity(source)
     require(wrapper.identity(source) == gate._json(Path(root["directory"]) / "unsigned-manifest.json",
@@ -985,20 +1010,22 @@ def verify_package(value, directory, deadline):
     verify_source(value, directory / "source.zip")
     # Reopen the authenticated original root receipts in memory. Never use a
     # caller/owner-rewritten schema, policy or synthetic producer record.
-    with zipfile.ZipFile(directory / "input/root-artifact.zip") as outer:
-        require(outer.namelist() == ["costflow-fixed-result.zip"], "ROOT_SCOPE")
-        require(outer.getinfo("costflow-fixed-result.zip").file_size <= value["limits"]["root_artifact_bytes"], "ROOT_CAP")
-        inner = outer.read("costflow-fixed-result.zip")
     from scripts.cloud_windows_acceptance import _payload_zip_members, current_payload_receipts
+    with zipfile.ZipFile(directory / "input/root-artifact.zip") as outer:
+        members = _payload_zip_members(outer, {"costflow-fixed-result.zip"}, value["limits"]["root_artifact_bytes"])
+        inner = read_zip_member(outer, members["costflow-fixed-result.zip"], value["limits"]["root_artifact_bytes"], deadline)
     with zipfile.ZipFile(io.BytesIO(inner)) as archive:
+        expected = {entry.filename for entry in archive.infolist() if not entry.is_dir()}
+        members = _payload_zip_members(archive, expected, value["limits"]["expanded_bytes"])
+        require(RECEIPTS <= set(members) and all(name in RECEIPTS or name.startswith("payload/") for name in members), "ROOT_SCOPE")
+        require(all(0 < members[name].file_size <= gate.MAX_JSON for name in RECEIPTS), "ROOT_RECEIPT_CAP")
         receipts, index = {}, {}
         for name in RECEIPTS:
-            raw = archive.read(name)
-            require(0 < len(raw) <= gate.MAX_JSON, "ROOT_RECEIPT_CAP")
+            raw = read_zip_member(archive, members[name], gate.MAX_JSON, deadline)
             receipts[name] = json.loads(raw, object_pairs_hook=gate._unique_object, parse_constant=gate._nonfinite_json)
             index[name] = (len(raw), hashlib.sha256(raw).hexdigest(), receipts[name].get("schema"))
         root_rows = gate._inventory(receipts["readback.json"]["files"], directory / "payload")
-        members = _payload_zip_members(archive, RECEIPTS | {"payload/" + name for name in root_rows}, value["limits"]["expanded_bytes"])
+        require(set(members) == RECEIPTS | {"payload/" + name for name in root_rows}, "ROOT_SCOPE")
         for name, row in root_rows.items():
             with archive.open(members["payload/" + name]) as incoming:
                 require(members["payload/" + name].file_size == row["bytes"]
