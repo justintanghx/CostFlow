@@ -348,16 +348,27 @@ def poll_known(owner, client, models, protocol, clock, *, query_only, secrets=()
                 now = clock.sample()
                 if query_only:
                     custody.checked_time(now, state["updated_at"])
-                    validated = custody.validate_terminal(task, state["submitted_at"], now.utc_seconds, secrets)
-                    if state["report_sha256"] and hashlib.sha256(custody.canonical(validated)).hexdigest() != state["report_sha256"]:
-                        custody.stop("TerminalRejected")
-                else:
-                    _, validated = owner.finish(response, now, secrets=secrets, return_report=True)
+                    result = {"result": "success", "mode": "query-known", "invocation_id": invocation_id,
+                              "task_id": task_id, "task_status": task.TaskStatus, "report_qualified": False,
+                              "RequestId": request_id, "custody_written": False}
+                    try:
+                        validated = custody.validate_terminal(task, state["submitted_at"], now.utc_seconds, secrets)
+                        if state["report_sha256"] and hashlib.sha256(custody.canonical(validated)).hexdigest() != state["report_sha256"]:
+                            custody.stop("TerminalRejected")
+                    except custody.CustodyError as exc:
+                        if str(exc) != "TerminalRejected":
+                            raise
+                    else:
+                        result.update(report_qualified=True, report=validated,
+                                      verified_command_sha256=report.reader.BODY_HASH)
+                    protocol.within_deadline()
+                    return result
+                _, validated = owner.finish(response, now, secrets=secrets, return_report=True)
                 protocol.within_deadline()
-                return {"result": "success", "mode": "query-known" if query_only else "live-report",
+                return {"result": "success", "mode": "live-report",
                         "invocation_id": invocation_id, "task_id": task_id,
                         "verified_command_sha256": report.reader.BODY_HASH, "report": validated,
-                        "RequestId": request_id, "custody_written": not query_only}
+                        "RequestId": request_id, "custody_written": True}
             if task.TaskStatus not in report.PENDING:
                 report.fail("TaskRejected")
         if index + 1 < report.MAX_POLLS:

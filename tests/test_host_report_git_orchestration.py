@@ -401,6 +401,9 @@ class NativeGitReportTests(unittest.TestCase):
         owner = self.new_owner(store)
         result, protocol, transport, _ = self.run_sdk(owner=owner, query=True)
         self.assertEqual(result["result"], "success")
+        self.assertEqual(result["task_status"], "SUCCESS")
+        self.assertTrue(result["report_qualified"])
+        self.assertIn("report", result)
         self.assertFalse(result["custody_written"])
         self.assertEqual(transport.actions, ["DescribeCommands", "DescribeInvocationTasks"])
         self.assertEqual(protocol.counts["InvokeCommand"], 0)
@@ -441,8 +444,63 @@ class NativeGitReportTests(unittest.TestCase):
         self.assertEqual(self.owner.snapshot().record["reason"], "terminal_rejected")
         before = self.remote_objects.head()
         result, _, _, _ = self.run_sdk(owner=self.new_owner(), query=True, replies=[bad])
-        self.assertEqual(result["error"]["code"], "TerminalRejected")
+        self.assertEqual(result["task_status"], "SUCCESS")
+        self.assertFalse(result["report_qualified"])
+        self.assertNotIn("report", result)
         self.assertEqual(self.remote_objects.head(), before)
+
+    @SDK_ONLY
+    def test_query_terminal_facts_survive_stale_failed_and_damaged_report(self):
+        self.pending()
+        before = self.remote_objects.head()
+        damaged = reply()
+        damaged.InvocationTaskSet[0].TaskResult.Output = "damaged-output"
+        dropped = reply()
+        dropped.InvocationTaskSet[0].TaskResult.Dropped = 1
+        wrong_content = reply()
+        wrong_content.InvocationTaskSet[0].CommandDocument.Content = base64.b64encode(b"foreign body").decode()
+        cases = [("fresh-boundary", reply(), START + 300, True),
+                 ("stale-success", reply(), START + 301, False),
+                 ("known-failed", reply(status="FAILED"), START, False),
+                 ("damaged", damaged, START, False), ("dropped", dropped, START, False),
+                 ("wrong-content", wrong_content, START, False)]
+        for label, response, utc, qualified in cases:
+            with self.subTest(case=label):
+                store = self.new_store()
+                owner = self.new_owner(store)
+                result, protocol, transport, _ = self.run_sdk(owner=owner, query=True, replies=[response], utc=utc)
+                self.assertEqual(result["result"], "success")  # Query succeeded, independent of task/report.
+                self.assertEqual(result["invocation_id"], "inv-synthetic1")
+                self.assertEqual(result["task_id"], "invt-synthetic1")
+                self.assertEqual(result["task_status"], response.InvocationTaskSet[0].TaskStatus)
+                self.assertEqual(result["report_qualified"], qualified)
+                self.assertEqual("report" in result, qualified)
+                self.assertEqual("verified_command_sha256" in result, qualified)
+                self.assertFalse(result["custody_written"])
+                self.assertEqual(protocol.counts["InvokeCommand"], 0)
+                self.assertEqual(transport.actions, ["DescribeCommands", "DescribeInvocationTasks"])
+                self.assertEqual(store.network_counts, {"ls-remote": 1, "fetch": 0, "push": 0})
+                self.assertIsNone(owner.owned_request)
+                self.assertEqual(self.remote_objects.head(), before)
+
+    @SDK_ONLY
+    def test_query_terminal_facts_require_exact_scope_and_stable_task_id(self):
+        self.pending()
+        before = self.remote_objects.head()
+        for field, foreign in (("InstanceId", "lhins-foreign"), ("CommandId", "cmd-foreign"),
+                               ("InvocationId", "inv-foreign"), ("InvocationTaskId", "invt-changed")):
+            with self.subTest(field=field):
+                terminal = reply(status="FAILED")
+                setattr(terminal.InvocationTaskSet[0], field, foreign)
+                responses = [reply(status="RUNNING"), terminal] if field == "InvocationTaskId" else [terminal]
+                store = self.new_store()
+                result, protocol, _, _ = self.run_sdk(owner=self.new_owner(store), query=True, replies=responses)
+                self.assertEqual(result["error"]["code"], "TaskRejected")
+                self.assertNotIn("task_status", result)
+                self.assertNotIn("report", result)
+                self.assertEqual(protocol.counts["InvokeCommand"], 0)
+                self.assertEqual(store.network_counts["push"], 0)
+                self.assertEqual(self.remote_objects.head(), before)
 
     @SDK_ONLY
     def test_same_epoch_next_request_obeys_confirmed_terminal_plus_hour(self):

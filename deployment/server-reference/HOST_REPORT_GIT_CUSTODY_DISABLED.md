@@ -22,7 +22,12 @@ application's113 locked requirements or repair that application environment.
   FETCH_HEAD update, SDK credentials, reservation, Invoke or remote write.
 - `--live-report`: one fixed report process including Git custody writes.
 - `--query-known`: query only the InvocationId in the validated ledger, check
-  command settings and validate its fixed task. No reserve, Invoke, permit
+  command settings and return its strictly bound terminal `task_status`. Fresh
+  successful output must pass the original validator, including its300-second
+  freshness limit, and returns `report_qualified=true` with the report. Stale,
+  failed or damaged output returns `report_qualified=false` without a report;
+  the bound terminal fact remains visible. Query success describes observation,
+  not task success or report qualification. No reserve, Invoke, permit
   recovery, adoption, terminal closure or state write. A returned valid report
   has `custody_written=false`; it does not clear blocked state or authorize
   another submission.
@@ -39,8 +44,11 @@ source/epoch/anchor/approval bindings and is never automatically copied.
 The record must be an owner-only0600 single-link regular file, at most4096
 bytes, with the exact closed schema. Symlinks and malformed bindings fail.
 It pins the reviewed clean source commit/tree, fixed operation, epoch/anchor,
-and nonsecret references for owner approval, broken continuity, old submitter
-fencing, unknown submission resolution and the grant route. These references
+and nonsecret references for owner approval, broken continuity, known old
+submitter termination, disposition of known unresolved records and the grant
+route. The retained `unknown_submissions_resolved_reference` field records that
+known-record disposition; it does not attest all unknowable lost history.
+These references
 attest separately completed owner actions; the CLI does not perform or infer
 them from time, empty history or historical success.
 
@@ -143,19 +151,25 @@ rejection, same-epoch hourly gating, owned cleanup and actual CLI/gates. They
 do not qualify live GitHub write policy, actual TLS/IAM/TAT, agent/server or
 Windows acceptance. No real state or TAT operations are performed here.
 
-One concrete owner authorization must bind reviewed source commit/tree, both
-original SDK locks and existing principal/grant route; acknowledge broken
-continuity; attest fenced old submitters and resolved unknown submissions;
-approve a new custody epoch and zero-parent state-only anchor; and permit first
-fixed report plus later on-demand hourly reports under original scope. Approve
-the fixed0600 gate and clock/ref deletion/rewriting controls. In that separately
+One pending owner authorization must bind reviewed source commit/tree, both
+original SDK locks and existing principal/grant route; acknowledge lost-ledger
+historical continuity is broken; attest known old callers terminated and known
+unresolved records explicitly handled. It authorizes only initialization of the
+fixed state branch and zero-parent anchor, the fixed0600 activation file, the
+first original-scope report and read-only queries of that same Invocation.
+It does not grant all future reports. Later on-demand requests may reuse the
+same epoch and unchanged helper, subject to the authorization actually in force
+then or a new authorization and the original hourly/one-at-a-time limits.
+In that separately
 authorized step only, prepare an orphan anchor with existing Git and non-force
 push to a previously absent ref. Existing, failed or uncertain initialization
 requires exact readback/reconciliation, never replacement initialization. This
 candidate has no initialization or activation command.
 
-Repository rules must prevent delete/rewrites and the TAT principal must retain
-the reviewed scope. Raw credentials can bypass compliant callers; a fresh
+Trusted authorized writers must not delete or force-rewrite the custody ref;
+record observations of controls already in place. New paid repository rules
+are not required by this candidate. The TAT principal must retain the reviewed
+scope. Raw credentials can bypass compliant callers; a fresh
 reader cannot prove unobserved ABA. Lost-owner terminal closure, checkpointing
 and exceptional ref repairs remain separately reviewed, without automatic
 recovery paths.
