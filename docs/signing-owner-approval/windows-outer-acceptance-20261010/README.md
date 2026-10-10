@@ -1,6 +1,10 @@
 # Disabled FullSetup installation and recovery preparation
 
 The accepted `4a0de91c9a716a8fbb27c0698cf9794deed32545` preparation stays frozen.
+The accepted review repairs at `b62941193fcacb1e372a141c0b68a3c4390ab829`
+also stay frozen; the source termination correction is a successor diff.
+Its independent branch is `prep/windows-taskkill-presence-20261010`; the prior
+outer preparation branch remains at b629411.
 This independent preparation implements the missing outer installation path;
 it performs no installation, certificate operation, merge, tag, authority update
 or GitHub Actions run. The live-owner post-pack selector belongs to a separate
@@ -103,13 +107,41 @@ ExecutionPolicy argument; this adapter only checks that fixed source-bound call
 and introduces no additional bypass invocation.
 Before each outer launch, a read-only bounded process check requires no running
 CostFlow executable/stub; the exact historical uninstall key must be absent in
-both registry hives and views. The signed installer's existing by-name taskkill
-and owned-directory ACL commands remain unchanged. The adapter admits only those
-source-defined argument forms, and never issues such commands itself. All child
-nonzero exits still fail the existing cleanup gate, including an observed
-taskkill nonzero result on an empty host; resolving actual behavior requires a
-native observation, not a guessed success exception. Existing uninstallers,
-unknown subprocesses or foreign application processes are outside this scope.
+both registry hives and views. The adapter admits only the existing by-name
+taskkill and owned-directory ACL argument forms, and never issues such commands
+itself. Existing uninstallers, unknown subprocesses or foreign application
+processes are outside this scope.
+
+The ISS now queries only the local `root\CIMV2` provider for `ProcessId` of
+`Win32_Process` instances named exactly `CostFlow.exe`, using synchronous WQL
+and the completed collection's Count. A successful empty collection skips the
+termination child and its sleep. COM/provider/access/query/count failure aborts;
+it cannot establish absence. A present target retains exactly
+`cmd /c taskkill /IM CostFlow.exe /F /T >nul 2>nul`, through the existing
+`RunOrAbort`: launch failure and every nonzero exit abort. After the existing
+one-second wait a fresh query must establish absence. A lost-target race that
+returns nonzero still fails; there is no exit-128 or stderr exception.
+This call follows the existing old-uninstaller handling in `ssInstall`, before
+file extraction and CA/program installation. Inno documents that Abort exits
+Setup from `ssInstall`, but not from `ssPostInstall`, where the old call lived.
+The WMI query creates no new command child and requests no command line,
+environment, process contents, private key, remote credential or privilege
+change. Logs contain fixed branch labels and the existing numeric exit code.
+All child nonzero exits, forced owned stops and unproven cleanup still fail QA.
+
+These are source-defined semantics, not a native execution result. Microsoft
+documents taskkill's flags but no exact exit-code map that proves an unambiguous
+no-target result. The safe no-target path therefore avoids the command instead
+of accepting an observed nonzero. WMI availability, query completion/visibility,
+actual Inno compilation/Abort exit, system architecture and process races still
+need the final owner-approved disposable Windows observation. In particular,
+the synchronous native query has no per-call timeout; the existing bounded QA
+controller remains its external deadline, and an unresponsive installer fails.
+[Inno Exec](https://jrsoftware.org/ishelp/topic_isxfunc_exec.htm),
+[Inno Abort](https://jrsoftware.org/ishelp/topic_isxfunc_abort.htm),
+[WMI query](https://learn.microsoft.com/en-us/windows/win32/wmisdk/swbemservices-execquery),
+[completed Count](https://learn.microsoft.com/en-us/windows/win32/wmisdk/swbemobjectset-count),
+[taskkill](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/taskkill).
 
 The native-context lifecycle follows the documented ownership rules for
 [enumeration](https://learn.microsoft.com/en-us/windows/win32/api/wincrypt/nf-wincrypt-certenumcertificatesinstore)
@@ -220,8 +252,8 @@ signature/trust, installation, upgrade, UAC and cleanup remain unverified.
 
 ## Portable validation
 
-The repaired 18 related modules passed **1,738 tests, zero skipped, in 21.48s**.
-This includes 90 outer path/store/child/host/receipt cases using inert native
+The frozen b629411 repairs passed **1,738 tests, zero skipped, in 21.48s** across
+18 related modules. This included 90 outer path/store/child/host/receipt cases using inert native
 objects and the existing functional-flow simulation. The outer double creates
 an independent installer/runtime/root-stub/current-GUI tree, including reversed
 enumeration and incorrect source/parent/birth/argument cases; it no longer
@@ -229,10 +261,14 @@ translates the outer call into the inner-Setup double. Separate cached and
 persisted store fixtures verify partial imports, same-DER replacements, failed
 synchronization and cached-only deletion. The actual enumeration loop is also
 checked against an inert API for its initial NULL context and AUTO_RESYNC call.
-The final source compiles
-without execution, focused Ruff and `gen_docs.py --check` pass, and the disabled
-policy exactly matches its six control hashes. All six runtime pins remain empty.
-The accepted preparation, installer source, certificate script, CI workflow and
-parallel native-prerequisite work are preserved. Prior candidate runs are kept,
-and the suite repeated after the explicit fresh persisted RESYNC repair;
-only the final hash-bound result applies to this candidate.
+The source termination successor adds three ISS source-contract checks and six
+inert termination-child cases to the existing QA flow: zero exit, access denied,
+lost target/nonzero 128, still-running failure, forced stop and cleanup failure.
+The no-child case and all prior store/receipt/qualification negatives remain.
+These tests do not interpret Pascal or execute WMI, Inno or taskkill. Python
+compilation is separate from still-pending native ISS compilation. The disabled
+approval and FullSetup checkpoint refresh only their ISS code hash; all six
+runtime pins remain empty and both checkpoints stay disabled.
+The frozen preparation objects, certificate script, CI workflow, QA controller
+and parallel native-prerequisite work are preserved. Prior evidence remains;
+only the final hash-bound successor gate applies to the successor candidate.

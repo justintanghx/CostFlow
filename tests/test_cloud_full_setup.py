@@ -29,6 +29,50 @@ from tests.test_cloud_wrapper_checkpoint import (
 prepared = wrapper_tests.prepared
 
 
+def test_iss_no_target_uses_a_completed_local_read_only_query_before_any_child():
+    """Source contract only; Linux does not execute Inno or WMI."""
+    source = (full.ROOT / full.ISS).read_text(encoding="utf-8-sig")
+    query = source.split("function CostFlowRuntimePresent(): Boolean;", 1)[1].split("procedure StopCostFlowRuntime();", 1)[0]
+    assert "Locator := CreateOleObject('WbemScripting.SWbemLocator');" in query
+    assert "Services := Locator.ConnectServer('.', 'root\\CIMV2');" in query
+    assert "'SELECT ProcessId FROM Win32_Process WHERE Name = ''CostFlow.exe''', 'WQL', 0);" in query
+    assert "Count := Processes.Count;" in query and "Result := Count > 0;" in query
+    assert "if Count < 0 then\n      RaiseException(" in query
+    failure = query.split("except", 1)[1].split("  end;", 1)[0]
+    assert "Abort;" in failure and "Result :=" not in failure
+    assert "GetExceptionMessage" not in query and "Exec(" not in query
+    stop = source.split("procedure StopCostFlowRuntime();", 1)[1].split("procedure InstallVelopack();", 1)[0]
+    empty = stop.split("if not CostFlowRuntimePresent() then begin", 1)[1].split("  end;", 1)[0]
+    assert "Exit;" in empty and "RunOrAbort" not in empty and "Exec(" not in empty
+    assert stop.index("Exit;") < stop.index("RunOrAbort(")
+
+
+def test_iss_expected_target_preserves_all_launch_exit_and_still_running_failures():
+    source = (full.ROOT / full.ISS).read_text(encoding="utf-8-sig")
+    stop = source.split("procedure StopCostFlowRuntime();", 1)[1].split("procedure InstallVelopack();", 1)[0]
+    assert "RunOrAbort(ExpandConstant('{cmd}'), '/c taskkill /IM CostFlow.exe /F /T >nul 2>nul'," in stop
+    assert "Exec(" not in stop and stop.count("RunOrAbort(") == 1
+    assert stop.index("RunOrAbort(") < stop.index("Sleep(1000);") < stop.index("if CostFlowRuntimePresent() then begin")
+    still_running = stop.split("if CostFlowRuntimePresent() then begin", 1)[1]
+    assert "Abort;" in still_running
+    run = source.split("procedure RunOrAbort(", 1)[1].split("procedure InstallCA();", 1)[0]
+    launch_failure = run.split("if not Exec(", 1)[1].split("  end;", 1)[0]
+    exit_failure = run.split("if rc <> 0 then begin", 1)[1].split("  end;", 1)[0]
+    assert "ewWaitUntilTerminated, rc) then begin" in launch_failure and "Abort;" in launch_failure
+    assert "Abort;" in exit_failure and "128" not in run
+
+
+def test_iss_stop_failure_aborts_setup_before_files_certificate_and_program_install():
+    source = (full.ROOT / full.ISS).read_text(encoding="utf-8-sig")
+    step = source.split("procedure CurStepChanged(", 1)[1].split("function InitializeSetup()", 1)[0]
+    install, post_install = step.split("else if CurStep = ssPostInstall then begin", 1)
+    assert "if CurStep = ssInstall then begin" in install
+    assert install.count("StopCostFlowRuntime();") == 1
+    assert install.index("GetOldInnoUninstaller();") < install.index("StopCostFlowRuntime();")
+    assert "StopCostFlowRuntime();" not in post_install
+    assert post_install.index("InstallCA();") < post_install.index("InstallVelopack();") < post_install.index("WriteMigrationMarker();")
+
+
 def make_completion(value, sealed):
     plan, path = value["plan"], value["path"]
     policy_sha = gate._sha256(path)

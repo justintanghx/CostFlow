@@ -170,7 +170,9 @@ def test_committed_approval_blocks_before_host_inputs_store_or_output(tmp_path, 
     assert not (tmp_path / "uncreated").exists()
 
 
-@pytest.mark.parametrize("change", [None, "root_bytes", "root_arguments", "root_parent", "root_birth", "source_bytes"])
+@pytest.mark.parametrize("change", [None, "root_bytes", "root_arguments", "root_parent", "root_birth", "source_bytes",
+    "taskkill_success", "taskkill_access_denied", "taskkill_target_lost", "taskkill_still_running",
+    "taskkill_hang", "taskkill_cleanup_failed"])
 def test_source_defined_outer_runtime_root_stub_and_current_gui_tree(native_flow_simulation, monkeypatch, change):
     import psutil
 
@@ -211,6 +213,13 @@ def test_source_defined_outer_runtime_root_stub_and_current_gui_tree(native_flow
     runtime_bytes = b"inert Inno runtime never executed"
     stores.policy = {"runtime_images": {"inno_runtime": {"bytes": len(runtime_bytes),
                       "sha256": hashlib.sha256(runtime_bytes).hexdigest()}}}
+    termination_children = []
+    if change and change.startswith("taskkill_"):
+        for role in ("cmd", "taskkill"):
+            path = stores.system / f"{role}.exe"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(("inert never executed " + role).encode())
+            stores.policy["runtime_images"][role] = outer.identity(path)
     controller = next(iter(sim.processes.values()))
     process_type = type(controller)
     original_popen = qa.subprocess.Popen
@@ -233,6 +242,15 @@ def test_source_defined_outer_runtime_root_stub_and_current_gui_tree(native_flow
             runtime_path = temporary / "inert-runtime.tmp"
             runtime_path.write_bytes(runtime_bytes)
             runtime = process_type(runtime_path, process.pid, [str(runtime_path)])
+            children = []
+            if change and change.startswith("taskkill_"):
+                # Actual QA bookkeeping, inert children; this is not Inno/WMI execution.
+                cmd = process_type(stores.system / "cmd.exe", runtime.pid,
+                    ["cmd.exe", "/c", "taskkill", "/IM", "CostFlow.exe", "/F", "/T", ">nul", "2>nul"])
+                taskkill = process_type(stores.system / "taskkill.exe", cmd.pid,
+                    ["taskkill.exe", "/IM", "CostFlow.exe", "/F", "/T"])
+                children.extend((cmd, taskkill))
+                termination_children.extend(children)
             stub = process_type(root_stub, process.pid if change == "root_parent" else runtime.pid,
                                 [str(root_stub), "unapproved"] if change == "root_arguments" else [str(root_stub)])
             if change == "root_parent":
@@ -244,15 +262,26 @@ def test_source_defined_outer_runtime_root_stub_and_current_gui_tree(native_flow
             gui = process_type(current / "CostFlow.exe", stub.pid, [str(current / "CostFlow.exe")])
             trees.append((process, runtime, stub, gui))
             def poll():
-                if process.returncode is None and all(p.held for p in (runtime, stub, gui)):
+                if process.returncode is None and all(p.held for p in (runtime, stub, gui, *children)):
+                    for child in children:
+                        if change not in {"taskkill_hang", "taskkill_cleanup_failed"}:
+                            child.exit({"taskkill_access_denied": 5, "taskkill_target_lost": 128}.get(change, 0))
                     stub.exit()
                     runtime.exit()
-                    process.exit()
+                    process.exit(5 if change in {"taskkill_access_denied", "taskkill_target_lost", "taskkill_still_running"} else 0)
                 return process.returncode
             process.poll = poll
             return process
         return original_popen(args, **kwargs)
     monkeypatch.setattr(qa.subprocess, "Popen", popen)
+    if change == "taskkill_cleanup_failed":
+        from scripts import cloud_windows_historical_diagnostic as historical
+        original_stop = historical.stop_owned_handle
+        def stop_owned(binding, timeout):
+            if binding["handle"] in termination_children:
+                raise RuntimeError("inert termination cleanup failure")
+            return original_stop(binding, timeout)
+        monkeypatch.setattr(historical, "stop_owned_handle", stop_owned)
     # A process enumeration need not return parents before children.
     monkeypatch.setattr(psutil, "process_iter", lambda *_: list(reversed(list(sim.processes.values()))))
     from scripts import cloud_windows_historical_diagnostic as historical
@@ -263,13 +292,26 @@ def test_source_defined_outer_runtime_root_stub_and_current_gui_tree(native_flow
         value["windows"] = {key: row for key, row in value["windows"].items() if row["pid"] not in stubs}
         return value
     monkeypatch.setattr(historical, "observe_windows", observe)
-    if change:
+    if change and change not in {"taskkill_success", "taskkill_hang", "taskkill_cleanup_failed"}:
         with pytest.raises((RuntimeError, AssertionError)):
             sim.run()
         assert sim.stages["candidate_first_install"] != "passed"
         assert sim.stages["profile_preserved"] == "not-executed"
+        if change.startswith("taskkill_"):
+            assert sim.stages["cleanup"] == "failed" and sim.diagnostic["owned_cleanup_completed"] is False
         return
     sim.run()
+    if change in {"taskkill_hang", "taskkill_cleanup_failed"}:
+        assert sim.stages["cleanup"] == "failed"
+        assert all(child.held and child.pid in sim.handles for child in termination_children)
+        if change == "taskkill_hang":
+            assert sim.diagnostic["forced_owned_stops"] == len(termination_children) > 0
+            assert sim.diagnostic["owned_cleanup_completed"] is True
+            assert all(child.returncode == 1 for child in termination_children)
+        else:
+            assert sim.diagnostic["owned_cleanup_completed"] is False and sim.diagnostic["cleanup_failures"] > 0
+            assert any(child.returncode is None for child in termination_children)
+        return
     assert stores.installs == len(calls) == 2
     assert all(not any("SUPPRESS" in arg for arg in args) for args in calls)
     assert all(p.held and p.returncode == 0 and p.pid in sim.handles for tree in trees for p in tree)
@@ -278,6 +320,9 @@ def test_source_defined_outer_runtime_root_stub_and_current_gui_tree(native_flow
     assert checked_stub[0][3]["bind_owner_certificate"] is True and checked_stub[0][3]["unsigned_generated"] is False
     assert sim.stages["candidate_first_install"] == sim.stages["ordinary_setup_upgrade"] == "passed"
     assert sim.stages["old_version_reinstall"] == sim.stages["cleanup"] == "passed"
+    assert sim.diagnostic["forced_owned_stops"] == sim.diagnostic["cleanup_failures"] == 0
+    assert bool(termination_children) is (change == "taskkill_success")
+    assert all(child.held and child.returncode == 0 and child.pid in sim.handles for child in termination_children)
     assert any("recovery" in str(process.path) for process in sim.processes.values())
 
 

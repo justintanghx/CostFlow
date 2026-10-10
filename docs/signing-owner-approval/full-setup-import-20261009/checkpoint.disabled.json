@@ -22,7 +22,7 @@
     "scripts/Verify-CostFlowWrapperSignature.ps1": "130fd911c23d687b790b373cb341b8443c42c937ee6c97ff1b7ca489e8f9abdd",
     "scripts/cloud_inno_compiler_lock.json": "c44e4bc9d2993bba84b68fede783b7f6e0a772df9a1811445b6af0f776e9776e",
     "scripts/cloud_inno_extract_windows_lock.json": "5e5ce0cad603feade8b7a3d2eecd0a1fad0c39c24c6be99d66395932cd04f7b5",
-    "installer/CostFlow-Full-Setup.iss": "65dafa2754538ed99d52e8038a7d7e73b68d857a1f345af4bfdd2df27875d55a",
+    "installer/CostFlow-Full-Setup.iss": "885bfeb5e9a47ddd6d64cdffec48f7daf5f84ece851edf281e433c692a808822",
     "velopack_poc/InstallCert.ps1": "162af7974c774d68a3ba84f9e97ddd9a06bdbcadd5c643d075d6a942a5070ae9"
   },
   "inputs": {

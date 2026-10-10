@@ -191,6 +191,7 @@
     "outer_native_inputs_pending": [
       "six exact runtime image identities from final signed Inno and Windows architecture",
       "read-only clean-host/old-uninstall-key preflight",
+      "native ISS compilation and local synchronous WMI process-presence/Abort semantics; no-target skips taskkill, all errors fail",
       "actual held-child argv/temp/lifetime observation and all-zero cleanup gate",
       "native crypt32 context ownership/delete/readback",
       "owner normal-UAC/warnings handoff and recovery observation"
@@ -200,6 +201,16 @@
       "Windows_qualified": false,
       "machine_store_view": "AUTO_RESYNC before owned enumeration; new readonly final views explicitly RESYNC persisted state; held-only delete and baseline preserved",
       "root_stub": "exact signed-package source identity, first/ordinary root and owned parent lifetime"
+    },
+    "outer_source_termination_successor": {
+      "branch": "prep/windows-taskkill-presence-20261010",
+      "frozen_parent_commit": "b62941193fcacb1e372a141c0b68a3c4390ab829",
+      "Windows_qualified": false,
+      "no_target": "successful completed local WMI Count=0 skips taskkill; query errors abort",
+      "target": "original fixed command via RunOrAbort, all nonzero exits fail, fresh post-stop absence required",
+      "failure_phase": "ssInstall after old-uninstaller handling, before files/CA/program install",
+      "cleanup_gate_weakened": false,
+      "taskkill_exit_code_exception_added": false
     },
     "parallel_live_owner_preparation": {
       "base": "4a0de91c9a716a8fbb27c0698cf9794deed32545",

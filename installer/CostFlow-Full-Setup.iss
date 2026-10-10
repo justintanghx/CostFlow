@@ -141,13 +141,45 @@ begin
     '安装 CostFlow CA 证书');
 end;
 
-procedure StopCostFlowRuntime();
+// 只读本机进程查询; 空集合才是可跳过的无目标状态, 查询失败绝不当作不存在。
+function CostFlowRuntimePresent(): Boolean;
 var
-  rc: Integer;
+  Locator, Services, Processes: Variant;
+  Count: Integer;
 begin
-  Exec(ExpandConstant('{cmd}'), '/c taskkill /IM CostFlow.exe /F /T >nul 2>nul',
-    '', SW_HIDE, ewWaitUntilTerminated, rc);
+  Result := False;
+  try
+    Locator := CreateOleObject('WbemScripting.SWbemLocator');
+    Services := Locator.ConnectServer('.', 'root\CIMV2');
+    Processes := Services.ExecQuery(
+      'SELECT ProcessId FROM Win32_Process WHERE Name = ''CostFlow.exe''', 'WQL', 0);
+    Count := Processes.Count;
+    if Count < 0 then
+      RaiseException('Invalid CostFlow process count');
+  except
+    Log('CostFlow runtime query failed; installation stopped');
+    if not WizardSilent then
+      MsgBox('无法确认 CostFlow 进程状态。安装已中止，请重试或联系管理员。', mbCriticalError, MB_OK);
+    Abort;
+  end;
+  Result := Count > 0;
+end;
+
+procedure StopCostFlowRuntime();
+begin
+  if not CostFlowRuntimePresent() then begin
+    Log('CostFlow runtime absent; no termination command needed');
+    Exit;
+  end;
+  RunOrAbort(ExpandConstant('{cmd}'), '/c taskkill /IM CostFlow.exe /F /T >nul 2>nul',
+    '停止 CostFlow 进程');
   Sleep(1000);
+  if CostFlowRuntimePresent() then begin
+    Log('CostFlow runtime still present after termination; installation stopped');
+    if not WizardSilent then
+      MsgBox('CostFlow 进程仍在运行。安装已中止，请关闭程序后重试。', mbCriticalError, MB_OK);
+    Abort;
+  end;
 end;
 
 procedure InstallVelopack();
@@ -189,11 +221,12 @@ begin
       Exec(unins, '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART', '', SW_HIDE, ewWaitUntilTerminated, rc);
       Sleep(3000);  // 老卸载器复制自身到 temp 异步收尾, 留点时间(不影响新装, 目录不同)。
     end;
+    // Abort 在 ssInstall 才会退出 Setup; 终止失败必须阻止后续解包/CA/安装步骤。
+    StopCostFlowRuntime();
   end
   else if CurStep = ssPostInstall then begin
     // 此时 [Files] 已解到 {tmp}。按序装 + 每步检 rc, 任一失败中止(绝不留无证书/缺模型的半成品)。
     InstallCA();
-    StopCostFlowRuntime();
     InstallVelopack();                            // ★装到用户选的 {app}
     GrantUserWriteAccess(ExpandConstant('{app}')); // ★授写权限 → 之后自动更新静默不弹 UAC
     WriteMigrationMarker();
