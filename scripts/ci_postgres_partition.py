@@ -92,6 +92,14 @@ LINUX_OWNER_MODULES = frozenset({
 })
 LINUX_FUNCTIONS = frozenset({
     # Actual Linux refusal and Unix secure owner/mode/O_NOFOLLOW reads.
+    # Shebang children and /proc/process-group evidence require Linux; retain
+    # the portable neighbors in these modules on their existing platform.
+    ("tests/test_prepared_signing_child_environment.py", "test_all_wrapper_children_exclude_dummy_private_values_on_success_and_rejection"),
+    ("tests/test_cloud_full_setup.py", "test_native_public_request_transport_uses_existing_owned_command"),
+    ("tests/test_cloud_unsigned_package_diagnostic.py", "test_owned_timeout_keeps_honest_grandchild_cleanup_gate"),
+    ("tests/test_cloud_wrapper_checkpoint.py", "test_real_timeout_reaps_owned_descendant_and_prevents_late_write"),
+    ("tests/test_cloud_wrapper_checkpoint.py", "test_public_fresh_nonce_cannot_ack_a_callback_outside_the_owned_tree"),
+    ("tests/test_cloud_wrapper_checkpoint.py", "test_owned_callback_handshake_records_completion_only_while_child_is_alive"),
     ("tests/test_cloud_windows_uia_child_boundary.py", "test_actual_root_cli_with_direct_bootstrap_and_run_json_on_linux_is_valid_refusal"),
     ("tests/test_cloud_windows_uia_child_boundary.py", "test_actual_fixture_cli_rejects_linux_without_ready_hwnd_or_raw_exception"),
     ("tests/test_single_db_resource_plan.py", "test_offline_cli_never_connects_or_starts_runtime"),

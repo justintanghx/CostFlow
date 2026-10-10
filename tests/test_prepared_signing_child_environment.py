@@ -57,7 +57,7 @@ Set-StrictMode -Version Latest
 $tokens=$null; $errors=$null
 $ast=[Management.Automation.Language.Parser]::ParseFile($Helper,[ref]$tokens,[ref]$errors)
 if($errors.Count){throw 'Actual helper AST rejected'}
-foreach($name in @('Set-PublicChildEnvironment','Hash-File','Read-PublicGit','Check-Python','Invoke-SignTool')) {
+foreach($name in @('Set-PublicChildEnvironment','Owner-WaitMs','Hash-File','Read-PublicGit','Check-Python','Invoke-SignTool')) {
     $node=$ast.Find({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -ceq $name},$true)
     if(-not $node){throw 'Actual public child function missing'}
     . ([scriptblock]::Create($node.Extent.Text))
@@ -67,7 +67,7 @@ $commands=$ast.FindAll({param($n) $n -is [Management.Automation.Language.Command
 if($commands.Count -ne 3){throw 'Uncovered context child command'}
 $rawGit=$ast.FindAll({param($n) $n -is [Management.Automation.Language.CommandAst] -and $n.GetCommandName() -ceq 'git'},$true)
 if($rawGit.Count -ne 1 -or -not $rawGit[0].Extent.Text.Contains('@Arguments')){throw 'Raw git context child uncovered'}
-$repo=$Repo; $checker=$Checker; $WrapperMode=$true
+$repo=$Repo; $checker=$Checker; $WrapperMode=$true; $DerivedWrapperMode=$false
 $code=[ordered]@{}
 foreach($name in @('scripts/cloud_wrapper_signing.py','scripts/Invoke-PreparedSigning.ps1',
     'scripts/cloud_wrapper_signing_policy.disabled.json','scripts/cloud_wrapper_checkpoint.py',

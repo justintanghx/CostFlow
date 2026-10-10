@@ -290,13 +290,24 @@ PLATFORM_FIXTURE_LINUX_NODES = (
     "tests/test_cloud_windows_uia_child_boundary.py::test_actual_fixture_cli_rejects_linux_without_ready_hwnd_or_raw_exception",
     "tests/test_single_db_resource_plan.py::test_offline_cli_never_connects_or_starts_runtime",
     "tests/test_single_db_resource_plan.py::test_incomplete_cli_cannot_probe_runtime_or_turn_null_into_authority",
+    *("tests/test_prepared_signing_child_environment.py::"
+      f"test_all_wrapper_children_exclude_dummy_private_values_on_success_and_rejection[{failure}]"
+      for failure in ("none", "git-commit", "git-tree", "git-status", "input", "approval", "signtool")),
+    "tests/test_cloud_full_setup.py::test_native_public_request_transport_uses_existing_owned_command",
+    "tests/test_cloud_unsigned_package_diagnostic.py::test_owned_timeout_keeps_honest_grandchild_cleanup_gate[False]",
+    "tests/test_cloud_unsigned_package_diagnostic.py::test_owned_timeout_keeps_honest_grandchild_cleanup_gate[True]",
+    "tests/test_cloud_wrapper_checkpoint.py::test_real_timeout_reaps_owned_descendant_and_prevents_late_write",
+    "tests/test_cloud_wrapper_checkpoint.py::test_public_fresh_nonce_cannot_ack_a_callback_outside_the_owned_tree",
+    "tests/test_cloud_wrapper_checkpoint.py::test_owned_callback_handshake_records_completion_only_while_child_is_alive",
 )
 
 
 @pytest.mark.parametrize("node", PLATFORM_FIXTURE_LINUX_NODES)
 def test_only_exact_platform_fixture_functions_have_linux_ownership(node):
     module, function = node.split("::")
+    function = function.split("[", 1)[0]
     assert module not in partition.LINUX_OWNER_MODULES
+    assert node not in partition.ORIGINAL_OPTIONAL_NODES
     for lane in ("a", "b"):
         assert partition.node_platform(node, lane) == "linux"
         assert partition.node_platform(node + "[synthetic]", lane) == "linux"
@@ -338,7 +349,7 @@ def test_exact_platform_fixture_ownership_preserves_complete_union_and_rejects_m
     values, paths = _full_receipts(tmp_path)
     for value in values:
         if value["lane"] == "a":
-            # Both hosts still collect these modules; allocation changes only the four functions.
+            # Both hosts still collect these modules; allocation changes only named functions.
             value["all_nodeids"] = sorted(value["all_nodeids"] + list(PLATFORM_FIXTURE_LINUX_NODES))
             if value["platform"] == "linux":
                 value["selected_nodeids"] = sorted(value["selected_nodeids"] + list(PLATFORM_FIXTURE_LINUX_NODES))
