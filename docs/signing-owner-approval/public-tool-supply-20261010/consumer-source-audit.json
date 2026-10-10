@@ -1,0 +1,60 @@
+{
+  "schema": "costflow.public_tool_consumer_source_audit.v1",
+  "owner": {
+    "commit": "9f38929145fdcb9d34c912cb65be464428908ea3",
+    "receipt_library_id": "libfile_f8d068bd910081918ddd77046bc3c80a",
+    "evidence_boundary": "rendered publication receipt plus exact local accepted payload hash comparison; no full archive or Git tree readback",
+    "relevant_files": [
+      {
+        "signing_path": ".github/workflows/cloud-derived-package-owner.disabled.yml",
+        "local_accepted_payload": "docs/signing-owner-approval/owner-wiring-closed-20261010/derived-workflow.disabled.yml",
+        "bytes": 19005,
+        "sha256": "a82b6f43205a622550939e6e7cc963ba07de45d31caefa7f7ca348695617205b",
+        "matches_publication_receipt": true
+      },
+      {
+        "signing_path": "scripts/stage_derived_owner_inputs.py",
+        "local_accepted_payload": "docs/signing-owner-approval/owner-wiring-closed-20261010/stage_derived_owner_inputs.py",
+        "bytes": 17608,
+        "sha256": "c182e2af7d7a7a4cde1729a116aa0df06a722b3918fbae2e1ff3b9943c635ea5",
+        "matches_publication_receipt": true
+      },
+      {
+        "signing_path": "docs/derived-package-owner/profile.disabled.json",
+        "local_accepted_payload": "docs/signing-owner-approval/exact-disabled-install-20261010/owner-source-71a3d52c/profile.disabled.json",
+        "bytes": 6821,
+        "sha256": "7e142c419e6539b5526dbfb4edcb50dbed26655678e8deac3ec42c1b383c7d23",
+        "matches_publication_receipt": true
+      }
+    ]
+  },
+  "qa": {
+    "commit": "acb47697e228c584bf10aed25e4f4f127e578ed6",
+    "receipt_library_id": "libfile_c451dc226eb88191b91edbf2271f8e3e",
+    "reference_library_id": "libfile_4ad0185a4a548191a85f03baa7696b7f",
+    "reference_bytes": 228515,
+    "reference_sha256": "f7fb1bfce70c3956f4291a8945e89b29f375cd09aab518fb67942b4125d1f725",
+    "source_bytes_materialized": false,
+    "supported_materialization_attempts": [
+      {
+        "destination": "/workspace/costflow-signing-v8-input/public-tool-supply-20261010/reference-inputs",
+        "prepare_unavailable_items": [],
+        "helper_exit_code": 1,
+        "failure": "library file transfer failed: download failed"
+      },
+      {
+        "destination": "/workspace/CostFlow-public-tool-reference-consumer",
+        "consumer_local_path_retry": true,
+        "prepare_unavailable_items": [],
+        "helper_exit_code": 1,
+        "failure": "library file transfer failed: download failed"
+      }
+    ],
+    "current_workflow_helper_profile_bytes_verified": false,
+    "compatibility_accepted": false
+  },
+  "signing_connector_accessed": false,
+  "credentials_changed": false,
+  "profile_rewritten": false,
+  "additional_download_attempts": false
+}

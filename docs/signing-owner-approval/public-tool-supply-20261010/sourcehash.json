@@ -1,0 +1,82 @@
+{
+  "schema": "costflow.public_tool_supply_sourcehash.v1",
+  "base_commit": "d406d05cd95c308f0b005fd053b7a87ea93f31f9",
+  "source_files": [
+    {
+      "path": "Inspect-PublicVerificationTools.ps1",
+      "bytes": 8674,
+      "sha256": "c20145d53de2dcb5ce4d6250132982f184efdfd14bd554bcc2b0979264c88729"
+    },
+    {
+      "path": "README.md",
+      "bytes": 7998,
+      "sha256": "98ef3aba35b809ea8161e5f10672836ff236faed69c4b950d7570d76c0e74baf"
+    },
+    {
+      "path": "build_public_tool_bundle.py",
+      "bytes": 7949,
+      "sha256": "06db9d882b55cbf8536e12b0ee7387b9dc982c413c73a45026d30fd3fa5c6a34"
+    },
+    {
+      "path": "consumer-source-audit.json",
+      "bytes": 2719,
+      "sha256": "1e1bcc56638ad961d5ce46ab57c6181cda5dd2f3ef517cd5be6738382809e183"
+    },
+    {
+      "path": "junit.xml",
+      "bytes": 5166,
+      "sha256": "57073aa31b2dd4b847fa2e9d11237f1b3213a885f9baed99e21586fd85d44a08"
+    },
+    {
+      "path": "public-tools.layout.disabled.json",
+      "bytes": 2179,
+      "sha256": "0c9f4bbab2b57bbfc0df20061817878ab6a57086c8e44fdf0d08e99722b2cea6"
+    },
+    {
+      "path": "public-tools.manifest.json",
+      "bytes": 18458,
+      "sha256": "0417e59e6bd30fcca6a606d2c168b349ab4f1fbe70abf2512185e6cdf3c6e685"
+    },
+    {
+      "path": "test_public_tool_supply.py",
+      "bytes": 11033,
+      "sha256": "fd825cb78e452744450567025521c9ba6b73335534fdcf336b1efd3dd623928c"
+    }
+  ],
+  "unchanged_runtime_locks_and_dependency_manifest": {
+    "scripts/cloud_inno_compiler_lock.json": {
+      "bytes": 16988,
+      "sha256": "c44e4bc9d2993bba84b68fede783b7f6e0a772df9a1811445b6af0f776e9776e"
+    },
+    "scripts/cloud_inno_extract_windows_lock.json": {
+      "bytes": 4179,
+      "sha256": "5e5ce0cad603feade8b7a3d2eecd0a1fad0c39c24c6be99d66395932cd04f7b5"
+    },
+    "scripts/cloud_derived_package_owner.py": {
+      "bytes": 90312,
+      "sha256": "68064c8d528a0cb8deeca2ef649300f2739967dc99ac4d5e959fbccd6ef2cf0e"
+    },
+    "scripts/Invoke-DerivedPackageOwner.ps1": {
+      "bytes": 19594,
+      "sha256": "b3a43a4002d3ade56b8bf6c780257a34cea77a8ca15d83a2c72337930a9330df"
+    },
+    "requirements/cloud-locks.json": {
+      "bytes": 806,
+      "sha256": "0cdf6ccf7022ca3345ab4d28c58c3aac7596ae4ec41f69bfc7c65c3523475f01"
+    }
+  },
+  "bundle": {
+    "name": "public-tools.zip",
+    "bytes": 17983993,
+    "sha256": "5c8e195119d0a98004d392ecd2e88bce22a71528b057ea2fba1f4354c24ed662"
+  },
+  "accepted_native_source": "4f4aec62417c92d3ef4c4030d32f13b666b32e11",
+  "accepted_native_run_id": 38000991945,
+  "existing_native_report_revalidated": false,
+  "controller_source": "71a3d52c83fd0a7b42e6476c72949b80859b972e",
+  "all_authority_and_qualification_flags_closed": true,
+  "new_credentials_or_permissions": false,
+  "actual_qa_source_materialized": false,
+  "future_native_run_id": null,
+  "formal_tag": null
+}

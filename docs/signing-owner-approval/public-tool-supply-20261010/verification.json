@@ -1,0 +1,55 @@
+{
+  "schema": "costflow.public_tool_supply_verification.v1",
+  "checked_utc": "2026-10-10T23:46:53.410468+00:00",
+  "startup": {
+    "as_found": "dedicated_paths_present",
+    "mode": "verified_existing",
+    "helper_status": "passed",
+    "doctor_exit": 0,
+    "exit": 0,
+    "python": "3.13.7",
+    "active_locked_requirements": 113
+  },
+  "focused_tests": {
+    "passed": 27,
+    "failed": 0,
+    "errors": 0,
+    "exit": 0,
+    "junit": "junit.xml"
+  },
+  "ruff_exit": 0,
+  "compile_import_exit": 0,
+  "powershell_parse_exit": 0,
+  "actual_public_supply_cli": {
+    "exit": 0,
+    "archive_files": 104,
+    "bytes": 17983993,
+    "sha256": "5c8e195119d0a98004d392ecd2e88bce22a71528b057ea2fba1f4354c24ed662",
+    "new_zip_exact_member_readback": true
+  },
+  "current_owner_public_gate": {
+    "matching_inventory": true,
+    "rejection": "OWNER_OPERATIONAL_TOOL_QUALIFICATION_PENDING",
+    "custody_or_tool_materialization": false
+  },
+  "accepted_native_material_extraction_or_qualification_repeated": false,
+  "native_windows_execution": false,
+  "actions_dispatched": false,
+  "new_paid_resource": false,
+  "application_dependencies_changed": false,
+  "report_custody_code_changed": false,
+  "qa_reference_materialization": {
+    "library_file_id": "libfile_4ad0185a4a548191a85f03baa7696b7f",
+    "attempts": 2,
+    "consumer_local_retry": 1,
+    "exit_each": 1,
+    "error_each": "library file transfer failed: download failed",
+    "exact_current_qa_contract_audit_completed": false
+  },
+  "remaining": [
+    "QA current reference bytes must be readable",
+    "original shared profile and proposed fixed path review; no path rewrite",
+    "actual native verifier identities and current consumer qualification",
+    "frozen artifact delivery run/name, resource admission and custody approval"
+  ]
+}

@@ -1,0 +1,51 @@
+{
+  "schema": "costflow.public_tool_layout.disabled.v1",
+  "enabled": false,
+  "ready": false,
+  "windows_qualified": false,
+  "signing_allowed": false,
+  "execution_authorized": false,
+  "root": "C:\\CostFlowPublicTools\\inno-6.4.0-666bbba8",
+  "compiler_root": "C:\\CostFlowPublicTools\\inno-6.4.0-666bbba8\\compiler",
+  "extractor": "C:\\CostFlowPublicTools\\inno-6.4.0-666bbba8\\extractor\\innoextract.exe",
+  "public_ca": "C:\\CostFlowPublicTools\\inno-6.4.0-666bbba8\\ca\\costflow_ca.cer",
+  "bundle_name": "public-tools.zip",
+  "namespace": {
+    "compiler": "compiler/",
+    "extractor": "extractor/"
+  },
+  "profile_rewritten": false,
+  "actual_owner_commit": "9f38929145fdcb9d34c912cb65be464428908ea3",
+  "actual_qa_commit": "acb47697e228c584bf10aed25e4f4f127e578ed6",
+  "actual_signing_source_bytes_independently_supplied": false,
+  "controller_commit": "71a3d52c83fd0a7b42e6476c72949b80859b972e",
+  "verification_tools": {
+    "python": {
+      "path": "",
+      "bytes": 0,
+      "sha256": ""
+    },
+    "pwsh": {
+      "path": "",
+      "bytes": 0,
+      "sha256": ""
+    },
+    "signtool": {
+      "historical_path": "C:/Program Files (x86)/Windows Kits/10/bin/10.0.26100.0/x64/signtool.exe",
+      "historical_sha256": "e7b517a6a2828af2d1fba3da60ae1e322a95141bfae192622725329630caa2b3",
+      "bytes": 0,
+      "current_host_qualified": false
+    }
+  },
+  "pending": [
+    "fixed layout requires independent review and original external profile approval; no live directory claimed",
+    "same absolute Python/pwsh/signtool paths and public native identities",
+    "resource and native public-inspection approval; no Windows run authorized",
+    "separate operational compiler/extractor admission and current native consumer/cleanup qualification",
+    "public artifact run/name remain unconfigured; do not invent upload or run identity",
+    "QA acb47697 Library source materialization failed; exact current consumer source/paths remain unverified"
+  ],
+  "expected_shared_profile_sha256": "7e142c419e6539b5526dbfb4edcb50dbed26655678e8deac3ec42c1b383c7d23",
+  "current_owner_target_bytes_match_publication_receipt": true,
+  "actual_qa_source_bytes_read": false
+}
