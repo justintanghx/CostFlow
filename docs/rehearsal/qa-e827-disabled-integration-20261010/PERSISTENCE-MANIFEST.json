@@ -1,0 +1,29 @@
+{
+  "branch": "prep/qa-e827-disabled-integration-20261010",
+  "documented_directory": "docs/rehearsal/qa-e827-disabled-integration-20261010",
+  "source_parent": "71a3d52c83fd0a7b42e6476c72949b80859b972e",
+  "controller_tree": "26914ff1c82be4893ae3a3f84feacd29c1faea7e",
+  "library_file_id": "libfile_b0d06beb2204819195f23d89f1e2271a",
+  "accepted_zip_sha256": "5a47bd22ac726094ba5643d85f8bd8ac8093adee600c209a7a9b5e07d729641c",
+  "accepted_members_persisted": 44,
+  "controller_archive_retained_in_parent": {
+    "source_repository": "https://github.com/justintanghx/CostFlow.git",
+    "source_commit": "71a3d52c83fd0a7b42e6476c72949b80859b972e",
+    "source_tree": "26914ff1c82be4893ae3a3f84feacd29c1faea7e",
+    "original_archive": "controller-source-71a3d52c.tar.gz",
+    "bytes": 12483512,
+    "sha256": "c166bbcd3e64958f591e6dae97375fafad66ce7cfc9585c540cd4c58f045078a",
+    "git_argv": [
+      "git",
+      "archive",
+      "--format=tar.gz",
+      "--prefix=CostFlow-71a3d52c/",
+      "--output=<ordinary external output path>/controller-source-71a3d52c.tar.gz",
+      "71a3d52c83fd0a7b42e6476c72949b80859b972e"
+    ],
+    "reason_not_duplicated_in_git": "All2846controller blobs already exist in this preparation commit parent; reconstruct using those exact Git objects. No binary backup duplicate is necessary."
+  },
+  "scope": "artifact persistence only; no new design, installation or activation",
+  "current_default_branch": "main",
+  "current_default_sha": "d0b28eb3f588a16757019b27d3382e40cd2c5019"
+}

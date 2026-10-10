@@ -1,0 +1,8 @@
+{
+  "status": "succeeded",
+  "library_file_id": "libfile_a33520b6f4748191adec241bacd9d689",
+  "file_id": "file_0000000044508209a96b6ee1c7f070e6",
+  "archive": "/workspace/CostFlow-QA-exact-run-bridge-deadline-df9b7905-20261010.zip",
+  "archive_sha256": "b07cbb534252a2a23fbde70641ff7c60903eb257f0672d7fd8a62a4d4d37f8db",
+  "code_sha256": "df9b790588ea32c33bf2695471e143d1cbc3a7143ff1df0618eb43f4068c6c8a"
+}

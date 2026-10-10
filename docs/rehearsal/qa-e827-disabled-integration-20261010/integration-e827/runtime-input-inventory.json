@@ -1,0 +1,61 @@
+{
+  "schema": "costflow.disabled_integration_input_inventory.v1",
+  "controller_archive": "controller-source-71a3d52c.tar.gz",
+  "full_controller_source_and_locked_tool_inputs_supplied": true,
+  "controller_archive_is_not_runtime_git_checkout": true,
+  "runtime_controller_git_checkout": "justintanghx/CostFlow@71a3d52c83fd0a7b42e6476c72949b80859b972e, tree26914ff1c82be4893ae3a3f84feacd29c1faea7e",
+  "operational_inputs": [
+    {
+      "path": "RUNNER_TEMP/costflow-qa-exact-run-receiver/issuer-pin.json",
+      "independent_sha256": "ISSUER_PIN_SHA256",
+      "source": "independently installed immutable issuer pin; example Signing-review/scripts/qa/exact-run/issuer-pin.disabled.json",
+      "status": "pending; blank workflow value and incomplete example reject"
+    },
+    {
+      "path": "RUNNER_TEMP/costflow-qa-exact-run-owner/owner-authorization.json",
+      "independent_sha256": "OWNER_AUTHORIZATION_SHA256",
+      "source": "separate authenticated owner dispatch inputs; example Signing-review/scripts/qa/exact-run/owner-delivery-authorization.disabled.json",
+      "status": "pending; example delivery_approved=false and unknown owner/run/SID/deadlines are blank"
+    },
+    {
+      "path": "RUNNER_TEMP/costflow-qa-exact-run-owner/qa-approval.json",
+      "independent_sha256": "external authorization.approval_hashes.qa",
+      "source": "external owner body; original disabled schema is controller archive/scripts/cloud_qa_verification_approval.disabled.json",
+      "status": "pending; no live CurrentUser grant or body generated"
+    },
+    {
+      "path": "RUNNER_TEMP/costflow-qa-exact-run-owner/outer-approval.json",
+      "independent_sha256": "external authorization.approval_hashes.outer",
+      "source": "external owner body; original disabled schema is controller archive/scripts/cloud_windows_outer_approval.disabled.json",
+      "status": "pending; no live LocalMachine grant or body generated"
+    },
+    {
+      "path": "RUNNER_TEMP/costflow-completed-qa-approval/current-input.json",
+      "independent_sha256": "CURRENT_INPUT_SHA256",
+      "source": "existing separately owner-authenticated current-source receipt/binding input; schema implementation controller archive/scripts/cloud_windows_acceptance.py::current_source_payload_input",
+      "status": "pending external body/receipt identities; bridge does not deliver or author it"
+    },
+    {
+      "path": "RUNNER_TEMP/costflow-derived-approval/profile.json",
+      "independent_sha256": "DERIVED_PROFILE_SHA256",
+      "source": "existing independent owner package/profile; disabled source schema controller archive/scripts/cloud_derived_package_policy.disabled.json",
+      "status": "pending external body and DERIVED_OWNER_RUN_ID/DERIVED_ARTIFACT_ID/DERIVED_ARTIFACT_SHA256; bridge does not deliver or normalize it"
+    },
+    {
+      "path": "workflow resource_admission_json/resource_admission_sha256",
+      "independent_sha256": "RESOURCE_ADMISSION_SHA256",
+      "source": "fresh independent actual owner ledger; unchanged engine included in controller archive/scripts/cloud_shipping_admission.py and embedded byte-identically",
+      "status": "pending; installed COSTFLOW_ADMISSION_POLICY_JSON is empty in BOTH jobs; no new grant/reservation constructed"
+    }
+  ],
+  "external_inputs_claimed_delivered": false,
+  "exact_immutable_qa_ref_and_installation": "pending owner publication/readback, separate from e827 source applicability",
+  "host_tools": {
+    "python": "3.13.7 selected by full-SHA setup action then locked existing environment; no install executed here",
+    "windows_runner": "windows-2025 pending real native qualification",
+    "winapp": "setup-WinAppCli@07e45eaf0aaadc0334d061257805477991612ce6 with versionv0.7.0",
+    "dotnet": "existing .NET8 runtime availability enforced, not installed by this task",
+    "read_credentials": "only existing COSTFLOW_FIXED_SOURCE_READ_TOKEN reference; no value retrieved, created or changed"
+  },
+  "limits": "QA20minutes and original1170/1190/1195second gates; issuer60second task/challenge, original aggregate270/55MiB/1day limits not raised; separate issuer must be charged by pending owner admission"
+}

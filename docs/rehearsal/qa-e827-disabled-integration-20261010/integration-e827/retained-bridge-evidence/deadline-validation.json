@@ -1,0 +1,94 @@
+{
+  "status": "passed",
+  "python": "3.13.7",
+  "controller_source": {
+    "commit": "71a3d52c83fd0a7b42e6476c72949b80859b972e",
+    "tree": "26914ff1c82be4893ae3a3f84feacd29c1faea7e"
+  },
+  "branch": "prep/completed-qa-disabled-winapp-20261010",
+  "dirty_porcelain": "",
+  "bridge_code_sha256": "df9b790588ea32c33bf2695471e143d1cbc3a7143ff1df0618eb43f4068c6c8a",
+  "compile_status": "passed",
+  "ruff_exit": 0,
+  "ruff_findings": 0,
+  "junit": [
+    {
+      "name": "pytest",
+      "errors": "0",
+      "failures": "0",
+      "skipped": "0",
+      "tests": "114",
+      "time": "2.339",
+      "timestamp": "2026-10-10T10:49:08.733382+00:00",
+      "hostname": "ef3c390c5ac5"
+    }
+  ],
+  "deadline_regressions": [
+    {
+      "classname": "test_exact_run_delivery",
+      "name": "test_delayed_receiver_entry_bounds_stalled_first_call_to_original_challenge[59]",
+      "time": "1.002"
+    },
+    {
+      "classname": "test_exact_run_delivery",
+      "name": "test_delayed_receiver_entry_bounds_stalled_first_call_to_original_challenge[59.8]",
+      "time": "0.202"
+    },
+    {
+      "classname": "test_exact_run_delivery",
+      "name": "test_challenge_clock_is_required_and_rejected_before_any_external_io[missing]",
+      "time": "0.002"
+    },
+    {
+      "classname": "test_exact_run_delivery",
+      "name": "test_challenge_clock_is_required_and_rejected_before_any_external_io[expired]",
+      "time": "0.001"
+    },
+    {
+      "classname": "test_exact_run_delivery",
+      "name": "test_challenge_clock_is_required_and_rejected_before_any_external_io[future]",
+      "time": "0.001"
+    },
+    {
+      "classname": "test_exact_run_delivery",
+      "name": "test_challenge_clock_is_required_and_rejected_before_any_external_io[before_batch]",
+      "time": "0.001"
+    },
+    {
+      "classname": "test_exact_run_delivery",
+      "name": "test_retained_clock_cannot_be_later_than_authenticated_challenge_upload",
+      "time": "0.004"
+    },
+    {
+      "classname": "test_exact_run_delivery",
+      "name": "test_delayed_entry_spends_only_remaining_original_window",
+      "time": "0.004"
+    },
+    {
+      "classname": "test_exact_run_delivery",
+      "name": "test_deadline_crossed_by_readiness_write_rejects_completion",
+      "time": "0.014"
+    },
+    {
+      "classname": "test_exact_run_delivery",
+      "name": "test_cli_rechecks_deadline_before_publishing_hashes[before_open]",
+      "time": "0.002"
+    },
+    {
+      "classname": "test_exact_run_delivery",
+      "name": "test_cli_rechecks_deadline_before_publishing_hashes[before_write]",
+      "time": "0.001"
+    },
+    {
+      "classname": "test_exact_run_delivery",
+      "name": "test_public_ready_receipt_does_not_persist_monotonic_publication_fence",
+      "time": "0.012"
+    }
+  ],
+  "native_windows_acceptance": false,
+  "source_file_sha256": {
+    "scripts/cloud_release_assets.py": "a45bd3b4a5d7009b09613d26308ab3499a9535b437169df39f6d5f96f0b3b599",
+    "scripts/cloud_windows_acceptance.py": "581bab21a7e032b4c16e76a6d1f3cd119d30d466295ef070fb023637b0e4a35c",
+    ".github/workflows/ci.yml": "b1a8ce43ebf6f1b482089e58fa2fbf39aefea49a66b33b9092a4af217e38bbf0"
+  }
+}

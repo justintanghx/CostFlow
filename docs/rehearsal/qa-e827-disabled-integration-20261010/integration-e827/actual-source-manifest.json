@@ -1,0 +1,108 @@
+{
+  "accepted_workflow": {
+    "bytes": 17750,
+    "sha256": "d946c52a5a726374a67b617a90f1a6a390e4b9ca0d2c75d70062be83dc69618c"
+  },
+  "actions_run": false,
+  "base": {
+    "bytes": 19498,
+    "commit": "e82724131f0eb9372ae034b80e903b37741f8a62",
+    "repository": "justintanghx/CostFlow-Signing",
+    "sha256": "60420f310742427f9307afe0d758fad8c75c3f8985429539e09e9a4ed2d4734c",
+    "whole_signing_archive_received": false,
+    "workflow": ".github/workflows/cloud-signing-prepared.yml"
+  },
+  "bridge_code_sha256": "df9b790588ea32c33bf2695471e143d1cbc3a7143ff1df0618eb43f4068c6c8a",
+  "ci_sha256": "b1a8ce43ebf6f1b482089e58fa2fbf39aefea49a66b33b9092a4af217e38bbf0",
+  "controller": {
+    "archive": "controller-source-71a3d52c.tar.gz",
+    "archive_bytes": 12483512,
+    "archive_is_inspection_only_not_git_checkout": true,
+    "archive_sha256": "c166bbcd3e64958f591e6dae97375fafad66ce7cfc9585c540cd4c58f045078a",
+    "clean": true,
+    "commit": "71a3d52c83fd0a7b42e6476c72949b80859b972e",
+    "tree": "26914ff1c82be4893ae3a3f84feacd29c1faea7e"
+  },
+  "cumulative_patch_applications": [
+    {
+      "argv": [
+        "git",
+        "-C",
+        "/workspace/costflow-qa-exact-run-bridge-20261010/integration-e827/patch-check",
+        "apply",
+        "--whitespace=error-all",
+        "--check",
+        "/workspace/costflow-qa-exact-run-bridge-20261010/integration-e827/patches/01-accepted-completed-package-winapp.patch"
+      ],
+      "exit_code": 0,
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "git",
+        "-C",
+        "/workspace/costflow-qa-exact-run-bridge-20261010/integration-e827/patch-check",
+        "apply",
+        "--whitespace=error-all",
+        "/workspace/costflow-qa-exact-run-bridge-20261010/integration-e827/patches/01-accepted-completed-package-winapp.patch"
+      ],
+      "exit_code": 0,
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "git",
+        "-C",
+        "/workspace/costflow-qa-exact-run-bridge-20261010/integration-e827/patch-check",
+        "apply",
+        "--whitespace=error-all",
+        "--check",
+        "/workspace/costflow-qa-exact-run-bridge-20261010/integration-e827/patches/02-exact-run-bridge-integration.patch"
+      ],
+      "exit_code": 0,
+      "stderr": ""
+    },
+    {
+      "argv": [
+        "git",
+        "-C",
+        "/workspace/costflow-qa-exact-run-bridge-20261010/integration-e827/patch-check",
+        "apply",
+        "--whitespace=error-all",
+        "/workspace/costflow-qa-exact-run-bridge-20261010/integration-e827/patches/02-exact-run-bridge-integration.patch"
+      ],
+      "exit_code": 0,
+      "stderr": ""
+    }
+  ],
+  "integrated_files": {
+    ".github/workflows/cloud-qa-exact-run-approval-owner.disabled.yml": {
+      "bytes": 59508,
+      "sha256": "f93f3d9bd84318134514e3d055df1f1cb1978d180a98626720f147495d741fbf"
+    },
+    ".github/workflows/cloud-signing-prepared.yml": {
+      "bytes": 66352,
+      "sha256": "9eaf61760c088d700b802c06bfff56825907e09f930406db1e59901de7157c88"
+    },
+    "scripts/qa/exact-run/exact_run_delivery.py": {
+      "bytes": 34912,
+      "sha256": "df9b790588ea32c33bf2695471e143d1cbc3a7143ff1df0618eb43f4068c6c8a"
+    },
+    "scripts/qa/exact-run/issuer-pin.disabled.json": {
+      "bytes": 595,
+      "sha256": "0d0492980c701d453b1c225504ce08c6cbe47ba5f5a4760a5aaa76d97afba6f6"
+    },
+    "scripts/qa/exact-run/owner-delivery-authorization.disabled.json": {
+      "bytes": 1477,
+      "sha256": "9cd2a288718cd3aebcaffdc978f22108ffc6ff48560bc64e44f23ea88830e254"
+    }
+  },
+  "known_owner_login_required_by_existing_source": "justintanghx",
+  "latest_signing_96017e60_applicability_claimed": false,
+  "native_windows_acceptance": false,
+  "operational_approval_generated": false,
+  "runtime_input_inventory": "runtime-input-inventory.json",
+  "scope": "Exact e827 QA file applicability and complete frozen controller source; no whole/latest Signing tree or activation acceptance",
+  "status": "disabled_source_integration_only",
+  "unknown_external_owner_actor_binding_in_disabled_authorization": "blank and rejecting"
+}

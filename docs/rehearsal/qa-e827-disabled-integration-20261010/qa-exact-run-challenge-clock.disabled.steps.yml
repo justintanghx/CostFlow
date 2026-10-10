@@ -1,0 +1,13 @@
+# Review fragment: insert immediately BEFORE existing challenge creation/upload, not at receiver entry.
+# This conservative local clock only bounds I/O and grants no consent; authenticate artifact ordering later.
+steps:
+- name: Retain original challenge clock BEFORE existing challenge creation/upload
+  if: false
+  shell: pwsh
+  run: '$ErrorActionPreference = ''Stop''
+
+    if ($env:COSTFLOW_QA_CHALLENGE_STARTED_UTC) { throw ''Original challenge clock already retained'' }
+
+    "COSTFLOW_QA_CHALLENGE_STARTED_UTC=$([DateTimeOffset]::UtcNow.ToString(''yyyy-MM-ddTHH:mm:ss.ffffffZ''))" >> $env:GITHUB_ENV
+
+    '

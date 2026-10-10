@@ -1,0 +1,17 @@
+{
+  "status": "passed",
+  "python": "3.13.7",
+  "site_packages_enabled": false,
+  "controller_source": {
+    "commit": "71a3d52c83fd0a7b42e6476c72949b80859b972e",
+    "tree": "26914ff1c82be4893ae3a3f84feacd29c1faea7e"
+  },
+  "bridge_code_sha256": "df9b790588ea32c33bf2695471e143d1cbc3a7143ff1df0618eb43f4068c6c8a",
+  "loaded_modules": [
+    "scripts.cloud_release_assets",
+    "scripts.cloud_windows_acceptance",
+    "scripts.cloud_qa_verification_trust",
+    "scripts.cloud_windows_outer_acceptance"
+  ],
+  "native_acceptance": false
+}

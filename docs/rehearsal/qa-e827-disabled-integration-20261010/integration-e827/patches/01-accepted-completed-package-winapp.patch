@@ -1,0 +1,238 @@
+diff --git a/.github/workflows/cloud-signing-prepared.yml b/.github/workflows/cloud-signing-prepared.yml
+--- a/.github/workflows/cloud-signing-prepared.yml
++++ b/.github/workflows/cloud-signing-prepared.yml
+@@ -1,7 +1,8 @@
+-# Static owner installation only; no budget is embedded and no execution follows installation.
+-# Keep main/old refs unchanged. Control must pass live Contents-read preflight before one dispatch.
+-name: CostFlow shipping observed unqualified
+-on:
++# Review patch only. No execution, live installation, budget allocation or approval.
++# Base controls are 4268ad54; the minimal host/entrypoint delta needs a new reviewed identity.
++# Runtime dispatch selectors are identity hints; independent owner approval remains mandatory.
++name: CostFlow completed-package QA (disabled review only)
++'on':
+   workflow_dispatch:
+     inputs:
+       resource_admission_json:
+@@ -10,41 +11,69 @@
+       resource_admission_sha256:
+         required: true
+         type: string
++      qa_workflow_sha:
++        description: Identity selector only; independent owner runtime approval is still required
++        required: true
++        type: string
++      owner_batch_sha256:
++        description: Challenge selector only; the materializer checks its independently approved batch
++        required: true
++        type: string
+ permissions: {}
+ concurrency:
+-  group: costflow-shipping-observed-unqualified-20261007-v10
++  group: costflow-completed-package-qa-review-20261010
+   cancel-in-progress: false
+ jobs:
+-  observed_unqualified:
+-    if: >-
+-      github.repository == 'justintanghx/CostFlow-Signing' &&
+-      github.event_name == 'workflow_dispatch' &&
+-      github.actor == 'justintanghx' && github.triggering_actor == 'justintanghx' &&
+-      github.ref == 'refs/heads/qa-shipping-observed-unqualified-20261007-v10' &&
+-      github.workflow_ref == 'justintanghx/CostFlow-Signing/.github/workflows/cloud-signing-prepared.yml@refs/heads/qa-shipping-observed-unqualified-20261007-v10' &&
+-      github.run_attempt == 1 &&
+-      github.workflow_sha == github.sha
++  completed_package_qa:
++    if: false
+     runs-on: windows-2025
+     timeout-minutes: 20
+     permissions:
+       actions: read
+     env:
+-      FROZEN_SOURCE_SHA: a07083f9275605bcd8255b79ded4334518ca0092
+-      FROZEN_SOURCE_TREE: d94435214182b07e9651479b5c1716b29eff750f
+-      OWNER_BINDING_SHA256: 59128844693cc764d4daa3945034f4b74b61e6b39d0135ce089942a2a42082c8
++      REVIEW_BASE_CONTROL_SHA: 4268ad541802060756a2989e4da46fb5d2c16357
++      REVIEW_BASE_CONTROL_TREE: fbf48495b96e2463ae8dbb5c0d1fc2836486ce5a
++      FROZEN_SOURCE_SHA: ''
++      FROZEN_SOURCE_TREE: ''
++      FROZEN_QA_WORKFLOW_SHA: ${{ inputs.qa_workflow_sha }}
++      FROZEN_QA_REF: ''
++      OWNER_BATCH_SHA256: ${{ inputs.owner_batch_sha256 }}
++      CURRENT_INPUT_SHA256: ''
++      EXPECTED_APPLICATION_COMMIT: ''
++      EXPECTED_APPLICATION_TREE: ''
++      EXPECTED_APPLICATION_VERSION: ''
++      DERIVED_PROFILE_SHA256: ''
++      DERIVED_OWNER_RUN_ID: ''
++      DERIVED_ARTIFACT_ID: ''
++      DERIVED_ARTIFACT_SHA256: ''
++      OUTER_APPROVAL_SHA256: ''
++      COSTFLOW_QA_TRUST_APPROVAL_SHA256: ''
+     defaults:
+       run:
+         shell: pwsh
+     steps:
+-      - name: Original clock and externally reviewed free resource admission
++      - name: Original clock and fresh independently frozen resource admission (pending)
+         id: admission
+         env:
+           RESOURCE_ADMISSION_JSON: ${{ inputs.resource_admission_json }}
+           RESOURCE_ADMISSION_SHA256: ${{ inputs.resource_admission_sha256 }}
+-          COSTFLOW_ADMISSION_POLICY_JSON: '{"artifact_expiry_utc":"2026-10-07T10:28:57Z","artifact_reserve_bytes":2097152,"existing_reservations_floor_units":403.7,"fixed_fields":{"artifact_cumulative_cap_bytes":486539264,"incremental_monetary_budget_usd":0,"observation_free_units_required":40,"observation_windows_minutes_cap":20,"official_billable_usd":0,"official_budget_usd":0,"official_stop_usage":"Yes","old_signing_triggers_disjoint":true,"owner_reviewed":true,"schema":"costflow.shipping_observation_resource_admission.v2","signing_minutes_cap":35,"signing_minutes_reserved":22,"signing_minutes_used":13,"spending_hard_stop_usd":0,"usage_source":"owner-official-usage-readback"},"maximum_age_seconds":300,"maximum_bytes":8192,"observation_reservation_id":"qa-shipping-observed-unqualified-20261007-v10","owner_login":"justintanghx","review_scope":"2026-10-07 v10 preparation only; fresh reviewed budget and new one-shot intent required; approved two-attempt cap, second attempt separately frozen","schema":"costflow.shipping_admission_policy.v1"}'
++          COSTFLOW_ADMISSION_POLICY_JSON: ''
+         run: |
+           $ErrorActionPreference = 'Stop'
+           "BATCH_STARTED_UTC=$([DateTimeOffset]::UtcNow.ToString('o'))" >> $env:GITHUB_ENV
++          # The job remains literally false and these installation pins stay blank.
++          foreach ($value in @($env:FROZEN_SOURCE_SHA, $env:FROZEN_SOURCE_TREE, $env:FROZEN_QA_WORKFLOW_SHA)) {
++            if ($value -cnotmatch '^[0-9a-f]{40}$') { throw 'Owner installation identity pending' }
++          }
++          if ($env:FROZEN_QA_REF -cnotmatch '^refs/tags/[A-Za-z0-9_.-]{1,100}$' -or
++              $env:GITHUB_REPOSITORY -cne 'justintanghx/CostFlow-Signing' -or
++              $env:GITHUB_EVENT_NAME -cne 'workflow_dispatch' -or
++              $env:GITHUB_ACTOR -cne 'justintanghx' -or $env:GITHUB_TRIGGERING_ACTOR -cne 'justintanghx' -or
++              $env:GITHUB_RUN_ATTEMPT -cne '1' -or $env:GITHUB_REF -cne $env:FROZEN_QA_REF -or
++              $env:GITHUB_WORKFLOW_SHA -cne $env:GITHUB_SHA -or $env:GITHUB_SHA -cne $env:FROZEN_QA_WORKFLOW_SHA -or
++              $env:GITHUB_WORKFLOW_REF -cne "justintanghx/CostFlow-Signing/.github/workflows/cloud-signing-prepared.yml@$env:FROZEN_QA_REF") {
++            throw 'One immutable owner QA workflow attempt required'
++          }
+           # Existing standalone Python validates admission only; product setup remains pinned below.
+           $failure = 'resource-admission-python-selection-failed'
+           try {
+@@ -71,8 +100,8 @@
+           repository: justintanghx/CostFlow
+           ref: ${{ env.FROZEN_SOURCE_SHA }}
+           token: ${{ secrets.COSTFLOW_FIXED_SOURCE_READ_TOKEN }}
+-          persist-credentials: false
+-          fetch-depth: 1
++          persist-credentials: 'false'
++          fetch-depth: '1'
+           path: source
+       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+         with:
+@@ -83,9 +112,9 @@
+           $ErrorActionPreference = 'Stop'
+           python scripts/cloud_dev.py verify-source --expected-commit $env:FROZEN_SOURCE_SHA --expected-tree $env:FROZEN_SOURCE_TREE --attempt 1
+           if ($LASTEXITCODE -ne 0) { throw 'Frozen controls source check failed' }
+-          python scripts/cloud_dev.py setup --venv "$env:RUNNER_TEMP/costflow-shipping-observation-venv"
++          python scripts/cloud_dev.py setup --venv "$env:RUNNER_TEMP/costflow-completed-qa-venv"
+           if ($LASTEXITCODE -ne 0) { throw 'Locked environment setup failed' }
+-          $p = "$env:RUNNER_TEMP/costflow-shipping-observation-venv/Scripts/python.exe"
++          $p = "$env:RUNNER_TEMP/costflow-completed-qa-venv/Scripts/python.exe"
+           & $p scripts/cloud_dev.py doctor
+           if ($LASTEXITCODE -ne 0) { throw 'Locked environment preflight failed' }
+           $runtimes = dotnet --list-runtimes
+@@ -94,71 +123,66 @@
+       - uses: microsoft/setup-WinAppCli@07e45eaf0aaadc0334d061257805477991612ce6
+         with:
+           version: v0.7.0
+-      - name: Exact immutable read phase
+-        working-directory: source
+-        env:
+-          GITHUB_TOKEN: ${{ github.token }}
+-          COSTFLOW_SOURCE_READ_TOKEN: ${{ secrets.COSTFLOW_FIXED_SOURCE_READ_TOKEN }}
+-        run: |
+-          $ErrorActionPreference = 'Stop'
+-          & $env:QA_PYTHON scripts/cloud_release_assets.py --payload-qa --manifest scripts/cloud_windows_payload_qa_binding.json --manifest-sha256 $env:OWNER_BINDING_SHA256 --source-commit $env:FROZEN_SOURCE_SHA --source-tree $env:FROZEN_SOURCE_TREE --batch-started-utc $env:BATCH_STARTED_UTC --output "$env:RUNNER_TEMP/costflow-shipping-observation-inputs" --apply
+-          if ($LASTEXITCODE -ne 0) { throw 'Exact existing input acquisition failed' }
+-      - name: Shipping observation; functional result remains unqualified
+-        id: diagnostic
++      - name: Read-only runtime challenge; no approval or trust mutation
+         working-directory: source
+         run: |
+           $ErrorActionPreference = 'Stop'
+-          & $env:QA_PYTHON scripts/cloud_windows_acceptance.py --profile payload-247 --payload-scope shipping-observation --freeze scripts/cloud_windows_payload_qa_binding.json --freeze-sha256 $env:OWNER_BINDING_SHA256 --source-commit $env:FROZEN_SOURCE_SHA --source-tree $env:FROZEN_SOURCE_TREE --batch-started-utc $env:BATCH_STARTED_UTC --signed-archive "$env:RUNNER_TEMP/costflow-shipping-observation-inputs/signed-outer.zip" --baseline-setup "$env:RUNNER_TEMP/costflow-shipping-observation-inputs/CostFlow-win-Setup-2.4.6.exe" --baseline-full "$env:RUNNER_TEMP/costflow-shipping-observation-inputs/CostFlow-2.4.6-1666f93cd34c-full.nupkg" --output "$env:RUNNER_TEMP/costflow-shipping-observation" --confirm 'RUN ONE IMMUTABLE COSTFLOW PAYLOAD FUNCTIONAL DIAGNOSTIC' --apply
+-          $diagnosticExit = $LASTEXITCODE
+-          "exit_code=$diagnosticExit" >> $env:GITHUB_OUTPUT
+-          # Dedicated next-step check distinguishes the expected block from failures.
+-          exit 0
+-      - name: Check observed diagnostic goal without changing functional acceptance
+-        if: always() && steps.diagnostic.outputs.exit_code != ''
++          & $env:QA_PYTHON -m scripts.cloud_completed_qa_entry challenge
++          if ($LASTEXITCODE -ne 0) { throw 'Completed QA challenge failed' }
++      - name: One bounded runtime challenge for independent owner materializer
++        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
++        with:
++          name: costflow-completed-qa-challenge-${{ github.run_id }}-attempt1
++          path: ${{ runner.temp }}/costflow-completed-qa-challenge.json
++          if-no-files-found: error
++          retention-days: 1
++          compression-level: 9
++          include-hidden-files: false
++      - name: Independent owner delivery remains uninstalled
++        working-directory: source
++        run: |
++          # An independently reviewed materializer must bind this exact run/SID to the approved batch.
++          # QA cannot create approvals; replacing this stop requires a separate frozen installation review.
++          throw 'Independent owner approval delivery is not installed'
++      - name: Exact current-source immutable read phase
+         working-directory: source
+         run: |
+           $ErrorActionPreference = 'Stop'
+-          $summary = "$env:RUNNER_TEMP/costflow-shipping-observation/reports/summary.json"
+-          $hash = (Get-FileHash -LiteralPath $summary -Algorithm SHA256).Hash.ToLowerInvariant()
+-          & $env:QA_PYTHON scripts/cloud_windows_acceptance.py --profile payload-247 --freeze scripts/cloud_windows_payload_qa_binding.json --freeze-sha256 $env:OWNER_BINDING_SHA256 --source-commit $env:FROZEN_SOURCE_SHA --source-tree $env:FROZEN_SOURCE_TREE --check-observed-summary $summary --summary-sha256 $hash --diagnostic-exit-code '${{ steps.diagnostic.outputs.exit_code }}'
+-          if ($LASTEXITCODE -ne 0) { throw 'Observed goal unproven; infrastructure/security failure remains blocking' }
+-      - name: Select the one bounded generated safe summary
++          & $env:QA_PYTHON -m scripts.cloud_completed_qa_entry acquire
++          if ($LASTEXITCODE -ne 0) { throw 'Completed QA acquire failed' }
++        env: &id001
++          GITHUB_TOKEN: ${{ github.token }}
++          COSTFLOW_SOURCE_READ_TOKEN: ${{ secrets.COSTFLOW_FIXED_SOURCE_READ_TOKEN }}
++      - name: Existing completed-package intake and signed outer continuation
++        working-directory: source
++        run: |
++          $ErrorActionPreference = 'Stop'
++          & $env:QA_PYTHON -m scripts.cloud_completed_qa_entry run
++          if ($LASTEXITCODE -ne 0) { throw 'Completed QA run failed' }
++        env: *id001
++        id: completed_qa
++      - name: Select only the bounded completed-package public projection
+         id: safe_report
+         if: always()
+-        env:
+-          ADMISSION_OUTCOME: ${{ steps.admission.outcome }}
+-          ADMISSION_FAILURE: ${{ steps.admission.outputs.failure }}
+         run: |
+           $ErrorActionPreference = 'Stop'
+           $source = Join-Path $env:GITHUB_WORKSPACE 'source'
+-          if (-not (Test-Path -LiteralPath $source -PathType Container)) {
+-            $stage = 'checkout'
+-            $failure = 'source-checkout-not-completed'
+-            if ($env:ADMISSION_OUTCOME -ne 'success') {
+-              $stage = 'resource-admission'
+-              $failure = 'resource-admission-not-completed'
+-              if ($env:ADMISSION_FAILURE -cin @('resource-admission-python-selection-failed', 'resource-admission-failed')) { $failure = $env:ADMISSION_FAILURE }
+-            }
+-            $early = [ordered]@{ schema = 'costflow.shipping_observation_runner_failure.v1'; first_failure_stage = $stage; failure = $failure; functional_passed = $false; formal_trust_acceptance_qualified = $false; release_qualified = $false }
+-            [IO.File]::AppendAllText($env:GITHUB_STEP_SUMMARY, "CostFlow runner preparation failed`n$($early | ConvertTo-Json -Compress)`n", [Text.UTF8Encoding]::new($false))
++          if (-not (Test-Path -LiteralPath $source -PathType Container) -or [string]::IsNullOrEmpty($env:QA_PYTHON)) {
++            [IO.File]::AppendAllText($env:GITHUB_STEP_SUMMARY, "CostFlow completed QA preparation failed; no acceptance claimed`n", [Text.UTF8Encoding]::new($false))
+             exit 0
+           }
+-          Set-Location -LiteralPath $source
+-          $p = "$env:RUNNER_TEMP/costflow-shipping-observation/reports/summary.json"
+-          if (Test-Path -LiteralPath $p -PathType Leaf) {
+-            $item = Get-Item -LiteralPath $p -Force
+-            if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $item.Length -gt 65536) { throw 'Report artifact cap or path failed' }
+-            $hash = (Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash.ToLowerInvariant()
+-            & $env:QA_PYTHON scripts/cloud_windows_acceptance.py --profile payload-247 --freeze scripts/cloud_windows_payload_qa_binding.json --freeze-sha256 $env:OWNER_BINDING_SHA256 --source-commit $env:FROZEN_SOURCE_SHA --source-tree $env:FROZEN_SOURCE_TREE --check-safe-summary $p --summary-sha256 $hash
+-            if ($LASTEXITCODE -ne 0) { throw 'Generated public summary projection failed; upload refused' }
+-            "path=$p" >> $env:GITHUB_OUTPUT
++          $receipt = Join-Path $env:RUNNER_TEMP 'costflow-completed-qa/reports/summary.json'
++          if (Test-Path -LiteralPath $receipt -PathType Leaf) {
++            Set-Location -LiteralPath $source
++            & $env:QA_PYTHON -m scripts.cloud_completed_qa_entry report
++            if ($LASTEXITCODE -ne 0) { throw 'Safe public projection refused' }
+             'upload=true' >> $env:GITHUB_OUTPUT
+           }
+       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+         if: always() && steps.safe_report.outputs.upload == 'true'
+         with:
+-          name: costflow-shipping-observed-unqualified-${{ github.run_id }}
+-          path: ${{ steps.safe_report.outputs.path }}
++          name: costflow-completed-qa-summary-${{ github.run_id }}-attempt1
++          path: ${{ runner.temp }}/costflow-completed-qa-public-summary.json
+           if-no-files-found: error
+           retention-days: 1
+           compression-level: 9

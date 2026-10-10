@@ -1,0 +1,30 @@
+{
+  "status": "passed",
+  "python": "3.13.7",
+  "wiring_junit": [
+    {
+      "name": "pytest",
+      "errors": "0",
+      "failures": "0",
+      "skipped": "0",
+      "tests": "21",
+      "time": "2.087",
+      "timestamp": "2026-10-10T11:03:57.208700+00:00",
+      "hostname": "ef3c390c5ac5"
+    }
+  ],
+  "ruff_exit": 0,
+  "ruff_findings": 0,
+  "compile_status": "passed",
+  "bridge_core_unchanged": true,
+  "bridge_core_sha256": "df9b790588ea32c33bf2695471e143d1cbc3a7143ff1df0618eb43f4068c6c8a",
+  "retained_core_regression": {
+    "passed": 114,
+    "skipped": 0,
+    "junit": "retained-bridge-evidence/deadline-focused.junit.xml",
+    "rerun_for_wiring": false
+  },
+  "portable_powershell": "Parser only; no workflow script/native command execution",
+  "native_windows_acceptance": false,
+  "live_signing_latest_applicability": false
+}

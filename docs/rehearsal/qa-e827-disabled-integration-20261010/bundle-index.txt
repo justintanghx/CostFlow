@@ -1,0 +1,7 @@
+Disabled integration bundle index
+
+Primary review source: integration-e827/Signing-review/.github/workflows and scripts/qa/exact-run.
+Actual bases, cumulative patches, complete frozen controller inspection source and provenance are under integration-e827.
+README.txt there defines the remaining exact activation prerequisites and external input boundaries.
+Root files are reproducible review generator/test inputs and retained disabled component templates; they are not alternate installation workflows. Tests bind this task's exact controller checkout and already available portable parser; the source archive supplies inspection bytes rather than a replacement Git runtime.
+Do not rerun the generator over existing integration output: it deliberately refuses overwrite. Apply the supplied cumulative patches in a fresh ordinary review directory. No automatic installation, Actions or approval is authorized.

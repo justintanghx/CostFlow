@@ -1,0 +1,13 @@
+{
+  "offline_parser": {
+    "path": "/tmp/costflow-powershell-7.5.4.ycmfzxxf/bin/pwsh",
+    "sha256": "e0c6c82153c6655a842602be4ea7607d4e3a137b1956668ef44d1b1b7bf939b8",
+    "operation": "Management.Automation.Language.Parser.ParseFile only; scripts not executed"
+  },
+  "python": {
+    "path": "/workspace/CostFlow-Recovery-venv-95fda64d/bin/python",
+    "version": "3.13.7"
+  },
+  "native_windows_qualified": false,
+  "no_new_tool_download_or_install": true
+}

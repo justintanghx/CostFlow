@@ -1,0 +1,462 @@
+{
+  "branch": "prep/qa-e827-disabled-integration-20261010",
+  "sources": {
+    "candidate_base": "71a3d52c83fd0a7b42e6476c72949b80859b972e",
+    "default_branch": "d0b28eb3f588a16757019b27d3382e40cd2c5019"
+  },
+  "workflows": [
+    {
+      "source": "candidate_base",
+      "commit": "71a3d52c83fd0a7b42e6476c72949b80859b972e",
+      "path": ".github/workflows/ci.yml",
+      "sha256": "b1a8ce43ebf6f1b482089e58fa2fbf39aefea49a66b33b9092a4af217e38bbf0",
+      "events": [
+        "push",
+        "pull_request"
+      ],
+      "push_branches": [
+        "main",
+        "master"
+      ],
+      "new_branch_matches_push": false,
+      "create_trigger": false,
+      "decision": "explicit_literal_branches"
+    },
+    {
+      "source": "candidate_base",
+      "commit": "71a3d52c83fd0a7b42e6476c72949b80859b972e",
+      "path": ".github/workflows/cloud-derived-package-owner.disabled.yml",
+      "sha256": "6f05758069eaad6caecd156a1a6c9ba3d356ebb07c4e2d9239993cd7da429507",
+      "events": [
+        "workflow_dispatch"
+      ],
+      "push_branches": null,
+      "new_branch_matches_push": false,
+      "create_trigger": false,
+      "decision": "no_push"
+    },
+    {
+      "source": "candidate_base",
+      "commit": "71a3d52c83fd0a7b42e6476c72949b80859b972e",
+      "path": ".github/workflows/cloud-foundation-first-run.yml",
+      "sha256": "ca59789beca0cbb1deaffb64db8d19816ef7b8e9328887bd644fa9a47425c8f7",
+      "events": [
+        "push"
+      ],
+      "push_branches": [
+        "cloud/costflow-foundation-20261001"
+      ],
+      "new_branch_matches_push": false,
+      "create_trigger": false,
+      "decision": "explicit_literal_branches"
+    },
+    {
+      "source": "candidate_base",
+      "commit": "71a3d52c83fd0a7b42e6476c72949b80859b972e",
+      "path": ".github/workflows/cloud-foundation.yml",
+      "sha256": "75b88a21f60d03b6ee3dd1411d130147dd508b56ae6362f18aa9bd8eba8c16d8",
+      "events": [
+        "push",
+        "workflow_dispatch"
+      ],
+      "push_branches": [
+        "cloud/windows-unsigned-activation-20261002"
+      ],
+      "new_branch_matches_push": false,
+      "create_trigger": false,
+      "decision": "explicit_literal_branches"
+    },
+    {
+      "source": "candidate_base",
+      "commit": "71a3d52c83fd0a7b42e6476c72949b80859b972e",
+      "path": ".github/workflows/cloud-perf-foundation-smoke.yml",
+      "sha256": "1753168e9b2ecfef67943e1b8362eb757222f1e97746457ea4f618f66188e965",
+      "events": [
+        "push"
+      ],
+      "push_branches": [
+        "cloud/costflow-foundation-20261001"
+      ],
+      "new_branch_matches_push": false,
+      "create_trigger": false,
+      "decision": "explicit_literal_branches"
+    },
+    {
+      "source": "candidate_base",
+      "commit": "71a3d52c83fd0a7b42e6476c72949b80859b972e",
+      "path": ".github/workflows/cloud-signing-native-rehearsal.yml",
+      "sha256": "e015b589a990ba3385f41e869ceb862762da1e73c1dfdc51c1f90a58780a7150",
+      "events": [
+        "push"
+      ],
+      "push_branches": [
+        "cloud/signing-native-ownership-activation-v4"
+      ],
+      "new_branch_matches_push": false,
+      "create_trigger": false,
+      "decision": "explicit_literal_branches"
+    },
+    {
+      "source": "candidate_base",
+      "commit": "71a3d52c83fd0a7b42e6476c72949b80859b972e",
+      "path": ".github/workflows/cloud-signing-prepared.yml",
+      "sha256": "a05bf358c1754850b864eea21db3b0b484f6915789f06ce7b63d31c04db960ba",
+      "events": [
+        "workflow_dispatch"
+      ],
+      "push_branches": null,
+      "new_branch_matches_push": false,
+      "create_trigger": false,
+      "decision": "no_push"
+    },
+    {
+      "source": "candidate_base",
+      "commit": "71a3d52c83fd0a7b42e6476c72949b80859b972e",
+      "path": ".github/workflows/cloud-signing-root-rehearsal.yml",
+      "sha256": "2f6cb4112debcf7e6300e94519b6a66e375bd1a68cfbb067c565c86c17963542",
+      "events": [
+        "push"
+      ],
+      "push_branches": [
+        "cloud/signing-root-rehearsal-activation-v7"
+      ],
+      "new_branch_matches_push": false,
+      "create_trigger": false,
+      "decision": "explicit_literal_branches"
+    },
+    {
+      "source": "candidate_base",
+      "commit": "71a3d52c83fd0a7b42e6476c72949b80859b972e",
+      "path": ".github/workflows/cloud-unsigned-generic.yml",
+      "sha256": "7a0254051916adc01458fb686dae3ca7f6d02df235e9cd5d69ef9d372c956a16",
+      "events": [
+        "workflow_dispatch"
+      ],
+      "push_branches": null,
+      "new_branch_matches_push": false,
+      "create_trigger": false,
+      "decision": "no_push"
+    },
+    {
+      "source": "candidate_base",
+      "commit": "71a3d52c83fd0a7b42e6476c72949b80859b972e",
+      "path": ".github/workflows/cloud-unsigned-product.yml",
+      "sha256": "3a80451e91f32a092028765190671d43a540319bf72ef74b5696ba7f8179d4e4",
+      "events": [
+        "push"
+      ],
+      "push_branches": [
+        "cloud/unsigned-product-activation-v5"
+      ],
+      "new_branch_matches_push": false,
+      "create_trigger": false,
+      "decision": "explicit_literal_branches"
+    },
+    {
+      "source": "candidate_base",
+      "commit": "71a3d52c83fd0a7b42e6476c72949b80859b972e",
+      "path": ".github/workflows/cloud-velopack-fixture.yml",
+      "sha256": "716bb1499d33f17c1c8663096085f8be446df687a1f95893a4af7de89c7f1dd5",
+      "events": [
+        "push"
+      ],
+      "push_branches": [
+        "cloud/velopack-fixture-activation-v3"
+      ],
+      "new_branch_matches_push": false,
+      "create_trigger": false,
+      "decision": "explicit_literal_branches"
+    },
+    {
+      "source": "candidate_base",
+      "commit": "71a3d52c83fd0a7b42e6476c72949b80859b972e",
+      "path": ".github/workflows/cloud-windows-acceptance.yml",
+      "sha256": "ceb0cb05ba4f7be9c6847e55acb84d3c291a250fb61250e987760719f0e031e6",
+      "events": [
+        "push"
+      ],
+      "push_branches": [
+        "cloud/windows-unified-activation-20261002"
+      ],
+      "new_branch_matches_push": false,
+      "create_trigger": false,
+      "decision": "explicit_literal_branches"
+    },
+    {
+      "source": "candidate_base",
+      "commit": "71a3d52c83fd0a7b42e6476c72949b80859b972e",
+      "path": ".github/workflows/cloud-windows-baseline-inventory.yml",
+      "sha256": "fecb75985c161cae36cc45625e4570cd5b773b436399d093cfbdb1e1496abeb5",
+      "events": [
+        "push"
+      ],
+      "push_branches": [
+        "cloud/windows-baseline-inventory-activation-20261003"
+      ],
+      "new_branch_matches_push": false,
+      "create_trigger": false,
+      "decision": "explicit_literal_branches"
+    },
+    {
+      "source": "candidate_base",
+      "commit": "71a3d52c83fd0a7b42e6476c72949b80859b972e",
+      "path": ".github/workflows/cloud-windows-historical-diagnostic.yml",
+      "sha256": "7a9850761452b66962c3d1dc411e199774a2c5ee58c5db765f1ffc0076a75597",
+      "events": [
+        "push"
+      ],
+      "push_branches": [
+        "cloud/windows-coherent-guard-activation-20261003"
+      ],
+      "new_branch_matches_push": false,
+      "create_trigger": false,
+      "decision": "explicit_literal_branches"
+    },
+    {
+      "source": "candidate_base",
+      "commit": "71a3d52c83fd0a7b42e6476c72949b80859b972e",
+      "path": ".github/workflows/cloud-windows-native-upgrade.yml",
+      "sha256": "888beb910fe12bb5bb5aa9a9447da60756bf820afb15029f21e884f455eb9141",
+      "events": [
+        "push"
+      ],
+      "push_branches": [
+        "cloud/windows-native-upgrade-activation-20261004"
+      ],
+      "new_branch_matches_push": false,
+      "create_trigger": false,
+      "decision": "explicit_literal_branches"
+    },
+    {
+      "source": "candidate_base",
+      "commit": "71a3d52c83fd0a7b42e6476c72949b80859b972e",
+      "path": ".github/workflows/cloud-windows-observer-launch-selfcheck.yml",
+      "sha256": "a1952cb9e3275a382fe6dd1c83346fe63379f52cf95a3489c25270e9a2ba3490",
+      "events": [
+        "push"
+      ],
+      "push_branches": [
+        "cloud/windows-census-native-details-activation-20261003"
+      ],
+      "new_branch_matches_push": false,
+      "create_trigger": false,
+      "decision": "explicit_literal_branches"
+    },
+    {
+      "source": "candidate_base",
+      "commit": "71a3d52c83fd0a7b42e6476c72949b80859b972e",
+      "path": ".github/workflows/cloud-windows-targeted-diagnostic.yml",
+      "sha256": "3862e809bd0fdcbb3fb359e6908a4a6581f430c9cfce3543e94d465d38efcb77",
+      "events": [
+        "push"
+      ],
+      "push_branches": [
+        "cloud/windows-targeted-guard-activation-20261003"
+      ],
+      "new_branch_matches_push": false,
+      "create_trigger": false,
+      "decision": "explicit_literal_branches"
+    },
+    {
+      "source": "candidate_base",
+      "commit": "71a3d52c83fd0a7b42e6476c72949b80859b972e",
+      "path": ".github/workflows/native-linux-helper-controls.yml",
+      "sha256": "319ddab466ab9a2c01bf87ec1b43658128868b231de89a05bc111462b2558470",
+      "events": [
+        "workflow_dispatch"
+      ],
+      "push_branches": null,
+      "new_branch_matches_push": false,
+      "create_trigger": false,
+      "decision": "no_push"
+    },
+    {
+      "source": "candidate_base",
+      "commit": "71a3d52c83fd0a7b42e6476c72949b80859b972e",
+      "path": ".github/workflows/native-minimum-diagnostic.yml",
+      "sha256": "c479ce21fe33b9069e07be88bb4351647a58d552238e4047049668a3a83bc8a0",
+      "events": [
+        "workflow_dispatch"
+      ],
+      "push_branches": null,
+      "new_branch_matches_push": false,
+      "create_trigger": false,
+      "decision": "no_push"
+    },
+    {
+      "source": "candidate_base",
+      "commit": "71a3d52c83fd0a7b42e6476c72949b80859b972e",
+      "path": ".github/workflows/native-source-auth.yml",
+      "sha256": "b0052d478ea7fcdea4a4310deb8ef99114ff436887ecf3d95a62d984fcce9062",
+      "events": [
+        "push"
+      ],
+      "push_branches": [
+        "cloud/native-source-auth-qualify-20261002"
+      ],
+      "new_branch_matches_push": false,
+      "create_trigger": false,
+      "decision": "explicit_literal_branches"
+    },
+    {
+      "source": "candidate_base",
+      "commit": "71a3d52c83fd0a7b42e6476c72949b80859b972e",
+      "path": ".github/workflows/native-windows-capability.yml",
+      "sha256": "bd35c434a07041000ae94dbf17e08d0daffdff4512633633f2d89a5d2a82aec5",
+      "events": [
+        "workflow_dispatch"
+      ],
+      "push_branches": null,
+      "new_branch_matches_push": false,
+      "create_trigger": false,
+      "decision": "no_push"
+    },
+    {
+      "source": "candidate_base",
+      "commit": "71a3d52c83fd0a7b42e6476c72949b80859b972e",
+      "path": ".github/workflows/private-postgres-source.yml",
+      "sha256": "f89fb3c72359078baff2c55861d35d1604a927b804a5365372e87a7d5be1a676",
+      "events": [
+        "push"
+      ],
+      "push_branches": [
+        "cloud/private-postgres-qualify-20261002"
+      ],
+      "new_branch_matches_push": false,
+      "create_trigger": false,
+      "decision": "explicit_literal_branches"
+    },
+    {
+      "source": "candidate_base",
+      "commit": "71a3d52c83fd0a7b42e6476c72949b80859b972e",
+      "path": ".github/workflows/same-host-components-synthetic.yml",
+      "sha256": "f2b7c3038b3e85d6d2c6a841ba26942f8b69c6e187f2a7a25802bac4c5d552df",
+      "events": [
+        "push"
+      ],
+      "push_branches": [
+        "cloud/same-host-components-delivery-20261004"
+      ],
+      "new_branch_matches_push": false,
+      "create_trigger": false,
+      "decision": "explicit_literal_branches"
+    },
+    {
+      "source": "candidate_base",
+      "commit": "71a3d52c83fd0a7b42e6476c72949b80859b972e",
+      "path": ".github/workflows/same-host-recovery-synthetic.yml",
+      "sha256": "3cfcfe842baaa0404c3ea949b4d87979c302a911711b25d27838a42bb301851a",
+      "events": [
+        "push"
+      ],
+      "push_branches": [
+        "cloud/same-host-recovery-path-qualify-20261003"
+      ],
+      "new_branch_matches_push": false,
+      "create_trigger": false,
+      "decision": "explicit_literal_branches"
+    },
+    {
+      "source": "candidate_base",
+      "commit": "71a3d52c83fd0a7b42e6476c72949b80859b972e",
+      "path": ".github/workflows/synthetic-fresh-cluster.yml",
+      "sha256": "103644ec217b0f9bb31c742fefc4d4f964ed7eec95f04085f58f7f20cdefd7a5",
+      "events": [
+        "push"
+      ],
+      "push_branches": [
+        "cloud/synthetic-fresh-cluster-qualify-20261002"
+      ],
+      "new_branch_matches_push": false,
+      "create_trigger": false,
+      "decision": "explicit_literal_branches"
+    },
+    {
+      "source": "candidate_base",
+      "commit": "71a3d52c83fd0a7b42e6476c72949b80859b972e",
+      "path": ".github/workflows/ten-service-cloud-rehearsal.yml",
+      "sha256": "33a79570e130e19997f3a3a77115cc25039cec5262f8edfcc75a7dee182b3a8d",
+      "events": [
+        "workflow_dispatch"
+      ],
+      "push_branches": null,
+      "new_branch_matches_push": false,
+      "create_trigger": false,
+      "decision": "no_push"
+    },
+    {
+      "source": "default_branch",
+      "commit": "d0b28eb3f588a16757019b27d3382e40cd2c5019",
+      "path": ".github/workflows/ci.yml",
+      "sha256": "de16ed9d516ff863c1be60b0d30f860addd24c728428c0c917ab9763d503e2c2",
+      "events": [
+        "push",
+        "pull_request"
+      ],
+      "push_branches": [
+        "main",
+        "master"
+      ],
+      "new_branch_matches_push": false,
+      "create_trigger": false,
+      "decision": "explicit_literal_branches"
+    },
+    {
+      "source": "default_branch",
+      "commit": "d0b28eb3f588a16757019b27d3382e40cd2c5019",
+      "path": ".github/workflows/cloud-unsigned-generic.yml",
+      "sha256": "7a0254051916adc01458fb686dae3ca7f6d02df235e9cd5d69ef9d372c956a16",
+      "events": [
+        "workflow_dispatch"
+      ],
+      "push_branches": null,
+      "new_branch_matches_push": false,
+      "create_trigger": false,
+      "decision": "no_push"
+    },
+    {
+      "source": "default_branch",
+      "commit": "d0b28eb3f588a16757019b27d3382e40cd2c5019",
+      "path": ".github/workflows/native-minimum-diagnostic.yml",
+      "sha256": "0d5ac9fe710d76972336e7c9d9c1d3062408610d31b9b2591765af337dbf80e4",
+      "events": [
+        "workflow_dispatch"
+      ],
+      "push_branches": null,
+      "new_branch_matches_push": false,
+      "create_trigger": false,
+      "decision": "no_push"
+    },
+    {
+      "source": "default_branch",
+      "commit": "d0b28eb3f588a16757019b27d3382e40cd2c5019",
+      "path": ".github/workflows/native-windows-capability.yml",
+      "sha256": "bd35c434a07041000ae94dbf17e08d0daffdff4512633633f2d89a5d2a82aec5",
+      "events": [
+        "workflow_dispatch"
+      ],
+      "push_branches": null,
+      "new_branch_matches_push": false,
+      "create_trigger": false,
+      "decision": "no_push"
+    },
+    {
+      "source": "default_branch",
+      "commit": "d0b28eb3f588a16757019b27d3382e40cd2c5019",
+      "path": ".github/workflows/ten-service-cloud-rehearsal.yml",
+      "sha256": "45bdec38c7d4f72cbcacda54db59712b57c1909b89e09fdb3a7689d5b4845a71",
+      "events": [
+        "workflow_dispatch"
+      ],
+      "push_branches": null,
+      "new_branch_matches_push": false,
+      "create_trigger": false,
+      "decision": "no_push"
+    }
+  ],
+  "new_head_matching_prs": 0,
+  "new_branch_absent": true,
+  "publication_safe": true,
+  "blockers": [],
+  "root_workflow_delta_expected": false
+}

@@ -1,0 +1,16 @@
+{
+  "argv": [
+    "/workspace/CostFlow-Recovery-venv-95fda64d/bin/python",
+    "-I",
+    "-B",
+    "-m",
+    "pytest",
+    "/workspace/costflow-qa-exact-run-bridge-20261010/test_e827_integration.py",
+    "-q",
+    "-p",
+    "no:cacheprovider",
+    "--junitxml=/workspace/costflow-qa-exact-run-bridge-20261010/integration-e827/final-wiring.junit.xml"
+  ],
+  "exit_code": 0,
+  "elapsed_seconds": 2.35
+}

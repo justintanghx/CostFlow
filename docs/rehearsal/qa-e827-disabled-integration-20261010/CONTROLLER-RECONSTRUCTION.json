@@ -1,0 +1,17 @@
+{
+  "source_repository": "https://github.com/justintanghx/CostFlow.git",
+  "source_commit": "71a3d52c83fd0a7b42e6476c72949b80859b972e",
+  "source_tree": "26914ff1c82be4893ae3a3f84feacd29c1faea7e",
+  "original_archive": "controller-source-71a3d52c.tar.gz",
+  "bytes": 12483512,
+  "sha256": "c166bbcd3e64958f591e6dae97375fafad66ce7cfc9585c540cd4c58f045078a",
+  "git_argv": [
+    "git",
+    "archive",
+    "--format=tar.gz",
+    "--prefix=CostFlow-71a3d52c/",
+    "--output=<ordinary external output path>/controller-source-71a3d52c.tar.gz",
+    "71a3d52c83fd0a7b42e6476c72949b80859b972e"
+  ],
+  "reason_not_duplicated_in_git": "All2846controller blobs already exist in this preparation commit parent; reconstruct using those exact Git objects. No binary backup duplicate is necessary."
+}

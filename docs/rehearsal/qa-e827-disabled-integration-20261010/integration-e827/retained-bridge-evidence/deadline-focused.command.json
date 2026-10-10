@@ -1,0 +1,17 @@
+{
+  "argv": [
+    "/workspace/CostFlow-Recovery-venv-95fda64d/bin/python",
+    "-I",
+    "-B",
+    "-m",
+    "pytest",
+    "/workspace/costflow-qa-exact-run-bridge-20261010/test_exact_run_delivery.py",
+    "-q",
+    "-p",
+    "no:cacheprovider",
+    "--junitxml=/workspace/costflow-qa-exact-run-bridge-20261010/deadline-focused.junit.xml"
+  ],
+  "exit_code": 0,
+  "elapsed_seconds": 2.628,
+  "native_acceptance": false
+}

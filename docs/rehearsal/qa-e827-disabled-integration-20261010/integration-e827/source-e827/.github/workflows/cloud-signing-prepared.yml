@@ -1,0 +1,165 @@
+# Static owner installation only; no budget is embedded and no execution follows installation.
+# Keep main/old refs unchanged. Control must pass live Contents-read preflight before one dispatch.
+name: CostFlow shipping observed unqualified
+on:
+  workflow_dispatch:
+    inputs:
+      resource_admission_json:
+        required: true
+        type: string
+      resource_admission_sha256:
+        required: true
+        type: string
+permissions: {}
+concurrency:
+  group: costflow-shipping-observed-unqualified-20261007-v10
+  cancel-in-progress: false
+jobs:
+  observed_unqualified:
+    if: >-
+      github.repository == 'justintanghx/CostFlow-Signing' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.actor == 'justintanghx' && github.triggering_actor == 'justintanghx' &&
+      github.ref == 'refs/heads/qa-shipping-observed-unqualified-20261007-v10' &&
+      github.workflow_ref == 'justintanghx/CostFlow-Signing/.github/workflows/cloud-signing-prepared.yml@refs/heads/qa-shipping-observed-unqualified-20261007-v10' &&
+      github.run_attempt == 1 &&
+      github.workflow_sha == github.sha
+    runs-on: windows-2025
+    timeout-minutes: 20
+    permissions:
+      actions: read
+    env:
+      FROZEN_SOURCE_SHA: a07083f9275605bcd8255b79ded4334518ca0092
+      FROZEN_SOURCE_TREE: d94435214182b07e9651479b5c1716b29eff750f
+      OWNER_BINDING_SHA256: 59128844693cc764d4daa3945034f4b74b61e6b39d0135ce089942a2a42082c8
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Original clock and externally reviewed free resource admission
+        id: admission
+        env:
+          RESOURCE_ADMISSION_JSON: ${{ inputs.resource_admission_json }}
+          RESOURCE_ADMISSION_SHA256: ${{ inputs.resource_admission_sha256 }}
+          COSTFLOW_ADMISSION_POLICY_JSON: '{"artifact_expiry_utc":"2026-10-07T10:28:57Z","artifact_reserve_bytes":2097152,"existing_reservations_floor_units":403.7,"fixed_fields":{"artifact_cumulative_cap_bytes":486539264,"incremental_monetary_budget_usd":0,"observation_free_units_required":40,"observation_windows_minutes_cap":20,"official_billable_usd":0,"official_budget_usd":0,"official_stop_usage":"Yes","old_signing_triggers_disjoint":true,"owner_reviewed":true,"schema":"costflow.shipping_observation_resource_admission.v2","signing_minutes_cap":35,"signing_minutes_reserved":22,"signing_minutes_used":13,"spending_hard_stop_usd":0,"usage_source":"owner-official-usage-readback"},"maximum_age_seconds":300,"maximum_bytes":8192,"observation_reservation_id":"qa-shipping-observed-unqualified-20261007-v10","owner_login":"justintanghx","review_scope":"2026-10-07 v10 preparation only; fresh reviewed budget and new one-shot intent required; approved two-attempt cap, second attempt separately frozen","schema":"costflow.shipping_admission_policy.v1"}'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          "BATCH_STARTED_UTC=$([DateTimeOffset]::UtcNow.ToString('o'))" >> $env:GITHUB_ENV
+          # Existing standalone Python validates admission only; product setup remains pinned below.
+          $failure = 'resource-admission-python-selection-failed'
+          try {
+            $pythonRoot = [IO.Path]::GetFullPath((Join-Path $env:RUNNER_TOOL_CACHE 'Python')).TrimEnd('\', '/') + [IO.Path]::DirectorySeparatorChar
+            $runtime = Get-Command python -All -CommandType Application -ErrorAction Stop |
+              Where-Object {
+                $_.Source -is [string] -and
+                $_.Source -notmatch '(?i)[\\/](?:Microsoft[\\/])?WindowsApps[\\/]' -and
+                [IO.Path]::GetFullPath($_.Source).StartsWith($pythonRoot, [StringComparison]::OrdinalIgnoreCase)
+              } | Select-Object -First 1 -ExpandProperty Source
+            if ($runtime -isnot [string] -or -not (Test-Path -LiteralPath $runtime -PathType Leaf)) { throw 'Approved admission Python unavailable' }
+            $runtimeItem = Get-Item -LiteralPath $runtime -Force
+            if ($runtimeItem.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Admission Python alias refused' }
+            $failure = 'resource-admission-failed'
+            $code = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('IiIiQ3JlZGVudGlhbC1mcmVlIGFkbWlzc2lvbiBlbmdpbmUgZW1iZWRkZWQgYnl0ZS1mb3ItYnl0ZSBpbiB0aGUgcnVubmVyIGdhdGUuIiIiCmltcG9ydCBkYXRldGltZSBhcyBkdAppbXBvcnQgaGFzaGxpYgppbXBvcnQganNvbgppbXBvcnQgbWF0aAppbXBvcnQgb3MKaW1wb3J0IHJlCmltcG9ydCBzeXMKCgpjbGFzcyBBZG1pc3Npb25FcnJvcihSdW50aW1lRXJyb3IpOgogICAgIiIiRml4ZWQgcHVibGljIGRpYWdub3N0aWMgb25seS4iIiIKCgpkZWYgcmVxdWlyZShjb25kaXRpb24sIGNvZGUpOgogICAgaWYgbm90IGNvbmRpdGlvbjoKICAgICAgICByYWlzZSBBZG1pc3Npb25FcnJvcihjb2RlKQoKCmRlZiBkZWNvZGUocmF3KToKICAgIGRlZiBwYWlycyhpdGVtcyk6CiAgICAgICAgdmFsdWUgPSB7fQogICAgICAgIGZvciBrZXksIGl0ZW0gaW4gaXRlbXM6CiAgICAgICAgICAgIHJlcXVpcmUoa2V5IG5vdCBpbiB2YWx1ZSwgImFkbWlzc2lvbi1qc29uIikKICAgICAgICAgICAgdmFsdWVba2V5XSA9IGl0ZW0KICAgICAgICByZXR1cm4gdmFsdWUKICAgIHRyeToKICAgICAgICByZXR1cm4ganNvbi5sb2FkcyhyYXcsIG9iamVjdF9wYWlyc19ob29rPXBhaXJzLAogICAgICAgICAgICAgICAgICAgICAgICAgIHBhcnNlX2NvbnN0YW50PWxhbWJkYSBfOiByZXF1aXJlKEZhbHNlLCAiYWRtaXNzaW9uLWpzb24iKSkKICAgIGV4Y2VwdCAoVmFsdWVFcnJvciwgVW5pY29kZUVycm9yLCBUeXBlRXJyb3IpOgogICAgICAgIHJhaXNlIEFkbWlzc2lvbkVycm9yKCJhZG1pc3Npb24tanNvbiIpIGZyb20gTm9uZQoKCmRlZiB1dGModmFsdWUpOgogICAgcmVxdWlyZShpc2luc3RhbmNlKHZhbHVlLCBzdHIpIGFuZCByZS5mdWxsbWF0Y2gociJcZHs0fS1cZFxkLVxkXGRUXGRcZDpcZFxkOlxkXGQoPzpcLlxkezEsNn0pP1oiLCB2YWx1ZSksICJhZG1pc3Npb24tdXRjIikKICAgIHRyeToKICAgICAgICByZXR1cm4gZHQuZGF0ZXRpbWUuZnJvbWlzb2Zvcm1hdCh2YWx1ZS5yZXBsYWNlKCJaIiwgIiswMDowMCIpKQogICAgZXhjZXB0IFZhbHVlRXJyb3I6CiAgICAgICAgcmFpc2UgQWRtaXNzaW9uRXJyb3IoImFkbWlzc2lvbi11dGMiKSBmcm9tIE5vbmUKCgpkZWYgbnVtYmVyKHZhbHVlKToKICAgIHJlcXVpcmUodHlwZSh2YWx1ZSkgaW4ge2ludCwgZmxvYXR9LCAiYWRtaXNzaW9uLXR5cGUiKQogICAgdHJ5OgogICAgICAgIHJlcXVpcmUobWF0aC5pc2Zpbml0ZSh2YWx1ZSksICJhZG1pc3Npb24tbnVtYmVyIikKICAgIGV4Y2VwdCBPdmVyZmxvd0Vycm9yOgogICAgICAgIHJhaXNlIEFkbWlzc2lvbkVycm9yKCJhZG1pc3Npb24tbnVtYmVyIikgZnJvbSBOb25lCiAgICByZXR1cm4gdmFsdWUKCgpkZWYgZGlnZXN0KHJhdyk6CiAgICByZXR1cm4gaGFzaGxpYi5zaGEyNTYocmF3KS5oZXhkaWdlc3QoKQoKCmRlZiB2YWxpZGF0ZShyYXcsIG5vdywgcG9saWN5LCBleHBlY3RlZF9zaGEyNTY9Tm9uZSk6CiAgICByZXF1aXJlKGlzaW5zdGFuY2UocmF3LCBieXRlcykgYW5kIGxlbihyYXcpIDw9IHBvbGljeVsibWF4aW11bV9ieXRlcyJdLCAiYWRtaXNzaW9uLXNpemUiKQogICAgaWYgZXhwZWN0ZWRfc2hhMjU2IGlzIG5vdCBOb25lOgogICAgICAgIHJlcXVpcmUoaXNpbnN0YW5jZShleHBlY3RlZF9zaGEyNTYsIHN0cikgYW5kIHJlLmZ1bGxtYXRjaChyIlswLTlhLWZdezY0fSIsIGV4cGVjdGVkX3NoYTI1NikKICAgICAgICAgICAgICAgIGFuZCBkaWdlc3QocmF3KSA9PSBleHBlY3RlZF9zaGEyNTYsICJhZG1pc3Npb24taGFzaCIpCiAgICB0cnk6CiAgICAgICAgdmFsdWUgPSBkZWNvZGUocmF3LmRlY29kZSgidXRmLTgiKSkKICAgIGV4Y2VwdCBVbmljb2RlRXJyb3I6CiAgICAgICAgcmFpc2UgQWRtaXNzaW9uRXJyb3IoImFkbWlzc2lvbi1qc29uIikgZnJvbSBOb25lCiAgICBmaXhlZCA9IHBvbGljeVsiZml4ZWRfZmllbGRzIl0KICAgIHJlcXVpcmUoaXNpbnN0YW5jZSh2YWx1ZSwgZGljdCkgYW5kIHNldCh2YWx1ZSkgPT0gc2V0KGZpeGVkKSB8IHsKICAgICAgICAiY2hlY2tlZF91dGMiLCAiZnJlc2hfZnJlZV91bml0c19yZW1haW5pbmciLCAiYXJ0aWZhY3RfZXhpc3RpbmdfYnl0ZXMiLCAicmVzZXJ2YXRpb25fbGVkZ2VyIn0sICJhZG1pc3Npb24tc2NoZW1hIikKICAgIGZvciBrZXksIGV4cGVjdGVkIGluIGZpeGVkLml0ZW1zKCk6CiAgICAgICAgYWN0dWFsID0gdmFsdWVba2V5XQogICAgICAgIGlmIGtleS5lbmRzd2l0aCgiX3VzZCIpOgogICAgICAgICAgICByZXF1aXJlKG51bWJlcihhY3R1YWwpID09IGV4cGVjdGVkID09IDAsICJhZG1pc3Npb24tYnVkZ2V0IikKICAgICAgICBlbHNlOgogICAgICAgICAgICByZXF1aXJlKHR5cGUoYWN0dWFsKSBpcyB0eXBlKGV4cGVjdGVkKSBhbmQgYWN0dWFsID09IGV4cGVjdGVkLCAiYWRtaXNzaW9uLXR5cGUiKQogICAgY2hlY2tlZCA9IHV0Yyh2YWx1ZVsiY2hlY2tlZF91dGMiXSkKICAgIHJlcXVpcmUobm93LnR6aW5mbyBpcyBub3QgTm9uZSBhbmQgbm93LnV0Y29mZnNldCgpID09IGR0LnRpbWVkZWx0YSgwKSwgImFkbWlzc2lvbi11dGMiKQogICAgcmVxdWlyZSgwIDw9IChub3cgLSBjaGVja2VkKS50b3RhbF9zZWNvbmRzKCkgPD0gcG9saWN5WyJtYXhpbXVtX2FnZV9zZWNvbmRzIl0sICJhZG1pc3Npb24tYWdlIikKICAgIHJlcXVpcmUobm93IDwgdXRjKHBvbGljeVsiYXJ0aWZhY3RfZXhwaXJ5X3V0YyJdKSwgImFkbWlzc2lvbi1hcnRpZmFjdC1leHBpcmVkIikKICAgIHVzZWQgPSB2YWx1ZVsiYXJ0aWZhY3RfZXhpc3RpbmdfYnl0ZXMiXQogICAgcmVxdWlyZSh0eXBlKHVzZWQpIGlzIGludCBhbmQgdXNlZCA+PSAwIGFuZCB1c2VkICsgcG9saWN5WyJhcnRpZmFjdF9yZXNlcnZlX2J5dGVzIl0gPD0gZml4ZWRbImFydGlmYWN0X2N1bXVsYXRpdmVfY2FwX2J5dGVzIl0sICJhZG1pc3Npb24tYXJ0aWZhY3QtY2FwIikKICAgIGxlZGdlciA9IHZhbHVlWyJyZXNlcnZhdGlvbl9sZWRnZXIiXQogICAgcmVxdWlyZShpc2luc3RhbmNlKGxlZGdlciwgZGljdCkgYW5kIHNldChsZWRnZXIpID09IHsic2NoZW1hIiwgInNvdXJjZSIsICJvd25lcl9sb2dpbiIsICJjaGVja2VkX3V0YyIsICJiYXNpcyIsICJlbnRyaWVzIn0sICJhZG1pc3Npb24tbGVkZ2VyIikKICAgIHJlcXVpcmUobGVkZ2VyWyJzY2hlbWEiXSA9PSAiY29zdGZsb3cucmVzb3VyY2VfcmVzZXJ2YXRpb25fbGVkZ2VyLnYxIgogICAgICAgICAgICBhbmQgbGVkZ2VyWyJzb3VyY2UiXSA9PSAib3duZXItcmV2aWV3ZWQtYWN0dWFsLWxlZGdlciIKICAgICAgICAgICAgYW5kIGxlZGdlclsib3duZXJfbG9naW4iXSA9PSBwb2xpY3lbIm93bmVyX2xvZ2luIl0KICAgICAgICAgICAgYW5kIGxlZGdlclsiY2hlY2tlZF91dGMiXSA9PSB2YWx1ZVsiY2hlY2tlZF91dGMiXQogICAgICAgICAgICBhbmQgbGVkZ2VyWyJiYXNpcyJdID09ICJvZmZpY2lhbC1yZW1haW5pbmctYmVmb3JlLXJlc2VydmF0aW9ucyIsICJhZG1pc3Npb24tbGVkZ2VyLXNvdXJjZSIpCiAgICBlbnRyaWVzID0gbGVkZ2VyWyJlbnRyaWVzIl0KICAgIHJlcXVpcmUoaXNpbnN0YW5jZShlbnRyaWVzLCBsaXN0KSBhbmQgMSA8PSBsZW4oZW50cmllcykgPD0gMTAwLCAiYWRtaXNzaW9uLWxlZGdlciIpCiAgICBpZHMsIG90aGVycywgb2JzZXJ2YXRpb24gPSBzZXQoKSwgW10sIFtdCiAgICBmb3IgZW50cnkgaW4gZW50cmllczoKICAgICAgICByZXF1aXJlKGlzaW5zdGFuY2UoZW50cnksIGRpY3QpIGFuZCBzZXQoZW50cnkpID09IHsicmVzZXJ2YXRpb25faWQiLCAiZnJlZV91bml0cyIsICJwdXJwb3NlIn0sICJhZG1pc3Npb24tbGVkZ2VyIikKICAgICAgICBpZGVudGl0eSA9IGVudHJ5WyJyZXNlcnZhdGlvbl9pZCJdCiAgICAgICAgcmVxdWlyZShpc2luc3RhbmNlKGlkZW50aXR5LCBzdHIpIGFuZCByZS5mdWxsbWF0Y2gociJbQS1aYS16MC05XVtBLVphLXowLTkuXy1dezAsMTI3fSIsIGlkZW50aXR5KQogICAgICAgICAgICAgICAgYW5kIGlkZW50aXR5IG5vdCBpbiBpZHMsICJhZG1pc3Npb24tbGVkZ2VyLWR1cGxpY2F0ZSIpCiAgICAgICAgaWRzLmFkZChpZGVudGl0eSkKICAgICAgICB1bml0cyA9IG51bWJlcihlbnRyeVsiZnJlZV91bml0cyJdKQogICAgICAgIHJlcXVpcmUodW5pdHMgPiAwLCAiYWRtaXNzaW9uLWxlZGdlciIpCiAgICAgICAgaWYgaWRlbnRpdHkgPT0gcG9saWN5WyJvYnNlcnZhdGlvbl9yZXNlcnZhdGlvbl9pZCJdOgogICAgICAgICAgICByZXF1aXJlKGVudHJ5WyJwdXJwb3NlIl0gPT0gInRoaXMtb2JzZXJ2YXRpb24iIGFuZCB1bml0cyA9PSBmaXhlZFsib2JzZXJ2YXRpb25fZnJlZV91bml0c19yZXF1aXJlZCJdLCAiYWRtaXNzaW9uLWxlZGdlci1vYnNlcnZhdGlvbiIpCiAgICAgICAgICAgIG9ic2VydmF0aW9uLmFwcGVuZCh1bml0cykKICAgICAgICBlbHNlOgogICAgICAgICAgICByZXF1aXJlKGVudHJ5WyJwdXJwb3NlIl0gPT0gImFwcHJvdmVkLWV4aXN0aW5nLXdvcmsiLCAiYWRtaXNzaW9uLWxlZGdlci1zb3VyY2UiKQogICAgICAgICAgICBvdGhlcnMuYXBwZW5kKHVuaXRzKQogICAgdHJ5OgogICAgICAgIHJldGFpbmVkID0gbWF0aC5mc3VtKG90aGVycykKICAgICAgICB0b3RhbCA9IG1hdGguZnN1bShvdGhlcnMgKyBvYnNlcnZhdGlvbikKICAgIGV4Y2VwdCBPdmVyZmxvd0Vycm9yOgogICAgICAgIHJhaXNlIEFkbWlzc2lvbkVycm9yKCJhZG1pc3Npb24tbnVtYmVyIikgZnJvbSBOb25lCiAgICByZXF1aXJlKG1hdGguaXNmaW5pdGUodG90YWwpIGFuZCBsZW4ob2JzZXJ2YXRpb24pID09IDEsICJhZG1pc3Npb24tbGVkZ2VyLW9ic2VydmF0aW9uIikKICAgICMgVGhpcyBpcyB0aGUgcmV2aWV3ZWQgZmxvb3IgZm9yIHRoaXMgY2FtcGFpZ24sIG5vdCBhIGNsYWltZWQgZnV0dXJlIGJhbGFuY2UuCiAgICByZXF1aXJlKHJldGFpbmVkID49IHBvbGljeVsiZXhpc3RpbmdfcmVzZXJ2YXRpb25zX2Zsb29yX3VuaXRzIl0sICJhZG1pc3Npb24tbGVkZ2VyLWZsb29yIikKICAgIHJlcXVpcmUobnVtYmVyKHZhbHVlWyJmcmVzaF9mcmVlX3VuaXRzX3JlbWFpbmluZyJdKSA+PSB0b3RhbCwgImFkbWlzc2lvbi1idWRnZXQiKQogICAgcmV0dXJuIHZhbHVlCgoKZGVmIG1haW4oKToKICAgIHRyeToKICAgICAgICByZXF1aXJlKHN5cy52ZXJzaW9uX2luZm8gPj0gKDMsIDExKSwgImFkbWlzc2lvbi1ydW50aW1lIikKICAgICAgICBwb2xpY3kgPSBkZWNvZGUob3MuZW52aXJvbi5nZXQoIkNPU1RGTE9XX0FETUlTU0lPTl9QT0xJQ1lfSlNPTiIsICIiKSkKICAgICAgICByZXF1aXJlKGlzaW5zdGFuY2UocG9saWN5LCBkaWN0KSwgImFkbWlzc2lvbi1wb2xpY3kiKQogICAgICAgIHJhdyA9IG9zLmVudmlyb24uZ2V0KCJSRVNPVVJDRV9BRE1JU1NJT05fSlNPTiIsICIiKS5lbmNvZGUoInV0Zi04IikKICAgICAgICB2YWx1ZSA9IHZhbGlkYXRlKHJhdywgZHQuZGF0ZXRpbWUubm93KGR0LlVUQyksIHBvbGljeSwKICAgICAgICAgICAgICAgICAgICAgICAgIG9zLmVudmlyb24uZ2V0KCJSRVNPVVJDRV9BRE1JU1NJT05fU0hBMjU2IiwgIiIpKQogICAgICAgIHByaW50KGpzb24uZHVtcHMoeyJhZG1pc3Npb25fdmFsaWRhdGVkIjogVHJ1ZSwgImNoZWNrZWRfdXRjIjogdmFsdWVbImNoZWNrZWRfdXRjIl0sCiAgICAgICAgICAgICAgICAgICAgICAgICAgImFkbWlzc2lvbl9zaGEyNTYiOiBkaWdlc3QocmF3KX0pKQogICAgICAgIHJldHVybiAwCiAgICBleGNlcHQgRXhjZXB0aW9uIGFzIGVycm9yOgogICAgICAgIHByaW50KGpzb24uZHVtcHMoeyJhZG1pc3Npb25fdmFsaWRhdGVkIjogRmFsc2UsCiAgICAgICAgICAgICAgICAgICAgICAgICAgImZhaWx1cmUiOiBzdHIoZXJyb3IpIGlmIGlzaW5zdGFuY2UoZXJyb3IsIEFkbWlzc2lvbkVycm9yKSBlbHNlICJhZG1pc3Npb24tb3BlcmF0aW9uIn0pKQogICAgICAgIHJldHVybiAxCgoKaWYgX19uYW1lX18gPT0gIl9fbWFpbl9fIjoKICAgIHJhaXNlIFN5c3RlbUV4aXQobWFpbigpKQo='))
+            & $runtime -c $code
+            if ($LASTEXITCODE -ne 0) { throw 'Strict fresh resource admission failed' }
+          } catch {
+            "failure=$failure" >> $env:GITHUB_OUTPUT
+            throw
+          }
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: justintanghx/CostFlow
+          ref: ${{ env.FROZEN_SOURCE_SHA }}
+          token: ${{ secrets.COSTFLOW_FIXED_SOURCE_READ_TOKEN }}
+          persist-credentials: false
+          fetch-depth: 1
+          path: source
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: 3.13.7
+      - name: Locked preparation and source verification
+        working-directory: source
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python scripts/cloud_dev.py verify-source --expected-commit $env:FROZEN_SOURCE_SHA --expected-tree $env:FROZEN_SOURCE_TREE --attempt 1
+          if ($LASTEXITCODE -ne 0) { throw 'Frozen controls source check failed' }
+          python scripts/cloud_dev.py setup --venv "$env:RUNNER_TEMP/costflow-shipping-observation-venv"
+          if ($LASTEXITCODE -ne 0) { throw 'Locked environment setup failed' }
+          $p = "$env:RUNNER_TEMP/costflow-shipping-observation-venv/Scripts/python.exe"
+          & $p scripts/cloud_dev.py doctor
+          if ($LASTEXITCODE -ne 0) { throw 'Locked environment preflight failed' }
+          $runtimes = dotnet --list-runtimes
+          if ($LASTEXITCODE -ne 0 -or -not ($runtimes -match '^Microsoft.NETCore.App 8\.')) { throw 'Existing .NET 8 runtime unavailable' }
+          "QA_PYTHON=$p" >> $env:GITHUB_ENV
+      - uses: microsoft/setup-WinAppCli@07e45eaf0aaadc0334d061257805477991612ce6
+        with:
+          version: v0.7.0
+      - name: Exact immutable read phase
+        working-directory: source
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          COSTFLOW_SOURCE_READ_TOKEN: ${{ secrets.COSTFLOW_FIXED_SOURCE_READ_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & $env:QA_PYTHON scripts/cloud_release_assets.py --payload-qa --manifest scripts/cloud_windows_payload_qa_binding.json --manifest-sha256 $env:OWNER_BINDING_SHA256 --source-commit $env:FROZEN_SOURCE_SHA --source-tree $env:FROZEN_SOURCE_TREE --batch-started-utc $env:BATCH_STARTED_UTC --output "$env:RUNNER_TEMP/costflow-shipping-observation-inputs" --apply
+          if ($LASTEXITCODE -ne 0) { throw 'Exact existing input acquisition failed' }
+      - name: Shipping observation; functional result remains unqualified
+        id: diagnostic
+        working-directory: source
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & $env:QA_PYTHON scripts/cloud_windows_acceptance.py --profile payload-247 --payload-scope shipping-observation --freeze scripts/cloud_windows_payload_qa_binding.json --freeze-sha256 $env:OWNER_BINDING_SHA256 --source-commit $env:FROZEN_SOURCE_SHA --source-tree $env:FROZEN_SOURCE_TREE --batch-started-utc $env:BATCH_STARTED_UTC --signed-archive "$env:RUNNER_TEMP/costflow-shipping-observation-inputs/signed-outer.zip" --baseline-setup "$env:RUNNER_TEMP/costflow-shipping-observation-inputs/CostFlow-win-Setup-2.4.6.exe" --baseline-full "$env:RUNNER_TEMP/costflow-shipping-observation-inputs/CostFlow-2.4.6-1666f93cd34c-full.nupkg" --output "$env:RUNNER_TEMP/costflow-shipping-observation" --confirm 'RUN ONE IMMUTABLE COSTFLOW PAYLOAD FUNCTIONAL DIAGNOSTIC' --apply
+          $diagnosticExit = $LASTEXITCODE
+          "exit_code=$diagnosticExit" >> $env:GITHUB_OUTPUT
+          # Dedicated next-step check distinguishes the expected block from failures.
+          exit 0
+      - name: Check observed diagnostic goal without changing functional acceptance
+        if: always() && steps.diagnostic.outputs.exit_code != ''
+        working-directory: source
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $summary = "$env:RUNNER_TEMP/costflow-shipping-observation/reports/summary.json"
+          $hash = (Get-FileHash -LiteralPath $summary -Algorithm SHA256).Hash.ToLowerInvariant()
+          & $env:QA_PYTHON scripts/cloud_windows_acceptance.py --profile payload-247 --freeze scripts/cloud_windows_payload_qa_binding.json --freeze-sha256 $env:OWNER_BINDING_SHA256 --source-commit $env:FROZEN_SOURCE_SHA --source-tree $env:FROZEN_SOURCE_TREE --check-observed-summary $summary --summary-sha256 $hash --diagnostic-exit-code '${{ steps.diagnostic.outputs.exit_code }}'
+          if ($LASTEXITCODE -ne 0) { throw 'Observed goal unproven; infrastructure/security failure remains blocking' }
+      - name: Select the one bounded generated safe summary
+        id: safe_report
+        if: always()
+        env:
+          ADMISSION_OUTCOME: ${{ steps.admission.outcome }}
+          ADMISSION_FAILURE: ${{ steps.admission.outputs.failure }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $source = Join-Path $env:GITHUB_WORKSPACE 'source'
+          if (-not (Test-Path -LiteralPath $source -PathType Container)) {
+            $stage = 'checkout'
+            $failure = 'source-checkout-not-completed'
+            if ($env:ADMISSION_OUTCOME -ne 'success') {
+              $stage = 'resource-admission'
+              $failure = 'resource-admission-not-completed'
+              if ($env:ADMISSION_FAILURE -cin @('resource-admission-python-selection-failed', 'resource-admission-failed')) { $failure = $env:ADMISSION_FAILURE }
+            }
+            $early = [ordered]@{ schema = 'costflow.shipping_observation_runner_failure.v1'; first_failure_stage = $stage; failure = $failure; functional_passed = $false; formal_trust_acceptance_qualified = $false; release_qualified = $false }
+            [IO.File]::AppendAllText($env:GITHUB_STEP_SUMMARY, "CostFlow runner preparation failed`n$($early | ConvertTo-Json -Compress)`n", [Text.UTF8Encoding]::new($false))
+            exit 0
+          }
+          Set-Location -LiteralPath $source
+          $p = "$env:RUNNER_TEMP/costflow-shipping-observation/reports/summary.json"
+          if (Test-Path -LiteralPath $p -PathType Leaf) {
+            $item = Get-Item -LiteralPath $p -Force
+            if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $item.Length -gt 65536) { throw 'Report artifact cap or path failed' }
+            $hash = (Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash.ToLowerInvariant()
+            & $env:QA_PYTHON scripts/cloud_windows_acceptance.py --profile payload-247 --freeze scripts/cloud_windows_payload_qa_binding.json --freeze-sha256 $env:OWNER_BINDING_SHA256 --source-commit $env:FROZEN_SOURCE_SHA --source-tree $env:FROZEN_SOURCE_TREE --check-safe-summary $p --summary-sha256 $hash
+            if ($LASTEXITCODE -ne 0) { throw 'Generated public summary projection failed; upload refused' }
+            "path=$p" >> $env:GITHUB_OUTPUT
+            'upload=true' >> $env:GITHUB_OUTPUT
+          }
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always() && steps.safe_report.outputs.upload == 'true'
+        with:
+          name: costflow-shipping-observed-unqualified-${{ github.run_id }}
+          path: ${{ steps.safe_report.outputs.path }}
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 9
+          include-hidden-files: false

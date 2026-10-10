@@ -1,0 +1,183 @@
+{
+  "schema": "costflow.disabled_integration_bundle.v1",
+  "native_windows_acceptance": false,
+  "source_commit_created": false,
+  "files": {
+    "build_e827_integration.py": {
+      "bytes": 10733,
+      "sha256": "e1e9c02be5c2517e980270648af3a62debdfdec76e77aadac28b5e1f30ee235e"
+    },
+    "bundle-index.txt": {
+      "bytes": 910,
+      "sha256": "ea6d1bd1b4fa22be648dbbed67cb3a573b08c40cd0a6660e4a5955324331316f"
+    },
+    "cloud-qa-exact-run-approval-owner.disabled.yml": {
+      "bytes": 59508,
+      "sha256": "f93f3d9bd84318134514e3d055df1f1cb1978d180a98626720f147495d741fbf"
+    },
+    "exact_run_delivery.py": {
+      "bytes": 34912,
+      "sha256": "df9b790588ea32c33bf2695471e143d1cbc3a7143ff1df0618eb43f4068c6c8a"
+    },
+    "integration-e827/README.txt": {
+      "bytes": 9016,
+      "sha256": "25c57d80556baf0809ed71897fafde8125dc9228b93a20400ffd1b14d032fde7"
+    },
+    "integration-e827/Signing-review/.github/workflows/cloud-qa-exact-run-approval-owner.disabled.yml": {
+      "bytes": 59508,
+      "sha256": "f93f3d9bd84318134514e3d055df1f1cb1978d180a98626720f147495d741fbf"
+    },
+    "integration-e827/Signing-review/.github/workflows/cloud-signing-prepared.yml": {
+      "bytes": 66352,
+      "sha256": "9eaf61760c088d700b802c06bfff56825907e09f930406db1e59901de7157c88"
+    },
+    "integration-e827/Signing-review/scripts/qa/exact-run/exact_run_delivery.py": {
+      "bytes": 34912,
+      "sha256": "df9b790588ea32c33bf2695471e143d1cbc3a7143ff1df0618eb43f4068c6c8a"
+    },
+    "integration-e827/Signing-review/scripts/qa/exact-run/issuer-pin.disabled.json": {
+      "bytes": 595,
+      "sha256": "0d0492980c701d453b1c225504ce08c6cbe47ba5f5a4760a5aaa76d97afba6f6"
+    },
+    "integration-e827/Signing-review/scripts/qa/exact-run/owner-delivery-authorization.disabled.json": {
+      "bytes": 1477,
+      "sha256": "9cd2a288718cd3aebcaffdc978f22108ffc6ff48560bc64e44f23ea88830e254"
+    },
+    "integration-e827/actual-source-manifest.json": {
+      "bytes": 4062,
+      "sha256": "25192017d031c6b0d583255946c8562971866d26867caf25df801791a95c49bb"
+    },
+    "integration-e827/controller-source-71a3d52c.tar.gz": {
+      "bytes": 12483512,
+      "sha256": "c166bbcd3e64958f591e6dae97375fafad66ce7cfc9585c540cd4c58f045078a"
+    },
+    "integration-e827/final-ruff.exit": {
+      "bytes": 2,
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+    },
+    "integration-e827/final-ruff.json": {
+      "bytes": 2,
+      "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "integration-e827/final-ruff.stderr": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "integration-e827/final-wiring.command.json": {
+      "bytes": 401,
+      "sha256": "ebdcba3c9ceb2a4f46e1510676cf462f07a40d377a5d0b617701e53548d65020"
+    },
+    "integration-e827/final-wiring.exit": {
+      "bytes": 2,
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+    },
+    "integration-e827/final-wiring.junit.xml": {
+      "bytes": 3317,
+      "sha256": "ceae58f6b8e4b57c800961d2a1e04c98f16dd9b3b0765246a481ed2ab7f567bf"
+    },
+    "integration-e827/final-wiring.stderr": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "integration-e827/final-wiring.stdout": {
+      "bytes": 99,
+      "sha256": "71caea38413855e0ffe95635441a0f15ad353812b9da5ba59cbcabfc3b520c32"
+    },
+    "integration-e827/offline-tool-inventory.json": {
+      "bytes": 462,
+      "sha256": "655e6e6ffaa82871cdac5adb4342c49aaea6076e918e73472bd426a07fbfc32b"
+    },
+    "integration-e827/patches/01-accepted-completed-package-winapp.patch": {
+      "bytes": 15873,
+      "sha256": "cde2dd2eb0db2a1bee62c212ebfa80fab31f3543ce8a053e388191b4be3ba235"
+    },
+    "integration-e827/patches/02-exact-run-bridge-integration.patch": {
+      "bytes": 180747,
+      "sha256": "b84850ed81ccc3c3511c9e95cfbcd7c2b9e68b78802352e62af56410089e1b21"
+    },
+    "integration-e827/provenance/capsule-provenance.json": {
+      "bytes": 415,
+      "sha256": "09b3f1970e3e2a8f824bc1c47c3190081cdd150c644444fa804decc20f68d113"
+    },
+    "integration-e827/provenance/normalization-receipt.json": {
+      "bytes": 657,
+      "sha256": "cb198ddc6a33d04e5b3cfacb90cd92aba5ca0a03b18783886657f599013bc054"
+    },
+    "integration-e827/provenance/received-text.utf8": {
+      "bytes": 19633,
+      "sha256": "765d233a833e5eaeb3b4f6082ec3c93245b8fc0ed56e7dab92949ff9e537806f"
+    },
+    "integration-e827/retained-bridge-evidence/deadline-focused.command.json": {
+      "bytes": 421,
+      "sha256": "3d61f33e22116538ca5f55ddbf74446f2c123bbe4cfda335eecf07cd00dc41bc"
+    },
+    "integration-e827/retained-bridge-evidence/deadline-focused.exit": {
+      "bytes": 2,
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+    },
+    "integration-e827/retained-bridge-evidence/deadline-focused.junit.xml": {
+      "bytes": 16601,
+      "sha256": "e6f886503b76e0cb2ac38645f47b87863162b70a7c96f66b63d9c938c86f8be4"
+    },
+    "integration-e827/retained-bridge-evidence/deadline-focused.stderr": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "integration-e827/retained-bridge-evidence/deadline-focused.stdout": {
+      "bytes": 180,
+      "sha256": "4b0385902a99fa2c4a2c36b1caf9bb88760dfbdf1cc4d2fddd19de1b88138429"
+    },
+    "integration-e827/retained-bridge-evidence/deadline-library-receipt.json": {
+      "bytes": 407,
+      "sha256": "a5ad0d698b8d81e8630cf31a50c5ad630ff9c9cb90a8275aa3f02be3c39bbb1a"
+    },
+    "integration-e827/retained-bridge-evidence/deadline-ruff.json": {
+      "bytes": 2,
+      "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "integration-e827/retained-bridge-evidence/deadline-stdlib-import-source.json": {
+      "bytes": 537,
+      "sha256": "c39eec1925d85401542b50e17966d4290ae1e762fa067f0d34853a4fd521f00c"
+    },
+    "integration-e827/retained-bridge-evidence/deadline-validation.json": {
+      "bytes": 3151,
+      "sha256": "e3003db9a5ce306bed8330f976a847b1b04e3538eba4268df4c8f976631bcfbc"
+    },
+    "integration-e827/runtime-input-inventory.json": {
+      "bytes": 4167,
+      "sha256": "20952baf8f2cb2dbc308307fb65a03066d95c88508ec0a716a5776f94d4cfc42"
+    },
+    "integration-e827/source-accepted/.github/workflows/cloud-signing-prepared.yml": {
+      "bytes": 17750,
+      "sha256": "d946c52a5a726374a67b617a90f1a6a390e4b9ca0d2c75d70062be83dc69618c"
+    },
+    "integration-e827/source-e827/.github/workflows/cloud-signing-prepared.yml": {
+      "bytes": 19498,
+      "sha256": "60420f310742427f9307afe0d758fad8c75c3f8985429539e09e9a4ed2d4734c"
+    },
+    "integration-e827/validation.json": {
+      "bytes": 842,
+      "sha256": "5d9099457cc0103cf1ba4076e221ccc869e8aff2ac864a9c085c00fbeb4e8ebc"
+    },
+    "qa-exact-run-challenge-clock.disabled.steps.yml": {
+      "bytes": 612,
+      "sha256": "fca2645a4a200533291c66dd59e8602b58d6bc30d8fe74aba59b95343c81090a"
+    },
+    "qa-exact-run-receiver.disabled.steps.yml": {
+      "bytes": 48732,
+      "sha256": "0acd20d2468962dd3502f80b00bc30220c9926e26eb70a56b6f20865c9c13b15"
+    },
+    "render_review_templates.py": {
+      "bytes": 10004,
+      "sha256": "e06666c6ba399023777698ec35a73c9dcd6fff61644881479331b7987614910f"
+    },
+    "test_e827_integration.py": {
+      "bytes": 14173,
+      "sha256": "6a0584cb94f75777cd11f37223560427d1aa323a5b3331d154ea1d19195f2b9c"
+    },
+    "test_exact_run_delivery.py": {
+      "bytes": 42050,
+      "sha256": "c281ce24946d9c1cca013eb984e885c765a9eaebb34b62a77fa7fd1b4b498989"
+    }
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "commit": "e82724131f0eb9372ae034b80e903b37741f8a62",
+  "archive_sha256": "8953edc1470e4629123e7acf375b3e266bff938d42614dada275a81e0da8d37b",
+  "path": ".github/workflows/cloud-signing-prepared.yml",
+  "bytes": 19498,
+  "sha256": "60420f310742427f9307afe0d758fad8c75c3f8985429539e09e9a4ed2d4734c",
+  "actual_bytes": 19633,
+  "actual_sha256": "765d233a833e5eaeb3b4f6082ec3c93245b8fc0ed56e7dab92949ff9e537806f"
+}

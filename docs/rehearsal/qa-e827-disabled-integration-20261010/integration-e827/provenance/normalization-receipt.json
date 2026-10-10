@@ -1,0 +1,15 @@
+{
+  "operation": "one_transport_html_entity_decode",
+  "authorized_by": "parent task message 2026-10-10",
+  "raw_path": "received-text.utf8",
+  "raw_bytes": 19633,
+  "raw_sha256": "765d233a833e5eaeb3b4f6082ec3c93245b8fc0ed56e7dab92949ff9e537806f",
+  "source_path": ".github/workflows/cloud-signing-prepared.yml",
+  "source_bytes": 19498,
+  "source_sha256": "60420f310742427f9307afe0d758fad8c75c3f8985429539e09e9a4ed2d4734c",
+  "commit": "e82724131f0eb9372ae034b80e903b37741f8a62",
+  "archive_sha256": "8953edc1470e4629123e7acf375b3e266bff938d42614dada275a81e0da8d37b",
+  "whole_archive_received": false,
+  "source_modification": false,
+  "accepted": true
+}
