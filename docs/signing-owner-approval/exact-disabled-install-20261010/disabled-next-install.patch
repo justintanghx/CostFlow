@@ -1,0 +1,372 @@
+--- /dev/null
++++ b/.github/workflows/cloud-derived-package-owner.disabled.yml
+@@ -0,0 +1,53 @@
++name: Disabled derived package owner preparation
++run-name: CostFlow derived package EXE artifact ${{ inputs.root_artifact_id }} profile ${{ inputs.profile_sha256 }}
++on:
++  workflow_dispatch:
++    inputs:
++      root_run_id:
++        required: true
++        type: string
++      root_artifact_id:
++        required: true
++        type: string
++      root_artifact_sha256:
++        required: true
++        type: string
++      profile_sha256:
++        required: true
++        type: string
++permissions:
++  contents: read
++  actions: read
++jobs:
++  derived_package:
++    if: ${{ false }}
++    runs-on: windows-2025
++    timeout-minutes: 22
++    steps:
++      - name: Reviewed immutable owner source; cross-repository read binding remains pending
++        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
++        with:
++          repository: justintanghx/CostFlow
++          ref: 4268ad541802060756a2989e4da46fb5d2c16357
++          persist-credentials: false
++      - name: Existing isolated owner custody integration remains pending
++        shell: pwsh
++        env:
++          PROFILE_SHA256: ${{ inputs.profile_sha256 }}
++          ROOT_RUN_ID: ${{ inputs.root_run_id }}
++          ROOT_ARTIFACT_ID: ${{ inputs.root_artifact_id }}
++          ROOT_ARTIFACT_SHA256: ${{ inputs.root_artifact_sha256 }}
++        run: |
++          & scripts/Invoke-DerivedPackageOwner.ps1 -PolicyPath (Join-Path $env:RUNNER_TEMP 'costflow-derived-approval/profile.json') `
++            -PolicySha256 $env:PROFILE_SHA256 `
++            -RootRunId $env:ROOT_RUN_ID -RootArtifactId $env:ROOT_ARTIFACT_ID `
++            -RootArtifactSha256 $env:ROOT_ARTIFACT_SHA256
++          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
++      - name: Original completed package only
++        if: success()
++        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
++        with:
++          name: costflow-derived-package-${{ github.run_id }}-attempt1
++          path: ${{ runner.temp }}/costflow-derived-owner/costflow-derived-package.zip
++          retention-days: 1
++          if-no-files-found: error
+--- a/.github/workflows/cloud-signing-fixed.yml
++++ b/.github/workflows/cloud-signing-fixed.yml
+@@ -17,12 +17,12 @@
+   cancel-in-progress: false
+ jobs:
+   sign:
+-    # Owner-installed exact candidate. Native acceptance remains pending.
++    # Disabled next-version preparation; no installation or execution authority.
+     if: >-
+-      github.repository == 'justintanghx/CostFlow-Signing' &&
++      false && github.repository == 'justintanghx/CostFlow-Signing' &&
+       github.event_name == 'workflow_dispatch' && github.actor == 'justintanghx' &&
+       github.triggering_actor == 'justintanghx' && github.run_attempt == 1 &&
+-      github.ref == 'refs/tags/costflow-signing-fixed-v7' &&
++      github.ref == 'refs/tags/costflow-signing-fixed-v8' &&
+       github.workflow_sha == vars.COSTFLOW_FIXED_WORKFLOW_SHA
+     runs-on: windows-2025
+     timeout-minutes: 12
+--- /dev/null
++++ b/docs/derived-package-owner/profile.disabled.json
+@@ -0,0 +1,154 @@
++{
++  "schema": "costflow.derived_package_policy.v1",
++  "enabled": false,
++  "signing_allowed": false,
++  "key_handoff_approved": false,
++  "package_assembly_approved": false,
++  "fixed_stage_approved": false,
++  "windows_rehearsal_qualified": false,
++  "temporary_root_approved": false,
++  "source": {
++    "commit": "",
++    "tree": "",
++    "release_version": "",
++    "python": "3.13.7",
++    "lock_manifest_sha256": ""
++  },
++  "producer": {
++    "repository": "justintanghx/CostFlow",
++    "commit": "",
++    "tree": "",
++    "ref": "",
++    "workflow_path": ".github/workflows/cloud-unsigned-generic.yml",
++    "workflow_sha256": "54cacb7bffc81dfb701e05364e852614a0d3882e03283e194ff3b4e5f8d7b737"
++  },
++  "root_signing": {
++    "repository": "justintanghx/CostFlow-Signing",
++    "commit": "",
++    "tree": "",
++    "ref": "",
++    "workflow_path": ".github/workflows/cloud-signing-fixed.yml",
++    "workflow_sha256": ""
++  },
++  "stage": {
++    "repository": "justintanghx/CostFlow-Signing",
++    "commit": "",
++    "tree": "",
++    "ref": "",
++    "workflow_path": ".github/workflows/cloud-derived-package-owner.disabled.yml",
++    "workflow_sha256": ""
++  },
++  "implementation": {
++    "commit": "4268ad541802060756a2989e4da46fb5d2c16357",
++    "tree": "fbf48495b96e2463ae8dbb5c0d1fc2836486ce5a",
++    "code": {
++      "installer/CostFlow-Full-Setup.iss": "4313c1a5680fe6c28a736734321c0efab175f3bf92131cc9f1cbae54cdef8d6d",
++      "scripts/CostFlowCurrentUserRoot.cs": "afcab80085ebffbaf316b05becb7179072ab761c59737a5af03d19fce050b0c9",
++      "scripts/Invoke-DerivedPackageOwner.ps1": "b3a43a4002d3ade56b8bf6c780257a34cea77a8ca15d83a2c72337930a9330df",
++      "scripts/Invoke-PreparedSigning.ps1": "6b5729d3c6fff42056b861978781180cb6cb3f7fd8b69ede8d16dfe9bd17d07a",
++      "scripts/Verify-CostFlowWrapperSignature.ps1": "f88633e753f3a1c431d5c321ec22a355866d1dc5ddf369065ce50e33e4bd1998",
++      "scripts/build_full_setup.py": "16b8fd7f2f8198b2bf34aa86ead43ef659fe8f4118257272918385739148fe35",
++      "scripts/cloud_derived_package_owner.py": "68064c8d528a0cb8deeca2ef649300f2739967dc99ac4d5e959fbccd6ef2cf0e",
++      "scripts/cloud_full_setup.py": "4c98f5b7edaa79b6225b818cb53ce60ab4c8d7c979682c75bd1c629d3170981d",
++      "scripts/cloud_inno_compiler_lock.json": "c44e4bc9d2993bba84b68fede783b7f6e0a772df9a1811445b6af0f776e9776e",
++      "scripts/cloud_inno_extract_windows_lock.json": "5e5ce0cad603feade8b7a3d2eecd0a1fad0c39c24c6be99d66395932cd04f7b5",
++      "scripts/cloud_qa_verification_approval.disabled.json": "92995000b62ef6c2071e7649f9924443a95e0b522ef30cb6d1f5e8b5c06d5da1",
++      "scripts/cloud_qa_verification_trust.py": "c46c55f8f4ab56535fc2a606ff3afdff9dda86676e2c09bb1aa7f9280f7b8e21",
++      "scripts/cloud_release_assets.py": "76f3f721dc049165fc776290c8736b06d3bc0a8e03f819df4ff774a384a94d4b",
++      "scripts/cloud_signed_package_intake.py": "393e66178f12bd464dcc836d815b09004113930c288528ff7dede45086d2030c",
++      "scripts/cloud_signing_trust.py": "2a6dee4692ef166b00ff98675ebf09aa7ffc2db41210b6d60de05856aaede343",
++      "scripts/cloud_velopack_fixture.py": "00ae39d8b02ec9fbccc7c0b3e82afbb2760370bf97f601e16a3365f97a1ebc28",
++      "scripts/cloud_velopack_tool_lock.json": "c312511cefc053d2499ba2eddfdc914532b6cda7077b985debe4f98901838dec",
++      "scripts/cloud_windows_acceptance.py": "b1e5dc6bd47f36d4681111991aef7c832e25ae40315b0a1deb90b5c989584109",
++      "scripts/cloud_windows_signature.py": "933ba518a547404c1bc2bf2f59d06bf836475b2f9d0fe611c62116ea33e63786",
++      "scripts/cloud_wrapper_checkpoint.py": "c6fc5a4969a63d4266fbad5f00fc2b51eb8af0f09161d189437f77b9b27f6a17",
++      "scripts/cloud_wrapper_live_owner.py": "2752efd130278bb421224ca209cabb3dcbdca282f702d81f3ee05845626b3709",
++      "scripts/cloud_wrapper_signing.py": "b74c5bbd90f1e76b8033d3f77ae5d4b75ecb66cec18613dc470c611acc873131",
++      "scripts/read_inno_payload.py": "755a801cee5554b099bfbbcb408a9ada4b0f87ebb0e979c1b6c673d140047649",
++      "scripts/release_signing_preflight.py": "c6962fa13d16cf3a159925cec13a27232269e3815360423476797bc6d4f6afce",
++      "velopack_poc/InstallCert.ps1": "162af7974c774d68a3ba84f9e97ddd9a06bdbcadd5c643d075d6a942a5070ae9"
++    }
++  },
++  "ci_sha256": "b1a8ce43ebf6f1b482089e58fa2fbf39aefea49a66b33b9092a4af217e38bbf0",
++  "signer": {
++    "subject": "CN=CostFlow Code Signing",
++    "issuer": "CN=CostFlow Internal CA",
++    "thumbprint": "91BBE2E6D18AB05DBF80BC02DDE18C358D58E896",
++    "certificate_sha256": "7b250c5ba84981a81d2077fb3a5392be0d6610903c3e7bf6557e34e426b3e19e",
++    "root_sha256": "5d4e6ba6d3bb0ac2a39e270874f3ea6a9afa3239c05cb9d706583b0cbd44e5a9"
++  },
++  "timestamp": {
++    "required": true,
++    "protocol": "RFC3161",
++    "digest": "sha256",
++    "servers": [
++      "http://timestamp.digicert.com",
++      "http://timestamp.sectigo.com",
++      "http://time.certum.pl"
++    ],
++    "max_attempts": 3
++  },
++  "verification_tools": {
++    "python": {
++      "path": "",
++      "bytes": 0,
++      "sha256": ""
++    },
++    "pwsh": {
++      "path": "",
++      "bytes": 0,
++      "sha256": ""
++    },
++    "signtool": {
++      "path": "",
++      "bytes": 0,
++      "sha256": ""
++    }
++  },
++  "custody": {
++    "pfx_bytes": 0,
++    "pfx_sha256": ""
++  },
++  "assembly": {
++    "compiler_root": "",
++    "extractor": {
++      "path": "",
++      "bytes": 0,
++      "sha256": ""
++    },
++    "ca": {
++      "path": "",
++      "bytes": 1382,
++      "sha256": "5d4e6ba6d3bb0ac2a39e270874f3ea6a9afa3239c05cb9d706583b0cbd44e5a9"
++    }
++  },
++  "limits": {
++    "seconds": 1200,
++    "attempts": 1,
++    "roles": [
++      "stub",
++      "setup",
++      "full_setup"
++    ],
++    "root_artifact_bytes": 251658240,
++    "unsigned_artifact_bytes": 249561088,
++    "package_artifact_bytes": 805306368,
++    "expanded_bytes": 2147483648,
++    "retention_days": 1,
++    "application_execution_allowed": false,
++    "installer_execution_allowed": false,
++    "machine_trust_allowed": false
++  },
++  "promotion_allowed": false,
++  "pending": [
++    "reviewed fixed EXE signing next version and successful authenticated same-source root artifact",
++    "reviewed fixed producer V7 tag (not presumed installed)",
++    "exact product source, Python/lock identity and latest real six-job CI",
++    "separate Signing-stage fixed tag/workflow and CostFlow implementation commit/tree/code pins",
++    "explicit three-role custody duration and assembly/temporary CurrentUser Root scope review",
++    "pinned existing public root/tools; Windows compiler/extractor qualification remains false",
++    "owned Windows cancellation, timeout, native key/certificate/Root and process-tree cleanup rehearsal",
++    "completed original package artifact and independent review before any activation",
++    "separate QA verification CurrentUser Root approval binding exact public CA/account SID/QA workflow/ref/run, held-process completion and persisted baseline restoration; owner-stage approval grants no QA trust authority"
++  ]
++}
+--- a/scripts/Get-CostFlowFixedSigningMetadata.ps1
++++ b/scripts/Get-CostFlowFixedSigningMetadata.ps1
+@@ -185,7 +185,7 @@
+     if($env:GITHUB_ACTIONS -cne 'true' -or $env:GITHUB_REPOSITORY -cne 'justintanghx/CostFlow-Signing' -or
+         $env:GITHUB_EVENT_NAME -cne 'workflow_dispatch' -or $env:GITHUB_ACTOR -cne 'justintanghx' -or
+         $env:GITHUB_TRIGGERING_ACTOR -cne 'justintanghx' -or $env:GITHUB_RUN_ATTEMPT -cne '1' -or
+-        $env:GITHUB_JOB -cne 'sign' -or $env:GITHUB_REF -cne 'refs/tags/costflow-signing-fixed-v7' -or
++        $env:GITHUB_JOB -cne 'sign' -or $env:GITHUB_REF -cne 'refs/tags/costflow-signing-fixed-v8' -or
+         $env:GITHUB_WORKFLOW_SHA -cnotmatch '^[0-9a-f]{40}$' -or
+         $env:GITHUB_WORKFLOW_SHA -cne $env:APPROVED_WORKFLOW_SHA -or -not $sourceToken -or -not $historyToken) {
+         throw 'Fixed owner dispatch authority unavailable'
+--- a/scripts/cloud_fixed_signing.py
++++ b/scripts/cloud_fixed_signing.py
+@@ -18,7 +18,7 @@
+ SOURCE = "justintanghx/CostFlow"
+ DESTINATION = "justintanghx/CostFlow-Signing"
+ WORKFLOW = "cloud-signing-fixed.yml"
+-REF = "costflow-signing-fixed-v7"
++REF = "costflow-signing-fixed-v8"
+ FIELDS = {
+     "build_run_id",
+     "artifact_id",
+--- a/scripts/cloud_fixed_signing_policy.json
++++ b/scripts/cloud_fixed_signing_policy.json
+@@ -1,15 +1,15 @@
+ {
+   "authorizations": {
+-    "controller_pat_custody": true,
+-    "history_integrity_boundary": true,
+-    "native_standing_adapter": true,
+-    "persistent_pfx_custody": true,
+-    "resource_budget": true,
+-    "source_read_pat_custody": true,
+-    "standing_signing_scope": true,
+-    "workflow_installation": true
++    "controller_pat_custody": false,
++    "history_integrity_boundary": false,
++    "native_standing_adapter": false,
++    "persistent_pfx_custody": false,
++    "resource_budget": false,
++    "source_read_pat_custody": false,
++    "standing_signing_scope": false,
++    "workflow_installation": false
+   },
+-  "execution_enabled": true,
++  "execution_enabled": false,
+   "intake": {
+     "commit": "d32fc2f3047186a798e19dd55917cd991d84b211",
+     "tree": "5fab76fd24a9e5c7946c7515a20f1f27735dfb8a"
+@@ -32,16 +32,16 @@
+     "artifact_name": "costflow-unsigned-product",
+     "branch_prefixes": [],
+     "branches": [
+-      "costflow-unsigned-generic-v6"
++      "costflow-unsigned-generic-v7"
+     ],
+-    "code_commit": "363b7da6395b3bcd162b4ceb7cb2f4c8b4516454",
++    "code_commit": "",
+     "events": [
+       "workflow_dispatch"
+     ],
+     "workflow_path": ".github/workflows/cloud-unsigned-generic.yml",
+-    "workflow_sha256": "d3e98d7592a27397dc5303389e64e64a2fed9ad5924055cf66356dc6b232ecf7"
++    "workflow_sha256": "54cacb7bffc81dfb701e05364e852614a0d3882e03283e194ff3b4e5f8d7b737"
+   },
+-  "ref": "costflow-signing-fixed-v7",
++  "ref": "costflow-signing-fixed-v8",
+   "required_ci": [
+     {
+       "actors": [
+@@ -68,7 +68,7 @@
+       ],
+       "source_route": "main-or-owner-product-pr-v1",
+       "workflow_path": ".github/workflows/ci.yml",
+-      "workflow_sha256": "9e9f0fd4775fcb516d3559c6f0b18255aba0672974de49a720c4255bcd85ceac"
++      "workflow_sha256": "b1a8ce43ebf6f1b482089e58fa2fbf39aefea49a66b33b9092a4af217e38bbf0"
+     }
+   ],
+   "schema": "costflow.fixed_signing_preparation.v1",
+--- a/scripts/cloud_signing_approval.json
++++ b/scripts/cloud_signing_approval.json
+@@ -18,7 +18,7 @@
+   "payload_inventory_sha256": "c8263059026a048f91061c5cfd647668f84860023ab0b4d28036a350243739f7",
+   "inspection_receipt_sha256": "6852f940d5952db6be27a4a3dd1427725f6fc07493e429fcb1384c8d96011985",
+   "custody": {
+-    "approved": true,
++    "approved": false,
+     "destination": "justintanghx/CostFlow-Signing repository Actions secrets",
+     "pfx_sha256": "1aba17552ac6b47c8e141e95ca2f07f2038ef426804b1bd2df70aaa6b0aa9f69",
+     "pfx_bytes": 4540,
+@@ -39,7 +39,7 @@
+     }
+   },
+   "signing": {
+-    "approved": true,
++    "approved": false,
+     "native_rehearsal_sha256": "1cd6031f8739dfb5e48739adfc389ecc13ca432a0c90dfd4f5075896d24d5548",
+     "zero_spend_sha256": "7e2659835ed58c4b2a4e9af13a81340765860c2689248e349f78b36c02fb97a0",
+     "signtool_path": "C:/Program Files (x86)/Windows Kits/10/bin/10.0.26100.0/x64/signtool.exe",
+@@ -64,7 +64,7 @@
+   },
+   "confirmation": {
+     "mode": "single-targeted-public-ca-yes-v1",
+-    "approved": true,
++    "approved": false,
+     "root_sha256": "5d4e6ba6d3bb0ac2a39e270874f3ea6a9afa3239c05cb9d706583b0cbd44e5a9",
+     "root_sha1": "87734B6EF04C407D3DC2E14906C8ECBEEAEB8EC4",
+     "max_add_attempts": 1,
+--- a/scripts/fixed_signing_runtime/Invoke-CostFlowCurrentUserRoot.ps1
++++ b/scripts/fixed_signing_runtime/Invoke-CostFlowCurrentUserRoot.ps1
+@@ -51,7 +51,7 @@
+     $repository = $(if ($signing) {'justintanghx/CostFlow-Signing'} else {'justintanghx/CostFlow'})
+     $ref = $(if ($signing) {'refs/heads/cloud/signing-owner-activation'} else {'refs/heads/cloud/signing-root-rehearsal-activation-v7'})
+     if (-not $internalInput -or $Mode -cne 'Sign') { throw 'Fixed internal signing route only' }
+-    $ref = 'refs/tags/costflow-signing-fixed-v7'
++    $ref = 'refs/tags/costflow-signing-fixed-v8'
+     $eventName = $(if ($signing) {'workflow_dispatch'} else {'push'})
+     $job = $(if ($signing) {'sign'} else {'root_rehearsal'})
+     if ($env:GITHUB_ACTIONS -cne 'true' -or $env:GITHUB_REPOSITORY -cne $repository -or
+--- a/scripts/fixed_signing_runtime/release_signing_preflight.py
++++ b/scripts/fixed_signing_runtime/release_signing_preflight.py
+@@ -450,7 +450,7 @@
+                              "refs/tags/costflow-signing-fixed-v4",
+                              "refs/tags/costflow-signing-fixed-v5",
+                              "refs/tags/costflow-signing-fixed-v6",
+-                             "refs/tags/costflow-signing-fixed-v7"},
++                             "refs/tags/costflow-signing-fixed-v8"},
+              "Explicit signing route required")
+     implementation = approval["implementation"]
+     _require(set(implementation) == {"commit", "tree"}
+--- a/scripts/fixed_signing_runtime/source_contract.py
++++ b/scripts/fixed_signing_runtime/source_contract.py
+@@ -37,7 +37,7 @@
+     "actors",
+ }
+ GENERIC_PRODUCER_PATH = ".github/workflows/cloud-unsigned-generic.yml"
+-GENERIC_PRODUCER_BRANCH = "costflow-unsigned-generic-v6"
++GENERIC_PRODUCER_BRANCH = "costflow-unsigned-generic-v7"
+ CI_SOURCE_ROUTE = "main-or-owner-product-pr-v1"
+ CI_JOBS = ["windows-a", "windows-b", "windows-c", "postgres-server", "postgres-publication", "postgres-coverage"]
+ MAX_PROOF_BYTES = 4 * 1024 * 1024

@@ -1,0 +1,53 @@
+name: Disabled derived package owner preparation
+run-name: CostFlow derived package EXE artifact ${{ inputs.root_artifact_id }} profile ${{ inputs.profile_sha256 }}
+on:
+  workflow_dispatch:
+    inputs:
+      root_run_id:
+        required: true
+        type: string
+      root_artifact_id:
+        required: true
+        type: string
+      root_artifact_sha256:
+        required: true
+        type: string
+      profile_sha256:
+        required: true
+        type: string
+permissions:
+  contents: read
+  actions: read
+jobs:
+  derived_package:
+    if: ${{ false }}
+    runs-on: windows-2025
+    timeout-minutes: 22
+    steps:
+      - name: Reviewed immutable owner source; cross-repository read binding remains pending
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: justintanghx/CostFlow
+          ref: 4268ad541802060756a2989e4da46fb5d2c16357
+          persist-credentials: false
+      - name: Existing isolated owner custody integration remains pending
+        shell: pwsh
+        env:
+          PROFILE_SHA256: ${{ inputs.profile_sha256 }}
+          ROOT_RUN_ID: ${{ inputs.root_run_id }}
+          ROOT_ARTIFACT_ID: ${{ inputs.root_artifact_id }}
+          ROOT_ARTIFACT_SHA256: ${{ inputs.root_artifact_sha256 }}
+        run: |
+          & scripts/Invoke-DerivedPackageOwner.ps1 -PolicyPath (Join-Path $env:RUNNER_TEMP 'costflow-derived-approval/profile.json') `
+            -PolicySha256 $env:PROFILE_SHA256 `
+            -RootRunId $env:ROOT_RUN_ID -RootArtifactId $env:ROOT_ARTIFACT_ID `
+            -RootArtifactSha256 $env:ROOT_ARTIFACT_SHA256
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Original completed package only
+        if: success()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: costflow-derived-package-${{ github.run_id }}-attempt1
+          path: ${{ runner.temp }}/costflow-derived-owner/costflow-derived-package.zip
+          retention-days: 1
+          if-no-files-found: error

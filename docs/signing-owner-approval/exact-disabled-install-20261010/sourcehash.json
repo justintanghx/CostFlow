@@ -1,0 +1,340 @@
+{
+  "schema": "costflow.exact_disabled_signing_install_preparation.v1",
+  "enabled": false,
+  "execution_authorized": false,
+  "signing_authorized": false,
+  "activation_authorized": false,
+  "installation_performed": false,
+  "credentials_or_permissions_expanded": false,
+  "signing_source": {
+    "commit": "4c39068ff2e5691da20cebba5f959406b87b088d",
+    "expected_tree": "d0fefbe9fdc7e544ed0f506cb06a5b475e2f1f72",
+    "provenance": "parent original immutable archive manifest; all 39 matching local texts and two public DER task-message capsules verified",
+    "parent_archive_bytes": 176680,
+    "parent_archive_sha256": "764c350e47f16809a511936191662279eb4d90d9ec8febd7c61c5a9055611f41",
+    "consumer_archive_downloaded": false,
+    "specific_file_bytes_verified": 41,
+    "transport_entity_corrections": 0,
+    "original_manifest_sha256": "3aa7d7b68db621b307953bfc65850337a597c6dfc2cc66f82bd3f462afd39ce2"
+  },
+  "owner": {
+    "commit": "4268ad541802060756a2989e4da46fb5d2c16357",
+    "tree": "fbf48495b96e2463ae8dbb5c0d1fc2836486ce5a",
+    "branch": "prep/windows-completed-root-stub-20261010",
+    "code_sha256": {
+      "installer/CostFlow-Full-Setup.iss": "4313c1a5680fe6c28a736734321c0efab175f3bf92131cc9f1cbae54cdef8d6d",
+      "scripts/CostFlowCurrentUserRoot.cs": "afcab80085ebffbaf316b05becb7179072ab761c59737a5af03d19fce050b0c9",
+      "scripts/Invoke-DerivedPackageOwner.ps1": "b3a43a4002d3ade56b8bf6c780257a34cea77a8ca15d83a2c72337930a9330df",
+      "scripts/Invoke-PreparedSigning.ps1": "6b5729d3c6fff42056b861978781180cb6cb3f7fd8b69ede8d16dfe9bd17d07a",
+      "scripts/Verify-CostFlowWrapperSignature.ps1": "f88633e753f3a1c431d5c321ec22a355866d1dc5ddf369065ce50e33e4bd1998",
+      "scripts/build_full_setup.py": "16b8fd7f2f8198b2bf34aa86ead43ef659fe8f4118257272918385739148fe35",
+      "scripts/cloud_derived_package_owner.py": "68064c8d528a0cb8deeca2ef649300f2739967dc99ac4d5e959fbccd6ef2cf0e",
+      "scripts/cloud_full_setup.py": "4c98f5b7edaa79b6225b818cb53ce60ab4c8d7c979682c75bd1c629d3170981d",
+      "scripts/cloud_inno_compiler_lock.json": "c44e4bc9d2993bba84b68fede783b7f6e0a772df9a1811445b6af0f776e9776e",
+      "scripts/cloud_inno_extract_windows_lock.json": "5e5ce0cad603feade8b7a3d2eecd0a1fad0c39c24c6be99d66395932cd04f7b5",
+      "scripts/cloud_qa_verification_approval.disabled.json": "92995000b62ef6c2071e7649f9924443a95e0b522ef30cb6d1f5e8b5c06d5da1",
+      "scripts/cloud_qa_verification_trust.py": "c46c55f8f4ab56535fc2a606ff3afdff9dda86676e2c09bb1aa7f9280f7b8e21",
+      "scripts/cloud_release_assets.py": "76f3f721dc049165fc776290c8736b06d3bc0a8e03f819df4ff774a384a94d4b",
+      "scripts/cloud_signed_package_intake.py": "393e66178f12bd464dcc836d815b09004113930c288528ff7dede45086d2030c",
+      "scripts/cloud_signing_trust.py": "2a6dee4692ef166b00ff98675ebf09aa7ffc2db41210b6d60de05856aaede343",
+      "scripts/cloud_velopack_fixture.py": "00ae39d8b02ec9fbccc7c0b3e82afbb2760370bf97f601e16a3365f97a1ebc28",
+      "scripts/cloud_velopack_tool_lock.json": "c312511cefc053d2499ba2eddfdc914532b6cda7077b985debe4f98901838dec",
+      "scripts/cloud_windows_acceptance.py": "b1e5dc6bd47f36d4681111991aef7c832e25ae40315b0a1deb90b5c989584109",
+      "scripts/cloud_windows_signature.py": "933ba518a547404c1bc2bf2f59d06bf836475b2f9d0fe611c62116ea33e63786",
+      "scripts/cloud_wrapper_checkpoint.py": "c6fc5a4969a63d4266fbad5f00fc2b51eb8af0f09161d189437f77b9b27f6a17",
+      "scripts/cloud_wrapper_live_owner.py": "2752efd130278bb421224ca209cabb3dcbdca282f702d81f3ee05845626b3709",
+      "scripts/cloud_wrapper_signing.py": "b74c5bbd90f1e76b8033d3f77ae5d4b75ecb66cec18613dc470c611acc873131",
+      "scripts/read_inno_payload.py": "755a801cee5554b099bfbbcb408a9ada4b0f87ebb0e979c1b6c673d140047649",
+      "scripts/release_signing_preflight.py": "c6962fa13d16cf3a159925cec13a27232269e3815360423476797bc6d4f6afce",
+      "velopack_poc/InstallCert.ps1": "162af7974c774d68a3ba84f9e97ddd9a06bdbcadd5c643d075d6a942a5070ae9"
+    }
+  },
+  "producer_preparation": {
+    "commit": "7e628f5a8d036beeee997f8f3596d487ddab11ec",
+    "tree": "fecfd6b37488d2ca11f9b782c9ab9e61fd7fb1d9",
+    "actual_registered_workflow_sha256": "d3e98d7592a27397dc5303389e64e64a2fed9ad5924055cf66356dc6b232ecf7",
+    "proposed_v7_workflow_sha256": "54cacb7bffc81dfb701e05364e852614a0d3882e03283e194ff3b4e5f8d7b737",
+    "installed_tag_commit": null
+  },
+  "ci_sha256": "b1a8ce43ebf6f1b482089e58fa2fbf39aefea49a66b33b9092a4af217e38bbf0",
+  "original_v7_execution_enabled": true,
+  "original_v7_authorizations_true": [
+    "controller_pat_custody",
+    "history_integrity_boundary",
+    "native_standing_adapter",
+    "persistent_pfx_custody",
+    "resource_budget",
+    "source_read_pat_custody",
+    "standing_signing_scope",
+    "workflow_installation"
+  ],
+  "v7_runtime_variables_or_secrets_inspected": false,
+  "patch": {
+    "filename": "disabled-next-install.patch",
+    "bytes": 16647,
+    "sha256": "8c5dcf835aef93bcf5decf83c368f6536c97193c6f208262cfa685aaf8a70896"
+  },
+  "changes": [
+    {
+      "path": ".github/workflows/cloud-derived-package-owner.disabled.yml",
+      "base_bytes": 0,
+      "base_sha256": null,
+      "candidate_bytes": 2053,
+      "candidate_sha256": "bc81b263a1a66ad5b70622ded5370751686fabfd42ae44cdf62c17032fd2fc1d",
+      "added": true
+    },
+    {
+      "path": ".github/workflows/cloud-signing-fixed.yml",
+      "base_bytes": 15720,
+      "base_sha256": "50b344fa89937b3cbfe4f4eb4ab405b02899e263df3744dfead48d0195b3117b",
+      "candidate_bytes": 15736,
+      "candidate_sha256": "4c7adc49710e01e0ec8e6f698eb8b8bf49697e9dd6e3efe6578ac4d61b8d27ed",
+      "added": false
+    },
+    {
+      "path": "docs/derived-package-owner/profile.disabled.json",
+      "base_bytes": 0,
+      "base_sha256": null,
+      "candidate_bytes": 6821,
+      "candidate_sha256": "e7ea0762b7baea776d6ca52ad16899987831ed91232d3655531b83ba3a8c7bdc",
+      "added": true
+    },
+    {
+      "path": "scripts/Get-CostFlowFixedSigningMetadata.ps1",
+      "base_bytes": 20870,
+      "base_sha256": "8cb2f8c5fc72c568c57fe19765cb234635180c6549906eaef5aae789055e5f56",
+      "candidate_bytes": 20870,
+      "candidate_sha256": "1e0b780f09bb45a0032db910342d69bbdce7d169f5c1b06c71dad383a379fe1d",
+      "added": false
+    },
+    {
+      "path": "scripts/cloud_fixed_signing.py",
+      "base_bytes": 15597,
+      "base_sha256": "72233b9a4f7111a9c153f0a6333fa86167100acc432fbf37f53ed56ce667f7ed",
+      "candidate_bytes": 15597,
+      "candidate_sha256": "2abed25724b630dfb61405b04629dbec223701b486be8ee0e48c6c0fdd52c08f",
+      "added": false
+    },
+    {
+      "path": "scripts/cloud_fixed_signing_policy.json",
+      "base_bytes": 2251,
+      "base_sha256": "62d3ea81297af8b82b66e4b5c08c96b7652c030659efc3446178589425e1bbea",
+      "candidate_bytes": 2220,
+      "candidate_sha256": "50a8831a9cd7f67f8fc390109b30b51b81034d93aa2c7bedd7610610d44da5b1",
+      "added": false
+    },
+    {
+      "path": "scripts/cloud_signing_approval.json",
+      "base_bytes": 3972,
+      "base_sha256": "d0fe12ad1c841b371d697b9362909ebf9441afd3c0eda401718218a5a036e07a",
+      "candidate_bytes": 3975,
+      "candidate_sha256": "c884bcbae6cabdf6197b0624d52f39c0b4d3451066b137faba256fb805383c9c",
+      "added": false
+    },
+    {
+      "path": "scripts/fixed_signing_runtime/Invoke-CostFlowCurrentUserRoot.ps1",
+      "base_bytes": 15048,
+      "base_sha256": "8da2bf80fe73954d76f6ee09bb92a11329bbb4efd66ec7fa2d9986d6319b45e0",
+      "candidate_bytes": 15048,
+      "candidate_sha256": "61ef95be8d10b842690d2c47ad2a722f7b6ee9a410e1da4ddb7a05f604669db5",
+      "added": false
+    },
+    {
+      "path": "scripts/fixed_signing_runtime/release_signing_preflight.py",
+      "base_bytes": 85676,
+      "base_sha256": "9c668099dcb3b8aeb7f0851b5214326240ebf8afd45795af402c1ef27dd18add",
+      "candidate_bytes": 85676,
+      "candidate_sha256": "7b10b3e4c1e26202f569932d5e1751b98ea1a25cda571f87f7560f774cdd2c6b",
+      "added": false
+    },
+    {
+      "path": "scripts/fixed_signing_runtime/source_contract.py",
+      "base_bytes": 21241,
+      "base_sha256": "3df7950f156c111020a2552bd404852719666f7acd247f01823f3ddba6b439ca",
+      "candidate_bytes": 21241,
+      "candidate_sha256": "0191d8060ddccc4c8d818cffcdb0a57ed03fd871ddc776534c519ddd5a3f5cf2",
+      "added": false
+    }
+  ],
+  "unchanged_original_files": [
+    {
+      "path": ".gitattributes",
+      "bytes": 1878,
+      "sha256": "de6354c1fe02f8956a6e87cb20b0e16c886fecf157553162b5c793704a71706e"
+    },
+    {
+      "path": ".github/workflows/.gitattributes",
+      "bytes": 105,
+      "sha256": "f064ff1e3b1dd7942c164d1aa15dac77a3e90a5c9b207c8fcaa54bd4173b017c"
+    },
+    {
+      "path": ".github/workflows/cloud-signing-prepared.yml",
+      "bytes": 14615,
+      "sha256": "901d7ca7314fa10ce928334385767e505d24105b12f7664039f30311b281d5bd"
+    },
+    {
+      "path": "README.md",
+      "bytes": 321,
+      "sha256": "b3021ddb902bc886954f538bf76cede65052294feacda3e4b35000fae9c4db9e"
+    },
+    {
+      "path": "costflow/__init__.py",
+      "bytes": 237,
+      "sha256": "93b7979db1cd3be54d4baa90b8329454cc40c85fd6da77c349cf73dea98331a7"
+    },
+    {
+      "path": "costflow/services/__init__.py",
+      "bytes": 1,
+      "sha256": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b"
+    },
+    {
+      "path": "costflow/services/package_content.py",
+      "bytes": 6311,
+      "sha256": "c0a3659ad7f5a9c1211dca860d54a747587bfedb0467b067b975390c4d53775a"
+    },
+    {
+      "path": "scripts/.gitattributes",
+      "bytes": 805,
+      "sha256": "5158f5bc85322f5cc8e0592f3a8d676533a6b02f13b6f45d6a47123b8a51537b"
+    },
+    {
+      "path": "scripts/CostFlowCurrentUserRoot.cs",
+      "bytes": 8042,
+      "sha256": "afcab80085ebffbaf316b05becb7179072ab761c59737a5af03d19fce050b0c9"
+    },
+    {
+      "path": "scripts/CostFlowPublicRootConfirmation.cs",
+      "bytes": 11174,
+      "sha256": "a944fdd21bfa27a11e6c47655e150041812ad218ee7a60c0393c56b06a455c63"
+    },
+    {
+      "path": "scripts/CostFlowPublicRootObserver.cs",
+      "bytes": 5908,
+      "sha256": "aa2f6547253a2c77e0497b4fe18818302fc7c3a434e2221810ccd1ab5bc10f2b"
+    },
+    {
+      "path": "scripts/cloud_fixed_signing_authority.json",
+      "bytes": 4079,
+      "sha256": "b43350ad81368e3354f035bca8b6b91fda5e5a3614377e9531e72161dbcb44fe"
+    },
+    {
+      "path": "scripts/cloud_fixed_signing_core_readiness.json",
+      "bytes": 661,
+      "sha256": "fe1ab7c9905928dcf750ac62689eecab2823f350a0453356e0c988d8caa2ba7f"
+    },
+    {
+      "path": "scripts/cloud_fixed_signing_runtime.py",
+      "bytes": 40005,
+      "sha256": "bc186d90cd0e58c883a3a9572b361f7de729008a6449148dd8a2acd07af409f4"
+    },
+    {
+      "path": "scripts/cloud_signing_policy.json",
+      "bytes": 1755,
+      "sha256": "1565367b851c7aa7e2f889d8b31643d3dad70eada6ddc178ae4efd5cd4549d75"
+    },
+    {
+      "path": "scripts/cloud_signing_trust.py",
+      "bytes": 5934,
+      "sha256": "2a6dee4692ef166b00ff98675ebf09aa7ffc2db41210b6d60de05856aaede343"
+    },
+    {
+      "path": "scripts/cloud_windows_signature.py",
+      "bytes": 22572,
+      "sha256": "933ba518a547404c1bc2bf2f59d06bf836475b2f9d0fe611c62116ea33e63786"
+    },
+    {
+      "path": "scripts/fixed_signing_runtime/Invoke-BoundedPublicRootRehearsal.ps1",
+      "bytes": 21298,
+      "sha256": "b70f0eb6771817e88a59b769a7ae33afd7067ab847587d643e24825b78b14282"
+    },
+    {
+      "path": "scripts/fixed_signing_runtime/Invoke-PreparedSigning.ps1",
+      "bytes": 50145,
+      "sha256": "947d707f09b1fecc6a45c94d3cdb716a1e5da26c93137efc1e265cd731bff0d2"
+    },
+    {
+      "path": "scripts/fixed_signing_runtime/Observe-PublicRootDialog.ps1",
+      "bytes": 17967,
+      "sha256": "0af7df9958beb55124e8b0df2e62f29cc92e5c4388889d441f3d128e2a5adfb4"
+    },
+    {
+      "path": "scripts/fixed_signing_runtime/PublicRootConfirmation.ps1",
+      "bytes": 10158,
+      "sha256": "ad9986e0af4473a4fc11aca3138e25ec56cae7f1f0148ae88d62864d122a2ac0"
+    },
+    {
+      "path": "scripts/fixed_signing_runtime/Test-PrivateLeafProfile.ps1",
+      "bytes": 21548,
+      "sha256": "c224069a8ae6c85d6c21e9e6cdc69fccadf74732f8ba25ef8122cb3a6365eb67"
+    },
+    {
+      "path": "scripts/fixed_signing_runtime/cloud_internal_signing.py",
+      "bytes": 289,
+      "sha256": "cd653b1cbf96bc51a1db0b290f31c5bdbbf05bbb7cc34530ff9ebe677a77a5c4"
+    },
+    {
+      "path": "scripts/fixed_signing_runtime/cloud_signing_diagnostics.py",
+      "bytes": 18706,
+      "sha256": "2d3be0dd69992bb731d361d5943c9c2b871c93150b47f2681593150d399515a9"
+    },
+    {
+      "path": "scripts/fixed_signing_runtime/cloud_signing_policy.json",
+      "bytes": 1755,
+      "sha256": "1565367b851c7aa7e2f889d8b31643d3dad70eada6ddc178ae4efd5cd4549d75"
+    },
+    {
+      "path": "scripts/fixed_signing_runtime/intake_contract.py",
+      "bytes": 5548,
+      "sha256": "8c9bfb80723ed52aaab5d9fcfbed2f21574b9ee6e0977e63ee4d37ea41b85fe0"
+    },
+    {
+      "path": "scripts/fixed_signing_runtime/source-map.json",
+      "bytes": 12727,
+      "sha256": "b04327069bc2e6d59b650a4b2f10bfc1fd0ac93feec1a5bea977694e930004b2"
+    },
+    {
+      "path": "scripts/fixed_signing_runtime/synthetic/costflow_signer_leaf.public.cer",
+      "bytes": 1396,
+      "sha256": "7b250c5ba84981a81d2077fb3a5392be0d6610903c3e7bf6557e34e426b3e19e"
+    },
+    {
+      "path": "scripts/fixed_signing_runtime/synthetic/legacy-leaf-check.ps1",
+      "bytes": 1721,
+      "sha256": "7c3604327b77bdde5ea4ecda6af406b31ea0379168765f2cbf7635e861a8d718"
+    },
+    {
+      "path": "scripts/fixed_signing_runtime/synthetic/owner-format.ps1",
+      "bytes": 6056,
+      "sha256": "a4ffa44ec1e408e4331a7b9b6a6a7ff9e3be86204f19ab3228d459528d2f0ce9"
+    },
+    {
+      "path": "scripts/fixed_signing_runtime/synthetic/provenance.json",
+      "bytes": 998,
+      "sha256": "a13f70b84a7748d8a726141acedb7c8ccd76b159fd39d6a5b8d9373893980a76"
+    },
+    {
+      "path": "scripts/public/costflow_ca.cer",
+      "bytes": 1382,
+      "sha256": "5d4e6ba6d3bb0ac2a39e270874f3ea6a9afa3239c05cb9d706583b0cbd44e5a9"
+    },
+    {
+      "path": "scripts/release_signing_preflight.py",
+      "bytes": 81332,
+      "sha256": "10550f19d8024f5164f2dba7c4055f161b2cb8427cac6d38fac131e4de7ba2e7"
+    }
+  ],
+  "pending": [
+    "producer V7 default-branch registration and installed fixed commit/tree/tag; preparation 7e628f5a does not supply registered 54cacb7b workflow bytes",
+    "reviewed disabled next EXE Signing commit/tree/fixed tag/default-branch registration and new authority/installation hashes; historical source-map is unchanged evidence only",
+    "separate derived Signing stage commit/tree/fixed tag/registered workflow bytes, cross-repository existing read binding, external profile materialization and independent activation approval",
+    "actual product source/version/Python/lock and latest same-source attempt1 successful six-job CI, producer/original EXE artifacts and receipts",
+    "separate existing custody/three-role/temporary Root review and native Windows key/certificate/process/Root cleanup and cancellation qualification",
+    "actual public tool absolute paths, compiler/extractor qualification and authenticated completed package",
+    "main-author QA-v10 integration and separate QA trust approval; no QA workflow added here"
+  ],
+  "registration_order": "freeze producer implementation and Signing registration bytes first; hash-bound external activation profiles bind frozen commits/trees afterward, never the source tree containing their own final identity",
+  "native_private_helper_unchanged": true,
+  "original_v7_source_unchanged": true,
+  "qa_workflow_added": false,
+  "actions_dispatched": false
+}
