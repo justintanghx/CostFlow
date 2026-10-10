@@ -6,7 +6,7 @@ param(
     [string]$Version, [string]$Approval, [string]$ApprovalSha256,
     [string]$PolicySha256, [string]$InputRoot, [string]$OutputRoot,
     [string]$Confirmation, [switch]$WrapperMode, [switch]$DerivedWrapperMode,
-    [double]$DerivedDeadline
+    [double]$DerivedDeadline, [string]$DerivedPolicyPath
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -21,6 +21,21 @@ if ($WrapperMode) {
     $checker = Join-Path $PSScriptRoot 'cloud_wrapper_signing.py'
     if ($DerivedWrapperMode) {
         $policyPath = Join-Path $PSScriptRoot 'cloud_derived_package_policy.disabled.json'
+        if ($DerivedPolicyPath) {
+            $expectedProfile = Join-Path $env:RUNNER_TEMP 'costflow-derived-approval/profile.json'
+            if (-not [IO.Path]::IsPathFullyQualified($DerivedPolicyPath) -or $DerivedPolicyPath -cne $expectedProfile -or
+                $DerivedPolicyPath.StartsWith($repo + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
+                throw 'Derived external approval location differs'
+            }
+            $policyPath = $DerivedPolicyPath
+        }
+        $profileItem = Get-Item -LiteralPath $policyPath
+        if ($profileItem.PSIsContainer -or $profileItem.Length -le 0 -or $profileItem.Length -gt 4194304) { throw 'Derived bounded approval required' }
+        $profileCursor = $profileItem
+        while ($profileCursor) {
+            if (($profileCursor.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'Derived approval link refused' }
+            if ($profileCursor -is [IO.FileInfo]) { $profileCursor = $profileCursor.Directory } else { $profileCursor = $profileCursor.Parent }
+        }
         $checker = Join-Path $PSScriptRoot 'cloud_derived_package_owner.py'
     }
     if ($PolicySha256 -cnotmatch '^[0-9a-f]{64}$' -or

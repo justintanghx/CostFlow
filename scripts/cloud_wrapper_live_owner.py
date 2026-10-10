@@ -38,10 +38,17 @@ def policy(descriptor):
 
 
 def implementation(descriptor):
-    """Two fixed profiles only; no caller-supplied checker or signing target."""
+    """Closed profile locations only; no caller-supplied checker or signing target."""
     from scripts import cloud_derived_package_owner as derived
 
-    return derived if descriptor.get("path") == str(wrapper.ROOT / derived.POLICY) else sys.modules[__name__]
+    path = Path(descriptor.get("path", ""))
+    if path == wrapper.ROOT / derived.POLICY:
+        return derived
+    temporary = os.environ.get("RUNNER_TEMP")
+    if temporary and path == Path(temporary) / "costflow-derived-approval/profile.json":
+        require(path == derived.activation_profile_path(), "PROFILE_LOCATION")
+        return derived
+    return sys.modules[__name__]
 
 
 class PreparedNativeOwner:

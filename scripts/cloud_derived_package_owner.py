@@ -62,12 +62,39 @@ def canonical(value):
     return {"bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest()}
 
 
+def activation_profile_path():
+    root = Path(os.environ.get("RUNNER_TEMP", ""))
+    require(root.is_absolute() and ".." not in root.parts
+        and not root.is_relative_to(ROOT), "PROFILE_LOCATION")
+    return root / "costflow-derived-approval/profile.json"
+
+
+def profile_location(path):
+    if path == ROOT / POLICY:
+        return True  # The checked-in template remains disabled.
+    return path == activation_profile_path()
+
+
+class ApprovedProfile(dict):
+    """Runtime binding to independently approved bytes outside the source tree."""
+    def __init__(self, value, descriptor):
+        super().__init__(value)
+        self.descriptor = json.loads(json.dumps(descriptor))
+
+
 def policy(descriptor):
     path = wrapper.bound(descriptor)
-    require(path == ROOT / POLICY, "POLICY_PATH")
+    require(profile_location(path), "POLICY_PATH")
     value = gate._json(path, descriptor["sha256"])
     check_policy(value)
-    return value
+    require(path == activation_profile_path(), "PROFILE_LOCATION")
+    return ApprovedProfile(value, descriptor)
+
+
+def profile_descriptor(value):
+    require(type(value) is ApprovedProfile, "PROFILE_BINDING")
+    require(policy(value.descriptor) == value, "PROFILE_DRIFT")
+    return json.loads(json.dumps(value.descriptor))
 
 
 def check_policy(value):
@@ -391,7 +418,7 @@ def authenticate_root(api, root_run, root_artifact, root_digest, stage_run, *, c
     artifact = api.artifact(value["root_signing"], root, root_artifact, root_digest,
         original["name"], value["limits"]["root_artifact_bytes"])
     api.run(value["stage"], stage_run, completed=completed)
-    api.history(value["stage"], f"CostFlow derived package EXE artifact {root_artifact} profile {gate._sha256(ROOT / POLICY)}", stage_run)
+    api.history(value["stage"], f"CostFlow derived package EXE artifact {root_artifact} profile {profile_descriptor(value)['sha256']}", stage_run)
     ci = api.current_ci()
     return artifact, {"root_run_id": str(root_run), "root_artifact_id": root_artifact,
         "root_artifact_sha256": root_digest, "stage_run_id": str(stage_run), "ci_run_id": ci}
@@ -567,7 +594,7 @@ def verify_approval(value, manifest, approval, digest, directory, context, *, cl
         and approval["schema"] == "costflow.derived_wrapper_approval.v1"
         and all(approval[k] is True for k in ("enabled", "signing_allowed", "key_handoff_approved"))
         and approval["source"] == value["source"] and approval["role"] == manifest["role"]
-        and approval["profile_sha256"] == gate._sha256(ROOT / POLICY)
+        and approval["profile_sha256"] == profile_descriptor(value)["sha256"]
         and approval["implementation"] == value["implementation"]
         and approval["verification_tools"] == value["verification_tools"] and approval["custody"] == value["custody"], "APPROVAL")
     require(approval["signing"] == {"signtool_path": value["verification_tools"]["signtool"]["path"],
@@ -784,7 +811,7 @@ def admit_role(value, directory, role, deadline):
     request_path = directory / "pack/owner-results" / role / "request.json"
     request = gate._json(request_path, gate._sha256(request_path))
     require(request["role"] == role and request["source"] == value["source"]
-        and request["owner_policy_sha256"] == gate._sha256(ROOT / POLICY)
+        and request["owner_policy_sha256"] == profile_descriptor(value)["sha256"]
         and request["deadline"] <= deadline and request["deadline"] > time.monotonic(), "LIVE_REQUEST")
     prior = directory / "derived-claims"
     legacy.directory(prior)
@@ -813,7 +840,7 @@ def admit_role(value, directory, role, deadline):
         "approved_workflow_sha": stage["commit"], "ref": stage["ref"], "implementation": {k: impl[k] for k in ("commit", "tree")}}
     approval = {"schema": "costflow.derived_wrapper_approval.v1", "enabled": True, "signing_allowed": True,
         "key_handoff_approved": True, "source": value["source"], "role": role, "manifest_sha256": gate._sha256(admission / "unsigned.json"),
-        "request_sha256": gate._sha256(request_path), "profile_sha256": gate._sha256(ROOT / POLICY),
+        "request_sha256": gate._sha256(request_path), "profile_sha256": profile_descriptor(value)["sha256"],
         "implementation": impl, "context": context, "verification_tools": value["verification_tools"],
         "signing": {"signtool_path": value["verification_tools"]["signtool"]["path"], "signtool_sha256": value["verification_tools"]["signtool"]["sha256"]},
         "custody": value["custody"], "root": acquired["identities"], "acquisition_sha256": gate._sha256(admission / "acquisition.json"),
@@ -828,7 +855,7 @@ def admit_role(value, directory, role, deadline):
 def plans(value, directory, root):
     from scripts import cloud_full_setup as full
 
-    profile = {"path": str(ROOT / POLICY), **wrapper.identity(ROOT / POLICY)}
+    profile = profile_descriptor(value)
     handoff = directory / "handoff.json"
     wrapper.write_json(handoff, {"schema": "costflow.derived_payload_handoff.v1", "profile": profile,
         "acquisition": {"path": str(directory / "input/acquisition.json"), **wrapper.identity(directory / "input/acquisition.json")},
@@ -898,7 +925,7 @@ def package_sources(value, directory):
     mapping = {"input/root-artifact.zip": directory / "input/root-artifact.zip",
         "input/producer-artifact.zip": directory / "input/producer-artifact.zip",
         "source.zip": directory / "input/producer/inner/source.zip",
-        "profile.json": ROOT / POLICY, "evidence/acquisition.json": directory / "input/acquisition.json",
+        "profile.json": Path(profile_descriptor(value)["path"]), "evidence/acquisition.json": directory / "input/acquisition.json",
         "evidence/publication-api.json": directory / "publication-api.json",
         "evidence/supervisor.json": directory / "supervisor.json",
         "evidence/wrapper-plan.json": directory / "wrapper-plan.json", "evidence/full-plan.json": directory / "full-plan.json",
@@ -945,7 +972,7 @@ def publish(value, directory, deadline):
     rows = [{"path": name, **wrapper.identity(path)} for name, path in sorted(mapping.items())]
     require(sum(row["bytes"] for row in rows) <= value["limits"]["expanded_bytes"], "PACKAGE_EXPANSION_CAP")
     manifest = {"schema": "costflow.derived_package_manifest.v1", "source": value["source"],
-        "profile_sha256": gate._sha256(ROOT / POLICY), "root": refreshed["identities"],
+        "profile_sha256": profile_descriptor(value)["sha256"], "root": refreshed["identities"],
         "files": rows, "pack_calls": 1, "compile_calls": 1, "roles": list(ROLES),
         "signing_performed": True, "private_key_used": True, **FALSE}
     path = directory / "package-manifest.json"
@@ -991,7 +1018,7 @@ def verify_package(value, directory, deadline):
     require(set(manifest) == {"schema", "source", "profile_sha256", "root", "files", "pack_calls", "compile_calls", "roles",
         "signing_performed", "private_key_used", *FALSE}
         and manifest["schema"] == "costflow.derived_package_manifest.v1" and manifest["source"] == value["source"]
-        and manifest["profile_sha256"] == gate._sha256(ROOT / POLICY)
+        and manifest["profile_sha256"] == profile_descriptor(value)["sha256"]
         and manifest["pack_calls"] == manifest["compile_calls"] == 1 and manifest["roles"] == list(ROLES)
         and manifest["signing_performed"] is True and manifest["private_key_used"] is True
         and all(manifest[k] is v for k, v in FALSE.items()), "COMPLETED_MANIFEST")
@@ -1220,6 +1247,7 @@ def controller_preflight(value):
 
     from scripts.cloud_velopack_fixture import child_environment
 
+    profile_descriptor(value)
     host(value, os.environ)
     require(sys.platform == "win32", "WINDOWS")
     observed = []
@@ -1262,9 +1290,7 @@ def main(argv=None):
 
             print(base64.b64encode(_cms_payload(args.artifact_root)).decode("ascii"))
             return 0
-        require(args.policy == ROOT / POLICY, "POLICY_PATH")
-        value = gate._json(args.policy, args.policy_sha256)
-        check_policy(value)
+        value = policy({"path": str(args.policy), "bytes": args.policy.stat().st_size, "sha256": args.policy_sha256})
         if args.mode == "controller-preflight":
             result = controller_preflight(value)
         elif args.mode == "root-preflight":

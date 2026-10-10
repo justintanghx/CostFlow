@@ -3,6 +3,7 @@ import copy
 import hashlib
 import io
 import json
+import os
 import shutil
 import subprocess
 import time
@@ -153,7 +154,12 @@ def chain(prepared, synthetic_intake, tmp_path, monkeypatch):
     value["assembly"] = {"compiler_root": assembled["plan"]["compiler_root"], "extractor": assembled["plan"]["extractor"], "ca": assembled["plan"]["inputs"]["ca"]}
     value["implementation"] = {"commit": "8" * 40, "tree": "9" * 40,
         "code": {name: gate._sha256(control / name) for name in owner.CODE}}
-    descriptor = document(control / owner.POLICY, value)
+    scratch = tmp_path / "runner-temp"
+    scratch.mkdir()
+    monkeypatch.setenv("RUNNER_TEMP", str(scratch))
+    shutil.copyfile(repository / owner.POLICY, control / owner.POLICY)
+    descriptor = document(owner.activation_profile_path(), value)
+    value = owner.policy(descriptor)
     stage_run, root_artifact = "902", 901
     for key, val in {"GITHUB_REPOSITORY": owner.SIGNING_REPOSITORY, "GITHUB_EVENT_NAME": "workflow_dispatch",
         "GITHUB_ACTOR": "justintanghx", "GITHUB_TRIGGERING_ACTOR": "justintanghx", "GITHUB_REF": value["stage"]["ref"],
@@ -343,10 +349,10 @@ def complete_chain(f, tmp_path, monkeypatch):
     lock["members"]["tools/net8.0/any/vpk.dll"] = {"bytes": len(raw_tool), "sha256": hashlib.sha256(raw_tool).hexdigest()}
     document(lock_path, lock)
     value["implementation"]["code"] = {name: gate._sha256(control / name) for name in owner.CODE}
-    f["descriptor"] = document(control / owner.POLICY, value)
-    scratch = tmp_path / "runner-temp"
-    scratch.mkdir()
-    monkeypatch.setenv("RUNNER_TEMP", str(scratch))
+    f["descriptor"] = document(owner.activation_profile_path(), value)
+    value = owner.policy(f["descriptor"])
+    f["value"] = value
+    scratch = Path(os.environ["RUNNER_TEMP"])
     directory = scratch / "costflow-derived-owner"
     directory.mkdir()
     deadline = time.monotonic() + 1200
@@ -454,7 +460,7 @@ def test_authenticated_root_three_live_roles_one_compile_completed_package_intak
     f = complete_chain(chain, tmp_path, monkeypatch)
     monkeypatch.setattr(wrapper, "Invocation", lambda *_: pytest.fail("completed QA intake must not restore/create Invocation"))
     monkeypatch.setattr(packer, "pack_verified_payload", lambda *_a, **_k: pytest.fail("QA must not repack"))
-    output = intake.consume_signed_package(owner.ROOT / owner.POLICY, f["descriptor"]["sha256"], f["stage_run"], 904,
+    output = intake.consume_signed_package(Path(f["descriptor"]["path"]), f["descriptor"]["sha256"], f["stage_run"], 904,
         hashlib.sha256(f["package_bytes"]).hexdigest(), tmp_path / "qa-intake", deadline=time.monotonic() + 120)
     assert set(output) == {"source", "version", "payload_dir", "packages_dir", "setup_path", "full_setup_path", "package_manifest", "intake_readback"}
     assert output["source"] == f["value"]["source"] and output["setup_path"].is_file() and output["full_setup_path"].is_file()
@@ -495,7 +501,7 @@ def test_completed_intake_rejects_graph_and_authenticated_final_metadata(chain, 
         f["package_bytes"] = zipped({"costflow-derived-package.zip": zipped(blobs)})
     destination = tmp_path / "rejected-consumer"
     with pytest.raises(gate.PreparationError):
-        intake.consume_signed_package(owner.ROOT / owner.POLICY, f["descriptor"]["sha256"], f["stage_run"], 904,
+        intake.consume_signed_package(Path(f["descriptor"]["path"]), f["descriptor"]["sha256"], f["stage_run"], 904,
             hashlib.sha256(f["package_bytes"]).hexdigest(), destination, deadline=time.monotonic() + 120)
     assert not (destination / "intake-readback.json").exists()
 
@@ -506,7 +512,7 @@ def test_qa_host_and_private_environment_fail_before_api(chain, tmp_path, monkey
     monkeypatch.setenv(field, value)
     monkeypatch.setattr(owner.http, "HttpTransport", lambda: pytest.fail("intake must fail before authenticated acquisition"))
     with pytest.raises(gate.PreparationError) as rejected:
-        intake.consume_signed_package(owner.ROOT / owner.POLICY, chain["descriptor"]["sha256"], chain["stage_run"], 904,
+        intake.consume_signed_package(Path(chain["descriptor"]["path"]), chain["descriptor"]["sha256"], chain["stage_run"], 904,
             "a" * 64, tmp_path / "never-created", deadline=time.monotonic() + 60)
     assert rejected.value.code == ("DERIVED_QA_PRIVATE_ENV" if field.startswith("COSTFLOW_SIGNING") else "DERIVED_QA_HOST")
 
@@ -514,7 +520,7 @@ def test_qa_host_and_private_environment_fail_before_api(chain, tmp_path, monkey
 def test_original_deadline_exhaustion_rejects_before_token_and_output(chain, tmp_path, monkeypatch):
     monkeypatch.setattr(owner.http, "HttpTransport", lambda: pytest.fail("deadline must fail before API"))
     with pytest.raises(gate.PreparationError) as rejected:
-        intake.consume_signed_package(owner.ROOT / owner.POLICY, chain["descriptor"]["sha256"], chain["stage_run"], 904,
+        intake.consume_signed_package(Path(chain["descriptor"]["path"]), chain["descriptor"]["sha256"], chain["stage_run"], 904,
             "a" * 64, tmp_path / "never-created", deadline=time.monotonic() - 1)
     assert rejected.value.code == "WRAPPER_DEADLINE" and not (tmp_path / "never-created").exists()
 
@@ -536,7 +542,7 @@ def test_each_intake_extraction_uses_the_original_deadline(chain, tmp_path, monk
     monkeypatch.setattr(owner, "unzip", extract)
     destination = tmp_path / "expired-extraction"
     with pytest.raises(gate.PreparationError) as rejected:
-        intake.consume_signed_package(owner.ROOT / owner.POLICY, f["descriptor"]["sha256"], f["stage_run"], 904,
+        intake.consume_signed_package(Path(f["descriptor"]["path"]), f["descriptor"]["sha256"], f["stage_run"], 904,
             hashlib.sha256(f["package_bytes"]).hexdigest(), destination, deadline=deadline)
     assert rejected.value.code == "WRAPPER_DEADLINE"
     assert calls == (["outer"] if phase == "outer" else ["outer", "verified"])
@@ -651,7 +657,7 @@ def test_latest_producer_is_rechecked_after_second_full_verification(chain, tmp_
     monkeypatch.setattr(owner, "verify_package", verify)
     destination = tmp_path / "new-producer-at-barrier"
     with pytest.raises(gate.PreparationError) as rejected:
-        intake.consume_signed_package(owner.ROOT / owner.POLICY, f["descriptor"]["sha256"], f["stage_run"], 904,
+        intake.consume_signed_package(Path(f["descriptor"]["path"]), f["descriptor"]["sha256"], f["stage_run"], 904,
             hashlib.sha256(f["package_bytes"]).hexdigest(), destination, deadline=time.monotonic() + 120)
     assert rejected.value.code == "DERIVED_LATEST_PRODUCER" and len(calls) == 2
     assert not (destination / "intake-readback.json").exists()
@@ -711,3 +717,46 @@ def test_native_private_core_and_key_root_lifecycle_bytes_are_unchanged():
         baseline = subprocess.run(["git", "show", "1aebadb2791d02b3808f4019a5d35a89d3e99564:" + name], cwd=repository,
             check=True, stdout=subprocess.PIPE).stdout
         assert (repository / name).read_bytes() == baseline
+
+
+@pytest.mark.parametrize("change", ["valid", "altered_code", "altered_profile", "wrong_location", "tracked_activation", "dirty_source"])
+def test_clean_implementation_and_independently_bound_external_profile(chain, tmp_path, monkeypatch, change):
+    repository = owner.ROOT
+    commands = [["init", "-q"], ["add", "."], ["-c", "user.name=Offline Fixture",
+        "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false", "commit", "-qm", "inert clean source"]]
+    for args in commands:
+        subprocess.run(["git", "-C", str(repository), *args], check=True, capture_output=True)
+    value = json.loads(encoded(chain["value"]))
+    value["implementation"].update(
+        commit=subprocess.check_output(["git", "-C", str(repository), "rev-parse", "HEAD"]).decode().strip(),
+        tree=subprocess.check_output(["git", "-C", str(repository), "rev-parse", "HEAD^{tree}"]).decode().strip())
+    descriptor = document(owner.activation_profile_path(), value)
+    approved = owner.policy(descriptor)
+    monkeypatch.setattr(owner.sys, "platform", "win32")  # Explicit offline host double.
+    monkeypatch.setattr(full, "tools", lambda _: None)  # No native tool execution.
+    if change == "valid":
+        assert owner.controller_preflight(approved) == {"preflight": True}
+        assert subprocess.check_output(["git", "-C", str(repository), "status", "--porcelain"]) == b""
+        assert not Path(descriptor["path"]).is_relative_to(repository)
+        assert json.loads((repository / owner.POLICY).read_text())["enabled"] is False
+        return
+    if change == "altered_code":
+        path = repository / owner.INTAKE
+        path.write_bytes(path.read_bytes() + b"\n# changed code\n")
+        expected = "DERIVED_CODE_DRIFT"
+    elif change == "altered_profile":
+        path = Path(descriptor["path"])
+        path.write_bytes(path.read_bytes() + b"\n")
+        expected = "WRAPPER_BYTE_DRIFT"
+    elif change in {"wrong_location", "tracked_activation"}:
+        descriptor = document(repository / owner.POLICY if change == "tracked_activation" else tmp_path / "wrong-profile.json", value)
+        expected = "DERIVED_PROFILE_LOCATION" if change == "tracked_activation" else "DERIVED_POLICY_PATH"
+    else:
+        (repository / "unreviewed.txt").write_text("inert dirty file")
+        expected = "DERIVED_IMPLEMENTATION_GIT"
+    with pytest.raises(gate.PreparationError) as rejected:
+        if change in {"wrong_location", "tracked_activation"}:
+            owner.policy(descriptor)
+        else:
+            owner.controller_preflight(approved)
+    assert rejected.value.code == expected

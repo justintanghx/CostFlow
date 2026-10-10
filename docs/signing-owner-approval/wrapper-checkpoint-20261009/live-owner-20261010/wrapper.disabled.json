@@ -15,8 +15,8 @@
     "scripts/cloud_wrapper_checkpoint.py": "751cbac0057272e675bff3381880c77e5f30575968fa4febd45c28bf08374401",
     "scripts/Verify-CostFlowWrapperSignature.ps1": "f88633e753f3a1c431d5c321ec22a355866d1dc5ddf369065ce50e33e4bd1998",
     "scripts/Invoke-LivePreparedOwner.ps1": "1fa46a26b79da26451c5364760b8630b0306873f928bc01331b30eeb73d53308",
-    "scripts/Invoke-PreparedSigning.ps1": "8f27d111da937549188cf56af7992aa643769526b7cad55e8c5aa246a8c63cee",
-    "scripts/cloud_wrapper_live_owner.py": "ae67004d9b2c1e327c55500ed5b0300ff0989f78d7ae30212a8212a161b4bd36",
+    "scripts/Invoke-PreparedSigning.ps1": "be82787c6c7db2eb2746c9b62692386805eae72b84147cd7d62a6b1d1fd60b87",
+    "scripts/cloud_wrapper_live_owner.py": "2752efd130278bb421224ca209cabb3dcbdca282f702d81f3ee05845626b3709",
     "scripts/cloud_wrapper_signing.py": "b74c5bbd90f1e76b8033d3f77ae5d4b75ecb66cec18613dc470c611acc873131"
   },
   "verification_tools": {

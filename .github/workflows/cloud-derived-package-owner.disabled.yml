@@ -38,7 +38,8 @@ jobs:
           ROOT_ARTIFACT_ID: ${{ inputs.root_artifact_id }}
           ROOT_ARTIFACT_SHA256: ${{ inputs.root_artifact_sha256 }}
         run: |
-          & scripts/Invoke-DerivedPackageOwner.ps1 -PolicySha256 $env:PROFILE_SHA256 `
+          & scripts/Invoke-DerivedPackageOwner.ps1 -PolicyPath (Join-Path $env:RUNNER_TEMP 'costflow-derived-approval/profile.json') `
+            -PolicySha256 $env:PROFILE_SHA256 `
             -RootRunId $env:ROOT_RUN_ID -RootArtifactId $env:ROOT_ARTIFACT_ID `
             -RootArtifactSha256 $env:ROOT_ARTIFACT_SHA256
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

@@ -1,11 +1,26 @@
 # Disabled fixed stage. The existing native signer executes in this same pwsh;
 # public Python, vpk, compiler and verifier children never inherit PFX values.
 [CmdletBinding()]
-param([string]$PolicySha256, [string]$RootRunId, [long]$RootArtifactId, [string]$RootArtifactSha256)
+param([string]$PolicyPath, [string]$PolicySha256, [string]$RootRunId, [long]$RootArtifactId, [string]$RootArtifactSha256)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $repo = Split-Path -Parent $PSScriptRoot
 $policyPath = Join-Path $PSScriptRoot 'cloud_derived_package_policy.disabled.json'
+if ($PolicyPath) {
+    $expectedProfile = Join-Path $env:RUNNER_TEMP 'costflow-derived-approval/profile.json'
+    if (-not [IO.Path]::IsPathFullyQualified($PolicyPath) -or $PolicyPath -cne $expectedProfile -or
+        $PolicyPath.StartsWith($repo + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
+        throw 'Derived external approval location differs'
+    }
+    $policyPath = $PolicyPath
+}
+$profileItem = Get-Item -LiteralPath $policyPath
+if ($profileItem.PSIsContainer -or $profileItem.Length -le 0 -or $profileItem.Length -gt 4194304) { throw 'Derived bounded approval required' }
+$profileCursor = $profileItem
+while ($profileCursor) {
+    if (($profileCursor.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'Derived approval link refused' }
+    if ($profileCursor -is [IO.FileInfo]) { $profileCursor = $profileCursor.Directory } else { $profileCursor = $profileCursor.Parent }
+}
 function Hash-File([string]$Path) { return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant() }
 if ($PolicySha256 -cnotmatch '^[0-9a-f]{64}$' -or (Hash-File $policyPath) -cne $PolicySha256) { throw 'Derived immutable profile unavailable' }
 $policy = Get-Content -LiteralPath $policyPath -Raw | ConvertFrom-Json
@@ -193,6 +208,7 @@ public sealed class CostFlowDerivedPublicJob : IDisposable {
                 -Version $policy.source.release_version -Approval $admitted.approval.path `
                 -ApprovalSha256 $admitted.approval.sha256 -PolicySha256 $PolicySha256 -InputRoot $admitted.input `
                 -DerivedDeadline $admitted.deadline `
+                -DerivedPolicyPath $policyPath `
                 -OutputRoot (Join-Path $env:RUNNER_TEMP 'costflow-prepared-signing') `
                 -Confirmation 'SIGN ONLY THE APPROVED CURRENT COSTFLOW ARTIFACT' *> $null
             $nativeExit = $LASTEXITCODE

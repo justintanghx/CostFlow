@@ -73,6 +73,21 @@ every nested package byte and independently extracts the final Inno payload.
 It rechecks current API evidence and unchanged bytes before returning paths.
 No live Invocation is created, restored or accepted by the consumer.
 
+Both extraction layers and bounded embedded-root member reads use the same
+deadline. ZIP names, duplicates, total expansion and every receipt's declared
+JSON size are checked before any receipt decompression. The final barrier also
+re-authenticates the original producer and artifact identity after the second
+full verification; a newer same-source producer withholds the intake readback.
+
+The tracked profile is a disabled template only. A future independently reviewed
+activation profile must live at the literal ordinary path
+`RUNNER_TEMP/costflow-derived-approval/profile.json`, outside the implementation
+checkout, and be supplied with its explicit SHA-256. Its implementation commit,
+tree and exact code hashes refer to the unchanged clean checkout; the profile is
+not part of that tree and never pins itself. Public/native routes bind and reread
+those original profile bytes. Wrong locations, links, modified profiles/code or
+dirty implementation state are rejected. No activation profile was installed.
+
 Return keys: `source` (the original five source fields), `version`, `payload_dir`,
 `packages_dir`, `setup_path`, `full_setup_path`, `package_manifest`, `intake_readback`.
 All path values are `Path` objects. Exact owned layout:
