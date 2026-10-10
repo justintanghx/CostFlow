@@ -48,6 +48,7 @@ LINUX_OWNER_MODULES = frozenset({
     "tests/test_ops_backup_metadata_delivery.py",
     "tests/test_ops_host_inventory.py",
     "tests/test_host_report_git_custody.py",
+    "tests/test_host_report_git_orchestration.py",
     "tests/test_ops_host_inventory_install.py",
     "tests/test_phase9_synthetic_api_rehearsal.py",
     "tests/test_phase9_synthetic_migration_rehearsal.py",

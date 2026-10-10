@@ -1,12 +1,75 @@
-# Fixed host report Git custody — offline candidate, 2026-10-10
+# Fixed host report Git custody — prepared, disabled, 2026-10-10
 
-This adds submission custody source and offline tests only. It does not preserve
+This adds submission custody and fixed report orchestration source with offline
+tests. It does not preserve
 the lost D ledger, authorize an Invoke, initialize a live branch, deploy, enable
 scheduling, or establish that live report access works.
 `live_custody()` always refuses before I/O. The CLI prints disabled status only.
 The existing server helper, TAT adapters, local shared Guard and activation
 template remain unchanged. No new machine, service, key or credential custody
 system is proposed.
+
+## Prepared fixed report connection
+
+`scripts/host_report_git_orchestration.py` provides the executable connection
+path. Its literal `LIVE_CONNECTION_ENABLED = False` blocks both the live entry
+and remote Store construction before bridge, clock or client-factory I/O.
+This is a development candidate for review; no actual runtime ref or report is
+initialized or submitted. The old `live_custody()` compatibility entry remains
+closed, and the old `live_report()`, `collect()`, activation and shared Guard
+are never invoked or changed by this path.
+
+`GitHubToolStore` calls the existing authenticated GitHub tool dispatcher using
+the available `fetch`, `create_blob`, `create_tree`, `create_commit` and
+`update_ref` tools. It reads only the fixed repository/ref and Git objects; it
+has no create-ref, initialization, credential discovery or retry route. Created
+blob/tree objects are verified by actual content and Git object IDs; the actual
+returned commit SHA must read back with the exact tree and sole expected
+parent. Ref update supplies mandatory `expected_sha` and literal `force=false`.
+Custody then independently reads the ref, commit chain, tree and state through
+that same Store. Previously verified immutable objects use a bounded in-memory
+cache; every ref-write confirmation forcibly rereads the new commit, tree and
+blob, as well as the current ref. A callback that merely records arguments without returning
+verified Git objects cannot grant a permit. The tool schema exposes the lease;
+live atomic lease behavior and branch policy still require an authorized native
+connection check, not a raw REST update substitute.
+
+The interface expects `bridge(tool_name, arguments)` to return the existing
+tool's actual `CallToolResult` (or its structured object). This synchronous
+bridge stays in the same claimant process. The execution host supplies its
+already authenticated tool connection, a reviewed time-sample provider and an
+existing client factory; this module loads no secrets, environment credentials
+or new authentication route. `fixed_client()` delegates to the retained
+`make_client()` transport with its TLS, endpoint, no-retry and request bounds.
+
+`run_fixed_report(owner, client, models, protocol, clock)` is the same tested
+orchestration for local fixtures and the prepared remote connection. It checks
+the fixed command definition through `reader.sanitize_response`, persists
+`reserve` and `prepare_invoke`, consumes that owner's one-use `invoke_plan`,
+calls Invoke exactly once, persists the returned InvocationId, polls at most
+12 times with the retained5-second interval, then calls `finish`. A caller may
+retain this owner for explicit read-only confirmation of an uncertain Git write;
+the interface never retries a mutation or an unknown Invoke. The convenience
+`live_fixed_report()` holds one owner for its single invocation and is disabled
+before construction. No caller can use a broadened Protocol binding or poll
+budget through this interface.
+
+Terminal blocking is durable before validation, and completion is returned only
+after its exact readback. Report content stays out of Git. Secret rejection
+occurs before completion. A forked process cannot reserve, prepare, consume,
+record or finish using the inherited claimant. A new owner can read a known
+InvocationId and form the fixed query; it cannot adopt an old permit or close
+another process's terminal state.
+
+Offline tests execute these exact tool signatures against actual temporary
+non-root bare Git objects and atomic refs, with network sockets blocked and a
+simulated TAT client. They cover successful completion, settings mismatch,
+response loss before/after reservation and prepare writes, failed readback,
+unknown Invoke, InvocationId persistence failure, terminal/completion write
+uncertainty, terminal rejection, scope and task-ID drift, fixed poll budget,
+wrong returned commit, forked ownership and the later same-epoch request.
+These tests do not establish live GitHub CAS, actual SDK connectivity, IAM,
+agent execution, server acceptance or Windows acceptance.
 
 ## Exact proposed deployment binding
 
@@ -58,11 +121,12 @@ reviewed connector lease. Within the mandatory linear single-parent protocol,
 two different children of the same parent are siblings, so only one can
 advance a non-force ref. Offline tests use actual Git object creation and
 `update-ref <ref> <new> <expected-old>`, whose old-OID comparison is atomic;
-they are not a mock implementation of CAS. No GitHub API was exercised.
-The request dictionaries are offline review plans, not a deployed connector.
-A future GitHub transport must use the actual SHA returned by commit creation
-and independently verify its tree, sole parent and state before ref update;
-an offline fixture's commit SHA is not a remote GitHub object.
+they are not a mock implementation of CAS. No custody GitHub mutation or TAT
+API was exercised.
+The published offline component's request dictionaries remain review plans.
+The new prepared Store performs the actual dispatch and exact object verification
+described above; its live connection gate remains closed. An offline fixture's
+commit SHA is never substituted for a remote GitHub object.
 The existing origin push URL was checked as
 `https://github.com/justintanghx/CostFlow.git`, without embedded credentials.
 A read-only `ls-remote` succeeded and still observed the previously non-force
@@ -79,13 +143,13 @@ and current write permission remain to be confirmed after authorization.
 
 `reserved` stores request and original process/executor identity before API
 submission. Only that still-running process can advance its reservation.
-`invoke_reserved` is durable **before** a one-use offline Invoke plan is exposed;
+`invoke_reserved` is durable **before** a one-use Invoke plan is exposed;
 its `submitted_at` is distinct from the earlier reservation timestamp. Without
 a known InvocationId, it remains blocked indefinitely. A lost response cannot
 be retried, renewed or cleared by time, an empty history, or a fresh workspace.
 
 An exact readback of a successful write can release the original process's
-pending offline plan once. A new client has a new executor identity and never
+pending plan once. A new client has a new executor identity and never
 recovers that permit. It may read a known InvocationId and produce only the
 retained `DescribeInvocationTasks` request. It cannot Invoke, adopt the old
 request or write its terminal result. If the original process is gone, terminal
@@ -137,10 +201,11 @@ old submitters; no such permission change or fencing was performed here.
 2. Verify the existing private repository route and supported connector lease,
    exact default/ref workflow and other trigger behavior, pinned anchor,
    single-parent policy, ref rewrite/deletion controls and trustworthy clock.
-   This source contains no real connector dispatch or credential handling.
+   The prepared Store performs connector dispatch after its closed source gate;
+   it contains no credential discovery or storage.
 3. Only after explicit authorization, use the existing Git route for the
    zero-parent state-only anchor and non-force dedicated branch creation,
-   confirm exact readback, then enable a separately reviewed live adapter.
+   confirm exact readback, then activate the reviewed prepared connection path.
    Successor updates remain strictly single-parent connector commits with CAS
    and the sole `host-report-state.json` file. Do not create a PR, merge into
    main, or add a schedule. The connector cannot substitute for the Git orphan

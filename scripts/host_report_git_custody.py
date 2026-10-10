@@ -1,6 +1,6 @@
-"""Offline-only Git custody for the retained fixed TAT report.
+"""Git custody state machine for the retained fixed TAT report.
 
-No SDK, credentials, remote branch initialization, network transport or Invoke.
+This module has no SDK, credentials, remote initialization or Invoke.
 The local bare-repository transport exercises real Git object/ref primitives.
 A future connector must honor expected_sha, force=False and exact readback.
 Only compliant callers are coordinated: Git cannot fence raw TAT credentials.
@@ -272,6 +272,10 @@ class OfflineGit:
             stop("ParentRejected")
         return sha
 
+    def readback(self, sha):
+        self.parents(sha)
+        self.record(sha)
+
     def update_ref(self, *, sha, expected_sha, force=False):
         if force is not False or self.parents(sha) != [expected_sha]:
             stop("ParentRejected")
@@ -301,6 +305,7 @@ class Custody:
             stop("BindingRejected")
         self.store, self.epoch, self.anchor = store, epoch, anchor_sha
         self.executor = uuid.uuid4().hex  # New process identity; never restored from Git.
+        self.claimant_pid = os.getpid()
         self.last_seen = None
         self.unconfirmed = None
         self.owned_request = None
@@ -309,21 +314,31 @@ class Custody:
 
     def snapshot(self):
         head = self.store.head()
-        for checkpoint in (self.anchor, self.last_seen):
-            if checkpoint and self.store.git("merge-base", "--is-ancestor", checkpoint, head, check=False):
-                stop("RefRewritten")
         if self.store.parents(self.anchor):
             stop("AnchorRejected")
-        history = self.store.git("rev-list", "--reverse", "--max-count=" + str(MAX_OFFLINE_HISTORY + 1),
-                                 self.anchor + ".." + head).decode().splitlines()
-        if len(history) > MAX_OFFLINE_HISTORY:
-            stop("HistoryBudget")
+        # Walk exact sole-parent objects: works for both local Git and tool-backed
+        # stores, without shell access, invented SHAs or an unbounded API query.
+        history, cursor = [], head
+        visited = {head}
+        while cursor != self.anchor:
+            if len(history) >= MAX_OFFLINE_HISTORY:
+                stop("HistoryBudget")
+            parents = self.store.parents(cursor)
+            if not parents:
+                stop("RefRewritten")
+            if len(parents) != 1 or parents[0] in visited:
+                stop("ParentRejected")
+            history.append(cursor)
+            cursor = parents[0]
+            visited.add(cursor)
+        if self.last_seen and self.last_seen not in visited:
+            stop("RefRewritten")
         state = self.store.record(self.anchor)
         validate_record(state, self.epoch)
         if state["phase"] != "ready":
             stop("AnchorRejected")
         previous, seen = self.anchor, set()
-        for sha in history:
+        for sha in reversed(history):
             if self.store.parents(sha) != [previous]:
                 stop("ParentRejected")
             following = self.store.record(sha)
@@ -338,6 +353,10 @@ class Custody:
             stop("RefMoved")
         self.last_seen = head
         return Snapshot(head, copy.deepcopy(state))
+
+    def _owner_process(self):
+        if os.getpid() != self.claimant_pid:
+            stop("InvocationNotOwned")  # A fork must not duplicate a one-use permit.
 
     def _write(self, before, after):
         if self.unconfirmed is not None:
@@ -360,6 +379,7 @@ class Custody:
         """Read only. A timeout or old head is never permission to repeat a write."""
         if self.unconfirmed != proposal:
             stop("ProposalRejected")
+        self.store.readback(proposal.sha)
         current = self.snapshot()
         if current.sha != proposal.sha or canonical(current.record) != canonical(proposal.record):
             stop("WriteUnconfirmed")
@@ -371,6 +391,7 @@ class Custody:
         return current
 
     def reserve(self, sample):
+        self._owner_process()
         if self.unconfirmed is not None:
             stop("WriteUnconfirmed")
         current = self.snapshot()
@@ -388,6 +409,7 @@ class Custody:
         return self._write(current, state)
 
     def prepare_invoke(self, sample):
+        self._owner_process()
         current = self.snapshot()
         state = copy.deepcopy(current.record)
         if (self.unconfirmed is not None or state["phase"] != "reserved"
@@ -401,6 +423,7 @@ class Custody:
 
     def invoke_plan(self):
         """Consume a process-local, one-use OFFLINE plan. This never calls Invoke."""
+        self._owner_process()
         current = self.snapshot()
         state = current.record
         if (self.unconfirmed is not None or self.permit_consumed or current.sha != self.permit_sha
@@ -411,6 +434,7 @@ class Custody:
         return {"action": "InvokeCommand", "payload": report.invoke_payload()}
 
     def record_invocation(self, invocation_id, sample):
+        self._owner_process()
         current = self.snapshot()
         state = copy.deepcopy(current.record)
         if (not self.permit_consumed or current.sha != self.permit_sha
@@ -427,8 +451,9 @@ class Custody:
             stop("UnknownSubmissionBlocked")
         return {"action": "DescribeInvocationTasks", "payload": report.task_payload(state["invocation_id"])}
 
-    def finish(self, response, sample):
+    def finish(self, response, sample, *, secrets=(), return_report=False):
         """Persist terminal blocking BEFORE the retained output validator runs."""
+        self._owner_process()
         current = self.snapshot()
         state = copy.deepcopy(current.record)
         if state["request_id"] != self.owned_request or state["executor_id"] != self.executor:
@@ -460,6 +485,8 @@ class Custody:
                     or result.OutputUrl != "" or result.OutputUploadCOSErrorInfo != ""):
                 stop("TerminalRejected")
             validated = report.validate_report(result.Output, state["submitted_at"], now)
+            if any(secret and secret in canonical(validated).decode("ascii") for secret in secrets):
+                stop("TerminalRejected")
         except Exception:
             rejected = copy.deepcopy(current.record)
             rejected.update(reason="terminal_rejected", updated_at=now)
@@ -469,7 +496,8 @@ class Custody:
         completed.update(phase="completed", reason=None, updated_at=now,
                          next_request_after=now + report.HOUR_SECONDS,
                          report_sha256=hashlib.sha256(canonical(validated)).hexdigest())
-        return self._write(current, completed)
+        confirmed = self._write(current, completed)
+        return (confirmed, copy.deepcopy(validated)) if return_report else confirmed
 
 
 def live_custody(*_args, **_kwargs):
