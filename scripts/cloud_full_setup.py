@@ -48,7 +48,7 @@ def dependency(plan, sealed_pack, policy_sha256):
 def tools(plan):
     compiler = json.loads((ROOT / COMPILER_LOCK).read_text())
     extractor = json.loads((ROOT / EXTRACTOR_LOCK).read_text())
-    require(compiler.get("ready") is True and compiler.get("members")
+    require(compiler.get("ready") is True and compiler.get("enabled") is True and compiler.get("members")
             and compiler.get("schema") == "costflow.inno_compiler_tool.v1"
             and compiler.get("platform") == "windows-x86_64"
             and compiler.get("version") == "6.4.0"
@@ -62,7 +62,7 @@ def tools(plan):
     require({"ISCC.exe", "ISCmplr.dll", "ISPP.dll", "Default.isl"} <= set(expected),
             "COMPILER_DISTRIBUTION")
     require(inno.extracted_inventory(root) == expected, "COMPILER_DRIFT")
-    require(extractor.get("ready") is True and extractor.get("windows_qualified") is True
+    require(extractor.get("ready") is True and extractor.get("enabled") is True and extractor.get("windows_qualified") is True
             and extractor.get("schema") == "costflow.inno_extract_tool.v1"
             and extractor.get("platform") == "windows-x86_64"
             and extractor.get("unknown_versions_refused") is True
