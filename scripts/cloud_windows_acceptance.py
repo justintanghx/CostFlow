@@ -1410,7 +1410,7 @@ def uia(verb: str, target: int, *arguments: str, env: dict | None = None,
 
 def functional_native_flow(context: dict, packed: dict, root: Path, source: dict,
                            started: float, stages: dict, readings: list, *, updater_observations=None,
-                           scope="full", diagnostic=None) -> None:
+                           scope="full", diagnostic=None, outer_trust=None, recovery=False) -> None:
     """Three owned installation roots and the real shipping action; no fallback launch."""
     import uuid
     import xml.etree.ElementTree as ET
@@ -1440,6 +1440,19 @@ def functional_native_flow(context: dict, packed: dict, root: Path, source: dict
     package_rows = {row["path"]: row for row in packed["packages"]}
     full_proof, setup_proof = package_rows[full.name], package_rows[setup.name]
     signed_wrapper = packed.get("wrapper_import", {}).get("signature_import_verified") is True
+    if type(recovery) is not bool:
+        raise RuntimeError("Explicit recovery scope required")
+    if outer_trust is not None:
+        from scripts.cloud_windows_outer_acceptance import MachinePublicStores
+
+        if scope != "full" or not isinstance(outer_trust, MachinePublicStores):
+            raise RuntimeError("Bounded outer trust ownership required")
+        manifest = payload_pack_manifest(context, packed, source)
+        if manifest["full_setup_signature_import_verified"] is not True:
+            raise RuntimeError("Signed outer readback required")
+        setup = root / "pack/full-setup/signed" / f"CostFlow-Full-Setup-{context['version']}.exe"
+        setup_proof = packed["full_setup_import"]["signed"]
+        signing._ordinary(setup)
     templates = {}
     for key, package in (("baseline", context["baseline"]["full"]), ("candidate", full)):
         budget()
@@ -1572,7 +1585,11 @@ def functional_native_flow(context: dict, packed: dict, root: Path, source: dict
                         raise RuntimeError("Multiple shipping updater children")
                     updater_pid = process.pid
                 else:
-                    raise RuntimeError("Unknown owned descendant image")
+                    if outer_trust is None:
+                        raise RuntimeError("Unknown owned descendant image")
+                    proof = outer_trust.child_proof(path, process.info["cmdline"],
+                                                  tracked[parent_pid]["path"], active_install)
+                    track(process, proof, parent_pid)
 
     def watcher():
         while not stop.is_set():
@@ -1766,10 +1783,18 @@ def functional_native_flow(context: dict, packed: dict, root: Path, source: dict
                  if role == "baseline" else setup_proof)
         historical.signatures._bound_file(setup_path, proof["bytes"], proof["sha256"])
         guard()
-        child = subprocess.Popen([str(setup_path), "--silent", "--installto", str(active_install),
-            "--log", str(root / f"setup-{active_install.name}-{role}.log")], cwd=setup_path.parent,
+        log = root / f"setup-{active_install.name}-{role}.log"
+        outer = role == "candidate" and outer_trust is not None
+        if outer:
+            outer_trust.before_install()
+        arguments = ([str(setup_path), "/SILENT", "/NORESTART", f"/DIR={active_install}", f"/LOG={log}"]
+                     if outer else [str(setup_path), "--silent", "--installto", str(active_install), "--log", str(log)])
+        # No runas, UAC input, suppression switches or elevation fallback.
+        child = subprocess.Popen(arguments, cwd=setup_path.parent,
             env=environment, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         launches.append(child)
+        if outer:
+            outer_trust.install_started()
         with lock:
             track(psutil.Process(child.pid), proof, os.getpid(), child)
         deadline = time.monotonic() + budget(180)
@@ -1780,6 +1805,8 @@ def functional_native_flow(context: dict, packed: dict, root: Path, source: dict
             time.sleep(0.1)
         if child.returncode != 0:
             raise RuntimeError("Owned Setup failed")
+        if outer:
+            outer_trust.after_install()
         image = installed(role)
         guard()
         existing = any(row["path"] == image.resolve() and not state(row)["exited"] for row in tracked.values())
@@ -1890,6 +1917,14 @@ def functional_native_flow(context: dict, packed: dict, root: Path, source: dict
             raise RuntimeError("Final cold synthetic profile differs")
         guard()
         stages["profile_preserved"] = "passed"
+        if recovery:
+            phase = "old_version_reinstall"
+            scope(root / "recovery", "baseline")
+            close_gui(install("baseline"))
+            if cold() != profile_sha:
+                raise RuntimeError("Recovery cold synthetic profile differs")
+            guard()
+            stages[phase] = "passed"
     except Exception as exc:
         if type(exc) is UpdaterWindowObserved and execution_scope == "shipping-observation":
             diagnostic["expected_window_observed"] = True
@@ -1898,7 +1933,9 @@ def functional_native_flow(context: dict, packed: dict, root: Path, source: dict
             stages[phase] = "blocked"
         raise
     finally:
-        cleanup_deadline = min(started + 1195, time.monotonic() + 25)
+        # The outer continuation shares this reserve with public-context teardown.
+        cleanup_deadline = min(started + (1190 if outer_trust is not None else 1195),
+                               time.monotonic() + (20 if outer_trust is not None else 25))
         def cleanup_failure():
             stages["cleanup"] = "failed"
             diagnostic["cleanup_failures"] += 1

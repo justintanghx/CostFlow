@@ -1,0 +1,58 @@
+{
+  "schema": "costflow.outer_installation_approval.v1",
+  "enabled": false,
+  "installer_execution_allowed": false,
+  "machine_public_trust_mutation_allowed": false,
+  "owner_elevation_approved": false,
+  "owner_interaction_approved": false,
+  "signing_allowed": false,
+  "production_allowed": false,
+  "source": {},
+  "controller_source": {},
+  "code": {
+    "scripts/cloud_windows_outer_acceptance.py": "969e9f8a24f1f755088f9193e9a629b6eb59db33c1e228fb4f6f16f6a043f50d",
+    "scripts/cloud_windows_acceptance.py": "686c35a1d610f756ddbc43944f3693b7e2689a9864879d919bcb36666ab0246c",
+    "scripts/cloud_windows_historical_diagnostic.py": "4a7ba1499c2ec691e766b97795b57c240467d2138eed72a57ac0a007a93153cc",
+    "scripts/cloud_windows_signature.py": "933ba518a547404c1bc2bf2f59d06bf836475b2f9d0fe611c62116ea33e63786",
+    "installer/CostFlow-Full-Setup.iss": "65dafa2754538ed99d52e8038a7d7e73b68d857a1f345af4bfdd2df27875d55a",
+    "velopack_poc/InstallCert.ps1": "162af7974c774d68a3ba84f9e97ddd9a06bdbcadd5c643d075d6a942a5070ae9"
+  },
+  "public_root_sha256": "5d4e6ba6d3bb0ac2a39e270874f3ea6a9afa3239c05cb9d706583b0cbd44e5a9",
+  "limits": {
+    "max_jobs": 1,
+    "max_attempts": 1,
+    "job_seconds": 1200,
+    "work_seconds": 1170,
+    "cleanup_until_seconds": 1195,
+    "report_bytes": 65536,
+    "retention_days": 1,
+    "process_cleanup_until_seconds": 1190
+  },
+  "runtime_images": {
+    "inno_runtime": {
+      "bytes": 0,
+      "sha256": ""
+    },
+    "powershell": {
+      "bytes": 0,
+      "sha256": ""
+    },
+    "certutil": {
+      "bytes": 0,
+      "sha256": ""
+    },
+    "cmd": {
+      "bytes": 0,
+      "sha256": ""
+    },
+    "taskkill": {
+      "bytes": 0,
+      "sha256": ""
+    },
+    "icacls": {
+      "bytes": 0,
+      "sha256": ""
+    }
+  },
+  "installer_temp_root": ""
+}

@@ -1,0 +1,258 @@
+{
+  "all_authority_and_native_qualification_false": true,
+  "capabilities": {
+    "execution_only_after_separate_owner_approval": [
+      "Actions write/one workflow dispatch at approved immutable refs",
+      "existing owner-held Secrets handoff to the exact native signing job only; no secret value read by cloud/Codex"
+    ],
+    "installation_only_after_owner_approval": [
+      "target repository contents write and workflow-file write for exact reviewed files",
+      "contents write for a new immutable reviewed tag; no tag rewrites",
+      "repository Variables write for exact authority/batch pins"
+    ],
+    "no_generic_permissions_or_new_tokens_requested": true,
+    "read_only_preflight": [
+      "CostFlow contents/actions/pull_requests read",
+      "Signing contents/actions read via existing authorized channel (currently unavailable)",
+      "owner account billing/current available allowance read via already authorized billing channel"
+    ]
+  },
+  "ci_budget": {
+    "all_non_skipped_observed_units": 196,
+    "attempt": 1,
+    "build_signing_QA_not_included": true,
+    "cache_changes_not_implemented_or_authorized": true,
+    "comparison_is_not_current_runtime_lower_bound": true,
+    "current_ci_has_pip_download_cache": false,
+    "current_ci_sets_PIP_NO_CACHE_DIR_1": true,
+    "current_public_standard_rates_usd": {
+      "Linux": 0.006,
+      "Windows": 0.01
+    },
+    "historical_comparison_minus_old_98_3": 11.033333333333346,
+    "historical_windows_B_C_continuous_units": 97.16666666666667,
+    "historical_windows_B_C_non_test_seconds": 396,
+    "hypothetical_remove_all_B_C_non_test_units_saved": 11,
+    "jobs": [
+      {
+        "conclusion": "success",
+        "elapsed_seconds": 637,
+        "id": 113305352463,
+        "name": "postgres-publication",
+        "platform": "Linux",
+        "rounded_minutes": 11,
+        "skipped_metadata_has_reversed_time": false
+      },
+      {
+        "conclusion": "success",
+        "elapsed_seconds": 1710,
+        "id": 113305352666,
+        "name": "windows-b",
+        "platform": "Windows",
+        "rounded_minutes": 29,
+        "skipped_metadata_has_reversed_time": false
+      },
+      {
+        "conclusion": "success",
+        "elapsed_seconds": 1788,
+        "id": 113305352762,
+        "name": "windows-c",
+        "platform": "Windows",
+        "rounded_minutes": 30,
+        "skipped_metadata_has_reversed_time": false
+      },
+      {
+        "conclusion": "cancelled",
+        "elapsed_seconds": 1801,
+        "id": 113305352842,
+        "name": "windows-a",
+        "platform": "Windows",
+        "rounded_minutes": 31,
+        "skipped_metadata_has_reversed_time": false
+      },
+      {
+        "conclusion": "failure",
+        "elapsed_seconds": 2084,
+        "id": 113305352955,
+        "name": "postgres-server",
+        "platform": "Linux",
+        "rounded_minutes": 35,
+        "skipped_metadata_has_reversed_time": false
+      },
+      {
+        "conclusion": "skipped",
+        "elapsed_seconds": null,
+        "id": 113319403091,
+        "name": "postgres-coverage",
+        "platform": "Linux",
+        "rounded_minutes": 0,
+        "skipped_metadata_has_reversed_time": true
+      }
+    ],
+    "no_successful_six_job_baseline_observed": true,
+    "normalization": "illustrative Linux-price-equivalent units, not authenticated account deduction",
+    "observed_minus_old_98_3": 97.7,
+    "old_balance": 98.3,
+    "old_balance_is_fresh_authority": false,
+    "public_source": "https://docs.github.com/en/billing/reference/actions-runner-pricing",
+    "remaining_A_server_coverage_not_zero_cost": true,
+    "rounding": "each job to whole minute",
+    "run_conclusion": "cancelled",
+    "run_id": 37775552862,
+    "source": "ee3a0be41f80a8e373bc0b3b2a76c1ac39ee817e",
+    "successful_three_job_historical_comparison_units": 109.33333333333334
+  },
+  "cloud_work_without_authority": [
+    "inspect verified public code/reference and refusal bindings",
+    "implement disabled outer acceptance flow and inert lifecycle/cleanup tests",
+    "review and bind live-owner selector once delivered by separate author",
+    "refresh immutable proposed source hashes and portable regressions without installing/enabling",
+    "assemble a concrete combined review/owner handoff"
+  ],
+  "owner_decisions_once": [
+    "approve final legitimate producer and Signing control installation identity and new immutable tags; do not enable incomplete data",
+    "approve exact product source route integration/owner product PR and latest same-source six-job CI (no PR4/main modification now)",
+    "approve bounded signing/key custody and exact disposable native trust cleanup scope using existing owner channels",
+    "approve one explicit resource batch only after fresh included allowance/storage and no-overage review; compare historical CI with the stale 98.3 snapshot without claiming a current runtime floor",
+    "approve actual native outer installer/UAC owner handoff and exact LocalMachine Root+TrustedPublisher public-context teardown/recovery; no automatic consent or production"
+  ],
+  "producer": {
+    "actual_preparation_workflow_still": "V6 / d3e98d7592a27397dc5303389e64e64a2fed9ad5924055cf66356dc6b232ecf7",
+    "control_paths": [
+      "costflow/__init__.py",
+      "costflow/services/__init__.py",
+      "costflow/services/package_content.py",
+      "scripts/cloud_dev.py",
+      "scripts/cloud_release_assets.py",
+      "scripts/cloud_signing_policy.json",
+      "scripts/cloud_unsigned_product.py",
+      "scripts/cloud_velopack_fixture.py",
+      "scripts/cloud_velopack_tool_lock.json",
+      "scripts/fixed_signing_runtime/release_signing_preflight.py",
+      "scripts/fixed_signing_runtime/source_contract.py",
+      "scripts/generic_producer/__init__.py",
+      "scripts/generic_producer/producer.py",
+      "scripts/release_226_feed.py",
+      "scripts/release_signing_preflight.py",
+      "scripts/generic_producer/policy.json"
+    ],
+    "enable_after_final_code_pin_review": [
+      "policy.enabled",
+      "authorizations.entry_installation",
+      "authorizations.unsigned_build_scope",
+      "authorizations.resource_budget",
+      "authorizations.retained_history_integrity"
+    ],
+    "installed_commit": "",
+    "needs_actual_installation": true,
+    "persistent_authority_variable": "COSTFLOW_GENERIC_PRODUCER_AUTHORITY_JSON",
+    "prepared_commit": "7e628f5a8d036beeee997f8f3596d487ddab11ec",
+    "prepared_control_hashes": {
+      "costflow/__init__.py": "93b7979db1cd3be54d4baa90b8329454cc40c85fd6da77c349cf73dea98331a7",
+      "costflow/services/__init__.py": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b",
+      "costflow/services/package_content.py": "c0a3659ad7f5a9c1211dca860d54a747587bfedb0467b067b975390c4d53775a",
+      "scripts/cloud_dev.py": "cbc74795eda3a8bb46f2e4bea6e42daf709a06ad2e13f321f39e69826d8b10ce",
+      "scripts/cloud_release_assets.py": "029ad0fc698b610a0540afce88659658d081f27813ecd3f2dea82555bd9ee074",
+      "scripts/cloud_signing_policy.json": "a6cb3d16e8b2d0aacc4640842d68ed35d58c29802b69df7f95c9cbee7018d84b",
+      "scripts/cloud_unsigned_product.py": "ffd6b853c9a3d69e1c7381f0651e36eae688264bb541e0809d72bcac078565ab",
+      "scripts/cloud_velopack_fixture.py": "aa18686cd7bc2a54bb8f3af2e7012cae8ab9dc15910ec78f04a57e0892800cf2",
+      "scripts/cloud_velopack_tool_lock.json": "c312511cefc053d2499ba2eddfdc914532b6cda7077b985debe4f98901838dec",
+      "scripts/fixed_signing_runtime/release_signing_preflight.py": "0ce32663b380cef0a2f9ca15b3af115986c056787219213217e719caa659d4ee",
+      "scripts/fixed_signing_runtime/source_contract.py": "cd79227126128acd3e4686980ccdf70a7e58d67200b0c3e283e8585427127094",
+      "scripts/generic_producer/__init__.py": "f32d815c6c906abaa4a3e1e48f14c6c41f9f1c6995961a4b666e4f1a3e541740",
+      "scripts/generic_producer/producer.py": "f2538a0188e099d2637e806231e101269eb93b0499c3e8de87ffc2c04a10916f",
+      "scripts/release_226_feed.py": "8c1b8ee4d0d5bac7ad142ed400d721e7f2cbbc927b51ab1ba7886416e3bce0c1",
+      "scripts/release_signing_preflight.py": "01a5a7473573906c4ea16ae75ab32351f613eae9a2785df1fc0bfa15ca299f75"
+    },
+    "prepared_policy_requires_final_integrated_hash_refresh": true,
+    "prepared_registration_path": "docs/generic-producer/registration-v7.prepared.yml",
+    "prepared_registration_sha256": "54cacb7bffc81dfb701e05364e852614a0d3882e03283e194ff3b4e5f8d7b737",
+    "prepared_tree": "fecfd6b37488d2ca11f9b782c9ab9e61fd7fb1d9",
+    "proposed_tag": "costflow-unsigned-generic-v7",
+    "proposed_tag_current_presence": "absent in CostFlow read-only ls-remote",
+    "repository": "justintanghx/CostFlow",
+    "resource_limits": {
+      "attempts": 1,
+      "jobs": 1,
+      "minutes": 40,
+      "reserved_units": 80,
+      "retention_days": 1
+    },
+    "target_workflow_path": ".github/workflows/cloud-unsigned-generic.yml"
+  },
+  "qa": {
+    "accepted_controller_parent": "4a0de91c9a716a8fbb27c0698cf9794deed32545",
+    "current_source_requires_receipts": 13,
+    "existing_host_branch": "qa-shipping-observed-unqualified-20261006-v1",
+    "existing_host_workflow_path": ".github/workflows/cloud-signing-prepared.yml",
+    "installed_outer_controller_commit": "",
+    "old_historical_routes_not_current": true,
+    "outer_code_preparation": "disabled implementation in prep/windows-outer-acceptance-20261010; no native result or owner approval",
+    "outer_native_inputs_pending": [
+      "six exact runtime image identities from final signed Inno and Windows architecture",
+      "read-only clean-host/old-uninstall-key preflight",
+      "actual held-child argv/temp/lifetime observation and all-zero cleanup gate",
+      "native crypt32 context ownership/delete/readback",
+      "owner normal-UAC/warnings handoff and recovery observation"
+    ],
+    "proposed_outer_controller_branch": "prep/windows-outer-acceptance-20261010",
+    "repository": "justintanghx/CostFlow-Signing",
+    "resource_limits": {
+      "cleanup_report_seconds": 30,
+      "minutes": 20,
+      "retention_days": 1,
+      "work_seconds": 1170
+    },
+    "unimplemented_code": [
+      "production live-owner post-pack selector (other author owns)"
+    ]
+  },
+  "retained_diagnostic_package_signing_intake_eligible": false,
+  "reviewed_preparation": {
+    "actions_requested": false,
+    "commit": "4a0de91c9a716a8fbb27c0698cf9794deed32545",
+    "frozen": true,
+    "merge_performed": false,
+    "tree": "a57db80991fd090b402a942ad95cbf23d9de713d"
+  },
+  "schema": "costflow.disabled_chain_installation_checklist.v1",
+  "signing": {
+    "current_repository_read": "404 scope unknown; current installed state not verified",
+    "existing_owner_custody_only_secrets": [
+      "COSTFLOW_FIXED_SOURCE_READ_TOKEN",
+      "COSTFLOW_SIGNING_LEAF_PFX_B64",
+      "COSTFLOW_SIGNING_LEAF_PFX_PASSWORD"
+    ],
+    "historical_reference_commit": "4c39068ff2e5691da20cebba5f959406b87b088d",
+    "installed_commit": "",
+    "needs_actual_installation": true,
+    "persistent_variables": [
+      "COSTFLOW_FIXED_WORKFLOW_SHA",
+      "COSTFLOW_FIXED_AUTHORIZATION_BATCH",
+      "COSTFLOW_FIXED_AUTHORITY_SHA256",
+      "COSTFLOW_FIXED_AUTHORITY_JSON"
+    ],
+    "policy_execution_enabled": false,
+    "producer_code_commit_pin": "",
+    "proposed_patch_path": "docs/signing-owner-approval/fixed-producer-ci-rebind-20261009/disabled-v8-rebind.patch",
+    "proposed_tag": "costflow-signing-fixed-v8",
+    "proposed_tag_current_presence": "unverified; current Signing repository read unavailable",
+    "repository": "justintanghx/CostFlow-Signing",
+    "resource_limits": {
+      "attempts": 1,
+      "jobs": 1,
+      "minutes": 12,
+      "reserved_units": 24,
+      "retention_days": 1
+    },
+    "target_paths": [
+      ".github/workflows/cloud-signing-fixed.yml",
+      "scripts/cloud_fixed_signing_policy.json",
+      "scripts/cloud_fixed_signing.py",
+      "scripts/Get-CostFlowFixedSigningMetadata.ps1",
+      "scripts/fixed_signing_runtime/Invoke-CostFlowCurrentUserRoot.ps1",
+      "scripts/fixed_signing_runtime/release_signing_preflight.py",
+      "scripts/fixed_signing_runtime/source_contract.py"
+    ]
+  }
+}
