@@ -348,7 +348,9 @@ def test_actual_workflow_powershell_blocks_parse_portably(tmp_path):
         + json.dumps(paths).replace("'", "''")
         + "' | ConvertFrom-Json; foreach ($p in $items) { $t=$null; $e=$null; $null=[Management.Automation.Language.Parser]::ParseFile($p,[ref]$t,[ref]$e); if ($e.Count) { $e | ConvertTo-Json -Compress; exit 1 } }; exit 0"
     )
-    executable = "/tmp/costflow-powershell-7.5.4.ycmfzxxf/bin/pwsh"
+    executable = os.environ.get("COSTFLOW_TEST_PWSH") or shutil.which("pwsh")
+    if not executable:
+        pytest.fail("PowerShell prerequisite missing: set COSTFLOW_TEST_PWSH or install pwsh on PATH")
     env = dict(
         os.environ,
         XDG_CACHE_HOME=str(tmp_path / "cache"),
@@ -363,6 +365,48 @@ def test_actual_workflow_powershell_blocks_parse_portably(tmp_path):
         timeout=20,
     )
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+@pytest.mark.parametrize("explicit", [True, False], ids=["preflighted-windows", "windows-path"])
+def test_workflow_parser_selects_windows_powershell(tmp_path, monkeypatch, explicit):
+    configured = r"C:\reviewed tools\PowerShell\pwsh.exe"
+    discovered = r"C:\Program Files\PowerShell\7\pwsh.exe"
+    monkeypatch.delenv("COSTFLOW_TEST_PWSH", raising=False)
+    if explicit:
+        monkeypatch.setenv("COSTFLOW_TEST_PWSH", configured)
+
+    def which(name):
+        assert name == "pwsh" and not explicit
+        return discovered
+
+    def run(argv, **kwargs):
+        assert argv[0] == (configured if explicit else discovered)
+        assert argv[1:4] == ["-NoProfile", "-NonInteractive", "-Command"]
+        assert "::ParseFile(" in argv[4] and "if ($e.Count)" in argv[4]
+        assert kwargs["timeout"] == 20 and kwargs["capture_output"] and kwargs["text"]
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(shutil, "which", which)
+    monkeypatch.setattr(subprocess, "run", run)
+    test_actual_workflow_powershell_blocks_parse_portably(tmp_path)
+
+
+def test_workflow_parser_requires_powershell_without_optional_skip(tmp_path, monkeypatch):
+    monkeypatch.delenv("COSTFLOW_TEST_PWSH", raising=False)
+    monkeypatch.setattr(shutil, "which", lambda name: None)
+    monkeypatch.setattr(subprocess, "run", lambda *a, **kw: pytest.fail("parser launched"))
+    with pytest.raises(pytest.fail.Exception, match="PowerShell prerequisite missing"):
+        test_actual_workflow_powershell_blocks_parse_portably(tmp_path)
+
+
+def test_workflow_parser_preserves_parse_failure(tmp_path, monkeypatch):
+    broken = tmp_path / "broken-workflow.yml"
+    broken.write_text(yaml.safe_dump({"jobs": {"completed_package_qa": {"steps": [
+        {"run": "if ($true) {"},
+    ]}}}))
+    monkeypatch.setattr(sys.modules[__name__], "WORKFLOW", broken)
+    with pytest.raises(AssertionError, match="MissingEndCurlyBrace"):
+        test_actual_workflow_powershell_blocks_parse_portably(tmp_path)
 
 
 def actual_gui_tool_calls():
