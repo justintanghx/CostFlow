@@ -5,6 +5,7 @@ import hashlib
 import json
 import sys
 import time
+import zipfile
 from collections import Counter
 from types import SimpleNamespace
 
@@ -59,6 +60,10 @@ class FakeStores(outer.MachinePublicStores):
         count = self.records[name][outer.PUBLIC_ROOT_SHA256]
         held = [(name, self.tokens[name])] * count if retain and count else []
         return copy.deepcopy(self.records[name]), held
+
+    def persisted(self, name):
+        self.budget()
+        return copy.deepcopy(self.records[name])
 
     def introduce(self, stores=outer.STORES):
         self.install_started()
@@ -165,41 +170,112 @@ def test_committed_approval_blocks_before_host_inputs_store_or_output(tmp_path, 
     assert not (tmp_path / "uncreated").exists()
 
 
-def test_existing_held_process_gui_cleanup_is_reused_for_outer_and_fresh_root_recovery(native_flow_simulation, monkeypatch):
+@pytest.mark.parametrize("change", [None, "root_bytes", "root_arguments", "root_parent", "root_birth", "source_bytes"])
+def test_source_defined_outer_runtime_root_stub_and_current_gui_tree(native_flow_simulation, monkeypatch, change):
+    import psutil
+
     sim = native_flow_simulation
     stores = FakeStores()
     stores.after_install = lambda: setattr(stores, "installs", stores.installs + 1)
     monkeypatch.setattr(outer, "MachinePublicStores", FakeStores)
-    monkeypatch.setattr(qa, "payload_pack_manifest", lambda *_: {"full_setup_signature_import_verified": True})
     original = qa.functional_native_flow
     monkeypatch.setattr(qa, "functional_native_flow", lambda *args, **kwargs:
                         original(*args, **kwargs, outer_trust=stores, recovery=True))
-    version = sim.packed.get("version", "2.4.7-rc.1")
+    version = "2.4.7-rc.1"
     target = sim.root / "pack/full-setup/signed" / f"CostFlow-Full-Setup-{version}.exe"
     target.parent.mkdir(parents=True)
-    target.write_bytes(sim.setup.read_bytes())
-    sim.packed.update(wrapper_import={"signature_import_verified": True},
+    target.write_bytes(b"inert outer FullSetup, never the inner Setup double")
+    full = sim.root / "pack/packages" / f"CostFlow-{version}-full.nupkg"
+    with zipfile.ZipFile(full) as package:
+        blobs = {name.removeprefix("lib/app/"): package.read(name) for name in package.namelist()}
+    stub_proof = {"bytes": len(blobs["CostFlow_ExecutionStub.exe"]),
+                  "sha256": hashlib.sha256(blobs["CostFlow_ExecutionStub.exe"]).hexdigest()}
+    sim.packed.update(version=version, wrapper_import={"signature_import_verified": True},
+        readback={"fixture_files": [{"path": "CostFlow_ExecutionStub.exe", **stub_proof}],
+                  "generated_stub_sha256": stub_proof["sha256"]},
         full_setup_import={"signed": outer.identity(target)})
+    monkeypatch.setattr(qa, "payload_pack_manifest", lambda *_:
+        {"full_setup_signature_import_verified": True, "assets": {"stub": stub_proof}})
+    pe_calls, original_pe = [], qa.observe_functional_pe
+    def observe_pe(path, proof, signer, **kwargs):
+        pe_calls.append((path, proof, signer, kwargs))
+        return original_pe(path, proof, signer, **kwargs)
+    monkeypatch.setattr(qa, "observe_functional_pe", observe_pe)
+    if change == "source_bytes":
+        sim.packed["readback"]["fixture_files"][0]["sha256"] = "f" * 64
+    stores.root, stores.outer, stores.packed = sim.root, target, sim.packed
+    stores.temp = sim.root / "inert-temp"
+    stores.temp.mkdir()
+    stores.preexisting_temp = set()
+    stores.system = sim.root / "inert-windows/System32"
+    runtime_bytes = b"inert Inno runtime never executed"
+    stores.policy = {"runtime_images": {"inno_runtime": {"bytes": len(runtime_bytes),
+                      "sha256": hashlib.sha256(runtime_bytes).hexdigest()}}}
+    controller = next(iter(sim.processes.values()))
+    process_type = type(controller)
     original_popen = qa.subprocess.Popen
-    calls = []
+    calls, trees = [], []
     def popen(args, **kwargs):
         if args[0] == str(target):
             calls.append(list(args))
-            install = next(item[5:] for item in args if item.startswith("/DIR="))
-            translated = [str(sim.setup), "--silent", "--installto", install]
-            process = original_popen(translated, **kwargs)
-            process.path = target
+            assert args[1:3] == ["/VERYSILENT", "/NORESTART"]
+            install = outer.Path(next(item[5:] for item in args if item.startswith("/DIR=")))
+            current = install / "current"
+            current.mkdir(parents=True, exist_ok=True)
+            for name, raw in blobs.items():
+                (current / name).write_bytes(raw)
+            root_stub = install / "CostFlow.exe"
+            root_stub.write_bytes(b"inert substituted root" if change == "root_bytes" else blobs["CostFlow_ExecutionStub.exe"])
+            process = process_type(target, controller.pid, args)
+            sim.launches.append(process)
+            temporary = stores.temp / f"is-INERT-{len(calls)}.tmp"
+            temporary.mkdir()
+            runtime_path = temporary / "inert-runtime.tmp"
+            runtime_path.write_bytes(runtime_bytes)
+            runtime = process_type(runtime_path, process.pid, [str(runtime_path)])
+            stub = process_type(root_stub, process.pid if change == "root_parent" else runtime.pid,
+                                [str(root_stub), "unapproved"] if change == "root_arguments" else [str(root_stub)])
+            if change == "root_parent":
+                # This parent is owned, but is neither the verified outer nor Inno runtime.
+                wrong = process_type(sim.setup, runtime.pid, [str(sim.setup)])
+                stub.parent = wrong.pid
+            if change == "root_birth":
+                stub.creation = runtime.creation - 1
+            gui = process_type(current / "CostFlow.exe", stub.pid, [str(current / "CostFlow.exe")])
+            trees.append((process, runtime, stub, gui))
             def poll():
-                if process.returncode is None:
+                if process.returncode is None and all(p.held for p in (runtime, stub, gui)):
+                    stub.exit()
+                    runtime.exit()
                     process.exit()
                 return process.returncode
             process.poll = poll
             return process
         return original_popen(args, **kwargs)
     monkeypatch.setattr(qa.subprocess, "Popen", popen)
+    # A process enumeration need not return parents before children.
+    monkeypatch.setattr(psutil, "process_iter", lambda *_: list(reversed(list(sim.processes.values()))))
+    from scripts import cloud_windows_historical_diagnostic as historical
+    original_observer = historical.observe_windows
+    def observe(*args, **kwargs):
+        value = original_observer(*args, **kwargs)
+        stubs = {tree[2].pid for tree in trees}
+        value["windows"] = {key: row for key, row in value["windows"].items() if row["pid"] not in stubs}
+        return value
+    monkeypatch.setattr(historical, "observe_windows", observe)
+    if change:
+        with pytest.raises((RuntimeError, AssertionError)):
+            sim.run()
+        assert sim.stages["candidate_first_install"] != "passed"
+        assert sim.stages["profile_preserved"] == "not-executed"
+        return
     sim.run()
     assert stores.installs == len(calls) == 2
-    assert all(args[1:3] == ["/SILENT", "/NORESTART"] and not any("SUPPRESS" in arg for arg in args) for args in calls)
+    assert all(not any("SUPPRESS" in arg for arg in args) for args in calls)
+    assert all(p.held and p.returncode == 0 and p.pid in sim.handles for tree in trees for p in tree)
+    checked_stub = [row for row in pe_calls if row[0] == sim.root / "candidate-template/CostFlow_ExecutionStub.exe"]
+    assert len(checked_stub) == 1 and checked_stub[0][2] == qa.SIGNER
+    assert checked_stub[0][3]["bind_owner_certificate"] is True and checked_stub[0][3]["unsigned_generated"] is False
     assert sim.stages["candidate_first_install"] == sim.stages["ordinary_setup_upgrade"] == "passed"
     assert sim.stages["old_version_reinstall"] == sim.stages["cleanup"] == "passed"
     assert any("recovery" in str(process.path) for process in sim.processes.values())
@@ -218,6 +294,7 @@ def test_report_is_bounded_and_terminal_bytes_are_durable(tmp_path):
 @pytest.fixture
 def child_images(tmp_path, monkeypatch):
     stores = FakeStores()
+    stores.root = tmp_path
     stores.temp = tmp_path / "installer-temp"
     stores.temp.mkdir()
     stores.preexisting_temp = set()
@@ -230,15 +307,20 @@ def child_images(tmp_path, monkeypatch):
     paths = {"inno_runtime": directory / "inert-runtime.tmp", "powershell": stores.system / "WindowsPowerShell/v1.0/powershell.exe",
              "certutil": stores.system / "certutil.exe", "inner_setup": directory / "CostFlow-Setup.exe",
              "cmd": stores.system / "cmd.exe", "taskkill": stores.system / "taskkill.exe", "icacls": stores.system / "icacls.exe",
-             "script": directory / "InstallCert.ps1", "ca": directory / "costflow_ca.cer"}
+             "script": directory / "InstallCert.ps1", "ca": directory / "costflow_ca.cer",
+             "root_stub": tmp_path / "first/CostFlow.exe", "source_stub": tmp_path / "candidate-template/CostFlow_ExecutionStub.exe"}
     for role, path in paths.items():
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(("inert never executed " + role).encode())
+    paths["root_stub"].write_bytes(paths["source_stub"].read_bytes())
     monkeypatch.setattr(outer, "PUBLIC_ROOT_SHA256", outer.identity(paths["ca"])["sha256"])
     stores.policy = {"runtime_images": {role: outer.identity(paths[role]) for role in outer.RUNTIME_IMAGES},
                      "code": {"velopack_poc/InstallCert.ps1": outer.identity(paths["script"])["sha256"]}}
-    stores.packed = {"wrapper_import": {"setup": outer.identity(paths["inner_setup"])}}
-    install = tmp_path / "owned-install"
+    stub = outer.identity(paths["source_stub"])
+    stores.packed = {"wrapper_import": {"setup": outer.identity(paths["inner_setup"]), "signature_import_verified": True},
+                     "readback": {"fixture_files": [{"path": "CostFlow_ExecutionStub.exe", **stub}],
+                                  "generated_stub_sha256": stub["sha256"]}}
+    install = tmp_path / "first"
     commands = {"inno_runtime": [str(paths["inno_runtime"])],
         "powershell": ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
             str(paths["script"]), str(paths["ca"]), str(profile / "CostFlow/install-cert.log")],
@@ -246,15 +328,16 @@ def child_images(tmp_path, monkeypatch):
         "inner_setup": [str(paths["inner_setup"]), "--silent", "--installto", str(install)],
         "cmd": ["cmd.exe", "/c", "taskkill", "/IM", "CostFlow.exe", "/F", "/T", ">nul", "2>nul"],
         "taskkill": ["taskkill.exe", "/IM", "CostFlow.exe", "/F", "/T"],
-        "icacls": ["icacls.exe", str(install), "/grant", "*S-1-5-32-545:(OI)(CI)M", "/T", "/C", "/Q"]}
+        "icacls": ["icacls.exe", str(install), "/grant", "*S-1-5-32-545:(OI)(CI)M", "/T", "/C", "/Q"],
+        "root_stub": [str(paths["root_stub"])]}
     parents = {"inno_runtime": stores.outer, "powershell": paths["inno_runtime"],
                "certutil": paths["powershell"], "inner_setup": paths["inno_runtime"],
-               "cmd": paths["inno_runtime"], "taskkill": paths["cmd"], "icacls": paths["cmd"]}
+               "cmd": paths["inno_runtime"], "taskkill": paths["cmd"], "icacls": paths["cmd"], "root_stub": paths["inno_runtime"]}
     return stores, paths, install, commands, parents
 
 
 @pytest.mark.parametrize("role,change", [(role, change)
-    for role in ("inno_runtime", "powershell", "certutil", "inner_setup", "cmd", "taskkill", "icacls")
+    for role in ("inno_runtime", "powershell", "certutil", "inner_setup", "cmd", "taskkill", "icacls", "root_stub")
     for change in (None, "bytes", "parent", "arguments", "preexisting_temp")
     if not (role in {"taskkill", "icacls"} and change == "preexisting_temp")])
 def test_installer_descendants_have_finite_source_image_argument_and_temp_scope(child_images, role, change):
@@ -311,6 +394,179 @@ def test_preinstall_host_is_read_only_and_rejects_existing_apps_or_old_uninstall
         assert bool(closed) is (scenario == "registry")
         if scenario in {"app", "stub", "process_cap"}:
             assert not calls
+
+
+@pytest.mark.parametrize("change", ["unsigned", "readback", "duplicate", "template", "scope", "other_root_exe"])
+def test_root_stub_cannot_borrow_an_unsigned_or_unrelated_source(child_images, change):
+    stores, paths, install, commands, parents = child_images
+    path, argv, parent = paths["root_stub"], commands["root_stub"], parents["root_stub"]
+    if change == "unsigned":
+        stores.packed["wrapper_import"]["signature_import_verified"] = False
+    elif change == "readback":
+        stores.packed["readback"]["generated_stub_sha256"] = "f" * 64
+    elif change == "duplicate":
+        stores.packed["readback"]["fixture_files"] *= 2
+    elif change == "template":
+        paths["source_stub"].write_bytes(b"inert substituted template")
+    else:
+        install = stores.root / "unowned" if change == "scope" else install
+        path = install / ("CostFlow.exe" if change == "scope" else "another-root.exe")
+        path.parent.mkdir(exist_ok=True)
+        path.write_bytes(paths["source_stub"].read_bytes())
+        argv = [str(path)]
+    with pytest.raises(outer.OuterRejected):
+        stores.child_proof(path, argv, parent, install)
+
+
+@pytest.mark.parametrize("name,visible", [("inert-inno.tmp", False), ("inert-inno.tmp", True),
+    ("unexpected-prompt.exe", True), ("consent.exe", True), ("smartscreen.exe", True)])
+def test_verysilent_has_no_progress_window_and_preserves_prompt_and_security_guards(tmp_path, name, visible):
+    from scripts import cloud_windows_historical_diagnostic as historical
+    from tests.test_cloud_windows_window_guard import SOURCE, payload, snapshot
+
+    baseline = historical.validate_window_observation(payload(snapshot(tmp_path, name=None)), SOURCE)
+    current = historical.validate_window_observation(payload(snapshot(tmp_path, name=name, hwnd=True, visible=visible)), SOURCE)
+    if visible:
+        with pytest.raises(historical.InfrastructureFailure):
+            qa.functional_window_policy(current, baseline, {}, tmp_path / "CostFlow.exe", {}, {})
+    else:
+        qa.functional_window_policy(current, baseline, {}, tmp_path / "CostFlow.exe", {}, {})
+
+
+class CachedStores(FakeStores):
+    """External imports update persistence only; actual scan configures AUTO_RESYNC."""
+    scan = outer.MachinePublicStores.scan
+    persisted = outer.MachinePublicStores.persisted
+
+    def __init__(self):
+        super().__init__()
+        self.disk = copy.deepcopy(self.records)
+        self.disk_tokens, self.autoresync, self.fresh, self.controls, self.opened, self.closed_fresh = {}, set(), {}, [], [], []
+        self.resync_failure, self.persistence_failure, self.fresh_failure = False, False, False
+        self.api.CertControlStore = self.control
+        self.api.CertOpenStore = self.open_fresh
+
+    def control(self, handle, flags, mode, parameter):
+        assert flags == 0 and mode == (1 if isinstance(handle, tuple) else 4) and parameter is None
+        self.controls.append((handle, flags, mode))
+        self.autoresync.add(handle)
+        return not self.resync_failure
+
+    def open_fresh(self, provider, encoding, key, flags, name):
+        assert (provider, encoding, key, flags) == (10, 0, None, 0x2c000) and name in outer.STORES
+        if self.fresh_failure:
+            return None
+        handle = ("readonly", name, len(self.opened))
+        self.opened.append(handle)
+        self.fresh[handle] = copy.deepcopy(self.disk[name])
+        return handle
+
+    def close_store(self, handle, flags):
+        if isinstance(handle, tuple):
+            self.closed_fresh.append(handle)
+        return super().close_store(handle, flags)
+
+    def enumerate(self, handle, *, retain=False):
+        assert handle in self.autoresync
+        if isinstance(handle, tuple):
+            assert retain is False  # Fresh readonly contexts never become deletion targets.
+            return copy.deepcopy(self.disk[handle[1]]), []
+        self.records[handle] = copy.deepcopy(self.disk[handle])
+        self.tokens = dict(self.disk_tokens)
+        return FakeStores.scan(self, handle, retain=retain)
+
+    def external_import(self, stores=outer.STORES):
+        self.install_started()
+        for name in stores:
+            self.generation += 1
+            self.disk_tokens[name] = self.generation
+            self.disk[name][outer.PUBLIC_ROOT_SHA256] = 1
+
+    def delete(self, captured):
+        result = super().delete(captured)
+        name, generation = captured
+        if result and not self.persistence_failure and self.disk_tokens.get(name) == generation:
+            self.disk[name][outer.PUBLIC_ROOT_SHA256] -= 1
+            self.disk[name] += Counter()
+        return result
+
+
+@pytest.mark.parametrize("scenario", ["complete", "partial", "replacement", "persistence_failure", "resync_failure", "fresh_failure"])
+def test_external_imports_and_cleanup_use_resynced_and_independent_persisted_views(scenario):
+    stores = CachedStores()
+    baseline = copy.deepcopy(stores.disk)
+    stores.external_import(("Root",) if scenario == "partial" else outer.STORES)
+    assert stores.records == baseline  # The old cache would incorrectly report no imported CA.
+    if scenario != "partial":
+        stores.after_install()
+    held = dict(stores.owned)
+    if scenario == "replacement":
+        stores.external_import(("Root",))  # Same DER, different persisted object after capture.
+    elif scenario == "persistence_failure":
+        stores.persistence_failure = True
+    elif scenario == "resync_failure":
+        stores.resync_failure = True
+    elif scenario == "fresh_failure":
+        stores.fresh_failure = True
+    result = stores.cleanup(processes_closed=True)
+    assert result["confirmed"] is (scenario in {"complete", "partial"})
+    assert stores.closed and stores.controls
+    assert stores.opened == stores.closed_fresh
+    if scenario in {"complete", "partial"}:
+        assert stores.disk == baseline and result["introduced_absent"] and result["baseline_preserved"]
+        assert result["deleted_contexts"] == (1 if scenario == "partial" else 2)
+    if scenario == "replacement":
+        assert not stores.deleted and result["failure_code"] == "OWNED_CONTEXT_REPLACED"
+        assert all(context in stores.freed for context in held.values())
+    if scenario == "persistence_failure":
+        assert result["introduced_absent"] is False and result["failure_code"] == "STORE_CLEANUP_READBACK"
+        assert all(rows[outer.PUBLIC_ROOT_SHA256] == 1 for rows in stores.disk.values())
+
+
+def test_persisted_preinstall_drift_is_seen_even_when_cached_baseline_is_unchanged(monkeypatch):
+    stores = CachedStores()
+    stores.disk["Root"]["inert foreign persisted certificate"] = 1
+    assert stores.records == stores.baseline
+    monkeypatch.setattr(outer, "preinstall_host", lambda: None)
+    with pytest.raises(outer.OuterRejected, match="PREINSTALL_STORE_DRIFT"):
+        outer.MachinePublicStores.before_install(stores)
+    assert not stores.started and not stores.deleted
+
+
+def test_actual_enumeration_starts_with_null_after_auto_resync_using_inert_api(monkeypatch):
+    import ctypes
+
+    stores = object.__new__(outer.MachinePublicStores)
+    stores.handles, stores.closed, stores.deadline = {"Root": 123}, False, time.monotonic() + 5
+    raw = b"inert public bytes, not a native certificate"
+    buffer = ctypes.create_string_buffer(raw)
+    context = stores.Context(1, ctypes.addressof(buffer), len(raw), None, None)
+    pointer, last_error, calls, controlled, duplicated = ctypes.addressof(context), [0], [], [], []
+    monkeypatch.setattr(outer, "PUBLIC_ROOT_SHA256", hashlib.sha256(raw).hexdigest())
+    monkeypatch.setattr(ctypes, "set_last_error", lambda code: last_error.__setitem__(0, code), raising=False)
+    monkeypatch.setattr(ctypes, "get_last_error", lambda: last_error[0], raising=False)
+    def control(handle, flags, mode, parameter):
+        assert (handle, flags, mode, parameter) == (123, 0, 4, None)
+        controlled.append(True)
+        return True
+    def enum(handle, previous):
+        assert controlled and handle == 123
+        calls.append(previous)
+        if previous is None:
+            return pointer
+        assert previous == pointer
+        last_error[0] = 0x80092004
+        return None
+    def property_absent(*_):
+        last_error[0] = 0x80092004
+        return False
+    stores.api = SimpleNamespace(CertControlStore=control, CertEnumCertificatesInStore=enum,
+        CertGetCertificateContextProperty=property_absent,
+        CertDuplicateCertificateContext=lambda value: duplicated.append(value) or value,
+        CertFreeCertificateContext=lambda *_: True)
+    rows, held = stores.scan("Root", retain=True)
+    assert rows == Counter({outer.PUBLIC_ROOT_SHA256: 1}) and held == [pointer]
+    assert calls == [None, pointer] and duplicated == [pointer]
 
 
 @pytest.mark.parametrize("scenario", ["passed", "flow_failed", "process_cleanup_failed", "forced_closed", "store_cleanup_failed", "source_drift"])

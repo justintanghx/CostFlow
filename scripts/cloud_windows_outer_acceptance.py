@@ -131,6 +131,7 @@ class MachinePublicStores:
         self.api = ctypes.WinDLL("crypt32", use_last_error=True, winmode=0x800)
         signatures = {
             "CertOpenStore": ([ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_wchar_p], ctypes.c_void_p),
+            "CertControlStore": ([ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p], ctypes.c_int32),
             "CertEnumCertificatesInStore": ([ctypes.c_void_p, ctypes.c_void_p], ctypes.c_void_p),
             "CertDuplicateCertificateContext": ([ctypes.c_void_p], ctypes.c_void_p),
             "CertFreeCertificateContext": ([ctypes.c_void_p], ctypes.c_int32),
@@ -162,12 +163,18 @@ class MachinePublicStores:
 
     def scan(self, name, *, retain=False):
         self.budget()
+        # AUTO_RESYNC=4 checks persisted changes at the first NULL enumeration.
+        # Unchanged caches retain their held contexts; no COMMIT/force write.
+        require(bool(self.api.CertControlStore(self.handles[name], 0, 4, None)), "STORE_RESYNC")
+        return self.enumerate(self.handles[name], retain=retain)
+
+    def enumerate(self, handle, *, retain=False):
         context, held, rows = None, [], Counter()
         try:
             for _ in range(4097):
                 self.budget()
                 ctypes.set_last_error(0)
-                context = self.api.CertEnumCertificatesInStore(self.handles[name], context)
+                context = self.api.CertEnumCertificatesInStore(handle, context)
                 if not context:
                     require(ctypes.get_last_error() & 0xffffffff == 0x80092004, "STORE_ENUMERATION")
                     return rows, held
@@ -193,6 +200,19 @@ class MachinePublicStores:
         finally:
             if context:
                 require(bool(self.api.CertFreeCertificateContext(context)), "ENUMERATION_CLOSE")
+
+    def persisted(self, name):
+        """Independent new readonly LocalMachine view, never a deletion context."""
+        self.budget()
+        handle = self.api.CertOpenStore(10, 0, None, 0x00020000 | 0x00004000 | 0x00008000, name)
+        require(bool(handle), "PERSISTED_STORE_OPEN")
+        try:
+            # Explicit RESYNC=1 on the independent readonly view; no held
+            # deletion identity is refreshed from this new handle.
+            require(bool(self.api.CertControlStore(handle, 0, 1, None)), "STORE_RESYNC")
+            return self.enumerate(handle)[0]
+        finally:
+            require(bool(self.api.CertCloseStore(handle, 0)), "PERSISTED_STORE_CLOSE")
 
     def before_install(self):
         preinstall_host()
@@ -257,6 +277,19 @@ class MachinePublicStores:
             require(parent.suffix.casefold() == ".tmp" and argv == [str(path), "--silent", "--installto", str(install)],
                     "INNER_INSTALLER_SCOPE")
             expected = self.packed["wrapper_import"]["setup"]
+        elif path == literal(install) / "CostFlow.exe":
+            require(install in {self.root / "first", self.root / "ordinary"}
+                    and argv == [str(path)], "ROOT_STUB_SCOPE")
+            if parent != self.outer:
+                self.temporary(parent)
+                require(parent.suffix.casefold() == ".tmp"
+                        and identity(parent) == runtime["inno_runtime"], "ROOT_STUB_PARENT")
+            require(self.packed["wrapper_import"]["signature_import_verified"] is True, "ROOT_STUB_SIGNED_SOURCE")
+            rows = [row for row in self.packed["readback"]["fixture_files"]
+                    if row["path"] == "CostFlow_ExecutionStub.exe"]
+            expected = identity(self.root / "candidate-template/CostFlow_ExecutionStub.exe")
+            require(len(rows) == 1 and expected == {key: rows[0][key] for key in ("bytes", "sha256")}
+                    and expected["sha256"] == self.packed["readback"]["generated_stub_sha256"], "ROOT_STUB_SOURCE_DRIFT")
         elif path == self.system / "cmd.exe":
             require(parent.suffix.casefold() == ".tmp", "INSTALLER_COMMAND_PARENT")
             self.temporary(parent)
@@ -315,7 +348,7 @@ class MachinePublicStores:
                     self.owned.pop(name)
                     require(bool(self.api.CertDeleteCertificateFromStore(captured)), "CONTEXT_DELETE")
                     result["deleted_contexts"] += 1  # Native delete consumes this held context.
-            after = {name: self.scan(name)[0] for name in STORES}
+            after = {name: self.persisted(name) for name in STORES}
             result["introduced_absent"] = all(rows[PUBLIC_ROOT_SHA256] == 0 for rows in after.values())
             result["baseline_preserved"] = after == self.baseline
             require(result["introduced_absent"] and result["baseline_preserved"], "STORE_CLEANUP_READBACK")

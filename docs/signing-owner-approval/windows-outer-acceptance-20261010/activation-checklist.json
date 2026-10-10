@@ -195,18 +195,24 @@
       "native crypt32 context ownership/delete/readback",
       "owner normal-UAC/warnings handoff and recovery observation"
     ],
+    "outer_review_repairs": {
+      "Inno_UI_mode": "VERYSILENT with existing prompt/UAC/security guards; no blanket window exception",
+      "Windows_qualified": false,
+      "machine_store_view": "AUTO_RESYNC before owned enumeration; new readonly final views explicitly RESYNC persisted state; held-only delete and baseline preserved",
+      "root_stub": "exact signed-package source identity, first/ordinary root and owned parent lifetime"
+    },
     "parallel_live_owner_preparation": {
       "base": "4a0de91c9a716a8fbb27c0698cf9794deed32545",
       "branch": "prep/wrapper-live-owner-20261010",
       "cloud_windows_acceptance_touched": false,
       "commit": "5704a60cfd72b464b52ce6638eb4e640a6208bc7",
       "merged_here": false,
-      "status": "implementation delivered; independent review in progress",
+      "status": "not merged; reviewed paused-QA packing architecture cannot satisfy completed-producer V7",
       "tree": "1cc84ff0d79021ff67efeceaafe717c30dab02aa"
     },
     "pending_integration": [
-      "independent review of parallel live-owner preparation",
-      "reviewed combined current-source entry chooses the outer continuation; no merge or activation here"
+      "review separate disabled fixed packaging-and-wrapper-owner stage interface",
+      "QA consumes completed authenticated signed package without repacking or signer credentials; installer validation remains separable"
     ],
     "proposed_outer_controller_branch": "prep/windows-outer-acceptance-20261010",
     "repository": "justintanghx/CostFlow-Signing",
@@ -216,7 +222,23 @@
       "retention_days": 1,
       "work_seconds": 1170
     },
-    "unimplemented_code": []
+    "separate_owner_stage": {
+      "QA_repacking_allowed": false,
+      "credentials_in_QA": false,
+      "interface_reviewed": false,
+      "merged_here": false,
+      "reserved_author_files": [
+        "cloud_derived_package_owner.py",
+        "Invoke-DerivedPackageOwner.ps1",
+        "independent disabled profile/workflow draft",
+        "cloud_signed_package_intake.py",
+        "their focused tests"
+      ],
+      "status": "architecture settled; implementation in progress by signing author; exact intake interface forthcoming"
+    },
+    "unimplemented_code": [
+      "secret-free completed signed-package QA intake; new owner stage interface awaits review"
+    ]
   },
   "retained_diagnostic_package_signing_intake_eligible": false,
   "reviewed_preparation": {

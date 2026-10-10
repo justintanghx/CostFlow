@@ -1478,6 +1478,10 @@ def functional_native_flow(context: dict, packed: dict, root: Path, source: dict
         observe_functional_pe(path, proof, signer, unsigned_generated=generated, readings=readings,
                               bind_owner_certificate=signed_wrapper and path in
                               (setup, root / "candidate-template/CostFlow_ExecutionStub.exe"), timeout=lambda: budget(60))
+    if outer_trust is not None:
+        stub = next(row for row in templates["candidate"] if row["path"] == "CostFlow_ExecutionStub.exe")
+        if any(stub[key] != manifest["assets"]["stub"][key] for key in ("bytes", "sha256")):
+            raise RuntimeError("Signed packaged stub differs from live pack readback")
 
     data = Path(os.environ["APPDATA"]) / "CostFlow"
     if data.exists() or any((p.info["name"] or "").casefold() == "costflow.exe"
@@ -1561,7 +1565,19 @@ def functional_native_flow(context: dict, packed: dict, root: Path, source: dict
             processes = list(psutil.process_iter(["pid", "ppid", "exe", "cmdline"]))
             if len(processes) > 512:
                 raise RuntimeError("Process discovery cap exceeded")
-            for process in processes:
+            # Parent discovery must not depend on process snapshot order. An
+            # outer Inno runtime launches the root stub, then its current GUI.
+            ordered = processes
+            if outer_trust is not None:
+                pending, ordered, known = list(processes), [], set(tracked)
+                for _ in range(8):
+                    selected = [p for p in pending if p.info["ppid"] in known]
+                    if not selected:
+                        break
+                    ordered.extend(selected)
+                    known.update(p.pid for p in selected)
+                    pending = [p for p in pending if p not in selected]
+            for process in ordered:
                 parent_pid = process.info["ppid"]
                 if process.pid in tracked or parent_pid not in tracked:
                     continue
@@ -1590,6 +1606,9 @@ def functional_native_flow(context: dict, packed: dict, root: Path, source: dict
                     proof = outer_trust.child_proof(path, process.info["cmdline"],
                                                   tracked[parent_pid]["path"], active_install)
                     track(process, proof, parent_pid)
+            if outer_trust is not None and any(p.pid not in tracked and p.info["ppid"] in tracked for p in pending):
+                stages["cleanup"] = "failed"
+                raise RuntimeError("Owned installer descendant depth exceeded")
 
     def watcher():
         while not stop.is_set():
@@ -1787,9 +1806,9 @@ def functional_native_flow(context: dict, packed: dict, root: Path, source: dict
         outer = role == "candidate" and outer_trust is not None
         if outer:
             outer_trust.before_install()
-        arguments = ([str(setup_path), "/SILENT", "/NORESTART", f"/DIR={active_install}", f"/LOG={log}"]
+        arguments = ([str(setup_path), "/VERYSILENT", "/NORESTART", f"/DIR={active_install}", f"/LOG={log}"]
                      if outer else [str(setup_path), "--silent", "--installto", str(active_install), "--log", str(log)])
-        # No runas, UAC input, suppression switches or elevation fallback.
+        # VERYSILENT hides Inno progress only. Messages/security guards remain.
         child = subprocess.Popen(arguments, cwd=setup_path.parent,
             env=environment, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         launches.append(child)

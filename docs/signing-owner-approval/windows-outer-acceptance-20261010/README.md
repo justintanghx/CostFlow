@@ -11,10 +11,15 @@ The separate live-owner preparation is now delivered as
 `5704a60cfd72b464b52ce6638eb4e640a6208bc7`, tree
 `1cc84ff0d79021ff67efeceaafe717c30dab02aa`, branch
 `prep/wrapper-live-owner-20261010`, also based on the accepted 4a0de91c source.
-Its independent review is in progress. It has not been merged here. The callable
-outer continuation and disabled lifecycle are implemented; selecting it from
-the reviewed combined production entry remains an integration step after that
-review. None of these code-preparation statements is Windows qualification.
+It has not been merged here. Subsequent architecture review found that pausing
+QA inside packing cannot satisfy the completed-producer V7 contract. The signing
+author is preparing a separate disabled packaging-and-wrapper-owner stage;
+secret-free QA will consume its completed authenticated signed package without
+repacking. That stage interface is still under review. This branch's installer
+validation changes are confined to the native flow and its helper, and do not
+change vpk, `run_payload_functional` or signer wiring. The callable continuation
+and disabled lifecycle are implemented; entry integration awaits that reviewed
+interface. None of these code-preparation statements is Windows qualification.
 
 ## Implemented path
 
@@ -31,7 +36,7 @@ explicit outer continuation chooses the exact signed
 held process objects, exact byte/signature checks, parent lifetimes, GUI target
 guards, local shipping feed, synthetic profile, restart checks and cleanup gate.
 Candidate cold installation and ordinary upgrade run the outer installer with
-`/SILENT /NORESTART /DIR=<owned-root> /LOG=<owned-log>`. The baseline remains the
+`/VERYSILENT /NORESTART /DIR=<owned-root> /LOG=<owned-log>`. The baseline remains the
 original 2.4.6 Setup/full pair (asset IDs 598034903/598034912). A fourth owned
 root verifies original-2.4.6 reinstall, GUI and preserved synthetic profile after
 the candidate; this is fresh-root recovery, not in-place downgrade.
@@ -43,6 +48,22 @@ or ERROR_ELEVATION_REQUIRED becomes an explicit owner handoff/failure. Hosted
 administrator execution does not qualify consumer UAC. A future owner-controlled
 interactive desktop must separately observe normal UAC and relevant warnings;
 cloud fixtures and a successful hosted flow cannot supply that evidence.
+
+The signed ISS's postinstall `[Run]` launches `<owned-install>/CostFlow.exe`.
+Only that root stub in the `first` or `ordinary` root, with no extra arguments,
+is admitted. Its bytes must match both the signed full-package
+`CostFlow_ExecutionStub.exe` template (already checked against the public owner
+certificate) and the authenticated pack inventory. Its parent must be the held
+signed outer installer or the exact approved Inno runtime in this run's new temp
+directory. The existing held parent lifetime, process identity and cleanup gate
+apply to runtime → root stub → current GUI. Discovery is independent of snapshot
+order, with an eight-generation bound; unrelated root EXEs remain rejected.
+
+The prior `/SILENT` mode displays an Inno progress window and was incompatible
+with the unchanged strict window guard. The compatible `/VERYSILENT` mode hides
+that progress page. No `/SUPPRESSMSGBOXES`, `/SP-` or automatic consent is added.
+Unexpected installer windows, prompts, UAC and security warnings still block.
+This limited mode distinction follows the [official Inno command-line semantics](https://jrsoftware.org/ishelp/topic_setupcmdline.htm).
 
 The public trust controller opens only LocalMachine Root and TrustedPublisher.
 An already-present exact CA blocks installation before mutation, so the signed
@@ -58,6 +79,17 @@ generic store permission is introduced.
 An existing positive held-process terminal receipt allows public-context cleanup
 after a forced owned stop, while that forced stop still fails acceptance. A
 cleanup error, live/unbound descendant or missing terminal proof blocks deletion.
+
+The preexisting store handle cache is never treated as persisted absence.
+Each scan explicitly enables `CERT_STORE_CTRL_AUTO_RESYNC`; enumeration starts
+with NULL, so persisted external certutil changes are checked before capture and
+before the unique-held-context deletion guard. Unchanged caches retain their
+contexts. The final baseline/absence check opens new readonly, existing-only
+LocalMachine views, explicitly RESYNCs them to persisted storage and closes them
+independently; these views never provide
+deletion targets. Unsupported synchronization, fresh-view open/read/close error
+or persisted mismatch prevents success. No COMMIT or forced stale-cache write
+is used. [Documented synchronization behavior](https://learn.microsoft.com/en-us/windows/win32/api/wincrypt/nf-wincrypt-certcontrolstore).
 
 The finite descendant adapter binds the exact Inno runtime, Windows PowerShell,
 certutil, fixed cmd/taskkill/icacls and signed nested Setup images. It checks held parents, new literal
@@ -188,12 +220,19 @@ signature/trust, installation, upgrade, UAC and cleanup remain unverified.
 
 ## Portable validation
 
-The final 18 related modules passed **1,709 tests, zero skipped, in 20.67s**.
-This includes 61 outer path/store/child/host/receipt cases using inert native
-objects and the existing functional-flow simulation. The final source compiles
+The repaired 18 related modules passed **1,738 tests, zero skipped, in 21.48s**.
+This includes 90 outer path/store/child/host/receipt cases using inert native
+objects and the existing functional-flow simulation. The outer double creates
+an independent installer/runtime/root-stub/current-GUI tree, including reversed
+enumeration and incorrect source/parent/birth/argument cases; it no longer
+translates the outer call into the inner-Setup double. Separate cached and
+persisted store fixtures verify partial imports, same-DER replacements, failed
+synchronization and cached-only deletion. The actual enumeration loop is also
+checked against an inert API for its initial NULL context and AUTO_RESYNC call.
+The final source compiles
 without execution, focused Ruff and `gen_docs.py --check` pass, and the disabled
 policy exactly matches its six control hashes. All six runtime pins remain empty.
 The accepted preparation, installer source, certificate script, CI workflow and
-parallel native-prerequisite work are preserved. A prior candidate run was kept
-and the suite repeated after the context-identity and cleanup-reserve repairs;
+parallel native-prerequisite work are preserved. Prior candidate runs are kept,
+and the suite repeated after the explicit fresh persisted RESYNC repair;
 only the final hash-bound result applies to this candidate.
