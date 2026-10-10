@@ -241,6 +241,36 @@ def admit(p):
     )
 
 
+def test_public_preflight_cannot_consume_or_bypass_durable_native_claim(prepared):
+    p = prepared
+    replay = Path(p["approval"]["replay_root"])
+    signer.verify_approval(p["policy"], p["manifest"], p["approval"], p["approval_sha"],
+                           p["intake"], p["context"], claim=None)
+    assert list(replay.iterdir()) == []
+    admit(p)
+    marker, = replay.iterdir()
+    before = marker.read_bytes()
+    with pytest.raises(gate.PreparationError, match="WRAPPER_REPLAY"):
+        signer.verify_approval(p["policy"], p["manifest"], p["approval"], p["approval_sha"],
+                               p["intake"], p["context"], claim=None)
+    assert marker.read_bytes() == before
+
+
+def test_matching_approval_cannot_make_signing_qa_host_a_costflow_native_owner(prepared):
+    p = prepared
+    context = copy.deepcopy(p["context"])
+    context["repository"] = gate.SIGNING_REPOSITORY
+    approval = copy.deepcopy(p["approval"])
+    approval["context"] = context
+    # Even matching selected JSON cannot authorize the actual Signing QA host.
+    # All other existing source/artifact/role bindings remain unchanged.
+    descriptor = document(p["intake"].parent / "wrong-host-approval.json", approval)
+    with pytest.raises(gate.PreparationError, match="WRAPPER_CONTEXT"):
+        signer.verify_approval(p["policy"], p["manifest"], approval, descriptor["sha256"],
+                               p["intake"], context, claim=None)
+    assert list(Path(approval["replay_root"]).iterdir()) == []
+
+
 def export(p):
     return signer.export_result(
         p["policy"],
