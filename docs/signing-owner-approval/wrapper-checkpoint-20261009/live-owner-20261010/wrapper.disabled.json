@@ -1,0 +1,56 @@
+{
+  "schema": "costflow.wrapper_checkpoint.v1",
+  "enabled": false,
+  "import_approved": false,
+  "signing_allowed": false,
+  "promotion_allowed": false,
+  "source": {},
+  "version": "",
+  "parent_handoff": {
+    "path": "",
+    "bytes": 0,
+    "sha256": ""
+  },
+  "code": {
+    "scripts/cloud_wrapper_checkpoint.py": "ae79a9d33c6017e614cdd75b2f1a31ff1afe8c9e3f833dfb5af4385c7447a6c3",
+    "scripts/Verify-CostFlowWrapperSignature.ps1": "130fd911c23d687b790b373cb341b8443c42c937ee6c97ff1b7ca489e8f9abdd",
+    "scripts/Invoke-LivePreparedOwner.ps1": "1fa46a26b79da26451c5364760b8630b0306873f928bc01331b30eeb73d53308",
+    "scripts/Invoke-PreparedSigning.ps1": "8d38c8bca5138048d79540c8eb27f9128d70f95872401b256a4bcdc7cbda40b9",
+    "scripts/cloud_wrapper_live_owner.py": "00fa59bf589ee9aa17cce47247a8f3a43229b68c149f674086fed0ec1f0e2423",
+    "scripts/cloud_wrapper_signing.py": "b74c5bbd90f1e76b8033d3f77ae5d4b75ecb66cec18613dc470c611acc873131"
+  },
+  "verification_tools": {
+    "pwsh": {
+      "path": "",
+      "bytes": 0,
+      "sha256": ""
+    },
+    "signtool": {
+      "path": "",
+      "bytes": 0,
+      "sha256": ""
+    }
+  },
+  "stages": {
+    "stub": {
+      "unsigned": null,
+      "signed": null,
+      "result": null,
+      "dependency": {
+        "bytes": 0,
+        "sha256": ""
+      }
+    },
+    "setup": {
+      "unsigned": null,
+      "signed": null,
+      "result": null,
+      "dependency": null
+    }
+  },
+  "owner_policy": {
+    "path": "",
+    "bytes": 1081,
+    "sha256": "60f19d07f5cf8f072c0d5560ae0bd8a75ad3840c0889851cc72ea6fc53702b3f"
+  }
+}

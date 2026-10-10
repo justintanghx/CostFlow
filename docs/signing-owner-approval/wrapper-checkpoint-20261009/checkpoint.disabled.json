@@ -12,7 +12,7 @@
     "sha256": ""
   },
   "code": {
-    "scripts/cloud_wrapper_checkpoint.py": "03221099cd1716a04b98d4275f9a1975344657aaaf5399aebfd653e5e98fcddc",
+    "scripts/cloud_wrapper_checkpoint.py": "ae79a9d33c6017e614cdd75b2f1a31ff1afe8c9e3f833dfb5af4385c7447a6c3",
     "scripts/Verify-CostFlowWrapperSignature.ps1": "130fd911c23d687b790b373cb341b8443c42c937ee6c97ff1b7ca489e8f9abdd"
   },
   "verification_tools": {

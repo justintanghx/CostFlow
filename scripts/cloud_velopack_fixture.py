@@ -758,6 +758,9 @@ def pack_verified_payload(payload: Path, version: str, output: Path,
     signing._require((payload / "_internal/_baked_version.txt").read_text().strip() == version,
                      "Actual baked version differs", "PAYLOAD_PACK_BAKED_VERSION")
     wrapper = None
+    from scripts.cloud_wrapper_live_owner import PreparedNativeOwner
+
+    live_owner = full_setup_completion if type(full_setup_completion) is PreparedNativeOwner else None
     signing._require((full_setup_checkpoint is None) == (full_setup_checkpoint_sha256 is None),
                      "Exact optional Full Setup plan and SHA required", "PAYLOAD_PACK_FULL_PLAN")
     signing._require(full_setup_checkpoint is None or wrapper_checkpoint is not None,
@@ -769,10 +772,15 @@ def pack_verified_payload(payload: Path, version: str, output: Path,
     if wrapper_checkpoint is not None:
         from scripts import cloud_wrapper_checkpoint as checkpoint
         wrapper = checkpoint.prepare(wrapper_checkpoint, wrapper_checkpoint_sha256,
-                                     payload, version, before, output, deadline=deadline)
+                                     payload, version, before, output, deadline=deadline, owner=live_owner)
     if full_setup_checkpoint is not None:
         from scripts import cloud_full_setup as full_setup
         full_setup.load_policy(full_setup_checkpoint, full_setup_checkpoint_sha256, wrapper)
+        if live_owner is not None:
+            signing._require(live_owner.full_policy == {"path": str(full_setup_checkpoint),
+                **checkpoint.identity(Path(full_setup_checkpoint))}
+                and live_owner.full_policy["sha256"] == full_setup_checkpoint_sha256,
+                "Fixed live owner Full Setup policy differs", "PAYLOAD_PACK_FULL_POLICY")
         signing._require(callable(full_setup_completion), "Post-pack completion selection required",
                          "PAYLOAD_PACK_FULL_COMPLETION")
     lock = json.loads((ROOT / LOCK_NAME).read_text())
@@ -842,13 +850,20 @@ def pack_verified_payload(payload: Path, version: str, output: Path,
         # The fixed preflight policy is never edited to insert future identities.
         selected = full_setup_completion(json.loads(json.dumps(wrapper_readback)))
         completion_path = checkpoint.bound(selected)
-        full_readback = full_setup.complete_full_setup(wrapper, packages, wrapper_readback,
-            full_setup_checkpoint, full_setup_checkpoint_sha256, completion_path, selected["sha256"])
+        if live_owner is not None:
+            full_setup.load_plan(full_setup_checkpoint, full_setup_checkpoint_sha256, wrapper,
+                                 packages, wrapper_readback, completion_path, selected["sha256"])
+            full_readback = live_owner.readback
+        else:
+            full_readback = full_setup.complete_full_setup(wrapper, packages, wrapper_readback,
+                full_setup_checkpoint, full_setup_checkpoint_sha256, completion_path, selected["sha256"])
     remaining(1)
     return {"version": version, "pack_calls": 1, "patch_calls": 0,
             "packages": package_inventory, "readback": readback, "feed_sha256": signing._sha256(feed_path),
             "installer_executed": False, "generated_setup_signing_qualified": False,
-            "release_qualified": False, "trust_store_changed": False, "private_key_used": False,
+            "release_qualified": False, "trust_store_changed": False, "private_key_used": live_owner is not None,
+            **({"signing_performed": True, "native_owner_roles": ["stub", "setup", "full_setup"]}
+               if live_owner is not None else {}),
             **({"wrapper_import": wrapper_readback} if wrapper_readback is not None else {}),
             **({"full_setup_import": full_readback} if full_readback is not None else {})}
 

@@ -328,6 +328,11 @@ def verify_approval(policy, manifest, approval, approval_sha256, root, context, 
     # Never delete/recreate this marker on failure. Repeated admission is refused;
     # durable history + latest selection are separately checked below.
     marker = replay / f"wrapper-{manifest['build']['artifact_id']}-{manifest['role']}.claim"
+    if claim is None:
+        # Public preflight for the live controller. Only the existing native
+        # owner may create the durable claim immediately before private capture.
+        require(not marker.exists() and not marker.is_symlink(), "WRAPPER_REPLAY")
+        return
     if claim:
         try:
             with marker.open("xb") as stream:
