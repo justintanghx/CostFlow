@@ -1,9 +1,60 @@
-# Cloud-chain development status — 2026-10-09
+# Cloud-chain development status — 2026-10-10
 
 For **2026-10-09 task startup and migration**, use the
 [current cloud handoff](CLOUD_DEVELOPMENT_HANDOFF.md#current-cloud-entry-20261009).
 The e7/2c environment sections below preserve their dated evidence/candidate
 status; they are not the current 95fda bootstrap or canonical Start definition.
+
+<a id="accepted-native-inno-consumer-38010785140"></a>
+
+## Accepted fixed-public native shared extraction body — 2026-10-10
+
+[Run38010785140](https://github.com/justintanghx/CostFlow/actions/runs/38010785140)
+passed once, attempt 1, on exact commit
+`86f03d7541251eb497549eebf4a92764b2d4e535`, tree
+`9d8eac507dbd92efa1108c79960aec03bdd5fd26`. Registered workflow `375069873`
+used `.github/workflows/native-minimum-diagnostic.yml`; sole job
+`114090041953` (`native_consumer_readback`) and every step completed successfully.
+Run elapsed time was **112 seconds** (00:50:48–00:52:40 UTC), job time
+**107 seconds** (00:50:52–00:52:39 UTC); accepted diagnostic time is **4.755 seconds**.
+
+The parent's accepted outer report sets
+`native_consumer_qualified/shared_extraction_body_qualified/checks_passed=true`
+only for `fixed_public_shared_extraction_body`. One actual reader invocation
+used SHA-256 `4da678ffcb0d584ca5c45dc1fd18b1f842e2bfbaad4661c6b9602bfa7e23ce58`.
+Backslash listing and exact readback of **95 files / 15,554,931 bytes** passed;
+source/tool inputs stayed clean before/after and **108 files were cleaned up**.
+Inner phase reports intentionally precede outer cleanup/qualification and keep
+their false flags; the accepted terminal scope belongs to the outer report.
+Operational CLI, production tool-lock admission, actual Full Setup assembly,
+signing/signature production and installation/upgrade remain unqualified.
+
+This task independently read GitHub run/job/artifact metadata and exact source
+identities. Original Library `libfile_3ddbf989ec78819184936f125d1e877d` retains
+artifact `11652884594`, `costflow-native-inno-consumer-check-38010785140-attempt1`,
+**1584 bytes**, API SHA-256
+`edefea63cd3a29b25bcc87a113aea85bddf5dcf8c62d6a22f012fa543ad7eea7`.
+One supported Library materialization failed with `download failed`; it was not
+retried, and this task does not claim independent ZIP-byte/body inspection.
+Report-body observations above retain their coordinating-parent provenance.
+The parent's 00:54:24 UTC billing readback records **$0 billable**, remaining
+**113.3**, account delta **3.4**; that account delta is not a precise run charge
+and the snapshot does not allocate another execution.
+
+The status-only successor is based on integration
+`f6c6ca48d3b56c0ddae87adc27d62d278a13490d`, tree
+`e189b04804aa9c763a10f2b99e51df153ca9ee13`. It imports no diagnostic implementation
+or workflow. The integration reader still has SHA-256
+`755a801cee5554b099bfbbcb408a9ada4b0f87ebb0e979c1b6c673d140047649`;
+86's shared-body qualification does not qualify that entire integration source.
+CI stays SHA-256 `b1a8ce43ebf6f1b482089e58fa2fbf39aefea49a66b33b9092a4af217e38bbf0`.
+No Actions, main/tag, tool-lock, signing authority or production change occurs.
+
+The [next-stage record](signing-owner-approval/full-setup-import-20261009/native-consumer-status-20261010/README.md)
+identifies the existing real unsigned producer, its historical successful pack,
+the missing retained installer bytes, an offline disabled source packet, and
+the exact implementation/native/activation gaps. Linux preparation does not
+qualify a Windows build or substitute public Inno fixture bytes for CostFlow.
 
 <a id="safe-lint-integration-20261009"></a>
 
