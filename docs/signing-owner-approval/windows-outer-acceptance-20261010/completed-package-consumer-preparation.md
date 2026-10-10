@@ -73,14 +73,40 @@ false.
 
 ## Independent review and native boundary
 
-The author is separately correcting intake deadline propagation, bounded receipt
-reads, terminal latest-producer recheck, and a distinct approved temporary
-CurrentUser Root envelope for exact-public-CA Authenticode verification. This
-patch defines or enables none of that approval schema. The real intake must
+Author candidate `05d94f36a4aed8065e03086320783f7d83c54f5b` (tree
+`91a2236af63292b0c4d9be22964dc8f0063adc2d`) delivered the deadline, bounded-read,
+latest-producer and separate temporary CurrentUser Root fixes. It is still under
+independent review and is not combined here. This patch defines or enables none
+of that approval schema. The real intake must
 finish that envelope and prove its cleanup/baseline restoration before returning
 success. Only after that success may the existing outer continuation take its
 machine-store baseline. Owner-stage temporary-root authority must never be reused
 as QA authority. Signing credentials stay absent.
+
+The unchanged Path-returning API now writes `destination/qa-trust-readback.json`,
+bound by `intake-readback.json.qa_trust = {bytes, sha256}`. Before handing off to
+the outer continuation, the consumer requires the exact ten-field success shape:
+`confirmed`, `baseline_preserved`, `introduced_absent`, `store_closed`,
+`deleted_contexts`, `preexisting`, `approval`, `account_sid`, `qa_run_id`, and
+`verifier_processes`. The first four must be Boolean true. The deletion count is
+an integer 0 or 1, consistent with the Boolean preexisting state; the verifier
+count is an integer 1–32. The account and run match the independently pinned
+approval's `qa_context`, and the run must be this QA job's run, never the owner
+stage's run.
+
+The approval descriptor must name the existing literal
+`RUNNER_TEMP/costflow-derived-qa-approval/approval.json` and match its exact bytes
+and `COSTFLOW_QA_TRUST_APPROVAL_SHA256`. The consumer only reads this evidence;
+the real intake owns approval validation and native account verification. It
+does not create, approve, copy or import an authority. The approval and trust
+readback identities are retained and rechecked by the existing package manifest
+guard before `MachinePublicStores` can take a baseline. File, approval-pin or QA
+run drift blocks that entry. The bounded public summary carries only the trust
+readback byte/hash identity, not account SID or approval contents.
+
+The new local fixtures use `local.api_test_double.not_authority`, deliberately
+invalid as a real approval. Negative and drift tests prove the consumer boundary
+with inert files and native adapters; they do not approve or rehearse trust.
 
 After independent review, combining the fixed module requires joint source/code
 pin reconciliation, real authenticated intake regression and explicit owner

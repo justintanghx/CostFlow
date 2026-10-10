@@ -46,11 +46,19 @@ def completed_consumer(synthetic_intake, hosted, tmp_path, monkeypatch):
                "artifact_id": 902, "artifact_sha256": "e" * 64}
     approval = tmp_path / "inert-approval.json"
     approval.write_bytes(b"local double approval; never installed")
+    qa_approval = tmp_path / "costflow-derived-qa-approval/approval.json"
+    qa_approval.parent.mkdir()
+    # Deliberately not an authority schema or approved policy; only a local API double.
+    write(qa_approval, {"schema": "local.api_test_double.not_authority",
+        "qa_context": {"account_sid": "S-1-5-21-101", "run_id": "903"}})
     state = SimpleNamespace(change=None, calls=[], flows=[], source=source, binding=binding,
-                            request=request, current=current, root=tmp_path / "owned-qa", baseline=baseline)
+        request=request, current=current, root=tmp_path / "owned-qa", baseline=baseline,
+        qa_approval=qa_approval, preexisting=False, original_outer_entry=outer.run_outer_functional)
     monkeypatch.setenv("GITHUB_REPOSITORY", "justintanghx/CostFlow-Signing")
     monkeypatch.setenv("GITHUB_TOKEN", "local inert token sentinel")
     monkeypatch.setenv("COSTFLOW_SOURCE_READ_TOKEN", "local inert token sentinel")
+    monkeypatch.setenv("COSTFLOW_QA_TRUST_APPROVAL_SHA256", qa.digest(qa_approval))
+    monkeypatch.setenv("GITHUB_RUN_ID", "903")
     monkeypatch.setattr(qa, "sys", SimpleNamespace(platform="win32"))
     monkeypatch.setattr(qa.cloud_dev, "check_source", lambda **pins: None if pins == source else pytest.fail("Source substituted"))
     monkeypatch.setattr(original.acquisition, "payload_qa_host", lambda *_: None)
@@ -122,9 +130,15 @@ def completed_consumer(synthetic_intake, hosted, tmp_path, monkeypatch):
             manifest["root"]["root_run_id"] = "999"
         write(manifest_path, manifest)
         intake_path = destination / "intake-readback.json"
+        trust_path = destination / "qa-trust-readback.json"
+        write(trust_path, {"confirmed": True, "baseline_preserved": True, "introduced_absent": True,
+            "store_closed": True, "deleted_contexts": 0 if state.preexisting else 1,
+            "preexisting": state.preexisting, "approval": {"path": str(qa_approval), **identity(qa_approval)},
+            "account_sid": "S-1-5-21-101", "qa_run_id": "903", "verifier_processes": 8})
         intake = {"schema": "costflow.signed_package_intake.v1", "source": binding["source"], "owner_run_id": str(owner_run_id),
             "artifact_id": artifact_id, "artifact": {"bytes": 1, "sha256": artifact_sha256}, "manifest": identity(manifest_path),
             "original_api_acquisition": True, "completed_package_verified": True, "pack_calls": 0, "controller_restored": False,
+            "qa_trust": identity(trust_path),
             "installer_executed": False, "product_acceptance_qualified": False, "release_qualified": False, "promotion_allowed": False}
         if state.change == "intake_pack_claim":
             intake["pack_calls"] = 1
@@ -197,6 +211,130 @@ def test_completed_mode_never_packs_and_propagates_outer_terminal(completed_cons
     assert result["release_qualified"] is result["complete_installer_chain_qualified"] is False
     report = json.loads((state.root / "reports/summary.json").read_bytes())
     assert report["passed"] == result["passed"] and "trust_store_changed" not in report
+
+
+def rewrite_qa_trust(state, change, *, rebind=True):
+    """Mutate only local API-double evidence, never an authority or native store."""
+    intake_path = state.acquired["intake_readback"]
+    path = intake_path.with_name("qa-trust-readback.json")
+    trust = json.loads(path.read_bytes())
+    fields = {"confirmed_false": ("confirmed", False), "baseline_false": ("baseline_preserved", False),
+        "introduced_false": ("introduced_absent", False), "closed_false": ("store_closed", False),
+        "confirmed_integer": ("confirmed", 1), "deleted_negative": ("deleted_contexts", -1),
+        "deleted_two": ("deleted_contexts", 2), "deleted_bool": ("deleted_contexts", True),
+        "preexisting_nonbool": ("preexisting", 0), "deleted_consistency": ("deleted_contexts", 0),
+        "zero_verifiers": ("verifier_processes", 0), "too_many_verifiers": ("verifier_processes", 33),
+        "bool_verifiers": ("verifier_processes", True), "list_verifiers": ("verifier_processes", []),
+        "bad_sid": ("account_sid", "invalid"), "wrong_sid": ("account_sid", "S-1-5-21-202"),
+        "wrong_qa_run": ("qa_run_id", "901"), "run_number": ("qa_run_id", 903),
+        "max_verifiers": ("verifier_processes", 32)}
+    if change in fields:
+        name, value = fields[change]
+        trust[name] = value
+    elif change == "extra_field":
+        trust["owner_approved"] = True
+    elif change == "missing_field":
+        del trust["introduced_absent"]
+    elif change == "approval_path":
+        trust["approval"]["path"] = str(state.request["policy_path"])
+    elif change == "approval_hash":
+        trust["approval"]["sha256"] = "0" * 64
+    elif change == "approval_bytes":
+        trust["approval"]["bytes"] += 1
+    elif change == "approval_missing_key":
+        del trust["approval"]["bytes"]
+    write(path, trust)
+    if change == "missing_file":
+        path.unlink()
+        return
+    if change == "linked_file":
+        path.unlink()
+        path.symlink_to(state.qa_approval)
+        return
+    if change == "oversize":
+        path.write_bytes(b"x" * (gate.MAX_JSON + 1))
+    if rebind:
+        intake = json.loads(intake_path.read_bytes())
+        intake["qa_trust"] = identity(path)
+        if change == "unbound":
+            del intake["qa_trust"]
+        elif change == "proof_bytes":
+            intake["qa_trust"]["bytes"] += 1
+        elif change == "proof_boolean":
+            intake["qa_trust"]["bytes"] = True
+        elif change == "proof_extra":
+            intake["qa_trust"]["accepted"] = True
+        write(intake_path, intake)
+
+
+@pytest.mark.parametrize("change", ["confirmed_false", "baseline_false", "introduced_false", "closed_false",
+    "confirmed_integer", "deleted_negative", "deleted_two", "deleted_bool", "preexisting_nonbool", "deleted_consistency",
+    "extra_field", "missing_field", "zero_verifiers", "too_many_verifiers", "bool_verifiers", "list_verifiers",
+    "bad_sid", "wrong_sid", "wrong_qa_run", "run_number", "approval_path", "approval_hash", "approval_bytes",
+    "approval_missing_key", "unbound", "proof_bytes", "proof_boolean", "proof_extra", "missing_file", "linked_file", "oversize"])
+def test_unverified_qa_trust_cleanup_blocks_before_outer_handoff(completed_consumer, monkeypatch, change):
+    state = completed_consumer
+    module = sys.modules["scripts.cloud_signed_package_intake"]
+    original_consume = module.consume_signed_package
+    def consume(*args, **kwargs):
+        acquired = original_consume(*args, **kwargs)
+        rewrite_qa_trust(state, change)
+        return acquired
+    monkeypatch.setattr(module, "consume_signed_package", consume)
+    result = state.run()
+    assert result["passed"] is result["full_setup_installer_executed"] is False
+    assert not state.flows and result["stages"]["pack_readback"] == "blocked"
+    assert state.qa_approval.is_file() and state.request["policy_path"].is_file()
+    assert result["intake_cleanup"]["complete"] is (change != "linked_file")
+
+
+@pytest.mark.parametrize("preexisting", [False, True])
+@pytest.mark.parametrize("verifiers", [8, 32])
+def test_successful_bound_qa_trust_cleanup_precedes_outer_handoff(completed_consumer, monkeypatch, preexisting, verifiers):
+    state = completed_consumer
+    state.preexisting = preexisting
+    if verifiers == 32:
+        module = sys.modules["scripts.cloud_signed_package_intake"]
+        original_consume = module.consume_signed_package
+        def consume(*args, **kwargs):
+            acquired = original_consume(*args, **kwargs)
+            rewrite_qa_trust(state, "max_verifiers")
+            return acquired
+        monkeypatch.setattr(module, "consume_signed_package", consume)
+    result = state.run()
+    assert result["passed"] and len(state.flows) == 1
+    trust_path = state.acquired["intake_readback"].with_name("qa-trust-readback.json")
+    assert result["qa_trust"] == identity(trust_path)
+    report = (state.root / "reports/summary.json").read_text()
+    assert "account_sid" not in report and "S-1-5-21-101" not in report
+
+
+@pytest.mark.parametrize("change", ["trust_bytes", "approval_bytes", "approval_pin", "qa_run"])
+def test_qa_trust_drift_cannot_start_real_outer_baselining(completed_consumer, monkeypatch, change):
+    state = completed_consumer
+    baselines = []
+    monkeypatch.setattr(outer, "approval", lambda *_a: {"LOCAL_API_TEST_DOUBLE_NOT_AUTHORITY": True})
+    monkeypatch.setattr(outer, "sys", SimpleNamespace(platform="win32"))
+    monkeypatch.setattr(outer, "ctypes", SimpleNamespace(windll=SimpleNamespace(shell32=SimpleNamespace(IsUserAnAdmin=lambda: 1))))
+    def baseline(*_args):
+        baselines.append(True)
+        pytest.fail("QA proof drift must stop before machine-store baselining")
+    monkeypatch.setattr(outer, "MachinePublicStores", baseline)
+    def flow(*args, **kwargs):
+        if change == "trust_bytes":
+            rewrite_qa_trust(state, "baseline_false", rebind=False)
+        elif change == "approval_bytes":
+            state.qa_approval.write_bytes(b"inert substituted QA approval")
+        elif change == "approval_pin":
+            monkeypatch.setenv("COSTFLOW_QA_TRUST_APPROVAL_SHA256", "0" * 64)
+        else:
+            monkeypatch.setenv("GITHUB_RUN_ID", "904")
+        return state.original_outer_entry(*args, **kwargs)
+    monkeypatch.setattr(outer, "run_outer_functional", flow)
+    result = state.run()
+    assert not result["passed"] and not baselines
+    assert result["outer_terminal_received"] is False
+    assert result["stages"]["candidate_first_install"] == "blocked"
 
 
 @pytest.mark.parametrize("change", ["intake_rejected", "source_substitution", "string_path", "root_substitution",

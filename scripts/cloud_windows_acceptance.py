@@ -595,6 +595,43 @@ def completed_package_readback(context, acquired, request, root, started):
             or intake.get("manifest") != {"bytes": paths["package_manifest"].stat().st_size,
                                           "sha256": digest(paths["package_manifest"])}):
         raise RuntimeError("Completed package acquisition/readback differs")
+    trust_path = destination / "qa-trust-readback.json"
+    trust_proof = intake.get("qa_trust")
+    if (not isinstance(trust_proof, dict) or set(trust_proof) != {"bytes", "sha256"}
+            or type(trust_proof["bytes"]) is not int or not 0 < trust_proof["bytes"] <= gate.MAX_JSON
+            or not gate._hex(trust_proof["sha256"])):
+        raise RuntimeError("Authenticated QA trust readback binding required")
+    gate._ordinary(trust_path)
+    if trust_path.stat().st_size != trust_proof["bytes"]:
+        raise RuntimeError("QA trust readback length differs")
+    trust = gate._json(trust_path, trust_proof["sha256"])
+    approval_path = Path(os.environ["RUNNER_TEMP"]) / "costflow-derived-qa-approval/approval.json"
+    approval_sha = os.environ.get("COSTFLOW_QA_TRUST_APPROVAL_SHA256")
+    descriptor = trust.get("approval")
+    if (set(trust) != {"confirmed", "baseline_preserved", "introduced_absent", "store_closed", "deleted_contexts",
+                      "preexisting", "approval", "account_sid", "qa_run_id", "verifier_processes"}
+            or any(trust[k] is not True for k in ("confirmed", "baseline_preserved", "introduced_absent", "store_closed"))
+            or type(trust["deleted_contexts"]) is not int or trust["deleted_contexts"] not in (0, 1)
+            or type(trust["preexisting"]) is not bool or trust["deleted_contexts"] != int(not trust["preexisting"])
+            or type(trust["verifier_processes"]) is not int or not 0 < trust["verifier_processes"] <= 32
+            or not isinstance(trust["account_sid"], str) or not trust["account_sid"].startswith("S-1-")
+            or len(trust["account_sid"]) > 184
+            or not isinstance(trust["qa_run_id"], str) or re.fullmatch(r"[1-9][0-9]{0,19}", trust["qa_run_id"]) is None
+            or trust["qa_run_id"] != os.environ.get("GITHUB_RUN_ID")
+            or not approval_path.is_absolute() or ".." in approval_path.parts or not gate._hex(approval_sha)
+            or not isinstance(descriptor, dict) or set(descriptor) != {"path", "bytes", "sha256"}
+            or descriptor["path"] != str(approval_path) or descriptor["sha256"] != approval_sha
+            or type(descriptor["bytes"]) is not int or not 0 < descriptor["bytes"] <= gate.MAX_JSON):
+        raise RuntimeError("Successful independent QA trust cleanup required before outer baselining")
+    gate._ordinary(approval_path)
+    if approval_path.stat().st_size != descriptor["bytes"]:
+        raise RuntimeError("QA trust approval length differs")
+    # The real intake verifies authority and the native account. This consumer
+    # only checks its exact independently pinned evidence; it never grants trust.
+    approval = gate._json(approval_path, approval_sha)
+    if (approval.get("qa_context", {}).get("account_sid") != trust["account_sid"]
+            or approval.get("qa_context", {}).get("run_id") != trust["qa_run_id"]):
+        raise RuntimeError("QA trust account/run differs from independently bound approval")
     rows = gate._declared_inventory(manifest["files"])
     if gate.inventory_rows(paths["payload_dir"]) != context["inventory"]:
         raise RuntimeError("Completed package original signed payload differs")
@@ -607,6 +644,9 @@ def completed_package_readback(context, acquired, request, root, started):
     packed = gate._json(evidence, proof["sha256"])
     # pack_calls=1 is the producer's original record, not a QA invocation.
     packed["completed_package"] = {**paths, "deadline": started + 1170, "evidence": evidence, "evidence_identity": proof,
+        "qa_trust_readback": trust_path, "qa_trust_identity": trust_proof,
+        "qa_approval": approval_path, "qa_approval_identity": {k: descriptor[k] for k in ("bytes", "sha256")},
+        "qa_run_id": trust["qa_run_id"],
         "manifest_identity": intake["manifest"],
         "intake_identity": {"bytes": paths["intake_readback"].stat().st_size, "sha256": digest(paths["intake_readback"])},
         "packages": sorted([{"path": name.removeprefix("packages/"), **{k: row[k] for k in ("bytes", "sha256")}}
@@ -623,8 +663,12 @@ def verify_completed_package(packed):
     def budget():
         if time.monotonic() >= completed["deadline"]:
             raise RuntimeError("Completed package work deadline exhausted")
+    if (os.environ.get("COSTFLOW_QA_TRUST_APPROVAL_SHA256") != completed["qa_approval_identity"]["sha256"]
+            or os.environ.get("GITHUB_RUN_ID") != completed["qa_run_id"]):
+        raise RuntimeError("QA trust approval/run changed before outer baselining")
     for name, proof in (("package_manifest", "manifest_identity"), ("intake_readback", "intake_identity"),
-                        ("evidence", "evidence_identity")):
+                        ("evidence", "evidence_identity"), ("qa_trust_readback", "qa_trust_identity"),
+                        ("qa_approval", "qa_approval_identity")):
         budget()
         path = completed[name]
         gate._ordinary(path)
@@ -2303,6 +2347,7 @@ def run_payload_functional(binding: dict, archive: Path, baseline_setup: Path, b
             packed = completed_package_readback(context, acquired, completed_package, root, started)
             completed_receipt["package_manifest"] = packed["completed_package"]["manifest_identity"]
             completed_receipt["intake_readback"] = packed["completed_package"]["intake_identity"]
+            completed_receipt["qa_trust"] = packed["completed_package"]["qa_trust_identity"]
             completed_receipt["producer_pack_calls"] = packed["pack_calls"]
         else:
             from scripts import cloud_velopack_fixture as packer

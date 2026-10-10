@@ -11,7 +11,7 @@
   "controller_source": {},
   "code": {
     "scripts/cloud_windows_outer_acceptance.py": "139c0b4927baaaa8d3205e75e66fb4d1952f3b49e185a0cf14a4da47309bbc8a",
-    "scripts/cloud_windows_acceptance.py": "cb3516126e7fad1fb2c1206c85e73295f342390023805cd3b501b09450a7951a",
+    "scripts/cloud_windows_acceptance.py": "79bafd49274edd021912e6bc2a7b8ac8926577d997677b2132d5e01520d71d65",
     "scripts/cloud_windows_historical_diagnostic.py": "4a7ba1499c2ec691e766b97795b57c240467d2138eed72a57ac0a007a93153cc",
     "scripts/cloud_windows_signature.py": "933ba518a547404c1bc2bf2f59d06bf836475b2f9d0fe611c62116ea33e63786",
     "installer/CostFlow-Full-Setup.iss": "4313c1a5680fe6c28a736734321c0efab175f3bf92131cc9f1cbae54cdef8d6d",
