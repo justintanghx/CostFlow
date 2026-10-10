@@ -286,10 +286,16 @@ class MachinePublicStores:
                 require(parent.suffix.casefold() == ".tmp"
                         and identity(parent) == runtime["inno_runtime"], "ROOT_STUB_PARENT")
             require(self.packed["wrapper_import"]["signature_import_verified"] is True, "ROOT_STUB_SIGNED_SOURCE")
-            rows = [row for row in self.packed["readback"]["fixture_files"]
-                    if row["path"] == "CostFlow_ExecutionStub.exe"]
+            if "completed_package" in self.packed:
+                qa.verify_completed_package(self.packed)
+                source = self.packed["completed_package"]["signed_stub_identity"]
+            else:
+                rows = [row for row in self.packed["readback"]["fixture_files"]
+                        if row["path"] == "CostFlow_ExecutionStub.exe"]
+                require(len(rows) == 1, "ROOT_STUB_SOURCE_DRIFT")
+                source = {key: rows[0][key] for key in ("bytes", "sha256")}
             expected = identity(self.root / "candidate-template/CostFlow_ExecutionStub.exe")
-            require(len(rows) == 1 and expected == {key: rows[0][key] for key in ("bytes", "sha256")}
+            require(expected == source
                     and expected["sha256"] == self.packed["readback"]["generated_stub_sha256"], "ROOT_STUB_SOURCE_DRIFT")
         elif path == self.system / "cmd.exe":
             require(parent.suffix.casefold() == ".tmp", "INSTALLER_COMMAND_PARENT")

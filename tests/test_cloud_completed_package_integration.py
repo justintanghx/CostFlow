@@ -83,7 +83,7 @@ def combined(chain, tmp_path, monkeypatch):
         "owner_run_id": int(f["stage_run"]), "artifact_id": 904,
         "artifact_sha256": hashlib.sha256(f["package_bytes"]).hexdigest()}
     state = SimpleNamespace(f=f, root=root, request=request, source=source, events=[], outer_stores=[], errors=[],
-                            verification_deadlines=[], change=None)
+                            verification_deadlines=[], child_proofs=[], change=None)
     for name, value in {"GITHUB_ACTIONS": "true", "RUNNER_OS": "Windows",
                         "RUNNER_ENVIRONMENT": "github-hosted", "GITHUB_RUN_ATTEMPT": "1"}.items():
         monkeypatch.setenv(name, value)
@@ -129,6 +129,9 @@ def combined(chain, tmp_path, monkeypatch):
         assert json.loads((root / "reports/outer-installation.json").read_bytes())["passed"] is False
         stores = machine.FakeStores()
         stores.deadline = deadline
+        stores.policy, stores.packed, stores.root = policy, packed, root
+        stores.outer = packed["completed_package"]["full_setup_path"]
+        stores.system = root / "inert-windows/System32"
         state.outer_stores.append(stores)
         state.events.append("outer-baseline")
         return stores
@@ -140,7 +143,20 @@ def combined(chain, tmp_path, monkeypatch):
         assert controls == source and output == root and recovery is True
         assert packed["completed_package"]["deadline"] == started + 1170
         assert packed["pack_calls"] == 1 and packed["patch_calls"] == 0
-        for _ in range(2):
+        with zipfile.ZipFile(packed["completed_package"]["packages_dir"] / f"CostFlow-{context['version']}-full.nupkg") as archive:
+            stub_bytes = archive.read("lib/app/CostFlow_ExecutionStub.exe")
+        template = root / "candidate-template/CostFlow_ExecutionStub.exe"
+        template.parent.mkdir()
+        template.write_bytes(stub_bytes)
+        assert not any(row["path"] == template.name for row in packed["readback"]["fixture_files"])
+        for role in ("first", "ordinary"):
+            install = root / role
+            install.mkdir()
+            root_stub = install / "CostFlow.exe"
+            root_stub.write_bytes(stub_bytes)
+            # Actual source-defined child proof, using the real producer
+            # readback. No process, installer or certificate API executes.
+            state.child_proofs.append(outer_trust.child_proof(root_stub, [str(root_stub)], outer_trust.outer, install))
             outer_trust.before_install()
             outer_trust.introduce()
             outer_trust.after_install()
@@ -201,7 +217,8 @@ def combined(chain, tmp_path, monkeypatch):
 def test_actual_combined_intake_to_qa_never_repacks_and_closes_qa_trust_before_outer_baseline(combined, preexisting):
     combined.change = "preexisting" if preexisting else None
     result = combined.run()
-    assert result["passed"] is True, combined.errors
+    assert result["passed"] is True, (combined.errors,
+        json.loads((combined.root / "reports/outer-installation.json").read_bytes()))
     assert result["qa_pack_calls"] == 0 and result["producer_pack_calls"] == 1
     assert result["outer_terminal_received"] is True and result["installer_completed_count"] == 2
     assert combined.events.index("qa-trust-open") < combined.events.index("original-13-receipts-read") < combined.events.index("outer-baseline")
@@ -211,6 +228,7 @@ def test_actual_combined_intake_to_qa_never_repacks_and_closes_qa_trust_before_o
     assert combined.outer_stores[0].closed and result["trust_cleanup"]["confirmed"] is True
     assert result["summary"]["bytes"] <= 65536 and result["retention_days_required"] == 1
     assert result["release_qualified"] is result["complete_installer_chain_qualified"] is False
+    assert combined.child_proofs == [combined.outer_stores[0].packed["completed_package"]["signed_stub_identity"]] * 2
 
 
 @pytest.mark.parametrize("change", ["qa_delete", "qa_close", "verifier_cleanup", "work_expired", "trust_readback_drift", "stub_drift",
@@ -263,3 +281,39 @@ def test_actual_combined_cancellation_after_intake_preserves_termination_and_clo
     assert receipt["full_setup_installer_executed"] is False and combined.outer_stores == []
     assert combined.f["qa_stores"][0].cleanup_result["confirmed"] is True
     assert not (combined.root / "completed-package").exists()
+
+
+@pytest.mark.parametrize("role", ["first", "ordinary"])
+@pytest.mark.parametrize("change", [None, "candidate", "installed", "retained", "arguments", "unowned_root"])
+def test_actual_child_proof_with_real_producer_readback_has_no_fixture_stub_fallback(combined, role, change):
+    assert combined.run()["passed"] is True
+    stores = combined.outer_stores[0]
+    packed = stores.packed
+    assert not any(row["path"] == "CostFlow_ExecutionStub.exe" for row in packed["readback"]["fixture_files"])
+    install = combined.root / role
+    path = install / "CostFlow.exe"
+    argv = [str(path)]
+    expected = packed["completed_package"]["signed_stub_identity"]
+    if change == "candidate":
+        (combined.root / "candidate-template/CostFlow_ExecutionStub.exe").write_bytes(b"inert substituted source")
+        path.write_bytes(b"inert substituted source")
+    elif change == "installed":
+        path.write_bytes(b"inert substituted installed stub")
+    elif change == "retained":
+        packed["completed_package"]["signed_stub"].write_bytes(b"inert retained evidence drift")
+    elif change == "arguments":
+        argv.append("unapproved")
+    elif change == "unowned_root":
+        install = combined.root / "unowned"
+        install.mkdir()
+        path = install / "CostFlow.exe"
+        path.write_bytes((combined.root / "candidate-template/CostFlow_ExecutionStub.exe").read_bytes())
+        argv = [str(path)]
+    if change is None:
+        assert stores.child_proof(path, argv, stores.outer, install) == expected
+    else:
+        code = {"candidate": "ROOT_STUB_SOURCE_DRIFT", "installed": "CHILD_IMAGE_DRIFT",
+                "retained": "Completed package metadata changed", "arguments": "ROOT_STUB_SCOPE",
+                "unowned_root": "ROOT_STUB_SCOPE"}[change]
+        with pytest.raises(RuntimeError, match=code):
+            stores.child_proof(path, argv, stores.outer, install)
