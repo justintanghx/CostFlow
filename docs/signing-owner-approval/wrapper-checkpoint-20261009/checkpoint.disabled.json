@@ -6,27 +6,67 @@
   "promotion_allowed": false,
   "source": {},
   "version": "",
-  "parent_handoff": {"path": "", "bytes": 0, "sha256": ""},
+  "parent_handoff": {
+    "path": "",
+    "bytes": 0,
+    "sha256": ""
+  },
   "code": {
-    "scripts/cloud_wrapper_checkpoint.py": "",
-    "scripts/Verify-CostFlowWrapperSignature.ps1": ""
+    "scripts/cloud_wrapper_checkpoint.py": "03221099cd1716a04b98d4275f9a1975344657aaaf5399aebfd653e5e98fcddc",
+    "scripts/Verify-CostFlowWrapperSignature.ps1": "130fd911c23d687b790b373cb341b8443c42c937ee6c97ff1b7ca489e8f9abdd"
   },
   "verification_tools": {
-    "pwsh": {"path": "", "bytes": 0, "sha256": ""},
-    "signtool": {"path": "", "bytes": 0, "sha256": ""}
+    "pwsh": {
+      "path": "",
+      "bytes": 0,
+      "sha256": ""
+    },
+    "signtool": {
+      "path": "",
+      "bytes": 0,
+      "sha256": ""
+    }
   },
   "stages": {
     "stub": {
-      "unsigned": {"bytes": 0, "sha256": ""},
-      "signed": {"path": "", "bytes": 0, "sha256": ""},
-      "result": {"path": "", "bytes": 0, "sha256": ""},
-      "dependency": {"bytes": 0, "sha256": ""}
+      "unsigned": {
+        "bytes": 0,
+        "sha256": ""
+      },
+      "signed": {
+        "path": "",
+        "bytes": 0,
+        "sha256": ""
+      },
+      "result": {
+        "path": "",
+        "bytes": 0,
+        "sha256": ""
+      },
+      "dependency": {
+        "bytes": 0,
+        "sha256": ""
+      }
     },
     "setup": {
-      "unsigned": {"bytes": 0, "sha256": ""},
-      "signed": {"path": "", "bytes": 0, "sha256": ""},
-      "result": {"path": "", "bytes": 0, "sha256": ""},
-      "dependency": {"bytes": 0, "sha256": ""}
+      "unsigned": {
+        "bytes": 0,
+        "sha256": ""
+      },
+      "signed": {
+        "path": "",
+        "bytes": 0,
+        "sha256": ""
+      },
+      "result": {
+        "path": "",
+        "bytes": 0,
+        "sha256": ""
+      },
+      "dependency": {
+        "bytes": 0,
+        "sha256": ""
+      }
     }
   }
 }

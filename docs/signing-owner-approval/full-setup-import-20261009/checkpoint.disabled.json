@@ -7,21 +7,68 @@
   "promotion_allowed": false,
   "source": {},
   "version": "",
-  "inner_checkpoint": {"path": "", "bytes": 0, "sha256": ""},
-  "code": {},
+  "inner_checkpoint": {
+    "path": "",
+    "bytes": 0,
+    "sha256": ""
+  },
+  "code": {
+    "scripts/cloud_full_setup.py": "bc6672f636c5f46d3f8b08c3316afd2b0d30cbf9493884e3892e2f0929a1a202",
+    "scripts/build_full_setup.py": "16b8fd7f2f8198b2bf34aa86ead43ef659fe8f4118257272918385739148fe35",
+    "scripts/read_inno_payload.py": "755a801cee5554b099bfbbcb408a9ada4b0f87ebb0e979c1b6c673d140047649",
+    "scripts/release_signing_preflight.py": "c6962fa13d16cf3a159925cec13a27232269e3815360423476797bc6d4f6afce",
+    "scripts/cloud_velopack_fixture.py": "92715d2a7e69ce080212c72b1767ae060744bf91998d8cc266a842701462ce8e",
+    "scripts/cloud_wrapper_checkpoint.py": "03221099cd1716a04b98d4275f9a1975344657aaaf5399aebfd653e5e98fcddc",
+    "scripts/Verify-CostFlowWrapperSignature.ps1": "130fd911c23d687b790b373cb341b8443c42c937ee6c97ff1b7ca489e8f9abdd",
+    "scripts/cloud_inno_compiler_lock.json": "c44e4bc9d2993bba84b68fede783b7f6e0a772df9a1811445b6af0f776e9776e",
+    "scripts/cloud_inno_extract_windows_lock.json": "5e5ce0cad603feade8b7a3d2eecd0a1fad0c39c24c6be99d66395932cd04f7b5",
+    "installer/CostFlow-Full-Setup.iss": "65dafa2754538ed99d52e8038a7d7e73b68d857a1f345af4bfdd2df27875d55a",
+    "velopack_poc/InstallCert.ps1": "162af7974c774d68a3ba84f9e97ddd9a06bdbcadd5c643d075d6a942a5070ae9"
+  },
   "inputs": {
-    "ca": {"path": "", "bytes": 0, "sha256": ""},
-    "install_script": {"path": "", "bytes": 0, "sha256": ""},
-    "installer": {"path": "", "bytes": 0, "sha256": ""}
+    "ca": {
+      "path": "",
+      "bytes": 0,
+      "sha256": ""
+    },
+    "install_script": {
+      "path": "",
+      "bytes": 0,
+      "sha256": ""
+    },
+    "installer": {
+      "path": "",
+      "bytes": 0,
+      "sha256": ""
+    }
   },
   "compiler_root": "",
-  "extractor": {"path": "", "bytes": 0, "sha256": ""},
+  "extractor": {
+    "path": "",
+    "bytes": 0,
+    "sha256": ""
+  },
   "verification_tools": {
-    "pwsh": {"path": "", "bytes": 0, "sha256": ""},
-    "signtool": {"path": "", "bytes": 0, "sha256": ""}
+    "pwsh": {
+      "path": "",
+      "bytes": 0,
+      "sha256": ""
+    },
+    "signtool": {
+      "path": "",
+      "bytes": 0,
+      "sha256": ""
+    }
   },
   "target": {
-    "unsigned": {"bytes": 0, "sha256": ""},
-    "signed": {"path": "", "bytes": 0, "sha256": ""}
+    "unsigned": {
+      "bytes": 0,
+      "sha256": ""
+    },
+    "signed": {
+      "path": "",
+      "bytes": 0,
+      "sha256": ""
+    }
   }
 }

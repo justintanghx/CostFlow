@@ -56,7 +56,7 @@ def assembled(prepared, tmp_path, monkeypatch):
     for name in ("ISCC.exe", "ISCmplr.dll", "ISPP.dll", "Default.isl"):
         put(compiler / name, b"inert fixture compiler distribution " + name.encode())
     compiler_lock = json.loads((control / full.COMPILER_LOCK).read_text())
-    compiler_lock.update(ready=True, members=gate.inventory_rows(compiler), pending=[])
+    compiler_lock.update(ready=True, enabled=True, members=gate.inventory_rows(compiler), pending=[])
     document(control / full.COMPILER_LOCK, compiler_lock)
     extractor = tmp_path / "extractor/innoextract.exe"
     put(extractor, b"inert fixture extractor, never executed")
@@ -281,7 +281,8 @@ def test_public_pack_receipt_cannot_restore_protected_controller(assembled):
     assert not assembled["output"].exists()
 
 
-@pytest.mark.parametrize("change", ["unfinished", "inner_setup", "committed_disabled", "compiler_pending", "extractor_pending"])
+@pytest.mark.parametrize("change", ["unfinished", "inner_setup", "committed_disabled", "compiler_pending", "extractor_pending",
+    "compiler_disabled", "extractor_disabled"])
 def test_order_and_actual_disabled_contract_block_before_any_tool(assembled, change):
     plan = copy.deepcopy(assembled["plan"])
     if change == "unfinished":
@@ -293,10 +294,10 @@ def test_order_and_actual_disabled_contract_block_before_any_tool(assembled, cha
         document(assembled["path"], json.loads((root /
             "docs/signing-owner-approval/full-setup-import-20261009/checkpoint.disabled.json").read_text()))
     else:
-        name = full.COMPILER_LOCK if change == "compiler_pending" else full.EXTRACTOR_LOCK
+        name = full.COMPILER_LOCK if change.startswith("compiler_") else full.EXTRACTOR_LOCK
         lock_path = full.ROOT / name
         lock = json.loads(lock_path.read_text())
-        lock["ready"] = False
+        lock["enabled" if change.endswith("disabled") else "ready"] = False
         document(lock_path, lock)
         plan["code"][name] = gate._sha256(lock_path)
         document(assembled["path"], plan)
@@ -335,10 +336,36 @@ def test_committed_tool_locks_cannot_be_replaced_with_guessed_versions():
     root = Path(__file__).resolve().parents[1]
     compiler = json.loads((root / full.COMPILER_LOCK).read_text())
     extractor = json.loads((root / full.EXTRACTOR_LOCK).read_text())
-    assert compiler["ready"] is False and compiler["members"] is None
+    assert compiler["ready"] is compiler["enabled"] is compiler["installer_execution_allowed"] is compiler["signing_allowed"] is False
     assert compiler["source"]["sha256"] == "a360db165cfb1d42d195b020700181e7eaf5db45c1249a24edb51c3c33e9d659"
+    members = full.inno.known_inventory(compiler["members"])
+    assert len(members) == 93 and sum(row["bytes"] for row in members.values()) == 15548807
+    assert {"ISCC.exe", "ISCmplr.dll", "ISPP.dll", "Default.isl"} <= set(members)
+    assert hashlib.sha256(json.dumps(compiler["members"], sort_keys=True,
+                                    separators=(",", ":")).encode()).hexdigest() == (
+        "b33b80a18702a3984efbc4946c5f270e4015f411b0943507268b8043b8d7e6e3")
+    evidence = json.loads((root / compiler["provenance"]["evidence"]).read_text())
+    assert evidence["compiler_members"] == compiler["members"]
     assert extractor["ready"] is extractor["windows_qualified"] is False
-    assert extractor["binary"] is None and extractor["qualified_setup_data_versions"] == []
+    assert extractor["enabled"] is extractor["signing_allowed"] is extractor["installer_execution_allowed"] is False
+    assert extractor["binary"] == {"bytes": 2241051,
+        "sha256": "666bbba852b5428e1d2dc502c48cc9df96cade556271dca349f3fcc6115985d3"}
+    assert extractor["qualified_setup_data_versions"] == ["6.4.0.1 (unicode)"]
+    members = full.inno.known_inventory(extractor["members"])
+    assert members["innoextract.exe"] == extractor["binary"]
+    assert len(members) == 11 and sum(row["bytes"] for row in members.values()) == 2420918
+    assert hashlib.sha256(json.dumps(extractor["members"], sort_keys=True,
+                                    separators=(",", ":")).encode()).hexdigest() == (
+        "bd250d76e7a30fb38197700264b51f7d01d92277645cca25cb7f8d3eb0b3a7fb")
+    for lock in (compiler, extractor):
+        provenance = lock["provenance"]
+        assert provenance["consumer_qualified"] is provenance["production_admission_allowed"] is False
+        native = provenance["native_tool_diagnostic"]
+        assert native["run_id"] == 38000991945 and native["fixed_tools_qualified"] is True
+        assert native["source_commit"] == "4f4aec62417c92d3ef4c4030d32f13b666b32e11"
+    with pytest.raises(gate.PreparationError, match="COMPILER_PIN_PENDING") as rejected:
+        full.tools({})
+    assert rejected.value.code == "FULL_SETUP_COMPILER_PIN_PENDING"
 
 
 @pytest.mark.parametrize("change", ["disabled", "missing_sha", "missing_wrapper"])
@@ -378,7 +405,10 @@ def test_public_pack_api_completes_two_phases_without_predicting_future_seal(ass
         "bytes": len(raw_tool), "sha256": hashlib.sha256(raw_tool).hexdigest()}
     lock["package"] = {"sha256": hashlib.sha256(raw_archive).hexdigest()}
     document(lock_path, lock)
-    monkeypatch.setattr(packer, "download_tool", lambda path, _: path.write_bytes(raw_archive))
+    def download_tool(path, _lock, *, deadline):
+        assert deadline == work_deadline
+        path.write_bytes(raw_archive)
+    monkeypatch.setattr(packer, "download_tool", download_tool)
 
     def extract(_archive, destination, _lock):
         put(destination / "vendor/update.exe", prepared["files"]["lib/app/Squirrel.exe"])
@@ -428,10 +458,11 @@ def test_public_pack_api_completes_two_phases_without_predicting_future_seal(ass
     monkeypatch.setattr(packer, "extract_locked_tool", extract)
     monkeypatch.setattr(packer, "command", pack_command)
     output = tmp_path / "public-two-phase-entry"
+    work_deadline = time.monotonic() + 120
 
     def invoke():
         return packer.pack_verified_payload(prepared["payload"], assembled["plan"]["version"], output,
-            gate.inventory_rows(prepared["payload"]), wrapper_checkpoint=prepared["plan_path"],
+            gate.inventory_rows(prepared["payload"]), deadline=work_deadline, wrapper_checkpoint=prepared["plan_path"],
             wrapper_checkpoint_sha256=gate._sha256(prepared["plan_path"]),
             full_setup_checkpoint=assembled["path"], full_setup_checkpoint_sha256=policy_sha,
             full_setup_completion=select_completion)
@@ -453,6 +484,7 @@ def test_public_pack_api_completes_two_phases_without_predicting_future_seal(ass
         assert reply["full_setup_import"]["invocation"] == selected_seals[0]["invocation"]
         assert reply["full_setup_import"]["readback"]["nested"]["pack_readback"] == selected_seals[0]
         assert all(reply["full_setup_import"][key] is False for key in full.FLAGS)
+        assert wrapper.invocation(prepared["context"]).deadline == work_deadline
     assert gate._sha256(assembled["path"]) == policy_sha
     assert len(pack_calls) == len(selected_seals) == 1
 

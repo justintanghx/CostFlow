@@ -769,7 +769,7 @@ def pack_verified_payload(payload: Path, version: str, output: Path,
     if wrapper_checkpoint is not None:
         from scripts import cloud_wrapper_checkpoint as checkpoint
         wrapper = checkpoint.prepare(wrapper_checkpoint, wrapper_checkpoint_sha256,
-                                     payload, version, before, output)
+                                     payload, version, before, output, deadline=deadline)
     if full_setup_checkpoint is not None:
         from scripts import cloud_full_setup as full_setup
         full_setup.load_policy(full_setup_checkpoint, full_setup_checkpoint_sha256, wrapper)

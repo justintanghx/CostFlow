@@ -1,0 +1,47 @@
+{
+  "schema": "costflow.disabled_windows_chain_readiness.v1",
+  "base": {
+    "commit": "e1753a97b95ced195fe2ccb958d3cdc44ae0fe9d",
+    "tree": "8ecb5d37db7643e8ae795536a4a84cde1944d805"
+  },
+  "selective_tool_lock_integration": {
+    "commit": "126f515be15961131b1a76b154ef927291012eba",
+    "tree": "bdc6024c199544ca8df6a9571f06c848e219020f",
+    "compiler_members": 93,
+    "extractor_members": 11,
+    "scope": "exact reviewed lock and consumer gates; no native rerun"
+  },
+  "source_hashes": {
+    "scripts/cloud_unsigned_product.py": "5358aecf52cb72f22e79775ae0c10b002cf0c26140e67a5571a8c1cc3566b054",
+    "scripts/cloud_windows_acceptance.py": "e6b875408b416a69c2cdbbb4d5023024458cb761fb149b6a9983e34673253c4b",
+    "scripts/cloud_velopack_fixture.py": "92715d2a7e69ce080212c72b1767ae060744bf91998d8cc266a842701462ce8e",
+    "scripts/cloud_wrapper_checkpoint.py": "03221099cd1716a04b98d4275f9a1975344657aaaf5399aebfd653e5e98fcddc",
+    "scripts/cloud_full_setup.py": "bc6672f636c5f46d3f8b08c3316afd2b0d30cbf9493884e3892e2f0929a1a202",
+    "scripts/cloud_inno_compiler_lock.json": "c44e4bc9d2993bba84b68fede783b7f6e0a772df9a1811445b6af0f776e9776e",
+    "scripts/cloud_inno_extract_windows_lock.json": "5e5ce0cad603feade8b7a3d2eecd0a1fad0c39c24c6be99d66395932cd04f7b5",
+    "docs/signing-owner-approval/wrapper-checkpoint-20261009/checkpoint.disabled.json": "0c26a4318231fcbf431dd5a48dd269d20c32f96ca48945810d2b05ec9ed3d44f",
+    "docs/signing-owner-approval/full-setup-import-20261009/checkpoint.disabled.json": "b52df5e2f57c93e3f96be99b04e60134d37fa8755d63c49591fdfb3ae1fcbe18"
+  },
+  "ci_sha256": "b1a8ce43ebf6f1b482089e58fa2fbf39aefea49a66b33b9092a4af217e38bbf0",
+  "producer_workflow_changed": false,
+  "producer_installation_commit": "",
+  "retained_diagnostic_signing_intake_eligible": false,
+  "execution_enabled": false,
+  "signing_allowed": false,
+  "installer_execution_allowed": false,
+  "trust_store_changed": false,
+  "complete_installer_chain_qualified": false,
+  "product_acceptance_qualified": false,
+  "release_qualified": false,
+  "production_changed": false,
+  "pending": [
+    "legitimate immutable producer and signer installation/source admission",
+    "latest authenticated same-source six-job CI",
+    "current owner signing and cleanup authority/results",
+    "13 authenticated current signing receipts and unexpired artifact",
+    "live owner wrapper and FullSetup completion",
+    "actual native compiler/extractor/signature qualification against final control hashes",
+    "bounded native inner installation/shipping upgrade with original 2.4.6",
+    "separate outer installer certificate lifecycle/UAC/recovery acceptance"
+  ]
+}

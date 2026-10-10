@@ -556,14 +556,45 @@ def payload_pack_manifest(context: dict, packed: dict, controller_source: dict) 
     if (packed["generated_setup_signing_qualified"] is not False
             or packed["readback"]["generated_stub_signing_qualified"] is not False
             or stub["sha256"] != packed["readback"]["generated_stub_sha256"]):
-        raise RuntimeError("Pack-generated wrappers must remain unsigned and hash-bound")
+        raise RuntimeError("Pack-generated wrapper identities or qualification differ")
+    imports = {}
+    wrapper = packed.get("wrapper_import")
+    outer = packed.get("full_setup_import")
+    if wrapper is not None:
+        if (wrapper.get("schema") != "costflow.wrapper_pack_readback.v1"
+                or wrapper.get("signature_import_verified") is not True
+                or wrapper.get("release_qualified") is not False
+                or wrapper.get("promotion_allowed") is not False
+                or any(wrapper.get(key) != {field: rows[name][field] for field in ("bytes", "sha256")}
+                       for key, name in (("setup", "CostFlow-win-Setup.exe"),
+                                         ("full", f"CostFlow-{context['version']}-full.nupkg"),
+                                         ("feed", "releases.win.json")))):
+            raise RuntimeError("Live signed wrapper readback differs from pack")
+        imports["wrapper"] = {key: wrapper[key] for key in
+                              ("invocation", "plan_sha256", "stub_event_sha256", "setup_event_sha256")}
+    if outer is not None:
+        if (wrapper is None or outer.get("schema") != "costflow.full_setup_readback.v1"
+                or outer.get("succeeded") is not True or outer.get("temporary_cleanup_complete") is not True
+                or outer.get("full_setup_signature_import_verified") is not True
+                or outer.get("invocation") != wrapper["invocation"]
+                or outer.get("source") != context["binding"]["source"]
+                or outer.get("version") != context["version"]
+                or outer.get("readback", {}).get("nested", {}).get("pack_readback") != wrapper
+                or any(outer.get(key) is not False for key in
+                       ("installer_executed", "trust_store_changed", "release_qualified", "promotion_allowed"))):
+            raise RuntimeError("Live FullSetup readback or cleanup differs from signed inner pack")
+        imports["full_setup"] = {key: outer[key] for key in
+                                 ("invocation", "plan_sha256", "completion_sha256", "signed")}
     return {"schema": "costflow.windows_payload_pack_manifest.v1", "controller_source": controller_source,
             "application_source": context["binding"]["source"], "bindings": context["bindings"],
             "version": context["version"], "assets": {
                 "setup": rows["CostFlow-win-Setup.exe"],
                 "full": rows[f"CostFlow-{context['version']}-full.nupkg"],
                 "feed": rows["releases.win.json"], "stub": stub},
-            "wrapper_signed": False, "generated_setup_signing_qualified": False,
+            "wrapper_signed": wrapper is not None, "signature_imports": imports,
+            "full_setup_signature_import_verified": outer is not None,
+            "full_setup_installer_executed": False, "complete_installer_chain_qualified": False,
+            "generated_setup_signing_qualified": False,
             "generated_stub_signing_qualified": False, "release_qualified": False,
             "native_trust_qualified": False, "consumer_qualified": False}
 
@@ -1408,6 +1439,7 @@ def functional_native_flow(context: dict, packed: dict, root: Path, source: dict
         raise RuntimeError("Verified pack output changed before native flow")
     package_rows = {row["path"]: row for row in packed["packages"]}
     full_proof, setup_proof = package_rows[full.name], package_rows[setup.name]
+    signed_wrapper = packed.get("wrapper_import", {}).get("signature_import_verified") is True
     templates = {}
     for key, package in (("baseline", context["baseline"]["full"]), ("candidate", full)):
         budget()
@@ -1424,11 +1456,15 @@ def functional_native_flow(context: dict, packed: dict, root: Path, source: dict
             (context["baseline"]["setup"], {"bytes": 184105920, "sha256": "dce2316f36870ea002a5e7bd7c7b375ca763c6c2d08f88c91df766a58f58a001"}, SIGNER, False),
             (root / "baseline-template/CostFlow.exe", baseline_image, SIGNER, False),
             (root / "baseline-template/Squirrel.exe", baseline_updater, SIGNER, False),
-            (setup, setup_proof, None, True),
+            (setup, setup_proof, SIGNER if signed_wrapper else None, not signed_wrapper),
             *((root / "candidate-template" / name,
-               next(row for row in templates["candidate"] if row["path"] == name), None, True)
+               next(row for row in templates["candidate"] if row["path"] == name),
+               SIGNER if signed_wrapper and name == "CostFlow_ExecutionStub.exe" else None,
+               not (signed_wrapper and name == "CostFlow_ExecutionStub.exe"))
               for name in ("CostFlow_ExecutionStub.exe", "Squirrel.exe"))):
-        observe_functional_pe(path, proof, signer, unsigned_generated=generated, readings=readings, timeout=lambda: budget(60))
+        observe_functional_pe(path, proof, signer, unsigned_generated=generated, readings=readings,
+                              bind_owner_certificate=signed_wrapper and path in
+                              (setup, root / "candidate-template/CostFlow_ExecutionStub.exe"), timeout=lambda: budget(60))
 
     data = Path(os.environ["APPDATA"]) / "CostFlow"
     if data.exists() or any((p.info["name"] or "").casefold() == "costflow.exe"
@@ -1935,9 +1971,53 @@ def functional_native_flow(context: dict, packed: dict, root: Path, source: dict
         diagnostic["owned_cleanup_completed"] = diagnostic["cleanup_failures"] == 0 and not watcher_failure
 
 
+def payload_checkpoint_options(current_input, binding, scope, wrapper_path, wrapper_sha256,
+                               full_path, full_sha256, completion_path, completion_sha256):
+    """Forward explicit owner inputs; never create or authenticate signing receipts."""
+    pairs = ((wrapper_path, wrapper_sha256), (full_path, full_sha256), (completion_path, completion_sha256))
+    if current_input is None:
+        if any(value is not None for pair in pairs for value in pair):
+            raise RuntimeError("Signed checkpoints require the independently bound current-source route")
+        return {}
+    live_selector = callable(completion_path)
+    if (scope != "full" or any(path is None or re.fullmatch(r"[0-9a-f]{64}", sha or "") is None
+                              for path, sha in pairs[:2])
+            or (completion_sha256 is not None if live_selector else
+                completion_path is None or re.fullmatch(r"[0-9a-f]{64}", completion_sha256 or "") is None)):
+        raise RuntimeError("Current-source full QA requires exact wrapper, FullSetup and completion inputs")
+    paths = [Path(pair[0]) for pair in (pairs[:2] if live_selector else pairs)]
+    if any(not path.is_absolute() or ".." in path.parts
+           or any(part.is_symlink() or part.is_junction() for part in (path, *path.parents)) for path in paths):
+        raise RuntimeError("Literal checkpoint paths required")
+    from scripts import release_signing_preflight as gate
+
+    for path, sha in pairs[:2]:
+        plan = gate._json(Path(path), sha)
+        if plan.get("source") != binding["source"]:
+            raise RuntimeError("Checkpoint application source substituted")
+
+    def select_completion(sealed):
+        # The owner must supply this bound input after the actual pack. A prior
+        # invocation's completion cannot be reconstructed into a live receipt.
+        path = paths[2]
+        if not path.is_file() or path.stat().st_size > 65536:
+            raise RuntimeError("Bounded live FullSetup completion unavailable")
+        completion = gate._json(path, completion_sha256)
+        if completion.get("policy_sha256") != full_sha256 or completion.get("pack") != sealed:
+            raise RuntimeError("FullSetup completion belongs to a different live pack")
+        return {"path": str(path), "bytes": path.stat().st_size, "sha256": completion_sha256}
+
+    return {"wrapper_checkpoint": paths[0], "wrapper_checkpoint_sha256": wrapper_sha256,
+            "full_setup_checkpoint": paths[1], "full_setup_checkpoint_sha256": full_sha256,
+            "full_setup_completion": completion_path if live_selector else select_completion}
+
+
 def run_payload_functional(binding: dict, archive: Path, baseline_setup: Path, baseline_full: Path,
                            output: str, source: dict, confirmation: str, batch_started_utc: str, *, scope="full",
-                           current_input: dict | None = None) -> dict:
+                           current_input: dict | None = None,
+                           wrapper_checkpoint: Path | None = None, wrapper_checkpoint_sha256: str | None = None,
+                           full_setup_checkpoint: Path | None = None, full_setup_checkpoint_sha256: str | None = None,
+                           full_setup_completion=None, full_setup_completion_sha256: str | None = None) -> dict:
     """One explicit fresh Signing QA job; binaries stay on its ephemeral runner."""
     if (scope not in {"full", "shipping-observation"} or confirmation != PAYLOAD_QA_CONFIRM or sys.platform != "win32"
             or os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("RUNNER_OS") != "Windows"
@@ -1952,6 +2032,9 @@ def run_payload_functional(binding: dict, archive: Path, baseline_setup: Path, b
         if current_input["input"]["controller_source"] != source:
             raise RuntimeError("Current-source controller substituted")
         acquisition.payload_qa_host(source, os.environ)
+    pack_options = payload_checkpoint_options(current_input, binding, scope,
+        wrapper_checkpoint, wrapper_checkpoint_sha256, full_setup_checkpoint, full_setup_checkpoint_sha256,
+        full_setup_completion, full_setup_completion_sha256)
     beginning = datetime.fromisoformat(batch_started_utc.replace("Z", "+00:00"))
     if beginning.tzinfo is None:
         raise RuntimeError("Job beginning UTC required")
@@ -1991,11 +2074,18 @@ def run_payload_functional(binding: dict, archive: Path, baseline_setup: Path, b
         from scripts import cloud_velopack_fixture as packer
 
         packed = packer.pack_verified_payload(context["payload"], context["version"], root / "pack", context["inventory"],
-                                              deadline=started + 1170)
+                                              deadline=started + 1170, **pack_options)
         if current_input is not None:
             # Only bounded package metadata leaves the runner, never binary bytes.
+            manifest = payload_pack_manifest(context, packed, source)
+            if (manifest["wrapper_signed"] is not True or manifest["full_setup_signature_import_verified"] is not True
+                    or manifest["signature_imports"]["wrapper"]["plan_sha256"] != wrapper_checkpoint_sha256
+                    or manifest["signature_imports"]["full_setup"]["plan_sha256"] != full_setup_checkpoint_sha256
+                    or full_setup_completion_sha256 is not None and
+                    manifest["signature_imports"]["full_setup"]["completion_sha256"] != full_setup_completion_sha256):
+                raise RuntimeError("Required signed checkpoint readback unavailable")
             with (report_directory / "package-manifest.json").open("x") as output_file:
-                output_file.write(json.dumps(payload_pack_manifest(context, packed, source),
+                output_file.write(json.dumps(manifest,
                                             sort_keys=True, allow_nan=False) + "\n")
         stages[active] = "passed"
         active = "baseline_for_shipping" if scope == "shipping-observation" else "candidate_first_install"
@@ -2018,7 +2108,8 @@ def run_payload_functional(binding: dict, archive: Path, baseline_setup: Path, b
         updater_observations=updater_observations, scope=scope, diagnostic=diagnostic, functional_passed=passed)
     return {"passed": passed, "scope": scope, "summary": summary, "stages": stages, "release_qualified": False,
             "formal_trust_acceptance_qualified": False, "native_trust_qualified": False,
-            "consumer_qualified": False, "binary_upload": False, "retention_days_required": 1}
+            "consumer_qualified": False, "complete_installer_chain_qualified": False,
+            "full_setup_installer_executed": False, "binary_upload": False, "retention_days_required": 1}
 
 
 def execute(context: dict, output: str, confirmation: str) -> dict:
@@ -2369,6 +2460,12 @@ def main() -> int:
     parser.add_argument("--expected-application-tree")
     parser.add_argument("--expected-application-version")
     parser.add_argument("--batch-started-utc")
+    parser.add_argument("--wrapper-checkpoint", type=Path)
+    parser.add_argument("--wrapper-checkpoint-sha256")
+    parser.add_argument("--full-setup-checkpoint", type=Path)
+    parser.add_argument("--full-setup-checkpoint-sha256")
+    parser.add_argument("--full-setup-completion", type=Path)
+    parser.add_argument("--full-setup-completion-sha256")
     parser.add_argument("--payload-scope", choices=("full", "shipping-observation"), default="full")
     parser.add_argument("--check-observed-summary", type=Path)
     parser.add_argument("--check-safe-summary", type=Path)
@@ -2405,11 +2502,21 @@ def main() -> int:
             print(json.dumps(check_shipping_observed_summary(args.check_observed_summary, args.summary_sha256,
                 {"commit": args.source_commit, "tree": args.source_tree}, args.diagnostic_exit_code)))
             return 0
+        if any(value is not None for value in (args.wrapper_checkpoint, args.wrapper_checkpoint_sha256,
+                args.full_setup_checkpoint, args.full_setup_checkpoint_sha256,
+                args.full_setup_completion, args.full_setup_completion_sha256)):
+            payload_checkpoint_options(current_input, binding, args.payload_scope,
+                args.wrapper_checkpoint, args.wrapper_checkpoint_sha256,
+                args.full_setup_checkpoint, args.full_setup_checkpoint_sha256,
+                args.full_setup_completion, args.full_setup_completion_sha256)
         if not args.apply:
             print(json.dumps({"prepared": True, "executed": False, "execution_ready": False,
                               "network_executed": False, "owner_binding_sha256": args.freeze_sha256,
                               "product_source": binding["source"], "signed_target_count": 1,
                               "receipt_count": 13, "scope": args.payload_scope,
+                              "current_source_requires_signed_checkpoints": current_input is not None,
+                              "complete_installer_chain_qualified": False,
+                              "full_setup_installer_executed": False,
                               "native_trust": "unverified", "wrapper_signed": False,
                               "release_qualified": False, "native_trust_qualified": False,
                               "consumer_qualified": False}))
@@ -2419,11 +2526,18 @@ def main() -> int:
             raise RuntimeError("Exact downloaded inputs, controls source and original job clock required")
         result = run_payload_functional(binding, args.signed_archive, args.baseline_setup, args.baseline_full,
             args.output, {"commit": args.source_commit, "tree": args.source_tree}, args.confirm, args.batch_started_utc,
-            scope=args.payload_scope, current_input=current_input)
+            scope=args.payload_scope, current_input=current_input,
+            wrapper_checkpoint=args.wrapper_checkpoint, wrapper_checkpoint_sha256=args.wrapper_checkpoint_sha256,
+            full_setup_checkpoint=args.full_setup_checkpoint, full_setup_checkpoint_sha256=args.full_setup_checkpoint_sha256,
+            full_setup_completion=args.full_setup_completion, full_setup_completion_sha256=args.full_setup_completion_sha256)
         print(json.dumps(result))
         return 0 if result["passed"] else 1
     if args.payload_scope != "full":
         raise RuntimeError("Shipping observation scope requires payload-247")
+    if any(value is not None for value in (args.wrapper_checkpoint, args.wrapper_checkpoint_sha256,
+            args.full_setup_checkpoint, args.full_setup_checkpoint_sha256,
+            args.full_setup_completion, args.full_setup_completion_sha256)):
+        raise RuntimeError("Signed checkpoints require current-source mode")
     validator = validate_staged_freeze if args.profile == "staged-244-245" else validate_freeze
     context = validator(args.freeze, args.freeze_sha256)
     cloud_dev.check_source(**context["freeze"]["source"])

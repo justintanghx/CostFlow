@@ -471,10 +471,15 @@ def safe_command_path(path):
     return '"' + value + '"'
 
 
-def prepare(path, sha256, payload, version, inventory, output):
+def prepare(path, sha256, payload, version, inventory, output, *, deadline=None):
     plan = load_plan(path, sha256, payload, version, inventory)
     require(not output.exists(), "OUTPUT_EXISTS")
+    if deadline is not None:
+        require(type(deadline) in (int, float) and 0 < deadline - time.monotonic() <= 1200,
+                "DEADLINE")
     state = Invocation(output)
+    if deadline is not None:
+        state.deadline = min(state.deadline, deadline)
     return {
         "schema": SCHEMA,
         "plan": {"path": str(Path(path).absolute()), "sha256": sha256},

@@ -854,6 +854,89 @@ def read_diagnostic_artifact(archive_path, scratch, expected_source, expected_ru
             "outer_zip_crc_and_all_members_read": True, "inner": result, **FALSE_FLAGS}
 
 
+def prepare_retained_payload(outer, output, expected_source, expected_run, expected_sha):
+    """Prepare existing signer inventory data from retained bytes; grant no intake.
+
+    No build, pack, PE execution, signing, network or policy activation. The
+    original producer/archive stays immutable; its authenticated API provenance
+    and the signer's exact producer profile still require separate admission.
+    """
+    require(set(expected_source) == {"commit", "tree"}
+            and all(signing._hex(value, 40) for value in expected_source.values())
+            and isinstance(expected_run, str) and re.fullmatch(r"[1-9][0-9]*", expected_run)
+            and signing._hex(expected_sha), "PREPARED_ORIGIN")
+    outer = Path(outer)
+    before = file_identity(outer)
+    target = Path(output).absolute()
+    require(".." not in target.parts and not any(p.is_symlink() or p.is_junction()
+            for p in (target, *target.parents)), "PREPARED_OUTPUT_ALIAS")
+    output = cloud_dev.fresh_output(str(target))
+    report = {"schema": "costflow.retained_payload_preparation.v1", "passed": False,
+              "producer_source": expected_source, "producer_run_id": expected_run,
+              "original_artifact": before, "authenticated_api_provenance_verified": False,
+              "signer_intake_accepted": False, "execution_enabled": False, **FALSE_FLAGS}
+    try:
+        report["readback"] = read_diagnostic_artifact(outer, output / "readback",
+            expected_source, expected_run, expected_sha)
+        transport = output / "readback/unsigned-package.zip"
+        with zipfile.ZipFile(transport) as archive:
+            experiment = json.loads(archive.read("experiment.json"))
+            rows = experiment.get("payload")
+            declared = signing._declared_inventory(rows)
+            require("CostFlow.exe" in declared and "_internal/_baked_version.txt" in declared
+                    and all(name == "CostFlow.exe" or name.startswith("_internal/") for name in declared)
+                    and sum(row["bytes"] for row in rows) <= LIMITS["payload_bytes"], "PREPARED_PAYLOAD_SCOPE")
+            metadata = []
+            metadata_root = output / "metadata"
+            metadata_root.mkdir(mode=0o700)
+            for name in sorted(set(archive.namelist()) - {"CostFlow-win-Setup.exe"}):
+                with archive.open(name) as stream:
+                    metadata.append({"path": name, "bytes": archive.getinfo(name).file_size,
+                                     "sha256": hashlib.file_digest(stream, "sha256").hexdigest()})
+                destination = metadata_root.joinpath(*name.split("/"))
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                with archive.open(name) as incoming, destination.open("xb") as outgoing:
+                    shutil.copyfileobj(incoming, outgoing, 1024 * 1024)
+        full = output / "readback/inner" / ("CostFlow-" + VERSION + "-full.nupkg")
+        payload = output / "payload"
+        payload.mkdir(mode=0o700)
+        generated = {"Squirrel.exe", "CostFlow_ExecutionStub.exe", "sq.version"}
+        with zipfile.ZipFile(full) as archive:
+            require({name.removeprefix("lib/app/") for name in archive.namelist()
+                     if name.startswith("lib/app/")} == set(declared) | generated, "PREPARED_APP_COVERAGE")
+            for name, row in declared.items():
+                entry = archive.getinfo("lib/app/" + name)
+                require(entry.file_size == row["bytes"], "PREPARED_MEMBER_SIZE")
+                destination = payload.joinpath(*name.split("/"))
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                with archive.open(entry) as incoming, destination.open("xb") as outgoing:
+                    shutil.copyfileobj(incoming, outgoing, 1024 * 1024)
+        signing._inventory(rows, payload)
+        signing._inventory(metadata, metadata_root)
+        require((payload / "_internal/_baked_version.txt").read_text().strip() == VERSION, "PREPARED_BAKED_VERSION")
+        inventory = {"schema": "costflow.fixed_signing_inventory.v1", "source": expected_source,
+                     "files": sorted(rows, key=lambda row: row["path"]),
+                     "sign_targets": ["CostFlow.exe"], "transport_metadata": metadata}
+        raw = json.dumps(inventory, sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode()
+        require(len(raw) <= signing.MAX_JSON, "PREPARED_INVENTORY_CAP")
+        (output / "normalized-inventory.preview.json").write_bytes(raw)
+        preview = file_identity(output / "normalized-inventory.preview.json")
+        require(preview == {"bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest()}, "PREPARED_PREVIEW_DRIFT")
+        signing._inventory(rows, payload)
+        signing._inventory(metadata, metadata_root)
+        require(file_identity(outer) == before, "PREPARED_ORIGINAL_DRIFT")
+        report.update(passed=True, prepared_inventory=preview,
+            payload_files=len(rows), payload_bytes=sum(row["bytes"] for row in rows),
+            normalized_sign_targets=["CostFlow.exe"], generated_wrapper_targets_excluded=sorted(generated),
+            required_next_gate="explicit retained-transport producer/profile admission; fresh same-source CI; owner signing authority")
+        return report
+    except BaseException as error:
+        report["failure_code"] = failure_code(error)
+        raise
+    finally:
+        _write_diagnostic_json(output / "preparation.json", report)
+
+
 def diagnostic_artifact_worker(output, artifact_id, expected_sha):
     source = diagnostic_authority(os.environ)
     deadline = diagnostic_deadline(os.environ, "CF_ARTIFACT_DEADLINE")
