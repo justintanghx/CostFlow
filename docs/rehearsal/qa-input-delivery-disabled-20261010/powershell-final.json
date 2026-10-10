@@ -1,0 +1,7 @@
+{
+  "exit": 0,
+  "method": "unchanged existing PowerShell7.5.4, task-only /tmp XDG directories, HOME unchanged",
+  "parsed_blocks": 10,
+  "status": "passed",
+  "windows_execution": false
+}

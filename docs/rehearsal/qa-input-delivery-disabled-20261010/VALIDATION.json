@@ -1,0 +1,65 @@
+{
+  "accepted_qa_workflow_sha256": "9eaf61760c088d700b802c06bfff56825907e09f930406db1e59901de7157c88",
+  "actions_executed": false,
+  "compile_ast_files": 3,
+  "execution_gates_disabled": true,
+  "external_current_input_supplied": false,
+  "external_owner_profile_supplied": false,
+  "focused_tests": {
+    "errors": 0,
+    "exit": 0,
+    "failures": 0,
+    "seconds": "1.872",
+    "skipped": 0,
+    "tests": 76
+  },
+  "network_tests": false,
+  "owner_workflows_changed": false,
+  "patch_application": [
+    {
+      "check": true,
+      "exit": 0,
+      "stderr": ""
+    },
+    {
+      "check": false,
+      "exit": 0,
+      "stderr": ""
+    }
+  ],
+  "powershell_parser": {
+    "blocks": 10,
+    "first_attempt_error": "Default /home/agent/.cache/powershell was read-only",
+    "first_attempt_exit": 134,
+    "recovery": "Existing parser unchanged; XDG cache/config/data confined to new /tmp task paths; HOME unchanged",
+    "status": "passed",
+    "windows_execution": false
+  },
+  "push_authorized": false,
+  "qa_approval_created": false,
+  "ruff_exit": 0,
+  "runtime_controller": {
+    "commit": "71a3d52c83fd0a7b42e6476c72949b80859b972e",
+    "dirty": false,
+    "tree": "26914ff1c82be4893ae3a3f84feacd29c1faea7e"
+  },
+  "runtime_files_changed": false,
+  "signing_delta": {
+    ".github/workflows/cloud-signing-prepared.yml": {
+      "bytes": 83090,
+      "prior_bytes": 66352,
+      "prior_sha256": "9eaf61760c088d700b802c06bfff56825907e09f930406db1e59901de7157c88",
+      "sha256": "9d0d29b8edc69a79093c9dd8fb6d5f2dd979371d3f39d31a17d8066ad004924a"
+    },
+    "scripts/qa/exact-run/input_delivery.py": {
+      "bytes": 9566,
+      "prior_bytes": 0,
+      "prior_sha256": null,
+      "sha256": "2f176309a09d7afcbcf37ecc0c0454102e99d56724578cc6c4ecf86191ac83f3"
+    }
+  },
+  "signing_parent_live_readback_here": false,
+  "signing_parent_reported_by_coordinator": "c0aebb578bf0e28e9a96e332322b232eeee61980",
+  "unchanged_approval_bridge_sha256": "df9b790588ea32c33bf2695471e143d1cbc3a7143ff1df0618eb43f4068c6c8a",
+  "windows_acceptance": false
+}
