@@ -1,0 +1,134 @@
+{
+  "schema": "costflow.disabled_owner_source_overlay.v1",
+  "review_base": {
+    "repository": "justintanghx/CostFlow",
+    "commit": "a56431b8168c18f7cba99a70d3e821e7a99c9717",
+    "tree": "1db5f79944cfe47b9ce20704aab64c53aad559b9"
+  },
+  "owner_source": {
+    "source_branch": "prep/completed-qa-disabled-winapp-20261010",
+    "commit": "71a3d52c83fd0a7b42e6476c72949b80859b972e",
+    "tree": "26914ff1c82be4893ae3a3f84feacd29c1faea7e",
+    "sole_parent": "4268ad541802060756a2989e4da46fb5d2c16357",
+    "owner_code_pin_count": 25,
+    "changed_owner_code_pins": [
+      {
+        "path": "scripts/cloud_release_assets.py",
+        "bytes": 58487,
+        "before_sha256": "76f3f721dc049165fc776290c8736b06d3bc0a8e03f819df4ff774a384a94d4b",
+        "after_sha256": "a45bd3b4a5d7009b09613d26308ab3499a9535b437169df39f6d5f96f0b3b599"
+      },
+      {
+        "path": "scripts/cloud_windows_acceptance.py",
+        "bytes": 189388,
+        "before_sha256": "b1e5dc6bd47f36d4681111991aef7c832e25ae40315b0a1deb90b5c989584109",
+        "after_sha256": "581bab21a7e032b4c16e76a6d1f3cd119d30d466295ef070fb023637b0e4a35c"
+      }
+    ],
+    "unchanged_owner_code_pins": 23,
+    "code_sha256": {
+      "installer/CostFlow-Full-Setup.iss": "4313c1a5680fe6c28a736734321c0efab175f3bf92131cc9f1cbae54cdef8d6d",
+      "scripts/CostFlowCurrentUserRoot.cs": "afcab80085ebffbaf316b05becb7179072ab761c59737a5af03d19fce050b0c9",
+      "scripts/Invoke-DerivedPackageOwner.ps1": "b3a43a4002d3ade56b8bf6c780257a34cea77a8ca15d83a2c72337930a9330df",
+      "scripts/Invoke-PreparedSigning.ps1": "6b5729d3c6fff42056b861978781180cb6cb3f7fd8b69ede8d16dfe9bd17d07a",
+      "scripts/Verify-CostFlowWrapperSignature.ps1": "f88633e753f3a1c431d5c321ec22a355866d1dc5ddf369065ce50e33e4bd1998",
+      "scripts/build_full_setup.py": "16b8fd7f2f8198b2bf34aa86ead43ef659fe8f4118257272918385739148fe35",
+      "scripts/cloud_derived_package_owner.py": "68064c8d528a0cb8deeca2ef649300f2739967dc99ac4d5e959fbccd6ef2cf0e",
+      "scripts/cloud_full_setup.py": "4c98f5b7edaa79b6225b818cb53ce60ab4c8d7c979682c75bd1c629d3170981d",
+      "scripts/cloud_inno_compiler_lock.json": "c44e4bc9d2993bba84b68fede783b7f6e0a772df9a1811445b6af0f776e9776e",
+      "scripts/cloud_inno_extract_windows_lock.json": "5e5ce0cad603feade8b7a3d2eecd0a1fad0c39c24c6be99d66395932cd04f7b5",
+      "scripts/cloud_qa_verification_approval.disabled.json": "92995000b62ef6c2071e7649f9924443a95e0b522ef30cb6d1f5e8b5c06d5da1",
+      "scripts/cloud_qa_verification_trust.py": "c46c55f8f4ab56535fc2a606ff3afdff9dda86676e2c09bb1aa7f9280f7b8e21",
+      "scripts/cloud_release_assets.py": "a45bd3b4a5d7009b09613d26308ab3499a9535b437169df39f6d5f96f0b3b599",
+      "scripts/cloud_signed_package_intake.py": "393e66178f12bd464dcc836d815b09004113930c288528ff7dede45086d2030c",
+      "scripts/cloud_signing_trust.py": "2a6dee4692ef166b00ff98675ebf09aa7ffc2db41210b6d60de05856aaede343",
+      "scripts/cloud_velopack_fixture.py": "00ae39d8b02ec9fbccc7c0b3e82afbb2760370bf97f601e16a3365f97a1ebc28",
+      "scripts/cloud_velopack_tool_lock.json": "c312511cefc053d2499ba2eddfdc914532b6cda7077b985debe4f98901838dec",
+      "scripts/cloud_windows_acceptance.py": "581bab21a7e032b4c16e76a6d1f3cd119d30d466295ef070fb023637b0e4a35c",
+      "scripts/cloud_windows_signature.py": "933ba518a547404c1bc2bf2f59d06bf836475b2f9d0fe611c62116ea33e63786",
+      "scripts/cloud_wrapper_checkpoint.py": "c6fc5a4969a63d4266fbad5f00fc2b51eb8af0f09161d189437f77b9b27f6a17",
+      "scripts/cloud_wrapper_live_owner.py": "2752efd130278bb421224ca209cabb3dcbdca282f702d81f3ee05845626b3709",
+      "scripts/cloud_wrapper_signing.py": "b74c5bbd90f1e76b8033d3f77ae5d4b75ecb66cec18613dc470c611acc873131",
+      "scripts/read_inno_payload.py": "755a801cee5554b099bfbbcb408a9ada4b0f87ebb0e979c1b6c673d140047649",
+      "scripts/release_signing_preflight.py": "c6962fa13d16cf3a159925cec13a27232269e3815360423476797bc6d4f6afce",
+      "velopack_poc/InstallCert.ps1": "162af7974c774d68a3ba84f9e97ddd9a06bdbcadd5c643d075d6a942a5070ae9"
+    },
+    "ci_sha256": "b1a8ce43ebf6f1b482089e58fa2fbf39aefea49a66b33b9092a4af217e38bbf0"
+  },
+  "owner_source_independently_fetched_and_verified": true,
+  "producer_workflow_sha256": "e53066c044c9c817c921098c24c2a53c12df32a32efa777cfae6e9c2bf8d7a39",
+  "immutable_prior_layers": {
+    "original_signing_commit": "4c39068ff2e5691da20cebba5f959406b87b088d",
+    "accepted_a5d24cdc_patch": {
+      "filename": "../disabled-next-install.patch",
+      "bytes": 16647,
+      "sha256": "8c5dcf835aef93bcf5decf83c368f6536c97193c6f208262cfa685aaf8a70896"
+    },
+    "producer_registration_patch": {
+      "filename": "../producer-registration-disabled/producer-registration.disabled.patch",
+      "bytes": 407,
+      "sha256": "d54f465dbcadb173f57fa6aec87eca60fc56c58729b2ac98f9fe42f592c44f50"
+    },
+    "producer_signing_two_field_overlay": {
+      "filename": "../producer-registration-disabled/signing-binding.disabled.overlay.patch",
+      "bytes": 954,
+      "sha256": "4ec563e17981d9b147308f8500d54ed0d6a3e6fed8df14bcb375e9eb649cdad1"
+    }
+  },
+  "overlay": {
+    "filename": "owner-source.disabled.overlay.patch",
+    "bytes": 2819,
+    "sha256": "fd44474737a0c194d7015d058fe98251c41979be1ce79c2b5b1fddd33f625cc7",
+    "files": [
+      {
+        "path": ".github/workflows/cloud-derived-package-owner.disabled.yml",
+        "candidate_filename": "derived-workflow.disabled.yml",
+        "before_owner_overlay": {
+          "bytes": 2053,
+          "sha256": "bc81b263a1a66ad5b70622ded5370751686fabfd42ae44cdf62c17032fd2fc1d"
+        },
+        "candidate": {
+          "bytes": 2053,
+          "sha256": "6951896eab7ec045d83c4a86c098c51dad8773d19aa33ff0af8d146ea9f3e75c"
+        }
+      },
+      {
+        "path": "docs/derived-package-owner/profile.disabled.json",
+        "candidate_filename": "profile.disabled.json",
+        "before_owner_overlay": {
+          "bytes": 6821,
+          "sha256": "38cf4301797b1ba1c6b6192153985baf301dffdb50d3758c436b1f8157a32de1"
+        },
+        "candidate": {
+          "bytes": 6821,
+          "sha256": "7e142c419e6539b5526dbfb4edcb50dbed26655678e8deac3ec42c1b383c7d23"
+        }
+      }
+    ]
+  },
+  "application_order": [
+    "exact Signing 4c39068 files",
+    "immutable a5d24cdc disabled-next-install.patch",
+    "accepted producer two-field signing-binding.disabled.overlay.patch",
+    "this owner-source.disabled.overlay.patch"
+  ],
+  "only_changes": [
+    "derived workflow CostFlow checkout commit",
+    "derived profile implementation commit/tree",
+    "two specified implementation.code SHA256 values"
+  ],
+  "unchanged_scope": "all other 23 owner pins, e53066c0 producer workflow binding, EXE-only targets, CI/all-six-job gates, all false execution/authority flags and incomplete product/producer/root/stage/tool/custody fields",
+  "is_signing_or_producer_installation_identity": false,
+  "installed_producer_commit": null,
+  "installed_producer_tree": null,
+  "installed_signing_commit": null,
+  "installed_signing_tree": null,
+  "native_or_activation_approval_supplied": false,
+  "self_reference": "Profiles/workflow refer to already published 71a3d52c owner source. No field refers to this overlay's future CostFlow review commit or future Signing stage; external installed identities remain pending.",
+  "pending": [
+    "fixed producer and Signing registration/commit/tree/ref installation records",
+    "actual latest same-source attempt1 six-job CI and original producer/EXE/completed package evidence",
+    "reviewed external profiles, existing custody integration and qualified native/tool/Root cleanup evidence",
+    "independent QA/runtime acceptance and installer wrapper real-signing activation"
+  ]
+}

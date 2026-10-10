@@ -1,0 +1,39 @@
+--- a/.github/workflows/cloud-derived-package-owner.disabled.yml
++++ b/.github/workflows/cloud-derived-package-owner.disabled.yml
+@@ -28,7 +28,7 @@
+         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+         with:
+           repository: justintanghx/CostFlow
+-          ref: 4268ad541802060756a2989e4da46fb5d2c16357
++          ref: 71a3d52c83fd0a7b42e6476c72949b80859b972e
+           persist-credentials: false
+       - name: Existing isolated owner custody integration remains pending
+         shell: pwsh
+--- a/docs/derived-package-owner/profile.disabled.json
++++ b/docs/derived-package-owner/profile.disabled.json
+@@ -39,8 +39,8 @@
+     "workflow_sha256": ""
+   },
+   "implementation": {
+-    "commit": "4268ad541802060756a2989e4da46fb5d2c16357",
+-    "tree": "fbf48495b96e2463ae8dbb5c0d1fc2836486ce5a",
++    "commit": "71a3d52c83fd0a7b42e6476c72949b80859b972e",
++    "tree": "26914ff1c82be4893ae3a3f84feacd29c1faea7e",
+     "code": {
+       "installer/CostFlow-Full-Setup.iss": "4313c1a5680fe6c28a736734321c0efab175f3bf92131cc9f1cbae54cdef8d6d",
+       "scripts/CostFlowCurrentUserRoot.cs": "afcab80085ebffbaf316b05becb7179072ab761c59737a5af03d19fce050b0c9",
+@@ -54,12 +54,12 @@
+       "scripts/cloud_inno_extract_windows_lock.json": "5e5ce0cad603feade8b7a3d2eecd0a1fad0c39c24c6be99d66395932cd04f7b5",
+       "scripts/cloud_qa_verification_approval.disabled.json": "92995000b62ef6c2071e7649f9924443a95e0b522ef30cb6d1f5e8b5c06d5da1",
+       "scripts/cloud_qa_verification_trust.py": "c46c55f8f4ab56535fc2a606ff3afdff9dda86676e2c09bb1aa7f9280f7b8e21",
+-      "scripts/cloud_release_assets.py": "76f3f721dc049165fc776290c8736b06d3bc0a8e03f819df4ff774a384a94d4b",
++      "scripts/cloud_release_assets.py": "a45bd3b4a5d7009b09613d26308ab3499a9535b437169df39f6d5f96f0b3b599",
+       "scripts/cloud_signed_package_intake.py": "393e66178f12bd464dcc836d815b09004113930c288528ff7dede45086d2030c",
+       "scripts/cloud_signing_trust.py": "2a6dee4692ef166b00ff98675ebf09aa7ffc2db41210b6d60de05856aaede343",
+       "scripts/cloud_velopack_fixture.py": "00ae39d8b02ec9fbccc7c0b3e82afbb2760370bf97f601e16a3365f97a1ebc28",
+       "scripts/cloud_velopack_tool_lock.json": "c312511cefc053d2499ba2eddfdc914532b6cda7077b985debe4f98901838dec",
+-      "scripts/cloud_windows_acceptance.py": "b1e5dc6bd47f36d4681111991aef7c832e25ae40315b0a1deb90b5c989584109",
++      "scripts/cloud_windows_acceptance.py": "581bab21a7e032b4c16e76a6d1f3cd119d30d466295ef070fb023637b0e4a35c",
+       "scripts/cloud_windows_signature.py": "933ba518a547404c1bc2bf2f59d06bf836475b2f9d0fe611c62116ea33e63786",
+       "scripts/cloud_wrapper_checkpoint.py": "c6fc5a4969a63d4266fbad5f00fc2b51eb8af0f09161d189437f77b9b27f6a17",
+       "scripts/cloud_wrapper_live_owner.py": "2752efd130278bb421224ca209cabb3dcbdca282f702d81f3ee05845626b3709",

@@ -94,6 +94,11 @@ hashes and all 33 unchanged hashes matching. This closes application proof for
 **4c39068 only**, not the parent's observed default-main `181cc07`. This consumer
 still makes no full-archive download/hash claim.
 
+A [separate inert producer-registration successor](producer-registration-disabled/README.md)
+now prepares the missing literal-false gate and the two downstream hash updates.
+The original a5d24cdc patch and its application proof remain unchanged; this
+new successor still supplies no installed P/S identity.
+
 **Installable review bytes:** the exact disabled patch against 4c39068, and the
 4268ad54 owner code with its 25 verified hashes. **Blocked:** an installed V7
 producer identity and any runnable Signing/derived/QA chain. The following
@@ -165,3 +170,10 @@ success, with Python 3.13.7/113 locked requirements. It does not prove platform
 injection or reusable environment inheritance. No application code changed;
 product/PG/native installation gates are not claimed by these offline contracts.
 Ordinary local reference/test output expires after seven days.
+
+A [separate owner-source overlay](owner-source-71a3d52c/README.md) now binds
+published 71a3d52c/tree 26914ff1 after all 25 source pins were independently
+verified. It updates two code hashes and their necessary commit/tree/checkout
+references after the accepted producer overlay. Historical a5d24cdc/4268ad54
+evidence stays unchanged; actual installed producer/Signing/native authority
+remains pending. This is the current disabled source reconciliation.

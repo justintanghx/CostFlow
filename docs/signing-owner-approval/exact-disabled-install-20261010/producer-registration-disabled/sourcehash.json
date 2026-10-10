@@ -1,0 +1,126 @@
+{
+  "schema": "costflow.producer_disabled_registration_preparation.v1",
+  "review_base": {
+    "repository": "justintanghx/CostFlow",
+    "commit": "a56431b8168c18f7cba99a70d3e821e7a99c9717",
+    "tree": "1db5f79944cfe47b9ce20704aab64c53aad559b9"
+  },
+  "producer_source": {
+    "commit": "7e628f5a8d036beeee997f8f3596d487ddab11ec",
+    "tree": "fecfd6b37488d2ca11f9b782c9ab9e61fd7fb1d9",
+    "path": "docs/generic-producer/registration-v7.prepared.yml",
+    "base": {
+      "bytes": 7336,
+      "sha256": "54cacb7bffc81dfb701e05364e852614a0d3882e03283e194ff3b4e5f8d7b737"
+    },
+    "candidate": {
+      "bytes": 7351,
+      "sha256": "e53066c044c9c817c921098c24c2a53c12df32a32efa777cfae6e9c2bf8d7a39"
+    },
+    "candidate_filename": "registration-v7.disabled.prepared.yml",
+    "registered_v6_workflow_unchanged_sha256": "d3e98d7592a27397dc5303389e64e64a2fed9ad5924055cf66356dc6b232ecf7"
+  },
+  "producer_registration_patch": {
+    "filename": "producer-registration.disabled.patch",
+    "bytes": 407,
+    "sha256": "d54f465dbcadb173f57fa6aec87eca60fc56c58729b2ac98f9fe42f592c44f50"
+  },
+  "signing_base": {
+    "review_commit": "a5d24cdc141f8c2bf0c8ecc03e649cc9c60e2456",
+    "original_commit": "4c39068ff2e5691da20cebba5f959406b87b088d",
+    "accepted_patch_unchanged": {
+      "filename": "../disabled-next-install.patch",
+      "bytes": 16647,
+      "sha256": "8c5dcf835aef93bcf5decf83c368f6536c97193c6f208262cfa685aaf8a70896"
+    },
+    "consumer_original_archive_downloaded": false
+  },
+  "signing_binding_overlay": {
+    "filename": "signing-binding.disabled.overlay.patch",
+    "bytes": 954,
+    "sha256": "4ec563e17981d9b147308f8500d54ed0d6a3e6fed8df14bcb375e9eb649cdad1",
+    "apply_after": "the accepted a5d24cdc disabled-next-install.patch against exact Signing 4c39068 source",
+    "changes": [
+      {
+        "path": "scripts/cloud_fixed_signing_policy.json",
+        "accepted_a5d24cdc": {
+          "bytes": 2220,
+          "sha256": "50a8831a9cd7f67f8fc390109b30b51b81034d93aa2c7bedd7610610d44da5b1"
+        },
+        "successor": {
+          "bytes": 2220,
+          "sha256": "12dbecfbbdcf138b0dc42e156ecc105e264e71eb0ef6496e6f5d1ffff29f0c20"
+        },
+        "only_json_field_changed": "producer_policy.workflow_sha256"
+      },
+      {
+        "path": "docs/derived-package-owner/profile.disabled.json",
+        "accepted_a5d24cdc": {
+          "bytes": 6821,
+          "sha256": "e7ea0762b7baea776d6ca52ad16899987831ed91232d3655531b83ba3a8c7bdc"
+        },
+        "successor": {
+          "bytes": 6821,
+          "sha256": "38cf4301797b1ba1c6b6192153985baf301dffdb50d3758c436b1f8157a32de1"
+        },
+        "only_json_field_changed": "producer.workflow_sha256"
+      }
+    ]
+  },
+  "producer_policy_unchanged": {
+    "path": "scripts/generic_producer/policy.json",
+    "raw": {
+      "bytes": 2868,
+      "sha256": "1e68601e71a412900ed0e5cf3d173dd8e1fb592bdc7e9dbc1f19275cfdd4f16c"
+    },
+    "canonical": {
+      "bytes": 2867,
+      "sha256": "9afd08495793d2c47d7704ad0049abeecf1ab79fd9fceb83b13f945617e2cbc8"
+    },
+    "enabled": false,
+    "all_four_authorizations_false": true,
+    "code_pin_count": 15,
+    "pins_include_own_policy_or_workflow": false
+  },
+  "candidate_job_expression": "false && [the original exact runtime eligibility expression]",
+  "permissions_inputs_steps_and_runtime_eligibility_unchanged": true,
+  "required_ci_sha256": "b1a8ce43ebf6f1b482089e58fa2fbf39aefea49a66b33b9092a4af217e38bbf0",
+  "required_ci_jobs": [
+    "windows-a",
+    "windows-b",
+    "windows-c",
+    "postgres-server",
+    "postgres-publication",
+    "postgres-coverage"
+  ],
+  "exe_only_targets": [
+    "CostFlow.exe"
+  ],
+  "signing_execution_enabled": false,
+  "all_eight_signing_authorizations_false": true,
+  "all_eight_derived_authority_flags_false": true,
+  "installed_producer_commit": null,
+  "installed_producer_tree": null,
+  "installed_producer_ref": null,
+  "installed_signing_commit": null,
+  "installed_signing_tree": null,
+  "self_reference": "Only existing review/source commits are recorded. Future installed commit/tree/ref stay null/blank; the external authority/profile binds them after source freeze. No source records the future commit containing itself.",
+  "scope": "Separate inert preparation only; no default-branch registration, fixed ref/tag movement, Actions, credential/permission change or native signing.",
+  "pending": [
+    "independent review and actual producer registration/install commit/tree/ref readback",
+    "Signing target-tree reconciliation and freeze of accepted patch plus this separate overlay",
+    "new reviewed fixed refs/installation records and external profiles after frozen source identities",
+    "actual latest same-source attempt1 successful all-six-job CI and original producer/EXE/package evidence",
+    "existing custody integration and native Windows/Root cleanup/cancellation/tool qualification",
+    "main-author independent QA-v10/QA-trust and wrapper real-signing/activation qualification"
+  ],
+  "owner_reference": {
+    "commit": "4268ad541802060756a2989e4da46fb5d2c16357",
+    "tree": "fbf48495b96e2463ae8dbb5c0d1fc2836486ce5a",
+    "code_pin_count": 25,
+    "pins_unchanged": true,
+    "is_final_installation_identity": false,
+    "final_installation_commit": null,
+    "pending": "After independent QA review, reconcile changed controller pins once against the reviewed final committed source. The reported uncommitted review tree is not consumed as an installation pin."
+  }
+}

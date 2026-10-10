@@ -1,0 +1,10 @@
+--- a/docs/generic-producer/registration-v7.prepared.yml
++++ b/docs/generic-producer/registration-v7.prepared.yml
+@@ -21,6 +21,7 @@
+ jobs:
+   unsigned_product:
+     if: >-
++      false &&
+       github.repository == 'justintanghx/CostFlow' &&
+       github.event_name == 'workflow_dispatch' && github.actor == 'justintanghx' &&
+       github.triggering_actor == 'justintanghx' && github.run_attempt == 1 &&

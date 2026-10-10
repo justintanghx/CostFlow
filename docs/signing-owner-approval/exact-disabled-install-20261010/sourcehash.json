@@ -324,7 +324,7 @@
     }
   ],
   "pending": [
-    "producer V7 registration and installed fixed commit/tree/tag: 7e628f5a retains V6 registration; prepared 54cacb7b has a conditional executable job, not literal false; any false-job variant or later enabling policy creates new reviewed workflow/source identities and downstream bindings",
+    "producer V7 final registration and installed fixed commit/tree/tag: 7e628f5a still retains V6 registration; separate inert false-gated successor and paired Signing hash overlay are prepared, not installed",
     "reviewed disabled next EXE Signing commit/tree/fixed tag/default-branch registration and new authority/installation hashes; historical source-map is unchanged evidence only",
     "separate derived Signing stage commit/tree/fixed tag/registered workflow bytes, cross-repository existing read binding, external profile materialization and independent activation approval",
     "actual product source/version/Python/lock and latest same-source attempt1 successful six-job CI, producer/original EXE artifacts and receipts",
@@ -425,7 +425,7 @@
           "54cacb7b uninstalled conditional V7 proposal"
         ],
         "pending": [
-          "reviewed false-job registration if disabled installation is requested",
+          "independent review of the separate inert false-gated successor and paired Signing overlay",
           "final producer commit/tree/workflow hash/fixed ref"
         ],
         "if_source_bytes_change": "new P/tree/H_P; never substitute 7e628f5a or an old FROZEN_INSTALLATION v1 identity"
@@ -500,5 +500,59 @@
       "source_commit_cycle_found": false
     },
     "activation_boundary": "Any registered-job, enabled-policy, ref-literal or pinned-code change creates a new source identity. Review/rebind producer -> EXE/derived Signing -> external profiles -> runtime/independent QA evidence. No such enabling source, tag, credentials, permission, dispatch or qualification is supplied here."
+  },
+  "producer_registration_successor": {
+    "path": "producer-registration-disabled/sourcehash.json",
+    "sha256": "2e890455ced420aaca655b78ef366c27ff10c3b7a0057841574120c20cf91dc9",
+    "candidate_workflow": {
+      "bytes": 7351,
+      "sha256": "e53066c044c9c817c921098c24c2a53c12df32a32efa777cfae6e9c2bf8d7a39"
+    },
+    "producer_patch": {
+      "filename": "producer-registration.disabled.patch",
+      "bytes": 407,
+      "sha256": "d54f465dbcadb173f57fa6aec87eca60fc56c58729b2ac98f9fe42f592c44f50"
+    },
+    "signing_binding_overlay": {
+      "filename": "producer-registration-disabled/signing-binding.disabled.overlay.patch",
+      "bytes": 954,
+      "sha256": "4ec563e17981d9b147308f8500d54ed0d6a3e6fed8df14bcb375e9eb649cdad1"
+    },
+    "accepted_a5d24cdc_patch_unchanged": true,
+    "literal_false_gate_prepared": true,
+    "installed_producer_commit": null,
+    "installed_signing_commit": null,
+    "status": "inert successor prepared; actual fixed installation and activation remain pending"
+  },
+  "owner_source_successor": {
+    "path": "owner-source-71a3d52c/sourcehash.json",
+    "sha256": "689e14ce413d1d2935783b3184d9e2d2896a1d2d490b947ee4ff792b57f51de8",
+    "commit": "71a3d52c83fd0a7b42e6476c72949b80859b972e",
+    "tree": "26914ff1c82be4893ae3a3f84feacd29c1faea7e",
+    "sole_parent": "4268ad541802060756a2989e4da46fb5d2c16357",
+    "owner_code_pin_count": 25,
+    "changed_owner_code_pins": [
+      {
+        "path": "scripts/cloud_release_assets.py",
+        "bytes": 58487,
+        "before_sha256": "76f3f721dc049165fc776290c8736b06d3bc0a8e03f819df4ff774a384a94d4b",
+        "after_sha256": "a45bd3b4a5d7009b09613d26308ab3499a9535b437169df39f6d5f96f0b3b599"
+      },
+      {
+        "path": "scripts/cloud_windows_acceptance.py",
+        "bytes": 189388,
+        "before_sha256": "b1e5dc6bd47f36d4681111991aef7c832e25ae40315b0a1deb90b5c989584109",
+        "after_sha256": "581bab21a7e032b4c16e76a6d1f3cd119d30d466295ef070fb023637b0e4a35c"
+      }
+    ],
+    "unchanged_owner_code_pins": 23,
+    "overlay": {
+      "filename": "owner-source-71a3d52c/owner-source.disabled.overlay.patch",
+      "bytes": 2819,
+      "sha256": "fd44474737a0c194d7015d058fe98251c41979be1ce79c2b5b1fddd33f625cc7"
+    },
+    "producer_workflow_sha256_preserved": "e53066c044c9c817c921098c24c2a53c12df32a32efa777cfae6e9c2bf8d7a39",
+    "is_signing_or_producer_installation_identity": false,
+    "native_or_activation_approval_supplied": false
   }
 }

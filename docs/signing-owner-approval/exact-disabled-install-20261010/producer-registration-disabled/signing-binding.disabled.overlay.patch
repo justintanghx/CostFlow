@@ -1,0 +1,22 @@
+--- a/scripts/cloud_fixed_signing_policy.json
++++ b/scripts/cloud_fixed_signing_policy.json
+@@ -39,7 +39,7 @@
+       "workflow_dispatch"
+     ],
+     "workflow_path": ".github/workflows/cloud-unsigned-generic.yml",
+-    "workflow_sha256": "54cacb7bffc81dfb701e05364e852614a0d3882e03283e194ff3b4e5f8d7b737"
++    "workflow_sha256": "e53066c044c9c817c921098c24c2a53c12df32a32efa777cfae6e9c2bf8d7a39"
+   },
+   "ref": "costflow-signing-fixed-v8",
+   "required_ci": [
+--- a/docs/derived-package-owner/profile.disabled.json
++++ b/docs/derived-package-owner/profile.disabled.json
+@@ -20,7 +20,7 @@
+     "tree": "",
+     "ref": "",
+     "workflow_path": ".github/workflows/cloud-unsigned-generic.yml",
+-    "workflow_sha256": "54cacb7bffc81dfb701e05364e852614a0d3882e03283e194ff3b4e5f8d7b737"
++    "workflow_sha256": "e53066c044c9c817c921098c24c2a53c12df32a32efa777cfae6e9c2bf8d7a39"
+   },
+   "root_signing": {
+     "repository": "justintanghx/CostFlow-Signing",
