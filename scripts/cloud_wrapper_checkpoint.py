@@ -88,6 +88,7 @@ class Invocation:
         self.cancelled = False
         self.completed = False
         self.config_sha = None
+        self.runtime_stages = {}
         _INVOCATIONS[self.id] = self
 
     def check(self, context):
@@ -109,9 +110,15 @@ class Invocation:
                 require(role == "stub" or "stub" in self.accepted, "PHASE_ORDER")
                 birth = owner.callback_identity(value["pid"], context, self.config_sha)
                 self.started[role] = birth
+                if "_owner" in context:
+                    target = owner.callback_target(value["pid"], context, self.config_sha, birth)
+                    self.runtime_stages[role] = context["_owner"].wrapper_target(role, target)
+                    require(owner.callback_identity(value["pid"], context, self.config_sha) == birth,
+                            "CALLBACK_IDENTITY")
                 write_json(directory / (role + ".start.json"), {
                     "invocation": self.id, "deadline": self.deadline,
                     "accepted": self.accepted,
+                    **({"runtime_stages": self.runtime_stages} if "_owner" in context else {}),
                 })
             done = directory / (role + ".done.json")
             if role in self.started and role not in self.accepted and done.exists():
@@ -322,6 +329,14 @@ class OwnedCommand:
                 "CALLBACK_IDENTITY")
         return birth
 
+    def callback_target(self, pid, context, config_sha, birth):
+        import psutil
+
+        require(self.callback_identity(pid, context, config_sha) == birth, "CALLBACK_IDENTITY")
+        target = Path(psutil.Process(pid).cmdline()[-1])
+        require(self.callback_identity(pid, context, config_sha) == birth, "CALLBACK_IDENTITY")
+        return target
+
     def close(self):
         if self.job:
             try:
@@ -416,8 +431,9 @@ def content(value):
 
 def load_plan(path, sha256, payload, version, inventory):
     plan = gate._json(Path(path), sha256)
+    live = "owner_policy" in plan
     require(
-        set(plan)
+        set(plan) - ({"owner_policy"} if live else set())
         == {
             "schema",
             "enabled",
@@ -437,14 +453,26 @@ def load_plan(path, sha256, payload, version, inventory):
     require(plan["enabled"] is True and plan["import_approved"] is True, "DISABLED")
     require(plan["signing_allowed"] is False and plan["promotion_allowed"] is False, "AUTHORITY")
     require(plan["version"] == version, "VERSION")
-    require(set(plan["code"]) == {MODULE, VERIFIER}, "CODE_PINS")
+    code = {MODULE, VERIFIER}
+    if live:
+        from scripts import cloud_wrapper_live_owner as owner
+
+        owner = owner.implementation(plan["owner_policy"])
+        native_policy = owner.policy(plan["owner_policy"])
+        require({key: plan["source"][key] for key in native_policy["source"]}
+                == native_policy["source"], "SOURCE")
+        code |= owner.CODE
+    require(set(plan["code"]) == code, "CODE_PINS")
     for name, expected in plan["code"].items():
         require(gate._hex(expected) and gate._sha256(ROOT / name) == expected, "CODE_DRIFT")
     require(set(plan["verification_tools"]) == {"pwsh", "signtool"}, "VERIFIER_TOOLS")
     for item in plan["verification_tools"].values():
         bound(item)
     parent = bound(plan["parent_handoff"])
-    _, loaded = gate.verify_prepared_handoff(parent, plan["parent_handoff"]["sha256"], payload)
+    if live and owner.__name__.endswith("cloud_derived_package_owner"):
+        _, loaded = owner.verify_parent(parent, plan["parent_handoff"]["sha256"], payload)
+    else:
+        _, loaded = gate.verify_prepared_handoff(parent, plan["parent_handoff"]["sha256"], payload)
     require(gate._same(plan["source"], loaded["policy"]["source"]), "SOURCE")
     require(gate._same(inventory, loaded["readback"]["files"]), "PAYLOAD")
     require(set(plan["stages"]) == {"stub", "setup"}, "TARGET_SCOPE")
@@ -454,10 +482,15 @@ def load_plan(path, sha256, payload, version, inventory):
             and set(stage) == {"unsigned", "signed", "result", "dependency"},
             "STAGE",
         )
-        content(stage["unsigned"])
-        content(stage["dependency"])
-        bound(stage["signed"])
-        bound(stage["result"])
+        if live:
+            require(stage["unsigned"] is None and stage["signed"] is None and stage["result"] is None,
+                    "LIVE_OUTPUT_PREDECLARED")
+            require(role == "stub" or stage["dependency"] is None, "LIVE_DEPENDENCY_PREDECLARED")
+        else:
+            content(stage["unsigned"])
+            content(stage["dependency"])
+            bound(stage["signed"])
+            bound(stage["result"])
         if role == "stub":
             require(stage["dependency"] == identity(parent), "PARENT_BINDING")
     return plan
@@ -471,7 +504,7 @@ def safe_command_path(path):
     return '"' + value + '"'
 
 
-def prepare(path, sha256, payload, version, inventory, output, *, deadline=None):
+def prepare(path, sha256, payload, version, inventory, output, *, deadline=None, owner=None):
     plan = load_plan(path, sha256, payload, version, inventory)
     require(not output.exists(), "OUTPUT_EXISTS")
     if deadline is not None:
@@ -480,7 +513,7 @@ def prepare(path, sha256, payload, version, inventory, output, *, deadline=None)
     state = Invocation(output)
     if deadline is not None:
         state.deadline = min(state.deadline, deadline)
-    return {
+    context = {
         "schema": SCHEMA,
         "plan": {"path": str(Path(path).absolute()), "sha256": sha256},
         "payload": str(payload),
@@ -492,16 +525,28 @@ def prepare(path, sha256, payload, version, inventory, output, *, deadline=None)
         "deadline": state.deadline,
         "_invocation": state,
     }
+    from scripts.cloud_derived_package_owner import DerivedNativeOwner
+    from scripts.cloud_wrapper_live_owner import PreparedNativeOwner
+
+    require(("owner_policy" in plan) == (type(owner) in (PreparedNativeOwner, DerivedNativeOwner)), "LIVE_OWNER_REQUIRED")
+    if owner is not None:
+        owner.bind(context)
+        context["_owner"] = owner
+    return context
 
 
 def attach(context):
+    from scripts.cloud_derived_package_owner import DerivedNativeOwner, public_temp
+
+    derived_temp = ({"RUNNER_TEMP": public_temp(context["plan_value"]["owner_policy"])}
+        if type(context.get("_owner")) is DerivedNativeOwner else {})
     output = Path(context["output"])
     (output / "wrapper-events").mkdir()
     (output / "vpk-temp").mkdir()
     config = output / "wrapper-context.json"
     with config.open("x", encoding="utf-8") as stream:
         json.dump({key: value for key, value in context.items()
-                   if key not in ("plan_value", "_invocation")}, stream)
+                   if key not in ("plan_value", "_invocation", "_owner")}, stream)
     config_sha = gate._sha256(config)
     invocation(context).config_sha = config_sha
     template = (
@@ -509,7 +554,7 @@ def attach(context):
         f"--context {safe_command_path(config)} --context-sha256 {config_sha} --target {{{{file}}}}"
     )
     return ["--signTemplate", template, "--signExclude", SIGN_EXCLUDE, "--signParallel", "1"], {
-        "VELOPACK_TEMP": str(output / "vpk-temp")
+        "VELOPACK_TEMP": str(output / "vpk-temp"), **derived_temp
     }
 
 
@@ -542,6 +587,15 @@ def read_context(path, sha256):
     return context
 
 
+def current_stage(context, role):
+    if "owner_policy" in context["plan_value"]:
+        stages = (invocation(context).runtime_stages if "_invocation" in context
+                  else context.get("_runtime_stages", {}))
+        require(role in stages, "LIVE_RESULT_MISSING")
+        return stages[role]
+    return context["plan_value"]["stages"][role]
+
+
 def event(context, role):
     path = Path(context["output"]) / "wrapper-events" / (role + ".json")
     require(path.exists(), "PHASE_ORDER")
@@ -560,7 +614,7 @@ def event(context, role):
         value["signed"]
         == content(
             {
-                key: context["plan_value"]["stages"][role]["signed"][key]
+                key: current_stage(context, role)["signed"][key]
                 for key in ("bytes", "sha256")
             }
         ),
@@ -718,8 +772,8 @@ def verify_signed_image(unsigned, signed):
         require(after.read(offset - size) == b"\0" * (offset - size), "SIGNATURE_PADDING")
 
 
-def callback(context, target):
-    plan, output = context["plan_value"], Path(context["output"])
+def target_role(context, target):
+    output = Path(context["output"])
     target = Path(target)
     gate._ordinary(target)
     require(target.is_absolute() and ".." not in target.parts, "PATH")
@@ -728,17 +782,15 @@ def callback(context, target):
     require(re.fullmatch(r"temp\.[1-9][0-9]{0,2}", relative[0]) is not None, "VPK_PATH")
     role = "stub" if relative[1:] == ("PreprocessPackDirWin", STUB) else "setup"
     require(role == "stub" or relative[1:] == (SETUP,), "TARGET_SCOPE")
-    state = invocation(context) if "_invocation" in context else None
-    if state is None:
-        reply = barrier(context, role, "ready", {"config_sha256": context["_config_sha"]})
-        context["deadline"], context["_accepted"] = reply["deadline"], reply["accepted"]
-    else:
-        require(role not in state.accepted, "REPLAY")
-        context["deadline"] = state.deadline
-    budget(context["deadline"])
-    stage = plan["stages"][role]
-    require(not (output / "wrapper-events" / (role + ".json")).exists(), "REPLAY")
-    require(identity(target) == stage["unsigned"], "UNSIGNED_DRIFT")
+    return role, relative[0]
+
+
+def stage_input(context, target, expected_role):
+    role, vpk_root = target_role(context, target)
+    require(role == expected_role, "TARGET_SCOPE")
+    declared = context["plan_value"]["stages"][role]["unsigned"]
+    require(declared is None or identity(target) == declared, "UNSIGNED_DRIFT")
+    dependency = context["plan_value"]["stages"]["stub"]["dependency"]
     if role == "stub":
         from scripts.cloud_velopack_fixture import LOCK_NAME, validate_lock
 
@@ -755,12 +807,38 @@ def callback(context, target):
         dependency_sha = context["plan"]["sha256"]
     else:
         previous, dependency_sha = event(context, "stub")
-        require(previous["vpk_root"] == relative[0], "PHASE_ORDER")
+        require(previous["vpk_root"] == vpk_root, "PHASE_ORDER")
         full = target.parent / f"CostFlow-{context['version']}-full.nupkg"
-        require(identity(full) == stage["dependency"], "PACKAGE_DRIFT")
+        dependency = identity(full)
+        declared = context["plan_value"]["stages"][role]["dependency"]
+        require(declared is None or dependency == declared, "PACKAGE_DRIFT")
         package_tree(previous["inventory"], full)
         gate.verify_velopack_setup_bound(target, full)
-    verify_result(plan, role)
+    return {"dependency": dependency, "dependency_sha256": dependency_sha,
+            "rows": rows if role == "stub" else None, "vpk_root": vpk_root,
+            "full": full if role == "setup" else None}
+
+
+def callback(context, target):
+    plan, output = context["plan_value"], Path(context["output"])
+    target = Path(target)
+    role, vpk_root = target_role(context, target)
+    state = invocation(context) if "_invocation" in context else None
+    if state is None:
+        reply = barrier(context, role, "ready", {"config_sha256": context["_config_sha"]})
+        context["deadline"], context["_accepted"] = reply["deadline"], reply["accepted"]
+        if "owner_policy" in plan:
+            context["_runtime_stages"] = reply["runtime_stages"]
+    else:
+        require(role not in state.accepted, "REPLAY")
+        context["deadline"] = state.deadline
+    budget(context["deadline"])
+    stage = current_stage(context, role)
+    require(not (output / "wrapper-events" / (role + ".json")).exists(), "REPLAY")
+    require(identity(target) == stage["unsigned"], "UNSIGNED_DRIFT")
+    info = stage_input(context, target, role)
+    dependency_sha, rows, full = info["dependency_sha256"], info["rows"], info["full"]
+    verify_result({**plan, "stages": {role: stage}}, role)
     signed = bound(stage["signed"])
     verify_signed_image(target, signed)
     reply = verify_signature(signed, role, plan, deadline=context["deadline"])
@@ -787,7 +865,7 @@ def callback(context, target):
         "role": role,
         "invocation": context["invocation"],
         "plan_sha256": context["plan"]["sha256"],
-        "vpk_root": relative[0],
+        "vpk_root": vpk_root,
         "signed": identity(target),
         "dependency_sha256": dependency_sha,
         "signature_verified": True,
@@ -850,7 +928,7 @@ def finish(context, packages):
     require(setup["dependency_sha256"] == stub_sha, "PHASE_ORDER")
     full = packages / f"CostFlow-{context['version']}-full.nupkg"
     require(
-        identity(full) == context["plan_value"]["stages"]["setup"]["dependency"], "PACKAGE_DRIFT"
+        identity(full) == current_stage(context, "setup")["dependency"], "PACKAGE_DRIFT"
     )
     package_tree(stub["inventory"], full)
     gate.verify_packaged_tree(
@@ -888,7 +966,7 @@ def finish(context, packages):
         "portable": identity(packages / "CostFlow-win-Portable.zip"),
         "feed": identity(packages / "releases.win.json"),
         "signature_import_verified": True,
-        "signing_performed": False,
+        "signing_performed": "_owner" in context,
         "release_qualified": False,
         "promotion_allowed": False,
     }

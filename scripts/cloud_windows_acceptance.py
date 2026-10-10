@@ -642,9 +642,19 @@ def completed_package_readback(context, acquired, request, root, started):
     if not 0 < proof["bytes"] <= gate.MAX_JSON or evidence.stat().st_size != proof["bytes"] or digest(evidence) != proof["sha256"]:
         raise RuntimeError("Completed producer pack evidence changed")
     packed = gate._json(evidence, proof["sha256"])
+    # fixture_files contains only the original application inventory. The
+    # completed producer separately retains its signed generated stub.
+    stub_name = "evidence/stub/signed/CostFlow_ExecutionStub.exe"
+    stub = directory / stub_name
+    stub_proof = {k: rows[stub_name][k] for k in ("bytes", "sha256")}
+    gate._ordinary(stub)
+    if (stub.stat().st_size != stub_proof["bytes"] or digest(stub) != stub_proof["sha256"]
+            or stub_proof["sha256"] != packed["readback"]["generated_stub_sha256"]):
+        raise RuntimeError("Completed signed stub evidence differs")
     # pack_calls=1 is the producer's original record, not a QA invocation.
     packed["completed_package"] = {**paths, "deadline": started + 1170, "evidence": evidence, "evidence_identity": proof,
         "qa_trust_readback": trust_path, "qa_trust_identity": trust_proof,
+        "signed_stub": stub, "signed_stub_identity": stub_proof,
         "qa_approval": approval_path, "qa_approval_identity": {k: descriptor[k] for k in ("bytes", "sha256")},
         "qa_run_id": trust["qa_run_id"],
         "manifest_identity": intake["manifest"],
@@ -668,7 +678,7 @@ def verify_completed_package(packed):
         raise RuntimeError("QA trust approval/run changed before outer baselining")
     for name, proof in (("package_manifest", "manifest_identity"), ("intake_readback", "intake_identity"),
                         ("evidence", "evidence_identity"), ("qa_trust_readback", "qa_trust_identity"),
-                        ("qa_approval", "qa_approval_identity")):
+                        ("qa_approval", "qa_approval_identity"), ("signed_stub", "signed_stub_identity")):
         budget()
         path = completed[name]
         gate._ordinary(path)
@@ -691,8 +701,11 @@ def payload_pack_manifest(context: dict, packed: dict, controller_source: dict) 
     if "completed_package" in packed:
         verify_completed_package(packed)
     rows = {row["path"]: row for row in packed["packages"]}
-    files = {row["path"]: row for row in packed["readback"]["fixture_files"]}
-    stub = files["CostFlow_ExecutionStub.exe"]
+    if "completed_package" in packed:
+        stub = {"path": "CostFlow_ExecutionStub.exe", **packed["completed_package"]["signed_stub_identity"]}
+    else:
+        files = {row["path"]: row for row in packed["readback"]["fixture_files"]}
+        stub = files["CostFlow_ExecutionStub.exe"]
     if (packed["generated_setup_signing_qualified"] is not False
             or packed["readback"]["generated_stub_signing_qualified"] is not False
             or stub["sha256"] != packed["readback"]["generated_stub_sha256"]):
@@ -2323,7 +2336,7 @@ def run_payload_functional(binding: dict, archive: Path, baseline_setup: Path, b
         active = "payload_readback"
         acquired = None
         if completed_package is not None:
-            # Independent review supplies this module later; no local production substitute.
+            # Import the fixed intake only in explicit completed-package mode.
             from scripts import cloud_release_assets as acquisition
 
             intake_parent = root / "completed-package"

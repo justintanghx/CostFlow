@@ -1,0 +1,22 @@
+{
+  "schema": "costflow.qa_verification_trust_approval.v1",
+  "enabled": false,
+  "temporary_current_user_root_approved": false,
+  "windows_rehearsal_qualified": false,
+  "signing_allowed": false,
+  "installer_execution_allowed": false,
+  "machine_trust_allowed": false,
+  "trusted_publisher_allowed": false,
+  "source": {},
+  "implementation": {},
+  "profile_sha256": "",
+  "root": {},
+  "qa_context": {},
+  "public_root": {"path": "", "bytes": 0, "sha256": ""},
+  "limits": {"seconds": 1200, "cleanup_reserve_seconds": 30, "store": "CurrentUser/Root", "max_ca_bytes": 16384, "max_verifier_processes": 32},
+  "pending": [
+    "separate QA temporary CurrentUser Root approval for exact original package/source/profile, public CA, account SID and QA workflow/ref/run attempt1",
+    "independent clean implementation/code pins and explicit approval SHA256 at fixed external ordinary path",
+    "native absent/preexisting/replaced context, process closure and persisted baseline restoration qualification before any QA activation"
+  ]
+}

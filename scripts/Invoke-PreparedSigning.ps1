@@ -5,23 +5,54 @@
 param(
     [string]$Version, [string]$Approval, [string]$ApprovalSha256,
     [string]$PolicySha256, [string]$InputRoot, [string]$OutputRoot,
-    [string]$Confirmation, [switch]$WrapperMode
+    [string]$Confirmation, [switch]$WrapperMode, [switch]$DerivedWrapperMode,
+    [double]$DerivedDeadline, [string]$DerivedPolicyPath
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $repo = Split-Path -Parent $PSScriptRoot
 $policyPath = Join-Path $PSScriptRoot 'cloud_signing_policy.json'
+$derivedPublicTemp = $null
 $checker = Join-Path $PSScriptRoot 'release_signing_preflight.py'
+if ($DerivedWrapperMode) { $WrapperMode = $true }
 # A separately reviewed wrapper contract, never a widened product target list.
 # This guard precedes credential reads, subprocesses and output creation.
 if ($WrapperMode) {
     $policyPath = Join-Path $PSScriptRoot 'cloud_wrapper_signing_policy.disabled.json'
     $checker = Join-Path $PSScriptRoot 'cloud_wrapper_signing.py'
+    if ($DerivedWrapperMode) {
+        $policyPath = Join-Path $PSScriptRoot 'cloud_derived_package_policy.disabled.json'
+        if ($DerivedPolicyPath) {
+            $expectedProfile = Join-Path $env:RUNNER_TEMP 'costflow-derived-approval/profile.json'
+            if (-not [IO.Path]::IsPathFullyQualified($DerivedPolicyPath) -or $DerivedPolicyPath -cne $expectedProfile -or
+                $DerivedPolicyPath.StartsWith($repo + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
+                throw 'Derived external approval location differs'
+            }
+            $policyPath = $DerivedPolicyPath
+        }
+        $profileItem = Get-Item -LiteralPath $policyPath
+        if ($profileItem.PSIsContainer -or $profileItem.Length -le 0 -or $profileItem.Length -gt 4194304) { throw 'Derived bounded approval required' }
+        $profileCursor = $profileItem
+        while ($profileCursor) {
+            if (($profileCursor.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'Derived approval link refused' }
+            if ($profileCursor -is [IO.FileInfo]) { $profileCursor = $profileCursor.Directory } else { $profileCursor = $profileCursor.Parent }
+        }
+        if ($DerivedPolicyPath) {
+            $derivedPublicTemp = Split-Path -Parent (Split-Path -Parent $policyPath)
+        }
+        $checker = Join-Path $PSScriptRoot 'cloud_derived_package_owner.py'
+    }
     if ($PolicySha256 -cnotmatch '^[0-9a-f]{64}$' -or
         (Get-FileHash -LiteralPath $policyPath -Algorithm SHA256).Hash.ToLowerInvariant() -cne $PolicySha256) {
         throw 'Wrapper immutable authority unavailable'
     }
     $policy = Get-Content -LiteralPath $policyPath -Raw | ConvertFrom-Json
+    if ($DerivedWrapperMode) {
+        foreach ($flag in @('package_assembly_approved','fixed_stage_approved','windows_rehearsal_qualified','temporary_root_approved')) {
+            if ($policy.$flag -ne $true) { throw 'Derived signing disabled' }
+        }
+        if (@($policy.pending).Count -ne 0) { throw 'Derived signing pending' }
+    }
     if ($policy.enabled -ne $true -or $policy.signing_allowed -ne $true -or
         $policy.key_handoff_approved -ne $true) { throw 'Wrapper signing disabled' }
     if ($ApprovalSha256 -cnotmatch '^[0-9a-f]{64}$' -or
@@ -32,6 +63,13 @@ if ($WrapperMode) {
     foreach ($authority in @($policy, $approved)) {
         if ($authority.enabled -ne $true -or $authority.signing_allowed -ne $true -or
             $authority.key_handoff_approved -ne $true) { throw 'Wrapper signing disabled' }
+    }
+    if ($DerivedWrapperMode) {
+        $request = Get-Content -LiteralPath (Join-Path $InputRoot 'dependency') -Raw | ConvertFrom-Json
+        if ($request.deadline -ne $DerivedDeadline -or
+            (Get-FileHash -LiteralPath (Join-Path $InputRoot 'dependency') -Algorithm SHA256).Hash.ToLowerInvariant() -cne $approved.request_sha256) {
+            throw 'Derived original deadline differs'
+        }
     }
 }
 $stage = 'authorization'
@@ -54,7 +92,7 @@ if (-not $WrapperMode) {
     $env:COSTFLOW_SIGNING_LEAF_PFX_PASSWORD = $null
 }
 
-function Set-PublicChildEnvironment($Start) {
+function Set-PublicChildEnvironment($Start, [switch]$DerivedChecker) {
     $Start.Environment.Clear()
     foreach ($name in @('SystemRoot','WINDIR','SystemDrive','PATH','COMSPEC','TEMP','TMP',
         'USERPROFILE','APPDATA','LOCALAPPDATA','ProgramFiles','ProgramFiles(x86)')) {
@@ -62,10 +100,28 @@ function Set-PublicChildEnvironment($Start) {
         if ($value) { $Start.Environment[$name] = $value }
     }
     $Start.Environment['PYTHONDONTWRITEBYTECODE'] = '1'
+    if ($DerivedChecker) {
+        if (-not $DerivedWrapperMode -or -not $derivedPublicTemp) { throw 'Derived checker public temp unavailable' }
+        $temporary = Get-Item -LiteralPath $derivedPublicTemp
+        if (-not $temporary.PSIsContainer) {
+            throw 'Derived checker public temp changed'
+        }
+        while ($temporary) {
+            if (($temporary.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'Derived checker public temp changed' }
+            $temporary = $temporary.Parent
+        }
+        $Start.Environment['RUNNER_TEMP'] = $derivedPublicTemp
+    }
 }
 
 function Hash-Bytes([byte[]]$Bytes) {
     return [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($Bytes)).ToLowerInvariant()
+}
+function Owner-WaitMs([int]$Default) {
+    if (-not $DerivedWrapperMode) { return $Default }
+    $left = $DerivedDeadline - ([Diagnostics.Stopwatch]::GetTimestamp() / [double][Diagnostics.Stopwatch]::Frequency)
+    if ([double]::IsNaN($left) -or [double]::IsInfinity($left) -or $left -le 0 -or $left -gt 1200) { throw 'Derived original deadline exhausted' }
+    return [int][Math]::Floor([Math]::Min($Default / 1000.0,$left) * 1000)
 }
 function Hash-File([string]$Path) {
     return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -92,12 +148,16 @@ function Read-PublicGit([string[]]$Arguments) {
     $start.RedirectStandardOutput = $true; $start.RedirectStandardError = $true
     Set-PublicChildEnvironment $start
     foreach ($arg in (@('-C', $repo) + $Arguments)) { $start.ArgumentList.Add($arg) }
+    $waitMs = Owner-WaitMs 30000
     $process = [Diagnostics.Process]::new(); $process.StartInfo = $start
     try {
         if (-not $process.Start()) { throw 'Git implementation readback start failed' }
         $stdout = $process.StandardOutput.ReadToEndAsync(); $stderr = $process.StandardError.ReadToEndAsync()
-        if (-not $process.WaitForExit(30000)) {
-            $process.Kill($true); $process.WaitForExit(); throw 'Git implementation readback timeout'
+        if (-not $process.WaitForExit($waitMs)) {
+            $process.Kill($true)
+            if ($DerivedWrapperMode) { if (-not $process.WaitForExit(3000)) { throw 'Derived Git cleanup incomplete' } }
+            else { $process.WaitForExit() }
+            throw 'Git implementation readback timeout'
         }
         $reply = $stdout.GetAwaiter().GetResult(); [void]$stderr.GetAwaiter().GetResult()
         if ($process.ExitCode -ne 0 -or $reply.Length -gt 4194304) { throw 'Git implementation readback failed' }
@@ -111,6 +171,20 @@ function Check-Python([string[]]$Arguments) {
             'scripts/cloud_wrapper_signing_policy.disabled.json','scripts/cloud_wrapper_checkpoint.py',
             'scripts/Verify-CostFlowWrapperSignature.ps1','scripts/release_signing_preflight.py',
             'scripts/cloud_windows_signature.py','scripts/cloud_velopack_fixture.py')
+        if ($DerivedWrapperMode) {
+            $codeNames = @('scripts/Invoke-PreparedSigning.ps1','scripts/cloud_wrapper_checkpoint.py',
+                'scripts/Verify-CostFlowWrapperSignature.ps1','scripts/release_signing_preflight.py',
+                'scripts/cloud_windows_signature.py','scripts/cloud_velopack_fixture.py',
+                'scripts/cloud_derived_package_owner.py','scripts/Invoke-DerivedPackageOwner.ps1',
+                'scripts/cloud_signed_package_intake.py','scripts/cloud_wrapper_live_owner.py',
+                'scripts/cloud_full_setup.py','scripts/build_full_setup.py','scripts/read_inno_payload.py',
+                'scripts/cloud_release_assets.py','scripts/cloud_signing_trust.py',
+                'scripts/cloud_inno_compiler_lock.json','scripts/cloud_inno_extract_windows_lock.json',
+                'scripts/cloud_velopack_tool_lock.json','installer/CostFlow-Full-Setup.iss',
+                'velopack_poc/InstallCert.ps1','scripts/CostFlowCurrentUserRoot.cs',
+                'scripts/cloud_wrapper_signing.py','scripts/cloud_windows_acceptance.py',
+    'scripts/cloud_qa_verification_trust.py','scripts/cloud_qa_verification_approval.disabled.json')
+        }
         if (@($approved.implementation.code.PSObject.Properties).Count -ne $codeNames.Count) {
             throw 'Wrapper implementation scope rejected'
         }
@@ -134,14 +208,18 @@ function Check-Python([string[]]$Arguments) {
         $start = [Diagnostics.ProcessStartInfo]::new($descriptor.path)
         $start.UseShellExecute = $false; $start.WorkingDirectory = $repo
         $start.RedirectStandardOutput = $true; $start.RedirectStandardError = $true
-        Set-PublicChildEnvironment $start
+        Set-PublicChildEnvironment $start -DerivedChecker:$DerivedWrapperMode
         foreach ($arg in (@('-I','-B',$checker) + $Arguments)) { $start.ArgumentList.Add($arg) }
+        $waitMs = Owner-WaitMs 180000
         $process = [Diagnostics.Process]::new(); $process.StartInfo = $start
         try {
             if (-not $process.Start()) { throw 'Wrapper checker start failed' }
             $stdout = $process.StandardOutput.ReadToEndAsync(); $stderr = $process.StandardError.ReadToEndAsync()
-            if (-not $process.WaitForExit(180000)) {
-                $process.Kill($true); $process.WaitForExit(); throw 'Wrapper checker timeout'
+            if (-not $process.WaitForExit($waitMs)) {
+                $process.Kill($true)
+                if ($DerivedWrapperMode) { if (-not $process.WaitForExit(3000)) { throw 'Derived checker cleanup incomplete' } }
+                else { $process.WaitForExit() }
+                throw 'Wrapper checker timeout'
             }
             $reply = $stdout.GetAwaiter().GetResult(); [void]$stderr.GetAwaiter().GetResult()
             if ($process.ExitCode -ne 0 -or $reply.Length -gt 4194304) { throw 'Wrapper contract rejected' }
@@ -162,13 +240,17 @@ function Invoke-SignTool([string[]]$Arguments) {
     $start.RedirectStandardOutput = $true; $start.RedirectStandardError = $true
     if ($WrapperMode) { Set-PublicChildEnvironment $start }
     foreach ($arg in $Arguments) { $start.ArgumentList.Add($arg) }
+    $waitMs = Owner-WaitMs 180000
     $process = [Diagnostics.Process]::new(); $process.StartInfo = $start
     try {
         if (-not $process.Start()) { throw 'Native tool start failed' }
         $stdout = $process.StandardOutput.ReadToEndAsync()
         $stderr = $process.StandardError.ReadToEndAsync()
-        if (-not $process.WaitForExit(180000)) {
-            $process.Kill($true); $process.WaitForExit(); throw 'Native tool timeout'
+        if (-not $process.WaitForExit($waitMs)) {
+            $process.Kill($true)
+            if ($DerivedWrapperMode) { if (-not $process.WaitForExit(3000)) { throw 'Derived native tool cleanup incomplete' } }
+            else { $process.WaitForExit() }
+            throw 'Native tool timeout'
         }
         # No native diagnostic string is echoed or saved. Exit 2 is failure.
         [void]$stdout.GetAwaiter().GetResult(); [void]$stderr.GetAwaiter().GetResult()

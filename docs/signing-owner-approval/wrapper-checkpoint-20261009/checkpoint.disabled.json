@@ -12,8 +12,8 @@
     "sha256": ""
   },
   "code": {
-    "scripts/cloud_wrapper_checkpoint.py": "03221099cd1716a04b98d4275f9a1975344657aaaf5399aebfd653e5e98fcddc",
-    "scripts/Verify-CostFlowWrapperSignature.ps1": "130fd911c23d687b790b373cb341b8443c42c937ee6c97ff1b7ca489e8f9abdd"
+    "scripts/cloud_wrapper_checkpoint.py": "c6fc5a4969a63d4266fbad5f00fc2b51eb8af0f09161d189437f77b9b27f6a17",
+    "scripts/Verify-CostFlowWrapperSignature.ps1": "f88633e753f3a1c431d5c321ec22a355866d1dc5ddf369065ce50e33e4bd1998"
   },
   "verification_tools": {
     "pwsh": {

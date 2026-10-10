@@ -1,8 +1,9 @@
 """LOCAL API TEST DOUBLE only: no reviewed intake, API, Windows or installer run.
 
-The independently reviewed owner module is deliberately absent from this branch.
-These inert bytes test its published Path-returning API at the consumer boundary;
-they do not satisfy that module's authenticated package graph or native checks.
+These inert bytes isolate its published Path-returning consumer boundary; they
+do not satisfy the actual owner's authenticated package graph or native checks.
+test_cloud_completed_package_integration exercises the combined Python modules
+with separately identified GitHub/native doubles.
 """
 
 import copy
@@ -100,7 +101,10 @@ def completed_consumer(synthetic_intake, hosted, tmp_path, monkeypatch):
         for name in ("CostFlow-win-Setup.exe", f"CostFlow-{version}-full.nupkg", "CostFlow-win-Portable.zip",
                      "releases.win.json", f"CostFlow-Full-Setup-{version}.exe"):
             (packages / name).write_bytes(("inert, never execute " + name).encode())
-        stub = {"path": "CostFlow_ExecutionStub.exe", "bytes": 4, "sha256": "a" * 64}
+        stub_path = directory / "evidence/stub/signed/CostFlow_ExecutionStub.exe"
+        stub_path.parent.mkdir(parents=True)
+        stub_path.write_bytes(b"stub")
+        stub = {"path": "CostFlow_ExecutionStub.exe", **identity(stub_path)}
         sealed = {"schema": "costflow.wrapper_pack_readback.v1", "signature_import_verified": True,
             "invocation": "inert producer identity", "plan_sha256": "b" * 64, "stub_event_sha256": "c" * 64,
             "setup_event_sha256": "d" * 64, "release_qualified": False, "promotion_allowed": False,
@@ -117,7 +121,7 @@ def completed_consumer(synthetic_intake, hosted, tmp_path, monkeypatch):
             "generated_setup_signing_qualified": False, "wrapper_import": sealed, "full_setup_import": full,
             "readback": {"fixture_files": [stub], "generated_stub_sha256": stub["sha256"], "generated_stub_signing_qualified": False}}
         evidence = directory / "evidence"
-        evidence.mkdir()
+        evidence.mkdir(exist_ok=True)
         write(evidence / "pack-readback.json", packed)
         manifest_path = directory / "package-manifest.json"
         manifest = {"schema": "costflow.derived_package_manifest.v1", "source": binding["source"],

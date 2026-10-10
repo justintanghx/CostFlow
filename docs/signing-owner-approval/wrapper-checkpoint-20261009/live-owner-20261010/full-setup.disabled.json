@@ -1,0 +1,76 @@
+{
+  "schema": "costflow.full_setup_import.v2",
+  "enabled": false,
+  "assembly_approved": false,
+  "import_approved": false,
+  "signing_allowed": false,
+  "promotion_allowed": false,
+  "source": {},
+  "version": "",
+  "inner_checkpoint": {
+    "path": "",
+    "bytes": 0,
+    "sha256": ""
+  },
+  "code": {
+    "scripts/cloud_full_setup.py": "4c98f5b7edaa79b6225b818cb53ce60ab4c8d7c979682c75bd1c629d3170981d",
+    "scripts/build_full_setup.py": "16b8fd7f2f8198b2bf34aa86ead43ef659fe8f4118257272918385739148fe35",
+    "scripts/read_inno_payload.py": "755a801cee5554b099bfbbcb408a9ada4b0f87ebb0e979c1b6c673d140047649",
+    "scripts/release_signing_preflight.py": "c6962fa13d16cf3a159925cec13a27232269e3815360423476797bc6d4f6afce",
+    "scripts/cloud_velopack_fixture.py": "00ae39d8b02ec9fbccc7c0b3e82afbb2760370bf97f601e16a3365f97a1ebc28",
+    "scripts/cloud_wrapper_checkpoint.py": "c6fc5a4969a63d4266fbad5f00fc2b51eb8af0f09161d189437f77b9b27f6a17",
+    "scripts/Verify-CostFlowWrapperSignature.ps1": "f88633e753f3a1c431d5c321ec22a355866d1dc5ddf369065ce50e33e4bd1998",
+    "scripts/cloud_inno_compiler_lock.json": "c44e4bc9d2993bba84b68fede783b7f6e0a772df9a1811445b6af0f776e9776e",
+    "scripts/cloud_inno_extract_windows_lock.json": "5e5ce0cad603feade8b7a3d2eecd0a1fad0c39c24c6be99d66395932cd04f7b5",
+    "installer/CostFlow-Full-Setup.iss": "4313c1a5680fe6c28a736734321c0efab175f3bf92131cc9f1cbae54cdef8d6d",
+    "velopack_poc/InstallCert.ps1": "162af7974c774d68a3ba84f9e97ddd9a06bdbcadd5c643d075d6a942a5070ae9",
+    "scripts/Invoke-LivePreparedOwner.ps1": "1fa46a26b79da26451c5364760b8630b0306873f928bc01331b30eeb73d53308",
+    "scripts/Invoke-PreparedSigning.ps1": "6b5729d3c6fff42056b861978781180cb6cb3f7fd8b69ede8d16dfe9bd17d07a",
+    "scripts/cloud_wrapper_live_owner.py": "2752efd130278bb421224ca209cabb3dcbdca282f702d81f3ee05845626b3709",
+    "scripts/cloud_wrapper_signing.py": "b74c5bbd90f1e76b8033d3f77ae5d4b75ecb66cec18613dc470c611acc873131"
+  },
+  "inputs": {
+    "ca": {
+      "path": "",
+      "bytes": 0,
+      "sha256": ""
+    },
+    "install_script": {
+      "path": "",
+      "bytes": 0,
+      "sha256": ""
+    },
+    "installer": {
+      "path": "",
+      "bytes": 0,
+      "sha256": ""
+    }
+  },
+  "compiler_root": "",
+  "extractor": {
+    "path": "",
+    "bytes": 0,
+    "sha256": ""
+  },
+  "verification_tools": {
+    "pwsh": {
+      "path": "",
+      "bytes": 0,
+      "sha256": ""
+    },
+    "signtool": {
+      "path": "",
+      "bytes": 0,
+      "sha256": ""
+    }
+  },
+  "target": {
+    "unsigned": null,
+    "signed": null
+  },
+  "owner_policy": {
+    "path": "",
+    "bytes": 1081,
+    "sha256": "60f19d07f5cf8f072c0d5560ae0bd8a75ad3840c0889851cc72ea6fc53702b3f"
+  }
+}

@@ -1,7 +1,8 @@
 """Disabled Full Setup assembly and exact public signed-byte import.
 
-Callable only from the live, completed wrapper packing controller. No signing,
-certificate import, installer execution, CLI or workflow activation is provided.
+Callable only from the live, completed wrapper packing controller. An optional
+fixed native owner supplies freshly approved output after unsigned readback.
+No certificate import, installer execution, CLI or workflow activation is provided.
 The repository's pending Windows tool locks reject execution before output.
 """
 from __future__ import annotations
@@ -81,7 +82,8 @@ def tools(plan):
 def read_plan(path, sha256):
     """Static gate also used before any optional pack/tool/output side effect."""
     plan = gate._json(Path(path), sha256)
-    require(set(plan) == {"schema", "enabled", "assembly_approved", "import_approved",
+    live = "owner_policy" in plan
+    require(set(plan) - ({"owner_policy"} if live else set()) == {"schema", "enabled", "assembly_approved", "import_approved",
                           "signing_allowed", "promotion_allowed", "source", "version", "inner_checkpoint",
                           "code", "inputs", "compiler_root", "extractor", "verification_tools", "target"}
             and plan["schema"] == SCHEMA, "PLAN_SCHEMA")
@@ -89,7 +91,14 @@ def read_plan(path, sha256):
             and plan["import_approved"] is True, "DISABLED")
     require(plan["signing_allowed"] is False and plan["promotion_allowed"] is False, "AUTHORITY")
     builder.compiler_arguments("not-executed", plan["version"], ROOT, ROOT / ISS)
-    require(set(plan["code"]) == set(CODE), "CODE_PINS")
+    code = set(CODE)
+    if live:
+        from scripts import cloud_wrapper_live_owner as owner
+
+        owner = owner.implementation(plan["owner_policy"])
+        owner.policy(plan["owner_policy"])
+        code |= owner.CODE
+    require(set(plan["code"]) == code, "CODE_PINS")
     for name, digest in plan["code"].items():
         require(gate._hex(digest) and gate._sha256(ROOT / name) == digest, "CODE_DRIFT")
     require(set(plan["inputs"]) == {"ca", "install_script", "installer"}, "INPUT_SCOPE")
@@ -103,8 +112,11 @@ def read_plan(path, sha256):
     wrapper.bound(plan["inner_checkpoint"])
     require(isinstance(plan["target"], dict) and set(plan["target"]) == {"unsigned", "signed"},
             "TARGET_SCOPE")
-    wrapper.content(plan["target"]["unsigned"])
-    wrapper.bound(plan["target"]["signed"])
+    if live:
+        require(plan["target"] == {"unsigned": None, "signed": None}, "LIVE_OUTPUT_PREDECLARED")
+    else:
+        wrapper.content(plan["target"]["unsigned"])
+        wrapper.bound(plan["target"]["signed"])
     tools(plan)
     return plan, inputs
 
@@ -118,6 +130,7 @@ def load_policy(path, sha256, context):
     require(gate._same(plan["source"], context["plan_value"]["source"]), "SOURCE")
     require(plan["version"] == context["version"]
             and plan["source"]["release_version"] == context["version"], "VERSION")
+    require(plan.get("owner_policy") == context["plan_value"].get("owner_policy"), "OWNER_POLICY")
     require(gate._same(plan["verification_tools"], context["plan_value"]["verification_tools"]),
             "VERIFIER_BINDING")
     return plan, inputs
@@ -130,13 +143,21 @@ def load_plan(path, sha256, context, packages, sealed_pack, completion_path, com
     require(gate._same(current, sealed_pack), "STALE_PACK")
     plan, inputs = load_policy(path, sha256, context)
     completion = gate._json(Path(completion_path), completion_sha256)
-    require(set(completion) == {"schema", "policy_sha256", "pack", "result"}
+    live = "owner_policy" in plan
+    require(set(completion) == ({"schema", "policy_sha256", "pack", "result"}
+                              | ({"target"} if live else set()))
             and completion["schema"] == "costflow.full_setup_completion.v1", "COMPLETION_SCHEMA")
     require(completion["policy_sha256"] == sha256, "COMPLETION_POLICY")
     require(gate._same(completion["pack"], current), "PACK_BINDING")
     wrapper.bound(completion["result"])
-    target = {**plan["target"], "result": completion["result"],
-              "dependency": dependency(plan, current, sha256)}
+    declared = plan["target"]
+    if live:
+        declared = completion["target"]
+        require(isinstance(declared, dict) and set(declared) == {"unsigned", "signed"}, "TARGET_SCOPE")
+        wrapper.content(declared["unsigned"])
+        wrapper.bound(declared["signed"])
+    target = {**declared, "result": completion["result"],
+              "dependency": dependency({**plan, "target": declared}, current, sha256)}
     return {**plan, "target": target}, inputs
 
 
@@ -181,7 +202,7 @@ def cleanup(work, filename, output, succeeded):
 
 
 def complete_full_setup(context, packages, sealed_pack, plan_path, plan_sha256,
-                        completion_path, completion_sha256):
+                        completion_path=None, completion_sha256=None, *, owner=None):
     """Continue a live signed inner pack, build unsigned outer, import exact signed outer.
 
     There is one target, one fresh output and no restoration from JSON receipts.
@@ -189,11 +210,24 @@ def complete_full_setup(context, packages, sealed_pack, plan_path, plan_sha256,
     Tool pins are checked before creating output and again at every readback.
     """
     packages = Path(packages)
+    from scripts.cloud_derived_package_owner import DerivedNativeOwner
+    from scripts.cloud_wrapper_live_owner import PreparedNativeOwner
+
+    live = type(owner) in (PreparedNativeOwner, DerivedNativeOwner)
+    require(owner is None or live, "OWNER_TYPE")
+    if live:
+        require(owner.context is context and owner.full_policy ==
+                {"path": str(plan_path), **wrapper.identity(Path(plan_path))}
+                and completion_path is None and completion_sha256 is None, "OWNER_BINDING")
     def reload():
+        if live and completion_path is None:
+            require(gate._same(wrapper.finish(context, packages), sealed_pack), "STALE_PACK")
+            return load_policy(plan_path, plan_sha256, context)
         return load_plan(plan_path, plan_sha256, context, packages, sealed_pack,
                          completion_path, completion_sha256)
 
     plan, inputs = reload()
+    require(("owner_policy" in plan) == live, "OWNER_REQUIRED")
     require(sys.platform == "win32" and os.environ.get("GITHUB_ACTIONS") == "true"
             and os.environ.get("RUNNER_OS") == "Windows"
             and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted"
@@ -236,14 +270,15 @@ def complete_full_setup(context, packages, sealed_pack, plan_path, plan_sha256,
         wrapper.invocation(context)
         require({p.name for p in compiled.iterdir()} == {filename}, "COMPILED_SCOPE")
         unsigned = compiled / filename
-        require(wrapper.identity(unsigned) == plan["target"]["unsigned"], "UNSIGNED_BINDING")
+        actual_unsigned = wrapper.identity(unsigned)
+        require(live or actual_unsigned == plan["target"]["unsigned"], "UNSIGNED_BINDING")
         # Signing cannot silently change the staged Setup, root or scripts.
         for row in staged_rows:
             require(wrapper.identity(work / row["path"]) == {key: row[key] for key in ("bytes", "sha256")},
                     "STAGING_DRIFT")
         (output / "unsigned").mkdir()
         shutil.copyfile(unsigned, output / "unsigned" / filename)
-        require(wrapper.identity(output / "unsigned" / filename) == plan["target"]["unsigned"], "UNSIGNED_COPY")
+        require(wrapper.identity(output / "unsigned" / filename) == actual_unsigned, "UNSIGNED_COPY")
         rows = [{"path": "tmp/" + name, **wrapper.identity(path)} for name, path in
                 (("CostFlow-Setup.exe", packages / wrapper.SETUP), ("costflow_ca.cer", inputs["ca"]),
                  ("InstallCert.ps1", inputs["install_script"]))]
@@ -270,6 +305,13 @@ def complete_full_setup(context, packages, sealed_pack, plan_path, plan_sha256,
 
         diagnostics["stage"] = "unsigned-readback"
         extract(unsigned, "unsigned")
+        if live:
+            selected = owner.full_target(output / "unsigned" / filename, plan, sealed_pack)
+            completion_path, completion_sha256 = wrapper.bound(selected), selected["sha256"]
+            diagnostics.update(signing_performed=True, private_key_used=True)
+            plan, inputs = reload()
+            require(plan["target"]["unsigned"] == actual_unsigned, "UNSIGNED_BINDING")
+            diagnostics["completion_sha256"] = completion_sha256
         diagnostics["stage"] = "outer-signature"
         target = plan["target"]
         verification_plan = {**plan, "stages": {"full_setup": target}}

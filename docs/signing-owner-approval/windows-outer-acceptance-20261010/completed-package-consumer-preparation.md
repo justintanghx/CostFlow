@@ -1,4 +1,10 @@
-# Isolated completed-package consumer preparation
+# Completed-package consumer preparation
+
+The isolated history below is now superseded for source preparation by the
+[combined module checkpoint](completed-package-combined-preparation.md): accepted
+consumer `4d1ad027d65cf55f1bd6703a79212e9d0bc41ab3` and accepted author
+`f80d96ca7662b8d1f349db620cb58ffca1785c9e` are integrated in a new preparation
+branch. Operational approvals and Windows qualifications remain disabled.
 
 This patch starts at accepted consumer `a9d0cf3b10c86f466676bbe721cb0afcd4f15289`
 (tree `0b5fe2843dda5935b7c4a24ec7ab90e5b6e84356`). It reads the API published in
@@ -38,6 +44,11 @@ retained identities, and checks all five completed package files before native
 use. The existing wrapper, FullSetup, signature, packaged stub, baseline,
 upgrade, shipping, recovery, process ownership and machine-public-store checks
 remain required. Native installation uses the completed FullSetup path directly.
+For a completed package the signed generated stub comes from the authenticated
+manifest's retained `evidence/stub/signed/CostFlow_ExecutionStub.exe`; the producer
+`fixture_files` field contains only the original application files. Its exact
+bytes/hash and `generated_stub_sha256` must agree. Its retained identity is
+rechecked with the package and trust evidence before outer baselining/use.
 
 ## Failure and retention
 
@@ -73,10 +84,10 @@ false.
 
 ## Independent review and native boundary
 
-Author candidate `05d94f36a4aed8065e03086320783f7d83c54f5b` (tree
+At the isolated checkpoint, author candidate `05d94f36a4aed8065e03086320783f7d83c54f5b` (tree
 `91a2236af63292b0c4d9be22964dc8f0063adc2d`) delivered the deadline, bounded-read,
 latest-producer and separate temporary CurrentUser Root fixes. It is still under
-independent review and is not combined here. This patch defines or enables none
+independent review and was not combined. This consumer defines or enables none
 of that approval schema. The real intake must
 finish that envelope and prove its cleanup/baseline restoration before returning
 success. Only after that success may the existing outer continuation take its
@@ -108,10 +119,10 @@ The new local fixtures use `local.api_test_double.not_authority`, deliberately
 invalid as a real approval. Negative and drift tests prove the consumer boundary
 with inert files and native adapters; they do not approve or rehearse trust.
 
-After independent review, combining the fixed module requires joint source/code
-pin reconciliation, real authenticated intake regression and explicit owner
-approval. This isolated branch cannot execute the completed mode successfully
-without that module and approval. Tests here establish consumer wiring,
+The combined checkpoint reconciles source/code pins and tests the actual Python
+intake graph and consumer together using explicit GitHub/native doubles.
+Operational execution still requires explicit independent owner approvals and
+accepted fixed inputs. The isolated API-double tests establish consumer wiring,
 zero QA packing, failure ownership and terminal propagation only. They do not
 establish Windows, Authenticode, UAC, certificate-store, installation, upgrade,
 shipping or recovery acceptance.
