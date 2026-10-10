@@ -1,70 +1,184 @@
-"""Fixed report execution prepared for an explicitly authorized tool connection.
+"""Fixed report CLI using existing native Git authentication; closed by default.
 
-The source gate is closed. No bootstrap, credential discovery, old Guard bypass,
-automatic retry, schedule or background service. Inject the existing authenticated
-GitHub tool dispatcher and existing TAT client factory only after activation review.
-Offline callers exercise exactly the same orchestration with a local bare store.
+No platform dispatcher, client factory, bootstrap, retry or background service.
+Live/query require the fixed nonsecret activation record before SDK credentials.
+Cold cache preparation is a separate explicit read-only command.
 """
 
 from __future__ import annotations
 
 import copy
+import ctypes
 import hashlib
+import importlib.metadata
 import importlib.util
 import json
+import os
+import re
+import shutil
+import stat
+import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
-_spec = importlib.util.spec_from_file_location(
-    "costflow_git_report_custody", Path(__file__).with_name("host_report_git_custody.py")
-)
-custody = importlib.util.module_from_spec(_spec)
-sys.modules[_spec.name] = custody
-_spec.loader.exec_module(custody)
-report = custody.report
-
-LIVE_CONNECTION_ENABLED = False
-API = "https://api.github.com/repos/" + custody.REPOSITORY
-TOOLS = {
-    name: "mcp__codex_apps__github_" + name
-    for name in ("fetch", "create_blob", "create_tree", "create_commit", "update_ref")
+ROOT = Path(__file__).resolve().parents[1]
+ORIGIN_URL = "https://github.com/justintanghx/CostFlow.git"
+ACTIVATION = Path("/workspace/.costflow-host-report-git-custody.activation.json")
+ACTIVATION_SCHEMA = "costflow.host_report_git_activation.v1"
+SDK_PINS = {
+    "tencentcloud-sdk-python-common": "3.1.177", "tencentcloud-sdk-python-lighthouse": "3.1.177",
+    "tencentcloud-sdk-python-tat": "3.1.106", "requests": "2.34.2", "certifi": "2026.7.22",
+    "charset-normalizer": "3.5.2", "idna": "3.20", "urllib3": "2.8.0",
 }
+LOCK_HASHES = {
+    "tencent-readonly-sdk.txt": "8e1bbb6b092321d87c4905add37a539644af72398a277c6a9f9176d0678b24a9",
+    "tencent-tat-readonly-sdk.txt": "70a170d59650e652c3ef971f32ab6da601f46749989ea212e70071525faadac2",
+}
+REFERENCES = ("owner_approval_reference", "broken_continuity_reference",
+              "old_submitters_fenced_reference", "unknown_submissions_resolved_reference", "grant_route_reference")
 
 
-def git_oid(kind, raw):
-    return hashlib.sha1(kind.encode() + b" " + str(len(raw)).encode() + b"\0" + raw).hexdigest()
+def load(name, filename):
+    spec = importlib.util.spec_from_file_location(name, Path(__file__).with_name(filename))
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
 
 
-def tool_value(result):
-    """Unwrap the existing connector's CallToolResult without retaining diagnostics."""
-    if type(result) is dict and "isError" in result and result["isError"] is not False:
-        custody.stop("GitUnavailable")
-    if type(result) is dict and "structuredContent" in result:
-        result = result["structuredContent"]
-        if type(result) is not dict:
-            custody.stop("GitUnavailable")
-        if "content" in result and "sha" not in result:
-            result = result["content"]
-    return result
+custody = load("costflow_native_report_custody", "host_report_git_custody.py")
+runner = load("costflow_native_report_process", "phase7s_pytest_lanes.py")
+report = custody.report
+LOCAL_CODES = frozenset({
+    "CustodyActivationBlocked", "ActivationRejected", "SourceBindingRejected", "SDKLockRejected",
+    "ClockUntrusted", "GitUnavailable", "GitDeadline", "GitCleanupFailed", "RouteRejected",
+    "RefRejected", "RefRewritten", "ParentRejected", "TreeRejected", "LedgerRejected",
+    "HistoryBudget", "CachePreparationRequired", "CASConflict", "WriteUnconfirmed",
+    "UnknownSubmissionBlocked", "InvocationNotOwned", "TerminalNotOwned", "RequestUnresolved",
+    "HourlyLimit", "TaskRejected", "TerminalRejected", "InvalidArguments",
+})
 
 
-class GitHubToolStore:
-    """Execute supported tools and audit their returned objects; never create a ref.
+class _Timeval(ctypes.Structure):
+    _fields_ = [("seconds", ctypes.c_long), ("microseconds", ctypes.c_long)]
 
-    call(tool_name, arguments) is the existing authenticated tool bridge. It must
-    return the actual CallToolResult, not a parameter model or fixture SHA. A bridge
-    failure is uncertain; no mutation is retried. update_ref uses the connector's
-    mandatory expected_sha lease, never a substitute raw REST fast-forward update.
+
+class _NtpTimeval(ctypes.Structure):
+    _fields_ = [("time", _Timeval), ("maxerror", ctypes.c_long), ("esterror", ctypes.c_long),
+               ("tai", ctypes.c_long), ("reserved", ctypes.c_long * 4)]
+
+
+class KernelClock:
+    """Read-only Linux/glibc NTP getter, not a caller-provided trust boolean."""
+
+    def __init__(self):
+        if sys.platform != "linux" or ctypes.sizeof(ctypes.c_long) != 8 or ctypes.sizeof(_NtpTimeval) != 72:
+            custody.stop("ClockUntrusted")
+        try:
+            self.getter = ctypes.CDLL(None, use_errno=True).ntp_gettimex
+            self.getter.argtypes = [ctypes.POINTER(_NtpTimeval)]
+            self.getter.restype = ctypes.c_int
+        except (AttributeError, OSError):
+            custody.stop("ClockUntrusted")
+        self.previous = None
+
+    def sample(self):
+        value = _NtpTimeval()
+        before = time.monotonic()
+        state = self.getter(ctypes.byref(value))  # Pure getter: no clock adjustment API.
+        after = time.monotonic()
+        if (state != 0 or not 0 <= value.maxerror <= 1_000_000 or not 0 <= value.esterror <= 1_000_000
+                or not 0 <= value.time.microseconds < 1_000_000 or value.time.seconds <= 0
+                or after - before > 1):
+            custody.stop("ClockUntrusted")
+        utc = value.time.seconds + value.time.microseconds / 1_000_000
+        if self.previous:
+            old_utc, old_mono = self.previous
+            if utc < old_utc or abs((utc - old_utc) - (after - old_mono)) > 2:
+                custody.stop("ClockUntrusted")
+        self.previous = utc, after
+        return custody.ClockSample(value.time.seconds, True)
+
+
+class NativeGit(custody.OfflineGit):
+    """Fixed origin/ref transport plus local immutable objects, never a ref initializer.
+
+    Existing Git credentials stay with Git. No credential value/config is copied,
+    discovered or logged. The CLI supplies authorization only after its fixed gate.
+    head() is the last exact remote observation; writes are fenced by pre-push
+    old-OID validation and receive-pack's atomic old-OID transaction.
     """
 
-    def __init__(self, call, *, authorized=False, within_deadline=lambda: None):
-        if LIVE_CONNECTION_ENABLED is not True or authorized is not True:
-            custody.stop("LiveCustodyDisabled")
-        if not callable(call) or not callable(within_deadline):
-            custody.stop("BridgeRejected")
-        self.call, self.within_deadline = call, within_deadline
-        self._commits, self._trees = {}, {}
+    def __init__(self, *, deadline, authorized=False):
+        if authorized is not True:
+            custody.stop("CustodyActivationBlocked")
+        self.path, self.deadline = ROOT, deadline
+        self.executable = shutil.which("git")
+        self.observed_sha = None
+        self._parents, self._records = {}, {}
+        self.network_counts = {"ls-remote": 0, "fetch": 0, "push": 0}
+        self.cleanup = None
+        if self.executable is None or self.git("remote", "get-url", "origin").decode().strip() != ORIGIN_URL:
+            custody.stop("RouteRejected")
+        if self.git("remote", "get-url", "--push", "origin").decode().strip() != ORIGIN_URL:
+            custody.stop("RouteRejected")
+
+    def _process(self, args, *, data=None, limit=1024 * 1024, network=None):
+        remaining = self.deadline - time.monotonic()
+        if remaining <= 4:
+            custody.stop("GitDeadline")
+        command = [self.executable, "--no-optional-locks", "--no-replace-objects", "-c", "core.hooksPath=" + os.devnull,
+                   "-c", "commit.gpgsign=false", "-c", "user.name=CostFlow report custody",
+                   "-c", "user.email=custody@example.invalid", "-C", str(self.path), *args]
+        if network:
+            self.network_counts[network] += 1
+            command = ["/usr/bin/env", "GIT_TERMINAL_PROMPT=0", *command]
+        process = subprocess.Popen(command, stdin=subprocess.PIPE if data is not None else subprocess.DEVNULL,
+                                   stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True)
+        process._costflow_spawn_identity = runner._lane_process_identity(process.pid)
+        try:
+            output, _ = process.communicate(data, timeout=min(10, remaining - 4))
+        except BaseException:
+            self.cleanup = runner._terminate_lane_process(process, grace=0.2)
+            error = custody.CustodyError("GitDeadline" if self.cleanup["cleanup_complete"] else "GitCleanupFailed")
+            error.cleanup_receipt = self.cleanup
+            raise error from None
+        finally:
+            for stream in (process.stdin, process.stdout):
+                if stream is not None:
+                    stream.close()
+        if len(output) > limit:
+            custody.stop("GitUnavailable")
+        return subprocess.CompletedProcess([], process.returncode, output)
+
+    def git(self, *args, data=None, limit=1024 * 1024, check=True):
+        result = self._process(args, data=data, limit=limit)
+        if check and result.returncode:
+            custody.stop("GitUnavailable")
+        return result.stdout if check else result.returncode
+
+    def refresh(self, *, fetch=False):
+        result = self._process(("ls-remote", "--symref", "--refs", "origin", custody.REF), limit=256, network="ls-remote")
+        match = re.fullmatch(rb"([0-9a-f]{40})\t" + custody.REF.encode() + rb"\n", result.stdout)
+        if result.returncode or match is None or match[1] == b"0" * 40:
+            custody.stop("RefRejected")  # A missing ref never grants creation authority.
+        sha = match[1].decode()
+        if self.git("cat-file", "-e", sha + "^{commit}", check=False):
+            if not fetch:
+                custody.stop("CachePreparationRequired")
+            result = self._process(("fetch", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head",
+                                    "--refmap=", "origin", sha), network="fetch")
+            if result.returncode or self.git("cat-file", "-e", sha + "^{commit}", check=False):
+                custody.stop("GitUnavailable")
+        self.observed_sha = sha
+        return sha
+
+    def head(self):
+        if self.observed_sha is None:
+            custody.stop("RefRejected")
+        return self.observed_sha
 
     def _remember(self, cache, sha, value):
         if sha not in cache and len(cache) >= custody.MAX_OFFLINE_HISTORY + 2:
@@ -72,233 +186,276 @@ class GitHubToolStore:
         cache[sha] = copy.deepcopy(value)
         return copy.deepcopy(value)
 
-    def _call(self, name, args, *, raw=False):
-        self.within_deadline()
-        try:
-            result = tool_value(self.call(TOOLS[name], copy.deepcopy(args)))
-            if not raw and type(result) is str:
-                result = report.strict_json(result)
-        except (custody.CustodyError, report.ReportError):
-            raise
-        except Exception:
-            custody.stop("GitUnavailable")
-        self.within_deadline()
-        if (raw and type(result) is not str) or (not raw and type(result) is not dict):
-            custody.stop("GitUnavailable")
-        return result
-
-    def _get(self, suffix, *, raw=False):
-        return self._call("fetch", {"url": API + suffix}, raw=raw)
-
-    def head(self):
-        ref = self._get("/git/ref/heads/" + custody.BRANCH)
-        obj = ref.get("object", {})
-        if (ref.get("ref") != custody.REF or type(obj) is not dict
-                or obj.get("type") != "commit" or not custody.hex_value(obj.get("sha"), 40)):
-            custody.stop("RefRejected")
-        return obj["sha"]
-
-    def _commit(self, sha, *, refresh=False):
-        if not custody.hex_value(sha, 40):
-            custody.stop("RefRejected")
-        if not refresh and sha in self._commits:
-            return copy.deepcopy(self._commits[sha])
-        commit = self._get("/git/commits/" + sha)
-        tree, parents = commit.get("tree", {}), commit.get("parents")
-        if (commit.get("sha") != sha or type(tree) is not dict
-                or not custody.hex_value(tree.get("sha"), 40) or type(parents) is not list
-                or len(parents) > 2 or any(type(p) is not dict or not custody.hex_value(p.get("sha"), 40)
-                                          for p in parents)):
-            custody.stop("ParentRejected")
-        return self._remember(self._commits, sha, commit)
-
     def parents(self, sha):
-        return [parent["sha"] for parent in self._commit(sha)["parents"]]
-
-    def _blob(self, sha):
-        if not custody.hex_value(sha, 40):
-            custody.stop("TreeRejected")
-        text = self._get("/git/blobs/" + sha, raw=True)
-        try:
-            raw = text.encode("ascii")
-        except UnicodeError:
-            custody.stop("LedgerRejected")
-        if not 0 < len(raw) <= custody.MAX_STATE_BYTES or git_oid("blob", raw) != sha:
-            custody.stop("LedgerRejected")
-        return raw
-
-    def _record_at_tree(self, sha, *, refresh=False):
-        if not refresh and sha in self._trees:
-            return copy.deepcopy(self._trees[sha])
-        tree = self._get("/git/trees/" + sha)
-        rows = tree.get("tree")
-        if (tree.get("sha") != sha or tree.get("truncated") is not False
-                or type(rows) is not list or len(rows) != 1 or type(rows[0]) is not dict):
-            custody.stop("TreeRejected")
-        row = rows[0]
-        if (row.get("path") != custody.STATE_FILE or row.get("type") != "blob"
-                or row.get("mode") != "100644" or not custody.hex_value(row.get("sha"), 40)
-                or type(row.get("size")) is not int or not 0 < row["size"] <= custody.MAX_STATE_BYTES):
-            custody.stop("TreeRejected")
-        raw_tree = b"100644 " + custody.STATE_FILE.encode() + b"\0" + bytes.fromhex(row["sha"])
-        if git_oid("tree", raw_tree) != sha:
-            custody.stop("TreeRejected")
-        raw = self._blob(row["sha"])
-        if len(raw) != row["size"]:
-            custody.stop("LedgerRejected")
-        try:
-            value = report.strict_json(raw)
-        except report.ReportError:
-            custody.stop("LedgerRejected")
-        return self._remember(self._trees, sha, value)
+        if sha not in self._parents:
+            self._remember(self._parents, sha, super().parents(sha))
+        return copy.deepcopy(self._parents[sha])
 
     def record(self, sha):
-        return self._record_at_tree(self._commit(sha)["tree"]["sha"])
+        if sha not in self._records:
+            self._remember(self._records, sha, super().record(sha))
+        return copy.deepcopy(self._records[sha])
 
     def readback(self, sha):
-        # The new object must be read after ref update, even if its create receipt
-        # was already audited. Only older immutable objects may use the cache.
-        commit = self._commit(sha, refresh=True)
-        self._record_at_tree(commit["tree"]["sha"], refresh=True)
-
-    def child(self, expected_sha, record):
-        if self.head() != expected_sha:
-            custody.stop("CASConflict")
-        raw = custody.canonical(record)
-        if len(raw) > custody.MAX_STATE_BYTES:
-            custody.stop("LedgerRejected")
-        blob = self._call("create_blob", {
-            "repository_full_name": custody.REPOSITORY, "content": raw.decode("ascii"), "encoding": "utf-8",
-        }).get("sha")
-        if blob != git_oid("blob", raw) or self._blob(blob) != raw:
-            custody.stop("LedgerRejected")
-        expected_tree = git_oid("tree", b"100644 " + custody.STATE_FILE.encode() + b"\0" + bytes.fromhex(blob))
-        tree = self._call("create_tree", {
-            "repository_full_name": custody.REPOSITORY, "base_tree_sha": None,
-            "tree_elements": [{"path": custody.STATE_FILE, "mode": "100644", "type": "blob", "sha": blob}],
-        }).get("sha")
-        if tree != expected_tree or custody.canonical(self._record_at_tree(tree)) != raw:
-            custody.stop("TreeRejected")
-        sha = self._call("create_commit", {
-            "repository_full_name": custody.REPOSITORY, "tree_sha": tree, "parent_sha": expected_sha,
-            "additional_parent_shas": [], "message": "Host report custody: " + record["phase"] + "\n",
-        }).get("sha")
-        commit = self._commit(sha)
-        if ([parent["sha"] for parent in commit["parents"]] != [expected_sha]
-                or commit["tree"]["sha"] != tree or custody.canonical(self.record(sha)) != raw):
-            custody.stop("ParentRejected")
-        return sha  # The actual connector-created commit SHA, never a local proposal SHA.
+        if self.refresh() != sha:
+            custody.stop("WriteUnconfirmed")
+        self._parents.pop(sha, None)
+        self._records.pop(sha, None)
+        super().readback(sha)  # Exact remote OID binds these immutable local objects.
 
     def update_ref(self, *, sha, expected_sha, force=False):
-        if force is not False or self.parents(sha) != [expected_sha]:
+        if force is not False or not custody.hex_value(expected_sha, 40) or self.parents(sha) != [expected_sha]:
             custody.stop("ParentRejected")
-        if self.head() != expected_sha:
-            custody.stop("CASConflict")
-        self._call("update_ref", {"repository_full_name": custody.REPOSITORY,
-                                  "branch_name": custody.BRANCH, "sha": sha,
-                                  "expected_sha": expected_sha, "force": False})
-        # Custody.confirm independently reads the actual ref, sole-parent history,
-        # tree and blob through this same store before exposing a permit.
+        with tempfile.TemporaryDirectory(prefix="costflow-fixed-prepush-") as temporary:
+            directory = Path(temporary)
+            denied = directory / "denied"
+            hook = directory / "pre-push"
+            text = ("#!" + sys.executable + "\nimport sys\nfrom pathlib import Path\n"
+                    + "raw=sys.stdin.read(1025)\nrows=raw.splitlines()\n"
+                    + "allowed=len(raw)<=1024 and len(rows)==1 and sys.argv[1:]==" + repr(["origin", ORIGIN_URL]) + "\n"
+                    + "fields=rows[0].split() if rows else []\n"
+                    + "allowed=allowed and len(fields)==4 and fields[1:]=="
+                    + repr([sha, custody.REF, expected_sha]) + "\n"
+                    + "if not allowed:\n Path(" + repr(str(denied)) + ").write_bytes(b'CASConflict')\n sys.exit(1)\n")
+            hook.write_text(text)
+            hook.chmod(0o700)  # Only this newly owned temporary transport hook.
+            result = self._process(("-c", "core.hooksPath=" + str(directory), "push", "--porcelain",
+                                    "--no-force", "--no-follow-tags", "--no-mirror", "--recurse-submodules=no",
+                                    "origin", sha + ":" + custody.REF), limit=4096, network="push")
+            if denied.exists():
+                custody.stop("CASConflict")
+            if result.returncode:
+                custody.stop("GitUnavailable")  # May be accepted: caller keeps WriteUncertain, no retry.
 
 
-def fixed_client(secret_id, secret_key, protocol):
-    """Reuse already supplied credentials; this function discovers or reads none."""
-    return report.make_client(secret_id, secret_key, protocol)
+def sdk_models():
+    if sys.version_info[:3] != (3, 13, 7):
+        custody.stop("SDKLockRejected")
+    for name, digest in LOCK_HASHES.items():
+        if hashlib.sha256((ROOT / "requirements" / name).read_bytes()).hexdigest() != digest:
+            custody.stop("SDKLockRejected")
+    for name, version in SDK_PINS.items():
+        try:
+            installed = importlib.metadata.version(name)
+        except importlib.metadata.PackageNotFoundError:
+            custody.stop("SDKLockRejected")
+        if installed != version:
+            custody.stop("SDKLockRejected")
+    with report.reader._retained._quiet_sdk():
+        *_, models = report.reader._sdk()
+    return models
 
 
-def run_fixed_report(owner, client, models, protocol, clock, *, secrets=(), sleep=time.sleep):
-    """Single synchronous claimant; one Invoke and retained bounded polling.
-
-    No recovery writes or retries are automatic. On uncertainty the caller retains
-    this owner for read-only confirm; a new process can only query a known ID.
-    clock supplies reviewed ClockSample inputs; wall time is never declared trusted.
-    """
-    invocation_id = None
-
-    def call(action, payload):
-        protocol.expect(action, payload)
-        with report.reader._retained._quiet_sdk():
-            request = getattr(models, action + "Request")()
-            request.from_json_string(json.dumps(payload))
-            result = getattr(client, action)(request)
-        protocol.within_deadline()
-        return result
-
+def activation():
+    keys = {"schema", "enabled", "repository", "ref", "operation_sha256", "source_commit", "source_tree",
+            "installation_epoch", "anchor_sha", *REFERENCES}
     try:
-        # No alternate binding, expanded transport budget or caller-selected scope.
+        fd = os.open(ACTIVATION, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        custody.stop("CustodyActivationBlocked")
+    try:
+        info = os.fstat(fd)
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o600
+                or info.st_nlink != 1 or not 0 < info.st_size <= 4096):
+            custody.stop("ActivationRejected")
+        with os.fdopen(fd, "rb", closefd=False) as stream:
+            value = report.strict_json(stream.read(4097))
+    finally:
+        os.close(fd)
+    if type(value) is not dict or set(value) != keys or value["enabled"] is not True:
+        custody.stop("CustodyActivationBlocked")
+    if (value["schema"] != ACTIVATION_SCHEMA or value["repository"] != custody.REPOSITORY
+            or value["ref"] != custody.REF or value["operation_sha256"] != custody.OPERATION_SHA256
+            or not custody.hex_value(value["source_commit"], 40) or not custody.hex_value(value["source_tree"], 40)
+            or not custody.hex_value(value["installation_epoch"], 32) or not custody.hex_value(value["anchor_sha"], 40)
+            or any(type(value[key]) is not str or re.fullmatch(r"[A-Za-z0-9_.:-]{1,256}", value[key]) is None
+                   for key in REFERENCES)):
+        custody.stop("ActivationRejected")
+    executable = shutil.which("git")
+    for args, expected in ((["rev-parse", "HEAD"], value["source_commit"]),
+                           (["rev-parse", "HEAD^{tree}"], value["source_tree"]),
+                           (["status", "--porcelain=v1", "--untracked-files=all"], "")):
+        result = subprocess.run([executable, "-C", str(ROOT), *args], stdout=subprocess.PIPE,
+                                stderr=subprocess.DEVNULL, timeout=3, check=False)
+        if result.returncode or result.stdout.decode().strip() != expected:
+            custody.stop("SourceBindingRejected")
+    return value
+
+
+def credentials():
+    # Same existing secure-channel variables as the retained client, only after
+    # activation, source, SDK, trusted time and custody snapshot checks passed.
+    try:
+        return tuple(os.environ[key] for key in report.reader.ENV_KEYS)
+    except KeyError:
+        raise report.reader.ReadOnlyError("CredentialsMissing") from None
+
+
+def error_result(exc, *, owner=None, protocol=None, invocation_id=None, secrets=()):
+    if isinstance(exc, custody.CustodyError):
+        code = str(exc) if str(exc) in LOCAL_CODES else "CustodyBlocked"
+        error = {"code": code, "RequestId": None}
+    else:
+        error = report.safe_error(exc, secrets)
+    result = {"result": "error", "action": protocol.action if protocol else None,
+              "invocation_id": invocation_id, "error": error}
+    if owner and owner.unconfirmed:
+        proposal = owner.unconfirmed
+        result["unconfirmed_write"] = {"expected_sha": proposal.expected_sha, "proposed_sha": proposal.sha,
+                                       "phase": proposal.record["phase"], "request_id": proposal.record["request_id"]}
+    cleanup = getattr(exc, "cleanup_receipt", None)
+    if cleanup is None and owner:
+        cleanup = getattr(owner.store, "cleanup", None)
+    if cleanup is not None:
+        result["git_cleanup"] = cleanup
+    return result
+
+
+def sdk_call(client, models, protocol, action, payload):
+    protocol.expect(action, payload)
+    with report.reader._retained._quiet_sdk():
+        request = getattr(models, action + "Request")()
+        request.from_json_string(json.dumps(payload))
+        response = getattr(client, action)(request)
+    protocol.within_deadline()
+    return response
+
+
+def poll_known(owner, client, models, protocol, clock, *, query_only, secrets=(), sleep=time.sleep):
+    state = owner.snapshot().record
+    invocation_id = state["invocation_id"]
+    if invocation_id is None:
+        custody.stop("UnknownSubmissionBlocked")
+    report.identifier(invocation_id, secrets)
+    task_id = state["task_id"]
+    for index in range(report.MAX_POLLS):
+        response = sdk_call(client, models, protocol, "DescribeInvocationTasks", report.task_payload(invocation_id))
+        rows = response.InvocationTaskSet
+        if (type(response.TotalCount) is not int or type(rows) is not list
+                or response.TotalCount != len(rows) or len(rows) > 1):
+            report.fail("TaskRejected")
+        if rows:
+            task = rows[0]
+            if (task.InvocationId != invocation_id or task.CommandId != report.COMMAND
+                    or task.InstanceId != report.INSTANCE):
+                report.fail("TaskRejected")
+            observed_id = report.identifier(task.InvocationTaskId, secrets)
+            if not re.fullmatch(r"invt-[a-z0-9]{1,64}", observed_id) or task_id not in (None, observed_id):
+                report.fail("TaskRejected")
+            task_id = observed_id
+            if task.TaskStatus in report.TERMINAL:
+                request_id = report.reader._retained._request_id(response.RequestId, secrets)
+                now = clock.sample()
+                if query_only:
+                    custody.checked_time(now, state["updated_at"])
+                    validated = custody.validate_terminal(task, state["submitted_at"], now.utc_seconds, secrets)
+                    if state["report_sha256"] and hashlib.sha256(custody.canonical(validated)).hexdigest() != state["report_sha256"]:
+                        custody.stop("TerminalRejected")
+                else:
+                    _, validated = owner.finish(response, now, secrets=secrets, return_report=True)
+                protocol.within_deadline()
+                return {"result": "success", "mode": "query-known" if query_only else "live-report",
+                        "invocation_id": invocation_id, "task_id": task_id,
+                        "verified_command_sha256": report.reader.BODY_HASH, "report": validated,
+                        "RequestId": request_id, "custody_written": not query_only}
+            if task.TaskStatus not in report.PENDING:
+                report.fail("TaskRejected")
+        if index + 1 < report.MAX_POLLS:
+            protocol.within_deadline()
+            sleep(min(report.POLL_SECONDS, max(0, protocol.deadline - time.monotonic())))
+    report.fail("PollLimit")
+
+
+def run_fixed_report(owner, client, models, protocol, clock, *, query_only=False, secrets=(), sleep=time.sleep):
+    invocation_id = None
+    try:
         if protocol.binding is not None or protocol.max_polls != report.MAX_POLLS:
             report.fail("ScopeRejected")
-        protocol.deadline = min(protocol.deadline, time.monotonic() + report.PROCESS_SECONDS)
-        settings = report.reader.sanitize_response(call("DescribeCommands", report.reader.payload_for()))
+        settings = report.reader.sanitize_response(sdk_call(client, models, protocol, "DescribeCommands", report.reader.payload_for()))
         if settings["settings_accepted"] is not True:
             report.fail("SettingsRejected")
-        owner.reserve(clock())
-        owner.prepare_invoke(clock())
-        plan = owner.invoke_plan()  # This still-live owner consumes it exactly once.
-        response = call(plan["action"], plan["payload"])
-        invocation_id = report.identifier(response.InvocationId, secrets)
-        owner.record_invocation(invocation_id, clock())
-        task_id = None
-        for index in range(report.MAX_POLLS):
-            plan = owner.poll_plan()
-            response = call(plan["action"], plan["payload"])
-            rows = response.InvocationTaskSet
-            if (type(response.TotalCount) is not int or type(rows) is not list
-                    or response.TotalCount != len(rows) or len(rows) > 1):
-                report.fail("TaskRejected")
-            if rows:
-                task = rows[0]
-                if (task.InvocationId != invocation_id or task.CommandId != report.COMMAND
-                        or task.InstanceId != report.INSTANCE):
-                    report.fail("TaskRejected")
-                observed_id = report.identifier(task.InvocationTaskId, secrets)
-                if task_id not in (None, observed_id):
-                    report.fail("TaskRejected")
-                task_id = observed_id
-                if task.TaskStatus in report.TERMINAL:
-                    request_id = report.reader._retained._request_id(response.RequestId, secrets)
-                    _, validated = owner.finish(response, clock(), secrets=secrets, return_report=True)
-                    return {"result": "success", "invocation_id": invocation_id, "task_id": task_id,
-                            "verified_command_sha256": report.reader.BODY_HASH, "report": validated,
-                            "RequestId": request_id}
-                if task.TaskStatus not in report.PENDING:
-                    report.fail("TaskRejected")
-            if index + 1 < report.MAX_POLLS:
-                protocol.within_deadline()
-                sleep(min(report.POLL_SECONDS, max(0, protocol.deadline - time.monotonic())))
-        report.fail("PollLimit")
-    except BaseException as exc:
-        if isinstance(exc, custody.CustodyError):
-            # Do not render connector diagnostics or an arbitrary exception message.
-            code = "WriteUnconfirmed" if isinstance(exc, custody.WriteUncertain) else "CustodyBlocked"
-            error = {"code": code, "RequestId": None}
+        if not query_only:
+            owner.reserve(clock.sample())
+            owner.prepare_invoke(clock.sample())
+            owner.store.refresh()  # Fresh exact ref before consuming the same PID's permit.
+            plan = owner.invoke_plan()
+            response = sdk_call(client, models, protocol, plan["action"], plan["payload"])
+            invocation_id = report.identifier(response.InvocationId, secrets)
+            owner.record_invocation(invocation_id, clock.sample())
         else:
-            error = report.safe_error(exc, secrets)
-        return {"result": "error", "action": protocol.action,
-                "invocation_id": invocation_id, "error": error,
-                "write_unconfirmed": owner.unconfirmed is not None}
-
-
-def live_fixed_report(*, authorized=False, bridge=None, client_factory=None, clock=None,
-                      epoch=None, anchor_sha=None, secrets=()):
-    """Prepared real path, gated before any bridge, time or credential factory I/O."""
-    if LIVE_CONNECTION_ENABLED is not True or authorized is not True:
-        custody.stop("LiveCustodyDisabled")
-    if not all(callable(item) for item in (bridge, client_factory, clock)):
-        custody.stop("BridgeRejected")
-    protocol = report.Protocol()
-    store = GitHubToolStore(bridge, authorized=True, within_deadline=protocol.within_deadline)
-    owner = custody.Custody(store, epoch=epoch, anchor_sha=anchor_sha)
-    # An existing approved factory supplies the current credentials and SDK models
-    # and constructs the transport with fixed_client; no environment/netrc read here.
-    try:
-        with report.process_deadline(deadline=protocol.deadline):
-            client, models = client_factory(protocol)
-            return run_fixed_report(owner, client, models, protocol, clock, secrets=secrets)
+            invocation_id = owner.snapshot().record["invocation_id"]
+        return poll_known(owner, client, models, protocol, clock, query_only=query_only, secrets=secrets, sleep=sleep)
     except BaseException as exc:
-        return {"result": "error", "action": protocol.action, "invocation_id": None,
-                "error": report.safe_error(exc, secrets), "write_unconfirmed": owner.unconfirmed is not None}
+        return error_result(exc, owner=owner, protocol=protocol, invocation_id=invocation_id, secrets=secrets)
+
+
+def execute(mode):
+    """Actual CLI driver. One fixed deadline starts before gate/SDK/Git preparation."""
+    deadline = time.monotonic() + report.PROCESS_SECONDS
+    owner = protocol = None
+    secrets = ()
+    try:
+        with report.process_deadline(deadline=deadline):
+            binding = activation()
+            store = NativeGit(deadline=deadline, authorized=True)
+            store.refresh(fetch=mode == "prepare-cache")
+            owner = custody.Custody(store, epoch=binding["installation_epoch"], anchor_sha=binding["anchor_sha"])
+            state = owner.snapshot().record
+            if mode == "prepare-cache":
+                return {"result": "success", "mode": mode, "observed_sha": store.head(), "remote_written": False,
+                        "invoke_enabled": False, "network_counts": store.network_counts}
+            if mode == "query-known" and state["invocation_id"] is None:
+                custody.stop("UnknownSubmissionBlocked")
+            if mode == "live-report" and state["phase"] not in {"ready", "completed"}:
+                custody.stop("RequestUnresolved")
+            models = sdk_models()
+            clock = KernelClock()
+            custody.checked_time(clock.sample(), state["updated_at"])
+            secret_id, secret_key = credentials()
+            if not secret_id or not secret_key:
+                raise report.reader.ReadOnlyError("CredentialsMissing")
+            secrets = secret_id, secret_key
+            protocol = report.Protocol(deadline=deadline)
+            with report.reader._retained._quiet_sdk():
+                client = report.make_client(secret_id, secret_key, protocol)
+            result = run_fixed_report(owner, client, models, protocol, clock,
+                                      query_only=mode == "query-known", secrets=secrets)
+            result["request_counts"] = protocol.counts
+            result["network_counts"] = store.network_counts
+            return result
+    except BaseException as exc:
+        return error_result(exc, owner=owner, protocol=protocol, secrets=secrets)
+
+
+def doctor():
+    sdk_models()
+    clock = KernelClock()
+    sample = clock.sample()
+    return {"result": "success", "mode": "offline-doctor", "python": sys.version.split()[0], "sdk_pins": SDK_PINS,
+            "kernel_clock_synchronized": sample.trusted, "live_authorized": False,
+            "credentials_read": False, "network_calls": 0, "runtime_initialized": False}
+
+
+def main(argv=None):
+    args = list(sys.argv[1:] if argv is None else argv)
+    try:
+        if args in (["--help"], ["-h"]):
+            print("Usage: host_report_git_orchestration.py [--doctor|--prepare-cache|--live-report|--query-known]\n"
+                  "Closed by default. No automatic state initialization, Invoke retry or scheduling.")
+            return 0
+        if not args:
+            result = {"mode": "prepared-disabled", "live_authorized": False, "runtime_initialized": False}
+        elif args == ["--doctor"]:
+            result = doctor()
+        elif len(args) == 1 and args[0] in {"--prepare-cache", "--live-report", "--query-known"}:
+            result = execute(args[0][2:])
+        else:
+            custody.stop("InvalidArguments")
+    except BaseException as exc:
+        result = error_result(exc)
+    print(json.dumps(result, ensure_ascii=True, separators=(",", ":"), allow_nan=False))
+    return int(result.get("result") == "error")
 
 
 if __name__ == "__main__":
-    print('{"mode":"prepared-disabled","live_initialization":false,"invoke_enabled":false}')
+    raise SystemExit(main())

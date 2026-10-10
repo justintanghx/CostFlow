@@ -1,0 +1,16 @@
+{
+  "schema": "costflow.host_report_git_activation.v1",
+  "enabled": false,
+  "repository": "justintanghx/CostFlow",
+  "ref": "refs/heads/ops/host-report-custody-v1",
+  "operation_sha256": "99f1f4ad2b37c7b55debaa99469a842524271824a6567446bcdf0a59b48effe6",
+  "source_commit": null,
+  "source_tree": null,
+  "installation_epoch": null,
+  "anchor_sha": null,
+  "owner_approval_reference": null,
+  "broken_continuity_reference": null,
+  "old_submitters_fenced_reference": null,
+  "unknown_submissions_resolved_reference": null,
+  "grant_route_reference": null
+}

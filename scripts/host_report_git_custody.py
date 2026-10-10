@@ -187,6 +187,26 @@ def validate_transition(before, after):
         stop("TransitionRejected")
 
 
+def validate_terminal(task, submitted_at, now, secrets=()):
+    """Shared read-only terminal validator; state ownership is checked by finish."""
+    try:
+        document, result = task.CommandDocument, task.TaskResult
+        if (task.TaskStatus != "SUCCESS" or document.CommandType != "SHELL" or document.Username != "root"
+                or document.WorkingDirectory != "/" or type(document.Timeout) is not int or document.Timeout != 50
+                or document.OutputCOSBucketUrl != "" or document.OutputCOSKeyPrefix != ""
+                or document.Content != base64.b64encode(report.reader.BODY).decode("ascii")
+                or type(result.ExitCode) is not int or result.ExitCode != 0
+                or type(result.Dropped) is not int or result.Dropped != 0
+                or result.OutputUrl != "" or result.OutputUploadCOSErrorInfo != ""):
+            stop("TerminalRejected")
+        validated = report.validate_report(result.Output, submitted_at, now)
+        if any(secret and secret in canonical(validated).decode("ascii") for secret in secrets):
+            stop("TerminalRejected")
+        return validated
+    except Exception:
+        stop("TerminalRejected")
+
+
 @dataclass(frozen=True)
 class Snapshot:
     sha: str
@@ -475,18 +495,7 @@ class Custody:
             state.update(phase="blocked", reason="terminal_unvalidated", task_id=task.InvocationTaskId, updated_at=now)
             current = self._write(current, state)
         try:
-            document, result = task.CommandDocument, task.TaskResult
-            if (task.TaskStatus != "SUCCESS" or document.CommandType != "SHELL" or document.Username != "root"
-                    or document.WorkingDirectory != "/" or type(document.Timeout) is not int or document.Timeout != 50
-                    or document.OutputCOSBucketUrl != "" or document.OutputCOSKeyPrefix != ""
-                    or document.Content != base64.b64encode(report.reader.BODY).decode("ascii")
-                    or type(result.ExitCode) is not int or result.ExitCode != 0
-                    or type(result.Dropped) is not int or result.Dropped != 0
-                    or result.OutputUrl != "" or result.OutputUploadCOSErrorInfo != ""):
-                stop("TerminalRejected")
-            validated = report.validate_report(result.Output, state["submitted_at"], now)
-            if any(secret and secret in canonical(validated).decode("ascii") for secret in secrets):
-                stop("TerminalRejected")
+            validated = validate_terminal(task, state["submitted_at"], now, secrets)
         except Exception:
             rejected = copy.deepcopy(current.record)
             rejected.update(reason="terminal_rejected", updated_at=now)

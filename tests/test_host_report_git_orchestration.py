@@ -1,25 +1,26 @@
-"""Executable tool bridge and fixed TAT path against non-root temporary bare Git.
+"""Native Git fixtures and actual optional pinned SDK, with no live connection.
 
-No live SDK, credentials, actual state ref, Docker, DB or network. The bridge
-implements the available tool signatures using actual local Git object/ref I/O.
+Only newly owned temporary refs are mutated. SDK transport is intercepted below
+the retained signing/Protocol/response bounds; SDK tests never silently mock its
+imports. Run these with the separate, hash-locked optional SDK environment.
 """
 
 from __future__ import annotations
 
-import ast
 import base64
 import copy
-import hashlib
+import ctypes
+import functools
 import importlib.util
 import json
 import os
+import shutil
 import socket
 import subprocess
 import sys
 import tempfile
-import threading
+import time
 import unittest
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -35,13 +36,24 @@ def load(name, path):
     return module
 
 
-tool = load("costflow_git_report_test", ROOT / "scripts/host_report_git_orchestration.py")
-fixtures = load("costflow_git_report_fixtures", ROOT / "tests/test_host_report_git_custody.py")
+tool = load("costflow_native_git_report_test", ROOT / "scripts/host_report_git_orchestration.py")
+fixtures = load("costflow_native_git_report_fixtures", ROOT / "tests/test_host_report_git_custody.py")
 EPOCH, CUTOVER, START = fixtures.EPOCH, fixtures.CUTOVER, fixtures.START
+SDK_AVAILABLE = importlib.util.find_spec("tencentcloud") is not None
+SDK_ONLY = unittest.skipUnless(SDK_AVAILABLE, "optional pinned Tencent SDK not installed")
+SYNTHETIC_KEYS = ("synthetic-test-key-id", "synthetic-test-key-value")
 
 
 def clock(utc=START):
     return tool.custody.ClockSample(utc, True)
+
+
+class FixtureClock:
+    def __init__(self, utc=START):
+        self.utc = utc
+
+    def sample(self):
+        return clock(self.utc)
 
 
 def settings():
@@ -51,7 +63,7 @@ def settings():
         DefaultParameters="", DefaultParameterConfs=[], OutputCOSBucketUrl="", OutputCOSKeyPrefix="",
         Content=base64.b64encode(tool.report.reader.BODY).decode(),
     )
-    return SimpleNamespace(TotalCount=1, CommandSet=[command])
+    return SimpleNamespace(TotalCount=1, CommandSet=[command], RequestId="synthetic-request")
 
 
 def reply(utc=START, status="SUCCESS", task_id="invt-synthetic1"):
@@ -62,491 +74,611 @@ def reply(utc=START, status="SUCCESS", task_id="invt-synthetic1"):
     return value
 
 
-class Request:
-    def from_json_string(self, value):
-        self.payload = json.loads(value)
+class InterceptedSDK:
+    """Intercept HTTPAdapter only; keep actual SDK models, signing and guards."""
 
-
-MODELS = SimpleNamespace(**{action + "Request": Request for action in
-                           ("DescribeCommands", "InvokeCommand", "DescribeInvocationTasks")})
-
-
-class BareToolBridge:
-    """Real Git SHAs at each supported tool boundary, with lost-response injection."""
-
-    def __init__(self, local):
-        self.local = local
-        self.calls = []
-        self.fault = None
-        self.failed = False
-        self.fail_read = False
-        self.bad_commit = False
-
-    def __call__(self, name, args):
-        self.calls.append((name, copy.deepcopy(args)))
-        short = name.removeprefix("mcp__codex_apps__github_")
-        assert name == tool.TOOLS[short]
-        if short == "fetch":
-            assert set(args) == {"url"} and args["url"].startswith(tool.API + "/git/")
-            suffix = args["url"][len(tool.API):]
-            if suffix == "/git/ref/heads/" + tool.custody.BRANCH:
-                if self.fail_read:
-                    self.fail_read = False
-                    raise TimeoutError("private provider diagnostic must never be rendered")
-                result = {"ref": tool.custody.REF, "object": {"type": "commit", "sha": self.local.head()}}
-            elif suffix.startswith("/git/commits/"):
-                sha = suffix.removeprefix("/git/commits/")
-                tree = self.local.git("rev-parse", sha + "^{tree}").decode().strip()
-                result = {"sha": sha, "tree": {"sha": tree},
-                          "parents": [{"sha": p} for p in self.local.parents(sha)]}
-            elif suffix.startswith("/git/trees/"):
-                sha = suffix.removeprefix("/git/trees/")
-                rows = []
-                for entry in self.local.git("ls-tree", "-z", sha).split(b"\0"):
-                    if entry:
-                        metadata, path = entry.split(b"\t")
-                        mode, kind, oid = metadata.decode().split(" ")
-                        rows.append({"path": path.decode(), "mode": mode, "type": kind, "sha": oid,
-                                     "size": int(self.local.git("cat-file", "-s", oid))})
-                result = {"sha": sha, "tree": rows, "truncated": False}
-            else:
-                assert suffix.startswith("/git/blobs/")
-                sha = suffix.removeprefix("/git/blobs/")
-                result = self.local.git("cat-file", "blob", sha).decode("ascii")
-        else:
-            assert args["repository_full_name"] == tool.custody.REPOSITORY
-            if short == "create_blob":
-                assert args["encoding"] == "utf-8"
-                sha = self.local.git("hash-object", "-w", "--stdin", data=args["content"].encode()).decode().strip()
-                result = {"sha": sha}
-            elif short == "create_tree":
-                assert args["base_tree_sha"] is None and len(args["tree_elements"]) == 1
-                row = args["tree_elements"][0]
-                assert (row["path"], row["mode"], row["type"]) == (tool.custody.STATE_FILE, "100644", "blob")
-                raw = b"100644 blob " + row["sha"].encode() + b"\t" + row["path"].encode() + b"\n"
-                result = {"sha": self.local.git("mktree", data=raw).decode().strip()}
-            elif short == "create_commit":
-                assert args["additional_parent_shas"] == []
-                sha = self.local.git("commit-tree", args["tree_sha"], "-p", args["parent_sha"],
-                                     data=args["message"].encode()).decode().strip()
-                result = {"sha": self.local.head() if self.bad_commit else sha}
-            else:
-                assert short == "update_ref" and args["branch_name"] == tool.custody.BRANCH
-                assert args["force"] is False
-                phase = self.local.record(args["sha"])["phase"]
-                fault = self.fault and self.fault[0] == phase and not self.failed
-                if fault and self.fault[1] == "before":
-                    self.failed = True
-                    raise TimeoutError("unconfirmed write")
-                self.local.update_ref(sha=args["sha"], expected_sha=args["expected_sha"], force=False)
-                if fault:
-                    self.failed = True
-                    if self.fault[1] == "readback":
-                        self.fail_read = True
-                    else:
-                        raise TimeoutError("accepted but response lost")
-                result = {"ref": tool.custody.REF, "object": {"type": "commit", "sha": self.local.head()}}
-        content = result if type(result) is str else json.dumps(result)
-        return {"isError": False, "structuredContent": {"content": content}}
-
-    def mutations(self):
-        return [(name, args) for name, args in self.calls if name != tool.TOOLS["fetch"]]
-
-
-class FakeTAT:
-    def __init__(self, protocol, store, replies=None):
-        self.protocol, self.store = protocol, store
+    def __init__(self, case, owner, replies=None):
+        self.case, self.owner = case, owner
+        self.actions, self.poll_network_counts = [], []
         self.settings = settings()
         self.replies = list(replies or [reply()])
-        self.actions = []
         self.invoke_error = None
 
-    def call(self, action, request):
-        self.protocol.consume()  # Same consumption point as make_client's guarded send.
+    def send(self, adapter, prepared, **options):
+        import requests
+
+        action = prepared.headers["X-TC-Action"]
+        payload = json.loads(prepared.body)
         self.actions.append(action)
-        assert self.protocol.action == action and request.payload == self.protocol.payload
+        self.case.assertTrue(prepared.headers["Authorization"].startswith("TC3-HMAC-SHA256"))
+        self.case.assertEqual(options["verify"], str(tool.report.reader.SYSTEM_CA))
+        self.case.assertEqual(options["timeout"], tool.report.reader.REQUEST_TIMEOUT)
+        self.case.assertTrue(options["stream"])
+        self.case.assertEqual(adapter.max_retries.total, 0)
         if action == "DescribeCommands":
-            return self.settings
-        if action == "InvokeCommand":
-            assert self.store.record(self.store.head())["phase"] == "invoke_reserved"
-            assert self.actions.count(action) == 1
+            self.case.assertEqual(payload, tool.report.reader.payload_for())
+            value = self.settings
+        elif action == "InvokeCommand":
+            self.case.assertEqual(payload, tool.report.invoke_payload())
+            self.case.assertEqual(self.owner.snapshot().record["phase"], "invoke_reserved")
+            self.case.assertTrue(self.owner.permit_consumed)
+            self.case.assertEqual(self.actions.count(action), 1)
             if self.invoke_error:
                 raise self.invoke_error
-            return SimpleNamespace(InvocationId="inv-synthetic1")
-        assert self.store.record(self.store.head())["phase"] == "pending"
-        return self.replies.pop(0) if len(self.replies) > 1 else self.replies[0]
+            value = SimpleNamespace(InvocationId="inv-synthetic1", RequestId="synthetic-request")
+        else:
+            self.case.assertEqual(action, "DescribeInvocationTasks")
+            self.case.assertEqual(payload, tool.report.task_payload("inv-synthetic1"))
+            self.poll_network_counts.append(copy.deepcopy(self.owner.store.network_counts))
+            value = self.replies.pop(0) if len(self.replies) > 1 else self.replies[0]
+        response = requests.Response()
+        response.status_code = 200
+        response._content = json.dumps({"Response": value}, default=vars).encode()
+        response._content_consumed = True
+        return response
 
-    def DescribeCommands(self, request):
-        return self.call("DescribeCommands", request)
 
-    def InvokeCommand(self, request):
-        return self.call("InvokeCommand", request)
-
-    def DescribeInvocationTasks(self, request):
-        return self.call("DescribeInvocationTasks", request)
-
-
-class GitReportOrchestrationTests(unittest.TestCase):
+class NativeGitReportTests(unittest.TestCase):
     def setUp(self):
-        self.assertNotEqual(os.geteuid(), 0)
-        self.network = patch.object(socket, "socket", side_effect=AssertionError("No network"))
-        self.network.start()
-        self.addCleanup(self.network.stop)
-        self.temp = tempfile.TemporaryDirectory(prefix="costflow-git-report-")
+        self.assertNotEqual(os.geteuid(), 0, "Non-root fixtures only")
+        network = patch.object(socket, "socket", side_effect=AssertionError("No live network"))
+        network.start()
+        self.addCleanup(network.stop)
+        self.temp = tempfile.TemporaryDirectory(prefix="costflow-native-report-")
         self.addCleanup(self.temp.cleanup)
-        root = Path(self.temp.name)
-        path = root / "state.git"
-        subprocess.run(["git", "init", "--bare", "--quiet", str(path)], check=True,
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        self.local = tool.custody.OfflineGit(path, offline_root=root)
+        self.root = Path(self.temp.name)
+        self.local, self.remote = self.root / "local.git", self.root / "remote.git"
+        for path in (self.local, self.remote):
+            self.command(path, "init", "--bare", "--quiet", str(path), in_repo=False)
+        self.objects = tool.custody.OfflineGit(self.local, offline_root=self.root)
+        self.remote_objects = tool.custody.OfflineGit(self.remote, offline_root=self.root)
+        self.objects.git("remote", "add", "origin", str(self.remote))
+        lock_dir = self.local / "requirements"
+        lock_dir.mkdir()
+        for name in tool.LOCK_HASHES:
+            shutil.copyfile(ROOT / "requirements" / name, lock_dir / name)
         seed = tool.custody.seed_record(EPOCH, clock(CUTOVER))
-        blob = self.local.git("hash-object", "-w", "--stdin", data=tool.custody.canonical(seed)).strip()
-        tree = self.local.git("mktree", data=b"100644 blob " + blob + b"\t" + tool.custody.STATE_FILE.encode() + b"\n").strip()
-        self.anchor = self.local.git("commit-tree", tree.decode(), data=b"Fixture only anchor\n").decode().strip()
-        self.local.git("update-ref", tool.custody.REF, self.anchor)
-        self.bridge = BareToolBridge(self.local)
-        # Patching the source gate is confined to local fixture tests, never activation.
-        with patch.object(tool, "LIVE_CONNECTION_ENABLED", True):
-            self.store = tool.GitHubToolStore(self.bridge, authorized=True)
-        self.owner = self.owner_for(self.store)
-        self.protocol = tool.report.Protocol()
-        self.client = FakeTAT(self.protocol, self.local)
-        self.sleeps = []
+        blob = self.objects.git("hash-object", "-w", "--stdin", data=tool.custody.canonical(seed)).strip()
+        tree = self.objects.git("mktree", data=b"100644 blob " + blob + b"\t" + tool.custody.STATE_FILE.encode() + b"\n").strip()
+        self.anchor = self.objects.git("commit-tree", tree.decode(), data=b"Temporary approved fixture anchor\n").decode().strip()
+        self.objects.git("push", "--quiet", "origin", self.anchor + ":" + tool.custody.REF)
+        for name, value in (("ROOT", self.local), ("ORIGIN_URL", str(self.remote))):
+            change = patch.object(tool, name, value)
+            change.start()
+            self.addCleanup(change.stop)
+        self.store = self.new_store()
+        self.owner = self.new_owner()
 
-    def owner_for(self, store):
-        return tool.custody.Custody(store, epoch=EPOCH, anchor_sha=self.anchor)
+    def command(self, path, *args, in_repo=True):
+        return subprocess.run([shutil.which("git"), *(["-C", str(path)] if in_repo else []), *args],
+                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=True, timeout=10).stdout
 
-    def run_report(self, utc=START):
-        return tool.run_fixed_report(self.owner, self.client, MODELS, self.protocol,
-                                     lambda: clock(utc), sleep=self.sleeps.append)
+    def new_store(self, path=None, fetch=False):
+        with patch.object(tool, "ROOT", self.local if path is None else path):
+            store = tool.NativeGit(deadline=time.monotonic() + 90, authorized=True)
+            store.refresh(fetch=fetch)
+        return store
 
-    def test_real_tool_signatures_return_actual_git_objects_and_complete_report(self):
-        result = self.run_report()
-        self.assertEqual(result["result"], "success", result)
-        state = self.owner.snapshot()
-        self.assertEqual(state.record["phase"], "completed")
-        self.assertEqual(state.sha, self.local.head())
-        self.assertEqual(state.record["report_sha256"],
-                         hashlib.sha256(tool.custody.canonical(result['report'])).hexdigest())
-        self.assertNotIn("report", self.local.record(state.sha))
-        self.assertEqual(self.client.actions, ["DescribeCommands", "InvokeCommand", "DescribeInvocationTasks"])
-        updates = [args for name, args in self.bridge.calls if name == tool.TOOLS["update_ref"]]
-        self.assertEqual(len(updates), 5)
-        for args in updates:
-            self.assertEqual(self.local.parents(args["sha"]), [args["expected_sha"]])
-            self.assertIs(args["force"], False)
+    def new_owner(self, store=None):
+        return tool.custody.Custody(store or self.store, epoch=EPOCH, anchor_sha=self.anchor)
 
-    def test_default_live_gate_refuses_before_factory_bridge_or_clock_io(self):
-        def forbidden(*_args, **_kwargs):
-            self.fail("No live I/O")
-        with self.assertRaisesRegex(tool.custody.CustodyError, '^LiveCustodyDisabled$'):
-            tool.live_fixed_report(authorized=True, bridge=forbidden, client_factory=forbidden, clock=forbidden)
-        with self.assertRaisesRegex(tool.custody.CustodyError, '^LiveCustodyDisabled$'):
-            tool.GitHubToolStore(forbidden, authorized=True)
-        with patch.object(tool, "LIVE_CONNECTION_ENABLED", True):
-            with self.assertRaisesRegex(tool.custody.CustodyError, '^LiveCustodyDisabled$'):
-                tool.live_fixed_report(bridge=forbidden, client_factory=forbidden, clock=forbidden)
-        self.assertEqual(self.bridge.calls, [])
+    def pending(self):
+        self.owner.reserve(clock())
+        self.owner.prepare_invoke(clock())
+        self.owner.invoke_plan()
+        self.owner.record_invocation("inv-synthetic1", clock())
 
-    def test_definition_mismatch_stops_before_reservation_or_invoke(self):
-        self.client.settings.CommandSet[0].EnableParameter = True
-        result = self.run_report()
-        self.assertEqual(result["error"]["code"], "SettingsRejected")
-        self.assertEqual(self.local.head(), self.anchor)
-        self.assertEqual(self.bridge.mutations(), [])
-        self.assertEqual(self.client.actions, ["DescribeCommands"])
+    def run_sdk(self, *, owner=None, replies=None, query=False, invoke_error=None, settings_change=None, utc=START):
+        owner = self.owner if owner is None else owner
+        protocol = tool.report.Protocol(deadline=owner.store.deadline)
+        transport = InterceptedSDK(self, owner, replies)
+        transport.invoke_error = invoke_error
+        if settings_change:
+            settings_change(transport.settings.CommandSet[0])
+        sleeps = []
+        with (patch("requests.adapters.HTTPAdapter.send", autospec=True, side_effect=transport.send),
+              patch("requests.sessions.get_netrc_auth", side_effect=AssertionError("No netrc discovery"))):
+            models = tool.sdk_models()
+            client = tool.report.make_client(*SYNTHETIC_KEYS, protocol)
+            result = tool.run_fixed_report(owner, client, models, protocol, FixtureClock(utc),
+                                           query_only=query, secrets=SYNTHETIC_KEYS, sleep=sleeps.append)
+        return result, protocol, transport, sleeps
 
-    def test_unknown_reservation_or_prepare_write_never_invokes_or_retries(self):
-        for phase in ("reserved", "invoke_reserved"):
-            for when in ("before", "after", "readback"):
-                with self.subTest(phase=phase, when=when):
-                    case = GitReportOrchestrationTests(methodName="runTest")
-                    case.setUp()
-                    try:
-                        case.bridge.fault = (phase, when)
-                        result = case.run_report()
-                        self.assertEqual(result["error"]["code"], "WriteUnconfirmed")
-                        self.assertEqual(case.client.actions, ["DescribeCommands"])
-                        proposal = case.owner.unconfirmed
-                        self.assertIsNotNone(proposal)
-                        writes = len(case.bridge.mutations())
-                        if when == "before":
-                            with self.assertRaises(tool.custody.CustodyError):
-                                case.owner.confirm(proposal)
-                        else:
-                            case.owner.confirm(proposal)
-                            if phase == "invoke_reserved":
-                                self.assertEqual(case.owner.invoke_plan()["action"], "InvokeCommand")
-                                with self.assertRaises(tool.custody.CustodyError):
-                                    case.owner.invoke_plan()
-                        self.assertEqual(len(case.bridge.mutations()), writes)
-                        successor = case.owner_for(case.store)
-                        with self.assertRaises(tool.custody.CustodyError):
-                            successor.invoke_plan()
-                    finally:
-                        case.doCleanups()
+    def test_default_transport_construction_refuses_before_process(self):
+        with patch.object(tool.subprocess, "Popen", side_effect=AssertionError("No process")):
+            with self.assertRaisesRegex(tool.custody.CustodyError, "CustodyActivationBlocked"):
+                tool.NativeGit(deadline=time.monotonic() + 90)
 
-    def test_unknown_invoke_stays_reserved_and_new_process_cannot_adopt(self):
-        self.client.invoke_error = TimeoutError("private accepted response was lost")
-        result = self.run_report()
-        self.assertEqual(result["result"], "error")
-        self.assertNotIn("private", json.dumps(result))
-        state = self.owner.snapshot().record
-        self.assertEqual(state["phase"], "invoke_reserved")
-        self.assertIsNone(state["invocation_id"])
-        self.assertEqual(self.client.actions.count("InvokeCommand"), 1)
-        with self.assertRaises(tool.custody.CustodyError):
-            self.owner.invoke_plan()
-        successor = self.owner_for(self.store)
-        with self.assertRaises(tool.custody.CustodyError):
-            successor.reserve(clock(START + 86400))
-        with self.assertRaisesRegex(tool.custody.CustodyError, '^UnknownSubmissionBlocked$'):
-            successor.poll_plan()
+    def test_native_nonforce_exact_readback_and_stale_parent(self):
+        other = self.new_owner(self.new_store())
+        first = self.owner.reserve(clock())
+        self.assertEqual(self.remote_objects.head(), first.sha)
+        self.assertEqual(self.store.record(first.sha), first.record)
+        with self.assertRaisesRegex(tool.custody.CustodyError, "CASConflict"):
+            other.reserve(clock())
+        self.assertIsNone(other.unconfirmed)
+        self.assertEqual(self.remote_objects.head(), first.sha)
 
-    def test_record_invocation_write_loss_preserves_known_id_without_second_invoke(self):
-        self.bridge.fault = ("pending", "after")
-        result = self.run_report()
-        self.assertEqual(result["error"]["code"], "WriteUnconfirmed")
-        self.assertEqual(result["invocation_id"], "inv-synthetic1")
-        self.owner.confirm(self.owner.unconfirmed)
-        successor = self.owner_for(self.store)
-        self.assertEqual(successor.poll_plan()["payload"], tool.report.task_payload("inv-synthetic1"))
-        with self.assertRaises(tool.custody.CustodyError):
-            successor.finish(reply(), clock())
-        self.assertEqual(self.client.actions.count("InvokeCommand"), 1)
-        self.assertEqual(self.client.actions.count("DescribeInvocationTasks"), 0)
+    def test_advertised_ancestor_rewind_is_rejected_before_push(self):
+        reserved = self.owner.reserve(clock())
+        self.remote_objects.git("update-ref", tool.custody.REF, self.anchor, reserved.sha)
+        with self.assertRaisesRegex(tool.custody.CustodyError, "CASConflict"):
+            self.owner.prepare_invoke(clock())
+        self.assertEqual(self.remote_objects.head(), self.anchor)
+        self.assertFalse(self.owner.permit_consumed)
 
-    def test_terminal_block_and_completion_write_loss_never_reports_success(self):
-        for phase in ("blocked", "completed"):
-            with self.subTest(phase=phase):
-                case = GitReportOrchestrationTests(methodName="runTest")
-                case.setUp()
-                try:
-                    case.bridge.fault = (phase, "readback")
-                    result = case.run_report()
-                    self.assertEqual(result["error"]["code"], "WriteUnconfirmed")
-                    self.assertNotIn("report", result)
-                    self.assertEqual(case.local.record(case.local.head())["phase"], phase)
-                    case.owner.confirm(case.owner.unconfirmed)
-                    self.assertEqual(case.client.actions.count("InvokeCommand"), 1)
-                finally:
-                    case.doCleanups()
+    def test_after_advertisement_race_is_rejected_by_atomic_receive_pack(self):
+        sibling_record = tool.custody.seed_record(EPOCH, clock(CUTOVER))
+        sibling_record.update(phase="reserved", sequence=1, request_id="b" * 32,
+                              executor_id="c" * 32, reserved_at=START, updated_at=START)
+        sibling = self.objects.child(self.anchor, sibling_record)
+        self.objects.git("push", "--quiet", "origin", sibling + ":refs/heads/fixture-transfer")
+        original = self.store._process
 
-    def test_confirmation_rereads_new_object_after_update_despite_creation_cache(self):
-        base = self.bridge
-        updated = False
+        def race(args, **kwargs):
+            if kwargs.get("network") == "push":
+                hook_dir = args[1].removeprefix("core.hooksPath=")
+                hook = Path(hook_dir) / "pre-push"
+                with hook.open("a") as stream:
+                    stream.write("\nimport subprocess\nsubprocess.run(" + repr([
+                        shutil.which("git"), "-C", str(self.remote), "update-ref", tool.custody.REF,
+                        sibling, self.anchor]) + ",check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)\n")
+            return original(args, **kwargs)
 
-        def changed_readback(name, args):
-            nonlocal updated
-            result = base(name, args)
-            if name == tool.TOOLS['update_ref']:
-                updated = True
-            if updated and '/git/blobs/' in args.get('url', ''):
-                result['structuredContent']['content'] += ' '
-            return result
-
-        with patch.object(tool, 'LIVE_CONNECTION_ENABLED', True):
-            self.store = tool.GitHubToolStore(changed_readback, authorized=True)
-        self.owner = self.owner_for(self.store)
-        result = self.run_report()
-        self.assertEqual(result['error']['code'], 'WriteUnconfirmed')
-        self.assertEqual(self.local.record(self.local.head())['phase'], 'reserved')
-        self.assertEqual(self.client.actions, ['DescribeCommands'])
+        with patch.object(self.store, "_process", side_effect=race):
+            with self.assertRaises(tool.custody.WriteUncertain):
+                self.owner.reserve(clock())
+        self.assertEqual(self.remote_objects.head(), sibling)
         self.assertIsNotNone(self.owner.unconfirmed)
+        self.assertFalse(self.owner.permit_consumed)
 
-    def test_failure_output_secret_and_wrong_scope_keep_custody_blocked(self):
-        for failure in ("failed", "dropped", "wrong_scope", "secret"):
-            with self.subTest(failure=failure):
-                case = GitReportOrchestrationTests(methodName="runTest")
-                case.setUp()
-                try:
-                    terminal = reply()
-                    if failure == "failed":
-                        terminal.InvocationTaskSet[0].TaskStatus = "FAILED"
-                    elif failure == "dropped":
-                        terminal.InvocationTaskSet[0].TaskResult.Dropped = 1
-                    elif failure == "wrong_scope":
-                        terminal.InvocationTaskSet[0].CommandId = "cmd-unrelated"
-                    case.client.replies = [terminal]
-                    result = tool.run_fixed_report(case.owner, case.client, MODELS, case.protocol, clock,
-                                                   secrets=("healthy",) if failure == "secret" else (),
-                                                   sleep=case.sleeps.append)
-                    self.assertEqual(result["result"], "error")
-                    state = case.owner.snapshot().record
-                    self.assertEqual(state["phase"], "pending" if failure == "wrong_scope" else "blocked")
-                    if failure != "wrong_scope":
-                        self.assertEqual(state["reason"], "terminal_rejected")
-                    with self.assertRaises(tool.custody.CustodyError):
-                        case.owner_for(case.store).reserve(clock(START + 86400))
-                finally:
-                    case.doCleanups()
+    def test_cold_cache_needs_explicit_read_only_fetch_without_ref_updates(self):
+        cold = self.root / "cold.git"
+        self.command(cold, "init", "--bare", "--quiet", str(cold), in_repo=False)
+        self.command(cold, "remote", "add", "origin", str(self.remote))
+        with patch.object(tool, "ROOT", cold):
+            store = tool.NativeGit(deadline=time.monotonic() + 90, authorized=True)
+        with self.assertRaisesRegex(tool.custody.CustodyError, "CachePreparationRequired"):
+            store.refresh()
+        self.assertEqual(store.network_counts["fetch"], 0)
+        self.assertEqual(store.refresh(fetch=True), self.anchor)
+        self.assertEqual(self.command(cold, "for-each-ref"), b"")
+        self.assertFalse((cold / "FETCH_HEAD").exists())
+        self.assertEqual(store.network_counts, {"ls-remote": 2, "fetch": 1, "push": 0})
 
-    def test_poll_limit_retains_twelve_polls_eleven_five_second_waits(self):
-        self.client.replies = [reply(status="RUNNING")]
-        result = self.run_report()
+    def test_missing_ref_and_wrong_route_never_initialize(self):
+        self.remote_objects.git("update-ref", "-d", tool.custody.REF)
+        with self.assertRaisesRegex(tool.custody.CustodyError, "RefRejected"):
+            self.store.refresh(fetch=True)
+        self.assertEqual(self.store.network_counts["push"], 0)
+        self.objects.git("remote", "set-url", "origin", str(self.root / "foreign.git"))
+        with self.assertRaisesRegex(tool.custody.CustodyError, "RouteRejected"):
+            tool.NativeGit(deadline=time.monotonic() + 90, authorized=True)
+
+    def test_advertised_symbolic_ref_and_oversized_state_reject(self):
+        self.remote_objects.git("update-ref", "refs/heads/fixture-target", self.anchor)
+        self.remote_objects.git("symbolic-ref", tool.custody.REF, "refs/heads/fixture-target")
+        with self.assertRaisesRegex(tool.custody.CustodyError, "RefRejected"):
+            self.store.refresh()
+        blob = self.objects.git("hash-object", "-w", "--stdin", data=b"x" * 2049).strip()
+        tree = self.objects.git("mktree", data=b"100644 blob " + blob + b"\t" + tool.custody.STATE_FILE.encode() + b"\n").strip()
+        bad = self.objects.git("commit-tree", tree.decode(), "-p", self.anchor, data=b"Malformed fixture\n").decode().strip()
+        with self.assertRaisesRegex(tool.custody.CustodyError, "LedgerRejected"):
+            self.store.record(bad)
+
+    def test_uncertain_each_write_is_preserved_without_automatic_retry(self):
+        for phase in ("reserved", "invoke_reserved", "pending", "blocked", "completed"):
+            with self.subTest(phase=phase):
+                self.remote_objects.git("update-ref", tool.custody.REF, self.anchor)
+                store, original_owner = self.new_store(), self.owner
+                self.owner = self.new_owner(store)
+                original = store.update_ref
+
+                def lose_reply(original=original, store=store, phase=phase, **kwargs):
+                    original(**kwargs)
+                    if store.record(kwargs["sha"])["phase"] == phase:
+                        raise TimeoutError("synthetic private diagnostic")
+
+                with patch.object(store, "update_ref", side_effect=lose_reply):
+                    if phase == "reserved":
+                        operation = functools.partial(self.owner.reserve, clock())
+                    elif phase == "invoke_reserved":
+                        self.owner.reserve(clock())
+                        operation = functools.partial(self.owner.prepare_invoke, clock())
+                    elif phase == "pending":
+                        self.owner.reserve(clock())
+                        self.owner.prepare_invoke(clock())
+                        self.owner.invoke_plan()
+                        operation = functools.partial(self.owner.record_invocation, "inv-synthetic1", clock())
+                    else:
+                        self.pending()
+                        operation = functools.partial(self.owner.finish, reply(), clock())
+                    with self.assertRaises(tool.custody.WriteUncertain):
+                        operation()
+                proposal = self.owner.unconfirmed
+                self.assertIsNotNone(proposal)
+                self.assertEqual(self.remote_objects.head(), proposal.sha)
+                writes = store.network_counts["push"]
+                self.owner.confirm(proposal)  # Exact reads only, never repeat a mutation.
+                self.assertEqual(store.network_counts["push"], writes)
+                successor = self.new_owner(store)
+                with self.assertRaises(tool.custody.CustodyError):
+                    successor.invoke_plan()
+                self.owner = original_owner
+
+    def test_readback_failure_does_not_grant_permit(self):
+        original = self.store.readback
+        self.owner.reserve(clock())
+        with patch.object(self.store, "readback", side_effect=TimeoutError("private diagnostic")):
+            with self.assertRaises(tool.custody.WriteUncertain):
+                self.owner.prepare_invoke(clock())
+        with self.assertRaisesRegex(tool.custody.CustodyError, "InvocationNotOwned"):
+            self.owner.invoke_plan()
+        proposal = self.owner.unconfirmed
+        original(proposal.sha)
+        self.owner.confirm(proposal)
+        self.owner.invoke_plan()
+        with self.assertRaisesRegex(tool.custody.CustodyError, "InvocationNotOwned"):
+            self.owner.invoke_plan()
+
+    def test_original_pid_is_required_even_with_confirmed_native_permit(self):
+        self.owner.reserve(clock())
+        self.owner.prepare_invoke(clock())
+        with patch.object(tool.custody.os, "getpid", return_value=self.owner.claimant_pid + 100000):
+            with self.assertRaisesRegex(tool.custody.CustodyError, "InvocationNotOwned"):
+                self.owner.invoke_plan()
+        self.assertFalse(self.owner.permit_consumed)
+
+    def test_owned_silent_child_timeout_reaps_and_retains_cleanup_failure(self):
+        wrapper = self.root / "controlled-git"
+        wrapper.write_text("#!" + sys.executable + "\nimport time\ntime.sleep(60)\n")
+        wrapper.chmod(0o700)
+        self.store.executable = str(wrapper)
+        self.store.deadline = time.monotonic() + 4.2
+        with self.assertRaisesRegex(tool.custody.CustodyError, "GitDeadline") as stopped:
+            self.store.git("ignored-fixture-argument")
+        self.assertTrue(self.store.cleanup["cleanup_complete"])
+        self.assertEqual(self.store.cleanup["group_after_cleanup"]["members"], [])
+        self.assertTrue(tool.error_result(stopped.exception)["git_cleanup"]["cleanup_complete"])
+        self.assertNotIn("ignored-fixture-argument", json.dumps(tool.error_result(stopped.exception)))
+        pid = self.store.cleanup["spawn_identity"]["pid"]
+        with self.assertRaises(ProcessLookupError):
+            os.kill(pid, 0)
+        original = tool.runner._terminate_lane_process
+
+        def injected_failure(process, **kwargs):
+            receipt = original(process, **kwargs)
+            receipt["cleanup_complete"] = False  # Still reap the actual owned fixture.
+            return receipt
+
+        self.store.deadline = time.monotonic() + 4.2
+        with patch.object(tool.runner, "_terminate_lane_process", side_effect=injected_failure):
+            with self.assertRaisesRegex(tool.custody.CustodyError, "GitCleanupFailed"):
+                self.store.git("ignored-fixture-argument")
+        self.assertFalse(self.store.cleanup["cleanup_complete"])
+
+    def test_git_output_bound_and_expired_deadline(self):
+        with self.assertRaisesRegex(tool.custody.CustodyError, "GitUnavailable"):
+            self.store.git("cat-file", "commit", self.anchor, limit=10)
+        self.store.deadline = time.monotonic()
+        with patch.object(tool.subprocess, "Popen", side_effect=AssertionError("No child after deadline")):
+            with self.assertRaisesRegex(tool.custody.CustodyError, "GitDeadline"):
+                self.store.refresh()
+
+    @SDK_ONLY
+    def test_actual_sdk_one_submit_and_five_confirmed_native_writes(self):
+        result, protocol, transport, sleeps = self.run_sdk()
+        self.assertEqual(result["result"], "success")
+        self.assertEqual(transport.actions, ["DescribeCommands", "InvokeCommand", "DescribeInvocationTasks"])
+        self.assertEqual(protocol.counts, {"DescribeCommands": 1, "InvokeCommand": 1, "DescribeInvocationTasks": 1})
+        self.assertEqual(self.owner.snapshot().record["phase"], "completed")
+        self.assertEqual(self.store.network_counts, {"ls-remote": 7, "fetch": 0, "push": 5})
+        self.assertEqual(sleeps, [])
+        self.assertNotIn("synthetic-test-key", json.dumps(result))
+
+    @SDK_ONLY
+    def test_actual_sdk_unknown_accepted_invoke_is_never_retried(self):
+        import requests
+
+        result, protocol, transport, _ = self.run_sdk(invoke_error=requests.ReadTimeout("synthetic private diagnostic"))
+        self.assertEqual(result["result"], "error")
+        self.assertEqual(transport.actions, ["DescribeCommands", "InvokeCommand"])
+        self.assertEqual(protocol.counts["InvokeCommand"], 1)
+        self.assertEqual(self.owner.snapshot().record["phase"], "invoke_reserved")
+        self.assertIsNone(self.owner.snapshot().record["invocation_id"])
+        writes = self.store.network_counts["push"]
+        queried, _, reads, _ = self.run_sdk(owner=self.new_owner(), query=True)
+        self.assertEqual(queried["error"]["code"], "UnknownSubmissionBlocked")
+        self.assertNotIn("InvokeCommand", reads.actions)
+        self.assertEqual(self.store.network_counts["push"], writes)
+        self.assertNotIn("private diagnostic", json.dumps(result))
+
+    @SDK_ONLY
+    def test_query_known_uses_existing_sdk_and_never_reserves_adopts_or_writes(self):
+        self.pending()
+        before = self.remote_objects.head()
+        store = self.new_store()
+        owner = self.new_owner(store)
+        result, protocol, transport, _ = self.run_sdk(owner=owner, query=True)
+        self.assertEqual(result["result"], "success")
+        self.assertFalse(result["custody_written"])
+        self.assertEqual(transport.actions, ["DescribeCommands", "DescribeInvocationTasks"])
+        self.assertEqual(protocol.counts["InvokeCommand"], 0)
+        self.assertEqual(store.network_counts, {"ls-remote": 1, "fetch": 0, "push": 0})
+        self.assertEqual(self.remote_objects.head(), before)
+        self.assertIsNone(owner.owned_request)
+        with self.assertRaisesRegex(tool.custody.CustodyError, "TerminalNotOwned"):
+            owner.finish(reply(), clock())
+
+    @SDK_ONLY
+    def test_actual_sdk_poll_limit_uses_no_git_poll_reads_or_retries(self):
+        result, protocol, transport, sleeps = self.run_sdk(replies=[reply(status="RUNNING")])
         self.assertEqual(result["error"]["code"], "PollLimit")
-        self.assertEqual(self.protocol.counts, {"DescribeCommands": 1, "InvokeCommand": 1,
-                                             "DescribeInvocationTasks": 12})
-        self.assertEqual(self.sleeps, [5] * 11)
+        self.assertEqual(protocol.counts["DescribeInvocationTasks"], 12)
+        self.assertEqual(sleeps, [5] * 11)
+        self.assertTrue(all(row == transport.poll_network_counts[0] for row in transport.poll_network_counts))
+        self.assertEqual(self.store.network_counts, {"ls-remote": 5, "fetch": 0, "push": 3})
         self.assertEqual(self.owner.snapshot().record["phase"], "pending")
 
-    def test_task_identity_switch_and_unrelated_output_are_rejected(self):
-        self.client.replies = [reply(status="RUNNING"), reply(task_id="invt-different")]
-        result = self.run_report()
+    @SDK_ONLY
+    def test_actual_sdk_settings_and_task_scope_reject(self):
+        result, _, transport, _ = self.run_sdk(settings_change=lambda value: setattr(value, "EnableParameter", True))
+        self.assertEqual(result["result"], "error")
+        self.assertEqual(transport.actions, ["DescribeCommands"])
+        self.assertEqual(self.remote_objects.head(), self.anchor)
+        bad = reply()
+        bad.InvocationTaskSet[0].InstanceId = "lhins-foreign"
+        result, _, _, _ = self.run_sdk(replies=[bad])
         self.assertEqual(result["error"]["code"], "TaskRejected")
         self.assertEqual(self.owner.snapshot().record["phase"], "pending")
 
-    def test_returned_commit_must_match_actual_parent_and_state_before_ref_update(self):
-        self.bridge.bad_commit = True
-        result = self.run_report()
-        self.assertEqual(result["result"], "error")
-        self.assertEqual(self.local.head(), self.anchor)
-        self.assertEqual(self.client.actions, ["DescribeCommands"])
-        self.assertFalse(any(name == tool.TOOLS["update_ref"] for name, _args in self.bridge.calls))
+    @SDK_ONLY
+    def test_terminal_rejection_is_sticky_and_query_does_not_clear_it(self):
+        bad = reply()
+        bad.InvocationTaskSet[0].TaskResult.Dropped = 1
+        result, _, _, _ = self.run_sdk(replies=[bad])
+        self.assertEqual(result["error"]["code"], "TerminalRejected")
+        self.assertEqual(self.owner.snapshot().record["reason"], "terminal_rejected")
+        before = self.remote_objects.head()
+        result, _, _, _ = self.run_sdk(owner=self.new_owner(), query=True, replies=[bad])
+        self.assertEqual(result["error"]["code"], "TerminalRejected")
+        self.assertEqual(self.remote_objects.head(), before)
 
-    def test_tool_backed_contenders_have_one_actual_git_cas_winner(self):
-        barrier = threading.Barrier(2)
-        local = self.local
+    @SDK_ONLY
+    def test_same_epoch_next_request_obeys_confirmed_terminal_plus_hour(self):
+        result, _, _, _ = self.run_sdk()
+        self.assertEqual(result["result"], "success")
+        owner = self.new_owner()
+        denied, _, transport, _ = self.run_sdk(owner=owner, utc=START + 3599)
+        self.assertEqual(denied["error"]["code"], "HourlyLimit")
+        self.assertNotIn("InvokeCommand", transport.actions)
+        accepted, _, _, _ = self.run_sdk(owner=owner, utc=START + 3600, replies=[reply(START + 3600)])
+        self.assertEqual(accepted["result"], "success")
+        self.assertEqual(owner.snapshot().record["installation_epoch"], EPOCH)
+        self.assertEqual(owner.snapshot().record["sequence"], 2)
 
-        class ContenderBridge(BareToolBridge):
-            def __call__(self, name, args):
-                if name == tool.TOOLS['update_ref']:
-                    barrier.wait(timeout=5)
-                return super().__call__(name, args)
+    @SDK_ONLY
+    def test_actual_execute_constructs_existing_client_under_one_shared_deadline(self):
+        transport = InterceptedSDK(self, self.owner)
+        deadlines = []
+        original_store, original_protocol = tool.NativeGit, tool.report.Protocol
+        original_owner = tool.custody.Custody
 
-        with patch.object(tool, 'LIVE_CONNECTION_ENABLED', True):
-            stores = [tool.GitHubToolStore(ContenderBridge(local), authorized=True) for _ in range(2)]
-        owners = [self.owner_for(store) for store in stores]
+        def observe_owner(*args, **kwargs):
+            owner = original_owner(*args, **kwargs)
+            transport.owner = owner
+            return owner
 
-        def reserve(owner):
-            try:
-                return owner.reserve(clock())
-            except tool.custody.CustodyError as exc:
-                return str(exc)
+        def store(**kwargs):
+            deadlines.append(kwargs["deadline"])
+            return original_store(**kwargs)
 
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            results = list(pool.map(reserve, owners))
-        self.assertEqual(sum(isinstance(item, tool.custody.Snapshot) for item in results), 1)
-        self.assertEqual([item for item in results if isinstance(item, str)], ['CASConflict'])
-        self.assertEqual(self.local.parents(self.local.head()), [self.anchor])
+        def protocol(**kwargs):
+            deadlines.append(kwargs["deadline"])
+            return original_protocol(**kwargs)
 
-    def test_tool_object_bounds_and_provider_errors_stop_without_mutation(self):
-        for bad in ('wrong_ref', 'truncated_tree', 'tree_mode', 'size_limit', 'blob_hash', 'provider_error'):
-            with self.subTest(bad=bad):
-                base = BareToolBridge(self.local)
+        with (patch.object(tool, "activation", return_value={"installation_epoch": EPOCH, "anchor_sha": self.anchor}),
+              patch.object(tool, "credentials", return_value=SYNTHETIC_KEYS),
+              patch.object(tool, "KernelClock", FixtureClock), patch.object(tool, "NativeGit", side_effect=store),
+              patch.object(tool.custody, "Custody", side_effect=observe_owner),
+              patch.object(tool.report, "Protocol", side_effect=protocol),
+              patch("requests.adapters.HTTPAdapter.send", autospec=True, side_effect=transport.send)):
+            result = tool.execute("live-report")
+        self.assertEqual(result["result"], "success")
+        self.assertEqual(deadlines[0], deadlines[1])
+        self.assertEqual(result["request_counts"]["InvokeCommand"], 1)
 
-                def corrupt(name, args, base=base, bad=bad):
-                    result = base(name, args)
-                    content = result['structuredContent']['content']
-                    if '/git/ref/' in args.get('url', '') and bad == 'wrong_ref':
-                        value = json.loads(content)
-                        value['ref'] = 'refs/heads/main'
-                        result['structuredContent']['content'] = json.dumps(value)
-                    if '/git/trees/' in args.get('url', '') and bad in ('truncated_tree', 'tree_mode', 'size_limit'):
-                        value = json.loads(content)
-                        if bad == 'truncated_tree':
-                            value['truncated'] = True
-                        elif bad == 'tree_mode':
-                            value['tree'][0]['mode'] = '120000'
-                        else:
-                            value['tree'][0]['size'] = tool.custody.MAX_STATE_BYTES + 1
-                        result['structuredContent']['content'] = json.dumps(value)
-                    if '/git/blobs/' in args.get('url', '') and bad == 'blob_hash':
-                        result['structuredContent']['content'] = content + ' '
-                    if bad == 'provider_error':
-                        return {'isError': True, 'content': [{'type': 'text', 'text': 'private provider error'}]}
-                    return result
-
-                with patch.object(tool, 'LIVE_CONNECTION_ENABLED', True):
-                    store = tool.GitHubToolStore(corrupt, authorized=True)
-                with self.assertRaises(tool.custody.CustodyError):
-                    self.owner_for(store).reserve(clock())
-                self.assertEqual(self.local.head(), self.anchor)
-                self.assertEqual(base.mutations(), [])
-
-    def test_expired_transport_budget_after_permit_never_dispatches_invoke(self):
-        calls = 0
-
-        def expiring_clock():
-            nonlocal calls
-            calls += 1
-            if calls == 2:
-                self.protocol.deadline = 0
-            return clock()
-
-        result = tool.run_fixed_report(self.owner, self.client, MODELS, self.protocol, expiring_clock,
-                                       sleep=self.sleeps.append)
-        self.assertEqual(result['error']['code'], 'ReportDeadline')
-        self.assertEqual(self.client.actions, ['DescribeCommands'])
-        self.assertEqual(self.owner.snapshot().record['phase'], 'invoke_reserved')
-        self.assertTrue(self.owner.permit_consumed)
-
-    def test_forked_claimant_cannot_reserve_prepare_consume_record_or_finish(self):
+    def test_actual_execute_query_unknown_and_unresolved_live_reject_before_credentials(self):
         self.owner.reserve(clock())
-        self.owner.prepare_invoke(clock())
-        with patch.object(tool.custody.os, "getpid", return_value=os.getpid() + 1):
-            for method, args in ((self.owner.reserve, (clock(),)), (self.owner.prepare_invoke, (clock(),)),
-                                 (self.owner.invoke_plan, ()), (self.owner.record_invocation, ("inv-synthetic1", clock())),
-                                 (self.owner.finish, (reply(), clock()))):
-                with self.subTest(method=method.__name__):
-                    with self.assertRaisesRegex(tool.custody.CustodyError, '^InvocationNotOwned$'):
-                        method(*args)
-        self.assertFalse(self.owner.permit_consumed)
+        with (patch.object(tool, "activation", return_value={"installation_epoch": EPOCH, "anchor_sha": self.anchor}),
+              patch.object(tool, "credentials", side_effect=AssertionError("No credential read")),
+              patch.object(tool, "sdk_models", side_effect=AssertionError("No SDK import"))):
+            self.assertEqual(tool.execute("query-known")["error"]["code"], "UnknownSubmissionBlocked")
+            self.assertEqual(tool.execute("live-report")["error"]["code"], "RequestUnresolved")
+            prepared = tool.execute("prepare-cache")
+        self.assertEqual(prepared["result"], "success")
+        self.assertFalse(prepared["remote_written"])
+        self.assertEqual(prepared["network_counts"]["push"], 0)
 
-    def test_same_epoch_and_fixed_helper_support_later_successful_request(self):
-        self.assertEqual(self.run_report()["result"], "success")
-        self.owner = self.owner_for(self.store)
-        self.protocol = tool.report.Protocol()
-        self.client = FakeTAT(self.protocol, self.local, [reply(START + 3600)])
-        self.assertEqual(self.run_report(START + 3600)["result"], "success")
-        state = self.owner.snapshot().record
-        self.assertEqual((state["sequence"], state["installation_epoch"]), (2, EPOCH))
-        self.assertEqual(tool.report.HELPER_HASH,
-                         '13d581e1267786686892eb89667334473622715cf587fd4f2770191d78c02f6e')
+    @SDK_ONLY
+    def test_actual_cli_main_known_query_is_read_only_and_fixed_id(self):
+        import io
+        from contextlib import redirect_stdout
 
-    def test_expanded_protocol_binding_or_poll_budget_is_rejected_without_io(self):
-        for protocol in (tool.report.Protocol(binding=object()), tool.report.Protocol(max_polls=13)):
-            with self.subTest(protocol=protocol):
-                self.protocol = protocol
-                result = self.run_report()
-                self.assertEqual(result["error"]["code"], "ScopeRejected")
-                self.assertEqual(self.bridge.calls, [])
-                self.assertEqual(self.client.actions, [])
-
-    def test_prepared_entry_executes_fixture_bridge_factory_with_retained_transport(self):
-        def factory(protocol):
-            return FakeTAT(protocol, self.local), MODELS
-
-        with patch.object(tool, 'LIVE_CONNECTION_ENABLED', True), \
-                patch.object(tool.report, 'collect', side_effect=AssertionError('No old Guard path')), \
-                patch.object(tool.report, 'live_report', side_effect=AssertionError('No old activation bypass')):
-            result = tool.live_fixed_report(authorized=True, bridge=self.bridge, client_factory=factory,
-                                            clock=clock, epoch=EPOCH, anchor_sha=self.anchor)
-        self.assertEqual(result['result'], 'success', result)
-        with patch.object(tool.report, 'make_client', return_value=object()) as retained:
-            tool.fixed_client('synthetic-id', 'synthetic-key', self.protocol)
-            retained.assert_called_once_with('synthetic-id', 'synthetic-key', self.protocol)
-
-    def test_client_factory_failure_is_sanitized_without_git_or_tat_io(self):
-        def failed_factory(_protocol):
-            raise RuntimeError('private credential or provider details')
-
-        with patch.object(tool, 'LIVE_CONNECTION_ENABLED', True):
-            result = tool.live_fixed_report(authorized=True, bridge=self.bridge, client_factory=failed_factory,
-                                            clock=clock, epoch=EPOCH, anchor_sha=self.anchor)
-        self.assertEqual(result['result'], 'error')
-        self.assertNotIn('private', json.dumps(result))
-        self.assertEqual(self.bridge.calls, [])
-        self.assertEqual(self.local.head(), self.anchor)
-
-    def test_new_test_is_owned_by_linux_and_activation_constant_is_literal_false(self):
-        parsed = ast.parse((ROOT / 'scripts/ci_postgres_partition.py').read_text())
-        assignment = next(x for x in parsed.body if isinstance(x, ast.Assign)
-                          and any(isinstance(y, ast.Name) and y.id == 'LINUX_OWNER_MODULES' for y in x.targets))
-        self.assertIn('tests/test_host_report_git_orchestration.py', ast.literal_eval(assignment.value.args[0]))
-        self.assertIs(tool.LIVE_CONNECTION_ENABLED, False)
-        self.assertEqual(self.local.head(), self.anchor)
+        self.pending()
+        before = self.remote_objects.head()
+        transport = InterceptedSDK(self, self.owner)
+        output = io.StringIO()
+        with (patch.object(tool, "activation", return_value={"installation_epoch": EPOCH, "anchor_sha": self.anchor}),
+              patch.object(tool, "credentials", return_value=SYNTHETIC_KEYS),
+              patch.object(tool, "KernelClock", FixtureClock),
+              patch("requests.adapters.HTTPAdapter.send", autospec=True, side_effect=transport.send),
+              redirect_stdout(output)):
+            status = tool.main(["--query-known"])
+        value = json.loads(output.getvalue())
+        self.assertEqual(status, 0)
+        self.assertEqual(value["request_counts"]["InvokeCommand"], 0)
+        self.assertEqual(value["network_counts"], {"ls-remote": 1, "fetch": 0, "push": 0})
+        self.assertFalse(value["custody_written"])
+        self.assertEqual(self.remote_objects.head(), before)
 
 
-if __name__ == '__main__':
+class FixedCLIAndClockTests(unittest.TestCase):
+    def test_full_process_deadline_includes_gate_before_any_credentials_or_git(self):
+        def slow_gate():
+            time.sleep(1)
+
+        with (patch.object(tool.report, "PROCESS_SECONDS", 0.05),
+              patch.object(tool, "activation", side_effect=slow_gate),
+              patch.object(tool, "NativeGit", side_effect=AssertionError("No Git after gate timeout")),
+              patch.object(tool, "credentials", side_effect=AssertionError("No credentials"))):
+            result = tool.execute("live-report")
+        self.assertEqual(result["error"]["code"], "ReportDeadline")
+
+    def test_actual_cli_argument_and_closed_gate_processes(self):
+        cases = [([], 0, None), (["--help"], 0, None), (["--live-report"], 1, "CustodyActivationBlocked"),
+                 (["--query-known"], 1, "CustodyActivationBlocked"),
+                 (["--prepare-cache"], 1, "CustodyActivationBlocked"),
+                 (["--query-known", "inv-other"], 1, "InvalidArguments"),
+                 (["--live-report", "--query-known"], 1, "InvalidArguments")]
+        for args, status, code in cases:
+            with self.subTest(args=args):
+                result = subprocess.run([sys.executable, "-I", "-B", str(ROOT / "scripts/host_report_git_orchestration.py"), *args],
+                                        env={"PATH": os.defpath, "LANG": "C", "LC_ALL": "C"},
+                                        capture_output=True, timeout=10)
+                self.assertEqual(result.returncode, status, result.stdout)
+                self.assertEqual(result.stderr, b"")
+                if code:
+                    self.assertEqual(json.loads(result.stdout)["error"]["code"], code)
+
+    @SDK_ONLY
+    def test_actual_isolated_sdk_cli_doctor_imports_all_pins_without_credentials(self):
+        result = subprocess.run([sys.executable, "-I", "-B", str(ROOT / "scripts/host_report_git_orchestration.py"), "--doctor"],
+                                env={"PATH": os.defpath, "LANG": "C", "LC_ALL": "C"},
+                                capture_output=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        value = json.loads(result.stdout)
+        self.assertEqual(value["sdk_pins"], tool.SDK_PINS)
+        self.assertFalse(value["credentials_read"])
+        self.assertFalse(value["live_authorized"])
+        self.assertEqual(value["network_calls"], 0)
+
+    def test_kernel_getter_synchronization_error_and_rollback_gates(self):
+        provider = tool.KernelClock()
+
+        def getter(pointer):
+            value = ctypes.cast(pointer, ctypes.POINTER(tool._NtpTimeval)).contents
+            value.time.seconds, value.time.microseconds = START, 0
+            value.maxerror, value.esterror = 1000, 1000
+            return 0
+
+        provider.getter = getter
+        self.assertTrue(provider.sample().trusted)
+        for state in (5, -1):
+            provider.getter = lambda pointer, state=state: state
+            with self.assertRaisesRegex(tool.custody.CustodyError, "ClockUntrusted"):
+                provider.sample()
+        provider.getter = getter
+        provider.previous = (START + 1, time.monotonic())
+        with self.assertRaisesRegex(tool.custody.CustodyError, "ClockUntrusted"):
+            provider.sample()
+        provider.previous = (START - 30, time.monotonic())
+        with self.assertRaisesRegex(tool.custody.CustodyError, "ClockUntrusted"):
+            provider.sample()
+
+    def test_kernel_error_estimate_and_getter_latency_are_bounded(self):
+        for bad_field, bad_value in (("maxerror", 1_000_001), ("esterror", -1), ("microseconds", 1_000_000)):
+            with self.subTest(field=bad_field):
+                provider = tool.KernelClock()
+
+                def getter(pointer, bad_field=bad_field, bad_value=bad_value):
+                    value = ctypes.cast(pointer, ctypes.POINTER(tool._NtpTimeval)).contents
+                    value.time.seconds, value.maxerror, value.esterror = START, 1000, 1000
+                    setattr(value.time if bad_field == "microseconds" else value, bad_field, bad_value)
+                    return 0
+
+                provider.getter = getter
+                with self.assertRaisesRegex(tool.custody.CustodyError, "ClockUntrusted"):
+                    provider.sample()
+        provider = tool.KernelClock()
+        def slow_getter(pointer):
+            value = ctypes.cast(pointer, ctypes.POINTER(tool._NtpTimeval)).contents
+            value.time.seconds, value.maxerror, value.esterror = START, 1000, 1000
+            return 0
+        provider.getter = slow_getter
+        with patch.object(tool.time, "monotonic", side_effect=[0, 2]):
+            with self.assertRaisesRegex(tool.custody.CustodyError, "ClockUntrusted"):
+                provider.sample()
+
+    @SDK_ONLY
+    def test_sdk_lock_and_installed_pin_cannot_be_substituted(self):
+        with tempfile.TemporaryDirectory(prefix="costflow-sdk-lock-fixture-") as directory:
+            root = Path(directory)
+            (root / "requirements").mkdir()
+            for name in tool.LOCK_HASHES:
+                shutil.copyfile(ROOT / "requirements" / name, root / "requirements" / name)
+            with (patch.object(tool, "ROOT", root),
+                  patch.object(tool.importlib.metadata, "version", return_value="wrong-version")):
+                with self.assertRaisesRegex(tool.custody.CustodyError, "SDKLockRejected"):
+                    tool.sdk_models()
+            (root / "requirements/tencent-tat-readonly-sdk.txt").write_bytes(b"different lock")
+            with patch.object(tool, "ROOT", root):
+                with self.assertRaisesRegex(tool.custody.CustodyError, "SDKLockRejected"):
+                    tool.sdk_models()
+
+    def test_activation_exact_clean_source_binding_and_owner_file(self):
+        with tempfile.TemporaryDirectory(prefix="costflow-source-gate-fixture-") as directory:
+            root = Path(directory)
+            source = root / "source"
+            source.mkdir()
+
+            def git(*args):
+                return subprocess.run([shutil.which("git"), "-c", "core.hooksPath=" + os.devnull,
+                                       "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                                       "-c", "commit.gpgsign=false", "-C", str(source), *args],
+                                      stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=True, timeout=10).stdout.decode().strip()
+
+            git("init", "--quiet")
+            (source / "source.txt").write_text("Reviewed fixture source\n")
+            git("add", "source.txt")
+            git("commit", "--quiet", "-m", "Source fixture")
+            value = json.loads((ROOT / "deployment/server-reference/host-report-git-custody.activation.template.json").read_text())
+            value.update(enabled=True, source_commit=git("rev-parse", "HEAD"), source_tree=git("rev-parse", "HEAD^{tree}"),
+                         installation_epoch=EPOCH, anchor_sha="a" * 40)
+            value.update({name: "fixture-owner-reference" for name in tool.REFERENCES})
+            activation = root / "activation.json"
+            activation.write_text(json.dumps(value))
+            activation.chmod(0o600)
+            with patch.object(tool, "ROOT", source), patch.object(tool, "ACTIVATION", activation):
+                self.assertEqual(tool.activation(), value)
+                activation.chmod(0o644)
+                with self.assertRaisesRegex(tool.custody.CustodyError, "ActivationRejected"):
+                    tool.activation()
+                activation.chmod(0o600)
+                (source / "source.txt").write_text("Unreviewed source\n")
+                with self.assertRaisesRegex(tool.custody.CustodyError, "SourceBindingRejected"):
+                    tool.activation()
+    def test_activation_missing_disabled_symlink_and_bad_binding_closed(self):
+        with tempfile.TemporaryDirectory(prefix="costflow-activation-fixture-") as directory:
+            path = Path(directory) / "activation.json"
+            with patch.object(tool, "ACTIVATION", path):
+                with self.assertRaisesRegex(tool.custody.CustodyError, "CustodyActivationBlocked"):
+                    tool.activation()
+                value = json.loads((ROOT / "deployment/server-reference/host-report-git-custody.activation.template.json").read_text())
+                path.write_text(json.dumps(value))
+                path.chmod(0o600)
+                with self.assertRaisesRegex(tool.custody.CustodyError, "CustodyActivationBlocked"):
+                    tool.activation()
+                value["enabled"] = True
+                path.write_text(json.dumps(value))
+                with self.assertRaisesRegex(tool.custody.CustodyError, "ActivationRejected"):
+                    tool.activation()
+                linked = Path(directory) / "linked.json"
+                linked.symlink_to(path)
+                with patch.object(tool, "ACTIVATION", linked):
+                    with self.assertRaisesRegex(tool.custody.CustodyError, "CustodyActivationBlocked"):
+                        tool.activation()
+
+
+if __name__ == "__main__":
     unittest.main()
