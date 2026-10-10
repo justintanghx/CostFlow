@@ -37,7 +37,7 @@ concurrency:
 jobs:
   native_consumer_readback:
     if: >-
-      false && github.repository == 'justintanghx/CostFlow' && github.event_name == 'workflow_dispatch' &&
+      github.repository == 'justintanghx/CostFlow' && github.event_name == 'workflow_dispatch' &&
       github.actor == 'justintanghx' && github.triggering_actor == 'justintanghx' &&
       github.run_attempt == 1 && github.ref == 'refs/heads/prep/inno-consumer-combined-20261010' &&
       github.workflow_sha == github.sha && inputs.confirm_native_consumer_check == true
