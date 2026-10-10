@@ -70,7 +70,33 @@ def test_iss_stop_failure_aborts_setup_before_files_certificate_and_program_inst
     assert install.count("StopCostFlowRuntime();") == 1
     assert install.index("GetOldInnoUninstaller();") < install.index("StopCostFlowRuntime();")
     assert "StopCostFlowRuntime();" not in post_install
-    assert post_install.index("InstallCA();") < post_install.index("InstallVelopack();") < post_install.index("WriteMigrationMarker();")
+    assert install.index("StopCostFlowRuntime();") < install.index("ExtractTemporaryFile(") < install.index("InstallCA();")
+    assert install.index("InstallCA();") < install.index("InstallVelopack();")
+    assert "InstallCA();" not in post_install and "InstallVelopack();" not in post_install
+    assert post_install.index("GrantUserWriteAccess(") < post_install.index("WriteMigrationMarker();")
+
+
+def test_iss_install_steps_abort_from_supported_phase_before_marker_and_start():
+    """Static lifecycle wiring, not an Inno interpreter or native exit observation."""
+    source = (full.ROOT / full.ISS).read_text(encoding="utf-8-sig")
+    step = source.split("procedure CurStepChanged(", 1)[1].split("function InitializeSetup()", 1)[0]
+    install, post_install = step.split("else if CurStep = ssPostInstall then begin", 1)
+    extracted = ["costflow_ca.cer", "InstallCert.ps1", "CostFlow-Setup.exe"]
+    assert [line.strip() for line in install.splitlines() if "ExtractTemporaryFile(" in line] == [
+        f"ExtractTemporaryFile('{name}');" for name in extracted]
+    assert install.index("ExtractTemporaryFile('CostFlow-Setup.exe');") < install.index("InstallCA();")
+    assert install.index("InstallCA();") < install.index("InstallVelopack();")
+    assert "WriteMigrationMarker();" not in install
+    assert "InstallCA();" not in post_install and "InstallVelopack();" not in post_install
+    assert "except" not in step  # No caught Abort followed by successful continuation.
+    for name, following in (("InstallCA", "CostFlowRuntimePresent"), ("InstallVelopack", "GrantUserWriteAccess")):
+        body = source.split("procedure " + name + "();", 1)[1].split(following, 1)[0]
+        assert body.count("RunOrAbort(") == 1 and "except" not in body
+    files = source.split("[Files]", 1)[1].split("[Run]", 1)[0]
+    assert [line for line in files.splitlines() if line.startswith("Source:")] == [
+        f'Source: "..\\dist_full\\{name}"; DestDir: "{{tmp}}"; Flags: dontcopy' for name in extracted]
+    assert "PrivilegesRequired=admin" in source and "PrivilegesRequiredOverridesAllowed=dialog" in source
+    assert "dontverifychecksum" not in source and "external" not in files
 
 
 def make_completion(value, sealed):

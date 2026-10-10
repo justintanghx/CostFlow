@@ -5,6 +5,9 @@ The accepted review repairs at `b62941193fcacb1e372a141c0b68a3c4390ab829`
 also stay frozen; the source termination correction is a successor diff.
 Its independent branch is `prep/windows-taskkill-presence-20261010`; the prior
 outer preparation branch remains at b629411.
+The accepted taskkill preparation `da9ec78c79bb01488dd89ef9039ad726191de13f`
+and its branch also remain frozen. The install-failure lifecycle successor is
+on `prep/windows-install-failure-20261010`; no native result or authority is added.
 This independent preparation implements the missing outer installation path;
 it performs no installation, certificate operation, merge, tag, authority update
 or GitHub Actions run. The live-owner post-pack selector belongs to a separate
@@ -137,11 +140,46 @@ actual Inno compilation/Abort exit, system architecture and process races still
 need the final owner-approved disposable Windows observation. In particular,
 the synchronous native query has no per-call timeout; the existing bounded QA
 controller remains its external deadline, and an unresponsive installer fails.
+This deadline dependency is unresolved: WMI has no intrinsic query timeout here,
+and the source installer used outside that QA controller has no such watchdog.
+The existing `/IM CostFlow.exe /F /T` operation has machine-wide by-name scope,
+including matching images outside the chosen installation directory and their
+descendants, subject to the caller's existing rights. Neither the WMI precheck
+nor the QA clean-host preflight makes it an owned-root/PID operation or removes
+its process race. Those scope and timing limitations are documented, not solved.
 [Inno Exec](https://jrsoftware.org/ishelp/topic_isxfunc_exec.htm),
 [Inno Abort](https://jrsoftware.org/ishelp/topic_isxfunc_abort.htm),
 [WMI query](https://learn.microsoft.com/en-us/windows/win32/wmisdk/swbemservices-execquery),
 [completed Count](https://learn.microsoft.com/en-us/windows/win32/wmisdk/swbemobjectset-count),
 [taskkill](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/taskkill).
+
+The CA import and nested Velopack installation previously ran from
+`ssPostInstall`, where a silent Abort interrupts the callback without itself
+exiting Setup. Both actual operations now run after the termination check in
+`ssInstall`. The three same embedded files are explicitly extracted in their
+existing order to `{tmp}` with `ExtractTemporaryFile`; `dontcopy` prevents their
+normal-stage duplicate extraction. Embedded bytes, checksum verification,
+signature requirements, commands, public certificate stores and normal UAC are
+unchanged. Extraction exceptions, Exec launch failure or any child nonzero exit
+leave the supported `ssInstall` failure path and prevent later steps. A CA
+failure cannot start the nested installer. Either install failure prevents the
+later ACL/marker callback and normal postinstall `[Run]` root-stub launch.
+There is no caught Abort, custom zero exit or retry that continues installation.
+[Supported Abort lifecycle](https://jrsoftware.org/ishelp/topic_isxfunc_abort.htm),
+[temporary extraction and cleanup](https://jrsoftware.org/ishelp/topic_isxfunc_extracttemporaryfile.htm),
+[compiled-only dontcopy flag](https://jrsoftware.org/ishelp/topic_filessection.htm).
+
+This establishes failure propagation at the source contract, not atomic rollback
+of an external certificate tool or nested installer. Partial public imports or
+program files may remain after an error. Inno documents removal of explicitly
+extracted temporary files at exit; it does not establish external process/trust
+cleanup. The existing independent QA receipt stays negative if natural child
+failure, forced stop, live/unproven cleanup, store deletion or persisted readback
+fails. All existing public-context ownership, signature, trust and UAC guards
+remain; no broader trust removal, certificate reuse or installation success is
+inferred from partial state. Actual compiler, `dontcopy` payload extraction,
+native Abort exit, temporary-file removal and CA/nested failure behavior still
+require the approved disposable Windows qualification.
 
 The native-context lifecycle follows the documented ownership rules for
 [enumeration](https://learn.microsoft.com/en-us/windows/win32/api/wincrypt/nf-wincrypt-certenumcertificatesinstore)
@@ -269,6 +307,13 @@ These tests do not interpret Pascal or execute WMI, Inno or taskkill. Python
 compilation is separate from still-pending native ISS compilation. The disabled
 approval and FullSetup checkpoint refresh only their ISS code hash; all six
 runtime pins remain empty and both checkpoints stay disabled.
+The install-failure successor adds one ISS extraction/lifecycle source check
+and four inert CA/nested failure cases using the actual QA controller's held
+child tracking. Failed CA import skips the nested child and candidate GUI;
+failed nested install retains a partial file fixture without starting the GUI.
+Both include external-timeout/failed-process-cleanup cases. Partial public roots
+remain unqualified and are not deleted without the existing positive process
+cleanup gate. These are bookkeeping/source checks, not native execution.
 The frozen preparation objects, certificate script, CI workflow, QA controller
 and parallel native-prerequisite work are preserved. Prior evidence remains;
 only the final hash-bound successor gate applies to the successor candidate.

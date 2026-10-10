@@ -172,7 +172,8 @@ def test_committed_approval_blocks_before_host_inputs_store_or_output(tmp_path, 
 
 @pytest.mark.parametrize("change", [None, "root_bytes", "root_arguments", "root_parent", "root_birth", "source_bytes",
     "taskkill_success", "taskkill_access_denied", "taskkill_target_lost", "taskkill_still_running",
-    "taskkill_hang", "taskkill_cleanup_failed"])
+    "taskkill_hang", "taskkill_cleanup_failed", "ca_failure", "nested_failure",
+    "ca_cleanup_failed", "nested_cleanup_failed"])
 def test_source_defined_outer_runtime_root_stub_and_current_gui_tree(native_flow_simulation, monkeypatch, change):
     import psutil
 
@@ -214,6 +215,14 @@ def test_source_defined_outer_runtime_root_stub_and_current_gui_tree(native_flow
     stores.policy = {"runtime_images": {"inno_runtime": {"bytes": len(runtime_bytes),
                       "sha256": hashlib.sha256(runtime_bytes).hexdigest()}}}
     termination_children = []
+    install_children = []
+    install_failure = change in {"ca_failure", "nested_failure", "ca_cleanup_failed", "nested_cleanup_failed"}
+    if install_failure:
+        for role, relative in (("powershell", "WindowsPowerShell/v1.0/powershell.exe"), ("certutil", "certutil.exe")):
+            path = stores.system / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(("inert never executed " + role).encode())
+            stores.policy["runtime_images"][role] = outer.identity(path)
     if change and change.startswith("taskkill_"):
         for role in ("cmd", "taskkill"):
             path = stores.system / f"{role}.exe"
@@ -229,12 +238,6 @@ def test_source_defined_outer_runtime_root_stub_and_current_gui_tree(native_flow
             calls.append(list(args))
             assert args[1:3] == ["/VERYSILENT", "/NORESTART"]
             install = outer.Path(next(item[5:] for item in args if item.startswith("/DIR=")))
-            current = install / "current"
-            current.mkdir(parents=True, exist_ok=True)
-            for name, raw in blobs.items():
-                (current / name).write_bytes(raw)
-            root_stub = install / "CostFlow.exe"
-            root_stub.write_bytes(b"inert substituted root" if change == "root_bytes" else blobs["CostFlow_ExecutionStub.exe"])
             process = process_type(target, controller.pid, args)
             sim.launches.append(process)
             temporary = stores.temp / f"is-INERT-{len(calls)}.tmp"
@@ -242,6 +245,45 @@ def test_source_defined_outer_runtime_root_stub_and_current_gui_tree(native_flow
             runtime_path = temporary / "inert-runtime.tmp"
             runtime_path.write_bytes(runtime_bytes)
             runtime = process_type(runtime_path, process.pid, [str(runtime_path)])
+            if install_failure:
+                # Source-bound inert CA/inner children, not Pascal or native execution.
+                script, ca = temporary / "InstallCert.ps1", temporary / "costflow_ca.cer"
+                script.write_bytes(b"inert never executed certificate script")
+                ca.write_bytes(b"inert public fixture, no certificate or key operation")
+                stores.policy["code"] = {"velopack_poc/InstallCert.ps1": outer.identity(script)["sha256"]}
+                monkeypatch.setattr(outer, "PUBLIC_ROOT_SHA256", outer.identity(ca)["sha256"])
+                stores.introduce(("Root",) if change.startswith("ca_") else outer.STORES)
+                powershell = process_type(stores.system / "WindowsPowerShell/v1.0/powershell.exe", runtime.pid,
+                    ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script), str(ca),
+                     str(outer.Path(outer.os.environ["APPDATA"]) / "CostFlow/install-cert.log")])
+                certutil = process_type(stores.system / "certutil.exe", powershell.pid,
+                    ["certutil.exe", "-addstore", "-f", "Root", str(ca)])
+                install_children.extend((powershell, certutil))
+                if change.startswith("nested_"):
+                    nested = temporary / "CostFlow-Setup.exe"
+                    nested.write_bytes(b"inert never executed signed nested Setup")
+                    sim.packed["wrapper_import"]["setup"] = outer.identity(nested)
+                    install_children.append(process_type(nested, runtime.pid,
+                        [str(nested), "--silent", "--installto", str(install)]))
+                    current = install / "current"
+                    current.mkdir(parents=True)
+                    (current / "partial-install.dat").write_bytes(b"inert partial install, never a successful inventory")
+                def failed_poll():
+                    if process.returncode is None and all(p.held for p in (runtime, *install_children)):
+                        if not change.endswith("cleanup_failed"):
+                            for child in install_children:
+                                child.exit(1 if child is install_children[-1] else 0)
+                            runtime.exit()
+                            process.exit(5)  # Inert nonzero outcome; exact native exit still needs Windows.
+                    return process.returncode
+                process.poll = failed_poll
+                return process
+            current = install / "current"
+            current.mkdir(parents=True, exist_ok=True)
+            for name, raw in blobs.items():
+                (current / name).write_bytes(raw)
+            root_stub = install / "CostFlow.exe"
+            root_stub.write_bytes(b"inert substituted root" if change == "root_bytes" else blobs["CostFlow_ExecutionStub.exe"])
             children = []
             if change and change.startswith("taskkill_"):
                 # Actual QA bookkeeping, inert children; this is not Inno/WMI execution.
@@ -274,11 +316,11 @@ def test_source_defined_outer_runtime_root_stub_and_current_gui_tree(native_flow
             return process
         return original_popen(args, **kwargs)
     monkeypatch.setattr(qa.subprocess, "Popen", popen)
-    if change == "taskkill_cleanup_failed":
+    if change == "taskkill_cleanup_failed" or install_failure and change.endswith("cleanup_failed"):
         from scripts import cloud_windows_historical_diagnostic as historical
         original_stop = historical.stop_owned_handle
         def stop_owned(binding, timeout):
-            if binding["handle"] in termination_children:
+            if binding["handle"] in termination_children or install_children and binding["handle"] is install_children[-1]:
                 raise RuntimeError("inert termination cleanup failure")
             return original_stop(binding, timeout)
         monkeypatch.setattr(historical, "stop_owned_handle", stop_owned)
@@ -297,6 +339,26 @@ def test_source_defined_outer_runtime_root_stub_and_current_gui_tree(native_flow
             sim.run()
         assert sim.stages["candidate_first_install"] != "passed"
         assert sim.stages["profile_preserved"] == "not-executed"
+        if install_failure:
+            assert stores.installs == 0 and len(calls) == 1
+            assert sim.stages["cleanup"] == "failed" and sim.diagnostic["owned_cleanup_completed"] is False
+            assert all(child.held and child.pid in sim.handles for child in install_children)
+            if change.startswith("ca_"):
+                assert not any(child.path.name == "CostFlow-Setup.exe" for child in install_children)
+                assert not (sim.root / "first/current").exists()
+            else:
+                assert (sim.root / "first/current/partial-install.dat").is_file()
+            assert not (sim.root / "first/CostFlow.exe").exists()
+            assert not any(child.path == sim.root / "first/current/CostFlow.exe" for child in sim.processes.values())
+            assert not (outer.Path(outer.os.environ["APPDATA"]) / "CostFlow/inno_migrated.marker").exists()
+            if change.endswith("cleanup_failed"):
+                assert install_children[-1].returncode is None and sim.diagnostic["cleanup_failures"] > 0
+            else:
+                assert all(child.returncode is not None for child in install_children)
+                assert install_children[-1].returncode == 1
+            cleanup = stores.cleanup(processes_closed=sim.diagnostic["owned_cleanup_completed"])
+            assert cleanup["confirmed"] is False and cleanup["failure_code"] == "PROCESS_CLEANUP_FIRST"
+            assert not stores.deleted and stores.records["Root"][outer.PUBLIC_ROOT_SHA256] == 1
         if change.startswith("taskkill_"):
             assert sim.stages["cleanup"] == "failed" and sim.diagnostic["owned_cleanup_completed"] is False
         return

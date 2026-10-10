@@ -212,6 +212,17 @@
       "cleanup_gate_weakened": false,
       "taskkill_exit_code_exception_added": false
     },
+    "outer_install_failure_successor": {
+      "branch": "prep/windows-install-failure-20261010",
+      "frozen_parent_commit": "da9ec78c79bb01488dd89ef9039ad726191de13f",
+      "Windows_qualified": false,
+      "install_steps": "three exact embedded files extracted once in ssInstall; CA then nested installer use supported RunOrAbort failure exit",
+      "partial_state": "failure prevents subsequent install/marker/start; external partial imports/files and incomplete cleanup remain unqualified",
+      "WMI_intrinsic_deadline": false,
+      "WMI_deadline_dependency": "existing outer QA timeout only; source installer has no intrinsic WMI watchdog",
+      "taskkill_scope": "existing machine-wide by-name CostFlow.exe and descendants; owned-root/PID scoping and races are not solved",
+      "QA_trust_UAC_signature_guards_changed": false
+    },
     "parallel_live_owner_preparation": {
       "base": "4a0de91c9a716a8fbb27c0698cf9794deed32545",
       "branch": "prep/wrapper-live-owner-20261010",

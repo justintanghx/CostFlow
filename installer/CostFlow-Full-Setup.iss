@@ -68,10 +68,11 @@ UninstallDisplayName={#MyAppName} Full Setup Bootstrap
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Files]
-; Build 时通过 scripts/build_full_setup.py 把这些都拷到 ../dist_full/
-Source: "..\dist_full\costflow_ca.cer"; DestDir: "{tmp}"; Flags: deleteafterinstall
-Source: "..\dist_full\InstallCert.ps1"; DestDir: "{tmp}"; Flags: deleteafterinstall
-Source: "..\dist_full\CostFlow-Setup.exe"; DestDir: "{tmp}"; Flags: deleteafterinstall
+; ssInstall 用 ExtractTemporaryFile 解出这三个既有嵌入文件; Setup 退出时自动删除。
+; dontcopy 避免正常文件复制阶段再次解压, 不改变内嵌字节/校验/签名要求。
+Source: "..\dist_full\costflow_ca.cer"; DestDir: "{tmp}"; Flags: dontcopy
+Source: "..\dist_full\InstallCert.ps1"; DestDir: "{tmp}"; Flags: dontcopy
+Source: "..\dist_full\CostFlow-Setup.exe"; DestDir: "{tmp}"; Flags: dontcopy
 
 [Run]
 ; 每步检 rc + 失败中止。原因(验证揪出): 老 [Run] runhidden 忽略退出码, CA 装失败会被静默吞
@@ -109,7 +110,7 @@ begin
     Result := StripQuotes(s);
 end;
 
-// 跑一步外部命令, 失败(无法启动 或 退出码<>0)即弹错并中止整个安装(绝不留半成品)。
+// 仅从 ssInstall 调用: 无法启动/非零退出即中止 Setup; 外部部分变更不等于已回滚。
 procedure RunOrAbort(Cmd, Params, StepName: String);
 var
   rc: Integer;
@@ -125,7 +126,7 @@ begin
     Log('Install step failed: ' + StepName + ' rc=' + IntToStr(rc));
     if not WizardSilent then
       MsgBox('安装步骤失败: ' + StepName + ' (错误码 ' + IntToStr(rc) + ')' + #13#10#13#10 +
-             '为避免装出不可用的版本, 安装已中止。请重试或联系管理员。', mbCriticalError, MB_OK);
+             '安装已中止，部分变更可能已经发生。请重试或联系管理员。', mbCriticalError, MB_OK);
     Abort;
   end;
 end;
@@ -200,7 +201,7 @@ begin
     '', SW_HIDE, ewWaitUntilTerminated, ec);
 end;
 
-// 这样过渡 cmd / 用户取消任一步都不会留下"假完成"标记。is_velopack_installed() 才是真护栏。
+// 证书/程序步骤失败时不新写完成标记; 此标记并非外部步骤已回滚的凭据。
 procedure WriteMigrationMarker();
 begin
   SaveStringToFile(ExpandConstant('{userappdata}\CostFlow\inno_migrated.marker'),
@@ -221,13 +222,16 @@ begin
       Exec(unins, '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART', '', SW_HIDE, ewWaitUntilTerminated, rc);
       Sleep(3000);  // 老卸载器复制自身到 temp 异步收尾, 留点时间(不影响新装, 目录不同)。
     end;
-    // Abort 在 ssInstall 才会退出 Setup; 终止失败必须阻止后续解包/CA/安装步骤。
+    // 所有 RunOrAbort 均在 ssInstall: Abort 确实退出 Setup, 不靠 ssPostInstall 静默中断。
     StopCostFlowRuntime();
+    ExtractTemporaryFile('costflow_ca.cer');
+    ExtractTemporaryFile('InstallCert.ps1');
+    ExtractTemporaryFile('CostFlow-Setup.exe');
+    InstallCA();
+    InstallVelopack(); // ★装到用户选的 {app}; 失败阻止后续完成标记和 [Run] 启动。
   end
   else if CurStep = ssPostInstall then begin
-    // 此时 [Files] 已解到 {tmp}。按序装 + 每步检 rc, 任一失败中止(绝不留无证书/缺模型的半成品)。
-    InstallCA();
-    InstallVelopack();                            // ★装到用户选的 {app}
+    // 仅在 ssInstall 的证书/程序步骤成功并完成正常安装阶段后执行。
     GrantUserWriteAccess(ExpandConstant('{app}')); // ★授写权限 → 之后自动更新静默不弹 UAC
     WriteMigrationMarker();
   end;
