@@ -5,13 +5,35 @@
 param(
     [string]$Version, [string]$Approval, [string]$ApprovalSha256,
     [string]$PolicySha256, [string]$InputRoot, [string]$OutputRoot,
-    [string]$Confirmation
+    [string]$Confirmation, [switch]$WrapperMode
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $repo = Split-Path -Parent $PSScriptRoot
 $policyPath = Join-Path $PSScriptRoot 'cloud_signing_policy.json'
 $checker = Join-Path $PSScriptRoot 'release_signing_preflight.py'
+# A separately reviewed wrapper contract, never a widened product target list.
+# This guard precedes credential reads, subprocesses and output creation.
+if ($WrapperMode) {
+    $policyPath = Join-Path $PSScriptRoot 'cloud_wrapper_signing_policy.disabled.json'
+    $checker = Join-Path $PSScriptRoot 'cloud_wrapper_signing.py'
+    if ($PolicySha256 -cnotmatch '^[0-9a-f]{64}$' -or
+        (Get-FileHash -LiteralPath $policyPath -Algorithm SHA256).Hash.ToLowerInvariant() -cne $PolicySha256) {
+        throw 'Wrapper immutable authority unavailable'
+    }
+    $policy = Get-Content -LiteralPath $policyPath -Raw | ConvertFrom-Json
+    if ($policy.enabled -ne $true -or $policy.signing_allowed -ne $true -or
+        $policy.key_handoff_approved -ne $true) { throw 'Wrapper signing disabled' }
+    if ($ApprovalSha256 -cnotmatch '^[0-9a-f]{64}$' -or
+        (Get-FileHash -LiteralPath $Approval -Algorithm SHA256).Hash.ToLowerInvariant() -cne $ApprovalSha256) {
+        throw 'Wrapper immutable approval unavailable'
+    }
+    $approved = Get-Content -LiteralPath $Approval -Raw | ConvertFrom-Json
+    foreach ($authority in @($policy, $approved)) {
+        if ($authority.enabled -ne $true -or $authority.signing_allowed -ne $true -or
+            $authority.key_handoff_approved -ne $true) { throw 'Wrapper signing disabled' }
+    }
+}
 $stage = 'authorization'
 $success = $false
 $store = $null; $leaf = $null; $rsa = $null; $collection = $null; $ownedKey = $null
@@ -24,10 +46,23 @@ $readbackHash = ''
 $nativePrivateBlob = $null
 # Copy only into this process, then immediately remove inherited values before
 # ANY subprocess (including the read-only verifier). No password in argv/files.
-$encoded = $env:COSTFLOW_SIGNING_LEAF_PFX_B64
-$password = $env:COSTFLOW_SIGNING_LEAF_PFX_PASSWORD
-$env:COSTFLOW_SIGNING_LEAF_PFX_B64 = $null
-$env:COSTFLOW_SIGNING_LEAF_PFX_PASSWORD = $null
+$encoded = $null
+if (-not $WrapperMode) {
+    $encoded = $env:COSTFLOW_SIGNING_LEAF_PFX_B64
+    $password = $env:COSTFLOW_SIGNING_LEAF_PFX_PASSWORD
+    $env:COSTFLOW_SIGNING_LEAF_PFX_B64 = $null
+    $env:COSTFLOW_SIGNING_LEAF_PFX_PASSWORD = $null
+}
+
+function Set-PublicChildEnvironment($Start) {
+    $Start.Environment.Clear()
+    foreach ($name in @('SystemRoot','WINDIR','SystemDrive','PATH','COMSPEC','TEMP','TMP',
+        'USERPROFILE','APPDATA','LOCALAPPDATA','ProgramFiles','ProgramFiles(x86)')) {
+        $value = [Environment]::GetEnvironmentVariable($name)
+        if ($value) { $Start.Environment[$name] = $value }
+    }
+    $Start.Environment['PYTHONDONTWRITEBYTECODE'] = '1'
+}
 
 function Hash-Bytes([byte[]]$Bytes) {
     return [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($Bytes)).ToLowerInvariant()
@@ -42,16 +77,90 @@ function Write-NewJson([string]$Path, $Value) {
         $stream.Write($bytes, 0, $bytes.Length)
     } finally { $stream.Dispose() }
 }
+function Read-PublicGit([string[]]$Arguments) {
+    if (-not $WrapperMode) {
+        # The retained EXE path captured and cleared private values at entry.
+        $reply = & git -C $repo @Arguments 2>$null
+        if ($LASTEXITCODE -ne 0) { throw 'Git implementation readback failed' }
+        return ($reply -join "`n").Trim()
+    }
+    # Wrapper capture is deliberately deferred until approval. Git must therefore
+    # use the same public environment as every other pre-approval child.
+    $git = (Get-Command git -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+    $start = [Diagnostics.ProcessStartInfo]::new($git)
+    $start.UseShellExecute = $false; $start.WorkingDirectory = $repo
+    $start.RedirectStandardOutput = $true; $start.RedirectStandardError = $true
+    Set-PublicChildEnvironment $start
+    foreach ($arg in (@('-C', $repo) + $Arguments)) { $start.ArgumentList.Add($arg) }
+    $process = [Diagnostics.Process]::new(); $process.StartInfo = $start
+    try {
+        if (-not $process.Start()) { throw 'Git implementation readback start failed' }
+        $stdout = $process.StandardOutput.ReadToEndAsync(); $stderr = $process.StandardError.ReadToEndAsync()
+        if (-not $process.WaitForExit(30000)) {
+            $process.Kill($true); $process.WaitForExit(); throw 'Git implementation readback timeout'
+        }
+        $reply = $stdout.GetAwaiter().GetResult(); [void]$stderr.GetAwaiter().GetResult()
+        if ($process.ExitCode -ne 0 -or $reply.Length -gt 4194304) { throw 'Git implementation readback failed' }
+        return $reply.Trim()
+    } finally { $process.Dispose() }
+}
 function Check-Python([string[]]$Arguments) {
+    if ($WrapperMode) {
+        # Only owner-pinned Python and ordinary ancestors, before private capture.
+        $codeNames = @('scripts/cloud_wrapper_signing.py','scripts/Invoke-PreparedSigning.ps1',
+            'scripts/cloud_wrapper_signing_policy.disabled.json','scripts/cloud_wrapper_checkpoint.py',
+            'scripts/Verify-CostFlowWrapperSignature.ps1','scripts/release_signing_preflight.py',
+            'scripts/cloud_windows_signature.py','scripts/cloud_velopack_fixture.py')
+        if (@($approved.implementation.code.PSObject.Properties).Count -ne $codeNames.Count) {
+            throw 'Wrapper implementation scope rejected'
+        }
+        foreach ($name in $codeNames) {
+            $pin = $approved.implementation.code.PSObject.Properties[$name].Value
+            if ($pin -cnotmatch '^[0-9a-f]{64}$' -or (Hash-File (Join-Path $repo $name)) -cne $pin) {
+                throw 'Wrapper implementation bytes differ'
+            }
+        }
+        $descriptor = $approved.verification_tools.python
+        if (-not [IO.Path]::IsPathFullyQualified($descriptor.path) -or
+            $descriptor.path -match '(^|[\\/])\.\.([\\/]|$)') { throw 'Wrapper Python path rejected' }
+        $item = Get-Item -LiteralPath $descriptor.path
+        if ($item.PSIsContainer -or $item.Length -ne $descriptor.bytes -or
+            (Hash-File $descriptor.path) -cne $descriptor.sha256) { throw 'Wrapper Python bytes differ' }
+        for ($cursor = $item; $null -ne $cursor; $cursor = $cursor.Parent) {
+            if (($cursor.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'Wrapper Python link refused' }
+            if ($cursor -is [IO.FileInfo]) { $cursor = $cursor.Directory; if ($null -eq $cursor) { break } }
+            if (($cursor.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'Wrapper Python ancestor link refused' }
+        }
+        $start = [Diagnostics.ProcessStartInfo]::new($descriptor.path)
+        $start.UseShellExecute = $false; $start.WorkingDirectory = $repo
+        $start.RedirectStandardOutput = $true; $start.RedirectStandardError = $true
+        Set-PublicChildEnvironment $start
+        foreach ($arg in (@('-I','-B',$checker) + $Arguments)) { $start.ArgumentList.Add($arg) }
+        $process = [Diagnostics.Process]::new(); $process.StartInfo = $start
+        try {
+            if (-not $process.Start()) { throw 'Wrapper checker start failed' }
+            $stdout = $process.StandardOutput.ReadToEndAsync(); $stderr = $process.StandardError.ReadToEndAsync()
+            if (-not $process.WaitForExit(180000)) {
+                $process.Kill($true); $process.WaitForExit(); throw 'Wrapper checker timeout'
+            }
+            $reply = $stdout.GetAwaiter().GetResult(); [void]$stderr.GetAwaiter().GetResult()
+            if ($process.ExitCode -ne 0 -or $reply.Length -gt 4194304) { throw 'Wrapper contract rejected' }
+            return $reply.Trim()
+        } finally { $process.Dispose() }
+    }
     $reply = & python $checker @Arguments 2>$null
     if ($LASTEXITCODE -ne 0) { throw 'Prepared bytes or approval rejected' }
     return $reply
 }
 function Invoke-SignTool([string[]]$Arguments) {
     # Fixed executable, ArgumentList, sanitized output, bounded wait. No shell.
+    if ($WrapperMode -and (Hash-File $approved.signing.signtool_path) -cne $approved.signing.signtool_sha256) {
+        throw 'Wrapper native tool bytes differ'
+    }
     $start = [Diagnostics.ProcessStartInfo]::new($approved.signing.signtool_path)
     $start.UseShellExecute = $false
     $start.RedirectStandardOutput = $true; $start.RedirectStandardError = $true
+    if ($WrapperMode) { Set-PublicChildEnvironment $start }
     foreach ($arg in $Arguments) { $start.ArgumentList.Add($arg) }
     $process = [Diagnostics.Process]::new(); $process.StartInfo = $start
     try {
@@ -63,6 +172,9 @@ function Invoke-SignTool([string[]]$Arguments) {
         }
         # No native diagnostic string is echoed or saved. Exit 2 is failure.
         [void]$stdout.GetAwaiter().GetResult(); [void]$stderr.GetAwaiter().GetResult()
+        if ($WrapperMode -and (Hash-File $approved.signing.signtool_path) -cne $approved.signing.signtool_sha256) {
+            throw 'Wrapper native tool bytes changed'
+        }
         return $process.ExitCode
     } finally { $process.Dispose() }
 }
@@ -408,8 +520,8 @@ try {
         actor=$env:GITHUB_ACTOR; triggering_actor=$env:GITHUB_TRIGGERING_ACTOR;
         attempt=[int]$env:GITHUB_RUN_ATTEMPT; workflow_sha=$env:GITHUB_WORKFLOW_SHA;
         approved_workflow_sha=$env:APPROVED_WORKFLOW_SHA; ref=$env:GITHUB_REF;
-        implementation=@{commit=((& git -C $repo rev-parse HEAD).Trim()); tree=((& git -C $repo rev-parse 'HEAD^{tree}').Trim())}}
-    if ($LASTEXITCODE -ne 0 -or @(& git -C $repo status --porcelain).Count -ne 0) { throw 'Clean implementation required' }
+        implementation=@{commit=(Read-PublicGit @('rev-parse','HEAD')); tree=(Read-PublicGit @('rev-parse','HEAD^{tree}'))}}
+    if ((Read-PublicGit @('status','--porcelain')).Length -ne 0) { throw 'Clean implementation required' }
     [CostFlowSigningNative]::CreateDirectoryExclusive($output); $outputOwned = $true
     Write-NewJson (Join-Path $output 'context.json') $context
     $base = @('--policy', $policyPath, '--policy-sha256', $PolicySha256,
@@ -420,6 +532,14 @@ try {
         '--approval', $Approval, '--approval-sha256', $ApprovalSha256, '--context', (Join-Path $output 'context.json'),
         '--run', (Join-Path $env:RUNNER_TEMP 'costflow-signing-api/run.json'),
         '--artifact', (Join-Path $env:RUNNER_TEMP 'costflow-signing-api/artifact.json'))))
+    if ($WrapperMode) {
+        # Every public source/version/artifact/CI/tool/replay predicate passed.
+        # This is the only wrapper-mode private capture; no child inherits it.
+        $encoded = $env:COSTFLOW_SIGNING_LEAF_PFX_B64
+        $password = $env:COSTFLOW_SIGNING_LEAF_PFX_PASSWORD
+        $env:COSTFLOW_SIGNING_LEAF_PFX_B64 = $null
+        $env:COSTFLOW_SIGNING_LEAF_PFX_PASSWORD = $null
+    }
     if ((Hash-File $approved.signing.signtool_path) -cne $approved.signing.signtool_sha256) { throw 'Native tool hash differs' }
     Add-Type -AssemblyName System.Security.Cryptography.Pkcs
     if (-not ([Security.Cryptography.Pkcs.Rfc3161TimestampToken].GetMethods().Name -contains 'VerifySignatureForSignerInfo')) {
@@ -589,6 +709,17 @@ try {
 if (-not $success -or -not $cleanupConfirmed) {
     Write-Host 'Prepared signing failed or cleanup unverified; publication blocked'
     exit 2
+}
+if ($WrapperMode) {
+    try {
+        [void](Check-Python (@('export') + $base[0..7] + @('--artifact-root', $input,
+            '--approval', $Approval, '--approval-sha256', $ApprovalSha256,
+            '--context', (Join-Path $output 'context.json'), '--output', $output,
+            '--receipt', (Join-Path $output 'wrapper-result.json'))))
+    } catch {
+        Write-Host 'Wrapper native readback or cleanup rejected; import receipt withheld'
+        exit 2
+    }
 }
 Write-Host 'Prepared signing readback and cleanup complete; release qualification remains pending'
 exit 0

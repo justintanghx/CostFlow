@@ -61,7 +61,7 @@ def assembled(prepared, tmp_path, monkeypatch):
     extractor = tmp_path / "extractor/innoextract.exe"
     put(extractor, b"inert fixture extractor, never executed")
     extractor_lock = json.loads((control / full.EXTRACTOR_LOCK).read_text())
-    extractor_lock.update(ready=True, windows_qualified=True, binary=wrapper.identity(extractor),
+    extractor_lock.update(ready=True, enabled=True, windows_qualified=True, binary=wrapper.identity(extractor),
                           qualified_setup_data_versions=["6.4.0.1 (unicode)"],
                           members=gate.inventory_rows(extractor.parent), pending=[])
     document(control / full.EXTRACTOR_LOCK, extractor_lock)

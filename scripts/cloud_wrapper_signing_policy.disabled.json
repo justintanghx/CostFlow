@@ -1,0 +1,39 @@
+{
+  "schema": "costflow.wrapper_signing_policy.v1",
+  "enabled": false,
+  "signing_allowed": false,
+  "key_handoff_approved": false,
+  "repository": "justintanghx/CostFlow",
+  "source": {
+    "commit": "",
+    "tree": "",
+    "release_version": ""
+  },
+  "signer": {
+    "subject": "CN=CostFlow Code Signing",
+    "issuer": "CN=CostFlow Internal CA",
+    "thumbprint": "91BBE2E6D18AB05DBF80BC02DDE18C358D58E896",
+    "certificate_sha256": "7b250c5ba84981a81d2077fb3a5392be0d6610903c3e7bf6557e34e426b3e19e",
+    "root_sha256": "5d4e6ba6d3bb0ac2a39e270874f3ea6a9afa3239c05cb9d706583b0cbd44e5a9"
+  },
+  "timestamp": {
+    "required": true,
+    "protocol": "RFC3161",
+    "digest": "sha256",
+    "servers": [
+      "http://timestamp.digicert.com",
+      "http://timestamp.sectigo.com",
+      "http://time.certum.pl"
+    ],
+    "max_attempts": 3
+  },
+  "producer": {
+    "commit": "",
+    "tree": "",
+    "ref": "",
+    "workflow_path": "",
+    "workflow_sha256": ""
+  },
+  "ci_sha256": "b1a8ce43ebf6f1b482089e58fa2fbf39aefea49a66b33b9092a4af217e38bbf0",
+  "promotion_allowed": false
+}

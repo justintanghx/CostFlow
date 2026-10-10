@@ -1,0 +1,67 @@
+{
+  "schema": "costflow.wrapper_signing_approval.v1",
+  "enabled": false,
+  "signing_allowed": false,
+  "key_handoff_approved": false,
+  "repository": "justintanghx/CostFlow",
+  "source": {
+    "commit": "",
+    "tree": "",
+    "release_version": ""
+  },
+  "role": "",
+  "manifest_sha256": "",
+  "implementation": {
+    "commit": "",
+    "tree": "",
+    "code": {
+      "scripts/cloud_wrapper_signing.py": "",
+      "scripts/Invoke-PreparedSigning.ps1": "",
+      "scripts/cloud_wrapper_signing_policy.disabled.json": "",
+      "scripts/cloud_wrapper_checkpoint.py": "",
+      "scripts/Verify-CostFlowWrapperSignature.ps1": "",
+      "scripts/release_signing_preflight.py": "",
+      "scripts/cloud_windows_signature.py": "",
+      "scripts/cloud_velopack_fixture.py": ""
+    }
+  },
+  "context": {},
+  "metadata_sha256": {
+    "run.json": "",
+    "artifact.json": "",
+    "ci.json": "",
+    "history.json": "",
+    "jobs.json": ""
+  },
+  "verification_tools": {
+    "python": {
+      "path": "",
+      "bytes": 0,
+      "sha256": ""
+    },
+    "pwsh": {
+      "path": "",
+      "bytes": 0,
+      "sha256": ""
+    },
+    "signtool": {
+      "path": "",
+      "bytes": 0,
+      "sha256": ""
+    }
+  },
+  "signing": {
+    "signtool_path": "",
+    "signtool_sha256": ""
+  },
+  "custody": {
+    "pfx_bytes": 0,
+    "pfx_sha256": ""
+  },
+  "replay_root": "",
+  "transport": {
+    "path": "",
+    "bytes": 0,
+    "sha256": ""
+  }
+}
