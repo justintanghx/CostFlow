@@ -5,16 +5,16 @@ param([string]$PolicyPath, [string]$PolicySha256, [string]$RootRunId, [long]$Roo
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $repo = Split-Path -Parent $PSScriptRoot
-$policyPath = Join-Path $PSScriptRoot 'cloud_derived_package_policy.disabled.json'
+$resolvedPolicyPath = Join-Path $PSScriptRoot 'cloud_derived_package_policy.disabled.json'
 if ($PolicyPath) {
     $expectedProfile = Join-Path $env:RUNNER_TEMP 'costflow-derived-approval/profile.json'
     if (-not [IO.Path]::IsPathFullyQualified($PolicyPath) -or $PolicyPath -cne $expectedProfile -or
         $PolicyPath.StartsWith($repo + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
         throw 'Derived external approval location differs'
     }
-    $policyPath = $PolicyPath
+    $resolvedPolicyPath = $PolicyPath
 }
-$profileItem = Get-Item -LiteralPath $policyPath
+$profileItem = Get-Item -LiteralPath $resolvedPolicyPath
 if ($profileItem.PSIsContainer -or $profileItem.Length -le 0 -or $profileItem.Length -gt 4194304) { throw 'Derived bounded approval required' }
 $profileCursor = $profileItem
 while ($profileCursor) {
@@ -22,8 +22,8 @@ while ($profileCursor) {
     if ($profileCursor -is [IO.FileInfo]) { $profileCursor = $profileCursor.Directory } else { $profileCursor = $profileCursor.Parent }
 }
 function Hash-File([string]$Path) { return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant() }
-if ($PolicySha256 -cnotmatch '^[0-9a-f]{64}$' -or (Hash-File $policyPath) -cne $PolicySha256) { throw 'Derived immutable profile unavailable' }
-$policy = Get-Content -LiteralPath $policyPath -Raw | ConvertFrom-Json
+if ($PolicySha256 -cnotmatch '^[0-9a-f]{64}$' -or (Hash-File $resolvedPolicyPath) -cne $PolicySha256) { throw 'Derived immutable profile unavailable' }
+$policy = Get-Content -LiteralPath $resolvedPolicyPath -Raw | ConvertFrom-Json
 foreach ($flag in @('enabled','signing_allowed','key_handoff_approved','package_assembly_approved',
     'fixed_stage_approved','windows_rehearsal_qualified','temporary_root_approved')) {
     if ($policy.$flag -ne $true) { throw 'Derived package stage disabled' }
@@ -87,7 +87,7 @@ function New-PublicStart([string[]]$Arguments, [bool]$ReadOnlyToken) {
         if ($sourceRead) { $start.Environment['COSTFLOW_SOURCE_READ_TOKEN'] = $sourceRead }
     }
     foreach ($arg in (@('-I','-B',(Join-Path $PSScriptRoot 'cloud_derived_package_owner.py')) + $Arguments +
-        @('--policy',$policyPath,'--policy-sha256',$PolicySha256))) { $start.ArgumentList.Add($arg) }
+        @('--policy',$resolvedPolicyPath,'--policy-sha256',$PolicySha256))) { $start.ArgumentList.Add($arg) }
     return $start
 }
 function Invoke-Public([string[]]$Arguments, [bool]$ReadOnlyToken) {
@@ -209,7 +209,7 @@ public sealed class CostFlowDerivedPublicJob : IDisposable {
                 -Version $policy.source.release_version -Approval $admitted.approval.path `
                 -ApprovalSha256 $admitted.approval.sha256 -PolicySha256 $PolicySha256 -InputRoot $admitted.input `
                 -DerivedDeadline $admitted.deadline `
-                -DerivedPolicyPath $policyPath `
+                -DerivedPolicyPath $resolvedPolicyPath `
                 -OutputRoot (Join-Path $env:RUNNER_TEMP 'costflow-prepared-signing') `
                 -Confirmation 'SIGN ONLY THE APPROVED CURRENT COSTFLOW ARTIFACT' *> $null
             $nativeExit = $LASTEXITCODE

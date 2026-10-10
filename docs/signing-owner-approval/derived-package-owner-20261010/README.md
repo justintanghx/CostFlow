@@ -87,6 +87,11 @@ tree and exact code hashes refer to the unchanged clean checkout; the profile is
 not part of that tree and never pins itself. Public/native routes bind and reread
 those original profile bytes. Wrong locations, links, modified profiles/code or
 dirty implementation state are rejected. No activation profile was installed.
+The PowerShell entry keeps the supplied `PolicyPath` parameter separate from
+its resolved path. Derived checker and vpk/callback children receive only the
+public `RUNNER_TEMP` recovered from this validated external profile location;
+their closed environments still omit custody and acquisition credentials.
+Legacy checker and pack environments retain their existing whitelist.
 
 Return keys: `source` (the original five source fields), `version`, `payload_dir`,
 `packages_dir`, `setup_path`, `full_setup_path`, `package_manifest`, `intake_readback`.
@@ -144,8 +149,13 @@ signing, installers, TrustedPublisher and machine trust are prohibited.
 Only CurrentUser Root is opened. An existing identical public CA is held and
 preserved; an absent CA is added with ADD_NEW and its original context is held.
 All four key/provider properties are rejected. A replacement context is never
-adopted or deleted. Both native verification passes and locked extraction retain
-the original deadline and actual owned-process cleanup diagnostics. After all
+adopted or deleted. Within the unchanged original total deadline, the QA limits
+reserve the final 30 seconds for cleanup. Both native verification passes,
+locked extraction and the terminal API refresh use `deadline - 30`; an expired
+work deadline fails the intake while cleanup uses only the remaining original
+budget. Insufficient reserve rejects before opening a native store; an expired
+total deadline cannot produce a confirmed cleanup. Actual owned-process cleanup
+diagnostics remain required. After all
 owned processes finish, only the introduced held context is removed, an
 independent readonly/resynced view must match the persisted baseline, and every
 store/held reference must close before intake returns. Unknown cleanup withholds
@@ -199,3 +209,9 @@ evidence. Its passing Linux contracts do not qualify Windows, signing, installat
 production or the reusable environment. Canonical Start passed as
 `verified_existing` with Python 3.13.7 and 113 active locked requirements; it
 does not prove platform Start injection or automatic environment inheritance.
+The launch regressions also execute PS7 parameter binding and its real public
+checker subprocess, plus an inert vpk subprocess that launches the real callback
+context/policy reader in a second subprocess. They exercise environment handoff
+without signing or recreating a controller. Deadline fixtures expire the actual
+work cutoff with processes closed, confirm absent/preexisting Root restoration
+inside the original budget, and preserve failure without a successful intake.

@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import time
 import zipfile
 from datetime import UTC, datetime, timedelta
@@ -63,6 +64,9 @@ def chain(prepared, synthetic_intake, tmp_path, monkeypatch):
         destination = control / name
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(source, destination)
+    # Real subprocess import dependencies, never executed as development/release commands.
+    for name in ("cloud_dev.py", "release_226_canary.py", "release_226_tail.py", "release_226_feed.py"):
+        shutil.copyfile(repository / "scripts" / name, control / "scripts" / name)
     shutil.copyfile(packer.ROOT / "scripts/cloud_velopack_tool_lock.json", control / "scripts/cloud_velopack_tool_lock.json")
     monkeypatch.setattr(owner, "ROOT", control)
     monkeypatch.setattr(qa_trust, "ROOT", control)
@@ -411,11 +415,13 @@ def complete_chain(f, tmp_path, monkeypatch):
         put(destination / "tools/net8.0/any/vpk.dll", raw_tool)
         return destination / "tools/net8.0/any/vpk.dll"
     pack_calls = []
+    f["pack_child_environments"] = []
     def command(args, cwd, child_env, *_args, **kwargs):
         assert not set(child_env) & {"GITHUB_TOKEN", "COSTFLOW_SOURCE_READ_TOKEN", "COSTFLOW_SIGNING_LEAF_PFX_B64", "COSTFLOW_SIGNING_LEAF_PFX_PASSWORD"}
         if args[-1] == "--list-runtimes":
             return "Microsoft.NETCore.App 8.0.1"
         pack_calls.append(args)
+        f["pack_child_environments"].append(child_env.copy())
         temporary = cwd / "vpk-temp/temp.1"
         shutil.copytree(prepared["temporary"], temporary)
         prepared.update(context=kwargs["wrapper_context"], temporary=temporary,
@@ -485,6 +491,7 @@ class FakeVerificationRoot(qa_trust.CurrentUserPublicRoot):
         from collections import Counter
 
         self.deadline, self.closed, self.cleanup_result = deadline, False, None
+        self.work_deadline, self.cleaning = deadline - qa_trust.LIMITS["cleanup_reserve_seconds"], False
         self.handle, self.captured, self.token = "Root", ("Root", 1), ("Root", 1)
         self.baseline = Counter({"inert existing root": 1})
         if preexisting:
@@ -769,9 +776,11 @@ def test_public_children_only_receive_explicit_ordinary_environment():
     environ = {key: "inert-private-sentinel" for key in ("COSTFLOW_SIGNING_LEAF_PFX_B64", "COSTFLOW_SIGNING_LEAF_PFX_PASSWORD",
         "GITHUB_TOKEN", "GH_TOKEN", "COSTFLOW_SOURCE_READ_TOKEN", "SIGNING_CUSTOM_SECRET", "AWS_SECRET_ACCESS_KEY")}
     environ["PATH"] = "/public/tools"
+    environ["RUNNER_TEMP"] = "/unapproved/public-temp"
     child = packer.child_environment(environ)
     assert not any(value == "inert-private-sentinel" for value in child.values())
     assert child["PATH"] == "/public/tools"
+    assert "RUNNER_TEMP" not in child
 
 
 def test_native_private_core_and_key_root_lifecycle_bytes_are_unchanged():
@@ -934,6 +943,7 @@ def test_native_qa_resync_and_persisted_api_use_only_current_user_root():
     calls = []
     scope = object.__new__(qa_trust.CurrentUserPublicRoot)
     scope.deadline, scope.closed, scope.handle = time.monotonic() + 30, False, 10
+    scope.work_deadline, scope.cleaning = scope.deadline, False
     scope.api = SimpleNamespace(
         CertControlStore=lambda *args: calls.append(("control", *args)) or True,
         CertOpenStore=lambda *args: calls.append(("open", *args)) or 20,
@@ -961,6 +971,7 @@ def test_native_qa_public_context_hold_checks_all_private_key_properties(monkeyp
     props = []
     scope = object.__new__(qa_trust.CurrentUserPublicRoot)
     scope.deadline, scope.closed = time.monotonic() + 30, False
+    scope.work_deadline, scope.cleaning = scope.deadline, False
     scope.api = SimpleNamespace(
         CertEnumCertificatesInStore=lambda *_: next(observations),
         CertGetCertificateContextProperty=lambda _context, prop, *_: props.append(prop) or has_private_key,
@@ -1028,7 +1039,7 @@ def test_native_root_constructor_adds_new_or_holds_preexisting_api_context(tmp_p
     def enumerate(_self, _handle, *, retain=False):
         return records.copy(), [200] if retain and records[pin] else []
     monkeypatch.setattr(qa_trust.CurrentUserPublicRoot, "enumerate", enumerate)
-    stores = qa_trust.CurrentUserPublicRoot({"public_root": ca}, time.monotonic() + 30)
+    stores = qa_trust.CurrentUserPublicRoot({"public_root": ca}, time.monotonic() + 60)
     assert stores.introduced is (not preexisting) and stores.captured == 200
     result = stores.cleanup(processes_closed=True)
     assert result["confirmed"] and records == baseline
@@ -1037,3 +1048,174 @@ def test_native_root_constructor_adds_new_or_holds_preexisting_api_context(tmp_p
     assert all(row[2] == "Root" and row[1] & 0x00010000 and not row[1] & 0x00020000
         for row in calls if row[0] == "open")
     assert ("resync", 1) in calls
+
+
+@pytest.mark.parametrize("profile", ["external", "default", "wrong_location"])
+def test_actual_ps_owner_parameter_binding_stops_at_disabled_guard(tmp_path, profile):
+    pwsh = shutil.which("pwsh")
+    assert pwsh is not None, "PS7 required for actual parameter binding"
+    repository = Path(owner.__file__).resolve().parents[1]
+    template = repository / owner.POLICY
+    scratch = tmp_path / "public-temp"
+    path = scratch / "costflow-derived-approval/profile.json"
+    path.parent.mkdir(parents=True)
+    shutil.copyfile(template, path)
+    args = [pwsh, "-NoLogo", "-NoProfile", "-NonInteractive", "-File", str(repository / owner.SUPERVISOR)]
+    if profile != "default":
+        args += ["-PolicyPath", str(path if profile == "external" else template)]
+    args += ["-PolicySha256", gate._sha256(path if profile == "external" else template)]
+    env = packer.child_environment(os.environ)
+    env.update(RUNNER_TEMP=str(scratch))
+    env.update({key: os.environ[key] for key in ("XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME") if key in os.environ})
+    result = subprocess.run(args, env=env, capture_output=True, timeout=20)
+    assert result.returncode != 0
+    message = result.stderr.decode()
+    assert ("Derived external approval location differs" if profile == "wrong_location"
+        else "Derived package stage disabled") in message
+    assert not (scratch / "costflow-derived-owner").exists()
+
+
+def test_actual_ps_checker_process_gets_only_validated_derived_temp(chain, tmp_path):
+    pwsh = shutil.which("pwsh")
+    assert pwsh is not None, "PS7 required for actual checker child"
+    probe = tmp_path / "inert-public-checker.py"
+    probe.write_text("import json,os,sys\nfrom pathlib import Path\n"
+        "sys.path.insert(0,sys.argv[1])\nfrom scripts import cloud_derived_package_owner as owner\n"
+        "from scripts import release_signing_preflight as gate\n"
+        "gate.SIGNER['root_sha256']=" + repr(chain["value"]["signer"]["root_sha256"]) + " # Explicit inert CA fixture only.\n"
+        "p=Path(sys.argv[2]); value=owner.policy({'path':str(p),'bytes':p.stat().st_size,'sha256':sys.argv[3]})\n"
+        "print(json.dumps({'profile':owner.profile_descriptor(value)['path'],'environment':sorted(os.environ)}))\n")
+    approval = tmp_path / "inert-checker-approval.json"
+    approval.write_text(json.dumps({"implementation": {"code": {name: gate._sha256(owner.ROOT / name) for name in owner.CODE}},
+        "verification_tools": {"python": {"path": sys.executable, **wrapper.identity(Path(sys.executable))}}}))
+    harness = tmp_path / "public-checker-harness.ps1"
+    harness.write_text("param($Engine,$Repo,$Approval,$Checker,$Profile,$Sha,$PublicTemp)\n"
+        "$ErrorActionPreference='Stop'; Set-StrictMode -Version Latest\n"
+        "$tokens=$null; $errors=$null; $ast=[Management.Automation.Language.Parser]::ParseFile($Engine,[ref]$tokens,[ref]$errors)\n"
+        "if ($errors.Count) { throw 'source parse failed' }\n"
+        "$wanted=@('Hash-File','Owner-WaitMs','Set-PublicChildEnvironment','Check-Python')\n"
+        "$functions=$ast.FindAll({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -in $wanted},$true)\n"
+        "if ($functions.Count -ne 4) { throw 'exact functions required' }\n"
+        "foreach ($function in $functions) { Invoke-Expression $function.Extent.Text }\n"
+        "$repo=$Repo; $approved=Get-Content -LiteralPath $Approval -Raw|ConvertFrom-Json; $checker=$Checker\n"
+        "$WrapperMode=$true; $DerivedWrapperMode=$true; $derivedPublicTemp=$PublicTemp\n"
+        "$DerivedDeadline=([Diagnostics.Stopwatch]::GetTimestamp()/[double][Diagnostics.Stopwatch]::Frequency)+20\n"
+        "Check-Python @($Repo,$Profile,$Sha)\n"
+        "$start=[Diagnostics.ProcessStartInfo]::new(); Set-PublicChildEnvironment $start\n"
+        "if ($start.Environment.ContainsKey('RUNNER_TEMP')) { throw 'legacy environment widened' }\n")
+    env = packer.child_environment(os.environ)
+    env.update(RUNNER_TEMP=os.environ["RUNNER_TEMP"], COSTFLOW_SIGNING_LEAF_PFX_B64="inert-private-sentinel",
+        GITHUB_TOKEN="inert-private-sentinel", COSTFLOW_SOURCE_READ_TOKEN="inert-private-sentinel")
+    env.update({key: os.environ[key] for key in ("XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME") if key in os.environ})
+    result = subprocess.run([pwsh, "-NoLogo", "-NoProfile", "-NonInteractive", "-File", str(harness),
+        str(owner.ROOT / "scripts/Invoke-PreparedSigning.ps1"), str(owner.ROOT), str(approval), str(probe),
+        chain["descriptor"]["path"], chain["descriptor"]["sha256"], os.environ["RUNNER_TEMP"]], env=env,
+        capture_output=True, timeout=25)
+    assert result.returncode == 0, result.stderr.decode()
+    result = json.loads(result.stdout)
+    assert result["profile"] == chain["descriptor"]["path"] and "RUNNER_TEMP" in result["environment"]
+    assert not set(result["environment"]) & {"GITHUB_TOKEN", "COSTFLOW_SOURCE_READ_TOKEN", "COSTFLOW_SIGNING_LEAF_PFX_B64"}
+
+
+@pytest.mark.parametrize("forward_temp", [True, False])
+def test_actual_vpk_child_callback_routes_external_derived_profile(chain, tmp_path, monkeypatch, forward_temp):
+    f = complete_chain(chain, tmp_path, monkeypatch)
+    env = f["pack_child_environments"][0].copy()  # Actual packer's merged child environment.
+    assert env["RUNNER_TEMP"] == os.environ["RUNNER_TEMP"]
+    if not forward_temp:
+        del env["RUNNER_TEMP"]
+    context = f["directory"] / "pack/wrapper-context.json"
+    callback = tmp_path / "inert-callback.py"
+    callback.write_text("import json,os,sys\nsys.path.insert(0,sys.argv[1])\n"
+        "from scripts import cloud_wrapper_checkpoint as wrapper,cloud_wrapper_live_owner as live\n"
+        "from scripts import cloud_derived_package_owner as derived\n"
+        "from scripts import release_signing_preflight as gate\n"
+        "gate.SIGNER['root_sha256']=" + repr(f["value"]["signer"]["root_sha256"]) + " # Explicit inert CA fixture only.\n"
+        "assert not wrapper._INVOCATIONS\n"
+        "context=wrapper.read_context(sys.argv[2],sys.argv[3]); descriptor=context['plan_value']['owner_policy']\n"
+        "module=live.implementation(descriptor); value=module.policy(descriptor)\n"
+        "assert module is derived\n"
+        "print(json.dumps({'profile':derived.profile_descriptor(value)['path'],'environment':sorted(os.environ)}))\n")
+    vpk = tmp_path / "inert-vpk.py"
+    vpk.write_text("import subprocess,sys\n"
+        "result=subprocess.run([sys.executable,'-I','-B',*sys.argv[1:]],check=False)\n"
+        "raise SystemExit(result.returncode)\n")
+    result = subprocess.run([sys.executable, "-I", "-B", str(vpk), str(callback), str(owner.ROOT),
+        str(context), gate._sha256(context)], env=env, cwd=owner.ROOT, capture_output=True, timeout=20)
+    if not forward_temp:
+        assert result.returncode != 0 and b"LIVE_OWNER_POLICY_PATH" in result.stderr
+        return
+    assert result.returncode == 0, result.stderr.decode()
+    readback = json.loads(result.stdout)
+    assert readback["profile"] == f["descriptor"]["path"] and "RUNNER_TEMP" in readback["environment"]
+    assert not set(readback["environment"]) & {"GITHUB_TOKEN", "COSTFLOW_SOURCE_READ_TOKEN", "COSTFLOW_SIGNING_LEAF_PFX_B64"}
+
+
+@pytest.mark.parametrize("preexisting", [False, True])
+@pytest.mark.parametrize("boundary", ["verification", "terminal_api"])
+def test_expired_verification_deadline_restores_root_inside_original_budget(chain, tmp_path, monkeypatch, preexisting, boundary):
+    f = complete_chain(chain, tmp_path, monkeypatch)
+    def acquire(selected, deadline):
+        stores = FakeVerificationRoot(selected, deadline, preexisting=preexisting)
+        f["qa_stores"].append(stores)
+        return stores
+    monkeypatch.setattr(qa_trust, "CurrentUserPublicRoot", acquire)
+    original = owner.verify_package
+    def expire(stores, deadline):
+        assert deadline == stores.work_deadline == stores.deadline - 30
+        monkeypatch.setattr(time, "monotonic", lambda: deadline)  # Real expired work boundary, total still open.
+        wrapper.budget(deadline)
+    def verify(value, directory, deadline, **kwargs):
+        result = original(value, directory, deadline, **kwargs)
+        if boundary == "verification":
+            expire(f["qa_stores"][0], deadline)
+        return result
+    monkeypatch.setattr(owner, "verify_package", verify)
+    authenticate = owner.authenticate_producer
+    def terminal(api, request):
+        if boundary == "terminal_api" and f["qa_stores"]:
+            assert len(f["qa_stores"][0].events) >= 2
+            expire(f["qa_stores"][0], api.deadline)
+        return authenticate(api, request)
+    monkeypatch.setattr(owner, "authenticate_producer", terminal)
+    destination = tmp_path / "qa-work-timeout"
+    total = time.monotonic() + 120
+    with pytest.raises(gate.PreparationError) as rejected:
+        intake.consume_signed_package(Path(f["descriptor"]["path"]), f["descriptor"]["sha256"], f["stage_run"], 904,
+            hashlib.sha256(f["package_bytes"]).hexdigest(), destination, deadline=total)
+    assert rejected.value.code == "WRAPPER_DEADLINE"
+    stores = f["qa_stores"][0]
+    assert stores.cleanup_result["confirmed"] and stores.records == stores.baseline
+    assert len(stores.deleted) == (0 if preexisting else 1) and stores.closed
+    assert time.monotonic() < total and not (destination / "intake-readback.json").exists()
+
+
+def test_qa_rejects_insufficient_cleanup_reserve_before_native_api(chain, tmp_path, monkeypatch):
+    f = complete_chain(chain, tmp_path, monkeypatch)
+    monkeypatch.setattr(qa_trust, "CurrentUserPublicRoot", lambda *_: pytest.fail("no reserve, no native store"))
+    with pytest.raises(gate.PreparationError) as rejected:
+        intake.consume_signed_package(Path(f["descriptor"]["path"]), f["descriptor"]["sha256"], f["stage_run"], 904,
+            hashlib.sha256(f["package_bytes"]).hexdigest(), tmp_path / "qa-no-reserve", deadline=time.monotonic() + 20)
+    assert rejected.value.code == "WRAPPER_DEADLINE"
+
+
+def test_expired_total_budget_never_confirms_or_deletes_root(monkeypatch):
+    stores = FakeVerificationRoot({}, 120)
+    monkeypatch.setattr(time, "monotonic", lambda: 120)
+    result = stores.cleanup(processes_closed=True)
+    assert not result["confirmed"] and result["failure_code"] == "QA_TRUST_DEADLINE"
+    assert not stores.deleted and stores.closed
+
+
+def test_native_cleanup_overrun_is_not_reported_confirmed(monkeypatch):
+    stores = FakeVerificationRoot({}, 120)
+    clock = [100]
+    monkeypatch.setattr(time, "monotonic", lambda: clock[0])
+    close = stores.api.CertCloseStore
+    def closed(handle, flags):
+        clock[0] = 120
+        return close(handle, flags)
+    stores.api.CertCloseStore = closed
+    result = stores.cleanup(processes_closed=True)
+    assert stores.records == stores.baseline and stores.deleted and stores.closed
+    assert not result["confirmed"] and result["failure_code"] == "QA_TRUST_DEADLINE"

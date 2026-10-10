@@ -536,6 +536,10 @@ def prepare(path, sha256, payload, version, inventory, output, *, deadline=None,
 
 
 def attach(context):
+    from scripts.cloud_derived_package_owner import DerivedNativeOwner, public_temp
+
+    derived_temp = ({"RUNNER_TEMP": public_temp(context["plan_value"]["owner_policy"])}
+        if type(context.get("_owner")) is DerivedNativeOwner else {})
     output = Path(context["output"])
     (output / "wrapper-events").mkdir()
     (output / "vpk-temp").mkdir()
@@ -550,7 +554,7 @@ def attach(context):
         f"--context {safe_command_path(config)} --context-sha256 {config_sha} --target {{{{file}}}}"
     )
     return ["--signTemplate", template, "--signExclude", SIGN_EXCLUDE, "--signParallel", "1"], {
-        "VELOPACK_TEMP": str(output / "vpk-temp")
+        "VELOPACK_TEMP": str(output / "vpk-temp"), **derived_temp
     }
 
 

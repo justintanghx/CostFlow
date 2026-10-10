@@ -98,6 +98,11 @@ def profile_descriptor(value):
     return json.loads(json.dumps(value.descriptor))
 
 
+def public_temp(descriptor):
+    approved = policy(descriptor)
+    return str(Path(profile_descriptor(approved)["path"]).parent.parent)
+
+
 def check_policy(value):
     # First operation at every public/native entry; no credential or output access.
     require(all(value.get(k) is True for k in

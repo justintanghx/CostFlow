@@ -70,10 +70,12 @@ def consume_signed_package(policy_path, policy_sha256, owner_run_id, artifact_id
     # under a passing readback. Latest/source/history are observed again as well.
     processes = []
     with qa_trust.verification_envelope(value, ids, deadline, processes) as trust:
-        result = owner.verify_package(value, directory, deadline, process_diagnostics=processes)
+        work_deadline = trust.work_deadline
+        api.deadline = work_deadline
+        result = owner.verify_package(value, directory, work_deadline, process_diagnostics=processes)
         owner.require(result["manifest"] == manifest, "INTAKE_DRIFT")
         trust.guard()
-        owner.require(owner.verify_package(value, directory, deadline, process_diagnostics=processes)["manifest"]
+        owner.require(owner.verify_package(value, directory, work_deadline, process_diagnostics=processes)["manifest"]
             == result["manifest"], "INTAKE_DRIFT")
         trust.guard()
         owner.authenticate_root(api, ids["root_run_id"], ids["root_artifact_id"], ids["root_artifact_sha256"],

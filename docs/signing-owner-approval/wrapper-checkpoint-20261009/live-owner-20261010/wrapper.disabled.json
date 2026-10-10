@@ -12,10 +12,10 @@
     "sha256": ""
   },
   "code": {
-    "scripts/cloud_wrapper_checkpoint.py": "751cbac0057272e675bff3381880c77e5f30575968fa4febd45c28bf08374401",
+    "scripts/cloud_wrapper_checkpoint.py": "c6fc5a4969a63d4266fbad5f00fc2b51eb8af0f09161d189437f77b9b27f6a17",
     "scripts/Verify-CostFlowWrapperSignature.ps1": "f88633e753f3a1c431d5c321ec22a355866d1dc5ddf369065ce50e33e4bd1998",
     "scripts/Invoke-LivePreparedOwner.ps1": "1fa46a26b79da26451c5364760b8630b0306873f928bc01331b30eeb73d53308",
-    "scripts/Invoke-PreparedSigning.ps1": "20322f0197d95add128cadf1420ae35c3bb8161593d02aa4ea3a29d6f423b425",
+    "scripts/Invoke-PreparedSigning.ps1": "6b5729d3c6fff42056b861978781180cb6cb3f7fd8b69ede8d16dfe9bd17d07a",
     "scripts/cloud_wrapper_live_owner.py": "2752efd130278bb421224ca209cabb3dcbdca282f702d81f3ee05845626b3709",
     "scripts/cloud_wrapper_signing.py": "b74c5bbd90f1e76b8033d3f77ae5d4b75ecb66cec18613dc470c611acc873131"
   },

@@ -12,6 +12,7 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $repo = Split-Path -Parent $PSScriptRoot
 $policyPath = Join-Path $PSScriptRoot 'cloud_signing_policy.json'
+$derivedPublicTemp = $null
 $checker = Join-Path $PSScriptRoot 'release_signing_preflight.py'
 if ($DerivedWrapperMode) { $WrapperMode = $true }
 # A separately reviewed wrapper contract, never a widened product target list.
@@ -35,6 +36,9 @@ if ($WrapperMode) {
         while ($profileCursor) {
             if (($profileCursor.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'Derived approval link refused' }
             if ($profileCursor -is [IO.FileInfo]) { $profileCursor = $profileCursor.Directory } else { $profileCursor = $profileCursor.Parent }
+        }
+        if ($DerivedPolicyPath) {
+            $derivedPublicTemp = Split-Path -Parent (Split-Path -Parent $policyPath)
         }
         $checker = Join-Path $PSScriptRoot 'cloud_derived_package_owner.py'
     }
@@ -88,7 +92,7 @@ if (-not $WrapperMode) {
     $env:COSTFLOW_SIGNING_LEAF_PFX_PASSWORD = $null
 }
 
-function Set-PublicChildEnvironment($Start) {
+function Set-PublicChildEnvironment($Start, [switch]$DerivedChecker) {
     $Start.Environment.Clear()
     foreach ($name in @('SystemRoot','WINDIR','SystemDrive','PATH','COMSPEC','TEMP','TMP',
         'USERPROFILE','APPDATA','LOCALAPPDATA','ProgramFiles','ProgramFiles(x86)')) {
@@ -96,6 +100,18 @@ function Set-PublicChildEnvironment($Start) {
         if ($value) { $Start.Environment[$name] = $value }
     }
     $Start.Environment['PYTHONDONTWRITEBYTECODE'] = '1'
+    if ($DerivedChecker) {
+        if (-not $DerivedWrapperMode -or -not $derivedPublicTemp) { throw 'Derived checker public temp unavailable' }
+        $temporary = Get-Item -LiteralPath $derivedPublicTemp
+        if (-not $temporary.PSIsContainer) {
+            throw 'Derived checker public temp changed'
+        }
+        while ($temporary) {
+            if (($temporary.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'Derived checker public temp changed' }
+            $temporary = $temporary.Parent
+        }
+        $Start.Environment['RUNNER_TEMP'] = $derivedPublicTemp
+    }
 }
 
 function Hash-Bytes([byte[]]$Bytes) {
@@ -192,7 +208,7 @@ function Check-Python([string[]]$Arguments) {
         $start = [Diagnostics.ProcessStartInfo]::new($descriptor.path)
         $start.UseShellExecute = $false; $start.WorkingDirectory = $repo
         $start.RedirectStandardOutput = $true; $start.RedirectStandardError = $true
-        Set-PublicChildEnvironment $start
+        Set-PublicChildEnvironment $start -DerivedChecker:$DerivedWrapperMode
         foreach ($arg in (@('-I','-B',$checker) + $Arguments)) { $start.ArgumentList.Add($arg) }
         $waitMs = Owner-WaitMs 180000
         $process = [Diagnostics.Process]::new(); $process.StartInfo = $start

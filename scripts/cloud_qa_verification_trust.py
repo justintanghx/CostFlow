@@ -24,7 +24,8 @@ ROOT = Path(__file__).resolve().parents[1]
 MODULE = "scripts/cloud_qa_verification_trust.py"
 TEMPLATE = "scripts/cloud_qa_verification_approval.disabled.json"
 PUBLIC_ROOT_SHA256 = gate.SIGNER["root_sha256"]
-LIMITS = {"seconds": 1200, "store": "CurrentUser/Root", "max_ca_bytes": 16384, "max_verifier_processes": 32}
+LIMITS = {"seconds": 1200, "cleanup_reserve_seconds": 30, "store": "CurrentUser/Root",
+    "max_ca_bytes": 16384, "max_verifier_processes": 32}
 
 
 def require(condition, code):
@@ -131,8 +132,11 @@ class CurrentUserPublicRoot:
                     ("length", ctypes.c_uint32), ("info", ctypes.c_void_p), ("store", ctypes.c_void_p)]
 
     def __init__(self, selected, deadline):
-        raw = public_der(wrapper.bound(selected["public_root"]))
         self.deadline, self.closed = deadline, False
+        self.work_deadline = deadline - LIMITS["cleanup_reserve_seconds"]
+        self.cleaning = False
+        self.budget()  # Reserve is inside the original total, before native APIs.
+        raw = public_der(wrapper.bound(selected["public_root"]))
         self.handle, self.captured, self.baseline = None, None, None
         self.introduced, self.mutation_known, self.cleanup_result = False, True, None
         self.api = ctypes.WinDLL("crypt32", use_last_error=True, winmode=0x800)
@@ -184,7 +188,8 @@ class CurrentUserPublicRoot:
             raise
 
     def budget(self):
-        require(not self.closed and time.monotonic() < self.deadline, "DEADLINE")
+        cutoff = self.deadline if self.cleaning else self.work_deadline
+        require(not self.closed and time.monotonic() < cutoff, "DEADLINE")
 
     def enumerate(self, handle, *, retain=False):
         context, held, rows = None, [], Counter()
@@ -248,6 +253,7 @@ class CurrentUserPublicRoot:
             return dict(self.cleanup_result)
         result = {"confirmed": False, "baseline_preserved": False, "introduced_absent": False,
             "store_closed": False, "deleted_contexts": 0, "preexisting": not self.introduced}
+        self.cleaning = True
         try:
             require(processes_closed, "PROCESSES_FIRST")
             require(self.mutation_known and self.baseline is not None, "MUTATION_UNKNOWN")
@@ -281,6 +287,8 @@ class CurrentUserPublicRoot:
             if failed:
                 result["failure_code"] = "QA_TRUST_STORE_CLOSE"
         result["confirmed"] = not result.get("failure_code") and result["store_closed"]
+        if time.monotonic() >= self.deadline:
+            result["confirmed"], result["failure_code"] = False, "QA_TRUST_DEADLINE"
         self.cleanup_result = dict(result)
         return result
 
@@ -288,11 +296,13 @@ class CurrentUserPublicRoot:
 @contextmanager
 def verification_envelope(value, identities, deadline, processes):
     """The caller authenticates original GitHub provenance before entering."""
-    selected, descriptor = approve(value, identities, deadline)
+    work_deadline = deadline - LIMITS["cleanup_reserve_seconds"]
+    wrapper.budget(work_deadline)
+    selected, descriptor = approve(value, identities, work_deadline)
     stores = CurrentUserPublicRoot(selected, deadline)
     try:
         yield stores
-        wrapper.budget(deadline)
+        wrapper.budget(work_deadline)
         require(0 < len(processes) <= LIMITS["max_verifier_processes"]
             and all(row.get("tree_cleanup_complete") is True for row in processes), "PROCESSES_FIRST")
     finally:

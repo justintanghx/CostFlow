@@ -504,13 +504,17 @@ def download_tool(destination: Path, lock: dict, diagnostics: dict | None = None
         response.close()
 
 
-def child_environment(environ) -> dict:
+def child_environment(environ, *, derived_profile=None) -> dict:
     # Read only ordinary Windows process prerequisites, never a key/token value.
     names = ("SystemRoot", "WINDIR", "SystemDrive", "PATH", "COMSPEC", "TEMP", "TMP", "USERPROFILE",
              "APPDATA", "LOCALAPPDATA", "ProgramFiles", "ProgramFiles(x86)")
     child = {name: environ[name] for name in names if name in environ}
     child.update(DOTNET_CLI_TELEMETRY_OPTOUT="1", DOTNET_SKIP_FIRST_TIME_EXPERIENCE="1",
                  DOTNET_GENERATE_ASPNET_CERTIFICATE="false", DOTNET_NOLOGO="1", PYTHONDONTWRITEBYTECODE="1")
+    if derived_profile is not None:
+        from scripts.cloud_derived_package_owner import public_temp
+
+        child["RUNNER_TEMP"] = public_temp(derived_profile)
     return child
 
 
@@ -792,7 +796,8 @@ def pack_verified_payload(payload: Path, version: str, output: Path,
     logs, packages = output / "logs", output / "packages"
     logs.mkdir()
     packages.mkdir()
-    env = child_environment(os.environ)
+    env = child_environment(os.environ, derived_profile=(live_owner.policy_descriptor
+        if type(live_owner) is DerivedNativeOwner else None))
     wrapper_args = []
     if wrapper is not None:
         wrapper_args, wrapper_env = checkpoint.attach(wrapper)
