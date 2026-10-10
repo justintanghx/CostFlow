@@ -44,6 +44,7 @@ CODE = legacy.CODE - {legacy.MODULE, legacy.POLICY} | {
     "scripts/cloud_inno_compiler_lock.json", "scripts/cloud_inno_extract_windows_lock.json",
     "scripts/cloud_velopack_tool_lock.json", "installer/CostFlow-Full-Setup.iss",
     "velopack_poc/InstallCert.ps1", "scripts/CostFlowCurrentUserRoot.cs",
+    "scripts/cloud_qa_verification_trust.py", "scripts/cloud_qa_verification_approval.disabled.json",
 }
 SIGNING_REPOSITORY = "justintanghx/CostFlow-Signing"
 ROLES = ("stub", "setup", "full_setup")
@@ -373,6 +374,22 @@ def read_zip_member(archive, entry, cap, deadline):
             result.write(block)
     require(result.tell() == entry.file_size, "ZIP_MEMBER_SIZE")
     return result.getvalue()
+
+
+def zip_member_digest(archive, entry, deadline):
+    digest, count = hashlib.sha256(), 0
+    with archive.open(entry) as incoming:
+        while True:
+            wrapper.budget(deadline)
+            block = incoming.read(1024 * 1024)
+            wrapper.budget(deadline)
+            if not block:
+                break
+            count += len(block)
+            require(count <= entry.file_size, "ZIP_MEMBER_SIZE")
+            digest.update(block)
+    require(count == entry.file_size, "ZIP_MEMBER_SIZE")
+    return digest.hexdigest()
 
 
 def read_root(value, outer, destination, *, deadline=None):
@@ -1009,7 +1026,39 @@ def verify_supervisor(value):
                  and root["delete"] is True and root["delete_error"] == 0)), "ROOT_CLEANUP")
 
 
-def verify_package(value, directory, deadline):
+def verify_root_receipts(value, directory, ids, deadline):
+    # Reopen the authenticated original root receipts in memory. Never use a
+    # caller/owner-rewritten schema, policy or synthetic producer record.
+    from scripts.cloud_windows_acceptance import _payload_zip_members, current_payload_receipts
+    with zipfile.ZipFile(directory / "input/root-artifact.zip") as outer:
+        members = _payload_zip_members(outer, {"costflow-fixed-result.zip"}, value["limits"]["root_artifact_bytes"])
+        inner = read_zip_member(outer, members["costflow-fixed-result.zip"], value["limits"]["root_artifact_bytes"], deadline)
+    with zipfile.ZipFile(io.BytesIO(inner)) as archive:
+        expected = {entry.filename for entry in archive.infolist() if not entry.is_dir()}
+        members = _payload_zip_members(archive, expected, value["limits"]["expanded_bytes"])
+        require(RECEIPTS <= set(members) and all(name in RECEIPTS or name.startswith("payload/") for name in members), "ROOT_SCOPE")
+        require(all(0 < members[name].file_size <= gate.MAX_JSON for name in RECEIPTS), "ROOT_RECEIPT_CAP")
+        receipts, index = {}, {}
+        for name in RECEIPTS:
+            raw = read_zip_member(archive, members[name], gate.MAX_JSON, deadline)
+            receipts[name] = json.loads(raw, object_pairs_hook=gate._unique_object, parse_constant=gate._nonfinite_json)
+            index[name] = (len(raw), hashlib.sha256(raw).hexdigest(), receipts[name].get("schema"))
+        root_rows = gate._inventory(receipts["readback.json"]["files"], directory / "payload")
+        require(set(members) == RECEIPTS | {"payload/" + name for name in root_rows}, "ROOT_SCOPE")
+        for name, row in root_rows.items():
+            entry = members["payload/" + name]
+            require(entry.file_size == row["bytes"]
+                and zip_member_digest(archive, entry, deadline) == row["sha256"], "ROOT_PAYLOAD")
+    binding = {"repository": SIGNING_REPOSITORY, "source": value["source"], "signing_commit": value["root_signing"]["commit"],
+        "signing_tree": value["root_signing"]["tree"], "signing_tag": value["root_signing"]["ref"].removeprefix("refs/tags/"),
+        "run_id": ids["root_run_id"], "unsigned_build_request": ids["request"],
+        "authorization_batch": receipts["authority.json"]["authorization_batch"], "signed_executable": root_rows["CostFlow.exe"]}
+    current_payload_receipts(binding, receipts, index)
+    require(receipts["request.json"] == ids["request"], "ROOT_REQUEST")
+    return receipts, index, root_rows
+
+
+def verify_package(value, directory, deadline, *, process_diagnostics=None):
     """Verify a completed archive graph; deliberately never creates an Invocation."""
     check_policy(value)
     wrapper.budget(deadline)
@@ -1035,38 +1084,12 @@ def verify_package(value, directory, deadline):
         and acquired["root_archive"] == wrapper.identity(directory / "input/root-artifact.zip")
         and acquired["producer_archive"] == wrapper.identity(directory / "input/producer-artifact.zip"), "ROOT_SUBSTITUTION")
     verify_source(value, directory / "source.zip")
-    # Reopen the authenticated original root receipts in memory. Never use a
-    # caller/owner-rewritten schema, policy or synthetic producer record.
-    from scripts.cloud_windows_acceptance import _payload_zip_members, current_payload_receipts
-    with zipfile.ZipFile(directory / "input/root-artifact.zip") as outer:
-        members = _payload_zip_members(outer, {"costflow-fixed-result.zip"}, value["limits"]["root_artifact_bytes"])
-        inner = read_zip_member(outer, members["costflow-fixed-result.zip"], value["limits"]["root_artifact_bytes"], deadline)
-    with zipfile.ZipFile(io.BytesIO(inner)) as archive:
-        expected = {entry.filename for entry in archive.infolist() if not entry.is_dir()}
-        members = _payload_zip_members(archive, expected, value["limits"]["expanded_bytes"])
-        require(RECEIPTS <= set(members) and all(name in RECEIPTS or name.startswith("payload/") for name in members), "ROOT_SCOPE")
-        require(all(0 < members[name].file_size <= gate.MAX_JSON for name in RECEIPTS), "ROOT_RECEIPT_CAP")
-        receipts, index = {}, {}
-        for name in RECEIPTS:
-            raw = read_zip_member(archive, members[name], gate.MAX_JSON, deadline)
-            receipts[name] = json.loads(raw, object_pairs_hook=gate._unique_object, parse_constant=gate._nonfinite_json)
-            index[name] = (len(raw), hashlib.sha256(raw).hexdigest(), receipts[name].get("schema"))
-        root_rows = gate._inventory(receipts["readback.json"]["files"], directory / "payload")
-        require(set(members) == RECEIPTS | {"payload/" + name for name in root_rows}, "ROOT_SCOPE")
-        for name, row in root_rows.items():
-            with archive.open(members["payload/" + name]) as incoming:
-                require(members["payload/" + name].file_size == row["bytes"]
-                    and hashlib.file_digest(incoming, "sha256").hexdigest() == row["sha256"], "ROOT_PAYLOAD")
     ids = manifest["root"]
-    binding = {"repository": SIGNING_REPOSITORY, "source": value["source"], "signing_commit": value["root_signing"]["commit"],
-        "signing_tree": value["root_signing"]["tree"], "signing_tag": value["root_signing"]["ref"].removeprefix("refs/tags/"),
-        "run_id": ids["root_run_id"], "unsigned_build_request": ids["request"],
-        "authorization_batch": receipts["authority.json"]["authorization_batch"], "signed_executable": root_rows["CostFlow.exe"]}
-    current_payload_receipts(binding, receipts, index)
+    receipts, index, root_rows = verify_root_receipts(value, directory, ids, deadline)
     pack = load("evidence/pack-readback.json")
     require(wrapper.identity(directory / "source.zip") == receipts["unsigned-manifest.json"]["source_archive"], "ROOT_SOURCE_ARCHIVE")
     gate.verify_source_archive(receipts["request-policy.json"], directory / "source.zip")
-    verify_original_producer(value, directory, receipts)
+    verify_original_producer(value, directory, receipts, deadline=deadline)
     full = load("evidence/full-readback.json")
     require(pack["pack_calls"] == 1 and pack["patch_calls"] == 0 and pack["native_owner_roles"] == list(ROLES)
         and pack["full_setup_import"] == full and full["succeeded"] is True and full["stage"] == "complete"
@@ -1144,6 +1167,8 @@ def verify_package(value, directory, deadline):
         public = load(prefix + "owner-result.json")
         require(public == {**expected_export, "dependency": request["dependency"]}, "ROLE_PUBLIC_RESULT")
         diagnostics = {}
+        if process_diagnostics is not None:
+            process_diagnostics.append(diagnostics)
         wrapper.verify_signature(signed, role, tools, deadline=deadline, owned=True, diagnostics=diagnostics)
         require(diagnostics.get("tree_cleanup_complete") is True, "INTAKE_VERIFIER_CLEANUP")
     rows = gate._declared_inventory(events["stub"]["inventory"])
@@ -1164,44 +1189,51 @@ def verify_package(value, directory, deadline):
         and full["readback"]["nested"]["pack_readback"] == sealed, "FULL_SETUP_NESTED")
     # Re-extract final Full Setup with the retained locked reader, without
     # compiling or recreating a live packing controller.
-    verify_final_inno(value, native_paths["full_setup"], packages / wrapper.SETUP, full_package, deadline)
+    verify_final_inno(value, native_paths["full_setup"], packages / wrapper.SETUP, full_package, deadline,
+        process_diagnostics=process_diagnostics)
     diagnostics = {}
+    if process_diagnostics is not None:
+        process_diagnostics.append(diagnostics)
     wrapper.verify_signature(directory / "payload/CostFlow.exe", "payload", tools, deadline=deadline, owned=True, diagnostics=diagnostics)
     require(diagnostics.get("tree_cleanup_complete") is True, "INTAKE_PAYLOAD_CLEANUP")
     require(gate.inventory_rows(directory) == actual, "INTAKE_FILE_DRIFT")
     return {"manifest": manifest}
 
 
-def verify_original_producer(value, directory, receipts):
+def verify_original_producer(value, directory, receipts, *, deadline):
     import tempfile
 
     normalized = receipts["normalized-input.json"]
     require(canonical(normalized)["sha256"] == receipts["request.json"]["manifest_sha256"]
         and canonical(normalized["files"])["sha256"] == receipts["request.json"]["inventory_sha256"], "ORIGINAL_INVENTORY")
-    with zipfile.ZipFile(directory / "input/producer-artifact.zip") as outer:
-        require(outer.namelist() == ["unsigned-product.zip"] and outer.getinfo("unsigned-product.zip").file_size
-            <= value["limits"]["unsigned_artifact_bytes"], "PRODUCER_SCOPE")
-        inner = outer.read("unsigned-product.zip")
     from scripts.cloud_windows_acceptance import _payload_zip_members
+    with zipfile.ZipFile(directory / "input/producer-artifact.zip") as outer:
+        entries = _payload_zip_members(outer, {"unsigned-product.zip"}, value["limits"]["unsigned_artifact_bytes"])
+        inner = read_zip_member(outer, entries["unsigned-product.zip"], value["limits"]["unsigned_artifact_bytes"], deadline)
     with zipfile.ZipFile(io.BytesIO(inner)) as archive:
         expected = {"payload/" + row["path"]: row for row in normalized["files"]}
         expected.update({row["path"]: row for row in normalized["transport_metadata"]})
         entries = _payload_zip_members(archive, set(expected), value["limits"]["expanded_bytes"])
         for name, row in expected.items():
-            with archive.open(entries[name]) as incoming:
-                require(entries[name].file_size == row["bytes"]
-                    and hashlib.file_digest(incoming, "sha256").hexdigest() == row["sha256"], "ORIGINAL_PRODUCER_MEMBER")
+            require(entries[name].file_size == row["bytes"]
+                and zip_member_digest(archive, entries[name], deadline) == row["sha256"], "ORIGINAL_PRODUCER_MEMBER")
         fd, temporary = tempfile.mkstemp(prefix="costflow-derived-original-exe-", suffix=".exe")
         temporary = Path(temporary)
         try:
             with os.fdopen(fd, "wb") as outgoing, archive.open("payload/CostFlow.exe") as incoming:
-                shutil.copyfileobj(incoming, outgoing, 1024 * 1024)
+                while True:
+                    wrapper.budget(deadline)
+                    block = incoming.read(1024 * 1024)
+                    wrapper.budget(deadline)
+                    if not block:
+                        break
+                    outgoing.write(block)
             wrapper.verify_signed_image(temporary, directory / "payload/CostFlow.exe")
         finally:
             temporary.unlink()
 
 
-def verify_final_inno(value, installer, setup, full_package, deadline):
+def verify_final_inno(value, installer, setup, full_package, deadline, *, process_diagnostics=None):
     import tempfile
 
     from scripts import cloud_full_setup as full
@@ -1220,7 +1252,12 @@ def verify_final_inno(value, installer, setup, full_package, deadline):
         def run(tool, args):
             nonlocal count
             count += 1
-            return full.command([str(tool), *args], work, work / f"extract-{count}.log", deadline, {})
+            diagnostics = {}
+            if process_diagnostics is not None:
+                process_diagnostics.append(diagnostics)
+            output = full.command([str(tool), *args], work, work / f"extract-{count}.log", deadline, diagnostics)
+            require(diagnostics.get("tree_cleanup_complete") is True, "INTAKE_EXTRACTOR_CLEANUP")
+            return output
         destination = work / "extracted"
         inno.extract_known(extractor, lock, installer, {"schema": "costflow.inno_known_input.v1",
             "installer": wrapper.identity(installer), "files": rows}, destination, run=run)

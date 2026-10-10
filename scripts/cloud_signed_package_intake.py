@@ -7,6 +7,7 @@ import time
 from pathlib import Path
 
 from scripts import cloud_derived_package_owner as owner
+from scripts import cloud_qa_verification_trust as qa_trust
 from scripts import cloud_wrapper_checkpoint as wrapper
 from scripts import release_signing_preflight as gate
 
@@ -44,8 +45,12 @@ def consume_signed_package(policy_path, policy_sha256, owner_run_id, artifact_id
     package = destination / "outer/costflow-derived-package.zip"
     owner.unzip(package, destination / "verified", value["limits"]["expanded_bytes"], deadline=deadline)
     directory = destination / "verified"
-    result = owner.verify_package(value, directory, deadline)
-    ids = result["manifest"]["root"]
+    manifest_path = directory / "package-manifest.json"
+    manifest = gate._json(manifest_path, gate._sha256(manifest_path))
+    owner.require(manifest.get("schema") == "costflow.derived_package_manifest.v1"
+        and manifest.get("source") == value["source"]
+        and manifest.get("profile_sha256") == policy_sha256, "COMPLETED_MANIFEST")
+    ids = manifest["root"]
     owner.require(ids["stage_run_id"] == str(owner_run_id), "PACKAGE_RUN_SUBSTITUTION")
     root, refreshed = owner.authenticate_root(api, ids["root_run_id"], ids["root_artifact_id"],
         ids["root_artifact_sha256"], owner_run_id, completed=True)
@@ -55,20 +60,35 @@ def consume_signed_package(policy_path, policy_sha256, owner_run_id, artifact_id
             "bytes": root["size_in_bytes"], "sha256": ids["root_artifact_sha256"]}
         and wrapper.identity(directory / "input/producer-artifact.zip") == {
             "bytes": producer["size_in_bytes"], "sha256": ids["request"]["artifact_sha256"]}, "FINAL_AUTHENTICATED_ROOT")
+    # Bind every original root receipt/request before the independent public
+    # trust approval is examined. No caller/owner boolean authenticates these.
+    receipts, _, _ = owner.verify_root_receipts(value, directory, ids, deadline)
+    owner.verify_source(value, directory / "source.zip")
+    gate.verify_source_archive(receipts["request-policy.json"], directory / "source.zip")
+    owner.verify_original_producer(value, directory, receipts, deadline=deadline)
     # Recheck after API acquisition; a downloaded archive or file may not change
     # under a passing readback. Latest/source/history are observed again as well.
-    owner.require(owner.verify_package(value, directory, deadline)["manifest"] == result["manifest"], "INTAKE_DRIFT")
-    owner.authenticate_root(api, ids["root_run_id"], ids["root_artifact_id"], ids["root_artifact_sha256"],
-        owner_run_id, completed=True)
-    final_producer = owner.authenticate_producer(api, ids["request"])
-    owner.require(all(final_producer[key] == producer[key] for key in ("id", "name", "size_in_bytes", "digest")),
-        "FINAL_AUTHENTICATED_PRODUCER")
+    processes = []
+    with qa_trust.verification_envelope(value, ids, deadline, processes) as trust:
+        result = owner.verify_package(value, directory, deadline, process_diagnostics=processes)
+        owner.require(result["manifest"] == manifest, "INTAKE_DRIFT")
+        trust.guard()
+        owner.require(owner.verify_package(value, directory, deadline, process_diagnostics=processes)["manifest"]
+            == result["manifest"], "INTAKE_DRIFT")
+        trust.guard()
+        owner.authenticate_root(api, ids["root_run_id"], ids["root_artifact_id"], ids["root_artifact_sha256"],
+            owner_run_id, completed=True)
+        final_producer = owner.authenticate_producer(api, ids["request"])
+        owner.require(all(final_producer[key] == producer[key] for key in ("id", "name", "size_in_bytes", "digest")),
+            "FINAL_AUTHENTICATED_PRODUCER")
     wrapper.budget(deadline)
+    trust_path = destination / "qa-trust-readback.json"
+    wrapper.write_json(trust_path, trust.cleanup_result)
     readback = {"schema": "costflow.signed_package_intake.v1", "source": value["source"],
         "owner_run_id": str(owner_run_id), "artifact_id": artifact_id, "artifact": wrapper.identity(archive),
         "package": wrapper.identity(package), "manifest": wrapper.identity(directory / "package-manifest.json"),
         "original_api_acquisition": True, "completed_package_verified": True, "pack_calls": 0,
-        "controller_restored": False, **owner.FALSE}
+        "controller_restored": False, "qa_trust": wrapper.identity(trust_path), **owner.FALSE}
     path = destination / "intake-readback.json"
     wrapper.write_json(path, readback)
     return {"source": json.loads(json.dumps(value["source"])), "version": value["source"]["release_version"],

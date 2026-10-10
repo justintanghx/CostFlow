@@ -110,6 +110,7 @@ destination/
     packages/CostFlow-Full-Setup-<version>.exe
     evidence/ (original acquisition, plans, three native roles, events, cleanup)
   intake-readback.json
+  qa-trust-readback.json
 ```
 
 The QA caller clears download credentials before functional installation and
@@ -117,6 +118,45 @@ retains its own original host/source/baseline/UI/profile/cleanup gates. This tas
 does not edit `cloud_windows_acceptance.py`; the coordinating QA changes are
 integrated separately. After integration, the exact combined implementation tree
 and all code pins need an independent review before any installation/activation.
+
+## Independent QA verification trust envelope
+
+Native Authenticode and normal X509Chain checks require trusted Root; a public
+hash alone does not supply trust after the owner removes its temporary Root.
+The completed-package intake therefore authenticates the original fixed-stage,
+root and producer API records/ZIP bytes and all original root receipts before
+examining any QA mutation approval. It then uses the isolated
+`cloud_qa_verification_trust.py` helper for both native verification passes.
+The source borrows held-context/AUTO_RESYNC/independent persisted readback from
+`MachinePublicStores` at CostFlow `a9d0cf3b10c86f466676bbe721cb0afcd4f15289`;
+that commit and its in-progress outer QA file were read only, never merged or edited.
+
+QA requires its own separately reviewed manifest at the fixed ordinary external
+path `RUNNER_TEMP/costflow-derived-qa-approval/approval.json`, explicitly selected
+by the public `COSTFLOW_QA_TRUST_APPROVAL_SHA256` input. No value falls back to
+owner-stage trust authority. Without that input the checked-in disabled QA
+template rejects before native APIs. The approval binds exact source and clean
+implementation/code pins, owner profile SHA, original root/stage/producer IDs,
+public CA DER/hash, current account SID and fixed QA workflow/ref/run/attempt1.
+Its enabled/temporary-Root/Windows qualification flags remain false in Git;
+signing, installers, TrustedPublisher and machine trust are prohibited.
+
+Only CurrentUser Root is opened. An existing identical public CA is held and
+preserved; an absent CA is added with ADD_NEW and its original context is held.
+All four key/provider properties are rejected. A replacement context is never
+adopted or deleted. Both native verification passes and locked extraction retain
+the original deadline and actual owned-process cleanup diagnostics. After all
+owned processes finish, only the introduced held context is removed, an
+independent readonly/resynced view must match the persisted baseline, and every
+store/held reference must close before intake returns. Unknown cleanup withholds
+the successful intake readback. This scope completes before the outer installer
+takes its own certificate baseline; the returned interface is unchanged.
+
+The eventual combined activation checklist must separately approve these exact
+QA manifest bytes/SHA, public CA/account/run bindings and physical Windows
+absent/preexisting/replaced context, timeout/process and persisted-cleanup tests.
+Linux native API doubles do not qualify that envelope. No QA certificate store
+was opened or mutated by this preparation.
 
 ## Source and actual outstanding items
 
@@ -142,6 +182,8 @@ workflow, installation identity and CostFlow code pins; reviewed three-role
 custody duration and temporary Root/assembly scope; existing public CA/tool paths;
 Windows compiler/extractor qualification; native process/key/certificate/Root
 cancellation and cleanup rehearsal; completed package and installation QA.
+The distinct QA verification trust approval and persisted baseline restoration
+qualification remain additional blockers, independently of owner-stage approval.
 Existing credentials, operational permissions and old source/policy are not
 changed by this preparation. Ordinary local build/test outputs expire after 7 days.
 

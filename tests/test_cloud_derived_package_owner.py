@@ -17,6 +17,7 @@ import pytest
 
 from scripts import cloud_derived_package_owner as owner
 from scripts import cloud_full_setup as full
+from scripts import cloud_qa_verification_trust as qa_trust
 from scripts import cloud_signed_package_intake as intake
 from scripts import cloud_velopack_fixture as packer
 from scripts import cloud_wrapper_checkpoint as wrapper
@@ -64,6 +65,7 @@ def chain(prepared, synthetic_intake, tmp_path, monkeypatch):
         shutil.copyfile(source, destination)
     shutil.copyfile(packer.ROOT / "scripts/cloud_velopack_tool_lock.json", control / "scripts/cloud_velopack_tool_lock.json")
     monkeypatch.setattr(owner, "ROOT", control)
+    monkeypatch.setattr(qa_trust, "ROOT", control)
     monkeypatch.setattr(wrapper, "ROOT", control)
     monkeypatch.setattr(full, "ROOT", control)
     monkeypatch.setattr(full.inno, "ROOT", control)
@@ -438,6 +440,7 @@ def complete_chain(f, tmp_path, monkeypatch):
     # inputs. The retained reader still parses listing/versions/byte identities.
     def consume_command(args, work, log, deadline, diagnostics):
         wrapper.budget(deadline)
+        diagnostics["tree_cleanup_complete"] = True  # Explicit inert process API observation.
         diagnostic = {"CostFlow-Setup.exe": directory / "pack/packages" / wrapper.SETUP,
             "costflow_ca.cer": Path(value["assembly"]["ca"]["path"]), "InstallCert.ps1": control / full.INSTALL_SCRIPT}
         if "--data-version" in args:
@@ -453,7 +456,74 @@ def complete_chain(f, tmp_path, monkeypatch):
         log.write_text(text)
         return text
     monkeypatch.setattr(full, "command", consume_command)
+    monkeypatch.setattr(qa_trust, "PUBLIC_ROOT_SHA256", value["assembly"]["ca"]["sha256"])
+    monkeypatch.setattr(qa_trust, "account_sid", lambda: "S-1-5-21-100-200-300-400")
+    selected = {"schema": "costflow.qa_verification_trust_approval.v1", "enabled": True,
+        "temporary_current_user_root_approved": True, "windows_rehearsal_qualified": True,
+        "signing_allowed": False, "installer_execution_allowed": False, "machine_trust_allowed": False,
+        "trusted_publisher_allowed": False, "source": value["source"], "implementation": value["implementation"],
+        "profile_sha256": f["descriptor"]["sha256"], "root": json.loads((directory / "package-manifest.json").read_text())["root"],
+        "qa_context": {"repository": owner.SIGNING_REPOSITORY, "event": "workflow_dispatch",
+            "workflow_sha": os.environ["GITHUB_WORKFLOW_SHA"], "ref": os.environ["GITHUB_REF"],
+            "run_id": os.environ["GITHUB_RUN_ID"], "actor": "justintanghx", "triggering_actor": "justintanghx", "attempt": 1,
+            "account_sid": "S-1-5-21-100-200-300-400"},
+        "public_root": value["assembly"]["ca"], "limits": qa_trust.LIMITS, "pending": []}
+    f["qa_approval"] = document(qa_trust.approval_path(), selected)
+    monkeypatch.setenv("COSTFLOW_QA_TRUST_APPROVAL_SHA256", f["qa_approval"]["sha256"])
+    f["qa_stores"] = []
+    def stores(approved, cutoff):
+        scope = FakeVerificationRoot(approved, cutoff)
+        f["qa_stores"].append(scope)
+        return scope
+    monkeypatch.setattr(qa_trust, "CurrentUserPublicRoot", stores)
     return f
+
+
+class FakeVerificationRoot(qa_trust.CurrentUserPublicRoot):
+    """Inert native API model of held contexts and independent persisted views."""
+    def __init__(self, selected, deadline, *, preexisting=False):
+        from collections import Counter
+
+        self.deadline, self.closed, self.cleanup_result = deadline, False, None
+        self.handle, self.captured, self.token = "Root", ("Root", 1), ("Root", 1)
+        self.baseline = Counter({"inert existing root": 1})
+        if preexisting:
+            self.baseline[qa_trust.PUBLIC_ROOT_SHA256] = 1
+        self.records = self.baseline + (Counter() if preexisting else Counter({qa_trust.PUBLIC_ROOT_SHA256: 1}))
+        self.introduced, self.mutation_known = not preexisting, True
+        self.deleted, self.freed, self.persisted_reads, self.events = [], [], 0, []
+        self.delete_failure, self.close_failure = False, False
+        self.api = SimpleNamespace(CertFreeCertificateContext=self.free,
+            CertDeleteCertificateFromStore=self.delete, CertCloseStore=self.close_store)
+
+    def free(self, captured):
+        self.freed.append(captured)
+        return True
+
+    def delete(self, captured):
+        self.events.append("delete")
+        if self.delete_failure:
+            return False
+        self.deleted.append(captured)
+        if captured == self.token:
+            self.records[qa_trust.PUBLIC_ROOT_SHA256] -= 1
+            self.records += type(self.records)()
+        return True
+
+    def close_store(self, handle, flags):
+        self.events.append("close")
+        return not self.close_failure
+
+    def scan(self, *, retain=False):
+        self.budget()
+        self.events.append("auto_resync")
+        return self.records.copy(), [self.token] * self.records[qa_trust.PUBLIC_ROOT_SHA256] if retain else []
+
+    def persisted(self):
+        self.budget()
+        self.events.append("independent_readonly_resync")
+        self.persisted_reads += 1
+        return self.records.copy()
 
 
 def test_authenticated_root_three_live_roles_one_compile_completed_package_intake(chain, tmp_path, monkeypatch):
@@ -648,8 +718,8 @@ def test_bounded_member_read_rejects_stream_size_drift_and_expiry(monkeypatch):
 def test_latest_producer_is_rechecked_after_second_full_verification(chain, tmp_path, monkeypatch):
     f = complete_chain(chain, tmp_path, monkeypatch)
     original, calls = owner.verify_package, []
-    def verify(value, directory, deadline):
-        result = original(value, directory, deadline)
+    def verify(value, directory, deadline, **kwargs):
+        result = original(value, directory, deadline, **kwargs)
         calls.append(directory)
         if len(calls) == 2:
             f["changes"]["newer_producer"] = True
@@ -760,3 +830,210 @@ def test_clean_implementation_and_independently_bound_external_profile(chain, tm
         else:
             owner.controller_preflight(approved)
     assert rejected.value.code == expected
+
+
+@pytest.mark.parametrize("preexisting", [False, True])
+def test_qa_root_is_restored_before_intake_returns(chain, tmp_path, monkeypatch, preexisting):
+    f = complete_chain(chain, tmp_path, monkeypatch)
+    def acquire(selected, deadline):
+        assert f["api_calls"] and any("ci.yml/runs" in url for url, _ in f["api_calls"])
+        assert any("cloud-unsigned-generic.yml/runs" in url for url, _ in f["api_calls"])
+        stores = FakeVerificationRoot(selected, deadline, preexisting=preexisting)
+        f["qa_stores"].append(stores)
+        return stores
+    monkeypatch.setattr(qa_trust, "CurrentUserPublicRoot", acquire)
+    destination = tmp_path / "qa-completed-trust"
+    output = intake.consume_signed_package(Path(f["descriptor"]["path"]), f["descriptor"]["sha256"], f["stage_run"], 904,
+        hashlib.sha256(f["package_bytes"]).hexdigest(), destination, deadline=time.monotonic() + 120)
+    stores = f["qa_stores"][0]
+    assert stores.closed and stores.records == stores.baseline and stores.persisted_reads == 1
+    assert len(stores.deleted) == (0 if preexisting else 1)
+    receipt = json.loads((destination / "qa-trust-readback.json").read_text())
+    assert receipt["confirmed"] and receipt["baseline_preserved"] and receipt["introduced_absent"]
+    assert receipt["preexisting"] is preexisting and receipt["verifier_processes"] == 14
+    assert wrapper.identity(destination / "qa-trust-readback.json") == json.loads(output["intake_readback"].read_text())["qa_trust"]
+
+
+@pytest.mark.parametrize("change,code", [("disabled", "QA_TRUST_DISABLED"), ("owner_approval", "QA_TRUST_DISABLED"),
+    ("wrong_account", "QA_TRUST_ACCOUNT"), ("wrong_run", "QA_TRUST_QA_CONTEXT"),
+    ("bool_attempt", "QA_TRUST_QA_CONTEXT"),
+    ("wrong_profile", "QA_TRUST_PROVENANCE"), ("wrong_root", "QA_TRUST_PROVENANCE"),
+    ("publisher", "QA_TRUST_AUTHORITY"), ("machine", "QA_TRUST_AUTHORITY"),
+    ("signing", "QA_TRUST_AUTHORITY"), ("altered_bytes", "JSON_SHA256_MISMATCH")])
+def test_qa_trust_requires_its_own_exact_bounded_approval_before_native_api(chain, tmp_path, monkeypatch, change, code):
+    f = complete_chain(chain, tmp_path, monkeypatch)
+    path = Path(f["qa_approval"]["path"])
+    selected = json.loads(path.read_text())
+    if change == "disabled":
+        monkeypatch.delenv("COSTFLOW_QA_TRUST_APPROVAL_SHA256")
+    elif change == "altered_bytes":
+        path.write_bytes(path.read_bytes() + b"\n")
+    else:
+        if change == "owner_approval":
+            selected = f["value"]
+        elif change == "wrong_account":
+            selected["qa_context"]["account_sid"] += "-1"
+        elif change == "wrong_run":
+            selected["qa_context"]["run_id"] = "99999"
+        elif change == "bool_attempt":
+            selected["qa_context"]["attempt"] = True
+        elif change == "wrong_profile":
+            selected["profile_sha256"] = "a" * 64
+        elif change == "wrong_root":
+            selected["root"]["root_artifact_sha256"] = "a" * 64
+        else:
+            selected[{"publisher": "trusted_publisher_allowed", "machine": "machine_trust_allowed", "signing": "signing_allowed"}[change]] = True
+        monkeypatch.setenv("COSTFLOW_QA_TRUST_APPROVAL_SHA256", document(path, selected)["sha256"])
+    monkeypatch.setattr(qa_trust, "CurrentUserPublicRoot", lambda *_: pytest.fail("approval must precede native store API"))
+    destination = tmp_path / "qa-approval-rejected"
+    with pytest.raises(gate.PreparationError) as rejected:
+        intake.consume_signed_package(Path(f["descriptor"]["path"]), f["descriptor"]["sha256"], f["stage_run"], 904,
+            hashlib.sha256(f["package_bytes"]).hexdigest(), destination, deadline=time.monotonic() + 120)
+    assert rejected.value.code == code and not (destination / "intake-readback.json").exists()
+
+
+@pytest.mark.parametrize("change", ["replaced", "delete_failure", "close_failure", "persisted_drift", "live_process"])
+def test_qa_native_api_unknown_cleanup_withholds_intake(chain, tmp_path, monkeypatch, change):
+    f = complete_chain(chain, tmp_path, monkeypatch)
+    original = owner.verify_package
+    calls = []
+    def verify(value, directory, deadline, **kwargs):
+        result = original(value, directory, deadline, **kwargs)
+        calls.append(directory)
+        stores = f["qa_stores"][0]
+        if len(calls) == 2:
+            if change == "replaced":
+                stores.token = ("Root", 2)
+            elif change in {"delete_failure", "close_failure"}:
+                setattr(stores, change, True)
+            elif change == "persisted_drift":
+                persisted = stores.persisted
+                def changed():
+                    rows = persisted()
+                    rows["inert foreign change"] += 1
+                    return rows
+                stores.persisted = changed
+            else:
+                kwargs["process_diagnostics"][-1]["tree_cleanup_complete"] = False
+        return result
+    monkeypatch.setattr(owner, "verify_package", verify)
+    destination = tmp_path / "qa-cleanup-rejected"
+    with pytest.raises(gate.PreparationError) as rejected:
+        intake.consume_signed_package(Path(f["descriptor"]["path"]), f["descriptor"]["sha256"], f["stage_run"], 904,
+            hashlib.sha256(f["package_bytes"]).hexdigest(), destination, deadline=time.monotonic() + 120)
+    assert rejected.value.code == "QA_TRUST_CLEANUP" and not (destination / "intake-readback.json").exists()
+    stores = f["qa_stores"][0]
+    if change in {"replaced", "live_process"}:
+        assert not stores.deleted and stores.records[qa_trust.PUBLIC_ROOT_SHA256] == 1
+    assert stores.closed and not stores.cleanup_result["confirmed"]
+
+
+def test_native_qa_resync_and_persisted_api_use_only_current_user_root():
+    from collections import Counter
+
+    calls = []
+    scope = object.__new__(qa_trust.CurrentUserPublicRoot)
+    scope.deadline, scope.closed, scope.handle = time.monotonic() + 30, False, 10
+    scope.api = SimpleNamespace(
+        CertControlStore=lambda *args: calls.append(("control", *args)) or True,
+        CertOpenStore=lambda *args: calls.append(("open", *args)) or 20,
+        CertCloseStore=lambda *args: calls.append(("close", *args)) or True)
+    scope.enumerate = lambda handle, retain=False: (Counter({"inert baseline": 1}), [])
+    scope.scan(retain=True)
+    scope.persisted()
+    assert calls == [("control", 10, 0, 4, None),
+        ("open", 10, 0, None, 0x00010000 | 0x00004000 | 0x00008000, "Root"),
+        ("control", 20, 0, 1, None), ("close", 20, 0)]
+
+
+@pytest.mark.parametrize("has_private_key", [False, True])
+def test_native_qa_public_context_hold_checks_all_private_key_properties(monkeypatch, has_private_key):
+    import ctypes
+
+    raw = b"explicit inert public native DER observation"
+    monkeypatch.setattr(qa_trust, "PUBLIC_ROOT_SHA256", hashlib.sha256(raw).hexdigest())
+    monkeypatch.setattr(ctypes, "set_last_error", lambda _: None, raising=False)
+    monkeypatch.setattr(ctypes, "get_last_error", lambda: 0x80092004, raising=False)
+    data = ctypes.create_string_buffer(raw)
+    context = qa_trust.CurrentUserPublicRoot.Context(1, ctypes.addressof(data), len(raw), None, None)
+    captured = ctypes.addressof(context)
+    observations = iter([captured, 0])
+    props = []
+    scope = object.__new__(qa_trust.CurrentUserPublicRoot)
+    scope.deadline, scope.closed = time.monotonic() + 30, False
+    scope.api = SimpleNamespace(
+        CertEnumCertificatesInStore=lambda *_: next(observations),
+        CertGetCertificateContextProperty=lambda _context, prop, *_: props.append(prop) or has_private_key,
+        CertDuplicateCertificateContext=lambda pointer: pointer,
+        CertFreeCertificateContext=lambda _: True)
+    if has_private_key:
+        with pytest.raises(gate.PreparationError) as rejected:
+            scope.enumerate(10, retain=True)
+        assert rejected.value.code == "QA_TRUST_PUBLIC_CONTEXT_HAS_KEY" and props == [1]
+        return
+    rows, held = scope.enumerate(10, retain=True)
+    assert rows == {qa_trust.PUBLIC_ROOT_SHA256: 1} and held == [captured]
+    assert props == [1, 2, 5, 78]
+
+
+def test_streamed_payload_hash_obeys_the_same_deadline(monkeypatch):
+    clock = [0]
+    class Slow(io.BytesIO):
+        def read(self, size):
+            clock[0] = 11
+            return super().read(size)
+    archive = SimpleNamespace(open=lambda _: Slow(b"inert payload"))
+    monkeypatch.setattr(time, "monotonic", lambda: clock[0])
+    with pytest.raises(gate.PreparationError) as rejected:
+        owner.zip_member_digest(archive, SimpleNamespace(file_size=13), 10)
+    assert rejected.value.code == "WRAPPER_DEADLINE"
+
+
+@pytest.mark.parametrize("preexisting", [False, True])
+def test_native_root_constructor_adds_new_or_holds_preexisting_api_context(tmp_path, monkeypatch, preexisting):
+    import ctypes
+    from collections import Counter
+
+    raw = b"explicit inert public DER; no real store or certificate"
+    ca = put(tmp_path / "inert-ca.cer", raw)
+    pin = hashlib.sha256(raw).hexdigest()
+    monkeypatch.setattr(qa_trust, "PUBLIC_ROOT_SHA256", pin)
+    monkeypatch.setattr(qa_trust, "public_der", lambda _: raw)  # Explicit public DER/native API double.
+    records = Counter({"inert existing root": 1})
+    if preexisting:
+        records[pin] = 1
+    baseline, calls = records.copy(), []
+    def opened(*args):
+        calls.append(("open", args[3], args[4]))
+        return 100
+    def add(_store, encoding, _buffer, size, disposition, captured):
+        calls.append(("add", encoding, size, disposition))
+        ctypes.cast(captured, ctypes.POINTER(ctypes.c_void_p)).contents.value = 200
+        records[pin] += 1
+        return True
+    def delete(context):
+        calls.append(("delete", context))
+        records[pin] -= 1
+        records.update()  # The real enumeration omits zero rows.
+        if records[pin] == 0:
+            del records[pin]
+        return True
+    api = SimpleNamespace(CertOpenStore=opened, CertAddEncodedCertificateToStore=add,
+        CertDeleteCertificateFromStore=delete,
+        CertControlStore=lambda _handle, _flags, control, _arg: calls.append(("resync", control)) or True,
+        CertFreeCertificateContext=lambda _: True, CertCloseStore=lambda *_: True,
+        CertEnumCertificatesInStore=lambda *_: None, CertDuplicateCertificateContext=lambda value: value,
+        CertGetCertificateContextProperty=lambda *_: False)
+    monkeypatch.setattr(ctypes, "WinDLL", lambda *_a, **_k: api, raising=False)
+    def enumerate(_self, _handle, *, retain=False):
+        return records.copy(), [200] if retain and records[pin] else []
+    monkeypatch.setattr(qa_trust.CurrentUserPublicRoot, "enumerate", enumerate)
+    stores = qa_trust.CurrentUserPublicRoot({"public_root": ca}, time.monotonic() + 30)
+    assert stores.introduced is (not preexisting) and stores.captured == 200
+    result = stores.cleanup(processes_closed=True)
+    assert result["confirmed"] and records == baseline
+    assert sum(row[0] == "add" for row in calls) == (0 if preexisting else 1)
+    assert sum(row[0] == "delete" for row in calls) == (0 if preexisting else 1)
+    assert all(row[2] == "Root" and row[1] & 0x00010000 and not row[1] & 0x00020000
+        for row in calls if row[0] == "open")
+    assert ("resync", 1) in calls

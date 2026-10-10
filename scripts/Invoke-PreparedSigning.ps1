@@ -166,7 +166,8 @@ function Check-Python([string[]]$Arguments) {
                 'scripts/cloud_inno_compiler_lock.json','scripts/cloud_inno_extract_windows_lock.json',
                 'scripts/cloud_velopack_tool_lock.json','installer/CostFlow-Full-Setup.iss',
                 'velopack_poc/InstallCert.ps1','scripts/CostFlowCurrentUserRoot.cs',
-                'scripts/cloud_wrapper_signing.py','scripts/cloud_windows_acceptance.py')
+                'scripts/cloud_wrapper_signing.py','scripts/cloud_windows_acceptance.py',
+    'scripts/cloud_qa_verification_trust.py','scripts/cloud_qa_verification_approval.disabled.json')
         }
         if (@($approved.implementation.code.PSObject.Properties).Count -ne $codeNames.Count) {
             throw 'Wrapper implementation scope rejected'

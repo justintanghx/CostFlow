@@ -53,7 +53,8 @@ $codeNames = @('scripts/Invoke-PreparedSigning.ps1','scripts/cloud_wrapper_check
     'scripts/cloud_inno_compiler_lock.json','scripts/cloud_inno_extract_windows_lock.json',
     'scripts/cloud_velopack_tool_lock.json','installer/CostFlow-Full-Setup.iss',
     'velopack_poc/InstallCert.ps1','scripts/CostFlowCurrentUserRoot.cs',
-    'scripts/cloud_wrapper_signing.py','scripts/cloud_windows_acceptance.py')
+    'scripts/cloud_wrapper_signing.py','scripts/cloud_windows_acceptance.py',
+    'scripts/cloud_qa_verification_trust.py','scripts/cloud_qa_verification_approval.disabled.json')
 if (@($policy.implementation.code.PSObject.Properties).Count -ne $codeNames.Count) { throw 'Derived code scope differs' }
 foreach ($name in $codeNames) {
     $pin = $policy.implementation.code.PSObject.Properties[$name].Value
