@@ -9,6 +9,8 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
+from functools import partial
 from pathlib import Path
 from zipfile import ZipInfo
 
@@ -43,6 +45,31 @@ def run_read(tool: Path, arguments: list[str]) -> str:
         except subprocess.TimeoutExpired:
             raise ExtractionError("INNO_TOOL_TIMEOUT") from None
         require(result.returncode == 0, "INNO_TOOL_EXIT_REJECTED")
+        output.seek(0)
+        raw = output.read(MAX_LOG + 1)
+    require(len(raw) <= MAX_LOG, "INNO_TOOL_OUTPUT_CAP")
+    return raw.decode("utf-8", errors="strict")
+
+
+def run_read_windows(tool: Path, arguments: list[str], *, deadline: float) -> str:
+    """Reuse the retained Windows Job owner and one shared CLI deadline."""
+    from scripts import cloud_wrapper_checkpoint as wrapper
+    from scripts.cloud_velopack_fixture import child_environment
+
+    require(sys.platform == "win32", "INNO_PLATFORM_REJECTED")
+    diagnostics = {}
+    with tempfile.TemporaryFile() as output:
+        try:
+            code = wrapper.owned_command([str(tool), *arguments], ROOT,
+                child_environment(os.environ), output, wrapper.budget(deadline, 120),
+                diagnostics=diagnostics)
+            require(diagnostics.get("tree_cleanup_complete") is True, "INNO_TREE_CLEANUP_INCOMPLETE")
+            require(code == 0, "INNO_TOOL_EXIT_REJECTED")
+            wrapper.budget(deadline)
+        except subprocess.TimeoutExpired:
+            raise ExtractionError("INNO_TOOL_TIMEOUT") from None
+        except signing.PreparationError as error:
+            raise ExtractionError(error.code) from None
         output.seek(0)
         raw = output.read(MAX_LOG + 1)
     require(len(raw) <= MAX_LOG, "INNO_TOOL_OUTPUT_CAP")
@@ -126,10 +153,17 @@ def extract_known(tool: Path, lock: dict, installer: Path, manifest: dict, outpu
             ((sys.platform == "linux" and lock.get("platform") == "linux-x86_64") or
              (windows and lock.get("platform") == "windows-x86_64"
               and lock.get("ready") is True and lock.get("windows_qualified") is True
-              and run is not None)), "INNO_PLATFORM_REJECTED")
+              and lock.get("enabled") is True and run is not None)), "INNO_PLATFORM_REJECTED")
     run = run_read if run is None else run
-    return _extract_verified(tool, lock["binary"], lock["qualified_setup_data_versions"],
-                             installer, manifest, output, run=run)
+    if windows:
+        tool_files = known_inventory(lock.get("members"))
+        require(tool_files.get(tool.name) == lock["binary"]
+                and extracted_inventory(tool.parent) == tool_files, "INNO_TOOL_DISTRIBUTION_DIFFER")
+    result = _extract_verified(tool, lock["binary"], lock["qualified_setup_data_versions"],
+                               installer, manifest, output, run=run)
+    if windows:
+        require(extracted_inventory(tool.parent) == tool_files, "INNO_FINAL_TOOL_DISTRIBUTION_CHANGED")
+    return result
 
 
 def _extract_verified(tool, tool_pin, versions, installer, manifest, output, *, run):
@@ -183,7 +217,7 @@ def _diagnostic_inputs(tool, installer, manifest, output, intake_sha256, run):
                 "RUNNER_ENVIRONMENT": "github-hosted", "GITHUB_REPOSITORY": "justintanghx/CostFlow",
                 "GITHUB_ACTOR": "justintanghx", "GITHUB_TRIGGERING_ACTOR": "justintanghx",
                 "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_RUN_ATTEMPT": "1",
-                "GITHUB_REF": "refs/heads/prep/inno-consumer-validation-20261009",
+                "GITHUB_REF": "refs/heads/prep/inno-consumer-combined-20261010",
                 "CF_CONFIRM_CONSUMER_CHECK": "true"}.items()), "INNO_DIAGNOSTIC_SCOPE_REJECTED")
     require(signing._hex(os.environ.get("GITHUB_SHA", ""), 40)
             and os.environ.get("GITHUB_SHA") == os.environ.get("CF_WORKFLOW_SHA"),
@@ -263,8 +297,24 @@ def main(argv=None):
     parser.add_argument("--manifest-sha256", required=True)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args(argv)
+    # Preserve lexical components for no-follow checks, and bind the caller cwd
+    # before the Windows owner launches with a different working directory.
+    caller = Path.cwd()
+    for name in ("tool", "lock", "installer", "manifest", "output"):
+        path = getattr(args, name)
+        if not path.is_absolute():
+            setattr(args, name, caller / path)
+        require(getattr(args, name).is_absolute(), "INNO_CLI_PATH_REJECTED")
+    deadline = time.monotonic() + 360 if sys.platform == "win32" else None
+    run = partial(run_read_windows, deadline=deadline) if deadline is not None else None
     result = extract_known(args.tool, signing._json(args.lock, args.lock_sha256), args.installer,
-                           signing._json(args.manifest, args.manifest_sha256), args.output)
+                           signing._json(args.manifest, args.manifest_sha256), args.output, run=run)
+    if deadline is not None:
+        from scripts.cloud_wrapper_checkpoint import budget
+        try:
+            budget(deadline)
+        except signing.PreparationError as error:
+            raise ExtractionError(error.code) from None
     print(json.dumps(result, indent=2))
     return 0
 

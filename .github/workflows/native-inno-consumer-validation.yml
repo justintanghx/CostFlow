@@ -32,14 +32,14 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: costflow-native-inno-consumer-validation-20261009
+  group: costflow-native-inno-consumer-combined-20261010
   cancel-in-progress: false
 jobs:
   native_consumer_readback:
     if: >-
       false && github.repository == 'justintanghx/CostFlow' && github.event_name == 'workflow_dispatch' &&
       github.actor == 'justintanghx' && github.triggering_actor == 'justintanghx' &&
-      github.run_attempt == 1 && github.ref == 'refs/heads/prep/inno-consumer-validation-20261009' &&
+      github.run_attempt == 1 && github.ref == 'refs/heads/prep/inno-consumer-combined-20261010' &&
       github.workflow_sha == github.sha && inputs.confirm_native_consumer_check == true
     runs-on: windows-2025
     timeout-minutes: 10
@@ -57,7 +57,7 @@ jobs:
       CF_INCLUDED_ARTIFACT_BYTES: ${{ inputs.included_artifact_bytes_remaining }}
       CF_ZERO_INCREMENTAL_SPEND: ${{ inputs.confirm_zero_incremental_spend }}
       CF_CONFIRM_CONSUMER_CHECK: ${{ inputs.confirm_native_consumer_check }}
-      CF_INPUTS_SHA256: 980398a6ee334d669b48bcd2b201e0b7de31038da7bb75297263ec4632fbd352
+      CF_INPUTS_SHA256: 5966f521e98051258109e4f6112f788c70271c2b514d7312155b7ea7e2296224
       CF_WORKFLOW_SHA: ${{ github.workflow_sha }}
     steps:
       - name: Require fresh owner allowance on hosted native Windows
@@ -149,8 +149,10 @@ jobs:
           assert data['ready'] is False and data['signing_allowed'] is False and data['installer_executed'] is False
           assert data['trust_store_changed'] is False and data['costflow_install_upgrade_qualified'] is False
           assert data['full_setup_qualified'] is data['signature_verified'] is data['outer_included'] is False
+          assert data['qualification_scope'] == 'fixed_public_shared_extraction_body'
+          assert data['standalone_cli_qualified'] is data['production_lock_admission_qualified'] is False
           if data['passed']:
-              assert data['native_consumer_qualified'] is True
+              assert data['native_consumer_qualified'] is data['shared_extraction_body_qualified'] is True
               assert data['cleanup']['complete'] is data['cleanup']['within_window'] is True
           '@ | python -I -B -
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

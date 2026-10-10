@@ -105,6 +105,7 @@ def test_actual_shared_reader_runs_without_root_or_operational_flag_changes(fixe
     assert args[args.index("--timestamps") + 1] == "utc"
     assert inno.ROOT == ROOT
     assert not proof["native_consumer_qualified"] and not proof["signature_verified"]
+    assert proof["standalone_cli_qualified"] is proof["production_lock_admission_qualified"] is False
     lock = json.loads((ROOT / "scripts/cloud_inno_extract_windows_lock.json").read_text())
     assert lock["ready"] is lock["windows_qualified"] is False and lock["binary"] is None
 
@@ -233,6 +234,23 @@ def test_actual_pending_lock_bytes_are_rechecked(intake_scope, monkeypatch):
         inno.extract_diagnostic_known(*intake_scope[:4], intake_sha256=intake_scope[4], run=lambda *_: "")
 
 
+def test_populated_disabled_lock_is_not_an_additional_diagnostic_shape(intake_scope, monkeypatch):
+    original = json.loads
+    lock_text = (ROOT / "scripts/cloud_inno_extract_windows_lock.json").read_text()
+
+    def populated(value):
+        result = original(value)
+        if value == lock_text:
+            result.update(enabled=False, binary=inno.DIAGNOSTIC_TOOL,
+                          qualified_setup_data_versions=[inno.DIAGNOSTIC_VERSION])
+        return result
+
+    # Explicit decoded-lock double; committed lock bytes and ROOT remain untouched.
+    monkeypatch.setattr(inno, "json", types.SimpleNamespace(loads=populated))
+    with pytest.raises(inno.ExtractionError, match="OPERATIONAL_LOCK_DRIFT"):
+        inno.extract_diagnostic_known(*intake_scope[:4], intake_sha256=intake_scope[4], run=lambda *_: "")
+
+
 def test_loaded_module_cache_is_rejected_even_for_identical_foreign_bytes(monkeypatch, tmp_path):
     other = types.ModuleType("scripts.cloud_dev")
     alternate = tmp_path / "scripts/cloud_dev.py"
@@ -291,6 +309,7 @@ def test_cleanup_or_budget_failure_cannot_qualify(complete, within, checks):
     report = {"checks_passed": checks, "cleanup": {"complete": complete, "within_window": within}}
     assert driver.final_pass(report) is False
     assert report["native_consumer_qualified"] is False
+    assert report["shared_extraction_body_qualified"] is False
 
 
 def test_inputs_bind_every_runtime_import_and_workflow_stays_disabled(monkeypatch):

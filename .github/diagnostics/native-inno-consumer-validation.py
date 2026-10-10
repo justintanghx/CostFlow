@@ -15,7 +15,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 INPUTS = ".github/diagnostics/inno-consumer-validation.inputs.json"
-BRANCH = "refs/heads/prep/inno-consumer-validation-20261009"
+BRANCH = "refs/heads/prep/inno-consumer-combined-20261010"
 OUTPUT = "costflow-native-inno-consumer-check"
 REQUIRED_MODULES = (
     "costflow", "costflow.services", "costflow.services.package_content",
@@ -25,7 +25,9 @@ REQUIRED_MODULES = (
 )
 FLAGS = dict(ready=False, signing_allowed=False, signing_performed=False, private_key_used=False,
              installer_executed=False, trust_store_changed=False, full_setup_qualified=False,
-             signature_verified=False, promotion_allowed=False, costflow_install_upgrade_qualified=False)
+             signature_verified=False, promotion_allowed=False, costflow_install_upgrade_qualified=False,
+             standalone_cli_qualified=False, production_lock_admission_qualified=False,
+             shared_extraction_body_qualified=False)
 
 
 def require(condition, code):
@@ -129,6 +131,7 @@ def final_pass(report):
                         and report["cleanup"].get("within_window") is True)
     report["native_consumer_qualified"] = (
         report["passed"] and sys.platform == "win32" and os.name == "nt")
+    report["shared_extraction_body_qualified"] = report["native_consumer_qualified"]
     return report["passed"]
 
 
@@ -150,6 +153,7 @@ def qualify(output):
     report = {"schema": "costflow.native_inno_consumer_validation.v1", "passed": False,
               "native_consumer_qualified": False, "checks_passed": False, "stage": "source",
               "cleanup": {"complete": False}, "commands": [], "outer_included": False,
+              "qualification_scope": "fixed_public_shared_extraction_body",
               "source": {"commit": os.environ["GITHUB_SHA"], "workflow_sha": os.environ["CF_WORKFLOW_SHA"],
                          "run_id": os.environ["GITHUB_RUN_ID"], "attempt": 1, "ref": BRANCH},
               "consumer_origin": phase.ORIGIN,

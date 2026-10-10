@@ -4,8 +4,10 @@
   "signing_allowed": false,
   "outer_included": false,
   "consumer_origin": {
-    "commit": "cf5017c9d0b76cfb2f8d550754a8b48b346c8e30",
-    "tree": "b6c3fffe89732113db1eac5d7ad4cc7d7f8a2bd4",
+    "commit": "f6c6ca48d3b56c0ddae87adc27d62d278a13490d",
+    "tree": "e189b04804aa9c763a10f2b99e51df153ca9ee13",
+    "diagnostic_parent": "8ad21471f5366005956cfc1752b90e5fdb0bac63",
+    "shared_extraction_origin": "cf5017c9d0b76cfb2f8d550754a8b48b346c8e30",
     "note": "Actual reader includes source-visible diagnostic intake; origin is not an unchanged-file claim."
   },
   "tool_commit": "4f4aec62417c92d3ef4c4030d32f13b666b32e11",
@@ -62,8 +64,8 @@
     {
       "module": "scripts.read_inno_payload",
       "path": "scripts/read_inno_payload.py",
-      "bytes": 15741,
-      "sha256": "482b5c60ad728443cf0c3ff75e3dfac6f3809bc289dfb6340f5a1f738ace690e"
+      "bytes": 18248,
+      "sha256": "4da678ffcb0d584ca5c45dc1fd18b1f842e2bfbaad4661c6b9602bfa7e23ce58"
     },
     {
       "module": "scripts.release_226_feed",
@@ -74,8 +76,8 @@
     {
       "module": "scripts.release_signing_preflight",
       "path": "scripts/release_signing_preflight.py",
-      "bytes": 82008,
-      "sha256": "f352e4f4f63dda613600e2e42083a03267c42c5a258543ca26cbe453f5762c31"
+      "bytes": 82209,
+      "sha256": "c6962fa13d16cf3a159925cec13a27232269e3815360423476797bc6d4f6afce"
     }
   ],
   "files": [
@@ -91,13 +93,13 @@
     },
     {
       "path": ".github/diagnostics/native-inno-consumer-readback.py",
-      "bytes": 4679,
-      "sha256": "a3f1c48016073b0e4ab5c620963250ec6947a6aa1813ec5a8b05ccdbbe3a9e39"
+      "bytes": 4854,
+      "sha256": "7640ab9955bfceb73c053cbe6b8b7b691190d5e66e937080799bc79776437044"
     },
     {
       "path": ".github/diagnostics/native-inno-consumer-validation.py",
-      "bytes": 15254,
-      "sha256": "9f147f63028c4809c1825e3a80eda9ea9d4d581be401c4b4f13c12e38c692487"
+      "bytes": 15554,
+      "sha256": "aff6de2d7d721d5e175eaaf73d6215cd8fa8018cae06769cdc67781341006282"
     },
     {
       "path": ".github/diagnostics/native-inno-tool-qualification-base.py",
@@ -161,8 +163,8 @@
     },
     {
       "path": "scripts/read_inno_payload.py",
-      "bytes": 15741,
-      "sha256": "482b5c60ad728443cf0c3ff75e3dfac6f3809bc289dfb6340f5a1f738ace690e"
+      "bytes": 18248,
+      "sha256": "4da678ffcb0d584ca5c45dc1fd18b1f842e2bfbaad4661c6b9602bfa7e23ce58"
     },
     {
       "path": "scripts/release_226_feed.py",
@@ -171,8 +173,8 @@
     },
     {
       "path": "scripts/release_signing_preflight.py",
-      "bytes": 82008,
-      "sha256": "f352e4f4f63dda613600e2e42083a03267c42c5a258543ca26cbe453f5762c31"
+      "bytes": 82209,
+      "sha256": "c6962fa13d16cf3a159925cec13a27232269e3815360423476797bc6d4f6afce"
     }
   ],
   "tool_members": [

@@ -607,7 +607,13 @@ def verify_readback(policy: dict, receipt: dict, root: Path, unsigned_manifest: 
     _require(set(files) == set(unsigned_files), "Signed tree path coverage differs")
     _require(all(files[name] == unsigned_files[name] for name in files if name not in targets),
              "Non-target artifact changed during signing")
-    signatures = receipt["signatures"]
+    verify_signature_records(receipt["signatures"], files, targets)
+    return {"signed_bytes_match": True, "signature_receipt_consistent": True,
+            "receipt_authenticated": False, **_disabled()}
+
+
+def verify_signature_records(signatures: list, files: dict, targets: set) -> None:
+    """Shared native signature/TSA consistency; caller owns scope and authenticity."""
     _require(isinstance(signatures, list) and signatures, "Native signature readback required")
     seen = set()
     for record in signatures:
@@ -634,8 +640,6 @@ def verify_readback(policy: dict, receipt: dict, root: Path, unsigned_manifest: 
             "Verified RFC3161 SHA-256 timestamp required")
         datetime.fromisoformat(timestamp["utc"].replace("Z", "+00:00"))
     _require(seen == targets, "Approved signing target coverage differs")
-    return {"signed_bytes_match": True, "signature_receipt_consistent": True,
-            "receipt_authenticated": False, **_disabled()}
 
 
 def verify_publication(policy: dict, receipt: dict, root: Path, unsigned: dict,

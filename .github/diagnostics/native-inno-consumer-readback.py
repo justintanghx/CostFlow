@@ -10,9 +10,10 @@ sys.path.insert(0, str(ROOT))
 from scripts import read_inno_payload as inno  # noqa: E402
 from scripts import release_signing_preflight as signing  # noqa: E402
 
-ORIGIN = {"commit": "cf5017c9d0b76cfb2f8d550754a8b48b346c8e30",
-          "tree": "b6c3fffe89732113db1eac5d7ad4cc7d7f8a2bd4",
-          "reader_sha256": "528543441f59ef10c94cbdfd838a77692be91559748a3df2eda02d2d1325d0c0"}
+ORIGIN = {"commit": "f6c6ca48d3b56c0ddae87adc27d62d278a13490d",
+          "tree": "e189b04804aa9c763a10f2b99e51df153ca9ee13",
+          "reader_sha256": "755a801cee5554b099bfbbcb408a9ada4b0f87ebb0e979c1b6c673d140047649",
+          "shared_extraction_origin": "cf5017c9d0b76cfb2f8d550754a8b48b346c8e30"}
 INPUTS = ".github/diagnostics/inno-consumer-validation.inputs.json"
 
 
@@ -83,5 +84,6 @@ def readback(tool, lock, installer, expected, output, *, run, label, installer_p
             "extraction": extraction, "windows_backslash_listing_observed": windows_listing,
             "actual_reader_calls": 1, "command_roles": commands,
             "native_consumer_qualified": False, "signature_verified": False,
+            "standalone_cli_qualified": False, "production_lock_admission_qualified": False,
             "full_setup_qualified": False, "release_qualified": False,
             "promotion_allowed": False, "cleanup_verified_by_this_phase": False}
