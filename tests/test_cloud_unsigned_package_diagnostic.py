@@ -496,11 +496,11 @@ def test_supported_artifact_download_checks_identity_caps_and_strips_redirect_cr
         assert reply == {"bytes":len(raw),"sha256":sha(raw)} and len(calls)==2
 
 
-def test_registered_job_is_disabled_real_build_only_bounded_and_not_release_authority():
+def test_registered_job_is_owner_gated_real_build_only_bounded_and_not_release_authority():
     workflow = yaml.safe_load((product.ROOT/product.DIAGNOSTIC_WORKFLOW).read_text())
     assert workflow["permissions"] == {"contents":"read","actions":"read"}
     job = workflow["jobs"]["unsigned_package_retention"]
-    assert job["if"].startswith("false &&") and job["timeout-minutes"] == 40
+    assert job["if"].startswith("github.repository == 'justintanghx/CostFlow' &&") and job["timeout-minutes"] == 40
     assert job["runs-on"] == "windows-2025" and "core.autocrlf" in job["env"].values()
     text = json.dumps(workflow)
     assert "secrets." not in text and "cache@" not in text and "generic_producer" not in text

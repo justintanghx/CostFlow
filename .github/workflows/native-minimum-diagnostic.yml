@@ -46,7 +46,7 @@ concurrency:
 jobs:
   unsigned_package_retention:
     if: >-
-      false && github.repository == 'justintanghx/CostFlow' && github.event_name == 'workflow_dispatch' &&
+      github.repository == 'justintanghx/CostFlow' && github.event_name == 'workflow_dispatch' &&
       github.actor == 'justintanghx' && github.triggering_actor == 'justintanghx' &&
       github.run_attempt == 1 && github.ref == 'refs/heads/prep/unsigned-package-retention-20261010' &&
       github.workflow_sha == github.sha && inputs.reviewed_source_sha == github.sha &&

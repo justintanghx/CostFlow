@@ -1,5 +1,9 @@
 # 真实未签名 CostFlow 包留存准备 — 2026-10-10
 
+后续预 dispatch review 已接受 `03b805b4` token隔离。授权后继仅去掉job首个hard-false，
+同步门禁测试；下文hard-false描述记录原始准备状态，其余门禁和所有帽不变。
+未dispatch；旧预算证明不充当新鲜证据，实际执行前须重新完成≤15分钟预算复核。
+
 独立分支 `prep/unsigned-package-retention-20261010` 从
 `8d6968cd60c9752370a6844aa6b189f240eacece` / tree
 `c06f0dd18a9b17223300a7098f0cd9777f6e16cc` 准备。
