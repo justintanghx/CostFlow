@@ -128,7 +128,14 @@ def extract_known(tool: Path, lock: dict, installer: Path, manifest: dict, outpu
               and lock.get("ready") is True and lock.get("windows_qualified") is True
               and run is not None)), "INNO_PLATFORM_REJECTED")
     run = run_read if run is None else run
-    for path, pin in ((tool, lock["binary"]), (installer, manifest["installer"])):
+    return _extract_verified(tool, lock["binary"], lock["qualified_setup_data_versions"],
+                             installer, manifest, output, run=run)
+
+
+def _extract_verified(tool, tool_pin, versions, installer, manifest, output, *, run):
+    """The cf5017c9 extraction/readback body shared by both explicit intakes."""
+    windows = sys.platform == "win32"
+    for path, pin in ((tool, tool_pin), (installer, manifest["installer"])):
         signing._ordinary(path)
         require(type(pin["bytes"]) is int and 0 < pin["bytes"] <= MAX_BYTES
                 and signing._hex(pin["sha256"]), "INNO_INPUT_DESCRIPTOR_REJECTED")
@@ -137,7 +144,7 @@ def extract_known(tool: Path, lock: dict, installer: Path, manifest: dict, outpu
     require(installer.suffix.lower() == '.exe', "INNO_INSTALLER_TYPE_REJECTED")
     expected = known_inventory(manifest["files"])
     version = run(tool, ["--data-version", str(installer)]).strip()
-    require(version in lock["qualified_setup_data_versions"], "INNO_VERSION_REJECTED")
+    require(version in versions, "INNO_VERSION_REJECTED")
     listing = run(tool, ["--silent", "--list", "--list-sizes", "--no-extract-unknown",
                             "--collisions", "error", "--", str(installer)])
     listed_inventory(listing, expected)
@@ -148,16 +155,102 @@ def extract_known(tool: Path, lock: dict, installer: Path, manifest: dict, outpu
                     "--timestamps", timestamps, "--output-dir", str(destination), "--", str(installer)])
     files = extracted_inventory(destination)
     require(files == expected, "INNO_EXTRACTED_BYTES_DIFFER")
-    require(signing._sha256(tool) == lock["binary"]["sha256"]
+    require(signing._sha256(tool) == tool_pin["sha256"]
             and signing._sha256(installer) == manifest["installer"]["sha256"], "INNO_FINAL_INPUT_CHANGED")
     require(extracted_inventory(destination) == expected, "INNO_FINAL_OUTPUT_CHANGED")
     return {"schema": "costflow.inno_extract_readback.v1", "passed": True,
-            "tool_sha256": lock["binary"]["sha256"], "installer_sha256": manifest["installer"]["sha256"],
+            "tool_sha256": tool_pin["sha256"], "installer_sha256": manifest["installer"]["sha256"],
             "setup_data_version": version, "file_count": len(files),
             "unpacked_bytes": sum(row["bytes"] for row in files.values()),
             "inventory_sha256": hashlib.sha256(json.dumps(files, sort_keys=True).encode()).hexdigest(),
             "installer_executed": False, "extracted_files_executed": False,
             "trust_store_changed": False, "real_signing_qualified": False, "full_setup_qualified": False}
+
+
+DIAGNOSTIC_INTAKE = ".github/diagnostics/inno-consumer-validation.intake.json"
+DIAGNOSTIC_INSTALLER = {
+    "bytes": 6225328, "sha256": "a360db165cfb1d42d195b020700181e7eaf5db45c1249a24edb51c3c33e9d659"}
+DIAGNOSTIC_TOOL = {
+    "bytes": 2241051, "sha256": "666bbba852b5428e1d2dc502c48cc9df96cade556271dca349f3fcc6115985d3"}
+DIAGNOSTIC_VERSION = "6.4.0.1 (unicode)"
+
+
+def _diagnostic_inputs(tool, installer, manifest, output, intake_sha256, run):
+    """Explicit fixed-public diagnostic intake; never mutate or replace a tool lock."""
+    require(sys.platform == "win32" and callable(run)
+            and all(os.environ.get(k) == v for k, v in {
+                "GITHUB_ACTIONS": "true", "RUNNER_OS": "Windows",
+                "RUNNER_ENVIRONMENT": "github-hosted", "GITHUB_REPOSITORY": "justintanghx/CostFlow",
+                "GITHUB_ACTOR": "justintanghx", "GITHUB_TRIGGERING_ACTOR": "justintanghx",
+                "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_RUN_ATTEMPT": "1",
+                "GITHUB_REF": "refs/heads/prep/inno-consumer-validation-20261009",
+                "CF_CONFIRM_CONSUMER_CHECK": "true"}.items()), "INNO_DIAGNOSTIC_SCOPE_REJECTED")
+    require(signing._hex(os.environ.get("GITHUB_SHA", ""), 40)
+            and os.environ.get("GITHUB_SHA") == os.environ.get("CF_WORKFLOW_SHA"),
+            "INNO_DIAGNOSTIC_SOURCE_REJECTED")
+    for path, relative in ((Path(__file__), "scripts/read_inno_payload.py"),
+                           (Path(signing.__file__), "scripts/release_signing_preflight.py"),
+                           (Path(cloud_dev.__file__), "scripts/cloud_dev.py"),
+                           (Path(_safe_member.__code__.co_filename), "costflow/services/package_content.py")):
+        require(path.absolute() == ROOT / relative, "INNO_DIAGNOSTIC_MODULE_ROOT")
+        signing._ordinary(path)
+    intake = signing._json(ROOT / DIAGNOSTIC_INTAKE, intake_sha256)
+    require(intake["schema"] == "costflow.inno_consumer_diagnostic_intake.v1"
+            and intake["scope"] == "fixed-public-official-95"
+            and all(intake[key] is False for key in
+                    ("operational_ready", "signing_allowed", "installer_execution_allowed",
+                     "full_setup_qualified", "promotion_allowed")),
+            "INNO_DIAGNOSTIC_INTAKE_REJECTED")
+    # The original pending operational lock stays byte-bound and disabled.
+    lock_path = ROOT / "scripts/cloud_inno_extract_windows_lock.json"
+    require(signing._sha256(lock_path) == intake["operational_lock_sha256"],
+            "INNO_DIAGNOSTIC_OPERATIONAL_LOCK_DRIFT")
+    operational = json.loads(lock_path.read_text())
+    require(operational["ready"] is operational["windows_qualified"] is False
+            and operational["binary"] is None and operational["qualified_setup_data_versions"] == [],
+            "INNO_DIAGNOSTIC_OPERATIONAL_LOCK_DRIFT")
+    require(intake["installer"] == DIAGNOSTIC_INSTALLER and intake["tool"]["binary"] == DIAGNOSTIC_TOOL
+            and intake["version"] == DIAGNOSTIC_VERSION, "INNO_DIAGNOSTIC_APPROVED_PIN_DIFFER")
+    tools_root = Path(os.environ["GITHUB_WORKSPACE"]) / "fixed-tools"
+    tool_root = tools_root / ".github/diagnostics/inno-tool-candidate-20261009"
+    owned = Path(os.environ["RUNNER_TEMP"]) / "costflow-native-inno-consumer-check/owned"
+    require(tool.is_absolute() and tool == tool_root / "innoextract.exe"
+            and installer == owned / "official-innosetup-6.4.0.exe"
+            and output == owned / "extract-a"
+            and all(not p.is_symlink() and not p.is_junction()
+                    for path in (tool, installer, output) for p in (path, *path.parents)),
+            "INNO_DIAGNOSTIC_PATH_REJECTED")
+    require(installer.stat().st_size == DIAGNOSTIC_INSTALLER["bytes"]
+            and signing._sha256(installer) == DIAGNOSTIC_INSTALLER["sha256"],
+            "INNO_DIAGNOSTIC_APPROVED_INSTALLER_DIFFER")
+    require(extracted_inventory(tool_root) == known_inventory(intake["tool"]["members"]),
+            "INNO_DIAGNOSTIC_DISTRIBUTION_DIFFER")
+    readback_name = ("docs/signing-owner-approval/full-setup-import-20261009/"
+                     "tool-byte-locks-20261009/official-compiler-byte-readback.json")
+    readback = signing._json(ROOT / readback_name,
+                            "1c30fc964f44aa43e972b56d6606f56b3f2fb056cfb0d4bc7025aafdde118b14")
+    require(readback["installer"] == DIAGNOSTIC_INSTALLER and len(readback["payload_members"]) == 95
+            and manifest == {"schema": "costflow.inno_known_input.v1",
+                             "installer": DIAGNOSTIC_INSTALLER, "files": readback["payload_members"]},
+            "INNO_DIAGNOSTIC_MANIFEST_DIFFER")
+    return intake
+
+
+def extract_diagnostic_known(tool, installer, manifest, output, *, intake_sha256, run):
+    """Read the one approved public fixture through the same extraction body.
+
+    This is separate from the production lock API and has no CLI. Its host/ref,
+    source-root, fixed installer, complete tool distribution and on-disk pending
+    operational lock gates must pass before any command or output creation.
+    """
+    intake = _diagnostic_inputs(tool, installer, manifest, output, intake_sha256, run)
+    result = _extract_verified(tool, DIAGNOSTIC_TOOL, [DIAGNOSTIC_VERSION],
+                               installer, manifest, output, run=run)
+    # Recheck the complete intake/distribution/source/operational state at the terminal.
+    require(_diagnostic_inputs(tool, installer, manifest, output, intake_sha256, run) == intake,
+            "INNO_DIAGNOSTIC_FINAL_INTAKE_CHANGED")
+    return {**result, "diagnostic_scope": "fixed-public-official-95",
+            "operational_windows_qualified": False, "promotion_allowed": False}
 
 
 def main(argv=None):

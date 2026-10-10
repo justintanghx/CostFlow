@@ -1,0 +1,236 @@
+{
+  "schema": "costflow.native_inno_consumer_inputs.v1",
+  "ready": false,
+  "signing_allowed": false,
+  "outer_included": false,
+  "consumer_origin": {
+    "commit": "cf5017c9d0b76cfb2f8d550754a8b48b346c8e30",
+    "tree": "b6c3fffe89732113db1eac5d7ad4cc7d7f8a2bd4",
+    "note": "Actual reader includes source-visible diagnostic intake; origin is not an unchanged-file claim."
+  },
+  "tool_commit": "4f4aec62417c92d3ef4c4030d32f13b666b32e11",
+  "tool_tree": "068069d9b108af4f72c6c6431a7aa186f4adfd4f",
+  "modules": [
+    {
+      "module": "costflow",
+      "path": "costflow/__init__.py",
+      "bytes": 237,
+      "sha256": "93b7979db1cd3be54d4baa90b8329454cc40c85fd6da77c349cf73dea98331a7"
+    },
+    {
+      "module": "costflow.services",
+      "path": "costflow/services/__init__.py",
+      "bytes": 1,
+      "sha256": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b"
+    },
+    {
+      "module": "costflow.services.package_content",
+      "path": "costflow/services/package_content.py",
+      "bytes": 6311,
+      "sha256": "c0a3659ad7f5a9c1211dca860d54a747587bfedb0467b067b975390c4d53775a"
+    },
+    {
+      "module": "scripts.cloud_dev",
+      "path": "scripts/cloud_dev.py",
+      "bytes": 112633,
+      "sha256": "df340510b369018e12c53b3b8d13e8deb41924bcae7f19199e4f3e2347984a7f"
+    },
+    {
+      "module": "scripts.cloud_release_assets",
+      "path": "scripts/cloud_release_assets.py",
+      "bytes": 55103,
+      "sha256": "76f3f721dc049165fc776290c8736b06d3bc0a8e03f819df4ff774a384a94d4b"
+    },
+    {
+      "module": "scripts.cloud_velopack_fixture",
+      "path": "scripts/cloud_velopack_fixture.py",
+      "bytes": 64143,
+      "sha256": "7f21a3c8b9b5554bfc24eea0bc029d04ba7650c2a1123c19c75d797903475f38"
+    },
+    {
+      "module": "scripts.cloud_wrapper_checkpoint",
+      "path": "scripts/cloud_wrapper_checkpoint.py",
+      "bytes": 37951,
+      "sha256": "d1425beb04e54929cf59d0a8863ab509a46c600317d5bc10d0e8e10eb0c12823"
+    },
+    {
+      "module": "scripts.phase7s_pytest_lanes",
+      "path": "scripts/phase7s_pytest_lanes.py",
+      "bytes": 39881,
+      "sha256": "282022633c32805cf633bb7b3e6ccda6ba7027aa74919fbcfe9a9f2276253c3d"
+    },
+    {
+      "module": "scripts.read_inno_payload",
+      "path": "scripts/read_inno_payload.py",
+      "bytes": 15741,
+      "sha256": "482b5c60ad728443cf0c3ff75e3dfac6f3809bc289dfb6340f5a1f738ace690e"
+    },
+    {
+      "module": "scripts.release_226_feed",
+      "path": "scripts/release_226_feed.py",
+      "bytes": 12004,
+      "sha256": "8c1b8ee4d0d5bac7ad142ed400d721e7f2cbbc927b51ab1ba7886416e3bce0c1"
+    },
+    {
+      "module": "scripts.release_signing_preflight",
+      "path": "scripts/release_signing_preflight.py",
+      "bytes": 82008,
+      "sha256": "f352e4f4f63dda613600e2e42083a03267c42c5a258543ca26cbe453f5762c31"
+    }
+  ],
+  "files": [
+    {
+      "path": ".github/diagnostics/inno-consumer-validation.intake.json",
+      "bytes": 2682,
+      "sha256": "d2b60e40b48d0c0f7e38dfd781ad45799e1a53b3286599326a62d5d7f5780020"
+    },
+    {
+      "path": ".github/diagnostics/inno-tool-process.requirements.txt",
+      "bytes": 317,
+      "sha256": "d4997cea130e03820992a3684b983a1ca58753a93c6158b15c7ae57c8414ff60"
+    },
+    {
+      "path": ".github/diagnostics/native-inno-consumer-readback.py",
+      "bytes": 4679,
+      "sha256": "a3f1c48016073b0e4ab5c620963250ec6947a6aa1813ec5a8b05ccdbbe3a9e39"
+    },
+    {
+      "path": ".github/diagnostics/native-inno-consumer-validation.py",
+      "bytes": 15254,
+      "sha256": "9f147f63028c4809c1825e3a80eda9ea9d4d581be401c4b4f13c12e38c692487"
+    },
+    {
+      "path": ".github/diagnostics/native-inno-tool-qualification-base.py",
+      "bytes": 33977,
+      "sha256": "78062502368c85c6d0f24539da2fbeec2ac7a7e7d41a4a1939c36711c7ab3dbf"
+    },
+    {
+      "path": "costflow/__init__.py",
+      "bytes": 237,
+      "sha256": "93b7979db1cd3be54d4baa90b8329454cc40c85fd6da77c349cf73dea98331a7"
+    },
+    {
+      "path": "costflow/services/__init__.py",
+      "bytes": 1,
+      "sha256": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b"
+    },
+    {
+      "path": "costflow/services/package_content.py",
+      "bytes": 6311,
+      "sha256": "c0a3659ad7f5a9c1211dca860d54a747587bfedb0467b067b975390c4d53775a"
+    },
+    {
+      "path": "docs/signing-owner-approval/full-setup-import-20261009/tool-byte-locks-20261009/official-compiler-byte-readback.json",
+      "bytes": 30765,
+      "sha256": "1c30fc964f44aa43e972b56d6606f56b3f2fb056cfb0d4bc7025aafdde118b14"
+    },
+    {
+      "path": "scripts/cloud_dev.py",
+      "bytes": 112633,
+      "sha256": "df340510b369018e12c53b3b8d13e8deb41924bcae7f19199e4f3e2347984a7f"
+    },
+    {
+      "path": "scripts/cloud_inno_compiler_lock.json",
+      "bytes": 720,
+      "sha256": "1920ef28f98acf432b5d6d22d18dbc335674e105203d59e51d4ccc48193188ae"
+    },
+    {
+      "path": "scripts/cloud_inno_extract_windows_lock.json",
+      "bytes": 631,
+      "sha256": "949432e942b97473145714ae872df801d179ca847b9a4d6df2323a67c7ff0742"
+    },
+    {
+      "path": "scripts/cloud_release_assets.py",
+      "bytes": 55103,
+      "sha256": "76f3f721dc049165fc776290c8736b06d3bc0a8e03f819df4ff774a384a94d4b"
+    },
+    {
+      "path": "scripts/cloud_velopack_fixture.py",
+      "bytes": 64143,
+      "sha256": "7f21a3c8b9b5554bfc24eea0bc029d04ba7650c2a1123c19c75d797903475f38"
+    },
+    {
+      "path": "scripts/cloud_wrapper_checkpoint.py",
+      "bytes": 37951,
+      "sha256": "d1425beb04e54929cf59d0a8863ab509a46c600317d5bc10d0e8e10eb0c12823"
+    },
+    {
+      "path": "scripts/phase7s_pytest_lanes.py",
+      "bytes": 39881,
+      "sha256": "282022633c32805cf633bb7b3e6ccda6ba7027aa74919fbcfe9a9f2276253c3d"
+    },
+    {
+      "path": "scripts/read_inno_payload.py",
+      "bytes": 15741,
+      "sha256": "482b5c60ad728443cf0c3ff75e3dfac6f3809bc289dfb6340f5a1f738ace690e"
+    },
+    {
+      "path": "scripts/release_226_feed.py",
+      "bytes": 12004,
+      "sha256": "8c1b8ee4d0d5bac7ad142ed400d721e7f2cbbc927b51ab1ba7886416e3bce0c1"
+    },
+    {
+      "path": "scripts/release_signing_preflight.py",
+      "bytes": 82008,
+      "sha256": "f352e4f4f63dda613600e2e42083a03267c42c5a258543ca26cbe453f5762c31"
+    }
+  ],
+  "tool_members": [
+    {
+      "path": "README.txt",
+      "bytes": 434,
+      "sha256": "e7a3714a8253f65f2119c8d7e583963c98805fe4f3bc14b61cc054180017d265"
+    },
+    {
+      "path": "innoextract.exe",
+      "bytes": 2241051,
+      "sha256": "666bbba852b5428e1d2dc502c48cc9df96cade556271dca349f3fcc6115985d3"
+    },
+    {
+      "path": "licenses/Boost-LICENSE_1_0.txt",
+      "bytes": 1338,
+      "sha256": "c9bff75738922193e67fa726fa225535870d2aa1059f91452c411736284ad566"
+    },
+    {
+      "path": "licenses/GCC-runtime-copyright.txt",
+      "bytes": 75729,
+      "sha256": "a481f772f7a53335f13b32c6c54eb1c8577ce97704edd3757ab7ed4287a8e96a"
+    },
+    {
+      "path": "licenses/GPL-2.txt",
+      "bytes": 17984,
+      "sha256": "edaef632cbb643e4e7a221717a6c441a4c1a7c918e6e4d56debc3d8739b233f6"
+    },
+    {
+      "path": "licenses/GPL-3.txt",
+      "bytes": 35149,
+      "sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
+    },
+    {
+      "path": "licenses/MinGW-w64-copyright.txt",
+      "bytes": 37808,
+      "sha256": "af23297b7d17e8e31817a5d58088de6fdafe34705bb5a7d1d330f08711b31314"
+    },
+    {
+      "path": "licenses/bzip2-LICENSE.txt",
+      "bytes": 1896,
+      "sha256": "c6dbbf828498be844a89eaa3b84adbab3199e342eb5cb2ed2f0d4ba7ec0f38a3"
+    },
+    {
+      "path": "licenses/innoextract-LICENSE.txt",
+      "bytes": 886,
+      "sha256": "7cd6f3bf0c83f2c3ce8438aab20a4827a5de934fb87dd7966f6f3f2651685127"
+    },
+    {
+      "path": "licenses/liblzma-COPYING.txt",
+      "bytes": 3330,
+      "sha256": "72d7ef9c98be319fd34ce88b45203b36d5936f9c49e82bf3198ffee5e0c7d87e"
+    },
+    {
+      "path": "licenses/zlib-README.txt",
+      "bytes": 5313,
+      "sha256": "b9b5cb6c619ae9553f87336c8bb0760662d55db66b21b08a62b360a72e6a0abe"
+    }
+  ],
+  "readback_path": "docs/signing-owner-approval/full-setup-import-20261009/tool-byte-locks-20261009/official-compiler-byte-readback.json"
+}
