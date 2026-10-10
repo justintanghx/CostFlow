@@ -71,7 +71,7 @@ Its old hash/native receipts/source-map are historical evidence only and must
 not be claimed as qualification for this candidate. A new reviewed installation
 manifest/authority/profile must bind the final candidate before any activation.
 
-## Identity and registration closure
+## Installation dependency order
 
 Producer preparation commit `7e628f5a8d036beeee997f8f3596d487ddab11ec`, tree
 `fecfd6b37488d2ca11f9b782c9ab9e61fd7fb1d9`, still contains registered workflow
@@ -83,15 +83,57 @@ cannot be substituted for an installed V7 producer commit/tag. Current CI bytes
 at 4268ad54 independently match
 `b1a8ce43ebf6f1b482089e58fa2fbf39aefea49a66b33b9092a4af217e38bbf0`.
 
-Final producer registration/commit/tree/tag, next EXE Signing registration/tag,
-separate derived Signing stage registration/tag, current product/Python/lock
-and actual latest successful CI/producer/EXE artifacts remain pending. A
-profile containing its own final source commit/tree creates a self-reference:
-changing that tracked profile changes the commit it pins. The existing owner
-supports the required separation: freeze code/workflow identities first, then
-independently approve hash-bound external profiles. This tracked profile is a
-disabled template and must not be filled/activated in-place as the final
-source's own identity. No future tag or installation manifest was invented.
+The exact disabled patch was frozen in **CostFlow review commit**
+`a5d24cdc141f8c2bf0c8ecc03e649cc9c60e2456`, tree
+`8ed31add73093ff97e3272f46aa7be155d97d80b`. That is not a Signing installation
+commit. Its 16647-byte patch SHA256 remains
+`8c5dcf835aef93bcf5decf83c368f6536c97193c6f208262cfa685aaf8a70896`.
+The parent independently reports applying this exact patch to its original
+official V7 ZIP with zero fuzz, no offsets/rejects/failures, all ten changed
+hashes and all 33 unchanged hashes matching. This closes application proof for
+**4c39068 only**, not the parent's observed default-main `181cc07`. This consumer
+still makes no full-archive download/hash claim.
+
+**Installable review bytes:** the exact disabled patch against 4c39068, and the
+4268ad54 owner code with its 25 verified hashes. **Blocked:** an installed V7
+producer identity and any runnable Signing/derived/QA chain. The following
+order describes future separate review dependencies; no step is executed here.
+
+| Order | Concrete dependency | Known now | Required before the next dependency |
+|---|---|---|---|
+| 1 | Keep the reviewed owner and exact Signing base immutable. | Owner 4268ad54/tree fbf48495; V7 base 4c39068/tree d0fefbe9; a5d24cdc patch and ten resulting file hashes. | The authorized Signing maintainer must choose the exact target tree. Current-main 181cc07 needs its own byte reconciliation. |
+| 2 | Review final producer registration and policy, then freeze producer commit/tree `P` and workflow hash `H_P`. | 7e628f5a has V6 registration d3e98d75. The outside-workflow V7 proposal is 54cacb7b, with disabled policy and four false authorizations. | **54cacb7b uses an executable conditional job, not literal false.** It is not ready for installation under this task's disabled-job condition. A reviewed false-job variant changes `H_P`; a later active policy/registration changes the producer commit/tree again. No installed P/tag is supplied. |
+| 3 | Assemble final disabled EXE and derived Signing sources, then freeze Signing commit/tree `S` and both workflow hashes. | The EXE candidate accepts CI b1a8ce43 and H_P=54cacb7b but keeps `producer_policy.code_commit` blank. The derived workflow is 2053 bytes/SHA bc81b263 and checks out owner 4268ad54. | Bind the actual P/H_P in the next reviewed EXE policy and derived template; retain every false gate. If step 2 changes H_P, refresh both bindings and affected tests before freezing S. The two workflows may share one S; no extra repository or stage implementation is needed. S/tree and installed workflow identities remain unresolved. |
+| 4 | Independently review fixed refs and installation records for the frozen sources. | Producer V7 and Signing V8 names are proposals only; no new refs were created/read as installed. | Authorized maintainer readback must prove each fixed ref points to the already frozen P or S and that registered workflow bytes match. Ref names alone prove nothing. Do not use preparation commits or historical source-map/native receipts as installation identities. |
+| 5 | Bind final identities in separately approved external profiles, after source freeze. | Producer authority consumes an external implementation commit/tree plus canonical policy/workflow hashes. The owner requires `$RUNNER_TEMP/costflow-derived-approval/profile.json` outside its source tree. | External derived profile binds P, EXE root and derived workflow identities at S, owner 4268ad54, and the accepted product/source/lock/tool/custody descriptors. Existing read/custody integration and materialization remain pending. All tracked templates stay false and incomplete. No Variables/credentials are read or changed here. |
+| 6 | Obtain real ordered runtime evidence, then use the main author's QA workflow and separate QA approval. | Six-job CI definition is known; no actual CI/build/EXE/completed-package/QA acceptance is supplied by this task. | Accepted product identity and latest same-source attempt1/all-six-job CI precede producer artifacts; original producer precedes EXE; original EXE precedes derived package. QA trust approval binds that actual package/profile plus its independent QA workflow/ref/run/account SID. QA-v10 installation belongs to the main author. Native rehearsal and activation remain blocked. |
+
+There is no source-commit cycle in this order. Producer's 15 code pins exclude
+its policy and workflow; its external authority supplies the final P/tree and
+the **canonical** policy hash after source freeze. The producer checks out
+`github.workflow_sha`, rather than a literal of its own future commit. Its
+current false policy is 2868 bytes/raw SHA256
+`1e68601e71a412900ed0e5cf3d173dd8e1fb592bdc7e9dbc1f19275cfdd4f16c`;
+the canonical JSON is 2867 bytes/SHA256
+`9afd08495793d2c47d7704ad0049abeecf1ab79fd9fceb83b13f945617e2cbc8`.
+These are disabled preparation identities, not active authority values.
+
+The EXE policy's producer commit belongs to the already frozen P, not its own
+Signing source. The derived workflow pins the already frozen owner 4268ad54;
+the owner's 25 code pins exclude its active external profile. Its tracked
+disabled profile therefore remains a template with blank root/stage identities.
+Filling S/tree into a profile tracked inside S would create the self-reference
+that the existing external-profile mechanism avoids. Fixed tags point to
+already frozen commits externally. Actual CI/run/package IDs and independent
+QA approval are later runtime evidence, not values that require a source tree
+to contain its own future commit. Historical v1 `FROZEN_INSTALLATION.json` and
+old handoff bindings are not V7 identities.
+
+Any later change to a registered job, enabled policy, ref literal or pinned code
+creates a new source identity. Review and rebind **producer first, then EXE and
+derived Signing sources, then external profiles and QA evidence**; never reuse
+a disabled source hash as proof of the subsequently enabled bytes. This task
+does not create those active sources, fixed refs, profiles or approvals.
 
 Existing credentials and signer target scope remain unchanged. Three-role
 custody/temporary Root approval, public tool/compiler/extractor qualification,

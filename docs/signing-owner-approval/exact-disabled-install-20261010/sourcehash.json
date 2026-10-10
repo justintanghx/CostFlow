@@ -324,7 +324,7 @@
     }
   ],
   "pending": [
-    "producer V7 default-branch registration and installed fixed commit/tree/tag; preparation 7e628f5a does not supply registered 54cacb7b workflow bytes",
+    "producer V7 registration and installed fixed commit/tree/tag: 7e628f5a retains V6 registration; prepared 54cacb7b has a conditional executable job, not literal false; any false-job variant or later enabling policy creates new reviewed workflow/source identities and downstream bindings",
     "reviewed disabled next EXE Signing commit/tree/fixed tag/default-branch registration and new authority/installation hashes; historical source-map is unchanged evidence only",
     "separate derived Signing stage commit/tree/fixed tag/registered workflow bytes, cross-repository existing read binding, external profile materialization and independent activation approval",
     "actual product source/version/Python/lock and latest same-source attempt1 successful six-job CI, producer/original EXE artifacts and receipts",
@@ -332,9 +332,173 @@
     "actual public tool absolute paths, compiler/extractor qualification and authenticated completed package",
     "main-author QA-v10 integration and separate QA trust approval; no QA workflow added here"
   ],
-  "registration_order": "freeze producer implementation and Signing registration bytes first; hash-bound external activation profiles bind frozen commits/trees afterward, never the source tree containing their own final identity",
+  "registration_order": "review/freeze final producer registration and policy P/H_P first; bind P/H_P in disabled EXE and derived sources and freeze Signing S; separately review fixed-ref/install readback; approve hash-bound external profiles after those source identities, followed by actual ordered runtime/independent QA evidence",
   "native_private_helper_unchanged": true,
   "original_v7_source_unchanged": true,
   "qa_workflow_added": false,
-  "actions_dispatched": false
+  "actions_dispatched": false,
+  "dependency_reconciliation": {
+    "status": "offline_only_no_installation_or_activation",
+    "review_checkpoint": {
+      "repository": "justintanghx/CostFlow",
+      "commit": "a5d24cdc141f8c2bf0c8ecc03e649cc9c60e2456",
+      "tree": "8ed31add73093ff97e3272f46aa7be155d97d80b",
+      "is_signing_installed_identity": false
+    },
+    "parent_independent_application_report": {
+      "provenance": "parent task-message report on 2026-10-10; consumer did not download/hash the full original archive",
+      "base_commit": "4c39068ff2e5691da20cebba5f959406b87b088d",
+      "archive_sha256": "764c350e47f16809a511936191662279eb4d90d9ec8febd7c61c5a9055611f41",
+      "patch_sha256": "8c5dcf835aef93bcf5decf83c368f6536c97193c6f208262cfa685aaf8a70896",
+      "fuzz": 0,
+      "offsets": 0,
+      "rejects": 0,
+      "failures": 0,
+      "changed_hashes_matched": 10,
+      "unchanged_hashes_matched": 33,
+      "covers_observed_default_main_181cc07": false
+    },
+    "producer_preparation_audit": {
+      "policy_path": "scripts/generic_producer/policy.json",
+      "policy_enabled": false,
+      "all_four_authorizations_false": true,
+      "policy_raw": {
+        "bytes": 2868,
+        "sha256": "1e68601e71a412900ed0e5cf3d173dd8e1fb592bdc7e9dbc1f19275cfdd4f16c"
+      },
+      "policy_canonical": {
+        "bytes": 2867,
+        "sha256": "9afd08495793d2c47d7704ad0049abeecf1ab79fd9fceb83b13f945617e2cbc8"
+      },
+      "producer_py_sha256": "f2538a0188e099d2637e806231e101269eb93b0499c3e8de87ffc2c04a10916f",
+      "code_pin_count": 15,
+      "code_pins_include_own_policy": false,
+      "code_pins_include_workflow": false,
+      "registered_workflow_version": "v6",
+      "prepared_v7_registration_installed": false,
+      "prepared_v7_job_literal_false": false,
+      "prepared_v7_installation_under_false_job_requirement": "blocked",
+      "final_registration_sha256": null,
+      "final_installed_commit": null,
+      "final_installed_tree": null,
+      "final_installed_ref": null
+    },
+    "known_candidate_identities": {
+      "fixed_signing_policy": {
+        "bytes": 2220,
+        "sha256": "50a8831a9cd7f67f8fc390109b30b51b81034d93aa2c7bedd7610610d44da5b1",
+        "producer_code_commit": ""
+      },
+      "derived_workflow": {
+        "bytes": 2053,
+        "sha256": "bc81b263a1a66ad5b70622ded5370751686fabfd42ae44cdf62c17032fd2fc1d",
+        "job_literal_false": true,
+        "owner_checkout_commit": "4268ad541802060756a2989e4da46fb5d2c16357"
+      },
+      "derived_disabled_profile": {
+        "bytes": 6821,
+        "sha256": "e7ea0762b7baea776d6ca52ad16899987831ed91232d3655531b83ba3a8c7bdc",
+        "all_eight_authority_flags_false": true
+      },
+      "owner_code_pin_count": 25,
+      "owner_code_pins_include_active_profile": false
+    },
+    "ordered_dependencies": [
+      {
+        "order": 1,
+        "step": "retain exact owner/base/review bytes",
+        "known": [
+          "4268ad54 owner/tree/25 code hashes",
+          "4c39068 exact 41-file base",
+          "a5d24cdc exact disabled patch"
+        ],
+        "pending": [
+          "authorized maintainer exact-byte reconciliation if target is observed default main 181cc07"
+        ]
+      },
+      {
+        "order": 2,
+        "step": "review final producer registration/policy; freeze P/tree/H_P",
+        "known": [
+          "7e628f5a disabled policy/code",
+          "d3e98d75 actual V6 registration",
+          "54cacb7b uninstalled conditional V7 proposal"
+        ],
+        "pending": [
+          "reviewed false-job registration if disabled installation is requested",
+          "final producer commit/tree/workflow hash/fixed ref"
+        ],
+        "if_source_bytes_change": "new P/tree/H_P; never substitute 7e628f5a or an old FROZEN_INSTALLATION v1 identity"
+      },
+      {
+        "order": 3,
+        "step": "bind P/H_P in EXE and derived templates; freeze Signing S/tree/workflow hashes",
+        "known": [
+          "current candidate EXE-only; all execution flags false",
+          "derived job false; exact 4268ad54 checkout",
+          "CI b1a8ce43"
+        ],
+        "pending": [
+          "EXE producer_policy.code_commit",
+          "final producer workflow hash in both bindings",
+          "actual Signing target commit/tree and installed workflow hashes"
+        ],
+        "may_share_one_signing_commit": true,
+        "if_source_bytes_change": "refresh affected sourcehash/contract evidence before freezing S"
+      },
+      {
+        "order": 4,
+        "step": "separate reviewed fixed-ref and installation readback",
+        "known": [
+          "proposed ref names only"
+        ],
+        "pending": [
+          "prove immutable refs point to frozen P or S and registration bytes match"
+        ],
+        "performed_here": false
+      },
+      {
+        "order": 5,
+        "step": "external authority/profiles bind already frozen identities",
+        "known": [
+          "producer external authority binds implementation and canonical policy/workflow hashes",
+          "owner external RUNNER_TEMP profile mechanism"
+        ],
+        "pending": [
+          "accepted product/source/version/Python/lock",
+          "P and EXE/derived fixed bindings",
+          "qualified tool/custody descriptors",
+          "existing cross-repository read/custody integration and external profile materialization"
+        ],
+        "tracked_templates_remain_disabled_and_incomplete": true
+      },
+      {
+        "order": 6,
+        "step": "real ordered source/CI/producer/EXE/completed-package evidence; independent main-author QA workflow and approval",
+        "known": [
+          "six-job CI definition",
+          "owner QA trust template remains disabled"
+        ],
+        "pending": [
+          "actual latest same-source attempt1 six-job success",
+          "original producer and EXE artifacts/receipts",
+          "completed package/native role/Root cleanup qualification",
+          "independent QA source/ref/run/account SID and separate trust approval"
+        ],
+        "qa_workflow_added": false
+      }
+    ],
+    "self_reference_audit": {
+      "producer_commit_tree": "external authority; workflow checkout uses github.workflow_sha, not its own future literal",
+      "producer_policy_hash": "canonical external authority hash; no own policy/workflow entry in 15 code pins",
+      "exe_producer_commit": "belongs to previously frozen P, never the Signing commit containing this policy",
+      "derived_owner_commit": "already frozen 4268ad54; 25 code pins exclude active external owner profile",
+      "signing_root_stage_commit_tree": "external RUNNER_TEMP profile after S freeze; leave tracked template blanks",
+      "fixed_refs": "external pointers to already frozen commits, not invented installed identities",
+      "qa_approval": "external original-package/profile and independent QA workflow/ref/run/account-SID binding; runtime evidence after package exists",
+      "review_metadata": "records existing a5d24cdc checkpoint, never the future commit that contains this reconciliation",
+      "source_commit_cycle_found": false
+    },
+    "activation_boundary": "Any registered-job, enabled-policy, ref-literal or pinned-code change creates a new source identity. Review/rebind producer -> EXE/derived Signing -> external profiles -> runtime/independent QA evidence. No such enabling source, tag, credentials, permission, dispatch or qualification is supplied here."
+  }
 }
