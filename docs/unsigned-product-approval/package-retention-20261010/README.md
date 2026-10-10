@@ -28,6 +28,8 @@ full.nupkg、Portable.zip、Setup.exe及feed原精确读回全部保留。
 build/vpk子进程只有明确白名单环境，不接收GitHub读token或签名Secret；只读token仅用于
 诊断run-history和真实artifact API。所有release/signed/real_signing/product acceptance/
 Full Setup/signing intake/installer/trust/key/production flags始终false。
+诊断authority显式把同一白名单环境传入source检查，覆盖commit/tree/clean及material-byte
+全部Git子进程；API reader的token不会通过Git preflight的默认环境继承外溢。
 
 新transport明确留存 **真实 `CostFlow-win-Setup.exe` bytes**、source.zip、原限定metadata
 和artifact-manifest.json。Setup已经内嵌完整nupkg，因此不再复制payload、full.nupkg和

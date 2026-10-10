@@ -266,10 +266,10 @@ def git_preflight(repository: Path, *args: str, phase: str, env: dict | None = N
     return result
 
 
-def check_material_bytes() -> int:
+def check_material_bytes(*, env: dict | None = None) -> int:
     """Compare only versioned fixed materials to HEAD, without text conversion."""
     entries = git_preflight(ROOT, "ls-tree", "-z", "HEAD", "--", *SOURCE_BYTE_MATERIALS,
-                            phase="source.material-blobs").split("\0")
+                            phase="source.material-blobs", env=env).split("\0")
     expected = {}
     for entry in filter(None, entries):
         metadata, name = entry.split("\t", 1)
@@ -285,13 +285,13 @@ def check_material_bytes() -> int:
     if expected:
         # --no-filters binds the bytes actually used by the runner, not Git's clean view.
         actual = git_preflight(ROOT, "hash-object", "--no-filters", "--", *expected,
-                               phase="source.material-worktree").splitlines()
+                               phase="source.material-worktree", env=env).splitlines()
         if actual != list(expected.values()):
             raise SourceBindingError("Protected working-tree bytes differ from source blobs", "SOURCE_WORKTREE_BYTES_DIFFER")
     return len(expected)
 
 
-def check_source(commit: str, tree: str, attempt: str = "1") -> dict:
+def check_source(commit: str, tree: str, attempt: str = "1", *, env: dict | None = None) -> dict:
     """Bind an unsigned experiment to immutable, clean source before setup/build."""
     if any(not isinstance(value, str) or re.fullmatch(r"[0-9a-f]{40}", value) is None
            for value in (commit, tree)):
@@ -299,14 +299,14 @@ def check_source(commit: str, tree: str, attempt: str = "1") -> dict:
     if attempt != "1":
         raise SourceBindingError("Unsigned experiment permits attempt 1 only", "SOURCE_ATTEMPT_REJECTED")
     actual = {
-        "commit": git_preflight(ROOT, "rev-parse", "HEAD", phase="source.commit").strip(),
-        "tree": git_preflight(ROOT, "rev-parse", "HEAD^{tree}", phase="source.tree").strip(),
+        "commit": git_preflight(ROOT, "rev-parse", "HEAD", phase="source.commit", env=env).strip(),
+        "tree": git_preflight(ROOT, "rev-parse", "HEAD^{tree}", phase="source.tree", env=env).strip(),
     }
     if actual != {"commit": commit, "tree": tree}:
         raise SourceBindingError("Unsigned source commit/tree mismatch", "SOURCE_COMMIT_TREE_DIFFER")
-    if git_preflight(ROOT, "status", "--porcelain", "--untracked-files=all", phase="source.clean"):
+    if git_preflight(ROOT, "status", "--porcelain", "--untracked-files=all", phase="source.clean", env=env):
         raise SourceBindingError("Unsigned source requires a clean checkout", "SOURCE_DIRTY_REJECTED")
-    check_material_bytes()
+    check_material_bytes(env=env)
     return {**actual, "run_attempt": 1, "clean": True, "release_qualified": False}
 
 

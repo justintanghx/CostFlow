@@ -510,7 +510,8 @@ def diagnostic_authority(context, *, now=None):
             and LIMITS["upload_reserved_bytes"] <= int(context["CF_INCLUDED_ARTIFACT_BYTES"]) <= 2**60,
             "STORAGE_ALLOWANCE")
     cloud_dev.check_python()
-    cloud_dev.check_source(context["CF_SOURCE_SHA"], context["CF_SOURCE_TREE"], "1")
+    cloud_dev.check_source(context["CF_SOURCE_SHA"], context["CF_SOURCE_TREE"], "1",
+                           env=diagnostic_environment(context))
     cloud_dev.check_locks()
     return {"commit": context["CF_SOURCE_SHA"], "tree": context["CF_SOURCE_TREE"]}
 

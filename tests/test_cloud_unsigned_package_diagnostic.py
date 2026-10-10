@@ -5,6 +5,7 @@ import io
 import json
 import os
 import signal
+import subprocess
 import sys
 import threading
 import time
@@ -16,6 +17,8 @@ import yaml
 from test_cloud_velopack_fixture import packaged_fixture as packaged_fixture
 
 from scripts import cloud_unsigned_product as product
+
+SOURCE_CHECK = product.cloud_dev.check_source
 
 
 def sha(raw):
@@ -133,7 +136,7 @@ def test_actual_outer_zip_crc_digest_source_and_inner_byte_readback(retained, tm
 def context(monkeypatch):
     monkeypatch.setattr(product.sys, "platform", "win32")
     monkeypatch.setattr(product.cloud_dev, "check_python", lambda: None)
-    monkeypatch.setattr(product.cloud_dev, "check_source", lambda *args: None)
+    monkeypatch.setattr(product.cloud_dev, "check_source", lambda *args, **kwargs: None)
     monkeypatch.setattr(product.cloud_dev, "check_locks", lambda: None)
     return {"GITHUB_ACTIONS": "true", "GITHUB_REPOSITORY": product.signing.REPOSITORY,
         "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": product.DIAGNOSTIC_REF,
@@ -203,6 +206,92 @@ def test_build_children_never_receive_read_token_or_arbitrary_credentials():
     assert "GITHUB_TOKEN" not in product.diagnostic_environment(original)
     assert "PRIVATE_SIGNING_KEY" not in product.diagnostic_environment(original, artifact_reader=True)
     assert product.diagnostic_environment(original, artifact_reader=True)["GITHUB_TOKEN"] == "SYNTHETIC_TOKEN"
+
+
+@pytest.mark.parametrize("path", ["setup_failure", "final_source_failure", "artifact_failure"])
+def test_source_git_children_never_inherit_api_token_on_diagnostic_failures(context, tmp_path, monkeypatch, capsys, path):
+    # Real local Git and portable child execution; build/pack/API stay synthetic.
+    root = tmp_path / "source"
+    root.mkdir()
+    child_env = product.diagnostic_environment(os.environ)
+    def git(*args):
+        return subprocess.check_output(["git", "-C", str(root), *args], env=child_env,
+            stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5, text=True).strip()
+    git("init", "-q")
+    material = root / product.cloud_dev.SOURCE_BYTE_MATERIALS[0]
+    material.parent.mkdir(parents=True)
+    material.write_text("3.13.7\n")
+    git("add", material.relative_to(root).as_posix())
+    git("-c", "user.name=Synthetic", "-c", "user.email=synthetic@example.invalid", "commit", "-qm", "Synthetic token boundary")
+    context.update(CF_SOURCE_SHA=git("rev-parse", "HEAD"), CF_SOURCE_TREE=git("rev-parse", "HEAD^{tree}"),
+        CF_BUDGET_REVIEWED_AT=datetime.datetime.now(datetime.UTC).isoformat(),
+        GITHUB_TOKEN="DUMMY_API_TOKEN_BOUNDARY_SENTINEL", PRIVATE_SIGNING_KEY="DUMMY_OTHER_CREDENTIAL_SENTINEL")
+    context["GITHUB_SHA"] = context["CF_WORKFLOW_SHA"] = context["CF_SOURCE_SHA"]
+    for name, value in context.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setattr(product.cloud_dev, "ROOT", root)
+    monkeypatch.setattr(product.cloud_dev, "check_source", SOURCE_CHECK)
+    original_run = subprocess.run
+    git_children = []
+    def child_run(args, **kwargs):
+        env = kwargs["env"]
+        assert "GITHUB_TOKEN" not in env and "PRIVATE_SIGNING_KEY" not in env
+        assert not {context["GITHUB_TOKEN"], context["PRIVATE_SIGNING_KEY"]} & set(env.values())
+        if args[0] == "git":
+            git_children.append(args)
+        return original_run(args, **kwargs)
+    monkeypatch.setattr(product.subprocess, "run", child_run)
+    def history(api_context):
+        assert api_context["GITHUB_TOKEN"] == context["GITHUB_TOKEN"]
+    monkeypatch.setattr(product, "diagnostic_run_once", history)
+    monkeypatch.setattr(product.shutil, "which", lambda name: "SYNTHETIC_DOTNET_NEVER_EXECUTED")
+    base = time.monotonic()
+    monkeypatch.setattr(product, "diagnostic_deadline", lambda env, key="CF_OPERATION_DEADLINE": base+(5 if key=="CF_OPERATION_DEADLINE" else 10))
+    def missing(destination, artifact_id, expected_sha, api_context, deadline):
+        history(api_context)
+        error = product.ProductError("UNSIGNED_PRODUCT_DIAGNOSTIC_ARTIFACT_REDIRECT_STATUS")
+        error.http_status = 404
+        raise error
+    monkeypatch.setattr(product, "download_diagnostic_artifact", missing)
+    def stage(label, args, output, env, deadline, report, **kwargs):
+        report.setdefault("commands", []).append({"stage":label, "tree_cleanup_complete":True})
+        if label == "artifact-readback":
+            assert env["GITHUB_TOKEN"] == context["GITHUB_TOKEN"]
+            assert "PRIVATE_SIGNING_KEY" not in env
+            product.diagnostic_artifact_worker(output, 12, "a"*64)
+            pytest.fail("Synthetic artifact must fail")
+        subprocess.run([sys.executable, "-I", "-B", "-c",
+            "import os; assert 'GITHUB_TOKEN' not in os.environ; assert 'PRIVATE_SIGNING_KEY' not in os.environ"],
+            env=env, check=True, timeout=3)
+        if label == "host-runtimes":
+            (output / "host-runtimes.txt").write_text("Microsoft.NETCore.App 8.0.22 [synthetic]\n")
+        elif label == "setup" and path == "setup_failure":
+            raise product.ProductError("UNSIGNED_PRODUCT_DIAGNOSTIC_COMMAND_EXIT")
+        elif label == "package":
+            (output / "work/package/public").mkdir(parents=True)
+            (output / "work/package/public/unsigned-package.zip").write_bytes(b"Synthetic stage data; no product bytes")
+        elif label == "local-readback":
+            product._write_diagnostic_json(output / "work/package/local-readback.json", {"passed":True})
+            material.write_text("synthetic source drift\n")
+    monkeypatch.setattr(product, "diagnostic_command", stage)
+    output = tmp_path / "diagnostic"
+    if path == "artifact_failure":
+        output.mkdir()
+        assert product.diagnostic_artifact(output, 12, "a"*64) == 1
+        report = json.loads((output / "artifact-readback.json").read_text())
+        assert report["readback"]["http_status"] == 404 and report["readback"]["cleanup"]["complete"]
+    else:
+        assert product.diagnostic_run(output) == 1
+        report = json.loads((output / "public/summary.json").read_text())
+        assert report["cleanup"]["complete"] and (output / "failure.zip").is_file()
+        if path == "final_source_failure":
+            assert "cleanup_failure_code" in report and report["checks_passed"]
+    assert report["passed"] is False and len(git_children) >= 8
+    assert any("hash-object" in args for args in git_children)  # Material-byte Git is also sanitized.
+    captured = capsys.readouterr()
+    visible = json.dumps(report) + captured.out + captured.err
+    assert context["GITHUB_TOKEN"] not in visible and context["PRIVATE_SIGNING_KEY"] not in visible
+    assert os.environ["GITHUB_TOKEN"] == context["GITHUB_TOKEN"]  # API authority was not cleared globally.
 
 
 @pytest.mark.parametrize("behavior", ["normal", "hang", "overflow", "cancel", "cleanup_failure"])
