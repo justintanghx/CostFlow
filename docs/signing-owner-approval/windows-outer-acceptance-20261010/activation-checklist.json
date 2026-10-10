@@ -195,6 +195,19 @@
       "native crypt32 context ownership/delete/readback",
       "owner normal-UAC/warnings handoff and recovery observation"
     ],
+    "parallel_live_owner_preparation": {
+      "base": "4a0de91c9a716a8fbb27c0698cf9794deed32545",
+      "branch": "prep/wrapper-live-owner-20261010",
+      "cloud_windows_acceptance_touched": false,
+      "commit": "5704a60cfd72b464b52ce6638eb4e640a6208bc7",
+      "merged_here": false,
+      "status": "implementation delivered; independent review in progress",
+      "tree": "1cc84ff0d79021ff67efeceaafe717c30dab02aa"
+    },
+    "pending_integration": [
+      "independent review of parallel live-owner preparation",
+      "reviewed combined current-source entry chooses the outer continuation; no merge or activation here"
+    ],
     "proposed_outer_controller_branch": "prep/windows-outer-acceptance-20261010",
     "repository": "justintanghx/CostFlow-Signing",
     "resource_limits": {
@@ -203,9 +216,7 @@
       "retention_days": 1,
       "work_seconds": 1170
     },
-    "unimplemented_code": [
-      "production live-owner post-pack selector (other author owns)"
-    ]
+    "unimplemented_code": []
   },
   "retained_diagnostic_package_signing_intake_eligible": false,
   "reviewed_preparation": {

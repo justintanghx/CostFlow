@@ -7,6 +7,15 @@ or GitHub Actions run. The live-owner post-pack selector belongs to a separate
 task and is not fabricated here. Every actual execution/authority switch in
 `scripts/cloud_windows_outer_approval.disabled.json` remains false.
 
+The separate live-owner preparation is now delivered as
+`5704a60cfd72b464b52ce6638eb4e640a6208bc7`, tree
+`1cc84ff0d79021ff67efeceaafe717c30dab02aa`, branch
+`prep/wrapper-live-owner-20261010`, also based on the accepted 4a0de91c source.
+Its independent review is in progress. It has not been merged here. The callable
+outer continuation and disabled lifecycle are implemented; selecting it from
+the reviewed combined production entry remains an integration step after that
+review. None of these code-preparation statements is Windows qualification.
+
 ## Implemented path
 
 `cloud_windows_outer_acceptance.run_outer_functional` is an in-process
