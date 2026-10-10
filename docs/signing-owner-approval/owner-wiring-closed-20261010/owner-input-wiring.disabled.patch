@@ -1,0 +1,542 @@
+diff --git a/.github/workflows/cloud-derived-package-owner.disabled.yml b/.github/workflows/cloud-derived-package-owner.disabled.yml
+--- a/.github/workflows/cloud-derived-package-owner.disabled.yml
++++ b/.github/workflows/cloud-derived-package-owner.disabled.yml
+@@ -13,6 +13,20 @@
+         required: true
+         type: string
+       profile_sha256:
++        required: true
++        type: string
++      profile_base64:
++        description: Original external owner/QA profile bytes; never rewritten
++        required: true
++        type: string
++      approved_workflow_sha:
++        description: Must equal reviewed profile stage commit and actual workflow SHA
++        required: true
++        type: string
++      resource_admission_json:
++        required: true
++        type: string
++      resource_admission_sha256:
+         required: true
+         type: string
+ permissions:
+@@ -23,28 +37,163 @@
+     if: ${{ false }}
+     runs-on: windows-2025
+     timeout-minutes: 22
++    env:
++      # Unconfigured frozen materials are deliberate rejection gates, not dispatch inputs.
++      FROZEN_RESOURCE_POLICY_JSON: ''
++      FROZEN_RESOURCE_POLICY_SHA256: ''
++      FROZEN_PUBLIC_TOOL_RUN_ID: ''
++      FROZEN_PUBLIC_TOOL_ARTIFACT_NAME: ''
++      FROZEN_PUBLIC_TOOL_BUNDLE_SHA256: ''
++      FROZEN_PUBLIC_TOOL_BUNDLE_BYTES: ''
++      FROZEN_PUBLIC_TOOL_ROOT: ''
++      OWNER_CUSTODY_WIRING_ENABLED: 'false'
++      SOURCE_READ_SECRET_NAME: COSTFLOW_FIXED_SOURCE_READ_TOKEN
++      APPROVED_WORKFLOW_SHA: ${{ inputs.approved_workflow_sha }}
++      PROFILE_SHA256: ${{ inputs.profile_sha256 }}
++      PYTHONDONTWRITEBYTECODE: '1'
+     steps:
+-      - name: Reviewed immutable owner source; cross-repository read binding remains pending
++      - name: Existing resource admission before downloads or setup
++        id: admission
++        shell: pwsh
++        env:
++          RESOURCE_ADMISSION_JSON: ${{ inputs.resource_admission_json }}
++          RESOURCE_ADMISSION_SHA256: ${{ inputs.resource_admission_sha256 }}
++        run: |
++          $ErrorActionPreference = 'Stop'
++          $started = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ss.ffffffZ')
++          "BATCH_STARTED_UTC=$started" >> $env:GITHUB_ENV
++          if (-not $env:FROZEN_RESOURCE_POLICY_JSON -or $env:FROZEN_RESOURCE_POLICY_SHA256 -cnotmatch '^[0-9a-f]{64}$') {
++            throw 'OWNER_RESOURCE_POLICY_UNCONFIGURED'
++          }
++          $policyBytes = [Text.Encoding]::UTF8.GetBytes($env:FROZEN_RESOURCE_POLICY_JSON)
++          if ([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($policyBytes)).ToLowerInvariant() -cne $env:FROZEN_RESOURCE_POLICY_SHA256) {
++            throw 'OWNER_RESOURCE_POLICY_HASH'
++          }
++          $frozen = $env:FROZEN_RESOURCE_POLICY_JSON | ConvertFrom-Json
++          if ($frozen.fixed_fields.job_timeout_minutes -ne 22) { throw 'OWNER_RESOURCE_POLICY_TIMEOUT' }
++          $cache = [IO.Path]::GetFullPath($env:RUNNER_TOOL_CACHE)
++          $python = Get-ChildItem -LiteralPath (Join-Path $cache 'Python') -Filter python.exe -Recurse -File |
++            Where-Object { $_.FullName.StartsWith($cache + [IO.Path]::DirectorySeparatorChar) } |
++            Sort-Object FullName | Select-Object -Last 1
++          if (-not $python) { throw 'OWNER_ADMISSION_PYTHON_UNAVAILABLE' }
++          $cursor = $python
++          while ($cursor) {
++            if (($cursor.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'OWNER_ADMISSION_TOOL_LINK' }
++            if ($cursor -is [IO.FileInfo]) { $cursor = $cursor.Directory } else { $cursor = $cursor.Parent }
++          }
++          $engine = [Convert]::FromBase64String('IiIiQ3JlZGVudGlhbC1mcmVlIGFkbWlzc2lvbiBlbmdpbmUgZW1iZWRkZWQgYnl0ZS1mb3ItYnl0ZSBpbiB0aGUgcnVubmVyIGdhdGUuIiIiCmltcG9ydCBkYXRldGltZSBhcyBkdAppbXBvcnQgaGFzaGxpYgppbXBvcnQganNvbgppbXBvcnQgbWF0aAppbXBvcnQgb3MKaW1wb3J0IHJlCmltcG9ydCBzeXMKCgpjbGFzcyBBZG1pc3Npb25FcnJvcihSdW50aW1lRXJyb3IpOgogICAgIiIiRml4ZWQgcHVibGljIGRpYWdub3N0aWMgb25seS4iIiIKCgpkZWYgcmVxdWlyZShjb25kaXRpb24sIGNvZGUpOgogICAgaWYgbm90IGNvbmRpdGlvbjoKICAgICAgICByYWlzZSBBZG1pc3Npb25FcnJvcihjb2RlKQoKCmRlZiBkZWNvZGUocmF3KToKICAgIGRlZiBwYWlycyhpdGVtcyk6CiAgICAgICAgdmFsdWUgPSB7fQogICAgICAgIGZvciBrZXksIGl0ZW0gaW4gaXRlbXM6CiAgICAgICAgICAgIHJlcXVpcmUoa2V5IG5vdCBpbiB2YWx1ZSwgImFkbWlzc2lvbi1qc29uIikKICAgICAgICAgICAgdmFsdWVba2V5XSA9IGl0ZW0KICAgICAgICByZXR1cm4gdmFsdWUKICAgIHRyeToKICAgICAgICByZXR1cm4ganNvbi5sb2FkcyhyYXcsIG9iamVjdF9wYWlyc19ob29rPXBhaXJzLAogICAgICAgICAgICAgICAgICAgICAgICAgIHBhcnNlX2NvbnN0YW50PWxhbWJkYSBfOiByZXF1aXJlKEZhbHNlLCAiYWRtaXNzaW9uLWpzb24iKSkKICAgIGV4Y2VwdCAoVmFsdWVFcnJvciwgVW5pY29kZUVycm9yLCBUeXBlRXJyb3IpOgogICAgICAgIHJhaXNlIEFkbWlzc2lvbkVycm9yKCJhZG1pc3Npb24tanNvbiIpIGZyb20gTm9uZQoKCmRlZiB1dGModmFsdWUpOgogICAgcmVxdWlyZShpc2luc3RhbmNlKHZhbHVlLCBzdHIpIGFuZCByZS5mdWxsbWF0Y2gociJcZHs0fS1cZFxkLVxkXGRUXGRcZDpcZFxkOlxkXGQoPzpcLlxkezEsNn0pP1oiLCB2YWx1ZSksICJhZG1pc3Npb24tdXRjIikKICAgIHRyeToKICAgICAgICByZXR1cm4gZHQuZGF0ZXRpbWUuZnJvbWlzb2Zvcm1hdCh2YWx1ZS5yZXBsYWNlKCJaIiwgIiswMDowMCIpKQogICAgZXhjZXB0IFZhbHVlRXJyb3I6CiAgICAgICAgcmFpc2UgQWRtaXNzaW9uRXJyb3IoImFkbWlzc2lvbi11dGMiKSBmcm9tIE5vbmUKCgpkZWYgbnVtYmVyKHZhbHVlKToKICAgIHJlcXVpcmUodHlwZSh2YWx1ZSkgaW4ge2ludCwgZmxvYXR9LCAiYWRtaXNzaW9uLXR5cGUiKQogICAgdHJ5OgogICAgICAgIHJlcXVpcmUobWF0aC5pc2Zpbml0ZSh2YWx1ZSksICJhZG1pc3Npb24tbnVtYmVyIikKICAgIGV4Y2VwdCBPdmVyZmxvd0Vycm9yOgogICAgICAgIHJhaXNlIEFkbWlzc2lvbkVycm9yKCJhZG1pc3Npb24tbnVtYmVyIikgZnJvbSBOb25lCiAgICByZXR1cm4gdmFsdWUKCgpkZWYgZGlnZXN0KHJhdyk6CiAgICByZXR1cm4gaGFzaGxpYi5zaGEyNTYocmF3KS5oZXhkaWdlc3QoKQoKCmRlZiB2YWxpZGF0ZShyYXcsIG5vdywgcG9saWN5LCBleHBlY3RlZF9zaGEyNTY9Tm9uZSk6CiAgICByZXF1aXJlKGlzaW5zdGFuY2UocmF3LCBieXRlcykgYW5kIGxlbihyYXcpIDw9IHBvbGljeVsibWF4aW11bV9ieXRlcyJdLCAiYWRtaXNzaW9uLXNpemUiKQogICAgaWYgZXhwZWN0ZWRfc2hhMjU2IGlzIG5vdCBOb25lOgogICAgICAgIHJlcXVpcmUoaXNpbnN0YW5jZShleHBlY3RlZF9zaGEyNTYsIHN0cikgYW5kIHJlLmZ1bGxtYXRjaChyIlswLTlhLWZdezY0fSIsIGV4cGVjdGVkX3NoYTI1NikKICAgICAgICAgICAgICAgIGFuZCBkaWdlc3QocmF3KSA9PSBleHBlY3RlZF9zaGEyNTYsICJhZG1pc3Npb24taGFzaCIpCiAgICB0cnk6CiAgICAgICAgdmFsdWUgPSBkZWNvZGUocmF3LmRlY29kZSgidXRmLTgiKSkKICAgIGV4Y2VwdCBVbmljb2RlRXJyb3I6CiAgICAgICAgcmFpc2UgQWRtaXNzaW9uRXJyb3IoImFkbWlzc2lvbi1qc29uIikgZnJvbSBOb25lCiAgICBmaXhlZCA9IHBvbGljeVsiZml4ZWRfZmllbGRzIl0KICAgIHJlcXVpcmUoaXNpbnN0YW5jZSh2YWx1ZSwgZGljdCkgYW5kIHNldCh2YWx1ZSkgPT0gc2V0KGZpeGVkKSB8IHsKICAgICAgICAiY2hlY2tlZF91dGMiLCAiZnJlc2hfZnJlZV91bml0c19yZW1haW5pbmciLCAiYXJ0aWZhY3RfZXhpc3RpbmdfYnl0ZXMiLCAicmVzZXJ2YXRpb25fbGVkZ2VyIn0sICJhZG1pc3Npb24tc2NoZW1hIikKICAgIGZvciBrZXksIGV4cGVjdGVkIGluIGZpeGVkLml0ZW1zKCk6CiAgICAgICAgYWN0dWFsID0gdmFsdWVba2V5XQogICAgICAgIGlmIGtleS5lbmRzd2l0aCgiX3VzZCIpOgogICAgICAgICAgICByZXF1aXJlKG51bWJlcihhY3R1YWwpID09IGV4cGVjdGVkID09IDAsICJhZG1pc3Npb24tYnVkZ2V0IikKICAgICAgICBlbHNlOgogICAgICAgICAgICByZXF1aXJlKHR5cGUoYWN0dWFsKSBpcyB0eXBlKGV4cGVjdGVkKSBhbmQgYWN0dWFsID09IGV4cGVjdGVkLCAiYWRtaXNzaW9uLXR5cGUiKQogICAgY2hlY2tlZCA9IHV0Yyh2YWx1ZVsiY2hlY2tlZF91dGMiXSkKICAgIHJlcXVpcmUobm93LnR6aW5mbyBpcyBub3QgTm9uZSBhbmQgbm93LnV0Y29mZnNldCgpID09IGR0LnRpbWVkZWx0YSgwKSwgImFkbWlzc2lvbi11dGMiKQogICAgcmVxdWlyZSgwIDw9IChub3cgLSBjaGVja2VkKS50b3RhbF9zZWNvbmRzKCkgPD0gcG9saWN5WyJtYXhpbXVtX2FnZV9zZWNvbmRzIl0sICJhZG1pc3Npb24tYWdlIikKICAgIHJlcXVpcmUobm93IDwgdXRjKHBvbGljeVsiYXJ0aWZhY3RfZXhwaXJ5X3V0YyJdKSwgImFkbWlzc2lvbi1hcnRpZmFjdC1leHBpcmVkIikKICAgIHVzZWQgPSB2YWx1ZVsiYXJ0aWZhY3RfZXhpc3RpbmdfYnl0ZXMiXQogICAgcmVxdWlyZSh0eXBlKHVzZWQpIGlzIGludCBhbmQgdXNlZCA+PSAwIGFuZCB1c2VkICsgcG9saWN5WyJhcnRpZmFjdF9yZXNlcnZlX2J5dGVzIl0gPD0gZml4ZWRbImFydGlmYWN0X2N1bXVsYXRpdmVfY2FwX2J5dGVzIl0sICJhZG1pc3Npb24tYXJ0aWZhY3QtY2FwIikKICAgIGxlZGdlciA9IHZhbHVlWyJyZXNlcnZhdGlvbl9sZWRnZXIiXQogICAgcmVxdWlyZShpc2luc3RhbmNlKGxlZGdlciwgZGljdCkgYW5kIHNldChsZWRnZXIpID09IHsic2NoZW1hIiwgInNvdXJjZSIsICJvd25lcl9sb2dpbiIsICJjaGVja2VkX3V0YyIsICJiYXNpcyIsICJlbnRyaWVzIn0sICJhZG1pc3Npb24tbGVkZ2VyIikKICAgIHJlcXVpcmUobGVkZ2VyWyJzY2hlbWEiXSA9PSAiY29zdGZsb3cucmVzb3VyY2VfcmVzZXJ2YXRpb25fbGVkZ2VyLnYxIgogICAgICAgICAgICBhbmQgbGVkZ2VyWyJzb3VyY2UiXSA9PSAib3duZXItcmV2aWV3ZWQtYWN0dWFsLWxlZGdlciIKICAgICAgICAgICAgYW5kIGxlZGdlclsib3duZXJfbG9naW4iXSA9PSBwb2xpY3lbIm93bmVyX2xvZ2luIl0KICAgICAgICAgICAgYW5kIGxlZGdlclsiY2hlY2tlZF91dGMiXSA9PSB2YWx1ZVsiY2hlY2tlZF91dGMiXQogICAgICAgICAgICBhbmQgbGVkZ2VyWyJiYXNpcyJdID09ICJvZmZpY2lhbC1yZW1haW5pbmctYmVmb3JlLXJlc2VydmF0aW9ucyIsICJhZG1pc3Npb24tbGVkZ2VyLXNvdXJjZSIpCiAgICBlbnRyaWVzID0gbGVkZ2VyWyJlbnRyaWVzIl0KICAgIHJlcXVpcmUoaXNpbnN0YW5jZShlbnRyaWVzLCBsaXN0KSBhbmQgMSA8PSBsZW4oZW50cmllcykgPD0gMTAwLCAiYWRtaXNzaW9uLWxlZGdlciIpCiAgICBpZHMsIG90aGVycywgb2JzZXJ2YXRpb24gPSBzZXQoKSwgW10sIFtdCiAgICBmb3IgZW50cnkgaW4gZW50cmllczoKICAgICAgICByZXF1aXJlKGlzaW5zdGFuY2UoZW50cnksIGRpY3QpIGFuZCBzZXQoZW50cnkpID09IHsicmVzZXJ2YXRpb25faWQiLCAiZnJlZV91bml0cyIsICJwdXJwb3NlIn0sICJhZG1pc3Npb24tbGVkZ2VyIikKICAgICAgICBpZGVudGl0eSA9IGVudHJ5WyJyZXNlcnZhdGlvbl9pZCJdCiAgICAgICAgcmVxdWlyZShpc2luc3RhbmNlKGlkZW50aXR5LCBzdHIpIGFuZCByZS5mdWxsbWF0Y2gociJbQS1aYS16MC05XVtBLVphLXowLTkuXy1dezAsMTI3fSIsIGlkZW50aXR5KQogICAgICAgICAgICAgICAgYW5kIGlkZW50aXR5IG5vdCBpbiBpZHMsICJhZG1pc3Npb24tbGVkZ2VyLWR1cGxpY2F0ZSIpCiAgICAgICAgaWRzLmFkZChpZGVudGl0eSkKICAgICAgICB1bml0cyA9IG51bWJlcihlbnRyeVsiZnJlZV91bml0cyJdKQogICAgICAgIHJlcXVpcmUodW5pdHMgPiAwLCAiYWRtaXNzaW9uLWxlZGdlciIpCiAgICAgICAgaWYgaWRlbnRpdHkgPT0gcG9saWN5WyJvYnNlcnZhdGlvbl9yZXNlcnZhdGlvbl9pZCJdOgogICAgICAgICAgICByZXF1aXJlKGVudHJ5WyJwdXJwb3NlIl0gPT0gInRoaXMtb2JzZXJ2YXRpb24iIGFuZCB1bml0cyA9PSBmaXhlZFsib2JzZXJ2YXRpb25fZnJlZV91bml0c19yZXF1aXJlZCJdLCAiYWRtaXNzaW9uLWxlZGdlci1vYnNlcnZhdGlvbiIpCiAgICAgICAgICAgIG9ic2VydmF0aW9uLmFwcGVuZCh1bml0cykKICAgICAgICBlbHNlOgogICAgICAgICAgICByZXF1aXJlKGVudHJ5WyJwdXJwb3NlIl0gPT0gImFwcHJvdmVkLWV4aXN0aW5nLXdvcmsiLCAiYWRtaXNzaW9uLWxlZGdlci1zb3VyY2UiKQogICAgICAgICAgICBvdGhlcnMuYXBwZW5kKHVuaXRzKQogICAgdHJ5OgogICAgICAgIHJldGFpbmVkID0gbWF0aC5mc3VtKG90aGVycykKICAgICAgICB0b3RhbCA9IG1hdGguZnN1bShvdGhlcnMgKyBvYnNlcnZhdGlvbikKICAgIGV4Y2VwdCBPdmVyZmxvd0Vycm9yOgogICAgICAgIHJhaXNlIEFkbWlzc2lvbkVycm9yKCJhZG1pc3Npb24tbnVtYmVyIikgZnJvbSBOb25lCiAgICByZXF1aXJlKG1hdGguaXNmaW5pdGUodG90YWwpIGFuZCBsZW4ob2JzZXJ2YXRpb24pID09IDEsICJhZG1pc3Npb24tbGVkZ2VyLW9ic2VydmF0aW9uIikKICAgICMgVGhpcyBpcyB0aGUgcmV2aWV3ZWQgZmxvb3IgZm9yIHRoaXMgY2FtcGFpZ24sIG5vdCBhIGNsYWltZWQgZnV0dXJlIGJhbGFuY2UuCiAgICByZXF1aXJlKHJldGFpbmVkID49IHBvbGljeVsiZXhpc3RpbmdfcmVzZXJ2YXRpb25zX2Zsb29yX3VuaXRzIl0sICJhZG1pc3Npb24tbGVkZ2VyLWZsb29yIikKICAgIHJlcXVpcmUobnVtYmVyKHZhbHVlWyJmcmVzaF9mcmVlX3VuaXRzX3JlbWFpbmluZyJdKSA+PSB0b3RhbCwgImFkbWlzc2lvbi1idWRnZXQiKQogICAgcmV0dXJuIHZhbHVlCgoKZGVmIG1haW4oKToKICAgIHRyeToKICAgICAgICByZXF1aXJlKHN5cy52ZXJzaW9uX2luZm8gPj0gKDMsIDExKSwgImFkbWlzc2lvbi1ydW50aW1lIikKICAgICAgICBwb2xpY3kgPSBkZWNvZGUob3MuZW52aXJvbi5nZXQoIkNPU1RGTE9XX0FETUlTU0lPTl9QT0xJQ1lfSlNPTiIsICIiKSkKICAgICAgICByZXF1aXJlKGlzaW5zdGFuY2UocG9saWN5LCBkaWN0KSwgImFkbWlzc2lvbi1wb2xpY3kiKQogICAgICAgIHJhdyA9IG9zLmVudmlyb24uZ2V0KCJSRVNPVVJDRV9BRE1JU1NJT05fSlNPTiIsICIiKS5lbmNvZGUoInV0Zi04IikKICAgICAgICB2YWx1ZSA9IHZhbGlkYXRlKHJhdywgZHQuZGF0ZXRpbWUubm93KGR0LlVUQyksIHBvbGljeSwKICAgICAgICAgICAgICAgICAgICAgICAgIG9zLmVudmlyb24uZ2V0KCJSRVNPVVJDRV9BRE1JU1NJT05fU0hBMjU2IiwgIiIpKQogICAgICAgIHByaW50KGpzb24uZHVtcHMoeyJhZG1pc3Npb25fdmFsaWRhdGVkIjogVHJ1ZSwgImNoZWNrZWRfdXRjIjogdmFsdWVbImNoZWNrZWRfdXRjIl0sCiAgICAgICAgICAgICAgICAgICAgICAgICAgImFkbWlzc2lvbl9zaGEyNTYiOiBkaWdlc3QocmF3KX0pKQogICAgICAgIHJldHVybiAwCiAgICBleGNlcHQgRXhjZXB0aW9uIGFzIGVycm9yOgogICAgICAgIHByaW50KGpzb24uZHVtcHMoeyJhZG1pc3Npb25fdmFsaWRhdGVkIjogRmFsc2UsCiAgICAgICAgICAgICAgICAgICAgICAgICAgImZhaWx1cmUiOiBzdHIoZXJyb3IpIGlmIGlzaW5zdGFuY2UoZXJyb3IsIEFkbWlzc2lvbkVycm9yKSBlbHNlICJhZG1pc3Npb24tb3BlcmF0aW9uIn0pKQogICAgICAgIHJldHVybiAxCgoKaWYgX19uYW1lX18gPT0gIl9fbWFpbl9fIjoKICAgIHJhaXNlIFN5c3RlbUV4aXQobWFpbigpKQo=')
++          if ([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($engine)).ToLowerInvariant() -cne '79859ff8ad00e7f62dd2c2d939ea80f2520f95bdd3ae2e19ed4085bb16d284bd') { throw 'OWNER_ADMISSION_ENGINE_HASH' }
++          $start = [Diagnostics.ProcessStartInfo]::new($python.FullName)
++          $start.UseShellExecute = $false; $start.Environment.Clear()
++          foreach ($name in @('SystemRoot','WINDIR','SystemDrive','PATH','COMSPEC','TEMP','TMP','USERPROFILE','APPDATA','LOCALAPPDATA','ProgramFiles','ProgramFiles(x86)')) {
++            $value = [Environment]::GetEnvironmentVariable($name)
++            if ($value) { $start.Environment[$name] = $value }
++          }
++          $start.Environment['COSTFLOW_ADMISSION_POLICY_JSON'] = $env:FROZEN_RESOURCE_POLICY_JSON
++          $start.Environment['RESOURCE_ADMISSION_JSON'] = $env:RESOURCE_ADMISSION_JSON
++          $start.Environment['RESOURCE_ADMISSION_SHA256'] = $env:RESOURCE_ADMISSION_SHA256
++          $start.Environment['PYTHONDONTWRITEBYTECODE'] = '1'
++          foreach ($arg in @('-I','-B','-c',[Text.Encoding]::UTF8.GetString($engine))) { $start.ArgumentList.Add($arg) }
++          $process = [Diagnostics.Process]::Start($start)
++          try {
++            if (-not $process.WaitForExit(10000)) { $process.Kill($true); [void]$process.WaitForExit(3000); throw 'OWNER_ADMISSION_TIMEOUT' }
++            if ($process.ExitCode -ne 0) { throw 'OWNER_RESOURCE_ADMISSION_REJECTED' }
++          } finally { $process.Dispose() }
++      - name: Exact public Python configuration
++        id: python
++        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
++        with:
++          python-version: 3.13.7
++      - name: Reject unconfigured tool delivery
++        shell: pwsh
++        run: |
++          if ($env:FROZEN_PUBLIC_TOOL_RUN_ID -cnotmatch '^[1-9][0-9]+$' -or
++              -not $env:FROZEN_PUBLIC_TOOL_ARTIFACT_NAME -or
++              $env:FROZEN_PUBLIC_TOOL_BUNDLE_SHA256 -cnotmatch '^[0-9a-f]{64}$' -or
++              $env:FROZEN_PUBLIC_TOOL_BUNDLE_BYTES -cnotmatch '^[1-9][0-9]+$' -or
++              -not [IO.Path]::IsPathFullyQualified($env:FROZEN_PUBLIC_TOOL_ROOT)) {
++            throw 'OWNER_PUBLIC_TOOL_MATERIAL_UNCONFIGURED'
++          }
++          if ($env:SOURCE_READ_SECRET_NAME -cne 'COSTFLOW_FIXED_SOURCE_READ_TOKEN') { throw 'OWNER_READ_MAPPING_UNCONFIGURED' }
++      - name: Immutable Signing public entry source
++        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
++        with:
++          ref: ${{ github.workflow_sha }}
++          path: signing-entry
++          persist-credentials: false
++      - name: Reviewed immutable CostFlow owner source
+         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+         with:
+           repository: justintanghx/CostFlow
+           ref: 71a3d52c83fd0a7b42e6476c72949b80859b972e
++          path: owner-code
++          token: ${{ secrets.COSTFLOW_FIXED_SOURCE_READ_TOKEN }}
+           persist-credentials: false
+-      - name: Existing isolated owner custody integration remains pending
++      - name: Frozen public compiler and extractor distributions
++        uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53
++        with:
++          repository: justintanghx/CostFlow
++          run-id: ${{ env.FROZEN_PUBLIC_TOOL_RUN_ID }}
++          name: ${{ env.FROZEN_PUBLIC_TOOL_ARTIFACT_NAME }}
++          github-token: ${{ secrets.COSTFLOW_FIXED_SOURCE_READ_TOKEN }}
++          path: ${{ runner.temp }}/costflow-derived-public-delivery
++      - name: Original external profile bytes
++        id: profile
+         shell: pwsh
+         env:
+-          PROFILE_SHA256: ${{ inputs.profile_sha256 }}
++          OWNER_PROFILE_B64: ${{ inputs.profile_base64 }}
++        run: |
++          & '${{ steps.python.outputs.python-path }}' -I -B signing-entry/scripts/stage_derived_owner_inputs.py materialize `
++            --owner-root (Join-Path $env:GITHUB_WORKSPACE 'owner-code') --signing-root (Join-Path $env:GITHUB_WORKSPACE 'signing-entry')
++          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
++      - name: Public paths hashes workflow identity and operational qualification
++        id: validate
++        shell: pwsh
++        run: |
++          $env:CURRENT_PWSH_PATH = (Get-Process -Id $PID).Path
++          $env:PUBLIC_TOOL_BUNDLE_PATH = Join-Path $env:RUNNER_TEMP 'costflow-derived-public-delivery/public-tools.zip'
++          & '${{ steps.python.outputs.python-path }}' -I -B signing-entry/scripts/stage_derived_owner_inputs.py validate `
++            --owner-root (Join-Path $env:GITHUB_WORKSPACE 'owner-code') --signing-root (Join-Path $env:GITHUB_WORKSPACE 'signing-entry')
++          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
++          $profile = Get-Content -Raw -LiteralPath (Join-Path $env:RUNNER_TEMP 'costflow-derived-approval/profile.json') | ConvertFrom-Json
++          & $profile.verification_tools.python.path -I -B owner-code/scripts/cloud_derived_package_owner.py controller-preflight `
++            --policy (Join-Path $env:RUNNER_TEMP 'costflow-derived-approval/profile.json') --policy-sha256 $env:PROFILE_SHA256
++          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
++      - name: Remaining time before credential scope
++        id: time_reserve
++        shell: pwsh
++        run: |
++          & '${{ steps.python.outputs.python-path }}' -I -B signing-entry/scripts/stage_derived_owner_inputs.py time
++          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
++      - name: Isolated supervisor; private custody remains separately unconfigured
++        id: supervisor
++        shell: pwsh
++        working-directory: owner-code
++        env:
++          GITHUB_TOKEN: ${{ github.token }}
++          COSTFLOW_SOURCE_READ_TOKEN: ${{ secrets.COSTFLOW_FIXED_SOURCE_READ_TOKEN }}
+           ROOT_RUN_ID: ${{ inputs.root_run_id }}
+           ROOT_ARTIFACT_ID: ${{ inputs.root_artifact_id }}
+           ROOT_ARTIFACT_SHA256: ${{ inputs.root_artifact_sha256 }}
+         run: |
++          if (-not $env:GITHUB_TOKEN -or -not $env:COSTFLOW_SOURCE_READ_TOKEN) { throw 'OWNER_READ_CREDENTIAL_UNAVAILABLE' }
++          if ($env:OWNER_CUSTODY_WIRING_ENABLED -cne 'true') { throw 'OWNER_CUSTODY_WIRING_PENDING' }
+           & scripts/Invoke-DerivedPackageOwner.ps1 -PolicyPath (Join-Path $env:RUNNER_TEMP 'costflow-derived-approval/profile.json') `
+-            -PolicySha256 $env:PROFILE_SHA256 `
+-            -RootRunId $env:ROOT_RUN_ID -RootArtifactId $env:ROOT_ARTIFACT_ID `
+-            -RootArtifactSha256 $env:ROOT_ARTIFACT_SHA256
++            -PolicySha256 $env:PROFILE_SHA256 -RootRunId $env:ROOT_RUN_ID `
++            -RootArtifactId $env:ROOT_ARTIFACT_ID -RootArtifactSha256 $env:ROOT_ARTIFACT_SHA256
++          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
++          # Existing supervisor exits zero only after native/private/Root cleanup.
++          'cleanup_confirmed=true' >> $env:GITHUB_OUTPUT
++      - name: Literal owned public tool cleanup
++        id: public_cleanup
++        if: ${{ always() && steps.profile.outcome == 'success' }}
++        shell: pwsh
++        run: |
++          & '${{ steps.python.outputs.python-path }}' -I -B signing-entry/scripts/stage_derived_owner_inputs.py cleanup `
++            --owner-root (Join-Path $env:GITHUB_WORKSPACE 'owner-code')
+           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+       - name: Original completed package only
+-        if: success()
++        if: ${{ success() && steps.supervisor.outputs.cleanup_confirmed == 'true' && steps.public_cleanup.outcome == 'success' }}
+         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+         with:
+           name: costflow-derived-package-${{ github.run_id }}-attempt1
+diff --git a/scripts/stage_derived_owner_inputs.py b/scripts/stage_derived_owner_inputs.py
+new file mode 100644
+--- /dev/null
++++ b/scripts/stage_derived_owner_inputs.py
+@@ -0,0 +1,342 @@
++"""Public owner input delivery; never reads credentials or grants authority."""
++from __future__ import annotations
++
++import argparse
++import base64
++import datetime as dt
++import hashlib
++import json
++import os
++import re
++import shutil
++import subprocess
++import sys
++import zipfile
++from pathlib import Path, PureWindowsPath
++
++SOURCE_SECRET_NAME = 'COSTFLOW_FIXED_SOURCE_READ_TOKEN'
++AUTHORITY_FLAGS = ('enabled', 'signing_allowed', 'key_handoff_approved',
++    'package_assembly_approved', 'fixed_stage_approved', 'windows_rehearsal_qualified',
++    'temporary_root_approved')
++
++
++class WiringError(RuntimeError):
++    pass
++
++
++def require(value, code):
++    if not value:
++        raise WiringError('OWNER_' + code)
++
++
++def sha(raw):
++    return hashlib.sha256(raw).hexdigest()
++
++
++def decode(raw):
++    def pairs(items):
++        value = {}
++        for key, item in items:
++            require(key not in value, 'PROFILE_JSON')
++            value[key] = item
++        return value
++    try:
++        return json.loads(raw, object_pairs_hook=pairs,
++            parse_constant=lambda _: require(False, 'PROFILE_JSON'))
++    except (ValueError, UnicodeError):
++        raise WiringError('OWNER_PROFILE_JSON') from None
++
++
++def ordinary(path):
++    require(path.is_file() and not path.is_symlink(), 'FILE')
++    require(all(not p.is_symlink() and not getattr(p.stat(), 'st_file_attributes', 0) & 0x400
++        for p in (path, *path.parents)), 'FILE_LINK')
++    return path
++
++
++def file_identity(row, path):
++    require(type(row['bytes']) is int and row['bytes'] > 0 and
++        isinstance(row['sha256'], str) and re.fullmatch('[0-9a-f]{64}', row['sha256']), 'TOOL_IDENTITY_UNCONFIGURED')
++    actual = ordinary(path)
++    require(actual.stat().st_size == row['bytes'] and sha(actual.read_bytes()) == row['sha256'], 'TOOL_HASH')
++
++
++def descriptor(raw, path):
++    require(isinstance(raw, dict) and set(raw) == {'path', 'bytes', 'sha256'}, 'TOOL_DESCRIPTOR')
++    require(type(raw['bytes']) is int and raw['bytes'] > 0 and
++        isinstance(raw['sha256'], str) and re.fullmatch('[0-9a-f]{64}', raw['sha256']), 'TOOL_IDENTITY_UNCONFIGURED')
++    require(isinstance(raw['path'], str) and '\x00' not in raw['path'], 'TOOL_PATH')
++    name = PureWindowsPath(raw['path'])
++    require(name.is_absolute() and bool(name.drive) and not name.drive.startswith('\\\\')
++        and '..' not in name.parts, 'TOOL_PATH')
++    file_identity(raw, path)
++
++
++def materialize(encoded, expected, runner_temp, source_roots):
++    require(isinstance(encoded, str) and 0 < len(encoded) <= 65536, 'PROFILE_UNCONFIGURED')
++    require(isinstance(expected, str) and re.fullmatch('[0-9a-f]{64}', expected), 'PROFILE_HASH_UNCONFIGURED')
++    try:
++        raw = base64.b64decode(encoded, validate=True)
++    except ValueError:
++        raise WiringError('OWNER_PROFILE_ENCODING') from None
++    require(0 < len(raw) <= 49152 and sha(raw) == expected, 'PROFILE_HASH')
++    require(isinstance(decode(raw), dict), 'PROFILE_JSON')
++    root = Path(runner_temp)
++    require(root.is_absolute() and root.is_dir() and '..' not in root.parts and
++        all(not p.is_symlink() and not getattr(p.stat(), 'st_file_attributes', 0) & 0x400
++            for p in (root, *root.parents)), 'PROFILE_LOCATION')
++    require(all(isinstance(source, Path) and source.is_absolute() and source.is_dir()
++        for source in source_roots), 'SOURCE_ROOT_UNCONFIGURED')
++    require(all(not root.is_relative_to(source.resolve()) for source in source_roots), 'PROFILE_LOCATION')
++    parent = root / 'costflow-derived-approval'
++    require(not parent.exists(), 'PROFILE_ALREADY_PRESENT')
++    parent.mkdir()
++    target = parent / 'profile.json'
++    with target.open('xb') as output:
++        output.write(raw)
++    require(target.read_bytes() == raw, 'PROFILE_COPY')
++    return target
++
++
++def workflow_identity(profile, environ, approved):
++    require(isinstance(approved, str) and re.fullmatch('[0-9a-f]{40}', approved), 'WORKFLOW_IDENTITY_UNCONFIGURED')
++    stage = profile.get('stage', {})
++    require(stage.get('commit') == approved == environ.get('GITHUB_WORKFLOW_SHA')
++        == environ.get('GITHUB_SHA') and stage.get('ref') == environ.get('GITHUB_REF'), 'WORKFLOW_IDENTITY')
++    require(environ.get('GITHUB_REPOSITORY') == 'justintanghx/CostFlow-Signing'
++        and environ.get('GITHUB_EVENT_NAME') == 'workflow_dispatch'
++        and environ.get('GITHUB_ACTOR') == environ.get('GITHUB_TRIGGERING_ACTOR') == 'justintanghx'
++        and environ.get('GITHUB_RUN_ATTEMPT') == '1'
++        and environ.get('GITHUB_ACTIONS') == 'true' and environ.get('RUNNER_OS') == 'Windows'
++        and environ.get('RUNNER_ENVIRONMENT') == 'github-hosted'
++        and re.fullmatch('[1-9][0-9]{0,19}', environ.get('GITHUB_RUN_ID', '')), 'WORKFLOW_HOST')
++
++
++def public_environment(environ):
++    allowed = ('SystemRoot', 'WINDIR', 'SystemDrive', 'PATH', 'COMSPEC', 'TEMP', 'TMP',
++        'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'ProgramFiles', 'ProgramFiles(x86)',
++        'GITHUB_ACTIONS', 'RUNNER_OS', 'RUNNER_ENVIRONMENT', 'RUNNER_TEMP', 'GITHUB_REPOSITORY',
++        'GITHUB_EVENT_NAME', 'GITHUB_ACTOR', 'GITHUB_TRIGGERING_ACTOR', 'GITHUB_RUN_ATTEMPT',
++        'GITHUB_RUN_ID', 'GITHUB_REF', 'GITHUB_SHA', 'GITHUB_WORKFLOW_SHA', 'APPROVED_WORKFLOW_SHA')
++    return {**{key: environ[key] for key in allowed if key in environ}, 'PYTHONDONTWRITEBYTECODE': '1'}
++
++
++def time_reserve(started, now=None):
++    try:
++        start = dt.datetime.fromisoformat(started.replace('Z', '+00:00'))
++    except (AttributeError, ValueError):
++        raise WiringError('OWNER_JOB_CLOCK') from None
++    now = now or dt.datetime.now(dt.UTC)
++    require(start.tzinfo is not None and start.utcoffset() == dt.timedelta(0), 'JOB_CLOCK')
++    elapsed = (now - start).total_seconds()
++    # 22 minutes is unchanged. The 1200-second supervisor envelope includes its
++    # existing native cleanup; keep another 60 seconds for final cleanup/upload.
++    require(0 <= elapsed <= 60, 'JOB_TIME_RESERVE')
++
++
++def inventory(lock):
++    result = {}
++    for row in lock['members']:
++        name = row['path']
++        require(isinstance(name, str) and name not in result and '\\' not in name
++            and not name.startswith('/') and ':' not in name and '\x00' not in name
++            and all(part not in ('', '.', '..') for part in name.split('/')), 'MATERIAL_PATH')
++        require(type(row['bytes']) is int and row['bytes'] > 0
++            and re.fullmatch('[0-9a-f]{64}', row['sha256']), 'MATERIAL_IDENTITY')
++        result[name] = (row['bytes'], row['sha256'])
++    return result
++
++
++def stage_material(bundle, expected, size, profile, owner_root, signing_root, tool_root, ledger):
++    require(isinstance(expected, str) and re.fullmatch('[0-9a-f]{64}', expected)
++        and type(size) is int and size > 0, 'TOOL_MATERIAL_UNCONFIGURED')
++    raw = ordinary(bundle).read_bytes()
++    require(len(raw) == size and sha(raw) == expected, 'TOOL_MATERIAL_HASH')
++    require(bundle.name == 'public-tools.zip'
++        and {path.name for path in bundle.parent.iterdir()} == {'public-tools.zip'}, 'TOOL_DELIVERY_INVENTORY')
++    root = Path(tool_root)
++    require(root.is_absolute() and root != Path(root.anchor) and root.parent.is_dir()
++        and '..' not in root.parts and
++        all(not p.is_symlink() and not getattr(p.stat(), 'st_file_attributes', 0) & 0x400
++            for p in root.parents if p.exists()) and
++        all(not root.is_relative_to(source.resolve()) for source in (owner_root, signing_root)), 'TOOL_ROOT')
++    compiler = decode(ordinary(owner_root / 'scripts/cloud_inno_compiler_lock.json').read_bytes())
++    extractor = decode(ordinary(owner_root / 'scripts/cloud_inno_extract_windows_lock.json').read_bytes())
++    locks = {'compiler': compiler, 'extractor': extractor}
++    for filename in ('cloud_inno_compiler_lock.json', 'cloud_inno_extract_windows_lock.json'):
++        path = 'scripts/' + filename
++        require(sha((owner_root / path).read_bytes()) == profile['implementation']['code'][path], 'LOCK_HASH')
++    expected_members = {prefix + '/' + path: identity for prefix, lock in locks.items()
++        for path, identity in inventory(lock).items()}
++    with zipfile.ZipFile(bundle) as archive:
++        files = [row for row in archive.infolist() if not row.is_dir()]
++        require(len(files) == len(expected_members) and {row.filename for row in files} == set(expected_members), 'MATERIAL_INVENTORY')
++        for row in files:
++            require((row.external_attr >> 16) & 0o170000 != 0o120000, 'MATERIAL_LINK')
++            amount, digest = expected_members[row.filename]
++            require(row.file_size == amount, 'MATERIAL_MEMBER_SIZE')
++            require(sha(archive.read(row)) == digest, 'MATERIAL_MEMBER_HASH')
++    # Byte provenance alone is insufficient. Preserve the real operational gates.
++    require(compiler.get('ready') is True and compiler.get('enabled') is True
++        and extractor.get('ready') is True and extractor.get('enabled') is True
++        and extractor.get('windows_qualified') is True, 'OPERATIONAL_TOOL_QUALIFICATION_PENDING')
++    destinations = {'compiler': Path(profile['assembly']['compiler_root']),
++        'extractor': Path(profile['assembly']['extractor']['path']).parent}
++    require(all(path.is_absolute() and path.is_relative_to(root) and path != root
++        and '..' not in path.parts and not path.exists()
++        for path in destinations.values()), 'TOOL_DESTINATION')
++    require(not destinations['compiler'].is_relative_to(destinations['extractor'])
++        and not destinations['extractor'].is_relative_to(destinations['compiler']), 'TOOL_DESTINATION')
++    require(not root.exists(), 'TOOL_ALREADY_PRESENT')
++    ca = profile['assembly']['ca']
++    ca_target = Path(ca['path'])
++    require(ca_target.is_absolute() and ca_target.is_relative_to(root) and not ca_target.exists(), 'CA_DESTINATION')
++    ca_source = signing_root / 'scripts/public/costflow_ca.cer'
++    descriptor(ca, ca_source)
++    require(ca['sha256'] == profile['signer']['root_sha256'], 'CA_IDENTITY')
++    require(not any(ca_target.is_relative_to(path) for path in destinations.values()), 'CA_DESTINATION')
++    rows = []
++    for name, (amount, digest) in sorted(expected_members.items()):
++        prefix, relative = name.split('/', 1)
++        rows.append({'path': str(destinations[prefix] / relative), 'bytes': amount, 'sha256': digest})
++    rows.sort(key=lambda row: row['path'])
++    rows.append(ca)
++    require(not ledger.exists() and ledger.parent.is_dir(), 'TOOL_LEDGER')
++    # The literal manifest is created before writes; failure cleanup removes only
++    # these public files after exact hash checks, never recursively deleting roots.
++    with ledger.open('xb') as output:
++        output.write(json.dumps({'root': str(root), 'files': rows}, sort_keys=True).encode())
++    root.mkdir()
++    with zipfile.ZipFile(bundle) as archive:
++        for name in sorted(expected_members):
++            prefix, relative = name.split('/', 1)
++            target = destinations[prefix] / relative
++            target.parent.mkdir(parents=True, exist_ok=True)
++            with target.open('xb') as output:
++                output.write(archive.read(name))
++    ca_target.parent.mkdir(parents=True, exist_ok=True)
++    with ca_target.open('xb') as output:
++        output.write(ca_source.read_bytes())
++
++
++def cleanup_material(ledger, tool_root, expected_rows):
++    if not ledger.exists():
++        return
++    value = decode(ordinary(ledger).read_bytes())
++    root = Path(tool_root)
++    require(root.is_absolute() and root != Path(root.anchor) and '..' not in root.parts
++        and value['root'] == str(root), 'CLEANUP_ROOT')
++    rows = value['files']
++    require(isinstance(rows, list) and 1 <= len(rows) <= 4096
++        and rows == expected_rows, 'CLEANUP_MANIFEST')
++    directories = {root}
++    paths = set()
++    # Verify the complete literal deletion list before deleting its first file.
++    for row in rows:
++        path = Path(row['path'])
++        require(path.is_absolute() and path.is_relative_to(root) and path != root
++            and '..' not in path.parts and path not in paths, 'CLEANUP_PATH')
++        paths.add(path)
++        if path.exists():
++            file_identity(row, path)
++        for directory in path.parents:
++            if directory.is_relative_to(root):
++                directories.add(directory)
++    for path in sorted(paths):
++        if path.exists():
++            path.unlink()
++    for path in sorted(directories, key=lambda p: len(p.parts), reverse=True):
++        if path.exists():
++            require(path.is_dir() and not path.is_symlink(), 'CLEANUP_DIRECTORY')
++            path.rmdir()  # Extra or changed contents refuse cleanup; never recurse.
++    ledger.unlink()
++
++
++def cleanup_inputs(profile_path, expected, owner_root, tool_root):
++    ledger = profile_path.parent / 'public-tools-owned.json'
++    if not ledger.exists():
++        return
++    raw = ordinary(profile_path).read_bytes()
++    require(sha(raw) == expected, 'PROFILE_HASH')
++    profile = decode(raw)
++    destinations = {'compiler': Path(profile['assembly']['compiler_root']),
++        'extractor': Path(profile['assembly']['extractor']['path']).parent}
++    rows = []
++    for prefix, filename in (('compiler', 'cloud_inno_compiler_lock.json'),
++        ('extractor', 'cloud_inno_extract_windows_lock.json')):
++        name = 'scripts/' + filename
++        raw = ordinary(owner_root / name).read_bytes()
++        require(sha(raw) == profile['implementation']['code'][name], 'LOCK_HASH')
++        for relative, (amount, digest) in inventory(decode(raw)).items():
++            rows.append({'path': str(destinations[prefix] / relative), 'bytes': amount, 'sha256': digest})
++    rows.sort(key=lambda row: row['path'])
++    rows.append(profile['assembly']['ca'])
++    cleanup_material(ledger, tool_root, rows)
++
++
++def validate_inputs(profile_path, expected, owner_root, signing_root, environ):
++    raw = ordinary(profile_path).read_bytes()
++    require(sha(raw) == expected, 'PROFILE_HASH')
++    profile = decode(raw)
++    workflow_identity(profile, environ, environ.get('APPROVED_WORKFLOW_SHA', ''))
++    require(environ.get('SOURCE_READ_SECRET_NAME') == SOURCE_SECRET_NAME, 'READ_MAPPING_UNCONFIGURED')
++    require(all(profile.get(flag) is True for flag in AUTHORITY_FLAGS)
++        and profile.get('promotion_allowed') is False and profile.get('pending') == [], 'PROFILE_APPROVAL_PENDING')
++    require(sys.version_info[:3] == (3, 13, 7), 'PYTHON_VERSION')
++    tools = profile['verification_tools']
++    require(set(tools) == {'python', 'pwsh', 'signtool'}, 'TOOL_SCOPE')
++    for row in tools.values():
++        path = Path(row['path'])
++        require(all(not path.is_relative_to(source.resolve()) for source in (owner_root, signing_root)), 'TOOL_IN_CHECKOUT')
++        descriptor(row, path)
++    require(Path(tools['python']['path']) == Path(sys.executable)
++        and tools['pwsh']['path'] == environ.get('CURRENT_PWSH_PATH'), 'EXECUTABLE_PATH')
++    dotnet = shutil.which('dotnet.exe')
++    require(dotnet is not None, 'DOTNET_UNCONFIGURED')
++    dotnet_path = ordinary(Path(dotnet))
++    require(dotnet_path.is_absolute() and all(not dotnet_path.is_relative_to(source.resolve())
++        for source in (owner_root, signing_root)), 'DOTNET_PATH')
++    result = subprocess.run([dotnet, '--list-runtimes'], env=public_environment(environ),
++        stdin=subprocess.DEVNULL, capture_output=True, timeout=10)
++    require(result.returncode == 0 and len(result.stdout) <= 65536
++        and any(line.startswith('Microsoft.NETCore.App 8.0.') for line in result.stdout.decode().splitlines()), 'DOTNET8')
++    stage_material(Path(environ.get('PUBLIC_TOOL_BUNDLE_PATH', '')),
++        environ.get('FROZEN_PUBLIC_TOOL_BUNDLE_SHA256', ''),
++        int(environ.get('FROZEN_PUBLIC_TOOL_BUNDLE_BYTES') or 0), profile,
++        owner_root, signing_root, environ.get('FROZEN_PUBLIC_TOOL_ROOT', ''),
++        profile_path.parent / 'public-tools-owned.json')
++    descriptor(profile['assembly']['extractor'], Path(profile['assembly']['extractor']['path']))
++    descriptor(profile['assembly']['ca'], Path(profile['assembly']['ca']['path']))
++    time_reserve(environ.get('BATCH_STARTED_UTC', ''))
++    return profile
++
++
++def main():
++    parser = argparse.ArgumentParser()
++    parser.add_argument('mode', choices=('materialize', 'validate', 'time', 'cleanup'))
++    parser.add_argument('--owner-root', type=Path)
++    parser.add_argument('--signing-root', type=Path)
++    args = parser.parse_args()
++    try:
++        if args.mode == 'materialize':
++            materialize(os.environ.get('OWNER_PROFILE_B64', ''), os.environ.get('PROFILE_SHA256', ''),
++                os.environ.get('RUNNER_TEMP', ''), (args.owner_root, args.signing_root))
++        elif args.mode == 'validate':
++            validate_inputs(Path(os.environ.get('RUNNER_TEMP', '')) / 'costflow-derived-approval/profile.json',
++                os.environ.get('PROFILE_SHA256', ''), args.owner_root, args.signing_root, os.environ)
++        elif args.mode == 'cleanup':
++            cleanup_inputs(Path(os.environ.get('RUNNER_TEMP', '')) /
++                'costflow-derived-approval/profile.json', os.environ.get('PROFILE_SHA256', ''),
++                args.owner_root, os.environ.get('FROZEN_PUBLIC_TOOL_ROOT', ''))
++        else:
++            time_reserve(os.environ.get('BATCH_STARTED_UTC', ''))
++        print(json.dumps({'operation_completed': True, 'mode': args.mode, 'execution_authorized': False}))
++        return 0
++    except Exception as error:
++        print(json.dumps({'owner_wiring_validated': False,
++            'reason_code': str(error) if isinstance(error, WiringError) else 'OWNER_WIRING_OPERATION'}))
++        return 2
++
++
++if __name__ == '__main__':
++    raise SystemExit(main())

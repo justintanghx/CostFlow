@@ -1,0 +1,65 @@
+{
+  "schema": "costflow.owner_input_wiring_preparation.v1",
+  "costflow_preparation_parent": "96017e605dbe449c57ea2c6cd0bc27b461bfbe74",
+  "signing_preparation_base": {
+    "commit": "2d3b0f942137d69244488809a880150904aa4c2f",
+    "identity_source": "coordinating-task attestation; no Signing connector or Git fetch"
+  },
+  "implementation": {
+    "commit": "71a3d52c83fd0a7b42e6476c72949b80859b972e",
+    "tree": "26914ff1c82be4893ae3a3f84feacd29c1faea7e",
+    "native_code_and_all_25_pins_unchanged": true
+  },
+  "profile": {
+    "filename": "../exact-disabled-install-20261010/owner-source-71a3d52c/profile.disabled.json",
+    "bytes": 6821,
+    "sha256": "7e142c419e6539b5526dbfb4edcb50dbed26655678e8deac3ec42c1b383c7d23",
+    "rewritten": false,
+    "operationally_approved": false
+  },
+  "targets": [
+    {
+      "target": ".github/workflows/cloud-derived-package-owner.disabled.yml",
+      "candidate_filename": "derived-workflow.disabled.yml",
+      "before": {
+        "bytes": 2053,
+        "sha256": "6951896eab7ec045d83c4a86c098c51dad8773d19aa33ff0af8d146ea9f3e75c"
+      },
+      "candidate": {
+        "bytes": 19005,
+        "sha256": "a82b6f43205a622550939e6e7cc963ba07de45d31caefa7f7ca348695617205b"
+      }
+    },
+    {
+      "target": "scripts/stage_derived_owner_inputs.py",
+      "candidate_filename": "stage_derived_owner_inputs.py",
+      "before": null,
+      "candidate": {
+        "bytes": 17608,
+        "sha256": "c182e2af7d7a7a4cde1729a116aa0df06a722b3918fbae2e1ff3b9943c635ea5"
+      }
+    }
+  ],
+  "patch": {
+    "filename": "owner-input-wiring.disabled.patch",
+    "bytes": 37497,
+    "sha256": "5548fe124454800af828b49eedbf7b8a461932d45758c752f848abb7c0e077af"
+  },
+  "source_read_secret_name_evidence": {
+    "filename": "original verified-source/.github/workflows/cloud-signing-fixed.yml",
+    "secret_name": "COSTFLOW_FIXED_SOURCE_READ_TOKEN",
+    "consumer_env": "COSTFLOW_SOURCE_READ_TOKEN",
+    "secret_values_inspected": false,
+    "bytes": 15720,
+    "sha256": "50b344fa89937b3cbfe4f4eb4ab405b02899e263df3744dfead48d0195b3117b"
+  },
+  "execution_enabled": false,
+  "custody_wiring_enabled": false,
+  "operational_locks_changed": false,
+  "qa_files_changed": false,
+  "native_windows_qualified": false,
+  "installed_next_version_commit": null,
+  "fixed_tag": null,
+  "new_resource_policy": null,
+  "new_public_tool_material": null
+}

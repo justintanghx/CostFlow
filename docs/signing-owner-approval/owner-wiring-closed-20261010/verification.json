@@ -1,0 +1,42 @@
+{
+  "schema": "costflow.owner_input_wiring_verification.v1",
+  "checked_utc": "2026-10-10T18:27:28.639689+00:00",
+  "scope": "targeted offline public wiring only",
+  "pytest": {
+    "passed": 37,
+    "exit_code": 0,
+    "junit": "junit.xml",
+    "sha256": "a87c01b8eb015089d284622d8c9c84b5a4f7c39e0297d57cf57887d1897dca23"
+  },
+  "ruff": {
+    "exit_code": 0,
+    "scope": [
+      "stage_derived_owner_inputs.py",
+      "test_owner_wiring_contract.py"
+    ]
+  },
+  "python_compile_import": {
+    "exit_code": 0,
+    "python": "3.13.7",
+    "writes_pyc": false
+  },
+  "powershell_static_parse": {
+    "blocks": 7,
+    "exit_code": 0,
+    "native_execution": false
+  },
+  "two_file_patch": {
+    "git_apply_check_exit": 0,
+    "git_apply_exit": 0,
+    "exact_readback_match": true,
+    "scratch": "/tmp/costflow-owner-final-two-file-xkdi2h4g"
+  },
+  "original_controller_disabled_profile": {
+    "exit_code": 2,
+    "reason_code": "DERIVED_DISABLED",
+    "native_output_created": false
+  },
+  "no_actions_or_signing_or_remote_mutation": true,
+  "resource_budget_approved": false,
+  "full_product_or_windows_or_custody_acceptance": false
+}
