@@ -2288,10 +2288,6 @@ def run_payload_functional(binding: dict, archive: Path, baseline_setup: Path, b
                 from scripts.cloud_signed_package_intake import consume_signed_package
 
                 acquired = consume_signed_package(**completed_package, destination=intake_parent / "intake", deadline=started + 1170)
-            except BaseException:
-                stages[active] = "blocked"
-                failed_intake_cleanup()
-                raise
             finally:
                 clear_functional_download_credentials()
         context = prepare_payload_context(binding, archive, root / "intake", baseline_setup, baseline_full,
@@ -2343,12 +2339,19 @@ def run_payload_functional(binding: dict, archive: Path, baseline_setup: Path, b
         else:
             functional_native_flow(context, packed, root, source, started, stages, readings,
                                    updater_observations=updater_observations, scope=scope, diagnostic=diagnostic)
-    except Exception:
+    except BaseException as error:
+        if completed_package is None and not isinstance(error, Exception):
+            raise
         if stages[active] != "passed":
             stages[active] = "blocked"
-        if (completed_package is not None and intake_parent is not None and not installer_handoff
-                and "intake_cleanup" not in completed_receipt):
-            failed_intake_cleanup()
+        try:
+            if (completed_package is not None and intake_parent is not None and not installer_handoff
+                    and "intake_cleanup" not in completed_receipt):
+                failed_intake_cleanup()
+        finally:
+            # Cancellation after acquisition is still termination, never a QA result.
+            if not isinstance(error, Exception):
+                raise error
     try:
         cloud_dev.check_source(**source)
         functional_time_remaining(started)

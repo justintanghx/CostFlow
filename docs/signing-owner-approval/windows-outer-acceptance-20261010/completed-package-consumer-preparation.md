@@ -51,6 +51,14 @@ timeouts or deletion failure preserve remaining state, retain a negative cleanup
 receipt, and prevent success. No recursive deletion command or arbitrary root
 cleanup was added. Cancellation retains the negative receipt too.
 
+The entire owned pre-handoff block catches `BaseException`, including after
+successful intake and during preparation, signature checks or package readback.
+It records bounded owned-parent cleanup before re-raising the same cancellation
+object (`KeyboardInterrupt` or `SystemExit`). Cleanup failure or a second
+cancellation keeps the cleanup receipt negative and does not consume the original
+termination. It never enters the installer continuation on these paths. Legacy
+mode cancellation still propagates immediately.
+
 The original monotonic clock is shared: work/intake ends by 1170 seconds,
 process or failed-intake cleanup by 1190, trust cleanup by 1195, within the
 1200-second batch. No per-phase clock restarts or larger upload/retention limits

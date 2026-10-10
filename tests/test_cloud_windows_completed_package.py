@@ -271,6 +271,74 @@ def test_cancelled_intake_retains_negative_receipt_cleans_owned_files_and_clears
     assert "GITHUB_TOKEN" not in qa.os.environ
 
 
+@pytest.mark.parametrize("phase", ["after_consume", "preparation", "signature", "readback"])
+@pytest.mark.parametrize("termination", [KeyboardInterrupt, SystemExit])
+@pytest.mark.parametrize("cleanup", ["removed", "delete_failed", "cancelled_again"])
+def test_entire_owned_pre_handoff_cancellation_cleans_records_and_reraises(
+        completed_consumer, monkeypatch, phase, termination, cleanup):
+    state = completed_consumer
+    cancellation = termination("inert original cancellation")
+    entered = []
+    name = {"after_consume": "clear_functional_download_credentials", "preparation": "prepare_payload_context",
+            "signature": "observe_functional_pe", "readback": "completed_package_readback"}[phase]
+    original_step = getattr(qa, name)
+    def interrupt():
+        # The successful published API returned before every injected cancellation.
+        assert state.acquired["package_manifest"].is_file()
+        entered.append(phase)
+        raise cancellation
+    def cancel(*args, **kwargs):
+        if phase == "preparation":
+            remaining = qa.functional_time_remaining
+            def during_extract(started):
+                left = remaining(started)
+                if (state.root / "intake/payload").is_dir():
+                    interrupt()  # inside the real extraction loop, after its owned root exists
+                return left
+            monkeypatch.setattr(qa, "functional_time_remaining", during_extract)
+            original_step(*args, **kwargs)
+            pytest.fail("Preparation must reach the injected cancellation")
+        elif phase == "readback":
+            read_json = gate._json
+            def during_evidence(path, sha256):
+                value = read_json(path, sha256)
+                if path.name == "pack-readback.json":
+                    interrupt()  # inside the real readback, before its retained proof is returned
+                return value
+            monkeypatch.setattr(gate, "_json", during_evidence)
+            original_step(*args, **kwargs)
+            pytest.fail("Readback must reach the injected cancellation")
+        else:
+            original_step(*args, **kwargs)
+            interrupt()
+    monkeypatch.setattr(qa, name, cancel)
+    if cleanup != "removed":
+        original_unlink = Path.unlink
+        def unlink(path, *args, **kwargs):
+            if path.name == "download.pending":
+                if cleanup == "cancelled_again":
+                    raise KeyboardInterrupt("inert second cancellation during cleanup")
+                raise OSError("inert delete refusal after successful intake")
+            return original_unlink(path, *args, **kwargs)
+        monkeypatch.setattr(Path, "unlink", unlink)
+    with pytest.raises(termination) as caught:
+        state.run()
+    assert caught.value is cancellation  # preserve termination, including SystemExit
+    assert entered == [phase] and len(state.calls) == 1 and not state.flows
+    receipt = json.loads((state.root / "reports/summary.json").read_bytes())
+    assert receipt["passed"] is receipt["full_setup_installer_executed"] is False
+    assert receipt["outer_terminal_received"] is False
+    assert receipt["stages"]["pack_readback" if phase == "readback" else "payload_readback"] == "blocked"
+    assert receipt["intake_cleanup"]["complete"] is (cleanup == "removed")
+    assert (state.root / "completed-package").exists() is (cleanup != "removed")
+    if cleanup != "removed":
+        assert receipt["stages"]["cleanup"] == "failed"
+        assert receipt["owned_process_cleanup"]["cleanup_failures"] == 1
+    assert state.request["policy_path"].is_file() and all(p.is_file() for p in state.baseline)
+    assert "GITHUB_TOKEN" not in qa.os.environ and "COSTFLOW_SOURCE_READ_TOKEN" not in qa.os.environ
+    assert "inert original cancellation" not in (state.root / "reports/summary.json").read_text()
+
+
 def test_final_source_failure_keeps_actual_execution_and_makes_cleanup_negative(completed_consumer, monkeypatch):
     state = completed_consumer
     calls = []
