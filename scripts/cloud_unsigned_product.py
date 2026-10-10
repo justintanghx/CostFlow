@@ -708,6 +708,12 @@ def diagnostic_run(output):
               "cleanup": {"complete": False}, **FALSE_FLAGS}
     env = diagnostic_environment(os.environ)
     try:
+        dotnet = shutil.which("dotnet.exe")
+        require(dotnet is not None, "PREINSTALLED_NET8_REQUIRED")
+        diagnostic_command("host-runtimes", [dotnet, "--list-runtimes"], output, env,
+                           min(deadline, time.monotonic()+30), report)
+        runtimes = (output / "host-runtimes.txt").read_text(encoding="utf-8", errors="replace")
+        require(any(line.startswith("Microsoft.NETCore.App 8.0.") for line in runtimes.splitlines()), "PREINSTALLED_NET8_REQUIRED")
         venv, build, package = work / "venv", work / "build", work / "package"
         python = venv / "Scripts/python.exe"
         stages = (
@@ -784,7 +790,11 @@ def download_diagnostic_artifact(destination, artifact_id, expected_sha, context
         try:
             response = opener.open(urllib.request.Request(url + "/zip", headers=headers), timeout=min(30, max(0.01, deadline-time.monotonic())))
         except urllib.error.HTTPError as redirect:
-            require(redirect.code == 302, "ARTIFACT_REDIRECT_STATUS")
+            if redirect.code != 302:
+                problem = ProductError("UNSIGNED_PRODUCT_DIAGNOSTIC_ARTIFACT_REDIRECT_STATUS")
+                problem.http_status = redirect.code
+                redirect.close()
+                raise problem from None
             location = redirect.headers.get("Location", "")
             redirect.close()
         else:
@@ -803,7 +813,7 @@ def download_diagnostic_artifact(destination, artifact_id, expected_sha, context
             while chunk := incoming.read(1024 * 1024):
                 require(time.monotonic() < deadline, "ARTIFACT_DOWNLOAD_TIMEOUT")
                 count += len(chunk)
-                require(count <= LIMITS["upload_reserved_bytes"], "ARTIFACT_DOWNLOAD_CAP")
+                require(count <= metadata["size_in_bytes"] <= LIMITS["upload_reserved_bytes"], "ARTIFACT_DOWNLOAD_CAP")
                 outgoing.write(chunk)
         actual = file_identity(destination)
         require(actual == {"bytes": metadata["size_in_bytes"], "sha256": expected_sha}, "ARTIFACT_DOWNLOAD_HASH")
@@ -855,8 +865,17 @@ def diagnostic_artifact_worker(output, artifact_id, expected_sha):
         download_diagnostic_artifact(archive, artifact_id, expected_sha, os.environ,
                                      deadline - DIAGNOSTIC_LIMITS["artifact_cleanup_seconds"])
         report.update(read_diagnostic_artifact(archive, work / "readback", source, os.environ["GITHUB_RUN_ID"], expected_sha))
+    except BaseException as error:
+        report["passed"] = False
+        report["failure_code"] = failure_code(error)
+        if type(getattr(error, "http_status", None)) is int:
+            report["http_status"] = error.http_status
     finally:
-        diagnostic_cleanup(work, deadline, report)
+        try:
+            diagnostic_cleanup(work, deadline, report)
+        except BaseException as error:
+            report["passed"] = False
+            report["cleanup_failure_code"] = failure_code(error)
         _write_diagnostic_json(output / "artifact-worker.json", report)
     require(report["passed"] and report["cleanup"]["complete"], "ACTUAL_ARTIFACT_READBACK")
     diagnostic_authority(os.environ)
@@ -882,6 +901,13 @@ def diagnostic_artifact(output, artifact_id, expected_sha):
         report["passed"] = True
     except BaseException as error:
         report["failure_code"] = failure_code(error)
+        worker_path = output / "artifact-worker.json"
+        if worker_path.is_file():
+            try:
+                require(worker_path.stat().st_size <= DIAGNOSTIC_LIMITS["summary_bytes"], "WORKER_REPORT_CAP")
+                report["readback"] = signing._json(worker_path, signing._sha256(worker_path))
+            except Exception:
+                report["worker_report_unreadable"] = True
         # A killed download/reader cannot self-clean; the outer owner has reaped
         # its children, so inventory and delete only this fresh private work.
         if (output / "artifact-work").exists():
@@ -937,6 +963,8 @@ def main(argv=None) -> int:
                 stream.write("path=" + str(selected) + "\nready=true\n")
             return 0
         if args.diagnostic in {"artifact", "artifact-worker"}:
+            if isinstance(args.artifact_sha256, str) and args.artifact_sha256.startswith("sha256:"):
+                args.artifact_sha256 = args.artifact_sha256[7:]
             if not args.artifact_id or not signing._hex(args.artifact_sha256):
                 parser.error("Exact uploaded artifact identity required")
             if args.diagnostic == "artifact":

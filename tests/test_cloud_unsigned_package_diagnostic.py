@@ -283,6 +283,7 @@ def test_diagnostic_whole_route_retains_success_or_honest_failure_and_one_pack(t
     transport, _, source, *_ = retained
     monkeypatch.setattr(product, "diagnostic_authority", lambda context: source)
     monkeypatch.setattr(product, "diagnostic_run_once", lambda context: None)
+    monkeypatch.setattr(product.shutil, "which", lambda name: "SYNTHETIC_DOTNET_NEVER_EXECUTED")
     monkeypatch.setenv("GITHUB_RUN_ID", "123")
     base = time.monotonic()
     monkeypatch.setattr(product, "diagnostic_deadline", lambda context, key="CF_OPERATION_DEADLINE": base+(5 if key=="CF_OPERATION_DEADLINE" else 10))
@@ -291,6 +292,8 @@ def test_diagnostic_whole_route_retains_success_or_honest_failure_and_one_pack(t
         calls.append((label,args))
         report.setdefault("commands",[]).append({"stage":label,"tree_cleanup_complete":failure!="process_cleanup"})
         (output/"work/synthetic-stage-data.txt").write_text("owned portable control-plane data")
+        if label=="host-runtimes":
+            (output/"host-runtimes.txt").write_text("Microsoft.NETCore.App 8.0.22 [synthetic runtime path]")
         package = output/"work/package"
         if label=="package":
             (package/"public").mkdir(parents=True)
@@ -312,7 +315,8 @@ def test_diagnostic_whole_route_retains_success_or_honest_failure_and_one_pack(t
     code=product.diagnostic_run(output)
     summary=json.loads((output/"public/summary.json").read_text())
     assert sum(label=="package" for label,_ in calls)==1
-    assert "build-unsigned" in calls[1][1] and "--expected-commit" in calls[1][1]
+    build_args=next(args for label,args in calls if label=="build")
+    assert "build-unsigned" in build_args and "--expected-commit" in build_args
     assert not any("--approval" in args for _,args in calls)
     assert all(summary[k] is False for k in product.FALSE_FLAGS)
     if failure:
@@ -335,6 +339,30 @@ def test_literal_cleanup_refuses_link_without_deleting_target(tmp_path):
     with pytest.raises(product.ProductError, match="CLEANUP_LINK"):
         product.diagnostic_cleanup(work, time.monotonic()+1, report)
     assert foreign.read_text() == "preserve" and report["cleanup"]["complete"] is False
+
+
+def test_artifact_worker_failure_reason_and_numeric_http_status_survive_cleanup(tmp_path, monkeypatch):
+    source = {"commit":"a"*40,"tree":"b"*40}
+    monkeypatch.setattr(product,"diagnostic_authority",lambda context:source)
+    monkeypatch.setattr(product,"diagnostic_deadline",lambda *args:time.monotonic()+240)
+    def missing(*args):
+        error=product.ProductError("UNSIGNED_PRODUCT_DIAGNOSTIC_ARTIFACT_REDIRECT_STATUS")
+        error.http_status=404
+        raise error
+    monkeypatch.setattr(product,"download_diagnostic_artifact",missing)
+    with pytest.raises(product.ProductError,match="ACTUAL_ARTIFACT_READBACK"):
+        product.diagnostic_artifact_worker(tmp_path,12,"a"*64)
+    worker=json.loads((tmp_path/"artifact-worker.json").read_text())
+    assert worker["passed"] is False and worker["http_status"]==404
+    assert worker["cleanup"]["complete"] is True and not (tmp_path/"artifact-work").exists()
+    monkeypatch.setenv("GITHUB_TOKEN","SYNTHETIC_READ_TOKEN")
+    def child_failure(label,args,output,env,deadline,report,**kwargs):
+        report.setdefault("commands",[]).append({"tree_cleanup_complete":True})
+        raise product.ProductError("UNSIGNED_PRODUCT_DIAGNOSTIC_COMMAND_EXIT")
+    monkeypatch.setattr(product,"diagnostic_command",child_failure)
+    assert product.diagnostic_artifact(tmp_path,12,"a"*64)==1
+    terminal=json.loads((tmp_path/"artifact-readback.json").read_text())
+    assert terminal["passed"] is False and terminal["readback"]["http_status"]==404
 
 
 @pytest.mark.parametrize("change", [None, "redirect", "token_redirect", "source", "hash", "size", "second_redirect"])
