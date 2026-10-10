@@ -1,0 +1,127 @@
+{
+  "schema": "costflow.derived_package_policy.v1",
+  "enabled": false,
+  "signing_allowed": false,
+  "key_handoff_approved": false,
+  "package_assembly_approved": false,
+  "fixed_stage_approved": false,
+  "windows_rehearsal_qualified": false,
+  "temporary_root_approved": false,
+  "source": {
+    "commit": "",
+    "tree": "",
+    "release_version": "",
+    "python": "3.13.7",
+    "lock_manifest_sha256": ""
+  },
+  "producer": {
+    "repository": "justintanghx/CostFlow",
+    "commit": "7e628f5a8d036beeee997f8f3596d487ddab11ec",
+    "tree": "fecfd6b37488d2ca11f9b782c9ab9e61fd7fb1d9",
+    "ref": "",
+    "workflow_path": ".github/workflows/cloud-unsigned-generic.yml",
+    "workflow_sha256": "d3e98d7592a27397dc5303389e64e64a2fed9ad5924055cf66356dc6b232ecf7"
+  },
+  "root_signing": {
+    "repository": "justintanghx/CostFlow-Signing",
+    "commit": "",
+    "tree": "",
+    "ref": "",
+    "workflow_path": ".github/workflows/cloud-signing-fixed.yml",
+    "workflow_sha256": ""
+  },
+  "stage": {
+    "repository": "justintanghx/CostFlow-Signing",
+    "commit": "",
+    "tree": "",
+    "ref": "",
+    "workflow_path": ".github/workflows/cloud-derived-package-owner.disabled.yml",
+    "workflow_sha256": ""
+  },
+  "implementation": {
+    "commit": "",
+    "tree": "",
+    "code": {}
+  },
+  "ci_sha256": "b1a8ce43ebf6f1b482089e58fa2fbf39aefea49a66b33b9092a4af217e38bbf0",
+  "signer": {
+    "subject": "CN=CostFlow Code Signing",
+    "issuer": "CN=CostFlow Internal CA",
+    "thumbprint": "91BBE2E6D18AB05DBF80BC02DDE18C358D58E896",
+    "certificate_sha256": "7b250c5ba84981a81d2077fb3a5392be0d6610903c3e7bf6557e34e426b3e19e",
+    "root_sha256": "5d4e6ba6d3bb0ac2a39e270874f3ea6a9afa3239c05cb9d706583b0cbd44e5a9"
+  },
+  "timestamp": {
+    "required": true,
+    "protocol": "RFC3161",
+    "digest": "sha256",
+    "servers": [
+      "http://timestamp.digicert.com",
+      "http://timestamp.sectigo.com",
+      "http://time.certum.pl"
+    ],
+    "max_attempts": 3
+  },
+  "verification_tools": {
+    "python": {
+      "path": "",
+      "bytes": 0,
+      "sha256": ""
+    },
+    "pwsh": {
+      "path": "",
+      "bytes": 0,
+      "sha256": ""
+    },
+    "signtool": {
+      "path": "",
+      "bytes": 0,
+      "sha256": ""
+    }
+  },
+  "custody": {
+    "pfx_bytes": 0,
+    "pfx_sha256": ""
+  },
+  "assembly": {
+    "compiler_root": "",
+    "extractor": {
+      "path": "",
+      "bytes": 0,
+      "sha256": ""
+    },
+    "ca": {
+      "path": "",
+      "bytes": 0,
+      "sha256": ""
+    }
+  },
+  "limits": {
+    "seconds": 1200,
+    "attempts": 1,
+    "roles": [
+      "stub",
+      "setup",
+      "full_setup"
+    ],
+    "root_artifact_bytes": 251658240,
+    "unsigned_artifact_bytes": 249561088,
+    "package_artifact_bytes": 805306368,
+    "expanded_bytes": 2147483648,
+    "retention_days": 1,
+    "application_execution_allowed": false,
+    "installer_execution_allowed": false,
+    "machine_trust_allowed": false
+  },
+  "promotion_allowed": false,
+  "pending": [
+    "reviewed fixed EXE signing next version and successful authenticated same-source root artifact",
+    "reviewed fixed producer V7 tag (not presumed installed)",
+    "exact product source, Python/lock identity and latest real six-job CI",
+    "separate Signing-stage fixed tag/workflow and CostFlow implementation commit/tree/code pins",
+    "explicit three-role custody duration and assembly/temporary CurrentUser Root scope review",
+    "pinned existing public root/tools; Windows compiler/extractor qualification remains false",
+    "owned Windows cancellation, timeout, native key/certificate/Root and process-tree cleanup rehearsal",
+    "completed original package artifact and independent review before any activation"
+  ]
+}

@@ -13,20 +13,20 @@
     "sha256": ""
   },
   "code": {
-    "scripts/cloud_full_setup.py": "c6a37065ae4ee58b86bb431a98181df409c864e22af0305198e629899ba37a5f",
+    "scripts/cloud_full_setup.py": "4c98f5b7edaa79b6225b818cb53ce60ab4c8d7c979682c75bd1c629d3170981d",
     "scripts/build_full_setup.py": "16b8fd7f2f8198b2bf34aa86ead43ef659fe8f4118257272918385739148fe35",
     "scripts/read_inno_payload.py": "755a801cee5554b099bfbbcb408a9ada4b0f87ebb0e979c1b6c673d140047649",
     "scripts/release_signing_preflight.py": "c6962fa13d16cf3a159925cec13a27232269e3815360423476797bc6d4f6afce",
-    "scripts/cloud_velopack_fixture.py": "fad3bb1141f4ed100acd87286b60feaf53ece27c2224bacb601e4f9ba5f15826",
-    "scripts/cloud_wrapper_checkpoint.py": "ae79a9d33c6017e614cdd75b2f1a31ff1afe8c9e3f833dfb5af4385c7447a6c3",
-    "scripts/Verify-CostFlowWrapperSignature.ps1": "130fd911c23d687b790b373cb341b8443c42c937ee6c97ff1b7ca489e8f9abdd",
+    "scripts/cloud_velopack_fixture.py": "58d7619f135e7c745313b2c2990cb03b121ab248dff81a5e8c782f20623d0863",
+    "scripts/cloud_wrapper_checkpoint.py": "751cbac0057272e675bff3381880c77e5f30575968fa4febd45c28bf08374401",
+    "scripts/Verify-CostFlowWrapperSignature.ps1": "f88633e753f3a1c431d5c321ec22a355866d1dc5ddf369065ce50e33e4bd1998",
     "scripts/cloud_inno_compiler_lock.json": "c44e4bc9d2993bba84b68fede783b7f6e0a772df9a1811445b6af0f776e9776e",
     "scripts/cloud_inno_extract_windows_lock.json": "5e5ce0cad603feade8b7a3d2eecd0a1fad0c39c24c6be99d66395932cd04f7b5",
     "installer/CostFlow-Full-Setup.iss": "65dafa2754538ed99d52e8038a7d7e73b68d857a1f345af4bfdd2df27875d55a",
     "velopack_poc/InstallCert.ps1": "162af7974c774d68a3ba84f9e97ddd9a06bdbcadd5c643d075d6a942a5070ae9",
     "scripts/Invoke-LivePreparedOwner.ps1": "1fa46a26b79da26451c5364760b8630b0306873f928bc01331b30eeb73d53308",
-    "scripts/Invoke-PreparedSigning.ps1": "8d38c8bca5138048d79540c8eb27f9128d70f95872401b256a4bcdc7cbda40b9",
-    "scripts/cloud_wrapper_live_owner.py": "00fa59bf589ee9aa17cce47247a8f3a43229b68c149f674086fed0ec1f0e2423",
+    "scripts/Invoke-PreparedSigning.ps1": "8f27d111da937549188cf56af7992aa643769526b7cad55e8c5aa246a8c63cee",
+    "scripts/cloud_wrapper_live_owner.py": "ae67004d9b2c1e327c55500ed5b0300ff0989f78d7ae30212a8212a161b4bd36",
     "scripts/cloud_wrapper_signing.py": "b74c5bbd90f1e76b8033d3f77ae5d4b75ecb66cec18613dc470c611acc873131"
   },
   "inputs": {

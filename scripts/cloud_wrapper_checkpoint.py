@@ -457,6 +457,7 @@ def load_plan(path, sha256, payload, version, inventory):
     if live:
         from scripts import cloud_wrapper_live_owner as owner
 
+        owner = owner.implementation(plan["owner_policy"])
         native_policy = owner.policy(plan["owner_policy"])
         require({key: plan["source"][key] for key in native_policy["source"]}
                 == native_policy["source"], "SOURCE")
@@ -468,7 +469,10 @@ def load_plan(path, sha256, payload, version, inventory):
     for item in plan["verification_tools"].values():
         bound(item)
     parent = bound(plan["parent_handoff"])
-    _, loaded = gate.verify_prepared_handoff(parent, plan["parent_handoff"]["sha256"], payload)
+    if live and owner.__name__.endswith("cloud_derived_package_owner"):
+        _, loaded = owner.verify_parent(parent, plan["parent_handoff"]["sha256"], payload)
+    else:
+        _, loaded = gate.verify_prepared_handoff(parent, plan["parent_handoff"]["sha256"], payload)
     require(gate._same(plan["source"], loaded["policy"]["source"]), "SOURCE")
     require(gate._same(inventory, loaded["readback"]["files"]), "PAYLOAD")
     require(set(plan["stages"]) == {"stub", "setup"}, "TARGET_SCOPE")
@@ -521,9 +525,10 @@ def prepare(path, sha256, payload, version, inventory, output, *, deadline=None,
         "deadline": state.deadline,
         "_invocation": state,
     }
+    from scripts.cloud_derived_package_owner import DerivedNativeOwner
     from scripts.cloud_wrapper_live_owner import PreparedNativeOwner
 
-    require(("owner_policy" in plan) == (type(owner) is PreparedNativeOwner), "LIVE_OWNER_REQUIRED")
+    require(("owner_policy" in plan) == (type(owner) in (PreparedNativeOwner, DerivedNativeOwner)), "LIVE_OWNER_REQUIRED")
     if owner is not None:
         owner.bind(context)
         context["_owner"] = owner

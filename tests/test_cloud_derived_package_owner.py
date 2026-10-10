@@ -1,0 +1,572 @@
+"""Explicit inert API/native/compiler doubles; never signing/Actions/Windows proof."""
+import copy
+import hashlib
+import io
+import json
+import shutil
+import subprocess
+import time
+import zipfile
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from types import SimpleNamespace
+from urllib.parse import urlsplit
+
+import pytest
+
+from scripts import cloud_derived_package_owner as owner
+from scripts import cloud_full_setup as full
+from scripts import cloud_signed_package_intake as intake
+from scripts import cloud_velopack_fixture as packer
+from scripts import cloud_wrapper_checkpoint as wrapper
+from scripts import release_signing_preflight as gate
+from tests import test_cloud_full_setup as full_tests
+from tests import test_cloud_windows_payload_functional as root_tests
+from tests import test_cloud_wrapper_checkpoint as wrapper_tests
+from tests import test_cloud_wrapper_live_owner as live_tests
+from tests.test_cloud_wrapper_checkpoint import document, pe, put, synthetic_signature
+
+prepared = wrapper_tests.prepared
+synthetic_intake = root_tests.synthetic_intake
+
+
+def encoded(value):
+    return json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()
+
+
+def zipped(rows, *, comment=b""):
+    stream = io.BytesIO()
+    with zipfile.ZipFile(stream, "w") as archive:
+        archive.comment = comment
+        for name, raw in sorted(rows.items()):
+            archive.writestr(name, raw)
+    return stream.getvalue()
+
+
+def rows(blobs):
+    return [{"path": name, "bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest()} for name, raw in sorted(blobs.items())]
+
+
+@pytest.fixture
+def chain(prepared, synthetic_intake, tmp_path, monkeypatch):
+    repository = owner.ROOT
+    with monkeypatch.context() as patch:
+        patch.setattr(full_tests, "start_stub", lambda _: None)
+        patch.setattr(full_tests, "start_setup", lambda _: None)
+        patch.setattr(full_tests, "finish_pack", lambda _: (tmp_path / "pack/packages", None))
+        assembled = full_tests.assembled.__wrapped__(prepared, tmp_path, monkeypatch)
+    control = tmp_path / "derived-control"
+    for name in owner.CODE:
+        source = (full.ROOT / name) if (full.ROOT / name).exists() else repository / name
+        destination = control / name
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, destination)
+    shutil.copyfile(packer.ROOT / "scripts/cloud_velopack_tool_lock.json", control / "scripts/cloud_velopack_tool_lock.json")
+    monkeypatch.setattr(owner, "ROOT", control)
+    monkeypatch.setattr(wrapper, "ROOT", control)
+    monkeypatch.setattr(full, "ROOT", control)
+    monkeypatch.setattr(full.inno, "ROOT", control)
+    monkeypatch.setattr(packer, "ROOT", control)
+    monkeypatch.setattr(packer, "LOCK_NAME", str(control / "scripts/cloud_velopack_tool_lock.json"))
+    current_path, root_archive, _ = synthetic_intake(current=True)
+    binding = json.loads(current_path.read_text())["binding"]
+    with zipfile.ZipFile(root_archive) as outer:
+        with zipfile.ZipFile(io.BytesIO(outer.read("costflow-fixed-result.zip"))) as archive:
+            documents = {name: json.loads(archive.read(name)) for name in owner.RECEIPTS}
+    source = {**binding["source"], "release_version": prepared["context"]["version"]}
+    ci_bytes = (repository / ".github/workflows/ci.yml").read_bytes()
+    source_files = {".github/workflows/ci.yml": ci_bytes, ".python-version": b"3.13.7\n",
+        "costflow/__init__.py": ('__version__ = "' + source["release_version"] + '"\n').encode(),
+        "requirements/cloud-locks.json": b'{"synthetic":true}', "CostFlow.spec": b"synthetic spec",
+        "scripts/cloud_dev.py": b"synthetic recipe, never executed"}
+    source["lock_manifest_sha256"] = hashlib.sha256(source_files["requirements/cloud-locks.json"]).hexdigest()
+    for value in documents.values():
+        if "source" in value:
+            value["source"] = copy.deepcopy(source)
+    source_zip = zipped(source_files, comment=source["commit"].encode())
+    original_payload = {row["path"]: (prepared["payload"] / row["path"]).read_bytes() for row in gate.inventory_rows(prepared["payload"])}
+    unsigned_payload = {**original_payload, "CostFlow.exe": pe(b"synthetic first-stage app")}
+    metadata = {"source.zip": source_zip, "experiment.json": b'{"synthetic":true}', "policy.json": b'{"synthetic":true}',
+        "evidence/identity.json": encoded({"head": source["commit"], "tree": source["tree"], "dirty": False,
+            "python": "3.13.7", "command": "build-unsigned"}), "evidence/self-test.txt": b"SELFTEST_OK\n",
+        "package-metadata/[Content_Types].xml": b"synthetic metadata"}
+    main = rows(unsigned_payload)[0]
+    metadata["evidence/unsigned-build.json"] = encoded({"schema": "costflow.unsigned_build.v1",
+        "source": {k: source[k] for k in ("commit", "tree")}, "release_qualified": False,
+        "executable": {"name": "CostFlow.exe", **{k: main[k] for k in ("bytes", "sha256")}},
+        "self_test_sha256": hashlib.sha256(metadata["evidence/self-test.txt"]).hexdigest()})
+    normalized = {"schema": "costflow.fixed_signing_inventory.v1", "source": {k: source[k] for k in ("commit", "tree")},
+        "files": rows(unsigned_payload), "sign_targets": ["CostFlow.exe"], "transport_metadata": rows(metadata)}
+    unsigned_inner = zipped({**metadata, **{"payload/" + k: v for k, v in unsigned_payload.items()}})
+    unsigned_outer = zipped({"unsigned-product.zip": unsigned_inner})
+    request = documents["request.json"]
+    request.update(source_commit=source["commit"], artifact_sha256=hashlib.sha256(unsigned_outer).hexdigest(),
+        manifest_sha256=owner.canonical(normalized)["sha256"], inventory_sha256=owner.canonical(normalized["files"])["sha256"])
+    documents["normalized-input.json"] = normalized
+    root_policy = documents["request-policy.json"]
+    root_policy["recipe_sha256"] = {name: hashlib.sha256(source_files[name]).hexdigest() for name in ("CostFlow.spec", "scripts/cloud_dev.py")}
+    unsigned = documents["unsigned-manifest.json"]
+    unsigned.update(files=normalized["files"], source_archive={k: rows(metadata)[-1][k] for k in ("bytes", "sha256")})
+    unsigned["source_archive"] = {"bytes": len(source_zip), "sha256": hashlib.sha256(source_zip).hexdigest()}
+    unsigned.update(recipe_sha256=root_policy["recipe_sha256"], original_evidence=[row for row in normalized["transport_metadata"] if row["path"] != "source.zip"])
+    unsigned["artifact"].update(name="costflow-unsigned-product", bytes=len(unsigned_outer), sha256=request["artifact_sha256"])
+    unsigned["request"] = copy.deepcopy(request)
+    template = documents["authority.json"]["approval_template"]
+    template["source"] = source
+    approval = documents["approval.json"]
+    approval.update(source=source, policy_sha256=owner.canonical(root_policy)["sha256"],
+        internal_manifest_sha256=owner.canonical(unsigned)["sha256"], payload_inventory_sha256=request["inventory_sha256"])
+    approval["fixed_request"].update(inputs=request, fingerprint=owner.canonical(request)["sha256"],
+        authority_sha256=owner.canonical(documents["authority.json"])["sha256"])
+    readback = documents["readback.json"]
+    readback.update(files=rows(original_payload), unsigned_manifest_sha256=approval["internal_manifest_sha256"])
+    readback["signatures"][0]["sha256"] = rows(original_payload)[0]["sha256"]
+    result = documents["result.json"]
+    result.update(unsigned_manifest_sha256=approval["internal_manifest_sha256"], approval_sha256=owner.canonical(approval)["sha256"],
+        readback_sha256=owner.canonical(readback)["sha256"])
+    documents["root-result.json"]["approval_sha256"] = result["approval_sha256"]
+    root_bytes = zipped({"costflow-fixed-result.zip": zipped({**{name: encoded(value) for name, value in documents.items()},
+        **{"payload/" + k: v for k, v in original_payload.items()}})})
+    root_archive.write_bytes(root_bytes)
+    value = json.loads((repository / owner.POLICY).read_text())
+    for key in ("enabled", "signing_allowed", "key_handoff_approved", "package_assembly_approved", "fixed_stage_approved",
+                "windows_rehearsal_qualified", "temporary_root_approved"):
+        value[key] = True  # Explicit synthetic fixture only; tracked policy stays false.
+    value.update(source=source, pending=[], signer=copy.deepcopy(gate.SIGNER))
+    for key, commit, tree in (("producer", "3" * 40, "4" * 40), ("stage", "6" * 40, "7" * 40)):
+        value[key].update(commit=commit, tree=tree, ref="refs/tags/synthetic-" + key,
+            workflow_sha256=hashlib.sha256(("synthetic " + key).encode()).hexdigest())
+    value["root_signing"].update(commit=binding["signing_commit"], tree=binding["signing_tree"],
+        ref="refs/tags/" + binding["signing_tag"], workflow_sha256=hashlib.sha256(b"synthetic root_signing").hexdigest())
+    unsigned["producer"].update(workflow_commit=value["producer"]["commit"], branch="synthetic-producer")
+    # Producer bytes above changed only in root receipts; refresh affected hashes.
+    approval["internal_manifest_sha256"] = owner.canonical(unsigned)["sha256"]
+    readback["unsigned_manifest_sha256"] = approval["internal_manifest_sha256"]
+    result.update(unsigned_manifest_sha256=approval["internal_manifest_sha256"], approval_sha256=owner.canonical(approval)["sha256"],
+        readback_sha256=owner.canonical(readback)["sha256"])
+    documents["root-result.json"]["approval_sha256"] = result["approval_sha256"]
+    root_bytes = zipped({"costflow-fixed-result.zip": zipped({**{name: encoded(item) for name, item in documents.items()},
+        **{"payload/" + k: v for k, v in original_payload.items()}})})
+    root_archive.write_bytes(root_bytes)
+    value["verification_tools"] = {**prepared["plan"]["verification_tools"], "python": put(tmp_path / "inert-python.exe", b"not an executable")}
+    value["custody"] = {"pfx_bytes": 1, "pfx_sha256": "a" * 64}  # Metadata only, no PFX exists.
+    value["assembly"] = {"compiler_root": assembled["plan"]["compiler_root"], "extractor": assembled["plan"]["extractor"], "ca": assembled["plan"]["inputs"]["ca"]}
+    value["implementation"] = {"commit": "8" * 40, "tree": "9" * 40,
+        "code": {name: gate._sha256(control / name) for name in owner.CODE}}
+    descriptor = document(control / owner.POLICY, value)
+    stage_run, root_artifact = "902", 901
+    for key, val in {"GITHUB_REPOSITORY": owner.SIGNING_REPOSITORY, "GITHUB_EVENT_NAME": "workflow_dispatch",
+        "GITHUB_ACTOR": "justintanghx", "GITHUB_TRIGGERING_ACTOR": "justintanghx", "GITHUB_REF": value["stage"]["ref"],
+        "GITHUB_WORKFLOW_SHA": value["stage"]["commit"], "APPROVED_WORKFLOW_SHA": value["stage"]["commit"],
+        "GITHUB_RUN_ID": stage_run, "GITHUB_TOKEN": "inert-signing-read", "COSTFLOW_SOURCE_READ_TOKEN": "inert-product-read"}.items():
+        monkeypatch.setenv(key, val)
+    fixture = dict(value=value, descriptor=descriptor, prepared=prepared, assembled=assembled,
+        root_run=str(binding["run_id"]), root_artifact=root_artifact, stage_run=stage_run,
+        root_digest=hashlib.sha256(root_bytes).hexdigest(), root_bytes=root_bytes, producer_bytes=unsigned_outer,
+        request=request, source_files=source_files, api_calls=[], changes={}, package_bytes=None)
+    monkeypatch.setattr(owner.http, "HttpTransport", lambda: FakeTransport(fixture))
+    return fixture
+
+
+class FakeTransport:
+    def __init__(self, fixture):
+        self.fixture = fixture
+
+    def open(self, url, headers, timeout):
+        f, part = self.fixture, urlsplit(url)
+        f["api_calls"].append((url, headers.copy()))
+        if part.hostname == "storage.actions.githubusercontent.com":
+            assert "Authorization" not in headers
+            return Response(f["downloads"][part.path])
+        assert part.hostname == "api.github.com" and "Authorization" in headers
+        _, _, account, repository, *tail = part.path.split("/")
+        repository = account + "/" + repository
+        route = "/".join(tail)
+        value, request = f["value"], f["request"]
+        pins = [pin for pin in (value["producer"], value["root_signing"], value["stage"]) if pin["repository"] == repository]
+        if route.startswith("git/commits/"):
+            commit = route.split("/")[-1]
+            tree = next((pin["tree"] for pin in pins if pin["commit"] == commit), value["source"]["tree"])
+            body = {"sha": commit, "tree": {"sha": tree}}
+        elif route.startswith("git/ref/tags/"):
+            pin = next(pin for pin in pins if pin["ref"].endswith("/" + route.split("/")[-1]))
+            body = {"ref": pin["ref"], "object": {"type": "commit", "sha": pin["commit"], "url":
+                f"https://api.github.com/repos/{repository}/git/commits/{pin['commit']}"}}
+        elif route.startswith("contents/"):
+            path = route.removeprefix("contents/")
+            pin = next((pin for pin in pins if pin["workflow_path"] == path), None)
+            key = next((key for key in ("producer", "root_signing", "stage") if value[key] is pin), None)
+            raw = ("synthetic " + key).encode() if pin else f["source_files"][path]
+            if f["changes"].get("old_ci") and path == ".github/workflows/ci.yml":
+                raw = b"synthetic old CI"
+            body = {"type": "file", "encoding": "base64", "path": path, "size": len(raw),
+                "sha": hashlib.sha1(b"blob " + str(len(raw)).encode() + b"\0" + raw).hexdigest(),
+                "content": __import__("base64").b64encode(raw).decode()}
+        elif route.startswith("actions/workflows/"):
+            if "ci.yml" in route:
+                body = {"total_count": 1, "workflow_runs": [ci_run(f)]}
+            elif value["stage"]["workflow_path"].split("/")[-1] in route:
+                matches = [run(f, "stage", f["stage_run"])]
+                if f["changes"].get("replay"):
+                    matches.append({**matches[0], "id": 900, "conclusion": "cancelled", "status": "completed"})
+                body = {"total_count": len(matches), "workflow_runs": matches}
+            else:
+                body = {"total_count": 1, "workflow_runs": [run(f, "producer", request["build_run_id"])]}
+        elif route.endswith("/jobs"):
+            jobs = [{"id": i + 1, "run_id": 903, "name": name, "status": "completed", "conclusion": "success"} for i, name in enumerate(sorted(owner.legacy.JOBS))]
+            if f["changes"].get("missing_job"):
+                jobs.pop()
+            body = {"total_count": len(jobs), "jobs": jobs}
+        elif route.startswith("actions/runs/") and route.endswith("/artifacts"):
+            run_id = route.split("/")[2]
+            artifact_id = (f["root_artifact"] if run_id == f["root_run"] else int(request["artifact_id"])
+                if run_id == request["build_run_id"] else 904)
+            body = {"total_count": 1, "artifacts": [artifact(f, artifact_id)]}
+        elif route.startswith("actions/runs/"):
+            run_id = route.split("/")[-1]
+            key = "root_signing" if run_id == f["root_run"] else "producer" if run_id == request["build_run_id"] else "stage"
+            body = run(f, key, run_id)
+        elif route.endswith("/zip"):
+            artifact_id = int(route.split("/")[-2])
+            data = (f["root_bytes"] if artifact_id == f["root_artifact"] else f["producer_bytes"]
+                    if artifact_id == int(request["artifact_id"]) else f["package_bytes"])
+            f.setdefault("downloads", {})["/" + str(artifact_id)] = data
+            return Response(b"", status=302, headers={"Location": "https://storage.actions.githubusercontent.com/" + str(artifact_id)})
+        else:
+            body = artifact(f, int(route.split("/")[-1]))
+        return Response(encoded(body))
+
+
+class Response(io.BytesIO):
+    def __init__(self, raw, status=200, headers=None):
+        super().__init__(raw)
+        self.status, self.headers = status, headers or {}
+
+
+def run(f, key, run_id):
+    pin = f["value"][key]
+    now = (datetime.now(UTC) - timedelta(minutes=5)).isoformat().replace("+00:00", "Z")
+    completed = key != "stage" or f["package_bytes"] is not None
+    title = (f"CostFlow derived package EXE artifact {f['root_artifact']} profile {f['descriptor']['sha256']}" if key == "stage"
+        else "synthetic producer source " + f["value"]["source"]["commit"])
+    body = {"id": int(run_id), "run_attempt": 1, "event": "workflow_dispatch", "head_sha": pin["commit"],
+        "head_branch": pin["ref"].removeprefix("refs/tags/"), "path": pin["workflow_path"], "repository": {"full_name": pin["repository"]},
+        "head_repository": {"full_name": pin["repository"], "fork": False}, "actor": {"login": "justintanghx"},
+        "triggering_actor": {"login": "justintanghx"}, "status": "completed" if completed else "in_progress",
+        "conclusion": "success" if completed else None, "created_at": now, "updated_at": now, "display_title": title}
+    if key == "stage" and f["changes"].get("wrong_host"):
+        body["repository"]["full_name"] = gate.REPOSITORY
+    return body
+
+
+def ci_run(f):
+    body = {"id": 903, "head_sha": f["value"]["source"]["commit"], "path": ".github/workflows/ci.yml", "run_attempt": 1,
+        "event": "push", "status": "completed", "conclusion": "success", "repository": {"full_name": gate.REPOSITORY},
+        "head_repository": {"full_name": gate.REPOSITORY, "fork": False}, "actor": {"login": "justintanghx"}, "triggering_actor": {"login": "justintanghx"}}
+    if f["changes"].get("cross_source_ci"):
+        body["head_sha"] = "f" * 40
+    return body
+
+
+def artifact(f, artifact_id):
+    key = "root_signing" if artifact_id == f["root_artifact"] else "producer" if artifact_id == int(f["request"]["artifact_id"]) else "stage"
+    run_id = f["root_run"] if key == "root_signing" else f["request"]["build_run_id"] if key == "producer" else f["stage_run"]
+    raw = f["root_bytes"] if key == "root_signing" else f["producer_bytes"] if key == "producer" else f["package_bytes"]
+    name = f"costflow-fixed-signed-{f['request']['artifact_id']}-{run_id}" if key == "root_signing" else "costflow-unsigned-product" if key == "producer" else f"costflow-derived-package-{run_id}-attempt1"
+    pin, now = f["value"][key], datetime.now(UTC) - timedelta(minutes=4)
+    body = {"id": artifact_id, "name": name, "size_in_bytes": len(raw), "digest": "sha256:" + hashlib.sha256(raw).hexdigest(),
+        "expired": False, "created_at": now.isoformat().replace("+00:00", "Z"), "expires_at": (now + timedelta(hours=23)).isoformat().replace("+00:00", "Z"),
+        "workflow_run": {"id": int(run_id), "head_sha": pin["commit"], "head_branch": pin["ref"].removeprefix("refs/tags/")}}
+    if f["changes"].get("artifact_substitution") and key == "root_signing":
+        body["digest"] = "sha256:" + "f" * 64
+    return body
+
+
+def test_original_api_root_acquisition_preserves_every_original_member(chain, tmp_path):
+    root = owner.acquire_root(chain["value"], chain["root_run"], chain["root_artifact"], chain["root_digest"], chain["stage_run"], tmp_path / "acquired", time.monotonic() + 120)
+    assert root["inventory"] == gate.inventory_rows(chain["prepared"]["payload"])
+    assert (tmp_path / "acquired/root-artifact.zip").read_bytes() == chain["root_bytes"]
+    assert (tmp_path / "acquired/producer-artifact.zip").read_bytes() == chain["producer_bytes"]
+    assert all("Authorization" not in headers for url, headers in chain["api_calls"] if "storage.actions" in url)
+    directory = tmp_path / "barrier"
+    directory.mkdir()
+    shutil.move(tmp_path / "acquired", directory / "input")
+    ready = owner.root_preflight(chain["value"], directory, chain["root_run"], chain["root_artifact"], chain["root_digest"], time.monotonic() + 120)
+    assert ready == {"root_ready": True, "acquisition_sha256": gate._sha256(directory / "input/acquisition.json")}
+    chain["changes"]["replay"] = True
+    with pytest.raises(gate.PreparationError) as rejected:
+        owner.root_preflight(chain["value"], directory, chain["root_run"], chain["root_artifact"], chain["root_digest"], time.monotonic() + 120)
+    assert rejected.value.code == "DERIVED_REPLAY"
+
+
+@pytest.mark.parametrize("change,code", [("old_ci", "DERIVED_OLD_CI"), ("cross_source_ci", "DERIVED_SAME_SOURCE_CI"),
+    ("missing_job", "DERIVED_SIX_JOBS"), ("wrong_host", "DERIVED_RUN"), ("replay", "DERIVED_REPLAY"),
+    ("artifact_substitution", "DERIVED_ARTIFACT")])
+def test_authenticated_api_source_history_job_and_artifact_rejections(chain, tmp_path, change, code):
+    chain["changes"][change] = True
+    with pytest.raises(gate.PreparationError) as rejected:
+        owner.acquire_root(chain["value"], chain["root_run"], chain["root_artifact"], chain["root_digest"], chain["stage_run"], tmp_path / "rejected", time.monotonic() + 120)
+    assert not (tmp_path / "rejected").exists()
+    assert rejected.value.code == code
+
+
+def test_default_profile_and_native_route_reject_before_credentials_or_output(tmp_path, monkeypatch):
+    repository = Path(owner.__file__).resolve().parents[1]
+    monkeypatch.setenv("COSTFLOW_SIGNING_LEAF_PFX_B64", "inert-private-sentinel")
+    monkeypatch.setattr(owner.http, "HttpTransport", lambda: pytest.fail("default policy must not acquire API/token"))
+    with pytest.raises(gate.PreparationError, match="Derived"):
+        intake.consume_signed_package(repository / owner.POLICY, gate._sha256(repository / owner.POLICY), "1", 2, "a" * 64,
+            tmp_path / "never-created", deadline=time.monotonic() + 60)
+    assert not (tmp_path / "never-created").exists()
+
+
+def successful_supervisor():
+    # Explicit observed-process/native double; never an owner-issued receipt.
+    return {"schema": "costflow.derived_supervisor.v1", "worker_pid": 100, "worker_start_ticks": 1,
+        "worker_exit_code": 0, "worker_stopped": True, "job_empty": True, "job_closed": True,
+        "roles": list(owner.ROLES), "private_references_released": True, "cancelled": False,
+        "timed_out": False, "succeeded": True, "root_cleanup": {"confirmed": True, "mutation_known": True,
+            "introduced_absent": True, "baseline_preserved": True, "store_closed": True, "preexisting": True,
+            "created": False, "add": None, "add_error": None, "delete": False, "delete_error": None}}
+
+
+def complete_chain(f, tmp_path, monkeypatch):
+    prepared, assembled, value = f["prepared"], f["assembled"], f["value"]
+    control = owner.ROOT
+    raw_archive, raw_tool = b"inert package", b"inert vpk"
+    lock_path = control / "scripts/cloud_velopack_tool_lock.json"
+    lock = json.loads(lock_path.read_text())
+    lock.update(package={"sha256": hashlib.sha256(raw_archive).hexdigest()})
+    lock["members"]["tools/net8.0/any/vpk.dll"] = {"bytes": len(raw_tool), "sha256": hashlib.sha256(raw_tool).hexdigest()}
+    document(lock_path, lock)
+    value["implementation"]["code"] = {name: gate._sha256(control / name) for name in owner.CODE}
+    f["descriptor"] = document(control / owner.POLICY, value)
+    scratch = tmp_path / "runner-temp"
+    scratch.mkdir()
+    monkeypatch.setenv("RUNNER_TEMP", str(scratch))
+    directory = scratch / "costflow-derived-owner"
+    directory.mkdir()
+    deadline = time.monotonic() + 1200
+    root = owner.acquire_root(value, f["root_run"], f["root_artifact"], f["root_digest"], f["stage_run"], directory / "input", deadline)
+    (directory / "admissions").mkdir()
+    (directory / "derived-claims").mkdir()
+    profile, inner, outer = owner.plans(value, directory, root)
+    f.update(directory=directory, calls=[], deadline=deadline)
+    def verify(path, role, plan, *, deadline, owned=False, diagnostics=None):
+        wrapper.budget(deadline)
+        if diagnostics is not None:
+            diagnostics["tree_cleanup_complete"] = True  # Explicit test-only process double.
+        return {"verified": True, "role": role, **wrapper.identity(path)}
+    monkeypatch.setattr(wrapper, "verify_signature", verify)
+    class Peer:
+        def readline(self, cap):
+            role = owner.ROLES[len(f["calls"])]
+            admitted = owner.admit_role(value, directory, role, deadline)
+            admission = Path(admitted["input"])
+            approval = gate._json(Path(admitted["approval"]["path"]), admitted["approval"]["sha256"])
+            manifest = gate._json(admission / "unsigned.json", admitted["manifest_sha256"])
+            context = approval["context"]
+            owner.verify_approval(value, manifest, approval, admitted["approval"]["sha256"], admission, context)
+            output = scratch / "costflow-prepared-signing"
+            name = owner.target(value, role)
+            signed = put(output / "payload" / name, synthetic_signature((admission / "payload" / name).read_bytes()))
+            record = {"path": name, "sha256": signed["sha256"], "signer": gate.SIGNER, "code_signing_eku": True,
+                "authenticode": "Valid", "native_trust": True, "signtool_exit_code": 0,
+                "timestamp": {"protocol": "RFC3161", "digest": "sha256", "verified": True,
+                    "authority_certificate_sha256": "b" * 64, "utc": "2026-10-09T00:00:00Z"}}
+            readback = {"schema": "costflow.cloud_signing_readback.v1", "source": value["source"],
+                "unsigned_manifest_sha256": admitted["manifest_sha256"], "files": [{"path": name, **wrapper.identity(Path(signed["path"]))}], "signatures": [record]}
+            readback_sha = document(output / "readback.json", readback)["sha256"]
+            native = {"schema": "costflow.prepared_signing_result.v3", "stage": "complete", "succeeded": True,
+                "source": value["source"], "approval_sha256": admitted["approval"]["sha256"],
+                "unsigned_manifest_sha256": admitted["manifest_sha256"], "readback_sha256": readback_sha,
+                "attempts": [{"path": name, "endpoint": value["timestamp"]["servers"][0], "exit_code": 0}],
+                "cleanup": copy.deepcopy(wrapper.CLEANUP), "native_codes": copy.deepcopy(wrapper.NATIVE_CODES),
+                "release_qualified": False, "promotion_allowed": False}
+            document(output / "result.json", native)
+            document(output / "context.json", context)
+            owner.export_result(value, manifest, approval, admitted["approval"]["sha256"], admission, context,
+                output, output / "wrapper-result.json")
+            f["calls"].append(role)
+            return json.dumps({"op": "signed", "role": role, "request_sha256": approval["request_sha256"], "native_exit_code": 0}) + "\n"
+    monkeypatch.setattr(owner, "sys", SimpleNamespace(platform="win32", stdin=Peer()))
+    native_owner = owner.DerivedNativeOwner(profile, {"path": str(outer), **wrapper.identity(outer)}, directory)
+    monkeypatch.setattr(packer, "sys", SimpleNamespace(platform="win32"))
+    monkeypatch.setattr(packer.shutil, "which", lambda _: "inert-dotnet")
+    def download(path, _lock, *, deadline):
+        path.write_bytes(raw_archive)
+    def extract(_archive, destination, _lock):
+        put(destination / "vendor/update.exe", prepared["files"]["lib/app/Squirrel.exe"])
+        put(destination / "tools/net8.0/any/vpk.dll", raw_tool)
+        return destination / "tools/net8.0/any/vpk.dll"
+    pack_calls = []
+    def command(args, cwd, child_env, *_args, **kwargs):
+        assert not set(child_env) & {"GITHUB_TOKEN", "COSTFLOW_SOURCE_READ_TOKEN", "COSTFLOW_SIGNING_LEAF_PFX_B64", "COSTFLOW_SIGNING_LEAF_PFX_PASSWORD"}
+        if args[-1] == "--list-runtimes":
+            return "Microsoft.NETCore.App 8.0.1"
+        pack_calls.append(args)
+        temporary = cwd / "vpk-temp/temp.1"
+        shutil.copytree(prepared["temporary"], temporary)
+        prepared.update(context=kwargs["wrapper_context"], temporary=temporary,
+            stub=temporary / "PreprocessPackDirWin" / wrapper.STUB, plan_path=inner, plan=json.loads(inner.read_text()))
+        assembled.update(context=prepared["context"], prepared=prepared, owner=native_owner)
+        live_tests.packed(assembled, monkeypatch)
+        return "inert tool exit, live checkpoint controllers exercised"
+    monkeypatch.setattr(packer, "download_tool", download)
+    monkeypatch.setattr(packer, "extract_locked_tool", extract)
+    monkeypatch.setattr(packer, "command", command)
+    readback = packer.pack_verified_payload(Path(root["directory"]) / "payload", value["source"]["release_version"],
+        directory / "pack", root["inventory"], deadline=deadline, wrapper_checkpoint=inner,
+        wrapper_checkpoint_sha256=gate._sha256(inner), full_setup_checkpoint=outer,
+        full_setup_checkpoint_sha256=gate._sha256(outer), full_setup_completion=native_owner)
+    assert len(pack_calls) == 1 and f["calls"] == list(owner.ROLES)
+    assert sum(Path(call[0]).name == "ISCC.exe" for call in assembled["calls"]) == 1
+    document(directory / "pack-readback.json", readback)
+    document(directory / "supervisor.json", successful_supervisor())
+    owner.publish(value, directory, deadline)
+    f["package_bytes"] = zipped({"costflow-derived-package.zip": (directory / "costflow-derived-package.zip").read_bytes()})
+    # Consumer extractor double independently copies the three closed public
+    # inputs. The retained reader still parses listing/versions/byte identities.
+    def consume_command(args, work, log, deadline, diagnostics):
+        wrapper.budget(deadline)
+        diagnostic = {"CostFlow-Setup.exe": directory / "pack/packages" / wrapper.SETUP,
+            "costflow_ca.cer": Path(value["assembly"]["ca"]["path"]), "InstallCert.ps1": control / full.INSTALL_SCRIPT}
+        if "--data-version" in args:
+            text = "6.4.0.1 (unicode)\n"
+        elif "--list" in args:
+            text = "".join(f"{path.stat().st_size} tmp\\{name}\r\n" for name, path in sorted(diagnostic.items()))
+        else:
+            output = Path(args[args.index("--output-dir") + 1]) / "tmp"
+            output.mkdir()
+            for name, path in diagnostic.items():
+                shutil.copyfile(path, output / name)
+            text = ""
+        log.write_text(text)
+        return text
+    monkeypatch.setattr(full, "command", consume_command)
+    return f
+
+
+def test_authenticated_root_three_live_roles_one_compile_completed_package_intake(chain, tmp_path, monkeypatch):
+    f = complete_chain(chain, tmp_path, monkeypatch)
+    monkeypatch.setattr(wrapper, "Invocation", lambda *_: pytest.fail("completed QA intake must not restore/create Invocation"))
+    monkeypatch.setattr(packer, "pack_verified_payload", lambda *_a, **_k: pytest.fail("QA must not repack"))
+    output = intake.consume_signed_package(owner.ROOT / owner.POLICY, f["descriptor"]["sha256"], f["stage_run"], 904,
+        hashlib.sha256(f["package_bytes"]).hexdigest(), tmp_path / "qa-intake", deadline=time.monotonic() + 120)
+    assert set(output) == {"source", "version", "payload_dir", "packages_dir", "setup_path", "full_setup_path", "package_manifest", "intake_readback"}
+    assert output["source"] == f["value"]["source"] and output["setup_path"].is_file() and output["full_setup_path"].is_file()
+    assert json.loads(output["intake_readback"].read_text())["pack_calls"] == 0
+    assert not list((f["directory"] / "pack/full-setup").glob("inno-owned-*"))
+
+
+@pytest.mark.parametrize("change", ["wrong_native_host", "unknown_native_cleanup", "extra_target", "nested_setup_substitution", "replay", "cross_source_ci"])
+def test_completed_intake_rejects_graph_and_authenticated_final_metadata(chain, tmp_path, monkeypatch, change):
+    f = complete_chain(chain, tmp_path, monkeypatch)
+    with zipfile.ZipFile(io.BytesIO(f["package_bytes"])) as outer:
+        with zipfile.ZipFile(io.BytesIO(outer.read("costflow-derived-package.zip"))) as archive:
+            blobs = {name: archive.read(name) for name in archive.namelist()}
+    if change in {"replay", "cross_source_ci"}:
+        f["changes"][change] = True
+    else:
+        if change == "wrong_native_host":
+            for name in ("evidence/stub/approval.json", "evidence/stub/native/context.json"):
+                value = json.loads(blobs[name])
+                (value["context"] if "context" in value else value)["repository"] = gate.REPOSITORY
+                blobs[name] = encoded(value)
+        elif change == "unknown_native_cleanup":
+            name = "evidence/stub/native/result.json"
+            value = json.loads(blobs[name])
+            value["cleanup"]["key_container_absent"] = False
+            blobs[name] = encoded(value)
+        elif change == "extra_target":
+            name = "evidence/stub/unsigned.json"
+            value = json.loads(blobs[name])
+            value["sign_targets"].append("Unapproved.exe")
+            value["files"].append({"path": "Unapproved.exe", "bytes": 1, "sha256": "a" * 64})
+            blobs[name] = encoded(value)
+        else:
+            blobs["packages/CostFlow-win-Setup.exe"] = synthetic_signature(pe(b"substituted nested bundle"))
+        manifest = json.loads(blobs.pop("package-manifest.json"))
+        manifest["files"] = rows(blobs)
+        blobs["package-manifest.json"] = encoded(manifest)
+        f["package_bytes"] = zipped({"costflow-derived-package.zip": zipped(blobs)})
+    destination = tmp_path / "rejected-consumer"
+    with pytest.raises(gate.PreparationError):
+        intake.consume_signed_package(owner.ROOT / owner.POLICY, f["descriptor"]["sha256"], f["stage_run"], 904,
+            hashlib.sha256(f["package_bytes"]).hexdigest(), destination, deadline=time.monotonic() + 120)
+    assert not (destination / "intake-readback.json").exists()
+
+
+@pytest.mark.parametrize("field,value", [("GITHUB_REPOSITORY", gate.REPOSITORY), ("GITHUB_RUN_ATTEMPT", "2"),
+    ("RUNNER_ENVIRONMENT", "self-hosted"), ("COSTFLOW_SIGNING_LEAF_PFX_B64", "inert-private-sentinel")])
+def test_qa_host_and_private_environment_fail_before_api(chain, tmp_path, monkeypatch, field, value):
+    monkeypatch.setenv(field, value)
+    monkeypatch.setattr(owner.http, "HttpTransport", lambda: pytest.fail("intake must fail before authenticated acquisition"))
+    with pytest.raises(gate.PreparationError) as rejected:
+        intake.consume_signed_package(owner.ROOT / owner.POLICY, chain["descriptor"]["sha256"], chain["stage_run"], 904,
+            "a" * 64, tmp_path / "never-created", deadline=time.monotonic() + 60)
+    assert rejected.value.code == ("DERIVED_QA_PRIVATE_ENV" if field.startswith("COSTFLOW_SIGNING") else "DERIVED_QA_HOST")
+
+
+def test_original_deadline_exhaustion_rejects_before_token_and_output(chain, tmp_path, monkeypatch):
+    monkeypatch.setattr(owner.http, "HttpTransport", lambda: pytest.fail("deadline must fail before API"))
+    with pytest.raises(gate.PreparationError) as rejected:
+        intake.consume_signed_package(owner.ROOT / owner.POLICY, chain["descriptor"]["sha256"], chain["stage_run"], 904,
+            "a" * 64, tmp_path / "never-created", deadline=time.monotonic() - 1)
+    assert rejected.value.code == "WRAPPER_DEADLINE" and not (tmp_path / "never-created").exists()
+
+
+@pytest.mark.parametrize("field,value", [("timed_out", True), ("cancelled", True), ("worker_stopped", False),
+    ("job_empty", False), ("job_closed", False), ("private_references_released", False), ("worker_exit_code", 2), ("roles", ["stub", "setup"])])
+def test_timeout_cancellation_unknown_process_cleanup_cannot_publish(field, value):
+    receipt = successful_supervisor()
+    receipt[field] = value
+    with pytest.raises(gate.PreparationError) as rejected:
+        owner.verify_supervisor(receipt)
+    assert rejected.value.code == "DERIVED_SUPERVISOR_CLEANUP"
+
+
+@pytest.mark.parametrize("field", ["confirmed", "mutation_known", "introduced_absent", "baseline_preserved", "store_closed"])
+def test_unknown_root_cleanup_cannot_publish(field):
+    receipt = successful_supervisor()
+    receipt["root_cleanup"][field] = False
+    with pytest.raises(gate.PreparationError) as rejected:
+        owner.verify_supervisor(receipt)
+    assert rejected.value.code == "DERIVED_ROOT_CLEANUP"
+
+
+@pytest.mark.parametrize("role", owner.ROLES)
+def test_new_profile_cannot_admit_additional_signing_target(chain, role):
+    value = chain["value"]
+    manifest = {"schema": "costflow.derived_wrapper_input.v1", "source": value["source"], "role": role,
+        "files": [{"path": owner.target(value, role), "bytes": 1, "sha256": "a" * 64},
+            {"path": "Unapproved.exe", "bytes": 1, "sha256": "b" * 64}], "sign_targets": [owner.target(value, role), "Unapproved.exe"],
+        "dependency": {"bytes": 1, "sha256": "a" * 64}, "source_archive": {"bytes": 1, "sha256": "b" * 64},
+        "stage_run_id": chain["stage_run"], "request_sha256": "c" * 64}
+    with pytest.raises(gate.PreparationError) as rejected:
+        owner.contract(value, manifest)
+    assert rejected.value.code == "DERIVED_TARGET_SCOPE"
+
+
+def test_public_children_only_receive_explicit_ordinary_environment():
+    environ = {key: "inert-private-sentinel" for key in ("COSTFLOW_SIGNING_LEAF_PFX_B64", "COSTFLOW_SIGNING_LEAF_PFX_PASSWORD",
+        "GITHUB_TOKEN", "GH_TOKEN", "COSTFLOW_SOURCE_READ_TOKEN", "SIGNING_CUSTOM_SECRET", "AWS_SECRET_ACCESS_KEY")}
+    environ["PATH"] = "/public/tools"
+    child = packer.child_environment(environ)
+    assert not any(value == "inert-private-sentinel" for value in child.values())
+    assert child["PATH"] == "/public/tools"
+
+
+def test_native_private_core_and_key_root_lifecycle_bytes_are_unchanged():
+    repository = Path(owner.__file__).resolve().parents[1]
+    original = subprocess.run(["git", "show", "1aebadb2791d02b3808f4019a5d35a89d3e99564:scripts/Invoke-PreparedSigning.ps1"],
+        cwd=repository, check=True, stdout=subprocess.PIPE).stdout
+    candidate = (repository / "scripts/Invoke-PreparedSigning.ps1").read_bytes()
+    start = b"$namedKeyCode = @'"
+    # C#, signing, key/certificate handles and original finally cleanup remain
+    # literal unchanged bytes; only public route/child policy is added above it.
+    assert original.split(start, 1)[1] == candidate.split(start, 1)[1]
+    for name in ("scripts/CostFlowCurrentUserRoot.cs", "scripts/cloud_signing_policy.json", "scripts/cloud_wrapper_signing_policy.disabled.json"):
+        baseline = subprocess.run(["git", "show", "1aebadb2791d02b3808f4019a5d35a89d3e99564:" + name], cwd=repository,
+            check=True, stdout=subprocess.PIPE).stdout
+        assert (repository / name).read_bytes() == baseline

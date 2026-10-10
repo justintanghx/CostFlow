@@ -95,6 +95,7 @@ def read_plan(path, sha256):
     if live:
         from scripts import cloud_wrapper_live_owner as owner
 
+        owner = owner.implementation(plan["owner_policy"])
         owner.policy(plan["owner_policy"])
         code |= owner.CODE
     require(set(plan["code"]) == code, "CODE_PINS")
@@ -209,9 +210,10 @@ def complete_full_setup(context, packages, sealed_pack, plan_path, plan_sha256,
     Tool pins are checked before creating output and again at every readback.
     """
     packages = Path(packages)
+    from scripts.cloud_derived_package_owner import DerivedNativeOwner
     from scripts.cloud_wrapper_live_owner import PreparedNativeOwner
 
-    live = type(owner) is PreparedNativeOwner
+    live = type(owner) in (PreparedNativeOwner, DerivedNativeOwner)
     require(owner is None or live, "OWNER_TYPE")
     if live:
         require(owner.context is context and owner.full_policy ==

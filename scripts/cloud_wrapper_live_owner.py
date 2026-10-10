@@ -37,6 +37,13 @@ def policy(descriptor):
     return value
 
 
+def implementation(descriptor):
+    """Two fixed profiles only; no caller-supplied checker or signing target."""
+    from scripts import cloud_derived_package_owner as derived
+
+    return derived if descriptor.get("path") == str(wrapper.ROOT / derived.POLICY) else sys.modules[__name__]
+
+
 class PreparedNativeOwner:
     """One invocation, three closed roles, one immutable approval per role.
 

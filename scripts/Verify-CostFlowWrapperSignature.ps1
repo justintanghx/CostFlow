@@ -65,7 +65,7 @@ try {
     Add-Type -AssemblyName System.Security.Cryptography.Pkcs
     $request = [Console]::In.ReadToEnd() | ConvertFrom-Json
     [void](Remaining 90)
-    if ($request.role -cnotin @('stub','setup','full_setup') -or
+    if ($request.role -cnotin @('stub','setup','full_setup','payload') -or
         (Get-Item -LiteralPath $request.file).Length -ne $request.bytes -or
         (Hash-File $request.file) -cne $request.sha256) { throw 'binding' }
     if ($request.role -ceq 'full_setup') {

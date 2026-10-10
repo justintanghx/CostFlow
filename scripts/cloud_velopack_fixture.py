@@ -758,9 +758,10 @@ def pack_verified_payload(payload: Path, version: str, output: Path,
     signing._require((payload / "_internal/_baked_version.txt").read_text().strip() == version,
                      "Actual baked version differs", "PAYLOAD_PACK_BAKED_VERSION")
     wrapper = None
+    from scripts.cloud_derived_package_owner import DerivedNativeOwner
     from scripts.cloud_wrapper_live_owner import PreparedNativeOwner
 
-    live_owner = full_setup_completion if type(full_setup_completion) is PreparedNativeOwner else None
+    live_owner = full_setup_completion if type(full_setup_completion) in (PreparedNativeOwner, DerivedNativeOwner) else None
     signing._require((full_setup_checkpoint is None) == (full_setup_checkpoint_sha256 is None),
                      "Exact optional Full Setup plan and SHA required", "PAYLOAD_PACK_FULL_PLAN")
     signing._require(full_setup_checkpoint is None or wrapper_checkpoint is not None,
@@ -807,7 +808,8 @@ def pack_verified_payload(payload: Path, version: str, output: Path,
              "--packDir", str(payload), "--mainExe", "CostFlow.exe", "--runtime", "win-x64",
              "--outputDir", str(packages), "--packTitle", "CostFlow",
              "--packAuthors", "CostFlow Internal", "--skipVeloAppCheck", "--noDefaultExclude", *wrapper_args],
-            output, env, logs, "pack", diagnostics, timeout_seconds=remaining(240),
+            output, env, logs, "pack", diagnostics,
+            timeout_seconds=remaining(1200 if type(live_owner) is DerivedNativeOwner else 240),
             **({"wrapper_context": wrapper} if wrapper is not None else {}))
     signing._require(signing.inventory_rows(payload) == before,
                      "Packing changed signed payload", "PAYLOAD_PACK_MUTATED_INPUT")
