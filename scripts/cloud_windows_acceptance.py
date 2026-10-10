@@ -2246,7 +2246,10 @@ def run_payload_functional(binding: dict, archive: Path, baseline_setup: Path, b
 
         if current_input["input"]["controller_source"] != source:
             raise RuntimeError("Current-source controller substituted")
-        acquisition.payload_qa_host(source, os.environ)
+        if completed_package is not None:
+            acquisition.payload_qa_host(source, os.environ, True)
+        else:
+            acquisition.payload_qa_host(source, os.environ)
     checkpoint_values = (wrapper_checkpoint, wrapper_checkpoint_sha256, full_setup_checkpoint,
                          full_setup_checkpoint_sha256, full_setup_completion, full_setup_completion_sha256)
     if completed_package is not None:

@@ -32,7 +32,7 @@ chain = producer.chain
 
 
 @pytest.fixture
-def combined(chain, tmp_path, monkeypatch):
+def combined(chain, tmp_path, monkeypatch, request):
     """One actual producer graph followed by secret-free consumer orchestration."""
     f = producer.complete_chain(chain, tmp_path, monkeypatch)
     current = json.loads((tmp_path / "synthetic-current-input.json").read_bytes())
@@ -68,7 +68,7 @@ def combined(chain, tmp_path, monkeypatch):
     selected = qa.current_source_payload_input(current_path, current_identity["sha256"], source,
         {key: binding["source"][key] for key in ("commit", "tree", "release_version")})
     scratch = Path(os.environ["RUNNER_TEMP"])
-    root = scratch / "combined-qa"
+    root = scratch / getattr(request, "param", "combined-qa")
     approval = json.loads((outer.ROOT / "scripts/cloud_windows_outer_approval.disabled.json").read_bytes())
     for key in ("enabled", "installer_execution_allowed", "machine_public_trust_mutation_allowed",
                 "owner_elevation_approved", "owner_interaction_approved"):

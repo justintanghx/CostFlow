@@ -1,0 +1,12 @@
+def payload_qa_host(source: dict, env) -> None:
+    """Controller checkout identity is independent of the signed application's source."""
+    expected = {"GITHUB_ACTIONS": "true", "GITHUB_REPOSITORY": "justintanghx/CostFlow-Signing",
+                "GITHUB_RUN_ATTEMPT": "1", "RUNNER_ENVIRONMENT": "github-hosted", "RUNNER_OS": "Windows",
+                "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/heads/" + PAYLOAD_QA_BRANCH,
+                "GITHUB_ACTOR": "justintanghx", "GITHUB_TRIGGERING_ACTOR": "justintanghx",
+                "GITHUB_WORKFLOW_REF": "justintanghx/CostFlow-Signing/" + PAYLOAD_QA_WORKFLOW_PATH + "@refs/heads/" + PAYLOAD_QA_BRANCH,
+                "FROZEN_SOURCE_SHA": source["commit"], "FROZEN_SOURCE_TREE": source["tree"]}
+    if (sys.platform != "win32" or any(env.get(k) != v for k, v in expected.items())
+            or re.fullmatch(r"[0-9a-f]{40}", env.get("GITHUB_SHA", "")) is None
+            or env.get("GITHUB_WORKFLOW_SHA") != env.get("GITHUB_SHA")):
+        raise AcquisitionError("One exact registered Signing QA branch manual attempt required")

@@ -393,7 +393,10 @@ def run_outer_functional(context, packed, root, source, started, policy_path, po
     """
     policy = approval(policy_path, policy_sha256, context, source, current_input)
     require(confirmation == CONFIRMATION and sys.platform == "win32", "OWNER_NATIVE_HANDOFF")
-    acquisition.payload_qa_host(source, os.environ)
+    if "completed_package" in packed:
+        acquisition.payload_qa_host(source, os.environ, True)
+    else:
+        acquisition.payload_qa_host(source, os.environ)
     require(ctypes.windll.shell32.IsUserAnAdmin() != 0, "OWNER_ELEVATION_REQUIRED")
     require(not any("PFX" in key.upper() or key.upper().startswith("SIGNING_") for key in os.environ), "PUBLIC_ONLY")
     require(type(started) in (int, float) and math.isfinite(started) and 0 < qa.functional_time_remaining(started) <= 1200,

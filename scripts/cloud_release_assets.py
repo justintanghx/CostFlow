@@ -559,7 +559,7 @@ def _validate_artifact_redirect(location) -> str:
     return location
 
 
-def payload_qa_host(source: dict, env) -> None:
+def payload_qa_host(source: dict, env, completed_package=False) -> None:
     """Controller checkout identity is independent of the signed application's source."""
     expected = {"GITHUB_ACTIONS": "true", "GITHUB_REPOSITORY": "justintanghx/CostFlow-Signing",
                 "GITHUB_RUN_ATTEMPT": "1", "RUNNER_ENVIRONMENT": "github-hosted", "RUNNER_OS": "Windows",
@@ -567,6 +567,41 @@ def payload_qa_host(source: dict, env) -> None:
                 "GITHUB_ACTOR": "justintanghx", "GITHUB_TRIGGERING_ACTOR": "justintanghx",
                 "GITHUB_WORKFLOW_REF": "justintanghx/CostFlow-Signing/" + PAYLOAD_QA_WORKFLOW_PATH + "@refs/heads/" + PAYLOAD_QA_BRANCH,
                 "FROZEN_SOURCE_SHA": source["commit"], "FROZEN_SOURCE_TREE": source["tree"]}
+    if completed_package:
+        # This host check grants no trust mutation. Intake independently verifies
+        # the same external approval, original API provenance and full scope.
+        from scripts import cloud_qa_verification_trust as qa_trust
+        from scripts import release_signing_preflight as gate
+
+        sha = env.get("COSTFLOW_QA_TRUST_APPROVAL_SHA256", "")
+        if not gate._hex(sha):
+            raise AcquisitionError("Independent completed QA approval required")
+        try:
+            selected = gate._json(qa_trust.approval_path(), sha)
+        except (ValueError, RuntimeError, OSError):
+            raise AcquisitionError("Independent completed QA approval rejected") from None
+        context = selected.get("qa_context")
+        keys = {"repository", "event", "workflow_sha", "ref", "run_id", "actor", "triggering_actor", "attempt", "account_sid"}
+        if (selected.get("schema") != "costflow.qa_verification_trust_approval.v1"
+                or any(selected.get(k) is not True for k in
+                    ("enabled", "temporary_current_user_root_approved", "windows_rehearsal_qualified"))
+                or any(selected.get(k) is not False for k in
+                    ("signing_allowed", "installer_execution_allowed", "machine_trust_allowed", "trusted_publisher_allowed"))
+                or selected.get("pending") != [] or type(context) is not dict or set(context) != keys
+                or re.fullmatch(r"refs/tags/[A-Za-z0-9_.-]{1,100}", context.get("ref", "")) is None
+                or context.get("attempt") != 1 or type(context["attempt"]) is not int
+                or context.get("repository") != expected["GITHUB_REPOSITORY"]
+                or context.get("event") != expected["GITHUB_EVENT_NAME"]
+                or context.get("actor") != "justintanghx" or context.get("triggering_actor") != "justintanghx"
+                or not gate._hex(context.get("workflow_sha"), 40)
+                or re.fullmatch(r"[1-9][0-9]{0,19}", context.get("run_id", "")) is None):
+            raise AcquisitionError("Exact independently approved completed QA context required")
+        mapping = {"repository": "GITHUB_REPOSITORY", "event": "GITHUB_EVENT_NAME", "workflow_sha": "GITHUB_WORKFLOW_SHA",
+            "ref": "GITHUB_REF", "run_id": "GITHUB_RUN_ID", "actor": "GITHUB_ACTOR", "triggering_actor": "GITHUB_TRIGGERING_ACTOR"}
+        if any(context[k] != env.get(v) for k, v in mapping.items()) or context["account_sid"] != qa_trust.account_sid():
+            raise AcquisitionError("Completed QA run or account substituted")
+        expected["GITHUB_REF"] = context["ref"]
+        expected["GITHUB_WORKFLOW_REF"] = expected["GITHUB_REPOSITORY"] + "/" + PAYLOAD_QA_WORKFLOW_PATH + "@" + context["ref"]
     if (sys.platform != "win32" or any(env.get(k) != v for k, v in expected.items())
             or re.fullmatch(r"[0-9a-f]{40}", env.get("GITHUB_SHA", "")) is None
             or env.get("GITHUB_WORKFLOW_SHA") != env.get("GITHUB_SHA")):
@@ -574,7 +609,7 @@ def payload_qa_host(source: dict, env) -> None:
 
 
 def acquire_payload_qa_inputs(binding: dict, source: dict, staging: Path, batch_started_utc: str,
-                              *, environ=None, transport=None, current_input=None) -> dict:
+                              *, environ=None, transport=None, current_input=None, completed_package=False) -> dict:
     """Signing-hosted exact existing inputs only, with separate read credentials.
 
     This is not signing authority. The first job clock includes setup and all
@@ -584,7 +619,12 @@ def acquire_payload_qa_inputs(binding: dict, source: dict, staging: Path, batch_
     stage = "hosted-token-preflight"
     try:
         env = os.environ if environ is None else environ
-        payload_qa_host(source, env)
+        if completed_package:
+            payload_qa_host(source, env, True)
+        else:
+            payload_qa_host(source, env)
+        if completed_package and current_input is None:
+            raise AcquisitionError("Completed QA requires current-source inputs")
         if current_input is not None and (current_input["input"]["controller_source"] != source
                 or current_input["input"]["binding"] != binding):
             raise AcquisitionError("Current-source input substituted")
@@ -918,6 +958,7 @@ def main(argv=None) -> int:
     parser.add_argument("--output", type=Path)
     parser.add_argument("--payload-qa", action="store_true", help="Exact existing Signing artifact and CostFlow 2.4.6 inputs only")
     parser.add_argument("--current-source", action="store_true", help="Disabled preparation for an independently hash-bound current signed input")
+    parser.add_argument("--completed-package-qa", action="store_true", help="Independently approved tag/SID host for completed-package QA")
     parser.add_argument("--source-commit")
     parser.add_argument("--source-tree")
     parser.add_argument("--expected-application-commit")
@@ -938,6 +979,8 @@ def main(argv=None) -> int:
         payload = args.manifest.read_bytes()
         if hashlib.sha256(payload).hexdigest() != args.manifest_sha256:
             raise AcquisitionError("Frozen acquisition manifest changed", kind="hash")
+        if args.completed_package_qa and not args.current_source:
+            raise AcquisitionError("Completed QA requires exclusive current-source acquisition")
         stage = "manifest-decode"
         manifest = json.loads(payload)
         stage = "manifest-plan"
@@ -967,7 +1010,7 @@ def main(argv=None) -> int:
                 if args.output is None or args.batch_started_utc is None:
                     raise AcquisitionError("Fresh QA output and original job clock required")
                 result = acquire_payload_qa_inputs(binding, source, args.output, args.batch_started_utc,
-                                                  current_input=current_input)
+                                                  current_input=current_input, completed_package=args.completed_package_qa)
             else:
                 result = {"prepared": True, "network_executed": False, "signing_performed": False,
                           "execution_ready": False, "qualified": False, "release_qualified": False,
