@@ -5,6 +5,34 @@ For **2026-10-09 task startup and migration**, use the
 The e7/2c environment sections below preserve their dated evidence/candidate
 status; they are not the current 95fda bootstrap or canonical Start definition.
 
+<a id="accepted-retained-unsigned-product-38016567437"></a>
+
+## Actual unsigned CostFlow build and retained package — 2026-10-10
+
+[Run38016567437](https://github.com/justintanghx/CostFlow/actions/runs/38016567437)
+attempt1 passed on `e1753a97b95ced195fe2ccb958d3cdc44ae0fe9d` / tree
+`8ecb5d37db7643e8ae795536a4a84cde1944d805`, job114108047110;
+run528 seconds and job523 seconds. Actual build/frozen SELFTEST_OK, one unsigned
+pack, exact full/portable/Setup readbacks and both owned cleanup stages passed.
+The parent downloaded and byte/hash-verified the actual outer artifact and inner
+package. **Full product bytes are retained in Library**, not merely metadata:
+`libfile_959982384bf88191809dd98d3c4071c3`, 209,733,641-byte ZIP, SHA-256
+`aec8ddf17335a4ac609a41e9708226b229c2e62fb283c6bf0bec8388facca77a`.
+Real Setup is194,631,839 bytes, embedded full190,170,271 bytes/3119 files/
+427,406,447 content bytes. The small readback artifact is separately retained as
+`libfile_700be2ee7a988191b471f49c59563077`. This documentation task independently
+checks API/Library identities and sizes; body verification retains parent
+provenance. Its one small Library download failed without retry.
+
+Build cleanup26772 files/3,048,120,258 bytes and readback cleanup5 files/
+818,208,667 bytes completed. Parent billing at02:34:04 UTC was$0, remaining98.3,
+account delta15; this is not an exact run charge or fresh future authority.
+[Exact evidence and boundaries](unsigned-product-approval/retained-run-38016567437/README.md)
+record all hashes and scope. This docs-only integration imports no producer or
+workflow. Signing, install, upgrade, product/release and production remain
+unqualified. Next work completes portable prerequisites before one consolidated
+Windows sequence; no separate unsigned installation run is prepared.
+
 <a id="accepted-native-inno-consumer-38010785140"></a>
 
 ## Accepted fixed-public native shared extraction body — 2026-10-10
@@ -50,11 +78,10 @@ or workflow. The integration reader still has SHA-256
 CI stays SHA-256 `b1a8ce43ebf6f1b482089e58fa2fbf39aefea49a66b33b9092a4af217e38bbf0`.
 No Actions, main/tag, tool-lock, signing authority or production change occurs.
 
-The [next-stage record](signing-owner-approval/full-setup-import-20261009/native-consumer-status-20261010/README.md)
-identifies the existing real unsigned producer, its historical successful pack,
-the missing retained installer bytes, an offline disabled source packet, and
-the exact implementation/native/activation gaps. Linux preparation does not
-qualify a Windows build or substitute public Inno fixture bytes for CostFlow.
+The [earlier next-stage record](signing-owner-approval/full-setup-import-20261009/native-consumer-status-20261010/README.md)
+preserves the then-missing actual package retention. That gap was later closed
+for the exact e175 source by [run38016567437](#accepted-retained-unsigned-product-38016567437).
+It does not close signing/install/upgrade or qualify this entire integration source.
 
 <a id="safe-lint-integration-20261009"></a>
 

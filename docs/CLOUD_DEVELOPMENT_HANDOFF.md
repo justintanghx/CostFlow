@@ -19,6 +19,7 @@
 | 独立合成加密 PG 恢复 | `6bb7734d24339a4f22133c8e89da57db2362c6d7` / `19fca0fba9637833f5110243075efb75c3bc5efd` | run37986034913 attempt1 八阶段通过、两个自有 PG 集群清理完成；仅临时合成密钥/rclone 本地模拟远端/真实隔离 PG 贯通，真实备份恢复 qualification 仍 false，不外推到整合来源 |
 | 独立原生 Inno 工具 | `4f4aec62417c92d3ef4c4030d32f13b666b32e11` / `068069d9b108af4f72c6c6431a7aa186f4adfd4f` | run38000991945 attempt1 成功、总96秒；父任务摘要来源干净/209清理，仅工具资格；不覆盖 operational consumer、Full Setup、签名或安装升级 |
 | 固定公开输入的原生 Inno 共享解包体 | `86f03d7541251eb497549eebf4a92764b2d4e535` / `9d8eac507dbd92efa1108c79960aec03bdd5fd26` | run38010785140 attempt1 成功；外层 `fixed_public_shared_extraction_body` 范围通过，95文件/15,554,931字节精确读回，108文件清理；CLI、生产 lock admission、Full Setup、签名、安装升级仍未取得资格 |
+| 实际未签名 CostFlow 构建/自检/包留存 | `e1753a97b95ced195fe2ccb958d3cdc44ae0fe9d` / `8ecb5d37db7643e8ae795536a4a84cde1944d805` | run38016567437 attempt1 成功，run8分48秒；209,733,641字节实际包已下载验证并留存在Library，Setup/内嵌full读回及清理完成；签名、安装升级、产品/release验收仍false |
 
 ## 当前原生 consumer 记录与下一段实包缺口 — 2026-10-10
 
@@ -41,12 +42,13 @@ reader 单次调用绑定 SHA-256
 `e189b04804aa9c763a10f2b99e51df153ca9ee13`，没有合入86来源的诊断实现或 workflow。
 集成 reader 的755a摘要与实跑4da摘要不同，不能把实跑资格外推到整合CLI/生产路径。
 
-下一段最小真实发行物构建仍是既有 CostFlow build/self-test → 单次未签名 Velopack
-pack → full/portable/Setup 精确读回 → 有界真实包留存及清理。历史 run37156911118
-已走过构建/打包，但上传仅保留 payload/源码/provenance，安装器字节未留存且独立
-artifact 读回未完成。Linux 已生成源绑定的 disabled packet；实际 Windows 构建、
-当前候选真实 payload、包留存修复和新的独立执行授权仍有缺口。具体文件、验收终点、
-既有限额与激活 gate 见[下一阶段准备记录](signing-owner-approval/full-setup-import-20261009/native-consumer-status-20261010/README.md)。
+上述真实构建/自检/单次pack及留存缺口已由独立e175来源的
+[run38016567437](unsigned-product-approval/retained-run-38016567437/README.md)补齐。
+完整原ZIP真实bytes保留在Library `libfile_959982384bf88191809dd98d3c4071c3`；
+这里没有合入其生产者或workflow。下一阶段先完成Linux可验证的signer/controller、
+来源/签名admission、安装与升级计划及拒绝路径，再审阅一个完整Windows序列；
+不准备另一个独立unsigned安装run。真实签名、Windows安装/升级及第二版本baseline
+仍缺，unsignedpack不构成产品验收；旧费用快照也不授权新run。
 
 ## 当前安全 lint 整合与工具验收边界 — 2026-10-09
 

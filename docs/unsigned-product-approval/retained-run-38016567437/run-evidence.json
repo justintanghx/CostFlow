@@ -1,0 +1,96 @@
+{
+  "schema": "costflow.accepted_unsigned_retention_run.v1",
+  "run": {
+    "id": 38016567437,
+    "attempt": 1,
+    "conclusion": "success",
+    "commit": "e1753a97b95ced195fe2ccb958d3cdc44ae0fe9d",
+    "tree": "8ecb5d37db7643e8ae795536a4a84cde1944d805",
+    "workflow_id": 375069873,
+    "workflow_path": ".github/workflows/native-minimum-diagnostic.yml",
+    "job_id": 114108047110,
+    "job_name": "unsigned_package_retention",
+    "run_started_at": "2026-10-10T02:19:56Z",
+    "run_completed_at": "2026-10-10T02:28:44Z",
+    "run_seconds": 528,
+    "job_seconds": 523
+  },
+  "package": {
+    "artifact_id": 11656937054,
+    "artifact_name": "costflow-unsigned-package-38016567437-attempt1",
+    "outer_zip_bytes": 209733641,
+    "outer_zip_sha256": "aec8ddf17335a4ac609a41e9708226b229c2e62fb283c6bf0bec8388facca77a",
+    "library_file_id": "libfile_959982384bf88191809dd98d3c4071c3",
+    "library_file_name": "costflow-unsigned-package-38016567437-attempt1.zip",
+    "library_file_id_current": "file_00000000605c8230b5af14af46a5508b",
+    "setup": {
+      "bytes": 194631839,
+      "sha256": "012a65777e721a89e237d33cda9d78b94086f57ee8ab408bfa3b3e5505f24140"
+    },
+    "embedded_full": {
+      "bytes": 190170271,
+      "files": 3119,
+      "total_content_bytes": 427406447
+    },
+    "frozen_executable": {
+      "bytes": 31493765,
+      "sha256": "b33c75b182c846cd9333f472781f301ed4ed582835e9c44647d37059d378e3fd",
+      "selftest": "SELFTEST_OK",
+      "covered": [
+        "Qt",
+        "pandas",
+        "numpy",
+        "openpyxl",
+        "keyring",
+        "httpx",
+        "xlwings",
+        "playwright",
+        "imports",
+        "QApplication",
+        "i18n"
+      ]
+    }
+  },
+  "readback_receipt": {
+    "artifact_id": 11656882122,
+    "artifact_name": "costflow-unsigned-package-readback-38016567437-attempt1",
+    "bytes": 1003,
+    "sha256": "19578cb4721f5b53d2169d44b6d138296926b1221fc2bf128b604a24580bab84",
+    "library_file_id": "libfile_700be2ee7a988191b471f49c59563077"
+  },
+  "cleanup": {
+    "build": {
+      "complete": true,
+      "files": 26772,
+      "bytes": 3048120258
+    },
+    "readback": {
+      "complete": true,
+      "files": 5,
+      "bytes": 818208667
+    }
+  },
+  "evidence_provenance": {
+    "independent_this_task": "GitHub run/job/artifact metadata and native Library file identities/sizes",
+    "actual_package_download_and_outer_inner_byte_verification": "coordinating parent; actual full package bytes retained in Library",
+    "this_task_local_small_receipt_materialization": "one attempt returned download failed; no retry or independent local body claim",
+    "producer_workflow_not_merged_into_integration": true
+  },
+  "billing": {
+    "owner_observed_at": "2026-10-10T02:34:04Z",
+    "billable_usd": 0,
+    "remaining_account_units": 98.3,
+    "account_delta_units": 15,
+    "exact_run_charge_claimed": false,
+    "fresh_future_execution_authority": false
+  },
+  "qualification": {
+    "unsigned_build_selftest_pack_and_retention": true,
+    "signed_qualified": false,
+    "product_acceptance_qualified": false,
+    "installer_executed": false,
+    "upgrade_qualified": false,
+    "release_qualified": false,
+    "production_changed": false
+  }
+}
