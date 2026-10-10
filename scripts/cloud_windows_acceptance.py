@@ -548,8 +548,104 @@ def payload_input_bindings(binding: dict, current_input: dict | None = None) -> 
             "receipt_aggregate_sha256": binding["success_receipts_canonical_sha256"]}
 
 
+def completed_package_readback(context, acquired, request, root, started):
+    """Read authenticated producer evidence as data; never restore a pack controller."""
+    from scripts import release_signing_preflight as gate
+
+    expected = {"source", "version", "payload_dir", "packages_dir", "setup_path", "full_setup_path",
+                "package_manifest", "intake_readback"}
+    if (not isinstance(acquired, dict) or set(acquired) != expected
+            or acquired["source"] != context["binding"]["source"] or acquired["version"] != context["version"]):
+        raise RuntimeError("Completed package source substituted")
+    destination = root / "completed-package/intake"
+    directory = destination / "verified"
+    paths = {"payload_dir": directory / "payload", "packages_dir": directory / "packages",
+             "setup_path": directory / "packages/CostFlow-win-Setup.exe",
+             "full_setup_path": directory / "packages" / f"CostFlow-Full-Setup-{context['version']}.exe",
+             "package_manifest": directory / "package-manifest.json",
+             "intake_readback": destination / "intake-readback.json"}
+    if any(not isinstance(acquired[key], Path) or acquired[key] != path
+           or any(p.is_symlink() or p.is_junction() for p in (path, *path.parents)) for key, path in paths.items()):
+        raise RuntimeError("Completed package literal paths substituted")
+    def bounded_json(path):
+        gate._ordinary(path)
+        if not 0 < path.stat().st_size <= gate.MAX_JSON:
+            raise RuntimeError("Completed package receipt size exceeded")
+        return gate._json(path, digest(path))
+    manifest = bounded_json(paths["package_manifest"])
+    intake = bounded_json(paths["intake_readback"])
+    if (manifest.get("schema") != "costflow.derived_package_manifest.v1"
+            or manifest.get("source") != acquired["source"] or manifest.get("profile_sha256") != request["policy_sha256"]
+            or any(type(manifest.get(k)) is not int or manifest[k] != 1 for k in ("pack_calls", "compile_calls"))
+            or manifest.get("roles") != ["stub", "setup", "full_setup"]
+            or manifest.get("root", {}).get("root_run_id") != str(context["binding"]["run_id"])
+            or manifest.get("root", {}).get("root_artifact_id") != context["binding"]["artifact"]["artifact_id"]
+            or manifest.get("root", {}).get("root_artifact_sha256") != context["binding"]["artifact"]["verified_download_sha256"]
+            or manifest.get("root", {}).get("stage_run_id") != str(request["owner_run_id"])
+            or manifest.get("root", {}).get("request") != context["binding"]["unsigned_build_request"]
+            or any(manifest.get(k) is not False for k in
+                   ("installer_executed", "product_acceptance_qualified", "release_qualified", "promotion_allowed"))
+            or intake.get("schema") != "costflow.signed_package_intake.v1"
+            or intake.get("source") != acquired["source"] or intake.get("owner_run_id") != str(request["owner_run_id"])
+            or intake.get("artifact_id") != request["artifact_id"] or intake.get("artifact", {}).get("sha256") != request["artifact_sha256"]
+            or intake.get("original_api_acquisition") is not True or intake.get("completed_package_verified") is not True
+            or type(intake.get("pack_calls")) is not int or intake["pack_calls"] != 0 or intake.get("controller_restored") is not False
+            or any(intake.get(k) is not False for k in
+                   ("installer_executed", "product_acceptance_qualified", "release_qualified", "promotion_allowed"))
+            or intake.get("manifest") != {"bytes": paths["package_manifest"].stat().st_size,
+                                          "sha256": digest(paths["package_manifest"])}):
+        raise RuntimeError("Completed package acquisition/readback differs")
+    rows = gate._declared_inventory(manifest["files"])
+    if gate.inventory_rows(paths["payload_dir"]) != context["inventory"]:
+        raise RuntimeError("Completed package original signed payload differs")
+    functional_time_remaining(started)
+    evidence = directory / "evidence/pack-readback.json"
+    gate._ordinary(evidence)
+    proof = {k: rows["evidence/pack-readback.json"][k] for k in ("bytes", "sha256")}
+    if not 0 < proof["bytes"] <= gate.MAX_JSON or evidence.stat().st_size != proof["bytes"] or digest(evidence) != proof["sha256"]:
+        raise RuntimeError("Completed producer pack evidence changed")
+    packed = gate._json(evidence, proof["sha256"])
+    # pack_calls=1 is the producer's original record, not a QA invocation.
+    packed["completed_package"] = {**paths, "deadline": started + 1170, "evidence": evidence, "evidence_identity": proof,
+        "manifest_identity": intake["manifest"],
+        "intake_identity": {"bytes": paths["intake_readback"].stat().st_size, "sha256": digest(paths["intake_readback"])},
+        "packages": sorted([{"path": name.removeprefix("packages/"), **{k: row[k] for k in ("bytes", "sha256")}}
+                            for name, row in rows.items() if name.startswith("packages/")], key=lambda row: row["path"])}
+    verify_completed_package(packed)
+    return packed
+
+
+def verify_completed_package(packed):
+    """Recheck retained metadata and exact package bytes immediately before use."""
+    from scripts import release_signing_preflight as gate
+
+    completed = packed["completed_package"]
+    def budget():
+        if time.monotonic() >= completed["deadline"]:
+            raise RuntimeError("Completed package work deadline exhausted")
+    for name, proof in (("package_manifest", "manifest_identity"), ("intake_readback", "intake_identity"),
+                        ("evidence", "evidence_identity")):
+        budget()
+        path = completed[name]
+        gate._ordinary(path)
+        if path.stat().st_size != completed[proof]["bytes"] or digest(path) != completed[proof]["sha256"]:
+            raise RuntimeError("Completed package metadata changed")
+    if gate.inventory_rows(completed["packages_dir"]) != completed["packages"]:
+        raise RuntimeError("Completed package bytes changed")
+    budget()
+    rows = {row["path"]: row for row in completed["packages"]}
+    if (set(rows) != {f"CostFlow-{packed['version']}-full.nupkg", "CostFlow-win-Portable.zip", "CostFlow-win-Setup.exe",
+                     "releases.win.json", completed["full_setup_path"].name}
+            or packed.get("pack_calls") != 1 or packed.get("patch_calls") != 0 or packed.get("installer_executed") is not False
+            or packed["packages"] != [row for row in completed["packages"] if row["path"] != completed["full_setup_path"].name]
+            or packed["full_setup_import"]["signed"] != {k: rows[completed["full_setup_path"].name][k] for k in ("bytes", "sha256")}):
+        raise RuntimeError("Completed producer package inventory differs")
+
+
 def payload_pack_manifest(context: dict, packed: dict, controller_source: dict) -> dict:
     """Public Setup/full/feed/stub identities; application signing never covers wrappers."""
+    if "completed_package" in packed:
+        verify_completed_package(packed)
     rows = {row["path"]: row for row in packed["packages"]}
     files = {row["path"]: row for row in packed["readback"]["fixture_files"]}
     stub = files["CostFlow_ExecutionStub.exe"]
@@ -1430,10 +1526,13 @@ def functional_native_flow(context: dict, packed: dict, root: Path, source: dict
             raise RuntimeError("Functional work deadline exhausted")
         return min(cap, left)
 
-    packages = root / "pack/packages"
+    completed = packed.get("completed_package")
+    packages = completed["packages_dir"] if completed else root / "pack/packages"
     full = packages / f"CostFlow-{context['version']}-full.nupkg"
     setup = packages / "CostFlow-win-Setup.exe"
-    if (packed.get("pack_calls") != 1 or packed.get("patch_calls") != 0
+    if completed:
+        verify_completed_package(packed)
+    elif (packed.get("pack_calls") != 1 or packed.get("patch_calls") != 0
             or packed.get("installer_executed") is not False
             or signing.inventory_rows(packages) != packed["packages"]):
         raise RuntimeError("Verified pack output changed before native flow")
@@ -1450,7 +1549,7 @@ def functional_native_flow(context: dict, packed: dict, root: Path, source: dict
         manifest = payload_pack_manifest(context, packed, source)
         if manifest["full_setup_signature_import_verified"] is not True:
             raise RuntimeError("Signed outer readback required")
-        setup = root / "pack/full-setup/signed" / f"CostFlow-Full-Setup-{context['version']}.exe"
+        setup = completed["full_setup_path"] if completed else root / "pack/full-setup/signed" / f"CostFlow-Full-Setup-{context['version']}.exe"
         setup_proof = packed["full_setup_import"]["signed"]
         signing._ordinary(setup)
     templates = {}
@@ -2073,7 +2172,10 @@ def run_payload_functional(binding: dict, archive: Path, baseline_setup: Path, b
                            current_input: dict | None = None,
                            wrapper_checkpoint: Path | None = None, wrapper_checkpoint_sha256: str | None = None,
                            full_setup_checkpoint: Path | None = None, full_setup_checkpoint_sha256: str | None = None,
-                           full_setup_completion=None, full_setup_completion_sha256: str | None = None) -> dict:
+                           full_setup_completion=None, full_setup_completion_sha256: str | None = None,
+                           completed_package: dict | None = None,
+                           outer_approval: Path | None = None, outer_approval_sha256: str | None = None,
+                           outer_confirmation: str | None = None) -> dict:
     """One explicit fresh Signing QA job; binaries stay on its ephemeral runner."""
     if (scope not in {"full", "shipping-observation"} or confirmation != PAYLOAD_QA_CONFIRM or sys.platform != "win32"
             or os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("RUNNER_OS") != "Windows"
@@ -2088,9 +2190,29 @@ def run_payload_functional(binding: dict, archive: Path, baseline_setup: Path, b
         if current_input["input"]["controller_source"] != source:
             raise RuntimeError("Current-source controller substituted")
         acquisition.payload_qa_host(source, os.environ)
-    pack_options = payload_checkpoint_options(current_input, binding, scope,
-        wrapper_checkpoint, wrapper_checkpoint_sha256, full_setup_checkpoint, full_setup_checkpoint_sha256,
-        full_setup_completion, full_setup_completion_sha256)
+    checkpoint_values = (wrapper_checkpoint, wrapper_checkpoint_sha256, full_setup_checkpoint,
+                         full_setup_checkpoint_sha256, full_setup_completion, full_setup_completion_sha256)
+    if completed_package is not None:
+        from scripts import cloud_windows_outer_acceptance as outer
+
+        if (current_input is None or scope != "full" or any(v is not None for v in checkpoint_values)
+                or set(completed_package) != {"policy_path", "policy_sha256", "owner_run_id", "artifact_id", "artifact_sha256"}
+                or any(type(completed_package[k]) is not int or completed_package[k] <= 0 for k in ("owner_run_id", "artifact_id"))
+                or any(re.fullmatch(r"[0-9a-f]{64}", completed_package[k] or "") is None for k in ("policy_sha256", "artifact_sha256"))
+                or outer_approval is None or re.fullmatch(r"[0-9a-f]{64}", outer_approval_sha256 or "") is None
+                or outer_confirmation != outer.CONFIRMATION):
+            raise RuntimeError("Completed-package mode requires separate exact intake and outer approval")
+        outer.literal(completed_package["policy_path"])
+        outer.literal(outer_approval)
+        if any("PFX" in k.upper() or k.upper().startswith(("SIGNING_", "COSTFLOW_SIGNING_")) for k in os.environ):
+            raise RuntimeError("Functional QA must not receive signing configuration")
+        pack_options = {}
+    else:
+        if any(v is not None for v in (outer_approval, outer_approval_sha256, outer_confirmation)):
+            raise RuntimeError("Outer approval requires explicit completed-package mode")
+        pack_options = payload_checkpoint_options(current_input, binding, scope,
+            wrapper_checkpoint, wrapper_checkpoint_sha256, full_setup_checkpoint, full_setup_checkpoint_sha256,
+            full_setup_completion, full_setup_completion_sha256)
     beginning = datetime.fromisoformat(batch_started_utc.replace("Z", "+00:00"))
     if beginning.tzinfo is None:
         raise RuntimeError("Job beginning UTC required")
@@ -2098,7 +2220,8 @@ def run_payload_functional(binding: dict, archive: Path, baseline_setup: Path, b
     if not 0 <= elapsed < 1170:
         raise RuntimeError("Original 20-minute job budget unavailable")
     started = time.monotonic() - elapsed
-    clear_functional_download_credentials()
+    if completed_package is None:
+        clear_functional_download_credentials()
     cloud_dev.check_source(**source)
     target = Path(output).absolute()
     scratch = Path(os.environ["RUNNER_TEMP"]).resolve()
@@ -2115,9 +2238,62 @@ def run_payload_functional(binding: dict, archive: Path, baseline_setup: Path, b
     readings, updater_observations, active = [], [], "owner_binding"
     diagnostic = diagnostic_state()
     bindings = payload_input_bindings(binding, current_input)
+    outer_result = None
+    completed_receipt = None
+    intake_parent, intake_identity, installer_handoff = None, None, False
+    if completed_package is not None:
+        completed_receipt = {"schema": "costflow.completed_package_qa_readback.v1", "source": source,
+            "application_source": binding["source"], "bindings": bindings, "passed": False,
+            "qa_pack_calls": 0, "full_setup_installer_executed": False, "installer_completed_count": 0,
+            "outer_terminal_received": False,
+            "owned_process_cleanup": diagnostic, "trust_cleanup": {"confirmed": False}, "stages": stages,
+            "complete_installer_chain_qualified": False, "release_qualified": False, "consumer_qualified": False,
+            "native_trust_qualified": False, "formal_trust_acceptance_qualified": False,
+            "product_acceptance_qualified": False, "production_changed": False,
+            "binary_upload": False, "retention_days_required": 1}
+        receipt_path = report_directory / "summary.json"
+        receipt_path.open("xb").close()
+        outer.write_receipt(receipt_path, completed_receipt)
+    def failed_intake_cleanup():
+        """Reuse the literal bounded diagnostic inventory, within our fresh parent."""
+        from scripts import cloud_release_assets as acquisition
+        from scripts import cloud_unsigned_product as unsigned
+
+        report = {}
+        try:
+            outer.literal(intake_parent)
+            if intake_parent != root / "completed-package":
+                raise RuntimeError("Intake cleanup outside owned parent")
+            acquisition._check_staging(intake_parent, intake_identity)
+            unsigned.diagnostic_cleanup(intake_parent, started + 1190, report)
+        except BaseException:
+            stages["cleanup"] = "failed"
+            diagnostic["cleanup_failures"] += 1
+            diagnostic["owned_cleanup_completed"] = False
+        completed_receipt["intake_cleanup"] = report.get("cleanup", {"complete": False})
+        if completed_receipt["intake_cleanup"]["complete"] is not True:
+            stages["cleanup"] = "failed"
+        outer.write_receipt(receipt_path, completed_receipt)
     try:
         stages["owner_binding"] = "passed"
         active = "payload_readback"
+        acquired = None
+        if completed_package is not None:
+            # Independent review supplies this module later; no local production substitute.
+            from scripts import cloud_release_assets as acquisition
+
+            intake_parent = root / "completed-package"
+            try:
+                _, intake_identity = acquisition._fresh_staging(intake_parent)
+                from scripts.cloud_signed_package_intake import consume_signed_package
+
+                acquired = consume_signed_package(**completed_package, destination=intake_parent / "intake", deadline=started + 1170)
+            except BaseException:
+                stages[active] = "blocked"
+                failed_intake_cleanup()
+                raise
+            finally:
+                clear_functional_download_credentials()
         context = prepare_payload_context(binding, archive, root / "intake", baseline_setup, baseline_full,
                                           started=started, current_input=current_input)
         if functional_time_remaining(started) < 60:
@@ -2127,29 +2303,52 @@ def run_payload_functional(binding: dict, archive: Path, baseline_setup: Path, b
                               timeout=lambda: functional_time_remaining(started) - 30)
         stages[active] = "passed"
         active = "pack_readback"
-        from scripts import cloud_velopack_fixture as packer
+        if completed_package is not None:
+            packed = completed_package_readback(context, acquired, completed_package, root, started)
+            completed_receipt["package_manifest"] = packed["completed_package"]["manifest_identity"]
+            completed_receipt["intake_readback"] = packed["completed_package"]["intake_identity"]
+            completed_receipt["producer_pack_calls"] = packed["pack_calls"]
+        else:
+            from scripts import cloud_velopack_fixture as packer
 
-        packed = packer.pack_verified_payload(context["payload"], context["version"], root / "pack", context["inventory"],
-                                              deadline=started + 1170, **pack_options)
+            packed = packer.pack_verified_payload(context["payload"], context["version"], root / "pack", context["inventory"],
+                                                  deadline=started + 1170, **pack_options)
         if current_input is not None:
             # Only bounded package metadata leaves the runner, never binary bytes.
             manifest = payload_pack_manifest(context, packed, source)
             if (manifest["wrapper_signed"] is not True or manifest["full_setup_signature_import_verified"] is not True
-                    or manifest["signature_imports"]["wrapper"]["plan_sha256"] != wrapper_checkpoint_sha256
-                    or manifest["signature_imports"]["full_setup"]["plan_sha256"] != full_setup_checkpoint_sha256
-                    or full_setup_completion_sha256 is not None and
-                    manifest["signature_imports"]["full_setup"]["completion_sha256"] != full_setup_completion_sha256):
+                    or completed_package is None and (
+                        manifest["signature_imports"]["wrapper"]["plan_sha256"] != wrapper_checkpoint_sha256
+                        or manifest["signature_imports"]["full_setup"]["plan_sha256"] != full_setup_checkpoint_sha256
+                        or full_setup_completion_sha256 is not None and
+                        manifest["signature_imports"]["full_setup"]["completion_sha256"] != full_setup_completion_sha256)):
                 raise RuntimeError("Required signed checkpoint readback unavailable")
             with (report_directory / "package-manifest.json").open("x") as output_file:
                 output_file.write(json.dumps(manifest,
                                             sort_keys=True, allow_nan=False) + "\n")
         stages[active] = "passed"
         active = "baseline_for_shipping" if scope == "shipping-observation" else "candidate_first_install"
-        functional_native_flow(context, packed, root, source, started, stages, readings,
-                               updater_observations=updater_observations, scope=scope, diagnostic=diagnostic)
+        if completed_package is not None:
+            installer_handoff = True
+            # A missing outer terminal cannot establish whether native execution began.
+            completed_receipt.update(full_setup_installer_executed=None, installer_completed_count=None)
+            outer.write_receipt(receipt_path, completed_receipt)
+            outer_result = outer.run_outer_functional(context, packed, root, source, started, outer_approval,
+                outer_approval_sha256, current_input, outer_confirmation)
+            completed_receipt["outer_terminal_received"] = True
+            stages.update(outer_result["stages"])
+            diagnostic.update(outer_result["owned_process_cleanup"])
+            if outer_result["trust_cleanup"].get("confirmed") is not True:
+                stages["cleanup"] = "failed"
+        else:
+            functional_native_flow(context, packed, root, source, started, stages, readings,
+                                   updater_observations=updater_observations, scope=scope, diagnostic=diagnostic)
     except Exception:
         if stages[active] != "passed":
             stages[active] = "blocked"
+        if (completed_package is not None and intake_parent is not None and not installer_handoff
+                and "intake_cleanup" not in completed_receipt):
+            failed_intake_cleanup()
     try:
         cloud_dev.check_source(**source)
         functional_time_remaining(started)
@@ -2160,6 +2359,16 @@ def run_payload_functional(binding: dict, archive: Path, baseline_setup: Path, b
     passed = scope == "full" and all(stages[name] == "passed" for name in ("payload_readback", "pack_readback", "candidate_first_install",
         "ordinary_setup_upgrade", "login_update_preflight", "shipping_update_now",
         "automatic_restart", "second_cold_gui", "profile_preserved", "cleanup"))
+    if completed_receipt is not None:
+        passed = passed and outer_result is not None and outer_result["passed"] is True
+        if outer_result is not None:
+            completed_receipt.update({key: outer_result[key] for key in
+                ("full_setup_installer_executed", "installer_completed_count", "owned_process_cleanup", "trust_cleanup")})
+        completed_receipt["owned_process_cleanup"] = diagnostic
+        completed_receipt["passed"] = passed
+        outer.write_receipt(receipt_path, completed_receipt)
+        return {**completed_receipt, "scope": scope,
+                "summary": {"bytes": receipt_path.stat().st_size, "sha256": digest(receipt_path)}}
     summary = write_functional_summary(report_directory / "summary.json", source, bindings, stages, readings,
         updater_observations=updater_observations, scope=scope, diagnostic=diagnostic, functional_passed=passed)
     return {"passed": passed, "scope": scope, "summary": summary, "stages": stages, "release_qualified": False,
@@ -2522,6 +2731,14 @@ def main() -> int:
     parser.add_argument("--full-setup-checkpoint-sha256")
     parser.add_argument("--full-setup-completion", type=Path)
     parser.add_argument("--full-setup-completion-sha256")
+    parser.add_argument("--completed-package-policy", type=Path)
+    parser.add_argument("--completed-package-policy-sha256")
+    parser.add_argument("--completed-package-owner-run-id", type=int)
+    parser.add_argument("--completed-package-artifact-id", type=int)
+    parser.add_argument("--completed-package-artifact-sha256")
+    parser.add_argument("--outer-approval", type=Path)
+    parser.add_argument("--outer-approval-sha256")
+    parser.add_argument("--outer-confirmation")
     parser.add_argument("--payload-scope", choices=("full", "shipping-observation"), default="full")
     parser.add_argument("--check-observed-summary", type=Path)
     parser.add_argument("--check-safe-summary", type=Path)
@@ -2530,6 +2747,19 @@ def main() -> int:
     args = parser.parse_args()
     cloud_dev.check_python()
     cloud_dev.check_locks()
+    completed_values = (args.completed_package_policy, args.completed_package_policy_sha256,
+        args.completed_package_owner_run_id, args.completed_package_artifact_id, args.completed_package_artifact_sha256)
+    outer_values = (args.outer_approval, args.outer_approval_sha256, args.outer_confirmation)
+    completed_package = None
+    if any(v is not None for v in (*completed_values, *outer_values)):
+        if (args.profile != "current-source" or args.payload_scope != "full"
+                or any(v is None for v in (*completed_values, *outer_values))
+                or args.check_safe_summary or args.check_observed_summary
+                or any(v is not None for v in (args.wrapper_checkpoint, args.wrapper_checkpoint_sha256,
+                    args.full_setup_checkpoint, args.full_setup_checkpoint_sha256,
+                    args.full_setup_completion, args.full_setup_completion_sha256))):
+            raise RuntimeError("Completed package inputs require exclusive current-source full mode")
+        completed_package = dict(zip(("policy_path", "policy_sha256", "owner_run_id", "artifact_id", "artifact_sha256"), completed_values, strict=True))
     if args.profile in {"payload-247", "current-source"}:
         current_input = None
         if args.profile == "current-source":
@@ -2570,7 +2800,9 @@ def main() -> int:
                               "network_executed": False, "owner_binding_sha256": args.freeze_sha256,
                               "product_source": binding["source"], "signed_target_count": 1,
                               "receipt_count": 13, "scope": args.payload_scope,
-                              "current_source_requires_signed_checkpoints": current_input is not None,
+                              "current_source_requires_signed_checkpoints": current_input is not None and completed_package is None,
+                              "completed_package_mode": completed_package is not None,
+                              "qa_pack_calls": 0 if completed_package is not None else None,
                               "complete_installer_chain_qualified": False,
                               "full_setup_installer_executed": False,
                               "native_trust": "unverified", "wrapper_signed": False,
@@ -2585,7 +2817,9 @@ def main() -> int:
             scope=args.payload_scope, current_input=current_input,
             wrapper_checkpoint=args.wrapper_checkpoint, wrapper_checkpoint_sha256=args.wrapper_checkpoint_sha256,
             full_setup_checkpoint=args.full_setup_checkpoint, full_setup_checkpoint_sha256=args.full_setup_checkpoint_sha256,
-            full_setup_completion=args.full_setup_completion, full_setup_completion_sha256=args.full_setup_completion_sha256)
+            full_setup_completion=args.full_setup_completion, full_setup_completion_sha256=args.full_setup_completion_sha256,
+            completed_package=completed_package, outer_approval=args.outer_approval,
+            outer_approval_sha256=args.outer_approval_sha256, outer_confirmation=args.outer_confirmation)
         print(json.dumps(result))
         return 0 if result["passed"] else 1
     if args.payload_scope != "full":

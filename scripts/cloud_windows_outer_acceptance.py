@@ -126,7 +126,8 @@ class MachinePublicStores:
         entries = list(self.temp.iterdir())
         require(len(entries) <= 1024, "TEMP_INVENTORY_CAP")
         self.preexisting_temp = {p.name for p in entries}
-        self.outer = root / "pack/full-setup/signed" / f"CostFlow-Full-Setup-{packed['version']}.exe"
+        self.outer = (packed["completed_package"]["full_setup_path"] if "completed_package" in packed
+                      else root / "pack/full-setup/signed" / f"CostFlow-Full-Setup-{packed['version']}.exe")
         self.system = literal(Path(os.environ["SystemRoot"])) / "System32"
         self.api = ctypes.WinDLL("crypt32", use_last_error=True, winmode=0x800)
         signatures = {
