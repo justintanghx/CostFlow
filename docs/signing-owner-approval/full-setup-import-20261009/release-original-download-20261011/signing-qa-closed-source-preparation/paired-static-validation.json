@@ -1,0 +1,30 @@
+{
+  "checked_utc": "2026-10-11T17:13:57.048113+00:00",
+  "checks": "all assertions passed; source AST/YAML/data only; code not executed",
+  "workflow_candidate": {
+    "workflow_bytes": 114554,
+    "workflow_sha256": "4c804d6f55c109c86492e7e920f356cd8f2ce8a0a9bb71922b1ea2fde4f90bc4",
+    "delivery_bytes": 34912,
+    "delivery_sha256": "bd6a86c142126630ad1f2d16ce964da4b7774012bfe317adb07334b8f2b88d46",
+    "workflow_delta": "four controller env values; existing embedded bridge bytes and its hash; all other YAML leaves unchanged",
+    "bridge_delta": "CONTROLLER commit/tree only",
+    "job_gate": false,
+    "timeout_minutes": 20,
+    "permissions": {
+      "actions": "read"
+    },
+    "public_helper_and_input_delivery_unchanged": true,
+    "pending_issuer_pin": "requires new delivery_code_sha256 and selected controller_source in actual original pin; no fabricated pin or owner authorization",
+    "pending_issuer_workflow": "actual approval owner workflow may embed bridge; must read original and synchronize before freezing issuer workflow hash"
+  },
+  "new_actions": 0,
+  "new_budget": 0,
+  "tests_rerun": 0,
+  "git_apply_check": "passed on exact original data copies; no code executed",
+  "git_apply_result_sha256": {
+    ".github/workflows/cloud-derived-package-owner.disabled.yml": "c1bc99bf9dedf23deca647899ccb33b8b259ff2e4e75c233360b3bac5fd6dd63",
+    ".github/workflows/cloud-signing-prepared.yml": "4c804d6f55c109c86492e7e920f356cd8f2ce8a0a9bb71922b1ea2fde4f90bc4",
+    "scripts/qa/exact-run/exact_run_delivery.py": "bd6a86c142126630ad1f2d16ce964da4b7774012bfe317adb07334b8f2b88d46"
+  },
+  "preparation_branch_push_triggers": "All existing workflow push branches examined; no match to prep/full-setup-retained-inputs-20261011"
+}

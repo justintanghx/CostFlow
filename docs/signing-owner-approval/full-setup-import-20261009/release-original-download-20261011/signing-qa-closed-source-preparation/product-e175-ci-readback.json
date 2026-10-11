@@ -1,0 +1,12 @@
+{
+  "checked_utc": "2026-10-11T17:15:23.788374+00:00",
+  "repository": "justintanghx/CostFlow",
+  "source_commit": "e1753a97b95ced195fe2ccb958d3cdc44ae0fe9d",
+  "source_tree": "8ecb5d37db7643e8ae795536a4a84cde1944d805",
+  "workflow": "ci.yml",
+  "api_total_count": 0,
+  "runs": [],
+  "read_only": true,
+  "new_CI": false,
+  "conclusion": "No same-source CI to reuse for this candidate; not the final formal product-source selection"
+}

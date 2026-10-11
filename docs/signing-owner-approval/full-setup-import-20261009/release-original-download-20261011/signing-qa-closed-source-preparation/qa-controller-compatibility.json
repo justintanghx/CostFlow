@@ -1,0 +1,46 @@
+{
+  "basis": "Git object bytes and AST signatures; review changed owner internals separately; not runtime/security acceptance",
+  "original_controller_commit": "71a3d52c83fd0a7b42e6476c72949b80859b972e",
+  "candidate_controller_commit": "96c23eed0ecbaa5be48df5050149ab666ddecbfa",
+  "checks": {
+    "scripts/cloud_dev.py": {
+      "identical_original_bytes": true,
+      "existing_top_level_function_signatures_changed": [],
+      "candidate_sha256": "3a66777ee4ac91a251f6d6ddcc7c2cb3cd25940a3bbf97f5f8c1abcd56b432f4"
+    },
+    "scripts/cloud_completed_qa_entry.py": {
+      "identical_original_bytes": true,
+      "existing_top_level_function_signatures_changed": [],
+      "candidate_sha256": "aa7f8d94dbcc5ca3fd8611903a60982238e129e0c97322a82820c7cf7486b907"
+    },
+    "scripts/cloud_qa_verification_trust.py": {
+      "identical_original_bytes": true,
+      "existing_top_level_function_signatures_changed": [],
+      "candidate_sha256": "c46c55f8f4ab56535fc2a606ff3afdff9dda86676e2c09bb1aa7f9280f7b8e21"
+    },
+    "scripts/cloud_release_assets.py": {
+      "identical_original_bytes": true,
+      "existing_top_level_function_signatures_changed": [],
+      "candidate_sha256": "a45bd3b4a5d7009b09613d26308ab3499a9535b437169df39f6d5f96f0b3b599"
+    },
+    "scripts/cloud_windows_acceptance.py": {
+      "identical_original_bytes": true,
+      "existing_top_level_function_signatures_changed": [],
+      "candidate_sha256": "581bab21a7e032b4c16e76a6d1f3cd119d30d466295ef070fb023637b0e4a35c"
+    },
+    "scripts/cloud_windows_outer_acceptance.py": {
+      "identical_original_bytes": true,
+      "existing_top_level_function_signatures_changed": [],
+      "candidate_sha256": "cf24b8f870235dfa1ba90647a81057f1cf5cffe5069b5b06aa6a33d1339d4816"
+    },
+    "scripts/cloud_derived_package_owner.py": {
+      "identical_original_bytes": false,
+      "existing_top_level_function_signatures_changed": [
+        "admit_role"
+      ],
+      "candidate_sha256": "23f9072d2bd14846bc4624df6fed15b315f6920a4fde33b7d3352339d7c65e74"
+    }
+  },
+  "embedded_helper_and_bridge_executed": false,
+  "conclusion": "Six QA imported control modules byte-identical. Owner external helper calls check_policy/policy unchanged in signature. admit_role adds optional keyword-only expected_request_sha256=None, is not called by published input supplier, and does not break existing positional calls. This is static compatibility only."
+}

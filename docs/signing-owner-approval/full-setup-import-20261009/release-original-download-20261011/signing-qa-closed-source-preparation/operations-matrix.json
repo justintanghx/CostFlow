@@ -1,0 +1,263 @@
+{
+  "schema": "costflow.signing_qa_feasibility_readback.v1",
+  "checked_utc": "2026-10-11T17:15:23.788374+00:00",
+  "branch": "prep/full-setup-retained-inputs-20261011",
+  "source": {
+    "commit": "96c23eed0ecbaa5be48df5050149ab666ddecbfa",
+    "tree": "d4ff8edfcc4db0d9368ad2b0ceb7c1bc93955755",
+    "dirty": false
+  },
+  "host": {
+    "os": "Linux",
+    "architecture": "x86_64",
+    "native_windows_execution_available_in_this_workspace": false
+  },
+  "bootstrap": {
+    "verification": "passed existing fixed 95fda64d bootstrap; no reinitialization",
+    "log": "/tmp/costflow-signing-qa-feasibility-start.log"
+  },
+  "latest_published_source": {
+    "repository": "justintanghx/CostFlow-Signing",
+    "owner_commit": "75549b7695e0bcd971e34e7a8b6072cb9404aa5c",
+    "qa_commit": "a4c0d98de148048b8c93f71b8eb38f19ff8ec749",
+    "identity_basis": "parent published archive provenance; owner and QA workflow/helper SHA verified independently; tree/modes not authenticated",
+    "actual_source_readback_complete": false,
+    "cli_repository_metadata_read": "404 Not Found",
+    "cli_owner_commit_read": "404 Not Found",
+    "existing_connected_github_repository_metadata_read": "404 Not Found",
+    "local_object_available": false,
+    "access_conclusion": "current read capabilities cannot see repository; not proof of repository or implementation absence",
+    "next_read": "Actual published Signing profile, issuer pin and independent approval owner workflow originals only; retain existing cloud source handoff route. No repeated repo/API/archive download or new auth.",
+    "current_blocker": "Signing full tree/modes, actual profile.disabled.json and QA approval owner workflow/issuer-pin bodies are unverified. Main owner/QA workflows and embedded suppliers/receiver fully read.",
+    "parent_archive_references": [
+      {
+        "library_file_id": "libfile_e7ab5067acb88191b6d3233750acd40a",
+        "commit": "75549b7695e0bcd971e34e7a8b6072cb9404aa5c",
+        "expected_sha256": "753b6b054b0576f0161e16137974e9da00e824019169b4e02d7340ac885982df"
+      },
+      {
+        "library_file_id": "libfile_0cfd59e6d2e881919571d40b44881f7e",
+        "commit": "a4c0d98de148048b8c93f71b8eb38f19ff8ec749",
+        "expected_sha256": "26c887d8a93e090f35dfc9dc2af38177327c14312d8d3fcdcbd324a0023385cd"
+      },
+      {
+        "library_file_id": "libfile_b72b0b15f46081919584468608115dde",
+        "commit": null,
+        "expected_sha256": null
+      }
+    ],
+    "tree_and_modes": "not independently confirmed by parent or this executor; left unset",
+    "partial_readback": {
+      "owner_helper_original_sha_verified": true,
+      "owner_workflow_original_sha_verified": true,
+      "qa_workflow_original_sha_verified": true,
+      "publication_receipt_read": "complete15137-byte Library text read succeeded; no binary transfer",
+      "record": "/tmp/costflow-signing-published-source-handoff-20261011/source-handoff-readback.json"
+    },
+    "selected_workflow_and_delivery_bodies_readback_complete": true
+  },
+  "billing": {
+    "basis": "parent-provided historical 2026-10-11T15:21:26Z remaining 88.3 standard units; NOT current admission",
+    "fresh_balance_available_here": false,
+    "new_reservation_created": false,
+    "multiplier_for_conditional_arithmetic": {
+      "windows": 2,
+      "linux": 1,
+      "basis": "existing campaign budget convention; parent must verify actual current accounting before any reservation"
+    },
+    "local_ci_timeout_minutes": {
+      "linux_server": 40,
+      "linux_publication": 25,
+      "linux_coverage": 5,
+      "windows_a": 25,
+      "windows_b": 35,
+      "windows_c": 40
+    },
+    "conditional_ci_timeout_standard_units": 270,
+    "local_owner_timeout_minutes": 22,
+    "local_qa_timeout_minutes": 20,
+    "conditional_owner_plus_qa_standard_units": 84,
+    "conditional_ci_owner_qa_standard_units": 354,
+    "local_prepared_signing_timeout_minutes": 30,
+    "conditional_additional_prepared_signing_units_if_needed": 60,
+    "local_unsigned_producer_timeout_minutes": 40,
+    "conditional_additional_unsigned_producer_units_if_needed": 80,
+    "qualification_rehearsal_required": true,
+    "qualification_rehearsal_compute_bound": "not frozen; approval issuer Linux workflow timeout also unverified and excluded from totals",
+    "budget_conclusion": "Owner22+QA20 conditional reservation84 units excludes qualification and approval issuer. Historical88.3 is not admission. e175 CI lookup has zero runs, so formal same-source six-job reuse has not been found. No dispatch, reservation or quota change."
+  },
+  "storage": {
+    "package_artifact_cap_bytes": 805306368,
+    "root_artifact_cap_bytes": 251658240,
+    "unsigned_artifact_cap_bytes": 249561088,
+    "expanded_working_data_cap_bytes": 2147483648,
+    "retention_days": 1,
+    "basis": "Current closed controller limits and exact inspected bridge bounds; NOT actual archived bundle/output sizes or full latest Signing policy",
+    "current_official_usage_and_available_bytes": "unavailable here; parent must provide fresh exact or conservative rounded observation",
+    "conclusion": "768 MiB package cap alone exceeds historical 0.5 GB free allowance; artifact admission needs a reviewed smaller enforceable cap plus acceptance compatibility or adequate existing free capacity. Input download limits are not newly allocated storage.",
+    "public_tool_uncompressed_bytes": 17969725,
+    "QA_delivery_packet_cap_bytes": 262144,
+    "QA_challenge_archive_cap_bytes": 16384,
+    "QA_report_body_cap_bytes": 65536
+  },
+  "operations": [
+    {
+      "phase": "unsigned native retained-input construction",
+      "status": "complete; evidence reused",
+      "cloud_decision": "no further run",
+      "acceptance": "run 38150392508 attempt 1; original summary readback and cleanup already independently verified; gate closed in 96c23eed",
+      "new_permissions": []
+    },
+    {
+      "phase": "published owner and QA source review",
+      "status": "owner and QA main workflows, owner helper and both embedded QA delivery scripts verified; profile/issuer originals pending",
+      "cloud_decision": "retain cloud; parent source handoff can resolve without local Windows",
+      "remaining": "Read exact published profile7e142c419e6539b5526dbfb4edcb50dbed26655678e8deac3ec42c1b383c7d23, issuer pin and QA approval owner workflow; authenticate Signing trees/modes. Review partial paired closed patch.",
+      "acceptance": "Workflow SHA c040/a82 and embedded helper2585/bridge df9b/input2f17 confirmed. Future candidates c1bc/4c804/bridgebd6a; independent Git commit/tree/ref readback still required.",
+      "new_permissions": "existing normal read visibility only; no signing execution or token extraction"
+    },
+    {
+      "phase": "exact product-source same-source CI and prepared inputs",
+      "status": "e175 original unsigned product candidate queried read-only: ci.yml total_count0; final formal product source still not selected",
+      "cloud_decision": "reuse authenticated matching existing CI if available; otherwise reviewed final CI costs exceed historical available reserve at worst case",
+      "remaining": "select exact product commit/tree/version/runtime/locks; authenticate latest push/PR attempt1 six successful jobs required by formal owner; freeze root and unsigned original artifacts",
+      "acceptance": "CI run/job originals and source/tree/runtime/workflow checks; no need for six jobs in unsigned reader",
+      "new_permissions": "read-only two-repository access; any new Actions remains parent-controlled",
+      "compute_bound": "No new CI. Conditional six-job timeout upper bound270 standard units if later separately approved; cannot fund on historical88.3. Reuse only genuine matching complete CI of parent-selected product source."
+    },
+    {
+      "phase": "native custody/cancellation/cleanup qualification",
+      "status": "unsigned success does not prove platform cancellation or PFX/Root cleanup",
+      "cloud_decision": "hosted Windows potentially suitable; qualify bounded native path only after separate security review",
+      "remaining": "review exact rehearsal source, synthetic versus real-key scope, and owned Job/process/key/certificate/Root cleanup. Do not flip qualification flags based on unsigned success.",
+      "acceptance": "actual attempted/completed/unknown, kill/wait and identity evidence, certificate/key/trust baselines restored, timeout/cancel receipts",
+      "new_permissions": "PFX/private-key and temporary CurrentUser Root authority if real custody is involved; no authority inherited from ordinary tests",
+      "compute_bound": "not frozen"
+    },
+    {
+      "phase": "signed root and three-role derived package",
+      "status": "actual75549 owner source confirms22-minute closedjob and existing delivery; checkout still71a3; review-only96c23eed controller patch and25pins generated",
+      "cloud_decision": "cloud after source, authority and resource admission; no new framework",
+      "remaining": "Review exact closed owner/QA/bridge partial patch. Read actual profile and issuer source, update implementation25pins and shared bridge digest/pins, then freeze actual Signing commit/tree/ref; do not copy CostFlow template as published profile.",
+      "acceptance": "stub/setup/full_setup signature and timestamp receipts, signed package hashes/intake, one pack/no patch, native cleanup",
+      "new_permissions": "explicit signing, key handoff/custody, assembly, stage and temporary CurrentUser Root scope; only narrow existing read credentials",
+      "local_bound": "owner 22-minute job; 1200-second controller; package <=805306368 bytes, retention1 day",
+      "published_helper_readback": "existing exact profile/public tool material/cleanup delivery verified; no new delivery framework needed; AUTHORITY_FLAGS and operational lock qualifications remain required"
+    },
+    {
+      "phase": "independent QA trust and runtime approvals",
+      "status": "Actual a4 receiver and original input supplier implemented and verified; independent approvals not issued",
+      "cloud_decision": "review actual a4c0d98 before deciding any materializer repair; do not label intentional closed template as missing functionality",
+      "remaining": "Synchronize issuer shared bridge tobd6a and controller96 from actual issuer/pin source; freeze QA/issuer identities and selected inputs. During actual QA, independent issuer response must complete within challenge60 seconds and batch1170 seconds.",
+      "acceptance": "challenge and independent authority readback, verified package intake, temporary CurrentUser Root baseline preservation and introduced context deletion",
+      "new_permissions": "separate QA temporary CurrentUser Root approval; owner approval grants no QA authority",
+      "local_bound": "shared QA job20 minutes; trust1200 seconds with30-second cleanup reserve",
+      "published_receipt": "Embedded exact_run_delivery.py34912B SHA df9b790588ea32c33bf2695471e143d1cbc3a7143ff1df0618eb43f4068c6c8a and input_delivery.py9566B SHA2f176309a09d7afcbcf37ecc0c0454102e99d56724578cc6c4ecf86191ac83f3 match publication receipt. Receiver has read-only API and does not generate consent, dispatch or permissions.",
+      "compute_bound": "QA shared20-minute Windows bound40 units; issuer Linux job timeout unverified, must be separately budgeted; neither triggered."
+    },
+    {
+      "phase": "outer install, upgrade, reinstall and app/UI acceptance",
+      "status": "closed source requires permissions outside existing ordinary/unsigned authorization",
+      "cloud_decision": "cloud only if actual host can satisfy owner elevation, interactive UI and cleanup; local Windows fallback limited to proven unsupported phase",
+      "remaining": "confirm exact installer/app execution, machine public Root/TrustedPublisher mutation, elevation and interaction scope with parent; verify host empty prior install state and interactive desktop capability",
+      "acceptance": "real entry, install/upgrade/reinstall/application behaviors and receipts, bounded native processes, machine certificate/context and installation cleanup, no production permission",
+      "new_permissions": [
+        "installer execution",
+        "application execution within acceptance",
+        "machine public trust mutation",
+        "owner elevation",
+        "owner interaction"
+      ],
+      "local_bound": "QA outer1200 seconds, functional1170/process cleanup1190/cleanup1195; report<=65536 bytes"
+    },
+    {
+      "phase": "closure and readback",
+      "status": "unsigned closure complete; formal future closure conditional",
+      "cloud_decision": "keep in cloud metadata workflow where normal authorized reads work",
+      "remaining": "parent independent review, fresh balance/storage/concurrency before single authorized dispatch; final original artifacts/receipts and closed gate readback",
+      "acceptance": "final source/tree/workflow hashes, attempt1 terminal run/jobs, original downloaded evidence bytes, verified cleanups, budget/storage reconciliation",
+      "new_permissions": "ordinary preparation-branch push already authorized; formal signing publication/security changes remain separately controlled"
+    }
+  ],
+  "local_fallback": {
+    "decision": "not justified by source visibility or historical quota alone",
+    "minimum_environment": "owner-controlled Windows with pinned Python/PowerShell/SignTool/Inno/tools, required desktop/admin capabilities, scoped certificate/key handling and reviewed literal cleanup",
+    "authorization": "same signing/trust/install permissions still required; never move credentials as a workaround",
+    "nonportable_contracts": "existing formal owner and QA enforce github-hosted, repository/workflow/ref/run/SID; local execution requires separately reviewed compatible entry rather than spoofed GitHub environment"
+  },
+  "work_this_turn": {
+    "source_files_changed": 0,
+    "new_tests_run": 0,
+    "new_actions": 0,
+    "artifact_failed_download_retried": false,
+    "credential_inspection": false,
+    "prior_evidence_reused": "unsigned original summary and three inert dependency fixtures; not rerun",
+    "reason_no_source_edit": "No controller behavior changed. Partial exact-source review patch generated under task documentation only; Signing originals/pins unverified, so no speculative profile patch or activation.",
+    "focused_checks": "Exact UTF8 digest; AST data decode; two bridge literal delta; workflow semantic delta and unchanged false gates/permissions; byte identity for six QA modules. No source supplier/receiver execution."
+  },
+  "inspected_local_files": {
+    "AGENTS.md": {
+      "bytes": 7627,
+      "sha256": "26b6989187a14eeb0617d68c0498d1bbbea7f30cb0eaef66301bcdce97e6b689"
+    },
+    ".github/workflows/ci.yml": {
+      "bytes": 46225,
+      "sha256": "b1a8ce43ebf6f1b482089e58fa2fbf39aefea49a66b33b9092a4af217e38bbf0"
+    },
+    ".github/workflows/cloud-derived-package-owner.disabled.yml": {
+      "bytes": 2030,
+      "sha256": "6f05758069eaad6caecd156a1a6c9ba3d356ebb07c4e2d9239993cd7da429507"
+    },
+    ".github/workflows/cloud-signing-prepared.yml": {
+      "bytes": 10047,
+      "sha256": "a05bf358c1754850b864eea21db3b0b484f6915789f06ce7b63d31c04db960ba"
+    },
+    "scripts/qa/completed-package/signing-completed-package.disabled.yml": {
+      "bytes": 17750,
+      "sha256": "d946c52a5a726374a67b617a90f1a6a390e4b9ca0d2c75d70062be83dc69618c"
+    },
+    "scripts/cloud_derived_package_owner.py": {
+      "bytes": 90986,
+      "sha256": "23f9072d2bd14846bc4624df6fed15b315f6920a4fde33b7d3352339d7c65e74"
+    },
+    "scripts/cloud_derived_package_policy.disabled.json": {
+      "bytes": 3923,
+      "sha256": "c48fc915d308e0cdd71c44da83d1f2b9bb751fccbc255c615115db3c00e71772"
+    },
+    "scripts/cloud_completed_qa_entry.py": {
+      "bytes": 12447,
+      "sha256": "aa7f8d94dbcc5ca3fd8611903a60982238e129e0c97322a82820c7cf7486b907"
+    },
+    "scripts/cloud_windows_outer_acceptance.py": {
+      "bytes": 24872,
+      "sha256": "cf24b8f870235dfa1ba90647a81057f1cf5cffe5069b5b06aa6a33d1339d4816"
+    },
+    "scripts/cloud_windows_outer_approval.disabled.json": {
+      "bytes": 1794,
+      "sha256": "45dbebe81c5a6d90a125478790ee099961422854ff7e4813ec8045d7fcda4d0a"
+    },
+    "scripts/cloud_qa_verification_trust.py": {
+      "bytes": 17047,
+      "sha256": "c46c55f8f4ab56535fc2a606ff3afdff9dda86676e2c09bb1aa7f9280f7b8e21"
+    },
+    "scripts/cloud_qa_verification_approval.disabled.json": {
+      "bytes": 1034,
+      "sha256": "92995000b62ef6c2071e7649f9924443a95e0b522ef30cb6d1f5e8b5c06d5da1"
+    },
+    "scripts/cloud_inno_compiler_lock.json": {
+      "bytes": 16988,
+      "sha256": "c44e4bc9d2993bba84b68fede783b7f6e0a772df9a1811445b6af0f776e9776e"
+    },
+    "scripts/cloud_inno_extract_windows_lock.json": {
+      "bytes": 4179,
+      "sha256": "5e5ce0cad603feade8b7a3d2eecd0a1fad0c39c24c6be99d66395932cd04f7b5"
+    }
+  },
+  "shortest_cloud_first_sequence": [
+    "Complete source-only profile/issuer handoff and partial closed wiring review; no Windows execution needed for this phase.",
+    "Parent selects exact product source and authenticates reusable formal same-source CI, root/unsigned inputs and public bundle. Existing e175 unsigned evidence remains reusable only for its stated unsigned scope.",
+    "Parent independently settles separate custody/signing, QA CurrentUserRoot and outer machine-trust/elevation/interaction scopes, native qualification and original limits.",
+    "After fresh allowance/storage/concurrency and all resources frozen, parent alone authorizes any single bounded dispatch. Do not re-run unsigned or CI to manufacture missing prerequisites.",
+    "Use hosted Windows for native phases if demonstrated suitable; local Windows fallback only for an evidenced unsupported phase with reviewed compatible entry and identical authority."
+  ]
+}

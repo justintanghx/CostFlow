@@ -1,0 +1,29 @@
+{
+  "library_file_id": "libfile_12ce939930148191aaeaabc4fba32166",
+  "parent_version": 0,
+  "read_returned_version_id": null,
+  "route": "Library read complete text, not download/materialize",
+  "pages": 3,
+  "line_coverage": [
+    [
+      1,
+      160
+    ],
+    [
+      161,
+      320
+    ],
+    [
+      321,
+      351
+    ]
+  ],
+  "total_lines": 351,
+  "has_more": false,
+  "reconstruction": "restore one LF at each explicit line-window boundary and final LF; exact original UTF8 size/SHA both match parent independently verified values",
+  "verified_UTF8_bytes": 114554,
+  "sha256": "a82da2ba6d8fc2fce1326d8eee25e103015b00c74adbf0585d159465315670a2",
+  "canonical_file_download_claimed": false,
+  "Library_file_edited": false,
+  "source_code_executed": false
+}

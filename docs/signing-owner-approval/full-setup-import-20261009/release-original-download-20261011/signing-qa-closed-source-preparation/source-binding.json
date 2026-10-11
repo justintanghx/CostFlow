@@ -1,0 +1,191 @@
+{
+  "schema": "costflow.closed_owner_source_preparation.v1",
+  "status": "Partial CLOSED review patch from actual published owner/QA texts; no Signing profile, issuer workflow or new Signing tree authenticated; NOT dispatch-ready",
+  "published_owner": {
+    "commit": "75549b7695e0bcd971e34e7a8b6072cb9404aa5c",
+    "tree": null,
+    "workflow_path": ".github/workflows/cloud-derived-package-owner.disabled.yml",
+    "original_bytes": 19670,
+    "original_sha256": "c040a71097f6b734f2a19510c09070e4ea7ad03cd1bbcb3a080981d0498cf6de",
+    "helper_original_sha256": "2585e23eea3b5564f1761ae293afe162f2977640bebb4790b0497994556133c8"
+  },
+  "candidate_workflow": {
+    "bytes": 19670,
+    "sha256": "c1bc99bf9dedf23deca647899ccb33b8b259ff2e4e75c233360b3bac5fd6dd63",
+    "delta": "only CostFlow implementation checkout ref71a3d52c ->96c23eed",
+    "job_gate": "${{ false }}",
+    "custody_wiring": "false",
+    "resource_and_public_tool_bindings": "blank unchanged",
+    "timeout_minutes": 22,
+    "permissions": {
+      "contents": "read",
+      "actions": "read"
+    },
+    "Signing_candidate_commit": null,
+    "Signing_candidate_tree": null
+  },
+  "CostFlow_implementation": {
+    "commit": "96c23eed0ecbaa5be48df5050149ab666ddecbfa",
+    "tree": "d4ff8edfcc4db0d9368ad2b0ceb7c1bc93955755",
+    "code": {
+      "installer/CostFlow-Full-Setup.iss": {
+        "bytes": 10206,
+        "sha256": "4313c1a5680fe6c28a736734321c0efab175f3bf92131cc9f1cbae54cdef8d6d"
+      },
+      "scripts/CostFlowCurrentUserRoot.cs": {
+        "bytes": 8042,
+        "sha256": "afcab80085ebffbaf316b05becb7179072ab761c59737a5af03d19fce050b0c9"
+      },
+      "scripts/Invoke-DerivedPackageOwner.ps1": {
+        "bytes": 19650,
+        "sha256": "daddb1d0cf90dd1a9eefe269a930b5069fdf80d27fc464c91b28b80c6ad99a3a"
+      },
+      "scripts/Invoke-PreparedSigning.ps1": {
+        "bytes": 50387,
+        "sha256": "6b5729d3c6fff42056b861978781180cb6cb3f7fd8b69ede8d16dfe9bd17d07a"
+      },
+      "scripts/Verify-CostFlowWrapperSignature.ps1": {
+        "bytes": 8722,
+        "sha256": "f88633e753f3a1c431d5c321ec22a355866d1dc5ddf369065ce50e33e4bd1998"
+      },
+      "scripts/build_full_setup.py": {
+        "bytes": 11598,
+        "sha256": "16b8fd7f2f8198b2bf34aa86ead43ef659fe8f4118257272918385739148fe35"
+      },
+      "scripts/cloud_derived_package_owner.py": {
+        "bytes": 90986,
+        "sha256": "23f9072d2bd14846bc4624df6fed15b315f6920a4fde33b7d3352339d7c65e74"
+      },
+      "scripts/cloud_full_setup.py": {
+        "bytes": 20133,
+        "sha256": "aff8e73076aa4e62259841cb74770d436378221f1e581b5e6878d018b86c606b"
+      },
+      "scripts/cloud_inno_compiler_lock.json": {
+        "bytes": 16988,
+        "sha256": "c44e4bc9d2993bba84b68fede783b7f6e0a772df9a1811445b6af0f776e9776e"
+      },
+      "scripts/cloud_inno_extract_windows_lock.json": {
+        "bytes": 4179,
+        "sha256": "5e5ce0cad603feade8b7a3d2eecd0a1fad0c39c24c6be99d66395932cd04f7b5"
+      },
+      "scripts/cloud_qa_verification_approval.disabled.json": {
+        "bytes": 1034,
+        "sha256": "92995000b62ef6c2071e7649f9924443a95e0b522ef30cb6d1f5e8b5c06d5da1"
+      },
+      "scripts/cloud_qa_verification_trust.py": {
+        "bytes": 17047,
+        "sha256": "c46c55f8f4ab56535fc2a606ff3afdff9dda86676e2c09bb1aa7f9280f7b8e21"
+      },
+      "scripts/cloud_release_assets.py": {
+        "bytes": 58487,
+        "sha256": "a45bd3b4a5d7009b09613d26308ab3499a9535b437169df39f6d5f96f0b3b599"
+      },
+      "scripts/cloud_signed_package_intake.py": {
+        "bytes": 6680,
+        "sha256": "393e66178f12bd464dcc836d815b09004113930c288528ff7dede45086d2030c"
+      },
+      "scripts/cloud_signing_trust.py": {
+        "bytes": 5934,
+        "sha256": "2a6dee4692ef166b00ff98675ebf09aa7ffc2db41210b6d60de05856aaede343"
+      },
+      "scripts/cloud_velopack_fixture.py": {
+        "bytes": 65643,
+        "sha256": "00ae39d8b02ec9fbccc7c0b3e82afbb2760370bf97f601e16a3365f97a1ebc28"
+      },
+      "scripts/cloud_velopack_tool_lock.json": {
+        "bytes": 1389,
+        "sha256": "c312511cefc053d2499ba2eddfdc914532b6cda7077b985debe4f98901838dec"
+      },
+      "scripts/cloud_windows_acceptance.py": {
+        "bytes": 189388,
+        "sha256": "581bab21a7e032b4c16e76a6d1f3cd119d30d466295ef070fb023637b0e4a35c"
+      },
+      "scripts/cloud_windows_signature.py": {
+        "bytes": 22572,
+        "sha256": "933ba518a547404c1bc2bf2f59d06bf836475b2f9d0fe611c62116ea33e63786"
+      },
+      "scripts/cloud_wrapper_checkpoint.py": {
+        "bytes": 42817,
+        "sha256": "26e1757a084749884868f9f09893d6e20777c32dc0d85a25c49e7da20f7129ed"
+      },
+      "scripts/cloud_wrapper_live_owner.py": {
+        "bytes": 19288,
+        "sha256": "2752efd130278bb421224ca209cabb3dcbdca282f702d81f3ee05845626b3709"
+      },
+      "scripts/cloud_wrapper_signing.py": {
+        "bytes": 23645,
+        "sha256": "b74c5bbd90f1e76b8033d3f77ae5d4b75ecb66cec18613dc470c611acc873131"
+      },
+      "scripts/read_inno_payload.py": {
+        "bytes": 13164,
+        "sha256": "ca863d5df8c6dbae8b3dc6983ea9180a22bc80d8f06b5fde6e22bd6de75e0a2f"
+      },
+      "scripts/release_signing_preflight.py": {
+        "bytes": 82209,
+        "sha256": "c6962fa13d16cf3a159925cec13a27232269e3815360423476797bc6d4f6afce"
+      },
+      "velopack_poc/InstallCert.ps1": {
+        "bytes": 2664,
+        "sha256": "162af7974c774d68a3ba84f9e97ddd9a06bdbcadd5c643d075d6a942a5070ae9"
+      }
+    }
+  },
+  "profile_candidate": {
+    "basis": "existing CostFlow closed policy template, NOT actual published Signing profile",
+    "delta": "implementation commit/tree/25codepins only; all authority and qualification flags remain false, pending list unchanged",
+    "actual_Signing_profile_from_archive_path": "docs/derived-package-owner/profile.disabled.json",
+    "actual_published_profile_sha256_from_receipt": "7e142c419e6539b5526dbfb4edcb50dbed26655678e8deac3ec42c1b383c7d23",
+    "actual_profile_body_read": false
+  },
+  "verification": {
+    "owner_gzip_and_original_sha": "passed",
+    "YAML_AST_only_one_ref_change": "passed",
+    "25_CODE_pins_AST_resolved_without_module_execution": "passed",
+    "authority_permissions_job_resource_configuration_unchanged": "passed",
+    "source_tests_rerun": 0,
+    "new_Actions": 0,
+    "QA_full_text_size_SHA": "passed",
+    "QA_YAML_exact_semantic_delta": "passed",
+    "bridge_AST_exact_two_literal_delta": "passed",
+    "unchanged_input_delivery_digest": "passed",
+    "embedded_python_AST": "passed",
+    "runtime_execution": false
+  },
+  "remaining": [
+    "actual Signing profile body before any published-profile patch",
+    "actual issuer approval owner workflow and issuer pin original; synchronize shared bridge hash without changing any permission/approval flags",
+    "new stage/QA commit/tree/ref/workflow identity independent readback",
+    "exact product source and same-source real six-job CI or authenticated reusable run",
+    "separate native custody/cancellation/cleanup qualification and explicit authority",
+    "frozen public tool bundle and fresh resource admission",
+    "independent QA runtime approvals; outer installation/trust/elevation/interaction scope review",
+    "e1753a97 product feasibility candidate has no ci.yml runs in fresh read-only lookup; do not claim reusable formal six-job evidence"
+  ],
+  "published_qa": {
+    "commit": "a4c0d98de148048b8c93f71b8eb38f19ff8ec749",
+    "tree": null,
+    "workflow_path": ".github/workflows/cloud-signing-prepared.yml",
+    "workflow_original_bytes": 114554,
+    "workflow_original_sha256": "a82da2ba6d8fc2fce1326d8eee25e103015b00c74adbf0585d159465315670a2",
+    "delivery_original_sha256": "df9b790588ea32c33bf2695471e143d1cbc3a7143ff1df0618eb43f4068c6c8a",
+    "input_delivery_original_sha256": "2f176309a09d7afcbcf37ecc0c0454102e99d56724578cc6c4ecf86191ac83f3",
+    "read_basis": "Library complete3page text; exact UTF8 reconstruction size/SHA; no canonical download",
+    "library_file_id": "libfile_12ce939930148191aaeaabc4fba32166"
+  },
+  "qa_candidate": {
+    "workflow_bytes": 114554,
+    "workflow_sha256": "4c804d6f55c109c86492e7e920f356cd8f2ce8a0a9bb71922b1ea2fde4f90bc4",
+    "delivery_bytes": 34912,
+    "delivery_sha256": "bd6a86c142126630ad1f2d16ce964da4b7774012bfe317adb07334b8f2b88d46",
+    "workflow_delta": "four controller env values; existing embedded bridge bytes and its hash; all other YAML leaves unchanged",
+    "bridge_delta": "CONTROLLER commit/tree only",
+    "job_gate": false,
+    "timeout_minutes": 20,
+    "permissions": {
+      "actions": "read"
+    },
+    "public_helper_and_input_delivery_unchanged": true,
+    "pending_issuer_pin": "requires new delivery_code_sha256 and selected controller_source in actual original pin; no fabricated pin or owner authorization",
+    "pending_issuer_workflow": "actual approval owner workflow may embed bridge; must read original and synchronize before freezing issuer workflow hash"
+  }
+}
