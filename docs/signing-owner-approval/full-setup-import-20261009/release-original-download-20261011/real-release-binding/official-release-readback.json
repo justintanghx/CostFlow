@@ -1,0 +1,83 @@
+{
+  "schema": "costflow.retained_release_official_identity_readback.v1",
+  "repository": "justintanghx/CostFlow",
+  "api": "connected GitHub GET fetch",
+  "release": {
+    "id": 409722520,
+    "url": "https://api.github.com/repos/justintanghx/CostFlow/releases/409722520",
+    "tag_name": "costflow-diagnostic-inputs-38016567437-20261011",
+    "target_commitish": "d0b28eb3f588a16757019b27d3382e40cd2c5019",
+    "draft": false,
+    "prerelease": true,
+    "immutable": true,
+    "created_at": "2026-10-08T03:04:34Z",
+    "published_at": "2026-10-11T14:38:57Z",
+    "updated_at": "2026-10-11T14:38:57Z"
+  },
+  "assets": [
+    {
+      "id": 630973901,
+      "url": "https://api.github.com/repos/justintanghx/CostFlow/releases/assets/630973901",
+      "name": "costflow-unsigned-package-38016567437-attempt1.zip",
+      "size": 209733641,
+      "state": "uploaded",
+      "digest": "sha256:aec8ddf17335a4ac609a41e9708226b229c2e62fb283c6bf0bec8388facca77a",
+      "created_at": "2026-10-11T14:37:59Z",
+      "updated_at": "2026-10-11T14:38:08Z",
+      "browser_download_url": "https://github.com/justintanghx/CostFlow/releases/download/costflow-diagnostic-inputs-38016567437-20261011/costflow-unsigned-package-38016567437-attempt1.zip"
+    },
+    {
+      "id": 630974208,
+      "url": "https://api.github.com/repos/justintanghx/CostFlow/releases/assets/630974208",
+      "name": "costflow-unsigned-package-readback-38016567437-attempt1.zip",
+      "size": 1003,
+      "state": "uploaded",
+      "digest": "sha256:19578cb4721f5b53d2169d44b6d138296926b1221fc2bf128b604a24580bab84",
+      "created_at": "2026-10-11T14:38:08Z",
+      "updated_at": "2026-10-11T14:38:08Z",
+      "browser_download_url": "https://github.com/justintanghx/CostFlow/releases/download/costflow-diagnostic-inputs-38016567437-20261011/costflow-unsigned-package-readback-38016567437-attempt1.zip"
+    }
+  ],
+  "release_membership": [
+    {
+      "id": 630973901,
+      "url": "https://api.github.com/repos/justintanghx/CostFlow/releases/assets/630973901",
+      "name": "costflow-unsigned-package-38016567437-attempt1.zip",
+      "size": 209733641,
+      "state": "uploaded",
+      "digest": "sha256:aec8ddf17335a4ac609a41e9708226b229c2e62fb283c6bf0bec8388facca77a",
+      "created_at": "2026-10-11T14:37:59Z",
+      "updated_at": "2026-10-11T14:38:08Z",
+      "browser_download_url": "https://github.com/justintanghx/CostFlow/releases/download/costflow-diagnostic-inputs-38016567437-20261011/costflow-unsigned-package-38016567437-attempt1.zip"
+    },
+    {
+      "id": 630974208,
+      "url": "https://api.github.com/repos/justintanghx/CostFlow/releases/assets/630974208",
+      "name": "costflow-unsigned-package-readback-38016567437-attempt1.zip",
+      "size": 1003,
+      "state": "uploaded",
+      "digest": "sha256:19578cb4721f5b53d2169d44b6d138296926b1221fc2bf128b604a24580bab84",
+      "created_at": "2026-10-11T14:38:08Z",
+      "updated_at": "2026-10-11T14:38:08Z",
+      "browser_download_url": "https://github.com/justintanghx/CostFlow/releases/download/costflow-diagnostic-inputs-38016567437-20261011/costflow-unsigned-package-readback-38016567437-attempt1.zip"
+    }
+  ],
+  "tag_ref": {
+    "ref": "refs/tags/costflow-diagnostic-inputs-38016567437-20261011",
+    "node_id": "REF_kwDOSoYXd9oAOXJlZnMvdGFncy9jb3N0Zmxvdy1kaWFnbm9zdGljLWlucHV0cy0zODAxNjU2NzQzNy0yMDI2MTAxMQ",
+    "url": "https://api.github.com/repos/justintanghx/CostFlow/git/refs/tags/costflow-diagnostic-inputs-38016567437-20261011",
+    "object": {
+      "sha": "d0b28eb3f588a16757019b27d3382e40cd2c5019",
+      "type": "commit",
+      "url": "https://api.github.com/repos/justintanghx/CostFlow/git/commits/d0b28eb3f588a16757019b27d3382e40cd2c5019"
+    }
+  },
+  "repository_binary_capability": {
+    "release_metadata_get_succeeded": true,
+    "release_binary_action_available": false,
+    "fetch_description": "JSON unchanged; oversized or non-UTF-8 responses rejected; binary downloads not supported",
+    "no_binary_asset_download_attempted": true,
+    "workflows_artifact_download_not_substituted": true,
+    "actual_original_bytes_received": false
+  }
+}

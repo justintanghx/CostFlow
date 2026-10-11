@@ -1,0 +1,1010 @@
+diff --git a/.github/diagnostics/retained-original-release.disabled.json b/.github/diagnostics/retained-original-release.disabled.json
+index 6887045cb6628a1a566eefc8cd76530bd7deccd4..0e5deb5b2eac37869ff4f1cc3b653ce02706d875 100644
+--- a/.github/diagnostics/retained-original-release.disabled.json
++++ b/.github/diagnostics/retained-original-release.disabled.json
+@@ -1,20 +1,20 @@
+ {
+   "schema": "costflow.retained_original_release_binding.v1",
+   "repository": "justintanghx/CostFlow",
+-  "release_id": null,
+-  "tag_name": null,
+-  "target_commit": null,
++  "release_id": 409722520,
++  "tag_name": "costflow-diagnostic-inputs-38016567437-20261011",
++  "target_commit": "d0b28eb3f588a16757019b27d3382e40cd2c5019",
+   "assets": [
+     {
+       "role": "product",
+-      "asset_id": null,
++      "asset_id": 630973901,
+       "name": "costflow-unsigned-package-38016567437-attempt1.zip",
+       "bytes": 209733641,
+       "sha256": "aec8ddf17335a4ac609a41e9708226b229c2e62fb283c6bf0bec8388facca77a"
+     },
+     {
+       "role": "receipt",
+-      "asset_id": null,
++      "asset_id": 630974208,
+       "name": "costflow-unsigned-package-readback-38016567437-attempt1.zip",
+       "bytes": 1003,
+       "sha256": "19578cb4721f5b53d2169d44b6d138296926b1221fc2bf128b604a24580bab84"
+diff --git a/.github/workflows/native-minimum-diagnostic.yml b/.github/workflows/native-minimum-diagnostic.yml
+index 97bc8efee5ada8ebad8a1695f0d25655c61ec584..dd686200d38da86251c4985207a8745f670b258e 100644
+--- a/.github/workflows/native-minimum-diagnostic.yml
++++ b/.github/workflows/native-minimum-diagnostic.yml
+@@ -67,7 +67,7 @@ jobs:
+       CF_ZERO_INCREMENTAL_SPEND: ${{ inputs.confirm_zero_incremental_spend }}
+       CF_CONFIRM_RETAINED_CONSTRUCTION: ${{ inputs.confirm_retained_construction }}
+       CF_DOWNLOAD_SCRIPT_SHA256: d61c75fbfaf3abfb6498c3152f8863471da3c1c9c4f35ecca5455ca73f10fdcc
+-      CF_DOWNLOAD_BINDING_SHA256: a9bd85b81a257d4cc76d798c03ee7fb988652dc632131b31428e50facd634a9f
++      CF_DOWNLOAD_BINDING_SHA256: 4372335be7e04572f655dcf61367fe705092cdef7f6844c75c7a60c6fb024b57
+       CF_ORIGINAL_RECEIPT_SHA256: 19578cb4721f5b53d2169d44b6d138296926b1221fc2bf128b604a24580bab84
+       CF_WORKFLOW_SHA: ${{ github.workflow_sha }}
+       CF_WORKFLOW_TREE: ${{ inputs.reviewed_source_tree }}
+diff --git a/docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/README.md b/docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/README.md
+index f75902713b95544bb76fa6a5ed36e7d4c18b0d37..b85a2049d693243b59cfbd03107a11fe7f95ed5e 100644
+--- a/docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/README.md
++++ b/docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/README.md
+@@ -1,8 +1,8 @@
+ # 固定诊断 release 原件下载：关闭接线准备
+ 
+-新增 `native-retained-original-download.py` 和 `retained-original-release.disabled.json`，接入既有关闭 carrier。用户对诊断 prerelease 资产创建/上传的确认尚待答复；本轮仅完成源准备和离线下载契约测试，没有创建 release/tag、上传资产、发起网络下载或运行 Actions。
++现已把父线程在用户14:34批准后发布的 release409722520 及两精确资产绑定到既有关闭 carrier；本消费者独立通过 GitHub 连接读回身份，未创建 release/tag、上传或 dispatch。详见 [真实绑定与待验项](real-release-binding/README.md)。以下原流程和历史27项验收继续保留。
+ 
+-当前配置的 `release_id`、两个 `asset_id`、`tag_name`、`target_commit` 均是 **null**。helper 先验证固定文件描述和 binding SHA，再拒绝未绑定状态；此时不读取运行时令牌、不创建网络客户端/下载目录、不启动子进程。workflow 的 `false &&`、driver 的 `DRIVER_ENABLED=False` 和 controller9a65 的 `FULL_CONSTRUCTION_ENABLED=False` 全部保留。普通合理 unsigned 阶段测试已有用户授权，不重复请求审批；本次关闭状态和资产上传等待遵从当前指令。
++当前配置已绑定固定真实 release/tag/target 和两 asset ID；精确原件 pins 不变。null 配置仍以独立离线 fixture 验证拒绝，保留先验证 binding、再读取 bearer/建立网络/子进程的次序。workflow 的 `false &&`、driver 的 `DRIVER_ENABLED=False` 和 controller9a65 的 `FULL_CONSTRUCTION_ENABLED=False` 全部保留。普通合理 unsigned 阶段测试已有用户授权，不重复请求审批；本次关闭状态和资产上传等待遵从当前指令。
+ 
+ ## 固定流程
+ 
+@@ -26,11 +26,11 @@
+ 
+ 沿用 job 8 分钟 / hosted Windows / attempt1 / 390 秒全局 envelope、原零付费及 ≥20 standard units / ≥2 MiB artifact 预检。下载 envelope 最多 120 秒，并在全局结束前保留至少 90 秒。request/read 的 10 秒 idle timeout 和 read 前后检查只作辅助；HTTP open/headers/body 均在固定 Python 子进程内，父进程按同一绝对 deadline 中止并 wait 确认退出后才清理。子进程无 descendants/后台线程，父进程使用普通临时文件收取小摘要，不创建 pipe reader 线程。不能确认停止则保留 staging 并失败；cleanup 截止另保留至少 60 秒给后续阶段。不会延长 deadline 或重试。磁盘沿用 4096128022 B 预检；后续 driver 保留自己的同一预检。真实 209 MB 网络吞吐、完整读取/compile/readback 及 Windows cleanup 能否在总窗口完成尚待实测，不以离线替身作资格。
+ 
+-## 待真实资产完成后的固定绑定
++## 固定绑定维护（原流程）
+ 
+-上传确认及真实原字节资产完成后，只需把 **实测** release ID、两 asset ID、诊断 tag 名和审核过的 tag target commit 写入既有 JSON，并更新 carrier 中 JSON SHA；下载算法无需另造。helper SHA、原件 pin、contents:read、现有 19 源锁和正式 signing profile 不改。实际 tag target 的 workflow 源需复核，不能套用其他 commit 的 release/tag 审计；不冒用已有正式/producer tag。
++当前真实身份已绑定。后续只可维护 **实测** release ID、两 asset ID、诊断 tag 名和审核过的 tag target commit，并同步 carrier 中 JSON SHA；下载算法无需另造。helper SHA、原件 pin、contents:read、现有 19 源锁和正式 signing profile 不改。实际 tag target 的 workflow 源需复核，不能套用其他 commit 的 release/tag 审计；不冒用已有正式/producer tag。
+ 
+-此处没有填猜测 ID，也未把用户尚未答复当作创建/上传授权。native 的既有三个关闭开关及其精确 source/hash 技术绑定仍需由协调流程按既有测试授权处理；本增量仅补齐已审可复用的下载过程。正式 profile、工具生产 qualification、私钥/签名/生产安全 floor 均保持原状态。
++此处记录的是已批准发布、独立读回的真实 ID，没有猜测或由本消费者重复创建/上传。native 的既有三个关闭开关及其精确 source/hash 技术绑定仍需由协调流程按既有测试授权处理；本增量仅补齐已审可复用的下载过程。正式 profile、工具生产 qualification、私钥/签名/生产安全 floor 均保持原状态。
+ 
+ 新增 **27 项下载契约测试通过**，仅假 HTTP 和小型惰性字节；包含直接/重定向/annotated tag、跨来源/错误身份、大小/哈希/截断、两阶段 drift、replay、partial cleanup/未知证据保留、未绑定时不触令牌/网络/子进程。原 15+2 接线测试和历史修复测试未重跑。Ruff、Python/YAML/3 个嵌入 Python block 编译及 2 个受影响 PowerShell block 的 AST 解析通过；没有执行这些 workflow block。详见 sourcehash、精确增量 patch、JUnit 和 offline-validation。
+ 
+diff --git a/docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/real-release-binding/README.md b/docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/real-release-binding/README.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..661decb417580bac3e3a33bb72d6e7ee23faa683
+--- /dev/null
++++ b/docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/real-release-binding/README.md
+@@ -0,0 +1,30 @@
++# 已发布诊断原件的真实绑定（仍关闭）
++
++基于已审 `237e382a6d161b941a359135e72a5db04cab693a` / tree `76212464c4916a27720010ff4a15f0a03279fc3b`。用户在14:34批准父线程上传；本消费者只做固定 JSON 身份绑定、workflow 中 JSON SHA 更新和4项定向离线检查。下载器绝对 deadline 修复源码及其 SHA `d61c75fbfaf3abfb6498c3152f8863471da3c1c9c4f35ecca5455ca73f10fdcc` 完全不改，没有重构、重跑原27/7项测试或自扩展下一轮。
++
++Release **409722520**，tag `costflow-diagnostic-inputs-38016567437-20261011`，target `d0b28eb3f588a16757019b27d3382e40cd2c5019` / tree `3925df1d158c53657213c34147e861e13daa7161`；`draft=false / prerelease=true / immutable=true`，published `2026-10-11T14:38:57Z`。本消费者经当前 GitHub connection 的官方 GET 独立读回 release、两 asset 和 tag。额外 GET latest 的 ID 为399073136，诊断 release 非latest；没有按 latest 选资产。
++
++| 原件 | Asset ID | Bytes | SHA256 |
++|---|---:|---:|---|
++| costflow-unsigned-package-38016567437-attempt1.zip | 630973901 | 209733641 | aec8ddf17335a4ac609a41e9708226b229c2e62fb283c6bf0bec8388facca77a |
++| costflow-unsigned-package-readback-38016567437-attempt1.zip | 630974208 | 1003 | 19578cb4721f5b53d2169d44b6d138296926b1221fc2bf128b604a24580bab84 |
++
++release 恰好两指定uploaded资产，API digest符合原件SHA；官方 metadata 是身份/readback证据，不等于消费本机已收到字节或运行完整 reader。
++
++## 本消费者的实际消费边界
++
++实际 ZIP 接收/二进制下载/完整 reader/staging均为 **0**。当前可调用 GitHub fetch 明示只接收 JSON/UTF8，拒绝 oversized/non-UTF8且不支持 binary downloads；工具列表没有 release binary download action。workflow-artifact 下载只能接收Actions artifact ID，不能把release asset ID冒用为它。没有读取/搬运令牌、改用其他凭据、猜signed URL、绕过连接限制，也未把旧Library失败当本入口失败。元数据入口本次成功，这里的阻塞是二进制能力缺失，不能伪报API权限拒绝或data-only验收通过。
++
++当批准的消费者入口实际能获得两原件时，仍应按固定ID/大小/SHA/120秒绝对deadline/一次storage跳转/原子落盘合同消费；随后复用现有 `cloud_unsigned_product.read_diagnostic_artifact` / `prepare_retained_full_setup` 和 driver receipt reader，以原producer e1753a97 / run38016567437 / attempt1完整读全部outer/transport/full成员并仅作data staging，不native、不重建。此处没有运行或替代这些 reader。
++
++## 发布源及关闭的 Windows 候选
++
++固定tag target的5个workflow已从官方Git blob读回并验Git blob SHA/文件SHA：CI仅main/master branch push及pull_request，其余4个仅manual workflow_dispatch；无release/create/delete/workflow_run/repository_dispatch/schedule或tag push路径。详见 `tag-target-trigger-readback.json`。这不是对任意未来tag的保证。registry按文件名的URL被连接路由明确拒绝，停止该查询并未换入口绕过；dispatch可用性仍待父/Fast任务核验。
++
++`windows-candidate-resources.json` 固定了当前driver/hash、controller9a65/tree dcdd、supplierbbcbb30/tree2f583、19项源锁、两原件、原psutil wheel/hash、hosted windows-2025/Python3.13.7、8分钟/20标准单位、390秒全局/120秒下载、4,096,128,022 bytes磁盘及唯一小摘要/原literal cleanup。最终候选commit/tree由普通分支官方回读和交接给出，禁止用移动HEAD替代。
++
++当前workflow `false &&`、driver `DRIVER_ENABLED=False`、controller `FULL_CONSTRUCTION_ENABLED=False` 全保留。**这份冻结是关闭源码，不冒充可运行Windows测试源。** 如父线程最终审查决定执行既有授权的unsigned测试，需在下一Fast任务做最小源转换：三个unsigned开关及新controller commit/tree/对应pin、driver/workflow SHA一并绑定，然后核新鲜预算/并发再dispatch。不得把该转换扩展到正式签名profile、私钥、信任或生产。普通测试授权不重复向用户询问；本轮按明确未dispatch/不自扩展约束停止。
++
++父线程14:42:47账单证明1905/2000 included、剩余95、billable$0；14:43:04 Actions budget$0/spent$0/Stop usage Yes。storage `0/0.5GB`和`6%`都是显示/取整，未伪造精确free bytes；同时引用其14:39:32 Actions406/latest38104669194且无新发布触发的观察。这些是父线程转交证明，不冒充本消费者独立账单读取。dispatch前仍须<=1小时新鲜、并发未预留额度、至少20标准单位及>=2MiB未预留artifact allowance；不改预算。
++
++4项新增离线检查通过，34项旧case deselected；测试只用实际metadata的小型模型及假响应/令牌，无真实binary/network/native动作。两条旧null测试的fixture改为独立null JSON，避免真实已绑定配置令历史拒绝测试失真，但没有重跑它们。Ruff和静态JSON/YAML/编译检查通过。所有真实网络/Windows/完整reader/签名链资格仍未成立。
+diff --git a/docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/real-release-binding/official-release-readback.json b/docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/real-release-binding/official-release-readback.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..f5603e99d03433acf85436b513a82290b882e1e3
+--- /dev/null
++++ b/docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/real-release-binding/official-release-readback.json
+@@ -0,0 +1,83 @@
++{
++  "schema": "costflow.retained_release_official_identity_readback.v1",
++  "repository": "justintanghx/CostFlow",
++  "api": "connected GitHub GET fetch",
++  "release": {
++    "id": 409722520,
++    "url": "https://api.github.com/repos/justintanghx/CostFlow/releases/409722520",
++    "tag_name": "costflow-diagnostic-inputs-38016567437-20261011",
++    "target_commitish": "d0b28eb3f588a16757019b27d3382e40cd2c5019",
++    "draft": false,
++    "prerelease": true,
++    "immutable": true,
++    "created_at": "2026-10-08T03:04:34Z",
++    "published_at": "2026-10-11T14:38:57Z",
++    "updated_at": "2026-10-11T14:38:57Z"
++  },
++  "assets": [
++    {
++      "id": 630973901,
++      "url": "https://api.github.com/repos/justintanghx/CostFlow/releases/assets/630973901",
++      "name": "costflow-unsigned-package-38016567437-attempt1.zip",
++      "size": 209733641,
++      "state": "uploaded",
++      "digest": "sha256:aec8ddf17335a4ac609a41e9708226b229c2e62fb283c6bf0bec8388facca77a",
++      "created_at": "2026-10-11T14:37:59Z",
++      "updated_at": "2026-10-11T14:38:08Z",
++      "browser_download_url": "https://github.com/justintanghx/CostFlow/releases/download/costflow-diagnostic-inputs-38016567437-20261011/costflow-unsigned-package-38016567437-attempt1.zip"
++    },
++    {
++      "id": 630974208,
++      "url": "https://api.github.com/repos/justintanghx/CostFlow/releases/assets/630974208",
++      "name": "costflow-unsigned-package-readback-38016567437-attempt1.zip",
++      "size": 1003,
++      "state": "uploaded",
++      "digest": "sha256:19578cb4721f5b53d2169d44b6d138296926b1221fc2bf128b604a24580bab84",
++      "created_at": "2026-10-11T14:38:08Z",
++      "updated_at": "2026-10-11T14:38:08Z",
++      "browser_download_url": "https://github.com/justintanghx/CostFlow/releases/download/costflow-diagnostic-inputs-38016567437-20261011/costflow-unsigned-package-readback-38016567437-attempt1.zip"
++    }
++  ],
++  "release_membership": [
++    {
++      "id": 630973901,
++      "url": "https://api.github.com/repos/justintanghx/CostFlow/releases/assets/630973901",
++      "name": "costflow-unsigned-package-38016567437-attempt1.zip",
++      "size": 209733641,
++      "state": "uploaded",
++      "digest": "sha256:aec8ddf17335a4ac609a41e9708226b229c2e62fb283c6bf0bec8388facca77a",
++      "created_at": "2026-10-11T14:37:59Z",
++      "updated_at": "2026-10-11T14:38:08Z",
++      "browser_download_url": "https://github.com/justintanghx/CostFlow/releases/download/costflow-diagnostic-inputs-38016567437-20261011/costflow-unsigned-package-38016567437-attempt1.zip"
++    },
++    {
++      "id": 630974208,
++      "url": "https://api.github.com/repos/justintanghx/CostFlow/releases/assets/630974208",
++      "name": "costflow-unsigned-package-readback-38016567437-attempt1.zip",
++      "size": 1003,
++      "state": "uploaded",
++      "digest": "sha256:19578cb4721f5b53d2169d44b6d138296926b1221fc2bf128b604a24580bab84",
++      "created_at": "2026-10-11T14:38:08Z",
++      "updated_at": "2026-10-11T14:38:08Z",
++      "browser_download_url": "https://github.com/justintanghx/CostFlow/releases/download/costflow-diagnostic-inputs-38016567437-20261011/costflow-unsigned-package-readback-38016567437-attempt1.zip"
++    }
++  ],
++  "tag_ref": {
++    "ref": "refs/tags/costflow-diagnostic-inputs-38016567437-20261011",
++    "node_id": "REF_kwDOSoYXd9oAOXJlZnMvdGFncy9jb3N0Zmxvdy1kaWFnbm9zdGljLWlucHV0cy0zODAxNjU2NzQzNy0yMDI2MTAxMQ",
++    "url": "https://api.github.com/repos/justintanghx/CostFlow/git/refs/tags/costflow-diagnostic-inputs-38016567437-20261011",
++    "object": {
++      "sha": "d0b28eb3f588a16757019b27d3382e40cd2c5019",
++      "type": "commit",
++      "url": "https://api.github.com/repos/justintanghx/CostFlow/git/commits/d0b28eb3f588a16757019b27d3382e40cd2c5019"
++    }
++  },
++  "repository_binary_capability": {
++    "release_metadata_get_succeeded": true,
++    "release_binary_action_available": false,
++    "fetch_description": "JSON unchanged; oversized or non-UTF-8 responses rejected; binary downloads not supported",
++    "no_binary_asset_download_attempted": true,
++    "workflows_artifact_download_not_substituted": true,
++    "actual_original_bytes_received": false
++  }
++}
+diff --git a/docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/real-release-binding/offline-validation.json b/docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/real-release-binding/offline-validation.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..a6343a44b75ff2d3cd516abf71b172ec26c05e63
+--- /dev/null
++++ b/docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/real-release-binding/offline-validation.json
+@@ -0,0 +1,27 @@
++{
++  "schema": "costflow.published_release_binding_offline_validation.v1",
++  "runtime": "/workspace/CostFlow-Recovery-venv-95fda64d/bin/python",
++  "python": "3.13.7",
++  "isolated": true,
++  "dont_write_bytecode": true,
++  "new_targeted_tests_passed": 4,
++  "old_tests_deselected": 34,
++  "pytest_exit_code": 0,
++  "pytest_seconds": 0.29,
++  "old_27_or_deadline_7_cases_rerun": false,
++  "ruff_exit_code": 0,
++  "real_ID_metadata_model_used": true,
++  "synthetic_token_only": true,
++  "actual_assets_received": 0,
++  "actual_binary_downloads_attempted": 0,
++  "data_only_full_reader_or_staging_executed": false,
++  "data_only_blocker": "Connected release GET is JSON/UTF8 only and exposes no release binary download action; no credential/host/API bypass attempted",
++  "download_helper_unchanged": true,
++  "driver_controller_and_19_locks_unchanged": true,
++  "all_execution_and_signing_gates_closed": true,
++  "native_compiler_extractor_installer_executed": false,
++  "actions_dispatched": false,
++  "budget_or_permissions_modified": false,
++  "release_or_assets_created_in_this_consumer": false,
++  "library_uploaded": false
++}
+diff --git a/docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/real-release-binding/parent-budget-attestation.json b/docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/real-release-binding/parent-budget-attestation.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..5e3b2d67c097fe85704190b0e397ffffeac6b023
+--- /dev/null
++++ b/docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/real-release-binding/parent-budget-attestation.json
+@@ -0,0 +1,23 @@
++{
++  "schema": "costflow.unsigned_windows_parent_budget_attestation.v1",
++  "evidence_type": "coordinating parent transmitted official browser read-only observations; not an independent billing read in this consumer",
++  "actions_observed_at": "2026-10-11T14:42:47Z",
++  "actions_included_used": 1905,
++  "actions_included_limit": 2000,
++  "actions_reported_remaining": 95,
++  "actions_billable_dollars": 0,
++  "actions_consumed_dollars": 11.44,
++  "actions_discounts_dollars": 11.44,
++  "storage_display": "0 / 0.5 GB; 6% rounded display",
++  "exact_unreserved_storage_bytes": null,
++  "budget_observed_at": "2026-10-11T14:43:04Z",
++  "actions_budget_dollars": 0,
++  "actions_spent_dollars": 0,
++  "stop_usage": true,
++  "actions_after_publication_observed_at": "2026-10-11T14:39:32Z",
++  "actions_count": 406,
++  "latest_run": 38104669194,
++  "new_publication_trigger_seen": false,
++  "budget_mutated": false,
++  "dispatch_requires_freshness_and_concurrency_recheck": true
++}
+diff --git a/docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/real-release-binding/real-binding-offline.xml b/docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/real-release-binding/real-binding-offline.xml
+new file mode 100644
+index 0000000000000000000000000000000000000000..af697c003d63659bc6c11892c43497b2acebd112
+--- /dev/null
++++ b/docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/real-release-binding/real-binding-offline.xml
+@@ -0,0 +1 @@
++<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="0" skipped="0" tests="4" time="0.291" timestamp="2026-10-11T14:48:58.096330+00:00" hostname="99c3226b73ca"><testcase classname="tests.test_retained_original_release_download" name="test_published_release_binding_exact_identity_and_closed_source" time="0.022" /><testcase classname="tests.test_retained_original_release_download" name="test_published_release_binding_real_metadata_snapshot_without_binary[False]" time="0.006" /><testcase classname="tests.test_retained_original_release_download" name="test_published_release_binding_real_metadata_snapshot_without_binary[True]" time="0.005" /><testcase classname="tests.test_retained_original_release_download" name="test_published_release_binding_keeps_null_fixture_rejectable" time="0.006" /></testsuite></testsuites>
+\ No newline at end of file
+diff --git a/docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/real-release-binding/sourcehash.json b/docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/real-release-binding/sourcehash.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..2cad94903514f56b368a85c9c6d659b2e06ac298
+--- /dev/null
++++ b/docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/real-release-binding/sourcehash.json
+@@ -0,0 +1,243 @@
++{
++  "schema": "costflow.published_release_identity_binding_preparation.v1",
++  "base_commit": "237e382a6d161b941a359135e72a5db04cab693a",
++  "base_tree": "76212464c4916a27720010ff4a15f0a03279fc3b",
++  "files": {
++    ".github/diagnostics/retained-original-release.disabled.json": {
++      "before": {
++        "bytes": 672,
++        "sha256": "a9bd85b81a257d4cc76d798c03ee7fb988652dc632131b31428e50facd634a9f"
++      },
++      "candidate": {
++        "bytes": 770,
++        "sha256": "4372335be7e04572f655dcf61367fe705092cdef7f6844c75c7a60c6fb024b57"
++      }
++    },
++    ".github/workflows/native-minimum-diagnostic.yml": {
++      "before": {
++        "bytes": 13690,
++        "sha256": "5d88f48387ddd5cd10ae6ef75a6abf1c50a8d5f2e31e4f33222680c86d341bec"
++      },
++      "candidate": {
++        "bytes": 13690,
++        "sha256": "756f4ae210c87c21d9ff1ad1ccd8737fad39df0c5eeb60437043f9161e01fc42"
++      }
++    },
++    "tests/test_retained_original_release_download.py": {
++      "before": {
++        "bytes": 23571,
++        "sha256": "089f81f4bba6090de09b9425f449002118252da6c21d33be0aa7cc6cdd9723a1"
++      },
++      "candidate": {
++        "bytes": 27546,
++        "sha256": "c38466ea69833a0c5774da052c3390729e6cc0ae20a66519f60b1ad7e962cd8f"
++      }
++    },
++    "docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/README.md": {
++      "before": {
++        "bytes": 6588,
++        "sha256": "e53cfefe56d7df8c3e45ccce9a38f99ce419faf42dbd80f95ffd690cf2f44460"
++      },
++      "candidate": {
++        "bytes": 6552,
++        "sha256": "4186c6a8c9548e6c8afcf431e22b0679eca31928bc1ad4ae01a668ba2c99f18b"
++      }
++    },
++    "docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/real-release-binding/README.md": {
++      "before": null,
++      "candidate": {
++        "bytes": 5050,
++        "sha256": "7f579962169f7eac33bb449205c4dacb63fbff09ca05789355e13cbcb8e443d4"
++      }
++    },
++    "docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/real-release-binding/official-release-readback.json": {
++      "before": null,
++      "candidate": {
++        "bytes": 4106,
++        "sha256": "00e896814d3b226502a13509445c63b8651ce354623ab6b7667512b30a251388"
++      }
++    },
++    "docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/real-release-binding/tag-target-trigger-readback.json": {
++      "before": null,
++      "candidate": {
++        "bytes": 6703,
++        "sha256": "ac18261048debd2bcbf779d549c2faa81a29c4a5fe18a00591f3cf26fc45d356"
++      }
++    },
++    "docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/real-release-binding/parent-budget-attestation.json": {
++      "before": null,
++      "candidate": {
++        "bytes": 956,
++        "sha256": "f2af9a261d09f2f407ee53ebd2fa019df6ab2f21b648ebe2cddd3349b86c5961"
++      }
++    },
++    "docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/real-release-binding/windows-candidate-resources.json": {
++      "before": null,
++      "candidate": {
++        "bytes": 8117,
++        "sha256": "8dea97800df8cba6e776d045ae1bf5e983aadf5e47dee270d3e74c7eec0d59fe"
++      }
++    },
++    "docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/real-release-binding/offline-validation.json": {
++      "before": null,
++      "candidate": {
++        "bytes": 1106,
++        "sha256": "839687df43ebe95b8ca6d29c97a46756b3eef7c985c6757b9923cfdc727b8587"
++      }
++    },
++    "docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/real-release-binding/real-binding-offline.xml": {
++      "before": null,
++      "candidate": {
++        "bytes": 884,
++        "sha256": "a8dc9f7b0705d6c4595430aac8adbd5ccb7b68c916bc0d71cdb1f481e70fac86"
++      }
++    }
++  },
++  "unchanged_controls": {
++    ".github/diagnostics/native-retained-full-setup-driver.py": {
++      "bytes": 22713,
++      "sha256": "680c7bc1481bbbe870b3160963ac0b91021655fde8ec18b04302ba85008114da"
++    },
++    "scripts/cloud_unsigned_product.py": {
++      "bytes": 84595,
++      "sha256": "0f999e614c6b4773498939318abaf242274d93b58a42a5df172372ac7519bba5"
++    },
++    "scripts/cloud_full_setup.py": {
++      "bytes": 20133,
++      "sha256": "aff8e73076aa4e62259841cb74770d436378221f1e581b5e6878d018b86c606b"
++    },
++    "scripts/cloud_wrapper_checkpoint.py": {
++      "bytes": 42817,
++      "sha256": "26e1757a084749884868f9f09893d6e20777c32dc0d85a25c49e7da20f7129ed"
++    },
++    "scripts/read_inno_payload.py": {
++      "bytes": 13164,
++      "sha256": "ca863d5df8c6dbae8b3dc6983ea9180a22bc80d8f06b5fde6e22bd6de75e0a2f"
++    },
++    "scripts/cloud_derived_package_policy.disabled.json": {
++      "bytes": 3923,
++      "sha256": "c48fc915d308e0cdd71c44da83d1f2b9bb751fccbc255c615115db3c00e71772"
++    },
++    "scripts/Invoke-DerivedPackageOwner.ps1": {
++      "bytes": 19650,
++      "sha256": "daddb1d0cf90dd1a9eefe269a930b5069fdf80d27fc464c91b28b80c6ad99a3a"
++    },
++    "scripts/Invoke-PreparedSigning.ps1": {
++      "bytes": 50387,
++      "sha256": "6b5729d3c6fff42056b861978781180cb6cb3f7fd8b69ede8d16dfe9bd17d07a"
++    },
++    ".github/workflows/ci.yml": {
++      "bytes": 46225,
++      "sha256": "b1a8ce43ebf6f1b482089e58fa2fbf39aefea49a66b33b9092a4af217e38bbf0"
++    },
++    "docs/signing-owner-approval/full-setup-import-20261009/unsigned-carrier-wiring-20261011/sourcehash.json": {
++      "bytes": 7397,
++      "sha256": "31a73c86311fab278806631a7c67d2700edbc82869de20ab26def789db1f47b6"
++    },
++    ".github/diagnostics/native-retained-original-download.py": {
++      "bytes": 25569,
++      "sha256": "d61c75fbfaf3abfb6498c3152f8863471da3c1c9c4f35ecca5455ca73f10fdcc"
++    }
++  },
++  "accepted_controller_source_pins": {
++    "costflow/__init__.py": {
++      "bytes": 237,
++      "sha256": "93b7979db1cd3be54d4baa90b8329454cc40c85fd6da77c349cf73dea98331a7"
++    },
++    "costflow/services/__init__.py": {
++      "bytes": 1,
++      "sha256": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b"
++    },
++    "costflow/services/package_content.py": {
++      "bytes": 6311,
++      "sha256": "c0a3659ad7f5a9c1211dca860d54a747587bfedb0467b067b975390c4d53775a"
++    },
++    "installer/CostFlow-Full-Setup.iss": {
++      "bytes": 10206,
++      "sha256": "4313c1a5680fe6c28a736734321c0efab175f3bf92131cc9f1cbae54cdef8d6d"
++    },
++    "scripts/build_full_setup.py": {
++      "bytes": 11598,
++      "sha256": "16b8fd7f2f8198b2bf34aa86ead43ef659fe8f4118257272918385739148fe35"
++    },
++    "scripts/cloud_dev.py": {
++      "bytes": 112739,
++      "sha256": "3a66777ee4ac91a251f6d6ddcc7c2cb3cd25940a3bbf97f5f8c1abcd56b432f4"
++    },
++    "scripts/cloud_full_setup.py": {
++      "bytes": 20133,
++      "sha256": "aff8e73076aa4e62259841cb74770d436378221f1e581b5e6878d018b86c606b"
++    },
++    "scripts/cloud_inno_compiler_lock.json": {
++      "bytes": 16988,
++      "sha256": "c44e4bc9d2993bba84b68fede783b7f6e0a772df9a1811445b6af0f776e9776e"
++    },
++    "scripts/cloud_inno_extract_windows_lock.json": {
++      "bytes": 4179,
++      "sha256": "5e5ce0cad603feade8b7a3d2eecd0a1fad0c39c24c6be99d66395932cd04f7b5"
++    },
++    "scripts/cloud_release_assets.py": {
++      "bytes": 58487,
++      "sha256": "a45bd3b4a5d7009b09613d26308ab3499a9535b437169df39f6d5f96f0b3b599"
++    },
++    "scripts/cloud_unsigned_product.py": {
++      "bytes": 84595,
++      "sha256": "0f999e614c6b4773498939318abaf242274d93b58a42a5df172372ac7519bba5"
++    },
++    "scripts/cloud_velopack_fixture.py": {
++      "bytes": 65643,
++      "sha256": "00ae39d8b02ec9fbccc7c0b3e82afbb2760370bf97f601e16a3365f97a1ebc28"
++    },
++    "scripts/cloud_wrapper_checkpoint.py": {
++      "bytes": 42817,
++      "sha256": "26e1757a084749884868f9f09893d6e20777c32dc0d85a25c49e7da20f7129ed"
++    },
++    "scripts/phase7s_pytest_lanes.py": {
++      "bytes": 39881,
++      "sha256": "282022633c32805cf633bb7b3e6ccda6ba7027aa74919fbcfe9a9f2276253c3d"
++    },
++    "scripts/public/costflow_ca.cer": {
++      "bytes": 1382,
++      "sha256": "5d4e6ba6d3bb0ac2a39e270874f3ea6a9afa3239c05cb9d706583b0cbd44e5a9"
++    },
++    "scripts/read_inno_payload.py": {
++      "bytes": 13164,
++      "sha256": "ca863d5df8c6dbae8b3dc6983ea9180a22bc80d8f06b5fde6e22bd6de75e0a2f"
++    },
++    "scripts/release_226_feed.py": {
++      "bytes": 12004,
++      "sha256": "8c1b8ee4d0d5bac7ad142ed400d721e7f2cbbc927b51ab1ba7886416e3bce0c1"
++    },
++    "scripts/release_signing_preflight.py": {
++      "bytes": 82209,
++      "sha256": "c6962fa13d16cf3a159925cec13a27232269e3815360423476797bc6d4f6afce"
++    },
++    "velopack_poc/InstallCert.ps1": {
++      "bytes": 2664,
++      "sha256": "162af7974c774d68a3ba84f9e97ddd9a06bdbcadd5c643d075d6a942a5070ae9"
++    }
++  },
++  "release_identity": {
++    "id": 409722520,
++    "tag": "costflow-diagnostic-inputs-38016567437-20261011",
++    "target_commit": "d0b28eb3f588a16757019b27d3382e40cd2c5019",
++    "target_tree": "3925df1d158c53657213c34147e861e13daa7161",
++    "assets": [
++      630973901,
++      630974208
++    ],
++    "immutable": true,
++    "latest": false
++  },
++  "workflow_only_binding_sha_changed": true,
++  "closed_gates_preserved": true,
++  "actual_assets_received": 0,
++  "data_only_full_reader_staging_executed": false,
++  "actual_consumer_binary_capability_blocker": "Connector exposes JSON/UTF8 release reads only; no release binary action",
++  "native_or_signing_executed": false,
++  "actions_dispatched": false,
++  "new_tests_passed": 4,
++  "old_cases_rerun": false,
++  "budget_not_modified": true,
++  "source_signed_authority_unchanged": true
++}
+diff --git a/docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/real-release-binding/tag-target-trigger-readback.json b/docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/real-release-binding/tag-target-trigger-readback.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..e2effb38ade528a02b12bd5f18a16cd744de5cf4
+--- /dev/null
++++ b/docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/real-release-binding/tag-target-trigger-readback.json
+@@ -0,0 +1,176 @@
++{
++  "schema": "costflow.diagnostic_tag_source_trigger_readback.v1",
++  "source_commit": "d0b28eb3f588a16757019b27d3382e40cd2c5019",
++  "source_tree": "3925df1d158c53657213c34147e861e13daa7161",
++  "connected_git_tree_selector": "d0b28eb3f588a16757019b27d3382e40cd2c5019",
++  "tree_complete": true,
++  "files": {
++    ".github/workflows/ci.yml": {
++      "bytes": 7724,
++      "sha256": "de16ed9d516ff863c1be60b0d30f860addd24c728428c0c917ab9763d503e2c2",
++      "git_blob": "3f8e7c45905ccf803ab5e5c12986f73fda34f850",
++      "events": [
++        "push",
++        "pull_request"
++      ],
++      "job_ifs": {
++        "windows-checks": null,
++        "postgres-linux": null,
++        "postgres-coverage": null
++      },
++      "event_configuration": {
++        "push": {
++          "branches": [
++            "main",
++            "master"
++          ]
++        },
++        "pull_request": null
++      }
++    },
++    ".github/workflows/cloud-unsigned-generic.yml": {
++      "bytes": 7314,
++      "sha256": "7a0254051916adc01458fb686dae3ca7f6d02df235e9cd5d69ef9d372c956a16",
++      "git_blob": "a6a3189755dc4c258fb30a535c7ebef84ec67e80",
++      "events": [
++        "workflow_dispatch"
++      ],
++      "job_ifs": {
++        "unsigned_product": "github.repository == 'justintanghx/CostFlow' && github.event_name == 'workflow_dispatch' && github.actor == 'justintanghx' && github.triggering_actor == 'justintanghx' && github.run_attempt == 1 && github.ref == 'refs/tags/costflow-unsigned-generic-v1' && github.workflow_sha == github.sha"
++      },
++      "event_configuration": {
++        "workflow_dispatch": {
++          "inputs": {
++            "source_commit": {
++              "description": "Full current product commit SHA; data only",
++              "required": true,
++              "type": "string"
++            },
++            "authorization_batch": {
++              "description": "Separately approved resource batch fingerprint",
++              "required": true,
++              "type": "string"
++            }
++          }
++        }
++      }
++    },
++    ".github/workflows/native-minimum-diagnostic.yml": {
++      "bytes": 10260,
++      "sha256": "0d5ac9fe710d76972336e7c9d9c1d3062408610d31b9b2591765af337dbf80e4",
++      "git_blob": "81ed601b732538ea721be92e49cae39a84f8d5be",
++      "events": [
++        "workflow_dispatch"
++      ],
++      "job_ifs": {
++        "native_minimum": "github.repository == 'justintanghx/CostFlow' && github.event_name == 'workflow_dispatch' && github.actor == 'justintanghx' && github.triggering_actor == 'justintanghx' && github.run_attempt == 1 && github.ref == 'refs/heads/main' && github.workflow_sha == github.sha"
++      },
++      "event_configuration": {
++        "workflow_dispatch": {}
++      }
++    },
++    ".github/workflows/native-windows-capability.yml": {
++      "bytes": 8767,
++      "sha256": "bd35c434a07041000ae94dbf17e08d0daffdff4512633633f2d89a5d2a82aec5",
++      "git_blob": "575bbc5a1f95426ff6849cfe7da27d79d1a1a6b6",
++      "events": [
++        "workflow_dispatch"
++      ],
++      "job_ifs": {
++        "capability": "github.repository == 'justintanghx/CostFlow' && github.event_name == 'workflow_dispatch' && github.actor == 'justintanghx' && github.triggering_actor == 'justintanghx' && github.run_attempt == 1 && github.workflow_sha == github.sha && github.ref == 'refs/heads/cloud/windows-owned-product-acceptance-20261007' && inputs.source_commit == github.sha && inputs.confirmation == 'RUN ONE OWNED TASKDIALOG COMPATIBILITY CHECK'"
++      },
++      "event_configuration": {
++        "workflow_dispatch": {
++          "inputs": {
++            "source_commit": {
++              "description": "Separately approved immutable preparation commit",
++              "required": true,
++              "type": "string"
++            },
++            "source_tree": {
++              "description": "Exact tree of that preparation commit",
++              "required": true,
++              "type": "string"
++            },
++            "confirmation": {
++              "description": "Separate run approval; RUN ONE OWNED TASKDIALOG COMPATIBILITY CHECK",
++              "required": true,
++              "type": "string",
++              "default": ""
++            }
++          }
++        }
++      }
++    },
++    ".github/workflows/ten-service-cloud-rehearsal.yml": {
++      "bytes": 9415,
++      "sha256": "45bdec38c7d4f72cbcacda54db59712b57c1909b89e09fdb3a7689d5b4845a71",
++      "git_blob": "8ff142caa8301309c0737c03245ba63f3f414db7",
++      "events": [
++        "workflow_dispatch"
++      ],
++      "job_ifs": {
++        "postgres-linux": "github.repository == 'justintanghx/CostFlow' && github.event_name == 'workflow_dispatch' && github.run_attempt == 1"
++      },
++      "event_configuration": {
++        "workflow_dispatch": {
++          "inputs": {
++            "construction_sha": {
++              "description": "Reviewed immutable cloud construction commit (40 hex)",
++              "required": true,
++              "type": "string"
++            },
++            "source_sha": {
++              "description": "Reviewed source with executor and complete CPU hierarchy gate (40 hex)",
++              "required": true,
++              "type": "string"
++            },
++            "source_tree": {
++              "description": "Exact source tree (40 hex)",
++              "required": true,
++              "type": "string"
++            },
++            "zero_spend_evidence_sha256": {
++              "description": "Hash of fresh private zero-cost minutes/storage review",
++              "required": true,
++              "type": "string"
++            },
++            "budget_reviewed_at": {
++              "description": "UTC review timestamp, at most one hour old",
++              "required": true,
++              "type": "string"
++            },
++            "included_minutes_remaining": {
++              "description": "Already included standard Linux minutes, at least 25",
++              "required": true,
++              "type": "string"
++            },
++            "included_artifact_bytes_remaining": {
++              "description": "Already included storage allowance, at least 2097152 bytes",
++              "required": true,
++              "type": "string"
++            },
++            "confirm_zero_incremental_spend": {
++              "description": "Verified included allowance and no paid overage permitted",
++              "required": true,
++              "default": false,
++              "type": "boolean"
++            }
++          }
++        }
++      }
++    }
++  },
++  "release_event_workflows": 0,
++  "tag_events": 0,
++  "latest_readback": {
++    "id": 399073136,
++    "tag_name": "v2.4.6",
++    "diagnostic_is_latest": false
++  },
++  "registry_lookup": {
++    "status": "unsupported URL rejected; not retried",
++    "dispatch_availability_verified": false
++  },
++  "dispatch_attempted": false
++}
+diff --git a/docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/real-release-binding/windows-candidate-resources.json b/docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/real-release-binding/windows-candidate-resources.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..cdc0746dcb629a9fd72ec1eddc8e670964fb2b8f
+--- /dev/null
++++ b/docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/real-release-binding/windows-candidate-resources.json
+@@ -0,0 +1,197 @@
++{
++  "schema": "costflow.closed_unsigned_windows_candidate_resources.v1",
++  "candidate_mode": "closed source preparation; not a runnable or dispatched Windows acceptance",
++  "candidate_source_binding": "Final commit/tree in ordinary branch remote-readback receipt and final handoff; all code files SHA-bound below",
++  "branch": "prep/full-setup-retained-inputs-20261011",
++  "base_commit": "237e382a6d161b941a359135e72a5db04cab693a",
++  "base_tree": "76212464c4916a27720010ff4a15f0a03279fc3b",
++  "control_file_pins": {
++    ".github/workflows/native-minimum-diagnostic.yml": {
++      "bytes": 13690,
++      "sha256": "756f4ae210c87c21d9ff1ad1ccd8737fad39df0c5eeb60437043f9161e01fc42"
++    },
++    ".github/diagnostics/native-retained-full-setup-driver.py": {
++      "bytes": 22713,
++      "sha256": "680c7bc1481bbbe870b3160963ac0b91021655fde8ec18b04302ba85008114da"
++    },
++    ".github/diagnostics/native-retained-original-download.py": {
++      "bytes": 25569,
++      "sha256": "d61c75fbfaf3abfb6498c3152f8863471da3c1c9c4f35ecca5455ca73f10fdcc"
++    },
++    ".github/diagnostics/retained-original-release.disabled.json": {
++      "bytes": 770,
++      "sha256": "4372335be7e04572f655dcf61367fe705092cdef7f6844c75c7a60c6fb024b57"
++    },
++    ".github/diagnostics/inno-tool-process.requirements.txt": {
++      "bytes": 317,
++      "sha256": "d4997cea130e03820992a3684b983a1ca58753a93c6158b15c7ae57c8414ff60"
++    }
++  },
++  "controller": {
++    "commit": "9a65e152d15a1b575269a7c0175d379fb222f743",
++    "tree": "dcddb2743d794bb009d04bac48a38ca56e1c72db",
++    "source_pins": {
++      "costflow/__init__.py": {
++        "bytes": 237,
++        "sha256": "93b7979db1cd3be54d4baa90b8329454cc40c85fd6da77c349cf73dea98331a7"
++      },
++      "costflow/services/__init__.py": {
++        "bytes": 1,
++        "sha256": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b"
++      },
++      "costflow/services/package_content.py": {
++        "bytes": 6311,
++        "sha256": "c0a3659ad7f5a9c1211dca860d54a747587bfedb0467b067b975390c4d53775a"
++      },
++      "installer/CostFlow-Full-Setup.iss": {
++        "bytes": 10206,
++        "sha256": "4313c1a5680fe6c28a736734321c0efab175f3bf92131cc9f1cbae54cdef8d6d"
++      },
++      "scripts/build_full_setup.py": {
++        "bytes": 11598,
++        "sha256": "16b8fd7f2f8198b2bf34aa86ead43ef659fe8f4118257272918385739148fe35"
++      },
++      "scripts/cloud_dev.py": {
++        "bytes": 112739,
++        "sha256": "3a66777ee4ac91a251f6d6ddcc7c2cb3cd25940a3bbf97f5f8c1abcd56b432f4"
++      },
++      "scripts/cloud_full_setup.py": {
++        "bytes": 20133,
++        "sha256": "aff8e73076aa4e62259841cb74770d436378221f1e581b5e6878d018b86c606b"
++      },
++      "scripts/cloud_inno_compiler_lock.json": {
++        "bytes": 16988,
++        "sha256": "c44e4bc9d2993bba84b68fede783b7f6e0a772df9a1811445b6af0f776e9776e"
++      },
++      "scripts/cloud_inno_extract_windows_lock.json": {
++        "bytes": 4179,
++        "sha256": "5e5ce0cad603feade8b7a3d2eecd0a1fad0c39c24c6be99d66395932cd04f7b5"
++      },
++      "scripts/cloud_release_assets.py": {
++        "bytes": 58487,
++        "sha256": "a45bd3b4a5d7009b09613d26308ab3499a9535b437169df39f6d5f96f0b3b599"
++      },
++      "scripts/cloud_unsigned_product.py": {
++        "bytes": 84595,
++        "sha256": "0f999e614c6b4773498939318abaf242274d93b58a42a5df172372ac7519bba5"
++      },
++      "scripts/cloud_velopack_fixture.py": {
++        "bytes": 65643,
++        "sha256": "00ae39d8b02ec9fbccc7c0b3e82afbb2760370bf97f601e16a3365f97a1ebc28"
++      },
++      "scripts/cloud_wrapper_checkpoint.py": {
++        "bytes": 42817,
++        "sha256": "26e1757a084749884868f9f09893d6e20777c32dc0d85a25c49e7da20f7129ed"
++      },
++      "scripts/phase7s_pytest_lanes.py": {
++        "bytes": 39881,
++        "sha256": "282022633c32805cf633bb7b3e6ccda6ba7027aa74919fbcfe9a9f2276253c3d"
++      },
++      "scripts/public/costflow_ca.cer": {
++        "bytes": 1382,
++        "sha256": "5d4e6ba6d3bb0ac2a39e270874f3ea6a9afa3239c05cb9d706583b0cbd44e5a9"
++      },
++      "scripts/read_inno_payload.py": {
++        "bytes": 13164,
++        "sha256": "ca863d5df8c6dbae8b3dc6983ea9180a22bc80d8f06b5fde6e22bd6de75e0a2f"
++      },
++      "scripts/release_226_feed.py": {
++        "bytes": 12004,
++        "sha256": "8c1b8ee4d0d5bac7ad142ed400d721e7f2cbbc927b51ab1ba7886416e3bce0c1"
++      },
++      "scripts/release_signing_preflight.py": {
++        "bytes": 82209,
++        "sha256": "c6962fa13d16cf3a159925cec13a27232269e3815360423476797bc6d4f6afce"
++      },
++      "velopack_poc/InstallCert.ps1": {
++        "bytes": 2664,
++        "sha256": "162af7974c774d68a3ba84f9e97ddd9a06bdbcadd5c643d075d6a942a5070ae9"
++      }
++    }
++  },
++  "supply": {
++    "commit": "bbcbb30cf33f0b19efba64eb3623d8948dfb2273",
++    "tree": "2f58307b3b0b05d12e3753eb86f630eca772de8a",
++    "public_bundle_bytes": 17983993,
++    "public_bundle_sha256": "5c8e195119d0a98004d392ecd2e88bce22a71528b057ea2fba1f4354c24ed662",
++    "bundle_members": 104,
++    "public_materialized_members": 105,
++    "compiler_members": 93,
++    "extractor_members": 11,
++    "public_ca_members": 1,
++    "public_root": "C:\\CostFlowPublicTools\\inno-6.4.0-666bbba8"
++  },
++  "original_inputs": {
++    "release_id": 409722520,
++    "product_asset_id": 630973901,
++    "receipt_asset_id": 630974208,
++    "total_bytes": 209734644,
++    "producer_source": {
++      "commit": "e1753a97b95ced195fe2ccb958d3cdc44ae0fe9d",
++      "tree": "8ecb5d37db7643e8ae795536a4a84cde1944d805"
++    },
++    "producer_run": "38016567437",
++    "producer_attempt": 1,
++    "product": {
++      "bytes": 209733641,
++      "sha256": "aec8ddf17335a4ac609a41e9708226b229c2e62fb283c6bf0bec8388facca77a"
++    },
++    "receipt": {
++      "bytes": 1003,
++      "sha256": "19578cb4721f5b53d2169d44b6d138296926b1221fc2bf128b604a24580bab84"
++    }
++  },
++  "runtime": {
++    "runner": "windows-2025; GitHub hosted X64 only",
++    "python": "3.13.7 -I -B",
++    "psutil_version": "7.2.2",
++    "psutil_wheel": "psutil-7.2.2-cp37-abi3-win_amd64.whl",
++    "psutil_wheel_sha256": "eb7e81434c8d223ec4a219b5fc1c47d0417b12be7ea866e24fb5ad6e84b3d988",
++    "wheel_install_in_this_consumer": false
++  },
++  "limits": {
++    "job_minutes": 8,
++    "standard_unit_reservation": 20,
++    "diagnostic_envelope_seconds": 390,
++    "download_absolute_seconds": 120,
++    "download_reserve_before_envelope_end_seconds": 90,
++    "cleanup_reserve_before_envelope_end_seconds": 60,
++    "required_disk_free_bytes": 4096128022,
++    "minimum_unreserved_included_artifact_bytes": 2097152,
++    "summary_max_bytes": 32768,
++    "summary_artifact_days": 1,
++    "concurrency_group": "costflow-retained-full-setup-check-20261011",
++    "cancel_in_progress": false,
++    "attempt": 1,
++    "retries": 0
++  },
++  "paths": {
++    "input": "RUNNER_TEMP/costflow-retained-originals",
++    "output": "RUNNER_TEMP/costflow-retained-full-setup-check",
++    "partial_prefix": "costflow-retained-download-",
++    "cleanup": "original fixed two-file partial identity list; public exact105 list; existing driver-owned literal inventory only"
++  },
++  "budget_attestation_pin": {
++    "bytes": 956,
++    "sha256": "f2af9a261d09f2f407ee53ebd2fa019df6ab2f21b648ebe2cddd3349b86c5961"
++  },
++  "permissions": {
++    "contents": "read"
++  },
++  "gates": {
++    "workflow_false_prefix": true,
++    "driver_enabled": false,
++    "full_construction_enabled": false,
++    "signing_allowed": false,
++    "private_key_used": false,
++    "windows_qualified": false,
++    "full_signing_chain_qualified": false
++  },
++  "pre_dispatch_pending": [
++    "Parent final source review; this round does not enable or dispatch",
++    "If parent chooses unsigned execution, a reviewed source transition must enable the three unsigned-only gates and bind its new controller commit/tree/pin plus driver/workflow SHA; current closed controller cannot execute",
++    "Fresh budget age <=1h, concurrent included-minute reservations, Stop usage remains Yes, exact unreserved artifact allowance >=2097152 bytes",
++    "Workflow registry/dispatch availability; file-name endpoint rejected by connector routing and not retried",
++    "Actual hosted Windows download, complete reader/staging, compiler/extractor/readback, owned Job exit/cleanup and bounded summary"
++  ]
++}
+diff --git a/tests/test_retained_original_release_download.py b/tests/test_retained_original_release_download.py
+index af7d7c3290b308900c30c8f83d9a7137ad4234c9..4a9f987a3b79368b0b785a65b5cdcc73e4d8d8ed 100644
+--- a/tests/test_retained_original_release_download.py
++++ b/tests/test_retained_original_release_download.py
+@@ -201,9 +201,22 @@ def test_expired_deadline_refuses_before_network_or_temp_creation(model):
+     assert not opener.calls and not list(temp.glob("costflow-retained-download-*"))
+ 
+ 
+-def test_default_null_binding_stops_before_bearer_network_or_native(helper, monkeypatch, capsys):
+-    path = ROOT / ".github/diagnostics" / helper.BINDING_NAME
+-    value = json.loads(path.read_bytes())
++def null_binding_fixture(helper, monkeypatch, tmp_path):
++    value = json.loads((ROOT / ".github/diagnostics" / helper.BINDING_NAME).read_bytes())
++    value.update(release_id=None, tag_name=None, target_commit=None)
++    for row in value["assets"]:
++        row["asset_id"] = None
++    directory = tmp_path / "control/.github/diagnostics"
++    directory.mkdir(parents=True)
++    path = directory / helper.BINDING_NAME
++    path.write_text(json.dumps(value))
++    monkeypatch.setattr(helper, "__file__", str(directory / "native-retained-original-download.py"))
++    monkeypatch.setenv("CF_DOWNLOAD_BINDING_SHA256", hashlib.sha256(path.read_bytes()).hexdigest())
++    return path, value
++
++
++def test_default_null_binding_stops_before_bearer_network_or_native(helper, monkeypatch, tmp_path, capsys):
++    path, value = null_binding_fixture(helper, monkeypatch, tmp_path)
+     assert value["release_id"] is None and value["tag_name"] is None and value["target_commit"] is None
+     assert all(row["asset_id"] is None for row in value["assets"])
+     monkeypatch.setenv("CF_DOWNLOAD_BINDING_SHA256", hashlib.sha256(path.read_bytes()).hexdigest())
+@@ -373,9 +386,7 @@ def test_absolute_deadline_unconfirmed_stop_preserves_owned_files(model, monkeyp
+ 
+ 
+ def test_absolute_deadline_new_entries_keep_null_binding_before_child_and_bearer(helper, monkeypatch, tmp_path, capsys):
+-    path = ROOT / ".github/diagnostics" / helper.BINDING_NAME
+-    value = json.loads(path.read_bytes())
+-    monkeypatch.setenv("CF_DOWNLOAD_BINDING_SHA256", hashlib.sha256(path.read_bytes()).hexdigest())
++    path, value = null_binding_fixture(helper, monkeypatch, tmp_path)
+     monkeypatch.setattr(helper.subprocess, "Popen", lambda *a, **k: pytest.fail("Pending IDs launched a worker"))
+     with pytest.raises(helper.DownloadError, match="BINDING_PENDING"):
+         helper.bounded_download(value, tmp_path, None, time.monotonic() + 10, time.monotonic() + 20, {})
+@@ -386,7 +397,7 @@ def test_absolute_deadline_new_entries_keep_null_binding_before_child_and_bearer
+     monkeypatch.setattr(helper.os.environ, "get", guard)
+     assert helper.http_worker() == 2
+     assert json.loads(capsys.readouterr().out)["failure_code"] == "RETAINED_DOWNLOAD_BINDING_PENDING"
+-    assert not list(tmp_path.iterdir())
++    assert not list(tmp_path.glob("costflow-retained-download-*"))
+ 
+ 
+ def test_absolute_deadline_worker_entry_leaves_publish_and_cleanup_to_parent(model, monkeypatch, capsys):
+@@ -412,3 +423,57 @@ def test_absolute_deadline_worker_entry_leaves_publish_and_cleanup_to_parent(mod
+     assert not result["cleanup_complete"] and not (temp / "costflow-retained-originals").exists()
+     assert [stage.joinpath(row["name"]).read_bytes() for row in value["assets"]] == data
+     assert all(result[key] is False for key in helper.FLAGS)
++
++
++REAL_READBACK = ROOT / "docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/real-release-binding/official-release-readback.json"
++
++
++def test_published_release_binding_exact_identity_and_closed_source(helper):
++    value = json.loads((ROOT / ".github/diagnostics" / helper.BINDING_NAME).read_bytes())
++    assert helper.binding(value) == value
++    assert (value["release_id"], value["tag_name"], value["target_commit"]) == (
++        409722520, "costflow-diagnostic-inputs-38016567437-20261011", "d0b28eb3f588a16757019b27d3382e40cd2c5019")
++    assert [row["asset_id"] for row in value["assets"]] == [630973901, 630974208]
++    assert [{k: row[k] for k in expected} for row, expected in zip(value["assets"], helper.EXPECTED, strict=True)] == helper.EXPECTED
++    workflow = yaml.safe_load((ROOT / ".github/workflows/native-minimum-diagnostic.yml").read_text())
++    job = workflow["jobs"]["native_inno_tool"]
++    assert workflow["permissions"] == {"contents": "read"} and job["if"].startswith("false &&")
++    assert job["env"]["CF_DOWNLOAD_BINDING_SHA256"] == hashlib.sha256((ROOT / ".github/diagnostics" / helper.BINDING_NAME).read_bytes()).hexdigest()
++    assert job["env"]["CF_DOWNLOAD_SCRIPT_SHA256"] == "d61c75fbfaf3abfb6498c3152f8863471da3c1c9c4f35ecca5455ca73f10fdcc"
++
++
++@pytest.mark.parametrize("foreign_asset", [False, True])
++def test_published_release_binding_real_metadata_snapshot_without_binary(helper, foreign_asset):
++    value = json.loads((ROOT / ".github/diagnostics" / helper.BINDING_NAME).read_bytes())
++    readback = json.loads(REAL_READBACK.read_bytes())
++    release = {**readback["release"], "assets": readback["release_membership"]}
++    assert release["immutable"] is True and release["draft"] is False and release["prerelease"] is True
++    if foreign_asset:
++        release["assets"][0]["id"] += 1
++    class OfficialMetadataOnly:
++        def __init__(self):
++            self.calls = []
++        def open(self, request, timeout):
++            self.calls.append(request.full_url)
++            assert 0 < timeout <= 10
++            if request.full_url == helper.API + "/releases/409722520":
++                return Response(json.dumps(release).encode())
++            assert request.full_url == helper.API + "/git/ref/tags/" + value["tag_name"]
++            return Response(json.dumps(readback["tag_ref"]).encode())
++    opener = OfficialMetadataOnly()
++    if foreign_asset:
++        with pytest.raises(helper.DownloadError, match="RELEASE_MEMBERSHIP"):
++            helper.release_snapshot(opener, value, {"Authorization": "Bearer " + TOKEN}, time.monotonic() + 10)
++    else:
++        result = helper.release_snapshot(opener, value, {"Authorization": "Bearer " + TOKEN}, time.monotonic() + 10)
++        assert result["tag_object"]["sha"] == value["target_commit"]
++        assert [a["id"] for a in result["assets"]] == [630973901, 630974208]
++    assert all("/releases/assets/" not in url for url in opener.calls)
++
++
++def test_published_release_binding_keeps_null_fixture_rejectable(helper, monkeypatch, tmp_path):
++    _, value = null_binding_fixture(helper, monkeypatch, tmp_path)
++    assert value["release_id"] is None and all(a["asset_id"] is None for a in value["assets"])
++    monkeypatch.setattr(helper.subprocess, "Popen", lambda *a, **k: pytest.fail("Null fixture launched a worker"))
++    with pytest.raises(helper.DownloadError, match="BINDING_PENDING"):
++        helper.read_binding()

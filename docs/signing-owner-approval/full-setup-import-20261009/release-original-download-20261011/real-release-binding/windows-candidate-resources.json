@@ -1,0 +1,197 @@
+{
+  "schema": "costflow.closed_unsigned_windows_candidate_resources.v1",
+  "candidate_mode": "closed source preparation; not a runnable or dispatched Windows acceptance",
+  "candidate_source_binding": "Final commit/tree in ordinary branch remote-readback receipt and final handoff; all code files SHA-bound below",
+  "branch": "prep/full-setup-retained-inputs-20261011",
+  "base_commit": "237e382a6d161b941a359135e72a5db04cab693a",
+  "base_tree": "76212464c4916a27720010ff4a15f0a03279fc3b",
+  "control_file_pins": {
+    ".github/workflows/native-minimum-diagnostic.yml": {
+      "bytes": 13690,
+      "sha256": "756f4ae210c87c21d9ff1ad1ccd8737fad39df0c5eeb60437043f9161e01fc42"
+    },
+    ".github/diagnostics/native-retained-full-setup-driver.py": {
+      "bytes": 22713,
+      "sha256": "680c7bc1481bbbe870b3160963ac0b91021655fde8ec18b04302ba85008114da"
+    },
+    ".github/diagnostics/native-retained-original-download.py": {
+      "bytes": 25569,
+      "sha256": "d61c75fbfaf3abfb6498c3152f8863471da3c1c9c4f35ecca5455ca73f10fdcc"
+    },
+    ".github/diagnostics/retained-original-release.disabled.json": {
+      "bytes": 770,
+      "sha256": "4372335be7e04572f655dcf61367fe705092cdef7f6844c75c7a60c6fb024b57"
+    },
+    ".github/diagnostics/inno-tool-process.requirements.txt": {
+      "bytes": 317,
+      "sha256": "d4997cea130e03820992a3684b983a1ca58753a93c6158b15c7ae57c8414ff60"
+    }
+  },
+  "controller": {
+    "commit": "9a65e152d15a1b575269a7c0175d379fb222f743",
+    "tree": "dcddb2743d794bb009d04bac48a38ca56e1c72db",
+    "source_pins": {
+      "costflow/__init__.py": {
+        "bytes": 237,
+        "sha256": "93b7979db1cd3be54d4baa90b8329454cc40c85fd6da77c349cf73dea98331a7"
+      },
+      "costflow/services/__init__.py": {
+        "bytes": 1,
+        "sha256": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b"
+      },
+      "costflow/services/package_content.py": {
+        "bytes": 6311,
+        "sha256": "c0a3659ad7f5a9c1211dca860d54a747587bfedb0467b067b975390c4d53775a"
+      },
+      "installer/CostFlow-Full-Setup.iss": {
+        "bytes": 10206,
+        "sha256": "4313c1a5680fe6c28a736734321c0efab175f3bf92131cc9f1cbae54cdef8d6d"
+      },
+      "scripts/build_full_setup.py": {
+        "bytes": 11598,
+        "sha256": "16b8fd7f2f8198b2bf34aa86ead43ef659fe8f4118257272918385739148fe35"
+      },
+      "scripts/cloud_dev.py": {
+        "bytes": 112739,
+        "sha256": "3a66777ee4ac91a251f6d6ddcc7c2cb3cd25940a3bbf97f5f8c1abcd56b432f4"
+      },
+      "scripts/cloud_full_setup.py": {
+        "bytes": 20133,
+        "sha256": "aff8e73076aa4e62259841cb74770d436378221f1e581b5e6878d018b86c606b"
+      },
+      "scripts/cloud_inno_compiler_lock.json": {
+        "bytes": 16988,
+        "sha256": "c44e4bc9d2993bba84b68fede783b7f6e0a772df9a1811445b6af0f776e9776e"
+      },
+      "scripts/cloud_inno_extract_windows_lock.json": {
+        "bytes": 4179,
+        "sha256": "5e5ce0cad603feade8b7a3d2eecd0a1fad0c39c24c6be99d66395932cd04f7b5"
+      },
+      "scripts/cloud_release_assets.py": {
+        "bytes": 58487,
+        "sha256": "a45bd3b4a5d7009b09613d26308ab3499a9535b437169df39f6d5f96f0b3b599"
+      },
+      "scripts/cloud_unsigned_product.py": {
+        "bytes": 84595,
+        "sha256": "0f999e614c6b4773498939318abaf242274d93b58a42a5df172372ac7519bba5"
+      },
+      "scripts/cloud_velopack_fixture.py": {
+        "bytes": 65643,
+        "sha256": "00ae39d8b02ec9fbccc7c0b3e82afbb2760370bf97f601e16a3365f97a1ebc28"
+      },
+      "scripts/cloud_wrapper_checkpoint.py": {
+        "bytes": 42817,
+        "sha256": "26e1757a084749884868f9f09893d6e20777c32dc0d85a25c49e7da20f7129ed"
+      },
+      "scripts/phase7s_pytest_lanes.py": {
+        "bytes": 39881,
+        "sha256": "282022633c32805cf633bb7b3e6ccda6ba7027aa74919fbcfe9a9f2276253c3d"
+      },
+      "scripts/public/costflow_ca.cer": {
+        "bytes": 1382,
+        "sha256": "5d4e6ba6d3bb0ac2a39e270874f3ea6a9afa3239c05cb9d706583b0cbd44e5a9"
+      },
+      "scripts/read_inno_payload.py": {
+        "bytes": 13164,
+        "sha256": "ca863d5df8c6dbae8b3dc6983ea9180a22bc80d8f06b5fde6e22bd6de75e0a2f"
+      },
+      "scripts/release_226_feed.py": {
+        "bytes": 12004,
+        "sha256": "8c1b8ee4d0d5bac7ad142ed400d721e7f2cbbc927b51ab1ba7886416e3bce0c1"
+      },
+      "scripts/release_signing_preflight.py": {
+        "bytes": 82209,
+        "sha256": "c6962fa13d16cf3a159925cec13a27232269e3815360423476797bc6d4f6afce"
+      },
+      "velopack_poc/InstallCert.ps1": {
+        "bytes": 2664,
+        "sha256": "162af7974c774d68a3ba84f9e97ddd9a06bdbcadd5c643d075d6a942a5070ae9"
+      }
+    }
+  },
+  "supply": {
+    "commit": "bbcbb30cf33f0b19efba64eb3623d8948dfb2273",
+    "tree": "2f58307b3b0b05d12e3753eb86f630eca772de8a",
+    "public_bundle_bytes": 17983993,
+    "public_bundle_sha256": "5c8e195119d0a98004d392ecd2e88bce22a71528b057ea2fba1f4354c24ed662",
+    "bundle_members": 104,
+    "public_materialized_members": 105,
+    "compiler_members": 93,
+    "extractor_members": 11,
+    "public_ca_members": 1,
+    "public_root": "C:\\CostFlowPublicTools\\inno-6.4.0-666bbba8"
+  },
+  "original_inputs": {
+    "release_id": 409722520,
+    "product_asset_id": 630973901,
+    "receipt_asset_id": 630974208,
+    "total_bytes": 209734644,
+    "producer_source": {
+      "commit": "e1753a97b95ced195fe2ccb958d3cdc44ae0fe9d",
+      "tree": "8ecb5d37db7643e8ae795536a4a84cde1944d805"
+    },
+    "producer_run": "38016567437",
+    "producer_attempt": 1,
+    "product": {
+      "bytes": 209733641,
+      "sha256": "aec8ddf17335a4ac609a41e9708226b229c2e62fb283c6bf0bec8388facca77a"
+    },
+    "receipt": {
+      "bytes": 1003,
+      "sha256": "19578cb4721f5b53d2169d44b6d138296926b1221fc2bf128b604a24580bab84"
+    }
+  },
+  "runtime": {
+    "runner": "windows-2025; GitHub hosted X64 only",
+    "python": "3.13.7 -I -B",
+    "psutil_version": "7.2.2",
+    "psutil_wheel": "psutil-7.2.2-cp37-abi3-win_amd64.whl",
+    "psutil_wheel_sha256": "eb7e81434c8d223ec4a219b5fc1c47d0417b12be7ea866e24fb5ad6e84b3d988",
+    "wheel_install_in_this_consumer": false
+  },
+  "limits": {
+    "job_minutes": 8,
+    "standard_unit_reservation": 20,
+    "diagnostic_envelope_seconds": 390,
+    "download_absolute_seconds": 120,
+    "download_reserve_before_envelope_end_seconds": 90,
+    "cleanup_reserve_before_envelope_end_seconds": 60,
+    "required_disk_free_bytes": 4096128022,
+    "minimum_unreserved_included_artifact_bytes": 2097152,
+    "summary_max_bytes": 32768,
+    "summary_artifact_days": 1,
+    "concurrency_group": "costflow-retained-full-setup-check-20261011",
+    "cancel_in_progress": false,
+    "attempt": 1,
+    "retries": 0
+  },
+  "paths": {
+    "input": "RUNNER_TEMP/costflow-retained-originals",
+    "output": "RUNNER_TEMP/costflow-retained-full-setup-check",
+    "partial_prefix": "costflow-retained-download-",
+    "cleanup": "original fixed two-file partial identity list; public exact105 list; existing driver-owned literal inventory only"
+  },
+  "budget_attestation_pin": {
+    "bytes": 956,
+    "sha256": "f2af9a261d09f2f407ee53ebd2fa019df6ab2f21b648ebe2cddd3349b86c5961"
+  },
+  "permissions": {
+    "contents": "read"
+  },
+  "gates": {
+    "workflow_false_prefix": true,
+    "driver_enabled": false,
+    "full_construction_enabled": false,
+    "signing_allowed": false,
+    "private_key_used": false,
+    "windows_qualified": false,
+    "full_signing_chain_qualified": false
+  },
+  "pre_dispatch_pending": [
+    "Parent final source review; this round does not enable or dispatch",
+    "If parent chooses unsigned execution, a reviewed source transition must enable the three unsigned-only gates and bind its new controller commit/tree/pin plus driver/workflow SHA; current closed controller cannot execute",
+    "Fresh budget age <=1h, concurrent included-minute reservations, Stop usage remains Yes, exact unreserved artifact allowance >=2097152 bytes",
+    "Workflow registry/dispatch availability; file-name endpoint rejected by connector routing and not retried",
+    "Actual hosted Windows download, complete reader/staging, compiler/extractor/readback, owned Job exit/cleanup and bounded summary"
+  ]
+}

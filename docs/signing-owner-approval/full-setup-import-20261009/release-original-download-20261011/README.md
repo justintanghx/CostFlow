@@ -1,8 +1,8 @@
 # 固定诊断 release 原件下载：关闭接线准备
 
-新增 `native-retained-original-download.py` 和 `retained-original-release.disabled.json`，接入既有关闭 carrier。用户对诊断 prerelease 资产创建/上传的确认尚待答复；本轮仅完成源准备和离线下载契约测试，没有创建 release/tag、上传资产、发起网络下载或运行 Actions。
+现已把父线程在用户14:34批准后发布的 release409722520 及两精确资产绑定到既有关闭 carrier；本消费者独立通过 GitHub 连接读回身份，未创建 release/tag、上传或 dispatch。详见 [真实绑定与待验项](real-release-binding/README.md)。以下原流程和历史27项验收继续保留。
 
-当前配置的 `release_id`、两个 `asset_id`、`tag_name`、`target_commit` 均是 **null**。helper 先验证固定文件描述和 binding SHA，再拒绝未绑定状态；此时不读取运行时令牌、不创建网络客户端/下载目录、不启动子进程。workflow 的 `false &&`、driver 的 `DRIVER_ENABLED=False` 和 controller9a65 的 `FULL_CONSTRUCTION_ENABLED=False` 全部保留。普通合理 unsigned 阶段测试已有用户授权，不重复请求审批；本次关闭状态和资产上传等待遵从当前指令。
+当前配置已绑定固定真实 release/tag/target 和两 asset ID；精确原件 pins 不变。null 配置仍以独立离线 fixture 验证拒绝，保留先验证 binding、再读取 bearer/建立网络/子进程的次序。workflow 的 `false &&`、driver 的 `DRIVER_ENABLED=False` 和 controller9a65 的 `FULL_CONSTRUCTION_ENABLED=False` 全部保留。普通合理 unsigned 阶段测试已有用户授权，不重复请求审批；本次关闭状态和资产上传等待遵从当前指令。
 
 ## 固定流程
 
@@ -26,11 +26,11 @@
 
 沿用 job 8 分钟 / hosted Windows / attempt1 / 390 秒全局 envelope、原零付费及 ≥20 standard units / ≥2 MiB artifact 预检。下载 envelope 最多 120 秒，并在全局结束前保留至少 90 秒。request/read 的 10 秒 idle timeout 和 read 前后检查只作辅助；HTTP open/headers/body 均在固定 Python 子进程内，父进程按同一绝对 deadline 中止并 wait 确认退出后才清理。子进程无 descendants/后台线程，父进程使用普通临时文件收取小摘要，不创建 pipe reader 线程。不能确认停止则保留 staging 并失败；cleanup 截止另保留至少 60 秒给后续阶段。不会延长 deadline 或重试。磁盘沿用 4096128022 B 预检；后续 driver 保留自己的同一预检。真实 209 MB 网络吞吐、完整读取/compile/readback 及 Windows cleanup 能否在总窗口完成尚待实测，不以离线替身作资格。
 
-## 待真实资产完成后的固定绑定
+## 固定绑定维护（原流程）
 
-上传确认及真实原字节资产完成后，只需把 **实测** release ID、两 asset ID、诊断 tag 名和审核过的 tag target commit 写入既有 JSON，并更新 carrier 中 JSON SHA；下载算法无需另造。helper SHA、原件 pin、contents:read、现有 19 源锁和正式 signing profile 不改。实际 tag target 的 workflow 源需复核，不能套用其他 commit 的 release/tag 审计；不冒用已有正式/producer tag。
+当前真实身份已绑定。后续只可维护 **实测** release ID、两 asset ID、诊断 tag 名和审核过的 tag target commit，并同步 carrier 中 JSON SHA；下载算法无需另造。helper SHA、原件 pin、contents:read、现有 19 源锁和正式 signing profile 不改。实际 tag target 的 workflow 源需复核，不能套用其他 commit 的 release/tag 审计；不冒用已有正式/producer tag。
 
-此处没有填猜测 ID，也未把用户尚未答复当作创建/上传授权。native 的既有三个关闭开关及其精确 source/hash 技术绑定仍需由协调流程按既有测试授权处理；本增量仅补齐已审可复用的下载过程。正式 profile、工具生产 qualification、私钥/签名/生产安全 floor 均保持原状态。
+此处记录的是已批准发布、独立读回的真实 ID，没有猜测或由本消费者重复创建/上传。native 的既有三个关闭开关及其精确 source/hash 技术绑定仍需由协调流程按既有测试授权处理；本增量仅补齐已审可复用的下载过程。正式 profile、工具生产 qualification、私钥/签名/生产安全 floor 均保持原状态。
 
 新增 **27 项下载契约测试通过**，仅假 HTTP 和小型惰性字节；包含直接/重定向/annotated tag、跨来源/错误身份、大小/哈希/截断、两阶段 drift、replay、partial cleanup/未知证据保留、未绑定时不触令牌/网络/子进程。原 15+2 接线测试和历史修复测试未重跑。Ruff、Python/YAML/3 个嵌入 Python block 编译及 2 个受影响 PowerShell block 的 AST 解析通过；没有执行这些 workflow block。详见 sourcehash、精确增量 patch、JUnit 和 offline-validation。
 

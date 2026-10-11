@@ -1,0 +1,23 @@
+{
+  "schema": "costflow.unsigned_windows_parent_budget_attestation.v1",
+  "evidence_type": "coordinating parent transmitted official browser read-only observations; not an independent billing read in this consumer",
+  "actions_observed_at": "2026-10-11T14:42:47Z",
+  "actions_included_used": 1905,
+  "actions_included_limit": 2000,
+  "actions_reported_remaining": 95,
+  "actions_billable_dollars": 0,
+  "actions_consumed_dollars": 11.44,
+  "actions_discounts_dollars": 11.44,
+  "storage_display": "0 / 0.5 GB; 6% rounded display",
+  "exact_unreserved_storage_bytes": null,
+  "budget_observed_at": "2026-10-11T14:43:04Z",
+  "actions_budget_dollars": 0,
+  "actions_spent_dollars": 0,
+  "stop_usage": true,
+  "actions_after_publication_observed_at": "2026-10-11T14:39:32Z",
+  "actions_count": 406,
+  "latest_run": 38104669194,
+  "new_publication_trigger_seen": false,
+  "budget_mutated": false,
+  "dispatch_requires_freshness_and_concurrency_recheck": true
+}

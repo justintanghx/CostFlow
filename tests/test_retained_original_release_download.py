@@ -201,9 +201,22 @@ def test_expired_deadline_refuses_before_network_or_temp_creation(model):
     assert not opener.calls and not list(temp.glob("costflow-retained-download-*"))
 
 
-def test_default_null_binding_stops_before_bearer_network_or_native(helper, monkeypatch, capsys):
-    path = ROOT / ".github/diagnostics" / helper.BINDING_NAME
-    value = json.loads(path.read_bytes())
+def null_binding_fixture(helper, monkeypatch, tmp_path):
+    value = json.loads((ROOT / ".github/diagnostics" / helper.BINDING_NAME).read_bytes())
+    value.update(release_id=None, tag_name=None, target_commit=None)
+    for row in value["assets"]:
+        row["asset_id"] = None
+    directory = tmp_path / "control/.github/diagnostics"
+    directory.mkdir(parents=True)
+    path = directory / helper.BINDING_NAME
+    path.write_text(json.dumps(value))
+    monkeypatch.setattr(helper, "__file__", str(directory / "native-retained-original-download.py"))
+    monkeypatch.setenv("CF_DOWNLOAD_BINDING_SHA256", hashlib.sha256(path.read_bytes()).hexdigest())
+    return path, value
+
+
+def test_default_null_binding_stops_before_bearer_network_or_native(helper, monkeypatch, tmp_path, capsys):
+    path, value = null_binding_fixture(helper, monkeypatch, tmp_path)
     assert value["release_id"] is None and value["tag_name"] is None and value["target_commit"] is None
     assert all(row["asset_id"] is None for row in value["assets"])
     monkeypatch.setenv("CF_DOWNLOAD_BINDING_SHA256", hashlib.sha256(path.read_bytes()).hexdigest())
@@ -373,9 +386,7 @@ def test_absolute_deadline_unconfirmed_stop_preserves_owned_files(model, monkeyp
 
 
 def test_absolute_deadline_new_entries_keep_null_binding_before_child_and_bearer(helper, monkeypatch, tmp_path, capsys):
-    path = ROOT / ".github/diagnostics" / helper.BINDING_NAME
-    value = json.loads(path.read_bytes())
-    monkeypatch.setenv("CF_DOWNLOAD_BINDING_SHA256", hashlib.sha256(path.read_bytes()).hexdigest())
+    path, value = null_binding_fixture(helper, monkeypatch, tmp_path)
     monkeypatch.setattr(helper.subprocess, "Popen", lambda *a, **k: pytest.fail("Pending IDs launched a worker"))
     with pytest.raises(helper.DownloadError, match="BINDING_PENDING"):
         helper.bounded_download(value, tmp_path, None, time.monotonic() + 10, time.monotonic() + 20, {})
@@ -386,7 +397,7 @@ def test_absolute_deadline_new_entries_keep_null_binding_before_child_and_bearer
     monkeypatch.setattr(helper.os.environ, "get", guard)
     assert helper.http_worker() == 2
     assert json.loads(capsys.readouterr().out)["failure_code"] == "RETAINED_DOWNLOAD_BINDING_PENDING"
-    assert not list(tmp_path.iterdir())
+    assert not list(tmp_path.glob("costflow-retained-download-*"))
 
 
 def test_absolute_deadline_worker_entry_leaves_publish_and_cleanup_to_parent(model, monkeypatch, capsys):
@@ -412,3 +423,57 @@ def test_absolute_deadline_worker_entry_leaves_publish_and_cleanup_to_parent(mod
     assert not result["cleanup_complete"] and not (temp / "costflow-retained-originals").exists()
     assert [stage.joinpath(row["name"]).read_bytes() for row in value["assets"]] == data
     assert all(result[key] is False for key in helper.FLAGS)
+
+
+REAL_READBACK = ROOT / "docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/real-release-binding/official-release-readback.json"
+
+
+def test_published_release_binding_exact_identity_and_closed_source(helper):
+    value = json.loads((ROOT / ".github/diagnostics" / helper.BINDING_NAME).read_bytes())
+    assert helper.binding(value) == value
+    assert (value["release_id"], value["tag_name"], value["target_commit"]) == (
+        409722520, "costflow-diagnostic-inputs-38016567437-20261011", "d0b28eb3f588a16757019b27d3382e40cd2c5019")
+    assert [row["asset_id"] for row in value["assets"]] == [630973901, 630974208]
+    assert [{k: row[k] for k in expected} for row, expected in zip(value["assets"], helper.EXPECTED, strict=True)] == helper.EXPECTED
+    workflow = yaml.safe_load((ROOT / ".github/workflows/native-minimum-diagnostic.yml").read_text())
+    job = workflow["jobs"]["native_inno_tool"]
+    assert workflow["permissions"] == {"contents": "read"} and job["if"].startswith("false &&")
+    assert job["env"]["CF_DOWNLOAD_BINDING_SHA256"] == hashlib.sha256((ROOT / ".github/diagnostics" / helper.BINDING_NAME).read_bytes()).hexdigest()
+    assert job["env"]["CF_DOWNLOAD_SCRIPT_SHA256"] == "d61c75fbfaf3abfb6498c3152f8863471da3c1c9c4f35ecca5455ca73f10fdcc"
+
+
+@pytest.mark.parametrize("foreign_asset", [False, True])
+def test_published_release_binding_real_metadata_snapshot_without_binary(helper, foreign_asset):
+    value = json.loads((ROOT / ".github/diagnostics" / helper.BINDING_NAME).read_bytes())
+    readback = json.loads(REAL_READBACK.read_bytes())
+    release = {**readback["release"], "assets": readback["release_membership"]}
+    assert release["immutable"] is True and release["draft"] is False and release["prerelease"] is True
+    if foreign_asset:
+        release["assets"][0]["id"] += 1
+    class OfficialMetadataOnly:
+        def __init__(self):
+            self.calls = []
+        def open(self, request, timeout):
+            self.calls.append(request.full_url)
+            assert 0 < timeout <= 10
+            if request.full_url == helper.API + "/releases/409722520":
+                return Response(json.dumps(release).encode())
+            assert request.full_url == helper.API + "/git/ref/tags/" + value["tag_name"]
+            return Response(json.dumps(readback["tag_ref"]).encode())
+    opener = OfficialMetadataOnly()
+    if foreign_asset:
+        with pytest.raises(helper.DownloadError, match="RELEASE_MEMBERSHIP"):
+            helper.release_snapshot(opener, value, {"Authorization": "Bearer " + TOKEN}, time.monotonic() + 10)
+    else:
+        result = helper.release_snapshot(opener, value, {"Authorization": "Bearer " + TOKEN}, time.monotonic() + 10)
+        assert result["tag_object"]["sha"] == value["target_commit"]
+        assert [a["id"] for a in result["assets"]] == [630973901, 630974208]
+    assert all("/releases/assets/" not in url for url in opener.calls)
+
+
+def test_published_release_binding_keeps_null_fixture_rejectable(helper, monkeypatch, tmp_path):
+    _, value = null_binding_fixture(helper, monkeypatch, tmp_path)
+    assert value["release_id"] is None and all(a["asset_id"] is None for a in value["assets"])
+    monkeypatch.setattr(helper.subprocess, "Popen", lambda *a, **k: pytest.fail("Null fixture launched a worker"))
+    with pytest.raises(helper.DownloadError, match="BINDING_PENDING"):
+        helper.read_binding()

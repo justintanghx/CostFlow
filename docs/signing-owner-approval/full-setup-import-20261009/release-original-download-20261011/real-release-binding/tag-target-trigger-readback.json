@@ -1,0 +1,176 @@
+{
+  "schema": "costflow.diagnostic_tag_source_trigger_readback.v1",
+  "source_commit": "d0b28eb3f588a16757019b27d3382e40cd2c5019",
+  "source_tree": "3925df1d158c53657213c34147e861e13daa7161",
+  "connected_git_tree_selector": "d0b28eb3f588a16757019b27d3382e40cd2c5019",
+  "tree_complete": true,
+  "files": {
+    ".github/workflows/ci.yml": {
+      "bytes": 7724,
+      "sha256": "de16ed9d516ff863c1be60b0d30f860addd24c728428c0c917ab9763d503e2c2",
+      "git_blob": "3f8e7c45905ccf803ab5e5c12986f73fda34f850",
+      "events": [
+        "push",
+        "pull_request"
+      ],
+      "job_ifs": {
+        "windows-checks": null,
+        "postgres-linux": null,
+        "postgres-coverage": null
+      },
+      "event_configuration": {
+        "push": {
+          "branches": [
+            "main",
+            "master"
+          ]
+        },
+        "pull_request": null
+      }
+    },
+    ".github/workflows/cloud-unsigned-generic.yml": {
+      "bytes": 7314,
+      "sha256": "7a0254051916adc01458fb686dae3ca7f6d02df235e9cd5d69ef9d372c956a16",
+      "git_blob": "a6a3189755dc4c258fb30a535c7ebef84ec67e80",
+      "events": [
+        "workflow_dispatch"
+      ],
+      "job_ifs": {
+        "unsigned_product": "github.repository == 'justintanghx/CostFlow' && github.event_name == 'workflow_dispatch' && github.actor == 'justintanghx' && github.triggering_actor == 'justintanghx' && github.run_attempt == 1 && github.ref == 'refs/tags/costflow-unsigned-generic-v1' && github.workflow_sha == github.sha"
+      },
+      "event_configuration": {
+        "workflow_dispatch": {
+          "inputs": {
+            "source_commit": {
+              "description": "Full current product commit SHA; data only",
+              "required": true,
+              "type": "string"
+            },
+            "authorization_batch": {
+              "description": "Separately approved resource batch fingerprint",
+              "required": true,
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    ".github/workflows/native-minimum-diagnostic.yml": {
+      "bytes": 10260,
+      "sha256": "0d5ac9fe710d76972336e7c9d9c1d3062408610d31b9b2591765af337dbf80e4",
+      "git_blob": "81ed601b732538ea721be92e49cae39a84f8d5be",
+      "events": [
+        "workflow_dispatch"
+      ],
+      "job_ifs": {
+        "native_minimum": "github.repository == 'justintanghx/CostFlow' && github.event_name == 'workflow_dispatch' && github.actor == 'justintanghx' && github.triggering_actor == 'justintanghx' && github.run_attempt == 1 && github.ref == 'refs/heads/main' && github.workflow_sha == github.sha"
+      },
+      "event_configuration": {
+        "workflow_dispatch": {}
+      }
+    },
+    ".github/workflows/native-windows-capability.yml": {
+      "bytes": 8767,
+      "sha256": "bd35c434a07041000ae94dbf17e08d0daffdff4512633633f2d89a5d2a82aec5",
+      "git_blob": "575bbc5a1f95426ff6849cfe7da27d79d1a1a6b6",
+      "events": [
+        "workflow_dispatch"
+      ],
+      "job_ifs": {
+        "capability": "github.repository == 'justintanghx/CostFlow' && github.event_name == 'workflow_dispatch' && github.actor == 'justintanghx' && github.triggering_actor == 'justintanghx' && github.run_attempt == 1 && github.workflow_sha == github.sha && github.ref == 'refs/heads/cloud/windows-owned-product-acceptance-20261007' && inputs.source_commit == github.sha && inputs.confirmation == 'RUN ONE OWNED TASKDIALOG COMPATIBILITY CHECK'"
+      },
+      "event_configuration": {
+        "workflow_dispatch": {
+          "inputs": {
+            "source_commit": {
+              "description": "Separately approved immutable preparation commit",
+              "required": true,
+              "type": "string"
+            },
+            "source_tree": {
+              "description": "Exact tree of that preparation commit",
+              "required": true,
+              "type": "string"
+            },
+            "confirmation": {
+              "description": "Separate run approval; RUN ONE OWNED TASKDIALOG COMPATIBILITY CHECK",
+              "required": true,
+              "type": "string",
+              "default": ""
+            }
+          }
+        }
+      }
+    },
+    ".github/workflows/ten-service-cloud-rehearsal.yml": {
+      "bytes": 9415,
+      "sha256": "45bdec38c7d4f72cbcacda54db59712b57c1909b89e09fdb3a7689d5b4845a71",
+      "git_blob": "8ff142caa8301309c0737c03245ba63f3f414db7",
+      "events": [
+        "workflow_dispatch"
+      ],
+      "job_ifs": {
+        "postgres-linux": "github.repository == 'justintanghx/CostFlow' && github.event_name == 'workflow_dispatch' && github.run_attempt == 1"
+      },
+      "event_configuration": {
+        "workflow_dispatch": {
+          "inputs": {
+            "construction_sha": {
+              "description": "Reviewed immutable cloud construction commit (40 hex)",
+              "required": true,
+              "type": "string"
+            },
+            "source_sha": {
+              "description": "Reviewed source with executor and complete CPU hierarchy gate (40 hex)",
+              "required": true,
+              "type": "string"
+            },
+            "source_tree": {
+              "description": "Exact source tree (40 hex)",
+              "required": true,
+              "type": "string"
+            },
+            "zero_spend_evidence_sha256": {
+              "description": "Hash of fresh private zero-cost minutes/storage review",
+              "required": true,
+              "type": "string"
+            },
+            "budget_reviewed_at": {
+              "description": "UTC review timestamp, at most one hour old",
+              "required": true,
+              "type": "string"
+            },
+            "included_minutes_remaining": {
+              "description": "Already included standard Linux minutes, at least 25",
+              "required": true,
+              "type": "string"
+            },
+            "included_artifact_bytes_remaining": {
+              "description": "Already included storage allowance, at least 2097152 bytes",
+              "required": true,
+              "type": "string"
+            },
+            "confirm_zero_incremental_spend": {
+              "description": "Verified included allowance and no paid overage permitted",
+              "required": true,
+              "default": false,
+              "type": "boolean"
+            }
+          }
+        }
+      }
+    }
+  },
+  "release_event_workflows": 0,
+  "tag_events": 0,
+  "latest_readback": {
+    "id": 399073136,
+    "tag_name": "v2.4.6",
+    "diagnostic_is_latest": false
+  },
+  "registry_lookup": {
+    "status": "unsupported URL rejected; not retried",
+    "dispatch_availability_verified": false
+  },
+  "dispatch_attempted": false
+}
