@@ -1,0 +1,237 @@
+"""Offline download contracts: fake HTTP and inert small bytes, no network/native."""
+import hashlib
+import importlib.util
+import io
+import json
+import time
+import urllib.error
+from pathlib import Path
+
+import pytest
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+TOKEN = "offline-fake-bearer-never-real"
+PRIVATE_QUERY = "private_signature=offline-do-not-log"
+
+
+@pytest.fixture
+def helper():
+    spec = importlib.util.spec_from_file_location("retained_original_download_test", ROOT / ".github/diagnostics/native-retained-original-download.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class Response(io.BytesIO):
+    def __init__(self, raw, *, status=200, headers=None):
+        super().__init__(raw)
+        self.status = status
+        self.headers = headers or {"Content-Type": "application/json"}
+
+
+@pytest.fixture
+def model(helper, monkeypatch, tmp_path):
+    data = [b"inert product zip model", b"inert receipt zip model"]
+    expected = [{**row, "bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest()}
+                for row, raw in zip(helper.EXPECTED, data, strict=True)]
+    monkeypatch.setattr(helper, "EXPECTED", expected)  # Synthetic size/hash pins only.
+    value = {"schema": "costflow.retained_original_release_binding.v1", "repository": helper.REPOSITORY,
+             "release_id": 123, "tag_name": "offline-diagnostic-fixture", "target_commit": "a" * 40,
+             "assets": [{**row, "asset_id": 11 + i} for i, row in enumerate(expected)]}
+    report = {"schema": "costflow.retained_original_download.v1", "passed": False, **helper.FLAGS}
+    return helper, value, data, report, tmp_path
+
+
+class Opener:
+    def __init__(self, model, mode="direct"):
+        self.helper, self.value, self.data, self.report, self.temp = model
+        self.mode = mode
+        self.calls = []
+        self.release_calls = 0
+
+    def open(self, request, timeout):
+        self.calls.append(request)
+        assert 0 < timeout <= 10
+        url, headers = request.full_url, {k.lower(): v for k, v in request.header_items()}
+        if url.startswith(self.helper.API):
+            assert headers["authorization"] == "Bearer " + TOKEN
+        else:
+            assert url.startswith("https://release-assets.githubusercontent.com/")
+            assert "authorization" not in headers and TOKEN not in json.dumps(headers)
+        if url == self.helper.API:
+            return Response(json.dumps({"full_name": self.helper.REPOSITORY,
+                                        "private": self.mode != "public-repo"}).encode())
+        if url == self.helper.API + "/releases/123":
+            self.release_calls += 1
+            assets = [{"id": row["asset_id"], "url": self.helper.API + "/releases/assets/" + str(row["asset_id"]),
+                       "name": row["name"], "size": row["bytes"], "state": "uploaded", "digest": "sha256:" + row["sha256"],
+                       "created_at": "2026-10-11T00:00:00Z", "updated_at": "2026-10-11T00:00:00Z",
+                       "browser_download_url": "https://wrong.example/ignored?" + PRIVATE_QUERY} for row in self.value["assets"]]
+            release = {"id": 123, "url": url, "draft": False, "prerelease": True,
+                       "tag_name": self.value["tag_name"], "assets": assets}
+            if self.mode == "cross-release":
+                release["id"] = 124
+            if self.mode == "cross-repo":
+                release["url"] = url.replace("CostFlow", "AnotherRepo")
+            if self.mode == "extra-asset":
+                assets.append({**assets[0], "id": 99})
+            if self.mode == "name":
+                assets[0]["name"] = "different.zip"
+            if self.mode == "size":
+                assets[0]["size"] += 1
+            if self.mode == "digest":
+                assets[0]["digest"] = "sha256:" + "0" * 64
+            if self.mode == "drift" and self.release_calls == 2:
+                assets[0]["updated_at"] = "2026-10-11T00:00:01Z"
+            if self.mode == "replay-race" and self.release_calls == 2:
+                target = self.temp / "costflow-retained-originals"
+                target.mkdir()
+                (target / "sentinel.txt").write_bytes(b"foreign")
+            if self.mode == "file-drift" and self.release_calls == 2:
+                stage = next(self.temp.glob("costflow-retained-download-*"))
+                (stage / self.value["assets"][0]["name"]).write_bytes(b"x" * len(self.data[0]))
+            return Response(json.dumps(release).encode())
+        if "/git/ref/tags/" in url:
+            obj = {"type": "commit", "sha": "b" * 40 if self.mode == "target" else "a" * 40}
+            if self.mode == "annotated":
+                obj = {"type": "tag", "sha": "c" * 40}
+            return Response(json.dumps({"ref": "refs/tags/" + self.value["tag_name"], "object": obj}).encode())
+        if url == self.helper.API + "/git/tags/" + "c" * 40:
+            return Response(json.dumps({"sha": "c" * 40, "object": {"type": "commit", "sha": "a" * 40}}).encode())
+        if "/releases/assets/" in url:
+            assert headers["accept"] == "application/octet-stream"
+            index = int(url.rsplit("/", 1)[1]) - 11
+            if self.mode in ("redirect", "http-redirect", "bad-origin", "second-redirect"):
+                host = "wrong.example" if self.mode == "bad-origin" else "release-assets.githubusercontent.com"
+                location = "https://" + host + "/offline/" + str(index) + "?" + PRIVATE_QUERY
+                if self.mode == "http-redirect":
+                    raise urllib.error.HTTPError(url, 302, "Found", {"Location": location}, io.BytesIO())
+                return Response(b"", status=302, headers={"Location": location})
+        else:
+            index = int(url.split("?", 1)[0].rsplit("/", 1)[1])
+            if self.mode == "second-redirect":
+                raise urllib.error.HTTPError(url, 302, TOKEN, {"Location": "https://wrong.example/?" + PRIVATE_QUERY}, None)
+        raw = self.data[index]
+        if index == 0 and self.mode == "hash":
+            raw = b"x" * len(raw)
+        if index == 1 and self.mode == "receipt-hash":
+            raw = b"x" * len(raw)
+        if index == 0 and self.mode == "oversize":
+            raw += b"x"
+        if index == 0 and self.mode == "truncated":
+            raw = raw[:-1]
+        if index == 0 and self.mode == "foreign-known":
+            stage = next(self.temp.glob("costflow-retained-download-*"))
+            (stage / self.value["assets"][1]["name"]).write_bytes(b"foreign")
+            raise OSError(TOKEN + " " + PRIVATE_QUERY)
+        if index == 0 and self.mode == "network":
+            raise OSError(TOKEN + " " + PRIVATE_QUERY)
+        content_type = "application/json" if self.mode == "json-binary" else "application/octet-stream"
+        return Response(raw, headers={"Content-Type": content_type})
+
+
+def run_model(model, mode="direct"):
+    helper, value, _, report, temp = model
+    opener = Opener(model, mode)
+    helper.download(value, temp, TOKEN, time.monotonic() + 60, time.monotonic() + 90, report, opener=opener)
+    return opener
+
+
+@pytest.mark.parametrize("mode", ["direct", "redirect", "http-redirect", "annotated"])
+def test_exact_two_originals_atomic_readback_and_credential_boundary(model, mode):
+    helper, value, data, report, temp = model
+    opener = run_model(model, mode)
+    target = temp / "costflow-retained-originals"
+    assert {p.name for p in target.iterdir()} == {row["name"] for row in value["assets"]}
+    assert [target.joinpath(row["name"]).read_bytes() for row in value["assets"]] == data
+    assert report["passed"] and report["atomic_published"] and report["cleanup_complete"]
+    assert not list(temp.glob("costflow-retained-download-*"))
+    binary = [r for r in opener.calls if "/releases/assets/" in r.full_url]
+    assert len(binary) == 2  # One binary API attempt per asset, never retries/latest/browser URL.
+    assert all(report[key] is False for key in helper.FLAGS)
+    serialized = json.dumps(report)
+    assert TOKEN not in serialized and PRIVATE_QUERY not in serialized and "browser_download_url" not in serialized
+
+
+@pytest.mark.parametrize("mode", ["public-repo", "cross-release", "cross-repo", "extra-asset", "name", "size", "digest", "target",
+                                   "hash", "receipt-hash", "oversize", "truncated", "bad-origin", "second-redirect", "drift", "file-drift", "network", "json-binary"])
+def test_download_contract_failures_never_publish_and_preserve_sanitized_failure(model, mode):
+    helper, _, _, report, temp = model
+    opener = Opener(model, mode)
+    with pytest.raises(helper.DownloadError) as error:
+        helper.download(model[1], temp, TOKEN, time.monotonic() + 60, time.monotonic() + 90, report, opener=opener)
+    assert not (temp / "costflow-retained-originals").exists()
+    assert not list(temp.glob("costflow-retained-download-*"))
+    assert report["passed"] is False and report["atomic_published"] is False
+    serialized = json.dumps({**report, "failure_code": str(error.value)})
+    assert TOKEN not in serialized and PRIVATE_QUERY not in serialized
+
+
+def test_unowned_known_name_is_preserved_with_failed_cleanup(model):
+    helper, _, _, report, temp = model
+    with pytest.raises(helper.DownloadError, match="NETWORK"):
+        run_model(model, "foreign-known")
+    stage = next(temp.glob("costflow-retained-download-*"))
+    assert (stage / helper.EXPECTED[1]["name"]).read_bytes() == b"foreign"
+    assert report["cleanup_complete"] is False and report["cleanup_failure_code"].endswith("CLEANUP_UNKNOWN")
+    assert not (temp / "costflow-retained-originals").exists()
+
+
+def test_existing_or_raced_destination_is_never_overwritten(model):
+    helper, _, _, report, temp = model
+    with pytest.raises(helper.DownloadError, match="INPUT_REPLAY"):
+        run_model(model, "replay-race")
+    assert (temp / "costflow-retained-originals/sentinel.txt").read_bytes() == b"foreign"
+    assert not list(temp.glob("costflow-retained-download-*"))
+    opener = Opener(model)
+    with pytest.raises(helper.DownloadError, match="INPUT_REPLAY"):
+        helper.download(model[1], temp, TOKEN, time.monotonic() + 60, time.monotonic() + 90, report, opener=opener)
+    assert not opener.calls
+
+
+def test_expired_deadline_refuses_before_network_or_temp_creation(model):
+    helper, _, _, report, temp = model
+    opener = Opener(model)
+    with pytest.raises(helper.DownloadError, match="DEADLINE"):
+        helper.download(model[1], temp, TOKEN, time.monotonic() - 1, time.monotonic() + 90, report, opener=opener)
+    assert not opener.calls and not list(temp.glob("costflow-retained-download-*"))
+
+
+def test_default_null_binding_stops_before_bearer_network_or_native(helper, monkeypatch, capsys):
+    path = ROOT / ".github/diagnostics" / helper.BINDING_NAME
+    value = json.loads(path.read_bytes())
+    assert value["release_id"] is None and value["tag_name"] is None and value["target_commit"] is None
+    assert all(row["asset_id"] is None for row in value["assets"])
+    monkeypatch.setenv("CF_DOWNLOAD_BINDING_SHA256", hashlib.sha256(path.read_bytes()).hexdigest())
+    original_get = helper.os.environ.get
+    def guarded_get(key, *args):
+        if key == "GITHUB_TOKEN":
+            pytest.fail("Unbound source touched the runtime bearer")
+        return original_get(key, *args)
+    monkeypatch.setattr(helper.os.environ, "get", guarded_get)
+    monkeypatch.setattr(helper.urllib.request, "build_opener", lambda *a: pytest.fail("Unbound source created a network client"))
+    monkeypatch.setattr(helper.subprocess, "check_output", lambda *a, **k: pytest.fail("Unbound source launched a child"))
+    assert helper.main() == 2
+    result = json.loads(capsys.readouterr().out)
+    assert result["failure_code"] == "RETAINED_DOWNLOAD_BINDING_PENDING" and result["passed"] is False
+    assert all(result[flag] is False for flag in helper.FLAGS)
+
+
+def test_fixed_original_pins_closed_workflow_order_scope_and_success_guard(helper):
+    value = json.loads((ROOT / ".github/diagnostics" / helper.BINDING_NAME).read_bytes())
+    assert [{key: row[key] for key in expected} for row, expected in zip(value["assets"], helper.EXPECTED, strict=True)] == helper.EXPECTED
+    assert helper.EXPECTED[0]["bytes"] == 209733641 and helper.EXPECTED[0]["sha256"] == "aec8ddf17335a4ac609a41e9708226b229c2e62fb283c6bf0bec8388facca77a"
+    assert helper.EXPECTED[1]["bytes"] == 1003 and helper.EXPECTED[1]["sha256"] == "19578cb4721f5b53d2169d44b6d138296926b1221fc2bf128b604a24580bab84"
+    d = yaml.safe_load((ROOT / ".github/workflows/native-minimum-diagnostic.yml").read_text())
+    job = d["jobs"]["native_inno_tool"]
+    assert d["permissions"] == {"contents": "read"} and job["if"].startswith("false &&") and job["timeout-minutes"] == 8
+    steps = job["steps"]
+    download_index = next(i for i, row in enumerate(steps) if row.get("id") == "originals")
+    assert steps[download_index]["env"] == {"GITHUB_TOKEN": "${{ github.token }}"}
+    assert download_index < next(i for i, row in enumerate(steps) if "process identity wheel" in row["name"])
+    native = next(row for row in steps if row.get("id") == "construct")
+    assert native["if"] == "success() && steps.originals.outcome == 'success'"
+    for env, name in [("CF_DOWNLOAD_SCRIPT_SHA256", "native-retained-original-download.py"), ("CF_DOWNLOAD_BINDING_SHA256", helper.BINDING_NAME)]:
+        assert job["env"][env] == hashlib.sha256((ROOT / ".github/diagnostics" / name).read_bytes()).hexdigest()
+    assert steps[-1]["with"]["path"] == "${{ steps.report.outputs.summary_path }}" and steps[-1]["with"]["retention-days"] == 1

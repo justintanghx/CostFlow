@@ -66,6 +66,8 @@ jobs:
       CF_INCLUDED_ARTIFACT_BYTES: ${{ inputs.included_artifact_bytes_remaining }}
       CF_ZERO_INCREMENTAL_SPEND: ${{ inputs.confirm_zero_incremental_spend }}
       CF_CONFIRM_RETAINED_CONSTRUCTION: ${{ inputs.confirm_retained_construction }}
+      CF_DOWNLOAD_SCRIPT_SHA256: 06d244578d6c0566a4762c04db9f931c7ff0730bf2eae28560fdc64efce0ab10
+      CF_DOWNLOAD_BINDING_SHA256: a9bd85b81a257d4cc76d798c03ee7fb988652dc632131b31428e50facd634a9f
       CF_ORIGINAL_RECEIPT_SHA256: 19578cb4721f5b53d2169d44b6d138296926b1221fc2bf128b604a24580bab84
       CF_WORKFLOW_SHA: ${{ github.workflow_sha }}
       CF_WORKFLOW_TREE: ${{ inputs.reviewed_source_tree }}
@@ -138,12 +140,23 @@ jobs:
           assert not git('status', '--porcelain', '--untracked-files=all')
           for name, digest in (
               ('.github/diagnostics/native-retained-full-setup-driver.py', os.environ['CF_DIAGNOSTIC_SCRIPT_SHA256']),
+              ('.github/diagnostics/native-retained-original-download.py', os.environ['CF_DOWNLOAD_SCRIPT_SHA256']),
+              ('.github/diagnostics/retained-original-release.disabled.json', os.environ['CF_DOWNLOAD_BINDING_SHA256']),
               ('.github/diagnostics/inno-tool-process.requirements.txt', 'd4997cea130e03820992a3684b983a1ca58753a93c6158b15c7ae57c8414ff60'),
           ):
               path = root / name
               assert path.is_file() and not any(p.is_symlink() or p.is_junction() for p in (path, *path.parents))
               assert hashlib.sha256(path.read_bytes()).hexdigest() == digest
           '@ | python -I -B -
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Download exact retained originals from bound same-repository release assets
+        id: originals
+        timeout-minutes: 3
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python -I -B "$env:GITHUB_WORKSPACE/control/.github/diagnostics/native-retained-original-download.py"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: One existing hash-locked Windows process identity wheel
         timeout-minutes: 1
@@ -152,23 +165,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -I -B -c "import psutil; assert psutil.__version__ == '7.2.2'"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Require originals delivered into this native consumer
-        timeout-minutes: 1
-        run: |
-          # No Library downloader/credentials are supplied by this prepared carrier.
-          # Supported consumer delivery remains pending; the real receipt hash is fixed.
-          @'
-          import os, pathlib, re
-          root = pathlib.Path(os.environ['RUNNER_TEMP']) / 'costflow-retained-originals'
-          assert os.environ['CF_ORIGINAL_RECEIPT_SHA256'] == '19578cb4721f5b53d2169d44b6d138296926b1221fc2bf128b604a24580bab84'
-          for name, amount in (('costflow-unsigned-package-38016567437-attempt1.zip', 209733641),
-                               ('costflow-unsigned-package-readback-38016567437-attempt1.zip', 1003)):
-              path = root / name
-              assert path.is_file() and path.stat().st_size == amount
-              assert not any(p.is_symlink() or p.is_junction() for p in (path, *path.parents))
-          '@ | python -I -B -
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Closed retained unsigned construction and exact cleanup
+        if: success() && steps.originals.outcome == 'success'
         id: construct
         timeout-minutes: 6
         run: |
@@ -181,11 +179,28 @@ jobs:
         timeout-minutes: 1
         run: |
           @'
-          import json, os, pathlib
-          path = pathlib.Path(os.environ['RUNNER_TEMP']) / 'costflow-retained-full-setup-check/summary.json'
+          import json, os, pathlib, sys
+          root = pathlib.Path(os.environ['RUNNER_TEMP'])
+          native = root / 'costflow-retained-full-setup-check/summary.json'
+          path = native if native.exists() else root / 'costflow-retained-download.summary.json' 
           assert path.is_file() and not path.is_symlink() and not path.is_junction() and 0 < path.stat().st_size <= 32768
           data = json.loads(path.read_bytes())
-          assert data['schema'] == 'costflow.retained_unsigned_native_carrier.v1'
+          with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
+              output.write('summary_path=' + str(path) + '\n')
+          if data['schema'] == 'costflow.retained_original_download.v1':
+              assert data['source']['workflow_sha'] == os.environ['GITHUB_SHA'] == os.environ['CF_WORKFLOW_SHA']
+              assert data['source']['workflow_tree'] == os.environ['CF_WORKFLOW_TREE']
+              assert data['source']['run_id'] == os.environ['GITHUB_RUN_ID'] and data['source']['attempt'] == 1
+              for flag in ('ready','enabled','execution_authorized','signing_allowed','signing_performed','private_key_used',
+                           'installer_executed','windows_qualified','full_signing_chain_qualified','promotion_allowed'):
+                  assert data[flag] is False
+              if data['passed']:
+                  assert data['atomic_published'] and data['cleanup_complete']
+                  assert [(r['name'],r['bytes'],r['sha256']) for r in data['assets']] == [
+                      ('costflow-unsigned-package-38016567437-attempt1.zip',209733641,'aec8ddf17335a4ac609a41e9708226b229c2e62fb283c6bf0bec8388facca77a'),
+                      ('costflow-unsigned-package-readback-38016567437-attempt1.zip',1003,'19578cb4721f5b53d2169d44b6d138296926b1221fc2bf128b604a24580bab84')]
+              sys.exit(0)
+          assert data['schema'] == 'costflow.retained_unsigned_native_carrier.v1' 
           assert data['source']['workflow_sha'] == os.environ['GITHUB_SHA'] == os.environ['CF_WORKFLOW_SHA']
           assert data['source']['workflow_tree'] == os.environ['CF_WORKFLOW_TREE']
           assert data['source']['run_id'] == os.environ['GITHUB_RUN_ID'] and data['source']['attempt'] == 1
@@ -214,7 +229,7 @@ jobs:
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
           name: costflow-retained-full-setup-check-${{ github.run_id }}-attempt1
-          path: ${{ runner.temp }}/costflow-retained-full-setup-check/summary.json
+          path: ${{ steps.report.outputs.summary_path }}
           if-no-files-found: error
           retention-days: 1
           compression-level: 9

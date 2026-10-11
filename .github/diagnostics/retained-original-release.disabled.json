@@ -1,0 +1,23 @@
+{
+  "schema": "costflow.retained_original_release_binding.v1",
+  "repository": "justintanghx/CostFlow",
+  "release_id": null,
+  "tag_name": null,
+  "target_commit": null,
+  "assets": [
+    {
+      "role": "product",
+      "asset_id": null,
+      "name": "costflow-unsigned-package-38016567437-attempt1.zip",
+      "bytes": 209733641,
+      "sha256": "aec8ddf17335a4ac609a41e9708226b229c2e62fb283c6bf0bec8388facca77a"
+    },
+    {
+      "role": "receipt",
+      "asset_id": null,
+      "name": "costflow-unsigned-package-readback-38016567437-attempt1.zip",
+      "bytes": 1003,
+      "sha256": "19578cb4721f5b53d2169d44b6d138296926b1221fc2bf128b604a24580bab84"
+    }
+  ]
+}

@@ -1,0 +1,199 @@
+{
+  "schema": "costflow.closed_retained_release_download_preparation.v1",
+  "base_commit": "a8dd994451f5837eea5ae4c99dfa0a18df08244f",
+  "base_tree": "8cb1bf0bc57053db085ba8d59c3cf7b4fb1e582b",
+  "files": {
+    ".github/diagnostics/native-retained-original-download.py": {
+      "before": null,
+      "candidate": {
+        "bytes": 17939,
+        "sha256": "06d244578d6c0566a4762c04db9f931c7ff0730bf2eae28560fdc64efce0ab10"
+      }
+    },
+    ".github/diagnostics/retained-original-release.disabled.json": {
+      "before": null,
+      "candidate": {
+        "bytes": 672,
+        "sha256": "a9bd85b81a257d4cc76d798c03ee7fb988652dc632131b31428e50facd634a9f"
+      }
+    },
+    ".github/workflows/native-minimum-diagnostic.yml": {
+      "before": {
+        "bytes": 12338,
+        "sha256": "063028e4c0d046d361e3615f620629c40d4931e49c17fe0154aa9ce31c1a475a"
+      },
+      "candidate": {
+        "bytes": 13692,
+        "sha256": "41bcd39de90591e0b4bf795b295146c99d9e4acac04a7dc6c6e2b614d4a863e2"
+      }
+    },
+    "tests/test_retained_original_release_download.py": {
+      "before": null,
+      "candidate": {
+        "bytes": 13657,
+        "sha256": "4552fcf15e0c5ff9cf2af25a937b273c307c95394c4595a38a247a0861cdc53f"
+      }
+    },
+    "tests/test_retained_unsigned_carrier_wiring.py": {
+      "before": {
+        "bytes": 15716,
+        "sha256": "9cc445f193b712e6de7cce6a32564c3bf7e9619733ebbd5076b80d3c884f4cdc"
+      },
+      "candidate": {
+        "bytes": 15736,
+        "sha256": "c490b1d0e2c8ff94b1ea5731d1aa0d6f04fb907e727832db6e31b64264ec4da3"
+      }
+    },
+    "docs/signing-owner-approval/full-setup-import-20261009/unsigned-carrier-wiring-20261011/README.md": {
+      "before": {
+        "bytes": 10545,
+        "sha256": "36824047f76568a83008c471e870bb9c52f9d9435f896d48cd487e72f8f73ebe"
+      },
+      "candidate": {
+        "bytes": 10941,
+        "sha256": "01ecb6ecf4b1827666b96d2aa6fe18719d436173d6380dd76c6403ded4170f3e"
+      }
+    }
+  },
+  "unchanged_controls": {
+    ".github/diagnostics/native-retained-full-setup-driver.py": {
+      "bytes": 22713,
+      "sha256": "680c7bc1481bbbe870b3160963ac0b91021655fde8ec18b04302ba85008114da"
+    },
+    "scripts/cloud_unsigned_product.py": {
+      "bytes": 84595,
+      "sha256": "0f999e614c6b4773498939318abaf242274d93b58a42a5df172372ac7519bba5"
+    },
+    "scripts/cloud_full_setup.py": {
+      "bytes": 20133,
+      "sha256": "aff8e73076aa4e62259841cb74770d436378221f1e581b5e6878d018b86c606b"
+    },
+    "scripts/cloud_wrapper_checkpoint.py": {
+      "bytes": 42817,
+      "sha256": "26e1757a084749884868f9f09893d6e20777c32dc0d85a25c49e7da20f7129ed"
+    },
+    "scripts/read_inno_payload.py": {
+      "bytes": 13164,
+      "sha256": "ca863d5df8c6dbae8b3dc6983ea9180a22bc80d8f06b5fde6e22bd6de75e0a2f"
+    },
+    "scripts/cloud_derived_package_policy.disabled.json": {
+      "bytes": 3923,
+      "sha256": "c48fc915d308e0cdd71c44da83d1f2b9bb751fccbc255c615115db3c00e71772"
+    },
+    "scripts/Invoke-DerivedPackageOwner.ps1": {
+      "bytes": 19650,
+      "sha256": "daddb1d0cf90dd1a9eefe269a930b5069fdf80d27fc464c91b28b80c6ad99a3a"
+    },
+    "scripts/Invoke-PreparedSigning.ps1": {
+      "bytes": 50387,
+      "sha256": "6b5729d3c6fff42056b861978781180cb6cb3f7fd8b69ede8d16dfe9bd17d07a"
+    },
+    ".github/workflows/ci.yml": {
+      "bytes": 46225,
+      "sha256": "b1a8ce43ebf6f1b482089e58fa2fbf39aefea49a66b33b9092a4af217e38bbf0"
+    }
+  },
+  "accepted_controller_source_pins": {
+    "costflow/__init__.py": {
+      "bytes": 237,
+      "sha256": "93b7979db1cd3be54d4baa90b8329454cc40c85fd6da77c349cf73dea98331a7"
+    },
+    "costflow/services/__init__.py": {
+      "bytes": 1,
+      "sha256": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b"
+    },
+    "costflow/services/package_content.py": {
+      "bytes": 6311,
+      "sha256": "c0a3659ad7f5a9c1211dca860d54a747587bfedb0467b067b975390c4d53775a"
+    },
+    "installer/CostFlow-Full-Setup.iss": {
+      "bytes": 10206,
+      "sha256": "4313c1a5680fe6c28a736734321c0efab175f3bf92131cc9f1cbae54cdef8d6d"
+    },
+    "scripts/build_full_setup.py": {
+      "bytes": 11598,
+      "sha256": "16b8fd7f2f8198b2bf34aa86ead43ef659fe8f4118257272918385739148fe35"
+    },
+    "scripts/cloud_dev.py": {
+      "bytes": 112739,
+      "sha256": "3a66777ee4ac91a251f6d6ddcc7c2cb3cd25940a3bbf97f5f8c1abcd56b432f4"
+    },
+    "scripts/cloud_full_setup.py": {
+      "bytes": 20133,
+      "sha256": "aff8e73076aa4e62259841cb74770d436378221f1e581b5e6878d018b86c606b"
+    },
+    "scripts/cloud_inno_compiler_lock.json": {
+      "bytes": 16988,
+      "sha256": "c44e4bc9d2993bba84b68fede783b7f6e0a772df9a1811445b6af0f776e9776e"
+    },
+    "scripts/cloud_inno_extract_windows_lock.json": {
+      "bytes": 4179,
+      "sha256": "5e5ce0cad603feade8b7a3d2eecd0a1fad0c39c24c6be99d66395932cd04f7b5"
+    },
+    "scripts/cloud_release_assets.py": {
+      "bytes": 58487,
+      "sha256": "a45bd3b4a5d7009b09613d26308ab3499a9535b437169df39f6d5f96f0b3b599"
+    },
+    "scripts/cloud_unsigned_product.py": {
+      "bytes": 84595,
+      "sha256": "0f999e614c6b4773498939318abaf242274d93b58a42a5df172372ac7519bba5"
+    },
+    "scripts/cloud_velopack_fixture.py": {
+      "bytes": 65643,
+      "sha256": "00ae39d8b02ec9fbccc7c0b3e82afbb2760370bf97f601e16a3365f97a1ebc28"
+    },
+    "scripts/cloud_wrapper_checkpoint.py": {
+      "bytes": 42817,
+      "sha256": "26e1757a084749884868f9f09893d6e20777c32dc0d85a25c49e7da20f7129ed"
+    },
+    "scripts/phase7s_pytest_lanes.py": {
+      "bytes": 39881,
+      "sha256": "282022633c32805cf633bb7b3e6ccda6ba7027aa74919fbcfe9a9f2276253c3d"
+    },
+    "scripts/public/costflow_ca.cer": {
+      "bytes": 1382,
+      "sha256": "5d4e6ba6d3bb0ac2a39e270874f3ea6a9afa3239c05cb9d706583b0cbd44e5a9"
+    },
+    "scripts/read_inno_payload.py": {
+      "bytes": 13164,
+      "sha256": "ca863d5df8c6dbae8b3dc6983ea9180a22bc80d8f06b5fde6e22bd6de75e0a2f"
+    },
+    "scripts/release_226_feed.py": {
+      "bytes": 12004,
+      "sha256": "8c1b8ee4d0d5bac7ad142ed400d721e7f2cbbc927b51ab1ba7886416e3bce0c1"
+    },
+    "scripts/release_signing_preflight.py": {
+      "bytes": 82209,
+      "sha256": "c6962fa13d16cf3a159925cec13a27232269e3815360423476797bc6d4f6afce"
+    },
+    "velopack_poc/InstallCert.ps1": {
+      "bytes": 2664,
+      "sha256": "162af7974c774d68a3ba84f9e97ddd9a06bdbcadd5c643d075d6a942a5070ae9"
+    }
+  },
+  "binding_status": "pending",
+  "release_id": null,
+  "tag_name": null,
+  "target_commit": null,
+  "asset_ids": [
+    null,
+    null
+  ],
+  "permissions": {
+    "contents": "read"
+  },
+  "authority": {
+    "enabled": false,
+    "execution_authorized": false,
+    "signing_allowed": false,
+    "private_key_used": false,
+    "windows_qualified": false,
+    "full_signing_chain_qualified": false
+  },
+  "new_helper_api_reads_or_downloads_executed": false,
+  "release_or_tag_created": false,
+  "assets_uploaded": false,
+  "event_types_and_job_gate_unchanged": true,
+  "real_release_or_asset_id_guessed": false,
+  "private_repository_rechecked_before_and_after": true
+}

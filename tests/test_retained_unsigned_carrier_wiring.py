@@ -147,7 +147,7 @@ def test_workflow_closed_controller_budget_original_delivery_and_small_summary(d
     assert driver.PRODUCT_NAME in all_runs and driver.RECEIPT_NAME in all_runs
     assert "--controller-root" in all_runs and "native-retained-full-setup-driver.py" in all_runs
     upload = steps[-1]["with"]
-    assert upload["path"].endswith("/summary.json") and upload["retention-days"] == 1
+    assert upload["path"] == "${{ steps.report.outputs.summary_path }}" and upload["retention-days"] == 1
     assert "32768" in all_runs and "secrets." not in json.dumps(workflow)
 
 
