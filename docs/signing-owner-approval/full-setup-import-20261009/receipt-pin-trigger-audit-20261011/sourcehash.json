@@ -1,0 +1,58 @@
+{
+  "schema": "costflow.real_receipt_closed_binding_delta.v1",
+  "base_commit": "1c0caf952c29460788130b96e4f4d35d9300bd8e",
+  "base_tree": "06a920c1e94d0507acf531cad226aa6a1b703a07",
+  "files": {
+    ".github/diagnostics/native-retained-full-setup-driver.py": {
+      "before": {
+        "bytes": 22688,
+        "sha256": "d27270b687b5741a6e54c36f8b45762e37b00aacde6fbcaacd394544497fa100"
+      },
+      "candidate": {
+        "bytes": 22713,
+        "sha256": "680c7bc1481bbbe870b3160963ac0b91021655fde8ec18b04302ba85008114da"
+      }
+    },
+    ".github/workflows/native-minimum-diagnostic.yml": {
+      "before": {
+        "bytes": 12451,
+        "sha256": "422831975d8ac6574c497b9042fc80122afc2fa63f183a2c372dfc0dac9e25e8"
+      },
+      "candidate": {
+        "bytes": 12338,
+        "sha256": "063028e4c0d046d361e3615f620629c40d4931e49c17fe0154aa9ce31c1a475a"
+      }
+    },
+    "tests/test_retained_unsigned_carrier_wiring.py": {
+      "before": {
+        "bytes": 14368,
+        "sha256": "6d3a685fcf02f46d9f24986db13bad194052010a0bb7ff25b32393fc26382476"
+      },
+      "candidate": {
+        "bytes": 15716,
+        "sha256": "9cc445f193b712e6de7cce6a32564c3bf7e9619733ebbd5076b80d3c884f4cdc"
+      }
+    },
+    "docs/signing-owner-approval/full-setup-import-20261009/unsigned-carrier-wiring-20261011/README.md": {
+      "before": {
+        "bytes": 9516,
+        "sha256": "ad76300326cdd58be63f00112072021be430d06453e0b046d72ad263d974a525"
+      },
+      "candidate": {
+        "bytes": 10545,
+        "sha256": "36824047f76568a83008c471e870bb9c52f9d9435f896d48cd487e72f8f73ebe"
+      }
+    }
+  },
+  "unchanged_controller": "9a65e152d15a1b575269a7c0175d379fb222f743",
+  "real_receipt": {
+    "bytes": 1003,
+    "sha256": "19578cb4721f5b53d2169d44b6d138296926b1221fc2bf128b604a24580bab84",
+    "evidence_origin": "coordinator independent exact-byte/real-JSON audit; not a synthetic test result"
+  },
+  "execution_and_authority_flags_changed": false,
+  "delivery_mechanism_changed": false,
+  "historical_1c_patch_and_sourcehash_preserved": true,
+  "event_types_and_job_conditions_unchanged": true,
+  "delivery_step_still_only_checks_existing_files": true
+}

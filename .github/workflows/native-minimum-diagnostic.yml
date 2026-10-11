@@ -27,10 +27,6 @@ on:
         description: Unreserved included storage allowance, at least 2097152 bytes
         required: true
         type: string
-      original_receipt_sha256:
-        description: Independently verified SHA256 of the original 1003-byte readback ZIP; still pending
-        required: true
-        type: string
       confirm_zero_incremental_spend:
         description: Owner verified included allowance and no paid overage
         required: true
@@ -70,10 +66,10 @@ jobs:
       CF_INCLUDED_ARTIFACT_BYTES: ${{ inputs.included_artifact_bytes_remaining }}
       CF_ZERO_INCREMENTAL_SPEND: ${{ inputs.confirm_zero_incremental_spend }}
       CF_CONFIRM_RETAINED_CONSTRUCTION: ${{ inputs.confirm_retained_construction }}
-      CF_ORIGINAL_RECEIPT_SHA256: ${{ inputs.original_receipt_sha256 }}
+      CF_ORIGINAL_RECEIPT_SHA256: 19578cb4721f5b53d2169d44b6d138296926b1221fc2bf128b604a24580bab84
       CF_WORKFLOW_SHA: ${{ github.workflow_sha }}
       CF_WORKFLOW_TREE: ${{ inputs.reviewed_source_tree }}
-      CF_DIAGNOSTIC_SCRIPT_SHA256: d27270b687b5741a6e54c36f8b45762e37b00aacde6fbcaacd394544497fa100
+      CF_DIAGNOSTIC_SCRIPT_SHA256: 680c7bc1481bbbe870b3160963ac0b91021655fde8ec18b04302ba85008114da
     steps:
       - name: Require fresh owner allowance on hosted native Windows
         timeout-minutes: 1
@@ -160,11 +156,11 @@ jobs:
         timeout-minutes: 1
         run: |
           # No Library downloader/credentials are supplied by this prepared carrier.
-          # Supported consumer delivery and the independent receipt hash remain pending.
+          # Supported consumer delivery remains pending; the real receipt hash is fixed.
           @'
           import os, pathlib, re
           root = pathlib.Path(os.environ['RUNNER_TEMP']) / 'costflow-retained-originals'
-          assert re.fullmatch('[0-9a-f]{64}', os.environ['CF_ORIGINAL_RECEIPT_SHA256'])
+          assert os.environ['CF_ORIGINAL_RECEIPT_SHA256'] == '19578cb4721f5b53d2169d44b6d138296926b1221fc2bf128b604a24580bab84'
           for name, amount in (('costflow-unsigned-package-38016567437-attempt1.zip', 209733641),
                                ('costflow-unsigned-package-readback-38016567437-attempt1.zip', 1003)):
               path = root / name

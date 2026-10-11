@@ -110,7 +110,7 @@ def write_receipt(path, value, extra=False):
 
 
 @pytest.mark.parametrize("change", [None, "source", "run", "authority", "extra", "hash"])
-def test_original_peer_receipt_binding_and_rejections(driver, tmp_path, change):
+def test_original_peer_receipt_binding_and_rejections(driver, tmp_path, monkeypatch, change):
     value = copy.deepcopy(receipt_model(driver))
     if change == "source":
         value["source"]["commit"] = "0" * 40
@@ -120,6 +120,7 @@ def test_original_peer_receipt_binding_and_rejections(driver, tmp_path, change):
         value["readback"]["inner"]["signing_allowed"] = True
     path = tmp_path / driver.RECEIPT_NAME
     digest = write_receipt(path, value, extra=change == "extra")
+    monkeypatch.setattr(driver, "RECEIPT", {"bytes": 1003, "sha256": digest})  # Synthetic bytes only.
     if change == "hash":
         digest = "0" * 64
     if change is None:
@@ -179,6 +180,7 @@ def test_complete_offline_carrier_routes_and_preserves_unreaped_evidence(driver,
     outer.write_bytes(b"zip")
     peer = originals / driver.RECEIPT_NAME
     peer_digest = write_receipt(peer, receipt_model(driver))
+    monkeypatch.setattr(driver, "RECEIPT", {"bytes": 1003, "sha256": peer_digest})  # Synthetic bytes only.
     monkeypatch.setenv("CF_ORIGINAL_RECEIPT_SHA256", peer_digest)
     monkeypatch.setenv("RUNNER_TEMP", str(tmp_path))
     monkeypatch.setenv("CF_WORKFLOW_SHA", "a" * 40)
@@ -244,3 +246,21 @@ def test_complete_offline_carrier_routes_and_preserves_unreaped_evidence(driver,
     assert outer.read_bytes() == b"zip" and hashlib.sha256(peer.read_bytes()).hexdigest() == peer_digest
     assert (supply / driver.PROFILE).read_bytes() == profile_raw
     assert all(report[flag] is False for flag in driver.FLAGS)
+
+
+def test_real_receipt_digest_is_fixed_in_driver_and_closed_workflow(driver):
+    expected = "19578cb4721f5b53d2169d44b6d138296926b1221fc2bf128b604a24580bab84"
+    assert driver.RECEIPT == {"bytes": 1003, "sha256": expected}
+    workflow = yaml.safe_load((ROOT / ".github/workflows/native-minimum-diagnostic.yml").read_text())
+    job = workflow["jobs"]["native_inno_tool"]
+    assert job["env"]["CF_ORIGINAL_RECEIPT_SHA256"] == expected
+    events = workflow.get("on", workflow.get(True))
+    assert "original_receipt_sha256" not in events["workflow_dispatch"]["inputs"]
+    assert job["if"].startswith("false &&") and driver.DRIVER_ENABLED is False
+    assert job["env"]["CF_DIAGNOSTIC_SCRIPT_SHA256"] == hashlib.sha256((ROOT / ".github/diagnostics/native-retained-full-setup-driver.py").read_bytes()).hexdigest()
+
+
+def test_receipt_peer_hash_override_is_refused_before_file_access(driver, tmp_path):
+    with pytest.raises(driver.WiringError, match="RECEIPT_BINDING"):
+        driver.receipt(tmp_path / "absent-original-receipt.zip", "0" * 64, product)
+    assert not (tmp_path / "absent-original-receipt.zip").exists()

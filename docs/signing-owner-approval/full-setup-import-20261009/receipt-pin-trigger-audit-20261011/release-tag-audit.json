@@ -1,0 +1,1129 @@
+{
+  "schema": "costflow.release_tag_readonly_audit.v1",
+  "main": {
+    "commit": "d0b28eb3f588a16757019b27d3382e40cd2c5019",
+    "workflow_count": 5
+  },
+  "reviewed_preparation": {
+    "commit": "1c0caf952c29460788130b96e4f4d35d9300bd8e",
+    "workflow_count": 26
+  },
+  "all_source_events_and_job_conditions": [
+    {
+      "scope": "main",
+      "source_commit": "d0b28eb3f588a16757019b27d3382e40cd2c5019",
+      "path": ".github/workflows/ci.yml",
+      "bytes": 7724,
+      "sha256": "de16ed9d516ff863c1be60b0d30f860addd24c728428c0c917ab9763d503e2c2",
+      "blob": "3f8e7c45905ccf803ab5e5c12986f73fda34f850",
+      "events": {
+        "push": {
+          "branches": [
+            "main",
+            "master"
+          ]
+        },
+        "pull_request": null
+      },
+      "job_conditions": {
+        "windows-checks": null,
+        "postgres-linux": null,
+        "postgres-coverage": null
+      },
+      "release_match": false,
+      "tag_push_potential_match": false,
+      "create_match": false,
+      "delete_match": false
+    },
+    {
+      "scope": "main",
+      "source_commit": "d0b28eb3f588a16757019b27d3382e40cd2c5019",
+      "path": ".github/workflows/cloud-unsigned-generic.yml",
+      "bytes": 7314,
+      "sha256": "7a0254051916adc01458fb686dae3ca7f6d02df235e9cd5d69ef9d372c956a16",
+      "blob": "a6a3189755dc4c258fb30a535c7ebef84ec67e80",
+      "events": {
+        "workflow_dispatch": {
+          "inputs": {
+            "source_commit": {
+              "description": "Full current product commit SHA; data only",
+              "required": true,
+              "type": "string"
+            },
+            "authorization_batch": {
+              "description": "Separately approved resource batch fingerprint",
+              "required": true,
+              "type": "string"
+            }
+          }
+        }
+      },
+      "job_conditions": {
+        "unsigned_product": "github.repository == 'justintanghx/CostFlow' && github.event_name == 'workflow_dispatch' && github.actor == 'justintanghx' && github.triggering_actor == 'justintanghx' && github.run_attempt == 1 && github.ref == 'refs/tags/costflow-unsigned-generic-v1' && github.workflow_sha == github.sha"
+      },
+      "release_match": false,
+      "tag_push_potential_match": false,
+      "create_match": false,
+      "delete_match": false
+    },
+    {
+      "scope": "main",
+      "source_commit": "d0b28eb3f588a16757019b27d3382e40cd2c5019",
+      "path": ".github/workflows/native-minimum-diagnostic.yml",
+      "bytes": 10260,
+      "sha256": "0d5ac9fe710d76972336e7c9d9c1d3062408610d31b9b2591765af337dbf80e4",
+      "blob": "81ed601b732538ea721be92e49cae39a84f8d5be",
+      "events": {
+        "workflow_dispatch": {}
+      },
+      "job_conditions": {
+        "native_minimum": "github.repository == 'justintanghx/CostFlow' && github.event_name == 'workflow_dispatch' && github.actor == 'justintanghx' && github.triggering_actor == 'justintanghx' && github.run_attempt == 1 && github.ref == 'refs/heads/main' && github.workflow_sha == github.sha"
+      },
+      "release_match": false,
+      "tag_push_potential_match": false,
+      "create_match": false,
+      "delete_match": false
+    },
+    {
+      "scope": "main",
+      "source_commit": "d0b28eb3f588a16757019b27d3382e40cd2c5019",
+      "path": ".github/workflows/native-windows-capability.yml",
+      "bytes": 8767,
+      "sha256": "bd35c434a07041000ae94dbf17e08d0daffdff4512633633f2d89a5d2a82aec5",
+      "blob": "575bbc5a1f95426ff6849cfe7da27d79d1a1a6b6",
+      "events": {
+        "workflow_dispatch": {
+          "inputs": {
+            "source_commit": {
+              "description": "Separately approved immutable preparation commit",
+              "required": true,
+              "type": "string"
+            },
+            "source_tree": {
+              "description": "Exact tree of that preparation commit",
+              "required": true,
+              "type": "string"
+            },
+            "confirmation": {
+              "description": "Separate run approval; RUN ONE OWNED TASKDIALOG COMPATIBILITY CHECK",
+              "required": true,
+              "type": "string",
+              "default": ""
+            }
+          }
+        }
+      },
+      "job_conditions": {
+        "capability": "github.repository == 'justintanghx/CostFlow' && github.event_name == 'workflow_dispatch' && github.actor == 'justintanghx' && github.triggering_actor == 'justintanghx' && github.run_attempt == 1 && github.workflow_sha == github.sha && github.ref == 'refs/heads/cloud/windows-owned-product-acceptance-20261007' && inputs.source_commit == github.sha && inputs.confirmation == 'RUN ONE OWNED TASKDIALOG COMPATIBILITY CHECK'"
+      },
+      "release_match": false,
+      "tag_push_potential_match": false,
+      "create_match": false,
+      "delete_match": false
+    },
+    {
+      "scope": "main",
+      "source_commit": "d0b28eb3f588a16757019b27d3382e40cd2c5019",
+      "path": ".github/workflows/ten-service-cloud-rehearsal.yml",
+      "bytes": 9415,
+      "sha256": "45bdec38c7d4f72cbcacda54db59712b57c1909b89e09fdb3a7689d5b4845a71",
+      "blob": "8ff142caa8301309c0737c03245ba63f3f414db7",
+      "events": {
+        "workflow_dispatch": {
+          "inputs": {
+            "construction_sha": {
+              "description": "Reviewed immutable cloud construction commit (40 hex)",
+              "required": true,
+              "type": "string"
+            },
+            "source_sha": {
+              "description": "Reviewed source with executor and complete CPU hierarchy gate (40 hex)",
+              "required": true,
+              "type": "string"
+            },
+            "source_tree": {
+              "description": "Exact source tree (40 hex)",
+              "required": true,
+              "type": "string"
+            },
+            "zero_spend_evidence_sha256": {
+              "description": "Hash of fresh private zero-cost minutes/storage review",
+              "required": true,
+              "type": "string"
+            },
+            "budget_reviewed_at": {
+              "description": "UTC review timestamp, at most one hour old",
+              "required": true,
+              "type": "string"
+            },
+            "included_minutes_remaining": {
+              "description": "Already included standard Linux minutes, at least 25",
+              "required": true,
+              "type": "string"
+            },
+            "included_artifact_bytes_remaining": {
+              "description": "Already included storage allowance, at least 2097152 bytes",
+              "required": true,
+              "type": "string"
+            },
+            "confirm_zero_incremental_spend": {
+              "description": "Verified included allowance and no paid overage permitted",
+              "required": true,
+              "default": false,
+              "type": "boolean"
+            }
+          }
+        }
+      },
+      "job_conditions": {
+        "postgres-linux": "github.repository == 'justintanghx/CostFlow' && github.event_name == 'workflow_dispatch' && github.run_attempt == 1"
+      },
+      "release_match": false,
+      "tag_push_potential_match": false,
+      "create_match": false,
+      "delete_match": false
+    },
+    {
+      "scope": "prep",
+      "source_commit": "1c0caf952c29460788130b96e4f4d35d9300bd8e",
+      "path": ".github/workflows/ci.yml",
+      "bytes": 46225,
+      "sha256": "b1a8ce43ebf6f1b482089e58fa2fbf39aefea49a66b33b9092a4af217e38bbf0",
+      "blob": "3394007fb7519c34989fccb8c99893cc7171acd6",
+      "events": {
+        "push": {
+          "branches": [
+            "main",
+            "master"
+          ]
+        },
+        "pull_request": null
+      },
+      "job_conditions": {
+        "postgres-linux": "${{ success() }}",
+        "windows-checks": "${{ success() }}",
+        "postgres-publication": "${{ success() }}",
+        "windows-b": "${{ success() }}",
+        "windows-c": "${{ success() }}",
+        "postgres-coverage": "${{ success() }}"
+      },
+      "release_match": false,
+      "tag_push_potential_match": false,
+      "create_match": false,
+      "delete_match": false
+    },
+    {
+      "scope": "prep",
+      "source_commit": "1c0caf952c29460788130b96e4f4d35d9300bd8e",
+      "path": ".github/workflows/cloud-derived-package-owner.disabled.yml",
+      "bytes": 2030,
+      "sha256": "6f05758069eaad6caecd156a1a6c9ba3d356ebb07c4e2d9239993cd7da429507",
+      "blob": "f20cb58d0ce3ef5fa3775abb882f03ba11ef2920",
+      "events": {
+        "workflow_dispatch": {
+          "inputs": {
+            "root_run_id": {
+              "required": true,
+              "type": "string"
+            },
+            "root_artifact_id": {
+              "required": true,
+              "type": "string"
+            },
+            "root_artifact_sha256": {
+              "required": true,
+              "type": "string"
+            },
+            "profile_sha256": {
+              "required": true,
+              "type": "string"
+            }
+          }
+        }
+      },
+      "job_conditions": {
+        "derived_package": "${{ false }}"
+      },
+      "release_match": false,
+      "tag_push_potential_match": false,
+      "create_match": false,
+      "delete_match": false
+    },
+    {
+      "scope": "prep",
+      "source_commit": "1c0caf952c29460788130b96e4f4d35d9300bd8e",
+      "path": ".github/workflows/cloud-foundation-first-run.yml",
+      "bytes": 32330,
+      "sha256": "ca59789beca0cbb1deaffb64db8d19816ef7b8e9328887bd644fa9a47425c8f7",
+      "blob": "9d217d0563b722b744b7956519703097679ff258",
+      "events": {
+        "push": {
+          "branches": [
+            "cloud/costflow-foundation-20261001"
+          ],
+          "paths": [
+            ".github/workflows/cloud-foundation-first-run.yml"
+          ]
+        }
+      },
+      "job_conditions": {
+        "windows": "github.event_name == 'push' && github.ref == 'refs/heads/cloud/costflow-foundation-20261001' && github.event.before == 'a29007206167376c4892fda2be3e801ce8b6a1d6' && github.run_attempt == 1",
+        "accounting": "always() && !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/cloud/costflow-foundation-20261001' && github.event.before == 'a29007206167376c4892fda2be3e801ce8b6a1d6' && github.run_attempt == 1"
+      },
+      "release_match": false,
+      "tag_push_potential_match": false,
+      "create_match": false,
+      "delete_match": false
+    },
+    {
+      "scope": "prep",
+      "source_commit": "1c0caf952c29460788130b96e4f4d35d9300bd8e",
+      "path": ".github/workflows/cloud-foundation.yml",
+      "bytes": 17121,
+      "sha256": "75b88a21f60d03b6ee3dd1411d130147dd508b56ae6362f18aa9bd8eba8c16d8",
+      "blob": "9f26f1307980cb2d531164d754633331f33cb398",
+      "events": {
+        "push": {
+          "branches": [
+            "cloud/windows-unsigned-activation-20261002"
+          ],
+          "paths": [
+            ".github/workflows/cloud-foundation.yml"
+          ]
+        },
+        "workflow_dispatch": {
+          "inputs": {
+            "validation_mode": {
+              "description": "Foundation checks or Windows-only unsigned packaging",
+              "type": "choice",
+              "options": [
+                "foundation",
+                "windows-unsigned"
+              ],
+              "default": "foundation"
+            },
+            "source_sha": {
+              "description": "Approved full immutable source commit (required for windows-unsigned)",
+              "type": "string",
+              "default": ""
+            },
+            "source_tree": {
+              "description": "Approved full immutable source tree (required for windows-unsigned)",
+              "type": "string",
+              "default": ""
+            },
+            "workload_rows": {
+              "description": "Synthetic source rows (separate performance experiment)",
+              "type": "choice",
+              "options": [
+                "skip",
+                "1000",
+                "10000",
+                "30000"
+              ],
+              "default": "skip"
+            },
+            "windows_build": {
+              "description": "Build unsigned Windows test executable; never release",
+              "type": "boolean",
+              "default": false
+            }
+          }
+        }
+      },
+      "job_conditions": {
+        "linux": "github.event_name == 'workflow_dispatch' && inputs.validation_mode != 'windows-unsigned'",
+        "windows": "github.repository == 'justintanghx/CostFlow' && ((github.event_name == 'workflow_dispatch' &&\n  (inputs.validation_mode != 'windows-unsigned' || github.run_attempt == 1)) ||\n (github.event_name == 'push' &&\n  github.ref == 'refs/heads/cloud/windows-unsigned-activation-20261002' &&\n  github.event.created == true && github.event.deleted == false &&\n  github.event.before == '0000000000000000000000000000000000000000' &&\n  github.run_attempt == 1))"
+      },
+      "release_match": false,
+      "tag_push_potential_match": false,
+      "create_match": false,
+      "delete_match": false
+    },
+    {
+      "scope": "prep",
+      "source_commit": "1c0caf952c29460788130b96e4f4d35d9300bd8e",
+      "path": ".github/workflows/cloud-perf-foundation-smoke.yml",
+      "bytes": 9506,
+      "sha256": "1753168e9b2ecfef67943e1b8362eb757222f1e97746457ea4f618f66188e965",
+      "blob": "c0d0e67340a26ac0d01e98e85f8357eb74b21f77",
+      "events": {
+        "push": {
+          "branches": [
+            "cloud/costflow-foundation-20261001"
+          ],
+          "paths": [
+            ".github/workflows/cloud-perf-foundation-smoke.yml"
+          ]
+        }
+      },
+      "job_conditions": {
+        "linux-container-smoke": "github.event_name == 'push' && github.ref == 'refs/heads/cloud/costflow-foundation-20261001' && github.event.before == 'ee388fec0702eb21442f8e5fec6369fa6aea090c' && github.run_attempt == 1"
+      },
+      "release_match": false,
+      "tag_push_potential_match": false,
+      "create_match": false,
+      "delete_match": false
+    },
+    {
+      "scope": "prep",
+      "source_commit": "1c0caf952c29460788130b96e4f4d35d9300bd8e",
+      "path": ".github/workflows/cloud-signing-native-rehearsal.yml",
+      "bytes": 6893,
+      "sha256": "e015b589a990ba3385f41e869ceb862762da1e73c1dfdc51c1f90a58780a7150",
+      "blob": "1d4de6140150a09d26676dc34e81b7447e259ef1",
+      "events": {
+        "push": {
+          "branches": [
+            "cloud/signing-native-ownership-activation-v4"
+          ]
+        }
+      },
+      "job_conditions": {
+        "native_ownership_rehearsal": "false && github.repository == 'justintanghx/CostFlow' && github.event_name == 'push' && github.event.created == true && github.event.deleted == false && github.event.forced == false && github.event.before == '0000000000000000000000000000000000000000' && github.actor == 'justintanghx' && github.triggering_actor == 'justintanghx' && github.run_attempt == 1 && github.ref == 'refs/heads/cloud/signing-native-ownership-activation-v4' && github.workflow_sha == github.sha && github.event.after == github.sha"
+      },
+      "release_match": false,
+      "tag_push_potential_match": false,
+      "create_match": false,
+      "delete_match": false
+    },
+    {
+      "scope": "prep",
+      "source_commit": "1c0caf952c29460788130b96e4f4d35d9300bd8e",
+      "path": ".github/workflows/cloud-signing-prepared.yml",
+      "bytes": 10047,
+      "sha256": "a05bf358c1754850b864eea21db3b0b484f6915789f06ce7b63d31c04db960ba",
+      "blob": "c8088597fe478b391ff63802bc67843222a74faf",
+      "events": {
+        "workflow_dispatch": {
+          "inputs": {
+            "approved_workflow_sha": {
+              "description": "Owner-approved full activation workflow commit; no moving-ref approval",
+              "type": "string",
+              "required": true
+            }
+          }
+        }
+      },
+      "job_conditions": {
+        "sign": "false && github.repository == 'justintanghx/CostFlow-Signing' && github.event_name == 'workflow_dispatch' && github.actor == 'justintanghx' && github.triggering_actor == 'justintanghx' && github.run_attempt == 1 && github.ref == 'refs/heads/cloud/signing-owner-activation' && github.workflow_sha == inputs.approved_workflow_sha"
+      },
+      "release_match": false,
+      "tag_push_potential_match": false,
+      "create_match": false,
+      "delete_match": false
+    },
+    {
+      "scope": "prep",
+      "source_commit": "1c0caf952c29460788130b96e4f4d35d9300bd8e",
+      "path": ".github/workflows/cloud-signing-root-rehearsal.yml",
+      "bytes": 4657,
+      "sha256": "2f6cb4112debcf7e6300e94519b6a66e375bd1a68cfbb067c565c86c17963542",
+      "blob": "7d060ecfcc4e319239c89013ec01098da06aa54c",
+      "events": {
+        "push": {
+          "branches": [
+            "cloud/signing-root-rehearsal-activation-v7"
+          ]
+        }
+      },
+      "job_conditions": {
+        "root_rehearsal": "false && github.repository == 'justintanghx/CostFlow' && github.event_name == 'push' && github.event.created == true && github.event.deleted == false && github.event.forced == false && github.event.before == '0000000000000000000000000000000000000000' && github.actor == 'justintanghx' && github.triggering_actor == 'justintanghx' && github.run_attempt == 1 && github.ref == 'refs/heads/cloud/signing-root-rehearsal-activation-v7' && github.workflow_sha == github.sha && github.event.after == github.sha"
+      },
+      "release_match": false,
+      "tag_push_potential_match": false,
+      "create_match": false,
+      "delete_match": false
+    },
+    {
+      "scope": "prep",
+      "source_commit": "1c0caf952c29460788130b96e4f4d35d9300bd8e",
+      "path": ".github/workflows/cloud-unsigned-generic.yml",
+      "bytes": 7314,
+      "sha256": "7a0254051916adc01458fb686dae3ca7f6d02df235e9cd5d69ef9d372c956a16",
+      "blob": "a6a3189755dc4c258fb30a535c7ebef84ec67e80",
+      "events": {
+        "workflow_dispatch": {
+          "inputs": {
+            "source_commit": {
+              "description": "Full current product commit SHA; data only",
+              "required": true,
+              "type": "string"
+            },
+            "authorization_batch": {
+              "description": "Separately approved resource batch fingerprint",
+              "required": true,
+              "type": "string"
+            }
+          }
+        }
+      },
+      "job_conditions": {
+        "unsigned_product": "github.repository == 'justintanghx/CostFlow' && github.event_name == 'workflow_dispatch' && github.actor == 'justintanghx' && github.triggering_actor == 'justintanghx' && github.run_attempt == 1 && github.ref == 'refs/tags/costflow-unsigned-generic-v1' && github.workflow_sha == github.sha"
+      },
+      "release_match": false,
+      "tag_push_potential_match": false,
+      "create_match": false,
+      "delete_match": false
+    },
+    {
+      "scope": "prep",
+      "source_commit": "1c0caf952c29460788130b96e4f4d35d9300bd8e",
+      "path": ".github/workflows/cloud-unsigned-product.yml",
+      "bytes": 5285,
+      "sha256": "3a80451e91f32a092028765190671d43a540319bf72ef74b5696ba7f8179d4e4",
+      "blob": "ca8959ffbd9ea6e7f2cbc0f717045f9198a67c09",
+      "events": {
+        "push": {
+          "branches": [
+            "cloud/unsigned-product-activation-v5"
+          ]
+        }
+      },
+      "job_conditions": {
+        "unsigned_product": "false && github.repository == 'justintanghx/CostFlow' && github.event_name == 'push' && github.event.created == true && github.event.deleted == false && github.event.forced == false && github.event.before == '0000000000000000000000000000000000000000' && github.actor == 'justintanghx' && github.triggering_actor == 'justintanghx' && github.run_attempt == 1 && github.ref == 'refs/heads/cloud/unsigned-product-activation-v5' && github.workflow_sha == github.sha && github.event.after == github.sha"
+      },
+      "release_match": false,
+      "tag_push_potential_match": false,
+      "create_match": false,
+      "delete_match": false
+    },
+    {
+      "scope": "prep",
+      "source_commit": "1c0caf952c29460788130b96e4f4d35d9300bd8e",
+      "path": ".github/workflows/cloud-velopack-fixture.yml",
+      "bytes": 4576,
+      "sha256": "716bb1499d33f17c1c8663096085f8be446df687a1f95893a4af7de89c7f1dd5",
+      "blob": "beb1672e669e6f11e1b927bcc2aa798ef287ddcb",
+      "events": {
+        "push": {
+          "branches": [
+            "cloud/velopack-fixture-activation-v3"
+          ]
+        }
+      },
+      "job_conditions": {
+        "velopack_fixture": "false && github.repository == 'justintanghx/CostFlow' && github.event_name == 'push' && github.event.created == true && github.event.deleted == false && github.event.forced == false && github.event.before == '0000000000000000000000000000000000000000' && github.actor == 'justintanghx' && github.triggering_actor == 'justintanghx' && github.run_attempt == 1 && github.ref == 'refs/heads/cloud/velopack-fixture-activation-v3' && github.workflow_sha == github.sha && github.event.after == github.sha"
+      },
+      "release_match": false,
+      "tag_push_potential_match": false,
+      "create_match": false,
+      "delete_match": false
+    },
+    {
+      "scope": "prep",
+      "source_commit": "1c0caf952c29460788130b96e4f4d35d9300bd8e",
+      "path": ".github/workflows/cloud-windows-acceptance.yml",
+      "bytes": 5708,
+      "sha256": "ceb0cb05ba4f7be9c6847e55acb84d3c291a250fb61250e987760719f0e031e6",
+      "blob": "2f11d7995d06fc0cb025c9f9c3a30751b6e3f287",
+      "events": {
+        "push": {
+          "branches": [
+            "cloud/windows-unified-activation-20261002"
+          ],
+          "paths": [
+            ".github/workflows/cloud-windows-acceptance.yml"
+          ]
+        }
+      },
+      "job_conditions": {
+        "windows": "false && github.repository == 'justintanghx/CostFlow' && github.event_name == 'push' && github.event.created == true && github.event.deleted == false && github.event.before == '0000000000000000000000000000000000000000' && github.ref == 'refs/heads/cloud/windows-unified-activation-20261002' && github.run_attempt == 1"
+      },
+      "release_match": false,
+      "tag_push_potential_match": false,
+      "create_match": false,
+      "delete_match": false
+    },
+    {
+      "scope": "prep",
+      "source_commit": "1c0caf952c29460788130b96e4f4d35d9300bd8e",
+      "path": ".github/workflows/cloud-windows-baseline-inventory.yml",
+      "bytes": 2251,
+      "sha256": "fecb75985c161cae36cc45625e4570cd5b773b436399d093cfbdb1e1496abeb5",
+      "blob": "a02f12fddfec62b49ac0227748fb5df1422c2795",
+      "events": {
+        "push": {
+          "branches": [
+            "cloud/windows-baseline-inventory-activation-20261003"
+          ]
+        }
+      },
+      "job_conditions": {
+        "inventory": "false && github.repository == 'justintanghx/CostFlow' && github.event_name == 'push' && github.event.created == true && github.event.deleted == false && github.event.before == '0000000000000000000000000000000000000000' && github.ref == 'refs/heads/cloud/windows-baseline-inventory-activation-20261003' && github.run_attempt == 1"
+      },
+      "release_match": false,
+      "tag_push_potential_match": false,
+      "create_match": false,
+      "delete_match": false
+    },
+    {
+      "scope": "prep",
+      "source_commit": "1c0caf952c29460788130b96e4f4d35d9300bd8e",
+      "path": ".github/workflows/cloud-windows-historical-diagnostic.yml",
+      "bytes": 5433,
+      "sha256": "7a9850761452b66962c3d1dc411e199774a2c5ee58c5db765f1ffc0076a75597",
+      "blob": "8db338ebd69e4a93b0973c1a4a4f0db39f16629a",
+      "events": {
+        "push": {
+          "branches": [
+            "cloud/windows-coherent-guard-activation-20261003"
+          ]
+        }
+      },
+      "job_conditions": {
+        "historical": "false && github.repository == 'justintanghx/CostFlow' && github.event_name == 'push' && github.event.created == true && github.event.deleted == false && github.event.before == '0000000000000000000000000000000000000000' && github.ref == 'refs/heads/cloud/windows-coherent-guard-activation-20261003' && github.run_attempt == 1"
+      },
+      "release_match": false,
+      "tag_push_potential_match": false,
+      "create_match": false,
+      "delete_match": false
+    },
+    {
+      "scope": "prep",
+      "source_commit": "1c0caf952c29460788130b96e4f4d35d9300bd8e",
+      "path": ".github/workflows/cloud-windows-native-upgrade.yml",
+      "bytes": 9658,
+      "sha256": "888beb910fe12bb5bb5aa9a9447da60756bf820afb15029f21e884f455eb9141",
+      "blob": "e88ba96af4d57ce8b3aec05c913e76f7187f608c",
+      "events": {
+        "push": {
+          "branches": [
+            "cloud/windows-native-upgrade-activation-20261004"
+          ]
+        }
+      },
+      "job_conditions": {
+        "historical": "false && github.repository == 'justintanghx/CostFlow' && github.event_name == 'push' && github.event.created == true && github.event.deleted == false && github.event.forced == false && github.event.before == '0000000000000000000000000000000000000000' && github.ref == 'refs/heads/cloud/windows-native-upgrade-activation-20261004' && github.actor == 'justintanghx' && github.triggering_actor == 'justintanghx' && github.run_attempt == 1 && github.workflow_sha == github.sha && github.event.after == github.sha"
+      },
+      "release_match": false,
+      "tag_push_potential_match": false,
+      "create_match": false,
+      "delete_match": false
+    },
+    {
+      "scope": "prep",
+      "source_commit": "1c0caf952c29460788130b96e4f4d35d9300bd8e",
+      "path": ".github/workflows/cloud-windows-observer-launch-selfcheck.yml",
+      "bytes": 3959,
+      "sha256": "a1952cb9e3275a382fe6dd1c83346fe63379f52cf95a3489c25270e9a2ba3490",
+      "blob": "b5ff92696b42678b743ec8c30e0d929dc9457384",
+      "events": {
+        "push": {
+          "branches": [
+            "cloud/windows-census-native-details-activation-20261003"
+          ]
+        }
+      },
+      "job_conditions": {
+        "observer": "false && github.repository == 'justintanghx/CostFlow' && github.event_name == 'push' && github.event.created == true && github.event.deleted == false && github.event.before == '0000000000000000000000000000000000000000' && github.ref == 'refs/heads/cloud/windows-census-native-details-activation-20261003' && github.run_attempt == 1"
+      },
+      "release_match": false,
+      "tag_push_potential_match": false,
+      "create_match": false,
+      "delete_match": false
+    },
+    {
+      "scope": "prep",
+      "source_commit": "1c0caf952c29460788130b96e4f4d35d9300bd8e",
+      "path": ".github/workflows/cloud-windows-targeted-diagnostic.yml",
+      "bytes": 2869,
+      "sha256": "3862e809bd0fdcbb3fb359e6908a4a6581f430c9cfce3543e94d465d38efcb77",
+      "blob": "6e89e0b97ec1e631b180e8935e45b1f3139ac4d8",
+      "events": {
+        "push": {
+          "branches": [
+            "cloud/windows-targeted-guard-activation-20261003"
+          ]
+        }
+      },
+      "job_conditions": {
+        "targeted": "false && github.repository == 'justintanghx/CostFlow' && github.event_name == 'push' && github.event.created == true && github.event.deleted == false && github.event.before == '0000000000000000000000000000000000000000' && github.ref == 'refs/heads/cloud/windows-targeted-guard-activation-20261003' && github.run_attempt == 1"
+      },
+      "release_match": false,
+      "tag_push_potential_match": false,
+      "create_match": false,
+      "delete_match": false
+    },
+    {
+      "scope": "prep",
+      "source_commit": "1c0caf952c29460788130b96e4f4d35d9300bd8e",
+      "path": ".github/workflows/native-linux-helper-controls.yml",
+      "bytes": 10155,
+      "sha256": "319ddab466ab9a2c01bf87ec1b43658128868b231de89a05bc111462b2558470",
+      "blob": "cadbda6606d957fafbf397e26fe0f348e6028437",
+      "events": {
+        "workflow_dispatch": {
+          "inputs": {
+            "source_commit": {
+              "description": "Independently reviewed full immutable implementation SHA",
+              "required": true,
+              "type": "string"
+            },
+            "source_tree": {
+              "description": "Exact immutable implementation tree",
+              "required": true,
+              "type": "string"
+            },
+            "approved_entry_sha": {
+              "description": "Reviewed full workflow commit on the selected preparation branch",
+              "required": true,
+              "type": "string"
+            },
+            "zero_spend_evidence_sha256": {
+              "description": "Fresh private GitHubFree zero-dollar Stop-Usage review hash",
+              "required": true,
+              "type": "string"
+            },
+            "budget_reviewed_at": {
+              "description": "UTC review timestamp no more than one hour old",
+              "required": true,
+              "type": "string"
+            },
+            "included_minutes_remaining": {
+              "description": "Existing standard Linux allowance at least10minutes",
+              "required": true,
+              "type": "string"
+            },
+            "included_artifact_bytes_remaining": {
+              "description": "Existing allowance at least1048576bytes for one day",
+              "required": true,
+              "type": "string"
+            },
+            "confirm_zero_incremental_spend": {
+              "description": "Owner verified included allowance and zero-dollar Stop-Usage",
+              "required": true,
+              "default": false,
+              "type": "boolean"
+            }
+          }
+        }
+      },
+      "job_conditions": {
+        "linux_controls": "github.repository == 'justintanghx/CostFlow' && github.event_name == 'workflow_dispatch' && github.run_attempt == 1 && github.actor == 'justintanghx' && github.triggering_actor == 'justintanghx' && startsWith(github.ref, 'refs/heads/prep/') && github.workflow_sha == github.sha && github.workflow_sha == inputs.approved_entry_sha && inputs.confirm_zero_incremental_spend == true"
+      },
+      "release_match": false,
+      "tag_push_potential_match": false,
+      "create_match": false,
+      "delete_match": false
+    },
+    {
+      "scope": "prep",
+      "source_commit": "1c0caf952c29460788130b96e4f4d35d9300bd8e",
+      "path": ".github/workflows/native-minimum-diagnostic.yml",
+      "bytes": 12451,
+      "sha256": "422831975d8ac6574c497b9042fc80122afc2fa63f183a2c372dfc0dac9e25e8",
+      "blob": "a49c31b8aef62b17606f6794706398393fee51fb",
+      "events": {
+        "workflow_dispatch": {
+          "inputs": {
+            "reviewed_source_sha": {
+              "description": "Exact separately reviewed candidate commit, equal to workflow SHA",
+              "required": true,
+              "type": "string"
+            },
+            "reviewed_source_tree": {
+              "description": "Exact separately reviewed candidate tree",
+              "required": true,
+              "type": "string"
+            },
+            "zero_spend_evidence_sha256": {
+              "description": "SHA256 of fresh owner included minutes and storage review",
+              "required": true,
+              "type": "string"
+            },
+            "budget_reviewed_at": {
+              "description": "UTC review timestamp at most one hour old",
+              "required": true,
+              "type": "string"
+            },
+            "included_standard_minutes_remaining": {
+              "description": "Unreserved included allowance, at least 20 standard units",
+              "required": true,
+              "type": "string"
+            },
+            "included_artifact_bytes_remaining": {
+              "description": "Unreserved included storage allowance, at least 2097152 bytes",
+              "required": true,
+              "type": "string"
+            },
+            "original_receipt_sha256": {
+              "description": "Independently verified SHA256 of the original 1003-byte readback ZIP; still pending",
+              "required": true,
+              "type": "string"
+            },
+            "confirm_zero_incremental_spend": {
+              "description": "Owner verified included allowance and no paid overage",
+              "required": true,
+              "default": false,
+              "type": "boolean"
+            },
+            "confirm_retained_construction": {
+              "description": "Explicit approval for this unsigned construction diagnostic only",
+              "required": true,
+              "default": false,
+              "type": "boolean"
+            }
+          }
+        }
+      },
+      "job_conditions": {
+        "native_inno_tool": "false && github.repository == 'justintanghx/CostFlow' && github.event_name == 'workflow_dispatch' && github.actor == 'justintanghx' && github.triggering_actor == 'justintanghx' && github.run_attempt == 1 && github.ref == 'refs/heads/prep/full-setup-retained-inputs-20261011' && github.workflow_sha == github.sha && inputs.confirm_retained_construction == true && inputs.reviewed_source_sha == github.sha"
+      },
+      "release_match": false,
+      "tag_push_potential_match": false,
+      "create_match": false,
+      "delete_match": false
+    },
+    {
+      "scope": "prep",
+      "source_commit": "1c0caf952c29460788130b96e4f4d35d9300bd8e",
+      "path": ".github/workflows/native-source-auth.yml",
+      "bytes": 7265,
+      "sha256": "b0052d478ea7fcdea4a4310deb8ef99114ff436887ecf3d95a62d984fcce9062",
+      "blob": "04958af0d41cfd579f91c6ee2d93c26d4becdbcb",
+      "events": {
+        "push": {
+          "branches": [
+            "cloud/native-source-auth-qualify-20261002"
+          ],
+          "paths": [
+            ".github/workflows/native-source-auth.yml"
+          ]
+        }
+      },
+      "job_conditions": {
+        "linux": "false && github.repository == 'justintanghx/CostFlow' && github.event_name == 'push' && github.event.created == true && github.event.deleted == false && github.event.before == '0000000000000000000000000000000000000000' && github.ref == 'refs/heads/cloud/native-source-auth-qualify-20261002' && github.run_attempt == 1"
+      },
+      "release_match": false,
+      "tag_push_potential_match": false,
+      "create_match": false,
+      "delete_match": false
+    },
+    {
+      "scope": "prep",
+      "source_commit": "1c0caf952c29460788130b96e4f4d35d9300bd8e",
+      "path": ".github/workflows/native-windows-capability.yml",
+      "bytes": 8767,
+      "sha256": "bd35c434a07041000ae94dbf17e08d0daffdff4512633633f2d89a5d2a82aec5",
+      "blob": "575bbc5a1f95426ff6849cfe7da27d79d1a1a6b6",
+      "events": {
+        "workflow_dispatch": {
+          "inputs": {
+            "source_commit": {
+              "description": "Separately approved immutable preparation commit",
+              "required": true,
+              "type": "string"
+            },
+            "source_tree": {
+              "description": "Exact tree of that preparation commit",
+              "required": true,
+              "type": "string"
+            },
+            "confirmation": {
+              "description": "Separate run approval; RUN ONE OWNED TASKDIALOG COMPATIBILITY CHECK",
+              "required": true,
+              "type": "string",
+              "default": ""
+            }
+          }
+        }
+      },
+      "job_conditions": {
+        "capability": "github.repository == 'justintanghx/CostFlow' && github.event_name == 'workflow_dispatch' && github.actor == 'justintanghx' && github.triggering_actor == 'justintanghx' && github.run_attempt == 1 && github.workflow_sha == github.sha && github.ref == 'refs/heads/cloud/windows-owned-product-acceptance-20261007' && inputs.source_commit == github.sha && inputs.confirmation == 'RUN ONE OWNED TASKDIALOG COMPATIBILITY CHECK'"
+      },
+      "release_match": false,
+      "tag_push_potential_match": false,
+      "create_match": false,
+      "delete_match": false
+    },
+    {
+      "scope": "prep",
+      "source_commit": "1c0caf952c29460788130b96e4f4d35d9300bd8e",
+      "path": ".github/workflows/private-postgres-source.yml",
+      "bytes": 4186,
+      "sha256": "f89fb3c72359078baff2c55861d35d1604a927b804a5365372e87a7d5be1a676",
+      "blob": "abc0a89fe4292a2c37fbdef58d3a9426e31ea9cb",
+      "events": {
+        "push": {
+          "branches": [
+            "cloud/private-postgres-qualify-20261002"
+          ],
+          "paths": [
+            ".github/workflows/private-postgres-source.yml"
+          ]
+        }
+      },
+      "job_conditions": {
+        "reconstruct": "false && github.repository == 'justintanghx/CostFlow' && github.event_name == 'push' && github.event.created == true && github.event.deleted == false && github.event.before == '0000000000000000000000000000000000000000' && github.ref == 'refs/heads/cloud/private-postgres-qualify-20261002' && github.run_attempt == 1"
+      },
+      "release_match": false,
+      "tag_push_potential_match": false,
+      "create_match": false,
+      "delete_match": false
+    },
+    {
+      "scope": "prep",
+      "source_commit": "1c0caf952c29460788130b96e4f4d35d9300bd8e",
+      "path": ".github/workflows/same-host-components-synthetic.yml",
+      "bytes": 3817,
+      "sha256": "f2b7c3038b3e85d6d2c6a841ba26942f8b69c6e187f2a7a25802bac4c5d552df",
+      "blob": "551366facf60f06d44c7a3fccd3fa03fa03a2cd4",
+      "events": {
+        "push": {
+          "branches": [
+            "cloud/same-host-components-delivery-20261004"
+          ],
+          "paths": [
+            ".github/workflows/same-host-components-synthetic.yml"
+          ]
+        }
+      },
+      "job_conditions": {
+        "linux": "false && github.repository == 'justintanghx/CostFlow' && github.event_name == 'push' && github.event.created == true && github.event.deleted == false && github.event.before == '0000000000000000000000000000000000000000' && github.ref == 'refs/heads/cloud/same-host-components-delivery-20261004' && github.run_attempt == 1"
+      },
+      "release_match": false,
+      "tag_push_potential_match": false,
+      "create_match": false,
+      "delete_match": false
+    },
+    {
+      "scope": "prep",
+      "source_commit": "1c0caf952c29460788130b96e4f4d35d9300bd8e",
+      "path": ".github/workflows/same-host-recovery-synthetic.yml",
+      "bytes": 2774,
+      "sha256": "3cfcfe842baaa0404c3ea949b4d87979c302a911711b25d27838a42bb301851a",
+      "blob": "559a4392ec3482e7ed0fded2a4a684b3f9326611",
+      "events": {
+        "push": {
+          "branches": [
+            "cloud/same-host-recovery-path-qualify-20261003"
+          ],
+          "paths": [
+            ".github/workflows/same-host-recovery-synthetic.yml"
+          ]
+        }
+      },
+      "job_conditions": {
+        "linux": "false && github.repository == 'justintanghx/CostFlow' && github.event_name == 'push' && github.event.created == true && github.event.deleted == false && github.event.before == '0000000000000000000000000000000000000000' && github.ref == 'refs/heads/cloud/same-host-recovery-path-qualify-20261003' && github.run_attempt == 1"
+      },
+      "release_match": false,
+      "tag_push_potential_match": false,
+      "create_match": false,
+      "delete_match": false
+    },
+    {
+      "scope": "prep",
+      "source_commit": "1c0caf952c29460788130b96e4f4d35d9300bd8e",
+      "path": ".github/workflows/synthetic-fresh-cluster.yml",
+      "bytes": 4935,
+      "sha256": "103644ec217b0f9bb31c742fefc4d4f964ed7eec95f04085f58f7f20cdefd7a5",
+      "blob": "cd6a0f17c28dd002c31c8051b580d4a25ff37290",
+      "events": {
+        "push": {
+          "branches": [
+            "cloud/synthetic-fresh-cluster-qualify-20261002"
+          ],
+          "paths": [
+            ".github/workflows/synthetic-fresh-cluster.yml"
+          ]
+        }
+      },
+      "job_conditions": {
+        "linux": "false && github.repository == 'justintanghx/CostFlow' && github.event_name == 'push' && github.event.created == true && github.event.deleted == false && github.event.before == '0000000000000000000000000000000000000000' && github.ref == 'refs/heads/cloud/synthetic-fresh-cluster-qualify-20261002' && github.run_attempt == 1"
+      },
+      "release_match": false,
+      "tag_push_potential_match": false,
+      "create_match": false,
+      "delete_match": false
+    },
+    {
+      "scope": "prep",
+      "source_commit": "1c0caf952c29460788130b96e4f4d35d9300bd8e",
+      "path": ".github/workflows/ten-service-cloud-rehearsal.yml",
+      "bytes": 12529,
+      "sha256": "33a79570e130e19997f3a3a77115cc25039cec5262f8edfcc75a7dee182b3a8d",
+      "blob": "ad14396d9c4c04a253b22641b5b4407486f38033",
+      "events": {
+        "workflow_dispatch": {
+          "inputs": {
+            "construction_sha": {
+              "description": "Reviewed immutable construction and unprivileged unused SDK-content preparation (40 hex)",
+              "required": true,
+              "type": "string"
+            },
+            "source_sha": {
+              "description": "Reviewed source with executor and complete CPU hierarchy gate (40 hex)",
+              "required": true,
+              "type": "string"
+            },
+            "source_tree": {
+              "description": "Exact source tree (40 hex)",
+              "required": true,
+              "type": "string"
+            },
+            "zero_spend_evidence_sha256": {
+              "description": "Hash of fresh private zero-cost minutes/storage review",
+              "required": true,
+              "type": "string"
+            },
+            "budget_reviewed_at": {
+              "description": "UTC review timestamp, at most one hour old",
+              "required": true,
+              "type": "string"
+            },
+            "included_minutes_remaining": {
+              "description": "Already included standard Linux minutes, at least 25",
+              "required": true,
+              "type": "string"
+            },
+            "included_artifact_bytes_remaining": {
+              "description": "Already included storage allowance, at least 2097152 bytes",
+              "required": true,
+              "type": "string"
+            },
+            "confirm_zero_incremental_spend": {
+              "description": "Verified included allowance and no paid overage permitted",
+              "required": true,
+              "default": false,
+              "type": "boolean"
+            }
+          }
+        }
+      },
+      "job_conditions": {
+        "postgres-linux": "github.repository == 'justintanghx/CostFlow' && github.event_name == 'workflow_dispatch' && github.run_attempt == 1"
+      },
+      "release_match": false,
+      "tag_push_potential_match": false,
+      "create_match": false,
+      "delete_match": false
+    }
+  ],
+  "matching_release_workflows": [],
+  "matching_tag_push_workflows": [],
+  "matching_create_delete_workflows": [],
+  "workflow_run_repository_dispatch_schedule_entries": [],
+  "historical_release_registry": [
+    {
+      "id": 350830936,
+      "path": ".github/workflows/release-228-transfer.yml",
+      "state": "active",
+      "latest_head_sha": "a3e32755e0283118d6b923c56d45e1369ac0c912",
+      "latest_event": "push",
+      "latest_head_branch": "codex/release-228-transfer",
+      "source_sha256": "b39b15c255c998b7d58545bbca77829acd13a0f6552619ba5f96065f86611f5f",
+      "events": {
+        "push": {
+          "branches": [
+            "codex/release-228-transfer"
+          ]
+        }
+      },
+      "job_conditions": {
+        "transfer": null
+      },
+      "current_branch_exists": false,
+      "current_branch_lookup": "HTTP404"
+    },
+    {
+      "id": 353044384,
+      "path": ".github/workflows/release-232-readback.yml",
+      "state": "active",
+      "latest_head_sha": "9b506a2ea9b4e060d1a4aba1ea9071fe20cbac6f",
+      "latest_event": "push",
+      "latest_head_branch": "codex/release-232-readback-20260908",
+      "source_sha256": "1a1b5f1b9a624015cbef764088c25fa15b3dd681591d95932ccb3221172de96c",
+      "events": {
+        "push": {
+          "branches": [
+            "codex/release-232-readback-20260908"
+          ]
+        }
+      },
+      "job_conditions": {
+        "verify": null
+      },
+      "current_branch_exists": false,
+      "current_branch_lookup": "HTTP404"
+    },
+    {
+      "id": 353038702,
+      "path": ".github/workflows/release-232-transfer.yml",
+      "state": "active",
+      "latest_head_sha": "98c0fd541a8167e822b4e6d30d6c96ca8445d060",
+      "latest_event": "push",
+      "latest_head_branch": "codex/release-232-transfer-20260908",
+      "source_sha256": "b74ed144fadae9fd189cdb4c7a02e17767f6afa1b5c3d4bda2b6a65c9a6ea6fa",
+      "events": {
+        "push": {
+          "branches": [
+            "codex/release-232-transfer-20260908"
+          ]
+        }
+      },
+      "job_conditions": {
+        "transfer": null
+      },
+      "current_branch_exists": false,
+      "current_branch_lookup": "HTTP404"
+    },
+    {
+      "id": 354154158,
+      "path": ".github/workflows/release-233-readback.yml",
+      "state": "active",
+      "latest_head_sha": "e2b5ea8225f6cf2010fe644b8a64de47ec66e1b9",
+      "latest_event": "push",
+      "latest_head_branch": "codex/release-233-readback-20260909",
+      "source_sha256": "31ea49d73d7e8f2300bc2cddd4d7d19e173776b16546ae254fd6c226b6fe23ba",
+      "events": {
+        "push": {
+          "branches": [
+            "codex/release-233-readback-20260909"
+          ]
+        }
+      },
+      "job_conditions": {
+        "verify": null
+      },
+      "current_branch_exists": false,
+      "current_branch_lookup": "HTTP404"
+    },
+    {
+      "id": 354150555,
+      "path": ".github/workflows/release-233-transfer.yml",
+      "state": "active",
+      "latest_head_sha": "6a4925a3034c1e89404ef3f0402b916c555477cc",
+      "latest_event": "push",
+      "latest_head_branch": "codex/release-233-transfer-20260909",
+      "source_sha256": "bfce9a0da902f224bdb38056c7ee8de9e1f6bb12fb19a85dc41d8c54ae414ebc",
+      "events": {
+        "push": {
+          "branches": [
+            "codex/release-233-transfer-20260909"
+          ]
+        }
+      },
+      "job_conditions": {
+        "transfer": null
+      },
+      "current_branch_exists": false,
+      "current_branch_lookup": "HTTP404"
+    }
+  ],
+  "all_five_historical_release_branches_lookup": "HTTP404; sources bound to their last-run immutable commits, never treated as current default listeners",
+  "diagnostic_tag_name_and_target_commit": "not supplied; final design must pin target and recheck its tree, no moving HEAD substitution",
+  "limits": [
+    "GitHub Actions source/event audit only",
+    "No claim for arbitrary historical tag targets or a changed main",
+    "Prerelease is not inherently a workflow suppression switch"
+  ],
+  "actions_started": false,
+  "release_created": false,
+  "tag_created": false,
+  "assets_uploaded": false,
+  "official_rules": [
+    "https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#release",
+    "https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#onpushbranchestagsbranches-ignoretags-ignore"
+  ]
+}

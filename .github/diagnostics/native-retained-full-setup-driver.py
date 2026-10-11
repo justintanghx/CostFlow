@@ -39,6 +39,7 @@ PROFILE_AUTHORITY = ("enabled", "signing_allowed", "key_handoff_approved", "pack
 PRODUCT_NAME = "costflow-unsigned-package-38016567437-attempt1.zip"
 RECEIPT_NAME = "costflow-unsigned-package-readback-38016567437-attempt1.zip"
 PRODUCT = {"bytes": 209733641, "sha256": "aec8ddf17335a4ac609a41e9708226b229c2e62fb283c6bf0bec8388facca77a"}
+RECEIPT = {"bytes": 1003, "sha256": "19578cb4721f5b53d2169d44b6d138296926b1221fc2bf128b604a24580bab84"}
 PRODUCER = {"commit": "e1753a97b95ced195fe2ccb958d3cdc44ae0fe9d", "tree": "8ecb5d37db7643e8ae795536a4a84cde1944d805"}
 PRODUCER_RUN = "38016567437"
 CA = {"bytes": 1382, "sha256": "5d4e6ba6d3bb0ac2a39e270874f3ea6a9afa3239c05cb9d706583b0cbd44e5a9"}
@@ -175,8 +176,8 @@ def measurement(helper, controller):
 
 
 def receipt(path, expected_sha, product):
-    require(isinstance(expected_sha, str) and re.fullmatch("[0-9a-f]{64}", expected_sha), "RECEIPT_PIN_PENDING")
-    before = pinned(path, {"bytes": 1003, "sha256": expected_sha})
+    require(expected_sha == RECEIPT["sha256"], "RECEIPT_BINDING")
+    before = pinned(path, RECEIPT)
     with zipfile.ZipFile(path) as archive:
         require(len(archive.infolist()) == 1 and archive.namelist() == ["artifact-readback.json"], "RECEIPT_MEMBERS")
         row = archive.infolist()[0]
