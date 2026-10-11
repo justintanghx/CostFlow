@@ -153,7 +153,7 @@ def release_snapshot(opener, value, headers, deadline):
     return {"assets": snapshot, "tag_object": tag["object"], "release_updated_at": release.get("updated_at")}
 
 
-def asset(opener, expected, headers, path, deadline, owned):
+def asset(opener, expected, headers, path, deadline, owned, *, precreated=False):
     request = urllib.request.Request(API + "/releases/assets/" + str(expected["asset_id"]),
                                     headers={**headers, "Accept": "application/octet-stream"})
     response = opened(opener, request, deadline, redirect=True)
@@ -177,8 +177,12 @@ def asset(opener, expected, headers, path, deadline, owned):
         require(length is None or (length.isdecimal() and int(length) == expected["bytes"]), "ASSET_LENGTH")
         amount = 0
         digest = hashlib.sha256()
-        with path.open("xb") as stream:
+        no_links(path)
+        with path.open("r+b" if precreated else "xb") as stream:
             info = os.fstat(stream.fileno())
+            if precreated:
+                require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_size == 0
+                        and (info.st_dev, info.st_ino) == owned[path.name], "WORKER_FILE")
             owned[path.name] = (info.st_dev, info.st_ino)
             while raw := read_chunk(response, min(1048576, expected["bytes"] - amount + 1), deadline):
                 amount += len(raw)
@@ -228,7 +232,7 @@ def cleanup(stage, deadline, owned):
     stage.rmdir()
 
 
-def download(value, temp, token, deadline, cleanup_deadline, report, *, opener=None):
+def download(value, temp, token, deadline, cleanup_deadline, report, *, opener=None, prepared=None):
     binding(value)  # No network, token headers or temp-root writes for pending IDs.
     no_links(temp)
     target = temp / "costflow-retained-originals"
@@ -242,17 +246,17 @@ def download(value, temp, token, deadline, cleanup_deadline, report, *, opener=N
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
     report.update(release_id=value["release_id"], tag_name=value["tag_name"], target_commit=value["target_commit"],
                   assets=[{**row} for row in value["assets"]], cleanup_complete=True, atomic_published=False)
-    stage = None
-    owned = {}
+    stage, owned = (None, {}) if prepared is None else prepared
     try:
         repository = metadata(opener, "", headers, deadline)
         require(repository.get("full_name") == REPOSITORY and repository.get("private") is True, "PRIVATE_REPOSITORY")
         before = release_snapshot(opener, value, headers, deadline)
-        stage = Path(tempfile.mkdtemp(prefix="costflow-retained-download-", dir=temp))
+        if stage is None:
+            stage = Path(tempfile.mkdtemp(prefix="costflow-retained-download-", dir=temp))
         report["cleanup_complete"] = False
         for row in value["assets"]:
             path = stage / row["name"]
-            asset(opener, row, headers, path, deadline, owned)
+            asset(opener, row, headers, path, deadline, owned, precreated=prepared is not None)
             require(file_pin(path, deadline) == {key: row[key] for key in ("bytes", "sha256")}, "READBACK_HASH")
         require(release_snapshot(opener, value, headers, deadline) == before, "METADATA_DRIFT")
         repository = metadata(opener, "", headers, deadline)
@@ -264,6 +268,10 @@ def download(value, temp, token, deadline, cleanup_deadline, report, *, opener=N
             require((info.st_dev, info.st_ino) == owned[path.name]
                     and file_pin(path, deadline) == {key: row[key] for key in ("bytes", "sha256")}, "READBACK_HASH")
         budget(deadline)
+        if prepared is not None:
+            # The supervisor alone publishes/cleans, after this writer has exited.
+            report["download_verified"] = True
+            return
         no_links(target)
         require(not target.exists(), "INPUT_REPLAY")
         # Hosted Windows rename refuses an existing destination; both files land together.
@@ -271,7 +279,7 @@ def download(value, temp, token, deadline, cleanup_deadline, report, *, opener=N
         stage = None
         report.update(passed=True, atomic_published=True, cleanup_complete=True)
     finally:
-        if stage is not None:
+        if stage is not None and prepared is None:
             try:
                 cleanup(stage, cleanup_deadline, owned)
                 report["cleanup_complete"] = True
@@ -280,27 +288,148 @@ def download(value, temp, token, deadline, cleanup_deadline, report, *, opener=N
                 report["preserved_owned_stage"] = stage.name
 
 
+def read_binding():
+    path = Path(__file__).with_name(BINDING_NAME).absolute()
+    no_links(path)
+    info = path.stat()
+    require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_size <= JSON_CAP, "BINDING_FILE")
+    with path.open("rb") as stream:
+        raw = stream.read(JSON_CAP + 1)
+    require(len(raw) <= JSON_CAP and hashlib.sha256(raw).hexdigest() == os.environ.get("CF_DOWNLOAD_BINDING_SHA256"), "BINDING_HASH")
+    return binding(json.loads(raw, object_pairs_hook=unique_pairs))
+
+
+def host_identity():
+    require(sys.platform == "win32" and os.name == "nt" and sys.version.split()[0] == "3.13.7"
+            and sys.flags.isolated and sys.dont_write_bytecode, "HOST")
+    expected = {"GITHUB_ACTIONS": "true", "RUNNER_OS": "Windows", "RUNNER_ARCH": "X64", "RUNNER_ENVIRONMENT": "github-hosted",
+                "GITHUB_REPOSITORY": REPOSITORY, "GITHUB_ACTOR": "justintanghx", "GITHUB_TRIGGERING_ACTOR": "justintanghx",
+                "GITHUB_RUN_ATTEMPT": "1", "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/heads/prep/full-setup-retained-inputs-20261011"}
+    require(all(os.environ.get(key) == val for key, val in expected.items()), "HOST_IDENTITY")
+    require(os.environ.get("GITHUB_SHA") == os.environ.get("CF_WORKFLOW_SHA"), "WORKFLOW_SOURCE")
+
+
+def stop_worker(process, deadline):
+    if process.poll() is None:
+        process.kill()
+    remaining = deadline - time.monotonic()
+    require(remaining > 0, "WORKER_STOP")
+    process.wait(timeout=min(10, remaining))
+    require(process.poll() is not None, "WORKER_STOP")
+
+
+def bounded_download(value, temp, token, deadline, cleanup_deadline, report):
+    binding(value)  # Pending binding still precedes bearer/client/child creation.
+    no_links(temp)
+    target = temp / "costflow-retained-originals"
+    require(temp.is_dir() and not target.exists() and not target.is_symlink() and not target.is_junction(), "INPUT_REPLAY")
+    require(shutil.disk_usage(temp).free >= 4096128022, "DISK_RESERVE")
+    require(0 < deadline - time.monotonic() <= 120, "DEADLINE")
+    require(isinstance(token, str) and 0 < len(token) <= 4096 and token.isascii()
+            and "\r" not in token and "\n" not in token, "READ_TOKEN")
+    stage = Path(tempfile.mkdtemp(prefix="costflow-retained-download-", dir=temp))
+    owned, process = {}, None
+    report.update(cleanup_complete=False, atomic_published=False, worker_started=False,
+                  worker_stop_confirmed=True, absolute_deadline_enforced=True)
+    try:
+        for row in EXPECTED:
+            with (stage / row["name"]).open("xb") as stream:
+                info = os.fstat(stream.fileno())
+                owned[row["name"]] = (info.st_dev, info.st_ino)
+        public_keys = ("SystemRoot", "WINDIR", "PATH", "COMSPEC", "TEMP", "TMP", "RUNNER_TEMP",
+                       "GITHUB_ACTIONS", "RUNNER_OS", "RUNNER_ARCH", "RUNNER_ENVIRONMENT", "GITHUB_REPOSITORY",
+                       "GITHUB_ACTOR", "GITHUB_TRIGGERING_ACTOR", "GITHUB_RUN_ATTEMPT", "GITHUB_EVENT_NAME",
+                       "GITHUB_REF", "GITHUB_SHA", "CF_WORKFLOW_SHA", "CF_DOWNLOAD_BINDING_SHA256", "CF_DOWNLOAD_SCRIPT_SHA256")
+        environment = {key: os.environ[key] for key in public_keys if key in os.environ}
+        environment["GITHUB_TOKEN"] = token  # Ephemeral child environment only; never argv/file/log.
+        args = [sys.executable, "-I", "-B", str(Path(__file__).absolute()), "--http-worker", str(stage),
+                json.dumps(owned, separators=(",", ":")), repr(deadline)]
+        # Like cloud_dev.git_preflight, regular output avoids pipe reader threads.
+        # This fixed HTTP worker creates no descendants or background threads.
+        with tempfile.TemporaryFile() as output:
+            budget(deadline)
+            process = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.DEVNULL,
+                                       env=environment, close_fds=True)
+            report.update(worker_started=True, worker_stop_confirmed=False)
+            try:
+                remaining = deadline - time.monotonic()
+                require(remaining > 0, "DEADLINE")
+                code = process.wait(timeout=remaining)
+            except subprocess.TimeoutExpired:
+                raise DownloadError("RETAINED_DOWNLOAD_DEADLINE") from None
+            finally:
+                stop_worker(process, cleanup_deadline)
+                report["worker_stop_confirmed"] = True
+                report["worker_exit_code"] = process.returncode
+            budget(deadline)
+            require(os.fstat(output.fileno()).st_size <= 32768, "WORKER_REPORT_CAP")
+            output.seek(0)
+            result = json.loads(output.read(32769), object_pairs_hook=unique_pairs)
+            require(isinstance(result, dict) and all(result.get(key) is False for key in FLAGS), "WORKER_REPORT")
+            if code != 0 or result.get("download_verified") is not True:
+                failure = result.get("failure_code", "RETAINED_DOWNLOAD_WORKER")
+                require(isinstance(failure, str) and re.fullmatch(r"RETAINED_DOWNLOAD_[A-Z_]{1,64}", failure), "WORKER_REPORT")
+                raise DownloadError(failure)
+        require({p.name for p in stage.iterdir()} == set(owned), "STAGE_INVENTORY")
+        for row in EXPECTED:
+            path = stage / row["name"]
+            info = path.stat()
+            require((info.st_dev, info.st_ino) == owned[path.name]
+                    and file_pin(path, deadline) == {key: row[key] for key in ("bytes", "sha256")}, "READBACK_HASH")
+        budget(deadline)
+        no_links(target)
+        require(not target.exists(), "INPUT_REPLAY")
+        os.rename(stage, target)
+        stage = None
+        report.update(release_id=value["release_id"], tag_name=value["tag_name"], target_commit=value["target_commit"],
+                      assets=[{**row} for row in value["assets"]], passed=True, atomic_published=True, cleanup_complete=True)
+    finally:
+        if stage is not None:
+            try:
+                # No deletion while a timed-out writer might still be running.
+                if process is not None and not report["worker_stop_confirmed"]:
+                    stop_worker(process, cleanup_deadline)
+                    report["worker_stop_confirmed"] = True
+                    report["worker_exit_code"] = process.returncode
+                cleanup(stage, cleanup_deadline, owned)
+                report["cleanup_complete"] = True
+            except BaseException:
+                report.update(cleanup_failure_code="RETAINED_DOWNLOAD_WORKER_CLEANUP", preserved_owned_stage=stage.name)
+
+
+def http_worker():
+    report = {"passed": False, **FLAGS}
+    try:
+        value = read_binding()  # Default null IDs reject before reading the child bearer.
+        require(len(sys.argv) == 5 and sys.argv[1] == "--http-worker", "WORKER_ARGS")
+        host_identity()
+        require(hashlib.sha256(Path(__file__).read_bytes()).hexdigest() == os.environ.get("CF_DOWNLOAD_SCRIPT_SHA256"), "WORKER_SOURCE")
+        temp, stage = Path(os.environ["RUNNER_TEMP"]), Path(sys.argv[2])
+        no_links(temp)
+        no_links(stage)
+        require(stage.parent == temp and re.fullmatch(r"costflow-retained-download-[A-Za-z0-9_]+", stage.name), "WORKER_STAGE")
+        raw_owned = json.loads(sys.argv[3], object_pairs_hook=unique_pairs)
+        owned = {name: tuple(identity) for name, identity in raw_owned.items()}
+        require(set(owned) == {row["name"] for row in EXPECTED} and {p.name for p in stage.iterdir()} == set(owned)
+                and all(len(identity) == 2 and all(type(i) is int and i >= 0 for i in identity) for identity in owned.values()), "WORKER_FILE")
+        deadline = float(sys.argv[4])
+        require(0 < deadline - time.monotonic() <= 120, "DEADLINE")
+        download(value, temp, os.environ.get("GITHUB_TOKEN"), deadline, deadline, report, prepared=(stage, owned))
+    except BaseException as error:
+        report["failure_code"] = error.args[0] if isinstance(error, DownloadError) else "RETAINED_DOWNLOAD_WORKER"
+    print(json.dumps(report, sort_keys=True))
+    return 0 if report.get("download_verified") is True else 2
+
+
 def main():
     report = {"schema": "costflow.retained_original_download.v1", "passed": False, **FLAGS}
     summary = None
     try:
         control = Path(__file__).absolute().parents[2]
         path = Path(__file__).with_name(BINDING_NAME).absolute()
-        no_links(path)
-        info = path.stat()
-        require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_size <= JSON_CAP, "BINDING_FILE")
-        with path.open("rb") as stream:
-            raw = stream.read(JSON_CAP + 1)
-        require(len(raw) <= JSON_CAP and hashlib.sha256(raw).hexdigest() == os.environ.get("CF_DOWNLOAD_BINDING_SHA256"), "BINDING_HASH")
-        value = binding(json.loads(raw, object_pairs_hook=unique_pairs))
+        value = read_binding()
         # Unbound configuration stops above, before touching the runtime bearer.
-        require(sys.platform == "win32" and os.name == "nt" and sys.version.split()[0] == "3.13.7"
-                and sys.flags.isolated and sys.dont_write_bytecode, "HOST")
-        expected = {"GITHUB_ACTIONS": "true", "RUNNER_OS": "Windows", "RUNNER_ARCH": "X64", "RUNNER_ENVIRONMENT": "github-hosted",
-                    "GITHUB_REPOSITORY": REPOSITORY, "GITHUB_ACTOR": "justintanghx", "GITHUB_TRIGGERING_ACTOR": "justintanghx",
-                    "GITHUB_RUN_ATTEMPT": "1", "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/heads/prep/full-setup-retained-inputs-20261011"}
-        require(all(os.environ.get(key) == val for key, val in expected.items()), "HOST_IDENTITY")
-        require(os.environ.get("GITHUB_SHA") == os.environ.get("CF_WORKFLOW_SHA"), "WORKFLOW_SOURCE")
+        host_identity()
         public_env = {key: os.environ[key] for key in ("SystemRoot", "WINDIR", "PATH", "COMSPEC", "TEMP", "TMP") if key in os.environ}
         def git(*args):
             return subprocess.check_output(["git", "-C", str(control), *args], env=public_env, timeout=10).decode().strip()
@@ -322,7 +451,7 @@ def main():
         require(temp.is_dir() and not summary.exists(), "SUMMARY_REPLAY")
         report["source"] = {"workflow_sha": os.environ["CF_WORKFLOW_SHA"], "workflow_tree": os.environ["CF_WORKFLOW_TREE"],
                             "run_id": os.environ["GITHUB_RUN_ID"], "attempt": 1}
-        download(value, temp, os.environ.get("GITHUB_TOKEN"), deadline, cleanup_deadline, report)
+        bounded_download(value, temp, os.environ.get("GITHUB_TOKEN"), deadline, cleanup_deadline, report)
     except BaseException as error:
         report["passed"] = False
         report["failure_code"] = error.args[0] if isinstance(error, DownloadError) else "RETAINED_DOWNLOAD_OPERATION"
@@ -339,4 +468,4 @@ def main():
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(http_worker() if len(sys.argv) > 1 else main())

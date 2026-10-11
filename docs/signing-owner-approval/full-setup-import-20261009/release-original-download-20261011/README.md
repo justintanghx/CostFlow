@@ -24,7 +24,7 @@
 
 下载安排在原 wheel 和 native 之前。下载 step 非零立即阻断后续；native 额外要求 `success() && steps.originals.outcome == 'success'`。失败/数据下载成功但 native 未完成时，仅选择固定 download 小摘要；有 native 摘要时按原 native schema 验证。上传仍仅一份 ≤32768 B 摘要、保留一天，不能把 data download passed 当 native/签名资格。
 
-沿用 job 8 分钟 / hosted Windows / attempt1 / 390 秒全局 envelope、原零付费及 ≥20 standard units / ≥2 MiB artifact 预检。下载 envelope 最多 120 秒，并在全局结束前保留至少 90 秒；request/read timeout 最多 10 秒，每次 read 前后检查 deadline，cleanup 截止另保留至少 60 秒给后续阶段。不会延长 deadline 或重试。磁盘沿用 4096128022 B 预检；后续 driver 保留自己的同一预检。真实 209 MB 网络吞吐、完整读取/compile/readback 及 Windows cleanup 能否在总窗口完成尚待实测，不以离线替身作资格。
+沿用 job 8 分钟 / hosted Windows / attempt1 / 390 秒全局 envelope、原零付费及 ≥20 standard units / ≥2 MiB artifact 预检。下载 envelope 最多 120 秒，并在全局结束前保留至少 90 秒。request/read 的 10 秒 idle timeout 和 read 前后检查只作辅助；HTTP open/headers/body 均在固定 Python 子进程内，父进程按同一绝对 deadline 中止并 wait 确认退出后才清理。子进程无 descendants/后台线程，父进程使用普通临时文件收取小摘要，不创建 pipe reader 线程。不能确认停止则保留 staging 并失败；cleanup 截止另保留至少 60 秒给后续阶段。不会延长 deadline 或重试。磁盘沿用 4096128022 B 预检；后续 driver 保留自己的同一预检。真实 209 MB 网络吞吐、完整读取/compile/readback 及 Windows cleanup 能否在总窗口完成尚待实测，不以离线替身作资格。
 
 ## 待真实资产完成后的固定绑定
 
@@ -33,3 +33,5 @@
 此处没有填猜测 ID，也未把用户尚未答复当作创建/上传授权。native 的既有三个关闭开关及其精确 source/hash 技术绑定仍需由协调流程按既有测试授权处理；本增量仅补齐已审可复用的下载过程。正式 profile、工具生产 qualification、私钥/签名/生产安全 floor 均保持原状态。
 
 新增 **27 项下载契约测试通过**，仅假 HTTP 和小型惰性字节；包含直接/重定向/annotated tag、跨来源/错误身份、大小/哈希/截断、两阶段 drift、replay、partial cleanup/未知证据保留、未绑定时不触令牌/网络/子进程。原 15+2 接线测试和历史修复测试未重跑。Ruff、Python/YAML/3 个嵌入 Python block 编译及 2 个受影响 PowerShell block 的 AST 解析通过；没有执行这些 workflow block。详见 sourcehash、精确增量 patch、JUnit 和 offline-validation。
+
+绝对 deadline 缺陷的后续修复、源哈希、7项新增测试及精确增量 patch 见 [deadline-fix](deadline-fix/README.md)。这里保留的原27项 JUnit/sourcehash/patch 是前次提交的历史证据；本轮未重跑。

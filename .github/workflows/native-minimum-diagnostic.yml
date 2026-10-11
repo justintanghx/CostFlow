@@ -66,7 +66,7 @@ jobs:
       CF_INCLUDED_ARTIFACT_BYTES: ${{ inputs.included_artifact_bytes_remaining }}
       CF_ZERO_INCREMENTAL_SPEND: ${{ inputs.confirm_zero_incremental_spend }}
       CF_CONFIRM_RETAINED_CONSTRUCTION: ${{ inputs.confirm_retained_construction }}
-      CF_DOWNLOAD_SCRIPT_SHA256: 06d244578d6c0566a4762c04db9f931c7ff0730bf2eae28560fdc64efce0ab10
+      CF_DOWNLOAD_SCRIPT_SHA256: d61c75fbfaf3abfb6498c3152f8863471da3c1c9c4f35ecca5455ca73f10fdcc
       CF_DOWNLOAD_BINDING_SHA256: a9bd85b81a257d4cc76d798c03ee7fb988652dc632131b31428e50facd634a9f
       CF_ORIGINAL_RECEIPT_SHA256: 19578cb4721f5b53d2169d44b6d138296926b1221fc2bf128b604a24580bab84
       CF_WORKFLOW_SHA: ${{ github.workflow_sha }}

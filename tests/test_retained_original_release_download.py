@@ -3,6 +3,9 @@ import hashlib
 import importlib.util
 import io
 import json
+import subprocess
+import sys
+import threading
 import time
 import urllib.error
 from pathlib import Path
@@ -235,3 +238,177 @@ def test_fixed_original_pins_closed_workflow_order_scope_and_success_guard(helpe
     for env, name in [("CF_DOWNLOAD_SCRIPT_SHA256", "native-retained-original-download.py"), ("CF_DOWNLOAD_BINDING_SHA256", helper.BINDING_NAME)]:
         assert job["env"][env] == hashlib.sha256((ROOT / ".github/diagnostics" / name).read_bytes()).hexdigest()
     assert steps[-1]["with"]["path"] == "${{ steps.report.outputs.summary_path }}" and steps[-1]["with"]["retention-days"] == 1
+
+
+# Reuse the existing fake Opener/Response and synthetic pins inside a real
+# disposable Python child. The transport deliberately never returns from its
+# header/body operation: socket idle timeout/read1 cannot make this test pass.
+SLOW_WORKER = r'''
+import importlib.util, json, os, sys, threading, time
+from pathlib import Path
+def load(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+h = load("deadline_helper", sys.argv[1])
+t = load("deadline_fixtures", sys.argv[2])
+mode = sys.argv[3]
+stage, owned, deadline = Path(sys.argv[4]), json.loads(sys.argv[5]), float(sys.argv[6])
+owned = {name: tuple(identity) for name, identity in owned.items()}
+data = [b"inert product zip model", b"inert receipt zip model"]
+import hashlib
+h.EXPECTED = [{**row, "bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest()}
+              for row, raw in zip(h.EXPECTED, data, strict=True)]
+value = {"schema": "costflow.retained_original_release_binding.v1", "repository": h.REPOSITORY,
+         "release_id": 123, "tag_name": "offline-diagnostic-fixture", "target_commit": "a" * 40,
+         "assets": [{**row, "asset_id": 11+i} for i, row in enumerate(h.EXPECTED)]}
+report = {"passed": False, **h.FLAGS}
+marker = stage.parent / "offline-blocked-operation.json"
+def block(where):
+    assert len(threading.enumerate()) == 1
+    marker.write_text(json.dumps({"where": where, "pid": os.getpid()}))
+    while True:
+        time.sleep(0.005)  # Slow activity never lets the outer HTTP call return.
+class SlowBody(t.Response):
+    def read(self, amount=-1):
+        if self.tell() == 0:
+            return super().read(1)
+        block("body")
+class SlowOpener(t.Opener):
+    def open(self, request, timeout):
+        if request.full_url == h.API + "/releases/assets/11":
+            if mode == "headers":
+                block("headers")
+            if mode == "body":
+                return SlowBody(data[0], headers={"Content-Type": "application/octet-stream"})
+        return super().open(request, timeout)
+h.urllib.request.build_opener = lambda *args: (_ for _ in ()).throw(AssertionError("real network forbidden"))
+try:
+    opener = SlowOpener((h, value, data, report, stage.parent), "hash" if mode == "hash" else "direct")
+    h.download(value, stage.parent, os.environ["GITHUB_TOKEN"], deadline, deadline, report,
+               opener=opener, prepared=(stage, owned))
+except BaseException as error:
+    report["failure_code"] = error.args[0] if isinstance(error, h.DownloadError) else "RETAINED_DOWNLOAD_WORKER"
+print(json.dumps(report))
+raise SystemExit(0 if report.get("download_verified") is True else 2)
+'''
+
+
+def supervised_fixture(model, monkeypatch, mode):
+    helper, _, _, report, temp = model
+    script = temp / "offline-http-worker.py"
+    script.write_text(SLOW_WORKER)
+    real_popen, real_cleanup, processes = subprocess.Popen, helper.cleanup, []
+    monkeypatch.setenv("UNRELATED_SECRET", "must-not-reach-worker")
+    def launch(args, **kwargs):
+        assert args[:4] == [sys.executable, "-I", "-B", str(ROOT / ".github/diagnostics/native-retained-original-download.py")]
+        assert args[4] == "--http-worker" and TOKEN not in json.dumps(args)
+        assert kwargs["stdin"] == subprocess.DEVNULL and kwargs["stderr"] == subprocess.DEVNULL
+        assert kwargs["close_fds"] and "UNRELATED_SECRET" not in kwargs["env"]
+        process = real_popen([sys.executable, "-I", "-B", str(script), args[3], __file__, mode, *args[5:]], **kwargs)
+        processes.append(process)
+        return process
+    def clean_after_exit(stage, deadline, owned):
+        assert processes and processes[-1].poll() is not None and report["worker_stop_confirmed"]
+        assert {p.name for p in stage.iterdir()} == set(owned)
+        return real_cleanup(stage, deadline, owned)
+    monkeypatch.setattr(helper.subprocess, "Popen", launch)
+    monkeypatch.setattr(helper, "cleanup", clean_after_exit)
+    return processes
+
+
+@pytest.mark.parametrize("mode", ["headers", "body"])
+def test_absolute_deadline_stops_slow_http_before_owned_cleanup(model, monkeypatch, mode):
+    helper, value, _, report, temp = model
+    processes = supervised_fixture(model, monkeypatch, mode)
+    threads = {thread.ident for thread in threading.enumerate()}
+    start = time.monotonic()
+    with pytest.raises(helper.DownloadError, match="RETAINED_DOWNLOAD_DEADLINE"):
+        helper.bounded_download(value, temp, TOKEN, start + 2, start + 12, report)
+    marker = json.loads((temp / "offline-blocked-operation.json").read_text())
+    assert marker["where"] == mode and marker["pid"] == processes[0].pid
+    assert processes[0].returncode is not None and report["worker_stop_confirmed"]
+    assert 1.8 <= time.monotonic() - start < 5
+    assert report["cleanup_complete"] and not report["passed"] and not report["atomic_published"]
+    assert not list(temp.glob("costflow-retained-download-*")) and not (temp / "costflow-retained-originals").exists()
+    assert {thread.ident for thread in threading.enumerate()} == threads
+    assert TOKEN not in json.dumps(report) and PRIVATE_QUERY not in json.dumps(report)
+
+
+@pytest.mark.parametrize("mode", ["direct", "hash"])
+def test_absolute_deadline_supervisor_requires_verified_exited_writer(model, monkeypatch, mode):
+    helper, value, data, report, temp = model
+    processes = supervised_fixture(model, monkeypatch, mode)
+    if mode == "hash":
+        with pytest.raises(helper.DownloadError, match="ASSET_HASH"):
+            helper.bounded_download(value, temp, TOKEN, time.monotonic() + 10, time.monotonic() + 20, report)
+        assert not (temp / "costflow-retained-originals").exists() and not report["passed"]
+    else:
+        helper.bounded_download(value, temp, TOKEN, time.monotonic() + 10, time.monotonic() + 20, report)
+        assert [temp.joinpath("costflow-retained-originals", row["name"]).read_bytes() for row in value["assets"]] == data
+        assert report["passed"] and report["atomic_published"]
+    assert report["cleanup_complete"] and report["worker_stop_confirmed"] and processes[0].returncode is not None
+    assert not list(temp.glob("costflow-retained-download-*"))
+
+
+def test_absolute_deadline_unconfirmed_stop_preserves_owned_files(model, monkeypatch):
+    helper, value, _, report, temp = model
+    class UnconfirmedStop:
+        returncode = None
+        def poll(self):
+            return None
+        def kill(self):
+            pass
+        def wait(self, timeout):
+            raise subprocess.TimeoutExpired("offline-unconfirmed-worker", timeout)
+    monkeypatch.setattr(helper.subprocess, "Popen", lambda *a, **k: UnconfirmedStop())
+    monkeypatch.setattr(helper, "cleanup", lambda *a: pytest.fail("Cleanup before writer stop confirmation"))
+    with pytest.raises(subprocess.TimeoutExpired):
+        helper.bounded_download(value, temp, TOKEN, time.monotonic() + 10, time.monotonic() + 20, report)
+    stage = next(temp.glob("costflow-retained-download-*"))
+    assert {p.name for p in stage.iterdir()} == {row["name"] for row in helper.EXPECTED}
+    assert not report["worker_stop_confirmed"] and not report["cleanup_complete"] and not report["passed"]
+    assert report["preserved_owned_stage"] == stage.name and not (temp / "costflow-retained-originals").exists()
+
+
+def test_absolute_deadline_new_entries_keep_null_binding_before_child_and_bearer(helper, monkeypatch, tmp_path, capsys):
+    path = ROOT / ".github/diagnostics" / helper.BINDING_NAME
+    value = json.loads(path.read_bytes())
+    monkeypatch.setenv("CF_DOWNLOAD_BINDING_SHA256", hashlib.sha256(path.read_bytes()).hexdigest())
+    monkeypatch.setattr(helper.subprocess, "Popen", lambda *a, **k: pytest.fail("Pending IDs launched a worker"))
+    with pytest.raises(helper.DownloadError, match="BINDING_PENDING"):
+        helper.bounded_download(value, tmp_path, None, time.monotonic() + 10, time.monotonic() + 20, {})
+    original_get = helper.os.environ.get
+    def guard(key, *args):
+        assert key != "GITHUB_TOKEN", "Pending worker entry touched the bearer"
+        return original_get(key, *args)
+    monkeypatch.setattr(helper.os.environ, "get", guard)
+    assert helper.http_worker() == 2
+    assert json.loads(capsys.readouterr().out)["failure_code"] == "RETAINED_DOWNLOAD_BINDING_PENDING"
+    assert not list(tmp_path.iterdir())
+
+
+def test_absolute_deadline_worker_entry_leaves_publish_and_cleanup_to_parent(model, monkeypatch, capsys):
+    helper, value, data, report, temp = model
+    stage = temp / "costflow-retained-download-offline"
+    stage.mkdir()
+    owned = {}
+    for row in helper.EXPECTED:
+        path = stage / row["name"]
+        path.write_bytes(b"")
+        info = path.stat()
+        owned[path.name] = (info.st_dev, info.st_ino)
+    monkeypatch.setattr(helper, "read_binding", lambda: value)
+    monkeypatch.setattr(helper, "host_identity", lambda: None)  # Linux fixture does not qualify hosted Windows.
+    monkeypatch.setenv("RUNNER_TEMP", str(temp))
+    monkeypatch.setenv("GITHUB_TOKEN", TOKEN)
+    monkeypatch.setenv("CF_DOWNLOAD_SCRIPT_SHA256", hashlib.sha256(Path(helper.__file__).read_bytes()).hexdigest())
+    monkeypatch.setattr(helper.sys, "argv", [helper.__file__, "--http-worker", str(stage), json.dumps(owned), repr(time.monotonic() + 10)])
+    monkeypatch.setattr(helper.urllib.request, "build_opener", lambda *a: Opener(model))
+    assert helper.http_worker() == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["download_verified"] and not result["passed"] and not result["atomic_published"]
+    assert not result["cleanup_complete"] and not (temp / "costflow-retained-originals").exists()
+    assert [stage.joinpath(row["name"]).read_bytes() for row in value["assets"]] == data
+    assert all(result[key] is False for key in helper.FLAGS)

@@ -1,0 +1,786 @@
+diff --git a/.github/diagnostics/native-retained-original-download.py b/.github/diagnostics/native-retained-original-download.py
+index 0cc8676ddd933ecd9cd44f714b98da2c2395c0fe..7ca160f1b778c70f682916404a26edfb4be51863 100644
+--- a/.github/diagnostics/native-retained-original-download.py
++++ b/.github/diagnostics/native-retained-original-download.py
+@@ -153,7 +153,7 @@ def release_snapshot(opener, value, headers, deadline):
+     return {"assets": snapshot, "tag_object": tag["object"], "release_updated_at": release.get("updated_at")}
+ 
+ 
+-def asset(opener, expected, headers, path, deadline, owned):
++def asset(opener, expected, headers, path, deadline, owned, *, precreated=False):
+     request = urllib.request.Request(API + "/releases/assets/" + str(expected["asset_id"]),
+                                     headers={**headers, "Accept": "application/octet-stream"})
+     response = opened(opener, request, deadline, redirect=True)
+@@ -177,8 +177,12 @@ def asset(opener, expected, headers, path, deadline, owned):
+         require(length is None or (length.isdecimal() and int(length) == expected["bytes"]), "ASSET_LENGTH")
+         amount = 0
+         digest = hashlib.sha256()
+-        with path.open("xb") as stream:
++        no_links(path)
++        with path.open("r+b" if precreated else "xb") as stream:
+             info = os.fstat(stream.fileno())
++            if precreated:
++                require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_size == 0
++                        and (info.st_dev, info.st_ino) == owned[path.name], "WORKER_FILE")
+             owned[path.name] = (info.st_dev, info.st_ino)
+             while raw := read_chunk(response, min(1048576, expected["bytes"] - amount + 1), deadline):
+                 amount += len(raw)
+@@ -228,7 +232,7 @@ def cleanup(stage, deadline, owned):
+     stage.rmdir()
+ 
+ 
+-def download(value, temp, token, deadline, cleanup_deadline, report, *, opener=None):
++def download(value, temp, token, deadline, cleanup_deadline, report, *, opener=None, prepared=None):
+     binding(value)  # No network, token headers or temp-root writes for pending IDs.
+     no_links(temp)
+     target = temp / "costflow-retained-originals"
+@@ -242,17 +246,17 @@ def download(value, temp, token, deadline, cleanup_deadline, report, *, opener=N
+         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+     report.update(release_id=value["release_id"], tag_name=value["tag_name"], target_commit=value["target_commit"],
+                   assets=[{**row} for row in value["assets"]], cleanup_complete=True, atomic_published=False)
+-    stage = None
+-    owned = {}
++    stage, owned = (None, {}) if prepared is None else prepared
+     try:
+         repository = metadata(opener, "", headers, deadline)
+         require(repository.get("full_name") == REPOSITORY and repository.get("private") is True, "PRIVATE_REPOSITORY")
+         before = release_snapshot(opener, value, headers, deadline)
+-        stage = Path(tempfile.mkdtemp(prefix="costflow-retained-download-", dir=temp))
++        if stage is None:
++            stage = Path(tempfile.mkdtemp(prefix="costflow-retained-download-", dir=temp))
+         report["cleanup_complete"] = False
+         for row in value["assets"]:
+             path = stage / row["name"]
+-            asset(opener, row, headers, path, deadline, owned)
++            asset(opener, row, headers, path, deadline, owned, precreated=prepared is not None)
+             require(file_pin(path, deadline) == {key: row[key] for key in ("bytes", "sha256")}, "READBACK_HASH")
+         require(release_snapshot(opener, value, headers, deadline) == before, "METADATA_DRIFT")
+         repository = metadata(opener, "", headers, deadline)
+@@ -264,6 +268,10 @@ def download(value, temp, token, deadline, cleanup_deadline, report, *, opener=N
+             require((info.st_dev, info.st_ino) == owned[path.name]
+                     and file_pin(path, deadline) == {key: row[key] for key in ("bytes", "sha256")}, "READBACK_HASH")
+         budget(deadline)
++        if prepared is not None:
++            # The supervisor alone publishes/cleans, after this writer has exited.
++            report["download_verified"] = True
++            return
+         no_links(target)
+         require(not target.exists(), "INPUT_REPLAY")
+         # Hosted Windows rename refuses an existing destination; both files land together.
+@@ -271,7 +279,7 @@ def download(value, temp, token, deadline, cleanup_deadline, report, *, opener=N
+         stage = None
+         report.update(passed=True, atomic_published=True, cleanup_complete=True)
+     finally:
+-        if stage is not None:
++        if stage is not None and prepared is None:
+             try:
+                 cleanup(stage, cleanup_deadline, owned)
+                 report["cleanup_complete"] = True
+@@ -280,27 +288,148 @@ def download(value, temp, token, deadline, cleanup_deadline, report, *, opener=N
+                 report["preserved_owned_stage"] = stage.name
+ 
+ 
++def read_binding():
++    path = Path(__file__).with_name(BINDING_NAME).absolute()
++    no_links(path)
++    info = path.stat()
++    require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_size <= JSON_CAP, "BINDING_FILE")
++    with path.open("rb") as stream:
++        raw = stream.read(JSON_CAP + 1)
++    require(len(raw) <= JSON_CAP and hashlib.sha256(raw).hexdigest() == os.environ.get("CF_DOWNLOAD_BINDING_SHA256"), "BINDING_HASH")
++    return binding(json.loads(raw, object_pairs_hook=unique_pairs))
++
++
++def host_identity():
++    require(sys.platform == "win32" and os.name == "nt" and sys.version.split()[0] == "3.13.7"
++            and sys.flags.isolated and sys.dont_write_bytecode, "HOST")
++    expected = {"GITHUB_ACTIONS": "true", "RUNNER_OS": "Windows", "RUNNER_ARCH": "X64", "RUNNER_ENVIRONMENT": "github-hosted",
++                "GITHUB_REPOSITORY": REPOSITORY, "GITHUB_ACTOR": "justintanghx", "GITHUB_TRIGGERING_ACTOR": "justintanghx",
++                "GITHUB_RUN_ATTEMPT": "1", "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/heads/prep/full-setup-retained-inputs-20261011"}
++    require(all(os.environ.get(key) == val for key, val in expected.items()), "HOST_IDENTITY")
++    require(os.environ.get("GITHUB_SHA") == os.environ.get("CF_WORKFLOW_SHA"), "WORKFLOW_SOURCE")
++
++
++def stop_worker(process, deadline):
++    if process.poll() is None:
++        process.kill()
++    remaining = deadline - time.monotonic()
++    require(remaining > 0, "WORKER_STOP")
++    process.wait(timeout=min(10, remaining))
++    require(process.poll() is not None, "WORKER_STOP")
++
++
++def bounded_download(value, temp, token, deadline, cleanup_deadline, report):
++    binding(value)  # Pending binding still precedes bearer/client/child creation.
++    no_links(temp)
++    target = temp / "costflow-retained-originals"
++    require(temp.is_dir() and not target.exists() and not target.is_symlink() and not target.is_junction(), "INPUT_REPLAY")
++    require(shutil.disk_usage(temp).free >= 4096128022, "DISK_RESERVE")
++    require(0 < deadline - time.monotonic() <= 120, "DEADLINE")
++    require(isinstance(token, str) and 0 < len(token) <= 4096 and token.isascii()
++            and "\r" not in token and "\n" not in token, "READ_TOKEN")
++    stage = Path(tempfile.mkdtemp(prefix="costflow-retained-download-", dir=temp))
++    owned, process = {}, None
++    report.update(cleanup_complete=False, atomic_published=False, worker_started=False,
++                  worker_stop_confirmed=True, absolute_deadline_enforced=True)
++    try:
++        for row in EXPECTED:
++            with (stage / row["name"]).open("xb") as stream:
++                info = os.fstat(stream.fileno())
++                owned[row["name"]] = (info.st_dev, info.st_ino)
++        public_keys = ("SystemRoot", "WINDIR", "PATH", "COMSPEC", "TEMP", "TMP", "RUNNER_TEMP",
++                       "GITHUB_ACTIONS", "RUNNER_OS", "RUNNER_ARCH", "RUNNER_ENVIRONMENT", "GITHUB_REPOSITORY",
++                       "GITHUB_ACTOR", "GITHUB_TRIGGERING_ACTOR", "GITHUB_RUN_ATTEMPT", "GITHUB_EVENT_NAME",
++                       "GITHUB_REF", "GITHUB_SHA", "CF_WORKFLOW_SHA", "CF_DOWNLOAD_BINDING_SHA256", "CF_DOWNLOAD_SCRIPT_SHA256")
++        environment = {key: os.environ[key] for key in public_keys if key in os.environ}
++        environment["GITHUB_TOKEN"] = token  # Ephemeral child environment only; never argv/file/log.
++        args = [sys.executable, "-I", "-B", str(Path(__file__).absolute()), "--http-worker", str(stage),
++                json.dumps(owned, separators=(",", ":")), repr(deadline)]
++        # Like cloud_dev.git_preflight, regular output avoids pipe reader threads.
++        # This fixed HTTP worker creates no descendants or background threads.
++        with tempfile.TemporaryFile() as output:
++            budget(deadline)
++            process = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.DEVNULL,
++                                       env=environment, close_fds=True)
++            report.update(worker_started=True, worker_stop_confirmed=False)
++            try:
++                remaining = deadline - time.monotonic()
++                require(remaining > 0, "DEADLINE")
++                code = process.wait(timeout=remaining)
++            except subprocess.TimeoutExpired:
++                raise DownloadError("RETAINED_DOWNLOAD_DEADLINE") from None
++            finally:
++                stop_worker(process, cleanup_deadline)
++                report["worker_stop_confirmed"] = True
++                report["worker_exit_code"] = process.returncode
++            budget(deadline)
++            require(os.fstat(output.fileno()).st_size <= 32768, "WORKER_REPORT_CAP")
++            output.seek(0)
++            result = json.loads(output.read(32769), object_pairs_hook=unique_pairs)
++            require(isinstance(result, dict) and all(result.get(key) is False for key in FLAGS), "WORKER_REPORT")
++            if code != 0 or result.get("download_verified") is not True:
++                failure = result.get("failure_code", "RETAINED_DOWNLOAD_WORKER")
++                require(isinstance(failure, str) and re.fullmatch(r"RETAINED_DOWNLOAD_[A-Z_]{1,64}", failure), "WORKER_REPORT")
++                raise DownloadError(failure)
++        require({p.name for p in stage.iterdir()} == set(owned), "STAGE_INVENTORY")
++        for row in EXPECTED:
++            path = stage / row["name"]
++            info = path.stat()
++            require((info.st_dev, info.st_ino) == owned[path.name]
++                    and file_pin(path, deadline) == {key: row[key] for key in ("bytes", "sha256")}, "READBACK_HASH")
++        budget(deadline)
++        no_links(target)
++        require(not target.exists(), "INPUT_REPLAY")
++        os.rename(stage, target)
++        stage = None
++        report.update(release_id=value["release_id"], tag_name=value["tag_name"], target_commit=value["target_commit"],
++                      assets=[{**row} for row in value["assets"]], passed=True, atomic_published=True, cleanup_complete=True)
++    finally:
++        if stage is not None:
++            try:
++                # No deletion while a timed-out writer might still be running.
++                if process is not None and not report["worker_stop_confirmed"]:
++                    stop_worker(process, cleanup_deadline)
++                    report["worker_stop_confirmed"] = True
++                    report["worker_exit_code"] = process.returncode
++                cleanup(stage, cleanup_deadline, owned)
++                report["cleanup_complete"] = True
++            except BaseException:
++                report.update(cleanup_failure_code="RETAINED_DOWNLOAD_WORKER_CLEANUP", preserved_owned_stage=stage.name)
++
++
++def http_worker():
++    report = {"passed": False, **FLAGS}
++    try:
++        value = read_binding()  # Default null IDs reject before reading the child bearer.
++        require(len(sys.argv) == 5 and sys.argv[1] == "--http-worker", "WORKER_ARGS")
++        host_identity()
++        require(hashlib.sha256(Path(__file__).read_bytes()).hexdigest() == os.environ.get("CF_DOWNLOAD_SCRIPT_SHA256"), "WORKER_SOURCE")
++        temp, stage = Path(os.environ["RUNNER_TEMP"]), Path(sys.argv[2])
++        no_links(temp)
++        no_links(stage)
++        require(stage.parent == temp and re.fullmatch(r"costflow-retained-download-[A-Za-z0-9_]+", stage.name), "WORKER_STAGE")
++        raw_owned = json.loads(sys.argv[3], object_pairs_hook=unique_pairs)
++        owned = {name: tuple(identity) for name, identity in raw_owned.items()}
++        require(set(owned) == {row["name"] for row in EXPECTED} and {p.name for p in stage.iterdir()} == set(owned)
++                and all(len(identity) == 2 and all(type(i) is int and i >= 0 for i in identity) for identity in owned.values()), "WORKER_FILE")
++        deadline = float(sys.argv[4])
++        require(0 < deadline - time.monotonic() <= 120, "DEADLINE")
++        download(value, temp, os.environ.get("GITHUB_TOKEN"), deadline, deadline, report, prepared=(stage, owned))
++    except BaseException as error:
++        report["failure_code"] = error.args[0] if isinstance(error, DownloadError) else "RETAINED_DOWNLOAD_WORKER"
++    print(json.dumps(report, sort_keys=True))
++    return 0 if report.get("download_verified") is True else 2
++
++
+ def main():
+     report = {"schema": "costflow.retained_original_download.v1", "passed": False, **FLAGS}
+     summary = None
+     try:
+         control = Path(__file__).absolute().parents[2]
+         path = Path(__file__).with_name(BINDING_NAME).absolute()
+-        no_links(path)
+-        info = path.stat()
+-        require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_size <= JSON_CAP, "BINDING_FILE")
+-        with path.open("rb") as stream:
+-            raw = stream.read(JSON_CAP + 1)
+-        require(len(raw) <= JSON_CAP and hashlib.sha256(raw).hexdigest() == os.environ.get("CF_DOWNLOAD_BINDING_SHA256"), "BINDING_HASH")
+-        value = binding(json.loads(raw, object_pairs_hook=unique_pairs))
++        value = read_binding()
+         # Unbound configuration stops above, before touching the runtime bearer.
+-        require(sys.platform == "win32" and os.name == "nt" and sys.version.split()[0] == "3.13.7"
+-                and sys.flags.isolated and sys.dont_write_bytecode, "HOST")
+-        expected = {"GITHUB_ACTIONS": "true", "RUNNER_OS": "Windows", "RUNNER_ARCH": "X64", "RUNNER_ENVIRONMENT": "github-hosted",
+-                    "GITHUB_REPOSITORY": REPOSITORY, "GITHUB_ACTOR": "justintanghx", "GITHUB_TRIGGERING_ACTOR": "justintanghx",
+-                    "GITHUB_RUN_ATTEMPT": "1", "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/heads/prep/full-setup-retained-inputs-20261011"}
+-        require(all(os.environ.get(key) == val for key, val in expected.items()), "HOST_IDENTITY")
+-        require(os.environ.get("GITHUB_SHA") == os.environ.get("CF_WORKFLOW_SHA"), "WORKFLOW_SOURCE")
++        host_identity()
+         public_env = {key: os.environ[key] for key in ("SystemRoot", "WINDIR", "PATH", "COMSPEC", "TEMP", "TMP") if key in os.environ}
+         def git(*args):
+             return subprocess.check_output(["git", "-C", str(control), *args], env=public_env, timeout=10).decode().strip()
+@@ -322,7 +451,7 @@ def main():
+         require(temp.is_dir() and not summary.exists(), "SUMMARY_REPLAY")
+         report["source"] = {"workflow_sha": os.environ["CF_WORKFLOW_SHA"], "workflow_tree": os.environ["CF_WORKFLOW_TREE"],
+                             "run_id": os.environ["GITHUB_RUN_ID"], "attempt": 1}
+-        download(value, temp, os.environ.get("GITHUB_TOKEN"), deadline, cleanup_deadline, report)
++        bounded_download(value, temp, os.environ.get("GITHUB_TOKEN"), deadline, cleanup_deadline, report)
+     except BaseException as error:
+         report["passed"] = False
+         report["failure_code"] = error.args[0] if isinstance(error, DownloadError) else "RETAINED_DOWNLOAD_OPERATION"
+@@ -339,4 +468,4 @@ def main():
+ 
+ 
+ if __name__ == "__main__":
+-    raise SystemExit(main())
++    raise SystemExit(http_worker() if len(sys.argv) > 1 else main())
+diff --git a/.github/workflows/native-minimum-diagnostic.yml b/.github/workflows/native-minimum-diagnostic.yml
+index e8a3bcb4c54879ae00dd6a916c2767767cf38933..97bc8efee5ada8ebad8a1695f0d25655c61ec584 100644
+--- a/.github/workflows/native-minimum-diagnostic.yml
++++ b/.github/workflows/native-minimum-diagnostic.yml
+@@ -66,7 +66,7 @@ jobs:
+       CF_INCLUDED_ARTIFACT_BYTES: ${{ inputs.included_artifact_bytes_remaining }}
+       CF_ZERO_INCREMENTAL_SPEND: ${{ inputs.confirm_zero_incremental_spend }}
+       CF_CONFIRM_RETAINED_CONSTRUCTION: ${{ inputs.confirm_retained_construction }}
+-      CF_DOWNLOAD_SCRIPT_SHA256: 06d244578d6c0566a4762c04db9f931c7ff0730bf2eae28560fdc64efce0ab10
++      CF_DOWNLOAD_SCRIPT_SHA256: d61c75fbfaf3abfb6498c3152f8863471da3c1c9c4f35ecca5455ca73f10fdcc
+       CF_DOWNLOAD_BINDING_SHA256: a9bd85b81a257d4cc76d798c03ee7fb988652dc632131b31428e50facd634a9f
+       CF_ORIGINAL_RECEIPT_SHA256: 19578cb4721f5b53d2169d44b6d138296926b1221fc2bf128b604a24580bab84
+       CF_WORKFLOW_SHA: ${{ github.workflow_sha }}
+diff --git a/docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/README.md b/docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/README.md
+index 774370b13a20054e02305f7f644a4bdae760954d..f75902713b95544bb76fa6a5ed36e7d4c18b0d37 100644
+--- a/docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/README.md
++++ b/docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/README.md
+@@ -24,7 +24,7 @@
+ 
+ 下载安排在原 wheel 和 native 之前。下载 step 非零立即阻断后续；native 额外要求 `success() && steps.originals.outcome == 'success'`。失败/数据下载成功但 native 未完成时，仅选择固定 download 小摘要；有 native 摘要时按原 native schema 验证。上传仍仅一份 ≤32768 B 摘要、保留一天，不能把 data download passed 当 native/签名资格。
+ 
+-沿用 job 8 分钟 / hosted Windows / attempt1 / 390 秒全局 envelope、原零付费及 ≥20 standard units / ≥2 MiB artifact 预检。下载 envelope 最多 120 秒，并在全局结束前保留至少 90 秒；request/read timeout 最多 10 秒，每次 read 前后检查 deadline，cleanup 截止另保留至少 60 秒给后续阶段。不会延长 deadline 或重试。磁盘沿用 4096128022 B 预检；后续 driver 保留自己的同一预检。真实 209 MB 网络吞吐、完整读取/compile/readback 及 Windows cleanup 能否在总窗口完成尚待实测，不以离线替身作资格。
++沿用 job 8 分钟 / hosted Windows / attempt1 / 390 秒全局 envelope、原零付费及 ≥20 standard units / ≥2 MiB artifact 预检。下载 envelope 最多 120 秒，并在全局结束前保留至少 90 秒。request/read 的 10 秒 idle timeout 和 read 前后检查只作辅助；HTTP open/headers/body 均在固定 Python 子进程内，父进程按同一绝对 deadline 中止并 wait 确认退出后才清理。子进程无 descendants/后台线程，父进程使用普通临时文件收取小摘要，不创建 pipe reader 线程。不能确认停止则保留 staging 并失败；cleanup 截止另保留至少 60 秒给后续阶段。不会延长 deadline 或重试。磁盘沿用 4096128022 B 预检；后续 driver 保留自己的同一预检。真实 209 MB 网络吞吐、完整读取/compile/readback 及 Windows cleanup 能否在总窗口完成尚待实测，不以离线替身作资格。
+ 
+ ## 待真实资产完成后的固定绑定
+ 
+@@ -33,3 +33,5 @@
+ 此处没有填猜测 ID，也未把用户尚未答复当作创建/上传授权。native 的既有三个关闭开关及其精确 source/hash 技术绑定仍需由协调流程按既有测试授权处理；本增量仅补齐已审可复用的下载过程。正式 profile、工具生产 qualification、私钥/签名/生产安全 floor 均保持原状态。
+ 
+ 新增 **27 项下载契约测试通过**，仅假 HTTP 和小型惰性字节；包含直接/重定向/annotated tag、跨来源/错误身份、大小/哈希/截断、两阶段 drift、replay、partial cleanup/未知证据保留、未绑定时不触令牌/网络/子进程。原 15+2 接线测试和历史修复测试未重跑。Ruff、Python/YAML/3 个嵌入 Python block 编译及 2 个受影响 PowerShell block 的 AST 解析通过；没有执行这些 workflow block。详见 sourcehash、精确增量 patch、JUnit 和 offline-validation。
++
++绝对 deadline 缺陷的后续修复、源哈希、7项新增测试及精确增量 patch 见 [deadline-fix](deadline-fix/README.md)。这里保留的原27项 JUnit/sourcehash/patch 是前次提交的历史证据；本轮未重跑。
+diff --git a/docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/deadline-fix/README.md b/docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/deadline-fix/README.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..3a1539791b02874e958857a4572f7968bc290fa3
+--- /dev/null
++++ b/docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/deadline-fix/README.md
+@@ -0,0 +1,15 @@
++# HTTP 绝对时限修复（保持关闭）
++
++基于 `aabe6e032a456813a6b1513274e1dc30c9face06` / tree `84bd2f40db98d1337984008d22629f8e8fef55e8`。原先仅在 `opener.open` / `HTTPResponse.read` 前后检查 deadline：慢 headers、chunk/body 的内部循环可持续活动而长期不返回，socket idle timeout 不等于总时限。
++
++修复仅包住原两资产下载：复用现有 stdlib subprocess 的 timeout / kill / wait 和仓库 `cloud_dev.git_preflight` 的普通临时输出文件模式。既有 Windows native launcher 需要下载后才安装的 psutil wheel，不能前移到下载前；`cloud_release_assets._bounded_io` 的 daemon HTTP/close 线程也不能证明退出，故本处不调用它或 Signing/owner 模块。没有新增通用下载框架、轮询服务或控制权限。
++
++父进程先独占创建固定两文件并冻结 identity；固定 Python `-I -B` 子进程复用原 metadata、redirect、流式 size/SHA 和回读逻辑。token 只进入该子进程短暂环境，不在 argv、持久文件或日志中。worker 重验固定 binding、helper SHA 和同一 hosted Windows/source/actor/attempt1/manual branch 限制，默认 null 在读取 bearer 前拒绝。worker 不启动子进程或线程，也不发布/清理文件。
++
++父进程以**原绝对 monotonic deadline**等待，超时 kill，按既有 cleanup 截止 wait 确认退出；此后才按父进程冻结的两文件 identity 清理。worker 退出确认失败则保留文件、阻断 native，不能伪报清理完成。普通临时输出文件避免 `communicate` / pipe reader 线程；固定 worker 的唯一文件写入线程随进程退出而停止。只有按时退出、返回已验证摘要并再次通过父进程的两文件 identity/size/SHA 检查，才原子 rename 整个目录。120秒上限、全局90秒下载余量/60秒cleanup余量及无重试约束不变。
++
++新增7项确定性离线检查通过：慢 headers、慢 body 故意永久不返回仍被2秒 fixture deadline终止；清理钩子要求进程已退出；成功及哈希失败；停止无法确认时保留两文件；新入口 null 拒绝；worker 成功只返回 verified，发布和清理由父进程完成。两次命令分别6项/1项，原27项及既有 native 测试没有重跑。全部 HTTP/字节使用既有假 Opener/Response 和小型惰性 fixtures；只启动本地离线 Python 测试子进程，没有真实网络、Actions、wheel 安装、native 构造或签名。Linux kill/wait 合同不能替代真实 hosted Windows qualification。
++
++workflow 仅更新 helper SHA。事件类型、`false &&`、driver/adapter 的 False 开关、contents:read、正式 profile、19项控制源锁、原两资产 pins 和所有 null release/tag/target/asset IDs 保持。无 release/tag/PR/上传/Library写入/凭据扩展。真实资源仍待协调方获得用户发布确认；Windows网络、下载预算及后续 native 验收继续 pending。
++
++`sourcehash.json` 是当前增量的 before/candidate 及不变控制哈希；`implementation.disabled.patch` 基于上述固定提交，排除 patch 自身，按 `--whitespace=error` 复应用并核对 tree。前次目录里的27项测试/patch/sourcehash 保留为历史证据，不冒充本次验收。
+diff --git a/docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/deadline-fix/deadline-offline.xml b/docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/deadline-fix/deadline-offline.xml
+new file mode 100644
+index 0000000000000000000000000000000000000000..09735bd86fe981c14d745f9c1ea26809c7c540e4
+--- /dev/null
++++ b/docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/deadline-fix/deadline-offline.xml
+@@ -0,0 +1,2 @@
++<?xml version='1.0' encoding='utf-8'?>
++<testsuites tests="7" failures="0" errors="0"><testsuite name="pytest" errors="0" failures="0" skipped="0" tests="6" time="4.641" timestamp="2026-10-11T11:45:22.769802+00:00" hostname="99c3226b73ca"><testcase classname="tests.test_retained_original_release_download" name="test_absolute_deadline_stops_slow_http_before_owned_cleanup[headers]" time="2.017" /><testcase classname="tests.test_retained_original_release_download" name="test_absolute_deadline_stops_slow_http_before_owned_cleanup[body]" time="2.008" /><testcase classname="tests.test_retained_original_release_download" name="test_absolute_deadline_supervisor_requires_verified_exited_writer[direct]" time="0.172" /><testcase classname="tests.test_retained_original_release_download" name="test_absolute_deadline_supervisor_requires_verified_exited_writer[hash]" time="0.173" /><testcase classname="tests.test_retained_original_release_download" name="test_absolute_deadline_unconfirmed_stop_preserves_owned_files" time="0.010" /><testcase classname="tests.test_retained_original_release_download" name="test_absolute_deadline_new_entries_keep_null_binding_before_child_and_bearer" time="0.009" /></testsuite><testsuite name="pytest" errors="0" failures="0" skipped="0" tests="1" time="0.272" timestamp="2026-10-11T11:47:35.864594+00:00" hostname="99c3226b73ca"><testcase classname="tests.test_retained_original_release_download" name="test_absolute_deadline_worker_entry_leaves_publish_and_cleanup_to_parent" time="0.017" /></testsuite></testsuites>
+\ No newline at end of file
+diff --git a/docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/deadline-fix/offline-validation.json b/docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/deadline-fix/offline-validation.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..08e26411c4a306230c53614d4f5defc799caf9ac
+--- /dev/null
++++ b/docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/deadline-fix/offline-validation.json
+@@ -0,0 +1,43 @@
++{
++  "schema": "costflow.retained_download_absolute_deadline_offline.v1",
++  "runtime": "/workspace/CostFlow-Recovery-venv-95fda64d/bin/python",
++  "python": "3.13.7",
++  "isolated": true,
++  "dont_write_bytecode": true,
++  "new_tests_passed": 7,
++  "pytest_runs": [
++    {
++      "passed": 6,
++      "deselected": 27,
++      "seconds": 4.64,
++      "exit_code": 0
++    },
++    {
++      "passed": 1,
++      "deselected": 33,
++      "seconds": 0.27,
++      "exit_code": 0
++    }
++  ],
++  "prior_27_cases_rerun": false,
++  "test_transport": "existing fake HTTP Response/Opener, inert small bytes; local Python children only",
++  "slow_headers_and_slow_body_absolutely_terminated": true,
++  "cleanup_asserts_writer_exit_first": true,
++  "unconfirmed_stop_preserves_owned_files": true,
++  "actual_network_downloads": 0,
++  "actual_asset_api_reads": 0,
++  "real_token_read": false,
++  "windows_qualified": false,
++  "native_or_signing_executed": false,
++  "actions_started": false,
++  "release_tag_created": false,
++  "assets_uploaded": false,
++  "library_uploaded": false,
++  "ruff_exit_code": 0,
++  "python_compile_ast": "passed",
++  "yaml_parse": "passed",
++  "helper_sourcehash": "d61c75fbfaf3abfb6498c3152f8863471da3c1c9c4f35ecca5455ca73f10fdcc",
++  "parent_and_worker_share_unchanged_host_identity": true,
++  "worker_spawns_no_descendants_or_threads": true,
++  "permissions_and_closed_job_unchanged": true
++}
+diff --git a/docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/deadline-fix/sourcehash.json b/docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/deadline-fix/sourcehash.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..683b801737f454f35042ca1000219bb97483f8c5
+--- /dev/null
++++ b/docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/deadline-fix/sourcehash.json
+@@ -0,0 +1,221 @@
++{
++  "schema": "costflow.retained_download_absolute_deadline_preparation.v1",
++  "base_commit": "aabe6e032a456813a6b1513274e1dc30c9face06",
++  "base_tree": "84bd2f40db98d1337984008d22629f8e8fef55e8",
++  "files": {
++    ".github/diagnostics/native-retained-original-download.py": {
++      "before": {
++        "bytes": 17939,
++        "sha256": "06d244578d6c0566a4762c04db9f931c7ff0730bf2eae28560fdc64efce0ab10"
++      },
++      "candidate": {
++        "bytes": 25569,
++        "sha256": "d61c75fbfaf3abfb6498c3152f8863471da3c1c9c4f35ecca5455ca73f10fdcc"
++      }
++    },
++    ".github/workflows/native-minimum-diagnostic.yml": {
++      "before": {
++        "bytes": 13690,
++        "sha256": "98a1ee4bdf8ad311466cc48520321f9b1277a9f378295109e8cf0ee266b9fed2"
++      },
++      "candidate": {
++        "bytes": 13690,
++        "sha256": "5d88f48387ddd5cd10ae6ef75a6abf1c50a8d5f2e31e4f33222680c86d341bec"
++      }
++    },
++    "tests/test_retained_original_release_download.py": {
++      "before": {
++        "bytes": 13657,
++        "sha256": "4552fcf15e0c5ff9cf2af25a937b273c307c95394c4595a38a247a0861cdc53f"
++      },
++      "candidate": {
++        "bytes": 23571,
++        "sha256": "089f81f4bba6090de09b9425f449002118252da6c21d33be0aa7cc6cdd9723a1"
++      }
++    },
++    "docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/README.md": {
++      "before": {
++        "bytes": 6049,
++        "sha256": "412dcfdb9ff7de338c356fe7f1ca6762ec30694273eeec9fb2876296f29aa5b2"
++      },
++      "candidate": {
++        "bytes": 6588,
++        "sha256": "e53cfefe56d7df8c3e45ccce9a38f99ce419faf42dbd80f95ffd690cf2f44460"
++      }
++    },
++    "docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/deadline-fix/README.md": {
++      "before": null,
++      "candidate": {
++        "bytes": 3241,
++        "sha256": "4349c35dfbb5b530c44c3eb2c03a725d1cabfe17187c6ebbadfa8a707aa09001"
++      }
++    },
++    "docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/deadline-fix/offline-validation.json": {
++      "before": null,
++      "candidate": {
++        "bytes": 1368,
++        "sha256": "b4a23131f83561c8e02890c1fc04785a771a33e4a183c22948a9f4f9232ec152"
++      }
++    },
++    "docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/deadline-fix/deadline-offline.xml": {
++      "before": null,
++      "candidate": {
++        "bytes": 1551,
++        "sha256": "c31dfe0da7ef62abb80a5da3b65669328457732eacd003d4a02ff291bbae12d4"
++      }
++    }
++  },
++  "unchanged_controls": {
++    ".github/diagnostics/native-retained-full-setup-driver.py": {
++      "bytes": 22713,
++      "sha256": "680c7bc1481bbbe870b3160963ac0b91021655fde8ec18b04302ba85008114da"
++    },
++    "scripts/cloud_unsigned_product.py": {
++      "bytes": 84595,
++      "sha256": "0f999e614c6b4773498939318abaf242274d93b58a42a5df172372ac7519bba5"
++    },
++    "scripts/cloud_full_setup.py": {
++      "bytes": 20133,
++      "sha256": "aff8e73076aa4e62259841cb74770d436378221f1e581b5e6878d018b86c606b"
++    },
++    "scripts/cloud_wrapper_checkpoint.py": {
++      "bytes": 42817,
++      "sha256": "26e1757a084749884868f9f09893d6e20777c32dc0d85a25c49e7da20f7129ed"
++    },
++    "scripts/read_inno_payload.py": {
++      "bytes": 13164,
++      "sha256": "ca863d5df8c6dbae8b3dc6983ea9180a22bc80d8f06b5fde6e22bd6de75e0a2f"
++    },
++    "scripts/cloud_derived_package_policy.disabled.json": {
++      "bytes": 3923,
++      "sha256": "c48fc915d308e0cdd71c44da83d1f2b9bb751fccbc255c615115db3c00e71772"
++    },
++    "scripts/Invoke-DerivedPackageOwner.ps1": {
++      "bytes": 19650,
++      "sha256": "daddb1d0cf90dd1a9eefe269a930b5069fdf80d27fc464c91b28b80c6ad99a3a"
++    },
++    "scripts/Invoke-PreparedSigning.ps1": {
++      "bytes": 50387,
++      "sha256": "6b5729d3c6fff42056b861978781180cb6cb3f7fd8b69ede8d16dfe9bd17d07a"
++    },
++    ".github/workflows/ci.yml": {
++      "bytes": 46225,
++      "sha256": "b1a8ce43ebf6f1b482089e58fa2fbf39aefea49a66b33b9092a4af217e38bbf0"
++    },
++    ".github/diagnostics/retained-original-release.disabled.json": {
++      "bytes": 672,
++      "sha256": "a9bd85b81a257d4cc76d798c03ee7fb988652dc632131b31428e50facd634a9f"
++    },
++    "docs/signing-owner-approval/full-setup-import-20261009/unsigned-carrier-wiring-20261011/sourcehash.json": {
++      "bytes": 7397,
++      "sha256": "31a73c86311fab278806631a7c67d2700edbc82869de20ab26def789db1f47b6"
++    }
++  },
++  "accepted_controller_source_pins": {
++    "costflow/__init__.py": {
++      "bytes": 237,
++      "sha256": "93b7979db1cd3be54d4baa90b8329454cc40c85fd6da77c349cf73dea98331a7"
++    },
++    "costflow/services/__init__.py": {
++      "bytes": 1,
++      "sha256": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b"
++    },
++    "costflow/services/package_content.py": {
++      "bytes": 6311,
++      "sha256": "c0a3659ad7f5a9c1211dca860d54a747587bfedb0467b067b975390c4d53775a"
++    },
++    "installer/CostFlow-Full-Setup.iss": {
++      "bytes": 10206,
++      "sha256": "4313c1a5680fe6c28a736734321c0efab175f3bf92131cc9f1cbae54cdef8d6d"
++    },
++    "scripts/build_full_setup.py": {
++      "bytes": 11598,
++      "sha256": "16b8fd7f2f8198b2bf34aa86ead43ef659fe8f4118257272918385739148fe35"
++    },
++    "scripts/cloud_dev.py": {
++      "bytes": 112739,
++      "sha256": "3a66777ee4ac91a251f6d6ddcc7c2cb3cd25940a3bbf97f5f8c1abcd56b432f4"
++    },
++    "scripts/cloud_full_setup.py": {
++      "bytes": 20133,
++      "sha256": "aff8e73076aa4e62259841cb74770d436378221f1e581b5e6878d018b86c606b"
++    },
++    "scripts/cloud_inno_compiler_lock.json": {
++      "bytes": 16988,
++      "sha256": "c44e4bc9d2993bba84b68fede783b7f6e0a772df9a1811445b6af0f776e9776e"
++    },
++    "scripts/cloud_inno_extract_windows_lock.json": {
++      "bytes": 4179,
++      "sha256": "5e5ce0cad603feade8b7a3d2eecd0a1fad0c39c24c6be99d66395932cd04f7b5"
++    },
++    "scripts/cloud_release_assets.py": {
++      "bytes": 58487,
++      "sha256": "a45bd3b4a5d7009b09613d26308ab3499a9535b437169df39f6d5f96f0b3b599"
++    },
++    "scripts/cloud_unsigned_product.py": {
++      "bytes": 84595,
++      "sha256": "0f999e614c6b4773498939318abaf242274d93b58a42a5df172372ac7519bba5"
++    },
++    "scripts/cloud_velopack_fixture.py": {
++      "bytes": 65643,
++      "sha256": "00ae39d8b02ec9fbccc7c0b3e82afbb2760370bf97f601e16a3365f97a1ebc28"
++    },
++    "scripts/cloud_wrapper_checkpoint.py": {
++      "bytes": 42817,
++      "sha256": "26e1757a084749884868f9f09893d6e20777c32dc0d85a25c49e7da20f7129ed"
++    },
++    "scripts/phase7s_pytest_lanes.py": {
++      "bytes": 39881,
++      "sha256": "282022633c32805cf633bb7b3e6ccda6ba7027aa74919fbcfe9a9f2276253c3d"
++    },
++    "scripts/public/costflow_ca.cer": {
++      "bytes": 1382,
++      "sha256": "5d4e6ba6d3bb0ac2a39e270874f3ea6a9afa3239c05cb9d706583b0cbd44e5a9"
++    },
++    "scripts/read_inno_payload.py": {
++      "bytes": 13164,
++      "sha256": "ca863d5df8c6dbae8b3dc6983ea9180a22bc80d8f06b5fde6e22bd6de75e0a2f"
++    },
++    "scripts/release_226_feed.py": {
++      "bytes": 12004,
++      "sha256": "8c1b8ee4d0d5bac7ad142ed400d721e7f2cbbc927b51ab1ba7886416e3bce0c1"
++    },
++    "scripts/release_signing_preflight.py": {
++      "bytes": 82209,
++      "sha256": "c6962fa13d16cf3a159925cec13a27232269e3815360423476797bc6d4f6afce"
++    },
++    "velopack_poc/InstallCert.ps1": {
++      "bytes": 2664,
++      "sha256": "162af7974c774d68a3ba84f9e97ddd9a06bdbcadd5c643d075d6a942a5070ae9"
++    }
++  },
++  "historical_formal_profile_reference_only": {
++    "bytes": 6821,
++    "sha256": "7e142c419e6539b5526dbfb4edcb50dbed26655678e8deac3ec42c1b383c7d23",
++    "no_profile_read_or_execution_in_this_change": true
++  },
++  "permissions": {
++    "contents": "read"
++  },
++  "binding_status": "pending",
++  "release_id": null,
++  "tag_name": null,
++  "target_commit": null,
++  "asset_ids": [
++    null,
++    null
++  ],
++  "authority": {
++    "enabled": false,
++    "execution_authorized": false,
++    "signing_allowed": false,
++    "private_key_used": false,
++    "windows_qualified": false,
++    "full_signing_chain_qualified": false
++  },
++  "workflow_only_helper_sha_changed": true,
++  "all_prior_27_cases_rerun": false,
++  "no_descendants_or_background_threads_in_http_worker": true,
++  "cleanup_after_worker_exit_only": true,
++  "no_real_network_actions_release_tag_asset_library_upload": true
++}
+diff --git a/tests/test_retained_original_release_download.py b/tests/test_retained_original_release_download.py
+index fc0ee165f45c934625479458e4a4981129ebdb5e..af7d7c3290b308900c30c8f83d9a7137ad4234c9 100644
+--- a/tests/test_retained_original_release_download.py
++++ b/tests/test_retained_original_release_download.py
+@@ -3,6 +3,9 @@ import hashlib
+ import importlib.util
+ import io
+ import json
++import subprocess
++import sys
++import threading
+ import time
+ import urllib.error
+ from pathlib import Path
+@@ -235,3 +238,177 @@ def test_fixed_original_pins_closed_workflow_order_scope_and_success_guard(helpe
+     for env, name in [("CF_DOWNLOAD_SCRIPT_SHA256", "native-retained-original-download.py"), ("CF_DOWNLOAD_BINDING_SHA256", helper.BINDING_NAME)]:
+         assert job["env"][env] == hashlib.sha256((ROOT / ".github/diagnostics" / name).read_bytes()).hexdigest()
+     assert steps[-1]["with"]["path"] == "${{ steps.report.outputs.summary_path }}" and steps[-1]["with"]["retention-days"] == 1
++
++
++# Reuse the existing fake Opener/Response and synthetic pins inside a real
++# disposable Python child. The transport deliberately never returns from its
++# header/body operation: socket idle timeout/read1 cannot make this test pass.
++SLOW_WORKER = r'''
++import importlib.util, json, os, sys, threading, time
++from pathlib import Path
++def load(name, path):
++    spec = importlib.util.spec_from_file_location(name, path)
++    module = importlib.util.module_from_spec(spec)
++    spec.loader.exec_module(module)
++    return module
++h = load("deadline_helper", sys.argv[1])
++t = load("deadline_fixtures", sys.argv[2])
++mode = sys.argv[3]
++stage, owned, deadline = Path(sys.argv[4]), json.loads(sys.argv[5]), float(sys.argv[6])
++owned = {name: tuple(identity) for name, identity in owned.items()}
++data = [b"inert product zip model", b"inert receipt zip model"]
++import hashlib
++h.EXPECTED = [{**row, "bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest()}
++              for row, raw in zip(h.EXPECTED, data, strict=True)]
++value = {"schema": "costflow.retained_original_release_binding.v1", "repository": h.REPOSITORY,
++         "release_id": 123, "tag_name": "offline-diagnostic-fixture", "target_commit": "a" * 40,
++         "assets": [{**row, "asset_id": 11+i} for i, row in enumerate(h.EXPECTED)]}
++report = {"passed": False, **h.FLAGS}
++marker = stage.parent / "offline-blocked-operation.json"
++def block(where):
++    assert len(threading.enumerate()) == 1
++    marker.write_text(json.dumps({"where": where, "pid": os.getpid()}))
++    while True:
++        time.sleep(0.005)  # Slow activity never lets the outer HTTP call return.
++class SlowBody(t.Response):
++    def read(self, amount=-1):
++        if self.tell() == 0:
++            return super().read(1)
++        block("body")
++class SlowOpener(t.Opener):
++    def open(self, request, timeout):
++        if request.full_url == h.API + "/releases/assets/11":
++            if mode == "headers":
++                block("headers")
++            if mode == "body":
++                return SlowBody(data[0], headers={"Content-Type": "application/octet-stream"})
++        return super().open(request, timeout)
++h.urllib.request.build_opener = lambda *args: (_ for _ in ()).throw(AssertionError("real network forbidden"))
++try:
++    opener = SlowOpener((h, value, data, report, stage.parent), "hash" if mode == "hash" else "direct")
++    h.download(value, stage.parent, os.environ["GITHUB_TOKEN"], deadline, deadline, report,
++               opener=opener, prepared=(stage, owned))
++except BaseException as error:
++    report["failure_code"] = error.args[0] if isinstance(error, h.DownloadError) else "RETAINED_DOWNLOAD_WORKER"
++print(json.dumps(report))
++raise SystemExit(0 if report.get("download_verified") is True else 2)
++'''
++
++
++def supervised_fixture(model, monkeypatch, mode):
++    helper, _, _, report, temp = model
++    script = temp / "offline-http-worker.py"
++    script.write_text(SLOW_WORKER)
++    real_popen, real_cleanup, processes = subprocess.Popen, helper.cleanup, []
++    monkeypatch.setenv("UNRELATED_SECRET", "must-not-reach-worker")
++    def launch(args, **kwargs):
++        assert args[:4] == [sys.executable, "-I", "-B", str(ROOT / ".github/diagnostics/native-retained-original-download.py")]
++        assert args[4] == "--http-worker" and TOKEN not in json.dumps(args)
++        assert kwargs["stdin"] == subprocess.DEVNULL and kwargs["stderr"] == subprocess.DEVNULL
++        assert kwargs["close_fds"] and "UNRELATED_SECRET" not in kwargs["env"]
++        process = real_popen([sys.executable, "-I", "-B", str(script), args[3], __file__, mode, *args[5:]], **kwargs)
++        processes.append(process)
++        return process
++    def clean_after_exit(stage, deadline, owned):
++        assert processes and processes[-1].poll() is not None and report["worker_stop_confirmed"]
++        assert {p.name for p in stage.iterdir()} == set(owned)
++        return real_cleanup(stage, deadline, owned)
++    monkeypatch.setattr(helper.subprocess, "Popen", launch)
++    monkeypatch.setattr(helper, "cleanup", clean_after_exit)
++    return processes
++
++
++@pytest.mark.parametrize("mode", ["headers", "body"])
++def test_absolute_deadline_stops_slow_http_before_owned_cleanup(model, monkeypatch, mode):
++    helper, value, _, report, temp = model
++    processes = supervised_fixture(model, monkeypatch, mode)
++    threads = {thread.ident for thread in threading.enumerate()}
++    start = time.monotonic()
++    with pytest.raises(helper.DownloadError, match="RETAINED_DOWNLOAD_DEADLINE"):
++        helper.bounded_download(value, temp, TOKEN, start + 2, start + 12, report)
++    marker = json.loads((temp / "offline-blocked-operation.json").read_text())
++    assert marker["where"] == mode and marker["pid"] == processes[0].pid
++    assert processes[0].returncode is not None and report["worker_stop_confirmed"]
++    assert 1.8 <= time.monotonic() - start < 5
++    assert report["cleanup_complete"] and not report["passed"] and not report["atomic_published"]
++    assert not list(temp.glob("costflow-retained-download-*")) and not (temp / "costflow-retained-originals").exists()
++    assert {thread.ident for thread in threading.enumerate()} == threads
++    assert TOKEN not in json.dumps(report) and PRIVATE_QUERY not in json.dumps(report)
++
++
++@pytest.mark.parametrize("mode", ["direct", "hash"])
++def test_absolute_deadline_supervisor_requires_verified_exited_writer(model, monkeypatch, mode):
++    helper, value, data, report, temp = model
++    processes = supervised_fixture(model, monkeypatch, mode)
++    if mode == "hash":
++        with pytest.raises(helper.DownloadError, match="ASSET_HASH"):
++            helper.bounded_download(value, temp, TOKEN, time.monotonic() + 10, time.monotonic() + 20, report)
++        assert not (temp / "costflow-retained-originals").exists() and not report["passed"]
++    else:
++        helper.bounded_download(value, temp, TOKEN, time.monotonic() + 10, time.monotonic() + 20, report)
++        assert [temp.joinpath("costflow-retained-originals", row["name"]).read_bytes() for row in value["assets"]] == data
++        assert report["passed"] and report["atomic_published"]
++    assert report["cleanup_complete"] and report["worker_stop_confirmed"] and processes[0].returncode is not None
++    assert not list(temp.glob("costflow-retained-download-*"))
++
++
++def test_absolute_deadline_unconfirmed_stop_preserves_owned_files(model, monkeypatch):
++    helper, value, _, report, temp = model
++    class UnconfirmedStop:
++        returncode = None
++        def poll(self):
++            return None
++        def kill(self):
++            pass
++        def wait(self, timeout):
++            raise subprocess.TimeoutExpired("offline-unconfirmed-worker", timeout)
++    monkeypatch.setattr(helper.subprocess, "Popen", lambda *a, **k: UnconfirmedStop())
++    monkeypatch.setattr(helper, "cleanup", lambda *a: pytest.fail("Cleanup before writer stop confirmation"))
++    with pytest.raises(subprocess.TimeoutExpired):
++        helper.bounded_download(value, temp, TOKEN, time.monotonic() + 10, time.monotonic() + 20, report)
++    stage = next(temp.glob("costflow-retained-download-*"))
++    assert {p.name for p in stage.iterdir()} == {row["name"] for row in helper.EXPECTED}
++    assert not report["worker_stop_confirmed"] and not report["cleanup_complete"] and not report["passed"]
++    assert report["preserved_owned_stage"] == stage.name and not (temp / "costflow-retained-originals").exists()
++
++
++def test_absolute_deadline_new_entries_keep_null_binding_before_child_and_bearer(helper, monkeypatch, tmp_path, capsys):
++    path = ROOT / ".github/diagnostics" / helper.BINDING_NAME
++    value = json.loads(path.read_bytes())
++    monkeypatch.setenv("CF_DOWNLOAD_BINDING_SHA256", hashlib.sha256(path.read_bytes()).hexdigest())
++    monkeypatch.setattr(helper.subprocess, "Popen", lambda *a, **k: pytest.fail("Pending IDs launched a worker"))
++    with pytest.raises(helper.DownloadError, match="BINDING_PENDING"):
++        helper.bounded_download(value, tmp_path, None, time.monotonic() + 10, time.monotonic() + 20, {})
++    original_get = helper.os.environ.get
++    def guard(key, *args):
++        assert key != "GITHUB_TOKEN", "Pending worker entry touched the bearer"
++        return original_get(key, *args)
++    monkeypatch.setattr(helper.os.environ, "get", guard)
++    assert helper.http_worker() == 2
++    assert json.loads(capsys.readouterr().out)["failure_code"] == "RETAINED_DOWNLOAD_BINDING_PENDING"
++    assert not list(tmp_path.iterdir())
++
++
++def test_absolute_deadline_worker_entry_leaves_publish_and_cleanup_to_parent(model, monkeypatch, capsys):
++    helper, value, data, report, temp = model
++    stage = temp / "costflow-retained-download-offline"
++    stage.mkdir()
++    owned = {}
++    for row in helper.EXPECTED:
++        path = stage / row["name"]
++        path.write_bytes(b"")
++        info = path.stat()
++        owned[path.name] = (info.st_dev, info.st_ino)
++    monkeypatch.setattr(helper, "read_binding", lambda: value)
++    monkeypatch.setattr(helper, "host_identity", lambda: None)  # Linux fixture does not qualify hosted Windows.
++    monkeypatch.setenv("RUNNER_TEMP", str(temp))
++    monkeypatch.setenv("GITHUB_TOKEN", TOKEN)
++    monkeypatch.setenv("CF_DOWNLOAD_SCRIPT_SHA256", hashlib.sha256(Path(helper.__file__).read_bytes()).hexdigest())
++    monkeypatch.setattr(helper.sys, "argv", [helper.__file__, "--http-worker", str(stage), json.dumps(owned), repr(time.monotonic() + 10)])
++    monkeypatch.setattr(helper.urllib.request, "build_opener", lambda *a: Opener(model))
++    assert helper.http_worker() == 0
++    result = json.loads(capsys.readouterr().out)
++    assert result["download_verified"] and not result["passed"] and not result["atomic_published"]
++    assert not result["cleanup_complete"] and not (temp / "costflow-retained-originals").exists()
++    assert [stage.joinpath(row["name"]).read_bytes() for row in value["assets"]] == data
++    assert all(result[key] is False for key in helper.FLAGS)

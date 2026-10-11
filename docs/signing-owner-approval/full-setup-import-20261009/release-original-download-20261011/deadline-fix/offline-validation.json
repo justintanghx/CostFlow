@@ -1,0 +1,43 @@
+{
+  "schema": "costflow.retained_download_absolute_deadline_offline.v1",
+  "runtime": "/workspace/CostFlow-Recovery-venv-95fda64d/bin/python",
+  "python": "3.13.7",
+  "isolated": true,
+  "dont_write_bytecode": true,
+  "new_tests_passed": 7,
+  "pytest_runs": [
+    {
+      "passed": 6,
+      "deselected": 27,
+      "seconds": 4.64,
+      "exit_code": 0
+    },
+    {
+      "passed": 1,
+      "deselected": 33,
+      "seconds": 0.27,
+      "exit_code": 0
+    }
+  ],
+  "prior_27_cases_rerun": false,
+  "test_transport": "existing fake HTTP Response/Opener, inert small bytes; local Python children only",
+  "slow_headers_and_slow_body_absolutely_terminated": true,
+  "cleanup_asserts_writer_exit_first": true,
+  "unconfirmed_stop_preserves_owned_files": true,
+  "actual_network_downloads": 0,
+  "actual_asset_api_reads": 0,
+  "real_token_read": false,
+  "windows_qualified": false,
+  "native_or_signing_executed": false,
+  "actions_started": false,
+  "release_tag_created": false,
+  "assets_uploaded": false,
+  "library_uploaded": false,
+  "ruff_exit_code": 0,
+  "python_compile_ast": "passed",
+  "yaml_parse": "passed",
+  "helper_sourcehash": "d61c75fbfaf3abfb6498c3152f8863471da3c1c9c4f35ecca5455ca73f10fdcc",
+  "parent_and_worker_share_unchanged_host_identity": true,
+  "worker_spawns_no_descendants_or_threads": true,
+  "permissions_and_closed_job_unchanged": true
+}
