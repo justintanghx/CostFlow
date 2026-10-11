@@ -1,0 +1,136 @@
+{
+  "cleanup": {
+    "changed_file": {
+      "outside_sentinel_unchanged": true,
+      "passed": true,
+      "repeat_cleanup": "no-op"
+    },
+    "controlled_exception": {
+      "outside_sentinel_unchanged": true,
+      "passed": true,
+      "repeat_cleanup": "no-op"
+    },
+    "normal": {
+      "literal_files": 105,
+      "passed": true,
+      "repeat_cleanup": "no-op"
+    },
+    "outside_boundary": {
+      "outside_sentinel_unchanged": true,
+      "passed": true,
+      "repeat_cleanup": "no-op"
+    }
+  },
+  "compiler_executed": false,
+  "consumer_qualified": false,
+  "controlled_exception_is_platform_cancel": false,
+  "enabled": false,
+  "execution_authorized": false,
+  "extractor_executed": false,
+  "full_signing_chain_qualified": false,
+  "identity_discovery": {
+    "candidates": [
+      {
+        "bytes": 543144,
+        "file_version": "10.0.26100.8249",
+        "matches_historical_reference": true,
+        "optional_header_magic": "0x020b",
+        "path": "C:\\Program Files (x86)\\Windows Kits\\10\\bin\\10.0.26100.0\\x64\\signtool.exe",
+        "pe_machine": "0x8664",
+        "sdk_directory_version": "10.0.26100.0",
+        "sha256": "e7b517a6a2828af2d1fba3da60ae1e322a95141bfae192622725329630caa2b3",
+        "version_resource_present": true
+      }
+    ],
+    "entry_limit": 32,
+    "enumeration_complete": true,
+    "passed": true,
+    "rejected_candidates": 4,
+    "selected_candidate": null,
+    "selection_review_pending": false
+  },
+  "installer_executed": false,
+  "materialization": {
+    "entry": "public_inputs",
+    "fixed_root": "C:\\CostFlowPublicTools\\inno-6.4.0-666bbba8",
+    "helper_sha256": "2585e23eea3b5564f1761ae293afe162f2977640bebb4790b0497994556133c8",
+    "measurement_input_is_authority": false,
+    "passed": true,
+    "public_ca_files": 1,
+    "zip_members": 104
+  },
+  "negative_checks": {
+    "full_setup": "FULL_SETUP_COMPILER_PIN_PENDING",
+    "operational_tools": "OWNER_OPERATIONAL_TOOL_QUALIFICATION_PENDING",
+    "owner_policy": "DERIVED_DISABLED"
+  },
+  "original_profile_rewritten": false,
+  "original_profile_sha256": "7e142c419e6539b5526dbfb4edcb50dbed26655678e8deac3ec42c1b383c7d23",
+  "passed": true,
+  "pending": [
+    "Original owner/QA profile and operational tool admission remain closed.",
+    "Measured Windows verifier identities are observations, not an approved shared profile."
+  ],
+  "platform_cancellation_proved": false,
+  "private_key_used": false,
+  "process_tree_cleanup_tested": false,
+  "promotion_allowed": false,
+  "ready": false,
+  "schema": "costflow.public_material_native_check.v1",
+  "signing_allowed": false,
+  "signing_performed": false,
+  "signtool_executed": false,
+  "source": {
+    "attempt": 1,
+    "controller_commit": "71a3d52c83fd0a7b42e6476c72949b80859b972e",
+    "run_id": "38104669194",
+    "supply_commit": "bbcbb30cf33f0b19efba64eb3623d8948dfb2273",
+    "workflow_sha": "dbc823ab4b34b65c06c1044327bea8325efeaa42"
+  },
+  "tools": {
+    "compiler": {
+      "bytes": 893872,
+      "file_version": "0.0.0.0",
+      "optional_header_magic": "0x010b",
+      "path": "C:\\CostFlowPublicTools\\inno-6.4.0-666bbba8\\compiler\\ISCC.exe",
+      "pe_machine": "0x014c",
+      "present": true,
+      "sha256": "e2f864add2524bd71cdd92f310927ac273544aa4c398cdff8e4aa661e121aa02",
+      "version_resource_present": true
+    },
+    "extractor": {
+      "bytes": 2241051,
+      "file_version": null,
+      "optional_header_magic": "0x020b",
+      "path": "C:\\CostFlowPublicTools\\inno-6.4.0-666bbba8\\extractor\\innoextract.exe",
+      "pe_machine": "0x8664",
+      "present": true,
+      "sha256": "666bbba852b5428e1d2dc502c48cc9df96cade556271dca349f3fcc6115985d3",
+      "version_resource_present": false,
+      "win32_error": 1813
+    },
+    "pwsh": {
+      "bytes": 301368,
+      "file_version": "7.6.6.500",
+      "optional_header_magic": "0x020b",
+      "path": "C:\\Program Files\\PowerShell\\7\\pwsh.EXE",
+      "pe_machine": "0x8664",
+      "present": true,
+      "sha256": "bfb46af89433268872ddb43d1ca7a3f433452ee91ed356a9786940f90118e285",
+      "version_resource_present": true
+    },
+    "python": {
+      "bytes": 105816,
+      "file_version": "3.13.7150.1013",
+      "optional_header_magic": "0x020b",
+      "path": "C:\\hostedtoolcache\\windows\\Python\\3.13.7\\x64\\python.exe",
+      "pe_machine": "0x8664",
+      "present": true,
+      "runtime_version": "3.13.7",
+      "sha256": "d932e5e2f324d57f392e8fd063dcf6d0185be8a664c57c6d24e7762ed02c28ca",
+      "version_resource_present": true
+    }
+  },
+  "trust_store_changed": false,
+  "windows_qualified": false
+}

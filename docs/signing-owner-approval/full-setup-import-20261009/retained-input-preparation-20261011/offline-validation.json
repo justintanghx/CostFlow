@@ -1,0 +1,172 @@
+{
+  "schema": "costflow.full_setup_retained_input_offline_validation.v1",
+  "startup": {
+    "mode": "verified_existing",
+    "helper_status": "passed",
+    "doctor": "passed",
+    "exit_code": 0,
+    "python_version": "3.13.7",
+    "locked_requirements": 113
+  },
+  "focused_tests": {
+    "tests": 9,
+    "failures": 0,
+    "errors": 0,
+    "skips": 0,
+    "exit_code": 0,
+    "fixture_scope": "existing synthetic Velopack retained-package fixture, actual fixed controller input bytes and shared staging function; no real product archive or Windows qualification"
+  },
+  "ruff": "passed on two touched Python files; exit0",
+  "ast": "two touched Python source files parse",
+  "actual_real_package_preparation": "pending transfer; not run",
+  "native_full_setup_construction": "not implemented or run by this data-only change",
+  "production_gates": "unchanged",
+  "actions_started": 0,
+  "compiler_executed": false,
+  "extractor_executed": false,
+  "installer_executed": false,
+  "key_operations_performed": false,
+  "signing_performed": false,
+  "trust_store_changed": false,
+  "permissions_changed": false,
+  "operational_qualification": false,
+  "full_signing_chain_qualified": false,
+  "patch_check": "exact apply against base index yields identical candidate source tree",
+  "prepared_branch_has_push_workflow_match": false,
+  "push_event_source_rules": [
+    {
+      "path": ".github/workflows/ci.yml",
+      "branches": [
+        "main",
+        "master"
+      ],
+      "candidate_branch_matches": false
+    },
+    {
+      "path": ".github/workflows/cloud-foundation-first-run.yml",
+      "branches": [
+        "cloud/costflow-foundation-20261001"
+      ],
+      "candidate_branch_matches": false
+    },
+    {
+      "path": ".github/workflows/cloud-foundation.yml",
+      "branches": [
+        "cloud/windows-unsigned-activation-20261002"
+      ],
+      "candidate_branch_matches": false
+    },
+    {
+      "path": ".github/workflows/cloud-perf-foundation-smoke.yml",
+      "branches": [
+        "cloud/costflow-foundation-20261001"
+      ],
+      "candidate_branch_matches": false
+    },
+    {
+      "path": ".github/workflows/cloud-signing-native-rehearsal.yml",
+      "branches": [
+        "cloud/signing-native-ownership-activation-v4"
+      ],
+      "candidate_branch_matches": false
+    },
+    {
+      "path": ".github/workflows/cloud-signing-root-rehearsal.yml",
+      "branches": [
+        "cloud/signing-root-rehearsal-activation-v7"
+      ],
+      "candidate_branch_matches": false
+    },
+    {
+      "path": ".github/workflows/cloud-unsigned-product.yml",
+      "branches": [
+        "cloud/unsigned-product-activation-v5"
+      ],
+      "candidate_branch_matches": false
+    },
+    {
+      "path": ".github/workflows/cloud-velopack-fixture.yml",
+      "branches": [
+        "cloud/velopack-fixture-activation-v3"
+      ],
+      "candidate_branch_matches": false
+    },
+    {
+      "path": ".github/workflows/cloud-windows-acceptance.yml",
+      "branches": [
+        "cloud/windows-unified-activation-20261002"
+      ],
+      "candidate_branch_matches": false
+    },
+    {
+      "path": ".github/workflows/cloud-windows-baseline-inventory.yml",
+      "branches": [
+        "cloud/windows-baseline-inventory-activation-20261003"
+      ],
+      "candidate_branch_matches": false
+    },
+    {
+      "path": ".github/workflows/cloud-windows-historical-diagnostic.yml",
+      "branches": [
+        "cloud/windows-coherent-guard-activation-20261003"
+      ],
+      "candidate_branch_matches": false
+    },
+    {
+      "path": ".github/workflows/cloud-windows-native-upgrade.yml",
+      "branches": [
+        "cloud/windows-native-upgrade-activation-20261004"
+      ],
+      "candidate_branch_matches": false
+    },
+    {
+      "path": ".github/workflows/cloud-windows-observer-launch-selfcheck.yml",
+      "branches": [
+        "cloud/windows-census-native-details-activation-20261003"
+      ],
+      "candidate_branch_matches": false
+    },
+    {
+      "path": ".github/workflows/cloud-windows-targeted-diagnostic.yml",
+      "branches": [
+        "cloud/windows-targeted-guard-activation-20261003"
+      ],
+      "candidate_branch_matches": false
+    },
+    {
+      "path": ".github/workflows/native-source-auth.yml",
+      "branches": [
+        "cloud/native-source-auth-qualify-20261002"
+      ],
+      "candidate_branch_matches": false
+    },
+    {
+      "path": ".github/workflows/private-postgres-source.yml",
+      "branches": [
+        "cloud/private-postgres-qualify-20261002"
+      ],
+      "candidate_branch_matches": false
+    },
+    {
+      "path": ".github/workflows/same-host-components-synthetic.yml",
+      "branches": [
+        "cloud/same-host-components-delivery-20261004"
+      ],
+      "candidate_branch_matches": false
+    },
+    {
+      "path": ".github/workflows/same-host-recovery-synthetic.yml",
+      "branches": [
+        "cloud/same-host-recovery-path-qualify-20261003"
+      ],
+      "candidate_branch_matches": false
+    },
+    {
+      "path": ".github/workflows/synthetic-fresh-cluster.yml",
+      "branches": [
+        "cloud/synthetic-fresh-cluster-qualify-20261002"
+      ],
+      "candidate_branch_matches": false
+    }
+  ]
+}

@@ -1,0 +1,256 @@
+diff --git a/scripts/cloud_unsigned_product.py b/scripts/cloud_unsigned_product.py
+index 4e301a23ef579b0f54154ec55e1ebd1103ba4cb4..9041ee97633c3609735007ad48b24d66bf5c2ce7 100644
+--- a/scripts/cloud_unsigned_product.py
++++ b/scripts/cloud_unsigned_product.py
+@@ -27,6 +27,7 @@ from pathlib import Path
+ ROOT = Path(__file__).resolve().parents[1]
+ sys.path.insert(0, str(ROOT))
+ from costflow.services.package_content import package_content_digest  # noqa: E402
++from scripts import build_full_setup as full_builder  # noqa: E402
+ from scripts import cloud_dev  # noqa: E402
+ from scripts import cloud_release_assets as acquisition  # noqa: E402
+ from scripts import cloud_velopack_fixture as mechanics  # noqa: E402
+@@ -854,6 +855,103 @@ def read_diagnostic_artifact(archive_path, scratch, expected_source, expected_ru
+             "outer_zip_crc_and_all_members_read": True, "inner": result, **FALSE_FLAGS}
+ 
+ 
++FULL_INPUT_SOURCE = {"commit": "71a3d52c83fd0a7b42e6476c72949b80859b972e",
++                     "tree": "26914ff1c82be4893ae3a3f84feacd29c1faea7e"}
++FULL_INPUT_PINS = {
++    "scripts/build_full_setup.py": {"bytes": 11598, "sha256": "16b8fd7f2f8198b2bf34aa86ead43ef659fe8f4118257272918385739148fe35"},
++    "installer/CostFlow-Full-Setup.iss": {"bytes": 10206, "sha256": "4313c1a5680fe6c28a736734321c0efab175f3bf92131cc9f1cbae54cdef8d6d"},
++    "velopack_poc/InstallCert.ps1": {"bytes": 2664, "sha256": "162af7974c774d68a3ba84f9e97ddd9a06bdbcadd5c643d075d6a942a5070ae9"},
++    "scripts/cloud_inno_compiler_lock.json": {"bytes": 16988, "sha256": "c44e4bc9d2993bba84b68fede783b7f6e0a772df9a1811445b6af0f776e9776e"},
++    "scripts/cloud_inno_extract_windows_lock.json": {"bytes": 4179, "sha256": "5e5ce0cad603feade8b7a3d2eecd0a1fad0c39c24c6be99d66395932cd04f7b5"}}
++FULL_PUBLIC_CA = {"bytes": 1382, "sha256": "5d4e6ba6d3bb0ac2a39e270874f3ea6a9afa3239c05cb9d706583b0cbd44e5a9"}
++FULL_PREPARATION_FLAGS = {**FALSE_FLAGS, "ready": False, "enabled": False,
++    "execution_authorized": False, "execution_enabled": False,
++    "compiler_executed": False, "extractor_executed": False,
++    "authenticated_api_provenance_verified": False, "signer_intake_accepted": False}
++
++
++def prepare_retained_full_setup(outer, output, expected_source, expected_run, expected_sha, public_ca):
++    """Stage the real retained unsigned Setup and fixed public outer inputs as data.
++
++    A manifest is a construction preview, never production lock admission or a
++    signed-inner completion. No compiler, extractor, installer, key or network
++    operation is available here. The original artifact is independently read
++    with the existing complete retained-package reader before staging.
++    """
++    require(set(expected_source) == {"commit", "tree"}
++            and all(signing._hex(value, 40) for value in expected_source.values())
++            and isinstance(expected_run, str) and re.fullmatch(r"[1-9][0-9]*", expected_run)
++            and signing._hex(expected_sha), "FULL_PREPARED_ORIGIN")
++    outer, public_ca = Path(outer), Path(public_ca)
++    signing._ordinary(outer)
++    signing._ordinary(public_ca)
++    require(public_ca.suffix.lower() == ".cer" and file_identity(public_ca) == FULL_PUBLIC_CA,
++            "FULL_PUBLIC_CA")
++    require(Path(full_builder.__file__).absolute() == ROOT / "scripts/build_full_setup.py",
++            "FULL_BUILDER_ROOT")
++
++    def unchanged_inputs():
++        for name, pin in FULL_INPUT_PINS.items():
++            signing._ordinary(ROOT / name)
++            require(file_identity(ROOT / name) == pin, "FULL_CONTROLLER_INPUT")
++        signing._ordinary(public_ca)
++        require(file_identity(public_ca) == FULL_PUBLIC_CA, "FULL_PUBLIC_CA")
++
++    unchanged_inputs()
++    before = file_identity(outer)
++    target = Path(output).absolute()
++    require(".." not in target.parts and not any(p.is_symlink() or p.is_junction()
++            for p in (target, *target.parents)), "FULL_OUTPUT_ALIAS")
++    output = cloud_dev.fresh_output(str(target))
++    report = {"schema": "costflow.retained_full_setup_preparation.v1", "passed": False,
++              "producer_source": expected_source, "producer_run_id": expected_run,
++              "original_artifact": before, **FULL_PREPARATION_FLAGS}
++    try:
++        report["readback"] = read_diagnostic_artifact(outer, output / "readback",
++            expected_source, expected_run, expected_sha)
++        setup = output / "readback/inner/CostFlow-win-Setup.exe"
++        signing._ordinary(setup)
++        setup_pin = file_identity(setup)
++        staging = output / "staged"
++        staging.mkdir(mode=0o700)
++        full_builder.stage_public_inputs(staging, ROOT / "installer/CostFlow-Full-Setup.iss",
++            setup, public_ca, ROOT / "velopack_poc/InstallCert.ps1")
++        copies = {
++            "installer/CostFlow-Full-Setup.iss": FULL_INPUT_PINS["installer/CostFlow-Full-Setup.iss"],
++            "dist_full/CostFlow-Setup.exe": setup_pin, "dist_full/costflow_ca.cer": FULL_PUBLIC_CA,
++            "dist_full/InstallCert.ps1": FULL_INPUT_PINS["velopack_poc/InstallCert.ps1"]}
++        rows = [{"path": name, **pin} for name, pin in sorted(copies.items())]
++        signing._inventory(rows, staging)
++        preview = {"schema": "costflow.full_setup_unsigned_inputs.v1", "version": VERSION,
++            "producer_source": expected_source, "producer_run_id": expected_run,
++            "original_artifact": before, "controller_input_source": FULL_INPUT_SOURCE,
++            "controller_inputs": FULL_INPUT_PINS, "inner_setup_kind": "unsigned_retained_product",
++            "files": rows, "expected_output_name": "CostFlow-Full-Setup-" + VERSION + ".exe",
++            "compiled_installer": None,
++            "extracted_files": [{"path": "tmp/" + Path(name).name, **pin}
++                                for name, pin in sorted(copies.items()) if name.startswith("dist_full/")],
++            **FULL_PREPARATION_FLAGS}
++        preview_path = output / "full-setup-inputs.preview.json"
++        _write_diagnostic_json(preview_path, preview)
++        preview_pin = file_identity(preview_path)
++        expected_preview = (json.dumps(preview, sort_keys=True) + "\n").encode()
++        require(preview_pin == {"bytes": len(expected_preview),
++                               "sha256": hashlib.sha256(expected_preview).hexdigest()}, "FULL_PREVIEW_DRIFT")
++        unchanged_inputs()
++        signing._inventory(rows, staging)
++        require(file_identity(setup) == setup_pin and file_identity(outer) == before,
++                "FULL_ORIGINAL_DRIFT")
++        require(file_identity(preview_path) == preview_pin, "FULL_PREVIEW_DRIFT")
++        report.update(passed=True, prepared_inputs=preview_pin, staged_files=4,
++            required_next_gate="original artifact API provenance and exact unsigned construction intake; native compile/readback and owned Job cleanup; separate signed-inner and outer-signature admission")
++        return report
++    except BaseException as error:
++        report["failure_code"] = failure_code(error)
++        raise
++    finally:
++        _write_diagnostic_json(output / "preparation.json", report)
++
++
+ def prepare_retained_payload(outer, output, expected_source, expected_run, expected_sha):
+     """Prepare existing signer inventory data from retained bytes; grant no intake.
+ 
+diff --git a/tests/test_retained_full_setup_preparation.py b/tests/test_retained_full_setup_preparation.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..b78f382c963d5e55b43893df17dee06e1aacf299
+--- /dev/null
++++ b/tests/test_retained_full_setup_preparation.py
+@@ -0,0 +1,134 @@
++"""Data-only Full Setup input contracts using the existing synthetic package model."""
++import json
++import shutil
++import zipfile
++
++import pytest
++from test_cloud_unsigned_package_diagnostic import retained as retained
++from test_cloud_velopack_fixture import packaged_fixture as packaged_fixture
++
++from scripts import cloud_unsigned_product as product
++
++
++@pytest.fixture
++def full_model(retained, tmp_path, monkeypatch):
++    transport, _, source, setup, _ = retained
++    outer = tmp_path / "outer.zip"
++    summary = {"source": source, "run_id": "123", "attempt": 1, "passed": True,
++               "checks_passed": True, "cleanup": {"complete": True},
++               "transport": product.file_identity(transport), **product.FALSE_FLAGS}
++    with zipfile.ZipFile(outer, "x") as archive:
++        archive.write(transport, "unsigned-package.zip")
++        archive.writestr("summary.json", json.dumps(summary))
++    original_root = product.ROOT
++    root = tmp_path / "controller-inputs"
++    for name in product.FULL_INPUT_PINS:
++        path = root / name
++        path.parent.mkdir(parents=True, exist_ok=True)
++        shutil.copyfile(original_root / name, path)
++    monkeypatch.setattr(product, "ROOT", root)
++    monkeypatch.setattr(product.full_builder, "__file__", str(root / "scripts/build_full_setup.py"))
++    ca = tmp_path / "synthetic-public.cer"
++    ca.write_bytes(b"synthetic public certificate bytes; never installed")
++    monkeypatch.setattr(product, "FULL_PUBLIC_CA", product.file_identity(ca))
++    return outer, source, setup, ca, root
++
++
++def prepare(model, output, **kwargs):
++    outer, source, _, ca, _ = model
++    return product.prepare_retained_full_setup(outer, output, kwargs.get("source", source), "123",
++        kwargs.get("digest", product.file_identity(outer)["sha256"]), ca)
++
++
++def test_exact_source_bound_unsigned_construction_preview_and_no_authority(full_model, tmp_path, monkeypatch):
++    outer, source, setup, ca, root = full_model
++    original = outer.read_bytes()
++    pins = {name: product.file_identity(root / name) for name in product.FULL_INPUT_PINS}
++    def forbidden(*args, **kwargs):
++        pytest.fail("Data-only preparation must not acquire, launch, sign or install")
++    monkeypatch.setattr(product.subprocess, "run", forbidden)
++    monkeypatch.setattr(product, "diagnostic_command", forbidden)
++    monkeypatch.setattr(product.acquisition, "HttpTransport", forbidden)
++    monkeypatch.setattr(product.full_builder, "find_iscc", forbidden)
++    monkeypatch.setattr(product.full_builder, "find_signtool", forbidden)
++    monkeypatch.setattr(product.full_builder, "main", forbidden)
++    output = tmp_path / "prepared"
++    report = prepare(full_model, output)
++    preview = json.loads((output / "full-setup-inputs.preview.json").read_bytes())
++    assert report["passed"] is True and report["staged_files"] == 4
++    assert preview["producer_source"] == source and preview["producer_run_id"] == "123"
++    assert preview["inner_setup_kind"] == "unsigned_retained_product"
++    assert preview["compiled_installer"] is None
++    assert preview["expected_output_name"] == "CostFlow-Full-Setup-0.0.2.exe"
++    assert {row["path"] for row in preview["extracted_files"]} == {
++        "tmp/CostFlow-Setup.exe", "tmp/costflow_ca.cer", "tmp/InstallCert.ps1"}
++    assert (output / "staged/dist_full/CostFlow-Setup.exe").read_bytes() == setup.read_bytes()
++    assert (output / "staged/dist_full/costflow_ca.cer").read_bytes() == ca.read_bytes()
++    product.signing._inventory(preview["files"], output / "staged")
++    assert all(report[key] is preview[key] is False for key in product.FULL_PREPARATION_FLAGS)
++    assert {name: product.file_identity(root / name) for name in pins} == pins
++    assert outer.read_bytes() == original
++
++
++@pytest.mark.parametrize("change", ["source", "digest", "ca", "controller"])
++def test_independent_origin_and_public_input_pins_reject_mismatch(full_model, tmp_path, change):
++    _, source, _, ca, root = full_model
++    kwargs = {}
++    if change == "source":
++        kwargs["source"] = {**source, "commit": "c" * 40}
++    elif change == "digest":
++        kwargs["digest"] = "f" * 64
++    elif change == "ca":
++        ca.write_bytes(b"different public certificate")
++    else:
++        (root / "velopack_poc/InstallCert.ps1").write_bytes(b"different script")
++    output = tmp_path / "blocked"
++    with pytest.raises((product.ProductError, product.signing.PreparationError)):
++        prepare(full_model, output, **kwargs)
++    if output.exists():
++        report = json.loads((output / "preparation.json").read_bytes())
++        assert report["passed"] is False and report["execution_authorized"] is False
++    assert not (output / "full-setup-inputs.preview.json").exists()
++
++
++def test_extra_staged_target_is_refused(full_model, tmp_path, monkeypatch):
++    stage = product.full_builder.stage_public_inputs
++    def extra(root, *args):
++        result = stage(root, *args)
++        (root / "dist_full/Unexpected.exe").write_bytes(b"never executed")
++        return result
++    monkeypatch.setattr(product.full_builder, "stage_public_inputs", extra)
++    output = tmp_path / "extra-target"
++    with pytest.raises(product.signing.PreparationError):
++        prepare(full_model, output)
++    assert json.loads((output / "preparation.json").read_bytes())["passed"] is False
++    assert not (output / "full-setup-inputs.preview.json").exists()
++
++
++@pytest.mark.parametrize("change", ["staged", "preview"])
++def test_post_staging_drift_never_receives_success(full_model, tmp_path, monkeypatch, change):
++    write = product._write_diagnostic_json
++    output = tmp_path / "mutated"
++    def mutate(path, value):
++        write(path, value)
++        if path.name == "full-setup-inputs.preview.json":
++            if change == "staged":
++                (output / "staged/dist_full/CostFlow-Setup.exe").write_bytes(b"changed after staging")
++            else:
++                path.write_bytes(path.read_bytes().replace(b'"enabled": false', b'"enabled": true'))
++    monkeypatch.setattr(product, "_write_diagnostic_json", mutate)
++    with pytest.raises((product.ProductError, product.signing.PreparationError)):
++        prepare(full_model, output)
++    report = json.loads((output / "preparation.json").read_bytes())
++    assert report["passed"] is False and all(report[k] is False for k in product.FULL_PREPARATION_FLAGS)
++
++
++def test_replay_preserves_existing_output(full_model, tmp_path):
++    output = tmp_path / "existing"
++    output.mkdir()
++    sentinel = output / "keep.txt"
++    sentinel.write_bytes(b"existing consumer data")
++    with pytest.raises(FileExistsError):
++        prepare(full_model, output)
++    assert sentinel.read_bytes() == b"existing consumer data"
++    assert list(output.iterdir()) == [sentinel]

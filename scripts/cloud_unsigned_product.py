@@ -27,6 +27,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from costflow.services.package_content import package_content_digest  # noqa: E402
+from scripts import build_full_setup as full_builder  # noqa: E402
 from scripts import cloud_dev  # noqa: E402
 from scripts import cloud_release_assets as acquisition  # noqa: E402
 from scripts import cloud_velopack_fixture as mechanics  # noqa: E402
@@ -852,6 +853,103 @@ def read_diagnostic_artifact(archive_path, scratch, expected_source, expected_ru
     return {"schema": "costflow.actual_artifact_readback.v1", "passed": True,
             "source": expected_source, "run_id": expected_run, "artifact": before,
             "outer_zip_crc_and_all_members_read": True, "inner": result, **FALSE_FLAGS}
+
+
+FULL_INPUT_SOURCE = {"commit": "71a3d52c83fd0a7b42e6476c72949b80859b972e",
+                     "tree": "26914ff1c82be4893ae3a3f84feacd29c1faea7e"}
+FULL_INPUT_PINS = {
+    "scripts/build_full_setup.py": {"bytes": 11598, "sha256": "16b8fd7f2f8198b2bf34aa86ead43ef659fe8f4118257272918385739148fe35"},
+    "installer/CostFlow-Full-Setup.iss": {"bytes": 10206, "sha256": "4313c1a5680fe6c28a736734321c0efab175f3bf92131cc9f1cbae54cdef8d6d"},
+    "velopack_poc/InstallCert.ps1": {"bytes": 2664, "sha256": "162af7974c774d68a3ba84f9e97ddd9a06bdbcadd5c643d075d6a942a5070ae9"},
+    "scripts/cloud_inno_compiler_lock.json": {"bytes": 16988, "sha256": "c44e4bc9d2993bba84b68fede783b7f6e0a772df9a1811445b6af0f776e9776e"},
+    "scripts/cloud_inno_extract_windows_lock.json": {"bytes": 4179, "sha256": "5e5ce0cad603feade8b7a3d2eecd0a1fad0c39c24c6be99d66395932cd04f7b5"}}
+FULL_PUBLIC_CA = {"bytes": 1382, "sha256": "5d4e6ba6d3bb0ac2a39e270874f3ea6a9afa3239c05cb9d706583b0cbd44e5a9"}
+FULL_PREPARATION_FLAGS = {**FALSE_FLAGS, "ready": False, "enabled": False,
+    "execution_authorized": False, "execution_enabled": False,
+    "compiler_executed": False, "extractor_executed": False,
+    "authenticated_api_provenance_verified": False, "signer_intake_accepted": False}
+
+
+def prepare_retained_full_setup(outer, output, expected_source, expected_run, expected_sha, public_ca):
+    """Stage the real retained unsigned Setup and fixed public outer inputs as data.
+
+    A manifest is a construction preview, never production lock admission or a
+    signed-inner completion. No compiler, extractor, installer, key or network
+    operation is available here. The original artifact is independently read
+    with the existing complete retained-package reader before staging.
+    """
+    require(set(expected_source) == {"commit", "tree"}
+            and all(signing._hex(value, 40) for value in expected_source.values())
+            and isinstance(expected_run, str) and re.fullmatch(r"[1-9][0-9]*", expected_run)
+            and signing._hex(expected_sha), "FULL_PREPARED_ORIGIN")
+    outer, public_ca = Path(outer), Path(public_ca)
+    signing._ordinary(outer)
+    signing._ordinary(public_ca)
+    require(public_ca.suffix.lower() == ".cer" and file_identity(public_ca) == FULL_PUBLIC_CA,
+            "FULL_PUBLIC_CA")
+    require(Path(full_builder.__file__).absolute() == ROOT / "scripts/build_full_setup.py",
+            "FULL_BUILDER_ROOT")
+
+    def unchanged_inputs():
+        for name, pin in FULL_INPUT_PINS.items():
+            signing._ordinary(ROOT / name)
+            require(file_identity(ROOT / name) == pin, "FULL_CONTROLLER_INPUT")
+        signing._ordinary(public_ca)
+        require(file_identity(public_ca) == FULL_PUBLIC_CA, "FULL_PUBLIC_CA")
+
+    unchanged_inputs()
+    before = file_identity(outer)
+    target = Path(output).absolute()
+    require(".." not in target.parts and not any(p.is_symlink() or p.is_junction()
+            for p in (target, *target.parents)), "FULL_OUTPUT_ALIAS")
+    output = cloud_dev.fresh_output(str(target))
+    report = {"schema": "costflow.retained_full_setup_preparation.v1", "passed": False,
+              "producer_source": expected_source, "producer_run_id": expected_run,
+              "original_artifact": before, **FULL_PREPARATION_FLAGS}
+    try:
+        report["readback"] = read_diagnostic_artifact(outer, output / "readback",
+            expected_source, expected_run, expected_sha)
+        setup = output / "readback/inner/CostFlow-win-Setup.exe"
+        signing._ordinary(setup)
+        setup_pin = file_identity(setup)
+        staging = output / "staged"
+        staging.mkdir(mode=0o700)
+        full_builder.stage_public_inputs(staging, ROOT / "installer/CostFlow-Full-Setup.iss",
+            setup, public_ca, ROOT / "velopack_poc/InstallCert.ps1")
+        copies = {
+            "installer/CostFlow-Full-Setup.iss": FULL_INPUT_PINS["installer/CostFlow-Full-Setup.iss"],
+            "dist_full/CostFlow-Setup.exe": setup_pin, "dist_full/costflow_ca.cer": FULL_PUBLIC_CA,
+            "dist_full/InstallCert.ps1": FULL_INPUT_PINS["velopack_poc/InstallCert.ps1"]}
+        rows = [{"path": name, **pin} for name, pin in sorted(copies.items())]
+        signing._inventory(rows, staging)
+        preview = {"schema": "costflow.full_setup_unsigned_inputs.v1", "version": VERSION,
+            "producer_source": expected_source, "producer_run_id": expected_run,
+            "original_artifact": before, "controller_input_source": FULL_INPUT_SOURCE,
+            "controller_inputs": FULL_INPUT_PINS, "inner_setup_kind": "unsigned_retained_product",
+            "files": rows, "expected_output_name": "CostFlow-Full-Setup-" + VERSION + ".exe",
+            "compiled_installer": None,
+            "extracted_files": [{"path": "tmp/" + Path(name).name, **pin}
+                                for name, pin in sorted(copies.items()) if name.startswith("dist_full/")],
+            **FULL_PREPARATION_FLAGS}
+        preview_path = output / "full-setup-inputs.preview.json"
+        _write_diagnostic_json(preview_path, preview)
+        preview_pin = file_identity(preview_path)
+        expected_preview = (json.dumps(preview, sort_keys=True) + "\n").encode()
+        require(preview_pin == {"bytes": len(expected_preview),
+                               "sha256": hashlib.sha256(expected_preview).hexdigest()}, "FULL_PREVIEW_DRIFT")
+        unchanged_inputs()
+        signing._inventory(rows, staging)
+        require(file_identity(setup) == setup_pin and file_identity(outer) == before,
+                "FULL_ORIGINAL_DRIFT")
+        require(file_identity(preview_path) == preview_pin, "FULL_PREVIEW_DRIFT")
+        report.update(passed=True, prepared_inputs=preview_pin, staged_files=4,
+            required_next_gate="original artifact API provenance and exact unsigned construction intake; native compile/readback and owned Job cleanup; separate signed-inner and outer-signature admission")
+        return report
+    except BaseException as error:
+        report["failure_code"] = failure_code(error)
+        raise
+    finally:
+        _write_diagnostic_json(output / "preparation.json", report)
 
 
 def prepare_retained_payload(outer, output, expected_source, expected_run, expected_sha):

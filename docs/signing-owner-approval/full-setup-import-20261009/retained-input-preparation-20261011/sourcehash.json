@@ -1,0 +1,118 @@
+{
+  "schema": "costflow.full_setup_retained_input_preparation_source.v1",
+  "base": {
+    "commit": "71a3d52c83fd0a7b42e6476c72949b80859b972e",
+    "tree": "26914ff1c82be4893ae3a3f84feacd29c1faea7e"
+  },
+  "scope": "data_only_real_retained_unsigned_setup_to_fixed_full_setup_inputs",
+  "candidate_source": {
+    "scripts/cloud_unsigned_product.py": {
+      "bytes": 74757,
+      "sha256": "39174b1a1d6ed4812ab152b5063ae9bfd19197b9de9da1cdbd3687f701a728cc"
+    },
+    "tests/test_retained_full_setup_preparation.py": {
+      "bytes": 6703,
+      "sha256": "b2fc7b14829f94b68414c7a45218dc30c2993fe82b75750f13926e37b40e2cc9"
+    }
+  },
+  "original_source": {
+    "scripts/cloud_unsigned_product.py": {
+      "bytes": 68560,
+      "sha256": "5358aecf52cb72f22e79775ae0c10b002cf0c26140e67a5571a8c1cc3566b054"
+    }
+  },
+  "unchanged_controller_inputs": {
+    "scripts/build_full_setup.py": {
+      "bytes": 11598,
+      "sha256": "16b8fd7f2f8198b2bf34aa86ead43ef659fe8f4118257272918385739148fe35"
+    },
+    "installer/CostFlow-Full-Setup.iss": {
+      "bytes": 10206,
+      "sha256": "4313c1a5680fe6c28a736734321c0efab175f3bf92131cc9f1cbae54cdef8d6d"
+    },
+    "velopack_poc/InstallCert.ps1": {
+      "bytes": 2664,
+      "sha256": "162af7974c774d68a3ba84f9e97ddd9a06bdbcadd5c643d075d6a942a5070ae9"
+    },
+    "scripts/cloud_inno_compiler_lock.json": {
+      "bytes": 16988,
+      "sha256": "c44e4bc9d2993bba84b68fede783b7f6e0a772df9a1811445b6af0f776e9776e"
+    },
+    "scripts/cloud_inno_extract_windows_lock.json": {
+      "bytes": 4179,
+      "sha256": "5e5ce0cad603feade8b7a3d2eecd0a1fad0c39c24c6be99d66395932cd04f7b5"
+    }
+  },
+  "ci_workflow": {
+    "path": ".github/workflows/ci.yml",
+    "sha256": "b1a8ce43ebf6f1b482089e58fa2fbf39aefea49a66b33b9092a4af217e38bbf0"
+  },
+  "public_diagnostic": {
+    "run_id": "38104669194",
+    "attempt": 1,
+    "workflow_sha": "dbc823ab4b34b65c06c1044327bea8325efeaa42",
+    "closed_successor": "c3df188690b6be48f5aa9ec895165fb3bfb43322",
+    "artifact_id": 11688539547,
+    "library_file_id": "libfile_8bca2735e5088191a4993aeb5f34786f",
+    "outer": {
+      "bytes": 1858,
+      "sha256": "e81e4efa83ab2f18f1477e45ea84d04025f0c538642ee27678862eab8dba700c"
+    },
+    "summary": {
+      "bytes": 4574,
+      "sha256": "06452e8f131e0c27b3aba497e9b822573dd81c4edcce19975b3b54031ff9bd57"
+    },
+    "delivery": "explicitly_authorized_task_message_base64; original bytes independently decoded and verified",
+    "transport_blocker_resolved": true,
+    "qualification_scope": "public material placement/file cleanup and native file identity observations only"
+  },
+  "published_owner_qa": {
+    "owner_commit": "75549b7695e0bcd971e34e7a8b6072cb9404aa5c",
+    "qa_commit": "a4c0d98de148048b8c93f71b8eb38f19ff8ec749",
+    "identity_evidence": "coordinating task attestation; actual Signing repository not accessed",
+    "operational_tool_admission": "pending"
+  },
+  "real_retained_package": {
+    "run_id": "38016567437",
+    "attempt": 1,
+    "workflow_head_sha": "e1753a97b95ced195fe2ccb958d3cdc44ae0fe9d",
+    "workflow_head_tree": "8ecb5d37db7643e8ae795536a4a84cde1944d805",
+    "run_conclusion": "success; GitHub metadata independently read",
+    "library_file_id": "libfile_959982384bf88191809dd98d3c4071c3",
+    "filename": "costflow-unsigned-package-38016567437-attempt1.zip",
+    "listed_bytes": 209733641,
+    "actual_bytes_verified": false,
+    "actual_sha256": null,
+    "original_api_digest": null,
+    "readback_library_file_id": "libfile_700be2ee7a988191b471f49c59563077",
+    "readback_listed_bytes": 1003,
+    "current_github_artifact_count": 0,
+    "consumer_transfer_failure": "library download request failed: hosted apps tools/list request failed: network",
+    "consumer_transfer_attempts": 1,
+    "retry_or_alternate_transport_used": false,
+    "in_package_source_identity_verified": false
+  },
+  "ready": false,
+  "enabled": false,
+  "execution_authorized": false,
+  "signing_allowed": false,
+  "signing_intake_eligible": false,
+  "installer_executed": false,
+  "trust_store_changed": false,
+  "full_signing_chain_qualified": false,
+  "native_full_setup_validation_prepared": false,
+  "pending": [
+    "Materialize the retained original package and independent receipt by an authorized supported route; independently bind original digest/source/size before this API is used on real bytes.",
+    "Review a separate exact unsigned-outer native construction intake, bounded existing OwnedCommand and shared reader adapter; no signed-inner completion or production lock bypass.",
+    "One unsigned compile using actual unchanged ISS and retained real Setup, exact three-member CRC/hash/readback and nested Setup/full digest; owned Job/tree and literal cleanup/failure evidence.",
+    "Fresh unreserved minute/storage review and explicit one-run authorization; current approximately95 standard minutes is context, not a reservation.",
+    "Operational verifier/tool admission and fresh same-source six-job CI, producer/fixed tags, owner/custody/trust scopes, wrapper/Full Setup signature and independent QA remain pending."
+  ],
+  "implementation_patch": {
+    "bytes": 14455,
+    "sha256": "9b74f38f04dfa74d78c05a555e3569e647a6cf2055dbc08da36eae40767e357a",
+    "base_tree": "26914ff1c82be4893ae3a3f84feacd29c1faea7e",
+    "applied_source_tree": "8eba7064e99c26fa651603e060658bbf05a748cc",
+    "exact_apply_check_passed": true
+  }
+}
