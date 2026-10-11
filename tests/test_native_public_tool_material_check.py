@@ -1,154 +1,114 @@
-"""Focused offline byte/cleanup checks; never execute the Windows binaries."""
+"""Ordinary project collection must not require external public tool materials."""
 from __future__ import annotations
 
-import argparse
-import hashlib
+import fnmatch
 import importlib.util
 import os
+import re
+import struct
+import subprocess
 import sys
 from pathlib import Path
 
 import pytest
-import yaml
 
 HERE = Path(__file__).resolve().parent
-REPO = Path(os.environ["CF_PUBLIC_SUPPLY_CHECKOUT"])
-ZIP = Path(os.environ["CF_PUBLIC_TOOL_ZIP"])
+ENTRY = HERE / "public_tool_material_check_cases.py"
+if not ENTRY.is_file():
+    ENTRY = HERE.parent / ".github/diagnostics/public_tool_material_check_cases.py"
 DRIVER = HERE / "native-public-tool-material-check.py"
-WORKFLOW = HERE / "native-minimum-diagnostic.disabled.yml"
 if not DRIVER.is_file():
     DRIVER = HERE.parent / ".github/diagnostics/native-public-tool-material-check.py"
-    WORKFLOW = HERE.parent / ".github/workflows/native-minimum-diagnostic.yml"
-spec = importlib.util.spec_from_file_location("public_material_candidate", DRIVER)
+spec = importlib.util.spec_from_file_location("public_material_collection_check", DRIVER)
 check = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(check)
 
 
-@pytest.fixture
-def inputs(tmp_path):
-    helper = check.load_helper(REPO)
-    raw = check.pinned(REPO / check.PROFILE, check.PROFILE_SHA)
-    original = helper.decode(raw)
-    controller = tmp_path / "controller"
-    for name in ("scripts/cloud_inno_compiler_lock.json", "scripts/cloud_inno_extract_windows_lock.json",
-                 "scripts/public/costflow_ca.cer"):
-        target = controller / name
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes((REPO / name).read_bytes())
-    compiler = helper.decode((controller / "scripts/cloud_inno_compiler_lock.json").read_bytes())
-    extractor = helper.decode((controller / "scripts/cloud_inno_extract_windows_lock.json").read_bytes())
-    return helper, raw, original, controller, compiler, extractor
+def test_collection_without_external_public_material_environment():
+    # The complete ten-case byte/cleanup diagnostic has an explicit entry;
+    # ordinary pytest's test_*.py selection does not collect it implicitly.
+    assert ENTRY.is_file() and not fnmatch.fnmatch(ENTRY.name, "test_*.py")
+    names = ("SystemRoot", "WINDIR", "SystemDrive", "PATH", "COMSPEC", "TEMP", "TMP", "USERPROFILE",
+             "APPDATA", "LOCALAPPDATA", "ProgramFiles", "ProgramFiles(x86)")
+    public = {key: os.environ[key] for key in names if key in os.environ}
+    public.update(PYTHONDONTWRITEBYTECODE="1", PYTEST_DISABLE_PLUGIN_AUTOLOAD="1")
+    assert "CF_PUBLIC_SUPPLY_CHECKOUT" not in public and "CF_PUBLIC_TOOL_ZIP" not in public
+    result = subprocess.run([sys.executable, "-I", "-B", "-m", "pytest", "--collect-only", "-q",
+                             "-p", "no:cacheprovider", str(Path(__file__).resolve()), str(ENTRY)],
+                            env=public, capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert re.search(r"\b16 tests collected\b", result.stdout), result.stdout
+    assert "KeyError" not in result.stdout + result.stderr
 
 
-def test_real_locked_zip_materializes_all_members_and_ca_then_literal_cleanup(tmp_path, inputs):
-    helper, raw, original, controller, compiler, extractor = inputs
-    parent = tmp_path / "work"
-    parent.mkdir()
-    root = parent / "owned"
-    ledger = parent / "ledger.json"
-    boundary = parent / "boundary.txt"
-    boundary.write_bytes(b"sentinel")
-    value = check.material_input(helper, original, root, extractor)
-    helper.stage_material(ZIP, check.BUNDLE_SHA, 17983993, value, controller, controller, str(root), ledger)
-    sys.path.insert(0, str(REPO))
-    from scripts import cloud_wrapper_checkpoint as wrapper
-    from scripts import read_inno_payload as inno
-    assert inno.extracted_inventory(root / 'compiler') == inno.known_inventory(compiler['members'])
-    assert inno.extracted_inventory(root / 'extractor') == inno.known_inventory(extractor['members'])
-    for path in (root / 'compiler/ISCC.exe', root / 'extractor/innoextract.exe'):
-        assert wrapper.bound({'path': str(path), **wrapper.identity(path)}) == path
-    expected = check.material_rows(helper, value, compiler, extractor)
-    assert len(expected) == 105 and len(list(root.rglob('*'))) > 105
-    for row in expected:
-        data = Path(row['path']).read_bytes()
-        assert len(data) == row['bytes'] and hashlib.sha256(data).hexdigest() == row['sha256']
-    assert all(value[key] is False for key in check.AUTHORITY)
-    assert helper.decode(raw) == original and check.sha((REPO / check.PROFILE).read_bytes()) == check.PROFILE_SHA
-    with pytest.raises(helper.WiringError, match="OWNER_OPERATIONAL_TOOL_QUALIFICATION_PENDING"):
-        helper.operational_tools(original, controller)
-    helper.cleanup_material(ledger, str(root), expected)
-    helper.cleanup_material(ledger, str(root), expected)
-    assert not root.exists() and not ledger.exists() and boundary.read_bytes() == b"sentinel"
-
-
-def test_actual_cleanup_exception_drift_repeat_and_outside_boundary(tmp_path, inputs):
-    helper = inputs[0]
-    sentinel = tmp_path / "sentinel.txt"
-    sentinel.write_bytes(b"outside public sentinel")
-    results = check.cleanup_cases(helper, tmp_path, sentinel)
-    assert set(results) == {'controlled_exception', 'changed_file', 'outside_boundary'}
-    assert all(row['passed'] and row['repeat_cleanup'] == 'no-op' for row in results.values())
-    assert sorted(p.name for p in tmp_path.iterdir()) == ['controller', 'sentinel.txt']
-    assert sentinel.read_bytes() == b"outside public sentinel"
-
-
-@pytest.mark.parametrize('change', ['zip_sha', 'zip_bytes', 'extractor_identity', 'source_lock'])
-def test_real_supplier_rejects_drift_before_materialization(tmp_path, inputs, change):
-    helper, _, original, controller, _, extractor = inputs
-    parent = tmp_path / 'work'
-    parent.mkdir()
-    root = parent / 'owned'
-    ledger = parent / 'ledger.json'
-    value = check.material_input(helper, original, root, extractor)
-    digest, size = check.BUNDLE_SHA, 17983993
-    if change == 'zip_sha':
-        digest = '0' * 64
-    elif change == 'zip_bytes':
-        size -= 1
-    elif change == 'extractor_identity':
-        value['assembly']['extractor']['sha256'] = '0' * 64
-    else:
-        (controller / 'scripts/cloud_inno_compiler_lock.json').write_bytes(b'{}')
-    with pytest.raises(helper.WiringError):
-        helper.stage_material(ZIP, digest, size, value, controller, controller, str(root), ledger)
-    assert not root.exists() and not ledger.exists()
-
-
-def test_changed_helper_rejects_before_import(tmp_path):
-    path = tmp_path / check.HELPER
+def sdk_file(base, version="10.0.26100.0", machine=0x8664):
+    path = base / "Windows Kits/10/bin" / version / "x64/signtool.exe"
     path.parent.mkdir(parents=True)
-    path.write_text('raise RuntimeError("must never import")\n')
-    with pytest.raises(ValueError, match='PUBLIC_MATERIAL_INPUT_HASH'):
-        check.load_helper(tmp_path)
+    data = bytearray(256)
+    data[:2] = b"MZ"
+    struct.pack_into("<I", data, 60, 64)
+    data[64:68] = b"PE\0\0"
+    struct.pack_into("<H", data, 68, machine)
+    struct.pack_into("<H", data, 88, 0x20B if machine == 0x8664 else 0x10B)
+    path.write_bytes(data)
+    return path
 
 
-def test_public_child_environment_never_reads_private_values():
-    sys.path.insert(0, str(REPO))
-    from scripts.cloud_velopack_fixture import child_environment
-    class PublicOnly(dict):
-        def __getitem__(self, key):
-            assert key not in {'GITHUB_TOKEN', 'PFX_PATH', 'SIGNING_PASSWORD'}
-            return super().__getitem__(key)
-    env = PublicOnly(SystemRoot='C:\\Windows', PATH='C:\\Windows\\System32',
-                     GITHUB_TOKEN='inert-test-value', PFX_PATH='inert-test-path', SIGNING_PASSWORD='inert-test-value')
-    result = child_environment(env)
-    assert result['SystemRoot'] == 'C:\\Windows'
-    assert not any(key in result for key in ('GITHUB_TOKEN', 'PFX_PATH', 'SIGNING_PASSWORD'))
+def measured_version(_path):
+    # Explicit unit fixture, not a Windows observation or approved identity.
+    return {"file_version": "11.22.33.44", "version_resource_present": True}
 
 
-def test_linux_host_refuses_before_any_output(tmp_path):
-    if sys.platform == 'win32':
-        pytest.skip('Linux refusal check')
-    output = tmp_path / 'output'
-    options = argparse.Namespace(supply_root=tmp_path, controller_root=tmp_path, output=output, pwsh_path=tmp_path/'pwsh.exe')
-    with pytest.raises(ValueError, match='PUBLIC_MATERIAL_HOST'):
-        check.run(options, {})
-    assert not output.exists()
+def test_zero_valid_sdk_identity_fails_total_while_preserving_phase_results(tmp_path):
+    sdk_file(tmp_path, machine=0x14C)
+    discovery = check.scan_signtool(str(tmp_path), measured_version)
+    report = {"identity_discovery": discovery, "materialization": {"passed": True},
+              "cleanup": {"normal": {"passed": True}}}
+    assert discovery['passed'] is False and discovery['candidates'] == []
+    assert check.discovery_result(report) is False
+    assert report['materialization']['passed'] and report['cleanup']['normal']['passed']
 
 
-def test_candidate_single_job_closed_fixed_channel_and_eight_minute_cap():
-    workflow = yaml.safe_load(WORKFLOW.read_bytes())
-    event = workflow.get('on', workflow.get(True))
-    assert set(event) == {'workflow_dispatch'} and workflow['permissions'] == {'contents': 'read'}
-    assert len(workflow['jobs']) == 1
-    job = workflow['jobs']['native_inno_tool']
-    assert job['if'].lstrip().startswith('false &&') and job['runs-on'] == 'windows-2025'
-    assert job['timeout-minutes'] == 8 and 'strategy' not in job
-    steps = job['steps']
-    supplied = [s for s in steps if s.get('with', {}).get('path') == 'supply']
-    assert len(supplied) == 1 and supplied[0]['with']['ref'] == check.SUPPLY
-    assert supplied[0]['with']['persist-credentials'] is False
-    assert '${{ secrets.' not in WORKFLOW.read_text()
-    assert job['env']['CF_DIAGNOSTIC_SCRIPT_SHA256'] == check.sha(DRIVER.read_bytes())
-    assert event['workflow_dispatch']['inputs']['confirm_native_tool_check']['default'] is False
-    assert all(flag is False for flag in check.FLAGS.values())
+def test_one_sdk_identity_records_actual_bytes_without_approval(tmp_path):
+    path = sdk_file(tmp_path)
+    result = check.scan_signtool(str(tmp_path), measured_version)
+    assert result['passed'] and result['enumeration_complete']
+    assert len(result['candidates']) == 1 and result['selected_candidate'] is None
+    row = result['candidates'][0]
+    assert row['path'] == str(path) and row['bytes'] == 256 and row['sha256'] == check.sha(path.read_bytes())
+    assert row['pe_machine'] == '0x8664' and row['file_version'] == '11.22.33.44'
+
+
+def test_multiple_sdk_identities_are_all_recorded_and_left_for_review(tmp_path):
+    paths = [sdk_file(tmp_path, version) for version in ('10.0.19041.0', '10.0.26100.0')]
+    result = check.scan_signtool(str(tmp_path), measured_version)
+    assert result['passed'] and result['selection_review_pending'] and result['selected_candidate'] is None
+    assert {row['path'] for row in result['candidates']} == {str(path) for path in paths}
+
+
+def test_sdk_link_never_reads_outside_version_or_changes_sentinel(tmp_path):
+    outside = tmp_path / 'outside'
+    path = sdk_file(outside)
+    base = tmp_path / 'system'
+    root = base / 'Windows Kits/10/bin'
+    root.mkdir(parents=True)
+    try:
+        (root / '10.0.26100.0').symlink_to(path.parents[1], target_is_directory=True)
+    except OSError as error:
+        pytest.fail(f"Test fixture could not create its owned link: {error.errno}")
+    before = path.read_bytes()
+    def must_not_read(_path):
+        raise AssertionError('unsafe SDK path reached version reader')
+    result = check.scan_signtool(str(base), must_not_read)
+    assert result['passed'] is False and result['candidates'] == []
+    assert path.read_bytes() == before
+
+
+def test_sdk_enumeration_stops_at_the_fixed_bound(tmp_path):
+    root = tmp_path / 'Windows Kits/10/bin'
+    root.mkdir(parents=True)
+    for index in range(33):
+        (root / f'10.0.{19041 + index}.0').mkdir()
+    result = check.scan_signtool(str(tmp_path), measured_version)
+    assert result['passed'] is False and result['enumeration_complete'] is False
+    assert result['reason'] == 'SDK_ENUMERATION_LIMIT' and result['candidates'] == []

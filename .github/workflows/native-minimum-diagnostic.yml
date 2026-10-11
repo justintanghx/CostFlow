@@ -68,7 +68,7 @@ jobs:
       CF_CONFIRM_TOOL_CHECK: ${{ inputs.confirm_native_tool_check }}
       CF_WORKFLOW_SHA: ${{ github.workflow_sha }}
       CF_WORKFLOW_TREE: ${{ inputs.reviewed_source_tree }}
-      CF_DIAGNOSTIC_SCRIPT_SHA256: fe24bd0c3c16972c0f14280b74eebfa30527c7c8f27169fed1c89a787583f285
+      CF_DIAGNOSTIC_SCRIPT_SHA256: cc2a92954f90e407d6067d4af2c2430264adc5e51947c04d2d6ec9a2c96ba615
     steps:
       - name: Require fresh owner allowance on hosted native Windows
         timeout-minutes: 1
@@ -123,7 +123,7 @@ jobs:
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
         with:
           python-version: '3.13.7'
-      - name: Bind candidate and unchanged public wheel before execution
+      - name: Bind exact candidate before the public check
         timeout-minutes: 1
         run: |
           @'
@@ -137,18 +137,11 @@ jobs:
           assert not git('status', '--porcelain', '--untracked-files=all')
           for name, digest in (
               ('.github/diagnostics/native-public-tool-material-check.py', os.environ['CF_DIAGNOSTIC_SCRIPT_SHA256']),
-              ('.github/diagnostics/inno-tool-process.requirements.txt', 'd4997cea130e03820992a3684b983a1ca58753a93c6158b15c7ae57c8414ff60')):
+          ):
               path = root / name
               assert path.is_file() and not any(p.is_symlink() or p.is_junction() for p in (path, *path.parents))
               assert hashlib.sha256(path.read_bytes()).hexdigest() == digest
           '@ | python -I -B -
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: One existing hash-locked Windows process identity wheel
-        timeout-minutes: 1
-        run: |
-          python -I -B -m pip --isolated install --retries 0 --timeout 20 --quiet --no-index --no-cache-dir --no-input --disable-pip-version-check --only-binary=:all: --no-deps --require-hashes -r "$env:GITHUB_WORKSPACE/control/.github/diagnostics/inno-tool-process.requirements.txt"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -I -B -c "import psutil; assert psutil.__version__ == '7.2.2'"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Real public materialization discovery and literal cleanup
         id: qualify
@@ -176,12 +169,14 @@ jobs:
           assert data['original_profile_sha256'] == '7e142c419e6539b5526dbfb4edcb50dbed26655678e8deac3ec42c1b383c7d23'
           for flag in ('ready','enabled','execution_authorized','windows_qualified','consumer_qualified','signing_allowed','signing_performed',
                        'private_key_used','installer_executed','trust_store_changed','promotion_allowed',
-                       'full_signing_chain_qualified','original_profile_rewritten','platform_cancellation_proved'):
+                       'full_signing_chain_qualified','original_profile_rewritten','platform_cancellation_proved',
+                       'compiler_executed','extractor_executed','signtool_executed','process_tree_cleanup_tested'):
               assert data[flag] is False
           assert data['controlled_exception_is_platform_cancel'] is False
           if data['passed']:
               assert data['materialization']['passed'] and data['materialization']['zip_members'] == 104
-              assert data['public_process']['tree_cleanup_complete']
+              assert data['identity_discovery']['passed']
+              assert data['materialization']['entry'] == 'public_inputs'
               assert all(row['passed'] for row in data['cleanup'].values())
           '@ | python -I -B -
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

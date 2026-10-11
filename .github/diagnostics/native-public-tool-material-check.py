@@ -9,6 +9,7 @@ import importlib.util
 import json
 import os
 import re
+import stat
 import struct
 import subprocess
 import sys
@@ -34,7 +35,8 @@ FLAGS = dict(ready=False, enabled=False, execution_authorized=False, windows_qua
              signing_allowed=False, signing_performed=False, private_key_used=False,
              installer_executed=False, trust_store_changed=False, promotion_allowed=False,
              full_signing_chain_qualified=False, original_profile_rewritten=False,
-             platform_cancellation_proved=False)
+             platform_cancellation_proved=False, compiler_executed=False, extractor_executed=False,
+             signtool_executed=False, process_tree_cleanup_tested=False)
 
 
 def require(ok, code):
@@ -176,25 +178,95 @@ def native_file_version(path):
             "version_resource_present": True}
 
 
+def no_link(path):
+    for part in reversed((path, *path.parents)):
+        info = part.lstat()
+        require(not stat.S_ISLNK(info.st_mode) and not getattr(info, "st_file_attributes", 0) & 0x400,
+                "SDK_LINK")
+    require(path.stat().st_nlink == 1 if path.is_file() else True, "SDK_HARDLINK")
+
+
+def pe_identity(path):
+    with path.open("rb") as stream:
+        dos = stream.read(64)
+        require(len(dos) == 64 and dos[:2] == b"MZ", "PE_DOS")
+        offset = struct.unpack_from("<I", dos, 60)[0]
+        require(64 <= offset <= 1048576, "PE_OFFSET")
+        stream.seek(offset)
+        header = stream.read(26)
+    require(len(header) == 26 and header[:4] == b"PE\0\0", "PE_HEADER")
+    machine, magic = struct.unpack_from("<H", header, 4)[0], struct.unpack_from("<H", header, 24)[0]
+    require((machine, magic) in ((0x14C, 0x10B), (0x8664, 0x20B)), "PE_MACHINE")
+    return {"pe_machine": f"0x{machine:04x}", "optional_header_magic": f"0x{magic:04x}"}
+
+
+def scan_signtool(program_files_x86, version_reader=native_file_version):
+    result = {"passed": False, "candidates": [], "selected_candidate": None,
+              "selection_review_pending": False, "enumeration_complete": False,
+              "entry_limit": 32, "rejected_candidates": 0}
+    if not program_files_x86:
+        return {**result, "reason": "SYSTEM_PROGRAMFILES_X86_UNAVAILABLE"}
+    root = Path(program_files_x86) / "Windows Kits/10/bin"
+    try:
+        require(root.is_absolute() and ".." not in root.parts, "SDK_ROOT")
+        no_link(root)
+        require(root.is_dir(), "SDK_ROOT")
+        entries = []
+        with os.scandir(root) as iterator:
+            for entry in iterator:
+                if len(entries) == 32:
+                    return {**result, "reason": "SDK_ENUMERATION_LIMIT"}
+                entries.append(entry.name)
+    except (OSError, ValueError):
+        return {**result, "reason": "SDK_ROOT_UNAVAILABLE_OR_UNSAFE"}
+    for name in sorted(entries):
+        if not re.fullmatch(r"10\.0\.[1-9][0-9]{3,5}\.(?:0|[1-9][0-9]{0,5})", name):
+            continue
+        path = root / name / "x64/signtool.exe"
+        try:
+            no_link(path)
+            require(path.is_file() and 0 < path.stat().st_size <= 16777216, "SDK_SIZE")
+            pe = pe_identity(path)
+            require(pe["pe_machine"] == "0x8664", "SDK_ARCH")
+            version = version_reader(path)
+            require(version.get("version_resource_present") is True
+                    and isinstance(version.get("file_version"), str), "SDK_VERSION")
+            result["candidates"].append({"path": str(path), "sdk_directory_version": name,
+                                         "bytes": path.stat().st_size, "sha256": sha(path.read_bytes()),
+                                         **pe, **version})
+        except (OSError, ValueError):
+            result["rejected_candidates"] += 1
+    result["enumeration_complete"] = True
+    result["passed"] = bool(result["candidates"])
+    result["selection_review_pending"] = len(result["candidates"]) > 1
+    if not result["passed"]:
+        result["reason"] = "NO_VALID_SIGNSDK_IDENTITY"
+    return result
+
+
+def discovery_result(report):
+    return (report["identity_discovery"]["passed"] and report["materialization"]["passed"]
+            and all(row["passed"] for row in report["cleanup"].values()))
+
+
 def discover(helper, wrapper, value, python, pwsh, layout, version_reader=native_file_version):
     paths = {"compiler": Path(value["assembly"]["compiler_root"]) / "ISCC.exe",
-             "extractor": Path(value["assembly"]["extractor"]["path"]), "python": python, "pwsh": pwsh,
-             "signtool": Path(layout["verification_tools"]["signtool"]["historical_path"])}
+             "extractor": Path(value["assembly"]["extractor"]["path"]), "python": python, "pwsh": pwsh}
     observations = {}
     for name, path in paths.items():
-        if name == "signtool" and not path.exists():
-            observations[name] = {"path": str(path), "present": False, "bytes": None, "sha256": None,
-                                  "file_version": None, "matches_historical_reference": None}
-            continue
         descriptor = {"path": str(path), **wrapper.identity(path)}
         require(wrapper.bound(descriptor) == path, "CONSUMER_PATH")
         helper.descriptor(descriptor, path)  # The unchanged consumer descriptor parser.
-        observations[name] = {**descriptor, "present": True, **version_reader(path)}
+        observations[name] = {**descriptor, "present": True, **pe_identity(path), **version_reader(path)}
     observations["python"]["runtime_version"] = sys.version.split()[0]
-    if observations["signtool"]["present"]:
-        observations["signtool"]["matches_historical_reference"] = (
-            observations["signtool"]["sha256"] == layout["verification_tools"]["signtool"]["historical_sha256"])
-    return observations
+    sdk = scan_signtool(os.environ.get("ProgramFiles(x86)"), version_reader)
+    for candidate in sdk["candidates"]:
+        descriptor = {key: candidate[key] for key in ("path", "bytes", "sha256")}
+        require(wrapper.bound(descriptor) == Path(candidate["path"]), "SDK_CONSUMER_PATH")
+        helper.descriptor(descriptor, Path(candidate["path"]))
+        candidate["matches_historical_reference"] = (
+            candidate["sha256"] == layout["verification_tools"]["signtool"]["historical_sha256"])
+    return observations, sdk
 
 
 def run(options, report):
@@ -227,7 +299,6 @@ def run(options, report):
     from scripts import cloud_full_setup as full_setup
     from scripts import cloud_wrapper_checkpoint as wrapper
     from scripts import read_inno_payload as inno
-    from scripts.cloud_velopack_fixture import child_environment
     manifest = helper.decode(pinned(supply / PREFIX / "manifest.json", MANIFEST_SHA))
     bundle = supply / PREFIX / "public-tools.zip"
     require(manifest["bundle"] == {"path": PREFIX + "public-tools.zip", "bytes": 17983993,
@@ -251,32 +322,24 @@ def run(options, report):
     sentinel = work / "outside-sentinel.txt"
     sentinel.write_bytes(b"public cleanup boundary sentinel\n")
     sentinel_sha = sha(sentinel.read_bytes())
-    normal = work / "normal"
-    normal.mkdir()
-    root, ledger = normal / "owned", normal / "ledger.json"
+    root = Path(helper.PUBLIC_TOOL_ROOT)
+    ledger = work / "costflow-derived-public-owned.json"
     compiler = helper.decode((controller / "scripts/cloud_inno_compiler_lock.json").read_bytes())
     extractor = helper.decode((controller / "scripts/cloud_inno_extract_windows_lock.json").read_bytes())
     value = material_input(helper, original, root, extractor)
-    rows = material_rows(helper, value, compiler, extractor)
-    log = normal / "extractor-version.txt"
-    log_identity = None
-    process = {"tree_cleanup_complete": False}
+    measurement_raw = json.dumps(value, sort_keys=True).encode()
+    encoded, measurement_sha = base64.b64encode(measurement_raw).decode(), sha(measurement_raw)
+    public_supply = {"FROZEN_PUBLIC_TOOL_ROOT": str(root), "PUBLIC_TOOL_BUNDLE_PATH": str(copied),
+                     "FROZEN_PUBLIC_TOOL_BUNDLE_SHA256": BUNDLE_SHA, "FROZEN_PUBLIC_TOOL_BUNDLE_BYTES": "17983993"}
     try:
-        helper.stage_material(copied, BUNDLE_SHA, 17983993, value, controller, controller, str(root), ledger)
+        helper.public_inputs(encoded, measurement_sha, str(work), controller, controller, public_supply)
         require(inno.extracted_inventory(root / "compiler") == inno.known_inventory(compiler["members"])
                 and inno.extracted_inventory(root / "extractor") == inno.known_inventory(extractor["members"]), "MATERIAL_READBACK")
         report["materialization"] = {"passed": True, "zip_members": 104, "public_ca_files": 1,
-                                      "measurement_input_is_authority": False, "helper_sha256": HELPER_SHA}
-        report["tools"] = discover(helper, wrapper, value, Path(sys.executable), options.pwsh_path, layout)
-        with log.open("xb") as stream:
-            code = wrapper.owned_command([str(root / "extractor/innoextract.exe"), "--version"], normal,
-                                         child_environment(os.environ), stream, 10, diagnostics=process)
-        require(code == 0 and process["tree_cleanup_complete"] and log.stat().st_size <= 4096, "PUBLIC_VERSION_PROBE")
-        banner = log.read_text(encoding="utf-8")
-        require(banner.startswith("innoextract ") and len(banner.splitlines()) <= 30, "EXTRACTOR_VERSION")
-        log_identity = wrapper.identity(log)
-        report["tools"]["extractor"]["version_banner"] = banner.strip()
-        report["public_process"] = process
+                                      "measurement_input_is_authority": False, "helper_sha256": HELPER_SHA,
+                                      "entry": "public_inputs", "fixed_root": str(root)}
+        report["tools"], report["identity_discovery"] = discover(
+            helper, wrapper, value, Path(sys.executable), options.pwsh_path, layout)
         report["negative_checks"] = {}
         for name, call, wanted in (("owner_policy", lambda: owner.check_policy(original), "DERIVED_DISABLED"),
                                    ("operational_tools", lambda: helper.operational_tools(original, controller), "OWNER_OPERATIONAL_TOOL_QUALIFICATION_PENDING"),
@@ -290,10 +353,9 @@ def run(options, report):
             else:
                 require(False, "NEGATIVE_ACCEPTED")
     finally:
-        if not log.exists() or process["tree_cleanup_complete"]:
-            helper.cleanup_material(ledger, str(root), rows)
+        helper.cleanup_inputs(encoded, measurement_sha, str(work), controller, str(root))
     require(not root.exists() and not ledger.exists(), "NORMAL_CLEANUP")
-    helper.cleanup_material(ledger, str(root), rows)
+    helper.cleanup_inputs(encoded, measurement_sha, str(work), controller, str(root))
     report["cleanup"] = {"normal": {"passed": True, "literal_files": 105, "repeat_cleanup": "no-op"},
                          **cleanup_cases(helper, work, sentinel)}
     require(sha(sentinel.read_bytes()) == sentinel_sha, "SENTINEL_CHANGED")
@@ -301,22 +363,21 @@ def run(options, report):
     pinned(supply / HELPER, HELPER_SHA)
     for relative, digest in original["implementation"]["code"].items():
         pinned(controller / relative, digest)
-    for path, identity in ((log, log_identity), (sentinel, {"bytes": 33, "sha256": sentinel_sha}),
+    for path, identity in ((sentinel, {"bytes": 33, "sha256": sentinel_sha}),
                            (copied, {"bytes": 17983993, "sha256": BUNDLE_SHA})):
         if path.exists():
             helper.file_identity(identity, path)
             path.unlink()
-    normal.rmdir()
     delivery.rmdir()
     work.rmdir()
-    report["passed"] = True
+    report["passed"] = discovery_result(report)
     report["pending"] = ["Original owner/QA profile and operational tool admission remain closed.",
                          "Measured Windows verifier identities are observations, not an approved shared profile."]
-    sdk = report["tools"]["signtool"]
-    if not sdk["present"]:
-        report["pending"].append("signtool_absent_on_current_host")
-    elif not sdk["matches_historical_reference"]:
-        report["pending"].append("observed_signtool_differs_from_historical_reference")
+    sdk = report["identity_discovery"]
+    if not sdk["passed"]:
+        report["pending"].append(sdk["reason"])
+    if sdk["selection_review_pending"]:
+        report["pending"].append("multiple_signtool_identities_require_independent_selection_review")
 
 
 def main():
