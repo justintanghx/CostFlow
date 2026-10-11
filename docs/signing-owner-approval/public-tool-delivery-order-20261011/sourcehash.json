@@ -3,13 +3,13 @@
   "costflow_parent": "cbe9b421db255a3053c7a890f7e6acf99987225e",
   "signing_owner_base": "9f38929145fdcb9d34c912cb65be464428908ea3",
   "qa_base": "acb47697e228c584bf10aed25e4f4f127e578ed6",
-  "source_method": "Owner matched exact 9f publication receipt. Exact acb QA input helper supplied by coordinating message and SHA-verified. QA workflow message truncated inside bridge Base64; original Library transfers failed and native read-only exact commit request returned HTTP 404. No Signing connector used.",
+  "source_method": "Owner matched accepted 9f publication receipt. Exact acb input helper supplied as coordinator UTF-8 text, and QA workflow supplied as seven gzip+Base64 parts; both full sizes and SHA verified. Earlier Library and native Git failures retained. No Signing connector used.",
   "execution_enabled": false,
   "custody_wiring_enabled": false,
   "operational_locks_changed": false,
   "profile_rewritten": false,
-  "qa_files_changed": false,
-  "qa_exact_patch_pending": true,
+  "qa_files_changed": true,
+  "qa_exact_patch_pending": false,
   "targets": [
     {
       "target": ".github/workflows/cloud-derived-package-owner.disabled.yml",
@@ -55,23 +55,7 @@
     "rebuilt": false,
     "requalified": false
   },
-  "qa_unavailable": {
-    "library_file_id": "libfile_4ad0185a4a548191a85f03baa7696b7f",
-    "bytes": 228515,
-    "sha256": "f7fb1bfce70c3956f4291a8945e89b29f375cd09aab518fb67942b4125d1f725",
-    "supported_materialization_attempts": 2,
-    "native_git_read_exit": 1,
-    "native_git_read_http": 404,
-    "file_bytes_available": false,
-    "helper_bytes_available": true,
-    "workflow_bytes_available": false,
-    "workflow_message_truncated": true,
-    "workflow_expected": {
-      "bytes": 83090,
-      "sha256": "9d0d29b8edc69a79093c9dd8fb6d5f2dd979371d3f39d31a17d8066ad004924a"
-    }
-  },
-  "revision_parent": "52e6f7b6ea59bd576f7b7a53c31b2e7eaf64c190",
+  "revision_parent": "b1c1dbd6ca0d1ac3a5fe832d5ceded325ba1635b",
   "qa_exact_input_reference": {
     "filename": "qa-input-source.py",
     "target": "scripts/qa/exact-run/input_delivery.py",
@@ -79,5 +63,59 @@
     "sha256": "2f176309a09d7afcbcf37ecc0c0454102e99d56724578cc6c4ecf86191ac83f3",
     "modified": false,
     "source": "coordinator exact UTF-8 text; SHA and size match supplied acb baseline"
-  }
+  },
+  "qa_input_helper_changed": false,
+  "qa_workflow_target": {
+    "target": ".github/workflows/cloud-signing-prepared.yml",
+    "candidate_filename": "qa-workflow.disabled.yml",
+    "before": {
+      "bytes": 83090,
+      "sha256": "9d0d29b8edc69a79093c9dd8fb6d5f2dd979371d3f39d31a17d8066ad004924a"
+    },
+    "candidate": {
+      "bytes": 114554,
+      "sha256": "a82da2ba6d8fc2fce1326d8eee25e103015b00c74adbf0585d159465315670a2"
+    },
+    "baseline_filename": "qa-workflow-source-acb.yml"
+  },
+  "qa_patch": {
+    "filename": "qa-public-delivery-order.disabled.patch",
+    "bytes": 34027,
+    "sha256": "4a94cf86625b4fa34f085e0384a411115ec7d14fbbd86d47bb9ba31033a335d3",
+    "applies_to_exact_before_bytes": true,
+    "after_bytes_read_back": true
+  },
+  "qa_source_delivery": {
+    "library_file_id": "libfile_4ad0185a4a548191a85f03baa7696b7f",
+    "bytes": 228515,
+    "sha256": "f7fb1bfce70c3956f4291a8945e89b29f375cd09aab518fb67942b4125d1f725",
+    "supported_materialization_attempts": 2,
+    "native_git_read_exit": 1,
+    "native_git_read_http": 404,
+    "file_bytes_available": true,
+    "helper_bytes_available": true,
+    "workflow_bytes_available": true,
+    "workflow_expected": {
+      "bytes": 83090,
+      "sha256": "9d0d29b8edc69a79093c9dd8fb6d5f2dd979371d3f39d31a17d8066ad004924a"
+    },
+    "first_uncompressed_message_truncated": true,
+    "resolved_by": "Coordinator source byte delivery; seven ordered gzip+Base64 workflow parts, exact size and SHA verified"
+  },
+  "shared_helper": {
+    "bytes": 20257,
+    "sha256": "2585e23eea3b5564f1761ae293afe162f2977640bebb4790b0497994556133c8"
+  },
+  "fixed_tag": null,
+  "installed_signing_candidate_commit": null,
+  "native_windows_qualified": false,
+  "signing_targets_changed": false,
+  "pending": [
+    "Combined reviewed Signing installation and fixed tags",
+    "Independently approved original profile and native verifier path/size/hash identities",
+    "Frozen public material run ID and artifact name",
+    "Fresh resource admission",
+    "Operational controller/tool qualification",
+    "Real CI and custody activation"
+  ]
 }
