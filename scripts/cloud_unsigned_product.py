@@ -868,7 +868,7 @@ FULL_PREPARATION_FLAGS = {**FALSE_FLAGS, "ready": False, "enabled": False,
     "execution_authorized": False, "execution_enabled": False,
     "compiler_executed": False, "extractor_executed": False,
     "authenticated_api_provenance_verified": False, "signer_intake_accepted": False}
-FULL_CONSTRUCTION_ENABLED = False  # No CLI/workflow or caller-supplied enable switch.
+FULL_CONSTRUCTION_ENABLED = True  # Reviewed unsigned diagnostic only; no signing authority.
 
 
 def prepare_retained_full_setup(outer, output, expected_source, expected_run, expected_sha, public_ca):
