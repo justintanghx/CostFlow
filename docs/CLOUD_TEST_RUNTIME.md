@@ -89,6 +89,26 @@ to `<runtime>/pwsh/pwsh`; existing public-root fixtures already isolate XDG path
 Original `ci_native_prerequisites.py host_checks/prepare`, its fixed host paths,
 71-node manifest and root11 contracts remain unchanged and unqualified here.
 
+## Cloud task and hosted CI responsibilities
+
+Canonical startup and exact local source/lock identity still apply to cloud tasks.
+The GitHub identity required by `ci_native_prerequisites.py source/prepared` and
+its fixed host PATH/PG locations belong to formal hosted CI accounting; they are
+not prerequisites for the independent `prepare-test-runtime`,
+`test-runtime-smoke` or cached `pg9-container` routes. Use existing verified
+components through those entries without synthesizing a GitHub run identity.
+Retain root11's real privilege contract separately; component success does not
+qualify root11, the complete 71-node host preparation or full CI.
+
+In the 2026-10-11 task inventory, the accessible runtime contains only verified
+PowerShell 7.4.13. The pinned official CPython 3.13.7 component is absent, so its
+real memfd/pidfd smoke waits for that dependency; another interpreter version
+does not satisfy the component pin. No tests are rerun to recreate prior proof.
+Daemon-capacity access was denied: do not use alternative probes to bypass that
+boundary, infer daemon capacity from workspace space, download images or request
+security expansion in this task. Preserve prior evidence and continue independent
+cloud work that has its own verified components and applicable authority.
+
 ## Observed task result, 2026-10-08
 
 - The fixed Recovery Python build has `HAVE_MEMFD_CREATE=0`; isolated `-I` and
