@@ -868,6 +868,7 @@ FULL_PREPARATION_FLAGS = {**FALSE_FLAGS, "ready": False, "enabled": False,
     "execution_authorized": False, "execution_enabled": False,
     "compiler_executed": False, "extractor_executed": False,
     "authenticated_api_provenance_verified": False, "signer_intake_accepted": False}
+FULL_CONSTRUCTION_ENABLED = False  # No CLI/workflow or caller-supplied enable switch.
 
 
 def prepare_retained_full_setup(outer, output, expected_source, expected_run, expected_sha, public_ca):
@@ -950,6 +951,161 @@ def prepare_retained_full_setup(outer, output, expected_source, expected_run, ex
         raise
     finally:
         _write_diagnostic_json(output / "preparation.json", report)
+
+
+def construct_retained_full_setup(outer, output, expected_source, expected_run, expected_sha,
+                                  public_ca, compiler_root, extractor, *, deadline):
+    """Closed unsigned construction adapter, separate from signed-inner admission.
+
+    Re-read the retained original through the existing data preparation, compile
+    once with the unchanged ISS, and read back the exact three public files and
+    nested full package. No signing owner, credential, installer or trust call.
+    The literal closed entry is changed only by a future reviewed source change.
+    """
+    require(FULL_CONSTRUCTION_ENABLED is True, "FULL_CONSTRUCTION_DISABLED")
+    require(sys.platform == "win32" and os.environ.get("GITHUB_ACTIONS") == "true"
+            and os.environ.get("RUNNER_OS") == "Windows"
+            and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted"
+            and os.environ.get("GITHUB_RUN_ATTEMPT") == "1", "FULL_CONSTRUCTION_HOST")
+    from scripts import cloud_full_setup as full
+    from scripts import cloud_wrapper_checkpoint as wrapper
+    from scripts import read_inno_payload as inno
+
+    compiler_root, extractor = Path(compiler_root), Path(extractor)
+    source_pins = {name: file_identity(ROOT / name) for name in
+                  ("scripts/cloud_unsigned_product.py", "scripts/cloud_full_setup.py", "scripts/read_inno_payload.py")}
+
+    def check_tools():
+        wrapper.budget(deadline)
+        for name, pin in {**FULL_INPUT_PINS, **source_pins}.items():
+            require(file_identity(ROOT / name) == pin, "FULL_CONSTRUCTION_SOURCE_DRIFT")
+        compiler = json.loads((ROOT / full.COMPILER_LOCK).read_bytes())
+        lock = json.loads((ROOT / full.EXTRACTOR_LOCK).read_bytes())
+        require(compiler.get("schema") == "costflow.inno_compiler_tool.v1"
+                and compiler.get("platform") == "windows-x86_64" and compiler.get("version") == "6.4.0"
+                and compiler.get("signing_allowed") is False
+                and compiler.get("installer_execution_allowed") is False, "FULL_CONSTRUCTION_COMPILER")
+        require(lock.get("schema") == "costflow.inno_extract_tool.v1"
+                and lock.get("platform") == "windows-x86_64"
+                and lock.get("unknown_versions_refused") is True
+                and lock.get("installer_execution_allowed") is False
+                and lock.get("qualified_setup_data_versions") == ["6.4.0.1 (unicode)"],
+                "FULL_CONSTRUCTION_EXTRACTOR")
+        for root in (compiler_root, extractor.parent):
+            require(root.is_absolute() and ".." not in root.parts and root.is_dir()
+                    and not any(p.is_symlink() or p.is_junction() for p in (root, *root.parents)),
+                    "FULL_CONSTRUCTION_TOOL_ROOT")
+        expected = inno.known_inventory(compiler["members"])
+        require({"ISCC.exe", "ISCmplr.dll", "ISPP.dll", "Default.isl"} <= set(expected)
+                and inno.extracted_inventory(compiler_root) == expected, "FULL_CONSTRUCTION_COMPILER_DRIFT")
+        require(file_identity(extractor) == lock["binary"]
+                and inno.extracted_inventory(extractor.parent) == inno.known_inventory(lock["members"]),
+                "FULL_CONSTRUCTION_EXTRACTOR_DRIFT")
+        return compiler_root / "ISCC.exe", lock
+
+    iscc, lock = check_tools()
+    target = Path(output).absolute()
+    require(".." not in target.parts and not any(p.is_symlink() or p.is_junction()
+            for p in (target, *target.parents)), "FULL_OUTPUT_ALIAS")
+    output = cloud_dev.fresh_output(str(target))
+    report = {"schema": "costflow.retained_full_setup_construction.v1", "passed": False,
+              "producer_source": expected_source, "producer_run_id": expected_run,
+              "processes": [], "temporary_cleanup_complete": False, **FULL_PREPARATION_FLAGS}
+    work = None
+    primary_error = None
+    filename = "CostFlow-Full-Setup-" + VERSION + ".exe"
+    try:
+        inputs = output / "inputs"
+        preparation = prepare_retained_full_setup(outer, inputs, expected_source, expected_run, expected_sha, public_ca)
+        preview_path = inputs / "full-setup-inputs.preview.json"
+        preview = signing._json(preview_path, preparation["prepared_inputs"]["sha256"])
+        preparation_pin = file_identity(inputs / "preparation.json")
+        full_package = inputs / "readback/inner" / ("CostFlow-" + VERSION + "-full.nupkg")
+        setup = inputs / "staged/dist_full/CostFlow-Setup.exe"
+        full_pin = preparation["readback"]["inner"]["embedded_full"]
+
+        def unchanged_inputs():
+            check_tools()
+            require(file_identity(Path(outer)) == preparation["original_artifact"]
+                    and file_identity(preview_path) == preparation["prepared_inputs"]
+                    and file_identity(inputs / "preparation.json") == preparation_pin
+                    and file_identity(full_package) == full_pin, "FULL_CONSTRUCTION_INPUT_DRIFT")
+            signing._inventory(preview["files"], inputs / "staged")
+
+        unchanged_inputs()
+        import tempfile
+
+        work = Path(tempfile.mkdtemp(prefix="inno-owned-", dir=output))
+        logs = output / "logs"
+        logs.mkdir()
+        staged = full_builder.stage_public_inputs(work, inputs / "staged/installer/CostFlow-Full-Setup.iss",
+            setup, inputs / "staged/dist_full/costflow_ca.cer", inputs / "staged/dist_full/InstallCert.ps1")
+        signing._inventory(preview["files"], work)
+        compiled = work / "compiled"
+        compiled.mkdir()
+
+        def command(label, args):
+            unchanged_inputs()
+            row = {"stage": label, "tree_cleanup_complete": False}
+            report["processes"].append(row)
+            text = full.command(args, work, logs / (label + ".log"), deadline, row)
+            require(row.get("tree_cleanup_complete") is True, "FULL_CONSTRUCTION_TREE_CLEANUP")
+            unchanged_inputs()
+            return text
+
+        command("compile", full_builder.compiler_arguments(iscc, VERSION, compiled, staged))
+        report["compiler_executed"] = True
+        require({p.name for p in compiled.iterdir()} == {filename}, "FULL_CONSTRUCTION_OUTPUT_SCOPE")
+        unsigned = compiled / filename
+        unsigned_pin = file_identity(unsigned)
+        require(0 < unsigned_pin["bytes"] <= LIMITS["package_total_bytes"], "FULL_CONSTRUCTION_OUTPUT_CAP")
+        native_rows = preview["files"] + [{"path": "compiled/" + filename, **unsigned_pin}]
+        signing._inventory(native_rows, work)
+        counter = 0
+
+        def read(tool, args):
+            nonlocal counter
+            counter += 1
+            return command("extract-" + str(counter), [str(tool), *args])
+
+        extracted = work / "unsigned-readback"
+        report["extraction"] = inno._extract_known_public_bytes(extractor, lock, unsigned,
+            {"schema": "costflow.inno_known_input.v1", "installer": unsigned_pin,
+             "files": preview["extracted_files"]}, extracted, run=read)
+        report["extractor_executed"] = True
+        report["nested"] = signing.verify_inno_payload_bound(extracted, setup,
+            inputs / "staged/dist_full/costflow_ca.cer", inputs / "staged/dist_full/InstallCert.ps1", full_package)
+        signing._inventory(native_rows + [{**row, "path": "unsigned-readback/" + row["path"]}
+                                          for row in preview["extracted_files"]], work)
+        unchanged_inputs()
+        require(file_identity(unsigned) == unsigned_pin, "FULL_CONSTRUCTION_OUTPUT_DRIFT")
+        (output / "unsigned").mkdir()
+        final = output / "unsigned" / filename
+        with final.open("xb") as outgoing, unsigned.open("rb") as incoming:
+            shutil.copyfileobj(incoming, outgoing, 1024 * 1024)
+        require(file_identity(final) == unsigned_pin, "FULL_CONSTRUCTION_COPY_DRIFT")
+        unchanged_inputs()
+        report.update(passed=True, compiled_installer=unsigned_pin, prepared_inputs=preparation["prepared_inputs"],
+                      extracted_files=3, original_artifact=preparation["original_artifact"])
+    except BaseException as error:
+        primary_error = error
+        report["failure_code"] = failure_code(error)
+    finally:
+        if work is not None:
+            try:
+                require(all(row.get("tree_cleanup_complete") is True for row in report["processes"]),
+                        "FULL_CONSTRUCTION_TREE_CLEANUP")
+                full.cleanup(work, filename, output, report["passed"], published_directory="unsigned")
+                report["temporary_cleanup_complete"] = True
+            except BaseException as error:
+                report["passed"] = False
+                report["cleanup_failure_code"] = failure_code(error)
+                if primary_error is None:
+                    primary_error = error
+        _write_diagnostic_json(output / "construction.json", report)
+    if primary_error is not None:
+        raise primary_error
+    return report
 
 
 def prepare_retained_payload(outer, output, expected_source, expected_run, expected_sha):

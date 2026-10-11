@@ -154,6 +154,23 @@ def extract_known(tool: Path, lock: dict, installer: Path, manifest: dict, outpu
              (windows and lock.get("platform") == "windows-x86_64"
               and lock.get("ready") is True and lock.get("windows_qualified") is True
               and lock.get("enabled") is True and run is not None)), "INNO_PLATFORM_REJECTED")
+    return _extract_known_public_bytes(tool, lock, installer, manifest, output, run=run)
+
+
+def _extract_known_public_bytes(tool, lock, installer, manifest, output, *, run=None):
+    """Shared byte reader; operational admission remains in extract_known.
+
+    The closed unsigned construction adapter uses the exact unchanged pending
+    Windows lock as data. It never fabricates ready/enabled/qualified fields.
+    """
+    windows = sys.platform == "win32"
+    lock_name = ('scripts/cloud_inno_extract_windows_lock.json' if windows
+                 else 'scripts/cloud_inno_extract_lock.json')
+    require(signing._same(lock, json.loads((ROOT / lock_name).read_text())), "INNO_TOOL_LOCK_DIFFER")
+    require(lock.get("schema") == "costflow.inno_extract_tool.v1" and
+            ((sys.platform == "linux" and lock.get("platform") == "linux-x86_64") or
+             (windows and lock.get("platform") == "windows-x86_64" and run is not None)),
+            "INNO_PLATFORM_REJECTED")
     run = run_read if run is None else run
     for path, pin in ((tool, lock["binary"]), (installer, manifest["installer"])):
         signing._ordinary(path)

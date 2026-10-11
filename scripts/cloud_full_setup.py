@@ -174,8 +174,9 @@ def command(args, work, log, deadline, diagnostics):
     return log.read_text(encoding="utf-8", errors="strict")
 
 
-def cleanup(work, filename, output, succeeded):
+def cleanup(work, filename, output, succeeded, *, published_directory="signed"):
     """Delete only this invocation's literal known temporary files, with manifest."""
+    require(published_directory in {"signed", "unsigned"}, "CLEANUP_PUBLISHED_SCOPE")
     expected = {"installer/CostFlow-Full-Setup.iss", "dist_full/CostFlow-Setup.exe",
                 "dist_full/costflow_ca.cer", "dist_full/InstallCert.ps1", "compiled/" + filename}
     for phase in ("unsigned-readback", "signed-readback", "final-readback"):
@@ -188,7 +189,7 @@ def cleanup(work, filename, output, succeeded):
     require(all(p.relative_to(work).as_posix() in (directories if p.is_dir() else expected)
                 for p in paths), "CLEANUP_SCOPE")
     rows = [{"path": str(p), **wrapper.identity(p)} for p in paths if p.is_file()]
-    candidate = output / "signed" / filename
+    candidate = output / published_directory / filename
     if not succeeded and candidate.exists():
         rows.append({"path": str(candidate), **wrapper.identity(candidate)})
     wrapper.write_json(output / "cleanup-manifest.json", {"files": rows, "owned_root": str(work)})

@@ -1,0 +1,799 @@
+diff --git a/docs/signing-owner-approval/full-setup-import-20261009/retained-input-preparation-20261011/README.md b/docs/signing-owner-approval/full-setup-import-20261009/retained-input-preparation-20261011/README.md
+index 85c5a6df4b3955a7a4c4958b5a8513d146263eef..1a5c5b056386a4353f1e0532ac03601c8acb035f 100644
+--- a/docs/signing-owner-approval/full-setup-import-20261009/retained-input-preparation-20261011/README.md
++++ b/docs/signing-owner-approval/full-setup-import-20261009/retained-input-preparation-20261011/README.md
+@@ -50,7 +50,8 @@ signing/install/trust/key/qualification标志false；未来使用者还必须核
+ 3. 单独审查冻结unsigned-outer native intake/adapter，复用原compiler_arguments、
+    受管OwnedCommand和共享reader；证明完整工具前后分布、版本、输出scope/上限、
+    三文件及nested Setup/full回读、Job/tree终态和正常/失败的字面清理。
+-   此adapter尚未实现或取得资格；本入口不提供Windows执行授权。
++   此unsigned adapter现已完成关闭源码准备，见相邻unsigned-native-adapter-20261011；
++   未激活或取得真实Windows资格，本入口不提供执行授权。
+ 4. 若以后允许运行，先重新核实当时未预留分钟、存储和$0边界，保留同源/ref/
+    attempt1/原artifact回读与失败证据，再取得单次明确执行授权。目前约95标准分钟
+    只是上下文，不是预算预留。本任务启动Actions零次，不增加预算或环境。
+@@ -69,3 +70,6 @@ signing/install/trust/key/qualification标志false；未来使用者还必须核
+ Windows构造通过。Ruff与两份Python source语法通过。不重复已接受测试、不跑全CI；
+ 工具锁、CI workflow、历史policy、原profile、Secrets/权限、主分支/tag/PR均无改动。
+ 精确patch、文件hash、JUnit和pending见本目录配套文件及提交回读收据。
++
++2026-10-11后续：协调方已在dot执行器取得两份原件并验证大包历史SHA；本环境传输失败独立保留，
++不表示原件丢失。独立回执正文与真实native构造验收仍pending；不重复下载或重建。
+diff --git a/docs/signing-owner-approval/full-setup-import-20261009/retained-input-preparation-20261011/sourcehash.json b/docs/signing-owner-approval/full-setup-import-20261009/retained-input-preparation-20261011/sourcehash.json
+index fee6797453ca2bcce4f15b40f1d37c737511ad9a..0dcfc18bce9af2d9ed8cc90395792a6194a9e489 100644
+--- a/docs/signing-owner-approval/full-setup-import-20261009/retained-input-preparation-20261011/sourcehash.json
++++ b/docs/signing-owner-approval/full-setup-import-20261009/retained-input-preparation-20261011/sourcehash.json
+@@ -118,5 +118,13 @@
+     "applied_source_tree": "8eba7064e99c26fa651603e060658bbf05a748cc",
+     "exact_apply_check_passed": true
+   },
+-  "wrapper_implementation_status": "Existing disabled three-role implementation is present; real signing, activation and Windows acceptance pending. Earlier unimplemented wording corrected in README; this continuation fixes original live-request binding only."
++  "wrapper_implementation_status": "Existing disabled three-role implementation is present; real signing, activation and Windows acceptance pending. Earlier unimplemented wording corrected in README; this continuation fixes original live-request binding only.",
++  "unsigned_native_adapter_followup": {
++    "base_commit": "ea899cafa50a08f231c50721c317fbab5cc284f2",
++    "sourcehash": "docs/signing-owner-approval/full-setup-import-20261009/unsigned-native-adapter-20261011/sourcehash.json",
++    "implementation_status": "present and disabled; original bbbf native-prepared=false field describes the historical data-only change",
++    "native_execution_performed": false,
++    "targeted_tests_passed": 14,
++    "data_preparation_requires_signing_profile_or_latest_ci": false
++  }
+ }
+diff --git a/docs/signing-owner-approval/full-setup-import-20261009/unsigned-native-adapter-20261011/README.md b/docs/signing-owner-approval/full-setup-import-20261009/unsigned-native-adapter-20261011/README.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..29d4893494f29404525d1853b5ba9213eb9c4a3e
+--- /dev/null
++++ b/docs/signing-owner-approval/full-setup-import-20261009/unsigned-native-adapter-20261011/README.md
+@@ -0,0 +1,49 @@
++# 留存 unsigned Setup 的 native Full Setup adapter（关闭）
++
++缺项已分清：签名链的原生构造早已存在。现有
++`cloud_derived_package_owner.worker` → `pack_verified_payload` →
++`PreparedNativeOwner.__call__` → `cloud_full_setup.complete_full_setup`
++调用原 compiler_arguments/staging、严格三文件与nested回读，然后由
++`full_target`继续现有stub/setup/full_setup三个严格签名角色。
++该路径要求真实已签内层与既有签名准入，不能拿unsigned留存包伪造completion。
++独审所指缺项是数据准备preview之后的独立unsigned native构造consumer，
++不是这条已存在的签名链。
++
++在ea899caf/tree12a690bd基础上，新增
++`cloud_unsigned_product.construct_retained_full_setup(outer, output, expected_source,
++expected_run, expected_sha, public_ca, compiler_root, extractor, *, deadline)`。
++入口字面`FULL_CONSTRUCTION_ENABLED = False`，没有caller enable参数、CLI或workflow接线。
++默认在读取输入/工具、创建输出或启动子进程前拒绝。没有私钥、证书导入、installer执行、
++网络/API或新增签名目标；没有要求签名profile或最新六job CI来完成数据准备。
++
++实现复用：
++- 原`prepare_retained_full_setup`重新完整读取原artifact/CRC/source/全部成员与embedded full，
++  调原`stage_public_inputs`产生preview及四文件staging；同一调用直接消费，不能恢复live signer。
++- 固定锁字节、compiler 6.4.0及完整compiler/extractor分布在每次工具调用前后复核。
++  原ready/enabled/windows_qualified仍false，未伪造资格字段。复用原compiler_arguments编译一次，
++  输出仅一个固定名EXE，适用现有package_total_bytes上限。
++- 原`cloud_full_setup.command`沿用OwnedCommand及公共child_environment和同一deadline。
++  每个子进程必须确认tree cleanup；不向子进程传送凭据或调用legacy builder main。
++- 将原reader的字节处理body抽为内部`_extract_known_public_bytes`；正常`extract_known`保留
++  完整既有操作准入。关闭adapter使用未改资格字段的固定锁，执行同一版本/list/CRC/byte检查，
++  再调用原`verify_inno_payload_bound`验证全部三文件与Setup中的原embedded full。
++- 原`cloud_full_setup.cleanup`仅增加枚举参数`published_directory='unsigned'`；默认signed
++  行为不变。正常/确认停止后的失败只删除字面已知native临时文件；失败时删除本次unsigned候选。
++  未知文件或未确认进程终态保留并报告cleanup失败，绝不以宽泛删除掩盖问题。
++
++14项新增离线合同测试：13项一次完成，追加1项post-copy拒绝/字面清理；
++原9项数据准备与前一wrapper测试未重跑。只替换OwnedCommand观察接口和合成fixture输入，
++实际共享reader、原artifact/member/source/nested检查与staging/cleanup运行。
++未启动native binary、Actions、pack/build/signing。Ruff与4文件AST通过。
++初次fixture把合成CA比较替换作用于原source policy过早导致失败；已局限到nested公开字节检查，
++原失败记录留在消费者目录，未改生产signer。测试成功不是真实Windows、产品或签名验收。
++
++原件已在dot云计算机通过官方Library流程取得，协调方报告产品209733641B及实测SHA
++`aec8ddf17335a4ac609a41e9708226b229c2e62fb283c6bf0bec8388facca77a`匹配历史值。
++本消费者仍未读到产品/独立回执正文，其下载失败只属于此执行器路径，不表示原件丢失。
++停止重复下载、不重建。实际原包source/receipt与native终态仍需独立实际验收。
++
++最小剩余接线是：在能取得原件的受支持环境先运行原数据准备；未来单独审查本关闭adapter
++与现有公开诊断workflow的固定调用、准确source pins及单次Windows运行授权。
++目前未增加或激活workflow、profile、固定tag、Signing/QA准入或三角色权限。
++现有签名链不消费unsigned preview；该adapter也不提供签名completion或权限扩展。
+diff --git a/docs/signing-owner-approval/full-setup-import-20261009/unsigned-native-adapter-20261011/junit.xml b/docs/signing-owner-approval/full-setup-import-20261009/unsigned-native-adapter-20261011/junit.xml
+new file mode 100644
+index 0000000000000000000000000000000000000000..0c89f81cb9e2dd78c8f234cff50deea87a320c2e
+--- /dev/null
++++ b/docs/signing-owner-approval/full-setup-import-20261009/unsigned-native-adapter-20261011/junit.xml
+@@ -0,0 +1,2 @@
++<?xml version='1.0' encoding='utf-8'?>
++<testsuites name="unsigned-native-adapter-targeted"><testsuite name="pytest" errors="0" failures="0" skipped="0" tests="13" time="0.788" timestamp="2026-10-11T09:43:41.991779+00:00" hostname="99c3226b73ca"><testcase classname="tests.test_retained_full_setup_preparation" name="test_native_adapter_is_closed_before_input_or_child" time="0.008" /><testcase classname="tests.test_retained_full_setup_preparation" name="test_native_adapter_reuses_readers_compiles_once_and_cleans_exact_files" time="0.061" /><testcase classname="tests.test_retained_full_setup_preparation" name="test_native_adapter_origin_and_replay_reject_before_child[source]" time="0.013" /><testcase classname="tests.test_retained_full_setup_preparation" name="test_native_adapter_origin_and_replay_reject_before_child[digest]" time="0.010" /><testcase classname="tests.test_retained_full_setup_preparation" name="test_native_adapter_origin_and_replay_reject_before_child[replay]" time="0.010" /><testcase classname="tests.test_retained_full_setup_preparation" name="test_native_adapter_failed_readback_or_owned_child_never_publishes[version]" time="0.039" /><testcase classname="tests.test_retained_full_setup_preparation" name="test_native_adapter_failed_readback_or_owned_child_never_publishes[cap]" time="0.033" /><testcase classname="tests.test_retained_full_setup_preparation" name="test_native_adapter_failed_readback_or_owned_child_never_publishes[tool_drift]" time="0.028" /><testcase classname="tests.test_retained_full_setup_preparation" name="test_native_adapter_failed_readback_or_owned_child_never_publishes[staging_drift]" time="0.036" /><testcase classname="tests.test_retained_full_setup_preparation" name="test_native_adapter_failed_readback_or_owned_child_never_publishes[extracted_drift]" time="0.052" /><testcase classname="tests.test_retained_full_setup_preparation" name="test_native_adapter_failed_readback_or_owned_child_never_publishes[timeout]" time="0.033" /><testcase classname="tests.test_retained_full_setup_preparation" name="test_native_adapter_unknown_files_and_incomplete_job_are_preserved_on_refusal[extra]" time="0.026" /><testcase classname="tests.test_retained_full_setup_preparation" name="test_native_adapter_unknown_files_and_incomplete_job_are_preserved_on_refusal[tree]" time="0.034" /></testsuite><testsuite name="pytest" errors="0" failures="0" skipped="0" tests="1" time="0.452" timestamp="2026-10-11T09:45:08.729806+00:00" hostname="99c3226b73ca"><testcase classname="tests.test_retained_full_setup_preparation" name="test_native_adapter_post_copy_drift_removes_only_its_unsigned_candidate" time="0.061" /></testsuite></testsuites>
+\ No newline at end of file
+diff --git a/docs/signing-owner-approval/full-setup-import-20261009/unsigned-native-adapter-20261011/offline-validation.json b/docs/signing-owner-approval/full-setup-import-20261009/unsigned-native-adapter-20261011/offline-validation.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..1453b319e48cb2e2797559bd99df286200219622
+--- /dev/null
++++ b/docs/signing-owner-approval/full-setup-import-20261009/unsigned-native-adapter-20261011/offline-validation.json
+@@ -0,0 +1,71 @@
++{
++  "schema": "costflow.unsigned_native_adapter_offline_validation.v1",
++  "base_commit": "ea899cafa50a08f231c50721c317fbab5cc284f2",
++  "scope": "source-only disabled retained unsigned Full Setup construction; explicit owned-command doubles",
++  "pytest": [
++    {
++      "selection": "tests/test_retained_full_setup_preparation.py -k native_adapter",
++      "passed": 13,
++      "deselected_existing_data_tests": 9,
++      "exit_code": 0
++    },
++    {
++      "selection": "test_native_adapter_post_copy_drift_removes_only_its_unsigned_candidate",
++      "passed": 1,
++      "exit_code": 0
++    }
++  ],
++  "combined": {
++    "passed": 14,
++    "failed": 0,
++    "skipped": 0
++  },
++  "ruff": {
++    "files": 4,
++    "passed": true,
++    "final_test_append_check": true
++  },
++  "ast": {
++    "files": 4,
++    "passed": true
++  },
++  "existing_retained_data_tests_repeated": false,
++  "previous_wrapper_tests_repeated": false,
++  "initial_fixture_failure": {
++    "tests_failed": 9,
++    "tests_passed": 4,
++    "cause": "Test-only synthetic CA substitution changed SIGNER before the original source policy reader. Scoped substitution to the nested public byte check; no production signer changed.",
++    "original_junit_retained_in_consumer_workspace": "/workspace/costflow-signing-v8-input/retained-full-native-adapter-_1qw5zks/targeted.junit.xml"
++  },
++  "native_compiler_processes_started": 0,
++  "native_extractor_processes_started": 0,
++  "actions_started": 0,
++  "original_product_or_receipt_materialized_here": false,
++  "real_product_acceptance": false,
++  "windows_native_acceptance": false,
++  "signing_or_installer_execution": false,
++  "credential_or_trust_or_permission_changes": false,
++  "closed_entry": {
++    "constant": "FULL_CONSTRUCTION_ENABLED",
++    "value": false,
++    "caller_enable_parameter": false,
++    "cli_added": false,
++    "workflow_added_or_enabled": false
++  },
++  "coverage": [
++    "closed before input/child",
++    "one compile and three extractor calls under doubles",
++    "shared version/list/byte and actual nested Setup/full reader",
++    "unchanged pending production reader still rejects",
++    "origin digest/source and replay refuse before children",
++    "unknown setup-data version",
++    "output cap",
++    "compiler distribution drift",
++    "staged Setup drift",
++    "extracted byte drift",
++    "owned timeout with confirmed cleanup",
++    "unknown output preservation",
++    "incomplete process tree preserves temporary files",
++    "post-copy drift deletes only the literal unsigned candidate"
++  ]
++}
+diff --git a/docs/signing-owner-approval/full-setup-import-20261009/unsigned-native-adapter-20261011/post-copy-green.junit.xml b/docs/signing-owner-approval/full-setup-import-20261009/unsigned-native-adapter-20261011/post-copy-green.junit.xml
+new file mode 100644
+index 0000000000000000000000000000000000000000..54f61305938e7c78b90f65384860dfb5c192e9db
+--- /dev/null
++++ b/docs/signing-owner-approval/full-setup-import-20261009/unsigned-native-adapter-20261011/post-copy-green.junit.xml
+@@ -0,0 +1 @@
++<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="0" skipped="0" tests="1" time="0.452" timestamp="2026-10-11T09:45:08.729806+00:00" hostname="99c3226b73ca"><testcase classname="tests.test_retained_full_setup_preparation" name="test_native_adapter_post_copy_drift_removes_only_its_unsigned_candidate" time="0.061" /></testsuite></testsuites>
+\ No newline at end of file
+diff --git a/docs/signing-owner-approval/full-setup-import-20261009/unsigned-native-adapter-20261011/sourcehash.json b/docs/signing-owner-approval/full-setup-import-20261009/unsigned-native-adapter-20261011/sourcehash.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..0c297da97cc40a9f02ac7309eb2ac9e9d9762d36
+--- /dev/null
++++ b/docs/signing-owner-approval/full-setup-import-20261009/unsigned-native-adapter-20261011/sourcehash.json
+@@ -0,0 +1,133 @@
++{
++  "schema": "costflow.unsigned_native_adapter_preparation.v1",
++  "base_commit": "ea899cafa50a08f231c50721c317fbab5cc284f2",
++  "base_tree": "12a690bd77108caa04dddd121ab44aa6d228ab55",
++  "runtime_and_test_files": {
++    "scripts/cloud_unsigned_product.py": {
++      "before": {
++        "bytes": 74757,
++        "sha256": "39174b1a1d6ed4812ab152b5063ae9bfd19197b9de9da1cdbd3687f701a728cc"
++      },
++      "candidate": {
++        "bytes": 83799,
++        "sha256": "a3c45ed7137305b2ebd9eceed811385a207bd011fd6e7dda75d1b93c988633ba"
++      }
++    },
++    "scripts/cloud_full_setup.py": {
++      "before": {
++        "bytes": 19909,
++        "sha256": "4c98f5b7edaa79b6225b818cb53ce60ab4c8d7c979682c75bd1c629d3170981d"
++      },
++      "candidate": {
++        "bytes": 20039,
++        "sha256": "0c198327abbd8ccd94a9448cf6c45e782e7ce420a8af5d113e2ace43b10bdddb"
++      }
++    },
++    "scripts/read_inno_payload.py": {
++      "before": {
++        "bytes": 12186,
++        "sha256": "755a801cee5554b099bfbbcb408a9ada4b0f87ebb0e979c1b6c673d140047649"
++      },
++      "candidate": {
++        "bytes": 13164,
++        "sha256": "ca863d5df8c6dbae8b3dc6983ea9180a22bc80d8f06b5fde6e22bd6de75e0a2f"
++      }
++    },
++    "tests/test_retained_full_setup_preparation.py": {
++      "before": {
++        "bytes": 6703,
++        "sha256": "b2fc7b14829f94b68414c7a45218dc30c2993fe82b75750f13926e37b40e2cc9"
++      },
++      "candidate": {
++        "bytes": 19677,
++        "sha256": "33d5d6353a20f5010d0954c7392c0ebf1e20a9058ac811c5880359d483da5b11"
++      }
++    }
++  },
++  "unchanged_signed_owner_and_controls": {
++    "scripts/Invoke-DerivedPackageOwner.ps1": {
++      "bytes": 19650,
++      "sha256": "daddb1d0cf90dd1a9eefe269a930b5069fdf80d27fc464c91b28b80c6ad99a3a"
++    },
++    "scripts/Invoke-PreparedSigning.ps1": {
++      "bytes": 50387,
++      "sha256": "6b5729d3c6fff42056b861978781180cb6cb3f7fd8b69ede8d16dfe9bd17d07a"
++    },
++    "scripts/cloud_derived_package_owner.py": {
++      "bytes": 90986,
++      "sha256": "23f9072d2bd14846bc4624df6fed15b315f6920a4fde33b7d3352339d7c65e74"
++    },
++    "scripts/cloud_wrapper_live_owner.py": {
++      "bytes": 19288,
++      "sha256": "2752efd130278bb421224ca209cabb3dcbdca282f702d81f3ee05845626b3709"
++    },
++    "scripts/cloud_wrapper_checkpoint.py": {
++      "bytes": 42124,
++      "sha256": "c6fc5a4969a63d4266fbad5f00fc2b51eb8af0f09161d189437f77b9b27f6a17"
++    },
++    "scripts/cloud_inno_compiler_lock.json": {
++      "bytes": 16988,
++      "sha256": "c44e4bc9d2993bba84b68fede783b7f6e0a772df9a1811445b6af0f776e9776e"
++    },
++    "scripts/cloud_inno_extract_windows_lock.json": {
++      "bytes": 4179,
++      "sha256": "5e5ce0cad603feade8b7a3d2eecd0a1fad0c39c24c6be99d66395932cd04f7b5"
++    },
++    "scripts/cloud_derived_package_policy.disabled.json": {
++      "bytes": 3923,
++      "sha256": "c48fc915d308e0cdd71c44da83d1f2b9bb751fccbc255c615115db3c00e71772"
++    },
++    ".github/workflows/cloud-derived-package-owner.disabled.yml": {
++      "bytes": 2030,
++      "sha256": "6f05758069eaad6caecd156a1a6c9ba3d356ebb07c4e2d9239993cd7da429507"
++    },
++    ".github/workflows/ci.yml": {
++      "bytes": 46225,
++      "sha256": "b1a8ce43ebf6f1b482089e58fa2fbf39aefea49a66b33b9092a4af217e38bbf0"
++    },
++    "installer/CostFlow-Full-Setup.iss": {
++      "bytes": 10206,
++      "sha256": "4313c1a5680fe6c28a736734321c0efab175f3bf92131cc9f1cbae54cdef8d6d"
++    },
++    "velopack_poc/InstallCert.ps1": {
++      "bytes": 2664,
++      "sha256": "162af7974c774d68a3ba84f9e97ddd9a06bdbcadd5c643d075d6a942a5070ae9"
++    },
++    "scripts/build_full_setup.py": {
++      "bytes": 11598,
++      "sha256": "16b8fd7f2f8198b2bf34aa86ead43ef659fe8f4118257272918385739148fe35"
++    }
++  },
++  "implemented_before_this_change": {
++    "signed_full_setup_adapter": "cloud_full_setup.complete_full_setup; worker -> pack_verified_payload -> PreparedNativeOwner.__call__ -> complete_full_setup -> full_target -> same DerivedNativeOwner three-role supervisor",
++    "unsigned_retained_native_adapter": false
++  },
++  "new_adapter": {
++    "module": "scripts/cloud_unsigned_product.py",
++    "function": "construct_retained_full_setup",
++    "entry_closed": true,
++    "existing_readback_and_staging_reused": true,
++    "production_reader_admission_unchanged": true,
++    "locks_qualified_fields_forged": false,
++    "new_signing_role_or_target": false
++  },
++  "real_inputs": {
++    "product_library_file_id": "libfile_959982384bf88191809dd98d3c4071c3",
++    "product_file_id": "file_00000000605c8230b5af14af46a5508b",
++    "bytes": 209733641,
++    "expected_sha256": "aec8ddf17335a4ac609a41e9708226b229c2e62fb283c6bf0bec8388facca77a",
++    "expected_source": "coordinator historical verification plus coordinator report of successful dot materialization",
++    "consumer_current_bytes_verified": false,
++    "receipt_library_file_id": "libfile_700be2ee7a988191b471f49c59563077",
++    "receipt_file_id": "file_00000000a0dc82309300d40c351123d9",
++    "receipt_bytes": 1003,
++    "receipt_body_read_here": false,
++    "transport_issue_scope": "this executor signed transfer download; original availability established by coordinating dot report; no retry/rebuild"
++  },
++  "pending": [
++    "Actual original/source/receipt readback in a supported consumer workspace",
++    "Separate review before any native adapter entry or workflow is enabled",
++    "Actual one-compile strict readback and owned Job/cleanup proof on Windows",
++    "Existing signed-owner fixed controller/profile/source and tool operational admission; real three-role signing and independent QA"
++  ]
++}
+diff --git a/docs/signing-owner-approval/full-setup-import-20261009/unsigned-native-adapter-20261011/targeted-green.junit.xml b/docs/signing-owner-approval/full-setup-import-20261009/unsigned-native-adapter-20261011/targeted-green.junit.xml
+new file mode 100644
+index 0000000000000000000000000000000000000000..2dca808d4ecd0c2dec5306137aa43ae6187394bb
+--- /dev/null
++++ b/docs/signing-owner-approval/full-setup-import-20261009/unsigned-native-adapter-20261011/targeted-green.junit.xml
+@@ -0,0 +1 @@
++<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="0" skipped="0" tests="13" time="0.788" timestamp="2026-10-11T09:43:41.991779+00:00" hostname="99c3226b73ca"><testcase classname="tests.test_retained_full_setup_preparation" name="test_native_adapter_is_closed_before_input_or_child" time="0.008" /><testcase classname="tests.test_retained_full_setup_preparation" name="test_native_adapter_reuses_readers_compiles_once_and_cleans_exact_files" time="0.061" /><testcase classname="tests.test_retained_full_setup_preparation" name="test_native_adapter_origin_and_replay_reject_before_child[source]" time="0.013" /><testcase classname="tests.test_retained_full_setup_preparation" name="test_native_adapter_origin_and_replay_reject_before_child[digest]" time="0.010" /><testcase classname="tests.test_retained_full_setup_preparation" name="test_native_adapter_origin_and_replay_reject_before_child[replay]" time="0.010" /><testcase classname="tests.test_retained_full_setup_preparation" name="test_native_adapter_failed_readback_or_owned_child_never_publishes[version]" time="0.039" /><testcase classname="tests.test_retained_full_setup_preparation" name="test_native_adapter_failed_readback_or_owned_child_never_publishes[cap]" time="0.033" /><testcase classname="tests.test_retained_full_setup_preparation" name="test_native_adapter_failed_readback_or_owned_child_never_publishes[tool_drift]" time="0.028" /><testcase classname="tests.test_retained_full_setup_preparation" name="test_native_adapter_failed_readback_or_owned_child_never_publishes[staging_drift]" time="0.036" /><testcase classname="tests.test_retained_full_setup_preparation" name="test_native_adapter_failed_readback_or_owned_child_never_publishes[extracted_drift]" time="0.052" /><testcase classname="tests.test_retained_full_setup_preparation" name="test_native_adapter_failed_readback_or_owned_child_never_publishes[timeout]" time="0.033" /><testcase classname="tests.test_retained_full_setup_preparation" name="test_native_adapter_unknown_files_and_incomplete_job_are_preserved_on_refusal[extra]" time="0.026" /><testcase classname="tests.test_retained_full_setup_preparation" name="test_native_adapter_unknown_files_and_incomplete_job_are_preserved_on_refusal[tree]" time="0.034" /></testsuite></testsuites>
+\ No newline at end of file
+diff --git a/scripts/cloud_full_setup.py b/scripts/cloud_full_setup.py
+index 36c8a0d84e8ac363d93146ee3d1ca0126874927e..8e0fc13eb26cb87f138d2876cc979bc05215e9e1 100644
+--- a/scripts/cloud_full_setup.py
++++ b/scripts/cloud_full_setup.py
+@@ -174,8 +174,9 @@ def command(args, work, log, deadline, diagnostics):
+     return log.read_text(encoding="utf-8", errors="strict")
+ 
+ 
+-def cleanup(work, filename, output, succeeded):
++def cleanup(work, filename, output, succeeded, *, published_directory="signed"):
+     """Delete only this invocation's literal known temporary files, with manifest."""
++    require(published_directory in {"signed", "unsigned"}, "CLEANUP_PUBLISHED_SCOPE")
+     expected = {"installer/CostFlow-Full-Setup.iss", "dist_full/CostFlow-Setup.exe",
+                 "dist_full/costflow_ca.cer", "dist_full/InstallCert.ps1", "compiled/" + filename}
+     for phase in ("unsigned-readback", "signed-readback", "final-readback"):
+@@ -188,7 +189,7 @@ def cleanup(work, filename, output, succeeded):
+     require(all(p.relative_to(work).as_posix() in (directories if p.is_dir() else expected)
+                 for p in paths), "CLEANUP_SCOPE")
+     rows = [{"path": str(p), **wrapper.identity(p)} for p in paths if p.is_file()]
+-    candidate = output / "signed" / filename
++    candidate = output / published_directory / filename
+     if not succeeded and candidate.exists():
+         rows.append({"path": str(candidate), **wrapper.identity(candidate)})
+     wrapper.write_json(output / "cleanup-manifest.json", {"files": rows, "owned_root": str(work)})
+diff --git a/scripts/cloud_unsigned_product.py b/scripts/cloud_unsigned_product.py
+index 9041ee97633c3609735007ad48b24d66bf5c2ce7..76aa1aa85daf04202f425901283177ddc2ec0aef 100644
+--- a/scripts/cloud_unsigned_product.py
++++ b/scripts/cloud_unsigned_product.py
+@@ -868,6 +868,7 @@ FULL_PREPARATION_FLAGS = {**FALSE_FLAGS, "ready": False, "enabled": False,
+     "execution_authorized": False, "execution_enabled": False,
+     "compiler_executed": False, "extractor_executed": False,
+     "authenticated_api_provenance_verified": False, "signer_intake_accepted": False}
++FULL_CONSTRUCTION_ENABLED = False  # No CLI/workflow or caller-supplied enable switch.
+ 
+ 
+ def prepare_retained_full_setup(outer, output, expected_source, expected_run, expected_sha, public_ca):
+@@ -952,6 +953,161 @@ def prepare_retained_full_setup(outer, output, expected_source, expected_run, ex
+         _write_diagnostic_json(output / "preparation.json", report)
+ 
+ 
++def construct_retained_full_setup(outer, output, expected_source, expected_run, expected_sha,
++                                  public_ca, compiler_root, extractor, *, deadline):
++    """Closed unsigned construction adapter, separate from signed-inner admission.
++
++    Re-read the retained original through the existing data preparation, compile
++    once with the unchanged ISS, and read back the exact three public files and
++    nested full package. No signing owner, credential, installer or trust call.
++    The literal closed entry is changed only by a future reviewed source change.
++    """
++    require(FULL_CONSTRUCTION_ENABLED is True, "FULL_CONSTRUCTION_DISABLED")
++    require(sys.platform == "win32" and os.environ.get("GITHUB_ACTIONS") == "true"
++            and os.environ.get("RUNNER_OS") == "Windows"
++            and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted"
++            and os.environ.get("GITHUB_RUN_ATTEMPT") == "1", "FULL_CONSTRUCTION_HOST")
++    from scripts import cloud_full_setup as full
++    from scripts import cloud_wrapper_checkpoint as wrapper
++    from scripts import read_inno_payload as inno
++
++    compiler_root, extractor = Path(compiler_root), Path(extractor)
++    source_pins = {name: file_identity(ROOT / name) for name in
++                  ("scripts/cloud_unsigned_product.py", "scripts/cloud_full_setup.py", "scripts/read_inno_payload.py")}
++
++    def check_tools():
++        wrapper.budget(deadline)
++        for name, pin in {**FULL_INPUT_PINS, **source_pins}.items():
++            require(file_identity(ROOT / name) == pin, "FULL_CONSTRUCTION_SOURCE_DRIFT")
++        compiler = json.loads((ROOT / full.COMPILER_LOCK).read_bytes())
++        lock = json.loads((ROOT / full.EXTRACTOR_LOCK).read_bytes())
++        require(compiler.get("schema") == "costflow.inno_compiler_tool.v1"
++                and compiler.get("platform") == "windows-x86_64" and compiler.get("version") == "6.4.0"
++                and compiler.get("signing_allowed") is False
++                and compiler.get("installer_execution_allowed") is False, "FULL_CONSTRUCTION_COMPILER")
++        require(lock.get("schema") == "costflow.inno_extract_tool.v1"
++                and lock.get("platform") == "windows-x86_64"
++                and lock.get("unknown_versions_refused") is True
++                and lock.get("installer_execution_allowed") is False
++                and lock.get("qualified_setup_data_versions") == ["6.4.0.1 (unicode)"],
++                "FULL_CONSTRUCTION_EXTRACTOR")
++        for root in (compiler_root, extractor.parent):
++            require(root.is_absolute() and ".." not in root.parts and root.is_dir()
++                    and not any(p.is_symlink() or p.is_junction() for p in (root, *root.parents)),
++                    "FULL_CONSTRUCTION_TOOL_ROOT")
++        expected = inno.known_inventory(compiler["members"])
++        require({"ISCC.exe", "ISCmplr.dll", "ISPP.dll", "Default.isl"} <= set(expected)
++                and inno.extracted_inventory(compiler_root) == expected, "FULL_CONSTRUCTION_COMPILER_DRIFT")
++        require(file_identity(extractor) == lock["binary"]
++                and inno.extracted_inventory(extractor.parent) == inno.known_inventory(lock["members"]),
++                "FULL_CONSTRUCTION_EXTRACTOR_DRIFT")
++        return compiler_root / "ISCC.exe", lock
++
++    iscc, lock = check_tools()
++    target = Path(output).absolute()
++    require(".." not in target.parts and not any(p.is_symlink() or p.is_junction()
++            for p in (target, *target.parents)), "FULL_OUTPUT_ALIAS")
++    output = cloud_dev.fresh_output(str(target))
++    report = {"schema": "costflow.retained_full_setup_construction.v1", "passed": False,
++              "producer_source": expected_source, "producer_run_id": expected_run,
++              "processes": [], "temporary_cleanup_complete": False, **FULL_PREPARATION_FLAGS}
++    work = None
++    primary_error = None
++    filename = "CostFlow-Full-Setup-" + VERSION + ".exe"
++    try:
++        inputs = output / "inputs"
++        preparation = prepare_retained_full_setup(outer, inputs, expected_source, expected_run, expected_sha, public_ca)
++        preview_path = inputs / "full-setup-inputs.preview.json"
++        preview = signing._json(preview_path, preparation["prepared_inputs"]["sha256"])
++        preparation_pin = file_identity(inputs / "preparation.json")
++        full_package = inputs / "readback/inner" / ("CostFlow-" + VERSION + "-full.nupkg")
++        setup = inputs / "staged/dist_full/CostFlow-Setup.exe"
++        full_pin = preparation["readback"]["inner"]["embedded_full"]
++
++        def unchanged_inputs():
++            check_tools()
++            require(file_identity(Path(outer)) == preparation["original_artifact"]
++                    and file_identity(preview_path) == preparation["prepared_inputs"]
++                    and file_identity(inputs / "preparation.json") == preparation_pin
++                    and file_identity(full_package) == full_pin, "FULL_CONSTRUCTION_INPUT_DRIFT")
++            signing._inventory(preview["files"], inputs / "staged")
++
++        unchanged_inputs()
++        import tempfile
++
++        work = Path(tempfile.mkdtemp(prefix="inno-owned-", dir=output))
++        logs = output / "logs"
++        logs.mkdir()
++        staged = full_builder.stage_public_inputs(work, inputs / "staged/installer/CostFlow-Full-Setup.iss",
++            setup, inputs / "staged/dist_full/costflow_ca.cer", inputs / "staged/dist_full/InstallCert.ps1")
++        signing._inventory(preview["files"], work)
++        compiled = work / "compiled"
++        compiled.mkdir()
++
++        def command(label, args):
++            unchanged_inputs()
++            row = {"stage": label, "tree_cleanup_complete": False}
++            report["processes"].append(row)
++            text = full.command(args, work, logs / (label + ".log"), deadline, row)
++            require(row.get("tree_cleanup_complete") is True, "FULL_CONSTRUCTION_TREE_CLEANUP")
++            unchanged_inputs()
++            return text
++
++        command("compile", full_builder.compiler_arguments(iscc, VERSION, compiled, staged))
++        report["compiler_executed"] = True
++        require({p.name for p in compiled.iterdir()} == {filename}, "FULL_CONSTRUCTION_OUTPUT_SCOPE")
++        unsigned = compiled / filename
++        unsigned_pin = file_identity(unsigned)
++        require(0 < unsigned_pin["bytes"] <= LIMITS["package_total_bytes"], "FULL_CONSTRUCTION_OUTPUT_CAP")
++        native_rows = preview["files"] + [{"path": "compiled/" + filename, **unsigned_pin}]
++        signing._inventory(native_rows, work)
++        counter = 0
++
++        def read(tool, args):
++            nonlocal counter
++            counter += 1
++            return command("extract-" + str(counter), [str(tool), *args])
++
++        extracted = work / "unsigned-readback"
++        report["extraction"] = inno._extract_known_public_bytes(extractor, lock, unsigned,
++            {"schema": "costflow.inno_known_input.v1", "installer": unsigned_pin,
++             "files": preview["extracted_files"]}, extracted, run=read)
++        report["extractor_executed"] = True
++        report["nested"] = signing.verify_inno_payload_bound(extracted, setup,
++            inputs / "staged/dist_full/costflow_ca.cer", inputs / "staged/dist_full/InstallCert.ps1", full_package)
++        signing._inventory(native_rows + [{**row, "path": "unsigned-readback/" + row["path"]}
++                                          for row in preview["extracted_files"]], work)
++        unchanged_inputs()
++        require(file_identity(unsigned) == unsigned_pin, "FULL_CONSTRUCTION_OUTPUT_DRIFT")
++        (output / "unsigned").mkdir()
++        final = output / "unsigned" / filename
++        with final.open("xb") as outgoing, unsigned.open("rb") as incoming:
++            shutil.copyfileobj(incoming, outgoing, 1024 * 1024)
++        require(file_identity(final) == unsigned_pin, "FULL_CONSTRUCTION_COPY_DRIFT")
++        unchanged_inputs()
++        report.update(passed=True, compiled_installer=unsigned_pin, prepared_inputs=preparation["prepared_inputs"],
++                      extracted_files=3, original_artifact=preparation["original_artifact"])
++    except BaseException as error:
++        primary_error = error
++        report["failure_code"] = failure_code(error)
++    finally:
++        if work is not None:
++            try:
++                require(all(row.get("tree_cleanup_complete") is True for row in report["processes"]),
++                        "FULL_CONSTRUCTION_TREE_CLEANUP")
++                full.cleanup(work, filename, output, report["passed"], published_directory="unsigned")
++                report["temporary_cleanup_complete"] = True
++            except BaseException as error:
++                report["passed"] = False
++                report["cleanup_failure_code"] = failure_code(error)
++                if primary_error is None:
++                    primary_error = error
++        _write_diagnostic_json(output / "construction.json", report)
++    if primary_error is not None:
++        raise primary_error
++    return report
++
++
+ def prepare_retained_payload(outer, output, expected_source, expected_run, expected_sha):
+     """Prepare existing signer inventory data from retained bytes; grant no intake.
+ 
+diff --git a/scripts/read_inno_payload.py b/scripts/read_inno_payload.py
+index 5dcba87cd7286721c634d83f103ce86b408ce382..c526bb509be595b5411490a4bf719bcce62e9ffd 100644
+--- a/scripts/read_inno_payload.py
++++ b/scripts/read_inno_payload.py
+@@ -154,6 +154,23 @@ def extract_known(tool: Path, lock: dict, installer: Path, manifest: dict, outpu
+              (windows and lock.get("platform") == "windows-x86_64"
+               and lock.get("ready") is True and lock.get("windows_qualified") is True
+               and lock.get("enabled") is True and run is not None)), "INNO_PLATFORM_REJECTED")
++    return _extract_known_public_bytes(tool, lock, installer, manifest, output, run=run)
++
++
++def _extract_known_public_bytes(tool, lock, installer, manifest, output, *, run=None):
++    """Shared byte reader; operational admission remains in extract_known.
++
++    The closed unsigned construction adapter uses the exact unchanged pending
++    Windows lock as data. It never fabricates ready/enabled/qualified fields.
++    """
++    windows = sys.platform == "win32"
++    lock_name = ('scripts/cloud_inno_extract_windows_lock.json' if windows
++                 else 'scripts/cloud_inno_extract_lock.json')
++    require(signing._same(lock, json.loads((ROOT / lock_name).read_text())), "INNO_TOOL_LOCK_DIFFER")
++    require(lock.get("schema") == "costflow.inno_extract_tool.v1" and
++            ((sys.platform == "linux" and lock.get("platform") == "linux-x86_64") or
++             (windows and lock.get("platform") == "windows-x86_64" and run is not None)),
++            "INNO_PLATFORM_REJECTED")
+     run = run_read if run is None else run
+     for path, pin in ((tool, lock["binary"]), (installer, manifest["installer"])):
+         signing._ordinary(path)
+diff --git a/tests/test_retained_full_setup_preparation.py b/tests/test_retained_full_setup_preparation.py
+index b78f382c963d5e55b43893df17dee06e1aacf299..75dd7e0656a33e6df30dd884fbd2cd68e2a91202 100644
+--- a/tests/test_retained_full_setup_preparation.py
++++ b/tests/test_retained_full_setup_preparation.py
+@@ -1,13 +1,20 @@
+ """Data-only Full Setup input contracts using the existing synthetic package model."""
+ import json
+ import shutil
++import subprocess
++import time
+ import zipfile
++from pathlib import Path
++from types import SimpleNamespace
+ 
+ import pytest
+ from test_cloud_unsigned_package_diagnostic import retained as retained
+ from test_cloud_velopack_fixture import packaged_fixture as packaged_fixture
+ 
++from scripts import cloud_full_setup as full
+ from scripts import cloud_unsigned_product as product
++from scripts import cloud_wrapper_checkpoint as wrapper
++from scripts import read_inno_payload as inno
+ 
+ 
+ @pytest.fixture
+@@ -132,3 +139,211 @@ def test_replay_preserves_existing_output(full_model, tmp_path):
+         prepare(full_model, output)
+     assert sentinel.read_bytes() == b"existing consumer data"
+     assert list(output.iterdir()) == [sentinel]
++
++
++def test_native_adapter_is_closed_before_input_or_child(full_model, tmp_path, monkeypatch):
++    def forbidden(*args, **kwargs):
++        pytest.fail("Committed native entry must stop before inputs, credentials or children")
++    assert product.FULL_CONSTRUCTION_ENABLED is False
++    monkeypatch.setattr(product, "prepare_retained_full_setup", forbidden)
++    monkeypatch.setattr(wrapper, "owned_command", forbidden)
++    monkeypatch.setattr(product.acquisition, "HttpTransport", forbidden)
++    with pytest.raises(product.ProductError, match="FULL_CONSTRUCTION_DISABLED"):
++        product.construct_retained_full_setup(None, tmp_path / "closed", None, None, None, None,
++            None, None, deadline=0)
++    assert not (tmp_path / "closed").exists()
++
++
++@pytest.fixture
++def native_model(full_model, tmp_path, monkeypatch):
++    """Only observed-command doubles; actual retained/nested/shared readers run."""
++    outer, source, setup, ca, root = full_model
++    source_root = Path(product.__file__).resolve().parents[1]
++    for name in ("scripts/cloud_unsigned_product.py", "scripts/cloud_full_setup.py", "scripts/read_inno_payload.py"):
++        shutil.copyfile(source_root / name, root / name)
++    compiler_root = tmp_path / "fixed-compiler"
++    compiler_root.mkdir()
++    for name in ("ISCC.exe", "ISCmplr.dll", "ISPP.dll", "Default.isl"):
++        (compiler_root / name).write_bytes(("inert fixed " + name).encode())
++    extractor_root = tmp_path / "fixed-extractor"
++    extractor_root.mkdir()
++    extractor = extractor_root / "innoextract.exe"
++    extractor.write_bytes(b"inert extractor; never launched")
++    compiler_path = root / full.COMPILER_LOCK
++    compiler_lock = json.loads(compiler_path.read_bytes())
++    compiler_lock["members"] = [{"path": p.name, **product.file_identity(p)} for p in sorted(compiler_root.iterdir())]
++    compiler_path.write_text(json.dumps(compiler_lock))
++    extractor_path = root / full.EXTRACTOR_LOCK
++    extractor_lock = json.loads(extractor_path.read_bytes())
++    extractor_lock.update(binary=product.file_identity(extractor),
++        members=[{"path": extractor.name, **product.file_identity(extractor)}])
++    extractor_path.write_text(json.dumps(extractor_lock))
++    assert compiler_lock["enabled"] is compiler_lock["ready"] is False
++    assert extractor_lock["enabled"] is extractor_lock["ready"] is extractor_lock["windows_qualified"] is False
++    monkeypatch.setattr(product, "FULL_INPUT_PINS", {name: product.file_identity(root / name)
++                                                  for name in product.FULL_INPUT_PINS})
++    monkeypatch.setattr(full, "ROOT", root)
++    monkeypatch.setattr(inno, "ROOT", root)
++    monkeypatch.setattr(product, "FULL_CONSTRUCTION_ENABLED", True)  # Explicit test-only closed-entry double.
++    monkeypatch.setattr(product, "sys", SimpleNamespace(platform="win32"))
++    monkeypatch.setattr(inno, "sys", SimpleNamespace(platform="win32"))
++    monkeypatch.setenv("GITHUB_ACTIONS", "true")
++    monkeypatch.setenv("RUNNER_OS", "Windows")
++    monkeypatch.setenv("RUNNER_ENVIRONMENT", "github-hosted")
++    monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "1")
++    native_nested_reader = product.signing.verify_inno_payload_bound
++    def nested_reader(*args):
++        # Substitute only this synthetic public CA comparison, after the real
++        # original/source reader has checked its unchanged signer contract.
++        with monkeypatch.context() as patch:
++            patch.setitem(product.signing.SIGNER, "root_sha256", product.FULL_PUBLIC_CA["sha256"])
++            return native_nested_reader(*args)
++    monkeypatch.setattr(product.signing, "verify_inno_payload_bound", nested_reader)
++    state = {"mode": "", "calls": [], "compiled": b"MZ inert unsigned outer; never executed",
++             "original": outer.read_bytes(), "locks": {str(p): p.read_bytes() for p in (compiler_path, extractor_path)}}
++
++    def forbidden(*args, **kwargs):
++        pytest.fail("Native preparation must not sign, acquire, trust, repack or use the legacy CLI")
++    monkeypatch.setattr(product.acquisition, "HttpTransport", forbidden)
++    monkeypatch.setattr(wrapper, "verify_signature", forbidden)
++    monkeypatch.setattr(product.mechanics, "pack_verified_payload", forbidden)
++    monkeypatch.setattr(product.full_builder, "main", forbidden)
++    monkeypatch.setattr(product.full_builder, "find_iscc", forbidden)
++    monkeypatch.setattr(product.full_builder, "find_signtool", forbidden)
++
++    def observed_command(args, cwd, env, stream, timeout_seconds, context=None, diagnostics=None):
++        assert context is None and 0 < timeout_seconds <= 120
++        assert not any(k.startswith(("COSTFLOW_SIGNING_", "SIGNING_")) for k in env)
++        assert not {"GH_TOKEN", "GITHUB_TOKEN", "COSTFLOW_SOURCE_READ_TOKEN"} & set(env)
++        assert Path(args[0]) in {compiler_root / "ISCC.exe", extractor}
++        assert str(setup) not in args and str(ca) not in args
++        state["calls"].append(tuple(args))
++        diagnostics["tree_cleanup_complete"] = state["mode"] != "tree"
++        if state["mode"] == "timeout":
++            raise subprocess.TimeoutExpired("explicit inert owned-process timeout", timeout_seconds)
++        if Path(args[0]).name == "ISCC.exe":
++            assert f"/dMyAppVersion={product.VERSION}" in args
++            assert not any("signtool" in str(arg).lower() or str(arg).startswith("/S") for arg in args)
++            destination = Path(next(a.split("=", 1)[1] for a in args if a.startswith("/dOutputDir=")))
++            (destination / ("CostFlow-Full-Setup-" + product.VERSION + ".exe")).write_bytes(state["compiled"])
++            if state["mode"] == "extra":
++                (destination / "Unexpected.exe").write_bytes(b"unknown output; preserved on refusal")
++            elif state["mode"] == "cap":
++                monkeypatch.setitem(product.LIMITS, "package_total_bytes", 4)
++            elif state["mode"] == "tool_drift":
++                (compiler_root / "Default.isl").write_bytes(b"changed tool distribution")
++            elif state["mode"] == "staging_drift":
++                (cwd / "dist_full/CostFlow-Setup.exe").write_bytes(b"changed staged Setup")
++            text = "explicit inert compile\n"
++        elif "--data-version" in args:
++            text = "unknown" if state["mode"] == "version" else "6.4.0.1 (unicode)\n"
++        elif "--list" in args:
++            text = "".join(f"{p.stat().st_size} tmp\\{p.name}\r\n" for p in sorted((cwd / "dist_full").iterdir()))
++        else:
++            destination = Path(args[args.index("--output-dir") + 1]) / "tmp"
++            destination.mkdir()
++            for p in (cwd / "dist_full").iterdir():
++                shutil.copyfile(p, destination / p.name)
++            if state["mode"] == "extracted_drift":
++                (destination / "CostFlow-Setup.exe").write_bytes(b"different extracted bytes")
++            text = "explicit inert extract\n"
++        stream.write(text.encode())
++        return 0
++    monkeypatch.setattr(wrapper, "owned_command", observed_command)
++    return {"model": full_model, "state": state, "compiler": compiler_root, "extractor": extractor,
++            "lock": extractor_lock, "root": root}
++
++
++def native_construct(fixture, output, **kwargs):
++    outer, source, _, ca, _ = fixture["model"]
++    return product.construct_retained_full_setup(outer, output, kwargs.get("source", source), "123",
++        kwargs.get("digest", product.file_identity(outer)["sha256"]), ca,
++        fixture["compiler"], fixture["extractor"], deadline=time.monotonic() + 120)
++
++
++def test_native_adapter_reuses_readers_compiles_once_and_cleans_exact_files(native_model, tmp_path):
++    output = tmp_path / "native-success"
++    report = native_construct(native_model, output)
++    state = native_model["state"]
++    assert report["passed"] is report["temporary_cleanup_complete"] is True
++    assert len(state["calls"]) == 4 and sum(Path(call[0]).name == "ISCC.exe" for call in state["calls"]) == 1
++    assert report["extraction"]["file_count"] == report["nested"]["file_count"] == 3
++    assert report["nested"]["velopack_setup"]["embedded_package_matches"] is True
++    assert report["extraction"]["setup_data_version"] == "6.4.0.1 (unicode)"
++    assert all(row["tree_cleanup_complete"] is True for row in report["processes"])
++    assert all(report[key] is False for key in product.FULL_PREPARATION_FLAGS
++               if key not in {"compiler_executed", "extractor_executed"})
++    assert list((output / "unsigned").iterdir())[0].read_bytes() == state["compiled"]
++    cleanup = json.loads((output / "cleanup-manifest.json").read_bytes())
++    assert len(cleanup["files"]) == 8 and not Path(cleanup["owned_root"]).exists()
++    assert native_model["model"][0].read_bytes() == state["original"]
++    assert all(Path(path).read_bytes() == raw for path, raw in state["locks"].items())
++    # Sharing the byte implementation must not weaken the existing production entry.
++    with pytest.raises(inno.ExtractionError, match="INNO_PLATFORM_REJECTED"):
++        inno.extract_known(native_model["extractor"], native_model["lock"], None, {}, tmp_path / "production",
++                           run=lambda *_: pytest.fail("pending production reader must never launch"))
++
++
++@pytest.mark.parametrize("change", ["source", "digest", "replay"])
++def test_native_adapter_origin_and_replay_reject_before_child(native_model, tmp_path, change):
++    output = tmp_path / ("origin-" + change)
++    kwargs = {}
++    if change == "source":
++        kwargs["source"] = {**native_model["model"][1], "commit": "c" * 40}
++    elif change == "digest":
++        kwargs["digest"] = "f" * 64
++    else:
++        output.mkdir()
++        (output / "keep.txt").write_bytes(b"existing data")
++    with pytest.raises((product.ProductError, FileExistsError)):
++        native_construct(native_model, output, **kwargs)
++    assert native_model["state"]["calls"] == []
++    if change == "replay":
++        assert (output / "keep.txt").read_bytes() == b"existing data"
++
++
++@pytest.mark.parametrize("mode", ["version", "cap", "tool_drift", "staging_drift", "extracted_drift", "timeout"])
++def test_native_adapter_failed_readback_or_owned_child_never_publishes(native_model, tmp_path, mode):
++    native_model["state"]["mode"] = mode
++    output = tmp_path / ("failed-" + mode)
++    with pytest.raises((product.ProductError, product.signing.PreparationError, inno.ExtractionError, subprocess.TimeoutExpired)):
++        native_construct(native_model, output)
++    report = json.loads((output / "construction.json").read_bytes())
++    assert report["passed"] is False and report["temporary_cleanup_complete"] is True
++    assert not (output / "unsigned").exists() and not list(output.glob("inno-owned-*"))
++    assert native_model["model"][0].read_bytes() == native_model["state"]["original"]
++
++
++@pytest.mark.parametrize("mode", ["extra", "tree"])
++def test_native_adapter_unknown_files_and_incomplete_job_are_preserved_on_refusal(native_model, tmp_path, mode):
++    native_model["state"]["mode"] = mode
++    output = tmp_path / ("preserved-" + mode)
++    with pytest.raises(product.ProductError):
++        native_construct(native_model, output)
++    report = json.loads((output / "construction.json").read_bytes())
++    assert report["passed"] is report["temporary_cleanup_complete"] is False
++    assert "cleanup_failure_code" in report and not (output / "unsigned").exists()
++    assert list(output.glob("inno-owned-*"))
++    if mode == "extra":
++        assert list(output.glob("inno-owned-*/compiled/Unexpected.exe"))[0].read_bytes() == b"unknown output; preserved on refusal"
++
++
++def test_native_adapter_post_copy_drift_removes_only_its_unsigned_candidate(native_model, tmp_path, monkeypatch):
++    output = tmp_path / "post-copy-drift"
++    identity = product.file_identity
++    candidate = output / "unsigned" / ("CostFlow-Full-Setup-" + product.VERSION + ".exe")
++    def mutate_after_copy(path):
++        value = identity(path)
++        if Path(path) == candidate:
++            (output / "inputs/preparation.json").write_bytes(b"changed after public copy")
++        return value
++    monkeypatch.setattr(product, "file_identity", mutate_after_copy)
++    with pytest.raises(product.ProductError, match="FULL_CONSTRUCTION_INPUT_DRIFT"):
++        native_construct(native_model, output)
++    report = json.loads((output / "construction.json").read_bytes())
++    cleanup = json.loads((output / "cleanup-manifest.json").read_bytes())
++    assert report["passed"] is False and report["temporary_cleanup_complete"] is True
++    assert not candidate.exists() and len(cleanup["files"]) == 9
++    assert str(candidate) in {row["path"] for row in cleanup["files"]}
++    assert (output / "inputs/preparation.json").read_bytes() == b"changed after public copy"
++    assert native_model["model"][0].read_bytes() == native_model["state"]["original"]

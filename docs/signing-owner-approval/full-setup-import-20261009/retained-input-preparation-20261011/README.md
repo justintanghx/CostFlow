@@ -50,7 +50,8 @@ signing/install/trust/key/qualification标志false；未来使用者还必须核
 3. 单独审查冻结unsigned-outer native intake/adapter，复用原compiler_arguments、
    受管OwnedCommand和共享reader；证明完整工具前后分布、版本、输出scope/上限、
    三文件及nested Setup/full回读、Job/tree终态和正常/失败的字面清理。
-   此adapter尚未实现或取得资格；本入口不提供Windows执行授权。
+   此unsigned adapter现已完成关闭源码准备，见相邻unsigned-native-adapter-20261011；
+   未激活或取得真实Windows资格，本入口不提供执行授权。
 4. 若以后允许运行，先重新核实当时未预留分钟、存储和$0边界，保留同源/ref/
    attempt1/原artifact回读与失败证据，再取得单次明确执行授权。目前约95标准分钟
    只是上下文，不是预算预留。本任务启动Actions零次，不增加预算或环境。
@@ -69,3 +70,6 @@ signing/install/trust/key/qualification标志false；未来使用者还必须核
 Windows构造通过。Ruff与两份Python source语法通过。不重复已接受测试、不跑全CI；
 工具锁、CI workflow、历史policy、原profile、Secrets/权限、主分支/tag/PR均无改动。
 精确patch、文件hash、JUnit和pending见本目录配套文件及提交回读收据。
+
+2026-10-11后续：协调方已在dot执行器取得两份原件并验证大包历史SHA；本环境传输失败独立保留，
+不表示原件丢失。独立回执正文与真实native构造验收仍pending；不重复下载或重建。

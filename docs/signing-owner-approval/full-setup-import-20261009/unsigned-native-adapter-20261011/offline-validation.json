@@ -1,0 +1,71 @@
+{
+  "schema": "costflow.unsigned_native_adapter_offline_validation.v1",
+  "base_commit": "ea899cafa50a08f231c50721c317fbab5cc284f2",
+  "scope": "source-only disabled retained unsigned Full Setup construction; explicit owned-command doubles",
+  "pytest": [
+    {
+      "selection": "tests/test_retained_full_setup_preparation.py -k native_adapter",
+      "passed": 13,
+      "deselected_existing_data_tests": 9,
+      "exit_code": 0
+    },
+    {
+      "selection": "test_native_adapter_post_copy_drift_removes_only_its_unsigned_candidate",
+      "passed": 1,
+      "exit_code": 0
+    }
+  ],
+  "combined": {
+    "passed": 14,
+    "failed": 0,
+    "skipped": 0
+  },
+  "ruff": {
+    "files": 4,
+    "passed": true,
+    "final_test_append_check": true
+  },
+  "ast": {
+    "files": 4,
+    "passed": true
+  },
+  "existing_retained_data_tests_repeated": false,
+  "previous_wrapper_tests_repeated": false,
+  "initial_fixture_failure": {
+    "tests_failed": 9,
+    "tests_passed": 4,
+    "cause": "Test-only synthetic CA substitution changed SIGNER before the original source policy reader. Scoped substitution to the nested public byte check; no production signer changed.",
+    "original_junit_retained_in_consumer_workspace": "/workspace/costflow-signing-v8-input/retained-full-native-adapter-_1qw5zks/targeted.junit.xml"
+  },
+  "native_compiler_processes_started": 0,
+  "native_extractor_processes_started": 0,
+  "actions_started": 0,
+  "original_product_or_receipt_materialized_here": false,
+  "real_product_acceptance": false,
+  "windows_native_acceptance": false,
+  "signing_or_installer_execution": false,
+  "credential_or_trust_or_permission_changes": false,
+  "closed_entry": {
+    "constant": "FULL_CONSTRUCTION_ENABLED",
+    "value": false,
+    "caller_enable_parameter": false,
+    "cli_added": false,
+    "workflow_added_or_enabled": false
+  },
+  "coverage": [
+    "closed before input/child",
+    "one compile and three extractor calls under doubles",
+    "shared version/list/byte and actual nested Setup/full reader",
+    "unchanged pending production reader still rejects",
+    "origin digest/source and replay refuse before children",
+    "unknown setup-data version",
+    "output cap",
+    "compiler distribution drift",
+    "staged Setup drift",
+    "extracted byte drift",
+    "owned timeout with confirmed cleanup",
+    "unknown output preservation",
+    "incomplete process tree preserves temporary files",
+    "post-copy drift deletes only the literal unsigned candidate"
+  ]
+}

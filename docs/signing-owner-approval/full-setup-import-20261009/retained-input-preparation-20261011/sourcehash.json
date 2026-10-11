@@ -118,5 +118,13 @@
     "applied_source_tree": "8eba7064e99c26fa651603e060658bbf05a748cc",
     "exact_apply_check_passed": true
   },
-  "wrapper_implementation_status": "Existing disabled three-role implementation is present; real signing, activation and Windows acceptance pending. Earlier unimplemented wording corrected in README; this continuation fixes original live-request binding only."
+  "wrapper_implementation_status": "Existing disabled three-role implementation is present; real signing, activation and Windows acceptance pending. Earlier unimplemented wording corrected in README; this continuation fixes original live-request binding only.",
+  "unsigned_native_adapter_followup": {
+    "base_commit": "ea899cafa50a08f231c50721c317fbab5cc284f2",
+    "sourcehash": "docs/signing-owner-approval/full-setup-import-20261009/unsigned-native-adapter-20261011/sourcehash.json",
+    "implementation_status": "present and disabled; original bbbf native-prepared=false field describes the historical data-only change",
+    "native_execution_performed": false,
+    "targeted_tests_passed": 14,
+    "data_preparation_requires_signing_profile_or_latest_ci": false
+  }
 }
