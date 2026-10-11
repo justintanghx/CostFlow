@@ -1,8 +1,16 @@
-name: Native Windows fixed Inno tool qualification
+name: Closed public Windows material and cleanup diagnostic
 run-name: CostFlow fixed Inno tool diagnostic attempt ${{ github.run_attempt }}
 on:
   workflow_dispatch:
     inputs:
+      reviewed_source_sha:
+        description: Exact separately reviewed candidate commit, equal to workflow SHA
+        required: true
+        type: string
+      reviewed_source_tree:
+        description: Exact separately reviewed candidate tree
+        required: true
+        type: string
       zero_spend_evidence_sha256:
         description: SHA256 of fresh owner included minutes and storage review
         required: true
@@ -37,12 +45,13 @@ concurrency:
 jobs:
   native_inno_tool:
     if: >-
+      false &&
       github.repository == 'justintanghx/CostFlow' && github.event_name == 'workflow_dispatch' &&
       github.actor == 'justintanghx' && github.triggering_actor == 'justintanghx' &&
       github.run_attempt == 1 && github.ref == 'refs/heads/prep/inno-windows-tool-qualification-20261009' &&
-      github.workflow_sha == github.sha && inputs.confirm_native_tool_check == true
+      github.workflow_sha == github.sha && inputs.confirm_native_tool_check == true && inputs.reviewed_source_sha == github.sha
     runs-on: windows-2025
-    timeout-minutes: 10
+    timeout-minutes: 8
     defaults:
       run:
         shell: pwsh
@@ -57,8 +66,9 @@ jobs:
       CF_INCLUDED_ARTIFACT_BYTES: ${{ inputs.included_artifact_bytes_remaining }}
       CF_ZERO_INCREMENTAL_SPEND: ${{ inputs.confirm_zero_incremental_spend }}
       CF_CONFIRM_TOOL_CHECK: ${{ inputs.confirm_native_tool_check }}
-      CF_INPUTS_SHA256: 4cb9dbfe1fac1528ec8494a0cc73c9880f984ed38e8fa2265c93e172cf11ef33
       CF_WORKFLOW_SHA: ${{ github.workflow_sha }}
+      CF_WORKFLOW_TREE: ${{ inputs.reviewed_source_tree }}
+      CF_DIAGNOSTIC_SCRIPT_SHA256: fe24bd0c3c16972c0f14280b74eebfa30527c7c8f27169fed1c89a787583f285
     steps:
       - name: Require fresh owner allowance on hosted native Windows
         timeout-minutes: 1
@@ -78,7 +88,7 @@ jobs:
           assert re.fullmatch('[0-9]+', e['CF_INCLUDED_ARTIFACT_BYTES']) and 2097152 <= int(e['CF_INCLUDED_ARTIFACT_BYTES']) <= 2**60
           '@ | python -I -B -
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Checkout exact reviewed diagnostic source and fixed public candidate bytes
+      - name: Checkout exact reviewed diagnostic candidate
         timeout-minutes: 1
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -86,47 +96,69 @@ jobs:
           path: control
           fetch-depth: 1
           persist-credentials: false
+      - name: Immutable same-repository public materials and accepted supplier
+        timeout-minutes: 1
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: bbcbb30cf33f0b19efba64eb3623d8948dfb2273
+          path: supply
+          fetch-depth: 1
+          persist-credentials: false
+          lfs: false
+          sparse-checkout: |
+            tools/public-supply/inno-6.4.0-666bbba8
+            docs/signing-owner-approval/public-tool-delivery-order-20261011
+            docs/signing-owner-approval/exact-disabled-install-20261010/owner-source-71a3d52c
+            docs/signing-owner-approval/public-tool-supply-20261010
+      - name: Exact unchanged consumer implementation
+        timeout-minutes: 1
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: 71a3d52c83fd0a7b42e6476c72949b80859b972e
+          path: controller
+          fetch-depth: 1
+          persist-credentials: false
       - name: Native Python 3.13.7 without cache
-        timeout-minutes: 3
+        timeout-minutes: 2
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
         with:
           python-version: '3.13.7'
-      - name: Bind exact source and public inputs before any package or tool execution
+      - name: Bind candidate and unchanged public wheel before execution
         timeout-minutes: 1
         run: |
           @'
-          import hashlib, json, os, pathlib, subprocess, sys
-          assert sys.platform == 'win32' and os.name == 'nt' and sys.version.split()[0] == '3.13.7'
+          import hashlib, os, pathlib, subprocess, sys
+          assert sys.version.split()[0] == '3.13.7'
           root = pathlib.Path(os.environ['GITHUB_WORKSPACE']) / 'control'
-          assert subprocess.check_output(['git', '-C', str(root), 'rev-parse', 'HEAD'], text=True, timeout=10).strip() == os.environ['GITHUB_SHA'] == os.environ['CF_WORKFLOW_SHA']
-          assert not subprocess.check_output(['git', '-C', str(root), 'status', '--porcelain', '--untracked-files=all'], text=True, timeout=10).strip()
-          manifest = root / '.github/diagnostics/inno-tool-qualification.inputs.json'
-          assert manifest.is_file() and not manifest.is_symlink() and not manifest.is_junction()
-          assert hashlib.sha256(manifest.read_bytes()).hexdigest() == os.environ['CF_INPUTS_SHA256']
-          pins = json.loads(manifest.read_text())
-          assert pins['schema'] == 'costflow.native_inno_tool_inputs.v1' and pins['ready'] is False and pins['signing_allowed'] is False
-          for row in pins['files']:
-              name = pathlib.PurePosixPath(row['path'])
-              assert not name.is_absolute() and '..' not in name.parts
-              path = root / row['path']
-              assert path.is_file() and not path.is_symlink() and not path.is_junction()
-              assert path.stat().st_size == row['bytes'] and hashlib.sha256(path.read_bytes()).hexdigest() == row['sha256']
+          def git(*args):
+              return subprocess.check_output(['git', '-C', str(root), *args], text=True, timeout=10).strip()
+          assert git('rev-parse', 'HEAD') == os.environ['GITHUB_SHA'] == os.environ['CF_WORKFLOW_SHA']
+          assert git('rev-parse', 'HEAD^{tree}') == os.environ['CF_WORKFLOW_TREE']
+          assert not git('status', '--porcelain', '--untracked-files=all')
+          for name, digest in (
+              ('.github/diagnostics/native-public-tool-material-check.py', os.environ['CF_DIAGNOSTIC_SCRIPT_SHA256']),
+              ('.github/diagnostics/inno-tool-process.requirements.txt', 'd4997cea130e03820992a3684b983a1ca58753a93c6158b15c7ae57c8414ff60')):
+              path = root / name
+              assert path.is_file() and not any(p.is_symlink() or p.is_junction() for p in (path, *path.parents))
+              assert hashlib.sha256(path.read_bytes()).hexdigest() == digest
           '@ | python -I -B -
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: One existing hash-locked Windows process identity wheel
         timeout-minutes: 1
         run: |
-          python -I -B -m pip --isolated install --quiet --no-index --no-cache-dir --no-input --disable-pip-version-check --only-binary=:all: --no-deps --require-hashes -r "$env:GITHUB_WORKSPACE/control/.github/diagnostics/inno-tool-process.requirements.txt"
+          python -I -B -m pip --isolated install --retries 0 --timeout 20 --quiet --no-index --no-cache-dir --no-input --disable-pip-version-check --only-binary=:all: --no-deps --require-hashes -r "$env:GITHUB_WORKSPACE/control/.github/diagnostics/inno-tool-process.requirements.txt"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -I -B -c "import psutil; assert psutil.__version__ == '7.2.2'"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Fixed candidate, two CRC readbacks and unsigned public micro compile
+      - name: Real public materialization discovery and literal cleanup
         id: qualify
-        timeout-minutes: 6
+        timeout-minutes: 2
         run: |
-          python -I -B "$env:GITHUB_WORKSPACE/control/.github/diagnostics/native-inno-tool-qualification.py" --output "$env:RUNNER_TEMP/costflow-native-inno-tool-check"
+          $ErrorActionPreference = 'Stop'
+          $pwshPath = (Get-Process -Id $PID).Path
+          python -I -B "$env:GITHUB_WORKSPACE/control/.github/diagnostics/native-public-tool-material-check.py" --supply-root "$env:GITHUB_WORKSPACE/supply" --controller-root "$env:GITHUB_WORKSPACE/controller" --output "$env:RUNNER_TEMP/costflow-native-inno-tool-check" --pwsh-path "$pwshPath"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Require bounded actual report before exact artifact upload
+      - name: Require bounded actual public report
         if: always()
         id: report
         timeout-minutes: 1
@@ -135,12 +167,22 @@ jobs:
           import json, os, pathlib
           path = pathlib.Path(os.environ['RUNNER_TEMP']) / 'costflow-native-inno-tool-check/summary.json'
           assert path.is_file() and not path.is_symlink() and not path.is_junction() and 0 < path.stat().st_size <= 32768
-          data = json.loads(path.read_text())
-          assert data['source']['commit'] == os.environ['GITHUB_SHA'] == data['source']['workflow_sha'] == os.environ['CF_WORKFLOW_SHA']
+          data = json.loads(path.read_bytes())
+          assert data['schema'] == 'costflow.public_material_native_check.v1'
+          assert data['source']['workflow_sha'] == os.environ['GITHUB_SHA'] == os.environ['CF_WORKFLOW_SHA']
           assert data['source']['run_id'] == os.environ['GITHUB_RUN_ID'] and data['source']['attempt'] == 1
-          assert data['ready'] is False and data['signing_allowed'] is False and data['installer_executed'] is False
-          assert data['trust_store_changed'] is False and data['costflow_install_upgrade_qualified'] is False
-          assert data['full_setup_qualified'] is False and data['full_signing_chain_qualified'] is False
+          assert data['source']['supply_commit'] == 'bbcbb30cf33f0b19efba64eb3623d8948dfb2273'
+          assert data['source']['controller_commit'] == '71a3d52c83fd0a7b42e6476c72949b80859b972e'
+          assert data['original_profile_sha256'] == '7e142c419e6539b5526dbfb4edcb50dbed26655678e8deac3ec42c1b383c7d23'
+          for flag in ('ready','enabled','execution_authorized','windows_qualified','consumer_qualified','signing_allowed','signing_performed',
+                       'private_key_used','installer_executed','trust_store_changed','promotion_allowed',
+                       'full_signing_chain_qualified','original_profile_rewritten','platform_cancellation_proved'):
+              assert data[flag] is False
+          assert data['controlled_exception_is_platform_cancel'] is False
+          if data['passed']:
+              assert data['materialization']['passed'] and data['materialization']['zip_members'] == 104
+              assert data['public_process']['tree_cleanup_complete']
+              assert all(row['passed'] for row in data['cleanup'].values())
           '@ | python -I -B -
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Upload only small public summary for one day
