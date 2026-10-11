@@ -26,5 +26,15 @@
     "scripts/cloud_release_assets.py",
     "scripts/cloud_windows_acceptance.py"
   ],
-  "qa_exact_source_unavailable": true
+  "qa_exact_source_unavailable": "workflow only; input helper verified",
+  "additional_focused_pytest": {
+    "passed": 2,
+    "failed": 0,
+    "exit": 0,
+    "junit": "junit-additional.xml",
+    "prior_25_checks_repeated": false
+  },
+  "cancelled_public_cleanup_condition_tested": true,
+  "qa_exact_input_helper_verified": true,
+  "qa_real_prepare_calls_unchanged_controller": "DERIVED_DISABLED before input writes after public file materialization"
 }

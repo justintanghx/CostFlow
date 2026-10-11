@@ -195,7 +195,7 @@ jobs:
           'cleanup_confirmed=true' >> $env:GITHUB_OUTPUT
       - name: Literal owned public tool cleanup
         id: public_cleanup
-        if: ${{ always() && (steps.public.outcome == 'success' || steps.public.outcome == 'failure') }}
+        if: ${{ always() && (steps.public.outcome == 'success' || steps.public.outcome == 'failure' || steps.public.outcome == 'cancelled') }}
         shell: pwsh
         env:
           OWNER_PROFILE_B64: ${{ inputs.profile_base64 }}

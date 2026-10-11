@@ -3,7 +3,7 @@
   "costflow_parent": "cbe9b421db255a3053c7a890f7e6acf99987225e",
   "signing_owner_base": "9f38929145fdcb9d34c912cb65be464428908ea3",
   "qa_base": "acb47697e228c584bf10aed25e4f4f127e578ed6",
-  "source_method": "Owner exact local source matched accepted publication receipt; native read-only exact QA Git commit request returned HTTP 404; no Signing connector used.",
+  "source_method": "Owner matched exact 9f publication receipt. Exact acb QA input helper supplied by coordinating message and SHA-verified. QA workflow message truncated inside bridge Base64; original Library transfers failed and native read-only exact commit request returned HTTP 404. No Signing connector used.",
   "execution_enabled": false,
   "custody_wiring_enabled": false,
   "operational_locks_changed": false,
@@ -19,8 +19,8 @@
         "sha256": "a82b6f43205a622550939e6e7cc963ba07de45d31caefa7f7ca348695617205b"
       },
       "candidate": {
-        "bytes": 19631,
-        "sha256": "1de4b09e59cac714e3209139214dd158bec8618177fc8534f6493feda32190bc"
+        "bytes": 19670,
+        "sha256": "c040a71097f6b734f2a19510c09070e4ea7ad03cd1bbcb3a080981d0498cf6de"
       }
     },
     {
@@ -38,8 +38,8 @@
   ],
   "patch": {
     "filename": "owner-public-delivery-order.disabled.patch",
-    "bytes": 14399,
-    "sha256": "453fafc0fc502616465eb3e8361e5d61e530e32349ba091f544d790a37ba5056",
+    "bytes": 14438,
+    "sha256": "341c20e453a2808fef96ff6d784722a0b4dd3e7cb061b8e3e42a2a6e057ecac9",
     "applies_to_exact_before_bytes": true,
     "after_bytes_read_back": true
   },
@@ -62,6 +62,22 @@
     "supported_materialization_attempts": 2,
     "native_git_read_exit": 1,
     "native_git_read_http": 404,
-    "file_bytes_available": false
+    "file_bytes_available": false,
+    "helper_bytes_available": true,
+    "workflow_bytes_available": false,
+    "workflow_message_truncated": true,
+    "workflow_expected": {
+      "bytes": 83090,
+      "sha256": "9d0d29b8edc69a79093c9dd8fb6d5f2dd979371d3f39d31a17d8066ad004924a"
+    }
+  },
+  "revision_parent": "52e6f7b6ea59bd576f7b7a53c31b2e7eaf64c190",
+  "qa_exact_input_reference": {
+    "filename": "qa-input-source.py",
+    "target": "scripts/qa/exact-run/input_delivery.py",
+    "bytes": 9566,
+    "sha256": "2f176309a09d7afcbcf37ecc0c0454102e99d56724578cc6c4ecf86191ac83f3",
+    "modified": false,
+    "source": "coordinator exact UTF-8 text; SHA and size match supplied acb baseline"
   }
 }

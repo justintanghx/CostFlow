@@ -32,7 +32,7 @@ diff --git a/.github/workflows/cloud-derived-package-owner.disabled.yml b/.githu
          id: public_cleanup
 -        if: ${{ always() && steps.profile.outcome == 'success' }}
 -        shell: pwsh
-+        if: ${{ always() && (steps.public.outcome == 'success' || steps.public.outcome == 'failure') }}
++        if: ${{ always() && (steps.public.outcome == 'success' || steps.public.outcome == 'failure' || steps.public.outcome == 'cancelled') }}
 +        shell: pwsh
 +        env:
 +          OWNER_PROFILE_B64: ${{ inputs.profile_base64 }}

@@ -4,8 +4,10 @@ from __future__ import annotations
 import base64
 import importlib.util
 import json
+import re
 import zipfile
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -219,6 +221,59 @@ def test_workflow_order_failure_cleanup_and_unchanged_private_gates():
             assert 'secrets.' not in step.get('run', '')
             assert not set(step.get('env', {})) & {'GITHUB_TOKEN', 'COSTFLOW_SOURCE_READ_TOKEN',
                 'COSTFLOW_SIGNING_LEAF_PFX_B64', 'COSTFLOW_SIGNING_LEAF_PFX_PASSWORD'}
+
+
+def test_cancelled_public_supply_still_attempts_exact_cleanup():
+    value = yaml.load((HERE / 'derived-workflow.disabled.yml').read_text(), Loader=yaml.BaseLoader)
+    steps = value['jobs']['derived_package']['steps']
+    cleanup_step = next(s for s in steps if s.get('id') == 'public_cleanup')
+    assert cleanup_step['if'] == "${{ always() && (steps.public.outcome == 'success' || steps.public.outcome == 'failure' || steps.public.outcome == 'cancelled') }}"
+    assert steps[-1]['if'] == "${{ success() && steps.supervisor.outputs.cleanup_confirmed == 'true' && steps.public_cleanup.outcome == 'success' }}"
+
+
+def test_exact_qa_prepare_reaches_unchanged_disabled_policy_after_public_files(sample, monkeypatch):
+    qa_path = HERE / 'qa-input-source.py'
+    assert qa_path.stat().st_size == 9566
+    assert wiring.sha(qa_path.read_bytes()) == '2f176309a09d7afcbcf37ecc0c0454102e99d56724578cc6c4ecf86191ac83f3'
+    qa_spec = importlib.util.spec_from_file_location('exact_acb_input_delivery', qa_path)
+    qa = importlib.util.module_from_spec(qa_spec)
+    qa_spec.loader.exec_module(qa)
+    monkeypatch.syspath_prepend(str(REPO))
+    from scripts import cloud_derived_package_owner as owner
+    p, _, _, runner, root, _, _, _ = sample
+    p['source'].update(commit='1' * 40, tree='2' * 40, release_version='1.2.3')
+    current = {'controller_source': {'commit': '71a3d52c83fd0a7b42e6476c72949b80859b972e',
+        'tree': '26914ff1c82be4893ae3a3f84feacd29c1faea7e'}, 'binding': {'source': p['source']}}
+    raw, b64, digest = stage(sample)
+    current_raw, current_b64, current_sha = encoded(current)
+    env = {'RUNNER_TEMP': str(runner), 'EXPECTED_APPLICATION_COMMIT': '1' * 40,
+        'EXPECTED_APPLICATION_TREE': '2' * 40, 'EXPECTED_APPLICATION_VERSION': '1.2.3',
+        'FROZEN_SOURCE_SHA': current['controller_source']['commit'],
+        'FROZEN_SOURCE_TREE': current['controller_source']['tree'],
+        'CURRENT_INPUT_BASE64': current_b64, 'CURRENT_INPUT_SHA256': current_sha,
+        'DERIVED_PROFILE_BASE64': b64, 'DERIVED_PROFILE_SHA256': digest}
+    bridge = SimpleNamespace(CONTROLLER=current['controller_source'], BODY_CAP=65536,
+        hex_value=lambda v, n=64: isinstance(v, str) and re.fullmatch('[0-9a-f]{' + str(n) + '}', v),
+        digest=wiring.sha, decode=json.loads, require=lambda value, code: wiring.require(value, 'QA_' + code))
+    def literal(path):
+        assert path.is_absolute() and '..' not in path.parts
+        assert all(not p.is_symlink() for p in (path, *path.parents))
+    outer = SimpleNamespace(literal=literal)
+    calls = []
+    real_policy = owner.check_policy
+    def policy(value):
+        assert (root / 'compiler/ISCC.exe').read_bytes() == b'inert compiler'
+        assert (root / 'extractor/innoextract.exe').read_bytes() == b'inert extractor'
+        assert value == json.loads(raw) and value['enabled'] is False
+        calls.append(1)
+        return real_policy(value)
+    monkeypatch.setattr(owner, 'check_policy', policy)
+    with pytest.raises(owner.gate.PreparationError) as error:
+        qa.prepare(env, bridge, (None, None, None, outer), owner)
+    assert error.value.code == 'DERIVED_DISABLED'
+    assert calls == [1] and not (runner / 'costflow-derived-approval/profile.json').exists()
+    assert current_raw == base64.b64decode(current_b64)
+    cleanup(sample, b64, digest)
 
 
 def test_original_profile_and_actual_controller_stay_disabled():

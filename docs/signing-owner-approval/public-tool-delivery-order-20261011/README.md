@@ -29,7 +29,7 @@ admission engine, 22-minute job limit, 1200-second execution envelope and existi
 upload/cleanup conditions remain unchanged. Both the job and custody wiring are
 still false; frozen material metadata is still blank.
 
-The cleanup step now runs after either success or failure of public supply, even
+The cleanup step now runs after success, failure or cancellation of public supply, even
 when profile delivery has not run. A manifest is written before public copies;
 cleanup independently derives its exact file list from the same raw profile and
 locks, verifies all existing file identities, and removes only those files and
@@ -52,13 +52,17 @@ from those implementation objects and are not included in this patch.
 The coordinator supplied QA source identity
 `acb47697e228c584bf10aed25e4f4f127e578ed6` and reported that
 `scripts/qa/exact-run/input_delivery.py` calls `owner.check_policy(profile)` at
-line 65. No exact QA file bytes were obtained locally: two supported Library
-materializations failed, and an authorized native read-only GitHub exact-commit
-request returned HTTP 404. No Signing GitHub connector was used; no access or
-credential setting was changed. The QA workflow and helper are not reconstructed
-from this description.
+line 65. Its exact 9,566-byte source was subsequently supplied as text, saved as
+`qa-input-source.py`, and verified against SHA-256
+`2f176309a09d7afcbcf37ecc0c0454102e99d56724578cc6c4ecf86191ac83f3`.
+The 83,090-byte QA workflow text message was truncated inside its bridge Base64;
+its full source bytes and SHA verification are still unavailable. Earlier, two
+supported Library materializations failed, and an authorized native read-only
+GitHub exact-commit request returned HTTP 404. No Signing GitHub connector was
+used; no access or credential setting was changed. The QA workflow is not
+reconstructed from partial text.
 
-Once those exact files are provided, the minimum QA integration must download
+Once the exact workflow is provided, the minimum QA integration must download
 the same frozen public bundle and use the identical `public` helper and layout
 **before** `input_delivery.py` reaches its existing policy check; its failure
 cleanup must use the same exact-list cleanup mode. The profile input and SHA must
@@ -78,8 +82,11 @@ No new native qualification, compiler/extractor execution or extraction was run.
 
 ## Evidence and boundaries
 
-`verification.json` and `junit.xml` record 25 passing focused checks, Ruff,
-compile/import, eight parsed PowerShell blocks and exact patch readback. The
+`verification.json` and `junit.xml` retain 25 passing focused checks; two additional
+checks cover cancellation and the exact QA helper's call to the real unchanged
+controller after public files exist. The closed profile still rejects with
+`DERIVED_DISABLED` before input writes. Ruff, compile/import, eight parsed
+PowerShell blocks and exact patch readback also passed. The
 unchanged actual controller still returns `DERIVED_DISABLED` for the unchanged
 original profile without creating derived output. Tests use inert byte fixtures;
 they do not qualify Windows, fixed tags, real CI, custody or production.
