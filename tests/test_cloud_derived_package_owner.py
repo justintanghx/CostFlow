@@ -376,7 +376,8 @@ def complete_chain(f, tmp_path, monkeypatch):
     class Peer:
         def readline(self, cap):
             role = owner.ROLES[len(f["calls"])]
-            admitted = owner.admit_role(value, directory, role, deadline)
+            admitted = owner.admit_role(value, directory, role, deadline,
+                expected_request_sha256=gate._sha256(directory / "pack/owner-results" / role / "request.json"))
             admission = Path(admitted["input"])
             approval = gate._json(Path(admitted["approval"]["path"]), admitted["approval"]["sha256"])
             manifest = gate._json(admission / "unsigned.json", admitted["manifest_sha256"])

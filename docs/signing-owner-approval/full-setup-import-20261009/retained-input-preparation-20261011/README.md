@@ -42,8 +42,9 @@ signing/install/trust/key/qualification标志false；未来使用者还必须核
 
 下一步依赖及审查边界：
 
-1. 通过明确授权且受支持路径取得上述两个原件；独立读回原API摘要和实际bytes/SHA，
-   核对run/attempt、内部source/metadata与真实包。无需重新build/pack留存产品。
+1. 通过明确授权且受支持路径取得上述两个原件及可核对的原摘要；核对实际bytes/SHA、
+   run/attempt、内部source/metadata与真实包。数据准备不要求签名profile、最新六job
+   CI或operational工具准入；API provenance仍报告false。无需重新build/pack留存产品。
 2. 执行本数据准备入口，得到实际source、inner Setup、固定公开输入与三文件清单。
    这份旧源真实包只用于明确的unsigned构造验证，不获得当前产品/CI资格。
 3. 单独审查冻结unsigned-outer native intake/adapter，复用原compiler_arguments、
@@ -56,8 +57,11 @@ signing/install/trust/key/qualification标志false；未来使用者还必须核
 5. 操作工具准入、当前同源最新六job CI、固定producer/Signing tag、custody/root
    scope、真实wrapper/Setup/Full Setup签名和独立QA仍单独pending。
 
-**安装器wrapper签名仍未获得实现/激活及真实验收。** 本unsigned输入准备及既有
-EXE-only合同重绑都不能表示完整签名链；不增加Setup/stub等签名目标。
+**安装器wrapper的关闭实现已存在，尚未激活或完成真实签名/Windows验收。**
+既有DerivedNativeOwner、监督器和原生签名器已接线stub/Setup/Full Setup三个严格角色；
+此前将“未激活/未验收”写成“未实现”不准确，见相邻wrapper-request-binding-20261011
+的源码证据与最小请求绑定修复。本unsigned输入准备及EXE-only合同重绑都不能表示
+完整签名链；EXE权限不增加Setup/stub等签名目标。
 
 9项定向合同测试复用已有synthetic Velopack fixture与实际固定controller输入，覆盖
 独立来源/hash、CA/controller不符、多余目标、staging/preview变更和重复输出拒绝。

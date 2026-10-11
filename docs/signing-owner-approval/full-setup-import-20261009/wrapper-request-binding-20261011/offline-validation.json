@@ -1,0 +1,39 @@
+{
+  "schema": "costflow.wrapper_request_binding_offline_validation.v1",
+  "baseline_red": {
+    "source_commit": "bbbf181e2bbce519881b73756305164a6f35fdfd",
+    "test": "test_api_refresh_cannot_replace_the_already_observed_request",
+    "exit_code": 1,
+    "observation": "DID NOT RAISE PreparationError; original admit-role accepted changed request and produced synthetic approval; no signing was performed"
+  },
+  "targeted": {
+    "new_tests": 8,
+    "existing_three_role_sequence_test": 1,
+    "passed": 9,
+    "failures": 0,
+    "errors": 0,
+    "skips": 0,
+    "both_test_process_exit_codes": [
+      0,
+      0
+    ],
+    "old_retained_input_nine_tests_repeated": false,
+    "scope": "existing explicit inert API/package/compiler/native doubles; 3-role sequence stays one pack/one compile only in that model"
+  },
+  "ruff": "3 touched Python files passed, exit0",
+  "ast": "3 touched Python files parse",
+  "powershell": {
+    "parse_passed": true,
+    "scope": "Linux PS7 Parser.ParseFile only; supervisor not executed",
+    "initial_attempt": "runtime could not create default /home/agent/.cache/powershell, exit134; no source execution",
+    "corrected_attempt": "task-scoped XDG cache/config/data; no HOME/USERPROFILE/TEMP override; parse exit0"
+  },
+  "native_engine_and_key_trust_controls": {
+    "whole_original_engine_file_unchanged": true,
+    "unchanged_control_files": 11
+  },
+  "actions_started": 0,
+  "real_signing_performed": false,
+  "windows_acceptance": "pending",
+  "real_package_data_preparation": "pending original package and receipt delivery; no signing/CI precondition"
+}

@@ -1,0 +1,299 @@
+diff --git a/docs/signing-owner-approval/full-setup-import-20261009/retained-input-preparation-20261011/README.md b/docs/signing-owner-approval/full-setup-import-20261009/retained-input-preparation-20261011/README.md
+index 23c9e35e62674b7ef63e81b00c7de2354357f42b..85c5a6df4b3955a7a4c4958b5a8513d146263eef 100644
+--- a/docs/signing-owner-approval/full-setup-import-20261009/retained-input-preparation-20261011/README.md
++++ b/docs/signing-owner-approval/full-setup-import-20261009/retained-input-preparation-20261011/README.md
+@@ -42,8 +42,9 @@ signing/install/trust/key/qualification标志false；未来使用者还必须核
+ 
+ 下一步依赖及审查边界：
+ 
+-1. 通过明确授权且受支持路径取得上述两个原件；独立读回原API摘要和实际bytes/SHA，
+-   核对run/attempt、内部source/metadata与真实包。无需重新build/pack留存产品。
++1. 通过明确授权且受支持路径取得上述两个原件及可核对的原摘要；核对实际bytes/SHA、
++   run/attempt、内部source/metadata与真实包。数据准备不要求签名profile、最新六job
++   CI或operational工具准入；API provenance仍报告false。无需重新build/pack留存产品。
+ 2. 执行本数据准备入口，得到实际source、inner Setup、固定公开输入与三文件清单。
+    这份旧源真实包只用于明确的unsigned构造验证，不获得当前产品/CI资格。
+ 3. 单独审查冻结unsigned-outer native intake/adapter，复用原compiler_arguments、
+@@ -56,8 +57,11 @@ signing/install/trust/key/qualification标志false；未来使用者还必须核
+ 5. 操作工具准入、当前同源最新六job CI、固定producer/Signing tag、custody/root
+    scope、真实wrapper/Setup/Full Setup签名和独立QA仍单独pending。
+ 
+-**安装器wrapper签名仍未获得实现/激活及真实验收。** 本unsigned输入准备及既有
+-EXE-only合同重绑都不能表示完整签名链；不增加Setup/stub等签名目标。
++**安装器wrapper的关闭实现已存在，尚未激活或完成真实签名/Windows验收。**
++既有DerivedNativeOwner、监督器和原生签名器已接线stub/Setup/Full Setup三个严格角色；
++此前将“未激活/未验收”写成“未实现”不准确，见相邻wrapper-request-binding-20261011
++的源码证据与最小请求绑定修复。本unsigned输入准备及EXE-only合同重绑都不能表示
++完整签名链；EXE权限不增加Setup/stub等签名目标。
+ 
+ 9项定向合同测试复用已有synthetic Velopack fixture与实际固定controller输入，覆盖
+ 独立来源/hash、CA/controller不符、多余目标、staging/preview变更和重复输出拒绝。
+diff --git a/docs/signing-owner-approval/full-setup-import-20261009/retained-input-preparation-20261011/sourcehash.json b/docs/signing-owner-approval/full-setup-import-20261009/retained-input-preparation-20261011/sourcehash.json
+index 142ab24e59e73c545e917bc0777ad317baac07b7..232fe830254ccf3972dafcea27d5506ccd817d95 100644
+--- a/docs/signing-owner-approval/full-setup-import-20261009/retained-input-preparation-20261011/sourcehash.json
++++ b/docs/signing-owner-approval/full-setup-import-20261009/retained-input-preparation-20261011/sourcehash.json
+@@ -102,7 +102,7 @@
+   "full_signing_chain_qualified": false,
+   "native_full_setup_validation_prepared": false,
+   "pending": [
+-    "Materialize the retained original package and independent receipt by an authorized supported route; independently bind original digest/source/size before this API is used on real bytes.",
++    "Materialize the original retained package and independent receipt by an authorized supported route; verify original bytes/digest/source. No signing profile, latest CI or operational tool admission is required for this data-only preparation; authenticated API provenance remains reported false.",
+     "Review a separate exact unsigned-outer native construction intake, bounded existing OwnedCommand and shared reader adapter; no signed-inner completion or production lock bypass.",
+     "One unsigned compile using actual unchanged ISS and retained real Setup, exact three-member CRC/hash/readback and nested Setup/full digest; owned Job/tree and literal cleanup/failure evidence.",
+     "Fresh unreserved minute/storage review and explicit one-run authorization; current approximately95 standard minutes is context, not a reservation.",
+@@ -114,5 +114,6 @@
+     "base_tree": "26914ff1c82be4893ae3a3f84feacd29c1faea7e",
+     "applied_source_tree": "8eba7064e99c26fa651603e060658bbf05a748cc",
+     "exact_apply_check_passed": true
+-  }
++  },
++  "wrapper_implementation_status": "Existing disabled three-role implementation is present; real signing, activation and Windows acceptance pending. Earlier unimplemented wording corrected in README; this continuation fixes original live-request binding only."
+ }
+diff --git a/scripts/Invoke-DerivedPackageOwner.ps1 b/scripts/Invoke-DerivedPackageOwner.ps1
+index 5eb2a28c1e2084a6b13ffe0f21eb69eebb9bcf70..a46e9b42ae11fd11fd23a9e1a58029523bb12609 100644
+--- a/scripts/Invoke-DerivedPackageOwner.ps1
++++ b/scripts/Invoke-DerivedPackageOwner.ps1
+@@ -200,7 +200,8 @@ public sealed class CostFlowDerivedPublicJob : IDisposable {
+         if (@($request.PSObject.Properties).Count -ne 3 -or $request.op -cne 'role' -or $request.role -cne $next -or
+             $request.request.path -cne $expected -or (Hash-File $expected) -cne $request.request.sha256 -or
+             (Get-Item -LiteralPath $expected).Length -ne $request.request.bytes) { throw 'Derived closed role request rejected' }
+-        $admitted = Invoke-Public @('admit-role','--directory',$directory,'--role',$next,'--deadline',
++        $admitted = Invoke-Public @('admit-role','--directory',$directory,'--role',$next,
++            '--request-sha256',$request.request.sha256,'--deadline',
+             $deadline.ToString('R',[Globalization.CultureInfo]::InvariantCulture)) $true
+         $env:FROZEN_UNSIGNED_MANIFEST_SHA256 = $admitted.manifest_sha256
+         $env:COSTFLOW_SIGNING_LEAF_PFX_B64 = $privateEncoded; $env:COSTFLOW_SIGNING_LEAF_PFX_PASSWORD = $privatePassword
+diff --git a/scripts/cloud_derived_package_owner.py b/scripts/cloud_derived_package_owner.py
+index f714292d984eee037c252ce0644819511779889a..7cbda5d0b63821865c8f45b31f0b633da307c7bb 100644
+--- a/scripts/cloud_derived_package_owner.py
++++ b/scripts/cloud_derived_package_owner.py
+@@ -827,19 +827,27 @@ class DerivedNativeOwner(PreparedNativeOwner):
+             raise
+ 
+ 
+-def admit_role(value, directory, role, deadline):
++def admit_role(value, directory, role, deadline, *, expected_request_sha256):
+     host(value, os.environ)
+     require(role in ROLES, "ROLE")
++    require(gate._hex(expected_request_sha256), "LIVE_REQUEST_BINDING")
+     request_path = directory / "pack/owner-results" / role / "request.json"
+-    request = gate._json(request_path, gate._sha256(request_path))
++    request_pin = wrapper.identity(request_path)
++    require(request_pin["sha256"] == expected_request_sha256, "LIVE_REQUEST_BINDING")
++    request = gate._json(request_path, expected_request_sha256)
+     require(request["role"] == role and request["source"] == value["source"]
+         and request["owner_policy_sha256"] == profile_descriptor(value)["sha256"]
+         and request["deadline"] <= deadline and request["deadline"] > time.monotonic(), "LIVE_REQUEST")
++
++    def unchanged_request():
++        require(wrapper.identity(request_path) == request_pin, "LIVE_REQUEST_DRIFT")
++
+     prior = directory / "derived-claims"
+     legacy.directory(prior)
+     expected = {f"{os.environ['GITHUB_RUN_ID']}-{old}.{suffix}" for old in ROLES[:ROLES.index(role)] for suffix in ("claim", "export")}
+     require({p.name for p in prior.iterdir()} == expected, "ROLE_ORDER_OR_REPLAY")
+     acquired = refresh(value, directory / "input", request["deadline"])
++    unchanged_request()
+     admission = directory / "admissions" / role
+     require(not admission.exists() and not admission.is_symlink(), "ADMISSION_REPLAY")
+     admission.mkdir()
+@@ -850,11 +858,13 @@ def admit_role(value, directory, role, deadline):
+     shutil.copyfile(original, admission / "payload" / name)
+     shutil.copyfile(directory / "input/producer/inner/source.zip", admission / "source.zip")
+     shutil.copyfile(request_path, admission / "dependency")
++    unchanged_request()
++    require(wrapper.identity(admission / "dependency") == request_pin, "LIVE_REQUEST_COPY")
+     wrapper.write_json(admission / "acquisition.json", acquired)
+     manifest = {"schema": "costflow.derived_wrapper_input.v1", "source": value["source"], "role": role,
+-        "files": [{"path": name, **request["unsigned"]}], "sign_targets": [name], "dependency": wrapper.identity(request_path),
++        "files": [{"path": name, **request["unsigned"]}], "sign_targets": [name], "dependency": request_pin,
+         "source_archive": wrapper.identity(admission / "source.zip"), "stage_run_id": os.environ["GITHUB_RUN_ID"],
+-        "request_sha256": gate._sha256(request_path)}
++        "request_sha256": expected_request_sha256}
+     wrapper.write_json(admission / "unsigned.json", manifest)
+     stage, impl = value["stage"], value["implementation"]
+     context = {"repository": SIGNING_REPOSITORY, "event": "workflow_dispatch", "actor": "justintanghx",
+@@ -868,6 +878,8 @@ def admit_role(value, directory, role, deadline):
+         "custody": value["custody"], "root": acquired["identities"], "acquisition_sha256": gate._sha256(admission / "acquisition.json"),
+         "replay_root": str(prior)}
+     approval_path = directory / "admissions" / (role + ".approval.json")
++    unchanged_request()
++    require(wrapper.identity(admission / "dependency") == request_pin, "LIVE_REQUEST_COPY")
+     wrapper.write_json(approval_path, approval)
+     verify_approval(value, manifest, approval, gate._sha256(approval_path), admission, context, claim=None)
+     return {"approval": {"path": str(approval_path), **wrapper.identity(approval_path)},
+@@ -1321,7 +1333,7 @@ def main(argv=None):
+     for name in ("policy", "manifest", "artifact-root", "source-archive", "approval", "context", "run", "artifact",
+                  "unsigned-manifest", "output", "receipt", "directory"):
+         parser.add_argument("--" + name, type=Path)
+-    for name in ("policy-sha256", "manifest-sha256", "approval-sha256", "unsigned-manifest-sha256", "role", "root-run", "root-sha256"):
++    for name in ("policy-sha256", "manifest-sha256", "approval-sha256", "unsigned-manifest-sha256", "role", "root-run", "root-sha256", "request-sha256"):
+         parser.add_argument("--" + name)
+     parser.add_argument("--root-artifact", type=int)
+     parser.add_argument("--deadline", type=float)
+@@ -1340,7 +1352,8 @@ def main(argv=None):
+         elif args.mode == "worker":
+             return worker(value, args.directory, args.root_run, args.root_artifact, args.root_sha256, args.deadline)
+         elif args.mode == "admit-role":
+-            result = admit_role(value, args.directory, args.role, args.deadline)
++            result = admit_role(value, args.directory, args.role, args.deadline,
++                                expected_request_sha256=args.request_sha256)
+         elif args.mode == "publish":
+             result = publish(value, args.directory, args.deadline)
+         else:
+diff --git a/tests/test_cloud_derived_package_owner.py b/tests/test_cloud_derived_package_owner.py
+index 4dd64ab37d8de003e8c479d63badf37230157c04..ab6e443b46b121bcb74ab7c900e7d3c53a797191 100644
+--- a/tests/test_cloud_derived_package_owner.py
++++ b/tests/test_cloud_derived_package_owner.py
+@@ -376,7 +376,8 @@ def complete_chain(f, tmp_path, monkeypatch):
+     class Peer:
+         def readline(self, cap):
+             role = owner.ROLES[len(f["calls"])]
+-            admitted = owner.admit_role(value, directory, role, deadline)
++            admitted = owner.admit_role(value, directory, role, deadline,
++                expected_request_sha256=gate._sha256(directory / "pack/owner-results" / role / "request.json"))
+             admission = Path(admitted["input"])
+             approval = gate._json(Path(admitted["approval"]["path"]), admitted["approval"]["sha256"])
+             manifest = gate._json(admission / "unsigned.json", admitted["manifest_sha256"])
+diff --git a/tests/test_derived_request_binding.py b/tests/test_derived_request_binding.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..36383ed2aa3a279828e86c37d4e19b81e600be94
+--- /dev/null
++++ b/tests/test_derived_request_binding.py
+@@ -0,0 +1,136 @@
++"""Original live-request binding with existing inert API/package fixtures; no signing."""
++import json
++import time
++from pathlib import Path
++
++import pytest
++from test_cloud_derived_package_owner import chain as chain
++from test_cloud_derived_package_owner import prepared as prepared
++from test_cloud_derived_package_owner import synthetic_intake as synthetic_intake
++
++from scripts import cloud_derived_package_owner as owner
++from scripts import release_signing_preflight as gate
++from tests.test_cloud_wrapper_checkpoint import document, put
++
++
++@pytest.fixture
++def admission(chain, tmp_path):
++    value = chain["value"]
++    directory = Path(owner.activation_profile_path()).parent.parent / "costflow-derived-owner"
++    directory.mkdir()
++    deadline = time.monotonic() + 60
++    root = owner.acquire_root(value, chain["root_run"], chain["root_artifact"],
++        chain["root_digest"], chain["stage_run"], directory / "input", deadline)
++    (directory / "admissions").mkdir()
++    (directory / "derived-claims").mkdir()
++    profile, inner, _ = owner.plans(value, directory, root)
++    role = "stub"
++    target = directory / "pack/owner-results" / role / "unsigned" / owner.target(value, role)
++    put(target, b"synthetic unsigned role; no executable or key")
++    handoff = directory / "handoff.json"
++    request_path = target.parent.parent / "request.json"
++    request = {"schema": "costflow.live_wrapper_request.v1", "invocation": "a" * 32,
++        "role": role, "source": value["source"], "policy_sha256": gate._sha256(inner),
++        "owner_policy_sha256": profile["sha256"], "unsigned": owner.wrapper.identity(target),
++        "dependency": owner.wrapper.identity(handoff),
++        "predecessor": {"parent": {"path": str(handoff), **owner.wrapper.identity(handoff)},
++                        "predecessor_event_sha256": gate._sha256(inner)}, "deadline": deadline}
++    descriptor = document(request_path, request)
++    return {"value": value, "directory": directory, "deadline": deadline,
++            "request": request_path, "body": request, "descriptor": descriptor}
++
++
++def admit(model, digest=None):
++    return owner.admit_role(model["value"], model["directory"], "stub", model["deadline"],
++        expected_request_sha256=model["descriptor"]["sha256"] if digest is None else digest)
++
++
++def assert_no_approval(model):
++    assert not (model["directory"] / "admissions/stub.approval.json").exists()
++    assert list((model["directory"] / "derived-claims").iterdir()) == []
++
++
++def test_api_refresh_cannot_replace_the_already_observed_request(admission, monkeypatch):
++    refresh = owner.refresh
++    def changed(*args):
++        result = refresh(*args)
++        document(admission["request"], {**admission["body"], "invocation": "b" * 32})
++        return result
++    monkeypatch.setattr(owner, "refresh", changed)
++    with pytest.raises(gate.PreparationError):
++        admit(admission)
++    assert_no_approval(admission)
++
++
++def test_supervisor_original_digest_is_required_before_api_or_output(admission, monkeypatch):
++    def forbidden(*args):
++        pytest.fail("Unobserved request must reject before API refresh")
++    monkeypatch.setattr(owner, "refresh", forbidden)
++    with pytest.raises(gate.PreparationError):
++        admit(admission, "f" * 64)
++    assert_no_approval(admission)
++
++
++def test_original_dependency_and_request_digest_stay_bound_through_admission(admission):
++    result = admit(admission)
++    path = Path(result["input"])
++    approval = gate._json(Path(result["approval"]["path"]), result["approval"]["sha256"])
++    unsigned = gate._json(path / "unsigned.json", result["manifest_sha256"])
++    assert approval["request_sha256"] == unsigned["request_sha256"] == admission["descriptor"]["sha256"]
++    assert unsigned["dependency"] == {k: admission["descriptor"][k] for k in ("bytes", "sha256")}
++    assert (path / "dependency").read_bytes() == admission["request"].read_bytes()
++    assert unsigned["sign_targets"] == [owner.target(admission["value"], "stub")]
++    assert list((admission["directory"] / "derived-claims").iterdir()) == []
++
++
++def test_copy_cannot_substitute_dependency_even_if_original_request_is_restored(admission, monkeypatch):
++    copy = owner.shutil.copyfile
++    def changed(source, destination, *args, **kwargs):
++        result = copy(source, destination, *args, **kwargs)
++        if Path(destination).name == "dependency":
++            Path(destination).write_bytes(b"different dependency; original source restored")
++        return result
++    monkeypatch.setattr(owner.shutil, "copyfile", changed)
++    with pytest.raises(gate.PreparationError):
++        admit(admission)
++    assert_no_approval(admission)
++
++
++def test_late_request_drift_does_not_publish_approval(admission, monkeypatch):
++    write = owner.wrapper.write_json
++    def changed(path, value):
++        result = write(path, value)
++        if Path(path).name == "unsigned.json":
++            document(admission["request"], {**admission["body"], "invocation": "b" * 32})
++        return result
++    monkeypatch.setattr(owner.wrapper, "write_json", changed)
++    with pytest.raises(gate.PreparationError):
++        admit(admission)
++    assert_no_approval(admission)
++
++
++@pytest.mark.parametrize("digest", [None, ""])
++def test_missing_peer_binding_rejects_before_request_access(admission, monkeypatch, digest):
++    def forbidden(*args):
++        pytest.fail("Missing peer digest must reject before reading request or API")
++    monkeypatch.setattr(owner.wrapper, "identity", forbidden)
++    with pytest.raises(gate.PreparationError):
++        owner.admit_role(admission["value"], admission["directory"], "stub", admission["deadline"],
++                         expected_request_sha256=digest)
++    assert_no_approval(admission)
++
++
++def test_public_cli_forwards_peer_digest_to_the_existing_admission(admission, monkeypatch, capsys):
++    descriptor = owner.profile_descriptor(admission["value"])
++    calls = []
++    def observed(value, directory, role, deadline, *, expected_request_sha256):
++        calls.append((directory, role, deadline, expected_request_sha256))
++        return {"consistent": True, **owner.FALSE}
++    monkeypatch.setattr(owner, "admit_role", observed)
++    status = owner.main(["admit-role", "--policy", descriptor["path"], "--policy-sha256", descriptor["sha256"],
++        "--directory", str(admission["directory"]), "--role", "stub", "--deadline", str(admission["deadline"]),
++        "--request-sha256", admission["descriptor"]["sha256"]])
++    assert status == 0 and calls == [(admission["directory"], "stub", admission["deadline"],
++                                     admission["descriptor"]["sha256"])]
++    assert json.loads(capsys.readouterr().out)["consistent"] is True
++    assert_no_approval(admission)

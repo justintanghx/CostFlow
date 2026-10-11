@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="1.101" timestamp="2026-10-11T09:03:55.323991+00:00" hostname="99c3226b73ca"><testcase classname="tests.test_derived_request_binding" name="test_api_refresh_cannot_replace_the_already_observed_request" time="0.106"><failure message="Failed: DID NOT RAISE PreparationError">admission = {'value': {'assembly': {'ca': {'bytes': 47, 'path': '/workspace/costflow-signing-v8-input/wrapper-request-binding-prep...-output/test_api_refresh_cannot_replac0/runner-temp/costflow-derived-owner/pack/owner-results/stub/request.json'), ...}
+monkeypatch = &lt;_pytest.monkeypatch.MonkeyPatch object at 0x7fe00fa90050&gt;
+
+    def test_api_refresh_cannot_replace_the_already_observed_request(admission, monkeypatch):
+        refresh = owner.refresh
+        def changed(*args):
+            result = refresh(*args)
+            document(admission["request"], {**admission["body"], "invocation": "b" * 32})
+            return result
+        monkeypatch.setattr(owner, "refresh", changed)
+&gt;       with pytest.raises(gate.PreparationError):
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       Failed: DID NOT RAISE PreparationError
+
+tests/test_derived_request_binding.py:59: Failed</failure></testcase></testsuite></testsuites>

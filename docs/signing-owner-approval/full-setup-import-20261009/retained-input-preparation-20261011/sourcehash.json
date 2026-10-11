@@ -102,7 +102,7 @@
   "full_signing_chain_qualified": false,
   "native_full_setup_validation_prepared": false,
   "pending": [
-    "Materialize the retained original package and independent receipt by an authorized supported route; independently bind original digest/source/size before this API is used on real bytes.",
+    "Materialize the original retained package and independent receipt by an authorized supported route; verify original bytes/digest/source. No signing profile, latest CI or operational tool admission is required for this data-only preparation; authenticated API provenance remains reported false.",
     "Review a separate exact unsigned-outer native construction intake, bounded existing OwnedCommand and shared reader adapter; no signed-inner completion or production lock bypass.",
     "One unsigned compile using actual unchanged ISS and retained real Setup, exact three-member CRC/hash/readback and nested Setup/full digest; owned Job/tree and literal cleanup/failure evidence.",
     "Fresh unreserved minute/storage review and explicit one-run authorization; current approximately95 standard minutes is context, not a reservation.",
@@ -114,5 +114,6 @@
     "base_tree": "26914ff1c82be4893ae3a3f84feacd29c1faea7e",
     "applied_source_tree": "8eba7064e99c26fa651603e060658bbf05a748cc",
     "exact_apply_check_passed": true
-  }
+  },
+  "wrapper_implementation_status": "Existing disabled three-role implementation is present; real signing, activation and Windows acceptance pending. Earlier unimplemented wording corrected in README; this continuation fixes original live-request binding only."
 }

@@ -827,19 +827,27 @@ class DerivedNativeOwner(PreparedNativeOwner):
             raise
 
 
-def admit_role(value, directory, role, deadline):
+def admit_role(value, directory, role, deadline, *, expected_request_sha256):
     host(value, os.environ)
     require(role in ROLES, "ROLE")
+    require(gate._hex(expected_request_sha256), "LIVE_REQUEST_BINDING")
     request_path = directory / "pack/owner-results" / role / "request.json"
-    request = gate._json(request_path, gate._sha256(request_path))
+    request_pin = wrapper.identity(request_path)
+    require(request_pin["sha256"] == expected_request_sha256, "LIVE_REQUEST_BINDING")
+    request = gate._json(request_path, expected_request_sha256)
     require(request["role"] == role and request["source"] == value["source"]
         and request["owner_policy_sha256"] == profile_descriptor(value)["sha256"]
         and request["deadline"] <= deadline and request["deadline"] > time.monotonic(), "LIVE_REQUEST")
+
+    def unchanged_request():
+        require(wrapper.identity(request_path) == request_pin, "LIVE_REQUEST_DRIFT")
+
     prior = directory / "derived-claims"
     legacy.directory(prior)
     expected = {f"{os.environ['GITHUB_RUN_ID']}-{old}.{suffix}" for old in ROLES[:ROLES.index(role)] for suffix in ("claim", "export")}
     require({p.name for p in prior.iterdir()} == expected, "ROLE_ORDER_OR_REPLAY")
     acquired = refresh(value, directory / "input", request["deadline"])
+    unchanged_request()
     admission = directory / "admissions" / role
     require(not admission.exists() and not admission.is_symlink(), "ADMISSION_REPLAY")
     admission.mkdir()
@@ -850,11 +858,13 @@ def admit_role(value, directory, role, deadline):
     shutil.copyfile(original, admission / "payload" / name)
     shutil.copyfile(directory / "input/producer/inner/source.zip", admission / "source.zip")
     shutil.copyfile(request_path, admission / "dependency")
+    unchanged_request()
+    require(wrapper.identity(admission / "dependency") == request_pin, "LIVE_REQUEST_COPY")
     wrapper.write_json(admission / "acquisition.json", acquired)
     manifest = {"schema": "costflow.derived_wrapper_input.v1", "source": value["source"], "role": role,
-        "files": [{"path": name, **request["unsigned"]}], "sign_targets": [name], "dependency": wrapper.identity(request_path),
+        "files": [{"path": name, **request["unsigned"]}], "sign_targets": [name], "dependency": request_pin,
         "source_archive": wrapper.identity(admission / "source.zip"), "stage_run_id": os.environ["GITHUB_RUN_ID"],
-        "request_sha256": gate._sha256(request_path)}
+        "request_sha256": expected_request_sha256}
     wrapper.write_json(admission / "unsigned.json", manifest)
     stage, impl = value["stage"], value["implementation"]
     context = {"repository": SIGNING_REPOSITORY, "event": "workflow_dispatch", "actor": "justintanghx",
@@ -868,6 +878,8 @@ def admit_role(value, directory, role, deadline):
         "custody": value["custody"], "root": acquired["identities"], "acquisition_sha256": gate._sha256(admission / "acquisition.json"),
         "replay_root": str(prior)}
     approval_path = directory / "admissions" / (role + ".approval.json")
+    unchanged_request()
+    require(wrapper.identity(admission / "dependency") == request_pin, "LIVE_REQUEST_COPY")
     wrapper.write_json(approval_path, approval)
     verify_approval(value, manifest, approval, gate._sha256(approval_path), admission, context, claim=None)
     return {"approval": {"path": str(approval_path), **wrapper.identity(approval_path)},
@@ -1321,7 +1333,7 @@ def main(argv=None):
     for name in ("policy", "manifest", "artifact-root", "source-archive", "approval", "context", "run", "artifact",
                  "unsigned-manifest", "output", "receipt", "directory"):
         parser.add_argument("--" + name, type=Path)
-    for name in ("policy-sha256", "manifest-sha256", "approval-sha256", "unsigned-manifest-sha256", "role", "root-run", "root-sha256"):
+    for name in ("policy-sha256", "manifest-sha256", "approval-sha256", "unsigned-manifest-sha256", "role", "root-run", "root-sha256", "request-sha256"):
         parser.add_argument("--" + name)
     parser.add_argument("--root-artifact", type=int)
     parser.add_argument("--deadline", type=float)
@@ -1340,7 +1352,8 @@ def main(argv=None):
         elif args.mode == "worker":
             return worker(value, args.directory, args.root_run, args.root_artifact, args.root_sha256, args.deadline)
         elif args.mode == "admit-role":
-            result = admit_role(value, args.directory, args.role, args.deadline)
+            result = admit_role(value, args.directory, args.role, args.deadline,
+                                expected_request_sha256=args.request_sha256)
         elif args.mode == "publish":
             result = publish(value, args.directory, args.deadline)
         else:

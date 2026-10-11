@@ -1,0 +1,57 @@
+{
+  "scripts/Invoke-PreparedSigning.ps1": {
+    "bytes": 50387,
+    "sha256": "6b5729d3c6fff42056b861978781180cb6cb3f7fd8b69ede8d16dfe9bd17d07a",
+    "unchanged": true
+  },
+  "scripts/CostFlowCurrentUserRoot.cs": {
+    "bytes": 8042,
+    "sha256": "afcab80085ebffbaf316b05becb7179072ab761c59737a5af03d19fce050b0c9",
+    "unchanged": true
+  },
+  "scripts/cloud_signing_trust.py": {
+    "bytes": 5934,
+    "sha256": "2a6dee4692ef166b00ff98675ebf09aa7ffc2db41210b6d60de05856aaede343",
+    "unchanged": true
+  },
+  "scripts/cloud_signing_policy.json": {
+    "bytes": 1750,
+    "sha256": "a6cb3d16e8b2d0aacc4640842d68ed35d58c29802b69df7f95c9cbee7018d84b",
+    "unchanged": true
+  },
+  "scripts/cloud_wrapper_signing_policy.disabled.json": {
+    "bytes": 1081,
+    "sha256": "60f19d07f5cf8f072c0d5560ae0bd8a75ad3840c0889851cc72ea6fc53702b3f",
+    "unchanged": true
+  },
+  "scripts/cloud_derived_package_policy.disabled.json": {
+    "bytes": 3923,
+    "sha256": "c48fc915d308e0cdd71c44da83d1f2b9bb751fccbc255c615115db3c00e71772",
+    "unchanged": true
+  },
+  "scripts/cloud_inno_compiler_lock.json": {
+    "bytes": 16988,
+    "sha256": "c44e4bc9d2993bba84b68fede783b7f6e0a772df9a1811445b6af0f776e9776e",
+    "unchanged": true
+  },
+  "scripts/cloud_inno_extract_windows_lock.json": {
+    "bytes": 4179,
+    "sha256": "5e5ce0cad603feade8b7a3d2eecd0a1fad0c39c24c6be99d66395932cd04f7b5",
+    "unchanged": true
+  },
+  "scripts/cloud_signed_package_intake.py": {
+    "bytes": 6680,
+    "sha256": "393e66178f12bd464dcc836d815b09004113930c288528ff7dede45086d2030c",
+    "unchanged": true
+  },
+  "scripts/cloud_qa_verification_trust.py": {
+    "bytes": 17047,
+    "sha256": "c46c55f8f4ab56535fc2a606ff3afdff9dda86676e2c09bb1aa7f9280f7b8e21",
+    "unchanged": true
+  },
+  ".github/workflows/ci.yml": {
+    "bytes": 46225,
+    "sha256": "b1a8ce43ebf6f1b482089e58fa2fbf39aefea49a66b33b9092a4af217e38bbf0",
+    "unchanged": true
+  }
+}

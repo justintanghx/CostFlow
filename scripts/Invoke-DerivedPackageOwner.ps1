@@ -200,7 +200,8 @@ public sealed class CostFlowDerivedPublicJob : IDisposable {
         if (@($request.PSObject.Properties).Count -ne 3 -or $request.op -cne 'role' -or $request.role -cne $next -or
             $request.request.path -cne $expected -or (Hash-File $expected) -cne $request.request.sha256 -or
             (Get-Item -LiteralPath $expected).Length -ne $request.request.bytes) { throw 'Derived closed role request rejected' }
-        $admitted = Invoke-Public @('admit-role','--directory',$directory,'--role',$next,'--deadline',
+        $admitted = Invoke-Public @('admit-role','--directory',$directory,'--role',$next,
+            '--request-sha256',$request.request.sha256,'--deadline',
             $deadline.ToString('R',[Globalization.CultureInfo]::InvariantCulture)) $true
         $env:FROZEN_UNSIGNED_MANIFEST_SHA256 = $admitted.manifest_sha256
         $env:COSTFLOW_SIGNING_LEAF_PFX_B64 = $privateEncoded; $env:COSTFLOW_SIGNING_LEAF_PFX_PASSWORD = $privatePassword

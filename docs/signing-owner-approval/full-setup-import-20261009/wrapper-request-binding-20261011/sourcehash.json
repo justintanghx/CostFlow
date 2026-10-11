@@ -1,0 +1,95 @@
+{
+  "schema": "costflow.wrapper_request_admission_binding_preparation.v1",
+  "base_commit": "bbbf181e2bbce519881b73756305164a6f35fdfd",
+  "base_tree": "8006f404ae7c7403b03549886c737a22117eb796",
+  "branch": "prep/full-setup-retained-inputs-20261011",
+  "candidate_files": {
+    "scripts/cloud_derived_package_owner.py": {
+      "bytes": 90989,
+      "sha256": "f49469ce1c09b1114b264c394e45382ae5e62dfa7405b58974ebf3fe74f20a85"
+    },
+    "scripts/Invoke-DerivedPackageOwner.ps1": {
+      "bytes": 19650,
+      "sha256": "daddb1d0cf90dd1a9eefe269a930b5069fdf80d27fc464c91b28b80c6ad99a3a"
+    },
+    "tests/test_cloud_derived_package_owner.py": {
+      "bytes": 75804,
+      "sha256": "48abc8db2dcad023ae57f7a986036dee4cc78be747bed7377ddf028099733594"
+    },
+    "tests/test_derived_request_binding.py": {
+      "bytes": 6679,
+      "sha256": "b0a7fb661f5bad08316c3f173e8b8718cc8ab5f2766767867be11eaa59fd04ed"
+    }
+  },
+  "baseline_files": {
+    "scripts/cloud_derived_package_owner.py": {
+      "bytes": 90312,
+      "sha256": "68064c8d528a0cb8deeca2ef649300f2739967dc99ac4d5e959fbccd6ef2cf0e"
+    },
+    "scripts/Invoke-DerivedPackageOwner.ps1": {
+      "bytes": 19594,
+      "sha256": "b3a43a4002d3ade56b8bf6c780257a34cea77a8ca15d83a2c72337930a9330df"
+    },
+    "tests/test_cloud_derived_package_owner.py": {
+      "bytes": 75692,
+      "sha256": "4e6fe4d3d57f446bab65ec4cc2ae60a455cf8c5c5bb5a3b05b95655b9aa80be0"
+    }
+  },
+  "finding": "supervisor-verified original request SHA was not forwarded to admit-role; request could change across API refresh and be rebound to an enabled synthetic role approval before native execution. Reproduced on exact base with original API in an inert fixture.",
+  "fix_scope": "reuse existing three-role/native mechanism; forward original peer digest and recheck original/dependency bytes across refresh/copy/preapproval. No new signing target, role, schema, activation, authority, credential or trust change.",
+  "publication_relationship": {
+    "controller_baseline": "71a3d52c83fd0a7b42e6476c72949b80859b972e",
+    "owner": "75549b7695e0bcd971e34e7a8b6072cb9404aa5c",
+    "qa": "a4c0d98de148048b8c93f71b8eb38f19ff8ec749",
+    "signing_identity_evidence": "coordinator publication attestation; actual Signing repository not accessed",
+    "owner_qa_workflows_modified": false,
+    "current_installed_profiles_rebound": false,
+    "future_exact_controller_profile_review": "pending; checked-in old profiles remain disabled and immutable"
+  },
+  "real_package": {
+    "library_file_id": "libfile_959982384bf88191809dd98d3c4071c3",
+    "file_id": "file_00000000605c8230b5af14af46a5508b",
+    "filename": "costflow-unsigned-package-38016567437-attempt1.zip",
+    "listed_bytes": 209733641,
+    "expected_sha256": null,
+    "actual_sha256": null,
+    "source_run_id": "38016567437",
+    "source_attempt": 1,
+    "workflow_head": "e1753a97b95ced195fe2ccb958d3cdc44ae0fe9d",
+    "workflow_tree": "8ecb5d37db7643e8ae795536a4a84cde1944d805",
+    "in_package_source_identity_verified": false,
+    "receipt": {
+      "library_file_id": "libfile_700be2ee7a988191b471f49c59563077",
+      "file_id": "file_00000000a0dc82309300d40c351123d9",
+      "filename": "costflow-unsigned-package-readback-38016567437-attempt1.zip",
+      "listed_bytes": 1003,
+      "expected_sha256": null
+    },
+    "supported_route": "current Library search + bundled download helper; one attempt selecting both originals; failed before transfer at hosted apps tools/list request",
+    "failure": "network",
+    "text_base64_transport_used": false,
+    "build_repeated": false,
+    "required_for_real_artifact_data_preparation": true,
+    "required_for_source_fix": false,
+    "signing_profile_or_latest_ci_required_for_data_preparation": false
+  },
+  "ready": false,
+  "enabled": false,
+  "execution_authorized": false,
+  "signing_allowed": false,
+  "key_handoff_approved": false,
+  "temporary_root_approved": false,
+  "actions_started": 0,
+  "signing_performed": false,
+  "installer_executed": false,
+  "trust_store_changed": false,
+  "windows_qualified": false,
+  "full_signing_chain_qualified": false,
+  "patch": {
+    "bytes": 19385,
+    "sha256": "1ade7463cc660046836676ff3d2493317363aeb266d0bab64d6760670a690e38",
+    "base_commit": "bbbf181e2bbce519881b73756305164a6f35fdfd",
+    "applied_source_tree": "66549ba06d1f2da2eb0645f363652da911ed8b9f",
+    "exact_apply_verified": true
+  }
+}
