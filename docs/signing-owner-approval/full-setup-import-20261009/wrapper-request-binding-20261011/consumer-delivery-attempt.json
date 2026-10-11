@@ -1,0 +1,46 @@
+{
+  "schema": "costflow.retained_original_consumer_delivery_attempt.v1",
+  "historical_expected": {
+    "source": "coordinating task message; previous actual-download verification at 2026-10-10 02:34 UTC; original independent receipt not read in this executor",
+    "bytes": 209733641,
+    "sha256": "aec8ddf17335a4ac609a41e9708226b229c2e62fb283c6bf0bec8388facca77a",
+    "independently_reverified_here": false
+  },
+  "current_library_skill": "c1/library; resolved-reference materialization.md",
+  "helper": {
+    "bytes": 11084,
+    "sha256": "5e1557817be17db06e2375f8c34ed83e948d520242e5ee4cb50a30c7a4c83378"
+  },
+  "prepare_materialize": {
+    "success": true,
+    "route": "current explicitly supplied Library IDs, destination under consumer workspace",
+    "returned": "two signed-URL transfer objects, preserved complete; no URL printed"
+  },
+  "transfers": [
+    {
+      "library_file_id": "libfile_700be2ee7a988191b471f49c59563077",
+      "filename": "costflow-unsigned-package-readback-38016567437-attempt1.zip",
+      "listed_bytes": 1003,
+      "stage": "actual consumer helper materialize signed transfer",
+      "exit_code": 1,
+      "full_nonsecret_error": "library file transfer failed: download failed",
+      "http_status": null,
+      "current_original_bytes_received": false
+    },
+    {
+      "library_file_id": "libfile_959982384bf88191809dd98d3c4071c3",
+      "filename": "costflow-unsigned-package-38016567437-attempt1.zip",
+      "listed_bytes": 209733641,
+      "stage": "actual consumer helper materialize signed transfer",
+      "exit_code": 1,
+      "full_nonsecret_error": "library file transfer failed: download failed",
+      "http_status": null,
+      "current_original_bytes_received": false
+    }
+  ],
+  "alternate_url_identity_or_permissions_used": false,
+  "text_base64_large_transport_used": false,
+  "new_build_actions_or_signing": false,
+  "original_public_report_transport_blocker_resolved": true,
+  "staging_data_preparation": "not run without original retained bytes"
+}

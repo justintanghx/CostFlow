@@ -90,7 +90,10 @@
     "consumer_transfer_failure": "library download request failed: hosted apps tools/list request failed: network",
     "consumer_transfer_attempts": 1,
     "retry_or_alternate_transport_used": false,
-    "in_package_source_identity_verified": false
+    "in_package_source_identity_verified": false,
+    "historical_expected_sha256": "aec8ddf17335a4ac609a41e9708226b229c2e62fb283c6bf0bec8388facca77a",
+    "historical_expected_evidence": "coordinator prior actual-download verification 2026-10-10 02:34 UTC; original receipt not rechecked here",
+    "consumer_transfer_status": "current resolved-reference prepare succeeded; actual helper transfer for both originals failed: library file transfer failed: download failed, exit1"
   },
   "ready": false,
   "enabled": false,

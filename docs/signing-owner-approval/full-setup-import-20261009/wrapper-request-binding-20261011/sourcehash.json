@@ -5,8 +5,8 @@
   "branch": "prep/full-setup-retained-inputs-20261011",
   "candidate_files": {
     "scripts/cloud_derived_package_owner.py": {
-      "bytes": 90989,
-      "sha256": "f49469ce1c09b1114b264c394e45382ae5e62dfa7405b58974ebf3fe74f20a85"
+      "bytes": 90986,
+      "sha256": "23f9072d2bd14846bc4624df6fed15b315f6920a4fde33b7d3352339d7c65e74"
     },
     "scripts/Invoke-DerivedPackageOwner.ps1": {
       "bytes": 19650,
@@ -17,8 +17,8 @@
       "sha256": "48abc8db2dcad023ae57f7a986036dee4cc78be747bed7377ddf028099733594"
     },
     "tests/test_derived_request_binding.py": {
-      "bytes": 6679,
-      "sha256": "b0a7fb661f5bad08316c3f173e8b8718cc8ab5f2766767867be11eaa59fd04ed"
+      "bytes": 8196,
+      "sha256": "2abbe03f607c3de5a3e9db14d58ef1811121c09fcb3f808ba379a40b7b99b617"
     }
   },
   "baseline_files": {
@@ -51,7 +51,7 @@
     "file_id": "file_00000000605c8230b5af14af46a5508b",
     "filename": "costflow-unsigned-package-38016567437-attempt1.zip",
     "listed_bytes": 209733641,
-    "expected_sha256": null,
+    "expected_sha256": "aec8ddf17335a4ac609a41e9708226b229c2e62fb283c6bf0bec8388facca77a",
     "actual_sha256": null,
     "source_run_id": "38016567437",
     "source_attempt": 1,
@@ -71,7 +71,30 @@
     "build_repeated": false,
     "required_for_real_artifact_data_preparation": true,
     "required_for_source_fix": false,
-    "signing_profile_or_latest_ci_required_for_data_preparation": false
+    "signing_profile_or_latest_ci_required_for_data_preparation": false,
+    "expected_sha256_evidence": "coordinating task message: actual independent original download verification at 2026-10-10 02:34 UTC; still requires original receipt recheck",
+    "historical_digest_independently_verified_here": false,
+    "current_consumer_transfer": {
+      "prepare_materialize": "succeeded for both explicitly supplied Library references",
+      "receipt_materialize": {
+        "exit_code": 1,
+        "error": "library file transfer failed: download failed"
+      },
+      "package_materialize": {
+        "exit_code": 1,
+        "error": "library file transfer failed: download failed"
+      },
+      "http_status": null,
+      "known_related_original_zip_found": false
+    },
+    "supported_transfer_history": {
+      "previous_search_helper_attempts": 1,
+      "previous_failure_phase": "hosted apps tools/list request",
+      "current_resolved_reference_prepare_calls": 1,
+      "current_actual_materialize_attempts_per_file": 1,
+      "current_retry_authorized": true,
+      "unsupported_route_identity_or_permission_change": false
+    }
   },
   "ready": false,
   "enabled": false,
@@ -91,5 +114,39 @@
     "base_commit": "bbbf181e2bbce519881b73756305164a6f35fdfd",
     "applied_source_tree": "66549ba06d1f2da2eb0645f363652da911ed8b9f",
     "exact_apply_verified": true
+  },
+  "followup": {
+    "base_commit": "300ee522ca9d024f6d372b24e336e64d2b1107c1",
+    "base_tree": "6a022776d8f74bccb1c6a543ae9b36508d73d794",
+    "finding": "approval request SHA was still remeasured after manifest used frozen SHA; substituted/restored bytes lead to DERIVED_REQUEST rejection, not a signing bypass",
+    "fix": "one field now uses the same expected_request_sha256",
+    "candidate_files": {
+      "scripts/cloud_derived_package_owner.py": {
+        "bytes": 90986,
+        "sha256": "23f9072d2bd14846bc4624df6fed15b315f6920a4fde33b7d3352339d7c65e74"
+      },
+      "tests/test_derived_request_binding.py": {
+        "bytes": 8196,
+        "sha256": "2abbe03f607c3de5a3e9db14d58ef1811121c09fcb3f808ba379a40b7b99b617"
+      }
+    }
+  },
+  "candidate_files_history_300ee522": {
+    "scripts/cloud_derived_package_owner.py": {
+      "bytes": 90989,
+      "sha256": "f49469ce1c09b1114b264c394e45382ae5e62dfa7405b58974ebf3fe74f20a85"
+    },
+    "scripts/Invoke-DerivedPackageOwner.ps1": {
+      "bytes": 19650,
+      "sha256": "daddb1d0cf90dd1a9eefe269a930b5069fdf80d27fc464c91b28b80c6ad99a3a"
+    },
+    "tests/test_cloud_derived_package_owner.py": {
+      "bytes": 75804,
+      "sha256": "48abc8db2dcad023ae57f7a986036dee4cc78be747bed7377ddf028099733594"
+    },
+    "tests/test_derived_request_binding.py": {
+      "bytes": 6679,
+      "sha256": "b0a7fb661f5bad08316c3f173e8b8718cc8ab5f2766767867be11eaa59fd04ed"
+    }
   }
 }

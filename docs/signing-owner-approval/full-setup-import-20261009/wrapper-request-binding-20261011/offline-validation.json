@@ -35,5 +35,21 @@
   "actions_started": 0,
   "real_signing_performed": false,
   "windows_acceptance": "pending",
-  "real_package_data_preparation": "pending original package and receipt delivery; no signing/CI precondition"
+  "real_package_data_preparation": "pending original package and receipt delivery; no signing/CI precondition",
+  "frozen_approval_followup": {
+    "base_commit": "300ee522ca9d024f6d372b24e336e64d2b1107c1",
+    "baseline_red": "one case rejects DERIVED_REQUEST under remeasure/replace/restore; no signing bypass",
+    "targeted_green": {
+      "passed": 1,
+      "failures": 0,
+      "errors": 0,
+      "skips": 0,
+      "exit_code": 0
+    },
+    "old_8_plus_1_repeated": false,
+    "old_data_preparation_nine_repeated": false,
+    "ruff": "two touched Python files passed",
+    "ast": "two touched Python files parse",
+    "native_actions_signing_build": "none"
+  }
 }

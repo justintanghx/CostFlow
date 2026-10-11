@@ -872,7 +872,7 @@ def admit_role(value, directory, role, deadline, *, expected_request_sha256):
         "approved_workflow_sha": stage["commit"], "ref": stage["ref"], "implementation": {k: impl[k] for k in ("commit", "tree")}}
     approval = {"schema": "costflow.derived_wrapper_approval.v1", "enabled": True, "signing_allowed": True,
         "key_handoff_approved": True, "source": value["source"], "role": role, "manifest_sha256": gate._sha256(admission / "unsigned.json"),
-        "request_sha256": gate._sha256(request_path), "profile_sha256": profile_descriptor(value)["sha256"],
+        "request_sha256": expected_request_sha256, "profile_sha256": profile_descriptor(value)["sha256"],
         "implementation": impl, "context": context, "verification_tools": value["verification_tools"],
         "signing": {"signtool_path": value["verification_tools"]["signtool"]["path"], "signtool_sha256": value["verification_tools"]["signtool"]["sha256"]},
         "custody": value["custody"], "root": acquired["identities"], "acquisition_sha256": gate._sha256(admission / "acquisition.json"),

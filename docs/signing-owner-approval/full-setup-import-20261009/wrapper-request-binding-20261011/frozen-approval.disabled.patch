@@ -1,0 +1,398 @@
+diff --git a/docs/signing-owner-approval/full-setup-import-20261009/retained-input-preparation-20261011/sourcehash.json b/docs/signing-owner-approval/full-setup-import-20261009/retained-input-preparation-20261011/sourcehash.json
+index 232fe830254ccf3972dafcea27d5506ccd817d95..fee6797453ca2bcce4f15b40f1d37c737511ad9a 100644
+--- a/docs/signing-owner-approval/full-setup-import-20261009/retained-input-preparation-20261011/sourcehash.json
++++ b/docs/signing-owner-approval/full-setup-import-20261009/retained-input-preparation-20261011/sourcehash.json
+@@ -90,7 +90,10 @@
+     "consumer_transfer_failure": "library download request failed: hosted apps tools/list request failed: network",
+     "consumer_transfer_attempts": 1,
+     "retry_or_alternate_transport_used": false,
+-    "in_package_source_identity_verified": false
++    "in_package_source_identity_verified": false,
++    "historical_expected_sha256": "aec8ddf17335a4ac609a41e9708226b229c2e62fb283c6bf0bec8388facca77a",
++    "historical_expected_evidence": "coordinator prior actual-download verification 2026-10-10 02:34 UTC; original receipt not rechecked here",
++    "consumer_transfer_status": "current resolved-reference prepare succeeded; actual helper transfer for both originals failed: library file transfer failed: download failed, exit1"
+   },
+   "ready": false,
+   "enabled": false,
+diff --git a/docs/signing-owner-approval/full-setup-import-20261009/wrapper-request-binding-20261011/README.md b/docs/signing-owner-approval/full-setup-import-20261009/wrapper-request-binding-20261011/README.md
+index eb326e213ebeeec2266ccf2d8501bb5bafcd2cd0..05a36540d5decda2c63a3e0c818543d252cdd424 100644
+--- a/docs/signing-owner-approval/full-setup-import-20261009/wrapper-request-binding-20261011/README.md
++++ b/docs/signing-owner-approval/full-setup-import-20261009/wrapper-request-binding-20261011/README.md
+@@ -22,6 +22,14 @@ request并重新计算当前摘要。因此刷新期间更换请求，可能产
+ RED：`DID NOT RAISE PreparationError`，旧接口在inert fixture中生成了替换请求的
+ synthetic审批。没有真实签名、凭据或信任操作。
+ 
++独立审查随后确认300ee522仍有一处残留：approval.request_sha256重新测量request，
++而manifest已使用冻结摘要。重测看到替换B、最终复核前恢复A，会留下B摘要审批，
++但现有verify_approval会以DERIVED_REQUEST拒绝，**不是签名绕过**。本次最小后继将
++该审批字段同样改用expected_request_sha256；新增一项针对替换/恢复路径的回归。
++该case在300ee522上实际RED为DERIVED_REQUEST，修复后GREEN；仅运行这一项，
++未重跑此前8+1或数据准备9项。此前“manifest和approval均沿用冻结摘要”的表述描述
++修复目标，本次补齐才使两处源码完全一致。
++
+ ## 最小修复
+ 
+ 监督器把已核验原摘要作为`--request-sha256`传给现有public checker；没有新增模式、
+@@ -63,10 +71,17 @@ fixtures；一次pack/一次compile只是在该模拟中的调用计数，不是
+ 原CostFlow run38016567437/attempt1 success，workflow head
+ `e1753a97b95ced195fe2ccb958d3cdc44ae0fe9d` / tree
+ `8ecb5d37db7643e8ae795536a4a84cde1944d805`；内部source仍待原包核对。
+-两份预期原始SHA与正文均尚未取得，没有猜测。当前GitHub列出零artifact；Library
+-metadata已定位上述留存。一次现行搜索结果download helper选择两份原件，在正文传输
+-前返回`hosted apps tools/list request failed: network`；没有重试、换通道、200MB文本/
+-Base64或重build。这个实际原件是核验该留存产物的必要输入，不阻塞本源码修复。
++协调任务新提供2026-10-10 02:34 UTC历史实际下载核验值：原产品外ZIP209733641B，
++SHA256 `aec8ddf17335a4ac609a41e9708226b229c2e62fb283c6bf0bec8388facca77a`。
++这是需由原独立回执复核的历史预期，不是当前消费者重算或核验结果；回执摘要仍待取得。
++当前GitHub列出零artifact，Library metadata已定位留存。早先搜索结果download
++helper在正文传输前返回hosted apps tools/list network错误。此次经明确授权按当前
++resolved-reference流程重新prepare两份原件，服务成功返回支持的signed transfer；
++当前11084B helper逐份实际materialize均返回`library file transfer failed: download failed`、
++exit1，无HTTP状态或更详细错误。本执行器没有正文；未猜URL、换身份、增加权限、
++进行200MB文本/Base64或重build。只查已知相关路径，没有找到相同原ZIP；一个同大小
++1003B文件为disabled配置JSON，不能当独立回执。本实际原件仍是核验该产物的必要
++输入，不阻塞关闭源码修复。完整非敏感调用阶段、历史预期和留存查询见配套收据。
+ 
+ **取得原包与独立回执及可核对摘要，即可继续前一data-only准备；不要求签名profile、
+ 最新六job CI或operational工具准入。** API provenance仍可如实报告false。它们与
+diff --git a/docs/signing-owner-approval/full-setup-import-20261009/wrapper-request-binding-20261011/consumer-delivery-attempt.json b/docs/signing-owner-approval/full-setup-import-20261009/wrapper-request-binding-20261011/consumer-delivery-attempt.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..1fc270f794ae0863327b4a0596dc3d31528530c3
+--- /dev/null
++++ b/docs/signing-owner-approval/full-setup-import-20261009/wrapper-request-binding-20261011/consumer-delivery-attempt.json
+@@ -0,0 +1,46 @@
++{
++  "schema": "costflow.retained_original_consumer_delivery_attempt.v1",
++  "historical_expected": {
++    "source": "coordinating task message; previous actual-download verification at 2026-10-10 02:34 UTC; original independent receipt not read in this executor",
++    "bytes": 209733641,
++    "sha256": "aec8ddf17335a4ac609a41e9708226b229c2e62fb283c6bf0bec8388facca77a",
++    "independently_reverified_here": false
++  },
++  "current_library_skill": "c1/library; resolved-reference materialization.md",
++  "helper": {
++    "bytes": 11084,
++    "sha256": "5e1557817be17db06e2375f8c34ed83e948d520242e5ee4cb50a30c7a4c83378"
++  },
++  "prepare_materialize": {
++    "success": true,
++    "route": "current explicitly supplied Library IDs, destination under consumer workspace",
++    "returned": "two signed-URL transfer objects, preserved complete; no URL printed"
++  },
++  "transfers": [
++    {
++      "library_file_id": "libfile_700be2ee7a988191b471f49c59563077",
++      "filename": "costflow-unsigned-package-readback-38016567437-attempt1.zip",
++      "listed_bytes": 1003,
++      "stage": "actual consumer helper materialize signed transfer",
++      "exit_code": 1,
++      "full_nonsecret_error": "library file transfer failed: download failed",
++      "http_status": null,
++      "current_original_bytes_received": false
++    },
++    {
++      "library_file_id": "libfile_959982384bf88191809dd98d3c4071c3",
++      "filename": "costflow-unsigned-package-38016567437-attempt1.zip",
++      "listed_bytes": 209733641,
++      "stage": "actual consumer helper materialize signed transfer",
++      "exit_code": 1,
++      "full_nonsecret_error": "library file transfer failed: download failed",
++      "http_status": null,
++      "current_original_bytes_received": false
++    }
++  ],
++  "alternate_url_identity_or_permissions_used": false,
++  "text_base64_large_transport_used": false,
++  "new_build_actions_or_signing": false,
++  "original_public_report_transport_blocker_resolved": true,
++  "staging_data_preparation": "not run without original retained bytes"
++}
+diff --git a/docs/signing-owner-approval/full-setup-import-20261009/wrapper-request-binding-20261011/frozen-approval-baseline-red.junit.xml b/docs/signing-owner-approval/full-setup-import-20261009/wrapper-request-binding-20261011/frozen-approval-baseline-red.junit.xml
+new file mode 100644
+index 0000000000000000000000000000000000000000..4e4bfa0757b6a33d3d36975568fef062e96be6c3
+--- /dev/null
++++ b/docs/signing-owner-approval/full-setup-import-20261009/wrapper-request-binding-20261011/frozen-approval-baseline-red.junit.xml
+@@ -0,0 +1,49 @@
++<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="1.088" timestamp="2026-10-11T09:19:48.776803+00:00" hostname="99c3226b73ca"><testcase classname="tests.test_derived_request_binding" name="test_approval_uses_frozen_digest_when_a_remeasurement_sees_replaced_then_restored_bytes" time="0.101"><failure message="scripts.release_signing_preflight.PreparationError: Derived package rejected">admission = {'value': {'assembly': {'ca': {'bytes': 47, 'path': '/workspace/costflow-signing-v8-input/wrapper-frozen-approval-prep...-output/test_approval_uses_frozen_dige0/runner-temp/costflow-derived-owner/pack/owner-results/stub/request.json'), ...}
++monkeypatch = &lt;_pytest.monkeypatch.MonkeyPatch object at 0x7f530e038fc0&gt;
++
++    def test_approval_uses_frozen_digest_when_a_remeasurement_sees_replaced_then_restored_bytes(admission, monkeypatch):
++        original = admission["request"].read_bytes()
++        replacement = json.dumps({**admission["body"], "invocation": "b" * 32}, sort_keys=True).encode()
++        write, digest = owner.wrapper.write_json, gate._sha256
++        ready, remeasurements = [], []
++        def observe(path, value):
++            result = write(path, value)
++            if Path(path).name == "unsigned.json":
++                ready.append(True)
++            return result
++        def replaced_then_restored(path):
++            if ready and Path(path) == admission["request"] and sys._getframe(1).f_code.co_name == "admit_role":
++                admission["request"].write_bytes(replacement)
++                try:
++                    measured = digest(path)
++                finally:
++                    admission["request"].write_bytes(original)
++                remeasurements.append(measured)
++                return measured
++            return digest(path)
++        monkeypatch.setattr(owner.wrapper, "write_json", observe)
++        monkeypatch.setattr(gate, "_sha256", replaced_then_restored)
++&gt;       result = admit(admission)
++                 ^^^^^^^^^^^^^^^^
++
++tests/test_derived_request_binding.py:162: 
++_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
++tests/test_derived_request_binding.py:45: in admit
++    return owner.admit_role(model["value"], model["directory"], "stub", model["deadline"],
++scripts/cloud_derived_package_owner.py:884: in admit_role
++    verify_approval(value, manifest, approval, gate._sha256(approval_path), admission, context, claim=None)
++scripts/cloud_derived_package_owner.py:632: in verify_approval
++    require(gate._json(directory / "unsigned.json", approval["manifest_sha256"]) == manifest
++scripts/cloud_derived_package_owner.py:58: in require
++    gate._require(condition, "Derived package rejected", "DERIVED_" + code)
++_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
++
++condition = False, message = 'Derived package rejected'
++code = 'DERIVED_REQUEST'
++
++    def _require(condition: bool, message: str, code: str = "PREPARATION_REJECTED") -&gt; None:
++        if not condition:
++&gt;           raise PreparationError(message, code)
++E           scripts.release_signing_preflight.PreparationError: Derived package rejected
++
++scripts/release_signing_preflight.py:47: PreparationError</failure></testcase></testsuite></testsuites>
+\ No newline at end of file
+diff --git a/docs/signing-owner-approval/full-setup-import-20261009/wrapper-request-binding-20261011/frozen-approval-targeted-green.junit.xml b/docs/signing-owner-approval/full-setup-import-20261009/wrapper-request-binding-20261011/frozen-approval-targeted-green.junit.xml
+new file mode 100644
+index 0000000000000000000000000000000000000000..6299b3c3b065996cf72ff54b3b81d169ebb6c7f1
+--- /dev/null
++++ b/docs/signing-owner-approval/full-setup-import-20261009/wrapper-request-binding-20261011/frozen-approval-targeted-green.junit.xml
+@@ -0,0 +1 @@
++<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="0" skipped="0" tests="1" time="0.981" timestamp="2026-10-11T09:20:30.581240+00:00" hostname="99c3226b73ca"><testcase classname="tests.test_derived_request_binding" name="test_approval_uses_frozen_digest_when_a_remeasurement_sees_replaced_then_restored_bytes" time="0.097" /></testsuite></testsuites>
+\ No newline at end of file
+diff --git a/docs/signing-owner-approval/full-setup-import-20261009/wrapper-request-binding-20261011/known-related-retention-lookup.json b/docs/signing-owner-approval/full-setup-import-20261009/wrapper-request-binding-20261011/known-related-retention-lookup.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..45a3e521a92122495f5a36dcfca1902f0902bf36
+--- /dev/null
++++ b/docs/signing-owner-approval/full-setup-import-20261009/wrapper-request-binding-20261011/known-related-retention-lookup.json
+@@ -0,0 +1,27 @@
++{
++  "schema": "costflow.known_related_original_retention_lookup.v1",
++  "searched_roots": [
++    "/workspace/costflow-signing-v8-input",
++    "/workspace/CostFlow-inno-tool-locks-prep",
++    "/workspace/CostFlow-Recovery-task-95fda64d"
++  ],
++  "method": "known authorized nonsecret evidence/source paths only; filename and size metadata; no secret/config/key contents read",
++  "searched_zip_json_paths": 2736,
++  "expected_original_name_matches": 0,
++  "exact_expected_size_matches": [
++    {
++      "path": "/workspace/costflow-signing-v8-input/derived-package-owner-review-fixes-05d94f36-20261010/source/scripts/cloud_qa_verification_approval.disabled.json",
++      "bytes": 1003,
++      "sha256": "08a90e67f585023b415f48893aab00dbea1201903f19c54dde6647918a37b5c4",
++      "historical_package_digest_match": false
++    }
++  ],
++  "shallow_related_workspace_names": [],
++  "glob_exclusions": [
++    "Git internals",
++    "Linux build input tree",
++    "explicit synthetic pytest output trees"
++  ],
++  "conclusion": "No original package/receipt ZIP found in searched known related paths; only a same-sized disabled approval JSON, explicitly excluded as a receipt",
++  "eligible_original_zip_matches": []
++}
+diff --git a/docs/signing-owner-approval/full-setup-import-20261009/wrapper-request-binding-20261011/offline-validation.json b/docs/signing-owner-approval/full-setup-import-20261009/wrapper-request-binding-20261011/offline-validation.json
+index 483c736c30e0b3d204403d0d0726c8ec6c71985a..7b0440339a82f99f209f93d00c3feda6f4012f73 100644
+--- a/docs/signing-owner-approval/full-setup-import-20261009/wrapper-request-binding-20261011/offline-validation.json
++++ b/docs/signing-owner-approval/full-setup-import-20261009/wrapper-request-binding-20261011/offline-validation.json
+@@ -35,5 +35,21 @@
+   "actions_started": 0,
+   "real_signing_performed": false,
+   "windows_acceptance": "pending",
+-  "real_package_data_preparation": "pending original package and receipt delivery; no signing/CI precondition"
++  "real_package_data_preparation": "pending original package and receipt delivery; no signing/CI precondition",
++  "frozen_approval_followup": {
++    "base_commit": "300ee522ca9d024f6d372b24e336e64d2b1107c1",
++    "baseline_red": "one case rejects DERIVED_REQUEST under remeasure/replace/restore; no signing bypass",
++    "targeted_green": {
++      "passed": 1,
++      "failures": 0,
++      "errors": 0,
++      "skips": 0,
++      "exit_code": 0
++    },
++    "old_8_plus_1_repeated": false,
++    "old_data_preparation_nine_repeated": false,
++    "ruff": "two touched Python files passed",
++    "ast": "two touched Python files parse",
++    "native_actions_signing_build": "none"
++  }
+ }
+diff --git a/docs/signing-owner-approval/full-setup-import-20261009/wrapper-request-binding-20261011/sourcehash.json b/docs/signing-owner-approval/full-setup-import-20261009/wrapper-request-binding-20261011/sourcehash.json
+index 17ca8dc22a99eb719b020f59dab114cd0a956cd4..f93fb17350b0540ce5348e37855f6d422bfc10dc 100644
+--- a/docs/signing-owner-approval/full-setup-import-20261009/wrapper-request-binding-20261011/sourcehash.json
++++ b/docs/signing-owner-approval/full-setup-import-20261009/wrapper-request-binding-20261011/sourcehash.json
+@@ -5,8 +5,8 @@
+   "branch": "prep/full-setup-retained-inputs-20261011",
+   "candidate_files": {
+     "scripts/cloud_derived_package_owner.py": {
+-      "bytes": 90989,
+-      "sha256": "f49469ce1c09b1114b264c394e45382ae5e62dfa7405b58974ebf3fe74f20a85"
++      "bytes": 90986,
++      "sha256": "23f9072d2bd14846bc4624df6fed15b315f6920a4fde33b7d3352339d7c65e74"
+     },
+     "scripts/Invoke-DerivedPackageOwner.ps1": {
+       "bytes": 19650,
+@@ -17,8 +17,8 @@
+       "sha256": "48abc8db2dcad023ae57f7a986036dee4cc78be747bed7377ddf028099733594"
+     },
+     "tests/test_derived_request_binding.py": {
+-      "bytes": 6679,
+-      "sha256": "b0a7fb661f5bad08316c3f173e8b8718cc8ab5f2766767867be11eaa59fd04ed"
++      "bytes": 8196,
++      "sha256": "2abbe03f607c3de5a3e9db14d58ef1811121c09fcb3f808ba379a40b7b99b617"
+     }
+   },
+   "baseline_files": {
+@@ -51,7 +51,7 @@
+     "file_id": "file_00000000605c8230b5af14af46a5508b",
+     "filename": "costflow-unsigned-package-38016567437-attempt1.zip",
+     "listed_bytes": 209733641,
+-    "expected_sha256": null,
++    "expected_sha256": "aec8ddf17335a4ac609a41e9708226b229c2e62fb283c6bf0bec8388facca77a",
+     "actual_sha256": null,
+     "source_run_id": "38016567437",
+     "source_attempt": 1,
+@@ -71,7 +71,30 @@
+     "build_repeated": false,
+     "required_for_real_artifact_data_preparation": true,
+     "required_for_source_fix": false,
+-    "signing_profile_or_latest_ci_required_for_data_preparation": false
++    "signing_profile_or_latest_ci_required_for_data_preparation": false,
++    "expected_sha256_evidence": "coordinating task message: actual independent original download verification at 2026-10-10 02:34 UTC; still requires original receipt recheck",
++    "historical_digest_independently_verified_here": false,
++    "current_consumer_transfer": {
++      "prepare_materialize": "succeeded for both explicitly supplied Library references",
++      "receipt_materialize": {
++        "exit_code": 1,
++        "error": "library file transfer failed: download failed"
++      },
++      "package_materialize": {
++        "exit_code": 1,
++        "error": "library file transfer failed: download failed"
++      },
++      "http_status": null,
++      "known_related_original_zip_found": false
++    },
++    "supported_transfer_history": {
++      "previous_search_helper_attempts": 1,
++      "previous_failure_phase": "hosted apps tools/list request",
++      "current_resolved_reference_prepare_calls": 1,
++      "current_actual_materialize_attempts_per_file": 1,
++      "current_retry_authorized": true,
++      "unsupported_route_identity_or_permission_change": false
++    }
+   },
+   "ready": false,
+   "enabled": false,
+@@ -91,5 +114,39 @@
+     "base_commit": "bbbf181e2bbce519881b73756305164a6f35fdfd",
+     "applied_source_tree": "66549ba06d1f2da2eb0645f363652da911ed8b9f",
+     "exact_apply_verified": true
++  },
++  "followup": {
++    "base_commit": "300ee522ca9d024f6d372b24e336e64d2b1107c1",
++    "base_tree": "6a022776d8f74bccb1c6a543ae9b36508d73d794",
++    "finding": "approval request SHA was still remeasured after manifest used frozen SHA; substituted/restored bytes lead to DERIVED_REQUEST rejection, not a signing bypass",
++    "fix": "one field now uses the same expected_request_sha256",
++    "candidate_files": {
++      "scripts/cloud_derived_package_owner.py": {
++        "bytes": 90986,
++        "sha256": "23f9072d2bd14846bc4624df6fed15b315f6920a4fde33b7d3352339d7c65e74"
++      },
++      "tests/test_derived_request_binding.py": {
++        "bytes": 8196,
++        "sha256": "2abbe03f607c3de5a3e9db14d58ef1811121c09fcb3f808ba379a40b7b99b617"
++      }
++    }
++  },
++  "candidate_files_history_300ee522": {
++    "scripts/cloud_derived_package_owner.py": {
++      "bytes": 90989,
++      "sha256": "f49469ce1c09b1114b264c394e45382ae5e62dfa7405b58974ebf3fe74f20a85"
++    },
++    "scripts/Invoke-DerivedPackageOwner.ps1": {
++      "bytes": 19650,
++      "sha256": "daddb1d0cf90dd1a9eefe269a930b5069fdf80d27fc464c91b28b80c6ad99a3a"
++    },
++    "tests/test_cloud_derived_package_owner.py": {
++      "bytes": 75804,
++      "sha256": "48abc8db2dcad023ae57f7a986036dee4cc78be747bed7377ddf028099733594"
++    },
++    "tests/test_derived_request_binding.py": {
++      "bytes": 6679,
++      "sha256": "b0a7fb661f5bad08316c3f173e8b8718cc8ab5f2766767867be11eaa59fd04ed"
++    }
+   }
+ }
+diff --git a/scripts/cloud_derived_package_owner.py b/scripts/cloud_derived_package_owner.py
+index 7cbda5d0b63821865c8f45b31f0b633da307c7bb..29a43f2e796e076694049b79a343e572113d04cd 100644
+--- a/scripts/cloud_derived_package_owner.py
++++ b/scripts/cloud_derived_package_owner.py
+@@ -872,7 +872,7 @@ def admit_role(value, directory, role, deadline, *, expected_request_sha256):
+         "approved_workflow_sha": stage["commit"], "ref": stage["ref"], "implementation": {k: impl[k] for k in ("commit", "tree")}}
+     approval = {"schema": "costflow.derived_wrapper_approval.v1", "enabled": True, "signing_allowed": True,
+         "key_handoff_approved": True, "source": value["source"], "role": role, "manifest_sha256": gate._sha256(admission / "unsigned.json"),
+-        "request_sha256": gate._sha256(request_path), "profile_sha256": profile_descriptor(value)["sha256"],
++        "request_sha256": expected_request_sha256, "profile_sha256": profile_descriptor(value)["sha256"],
+         "implementation": impl, "context": context, "verification_tools": value["verification_tools"],
+         "signing": {"signtool_path": value["verification_tools"]["signtool"]["path"], "signtool_sha256": value["verification_tools"]["signtool"]["sha256"]},
+         "custody": value["custody"], "root": acquired["identities"], "acquisition_sha256": gate._sha256(admission / "acquisition.json"),
+diff --git a/tests/test_derived_request_binding.py b/tests/test_derived_request_binding.py
+index 36383ed2aa3a279828e86c37d4e19b81e600be94..004722884471b6f176270294ec82a05d95afcbe9 100644
+--- a/tests/test_derived_request_binding.py
++++ b/tests/test_derived_request_binding.py
+@@ -1,5 +1,6 @@
+ """Original live-request binding with existing inert API/package fixtures; no signing."""
+ import json
++import sys
+ import time
+ from pathlib import Path
+ 
+@@ -134,3 +135,33 @@ def test_public_cli_forwards_peer_digest_to_the_existing_admission(admission, mo
+                                      admission["descriptor"]["sha256"])]
+     assert json.loads(capsys.readouterr().out)["consistent"] is True
+     assert_no_approval(admission)
++
++
++def test_approval_uses_frozen_digest_when_a_remeasurement_sees_replaced_then_restored_bytes(admission, monkeypatch):
++    original = admission["request"].read_bytes()
++    replacement = json.dumps({**admission["body"], "invocation": "b" * 32}, sort_keys=True).encode()
++    write, digest = owner.wrapper.write_json, gate._sha256
++    ready, remeasurements = [], []
++    def observe(path, value):
++        result = write(path, value)
++        if Path(path).name == "unsigned.json":
++            ready.append(True)
++        return result
++    def replaced_then_restored(path):
++        if ready and Path(path) == admission["request"] and sys._getframe(1).f_code.co_name == "admit_role":
++            admission["request"].write_bytes(replacement)
++            try:
++                measured = digest(path)
++            finally:
++                admission["request"].write_bytes(original)
++            remeasurements.append(measured)
++            return measured
++        return digest(path)
++    monkeypatch.setattr(owner.wrapper, "write_json", observe)
++    monkeypatch.setattr(gate, "_sha256", replaced_then_restored)
++    result = admit(admission)
++    approval = gate._json(Path(result["approval"]["path"]), result["approval"]["sha256"])
++    manifest = gate._json(Path(result["input"]) / "unsigned.json", result["manifest_sha256"])
++    assert approval["request_sha256"] == manifest["request_sha256"] == admission["descriptor"]["sha256"]
++    assert admission["request"].read_bytes() == original
++    assert remeasurements == []

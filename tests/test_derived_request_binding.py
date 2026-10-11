@@ -1,5 +1,6 @@
 """Original live-request binding with existing inert API/package fixtures; no signing."""
 import json
+import sys
 import time
 from pathlib import Path
 
@@ -134,3 +135,33 @@ def test_public_cli_forwards_peer_digest_to_the_existing_admission(admission, mo
                                      admission["descriptor"]["sha256"])]
     assert json.loads(capsys.readouterr().out)["consistent"] is True
     assert_no_approval(admission)
+
+
+def test_approval_uses_frozen_digest_when_a_remeasurement_sees_replaced_then_restored_bytes(admission, monkeypatch):
+    original = admission["request"].read_bytes()
+    replacement = json.dumps({**admission["body"], "invocation": "b" * 32}, sort_keys=True).encode()
+    write, digest = owner.wrapper.write_json, gate._sha256
+    ready, remeasurements = [], []
+    def observe(path, value):
+        result = write(path, value)
+        if Path(path).name == "unsigned.json":
+            ready.append(True)
+        return result
+    def replaced_then_restored(path):
+        if ready and Path(path) == admission["request"] and sys._getframe(1).f_code.co_name == "admit_role":
+            admission["request"].write_bytes(replacement)
+            try:
+                measured = digest(path)
+            finally:
+                admission["request"].write_bytes(original)
+            remeasurements.append(measured)
+            return measured
+        return digest(path)
+    monkeypatch.setattr(owner.wrapper, "write_json", observe)
+    monkeypatch.setattr(gate, "_sha256", replaced_then_restored)
+    result = admit(admission)
+    approval = gate._json(Path(result["approval"]["path"]), result["approval"]["sha256"])
+    manifest = gate._json(Path(result["input"]) / "unsigned.json", result["manifest_sha256"])
+    assert approval["request_sha256"] == manifest["request_sha256"] == admission["descriptor"]["sha256"]
+    assert admission["request"].read_bytes() == original
+    assert remeasurements == []

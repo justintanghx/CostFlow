@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="1.088" timestamp="2026-10-11T09:19:48.776803+00:00" hostname="99c3226b73ca"><testcase classname="tests.test_derived_request_binding" name="test_approval_uses_frozen_digest_when_a_remeasurement_sees_replaced_then_restored_bytes" time="0.101"><failure message="scripts.release_signing_preflight.PreparationError: Derived package rejected">admission = {'value': {'assembly': {'ca': {'bytes': 47, 'path': '/workspace/costflow-signing-v8-input/wrapper-frozen-approval-prep...-output/test_approval_uses_frozen_dige0/runner-temp/costflow-derived-owner/pack/owner-results/stub/request.json'), ...}
+monkeypatch = &lt;_pytest.monkeypatch.MonkeyPatch object at 0x7f530e038fc0&gt;
+
+    def test_approval_uses_frozen_digest_when_a_remeasurement_sees_replaced_then_restored_bytes(admission, monkeypatch):
+        original = admission["request"].read_bytes()
+        replacement = json.dumps({**admission["body"], "invocation": "b" * 32}, sort_keys=True).encode()
+        write, digest = owner.wrapper.write_json, gate._sha256
+        ready, remeasurements = [], []
+        def observe(path, value):
+            result = write(path, value)
+            if Path(path).name == "unsigned.json":
+                ready.append(True)
+            return result
+        def replaced_then_restored(path):
+            if ready and Path(path) == admission["request"] and sys._getframe(1).f_code.co_name == "admit_role":
+                admission["request"].write_bytes(replacement)
+                try:
+                    measured = digest(path)
+                finally:
+                    admission["request"].write_bytes(original)
+                remeasurements.append(measured)
+                return measured
+            return digest(path)
+        monkeypatch.setattr(owner.wrapper, "write_json", observe)
+        monkeypatch.setattr(gate, "_sha256", replaced_then_restored)
+&gt;       result = admit(admission)
+                 ^^^^^^^^^^^^^^^^
+
+tests/test_derived_request_binding.py:162: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+tests/test_derived_request_binding.py:45: in admit
+    return owner.admit_role(model["value"], model["directory"], "stub", model["deadline"],
+scripts/cloud_derived_package_owner.py:884: in admit_role
+    verify_approval(value, manifest, approval, gate._sha256(approval_path), admission, context, claim=None)
+scripts/cloud_derived_package_owner.py:632: in verify_approval
+    require(gate._json(directory / "unsigned.json", approval["manifest_sha256"]) == manifest
+scripts/cloud_derived_package_owner.py:58: in require
+    gate._require(condition, "Derived package rejected", "DERIVED_" + code)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+condition = False, message = 'Derived package rejected'
+code = 'DERIVED_REQUEST'
+
+    def _require(condition: bool, message: str, code: str = "PREPARATION_REJECTED") -&gt; None:
+        if not condition:
+&gt;           raise PreparationError(message, code)
+E           scripts.release_signing_preflight.PreparationError: Derived package rejected
+
+scripts/release_signing_preflight.py:47: PreparationError</failure></testcase></testsuite></testsuites>

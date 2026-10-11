@@ -22,6 +22,14 @@ request并重新计算当前摘要。因此刷新期间更换请求，可能产�
 RED：`DID NOT RAISE PreparationError`，旧接口在inert fixture中生成了替换请求的
 synthetic审批。没有真实签名、凭据或信任操作。
 
+独立审查随后确认300ee522仍有一处残留：approval.request_sha256重新测量request，
+而manifest已使用冻结摘要。重测看到替换B、最终复核前恢复A，会留下B摘要审批，
+但现有verify_approval会以DERIVED_REQUEST拒绝，**不是签名绕过**。本次最小后继将
+该审批字段同样改用expected_request_sha256；新增一项针对替换/恢复路径的回归。
+该case在300ee522上实际RED为DERIVED_REQUEST，修复后GREEN；仅运行这一项，
+未重跑此前8+1或数据准备9项。此前“manifest和approval均沿用冻结摘要”的表述描述
+修复目标，本次补齐才使两处源码完全一致。
+
 ## 最小修复
 
 监督器把已核验原摘要作为`--request-sha256`传给现有public checker；没有新增模式、
@@ -63,10 +71,17 @@ fixtures；一次pack/一次compile只是在该模拟中的调用计数，不是
 原CostFlow run38016567437/attempt1 success，workflow head
 `e1753a97b95ced195fe2ccb958d3cdc44ae0fe9d` / tree
 `8ecb5d37db7643e8ae795536a4a84cde1944d805`；内部source仍待原包核对。
-两份预期原始SHA与正文均尚未取得，没有猜测。当前GitHub列出零artifact；Library
-metadata已定位上述留存。一次现行搜索结果download helper选择两份原件，在正文传输
-前返回`hosted apps tools/list request failed: network`；没有重试、换通道、200MB文本/
-Base64或重build。这个实际原件是核验该留存产物的必要输入，不阻塞本源码修复。
+协调任务新提供2026-10-10 02:34 UTC历史实际下载核验值：原产品外ZIP209733641B，
+SHA256 `aec8ddf17335a4ac609a41e9708226b229c2e62fb283c6bf0bec8388facca77a`。
+这是需由原独立回执复核的历史预期，不是当前消费者重算或核验结果；回执摘要仍待取得。
+当前GitHub列出零artifact，Library metadata已定位留存。早先搜索结果download
+helper在正文传输前返回hosted apps tools/list network错误。此次经明确授权按当前
+resolved-reference流程重新prepare两份原件，服务成功返回支持的signed transfer；
+当前11084B helper逐份实际materialize均返回`library file transfer failed: download failed`、
+exit1，无HTTP状态或更详细错误。本执行器没有正文；未猜URL、换身份、增加权限、
+进行200MB文本/Base64或重build。只查已知相关路径，没有找到相同原ZIP；一个同大小
+1003B文件为disabled配置JSON，不能当独立回执。本实际原件仍是核验该产物的必要
+输入，不阻塞关闭源码修复。完整非敏感调用阶段、历史预期和留存查询见配套收据。
 
 **取得原包与独立回执及可核对摘要，即可继续前一data-only准备；不要求签名profile、
 最新六job CI或operational工具准入。** API provenance仍可如实报告false。它们与

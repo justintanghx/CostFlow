@@ -1,0 +1,27 @@
+{
+  "schema": "costflow.known_related_original_retention_lookup.v1",
+  "searched_roots": [
+    "/workspace/costflow-signing-v8-input",
+    "/workspace/CostFlow-inno-tool-locks-prep",
+    "/workspace/CostFlow-Recovery-task-95fda64d"
+  ],
+  "method": "known authorized nonsecret evidence/source paths only; filename and size metadata; no secret/config/key contents read",
+  "searched_zip_json_paths": 2736,
+  "expected_original_name_matches": 0,
+  "exact_expected_size_matches": [
+    {
+      "path": "/workspace/costflow-signing-v8-input/derived-package-owner-review-fixes-05d94f36-20261010/source/scripts/cloud_qa_verification_approval.disabled.json",
+      "bytes": 1003,
+      "sha256": "08a90e67f585023b415f48893aab00dbea1201903f19c54dde6647918a37b5c4",
+      "historical_package_digest_match": false
+    }
+  ],
+  "shallow_related_workspace_names": [],
+  "glob_exclusions": [
+    "Git internals",
+    "Linux build input tree",
+    "explicit synthetic pytest output trees"
+  ],
+  "conclusion": "No original package/receipt ZIP found in searched known related paths; only a same-sized disabled approval JSON, explicitly excluded as a receipt",
+  "eligible_original_zip_matches": []
+}
