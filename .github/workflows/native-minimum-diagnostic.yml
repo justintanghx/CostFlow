@@ -1,30 +1,34 @@
-name: Prepared real CostFlow unsigned package retention
-run-name: CostFlow unsigned package build and readback attempt ${{ github.run_attempt }}
-'on':
+name: Closed retained unsigned Full Setup carrier preparation
+run-name: CostFlow retained unsigned Full Setup attempt ${{ github.run_attempt }}
+on:
   workflow_dispatch:
     inputs:
       reviewed_source_sha:
-        description: Exact reviewed source commit, equal to workflow SHA
+        description: Exact separately reviewed candidate commit, equal to workflow SHA
         required: true
         type: string
       reviewed_source_tree:
-        description: Exact reviewed source tree
+        description: Exact separately reviewed candidate tree
         required: true
         type: string
       zero_spend_evidence_sha256:
-        description: SHA256 of fresh owner included minutes and 24-hour storage review
+        description: SHA256 of fresh owner included minutes and storage review
         required: true
         type: string
       budget_reviewed_at:
-        description: UTC review at most 15 minutes old at start, includes 80 units and 240MiB for one day
+        description: UTC review timestamp at most one hour old
         required: true
         type: string
-      included_standard_units_remaining:
-        description: Fresh unreserved included allowance, at least 80 normalized units
+      included_standard_minutes_remaining:
+        description: Unreserved included allowance, at least 20 standard units
         required: true
         type: string
       included_artifact_bytes_remaining:
-        description: Fresh unreserved included storage, at least 251658240 bytes for one day
+        description: Unreserved included storage allowance, at least 2097152 bytes
+        required: true
+        type: string
+      original_receipt_sha256:
+        description: Independently verified SHA256 of the original 1003-byte readback ZIP; still pending
         required: true
         type: string
       confirm_zero_incremental_spend:
@@ -32,178 +36,189 @@ run-name: CostFlow unsigned package build and readback attempt ${{ github.run_at
         required: true
         default: false
         type: boolean
-      confirm_actual_unsigned_build:
-        description: Build and frozen self-test, one unsigned pack, private artifact and readback only
+      confirm_retained_construction:
+        description: Explicit approval for this unsigned construction diagnostic only
         required: true
         default: false
         type: boolean
 permissions:
   contents: read
-  actions: read
 concurrency:
-  group: costflow-unsigned-package-retention-20261010
+  group: costflow-retained-full-setup-check-20261011
   cancel-in-progress: false
 jobs:
-  unsigned_package_retention:
+  native_inno_tool:
     if: >-
+      false &&
       github.repository == 'justintanghx/CostFlow' && github.event_name == 'workflow_dispatch' &&
       github.actor == 'justintanghx' && github.triggering_actor == 'justintanghx' &&
-      github.run_attempt == 1 && github.ref == 'refs/heads/prep/unsigned-package-retention-20261010' &&
-      github.workflow_sha == github.sha && inputs.reviewed_source_sha == github.sha &&
-      inputs.confirm_actual_unsigned_build == true && inputs.confirm_zero_incremental_spend == true
+      github.run_attempt == 1 && github.ref == 'refs/heads/prep/full-setup-retained-inputs-20261011' &&
+      github.workflow_sha == github.sha && inputs.confirm_retained_construction == true && inputs.reviewed_source_sha == github.sha
     runs-on: windows-2025
-    timeout-minutes: 40
+    timeout-minutes: 8
     defaults:
       run:
         shell: pwsh
-        working-directory: control
     env:
-      PYTHONUTF8: '1'
       PYTHONDONTWRITEBYTECODE: '1'
-      PIP_NO_CACHE_DIR: '1'
-      QT_QPA_PLATFORM: offscreen
       GIT_CONFIG_COUNT: '1'
       GIT_CONFIG_KEY_0: core.autocrlf
       GIT_CONFIG_VALUE_0: 'false'
-      CF_WORKFLOW_SHA: ${{ github.workflow_sha }}
-      CF_SOURCE_SHA: ${{ inputs.reviewed_source_sha }}
-      CF_SOURCE_TREE: ${{ inputs.reviewed_source_tree }}
       CF_ZERO_SPEND_SHA256: ${{ inputs.zero_spend_evidence_sha256 }}
       CF_BUDGET_REVIEWED_AT: ${{ inputs.budget_reviewed_at }}
-      CF_INCLUDED_UNITS: ${{ inputs.included_standard_units_remaining }}
+      CF_INCLUDED_MINUTES: ${{ inputs.included_standard_minutes_remaining }}
       CF_INCLUDED_ARTIFACT_BYTES: ${{ inputs.included_artifact_bytes_remaining }}
       CF_ZERO_INCREMENTAL_SPEND: ${{ inputs.confirm_zero_incremental_spend }}
-      CF_CONFIRM_UNSIGNED_BUILD: ${{ inputs.confirm_actual_unsigned_build }}
+      CF_CONFIRM_RETAINED_CONSTRUCTION: ${{ inputs.confirm_retained_construction }}
+      CF_ORIGINAL_RECEIPT_SHA256: ${{ inputs.original_receipt_sha256 }}
+      CF_WORKFLOW_SHA: ${{ github.workflow_sha }}
+      CF_WORKFLOW_TREE: ${{ inputs.reviewed_source_tree }}
+      CF_DIAGNOSTIC_SCRIPT_SHA256: d27270b687b5741a6e54c36f8b45762e37b00aacde6fbcaacd394544497fa100
     steps:
-      - name: Reserve global build cleanup upload and independent download windows
+      - name: Require fresh owner allowance on hosted native Windows
         timeout-minutes: 1
-        working-directory: ${{ github.workspace }}
         run: |
-          $ErrorActionPreference = 'Stop'
-          $start = [DateTimeOffset]::UtcNow
-          "CF_OPERATION_DEADLINE=$($start.AddSeconds(1800).ToString('o'))" >> $env:GITHUB_ENV
-          "CF_CLEANUP_DEADLINE=$($start.AddSeconds(1920).ToString('o'))" >> $env:GITHUB_ENV
-          "CF_ARTIFACT_DEADLINE=$($start.AddSeconds(2280).ToString('o'))" >> $env:GITHUB_ENV
+          $cfDeadline = [DateTimeOffset]::UtcNow.AddSeconds(390).ToString('o')
+          "CF_DIAGNOSTIC_DEADLINE=$cfDeadline" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           @'
-          import datetime, decimal, os, re
+          import datetime, os, re
           e = os.environ
           assert e['RUNNER_ENVIRONMENT'] == 'github-hosted' and e['RUNNER_OS'] == 'Windows' and e['RUNNER_ARCH'] == 'X64'
-          assert e['CF_ZERO_INCREMENTAL_SPEND'] == e['CF_CONFIRM_UNSIGNED_BUILD'] == 'true'
-          assert re.fullmatch('[0-9a-f]{40}', e['CF_SOURCE_SHA']) and e['CF_SOURCE_SHA'] == e['GITHUB_SHA'] == e['CF_WORKFLOW_SHA']
-          assert re.fullmatch('[0-9a-f]{40}', e['CF_SOURCE_TREE']) and re.fullmatch('[0-9a-f]{64}', e['CF_ZERO_SPEND_SHA256'])
+          assert e['CF_ZERO_INCREMENTAL_SPEND'] == 'true' and e['CF_CONFIRM_RETAINED_CONSTRUCTION'] == 'true'
+          assert re.fullmatch('[0-9a-f]{64}', e['CF_ZERO_SPEND_SHA256'])
           stamp = datetime.datetime.fromisoformat(e['CF_BUDGET_REVIEWED_AT'].replace('Z', '+00:00'))
           assert stamp.tzinfo is not None and stamp.utcoffset().total_seconds() == 0
-          assert 0 <= (datetime.datetime.now(datetime.timezone.utc) - stamp).total_seconds() <= 900
-          assert re.fullmatch(r'[0-9]+(?:\.[0-9]+)?', e['CF_INCLUDED_UNITS']) and 80 <= decimal.Decimal(e['CF_INCLUDED_UNITS']) <= 100000
-          assert re.fullmatch('[0-9]+', e['CF_INCLUDED_ARTIFACT_BYTES']) and 251658240 <= int(e['CF_INCLUDED_ARTIFACT_BYTES']) <= 2**60
+          assert 0 <= (datetime.datetime.now(datetime.timezone.utc) - stamp).total_seconds() <= 3600
+          assert re.fullmatch('[0-9]+', e['CF_INCLUDED_MINUTES']) and 20 <= int(e['CF_INCLUDED_MINUTES']) <= 100000
+          assert re.fullmatch('[0-9]+', e['CF_INCLUDED_ARTIFACT_BYTES']) and 2097152 <= int(e['CF_INCLUDED_ARTIFACT_BYTES']) <= 2**60
           '@ | python -I -B -
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Checkout exact reviewed source with unchanged line endings
-        timeout-minutes: 2
+      - name: Checkout exact reviewed diagnostic candidate
+        timeout-minutes: 1
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           ref: ${{ github.workflow_sha }}
           path: control
           fetch-depth: 1
           persist-credentials: false
+      - name: Immutable same-repository public materials and accepted supplier
+        timeout-minutes: 1
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: bbcbb30cf33f0b19efba64eb3623d8948dfb2273
+          path: supply
+          fetch-depth: 1
+          persist-credentials: false
+          lfs: false
+          sparse-checkout: |
+            tools/public-supply/inno-6.4.0-666bbba8
+            docs/signing-owner-approval/public-tool-delivery-order-20261011
+            docs/signing-owner-approval/exact-disabled-install-20261010/owner-source-71a3d52c
+            docs/signing-owner-approval/public-tool-supply-20261010
+      - name: Exact reviewed unsigned controller and owned wrapper
+        timeout-minutes: 1
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: 9a65e152d15a1b575269a7c0175d379fb222f743
+          path: controller
+          fetch-depth: 1
+          persist-credentials: false
       - name: Native Python 3.13.7 without cache
-        timeout-minutes: 3
+        timeout-minutes: 2
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
         with:
           python-version: '3.13.7'
-      - name: Verify source and locks before installing the owned process wheel
+      - name: Bind exact carrier before the reviewed process wheel
         timeout-minutes: 1
         run: |
-          python -I -B scripts/cloud_dev.py verify-source --expected-commit $env:CF_SOURCE_SHA --expected-tree $env:CF_SOURCE_TREE --attempt 1
+          @'
+          import hashlib, os, pathlib, subprocess, sys
+          assert sys.version.split()[0] == '3.13.7'
+          root = pathlib.Path(os.environ['GITHUB_WORKSPACE']) / 'control'
+          def git(*args):
+              return subprocess.check_output(['git', '-C', str(root), *args], text=True, timeout=10).strip()
+          assert git('rev-parse', 'HEAD') == os.environ['GITHUB_SHA'] == os.environ['CF_WORKFLOW_SHA']
+          assert git('rev-parse', 'HEAD^{tree}') == os.environ['CF_WORKFLOW_TREE']
+          assert not git('status', '--porcelain', '--untracked-files=all')
+          for name, digest in (
+              ('.github/diagnostics/native-retained-full-setup-driver.py', os.environ['CF_DIAGNOSTIC_SCRIPT_SHA256']),
+              ('.github/diagnostics/inno-tool-process.requirements.txt', 'd4997cea130e03820992a3684b983a1ca58753a93c6158b15c7ae57c8414ff60'),
+          ):
+              path = root / name
+              assert path.is_file() and not any(p.is_symlink() or p.is_junction() for p in (path, *path.parents))
+              assert hashlib.sha256(path.read_bytes()).hexdigest() == digest
+          '@ | python -I -B -
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: One existing hash-locked Windows process identity wheel
         timeout-minutes: 1
         run: |
-          python -I -B -m pip --isolated install --quiet --no-index --no-cache-dir --no-input --disable-pip-version-check --only-binary=:all: --no-deps --require-hashes -r .github/diagnostics/unsigned-product-process.requirements.txt
+          python -I -B -m pip --isolated install --quiet --no-index --no-cache-dir --no-input --disable-pip-version-check --only-binary=:all: --no-deps --require-hashes -r "$env:GITHUB_WORKSPACE/control/.github/diagnostics/inno-tool-process.requirements.txt"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Clean actual CostFlow build self-test and exactly one unsigned pack
-        id: package
-        timeout-minutes: 32
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: |
-          python -I -B scripts/cloud_unsigned_product.py --diagnostic run --output "$env:RUNNER_TEMP/costflow-unsigned-package-retained"
-          exit $LASTEXITCODE
-      - name: Select only verified bounded package or small failure receipt
-        if: always()
-        id: select
+          python -I -B -c "import psutil; assert psutil.__version__ == '7.2.2'"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Require originals delivered into this native consumer
         timeout-minutes: 1
-        working-directory: ${{ github.workspace }}
-        env:
-          CF_PACKAGE_STATUS: ${{ steps.package.outcome }}
+        run: |
+          # No Library downloader/credentials are supplied by this prepared carrier.
+          # Supported consumer delivery and the independent receipt hash remain pending.
+          @'
+          import os, pathlib, re
+          root = pathlib.Path(os.environ['RUNNER_TEMP']) / 'costflow-retained-originals'
+          assert re.fullmatch('[0-9a-f]{64}', os.environ['CF_ORIGINAL_RECEIPT_SHA256'])
+          for name, amount in (('costflow-unsigned-package-38016567437-attempt1.zip', 209733641),
+                               ('costflow-unsigned-package-readback-38016567437-attempt1.zip', 1003)):
+              path = root / name
+              assert path.is_file() and path.stat().st_size == amount
+              assert not any(p.is_symlink() or p.is_junction() for p in (path, *path.parents))
+          '@ | python -I -B -
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Closed retained unsigned construction and exact cleanup
+        id: construct
+        timeout-minutes: 6
         run: |
           $ErrorActionPreference = 'Stop'
-          $root = Join-Path $env:RUNNER_TEMP 'costflow-unsigned-package-retained'
-          if (Test-Path -LiteralPath "$root/public/summary.json" -PathType Leaf) {
-            python -I -B control/scripts/cloud_unsigned_product.py --diagnostic select --output $root
-            exit $LASTEXITCODE
-          }
-          @'
-          import json, os, pathlib, zipfile
-          root = pathlib.Path(os.environ['RUNNER_TEMP']) / 'costflow-unsigned-package-fallback'
-          assert not root.exists() and not root.is_symlink() and not root.is_junction()
-          root.mkdir(mode=0o700)
-          record = {'schema':'costflow.unsigned_package_preflight_failure.v1','passed':False,
-                    'run_id':os.environ['GITHUB_RUN_ID'],'source_commit':os.environ['GITHUB_SHA'],
-                    'attempt':1,'failure_code':'BOUNDED_PACKAGE_REPORT_UNAVAILABLE',
-                    'package_outcome':os.environ['CF_PACKAGE_STATUS'],'cleanup_complete':False,
-                    'release_qualified':False,'signed_qualified':False,'real_signing_qualified':False,
-                    'product_acceptance_qualified':False,'inno_full_setup_qualified':False,
-                    'signing_allowed':False,'signing_intake_eligible':False,'installer_executed':False,
-                    'trust_store_changed':False,'key_operations_performed':False,'production_changed':False}
-          assert record['package_outcome'] in {'success','failure','cancelled','skipped',''}
-          raw = (json.dumps(record) + '\n').encode()
-          assert len(raw) <= 32768
-          path = root / 'failure.zip'
-          with zipfile.ZipFile(path, 'x', zipfile.ZIP_STORED) as archive:
-              archive.writestr('failure.json', raw)
-          assert path.stat().st_size <= 131072
-          with open(os.environ['GITHUB_OUTPUT'],'a',encoding='utf-8') as stream:
-              stream.write('path=' + str(path) + '\nready=true\n')
-          '@ | python -I -B -
-          exit $LASTEXITCODE
-      - name: Private retained package artifact for one day
-        id: upload
-        if: always() && steps.select.outputs.ready == 'true'
-        timeout-minutes: 2
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
-        with:
-          name: costflow-unsigned-package-${{ github.run_id }}-attempt1
-          path: ${{ steps.select.outputs.path }}
-          retention-days: 1
-          compression-level: 0
-          if-no-files-found: error
-      - name: Download actual outer artifact and independently read retained embedded full package
-        id: readback
-        if: steps.package.outcome == 'success' && steps.upload.outcome == 'success'
-        timeout-minutes: 4
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-          CF_ARTIFACT_ID: ${{ steps.upload.outputs.artifact-id }}
-          CF_ARTIFACT_SHA256: ${{ steps.upload.outputs.artifact-digest }}
+          python -I -B "$env:GITHUB_WORKSPACE/control/.github/diagnostics/native-retained-full-setup-driver.py" --supply-root "$env:GITHUB_WORKSPACE/supply" --controller-root "$env:GITHUB_WORKSPACE/controller" --output "$env:RUNNER_TEMP/costflow-retained-full-setup-check"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Require bounded actual unsigned report
+        if: always()
+        id: report
+        timeout-minutes: 1
         run: |
-          python -I -B scripts/cloud_unsigned_product.py --diagnostic artifact --output "$env:RUNNER_TEMP/costflow-unsigned-package-retained" --artifact-id $env:CF_ARTIFACT_ID --artifact-sha256 $env:CF_ARTIFACT_SHA256
-          exit $LASTEXITCODE
-      - name: Preserve only bounded independent readback terminal receipt
-        if: always() && steps.upload.outcome == 'success'
+          @'
+          import json, os, pathlib
+          path = pathlib.Path(os.environ['RUNNER_TEMP']) / 'costflow-retained-full-setup-check/summary.json'
+          assert path.is_file() and not path.is_symlink() and not path.is_junction() and 0 < path.stat().st_size <= 32768
+          data = json.loads(path.read_bytes())
+          assert data['schema'] == 'costflow.retained_unsigned_native_carrier.v1'
+          assert data['source']['workflow_sha'] == os.environ['GITHUB_SHA'] == os.environ['CF_WORKFLOW_SHA']
+          assert data['source']['workflow_tree'] == os.environ['CF_WORKFLOW_TREE']
+          assert data['source']['run_id'] == os.environ['GITHUB_RUN_ID'] and data['source']['attempt'] == 1
+          assert data['source']['controller_commit'] == '9a65e152d15a1b575269a7c0175d379fb222f743'
+          assert data['source']['controller_tree'] == 'dcddb2743d794bb009d04bac48a38ca56e1c72db'
+          assert data['source']['supply_commit'] == 'bbcbb30cf33f0b19efba64eb3623d8948dfb2273'
+          assert data['original_profile_sha256'] == '7e142c419e6539b5526dbfb4edcb50dbed26655678e8deac3ec42c1b383c7d23'
+          assert data['imported_wrapper_sha256'] == '26e1757a084749884868f9f09893d6e20777c32dc0d85a25c49e7da20f7129ed'
+          for flag in ('ready','enabled','execution_authorized','windows_qualified','consumer_qualified','signing_allowed',
+                       'signing_performed','private_key_used','installer_executed','trust_store_changed','promotion_allowed',
+                       'full_signing_chain_qualified','original_profile_rewritten','platform_cancellation_proved','authenticated_api_provenance_verified'):
+              assert data[flag] is False
+          if data['passed']:
+              observed = data['construction']
+              assert observed['passed'] and observed['temporary_cleanup_complete'] and data['cleanup']['complete']
+              assert observed['extracted_files'] == 3 and observed['processes']
+              assert all(row['tree_cleanup_complete'] is True for row in observed['processes'])
+              assert observed['compiler_executed'] is None and observed['extractor_executed'] is None
+              for flag in ('enabled','execution_authorized','signing_allowed','installer_executed','trust_store_changed'):
+                  assert observed[flag] is False
+          '@ | python -I -B -
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Upload only small public summary for one day
+        if: always() && steps.report.outcome == 'success'
         timeout-minutes: 1
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
-          name: costflow-unsigned-package-readback-${{ github.run_id }}-attempt1
-          path: ${{ runner.temp }}/costflow-unsigned-package-retained/artifact-readback.json
+          name: costflow-retained-full-setup-check-${{ github.run_id }}-attempt1
+          path: ${{ runner.temp }}/costflow-retained-full-setup-check/summary.json
+          if-no-files-found: error
           retention-days: 1
           compression-level: 9
-          if-no-files-found: warn
-      - name: Require real package cleanup and actual uploaded artifact readback
-        if: always()
-        timeout-minutes: 1
-        env:
-          CF_PACKAGE_STATUS: ${{ steps.package.outcome }}
-          CF_READBACK_STATUS: ${{ steps.readback.outcome }}
-        run: |
-          if ($env:CF_PACKAGE_STATUS -ne 'success' -or $env:CF_READBACK_STATUS -ne 'success') { throw 'Actual unsigned package/readback incomplete; retained failure scope remains visible' }
