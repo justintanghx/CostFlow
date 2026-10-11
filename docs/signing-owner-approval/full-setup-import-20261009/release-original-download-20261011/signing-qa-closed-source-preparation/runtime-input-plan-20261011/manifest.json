@@ -1,0 +1,32 @@
+{
+  "implementation_commit": "96c23eed0ecbaa5be48df5050149ab666ddecbfa",
+  "implementation_tree": "d4ff8edfcc4db0d9368ad2b0ceb7c1bc93955755",
+  "base_preparation_commit": "2bd71aed17593f19acdd171e5fe94ff13c810bcb",
+  "dispatch_ready": false,
+  "files": {
+    "qa-challenge-timing-review.json": {
+      "bytes": 6519,
+      "sha256": "10c34e64c6176dc8fbeecc7834eabaec504cda63c4bbf9c28e3fd3d482b44679"
+    },
+    "supplier-pin-static-validation.json": {
+      "bytes": 3975,
+      "sha256": "02403bd6fecbb92ee68148beeb7201a207b958f512ee167c4b5c1ea6541fba2e"
+    },
+    "README.md": {
+      "bytes": 4163,
+      "sha256": "f347a7270426fbd818f133dd2425caaa086169680e02da22c67814b26dc541b0"
+    },
+    "runtime-input-plan.json": {
+      "bytes": 133655,
+      "sha256": "a2fbc38df540b8697cb299cb11436fac7e1704f3f2e29993f731eb6e7fd44077"
+    },
+    "producer-registration-plan-evidence.json": {
+      "bytes": 1327,
+      "sha256": "766b26d6bb8ebf693b7e05dcae586706fa5256805782151dbfcab09bff6c470e"
+    },
+    "product-lineage.json": {
+      "bytes": 6479,
+      "sha256": "9142814311a9c2b1b8769a4d7cc3b9cad637e3812aed2f307b73bfb4bc97f140"
+    }
+  }
+}

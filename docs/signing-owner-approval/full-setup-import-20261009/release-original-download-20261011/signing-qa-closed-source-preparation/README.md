@@ -4,13 +4,14 @@
 
 实际 Signing 来源为 owner `75549b7695e0bcd971e34e7a8b6072cb9404aa5c` 和 QA `a4c0d98de148048b8c93f71b8eb38f19ff8ec749`。主 workflows、公共 supplier、共享桥接及 input supplier 已逐份核验；新增交接 Library `libfile_e58b4bf193048191925d69123a2bef57` 连续三页完整读取 368 行，UTF-8 重建 71492B / SHA `05c14c5bf316afb84a4482f7d92b21d74811a2365882d82466ba9888f031180d`，四个实际原件 section 均匹配父线程的独立 size/SHA。这是完整文本读回，没有声称原件下载或 Git tree/modes 已认证。
 
-`synchronized-controller-review.closed.patch` 同步七个已有 Signing 路径：owner checkout、QA 四个 controller 环境值、共享桥接 CONTROLLER 和两个 workflow 的内嵌字节/摘要、实际 profile implementation commit/tree/五个变化的 code pins、issuer pin 及 disabled owner authorization 的 controller/桥接摘要。25 个 implementation pins 均核对固定96的 Git 原字节。JSON/YAML/AST 精确差异及七路径原文副本应用检查通过；权限、所有关闭开关、issuer 首步 exit1、时限、资源空值、pending 和未选定 source/producer/root/stage 字段保持。
+`synchronized-controller-review.closed.patch` 同步八个已有 Signing 路径：owner checkout、QA 四个 controller 环境值、共享桥接 CONTROLLER 和两个 workflow 的内嵌字节/摘要、实际 profile implementation commit/tree/五个变化的 code pins、issuer pin 及 disabled owner authorization 的 controller/桥接摘要。25 个 implementation pins 均核对固定96的 Git 原字节。JSON/YAML/AST 精确差异及七路径独审已接受；新增 supplier pin 的 AST/内嵌摘要及原文副本应用检查通过；权限、所有关闭开关、issuer 首步 exit1、时限、资源空值、pending 和未选定 source/producer/root/stage 字段保持。
 
 | 同步关闭态文件 | SHA-256 |
 | --- | --- |
 | owner workflow | c1bc99bf9dedf23deca647899ccb33b8b259ff2e4e75c233360b3bac5fd6dd63 |
-| QA workflow | 4c804d6f55c109c86492e7e920f356cd8f2ce8a0a9bb71922b1ea2fde4f90bc4 |
+| QA workflow | 2815ff623d9c1839e8514fcf168b38b5f5ff46a23a99e699162025507b01dc7c |
 | 共享 exact_run_delivery.py | bd6a86c142126630ad1f2d16ce964da4b7774012bfe317adb07334b8f2b88d46 |
+| input_delivery.py | c28985fc72a854e715056cfb780b7e80ab02179355e012a49686507a8a5d47df |
 | 实际 profile.disabled.json | 847869ee51cddd966bfcfef110a2332326373017c09752ca8a2c6a9f9d4c9662 |
 | issuer-pin.disabled.json | e065dc6a2d8fad8b9b85dd185b3a0a71005d678ceb0e356aaf016d6f67dffb1c |
 | approval owner workflow | aec88f0b606a119f86ac3472904d03faef90d916b6d65e73edb893e62786df1e |
@@ -26,7 +27,7 @@
 4. 诊断 run 是 branch 身份，标题无 source e175 后缀，artifact 名及 outer ZIP (`unsigned-package.zip` + `summary.json`) 与现有正式 tag producer / `costflow-unsigned-product` / 单成员 `unsigned-product.zip` 合同不同。Release 原件不能冒充已不存在的 Actions artifact 原 membership/expiry。
 5. 刚读回的实际 profile 选择 `.github/workflows/cloud-unsigned-generic.yml`（selected workflow SHA e53066c044c9c817c921098c24c2a53c12df32a32efa777cfae6e9c2bf8d7a39，commit/tree/ref 仍为空）。该 workflow 全部4个 run 的 product source 均为 be96；唯一成功 `37404489708` 的 live artifacts 也为0。不能借另一个 source 的 success 给 e175 放行。
 
-无需再查 e175 的既有 CI/已选 generic producer 历史；最小未决项是父线程选择并交付真实外部 runtime profile 的 product source、producer/root/stage pin。该 filled profile 不在这两份 archive 内。如果继续选 e175，现有合同需要新增同源六-job CI 与 fresh canonical producer build，普通源码本身可仍为 e175；本次不批准或执行这些工作。
+无需再查 e175 的既有 CI/已选 generic producer 历史；已在不可执行 runtime-input-plan 中推荐 e175 / 2.4.7-rc.1，并选定静态工程值；无需等待 filled profile 才推进。剩余项按工程选择、真实源码身份、未来 run 输出和 owner 权限逐项分类。该 filled profile 不在这两份 archive 内。如果继续选 e175，现有合同需要新增同源六-job CI 与 fresh canonical producer build，普通源码本身可仍为 e175；本次不批准或执行这些工作。
 
 | 剩余操作 | 精确差距 / 权限 | 云端边界与验收 |
 | --- | --- | --- |
@@ -43,3 +44,9 @@
 六个 QA 控制模块与旧controller原字节一致。纠正前次说明：`admit_role(..., *, expected_request_sha256)` 的 keyword-only 参数是 REQUIRED，没有默认 None，旧 positional 调用缺此 keyword 会拒绝。已发布 supplier不调用它，因此不阻塞这次源码同步；不声称接口普遍向后兼容。没有执行交接脚本、内嵌 Python/C#、CI 或 unsigned tests；既有14项定向和三个 inert依赖检查直接复用，旧34/105大套件未跑。
 
 本机Linux；源码和公共字节准备继续云端。原生阶段优先已有云端Windows；仅对实际证明不支持的阶段考虑 owner 控制Windows，并保持同等权限。现有 owner/QA 强制 github-hosted身份，不可伪造GitHub环境作本地替代。
+
+本次后继提供 [不可执行运行输入计划](runtime-input-plan-20261011/README.md)。推荐 e175 / 2.4.7-rc.1 作为应用源码，固定96作为构建controller，原2.4.6作baseline；当前 app tree/launcher/spec/runtime-lock一致。后来 ISS 的存在性/失败中止修复在96构建层，不能声称原e175包含这些后续字节。
+
+新发现的 supplier gate 绑定已补齐：前次七路径同步改变了桥接摘要，原 input_delivery.py 的 BRIDGE_SHA256 仍为df9b，加载前会拒绝bd6a。只补一个常量及其QA内嵌字节/摘要；七路径独审不重做、不重跑历史测试。QA candidate新摘要2815ff，旧4c804仅是前次关闭态候选。315个字段的计划本身不是consumer profile、批准或global batch claim。
+
+challenge计时在QA setup后启动，但在独立issuer的queue/setup前启动。最小安全源设计是同一既有issuer先准备、QA在认证就绪后首次生成challenge、随后接收独立owner精确输入；原60秒及1170秒上界不重置。当前dispatch输入不可更新，缺真正的延后材料交付接口，不能用改一个时钟变量冒充修正。本次仅交付源设计，未改计时协议。

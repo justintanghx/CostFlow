@@ -1,0 +1,150 @@
+{
+  "checked_utc": "2026-10-11T17:39:34.151892+00:00",
+  "sources": {
+    "baseline": {
+      "commit": "095e488d85ac9c5540d8383992054922af42d2c0",
+      "tree": "e7efa735282a5598063b797b9fc00ce9c0868eb9",
+      "costflow_tree": "86e1bc212b46e23e74e8fa61ce7f5d78025d8280",
+      "version": "2.4.6",
+      "paths": {
+        "CostFlow.py": {
+          "available": true,
+          "git_blob": "8bec7e82d7b5f8f890c2de0756913f85c7c60b39",
+          "sha256": "716521a4cee781f582ca222858e2d91e56030e23f5a14b2952cd0b1331e03158"
+        },
+        "CostFlow.spec": {
+          "available": true,
+          "git_blob": "a483e93f927630fba0c4aa94d5b38c7e5428d736",
+          "sha256": "4542c47d8e3f4769ed041a881cba596f99f43d07fae9566dd7083233c64d5c7d"
+        },
+        "installer/CostFlow-Full-Setup.iss": {
+          "available": true,
+          "git_blob": "dd44727d79d4e63bf87858d03c4cf3110bd26227",
+          "sha256": "95691487303f4729d5a326f9b37170b72030f4de56f3bf9b505322dd47e9dd92"
+        },
+        ".python-version": {
+          "available": false
+        },
+        "requirements/cloud-locks.json": {
+          "available": false
+        }
+      }
+    },
+    "retained": {
+      "commit": "e1753a97b95ced195fe2ccb958d3cdc44ae0fe9d",
+      "tree": "8ecb5d37db7643e8ae795536a4a84cde1944d805",
+      "costflow_tree": "4b7564df9add12d3ed597bb3693b7bb9de2a8766",
+      "version": "2.4.7-rc.1",
+      "paths": {
+        "CostFlow.py": {
+          "available": true,
+          "git_blob": "8bec7e82d7b5f8f890c2de0756913f85c7c60b39",
+          "sha256": "716521a4cee781f582ca222858e2d91e56030e23f5a14b2952cd0b1331e03158"
+        },
+        "CostFlow.spec": {
+          "available": true,
+          "git_blob": "a483e93f927630fba0c4aa94d5b38c7e5428d736",
+          "sha256": "4542c47d8e3f4769ed041a881cba596f99f43d07fae9566dd7083233c64d5c7d"
+        },
+        "installer/CostFlow-Full-Setup.iss": {
+          "available": true,
+          "git_blob": "0a60f69558ea1568e958fc8842e9c45bd7adbc6d",
+          "sha256": "65dafa2754538ed99d52e8038a7d7e73b68d857a1f345af4bfdd2df27875d55a"
+        },
+        ".python-version": {
+          "available": true,
+          "git_blob": "976544ccbf47196df7aebb6ae27016f98fec009a",
+          "sha256": "3ce16e94590543a327d3e5ae412e663206e0ed1b46628ed3dd5ad29caa1ff5ac"
+        },
+        "requirements/cloud-locks.json": {
+          "available": true,
+          "git_blob": "bac19342bc1219778cc17caa9c9e5c7387b68cd7",
+          "sha256": "0cdf6ccf7022ca3345ab4d28c58c3aac7596ae4ec41f69bfc7c65c3523475f01"
+        }
+      }
+    },
+    "controller": {
+      "commit": "96c23eed0ecbaa5be48df5050149ab666ddecbfa",
+      "tree": "d4ff8edfcc4db0d9368ad2b0ceb7c1bc93955755",
+      "costflow_tree": "4b7564df9add12d3ed597bb3693b7bb9de2a8766",
+      "version": "2.4.7-rc.1",
+      "paths": {
+        "CostFlow.py": {
+          "available": true,
+          "git_blob": "8bec7e82d7b5f8f890c2de0756913f85c7c60b39",
+          "sha256": "716521a4cee781f582ca222858e2d91e56030e23f5a14b2952cd0b1331e03158"
+        },
+        "CostFlow.spec": {
+          "available": true,
+          "git_blob": "a483e93f927630fba0c4aa94d5b38c7e5428d736",
+          "sha256": "4542c47d8e3f4769ed041a881cba596f99f43d07fae9566dd7083233c64d5c7d"
+        },
+        "installer/CostFlow-Full-Setup.iss": {
+          "available": true,
+          "git_blob": "25139402e62f03602a2feae70538966e21bc8001",
+          "sha256": "4313c1a5680fe6c28a736734321c0efab175f3bf92131cc9f1cbae54cdef8d6d"
+        },
+        ".python-version": {
+          "available": true,
+          "git_blob": "976544ccbf47196df7aebb6ae27016f98fec009a",
+          "sha256": "3ce16e94590543a327d3e5ae412e663206e0ed1b46628ed3dd5ad29caa1ff5ac"
+        },
+        "requirements/cloud-locks.json": {
+          "available": true,
+          "git_blob": "bac19342bc1219778cc17caa9c9e5c7387b68cd7",
+          "sha256": "0cdf6ccf7022ca3345ab4d28c58c3aac7596ae4ec41f69bfc7c65c3523475f01"
+        }
+      }
+    }
+  },
+  "baseline_ancestor_of_retained": true,
+  "recommendation": {
+    "product_source": {
+      "commit": "e1753a97b95ced195fe2ccb958d3cdc44ae0fe9d",
+      "tree": "8ecb5d37db7643e8ae795536a4a84cde1944d805",
+      "release_version": "2.4.7-rc.1"
+    },
+    "construction_controller": {
+      "commit": "96c23eed0ecbaa5be48df5050149ab666ddecbfa",
+      "tree": "d4ff8edfcc4db0d9368ad2b0ceb7c1bc93955755"
+    },
+    "baseline_role": "Original2.4.6 Setup/full retained as installation/recovery baseline, not current application source",
+    "reason": "e175 descends from2.4.6 and contains current application modifications and2.4.7-rc.1; entire costflow tree, launcher/spec and runtime-lock bytes match fixed96. Select lineage/current intended bytes, not another green CI source.",
+    "construction_boundary": "e175 ISS differs from96; post-e175 WMI presence/checked termination and ssInstall abort/extraction fixes reside in96 construction layer. Formal profile separately binds product.source=e175 and implementation=96. Do not claim retained e175 ZIP contains later96 installer fixes.",
+    "source_change_needed_for_current_app_bytes": false,
+    "new_CI_and_formal_build_needed_under_current_contract": true
+  },
+  "diff_evidence": {
+    "baseline_to_retained_product_paths": [
+      "costflow/__init__.py",
+      "costflow/app/controllers/authority_access.py",
+      "costflow/app/controllers/cloud_authority.py",
+      "costflow/app/controllers/financial_ledger.py",
+      "costflow/app/controllers/refresh.py",
+      "costflow/app/controllers/source_status.py",
+      "costflow/app/main_window.py",
+      "costflow/app/signed_gui_acceptance.py",
+      "costflow/db.py",
+      "costflow/services/budget_import.py",
+      "costflow/services/budget_recognition.py",
+      "costflow/services/cloud_runtime.py",
+      "costflow/services/cost_report_charts.py",
+      "costflow/services/formula_engine.py",
+      "costflow/services/package_content.py",
+      "costflow/services/project_restore.py",
+      "costflow/services/source_import_outcome.py",
+      "costflow/services/split_cache.py",
+      "costflow/services/sse_transport.py",
+      "costflow/text_utils.py",
+      "costflow/views/presenter.py",
+      "costflow/views/shell/frameless.py",
+      "costflow/workers/cloud_runtime_worker.py",
+      "installer/CostFlow-Full-Setup.iss"
+    ],
+    "retained_to_controller_product_paths": [
+      "installer/CostFlow-Full-Setup.iss"
+    ]
+  },
+  "old_passing_source_selected": false,
+  "new_execution": false
+}

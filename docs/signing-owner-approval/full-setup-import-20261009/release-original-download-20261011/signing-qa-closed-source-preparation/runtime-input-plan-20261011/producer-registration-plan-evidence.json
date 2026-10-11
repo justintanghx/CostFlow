@@ -1,0 +1,20 @@
+{
+  "source_reference_commit": "7e628f5a8d036beeee997f8f3596d487ddab11ec",
+  "source_reference_tree": "fecfd6b37488d2ca11f9b782c9ab9e61fd7fb1d9",
+  "actual_registered_workflow_sha256": "d3e98d7592a27397dc5303389e64e64a2fed9ad5924055cf66356dc6b232ecf7",
+  "actual_registered_ref_gate": "refs/tags/costflow-unsigned-generic-v6",
+  "V7_prepared_reference": {
+    "endpoint": "repos/justintanghx/CostFlow/contents/docs/generic-producer/registration-v7.prepared.yml?ref=7e628f5a8d036beeee997f8f3596d487ddab11ec",
+    "commit": "7e628f5a8d036beeee997f8f3596d487ddab11ec",
+    "bytes": 7336,
+    "sha256": "54cacb7bffc81dfb701e05364e852614a0d3882e03283e194ff3b4e5f8d7b737",
+    "git_blob": "22fdc7245b30b8653285d379215e31985ea47bb7"
+  },
+  "actual75549_profile_expected_digest": "e53066c044c9c817c921098c24c2a53c12df32a32efa777cfae6e9c2bf8d7a39",
+  "V7_tag_observation": {
+    "endpoint": "repos/justintanghx/CostFlow/git/ref/tags/costflow-unsigned-generic-v7",
+    "available": false,
+    "sanitized_error": "gh: Not Found (HTTP 404)\n"
+  },
+  "decision": "V7 code/registration integration and pin reconciliation is selectable engineering work, not a private-key permission or runtime-output dependency. Real installation commit/tree/ref must be new/honestly read; do not use registeredV6 commit asV7. No tag or workflow written."
+}

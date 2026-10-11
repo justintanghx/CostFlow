@@ -1,0 +1,69 @@
+{
+  "schema": "costflow.closed_input_supplier_pin_correction.v1",
+  "base_preparation_commit": "2bd71aed17593f19acdd171e5fe94ff13c810bcb",
+  "fixed_controller_commit": "96c23eed0ecbaa5be48df5050149ab666ddecbfa",
+  "fixed_controller_tree": "d4ff8edfcc4db0d9368ad2b0ceb7c1bc93955755",
+  "root_cause": "Previous seven-path patch kept published input_delivery.BRIDGE_SHA256=df9b; actual supplier rejects updated bridgebd6a before import. Synchronize literal and exact embedded bytes/hash only.",
+  "new_QA_workflow_sha256": "2815ff623d9c1839e8514fcf168b38b5f5ff46a23a99e699162025507b01dc7c",
+  "new_input_delivery_sha256": "c28985fc72a854e715056cfb780b7e80ab02179355e012a49686507a8a5d47df",
+  "previous_QA_workflow_sha256": "4c804d6f55c109c86492e7e920f356cd8f2ce8a0a9bb71922b1ea2fde4f90bc4",
+  "files": {
+    "docs/derived-package-owner/profile.disabled.json": {
+      "original_bytes": 6821,
+      "original_sha256": "7e142c419e6539b5526dbfb4edcb50dbed26655678e8deac3ec42c1b383c7d23",
+      "candidate_bytes": 6821,
+      "candidate_sha256": "847869ee51cddd966bfcfef110a2332326373017c09752ca8a2c6a9f9d4c9662"
+    },
+    "scripts/qa/exact-run/exact_run_delivery.py": {
+      "original_bytes": 34912,
+      "original_sha256": "df9b790588ea32c33bf2695471e143d1cbc3a7143ff1df0618eb43f4068c6c8a",
+      "candidate_bytes": 34912,
+      "candidate_sha256": "bd6a86c142126630ad1f2d16ce964da4b7774012bfe317adb07334b8f2b88d46"
+    },
+    ".github/workflows/cloud-derived-package-owner.disabled.yml": {
+      "original_bytes": 19670,
+      "original_sha256": "c040a71097f6b734f2a19510c09070e4ea7ad03cd1bbcb3a080981d0498cf6de",
+      "candidate_bytes": 19670,
+      "candidate_sha256": "c1bc99bf9dedf23deca647899ccb33b8b259ff2e4e75c233360b3bac5fd6dd63"
+    },
+    ".github/workflows/cloud-signing-prepared.yml": {
+      "original_bytes": 114554,
+      "original_sha256": "a82da2ba6d8fc2fce1326d8eee25e103015b00c74adbf0585d159465315670a2",
+      "candidate_bytes": 114554,
+      "candidate_sha256": "2815ff623d9c1839e8514fcf168b38b5f5ff46a23a99e699162025507b01dc7c"
+    },
+    "scripts/qa/exact-run/issuer-pin.disabled.json": {
+      "original_bytes": 595,
+      "original_sha256": "0d0492980c701d453b1c225504ce08c6cbe47ba5f5a4760a5aaa76d97afba6f6",
+      "candidate_bytes": 595,
+      "candidate_sha256": "e065dc6a2d8fad8b9b85dd185b3a0a71005d678ceb0e356aaf016d6f67dffb1c"
+    },
+    "scripts/qa/exact-run/owner-delivery-authorization.disabled.json": {
+      "original_bytes": 1477,
+      "original_sha256": "9cd2a288718cd3aebcaffdc978f22108ffc6ff48560bc64e44f23ea88830e254",
+      "candidate_bytes": 1477,
+      "candidate_sha256": "fc110b6a85664eda4b39731646921738dc0dd435080c84a5a0a4dc833b054aba"
+    },
+    ".github/workflows/cloud-qa-exact-run-approval-owner.disabled.yml": {
+      "original_bytes": 59508,
+      "original_sha256": "f93f3d9bd84318134514e3d055df1f1cb1978d180a98626720f147495d741fbf",
+      "candidate_bytes": 59508,
+      "candidate_sha256": "aec88f0b606a119f86ac3472904d03faef90d916b6d65e73edb893e62786df1e"
+    },
+    "scripts/qa/exact-run/input_delivery.py": {
+      "original_bytes": 9566,
+      "original_sha256": "2f176309a09d7afcbcf37ecc0c0454102e99d56724578cc6c4ecf86191ac83f3",
+      "candidate_bytes": 9566,
+      "candidate_sha256": "c28985fc72a854e715056cfb780b7e80ab02179355e012a49686507a8a5d47df"
+    }
+  },
+  "validation": "exact AST one-literal delta; unchanged YAML except embedded supplier and its hash; all decoded embedded hashes match, supplier gate matches bridge; eight-path original-data application reproduces exact bytes",
+  "permissions_job_gates_time_limits_unchanged": true,
+  "timing_protocol_changed": false,
+  "provided_source_executed": false,
+  "new_tests": 0,
+  "new_CI": 0,
+  "execution_authorized": false,
+  "patch_artifact_format": "Leading blank context trimmed with exact hunk counts; reverse apply check against verified result data passed",
+  "patch_sha256": "4b3b2f5f384e41bf0d37d8bf878fce6498c5eef12ed14df1c37c474f51c606e8"
+}

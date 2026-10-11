@@ -1,6 +1,6 @@
 {
   "schema": "costflow.signing_qa_feasibility_readback.v1",
-  "checked_utc": "2026-10-11T17:25:51.628677+00:00",
+  "checked_utc": "2026-10-11T17:48:03.575529+00:00",
   "branch": "prep/full-setup-retained-inputs-20261011",
   "source": {
     "commit": "96c23eed0ecbaa5be48df5050149ab666ddecbfa",
@@ -27,7 +27,7 @@
     "existing_connected_github_repository_metadata_read": "404 Not Found",
     "local_object_available": false,
     "access_conclusion": "current read capabilities cannot see repository; not proof of repository or implementation absence",
-    "next_read": "Filled independently selected external runtime profile and source/producer/root/stage choices, plus genuine Git commit/tree/ref readback; no missing source-template search remains.",
+    "next_read": "Real control installation identities after engineering integration; future original outputs/host observations and exact approved bodies. Source templates already available; not waiting passively for a filled profile.",
     "current_blocker": "Source templates are available and deliberately closed. Filled external runtime profile absent; actual Signing tree/modes and future selected execution identities unverified.",
     "parent_archive_references": [
       {
@@ -129,7 +129,7 @@
       "phase": "exact product-source same-source CI and prepared inputs",
       "status": "Exacte175 source/tree/runtime/workflow authenticated; CI0. Full canonical generic producer history4 runs, all sourcebe96; no e175 producer.",
       "cloud_decision": "Existing unsigned evidence remains reusable; existing formal96 acceptance cannot accept it. If retaining exacte175, same-source CI and a fresh canonical producer original are genuinely required; no new product code inferred necessary.",
-      "remaining": "Parent selects immutable product source and filled runtime producer/root pins; e175 existing-run reuse is ruled out for current generic route. Do not substitute be96 success or relabel retained release as Actions original.",
+      "remaining": "Product source recommendede175/2.4.7-rc.1 based on intended lineage/current app bytes. Engineer V7 registration/profile pin reconciliation first; then genuine same-source CI/canonical producer original after resource authorization, without old green source substitution.",
       "acceptance": "Git commit/tree, exact runtime/lock/CI hashes; required6named jobs; canonical tag producer/title/membership/expiry/single unsigned-product.zip transport.",
       "new_permissions": "Read-only completed here. Any new CI/build remains parent-controlled and resource-admitted.",
       "compute_bound": "No new CI. Conditional six-job timeout upper bound270 standard units if later separately approved; cannot fund on historical88.3. Reuse only genuine matching complete CI of parent-selected product source."
@@ -157,7 +157,7 @@
       "phase": "independent QA trust and runtime approvals",
       "status": "Actual issuer pin, approval owner workflow and disabled authorization templates read and synchronized; no runtime approvals manufactured.",
       "cloud_decision": "review actual a4c0d98 before deciding any materializer repair; do not label intentional closed template as missing functionality",
-      "remaining": "Independent runtime approval bodies bound to real QA run/ref/SID/challenge and issuer tag/workflow, plus filled receiver pin. Preserve first issuer exit1 and jobfalse until separate installation/consent/admission; challenge60-second complete cloud path unproven.",
+      "remaining": "Resolve existingissuer queue/setup readiness and deferred exact material input before first challenge; current60/1170 binding remains. Runtime body and true owner scopes still unresolved. No clock reset or protocol implemented here.",
       "acceptance": "challenge and independent authority readback, verified package intake, temporary CurrentUser Root baseline preservation and introduced context deletion",
       "new_permissions": "separate QA temporary CurrentUser Root approval; owner approval grants no QA authority",
       "local_bound": "QA Windows20-minute conditional bound40 units; issuer Linux1-minute conditional bound1 unit; all queue/admission/setup/upload must fit QA challenge60 seconds.",
@@ -202,7 +202,7 @@
     "credential_inspection": false,
     "prior_evidence_reused": "unsigned original summary and three inert dependency fixtures; not rerun",
     "reason_no_source_edit": "Controller96 fixed; actual source-template review patch synchronized in documentation only. No runtime approvals, execution gates, framework, CI or unsigned rerun.",
-    "focused_checks": "Complete Library text and four original digests; exact JSON/YAML/AST changes; seven-path data-only patch application; public source API identity/CI/producer/artifact reads. Supplier never calls required-keyword admit_role."
+    "focused_checks": "Lineage/blob identity, non-executable field coverage, new one-literal supplier gate and exact embedded/hash delta. Prior seven-path independent review reused; no historical source/CI queries repeated."
   },
   "inspected_local_files": {
     "AGENTS.md": {
@@ -268,5 +268,11 @@
     "Bind existing fixed public bundle to exact owner/QA artifact run/name/delivery; do not redo tool-byte qualification. Map exact existing native custody/trust/cancellation evidence before proposing only missing cases.",
     "Parent independent review separately settles signing/custody, QA CurrentUserRoot and outer scopes; fresh allowance/storage/concurrency admission uses actual outputs/retention/caps.",
     "Only parent authorizes any bounded dispatch. Source-only delivery stays cloud; local Windows fallback requires an actually unsupported native phase and same permissions."
-  ]
+  ],
+  "runtime_input_plan": "runtime-input-plan-20261011/runtime-input-plan.json",
+  "recommended_product_source": {
+    "commit": "e1753a97b95ced195fe2ccb958d3cdc44ae0fe9d",
+    "tree": "8ecb5d37db7643e8ae795536a4a84cde1944d805",
+    "release_version": "2.4.7-rc.1"
+  }
 }

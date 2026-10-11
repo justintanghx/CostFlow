@@ -29,7 +29,7 @@
       "original_bytes": 114554,
       "original_sha256": "a82da2ba6d8fc2fce1326d8eee25e103015b00c74adbf0585d159465315670a2",
       "candidate_bytes": 114554,
-      "candidate_sha256": "4c804d6f55c109c86492e7e920f356cd8f2ce8a0a9bb71922b1ea2fde4f90bc4"
+      "candidate_sha256": "2815ff623d9c1839e8514fcf168b38b5f5ff46a23a99e699162025507b01dc7c"
     },
     "scripts/qa/exact-run/issuer-pin.disabled.json": {
       "original_bytes": 595,
@@ -48,6 +48,12 @@
       "original_sha256": "f93f3d9bd84318134514e3d055df1f1cb1978d180a98626720f147495d741fbf",
       "candidate_bytes": 59508,
       "candidate_sha256": "aec88f0b606a119f86ac3472904d03faef90d916b6d65e73edb893e62786df1e"
+    },
+    "scripts/qa/exact-run/input_delivery.py": {
+      "original_bytes": 9566,
+      "original_sha256": "2f176309a09d7afcbcf37ecc0c0454102e99d56724578cc6c4ecf86191ac83f3",
+      "candidate_bytes": 9566,
+      "candidate_sha256": "c28985fc72a854e715056cfb780b7e80ab02179355e012a49686507a8a5d47df"
     }
   },
   "profile_code_inventory_count": 25,
@@ -99,7 +105,7 @@
     "frozen public tools plus fresh zero-spend resource/storage/concurrency admission",
     "actual runtime challenge/run/SID-bound approvals; issuer60-second queue/admission/setup/upload deadline not yet proven"
   ],
-  "status": "Actual seven-path source templates synchronized and closed; not a filled runtime profile or dispatch candidate",
+  "status": "Eight-path CLOSED review patch; accepted seven-path synchronization retained, additional input supplier bridge hash gate synchronized. Not dispatch-ready.",
   "actual_source_readback": "actual-templates-read-completeness.json",
   "profile_code_inventory": {
     "installer/CostFlow-Full-Setup.iss": "4313c1a5680fe6c28a736734321c0efab175f3bf92131cc9f1cbae54cdef8d6d",
@@ -145,5 +151,9 @@
     "extractor_ready_enabled_windows_qualified": false,
     "source": "fixed96 original lock files",
     "effect": "helper operational_tools still deliberately rejects formal validation. Existing exact unsigned compile/extract byte evidence is reusable for review; any formal qualification flag/source promotion is separate and cannot occur under fixed96 or current closed authority."
-  }
+  },
+  "accepted_seven_path_preparation_commit": "2bd71aed17593f19acdd171e5fe94ff13c810bcb",
+  "new_targeted_delta": "Input supplier BRIDGE_SHA256 df9b->bd6a; exact embedded supplier/hash in QA workflow. New supplier c28985... and QA2815ff...; controller96, bridgebd6a, permissions/gates/timing unchanged.",
+  "runtime_input_plan": "runtime-input-plan-20261011/runtime-input-plan.json",
+  "timing_fix_implemented": false
 }

@@ -1,0 +1,2752 @@
+{
+  "schema": "costflow.nonexecutable_runtime_input_plan.v1",
+  "mode": "PLAN_ONLY",
+  "execution_authorized": false,
+  "dispatch_allowed": false,
+  "runtime_approval": false,
+  "consumer_profile_written": false,
+  "selected_product_source": {
+    "commit": "e1753a97b95ced195fe2ccb958d3cdc44ae0fe9d",
+    "tree": "8ecb5d37db7643e8ae795536a4a84cde1944d805",
+    "release_version": "2.4.7-rc.1",
+    "python": "3.13.7",
+    "lock_manifest_sha256": "0cdf6ccf7022ca3345ab4d28c58c3aac7596ae4ec41f69bfc7c65c3523475f01"
+  },
+  "fixed_controller_source": {
+    "commit": "96c23eed0ecbaa5be48df5050149ab666ddecbfa",
+    "tree": "d4ff8edfcc4db0d9368ad2b0ceb7c1bc93955755"
+  },
+  "baseline": {
+    "version": "2.4.6",
+    "source_commit": "095e488d85ac9c5540d8383992054922af42d2c0",
+    "source_tree": "e7efa735282a5598063b797b9fc00ce9c0868eb9",
+    "release_id": 399073136,
+    "setup_asset_id": 598034903,
+    "full_asset_id": 598034912
+  },
+  "source_recommendation_basis": "product-lineage.json; current2.4.7-rc.1 app bytes at e175 match96, while96 provides later construction ISS fixes separately. Not an old green source substitution.",
+  "closed_source_content_pins": {
+    "docs/derived-package-owner/profile.disabled.json": {
+      "original_bytes": 6821,
+      "original_sha256": "7e142c419e6539b5526dbfb4edcb50dbed26655678e8deac3ec42c1b383c7d23",
+      "candidate_bytes": 6821,
+      "candidate_sha256": "847869ee51cddd966bfcfef110a2332326373017c09752ca8a2c6a9f9d4c9662"
+    },
+    "scripts/qa/exact-run/exact_run_delivery.py": {
+      "original_bytes": 34912,
+      "original_sha256": "df9b790588ea32c33bf2695471e143d1cbc3a7143ff1df0618eb43f4068c6c8a",
+      "candidate_bytes": 34912,
+      "candidate_sha256": "bd6a86c142126630ad1f2d16ce964da4b7774012bfe317adb07334b8f2b88d46"
+    },
+    ".github/workflows/cloud-derived-package-owner.disabled.yml": {
+      "original_bytes": 19670,
+      "original_sha256": "c040a71097f6b734f2a19510c09070e4ea7ad03cd1bbcb3a080981d0498cf6de",
+      "candidate_bytes": 19670,
+      "candidate_sha256": "c1bc99bf9dedf23deca647899ccb33b8b259ff2e4e75c233360b3bac5fd6dd63"
+    },
+    ".github/workflows/cloud-signing-prepared.yml": {
+      "original_bytes": 114554,
+      "original_sha256": "a82da2ba6d8fc2fce1326d8eee25e103015b00c74adbf0585d159465315670a2",
+      "candidate_bytes": 114554,
+      "candidate_sha256": "2815ff623d9c1839e8514fcf168b38b5f5ff46a23a99e699162025507b01dc7c"
+    },
+    "scripts/qa/exact-run/issuer-pin.disabled.json": {
+      "original_bytes": 595,
+      "original_sha256": "0d0492980c701d453b1c225504ce08c6cbe47ba5f5a4760a5aaa76d97afba6f6",
+      "candidate_bytes": 595,
+      "candidate_sha256": "e065dc6a2d8fad8b9b85dd185b3a0a71005d678ceb0e356aaf016d6f67dffb1c"
+    },
+    "scripts/qa/exact-run/owner-delivery-authorization.disabled.json": {
+      "original_bytes": 1477,
+      "original_sha256": "9cd2a288718cd3aebcaffdc978f22108ffc6ff48560bc64e44f23ea88830e254",
+      "candidate_bytes": 1477,
+      "candidate_sha256": "fc110b6a85664eda4b39731646921738dc0dd435080c84a5a0a4dc833b054aba"
+    },
+    ".github/workflows/cloud-qa-exact-run-approval-owner.disabled.yml": {
+      "original_bytes": 59508,
+      "original_sha256": "f93f3d9bd84318134514e3d055df1f1cb1978d180a98626720f147495d741fbf",
+      "candidate_bytes": 59508,
+      "candidate_sha256": "aec88f0b606a119f86ac3472904d03faef90d916b6d65e73edb893e62786df1e"
+    },
+    "scripts/qa/exact-run/input_delivery.py": {
+      "original_bytes": 9566,
+      "original_sha256": "2f176309a09d7afcbcf37ecc0c0454102e99d56724578cc6c4ecf86191ac83f3",
+      "candidate_bytes": 9566,
+      "candidate_sha256": "c28985fc72a854e715056cfb780b7e80ab02179355e012a49686507a8a5d47df"
+    }
+  },
+  "producer_selection": {
+    "code_reference_commit": "7e628f5a8d036beeee997f8f3596d487ddab11ec",
+    "code_reference_tree": "fecfd6b37488d2ca11f9b782c9ab9e61fd7fb1d9",
+    "registered_reference_version": "V6",
+    "registered_reference_workflow_sha256": "d3e98d7592a27397dc5303389e64e64a2fed9ad5924055cf66356dc6b232ecf7",
+    "recommended_registration_reference": "docs/generic-producer/registration-v7.prepared.yml",
+    "recommended_V7_reference_sha256": "54cacb7bffc81dfb701e05364e852614a0d3882e03283e194ff3b4e5f8d7b737",
+    "actual_published_owner_template_expected_workflow_sha256": "e53066c044c9c817c921098c24c2a53c12df32a32efa777cfae6e9c2bf8d7a39",
+    "installed_commit": null,
+    "installed_tree": null,
+    "installed_runtime_workflow_sha256": null,
+    "proposed_tag": "costflow-unsigned-generic-v7",
+    "exact_V7_tag_available": false,
+    "engineering_next": "Integrate existing reviewed V7 controls/registration in a separate honest closed source candidate, reconcile actual profilee530 versus authenticated reference54ca, refresh15pins as required, then read real commit/tree/ref. Do not bind actual V6 commit as installed V7 or dispatch."
+  },
+  "assembly_public_inputs": {
+    "root": "C:\\CostFlowPublicTools\\inno-6.4.0-666bbba8",
+    "compiler_member_count": 93,
+    "extractor_member_count": 11,
+    "bundle_bytes": 17983993,
+    "bundle_sha256": "5c8e195119d0a98004d392ecd2e88bce22a71528b057ea2fba1f4354c24ed662",
+    "public_CA": {
+      "path": "C:\\CostFlowPublicTools\\inno-6.4.0-666bbba8\\ca\\costflow_ca.cer",
+      "bytes": 1382,
+      "sha256": "5d4e6ba6d3bb0ac2a39e270874f3ea6a9afa3239c05cb9d706583b0cbd44e5a9"
+    },
+    "tool_byte_requalification": false,
+    "owner_QA_run_name_delivery_binding": null
+  },
+  "operational_promotion": {
+    "current96_lock_flags": false,
+    "current96_formal_validation_passes": false,
+    "next": "Map exact existing evidence and independently review only necessary promotion. Mutating source lock flags/control code changes implementation identity; never call changed bytes96. No blanket new qualification suite."
+  },
+  "field_categories": {
+    "engineering_value": "Selectable/derivable data, static checks or fresh ordinary read observation; no owner grant implied.",
+    "source_identity_to_read": "Real Git publication/tag/tree/raw workflow identity; use known source access or parent evidence, no Signing404 retry.",
+    "future_run_output": "Original job/host/challenge/receipt/package data not yet issued. Do not invent it or borrow another run.",
+    "owner_permission": "An exact signing/custody/Root/install/machine/elevation/interaction/consent grant that ordinary preparation authorization does not supply."
+  },
+  "fields": [
+    {
+      "field": "profile.schema",
+      "template_value": "costflow.derived_package_policy.v1",
+      "selected_plan_value": "costflow.derived_package_policy.v1",
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "None for this static value; grants no execution."
+    },
+    {
+      "field": "profile.enabled",
+      "template_value": false,
+      "selected_plan_value": false,
+      "category": "owner_permission",
+      "status": "unresolved_scope_not_granted",
+      "next_evidence": "Independent parent/owner approval of this exact scope/source/run. Ordinary testing authority is not PFX, Root, machine trust or installation authority."
+    },
+    {
+      "field": "profile.signing_allowed",
+      "template_value": false,
+      "selected_plan_value": false,
+      "category": "owner_permission",
+      "status": "unresolved_scope_not_granted",
+      "next_evidence": "Independent parent/owner approval of this exact scope/source/run. Ordinary testing authority is not PFX, Root, machine trust or installation authority."
+    },
+    {
+      "field": "profile.key_handoff_approved",
+      "template_value": false,
+      "selected_plan_value": false,
+      "category": "owner_permission",
+      "status": "unresolved_scope_not_granted",
+      "next_evidence": "Independent parent/owner approval of this exact scope/source/run. Ordinary testing authority is not PFX, Root, machine trust or installation authority."
+    },
+    {
+      "field": "profile.package_assembly_approved",
+      "template_value": false,
+      "selected_plan_value": false,
+      "category": "owner_permission",
+      "status": "unresolved_scope_not_granted",
+      "next_evidence": "Independent parent/owner approval of this exact scope/source/run. Ordinary testing authority is not PFX, Root, machine trust or installation authority."
+    },
+    {
+      "field": "profile.fixed_stage_approved",
+      "template_value": false,
+      "selected_plan_value": false,
+      "category": "engineering_value",
+      "status": "source_review_and_readback_pending",
+      "next_evidence": "Exact reviewed stage source commit/tree/ref/raw bytes; parent security signing scope is represented separately, no extra general permission solely to derive this boolean."
+    },
+    {
+      "field": "profile.windows_rehearsal_qualified",
+      "template_value": false,
+      "selected_plan_value": false,
+      "category": "engineering_value",
+      "status": "evidence_review_pending",
+      "next_evidence": "Map retained exact native cases/receipts to required source and scope; only genuinely missing cases need later bounded checks. No full suite automatically required."
+    },
+    {
+      "field": "profile.temporary_root_approved",
+      "template_value": false,
+      "selected_plan_value": false,
+      "category": "owner_permission",
+      "status": "unresolved_scope_not_granted",
+      "next_evidence": "Independent parent/owner approval of this exact scope/source/run. Ordinary testing authority is not PFX, Root, machine trust or installation authority."
+    },
+    {
+      "field": "profile.source.commit",
+      "template_value": "",
+      "selected_plan_value": "e1753a97b95ced195fe2ccb958d3cdc44ae0fe9d",
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "Verified lineage/static public descriptor; original run-dependent acceptance remains separate."
+    },
+    {
+      "field": "profile.source.tree",
+      "template_value": "",
+      "selected_plan_value": "8ecb5d37db7643e8ae795536a4a84cde1944d805",
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "Verified lineage/static public descriptor; original run-dependent acceptance remains separate."
+    },
+    {
+      "field": "profile.source.release_version",
+      "template_value": "",
+      "selected_plan_value": "2.4.7-rc.1",
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "Verified lineage/static public descriptor; original run-dependent acceptance remains separate."
+    },
+    {
+      "field": "profile.source.python",
+      "template_value": "3.13.7",
+      "selected_plan_value": "3.13.7",
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "Verified lineage/static public descriptor; original run-dependent acceptance remains separate."
+    },
+    {
+      "field": "profile.source.lock_manifest_sha256",
+      "template_value": "",
+      "selected_plan_value": "0cdf6ccf7022ca3345ab4d28c58c3aac7596ae4ec41f69bfc7c65c3523475f01",
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "Verified lineage/static public descriptor; original run-dependent acceptance remains separate."
+    },
+    {
+      "field": "profile.producer.repository",
+      "template_value": "justintanghx/CostFlow",
+      "selected_plan_value": "justintanghx/CostFlow",
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "None for this static value; grants no execution."
+    },
+    {
+      "field": "profile.producer.commit",
+      "template_value": "",
+      "selected_plan_value": null,
+      "category": "source_identity_to_read",
+      "status": "unresolved",
+      "next_evidence": "Read actual reviewed immutable control publication commit/tree/ref/raw workflow hash; content hash is not Git commit SHA. No Signing404 retry."
+    },
+    {
+      "field": "profile.producer.tree",
+      "template_value": "",
+      "selected_plan_value": null,
+      "category": "source_identity_to_read",
+      "status": "unresolved",
+      "next_evidence": "Read actual reviewed immutable control publication commit/tree/ref/raw workflow hash; content hash is not Git commit SHA. No Signing404 retry."
+    },
+    {
+      "field": "profile.producer.ref",
+      "template_value": "",
+      "selected_plan_value": null,
+      "category": "engineering_value",
+      "status": "proposed_not_installed",
+      "next_evidence": "Proposed required costflow-unsigned-generic-v7; current exact tag read returned404. No tag created.",
+      "note": "Proposed required costflow-unsigned-generic-v7; current exact tag read returned404. No tag created."
+    },
+    {
+      "field": "profile.producer.workflow_path",
+      "template_value": ".github/workflows/cloud-unsigned-generic.yml",
+      "selected_plan_value": ".github/workflows/cloud-unsigned-generic.yml",
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "None for this static value; grants no execution."
+    },
+    {
+      "field": "profile.producer.workflow_sha256",
+      "template_value": "e53066c044c9c817c921098c24c2a53c12df32a32efa777cfae6e9c2bf8d7a39",
+      "selected_plan_value": "e53066c044c9c817c921098c24c2a53c12df32a32efa777cfae6e9c2bf8d7a39",
+      "category": "engineering_value",
+      "status": "proposed_not_installed",
+      "next_evidence": "Actual75549 template uses e53066..., while authenticated V7 prepared reference is54cacb... and registered7e628 remains V6/d3e98.... Select V7 reference lineage for integration; runtime workflow hash must be reviewed/recomputed after honest closed/promoted publication; do not silently substitute V6 or claim registration exists.",
+      "note": "Actual75549 template uses e53066..., while authenticated V7 prepared reference is54cacb... and registered7e628 remains V6/d3e98.... Select V7 reference lineage for integration; runtime workflow hash must be reviewed/recomputed after honest closed/promoted publication; do not silently substitute V6 or claim registration exists."
+    },
+    {
+      "field": "profile.root_signing.repository",
+      "template_value": "justintanghx/CostFlow-Signing",
+      "selected_plan_value": "justintanghx/CostFlow-Signing",
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "None for this static value; grants no execution."
+    },
+    {
+      "field": "profile.root_signing.commit",
+      "template_value": "",
+      "selected_plan_value": null,
+      "category": "source_identity_to_read",
+      "status": "unresolved",
+      "next_evidence": "Read actual reviewed immutable control publication commit/tree/ref/raw workflow hash; content hash is not Git commit SHA. No Signing404 retry."
+    },
+    {
+      "field": "profile.root_signing.tree",
+      "template_value": "",
+      "selected_plan_value": null,
+      "category": "source_identity_to_read",
+      "status": "unresolved",
+      "next_evidence": "Read actual reviewed immutable control publication commit/tree/ref/raw workflow hash; content hash is not Git commit SHA. No Signing404 retry."
+    },
+    {
+      "field": "profile.root_signing.ref",
+      "template_value": "",
+      "selected_plan_value": null,
+      "category": "engineering_value",
+      "status": "proposed_not_installed",
+      "next_evidence": "Existing reviewed V8 proposal uses costflow-signing-fixed-v8; actual selected Signing control commit/tree/ref must be read from authorized original publication. Not guessed or created.",
+      "note": "Existing reviewed V8 proposal uses costflow-signing-fixed-v8; actual selected Signing control commit/tree/ref must be read from authorized original publication. Not guessed or created."
+    },
+    {
+      "field": "profile.root_signing.workflow_path",
+      "template_value": ".github/workflows/cloud-signing-fixed.yml",
+      "selected_plan_value": ".github/workflows/cloud-signing-fixed.yml",
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "None for this static value; grants no execution."
+    },
+    {
+      "field": "profile.root_signing.workflow_sha256",
+      "template_value": "",
+      "selected_plan_value": null,
+      "category": "source_identity_to_read",
+      "status": "unresolved",
+      "next_evidence": "Read actual reviewed immutable control publication commit/tree/ref/raw workflow hash; content hash is not Git commit SHA. No Signing404 retry."
+    },
+    {
+      "field": "profile.stage.repository",
+      "template_value": "justintanghx/CostFlow-Signing",
+      "selected_plan_value": "justintanghx/CostFlow-Signing",
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "None for this static value; grants no execution."
+    },
+    {
+      "field": "profile.stage.commit",
+      "template_value": "",
+      "selected_plan_value": null,
+      "category": "source_identity_to_read",
+      "status": "unresolved",
+      "next_evidence": "Read actual reviewed immutable control publication commit/tree/ref/raw workflow hash; content hash is not Git commit SHA. No Signing404 retry."
+    },
+    {
+      "field": "profile.stage.tree",
+      "template_value": "",
+      "selected_plan_value": null,
+      "category": "source_identity_to_read",
+      "status": "unresolved",
+      "next_evidence": "Read actual reviewed immutable control publication commit/tree/ref/raw workflow hash; content hash is not Git commit SHA. No Signing404 retry."
+    },
+    {
+      "field": "profile.stage.ref",
+      "template_value": "",
+      "selected_plan_value": "refs/tags/costflow-derived-review-96c23eed-v1",
+      "category": "engineering_value",
+      "status": "proposed_not_installed",
+      "next_evidence": "Proposed source-only immutable label; NOT an existing/published ref or execution installation; collision/readback and actual review required.",
+      "note": "Proposed source-only immutable label; NOT an existing/published ref or execution installation; collision/readback and actual review required."
+    },
+    {
+      "field": "profile.stage.workflow_path",
+      "template_value": ".github/workflows/cloud-derived-package-owner.disabled.yml",
+      "selected_plan_value": ".github/workflows/cloud-derived-package-owner.disabled.yml",
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "None for this static value; grants no execution."
+    },
+    {
+      "field": "profile.stage.workflow_sha256",
+      "template_value": "",
+      "selected_plan_value": null,
+      "category": "source_identity_to_read",
+      "status": "unresolved",
+      "next_evidence": "Read actual reviewed immutable control publication commit/tree/ref/raw workflow hash; content hash is not Git commit SHA. No Signing404 retry."
+    },
+    {
+      "field": "profile.implementation.commit",
+      "template_value": "96c23eed0ecbaa5be48df5050149ab666ddecbfa",
+      "selected_plan_value": "96c23eed0ecbaa5be48df5050149ab666ddecbfa",
+      "category": "engineering_value",
+      "status": "selected_from_fixed_controller",
+      "next_evidence": "Fixed96 source hash only; any implementation change requires a new honest commit/tree/pin inventory."
+    },
+    {
+      "field": "profile.implementation.tree",
+      "template_value": "d4ff8edfcc4db0d9368ad2b0ceb7c1bc93955755",
+      "selected_plan_value": "d4ff8edfcc4db0d9368ad2b0ceb7c1bc93955755",
+      "category": "engineering_value",
+      "status": "selected_from_fixed_controller",
+      "next_evidence": "Fixed96 source hash only; any implementation change requires a new honest commit/tree/pin inventory."
+    },
+    {
+      "field": "profile.implementation.code.installer/CostFlow-Full-Setup.iss",
+      "template_value": "4313c1a5680fe6c28a736734321c0efab175f3bf92131cc9f1cbae54cdef8d6d",
+      "selected_plan_value": "4313c1a5680fe6c28a736734321c0efab175f3bf92131cc9f1cbae54cdef8d6d",
+      "category": "engineering_value",
+      "status": "selected_from_fixed_controller",
+      "next_evidence": "Fixed96 source hash only; any implementation change requires a new honest commit/tree/pin inventory."
+    },
+    {
+      "field": "profile.implementation.code.scripts/CostFlowCurrentUserRoot.cs",
+      "template_value": "afcab80085ebffbaf316b05becb7179072ab761c59737a5af03d19fce050b0c9",
+      "selected_plan_value": "afcab80085ebffbaf316b05becb7179072ab761c59737a5af03d19fce050b0c9",
+      "category": "engineering_value",
+      "status": "selected_from_fixed_controller",
+      "next_evidence": "Fixed96 source hash only; any implementation change requires a new honest commit/tree/pin inventory."
+    },
+    {
+      "field": "profile.implementation.code.scripts/Invoke-DerivedPackageOwner.ps1",
+      "template_value": "daddb1d0cf90dd1a9eefe269a930b5069fdf80d27fc464c91b28b80c6ad99a3a",
+      "selected_plan_value": "daddb1d0cf90dd1a9eefe269a930b5069fdf80d27fc464c91b28b80c6ad99a3a",
+      "category": "engineering_value",
+      "status": "selected_from_fixed_controller",
+      "next_evidence": "Fixed96 source hash only; any implementation change requires a new honest commit/tree/pin inventory."
+    },
+    {
+      "field": "profile.implementation.code.scripts/Invoke-PreparedSigning.ps1",
+      "template_value": "6b5729d3c6fff42056b861978781180cb6cb3f7fd8b69ede8d16dfe9bd17d07a",
+      "selected_plan_value": "6b5729d3c6fff42056b861978781180cb6cb3f7fd8b69ede8d16dfe9bd17d07a",
+      "category": "engineering_value",
+      "status": "selected_from_fixed_controller",
+      "next_evidence": "Fixed96 source hash only; any implementation change requires a new honest commit/tree/pin inventory."
+    },
+    {
+      "field": "profile.implementation.code.scripts/Verify-CostFlowWrapperSignature.ps1",
+      "template_value": "f88633e753f3a1c431d5c321ec22a355866d1dc5ddf369065ce50e33e4bd1998",
+      "selected_plan_value": "f88633e753f3a1c431d5c321ec22a355866d1dc5ddf369065ce50e33e4bd1998",
+      "category": "engineering_value",
+      "status": "selected_from_fixed_controller",
+      "next_evidence": "Fixed96 source hash only; any implementation change requires a new honest commit/tree/pin inventory."
+    },
+    {
+      "field": "profile.implementation.code.scripts/build_full_setup.py",
+      "template_value": "16b8fd7f2f8198b2bf34aa86ead43ef659fe8f4118257272918385739148fe35",
+      "selected_plan_value": "16b8fd7f2f8198b2bf34aa86ead43ef659fe8f4118257272918385739148fe35",
+      "category": "engineering_value",
+      "status": "selected_from_fixed_controller",
+      "next_evidence": "Fixed96 source hash only; any implementation change requires a new honest commit/tree/pin inventory."
+    },
+    {
+      "field": "profile.implementation.code.scripts/cloud_derived_package_owner.py",
+      "template_value": "23f9072d2bd14846bc4624df6fed15b315f6920a4fde33b7d3352339d7c65e74",
+      "selected_plan_value": "23f9072d2bd14846bc4624df6fed15b315f6920a4fde33b7d3352339d7c65e74",
+      "category": "engineering_value",
+      "status": "selected_from_fixed_controller",
+      "next_evidence": "Fixed96 source hash only; any implementation change requires a new honest commit/tree/pin inventory."
+    },
+    {
+      "field": "profile.implementation.code.scripts/cloud_full_setup.py",
+      "template_value": "aff8e73076aa4e62259841cb74770d436378221f1e581b5e6878d018b86c606b",
+      "selected_plan_value": "aff8e73076aa4e62259841cb74770d436378221f1e581b5e6878d018b86c606b",
+      "category": "engineering_value",
+      "status": "selected_from_fixed_controller",
+      "next_evidence": "Fixed96 source hash only; any implementation change requires a new honest commit/tree/pin inventory."
+    },
+    {
+      "field": "profile.implementation.code.scripts/cloud_inno_compiler_lock.json",
+      "template_value": "c44e4bc9d2993bba84b68fede783b7f6e0a772df9a1811445b6af0f776e9776e",
+      "selected_plan_value": "c44e4bc9d2993bba84b68fede783b7f6e0a772df9a1811445b6af0f776e9776e",
+      "category": "engineering_value",
+      "status": "selected_from_fixed_controller",
+      "next_evidence": "Fixed96 source hash only; any implementation change requires a new honest commit/tree/pin inventory."
+    },
+    {
+      "field": "profile.implementation.code.scripts/cloud_inno_extract_windows_lock.json",
+      "template_value": "5e5ce0cad603feade8b7a3d2eecd0a1fad0c39c24c6be99d66395932cd04f7b5",
+      "selected_plan_value": "5e5ce0cad603feade8b7a3d2eecd0a1fad0c39c24c6be99d66395932cd04f7b5",
+      "category": "engineering_value",
+      "status": "selected_from_fixed_controller",
+      "next_evidence": "Fixed96 source hash only; any implementation change requires a new honest commit/tree/pin inventory."
+    },
+    {
+      "field": "profile.implementation.code.scripts/cloud_qa_verification_approval.disabled.json",
+      "template_value": "92995000b62ef6c2071e7649f9924443a95e0b522ef30cb6d1f5e8b5c06d5da1",
+      "selected_plan_value": "92995000b62ef6c2071e7649f9924443a95e0b522ef30cb6d1f5e8b5c06d5da1",
+      "category": "engineering_value",
+      "status": "selected_from_fixed_controller",
+      "next_evidence": "Fixed96 source hash only; any implementation change requires a new honest commit/tree/pin inventory."
+    },
+    {
+      "field": "profile.implementation.code.scripts/cloud_qa_verification_trust.py",
+      "template_value": "c46c55f8f4ab56535fc2a606ff3afdff9dda86676e2c09bb1aa7f9280f7b8e21",
+      "selected_plan_value": "c46c55f8f4ab56535fc2a606ff3afdff9dda86676e2c09bb1aa7f9280f7b8e21",
+      "category": "engineering_value",
+      "status": "selected_from_fixed_controller",
+      "next_evidence": "Fixed96 source hash only; any implementation change requires a new honest commit/tree/pin inventory."
+    },
+    {
+      "field": "profile.implementation.code.scripts/cloud_release_assets.py",
+      "template_value": "a45bd3b4a5d7009b09613d26308ab3499a9535b437169df39f6d5f96f0b3b599",
+      "selected_plan_value": "a45bd3b4a5d7009b09613d26308ab3499a9535b437169df39f6d5f96f0b3b599",
+      "category": "engineering_value",
+      "status": "selected_from_fixed_controller",
+      "next_evidence": "Fixed96 source hash only; any implementation change requires a new honest commit/tree/pin inventory."
+    },
+    {
+      "field": "profile.implementation.code.scripts/cloud_signed_package_intake.py",
+      "template_value": "393e66178f12bd464dcc836d815b09004113930c288528ff7dede45086d2030c",
+      "selected_plan_value": "393e66178f12bd464dcc836d815b09004113930c288528ff7dede45086d2030c",
+      "category": "engineering_value",
+      "status": "selected_from_fixed_controller",
+      "next_evidence": "Fixed96 source hash only; any implementation change requires a new honest commit/tree/pin inventory."
+    },
+    {
+      "field": "profile.implementation.code.scripts/cloud_signing_trust.py",
+      "template_value": "2a6dee4692ef166b00ff98675ebf09aa7ffc2db41210b6d60de05856aaede343",
+      "selected_plan_value": "2a6dee4692ef166b00ff98675ebf09aa7ffc2db41210b6d60de05856aaede343",
+      "category": "engineering_value",
+      "status": "selected_from_fixed_controller",
+      "next_evidence": "Fixed96 source hash only; any implementation change requires a new honest commit/tree/pin inventory."
+    },
+    {
+      "field": "profile.implementation.code.scripts/cloud_velopack_fixture.py",
+      "template_value": "00ae39d8b02ec9fbccc7c0b3e82afbb2760370bf97f601e16a3365f97a1ebc28",
+      "selected_plan_value": "00ae39d8b02ec9fbccc7c0b3e82afbb2760370bf97f601e16a3365f97a1ebc28",
+      "category": "engineering_value",
+      "status": "selected_from_fixed_controller",
+      "next_evidence": "Fixed96 source hash only; any implementation change requires a new honest commit/tree/pin inventory."
+    },
+    {
+      "field": "profile.implementation.code.scripts/cloud_velopack_tool_lock.json",
+      "template_value": "c312511cefc053d2499ba2eddfdc914532b6cda7077b985debe4f98901838dec",
+      "selected_plan_value": "c312511cefc053d2499ba2eddfdc914532b6cda7077b985debe4f98901838dec",
+      "category": "engineering_value",
+      "status": "selected_from_fixed_controller",
+      "next_evidence": "Fixed96 source hash only; any implementation change requires a new honest commit/tree/pin inventory."
+    },
+    {
+      "field": "profile.implementation.code.scripts/cloud_windows_acceptance.py",
+      "template_value": "581bab21a7e032b4c16e76a6d1f3cd119d30d466295ef070fb023637b0e4a35c",
+      "selected_plan_value": "581bab21a7e032b4c16e76a6d1f3cd119d30d466295ef070fb023637b0e4a35c",
+      "category": "engineering_value",
+      "status": "selected_from_fixed_controller",
+      "next_evidence": "Fixed96 source hash only; any implementation change requires a new honest commit/tree/pin inventory."
+    },
+    {
+      "field": "profile.implementation.code.scripts/cloud_windows_signature.py",
+      "template_value": "933ba518a547404c1bc2bf2f59d06bf836475b2f9d0fe611c62116ea33e63786",
+      "selected_plan_value": "933ba518a547404c1bc2bf2f59d06bf836475b2f9d0fe611c62116ea33e63786",
+      "category": "engineering_value",
+      "status": "selected_from_fixed_controller",
+      "next_evidence": "Fixed96 source hash only; any implementation change requires a new honest commit/tree/pin inventory."
+    },
+    {
+      "field": "profile.implementation.code.scripts/cloud_wrapper_checkpoint.py",
+      "template_value": "26e1757a084749884868f9f09893d6e20777c32dc0d85a25c49e7da20f7129ed",
+      "selected_plan_value": "26e1757a084749884868f9f09893d6e20777c32dc0d85a25c49e7da20f7129ed",
+      "category": "engineering_value",
+      "status": "selected_from_fixed_controller",
+      "next_evidence": "Fixed96 source hash only; any implementation change requires a new honest commit/tree/pin inventory."
+    },
+    {
+      "field": "profile.implementation.code.scripts/cloud_wrapper_live_owner.py",
+      "template_value": "2752efd130278bb421224ca209cabb3dcbdca282f702d81f3ee05845626b3709",
+      "selected_plan_value": "2752efd130278bb421224ca209cabb3dcbdca282f702d81f3ee05845626b3709",
+      "category": "engineering_value",
+      "status": "selected_from_fixed_controller",
+      "next_evidence": "Fixed96 source hash only; any implementation change requires a new honest commit/tree/pin inventory."
+    },
+    {
+      "field": "profile.implementation.code.scripts/cloud_wrapper_signing.py",
+      "template_value": "b74c5bbd90f1e76b8033d3f77ae5d4b75ecb66cec18613dc470c611acc873131",
+      "selected_plan_value": "b74c5bbd90f1e76b8033d3f77ae5d4b75ecb66cec18613dc470c611acc873131",
+      "category": "engineering_value",
+      "status": "selected_from_fixed_controller",
+      "next_evidence": "Fixed96 source hash only; any implementation change requires a new honest commit/tree/pin inventory."
+    },
+    {
+      "field": "profile.implementation.code.scripts/read_inno_payload.py",
+      "template_value": "ca863d5df8c6dbae8b3dc6983ea9180a22bc80d8f06b5fde6e22bd6de75e0a2f",
+      "selected_plan_value": "ca863d5df8c6dbae8b3dc6983ea9180a22bc80d8f06b5fde6e22bd6de75e0a2f",
+      "category": "engineering_value",
+      "status": "selected_from_fixed_controller",
+      "next_evidence": "Fixed96 source hash only; any implementation change requires a new honest commit/tree/pin inventory."
+    },
+    {
+      "field": "profile.implementation.code.scripts/release_signing_preflight.py",
+      "template_value": "c6962fa13d16cf3a159925cec13a27232269e3815360423476797bc6d4f6afce",
+      "selected_plan_value": "c6962fa13d16cf3a159925cec13a27232269e3815360423476797bc6d4f6afce",
+      "category": "engineering_value",
+      "status": "selected_from_fixed_controller",
+      "next_evidence": "Fixed96 source hash only; any implementation change requires a new honest commit/tree/pin inventory."
+    },
+    {
+      "field": "profile.implementation.code.velopack_poc/InstallCert.ps1",
+      "template_value": "162af7974c774d68a3ba84f9e97ddd9a06bdbcadd5c643d075d6a942a5070ae9",
+      "selected_plan_value": "162af7974c774d68a3ba84f9e97ddd9a06bdbcadd5c643d075d6a942a5070ae9",
+      "category": "engineering_value",
+      "status": "selected_from_fixed_controller",
+      "next_evidence": "Fixed96 source hash only; any implementation change requires a new honest commit/tree/pin inventory."
+    },
+    {
+      "field": "profile.ci_sha256",
+      "template_value": "b1a8ce43ebf6f1b482089e58fa2fbf39aefea49a66b33b9092a4af217e38bbf0",
+      "selected_plan_value": "b1a8ce43ebf6f1b482089e58fa2fbf39aefea49a66b33b9092a4af217e38bbf0",
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "None for this static value; grants no execution."
+    },
+    {
+      "field": "profile.signer.subject",
+      "template_value": "CN=CostFlow Code Signing",
+      "selected_plan_value": "CN=CostFlow Code Signing",
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "None for this static value; grants no execution."
+    },
+    {
+      "field": "profile.signer.issuer",
+      "template_value": "CN=CostFlow Internal CA",
+      "selected_plan_value": "CN=CostFlow Internal CA",
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "None for this static value; grants no execution."
+    },
+    {
+      "field": "profile.signer.thumbprint",
+      "template_value": "91BBE2E6D18AB05DBF80BC02DDE18C358D58E896",
+      "selected_plan_value": "91BBE2E6D18AB05DBF80BC02DDE18C358D58E896",
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "None for this static value; grants no execution."
+    },
+    {
+      "field": "profile.signer.certificate_sha256",
+      "template_value": "7b250c5ba84981a81d2077fb3a5392be0d6610903c3e7bf6557e34e426b3e19e",
+      "selected_plan_value": "7b250c5ba84981a81d2077fb3a5392be0d6610903c3e7bf6557e34e426b3e19e",
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "None for this static value; grants no execution."
+    },
+    {
+      "field": "profile.signer.root_sha256",
+      "template_value": "5d4e6ba6d3bb0ac2a39e270874f3ea6a9afa3239c05cb9d706583b0cbd44e5a9",
+      "selected_plan_value": "5d4e6ba6d3bb0ac2a39e270874f3ea6a9afa3239c05cb9d706583b0cbd44e5a9",
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "None for this static value; grants no execution."
+    },
+    {
+      "field": "profile.timestamp.required",
+      "template_value": true,
+      "selected_plan_value": true,
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "None for this static value; grants no execution."
+    },
+    {
+      "field": "profile.timestamp.protocol",
+      "template_value": "RFC3161",
+      "selected_plan_value": "RFC3161",
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "None for this static value; grants no execution."
+    },
+    {
+      "field": "profile.timestamp.digest",
+      "template_value": "sha256",
+      "selected_plan_value": "sha256",
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "None for this static value; grants no execution."
+    },
+    {
+      "field": "profile.timestamp.servers",
+      "template_value": [
+        "http://timestamp.digicert.com",
+        "http://timestamp.sectigo.com",
+        "http://time.certum.pl"
+      ],
+      "selected_plan_value": [
+        "http://timestamp.digicert.com",
+        "http://timestamp.sectigo.com",
+        "http://time.certum.pl"
+      ],
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "None for this static value; grants no execution."
+    },
+    {
+      "field": "profile.timestamp.max_attempts",
+      "template_value": 3,
+      "selected_plan_value": 3,
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "None for this static value; grants no execution."
+    },
+    {
+      "field": "profile.verification_tools.python.path",
+      "template_value": "",
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Original selected host/run/output observation, within existing reviewed scope, before dependent consent/execution; never fill with diagnostic or another run values."
+    },
+    {
+      "field": "profile.verification_tools.python.bytes",
+      "template_value": 0,
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Original selected host/run/output observation, within existing reviewed scope, before dependent consent/execution; never fill with diagnostic or another run values."
+    },
+    {
+      "field": "profile.verification_tools.python.sha256",
+      "template_value": "",
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Original selected host/run/output observation, within existing reviewed scope, before dependent consent/execution; never fill with diagnostic or another run values."
+    },
+    {
+      "field": "profile.verification_tools.pwsh.path",
+      "template_value": "",
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Original selected host/run/output observation, within existing reviewed scope, before dependent consent/execution; never fill with diagnostic or another run values."
+    },
+    {
+      "field": "profile.verification_tools.pwsh.bytes",
+      "template_value": 0,
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Original selected host/run/output observation, within existing reviewed scope, before dependent consent/execution; never fill with diagnostic or another run values."
+    },
+    {
+      "field": "profile.verification_tools.pwsh.sha256",
+      "template_value": "",
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Original selected host/run/output observation, within existing reviewed scope, before dependent consent/execution; never fill with diagnostic or another run values."
+    },
+    {
+      "field": "profile.verification_tools.signtool.path",
+      "template_value": "",
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Original selected host/run/output observation, within existing reviewed scope, before dependent consent/execution; never fill with diagnostic or another run values."
+    },
+    {
+      "field": "profile.verification_tools.signtool.bytes",
+      "template_value": 0,
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Original selected host/run/output observation, within existing reviewed scope, before dependent consent/execution; never fill with diagnostic or another run values."
+    },
+    {
+      "field": "profile.verification_tools.signtool.sha256",
+      "template_value": "",
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Original selected host/run/output observation, within existing reviewed scope, before dependent consent/execution; never fill with diagnostic or another run values."
+    },
+    {
+      "field": "profile.custody.pfx_bytes",
+      "template_value": 0,
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "owner_supplied_nonsecret_descriptor_pending",
+      "next_evidence": "Existing custody holder supplies nonsecret size/digest from original custody evidence. These values are not permission themselves; key_handoff/signing scope remains separate. Executor does not access PFX bytes."
+    },
+    {
+      "field": "profile.custody.pfx_sha256",
+      "template_value": "",
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "owner_supplied_nonsecret_descriptor_pending",
+      "next_evidence": "Existing custody holder supplies nonsecret size/digest from original custody evidence. These values are not permission themselves; key_handoff/signing scope remains separate. Executor does not access PFX bytes."
+    },
+    {
+      "field": "profile.assembly.compiler_root",
+      "template_value": "",
+      "selected_plan_value": "C:\\CostFlowPublicTools\\inno-6.4.0-666bbba8\\compiler",
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "Verified lineage/static public descriptor; original run-dependent acceptance remains separate."
+    },
+    {
+      "field": "profile.assembly.extractor.path",
+      "template_value": "",
+      "selected_plan_value": "C:\\CostFlowPublicTools\\inno-6.4.0-666bbba8\\extractor\\innoextract.exe",
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "Verified lineage/static public descriptor; original run-dependent acceptance remains separate."
+    },
+    {
+      "field": "profile.assembly.extractor.bytes",
+      "template_value": 0,
+      "selected_plan_value": 2241051,
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "Verified lineage/static public descriptor; original run-dependent acceptance remains separate."
+    },
+    {
+      "field": "profile.assembly.extractor.sha256",
+      "template_value": "",
+      "selected_plan_value": "666bbba852b5428e1d2dc502c48cc9df96cade556271dca349f3fcc6115985d3",
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "Verified lineage/static public descriptor; original run-dependent acceptance remains separate."
+    },
+    {
+      "field": "profile.assembly.ca.path",
+      "template_value": "",
+      "selected_plan_value": "C:\\CostFlowPublicTools\\inno-6.4.0-666bbba8\\ca\\costflow_ca.cer",
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "Verified lineage/static public descriptor; original run-dependent acceptance remains separate."
+    },
+    {
+      "field": "profile.assembly.ca.bytes",
+      "template_value": 1382,
+      "selected_plan_value": 1382,
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "None for this static value; grants no execution."
+    },
+    {
+      "field": "profile.assembly.ca.sha256",
+      "template_value": "5d4e6ba6d3bb0ac2a39e270874f3ea6a9afa3239c05cb9d706583b0cbd44e5a9",
+      "selected_plan_value": "5d4e6ba6d3bb0ac2a39e270874f3ea6a9afa3239c05cb9d706583b0cbd44e5a9",
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "None for this static value; grants no execution."
+    },
+    {
+      "field": "profile.limits.seconds",
+      "template_value": 1200,
+      "selected_plan_value": 1200,
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "None for this static value; grants no execution."
+    },
+    {
+      "field": "profile.limits.attempts",
+      "template_value": 1,
+      "selected_plan_value": 1,
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "None for this static value; grants no execution."
+    },
+    {
+      "field": "profile.limits.roles",
+      "template_value": [
+        "stub",
+        "setup",
+        "full_setup"
+      ],
+      "selected_plan_value": [
+        "stub",
+        "setup",
+        "full_setup"
+      ],
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "None for this static value; grants no execution."
+    },
+    {
+      "field": "profile.limits.root_artifact_bytes",
+      "template_value": 251658240,
+      "selected_plan_value": 251658240,
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "None for this static value; grants no execution."
+    },
+    {
+      "field": "profile.limits.unsigned_artifact_bytes",
+      "template_value": 249561088,
+      "selected_plan_value": 249561088,
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "None for this static value; grants no execution."
+    },
+    {
+      "field": "profile.limits.package_artifact_bytes",
+      "template_value": 805306368,
+      "selected_plan_value": 805306368,
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "None for this static value; grants no execution."
+    },
+    {
+      "field": "profile.limits.expanded_bytes",
+      "template_value": 2147483648,
+      "selected_plan_value": 2147483648,
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "None for this static value; grants no execution."
+    },
+    {
+      "field": "profile.limits.retention_days",
+      "template_value": 1,
+      "selected_plan_value": 1,
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "None for this static value; grants no execution."
+    },
+    {
+      "field": "profile.limits.application_execution_allowed",
+      "template_value": false,
+      "selected_plan_value": false,
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "None for this static value; grants no execution."
+    },
+    {
+      "field": "profile.limits.installer_execution_allowed",
+      "template_value": false,
+      "selected_plan_value": false,
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "None for this static value; grants no execution."
+    },
+    {
+      "field": "profile.limits.machine_trust_allowed",
+      "template_value": false,
+      "selected_plan_value": false,
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "None for this static value; grants no execution."
+    },
+    {
+      "field": "profile.promotion_allowed",
+      "template_value": false,
+      "selected_plan_value": false,
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "None for this static value; grants no execution."
+    },
+    {
+      "field": "profile.pending",
+      "template_value": [
+        "reviewed fixed EXE signing next version and successful authenticated same-source root artifact",
+        "reviewed fixed producer V7 tag (not presumed installed)",
+        "exact product source, Python/lock identity and latest real six-job CI",
+        "separate Signing-stage fixed tag/workflow and CostFlow implementation commit/tree/code pins",
+        "explicit three-role custody duration and assembly/temporary CurrentUser Root scope review",
+        "pinned existing public root/tools; Windows compiler/extractor qualification remains false",
+        "owned Windows cancellation, timeout, native key/certificate/Root and process-tree cleanup rehearsal",
+        "completed original package artifact and independent review before any activation",
+        "separate QA verification CurrentUser Root approval binding exact public CA/account SID/QA workflow/ref/run, held-process completion and persisted baseline restoration; owner-stage approval grants no QA trust authority"
+      ],
+      "selected_plan_value": [
+        "reviewed fixed EXE signing next version and successful authenticated same-source root artifact",
+        "reviewed fixed producer V7 tag (not presumed installed)",
+        "exact product source, Python/lock identity and latest real six-job CI",
+        "separate Signing-stage fixed tag/workflow and CostFlow implementation commit/tree/code pins",
+        "explicit three-role custody duration and assembly/temporary CurrentUser Root scope review",
+        "pinned existing public root/tools; Windows compiler/extractor qualification remains false",
+        "owned Windows cancellation, timeout, native key/certificate/Root and process-tree cleanup rehearsal",
+        "completed original package artifact and independent review before any activation",
+        "separate QA verification CurrentUser Root approval binding exact public CA/account SID/QA workflow/ref/run, held-process completion and persisted baseline restoration; owner-stage approval grants no QA trust authority"
+      ],
+      "category": "engineering_value",
+      "status": "evidence_review_pending",
+      "next_evidence": "Map retained exact native cases/receipts to required source and scope; only genuinely missing cases need later bounded checks. No full suite automatically required."
+    },
+    {
+      "field": "receiver_pin.controller_source.commit",
+      "template_value": "96c23eed0ecbaa5be48df5050149ab666ddecbfa",
+      "selected_plan_value": "96c23eed0ecbaa5be48df5050149ab666ddecbfa",
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "None for this static value; grants no execution."
+    },
+    {
+      "field": "receiver_pin.controller_source.tree",
+      "template_value": "d4ff8edfcc4db0d9368ad2b0ceb7c1bc93955755",
+      "selected_plan_value": "d4ff8edfcc4db0d9368ad2b0ceb7c1bc93955755",
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "None for this static value; grants no execution."
+    },
+    {
+      "field": "receiver_pin.delivery_code_sha256",
+      "template_value": "bd6a86c142126630ad1f2d16ce964da4b7774012bfe317adb07334b8f2b88d46",
+      "selected_plan_value": "bd6a86c142126630ad1f2d16ce964da4b7774012bfe317adb07334b8f2b88d46",
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "None for this static value; grants no execution."
+    },
+    {
+      "field": "receiver_pin.issuer_pin.commit",
+      "template_value": "",
+      "selected_plan_value": null,
+      "category": "source_identity_to_read",
+      "status": "unresolved",
+      "next_evidence": "Read actual reviewed immutable control publication commit/tree/ref/raw workflow hash; content hash is not Git commit SHA. No Signing404 retry."
+    },
+    {
+      "field": "receiver_pin.issuer_pin.job_name",
+      "template_value": "exact_run_approvals",
+      "selected_plan_value": "exact_run_approvals",
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "None for this static value; grants no execution."
+    },
+    {
+      "field": "receiver_pin.issuer_pin.ref",
+      "template_value": "",
+      "selected_plan_value": "refs/tags/costflow-qa-issuer-review-96c23eed-v1",
+      "category": "engineering_value",
+      "status": "proposed_not_installed",
+      "next_evidence": "Proposed source-only immutable label; NOT an existing/published ref or execution installation; collision/readback and actual review required.",
+      "note": "Proposed source-only immutable label; NOT an existing/published ref or execution installation; collision/readback and actual review required."
+    },
+    {
+      "field": "receiver_pin.issuer_pin.repository",
+      "template_value": "justintanghx/CostFlow-Signing",
+      "selected_plan_value": "justintanghx/CostFlow-Signing",
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "None for this static value; grants no execution."
+    },
+    {
+      "field": "receiver_pin.issuer_pin.workflow_path",
+      "template_value": ".github/workflows/cloud-qa-exact-run-approval-owner.disabled.yml",
+      "selected_plan_value": ".github/workflows/cloud-qa-exact-run-approval-owner.disabled.yml",
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "None for this static value; grants no execution."
+    },
+    {
+      "field": "receiver_pin.issuer_pin.workflow_sha256",
+      "template_value": "",
+      "selected_plan_value": null,
+      "category": "source_identity_to_read",
+      "status": "unresolved",
+      "next_evidence": "Read actual reviewed immutable control publication commit/tree/ref/raw workflow hash; content hash is not Git commit SHA. No Signing404 retry."
+    },
+    {
+      "field": "receiver_pin.qa_job_name",
+      "template_value": "completed_package_qa",
+      "selected_plan_value": "completed_package_qa",
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "None for this static value; grants no execution."
+    },
+    {
+      "field": "receiver_pin.schema",
+      "template_value": "costflow.qa_exact_run_receiver_pin.v1",
+      "selected_plan_value": "costflow.qa_exact_run_receiver_pin.v1",
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "None for this static value; grants no execution."
+    },
+    {
+      "field": "owner_authorization.approval_hashes.outer",
+      "template_value": "",
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Original selected host/run/output observation, within existing reviewed scope, before dependent consent/execution; never fill with diagnostic or another run values."
+    },
+    {
+      "field": "owner_authorization.approval_hashes.qa",
+      "template_value": "",
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Original selected host/run/output observation, within existing reviewed scope, before dependent consent/execution; never fill with diagnostic or another run values."
+    },
+    {
+      "field": "owner_authorization.approved_utc",
+      "template_value": "",
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Original selected host/run/output observation, within existing reviewed scope, before dependent consent/execution; never fill with diagnostic or another run values."
+    },
+    {
+      "field": "owner_authorization.challenge.archive_bytes",
+      "template_value": 0,
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Original selected host/run/output observation, within existing reviewed scope, before dependent consent/execution; never fill with diagnostic or another run values."
+    },
+    {
+      "field": "owner_authorization.challenge.archive_sha256",
+      "template_value": "",
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Original selected host/run/output observation, within existing reviewed scope, before dependent consent/execution; never fill with diagnostic or another run values."
+    },
+    {
+      "field": "owner_authorization.challenge.artifact_id",
+      "template_value": 0,
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Original selected host/run/output observation, within existing reviewed scope, before dependent consent/execution; never fill with diagnostic or another run values."
+    },
+    {
+      "field": "owner_authorization.challenge.created_utc",
+      "template_value": "",
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Original selected host/run/output observation, within existing reviewed scope, before dependent consent/execution; never fill with diagnostic or another run values."
+    },
+    {
+      "field": "owner_authorization.challenge.json_sha256",
+      "template_value": "",
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Original selected host/run/output observation, within existing reviewed scope, before dependent consent/execution; never fill with diagnostic or another run values."
+    },
+    {
+      "field": "owner_authorization.controller_source.commit",
+      "template_value": "96c23eed0ecbaa5be48df5050149ab666ddecbfa",
+      "selected_plan_value": "96c23eed0ecbaa5be48df5050149ab666ddecbfa",
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "None for this static value; grants no execution."
+    },
+    {
+      "field": "owner_authorization.controller_source.tree",
+      "template_value": "d4ff8edfcc4db0d9368ad2b0ceb7c1bc93955755",
+      "selected_plan_value": "d4ff8edfcc4db0d9368ad2b0ceb7c1bc93955755",
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "None for this static value; grants no execution."
+    },
+    {
+      "field": "owner_authorization.delivery_approved",
+      "template_value": false,
+      "selected_plan_value": false,
+      "category": "owner_permission",
+      "status": "unresolved_scope_not_granted",
+      "next_evidence": "Independent parent/owner approval of this exact scope/source/run. Ordinary testing authority is not PFX, Root, machine trust or installation authority."
+    },
+    {
+      "field": "owner_authorization.delivery_code_sha256",
+      "template_value": "bd6a86c142126630ad1f2d16ce964da4b7774012bfe317adb07334b8f2b88d46",
+      "selected_plan_value": "bd6a86c142126630ad1f2d16ce964da4b7774012bfe317adb07334b8f2b88d46",
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "None for this static value; grants no execution."
+    },
+    {
+      "field": "owner_authorization.expires_utc",
+      "template_value": "",
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Original selected host/run/output observation, within existing reviewed scope, before dependent consent/execution; never fill with diagnostic or another run values."
+    },
+    {
+      "field": "owner_authorization.issuer_pin.commit",
+      "template_value": "",
+      "selected_plan_value": null,
+      "category": "source_identity_to_read",
+      "status": "unresolved",
+      "next_evidence": "Read actual reviewed immutable control publication commit/tree/ref/raw workflow hash; content hash is not Git commit SHA. No Signing404 retry."
+    },
+    {
+      "field": "owner_authorization.issuer_pin.job_name",
+      "template_value": "exact_run_approvals",
+      "selected_plan_value": "exact_run_approvals",
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "None for this static value; grants no execution."
+    },
+    {
+      "field": "owner_authorization.issuer_pin.ref",
+      "template_value": "",
+      "selected_plan_value": "refs/tags/costflow-qa-issuer-review-96c23eed-v1",
+      "category": "engineering_value",
+      "status": "proposed_not_installed",
+      "next_evidence": "Proposed source-only immutable label; NOT an existing/published ref or execution installation; collision/readback and actual review required.",
+      "note": "Proposed source-only immutable label; NOT an existing/published ref or execution installation; collision/readback and actual review required."
+    },
+    {
+      "field": "owner_authorization.issuer_pin.repository",
+      "template_value": "justintanghx/CostFlow-Signing",
+      "selected_plan_value": "justintanghx/CostFlow-Signing",
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "None for this static value; grants no execution."
+    },
+    {
+      "field": "owner_authorization.issuer_pin.workflow_path",
+      "template_value": ".github/workflows/cloud-qa-exact-run-approval-owner.disabled.yml",
+      "selected_plan_value": ".github/workflows/cloud-qa-exact-run-approval-owner.disabled.yml",
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "None for this static value; grants no execution."
+    },
+    {
+      "field": "owner_authorization.issuer_pin.workflow_sha256",
+      "template_value": "",
+      "selected_plan_value": null,
+      "category": "source_identity_to_read",
+      "status": "unresolved",
+      "next_evidence": "Read actual reviewed immutable control publication commit/tree/ref/raw workflow hash; content hash is not Git commit SHA. No Signing404 retry."
+    },
+    {
+      "field": "owner_authorization.production_allowed",
+      "template_value": false,
+      "selected_plan_value": false,
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "None for this static value; grants no execution."
+    },
+    {
+      "field": "owner_authorization.qa_context.account_sid",
+      "template_value": "",
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Original selected host/run/output observation, within existing reviewed scope, before dependent consent/execution; never fill with diagnostic or another run values."
+    },
+    {
+      "field": "owner_authorization.qa_context.actor",
+      "template_value": "",
+      "selected_plan_value": "justintanghx",
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "Verified lineage/static public descriptor; original run-dependent acceptance remains separate."
+    },
+    {
+      "field": "owner_authorization.qa_context.attempt",
+      "template_value": 1,
+      "selected_plan_value": 1,
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "None for this static value; grants no execution."
+    },
+    {
+      "field": "owner_authorization.qa_context.event",
+      "template_value": "workflow_dispatch",
+      "selected_plan_value": "workflow_dispatch",
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "None for this static value; grants no execution."
+    },
+    {
+      "field": "owner_authorization.qa_context.ref",
+      "template_value": "",
+      "selected_plan_value": "refs/tags/costflow-qa-review-96c23eed-v1",
+      "category": "engineering_value",
+      "status": "proposed_not_installed",
+      "next_evidence": "Proposed source-only immutable label; NOT an existing/published ref or execution installation; collision/readback and actual review required.",
+      "note": "Proposed source-only immutable label; NOT an existing/published ref or execution installation; collision/readback and actual review required."
+    },
+    {
+      "field": "owner_authorization.qa_context.repository",
+      "template_value": "justintanghx/CostFlow-Signing",
+      "selected_plan_value": "justintanghx/CostFlow-Signing",
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "None for this static value; grants no execution."
+    },
+    {
+      "field": "owner_authorization.qa_context.run_id",
+      "template_value": "",
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Original selected host/run/output observation, within existing reviewed scope, before dependent consent/execution; never fill with diagnostic or another run values."
+    },
+    {
+      "field": "owner_authorization.qa_context.triggering_actor",
+      "template_value": "",
+      "selected_plan_value": "justintanghx",
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "Verified lineage/static public descriptor; original run-dependent acceptance remains separate."
+    },
+    {
+      "field": "owner_authorization.qa_context.workflow_sha",
+      "template_value": "",
+      "selected_plan_value": null,
+      "category": "source_identity_to_read",
+      "status": "unresolved",
+      "next_evidence": "Read actual reviewed immutable control publication commit/tree/ref/raw workflow hash; content hash is not Git commit SHA. No Signing404 retry."
+    },
+    {
+      "field": "owner_authorization.qa_job_started_utc",
+      "template_value": "",
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Original selected host/run/output observation, within existing reviewed scope, before dependent consent/execution; never fill with diagnostic or another run values."
+    },
+    {
+      "field": "owner_authorization.qa_pin.commit",
+      "template_value": "",
+      "selected_plan_value": null,
+      "category": "source_identity_to_read",
+      "status": "unresolved",
+      "next_evidence": "Read actual reviewed immutable control publication commit/tree/ref/raw workflow hash; content hash is not Git commit SHA. No Signing404 retry."
+    },
+    {
+      "field": "owner_authorization.qa_pin.job_name",
+      "template_value": "completed_package_qa",
+      "selected_plan_value": "completed_package_qa",
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "None for this static value; grants no execution."
+    },
+    {
+      "field": "owner_authorization.qa_pin.ref",
+      "template_value": "",
+      "selected_plan_value": "refs/tags/costflow-qa-review-96c23eed-v1",
+      "category": "engineering_value",
+      "status": "proposed_not_installed",
+      "next_evidence": "Proposed source-only immutable label; NOT an existing/published ref or execution installation; collision/readback and actual review required.",
+      "note": "Proposed source-only immutable label; NOT an existing/published ref or execution installation; collision/readback and actual review required."
+    },
+    {
+      "field": "owner_authorization.qa_pin.repository",
+      "template_value": "justintanghx/CostFlow-Signing",
+      "selected_plan_value": "justintanghx/CostFlow-Signing",
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "None for this static value; grants no execution."
+    },
+    {
+      "field": "owner_authorization.qa_pin.workflow_path",
+      "template_value": ".github/workflows/cloud-signing-prepared.yml",
+      "selected_plan_value": ".github/workflows/cloud-signing-prepared.yml",
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "None for this static value; grants no execution."
+    },
+    {
+      "field": "owner_authorization.qa_pin.workflow_sha256",
+      "template_value": "",
+      "selected_plan_value": null,
+      "category": "source_identity_to_read",
+      "status": "unresolved",
+      "next_evidence": "Read actual reviewed immutable control publication commit/tree/ref/raw workflow hash; content hash is not Git commit SHA. No Signing404 retry."
+    },
+    {
+      "field": "owner_authorization.qualification_bridge_only",
+      "template_value": true,
+      "selected_plan_value": true,
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "None for this static value; grants no execution."
+    },
+    {
+      "field": "owner_authorization.schema",
+      "template_value": "costflow.qa_exact_run_delivery_authorization.v1",
+      "selected_plan_value": "costflow.qa_exact_run_delivery_authorization.v1",
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "None for this static value; grants no execution."
+    },
+    {
+      "field": "owner_authorization.signing_allowed",
+      "template_value": false,
+      "selected_plan_value": false,
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "None for this static value; grants no execution."
+    },
+    {
+      "field": "owner_authorization.unattended_allowed",
+      "template_value": false,
+      "selected_plan_value": false,
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "None for this static value; grants no execution."
+    },
+    {
+      "field": "qa_trust.schema",
+      "template_value": "costflow.qa_verification_trust_approval.v1",
+      "selected_plan_value": "costflow.qa_verification_trust_approval.v1",
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "None for this static value; grants no execution."
+    },
+    {
+      "field": "qa_trust.enabled",
+      "template_value": false,
+      "selected_plan_value": false,
+      "category": "owner_permission",
+      "status": "unresolved_scope_not_granted",
+      "next_evidence": "Independent parent/owner approval of this exact scope/source/run. Ordinary testing authority is not PFX, Root, machine trust or installation authority."
+    },
+    {
+      "field": "qa_trust.temporary_current_user_root_approved",
+      "template_value": false,
+      "selected_plan_value": false,
+      "category": "owner_permission",
+      "status": "unresolved_scope_not_granted",
+      "next_evidence": "Independent parent/owner approval of this exact scope/source/run. Ordinary testing authority is not PFX, Root, machine trust or installation authority."
+    },
+    {
+      "field": "qa_trust.windows_rehearsal_qualified",
+      "template_value": false,
+      "selected_plan_value": false,
+      "category": "engineering_value",
+      "status": "evidence_review_pending",
+      "next_evidence": "Map retained exact native cases/receipts to required source and scope; only genuinely missing cases need later bounded checks. No full suite automatically required."
+    },
+    {
+      "field": "qa_trust.signing_allowed",
+      "template_value": false,
+      "selected_plan_value": false,
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "None for this static value; grants no execution."
+    },
+    {
+      "field": "qa_trust.installer_execution_allowed",
+      "template_value": false,
+      "selected_plan_value": false,
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "None for this static value; grants no execution."
+    },
+    {
+      "field": "qa_trust.machine_trust_allowed",
+      "template_value": false,
+      "selected_plan_value": false,
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "None for this static value; grants no execution."
+    },
+    {
+      "field": "qa_trust.trusted_publisher_allowed",
+      "template_value": false,
+      "selected_plan_value": false,
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "None for this static value; grants no execution."
+    },
+    {
+      "field": "qa_trust.source",
+      "template_value": {},
+      "selected_plan_value": {
+        "commit": "e1753a97b95ced195fe2ccb958d3cdc44ae0fe9d",
+        "tree": "8ecb5d37db7643e8ae795536a4a84cde1944d805",
+        "release_version": "2.4.7-rc.1",
+        "python": "3.13.7",
+        "lock_manifest_sha256": "0cdf6ccf7022ca3345ab4d28c58c3aac7596ae4ec41f69bfc7c65c3523475f01"
+      },
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "Verified lineage/static public descriptor; original run-dependent acceptance remains separate."
+    },
+    {
+      "field": "qa_trust.implementation",
+      "template_value": {},
+      "selected_plan_value": {
+        "commit": "96c23eed0ecbaa5be48df5050149ab666ddecbfa",
+        "tree": "d4ff8edfcc4db0d9368ad2b0ceb7c1bc93955755",
+        "code": {
+          "installer/CostFlow-Full-Setup.iss": "4313c1a5680fe6c28a736734321c0efab175f3bf92131cc9f1cbae54cdef8d6d",
+          "scripts/CostFlowCurrentUserRoot.cs": "afcab80085ebffbaf316b05becb7179072ab761c59737a5af03d19fce050b0c9",
+          "scripts/Invoke-DerivedPackageOwner.ps1": "daddb1d0cf90dd1a9eefe269a930b5069fdf80d27fc464c91b28b80c6ad99a3a",
+          "scripts/Invoke-PreparedSigning.ps1": "6b5729d3c6fff42056b861978781180cb6cb3f7fd8b69ede8d16dfe9bd17d07a",
+          "scripts/Verify-CostFlowWrapperSignature.ps1": "f88633e753f3a1c431d5c321ec22a355866d1dc5ddf369065ce50e33e4bd1998",
+          "scripts/build_full_setup.py": "16b8fd7f2f8198b2bf34aa86ead43ef659fe8f4118257272918385739148fe35",
+          "scripts/cloud_derived_package_owner.py": "23f9072d2bd14846bc4624df6fed15b315f6920a4fde33b7d3352339d7c65e74",
+          "scripts/cloud_full_setup.py": "aff8e73076aa4e62259841cb74770d436378221f1e581b5e6878d018b86c606b",
+          "scripts/cloud_inno_compiler_lock.json": "c44e4bc9d2993bba84b68fede783b7f6e0a772df9a1811445b6af0f776e9776e",
+          "scripts/cloud_inno_extract_windows_lock.json": "5e5ce0cad603feade8b7a3d2eecd0a1fad0c39c24c6be99d66395932cd04f7b5",
+          "scripts/cloud_qa_verification_approval.disabled.json": "92995000b62ef6c2071e7649f9924443a95e0b522ef30cb6d1f5e8b5c06d5da1",
+          "scripts/cloud_qa_verification_trust.py": "c46c55f8f4ab56535fc2a606ff3afdff9dda86676e2c09bb1aa7f9280f7b8e21",
+          "scripts/cloud_release_assets.py": "a45bd3b4a5d7009b09613d26308ab3499a9535b437169df39f6d5f96f0b3b599",
+          "scripts/cloud_signed_package_intake.py": "393e66178f12bd464dcc836d815b09004113930c288528ff7dede45086d2030c",
+          "scripts/cloud_signing_trust.py": "2a6dee4692ef166b00ff98675ebf09aa7ffc2db41210b6d60de05856aaede343",
+          "scripts/cloud_velopack_fixture.py": "00ae39d8b02ec9fbccc7c0b3e82afbb2760370bf97f601e16a3365f97a1ebc28",
+          "scripts/cloud_velopack_tool_lock.json": "c312511cefc053d2499ba2eddfdc914532b6cda7077b985debe4f98901838dec",
+          "scripts/cloud_windows_acceptance.py": "581bab21a7e032b4c16e76a6d1f3cd119d30d466295ef070fb023637b0e4a35c",
+          "scripts/cloud_windows_signature.py": "933ba518a547404c1bc2bf2f59d06bf836475b2f9d0fe611c62116ea33e63786",
+          "scripts/cloud_wrapper_checkpoint.py": "26e1757a084749884868f9f09893d6e20777c32dc0d85a25c49e7da20f7129ed",
+          "scripts/cloud_wrapper_live_owner.py": "2752efd130278bb421224ca209cabb3dcbdca282f702d81f3ee05845626b3709",
+          "scripts/cloud_wrapper_signing.py": "b74c5bbd90f1e76b8033d3f77ae5d4b75ecb66cec18613dc470c611acc873131",
+          "scripts/read_inno_payload.py": "ca863d5df8c6dbae8b3dc6983ea9180a22bc80d8f06b5fde6e22bd6de75e0a2f",
+          "scripts/release_signing_preflight.py": "c6962fa13d16cf3a159925cec13a27232269e3815360423476797bc6d4f6afce",
+          "velopack_poc/InstallCert.ps1": "162af7974c774d68a3ba84f9e97ddd9a06bdbcadd5c643d075d6a942a5070ae9"
+        }
+      },
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "Verified lineage/static public descriptor; original run-dependent acceptance remains separate."
+    },
+    {
+      "field": "qa_trust.profile_sha256",
+      "template_value": "",
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Original selected host/run/output observation, within existing reviewed scope, before dependent consent/execution; never fill with diagnostic or another run values."
+    },
+    {
+      "field": "qa_trust.root",
+      "template_value": {},
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Original selected host/run/output observation, within existing reviewed scope, before dependent consent/execution; never fill with diagnostic or another run values."
+    },
+    {
+      "field": "qa_trust.qa_context",
+      "template_value": {},
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Original selected host/run/output observation, within existing reviewed scope, before dependent consent/execution; never fill with diagnostic or another run values."
+    },
+    {
+      "field": "qa_trust.public_root.path",
+      "template_value": "",
+      "selected_plan_value": "C:\\CostFlowPublicTools\\inno-6.4.0-666bbba8\\ca\\costflow_ca.cer",
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "Verified lineage/static public descriptor; original run-dependent acceptance remains separate."
+    },
+    {
+      "field": "qa_trust.public_root.bytes",
+      "template_value": 0,
+      "selected_plan_value": 1382,
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "Verified lineage/static public descriptor; original run-dependent acceptance remains separate."
+    },
+    {
+      "field": "qa_trust.public_root.sha256",
+      "template_value": "",
+      "selected_plan_value": "5d4e6ba6d3bb0ac2a39e270874f3ea6a9afa3239c05cb9d706583b0cbd44e5a9",
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "Verified lineage/static public descriptor; original run-dependent acceptance remains separate."
+    },
+    {
+      "field": "qa_trust.limits.seconds",
+      "template_value": 1200,
+      "selected_plan_value": 1200,
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "None for this static value; grants no execution."
+    },
+    {
+      "field": "qa_trust.limits.cleanup_reserve_seconds",
+      "template_value": 30,
+      "selected_plan_value": 30,
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "None for this static value; grants no execution."
+    },
+    {
+      "field": "qa_trust.limits.store",
+      "template_value": "CurrentUser/Root",
+      "selected_plan_value": "CurrentUser/Root",
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "None for this static value; grants no execution."
+    },
+    {
+      "field": "qa_trust.limits.max_ca_bytes",
+      "template_value": 16384,
+      "selected_plan_value": 16384,
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "None for this static value; grants no execution."
+    },
+    {
+      "field": "qa_trust.limits.max_verifier_processes",
+      "template_value": 32,
+      "selected_plan_value": 32,
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "None for this static value; grants no execution."
+    },
+    {
+      "field": "qa_trust.pending",
+      "template_value": [
+        "separate QA temporary CurrentUser Root approval for exact original package/source/profile, public CA, account SID and QA workflow/ref/run attempt1",
+        "independent clean implementation/code pins and explicit approval SHA256 at fixed external ordinary path",
+        "native absent/preexisting/replaced context, process closure and persisted baseline restoration qualification before any QA activation"
+      ],
+      "selected_plan_value": [
+        "separate QA temporary CurrentUser Root approval for exact original package/source/profile, public CA, account SID and QA workflow/ref/run attempt1",
+        "independent clean implementation/code pins and explicit approval SHA256 at fixed external ordinary path",
+        "native absent/preexisting/replaced context, process closure and persisted baseline restoration qualification before any QA activation"
+      ],
+      "category": "engineering_value",
+      "status": "evidence_review_pending",
+      "next_evidence": "Map retained exact native cases/receipts to required source and scope; only genuinely missing cases need later bounded checks. No full suite automatically required."
+    },
+    {
+      "field": "outer.schema",
+      "template_value": "costflow.outer_installation_approval.v1",
+      "selected_plan_value": "costflow.outer_installation_approval.v1",
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "None for this static value; grants no execution."
+    },
+    {
+      "field": "outer.enabled",
+      "template_value": false,
+      "selected_plan_value": false,
+      "category": "owner_permission",
+      "status": "unresolved_scope_not_granted",
+      "next_evidence": "Independent parent/owner approval of this exact scope/source/run. Ordinary testing authority is not PFX, Root, machine trust or installation authority."
+    },
+    {
+      "field": "outer.installer_execution_allowed",
+      "template_value": false,
+      "selected_plan_value": false,
+      "category": "owner_permission",
+      "status": "unresolved_scope_not_granted",
+      "next_evidence": "Independent parent/owner approval of this exact scope/source/run. Ordinary testing authority is not PFX, Root, machine trust or installation authority."
+    },
+    {
+      "field": "outer.machine_public_trust_mutation_allowed",
+      "template_value": false,
+      "selected_plan_value": false,
+      "category": "owner_permission",
+      "status": "unresolved_scope_not_granted",
+      "next_evidence": "Independent parent/owner approval of this exact scope/source/run. Ordinary testing authority is not PFX, Root, machine trust or installation authority."
+    },
+    {
+      "field": "outer.owner_elevation_approved",
+      "template_value": false,
+      "selected_plan_value": false,
+      "category": "owner_permission",
+      "status": "unresolved_scope_not_granted",
+      "next_evidence": "Independent parent/owner approval of this exact scope/source/run. Ordinary testing authority is not PFX, Root, machine trust or installation authority."
+    },
+    {
+      "field": "outer.owner_interaction_approved",
+      "template_value": false,
+      "selected_plan_value": false,
+      "category": "owner_permission",
+      "status": "unresolved_scope_not_granted",
+      "next_evidence": "Independent parent/owner approval of this exact scope/source/run. Ordinary testing authority is not PFX, Root, machine trust or installation authority."
+    },
+    {
+      "field": "outer.signing_allowed",
+      "template_value": false,
+      "selected_plan_value": false,
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "None for this static value; grants no execution."
+    },
+    {
+      "field": "outer.production_allowed",
+      "template_value": false,
+      "selected_plan_value": false,
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "None for this static value; grants no execution."
+    },
+    {
+      "field": "outer.source",
+      "template_value": {},
+      "selected_plan_value": {
+        "commit": "e1753a97b95ced195fe2ccb958d3cdc44ae0fe9d",
+        "tree": "8ecb5d37db7643e8ae795536a4a84cde1944d805",
+        "release_version": "2.4.7-rc.1",
+        "python": "3.13.7",
+        "lock_manifest_sha256": "0cdf6ccf7022ca3345ab4d28c58c3aac7596ae4ec41f69bfc7c65c3523475f01"
+      },
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "Verified lineage/static public descriptor; original run-dependent acceptance remains separate."
+    },
+    {
+      "field": "outer.controller_source",
+      "template_value": {},
+      "selected_plan_value": {
+        "commit": "96c23eed0ecbaa5be48df5050149ab666ddecbfa",
+        "tree": "d4ff8edfcc4db0d9368ad2b0ceb7c1bc93955755"
+      },
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "Verified lineage/static public descriptor; original run-dependent acceptance remains separate."
+    },
+    {
+      "field": "outer.code.scripts/cloud_windows_outer_acceptance.py",
+      "template_value": "cf24b8f870235dfa1ba90647a81057f1cf5cffe5069b5b06aa6a33d1339d4816",
+      "selected_plan_value": "cf24b8f870235dfa1ba90647a81057f1cf5cffe5069b5b06aa6a33d1339d4816",
+      "category": "engineering_value",
+      "status": "selected_from_fixed_controller",
+      "next_evidence": "Fixed96 source hash only; any implementation change requires a new honest commit/tree/pin inventory."
+    },
+    {
+      "field": "outer.code.scripts/cloud_windows_acceptance.py",
+      "template_value": "581bab21a7e032b4c16e76a6d1f3cd119d30d466295ef070fb023637b0e4a35c",
+      "selected_plan_value": "581bab21a7e032b4c16e76a6d1f3cd119d30d466295ef070fb023637b0e4a35c",
+      "category": "engineering_value",
+      "status": "selected_from_fixed_controller",
+      "next_evidence": "Fixed96 source hash only; any implementation change requires a new honest commit/tree/pin inventory."
+    },
+    {
+      "field": "outer.code.scripts/cloud_windows_historical_diagnostic.py",
+      "template_value": "4a7ba1499c2ec691e766b97795b57c240467d2138eed72a57ac0a007a93153cc",
+      "selected_plan_value": "4a7ba1499c2ec691e766b97795b57c240467d2138eed72a57ac0a007a93153cc",
+      "category": "engineering_value",
+      "status": "selected_from_fixed_controller",
+      "next_evidence": "Fixed96 source hash only; any implementation change requires a new honest commit/tree/pin inventory."
+    },
+    {
+      "field": "outer.code.scripts/cloud_windows_signature.py",
+      "template_value": "933ba518a547404c1bc2bf2f59d06bf836475b2f9d0fe611c62116ea33e63786",
+      "selected_plan_value": "933ba518a547404c1bc2bf2f59d06bf836475b2f9d0fe611c62116ea33e63786",
+      "category": "engineering_value",
+      "status": "selected_from_fixed_controller",
+      "next_evidence": "Fixed96 source hash only; any implementation change requires a new honest commit/tree/pin inventory."
+    },
+    {
+      "field": "outer.code.installer/CostFlow-Full-Setup.iss",
+      "template_value": "4313c1a5680fe6c28a736734321c0efab175f3bf92131cc9f1cbae54cdef8d6d",
+      "selected_plan_value": "4313c1a5680fe6c28a736734321c0efab175f3bf92131cc9f1cbae54cdef8d6d",
+      "category": "engineering_value",
+      "status": "selected_from_fixed_controller",
+      "next_evidence": "Fixed96 source hash only; any implementation change requires a new honest commit/tree/pin inventory."
+    },
+    {
+      "field": "outer.code.velopack_poc/InstallCert.ps1",
+      "template_value": "162af7974c774d68a3ba84f9e97ddd9a06bdbcadd5c643d075d6a942a5070ae9",
+      "selected_plan_value": "162af7974c774d68a3ba84f9e97ddd9a06bdbcadd5c643d075d6a942a5070ae9",
+      "category": "engineering_value",
+      "status": "selected_from_fixed_controller",
+      "next_evidence": "Fixed96 source hash only; any implementation change requires a new honest commit/tree/pin inventory."
+    },
+    {
+      "field": "outer.public_root_sha256",
+      "template_value": "5d4e6ba6d3bb0ac2a39e270874f3ea6a9afa3239c05cb9d706583b0cbd44e5a9",
+      "selected_plan_value": "5d4e6ba6d3bb0ac2a39e270874f3ea6a9afa3239c05cb9d706583b0cbd44e5a9",
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "None for this static value; grants no execution."
+    },
+    {
+      "field": "outer.limits.max_jobs",
+      "template_value": 1,
+      "selected_plan_value": 1,
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "None for this static value; grants no execution."
+    },
+    {
+      "field": "outer.limits.max_attempts",
+      "template_value": 1,
+      "selected_plan_value": 1,
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "None for this static value; grants no execution."
+    },
+    {
+      "field": "outer.limits.job_seconds",
+      "template_value": 1200,
+      "selected_plan_value": 1200,
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "None for this static value; grants no execution."
+    },
+    {
+      "field": "outer.limits.work_seconds",
+      "template_value": 1170,
+      "selected_plan_value": 1170,
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "None for this static value; grants no execution."
+    },
+    {
+      "field": "outer.limits.cleanup_until_seconds",
+      "template_value": 1195,
+      "selected_plan_value": 1195,
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "None for this static value; grants no execution."
+    },
+    {
+      "field": "outer.limits.report_bytes",
+      "template_value": 65536,
+      "selected_plan_value": 65536,
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "None for this static value; grants no execution."
+    },
+    {
+      "field": "outer.limits.retention_days",
+      "template_value": 1,
+      "selected_plan_value": 1,
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "None for this static value; grants no execution."
+    },
+    {
+      "field": "outer.limits.process_cleanup_until_seconds",
+      "template_value": 1190,
+      "selected_plan_value": 1190,
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "None for this static value; grants no execution."
+    },
+    {
+      "field": "outer.runtime_images.inno_runtime.bytes",
+      "template_value": 0,
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Original selected host/run/output observation, within existing reviewed scope, before dependent consent/execution; never fill with diagnostic or another run values."
+    },
+    {
+      "field": "outer.runtime_images.inno_runtime.sha256",
+      "template_value": "",
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Original selected host/run/output observation, within existing reviewed scope, before dependent consent/execution; never fill with diagnostic or another run values."
+    },
+    {
+      "field": "outer.runtime_images.powershell.bytes",
+      "template_value": 0,
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Original selected host/run/output observation, within existing reviewed scope, before dependent consent/execution; never fill with diagnostic or another run values."
+    },
+    {
+      "field": "outer.runtime_images.powershell.sha256",
+      "template_value": "",
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Original selected host/run/output observation, within existing reviewed scope, before dependent consent/execution; never fill with diagnostic or another run values."
+    },
+    {
+      "field": "outer.runtime_images.certutil.bytes",
+      "template_value": 0,
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Original selected host/run/output observation, within existing reviewed scope, before dependent consent/execution; never fill with diagnostic or another run values."
+    },
+    {
+      "field": "outer.runtime_images.certutil.sha256",
+      "template_value": "",
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Original selected host/run/output observation, within existing reviewed scope, before dependent consent/execution; never fill with diagnostic or another run values."
+    },
+    {
+      "field": "outer.runtime_images.cmd.bytes",
+      "template_value": 0,
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Original selected host/run/output observation, within existing reviewed scope, before dependent consent/execution; never fill with diagnostic or another run values."
+    },
+    {
+      "field": "outer.runtime_images.cmd.sha256",
+      "template_value": "",
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Original selected host/run/output observation, within existing reviewed scope, before dependent consent/execution; never fill with diagnostic or another run values."
+    },
+    {
+      "field": "outer.runtime_images.taskkill.bytes",
+      "template_value": 0,
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Original selected host/run/output observation, within existing reviewed scope, before dependent consent/execution; never fill with diagnostic or another run values."
+    },
+    {
+      "field": "outer.runtime_images.taskkill.sha256",
+      "template_value": "",
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Original selected host/run/output observation, within existing reviewed scope, before dependent consent/execution; never fill with diagnostic or another run values."
+    },
+    {
+      "field": "outer.runtime_images.icacls.bytes",
+      "template_value": 0,
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Original selected host/run/output observation, within existing reviewed scope, before dependent consent/execution; never fill with diagnostic or another run values."
+    },
+    {
+      "field": "outer.runtime_images.icacls.sha256",
+      "template_value": "",
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Original selected host/run/output observation, within existing reviewed scope, before dependent consent/execution; never fill with diagnostic or another run values."
+    },
+    {
+      "field": "outer.installer_temp_root",
+      "template_value": "",
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Original selected host/run/output observation, within existing reviewed scope, before dependent consent/execution; never fill with diagnostic or another run values."
+    },
+    {
+      "field": "QA_workflow.env.REVIEW_BASE_CONTROL_SHA",
+      "template_value": "4268ad541802060756a2989e4da46fb5d2c16357",
+      "selected_plan_value": "4268ad541802060756a2989e4da46fb5d2c16357",
+      "category": "engineering_value",
+      "status": "unchanged_static_value",
+      "next_evidence": "Static only; no grant."
+    },
+    {
+      "field": "QA_workflow.env.REVIEW_BASE_CONTROL_TREE",
+      "template_value": "fbf48495b96e2463ae8dbb5c0d1fc2836486ce5a",
+      "selected_plan_value": "fbf48495b96e2463ae8dbb5c0d1fc2836486ce5a",
+      "category": "engineering_value",
+      "status": "unchanged_static_value",
+      "next_evidence": "Static only; no grant."
+    },
+    {
+      "field": "QA_workflow.env.FROZEN_SOURCE_SHA",
+      "template_value": "96c23eed0ecbaa5be48df5050149ab666ddecbfa",
+      "selected_plan_value": "96c23eed0ecbaa5be48df5050149ab666ddecbfa",
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "Static only; no grant."
+    },
+    {
+      "field": "QA_workflow.env.FROZEN_SOURCE_TREE",
+      "template_value": "d4ff8edfcc4db0d9368ad2b0ceb7c1bc93955755",
+      "selected_plan_value": "d4ff8edfcc4db0d9368ad2b0ceb7c1bc93955755",
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "Static only; no grant."
+    },
+    {
+      "field": "QA_workflow.env.FROZEN_QA_WORKFLOW_SHA",
+      "template_value": "${{ inputs.qa_workflow_sha }}",
+      "selected_plan_value": null,
+      "category": "source_identity_to_read",
+      "status": "unresolved",
+      "next_evidence": "Immutable candidate Git publication after review; CLOSED bytes do not identify an enabled execution commit."
+    },
+    {
+      "field": "QA_workflow.env.FROZEN_QA_REF",
+      "template_value": "",
+      "selected_plan_value": "refs/tags/costflow-qa-review-96c23eed-v1",
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "Static only; no grant."
+    },
+    {
+      "field": "QA_workflow.env.OWNER_BATCH_SHA256",
+      "template_value": "${{ inputs.owner_batch_sha256 }}",
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Exact original output/body or source installation; SHA derivation routine, authority approval separate."
+    },
+    {
+      "field": "QA_workflow.env.CURRENT_INPUT_SHA256",
+      "template_value": "",
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Exact original output/body or source installation; SHA derivation routine, authority approval separate."
+    },
+    {
+      "field": "QA_workflow.env.EXPECTED_APPLICATION_COMMIT",
+      "template_value": "",
+      "selected_plan_value": "e1753a97b95ced195fe2ccb958d3cdc44ae0fe9d",
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "Static only; no grant."
+    },
+    {
+      "field": "QA_workflow.env.EXPECTED_APPLICATION_TREE",
+      "template_value": "",
+      "selected_plan_value": "8ecb5d37db7643e8ae795536a4a84cde1944d805",
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "Static only; no grant."
+    },
+    {
+      "field": "QA_workflow.env.EXPECTED_APPLICATION_VERSION",
+      "template_value": "",
+      "selected_plan_value": "2.4.7-rc.1",
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "Static only; no grant."
+    },
+    {
+      "field": "QA_workflow.env.DERIVED_PROFILE_SHA256",
+      "template_value": "",
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Exact original output/body or source installation; SHA derivation routine, authority approval separate."
+    },
+    {
+      "field": "QA_workflow.env.DERIVED_OWNER_RUN_ID",
+      "template_value": "",
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Exact original output/body or source installation; SHA derivation routine, authority approval separate."
+    },
+    {
+      "field": "QA_workflow.env.DERIVED_ARTIFACT_ID",
+      "template_value": "",
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Exact original output/body or source installation; SHA derivation routine, authority approval separate."
+    },
+    {
+      "field": "QA_workflow.env.DERIVED_ARTIFACT_SHA256",
+      "template_value": "",
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Exact original output/body or source installation; SHA derivation routine, authority approval separate."
+    },
+    {
+      "field": "QA_workflow.env.OUTER_APPROVAL_SHA256",
+      "template_value": "",
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Exact original output/body or source installation; SHA derivation routine, authority approval separate."
+    },
+    {
+      "field": "QA_workflow.env.COSTFLOW_QA_TRUST_APPROVAL_SHA256",
+      "template_value": "",
+      "selected_plan_value": null,
+      "category": "engineering_value",
+      "status": "unresolved",
+      "next_evidence": "Select fixed policy/paths or capture fresh admitted accounting metadata; not a new permission solely for computing this field."
+    },
+    {
+      "field": "QA_workflow.env.ISSUER_PIN_SHA256",
+      "template_value": "",
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Exact original output/body or source installation; SHA derivation routine, authority approval separate."
+    },
+    {
+      "field": "QA_workflow.env.REVIEW_CONTROLLER_COMMIT",
+      "template_value": "96c23eed0ecbaa5be48df5050149ab666ddecbfa",
+      "selected_plan_value": "96c23eed0ecbaa5be48df5050149ab666ddecbfa",
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "Static only; no grant."
+    },
+    {
+      "field": "QA_workflow.env.REVIEW_CONTROLLER_TREE",
+      "template_value": "d4ff8edfcc4db0d9368ad2b0ceb7c1bc93955755",
+      "selected_plan_value": "d4ff8edfcc4db0d9368ad2b0ceb7c1bc93955755",
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "Static only; no grant."
+    },
+    {
+      "field": "QA_workflow.env.DERIVED_OWNER_STAGE_SHA",
+      "template_value": "",
+      "selected_plan_value": null,
+      "category": "source_identity_to_read",
+      "status": "unresolved",
+      "next_evidence": "Immutable candidate Git publication after review; CLOSED bytes do not identify an enabled execution commit."
+    },
+    {
+      "field": "QA_workflow.env.DERIVED_OWNER_STAGE_TREE",
+      "template_value": "",
+      "selected_plan_value": null,
+      "category": "source_identity_to_read",
+      "status": "unresolved",
+      "next_evidence": "Immutable candidate Git publication after review; CLOSED bytes do not identify an enabled execution commit."
+    },
+    {
+      "field": "QA_workflow.env.DERIVED_OWNER_STAGE_REF",
+      "template_value": "",
+      "selected_plan_value": null,
+      "category": "source_identity_to_read",
+      "status": "unresolved",
+      "next_evidence": "Immutable candidate Git publication after review; CLOSED bytes do not identify an enabled execution commit."
+    },
+    {
+      "field": "QA_workflow.env.DERIVED_OWNER_WORKFLOW_SHA256",
+      "template_value": "",
+      "selected_plan_value": null,
+      "category": "source_identity_to_read",
+      "status": "unresolved",
+      "next_evidence": "Immutable candidate Git publication after review; CLOSED bytes do not identify an enabled execution commit."
+    },
+    {
+      "field": "QA_workflow.env.FROZEN_PUBLIC_TOOL_RUN_ID",
+      "template_value": "",
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Exact original output/body or source installation; SHA derivation routine, authority approval separate."
+    },
+    {
+      "field": "QA_workflow.env.FROZEN_PUBLIC_TOOL_ARTIFACT_NAME",
+      "template_value": "",
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Exact original output/body or source installation; SHA derivation routine, authority approval separate."
+    },
+    {
+      "field": "QA_workflow.env.FROZEN_PUBLIC_TOOL_BUNDLE_SHA256",
+      "template_value": "",
+      "selected_plan_value": "5c8e195119d0a98004d392ecd2e88bce22a71528b057ea2fba1f4354c24ed662",
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "Static only; no grant."
+    },
+    {
+      "field": "QA_workflow.env.FROZEN_PUBLIC_TOOL_BUNDLE_BYTES",
+      "template_value": "",
+      "selected_plan_value": "17983993",
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "Static only; no grant."
+    },
+    {
+      "field": "QA_workflow.env.FROZEN_PUBLIC_TOOL_ROOT",
+      "template_value": "",
+      "selected_plan_value": "C:\\CostFlowPublicTools\\inno-6.4.0-666bbba8",
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "Static only; no grant."
+    },
+    {
+      "field": "owner_workflow.env.FROZEN_RESOURCE_POLICY_JSON",
+      "template_value": "",
+      "selected_plan_value": null,
+      "category": "engineering_value",
+      "status": "unresolved",
+      "next_evidence": "Select fixed policy/paths or capture fresh admitted accounting metadata; not a new permission solely for computing this field."
+    },
+    {
+      "field": "owner_workflow.env.FROZEN_RESOURCE_POLICY_SHA256",
+      "template_value": "",
+      "selected_plan_value": null,
+      "category": "engineering_value",
+      "status": "unresolved",
+      "next_evidence": "Select fixed policy/paths or capture fresh admitted accounting metadata; not a new permission solely for computing this field."
+    },
+    {
+      "field": "owner_workflow.env.FROZEN_PUBLIC_TOOL_RUN_ID",
+      "template_value": "",
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Exact original output/body or source installation; SHA derivation routine, authority approval separate."
+    },
+    {
+      "field": "owner_workflow.env.FROZEN_PUBLIC_TOOL_ARTIFACT_NAME",
+      "template_value": "",
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Exact original output/body or source installation; SHA derivation routine, authority approval separate."
+    },
+    {
+      "field": "owner_workflow.env.FROZEN_PUBLIC_TOOL_BUNDLE_SHA256",
+      "template_value": "",
+      "selected_plan_value": "5c8e195119d0a98004d392ecd2e88bce22a71528b057ea2fba1f4354c24ed662",
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "Static only; no grant."
+    },
+    {
+      "field": "owner_workflow.env.FROZEN_PUBLIC_TOOL_BUNDLE_BYTES",
+      "template_value": "",
+      "selected_plan_value": "17983993",
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "Static only; no grant."
+    },
+    {
+      "field": "owner_workflow.env.FROZEN_PUBLIC_TOOL_ROOT",
+      "template_value": "",
+      "selected_plan_value": "C:\\CostFlowPublicTools\\inno-6.4.0-666bbba8",
+      "category": "engineering_value",
+      "status": "selected_from_verified_source",
+      "next_evidence": "Static only; no grant."
+    },
+    {
+      "field": "owner_workflow.env.OWNER_CUSTODY_WIRING_ENABLED",
+      "template_value": "false",
+      "selected_plan_value": "false",
+      "category": "engineering_value",
+      "status": "source_wiring_pending",
+      "next_evidence": "Minimal reviewed existing supervisor/custody wiring remains an engineering task; actual key handoff/signing grant remains separately required. Current flag false."
+    },
+    {
+      "field": "owner_workflow.env.SOURCE_READ_SECRET_NAME",
+      "template_value": "COSTFLOW_FIXED_SOURCE_READ_TOKEN",
+      "selected_plan_value": "COSTFLOW_FIXED_SOURCE_READ_TOKEN",
+      "category": "engineering_value",
+      "status": "unchanged_static_value",
+      "next_evidence": "Static only; no grant."
+    },
+    {
+      "field": "owner_workflow.env.APPROVED_WORKFLOW_SHA",
+      "template_value": "${{ inputs.approved_workflow_sha }}",
+      "selected_plan_value": null,
+      "category": "engineering_value",
+      "status": "unresolved",
+      "next_evidence": "Select fixed policy/paths or capture fresh admitted accounting metadata; not a new permission solely for computing this field."
+    },
+    {
+      "field": "owner_workflow.env.PROFILE_SHA256",
+      "template_value": "${{ inputs.profile_sha256 }}",
+      "selected_plan_value": null,
+      "category": "engineering_value",
+      "status": "unresolved",
+      "next_evidence": "Select fixed policy/paths or capture fresh admitted accounting metadata; not a new permission solely for computing this field."
+    },
+    {
+      "field": "owner_workflow.env.PYTHONDONTWRITEBYTECODE",
+      "template_value": "1",
+      "selected_plan_value": "1",
+      "category": "engineering_value",
+      "status": "unchanged_static_value",
+      "next_evidence": "Static only; no grant."
+    },
+    {
+      "field": "current_input.receipts.approval.json.bytes",
+      "template_value": null,
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Actual accepted same-source signed-root original;13-receipt index measured from exact bodies, not placeholder hashes."
+    },
+    {
+      "field": "current_input.receipts.approval.json.sha256",
+      "template_value": null,
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Actual accepted same-source signed-root original;13-receipt index measured from exact bodies, not placeholder hashes."
+    },
+    {
+      "field": "current_input.receipts.approval.json.schema",
+      "template_value": null,
+      "selected_plan_value": "costflow.internal_test_signing_approval.v1",
+      "category": "engineering_value",
+      "status": "selected_from_fixed_schema",
+      "next_evidence": "Actual accepted same-source signed-root original;13-receipt index measured from exact bodies, not placeholder hashes."
+    },
+    {
+      "field": "current_input.receipts.authority.json.bytes",
+      "template_value": null,
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Actual accepted same-source signed-root original;13-receipt index measured from exact bodies, not placeholder hashes."
+    },
+    {
+      "field": "current_input.receipts.authority.json.sha256",
+      "template_value": null,
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Actual accepted same-source signed-root original;13-receipt index measured from exact bodies, not placeholder hashes."
+    },
+    {
+      "field": "current_input.receipts.authority.json.schema",
+      "template_value": null,
+      "selected_plan_value": "costflow.fixed_signing_authority.v1",
+      "category": "engineering_value",
+      "status": "selected_from_fixed_schema",
+      "next_evidence": "Actual accepted same-source signed-root original;13-receipt index measured from exact bodies, not placeholder hashes."
+    },
+    {
+      "field": "current_input.receipts.context.json.bytes",
+      "template_value": null,
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Actual accepted same-source signed-root original;13-receipt index measured from exact bodies, not placeholder hashes."
+    },
+    {
+      "field": "current_input.receipts.context.json.sha256",
+      "template_value": null,
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Actual accepted same-source signed-root original;13-receipt index measured from exact bodies, not placeholder hashes."
+    },
+    {
+      "field": "current_input.receipts.context.json.schema",
+      "template_value": null,
+      "selected_plan_value": null,
+      "category": "engineering_value",
+      "status": "selected_from_fixed_schema",
+      "next_evidence": "Actual accepted same-source signed-root original;13-receipt index measured from exact bodies, not placeholder hashes."
+    },
+    {
+      "field": "current_input.receipts.normalized-input.json.bytes",
+      "template_value": null,
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Actual accepted same-source signed-root original;13-receipt index measured from exact bodies, not placeholder hashes."
+    },
+    {
+      "field": "current_input.receipts.normalized-input.json.sha256",
+      "template_value": null,
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Actual accepted same-source signed-root original;13-receipt index measured from exact bodies, not placeholder hashes."
+    },
+    {
+      "field": "current_input.receipts.normalized-input.json.schema",
+      "template_value": null,
+      "selected_plan_value": "costflow.fixed_signing_inventory.v1",
+      "category": "engineering_value",
+      "status": "selected_from_fixed_schema",
+      "next_evidence": "Actual accepted same-source signed-root original;13-receipt index measured from exact bodies, not placeholder hashes."
+    },
+    {
+      "field": "current_input.receipts.private-diagnostic.json.bytes",
+      "template_value": null,
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Actual accepted same-source signed-root original;13-receipt index measured from exact bodies, not placeholder hashes."
+    },
+    {
+      "field": "current_input.receipts.private-diagnostic.json.sha256",
+      "template_value": null,
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Actual accepted same-source signed-root original;13-receipt index measured from exact bodies, not placeholder hashes."
+    },
+    {
+      "field": "current_input.receipts.private-diagnostic.json.schema",
+      "template_value": null,
+      "selected_plan_value": "costflow.signing_private_diagnostic.v1",
+      "category": "engineering_value",
+      "status": "selected_from_fixed_schema",
+      "next_evidence": "Actual accepted same-source signed-root original;13-receipt index measured from exact bodies, not placeholder hashes."
+    },
+    {
+      "field": "current_input.receipts.readback.json.bytes",
+      "template_value": null,
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Actual accepted same-source signed-root original;13-receipt index measured from exact bodies, not placeholder hashes."
+    },
+    {
+      "field": "current_input.receipts.readback.json.sha256",
+      "template_value": null,
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Actual accepted same-source signed-root original;13-receipt index measured from exact bodies, not placeholder hashes."
+    },
+    {
+      "field": "current_input.receipts.readback.json.schema",
+      "template_value": null,
+      "selected_plan_value": "costflow.internal_test_signing_readback.v1",
+      "category": "engineering_value",
+      "status": "selected_from_fixed_schema",
+      "next_evidence": "Actual accepted same-source signed-root original;13-receipt index measured from exact bodies, not placeholder hashes."
+    },
+    {
+      "field": "current_input.receipts.request-policy.json.bytes",
+      "template_value": null,
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Actual accepted same-source signed-root original;13-receipt index measured from exact bodies, not placeholder hashes."
+    },
+    {
+      "field": "current_input.receipts.request-policy.json.sha256",
+      "template_value": null,
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Actual accepted same-source signed-root original;13-receipt index measured from exact bodies, not placeholder hashes."
+    },
+    {
+      "field": "current_input.receipts.request-policy.json.schema",
+      "template_value": null,
+      "selected_plan_value": "costflow.cloud_signing_policy.v1",
+      "category": "engineering_value",
+      "status": "selected_from_fixed_schema",
+      "next_evidence": "Actual accepted same-source signed-root original;13-receipt index measured from exact bodies, not placeholder hashes."
+    },
+    {
+      "field": "current_input.receipts.request.json.bytes",
+      "template_value": null,
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Actual accepted same-source signed-root original;13-receipt index measured from exact bodies, not placeholder hashes."
+    },
+    {
+      "field": "current_input.receipts.request.json.sha256",
+      "template_value": null,
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Actual accepted same-source signed-root original;13-receipt index measured from exact bodies, not placeholder hashes."
+    },
+    {
+      "field": "current_input.receipts.request.json.schema",
+      "template_value": null,
+      "selected_plan_value": null,
+      "category": "engineering_value",
+      "status": "selected_from_fixed_schema",
+      "next_evidence": "Actual accepted same-source signed-root original;13-receipt index measured from exact bodies, not placeholder hashes."
+    },
+    {
+      "field": "current_input.receipts.result.json.bytes",
+      "template_value": null,
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Actual accepted same-source signed-root original;13-receipt index measured from exact bodies, not placeholder hashes."
+    },
+    {
+      "field": "current_input.receipts.result.json.sha256",
+      "template_value": null,
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Actual accepted same-source signed-root original;13-receipt index measured from exact bodies, not placeholder hashes."
+    },
+    {
+      "field": "current_input.receipts.result.json.schema",
+      "template_value": null,
+      "selected_plan_value": "costflow.internal_test_signing_result.v1",
+      "category": "engineering_value",
+      "status": "selected_from_fixed_schema",
+      "next_evidence": "Actual accepted same-source signed-root original;13-receipt index measured from exact bodies, not placeholder hashes."
+    },
+    {
+      "field": "current_input.receipts.root-result.json.bytes",
+      "template_value": null,
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Actual accepted same-source signed-root original;13-receipt index measured from exact bodies, not placeholder hashes."
+    },
+    {
+      "field": "current_input.receipts.root-result.json.sha256",
+      "template_value": null,
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Actual accepted same-source signed-root original;13-receipt index measured from exact bodies, not placeholder hashes."
+    },
+    {
+      "field": "current_input.receipts.root-result.json.schema",
+      "template_value": null,
+      "selected_plan_value": "costflow.current_user_root_result.v1",
+      "category": "engineering_value",
+      "status": "selected_from_fixed_schema",
+      "next_evidence": "Actual accepted same-source signed-root original;13-receipt index measured from exact bodies, not placeholder hashes."
+    },
+    {
+      "field": "current_input.receipts.supervisor.json.bytes",
+      "template_value": null,
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Actual accepted same-source signed-root original;13-receipt index measured from exact bodies, not placeholder hashes."
+    },
+    {
+      "field": "current_input.receipts.supervisor.json.sha256",
+      "template_value": null,
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Actual accepted same-source signed-root original;13-receipt index measured from exact bodies, not placeholder hashes."
+    },
+    {
+      "field": "current_input.receipts.supervisor.json.schema",
+      "template_value": null,
+      "selected_plan_value": "costflow.public_root_supervisor_result.v1",
+      "category": "engineering_value",
+      "status": "selected_from_fixed_schema",
+      "next_evidence": "Actual accepted same-source signed-root original;13-receipt index measured from exact bodies, not placeholder hashes."
+    },
+    {
+      "field": "current_input.receipts.synthetic-profile.json.bytes",
+      "template_value": null,
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Actual accepted same-source signed-root original;13-receipt index measured from exact bodies, not placeholder hashes."
+    },
+    {
+      "field": "current_input.receipts.synthetic-profile.json.sha256",
+      "template_value": null,
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Actual accepted same-source signed-root original;13-receipt index measured from exact bodies, not placeholder hashes."
+    },
+    {
+      "field": "current_input.receipts.synthetic-profile.json.schema",
+      "template_value": null,
+      "selected_plan_value": "costflow.synthetic_private_profile.v1",
+      "category": "engineering_value",
+      "status": "selected_from_fixed_schema",
+      "next_evidence": "Actual accepted same-source signed-root original;13-receipt index measured from exact bodies, not placeholder hashes."
+    },
+    {
+      "field": "current_input.receipts.unsigned-manifest.json.bytes",
+      "template_value": null,
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Actual accepted same-source signed-root original;13-receipt index measured from exact bodies, not placeholder hashes."
+    },
+    {
+      "field": "current_input.receipts.unsigned-manifest.json.sha256",
+      "template_value": null,
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Actual accepted same-source signed-root original;13-receipt index measured from exact bodies, not placeholder hashes."
+    },
+    {
+      "field": "current_input.receipts.unsigned-manifest.json.schema",
+      "template_value": null,
+      "selected_plan_value": "costflow.internal_test_signing_input.v1",
+      "category": "engineering_value",
+      "status": "selected_from_fixed_schema",
+      "next_evidence": "Actual accepted same-source signed-root original;13-receipt index measured from exact bodies, not placeholder hashes."
+    },
+    {
+      "field": "current_input.binding",
+      "template_value": null,
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Capture exact runtime/original approved body or fresh read-only accounting observation, then compute canonical bytes/hash. No key/trust/install authority is created by encoding or hashing."
+    },
+    {
+      "field": "current_input.sha256",
+      "template_value": null,
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Capture exact runtime/original approved body or fresh read-only accounting observation, then compute canonical bytes/hash. No key/trust/install authority is created by encoding or hashing."
+    },
+    {
+      "field": "DERIVED_PROFILE_BASE64",
+      "template_value": null,
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Capture exact runtime/original approved body or fresh read-only accounting observation, then compute canonical bytes/hash. No key/trust/install authority is created by encoding or hashing."
+    },
+    {
+      "field": "CURRENT_INPUT_BASE64",
+      "template_value": null,
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Capture exact runtime/original approved body or fresh read-only accounting observation, then compute canonical bytes/hash. No key/trust/install authority is created by encoding or hashing."
+    },
+    {
+      "field": "OWNER_PROFILE_B64",
+      "template_value": null,
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Capture exact runtime/original approved body or fresh read-only accounting observation, then compute canonical bytes/hash. No key/trust/install authority is created by encoding or hashing."
+    },
+    {
+      "field": "OWNER_PROFILE_SHA256",
+      "template_value": null,
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Capture exact runtime/original approved body or fresh read-only accounting observation, then compute canonical bytes/hash. No key/trust/install authority is created by encoding or hashing."
+    },
+    {
+      "field": "ISSUER_PIN_JSON",
+      "template_value": null,
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Capture exact runtime/original approved body or fresh read-only accounting observation, then compute canonical bytes/hash. No key/trust/install authority is created by encoding or hashing."
+    },
+    {
+      "field": "ISSUER_PIN_SHA256",
+      "template_value": null,
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Capture exact runtime/original approved body or fresh read-only accounting observation, then compute canonical bytes/hash. No key/trust/install authority is created by encoding or hashing."
+    },
+    {
+      "field": "OWNER_AUTHORIZATION_JSON",
+      "template_value": null,
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Capture exact runtime/original approved body or fresh read-only accounting observation, then compute canonical bytes/hash. No key/trust/install authority is created by encoding or hashing."
+    },
+    {
+      "field": "OWNER_AUTHORIZATION_SHA256",
+      "template_value": null,
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Capture exact runtime/original approved body or fresh read-only accounting observation, then compute canonical bytes/hash. No key/trust/install authority is created by encoding or hashing."
+    },
+    {
+      "field": "QA_APPROVAL_JSON",
+      "template_value": null,
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Capture exact runtime/original approved body or fresh read-only accounting observation, then compute canonical bytes/hash. No key/trust/install authority is created by encoding or hashing."
+    },
+    {
+      "field": "OUTER_APPROVAL_JSON",
+      "template_value": null,
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Capture exact runtime/original approved body or fresh read-only accounting observation, then compute canonical bytes/hash. No key/trust/install authority is created by encoding or hashing."
+    },
+    {
+      "field": "QA_run.account_sid",
+      "template_value": null,
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Capture exact runtime/original approved body or fresh read-only accounting observation, then compute canonical bytes/hash. No key/trust/install authority is created by encoding or hashing."
+    },
+    {
+      "field": "QA_run.BATCH_STARTED_UTC",
+      "template_value": null,
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Capture exact runtime/original approved body or fresh read-only accounting observation, then compute canonical bytes/hash. No key/trust/install authority is created by encoding or hashing."
+    },
+    {
+      "field": "QA_run.COSTFLOW_QA_CHALLENGE_STARTED_UTC",
+      "template_value": null,
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Capture exact runtime/original approved body or fresh read-only accounting observation, then compute canonical bytes/hash. No key/trust/install authority is created by encoding or hashing."
+    },
+    {
+      "field": "QA_challenge.artifact_id",
+      "template_value": null,
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Capture exact runtime/original approved body or fresh read-only accounting observation, then compute canonical bytes/hash. No key/trust/install authority is created by encoding or hashing."
+    },
+    {
+      "field": "issuer_run.id",
+      "template_value": null,
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Capture exact runtime/original approved body or fresh read-only accounting observation, then compute canonical bytes/hash. No key/trust/install authority is created by encoding or hashing."
+    },
+    {
+      "field": "issuer_run.started_at",
+      "template_value": null,
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Capture exact runtime/original approved body or fresh read-only accounting observation, then compute canonical bytes/hash. No key/trust/install authority is created by encoding or hashing."
+    },
+    {
+      "field": "completed_package.artifact_id",
+      "template_value": null,
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Capture exact runtime/original approved body or fresh read-only accounting observation, then compute canonical bytes/hash. No key/trust/install authority is created by encoding or hashing."
+    },
+    {
+      "field": "completed_package.archive_bytes",
+      "template_value": null,
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Capture exact runtime/original approved body or fresh read-only accounting observation, then compute canonical bytes/hash. No key/trust/install authority is created by encoding or hashing."
+    },
+    {
+      "field": "completed_package.sha256",
+      "template_value": null,
+      "selected_plan_value": null,
+      "category": "future_run_output",
+      "status": "unresolved",
+      "next_evidence": "Capture exact runtime/original approved body or fresh read-only accounting observation, then compute canonical bytes/hash. No key/trust/install authority is created by encoding or hashing."
+    },
+    {
+      "field": "resource_admission.original_observation",
+      "template_value": null,
+      "selected_plan_value": null,
+      "category": "engineering_value",
+      "status": "unresolved",
+      "next_evidence": "Capture exact runtime/original approved body or fresh read-only accounting observation, then compute canonical bytes/hash. No key/trust/install authority is created by encoding or hashing."
+    },
+    {
+      "field": "resource_admission.reservation_ledger",
+      "template_value": null,
+      "selected_plan_value": null,
+      "category": "engineering_value",
+      "status": "unresolved",
+      "next_evidence": "Capture exact runtime/original approved body or fresh read-only accounting observation, then compute canonical bytes/hash. No key/trust/install authority is created by encoding or hashing."
+    },
+    {
+      "field": "issuer_workflow.env.COSTFLOW_ADMISSION_POLICY_JSON",
+      "template_value": "",
+      "selected_plan_value": null,
+      "category": "engineering_value",
+      "status": "engineering_derivation_pending",
+      "next_evidence": "Reviewed bounded resource policy and fresh observations, before any issuer run; no new budget or credential permission."
+    }
+  ],
+  "field_summary": {
+    "engineering_value": 184,
+    "owner_permission": 13,
+    "source_identity_to_read": 20,
+    "future_run_output": 98
+  },
+  "known_execution_prerequisites": "Existing exacte175 CI0/canonical producer absent finding reused; no historical query repeated. Timing/current source guards require independent resolution before execution.",
+  "timing_review": "qa-challenge-timing-review.json",
+  "new_CI": 0,
+  "new_build": 0,
+  "new_dispatch": 0,
+  "new_budget": 0,
+  "credential_action": false,
+  "plan_data_fingerprint_sha256": "90b6783ccdfb140ac955a4abb99fc06998e1650fe4bf7affc34b89c741066fc8",
+  "fingerprint_is_owner_consent_or_batch_claim": false
+}

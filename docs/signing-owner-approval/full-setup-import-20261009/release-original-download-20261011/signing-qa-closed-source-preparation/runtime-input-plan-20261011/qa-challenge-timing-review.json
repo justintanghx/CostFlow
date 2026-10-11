@@ -1,0 +1,75 @@
+{
+  "schema": "costflow.qa_challenge_timing_source_review.v1",
+  "mode": "SOURCE_REVIEW_ONLY",
+  "execution_authorized": false,
+  "fixed_controller_commit": "96c23eed0ecbaa5be48df5050149ab666ddecbfa",
+  "actual_sources": {
+    "QA_workflow": "a4c0d98de148048b8c93f71b8eb38f19ff8ec749 / cloud-signing-prepared.yml",
+    "bridge_original_sha256": "df9b790588ea32c33bf2695471e143d1cbc3a7143ff1df0618eb43f4068c6c8a",
+    "issuer_workflow_original_sha256": "f93f3d9bd84318134514e3d055df1f1cb1978d180a98626720f147495d741fbf"
+  },
+  "observed_order": [
+    {
+      "phase": "QA runner queue/start",
+      "challenge_clock_started": false
+    },
+    {
+      "phase": "QA step1 stores BATCH_STARTED_UTC; checkout/Python/native tool/public material/input preparation steps2-10",
+      "challenge_clock_started": false
+    },
+    {
+      "phase": "QA step11 stores COSTFLOW_QA_CHALLENGE_STARTED_UTC once before challenge creation/upload",
+      "challenge_clock_started": true
+    },
+    {
+      "phase": "QA steps12-13 create original run/SID/source/batch challenge and upload it",
+      "challenge_clock_started": true
+    },
+    {
+      "phase": "External independent owner constructs exact authorization referencing actual artifact ID/size/hash/created_at; issuer workflow dispatch input bodies/hash immutable at dispatch",
+      "challenge_clock_started": true
+    },
+    {
+      "phase": "Independent issuer queue, checkout/Python setup, owner/body validation, live run/artifact checks, packet upload and terminal completion",
+      "challenge_clock_started": true
+    },
+    {
+      "phase": "QA receiver authenticates issuer terminal run and original packet; input supplier verify also retains original clock",
+      "challenge_clock_started": true
+    }
+  ],
+  "exact_current_deadlines": {
+    "receiver_local": "min(challenge_started+60, local_batch_started+1170, official_QA_job_started+1170, official_challenge_artifact_created+60)",
+    "owner_authorization_expiry": "expiry<=min(original_challenge_created+60, official_QA_job_started+1170), approved<=now<expiry",
+    "input_supplier_verify": "min(original_challenge_started+60, original_batch_started+1170); no fresh receiver clock",
+    "issuer_workflow_job_timeout_minutes": 1,
+    "issuer_queue_part_of_this_challenge": true,
+    "QA_queue_or_setup_part_of_challenge": false
+  },
+  "finding": "The60-second challenge does not precede QA runner queue/setup. It DOES precede independent issuer queue/setup because required dispatch bodies depend on the already uploaded challenge. Unbounded hosted queue/setup latency can consume the window before issuer can act. This is an availability/circular-readiness prerequisite; current guards fail closed, not a silent authority bypass.",
+  "no_safe_one_line_clock_reset": "Moving clock after receiver start or response, renewing/reuploading challenge, removing60s bound, substituting SID/run, or relaxing official artifact/run checks would change the security contract or extend authority. Simply moving step11 after upload fails challenge_started<=official_artifact_created guard and does not remove issuer queue.",
+  "smallest_safe_correction_design": {
+    "scope": "Use the same existing QA and independent issuer workflows/materializer and packet consumers; a staged readiness/input handoff, not another approval framework or extra signer/job.",
+    "sequence": [
+      "QA finishes its existing setup and original non-authority inputs; original1170-second total clock continues.",
+      "Existing independent issuer run performs its original queue/checkout/Python/source preflight and emits a small source/run/attempt/ref-bound ready observation without any approval bodies, key/trust operations or consent.",
+      "QA authenticates that SAME issuer readiness/run through existing bounded read-only metadata/packet machinery before reaching existing step11.",
+      "Create the original QA challenge ONCE after both sides are ready. Preserve exact QA run/attempt/workflow/ref/SID/batch/source and original artifact IDs/hash/size.",
+      "Only now the independent owner selects and supplies exact consent and QA/outer bodies through an explicit deferred materialization handoff; ready is not consent.",
+      "Same issuer validates those exact bodies and emits original packet; receiver and input verify retain original60-second challenge and1170-second job bounds, no clock renewal or resume."
+    ],
+    "engineering_delta_required": [
+      "Issuer currently binds body JSON/hash in immutable workflow_dispatch inputs and run-name ends with that hash. Cannot predispatch it with future bodies or fill approvals early. Separate preflight/readiness identity from post-challenge exact owner material selection in existing bridge/source workflow.",
+      "Define authenticated deferred delivery locator/body selection and one-use readiness binding in the existing materializer. Current source does NOT implement this channel; merely adding a ready label or pretending inputs mutable is insufficient. Review original owner selection/actor and body digests; no owner grant inferred.",
+      "Add one read-only QA readiness barrier before step11; keep issuer jobfalse, first exit1, owner/QA authority flagsfalse throughout preparation.",
+      "Any updated bridge/input supplier/workflow/authorization schema requires NEW content hashes and honest new Signing commit/tree/ref. No changed implementation shares old96 or bd6a hash. If only external bridge/workflows change, controller96 can stay the immutable controller; controller code/lock edits require new identity.",
+      "Keep issuer total bound explicit within remaining QA clock and freshly reviewed resources; current1-minute source bound is not proof a revised waiting job fits. No new reserve/budget is made."
+    ],
+    "not_implemented_here": true,
+    "reason": "This task produces a non-executable engineering plan and source-only defect diagnosis. Current input interface cannot support a safe ready-first ordering without real deferred material delivery; no speculative transport or authority bypass is installed."
+  },
+  "next_concrete_engineering_task": "Prepare reviewed staged input interface in existing independent materializer/issuer plus QA ready barrier, all gatesfalse. Then recompute all affected source/template/pin hashes. This is an engineering prerequisite, not waiting for an unexplained filled profile or requesting general new signing permission.",
+  "new_runs": 0,
+  "budget_changed": false,
+  "existing_binding_weakened": false
+}
