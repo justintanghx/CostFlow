@@ -1,0 +1,50 @@
+{
+  "schema": "costflow.owned_launcher_order_offline_validation.v1",
+  "base_commit": "f68a37e83874d722ff1d95ca38243238cb854237",
+  "baseline_red": {
+    "tests": 1,
+    "failed": 1,
+    "exit_code": 1,
+    "failure": "WRAPPER_PROCESS_IDENTITY",
+    "reproduction": "launcher double exits synchronously when released; no timing, sleep, retry or native process"
+  },
+  "targeted_green": {
+    "tests": 9,
+    "passed": 9,
+    "deselected": 86,
+    "failed": 0,
+    "skipped": 0,
+    "exit_code": 0
+  },
+  "coverage": [
+    "birth recorded while Windows launcher is stdin-blocked and assigned to Job",
+    "assignment/identity/write failure closes Job, reaps launcher and closes pipe",
+    "psutil missing rejects before Job/Popen",
+    "native dependency preflight rejects before tools, inputs or output",
+    "timeout keeps attempted/unknown with no exit result",
+    "post-compile tool drift retains observed exit code without claiming no execution",
+    "data-version rejection retains extractor attempted/unknown and completed call"
+  ],
+  "ruff": {
+    "files": 5,
+    "passed": true
+  },
+  "ast": {
+    "files": 5,
+    "passed": true
+  },
+  "carrier_exact_apply": {
+    "base": "c3df188690b6be48f5aa9ec895165fb3bfb43322",
+    "source_tree": "8f3c59cde6ddfc5f0dbe8386b96601c3bcf87209",
+    "passed": true,
+    "original_step_source": "5c32b22311bf6b797cecec229a6677e124415990",
+    "literal_false_preserved": true
+  },
+  "old_tests_repeated": false,
+  "psutil_installed_in_this_executor": false,
+  "native_processes_started": 0,
+  "actions_started": 0,
+  "signing_or_installer_or_trust_changes": false,
+  "actual_Windows_native_acceptance": false,
+  "actual_original_product_consumed_here": false
+}

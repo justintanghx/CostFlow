@@ -1,0 +1,1075 @@
+diff --git a/docs/signing-owner-approval/full-setup-import-20261009/owned-launcher-order-20261011/README.md b/docs/signing-owner-approval/full-setup-import-20261009/owned-launcher-order-20261011/README.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..1fc7f27d13935224d3bd814df7ab8fa751822b29
+--- /dev/null
++++ b/docs/signing-owner-approval/full-setup-import-20261009/owned-launcher-order-20261011/README.md
+@@ -0,0 +1,38 @@
++# psutil预检、launcher身份顺序与执行回执修正（关闭）
++
++f68a37e8的普通retention workflow已包含psutil固定wheel安装；c3df1886的关闭公开
++material carrier删除了它。公开无进程诊断当时不需要OwnedCommand，但未来compiler/extractor
++consumer需要，不能用14项mock测试推断真实依赖已存在。已有源码未发现这轮修复。
++
++`carrier.disabled.patch`只针对c3df1886/tree42a265cb恢复5c32b223的原已审步骤，逐字一致：
++同一psutil 7.2.2 Windows x64 abi3 wheel及原requirements；--no-index/--no-deps/
++--require-hashes/--only-binary等选项不变，导入与版本预检在后续检查之前。
++wheel SHA为`eb7e81434c8d223ec4a219b5fc1c47d0417b12be7ea866e24fb5ad6e84b3d988`，
++已存在cloud-dev.lock。没有安装本机包或新增依赖源。carrier保持literal false；
++实际c3分支、工作流和controller71历史pin未修改。该patch不接线或授权native构造。
++
++现有OwnedCommand先assign，再release，最后通过PID读取birth，快退出可导致PROCESS_IDENTITY
++误拒。现在的顺序是：依赖import预检 → 创建仍等待stdin的launcher → Job assign →
++取得并验证birth → 写入请求并关闭stdin释放launcher。没有sleep、重试、按名字寻找进程、
++重新取得PID或放弃归属检查。Job配置/终止/empty/handle关闭和callback身份约束不变。
++assign/identity/release失败仍关Job、reap launcher，并关闭未释放pipe；Linux直接进程组路径不改。
++关闭unsigned adapter也在读取input、工具或创建output前调用该依赖预检。
++
++此外旧回执在整段command/reader成功后才置compiler_executed/extractor_executed，
++会将超时或data-version拒绝错误写成未执行。现在：
++- 工具调用尚未尝试时为false。
++- adapter发起调用后，目标是否启动没有独立证据则为null（unknown），不由检查结果反推。
++- processes分别保留attempted、completed、target_started及exit_code。
++  completed基于OwnedCommand实际返回的launcher退出码，由共享command先记录，再做其他检查。
++- 超时、后置工具漂移和data-version拒绝保留这些事实；资格、签名、信任/执行授权仍false。
++  launcher结果不是独立的target-start证明，不能把unknown转成已观察到native启动。
++
++新确定性快退出回归在原f68a37e8上RED（WRAPPER_PROCESS_IDENTITY），修复后9项新测试GREEN。
++仅使用Popen/Job及owned-command显式替身；原byte/nested数据reader在相关回执测试仍运行。
++涵盖missing psutil、pre-release各失败、adapter早期预检，以及超时/漂移/data-version失败回执。
++没有重跑14项adapter/9项data/前一wrapper接受测试。Ruff与5文件AST通过；无native binary、
++Actions、真实build/signing或权限变更。原失败JUnit与最终JUnit保留。
++
++未来启用native前仍需将carrier/controller明确绑定到本轮受审修复后的immutable源，并另行授权；
++本补丁不更新历史71 pin或声称已执行。原件在dot可用，本消费者交付问题独立保留。
++真实Windows归属/快退出/cleanup及产品验收仍pending；不能用这份离线证据代替。
+diff --git a/docs/signing-owner-approval/full-setup-import-20261009/owned-launcher-order-20261011/baseline-red.junit.xml b/docs/signing-owner-approval/full-setup-import-20261009/owned-launcher-order-20261011/baseline-red.junit.xml
+new file mode 100644
+index 0000000000000000000000000000000000000000..b42578cf74747929680dbfb8daf5efa51763148e
+--- /dev/null
++++ b/docs/signing-owner-approval/full-setup-import-20261009/owned-launcher-order-20261011/baseline-red.junit.xml
+@@ -0,0 +1,58 @@
++<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="0.470" timestamp="2026-10-11T10:00:38.360110+00:00" hostname="99c3226b73ca"><testcase classname="tests.test_cloud_wrapper_checkpoint" name="test_windows_fast_exit_launcher_identity_is_frozen_before_release" time="0.009"><failure message="scripts.release_signing_preflight.PreparationError: Wrapper checkpoint rejected: PROCESS_IDENTITY">monkeypatch = &lt;_pytest.monkeypatch.MonkeyPatch object at 0x7fda05c7be10&gt;
++
++    def test_windows_fast_exit_launcher_identity_is_frozen_before_release(monkeypatch):
++        from scripts import phase7s_pytest_lanes as lanes
++    
++        calls = []
++        state = {"exited": False}
++        class Pipe:
++            closed = False
++            def write(self, value):
++                calls.append("release")
++                state["exited"] = True  # Deterministic target/launcher immediate exit.
++            def close(self):
++                calls.append("close_stdin")
++                self.closed = True
++        class Process:
++            pid = 4242
++            stdin = Pipe()
++            def poll(self):
++                return 0 if state["exited"] else None
++            def wait(self, **kwargs):
++                calls.append("reap_launcher")
++                return 0
++        class Job:
++            def assign(self, process):
++                calls.append("assign")
++            def close(self):
++                calls.append("close_job")
++                state["exited"] = True
++        def identity(pid):
++            calls.append("identity")
++            return {"pid": pid, **({"identity_error": "NoSuchProcess"} if state["exited"]
++                                    else {"creation_time": 123.0})}
++        monkeypatch.setattr(wrapper, "os", SimpleNamespace(name="nt"))
++        monkeypatch.setattr(wrapper, "WindowsJob", Job)
++        monkeypatch.setattr(wrapper.subprocess, "Popen", lambda *a, **k: Process())
++        monkeypatch.setattr(wrapper, "process_identity_preflight", lambda: calls.append("dependency"), raising=False)
++        monkeypatch.setattr(lanes, "_lane_process_identity", identity)
++&gt;       owner = wrapper.OwnedCommand(["inert-fast-extractor"], Path.cwd(), {}, None)
++                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
++
++tests/test_cloud_wrapper_checkpoint.py:861: 
++_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
++scripts/cloud_wrapper_checkpoint.py:301: in __init__
++    require(not self.birth.get("identity_error"), "PROCESS_IDENTITY")
++scripts/cloud_wrapper_checkpoint.py:399: in require
++    gate._require(condition, "Wrapper checkpoint rejected: " + code, "WRAPPER_" + code)
++_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
++
++condition = False, message = 'Wrapper checkpoint rejected: PROCESS_IDENTITY'
++code = 'WRAPPER_PROCESS_IDENTITY'
++
++    def _require(condition: bool, message: str, code: str = "PREPARATION_REJECTED") -&gt; None:
++        if not condition:
++&gt;           raise PreparationError(message, code)
++E           scripts.release_signing_preflight.PreparationError: Wrapper checkpoint rejected: PROCESS_IDENTITY
++
++scripts/release_signing_preflight.py:47: PreparationError</failure></testcase></testsuite></testsuites>
+\ No newline at end of file
+diff --git a/docs/signing-owner-approval/full-setup-import-20261009/owned-launcher-order-20261011/carrier.c3df1886.original.yml b/docs/signing-owner-approval/full-setup-import-20261009/owned-launcher-order-20261011/carrier.c3df1886.original.yml
+new file mode 100644
+index 0000000000000000000000000000000000000000..4d2b671fa9928b75cea079862e92e62bb2935cde
+--- /dev/null
++++ b/docs/signing-owner-approval/full-setup-import-20261009/owned-launcher-order-20261011/carrier.c3df1886.original.yml
+@@ -0,0 +1,192 @@
++name: Closed public Windows material and cleanup diagnostic
++run-name: CostFlow fixed Inno tool diagnostic attempt ${{ github.run_attempt }}
++on:
++  workflow_dispatch:
++    inputs:
++      reviewed_source_sha:
++        description: Exact separately reviewed candidate commit, equal to workflow SHA
++        required: true
++        type: string
++      reviewed_source_tree:
++        description: Exact separately reviewed candidate tree
++        required: true
++        type: string
++      zero_spend_evidence_sha256:
++        description: SHA256 of fresh owner included minutes and storage review
++        required: true
++        type: string
++      budget_reviewed_at:
++        description: UTC review timestamp at most one hour old
++        required: true
++        type: string
++      included_standard_minutes_remaining:
++        description: Unreserved included allowance, at least 20 standard units
++        required: true
++        type: string
++      included_artifact_bytes_remaining:
++        description: Unreserved included storage allowance, at least 2097152 bytes
++        required: true
++        type: string
++      confirm_zero_incremental_spend:
++        description: Owner verified included allowance and no paid overage
++        required: true
++        default: false
++        type: boolean
++      confirm_native_tool_check:
++        description: Explicit approval for only this fixed public tool diagnostic
++        required: true
++        default: false
++        type: boolean
++permissions:
++  contents: read
++concurrency:
++  group: costflow-native-inno-tool-qualification-20261009
++  cancel-in-progress: false
++jobs:
++  native_inno_tool:
++    if: >-
++      false &&
++      github.repository == 'justintanghx/CostFlow' && github.event_name == 'workflow_dispatch' &&
++      github.actor == 'justintanghx' && github.triggering_actor == 'justintanghx' &&
++      github.run_attempt == 1 && github.ref == 'refs/heads/prep/inno-windows-tool-qualification-20261009' &&
++      github.workflow_sha == github.sha && inputs.confirm_native_tool_check == true && inputs.reviewed_source_sha == github.sha
++    runs-on: windows-2025
++    timeout-minutes: 8
++    defaults:
++      run:
++        shell: pwsh
++    env:
++      PYTHONDONTWRITEBYTECODE: '1'
++      GIT_CONFIG_COUNT: '1'
++      GIT_CONFIG_KEY_0: core.autocrlf
++      GIT_CONFIG_VALUE_0: 'false'
++      CF_ZERO_SPEND_SHA256: ${{ inputs.zero_spend_evidence_sha256 }}
++      CF_BUDGET_REVIEWED_AT: ${{ inputs.budget_reviewed_at }}
++      CF_INCLUDED_MINUTES: ${{ inputs.included_standard_minutes_remaining }}
++      CF_INCLUDED_ARTIFACT_BYTES: ${{ inputs.included_artifact_bytes_remaining }}
++      CF_ZERO_INCREMENTAL_SPEND: ${{ inputs.confirm_zero_incremental_spend }}
++      CF_CONFIRM_TOOL_CHECK: ${{ inputs.confirm_native_tool_check }}
++      CF_WORKFLOW_SHA: ${{ github.workflow_sha }}
++      CF_WORKFLOW_TREE: ${{ inputs.reviewed_source_tree }}
++      CF_DIAGNOSTIC_SCRIPT_SHA256: cc2a92954f90e407d6067d4af2c2430264adc5e51947c04d2d6ec9a2c96ba615
++    steps:
++      - name: Require fresh owner allowance on hosted native Windows
++        timeout-minutes: 1
++        run: |
++          $cfDeadline = [DateTimeOffset]::UtcNow.AddSeconds(390).ToString('o')
++          "CF_DIAGNOSTIC_DEADLINE=$cfDeadline" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
++          @'
++          import datetime, os, re
++          e = os.environ
++          assert e['RUNNER_ENVIRONMENT'] == 'github-hosted' and e['RUNNER_OS'] == 'Windows' and e['RUNNER_ARCH'] == 'X64'
++          assert e['CF_ZERO_INCREMENTAL_SPEND'] == 'true' and e['CF_CONFIRM_TOOL_CHECK'] == 'true'
++          assert re.fullmatch('[0-9a-f]{64}', e['CF_ZERO_SPEND_SHA256'])
++          stamp = datetime.datetime.fromisoformat(e['CF_BUDGET_REVIEWED_AT'].replace('Z', '+00:00'))
++          assert stamp.tzinfo is not None and stamp.utcoffset().total_seconds() == 0
++          assert 0 <= (datetime.datetime.now(datetime.timezone.utc) - stamp).total_seconds() <= 3600
++          assert re.fullmatch('[0-9]+', e['CF_INCLUDED_MINUTES']) and 20 <= int(e['CF_INCLUDED_MINUTES']) <= 100000
++          assert re.fullmatch('[0-9]+', e['CF_INCLUDED_ARTIFACT_BYTES']) and 2097152 <= int(e['CF_INCLUDED_ARTIFACT_BYTES']) <= 2**60
++          '@ | python -I -B -
++          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
++      - name: Checkout exact reviewed diagnostic candidate
++        timeout-minutes: 1
++        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
++        with:
++          ref: ${{ github.workflow_sha }}
++          path: control
++          fetch-depth: 1
++          persist-credentials: false
++      - name: Immutable same-repository public materials and accepted supplier
++        timeout-minutes: 1
++        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
++        with:
++          ref: bbcbb30cf33f0b19efba64eb3623d8948dfb2273
++          path: supply
++          fetch-depth: 1
++          persist-credentials: false
++          lfs: false
++          sparse-checkout: |
++            tools/public-supply/inno-6.4.0-666bbba8
++            docs/signing-owner-approval/public-tool-delivery-order-20261011
++            docs/signing-owner-approval/exact-disabled-install-20261010/owner-source-71a3d52c
++            docs/signing-owner-approval/public-tool-supply-20261010
++      - name: Exact unchanged consumer implementation
++        timeout-minutes: 1
++        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
++        with:
++          ref: 71a3d52c83fd0a7b42e6476c72949b80859b972e
++          path: controller
++          fetch-depth: 1
++          persist-credentials: false
++      - name: Native Python 3.13.7 without cache
++        timeout-minutes: 2
++        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
++        with:
++          python-version: '3.13.7'
++      - name: Bind exact candidate before the public check
++        timeout-minutes: 1
++        run: |
++          @'
++          import hashlib, os, pathlib, subprocess, sys
++          assert sys.version.split()[0] == '3.13.7'
++          root = pathlib.Path(os.environ['GITHUB_WORKSPACE']) / 'control'
++          def git(*args):
++              return subprocess.check_output(['git', '-C', str(root), *args], text=True, timeout=10).strip()
++          assert git('rev-parse', 'HEAD') == os.environ['GITHUB_SHA'] == os.environ['CF_WORKFLOW_SHA']
++          assert git('rev-parse', 'HEAD^{tree}') == os.environ['CF_WORKFLOW_TREE']
++          assert not git('status', '--porcelain', '--untracked-files=all')
++          for name, digest in (
++              ('.github/diagnostics/native-public-tool-material-check.py', os.environ['CF_DIAGNOSTIC_SCRIPT_SHA256']),
++          ):
++              path = root / name
++              assert path.is_file() and not any(p.is_symlink() or p.is_junction() for p in (path, *path.parents))
++              assert hashlib.sha256(path.read_bytes()).hexdigest() == digest
++          '@ | python -I -B -
++          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
++      - name: Real public materialization discovery and literal cleanup
++        id: qualify
++        timeout-minutes: 2
++        run: |
++          $ErrorActionPreference = 'Stop'
++          $pwshPath = (Get-Process -Id $PID).Path
++          python -I -B "$env:GITHUB_WORKSPACE/control/.github/diagnostics/native-public-tool-material-check.py" --supply-root "$env:GITHUB_WORKSPACE/supply" --controller-root "$env:GITHUB_WORKSPACE/controller" --output "$env:RUNNER_TEMP/costflow-native-inno-tool-check" --pwsh-path "$pwshPath"
++          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
++      - name: Require bounded actual public report
++        if: always()
++        id: report
++        timeout-minutes: 1
++        run: |
++          @'
++          import json, os, pathlib
++          path = pathlib.Path(os.environ['RUNNER_TEMP']) / 'costflow-native-inno-tool-check/summary.json'
++          assert path.is_file() and not path.is_symlink() and not path.is_junction() and 0 < path.stat().st_size <= 32768
++          data = json.loads(path.read_bytes())
++          assert data['schema'] == 'costflow.public_material_native_check.v1'
++          assert data['source']['workflow_sha'] == os.environ['GITHUB_SHA'] == os.environ['CF_WORKFLOW_SHA']
++          assert data['source']['run_id'] == os.environ['GITHUB_RUN_ID'] and data['source']['attempt'] == 1
++          assert data['source']['supply_commit'] == 'bbcbb30cf33f0b19efba64eb3623d8948dfb2273'
++          assert data['source']['controller_commit'] == '71a3d52c83fd0a7b42e6476c72949b80859b972e'
++          assert data['original_profile_sha256'] == '7e142c419e6539b5526dbfb4edcb50dbed26655678e8deac3ec42c1b383c7d23'
++          for flag in ('ready','enabled','execution_authorized','windows_qualified','consumer_qualified','signing_allowed','signing_performed',
++                       'private_key_used','installer_executed','trust_store_changed','promotion_allowed',
++                       'full_signing_chain_qualified','original_profile_rewritten','platform_cancellation_proved',
++                       'compiler_executed','extractor_executed','signtool_executed','process_tree_cleanup_tested'):
++              assert data[flag] is False
++          assert data['controlled_exception_is_platform_cancel'] is False
++          if data['passed']:
++              assert data['materialization']['passed'] and data['materialization']['zip_members'] == 104
++              assert data['identity_discovery']['passed']
++              assert data['materialization']['entry'] == 'public_inputs'
++              assert all(row['passed'] for row in data['cleanup'].values())
++          '@ | python -I -B -
++          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
++      - name: Upload only small public summary for one day
++        if: always() && steps.report.outcome == 'success'
++        timeout-minutes: 1
++        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
++        with:
++          name: costflow-native-inno-tool-check-${{ github.run_id }}-attempt1
++          path: ${{ runner.temp }}/costflow-native-inno-tool-check/summary.json
++          if-no-files-found: error
++          retention-days: 1
++          compression-level: 9
+diff --git a/docs/signing-owner-approval/full-setup-import-20261009/owned-launcher-order-20261011/carrier.disabled.patch b/docs/signing-owner-approval/full-setup-import-20261009/owned-launcher-order-20261011/carrier.disabled.patch
+new file mode 100644
+index 0000000000000000000000000000000000000000..2ad028bde5c0f18e820930462bd68e2b3d5df228
+--- /dev/null
++++ b/docs/signing-owner-approval/full-setup-import-20261009/owned-launcher-order-20261011/carrier.disabled.patch
+@@ -0,0 +1,18 @@
++diff --git a/.github/workflows/native-minimum-diagnostic.yml b/.github/workflows/native-minimum-diagnostic.yml
++index 4d2b671fa9928b75cea079862e92e62bb2935cde..3a3083e8ed60c6a1b2f40226ead56856c72544c7 100644
++--- a/.github/workflows/native-minimum-diagnostic.yml
+++++ b/.github/workflows/native-minimum-diagnostic.yml
++@@ -143,6 +143,13 @@ jobs:
++               assert hashlib.sha256(path.read_bytes()).hexdigest() == digest
++           '@ | python -I -B -
++           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+++      - name: One existing hash-locked Windows process identity wheel
+++        timeout-minutes: 1
+++        run: |
+++          python -I -B -m pip --isolated install --quiet --no-index --no-cache-dir --no-input --disable-pip-version-check --only-binary=:all: --no-deps --require-hashes -r "$env:GITHUB_WORKSPACE/control/.github/diagnostics/inno-tool-process.requirements.txt"
+++          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+++          python -I -B -c "import psutil; assert psutil.__version__ == '7.2.2'"
+++          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
++       - name: Real public materialization discovery and literal cleanup
++         id: qualify
++         timeout-minutes: 2
+diff --git a/docs/signing-owner-approval/full-setup-import-20261009/owned-launcher-order-20261011/carrier.disabled.yml b/docs/signing-owner-approval/full-setup-import-20261009/owned-launcher-order-20261011/carrier.disabled.yml
+new file mode 100644
+index 0000000000000000000000000000000000000000..3a3083e8ed60c6a1b2f40226ead56856c72544c7
+--- /dev/null
++++ b/docs/signing-owner-approval/full-setup-import-20261009/owned-launcher-order-20261011/carrier.disabled.yml
+@@ -0,0 +1,199 @@
++name: Closed public Windows material and cleanup diagnostic
++run-name: CostFlow fixed Inno tool diagnostic attempt ${{ github.run_attempt }}
++on:
++  workflow_dispatch:
++    inputs:
++      reviewed_source_sha:
++        description: Exact separately reviewed candidate commit, equal to workflow SHA
++        required: true
++        type: string
++      reviewed_source_tree:
++        description: Exact separately reviewed candidate tree
++        required: true
++        type: string
++      zero_spend_evidence_sha256:
++        description: SHA256 of fresh owner included minutes and storage review
++        required: true
++        type: string
++      budget_reviewed_at:
++        description: UTC review timestamp at most one hour old
++        required: true
++        type: string
++      included_standard_minutes_remaining:
++        description: Unreserved included allowance, at least 20 standard units
++        required: true
++        type: string
++      included_artifact_bytes_remaining:
++        description: Unreserved included storage allowance, at least 2097152 bytes
++        required: true
++        type: string
++      confirm_zero_incremental_spend:
++        description: Owner verified included allowance and no paid overage
++        required: true
++        default: false
++        type: boolean
++      confirm_native_tool_check:
++        description: Explicit approval for only this fixed public tool diagnostic
++        required: true
++        default: false
++        type: boolean
++permissions:
++  contents: read
++concurrency:
++  group: costflow-native-inno-tool-qualification-20261009
++  cancel-in-progress: false
++jobs:
++  native_inno_tool:
++    if: >-
++      false &&
++      github.repository == 'justintanghx/CostFlow' && github.event_name == 'workflow_dispatch' &&
++      github.actor == 'justintanghx' && github.triggering_actor == 'justintanghx' &&
++      github.run_attempt == 1 && github.ref == 'refs/heads/prep/inno-windows-tool-qualification-20261009' &&
++      github.workflow_sha == github.sha && inputs.confirm_native_tool_check == true && inputs.reviewed_source_sha == github.sha
++    runs-on: windows-2025
++    timeout-minutes: 8
++    defaults:
++      run:
++        shell: pwsh
++    env:
++      PYTHONDONTWRITEBYTECODE: '1'
++      GIT_CONFIG_COUNT: '1'
++      GIT_CONFIG_KEY_0: core.autocrlf
++      GIT_CONFIG_VALUE_0: 'false'
++      CF_ZERO_SPEND_SHA256: ${{ inputs.zero_spend_evidence_sha256 }}
++      CF_BUDGET_REVIEWED_AT: ${{ inputs.budget_reviewed_at }}
++      CF_INCLUDED_MINUTES: ${{ inputs.included_standard_minutes_remaining }}
++      CF_INCLUDED_ARTIFACT_BYTES: ${{ inputs.included_artifact_bytes_remaining }}
++      CF_ZERO_INCREMENTAL_SPEND: ${{ inputs.confirm_zero_incremental_spend }}
++      CF_CONFIRM_TOOL_CHECK: ${{ inputs.confirm_native_tool_check }}
++      CF_WORKFLOW_SHA: ${{ github.workflow_sha }}
++      CF_WORKFLOW_TREE: ${{ inputs.reviewed_source_tree }}
++      CF_DIAGNOSTIC_SCRIPT_SHA256: cc2a92954f90e407d6067d4af2c2430264adc5e51947c04d2d6ec9a2c96ba615
++    steps:
++      - name: Require fresh owner allowance on hosted native Windows
++        timeout-minutes: 1
++        run: |
++          $cfDeadline = [DateTimeOffset]::UtcNow.AddSeconds(390).ToString('o')
++          "CF_DIAGNOSTIC_DEADLINE=$cfDeadline" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
++          @'
++          import datetime, os, re
++          e = os.environ
++          assert e['RUNNER_ENVIRONMENT'] == 'github-hosted' and e['RUNNER_OS'] == 'Windows' and e['RUNNER_ARCH'] == 'X64'
++          assert e['CF_ZERO_INCREMENTAL_SPEND'] == 'true' and e['CF_CONFIRM_TOOL_CHECK'] == 'true'
++          assert re.fullmatch('[0-9a-f]{64}', e['CF_ZERO_SPEND_SHA256'])
++          stamp = datetime.datetime.fromisoformat(e['CF_BUDGET_REVIEWED_AT'].replace('Z', '+00:00'))
++          assert stamp.tzinfo is not None and stamp.utcoffset().total_seconds() == 0
++          assert 0 <= (datetime.datetime.now(datetime.timezone.utc) - stamp).total_seconds() <= 3600
++          assert re.fullmatch('[0-9]+', e['CF_INCLUDED_MINUTES']) and 20 <= int(e['CF_INCLUDED_MINUTES']) <= 100000
++          assert re.fullmatch('[0-9]+', e['CF_INCLUDED_ARTIFACT_BYTES']) and 2097152 <= int(e['CF_INCLUDED_ARTIFACT_BYTES']) <= 2**60
++          '@ | python -I -B -
++          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
++      - name: Checkout exact reviewed diagnostic candidate
++        timeout-minutes: 1
++        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
++        with:
++          ref: ${{ github.workflow_sha }}
++          path: control
++          fetch-depth: 1
++          persist-credentials: false
++      - name: Immutable same-repository public materials and accepted supplier
++        timeout-minutes: 1
++        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
++        with:
++          ref: bbcbb30cf33f0b19efba64eb3623d8948dfb2273
++          path: supply
++          fetch-depth: 1
++          persist-credentials: false
++          lfs: false
++          sparse-checkout: |
++            tools/public-supply/inno-6.4.0-666bbba8
++            docs/signing-owner-approval/public-tool-delivery-order-20261011
++            docs/signing-owner-approval/exact-disabled-install-20261010/owner-source-71a3d52c
++            docs/signing-owner-approval/public-tool-supply-20261010
++      - name: Exact unchanged consumer implementation
++        timeout-minutes: 1
++        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
++        with:
++          ref: 71a3d52c83fd0a7b42e6476c72949b80859b972e
++          path: controller
++          fetch-depth: 1
++          persist-credentials: false
++      - name: Native Python 3.13.7 without cache
++        timeout-minutes: 2
++        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
++        with:
++          python-version: '3.13.7'
++      - name: Bind exact candidate before the public check
++        timeout-minutes: 1
++        run: |
++          @'
++          import hashlib, os, pathlib, subprocess, sys
++          assert sys.version.split()[0] == '3.13.7'
++          root = pathlib.Path(os.environ['GITHUB_WORKSPACE']) / 'control'
++          def git(*args):
++              return subprocess.check_output(['git', '-C', str(root), *args], text=True, timeout=10).strip()
++          assert git('rev-parse', 'HEAD') == os.environ['GITHUB_SHA'] == os.environ['CF_WORKFLOW_SHA']
++          assert git('rev-parse', 'HEAD^{tree}') == os.environ['CF_WORKFLOW_TREE']
++          assert not git('status', '--porcelain', '--untracked-files=all')
++          for name, digest in (
++              ('.github/diagnostics/native-public-tool-material-check.py', os.environ['CF_DIAGNOSTIC_SCRIPT_SHA256']),
++          ):
++              path = root / name
++              assert path.is_file() and not any(p.is_symlink() or p.is_junction() for p in (path, *path.parents))
++              assert hashlib.sha256(path.read_bytes()).hexdigest() == digest
++          '@ | python -I -B -
++          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
++      - name: One existing hash-locked Windows process identity wheel
++        timeout-minutes: 1
++        run: |
++          python -I -B -m pip --isolated install --quiet --no-index --no-cache-dir --no-input --disable-pip-version-check --only-binary=:all: --no-deps --require-hashes -r "$env:GITHUB_WORKSPACE/control/.github/diagnostics/inno-tool-process.requirements.txt"
++          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
++          python -I -B -c "import psutil; assert psutil.__version__ == '7.2.2'"
++          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
++      - name: Real public materialization discovery and literal cleanup
++        id: qualify
++        timeout-minutes: 2
++        run: |
++          $ErrorActionPreference = 'Stop'
++          $pwshPath = (Get-Process -Id $PID).Path
++          python -I -B "$env:GITHUB_WORKSPACE/control/.github/diagnostics/native-public-tool-material-check.py" --supply-root "$env:GITHUB_WORKSPACE/supply" --controller-root "$env:GITHUB_WORKSPACE/controller" --output "$env:RUNNER_TEMP/costflow-native-inno-tool-check" --pwsh-path "$pwshPath"
++          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
++      - name: Require bounded actual public report
++        if: always()
++        id: report
++        timeout-minutes: 1
++        run: |
++          @'
++          import json, os, pathlib
++          path = pathlib.Path(os.environ['RUNNER_TEMP']) / 'costflow-native-inno-tool-check/summary.json'
++          assert path.is_file() and not path.is_symlink() and not path.is_junction() and 0 < path.stat().st_size <= 32768
++          data = json.loads(path.read_bytes())
++          assert data['schema'] == 'costflow.public_material_native_check.v1'
++          assert data['source']['workflow_sha'] == os.environ['GITHUB_SHA'] == os.environ['CF_WORKFLOW_SHA']
++          assert data['source']['run_id'] == os.environ['GITHUB_RUN_ID'] and data['source']['attempt'] == 1
++          assert data['source']['supply_commit'] == 'bbcbb30cf33f0b19efba64eb3623d8948dfb2273'
++          assert data['source']['controller_commit'] == '71a3d52c83fd0a7b42e6476c72949b80859b972e'
++          assert data['original_profile_sha256'] == '7e142c419e6539b5526dbfb4edcb50dbed26655678e8deac3ec42c1b383c7d23'
++          for flag in ('ready','enabled','execution_authorized','windows_qualified','consumer_qualified','signing_allowed','signing_performed',
++                       'private_key_used','installer_executed','trust_store_changed','promotion_allowed',
++                       'full_signing_chain_qualified','original_profile_rewritten','platform_cancellation_proved',
++                       'compiler_executed','extractor_executed','signtool_executed','process_tree_cleanup_tested'):
++              assert data[flag] is False
++          assert data['controlled_exception_is_platform_cancel'] is False
++          if data['passed']:
++              assert data['materialization']['passed'] and data['materialization']['zip_members'] == 104
++              assert data['identity_discovery']['passed']
++              assert data['materialization']['entry'] == 'public_inputs'
++              assert all(row['passed'] for row in data['cleanup'].values())
++          '@ | python -I -B -
++          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
++      - name: Upload only small public summary for one day
++        if: always() && steps.report.outcome == 'success'
++        timeout-minutes: 1
++        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
++        with:
++          name: costflow-native-inno-tool-check-${{ github.run_id }}-attempt1
++          path: ${{ runner.temp }}/costflow-native-inno-tool-check/summary.json
++          if-no-files-found: error
++          retention-days: 1
++          compression-level: 9
+diff --git a/docs/signing-owner-approval/full-setup-import-20261009/owned-launcher-order-20261011/inno-tool-process.requirements.original.txt b/docs/signing-owner-approval/full-setup-import-20261009/owned-launcher-order-20261011/inno-tool-process.requirements.original.txt
+new file mode 100644
+index 0000000000000000000000000000000000000000..806738db60d68eaf72a35b437e8e34775289e623
+--- /dev/null
++++ b/docs/signing-owner-approval/full-setup-import-20261009/owned-launcher-order-20261011/inno-tool-process.requirements.original.txt
+@@ -0,0 +1,3 @@
++# Official psutil 7.2.2 Windows x64 abi3 wheel; SHA already in cloud-dev.lock.
++psutil @ https://files.pythonhosted.org/packages/b4/90/e2159492b5426be0c1fef7acba807a03511f97c5f86b3caeda6ad92351a7/psutil-7.2.2-cp37-abi3-win_amd64.whl \
++    --hash=sha256:eb7e81434c8d223ec4a219b5fc1c47d0417b12be7ea866e24fb5ad6e84b3d988
+diff --git a/docs/signing-owner-approval/full-setup-import-20261009/owned-launcher-order-20261011/offline-validation.json b/docs/signing-owner-approval/full-setup-import-20261009/owned-launcher-order-20261011/offline-validation.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..aad5a5a17ec3032fd3b9906037f47f1527662a5d
+--- /dev/null
++++ b/docs/signing-owner-approval/full-setup-import-20261009/owned-launcher-order-20261011/offline-validation.json
+@@ -0,0 +1,50 @@
++{
++  "schema": "costflow.owned_launcher_order_offline_validation.v1",
++  "base_commit": "f68a37e83874d722ff1d95ca38243238cb854237",
++  "baseline_red": {
++    "tests": 1,
++    "failed": 1,
++    "exit_code": 1,
++    "failure": "WRAPPER_PROCESS_IDENTITY",
++    "reproduction": "launcher double exits synchronously when released; no timing, sleep, retry or native process"
++  },
++  "targeted_green": {
++    "tests": 9,
++    "passed": 9,
++    "deselected": 86,
++    "failed": 0,
++    "skipped": 0,
++    "exit_code": 0
++  },
++  "coverage": [
++    "birth recorded while Windows launcher is stdin-blocked and assigned to Job",
++    "assignment/identity/write failure closes Job, reaps launcher and closes pipe",
++    "psutil missing rejects before Job/Popen",
++    "native dependency preflight rejects before tools, inputs or output",
++    "timeout keeps attempted/unknown with no exit result",
++    "post-compile tool drift retains observed exit code without claiming no execution",
++    "data-version rejection retains extractor attempted/unknown and completed call"
++  ],
++  "ruff": {
++    "files": 5,
++    "passed": true
++  },
++  "ast": {
++    "files": 5,
++    "passed": true
++  },
++  "carrier_exact_apply": {
++    "base": "c3df188690b6be48f5aa9ec895165fb3bfb43322",
++    "source_tree": "8f3c59cde6ddfc5f0dbe8386b96601c3bcf87209",
++    "passed": true,
++    "original_step_source": "5c32b22311bf6b797cecec229a6677e124415990",
++    "literal_false_preserved": true
++  },
++  "old_tests_repeated": false,
++  "psutil_installed_in_this_executor": false,
++  "native_processes_started": 0,
++  "actions_started": 0,
++  "signing_or_installer_or_trust_changes": false,
++  "actual_Windows_native_acceptance": false,
++  "actual_original_product_consumed_here": false
++}
+diff --git a/docs/signing-owner-approval/full-setup-import-20261009/owned-launcher-order-20261011/original-wheel-step.txt b/docs/signing-owner-approval/full-setup-import-20261009/owned-launcher-order-20261011/original-wheel-step.txt
+new file mode 100644
+index 0000000000000000000000000000000000000000..cf4f7b0a1023f058db05a429bc187156e73cd97f
+--- /dev/null
++++ b/docs/signing-owner-approval/full-setup-import-20261009/owned-launcher-order-20261011/original-wheel-step.txt
+@@ -0,0 +1,7 @@
++      - name: One existing hash-locked Windows process identity wheel
++        timeout-minutes: 1
++        run: |
++          python -I -B -m pip --isolated install --quiet --no-index --no-cache-dir --no-input --disable-pip-version-check --only-binary=:all: --no-deps --require-hashes -r "$env:GITHUB_WORKSPACE/control/.github/diagnostics/inno-tool-process.requirements.txt"
++          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
++          python -I -B -c "import psutil; assert psutil.__version__ == '7.2.2'"
++          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+diff --git a/docs/signing-owner-approval/full-setup-import-20261009/owned-launcher-order-20261011/sourcehash.json b/docs/signing-owner-approval/full-setup-import-20261009/owned-launcher-order-20261011/sourcehash.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..8c8f7c5cff2921b173cf3d7a8ca51f84a4b3906e
+--- /dev/null
++++ b/docs/signing-owner-approval/full-setup-import-20261009/owned-launcher-order-20261011/sourcehash.json
+@@ -0,0 +1,159 @@
++{
++  "schema": "costflow.owned_launcher_preparation.v1",
++  "base_commit": "f68a37e83874d722ff1d95ca38243238cb854237",
++  "base_tree": "6945ed625c4694f2e5d84cba30ac093b292f9c75",
++  "files": {
++    "scripts/cloud_wrapper_checkpoint.py": {
++      "before": {
++        "bytes": 42124,
++        "sha256": "c6fc5a4969a63d4266fbad5f00fc2b51eb8af0f09161d189437f77b9b27f6a17"
++      },
++      "candidate": {
++        "bytes": 42817,
++        "sha256": "26e1757a084749884868f9f09893d6e20777c32dc0d85a25c49e7da20f7129ed"
++      }
++    },
++    "scripts/cloud_full_setup.py": {
++      "before": {
++        "bytes": 20039,
++        "sha256": "0c198327abbd8ccd94a9448cf6c45e782e7ce420a8af5d113e2ace43b10bdddb"
++      },
++      "candidate": {
++        "bytes": 20133,
++        "sha256": "aff8e73076aa4e62259841cb74770d436378221f1e581b5e6878d018b86c606b"
++      }
++    },
++    "scripts/cloud_unsigned_product.py": {
++      "before": {
++        "bytes": 83799,
++        "sha256": "a3c45ed7137305b2ebd9eceed811385a207bd011fd6e7dda75d1b93c988633ba"
++      },
++      "candidate": {
++        "bytes": 84595,
++        "sha256": "0f999e614c6b4773498939318abaf242274d93b58a42a5df172372ac7519bba5"
++      }
++    },
++    "tests/test_cloud_wrapper_checkpoint.py": {
++      "before": {
++        "bytes": 40571,
++        "sha256": "52915286daf068581a1d41ed13c7f808e1bd9a901625cc6730cd20878a3dac67"
++      },
++      "candidate": {
++        "bytes": 44923,
++        "sha256": "d5c2fee2574b99ea3e4ff7b3011592e9e4a55f72f0ab315e9bdd9eabd841b9bc"
++      }
++    },
++    "tests/test_retained_full_setup_preparation.py": {
++      "before": {
++        "bytes": 19677,
++        "sha256": "33d5d6353a20f5010d0954c7392c0ebf1e20a9058ac811c5880359d483da5b11"
++      },
++      "candidate": {
++        "bytes": 22325,
++        "sha256": "3e2ce44641ecc45f21b7f8fb66da92c3ba2ad62cd3c8cc8776888c63a3bf0445"
++      }
++    }
++  },
++  "unchanged_controls": {
++    "scripts/Invoke-DerivedPackageOwner.ps1": {
++      "bytes": 19650,
++      "sha256": "daddb1d0cf90dd1a9eefe269a930b5069fdf80d27fc464c91b28b80c6ad99a3a"
++    },
++    "scripts/Invoke-PreparedSigning.ps1": {
++      "bytes": 50387,
++      "sha256": "6b5729d3c6fff42056b861978781180cb6cb3f7fd8b69ede8d16dfe9bd17d07a"
++    },
++    "scripts/cloud_derived_package_owner.py": {
++      "bytes": 90986,
++      "sha256": "23f9072d2bd14846bc4624df6fed15b315f6920a4fde33b7d3352339d7c65e74"
++    },
++    "scripts/cloud_wrapper_live_owner.py": {
++      "bytes": 19288,
++      "sha256": "2752efd130278bb421224ca209cabb3dcbdca282f702d81f3ee05845626b3709"
++    },
++    "scripts/read_inno_payload.py": {
++      "bytes": 13164,
++      "sha256": "ca863d5df8c6dbae8b3dc6983ea9180a22bc80d8f06b5fde6e22bd6de75e0a2f"
++    },
++    "scripts/cloud_inno_compiler_lock.json": {
++      "bytes": 16988,
++      "sha256": "c44e4bc9d2993bba84b68fede783b7f6e0a772df9a1811445b6af0f776e9776e"
++    },
++    "scripts/cloud_inno_extract_windows_lock.json": {
++      "bytes": 4179,
++      "sha256": "5e5ce0cad603feade8b7a3d2eecd0a1fad0c39c24c6be99d66395932cd04f7b5"
++    },
++    "scripts/cloud_derived_package_policy.disabled.json": {
++      "bytes": 3923,
++      "sha256": "c48fc915d308e0cdd71c44da83d1f2b9bb751fccbc255c615115db3c00e71772"
++    },
++    ".github/workflows/cloud-derived-package-owner.disabled.yml": {
++      "bytes": 2030,
++      "sha256": "6f05758069eaad6caecd156a1a6c9ba3d356ebb07c4e2d9239993cd7da429507"
++    },
++    ".github/workflows/ci.yml": {
++      "bytes": 46225,
++      "sha256": "b1a8ce43ebf6f1b482089e58fa2fbf39aefea49a66b33b9092a4af217e38bbf0"
++    },
++    ".github/workflows/native-minimum-diagnostic.yml": {
++      "bytes": 10950,
++      "sha256": "c479ce21fe33b9069e07be88bb4351647a58d552238e4047049668a3a83bc8a0"
++    },
++    "installer/CostFlow-Full-Setup.iss": {
++      "bytes": 10206,
++      "sha256": "4313c1a5680fe6c28a736734321c0efab175f3bf92131cc9f1cbae54cdef8d6d"
++    },
++    "velopack_poc/InstallCert.ps1": {
++      "bytes": 2664,
++      "sha256": "162af7974c774d68a3ba84f9e97ddd9a06bdbcadd5c643d075d6a942a5070ae9"
++    },
++    "scripts/build_full_setup.py": {
++      "bytes": 11598,
++      "sha256": "16b8fd7f2f8198b2bf34aa86ead43ef659fe8f4118257272918385739148fe35"
++    },
++    "requirements/cloud-dev.lock": {
++      "bytes": 185751,
++      "sha256": "f9b3e560dcd1f62a1ddde8c8f61447a1dd33944b3c9725b8a3e249fa19163477"
++    },
++    ".github/diagnostics/unsigned-product-process.requirements.txt": {
++      "bytes": 317,
++      "sha256": "d4997cea130e03820992a3684b983a1ca58753a93c6158b15c7ae57c8414ff60"
++    }
++  },
++  "carrier": {
++    "base_commit": "c3df188690b6be48f5aa9ec895165fb3bfb43322",
++    "base_tree": "42a265cb9e0c1dc3696fa48d7943d5b2cf0e624f",
++    "source_tree_after_patch": "8f3c59cde6ddfc5f0dbe8386b96601c3bcf87209",
++    "original": {
++      "bytes": 10050,
++      "sha256": "4cce0ba423aeb9c55cec6242d465e56d8653c41642c45c8c01b908340425373c"
++    },
++    "candidate": {
++      "bytes": 10617,
++      "sha256": "0e23727a1a14e4416089d398af922b719823b1227089eb9a764ca3bf1bbeb282"
++    },
++    "patch": {
++      "bytes": 1206,
++      "sha256": "fe31c96cd2381bee85201ded5745e657ba098ac850f691c08fabbb31857e147b"
++    },
++    "old_branch_modified": false,
++    "old_controller_pin_still_71a3d52": true,
++    "fixed_controller_wiring": "pending explicit future immutable source review before any native run"
++  },
++  "dependency": {
++    "name": "psutil",
++    "version": "7.2.2",
++    "wheel": "psutil-7.2.2-cp37-abi3-win_amd64.whl",
++    "wheel_sha256": "eb7e81434c8d223ec4a219b5fc1c47d0417b12be7ea866e24fb5ad6e84b3d988",
++    "original_requirement": {
++      "bytes": 317,
++      "sha256": "d4997cea130e03820992a3684b983a1ca58753a93c6158b15c7ae57c8414ff60"
++    },
++    "original_step_source": "5c32b22311bf6b797cecec229a6677e124415990",
++    "new_dependency_source": false,
++    "installed_here": false
++  },
++  "entry_enabled": false,
++  "signing_permissions_expanded": false,
++  "execution_receipt_semantics": "False before any invocation attempt; null unknown after attempt because only launcher is observed. attempted, completed and actual returned launcher exit code recorded independently of readback success."
++}
+diff --git a/docs/signing-owner-approval/full-setup-import-20261009/owned-launcher-order-20261011/targeted-green.junit.xml b/docs/signing-owner-approval/full-setup-import-20261009/owned-launcher-order-20261011/targeted-green.junit.xml
+new file mode 100644
+index 0000000000000000000000000000000000000000..dbd9714dc91411e0450f580e353830fe01340a37
+--- /dev/null
++++ b/docs/signing-owner-approval/full-setup-import-20261009/owned-launcher-order-20261011/targeted-green.junit.xml
+@@ -0,0 +1 @@
++<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="0" skipped="0" tests="9" time="0.837" timestamp="2026-10-11T10:01:08.137835+00:00" hostname="99c3226b73ca"><testcase classname="tests.test_cloud_wrapper_checkpoint" name="test_windows_fast_exit_launcher_identity_is_frozen_before_release" time="0.009" /><testcase classname="tests.test_cloud_wrapper_checkpoint" name="test_windows_launcher_pre_release_failure_closes_owned_job_and_pipe[assign]" time="0.001" /><testcase classname="tests.test_cloud_wrapper_checkpoint" name="test_windows_launcher_pre_release_failure_closes_owned_job_and_pipe[identity]" time="0.000" /><testcase classname="tests.test_cloud_wrapper_checkpoint" name="test_windows_launcher_pre_release_failure_closes_owned_job_and_pipe[release]" time="0.000" /><testcase classname="tests.test_cloud_wrapper_checkpoint" name="test_missing_locked_psutil_stops_before_job_or_launcher" time="0.000" /><testcase classname="tests.test_retained_full_setup_preparation" name="test_native_dependency_preflight_precedes_inputs_tools_and_output" time="0.001" /><testcase classname="tests.test_retained_full_setup_preparation" name="test_native_attempt_receipts_never_claim_no_execution_after_launch_request[timeout]" time="0.035" /><testcase classname="tests.test_retained_full_setup_preparation" name="test_native_attempt_receipts_never_claim_no_execution_after_launch_request[tool_drift]" time="0.026" /><testcase classname="tests.test_retained_full_setup_preparation" name="test_native_attempt_receipts_never_claim_no_execution_after_launch_request[version]" time="0.031" /></testsuite></testsuites>
+\ No newline at end of file
+diff --git a/scripts/cloud_full_setup.py b/scripts/cloud_full_setup.py
+index 8e0fc13eb26cb87f138d2876cc979bc05215e9e1..299450ff8d20df15193a4769567f71a36d49db15 100644
+--- a/scripts/cloud_full_setup.py
++++ b/scripts/cloud_full_setup.py
+@@ -168,6 +168,7 @@ def command(args, work, log, deadline, diagnostics):
+     with log.open("xb") as stream:
+         code = wrapper.owned_command(args, work, child_environment(os.environ), stream,
+                                      wrapper.budget(deadline, 120), diagnostics=diagnostics)
++    diagnostics["exit_code"] = code  # Observed owned launcher exit, before later validation.
+     require(code == 0, "TOOL_EXIT")
+     require(log.stat().st_size <= inno.MAX_LOG, "TOOL_LOG_CAP")
+     wrapper.budget(deadline)
+diff --git a/scripts/cloud_unsigned_product.py b/scripts/cloud_unsigned_product.py
+index 76aa1aa85daf04202f425901283177ddc2ec0aef..b881d9a22fa83a6ff58311ce19141d64645a8783 100644
+--- a/scripts/cloud_unsigned_product.py
++++ b/scripts/cloud_unsigned_product.py
+@@ -971,6 +971,7 @@ def construct_retained_full_setup(outer, output, expected_source, expected_run,
+     from scripts import cloud_wrapper_checkpoint as wrapper
+     from scripts import read_inno_payload as inno
+ 
++    wrapper.process_identity_preflight()
+     compiler_root, extractor = Path(compiler_root), Path(extractor)
+     source_pins = {name: file_identity(ROOT / name) for name in
+                   ("scripts/cloud_unsigned_product.py", "scripts/cloud_full_setup.py", "scripts/read_inno_payload.py")}
+@@ -1010,6 +1011,8 @@ def construct_retained_full_setup(outer, output, expected_source, expected_run,
+     output = cloud_dev.fresh_output(str(target))
+     report = {"schema": "costflow.retained_full_setup_construction.v1", "passed": False,
+               "producer_source": expected_source, "producer_run_id": expected_run,
++              "tool_execution": {role: {"attempted": False, "completed_calls": 0, "target_started": False}
++                                 for role in ("compiler", "extractor")},
+               "processes": [], "temporary_cleanup_complete": False, **FULL_PREPARATION_FLAGS}
+     work = None
+     primary_error = None
+@@ -1046,15 +1049,24 @@ def construct_retained_full_setup(outer, output, expected_source, expected_run,
+ 
+         def command(label, args):
+             unchanged_inputs()
+-            row = {"stage": label, "tree_cleanup_complete": False}
++            role = "compiler" if label == "compile" else "extractor"
++            # Popen owns a launcher, not direct evidence of the target child.
++            # Preserve uncertainty even when later checks or reader calls fail.
++            report[role + "_executed"] = None
++            report["tool_execution"][role].update(attempted=True, target_started=None)
++            row = {"stage": label, "attempted": True, "completed": False,
++                   "target_started": None, "exit_code": None, "tree_cleanup_complete": False}
+             report["processes"].append(row)
+-            text = full.command(args, work, logs / (label + ".log"), deadline, row)
++            try:
++                text = full.command(args, work, logs / (label + ".log"), deadline, row)
++            finally:
++                row["completed"] = row.get("exit_code") is not None
++                report["tool_execution"][role]["completed_calls"] += int(row["completed"])
+             require(row.get("tree_cleanup_complete") is True, "FULL_CONSTRUCTION_TREE_CLEANUP")
+             unchanged_inputs()
+             return text
+ 
+         command("compile", full_builder.compiler_arguments(iscc, VERSION, compiled, staged))
+-        report["compiler_executed"] = True
+         require({p.name for p in compiled.iterdir()} == {filename}, "FULL_CONSTRUCTION_OUTPUT_SCOPE")
+         unsigned = compiled / filename
+         unsigned_pin = file_identity(unsigned)
+@@ -1072,7 +1084,6 @@ def construct_retained_full_setup(outer, output, expected_source, expected_run,
+         report["extraction"] = inno._extract_known_public_bytes(extractor, lock, unsigned,
+             {"schema": "costflow.inno_known_input.v1", "installer": unsigned_pin,
+              "files": preview["extracted_files"]}, extracted, run=read)
+-        report["extractor_executed"] = True
+         report["nested"] = signing.verify_inno_payload_bound(extracted, setup,
+             inputs / "staged/dist_full/costflow_ca.cer", inputs / "staged/dist_full/InstallCert.ps1", full_package)
+         signing._inventory(native_rows + [{**row, "path": "unsigned-readback/" + row["path"]}
+diff --git a/scripts/cloud_wrapper_checkpoint.py b/scripts/cloud_wrapper_checkpoint.py
+index f10ab6463af47ed71d1cdf868718f5df3e5fb9e9..458e8b2587dc857583591bee3a50758557597db1 100644
+--- a/scripts/cloud_wrapper_checkpoint.py
++++ b/scripts/cloud_wrapper_checkpoint.py
+@@ -276,8 +276,19 @@ _LAUNCHER = ("import json,subprocess,sys; request=json.loads(sys.stdin.readline(
+              "sys.exit(subprocess.call(request['args'],stdin=incoming))")
+ 
+ 
++def process_identity_preflight():
++    """Import the existing locked Windows dependency before creating a child."""
++    try:
++        import psutil
++    except (ImportError, OSError):
++        require(False, "PROCESS_IDENTITY_DEPENDENCY")
++    return psutil.__version__
++
++
+ class OwnedCommand:
+     def __init__(self, args, cwd, env, stream, stdin_path=None):
++        if os.name == "nt":
++            process_identity_preflight()
+         self.job = WindowsJob() if os.name == "nt" else None
+         self.process = None
+         try:
+@@ -293,12 +304,15 @@ class OwnedCommand:
+                     incoming.close()
+             if self.job:
+                 self.job.assign(self.process)
+-                self.process.stdin.write((json.dumps({"args": args, "stdin_path": str(stdin_path)
+-                                                     if stdin_path is not None else None}) + "\n").encode())
+-                self.process.stdin.close()
+             from scripts.phase7s_pytest_lanes import _lane_process_identity
+             self.birth = _lane_process_identity(self.process.pid)
+             require(not self.birth.get("identity_error"), "PROCESS_IDENTITY")
++            if self.job:
++                # The launcher is still blocked on stdin: even an immediate
++                # target exit cannot precede this retained birth/Job binding.
++                self.process.stdin.write((json.dumps({"args": args, "stdin_path": str(stdin_path)
++                                                     if stdin_path is not None else None}) + "\n").encode())
++                self.process.stdin.close()
+         except BaseException:
+             self.close()
+             raise
+@@ -346,6 +360,9 @@ class OwnedCommand:
+                     if self.process.poll() is None:
+                         self.process.kill()
+                     self.process.wait(timeout=3)
++                    incoming = self.process.stdin
++                    if incoming is not None and not getattr(incoming, "closed", True):
++                        incoming.close()
+         elif self.process is not None:
+             from scripts.phase7s_pytest_lanes import _terminate_lane_process
+             self.process._costflow_spawn_identity = self.birth
+diff --git a/tests/test_cloud_wrapper_checkpoint.py b/tests/test_cloud_wrapper_checkpoint.py
+index 31f6bdd555ee43f97232d2987dfdca94a69f10ab..d72cfaf6635a5f068c3df9f6927486f9066d3236 100644
+--- a/tests/test_cloud_wrapper_checkpoint.py
++++ b/tests/test_cloud_wrapper_checkpoint.py
+@@ -822,6 +822,109 @@ def test_windows_launcher_cannot_start_tool_before_job_assignment(monkeypatch, a
+     assert calls[-3:] == ["close_job", "kill_launcher", "reap_launcher"]
+ 
+ 
++def test_windows_fast_exit_launcher_identity_is_frozen_before_release(monkeypatch):
++    from scripts import phase7s_pytest_lanes as lanes
++
++    calls = []
++    state = {"exited": False}
++    class Pipe:
++        closed = False
++        def write(self, value):
++            calls.append("release")
++            state["exited"] = True  # Deterministic target/launcher immediate exit.
++        def close(self):
++            calls.append("close_stdin")
++            self.closed = True
++    class Process:
++        pid = 4242
++        stdin = Pipe()
++        def poll(self):
++            return 0 if state["exited"] else None
++        def wait(self, **kwargs):
++            calls.append("reap_launcher")
++            return 0
++    class Job:
++        def assign(self, process):
++            calls.append("assign")
++        def close(self):
++            calls.append("close_job")
++            state["exited"] = True
++    def identity(pid):
++        calls.append("identity")
++        return {"pid": pid, **({"identity_error": "NoSuchProcess"} if state["exited"]
++                                else {"creation_time": 123.0})}
++    monkeypatch.setattr(wrapper, "os", SimpleNamespace(name="nt"))
++    monkeypatch.setattr(wrapper, "WindowsJob", Job)
++    monkeypatch.setattr(wrapper.subprocess, "Popen", lambda *a, **k: Process())
++    monkeypatch.setattr(wrapper, "process_identity_preflight", lambda: calls.append("dependency"), raising=False)
++    monkeypatch.setattr(lanes, "_lane_process_identity", identity)
++    owner = wrapper.OwnedCommand(["inert-fast-extractor"], Path.cwd(), {}, None)
++    assert calls == ["dependency", "assign", "identity", "release", "close_stdin"]
++    assert owner.birth == {"pid": 4242, "creation_time": 123.0}
++    owner.close()
++    assert calls[-2:] == ["close_job", "reap_launcher"]
++
++
++@pytest.mark.parametrize("failure", ["assign", "identity", "release"])
++def test_windows_launcher_pre_release_failure_closes_owned_job_and_pipe(monkeypatch, failure):
++    from scripts import phase7s_pytest_lanes as lanes
++
++    calls = []
++    state = {"exited": False}
++    class Pipe:
++        closed = False
++        def write(self, value):
++            calls.append("release")
++            if failure == "release":
++                raise BrokenPipeError("explicit inert release failure")
++        def close(self):
++            calls.append("close_stdin")
++            self.closed = True
++    class Process:
++        pid = 4242
++        stdin = Pipe()
++        def poll(self):
++            return 0 if state["exited"] else None
++        def wait(self, **kwargs):
++            calls.append("reap_launcher")
++            return 0
++    class Job:
++        def assign(self, process):
++            calls.append("assign")
++            wrapper.require(failure != "assign", "JOB_ASSIGN")
++        def close(self):
++            calls.append("close_job")
++            state["exited"] = True
++    def identity(pid):
++        calls.append("identity")
++        return {"pid": pid, **({"identity_error": "AccessDenied"} if failure == "identity"
++                                else {"creation_time": 123.0})}
++    monkeypatch.setattr(wrapper, "os", SimpleNamespace(name="nt"))
++    monkeypatch.setattr(wrapper, "WindowsJob", Job)
++    monkeypatch.setattr(wrapper.subprocess, "Popen", lambda *a, **k: Process())
++    monkeypatch.setattr(wrapper, "process_identity_preflight", lambda: None)
++    monkeypatch.setattr(lanes, "_lane_process_identity", identity)
++    with pytest.raises((gate.PreparationError, BrokenPipeError)):
++        wrapper.OwnedCommand(["inert-tool"], Path.cwd(), {}, None)
++    if failure != "release":
++        assert "release" not in calls
++    else:
++        assert calls.index("identity") < calls.index("release")
++    assert calls[-3:] == ["close_job", "reap_launcher", "close_stdin"]
++
++
++def test_missing_locked_psutil_stops_before_job_or_launcher(monkeypatch):
++    monkeypatch.setattr(wrapper, "os", SimpleNamespace(name="nt"))
++    monkeypatch.setitem(sys.modules, "psutil", None)
++    def forbidden(*args, **kwargs):
++        pytest.fail("Missing psutil must reject before Job/Popen")
++    monkeypatch.setattr(wrapper, "WindowsJob", forbidden)
++    monkeypatch.setattr(wrapper.subprocess, "Popen", forbidden)
++    with pytest.raises(gate.PreparationError) as rejected:
++        wrapper.OwnedCommand(["inert-tool"], Path.cwd(), {}, None)
++    assert rejected.value.code == "WRAPPER_PROCESS_IDENTITY_DEPENDENCY"
++
++
+ @pytest.fixture
+ def paused_json(monkeypatch):
+     @contextmanager
+diff --git a/tests/test_retained_full_setup_preparation.py b/tests/test_retained_full_setup_preparation.py
+index 75dd7e0656a33e6df30dd884fbd2cd68e2a91202..507f31db838bea1f86736b1421d340ea1bd416c9 100644
+--- a/tests/test_retained_full_setup_preparation.py
++++ b/tests/test_retained_full_setup_preparation.py
+@@ -347,3 +347,47 @@ def test_native_adapter_post_copy_drift_removes_only_its_unsigned_candidate(nati
+     assert str(candidate) in {row["path"] for row in cleanup["files"]}
+     assert (output / "inputs/preparation.json").read_bytes() == b"changed after public copy"
+     assert native_model["model"][0].read_bytes() == native_model["state"]["original"]
++
++
++def test_native_dependency_preflight_precedes_inputs_tools_and_output(tmp_path, monkeypatch):
++    monkeypatch.setattr(product, "FULL_CONSTRUCTION_ENABLED", True)
++    monkeypatch.setattr(product, "sys", SimpleNamespace(platform="win32"))
++    for name, value in {"GITHUB_ACTIONS": "true", "RUNNER_OS": "Windows",
++                        "RUNNER_ENVIRONMENT": "github-hosted", "GITHUB_RUN_ATTEMPT": "1"}.items():
++        monkeypatch.setenv(name, value)
++    def missing_dependency():
++        wrapper.require(False, "PROCESS_IDENTITY_DEPENDENCY")
++    def forbidden(*args, **kwargs):
++        pytest.fail("Dependency import must precede input/tool/output work")
++    monkeypatch.setattr(wrapper, "process_identity_preflight", missing_dependency)
++    monkeypatch.setattr(product, "file_identity", forbidden)
++    monkeypatch.setattr(wrapper, "owned_command", forbidden)
++    with pytest.raises(product.signing.PreparationError, match="PROCESS_IDENTITY_DEPENDENCY"):
++        product.construct_retained_full_setup(None, tmp_path / "missing-dependency", None, None, None, None,
++            None, None, deadline=0)
++    assert not (tmp_path / "missing-dependency").exists()
++
++
++@pytest.mark.parametrize("mode", ["timeout", "tool_drift", "version"])
++def test_native_attempt_receipts_never_claim_no_execution_after_launch_request(native_model, tmp_path, mode):
++    native_model["state"]["mode"] = mode
++    output = tmp_path / ("execution-evidence-" + mode)
++    with pytest.raises((product.ProductError, inno.ExtractionError, subprocess.TimeoutExpired)):
++        native_construct(native_model, output)
++    report = json.loads((output / "construction.json").read_bytes())
++    compiler = report["tool_execution"]["compiler"]
++    extractor = report["tool_execution"]["extractor"]
++    assert compiler["attempted"] is True and compiler["target_started"] is None
++    assert report["compiler_executed"] is None and report["passed"] is False
++    assert report["processes"][0]["attempted"] is True
++    if mode == "timeout":
++        assert compiler["completed_calls"] == 0 and report["processes"][0]["exit_code"] is None
++    else:
++        assert compiler["completed_calls"] == 1 and report["processes"][0]["exit_code"] == 0
++    if mode == "version":
++        assert report["extractor_executed"] is None and extractor["attempted"] is True
++        assert extractor["target_started"] is None and extractor["completed_calls"] == 1
++    else:
++        assert report["extractor_executed"] is False and extractor["attempted"] is False
++    assert all(report[key] is False for key in product.FULL_PREPARATION_FLAGS
++               if key not in {"compiler_executed", "extractor_executed"})

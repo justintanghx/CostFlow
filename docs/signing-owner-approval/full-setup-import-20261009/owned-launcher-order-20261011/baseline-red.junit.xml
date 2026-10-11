@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="0.470" timestamp="2026-10-11T10:00:38.360110+00:00" hostname="99c3226b73ca"><testcase classname="tests.test_cloud_wrapper_checkpoint" name="test_windows_fast_exit_launcher_identity_is_frozen_before_release" time="0.009"><failure message="scripts.release_signing_preflight.PreparationError: Wrapper checkpoint rejected: PROCESS_IDENTITY">monkeypatch = &lt;_pytest.monkeypatch.MonkeyPatch object at 0x7fda05c7be10&gt;
+
+    def test_windows_fast_exit_launcher_identity_is_frozen_before_release(monkeypatch):
+        from scripts import phase7s_pytest_lanes as lanes
+    
+        calls = []
+        state = {"exited": False}
+        class Pipe:
+            closed = False
+            def write(self, value):
+                calls.append("release")
+                state["exited"] = True  # Deterministic target/launcher immediate exit.
+            def close(self):
+                calls.append("close_stdin")
+                self.closed = True
+        class Process:
+            pid = 4242
+            stdin = Pipe()
+            def poll(self):
+                return 0 if state["exited"] else None
+            def wait(self, **kwargs):
+                calls.append("reap_launcher")
+                return 0
+        class Job:
+            def assign(self, process):
+                calls.append("assign")
+            def close(self):
+                calls.append("close_job")
+                state["exited"] = True
+        def identity(pid):
+            calls.append("identity")
+            return {"pid": pid, **({"identity_error": "NoSuchProcess"} if state["exited"]
+                                    else {"creation_time": 123.0})}
+        monkeypatch.setattr(wrapper, "os", SimpleNamespace(name="nt"))
+        monkeypatch.setattr(wrapper, "WindowsJob", Job)
+        monkeypatch.setattr(wrapper.subprocess, "Popen", lambda *a, **k: Process())
+        monkeypatch.setattr(wrapper, "process_identity_preflight", lambda: calls.append("dependency"), raising=False)
+        monkeypatch.setattr(lanes, "_lane_process_identity", identity)
+&gt;       owner = wrapper.OwnedCommand(["inert-fast-extractor"], Path.cwd(), {}, None)
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/test_cloud_wrapper_checkpoint.py:861: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+scripts/cloud_wrapper_checkpoint.py:301: in __init__
+    require(not self.birth.get("identity_error"), "PROCESS_IDENTITY")
+scripts/cloud_wrapper_checkpoint.py:399: in require
+    gate._require(condition, "Wrapper checkpoint rejected: " + code, "WRAPPER_" + code)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+condition = False, message = 'Wrapper checkpoint rejected: PROCESS_IDENTITY'
+code = 'WRAPPER_PROCESS_IDENTITY'
+
+    def _require(condition: bool, message: str, code: str = "PREPARATION_REJECTED") -&gt; None:
+        if not condition:
+&gt;           raise PreparationError(message, code)
+E           scripts.release_signing_preflight.PreparationError: Wrapper checkpoint rejected: PROCESS_IDENTITY
+
+scripts/release_signing_preflight.py:47: PreparationError</failure></testcase></testsuite></testsuites>

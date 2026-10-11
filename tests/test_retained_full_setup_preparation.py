@@ -347,3 +347,47 @@ def test_native_adapter_post_copy_drift_removes_only_its_unsigned_candidate(nati
     assert str(candidate) in {row["path"] for row in cleanup["files"]}
     assert (output / "inputs/preparation.json").read_bytes() == b"changed after public copy"
     assert native_model["model"][0].read_bytes() == native_model["state"]["original"]
+
+
+def test_native_dependency_preflight_precedes_inputs_tools_and_output(tmp_path, monkeypatch):
+    monkeypatch.setattr(product, "FULL_CONSTRUCTION_ENABLED", True)
+    monkeypatch.setattr(product, "sys", SimpleNamespace(platform="win32"))
+    for name, value in {"GITHUB_ACTIONS": "true", "RUNNER_OS": "Windows",
+                        "RUNNER_ENVIRONMENT": "github-hosted", "GITHUB_RUN_ATTEMPT": "1"}.items():
+        monkeypatch.setenv(name, value)
+    def missing_dependency():
+        wrapper.require(False, "PROCESS_IDENTITY_DEPENDENCY")
+    def forbidden(*args, **kwargs):
+        pytest.fail("Dependency import must precede input/tool/output work")
+    monkeypatch.setattr(wrapper, "process_identity_preflight", missing_dependency)
+    monkeypatch.setattr(product, "file_identity", forbidden)
+    monkeypatch.setattr(wrapper, "owned_command", forbidden)
+    with pytest.raises(product.signing.PreparationError, match="PROCESS_IDENTITY_DEPENDENCY"):
+        product.construct_retained_full_setup(None, tmp_path / "missing-dependency", None, None, None, None,
+            None, None, deadline=0)
+    assert not (tmp_path / "missing-dependency").exists()
+
+
+@pytest.mark.parametrize("mode", ["timeout", "tool_drift", "version"])
+def test_native_attempt_receipts_never_claim_no_execution_after_launch_request(native_model, tmp_path, mode):
+    native_model["state"]["mode"] = mode
+    output = tmp_path / ("execution-evidence-" + mode)
+    with pytest.raises((product.ProductError, inno.ExtractionError, subprocess.TimeoutExpired)):
+        native_construct(native_model, output)
+    report = json.loads((output / "construction.json").read_bytes())
+    compiler = report["tool_execution"]["compiler"]
+    extractor = report["tool_execution"]["extractor"]
+    assert compiler["attempted"] is True and compiler["target_started"] is None
+    assert report["compiler_executed"] is None and report["passed"] is False
+    assert report["processes"][0]["attempted"] is True
+    if mode == "timeout":
+        assert compiler["completed_calls"] == 0 and report["processes"][0]["exit_code"] is None
+    else:
+        assert compiler["completed_calls"] == 1 and report["processes"][0]["exit_code"] == 0
+    if mode == "version":
+        assert report["extractor_executed"] is None and extractor["attempted"] is True
+        assert extractor["target_started"] is None and extractor["completed_calls"] == 1
+    else:
+        assert report["extractor_executed"] is False and extractor["attempted"] is False
+    assert all(report[key] is False for key in product.FULL_PREPARATION_FLAGS
+               if key not in {"compiler_executed", "extractor_executed"})

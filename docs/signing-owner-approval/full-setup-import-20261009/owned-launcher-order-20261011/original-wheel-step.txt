@@ -1,0 +1,7 @@
+      - name: One existing hash-locked Windows process identity wheel
+        timeout-minutes: 1
+        run: |
+          python -I -B -m pip --isolated install --quiet --no-index --no-cache-dir --no-input --disable-pip-version-check --only-binary=:all: --no-deps --require-hashes -r "$env:GITHUB_WORKSPACE/control/.github/diagnostics/inno-tool-process.requirements.txt"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -I -B -c "import psutil; assert psutil.__version__ == '7.2.2'"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

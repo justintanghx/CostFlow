@@ -168,6 +168,7 @@ def command(args, work, log, deadline, diagnostics):
     with log.open("xb") as stream:
         code = wrapper.owned_command(args, work, child_environment(os.environ), stream,
                                      wrapper.budget(deadline, 120), diagnostics=diagnostics)
+    diagnostics["exit_code"] = code  # Observed owned launcher exit, before later validation.
     require(code == 0, "TOOL_EXIT")
     require(log.stat().st_size <= inno.MAX_LOG, "TOOL_LOG_CAP")
     wrapper.budget(deadline)

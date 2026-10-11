@@ -276,8 +276,19 @@ _LAUNCHER = ("import json,subprocess,sys; request=json.loads(sys.stdin.readline(
              "sys.exit(subprocess.call(request['args'],stdin=incoming))")
 
 
+def process_identity_preflight():
+    """Import the existing locked Windows dependency before creating a child."""
+    try:
+        import psutil
+    except (ImportError, OSError):
+        require(False, "PROCESS_IDENTITY_DEPENDENCY")
+    return psutil.__version__
+
+
 class OwnedCommand:
     def __init__(self, args, cwd, env, stream, stdin_path=None):
+        if os.name == "nt":
+            process_identity_preflight()
         self.job = WindowsJob() if os.name == "nt" else None
         self.process = None
         try:
@@ -293,12 +304,15 @@ class OwnedCommand:
                     incoming.close()
             if self.job:
                 self.job.assign(self.process)
-                self.process.stdin.write((json.dumps({"args": args, "stdin_path": str(stdin_path)
-                                                     if stdin_path is not None else None}) + "\n").encode())
-                self.process.stdin.close()
             from scripts.phase7s_pytest_lanes import _lane_process_identity
             self.birth = _lane_process_identity(self.process.pid)
             require(not self.birth.get("identity_error"), "PROCESS_IDENTITY")
+            if self.job:
+                # The launcher is still blocked on stdin: even an immediate
+                # target exit cannot precede this retained birth/Job binding.
+                self.process.stdin.write((json.dumps({"args": args, "stdin_path": str(stdin_path)
+                                                     if stdin_path is not None else None}) + "\n").encode())
+                self.process.stdin.close()
         except BaseException:
             self.close()
             raise
@@ -346,6 +360,9 @@ class OwnedCommand:
                     if self.process.poll() is None:
                         self.process.kill()
                     self.process.wait(timeout=3)
+                    incoming = self.process.stdin
+                    if incoming is not None and not getattr(incoming, "closed", True):
+                        incoming.close()
         elif self.process is not None:
             from scripts.phase7s_pytest_lanes import _terminate_lane_process
             self.process._costflow_spawn_identity = self.birth

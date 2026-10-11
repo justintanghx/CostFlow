@@ -822,6 +822,109 @@ def test_windows_launcher_cannot_start_tool_before_job_assignment(monkeypatch, a
     assert calls[-3:] == ["close_job", "kill_launcher", "reap_launcher"]
 
 
+def test_windows_fast_exit_launcher_identity_is_frozen_before_release(monkeypatch):
+    from scripts import phase7s_pytest_lanes as lanes
+
+    calls = []
+    state = {"exited": False}
+    class Pipe:
+        closed = False
+        def write(self, value):
+            calls.append("release")
+            state["exited"] = True  # Deterministic target/launcher immediate exit.
+        def close(self):
+            calls.append("close_stdin")
+            self.closed = True
+    class Process:
+        pid = 4242
+        stdin = Pipe()
+        def poll(self):
+            return 0 if state["exited"] else None
+        def wait(self, **kwargs):
+            calls.append("reap_launcher")
+            return 0
+    class Job:
+        def assign(self, process):
+            calls.append("assign")
+        def close(self):
+            calls.append("close_job")
+            state["exited"] = True
+    def identity(pid):
+        calls.append("identity")
+        return {"pid": pid, **({"identity_error": "NoSuchProcess"} if state["exited"]
+                                else {"creation_time": 123.0})}
+    monkeypatch.setattr(wrapper, "os", SimpleNamespace(name="nt"))
+    monkeypatch.setattr(wrapper, "WindowsJob", Job)
+    monkeypatch.setattr(wrapper.subprocess, "Popen", lambda *a, **k: Process())
+    monkeypatch.setattr(wrapper, "process_identity_preflight", lambda: calls.append("dependency"), raising=False)
+    monkeypatch.setattr(lanes, "_lane_process_identity", identity)
+    owner = wrapper.OwnedCommand(["inert-fast-extractor"], Path.cwd(), {}, None)
+    assert calls == ["dependency", "assign", "identity", "release", "close_stdin"]
+    assert owner.birth == {"pid": 4242, "creation_time": 123.0}
+    owner.close()
+    assert calls[-2:] == ["close_job", "reap_launcher"]
+
+
+@pytest.mark.parametrize("failure", ["assign", "identity", "release"])
+def test_windows_launcher_pre_release_failure_closes_owned_job_and_pipe(monkeypatch, failure):
+    from scripts import phase7s_pytest_lanes as lanes
+
+    calls = []
+    state = {"exited": False}
+    class Pipe:
+        closed = False
+        def write(self, value):
+            calls.append("release")
+            if failure == "release":
+                raise BrokenPipeError("explicit inert release failure")
+        def close(self):
+            calls.append("close_stdin")
+            self.closed = True
+    class Process:
+        pid = 4242
+        stdin = Pipe()
+        def poll(self):
+            return 0 if state["exited"] else None
+        def wait(self, **kwargs):
+            calls.append("reap_launcher")
+            return 0
+    class Job:
+        def assign(self, process):
+            calls.append("assign")
+            wrapper.require(failure != "assign", "JOB_ASSIGN")
+        def close(self):
+            calls.append("close_job")
+            state["exited"] = True
+    def identity(pid):
+        calls.append("identity")
+        return {"pid": pid, **({"identity_error": "AccessDenied"} if failure == "identity"
+                                else {"creation_time": 123.0})}
+    monkeypatch.setattr(wrapper, "os", SimpleNamespace(name="nt"))
+    monkeypatch.setattr(wrapper, "WindowsJob", Job)
+    monkeypatch.setattr(wrapper.subprocess, "Popen", lambda *a, **k: Process())
+    monkeypatch.setattr(wrapper, "process_identity_preflight", lambda: None)
+    monkeypatch.setattr(lanes, "_lane_process_identity", identity)
+    with pytest.raises((gate.PreparationError, BrokenPipeError)):
+        wrapper.OwnedCommand(["inert-tool"], Path.cwd(), {}, None)
+    if failure != "release":
+        assert "release" not in calls
+    else:
+        assert calls.index("identity") < calls.index("release")
+    assert calls[-3:] == ["close_job", "reap_launcher", "close_stdin"]
+
+
+def test_missing_locked_psutil_stops_before_job_or_launcher(monkeypatch):
+    monkeypatch.setattr(wrapper, "os", SimpleNamespace(name="nt"))
+    monkeypatch.setitem(sys.modules, "psutil", None)
+    def forbidden(*args, **kwargs):
+        pytest.fail("Missing psutil must reject before Job/Popen")
+    monkeypatch.setattr(wrapper, "WindowsJob", forbidden)
+    monkeypatch.setattr(wrapper.subprocess, "Popen", forbidden)
+    with pytest.raises(gate.PreparationError) as rejected:
+        wrapper.OwnedCommand(["inert-tool"], Path.cwd(), {}, None)
+    assert rejected.value.code == "WRAPPER_PROCESS_IDENTITY_DEPENDENCY"
+
+
 @pytest.fixture
 def paused_json(monkeypatch):
     @contextmanager

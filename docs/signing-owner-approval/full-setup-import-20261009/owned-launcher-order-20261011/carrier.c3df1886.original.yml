@@ -1,0 +1,192 @@
+name: Closed public Windows material and cleanup diagnostic
+run-name: CostFlow fixed Inno tool diagnostic attempt ${{ github.run_attempt }}
+on:
+  workflow_dispatch:
+    inputs:
+      reviewed_source_sha:
+        description: Exact separately reviewed candidate commit, equal to workflow SHA
+        required: true
+        type: string
+      reviewed_source_tree:
+        description: Exact separately reviewed candidate tree
+        required: true
+        type: string
+      zero_spend_evidence_sha256:
+        description: SHA256 of fresh owner included minutes and storage review
+        required: true
+        type: string
+      budget_reviewed_at:
+        description: UTC review timestamp at most one hour old
+        required: true
+        type: string
+      included_standard_minutes_remaining:
+        description: Unreserved included allowance, at least 20 standard units
+        required: true
+        type: string
+      included_artifact_bytes_remaining:
+        description: Unreserved included storage allowance, at least 2097152 bytes
+        required: true
+        type: string
+      confirm_zero_incremental_spend:
+        description: Owner verified included allowance and no paid overage
+        required: true
+        default: false
+        type: boolean
+      confirm_native_tool_check:
+        description: Explicit approval for only this fixed public tool diagnostic
+        required: true
+        default: false
+        type: boolean
+permissions:
+  contents: read
+concurrency:
+  group: costflow-native-inno-tool-qualification-20261009
+  cancel-in-progress: false
+jobs:
+  native_inno_tool:
+    if: >-
+      false &&
+      github.repository == 'justintanghx/CostFlow' && github.event_name == 'workflow_dispatch' &&
+      github.actor == 'justintanghx' && github.triggering_actor == 'justintanghx' &&
+      github.run_attempt == 1 && github.ref == 'refs/heads/prep/inno-windows-tool-qualification-20261009' &&
+      github.workflow_sha == github.sha && inputs.confirm_native_tool_check == true && inputs.reviewed_source_sha == github.sha
+    runs-on: windows-2025
+    timeout-minutes: 8
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+      GIT_CONFIG_COUNT: '1'
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: 'false'
+      CF_ZERO_SPEND_SHA256: ${{ inputs.zero_spend_evidence_sha256 }}
+      CF_BUDGET_REVIEWED_AT: ${{ inputs.budget_reviewed_at }}
+      CF_INCLUDED_MINUTES: ${{ inputs.included_standard_minutes_remaining }}
+      CF_INCLUDED_ARTIFACT_BYTES: ${{ inputs.included_artifact_bytes_remaining }}
+      CF_ZERO_INCREMENTAL_SPEND: ${{ inputs.confirm_zero_incremental_spend }}
+      CF_CONFIRM_TOOL_CHECK: ${{ inputs.confirm_native_tool_check }}
+      CF_WORKFLOW_SHA: ${{ github.workflow_sha }}
+      CF_WORKFLOW_TREE: ${{ inputs.reviewed_source_tree }}
+      CF_DIAGNOSTIC_SCRIPT_SHA256: cc2a92954f90e407d6067d4af2c2430264adc5e51947c04d2d6ec9a2c96ba615
+    steps:
+      - name: Require fresh owner allowance on hosted native Windows
+        timeout-minutes: 1
+        run: |
+          $cfDeadline = [DateTimeOffset]::UtcNow.AddSeconds(390).ToString('o')
+          "CF_DIAGNOSTIC_DEADLINE=$cfDeadline" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          @'
+          import datetime, os, re
+          e = os.environ
+          assert e['RUNNER_ENVIRONMENT'] == 'github-hosted' and e['RUNNER_OS'] == 'Windows' and e['RUNNER_ARCH'] == 'X64'
+          assert e['CF_ZERO_INCREMENTAL_SPEND'] == 'true' and e['CF_CONFIRM_TOOL_CHECK'] == 'true'
+          assert re.fullmatch('[0-9a-f]{64}', e['CF_ZERO_SPEND_SHA256'])
+          stamp = datetime.datetime.fromisoformat(e['CF_BUDGET_REVIEWED_AT'].replace('Z', '+00:00'))
+          assert stamp.tzinfo is not None and stamp.utcoffset().total_seconds() == 0
+          assert 0 <= (datetime.datetime.now(datetime.timezone.utc) - stamp).total_seconds() <= 3600
+          assert re.fullmatch('[0-9]+', e['CF_INCLUDED_MINUTES']) and 20 <= int(e['CF_INCLUDED_MINUTES']) <= 100000
+          assert re.fullmatch('[0-9]+', e['CF_INCLUDED_ARTIFACT_BYTES']) and 2097152 <= int(e['CF_INCLUDED_ARTIFACT_BYTES']) <= 2**60
+          '@ | python -I -B -
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Checkout exact reviewed diagnostic candidate
+        timeout-minutes: 1
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: control
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Immutable same-repository public materials and accepted supplier
+        timeout-minutes: 1
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: bbcbb30cf33f0b19efba64eb3623d8948dfb2273
+          path: supply
+          fetch-depth: 1
+          persist-credentials: false
+          lfs: false
+          sparse-checkout: |
+            tools/public-supply/inno-6.4.0-666bbba8
+            docs/signing-owner-approval/public-tool-delivery-order-20261011
+            docs/signing-owner-approval/exact-disabled-install-20261010/owner-source-71a3d52c
+            docs/signing-owner-approval/public-tool-supply-20261010
+      - name: Exact unchanged consumer implementation
+        timeout-minutes: 1
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: 71a3d52c83fd0a7b42e6476c72949b80859b972e
+          path: controller
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Native Python 3.13.7 without cache
+        timeout-minutes: 2
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.13.7'
+      - name: Bind exact candidate before the public check
+        timeout-minutes: 1
+        run: |
+          @'
+          import hashlib, os, pathlib, subprocess, sys
+          assert sys.version.split()[0] == '3.13.7'
+          root = pathlib.Path(os.environ['GITHUB_WORKSPACE']) / 'control'
+          def git(*args):
+              return subprocess.check_output(['git', '-C', str(root), *args], text=True, timeout=10).strip()
+          assert git('rev-parse', 'HEAD') == os.environ['GITHUB_SHA'] == os.environ['CF_WORKFLOW_SHA']
+          assert git('rev-parse', 'HEAD^{tree}') == os.environ['CF_WORKFLOW_TREE']
+          assert not git('status', '--porcelain', '--untracked-files=all')
+          for name, digest in (
+              ('.github/diagnostics/native-public-tool-material-check.py', os.environ['CF_DIAGNOSTIC_SCRIPT_SHA256']),
+          ):
+              path = root / name
+              assert path.is_file() and not any(p.is_symlink() or p.is_junction() for p in (path, *path.parents))
+              assert hashlib.sha256(path.read_bytes()).hexdigest() == digest
+          '@ | python -I -B -
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Real public materialization discovery and literal cleanup
+        id: qualify
+        timeout-minutes: 2
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $pwshPath = (Get-Process -Id $PID).Path
+          python -I -B "$env:GITHUB_WORKSPACE/control/.github/diagnostics/native-public-tool-material-check.py" --supply-root "$env:GITHUB_WORKSPACE/supply" --controller-root "$env:GITHUB_WORKSPACE/controller" --output "$env:RUNNER_TEMP/costflow-native-inno-tool-check" --pwsh-path "$pwshPath"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Require bounded actual public report
+        if: always()
+        id: report
+        timeout-minutes: 1
+        run: |
+          @'
+          import json, os, pathlib
+          path = pathlib.Path(os.environ['RUNNER_TEMP']) / 'costflow-native-inno-tool-check/summary.json'
+          assert path.is_file() and not path.is_symlink() and not path.is_junction() and 0 < path.stat().st_size <= 32768
+          data = json.loads(path.read_bytes())
+          assert data['schema'] == 'costflow.public_material_native_check.v1'
+          assert data['source']['workflow_sha'] == os.environ['GITHUB_SHA'] == os.environ['CF_WORKFLOW_SHA']
+          assert data['source']['run_id'] == os.environ['GITHUB_RUN_ID'] and data['source']['attempt'] == 1
+          assert data['source']['supply_commit'] == 'bbcbb30cf33f0b19efba64eb3623d8948dfb2273'
+          assert data['source']['controller_commit'] == '71a3d52c83fd0a7b42e6476c72949b80859b972e'
+          assert data['original_profile_sha256'] == '7e142c419e6539b5526dbfb4edcb50dbed26655678e8deac3ec42c1b383c7d23'
+          for flag in ('ready','enabled','execution_authorized','windows_qualified','consumer_qualified','signing_allowed','signing_performed',
+                       'private_key_used','installer_executed','trust_store_changed','promotion_allowed',
+                       'full_signing_chain_qualified','original_profile_rewritten','platform_cancellation_proved',
+                       'compiler_executed','extractor_executed','signtool_executed','process_tree_cleanup_tested'):
+              assert data[flag] is False
+          assert data['controlled_exception_is_platform_cancel'] is False
+          if data['passed']:
+              assert data['materialization']['passed'] and data['materialization']['zip_members'] == 104
+              assert data['identity_discovery']['passed']
+              assert data['materialization']['entry'] == 'public_inputs'
+              assert all(row['passed'] for row in data['cleanup'].values())
+          '@ | python -I -B -
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Upload only small public summary for one day
+        if: always() && steps.report.outcome == 'success'
+        timeout-minutes: 1
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: costflow-native-inno-tool-check-${{ github.run_id }}-attempt1
+          path: ${{ runner.temp }}/costflow-native-inno-tool-check/summary.json
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 9

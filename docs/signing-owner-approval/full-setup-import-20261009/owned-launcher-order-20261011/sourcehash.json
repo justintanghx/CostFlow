@@ -1,0 +1,159 @@
+{
+  "schema": "costflow.owned_launcher_preparation.v1",
+  "base_commit": "f68a37e83874d722ff1d95ca38243238cb854237",
+  "base_tree": "6945ed625c4694f2e5d84cba30ac093b292f9c75",
+  "files": {
+    "scripts/cloud_wrapper_checkpoint.py": {
+      "before": {
+        "bytes": 42124,
+        "sha256": "c6fc5a4969a63d4266fbad5f00fc2b51eb8af0f09161d189437f77b9b27f6a17"
+      },
+      "candidate": {
+        "bytes": 42817,
+        "sha256": "26e1757a084749884868f9f09893d6e20777c32dc0d85a25c49e7da20f7129ed"
+      }
+    },
+    "scripts/cloud_full_setup.py": {
+      "before": {
+        "bytes": 20039,
+        "sha256": "0c198327abbd8ccd94a9448cf6c45e782e7ce420a8af5d113e2ace43b10bdddb"
+      },
+      "candidate": {
+        "bytes": 20133,
+        "sha256": "aff8e73076aa4e62259841cb74770d436378221f1e581b5e6878d018b86c606b"
+      }
+    },
+    "scripts/cloud_unsigned_product.py": {
+      "before": {
+        "bytes": 83799,
+        "sha256": "a3c45ed7137305b2ebd9eceed811385a207bd011fd6e7dda75d1b93c988633ba"
+      },
+      "candidate": {
+        "bytes": 84595,
+        "sha256": "0f999e614c6b4773498939318abaf242274d93b58a42a5df172372ac7519bba5"
+      }
+    },
+    "tests/test_cloud_wrapper_checkpoint.py": {
+      "before": {
+        "bytes": 40571,
+        "sha256": "52915286daf068581a1d41ed13c7f808e1bd9a901625cc6730cd20878a3dac67"
+      },
+      "candidate": {
+        "bytes": 44923,
+        "sha256": "d5c2fee2574b99ea3e4ff7b3011592e9e4a55f72f0ab315e9bdd9eabd841b9bc"
+      }
+    },
+    "tests/test_retained_full_setup_preparation.py": {
+      "before": {
+        "bytes": 19677,
+        "sha256": "33d5d6353a20f5010d0954c7392c0ebf1e20a9058ac811c5880359d483da5b11"
+      },
+      "candidate": {
+        "bytes": 22325,
+        "sha256": "3e2ce44641ecc45f21b7f8fb66da92c3ba2ad62cd3c8cc8776888c63a3bf0445"
+      }
+    }
+  },
+  "unchanged_controls": {
+    "scripts/Invoke-DerivedPackageOwner.ps1": {
+      "bytes": 19650,
+      "sha256": "daddb1d0cf90dd1a9eefe269a930b5069fdf80d27fc464c91b28b80c6ad99a3a"
+    },
+    "scripts/Invoke-PreparedSigning.ps1": {
+      "bytes": 50387,
+      "sha256": "6b5729d3c6fff42056b861978781180cb6cb3f7fd8b69ede8d16dfe9bd17d07a"
+    },
+    "scripts/cloud_derived_package_owner.py": {
+      "bytes": 90986,
+      "sha256": "23f9072d2bd14846bc4624df6fed15b315f6920a4fde33b7d3352339d7c65e74"
+    },
+    "scripts/cloud_wrapper_live_owner.py": {
+      "bytes": 19288,
+      "sha256": "2752efd130278bb421224ca209cabb3dcbdca282f702d81f3ee05845626b3709"
+    },
+    "scripts/read_inno_payload.py": {
+      "bytes": 13164,
+      "sha256": "ca863d5df8c6dbae8b3dc6983ea9180a22bc80d8f06b5fde6e22bd6de75e0a2f"
+    },
+    "scripts/cloud_inno_compiler_lock.json": {
+      "bytes": 16988,
+      "sha256": "c44e4bc9d2993bba84b68fede783b7f6e0a772df9a1811445b6af0f776e9776e"
+    },
+    "scripts/cloud_inno_extract_windows_lock.json": {
+      "bytes": 4179,
+      "sha256": "5e5ce0cad603feade8b7a3d2eecd0a1fad0c39c24c6be99d66395932cd04f7b5"
+    },
+    "scripts/cloud_derived_package_policy.disabled.json": {
+      "bytes": 3923,
+      "sha256": "c48fc915d308e0cdd71c44da83d1f2b9bb751fccbc255c615115db3c00e71772"
+    },
+    ".github/workflows/cloud-derived-package-owner.disabled.yml": {
+      "bytes": 2030,
+      "sha256": "6f05758069eaad6caecd156a1a6c9ba3d356ebb07c4e2d9239993cd7da429507"
+    },
+    ".github/workflows/ci.yml": {
+      "bytes": 46225,
+      "sha256": "b1a8ce43ebf6f1b482089e58fa2fbf39aefea49a66b33b9092a4af217e38bbf0"
+    },
+    ".github/workflows/native-minimum-diagnostic.yml": {
+      "bytes": 10950,
+      "sha256": "c479ce21fe33b9069e07be88bb4351647a58d552238e4047049668a3a83bc8a0"
+    },
+    "installer/CostFlow-Full-Setup.iss": {
+      "bytes": 10206,
+      "sha256": "4313c1a5680fe6c28a736734321c0efab175f3bf92131cc9f1cbae54cdef8d6d"
+    },
+    "velopack_poc/InstallCert.ps1": {
+      "bytes": 2664,
+      "sha256": "162af7974c774d68a3ba84f9e97ddd9a06bdbcadd5c643d075d6a942a5070ae9"
+    },
+    "scripts/build_full_setup.py": {
+      "bytes": 11598,
+      "sha256": "16b8fd7f2f8198b2bf34aa86ead43ef659fe8f4118257272918385739148fe35"
+    },
+    "requirements/cloud-dev.lock": {
+      "bytes": 185751,
+      "sha256": "f9b3e560dcd1f62a1ddde8c8f61447a1dd33944b3c9725b8a3e249fa19163477"
+    },
+    ".github/diagnostics/unsigned-product-process.requirements.txt": {
+      "bytes": 317,
+      "sha256": "d4997cea130e03820992a3684b983a1ca58753a93c6158b15c7ae57c8414ff60"
+    }
+  },
+  "carrier": {
+    "base_commit": "c3df188690b6be48f5aa9ec895165fb3bfb43322",
+    "base_tree": "42a265cb9e0c1dc3696fa48d7943d5b2cf0e624f",
+    "source_tree_after_patch": "8f3c59cde6ddfc5f0dbe8386b96601c3bcf87209",
+    "original": {
+      "bytes": 10050,
+      "sha256": "4cce0ba423aeb9c55cec6242d465e56d8653c41642c45c8c01b908340425373c"
+    },
+    "candidate": {
+      "bytes": 10617,
+      "sha256": "0e23727a1a14e4416089d398af922b719823b1227089eb9a764ca3bf1bbeb282"
+    },
+    "patch": {
+      "bytes": 1206,
+      "sha256": "fe31c96cd2381bee85201ded5745e657ba098ac850f691c08fabbb31857e147b"
+    },
+    "old_branch_modified": false,
+    "old_controller_pin_still_71a3d52": true,
+    "fixed_controller_wiring": "pending explicit future immutable source review before any native run"
+  },
+  "dependency": {
+    "name": "psutil",
+    "version": "7.2.2",
+    "wheel": "psutil-7.2.2-cp37-abi3-win_amd64.whl",
+    "wheel_sha256": "eb7e81434c8d223ec4a219b5fc1c47d0417b12be7ea866e24fb5ad6e84b3d988",
+    "original_requirement": {
+      "bytes": 317,
+      "sha256": "d4997cea130e03820992a3684b983a1ca58753a93c6158b15c7ae57c8414ff60"
+    },
+    "original_step_source": "5c32b22311bf6b797cecec229a6677e124415990",
+    "new_dependency_source": false,
+    "installed_here": false
+  },
+  "entry_enabled": false,
+  "signing_permissions_expanded": false,
+  "execution_receipt_semantics": "False before any invocation attempt; null unknown after attempt because only launcher is observed. attempted, completed and actual returned launcher exit code recorded independently of readback success."
+}

@@ -1,0 +1,18 @@
+diff --git a/.github/workflows/native-minimum-diagnostic.yml b/.github/workflows/native-minimum-diagnostic.yml
+index 4d2b671fa9928b75cea079862e92e62bb2935cde..3a3083e8ed60c6a1b2f40226ead56856c72544c7 100644
+--- a/.github/workflows/native-minimum-diagnostic.yml
++++ b/.github/workflows/native-minimum-diagnostic.yml
+@@ -143,6 +143,13 @@ jobs:
+               assert hashlib.sha256(path.read_bytes()).hexdigest() == digest
+           '@ | python -I -B -
+           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
++      - name: One existing hash-locked Windows process identity wheel
++        timeout-minutes: 1
++        run: |
++          python -I -B -m pip --isolated install --quiet --no-index --no-cache-dir --no-input --disable-pip-version-check --only-binary=:all: --no-deps --require-hashes -r "$env:GITHUB_WORKSPACE/control/.github/diagnostics/inno-tool-process.requirements.txt"
++          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
++          python -I -B -c "import psutil; assert psutil.__version__ == '7.2.2'"
++          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+       - name: Real public materialization discovery and literal cleanup
+         id: qualify
+         timeout-minutes: 2

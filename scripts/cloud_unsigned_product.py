@@ -971,6 +971,7 @@ def construct_retained_full_setup(outer, output, expected_source, expected_run, 
     from scripts import cloud_wrapper_checkpoint as wrapper
     from scripts import read_inno_payload as inno
 
+    wrapper.process_identity_preflight()
     compiler_root, extractor = Path(compiler_root), Path(extractor)
     source_pins = {name: file_identity(ROOT / name) for name in
                   ("scripts/cloud_unsigned_product.py", "scripts/cloud_full_setup.py", "scripts/read_inno_payload.py")}
@@ -1010,6 +1011,8 @@ def construct_retained_full_setup(outer, output, expected_source, expected_run, 
     output = cloud_dev.fresh_output(str(target))
     report = {"schema": "costflow.retained_full_setup_construction.v1", "passed": False,
               "producer_source": expected_source, "producer_run_id": expected_run,
+              "tool_execution": {role: {"attempted": False, "completed_calls": 0, "target_started": False}
+                                 for role in ("compiler", "extractor")},
               "processes": [], "temporary_cleanup_complete": False, **FULL_PREPARATION_FLAGS}
     work = None
     primary_error = None
@@ -1046,15 +1049,24 @@ def construct_retained_full_setup(outer, output, expected_source, expected_run, 
 
         def command(label, args):
             unchanged_inputs()
-            row = {"stage": label, "tree_cleanup_complete": False}
+            role = "compiler" if label == "compile" else "extractor"
+            # Popen owns a launcher, not direct evidence of the target child.
+            # Preserve uncertainty even when later checks or reader calls fail.
+            report[role + "_executed"] = None
+            report["tool_execution"][role].update(attempted=True, target_started=None)
+            row = {"stage": label, "attempted": True, "completed": False,
+                   "target_started": None, "exit_code": None, "tree_cleanup_complete": False}
             report["processes"].append(row)
-            text = full.command(args, work, logs / (label + ".log"), deadline, row)
+            try:
+                text = full.command(args, work, logs / (label + ".log"), deadline, row)
+            finally:
+                row["completed"] = row.get("exit_code") is not None
+                report["tool_execution"][role]["completed_calls"] += int(row["completed"])
             require(row.get("tree_cleanup_complete") is True, "FULL_CONSTRUCTION_TREE_CLEANUP")
             unchanged_inputs()
             return text
 
         command("compile", full_builder.compiler_arguments(iscc, VERSION, compiled, staged))
-        report["compiler_executed"] = True
         require({p.name for p in compiled.iterdir()} == {filename}, "FULL_CONSTRUCTION_OUTPUT_SCOPE")
         unsigned = compiled / filename
         unsigned_pin = file_identity(unsigned)
@@ -1072,7 +1084,6 @@ def construct_retained_full_setup(outer, output, expected_source, expected_run, 
         report["extraction"] = inno._extract_known_public_bytes(extractor, lock, unsigned,
             {"schema": "costflow.inno_known_input.v1", "installer": unsigned_pin,
              "files": preview["extracted_files"]}, extracted, run=read)
-        report["extractor_executed"] = True
         report["nested"] = signing.verify_inno_payload_bound(extracted, setup,
             inputs / "staged/dist_full/costflow_ca.cer", inputs / "staged/dist_full/InstallCert.ps1", full_package)
         signing._inventory(native_rows + [{**row, "path": "unsigned-readback/" + row["path"]}
