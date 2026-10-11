@@ -842,9 +842,19 @@ The missing interfaces are exact and cannot be inferred from old authority:
   private read/download interface and config/token-persistence policy, existing
   decrypt custody and target. There is no callable OneDrive connector here.
   `backup.sh --encrypted-copy` encrypts/uploads/readbacks; it is not a bounded
-  private download/decrypt controller. That retrieval/decrypt lifecycle remains
-  unimplemented for a selected real object. Do not add another client, credentials
-  or destination before the existing route/format/custody is selected.
+  private download/decrypt controller. The retained
+  [`encrypted_backup_restore.py`](../../scripts/encrypted_backup_restore.py)
+  implements bounded exact-object download, ciphertext hash/size verification
+  against the encrypted-copy receipt, age decryption, and verification against
+  independently supplied plaintext hash/size. Its `plan_isolated_restore` wires
+  verified PGDMP bytes to the existing staging plan; it does not apply a restore.
+  A real selected object and accepted byte bindings, an independent source oracle
+  and full coverage facts from the same capture, private config/key custody and
+  actual recovery acceptance are still missing. Source preparation is not recovery
+  success. Even default `prepare(fetch=False)` opens/checks the private rclone
+  configuration and reads/validates the age private key before returning a plan;
+  do not execute it for pure documentation preparation. Do not add another client,
+  credentials or destination before the existing route/format/custody is selected.
 
 The owner supplies the existing callable route and private bindings once; the
 agent can then invoke the retained entries directly through that route without
