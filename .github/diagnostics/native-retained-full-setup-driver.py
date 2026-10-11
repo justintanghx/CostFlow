@@ -1,4 +1,4 @@
-"""Closed retained-unsigned carrier wiring; historical signing policy is evidence only."""
+"""Retained unsigned diagnostic; historical signing policy is evidence only."""
 from __future__ import annotations
 
 import argparse
@@ -18,9 +18,9 @@ import zipfile
 from datetime import UTC, datetime
 from pathlib import Path
 
-DRIVER_ENABLED = False  # A future reviewed source change, never an input/environment switch.
-CONTROLLER = "9a65e152d15a1b575269a7c0175d379fb222f743"
-CONTROLLER_TREE = "dcddb2743d794bb009d04bac48a38ca56e1c72db"
+DRIVER_ENABLED = True  # Immutable unsigned diagnostic source, never an input/environment switch.
+CONTROLLER = "bab047bb00a6b48bd33ef30dedd9f13353af5796"
+CONTROLLER_TREE = "2a7897da634054b494b5c64d67040396eb551072"
 SUPPLY = "bbcbb30cf33f0b19efba64eb3623d8948dfb2273"
 SUPPLY_TREE = "2f58307b3b0b05d12e3753eb86f630eca772de8a"
 HISTORICAL_CONTROLLER = {"commit": "71a3d52c83fd0a7b42e6476c72949b80859b972e",
@@ -43,7 +43,7 @@ RECEIPT = {"bytes": 1003, "sha256": "19578cb4721f5b53d2169d44b6d138296926b1221fc
 PRODUCER = {"commit": "e1753a97b95ced195fe2ccb958d3cdc44ae0fe9d", "tree": "8ecb5d37db7643e8ae795536a4a84cde1944d805"}
 PRODUCER_RUN = "38016567437"
 CA = {"bytes": 1382, "sha256": "5d4e6ba6d3bb0ac2a39e270874f3ea6a9afa3239c05cb9d706583b0cbd44e5a9"}
-# Exact 9a65 bytes, including every imported project module and owned-launcher dependency.
+# Exact unsigned controller bytes, including every imported module and owned-launcher dependency.
 SOURCE_PINS = {'costflow/__init__.py': {'bytes': 237,
                           'sha256': '93b7979db1cd3be54d4baa90b8329454cc40c85fd6da77c349cf73dea98331a7'},
  'costflow/services/__init__.py': {'bytes': 1,
@@ -64,8 +64,8 @@ SOURCE_PINS = {'costflow/__init__.py': {'bytes': 237,
                                                   'sha256': '5e5ce0cad603feade8b7a3d2eecd0a1fad0c39c24c6be99d66395932cd04f7b5'},
  'scripts/cloud_release_assets.py': {'bytes': 58487,
                                      'sha256': 'a45bd3b4a5d7009b09613d26308ab3499a9535b437169df39f6d5f96f0b3b599'},
- 'scripts/cloud_unsigned_product.py': {'bytes': 84595,
-                                       'sha256': '0f999e614c6b4773498939318abaf242274d93b58a42a5df172372ac7519bba5'},
+ 'scripts/cloud_unsigned_product.py': {'bytes': 84601,
+                                       'sha256': '14ca7f4cd1f6887e96beff8e93ab6204b6f42fe7e46636b095cada7a5d412703'},
  'scripts/cloud_velopack_fixture.py': {'bytes': 65643,
                                        'sha256': '00ae39d8b02ec9fbccc7c0b3e82afbb2760370bf97f601e16a3365f97a1ebc28'},
  'scripts/cloud_wrapper_checkpoint.py': {'bytes': 42817,
@@ -245,7 +245,7 @@ def construct(product, outer, output, value, deadline):
 
 
 def run(options, report):
-    deadline, cleanup_deadline = authority()  # Closed before source reads or directory creation.
+    deadline, cleanup_deadline = authority()  # Host/source/budget admission precedes reads or directory creation.
     control = Path(__file__).absolute().parents[2]
     source(control, os.environ["CF_WORKFLOW_SHA"], os.environ["CF_WORKFLOW_TREE"])
     ordinary(Path(__file__).absolute())

@@ -1,0 +1,25 @@
+{
+  "initial": {
+    "passed": 6,
+    "failed": 1,
+    "deselected": 37,
+    "failure": "historic literal closed-workflow expectation; corrected and individually rerun"
+  },
+  "final_additional": {
+    "passed": 8,
+    "failed": 0,
+    "deselected": 14
+  },
+  "total_distinct_passed": 14,
+  "ruff": "passed four affected Python files",
+  "ast": "passed four affected files",
+  "workflow_embedded_python_blocks": [
+    "Require fresh owner allowance on hosted native Windows",
+    "Bind exact carrier before the reviewed process wheel",
+    "Require bounded actual unsigned report"
+  ],
+  "powershell_ast": "not rerun; interpreter unavailable; changed blocks alter only embedded Python/source pins, outer PowerShell syntax retained",
+  "reuse": "old reader/adapter/wrapper/download/deadline/receipt tests and evidence reused; no broad suite",
+  "native_executions": 0,
+  "actions_dispatches": 0
+}

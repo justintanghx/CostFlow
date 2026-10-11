@@ -1,4 +1,4 @@
-name: Closed retained unsigned Full Setup carrier preparation
+name: Retained unsigned Full Setup diagnostic
 run-name: CostFlow retained unsigned Full Setup attempt ${{ github.run_attempt }}
 on:
   workflow_dispatch:
@@ -45,7 +45,6 @@ concurrency:
 jobs:
   native_inno_tool:
     if: >-
-      false &&
       github.repository == 'justintanghx/CostFlow' && github.event_name == 'workflow_dispatch' &&
       github.actor == 'justintanghx' && github.triggering_actor == 'justintanghx' &&
       github.run_attempt == 1 && github.ref == 'refs/heads/prep/full-setup-retained-inputs-20261011' &&
@@ -71,7 +70,7 @@ jobs:
       CF_ORIGINAL_RECEIPT_SHA256: 19578cb4721f5b53d2169d44b6d138296926b1221fc2bf128b604a24580bab84
       CF_WORKFLOW_SHA: ${{ github.workflow_sha }}
       CF_WORKFLOW_TREE: ${{ inputs.reviewed_source_tree }}
-      CF_DIAGNOSTIC_SCRIPT_SHA256: 680c7bc1481bbbe870b3160963ac0b91021655fde8ec18b04302ba85008114da
+      CF_DIAGNOSTIC_SCRIPT_SHA256: be67f1e77a655c43a7095c3dfcb802567539545c28be9e8bc71af4c5cf439f9e
     steps:
       - name: Require fresh owner allowance on hosted native Windows
         timeout-minutes: 1
@@ -117,7 +116,7 @@ jobs:
         timeout-minutes: 1
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
-          ref: 9a65e152d15a1b575269a7c0175d379fb222f743
+          ref: bab047bb00a6b48bd33ef30dedd9f13353af5796
           path: controller
           fetch-depth: 1
           persist-credentials: false
@@ -165,7 +164,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -I -B -c "import psutil; assert psutil.__version__ == '7.2.2'"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Closed retained unsigned construction and exact cleanup
+      - name: Retained unsigned construction and exact cleanup
         if: success() && steps.originals.outcome == 'success'
         id: construct
         timeout-minutes: 6
@@ -204,8 +203,8 @@ jobs:
           assert data['source']['workflow_sha'] == os.environ['GITHUB_SHA'] == os.environ['CF_WORKFLOW_SHA']
           assert data['source']['workflow_tree'] == os.environ['CF_WORKFLOW_TREE']
           assert data['source']['run_id'] == os.environ['GITHUB_RUN_ID'] and data['source']['attempt'] == 1
-          assert data['source']['controller_commit'] == '9a65e152d15a1b575269a7c0175d379fb222f743'
-          assert data['source']['controller_tree'] == 'dcddb2743d794bb009d04bac48a38ca56e1c72db'
+          assert data['source']['controller_commit'] == 'bab047bb00a6b48bd33ef30dedd9f13353af5796'
+          assert data['source']['controller_tree'] == '2a7897da634054b494b5c64d67040396eb551072'
           assert data['source']['supply_commit'] == 'bbcbb30cf33f0b19efba64eb3623d8948dfb2273'
           assert data['original_profile_sha256'] == '7e142c419e6539b5526dbfb4edcb50dbed26655678e8deac3ec42c1b383c7d23'
           assert data['imported_wrapper_sha256'] == '26e1757a084749884868f9f09893d6e20777c32dc0d85a25c49e7da20f7129ed'
@@ -217,7 +216,13 @@ jobs:
               observed = data['construction']
               assert observed['passed'] and observed['temporary_cleanup_complete'] and data['cleanup']['complete']
               assert observed['extracted_files'] == 3 and observed['processes']
-              assert all(row['tree_cleanup_complete'] is True for row in observed['processes'])
+              rows = observed['processes']
+              assert [row['stage'] for row in rows] == ['compile', 'extract-1', 'extract-2', 'extract-3']
+              assert all(row['attempted'] is True and row['completed'] is True and row['target_started'] is None
+                         and row['exit_code'] == 0 and row['tree_cleanup_complete'] is True for row in rows)
+              assert observed['tool_execution'] == {
+                  'compiler': {'attempted': True, 'completed_calls': 1, 'target_started': None},
+                  'extractor': {'attempted': True, 'completed_calls': 3, 'target_started': None}}
               assert observed['compiler_executed'] is None and observed['extractor_executed'] is None
               for flag in ('enabled','execution_authorized','signing_allowed','installer_executed','trust_store_changed'):
                   assert observed[flag] is False

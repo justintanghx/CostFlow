@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="7" time="0.991" timestamp="2026-10-11T15:05:40.123609+00:00" hostname="3665bfbd2798"><testcase classname="tests.test_retained_unsigned_carrier_wiring" name="test_closed_carrier_refuses_before_source_or_output_access" time="0.010" /><testcase classname="tests.test_retained_unsigned_carrier_wiring" name="test_actual_reviewed_controller_and_shared_wrapper_imports" time="0.014" /><testcase classname="tests.test_retained_unsigned_carrier_wiring" name="test_cached_wrapper_from_another_source_is_rejected" time="0.003" /><testcase classname="tests.test_retained_unsigned_carrier_wiring" name="test_adapter_receives_exact_original_source_paths_and_deadline" time="0.002" /><testcase classname="tests.test_retained_unsigned_carrier_wiring" name="test_workflow_reviewed_controller_budget_original_delivery_and_small_summary" time="0.014" /><testcase classname="tests.test_retained_unsigned_carrier_wiring" name="test_real_receipt_digest_is_fixed_in_driver_and_closed_workflow" time="0.013"><failure message="assert (False)&#10; +  where False = &lt;built-in method startswith of str object at 0x7fd77e1c98b0&gt;('false &amp;&amp;')&#10; +    where &lt;built-in method startswith of str object at 0x7fd77e1c98b0&gt; = &quot;github.repository == 'justintanghx/CostFlow' &amp;&amp; github.event_name == 'workflow_dispatch' &amp;&amp; github.actor == 'justinta...workflow_sha == github.sha &amp;&amp; inputs.confirm_retained_construction == true &amp;&amp; inputs.reviewed_source_sha == github.sha&quot;.startswith">driver = &lt;module 'retained_unsigned_carrier_test' from '/workspace/CostFlow-Windows-unsigned/.github/diagnostics/native-retained-full-setup-driver.py'&gt;
+
+    def test_real_receipt_digest_is_fixed_in_driver_and_closed_workflow(driver):
+        expected = "19578cb4721f5b53d2169d44b6d138296926b1221fc2bf128b604a24580bab84"
+        assert driver.RECEIPT == {"bytes": 1003, "sha256": expected}
+        workflow = yaml.safe_load((ROOT / ".github/workflows/native-minimum-diagnostic.yml").read_text())
+        job = workflow["jobs"]["native_inno_tool"]
+        assert job["env"]["CF_ORIGINAL_RECEIPT_SHA256"] == expected
+        events = workflow.get("on", workflow.get(True))
+        assert "original_receipt_sha256" not in events["workflow_dispatch"]["inputs"]
+&gt;       assert job["if"].startswith("false &amp;&amp;") and driver.DRIVER_ENABLED is False
+E       assert (False)
+E        +  where False = &lt;built-in method startswith of str object at 0x7fd77e1c98b0&gt;('false &amp;&amp;')
+E        +    where &lt;built-in method startswith of str object at 0x7fd77e1c98b0&gt; = "github.repository == 'justintanghx/CostFlow' &amp;&amp; github.event_name == 'workflow_dispatch' &amp;&amp; github.actor == 'justinta...workflow_sha == github.sha &amp;&amp; inputs.confirm_retained_construction == true &amp;&amp; inputs.reviewed_source_sha == github.sha".startswith
+
+tests/test_retained_unsigned_carrier_wiring.py:261: AssertionError</failure></testcase><testcase classname="tests.test_retained_full_setup_preparation" name="test_native_adapter_is_closed_before_input_or_child" time="0.007" /></testsuite></testsuites>

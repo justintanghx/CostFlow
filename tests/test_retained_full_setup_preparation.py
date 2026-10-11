@@ -144,7 +144,7 @@ def test_replay_preserves_existing_output(full_model, tmp_path):
 def test_native_adapter_is_closed_before_input_or_child(full_model, tmp_path, monkeypatch):
     def forbidden(*args, **kwargs):
         pytest.fail("Committed native entry must stop before inputs, credentials or children")
-    assert product.FULL_CONSTRUCTION_ENABLED is False
+    monkeypatch.setattr(product, "FULL_CONSTRUCTION_ENABLED", False)
     monkeypatch.setattr(product, "prepare_retained_full_setup", forbidden)
     monkeypatch.setattr(wrapper, "owned_command", forbidden)
     monkeypatch.setattr(product.acquisition, "HttpTransport", forbidden)

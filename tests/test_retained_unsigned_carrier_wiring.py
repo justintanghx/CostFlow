@@ -28,17 +28,18 @@ def driver():
 def test_closed_carrier_refuses_before_source_or_output_access(driver, tmp_path, monkeypatch):
     def forbidden(*args, **kwargs):
         pytest.fail("Closed entry must refuse before reads or mutations")
+    monkeypatch.setattr(driver, "DRIVER_ENABLED", False)
     monkeypatch.setattr(driver, "source", forbidden)
     output = tmp_path / "not-created"
     with pytest.raises(driver.WiringError, match="RETAINED_CARRIER_DISABLED"):
         driver.run(SimpleNamespace(output=output), {})
-    assert not output.exists() and product.FULL_CONSTRUCTION_ENABLED is False
+    assert not output.exists() and product.FULL_CONSTRUCTION_ENABLED is True
 
 
 def test_actual_reviewed_controller_and_shared_wrapper_imports(driver):
     actual_product, actual_wrapper = driver.imported_controller(ROOT)
     assert actual_product is product and actual_wrapper is wrapper
-    assert driver.CONTROLLER == "9a65e152d15a1b575269a7c0175d379fb222f743"
+    assert driver.CONTROLLER == "bab047bb00a6b48bd33ef30dedd9f13353af5796"
     assert driver.SOURCE_PINS["scripts/cloud_wrapper_checkpoint.py"] == {
         "bytes": 42817, "sha256": "26e1757a084749884868f9f09893d6e20777c32dc0d85a25c49e7da20f7129ed"}
 
@@ -83,7 +84,7 @@ def test_adapter_receives_exact_original_source_paths_and_deadline(driver, tmp_p
     args, kwargs = calls[0]
     assert len(calls) == 1 and args[:5] == (outer, output, driver.PRODUCER, "38016567437", driver.PRODUCT["sha256"])
     assert args[5:] == (tmp_path / "public/ca/costflow_ca.cer", tmp_path / "public/compiler", tmp_path / "public/extractor/innoextract.exe")
-    assert kwargs == {"deadline": 123.5} and product.FULL_CONSTRUCTION_ENABLED is False
+    assert kwargs == {"deadline": 123.5} and product.FULL_CONSTRUCTION_ENABLED is True
 
 
 def receipt_model(driver):
@@ -130,10 +131,11 @@ def test_original_peer_receipt_binding_and_rejections(driver, tmp_path, monkeypa
             driver.receipt(path, digest, product)
 
 
-def test_workflow_closed_controller_budget_original_delivery_and_small_summary(driver):
+def test_workflow_reviewed_controller_budget_original_delivery_and_small_summary(driver):
     workflow = yaml.safe_load((ROOT / ".github/workflows/native-minimum-diagnostic.yml").read_text())
     job = workflow["jobs"]["native_inno_tool"]
-    assert job["if"].startswith("false &&") and "github.run_attempt == 1" in job["if"]
+    assert not job["if"].startswith("false &&") and "github.run_attempt == 1" in job["if"]
+    assert driver.DRIVER_ENABLED is True and product.FULL_CONSTRUCTION_ENABLED is True
     assert driver.REF in job["if"] and job["timeout-minutes"] == 8 and job["runs-on"] == "windows-2025"
     assert workflow["permissions"] == {"contents": "read"}
     steps = job["steps"]
@@ -248,7 +250,7 @@ def test_complete_offline_carrier_routes_and_preserves_unreaped_evidence(driver,
     assert all(report[flag] is False for flag in driver.FLAGS)
 
 
-def test_real_receipt_digest_is_fixed_in_driver_and_closed_workflow(driver):
+def test_real_receipt_digest_is_fixed_in_driver_and_reviewed_workflow(driver):
     expected = "19578cb4721f5b53d2169d44b6d138296926b1221fc2bf128b604a24580bab84"
     assert driver.RECEIPT == {"bytes": 1003, "sha256": expected}
     workflow = yaml.safe_load((ROOT / ".github/workflows/native-minimum-diagnostic.yml").read_text())
@@ -256,7 +258,7 @@ def test_real_receipt_digest_is_fixed_in_driver_and_closed_workflow(driver):
     assert job["env"]["CF_ORIGINAL_RECEIPT_SHA256"] == expected
     events = workflow.get("on", workflow.get(True))
     assert "original_receipt_sha256" not in events["workflow_dispatch"]["inputs"]
-    assert job["if"].startswith("false &&") and driver.DRIVER_ENABLED is False
+    assert not job["if"].startswith("false &&") and driver.DRIVER_ENABLED is True
     assert job["env"]["CF_DIAGNOSTIC_SCRIPT_SHA256"] == hashlib.sha256((ROOT / ".github/diagnostics/native-retained-full-setup-driver.py").read_bytes()).hexdigest()
 
 
@@ -264,3 +266,48 @@ def test_receipt_peer_hash_override_is_refused_before_file_access(driver, tmp_pa
     with pytest.raises(driver.WiringError, match="RECEIPT_BINDING"):
         driver.receipt(tmp_path / "absent-original-receipt.zip", "0" * 64, product)
     assert not (tmp_path / "absent-original-receipt.zip").exists()
+
+
+@pytest.mark.parametrize("change", [None, "attempt", "completion", "exit", "count"])
+def test_runnable_workflow_requires_complete_attempt_receipts(driver, tmp_path, monkeypatch, change):
+    workflow = yaml.safe_load((ROOT / ".github/workflows/native-minimum-diagnostic.yml").read_text())
+    step = next(row for row in workflow["jobs"]["native_inno_tool"]["steps"]
+                if row["name"] == "Require bounded actual unsigned report")
+    block = step["run"].split("@'\n", 1)[1].split("\n'@", 1)[0]
+    rows = [{"stage": stage, "attempted": True, "completed": True, "target_started": None,
+             "exit_code": 0, "tree_cleanup_complete": True}
+            for stage in ("compile", "extract-1", "extract-2", "extract-3")]
+    observed = {"passed": True, "temporary_cleanup_complete": True, "extracted_files": 3,
+                "processes": rows, "compiler_executed": None, "extractor_executed": None,
+                "tool_execution": {role: {"attempted": True, "completed_calls": count, "target_started": None}
+                                   for role, count in (("compiler", 1), ("extractor", 3))},
+                **{flag: False for flag in ("enabled", "execution_authorized", "signing_allowed",
+                                           "installer_executed", "trust_store_changed")}}
+    if change == "attempt":
+        rows[0]["attempted"] = False
+    elif change == "completion":
+        rows[1]["completed"] = False
+    elif change == "exit":
+        rows[2]["exit_code"] = 1
+    elif change == "count":
+        observed["tool_execution"]["extractor"]["completed_calls"] = 2
+    report = {"schema": "costflow.retained_unsigned_native_carrier.v1", "passed": True,
+              **driver.FLAGS,
+              "source": {"workflow_sha": "a" * 40, "workflow_tree": "b" * 40, "run_id": "123",
+                         "attempt": 1, "controller_commit": driver.CONTROLLER,
+                         "controller_tree": driver.CONTROLLER_TREE, "supply_commit": driver.SUPPLY},
+              "original_profile_sha256": driver.PROFILE_SHA,
+              "imported_wrapper_sha256": driver.SOURCE_PINS["scripts/cloud_wrapper_checkpoint.py"]["sha256"],
+              "construction": observed, "cleanup": {"complete": True}}
+    target = tmp_path / "costflow-retained-full-setup-check"
+    target.mkdir()
+    (target / "summary.json").write_text(json.dumps(report))
+    for key, value in {"RUNNER_TEMP": str(tmp_path), "GITHUB_OUTPUT": str(tmp_path / "output"),
+                       "GITHUB_SHA": "a" * 40, "CF_WORKFLOW_SHA": "a" * 40,
+                       "CF_WORKFLOW_TREE": "b" * 40, "GITHUB_RUN_ID": "123"}.items():
+        monkeypatch.setenv(key, value)
+    if change is None:
+        exec(compile(block, "workflow-report", "exec"), {})
+    else:
+        with pytest.raises(AssertionError):
+            exec(compile(block, "workflow-report", "exec"), {})
