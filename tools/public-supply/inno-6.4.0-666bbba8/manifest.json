@@ -1,0 +1,75 @@
+{
+  "schema": "costflow.public_tool_material_supply.v1",
+  "purpose": "Immutable public compiler/extractor bytes for disabled Windows materialization, identity and exact cleanup diagnostics only. No tool or signing admission.",
+  "bundle": {
+    "path": "tools/public-supply/inno-6.4.0-666bbba8/public-tools.zip",
+    "bytes": 17983993,
+    "sha256": "5c8e195119d0a98004d392ecd2e88bce22a71528b057ea2fba1f4354c24ed662",
+    "files": 104
+  },
+  "controller_source": {
+    "commit": "71a3d52c83fd0a7b42e6476c72949b80859b972e",
+    "tree": "26914ff1c82be4893ae3a3f84feacd29c1faea7e"
+  },
+  "locks": [
+    {
+      "kind": "compiler",
+      "path": "scripts/cloud_inno_compiler_lock.json",
+      "sha256": "c44e4bc9d2993bba84b68fede783b7f6e0a772df9a1811445b6af0f776e9776e",
+      "files": 93,
+      "unpacked_bytes": 15548807,
+      "inventory_sha256": "b33b80a18702a3984efbc4946c5f270e4015f411b0943507268b8043b8d7e6e3",
+      "upstream": {
+        "repository": "jrsoftware/issrc",
+        "tag": "is-6_4_0",
+        "commit": "eb3d2680dec55206f62f3c414669e2b76905d8d7",
+        "tree": "bd9f5bb2f6d0597360069b26347db5dd82d2edc8",
+        "release": "https://github.com/jrsoftware/issrc/releases/tag/is-6_4_0",
+        "asset": "innosetup-6.4.0.exe",
+        "bytes": 6225328,
+        "sha256": "a360db165cfb1d42d195b020700181e7eaf5db45c1249a24edb51c3c33e9d659"
+      }
+    },
+    {
+      "kind": "extractor",
+      "path": "scripts/cloud_inno_extract_windows_lock.json",
+      "sha256": "5e5ce0cad603feade8b7a3d2eecd0a1fad0c39c24c6be99d66395932cd04f7b5",
+      "files": 11,
+      "unpacked_bytes": 2420918,
+      "inventory_sha256": "bd250d76e7a30fb38197700264b51f7d01d92277645cca25cb7f8d3eb0b3a7fb",
+      "upstream": {
+        "repository": "dscharrer/innoextract",
+        "commit": "6e9e34ed0876014fdb46e684103ef8c3605e382e",
+        "tree": "ee08c5426b737a31eb7fe9e4511a0650fee6fbfa",
+        "archive_sha256": "4d885b27e452dcb137a9d97736b19478447f172bcfed1aa98d80138e9a4c08ae",
+        "archive_url": "https://codeload.github.com/dscharrer/innoextract/tar.gz/6e9e34ed0876014fdb46e684103ef8c3605e382e",
+        "archive_bytes": 215658
+      }
+    }
+  ],
+  "member_manifest": {
+    "commit": "a0ef6553c77918d4c354c7c70e9323245f549bf0",
+    "path": "docs/signing-owner-approval/public-tool-supply-20261010/public-tools.manifest.json",
+    "sha256": "0417e59e6bd30fcca6a606d2c168b349ab4f1fbe70abf2512185e6cdf3c6e685"
+  },
+  "licenses_preserved": [
+    "compiler/Examples/ISPPExample1License.txt",
+    "compiler/Examples/License.txt",
+    "compiler/license.txt",
+    "extractor/licenses/Boost-LICENSE_1_0.txt",
+    "extractor/licenses/GCC-runtime-copyright.txt",
+    "extractor/licenses/GPL-2.txt",
+    "extractor/licenses/GPL-3.txt",
+    "extractor/licenses/MinGW-w64-copyright.txt",
+    "extractor/licenses/bzip2-LICENSE.txt",
+    "extractor/licenses/innoextract-LICENSE.txt",
+    "extractor/licenses/liblzma-COPYING.txt",
+    "extractor/licenses/zlib-README.txt"
+  ],
+  "extractor_origin": "Existing CostFlow Windows cross-build candidate, not an official upstream Windows binary. Original README and dependency notices retained.",
+  "enabled": false,
+  "consumer_qualified": false,
+  "signing_allowed": false,
+  "execution_authorized": false,
+  "new_credentials_or_permissions": false
+}
