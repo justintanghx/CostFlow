@@ -1,7 +1,7 @@
 {
   "schema": "costflow.single_db_resource_request.v1",
   "metadata_sha256": null,
-  "source_bytes": 174699150,
+  "source_bytes": null,
   "source_present_on_target": null,
   "observed_at": null,
   "memory_available_bytes": null,

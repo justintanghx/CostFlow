@@ -77,12 +77,16 @@ against a selected ceiling fits.
 ## Offline worksheet entry
 
 Copy [the incomplete request template](single-db.resource.template.json) to
-an existing private directory outside Git. Bind the exact metadata evidence
-SHA, source custody/residency, current resource observation, selected reserves
+an existing private directory outside Git. Fill `source_bytes` only from
+independent metadata for this attempt's exact candidate, bound to its metadata
+evidence SHA; leave it null until known. The historical20261003 object's
+174,699,150-byte example above is not a default for a new candidate. Bind the
+exact metadata evidence SHA, source custody/residency, current resource
+observation, selected reserves
 and measured peaks. Null inputs now produce a blocked partial worksheet with
 `missing_inputs`; dependent byte requirements and fit results remain null.
-No reserve, source residency, timestamp, decoded size or PG cap is selected by
-default. Invalid nonnull values still fail closed. The caller can prepare and
+No source size, reserve, source residency, timestamp, decoded size or PG cap is
+selected by default. Invalid nonnull values still fail closed. The caller can prepare and
 run this intake directly in the development workspace without a server call or
 asking the owner to copy commands. Treat the output as a worksheet even if every
 resource number fits:

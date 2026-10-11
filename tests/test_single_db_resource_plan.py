@@ -106,11 +106,12 @@ def test_incomplete_checked_in_template_produces_blocked_math_without_defaults()
     import json
     template = mod.ROOT / "deployment/server-reference/single-db.resource.template.json"
     plan = mod.single_db_resource_plan(json.loads(template.read_bytes()))
-    assert plan["source_object_bytes"] == 174699150
+    assert plan["source_object_bytes"] is None
     assert plan["resource_plan_status"] == "blocked"
     assert plan["source_added_to_root_bytes"] is None
     assert plan["postgres_cgroup_cap_bytes"] is plan["pgdata_tmpfs_cap_bytes"] is None
     assert "source_present_on_target" in plan["missing_inputs"]
+    assert "source_bytes" in plan["missing_inputs"]
     for phase in plan["phases"].values():
         assert phase["fits_observed_root"] is phase["fits_observed_memory"] is None
         assert phase["root_required_with_production_reserve_bytes"] is None

@@ -1,6 +1,38 @@
 # Server operations connection preparation
 
-## Current report provenance and continuity — 2026-10-06
+## Current accepted fixed report and new epoch — 2026-10-11
+
+The independently reviewed October11 one-report result supersedes the stopped
+executor/ledger state below. This is a new accepted epoch after an explicit
+continuity break; it does not establish continuity of all earlier history.
+Source is `22bbe1c68477c63b858661eff11ba1cacec476ba`, epoch
+`298eba05d7f141328df430d38a45085b`, zero-parent anchor
+`ef8614d28556b74a88797254d477283672f85113`, custody ref
+`refs/heads/ops/host-report-custody-v1`. Completed sequence1 is commit
+`d0229776e32d052b37d0531b42a2f41210563e95`, tree
+`21e2347eb94aab50159570b87b46a206191fc9b5`.
+
+The sole Invoke `inv-v9qttggxkt` / task `invt-v9qttggxku` was `SUCCESS`
+(CLI16.93seconds). A read-only query of that same invocation took1.87seconds,
+with zero additional Invokes or writes. Its report at `2026-10-11T00:59:18Z`
+observed MemAvailable1,496,051,712B, SwapFree1,101,824B, root
+available13,980,729,344B, 4CPU and10 running containers (5healthy,5without
+healthcheck). `recovery_metadata=not_supplied`, `coverage_verified=false`;
+memory and swap were below the proposed recovery2304MiB/32MiB floors.
+These are that snapshot's measurements, not a new preflight or production
+recovery qualification. Unknown submission outcomes still block execution; this
+consumed one-fixed-report authority permits no further report or arbitrary
+server command.
+
+Evidence is Library `libfile_088b7b5a16388191a04982830085761b`,
+`CostFlow-first-fixed-report-SUCCESS-inv-v9qttggxkt-20261011.zip`, 23,527B,
+SHA-256 `2a736c5ec6e6ca6e951a93719596f3f7b31389d6ed87f4e3caa98bbe6c628e53`.
+This documentation task confirmed Library name/size only; the independently
+reviewed fields and hash above were supplied by the parent, and ZIP bytes were
+not independently reverified. No activation/secret, Tencent call or report
+rerun was used for this update.
+
+## Historical report provenance and continuity stop — 2026-10-06
 
 The parent checked the original thread history and corrected the executor
 attribution. October3 task `01a1012d-4ad2-7008-a73f-5dae611d601c` performed the
@@ -14,8 +46,8 @@ turn is `01a10a4e-2584-72cf-9e93-56371b5af8e1`, result is
 references, not a new cloud read or a state-transfer receipt.
 
 No formal handoff record between the October3 task and D has been located.
-**The current executor is pending explicit designation and verified actual
-state continuity.** Earlier statements retaining the October3 worker are
+**At the October6 stop, the executor was pending explicit designation and verified
+actual state continuity.** Earlier statements retaining the October3 worker are
 historical operating instructions, superseded by this stop state. Neither its
 old ledger nor D's completed one-report instruction authorizes another report.
 Preserve all original state; do not copy, merge, reset or seed a ledger, activate
@@ -24,7 +56,8 @@ A later recovery-instruction tool call was cancelled without confirmed delivery;
 no report or recovery execution is authorized by this correction. The existing
 template remains inert and its historical task field is not proof of current
 execution identity. The [owner recovery page](../deployment/server-reference/OWNER_RECOVERY_SETUP.md#host-only-refresh-stopped-at-the-current-activation-gate)
-retains the matching diagnostic facts and the same unresolved continuity boundary.
+retained the matching diagnostic facts and unresolved continuity boundary at
+that stop; the accepted October11 new epoch above supersedes this entry.
 
 ## Latest fixed control-plane read — 2026-10-06
 
@@ -39,14 +72,15 @@ account IDs, firewall CIDRs, mounts, credentials or private proof contents.
 
 These GETs expose only control-plane metadata, not DB/catalogs, backup contents,
 installed backup/cron, OneDrive, memory/root capacity or image/config provenance.
-The October5 host report below remains the last actual resource measurement;
-its TAT invocation and the old backup observer are consumed, not reusable.
+The October11 report above is the latest accepted actual resource measurement;
+the October5 host report below is historical. Its TAT invocation and the old
+backup observer are consumed, not reusable.
 Use the [existing owner recovery page](../deployment/server-reference/OWNER_RECOVERY_SETUP.md#read-only-recovery-inventory--2026-10-06)
 for the minimal private inputs and future bounded operation. Native synthetic
 ten-service qualification is tracked by the [single latest qualification entry](CLOUD_FULL_PLAN_STATUS.md),
 and does not establish production recovery readiness.
 
-## Latest accepted on-demand observation — 2026-10-05
+## Historical accepted on-demand observation — 2026-10-05
 
 The bounded October5 delegation successfully used the existing credential and
 network route for one `cmd-im4yg8hw` invocation on Shanghai `lhins-aj1j9uqu`.
