@@ -32,6 +32,8 @@ reviewed fields and hash above were supplied by the parent, and ZIP bytes were
 not independently reverified. No activation/secret, Tencent call or report
 rerun was used for this update.
 
+<a id="current-report-provenance-and-continuity--2026-10-06"></a>
+
 ## Historical report provenance and continuity stop — 2026-10-06
 
 The parent checked the original thread history and corrected the executor
