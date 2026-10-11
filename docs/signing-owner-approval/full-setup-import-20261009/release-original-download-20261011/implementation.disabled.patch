@@ -376,7 +376,7 @@ index 0000000000000000000000000000000000000000..6887045cb6628a1a566eefc8cd76530b
 +  ]
 +}
 diff --git a/.github/workflows/native-minimum-diagnostic.yml b/.github/workflows/native-minimum-diagnostic.yml
-index a48517394217ad027697cf7e8f3a77baf3405ec5..2f6af6e841584d5b2306bfaa3ee32df0153fc505 100644
+index a48517394217ad027697cf7e8f3a77baf3405ec5..e8a3bcb4c54879ae00dd6a916c2767767cf38933 100644
 --- a/.github/workflows/native-minimum-diagnostic.yml
 +++ b/.github/workflows/native-minimum-diagnostic.yml
 @@ -66,6 +66,8 @@ jobs:
@@ -438,7 +438,7 @@ index a48517394217ad027697cf7e8f3a77baf3405ec5..2f6af6e841584d5b2306bfaa3ee32df0
          id: construct
          timeout-minutes: 6
          run: |
-@@ -181,11 +179,28 @@ jobs:
+@@ -181,10 +179,27 @@ jobs:
          timeout-minutes: 1
          run: |
            @'
@@ -447,10 +447,9 @@ index a48517394217ad027697cf7e8f3a77baf3405ec5..2f6af6e841584d5b2306bfaa3ee32df0
 +          import json, os, pathlib, sys
 +          root = pathlib.Path(os.environ['RUNNER_TEMP'])
 +          native = root / 'costflow-retained-full-setup-check/summary.json'
-+          path = native if native.exists() else root / 'costflow-retained-download.summary.json' 
++          path = native if native.exists() else root / 'costflow-retained-download.summary.json'
            assert path.is_file() and not path.is_symlink() and not path.is_junction() and 0 < path.stat().st_size <= 32768
            data = json.loads(path.read_bytes())
--          assert data['schema'] == 'costflow.retained_unsigned_native_carrier.v1'
 +          with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
 +              output.write('summary_path=' + str(path) + '\n')
 +          if data['schema'] == 'costflow.retained_original_download.v1':
@@ -466,10 +465,9 @@ index a48517394217ad027697cf7e8f3a77baf3405ec5..2f6af6e841584d5b2306bfaa3ee32df0
 +                      ('costflow-unsigned-package-38016567437-attempt1.zip',209733641,'aec8ddf17335a4ac609a41e9708226b229c2e62fb283c6bf0bec8388facca77a'),
 +                      ('costflow-unsigned-package-readback-38016567437-attempt1.zip',1003,'19578cb4721f5b53d2169d44b6d138296926b1221fc2bf128b604a24580bab84')]
 +              sys.exit(0)
-+          assert data['schema'] == 'costflow.retained_unsigned_native_carrier.v1' 
+           assert data['schema'] == 'costflow.retained_unsigned_native_carrier.v1'
            assert data['source']['workflow_sha'] == os.environ['GITHUB_SHA'] == os.environ['CF_WORKFLOW_SHA']
            assert data['source']['workflow_tree'] == os.environ['CF_WORKFLOW_TREE']
-           assert data['source']['run_id'] == os.environ['GITHUB_RUN_ID'] and data['source']['attempt'] == 1
 @@ -214,7 +229,7 @@ jobs:
          uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
          with:
@@ -567,7 +565,7 @@ index 0000000000000000000000000000000000000000..cf8dec30343bb353fb149c88bf40819b
 +}
 diff --git a/docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/sourcehash.json b/docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/sourcehash.json
 new file mode 100644
-index 0000000000000000000000000000000000000000..3b8493492fb1fd249a7e85afd58e21757c1eceef
+index 0000000000000000000000000000000000000000..7baa03cc85f1bb8715c35890096e40c6eb36237e
 --- /dev/null
 +++ b/docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/sourcehash.json
 @@ -0,0 +1,199 @@
@@ -596,8 +594,8 @@ index 0000000000000000000000000000000000000000..3b8493492fb1fd249a7e85afd58e2175
 +        "sha256": "063028e4c0d046d361e3615f620629c40d4931e49c17fe0154aa9ce31c1a475a"
 +      },
 +      "candidate": {
-+        "bytes": 13692,
-+        "sha256": "41bcd39de90591e0b4bf795b295146c99d9e4acac04a7dc6c6e2b614d4a863e2"
++        "bytes": 13690,
++        "sha256": "98a1ee4bdf8ad311466cc48520321f9b1277a9f378295109e8cf0ee266b9fed2"
 +      }
 +    },
 +    "tests/test_retained_original_release_download.py": {

@@ -23,8 +23,8 @@
         "sha256": "063028e4c0d046d361e3615f620629c40d4931e49c17fe0154aa9ce31c1a475a"
       },
       "candidate": {
-        "bytes": 13692,
-        "sha256": "41bcd39de90591e0b4bf795b295146c99d9e4acac04a7dc6c6e2b614d4a863e2"
+        "bytes": 13690,
+        "sha256": "98a1ee4bdf8ad311466cc48520321f9b1277a9f378295109e8cf0ee266b9fed2"
       }
     },
     "tests/test_retained_original_release_download.py": {

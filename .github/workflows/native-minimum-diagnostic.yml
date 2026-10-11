@@ -182,7 +182,7 @@ jobs:
           import json, os, pathlib, sys
           root = pathlib.Path(os.environ['RUNNER_TEMP'])
           native = root / 'costflow-retained-full-setup-check/summary.json'
-          path = native if native.exists() else root / 'costflow-retained-download.summary.json' 
+          path = native if native.exists() else root / 'costflow-retained-download.summary.json'
           assert path.is_file() and not path.is_symlink() and not path.is_junction() and 0 < path.stat().st_size <= 32768
           data = json.loads(path.read_bytes())
           with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
@@ -200,7 +200,7 @@ jobs:
                       ('costflow-unsigned-package-38016567437-attempt1.zip',209733641,'aec8ddf17335a4ac609a41e9708226b229c2e62fb283c6bf0bec8388facca77a'),
                       ('costflow-unsigned-package-readback-38016567437-attempt1.zip',1003,'19578cb4721f5b53d2169d44b6d138296926b1221fc2bf128b604a24580bab84')]
               sys.exit(0)
-          assert data['schema'] == 'costflow.retained_unsigned_native_carrier.v1' 
+          assert data['schema'] == 'costflow.retained_unsigned_native_carrier.v1'
           assert data['source']['workflow_sha'] == os.environ['GITHUB_SHA'] == os.environ['CF_WORKFLOW_SHA']
           assert data['source']['workflow_tree'] == os.environ['CF_WORKFLOW_TREE']
           assert data['source']['run_id'] == os.environ['GITHUB_RUN_ID'] and data['source']['attempt'] == 1
