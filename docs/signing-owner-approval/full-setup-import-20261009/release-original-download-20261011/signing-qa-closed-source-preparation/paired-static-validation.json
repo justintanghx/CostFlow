@@ -26,5 +26,52 @@
     ".github/workflows/cloud-signing-prepared.yml": "4c804d6f55c109c86492e7e920f356cd8f2ce8a0a9bb71922b1ea2fde4f90bc4",
     "scripts/qa/exact-run/exact_run_delivery.py": "bd6a86c142126630ad1f2d16ce964da4b7774012bfe317adb07334b8f2b88d46"
   },
-  "preparation_branch_push_triggers": "All existing workflow push branches examined; no match to prep/full-setup-retained-inputs-20261011"
+  "preparation_branch_push_triggers": "All existing workflow push branches examined; no match to prep/full-setup-retained-inputs-20261011",
+  "base_three_path_validation_preserved": true,
+  "additional_validation": "Actual four-section original byte hashes matched; profile five code pins, controller/tree and issuer bridge bindings only; seven-path data-only git apply and resulting byte hashes matched. Full record in source-binding.json.",
+  "seven_path_originals_and_candidates": {
+    "docs/derived-package-owner/profile.disabled.json": {
+      "original_bytes": 6821,
+      "original_sha256": "7e142c419e6539b5526dbfb4edcb50dbed26655678e8deac3ec42c1b383c7d23",
+      "candidate_bytes": 6821,
+      "candidate_sha256": "847869ee51cddd966bfcfef110a2332326373017c09752ca8a2c6a9f9d4c9662"
+    },
+    "scripts/qa/exact-run/exact_run_delivery.py": {
+      "original_bytes": 34912,
+      "original_sha256": "df9b790588ea32c33bf2695471e143d1cbc3a7143ff1df0618eb43f4068c6c8a",
+      "candidate_bytes": 34912,
+      "candidate_sha256": "bd6a86c142126630ad1f2d16ce964da4b7774012bfe317adb07334b8f2b88d46"
+    },
+    ".github/workflows/cloud-derived-package-owner.disabled.yml": {
+      "original_bytes": 19670,
+      "original_sha256": "c040a71097f6b734f2a19510c09070e4ea7ad03cd1bbcb3a080981d0498cf6de",
+      "candidate_bytes": 19670,
+      "candidate_sha256": "c1bc99bf9dedf23deca647899ccb33b8b259ff2e4e75c233360b3bac5fd6dd63"
+    },
+    ".github/workflows/cloud-signing-prepared.yml": {
+      "original_bytes": 114554,
+      "original_sha256": "a82da2ba6d8fc2fce1326d8eee25e103015b00c74adbf0585d159465315670a2",
+      "candidate_bytes": 114554,
+      "candidate_sha256": "4c804d6f55c109c86492e7e920f356cd8f2ce8a0a9bb71922b1ea2fde4f90bc4"
+    },
+    "scripts/qa/exact-run/issuer-pin.disabled.json": {
+      "original_bytes": 595,
+      "original_sha256": "0d0492980c701d453b1c225504ce08c6cbe47ba5f5a4760a5aaa76d97afba6f6",
+      "candidate_bytes": 595,
+      "candidate_sha256": "e065dc6a2d8fad8b9b85dd185b3a0a71005d678ceb0e356aaf016d6f67dffb1c"
+    },
+    "scripts/qa/exact-run/owner-delivery-authorization.disabled.json": {
+      "original_bytes": 1477,
+      "original_sha256": "9cd2a288718cd3aebcaffdc978f22108ffc6ff48560bc64e44f23ea88830e254",
+      "candidate_bytes": 1477,
+      "candidate_sha256": "fc110b6a85664eda4b39731646921738dc0dd435080c84a5a0a4dc833b054aba"
+    },
+    ".github/workflows/cloud-qa-exact-run-approval-owner.disabled.yml": {
+      "original_bytes": 59508,
+      "original_sha256": "f93f3d9bd84318134514e3d055df1f1cb1978d180a98626720f147495d741fbf",
+      "candidate_bytes": 59508,
+      "candidate_sha256": "aec88f0b606a119f86ac3472904d03faef90d916b6d65e73edb893e62786df1e"
+    }
+  },
+  "required_keyword_correction": "expected_request_sha256 required keyword-only, no default; supplier never calls admit_role"
 }

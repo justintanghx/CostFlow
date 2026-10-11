@@ -2,31 +2,40 @@
   "schema": "costflow.closed_source_preparation_evidence.v1",
   "implementation_commit": "96c23eed0ecbaa5be48df5050149ab666ddecbfa",
   "implementation_tree": "d4ff8edfcc4db0d9368ad2b0ceb7c1bc93955755",
+  "base_preparation_commit": "9a0712d63734c43dd554b6187166f0c847e8d9c7",
   "dispatch_ready": false,
   "files": {
+    "synchronized-controller-review.closed.patch": {
+      "bytes": 195393,
+      "sha256": "fd9c34a68525f3d6bc14bcac13f5e1870a35fbdea791b9a7213fb40fd02f2dcd"
+    },
+    "e175-source-ci-finding.json": {
+      "bytes": 4303,
+      "sha256": "1d268f95c51d21fabee49edd170ebf46317d75564fb4d0315c96d881c6ca60e4"
+    },
     "qa-controller-compatibility.json": {
-      "bytes": 2416,
-      "sha256": "ce90becefd6abde86649c76339ea4c122fa215dc17d4797f841a28fd78efd149"
+      "bytes": 2662,
+      "sha256": "9b2ecd39ed7e2ed56c3138ec76082d44f5dc698ae600df18c8ca20e3236b59f5"
     },
     "source-binding.json": {
-      "bytes": 8920,
-      "sha256": "d7de6681d24d36c5ceba587442e0200f0c5b0f4a5914496513ab3297a9a3fa30"
-    },
-    "paired-controller-review.partial.patch": {
-      "bytes": 95355,
-      "sha256": "934ed7b924c38b1a9b78f49b789ec2971210763c082c24f83a0b2d51f6ab0ba6"
+      "bytes": 9407,
+      "sha256": "11c1819cec04c4d49d45aba271dca3e3fa3a3a72d3cafc2e734ea123edc5ed3b"
     },
     "operations-matrix.json": {
-      "bytes": 17880,
-      "sha256": "a6c297a87b352ba226da4540899ba73fc5a100bfc1b1ee04f7468a93dd3fd020"
+      "bytes": 19360,
+      "sha256": "409140913e35c59be715a37e2eba4fa74b3abca68b165305c2eef370487685e1"
+    },
+    "actual-templates-read-completeness.json": {
+      "bytes": 1216,
+      "sha256": "0afdbad6680e1045d99e5cb9b68ec63b347489f65c7efe6912f7db70cfda554a"
     },
     "README.md": {
-      "bytes": 5461,
-      "sha256": "0bf9adc7a9f0630937a62d70df32d245699e3c4c41fbd3bef267cf947f66357d"
+      "bytes": 8377,
+      "sha256": "a51c23bf866845eb5d4f6df25a241c7e2e62b905561889f97f89affcfa6332f9"
     },
     "paired-static-validation.json": {
-      "bytes": 1748,
-      "sha256": "4e679787bbad7818c640f413b5ae5fc0a3742732b4443083585aae1434d9a7c3"
+      "bytes": 4445,
+      "sha256": "add811b367e6cd308157441595c38e7eb42b38f00501a3cdaaab5eb7ebde7129"
     },
     "product-e175-ci-readback.json": {
       "bytes": 435,
@@ -35,6 +44,10 @@
     "qa-read-completeness.json": {
       "bytes": 765,
       "sha256": "417e954083f08a5ad7df9f23fc90d5d4c5fb61cca9226a7c810ab7071c8f2278"
+    },
+    "source-ci-lookup-evidence.json": {
+      "bytes": 6363,
+      "sha256": "d0ef40ce3709a2ec28bfa3522de01ac6b0226a7ca9619c68cbdc7f37554a84ed"
     }
   }
 }

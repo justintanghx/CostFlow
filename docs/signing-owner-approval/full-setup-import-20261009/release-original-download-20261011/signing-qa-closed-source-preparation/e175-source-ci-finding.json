@@ -1,0 +1,90 @@
+{
+  "checked_utc": "2026-10-11T17:21:38.277461+00:00",
+  "controller_commit": "96c23eed0ecbaa5be48df5050149ab666ddecbfa",
+  "preparation_commit": "9a0712d63734c43dd554b6187166f0c847e8d9c7",
+  "authenticated_product_source": {
+    "commit": "e1753a97b95ced195fe2ccb958d3cdc44ae0fe9d",
+    "tree": "8ecb5d37db7643e8ae795536a4a84cde1944d805",
+    "runtime_workflow_byte_readback": "e175-runtime-workflow-byte-readback.json"
+  },
+  "formal_CI": {
+    "workflow_id": 287329028,
+    "exact_head_runs": 0,
+    "all_workflow_exact_head_runs": 1,
+    "only_run_id": 38016567437,
+    "only_run_path": ".github/workflows/native-minimum-diagnostic.yml",
+    "only_run_event": "workflow_dispatch",
+    "only_job": "unsigned_package_retention",
+    "required_jobs": [
+      "windows-a",
+      "windows-b",
+      "windows-c",
+      "postgres-server",
+      "postgres-publication",
+      "postgres-coverage"
+    ],
+    "existing_six_job_requirement_satisfied": false,
+    "another_source_pass_substituted": false
+  },
+  "retained_originals": {
+    "producer_run": 38016567437,
+    "attempt": 1,
+    "Actions_artifacts_now": 0,
+    "release_id": 409722520,
+    "immutable": true,
+    "product_asset": 630973901,
+    "product_bytes": 209733641,
+    "product_sha256": "aec8ddf17335a4ac609a41e9708226b229c2e62fb283c6bf0bec8388facca77a",
+    "receipt_asset": 630974208,
+    "receipt_bytes": 1003,
+    "receipt_sha256": "19578cb4721f5b53d2169d44b6d138296926b1221fc2bf128b604a24580bab84",
+    "retained_unsigned_evidence_reusable": true,
+    "formal_producer_intake_compatible": false,
+    "independent_mismatches": [
+      "branch dispatch rather than required tag identity",
+      "display title lacks source e175 suffix",
+      "original Actions artifact membership/expiry cannot satisfy current artifact contract; run list has0",
+      "diagnostic artifact name is costflow-unsigned-package-<run>-attempt1 rather than costflow-unsigned-product",
+      "outer retained ZIP contains unsigned-package.zip and summary.json rather than required single unsigned-product.zip; distinct inner retained layout"
+    ],
+    "release_copy_cannot_replace_original_Actions_artifact_identity": true
+  },
+  "known_existing_formal_producer_history": {
+    "generic_runs_total": 4,
+    "generic_product_sources": [
+      "be96ac2128ad6cb3553d969e201a1de88d501ae5"
+    ],
+    "matching_e175_title_count": 0,
+    "latest_successful_generic_run": 37404489708,
+    "its_live_artifacts_now": 0,
+    "legacy_runs_total": 5,
+    "legacy_existing_success": 37156911118,
+    "does_not_authenticate_e175": true
+  },
+  "decision": {
+    "existing_runs_satisfy_fixed_formal_acceptance": false,
+    "new_product_source_code_commit_required_by_CI_absence_alone": false,
+    "new_CI_evidence_required_for_exact_e175_under_current_gate": true,
+    "fresh_canonical_producer_build_required_if_profile_uses_known_generic_path": true,
+    "why": "Missing CI alone does not imply rebuilding; distinct missing/expired formal producer original and incompatible retained diagnostic source are separate blockers. Existing canonical route builds new original for unchanged chosen source after same-source CI. No route/schema/authority changes made.",
+    "smallest_pending_lookup": "No additional e175 CI/known-producer lookup is required: actual published profile selects cloud-unsigned-generic.yml, its entire4-run history has no e175 source. Filled external runtime profile.json is absent; parent must select its source and producer/root pin explicitly.",
+    "fresh_canonical_producer_build_required_for_e175_current_published_route": true,
+    "basis": "Actual75549 disabled profile selects generic producer; full existing generic4-run history is only be96 and its live artifacts0. e175 retained diagnostic run fails several independent unmodified96 formal source/run/artifact/layout checks."
+  },
+  "actions": {
+    "new_ci": 0,
+    "new_build": 0,
+    "new_dispatch": 0,
+    "budget_changed": false,
+    "Signing_queries": 0,
+    "unsigned_tests_rerun": 0
+  },
+  "actual_published_profile_producer": {
+    "repository": "justintanghx/CostFlow",
+    "commit": "",
+    "tree": "",
+    "ref": "",
+    "workflow_path": ".github/workflows/cloud-unsigned-generic.yml",
+    "workflow_sha256": "e53066c044c9c817c921098c24c2a53c12df32a32efa777cfae6e9c2bf8d7a39"
+  }
+}

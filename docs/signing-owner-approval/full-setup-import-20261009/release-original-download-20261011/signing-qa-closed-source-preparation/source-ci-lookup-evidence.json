@@ -1,0 +1,161 @@
+{
+  "checked_utc": "2026-10-11T17:19:44.563588+00:00",
+  "read_only": true,
+  "api_queries": {
+    "git-source": "repos/justintanghx/CostFlow/git/commits/e1753a97b95ced195fe2ccb958d3cdc44ae0fe9d",
+    "ci-workflow": "repos/justintanghx/CostFlow/actions/workflows/ci.yml",
+    "source-all-runs": "repos/justintanghx/CostFlow/actions/runs?head_sha=e1753a97b95ced195fe2ccb958d3cdc44ae0fe9d&per_page=100",
+    "source-check-runs": "repos/justintanghx/CostFlow/commits/e1753a97b95ced195fe2ccb958d3cdc44ae0fe9d/check-runs?per_page=100",
+    "source-status": "repos/justintanghx/CostFlow/commits/e1753a97b95ced195fe2ccb958d3cdc44ae0fe9d/status",
+    "producer-run": "repos/justintanghx/CostFlow/actions/runs/38016567437",
+    "producer-jobs": "repos/justintanghx/CostFlow/actions/runs/38016567437/attempts/1/jobs?per_page=100",
+    "producer-artifacts": "repos/justintanghx/CostFlow/actions/runs/38016567437/artifacts?per_page=100",
+    "retained-release": "repos/justintanghx/CostFlow/releases/409722520"
+  },
+  "CI_numeric_query": "repos/justintanghx/CostFlow/actions/workflows/287329028/runs?head_sha=e1753a97b95ced195fe2ccb958d3cdc44ae0fe9d&per_page=100",
+  "CI_numeric_response": {
+    "total_count": 0,
+    "workflow_runs": []
+  },
+  "source_all_runs": {
+    "total_count": 1,
+    "runs": [
+      {
+        "id": 38016567437,
+        "head_sha": "e1753a97b95ced195fe2ccb958d3cdc44ae0fe9d",
+        "head_branch": "prep/unsigned-package-retention-20261010",
+        "path": ".github/workflows/native-minimum-diagnostic.yml",
+        "display_title": "CostFlow unsigned package build and readback attempt 1",
+        "event": "workflow_dispatch",
+        "status": "completed",
+        "conclusion": "success",
+        "run_attempt": 1,
+        "workflow_id": 375069873,
+        "created_at": "2026-10-10T02:19:56Z",
+        "updated_at": "2026-10-10T02:28:44Z",
+        "actor": "justintanghx",
+        "triggering_actor": "justintanghx",
+        "repository": "justintanghx/CostFlow",
+        "head_repository": "justintanghx/CostFlow",
+        "fork": false
+      }
+    ]
+  },
+  "producer_attempt1_jobs": [
+    {
+      "id": 114108047110,
+      "run_id": 38016567437,
+      "name": "unsigned_package_retention",
+      "status": "completed",
+      "conclusion": "success"
+    }
+  ],
+  "existing_generic_history": [
+    {
+      "id": 37404489708,
+      "head_sha": "0167dc04b19888b0b87dcc691ab897d2ab33670c",
+      "display_title": "CostFlow generic unsigned batch da79d1274c198a793258d4f3c6b51f7f0a344ad148dad97fc758747978864d77 source be96ac2128ad6cb3553d969e201a1de88d501ae5",
+      "event": "workflow_dispatch",
+      "status": "completed",
+      "conclusion": "success",
+      "run_attempt": 1
+    },
+    {
+      "id": 37399063117,
+      "head_sha": "12e94ca2c1b8c074be6cd732980a1d1ffe17e412",
+      "display_title": "CostFlow generic unsigned batch c77164ae0d03176e17f6828f88fd8f0ecf33843327c99976b26f4d48f68c93ef source be96ac2128ad6cb3553d969e201a1de88d501ae5",
+      "event": "workflow_dispatch",
+      "status": "completed",
+      "conclusion": "failure",
+      "run_attempt": 1
+    },
+    {
+      "id": 37387698992,
+      "head_sha": "8b2090edf9cddfea2a56c19e8cb9a597b59242c2",
+      "display_title": "CostFlow generic unsigned batch c218f5506834d070c19656ff4e0b1c513b7addd49e134b68942886b20aec137a source be96ac2128ad6cb3553d969e201a1de88d501ae5",
+      "event": "workflow_dispatch",
+      "status": "completed",
+      "conclusion": "failure",
+      "run_attempt": 1
+    },
+    {
+      "id": 37342192124,
+      "head_sha": "d11ae3c2c28b5d3173ae2e70432124d7c9c96c5b",
+      "display_title": "CostFlow generic unsigned batch 861951f464fbeca1d16502133002a94b375a046a885130a6c1e1fc7f87766e61 source be96ac2128ad6cb3553d969e201a1de88d501ae5",
+      "event": "workflow_dispatch",
+      "status": "completed",
+      "conclusion": "failure",
+      "run_attempt": 1
+    }
+  ],
+  "full_response_files": {
+    "actual-templates-read-completeness.json": {
+      "bytes": 1216,
+      "sha256": "0afdbad6680e1045d99e5cb9b68ec63b347489f65c7efe6912f7db70cfda554a"
+    },
+    "finding.json": {
+      "bytes": 4303,
+      "sha256": "1d268f95c51d21fabee49edd170ebf46317d75564fb4d0315c96d881c6ca60e4"
+    },
+    "e175-runtime-workflow-byte-readback.json": {
+      "bytes": 587,
+      "sha256": "ea769588a92cf2e09549e2dafae4392f7f2446043f9a3821abbbfdff61035d2c"
+    },
+    "other-source-generic-producer-artifacts.json": {
+      "bytes": 42,
+      "sha256": "f7417e1fb877d3f5934f143cc38ad9e2905476e8f5ac6776507d09441efcd6f6"
+    },
+    "legacy-producer-runs.json": {
+      "bytes": 73929,
+      "sha256": "46edc098fa943e808625ef12a0ad3e64e48d2e21e2a9ea696212e979637703d0"
+    },
+    "generic-producer-runs.json": {
+      "bytes": 60149,
+      "sha256": "57e2e9762721ba4278d42c89ec154c817d29ff3359d6e99064003b4d093a8834"
+    },
+    "ci-exact-head-by-id.json": {
+      "bytes": 46,
+      "sha256": "763f11efb3fd0695809422708bf5765dfad5d8438bfb9a7bad31f23ff74d3285"
+    },
+    "lookup-manifest.json": {
+      "bytes": 1155,
+      "sha256": "298a82dc302592c54b4978814b56db3f231a6298d8a40e3a599d2152233b472d"
+    },
+    "retained-release.json": {
+      "bytes": 6909,
+      "sha256": "e7d3756f6c782b5907340dfa08ae31facb86114e98e0c7f71c91fdc4ade3f947"
+    },
+    "producer-jobs.json": {
+      "bytes": 5502,
+      "sha256": "9dafc315175ddfcad9fc02a3e947ad84f241e07a4d2f8e46f8b2f527967ffe63"
+    },
+    "producer-artifacts.json": {
+      "bytes": 42,
+      "sha256": "f7417e1fb877d3f5934f143cc38ad9e2905476e8f5ac6776507d09441efcd6f6"
+    },
+    "producer-run.json": {
+      "bytes": 13894,
+      "sha256": "497c4b273f402ce3d8517e305486e276695a7757ab4f6b352b7cccba98181f44"
+    },
+    "source-status.json": {
+      "bytes": 5113,
+      "sha256": "9df93d4075ecdce5d902192767231619cf92616a67e8a8887f3bb2a39e5b4cde"
+    },
+    "source-all-runs.json": {
+      "bytes": 14839,
+      "sha256": "015def2298ebe03b94df52b39c11e5b03708b18bea5daef239b00f0861f5e669"
+    },
+    "source-check-runs.json": {
+      "bytes": 4336,
+      "sha256": "2db7ad2c928bde5f157a5b4abec41f371b6148ecd8c0ed436fb940fc226e7c4b"
+    },
+    "git-source.json": {
+      "bytes": 1319,
+      "sha256": "74cda93913b19b9be86088b1bf05c85c3fccefc5cd9abe9b1813979973ff7059"
+    },
+    "ci-workflow.json": {
+      "bytes": 486,
+      "sha256": "d202c19072c960b8f356edd5257a12a9be244ce03a8332e141f7a45dff00bcb1"
+    }
+  }
+}

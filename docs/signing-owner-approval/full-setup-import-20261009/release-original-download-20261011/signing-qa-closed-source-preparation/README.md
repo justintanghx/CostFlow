@@ -1,33 +1,45 @@
 # Signing / QA 实际源码的关闭态准备
 
-这份准备只冻结可审查的源码差异，不激活 Signing、QA、PFX、信任库或安装操作。已完成的 unsigned run `38150392508` attempt1 和三项 inert 依赖检查直接复用，未重跑；正式签名和产品验收仍未完成。
+控制实现固定为 CostFlow `96c23eed0ecbaa5be48df5050149ab666ddecbfa` / tree `d4ff8edfcc4db0d9368ad2b0ceb7c1bc93955755`。前次准备文档为 `9a0712d63734c43dd554b6187166f0c847e8d9c7` / tree `d627741fab2ec4d320f6930d8b6122ab0c219151`；本次后继也只交付文档及未应用的关闭态源码 patch，不成为另一个 controller 候选。
 
-固定实现为 CostFlow `96c23eed0ecbaa5be48df5050149ab666ddecbfa` / tree `d4ff8edfcc4db0d9368ad2b0ceb7c1bc93955755`。本目录后续文档提交不是另一个 controller 候选。
+实际 Signing 来源为 owner `75549b7695e0bcd971e34e7a8b6072cb9404aa5c` 和 QA `a4c0d98de148048b8c93f71b8eb38f19ff8ec749`。主 workflows、公共 supplier、共享桥接及 input supplier 已逐份核验；新增交接 Library `libfile_e58b4bf193048191925d69123a2bef57` 连续三页完整读取 368 行，UTF-8 重建 71492B / SHA `05c14c5bf316afb84a4482f7d92b21d74811a2365882d82466ba9888f031180d`，四个实际原件 section 均匹配父线程的独立 size/SHA。这是完整文本读回，没有声称原件下载或 Git tree/modes 已认证。
 
-实际 Signing 来源：owner `75549b7695e0bcd971e34e7a8b6072cb9404aa5c`，QA `a4c0d98de148048b8c93f71b8eb38f19ff8ec749`。owner workflow 原件 SHA `c040a71097f6b734f2a19510c09070e4ea7ad03cd1bbcb3a080981d0498cf6de`；QA workflow SHA `a82da2ba6d8fc2fce1326d8eee25e103015b00c74adbf0585d159465315670a2`。QA 通过 Library `libfile_12ce939930148191aaeaabc4fba32166` 连续三页完整读取 351 行，UTF-8 重建为 114554 字节且 SHA 一致；未声称成功下载原件。Signing tree/modes 尚未独立取得，保持 null。
+`synchronized-controller-review.closed.patch` 同步七个已有 Signing 路径：owner checkout、QA 四个 controller 环境值、共享桥接 CONTROLLER 和两个 workflow 的内嵌字节/摘要、实际 profile implementation commit/tree/五个变化的 code pins、issuer pin 及 disabled owner authorization 的 controller/桥接摘要。25 个 implementation pins 均核对固定96的 Git 原字节。JSON/YAML/AST 精确差异及七路径原文副本应用检查通过；权限、所有关闭开关、issuer 首步 exit1、时限、资源空值、pending 和未选定 source/producer/root/stage 字段保持。
 
-`paired-controller-review.partial.patch` 针对实际 Signing 原文，不应用到本仓库的旧模板。它仅同步 owner checkout、QA 四个 controller 环境值、已有桥接代码的 CONTROLLER 两个值及内嵌字节/摘要。所有关闭开关、权限、时限和空资源字段保留。QA 的公开工具供应、原始输入交付和独立审批接收已存在，不建立第二套工具。
-
-| 候选文件 | SHA-256 |
+| 同步关闭态文件 | SHA-256 |
 | --- | --- |
 | owner workflow | c1bc99bf9dedf23deca647899ccb33b8b259ff2e4e75c233360b3bac5fd6dd63 |
 | QA workflow | 4c804d6f55c109c86492e7e920f356cd8f2ce8a0a9bb71922b1ea2fde4f90bc4 |
 | 共享 exact_run_delivery.py | bd6a86c142126630ad1f2d16ce964da4b7774012bfe317adb07334b8f2b88d46 |
+| 实际 profile.disabled.json | 847869ee51cddd966bfcfef110a2332326373017c09752ca8a2c6a9f9d4c9662 |
+| issuer-pin.disabled.json | e065dc6a2d8fad8b9b85dd185b3a0a71005d678ceb0e356aaf016d6f67dffb1c |
+| approval owner workflow | aec88f0b606a119f86ac3472904d03faef90d916b6d65e73edb893e62786df1e |
+| owner-delivery-authorization.disabled.json | fc110b6a85664eda4b39731646921738dc0dd435080c84a5a0a4dc833b054aba |
 
-以下前置必须先完成，由父线程独审、复核资源与权限后统筹执行；本次没有 dispatch，也没有新增预留或预算。
+同源调查结论：e175 的源码身份已认证，但既有 runs/artifacts 不足以满足固定96的正式 acceptance。缺 CI 本身不证明需要产品源码改动；在实际 profile 已选择的现有 generic producer 路线下，新的正式 producer 原件是独立必要条件。调查只读，不启动 CI/build，不查询 Signing 404，不重下二进制或旧失败 URL。
 
-| 剩余操作 | 精确阻塞 / 权限 | 环境与边界 | 验收证据 |
-| --- | --- | --- | --- |
-| 完成关闭态配对源码 | 实际 profile、issuer pin、审批 owner workflow 原文未读；Signing tree/modes 未验证。不能拿本仓库模板冒充实际 profile。 | 云端只读交接与离线数据核对；无 Actions | 原件 SHA；25 个 implementation pins；issuer 共享桥接和 pin 摘要同步；真实 commit/tree/ref/workflow 读回 |
-| 固定正式产品原件 | e175 unsigned 源码只读查询 CI 为 0；正式产品 source/version 尚未选定。普通 unsigned reader 不新增六-job 条件。 | 优先复用已认证同源 CI；不启动新 CI | 正式 owner 要求最新同源 push/PR attempt1 六 job 成功，以及 root/unsigned 原件和 runtime/lock 绑定 |
-| 固定公共工具与资源 | bundle run/name/size/hash 仍为空；旧余额不构成新 admission | 数据准备可在云端完成；未压缩工具成员 17969725B；实际 ZIP 大小需核验 | 正确原始公开工具、严格成员/哈希、现有独立资格；新鲜余额、存储、并发与预留账本 |
-| 原生托管与取消/清理资格 | unsigned 成功不证明平台取消、PFX 或 Root 清理；普通测试授权不覆盖私钥/信任 | GitHub hosted Windows 优先；资格任务时限/单位尚未冻结 | Job 身份和 kill/wait；attempted/completed/unknown；密钥/证书/信任基线恢复 |
-| signed root / 三角色包 | 私钥托管、签名、assembly、stage、temporary CurrentUserRoot 等独立权限仍由父线程确认 | owner 22 分钟，按 Windows×2 条件上界 44 单位；controller 1200 秒 | stub/setup/full_setup 签名/时间戳、单次 pack、原件哈希和原生清理 |
-| 独立 QA 与外层验收 | QA CurrentUserRoot 单独授权；installer/app、machine Root/TrustedPublisher、提权与交互不能从普通测试授权继承。issuer 必须与新桥接源码一致。 | QA Windows 20 分钟条件上界 40 单位；issuer Linux 时限未读、另计；challenge 60 秒 / batch1170 秒 | exact-run/ref/run/attempt/SID/batch 的独立批准；原件 intake；真实安装/升级/重装/UI 和信任/安装清理 |
-| 收尾 | 父线程独审、批准并新鲜复核全部条件之前禁止运行 | 普通准备分支 push 已授权；无生产、main merge、正式发布 | terminal run/attempt/job、原件读回、清理与资源账本；最终关闭开关读回 |
+最短精确证据链：
 
-owner+QA 的条件资源上界合计 84 标准单位，尚不包含资格任务和 issuer；六-job CI 时限合计上界另为 270 单位。历史 15:21:26 的 88.3 单位不能证明全链可执行。768MiB package cap 也超过历史 0.5GB 免费空间：必须以真实存储和兼容、可强制执行的输出计划重新 admission，不能将下载 cap 当作新增占用或自行降低验收标准。
+1. Git API 与已有 Git 原对象一致：`e1753a97b95ced195fe2ccb958d3cdc44ae0fe9d` / tree `8ecb5d37db7643e8ae795536a4a84cde1944d805`；该提交 CI workflow SHA `b1a8ce43ebf6f1b482089e58fa2fbf39aefea49a66b33b9092a4af217e38bbf0`、Python3.13.7 和 lock SHA `0cdf6ccf7022ca3345ab4d28c58c3aac7596ae4ec41f69bfc7c65c3523475f01` 经官方 contents 原字节读回。
+2. CI workflow id `287329028` 的 exact-head e175 查询为0。全部 workflow exact-head 查询仅一个 run `38016567437` attempt1：native-minimum-diagnostic、workflow_dispatch、success，只有 `unsigned_package_retention` job。check-runs 也只有这一 job；不是正式要求的 windows-a/b/c、postgres-server/publication/coverage 六 job。
+3. 该 run 的 Actions artifacts 当前为0。原件未丢失：immutable prerelease `409722520` 的 asset `630973901`，209733641B，SHA `aec8ddf17335a4ac609a41e9708226b229c2e62fb283c6bf0bec8388facca77a`；独立回执 asset `630974208`，1003B，SHA `19578cb4721f5b53d2169d44b6d138296926b1221fc2bf128b604a24580bab84`。既有真实 reader/staging 和 unsigned Windows run38150392508可按原范围复用。
+4. 诊断 run 是 branch 身份，标题无 source e175 后缀，artifact 名及 outer ZIP (`unsigned-package.zip` + `summary.json`) 与现有正式 tag producer / `costflow-unsigned-product` / 单成员 `unsigned-product.zip` 合同不同。Release 原件不能冒充已不存在的 Actions artifact 原 membership/expiry。
+5. 刚读回的实际 profile 选择 `.github/workflows/cloud-unsigned-generic.yml`（selected workflow SHA e53066c044c9c817c921098c24c2a53c12df32a32efa777cfae6e9c2bf8d7a39，commit/tree/ref 仍为空）。该 workflow 全部4个 run 的 product source 均为 be96；唯一成功 `37404489708` 的 live artifacts 也为0。不能借另一个 source 的 success 给 e175 放行。
 
-本机为 Linux。源码读回、静态配对和公共字节准备不需要搬到本地 Windows。原生阶段先用已有云端 Windows 路径；只有实际证明云端不支持的阶段才考虑 owner 控制的 Windows，并保留相同权限边界。现有 owner/QA 强制 github-hosted 的 workflow/run 身份，不允许伪造 GitHub 环境来本地运行。
+无需再查 e175 的既有 CI/已选 generic producer 历史；最小未决项是父线程选择并交付真实外部 runtime profile 的 product source、producer/root/stage pin。该 filled profile 不在这两份 archive 内。如果继续选 e175，现有合同需要新增同源六-job CI 与 fresh canonical producer build，普通源码本身可仍为 e175；本次不批准或执行这些工作。
 
-本次检查仅为原文 size/SHA、AST、YAML 精确差异和六个 QA 控制模块字节一致性。owner 的 admit_role 增加可选 keyword-only 参数，未被已发布 input supplier 调用；没有导入或执行交接脚本、内嵌 Python/C#。控制代码未改，已有 14 项定向检查和三个 inert 依赖检查不重跑；旧 34 / 105 大套件不运行。
+| 剩余操作 | 精确差距 / 权限 | 云端边界与验收 |
+| --- | --- | --- |
+| 冻结运行输入和真实 Git 身份 | 七路径 source templates 已齐；filled runtime profile、真实 Signing tree/modes/后继 commit/ref 尚未取得。空值不是批准。 | 云端只读交接/源码审查；不伪造 runtime 批准、SID、challenge 或 tree |
+| 正式产品原件 | e175无六-job CI及 canonical producer 原件；旧 retained evidence 不改变正式门槛。 | 只运行父线程独审、选定 source 和资源 admission 后批准的必要工作；不重跑 unsigned 诊断 |
+| 公共工具交付 | ZIP已固定17983993B / SHA `5c8e195119d0a98004d392ecd2e88bce22a71528b057ea2fba1f4354c24ed662`，104成员，sourcebbcbb30/tree2f583；缺 owner/QA artifact run/name/原 membership/digest 和交付绑定。 | 复用既有字节/compile/extract证据，不提出工具字节重资格。固定96工具锁的 operational flags 仍为 false，独立正式 promotion 未发生 |
+| 原生密钥/信任/取消覆盖 | 先将已有精确 receipts 与选定 source、权限和 cases 对齐；unknown不自动触发一整套新资格测试。 | run38150392508证明同 bytes 编译1/提取3及成功路径进程清理；platform cancellation 明示 false，未使用 PFX/改变信任。3个 inert fixtures只是离线契约。只为真正缺失且经审查的 cases 制定后续界限 |
+| signed root / 三角色包 | signing/custody、assembly、stage、temporary CurrentUserRoot 等独立范围仍由父线程确认。 | owner22分钟 / 条件上界44标准单位；三角色签名/时间戳、原件/单pack/清理证据 |
+| 独立 QA 与外层验收 | QA CurrentUserRoot单独授权；installer/app、machine Root/TrustedPublisher、提权与交互不能继承普通测试授权。source templates未授予权限。 | QA Windows20分钟条件上界40单位；issuer Linux1分钟条件上界1单位；queue/admission/setup/upload须全部进入 challenge60秒。真实 exact-run/SID批准、安装/升级/重装/UI及信任/安装清理 |
+| 资源与收尾 | 新鲜余额、存储、并发、实际输出及重叠 retention 未 admission；父线程独审先行。 | 普通准备分支push已授权；全部activation closed、无production/main merge/signing publication |
+
+84(owner+QA)、85(加入原文已核验的1分钟issuer)、270(六-job CI)仅是条件 timeout 上界，不能当实际计费预测或已作预留。没有自动加入一整套资格任务。存储按实际输出、重叠保留及可执行 cap核算；768MiB上限不是实际包大小，不能单凭 cap 判断预算不足。历史余额也不构成新 admission。
+
+六个 QA 控制模块与旧controller原字节一致。纠正前次说明：`admit_role(..., *, expected_request_sha256)` 的 keyword-only 参数是 REQUIRED，没有默认 None，旧 positional 调用缺此 keyword 会拒绝。已发布 supplier不调用它，因此不阻塞这次源码同步；不声称接口普遍向后兼容。没有执行交接脚本、内嵌 Python/C#、CI 或 unsigned tests；既有14项定向和三个 inert依赖检查直接复用，旧34/105大套件未跑。
+
+本机Linux；源码和公共字节准备继续云端。原生阶段优先已有云端Windows；仅对实际证明不支持的阶段考虑 owner 控制Windows，并保持同等权限。现有 owner/QA 强制 github-hosted身份，不可伪造GitHub环境作本地替代。

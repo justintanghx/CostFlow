@@ -42,5 +42,11 @@
     }
   },
   "embedded_helper_and_bridge_executed": false,
-  "conclusion": "Six QA imported control modules byte-identical. Owner external helper calls check_policy/policy unchanged in signature. admit_role adds optional keyword-only expected_request_sha256=None, is not called by published input supplier, and does not break existing positional calls. This is static compatibility only."
+  "conclusion": "Six QA imported control modules byte-identical. Owner external supplier calls check_policy/policy with unchanged signatures. admit_role now requires keyword-only expected_request_sha256 (no default); old positional calls without the keyword are incompatible. The published supplier does not call it, so this is not a supplier patch blocker. Static evidence only.",
+  "required_keyword_only_parameter": {
+    "function": "admit_role",
+    "parameter": "expected_request_sha256",
+    "default_present": false,
+    "published_supplier_calls_function": false
+  }
 }

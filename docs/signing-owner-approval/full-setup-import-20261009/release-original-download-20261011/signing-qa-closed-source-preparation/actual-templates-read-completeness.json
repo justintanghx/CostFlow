@@ -1,0 +1,42 @@
+{
+  "library_file_id": "libfile_e58b4bf193048191925d69123a2bef57",
+  "route": "complete Library text read; exact UTF8 reconstruction; no canonical download",
+  "returned_version_id": null,
+  "pages": [
+    [
+      1,
+      160
+    ],
+    [
+      161,
+      320
+    ],
+    [
+      321,
+      368
+    ]
+  ],
+  "total_lines": 368,
+  "has_more": false,
+  "bytes": 71492,
+  "sha256": "05c14c5bf316afb84a4482f7d92b21d74811a2365882d82466ba9888f031180d",
+  "original_sections": {
+    "docs/derived-package-owner/profile.disabled.json": {
+      "bytes": 6821,
+      "sha256": "7e142c419e6539b5526dbfb4edcb50dbed26655678e8deac3ec42c1b383c7d23"
+    },
+    "scripts/qa/exact-run/issuer-pin.disabled.json": {
+      "bytes": 595,
+      "sha256": "0d0492980c701d453b1c225504ce08c6cbe47ba5f5a4760a5aaa76d97afba6f6"
+    },
+    ".github/workflows/cloud-qa-exact-run-approval-owner.disabled.yml": {
+      "bytes": 59508,
+      "sha256": "f93f3d9bd84318134514e3d055df1f1cb1978d180a98626720f147495d741fbf"
+    },
+    "scripts/qa/exact-run/owner-delivery-authorization.disabled.json": {
+      "bytes": 1477,
+      "sha256": "9cd2a288718cd3aebcaffdc978f22108ffc6ff48560bc64e44f23ea88830e254"
+    }
+  },
+  "embedded_code_executed": false
+}
