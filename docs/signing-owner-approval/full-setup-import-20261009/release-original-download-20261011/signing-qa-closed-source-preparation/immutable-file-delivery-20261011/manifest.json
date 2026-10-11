@@ -1,0 +1,66 @@
+{
+  "files": {
+    "README.md": {
+      "bytes": 9161,
+      "sha256": "84656de4668c71a64cf426681df891aa17bafeab7ddae07422b7c70ae16f5def"
+    },
+    "bridge-review.diff": {
+      "bytes": 10539,
+      "sha256": "c67abdc64e1a0fcdf3203e825d869ca05cd07d081ff2a0e3a9c218ca36654d3b"
+    },
+    "candidate/.github/workflows/cloud-qa-exact-run-approval-owner.disabled.yml": {
+      "bytes": 93205,
+      "sha256": "fcf7a993c10a0780bb0ea7392516080fed041467dc1d44e7ad4242441c1e8b79"
+    },
+    "candidate/.github/workflows/cloud-signing-prepared.yml": {
+      "bytes": 150066,
+      "sha256": "8dc5bfd59b1cf3471b800189ca3f9040a7fcee3cb949e4869e801b577d5a8186"
+    },
+    "candidate/scripts/qa/exact-run/exact_run_delivery.py": {
+      "bytes": 60098,
+      "sha256": "f2975c085042ce751064a80cf5e1ec014b1cc5f006a5302eddc778d83cd3494c"
+    },
+    "candidate/scripts/qa/exact-run/input_delivery.py": {
+      "bytes": 9566,
+      "sha256": "337371fd3fd57b24832ce5abf75f3e98a79eed629bebe4fc2dc09a2a3b32e0a4"
+    },
+    "candidate/scripts/qa/exact-run/issuer-pin.disabled.json": {
+      "bytes": 833,
+      "sha256": "be4dae308968ec8a29e842699d6e014b466d5b609fbfb9bccef777ebc17a3d02"
+    },
+    "candidate/scripts/qa/exact-run/owner-delivery-authorization.disabled.json": {
+      "bytes": 1666,
+      "sha256": "3d49c8e5cc15e323f05399fb08ae881b910cf87bde186583159f122b3346be49"
+    },
+    "focused-results.json": {
+      "bytes": 4246,
+      "sha256": "0dc191405a59d02eab1b482d9ed4ff22a335af65f38cafef486e96deab0e0202"
+    },
+    "focused-results.junit.xml": {
+      "bytes": 9823,
+      "sha256": "d65758b55b531ef15e2f4997c7e0fa328d55028d131c5b471870e853f9038c82"
+    },
+    "immutable-file-delivery.closed.patch": {
+      "bytes": 371470,
+      "sha256": "bdd25bb1f26de55533776f400495e0557a91d67eae33a3923209b8b644aa5ec9"
+    },
+    "owner-decisions.json": {
+      "bytes": 5294,
+      "sha256": "94a28ba54a12d4bc53dba5e885aeddb618b96e0816c176024b8e538cfaad26d7"
+    },
+    "source-binding.json": {
+      "bytes": 3370,
+      "sha256": "0ac6f589448286d79109caf09101b488a15a4a8d14c7d11cf5c9640d0ac8972b"
+    },
+    "static-validation.json": {
+      "bytes": 2042,
+      "sha256": "b40b44ba5bdf9742e15ca48a2e0e2a235bcad5be6ee357cc07f0fee37efd6630"
+    },
+    "test_file_delivery.py": {
+      "bytes": 13283,
+      "sha256": "5a31591d4015d05b100217b9f0b62445542cc70b62b26e703abac6a15145a7a5"
+    }
+  },
+  "mode": "CLOSED_PREPARATION_ONLY",
+  "schema": "costflow.closed_file_delivery_manifest.v1"
+}

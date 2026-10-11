@@ -1,0 +1,70 @@
+{
+  "active_workflow_edited": false,
+  "bootstrap": {
+    "active_locked_requirements": 113,
+    "as_found": "dedicated_paths_absent",
+    "canonical_start_blob": "cd6c093d5589406be41ea5fe3e9947305459dd81",
+    "canonical_start_sha256": "f413b15c6c55f0fef7d8a074255917b8f857814234b0009d6d59490b9fb64b61",
+    "doctor": "passed",
+    "exit_code": 0,
+    "mode": "initialized_in_task",
+    "pip_check": "passed",
+    "platform_install_behavior": "unverified",
+    "python": "3.13.7",
+    "source": "95fda64de9e06ddd31be23edcf09319dee42740a",
+    "tree": "b95947a2c40e6131159b4c882e0fb7982ac72009"
+  },
+  "candidate_python_and_python_workflow_steps_compile": "passed",
+  "candidate_workflows": [
+    {
+      "if": false,
+      "path": ".github/workflows/cloud-qa-exact-run-approval-owner.disabled.yml",
+      "permissions": {
+        "actions": "read"
+      },
+      "timeout_minutes": 3
+    },
+    {
+      "if": false,
+      "path": ".github/workflows/cloud-signing-prepared.yml",
+      "permissions": {
+        "actions": "read"
+      },
+      "timeout_minutes": 20
+    }
+  ],
+  "controller_source_edited": false,
+  "exact_six_path_patch_check_and_application": "passed with --unidiff-zero; applied files byte-identical to new snapshots",
+  "new_profile_generated": false,
+  "new_schema_versions": {
+    "configuration": 3,
+    "consent": 2,
+    "readiness": 2,
+    "receipt": 3
+  },
+  "pre_d90_consent_time_order_confirmed": true,
+  "pre_d90_original_bridge_sha256": "bd6a86c142126630ad1f2d16ce964da4b7774012bfe317adb07334b8f2b88d46",
+  "schema": "costflow.file_delivery_static_validation.v1",
+  "status": "passed",
+  "unchanged_functions_ast": [
+    "authorization",
+    "validate_pair",
+    "deadline_for",
+    "hosted",
+    "run_identity",
+    "authenticate_run",
+    "issuer_candidates",
+    "authenticate_artifact",
+    "unzip",
+    "validate_challenge",
+    "request",
+    "collection",
+    "work_deadline",
+    "exclusive",
+    "validate_context",
+    "validate_request",
+    "intent",
+    "ready_barrier",
+    "challenge_clock"
+  ]
+}

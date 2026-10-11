@@ -1,5 +1,11 @@
 # Signing / QA 实际源码的关闭态准备
 
+2026-10-11 后继：[关闭态 immutable file delivery 修正](immutable-file-delivery-20261011/README.md)
+移除 d90 candidate 的 issue comment transport 和 `issues:read`，保留原 exact-run
+consent、60秒/1170秒及所有 false gates。**纯云无人值守仍被原同意合同阻断**：
+`challenge.created_utc <= approved_utc` 且原批准 body 必须绑定 exact run/SID/hash；
+不能把事前批准改写为新同意。原 d90 packet 和此前独审/unsigned 证据原样保留。
+
 控制实现固定为 CostFlow `96c23eed0ecbaa5be48df5050149ab666ddecbfa` / tree `d4ff8edfcc4db0d9368ad2b0ceb7c1bc93955755`。前次准备文档为 `9a0712d63734c43dd554b6187166f0c847e8d9c7` / tree `d627741fab2ec4d320f6930d8b6122ab0c219151`；本次后继也只交付文档及未应用的关闭态源码 patch，不成为另一个 controller 候选。
 
 实际 Signing 来源为 owner `75549b7695e0bcd971e34e7a8b6072cb9404aa5c` 和 QA `a4c0d98de148048b8c93f71b8eb38f19ff8ec749`。主 workflows、公共 supplier、共享桥接及 input supplier 已逐份核验；新增交接 Library `libfile_e58b4bf193048191925d69123a2bef57` 连续三页完整读取 368 行，UTF-8 重建 71492B / SHA `05c14c5bf316afb84a4482f7d92b21d74811a2365882d82466ba9888f031180d`，四个实际原件 section 均匹配父线程的独立 size/SHA。这是完整文本读回，没有声称原件下载或 Git tree/modes 已认证。

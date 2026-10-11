@@ -1,0 +1,111 @@
+{
+  "decisions": [
+    {
+      "decision": "custody_and_signing",
+      "exact_scope": "Selected owner-controlled key/PFX custody and handoff, immutable product/controller/profile, authorized stub/setup/full_setup roles, signer/TSA scope and owned key/certificate/process cleanup. No credential bytes enter this executor.",
+      "fields": [
+        "profile.enabled",
+        "profile.signing_allowed",
+        "profile.key_handoff_approved"
+      ]
+    },
+    {
+      "decision": "package_assembly",
+      "exact_scope": "Single hash-bound pack/assembly and selected root/stage/three-role output intake, enforced output caps and cleanup; no unrelated signing or release publication.",
+      "fields": [
+        "profile.package_assembly_approved"
+      ]
+    },
+    {
+      "decision": "owner_temporary_root",
+      "exact_scope": "Signer/assembly CurrentUser Root mutation for the exact public CA and account, absence/preexisting/identity rules, held contexts and persisted baseline restoration. Separate from QA authority.",
+      "fields": [
+        "profile.temporary_root_approved"
+      ]
+    },
+    {
+      "decision": "independent_exact_run_delivery",
+      "exact_scope": "Independent issuer installation/source/ref/run/attempt and exact original QA challenge/readiness, exact QA account SID, body hashes, approved/expires UTC and one-use delivery. Existing semantics require approval after original challenge.",
+      "fields": [
+        "owner_authorization.delivery_approved"
+      ],
+      "unresolved_contradiction": "No supplied prior scoped approval delegates writing or stamping future exact-run consent. Mechanical binding may not rewrite approved body bytes or approved_utc. Parent must reconcile actual prior grants; this task changes no authority rule."
+    },
+    {
+      "decision": "qa_temporary_current_user_root",
+      "exact_scope": "Independent QA CurrentUser/Root permission for exact original package/source/profile/root/public CA, live account SID and QA workflow/ref/run attempt1, verifier process and persisted cleanup bounds. Owner signing permission does not grant this.",
+      "fields": [
+        "qa_trust.enabled",
+        "qa_trust.temporary_current_user_root_approved"
+      ]
+    },
+    {
+      "decision": "installation_and_application_acceptance",
+      "exact_scope": "Exact signed installer and application first install, baseline/ordinary upgrade, shipping update/restart/UI, old-version reinstall and owned installation/process cleanup in isolated hosted QA. No production authority.",
+      "fields": [
+        "outer.enabled",
+        "outer.installer_execution_allowed"
+      ]
+    },
+    {
+      "decision": "machine_trust_elevation_and_interaction",
+      "exact_scope": "Exact public machine Root/TrustedPublisher changes caused by the authorized installer, required elevation and interactive desktop scope, preexisting-state guards, held context identity and cleanup. Cannot infer from ordinary or unsigned tests.",
+      "fields": [
+        "outer.machine_public_trust_mutation_allowed",
+        "outer.owner_elevation_approved",
+        "outer.owner_interaction_approved"
+      ]
+    }
+  ],
+  "fixed_false_restrictions": [
+    "owner_authorization.unattended_allowed",
+    "owner_authorization.signing_allowed",
+    "owner_authorization.production_allowed",
+    "qa_trust.signing_allowed",
+    "qa_trust.installer_execution_allowed",
+    "qa_trust.machine_trust_allowed",
+    "qa_trust.trusted_publisher_allowed",
+    "outer.signing_allowed",
+    "outer.production_allowed"
+  ],
+  "match_against_prior_approvals_by_parent": true,
+  "mode": "PLAN_ONLY",
+  "new_budget": 0,
+  "not_owner_permission_toggles": [
+    "qa_trust.windows_rehearsal_qualified",
+    "native/tool qualification booleans",
+    "source/tree/workflow byte identity",
+    "same-source CI/producer acceptance",
+    "original run/SID/challenge/hash evidence"
+  ],
+  "owner_permission_fields": [
+    "profile.enabled",
+    "profile.signing_allowed",
+    "profile.key_handoff_approved",
+    "profile.package_assembly_approved",
+    "profile.temporary_root_approved",
+    "owner_authorization.delivery_approved",
+    "qa_trust.enabled",
+    "qa_trust.temporary_current_user_root_approved",
+    "outer.enabled",
+    "outer.installer_execution_allowed",
+    "outer.machine_public_trust_mutation_allowed",
+    "outer.owner_elevation_approved",
+    "outer.owner_interaction_approved"
+  ],
+  "questions_to_owner_asked": false,
+  "removed_decisions": [
+    "Issue selection",
+    "Issue comment posting",
+    "issues:read job permission"
+  ],
+  "runtime_approval": false,
+  "schema": "costflow.consolidated_owner_decisions.plan.v1",
+  "separate_existing_prerequisites": [
+    "Actual reviewed Signing installation commits/trees/modes/refs and independent materializer file/hash pin installation; no new credential/security setting is made here",
+    "Fresh compute/storage/concurrency admission before any existing bounded Actions execution; no new budget or reservation",
+    "Same-e175 six-job CI and canonical producer originals; never borrow other-source success",
+    "Map existing exact native custody/trust/cancellation/cleanup evidence; no blanket qualification suite required",
+    "V7 registration remains separate; no registration/tag changes authorized here"
+  ]
+}

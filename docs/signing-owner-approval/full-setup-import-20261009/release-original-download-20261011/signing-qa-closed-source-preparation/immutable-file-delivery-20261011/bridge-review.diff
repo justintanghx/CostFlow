@@ -1,0 +1,164 @@
+--- a/scripts/qa/exact-run/exact_run_delivery.py
++++ b/scripts/qa/exact-run/exact_run_delivery.py
+@@ -135,2 +135,2 @@
+-        == {"schema", "controller_source", "delivery_code_sha256", "issuer_pin", "qa_pin", "qa_job_name", "delivery_issue_number"}
+-        and value["schema"] == "costflow.qa_exact_run_receiver_pin.v2"
++        == {"schema", "controller_source", "delivery_code_sha256", "issuer_pin", "qa_pin", "qa_job_name"}
++        and value["schema"] == "costflow.qa_exact_run_receiver_pin.v3"
+@@ -146,3 +146 @@
+-    require(value["qa_pin"]["job_name"] == value["qa_job_name"]
+-            and type(value["delivery_issue_number"]) is int
+-            and value["delivery_issue_number"] > 0, "DELIVERY_CONFIGURATION")
++    require(value["qa_pin"]["job_name"] == value["qa_job_name"], "DELIVERY_CONFIGURATION")
+@@ -603 +600,0 @@
+-    delivery_comment=None,
+@@ -610 +606,0 @@
+-    require(type(delivery_comment) is dict, "OWNER_DELIVERY")
+@@ -646 +642 @@
+-        "schema": "costflow.qa_exact_run_delivery_receipt.v2",
++        "schema": "costflow.qa_exact_run_delivery_receipt.v3",
+@@ -653 +648,0 @@
+-        "delivery_comment": delivery_comment,
+@@ -887 +882 @@
+-            "schema": "costflow.qa_exact_run_delivery_receipt.v2",
++            "schema": "costflow.qa_exact_run_delivery_receipt.v3",
+@@ -894 +888,0 @@
+-            "delivery_comment": receipt.get("delivery_comment"),
+@@ -900,3 +893,0 @@
+-    require(type(receipt.get("delivery_comment")) is dict, "OWNER_DELIVERY")
+-    validate_owner_comment(http, transport, config, accepted_ready, auth["challenge"],
+-                           receipt["delivery_comment"], parts, token, deadline, now())
+@@ -936 +926,0 @@
+-OWNER_DELIVERY_MARKER = "costflow-exact-run-owner-delivery-v1\n"
+@@ -939 +929 @@
+-              "issuer_run_id", "issuer_attempt", "delivery_issue_number", "created_utc", "expires_utc"}
++              "issuer_run_id", "issuer_attempt", "created_utc", "expires_utc"}
+@@ -1023 +1013 @@
+-            and value["schema"] == "costflow.qa_issuer_ready.v1"
++            and value["schema"] == "costflow.qa_issuer_ready.v2"
+@@ -1027 +1016,0 @@
+-            and value["delivery_issue_number"] == config["delivery_issue_number"]
+@@ -1116 +1105 @@
+-    value = {"schema": "costflow.qa_issuer_ready.v1", "approval": False, "controller_source": CONTROLLER,
++    value = {"schema": "costflow.qa_issuer_ready.v2", "approval": False, "controller_source": CONTROLLER,
+@@ -1122 +1111 @@
+-             "issuer_attempt": 1, "delivery_issue_number": config["delivery_issue_number"],
++             "issuer_attempt": 1,
+@@ -1211,14 +1200,14 @@
+-def comment_material(comment, config, ready, challenge, now):
+-    require(type(comment) is dict and type(comment.get("id")) is int and comment["id"] > 0
+-            and comment.get("user", {}).get("login") == OWNER and comment["user"].get("type") == "User"
+-            and comment.get("issue_url") == f"https://api.github.com/repos/{REPOSITORY}/issues/{config['delivery_issue_number']}"
+-            and comment.get("created_at") == comment.get("updated_at"), "OWNER_COMMENT_IDENTITY")
+-    require(utc(ready["created_utc"]) <= utc(challenge["created_utc"]) <= utc(comment["created_at"]) <= now
+-            < utc(challenge["created_utc"]) + timedelta(seconds=WINDOW_SECONDS), "OWNER_COMMENT_TIME")
+-    body = comment.get("body")
+-    require(isinstance(body, str) and body.startswith(OWNER_DELIVERY_MARKER), "OWNER_COMMENT_BODY")
+-    value = decode(body[len(OWNER_DELIVERY_MARKER):].encode(), BODY_CAP)
+-    require(set(value) == {"schema", "readiness_json_sha256", "owner_authorization_json", "owner_authorization_sha256",
+-                           "qa_approval_json", "outer_approval_json"}
+-            and value["schema"] == "costflow.qa_exact_run_owner_material.v1"
+-            and value["readiness_json_sha256"] == digest(encoded(ready)), "OWNER_COMMENT_BINDING")
++MATERIAL_HASH_ENV = {
++    "owner-authorization.json": "OWNER_AUTHORIZATION_SHA256",
++    "qa-approval.json": "QA_APPROVAL_SHA256",
++    "outer-approval.json": "OUTER_APPROVAL_SHA256",
++}
++
++
++def file_material(env, scratch, outer, deadline, clock):
++    """Read original independent materializer files once; never author or poll consent.
++
++    The hashes must be independently installed, not derived from these files.
++    Exact-run v2 consent still cannot be approved before the original challenge.
++    Missing material rejects immediately; readiness is never substituted for consent.
++    """
+@@ -1226,43 +1215,14 @@
+-    for key, name in [("owner_authorization_json", "owner-authorization.json"),
+-                      ("qa_approval_json", "qa-approval.json"), ("outer_approval_json", "outer-approval.json")]:
+-        require(isinstance(value[key], str), "OWNER_COMMENT_BODY")
+-        parts[name] = value[key].encode()
+-        decode(parts[name])
+-    require(hex_value(value["owner_authorization_sha256"])
+-            and digest(parts["owner-authorization.json"]) == value["owner_authorization_sha256"], "AUTHORIZATION_HASH")
+-    auth = authorization(parts["owner-authorization.json"], digest(Path(__file__).read_bytes()), now)
+-    require(auth["challenge"] == challenge and auth["qa_context"] == ready["qa_context"]
+-            and auth["issuer_pin"] == ready["issuer_pin"] and auth["qa_pin"] == ready["qa_pin"]
+-            and auth["qa_job_started_utc"] == ready["qa_job_started_utc"], "OWNER_COMMENT_BINDING")
+-    reference = {"id": comment["id"], "created_utc": comment["created_at"], "body_sha256": digest(body.encode())}
+-    return reference, parts
+-
+-
+-def validate_owner_comment(http, transport, config, ready, challenge, reference, parts, token, deadline, now):
+-    require(type(reference) is dict and set(reference) == {"id", "created_utc", "body_sha256"}
+-            and type(reference["id"]) is int and reference["id"] > 0
+-            and hex_value(reference["body_sha256"]), "OWNER_COMMENT_REFERENCE")
+-    selected = owner_material(http, transport, config, ready, challenge, token, deadline, now)
+-    require(selected is not None and selected[0] == reference, "OWNER_COMMENT_REPLAY")
+-    row = metadata(http, transport, f"issues/comments/{reference['id']}", token, deadline)
+-    actual, material = comment_material(row, config, ready, challenge, now)
+-    require(actual == reference and all(parts[name] == raw for name, raw in material.items()), "OWNER_COMMENT_DRIFT")
+-
+-
+-def owner_material(http, transport, config, ready, challenge, token, deadline, now):
+-    issue_number = config["delivery_issue_number"]
+-    issue = metadata(http, transport, f"issues/{issue_number}", token, deadline)
+-    require(issue.get("number") == issue_number and issue.get("user", {}).get("login") == OWNER
+-            and "pull_request" not in issue and issue.get("state") == "open", "DELIVERY_ISSUE")
+-    raw = request(http, transport, f"issues/{issue_number}/comments?per_page=100&page=1", token, deadline, METADATA_CAP)
+-    rows = decode(b'{"rows":' + raw + b'}', METADATA_CAP + 16)["rows"]
+-    require(type(rows) is list and len(rows) < 100, "COMMENT_COLLECTION_CAP")
+-    matches = []
+-    for row in rows:
+-        body = row.get("body") if type(row) is dict else None
+-        if isinstance(body, str) and body.startswith(OWNER_DELIVERY_MARKER):
+-            value = decode(body[len(OWNER_DELIVERY_MARKER):].encode())
+-            if value.get("readiness_json_sha256") == digest(encoded(ready)):
+-                matches.append(row)
+-    require(len(matches) <= 1, "OWNER_COMMENT_REPLAY")
+-    return comment_material(matches[0], config, ready, challenge, now) if matches else None
++    for name, key in MATERIAL_HASH_ENV.items():
++        limit(deadline, clock)
++        expected = env.get(key, "")
++        require(hex_value(expected), "MATERIAL_PIN")
++        path = scratch / "costflow-qa-exact-run-owner/material" / name
++        outer.literal(path)
++        require(path.is_file() and 0 < path.stat().st_size <= BODY_CAP, "MATERIAL_FILE")
++        with path.open("rb") as stream:
++            raw = stream.read(BODY_CAP + 1)
++        require(0 < len(raw) <= BODY_CAP and digest(raw) == expected, "MATERIAL_HASH")
++        decode(raw)
++        parts[name] = raw
++        limit(deadline, clock)
++    return parts
+@@ -1307,16 +1267,14 @@
+-    while True:
+-        limit(deadline, clock)
+-        authenticate_run(http, transport, config["issuer_pin"], env["GITHUB_RUN_ID"], token, deadline, False)
+-        authenticate_run(http, transport, config["qa_pin"], env["QA_RUN_ID"], token, deadline, False)
+-        material = owner_material(http, transport, config, ready, challenge, token, deadline, now())
+-        if material:
+-            reference, parts = material
+-            auth = decode(parts["owner-authorization.json"])
+-            require(auth["readiness"] == readiness, "READINESS_BINDING")
+-            validate_owner_comment(http, transport, config, ready, challenge, reference, parts, token, deadline, now())
+-            limit(deadline, clock)
+-            return issuer(parts["owner-authorization.json"], digest(parts["owner-authorization.json"]),
+-                          parts["qa-approval.json"], parts["outer-approval.json"], env,
+-                          scratch / "costflow-qa-exact-run-owner/packet", modules,
+-                          transport=transport, clock=clock, now=now, readiness=readiness, delivery_comment=reference)
+-        pause(min(1.0, max(0, deadline - clock())))
++    limit(deadline, clock)
++    authenticate_run(http, transport, config["issuer_pin"], env["GITHUB_RUN_ID"], token, deadline, False)
++    authenticate_run(http, transport, config["qa_pin"], env["QA_RUN_ID"], token, deadline, False)
++    parts = file_material(env, scratch, outer, deadline, clock)
++    auth = authorization(parts["owner-authorization.json"], digest(Path(__file__).read_bytes()), now())
++    require(auth["readiness"] == readiness, "READINESS_BINDING")
++    require(auth["challenge"] == challenge and auth["qa_context"] == ready["qa_context"]
++            and auth["issuer_pin"] == ready["issuer_pin"] and auth["qa_pin"] == ready["qa_pin"]
++            and auth["qa_job_started_utc"] == ready["qa_job_started_utc"], "MATERIAL_BINDING")
++    limit(deadline, clock)
++    return issuer(parts["owner-authorization.json"], env["OWNER_AUTHORIZATION_SHA256"],
++                  parts["qa-approval.json"], parts["outer-approval.json"], env,
++                  scratch / "costflow-qa-exact-run-owner/packet", modules,
++                  transport=transport, clock=clock, now=now, readiness=readiness)

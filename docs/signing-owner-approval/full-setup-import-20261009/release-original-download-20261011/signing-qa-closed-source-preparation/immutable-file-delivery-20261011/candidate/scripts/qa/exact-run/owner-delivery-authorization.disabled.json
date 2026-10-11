@@ -1,0 +1,63 @@
+{
+  "approval_hashes": {
+    "outer": "",
+    "qa": ""
+  },
+  "approved_utc": "",
+  "challenge": {
+    "archive_bytes": 0,
+    "archive_sha256": "",
+    "artifact_id": 0,
+    "created_utc": "",
+    "json_sha256": ""
+  },
+  "controller_source": {
+    "commit": "96c23eed0ecbaa5be48df5050149ab666ddecbfa",
+    "tree": "d4ff8edfcc4db0d9368ad2b0ceb7c1bc93955755"
+  },
+  "delivery_approved": false,
+  "delivery_code_sha256": "f2975c085042ce751064a80cf5e1ec014b1cc5f006a5302eddc778d83cd3494c",
+  "expires_utc": "",
+  "issuer_pin": {
+    "commit": "",
+    "job_name": "exact_run_approvals",
+    "ref": "",
+    "repository": "justintanghx/CostFlow-Signing",
+    "workflow_path": ".github/workflows/cloud-qa-exact-run-approval-owner.disabled.yml",
+    "workflow_sha256": ""
+  },
+  "production_allowed": false,
+  "qa_context": {
+    "account_sid": "",
+    "actor": "",
+    "attempt": 1,
+    "event": "workflow_dispatch",
+    "ref": "",
+    "repository": "justintanghx/CostFlow-Signing",
+    "run_id": "",
+    "triggering_actor": "",
+    "workflow_sha": ""
+  },
+  "qa_job_started_utc": "",
+  "qa_pin": {
+    "commit": "",
+    "job_name": "completed_package_qa",
+    "ref": "",
+    "repository": "justintanghx/CostFlow-Signing",
+    "workflow_path": ".github/workflows/cloud-signing-prepared.yml",
+    "workflow_sha256": ""
+  },
+  "qualification_bridge_only": true,
+  "readiness": {
+    "archive_bytes": 0,
+    "archive_sha256": "",
+    "artifact_id": 0,
+    "created_utc": "",
+    "issuer_attempt": 1,
+    "issuer_run_id": "",
+    "json_sha256": ""
+  },
+  "schema": "costflow.qa_exact_run_delivery_authorization.v2",
+  "signing_allowed": false,
+  "unattended_allowed": false
+}

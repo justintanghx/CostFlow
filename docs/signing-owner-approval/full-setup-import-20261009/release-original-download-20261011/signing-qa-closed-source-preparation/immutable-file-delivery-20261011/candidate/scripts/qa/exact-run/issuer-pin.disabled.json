@@ -1,0 +1,25 @@
+{
+  "controller_source": {
+    "commit": "96c23eed0ecbaa5be48df5050149ab666ddecbfa",
+    "tree": "d4ff8edfcc4db0d9368ad2b0ceb7c1bc93955755"
+  },
+  "delivery_code_sha256": "f2975c085042ce751064a80cf5e1ec014b1cc5f006a5302eddc778d83cd3494c",
+  "issuer_pin": {
+    "commit": "",
+    "job_name": "exact_run_approvals",
+    "ref": "",
+    "repository": "justintanghx/CostFlow-Signing",
+    "workflow_path": ".github/workflows/cloud-qa-exact-run-approval-owner.disabled.yml",
+    "workflow_sha256": ""
+  },
+  "qa_job_name": "completed_package_qa",
+  "qa_pin": {
+    "commit": "",
+    "job_name": "completed_package_qa",
+    "ref": "",
+    "repository": "justintanghx/CostFlow-Signing",
+    "workflow_path": ".github/workflows/cloud-signing-prepared.yml",
+    "workflow_sha256": ""
+  },
+  "schema": "costflow.qa_exact_run_receiver_pin.v3"
+}

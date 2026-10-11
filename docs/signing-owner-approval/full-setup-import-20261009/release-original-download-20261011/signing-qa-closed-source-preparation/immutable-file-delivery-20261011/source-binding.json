@@ -1,0 +1,77 @@
+{
+  "V7_registration_changed": false,
+  "actions_started": false,
+  "activation_gates": false,
+  "base_preparation": {
+    "commit": "d90d67b782b7a71d54c605b8eb26527afe08cfa3",
+    "tree": "0321736a38cce6cc15c1de828cdc5b003d8ede4f"
+  },
+  "baseline_version": "2.4.6",
+  "changed_implementation_identity": "New preparation Git commit/tree containing this packet; never controller96",
+  "consent_validator_changed": false,
+  "controller_source": {
+    "commit": "96c23eed0ecbaa5be48df5050149ab666ddecbfa",
+    "tree": "d4ff8edfcc4db0d9368ad2b0ceb7c1bc93955755"
+  },
+  "dispatch_allowed": false,
+  "files": {
+    ".github/workflows/cloud-qa-exact-run-approval-owner.disabled.yml": {
+      "base_bytes": 98280,
+      "base_sha256": "13aa50fdce0dbf5d5792296e42cede8966ee406b297276ad1da3a6c97ab00eea",
+      "bytes": 93205,
+      "sha256": "fcf7a993c10a0780bb0ea7392516080fed041467dc1d44e7ad4242441c1e8b79"
+    },
+    ".github/workflows/cloud-signing-prepared.yml": {
+      "base_bytes": 155401,
+      "base_sha256": "7f1d73bc9872507e5b921e83278a70fb41889ff327f5614a74689411e4b7dd93",
+      "bytes": 150066,
+      "sha256": "8dc5bfd59b1cf3471b800189ca3f9040a7fcee3cb949e4869e801b577d5a8186"
+    },
+    "scripts/qa/exact-run/exact_run_delivery.py": {
+      "base_bytes": 64085,
+      "base_sha256": "61c5ba1c5e8510a07e77f6c3544e8ad4f002a5086b05870c3ba64a33af9f0f3d",
+      "bytes": 60098,
+      "sha256": "f2975c085042ce751064a80cf5e1ec014b1cc5f006a5302eddc778d83cd3494c"
+    },
+    "scripts/qa/exact-run/input_delivery.py": {
+      "base_bytes": 9566,
+      "base_sha256": "28671277238bafa0d833c000a00756e67114a7b8bc2d62ddfc495b1feb5ac3e3",
+      "bytes": 9566,
+      "sha256": "337371fd3fd57b24832ce5abf75f3e98a79eed629bebe4fc2dc09a2a3b32e0a4"
+    },
+    "scripts/qa/exact-run/issuer-pin.disabled.json": {
+      "base_bytes": 863,
+      "base_sha256": "5e40205ad778b5ecebbd2df937919839e6a007917634674b6390e9a9842f2ee0",
+      "bytes": 833,
+      "sha256": "be4dae308968ec8a29e842699d6e014b466d5b609fbfb9bccef777ebc17a3d02"
+    },
+    "scripts/qa/exact-run/owner-delivery-authorization.disabled.json": {
+      "base_bytes": 1666,
+      "base_sha256": "bf7e51d0302ed600b29ea48c1cbb0459369032307198d11836a9f996878701ac",
+      "bytes": 1666,
+      "sha256": "3d49c8e5cc15e323f05399fb08ae881b910cf87bde186583159f122b3346be49"
+    }
+  },
+  "full_product_gate": "not run; explicitly bounded offline closed preparation only",
+  "issuer_outer_cap_minutes": 3,
+  "issues_read_removed": true,
+  "mode": "CLOSED_PREPARATION_ONLY",
+  "new_budget": 0,
+  "original_approval_bodies_rewritten": false,
+  "original_batch_seconds": 1170,
+  "original_challenge_seconds": 60,
+  "owner_questions_asked": false,
+  "prior_seven_path_review_repeated": false,
+  "product_source": {
+    "commit": "e1753a97b95ced195fe2ccb958d3cdc44ae0fe9d",
+    "tree": "8ecb5d37db7643e8ae795536a4a84cde1944d805",
+    "version": "2.4.7-rc.1"
+  },
+  "remaining_blocker": "Original exact-run authorization requires challenge.created_utc <= approved_utc and exact immutable run/SID/body hashes. No standing delegated runtime approval authority exists in the supplied evidence.",
+  "reservation_created": false,
+  "runtime_approval": false,
+  "schema": "costflow.immutable_file_delivery_closed_source.v1",
+  "signing_or_native_execution": false,
+  "unattended_qualified": false,
+  "unsigned_windows_run_repeated": false
+}
