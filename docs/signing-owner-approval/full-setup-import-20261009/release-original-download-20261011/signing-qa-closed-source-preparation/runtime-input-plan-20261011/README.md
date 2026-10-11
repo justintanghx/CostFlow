@@ -4,14 +4,29 @@
 
 推荐应用 source **e1753a97b95ced195fe2ccb958d3cdc44ae0fe9d** / tree **8ecb5d37db7643e8ae795536a4a84cde1944d805** / **2.4.7-rc.1**，构建 controller **96c23eed0ecbaa5be48df5050149ab666ddecbfa** / tree **d4ff8edfcc4db0d9368ad2b0ceb7c1bc93955755**。原2.4.6 source095e488/treee7efa735是baseline，不应为得到绿灯而回退为新产品。e175从2.4.6血缘继续，含应用更新；`costflow/`整个tree、CostFlow.py、CostFlow.spec及Python/lock均与96相同。后续ISS的WMI存在性、检查taskkill、ssInstall中止及提取修复不在e175，明确由96构建层提供；两个source身份分别绑定。
 
+V7 source/pin 对齐已完成，**没有注册或激活**：从可访问的7e628 Git原对象核对
+15个policy control hashes全部一致，policy及其四项authorization仍false；e175 CI
+原件46225B/SHA b1a8与policy一致，只证明字节身份，不声称CI通过。
+原V7 prepared workflow为7336B/SHA **54cacb7bffc81dfb701e05364e852614a0d3882e03283e194ff3b4e5f8d7b737**。
+只在其已有job条件前插入一行`false &&`，得到[关闭态候选](registration-v7.closed.yml)
+7351B/SHA **e53066c044c9c817c921098c24c2a53c12df32a32efa777cfae6e9c2bf8d7a39**，
+恰好等于现有profile producer pin；因此profile原6821B/SHA847869保持，
+无需换pin或重写15controls。准确的一行[增量patch](registration-v7.closed.patch)及
+[既有核验记录](producer-registration-plan-evidence.json)保存原件/候选的区别。
+7e628/treefecfd仍只是controls/prepared source，包含的registered workflow为V6/d3e98，
+不能标成V7 installed。V7精确tag当前只读查询为空；本项真正未解的是实际安装的
+V7 commit/tree/ref。未来若移除false门禁，workflow hash将改变，必须另行显式重绑定。
+本次不改变等待owner答复的consent机制，不运行producer、Actions、签名或native，
+不新增预算；全部运行/批准开关仍关闭。
+
 | 字段类别 | 已做的工程选择 / 真正缺失项 |
 | --- | --- |
 | engineering_value | source/version/runtime/lock、controller25pins、公共CA/工具路径与字节、schema及scope常量可现在选定或计算。新计划已填写这些值；accounting需新鲜普通只读观测。资格布尔值需要精确既有证据映射，不能视为需要一整套新测试 |
-| source_identity_to_read | Signing后继commit/tree/ref和实际workflow原摘要，以及真正V7安装身份。已认证7e628登记仍是V6/d3e98；V7 prepared reference为54cacb；实际owner模板期待e53066，需工程整合对齐。V7tag当前404，未创建。不把改过的代码继续标96或把V6commit标V7 |
+| source_identity_to_read | Signing后继commit/tree/ref和实际workflow原摘要，以及真正V7安装身份。已认证7e628仍含V6/d3e98；V7原54cacb加唯一false门禁得到e53066，已与owner模板pin对齐。V7tag当前只读查询为空，未创建。不把改过的代码继续标96或把V6commit标V7 |
 | future_run_output | 正式producer/root/package原件、13receipt索引、原QA run/SID/challenge、issuer响应、host工具/runtime image byte pins、实际输出/retention。来自真实原件或host observation，不用旧run/fixture代填 |
 | owner_permission | 真正的signing/custody、临时CurrentUserRoot、installer/app、machine Root/TrustedPublisher、提权/交互和exact-run consent。普通准备/测试授权不补齐这些scope；private-key bytes/credentials不交给本executor |
 
-工程next：先整合现有V7 controls/registration并对齐profile选择，准备真实source freeze；补齐独立issuer ready-before-challenge的既有materializer输入接口；捕获必要host/original-output值。选定e175的同源CI/正式producer原件仍缺，但本任务不启动CI/build。这样无需等待一个未解释来源的filled profile，亦不制造批准。
+工程next：V7 closed候选/consumer pin已对齐、15controls无需改写；后续仅认证实际安装的V7 commit/tree/ref，不把source参考当安装。独立issuer consent变更等待父线程转交owner答复，本项不实施；host/original-output及e175同源CI/正式producer原件仍按各自范围处理，本次不启动CI/build、不制造批准。
 
 clock源核对：QA step1保存batch时钟；steps2-10完成checkout/Python/publictools/input；step11在challenge创建/上传前仅保存一次60秒时钟。独立issuer的dispatch输入却需要已上传challenge的ID/hash/SID，所以其queue/setup和响应上传必然占用这60秒。receiver及input verify都沿用原时钟，超时拒绝；不是静默越权。
 

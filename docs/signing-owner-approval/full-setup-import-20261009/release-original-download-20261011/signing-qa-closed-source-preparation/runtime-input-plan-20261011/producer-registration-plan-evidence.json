@@ -12,9 +12,97 @@
   },
   "actual75549_profile_expected_digest": "e53066c044c9c817c921098c24c2a53c12df32a32efa777cfae6e9c2bf8d7a39",
   "V7_tag_observation": {
-    "endpoint": "repos/justintanghx/CostFlow/git/ref/tags/costflow-unsigned-generic-v7",
+    "method": "git ls-remote origin exact V7 tag and peeled ref, 2026-10-11",
     "available": false,
-    "sanitized_error": "gh: Not Found (HTTP 404)\n"
+    "remote_result": "empty; exit0"
   },
-  "decision": "V7 code/registration integration and pin reconciliation is selectable engineering work, not a private-key permission or runtime-output dependency. Real installation commit/tree/ref must be new/honestly read; do not use registeredV6 commit asV7. No tag or workflow written."
+  "decision": "Use authenticated54cacb V7 prepared lineage. Its only additional closed job-gate prefix false&& reproduces the existing e53066 consumer pin exactly. No producer/profile/control bytes need repair; V7 installation commit/tree/ref remain unset. No tag/registration/workflow activation or Actions.",
+  "closed_candidate": {
+    "path": "registration-v7.closed.yml",
+    "bytes": 7351,
+    "sha256": "e53066c044c9c817c921098c24c2a53c12df32a32efa777cfae6e9c2bf8d7a39",
+    "git_blob": "15bd7f05553935bd5103a9918d608a3e7dac9245",
+    "original_sha256": "54cacb7bffc81dfb701e05364e852614a0d3882e03283e194ff3b4e5f8d7b737",
+    "only_delta": "Insert false && before existing unsigned_product job condition; preserve original V7 guards, steps, permissions, concurrency, caps and inputs",
+    "profile_pin_matches_without_change": true,
+    "installed": false,
+    "dispatch_allowed": false,
+    "authority_granted": false
+  },
+  "closed_profile_alignment": {
+    "profile_path": "docs/derived-package-owner/profile.disabled.json",
+    "accepted_base_bytes": 6821,
+    "accepted_base_sha256": "847869ee51cddd966bfcfef110a2332326373017c09752ca8a2c6a9f9d4c9662",
+    "after_alignment_bytes": 6821,
+    "after_alignment_sha256": "847869ee51cddd966bfcfef110a2332326373017c09752ca8a2c6a9f9d4c9662",
+    "producer_workflow_sha256": "e53066c044c9c817c921098c24c2a53c12df32a32efa777cfae6e9c2bf8d7a39",
+    "profile_bytes_changed": false,
+    "proof": "Reconstruct template fields in original order, indent2/LF; exact accepted6821-byte SHA847869 matches before using it. Existing producer pin equals independently derived closed V7 bytes. No source fetch from Signing."
+  },
+  "verified_source": {
+    "commit": "7e628f5a8d036beeee997f8f3596d487ddab11ec",
+    "tree": "fecfd6b37488d2ca11f9b782c9ab9e61fd7fb1d9",
+    "git_tree_readback": "fecfd6b37488d2ca11f9b782c9ab9e61fd7fb1d9",
+    "policy_path": "scripts/generic_producer/policy.json",
+    "policy_bytes": 2868,
+    "policy_sha256": "1e68601e71a412900ed0e5cf3d173dd8e1fb592bdc7e9dbc1f19275cfdd4f16c",
+    "control_file_count": 15,
+    "control_hashes": {
+      "costflow/__init__.py": "93b7979db1cd3be54d4baa90b8329454cc40c85fd6da77c349cf73dea98331a7",
+      "costflow/services/__init__.py": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b",
+      "costflow/services/package_content.py": "c0a3659ad7f5a9c1211dca860d54a747587bfedb0467b067b975390c4d53775a",
+      "scripts/cloud_dev.py": "cbc74795eda3a8bb46f2e4bea6e42daf709a06ad2e13f321f39e69826d8b10ce",
+      "scripts/cloud_release_assets.py": "029ad0fc698b610a0540afce88659658d081f27813ecd3f2dea82555bd9ee074",
+      "scripts/cloud_signing_policy.json": "a6cb3d16e8b2d0aacc4640842d68ed35d58c29802b69df7f95c9cbee7018d84b",
+      "scripts/cloud_unsigned_product.py": "ffd6b853c9a3d69e1c7381f0651e36eae688264bb541e0809d72bcac078565ab",
+      "scripts/cloud_velopack_fixture.py": "aa18686cd7bc2a54bb8f3af2e7012cae8ab9dc15910ec78f04a57e0892800cf2",
+      "scripts/cloud_velopack_tool_lock.json": "c312511cefc053d2499ba2eddfdc914532b6cda7077b985debe4f98901838dec",
+      "scripts/fixed_signing_runtime/release_signing_preflight.py": "0ce32663b380cef0a2f9ca15b3af115986c056787219213217e719caa659d4ee",
+      "scripts/fixed_signing_runtime/source_contract.py": "cd79227126128acd3e4686980ccdf70a7e58d67200b0c3e283e8585427127094",
+      "scripts/generic_producer/__init__.py": "f32d815c6c906abaa4a3e1e48f14c6c41f9f1c6995961a4b666e4f1a3e541740",
+      "scripts/generic_producer/producer.py": "f2538a0188e099d2637e806231e101269eb93b0499c3e8de87ffc2c04a10916f",
+      "scripts/release_226_feed.py": "8c1b8ee4d0d5bac7ad142ed400d721e7f2cbbc927b51ab1ba7886416e3bce0c1",
+      "scripts/release_signing_preflight.py": "01a5a7473573906c4ea16ae75ab32351f613eae9a2785df1fc0bfa15ca299f75"
+    },
+    "control_hash_matches": 15,
+    "policy_enabled": false,
+    "policy_authorizations": {
+      "entry_installation": false,
+      "resource_budget": false,
+      "retained_history_integrity": false,
+      "unsigned_build_scope": false
+    },
+    "control_files_rewritten": false,
+    "required_ci_workflow_sha256": "b1a8ce43ebf6f1b482089e58fa2fbf39aefea49a66b33b9092a4af217e38bbf0",
+    "e175_ci_workflow_bytes": 46225,
+    "e175_ci_workflow_sha256": "b1a8ce43ebf6f1b482089e58fa2fbf39aefea49a66b33b9092a4af217e38bbf0",
+    "CI_run_verified_or_started": false,
+    "registered_V6_to_original_V7_delta": "Only the two V6->V7 ref/concurrency occurrences; raw replacement exactly equals54cacb original",
+    "nested_AGENTS_or_dot_agents_skills_in_source_tree": false
+  },
+  "offline_checks": {
+    "status": "passed",
+    "source_commit_tree_and_modes": "Git original source7e628/treefecfd read; prepared workflow blob22fdc7245b30b8653285d379215e31985ea47bb7 mode100644",
+    "original_V7_and_V6_relationship": "passed; exactly two ref/concurrency replacements",
+    "closed_YAML_semantic_delta": "passed; only unsigned_product.if gains false &&",
+    "closed_patch_application": "passed with --unidiff-zero; exact candidate bytes",
+    "closed_candidate_and_existing_profile_pin": "passed; exact7351B/e53066; accepted6821B/847869 profile unchanged",
+    "policy15_control_hashes": "15/15 match original Git bytes; unchanged",
+    "policy_disabled_authority_gates": "enabled:false and all four authorizations:false",
+    "e175_CI_workflow_identity": "46225B/b1a8 matches policy; no run acceptance claimed",
+    "product_and_controller_separation": "e175/tree8ecb5d product;96/tree d4ff8 controller; unchanged",
+    "plan_selected_values_authority_fields_and_future_installation_blanks": "unchanged",
+    "full_product_gate_or_tests": "not run: one-line closed workflow gate and non-authorizing source evidence only; no Python source changed",
+    "producer_Controls_imported_or_executed": false,
+    "Actions_or_native_or_signing": false,
+    "new_budget": 0
+  },
+  "remaining_installation_identity": {
+    "commit": null,
+    "tree": null,
+    "ref": null,
+    "workflow_path": ".github/workflows/cloud-unsigned-generic.yml",
+    "closed_candidate_workflow_sha256": "e53066c044c9c817c921098c24c2a53c12df32a32efa777cfae6e9c2bf8d7a39",
+    "requirement": "Authenticate an actually installed V7 code commit/tree/ref containing these exact closed workflow bytes and unchanged source controls; current7e628 is only the control/prepared-source reference with registeredV6 workflow. An activated variant would have a different workflow hash and require separate explicit review/rebinding."
+  }
 }

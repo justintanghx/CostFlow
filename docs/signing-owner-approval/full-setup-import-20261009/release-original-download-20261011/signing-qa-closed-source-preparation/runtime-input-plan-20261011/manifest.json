@@ -13,20 +13,28 @@
       "sha256": "02403bd6fecbb92ee68148beeb7201a207b958f512ee167c4b5c1ea6541fba2e"
     },
     "README.md": {
-      "bytes": 4163,
-      "sha256": "f347a7270426fbd818f133dd2425caaa086169680e02da22c67814b26dc541b0"
+      "bytes": 5443,
+      "sha256": "69eb9c4dd12edb058277f73e7a33d1096aea8f2a28787886a0f6b94e65c46c1f"
     },
     "runtime-input-plan.json": {
-      "bytes": 133655,
-      "sha256": "a2fbc38df540b8697cb299cb11436fac7e1704f3f2e29993f731eb6e7fd44077"
+      "bytes": 134223,
+      "sha256": "a7c091844cab0d9b12464593a9e8e200967f5dc5d539abdb372ba64f92e29958"
     },
     "producer-registration-plan-evidence.json": {
-      "bytes": 1327,
-      "sha256": "766b26d6bb8ebf693b7e05dcae586706fa5256805782151dbfcab09bff6c470e"
+      "bytes": 7490,
+      "sha256": "7b4e9e6befe746f37266d0e2dde9f9b2f4f486244d1d58fa14ea005953da4933"
     },
     "product-lineage.json": {
       "bytes": 6479,
       "sha256": "9142814311a9c2b1b8769a4d7cc3b9cad637e3812aed2f307b73bfb4bc97f140"
+    },
+    "registration-v7.closed.yml": {
+      "bytes": 7351,
+      "sha256": "e53066c044c9c817c921098c24c2a53c12df32a32efa777cfae6e9c2bf8d7a39"
+    },
+    "registration-v7.closed.patch": {
+      "bytes": 134,
+      "sha256": "17b5ebfbedbf5c5098638f8dc23b1dfd3d059e8ce814bf682a072da3c299f0ce"
     }
   }
 }

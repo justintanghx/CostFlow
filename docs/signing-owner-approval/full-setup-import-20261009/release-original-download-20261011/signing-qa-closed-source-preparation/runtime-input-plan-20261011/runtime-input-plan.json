@@ -88,7 +88,11 @@
     "installed_runtime_workflow_sha256": null,
     "proposed_tag": "costflow-unsigned-generic-v7",
     "exact_V7_tag_available": false,
-    "engineering_next": "Integrate existing reviewed V7 controls/registration in a separate honest closed source candidate, reconcile actual profilee530 versus authenticated reference54ca, refresh15pins as required, then read real commit/tree/ref. Do not bind actual V6 commit as installed V7 or dispatch."
+    "engineering_next": "Closed V7 lineage alignment is complete: authenticated54cacb original plus only false&& yields existing consumer e53066 pin. Preserve all15 control hashes. Remaining installation identity is actual V7 commit/tree/ref readback; registered7e628 remains V6. No activation, tag, registration, authority or Actions here.",
+    "selected_closed_registration_reference": "registration-v7.closed.yml",
+    "selected_closed_registration_sha256": "e53066c044c9c817c921098c24c2a53c12df32a32efa777cfae6e9c2bf8d7a39",
+    "selected_closed_registration_bytes": 7351,
+    "existing_profile_pin_verified_from_V7_closed_derivative": true
   },
   "assembly_public_inputs": {
     "root": "C:\\CostFlowPublicTools\\inno-6.4.0-666bbba8",
@@ -266,9 +270,9 @@
       "template_value": "e53066c044c9c817c921098c24c2a53c12df32a32efa777cfae6e9c2bf8d7a39",
       "selected_plan_value": "e53066c044c9c817c921098c24c2a53c12df32a32efa777cfae6e9c2bf8d7a39",
       "category": "engineering_value",
-      "status": "proposed_not_installed",
-      "next_evidence": "Actual75549 template uses e53066..., while authenticated V7 prepared reference is54cacb... and registered7e628 remains V6/d3e98.... Select V7 reference lineage for integration; runtime workflow hash must be reviewed/recomputed after honest closed/promoted publication; do not silently substitute V6 or claim registration exists.",
-      "note": "Actual75549 template uses e53066..., while authenticated V7 prepared reference is54cacb... and registered7e628 remains V6/d3e98.... Select V7 reference lineage for integration; runtime workflow hash must be reviewed/recomputed after honest closed/promoted publication; do not silently substitute V6 or claim registration exists."
+      "status": "verified_closed_candidate_bytes_not_installed",
+      "next_evidence": "Authenticated7e628 prepared V7 original7336B/54cacb plus only false&& job gate yields closed7351B/e53066, exactly matching existing profile pin. Pin/profile bytes unchanged; actual installed V7 commit/tree/ref remain absent. No15-control refresh needed.",
+      "note": "Authenticated7e628 prepared V7 original7336B/54cacb plus only false&& job gate yields closed7351B/e53066, exactly matching existing profile pin. Pin/profile bytes unchanged; actual installed V7 commit/tree/ref remain absent. No15-control refresh needed."
     },
     {
       "field": "profile.root_signing.repository",
@@ -2747,6 +2751,8 @@
   "new_dispatch": 0,
   "new_budget": 0,
   "credential_action": false,
-  "plan_data_fingerprint_sha256": "90b6783ccdfb140ac955a4abb99fc06998e1650fe4bf7affc34b89c741066fc8",
-  "fingerprint_is_owner_consent_or_batch_claim": false
+  "plan_data_fingerprint_sha256": "a72e1392944278aa51af18cd6a4df086e58b4a36ca3ee8258cba32e1e525c73c",
+  "fingerprint_is_owner_consent_or_batch_claim": false,
+  "previous_plan_data_fingerprint_sha256": "90b6783ccdfb140ac955a4abb99fc06998e1650fe4bf7affc34b89c741066fc8",
+  "plan_data_fingerprint_basis": "SHA256 of UTF8 JSON(sort_keys=True, ensure_ascii=False, separators=(comma,colon)) of this entire plan excluding plan_data_fingerprint_sha256; no trailing LF. Data integrity only; not consent or a batch claim."
 }
