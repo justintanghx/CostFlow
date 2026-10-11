@@ -1,0 +1,82 @@
+{
+  "accepted_base_preparation": {
+    "commit": "b6daf1f641c2806aa65352bb6e0ff15cc81822d9",
+    "tree": "b854c564a5403d95b1d060f10d92c702d5e77fe8"
+  },
+  "changed_bridge_source_identity": "This preparation Git commit/tree; never controller96",
+  "controller_source": {
+    "commit": "96c23eed0ecbaa5be48df5050149ab666ddecbfa",
+    "tree": "d4ff8edfcc4db0d9368ad2b0ceb7c1bc93955755"
+  },
+  "dispatch_allowed": false,
+  "existing_seven_path_review_repeated": false,
+  "files": {
+    ".github/workflows/cloud-qa-exact-run-approval-owner.disabled.yml": {
+      "base_bytes": 59508,
+      "base_sha256": "aec88f0b606a119f86ac3472904d03faef90d916b6d65e73edb893e62786df1e",
+      "bytes": 98280,
+      "sha256": "13aa50fdce0dbf5d5792296e42cede8966ee406b297276ad1da3a6c97ab00eea"
+    },
+    ".github/workflows/cloud-signing-prepared.yml": {
+      "base_bytes": 114554,
+      "base_sha256": "2815ff623d9c1839e8514fcf168b38b5f5ff46a23a99e699162025507b01dc7c",
+      "bytes": 155401,
+      "sha256": "7f1d73bc9872507e5b921e83278a70fb41889ff327f5614a74689411e4b7dd93"
+    },
+    "scripts/qa/exact-run/exact_run_delivery.py": {
+      "base_bytes": 34912,
+      "base_sha256": "bd6a86c142126630ad1f2d16ce964da4b7774012bfe317adb07334b8f2b88d46",
+      "bytes": 64085,
+      "sha256": "61c5ba1c5e8510a07e77f6c3544e8ad4f002a5086b05870c3ba64a33af9f0f3d"
+    },
+    "scripts/qa/exact-run/input_delivery.py": {
+      "base_bytes": 9566,
+      "base_sha256": "c28985fc72a854e715056cfb780b7e80ab02179355e012a49686507a8a5d47df",
+      "bytes": 9566,
+      "sha256": "28671277238bafa0d833c000a00756e67114a7b8bc2d62ddfc495b1feb5ac3e3"
+    },
+    "scripts/qa/exact-run/issuer-pin.disabled.json": {
+      "base_bytes": 595,
+      "base_sha256": "e065dc6a2d8fad8b9b85dd185b3a0a71005d678ceb0e356aaf016d6f67dffb1c",
+      "bytes": 863,
+      "sha256": "5e40205ad778b5ecebbd2df937919839e6a007917634674b6390e9a9842f2ee0"
+    },
+    "scripts/qa/exact-run/owner-delivery-authorization.disabled.json": {
+      "base_bytes": 1477,
+      "base_sha256": "fc110b6a85664eda4b39731646921738dc0dd435080c84a5a0a4dc833b054aba",
+      "bytes": 1666,
+      "sha256": "bf7e51d0302ed600b29ea48c1cbb0459369032307198d11836a9f996878701ac"
+    }
+  },
+  "incremental_patch_base": "the six exact base byte hashes below after accepted prior closed patch; not a full Signing Git tree",
+  "issuer_job_timeout_minutes": 3,
+  "mode": "CLOSED_PREPARATION_ONLY",
+  "new_budget": 0,
+  "product_source": {
+    "commit": "e1753a97b95ced195fe2ccb958d3cdc44ae0fe9d",
+    "tree": "8ecb5d37db7643e8ae795536a4a84cde1944d805",
+    "version": "2.4.7-rc.1"
+  },
+  "recovery_baseline": {
+    "commit": "095e488d85ac9c5540d8383992054922af42d2c0",
+    "tree": "e7efa735282a5598063b797b9fc00ce9c0868eb9",
+    "version": "2.4.6"
+  },
+  "reservation_created": false,
+  "runtime_approval": false,
+  "runtime_qualification": [
+    "Hosted Windows ordering and cancellation/cleanup unverified by Linux inert tests",
+    "Post-challenge owner decision, artifact uploads and issuer terminal readback must still fit original60-second QA clock",
+    "Current controller tool-lock false gates retained; this source patch does not grant tool qualification or signing authority"
+  ],
+  "schema": "costflow.ready_before_challenge_closed_source.v1",
+  "unresolved_runtime_permissions": [
+    "Install/review new Signing bridge/workflows/pins as new commit/tree/ref, retaining closed gates until independent approval",
+    "Select existing same-repository owner-controlled open issue; authorize owner post-challenge exact comment and ephemeral job issues:read; no issue or comment created in this task",
+    "Fresh zero-overage resource admission/concurrency/storage ledger; issuer outer cap now3 Linux minutes rather than1, not reserved or an observed duration",
+    "Exact independent run-specific owner decision after authentic original challenge, including CurrentUser Root/outer operation grants; ordinary offline tests grant none of these",
+    "Custody/root-signing/assembly permissions and PFX ownership remain independent and absent",
+    "Same-source CI and canonical producer/V7 coordination remain separate unresolved work"
+  ],
+  "unsigned_verification_repeated": false
+}

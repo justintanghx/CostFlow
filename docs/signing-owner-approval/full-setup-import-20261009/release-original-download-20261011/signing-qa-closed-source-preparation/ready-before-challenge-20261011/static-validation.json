@@ -1,0 +1,32 @@
+{
+  "bridge_actual_bytes": 64085,
+  "bridge_cap_bytes": 65536,
+  "checked_utc": "2026-10-11T18:04:26.196721+00:00",
+  "closed_job_gates": true,
+  "controller_implementation_changed": false,
+  "embedded_source_readback": [
+    {
+      "bytes": 64085,
+      "script": "scripts/qa/exact-run/exact_run_delivery.py",
+      "sha256": "61c5ba1c5e8510a07e77f6c3544e8ad4f002a5086b05870c3ba64a33af9f0f3d",
+      "workflow": "cloud-signing-prepared.yml"
+    },
+    {
+      "bytes": 9566,
+      "script": "scripts/qa/exact-run/input_delivery.py",
+      "sha256": "28671277238bafa0d833c000a00756e67114a7b8bc2d62ddfc495b1feb5ac3e3",
+      "workflow": "cloud-signing-prepared.yml"
+    },
+    {
+      "bytes": 64085,
+      "script": "scripts/qa/exact-run/exact_run_delivery.py",
+      "sha256": "61c5ba1c5e8510a07e77f6c3544e8ad4f002a5086b05870c3ba64a33af9f0f3d",
+      "workflow": "cloud-qa-exact-run-approval-owner.disabled.yml"
+    }
+  ],
+  "input_preimport_bridge_pin_match": true,
+  "job_issues_read_not_installed": true,
+  "native_or_workflow_execution": false,
+  "persistent_permissions_changed": false,
+  "source_bytes_parsed": true
+}

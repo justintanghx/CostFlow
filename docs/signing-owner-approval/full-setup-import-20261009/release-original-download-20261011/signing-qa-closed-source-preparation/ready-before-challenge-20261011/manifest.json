@@ -1,0 +1,57 @@
+{
+  "files": {
+    "README.md": {
+      "bytes": 5763,
+      "sha256": "a266de27725793b036882f5446dd550783d9c4ff593a052b470a2d99a3c3df13"
+    },
+    "candidate/.github/workflows/cloud-qa-exact-run-approval-owner.disabled.yml": {
+      "bytes": 98280,
+      "sha256": "13aa50fdce0dbf5d5792296e42cede8966ee406b297276ad1da3a6c97ab00eea"
+    },
+    "candidate/.github/workflows/cloud-signing-prepared.yml": {
+      "bytes": 155401,
+      "sha256": "7f1d73bc9872507e5b921e83278a70fb41889ff327f5614a74689411e4b7dd93"
+    },
+    "candidate/scripts/qa/exact-run/exact_run_delivery.py": {
+      "bytes": 64085,
+      "sha256": "61c5ba1c5e8510a07e77f6c3544e8ad4f002a5086b05870c3ba64a33af9f0f3d"
+    },
+    "candidate/scripts/qa/exact-run/input_delivery.py": {
+      "bytes": 9566,
+      "sha256": "28671277238bafa0d833c000a00756e67114a7b8bc2d62ddfc495b1feb5ac3e3"
+    },
+    "candidate/scripts/qa/exact-run/issuer-pin.disabled.json": {
+      "bytes": 863,
+      "sha256": "5e40205ad778b5ecebbd2df937919839e6a007917634674b6390e9a9842f2ee0"
+    },
+    "candidate/scripts/qa/exact-run/owner-delivery-authorization.disabled.json": {
+      "bytes": 1666,
+      "sha256": "bf7e51d0302ed600b29ea48c1cbb0459369032307198d11836a9f996878701ac"
+    },
+    "focused-results.json": {
+      "bytes": 2664,
+      "sha256": "124af21093cbea66c7c69a0f476bab237f31bcc6fedc9ca0fbb364fa00c13268"
+    },
+    "focused-results.junit.xml": {
+      "bytes": 9505,
+      "sha256": "cc11fba39ccf4b9bb91cfa683148c67bcf8f3298190ae4c5fc8293bd0b269709"
+    },
+    "ready-before-challenge.closed.patch": {
+      "bytes": 333651,
+      "sha256": "09e40a45b7a984e29422a74ec57260b6b955e6addae52d78cce648817291bb33"
+    },
+    "source-binding.json": {
+      "bytes": 4195,
+      "sha256": "23edaae48eb3c15f9672836bb7fe709bde013e246070139993712020649806e3"
+    },
+    "static-validation.json": {
+      "bytes": 1126,
+      "sha256": "2104d223996b9f861d5849aec26f7c23f86b2e5d5ec1b0558e985e273b67de50"
+    },
+    "test_ready_protocol.py": {
+      "bytes": 20327,
+      "sha256": "de27a790b3cadcf2ca5b015301977be74609f998d7951cbf6619780b32cef958"
+    }
+  },
+  "schema": "costflow.closed_protocol_artifact_manifest.v1"
+}
