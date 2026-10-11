@@ -1,0 +1,30 @@
+{
+  "focused_pytest": {
+    "passed": 25,
+    "failed": 0,
+    "exit": 0,
+    "junit": "junit.xml"
+  },
+  "ruff_exit": 0,
+  "compile_import_files": 2,
+  "powershell_parse_blocks": 8,
+  "powershell_executed_workflow_blocks": 0,
+  "patch_exact_before_after_readback": true,
+  "actual_controller_closed_profile": {
+    "exit": 2,
+    "reason_code": "DERIVED_DISABLED",
+    "derived_output_created": false
+  },
+  "execution_authorized": false,
+  "native_tools_executed": false,
+  "qualification_changed": false,
+  "profile_rewritten": false,
+  "qa_repair_complete": false,
+  "unchanged_implementation_pins": 25,
+  "implementation_source": "Git objects at 71a3d52c83fd0a7b42e6476c72949b80859b972e, not prep branch source substitution",
+  "preparation_worktree_differs_from_implementation_source": [
+    "scripts/cloud_release_assets.py",
+    "scripts/cloud_windows_acceptance.py"
+  ],
+  "qa_exact_source_unavailable": true
+}

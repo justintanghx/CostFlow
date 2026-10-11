@@ -1,0 +1,242 @@
+diff --git a/.github/workflows/cloud-derived-package-owner.disabled.yml b/.github/workflows/cloud-derived-package-owner.disabled.yml
+--- a/.github/workflows/cloud-derived-package-owner.disabled.yml
++++ b/.github/workflows/cloud-derived-package-owner.disabled.yml
+@@ -137,6 +137,16 @@
+           name: ${{ env.FROZEN_PUBLIC_TOOL_ARTIFACT_NAME }}
+           github-token: ${{ secrets.COSTFLOW_FIXED_SOURCE_READ_TOKEN }}
+           path: ${{ runner.temp }}/costflow-derived-public-delivery
++      - name: Public files at the shared fixed layout before input delivery
++        id: public
++        shell: pwsh
++        env:
++          OWNER_PROFILE_B64: ${{ inputs.profile_base64 }}
++        run: |
++          $env:PUBLIC_TOOL_BUNDLE_PATH = Join-Path $env:RUNNER_TEMP 'costflow-derived-public-delivery/public-tools.zip'
++          & '${{ steps.python.outputs.python-path }}' -I -B signing-entry/scripts/stage_derived_owner_inputs.py public `
++            --owner-root (Join-Path $env:GITHUB_WORKSPACE 'owner-code') --signing-root (Join-Path $env:GITHUB_WORKSPACE 'signing-entry')
++          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+       - name: Original external profile bytes
+         id: profile
+         shell: pwsh
+@@ -151,7 +161,6 @@
+         shell: pwsh
+         run: |
+           $env:CURRENT_PWSH_PATH = (Get-Process -Id $PID).Path
+-          $env:PUBLIC_TOOL_BUNDLE_PATH = Join-Path $env:RUNNER_TEMP 'costflow-derived-public-delivery/public-tools.zip'
+           & '${{ steps.python.outputs.python-path }}' -I -B signing-entry/scripts/stage_derived_owner_inputs.py validate `
+             --owner-root (Join-Path $env:GITHUB_WORKSPACE 'owner-code') --signing-root (Join-Path $env:GITHUB_WORKSPACE 'signing-entry')
+           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+@@ -186,8 +195,10 @@
+           'cleanup_confirmed=true' >> $env:GITHUB_OUTPUT
+       - name: Literal owned public tool cleanup
+         id: public_cleanup
+-        if: ${{ always() && steps.profile.outcome == 'success' }}
+-        shell: pwsh
++        if: ${{ always() && (steps.public.outcome == 'success' || steps.public.outcome == 'failure') }}
++        shell: pwsh
++        env:
++          OWNER_PROFILE_B64: ${{ inputs.profile_base64 }}
+         run: |
+           & '${{ steps.python.outputs.python-path }}' -I -B signing-entry/scripts/stage_derived_owner_inputs.py cleanup `
+             --owner-root (Join-Path $env:GITHUB_WORKSPACE 'owner-code')
+diff --git a/scripts/stage_derived_owner_inputs.py b/scripts/stage_derived_owner_inputs.py
+--- a/scripts/stage_derived_owner_inputs.py
++++ b/scripts/stage_derived_owner_inputs.py
+@@ -18,6 +18,7 @@
+ AUTHORITY_FLAGS = ('enabled', 'signing_allowed', 'key_handoff_approved',
+     'package_assembly_approved', 'fixed_stage_approved', 'windows_rehearsal_qualified',
+     'temporary_root_approved')
++PUBLIC_TOOL_ROOT = r'C:\CostFlowPublicTools\inno-6.4.0-666bbba8'
+ 
+ 
+ class WiringError(RuntimeError):
+@@ -72,7 +73,7 @@
+     file_identity(raw, path)
+ 
+ 
+-def materialize(encoded, expected, runner_temp, source_roots):
++def profile_bytes(encoded, expected):
+     require(isinstance(encoded, str) and 0 < len(encoded) <= 65536, 'PROFILE_UNCONFIGURED')
+     require(isinstance(expected, str) and re.fullmatch('[0-9a-f]{64}', expected), 'PROFILE_HASH_UNCONFIGURED')
+     try:
+@@ -81,6 +82,11 @@
+         raise WiringError('OWNER_PROFILE_ENCODING') from None
+     require(0 < len(raw) <= 49152 and sha(raw) == expected, 'PROFILE_HASH')
+     require(isinstance(decode(raw), dict), 'PROFILE_JSON')
++    return raw
++
++
++def materialize(encoded, expected, runner_temp, source_roots):
++    raw = profile_bytes(encoded, expected)
+     root = Path(runner_temp)
+     require(root.is_absolute() and root.is_dir() and '..' not in root.parts and
+         all(not p.is_symlink() and not getattr(p.stat(), 'st_file_attributes', 0) & 0x400
+@@ -155,10 +161,12 @@
+     require(bundle.name == 'public-tools.zip'
+         and {path.name for path in bundle.parent.iterdir()} == {'public-tools.zip'}, 'TOOL_DELIVERY_INVENTORY')
+     root = Path(tool_root)
+-    require(root.is_absolute() and root != Path(root.anchor) and root.parent.is_dir()
++    require(root.is_absolute() and root != Path(root.anchor) and root.parent != Path(root.anchor)
++        and root.parent.parent.is_dir()
+         and '..' not in root.parts and
+-        all(not p.is_symlink() and not getattr(p.stat(), 'st_file_attributes', 0) & 0x400
+-            for p in root.parents if p.exists()) and
++        not root.is_symlink() and (not root.parent.exists() or root.parent.is_dir()) and
++        all(not p.is_symlink() and (not p.exists() or not getattr(p.stat(), 'st_file_attributes', 0) & 0x400)
++            for p in root.parents) and
+         all(not root.is_relative_to(source.resolve()) for source in (owner_root, signing_root)), 'TOOL_ROOT')
+     compiler = decode(ordinary(owner_root / 'scripts/cloud_inno_compiler_lock.json').read_bytes())
+     extractor = decode(ordinary(owner_root / 'scripts/cloud_inno_extract_windows_lock.json').read_bytes())
+@@ -168,18 +176,18 @@
+         require(sha((owner_root / path).read_bytes()) == profile['implementation']['code'][path], 'LOCK_HASH')
+     expected_members = {prefix + '/' + path: identity for prefix, lock in locks.items()
+         for path, identity in inventory(lock).items()}
++    extractor_pin = profile['assembly']['extractor']
++    require(isinstance(extractor_pin, dict) and set(extractor_pin) == {'path', 'bytes', 'sha256'}
++        and (extractor_pin['bytes'], extractor_pin['sha256']) == expected_members.get('extractor/innoextract.exe'), 'EXTRACTOR_IDENTITY')
+     with zipfile.ZipFile(bundle) as archive:
+-        files = [row for row in archive.infolist() if not row.is_dir()]
++        files = archive.infolist()
+         require(len(files) == len(expected_members) and {row.filename for row in files} == set(expected_members), 'MATERIAL_INVENTORY')
+         for row in files:
+-            require((row.external_attr >> 16) & 0o170000 != 0o120000, 'MATERIAL_LINK')
++            require(not row.is_dir() and row.external_attr == 0o100644 << 16
++                and row.compress_type == zipfile.ZIP_STORED and not row.flag_bits & 1, 'MATERIAL_LINK')
+             amount, digest = expected_members[row.filename]
+             require(row.file_size == amount, 'MATERIAL_MEMBER_SIZE')
+             require(sha(archive.read(row)) == digest, 'MATERIAL_MEMBER_HASH')
+-    # Byte provenance alone is insufficient. Preserve the real operational gates.
+-    require(compiler.get('ready') is True and compiler.get('enabled') is True
+-        and extractor.get('ready') is True and extractor.get('enabled') is True
+-        and extractor.get('windows_qualified') is True, 'OPERATIONAL_TOOL_QUALIFICATION_PENDING')
+     destinations = {'compiler': Path(profile['assembly']['compiler_root']),
+         'extractor': Path(profile['assembly']['extractor']['path']).parent}
+     require(all(path.is_absolute() and path.is_relative_to(root) and path != root
+@@ -192,7 +200,8 @@
+     ca_target = Path(ca['path'])
+     require(ca_target.is_absolute() and ca_target.is_relative_to(root) and not ca_target.exists(), 'CA_DESTINATION')
+     ca_source = signing_root / 'scripts/public/costflow_ca.cer'
+-    descriptor(ca, ca_source)
++    require(isinstance(ca, dict) and set(ca) == {'path', 'bytes', 'sha256'}, 'TOOL_DESCRIPTOR')
++    file_identity(ca, ca_source)
+     require(ca['sha256'] == profile['signer']['root_sha256'], 'CA_IDENTITY')
+     require(not any(ca_target.is_relative_to(path) for path in destinations.values()), 'CA_DESTINATION')
+     rows = []
+@@ -206,6 +215,12 @@
+     # these public files after exact hash checks, never recursively deleting roots.
+     with ledger.open('xb') as output:
+         output.write(json.dumps({'root': str(root), 'files': rows}, sort_keys=True).encode())
++    # Create only this one reviewed container level. Never create an ancestor
++    # chain or reuse a link/reparse point. The container is not a deletion target.
++    if not root.parent.exists():
++        root.parent.mkdir()
++    require(root.parent.is_dir() and not root.parent.is_symlink()
++        and not getattr(root.parent.stat(), 'st_file_attributes', 0) & 0x400, 'TOOL_ROOT')
+     root.mkdir()
+     with zipfile.ZipFile(bundle) as archive:
+         for name in sorted(expected_members):
+@@ -252,13 +267,31 @@
+     ledger.unlink()
+ 
+ 
+-def cleanup_inputs(profile_path, expected, owner_root, tool_root):
+-    ledger = profile_path.parent / 'public-tools-owned.json'
++def public_inputs(encoded, expected, runner_temp, owner_root, signing_root, environ):
++    profile = decode(profile_bytes(encoded, expected))
++    root = environ.get('FROZEN_PUBLIC_TOOL_ROOT', '')
++    require(root == PUBLIC_TOOL_ROOT, 'FIXED_TOOL_LAYOUT')
++    assembly = profile['assembly']
++    require(assembly['compiler_root'] == str(Path(root) / 'compiler')
++        and assembly['extractor']['path'] == str(Path(root) / 'extractor/innoextract.exe')
++        and assembly['ca']['path'] == str(Path(root) / 'ca/costflow_ca.cer'), 'FIXED_TOOL_LAYOUT')
++    temp = Path(runner_temp)
++    require(temp.is_absolute() and temp.is_dir() and '..' not in temp.parts
++        and all(not p.is_symlink() and not getattr(p.stat(), 'st_file_attributes', 0) & 0x400
++            for p in (temp, *temp.parents))
++        and all(not temp.is_relative_to(source.resolve()) for source in (owner_root, signing_root)), 'TOOL_LEDGER')
++    stage_material(Path(environ.get('PUBLIC_TOOL_BUNDLE_PATH', '')),
++        environ.get('FROZEN_PUBLIC_TOOL_BUNDLE_SHA256', ''),
++        int(environ.get('FROZEN_PUBLIC_TOOL_BUNDLE_BYTES') or 0), profile,
++        owner_root, signing_root, root, temp / 'costflow-derived-public-owned.json')
++
++
++def cleanup_inputs(encoded, expected, runner_temp, owner_root, tool_root):
++    ledger = Path(runner_temp) / 'costflow-derived-public-owned.json'
+     if not ledger.exists():
+         return
+-    raw = ordinary(profile_path).read_bytes()
+-    require(sha(raw) == expected, 'PROFILE_HASH')
+-    profile = decode(raw)
++    require(tool_root == PUBLIC_TOOL_ROOT, 'FIXED_TOOL_LAYOUT')
++    profile = decode(profile_bytes(encoded, expected))
+     destinations = {'compiler': Path(profile['assembly']['compiler_root']),
+         'extractor': Path(profile['assembly']['extractor']['path']).parent}
+     rows = []
+@@ -274,6 +307,19 @@
+     cleanup_material(ledger, tool_root, rows)
+ 
+ 
++def operational_tools(profile, owner_root):
++    locks = []
++    for name in ('scripts/cloud_inno_compiler_lock.json', 'scripts/cloud_inno_extract_windows_lock.json'):
++        raw = ordinary(owner_root / name).read_bytes()
++        require(sha(raw) == profile['implementation']['code'][name], 'LOCK_HASH')
++        locks.append(decode(raw))
++    compiler, extractor = locks
++    # Public byte delivery never grants operational qualification.
++    require(compiler.get('ready') is True and compiler.get('enabled') is True
++        and extractor.get('ready') is True and extractor.get('enabled') is True
++        and extractor.get('windows_qualified') is True, 'OPERATIONAL_TOOL_QUALIFICATION_PENDING')
++
++
+ def validate_inputs(profile_path, expected, owner_root, signing_root, environ):
+     raw = ordinary(profile_path).read_bytes()
+     require(sha(raw) == expected, 'PROFILE_HASH')
+@@ -282,6 +328,7 @@
+     require(environ.get('SOURCE_READ_SECRET_NAME') == SOURCE_SECRET_NAME, 'READ_MAPPING_UNCONFIGURED')
+     require(all(profile.get(flag) is True for flag in AUTHORITY_FLAGS)
+         and profile.get('promotion_allowed') is False and profile.get('pending') == [], 'PROFILE_APPROVAL_PENDING')
++    operational_tools(profile, owner_root)
+     require(sys.version_info[:3] == (3, 13, 7), 'PYTHON_VERSION')
+     tools = profile['verification_tools']
+     require(set(tools) == {'python', 'pwsh', 'signtool'}, 'TOOL_SCOPE')
+@@ -300,11 +347,6 @@
+         stdin=subprocess.DEVNULL, capture_output=True, timeout=10)
+     require(result.returncode == 0 and len(result.stdout) <= 65536
+         and any(line.startswith('Microsoft.NETCore.App 8.0.') for line in result.stdout.decode().splitlines()), 'DOTNET8')
+-    stage_material(Path(environ.get('PUBLIC_TOOL_BUNDLE_PATH', '')),
+-        environ.get('FROZEN_PUBLIC_TOOL_BUNDLE_SHA256', ''),
+-        int(environ.get('FROZEN_PUBLIC_TOOL_BUNDLE_BYTES') or 0), profile,
+-        owner_root, signing_root, environ.get('FROZEN_PUBLIC_TOOL_ROOT', ''),
+-        profile_path.parent / 'public-tools-owned.json')
+     descriptor(profile['assembly']['extractor'], Path(profile['assembly']['extractor']['path']))
+     descriptor(profile['assembly']['ca'], Path(profile['assembly']['ca']['path']))
+     time_reserve(environ.get('BATCH_STARTED_UTC', ''))
+@@ -313,20 +355,23 @@
+ 
+ def main():
+     parser = argparse.ArgumentParser()
+-    parser.add_argument('mode', choices=('materialize', 'validate', 'time', 'cleanup'))
++    parser.add_argument('mode', choices=('public', 'materialize', 'validate', 'time', 'cleanup'))
+     parser.add_argument('--owner-root', type=Path)
+     parser.add_argument('--signing-root', type=Path)
+     args = parser.parse_args()
+     try:
+-        if args.mode == 'materialize':
++        if args.mode == 'public':
++            public_inputs(os.environ.get('OWNER_PROFILE_B64', ''), os.environ.get('PROFILE_SHA256', ''),
++                os.environ.get('RUNNER_TEMP', ''), args.owner_root, args.signing_root, os.environ)
++        elif args.mode == 'materialize':
+             materialize(os.environ.get('OWNER_PROFILE_B64', ''), os.environ.get('PROFILE_SHA256', ''),
+                 os.environ.get('RUNNER_TEMP', ''), (args.owner_root, args.signing_root))
+         elif args.mode == 'validate':
+             validate_inputs(Path(os.environ.get('RUNNER_TEMP', '')) / 'costflow-derived-approval/profile.json',
+                 os.environ.get('PROFILE_SHA256', ''), args.owner_root, args.signing_root, os.environ)
+         elif args.mode == 'cleanup':
+-            cleanup_inputs(Path(os.environ.get('RUNNER_TEMP', '')) /
+-                'costflow-derived-approval/profile.json', os.environ.get('PROFILE_SHA256', ''),
++            cleanup_inputs(os.environ.get('OWNER_PROFILE_B64', ''), os.environ.get('PROFILE_SHA256', ''),
++                os.environ.get('RUNNER_TEMP', ''),
+                 args.owner_root, os.environ.get('FROZEN_PUBLIC_TOOL_ROOT', ''))
+         else:
+             time_reserve(os.environ.get('BATCH_STARTED_UTC', ''))

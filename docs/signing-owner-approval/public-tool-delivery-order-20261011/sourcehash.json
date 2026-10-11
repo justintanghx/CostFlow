@@ -1,0 +1,67 @@
+{
+  "schema": "costflow.public_delivery_order_preparation.v1",
+  "costflow_parent": "cbe9b421db255a3053c7a890f7e6acf99987225e",
+  "signing_owner_base": "9f38929145fdcb9d34c912cb65be464428908ea3",
+  "qa_base": "acb47697e228c584bf10aed25e4f4f127e578ed6",
+  "source_method": "Owner exact local source matched accepted publication receipt; native read-only exact QA Git commit request returned HTTP 404; no Signing connector used.",
+  "execution_enabled": false,
+  "custody_wiring_enabled": false,
+  "operational_locks_changed": false,
+  "profile_rewritten": false,
+  "qa_files_changed": false,
+  "qa_exact_patch_pending": true,
+  "targets": [
+    {
+      "target": ".github/workflows/cloud-derived-package-owner.disabled.yml",
+      "candidate_filename": "derived-workflow.disabled.yml",
+      "before": {
+        "bytes": 19005,
+        "sha256": "a82b6f43205a622550939e6e7cc963ba07de45d31caefa7f7ca348695617205b"
+      },
+      "candidate": {
+        "bytes": 19631,
+        "sha256": "1de4b09e59cac714e3209139214dd158bec8618177fc8534f6493feda32190bc"
+      }
+    },
+    {
+      "target": "scripts/stage_derived_owner_inputs.py",
+      "candidate_filename": "stage_derived_owner_inputs.py",
+      "before": {
+        "bytes": 17608,
+        "sha256": "c182e2af7d7a7a4cde1729a116aa0df06a722b3918fbae2e1ff3b9943c635ea5"
+      },
+      "candidate": {
+        "bytes": 20257,
+        "sha256": "2585e23eea3b5564f1761ae293afe162f2977640bebb4790b0497994556133c8"
+      }
+    }
+  ],
+  "patch": {
+    "filename": "owner-public-delivery-order.disabled.patch",
+    "bytes": 14399,
+    "sha256": "453fafc0fc502616465eb3e8361e5d61e530e32349ba091f544d790a37ba5056",
+    "applies_to_exact_before_bytes": true,
+    "after_bytes_read_back": true
+  },
+  "profile": {
+    "bytes": 6821,
+    "sha256": "7e142c419e6539b5526dbfb4edcb50dbed26655678e8deac3ec42c1b383c7d23",
+    "rewritten": false
+  },
+  "public_bundle": {
+    "library_file_id": "libfile_556f0dba1b18819187bcca19384d2583",
+    "bytes": 17983993,
+    "sha256": "5c8e195119d0a98004d392ecd2e88bce22a71528b057ea2fba1f4354c24ed662",
+    "rebuilt": false,
+    "requalified": false
+  },
+  "qa_unavailable": {
+    "library_file_id": "libfile_4ad0185a4a548191a85f03baa7696b7f",
+    "bytes": 228515,
+    "sha256": "f7fb1bfce70c3956f4291a8945e89b29f375cd09aab518fb67942b4125d1f725",
+    "supported_materialization_attempts": 2,
+    "native_git_read_exit": 1,
+    "native_git_read_http": 404,
+    "file_bytes_available": false
+  }
+}

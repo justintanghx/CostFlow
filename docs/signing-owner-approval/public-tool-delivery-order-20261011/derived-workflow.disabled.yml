@@ -1,0 +1,213 @@
+name: Disabled derived package owner preparation
+run-name: CostFlow derived package EXE artifact ${{ inputs.root_artifact_id }} profile ${{ inputs.profile_sha256 }}
+on:
+  workflow_dispatch:
+    inputs:
+      root_run_id:
+        required: true
+        type: string
+      root_artifact_id:
+        required: true
+        type: string
+      root_artifact_sha256:
+        required: true
+        type: string
+      profile_sha256:
+        required: true
+        type: string
+      profile_base64:
+        description: Original external owner/QA profile bytes; never rewritten
+        required: true
+        type: string
+      approved_workflow_sha:
+        description: Must equal reviewed profile stage commit and actual workflow SHA
+        required: true
+        type: string
+      resource_admission_json:
+        required: true
+        type: string
+      resource_admission_sha256:
+        required: true
+        type: string
+permissions:
+  contents: read
+  actions: read
+jobs:
+  derived_package:
+    if: ${{ false }}
+    runs-on: windows-2025
+    timeout-minutes: 22
+    env:
+      # Unconfigured frozen materials are deliberate rejection gates, not dispatch inputs.
+      FROZEN_RESOURCE_POLICY_JSON: ''
+      FROZEN_RESOURCE_POLICY_SHA256: ''
+      FROZEN_PUBLIC_TOOL_RUN_ID: ''
+      FROZEN_PUBLIC_TOOL_ARTIFACT_NAME: ''
+      FROZEN_PUBLIC_TOOL_BUNDLE_SHA256: ''
+      FROZEN_PUBLIC_TOOL_BUNDLE_BYTES: ''
+      FROZEN_PUBLIC_TOOL_ROOT: ''
+      OWNER_CUSTODY_WIRING_ENABLED: 'false'
+      SOURCE_READ_SECRET_NAME: COSTFLOW_FIXED_SOURCE_READ_TOKEN
+      APPROVED_WORKFLOW_SHA: ${{ inputs.approved_workflow_sha }}
+      PROFILE_SHA256: ${{ inputs.profile_sha256 }}
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - name: Existing resource admission before downloads or setup
+        id: admission
+        shell: pwsh
+        env:
+          RESOURCE_ADMISSION_JSON: ${{ inputs.resource_admission_json }}
+          RESOURCE_ADMISSION_SHA256: ${{ inputs.resource_admission_sha256 }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $started = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ss.ffffffZ')
+          "BATCH_STARTED_UTC=$started" >> $env:GITHUB_ENV
+          if (-not $env:FROZEN_RESOURCE_POLICY_JSON -or $env:FROZEN_RESOURCE_POLICY_SHA256 -cnotmatch '^[0-9a-f]{64}$') {
+            throw 'OWNER_RESOURCE_POLICY_UNCONFIGURED'
+          }
+          $policyBytes = [Text.Encoding]::UTF8.GetBytes($env:FROZEN_RESOURCE_POLICY_JSON)
+          if ([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($policyBytes)).ToLowerInvariant() -cne $env:FROZEN_RESOURCE_POLICY_SHA256) {
+            throw 'OWNER_RESOURCE_POLICY_HASH'
+          }
+          $frozen = $env:FROZEN_RESOURCE_POLICY_JSON | ConvertFrom-Json
+          if ($frozen.fixed_fields.job_timeout_minutes -ne 22) { throw 'OWNER_RESOURCE_POLICY_TIMEOUT' }
+          $cache = [IO.Path]::GetFullPath($env:RUNNER_TOOL_CACHE)
+          $python = Get-ChildItem -LiteralPath (Join-Path $cache 'Python') -Filter python.exe -Recurse -File |
+            Where-Object { $_.FullName.StartsWith($cache + [IO.Path]::DirectorySeparatorChar) } |
+            Sort-Object FullName | Select-Object -Last 1
+          if (-not $python) { throw 'OWNER_ADMISSION_PYTHON_UNAVAILABLE' }
+          $cursor = $python
+          while ($cursor) {
+            if (($cursor.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'OWNER_ADMISSION_TOOL_LINK' }
+            if ($cursor -is [IO.FileInfo]) { $cursor = $cursor.Directory } else { $cursor = $cursor.Parent }
+          }
+          $engine = [Convert]::FromBase64String('IiIiQ3JlZGVudGlhbC1mcmVlIGFkbWlzc2lvbiBlbmdpbmUgZW1iZWRkZWQgYnl0ZS1mb3ItYnl0ZSBpbiB0aGUgcnVubmVyIGdhdGUuIiIiCmltcG9ydCBkYXRldGltZSBhcyBkdAppbXBvcnQgaGFzaGxpYgppbXBvcnQganNvbgppbXBvcnQgbWF0aAppbXBvcnQgb3MKaW1wb3J0IHJlCmltcG9ydCBzeXMKCgpjbGFzcyBBZG1pc3Npb25FcnJvcihSdW50aW1lRXJyb3IpOgogICAgIiIiRml4ZWQgcHVibGljIGRpYWdub3N0aWMgb25seS4iIiIKCgpkZWYgcmVxdWlyZShjb25kaXRpb24sIGNvZGUpOgogICAgaWYgbm90IGNvbmRpdGlvbjoKICAgICAgICByYWlzZSBBZG1pc3Npb25FcnJvcihjb2RlKQoKCmRlZiBkZWNvZGUocmF3KToKICAgIGRlZiBwYWlycyhpdGVtcyk6CiAgICAgICAgdmFsdWUgPSB7fQogICAgICAgIGZvciBrZXksIGl0ZW0gaW4gaXRlbXM6CiAgICAgICAgICAgIHJlcXVpcmUoa2V5IG5vdCBpbiB2YWx1ZSwgImFkbWlzc2lvbi1qc29uIikKICAgICAgICAgICAgdmFsdWVba2V5XSA9IGl0ZW0KICAgICAgICByZXR1cm4gdmFsdWUKICAgIHRyeToKICAgICAgICByZXR1cm4ganNvbi5sb2FkcyhyYXcsIG9iamVjdF9wYWlyc19ob29rPXBhaXJzLAogICAgICAgICAgICAgICAgICAgICAgICAgIHBhcnNlX2NvbnN0YW50PWxhbWJkYSBfOiByZXF1aXJlKEZhbHNlLCAiYWRtaXNzaW9uLWpzb24iKSkKICAgIGV4Y2VwdCAoVmFsdWVFcnJvciwgVW5pY29kZUVycm9yLCBUeXBlRXJyb3IpOgogICAgICAgIHJhaXNlIEFkbWlzc2lvbkVycm9yKCJhZG1pc3Npb24tanNvbiIpIGZyb20gTm9uZQoKCmRlZiB1dGModmFsdWUpOgogICAgcmVxdWlyZShpc2luc3RhbmNlKHZhbHVlLCBzdHIpIGFuZCByZS5mdWxsbWF0Y2gociJcZHs0fS1cZFxkLVxkXGRUXGRcZDpcZFxkOlxkXGQoPzpcLlxkezEsNn0pP1oiLCB2YWx1ZSksICJhZG1pc3Npb24tdXRjIikKICAgIHRyeToKICAgICAgICByZXR1cm4gZHQuZGF0ZXRpbWUuZnJvbWlzb2Zvcm1hdCh2YWx1ZS5yZXBsYWNlKCJaIiwgIiswMDowMCIpKQogICAgZXhjZXB0IFZhbHVlRXJyb3I6CiAgICAgICAgcmFpc2UgQWRtaXNzaW9uRXJyb3IoImFkbWlzc2lvbi11dGMiKSBmcm9tIE5vbmUKCgpkZWYgbnVtYmVyKHZhbHVlKToKICAgIHJlcXVpcmUodHlwZSh2YWx1ZSkgaW4ge2ludCwgZmxvYXR9LCAiYWRtaXNzaW9uLXR5cGUiKQogICAgdHJ5OgogICAgICAgIHJlcXVpcmUobWF0aC5pc2Zpbml0ZSh2YWx1ZSksICJhZG1pc3Npb24tbnVtYmVyIikKICAgIGV4Y2VwdCBPdmVyZmxvd0Vycm9yOgogICAgICAgIHJhaXNlIEFkbWlzc2lvbkVycm9yKCJhZG1pc3Npb24tbnVtYmVyIikgZnJvbSBOb25lCiAgICByZXR1cm4gdmFsdWUKCgpkZWYgZGlnZXN0KHJhdyk6CiAgICByZXR1cm4gaGFzaGxpYi5zaGEyNTYocmF3KS5oZXhkaWdlc3QoKQoKCmRlZiB2YWxpZGF0ZShyYXcsIG5vdywgcG9saWN5LCBleHBlY3RlZF9zaGEyNTY9Tm9uZSk6CiAgICByZXF1aXJlKGlzaW5zdGFuY2UocmF3LCBieXRlcykgYW5kIGxlbihyYXcpIDw9IHBvbGljeVsibWF4aW11bV9ieXRlcyJdLCAiYWRtaXNzaW9uLXNpemUiKQogICAgaWYgZXhwZWN0ZWRfc2hhMjU2IGlzIG5vdCBOb25lOgogICAgICAgIHJlcXVpcmUoaXNpbnN0YW5jZShleHBlY3RlZF9zaGEyNTYsIHN0cikgYW5kIHJlLmZ1bGxtYXRjaChyIlswLTlhLWZdezY0fSIsIGV4cGVjdGVkX3NoYTI1NikKICAgICAgICAgICAgICAgIGFuZCBkaWdlc3QocmF3KSA9PSBleHBlY3RlZF9zaGEyNTYsICJhZG1pc3Npb24taGFzaCIpCiAgICB0cnk6CiAgICAgICAgdmFsdWUgPSBkZWNvZGUocmF3LmRlY29kZSgidXRmLTgiKSkKICAgIGV4Y2VwdCBVbmljb2RlRXJyb3I6CiAgICAgICAgcmFpc2UgQWRtaXNzaW9uRXJyb3IoImFkbWlzc2lvbi1qc29uIikgZnJvbSBOb25lCiAgICBmaXhlZCA9IHBvbGljeVsiZml4ZWRfZmllbGRzIl0KICAgIHJlcXVpcmUoaXNpbnN0YW5jZSh2YWx1ZSwgZGljdCkgYW5kIHNldCh2YWx1ZSkgPT0gc2V0KGZpeGVkKSB8IHsKICAgICAgICAiY2hlY2tlZF91dGMiLCAiZnJlc2hfZnJlZV91bml0c19yZW1haW5pbmciLCAiYXJ0aWZhY3RfZXhpc3RpbmdfYnl0ZXMiLCAicmVzZXJ2YXRpb25fbGVkZ2VyIn0sICJhZG1pc3Npb24tc2NoZW1hIikKICAgIGZvciBrZXksIGV4cGVjdGVkIGluIGZpeGVkLml0ZW1zKCk6CiAgICAgICAgYWN0dWFsID0gdmFsdWVba2V5XQogICAgICAgIGlmIGtleS5lbmRzd2l0aCgiX3VzZCIpOgogICAgICAgICAgICByZXF1aXJlKG51bWJlcihhY3R1YWwpID09IGV4cGVjdGVkID09IDAsICJhZG1pc3Npb24tYnVkZ2V0IikKICAgICAgICBlbHNlOgogICAgICAgICAgICByZXF1aXJlKHR5cGUoYWN0dWFsKSBpcyB0eXBlKGV4cGVjdGVkKSBhbmQgYWN0dWFsID09IGV4cGVjdGVkLCAiYWRtaXNzaW9uLXR5cGUiKQogICAgY2hlY2tlZCA9IHV0Yyh2YWx1ZVsiY2hlY2tlZF91dGMiXSkKICAgIHJlcXVpcmUobm93LnR6aW5mbyBpcyBub3QgTm9uZSBhbmQgbm93LnV0Y29mZnNldCgpID09IGR0LnRpbWVkZWx0YSgwKSwgImFkbWlzc2lvbi11dGMiKQogICAgcmVxdWlyZSgwIDw9IChub3cgLSBjaGVja2VkKS50b3RhbF9zZWNvbmRzKCkgPD0gcG9saWN5WyJtYXhpbXVtX2FnZV9zZWNvbmRzIl0sICJhZG1pc3Npb24tYWdlIikKICAgIHJlcXVpcmUobm93IDwgdXRjKHBvbGljeVsiYXJ0aWZhY3RfZXhwaXJ5X3V0YyJdKSwgImFkbWlzc2lvbi1hcnRpZmFjdC1leHBpcmVkIikKICAgIHVzZWQgPSB2YWx1ZVsiYXJ0aWZhY3RfZXhpc3RpbmdfYnl0ZXMiXQogICAgcmVxdWlyZSh0eXBlKHVzZWQpIGlzIGludCBhbmQgdXNlZCA+PSAwIGFuZCB1c2VkICsgcG9saWN5WyJhcnRpZmFjdF9yZXNlcnZlX2J5dGVzIl0gPD0gZml4ZWRbImFydGlmYWN0X2N1bXVsYXRpdmVfY2FwX2J5dGVzIl0sICJhZG1pc3Npb24tYXJ0aWZhY3QtY2FwIikKICAgIGxlZGdlciA9IHZhbHVlWyJyZXNlcnZhdGlvbl9sZWRnZXIiXQogICAgcmVxdWlyZShpc2luc3RhbmNlKGxlZGdlciwgZGljdCkgYW5kIHNldChsZWRnZXIpID09IHsic2NoZW1hIiwgInNvdXJjZSIsICJvd25lcl9sb2dpbiIsICJjaGVja2VkX3V0YyIsICJiYXNpcyIsICJlbnRyaWVzIn0sICJhZG1pc3Npb24tbGVkZ2VyIikKICAgIHJlcXVpcmUobGVkZ2VyWyJzY2hlbWEiXSA9PSAiY29zdGZsb3cucmVzb3VyY2VfcmVzZXJ2YXRpb25fbGVkZ2VyLnYxIgogICAgICAgICAgICBhbmQgbGVkZ2VyWyJzb3VyY2UiXSA9PSAib3duZXItcmV2aWV3ZWQtYWN0dWFsLWxlZGdlciIKICAgICAgICAgICAgYW5kIGxlZGdlclsib3duZXJfbG9naW4iXSA9PSBwb2xpY3lbIm93bmVyX2xvZ2luIl0KICAgICAgICAgICAgYW5kIGxlZGdlclsiY2hlY2tlZF91dGMiXSA9PSB2YWx1ZVsiY2hlY2tlZF91dGMiXQogICAgICAgICAgICBhbmQgbGVkZ2VyWyJiYXNpcyJdID09ICJvZmZpY2lhbC1yZW1haW5pbmctYmVmb3JlLXJlc2VydmF0aW9ucyIsICJhZG1pc3Npb24tbGVkZ2VyLXNvdXJjZSIpCiAgICBlbnRyaWVzID0gbGVkZ2VyWyJlbnRyaWVzIl0KICAgIHJlcXVpcmUoaXNpbnN0YW5jZShlbnRyaWVzLCBsaXN0KSBhbmQgMSA8PSBsZW4oZW50cmllcykgPD0gMTAwLCAiYWRtaXNzaW9uLWxlZGdlciIpCiAgICBpZHMsIG90aGVycywgb2JzZXJ2YXRpb24gPSBzZXQoKSwgW10sIFtdCiAgICBmb3IgZW50cnkgaW4gZW50cmllczoKICAgICAgICByZXF1aXJlKGlzaW5zdGFuY2UoZW50cnksIGRpY3QpIGFuZCBzZXQoZW50cnkpID09IHsicmVzZXJ2YXRpb25faWQiLCAiZnJlZV91bml0cyIsICJwdXJwb3NlIn0sICJhZG1pc3Npb24tbGVkZ2VyIikKICAgICAgICBpZGVudGl0eSA9IGVudHJ5WyJyZXNlcnZhdGlvbl9pZCJdCiAgICAgICAgcmVxdWlyZShpc2luc3RhbmNlKGlkZW50aXR5LCBzdHIpIGFuZCByZS5mdWxsbWF0Y2gociJbQS1aYS16MC05XVtBLVphLXowLTkuXy1dezAsMTI3fSIsIGlkZW50aXR5KQogICAgICAgICAgICAgICAgYW5kIGlkZW50aXR5IG5vdCBpbiBpZHMsICJhZG1pc3Npb24tbGVkZ2VyLWR1cGxpY2F0ZSIpCiAgICAgICAgaWRzLmFkZChpZGVudGl0eSkKICAgICAgICB1bml0cyA9IG51bWJlcihlbnRyeVsiZnJlZV91bml0cyJdKQogICAgICAgIHJlcXVpcmUodW5pdHMgPiAwLCAiYWRtaXNzaW9uLWxlZGdlciIpCiAgICAgICAgaWYgaWRlbnRpdHkgPT0gcG9saWN5WyJvYnNlcnZhdGlvbl9yZXNlcnZhdGlvbl9pZCJdOgogICAgICAgICAgICByZXF1aXJlKGVudHJ5WyJwdXJwb3NlIl0gPT0gInRoaXMtb2JzZXJ2YXRpb24iIGFuZCB1bml0cyA9PSBmaXhlZFsib2JzZXJ2YXRpb25fZnJlZV91bml0c19yZXF1aXJlZCJdLCAiYWRtaXNzaW9uLWxlZGdlci1vYnNlcnZhdGlvbiIpCiAgICAgICAgICAgIG9ic2VydmF0aW9uLmFwcGVuZCh1bml0cykKICAgICAgICBlbHNlOgogICAgICAgICAgICByZXF1aXJlKGVudHJ5WyJwdXJwb3NlIl0gPT0gImFwcHJvdmVkLWV4aXN0aW5nLXdvcmsiLCAiYWRtaXNzaW9uLWxlZGdlci1zb3VyY2UiKQogICAgICAgICAgICBvdGhlcnMuYXBwZW5kKHVuaXRzKQogICAgdHJ5OgogICAgICAgIHJldGFpbmVkID0gbWF0aC5mc3VtKG90aGVycykKICAgICAgICB0b3RhbCA9IG1hdGguZnN1bShvdGhlcnMgKyBvYnNlcnZhdGlvbikKICAgIGV4Y2VwdCBPdmVyZmxvd0Vycm9yOgogICAgICAgIHJhaXNlIEFkbWlzc2lvbkVycm9yKCJhZG1pc3Npb24tbnVtYmVyIikgZnJvbSBOb25lCiAgICByZXF1aXJlKG1hdGguaXNmaW5pdGUodG90YWwpIGFuZCBsZW4ob2JzZXJ2YXRpb24pID09IDEsICJhZG1pc3Npb24tbGVkZ2VyLW9ic2VydmF0aW9uIikKICAgICMgVGhpcyBpcyB0aGUgcmV2aWV3ZWQgZmxvb3IgZm9yIHRoaXMgY2FtcGFpZ24sIG5vdCBhIGNsYWltZWQgZnV0dXJlIGJhbGFuY2UuCiAgICByZXF1aXJlKHJldGFpbmVkID49IHBvbGljeVsiZXhpc3RpbmdfcmVzZXJ2YXRpb25zX2Zsb29yX3VuaXRzIl0sICJhZG1pc3Npb24tbGVkZ2VyLWZsb29yIikKICAgIHJlcXVpcmUobnVtYmVyKHZhbHVlWyJmcmVzaF9mcmVlX3VuaXRzX3JlbWFpbmluZyJdKSA+PSB0b3RhbCwgImFkbWlzc2lvbi1idWRnZXQiKQogICAgcmV0dXJuIHZhbHVlCgoKZGVmIG1haW4oKToKICAgIHRyeToKICAgICAgICByZXF1aXJlKHN5cy52ZXJzaW9uX2luZm8gPj0gKDMsIDExKSwgImFkbWlzc2lvbi1ydW50aW1lIikKICAgICAgICBwb2xpY3kgPSBkZWNvZGUob3MuZW52aXJvbi5nZXQoIkNPU1RGTE9XX0FETUlTU0lPTl9QT0xJQ1lfSlNPTiIsICIiKSkKICAgICAgICByZXF1aXJlKGlzaW5zdGFuY2UocG9saWN5LCBkaWN0KSwgImFkbWlzc2lvbi1wb2xpY3kiKQogICAgICAgIHJhdyA9IG9zLmVudmlyb24uZ2V0KCJSRVNPVVJDRV9BRE1JU1NJT05fSlNPTiIsICIiKS5lbmNvZGUoInV0Zi04IikKICAgICAgICB2YWx1ZSA9IHZhbGlkYXRlKHJhdywgZHQuZGF0ZXRpbWUubm93KGR0LlVUQyksIHBvbGljeSwKICAgICAgICAgICAgICAgICAgICAgICAgIG9zLmVudmlyb24uZ2V0KCJSRVNPVVJDRV9BRE1JU1NJT05fU0hBMjU2IiwgIiIpKQogICAgICAgIHByaW50KGpzb24uZHVtcHMoeyJhZG1pc3Npb25fdmFsaWRhdGVkIjogVHJ1ZSwgImNoZWNrZWRfdXRjIjogdmFsdWVbImNoZWNrZWRfdXRjIl0sCiAgICAgICAgICAgICAgICAgICAgICAgICAgImFkbWlzc2lvbl9zaGEyNTYiOiBkaWdlc3QocmF3KX0pKQogICAgICAgIHJldHVybiAwCiAgICBleGNlcHQgRXhjZXB0aW9uIGFzIGVycm9yOgogICAgICAgIHByaW50KGpzb24uZHVtcHMoeyJhZG1pc3Npb25fdmFsaWRhdGVkIjogRmFsc2UsCiAgICAgICAgICAgICAgICAgICAgICAgICAgImZhaWx1cmUiOiBzdHIoZXJyb3IpIGlmIGlzaW5zdGFuY2UoZXJyb3IsIEFkbWlzc2lvbkVycm9yKSBlbHNlICJhZG1pc3Npb24tb3BlcmF0aW9uIn0pKQogICAgICAgIHJldHVybiAxCgoKaWYgX19uYW1lX18gPT0gIl9fbWFpbl9fIjoKICAgIHJhaXNlIFN5c3RlbUV4aXQobWFpbigpKQo=')
+          if ([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($engine)).ToLowerInvariant() -cne '79859ff8ad00e7f62dd2c2d939ea80f2520f95bdd3ae2e19ed4085bb16d284bd') { throw 'OWNER_ADMISSION_ENGINE_HASH' }
+          $start = [Diagnostics.ProcessStartInfo]::new($python.FullName)
+          $start.UseShellExecute = $false; $start.Environment.Clear()
+          foreach ($name in @('SystemRoot','WINDIR','SystemDrive','PATH','COMSPEC','TEMP','TMP','USERPROFILE','APPDATA','LOCALAPPDATA','ProgramFiles','ProgramFiles(x86)')) {
+            $value = [Environment]::GetEnvironmentVariable($name)
+            if ($value) { $start.Environment[$name] = $value }
+          }
+          $start.Environment['COSTFLOW_ADMISSION_POLICY_JSON'] = $env:FROZEN_RESOURCE_POLICY_JSON
+          $start.Environment['RESOURCE_ADMISSION_JSON'] = $env:RESOURCE_ADMISSION_JSON
+          $start.Environment['RESOURCE_ADMISSION_SHA256'] = $env:RESOURCE_ADMISSION_SHA256
+          $start.Environment['PYTHONDONTWRITEBYTECODE'] = '1'
+          foreach ($arg in @('-I','-B','-c',[Text.Encoding]::UTF8.GetString($engine))) { $start.ArgumentList.Add($arg) }
+          $process = [Diagnostics.Process]::Start($start)
+          try {
+            if (-not $process.WaitForExit(10000)) { $process.Kill($true); [void]$process.WaitForExit(3000); throw 'OWNER_ADMISSION_TIMEOUT' }
+            if ($process.ExitCode -ne 0) { throw 'OWNER_RESOURCE_ADMISSION_REJECTED' }
+          } finally { $process.Dispose() }
+      - name: Exact public Python configuration
+        id: python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: 3.13.7
+      - name: Reject unconfigured tool delivery
+        shell: pwsh
+        run: |
+          if ($env:FROZEN_PUBLIC_TOOL_RUN_ID -cnotmatch '^[1-9][0-9]+$' -or
+              -not $env:FROZEN_PUBLIC_TOOL_ARTIFACT_NAME -or
+              $env:FROZEN_PUBLIC_TOOL_BUNDLE_SHA256 -cnotmatch '^[0-9a-f]{64}$' -or
+              $env:FROZEN_PUBLIC_TOOL_BUNDLE_BYTES -cnotmatch '^[1-9][0-9]+$' -or
+              -not [IO.Path]::IsPathFullyQualified($env:FROZEN_PUBLIC_TOOL_ROOT)) {
+            throw 'OWNER_PUBLIC_TOOL_MATERIAL_UNCONFIGURED'
+          }
+          if ($env:SOURCE_READ_SECRET_NAME -cne 'COSTFLOW_FIXED_SOURCE_READ_TOKEN') { throw 'OWNER_READ_MAPPING_UNCONFIGURED' }
+      - name: Immutable Signing public entry source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: signing-entry
+          persist-credentials: false
+      - name: Reviewed immutable CostFlow owner source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: justintanghx/CostFlow
+          ref: 71a3d52c83fd0a7b42e6476c72949b80859b972e
+          path: owner-code
+          token: ${{ secrets.COSTFLOW_FIXED_SOURCE_READ_TOKEN }}
+          persist-credentials: false
+      - name: Frozen public compiler and extractor distributions
+        uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53
+        with:
+          repository: justintanghx/CostFlow
+          run-id: ${{ env.FROZEN_PUBLIC_TOOL_RUN_ID }}
+          name: ${{ env.FROZEN_PUBLIC_TOOL_ARTIFACT_NAME }}
+          github-token: ${{ secrets.COSTFLOW_FIXED_SOURCE_READ_TOKEN }}
+          path: ${{ runner.temp }}/costflow-derived-public-delivery
+      - name: Public files at the shared fixed layout before input delivery
+        id: public
+        shell: pwsh
+        env:
+          OWNER_PROFILE_B64: ${{ inputs.profile_base64 }}
+        run: |
+          $env:PUBLIC_TOOL_BUNDLE_PATH = Join-Path $env:RUNNER_TEMP 'costflow-derived-public-delivery/public-tools.zip'
+          & '${{ steps.python.outputs.python-path }}' -I -B signing-entry/scripts/stage_derived_owner_inputs.py public `
+            --owner-root (Join-Path $env:GITHUB_WORKSPACE 'owner-code') --signing-root (Join-Path $env:GITHUB_WORKSPACE 'signing-entry')
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Original external profile bytes
+        id: profile
+        shell: pwsh
+        env:
+          OWNER_PROFILE_B64: ${{ inputs.profile_base64 }}
+        run: |
+          & '${{ steps.python.outputs.python-path }}' -I -B signing-entry/scripts/stage_derived_owner_inputs.py materialize `
+            --owner-root (Join-Path $env:GITHUB_WORKSPACE 'owner-code') --signing-root (Join-Path $env:GITHUB_WORKSPACE 'signing-entry')
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Public paths hashes workflow identity and operational qualification
+        id: validate
+        shell: pwsh
+        run: |
+          $env:CURRENT_PWSH_PATH = (Get-Process -Id $PID).Path
+          & '${{ steps.python.outputs.python-path }}' -I -B signing-entry/scripts/stage_derived_owner_inputs.py validate `
+            --owner-root (Join-Path $env:GITHUB_WORKSPACE 'owner-code') --signing-root (Join-Path $env:GITHUB_WORKSPACE 'signing-entry')
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $profile = Get-Content -Raw -LiteralPath (Join-Path $env:RUNNER_TEMP 'costflow-derived-approval/profile.json') | ConvertFrom-Json
+          & $profile.verification_tools.python.path -I -B owner-code/scripts/cloud_derived_package_owner.py controller-preflight `
+            --policy (Join-Path $env:RUNNER_TEMP 'costflow-derived-approval/profile.json') --policy-sha256 $env:PROFILE_SHA256
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Remaining time before credential scope
+        id: time_reserve
+        shell: pwsh
+        run: |
+          & '${{ steps.python.outputs.python-path }}' -I -B signing-entry/scripts/stage_derived_owner_inputs.py time
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Isolated supervisor; private custody remains separately unconfigured
+        id: supervisor
+        shell: pwsh
+        working-directory: owner-code
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          COSTFLOW_SOURCE_READ_TOKEN: ${{ secrets.COSTFLOW_FIXED_SOURCE_READ_TOKEN }}
+          ROOT_RUN_ID: ${{ inputs.root_run_id }}
+          ROOT_ARTIFACT_ID: ${{ inputs.root_artifact_id }}
+          ROOT_ARTIFACT_SHA256: ${{ inputs.root_artifact_sha256 }}
+        run: |
+          if (-not $env:GITHUB_TOKEN -or -not $env:COSTFLOW_SOURCE_READ_TOKEN) { throw 'OWNER_READ_CREDENTIAL_UNAVAILABLE' }
+          if ($env:OWNER_CUSTODY_WIRING_ENABLED -cne 'true') { throw 'OWNER_CUSTODY_WIRING_PENDING' }
+          & scripts/Invoke-DerivedPackageOwner.ps1 -PolicyPath (Join-Path $env:RUNNER_TEMP 'costflow-derived-approval/profile.json') `
+            -PolicySha256 $env:PROFILE_SHA256 -RootRunId $env:ROOT_RUN_ID `
+            -RootArtifactId $env:ROOT_ARTIFACT_ID -RootArtifactSha256 $env:ROOT_ARTIFACT_SHA256
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # Existing supervisor exits zero only after native/private/Root cleanup.
+          'cleanup_confirmed=true' >> $env:GITHUB_OUTPUT
+      - name: Literal owned public tool cleanup
+        id: public_cleanup
+        if: ${{ always() && (steps.public.outcome == 'success' || steps.public.outcome == 'failure') }}
+        shell: pwsh
+        env:
+          OWNER_PROFILE_B64: ${{ inputs.profile_base64 }}
+        run: |
+          & '${{ steps.python.outputs.python-path }}' -I -B signing-entry/scripts/stage_derived_owner_inputs.py cleanup `
+            --owner-root (Join-Path $env:GITHUB_WORKSPACE 'owner-code')
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Original completed package only
+        if: ${{ success() && steps.supervisor.outputs.cleanup_confirmed == 'true' && steps.public_cleanup.outcome == 'success' }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: costflow-derived-package-${{ github.run_id }}-attempt1
+          path: ${{ runner.temp }}/costflow-derived-owner/costflow-derived-package.zip
+          retention-days: 1
+          if-no-files-found: error
