@@ -1,0 +1,60 @@
+{
+  "schema": "costflow.unsigned_windows_dispatch_terminal_handoff.v1",
+  "observed_at": "2026-10-11T15:19:12.162015+00:00",
+  "run_id": 38150392508,
+  "attempt": 1,
+  "workflow_id": 375069873,
+  "source": {
+    "commit": "a4200913e02b288c199f1046bbbe8e8affc012f5",
+    "tree": "f719b70a09c15ba5fb53ecd6cae09f639274bdcd"
+  },
+  "conclusion": "success",
+  "job_id": 114502459145,
+  "job_seconds": 213,
+  "run_seconds": 218,
+  "native_construction_step_seconds": 78,
+  "download_step_seconds": 5,
+  "all_runner_steps_passed": true,
+  "actual_download_report_verified": true,
+  "independent_native_summary_body_verified": false,
+  "native_summary_download_attempts": 1,
+  "native_summary_download_failure": "standard gh artifact storage redirect returned Forbidden; stopped without retry, credential change or alternative download",
+  "artifact_metadata": {
+    "id": 11706488872,
+    "name": "costflow-retained-full-setup-check-38150392508-attempt1",
+    "size_in_bytes": 1777,
+    "digest": "sha256:a3026febc0e3e816a4fe5af14a54a78bf3049e2bc62634dc92508b5600a5a3c7",
+    "expires_at": "2026-10-12T15:17:08Z"
+  },
+  "logs_read": "authorized GitHub connection decoded job logs; separate from rejected artifact body",
+  "runner_summary_assertions_passed": [
+    "source/tree/run/attempt/controller/supplier pins",
+    "one compile plus three extract attempted/completed/exit0/tree_cleanup_complete",
+    "tool completed counts compiler1/extractor3 with target_started unknown",
+    "three extracted public files, native passed/temporary cleanup and overall cleanup",
+    "all signing/private-key/installer/trust/promotion flags false"
+  ],
+  "qualification_boundary": "Runner checks passed; independent native summary receipt/admission pending. No formal signing/full cloud-chain/production qualification or forced-cancellation proof.",
+  "budget": "Parent allocation20 standard units and conservative2MiB only; unchanged zero budget. Post-run billing not independently read.",
+  "actions_total_count": 407,
+  "new_runs_this_task": 1,
+  "active_status_counts_after_run": {
+    "in_progress": 0,
+    "queued": 0,
+    "waiting": 0,
+    "pending": 0,
+    "requested": 0
+  },
+  "candidate_branch_unchanged": true,
+  "source_worktree_dirty": false,
+  "evidence_sha256": {
+    "parent-budget-attestation.json": "3f1fe7ca30040b76e5052b87d733249dffabf7c5c66616b18eee1e3eb240dc44",
+    "dispatch-request.json": "f1b32ec16cc1a485a00a2bb1137dc463f636bcd5accf1aefe932b78573b247e8",
+    "pre-dispatch-readback.json": "2c1bcef777048b879ea71d0476df3d4d30a872acb372185ff73e1c51b1e92274",
+    "run-final.json": "939ab0cb3970e5e6dd5021998e2c34eee6708fd4d7f9e466931f35d1019014bd",
+    "jobs-final.json": "dad50fa9106ee36f7777057c1ef73efb4e28e79ed2ae35c8d0e27e994fdc9077",
+    "artifacts-final.json": "5c5ca9cfb2006228e7a9a4c2b4605fc849ec629a606cbb196848fd935b648e00",
+    "verified-download-report.json": "c5896e2c2b6fa970c324cfbc573900f002509ae209187740e6540c9f51b002b2",
+    "actual-log-excerpt.txt": "9a18177b225b93ea12b2f810073d4f840142e896ebd6ea11e9076e2394b81aaf"
+  }
+}

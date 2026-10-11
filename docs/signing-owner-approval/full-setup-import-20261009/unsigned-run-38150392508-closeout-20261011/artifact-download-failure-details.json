@@ -1,0 +1,22 @@
+{
+  "schema": "costflow.existing_artifact_download_failure_audit.v1",
+  "new_network_requests": 0,
+  "source": "already returned gh run download stderr and previously acquired complete job logs",
+  "artifact_id": 11706488872,
+  "http_status": "unknown; stderr says Forbidden but contains no status number",
+  "destination_host": "productionresultssa10.blob.core.windows.net",
+  "host_category": "Azure object storage; not api.github.com",
+  "host_is_execution_platform_proxy": "unknown; the displayed destination is Azure object storage but no origin headers were captured",
+  "github_redirect_response_observed": "unknown; no HTTP status or Location trace captured; only final storage GET URL appears",
+  "request_id": "unknown; not present in existing stderr",
+  "redacted_stderr": "error downloading costflow-retained-full-setup-check-38150392508-attempt1: Get \"[private SAS URL removed; host productionresultssa10.blob.core.windows.net]\": Forbidden",
+  "signed_url_and_credentials": "all removed; no SAS values retained in this audit",
+  "cause": "unknown; existing evidence cannot distinguish storage authorization rejection from executor transport restrictions",
+  "prior_handoff_clarification": "The earlier phrase storage redirect described the destination, not an independently observed HTTP 302/Location response.",
+  "existing_job_log_chars": 104774,
+  "existing_complete_native_summary_json_present": false,
+  "actual_json_schema_logged": "costflow.retained_original_download.v1",
+  "native_summary_log_contents": "Only the actual report-validation Python code/assertions and upload size/digest were logged; the native summary JSON body was not emitted.",
+  "zip_independently_received_or_hashed": false,
+  "retries_or_alternative_credentials": false
+}

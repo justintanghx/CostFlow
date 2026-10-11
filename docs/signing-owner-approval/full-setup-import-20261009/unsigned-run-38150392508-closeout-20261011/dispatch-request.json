@@ -1,0 +1,13 @@
+{
+  "ref": "prep/full-setup-retained-inputs-20261011",
+  "inputs": {
+    "reviewed_source_sha": "a4200913e02b288c199f1046bbbe8e8affc012f5",
+    "reviewed_source_tree": "f719b70a09c15ba5fb53ecd6cae09f639274bdcd",
+    "zero_spend_evidence_sha256": "3f1fe7ca30040b76e5052b87d733249dffabf7c5c66616b18eee1e3eb240dc44",
+    "budget_reviewed_at": "2026-10-11T15:11:00Z",
+    "included_standard_minutes_remaining": "20",
+    "included_artifact_bytes_remaining": "2097152",
+    "confirm_zero_incremental_spend": true,
+    "confirm_retained_construction": true
+  }
+}

@@ -1,0 +1,45 @@
+{
+  "absolute_deadline_enforced": true,
+  "assets": [
+    {
+      "asset_id": 630973901,
+      "bytes": 209733641,
+      "name": "costflow-unsigned-package-38016567437-attempt1.zip",
+      "role": "product",
+      "sha256": "aec8ddf17335a4ac609a41e9708226b229c2e62fb283c6bf0bec8388facca77a"
+    },
+    {
+      "asset_id": 630974208,
+      "bytes": 1003,
+      "name": "costflow-unsigned-package-readback-38016567437-attempt1.zip",
+      "role": "receipt",
+      "sha256": "19578cb4721f5b53d2169d44b6d138296926b1221fc2bf128b604a24580bab84"
+    }
+  ],
+  "atomic_published": true,
+  "cleanup_complete": true,
+  "enabled": false,
+  "execution_authorized": false,
+  "full_signing_chain_qualified": false,
+  "installer_executed": false,
+  "passed": true,
+  "private_key_used": false,
+  "promotion_allowed": false,
+  "ready": false,
+  "release_id": 409722520,
+  "schema": "costflow.retained_original_download.v1",
+  "signing_allowed": false,
+  "signing_performed": false,
+  "source": {
+    "attempt": 1,
+    "run_id": "38150392508",
+    "workflow_sha": "a4200913e02b288c199f1046bbbe8e8affc012f5",
+    "workflow_tree": "f719b70a09c15ba5fb53ecd6cae09f639274bdcd"
+  },
+  "tag_name": "costflow-diagnostic-inputs-38016567437-20261011",
+  "target_commit": "d0b28eb3f588a16757019b27d3382e40cd2c5019",
+  "windows_qualified": false,
+  "worker_exit_code": 0,
+  "worker_started": true,
+  "worker_stop_confirmed": true
+}

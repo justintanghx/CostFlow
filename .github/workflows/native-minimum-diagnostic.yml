@@ -45,6 +45,7 @@ concurrency:
 jobs:
   native_inno_tool:
     if: >-
+      false &&
       github.repository == 'justintanghx/CostFlow' && github.event_name == 'workflow_dispatch' &&
       github.actor == 'justintanghx' && github.triggering_actor == 'justintanghx' &&
       github.run_attempt == 1 && github.ref == 'refs/heads/prep/full-setup-retained-inputs-20261011' &&

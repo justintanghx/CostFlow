@@ -1,0 +1,24 @@
+{
+  "schema": "costflow.unsigned_workflow_gate_closeout.v1",
+  "tested_source": {
+    "commit": "a4200913e02b288c199f1046bbbe8e8affc012f5",
+    "tree": "f719b70a09c15ba5fb53ecd6cae09f639274bdcd"
+  },
+  "actual_run_id": 38150392508,
+  "attempt": 1,
+  "job_id": 114502459145,
+  "job_seconds": 213,
+  "run_seconds": 218,
+  "conclusion": "success",
+  "native_summary_independently_read_in_this_executor": false,
+  "summary_artifact_id": 11706488872,
+  "implementation_delta": "only prepend literal false && to the one workflow job condition",
+  "workflow_sha256_before": "d875f39bca6220ca9b7fd4e86c90763cc17bab2dd9831908905af8593a2ab36c",
+  "workflow_sha256_after": "a727c2131545385d2aab026f9a058590c202148aae86087118afeb2d6daed631",
+  "workflow_semantic_other_changes": false,
+  "driver_controller_and_download_source_unchanged": true,
+  "formal_signing_permissions_changed": false,
+  "budget_changed": false,
+  "actions_dispatched_during_closeout": 0,
+  "verification": "YAML semantic equality except job gate; immutable input byte comparison; no test or workflow rerun"
+}

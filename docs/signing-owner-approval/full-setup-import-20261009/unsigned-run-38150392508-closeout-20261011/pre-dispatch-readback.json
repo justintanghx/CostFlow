@@ -1,0 +1,14 @@
+{
+  "observed_at": "2026-10-11T15:13:37.368346+00:00",
+  "statuses": {
+    "in_progress": 0,
+    "queued": 0,
+    "waiting": 0,
+    "pending": 0,
+    "requested": 0
+  },
+  "source": "a4200913e02b288c199f1046bbbe8e8affc012f5",
+  "tree": "f719b70a09c15ba5fb53ecd6cae09f639274bdcd",
+  "zero_spend_evidence_sha256": "3f1fe7ca30040b76e5052b87d733249dffabf7c5c66616b18eee1e3eb240dc44",
+  "dispatch_started_at": "2026-10-11T15:13:39.320715+00:00"
+}
