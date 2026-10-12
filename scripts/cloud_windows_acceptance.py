@@ -609,7 +609,7 @@ def completed_package_readback(context, acquired, request, root, started):
     approval_sha = os.environ.get("COSTFLOW_QA_TRUST_APPROVAL_SHA256")
     descriptor = trust.get("approval")
     if (set(trust) != {"confirmed", "baseline_preserved", "introduced_absent", "store_closed", "deleted_contexts",
-                      "preexisting", "approval", "account_sid", "qa_run_id", "verifier_processes"}
+                      "preexisting", "approval", "binding", "account_sid", "qa_run_id", "verifier_processes"}
             or any(trust[k] is not True for k in ("confirmed", "baseline_preserved", "introduced_absent", "store_closed"))
             or type(trust["deleted_contexts"]) is not int or trust["deleted_contexts"] not in (0, 1)
             or type(trust["preexisting"]) is not bool or trust["deleted_contexts"] != int(not trust["preexisting"])
@@ -628,10 +628,13 @@ def completed_package_readback(context, acquired, request, root, started):
         raise RuntimeError("QA trust approval length differs")
     # The real intake verifies authority and the native account. This consumer
     # only checks its exact independently pinned evidence; it never grants trust.
-    approval = gate._json(approval_path, approval_sha)
-    if (approval.get("qa_context", {}).get("account_sid") != trust["account_sid"]
-            or approval.get("qa_context", {}).get("run_id") != trust["qa_run_id"]):
-        raise RuntimeError("QA trust account/run differs from independently bound approval")
+    from scripts import cloud_qa_verification_trust as qa_trust
+
+    _, bound_context, proof = qa_trust.bound_approval()
+    if (proof["qa"] != descriptor or trust["binding"] != {k: proof[k] for k in ("scope", "receipt", "admission")}
+            or bound_context["account_sid"] != trust["account_sid"]
+            or bound_context["run_id"] != trust["qa_run_id"]):
+        raise RuntimeError("QA trust account/run or immutable approval binding differs")
     rows = gate._declared_inventory(manifest["files"])
     if gate.inventory_rows(paths["payload_dir"]) != context["inventory"]:
         raise RuntimeError("Completed package original signed payload differs")

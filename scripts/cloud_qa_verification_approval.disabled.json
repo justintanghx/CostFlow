@@ -1,5 +1,5 @@
 {
-  "schema": "costflow.qa_verification_trust_approval.v1",
+  "schema": "costflow.qa_verification_trust_approval.v2",
   "enabled": false,
   "temporary_current_user_root_approved": false,
   "windows_rehearsal_qualified": false,
@@ -11,12 +11,24 @@
   "implementation": {},
   "profile_sha256": "",
   "root": {},
-  "qa_context": {},
-  "public_root": {"path": "", "bytes": 0, "sha256": ""},
-  "limits": {"seconds": 1200, "cleanup_reserve_seconds": 30, "store": "CurrentUser/Root", "max_ca_bytes": 16384, "max_verifier_processes": 32},
+  "public_root": {
+    "path": "",
+    "bytes": 0,
+    "sha256": ""
+  },
+  "limits": {
+    "seconds": 1200,
+    "cleanup_reserve_seconds": 30,
+    "store": "CurrentUser/Root",
+    "max_ca_bytes": 16384,
+    "max_verifier_processes": 32
+  },
   "pending": [
-    "separate QA temporary CurrentUser Root approval for exact original package/source/profile, public CA, account SID and QA workflow/ref/run attempt1",
+    "separate prior one-run QA scoped CurrentUser Root approval; immutable scope/time/hash and authentic workflow-ID/run-number/SID binding under one decision",
     "independent clean implementation/code pins and explicit approval SHA256 at fixed external ordinary path",
     "native absent/preexisting/replaced context, process closure and persisted baseline restoration qualification before any QA activation"
-  ]
+  ],
+  "qa_scope": {},
+  "scope_id": "",
+  "approved_utc": ""
 }

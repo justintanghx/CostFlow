@@ -571,35 +571,10 @@ def payload_qa_host(source: dict, env, completed_package=False) -> None:
         # This host check grants no trust mutation. Intake independently verifies
         # the same external approval, original API provenance and full scope.
         from scripts import cloud_qa_verification_trust as qa_trust
-        from scripts import release_signing_preflight as gate
-
-        sha = env.get("COSTFLOW_QA_TRUST_APPROVAL_SHA256", "")
-        if not gate._hex(sha):
-            raise AcquisitionError("Independent completed QA approval required")
         try:
-            selected = gate._json(qa_trust.approval_path(), sha)
+            _, context, _ = qa_trust.bound_approval(env)
         except (ValueError, RuntimeError, OSError):
-            raise AcquisitionError("Independent completed QA approval rejected") from None
-        context = selected.get("qa_context")
-        keys = {"repository", "event", "workflow_sha", "ref", "run_id", "actor", "triggering_actor", "attempt", "account_sid"}
-        if (selected.get("schema") != "costflow.qa_verification_trust_approval.v1"
-                or any(selected.get(k) is not True for k in
-                    ("enabled", "temporary_current_user_root_approved", "windows_rehearsal_qualified"))
-                or any(selected.get(k) is not False for k in
-                    ("signing_allowed", "installer_execution_allowed", "machine_trust_allowed", "trusted_publisher_allowed"))
-                or selected.get("pending") != [] or type(context) is not dict or set(context) != keys
-                or re.fullmatch(r"refs/tags/[A-Za-z0-9_.-]{1,100}", context.get("ref", "")) is None
-                or context.get("attempt") != 1 or type(context["attempt"]) is not int
-                or context.get("repository") != expected["GITHUB_REPOSITORY"]
-                or context.get("event") != expected["GITHUB_EVENT_NAME"]
-                or context.get("actor") != "justintanghx" or context.get("triggering_actor") != "justintanghx"
-                or not gate._hex(context.get("workflow_sha"), 40)
-                or re.fullmatch(r"[1-9][0-9]{0,19}", context.get("run_id", "")) is None):
-            raise AcquisitionError("Exact independently approved completed QA context required")
-        mapping = {"repository": "GITHUB_REPOSITORY", "event": "GITHUB_EVENT_NAME", "workflow_sha": "GITHUB_WORKFLOW_SHA",
-            "ref": "GITHUB_REF", "run_id": "GITHUB_RUN_ID", "actor": "GITHUB_ACTOR", "triggering_actor": "GITHUB_TRIGGERING_ACTOR"}
-        if any(context[k] != env.get(v) for k, v in mapping.items()) or context["account_sid"] != qa_trust.account_sid():
-            raise AcquisitionError("Completed QA run or account substituted")
+            raise AcquisitionError("Independent scoped QA approval/binding rejected") from None
         expected["GITHUB_REF"] = context["ref"]
         expected["GITHUB_WORKFLOW_REF"] = expected["GITHUB_REPOSITORY"] + "/" + PAYLOAD_QA_WORKFLOW_PATH + "@" + context["ref"]
     if (sys.platform != "win32" or any(env.get(k) != v for k, v in expected.items())
