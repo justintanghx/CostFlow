@@ -36,25 +36,31 @@ chain currently served by Nginx or a public edge. It performs no DNS/TLS/HTTP
 probe or trust-chain verification. A loaded/served-chain mismatch still needs
 separately authorized strict TLS verification.
 
-## Existing TLS monitor identity is still a gap
+## Owner-confirmed existing TLS monitor identity
 
-No installed TLS monitor unit identity was supplied in this task or found in
-the inspected source. `TLS_MONITOR_UNITS` is an empty source literal. The
-extension returns `monitor.status=identity_not_bound` and no unit observations;
-the plan reports `activation_ready=false`. It does not guess certbot, acme.sh,
-timer names, cron paths or successful execution.
+The owner supplied a read-only identity observation at
+`2026-10-12T04:28:36Z`: `costflow-tls-monitor.timer`,
+`costflow-tls-monitor.service`, script `/usr/local/sbin/costflow-tls-monitor`,
+`OnBootSec=2min`, `OnUnitActiveSec=15min`. These exact names are now source
+literals, not caller parameters. The script path is identity metadata only;
+the extension neither reads nor executes it. The timer's returned `Unit` must
+match the fixed service, not an arbitrary target.
 
-After owner verification, at most two exact existing `.service`/`.timer` names
-may be bound in source. The fixed `systemctl show` property allowlist is
-`Id`, `LoadState`, `ActiveState`, `SubState`, `Result`, `ExecMainCode`,
-`ExecMainStatus`, `LastTriggerUSecMonotonic`. There is no listing/glob, `status`,
-journal, `ExecStart`, `Environment`, status text or task execution. Missing,
-inactive and failed states remain visible when returned; a command error blocks
-the observation. Missing optional properties mean unknown, not success.
-Monotonic timestamps are boot-relative microseconds and
-do not prove a recent successful certificate check or alert delivery. If the
-actual monitor uses cron, this unit adapter is not its reader; its exact
-nonsecret state interface must be reviewed first.
+The fixed `systemctl show` property allowlist is `Id`, `Unit`, `LoadState`,
+`UnitFileState`, `ActiveState`, `SubState`, `Result`, `ExecMainStatus`,
+`ExecMainStartTimestamp`, `ExecMainExitTimestamp`, `LastTriggerUSec`.
+There is no listing/glob, `status`, journal, `ExecStart`, `Environment`, status
+text or task execution. Both units are queried separately: an enabled, active,
+waiting timer must not conceal a failed service/exit status. Child timezone and
+locale are fixed; returned timestamps normalize to UTC. Missing optional
+timestamps mean unknown, not success; command errors block the observation.
+
+The plan's `monitor_expected_schedule` records the owner-confirmed schedule,
+not a fresh schedule read or a proof of execution. No unit file is dumped.
+Neither unit status nor a start/exit timestamp proves a successful certificate
+check or alert delivery. The identity observation is historical scope evidence,
+not current health. `activation_ready` remains false because the new
+helper/report/CommandId/grant bindings do not exist.
 
 ## Reuse and next activation boundary
 
@@ -67,7 +73,7 @@ manufactured here. That is an explicit interface gap, not a hidden fallback.
 
 After independent review and a separate owner safety approval, activation needs:
 
-1. Confirm the actual monitor identity and host certificate/tool ownership.
+1. Recheck the bound monitor identity and host certificate/tool ownership.
 2. Bind a reviewed versioned helper entry and closed report schema to its real
    bytes/hash; preserve the installed old helper/CommandId and consumed grant.
 3. Have the owner register one immutable, parameter-disabled diagnostic command
@@ -99,5 +105,9 @@ tests. New TLS tests forbid real child processes, sockets, SDK/credential access
 and custody initialization. Existing custody fixtures use only temporary local
 Git refs to exercise CAS, unknown submissions and query recovery. Optional SDK
 tests may skip when its existing runtime is absent; do not claim that as SDK or
-production qualification. No application code or dependency locks are changed,
+production qualification. The prior incident venv
+`/tmp/costflow-tencent-incident-5zs0mzsu` was inspected without credentials:
+common/Lighthouse 3.1.177 are present, but the required TAT 3.1.106 package is
+absent. It cannot complete the 19 skipped TAT SDK tests, and no dependency was
+installed to conceal that gap. No application code or dependency locks are changed,
 so generated product API documentation is unaffected.

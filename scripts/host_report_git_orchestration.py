@@ -457,9 +457,12 @@ def diagnostic_plan():
         "tls_schema": inventory.TLS_SCHEMA, "hostname": inventory.TLS_HOSTNAME,
         "public_certificate_path": str(inventory.TLS_CERTIFICATE),
         "monitor_units": list(inventory.TLS_MONITOR_UNITS),
-        "monitor_identity_verified": False,
+        "monitor_script_path": str(inventory.TLS_MONITOR_SCRIPT),
+        "monitor_identity_verified": True,
+        "monitor_binding_observed_at": inventory.TLS_MONITOR_BINDING_OBSERVED_AT,
+        "monitor_expected_schedule": inventory.TLS_MONITOR_EXPECTED_SCHEDULE,
         "retained_command_id": report.COMMAND, "new_command_id": None,
-        "activation_gaps": ["monitor_identity", "versioned_helper_and_report_binding",
+        "activation_gaps": ["versioned_helper_and_report_binding",
                             "new_fixed_command_id_and_owner_grant"],
     }
 

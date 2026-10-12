@@ -23,8 +23,18 @@ CERTIFICATE = (
     "sha256 Fingerprint=" + ":".join(["AB"] * 32) + "\n"
     "Hostname api.costflowx.com does match certificate\n"
 )
-UNIT = "synthetic-tls-monitor.service"
-UNIT_OUTPUT = "Id=" + UNIT + "\nLoadState=loaded\nActiveState=failed\nSubState=failed\nResult=exit-code\nExecMainCode=1\nExecMainStatus=2\n"
+UNIT = "costflow-tls-monitor.service"
+TIMER = "costflow-tls-monitor.timer"
+UNIT_OUTPUT = (
+    "Id=" + UNIT + "\nLoadState=loaded\nUnitFileState=static\nActiveState=failed\n"
+    "SubState=failed\nResult=exit-code\nExecMainStatus=2\n"
+    "ExecMainStartTimestamp=Mon 2026-10-12 04:21:29 UTC\n"
+    "ExecMainExitTimestamp=Mon 2026-10-12 04:21:30 UTC\n"
+)
+TIMER_OUTPUT = (
+    "Id=" + TIMER + "\nUnit=" + UNIT + "\nLoadState=loaded\nUnitFileState=enabled\n"
+    "ActiveState=active\nSubState=waiting\nLastTriggerUSec=Mon 2026-10-12 04:21:29 UTC\n"
+)
 
 
 @pytest.fixture(autouse=True)
@@ -40,7 +50,8 @@ def offline_boundary(monkeypatch):
     monkeypatch.setattr(cli, "NativeGit", forbidden)
 
 
-def test_expired_public_certificate_is_an_observation_not_a_healthy_claim():
+def test_expired_public_certificate_is_an_observation_not_a_healthy_claim(monkeypatch):
+    monkeypatch.setattr(inventory, "TLS_MONITOR_UNITS", ())
     result = inventory._tls_extension({"certificate": CERTIFICATE, "monitor": []})
     assert result == {
         "schema": inventory.TLS_SCHEMA,
@@ -84,11 +95,14 @@ def test_malformed_certificate_fields_never_escape(value):
 
 
 def test_source_bound_monitor_reports_failure_without_log_or_command_fields(monkeypatch):
-    monkeypatch.setattr(inventory, "TLS_MONITOR_UNITS", (UNIT,))
-    result = inventory._tls_extension({"certificate": CERTIFICATE, "monitor": [UNIT_OUTPUT]})
+    result = inventory._tls_extension({"certificate": CERTIFICATE, "monitor": [TIMER_OUTPUT, UNIT_OUTPUT]})
     assert result["monitor"]["status"] == "observed"
-    assert result["monitor"]["units"][0]["ActiveState"] == "failed"
-    assert result["monitor"]["units"][0]["ExecMainStatus"] == 2
+    timer, service = result["monitor"]["units"]
+    assert timer["Unit"] == UNIT and timer["UnitFileState"] == "enabled"
+    assert timer["LastTriggerUSec"] == "2026-10-12T04:21:29Z"
+    assert service["ActiveState"] == "failed" and service["ExecMainStatus"] == 2
+    assert service["ExecMainStartTimestamp"] == "2026-10-12T04:21:29Z"
+    assert service["ExecMainExitTimestamp"] == "2026-10-12T04:21:30Z"
 
 
 @pytest.mark.parametrize("value", [
@@ -100,6 +114,9 @@ def test_source_bound_monitor_reports_failure_without_log_or_command_fields(monk
     UNIT_OUTPUT.replace("LoadState=loaded", "LoadState=SECRET"),
     UNIT_OUTPUT.replace("ExecMainStatus=2", "ExecMainStatus=-1"),
     UNIT_OUTPUT.replace("ExecMainStatus=2", "ExecMainStatus=18446744073709551616"),
+    UNIT_OUTPUT + "ExecMainCode=1\n",
+    UNIT_OUTPUT.replace("Mon 2026-10-12 04:21:29 UTC", "Mon 2026-10-12 04:21:29 LOCAL"),
+    UNIT_OUTPUT.replace("UnitFileState=static", "UnitFileState=SECRET"),
 ])
 def test_monitor_rejects_secret_bearing_extra_fields_and_wrong_identity(monkeypatch, value):
     monkeypatch.setattr(inventory, "TLS_MONITOR_UNITS", (UNIT,))
@@ -114,6 +131,16 @@ def test_missing_monitor_is_not_replaced_with_success(monkeypatch):
     assert inventory._tls_monitor(missing, UNIT)["LoadState"] == "not-found"
     with pytest.raises(inventory.InventoryError, match="^invalid_tls_monitor$"):
         inventory._tls_extension({"certificate": CERTIFICATE, "monitor": []})
+
+
+def test_timer_cannot_point_to_another_service():
+    with pytest.raises(inventory.InventoryError, match="^invalid_tls_monitor$"):
+        inventory._tls_monitor(TIMER_OUTPUT.replace("Unit=" + UNIT, "Unit=other.service"), TIMER)
+
+
+def test_empty_optional_timestamps_are_unknown():
+    value = UNIT_OUTPUT.replace("Mon 2026-10-12 04:21:29 UTC", "")
+    assert inventory._tls_monitor(value, UNIT)["ExecMainStartTimestamp"] is None
 
 
 def test_read_requires_retained_owner_preflight_before_any_process(monkeypatch):
@@ -143,12 +170,14 @@ def test_only_fixed_public_file_is_read_and_parsing_can_follow_uid_drop(monkeypa
     calls = []
     monkeypatch.setattr(inventory, "preflight", lambda: calls.append("preflight"))
     monkeypatch.setattr(inventory, "_trusted", lambda p: calls.append(str(p)))
-    monkeypatch.setattr(inventory, "_run_fixed", lambda key, deadline: calls.append((key, deadline)) or CERTIFICATE)
+    responses = {"tls_certificate": CERTIFICATE, "tls_monitor_0": TIMER_OUTPUT, "tls_monitor_1": UNIT_OUTPUT}
+    monkeypatch.setattr(inventory, "_run_fixed", lambda key, deadline: calls.append((key, deadline)) or responses[key])
     monkeypatch.setattr(inventory, "_tls_certificate", lambda *_: pytest.fail("Parsing before UID drop"))
     raw = inventory._read_tls_extension(100)
-    assert raw == {"certificate": CERTIFICATE, "monitor": []}
+    assert raw == {"certificate": CERTIFICATE, "monitor": [TIMER_OUTPUT, UNIT_OUTPUT]}
     assert calls == ["preflight", "/usr/bin/openssl",
-                     "/etc/nginx/ssl/api.costflowx.com/fullchain.pem", ("tls_certificate", 100)]
+                     "/etc/nginx/ssl/api.costflowx.com/fullchain.pem", "/usr/bin/systemctl",
+                     ("tls_certificate", 100), ("tls_monitor_0", 100), ("tls_monitor_1", 100)]
 
 
 def test_tls_child_keeps_fixed_argv_clean_environment_and_discarded_stderr(monkeypatch):
@@ -193,7 +222,7 @@ def test_tls_child_keeps_fixed_argv_clean_environment_and_discarded_stderr(monke
         "-startdate", "-enddate", "-sha256", "-fingerprint",
         "-checkhost", "api.costflowx.com",
     )
-    assert captured["env"] == {"LANG": "C", "LC_ALL": "C"}
+    assert captured["env"] == {"LANG": "C", "LC_ALL": "C", "TZ": "UTC"}
     assert captured["shell"] is False and captured["cwd"] == "/"
     assert captured["stderr"] == inventory.subprocess.DEVNULL
     assert captured["stdin"] == inventory.subprocess.DEVNULL
@@ -212,7 +241,11 @@ def test_cli_plan_never_activates_existing_report_route(capsys):
     assert value["activation_ready"] is False
     assert value["new_command_id"] is None
     assert value["retained_command_id"] == "cmd-im4yg8hw"
-    assert value["monitor_units"] == [] and value["monitor_identity_verified"] is False
+    assert value["monitor_units"] == [TIMER, UNIT] and value["monitor_identity_verified"] is True
+    assert value["monitor_script_path"] == "/usr/local/sbin/costflow-tls-monitor"
+    assert value["monitor_expected_schedule"] == {"OnBootSec": "2min", "OnUnitActiveSec": "15min"}
+    assert value["monitor_binding_observed_at"] == "2026-10-12T04:28:36Z"
+    assert "monitor_identity" not in value["activation_gaps"]
     assert value["credentials_read"] is False and value["network_calls"] == 0
 
 
@@ -235,7 +268,7 @@ def test_v2_validator_does_not_accept_extension_under_old_helper_identity():
     fixtures = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(fixtures)
     value = copy.deepcopy(fixtures.report())
-    value["tls"] = inventory._tls_extension({"certificate": CERTIFICATE, "monitor": []})
+    value["tls"] = inventory._tls_extension({"certificate": CERTIFICATE, "monitor": [TIMER_OUTPUT, UNIT_OUTPUT]})
     encoded = base64.b64encode(json.dumps(value, separators=(",", ":")).encode() + b"\n").decode()
     with pytest.raises(cli.report.ReportError, match="^ReportInvalid$"):
         cli.report.validate_report(encoded, fixtures.NOW, fixtures.NOW)

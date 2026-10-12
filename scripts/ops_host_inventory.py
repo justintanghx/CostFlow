@@ -127,17 +127,23 @@ COMMANDS = {
 }
 
 # Preparation only: the retained v2 collect()/main() never calls this extension.
-# Binding an existing monitor identity requires an owner-confirmed source change;
-# caller arguments, environment values and activation JSON cannot select units.
+# Monitor identities were owner-observed at 2026-10-12T04:28:36Z. Caller
+# arguments, environment values and activation JSON cannot select other units.
 TLS_SCHEMA = "costflow.tls_diagnostics.v1"
 TLS_HOSTNAME = "api.costflowx.com"
 TLS_CERTIFICATE = Path("/etc/nginx/ssl/api.costflowx.com/fullchain.pem")
 TLS_OPENSSL = Path("/usr/bin/openssl")
 TLS_SYSTEMCTL = Path("/usr/bin/systemctl")
-TLS_MONITOR_UNITS = ()  # Actual installed TLS monitor identity is not supplied.
+TLS_MONITOR_TIMER = "costflow-tls-monitor.timer"
+TLS_MONITOR_SERVICE = "costflow-tls-monitor.service"
+TLS_MONITOR_SCRIPT = Path("/usr/local/sbin/costflow-tls-monitor")  # Identity only, never run/read.
+TLS_MONITOR_UNITS = (TLS_MONITOR_TIMER, TLS_MONITOR_SERVICE)
+TLS_MONITOR_BINDING_OBSERVED_AT = "2026-10-12T04:28:36Z"
+TLS_MONITOR_EXPECTED_SCHEDULE = {"OnBootSec": "2min", "OnUnitActiveSec": "15min"}
 TLS_PROPERTIES = (
-    "Id", "LoadState", "ActiveState", "SubState", "Result",
-    "ExecMainCode", "ExecMainStatus", "LastTriggerUSecMonotonic",
+    "Id", "Unit", "LoadState", "UnitFileState", "ActiveState", "SubState",
+    "Result", "ExecMainStatus", "ExecMainStartTimestamp", "ExecMainExitTimestamp",
+    "LastTriggerUSec",
 )
 TLS_COMMANDS = {
     "tls_certificate": (
@@ -395,7 +401,7 @@ def _run_fixed(key: str, deadline: float) -> str:
     process = subprocess.Popen(
         command,
         cwd="/",
-        env={"LANG": "C", "LC_ALL": "C"},
+        env={"LANG": "C", "LC_ALL": "C", **({"TZ": "UTC"} if key in TLS_COMMANDS else {})},
         shell=False,
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
@@ -484,21 +490,40 @@ def _tls_monitor(text: str, unit: str) -> dict:
         row[key] = value
     if row.get("Id") != unit or not {"Id", "LoadState", "ActiveState", "SubState"} <= row.keys():
         _fail("invalid_tls_monitor")
+    if ((unit == TLS_MONITOR_TIMER and row.get("Unit") != TLS_MONITOR_SERVICE)
+            or ("Unit" in row and row["Unit"] not in {"", TLS_MONITOR_SERVICE})):
+        _fail("invalid_tls_monitor")
     choices = {
         "LoadState": {"loaded", "not-found", "error", "masked", "bad-setting", "stub", "merged"},
         "ActiveState": {"active", "reloading", "inactive", "failed", "activating", "deactivating"},
         "SubState": {"dead", "exited", "running", "failed", "auto-restart", "waiting", "elapsed", "start", "stop"},
         "Result": {"", "success", "resources", "timeout", "exit-code", "signal", "core-dump",
                    "watchdog", "start-limit-hit", "protocol"},
+        "UnitFileState": {"enabled", "enabled-runtime", "disabled", "static", "indirect", "alias",
+                          "linked", "linked-runtime", "masked", "masked-runtime", "generated",
+                          "transient", "bad"},
     }
     for field, allowed in choices.items():
         if field in row and row[field] not in allowed:
             _fail("invalid_tls_monitor")
-    for field in ("ExecMainCode", "ExecMainStatus", "LastTriggerUSecMonotonic"):
-        if field in row:
-            if re.fullmatch(r"\d{1,20}", row[field]) is None or int(row[field]) >= 2**64:
-                _fail("invalid_tls_monitor")
-            row[field] = int(row[field])
+    if "ExecMainStatus" in row:
+        if re.fullmatch(r"\d{1,3}", row["ExecMainStatus"]) is None or int(row["ExecMainStatus"]) > 255:
+            _fail("invalid_tls_monitor")
+        row["ExecMainStatus"] = int(row["ExecMainStatus"])
+    for field in ("ExecMainStartTimestamp", "ExecMainExitTimestamp", "LastTriggerUSec"):
+        if field not in row:
+            continue
+        value = row[field]
+        if value == "":
+            row[field] = None
+            continue
+        try:
+            parsed = datetime.strptime(value, "%a %Y-%m-%d %H:%M:%S UTC")
+        except ValueError:
+            _fail("invalid_tls_monitor")
+        if parsed.strftime("%a %Y-%m-%d %H:%M:%S UTC") != value:
+            _fail("invalid_tls_monitor")
+        row[field] = parsed.strftime("%Y-%m-%dT%H:%M:%SZ")
     return row
 
 
