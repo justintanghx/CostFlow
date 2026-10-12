@@ -3,7 +3,7 @@
 2026-10-12 当前后继：[已批准的 versioned scoped consent 关闭态实现](scoped-consent-20261011/README.md)。
 Owner在2026-10-11T23:53:54Z批准限定单轮机制/测试范围；v3事前同意保留真实原批准时间，
 v4机械binding及v2 receiver admission分别保存运行证据与原始60秒时钟。
-新controller为5ca92486/tree4785c50d（完整身份见packet），不能继续标96；产品仍e175。
+新controller为b47a51d7/tree0d0fe87f（完整身份见packet），不能继续标96；产品仍e175。
 45项inert tests通过，全部激活gates关闭，独审/真实inputs/安装身份和资源admission仍必要；
 本轮不运行Actions/签名/native。下方transport-only的contradiction结论为此前历史状态。
 

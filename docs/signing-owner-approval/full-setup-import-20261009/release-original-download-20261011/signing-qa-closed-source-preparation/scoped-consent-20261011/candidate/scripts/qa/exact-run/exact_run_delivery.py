@@ -20,8 +20,8 @@ from pathlib import Path
 
 REPOSITORY = "justintanghx/CostFlow-Signing"
 CONTROLLER = {
-    "commit": "5ca9248631987231011d80f86465e123a53a7ebd",
-    "tree": "4785c50d154e28aaddd27de59621f088ae86a74a",
+    "commit": "b47a51d7d55ab2076c6fd3fd6ac43d36baf29c49",
+    "tree": "0d0fe87f3578c994647279b5f5654d7b5395bdd7",
 }
 OWNER = "justintanghx"
 QA_WORKFLOW = ".github/workflows/cloud-signing-prepared.yml"

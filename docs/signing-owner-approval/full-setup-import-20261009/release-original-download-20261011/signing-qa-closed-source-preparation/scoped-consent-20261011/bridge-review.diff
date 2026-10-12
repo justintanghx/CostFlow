@@ -3,8 +3,8 @@
 @@ -23,2 +23,2 @@
 -    "commit": "96c23eed0ecbaa5be48df5050149ab666ddecbfa",
 -    "tree": "d4ff8edfcc4db0d9368ad2b0ceb7c1bc93955755",
-+    "commit": "5ca9248631987231011d80f86465e123a53a7ebd",
-+    "tree": "4785c50d154e28aaddd27de59621f088ae86a74a",
++    "commit": "b47a51d7d55ab2076c6fd3fd6ac43d36baf29c49",
++    "tree": "0d0fe87f3578c994647279b5f5654d7b5395bdd7",
 @@ -53 +53 @@
 -PIN_KEYS = {"repository", "commit", "ref", "workflow_path", "workflow_sha256", "job_name"}
 +PIN_KEYS = {"repository", "commit", "ref", "workflow_path", "workflow_sha256", "job_name", "workflow_id", "run_number"}

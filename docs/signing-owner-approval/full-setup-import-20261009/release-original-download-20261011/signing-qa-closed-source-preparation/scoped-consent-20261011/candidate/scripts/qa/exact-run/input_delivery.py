@@ -18,7 +18,7 @@ import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-BRIDGE_SHA256 = "5a231d485a4f010d826176b6235181ce6d454e4a032d724685556b1cca7126c4"
+BRIDGE_SHA256 = "83843bf11bcf66cd89d55947873db6b423e530ef64f80d7745ecbd4c9abff322"
 INPUTS = {
     "current": ("CURRENT_INPUT_BASE64", "CURRENT_INPUT_SHA256",
                 "costflow-completed-qa-approval/current-input.json"),

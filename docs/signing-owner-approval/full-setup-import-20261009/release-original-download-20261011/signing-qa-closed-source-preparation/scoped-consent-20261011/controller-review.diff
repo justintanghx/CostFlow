@@ -31,7 +31,7 @@ index 75a5052c..05c59f21 100644
 +  "scope_id": "",
 +  "approved_utc": ""
 diff --git a/scripts/cloud_qa_verification_trust.py b/scripts/cloud_qa_verification_trust.py
-index dc3578ba..0f23c986 100644
+index dc3578ba..29fd1660 100644
 --- a/scripts/cloud_qa_verification_trust.py
 +++ b/scripts/cloud_qa_verification_trust.py
 @@ -35,2 +35,2 @@ def require(condition, code):
@@ -39,7 +39,7 @@ index dc3578ba..0f23c986 100644
 -    root = Path(os.environ.get("RUNNER_TEMP", ""))
 +def approval_path(environ=None):
 +    root = Path((os.environ if environ is None else environ).get("RUNNER_TEMP", ""))
-@@ -74,0 +75,208 @@ def account_sid():
+@@ -74,0 +75,238 @@ def account_sid():
 +# Frozen prior consent and separately authenticated runtime evidence. No grant authoring.
 +SCOPE_LIMITS = {"max_qa_runs": 1, "max_issuer_runs": 1, "max_attempts": 1,
 +                "challenge_seconds": 60, "work_seconds": 1170, "job_seconds": 1200,
@@ -248,7 +248,37 @@ index dc3578ba..0f23c986 100644
 +    return selected, context, proof
 +
 +
-@@ -79,12 +287 @@ def approve(value, identities, deadline):
++def native_budget_started(grant, receipt, admission, now, clock):
++    """Anchor every original offset to the earliest authenticated limit."""
++    from datetime import timedelta
++    import math
++
++    official = scoped_utc(receipt["qa_job_started_utc"])
++    local = scoped_utc(admission["batch_started_utc"])
++    require(receipt["batch_started_utc"] == admission["batch_started_utc"]
++            and official <= local <= now, "NATIVE_ORIGIN")
++    origin = min(official, local, scoped_utc(grant["expires_utc"]) - timedelta(seconds=1200))
++    elapsed = (now - origin).total_seconds()
++    require(type(clock) in (int, float) and math.isfinite(clock)
++            and 0 <= elapsed < SCOPE_LIMITS["work_seconds"], "NATIVE_TIME")
++    return clock - elapsed
++
++
++def native_started(batch_started_utc, env=None):
++    """Hash-authenticated original clocks; sampled conservatively without reset."""
++    from datetime import UTC, datetime
++
++    env = os.environ if env is None else env
++    # Sample monotonic BEFORE reads/UTC so time spent here cannot extend a limit.
++    clock = time.monotonic()
++    _, _, proof = bound_approval(env)
++    values = {key: gate._json(Path(proof[key]["path"]), proof[key]["sha256"])
++              for key in ("scope", "receipt", "admission")}
++    require(batch_started_utc == values["admission"]["batch_started_utc"], "NATIVE_ORIGIN")
++    return native_budget_started(values["scope"], values["receipt"], values["admission"], datetime.now(UTC), clock)
++
++
+@@ -79,12 +317 @@ def approve(value, identities, deadline):
 -    sha = os.environ.get("COSTFLOW_QA_TRUST_APPROVAL_SHA256")
 -    path = approval_path() if sha else ROOT / TEMPLATE
 -    selected = gate._json(path, sha or gate._sha256(path))
@@ -262,7 +292,7 @@ index dc3578ba..0f23c986 100644
 -        and all(selected[key] is False for key in
 -            ("signing_allowed", "installer_execution_allowed", "machine_trust_allowed", "trusted_publisher_allowed")), "AUTHORITY")
 +    selected, context, proof = bound_approval()
-@@ -94,12 +290,0 @@ def approve(value, identities, deadline):
+@@ -94,12 +320,0 @@ def approve(value, identities, deadline):
 -    context = {"repository": os.environ.get("GITHUB_REPOSITORY"), "event": os.environ.get("GITHUB_EVENT_NAME"),
 -        "workflow_sha": os.environ.get("GITHUB_WORKFLOW_SHA"), "ref": os.environ.get("GITHUB_REF"),
 -        "run_id": os.environ.get("GITHUB_RUN_ID"), "actor": os.environ.get("GITHUB_ACTOR"),
@@ -275,19 +305,19 @@ index dc3578ba..0f23c986 100644
 -        and re.fullmatch(r"refs/tags/[A-Za-z0-9_.-]{1,100}", context["ref"])
 -        and isinstance(context["run_id"], str) and re.fullmatch(r"[1-9][0-9]{0,19}", context["run_id"]), "QA_CONTEXT")
 -    require(context["account_sid"] == account_sid(), "ACCOUNT")
-@@ -110 +295 @@ def approve(value, identities, deadline):
+@@ -110 +325 @@ def approve(value, identities, deadline):
 -    return selected, {"path": str(path), **wrapper.identity(path)}
 +    return selected, context, proof
-@@ -301 +486 @@ def verification_envelope(value, identities, deadline, processes):
+@@ -301 +516 @@ def verification_envelope(value, identities, deadline, processes):
 -    selected, descriptor = approve(value, identities, work_deadline)
 +    selected, context, proof = approve(value, identities, work_deadline)
-@@ -310,2 +495,2 @@ def verification_envelope(value, identities, deadline, processes):
+@@ -310,2 +525,2 @@ def verification_envelope(value, identities, deadline, processes):
 -        result.update(approval=descriptor, account_sid=selected["qa_context"]["account_sid"],
 -            qa_run_id=selected["qa_context"]["run_id"], verifier_processes=len(processes))
 +        result.update(approval=proof["qa"], binding={k: proof[k] for k in ("scope", "receipt", "admission")},
 +            account_sid=context["account_sid"], qa_run_id=context["run_id"], verifier_processes=len(processes))
 diff --git a/scripts/cloud_release_assets.py b/scripts/cloud_release_assets.py
-index debd8aba..6ed8fb0a 100644
+index debd8aba..f3bf69ec 100644
 --- a/scripts/cloud_release_assets.py
 +++ b/scripts/cloud_release_assets.py
 @@ -574,5 +573,0 @@ def payload_qa_host(source: dict, env, completed_package=False) -> None:
@@ -322,8 +352,17 @@ index debd8aba..6ed8fb0a 100644
 -        if any(context[k] != env.get(v) for k, v in mapping.items()) or context["account_sid"] != qa_trust.account_sid():
 -            raise AcquisitionError("Completed QA run or account substituted")
 +            raise AcquisitionError("Independent scoped QA approval/binding rejected") from None
+@@ -650,0 +626,5 @@ def acquire_payload_qa_inputs(binding: dict, source: dict, staging: Path, batch_
++        native_work_deadline = None
++        if completed_package:
++            from scripts import cloud_qa_verification_trust as qa_trust
++
++            native_work_deadline = qa_trust.native_started(batch_started_utc, env) + 1170
+@@ -657,0 +638,2 @@ def acquire_payload_qa_inputs(binding: dict, source: dict, staging: Path, batch_
++        if native_work_deadline is not None:
++            deadline = min(deadline, native_work_deadline)
 diff --git a/scripts/cloud_windows_acceptance.py b/scripts/cloud_windows_acceptance.py
-index abc302a5..c0d5b66f 100644
+index abc302a5..e9188a95 100644
 --- a/scripts/cloud_windows_acceptance.py
 +++ b/scripts/cloud_windows_acceptance.py
 @@ -612 +612 @@ def completed_package_readback(context, acquired, request, root, started):
@@ -341,3 +380,29 @@ index abc302a5..c0d5b66f 100644
 +            or bound_context["account_sid"] != trust["account_sid"]
 +            or bound_context["run_id"] != trust["qa_run_id"]):
 +        raise RuntimeError("QA trust account/run or immutable approval binding differs")
+@@ -2282,0 +2286,4 @@ def run_payload_functional(binding: dict, archive: Path, baseline_setup: Path, b
++    if completed_package is not None:
++        from scripts import cloud_qa_verification_trust as qa_trust
++
++        started = qa_trust.native_started(batch_started_utc)
+diff --git a/scripts/cloud_windows_outer_acceptance.py b/scripts/cloud_windows_outer_acceptance.py
+index 41749e8e..bed1e0e4 100644
+--- a/scripts/cloud_windows_outer_acceptance.py
++++ b/scripts/cloud_windows_outer_acceptance.py
+@@ -402 +402,6 @@ def run_outer_functional(context, packed, root, source, started, policy_path, po
+-    require(type(started) in (int, float) and math.isfinite(started) and 0 < qa.functional_time_remaining(started) <= 1200,
++    require(type(started) in (int, float) and math.isfinite(started), "ORIGINAL_JOB_CLOCK")
++    if "completed_package" in packed:
++        from scripts import cloud_qa_verification_trust as qa_trust
++
++        started = min(started, qa_trust.native_started(os.environ.get("BATCH_STARTED_UTC", "")))
++    require(0 < qa.functional_time_remaining(started) <= 1200,
+diff --git a/scripts/cloud_windows_outer_approval.disabled.json b/scripts/cloud_windows_outer_approval.disabled.json
+index 8a9b7eb3..b23503e7 100644
+--- a/scripts/cloud_windows_outer_approval.disabled.json
++++ b/scripts/cloud_windows_outer_approval.disabled.json
+@@ -13,2 +13,2 @@
+-    "scripts/cloud_windows_outer_acceptance.py": "cf24b8f870235dfa1ba90647a81057f1cf5cffe5069b5b06aa6a33d1339d4816",
+-    "scripts/cloud_windows_acceptance.py": "581bab21a7e032b4c16e76a6d1f3cd119d30d466295ef070fb023637b0e4a35c",
++    "scripts/cloud_windows_outer_acceptance.py": "02a728f910f97129f7ee9f515b9dde51af8377566ca356345b7d7261ce0321a3",
++    "scripts/cloud_windows_acceptance.py": "4d492753d6dfbdb763a1e4751f4f868b745db7f081de402442af0fadd80babca",

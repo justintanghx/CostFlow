@@ -39,8 +39,8 @@
     "workflow_sha256": ""
   },
   "implementation": {
-    "commit": "5ca9248631987231011d80f86465e123a53a7ebd",
-    "tree": "4785c50d154e28aaddd27de59621f088ae86a74a",
+    "commit": "b47a51d7d55ab2076c6fd3fd6ac43d36baf29c49",
+    "tree": "0d0fe87f3578c994647279b5f5654d7b5395bdd7",
     "code": {
       "installer/CostFlow-Full-Setup.iss": "4313c1a5680fe6c28a736734321c0efab175f3bf92131cc9f1cbae54cdef8d6d",
       "scripts/CostFlowCurrentUserRoot.cs": "afcab80085ebffbaf316b05becb7179072ab761c59737a5af03d19fce050b0c9",
@@ -53,13 +53,13 @@
       "scripts/cloud_inno_compiler_lock.json": "c44e4bc9d2993bba84b68fede783b7f6e0a772df9a1811445b6af0f776e9776e",
       "scripts/cloud_inno_extract_windows_lock.json": "5e5ce0cad603feade8b7a3d2eecd0a1fad0c39c24c6be99d66395932cd04f7b5",
       "scripts/cloud_qa_verification_approval.disabled.json": "09144de0c6403d953153410d0d567df2aed2a105755da8f91ef1df97404451a4",
-      "scripts/cloud_qa_verification_trust.py": "d47a15b3045328a8a8a9720954168fd6f02e3270eed38d7f7e6416183d2c1032",
-      "scripts/cloud_release_assets.py": "0ee7dc978c7902e7faf573fa5eb673ea21c587d8bfda1a37a3e61f1c8cd1b09e",
+      "scripts/cloud_qa_verification_trust.py": "1484fb3f8500236622d261c6525da8e7a3758865d982ad6534b10813a6755cda",
+      "scripts/cloud_release_assets.py": "87d47649998a424b765daf13573983637f9d42de1cb60f1282ab4ba1dffe0fcb",
       "scripts/cloud_signed_package_intake.py": "393e66178f12bd464dcc836d815b09004113930c288528ff7dede45086d2030c",
       "scripts/cloud_signing_trust.py": "2a6dee4692ef166b00ff98675ebf09aa7ffc2db41210b6d60de05856aaede343",
       "scripts/cloud_velopack_fixture.py": "00ae39d8b02ec9fbccc7c0b3e82afbb2760370bf97f601e16a3365f97a1ebc28",
       "scripts/cloud_velopack_tool_lock.json": "c312511cefc053d2499ba2eddfdc914532b6cda7077b985debe4f98901838dec",
-      "scripts/cloud_windows_acceptance.py": "e5341adc061a819cec8a0ad49a34b1f2a6b496d31ddf5c2525ffc3d394fbdfa9",
+      "scripts/cloud_windows_acceptance.py": "4d492753d6dfbdb763a1e4751f4f868b745db7f081de402442af0fadd80babca",
       "scripts/cloud_windows_signature.py": "933ba518a547404c1bc2bf2f59d06bf836475b2f9d0fe611c62116ea33e63786",
       "scripts/cloud_wrapper_checkpoint.py": "26e1757a084749884868f9f09893d6e20777c32dc0d85a25c49e7da20f7129ed",
       "scripts/cloud_wrapper_live_owner.py": "2752efd130278bb421224ca209cabb3dcbdca282f702d81f3ee05845626b3709",

@@ -41,6 +41,43 @@ blank original-input/approval hashes, blank installation commit/ref pins, zero
 allocation slots and no expiry. It cannot pass activation. No filled executable
 approval or falsely qualified profile was generated.
 
+## Independent injection boundary and review corrections
+
+The existing bridge CLI supports independently selected original files and
+expected hashes through its caller environment. The closed workflows already
+carry original body strings in controlled dispatch inputs. **The current
+workflow templates do not wire the independent hash/pin selectors into that
+boundary.** `OWNER_AUTHORIZATION_SHA256` is a blank job environment literal;
+preparation-step `ISSUER_PIN_JSON` and `ISSUER_PIN_SHA256` are blank literals.
+The body inputs do not supply independent expected hashes or pin payloads.
+Environment expressions merely reference these blanks; precreated files also
+cannot bypass the exclusive preparation writes.
+
+Filling those literals into a workflow whose commit/hash is already inside the
+grant creates grant → workflow → grant/pin self-reference. They are not simple
+remaining installation literals. A supported, authenticated mapping of original
+grant/hash and pin JSON/hash into the existing materializer/environment **without
+changing pinned workflow bytes** is still missing from these templates. No such
+cloud route was found in the inspected code. This correction does not invent a
+new service, expand permissions, fill runtime grants, or repeatedly rehash an
+activation cycle. Activation remains blocked on this precise interface as well
+as ongoing independent source review.
+
+Independent review also identified three duplicate hash names outside the issuer
+preparation step's `env`. They were removed; existing job/step environment values
+were preserved. A focused Actions step-key assertion now checks supported keys,
+run/uses exclusivity and the intended environment placement. YAML parsing alone
+is not treated as workflow-schema validation.
+
+The confirmed native clock lag was corrected in the existing acquisition,
+functional and outer entries. They derive their monotonic origin from the
+authenticated official job start, original local batch start and scope expiry;
+the earliest origin wins. Monotonic time is sampled before reads/UTC to avoid
+extending limits while calculating them. The same clamped origin feeds original
+1170 work,1190 process cleanup,1195 trust cleanup and1200 job offsets. No timeout,
+grant expiry or cleanup ordering is extended. Legacy paths outside the scoped
+completed-package mode retain their prior behavior.
+
 ## Cross-run admission
 
 Each frozen QA/issuer pin contains an authentic **workflow ID and one exact
@@ -77,8 +114,8 @@ algorithms are unchanged.
 
 ## Source identities and verification
 
-The controller is now **5ca9248631987231011d80f86465e123a53a7ebd** / tree
-**4785c50d154e28aaddd27de59621f088ae86a74a**. It changes four existing
+The controller is now **b47a51d7d55ab2076c6fd3fd6ac43d36baf29c49** / tree
+**0d0fe87f3578c994647279b5f5654d7b5395bdd7**. It changes six existing
 controller consumer/template paths. Controller96 remains historical source;
 these changed bytes are never assigned its identity. The external bridge has
 the separate preparation commit/tree containing this packet. Product remains
@@ -88,7 +125,9 @@ the baseline. No different-source CI success is used.
 
 The exact prior disabled owner profile was reconstructed and matched its
 6821-byte SHA847869 before modifying only implementation commit/tree and four
-of its 25 code pins. It retains all false gates, blanks, pending evidence,
+of its 25 code pins. The outer policy retains its schema/permissions and refreshes its
+six native code pins, including the changed outer/windows code. The profile
+retains all false gates, blanks, pending evidence,
 producer e53066 and public-tool selections. QA/issuer workflow copies and
 supplier pins bind the new controller and new bridge bytes. The published owner
 workflow needs the provided one-line checkout patch; its complete new raw
@@ -110,6 +149,10 @@ ZIPs, synthetic clocks and temporary files. Socket and process creation are
 denied. They do not import or execute native adapters or contact an API.
 Static checks compile the changed source and Python preparers, verify all inline
 hashes and exact patch application, and compare unchanged native algorithms.
+The original45 protocol results are preserved. The review corrections add
+13 focused inert cases covering Actions schema keys and the60-second origin lag,
+expiry, cancellation and cleanup deadlines; the45-case suite was not rerun.
+Unchanged validator ASTs and the corrected actual entrypoint calls were checked.
 Focused Ruff F checks pass. No previous review, transport/V7 suite or unsigned
 Windows run38150392508 was repeated. No full product/native gate was run.
 No `costflow/` code changed, so application documentation generation is unnecessary.
@@ -126,6 +169,9 @@ No `costflow/` code changed, so application documentation generation is unnecess
    Original profile/current/package/root/public-tool/runtime identities and
    matching qualification receipts remain required; no permission/qualification
    is inferred from fixtures or readiness.
+   The missing byte-independent hash/pin injection interface described above
+   must be resolved before producing an activation grant. No same-workflow
+   literal filling or self-authentication is permitted.
 3. Genuine same-e175 six-job CI/canonical producer originals under the retained
    full coverage contract; V7 remains closed source, not registered/installed.
 4. Fresh quota, concurrency and exact/conservative storage admission. Parent

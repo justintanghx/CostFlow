@@ -1,13 +1,19 @@
 {
+  "activation_injection_interface": "missing; unsupported to fill same pinned workflow literals; no interface or runtime grant generated",
   "all_disabled_source_and_workflow_gates": "false; issuer exit1 retained",
   "compile_changed_controller_bridge_supplier_test_and_Python_materializers": "passed",
-  "controller_four_path_diff": "actual Git470->5ca objects; source/root SHA verified",
+  "controller_four_path_diff": "Historical initial correction only; current six-path diff includes native deadline and outer policy pin corrections",
+  "controller_six_path_diff": "Git470->b47",
   "exact_seven_candidate_path_patch_application": "passed with --unidiff-zero; byte-identical",
   "execution_prerequisites": "Independent source review; actual Signing installation/modes/ref/full owner hash; independently selected prior grant/slot/body hashes; authentic original outputs and qualifications; fresh resources. Parent measured hosted-CI budget gap remains; no dispatch.",
   "inline_bridge_supplier_code_hashes": "passed",
-  "original_challenge_source_and_outer_native_source": "unchanged bytes",
-  "profile25_controller_code_pins": "25/25 match5ca; four changed from96",
-  "profile_source_identity": "new5ca; not96",
+  "native_deadline_wiring": "acquisition and functional native entries use authenticated min-origin; outer clamps incoming origin; work/process/trust/job offsets1170/1190/1195/1200 retained",
+  "native_store_algorithms_after_review": "CurrentUserPublicRoot and MachinePublicStores unchanged AST",
+  "original_challenge_source_and_outer_native_source": "Challenge source unchanged bytes; outer native store class unchanged AST; outer entry deadline clamp intentionally changed",
+  "outer_policy_code_pins": "6/6 matchb47; native outer/windows hash updates only; authority flags remain false",
+  "overall_independent_acceptance": false,
+  "profile25_controller_code_pins": "25/25 matchb47; four changed from96",
+  "profile_source_identity": "newb47; not96",
   "runtime_check_only": {
     "PyYAML": "6.0.3",
     "Python": "3.13.7",
@@ -18,6 +24,20 @@
   "schema": "costflow.scoped_consent_static_validation.v1",
   "status": "passed",
   "unchanged_native_AST": [
+    "account_sid",
+    "public_der",
+    "CurrentUserPublicRoot"
+  ],
+  "unchanged_protocol_validators_AST_after_review": [
+    "scoped_utc",
+    "validate_scoped_grant",
+    "validate_qa_scope",
+    "validate_slot",
+    "validate_runtime_binding",
+    "approval_path",
+    "bound_approval",
+    "approve",
+    "verification_envelope",
     "account_sid",
     "public_der",
     "CurrentUserPublicRoot"
@@ -39,5 +59,6 @@
       },
       "timeout_minutes": 20
     }
-  ]
+  ],
+  "workflow_step_schema_keys": "passed; supported-key assertion, run/uses exclusivity and intended env placement"
 }

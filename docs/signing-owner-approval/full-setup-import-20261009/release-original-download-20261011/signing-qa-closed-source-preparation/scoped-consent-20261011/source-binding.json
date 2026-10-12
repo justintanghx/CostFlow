@@ -1,4 +1,18 @@
 {
+  "activation_injection_interface": {
+    "interface_implemented": false,
+    "permissions_expanded": false,
+    "required_boundary": "Authenticated original/hash and pin JSON/hash mapping into existing runtime materializer/environment without changing pinned workflow bytes",
+    "risk": "Filling same pinned workflow literals gives grant->workflow->grant/pin self-reference",
+    "runtime_grant_generated": false,
+    "status": "missing in current workflow templates",
+    "supported_parts": "Bridge CLI accepts original files plus independently selected caller environment hashes; workflow dispatch carries original body strings",
+    "unwired_selectors": [
+      "OWNER_AUTHORIZATION_SHA256 job/step env",
+      "ISSUER_PIN_JSON preparation env",
+      "ISSUER_PIN_SHA256 preparation/job env"
+    ]
+  },
   "base_preparation": {
     "commit": "470f5ebb02e1fc6ce2b87d5adc2ab47a49a42af6",
     "tree": "66f5e7de5c7d4d2aa830b77769517fd419239fff"
@@ -9,18 +23,24 @@
       "sha256": "09144de0c6403d953153410d0d567df2aed2a105755da8f91ef1df97404451a4"
     },
     "scripts/cloud_qa_verification_trust.py": {
-      "sha256": "d47a15b3045328a8a8a9720954168fd6f02e3270eed38d7f7e6416183d2c1032"
+      "sha256": "1484fb3f8500236622d261c6525da8e7a3758865d982ad6534b10813a6755cda"
     },
     "scripts/cloud_release_assets.py": {
-      "sha256": "0ee7dc978c7902e7faf573fa5eb673ea21c587d8bfda1a37a3e61f1c8cd1b09e"
+      "sha256": "87d47649998a424b765daf13573983637f9d42de1cb60f1282ab4ba1dffe0fcb"
     },
     "scripts/cloud_windows_acceptance.py": {
-      "sha256": "e5341adc061a819cec8a0ad49a34b1f2a6b496d31ddf5c2525ffc3d394fbdfa9"
+      "sha256": "4d492753d6dfbdb763a1e4751f4f868b745db7f081de402442af0fadd80babca"
+    },
+    "scripts/cloud_windows_outer_acceptance.py": {
+      "sha256": "02a728f910f97129f7ee9f515b9dde51af8377566ca356345b7d7261ce0321a3"
+    },
+    "scripts/cloud_windows_outer_approval.disabled.json": {
+      "sha256": "b5fb99d4f52d7c58db03127eded2fefc194e158066f9c568ea5546735d8f0570"
     }
   },
   "controller_source": {
-    "commit": "5ca9248631987231011d80f86465e123a53a7ebd",
-    "tree": "4785c50d154e28aaddd27de59621f088ae86a74a"
+    "commit": "b47a51d7d55ab2076c6fd3fd6ac43d36baf29c49",
+    "tree": "0d0fe87f3578c994647279b5f5654d7b5395bdd7"
   },
   "cross_run_admission": "Authentic workflow object ID plus independently frozen exact GitHub run-number slot for QA and issuer; official live metadata and complete bounded history; no local-only grant claim",
   "dispatch_allowed": false,
@@ -29,44 +49,44 @@
     ".github/workflows/cloud-qa-exact-run-approval-owner.disabled.yml": {
       "base_bytes": 93205,
       "base_sha256": "fcf7a993c10a0780bb0ea7392516080fed041467dc1d44e7ad4242441c1e8b79",
-      "bytes": 96868,
-      "sha256": "c0e65bd2bca38f87615031a000e84408817e078b1370938e1fcb60ec1a14100a"
+      "bytes": 96770,
+      "sha256": "c68feb6f438da09744a210259103d21cee9e5e82fae049b18b40145366266525"
     },
     ".github/workflows/cloud-signing-prepared.yml": {
       "base_bytes": 150066,
       "base_sha256": "8dc5bfd59b1cf3471b800189ca3f9040a7fcee3cb949e4869e801b577d5a8186",
       "bytes": 152925,
-      "sha256": "a67c55c90460bca54cdfbe4ad877459a59f60e494bdad5bdd1ed8321cbfeb39d"
+      "sha256": "cfc611c51a20183f5b2c59c1f9ffa43dd3c800a7f901a9dd076a99ea69bfd19f"
     },
     "docs/derived-package-owner/profile.disabled.json": {
       "base_bytes": 6821,
       "base_sha256": "847869ee51cddd966bfcfef110a2332326373017c09752ca8a2c6a9f9d4c9662",
       "bytes": 6821,
-      "sha256": "ecdcd0a98e69e920abc439743a329bd0a23cf2af4ed2c4c03159f094f6e0dcba"
+      "sha256": "897a627404800c949107251e8a563e8a206b1f8a3bf6430b2e5381fce24f0c29"
     },
     "scripts/qa/exact-run/exact_run_delivery.py": {
       "base_bytes": 60098,
       "base_sha256": "f2975c085042ce751064a80cf5e1ec014b1cc5f006a5302eddc778d83cd3494c",
       "bytes": 61679,
-      "sha256": "5a231d485a4f010d826176b6235181ce6d454e4a032d724685556b1cca7126c4"
+      "sha256": "83843bf11bcf66cd89d55947873db6b423e530ef64f80d7745ecbd4c9abff322"
     },
     "scripts/qa/exact-run/input_delivery.py": {
       "base_bytes": 9566,
       "base_sha256": "337371fd3fd57b24832ce5abf75f3e98a79eed629bebe4fc2dc09a2a3b32e0a4",
       "bytes": 9566,
-      "sha256": "cc1a2dcfef08e05255dd5f561047c160a7fc85a9ed0c481e3bc67ed69c1df4ca"
+      "sha256": "2fac19a3cdefeb6dc8cdfe132aa4cbdd7b7a8aefd29ec5fd47665e9ece5b06d5"
     },
     "scripts/qa/exact-run/issuer-pin.disabled.json": {
       "base_bytes": 833,
       "base_sha256": "be4dae308968ec8a29e842699d6e014b466d5b609fbfb9bccef777ebc17a3d02",
       "bytes": 1083,
-      "sha256": "43442cc32fa3aad0c080dd5798aee4b4350162dfc1ca2fc338b3caf4ee1eaf77"
+      "sha256": "bccba6e9bf85d12aa5cda2bf0fe89349d982288a6780ddfe732acd650c07cd69"
     },
     "scripts/qa/exact-run/owner-delivery-authorization.disabled.json": {
       "base_bytes": 1666,
       "base_sha256": "3d49c8e5cc15e323f05399fb08ae881b910cf87bde186583159f122b3346be49",
       "bytes": 2433,
-      "sha256": "8fed0e0aad02b82eb622e2ee20e6904189284994d351593eca9c3f429e615e04"
+      "sha256": "6af937d590eeb502549cb7a6f75e5a53b7a9c18980e3c81310faca8e1fa3d754"
     }
   },
   "filled_runtime_approval_created": false,
@@ -75,9 +95,18 @@
     "tree": "d4ff8edfcc4db0d9368ad2b0ceb7c1bc93955755"
   },
   "mode": "CLOSED_PENDING_INDEPENDENT_REVIEW_AND_RESOURCE_ADMISSION",
+  "native_deadline_origin": "min(authenticated official job start, original local batch start, finite scope expiry minus original1200job seconds); same original offsets passed through acquisition/native/outer",
   "new_CI": false,
   "new_budget": 0,
   "new_native_or_signing": false,
+  "outer_scope_code_pins": {
+    "installer/CostFlow-Full-Setup.iss": "4313c1a5680fe6c28a736734321c0efab175f3bf92131cc9f1cbae54cdef8d6d",
+    "scripts/cloud_windows_acceptance.py": "4d492753d6dfbdb763a1e4751f4f868b745db7f081de402442af0fadd80babca",
+    "scripts/cloud_windows_historical_diagnostic.py": "4a7ba1499c2ec691e766b97795b57c240467d2138eed72a57ac0a007a93153cc",
+    "scripts/cloud_windows_outer_acceptance.py": "02a728f910f97129f7ee9f515b9dde51af8377566ca356345b7d7261ce0321a3",
+    "scripts/cloud_windows_signature.py": "933ba518a547404c1bc2bf2f59d06bf836475b2f9d0fe611c62116ea33e63786",
+    "velopack_poc/InstallCert.ps1": "162af7974c774d68a3ba84f9e97ddd9a06bdbcadd5c643d075d6a942a5070ae9"
+  },
   "owner_decision": {
     "approved_utc": "2026-10-11T23:53:54Z",
     "scope": "single approved mechanism correction/offline review and isolated signing/install/upgrade/UI/trust/elevation/test-account/cleanup invocation; no permanent grant",
@@ -93,6 +122,7 @@
   },
   "qualification_claimed": false,
   "reservation_created": false,
+  "review_status": "ongoing; schema and native-origin defects corrected; no overall acceptance or activation",
   "schema": "costflow.scoped_consent_closed_source.v1",
   "schemas": {
     "QA_scope": 2,
@@ -104,5 +134,10 @@
     "readiness_response": 3,
     "receiver_admission": 2
   },
-  "scope_slot_reallocation_allowed": false
+  "scope_slot_reallocation_allowed": false,
+  "superseded_controller_source": {
+    "commit": "5ca9248631987231011d80f86465e123a53a7ebd",
+    "tree": "4785c50d154e28aaddd27de59621f088ae86a74a"
+  },
+  "workflow_schema_correction": "Only three duplicate hash names outside env were removed; job and real step env/run values preserved"
 }
