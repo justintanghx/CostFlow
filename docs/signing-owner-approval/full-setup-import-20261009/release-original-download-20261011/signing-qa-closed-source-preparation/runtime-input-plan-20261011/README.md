@@ -1,3 +1,5 @@
+当前补充（接口关闭态准备）：最新控制器为b47a51d7/tree0d0fe87f；527的schema/native时钟修正已由父线程接受。新的grant/hash及pin/hash通过既有受控workflow_dispatch进入同一materializer，避免修改已冻结workflow字节的自引用。该接口增量待独立审查；未生成真实批准、安装或dispatch，V7与预算限制不变。当前身份和限制见[scoped consent说明](../scoped-consent-20261011/README.md)及本目录runtime-input-plan.json；以下既有文字保留为历史记录。
+
 # 不可执行的运行输入计划
 
 这份工程计划不是 runtime profile、批准文件、global batch claim 或可执行命令。`schema=costflow.nonexecutable_runtime_input_plan.v1`、`mode=PLAN_ONLY`，执行/dispatch/批准标志全 false；314个原始字段及issuer资源policy共315项分类，未制造 run/SID/receipt/许可。

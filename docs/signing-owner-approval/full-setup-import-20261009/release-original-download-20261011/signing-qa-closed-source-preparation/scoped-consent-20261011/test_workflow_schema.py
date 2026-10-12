@@ -25,10 +25,10 @@ def test_generated_workflow_steps_only_use_supported_actions_keys(name):
 def test_issuer_original_approval_environment_values_remain_in_env():
     workflow = yaml.safe_load((ROOT / "cloud-qa-exact-run-approval-owner.disabled.yml").read_text())
     job = workflow["jobs"]["exact_run_approvals"]
-    step = next(s for s in job["steps"] if s.get("name", "").startswith("Prepare pinned bridge"))
-    assert step["env"]["OWNER_AUTHORIZATION_SHA256"] == "${{ env.OWNER_AUTHORIZATION_SHA256 }}"
+    step = next(s for s in job["steps"] if s.get("name", "").startswith("Select prior grant"))
+    assert step["env"]["OWNER_AUTHORIZATION_SHA256"] == "${{ inputs.owner_authorization_sha256 }}"
     assert step["env"]["QA_APPROVAL_JSON"] == "${{ inputs.qa_approval_json }}"
     assert step["env"]["OUTER_APPROVAL_JSON"] == "${{ inputs.outer_approval_json }}"
-    assert all(job["env"][key] == "" for key in
-               ("OWNER_AUTHORIZATION_SHA256", "QA_APPROVAL_SHA256", "OUTER_APPROVAL_SHA256"))
+    assert job["env"]["OWNER_AUTHORIZATION_SHA256"] == "${{ inputs.owner_authorization_sha256 }}"
+    assert all(job["env"][key] == "" for key in ("QA_APPROVAL_SHA256", "OUTER_APPROVAL_SHA256"))
     assert not {"OWNER_AUTHORIZATION_SHA256", "QA_APPROVAL_SHA256", "OUTER_APPROVAL_SHA256"} & step.keys()

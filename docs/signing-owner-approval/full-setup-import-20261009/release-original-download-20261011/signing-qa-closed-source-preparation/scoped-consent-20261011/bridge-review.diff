@@ -402,10 +402,117 @@
 -    return issuer(parts["owner-authorization.json"], env["OWNER_AUTHORIZATION_SHA256"],
 -                  parts["qa-approval.json"], parts["outer-approval.json"], env,
 +    return issuer(original, config["owner_authorization_sha256"], parts["qa-approval.json"], parts["outer-approval.json"], env,
-@@ -1280 +1187 @@
+@@ -1280 +1187,100 @@
 -                  transport=transport, clock=clock, now=now, readiness=readiness)
 +                  transport=transport, clock=clock, now=now, binding=binding)
-@@ -1355,2 +1262,6 @@
++
++
++# Existing controlled dispatch is the selector authority boundary. Hashes are
++# separately selected parameters, never values derived from the supplied bodies.
++APPROVED_AT = "2026-10-11T23:53:54Z"
++APPROVAL_REFERENCE = "01a0f1b4-69d1-736e-8a8e-63c9760ee02b@" + APPROVED_AT
++DECISION_ID = digest(APPROVAL_REFERENCE.encode("ascii"))
++QA_DECISION_TITLE = "CostFlow one-decision " + DECISION_ID
++DECISION_PRODUCT = {"commit": "e1753a97b95ced195fe2ccb958d3cdc44ae0fe9d",
++                    "tree": "8ecb5d37db7643e8ae795536a4a84cde1944d805", "release_version": "2.4.7-rc.1",
++                    "python": "3.13.7", "lock_manifest_sha256": "0cdf6ccf7022ca3345ab4d28c58c3aac7596ae4ec41f69bfc7c65c3523475f01"}
++
++
++def selector_step_name(owner_sha, pin_sha):
++    require(hex_value(owner_sha) and hex_value(pin_sha), "DISPATCH_SELECTORS")
++    return "Select prior grant " + owner_sha + " pin " + pin_sha
++
++
++def dispatch_materialize(env, scratch, modules, *, transport=None, clock=time.monotonic,
++                         now=lambda: datetime.now(UTC)):
++    """Authenticate controlled selector provenance before any material write."""
++    http, _, trust, outer = modules
++    require(env.get("GITHUB_EVENT_NAME") == "workflow_dispatch", "DISPATCH_EVENT")
++    selected = {key: env.get(key, "") for key in ("OWNER_AUTHORIZATION_SHA256", "ISSUER_PIN_SHA256", "ISSUER_PIN_JSON", "OWNER_AUTHORIZATION_JSON")}
++    require(all(isinstance(v, str) for v in selected.values()), "DISPATCH_SELECTORS")
++    pin_raw, scope_raw = selected["ISSUER_PIN_JSON"].encode(), selected["OWNER_AUTHORIZATION_JSON"].encode()
++    config = configuration(pin_raw, selected["ISSUER_PIN_SHA256"], digest(Path(__file__).read_bytes()))
++    require(config["owner_authorization_sha256"] == selected["OWNER_AUTHORIZATION_SHA256"]
++            and digest(scope_raw) == selected["OWNER_AUTHORIZATION_SHA256"], "DISPATCH_HASH")
++    scope = authorization(scope_raw, digest(Path(__file__).read_bytes()), now(), trust)
++    require(scope["scope_id"] == DECISION_ID and scope["approved_utc"] == APPROVED_AT
++            and scope["product_source"] == DECISION_PRODUCT, "APPROVED_DECISION")
++    require(scope["issuer_pin"] == config["issuer_pin"] and scope["qa_pin"] == config["qa_pin"]
++            and scope["owner_batch_sha256"] == env.get("OWNER_BATCH_SHA256"), "DISPATCH_SCOPE")
++    role = "issuer" if env.get("RUNNER_OS") == "Linux" else "qa"
++    hosted(env, config[role + "_pin"], env.get("GITHUB_RUN_ID", ""), "Linux" if role == "issuer" else "Windows")
++    event_path = Path(env.get("GITHUB_EVENT_PATH", ""))
++    outer.literal(event_path)
++    require(event_path.is_file() and 0 < event_path.stat().st_size <= METADATA_CAP, "DISPATCH_EVENT_FILE")
++    event_raw = event_path.read_bytes()
++    event = decode(event_raw, METADATA_CAP)
++    require(event.get("repository", {}).get("full_name") == REPOSITORY
++            and event.get("sender", {}).get("login") == OWNER
++            and event.get("sender", {}).get("type") == "User"
++            and event.get("ref") in {env.get("GITHUB_REF"), env.get("GITHUB_REF", "").removeprefix("refs/tags/")}, "DISPATCH_ORIGIN")
++    inputs = event.get("inputs")
++    require(type(inputs) is dict and len(inputs) <= 25
++            and len(json.dumps(inputs, ensure_ascii=False)) <= 65535, "DISPATCH_INPUT_CAP")
++    mapping = {"owner_authorization_sha256": "OWNER_AUTHORIZATION_SHA256", "issuer_pin_sha256": "ISSUER_PIN_SHA256",
++               "issuer_pin_json": "ISSUER_PIN_JSON", "owner_authorization_json": "OWNER_AUTHORIZATION_JSON",
++               "owner_batch_sha256": "OWNER_BATCH_SHA256"}
++    if role == "issuer":
++        mapping.update(qa_run_id="QA_RUN_ID", qa_approval_json="QA_APPROVAL_JSON", outer_approval_json="OUTER_APPROVAL_JSON")
++    require(all(isinstance(inputs.get(k), str) and inputs[k] == env.get(v) for k, v in mapping.items()), "DISPATCH_INPUT_DRIFT")
++    deadline = clock() + WINDOW_SECONDS
++    transport, token = transport or http.HttpTransport(), env.get("GITHUB_TOKEN", "")
++    run, job = authenticate_run(http, transport, config[role + "_pin"], env["GITHUB_RUN_ID"], token, deadline, False)
++    # The resolved step name is read independently from GitHub job metadata. It
++    # binds the owner-selected hashes to this actual source/run, not to JSON's claims.
++    expected_name = selector_step_name(selected["OWNER_AUTHORIZATION_SHA256"], selected["ISSUER_PIN_SHA256"])
++    steps = job.get("steps")
++    require(type(steps) is list and len(steps) <= 100, "DISPATCH_STEP_PROOF")
++    matching = [s for s in steps if type(s) is dict and s.get("name") == expected_name]
++    require(len(matching) == 1 and matching[0].get("status") == "in_progress"
++            and matching[0].get("conclusion") is None, "DISPATCH_STEP_PROOF")
++    require(utc(scope["approved_utc"]) <= utc(job["started_at"]), "DISPATCH_PRIOR_APPROVAL")
++    # Scope-ID title is fixed in the reviewed QA code, not supplied in a body.
++    # This additionally rejects a different grant/slot for the same real decision.
++    qa_run_id = env["QA_RUN_ID"] if role == "issuer" else env["GITHUB_RUN_ID"]
++    qa_run, _ = authenticate_run(http, transport, config["qa_pin"], qa_run_id, token, deadline, False)
++    require(qa_run["display_title"] == QA_DECISION_TITLE, "DISPATCH_DECISION_TITLE")
++    history = collection(http, transport, "actions/runs", "workflow_runs", token, deadline)
++    decision_runs = [r for r in history if type(r) is dict and r.get("display_title") == QA_DECISION_TITLE]
++    require(len(decision_runs) == 1 and decision_runs[0]["id"] == qa_run["id"], "DECISION_ALREADY_CONSUMED")
++    run_identity(decision_runs[0], config["qa_pin"], qa_run_id)
++    parts = {"issuer-pin.json": pin_raw, "owner-authorization.json": scope_raw}
++    if role == "issuer":
++        parts["material/owner-authorization.json"] = scope_raw
++        for key, name in (("QA_APPROVAL_JSON", "qa-approval.json"), ("OUTER_APPROVAL_JSON", "outer-approval.json")):
++            raw = env.get(key, "").encode()
++            require(0 < len(raw) <= BODY_CAP, "DISPATCH_BODY_CAP")
++            parts["material/" + name] = raw
++        validate_pair(scope, parts["material/qa-approval.json"], parts["material/outer-approval.json"], trust, outer)
++    target = scratch / ("costflow-qa-exact-run-owner" if role == "issuer" else "costflow-qa-exact-run-receiver")
++    outer.literal(target)
++    require(not target.exists(), "DISPATCH_REPLAY")
++    proof = {"schema": "costflow.authenticated_dispatch_selection.v1", "approval": False,
++             "decision_id": DECISION_ID, "approved_utc": scope["approved_utc"],
++             "owner_authorization_sha256": selected["OWNER_AUTHORIZATION_SHA256"],
++             "issuer_pin_sha256": selected["ISSUER_PIN_SHA256"], "event_sha256": digest(event_raw),
++             "run_id": str(run["id"]), "workflow_sha": run["head_sha"], "ref": config[role + "_pin"]["ref"],
++             "actor": run["actor"]["login"], "attempt": 1,
++             "allocation": trust.validate_slot(scope, role, run), "selector_step": expected_name}
++    parts["dispatch-selection.json"] = encoded(proof)
++    for relative, raw in parts.items():
++        limit(deadline, clock)
++        exclusive(target / relative, raw, outer)
++    limit(deadline, clock)
++    return proof
+@@ -1329 +1335 @@
+-    parser.add_argument("mode", choices=("intent", "issuer-ready", "issuer-wait", "ready-barrier", "challenge-clock", "receiver"))
++    parser.add_argument("mode", choices=("materialize", "intent", "issuer-ready", "issuer-wait", "ready-barrier", "challenge-clock", "receiver"))
+@@ -1340 +1346,3 @@
+-        if options.mode != "receiver":
++        if options.mode == "materialize":
++            dispatch_materialize(os.environ, scratch, modules)
++        elif options.mode != "receiver":
+@@ -1355,2 +1363,6 @@
 -            payload = "COSTFLOW_QA_TRUST_APPROVAL_SHA256=" + ready["approval_hashes"]["qa"] + "\n"
 -            payload += "OUTER_APPROVAL_SHA256=" + ready["approval_hashes"]["outer"] + "\n"
 +            payload = "COSTFLOW_QA_TRUST_APPROVAL_SHA256=" + ready["_approval_hashes"]["qa"] + "\n"

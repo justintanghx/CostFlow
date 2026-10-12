@@ -1,17 +1,20 @@
 {
   "activation_injection_interface": {
-    "interface_implemented": false,
+    "authority": "Prior scoped owner decision plus authenticated owner selector dispatch into approved frozen source; body/self-supplied hash alone never authorization; installation/source readback and retained official history remain prerequisites",
+    "decision_reference": "01a0f1b4-69d1-736e-8a8e-63c9760ee02b@2026-10-11T23:53:54Z",
+    "freeze_order": "Complete independent reviewed workflow/source and literal noncircular original input pins first, read back installed bytes, then select original grant and pin data; these four inputs never alter frozen workflow bytes",
+    "inputs": [
+      "owner_authorization_json",
+      "owner_authorization_sha256",
+      "issuer_pin_json",
+      "issuer_pin_sha256"
+    ],
+    "interface_implemented": true,
+    "one_use_evidence": "Existing authentic workflow-ID/run-number/attempt admission retained; fixed reviewed QA decision title additionally rejects another visible run for this decision; no durable claim service or deletion-resistant ledger claimed",
     "permissions_expanded": false,
-    "required_boundary": "Authenticated original/hash and pin JSON/hash mapping into existing runtime materializer/environment without changing pinned workflow bytes",
-    "risk": "Filling same pinned workflow literals gives grant->workflow->grant/pin self-reference",
+    "provenance": "Controlled owner workflow_dispatch; platform event sender/ref and exact input bytes; independently read live run/workflow/job resolved selector-step metadata; reviewed actual source/ref/attempt/counter; fixed real prior decision/time/product; bounded complete decision-title history",
     "runtime_grant_generated": false,
-    "status": "missing in current workflow templates",
-    "supported_parts": "Bridge CLI accepts original files plus independently selected caller environment hashes; workflow dispatch carries original body strings",
-    "unwired_selectors": [
-      "OWNER_AUTHORIZATION_SHA256 job/step env",
-      "ISSUER_PIN_JSON preparation env",
-      "ISSUER_PIN_SHA256 preparation/job env"
-    ]
+    "status": "implemented closed source; pending independent interface review"
   },
   "base_preparation": {
     "commit": "470f5ebb02e1fc6ce2b87d5adc2ab47a49a42af6",
@@ -49,14 +52,14 @@
     ".github/workflows/cloud-qa-exact-run-approval-owner.disabled.yml": {
       "base_bytes": 93205,
       "base_sha256": "fcf7a993c10a0780bb0ea7392516080fed041467dc1d44e7ad4242441c1e8b79",
-      "bytes": 96770,
-      "sha256": "c68feb6f438da09744a210259103d21cee9e5e82fae049b18b40145366266525"
+      "bytes": 106541,
+      "sha256": "46891f844dc350c21e7273702daf870a00dab637e14e8ca22843f60f175d494d"
     },
     ".github/workflows/cloud-signing-prepared.yml": {
       "base_bytes": 150066,
       "base_sha256": "8dc5bfd59b1cf3471b800189ca3f9040a7fcee3cb949e4869e801b577d5a8186",
-      "bytes": 152925,
-      "sha256": "cfc611c51a20183f5b2c59c1f9ffa43dd3c800a7f901a9dd076a99ea69bfd19f"
+      "bytes": 163550,
+      "sha256": "f3ebe17359f971381e60c08086fa681b00af593153d239de7ae4137ad22bce0e"
     },
     "docs/derived-package-owner/profile.disabled.json": {
       "base_bytes": 6821,
@@ -67,26 +70,26 @@
     "scripts/qa/exact-run/exact_run_delivery.py": {
       "base_bytes": 60098,
       "base_sha256": "f2975c085042ce751064a80cf5e1ec014b1cc5f006a5302eddc778d83cd3494c",
-      "bytes": 61679,
-      "sha256": "83843bf11bcf66cd89d55947873db6b423e530ef64f80d7745ecbd4c9abff322"
+      "bytes": 69002,
+      "sha256": "2bee9656628953ea16213d7900411e6579b3038d5f1ffeef8a9697995d288df4"
     },
     "scripts/qa/exact-run/input_delivery.py": {
       "base_bytes": 9566,
       "base_sha256": "337371fd3fd57b24832ce5abf75f3e98a79eed629bebe4fc2dc09a2a3b32e0a4",
       "bytes": 9566,
-      "sha256": "2fac19a3cdefeb6dc8cdfe132aa4cbdd7b7a8aefd29ec5fd47665e9ece5b06d5"
+      "sha256": "06937420797c8ac8d80b0e44f4dd6779847780c7d0b86a31d6931efbbee233bb"
     },
     "scripts/qa/exact-run/issuer-pin.disabled.json": {
       "base_bytes": 833,
       "base_sha256": "be4dae308968ec8a29e842699d6e014b466d5b609fbfb9bccef777ebc17a3d02",
       "bytes": 1083,
-      "sha256": "bccba6e9bf85d12aa5cda2bf0fe89349d982288a6780ddfe732acd650c07cd69"
+      "sha256": "7c436ca49a71a372a0f7ed7d1df564483f63ae9eca3f4f5a087027c754ecf479"
     },
     "scripts/qa/exact-run/owner-delivery-authorization.disabled.json": {
       "base_bytes": 1666,
       "base_sha256": "3d49c8e5cc15e323f05399fb08ae881b910cf87bde186583159f122b3346be49",
       "bytes": 2433,
-      "sha256": "6af937d590eeb502549cb7a6f75e5a53b7a9c18980e3c81310faca8e1fa3d754"
+      "sha256": "d2e317376f485a872a9bbd2bb6ad2475d74035bea1147734a88647fb089a1e0b"
     }
   },
   "filled_runtime_approval_created": false,
@@ -122,7 +125,7 @@
   },
   "qualification_claimed": false,
   "reservation_created": false,
-  "review_status": "ongoing; schema and native-origin defects corrected; no overall acceptance or activation",
+  "review_status": "527 schema/native-origin correction accepted by parent; only new dispatch interface delta awaiting independent review; no activation",
   "schema": "costflow.scoped_consent_closed_source.v1",
   "schemas": {
     "QA_scope": 2,

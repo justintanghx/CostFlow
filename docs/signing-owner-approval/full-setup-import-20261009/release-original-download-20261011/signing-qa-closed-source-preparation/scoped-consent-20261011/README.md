@@ -43,29 +43,52 @@ approval or falsely qualified profile was generated.
 
 ## Independent injection boundary and review corrections
 
-The existing bridge CLI supports independently selected original files and
-expected hashes through its caller environment. The closed workflows already
-carry original body strings in controlled dispatch inputs. **The current
-workflow templates do not wire the independent hash/pin selectors into that
-boundary.** `OWNER_AUTHORIZATION_SHA256` is a blank job environment literal;
-preparation-step `ISSUER_PIN_JSON` and `ISSUER_PIN_SHA256` are blank literals.
-The body inputs do not supply independent expected hashes or pin payloads.
-Environment expressions merely reference these blanks; precreated files also
-cannot bypass the exclusive preparation writes.
+The closed workflows now pass four existing-dispatch runtime values into the
+same materializer: original `owner_authorization_json` and independently
+selected `owner_authorization_sha256`, original `issuer_pin_json` and independently
+selected `issuer_pin_sha256`. Reviewed code and installation pins are frozen
+and read back first; grant/pin bytes are selected afterward as runtime data.
+No original/hash is spliced into those frozen workflow bytes, so the earlier
+grant → workflow → grant/pin cycle is removed. Other noncircular engineering
+literals remain closed installation prerequisites; they must be completed
+before final source freeze, not used to rewrite this grant afterward.
 
-Filling those literals into a workflow whose commit/hash is already inside the
-grant creates grant → workflow → grant/pin self-reference. They are not simple
-remaining installation literals. A supported, authenticated mapping of original
-grant/hash and pin JSON/hash into the existing materializer/environment **without
-changing pinned workflow bytes** is still missing from these templates. No such
-cloud route was found in the inspected code. This correction does not invent a
-new service, expand permissions, fill runtime grants, or repeatedly rehash an
-activation cycle. Activation remains blocked on this precise interface as well
-as ongoing independent source review.
+Hash agreement establishes integrity. Authority additionally requires the real
+prior decision/time/product, the owner-controlled authenticated dispatch into
+approved frozen source, platform event sender/repository/ref and exact input
+values, and independently read Actions run/workflow/job provenance. GitHub's
+resolved selector-step name must contain the selected expected hashes and be
+in progress in this exact authenticated job. Another actor, source, selector,
+body or pin rejects before any approval material is written. The input route
+requires no new permission: global permissions remain `{}`, jobs retain only
+`actions:read`, and no comments, service, credential or network mutation is used.
+The selection proof has `approval:false` and does not grant anything.
+
+The fixed QA run title binds the genuine prior one-invocation decision. Complete
+bounded Actions history must contain exactly this QA decision run; another
+visible run for that decision rejects even if it selects a new body/slot.
+Existing exact workflow-ID/counter/attempt and file replay controls remain.
+This reuses read-only history evidence, not a new claim service or a
+history-deletion-resistant ledger. Authentic reviewed installation/source and
+retained official history remain prerequisites. A body plus its caller-supplied
+hash is not sufficient proof of either prior approval or approved source.
+The interface is implemented in closed source and awaits independent review;
+no actual runtime grant, installation or dispatch was made.
+
+| Frozen under actual scoped approval | Issuer's mechanical observations only |
+| --- | --- |
+| Original body bytes, approved time, decision/scope ID, permissions and restrictions; product/controller/QA/issuer source and ref pins, workflow IDs and exact run-number slots; profile/current/QA/outer body hashes, public CA/root/package scope, finite expiry and original limits | Actual original challenge bytes/hash/identity, run ID and attempt, observed workflow/source/ref checked against frozen pins, hosted account SID, authentic artifact IDs/hashes, binding UTC and original-clock admission evidence |
+
+The issuer may compare and bind these observations only within the immutable
+approved scope. It may not replace permission fields, original approval time,
+source/ref selectors, hashes of approved bodies, slots or expiry. Templates stay
+disabled, including `unattended_allowed:false`. The consolidated
+[owner decision fields](owner-decisions.json) are a plan for parent matching,
+not an approval document or a new permission request.
 
 Independent review also identified three duplicate hash names outside the issuer
-preparation step's `env`. They were removed; existing job/step environment values
-were preserved. A focused Actions step-key assertion now checks supported keys,
+preparation step's `env`. They were removed in the accepted527 correction. This interface delta changes
+only the intended runtime selector mappings and their preparation call. A focused Actions step-key assertion now checks supported keys,
 run/uses exclusivity and the intended environment placement. YAML parsing alone
 is not treated as workflow-schema validation.
 
@@ -149,17 +172,27 @@ ZIPs, synthetic clocks and temporary files. Socket and process creation are
 denied. They do not import or execute native adapters or contact an API.
 Static checks compile the changed source and Python preparers, verify all inline
 hashes and exact patch application, and compare unchanged native algorithms.
-The original45 protocol results are preserved. The review corrections add
+The original45 protocol results are preserved. The accepted527 review corrections retain
 13 focused inert cases covering Actions schema keys and the60-second origin lag,
 expiry, cancellation and cleanup deadlines; the45-case suite was not rerun.
 Unchanged validator ASTs and the corrected actual entrypoint calls were checked.
+The new [interface delta](dispatch-interface-review.diff) has
+[16 passing focused checks](dispatch-interface.junit.xml): original byte preservation
+without source edits; owner/event/run/source/selector and decision rejection;
+second decision run, local replay, incomplete history and read-window timeout;
+closed workflow input wiring and the updated environment placement assertion.
+All46 existing bridge protocol functions and accepted controller bytes are
+unchanged. The original45 and accepted13 JUnit files are byte-identical and
+were not rerun. Exact embedded code/hash, incremental patch application, Actions
+step keys and Python preparers were checked; focused Ruff F checks pass.
 Focused Ruff F checks pass. No previous review, transport/V7 suite or unsigned
 Windows run38150392508 was repeated. No full product/native gate was run.
 No `costflow/` code changed, so application documentation generation is unnecessary.
 
 ## Remaining execution prerequisites
 
-1. Independent review of this new controller/bridge contract and exact hashes;
+1. Independent review of the new interface delta and exact hashes (the527
+   schema/native-origin correction was already accepted);
    authenticated actual Signing owner/QA/issuer commit/tree/modes/ref and full
    owner-workflow readback after its checkout patch. All candidate job gates
    remain literally false; issuer first step still exits1.
@@ -169,9 +202,10 @@ No `costflow/` code changed, so application documentation generation is unnecess
    Original profile/current/package/root/public-tool/runtime identities and
    matching qualification receipts remain required; no permission/qualification
    is inferred from fixtures or readiness.
-   The missing byte-independent hash/pin injection interface described above
-   must be resolved before producing an activation grant. No same-workflow
-   literal filling or self-authentication is permitted.
+   The new byte-independent interface requires independent source review.
+   Controlled owner selection and authentic approved installation/source/history
+   provenance are mandatory; same-workflow grant literal filling and body/hash
+   self-authentication remain prohibited.
 3. Genuine same-e175 six-job CI/canonical producer originals under the retained
    full coverage contract; V7 remains closed source, not registered/installed.
 4. Fresh quota, concurrency and exact/conservative storage admission. Parent
