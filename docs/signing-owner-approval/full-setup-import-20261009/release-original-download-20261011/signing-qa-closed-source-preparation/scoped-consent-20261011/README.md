@@ -1,0 +1,140 @@
+# Versioned prior consent and one-run mechanical binding — closed implementation
+
+The owner approved the consolidated proposal at **2026-10-11T23:53:54Z**:
+change the consent mechanism and verify it offline; permit one isolated cloud
+Windows signing/install/upgrade/UI invocation with necessary temporary trust,
+elevation, test-account operations and cleanup, within remaining free resources.
+This is a single invocation grant. The actual execution remains subject to the
+approved source, independent review, original-input qualification and fresh
+resource admission. This task does not dispatch Actions, run native signing,
+transmit credentials or create a reservation.
+
+The implementation freezes original human-approved bodies before QA. The same
+independent issuer/materializer reads those exact files, completes readiness,
+then binds authentic runtime observations to the frozen scope. It copies the
+original body bytes and original `approved_utc`; only the delivery receipt gets
+the distinct mechanical `bound_utc`. QA independently authenticates the issuer,
+packet and original challenge, records admission within its original clock, and
+passes immutable approval plus separate evidence to the existing consumers.
+There is no issue/comment transport or post-challenge human response.
+
+## Versioned contracts and exact scope
+
+| Contract | Current deliberate version and behavior |
+| --- | --- |
+| Owner delivery authorization | `costflow.qa_exact_run_delivery_authorization.v3`: immutable prior approval time, explicit one-run mechanical binding grant, product/controller/QA/issuer pins, original current/profile/body hashes, public-CA/profile/package scope through the separately approved QA/outer bodies, finite expiry, and exact allocation slots. Old v2 bodies reject. |
+| QA trust approval | `costflow.qa_verification_trust_approval.v2`: frozen `qa_scope`, scope ID and original approval time replace unknown future run/SID. Permissions, original profile/root/CA identity, limits and qualification requirements remain explicit. Old v1 bodies reject. |
+| Delivery receipt | v4: original approval hash/time plus distinct binding time, authenticated run/SID/context, allocation evidence, original challenge/readiness descriptors, original job/batch clocks and transport expiry. This is mechanical evidence, never another human decision. |
+| Receiver admission | delivery-ready v2: separately hash-selected receiver evidence containing the retained local challenge clock and actual acceptance time. Its immutable receipt hash preserves issuer provenance. |
+| Receiver installation pin / readiness | configuration v4 adds an independently selected prior-approval hash; pinned workflows add exact workflow ID and run number. Readiness request v2 / response v3 add the original scope hash, retain `approval:false`, and authenticate the extended pins and scope checks. |
+
+The original challenge v1 and four-member artifact packet remain. The existing
+file materializer now receives original pre-run JSON strings through immutable
+dispatch inputs and independently installed hashes. It writes them unchanged,
+prechecks the complete pair before issuer readiness, and rereads the same hashes
+after challenge. It never fills permissions or repairs an approval body.
+
+Runtime grant/QA/outer bodies must be selected independently before execution.
+All supplied grant/profile templates remain disabled. The scope template retains
+the actual owner decision time above, but has false delivery/mechanical flags,
+blank original-input/approval hashes, blank installation commit/ref pins, zero
+allocation slots and no expiry. It cannot pass activation. No filled executable
+approval or falsely qualified profile was generated.
+
+## Cross-run admission
+
+Each frozen QA/issuer pin contains an authentic **workflow ID and one exact
+run-number slot**. GitHub documents `GITHUB_RUN_NUMBER` as unique to each new run
+of a particular workflow and unchanged on rerun; attempt increases on rerun.
+The [official variables contract](https://docs.github.com/en/actions/reference/workflows-and-actions/variables)
+and [run metadata API](https://docs.github.com/en/rest/actions/workflow-runs#get-a-workflow-run)
+are the platform basis for this existing run/history admission pattern.
+
+The bridge authenticates the live run and official workflow object, checks
+workflow ID/path/source/ref/actors, exact counter and attempt1, and reads the
+complete bounded official workflow history. Exactly one record must occupy the
+approved slot and match this actual run and live state. Contradictory,
+incomplete, unavailable or duplicate evidence rejects. Another workflow ID,
+another new run counter, a rerun, or a cancelled run cannot consume the same
+approval even with fresh local directories. Existing exclusive file claims
+remain local duplicate guards, not cross-run authority. No new claim service or
+network mutation is introduced.
+
+The slot numbers require genuine fresh pre-run selection for the installed
+workflow. A competing dispatch may consume a selected slot and cause rejection;
+the code does not select the next number or silently retry/reallocate authority.
+No counter was invented or reserved in this task.
+
+Original 60-second challenge and readiness windows, original official/local
+1170-second work bound, source/ref/run/attempt/SID checks, non-overwriting
+artifacts and cancellation/identity/replay checks remain. Receiver acceptance
+must occur within the original retained local 60-second clock. Later native
+consumers validate that admission evidence within the original batch bounds;
+they do not restart a transport window. Scope expiry must cover the original
+1200-second job including 1190/1195 process/cleanup deadlines. Original native
+store ownership, process-first cleanup and persisted baseline restoration
+algorithms are unchanged.
+
+## Source identities and verification
+
+The controller is now **5ca9248631987231011d80f86465e123a53a7ebd** / tree
+**4785c50d154e28aaddd27de59621f088ae86a74a**. It changes four existing
+controller consumer/template paths. Controller96 remains historical source;
+these changed bytes are never assigned its identity. The external bridge has
+the separate preparation commit/tree containing this packet. Product remains
+**e1753a97b95ced195fe2ccb958d3cdc44ae0fe9d** / tree
+**8ecb5d37db7643e8ae795536a4a84cde1944d805**, **2.4.7-rc.1**; **2.4.6** remains
+the baseline. No different-source CI success is used.
+
+The exact prior disabled owner profile was reconstructed and matched its
+6821-byte SHA847869 before modifying only implementation commit/tree and four
+of its 25 code pins. It retains all false gates, blanks, pending evidence,
+producer e53066 and public-tool selections. QA/issuer workflow copies and
+supplier pins bind the new controller and new bridge bytes. The published owner
+workflow needs the provided one-line checkout patch; its complete new raw
+workflow hash remains an installation readback requirement because a complete
+authenticated original is unavailable here. No source/tree/hash is fabricated.
+
+[Source binding](source-binding.json), [actual controller diff](controller-review.diff),
+[bridge diff](bridge-review.diff), [incremental candidate patch](scoped-consent.closed.patch),
+and [changed profile pins](changed-controller-pins.json) make the source reviewable.
+[Focused results](focused-results.json) and [JUnit](focused-results.junit.xml)
+record **45 passing inert tests**: prior consent and exact noncanonical body
+roundtrip; separate binding time; fresh-workspace second-run and conflicting
+counter rejection; legacy schema, scope/source/actor/slot/type/hash rejection;
+exact SID/host/ref; stale readiness, cancellation, 60-second/1170-second expiry;
+and hash-selected controller file consumers through cleanup scope.
+
+Tests use actual extracted pure controller definitions, fake GitHub metadata and
+ZIPs, synthetic clocks and temporary files. Socket and process creation are
+denied. They do not import or execute native adapters or contact an API.
+Static checks compile the changed source and Python preparers, verify all inline
+hashes and exact patch application, and compare unchanged native algorithms.
+Focused Ruff F checks pass. No previous review, transport/V7 suite or unsigned
+Windows run38150392508 was repeated. No full product/native gate was run.
+No `costflow/` code changed, so application documentation generation is unnecessary.
+
+## Remaining execution prerequisites
+
+1. Independent review of this new controller/bridge contract and exact hashes;
+   authenticated actual Signing owner/QA/issuer commit/tree/modes/ref and full
+   owner-workflow readback after its checkout patch. All candidate job gates
+   remain literally false; issuer first step still exits1.
+2. Independently selected immutable scoped grant and QA/outer bodies, with the
+   real original decision time, finite expiry covering cleanup, genuine
+   workflow IDs and exact one-run counters, and independently installed hashes.
+   Original profile/current/package/root/public-tool/runtime identities and
+   matching qualification receipts remain required; no permission/qualification
+   is inferred from fixtures or readiness.
+3. Genuine same-e175 six-job CI/canonical producer originals under the retained
+   full coverage contract; V7 remains closed source, not registered/installed.
+4. Fresh quota, concurrency and exact/conservative storage admission. Parent
+   review identified a historical full hosted-CI requirement exceeding the
+   observed 88.3 included units; no full Actions dispatch is permitted under the
+   zero-new-budget constraint. This is a historical measured baseline, not a
+   current bill. No coverage/timeout was reduced. Any separately examined local
+   fallback needs honest separate qualification and cannot fake GitHub identity.
+
+The owner’s decision covers the bounded operations above. No further permission
+question was asked in this implementation turn. The packet stays closed pending
+the stated review, evidence and resource prerequisites.

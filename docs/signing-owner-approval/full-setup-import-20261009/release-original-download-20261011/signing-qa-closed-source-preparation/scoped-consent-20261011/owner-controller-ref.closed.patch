@@ -1,0 +1,7 @@
+--- a/.github/workflows/cloud-derived-package-owner.disabled.yml
++++ b/.github/workflows/cloud-derived-package-owner.disabled.yml
+@@ -127,3 +127,3 @@
+           repository: justintanghx/CostFlow
+-          ref: 96c23eed0ecbaa5be48df5050149ab666ddecbfa
++          ref: 5ca9248631987231011d80f86465e123a53a7ebd
+           path: owner-code

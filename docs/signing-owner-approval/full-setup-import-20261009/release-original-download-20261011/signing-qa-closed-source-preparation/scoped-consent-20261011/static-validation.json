@@ -1,0 +1,43 @@
+{
+  "all_disabled_source_and_workflow_gates": "false; issuer exit1 retained",
+  "compile_changed_controller_bridge_supplier_test_and_Python_materializers": "passed",
+  "controller_four_path_diff": "actual Git470->5ca objects; source/root SHA verified",
+  "exact_seven_candidate_path_patch_application": "passed with --unidiff-zero; byte-identical",
+  "execution_prerequisites": "Independent source review; actual Signing installation/modes/ref/full owner hash; independently selected prior grant/slot/body hashes; authentic original outputs and qualifications; fresh resources. Parent measured hosted-CI budget gap remains; no dispatch.",
+  "inline_bridge_supplier_code_hashes": "passed",
+  "original_challenge_source_and_outer_native_source": "unchanged bytes",
+  "profile25_controller_code_pins": "25/25 match5ca; four changed from96",
+  "profile_source_identity": "new5ca; not96",
+  "runtime_check_only": {
+    "PyYAML": "6.0.3",
+    "Python": "3.13.7",
+    "lock_sha256": "0cdf6ccf7022ca3345ab4d28c58c3aac7596ae4ec41f69bfc7c65c3523475f01",
+    "pytest": "9.1.1",
+    "setup_or_doctor_reexecuted": false
+  },
+  "schema": "costflow.scoped_consent_static_validation.v1",
+  "status": "passed",
+  "unchanged_native_AST": [
+    "account_sid",
+    "public_der",
+    "CurrentUserPublicRoot"
+  ],
+  "workflow": [
+    {
+      "if": false,
+      "path": ".github/workflows/cloud-qa-exact-run-approval-owner.disabled.yml",
+      "permissions": {
+        "actions": "read"
+      },
+      "timeout_minutes": 3
+    },
+    {
+      "if": false,
+      "path": ".github/workflows/cloud-signing-prepared.yml",
+      "permissions": {
+        "actions": "read"
+      },
+      "timeout_minutes": 20
+    }
+  ]
+}

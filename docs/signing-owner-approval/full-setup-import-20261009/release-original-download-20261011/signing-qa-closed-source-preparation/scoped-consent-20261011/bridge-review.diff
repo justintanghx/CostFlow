@@ -1,0 +1,416 @@
+--- a/scripts/qa/exact-run/exact_run_delivery.py
++++ b/scripts/qa/exact-run/exact_run_delivery.py
+@@ -23,2 +23,2 @@
+-    "commit": "96c23eed0ecbaa5be48df5050149ab666ddecbfa",
+-    "tree": "d4ff8edfcc4db0d9368ad2b0ceb7c1bc93955755",
++    "commit": "5ca9248631987231011d80f86465e123a53a7ebd",
++    "tree": "4785c50d154e28aaddd27de59621f088ae86a74a",
+@@ -53 +53 @@
+-PIN_KEYS = {"repository", "commit", "ref", "workflow_path", "workflow_sha256", "job_name"}
++PIN_KEYS = {"repository", "commit", "ref", "workflow_path", "workflow_sha256", "job_name", "workflow_id", "run_number"}
+@@ -125 +125,2 @@
+-        and re.fullmatch(r"[A-Za-z0-9_. -]{1,100}", value["job_name"]),
++        and re.fullmatch(r"[A-Za-z0-9_. -]{1,100}", value["job_name"])
++        and all(type(value[k]) is int and 0 < value[k] <= 2**63 - 1 for k in ("workflow_id", "run_number")),
+@@ -135,2 +136,2 @@
+-        == {"schema", "controller_source", "delivery_code_sha256", "issuer_pin", "qa_pin", "qa_job_name"}
+-        and value["schema"] == "costflow.qa_exact_run_receiver_pin.v3"
++        == {"schema", "controller_source", "delivery_code_sha256", "issuer_pin", "qa_pin", "qa_job_name", "owner_authorization_sha256"}
++        and value["schema"] == "costflow.qa_exact_run_receiver_pin.v4"
+@@ -138,0 +140 @@
++        and hex_value(value["owner_authorization_sha256"])
+@@ -150 +152 @@
+-def authorization(raw, code_sha, now):
++def authorization(raw, code_sha, now, trust):
+@@ -152,89 +154 @@
+-    require(
+-        set(value)
+-        == {
+-            "schema",
+-            "delivery_approved",
+-            "qualification_bridge_only",
+-            "unattended_allowed",
+-            "signing_allowed",
+-            "production_allowed",
+-            "controller_source",
+-            "delivery_code_sha256",
+-            "issuer_pin",
+-            "qa_pin",
+-            "qa_context",
+-            "qa_job_started_utc",
+-            "challenge",
+-            "readiness",
+-            "approval_hashes",
+-            "approved_utc",
+-            "expires_utc",
+-        }
+-        and value["schema"] == "costflow.qa_exact_run_delivery_authorization.v2",
+-        "AUTHORIZATION_SCHEMA",
+-    )
+-    require(
+-        value["delivery_approved"] is True
+-        and value["qualification_bridge_only"] is True
+-        and all(
+-            value[k] is False
+-            for k in ("unattended_allowed", "signing_allowed", "production_allowed")
+-        ),
+-        "AUTHORIZATION_SCOPE",
+-    )
+-    require(
+-        value["controller_source"] == CONTROLLER
+-        and value["delivery_code_sha256"] == code_sha
+-        and hex_value(code_sha),
+-        "SOURCE",
+-    )
+-    pin(value["issuer_pin"], ISSUER_WORKFLOW)
+-    pin(value["qa_pin"], QA_WORKFLOW)
+-    context = value["qa_context"]
+-    require(
+-        type(context) is dict
+-        and set(context) == CONTEXT_KEYS
+-        and context["repository"] == REPOSITORY
+-        and context["event"] == "workflow_dispatch"
+-        and context["actor"] == context["triggering_actor"] == OWNER
+-        and type(context["attempt"]) is int
+-        and context["attempt"] == 1
+-        and numeric(context["run_id"])
+-        and context["workflow_sha"] == value["qa_pin"]["commit"]
+-        and context["ref"] == value["qa_pin"]["ref"]
+-        and isinstance(context["account_sid"], str)
+-        and re.fullmatch(r"S-1-(?:[0-9]+-){1,14}[0-9]+", context["account_sid"])
+-        and len(context["account_sid"]) <= 184,
+-        "QA_CONTEXT",
+-    )
+-    challenge = value["challenge"]
+-    require(
+-        type(challenge) is dict
+-        and set(challenge)
+-        == {"artifact_id", "archive_bytes", "archive_sha256", "json_sha256", "created_utc"}
+-        and type(challenge["artifact_id"]) is int
+-        and challenge["artifact_id"] > 0
+-        and type(challenge["archive_bytes"]) is int
+-        and 0 < challenge["archive_bytes"] <= 16384
+-        and hex_value(challenge["archive_sha256"])
+-        and hex_value(challenge["json_sha256"]),
+-        "CHALLENGE_DESCRIPTOR",
+-    )
+-    descriptor(value["readiness"], "READINESS_DESCRIPTOR", issuer=True)
+-    hashes = value["approval_hashes"]
+-    require(
+-        type(hashes) is dict
+-        and set(hashes) == {"qa", "outer"}
+-        and all(hex_value(v) for v in hashes.values()),
+-        "APPROVAL_HASHES",
+-    )
+-    start, created = utc(value["qa_job_started_utc"]), utc(challenge["created_utc"])
+-    approved, expiry = utc(value["approved_utc"]), utc(value["expires_utc"])
+-    require(
+-        start <= created <= approved <= now < expiry
+-        and expiry
+-        <= min(
+-            created + timedelta(seconds=WINDOW_SECONDS), start + timedelta(seconds=WORK_SECONDS)
+-        ),
+-        "DEADLINE",
+-    )
++    trust.validate_scoped_grant(value, CONTROLLER, code_sha, now)
+@@ -241,0 +156,15 @@
++
++
++def preapproved_scope(config, env, scratch, modules, now):
++    role = "owner" if env.get("RUNNER_OS") == "Linux" else "receiver"
++    path = scratch / ("costflow-qa-exact-run-" + role) / "owner-authorization.json"
++    modules[3].literal(path)
++    require(path.is_file() and 0 < path.stat().st_size <= BODY_CAP, "PRIOR_SCOPE_FILE")
++    with path.open("rb") as stream:
++        raw = stream.read(BODY_CAP + 1)
++    require(digest(raw) == config["owner_authorization_sha256"]
++            == env.get("OWNER_AUTHORIZATION_SHA256"), "PRIOR_SCOPE_HASH")
++    grant = authorization(raw, digest(Path(__file__).read_bytes()), now, modules[2])
++    require(grant["qa_pin"] == config["qa_pin"] and grant["issuer_pin"] == config["issuer_pin"], "PRIOR_SCOPE_PINS")
++    require(grant["owner_batch_sha256"] == env.get("OWNER_BATCH_SHA256"), "PRIOR_SCOPE_BATCH")
++    return raw, grant
+@@ -262,0 +192 @@
++                "GITHUB_RUN_NUMBER": str(selected_pin["run_number"]),
+@@ -354,0 +285,2 @@
++        and type(run.get("workflow_id")) is int and run["workflow_id"] == selected_pin["workflow_id"]
++        and type(run.get("run_number")) is int and run["run_number"] == selected_pin["run_number"]
+@@ -372,0 +305,15 @@
++    workflow = metadata(http, transport, "actions/workflows/" + str(selected_pin["workflow_id"]), token, deadline)
++    require(workflow.get("id") == selected_pin["workflow_id"]
++            and workflow.get("path") == selected_pin["workflow_path"] and workflow.get("state") == "active", "WORKFLOW_ID")
++    # GitHub supplies unique per-workflow run_number, stable on rerun. Complete
++    # official history detects contradictory/duplicate evidence; local claims are
++    # merely duplicate guards for this job, never cross-run authorization.
++    history = collection(http, transport, "actions/workflows/" + str(selected_pin["workflow_id"]) + "/runs",
++                         "workflow_runs", token, deadline)
++    require(all(type(row) is dict and type(row.get("id")) is int and row["id"] > 0 for row in history)
++            and len({row["id"] for row in history}) == len(history), "SLOT_HISTORY")
++    matching = [row for row in history if row.get("workflow_id") == selected_pin["workflow_id"]
++                and row.get("run_number") == selected_pin["run_number"]]
++    require(len(matching) == 1 and matching[0]["id"] == run["id"], "SLOT_ALREADY_CONSUMED")
++    run_identity(matching[0], selected_pin, run_id)
++    require(all(matching[0].get(k) == run.get(k) for k in ("status", "conclusion")), "SLOT_STATE")
+@@ -533,23 +480 @@
+-    require(
+-        all(
+-            current[k] is True
+-            for k in (
+-                "enabled",
+-                "temporary_current_user_root_approved",
+-                "windows_rehearsal_qualified",
+-            )
+-        )
+-        and current["pending"] == []
+-        and current["qa_context"] == auth["qa_context"]
+-        and all(
+-            current[k] is False
+-            for k in (
+-                "signing_allowed",
+-                "installer_execution_allowed",
+-                "machine_trust_allowed",
+-                "trusted_publisher_allowed",
+-            )
+-        )
+-        and current["limits"] == trust.LIMITS,
+-        "QA_SCOPE",
+-    )
++    trust.validate_qa_scope(current, auth)
+@@ -576 +501 @@
+-        and current["source"] == machine["source"],
++        and current["source"] == machine["source"] == auth["product_source"],
+@@ -600 +525 @@
+-    readiness=None,
++    binding=None,
+@@ -605,3 +530,3 @@
+-    auth = authorization(auth_raw, code_sha, now())
+-    require(auth["readiness"] == readiness, "READINESS_BINDING")
+-    deadline = deadline_for(auth, now(), clock)
++    auth = authorization(auth_raw, code_sha, now(), trust)
++    require(type(binding) is dict, "BINDING")
++    deadline = deadline_for(binding, now(), clock)
+@@ -613,3 +538,3 @@
+-        http, transport, auth["qa_pin"], auth["qa_context"]["run_id"], token, deadline, False
+-    )
+-    require(job["started_at"] == auth["qa_job_started_utc"], "JOB_START")
++        http, transport, auth["qa_pin"], binding["qa_context"]["run_id"], token, deadline, False
++    )
++    require(job["started_at"] == binding["qa_job_started_utc"], "JOB_START")
+@@ -620 +545 @@
+-        "costflow-completed-qa-challenge-" + auth["qa_context"]["run_id"] + "-attempt1",
++        "costflow-completed-qa-challenge-" + binding["qa_context"]["run_id"] + "-attempt1",
+@@ -624 +549 @@
+-        auth["challenge"],
++        binding["challenge"],
+@@ -627 +552 @@
+-    validate_challenge(qa, auth, challenge_raw)
++    validate_challenge(qa, {**binding, "controller_source": CONTROLLER}, challenge_raw)
+@@ -633 +558 @@
+-        http, transport, auth["issuer_pin"], auth["qa_context"]["run_id"], token, deadline
++        http, transport, auth["issuer_pin"], binding["qa_context"]["run_id"], token, deadline
+@@ -638 +563 @@
+-        and str(own_run["id"]) == readiness["issuer_run_id"],
++        and str(own_run["id"]) == binding["readiness"]["issuer_run_id"],
+@@ -641,11 +566,8 @@
+-    receipt = {
+-        "schema": "costflow.qa_exact_run_delivery_receipt.v3",
+-        "owner_authorization_sha256": expected_sha,
+-        "issuer_run_id": str(own_run["id"]),
+-        "issuer_attempt": 1,
+-        "qa_context": auth["qa_context"],
+-        "challenge": auth["challenge"],
+-        "readiness": readiness,
+-        "approval_hashes": auth["approval_hashes"],
+-        "expires_utc": auth["expires_utc"],
+-    }
++    receipt = {"schema": "costflow.qa_exact_run_delivery_receipt.v4", "owner_authorization_sha256": expected_sha,
++               "issuer_run_id": str(own_run["id"]), "issuer_attempt": 1,
++               "qa_context": binding["qa_context"], "challenge": binding["challenge"], "readiness": binding["readiness"],
++               "approval_hashes": auth["approval_hashes"], "approved_utc": auth["approved_utc"],
++               "bound_utc": binding["bound_utc"], "expires_utc": binding["expires_utc"],
++               "qa_job_started_utc": binding["qa_job_started_utc"], "batch_started_utc": binding["batch_started_utc"],
++               "allocation": {"qa": trust.validate_slot(auth, "qa", live_qa),
++                              "issuer": trust.validate_slot(auth, "issuer", own_run)}}
+@@ -699,0 +622 @@
++    original_scope, scope = preapproved_scope(config, env, scratch, modules, now())
+@@ -744,0 +668 @@
++        "workflow_id": config["qa_pin"]["workflow_id"], "run_number": config["qa_pin"]["run_number"],
+@@ -843,15 +767,7 @@
+-    auth = authorization(auth_raw, code_sha, now())
+-    require(auth["issuer_pin"] == selected_pin, "ISSUER_PIN_SUBSTITUTION")
+-    require(auth["readiness"] == readiness, "READINESS_BINDING")
+-    require(
+-        auth["qa_pin"] == {**provisional_qa, "workflow_sha256": auth["qa_pin"]["workflow_sha256"]}
+-        and auth["qa_context"] == actual_context,
+-        "QA_PIN_SUBSTITUTION",
+-    )
+-    deadline = min(deadline, deadline_for(auth, now(), clock))
+-    hosted(env, auth["qa_pin"], qa_run, "Windows")
+-    require(
+-        auth["qa_context"]["run_id"] == qa_run
+-        and auth["qa_context"]["account_sid"] == trust.account_sid(),
+-        "QA_ACCOUNT",
+-    )
++    require(auth_raw == original_scope and digest(auth_raw) == config["owner_authorization_sha256"], "PRIOR_SCOPE_DRIFT")
++    auth = authorization(auth_raw, code_sha, now(), trust)
++    receipt = decode(parts["delivery-receipt.json"], RECEIPT_CAP)
++    require(receipt.get("readiness") == readiness and receipt.get("qa_context") == actual_context, "READINESS_BINDING")
++    require(receipt.get("qa_job_started_utc") == early_job["started_at"]
++            and receipt.get("batch_started_utc") == env.get("BATCH_STARTED_UTC"), "JOB_START")
++    deadline = min(deadline, deadline_for(receipt, now(), clock))
+@@ -859,14 +775,7 @@
+-    require(job["started_at"] == auth["qa_job_started_utc"], "JOB_START")
+-    require(utc(artifact["created_at"]) <= now() < utc(artifact["expires_at"]), "ARTIFACT_TIME")
+-    _, challenge_raw = authenticate_artifact(
+-        http,
+-        transport,
+-        live_qa,
+-        "costflow-completed-qa-challenge-" + qa_run + "-attempt1",
+-        token,
+-        deadline,
+-        16384,
+-        auth["challenge"],
+-        now=now,
+-    )
+-    validate_challenge(qa, auth, challenge_raw)
++    require(job["started_at"] == receipt["qa_job_started_utc"], "JOB_START")
++    require(receipt.get("allocation") == {"qa": trust.validate_slot(auth, "qa", live_qa),
++                                        "issuer": trust.validate_slot(auth, "issuer", run)}, "ALLOCATION_DRIFT")
++    _, challenge_raw = authenticate_artifact(http, transport, live_qa,
++        "costflow-completed-qa-challenge-" + qa_run + "-attempt1", token, deadline, 16384,
++        receipt["challenge"], now=now)
++    validate_challenge(qa, receipt, challenge_raw)
+@@ -874,20 +783 @@
+-    require(
+-        run["display_title"] == issuer_title(qa_run, accepted_ready["owner_batch_sha256"]),
+-        "ISSUER_TITLE",
+-    )
+-    receipt = decode(parts["delivery-receipt.json"], RECEIPT_CAP)
+-    require(
+-        receipt
+-        == {
+-            "schema": "costflow.qa_exact_run_delivery_receipt.v3",
+-            "owner_authorization_sha256": digest(auth_raw),
+-            "issuer_run_id": str(run["id"]),
+-            "issuer_attempt": 1,
+-            "qa_context": auth["qa_context"],
+-            "challenge": auth["challenge"],
+-            "readiness": readiness,
+-            "approval_hashes": auth["approval_hashes"],
+-            "expires_utc": auth["expires_utc"],
+-        },
+-        "RECEIPT",
+-    )
++    require(run["display_title"] == issuer_title(qa_run, accepted_ready["owner_batch_sha256"]), "ISSUER_TITLE")
+@@ -894,0 +785,6 @@
++    ready = {"schema": "costflow.qa_exact_run_delivery_ready.v2",
++             "owner_authorization_sha256": digest(auth_raw), "delivery_receipt_sha256": digest(parts["delivery-receipt.json"]),
++             "qa_context": actual_context, "approved_utc": auth["approved_utc"], "bound_utc": receipt["bound_utc"],
++             "accepted_utc": now().isoformat().replace("+00:00", "Z"),
++             "challenge_started_utc": env["COSTFLOW_QA_CHALLENGE_STARTED_UTC"], "batch_started_utc": env["BATCH_STARTED_UTC"]}
++    trust.validate_runtime_binding(auth, receipt, ready, env, now(), digest(auth_raw))
+@@ -899,0 +796,2 @@
++        "owner-authorization.json": scratch / "costflow-exact-run-delivery/owner-authorization.json",
++        "delivery-receipt.json": scratch / "costflow-exact-run-delivery/delivery-receipt.json",
+@@ -909,9 +806,0 @@
+-    ready = {
+-        "schema": "costflow.qa_exact_run_delivery_ready.v1",
+-        "qa_run_id": qa_run,
+-        "attempt": 1,
+-        "owner_authorization_sha256": digest(auth_raw),
+-        "issuer_run_id": str(run["id"]),
+-        "approval_hashes": auth["approval_hashes"],
+-        "expires_utc": auth["expires_utc"],
+-    }
+@@ -921,0 +811 @@
++    ready["_approval_hashes"] = auth["approval_hashes"]
+@@ -929 +819 @@
+-              "issuer_run_id", "issuer_attempt", "created_utc", "expires_utc"}
++              "issuer_run_id", "issuer_attempt", "created_utc", "expires_utc", "owner_authorization_sha256"}
+@@ -931 +821 @@
+-                "qa_job_started_utc", "batch_started_utc", "owner_batch_sha256", "input_hashes"}
++                "qa_job_started_utc", "batch_started_utc", "owner_batch_sha256", "input_hashes", "owner_authorization_sha256"}
+@@ -1000 +890 @@
+-            and value["schema"] == "costflow.qa_issuer_ready_request.v1"
++            and value["schema"] == "costflow.qa_issuer_ready_request.v2"
+@@ -1002,0 +893 @@
++            and value["owner_authorization_sha256"] == config["owner_authorization_sha256"]
+@@ -1013 +904 @@
+-            and value["schema"] == "costflow.qa_issuer_ready.v2"
++            and value["schema"] == "costflow.qa_issuer_ready.v3"
+@@ -1015,0 +907 @@
++            and value["owner_authorization_sha256"] == config["owner_authorization_sha256"]
+@@ -1046,0 +939 @@
++    _, scope = preapproved_scope(config, env, scratch, modules, now())
+@@ -1058 +951 @@
+-    value = {"schema": "costflow.qa_issuer_ready_request.v1", "approval": False,
++    value = {"schema": "costflow.qa_issuer_ready_request.v2", "approval": False,
+@@ -1062 +955,4 @@
+-             "input_hashes": {"current": env.get("CURRENT_INPUT_SHA256"), "profile": env.get("DERIVED_PROFILE_SHA256")}}
++             "input_hashes": {"current": env.get("CURRENT_INPUT_SHA256"), "profile": env.get("DERIVED_PROFILE_SHA256")},
++             "owner_authorization_sha256": config["owner_authorization_sha256"]}
++    require(value["input_hashes"] == scope["input_hashes"]
++            and utc(scope["approved_utc"]) <= utc(job["started_at"]), "PRIOR_SCOPE_BINDING")
+@@ -1072 +968,5 @@
+-    http, _, _, outer = modules
++    http, _, trust, outer = modules
++    original, scope = preapproved_scope(config, env, scratch, modules, now())
++    parts = file_material(env, scratch, outer, clock() + WORK_SECONDS, clock, scope["approval_hashes"])
++    require(parts["owner-authorization.json"] == original, "PRIOR_SCOPE_DRIFT")
++    validate_pair(scope, parts["qa-approval.json"], parts["outer-approval.json"], trust, outer)
+@@ -1105 +1005 @@
+-    value = {"schema": "costflow.qa_issuer_ready.v2", "approval": False, "controller_source": CONTROLLER,
++    value = {"schema": "costflow.qa_issuer_ready.v3", "approval": False, "controller_source": CONTROLLER,
+@@ -1111 +1011 @@
+-             "issuer_attempt": 1,
++             "issuer_attempt": 1, "owner_authorization_sha256": config["owner_authorization_sha256"],
+@@ -1122,0 +1023 @@
++    preapproved_scope(config, env, scratch, modules, now())
+@@ -1171,0 +1073 @@
++    preapproved_scope(config, env, scratch, modules, now())
+@@ -1207 +1109 @@
+-def file_material(env, scratch, outer, deadline, clock):
++def file_material(env, scratch, outer, deadline, clock, approval_hashes):
+@@ -1211 +1113 @@
+-    Exact-run v2 consent still cannot be approved before the original challenge.
++    Only v3 pre-run scope is accepted. No original body or approval time is changed.
+@@ -1217 +1119 @@
+-        expected = env.get(key, "")
++        expected = env.get(key, "") if name == "owner-authorization.json" else approval_hashes["qa" if name == "qa-approval.json" else "outer"]
+@@ -1233 +1135,2 @@
+-    http, qa, _, outer = modules
++    http, qa, trust, outer = modules
++    original, scope = preapproved_scope(config, env, scratch, modules, now())
+@@ -1270,6 +1173,11 @@
+-    parts = file_material(env, scratch, outer, deadline, clock)
+-    auth = authorization(parts["owner-authorization.json"], digest(Path(__file__).read_bytes()), now())
+-    require(auth["readiness"] == readiness, "READINESS_BINDING")
+-    require(auth["challenge"] == challenge and auth["qa_context"] == ready["qa_context"]
+-            and auth["issuer_pin"] == ready["issuer_pin"] and auth["qa_pin"] == ready["qa_pin"]
+-            and auth["qa_job_started_utc"] == ready["qa_job_started_utc"], "MATERIAL_BINDING")
++    parts = file_material(env, scratch, outer, deadline, clock, scope["approval_hashes"])
++    require(parts["owner-authorization.json"] == original, "PRIOR_SCOPE_DRIFT")
++    require(utc(scope["approved_utc"]) <= utc(ready["qa_job_started_utc"]), "PRIOR_SCOPE_BINDING")
++    bound = now()
++    expiry = min(utc(scope["expires_utc"]), utc(challenge["created_utc"]) + timedelta(seconds=WINDOW_SECONDS),
++                 utc(ready["qa_job_started_utc"]) + timedelta(seconds=WORK_SECONDS),
++                 utc(ready["batch_started_utc"]) + timedelta(seconds=WORK_SECONDS))
++    require(utc(challenge["created_utc"]) <= bound < expiry, "DEADLINE")
++    binding = {"qa_context": ready["qa_context"], "challenge": challenge, "readiness": readiness,
++               "qa_job_started_utc": ready["qa_job_started_utc"], "batch_started_utc": ready["batch_started_utc"],
++               "bound_utc": bound.isoformat().replace("+00:00", "Z"), "expires_utc": expiry.isoformat().replace("+00:00", "Z")}
+@@ -1277,2 +1185 @@
+-    return issuer(parts["owner-authorization.json"], env["OWNER_AUTHORIZATION_SHA256"],
+-                  parts["qa-approval.json"], parts["outer-approval.json"], env,
++    return issuer(original, config["owner_authorization_sha256"], parts["qa-approval.json"], parts["outer-approval.json"], env,
+@@ -1280 +1187 @@
+-                  transport=transport, clock=clock, now=now, readiness=readiness)
++                  transport=transport, clock=clock, now=now, binding=binding)
+@@ -1355,2 +1262,6 @@
+-            payload = "COSTFLOW_QA_TRUST_APPROVAL_SHA256=" + ready["approval_hashes"]["qa"] + "\n"
+-            payload += "OUTER_APPROVAL_SHA256=" + ready["approval_hashes"]["outer"] + "\n"
++            payload = "COSTFLOW_QA_TRUST_APPROVAL_SHA256=" + ready["_approval_hashes"]["qa"] + "\n"
++            payload += "OUTER_APPROVAL_SHA256=" + ready["_approval_hashes"]["outer"] + "\n"
++            payload += "OWNER_AUTHORIZATION_SHA256=" + ready["owner_authorization_sha256"] + "\n"
++            payload += "COSTFLOW_QA_BINDING_SHA256=" + ready["delivery_receipt_sha256"] + "\n"
++            persisted = {k: v for k, v in ready.items() if not k.startswith("_")}
++            payload += "COSTFLOW_QA_ADMISSION_SHA256=" + digest(encoded(persisted)) + "\n"

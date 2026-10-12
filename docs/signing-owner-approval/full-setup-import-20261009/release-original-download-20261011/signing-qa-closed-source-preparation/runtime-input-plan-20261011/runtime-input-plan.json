@@ -13,8 +13,8 @@
     "lock_manifest_sha256": "0cdf6ccf7022ca3345ab4d28c58c3aac7596ae4ec41f69bfc7c65c3523475f01"
   },
   "fixed_controller_source": {
-    "commit": "96c23eed0ecbaa5be48df5050149ab666ddecbfa",
-    "tree": "d4ff8edfcc4db0d9368ad2b0ceb7c1bc93955755"
+    "commit": "5ca9248631987231011d80f86465e123a53a7ebd",
+    "tree": "4785c50d154e28aaddd27de59621f088ae86a74a"
   },
   "baseline": {
     "version": "2.4.6",
@@ -26,53 +26,38 @@
   },
   "source_recommendation_basis": "product-lineage.json; current2.4.7-rc.1 app bytes at e175 match96, while96 provides later construction ISS fixes separately. Not an old green source substitution.",
   "closed_source_content_pins": {
-    "docs/derived-package-owner/profile.disabled.json": {
-      "original_bytes": 6821,
-      "original_sha256": "7e142c419e6539b5526dbfb4edcb50dbed26655678e8deac3ec42c1b383c7d23",
-      "candidate_bytes": 6821,
-      "candidate_sha256": "847869ee51cddd966bfcfef110a2332326373017c09752ca8a2c6a9f9d4c9662"
-    },
-    "scripts/qa/exact-run/exact_run_delivery.py": {
-      "original_bytes": 34912,
-      "original_sha256": "df9b790588ea32c33bf2695471e143d1cbc3a7143ff1df0618eb43f4068c6c8a",
-      "candidate_bytes": 34912,
-      "candidate_sha256": "bd6a86c142126630ad1f2d16ce964da4b7774012bfe317adb07334b8f2b88d46"
-    },
-    ".github/workflows/cloud-derived-package-owner.disabled.yml": {
-      "original_bytes": 19670,
-      "original_sha256": "c040a71097f6b734f2a19510c09070e4ea7ad03cd1bbcb3a080981d0498cf6de",
-      "candidate_bytes": 19670,
-      "candidate_sha256": "c1bc99bf9dedf23deca647899ccb33b8b259ff2e4e75c233360b3bac5fd6dd63"
+    ".github/workflows/cloud-qa-exact-run-approval-owner.disabled.yml": {
+      "candidate_bytes": 96868,
+      "candidate_sha256": "c0e65bd2bca38f87615031a000e84408817e078b1370938e1fcb60ec1a14100a"
     },
     ".github/workflows/cloud-signing-prepared.yml": {
-      "original_bytes": 114554,
-      "original_sha256": "a82da2ba6d8fc2fce1326d8eee25e103015b00c74adbf0585d159465315670a2",
-      "candidate_bytes": 114554,
-      "candidate_sha256": "2815ff623d9c1839e8514fcf168b38b5f5ff46a23a99e699162025507b01dc7c"
+      "candidate_bytes": 152925,
+      "candidate_sha256": "a67c55c90460bca54cdfbe4ad877459a59f60e494bdad5bdd1ed8321cbfeb39d"
     },
-    "scripts/qa/exact-run/issuer-pin.disabled.json": {
-      "original_bytes": 595,
-      "original_sha256": "0d0492980c701d453b1c225504ce08c6cbe47ba5f5a4760a5aaa76d97afba6f6",
-      "candidate_bytes": 595,
-      "candidate_sha256": "e065dc6a2d8fad8b9b85dd185b3a0a71005d678ceb0e356aaf016d6f67dffb1c"
+    "docs/derived-package-owner/profile.disabled.json": {
+      "candidate_bytes": 6821,
+      "candidate_sha256": "ecdcd0a98e69e920abc439743a329bd0a23cf2af4ed2c4c03159f094f6e0dcba"
     },
-    "scripts/qa/exact-run/owner-delivery-authorization.disabled.json": {
-      "original_bytes": 1477,
-      "original_sha256": "9cd2a288718cd3aebcaffdc978f22108ffc6ff48560bc64e44f23ea88830e254",
-      "candidate_bytes": 1477,
-      "candidate_sha256": "fc110b6a85664eda4b39731646921738dc0dd435080c84a5a0a4dc833b054aba"
-    },
-    ".github/workflows/cloud-qa-exact-run-approval-owner.disabled.yml": {
-      "original_bytes": 59508,
-      "original_sha256": "f93f3d9bd84318134514e3d055df1f1cb1978d180a98626720f147495d741fbf",
-      "candidate_bytes": 59508,
-      "candidate_sha256": "aec88f0b606a119f86ac3472904d03faef90d916b6d65e73edb893e62786df1e"
+    "scripts/qa/exact-run/exact_run_delivery.py": {
+      "candidate_bytes": 61679,
+      "candidate_sha256": "5a231d485a4f010d826176b6235181ce6d454e4a032d724685556b1cca7126c4"
     },
     "scripts/qa/exact-run/input_delivery.py": {
-      "original_bytes": 9566,
-      "original_sha256": "2f176309a09d7afcbcf37ecc0c0454102e99d56724578cc6c4ecf86191ac83f3",
       "candidate_bytes": 9566,
-      "candidate_sha256": "c28985fc72a854e715056cfb780b7e80ab02179355e012a49686507a8a5d47df"
+      "candidate_sha256": "cc1a2dcfef08e05255dd5f561047c160a7fc85a9ed0c481e3bc67ed69c1df4ca"
+    },
+    "scripts/qa/exact-run/issuer-pin.disabled.json": {
+      "candidate_bytes": 1083,
+      "candidate_sha256": "43442cc32fa3aad0c080dd5798aee4b4350162dfc1ca2fc338b3caf4ee1eaf77"
+    },
+    "scripts/qa/exact-run/owner-delivery-authorization.disabled.json": {
+      "candidate_bytes": 2433,
+      "candidate_sha256": "8fed0e0aad02b82eb622e2ee20e6904189284994d351593eca9c3f429e615e04"
+    },
+    ".github/workflows/cloud-derived-package-owner.disabled.yml": {
+      "candidate_bytes": null,
+      "candidate_sha256": null,
+      "next": "Authenticate complete owner workflow bytes after provided checkout-ref patch; no full hash invented"
     }
   },
   "producer_selection": {
@@ -375,17 +360,17 @@
     {
       "field": "profile.implementation.commit",
       "template_value": "96c23eed0ecbaa5be48df5050149ab666ddecbfa",
-      "selected_plan_value": "96c23eed0ecbaa5be48df5050149ab666ddecbfa",
+      "selected_plan_value": "5ca9248631987231011d80f86465e123a53a7ebd",
       "category": "engineering_value",
-      "status": "selected_from_fixed_controller",
+      "status": "new_closed_controller_not_runtime_qualified",
       "next_evidence": "Fixed96 source hash only; any implementation change requires a new honest commit/tree/pin inventory."
     },
     {
       "field": "profile.implementation.tree",
       "template_value": "d4ff8edfcc4db0d9368ad2b0ceb7c1bc93955755",
-      "selected_plan_value": "d4ff8edfcc4db0d9368ad2b0ceb7c1bc93955755",
+      "selected_plan_value": "4785c50d154e28aaddd27de59621f088ae86a74a",
       "category": "engineering_value",
-      "status": "selected_from_fixed_controller",
+      "status": "new_closed_controller_not_runtime_qualified",
       "next_evidence": "Fixed96 source hash only; any implementation change requires a new honest commit/tree/pin inventory."
     },
     {
@@ -471,25 +456,25 @@
     {
       "field": "profile.implementation.code.scripts/cloud_qa_verification_approval.disabled.json",
       "template_value": "92995000b62ef6c2071e7649f9924443a95e0b522ef30cb6d1f5e8b5c06d5da1",
-      "selected_plan_value": "92995000b62ef6c2071e7649f9924443a95e0b522ef30cb6d1f5e8b5c06d5da1",
+      "selected_plan_value": "09144de0c6403d953153410d0d567df2aed2a105755da8f91ef1df97404451a4",
       "category": "engineering_value",
-      "status": "selected_from_fixed_controller",
+      "status": "new_closed_controller_not_runtime_qualified",
       "next_evidence": "Fixed96 source hash only; any implementation change requires a new honest commit/tree/pin inventory."
     },
     {
       "field": "profile.implementation.code.scripts/cloud_qa_verification_trust.py",
       "template_value": "c46c55f8f4ab56535fc2a606ff3afdff9dda86676e2c09bb1aa7f9280f7b8e21",
-      "selected_plan_value": "c46c55f8f4ab56535fc2a606ff3afdff9dda86676e2c09bb1aa7f9280f7b8e21",
+      "selected_plan_value": "d47a15b3045328a8a8a9720954168fd6f02e3270eed38d7f7e6416183d2c1032",
       "category": "engineering_value",
-      "status": "selected_from_fixed_controller",
+      "status": "new_closed_controller_not_runtime_qualified",
       "next_evidence": "Fixed96 source hash only; any implementation change requires a new honest commit/tree/pin inventory."
     },
     {
       "field": "profile.implementation.code.scripts/cloud_release_assets.py",
       "template_value": "a45bd3b4a5d7009b09613d26308ab3499a9535b437169df39f6d5f96f0b3b599",
-      "selected_plan_value": "a45bd3b4a5d7009b09613d26308ab3499a9535b437169df39f6d5f96f0b3b599",
+      "selected_plan_value": "0ee7dc978c7902e7faf573fa5eb673ea21c587d8bfda1a37a3e61f1c8cd1b09e",
       "category": "engineering_value",
-      "status": "selected_from_fixed_controller",
+      "status": "new_closed_controller_not_runtime_qualified",
       "next_evidence": "Fixed96 source hash only; any implementation change requires a new honest commit/tree/pin inventory."
     },
     {
@@ -527,9 +512,9 @@
     {
       "field": "profile.implementation.code.scripts/cloud_windows_acceptance.py",
       "template_value": "581bab21a7e032b4c16e76a6d1f3cd119d30d466295ef070fb023637b0e4a35c",
-      "selected_plan_value": "581bab21a7e032b4c16e76a6d1f3cd119d30d466295ef070fb023637b0e4a35c",
+      "selected_plan_value": "e5341adc061a819cec8a0ad49a34b1f2a6b496d31ddf5c2525ffc3d394fbdfa9",
       "category": "engineering_value",
-      "status": "selected_from_fixed_controller",
+      "status": "new_closed_controller_not_runtime_qualified",
       "next_evidence": "Fixed96 source hash only; any implementation change requires a new honest commit/tree/pin inventory."
     },
     {
@@ -963,17 +948,17 @@
     {
       "field": "receiver_pin.controller_source.commit",
       "template_value": "96c23eed0ecbaa5be48df5050149ab666ddecbfa",
-      "selected_plan_value": "96c23eed0ecbaa5be48df5050149ab666ddecbfa",
+      "selected_plan_value": "5ca9248631987231011d80f86465e123a53a7ebd",
       "category": "engineering_value",
-      "status": "selected_from_verified_source",
+      "status": "new_closed_controller_not_runtime_qualified",
       "next_evidence": "None for this static value; grants no execution."
     },
     {
       "field": "receiver_pin.controller_source.tree",
       "template_value": "d4ff8edfcc4db0d9368ad2b0ceb7c1bc93955755",
-      "selected_plan_value": "d4ff8edfcc4db0d9368ad2b0ceb7c1bc93955755",
+      "selected_plan_value": "4785c50d154e28aaddd27de59621f088ae86a74a",
       "category": "engineering_value",
-      "status": "selected_from_verified_source",
+      "status": "new_closed_controller_not_runtime_qualified",
       "next_evidence": "None for this static value; grants no execution."
     },
     {
@@ -1116,17 +1101,17 @@
     {
       "field": "owner_authorization.controller_source.commit",
       "template_value": "96c23eed0ecbaa5be48df5050149ab666ddecbfa",
-      "selected_plan_value": "96c23eed0ecbaa5be48df5050149ab666ddecbfa",
+      "selected_plan_value": "5ca9248631987231011d80f86465e123a53a7ebd",
       "category": "engineering_value",
-      "status": "selected_from_verified_source",
+      "status": "new_closed_controller_not_runtime_qualified",
       "next_evidence": "None for this static value; grants no execution."
     },
     {
       "field": "owner_authorization.controller_source.tree",
       "template_value": "d4ff8edfcc4db0d9368ad2b0ceb7c1bc93955755",
-      "selected_plan_value": "d4ff8edfcc4db0d9368ad2b0ceb7c1bc93955755",
+      "selected_plan_value": "4785c50d154e28aaddd27de59621f088ae86a74a",
       "category": "engineering_value",
-      "status": "selected_from_verified_source",
+      "status": "new_closed_controller_not_runtime_qualified",
       "next_evidence": "None for this static value; grants no execution."
     },
     {
@@ -1454,8 +1439,8 @@
       "field": "qa_trust.implementation",
       "template_value": {},
       "selected_plan_value": {
-        "commit": "96c23eed0ecbaa5be48df5050149ab666ddecbfa",
-        "tree": "d4ff8edfcc4db0d9368ad2b0ceb7c1bc93955755",
+        "commit": "5ca9248631987231011d80f86465e123a53a7ebd",
+        "tree": "4785c50d154e28aaddd27de59621f088ae86a74a",
         "code": {
           "installer/CostFlow-Full-Setup.iss": "4313c1a5680fe6c28a736734321c0efab175f3bf92131cc9f1cbae54cdef8d6d",
           "scripts/CostFlowCurrentUserRoot.cs": "afcab80085ebffbaf316b05becb7179072ab761c59737a5af03d19fce050b0c9",
@@ -1485,7 +1470,7 @@
         }
       },
       "category": "engineering_value",
-      "status": "selected_from_verified_source",
+      "status": "new_closed_controller_not_runtime_qualified",
       "next_evidence": "Verified lineage/static public descriptor; original run-dependent acceptance remains separate."
     },
     {
@@ -1674,11 +1659,11 @@
       "field": "outer.controller_source",
       "template_value": {},
       "selected_plan_value": {
-        "commit": "96c23eed0ecbaa5be48df5050149ab666ddecbfa",
-        "tree": "d4ff8edfcc4db0d9368ad2b0ceb7c1bc93955755"
+        "commit": "5ca9248631987231011d80f86465e123a53a7ebd",
+        "tree": "4785c50d154e28aaddd27de59621f088ae86a74a"
       },
       "category": "engineering_value",
-      "status": "selected_from_verified_source",
+      "status": "new_closed_controller_not_runtime_qualified",
       "next_evidence": "Verified lineage/static public descriptor; original run-dependent acceptance remains separate."
     },
     {
@@ -2744,15 +2729,71 @@
     "source_identity_to_read": 20,
     "future_run_output": 98
   },
-  "known_execution_prerequisites": "Existing exacte175 CI0/canonical producer absent finding reused; no historical query repeated. Timing/current source guards require independent resolution before execution.",
+  "known_execution_prerequisites": "Current v3/v2 scoped source packet remains closed pending independent review, genuine immutable body/slot/hash selection, actual Signing installation and input/qualification evidence, and fresh resource admission. Parent has established hosted full-CI budget gap; no Actions dispatch, coverage reduction or fallback implementation in this task.",
   "timing_review": "qa-challenge-timing-review.json",
   "new_CI": 0,
   "new_build": 0,
   "new_dispatch": 0,
   "new_budget": 0,
   "credential_action": false,
-  "plan_data_fingerprint_sha256": "a72e1392944278aa51af18cd6a4df086e58b4a36ca3ee8258cba32e1e525c73c",
+  "plan_data_fingerprint_sha256": "d080290d8cb11bc145630769f6ea62299d1cfb422b5fd29ef2569be19d45f6d7",
   "fingerprint_is_owner_consent_or_batch_claim": false,
-  "previous_plan_data_fingerprint_sha256": "90b6783ccdfb140ac955a4abb99fc06998e1650fe4bf7affc34b89c741066fc8",
-  "plan_data_fingerprint_basis": "SHA256 of UTF8 JSON(sort_keys=True, ensure_ascii=False, separators=(comma,colon)) of this entire plan excluding plan_data_fingerprint_sha256; no trailing LF. Data integrity only; not consent or a batch claim."
+  "previous_plan_data_fingerprint_sha256": "a72e1392944278aa51af18cd6a4df086e58b4a36ca3ee8258cba32e1e525c73c",
+  "plan_data_fingerprint_basis": "SHA256 of UTF8 JSON(sort_keys=True, ensure_ascii=False, separators=(comma,colon)) of this entire plan excluding plan_data_fingerprint_sha256; no trailing LF. Data integrity only; not consent or a batch claim.",
+  "historical_controller_source": {
+    "commit": "96c23eed0ecbaa5be48df5050149ab666ddecbfa",
+    "tree": "d4ff8edfcc4db0d9368ad2b0ceb7c1bc93955755"
+  },
+  "current_versioned_consent_packet": "../scoped-consent-20261011/source-binding.json",
+  "field_inventory_scope": "Historical314 template fields and issuer resource classification retained for evidence. Selected controller identities/pins below are updated; executable v3 owner scope/v2 QA scope and runtime binding layouts are exclusively in the current closed source packet. This plan is non-executable.",
+  "historical_closed_source_content_pins": {
+    "docs/derived-package-owner/profile.disabled.json": {
+      "original_bytes": 6821,
+      "original_sha256": "7e142c419e6539b5526dbfb4edcb50dbed26655678e8deac3ec42c1b383c7d23",
+      "candidate_bytes": 6821,
+      "candidate_sha256": "847869ee51cddd966bfcfef110a2332326373017c09752ca8a2c6a9f9d4c9662"
+    },
+    "scripts/qa/exact-run/exact_run_delivery.py": {
+      "original_bytes": 34912,
+      "original_sha256": "df9b790588ea32c33bf2695471e143d1cbc3a7143ff1df0618eb43f4068c6c8a",
+      "candidate_bytes": 34912,
+      "candidate_sha256": "bd6a86c142126630ad1f2d16ce964da4b7774012bfe317adb07334b8f2b88d46"
+    },
+    ".github/workflows/cloud-derived-package-owner.disabled.yml": {
+      "original_bytes": 19670,
+      "original_sha256": "c040a71097f6b734f2a19510c09070e4ea7ad03cd1bbcb3a080981d0498cf6de",
+      "candidate_bytes": 19670,
+      "candidate_sha256": "c1bc99bf9dedf23deca647899ccb33b8b259ff2e4e75c233360b3bac5fd6dd63"
+    },
+    ".github/workflows/cloud-signing-prepared.yml": {
+      "original_bytes": 114554,
+      "original_sha256": "a82da2ba6d8fc2fce1326d8eee25e103015b00c74adbf0585d159465315670a2",
+      "candidate_bytes": 114554,
+      "candidate_sha256": "2815ff623d9c1839e8514fcf168b38b5f5ff46a23a99e699162025507b01dc7c"
+    },
+    "scripts/qa/exact-run/issuer-pin.disabled.json": {
+      "original_bytes": 595,
+      "original_sha256": "0d0492980c701d453b1c225504ce08c6cbe47ba5f5a4760a5aaa76d97afba6f6",
+      "candidate_bytes": 595,
+      "candidate_sha256": "e065dc6a2d8fad8b9b85dd185b3a0a71005d678ceb0e356aaf016d6f67dffb1c"
+    },
+    "scripts/qa/exact-run/owner-delivery-authorization.disabled.json": {
+      "original_bytes": 1477,
+      "original_sha256": "9cd2a288718cd3aebcaffdc978f22108ffc6ff48560bc64e44f23ea88830e254",
+      "candidate_bytes": 1477,
+      "candidate_sha256": "fc110b6a85664eda4b39731646921738dc0dd435080c84a5a0a4dc833b054aba"
+    },
+    ".github/workflows/cloud-qa-exact-run-approval-owner.disabled.yml": {
+      "original_bytes": 59508,
+      "original_sha256": "f93f3d9bd84318134514e3d055df1f1cb1978d180a98626720f147495d741fbf",
+      "candidate_bytes": 59508,
+      "candidate_sha256": "aec88f0b606a119f86ac3472904d03faef90d916b6d65e73edb893e62786df1e"
+    },
+    "scripts/qa/exact-run/input_delivery.py": {
+      "original_bytes": 9566,
+      "original_sha256": "2f176309a09d7afcbcf37ecc0c0454102e99d56724578cc6c4ecf86191ac83f3",
+      "candidate_bytes": 9566,
+      "candidate_sha256": "c28985fc72a854e715056cfb780b7e80ab02179355e012a49686507a8a5d47df"
+    }
+  }
 }

@@ -1,0 +1,18 @@
+{
+  "scripts/cloud_qa_verification_approval.disabled.json": {
+    "base_sha256": "92995000b62ef6c2071e7649f9924443a95e0b522ef30cb6d1f5e8b5c06d5da1",
+    "sha256": "09144de0c6403d953153410d0d567df2aed2a105755da8f91ef1df97404451a4"
+  },
+  "scripts/cloud_qa_verification_trust.py": {
+    "base_sha256": "c46c55f8f4ab56535fc2a606ff3afdff9dda86676e2c09bb1aa7f9280f7b8e21",
+    "sha256": "d47a15b3045328a8a8a9720954168fd6f02e3270eed38d7f7e6416183d2c1032"
+  },
+  "scripts/cloud_release_assets.py": {
+    "base_sha256": "a45bd3b4a5d7009b09613d26308ab3499a9535b437169df39f6d5f96f0b3b599",
+    "sha256": "0ee7dc978c7902e7faf573fa5eb673ea21c587d8bfda1a37a3e61f1c8cd1b09e"
+  },
+  "scripts/cloud_windows_acceptance.py": {
+    "base_sha256": "581bab21a7e032b4c16e76a6d1f3cd119d30d466295ef070fb023637b0e4a35c",
+    "sha256": "e5341adc061a819cec8a0ad49a34b1f2a6b496d31ddf5c2525ffc3d394fbdfa9"
+  }
+}

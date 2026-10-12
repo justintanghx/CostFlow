@@ -1,6 +1,6 @@
 {
-  "implementation_commit": "96c23eed0ecbaa5be48df5050149ab666ddecbfa",
-  "implementation_tree": "d4ff8edfcc4db0d9368ad2b0ceb7c1bc93955755",
+  "implementation_commit": "5ca9248631987231011d80f86465e123a53a7ebd",
+  "implementation_tree": "4785c50d154e28aaddd27de59621f088ae86a74a",
   "base_preparation_commit": "2bd71aed17593f19acdd171e5fe94ff13c810bcb",
   "dispatch_ready": false,
   "files": {
@@ -17,8 +17,8 @@
       "sha256": "69eb9c4dd12edb058277f73e7a33d1096aea8f2a28787886a0f6b94e65c46c1f"
     },
     "runtime-input-plan.json": {
-      "bytes": 134223,
-      "sha256": "a7c091844cab0d9b12464593a9e8e200967f5dc5d539abdb372ba64f92e29958"
+      "bytes": 136758,
+      "sha256": "0930a1bf5c2a124ab9a88da4cd0bf243c707aee684e3b6a1552890dbac012ad8"
     },
     "producer-registration-plan-evidence.json": {
       "bytes": 7490,
@@ -36,5 +36,8 @@
       "bytes": 134,
       "sha256": "17b5ebfbedbf5c5098638f8dc23b1dfd3d059e8ce814bf682a072da3c299f0ce"
     }
-  }
+  },
+  "historical_implementation_commit": "96c23eed0ecbaa5be48df5050149ab666ddecbfa",
+  "historical_implementation_tree": "d4ff8edfcc4db0d9368ad2b0ceb7c1bc93955755",
+  "current_contract_packet": "../scoped-consent-20261011/manifest.json"
 }
