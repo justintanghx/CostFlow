@@ -20,6 +20,15 @@
 | 独立原生 Inno 工具 | `4f4aec62417c92d3ef4c4030d32f13b666b32e11` / `068069d9b108af4f72c6c6431a7aa186f4adfd4f` | run38000991945 attempt1 成功、总96秒；父任务摘要来源干净/209清理，仅工具资格；不覆盖 operational consumer、Full Setup、签名或安装升级 |
 | 固定公开输入的原生 Inno 共享解包体 | `86f03d7541251eb497549eebf4a92764b2d4e535` / `9d8eac507dbd92efa1108c79960aec03bdd5fd26` | run38010785140 attempt1 成功；外层 `fixed_public_shared_extraction_body` 范围通过，95文件/15,554,931字节精确读回，108文件清理；CLI、生产 lock admission、Full Setup、签名、安装升级仍未取得资格 |
 
+## 固定只读 Linux query-only 入口 — 2026-10-12
+
+[已有标准入口及验收边界](TLS_QUERY_ONLY_RECOVERY_ENTRY.md#qualification-and-platform-boundary)
+记录父任务转交的实际通过结果：控制来源 `0e3dd7cddfe95e272ab8e58ef67f80022b5165a8` /
+tree `46c73ac465f32b5853a3605a95a7790456ef5300`；默认 plan 网络调用0，显式入口仅固定 Describe 查询，Invoke/远端写入/custody 写入0。
+[转交摘要](rehearsal/tls-fixed-diagnostics-20261012/query-only-entry-acceptance-summary/forwarded-summary.json)与
+[完整非秘密入口输出](rehearsal/tls-fixed-diagnostics-20261012/query-only-entry-acceptance-summary/entry-result.forwarded.json)
+已归档；原始完整收据未由归档任务取得或重算哈希。仅接受复用已有源码/custody cache 的固定只读入口：历史报告 `report_qualified=false`，不代表新鲜 TLS 观测或全空缓存重建。平台自动 Install/Start 接线与部署权限仍未完成，不外推到完整云链、产品发布或生产资格；本次索引更新不执行查询或恢复。
+
 ## 当前原生 consumer 记录与下一段实包缺口 — 2026-10-10
 
 [run38010785140](https://github.com/justintanghx/CostFlow/actions/runs/38010785140)
