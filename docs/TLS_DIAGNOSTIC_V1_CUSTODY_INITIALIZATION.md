@@ -1,5 +1,9 @@
 # Actual binding and one-time custody initialization review
 
+This is the retained pre-initialization review. Its authorized sequence has now
+completed once; see [actual cloud acceptance and recovery](TLS_DIAGNOSTIC_V1_CLOUD_ACCEPTANCE_20261012.md).
+The real epoch/anchor/ref now exist. Do not replay this initialization sequence.
+
 Owner receipts establish new TAT CommandId `cmd-r4ypm4jm`, exact165-byte body
 SHA256 `2f7a2faddaa445748d6a110d865f53f687fa7c562cdc2d7ef31d8b8857cf89bb`,
 and independent policy `CostFlowDotOpsTlsDiagnosticV1`, policyId289428860,
@@ -34,7 +38,7 @@ is historical owner-channel acceptance, not a fresh TAT result or invocation.
 Timer success/active/waiting does not hide service failed/exit2. Neither the
 report nor its receipt identifies the failed check or proves alert delivery.
 
-## Values that do not yet exist
+## Origin of values that did not exist at preparation
 
 The server receipt does **not** contain `installation_epoch` or `anchor_sha`.
 Approval SHA256
@@ -48,7 +52,8 @@ at the authorized initialization event**. Record it in a nonsecret bootstrap
 receipt together with the actual installation/grant/command references, exact
 source commit/tree, operation hash and actual synchronized UTC initialization
 time. This establishes provenance; it does not pretend the ID came from the
-server installer. No live epoch is generated in this preparation.
+server installer. No live epoch was generated during preparation; the later
+authorized initialization generated the actual value recorded in the acceptance.
 
 `anchor_sha` must be the actual returned Git commit SHA of an independently
 created **parentless** seed commit. Its tree must contain exactly one100644
@@ -59,7 +64,7 @@ binds the new epoch, final operation hash, schema
 invocation/task/report and `history_continuity=broken`. It does not inherit or
 rewrite v2 continuity. An arbitrary source/receipt commit is not this anchor.
 
-## Remaining steps in order, with one executor
+## Reviewed one-time sequence, now completed
 
 1. Finish freezing the cloud source with the real CommandId and verified grant
    hash. Recompute operation SHA from that exact source; helper/library bytes
@@ -84,7 +89,8 @@ rewrite v2 continuity. An arbitrary source/receipt commit is not this anchor.
    Read back exact commit/tree/blob, parents=[], filename/mode and closed record.
    Record the actual returned SHA as `anchor_sha` in the bootstrap receipt.
    An ambiguous create response permits read-only confirmation, never a retry
-   or a second epoch/anchor. This source preparation does not publish the ref.
+   or a second epoch/anchor. Review-stage preparation did not publish the ref;
+   the later explicitly authorized execution did so once.
 5. Create the independent0600 activation record only after that readback,
    binding exact final source commit/tree, final operation SHA, actual epoch/
    anchor and the existing five owner/continuity/fencing/unknown/grant references.
@@ -114,5 +120,5 @@ the new operation hash also rejects an anchor bound to the earlier descriptor.
 
 After a known invocation, only its bound IDs may be queried. Unknown submissions
 never expire or gain retry authority. Initial epoch/anchor creation is outside
-the disabled diagnostic CLI; no automatic bootstrap/lease/reset or new approval
+the diagnostic CLI; no automatic bootstrap/lease/reset or new approval
 framework has been added.

@@ -1,0 +1,8 @@
+{"command_id":"cmd-r4ypm4jm","event":"acceptance_started","instance_id":"lhins-aj1j9uqu","maximum_Invoke_calls":1,"source_commit":"d16aaa8dc247787aca92bbd1a87cdd99fbd91fe7","utc":"2026-10-12T07:08:47.208636+00:00"}
+{"action":"DescribeCommands","event":"api_dispatch_started","number":1,"utc":"2026-10-12T07:08:47.784207+00:00"}
+{"HTTP_status":200,"RequestId":"7d694701-d64e-41df-9c4f-058ee6e8a18a","action":"DescribeCommands","event":"api_response","utc":"2026-10-12T07:08:49.185931+00:00"}
+{"action":"InvokeCommand","event":"api_dispatch_started","number":1,"utc":"2026-10-12T07:08:53.151724+00:00"}
+{"HTTP_status":200,"InvocationId":"inv-t9sgu2g4aa","RequestId":"36b65319-c6c2-419d-9b72-93a14fb9707a","action":"InvokeCommand","event":"api_response","utc":"2026-10-12T07:08:53.764092+00:00"}
+{"action":"DescribeInvocationTasks","event":"api_dispatch_started","number":1,"utc":"2026-10-12T07:08:55.288605+00:00"}
+{"HTTP_status":200,"RequestId":"068e2c9e-fefd-41d7-89c6-bf3395646215","action":"DescribeInvocationTasks","event":"api_response","utc":"2026-10-12T07:08:55.877358+00:00"}
+{"counts":{"DescribeCommands":1,"DescribeInvocationTasks":1,"InvokeCommand":1},"event":"acceptance_finished","result":"success","utc":"2026-10-12T07:08:59.171940+00:00"}

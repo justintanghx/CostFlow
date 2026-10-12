@@ -1,0 +1,15 @@
+{
+  "activation_mode": "0600",
+  "activation_regular_file": true,
+  "actual_computer_shutdown_test": false,
+  "custody_head_Actions_runs": 0,
+  "github_API_commit_readback": "matched",
+  "recorded_utc": "2026-10-12T07:12:11.796699+00:00",
+  "remaining_monitor_question": "service exit2 reason/alert delivery not contained in approved report",
+  "remote_custody_commit": "88536c99b77081a5ecfc31cf6f044bca1f525766",
+  "remote_custody_parent": "ccd0e2a9ee0909e32979ca27170292678ea7a629",
+  "remote_custody_tree": "f539179a1cb608a108071e90fee93bb27b7aefbd",
+  "source_and_main_checkout_clean": true,
+  "source_commit": "d16aaa8dc247787aca92bbd1a87cdd99fbd91fe7",
+  "source_tree": "6c7b80d52d4be4df9b4b064eeb489c351c33def2"
+}

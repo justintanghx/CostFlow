@@ -1,0 +1,31 @@
+{
+  "exact_single_file_mode": "100644",
+  "network_counts": {
+    "fetch": 0,
+    "ls-remote": 2,
+    "push": 1
+  },
+  "parents": [],
+  "readback_utc": "2026-10-12T07:07:23.184592+00:00",
+  "remote_readback": "matched",
+  "sha": "00d7c64000633eef46afe83925ac765d92d3aed0",
+  "state": {
+    "executor_id": null,
+    "history_continuity": "broken",
+    "installation_epoch": "84cab7ded77d48c4e6bcd21240db294f",
+    "invocation_id": null,
+    "next_request_after": 1791788841,
+    "operation_sha256": "794292dd8b49611163956d03c8d0f8a419270f4d8ab36ed094c10bd8d2e9d85d",
+    "phase": "ready",
+    "reason": null,
+    "report_sha256": null,
+    "request_id": null,
+    "reserved_at": null,
+    "schema": "costflow.tls_diagnostic_custody.v1",
+    "sequence": 0,
+    "submitted_at": null,
+    "task_id": null,
+    "updated_at": 1791788841
+  },
+  "tree": "fa5654d1dee28542846384ffd57a35f150a2d4d9"
+}

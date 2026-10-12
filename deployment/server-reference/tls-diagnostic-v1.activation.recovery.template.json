@@ -1,0 +1,14 @@
+{
+  "anchor_sha": "00d7c64000633eef46afe83925ac765d92d3aed0",
+  "broken_continuity_reference": "independent_tls_scope:no_v2_history_inherited:d16aaa8d",
+  "enabled": false,
+  "grant_route_reference": "CloudAudit:9baa6db8-6703-4616-b822-dd01d87ad94d:policy289428860v1",
+  "installation_epoch": "84cab7ded77d48c4e6bcd21240db294f",
+  "old_submitters_fenced_reference": "newcmd_only:coordinator_sole_submitter_confirmed:20261012",
+  "operation_sha256": "794292dd8b49611163956d03c8d0f8a419270f4d8ab36ed094c10bd8d2e9d85d",
+  "owner_approval_reference": "Sentinel_1f402720775c81918044893bebd71153:20261012T063000Z",
+  "schema": "costflow.tls_diagnostic_activation.v1",
+  "source_commit": "d16aaa8dc247787aca92bbd1a87cdd99fbd91fe7",
+  "source_tree": "6c7b80d52d4be4df9b4b064eeb489c351c33def2",
+  "unknown_submissions_resolved_reference": "newcmd_only:console_installer_all_tasks_no_submission:20261012"
+}

@@ -1,0 +1,65 @@
+{
+  "files": {
+    "activation-readback.json": {
+      "bytes": 1065,
+      "sha256": "97159c6688c616e36992a5be568e5e08779129373662b9666ac813aab23bd78c"
+    },
+    "anchor-readback.json": {
+      "bytes": 891,
+      "sha256": "6eae1630577b1fb766805168cb74a26bfd7648f162ed275226fcb2e941e33b21"
+    },
+    "custody-after-query.txt": {
+      "bytes": 82,
+      "sha256": "5109a23de3c0c41927be4752ec6cbea0f2b6566f1c53d44137845c7665de118f"
+    },
+    "custody-before-query.txt": {
+      "bytes": 82,
+      "sha256": "5109a23de3c0c41927be4752ec6cbea0f2b6566f1c53d44137845c7665de118f"
+    },
+    "custody-final-readback.json": {
+      "bytes": 6362,
+      "sha256": "64ba2fae75b15e69ca2e19220aaa762ab44200abb4657e45d7e48147078ba1bb"
+    },
+    "final-verification.json": {
+      "bytes": 721,
+      "sha256": "357493e1529bd72bedc9c2185209bf958677cf4be37f6b70772dcb0d6d04229f"
+    },
+    "initial-seed.json": {
+      "bytes": 451,
+      "sha256": "e0fc59bf1c8e9e1dbc84ef461bc794c6c9f4240637d99592dd27289647df7772"
+    },
+    "initialization-prepared.json": {
+      "bytes": 1276,
+      "sha256": "e12268b0b810a62cf9c67c523f777ee383f147f76b5f9479eee37589830f2331"
+    },
+    "live-api-receipts.jsonl": {
+      "bytes": 1253,
+      "sha256": "a9e4fce33d2b8160291a6e1d6bca8d7f0a47e0c2216c0991ba403bec930293d3"
+    },
+    "live-result.json": {
+      "bytes": 1971,
+      "sha256": "08cbd1ecacfd67c70220116ea9ef962261e16bb66897dc252f2bbe9909369cb7"
+    },
+    "prepare-cache-result.json": {
+      "bytes": 148,
+      "sha256": "d71db055c69b22fe3690c47d505c7c4d999f0110430bb0e50fea4cee6e388d41"
+    },
+    "publish-result.json": {
+      "bytes": 304,
+      "sha256": "630d3d267ad566c5a19ff96d843f42632eec41f8681289549d7dcc7350721941"
+    },
+    "query-known-result.json": {
+      "bytes": 1524,
+      "sha256": "33baa1a0748985387170247e1a47096639d1a9d7fdb11697a4706ef353c594c2"
+    },
+    "sha256-index.json": {
+      "bytes": 2219,
+      "sha256": "27b08aa365e3b47d706be0ec2f32d909f70c4d33d9e6efd9b3011ec96a90dc32"
+    },
+    "validated-report.reconstructed-canonical.json": {
+      "bytes": 1196,
+      "sha256": "18924b60ca038f083b1cf7b82321c7f58d505e4820caabc9394d5c05345c0cf3"
+    }
+  },
+  "recorded_utc": "2026-10-12T07:12:11.796699+00:00"
+}
