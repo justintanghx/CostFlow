@@ -67,6 +67,11 @@ def test_host_reads_then_irreversibly_drops_before_parsing_and_serialization(mon
 
 
 def test_failed_drop_has_no_parse_or_partial_report(monkeypatch, capsys):
+    monkeypatch.setattr(host.signal, "SIGALRM", 14, raising=False)
+    monkeypatch.setattr(host.signal, "ITIMER_REAL", 0, raising=False)
+    monkeypatch.setattr(host.signal, "signal", lambda *_: None, raising=False)
+    monkeypatch.setattr(host.signal, "setitimer", lambda *_: None, raising=False)
+
     def rejected(_):
         raise RuntimeError("synthetic private text")
 

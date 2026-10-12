@@ -1,0 +1,23 @@
+{
+  "review_base_commit": "008503333ddd6f169bf4e4c10bd1ae962b6f9e27",
+  "source_file_sha256": {
+    "scripts/host_report_git_orchestration.py": "3eb3bfaf6cd875647c43364bb41a12d0434fbb673c3838d946f434da2b5c9d0c",
+    "tests/test_tls_diagnostic_package_v1.py": "8b2754f103539a439f2fb6638111f2112bec94dfcdbf36ec760f42d4991e0e6d",
+    "tests/test_host_report_git_orchestration.py": "95ac7eb93808db909973ebf86f136943b67d616833ef7143ca38b0fcf87237eb"
+  },
+  "artifacts": {
+    "tls18.junit.xml": "71e3841da7e92f87b16a5f0dfd839df5a8ca39d2cf89029914e632288d132f34",
+    "v2-sdk2.junit.xml": "6848620309175d107e915925f56bdfdc5512a06dcf34f30497051e60b30c8b3c",
+    "v2-sdk2.environment.json": "f62ae6f30d31d0cacc6b112c1e49a284875aea54af9d847d0af55f0e16b3593e"
+  },
+  "results": {
+    "tls_package": "18 passed, zero skips; pytest -q tests/test_tls_diagnostic_package_v1.py",
+    "v2_sdk": "2 passed, zero skips; exact success/query real SDK mock selection"
+  },
+  "fixes": [
+    "receipt BODY_HASH from selected package for success and qualified query",
+    "failed-drop pure mock test supplies absent signal APIs with raising=False"
+  ],
+  "production_calls": 0,
+  "activation_ready": false
+}
