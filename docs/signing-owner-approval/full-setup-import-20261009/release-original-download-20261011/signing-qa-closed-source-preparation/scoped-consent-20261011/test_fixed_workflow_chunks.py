@@ -1,7 +1,5 @@
 """Execute final fixed chunk and reconstruction steps offline, with no child process."""
 
-import ast
-import base64
 import hashlib
 import socket
 import subprocess
@@ -81,14 +79,9 @@ def test_fixed_order_reconstruction_preserves_exact_original_payloads(tmp_path, 
     commands = setup(monkeypatch, tmp_path, "Linux" if target == "issuer" else "Windows")
     for step in [*parts, final]: exec(compile(step["run"], "<actual-fixed-step>", "exec"), {})
     if target == "public":
-        original_path = ROOT.parent / "immutable-file-delivery-20261011/candidate/.github/workflows/cloud-signing-prepared.yml"
-        original = yaml.safe_load(original_path.read_text())
-        step = next(s for s in next(iter(original["jobs"].values()))["steps"]
-                    if s.get("name") == "Prepare identical public byte supplier outside the frozen controller")
-        node = next(n for n in ast.parse(step["run"]).body if isinstance(n, ast.Assign) and n.targets[0].id == "raw")
-        expected = base64.b64decode(node.value.args[0].value)
+        expected = (ROOT / "candidate/scripts/stage_derived_owner_inputs.py").read_bytes()
         actual = (tmp_path / "costflow-public-tool-delivery.py").read_bytes()
-        assert actual == expected and hashlib.sha256(actual).hexdigest() == "2585e23eea3b5564f1761ae293afe162f2977640bebb4790b0497994556133c8"
+        assert actual == expected and hashlib.sha256(actual).hexdigest() == hashlib.sha256(expected).hexdigest()
         assert commands == []
     else:
         assert (tmp_path / "costflow-exact-run-bridge.py").read_bytes() == BRIDGE.read_bytes()

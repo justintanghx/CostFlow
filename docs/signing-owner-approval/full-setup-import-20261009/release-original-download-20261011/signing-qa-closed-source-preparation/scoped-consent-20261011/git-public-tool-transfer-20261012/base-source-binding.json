@@ -1,0 +1,188 @@
+{
+  "activation_injection_interface": {
+    "authority": "Prior scoped owner decision plus authenticated owner selector dispatch into approved frozen source; body/self-supplied hash alone never authorization; installation/source readback and retained official history remain prerequisites",
+    "decision_reference": "01a0f1b4-69d1-736e-8a8e-63c9760ee02b@2026-10-11T23:53:54Z",
+    "freeze_order": "Complete independent reviewed workflow/source and literal noncircular original input pins first, read back installed bytes, then select original grant and pin data; these four inputs never alter frozen workflow bytes",
+    "inputs": [
+      "owner_authorization_json",
+      "owner_authorization_sha256",
+      "issuer_pin_json",
+      "issuer_pin_sha256"
+    ],
+    "interface_implemented": true,
+    "one_use_evidence": "Existing authentic workflow-ID/run-number/attempt admission retained; fixed reviewed QA decision title additionally rejects another visible run for this decision; no durable claim service or deletion-resistant ledger claimed",
+    "permissions_expanded": false,
+    "provenance": "Controlled owner workflow_dispatch; platform event sender/ref and exact input bytes; independently read live run/workflow/job resolved selector-step metadata; reviewed actual source/ref/attempt/counter; fixed real prior decision/time/product; bounded complete decision-title history",
+    "runtime_grant_generated": false,
+    "status": "implemented closed source; pending independent interface review"
+  },
+  "base_preparation": {
+    "commit": "470f5ebb02e1fc6ce2b87d5adc2ab47a49a42af6",
+    "tree": "66f5e7de5c7d4d2aa830b77769517fd419239fff"
+  },
+  "baseline": "2.4.6",
+  "candidate_content_fingerprint_sha256": "452a34d4ea1bc01c5f45e7f4783921a7bdfc503c0923970537771716eeab3421",
+  "controller_files": {
+    "scripts/cloud_qa_verification_approval.disabled.json": {
+      "sha256": "09144de0c6403d953153410d0d567df2aed2a105755da8f91ef1df97404451a4"
+    },
+    "scripts/cloud_qa_verification_trust.py": {
+      "sha256": "1484fb3f8500236622d261c6525da8e7a3758865d982ad6534b10813a6755cda"
+    },
+    "scripts/cloud_release_assets.py": {
+      "sha256": "87d47649998a424b765daf13573983637f9d42de1cb60f1282ab4ba1dffe0fcb"
+    },
+    "scripts/cloud_windows_acceptance.py": {
+      "sha256": "4d492753d6dfbdb763a1e4751f4f868b745db7f081de402442af0fadd80babca"
+    },
+    "scripts/cloud_windows_outer_acceptance.py": {
+      "sha256": "02a728f910f97129f7ee9f515b9dde51af8377566ca356345b7d7261ce0321a3"
+    },
+    "scripts/cloud_windows_outer_approval.disabled.json": {
+      "sha256": "b5fb99d4f52d7c58db03127eded2fefc194e158066f9c568ea5546735d8f0570"
+    }
+  },
+  "controller_source": {
+    "commit": "b47a51d7d55ab2076c6fd3fd6ac43d36baf29c49",
+    "tree": "0d0fe87f3578c994647279b5f5654d7b5395bdd7"
+  },
+  "cross_run_admission": "Authentic workflow object ID plus independently frozen exact GitHub run-number slot for QA and issuer; official live metadata and complete bounded history; no local-only grant claim",
+  "dispatch_allowed": false,
+  "external_bridge_identity": "Preparation commit/tree containing this packet; distinct from frozen controller above",
+  "files": {
+    ".github/workflows/cloud-qa-exact-run-approval-owner.disabled.yml": {
+      "base_bytes": 93205,
+      "base_sha256": "fcf7a993c10a0780bb0ea7392516080fed041467dc1d44e7ad4242441c1e8b79",
+      "bytes": 116233,
+      "sha256": "de8bf6fb65130cff3377ddb11a7b9ef46af6765a296b095ea0befdeb06d6c3ff"
+    },
+    ".github/workflows/cloud-signing-prepared.yml": {
+      "base_bytes": 150066,
+      "base_sha256": "8dc5bfd59b1cf3471b800189ca3f9040a7fcee3cb949e4869e801b577d5a8186",
+      "bytes": 180839,
+      "sha256": "86563417dfbaa765959ee426c9197f031b4f58730614e96a6cda9e9bb7b25f11"
+    },
+    "docs/derived-package-owner/profile.disabled.json": {
+      "base_bytes": 6821,
+      "base_sha256": "847869ee51cddd966bfcfef110a2332326373017c09752ca8a2c6a9f9d4c9662",
+      "bytes": 6821,
+      "sha256": "897a627404800c949107251e8a563e8a206b1f8a3bf6430b2e5381fce24f0c29"
+    },
+    "scripts/qa/exact-run/exact_run_delivery.py": {
+      "base_bytes": 60098,
+      "base_sha256": "f2975c085042ce751064a80cf5e1ec014b1cc5f006a5302eddc778d83cd3494c",
+      "bytes": 69445,
+      "sha256": "455ee0f25d9989d9e9d7f975b7056fd801c6e6ac46f5607ef31eb62ce2988f63"
+    },
+    "scripts/qa/exact-run/input_delivery.py": {
+      "base_bytes": 9566,
+      "base_sha256": "337371fd3fd57b24832ce5abf75f3e98a79eed629bebe4fc2dc09a2a3b32e0a4",
+      "bytes": 10530,
+      "sha256": "92d17e83ccb39f4d0b57f5ecfabdc89bb1cab81b26b658ad8cbf40fb5583cbae"
+    },
+    "scripts/qa/exact-run/issuer-pin.disabled.json": {
+      "base_bytes": 833,
+      "base_sha256": "be4dae308968ec8a29e842699d6e014b466d5b609fbfb9bccef777ebc17a3d02",
+      "bytes": 1083,
+      "sha256": "a59738eacda5b2b85ff59fbcece199893e748734ed494079180f5dbe24b129b0"
+    },
+    "scripts/qa/exact-run/owner-delivery-authorization.disabled.json": {
+      "base_bytes": 1666,
+      "base_sha256": "3d49c8e5cc15e323f05399fb08ae881b910cf87bde186583159f122b3346be49",
+      "bytes": 2433,
+      "sha256": "7f994763b3ef4e5cd4a587e38b88ba74900e851d704e9de1392cf049d706bf3d"
+    }
+  },
+  "filled_runtime_approval_created": false,
+  "final_affected_preflight": {
+    "failed": 0,
+    "implementation_changed_after_run": false,
+    "independent_acceptance": false,
+    "junit": "final-affected-preflight-20261012-latest.junit.xml",
+    "passed": 104,
+    "results": "final-affected-preflight-20261012-latest.json",
+    "test_assertions_changed_after_run": false
+  },
+  "historical_controller_reference": {
+    "commit": "96c23eed0ecbaa5be48df5050149ab666ddecbfa",
+    "tree": "d4ff8edfcc4db0d9368ad2b0ceb7c1bc93955755"
+  },
+  "mode": "CLOSED_PENDING_INDEPENDENT_REVIEW_AND_RESOURCE_ADMISSION",
+  "native_deadline_origin": "min(authenticated official job start, original local batch start, finite scope expiry minus original1200job seconds); same original offsets passed through acquisition/native/outer",
+  "new_CI": false,
+  "new_budget": 0,
+  "new_native_or_signing": false,
+  "outer_scope_code_pins": {
+    "installer/CostFlow-Full-Setup.iss": "4313c1a5680fe6c28a736734321c0efab175f3bf92131cc9f1cbae54cdef8d6d",
+    "scripts/cloud_windows_acceptance.py": "4d492753d6dfbdb763a1e4751f4f868b745db7f081de402442af0fadd80babca",
+    "scripts/cloud_windows_historical_diagnostic.py": "4a7ba1499c2ec691e766b97795b57c240467d2138eed72a57ac0a007a93153cc",
+    "scripts/cloud_windows_outer_acceptance.py": "02a728f910f97129f7ee9f515b9dde51af8377566ca356345b7d7261ce0321a3",
+    "scripts/cloud_windows_signature.py": "933ba518a547404c1bc2bf2f59d06bf836475b2f9d0fe611c62116ea33e63786",
+    "velopack_poc/InstallCert.ps1": "162af7974c774d68a3ba84f9e97ddd9a06bdbcadd5c643d075d6a942a5070ae9"
+  },
+  "owner_decision": {
+    "approved_utc": "2026-10-11T23:53:54Z",
+    "scope": "single approved mechanism correction/offline review and isolated signing/install/upgrade/UI/trust/elevation/test-account/cleanup invocation; no permanent grant",
+    "transcript_source": "parent-delegated exact consolidated proposal and user approval"
+  },
+  "owner_workflow_checkout_patch": "owner-controller-ref.closed.patch",
+  "owner_workflow_new_full_hash": "unresolved until authenticated full original/readback; no invented new hash",
+  "prior_transport_V7_unsigned_reviews_or_runs_repeated": false,
+  "product_source": {
+    "commit": "e1753a97b95ced195fe2ccb958d3cdc44ae0fe9d",
+    "tree": "8ecb5d37db7643e8ae795536a4a84cde1944d805",
+    "version": "2.4.7-rc.1"
+  },
+  "qualification_claimed": false,
+  "reservation_created": false,
+  "review_status": "Latest affected offline preflight104passed/0failed; corrected selector directed7passed before aggregate; awaiting independent review. Closed/uncommitted/unpushed.",
+  "schema": "costflow.scoped_consent_closed_source.v1",
+  "schemas": {
+    "QA_scope": 2,
+    "binding_receipt": 4,
+    "configuration": 4,
+    "original_challenge": 1,
+    "owner_scope": 3,
+    "readiness_request": 2,
+    "readiness_response": 3,
+    "receiver_admission": 2
+  },
+  "scope_slot_reallocation_allowed": false,
+  "selector_publication_boundary": {
+    "deadline_resets": 0,
+    "deadline_seconds": 60,
+    "immediate_rejections": "Source/identity conflicts, wrong selector, duplicate selectors, terminal or cancelled state, malformed metadata and failed API reads",
+    "wait_only_for": "Absent or queued exact selector; reauthenticate same actual live run/workflow/job/history every iteration"
+  },
+  "superseded_controller_source": {
+    "commit": "5ca9248631987231011d80f86465e123a53a7ebd",
+    "tree": "4785c50d154e28aaddd27de59621f088ae86a74a"
+  },
+  "supplier_loading_boundary": {
+    "bridge_bytes": 69445,
+    "bridge_sha256": "455ee0f25d9989d9e9d7f975b7056fd801c6e6ac46f5607ef31eb62ce2988f63",
+    "max_read_bytes": 69446,
+    "supplier_sha256": "92d17e83ccb39f4d0b57f5ecfabdc89bb1cab81b26b658ad8cbf40fb5583cbae",
+    "verification": "Exact independent size/full hash, ordinary literal path and held-descriptor identity before/after read, compile verified bounded bytes without reopen"
+  },
+  "workflow_run_boundary": {
+    "chunk_bytes": 9000,
+    "max_allowed_characters": 21000,
+    "reconstruction": "Fixed ordered names/sizes/hashes; bounded size+1 reads with ordinary-file/held identity checks; full reconstructed length/SHA before exclusive original writes; original selector name/inputs/call retained",
+    "workflows": {
+      "cloud-qa-exact-run-approval-owner.disabled.yml": {
+        "fixed_chunk_steps": 8,
+        "max_run_characters": 12647,
+        "sha256": "de8bf6fb65130cff3377ddb11a7b9ef46af6765a296b095ea0befdeb06d6c3ff",
+        "steps": 17
+      },
+      "cloud-signing-prepared.yml": {
+        "fixed_chunk_steps": 13,
+        "max_run_characters": 12651,
+        "sha256": "86563417dfbaa765959ee426c9197f031b4f58730614e96a6cda9e9bb7b25f11",
+        "steps": 36
+      }
+    }
+  },
+  "workflow_schema_correction": "Only three duplicate hash names outside env were removed; job and real step env/run values preserved"
+}

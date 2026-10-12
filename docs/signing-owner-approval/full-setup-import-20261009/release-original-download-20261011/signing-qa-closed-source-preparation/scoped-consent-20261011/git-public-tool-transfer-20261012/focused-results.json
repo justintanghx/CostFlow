@@ -1,0 +1,165 @@
+{
+  "base": {
+    "commit": "7a11fbb922faec3bdd7d1532d8d5395e3b05a236",
+    "remote_branch_readback": "7a11fbb922faec3bdd7d1532d8d5395e3b05a236; git ls-remote refs/heads/prep/full-setup-retained-inputs-20261011,2026-10-12; read-only",
+    "tree": "1a727cd676138778f2fd172e831618471eeb9092"
+  },
+  "boundaries": {
+    "activation_gates_false": true,
+    "approval_bodies_and_actual_scope_permissions_changed": false,
+    "bridge_and_independent_issuer_unchanged": true,
+    "commit_created": false,
+    "controller_source_unchanged": {
+      "commit": "b47a51d7d55ab2076c6fd3fd6ac43d36baf29c49",
+      "tree": "0d0fe87f3578c994647279b5f5654d7b5395bdd7"
+    },
+    "frozen_disabled_qa_pin_hash_update_only": true,
+    "no_new_budget": true,
+    "original_batch_seconds": 1170,
+    "original_challenge_seconds": 60,
+    "original_job_seconds": 1200,
+    "original_process_cleanup_seconds": 1190,
+    "original_trust_cleanup_seconds": 1195,
+    "permissions_expanded": false,
+    "production_main_credentials_security_tags_registration_changed": false,
+    "push_performed": false
+  },
+  "branch": "prep/full-setup-retained-inputs-20261011",
+  "candidate_content_fingerprint_sha256": "fcb82c5e42cd3eab38f0ef624d3a60d28f5a4a70c251d7dee3e364464166d992",
+  "candidate_source_files": {
+    ".github/workflows/cloud-qa-exact-run-approval-owner.disabled.yml": {
+      "bytes": 116233,
+      "sha256": "de8bf6fb65130cff3377ddb11a7b9ef46af6765a296b095ea0befdeb06d6c3ff"
+    },
+    ".github/workflows/cloud-signing-prepared.yml": {
+      "bytes": 196792,
+      "sha256": "d137b42cfd14d58547859a2e84256d8b597863b3334e407a444be0669c899bcd"
+    },
+    "docs/derived-package-owner/profile.disabled.json": {
+      "bytes": 6821,
+      "sha256": "897a627404800c949107251e8a563e8a206b1f8a3bf6430b2e5381fce24f0c29"
+    },
+    "scripts/qa/exact-run/exact_run_delivery.py": {
+      "bytes": 69445,
+      "sha256": "455ee0f25d9989d9e9d7f975b7056fd801c6e6ac46f5607ef31eb62ce2988f63"
+    },
+    "scripts/qa/exact-run/input_delivery.py": {
+      "bytes": 10530,
+      "sha256": "92d17e83ccb39f4d0b57f5ecfabdc89bb1cab81b26b658ad8cbf40fb5583cbae"
+    },
+    "scripts/qa/exact-run/issuer-pin.disabled.json": {
+      "bytes": 1083,
+      "sha256": "d94500f59b0a55aad74c1047171d0b5ef51424d22b5ae3c07cd0b562393d9df8"
+    },
+    "scripts/qa/exact-run/owner-delivery-authorization.disabled.json": {
+      "bytes": 2433,
+      "sha256": "23e950075b7958a0996d9d5b2f152747a2cb19c87f5b6615bc61213b0c868fb5"
+    },
+    "scripts/stage_derived_owner_inputs.py": {
+      "bytes": 30892,
+      "sha256": "c1c24781a1cfabd3bc4acda23ce58d2dbada23cb9908559de51fb7cd93c232ad"
+    }
+  },
+  "deliverables": [
+    "closed-candidate.patch",
+    "public-supplier.diff",
+    "tests.patch",
+    "final-focused.junit.xml",
+    "source-manifest.junit.xml",
+    "base-source-binding.json",
+    "base-manifest.json"
+  ],
+  "owner_permission_matching": {
+    "decisions_to_match": [
+      "Three-role signing custody and key handoff with exact PFX identity and finite duration",
+      "Exact package assembly and temporary CurrentUser Root scope, public CA identity, account SID and restoration/cleanup",
+      "Separate QA verification CurrentUser Root and exact workflow/ref/run/attempt authority",
+      "Isolated installation, upgrade, application/UI execution, elevation and test-account scope",
+      "Exact finite one-use QA/issuer slots, source identities, limits, expiration and cancellation/cleanup behavior",
+      "Reviewed workflow/source installation and fixed producer registration as separately authorized; source read access uses the existing fixed source-read secret",
+      "Resource admission within existing budget"
+    ],
+    "source": "../owner-decisions.json; unchanged exact consolidated one-use prior scoped decision; parent matches it against original transcript",
+    "unattended_or_permanent_grant_invented": false,
+    "user_question_sent": false
+  },
+  "public_tool": {
+    "actions_artifact": false,
+    "approval": false,
+    "blob": "e76e8391debbe2133e0b3c933e8bcffd43738854",
+    "bytes": 17983993,
+    "commit": "bbcbb30cf33f0b19efba64eb3623d8948dfb2273",
+    "deadline_reset": false,
+    "existing_source_read_secret_name": "COSTFLOW_FIXED_SOURCE_READ_TOKEN",
+    "native_qualified": false,
+    "original_batch_seconds": 1170,
+    "path": "tools/public-supply/inno-6.4.0-666bbba8/public-tools.zip",
+    "permissions_expanded": false,
+    "receipt_schema": "costflow.public_tool_git_source.v1",
+    "repository": "justintanghx/CostFlow",
+    "repository_id": 1250301815,
+    "sha256": "5c8e195119d0a98004d392ecd2e88bce22a71528b057ea2fba1f4354c24ed662",
+    "source_checks": "Repository/commit/tree/fixed path/blob/length before and after bounded raw GET; full SHA256 before exclusive delivery and after held-descriptor readback",
+    "transfer_deadline_seconds": 60,
+    "transport": "github_git_blob",
+    "tree": "2f58307b3b0b05d12e3753eb86f630eca772de8a"
+  },
+  "remaining_blockers": [
+    {
+      "item": "independent review",
+      "status": "Current changed public supplier and QA wiring require independent review before any commit, push, installation or activation."
+    },
+    {
+      "item": "Signing installation identity",
+      "status": "Authenticated original/readback of root signing, owner and QA/issuer installed commit/tree/ref/modes/full workflow identities is incomplete; no invented full owner hash or installation identity."
+    },
+    {
+      "item": "actual original inputs",
+      "status": "Original filled approved body/hash/profile/current/expiry/finite run slots and resource admission stay unconfigured; disabled grants are not filled or approved."
+    },
+    {
+      "item": "Windows native qualification",
+      "status": "Public bytes now deliverable via exact Git path; compiler/extractor/tools/native key, Root and process cleanup qualification remains false."
+    },
+    {
+      "item": "product/producer identity",
+      "status": "No formal same-source product CI or genuine canonical producer receipt added; V7 registration remains a separate missing prerequisite."
+    },
+    {
+      "item": "resource/budget readback",
+      "status": "No new budget; current billing access previously returned403 Resource not accessible by integration, so owner-side current resource/budget readback remains missing."
+    }
+  ],
+  "schema": "costflow.git_public_tool_closed_correction.v1",
+  "status": "CLOSED_PENDING_INDEPENDENT_REVIEW",
+  "verification": {
+    "Actions_run_created": false,
+    "git_diff_check": "passed",
+    "junit": {
+      "final-focused.junit.xml": {
+        "errors": "0",
+        "failures": "0",
+        "skipped": "0",
+        "tests": "31",
+        "time": "1.196",
+        "timestamp": "2026-10-12T17:53:37.517969+00:00"
+      },
+      "source-manifest.junit.xml": {
+        "errors": "0",
+        "failures": "0",
+        "skipped": "0",
+        "tests": "2",
+        "time": "0.045",
+        "timestamp": "2026-10-12T17:56:41.060934+00:00"
+      }
+    },
+    "native_or_signing_or_database_execution": false,
+    "network_mutation_by_tested_code": false,
+    "new_tests_network_and_subprocess": "denied by autouse fixture; supplied inert GET responses and public ZIP fixture only",
+    "passed_total_distinct_focused_tests": 33,
+    "previous_104_test_result": "historical c15a14476731ff0a1276441679c800511e337e37/tree851823065ffb02032d057c1f64ba8c9388f3911f; not repeated or borrowed",
+    "real_public_zip_fixture": "/workspace/CostFlow-cloud-review-deliverables-20261012/closure-object-readbacks/public-tools-bbcbb30.original.zip",
+    "ruff_F": "passed; supplier, new focused tests and affected fixed-chunk test",
+    "test_fixture_environment_override": "COSTFLOW_TEST_PUBLIC_BUNDLE; exact length and SHA remain mandatory"
+  }
+}

@@ -1,4 +1,5 @@
 {
+  "current_correction": "git-public-tool-transfer-20261012/focused-results.json; prior suites remain historical for their original sources",
   "files": {
     "README.md": {
       "bytes": 18774,
@@ -13,8 +14,8 @@
       "sha256": "de8bf6fb65130cff3377ddb11a7b9ef46af6765a296b095ea0befdeb06d6c3ff"
     },
     "candidate/.github/workflows/cloud-signing-prepared.yml": {
-      "bytes": 180839,
-      "sha256": "86563417dfbaa765959ee426c9197f031b4f58730614e96a6cda9e9bb7b25f11"
+      "bytes": 196792,
+      "sha256": "d137b42cfd14d58547859a2e84256d8b597863b3334e407a444be0669c899bcd"
     },
     "candidate/docs/derived-package-owner/profile.disabled.json": {
       "bytes": 6821,
@@ -30,11 +31,15 @@
     },
     "candidate/scripts/qa/exact-run/issuer-pin.disabled.json": {
       "bytes": 1083,
-      "sha256": "a59738eacda5b2b85ff59fbcece199893e748734ed494079180f5dbe24b129b0"
+      "sha256": "d94500f59b0a55aad74c1047171d0b5ef51424d22b5ae3c07cd0b562393d9df8"
     },
     "candidate/scripts/qa/exact-run/owner-delivery-authorization.disabled.json": {
       "bytes": 2433,
-      "sha256": "7f994763b3ef4e5cd4a587e38b88ba74900e851d704e9de1392cf049d706bf3d"
+      "sha256": "23e950075b7958a0996d9d5b2f152747a2cb19c87f5b6615bc61213b0c868fb5"
+    },
+    "candidate/scripts/stage_derived_owner_inputs.py": {
+      "bytes": 30892,
+      "sha256": "c1c24781a1cfabd3bc4acda23ce58d2dbada23cb9908559de51fb7cd93c232ad"
     },
     "changed-controller-pins.json": {
       "bytes": 883,
@@ -80,6 +85,46 @@
       "bytes": 13626,
       "sha256": "211f8d9595f1137403d09d6e31b7d1b90a4b9490c9258d5f9a60469bfc1e67b4"
     },
+    "git-public-tool-transfer-20261012/base-manifest.json": {
+      "bytes": 5754,
+      "sha256": "4d74401ac19f4cf738348e70333fa50ada3c2fde17fbefa6e756d964efc9820a"
+    },
+    "git-public-tool-transfer-20261012/base-source-binding.json": {
+      "bytes": 10051,
+      "sha256": "d9e2edfe2144ef23c6d43a0a67b83422b3d21139f3d52fbbb5aa2b3b66d020eb"
+    },
+    "git-public-tool-transfer-20261012/closed-candidate.patch": {
+      "bytes": 115815,
+      "sha256": "02c93c61e7ccfb5234439dbe8da86feb66f1b4c19c01b71fe07275c7e5d3a422"
+    },
+    "git-public-tool-transfer-20261012/final-focused.junit.xml": {
+      "bytes": 9924,
+      "sha256": "0d2c9cc19e5ae64ec1154d7a147a080ca9908dd88fd532e42dbee6fcb1e25d97"
+    },
+    "git-public-tool-transfer-20261012/focused-results.json": {
+      "bytes": 7767,
+      "sha256": "a7096affd5321111d026ca631e9fe6e520aaaa73a3857c316a9e5c3046e757e3"
+    },
+    "git-public-tool-transfer-20261012/public-supplier.diff": {
+      "bytes": 12264,
+      "sha256": "b3337160811695c609adf637df2acf64121a53444331f83093baa818a3c57b43"
+    },
+    "git-public-tool-transfer-20261012/public_supplier_before_c15.py.txt": {
+      "bytes": 20257,
+      "sha256": "2585e23eea3b5564f1761ae293afe162f2977640bebb4790b0497994556133c8"
+    },
+    "git-public-tool-transfer-20261012/source-manifest.junit.xml": {
+      "bytes": 824,
+      "sha256": "a126fd1c0134a7e0b1982672d2ba66c1f5f91091c7fb7f71d58fca63c785db82"
+    },
+    "git-public-tool-transfer-20261012/test_git_public_tools.py": {
+      "bytes": 12710,
+      "sha256": "ddc51ec2b3a23261fe7fecf69dc215b7320845cbc0b6128b39f477a319422ac6"
+    },
+    "git-public-tool-transfer-20261012/tests.patch": {
+      "bytes": 15586,
+      "sha256": "98306ab7f5b698f4ef4947b1b2c1557d8cef0a9002617c063b27089ffc737430"
+    },
     "owner-controller-ref.closed.patch": {
       "bytes": 337,
       "sha256": "accbfe451bff6a9c7e1228badfac58f99a0a59f3abc0be5b5d39848e492ad3d3"
@@ -97,8 +142,8 @@
       "sha256": "e8d21b808789778a8c3ad4ed4568f3d2491412a0216d0684fe5ba597f7c457e5"
     },
     "source-binding.json": {
-      "bytes": 10051,
-      "sha256": "d9e2edfe2144ef23c6d43a0a67b83422b3d21139f3d52fbbb5aa2b3b66d020eb"
+      "bytes": 12466,
+      "sha256": "1b9904fa3c3d56d4cb2dcc33b9fbad485701225892d57cd11b1853f450437780"
     },
     "static-validation.json": {
       "bytes": 7581,
@@ -117,8 +162,8 @@
       "sha256": "044c8c2fdae76f242cc81c725d899bcfe48afdc8bc93f6f664279854961edd36"
     },
     "test_fixed_workflow_chunks.py": {
-      "bytes": 6275,
-      "sha256": "e8b1a72501e419365237a20cdfa322bf18acc4ffae057550476934ddae414c0c"
+      "bytes": 5752,
+      "sha256": "4fef85fb953f4650c8a999d6759f6b4c1ecd7d6feacb5b9f259fbb158c2f4472"
     },
     "test_native_deadlines.py": {
       "bytes": 5932,
