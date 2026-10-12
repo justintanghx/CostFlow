@@ -126,6 +126,34 @@ COMMANDS = {
     ),
 }
 
+# Preparation only: the retained v2 collect()/main() never calls this extension.
+# Binding an existing monitor identity requires an owner-confirmed source change;
+# caller arguments, environment values and activation JSON cannot select units.
+TLS_SCHEMA = "costflow.tls_diagnostics.v1"
+TLS_HOSTNAME = "api.costflowx.com"
+TLS_CERTIFICATE = Path("/etc/nginx/ssl/api.costflowx.com/fullchain.pem")
+TLS_OPENSSL = Path("/usr/bin/openssl")
+TLS_SYSTEMCTL = Path("/usr/bin/systemctl")
+TLS_MONITOR_UNITS = ()  # Actual installed TLS monitor identity is not supplied.
+TLS_PROPERTIES = (
+    "Id", "LoadState", "ActiveState", "SubState", "Result",
+    "ExecMainCode", "ExecMainStatus", "LastTriggerUSecMonotonic",
+)
+TLS_COMMANDS = {
+    "tls_certificate": (
+        str(TLS_OPENSSL), "x509", "-in", str(TLS_CERTIFICATE), "-noout",
+        "-startdate", "-enddate", "-sha256", "-fingerprint",
+        "-checkhost", TLS_HOSTNAME,
+    ),
+    **{
+        "tls_monitor_" + str(index): (
+            str(TLS_SYSTEMCTL), "show", "--no-pager",
+            "--property=" + ",".join(TLS_PROPERTIES), unit,
+        )
+        for index, unit in enumerate(TLS_MONITOR_UNITS)
+    },
+}
+
 
 class InventoryError(Exception):
     """Only fixed codes may cross the stdout boundary."""
@@ -355,7 +383,8 @@ def _metadata(raw: str | None) -> dict:
 
 
 def _run_fixed(key: str, deadline: float) -> str:
-    if key not in COMMANDS:
+    command = COMMANDS.get(key) or TLS_COMMANDS.get(key)
+    if command is None:
         _fail("command_not_allowed")
     if os.geteuid() != 0:
         _fail("privileged_read_required")
@@ -364,7 +393,7 @@ def _run_fixed(key: str, deadline: float) -> str:
         _fail("time_limit")
     # No inherited HOME/DOCKER_*/PATH/proxy/netrc config; no shell or CLI plugins.
     process = subprocess.Popen(
-        COMMANDS[key],
+        command,
         cwd="/",
         env={"LANG": "C", "LC_ALL": "C"},
         shell=False,
@@ -404,6 +433,113 @@ def _run_fixed(key: str, deadline: float) -> str:
     finally:
         process.stdout.close()
     return data.decode("utf-8", errors="strict")
+
+
+def _tls_certificate(text: str) -> dict:
+    """Parse only four fixed public fields; discard all unrecognized output."""
+    if type(text) is not str or len(text) > 2048 or len(text.splitlines()) != 4:
+        _fail("invalid_tls_certificate")
+    lines = text.splitlines()
+    fields = {}
+    for line in lines:
+        name = ("notBefore" if line.startswith("notBefore=") else
+                "notAfter" if line.startswith("notAfter=") else
+                "fingerprint" if re.match(r"sha256 Fingerprint=", line, re.I) else
+                "hostname" if line.startswith("Hostname " + TLS_HOSTNAME + " ") else None)
+        if name is None or name in fields:
+            _fail("invalid_tls_certificate")
+        fields[name] = line
+    if set(fields) != {"notBefore", "notAfter", "fingerprint", "hostname"}:
+        _fail("invalid_tls_certificate")
+    dates = []
+    for name in ("notBefore", "notAfter"):
+        try:
+            dates.append(datetime.strptime(fields[name][len(name) + 1:], "%b %d %H:%M:%S %Y GMT")
+                         .replace(tzinfo=timezone.utc))  # noqa: UP017 -- host Python 3.10
+        except ValueError:
+            _fail("invalid_tls_certificate")
+    fingerprint = re.fullmatch(r"sha256 Fingerprint=((?:[0-9a-f]{2}:){31}[0-9a-f]{2})",
+                               fields["fingerprint"], re.I)
+    matches = "Hostname " + TLS_HOSTNAME + " does match certificate"
+    mismatch = "Hostname " + TLS_HOSTNAME + " does NOT match certificate"
+    if fingerprint is None or dates[0] >= dates[1] or fields["hostname"] not in {matches, mismatch}:
+        _fail("invalid_tls_certificate")
+    return {
+        "not_before": dates[0].strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "not_after": dates[1].strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "sha256_fingerprint": fingerprint[1].replace(":", "").lower(),
+        "hostname_matches": fields["hostname"] == matches,
+    }
+
+
+def _tls_monitor(text: str, unit: str) -> dict:
+    """Closed systemd properties, never status/logs/ExecStart/Environment."""
+    if unit not in TLS_MONITOR_UNITS or type(text) is not str or len(text) > 4096:
+        _fail("invalid_tls_monitor")
+    row = {}
+    for line in text.splitlines():
+        key, separator, value = line.partition("=")
+        if not separator or key not in TLS_PROPERTIES or key in row:
+            _fail("invalid_tls_monitor")
+        row[key] = value
+    if row.get("Id") != unit or not {"Id", "LoadState", "ActiveState", "SubState"} <= row.keys():
+        _fail("invalid_tls_monitor")
+    choices = {
+        "LoadState": {"loaded", "not-found", "error", "masked", "bad-setting", "stub", "merged"},
+        "ActiveState": {"active", "reloading", "inactive", "failed", "activating", "deactivating"},
+        "SubState": {"dead", "exited", "running", "failed", "auto-restart", "waiting", "elapsed", "start", "stop"},
+        "Result": {"", "success", "resources", "timeout", "exit-code", "signal", "core-dump",
+                   "watchdog", "start-limit-hit", "protocol"},
+    }
+    for field, allowed in choices.items():
+        if field in row and row[field] not in allowed:
+            _fail("invalid_tls_monitor")
+    for field in ("ExecMainCode", "ExecMainStatus", "LastTriggerUSecMonotonic"):
+        if field in row:
+            if re.fullmatch(r"\d{1,20}", row[field]) is None or int(row[field]) >= 2**64:
+                _fail("invalid_tls_monitor")
+            row[field] = int(row[field])
+    return row
+
+
+def _read_tls_extension(deadline: float) -> dict:
+    """Future versioned helper seam, after owner preflight and before UID drop.
+
+    This is not a CLI entry or an activation path. The existing v2 helper and
+    consumed TAT authorization remain unchanged. No source caller uses this seam.
+    """
+    preflight()  # Includes exact entry/instance, approved helper hash and clean env.
+    if (type(TLS_MONITOR_UNITS) is not tuple or len(TLS_MONITOR_UNITS) > 2
+            or any(type(unit) is not str or re.fullmatch(
+                r"[A-Za-z0-9][A-Za-z0-9_.-]{0,80}\.(?:service|timer)", unit
+            ) is None for unit in TLS_MONITOR_UNITS)
+            or len(set(TLS_MONITOR_UNITS)) != len(TLS_MONITOR_UNITS)):
+        _fail("invalid_tls_monitor")
+    for path in (TLS_OPENSSL, TLS_CERTIFICATE):
+        _trusted(path)
+    if TLS_MONITOR_UNITS:
+        _trusted(TLS_SYSTEMCTL)
+    return {
+        "certificate": _run_fixed("tls_certificate", deadline),
+        "monitor": [_run_fixed("tls_monitor_" + str(index), deadline)
+                    for index, _ in enumerate(TLS_MONITOR_UNITS)],
+    }
+
+
+def _tls_extension(raw: dict) -> dict:
+    """Pure closed output adapter, intended after the retained UID/capability drop."""
+    _keys(raw, {"certificate", "monitor"})
+    if type(raw["monitor"]) is not list or len(raw["monitor"]) != len(TLS_MONITOR_UNITS):
+        _fail("invalid_tls_monitor")
+    certificate = _tls_certificate(raw["certificate"])
+    units = [_tls_monitor(text, unit)
+             for text, unit in zip(raw["monitor"], TLS_MONITOR_UNITS, strict=True)]
+    return {
+        "schema": TLS_SCHEMA, "instance_id": INSTANCE, "hostname": TLS_HOSTNAME,
+        "certificate_source": "fixed_public_certificate_file",
+        "certificate": certificate,
+        "monitor": {"status": "observed" if units else "identity_not_bound", "units": units},
+    }
 
 
 def _rows(text: str) -> list:

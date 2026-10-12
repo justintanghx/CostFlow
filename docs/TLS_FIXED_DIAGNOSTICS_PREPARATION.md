@@ -1,0 +1,103 @@
+# Fixed TLS diagnostic extension — offline preparation
+
+This is source preparation, not installation, an active diagnostic route or a
+new production grant. The retained report executor, fixed CommandId
+`cmd-im4yg8hw`, one-shot activation, Git custody history and existing Invoke/query
+semantics are unchanged. Do not edit a consumed activation JSON to reuse it.
+
+## Reviewable entry and fixed scope
+
+`python scripts/host_report_git_orchestration.py --diagnostic-plan` produces an
+offline scope plan. It reads no credentials, activation record, SDK, production
+file or Git custody state, and performs no network or execution request. It
+accepts no other argument in combination with this flag. Existing default,
+`--live-report`, `--query-known` and `--prepare-cache` modes retain their behavior.
+
+The candidate extension in `ops_host_inventory.py` is deliberately **not called
+by the retained v2 collect/main entry**. Its only proposed target is Shanghai
+Lighthouse `lhins-aj1j9uqu`; its only certificate input is the owner-confirmed
+public chain `/etc/nginx/ssl/api.costflowx.com/fullchain.pem`. It never selects
+a caller path, private key, CSR, root-site certificate, URL, shell fragment,
+environment variable or database. OpenSSL receives only the fixed `x509`
+metadata options and hostname `api.costflowx.com`.
+
+`_read_tls_extension` retains the existing exact-entry/owner-hash/environment
+preflight, root-owned nonsymlink path checks and subprocess deadline/output
+limits. Raw public metadata stays inside the privileged collection phase;
+`_tls_extension` is the closed adapter intended **after the existing irreversible
+UID/group/capability drop**, before final JSON serialization. Unknown, duplicate
+or malformed output fails with a constant code. Child stderr is discarded.
+Only fixed schema/instance/hostname, UTC validity bounds, leaf SHA-256 fingerprint
+and hostname-match boolean are returned. An expired or hostname-mismatched
+certificate remains a visible observation, not a healthy claim.
+
+This measures the **leaf certificate on disk**, not intermediate expiry or the
+chain currently served by Nginx or a public edge. It performs no DNS/TLS/HTTP
+probe or trust-chain verification. A loaded/served-chain mismatch still needs
+separately authorized strict TLS verification.
+
+## Existing TLS monitor identity is still a gap
+
+No installed TLS monitor unit identity was supplied in this task or found in
+the inspected source. `TLS_MONITOR_UNITS` is an empty source literal. The
+extension returns `monitor.status=identity_not_bound` and no unit observations;
+the plan reports `activation_ready=false`. It does not guess certbot, acme.sh,
+timer names, cron paths or successful execution.
+
+After owner verification, at most two exact existing `.service`/`.timer` names
+may be bound in source. The fixed `systemctl show` property allowlist is
+`Id`, `LoadState`, `ActiveState`, `SubState`, `Result`, `ExecMainCode`,
+`ExecMainStatus`, `LastTriggerUSecMonotonic`. There is no listing/glob, `status`,
+journal, `ExecStart`, `Environment`, status text or task execution. Missing,
+inactive and failed states remain visible when returned; a command error blocks
+the observation. Missing optional properties mean unknown, not success.
+Monotonic timestamps are boot-relative microseconds and
+do not prove a recent successful certificate check or alert delivery. If the
+actual monitor uses cron, this unit adapter is not its reader; its exact
+nonsecret state interface must be reviewed first.
+
+## Reuse and next activation boundary
+
+The next versioned diagnostic helper/report binding must reuse
+`host_report_git_orchestration.py`, the retained pinned Tencent SDK,
+`host_report_git_custody.py` and fixed request/query protocol. The extension is
+not accepted as a v2 report under the old helper hash. No new live mode,
+CommandId, helper hash, policy hash, custody branch/epoch or activation file is
+manufactured here. That is an explicit interface gap, not a hidden fallback.
+
+After independent review and a separate owner safety approval, activation needs:
+
+1. Confirm the actual monitor identity and host certificate/tool ownership.
+2. Bind a reviewed versioned helper entry and closed report schema to its real
+   bytes/hash; preserve the installed old helper/CommandId and consumed grant.
+3. Have the owner register one immutable, parameter-disabled diagnostic command
+   for this exact instance, and bind its actual returned CommandId and settings
+   in the existing reader/operation definition. No invented or reused ID.
+4. Review the exact instance/command grant and caller fencing; initialize or
+   transition custody only through the existing reviewed continuity procedure,
+   after resolving unknown submissions. No JSON reset or automatic epoch expiry.
+5. Install only the reviewed bytes through the owner-controlled trusted launcher
+   and activate the source/operation-bound existing entry; perform a fresh bounded
+   readback before accepting a production result.
+
+CAS/one-executor coordination and the rule that an unknown submission is never
+retried remain in the existing custody code. A known invocation may only be
+queried through its bound IDs. No deploy/rollback/renew/reload/restart interface,
+installer, task registration, CAM change, credential setup or CI is included.
+
+**CAM is not a proof that every invocation field is closed.** Resource scoping
+does not by itself fence user/cwd/timeout/parameter/COS overrides, direct raw
+credential callers, agent startup hooks or account-wide request frequency.
+Keep the existing local fixed-payload/settings guards and separately verify
+the actual grant and trusted launcher. Do not claim this source seam closes
+those provider/agent gaps or grants arbitrary SSH/shell authority.
+
+## Offline validation
+
+Run the focused synthetic TLS tests plus retained host/report/custody/native-Git
+tests. New TLS tests forbid real child processes, sockets, SDK/credential access
+and custody initialization. Existing custody fixtures use only temporary local
+Git refs to exercise CAS, unknown submissions and query recovery. Optional SDK
+tests may skip when its existing runtime is absent; do not claim that as SDK or
+production qualification. No application code or dependency locks are changed,
+so generated product API documentation is unaffected.

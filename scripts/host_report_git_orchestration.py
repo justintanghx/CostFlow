@@ -447,17 +447,36 @@ def doctor():
             "credentials_read": False, "network_calls": 0, "runtime_initialized": False}
 
 
+def diagnostic_plan():
+    """Offline scope review only; never activate or widen the retained v2 route."""
+    inventory = load("costflow_prepared_tls_scope", "ops_host_inventory.py")
+    return {
+        "mode": "diagnostic-plan", "live_authorized": False, "activation_ready": False,
+        "runtime_initialized": False, "credentials_read": False, "network_calls": 0,
+        "instance_id": report.INSTANCE, "region": report.REGION,
+        "tls_schema": inventory.TLS_SCHEMA, "hostname": inventory.TLS_HOSTNAME,
+        "public_certificate_path": str(inventory.TLS_CERTIFICATE),
+        "monitor_units": list(inventory.TLS_MONITOR_UNITS),
+        "monitor_identity_verified": False,
+        "retained_command_id": report.COMMAND, "new_command_id": None,
+        "activation_gaps": ["monitor_identity", "versioned_helper_and_report_binding",
+                            "new_fixed_command_id_and_owner_grant"],
+    }
+
+
 def main(argv=None):
     args = list(sys.argv[1:] if argv is None else argv)
     try:
         if args in (["--help"], ["-h"]):
-            print("Usage: host_report_git_orchestration.py [--doctor|--prepare-cache|--live-report|--query-known]\n"
+            print("Usage: host_report_git_orchestration.py [--doctor|--diagnostic-plan|--prepare-cache|--live-report|--query-known]\n"
                   "Closed by default. No automatic state initialization, Invoke retry or scheduling.")
             return 0
         if not args:
             result = {"mode": "prepared-disabled", "live_authorized": False, "runtime_initialized": False}
         elif args == ["--doctor"]:
             result = doctor()
+        elif args == ["--diagnostic-plan"]:
+            result = diagnostic_plan()
         elif len(args) == 1 and args[0] in {"--prepare-cache", "--live-report", "--query-known"}:
             result = execute(args[0][2:])
         else:
