@@ -104,10 +104,29 @@ Run the focused synthetic TLS tests plus retained host/report/custody/native-Git
 tests. New TLS tests forbid real child processes, sockets, SDK/credential access
 and custody initialization. Existing custody fixtures use only temporary local
 Git refs to exercise CAS, unknown submissions and query recovery. Optional SDK
-tests may skip when its existing runtime is absent; do not claim that as SDK or
-production qualification. The prior incident venv
-`/tmp/costflow-tencent-incident-5zs0mzsu` was inspected without credentials:
-common/Lighthouse 3.1.177 are present, but the required TAT 3.1.106 package is
-absent. It cannot complete the 19 skipped TAT SDK tests, and no dependency was
-installed to conceal that gap. No application code or dependency locks are changed,
-so generated product API documentation is unaffected.
+tests initially skipped when the optional runtime was absent. The prior incident
+venv contained common/Lighthouse 3.1.177 but no TAT 3.1.106; those 19 skips were
+not reported as passes.
+
+On 2026-10-12, a separately authorized supplemental venv used Python 3.13.7 and
+the unchanged hash-locked `tencent-tat-readonly-sdk.txt` (including the retained
+Lighthouse lock). Official PyPI wheels were installed with `--require-hashes`,
+`--only-binary=:all:` and no cloud credentials. `pip check` passed. The exact
+previously skipped **19 SDK tests passed, zero skips, plus 31 subtests**. The
+real SDK's models/signing/serialization ran against intercepted HTTP responses;
+global HTTP/DNS/socket/netrc guards recorded zero unintercepted attempts. Git
+fixtures used owned temporary local bare repositories. The isolated doctor
+imports SDK/locks and reads the kernel clock only. No actual API query/Invoke,
+credential read, production operation or new grant occurred.
+
+Independent review also required two test-only `os.geteuid` monkeypatch calls
+to use `raising=False`, supporting platforms without that attribute. The
+affected synthetic test file plus related subprocess/privilege-boundary subset
+passed **48 tests with zero skips**. No test partition or skip was added; this
+is not native Windows qualification. The prior **195 passes and 91 subtests**
+remain separate historical evidence; the unchanged implementation suite was
+not mechanically rerun. Supplemental JUnit and environment manifests are
+separate artifacts bound to the final review commit.
+
+No application code, dependency lock or installed project/system Python is
+changed, so generated product API documentation is unaffected.

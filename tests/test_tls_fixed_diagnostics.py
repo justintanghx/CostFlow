@@ -213,7 +213,7 @@ def test_tls_child_keeps_fixed_argv_clean_environment_and_discarded_stderr(monke
     monkeypatch.setattr(inventory.subprocess, "Popen", popen)
     monkeypatch.setattr(inventory.selectors, "DefaultSelector", Selector)
     monkeypatch.setattr(inventory.os, "read", lambda fd, size: next(chunks))
-    monkeypatch.setattr(inventory.os, "geteuid", lambda: 0)
+    monkeypatch.setattr(inventory.os, "geteuid", lambda: 0, raising=False)
     monkeypatch.setattr(inventory.time, "monotonic", lambda: 1)
     assert inventory._run_fixed("tls_certificate", 10) == CERTIFICATE
     assert captured["argv"] == (
@@ -229,7 +229,7 @@ def test_tls_child_keeps_fixed_argv_clean_environment_and_discarded_stderr(monke
 
 
 def test_tls_deadline_expires_before_process_creation(monkeypatch):
-    monkeypatch.setattr(inventory.os, "geteuid", lambda: 0)
+    monkeypatch.setattr(inventory.os, "geteuid", lambda: 0, raising=False)
     monkeypatch.setattr(inventory.time, "monotonic", lambda: 10)
     with pytest.raises(inventory.InventoryError, match="^time_limit$"):
         inventory._run_fixed("tls_certificate", 9)
