@@ -1,0 +1,11 @@
+{
+  "source": "Coordinator-forwarded server observation; no server or API read performed by archiving task",
+  "status_utc": "2026-10-12T07:06:38Z",
+  "failed_check": "web_certificate_expires_within_30_days",
+  "diagnosis": "main website certificate expired",
+  "monitor_issue": "failure does not update baseline; repeated reload may occur",
+  "repeated_reload_actual_count": "not established by this receipt",
+  "proposed_change": "pure read-only monitoring",
+  "approval_status": "user asked; approval pending",
+  "monitor_modified_by_archiving_task": false
+}

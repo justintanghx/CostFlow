@@ -1,0 +1,81 @@
+{
+  "started_at": "2026-10-12T07:28:31.363731+00:00",
+  "completed_at": "2026-10-12T07:28:34.954646+00:00",
+  "exit_code": 0,
+  "pinned_cli": "/workspace/CostFlow-TLS-Recovery-d16aaa8d/scripts/tls_diagnostic_cli_v1.py",
+  "argv": [
+    "--query-known"
+  ],
+  "source_modified": false,
+  "query_result": {
+    "result": "success",
+    "mode": "query-known",
+    "invocation_id": "inv-t9sgu2g4aa",
+    "task_id": "invt-t9sgu2g4ab",
+    "task_status": "SUCCESS",
+    "report_qualified": false,
+    "RequestId": "e8e009c5-a23a-4e9e-9a4c-5d28e2ca0e55",
+    "custody_written": false
+  },
+  "request_counts": [
+    {
+      "DescribeCommands": 1,
+      "InvokeCommand": 0,
+      "DescribeInvocationTasks": 1
+    }
+  ],
+  "network_counts": [
+    {
+      "ls-remote": 1,
+      "fetch": 0,
+      "push": 0
+    }
+  ],
+  "api_receipts": [
+    {
+      "action": "DescribeCommands",
+      "response_utc": "2026-10-12T07:28:34.175914+00:00",
+      "RequestId": "84c7b4c1-8b71-44f4-95a6-4c9b5dc8e67b"
+    },
+    {
+      "action": "DescribeInvocationTasks",
+      "response_utc": "2026-10-12T07:28:34.909809+00:00",
+      "RequestId": "e8e009c5-a23a-4e9e-9a4c-5d28e2ca0e55",
+      "total_count": 1,
+      "tasks": [
+        {
+          "invocation_id": "inv-t9sgu2g4aa",
+          "task_id": "invt-t9sgu2g4ab",
+          "command_id": "cmd-r4ypm4jm",
+          "instance_id": "lhins-aj1j9uqu",
+          "status": "SUCCESS",
+          "exit_code": 0,
+          "dropped": 0
+        }
+      ]
+    }
+  ],
+  "http_receipts": [
+    {
+      "action": "DescribeCommands",
+      "request_utc": "2026-10-12T07:28:33.423545+00:00",
+      "http_status": 200,
+      "response_utc": "2026-10-12T07:28:34.172472+00:00"
+    },
+    {
+      "action": "DescribeInvocationTasks",
+      "request_utc": "2026-10-12T07:28:34.210729+00:00",
+      "http_status": 200,
+      "response_utc": "2026-10-12T07:28:34.907954+00:00"
+    }
+  ],
+  "git_network": [
+    {
+      "action": "ls-remote",
+      "utc": "2026-10-12T07:28:31.780857+00:00"
+    }
+  ],
+  "denials": [],
+  "new_epoch_or_anchor": false,
+  "old_v2_state_or_activation_read": false
+}

@@ -1,0 +1,37 @@
+{
+  "archive_hashes_describe": "serialized copies here, not a claim of original-byte equality",
+  "archived_utc": "2026-10-12T07:37:07.675581+00:00",
+  "archiving_scope": {
+    "Actions_dispatched": 0,
+    "Invoke_calls": 0,
+    "Tencent_or_other_cloud_API_calls": 0,
+    "activation_changes": 0,
+    "code_changes": false,
+    "production_changes": 0
+  },
+  "copy_method": "Complete coordinator-forwarded JSON content; parsed archive equality verified; original files in the other environment not accessed",
+  "files": {
+    "final-receipt.json": {
+      "bytes": 6529,
+      "sha256": "e3da2d18a7f0fece630f255660493834e4a0d2128e64048947ab88e98fd20d8d"
+    },
+    "monitor-follow-up.json": {
+      "bytes": 562,
+      "sha256": "6aa903bf8253ec06d7510e60639e783471832e855edba8132724b6b1240f5337"
+    },
+    "query-audit.json": {
+      "bytes": 2102,
+      "sha256": "81ad481174a67a4eef46392003f7f44bd5da8981fb18bfd5f35f65d045b07570"
+    }
+  },
+  "monitor_followup_source": "coordinator-forwarded separate server observation; no server read here",
+  "monitor_read_only_change_approval": "pending",
+  "original_file_byte_sha256_supplied": false,
+  "source_parent_thread": "01a0f1b4-69d1-736e-8a8e-63c9760ee02b",
+  "source_receipt_paths": [
+    "/workspace/tls-migration-20261012/final-receipt.json",
+    "/workspace/tls-migration-20261012/query-audit.json"
+  ],
+  "source_task": "01a12efc-0a15-75d0-9257-90fa8851c0aa",
+  "validation": "passed JSON source equality, query/freshness/authority boundaries, unchanged code/config/workflows, local links and diff check"
+}

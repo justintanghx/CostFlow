@@ -89,6 +89,17 @@ was failed/exit-code with ExecMainStatus2 at07:06:38Z. This successful diagnosti
 observed a failing monitor; it does not identify its failed check or prove alert
 delivery. These observations are historical, not continuing current health.
 
+The coordinator subsequently supplied the separate server diagnosis for that
+07:06:38UTC failure: `web_certificate_expires_within_30_days`, caused by the main
+website certificate being expired. This identifies the monitor failure through
+another task's server observation; the fixed TLS report itself did not include
+the failed-check name. It does not establish alert delivery. The coordinator also
+reports that a failed check does not update the monitor's baseline, so repeated
+reload may occur; no actual reload count is established here. A proposed change
+to purely read-only monitoring has been put to the user and remains **pending
+approval**. This archive makes no monitor/script/service/certificate change.
+See [forwarded monitor follow-up](rehearsal/tls-fixed-diagnostics-20261012/migration-query-only-20261012/monitor-follow-up.json).
+
 New-process `--query-known` returned the same Invocation/Task, SUCCESS,
 report_qualified=true at that read and custody_written=false. Remote head before
 and after query was identical. Report freshness is limited to300 seconds: later
@@ -112,14 +123,49 @@ client, exact command/instance, one-use permit and Git CAS; preserve unknown
 submission blocking. A past approval or elapsed cooldown is not automatic new
 submission authority. No automation or further Invoke was scheduled here.
 
-## Cross-environment recovery: prepared, not yet exercised
+## Cross-environment query-only recovery: passed after task initialization
 
-Only this selected cloud workspace has a verified active0600 file at
-`/workspace/.costflow-tls-diagnostic-v1.activation.json`. Its existence does not
-prove another environment has it, has secrets, has Git access, or survives machine
-replacement. Migration to a different cloud environment remains **not exercised**.
-Remote Git custody, pinned source and these nonsecret receipts are portable;
-execution capability must be re-established on that new environment.
+Separate task `01a12efc-0a15-75d0-9257-90fa8851c0aa` completed query-only recovery
+in a fresh environment at `2026-10-12T07:30:18.527518+00:00`. The coordinator
+forwarded its complete nonsecret final receipt and query audit; this archive
+does not repeat the remote queries. Environment hostname `b6fe9fe7aea6` initially
+had no bootstrap checkout, bootstrap venv/helper or TLS activation. Existing
+secret injection was present, without printing or copying values.
+
+Its actual setup mode was **initialized_in_task**: canonical Start ran with
+SHA256 `f413b15c6c55f0fef7d8a074255917b8f857814234b0009d6d59490b9fb64b61`,
+exit0; source doctor,113 locked application dependencies, pip check, separate
+optional SDK doctor and trusted kernel clock passed. Platform automatic Install/
+Start, automatic activation inheritance and a published reusable environment
+update remain **unverified/not completed**. A local0600 file is still not proof
+that all future environments automatically inherit execution capability.
+
+The fresh environment strictly verified the same six-state history, rebuilt its
+own owner1000/0600 regular, single-link activation from the disabled template,
+and retained the same reviewed executable commit/tree, operation, epoch and
+anchor. Authority was query-only: no live-executor transfer or future Invoke
+authority was asserted. The source was clean and unchanged. No new epoch/anchor,
+Git push, custody mutation, production/CAM/resource write or user computer/web
+login was involved. The two read APIs each ran once and returned HTTP200:
+
+| Action | Response UTC | RequestId |
+| --- | --- | --- |
+| DescribeCommands | 07:28:34.175914 | `84c7b4c1-8b71-44f4-95a6-4c9b5dc8e67b` |
+| DescribeInvocationTasks | 07:28:34.909809 | `e8e009c5-a23a-4e9e-9a4c-5d28e2ca0e55` |
+
+Invocation `inv-t9sgu2g4aa` / Task `invt-t9sgu2g4ab` remained SUCCESS, exit0,
+dropped0. Query returned **report_qualified=false** because the historical
+07:08:54UTC observation exceeded the300-second freshness window. It is not a new
+TLS observation. Remote head `88536c99...`, its closed record, completed/sequence1
+and cooldown08:08:55UTC were unchanged. Migration query request identity was not
+independently CloudAudited; the earlier exact principal audit remains separately
+attributed evidence. Full product release qualification remains false.
+
+This completes the manual task-initialized, cross-environment **query-only**
+recovery boundary. Automatic reusable-environment Install/Start/activation,
+fresh-report acquisition, live-executor transfer and full production release
+remain separate unqualified boundaries. Subsequent environments still need to
+re-establish the following controls from remote bindings and existing injection:
 
 1. Use the repository's canonical cloud Start and a fresh dedicated clean checkout
    of the exact **executable** commit/tree above. This documentation successor is
@@ -137,7 +183,9 @@ execution capability must be re-established on that new environment.
    epoch or anchor, or replace the current state with this historical snapshot.
    If the head has legitimately advanced, inspect its actual state and authorization
    rather than claiming the recorded sequence1 is still current.
-4. Obtain the coordinator's sole-executor transfer and current authority. Use the
+4. Obtain current coordinator authority; query-only recovery need not assert a
+   live-executor transfer. A future submitting executor must separately obtain
+   sole-executor transfer. Use the
    committed **disabled** nonsecret activation recovery template as binding data,
    retaining the real epoch/anchor and exact executable source. Update reference
    strings only to actual confirmed transfer evidence. After strict remote/source
@@ -164,8 +212,10 @@ execution capability must be re-established on that new environment.
 
 This recovery path runs entirely in an authorized cloud environment. It depends
 on that environment's existing Git route, secret injection, runtime and trusted
-clock, not on a user computer being logged in or powered on. Only new-process
-recovery in the same cloud environment has been demonstrated so far.
+clock, not on a user computer being logged in or powered on. Same-environment
+new-process recovery and a separate fresh environment's task-initialized
+query-only recovery are now evidenced; no actual computer shutdown test or
+platform automatic-start qualification is claimed.
 
 ## Durable nonsecret records
 
@@ -173,6 +223,7 @@ recovery in the same cloud environment has been demonstrated so far.
 - [Actual cloud receipts](rehearsal/tls-fixed-diagnostics-20261012/cloud-acceptance-20261012/)
 - [Owner installation and canonical policy](rehearsal/tls-fixed-diagnostics-20261012/owner-binding-20261012/)
 - [Identity confirmation and initial-rule review](rehearsal/tls-fixed-diagnostics-20261012/initial-ready-correction/)
+- [Forwarded fresh-environment migration receipts and archive provenance](rehearsal/tls-fixed-diagnostics-20261012/migration-query-only-20261012/)
 
 Cloud receipt files were copied byte-for-byte against the final SHA256 index.
 Report reconstructed canonical bytes have digest `18924b60...`; the custody's
