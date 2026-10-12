@@ -210,6 +210,12 @@
       "bytes": 755,
       "sha256": "cd2af793b49d37759cbda3932b72a667346b5e8ac147354f8594c16854f6816b",
       "original_local_bytes_verified": true
+    },
+    {
+      "path": "LOCAL_WSL_SERVER_HANDOFF.md",
+      "bytes": 10083,
+      "sha256": "9e0ec5814a446ea9e711dc0f3710f42a9d3f9ecc20aa40877f1e28884740fdcc",
+      "original_local_bytes_verified": null
     }
   ]
 }
