@@ -244,6 +244,8 @@ def validate_runtime_binding(grant, receipt, admission, env, now, authorization_
                "ref": "GITHUB_REF", "run_id": "GITHUB_RUN_ID", "actor": "GITHUB_ACTOR", "triggering_actor": "GITHUB_TRIGGERING_ACTOR"}
     require(all(context[k] == env.get(v) for k, v in mapping.items())
             and env.get("GITHUB_RUN_ATTEMPT") == "1" and env.get("GITHUB_RUN_NUMBER") == str(allocation["qa"]["run_number"])
+            and env.get("GITHUB_SHA") == context["workflow_sha"]
+            and env.get("GITHUB_WORKFLOW_REF") == context["repository"] + "/" + grant["qa_pin"]["workflow_path"] + "@" + context["ref"]
             and env.get("GITHUB_ACTIONS") == "true" and env.get("RUNNER_ENVIRONMENT") == "github-hosted"
             and env.get("RUNNER_OS") == "Windows", "HOST")
     return context
