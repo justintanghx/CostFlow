@@ -61,9 +61,11 @@ The plan's `monitor_expected_schedule` records the owner-confirmed schedule,
 not a fresh schedule read or a proof of execution. No unit file is dumped.
 Neither unit status nor a start/exit timestamp proves a successful certificate
 check or alert delivery. The identity observation is historical scope evidence,
-not current health. `activation_ready` remains false because the new
-owner installation, actual CommandId/grant and clean source activation bindings
-do not exist. Source helper/report bindings are now implemented.
+not current health. `activation_ready` remains false because the
+independent custody epoch/anchor and clean source activation bindings
+do not exist. Owner installation and actual CommandId/grant readbacks were
+subsequently supplied; see the custody initialization review. Source helper/report
+bindings are now implemented.
 
 ## Reuse and next activation boundary
 
@@ -71,9 +73,10 @@ The independent versioned diagnostic helper/report binding reuses
 `host_report_git_orchestration.py`, the retained pinned Tencent SDK,
 `host_report_git_custody.py` and fixed request/query protocol. The extension is
 not accepted as a v2 report under the old helper hash. The v1 live/query/cache
-CLI flags exist but are blocked before runtime access while CommandId/grant are
-unregistered. No actual CommandId, grant, custody branch/epoch or activation
-file is manufactured here. Helper/body/library hashes are source-derived;
+CLI flags exist; initial unregistered blocking is tested, and owner binding
+now supplies the actual CommandId/grant. They remain blocked without the
+separate clean source/custody activation. No custody branch/epoch or activation
+file is created here. Helper/body/library hashes are source-derived;
 none pretends to be a production installation receipt.
 
 After independent review and a separate owner safety approval, activation needs:

@@ -131,12 +131,35 @@ def test_strict_report_rejects_wrong_binding_secret_fields_and_staleness(change)
 
 @pytest.mark.parametrize("args", [[], ["--plan"], ["--live-report"], ["--query-known"], ["--prepare-cache"]])
 def test_unregistered_cli_cannot_read_activation_or_construct_runtime(monkeypatch, capsys, args):
+    monkeypatch.setattr(cli.contract, "COMMAND", None)
     monkeypatch.setattr(cli.os, "open", lambda *_a, **_k: pytest.fail("Unregistered activation read"))
     monkeypatch.setattr(cli.engine, "NativeGit", lambda *_a, **_k: pytest.fail("Unregistered runtime"))
     status = cli.main(args)
     value = json.loads(capsys.readouterr().out)
     assert value["activation_ready"] is False
     assert status == int(args in (["--live-report"], ["--query-known"], ["--prepare-cache"]))
+
+
+def test_owner_registration_and_grant_are_exact_source_bindings():
+    assert cli.contract.COMMAND == "cmd-r4ypm4jm"
+    assert cli.contract.GRANT_POLICY_SHA256 == "b66f72feec11c291833a46f7849c6365e22654efc22f7a8adeb67ab736a95e5a"
+    assert cli.contract.REPORT.COMMAND == cli.contract.COMMAND
+    assert cli.contract.invoke_payload() == {"CommandId": "cmd-r4ypm4jm", "InstanceIds": ["lhins-aj1j9uqu"]}
+    assert cli.plan()["activation_ready"] is False
+
+
+def test_new_initial_epoch_is_not_approval_hash_and_first_call_waits_a_real_hour():
+    engine = cli.engine
+    epoch = "f" * 32  # Synthetic epoch, not a live initialization.
+    now = int(time.time())
+    record = engine.custody.seed_record(epoch, engine.custody.ClockSample(now, True), scope=cli.contract.SCOPE)
+    engine.custody.validate_record(record, epoch, scope=cli.contract.SCOPE)
+    assert record["installation_epoch"] == epoch
+    assert record["operation_sha256"] == cli.contract.OPERATION_SHA256
+    assert record["next_request_after"] == now + 3600
+    assert record["sequence"] == 0 and record["phase"] == "ready"
+    assert record["history_continuity"] == "broken"
+    assert record["invocation_id"] is None and record["task_id"] is None
 
 
 def test_new_scope_cannot_consume_v2_state_and_unknown_submission_does_not_retry(tmp_path, monkeypatch):

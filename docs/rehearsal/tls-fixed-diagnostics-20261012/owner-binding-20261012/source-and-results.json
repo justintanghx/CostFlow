@@ -1,0 +1,174 @@
+{
+  "activation_file_present": false,
+  "anchor_created": false,
+  "binding": {
+    "api_version": "2020-10-28",
+    "body_sha256": "2f7a2faddaa445748d6a110d865f53f687fa7c562cdc2d7ef31d8b8857cf89bb",
+    "command_id": "cmd-r4ypm4jm",
+    "endpoint": "tat.tencentcloudapi.com",
+    "grant_policy_sha256": "b66f72feec11c291833a46f7849c6365e22654efc22f7a8adeb67ab736a95e5a",
+    "helper_sha256": "3a10c0eaed946c08950bd2c67c3104e74b3d0d90d4f025900acaf2c778ada0e4",
+    "instance_id": "lhins-aj1j9uqu",
+    "inventory_sha256": "768aff809a49947db291c378c28ae5df81f0f73604f490f5a77b4c2881668180",
+    "output_cos": false,
+    "parameters": false,
+    "region": "ap-shanghai",
+    "registration": "registered_grant_bound_activation_pending",
+    "report_schema": "costflow.tls_diagnostic_report.v1",
+    "timeout": 50,
+    "username": "root",
+    "version": "tls-diagnostic-v1",
+    "working_directory": "/"
+  },
+  "custody_ref_observed": "absent; read-only observation, no initialization",
+  "epoch_generated": false,
+  "evidence_sha256": {
+    "grant-policy.canonical.json": "b66f72feec11c291833a46f7849c6365e22654efc22f7a8adeb67ab736a95e5a",
+    "grant-readback.json": "9bb2bdafb5749cdc189efbf2d333375a0a6bf286c5cd3494480f8eeb6e574d6d",
+    "install-and-validation-summary.json": "8d3e0340bbd5757665aca871c7ba64987ab29e8a49934c8a7b261f7ed4ed254e",
+    "owner-local-acceptance.raw.json": "5df7f2035a77abf5a0294284b813badf546a5af59fd51500f0a978778056ae1b",
+    "package.plan.json": "e138dff03aeb6dd10b183e04b82ccd0eee1595eb3742331380450a2e09e95a37",
+    "package20.junit.xml": "abfd834e6e4359a012b3d70898939259364d778c4dfd8f352920483b192637ec"
+  },
+  "installed_helper_library_hashes": "unchanged and verified",
+  "offline_verification_recorded_utc": "2026-10-12T06:52:58.862037+00:00",
+  "operation_sha256": "7211be023d537f33afa730253f4041ce3c81f80f86f9bef176c89c486dc142aa",
+  "python310_ast": "passed",
+  "source_base_commit": "5b0f6f066dcc031bbf23a9782c4471d709b99a4e",
+  "targeted_tests": {
+    "errors": 0,
+    "failed": 0,
+    "passed": 20,
+    "skipped": 0
+  },
+  "tat_invoked": false,
+  "workflow_review": {
+    "branch": "prep/tls-fixed-diagnostics-20261012",
+    "events": [
+      "pull_request",
+      "push",
+      "workflow_dispatch"
+    ],
+    "push_branch_match": false,
+    "push_rules": 19,
+    "rules": [
+      {
+        "branches": [
+          "main",
+          "master"
+        ],
+        "file": ".github/workflows/ci.yml"
+      },
+      {
+        "branches": [
+          "cloud/costflow-foundation-20261001"
+        ],
+        "file": ".github/workflows/cloud-foundation-first-run.yml"
+      },
+      {
+        "branches": [
+          "cloud/windows-unsigned-activation-20261002"
+        ],
+        "file": ".github/workflows/cloud-foundation.yml"
+      },
+      {
+        "branches": [
+          "cloud/costflow-foundation-20261001"
+        ],
+        "file": ".github/workflows/cloud-perf-foundation-smoke.yml"
+      },
+      {
+        "branches": [
+          "cloud/signing-native-ownership-activation-v4"
+        ],
+        "file": ".github/workflows/cloud-signing-native-rehearsal.yml"
+      },
+      {
+        "branches": [
+          "cloud/signing-root-rehearsal-activation-v7"
+        ],
+        "file": ".github/workflows/cloud-signing-root-rehearsal.yml"
+      },
+      {
+        "branches": [
+          "cloud/unsigned-product-activation-v5"
+        ],
+        "file": ".github/workflows/cloud-unsigned-product.yml"
+      },
+      {
+        "branches": [
+          "cloud/velopack-fixture-activation-v3"
+        ],
+        "file": ".github/workflows/cloud-velopack-fixture.yml"
+      },
+      {
+        "branches": [
+          "cloud/windows-unified-activation-20261002"
+        ],
+        "file": ".github/workflows/cloud-windows-acceptance.yml"
+      },
+      {
+        "branches": [
+          "cloud/windows-baseline-inventory-activation-20261003"
+        ],
+        "file": ".github/workflows/cloud-windows-baseline-inventory.yml"
+      },
+      {
+        "branches": [
+          "cloud/windows-coherent-guard-activation-20261003"
+        ],
+        "file": ".github/workflows/cloud-windows-historical-diagnostic.yml"
+      },
+      {
+        "branches": [
+          "cloud/windows-native-upgrade-activation-20261004"
+        ],
+        "file": ".github/workflows/cloud-windows-native-upgrade.yml"
+      },
+      {
+        "branches": [
+          "cloud/windows-census-native-details-activation-20261003"
+        ],
+        "file": ".github/workflows/cloud-windows-observer-launch-selfcheck.yml"
+      },
+      {
+        "branches": [
+          "cloud/windows-targeted-guard-activation-20261003"
+        ],
+        "file": ".github/workflows/cloud-windows-targeted-diagnostic.yml"
+      },
+      {
+        "branches": [
+          "cloud/native-source-auth-qualify-20261002"
+        ],
+        "file": ".github/workflows/native-source-auth.yml"
+      },
+      {
+        "branches": [
+          "cloud/private-postgres-qualify-20261002"
+        ],
+        "file": ".github/workflows/private-postgres-source.yml"
+      },
+      {
+        "branches": [
+          "cloud/same-host-components-delivery-20261004"
+        ],
+        "file": ".github/workflows/same-host-components-synthetic.yml"
+      },
+      {
+        "branches": [
+          "cloud/same-host-recovery-path-qualify-20261003"
+        ],
+        "file": ".github/workflows/same-host-recovery-synthetic.yml"
+      },
+      {
+        "branches": [
+          "cloud/synthetic-fresh-cluster-qualify-20261002"
+        ],
+        "file": ".github/workflows/synthetic-fresh-cluster.yml"
+      }
+    ],
+    "workflow_delta_from_base": false,
+    "workflows": 26
+  }
+}

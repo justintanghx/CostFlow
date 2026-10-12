@@ -78,10 +78,12 @@ owner-only regular file0600, independent of v2. It binds schema
 `costflow.tls_diagnostic_activation.v1`, enabled flag, exact clean source commit/
 tree, operation hash, installation epoch/anchor and the **existing** owner,
 continuity, fenced-caller, resolved-unknown and grant-route reference fields.
-Actual returned CommandId and reviewed grant-policy hash are source literals
-currently `None`; activation JSON cannot supply/override them. A later source
-revision with those real values changes the operation/source binding and needs
-its own review. The command name is fixed `costflow-tls-diagnostic-v1`, SHELL,
+At initial review, CommandId/grant were `None`. Owner-console readback has now
+provided `cmd-r4ypm4jm` and the verified policy hash; they are fixed source
+literals. Activation JSON cannot supply/override them. See
+[TLS custody initialization](TLS_DIAGNOSTIC_V1_CUSTODY_INITIALIZATION.md). This source
+revision changes the operation/source binding; review must bind this revision.
+The command name is fixed `costflow-tls-diagnostic-v1`, SHELL,
 root, cwd `/`, timeout50, parameters disabled, no COS output. Reads compare exact
 body/settings before submission; signed requests close payload/action/endpoint.
 

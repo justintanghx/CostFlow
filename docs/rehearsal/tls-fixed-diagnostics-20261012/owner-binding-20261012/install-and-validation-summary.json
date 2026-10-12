@@ -1,0 +1,22 @@
+{
+  "source": "owner-supplied full installation receipt; summarized pins below, no server re-execution",
+  "schema": "costflow.tls_diagnostic_install_receipt.v1",
+  "source_commit": "5b0f6f066dcc031bbf23a9782c4471d709b99a4e",
+  "instance_id": "lhins-aj1j9uqu",
+  "started_utc": "2026-10-12T06:36:02.428102Z",
+  "finished_utc": "2026-10-12T06:36:02.550101Z",
+  "helper_sha256": "3a10c0eaed946c08950bd2c67c3104e74b3d0d90d4f025900acaf2c778ada0e4",
+  "inventory_sha256": "768aff809a49947db291c378c28ae5df81f0f73604f490f5a77b4c2881668180",
+  "approval_sha256": "1b65dbbe34762e44675409ffdbac89add6680cfe8b8aac5e22568e7a04b6070c",
+  "report_uid": 998,
+  "report_gid": 998,
+  "acceptance_exit_code": 0,
+  "acceptance_report_bytes": 1196,
+  "acceptance_report_sha256": "5df7f2035a77abf5a0294284b813badf546a5af59fd51500f0a978778056ae1b",
+  "installation_epoch": null,
+  "anchor_sha": null,
+  "tat_invoked": false,
+  "offline_validator_at_acceptance_time": "passed",
+  "actual_registered_command_id": "cmd-r4ypm4jm",
+  "grant_canonical_sha256": "b66f72feec11c291833a46f7849c6365e22654efc22f7a8adeb67ab736a95e5a"
+}

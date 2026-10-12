@@ -1,0 +1,12 @@
+{
+  "source": "owner console readback supplied in task",
+  "policy_name": "CostFlowDotOpsTlsDiagnosticV1",
+  "policy_id": 289428860,
+  "version": 1,
+  "associated_identity": "costflow-dot-ops",
+  "command_id": "cmd-r4ypm4jm",
+  "canonical_sha256": "b66f72feec11c291833a46f7849c6365e22654efc22f7a8adeb67ab736a95e5a",
+  "canonicalization": "json.dumps(sort_keys=True,separators=(comma,colon),ensure_ascii=True), no LF",
+  "effective_permissions_exclusive_verified": false,
+  "invoked": false
+}

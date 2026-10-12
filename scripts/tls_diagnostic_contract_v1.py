@@ -1,4 +1,4 @@
-"""One source-fixed TLS operation/report contract, without a registered command."""
+"""Source-fixed TLS operation/report contract; activation remains independent."""
 
 from __future__ import annotations
 
@@ -24,8 +24,8 @@ def load(name, filename):
 
 retained = load("costflow_tls_v1_retained_report", "tencent_tat_report.py")
 inventory = load("costflow_tls_v1_source_inventory", "ops_host_inventory.py")
-COMMAND = None  # Only an actual separately approved returned ID may replace this source literal.
-GRANT_POLICY_SHA256 = None  # Owner-approved actual scoped grant, not a fabricated policy receipt.
+COMMAND = "cmd-r4ypm4jm"  # Owner-console returned ID; never an argument/activation override.
+GRANT_POLICY_SHA256 = "b66f72feec11c291833a46f7849c6365e22654efc22f7a8adeb67ab736a95e5a"  # Exact owner-readback canonical policy.
 INSTANCE = "lhins-aj1j9uqu"
 BRANCH = "ops/tls-diagnostic-custody-v1"
 REF = "refs/heads/" + BRANCH
@@ -158,7 +158,7 @@ REPORT = SimpleNamespace(COMMAND=COMMAND, INSTANCE=INSTANCE, TERMINAL=retained.T
                          reader=reader, invoke_payload=invoke_payload, task_payload=task_payload,
                          validate_report=validate_report, payload=payload)
 OPERATION = {"version": "tls-diagnostic-v1", "command_id": COMMAND,
-             "registration": "not_registered" if COMMAND is None else "owner_registration_required",
+             "registration": "registered_grant_bound_activation_pending",
              "grant_policy_sha256": GRANT_POLICY_SHA256,
              "instance_id": INSTANCE, "region": retained.REGION, "endpoint": retained.ENDPOINT,
              "api_version": retained.VERSION, "body_sha256": BODY_HASH,
