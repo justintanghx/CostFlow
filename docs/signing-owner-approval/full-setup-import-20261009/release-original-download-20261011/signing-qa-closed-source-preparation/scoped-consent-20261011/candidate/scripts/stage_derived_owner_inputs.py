@@ -372,7 +372,9 @@ def git_public_get(http, transport, route, token, deadline, cap, clock, *, raw=F
         '/git/blobs/' + GIT_PUBLIC_BLOB}, 'GIT_ROUTE')
     require(clock() < deadline, 'GIT_DEADLINE')
     headers = {'Authorization': 'Bearer ' + token, 'X-GitHub-Api-Version': '2026-03-10',
-               'Accept': 'application/vnd.github.raw+json' if raw else 'application/vnd.github+json'}
+               'Accept': ('application/vnd.github.raw+json' if raw else
+                          'application/vnd.github.object+json' if route.startswith('/contents/') else
+                          'application/vnd.github+json')}
     response = None
     try:
         response = http._bounded_io(lambda timeout: transport.open(GIT_PUBLIC_API + route, headers, timeout),

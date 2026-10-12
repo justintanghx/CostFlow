@@ -24,7 +24,7 @@
     "run_number": 0,
     "workflow_id": 0,
     "workflow_path": ".github/workflows/cloud-signing-prepared.yml",
-    "workflow_sha256": "d137b42cfd14d58547859a2e84256d8b597863b3334e407a444be0669c899bcd"
+    "workflow_sha256": "88efb47aaf14e0170104cfe260bdc88b64963527814cbe0e894c4e2262f020c0"
   },
   "schema": "costflow.qa_exact_run_receiver_pin.v4"
 }

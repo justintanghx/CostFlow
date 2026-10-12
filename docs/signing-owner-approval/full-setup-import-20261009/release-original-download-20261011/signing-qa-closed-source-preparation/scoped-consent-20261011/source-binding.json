@@ -21,7 +21,7 @@
     "tree": "66f5e7de5c7d4d2aa830b77769517fd419239fff"
   },
   "baseline": "2.4.6",
-  "candidate_content_fingerprint_sha256": "fcb82c5e42cd3eab38f0ef624d3a60d28f5a4a70c251d7dee3e364464166d992",
+  "candidate_content_fingerprint_sha256": "df5db5203d3b0ff726708f693c8fd4c0a5e5de8df023a678356a38aace5cb7a5",
   "controller_files": {
     "scripts/cloud_qa_verification_approval.disabled.json": {
       "sha256": "09144de0c6403d953153410d0d567df2aed2a105755da8f91ef1df97404451a4"
@@ -48,8 +48,8 @@
   },
   "cross_run_admission": "Authentic workflow object ID plus independently frozen exact GitHub run-number slot for QA and issuer; official live metadata and complete bounded history; no local-only grant claim",
   "current_correction_base": {
-    "commit": "7a11fbb922faec3bdd7d1532d8d5395e3b05a236",
-    "tree": "1a727cd676138778f2fd172e831618471eeb9092"
+    "commit": "d3b39c6df3a37fcca0567bdfcfc3454ee858b9f8",
+    "tree": "df01f7b202e653579f2ebdb20cfa41583ee8f457"
   },
   "dispatch_allowed": false,
   "external_bridge_identity": "Preparation commit/tree containing this packet; distinct from frozen controller above",
@@ -63,8 +63,8 @@
     ".github/workflows/cloud-signing-prepared.yml": {
       "base_bytes": 150066,
       "base_sha256": "8dc5bfd59b1cf3471b800189ca3f9040a7fcee3cb949e4869e801b577d5a8186",
-      "bytes": 196792,
-      "sha256": "d137b42cfd14d58547859a2e84256d8b597863b3334e407a444be0669c899bcd"
+      "bytes": 196964,
+      "sha256": "88efb47aaf14e0170104cfe260bdc88b64963527814cbe0e894c4e2262f020c0"
     },
     "docs/derived-package-owner/profile.disabled.json": {
       "base_bytes": 6821,
@@ -88,35 +88,30 @@
       "base_bytes": 833,
       "base_sha256": "be4dae308968ec8a29e842699d6e014b466d5b609fbfb9bccef777ebc17a3d02",
       "bytes": 1083,
-      "sha256": "d94500f59b0a55aad74c1047171d0b5ef51424d22b5ae3c07cd0b562393d9df8"
+      "sha256": "b7ed6bf60b16ae2cb5e8ba23839f97c2d512602f6cb528131113dbd97dc48d7f"
     },
     "scripts/qa/exact-run/owner-delivery-authorization.disabled.json": {
       "base_bytes": 1666,
       "base_sha256": "3d49c8e5cc15e323f05399fb08ae881b910cf87bde186583159f122b3346be49",
       "bytes": 2433,
-      "sha256": "23e950075b7958a0996d9d5b2f152747a2cb19c87f5b6615bc61213b0c868fb5"
+      "sha256": "2d22010f882cb040ed5163adcedbd350a7002f137e1c4347b7dcc24c54bb788e"
     },
     "scripts/stage_derived_owner_inputs.py": {
-      "bytes": 30892,
+      "bytes": 31022,
       "prior_embedded_bytes": 20257,
       "prior_embedded_sha256": "2585e23eea3b5564f1761ae293afe162f2977640bebb4790b0497994556133c8",
-      "sha256": "c1c24781a1cfabd3bc4acda23ce58d2dbada23cb9908559de51fb7cd93c232ad"
+      "sha256": "01f6533331ab89c6b8e64dc069cf0814678bae6c8fcbc12cba4e6514b9f311e0"
     }
   },
   "filled_runtime_approval_created": false,
   "final_affected_preflight": {
-    "additional_source_manifest_check": {
-      "failed": 0,
-      "junit": "git-public-tool-transfer-20261012/source-manifest.junit.xml",
-      "passed": 2,
-      "skipped": 0
-    },
+    "errors": 0,
     "failed": 0,
     "implementation_changed_after_run": false,
     "independent_acceptance": false,
-    "junit": "git-public-tool-transfer-20261012/final-focused.junit.xml",
-    "passed": 31,
-    "scope": "28 new inert public Git transfer cases plus 3 affected emitted-source/workflow checks; historical104 not repeated",
+    "junit": "object-media-correction-20261012/directed.junit.xml",
+    "passed": 6,
+    "scope": "Only exact HTTP media headers before/after blob, actual emitted supplier entry, fixed public reconstruction, affected workflow step constraints/schema, and current source/false-gate manifest; no old aggregate rerun",
     "skipped": 0,
     "test_assertions_changed_after_run": false
   },
@@ -157,6 +152,24 @@
   },
   "owner_workflow_checkout_patch": "owner-controller-ref.closed.patch",
   "owner_workflow_new_full_hash": "unresolved until authenticated full original/readback; no invented new hash",
+  "prior_git_transport_candidate_content_fingerprint_sha256": "fcb82c5e42cd3eab38f0ef624d3a60d28f5a4a70c251d7dee3e364464166d992",
+  "prior_git_transport_preflight": {
+    "additional_source_manifest_check": {
+      "failed": 0,
+      "junit": "git-public-tool-transfer-20261012/source-manifest.junit.xml",
+      "passed": 2,
+      "skipped": 0
+    },
+    "applies_to_current_candidate": false,
+    "failed": 0,
+    "implementation_changed_after_run": false,
+    "independent_acceptance": false,
+    "junit": "git-public-tool-transfer-20261012/final-focused.junit.xml",
+    "passed": 31,
+    "scope": "28 new inert public Git transfer cases plus 3 affected emitted-source/workflow checks; historical104 not repeated",
+    "skipped": 0,
+    "test_assertions_changed_after_run": false
+  },
   "prior_transport_V7_unsigned_reviews_or_runs_repeated": false,
   "product_source": {
     "commit": "e1753a97b95ced195fe2ccb958d3cdc44ae0fe9d",
@@ -167,8 +180,10 @@
     "actions_artifact": false,
     "approval": false,
     "blob": "e76e8391debbe2133e0b3c933e8bcffd43738854",
+    "blob_accept": "application/vnd.github.raw+json",
     "bytes": 17983993,
     "commit": "bbcbb30cf33f0b19efba64eb3623d8948dfb2273",
+    "contents_accept": "application/vnd.github.object+json",
     "deadline_reset": false,
     "existing_source_read_secret_name": "COSTFLOW_FIXED_SOURCE_READ_TOKEN",
     "native_qualified": false,
@@ -177,6 +192,7 @@
     "permissions_expanded": false,
     "receipt_schema": "costflow.public_tool_git_source.v1",
     "repository": "justintanghx/CostFlow",
+    "repository_and_commit_accept": "application/vnd.github+json",
     "repository_id": 1250301815,
     "sha256": "5c8e195119d0a98004d392ecd2e88bce22a71528b057ea2fba1f4354c24ed662",
     "source_checks": "Repository/commit/tree/fixed path/blob/length before and after bounded raw GET; full SHA256 before exclusive delivery and after held-descriptor readback",
@@ -186,7 +202,7 @@
   },
   "qualification_claimed": false,
   "reservation_created": false,
-  "review_status": "Fixed Git public-tool transport candidate: focused31passed/0failed plus affected source-manifest2passed/0failed; Ruff F checks passed. Independent review pending. Closed, uncommitted and unpushed.",
+  "review_status": "Independent review accepted prior source/boundaries except Contents media type; minimal object+json correction with6directed passed/0failed; pending narrow independent re-review; all gates remain closed.",
   "schema": "costflow.scoped_consent_closed_source.v1",
   "schemas": {
     "QA_scope": 2,
@@ -230,7 +246,7 @@
       "cloud-signing-prepared.yml": {
         "fixed_chunk_steps": 14,
         "max_run_characters": 12651,
-        "sha256": "d137b42cfd14d58547859a2e84256d8b597863b3334e407a444be0669c899bcd",
+        "sha256": "88efb47aaf14e0170104cfe260bdc88b64963527814cbe0e894c4e2262f020c0",
         "steps": 37
       }
     }

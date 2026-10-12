@@ -1,0 +1,29 @@
+diff --git a/docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/signing-qa-closed-source-preparation/scoped-consent-20261011/git-public-tool-transfer-20261012/test_git_public_tools.py b/docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/signing-qa-closed-source-preparation/scoped-consent-20261011/git-public-tool-transfer-20261012/test_git_public_tools.py
+index dd6f5e1d..2417df29 100644
+--- a/docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/signing-qa-closed-source-preparation/scoped-consent-20261011/git-public-tool-transfer-20261012/test_git_public_tools.py
++++ b/docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/signing-qa-closed-source-preparation/scoped-consent-20261011/git-public-tool-transfer-20261012/test_git_public_tools.py
+@@ -160,6 +160,24 @@ def test_input_and_path_guards_before_token_or_io(tmp_path, case):
+     if case == 'replay': assert (f.root / 'costflow-derived-public-delivery/sentinel').read_text() == 'preserve'
+ 
+ 
++def test_contents_object_media_type_before_and_after_blob(tmp_path):
++    f = Fixture(tmp_path)
++    f.item.update(content='', encoding='none')  # GitHub object metadata for files between 1 and 100 MB.
++    f.fetch()
++    repo = g.GIT_PUBLIC_API
++    commit = repo + '/git/commits/' + g.GIT_PUBLIC_COMMIT
++    contents = repo + '/contents/' + g.GIT_PUBLIC_PATH + '?ref=' + g.GIT_PUBLIC_COMMIT
++    blob = repo + '/git/blobs/' + g.GIT_PUBLIC_BLOB
++    json_type = 'application/vnd.github+json'
++    object_type = 'application/vnd.github.object+json'
++    raw_type = 'application/vnd.github.raw+json'
++    expected = [(repo, json_type), (commit, json_type), (contents, object_type),
++                (blob, raw_type), (repo, json_type), (commit, json_type), (contents, object_type)]
++    assert f.requests == [(url, {'Authorization': 'Bearer inert-source-token',
++                                'X-GitHub-Api-Version': '2026-03-10', 'Accept': media})
++                          for url, media in expected]
++
++
+ def test_legacy_validation_and_cleanup_functions_unchanged():
+     workflow = yaml.safe_load((PACKET.parent / 'immutable-file-delivery-20261011/candidate/.github/workflows/cloud-signing-prepared.yml').read_text())
+     step = next(s for s in next(iter(workflow['jobs'].values()))['steps'] if s.get('name') == 'Prepare identical public byte supplier outside the frozen controller')

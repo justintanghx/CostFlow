@@ -1,5 +1,5 @@
 {
-  "current_correction": "git-public-tool-transfer-20261012/focused-results.json; prior suites remain historical for their original sources",
+  "current_correction": "object-media-correction-20261012/directed-results.json; older suites/patches remain historical for their pinned original sources",
   "files": {
     "README.md": {
       "bytes": 18774,
@@ -14,8 +14,8 @@
       "sha256": "de8bf6fb65130cff3377ddb11a7b9ef46af6765a296b095ea0befdeb06d6c3ff"
     },
     "candidate/.github/workflows/cloud-signing-prepared.yml": {
-      "bytes": 196792,
-      "sha256": "d137b42cfd14d58547859a2e84256d8b597863b3334e407a444be0669c899bcd"
+      "bytes": 196964,
+      "sha256": "88efb47aaf14e0170104cfe260bdc88b64963527814cbe0e894c4e2262f020c0"
     },
     "candidate/docs/derived-package-owner/profile.disabled.json": {
       "bytes": 6821,
@@ -31,15 +31,15 @@
     },
     "candidate/scripts/qa/exact-run/issuer-pin.disabled.json": {
       "bytes": 1083,
-      "sha256": "d94500f59b0a55aad74c1047171d0b5ef51424d22b5ae3c07cd0b562393d9df8"
+      "sha256": "b7ed6bf60b16ae2cb5e8ba23839f97c2d512602f6cb528131113dbd97dc48d7f"
     },
     "candidate/scripts/qa/exact-run/owner-delivery-authorization.disabled.json": {
       "bytes": 2433,
-      "sha256": "23e950075b7958a0996d9d5b2f152747a2cb19c87f5b6615bc61213b0c868fb5"
+      "sha256": "2d22010f882cb040ed5163adcedbd350a7002f137e1c4347b7dcc24c54bb788e"
     },
     "candidate/scripts/stage_derived_owner_inputs.py": {
-      "bytes": 30892,
-      "sha256": "c1c24781a1cfabd3bc4acda23ce58d2dbada23cb9908559de51fb7cd93c232ad"
+      "bytes": 31022,
+      "sha256": "01f6533331ab89c6b8e64dc069cf0814678bae6c8fcbc12cba4e6514b9f311e0"
     },
     "changed-controller-pins.json": {
       "bytes": 883,
@@ -118,12 +118,28 @@
       "sha256": "a126fd1c0134a7e0b1982672d2ba66c1f5f91091c7fb7f71d58fca63c785db82"
     },
     "git-public-tool-transfer-20261012/test_git_public_tools.py": {
-      "bytes": 12710,
-      "sha256": "ddc51ec2b3a23261fe7fecf69dc215b7320845cbc0b6128b39f477a319422ac6"
+      "bytes": 13702,
+      "sha256": "af3b6ce3d320f940db898c81f07e2e3da0e5d21d4141c2597acd771d0ad59650"
     },
     "git-public-tool-transfer-20261012/tests.patch": {
       "bytes": 15586,
       "sha256": "98306ab7f5b698f4ef4947b1b2c1557d8cef0a9002617c063b27089ffc737430"
+    },
+    "object-media-correction-20261012/directed-results.json": {
+      "bytes": 5193,
+      "sha256": "d366af09d566a07a6dc3e3a2a0566802b12fa2ee76481a1074e751047e3c2fe3"
+    },
+    "object-media-correction-20261012/directed.junit.xml": {
+      "bytes": 2063,
+      "sha256": "ebfd7735441d0d35794d1704833c9610bda149e15b888aa90f61dd851b0bdf6b"
+    },
+    "object-media-correction-20261012/implementation.patch": {
+      "bytes": 47934,
+      "sha256": "b4125e4662993b3b39716bc4297ebd8339e1542ae8184e4d4c7dc8dd898f7acc"
+    },
+    "object-media-correction-20261012/tests.patch": {
+      "bytes": 2497,
+      "sha256": "f6a76d4c97412d830c99ef65a19435d6cd105a9ff9aa17162dd7421aa792f5f4"
     },
     "owner-controller-ref.closed.patch": {
       "bytes": 337,
@@ -142,8 +158,8 @@
       "sha256": "e8d21b808789778a8c3ad4ed4568f3d2491412a0216d0684fe5ba597f7c457e5"
     },
     "source-binding.json": {
-      "bytes": 12466,
-      "sha256": "1b9904fa3c3d56d4cb2dcc33b9fbad485701225892d57cd11b1853f450437780"
+      "bytes": 13369,
+      "sha256": "416b453376737dfce8ee7bc15975a22e5ceadbf2b30bce95c5c12111f2c43698"
     },
     "static-validation.json": {
       "bytes": 7581,

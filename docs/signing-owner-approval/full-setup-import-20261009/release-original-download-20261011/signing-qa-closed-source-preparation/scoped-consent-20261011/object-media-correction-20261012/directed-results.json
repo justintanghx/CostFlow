@@ -1,0 +1,92 @@
+{
+  "actual_workflows_main_tags_credentials_security_changed": false,
+  "base": {
+    "commit": "d3b39c6df3a37fcca0567bdfcfc3454ee858b9f8",
+    "tree": "df01f7b202e653579f2ebdb20cfa41583ee8f457"
+  },
+  "candidate_content_fingerprint_sha256": "df5db5203d3b0ff726708f693c8fd4c0a5e5de8df023a678356a38aace5cb7a5",
+  "challenge_batch_cleanup_identity_replay_controls": "unchanged; prior independent acceptance preserved",
+  "directed_result": {
+    "errors": "0",
+    "failures": "0",
+    "skipped": "0",
+    "tests": "6",
+    "time": "0.544",
+    "timestamp": "2026-10-12T18:16:07.588922+00:00"
+  },
+  "documentation_fact": "For1-100MB Contents only raw/object supported; object returns empty content and encoding none. This fixed ZIP is17983993B.",
+  "execution_or_signing_approval": false,
+  "files": {
+    ".github/workflows/cloud-qa-exact-run-approval-owner.disabled.yml": {
+      "bytes": 116233,
+      "sha256": "de8bf6fb65130cff3377ddb11a7b9ef46af6765a296b095ea0befdeb06d6c3ff"
+    },
+    ".github/workflows/cloud-signing-prepared.yml": {
+      "bytes": 196964,
+      "sha256": "88efb47aaf14e0170104cfe260bdc88b64963527814cbe0e894c4e2262f020c0"
+    },
+    "docs/derived-package-owner/profile.disabled.json": {
+      "bytes": 6821,
+      "sha256": "897a627404800c949107251e8a563e8a206b1f8a3bf6430b2e5381fce24f0c29"
+    },
+    "scripts/qa/exact-run/exact_run_delivery.py": {
+      "bytes": 69445,
+      "sha256": "455ee0f25d9989d9e9d7f975b7056fd801c6e6ac46f5607ef31eb62ce2988f63"
+    },
+    "scripts/qa/exact-run/input_delivery.py": {
+      "bytes": 10530,
+      "sha256": "92d17e83ccb39f4d0b57f5ecfabdc89bb1cab81b26b658ad8cbf40fb5583cbae"
+    },
+    "scripts/qa/exact-run/issuer-pin.disabled.json": {
+      "bytes": 1083,
+      "sha256": "b7ed6bf60b16ae2cb5e8ba23839f97c2d512602f6cb528131113dbd97dc48d7f"
+    },
+    "scripts/qa/exact-run/owner-delivery-authorization.disabled.json": {
+      "bytes": 2433,
+      "sha256": "2d22010f882cb040ed5163adcedbd350a7002f137e1c4347b7dcc24c54bb788e"
+    },
+    "scripts/stage_derived_owner_inputs.py": {
+      "bytes": 31022,
+      "sha256": "01f6533331ab89c6b8e64dc069cf0814678bae6c8fcbc12cba4e6514b9f311e0"
+    }
+  },
+  "git_diff_check": "passed",
+  "implementation": "Only fixed Contents route Accept uses application/vnd.github.object+json; repo/commit remain application/vnd.github+json; raw Git blob remains application/vnd.github.raw+json. Other accepted source/boundaries/cleanup/false gates unchanged. Embedded fixed chunks, redundant byte/hash checks, disabled QA pin hashes and current source manifest synchronized.",
+  "live_api_called_by_tests": false,
+  "mode": "CLOSED_PENDING_NARROW_INDEPENDENT_REVIEW",
+  "official_reference": "https://docs.github.com/en/rest/repos/contents#get-repository-content",
+  "old31_and104_suites_repeated": false,
+  "permissions_expanded": false,
+  "publication": "Only original preparation branch if docs-only, matching openPR0, no Actions trigger and unchanged remote parent; does not activate candidate.",
+  "real_pfx_or_signing_or_database": "none",
+  "ruff_F": "passed; changed supplier and test source",
+  "schema": "costflow.git_contents_object_media_closed_correction.v1",
+  "subprocess_or_native_execution_by_tests": false,
+  "test_HTTP_transport": "inert fake exact responses/headers with real fixed public ZIP bytes",
+  "testcases": [
+    {
+      "classname": "docs.signing-owner-approval.full-setup-import-20261009.release-original-download-20261011.signing-qa-closed-source-preparation.scoped-consent-20261011.git-public-tool-transfer-20261012.test_git_public_tools",
+      "name": "test_contents_object_media_type_before_and_after_blob"
+    },
+    {
+      "classname": "docs.signing-owner-approval.full-setup-import-20261009.release-original-download-20261011.signing-qa-closed-source-preparation.scoped-consent-20261011.git-public-tool-transfer-20261012.test_git_public_tools",
+      "name": "test_actual_emitted_supplier_entry_and_closed_step_wiring"
+    },
+    {
+      "classname": "docs.signing-owner-approval.full-setup-import-20261009.release-original-download-20261011.signing-qa-closed-source-preparation.scoped-consent-20261011.test_fixed_workflow_chunks",
+      "name": "test_fixed_order_reconstruction_preserves_exact_original_payloads[public]"
+    },
+    {
+      "classname": "docs.signing-owner-approval.full-setup-import-20261009.release-original-download-20261011.signing-qa-closed-source-preparation.scoped-consent-20261011.test_fixed_workflow_chunks",
+      "name": "test_all_emitted_steps_obey_character_limit_schema_and_closed_permissions[cloud-signing-prepared.yml]"
+    },
+    {
+      "classname": "docs.signing-owner-approval.full-setup-import-20261009.release-original-download-20261011.signing-qa-closed-source-preparation.scoped-consent-20261011.test_workflow_schema",
+      "name": "test_generated_workflow_steps_only_use_supported_actions_keys[cloud-signing-prepared.yml]"
+    },
+    {
+      "classname": "docs.signing-owner-approval.full-setup-import-20261009.release-original-download-20261011.signing-qa-closed-source-preparation.scoped-consent-20261011.test_final_candidate_identity",
+      "name": "test_final_source_manifest_and_all_disabled_gates"
+    }
+  ]
+}
