@@ -1,0 +1,38 @@
+{
+  "Actions_started": 0,
+  "Invoke_calls": 0,
+  "Tencent_API_calls": 0,
+  "actual_candidate_automatic_recovery_executed": false,
+  "actual_candidate_remote_query_executed": false,
+  "base_commit": "410f34e649f0a65eb369852bc87b962516e151fb",
+  "branch": "prep/tls-query-only-recovery-20261012",
+  "browser_saved_environment_observation": "coordinator reports credential_observation_restricted; actual current fields unknown, not evidence of unconfigured environment",
+  "default_entry": "plan only, no SDK/credentials/network/files",
+  "diff_check": "passed",
+  "evidence_sha256": {
+    "default.plan.json": "71b0394bf7b0974c2d6ee48ac659cd7a6d28410c6c2b13a1fff3cb949d87201d",
+    "recovery33.junit.xml": "ebae7b80f04cdb4c5a1a53c66cf5de331a219149440cabf7ddbe2de239e8e587"
+  },
+  "live_activation_modified": false,
+  "monitor_archive": "complete supplied JSON equality and both source hashes verified; no server re-execution",
+  "new_code_only": "one optional standalone recovery wrapper; no existing bootstrap/live/query/custody/SDK code change",
+  "new_epoch_or_anchor": false,
+  "new_query_activation_created_by_task": false,
+  "push_branch_match": false,
+  "push_rule_count": 19,
+  "python310_AST": "passed",
+  "ruff": "passed",
+  "saved_environment_modified": false,
+  "secret_configuration_modified": false,
+  "source_file_sha256": {
+    "scripts/tls_query_only_recovery.py": "95f2c07e296ca6b2c7680dbc1e4eac1e6ec41d27a04a71d4cf642c0f4701fae2",
+    "tests/test_tls_query_only_recovery.py": "9de3f0573563849dfa2ec57ae5e0447123af4e120a390b4ad990bcc4f5d1cda9"
+  },
+  "tests": {
+    "failed": 0,
+    "passed": 33,
+    "scope": "new boundary tests only; source/Git/SDK mocked, synthetic credentials; real network/processes denied",
+    "skipped": 0
+  },
+  "verified_utc": "2026-10-12T08:24:36.515976+00:00"
+}

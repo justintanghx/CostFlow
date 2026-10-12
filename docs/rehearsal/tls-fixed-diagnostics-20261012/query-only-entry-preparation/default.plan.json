@@ -1,0 +1,10 @@
+{
+  "activation_created": false,
+  "credentials_read": false,
+  "invoke_enabled": false,
+  "mode": "query-only-recovery-plan",
+  "network_calls": 0,
+  "query_activation": "/workspace/.costflow-tls-query-only-v1.activation.json",
+  "source_commit": "d16aaa8dc247787aca92bbd1a87cdd99fbd91fe7",
+  "source_tree": "6c7b80d52d4be4df9b4b064eeb489c351c33def2"
+}

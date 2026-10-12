@@ -1,0 +1,47 @@
+{
+  "schema": "costflow.tls_monitor_fix_receipt.v1",
+  "started_utc": "2026-10-12T15:58:42.310451+08:00",
+  "target": "/usr/local/sbin/costflow-tls-monitor",
+  "backup": "/root/costflow-tls-monitor-fix-sovk3i3n/costflow-tls-monitor.before.sh",
+  "old_sha256": "ba94c91d48bb538ce09c74c54c552fd53b73390483323d7d61ba028d266270b4",
+  "new_sha256": "5973ebb7e200d17c2661580b368aea9f0837e490daece06ea4acc0ff6c9018e7",
+  "owner": 0,
+  "group": 0,
+  "mode": "0755",
+  "isolated_mock_all_passed": true,
+  "production_monitor_acceptance_executions": 1,
+  "certificate_private_keys_read": false,
+  "atomic_install": "OK",
+  "monitor_exit_code": 2,
+  "monitor_result": {
+    "checked_at": "2026-10-12T07:58:42Z",
+    "status": "failed",
+    "failure": "web_certificate_expires_within_30_days",
+    "certificate_changed": true,
+    "nginx_reload_performed": false,
+    "web_not_after_epoch": 1791705599,
+    "api_not_after_epoch": 1796896799
+  },
+  "public_certificate_files_unchanged": true,
+  "nginx_config_stat_unchanged": true,
+  "timer_file_stat_unchanged": true,
+  "nginx_reload_marker_unchanged": true,
+  "api_health": [
+    {
+      "path": "/business-api/health",
+      "http_status": 200,
+      "ok": true,
+      "configured": true,
+      "strict_tls": true
+    },
+    {
+      "path": "/admin-api/health",
+      "http_status": 200,
+      "ok": true,
+      "configured": true,
+      "strict_tls": true
+    }
+  ],
+  "finished_utc": "2026-10-12T15:58:42.461233+08:00",
+  "status": "monitor_fix_accepted; main_certificate_expiry_still_reported"
+}

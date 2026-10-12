@@ -95,10 +95,18 @@ website certificate being expired. This identifies the monitor failure through
 another task's server observation; the fixed TLS report itself did not include
 the failed-check name. It does not establish alert delivery. The coordinator also
 reports that a failed check does not update the monitor's baseline, so repeated
-reload may occur; no actual reload count is established here. A proposed change
-to purely read-only monitoring has been put to the user and remains **pending
-approval**. This archive makes no monitor/script/service/certificate change.
+reload may occur; no actual reload count was established in that earlier receipt.
+The later sole server task completed the owner-approved monitoring-only fix,
+script SHA256 `5973ebb7e200d17c2661580b368aea9f0837e490daece06ea4acc0ff6c9018e7`.
+Its forwarded install receipt reports07:58:42UTC acceptance and unchanged
+certificates/config/timer/reload marker. Natural timer execution at08:06:41UTC
+reported nginx_reload_performed=false; last Nginx reload remained07:51:41UTC,
+PID4080255. Exit2 still reports the expired main certificate. The monitor retains
+its own status/baseline writes but performs no Nginx test/reload. These are the
+other task's historical receipts, not a new server validation by this archive.
 See [forwarded monitor follow-up](rehearsal/tls-fixed-diagnostics-20261012/migration-query-only-20261012/monitor-follow-up.json).
+The earlier pending-approval record is retained unchanged; its later completion
+evidence is [monitor-only fix archive](rehearsal/tls-fixed-diagnostics-20261012/monitor-read-only-fix-20261012/).
 
 New-process `--query-known` returned the same Invocation/Task, SUCCESS,
 report_qualified=true at that read and custody_written=false. Remote head before
@@ -224,6 +232,8 @@ platform automatic-start qualification is claimed.
 - [Owner installation and canonical policy](rehearsal/tls-fixed-diagnostics-20261012/owner-binding-20261012/)
 - [Identity confirmation and initial-rule review](rehearsal/tls-fixed-diagnostics-20261012/initial-ready-correction/)
 - [Forwarded fresh-environment migration receipts and archive provenance](rehearsal/tls-fixed-diagnostics-20261012/migration-query-only-20261012/)
+- [Optional query-only recovery entry, candidate only](TLS_QUERY_ONLY_RECOVERY_ENTRY.md)
+- [Separate server task's monitor fix and natural timer](rehearsal/tls-fixed-diagnostics-20261012/monitor-read-only-fix-20261012/)
 
 Cloud receipt files were copied byte-for-byte against the final SHA256 index.
 Report reconstructed canonical bytes have digest `18924b60...`; the custody's

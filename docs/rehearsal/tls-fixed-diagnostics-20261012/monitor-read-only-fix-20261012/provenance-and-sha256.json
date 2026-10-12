@@ -1,0 +1,45 @@
+{
+  "archived_utc": "2026-10-12T08:19:48.759648+00:00",
+  "archiving_task_monitor_executions": 0,
+  "archiving_task_server_or_API_calls": 0,
+  "before_source": "reconstructed from supplied after-source and actual diff; exact supplied original SHA256 matched, not a new server read",
+  "chronology": "mock production_script_unchanged=true applies before the separately accepted atomic installation; it is not a claim that the old script remained installed afterward",
+  "files": {
+    "acceptance-results.json": {
+      "bytes": 1539,
+      "sha256": "8a959576a86b8fc0e26228cd51c7cd807a8d2d95ab868d0325d19e75dc086448"
+    },
+    "actual.diff": {
+      "bytes": 1243,
+      "sha256": "11420540c547c85ffdf7ec91b750cd35d5f454c7224effa22c81778c3a783e9b"
+    },
+    "costflow-tls-monitor.after.sh": {
+      "bytes": 2397,
+      "sha256": "5973ebb7e200d17c2661580b368aea9f0837e490daece06ea4acc0ff6c9018e7"
+    },
+    "costflow-tls-monitor.before.reconstructed.sh": {
+      "bytes": 2447,
+      "sha256": "ba94c91d48bb538ce09c74c54c552fd53b73390483323d7d61ba028d266270b4"
+    },
+    "mock-results.json": {
+      "bytes": 2375,
+      "sha256": "232257cb179d8abf7ae151518c23336f9b831b6a0d20c3c5e270455429aca13b"
+    },
+    "natural-timer-observation.json": {
+      "bytes": 1036,
+      "sha256": "300310272e287f0422f349488875cddba6a6c480562c3a41f520ebf082b1fbd4"
+    }
+  },
+  "html_entities_in_forwarded_shell_and_diff": "decoded to shell operators; archived after-script exactly matches supplied installed SHA256",
+  "json_copy": "complete forwarded content serialized here; no claim of original-byte equality",
+  "new_monitor_sha256": "5973ebb7e200d17c2661580b368aea9f0837e490daece06ea4acc0ff6c9018e7",
+  "old_monitor_sha256": "ba94c91d48bb538ce09c74c54c552fd53b73390483323d7d61ba028d266270b4",
+  "original_JSON_byte_hashes_supplied": false,
+  "production_changes_by_archiving_task": 0,
+  "source": "coordinator-forwarded complete source, diff and three nonsecret receipts from separate sole server task; original source files not accessed here",
+  "time_normalization": {
+    "install_finished_UTC": "2026-10-12T07:58:42.461233+00:00",
+    "install_started_UTC": "2026-10-12T07:58:42.310451+00:00",
+    "mock_UTC": "2026-10-12T07:57:03.448091+00:00"
+  }
+}

@@ -1,0 +1,23 @@
+diff --git "a/C:\\Users\\thuai\\Documents\\Codex\\2026-10-12\\task-3\\tls-monitor-fix\\costflow-tls-monitor.before.sh" "b/C:\\Users\\thuai\\Documents\\Codex\\2026-10-12\\task-3\\tls-monitor-fix\\costflow-tls-monitor.after.sh"
+index 607938e..6751977 100644
+--- "a/C:\\Users\\thuai\\Documents\\Codex\\2026-10-12\\task-3\\tls-monitor-fix\\costflow-tls-monitor.before.sh"
++++ "b/C:\\Users\\thuai\\Documents\\Codex\\2026-10-12\\task-3\\tls-monitor-fix\\costflow-tls-monitor.after.sh"
+@@ -38,16 +38,11 @@ set_sha=$(printf '%s:%s\n' "$web_fp" "$api_fp" | sha256sum | awk '{print $1}')
+ previous_sha=""
+ if [ -r "$STATE_FILE" ]; then previous_sha=$(cat "$STATE_FILE"); fi
+ changed=false
++# Monitoring only observes; certificate deployment owns Nginx validation/reload.
++# Keep the existing report field for compatibility; it is always false.
+ reload_performed=false
+ if [ -n "$previous_sha" ] && [ "$previous_sha" != "$set_sha" ]; then
+     changed=true
+-    if nginx -t >/dev/null 2>&1; then
+-        systemctl reload nginx
+-        reload_performed=true
+-    else
+-        status=failed
+-        failure=nginx_config_test_failed_after_certificate_change
+-    fi
+ fi
+ if [ "$status" = passed ]; then
+     printf '%s\n' "$set_sha" > "$STATE_FILE.tmp"

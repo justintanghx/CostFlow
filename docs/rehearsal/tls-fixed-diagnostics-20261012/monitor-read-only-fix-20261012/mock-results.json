@@ -1,0 +1,84 @@
+{
+  "schema": "costflow.tls_monitor_mock_receipt.v1",
+  "tested_utc": "2026-10-12T15:57:03.448091+08:00",
+  "root": "/root/costflow-tls-monitor-fix-sovk3i3n",
+  "backup": "/root/costflow-tls-monitor-fix-sovk3i3n/costflow-tls-monitor.before.sh",
+  "staged": "/root/costflow-tls-monitor-fix-sovk3i3n/costflow-tls-monitor.after.sh",
+  "old_sha256": "ba94c91d48bb538ce09c74c54c552fd53b73390483323d7d61ba028d266270b4",
+  "new_sha256": "5973ebb7e200d17c2661580b368aea9f0837e490daece06ea4acc0ff6c9018e7",
+  "original_owner": 0,
+  "original_group": 0,
+  "original_mode": "0755",
+  "cases": [
+    {
+      "case": "healthy_unchanged",
+      "iteration": 1,
+      "exit": 0,
+      "status": "passed",
+      "certificate_changed": false,
+      "nginx_reload_performed": false,
+      "forbidden_calls": 0,
+      "certificate_writes": 0
+    },
+    {
+      "case": "healthy_fingerprint_changed",
+      "iteration": 1,
+      "exit": 0,
+      "status": "passed",
+      "certificate_changed": true,
+      "nginx_reload_performed": false,
+      "forbidden_calls": 0,
+      "certificate_writes": 0
+    },
+    {
+      "case": "expired_fingerprint_changed_repeated",
+      "iteration": 1,
+      "exit": 2,
+      "status": "failed",
+      "certificate_changed": true,
+      "nginx_reload_performed": false,
+      "forbidden_calls": 0,
+      "certificate_writes": 0
+    },
+    {
+      "case": "expired_fingerprint_changed_repeated",
+      "iteration": 2,
+      "exit": 2,
+      "status": "failed",
+      "certificate_changed": true,
+      "nginx_reload_performed": false,
+      "forbidden_calls": 0,
+      "certificate_writes": 0
+    },
+    {
+      "case": "within_30_day_warning",
+      "iteration": 1,
+      "exit": 2,
+      "status": "failed",
+      "certificate_changed": true,
+      "nginx_reload_performed": false,
+      "forbidden_calls": 0,
+      "certificate_writes": 0
+    },
+    {
+      "case": "missing_api_certificate",
+      "iteration": 1,
+      "exit": 2,
+      "status": "failed",
+      "certificate_changed": true,
+      "nginx_reload_performed": false,
+      "forbidden_calls": 0,
+      "certificate_writes": 0
+    },
+    {
+      "case": "invalid_public_certificate",
+      "iteration": 1,
+      "exit": 1,
+      "status": "parse_failed_as_before",
+      "forbidden_calls": 0,
+      "certificate_writes": 0
+    }
+  ],
+  "production_script_unchanged": true,
+  "all_passed": true
+}

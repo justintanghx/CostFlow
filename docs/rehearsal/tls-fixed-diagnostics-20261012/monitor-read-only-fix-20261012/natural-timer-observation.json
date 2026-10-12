@@ -1,0 +1,38 @@
+{
+  "schema": "costflow.tls_monitor_natural_timer_observation.v1",
+  "read_utc": "2026-10-12T08:06:44.943625+00:00",
+  "timer": {
+    "LastTriggerUSec": "Mon 2026-10-12 08:06:41 UTC",
+    "Id": "costflow-tls-monitor.timer",
+    "ActiveState": "active",
+    "SubState": "waiting"
+  },
+  "service": {
+    "Result": "exit-code",
+    "ExecMainStartTimestamp": "Mon 2026-10-12 08:06:41 UTC",
+    "ExecMainExitTimestamp": "Mon 2026-10-12 08:06:41 UTC",
+    "ExecMainStatus": "2",
+    "Id": "costflow-tls-monitor.service"
+  },
+  "status": {
+    "checked_at": "2026-10-12T08:06:41Z",
+    "status": "failed",
+    "failure": "web_certificate_expires_within_30_days",
+    "certificate_changed": true,
+    "nginx_reload_performed": false
+  },
+  "nginx_last_reload": {
+    "start": [
+      "Mon 2026-10-12 07:51:41 UTC"
+    ],
+    "stop": [
+      "Mon 2026-10-12 07:51:41 UTC"
+    ],
+    "pid": [
+      "4080255"
+    ]
+  },
+  "nginx_reload_marker_unchanged_from_080234_read": true,
+  "manual_monitor_triggered": false,
+  "config_mutations": false
+}
