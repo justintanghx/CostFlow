@@ -1,0 +1,6 @@
+{
+  "recorded_utc": "2026-10-12T09:43:01.238672+00:00",
+  "exit_code": 0,
+  "stdout": "{\n  \"ID\": \"9f6fba0b-e4dd-4f6f-8834-90902c7d7cef\",\n  \"ServerVersion\": \"28.4.0\",\n  \"Driver\": \"vfs\",\n  \"DriverStatus\": null,\n  \"DockerRootDir\": \"/var/lib/docker\",\n  \"Containers\": 0,\n  \"Images\": 1,\n  \"SecurityOptions\": [\n    \"name=seccomp,profile=builtin\",\n    \"name=cgroupns\"\n  ]\n}",
+  "stderr": ""
+}

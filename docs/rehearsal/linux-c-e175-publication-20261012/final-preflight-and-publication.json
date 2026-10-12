@@ -1,0 +1,105 @@
+{
+  "Actions_started": 0,
+  "branch_boundaries": {
+    "TLS_and_query_prep_not_overall_candidate_substitutes": true,
+    "TLS_exec_d16_is_descendant_of_e175": true,
+    "common_ancestor": "8d6968cd60c9752370a6844aa6b189f240eacece",
+    "integration_ad4": "ad4b01434815ab6149fbd3b40e0b889be544bbf8",
+    "integration_and_e175_diverged": true,
+    "integration_tree": "d3c307cde00a53476bfa4aea2c8b0ca155e3ec1f"
+  },
+  "candidate": {
+    "branch": "prep/unsigned-package-retention-20261010",
+    "checkout": "/workspace/CostFlow-linux-c-e1753a97",
+    "clean": true,
+    "commit": "e1753a97b95ced195fe2ccb958d3cdc44ae0fe9d",
+    "kind": "accepted unsigned build diagnostic source; not a main merge or full release qualification",
+    "tree": "8ecb5d37db7643e8ae795536a4a84cde1944d805"
+  },
+  "cleanup": {
+    "absence_readback": true,
+    "container_id": "08db360f239da8ea2f63010927c5830060a262872725be0577329e5675ab05e0",
+    "failed_partial_layers_pruned": false,
+    "identity_checked_before_removal": true,
+    "images_pruned": false,
+    "production_or_other_container_touched": false,
+    "recorded_utc": "2026-10-12T09:28:31.683374+00:00",
+    "removed": true
+  },
+  "collection": {
+    "Linux_publication": 42,
+    "Linux_server": 632,
+    "Windows_C": 63,
+    "all_C": 737,
+    "collection_exit": 0,
+    "collection_skips": 0,
+    "failures": 0,
+    "network_denials": 0,
+    "test_execution_claimed": false
+  },
+  "environment": {
+    "Python": "3.13.7",
+    "application_locked_requirements": 113,
+    "cgroup_memory_limit_bytes": 17179869184,
+    "client_statvfs_after_failure_free_bytes": 28253278208,
+    "cpu_quota": 4,
+    "daemon_storage_limit_or_quota_cause": "not established; client statvfs is not evidence resolving daemon ENOSPC",
+    "docker_driver": "vfs",
+    "docker_version": "28.4.0",
+    "initial_images_containers": "none",
+    "initial_local_postgres_bins": "absent",
+    "lock_mismatches": 0,
+    "new_shadow": "owned loopback-only; baseline passed; exact PostgreSQL150008; removed",
+    "pip_check": "passed",
+    "runtime_reused_without_install": true
+  },
+  "main": {
+    "ancestor_of_e175": true,
+    "commit": "d0b28eb3f588a16757019b27d3382e40cd2c5019",
+    "tree": "3925df1d158c53657213c34147e861e13daa7161",
+    "unchanged": true
+  },
+  "new_paid_resources": 0,
+  "next_free_path": "Use an existing isolated daemon with the exact Supabase digest cached or adequate verified backing storage; resolve managed Docker storage with its existing owner, without broad prune or a new paid host. Then rerun only still-missing server632; preserve publication42 acceptance at same source.",
+  "production_DB_or_credentials_used": false,
+  "publication": {
+    "driver_exit": 0,
+    "elapsed_seconds": 456.50995345699994,
+    "errors": 0,
+    "exact_node_ids_match": true,
+    "failed": 0,
+    "hard_timeout_seconds": 2100,
+    "passed": 42,
+    "postgres_version_num": 150008,
+    "same_source_clean_receipt": true,
+    "skipped": 0
+  },
+  "qualification_limits": {
+    "complete_server_job_A_B_C": false,
+    "formal_production_restore_or_release": false,
+    "full_A_B_C": false,
+    "hosted_authenticated_CI": false,
+    "local_Linux_C_publication_only": true,
+    "platform_automatic_Install_Start": false
+  },
+  "recorded_utc": "2026-10-12T09:31:53.530171+00:00",
+  "running_test_sessions": [],
+  "same_source_prior_evidence": {
+    "Actions_total_for_e175": 1,
+    "run": 38016567437,
+    "same_source_full_CI_or_Linux_C_success_found": false,
+    "scope": "unsigned build/readback success only; reused, not rerun"
+  },
+  "server": {
+    "executed": false,
+    "fixed_recovery_image": "supabase/postgres@sha256:af083ef64d0408c8f098ee6f5c364a59b26f36fbc0f3a334a62c5c1d57362e9b",
+    "nodes_skipped_to_claim_pass": false,
+    "pull_attempts": 1,
+    "pull_error": "failed to register layer: no space left on device",
+    "recovery_nodes": 15,
+    "retry_or_image_substitution": false,
+    "selected_nodes": 632
+  },
+  "source_or_version_constraints_changed": false,
+  "status": "publication_passed_server_blocked"
+}

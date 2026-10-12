@@ -1,0 +1,11 @@
+{
+  "source_commit": "e1753a97b95ced195fe2ccb958d3cdc44ae0fe9d",
+  "container_id": "08db360f239da8ea2f63010927c5830060a262872725be0577329e5675ab05e0",
+  "container_name": "costflow-linux-c-e175-5e1967b5d622",
+  "run_id": "5e1967b5d622",
+  "image": "postgres@sha256:8b963ea3038c3b32182ee7f592ccde21242fa7c5fd9d1b72aa333c27f1bfc809",
+  "port": 51907,
+  "database": "costflow_shadow",
+  "production_connected": false,
+  "status": "created_not_prepared"
+}

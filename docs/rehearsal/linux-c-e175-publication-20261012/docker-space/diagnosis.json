@@ -1,0 +1,61 @@
+{
+  "recorded_utc": "2026-10-12T09:44:39.181386+00:00",
+  "mode": "read_only_storage_diagnosis",
+  "daemon_id": "9f6fba0b-e4dd-4f6f-8834-90902c7d7cef",
+  "daemon_exclusivity": "not established",
+  "daemon_backing_bytes_inodes_quota": "not observable from client namespace",
+  "du_status": "permission denied; partial 8KiB output is not actual usage",
+  "quota_tool": "absent",
+  "failure": "failed to register layer: no space left on device",
+  "failed_pull_attempts": 1,
+  "retry": false,
+  "prune_or_delete_this_followup": false,
+  "registered_supabase_image": false,
+  "failed_unregistered_layer_size": "unknown; not included as a measured cleanup target",
+  "space_planning": {
+    "platform": "linux/amd64",
+    "layers": 48,
+    "compressed_bytes": 680776146,
+    "weighted_compressed_vfs_proxy_bytes": 26892540413,
+    "formula": "sum((N-i) * compressed_layer_size[i] for i in range(N))",
+    "meaning": "heuristic planning proxy, not measured unpacked size, lower bound, or required capacity",
+    "expansion_scenarios_GiB": {
+      "1": 25.046,
+      "2": 50.091,
+      "3": 75.137
+    },
+    "additional_costs": "container copy, download/unpack temporaries, database volume; deletion/whiteouts and compression change actual usage",
+    "actual_unpacked_requirement_bytes": null,
+    "driver_reference": "https://docs.docker.com/engine/storage/drivers/vfs-driver/"
+  },
+  "cleanup_candidates": [
+    {
+      "kind": "anonymous shadow database volume",
+      "id": "3c638b510c391ebe6a62d16da0cc4a419114e0581d420927140287f5cb2c00cf",
+      "reported_reclaim": "391.7MB rounded Docker report",
+      "links": 0,
+      "ownership_proof": "volume-events.json mount references exact task container 08db360f239da8ea2f63010927c5830060a262872725be0577329e5675ab05e0",
+      "deleted": false,
+      "eligibility": "positive task ownership; current absence of users and explicit reviewed removal authority still required"
+    },
+    {
+      "kind": "complete postgres image",
+      "id": "sha256:0b42deb40e1694f2595be402b1c3d9f0ab132aef0912f0904d1f3efc94edc9e1",
+      "reported_unique_bytes": 248319103,
+      "containers": 0,
+      "deleted": false,
+      "eligibility": "created by this task after empty inventory, but shared daemon exclusivity/future cache use not established"
+    }
+  ],
+  "free_next_environment": {
+    "selected_or_started": false,
+    "requirements": [
+      "existing free isolated execution environment; no new paid resource",
+      "different verified daemon identity or exact Supabase digest already cached",
+      "PostgreSQL150008, unchanged e175 source/tree and original partition driver",
+      "verified daemon backing capacity/inodes/quota and isolated shadow authority"
+    ],
+    "same_daemon_caveat": "new client sharing same daemon ID retains same underlying blocker",
+    "tests_remaining": "Linux server632 including exact recovery15; publication42 evidence retained only for e175"
+  }
+}

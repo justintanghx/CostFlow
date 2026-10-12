@@ -1,0 +1,383 @@
+============================= test session starts ==============================
+platform linux -- Python 3.13.7, pytest-9.1.1, pluggy-1.6.0 -- /workspace/CostFlow-Recovery-venv-95fda64d/bin/python
+cachedir: .pytest_cache
+PyQt6 6.11.0 -- Qt runtime 6.11.2 -- Qt compiled 6.11.0
+rootdir: /workspace/CostFlow-linux-c-e1753a97
+configfile: pyproject.toml
+plugins: xdist-3.8.0, anyio-4.15.1, platformdirs-4.12.2, qt-4.5.0
+collecting ... collected 42 items
+
+tests/test_publication_flow_identity_postgres.py::test_complete_flow_api_registers_fenced_digest_baseline[__org__-080] PASSED [  2%]
+tests/test_publication_flow_identity_postgres.py::test_complete_flow_api_registers_fenced_digest_baseline[__org__-083] PASSED [  4%]
+tests/test_publication_flow_identity_postgres.py::test_complete_flow_api_registers_fenced_digest_baseline[__org__-086_production_occ] PASSED [  7%]
+tests/test_publication_flow_identity_postgres.py::test_complete_flow_api_registers_fenced_digest_baseline[project-1-080] PASSED [  9%]
+tests/test_publication_flow_identity_postgres.py::test_complete_flow_api_registers_fenced_digest_baseline[project-1-083] PASSED [ 11%]
+tests/test_publication_flow_identity_postgres.py::test_complete_flow_api_registers_fenced_digest_baseline[project-1-086_production_occ] PASSED [ 14%]
+tests/test_publication_flow_identity_postgres.py::test_complete_flow_cursor_closes_on_conversion_failure PASSED [ 16%]
+tests/test_publication_flow_identity_postgres.py::test_complete_flow_one_detail_query_matches_legacy_pages[complete-40000] {"flow_fixture_stage": "schema_migration_setup", "state": "start"}
+{"flow_fixture_stage": "schema_migration_setup", "state": "passed", "wall_ms": 496.80956399970455}
+{"flow_fixture_stage": "fixture_seed", "state": "start"}
+{"flow_fixture_stage": "fixture_seed", "state": "passed", "wall_ms": 2307.4888119990646}
+{"flow_fixture_stage": "fixture_analyze", "state": "start"}
+{"flow_fixture_stage": "fixture_analyze", "state": "passed", "wall_ms": 479.88508499838645}
+{"flow_fixture_stage": "complete_reader_total", "state": "start"}
+{"flow_fixture_stage": "complete_estimated_explain", "state": "start"}
+{"flow_fixture_stage": "complete_estimated_explain", "state": "passed", "wall_ms": 25.098366997553967}
+{"flow_fixture_stage": "complete_detail_read", "state": "start"}
+{"flow_fixture_stage": "complete_detail_read", "state": "passed", "wall_ms": 4223.044510999898}
+{"flow_fixture_stage": "complete_reader_total", "state": "passed", "wall_ms": 4311.656965997827}
+{"flow_fixture_stage": "complete_diagnostic_explain", "state": "start"}
+{"flow_fixture_stage": "complete_diagnostic_explain", "state": "passed", "wall_ms": 2238.662163999834}
+{"flow_fixture_stage": "legacy_pages", "state": "start"}
+{"flow_fixture_stage": "legacy_pages", "state": "passed", "wall_ms": 308700.8063450012}
+{"flow_fixture_stage": "reader_teardown", "state": "start"}
+{"flow_fixture_stage": "reader_teardown", "state": "passed", "wall_ms": 7.132917999115307}
+PASSED [ 19%]{"flow_fixture_stage": "schema_teardown", "state": "start"}
+{"flow_fixture_stage": "schema_teardown", "state": "passed", "wall_ms": 177.54002400033642}
+
+tests/test_publication_flow_identity_postgres.py::test_complete_flow_one_detail_query_matches_legacy_pages[projects0-1010] {"flow_fixture_stage": "schema_migration_setup", "state": "start"}
+{"flow_fixture_stage": "schema_migration_setup", "state": "passed", "wall_ms": 519.5125739992363}
+{"flow_fixture_stage": "fixture_seed", "state": "start"}
+{"flow_fixture_stage": "fixture_seed", "state": "passed", "wall_ms": 98.09975399912219}
+{"flow_fixture_stage": "fixture_analyze", "state": "start"}
+{"flow_fixture_stage": "fixture_analyze", "state": "passed", "wall_ms": 60.857374002807774}
+{"flow_fixture_stage": "complete_reader_total", "state": "start"}
+{"flow_fixture_stage": "complete_detail_read", "state": "start"}
+{"flow_fixture_stage": "complete_detail_read", "state": "passed", "wall_ms": 169.47247799907927}
+{"flow_fixture_stage": "complete_reader_total", "state": "passed", "wall_ms": 178.63601399949403}
+{"flow_fixture_stage": "complete_diagnostic_explain", "state": "start"}
+{"flow_fixture_stage": "complete_diagnostic_explain", "state": "passed", "wall_ms": 139.0693849971285}
+{"flow_fixture_stage": "legacy_pages", "state": "start"}
+{"flow_fixture_stage": "legacy_pages", "state": "passed", "wall_ms": 10731.815980001556}
+{"flow_fixture_stage": "reader_teardown", "state": "start"}
+{"flow_fixture_stage": "reader_teardown", "state": "passed", "wall_ms": 0.9571440023137257}
+PASSED [ 21%]{"flow_fixture_stage": "schema_teardown", "state": "start"}
+{"flow_fixture_stage": "schema_teardown", "state": "passed", "wall_ms": 188.7697650017799}
+
+tests/test_publication_flow_identity_postgres.py::test_complete_flow_one_detail_query_matches_legacy_pages[projects1-1010] {"flow_fixture_stage": "schema_migration_setup", "state": "start"}
+{"flow_fixture_stage": "schema_migration_setup", "state": "passed", "wall_ms": 514.64491400111}
+{"flow_fixture_stage": "fixture_seed", "state": "start"}
+{"flow_fixture_stage": "fixture_seed", "state": "passed", "wall_ms": 111.53185999864945}
+{"flow_fixture_stage": "fixture_analyze", "state": "start"}
+{"flow_fixture_stage": "fixture_analyze", "state": "passed", "wall_ms": 63.17531899912865}
+{"flow_fixture_stage": "complete_reader_total", "state": "start"}
+{"flow_fixture_stage": "complete_detail_read", "state": "start"}
+{"flow_fixture_stage": "complete_detail_read", "state": "passed", "wall_ms": 202.3483010016207}
+{"flow_fixture_stage": "complete_reader_total", "state": "passed", "wall_ms": 215.51678399919183}
+{"flow_fixture_stage": "complete_diagnostic_explain", "state": "start"}
+{"flow_fixture_stage": "complete_diagnostic_explain", "state": "passed", "wall_ms": 149.81163999982527}
+{"flow_fixture_stage": "legacy_pages", "state": "start"}
+{"flow_fixture_stage": "legacy_pages", "state": "passed", "wall_ms": 7706.408116999228}
+{"flow_fixture_stage": "reader_teardown", "state": "start"}
+{"flow_fixture_stage": "reader_teardown", "state": "passed", "wall_ms": 0.8539679984096438}
+PASSED [ 23%]{"flow_fixture_stage": "schema_teardown", "state": "start"}
+{"flow_fixture_stage": "schema_teardown", "state": "passed", "wall_ms": 173.08197999955155}
+
+tests/test_publication_flow_identity_postgres.py::test_complete_flow_one_detail_query_matches_legacy_pages[projects2-1010] {"flow_fixture_stage": "schema_migration_setup", "state": "start"}
+{"flow_fixture_stage": "schema_migration_setup", "state": "passed", "wall_ms": 534.0939380002965}
+{"flow_fixture_stage": "fixture_seed", "state": "start"}
+{"flow_fixture_stage": "fixture_seed", "state": "passed", "wall_ms": 100.98757699961425}
+{"flow_fixture_stage": "fixture_analyze", "state": "start"}
+{"flow_fixture_stage": "fixture_analyze", "state": "passed", "wall_ms": 60.001527999702375}
+{"flow_fixture_stage": "complete_reader_total", "state": "start"}
+{"flow_fixture_stage": "complete_detail_read", "state": "start"}
+{"flow_fixture_stage": "complete_detail_read", "state": "passed", "wall_ms": 25.058686998818303}
+{"flow_fixture_stage": "complete_reader_total", "state": "passed", "wall_ms": 34.3870020005852}
+{"flow_fixture_stage": "legacy_pages", "state": "start"}
+{"flow_fixture_stage": "legacy_pages", "state": "passed", "wall_ms": 30.33917400171049}
+{"flow_fixture_stage": "reader_teardown", "state": "start"}
+{"flow_fixture_stage": "reader_teardown", "state": "passed", "wall_ms": 0.595437999436399}
+PASSED [ 26%]{"flow_fixture_stage": "schema_teardown", "state": "start"}
+{"flow_fixture_stage": "schema_teardown", "state": "passed", "wall_ms": 190.57341100051417}
+
+tests/test_publication_flow_identity_postgres.py::test_complete_flow_registration_advances_before_notification_delivery[080] PASSED [ 28%]
+tests/test_publication_flow_identity_postgres.py::test_complete_flow_registration_advances_before_notification_delivery[086_production_occ] PASSED [ 30%]
+tests/test_publication_flow_identity_postgres.py::test_flow_compact_context_patch_uses_persisted_baseline_and_rolls_back[False-080] PASSED [ 33%]
+tests/test_publication_flow_identity_postgres.py::test_flow_compact_context_patch_uses_persisted_baseline_and_rolls_back[False-083] PASSED [ 35%]
+tests/test_publication_flow_identity_postgres.py::test_flow_compact_context_patch_uses_persisted_baseline_and_rolls_back[True-080] PASSED [ 38%]
+tests/test_publication_flow_identity_postgres.py::test_flow_compact_context_patch_uses_persisted_baseline_and_rolls_back[True-083] PASSED [ 40%]
+tests/test_publication_flow_identity_postgres.py::test_flow_content_index_scoped_updates_and_rollback[complete-nodes-40000-080] {"flow_fixture_stage": "schema_migration_setup", "state": "start"}
+{"flow_fixture_stage": "schema_migration_setup", "state": "passed", "wall_ms": 850.4686029991717}
+{"flow_fixture_stage": "index_seed_build", "state": "start"}
+{"flow_fixture_stage": "index_seed_build", "state": "passed", "wall_ms": 827.1976500000164}
+{"flow_fixture_stage": "index_registration_05f715a0", "state": "start"}
+{"flow_fixture_stage": "index_registration_05f715a0", "state": "passed", "wall_ms": 1594.5565740003076}
+{"flow_fixture_stage": "index_registration_68a9301f", "state": "start"}
+{"flow_fixture_stage": "index_registration_68a9301f", "state": "passed", "wall_ms": 1862.638380000135}
+{"flow_fixture_stage": "fixture_analyze", "state": "start"}
+{"flow_fixture_stage": "fixture_analyze", "state": "passed", "wall_ms": 156.69189799882588}
+{"flow_fixture_stage": "index_updates_and_rollback", "state": "start"}
+{"flow_fixture_stage": "index_state_read", "state": "start"}
+{"flow_fixture_stage": "index_state_read", "state": "passed", "wall_ms": 154.58389899868052}
+{"flow_fixture_stage": "index_state_read", "state": "start"}
+{"flow_fixture_stage": "index_state_read", "state": "passed", "wall_ms": 158.02629199970397}
+{"flow_fixture_stage": "index_state_read", "state": "start"}
+{"flow_fixture_stage": "index_state_read", "state": "passed", "wall_ms": 235.4547070026456}
+{"flow_fixture_stage": "index_state_read", "state": "start"}
+{"flow_fixture_stage": "index_state_read", "state": "passed", "wall_ms": 144.7943720013427}
+{"flow_fixture_stage": "index_state_read", "state": "start"}
+{"flow_fixture_stage": "index_state_read", "state": "passed", "wall_ms": 149.97896199929528}
+{"flow_fixture_stage": "index_state_read", "state": "start"}
+{"flow_fixture_stage": "index_state_read", "state": "passed", "wall_ms": 156.67715699964901}
+{"flow_fixture_stage": "index_state_read", "state": "start"}
+{"flow_fixture_stage": "index_state_read", "state": "passed", "wall_ms": 175.23447599887731}
+{"flow_fixture_stage": "index_state_read", "state": "start"}
+{"flow_fixture_stage": "index_state_read", "state": "passed", "wall_ms": 163.52436599845532}
+{"flow_fixture_stage": "index_state_read", "state": "start"}
+{"flow_fixture_stage": "index_state_read", "state": "passed", "wall_ms": 151.1838650003483}
+{"flow_fixture_stage": "index_state_read", "state": "start"}
+{"flow_fixture_stage": "index_state_read", "state": "passed", "wall_ms": 176.11988600037876}
+{"flow_fixture_stage": "index_state_read", "state": "start"}
+{"flow_fixture_stage": "index_state_read", "state": "passed", "wall_ms": 187.75606399867684}
+{"flow_fixture_stage": "index_state_read", "state": "start"}
+{"flow_fixture_stage": "index_state_read", "state": "passed", "wall_ms": 193.17587000114145}
+{"flow_fixture_stage": "index_state_read", "state": "start"}
+{"flow_fixture_stage": "index_state_read", "state": "passed", "wall_ms": 190.1500899984967}
+{"flow_fixture_stage": "index_updates_and_rollback", "state": "passed", "wall_ms": 7488.025790000393}
+{"flow_fixture_stage": "index_teardown", "state": "start"}
+{"flow_fixture_stage": "index_teardown", "state": "passed", "wall_ms": 0.40867699863156304}
+PASSED [ 42%]{"flow_fixture_stage": "schema_teardown", "state": "start"}
+{"flow_fixture_stage": "schema_teardown", "state": "passed", "wall_ms": 248.16885399923194}
+
+tests/test_publication_flow_identity_postgres.py::test_flow_content_index_scoped_updates_and_rollback[complete-nodes-40000-086] {"flow_fixture_stage": "schema_migration_setup", "state": "start"}
+{"flow_fixture_stage": "schema_migration_setup", "state": "passed", "wall_ms": 742.5674709993473}
+{"flow_fixture_stage": "index_seed_build", "state": "start"}
+{"flow_fixture_stage": "index_seed_build", "state": "passed", "wall_ms": 788.915162000194}
+{"flow_fixture_stage": "index_registration_05f715a0", "state": "start"}
+{"flow_fixture_stage": "index_registration_05f715a0", "state": "passed", "wall_ms": 1372.7828480004973}
+{"flow_fixture_stage": "index_registration_68a9301f", "state": "start"}
+{"flow_fixture_stage": "index_registration_68a9301f", "state": "passed", "wall_ms": 1321.6829980010516}
+{"flow_fixture_stage": "fixture_analyze", "state": "start"}
+{"flow_fixture_stage": "fixture_analyze", "state": "passed", "wall_ms": 210.31987799869967}
+{"flow_fixture_stage": "index_updates_and_rollback", "state": "start"}
+{"flow_fixture_stage": "index_state_read", "state": "start"}
+{"flow_fixture_stage": "index_state_read", "state": "passed", "wall_ms": 204.74731300055282}
+{"flow_fixture_stage": "index_state_read", "state": "start"}
+{"flow_fixture_stage": "index_state_read", "state": "passed", "wall_ms": 174.66299299849197}
+{"flow_fixture_stage": "index_state_read", "state": "start"}
+{"flow_fixture_stage": "index_state_read", "state": "passed", "wall_ms": 181.1087009991752}
+{"flow_fixture_stage": "index_state_read", "state": "start"}
+{"flow_fixture_stage": "index_state_read", "state": "passed", "wall_ms": 183.9474929984135}
+{"flow_fixture_stage": "index_state_read", "state": "start"}
+{"flow_fixture_stage": "index_state_read", "state": "passed", "wall_ms": 163.44019999814918}
+{"flow_fixture_stage": "index_state_read", "state": "start"}
+{"flow_fixture_stage": "index_state_read", "state": "passed", "wall_ms": 151.5971709995938}
+{"flow_fixture_stage": "index_state_read", "state": "start"}
+{"flow_fixture_stage": "index_state_read", "state": "passed", "wall_ms": 152.19474300101865}
+{"flow_fixture_stage": "index_state_read", "state": "start"}
+{"flow_fixture_stage": "index_state_read", "state": "passed", "wall_ms": 164.2205170028319}
+{"flow_fixture_stage": "index_state_read", "state": "start"}
+{"flow_fixture_stage": "index_state_read", "state": "passed", "wall_ms": 166.07980199842132}
+{"flow_fixture_stage": "index_state_read", "state": "start"}
+{"flow_fixture_stage": "index_state_read", "state": "passed", "wall_ms": 155.89153399923816}
+{"flow_fixture_stage": "index_state_read", "state": "start"}
+{"flow_fixture_stage": "index_state_read", "state": "passed", "wall_ms": 187.46527999974205}
+{"flow_fixture_stage": "index_state_read", "state": "start"}
+{"flow_fixture_stage": "index_state_read", "state": "passed", "wall_ms": 193.45564600007492}
+{"flow_fixture_stage": "index_state_read", "state": "start"}
+{"flow_fixture_stage": "index_state_read", "state": "passed", "wall_ms": 170.04623499815352}
+{"flow_fixture_stage": "index_updates_and_rollback", "state": "passed", "wall_ms": 6499.934019000648}
+{"flow_fixture_stage": "index_teardown", "state": "start"}
+{"flow_fixture_stage": "index_teardown", "state": "passed", "wall_ms": 0.22483900102088228}
+PASSED [ 45%]{"flow_fixture_stage": "schema_teardown", "state": "start"}
+{"flow_fixture_stage": "schema_teardown", "state": "passed", "wall_ms": 200.0759709990234}
+
+tests/test_publication_flow_identity_postgres.py::test_flow_content_index_scoped_updates_and_rollback[small-080] {"flow_fixture_stage": "schema_migration_setup", "state": "start"}
+{"flow_fixture_stage": "schema_migration_setup", "state": "passed", "wall_ms": 694.6109159980551}
+{"flow_fixture_stage": "index_seed_build", "state": "start"}
+{"flow_fixture_stage": "index_seed_build", "state": "passed", "wall_ms": 42.26445099993725}
+{"flow_fixture_stage": "index_registration_05f715a0", "state": "start"}
+{"flow_fixture_stage": "index_registration_05f715a0", "state": "passed", "wall_ms": 9.601011999620823}
+{"flow_fixture_stage": "index_registration_68a9301f", "state": "start"}
+{"flow_fixture_stage": "index_registration_68a9301f", "state": "passed", "wall_ms": 5.875042003026465}
+{"flow_fixture_stage": "index_updates_and_rollback", "state": "start"}
+{"flow_fixture_stage": "index_state_read", "state": "start"}
+{"flow_fixture_stage": "index_state_read", "state": "passed", "wall_ms": 2.461853000568226}
+{"flow_fixture_stage": "index_state_read", "state": "start"}
+{"flow_fixture_stage": "index_state_read", "state": "passed", "wall_ms": 1.2929609983984847}
+{"flow_fixture_stage": "index_state_read", "state": "start"}
+{"flow_fixture_stage": "index_state_read", "state": "passed", "wall_ms": 1.651059999858262}
+{"flow_fixture_stage": "index_state_read", "state": "start"}
+{"flow_fixture_stage": "index_state_read", "state": "passed", "wall_ms": 1.2517180002760142}
+{"flow_fixture_stage": "index_state_read", "state": "start"}
+{"flow_fixture_stage": "index_state_read", "state": "passed", "wall_ms": 1.3642680023622233}
+{"flow_fixture_stage": "index_state_read", "state": "start"}
+{"flow_fixture_stage": "index_state_read", "state": "passed", "wall_ms": 1.5105790007510222}
+{"flow_fixture_stage": "index_state_read", "state": "start"}
+{"flow_fixture_stage": "index_state_read", "state": "passed", "wall_ms": 1.3727209989156108}
+{"flow_fixture_stage": "index_state_read", "state": "start"}
+{"flow_fixture_stage": "index_state_read", "state": "passed", "wall_ms": 1.5724110016890336}
+{"flow_fixture_stage": "index_state_read", "state": "start"}
+{"flow_fixture_stage": "index_state_read", "state": "passed", "wall_ms": 1.3215529979788698}
+{"flow_fixture_stage": "index_state_read", "state": "start"}
+{"flow_fixture_stage": "index_state_read", "state": "passed", "wall_ms": 1.3450490005197935}
+{"flow_fixture_stage": "index_state_read", "state": "start"}
+{"flow_fixture_stage": "index_state_read", "state": "passed", "wall_ms": 1.931323997268919}
+{"flow_fixture_stage": "index_state_read", "state": "start"}
+{"flow_fixture_stage": "index_state_read", "state": "passed", "wall_ms": 1.5450710016011726}
+{"flow_fixture_stage": "index_state_read", "state": "start"}
+{"flow_fixture_stage": "index_state_read", "state": "passed", "wall_ms": 1.5680350006732624}
+{"flow_fixture_stage": "index_updates_and_rollback", "state": "passed", "wall_ms": 63.81287499971222}
+{"flow_fixture_stage": "index_teardown", "state": "start"}
+{"flow_fixture_stage": "index_teardown", "state": "passed", "wall_ms": 0.22487899695988744}
+PASSED [ 47%]{"flow_fixture_stage": "schema_teardown", "state": "start"}
+{"flow_fixture_stage": "schema_teardown", "state": "passed", "wall_ms": 222.24228100094479}
+
+tests/test_publication_flow_identity_postgres.py::test_flow_content_index_scoped_updates_and_rollback[small-086] {"flow_fixture_stage": "schema_migration_setup", "state": "start"}
+{"flow_fixture_stage": "schema_migration_setup", "state": "passed", "wall_ms": 630.434504000732}
+{"flow_fixture_stage": "index_seed_build", "state": "start"}
+{"flow_fixture_stage": "index_seed_build", "state": "passed", "wall_ms": 43.1590000007418}
+{"flow_fixture_stage": "index_registration_05f715a0", "state": "start"}
+{"flow_fixture_stage": "index_registration_05f715a0", "state": "passed", "wall_ms": 8.216042999265483}
+{"flow_fixture_stage": "index_registration_68a9301f", "state": "start"}
+{"flow_fixture_stage": "index_registration_68a9301f", "state": "passed", "wall_ms": 4.938879999826895}
+{"flow_fixture_stage": "index_updates_and_rollback", "state": "start"}
+{"flow_fixture_stage": "index_state_read", "state": "start"}
+{"flow_fixture_stage": "index_state_read", "state": "passed", "wall_ms": 3.219034999347059}
+{"flow_fixture_stage": "index_state_read", "state": "start"}
+{"flow_fixture_stage": "index_state_read", "state": "passed", "wall_ms": 1.9767820012930315}
+{"flow_fixture_stage": "index_state_read", "state": "start"}
+{"flow_fixture_stage": "index_state_read", "state": "passed", "wall_ms": 1.7532640013087075}
+{"flow_fixture_stage": "index_state_read", "state": "start"}
+{"flow_fixture_stage": "index_state_read", "state": "passed", "wall_ms": 2.0889209990855306}
+{"flow_fixture_stage": "index_state_read", "state": "start"}
+{"flow_fixture_stage": "index_state_read", "state": "passed", "wall_ms": 1.5124710007512476}
+{"flow_fixture_stage": "index_state_read", "state": "start"}
+{"flow_fixture_stage": "index_state_read", "state": "passed", "wall_ms": 1.9935170021199156}
+{"flow_fixture_stage": "index_state_read", "state": "start"}
+{"flow_fixture_stage": "index_state_read", "state": "passed", "wall_ms": 1.5090160013642162}
+{"flow_fixture_stage": "index_state_read", "state": "start"}
+{"flow_fixture_stage": "index_state_read", "state": "passed", "wall_ms": 1.7427679995307699}
+{"flow_fixture_stage": "index_state_read", "state": "start"}
+{"flow_fixture_stage": "index_state_read", "state": "passed", "wall_ms": 1.511540001956746}
+{"flow_fixture_stage": "index_state_read", "state": "start"}
+{"flow_fixture_stage": "index_state_read", "state": "passed", "wall_ms": 1.945424999576062}
+{"flow_fixture_stage": "index_state_read", "state": "start"}
+{"flow_fixture_stage": "index_state_read", "state": "passed", "wall_ms": 1.9849739983328618}
+{"flow_fixture_stage": "index_state_read", "state": "start"}
+{"flow_fixture_stage": "index_state_read", "state": "passed", "wall_ms": 1.6038049980124924}
+{"flow_fixture_stage": "index_state_read", "state": "start"}
+{"flow_fixture_stage": "index_state_read", "state": "passed", "wall_ms": 1.7828089985414408}
+{"flow_fixture_stage": "index_updates_and_rollback", "state": "passed", "wall_ms": 73.25549699817202}
+{"flow_fixture_stage": "index_teardown", "state": "start"}
+{"flow_fixture_stage": "index_teardown", "state": "passed", "wall_ms": 0.28473900238168426}
+PASSED [ 50%]{"flow_fixture_stage": "schema_teardown", "state": "start"}
+{"flow_fixture_stage": "schema_teardown", "state": "passed", "wall_ms": 249.16154699894832}
+
+tests/test_publication_flow_identity_postgres.py::test_flow_digest_check_migration_is_equivalent_preserves_rows_and_rolls_back[085] PASSED [ 52%]
+tests/test_publication_flow_identity_postgres.py::test_flow_notification_keeps_data_root_and_digest_rows[False-__org__-080] PASSED [ 54%]
+tests/test_publication_flow_identity_postgres.py::test_flow_notification_keeps_data_root_and_digest_rows[False-__org__-083] PASSED [ 57%]
+tests/test_publication_flow_identity_postgres.py::test_flow_notification_keeps_data_root_and_digest_rows[False-project-1-080] PASSED [ 59%]
+tests/test_publication_flow_identity_postgres.py::test_flow_notification_keeps_data_root_and_digest_rows[False-project-1-083] PASSED [ 61%]
+tests/test_publication_flow_identity_postgres.py::test_flow_notification_keeps_data_root_and_digest_rows[True-__org__-080] PASSED [ 64%]
+tests/test_publication_flow_identity_postgres.py::test_flow_notification_keeps_data_root_and_digest_rows[True-__org__-083] PASSED [ 66%]
+tests/test_publication_flow_identity_postgres.py::test_flow_notification_keeps_data_root_and_digest_rows[True-project-1-080] PASSED [ 69%]
+tests/test_publication_flow_identity_postgres.py::test_flow_notification_keeps_data_root_and_digest_rows[True-project-1-083] PASSED [ 71%]
+tests/test_publication_flow_identity_postgres.py::test_flow_patch_normalization_matches_full_contract_presentation[direct-082] PASSED [ 73%]
+tests/test_publication_flow_identity_postgres.py::test_flow_patch_normalization_matches_full_contract_presentation[foreign-082] PASSED [ 76%]
+tests/test_publication_flow_identity_postgres.py::test_flow_patch_normalization_matches_full_contract_presentation[manual-082] PASSED [ 78%]
+tests/test_publication_flow_identity_postgres.py::test_flow_patch_normalization_matches_full_contract_presentation[named-082] PASSED [ 80%]
+tests/test_publication_flow_identity_postgres.py::test_flow_patch_normalization_matches_full_contract_presentation[org-082] PASSED [ 83%]
+tests/test_publication_flow_identity_postgres.py::test_flow_patch_normalization_matches_full_contract_presentation[raw-082] PASSED [ 85%]
+tests/test_publication_flow_identity_postgres.py::test_flow_patch_normalization_matches_full_contract_presentation[shared_line-082] PASSED [ 88%]
+tests/test_publication_flow_identity_postgres.py::test_flow_patch_normalization_matches_full_contract_presentation[stale_manual-082] PASSED [ 90%]
+tests/test_publication_flow_identity_postgres.py::test_flow_patch_rows_match_complete_rows_in_owning_transaction[records-081] PASSED [ 92%]
+tests/test_publication_flow_identity_postgres.py::test_flow_patch_rows_match_complete_rows_in_owning_transaction[rows-081] PASSED [ 95%]
+tests/test_publication_flow_identity_postgres.py::test_publication_flow_identities_equal_independent_singletons[deferred_v1] PASSED [ 97%]
+tests/test_publication_flow_identity_postgres.py::test_publication_flow_identities_equal_independent_singletons[eager] PASSED [100%]
+
+=============================== warnings summary ===============================
+tests/test_publication_flow_identity_postgres.py::test_complete_flow_api_registers_fenced_digest_baseline[__org__-080]
+tests/test_publication_flow_identity_postgres.py::test_complete_flow_api_registers_fenced_digest_baseline[__org__-083]
+tests/test_publication_flow_identity_postgres.py::test_complete_flow_api_registers_fenced_digest_baseline[__org__-086_production_occ]
+tests/test_publication_flow_identity_postgres.py::test_complete_flow_api_registers_fenced_digest_baseline[project-1-080]
+tests/test_publication_flow_identity_postgres.py::test_complete_flow_api_registers_fenced_digest_baseline[project-1-083]
+tests/test_publication_flow_identity_postgres.py::test_complete_flow_api_registers_fenced_digest_baseline[project-1-086_production_occ]
+  tests/test_publication_flow_identity_postgres.py:1005: PytestWarning: record_property is incompatible with junit_family 'xunit2' (use 'legacy' or 'xunit1')
+    @pytest.mark.parametrize("postgres_dsn", ["080", "083", "086_production_occ"], indirect=True)
+
+tests/test_publication_flow_identity_postgres.py::test_complete_flow_api_registers_fenced_digest_baseline[__org__-080]
+  /workspace/CostFlow-Recovery-venv-95fda64d/lib/python3.13/site-packages/starlette/testclient.py:40: DeprecationWarning: The anyio.abc.BlockingPortal alias is deprecated, use anyio.from_thread.BlockingPortal instead.
+    _PortalFactoryType = typing.Callable[[], typing.ContextManager[anyio.abc.BlockingPortal]]
+
+tests/test_publication_flow_identity_postgres.py::test_complete_flow_cursor_closes_on_conversion_failure
+  tests/test_publication_flow_identity_postgres.py:3492: PytestWarning: record_property is incompatible with junit_family 'xunit2' (use 'legacy' or 'xunit1')
+    def test_complete_flow_cursor_closes_on_conversion_failure(postgres_dsn, monkeypatch):
+
+tests/test_publication_flow_identity_postgres.py::test_complete_flow_one_detail_query_matches_legacy_pages[complete-40000]
+tests/test_publication_flow_identity_postgres.py::test_complete_flow_one_detail_query_matches_legacy_pages[projects0-1010]
+tests/test_publication_flow_identity_postgres.py::test_complete_flow_one_detail_query_matches_legacy_pages[projects1-1010]
+tests/test_publication_flow_identity_postgres.py::test_complete_flow_one_detail_query_matches_legacy_pages[projects2-1010]
+  tests/test_publication_flow_identity_postgres.py:3306: PytestWarning: record_property is incompatible with junit_family 'xunit2' (use 'legacy' or 'xunit1')
+    @pytest.mark.parametrize("projects,row_count", [((), 1010), (("project-1",), 1010),
+
+tests/test_publication_flow_identity_postgres.py::test_complete_flow_registration_advances_before_notification_delivery[080]
+tests/test_publication_flow_identity_postgres.py::test_complete_flow_registration_advances_before_notification_delivery[086_production_occ]
+  tests/test_publication_flow_identity_postgres.py:2268: PytestWarning: record_property is incompatible with junit_family 'xunit2' (use 'legacy' or 'xunit1')
+    @pytest.mark.parametrize("postgres_dsn", ["080", "086_production_occ"], indirect=True)
+
+tests/test_publication_flow_identity_postgres.py::test_flow_compact_context_patch_uses_persisted_baseline_and_rolls_back[False-080]
+tests/test_publication_flow_identity_postgres.py::test_flow_compact_context_patch_uses_persisted_baseline_and_rolls_back[False-083]
+tests/test_publication_flow_identity_postgres.py::test_flow_compact_context_patch_uses_persisted_baseline_and_rolls_back[True-080]
+tests/test_publication_flow_identity_postgres.py::test_flow_compact_context_patch_uses_persisted_baseline_and_rolls_back[True-083]
+  tests/test_publication_flow_identity_postgres.py:2131: PytestWarning: record_property is incompatible with junit_family 'xunit2' (use 'legacy' or 'xunit1')
+    @pytest.mark.parametrize("postgres_dsn", ["080", "083"], indirect=True)
+
+tests/test_publication_flow_identity_postgres.py::test_flow_content_index_scoped_updates_and_rollback[complete-nodes-40000-080]
+tests/test_publication_flow_identity_postgres.py::test_flow_content_index_scoped_updates_and_rollback[complete-nodes-40000-086]
+tests/test_publication_flow_identity_postgres.py::test_flow_content_index_scoped_updates_and_rollback[small-080]
+tests/test_publication_flow_identity_postgres.py::test_flow_content_index_scoped_updates_and_rollback[small-086]
+  tests/test_publication_flow_identity_postgres.py:2383: PytestWarning: record_property is incompatible with junit_family 'xunit2' (use 'legacy' or 'xunit1')
+    @pytest.mark.parametrize("postgres_dsn", ["080", "086"], indirect=True)
+
+tests/test_publication_flow_identity_postgres.py::test_flow_digest_check_migration_is_equivalent_preserves_rows_and_rolls_back[085]
+  tests/test_publication_flow_identity_postgres.py:2336: PytestWarning: record_property is incompatible with junit_family 'xunit2' (use 'legacy' or 'xunit1')
+    @pytest.mark.parametrize("postgres_dsn", ["085"], indirect=True)
+
+tests/test_publication_flow_identity_postgres.py::test_flow_notification_keeps_data_root_and_digest_rows[False-__org__-080]
+tests/test_publication_flow_identity_postgres.py::test_flow_notification_keeps_data_root_and_digest_rows[False-__org__-083]
+tests/test_publication_flow_identity_postgres.py::test_flow_notification_keeps_data_root_and_digest_rows[False-project-1-080]
+tests/test_publication_flow_identity_postgres.py::test_flow_notification_keeps_data_root_and_digest_rows[False-project-1-083]
+tests/test_publication_flow_identity_postgres.py::test_flow_notification_keeps_data_root_and_digest_rows[True-__org__-080]
+tests/test_publication_flow_identity_postgres.py::test_flow_notification_keeps_data_root_and_digest_rows[True-__org__-083]
+tests/test_publication_flow_identity_postgres.py::test_flow_notification_keeps_data_root_and_digest_rows[True-project-1-080]
+tests/test_publication_flow_identity_postgres.py::test_flow_notification_keeps_data_root_and_digest_rows[True-project-1-083]
+  tests/test_publication_flow_identity_postgres.py:1164: PytestWarning: record_property is incompatible with junit_family 'xunit2' (use 'legacy' or 'xunit1')
+    @pytest.mark.parametrize("postgres_dsn", ["080", "083"], indirect=True)
+
+tests/test_publication_flow_identity_postgres.py::test_flow_patch_normalization_matches_full_contract_presentation[direct-082]
+tests/test_publication_flow_identity_postgres.py::test_flow_patch_normalization_matches_full_contract_presentation[foreign-082]
+tests/test_publication_flow_identity_postgres.py::test_flow_patch_normalization_matches_full_contract_presentation[manual-082]
+tests/test_publication_flow_identity_postgres.py::test_flow_patch_normalization_matches_full_contract_presentation[named-082]
+tests/test_publication_flow_identity_postgres.py::test_flow_patch_normalization_matches_full_contract_presentation[org-082]
+tests/test_publication_flow_identity_postgres.py::test_flow_patch_normalization_matches_full_contract_presentation[raw-082]
+tests/test_publication_flow_identity_postgres.py::test_flow_patch_normalization_matches_full_contract_presentation[shared_line-082]
+tests/test_publication_flow_identity_postgres.py::test_flow_patch_normalization_matches_full_contract_presentation[stale_manual-082]
+  tests/test_publication_flow_identity_postgres.py:891: PytestWarning: record_property is incompatible with junit_family 'xunit2' (use 'legacy' or 'xunit1')
+    @pytest.mark.parametrize("postgres_dsn", ["082"], indirect=True)
+
+tests/test_publication_flow_identity_postgres.py::test_flow_patch_rows_match_complete_rows_in_owning_transaction[records-081]
+tests/test_publication_flow_identity_postgres.py::test_flow_patch_rows_match_complete_rows_in_owning_transaction[rows-081]
+  tests/test_publication_flow_identity_postgres.py:765: PytestWarning: record_property is incompatible with junit_family 'xunit2' (use 'legacy' or 'xunit1')
+    @pytest.mark.parametrize("postgres_dsn", ["081"], indirect=True)
+
+tests/test_publication_flow_identity_postgres.py::test_publication_flow_identities_equal_independent_singletons[deferred_v1]
+tests/test_publication_flow_identity_postgres.py::test_publication_flow_identities_equal_independent_singletons[eager]
+  tests/test_publication_flow_identity_postgres.py:3210: PytestWarning: record_property is incompatible with junit_family 'xunit2' (use 'legacy' or 'xunit1')
+    @pytest.mark.parametrize("mode", ["eager", "deferred_v1"])
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+- generated xml file: /workspace/costflow-linux-c-e175-preflight-kl7zqlw1/publication/junit.xml -
+============================= slowest 10 durations =============================
+319.52s call     tests/test_publication_flow_identity_postgres.py::test_complete_flow_one_detail_query_matches_legacy_pages[complete-40000]
+12.01s call     tests/test_publication_flow_identity_postgres.py::test_flow_content_index_scoped_updates_and_rollback[complete-nodes-40000-080]
+11.26s call     tests/test_publication_flow_identity_postgres.py::test_complete_flow_one_detail_query_matches_legacy_pages[projects0-1010]
+10.28s call     tests/test_publication_flow_identity_postgres.py::test_flow_content_index_scoped_updates_and_rollback[complete-nodes-40000-086]
+8.30s call     tests/test_publication_flow_identity_postgres.py::test_complete_flow_one_detail_query_matches_legacy_pages[projects1-1010]
+1.76s setup    tests/test_publication_flow_identity_postgres.py::test_flow_notification_keeps_data_root_and_digest_rows[False-__org__-083]
+1.36s setup    tests/test_publication_flow_identity_postgres.py::test_flow_patch_normalization_matches_full_contract_presentation[org-082]
+1.12s call     tests/test_publication_flow_identity_postgres.py::test_flow_notification_keeps_data_root_and_digest_rows[True-__org__-080]
+1.00s setup    tests/test_publication_flow_identity_postgres.py::test_flow_patch_normalization_matches_full_contract_presentation[stale_manual-082]
+0.93s setup    tests/test_publication_flow_identity_postgres.py::test_flow_notification_keeps_data_root_and_digest_rows[True-project-1-080]
+================= 42 passed, 43 warnings in 415.44s (0:06:55) ==================
+{"schema": "costflow.ci_partition_result.v1", "platform": "linux", "lane": "c", "partition": "publication", "passed": true, "pytest_exit_code": 0, "selected_parent_nodes": 42, "counts": {"tests": 42, "failures": 0, "errors": 0, "skipped": 0}, "failed_checks": []}

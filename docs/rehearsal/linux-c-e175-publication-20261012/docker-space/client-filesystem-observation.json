@@ -1,0 +1,33 @@
+{
+  "recorded_utc": "2026-10-12T09:36:15.595369+00:00",
+  "explicit_transport": "unix:///var/run/docker.sock",
+  "DOCKER_environment_presence_only": {
+    "DOCKER_HOST": false,
+    "DOCKER_CONTEXT": false,
+    "DOCKER_TLS_VERIFY": false,
+    "DOCKER_CERT_PATH": false
+  },
+  "client_self_user_namespace": "user:[4026532257]",
+  "client_self_mount_namespace": "mnt:[4026532254]",
+  "visible_dockerd_processes": [],
+  "docker_root_client_mount": {
+    "mountpoint": "/",
+    "filesystem": "overlay",
+    "mount_options": [
+      "ro",
+      "nosuid",
+      "nodev",
+      "relatime"
+    ],
+    "source_kind": "provider_or_virtual_source_not_rendered",
+    "quota_flags": []
+  },
+  "client_statvfs": {
+    "free_bytes": 28253270016,
+    "total_bytes": 33770192896,
+    "free_inodes": 2009659
+  },
+  "task_exclusive_daemon_proven": false,
+  "daemon_backing_quota_proven": false,
+  "all_measurements_are_client_namespace": true
+}

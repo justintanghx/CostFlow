@@ -1,0 +1,6 @@
+{
+  "recorded_utc": "2026-10-12T09:43:01.337972+00:00",
+  "exit_code": 0,
+  "stdout": "{\"Type\":\"volume\",\"Action\":\"create\",\"Actor\":{\"ID\":\"3c638b510c391ebe6a62d16da0cc4a419114e0581d420927140287f5cb2c00cf\",\"Attributes\":{\"driver\":\"local\"}},\"scope\":\"local\",\"time\":1791796559,\"timeNano\":1791796559585162114}\n{\"Type\":\"volume\",\"Action\":\"mount\",\"Actor\":{\"ID\":\"3c638b510c391ebe6a62d16da0cc4a419114e0581d420927140287f5cb2c00cf\",\"Attributes\":{\"container\":\"08db360f239da8ea2f63010927c5830060a262872725be0577329e5675ab05e0\",\"destination\":\"/var/lib/postgresql/data\",\"driver\":\"local\",\"propagation\":\"\",\"read/write\":\"true\"}},\"scope\":\"local\",\"time\":1791796559,\"timeNano\":1791796559592336069}\n",
+  "stderr": ""
+}

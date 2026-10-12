@@ -1,0 +1,6 @@
+{
+  "recorded_utc": "2026-10-12T09:43:01.326945+00:00",
+  "exit_code": 0,
+  "stdout": "[\n    {\n        \"CreatedAt\": \"2026-10-12T09:15:59Z\",\n        \"Driver\": \"local\",\n        \"Labels\": {\n            \"com.docker.volume.anonymous\": \"\"\n        },\n        \"Mountpoint\": \"/var/lib/docker/volumes/3c638b510c391ebe6a62d16da0cc4a419114e0581d420927140287f5cb2c00cf/_data\",\n        \"Name\": \"3c638b510c391ebe6a62d16da0cc4a419114e0581d420927140287f5cb2c00cf\",\n        \"Options\": null,\n        \"Scope\": \"local\"\n    }\n]\n",
+  "stderr": ""
+}

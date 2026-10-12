@@ -1,0 +1,6 @@
+{
+  "recorded_utc": "2026-10-12T09:43:01.313326+00:00",
+  "exit_code": 0,
+  "stdout": "Images space usage:\n\nREPOSITORY   TAG       IMAGE ID       CREATED       SIZE      SHARED SIZE   UNIQUE SIZE   CONTAINERS\n<none>       <none>    0b42deb40e16   2 years ago   248MB     0B            248.3MB       0\n\nContainers space usage:\n\nCONTAINER ID   IMAGE     COMMAND   LOCAL VOLUMES   SIZE      CREATED   STATUS    NAMES\n\nLocal Volumes space usage:\n\nVOLUME NAME                                                        LINKS     SIZE\n3c638b510c391ebe6a62d16da0cc4a419114e0581d420927140287f5cb2c00cf   0         391.7MB\n\nBuild cache usage: 0B\n\nCACHE ID   CACHE TYPE   SIZE      CREATED   LAST USED   USAGE     SHARED\n",
+  "stderr": ""
+}

@@ -1,0 +1,10 @@
+{
+  "recorded_utc": "2026-10-12T09:28:31.683374+00:00",
+  "container_id": "08db360f239da8ea2f63010927c5830060a262872725be0577329e5675ab05e0",
+  "identity_checked_before_removal": true,
+  "removed": true,
+  "absence_readback": true,
+  "production_or_other_container_touched": false,
+  "images_pruned": false,
+  "failed_partial_layers_pruned": false
+}

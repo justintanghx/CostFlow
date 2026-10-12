@@ -1,0 +1,1 @@
+Empty loopback shadow prepared with retained synthetic DDL and migrations through 060
