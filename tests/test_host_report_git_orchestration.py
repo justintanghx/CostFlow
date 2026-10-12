@@ -369,6 +369,7 @@ class NativeGitReportTests(unittest.TestCase):
     def test_actual_sdk_one_submit_and_five_confirmed_native_writes(self):
         result, protocol, transport, sleeps = self.run_sdk()
         self.assertEqual(result["result"], "success")
+        self.assertEqual(result["verified_command_sha256"], tool.report.reader.BODY_HASH)
         self.assertEqual(transport.actions, ["DescribeCommands", "InvokeCommand", "DescribeInvocationTasks"])
         self.assertEqual(protocol.counts, {"DescribeCommands": 1, "InvokeCommand": 1, "DescribeInvocationTasks": 1})
         self.assertEqual(self.owner.snapshot().record["phase"], "completed")
@@ -403,6 +404,7 @@ class NativeGitReportTests(unittest.TestCase):
         self.assertEqual(result["result"], "success")
         self.assertEqual(result["task_status"], "SUCCESS")
         self.assertTrue(result["report_qualified"])
+        self.assertEqual(result["verified_command_sha256"], tool.report.reader.BODY_HASH)
         self.assertIn("report", result)
         self.assertFalse(result["custody_written"])
         self.assertEqual(transport.actions, ["DescribeCommands", "DescribeInvocationTasks"])

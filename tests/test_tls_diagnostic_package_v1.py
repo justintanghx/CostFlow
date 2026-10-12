@@ -213,5 +213,17 @@ def test_registered_synthetic_sdk_pipeline_uses_new_contract_and_reused_executor
     clock = SimpleNamespace(sample=lambda: engine.custody.ClockSample(now, True))
     result = engine.run_fixed_report(owner, Client(), models, protocol, clock, package=cli.contract.REPORT)
     assert result["result"] == "success" and result["report"] == value
+    assert result["verified_command_sha256"] == cli.contract.BODY_HASH
+    assert result["verified_command_sha256"] != engine.report.reader.BODY_HASH
     assert actions == ["DescribeCommands", "InvokeCommand", "DescribeInvocationTasks"]
     assert owner.snapshot().record["phase"] == "completed"
+    before = store.head()
+    query_owner = engine.custody.Custody(store, epoch=epoch, anchor_sha=anchor, scope=cli.contract.SCOPE)
+    query_protocol = engine.report.Protocol(binding=cli.contract.REPORT)
+    queried = engine.run_fixed_report(query_owner, Client(), models, query_protocol, clock,
+                                      query_only=True, package=cli.contract.REPORT)
+    assert queried["result"] == "success" and queried["report_qualified"] is True
+    assert queried["verified_command_sha256"] == cli.contract.BODY_HASH
+    assert queried["verified_command_sha256"] != engine.report.reader.BODY_HASH
+    assert queried["custody_written"] is False and store.head() == before
+    assert actions[-2:] == ["DescribeCommands", "DescribeInvocationTasks"]

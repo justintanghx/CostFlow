@@ -1,0 +1,2 @@
+<?xml version='1.0' encoding='utf-8'?>
+<testsuites><testsuite name="sdk19-supplement" tests="2" failures="0" errors="0" skipped="0" timestamp="2026-10-12T05:35:38.645844+00:00"><testcase classname="test_host_report_git_orchestration.NativeGitReportTests" name="test_actual_sdk_one_submit_and_five_confirmed_native_writes" time="0.3080735920011648" /><testcase classname="test_host_report_git_orchestration.NativeGitReportTests" name="test_query_known_uses_existing_sdk_and_never_reserves_adopts_or_writes" time="0.21442125700014003" /></testsuite></testsuites>

@@ -364,14 +364,14 @@ def poll_known(owner, client, models, protocol, clock, *, query_only, secrets=()
                             raise
                     else:
                         result.update(report_qualified=True, report=validated,
-                                      verified_command_sha256=report.reader.BODY_HASH)
+                                      verified_command_sha256=package.reader.BODY_HASH)
                     protocol.within_deadline()
                     return result
                 _, validated = owner.finish(response, now, secrets=secrets, return_report=True)
                 protocol.within_deadline()
                 return {"result": "success", "mode": "live-report",
                         "invocation_id": invocation_id, "task_id": task_id,
-                        "verified_command_sha256": report.reader.BODY_HASH, "report": validated,
+                        "verified_command_sha256": package.reader.BODY_HASH, "report": validated,
                         "RequestId": request_id, "custody_written": True}
             if task.TaskStatus not in report.PENDING:
                 report.fail("TaskRejected")

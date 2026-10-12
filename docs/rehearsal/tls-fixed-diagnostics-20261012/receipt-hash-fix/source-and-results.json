@@ -1,0 +1,30 @@
+{
+  "base_commit": "008503333ddd6f169bf4e4c10bd1ae962b6f9e27",
+  "source_file_sha256": {
+    "scripts/host_report_git_orchestration.py": "3eb3bfaf6cd875647c43364bb41a12d0434fbb673c3838d946f434da2b5c9d0c",
+    "tests/test_tls_diagnostic_package_v1.py": "553308c2da02819225cb361173523fce2f9f1f82aa1fc386a5a44af210bd85e8",
+    "tests/test_host_report_git_orchestration.py": "95ac7eb93808db909973ebf86f136943b67d616833ef7143ca38b0fcf87237eb"
+  },
+  "artifacts": {
+    "tls18.junit.xml": "aa29d441a825022441d1ec368399e3011f70c8996068102a0cb96132cb77f999",
+    "v2-sdk2.junit.xml": "9d7cfea1ee06ed383f69b221f40e9ec39116373e5118614ed7303d733cef1bd0",
+    "v2-sdk2.environment.json": "b076e1a1f0f205f55bae2e78def3f5030d0ef3e0173ffabd42215364b83e847b"
+  },
+  "results": {
+    "tls_package": {
+      "passed": 18,
+      "skipped": 0,
+      "command": "pytest -q tests/test_tls_diagnostic_package_v1.py"
+    },
+    "v2_sdk": {
+      "passed": 2,
+      "skipped": 0,
+      "selection": [
+        "test_actual_sdk_one_submit_and_five_confirmed_native_writes",
+        "test_query_known_uses_existing_sdk_and_never_reserves_adopts_or_writes"
+      ],
+      "runner": "existing isolated hash-locked SDK venv, synthetic HTTP and local bare Git only"
+    }
+  },
+  "scope": "only selected-package receipt BODY_HASH fix and live/query regression assertions; no production calls"
+}
