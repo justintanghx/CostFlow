@@ -1,0 +1,27 @@
+{
+  "result": "success",
+  "mode": "query-known",
+  "invocation_id": "inv-t9sgu2g4aa",
+  "task_id": "invt-t9sgu2g4ab",
+  "task_status": "SUCCESS",
+  "report_qualified": false,
+  "RequestId": "edfd232e-2bd7-44de-a106-f7bf0efe08b4",
+  "custody_written": false,
+  "entry": "query-only-recovery",
+  "remote_written": false,
+  "invoke_enabled": false,
+  "observed_sha": "88536c99b77081a5ecfc31cf6f044bca1f525766",
+  "query_activation_created": true,
+  "source_created": false,
+  "sdk_created": true,
+  "sdk_counts": {
+    "DescribeCommands": 1,
+    "InvokeCommand": 0,
+    "DescribeInvocationTasks": 1
+  },
+  "git_network_counts": {
+    "ls-remote": 2,
+    "fetch": 0,
+    "push": 0
+  }
+}

@@ -1,10 +1,11 @@
-# Optional TLS query-only recovery entry — preparation for review
+# Optional Linux TLS query-only recovery entry — actual scoped acceptance
 
 `scripts/tls_query_only_recovery.py` is optional recovery glue around the accepted
 immutable TLS client and the previously demonstrated migration steps. It does
 not replace canonical Install/Start. Ordinary development startup is unchanged;
 default/no arguments and `--plan` do not prepare files, read credentials or use
-Git/Tencent. This candidate has only offline/mock qualification so far.
+Git/Tencent. The standard Linux entry has now passed the actual scoped query-only
+acceptance below, after its offline preparation and independent review.
 
 This is a Linux cloud operations entry. Its Unix ownership/link/clock/deadline
 tests join `LINUX_OWNER_MODULES` before Windows imports, like the existing host
@@ -77,15 +78,44 @@ report_qualified=false. No user computer/web login is required by this path.
 New tests cover default/argument isolation, fresh versus existing setup, secret
 exclusion, create-only and rejected activation states, source/SDK drift, mutation
 guards, rewind/unknown/clock refusal, retained query execution and idempotent
-recovery with an unchanged historical ledger. No production/API run is performed
-for this candidate and old passed suites are not rerun.
+recovery with an unchanged historical ledger. Preparation had33 passed new
+offline tests; the Linux partition correction had3 passed ownership checks.
+Neither suite was repeated by this documentation update.
+
+The coordinator forwarded successful standard-entry execution on exact control
+source `0e3dd7cddfe95e272ab8e58ef67f80022b5165a8` / tree
+`46c73ac465f32b5853a3605a95a7790456ef5300`, clean. Default plan exited0; strace
+observed0 network syscalls, no credential read and no activation creation. One
+external `--recover-query-only` start exited0 using this wrapper unchanged.
+It reused existing executable source and custody cache, fetch0, installed the
+hash-locked independent SDK and created its independent0600 query activation.
+The original live activation hash remained
+`b1e4f635d0bf6dd08603712d2c4c59d28f8008dbcc2bc360a6a48225af5c7420`.
+
+The known Invocation/Task remained SUCCESS. RequestId
+`edfd232e-2bd7-44de-a106-f7bf0efe08b4` returned report_qualified=false because
+the historical report exceeded300 seconds; no fresh TLS observation is claimed.
+Invoke0, push0, remote/state writes0, new epoch/anchor0; head before/after remained
+`88536c99b77081a5ecfc31cf6f044bca1f525766`, completed/sequence1. This qualifies the
+Linux standard query-only entry with existing source/cache plus newly prepared
+SDK/query configuration. It does not demonstrate the all-empty source/cache path,
+platform automatic Install/Start or a complete product/production release.
+
+Only the supplied summary and complete nonsecret entry JSON are archived
+[here](rehearsal/tls-fixed-diagnostics-20261012/query-only-entry-acceptance-summary/).
+Original full receipts remain in the other executing cloud task under
+`/workspace/tls-query-entry-acceptance-0e3dd7cd/`. Its final receipt SHA256 was
+forwarded as `7bef651d887ac4f68ec23029bd7fbc72a08292ee7619dc5c7a7790fc64ac47f7`;
+this archive has not obtained/rehashed its original raw bytes. The doc successor
+does not repin the accepted control source or change the executable.
 
 The coordinator reports that the separate browser task's read-only saved-environment
 inspection is blocked by `credential_observation_restricted`. Actual current
 Install/Start/config/version fields therefore remain unknown; this does not prove
 that the environment is unconfigured. No Install/Start text, saved environment,
-secret or publication is changed here. Platform wiring/SETUP/publication and a
-fresh environment's candidate-entry acceptance require later review and authority.
+secret or publication is changed here. Original setup remains initialized_in_task,
+not automatically inherited. Platform wiring/SETUP/publication remain separate
+unknown/uncompleted boundaries despite successful standard-entry execution.
 
 The server monitor fix belongs to the separate sole server task. Its forwarded
 source/diff/mock/install/natural-timer evidence is preserved under

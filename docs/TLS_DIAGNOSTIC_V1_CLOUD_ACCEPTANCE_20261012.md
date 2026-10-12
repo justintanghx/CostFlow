@@ -232,7 +232,7 @@ platform automatic-start qualification is claimed.
 - [Owner installation and canonical policy](rehearsal/tls-fixed-diagnostics-20261012/owner-binding-20261012/)
 - [Identity confirmation and initial-rule review](rehearsal/tls-fixed-diagnostics-20261012/initial-ready-correction/)
 - [Forwarded fresh-environment migration receipts and archive provenance](rehearsal/tls-fixed-diagnostics-20261012/migration-query-only-20261012/)
-- [Optional query-only recovery entry, candidate only](TLS_QUERY_ONLY_RECOVERY_ENTRY.md)
+- [Linux standard query-only recovery entry, scoped actual acceptance](TLS_QUERY_ONLY_RECOVERY_ENTRY.md)
 - [Separate server task's monitor fix and natural timer](rehearsal/tls-fixed-diagnostics-20261012/monitor-read-only-fix-20261012/)
 
 Cloud receipt files were copied byte-for-byte against the final SHA256 index.

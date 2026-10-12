@@ -1,0 +1,61 @@
+{
+  "schema": "costflow.tls_query_only_entry_forwarded_summary.v1",
+  "source": "Coordinator-forwarded execution task summary and complete nonsecret standard-entry JSON output; this archiving task did not rerun the entry or access original receipt files in the other cloud environment",
+  "control_source": {
+    "commit": "0e3dd7cddfe95e272ab8e58ef67f80022b5165a8",
+    "tree": "46c73ac465f32b5853a3605a95a7790456ef5300",
+    "dirty": false
+  },
+  "qualification": "Linux standard query-only entry actual execution passed",
+  "default_plan": {
+    "exit_code": 0,
+    "strace_observed_network_syscalls": 0,
+    "credentials_read": false,
+    "activation_created": false
+  },
+  "explicit_entry": {
+    "outer_starts": 1,
+    "exit_code": 0,
+    "wrapper_reimplemented": false,
+    "offline_suite_repeated": false,
+    "reused_existing_executable_and_custody_cache": true,
+    "independent_hash_locked_sdk_installed": true,
+    "new_query_activation_mode": "0600",
+    "remote_or_state_writes": 0,
+    "new_epoch_or_anchor": 0
+  },
+  "custody": {
+    "head_before": "88536c99b77081a5ecfc31cf6f044bca1f525766",
+    "head_after": "88536c99b77081a5ecfc31cf6f044bca1f525766",
+    "phase": "completed",
+    "sequence": 1
+  },
+  "old_live_activation": {
+    "unchanged": true,
+    "sha256": "b1e4f635d0bf6dd08603712d2c4c59d28f8008dbcc2bc360a6a48225af5c7420"
+  },
+  "setup": {
+    "mode": "initialized_in_task",
+    "reinitialized_this_entry_run": false,
+    "platform_automatic_Install_Start": "unverified"
+  },
+  "boundaries": {
+    "standard_entry_passed": true,
+    "fresh_report_qualified": false,
+    "historical_report_age_exceeded_seconds": 300,
+    "full_product_release_qualified": false,
+    "Actions_started": 0,
+    "production_modified": false,
+    "permissions_expanded": false,
+    "new_paid_resources": false,
+    "all_empty_source_and_custody_cache_reconstruction_demonstrated": false
+  },
+  "originals_in_other_cloud_task": {
+    "final_receipt_path": "/workspace/tls-query-entry-acceptance-0e3dd7cd/final-receipt.json",
+    "default_plan_receipt_path": "/workspace/tls-query-entry-acceptance-0e3dd7cd/default-plan-receipt.json",
+    "entry_result_path": "/workspace/tls-query-entry-acceptance-0e3dd7cd/entry-result.json",
+    "forwarded_final_receipt_sha256": "7bef651d887ac4f68ec23029bd7fbc72a08292ee7619dc5c7a7790fc64ac47f7",
+    "original_raw_bytes_acquired_by_archiving_task": false,
+    "original_raw_sha256_independently_recomputed": false
+  }
+}

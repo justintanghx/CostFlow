@@ -1,0 +1,23 @@
+{
+  "API_or_Invoke_calls_by_archiving_task": 0,
+  "archived_files_are": "summary and supplied entry JSON, not the original full final/default-plan receipts",
+  "archived_utc": "2026-10-12T08:51:58.715295+00:00",
+  "entry_or_tests_rerun": false,
+  "files": {
+    "entry-result.forwarded.json": {
+      "bytes": 684,
+      "sha256": "b5e4737a53c7156e59f8a4cb3cbce6b9c6bb1fe2124f668477fd4f20a75d2f96"
+    },
+    "forwarded-summary.json": {
+      "bytes": 2464,
+      "sha256": "1831ccca8aa196494b46cb3055579fe0cc43931b5601c7f9dcf2cb5a4a06c335"
+    }
+  },
+  "original_receipt_bytes_held": false,
+  "original_receipt_sha256_forwarded_not_recomputed": "7bef651d887ac4f68ec23029bd7fbc72a08292ee7619dc5c7a7790fc64ac47f7",
+  "platform_configuration_changes": false,
+  "provenance": "coordinator-forwarded summary and complete standard-entry nonsecret output; executing cloud task ID not supplied in summary",
+  "source_changes": false,
+  "source_parent_thread": "01a0f1b4-69d1-736e-8a8e-63c9760ee02b",
+  "validation": "local JSON/boundary/link/unchanged-source/workflow checks passed"
+}
