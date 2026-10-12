@@ -23,9 +23,9 @@
   "dispatch_interface_checks": {
     "activation_gates": "job if false; issuer first step exit1; original disabled template flags false",
     "controller_unchanged_vs_527": true,
-    "embedded_bridge_and_supplier": "exact latest bytes/hash",
+    "embedded_bridge_and_supplier": "Final fixed chunk reconstruction checked against complete exact source bytes/full hash in actual emitted-step tests",
     "focused_Ruff_F": "passed: bridge plus new interface tests and changed environment assertion",
-    "incremental_patch_from_527": "exact application/readback passed",
+    "incremental_patch_from_527": "Prior check historical only; new final three-correction diff generated, no new Git apply gate claimed",
     "permissions": "unchanged global{} / actions:read only; no issues transport",
     "prior45_and13_JUnit_unchanged": true,
     "prior_protocol_function_AST_unchanged": [
@@ -80,6 +80,40 @@
   },
   "exact_seven_candidate_path_patch_application": "passed with --unidiff-zero; byte-identical",
   "execution_prerequisites": "Independent source review; actual Signing installation/modes/ref/full owner hash; independently selected prior grant/slot/body hashes; authentic original outputs and qualifications; fresh resources. Parent measured hosted-CI budget gap remains; no dispatch.",
+  "final_three_corrections": {
+    "candidate_content_fingerprint_sha256": "452a34d4ea1bc01c5f45e7f4783921a7bdfc503c0923970537771716eeab3421",
+    "final_affected_preflight": {
+      "failed": 0,
+      "implementation_changed_after_run": false,
+      "independent_acceptance": false,
+      "junit": "final-affected-preflight-20261012-latest.junit.xml",
+      "passed": 104,
+      "results": "final-affected-preflight-20261012-latest.json",
+      "test_assertions_changed_after_run": false
+    },
+    "gates": "closed; no push/dispatch/native or production action",
+    "prior83pass1fail": "Historical failed pre-pause run; not final-source evidence",
+    "source_identity": {
+      "bridge_bytes": 69445,
+      "bridge_sha256": "455ee0f25d9989d9e9d7f975b7056fd801c6e6ac46f5607ef31eb62ce2988f63",
+      "supplier_bytes": 10530,
+      "supplier_sha256": "92d17e83ccb39f4d0b57f5ecfabdc89bb1cab81b26b658ad8cbf40fb5583cbae",
+      "workflows": {
+        "cloud-qa-exact-run-approval-owner.disabled.yml": {
+          "fixed_chunk_steps": 8,
+          "max_run_characters": 12647,
+          "sha256": "de8bf6fb65130cff3377ddb11a7b9ef46af6765a296b095ea0befdeb06d6c3ff",
+          "steps": 17
+        },
+        "cloud-signing-prepared.yml": {
+          "fixed_chunk_steps": 13,
+          "max_run_characters": 12651,
+          "sha256": "86563417dfbaa765959ee426c9197f031b4f58730614e96a6cda9e9bb7b25f11",
+          "steps": 36
+        }
+      }
+    }
+  },
   "inline_bridge_supplier_code_hashes": "passed",
   "native_deadline_wiring": "acquisition and functional native entries use authenticated min-origin; outer clamps incoming origin; work/process/trust/job offsets1170/1190/1195/1200 retained",
   "native_store_algorithms_after_review": "CurrentUserPublicRoot and MachinePublicStores unchanged AST",

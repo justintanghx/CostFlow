@@ -1,0 +1,89 @@
+{
+  "activation": false,
+  "baseline_commit": "b7772de3401110e31ed38a2e508f8a9debb49f44",
+  "baseline_tree": "0102c353f4531721092ca5794d0e75719c414b51",
+  "candidate_content_fingerprint_sha256": "452a34d4ea1bc01c5f45e7f4783921a7bdfc503c0923970537771716eeab3421",
+  "commit_or_push": false,
+  "github_actions": false,
+  "historical_failed_run": "final-affected-preflight-20261012.json / .junit.xml retained;97passed/7fixture-clock assertion failures superseded by latest results",
+  "implementation_identity": {
+    "bridge_bytes": 69445,
+    "bridge_sha256": "455ee0f25d9989d9e9d7f975b7056fd801c6e6ac46f5607ef31eb62ce2988f63",
+    "supplier_bytes": 10530,
+    "supplier_sha256": "92d17e83ccb39f4d0b57f5ecfabdc89bb1cab81b26b658ad8cbf40fb5583cbae",
+    "workflows": {
+      "cloud-qa-exact-run-approval-owner.disabled.yml": {
+        "fixed_chunk_steps": 8,
+        "max_run_characters": 12647,
+        "sha256": "de8bf6fb65130cff3377ddb11a7b9ef46af6765a296b095ea0befdeb06d6c3ff",
+        "steps": 17
+      },
+      "cloud-signing-prepared.yml": {
+        "fixed_chunk_steps": 13,
+        "max_run_characters": 12651,
+        "sha256": "86563417dfbaa765959ee426c9197f031b4f58730614e96a6cda9e9bb7b25f11",
+        "steps": 36
+      }
+    }
+  },
+  "independent_acceptance": false,
+  "latest_final_source_run": {
+    "errors": 0,
+    "failed": 0,
+    "junit": "final-affected-preflight-20261012-latest.junit.xml",
+    "junit_seconds": "2.202",
+    "overall": "OFFLINE AFFECTED PREFLIGHT PASSED; independent review and real platform/native gates remain",
+    "passed": 104,
+    "skipped": 0,
+    "tests": 104,
+    "timestamp": "2026-10-12T03:45:14.464390+00:00"
+  },
+  "mode": "CLOSED_PREPARATION_ONLY",
+  "new_budget": 0,
+  "production_or_credentials_operations": false,
+  "ruff_F": "passed on unchanged implementation and affected tests; only fixture-relative assertions changed before latest targeted/aggregate runs",
+  "schema": "costflow.final_affected_offline_preflight.v1",
+  "targeted_corrected_selector_run": {
+    "failed": 0,
+    "junit": "corrected-selector-seven-20261012.junit.xml",
+    "junit_seconds": "0.169",
+    "note": "Directed verification before the104-case run; not added to final total",
+    "passed": 7,
+    "tests": 7
+  },
+  "test_files": {
+    "test_dispatch_interface.py": {
+      "bytes": 11533,
+      "sha256": "a7a4ff3d9b842fc9b6d3dfd8b516a41012fc1a8cf1f30cef11b0310cd402e0fa"
+    },
+    "test_final_candidate_identity.py": {
+      "bytes": 2488,
+      "sha256": "044c8c2fdae76f242cc81c725d899bcfe48afdc8bc93f6f664279854961edd36"
+    },
+    "test_fixed_workflow_chunks.py": {
+      "bytes": 6275,
+      "sha256": "e8b1a72501e419365237a20cdfa322bf18acc4ffae057550476934ddae414c0c"
+    },
+    "test_native_deadlines.py": {
+      "bytes": 5932,
+      "sha256": "bc439500e158c0571116a10dfc38dd9e3fcdb07608e7ee519d6d1049790fd962"
+    },
+    "test_scoped_consent.py": {
+      "bytes": 20454,
+      "sha256": "128b657c0a64944f2a87466245fce6cc58a243a7fe1f8687aa7bd89cc7f55dfc"
+    },
+    "test_supplier_bridge_boundary.py": {
+      "bytes": 8065,
+      "sha256": "b95d5c3ef9d9f5c89e62d9a85a870196a46dabc9ebe0d543568eb38d34e19630"
+    },
+    "test_workflow_schema.py": {
+      "bytes": 1830,
+      "sha256": "408b85c083ad67973d943a8eb0e259e82260d02c566f1d00fa55552fdeea01ac"
+    }
+  },
+  "untested": [
+    "Real GitHub workflow parser/runner and asynchronous REST step publication",
+    "Windows native signing/DPAPI/custody, trust mutation/cleanup, installation/upgrade/UI/elevation",
+    "Actual approved workflow installation/source readback, genuine prior grant/original qualification and fresh resource admission"
+  ]
+}

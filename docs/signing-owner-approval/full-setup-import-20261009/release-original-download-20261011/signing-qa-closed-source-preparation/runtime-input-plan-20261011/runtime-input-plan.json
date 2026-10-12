@@ -27,32 +27,32 @@
   "source_recommendation_basis": "product-lineage.json; current2.4.7-rc.1 app bytes at e175 match96, while96 provides later construction ISS fixes separately. Not an old green source substitution.",
   "closed_source_content_pins": {
     ".github/workflows/cloud-qa-exact-run-approval-owner.disabled.yml": {
-      "candidate_bytes": 106541,
-      "candidate_sha256": "46891f844dc350c21e7273702daf870a00dab637e14e8ca22843f60f175d494d"
+      "candidate_bytes": 116233,
+      "candidate_sha256": "de8bf6fb65130cff3377ddb11a7b9ef46af6765a296b095ea0befdeb06d6c3ff"
     },
     ".github/workflows/cloud-signing-prepared.yml": {
-      "candidate_bytes": 163550,
-      "candidate_sha256": "f3ebe17359f971381e60c08086fa681b00af593153d239de7ae4137ad22bce0e"
+      "candidate_bytes": 180839,
+      "candidate_sha256": "86563417dfbaa765959ee426c9197f031b4f58730614e96a6cda9e9bb7b25f11"
     },
     "docs/derived-package-owner/profile.disabled.json": {
       "candidate_bytes": 6821,
       "candidate_sha256": "897a627404800c949107251e8a563e8a206b1f8a3bf6430b2e5381fce24f0c29"
     },
     "scripts/qa/exact-run/exact_run_delivery.py": {
-      "candidate_bytes": 69002,
-      "candidate_sha256": "2bee9656628953ea16213d7900411e6579b3038d5f1ffeef8a9697995d288df4"
+      "candidate_bytes": 69445,
+      "candidate_sha256": "455ee0f25d9989d9e9d7f975b7056fd801c6e6ac46f5607ef31eb62ce2988f63"
     },
     "scripts/qa/exact-run/input_delivery.py": {
-      "candidate_bytes": 9566,
-      "candidate_sha256": "06937420797c8ac8d80b0e44f4dd6779847780c7d0b86a31d6931efbbee233bb"
+      "candidate_bytes": 10530,
+      "candidate_sha256": "92d17e83ccb39f4d0b57f5ecfabdc89bb1cab81b26b658ad8cbf40fb5583cbae"
     },
     "scripts/qa/exact-run/issuer-pin.disabled.json": {
       "candidate_bytes": 1083,
-      "candidate_sha256": "7c436ca49a71a372a0f7ed7d1df564483f63ae9eca3f4f5a087027c754ecf479"
+      "candidate_sha256": "a59738eacda5b2b85ff59fbcece199893e748734ed494079180f5dbe24b129b0"
     },
     "scripts/qa/exact-run/owner-delivery-authorization.disabled.json": {
       "candidate_bytes": 2433,
-      "candidate_sha256": "d2e317376f485a872a9bbd2bb6ad2475d74035bea1147734a88647fb089a1e0b"
+      "candidate_sha256": "7f994763b3ef4e5cd4a587e38b88ba74900e851d704e9de1392cf049d706bf3d"
     },
     ".github/workflows/cloud-derived-package-owner.disabled.yml": {
       "candidate_bytes": null,
@@ -2736,9 +2736,9 @@
   "new_dispatch": 0,
   "new_budget": 0,
   "credential_action": false,
-  "plan_data_fingerprint_sha256": "7f5eda42a2e043c8adebfd1251e784e2d87654275e13a0c379de30948ffb6e1a",
+  "plan_data_fingerprint_sha256": "9a36e35d1938a0069500d299b2ce17da76ed202a097fbecb6624e1296a9c9b96",
   "fingerprint_is_owner_consent_or_batch_claim": false,
-  "previous_plan_data_fingerprint_sha256": "286f85100d4900f2b3c2cca470109040483cfce443b1b195d362098ecc09a70c",
+  "previous_plan_data_fingerprint_sha256": "283be69d0245c8b03ad4dbcdf591fac4cff96c016acc5ec532b1bbc6f65387f1",
   "plan_data_fingerprint_basis": "SHA256 of UTF8 JSON(sort_keys=True, ensure_ascii=False, separators=(comma,colon)) of this entire plan excluding plan_data_fingerprint_sha256; no trailing LF. Data integrity only; not consent or a batch claim.",
   "historical_controller_source": {
     "commit": "96c23eed0ecbaa5be48df5050149ab666ddecbfa",
@@ -2812,5 +2812,41 @@
     "freeze_order": "Complete independent reviewed workflow/source and literal noncircular original input pins first, read back installed bytes, then select original grant and pin data; these four inputs never alter frozen workflow bytes",
     "decision_reference": "01a0f1b4-69d1-736e-8a8e-63c9760ee02b@2026-10-11T23:53:54Z",
     "one_use_evidence": "Existing authentic workflow-ID/run-number/attempt admission retained; fixed reviewed QA decision title additionally rejects another visible run for this decision; no durable claim service or deletion-resistant ledger claimed"
+  },
+  "three_reviewed_interface_corrections": {
+    "candidate_content_fingerprint_sha256": "452a34d4ea1bc01c5f45e7f4783921a7bdfc503c0923970537771716eeab3421",
+    "supplier_loading": {
+      "bridge_bytes": 69445,
+      "max_read_bytes": 69446,
+      "bridge_sha256": "455ee0f25d9989d9e9d7f975b7056fd801c6e6ac46f5607ef31eb62ce2988f63",
+      "supplier_sha256": "92d17e83ccb39f4d0b57f5ecfabdc89bb1cab81b26b658ad8cbf40fb5583cbae",
+      "verification": "Exact independent size/full hash, ordinary literal path and held-descriptor identity before/after read, compile verified bounded bytes without reopen"
+    },
+    "selector_publication": {
+      "deadline_seconds": 60,
+      "deadline_resets": 0,
+      "wait_only_for": "Absent or queued exact selector; reauthenticate same actual live run/workflow/job/history every iteration",
+      "immediate_rejections": "Source/identity conflicts, wrong selector, duplicate selectors, terminal or cancelled state, malformed metadata and failed API reads"
+    },
+    "workflow_run": {
+      "max_allowed_characters": 21000,
+      "chunk_bytes": 9000,
+      "workflows": {
+        "cloud-qa-exact-run-approval-owner.disabled.yml": {
+          "sha256": "de8bf6fb65130cff3377ddb11a7b9ef46af6765a296b095ea0befdeb06d6c3ff",
+          "steps": 17,
+          "max_run_characters": 12647,
+          "fixed_chunk_steps": 8
+        },
+        "cloud-signing-prepared.yml": {
+          "sha256": "86563417dfbaa765959ee426c9197f031b4f58730614e96a6cda9e9bb7b25f11",
+          "steps": 36,
+          "max_run_characters": 12651,
+          "fixed_chunk_steps": 13
+        }
+      },
+      "reconstruction": "Fixed ordered names/sizes/hashes; bounded size+1 reads with ordinary-file/held identity checks; full reconstructed length/SHA before exclusive original writes; original selector name/inputs/call retained"
+    },
+    "activation": false
   }
 }

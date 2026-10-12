@@ -29,8 +29,18 @@
     ]
   },
   "failed": 0,
+  "final_affected_preflight": {
+    "failed": 0,
+    "implementation_changed_after_run": false,
+    "independent_acceptance": false,
+    "junit": "final-affected-preflight-20261012-latest.junit.xml",
+    "passed": 104,
+    "results": "final-affected-preflight-20261012-latest.json",
+    "test_assertions_changed_after_run": false
+  },
   "focused_Ruff_F": "passed",
   "full_product_gate": "not run; explicitly bounded inert contract correction only",
+  "historical_evidence_notice": "Older45/13/16 and97pass7fail checkpoints remain historical. Latest actual104-case aggregate is104passed/0failed; directed7 is separate and not summed.",
   "native_or_cloud_execution_qualified": false,
   "network_mutation_from_tested_code": false,
   "passed": 45,

@@ -19,7 +19,7 @@
     "tree": "0d0fe87f3578c994647279b5f5654d7b5395bdd7"
   },
   "delivery_approved": false,
-  "delivery_code_sha256": "2bee9656628953ea16213d7900411e6579b3038d5f1ffeef8a9697995d288df4",
+  "delivery_code_sha256": "455ee0f25d9989d9e9d7f975b7056fd801c6e6ac46f5607ef31eb62ce2988f63",
   "expires_utc": "",
   "input_hashes": {
     "current": "",
@@ -33,7 +33,7 @@
     "run_number": 0,
     "workflow_id": 0,
     "workflow_path": ".github/workflows/cloud-qa-exact-run-approval-owner.disabled.yml",
-    "workflow_sha256": "46891f844dc350c21e7273702daf870a00dab637e14e8ca22843f60f175d494d"
+    "workflow_sha256": "de8bf6fb65130cff3377ddb11a7b9ef46af6765a296b095ea0befdeb06d6c3ff"
   },
   "limits": {
     "challenge_seconds": 60,
@@ -63,7 +63,7 @@
     "run_number": 0,
     "workflow_id": 0,
     "workflow_path": ".github/workflows/cloud-signing-prepared.yml",
-    "workflow_sha256": "f3ebe17359f971381e60c08086fa681b00af593153d239de7ae4137ad22bce0e"
+    "workflow_sha256": "86563417dfbaa765959ee426c9197f031b4f58730614e96a6cda9e9bb7b25f11"
   },
   "qa_scope": {
     "account_policy": "actual-account-of-pinned-hosted-job",

@@ -1204,7 +1204,7 @@ def selector_step_name(owner_sha, pin_sha):
 
 
 def dispatch_materialize(env, scratch, modules, *, transport=None, clock=time.monotonic,
-                         now=lambda: datetime.now(UTC)):
+                         now=lambda: datetime.now(UTC), pause=time.sleep):
     """Authenticate controlled selector provenance before any material write."""
     http, _, trust, outer = modules
     require(env.get("GITHUB_EVENT_NAME") == "workflow_dispatch", "DISPATCH_EVENT")
@@ -1241,15 +1241,25 @@ def dispatch_materialize(env, scratch, modules, *, transport=None, clock=time.mo
     require(all(isinstance(inputs.get(k), str) and inputs[k] == env.get(v) for k, v in mapping.items()), "DISPATCH_INPUT_DRIFT")
     deadline = clock() + WINDOW_SECONDS
     transport, token = transport or http.HttpTransport(), env.get("GITHUB_TOKEN", "")
-    run, job = authenticate_run(http, transport, config[role + "_pin"], env["GITHUB_RUN_ID"], token, deadline, False)
-    # The resolved step name is read independently from GitHub job metadata. It
-    # binds the owner-selected hashes to this actual source/run, not to JSON's claims.
+    # The runner publishes step status asynchronously. Wait only for missing or
+    # queued exact evidence, reauthenticating this same live run each time.
     expected_name = selector_step_name(selected["OWNER_AUTHORIZATION_SHA256"], selected["ISSUER_PIN_SHA256"])
-    steps = job.get("steps")
-    require(type(steps) is list and len(steps) <= 100, "DISPATCH_STEP_PROOF")
-    matching = [s for s in steps if type(s) is dict and s.get("name") == expected_name]
-    require(len(matching) == 1 and matching[0].get("status") == "in_progress"
-            and matching[0].get("conclusion") is None, "DISPATCH_STEP_PROOF")
+    while True:
+        limit(deadline, clock)
+        run, job = authenticate_run(http, transport, config[role + "_pin"], env["GITHUB_RUN_ID"], token, deadline, False)
+        steps = job.get("steps")
+        require(type(steps) is list and len(steps) <= 100
+                and all(type(s) is dict and isinstance(s.get("name"), str) for s in steps), "DISPATCH_STEP_PROOF")
+        selectors = [s for s in steps if s["name"].startswith("Select prior grant ")]
+        require(len(selectors) <= 1, "DISPATCH_STEP_PROOF")
+        if selectors:
+            step = selectors[0]
+            require(step["name"] == expected_name and step.get("conclusion") is None
+                    and step.get("status") in {"queued", "in_progress"}, "DISPATCH_STEP_PROOF")
+            if step["status"] == "in_progress":
+                break
+        pause(min(1.0, max(0, deadline - clock())))
+    limit(deadline, clock)
     require(utc(scope["approved_utc"]) <= utc(job["started_at"]), "DISPATCH_PRIOR_APPROVAL")
     # Scope-ID title is fixed in the reviewed QA code, not supplied in a body.
     # This additionally rejects a different grant/slot for the same real decision.

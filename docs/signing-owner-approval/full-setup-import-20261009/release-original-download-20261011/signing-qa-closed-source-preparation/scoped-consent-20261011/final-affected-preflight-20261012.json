@@ -1,0 +1,83 @@
+{
+  "activation": false,
+  "after_run_change": {
+    "change": "Capture entry clock and assert elapsed/no-wait relative to it; implementation remains byte-identical",
+    "corrected_file_sha256": "a7a4ff3d9b842fc9b6d3dfd8b516a41012fc1a8cf1f30cef11b0310cd402e0fa",
+    "rerun": false,
+    "status": "Corrected assertions are unverified; no all-pass claim",
+    "test_file": "test_dispatch_interface.py",
+    "tested_file_sha256": "38983e30144ac09c6163ffbc0019cdc1d1f3efdcc1318665597a73a6164ec2e9"
+  },
+  "baseline_commit": "b7772de3401110e31ed38a2e508f8a9debb49f44",
+  "baseline_tree": "0102c353f4531721092ca5794d0e75719c414b51",
+  "candidate_content_fingerprint_sha256": "452a34d4ea1bc01c5f45e7f4783921a7bdfc503c0923970537771716eeab3421",
+  "commit_or_push": false,
+  "failure_cause": "Seven new selector test assertions assumed fixture clock zero; reused Harness initializes t=1. Actual code reached expected success or Rejected path, but final relative-time assertions failed.",
+  "github_actions": false,
+  "implementation_identity": {
+    ".github/workflows/cloud-qa-exact-run-approval-owner.disabled.yml": {
+      "bytes": 116233,
+      "sha256": "de8bf6fb65130cff3377ddb11a7b9ef46af6765a296b095ea0befdeb06d6c3ff"
+    },
+    ".github/workflows/cloud-signing-prepared.yml": {
+      "bytes": 180839,
+      "sha256": "86563417dfbaa765959ee426c9197f031b4f58730614e96a6cda9e9bb7b25f11"
+    },
+    "docs/derived-package-owner/profile.disabled.json": {
+      "bytes": 6821,
+      "sha256": "897a627404800c949107251e8a563e8a206b1f8a3bf6430b2e5381fce24f0c29"
+    },
+    "scripts/qa/exact-run/exact_run_delivery.py": {
+      "bytes": 69445,
+      "sha256": "455ee0f25d9989d9e9d7f975b7056fd801c6e6ac46f5607ef31eb62ce2988f63"
+    },
+    "scripts/qa/exact-run/input_delivery.py": {
+      "bytes": 10530,
+      "sha256": "92d17e83ccb39f4d0b57f5ecfabdc89bb1cab81b26b658ad8cbf40fb5583cbae"
+    },
+    "scripts/qa/exact-run/issuer-pin.disabled.json": {
+      "bytes": 1083,
+      "sha256": "a59738eacda5b2b85ff59fbcece199893e748734ed494079180f5dbe24b129b0"
+    },
+    "scripts/qa/exact-run/owner-delivery-authorization.disabled.json": {
+      "bytes": 2433,
+      "sha256": "7f994763b3ef4e5cd4a587e38b88ba74900e851d704e9de1392cf049d706bf3d"
+    }
+  },
+  "mode": "CLOSED_PREPARATION_ONLY",
+  "network_or_production_operation": false,
+  "new_budget": 0,
+  "ruff_F": "passed in the same preflight command for changed bridge/supplier and new/changed boundary tests",
+  "schema": "costflow.final_affected_offline_preflight.v1",
+  "single_final_source_run": {
+    "errors": 0,
+    "failed": 7,
+    "failed_cases": [
+      "test_selector_publication_absent_then_queued_then_visible_same_run",
+      "test_selector_never_published_expires_original_deadline_without_write",
+      "test_selector_conflicts_reject_immediately_without_wait[duplicate]",
+      "test_selector_conflicts_reject_immediately_without_wait[terminal_step]",
+      "test_selector_conflicts_reject_immediately_without_wait[cancelled_run]",
+      "test_selector_conflicts_reject_immediately_without_wait[changed_source]",
+      "test_selector_wait_reauthenticates_actor_after_publication_delay"
+    ],
+    "junit": "final-affected-preflight-20261012.junit.xml",
+    "junit_seconds": "2.455",
+    "overall": "FAILED; not accepted",
+    "passed": 97,
+    "skipped": 0,
+    "tests": 104
+  },
+  "untested": [
+    "Corrected seven selector elapsed-time assertions after this run",
+    "Real GitHub parser/runner execution and asynchronously published REST step visibility",
+    "Windows native signing, DPAPI/custody, trust mutation/cleanup, install/upgrade/UI/elevation",
+    "Actual workflow installation/source readback, genuine prior grant/original qualification and resource admission"
+  ],
+  "verified_boundaries": [
+    "Actual supplier prepare/verify entry accepts entire >64KiB authenticated bridge up to inert controller stop; truncation/extra/hash/path/descriptor/substitution negatives",
+    "All final emitted run scripts <=21000 characters, supported step keys, closed permissions and selector bindings",
+    "Actual fixed-chunk staging/reconstruction for QA bridge+supplier, issuer bridge, and unchanged public supplier; missing/truncation/extra/hash/reorder/symlink negatives",
+    "Existing protocol/deadline/source controls exercised in this same104-case run; historical45/13/16 are not added as final proof"
+  ]
+}

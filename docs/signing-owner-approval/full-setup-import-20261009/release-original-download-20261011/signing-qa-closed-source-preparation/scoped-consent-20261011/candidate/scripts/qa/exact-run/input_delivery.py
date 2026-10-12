@@ -13,12 +13,14 @@ import hashlib
 import importlib.util
 import os
 import re
+import stat
 import sys
 import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-BRIDGE_SHA256 = "2bee9656628953ea16213d7900411e6579b3038d5f1ffeef8a9697995d288df4"
+BRIDGE_BYTES = 69445
+BRIDGE_SHA256 = "455ee0f25d9989d9e9d7f975b7056fd801c6e6ac46f5607ef31eb62ce2988f63"
 INPUTS = {
     "current": ("CURRENT_INPUT_BASE64", "CURRENT_INPUT_SHA256",
                 "costflow-completed-qa-approval/current-input.json"),
@@ -158,6 +160,34 @@ def verify(env, bridge, modules, owner):
     bridge.limit(deadline, time.monotonic)
 
 
+def load_bridge(path):
+    # Size/hash are independently pinned source constants, never caller values.
+    if (not path.is_absolute() or ".." in path.parts
+            or any(p.is_symlink() or p.is_junction() for p in (path, *path.parents))):
+        raise ValueError
+    def identity(value):
+        return (value.st_dev, value.st_ino, value.st_size, value.st_mtime_ns, value.st_ctime_ns)
+    before = path.stat(follow_symlinks=False)
+    if not stat.S_ISREG(before.st_mode) or before.st_size != BRIDGE_BYTES:
+        raise ValueError
+    with path.open("rb") as stream:
+        opened = os.fstat(stream.fileno())
+        if not stat.S_ISREG(opened.st_mode) or identity(opened) != identity(before):
+            raise ValueError
+        raw = stream.read(BRIDGE_BYTES + 1)
+        if identity(os.fstat(stream.fileno())) != identity(opened):
+            raise ValueError
+    if (any(p.is_symlink() or p.is_junction() for p in (path, *path.parents))
+            or identity(path.stat(follow_symlinks=False)) != identity(opened)
+            or len(raw) != BRIDGE_BYTES or hashlib.sha256(raw).hexdigest() != BRIDGE_SHA256):
+        raise ValueError
+    spec = importlib.util.spec_from_file_location("accepted_qa_bridge", path)
+    bridge = importlib.util.module_from_spec(spec)
+    # Execute only the bounded bytes just verified, never reopen source for import.
+    exec(compile(raw, str(path), "exec"), bridge.__dict__)
+    return bridge
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser()
     parser.add_argument("mode", choices=("prepare", "verify"))
@@ -171,17 +201,7 @@ def main(argv=None):
     stage = "bridge"
     bridge = None
     try:
-        path = options.bridge
-        if (not path.is_absolute() or ".." in path.parts
-                or any(p.is_symlink() or p.is_junction() for p in (path, *path.parents))):
-            raise ValueError
-        with path.open("rb") as stream:
-            raw = stream.read(65537)
-        if hashlib.sha256(raw).hexdigest() != BRIDGE_SHA256:
-            raise ValueError
-        spec = importlib.util.spec_from_file_location("accepted_qa_bridge", path)
-        bridge = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(bridge)
+        bridge = load_bridge(options.bridge)
         stage = "controller"
         modules = bridge.load_modules(options.controller_root)
         from scripts import cloud_derived_package_owner as owner

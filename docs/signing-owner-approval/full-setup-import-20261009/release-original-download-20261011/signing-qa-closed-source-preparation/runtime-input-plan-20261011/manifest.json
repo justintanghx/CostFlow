@@ -17,8 +17,8 @@
       "sha256": "b9fd15d51a23f3a820ec371d7a338c3f5ac7ba4bc6b3bdcd20864d3b2566291f"
     },
     "runtime-input-plan.json": {
-      "bytes": 138125,
-      "sha256": "0cc9d712383704a64d342afd9469e86aa984a7d0f9492cdbad22ab24cae7ad17"
+      "bytes": 139997,
+      "sha256": "8e34de7b3f79c834968df0d780d9a5d4cc3f8448647407544f34050daf24ebcb"
     },
     "producer-registration-plan-evidence.json": {
       "bytes": 7490,

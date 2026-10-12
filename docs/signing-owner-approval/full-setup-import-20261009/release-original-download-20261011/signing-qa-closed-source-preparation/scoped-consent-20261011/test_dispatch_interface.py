@@ -150,3 +150,48 @@ def test_provenance_must_complete_within_bounded_read_window(tmp_path,failure):
     with pytest.raises(b.Rejected):
         b.dispatch_materialize(env,target,h.modules,transport=h,clock=h.clock,now=h.now)
     assert not (target/"costflow-qa-exact-run-owner").exists()
+
+
+def test_selector_publication_absent_then_queued_then_visible_same_run(tmp_path):
+    h,env,event,path,target,rid=selected(tmp_path)
+    started = h.clock()
+    exact=dict(h.jobs[rid]["steps"][0]);h.jobs[rid]["steps"]=[]
+    transitions=[]
+    def publish(seconds):
+        transitions.append(seconds);h.t+=seconds
+        h.jobs[rid]["steps"]=[dict(exact,status="queued" if len(transitions)==1 else "in_progress")]
+    proof=b.dispatch_materialize(env,target,h.modules,transport=h,clock=h.clock,now=h.now,pause=publish)
+    assert proof["run_id"]==str(rid) and transitions==[1.0,1.0] and h.t-started==2
+
+
+def test_selector_never_published_expires_original_deadline_without_write(tmp_path):
+    h,env,event,path,target,rid=selected(tmp_path);h.jobs[rid]["steps"]=[]
+    started = h.clock()
+    def pending(seconds):h.t+=seconds
+    with pytest.raises(b.Rejected):
+        b.dispatch_materialize(env,target,h.modules,transport=h,clock=h.clock,now=h.now,pause=pending)
+    assert h.t-started==60 and not (target/"costflow-qa-exact-run-owner").exists()
+
+
+@pytest.mark.parametrize("conflict",["duplicate","terminal_step","cancelled_run","changed_source"])
+def test_selector_conflicts_reject_immediately_without_wait(tmp_path,conflict):
+    h,env,event,path,target,rid=selected(tmp_path)
+    started = h.clock()
+    if conflict=="duplicate":h.jobs[rid]["steps"]*=2
+    if conflict=="terminal_step":h.jobs[rid]["steps"][0].update(status="completed",conclusion="failure")
+    if conflict=="cancelled_run":h.runs[rid].update(status="completed",conclusion="cancelled")
+    if conflict=="changed_source":h.runs[rid]["head_sha"]="0"*40
+    def forbidden(seconds):raise AssertionError("Conflict must reject immediately")
+    with pytest.raises(b.Rejected):
+        b.dispatch_materialize(env,target,h.modules,transport=h,clock=h.clock,now=h.now,pause=forbidden)
+    assert h.t==started and not (target/"costflow-qa-exact-run-owner").exists()
+
+
+def test_selector_wait_reauthenticates_actor_after_publication_delay(tmp_path):
+    h,env,event,path,target,rid=selected(tmp_path);h.jobs[rid]["steps"]=[]
+    started = h.clock()
+    def conflict(seconds):
+        h.t+=seconds;h.runs[rid]["actor"]["login"]="other"
+    with pytest.raises(b.Rejected,match="RUN_PROVENANCE"):
+        b.dispatch_materialize(env,target,h.modules,transport=h,clock=h.clock,now=h.now,pause=conflict)
+    assert h.t-started==1 and not (target/"costflow-qa-exact-run-owner").exists()

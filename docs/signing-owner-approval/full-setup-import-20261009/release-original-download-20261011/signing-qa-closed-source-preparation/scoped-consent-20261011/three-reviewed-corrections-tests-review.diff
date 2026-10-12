@@ -1,0 +1,399 @@
+--- a/docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/signing-qa-closed-source-preparation/scoped-consent-20261011/test_dispatch_interface.py
++++ b/docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/signing-qa-closed-source-preparation/scoped-consent-20261011/test_dispatch_interface.py
+@@ -150,3 +150,48 @@
+     with pytest.raises(b.Rejected):
+         b.dispatch_materialize(env,target,h.modules,transport=h,clock=h.clock,now=h.now)
+     assert not (target/"costflow-qa-exact-run-owner").exists()
++
++
++def test_selector_publication_absent_then_queued_then_visible_same_run(tmp_path):
++    h,env,event,path,target,rid=selected(tmp_path)
++    started = h.clock()
++    exact=dict(h.jobs[rid]["steps"][0]);h.jobs[rid]["steps"]=[]
++    transitions=[]
++    def publish(seconds):
++        transitions.append(seconds);h.t+=seconds
++        h.jobs[rid]["steps"]=[dict(exact,status="queued" if len(transitions)==1 else "in_progress")]
++    proof=b.dispatch_materialize(env,target,h.modules,transport=h,clock=h.clock,now=h.now,pause=publish)
++    assert proof["run_id"]==str(rid) and transitions==[1.0,1.0] and h.t-started==2
++
++
++def test_selector_never_published_expires_original_deadline_without_write(tmp_path):
++    h,env,event,path,target,rid=selected(tmp_path);h.jobs[rid]["steps"]=[]
++    started = h.clock()
++    def pending(seconds):h.t+=seconds
++    with pytest.raises(b.Rejected):
++        b.dispatch_materialize(env,target,h.modules,transport=h,clock=h.clock,now=h.now,pause=pending)
++    assert h.t-started==60 and not (target/"costflow-qa-exact-run-owner").exists()
++
++
++@pytest.mark.parametrize("conflict",["duplicate","terminal_step","cancelled_run","changed_source"])
++def test_selector_conflicts_reject_immediately_without_wait(tmp_path,conflict):
++    h,env,event,path,target,rid=selected(tmp_path)
++    started = h.clock()
++    if conflict=="duplicate":h.jobs[rid]["steps"]*=2
++    if conflict=="terminal_step":h.jobs[rid]["steps"][0].update(status="completed",conclusion="failure")
++    if conflict=="cancelled_run":h.runs[rid].update(status="completed",conclusion="cancelled")
++    if conflict=="changed_source":h.runs[rid]["head_sha"]="0"*40
++    def forbidden(seconds):raise AssertionError("Conflict must reject immediately")
++    with pytest.raises(b.Rejected):
++        b.dispatch_materialize(env,target,h.modules,transport=h,clock=h.clock,now=h.now,pause=forbidden)
++    assert h.t==started and not (target/"costflow-qa-exact-run-owner").exists()
++
++
++def test_selector_wait_reauthenticates_actor_after_publication_delay(tmp_path):
++    h,env,event,path,target,rid=selected(tmp_path);h.jobs[rid]["steps"]=[]
++    started = h.clock()
++    def conflict(seconds):
++        h.t+=seconds;h.runs[rid]["actor"]["login"]="other"
++    with pytest.raises(b.Rejected,match="RUN_PROVENANCE"):
++        b.dispatch_materialize(env,target,h.modules,transport=h,clock=h.clock,now=h.now,pause=conflict)
++    assert h.t-started==1 and not (target/"costflow-qa-exact-run-owner").exists()
+--- /dev/null
++++ b/docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/signing-qa-closed-source-preparation/scoped-consent-20261011/test_supplier_bridge_boundary.py
+@@ -0,0 +1,183 @@
++"""Actual inert supplier loader and emitted preparation boundary; no native/API work."""
++
++import hashlib
++import importlib.util
++import os
++import socket
++import subprocess
++from pathlib import Path
++
++import pytest
++import yaml
++
++ROOT = Path(__file__).parent
++SUPPLIER = ROOT / "candidate/scripts/qa/exact-run/input_delivery.py"
++BRIDGE = ROOT / "candidate/scripts/qa/exact-run/exact_run_delivery.py"
++
++
++def module(path, name):
++    spec = importlib.util.spec_from_file_location(name, path)
++    value = importlib.util.module_from_spec(spec)
++    spec.loader.exec_module(value)
++    return value
++
++
++@pytest.fixture(autouse=True)
++def deny_effects(monkeypatch):
++    def denied(*args, **kwargs):
++        raise AssertionError("No external, process or native execution")
++    monkeypatch.setattr(socket, "socket", denied)
++    monkeypatch.setattr(socket, "create_connection", denied)
++    monkeypatch.setattr(subprocess, "run", denied)
++    monkeypatch.setattr(subprocess, "Popen", denied)
++
++
++@pytest.fixture
++def boundary(tmp_path):
++    supplier = module(SUPPLIER, "inert_supplier")
++    path = tmp_path / "bridge.py"
++    original = BRIDGE.read_bytes()
++    path.write_bytes(original)
++    assert supplier.BRIDGE_BYTES == len(original) > 65536
++    assert supplier.BRIDGE_SHA256 == hashlib.sha256(original).hexdigest()
++    return supplier, path, original
++
++
++def stop_at_controller(monkeypatch, supplier):
++    actual = supplier.load_bridge
++    loaded = []
++    def inert(path):
++        bridge = actual(path)
++        loaded.append(bridge)
++        def stop(root):
++            raise RuntimeError("Offline controller boundary reached")
++        bridge.load_modules = stop
++        return bridge
++    monkeypatch.setattr(supplier, "load_bridge", inert)
++    return loaded
++
++
++@pytest.mark.parametrize("mode", ["prepare", "verify"])
++def test_actual_supplier_entry_accepts_exact_large_bridge_before_controller(boundary, monkeypatch, capsys, mode):
++    supplier, path, original = boundary
++    loaded = stop_at_controller(monkeypatch, supplier)
++    assert supplier.main([mode, "--bridge", str(path), "--controller-root", str(path.parent), "--apply"]) == 2
++    assert len(loaded) == 1
++    assert "stage=controller" in capsys.readouterr().err
++    assert path.read_bytes() == original
++
++
++def test_actual_reader_is_bounded_to_independent_size_plus_one(boundary, monkeypatch):
++    supplier, path, original = boundary
++    opened = Path.open
++    counts = []
++    class Reader:
++        def __init__(self, stream): self.stream = stream
++        def __enter__(self): return self
++        def __exit__(self, *args): self.stream.close()
++        def fileno(self): return self.stream.fileno()
++        def read(self, count):
++            counts.append(count)
++            assert count == supplier.BRIDGE_BYTES + 1
++            return self.stream.read(count)
++    def bounded(self, *args, **kwargs):
++        stream = opened(self, *args, **kwargs)
++        return Reader(stream) if self == path else stream
++    monkeypatch.setattr(Path, "open", bounded)
++    bridge = supplier.load_bridge(path)
++    assert bridge.digest(original) == supplier.BRIDGE_SHA256
++    assert counts == [supplier.BRIDGE_BYTES + 1]
++
++
++@pytest.mark.parametrize("mutation", ["truncated", "extra", "wrong_hash"])
++def test_supplier_entry_rejects_length_or_hash_before_controller(boundary, monkeypatch, capsys, mutation):
++    supplier, path, original = boundary
++    wrong = {"truncated": original[:-1], "extra": original + b" ", "wrong_hash": b" " + original[1:]}[mutation]
++    path.write_bytes(wrong)
++    loaded = stop_at_controller(monkeypatch, supplier)
++    assert supplier.main(["prepare", "--bridge", str(path), "--controller-root", str(path.parent), "--apply"]) == 2
++    assert loaded == [] and "stage=bridge" in capsys.readouterr().err
++
++
++def test_symlink_substitution_rejected(boundary, tmp_path):
++    supplier, path, original = boundary
++    link = tmp_path / "substituted.py"
++    link.symlink_to(path)
++    with pytest.raises(ValueError): supplier.load_bridge(link)
++
++
++def test_regular_file_substitution_before_open_rejected(boundary, monkeypatch, tmp_path):
++    supplier, path, original = boundary
++    replacement = tmp_path / "replacement.py"
++    replacement.write_bytes(original)
++    opened = Path.open
++    def substitute(self, *args, **kwargs):
++        if self == path: os.replace(replacement, path)
++        return opened(self, *args, **kwargs)
++    monkeypatch.setattr(Path, "open", substitute)
++    with pytest.raises(ValueError): supplier.load_bridge(path)
++
++
++def test_source_mutation_during_read_rejected(boundary, monkeypatch):
++    supplier, path, original = boundary
++    opened = Path.open
++    class Reader:
++        def __init__(self, stream): self.stream = stream
++        def __enter__(self): return self
++        def __exit__(self, *args): self.stream.close()
++        def fileno(self): return self.stream.fileno()
++        def read(self, count):
++            raw = self.stream.read(count)
++            with opened(path, "wb") as changed: changed.write(b" " + original[1:])
++            return raw
++    def mutate(self, *args, **kwargs):
++        stream = opened(self, *args, **kwargs)
++        return Reader(stream) if self == path else stream
++    monkeypatch.setattr(Path, "open", mutate)
++    with pytest.raises(ValueError): supplier.load_bridge(path)
++
++
++def test_import_uses_verified_bytes_despite_postverification_substitution(boundary, monkeypatch):
++    supplier, path, original = boundary
++    create = supplier.importlib.util.module_from_spec
++    poison = b"raise AssertionError('Unverified substituted code executed')\n"
++    def substitute(spec):
++        path.write_bytes(poison + b" " * (len(original) - len(poison)))
++        return create(spec)
++    monkeypatch.setattr(supplier.importlib.util, "module_from_spec", substitute)
++    bridge = supplier.load_bridge(path)
++    assert bridge.digest(original) == supplier.BRIDGE_SHA256
++    assert not hasattr(bridge, "unverified_substituted_code")
++    assert hashlib.sha256(path.read_bytes()).hexdigest() != supplier.BRIDGE_SHA256
++
++
++def test_emitted_workflow_step_writes_exact_supplier_and_loadable_bridge(tmp_path, monkeypatch, capsys):
++    workflow = yaml.safe_load((ROOT / "candidate/.github/workflows/cloud-signing-prepared.yml").read_text())
++    job = workflow["jobs"]["completed_package_qa"]
++    step = next(s for s in job["steps"] if s.get("name", "").startswith("Select prior grant"))
++    assert job["if"] is False and job["permissions"] == {"actions": "read"}
++    assert set(step) <= {"id", "name", "shell", "env", "run"}
++    assert step["shell"] == "python"
++    for key, value in {"RUNNER_TEMP": str(tmp_path), "RUNNER_OS": "Windows", "QA_PYTHON": "/inert/python",
++                       "GITHUB_WORKSPACE": str(tmp_path), "ISSUER_PIN_JSON": "{}",
++                       "ISSUER_PIN_SHA256": hashlib.sha256(b"{}").hexdigest()}.items():
++        monkeypatch.setenv(key, value)
++    commands = []
++    def record(command, *, check):
++        commands.append(command)
++        assert check is True and command[0] == "/inert/python" and command[4] == "materialize"
++    monkeypatch.setattr(subprocess, "run", record)  # records only; never spawns
++    for part in job["steps"]:
++        if part.get("name", "").startswith(("Stage fixed costflow-exact-run-bridge.py part ",
++                                                 "Stage fixed costflow-qa-input-delivery.py part ")):
++            exec(compile(part["run"], "<actual-emitted-fixed-chunk>", "exec"), {})
++    exec(compile(step["run"], "<actual-emitted-closed-workflow-step>", "exec"), {})
++    assert len(commands) == 1
++    path = tmp_path / "costflow-exact-run-bridge.py"
++    emitted_supplier = tmp_path / "costflow-qa-input-delivery.py"
++    assert path.read_bytes() == BRIDGE.read_bytes()
++    assert emitted_supplier.read_bytes() == SUPPLIER.read_bytes()
++    supplier = module(emitted_supplier, "emitted_inert_supplier")
++    loaded = stop_at_controller(monkeypatch, supplier)
++    assert supplier.main(["verify", "--bridge", str(path), "--controller-root", str(tmp_path), "--apply"]) == 2
++    assert len(loaded) == 1 and "stage=controller" in capsys.readouterr().err
+--- /dev/null
++++ b/docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/signing-qa-closed-source-preparation/scoped-consent-20261011/test_fixed_workflow_chunks.py
+@@ -0,0 +1,117 @@
++"""Execute final fixed chunk and reconstruction steps offline, with no child process."""
++
++import ast
++import base64
++import hashlib
++import socket
++import subprocess
++from pathlib import Path
++
++import pytest
++import yaml
++
++ROOT = Path(__file__).parent
++WORKFLOWS = ROOT / "candidate/.github/workflows"
++BRIDGE = ROOT / "candidate/scripts/qa/exact-run/exact_run_delivery.py"
++SUPPLIER = ROOT / "candidate/scripts/qa/exact-run/input_delivery.py"
++KEYS = {"id", "name", "if", "uses", "run", "working-directory", "shell", "with",
++        "env", "continue-on-error", "timeout-minutes"}
++
++
++@pytest.fixture(autouse=True)
++def no_effects(monkeypatch):
++    def denied(*args, **kwargs):
++        raise AssertionError("No API, subprocess or native work")
++    monkeypatch.setattr(socket, "socket", denied)
++    monkeypatch.setattr(socket, "create_connection", denied)
++    monkeypatch.setattr(subprocess, "run", denied)
++    monkeypatch.setattr(subprocess, "Popen", denied)
++
++
++def assembled(name):
++    return yaml.safe_load((WORKFLOWS / name).read_text())
++
++
++def setup(monkeypatch, root, platform):
++    for key, value in {"RUNNER_TEMP": str(root), "RUNNER_OS": platform,
++                       "QA_PYTHON": "/inert/python", "GITHUB_WORKSPACE": str(root),
++                       "ISSUER_PIN_JSON": "{}", "ISSUER_PIN_SHA256": hashlib.sha256(b"{}").hexdigest()}.items():
++        monkeypatch.setenv(key, value)
++    commands = []
++    def record(command, *, check):
++        assert check is True
++        commands.append(command)
++    monkeypatch.setattr(subprocess, "run", record)
++    return commands
++
++
++def selection(workflow, public=False):
++    job = next(iter(workflow["jobs"].values()))
++    if public:
++        final = next(s for s in job["steps"] if s.get("name") == "Prepare identical public byte supplier outside the frozen controller")
++    else:
++        final = next(s for s in job["steps"] if s.get("name", "").startswith("Select prior grant"))
++    prefixes = ("Stage fixed costflow-public-tool-delivery.py part ",) if public else (
++        "Stage fixed costflow-exact-run-bridge.py part ", "Stage fixed costflow-qa-input-delivery.py part ")
++    parts = [s for s in job["steps"] if s.get("name", "").startswith(prefixes)]
++    return parts, final
++
++
++@pytest.mark.parametrize("name", ["cloud-signing-prepared.yml", "cloud-qa-exact-run-approval-owner.disabled.yml"])
++def test_all_emitted_steps_obey_character_limit_schema_and_closed_permissions(name):
++    workflow = assembled(name)
++    assert workflow["permissions"] == {}
++    for job in workflow["jobs"].values():
++        assert job["if"] is False and job["permissions"] == {"actions": "read"}
++        assert len(job["steps"]) < 100
++        for step in job["steps"]:
++            assert set(step) <= KEYS and ("run" in step) != ("uses" in step)
++            assert len(step.get("run", "")) <= 21000
++            if step.get("shell") == "python": compile(step["run"], "<final-emitted-step>", "exec")
++        selectors = [s for s in job["steps"] if s.get("name", "").startswith("Select prior grant")]
++        assert len(selectors) == 1
++        assert selectors[0]["name"] == "Select prior grant ${{ inputs.owner_authorization_sha256 }} pin ${{ inputs.issuer_pin_sha256 }}"
++        assert selectors[0]["env"]["ISSUER_PIN_SHA256"] == "${{ inputs.issuer_pin_sha256 }}"
++
++
++@pytest.mark.parametrize("target", ["qa", "issuer", "public"])
++def test_fixed_order_reconstruction_preserves_exact_original_payloads(tmp_path, monkeypatch, target):
++    name = "cloud-qa-exact-run-approval-owner.disabled.yml" if target == "issuer" else "cloud-signing-prepared.yml"
++    parts, final = selection(assembled(name), target == "public")
++    commands = setup(monkeypatch, tmp_path, "Linux" if target == "issuer" else "Windows")
++    for step in [*parts, final]: exec(compile(step["run"], "<actual-fixed-step>", "exec"), {})
++    if target == "public":
++        original_path = ROOT.parent / "immutable-file-delivery-20261011/candidate/.github/workflows/cloud-signing-prepared.yml"
++        original = yaml.safe_load(original_path.read_text())
++        step = next(s for s in next(iter(original["jobs"].values()))["steps"]
++                    if s.get("name") == "Prepare identical public byte supplier outside the frozen controller")
++        node = next(n for n in ast.parse(step["run"]).body if isinstance(n, ast.Assign) and n.targets[0].id == "raw")
++        expected = base64.b64decode(node.value.args[0].value)
++        actual = (tmp_path / "costflow-public-tool-delivery.py").read_bytes()
++        assert actual == expected and hashlib.sha256(actual).hexdigest() == "2585e23eea3b5564f1761ae293afe162f2977640bebb4790b0497994556133c8"
++        assert commands == []
++    else:
++        assert (tmp_path / "costflow-exact-run-bridge.py").read_bytes() == BRIDGE.read_bytes()
++        assert len(commands) == 1 and commands[0][4] == "materialize"
++        if target == "qa": assert (tmp_path / "costflow-qa-input-delivery.py").read_bytes() == SUPPLIER.read_bytes()
++
++
++@pytest.mark.parametrize("mutation", ["missing", "truncated", "extra", "wrong_hash", "swapped", "symlink"])
++def test_fixed_chunk_corruption_rejects_before_selector_or_source_execution(tmp_path, monkeypatch, mutation):
++    parts, final = selection(assembled("cloud-signing-prepared.yml"))
++    commands = setup(monkeypatch, tmp_path, "Windows")
++    for step in parts: exec(compile(step["run"], "<fixed-part>", "exec"), {})
++    first = tmp_path / "costflow-exact-run-bridge.py.part-01"
++    second = tmp_path / "costflow-exact-run-bridge.py.part-02"
++    original = first.read_bytes()
++    if mutation == "missing": first.rename(tmp_path / "missing-held.part")
++    if mutation == "truncated": first.write_bytes(original[:-1])
++    if mutation == "extra": first.write_bytes(original + b" ")
++    if mutation == "wrong_hash": first.write_bytes(b" " + original[1:])
++    if mutation == "swapped":
++        other = second.read_bytes();first.write_bytes(other);second.write_bytes(original)
++    if mutation == "symlink":
++        replacement = tmp_path / "held-original.part";first.rename(replacement);first.symlink_to(replacement)
++    with pytest.raises((AssertionError, OSError)):
++        exec(compile(final["run"], "<actual-final-reconstruction>", "exec"), {})
++    assert commands == [] and not (tmp_path / "costflow-exact-run-bridge.py").exists()
+--- /dev/null
++++ b/docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/signing-qa-closed-source-preparation/scoped-consent-20261011/test_final_candidate_identity.py
+@@ -0,0 +1,39 @@
++"""Bind one integrated offline preflight to the actual final assembled seven paths."""
++
++import ast
++import hashlib
++import json
++from pathlib import Path
++
++ROOT = Path(__file__).parent
++PROJECT = next(p for p in ROOT.parents if (p / "scripts/cloud_qa_verification_trust.py").is_file())
++
++
++def test_final_source_manifest_and_all_disabled_gates():
++    source = json.loads((ROOT / "source-binding.json").read_text())
++    for relative, row in source["files"].items():
++        raw = (ROOT / "candidate" / relative).read_bytes()
++        assert len(raw) == row["bytes"] and hashlib.sha256(raw).hexdigest() == row["sha256"]
++    values = {r: {"bytes": v["bytes"], "sha256": v["sha256"]} for r, v in source["files"].items()}
++    canonical = json.dumps(values, sort_keys=True, separators=(",", ":")).encode()
++    assert hashlib.sha256(canonical).hexdigest() == source["candidate_content_fingerprint_sha256"]
++    for relative, row in source["controller_files"].items():
++        assert hashlib.sha256((PROJECT / relative).read_bytes()).hexdigest() == row["sha256"]
++    for name in ("owner-delivery-authorization.disabled.json", "issuer-pin.disabled.json"):
++        value = json.loads((ROOT / "candidate/scripts/qa/exact-run" / name).read_text())
++        for key in ("delivery_approved", "mechanical_binding_allowed", "unattended_allowed", "signing_allowed", "production_allowed"):
++            if key in value: assert value[key] is False
++    profile = json.loads((ROOT / "candidate/docs/derived-package-owner/profile.disabled.json").read_text())
++    assert all(profile[key] is False for key in ("enabled", "signing_allowed", "key_handoff_approved", "temporary_root_approved", "package_assembly_approved"))
++
++
++def test_materializer_has_one_original_deadline_and_reauthenticates_inside_wait():
++    tree = ast.parse((ROOT / "candidate/scripts/qa/exact-run/exact_run_delivery.py").read_text())
++    materializer = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "dispatch_materialize")
++    deadlines = [n for n in ast.walk(materializer) if isinstance(n, ast.Assign)
++                 and any(isinstance(t, ast.Name) and t.id == "deadline" for t in n.targets)]
++    assert len(deadlines) == 1
++    wait = next(n for n in materializer.body if isinstance(n, ast.While))
++    calls = [n.func.id for n in ast.walk(wait) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)]
++    assert "authenticate_run" in calls and "limit" in calls and "pause" in calls
++    assert "dispatch" not in calls

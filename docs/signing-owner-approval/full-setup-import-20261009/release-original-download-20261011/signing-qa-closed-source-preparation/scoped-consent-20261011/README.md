@@ -18,6 +18,50 @@ packet and original challenge, records admission within its original clock, and
 passes immutable approval plus separate evidence to the existing consumers.
 There is no issue/comment transport or post-challenge human response.
 
+## Current local three-correction review — 2026-10-12
+
+The uncommitted candidate fixes the three independently reviewed defects:
+(1) supplier now pins exact bridge size/hash, reads size+1 and compiles only the
+verified bounded bytes with file-identity checks; (2) materializer waits only for
+absent/queued exact selector evidence within its one original60-second deadline,
+rechecking the same live run on every iteration and rejecting conflicts/terminal
+states immediately; (3) three overlong run blocks now use fixed9000-byte pieces
+written exclusively in separate bounded steps. Original preparation reconstructs
+fixed-order pieces using bounded reads, per-piece and full length/hash checks.
+Selector names and authorization inputs remain bound in that original step.
+Every run block is at most12651 characters (official limit21000); QA has36steps,
+issuer17, still below the existing100-job-step evidence cap. No permission,
+source authority or activation grant is added. Native1170/1190/1195/1200 clocks,
+original challenge60seconds and all closed gates remain unchanged.
+
+Bridge69445B SHA455ee0f25d9989d9e9d7f975b7056fd801c6e6ac46f5607ef31eb62ce2988f63;
+supplier10530B SHA92d17e83ccb39f4d0b57f5ecfabdc89bb1cab81b26b658ad8cbf40fb5583cbae.
+The candidate seven-path content fingerprint is
+452a34d4ea1bc01c5f45e7f4783921a7bdfc503c0923970537771716eeab3421.
+These new bytes are not labeled as controller96 or committedb777 source.
+Controllerb47 and producte175 are unchanged; baselineHEAD remainsb777/tree0102.
+The [final review diff](three-reviewed-corrections-review.diff) is relative to
+that exact committed candidate. No commit, push, Actions or production access
+occurred in this resumed offline correction.
+
+After correcting the fixture-relative assertions, the directed seven cases
+passed. The [latest consolidated final affected run](final-affected-preflight-20261012-latest.json)
+collected104cases: **104passed,0failed,0errors,0skipped**; see its
+[JUnit](final-affected-preflight-20261012-latest.junit.xml). Directed7 is not added
+into this total. The earlier97pass/7fail result and original JUnit are retained
+as history: those assertions incorrectly assumed the reused fixture started at
+t=0 instead of t=1. Latest implementation and assertion bytes are fully covered
+by the new104-case run. Actual supplier prepare/verify entry/loading and emitted
+fixed-piece/assembly steps were exercised offline; native/controller work was
+stopped by inert stubs. Ruff F passed on the affected source/tests.
+
+Historical45/13/16 and97/7 results below are not current proof. Real GitHub
+parser/runner/REST publication behavior, Windows native operations and genuine
+installed source/original grant/resource admission remain unqualified. Independent
+review is pending, all execution gates remain false, and zero-new-budget limits
+remain. No commit/push/Actions or production/credential operation occurred in the
+resumed correction.
+
 ## Versioned contracts and exact scope
 
 | Contract | Current deliberate version and behavior |
