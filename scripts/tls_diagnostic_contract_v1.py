@@ -31,6 +31,7 @@ BRANCH = "ops/tls-diagnostic-custody-v1"
 REF = "refs/heads/" + BRANCH
 STATE_FILE = "tls-diagnostic-state.json"
 SCHEMA = "costflow.tls_diagnostic_custody.v1"
+INITIAL_READY_DELAY_SECONDS = 0  # Only a new, sequence-zero, history-free ready seed.
 REPORT_SCHEMA = "costflow.tls_diagnostic_report.v1"
 BODY = ("exec /usr/bin/env -i LANG=C LC_ALL=C /usr/bin/timeout --signal=TERM "
         "--kill-after=2s 35s /usr/bin/python3.10 -I -S -B "
@@ -164,7 +165,9 @@ OPERATION = {"version": "tls-diagnostic-v1", "command_id": COMMAND,
              "api_version": retained.VERSION, "body_sha256": BODY_HASH,
              "helper_sha256": HELPER_HASH, "inventory_sha256": INVENTORY_HASH,
              "report_schema": REPORT_SCHEMA, "username": "root", "working_directory": "/",
+             "initial_ready_delay_seconds": INITIAL_READY_DELAY_SECONDS,
              "timeout": 50, "parameters": False, "output_cos": False}
 OPERATION_SHA256 = hashlib.sha256(json.dumps(OPERATION, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 SCOPE = SimpleNamespace(REF=REF, BRANCH=BRANCH, STATE_FILE=STATE_FILE, SCHEMA=SCHEMA,
+                        INITIAL_READY_DELAY_SECONDS=INITIAL_READY_DELAY_SECONDS,
                         OPERATION_SHA256=OPERATION_SHA256, REPORT=REPORT)

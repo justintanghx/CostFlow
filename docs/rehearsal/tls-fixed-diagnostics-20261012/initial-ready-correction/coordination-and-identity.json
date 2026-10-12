@@ -1,0 +1,29 @@
+{
+  "CloudAudit": {
+    "accountId": "100049796149",
+    "eventRegion": "ap-shanghai",
+    "exact_request_id": "9baa6db8-6703-4616-b822-dd01d87ad94d",
+    "principalId": "100053394717",
+    "provenance": "coordinator-forwarded official read-only audit confirmation; full nonsecret receipt to follow",
+    "type": "CAMUser",
+    "userName": "costflow-dot-ops"
+  },
+  "DescribeCommands": {
+    "HTTP_status": 200,
+    "Invoke_calls": 0,
+    "RequestId": "9baa6db8-6703-4616-b822-dd01d87ad94d",
+    "finished_utc": "2026-10-12T06:55:50.955354+00:00",
+    "settings_accepted": true,
+    "started_utc": "2026-10-12T06:55:49.807052+00:00"
+  },
+  "arranged_tasks": "no new-command submission",
+  "console_invoke_performed": false,
+  "designated_cloud_submitter": "this delegated cloud task only",
+  "global_raw_credential_fencing_claimed": false,
+  "old_v2_permissions_preserved": true,
+  "schedule_created": false,
+  "scope": "cmd-r4ypm4jm only",
+  "server_installer": "SSH-local acceptance only; no TAT",
+  "sole_console_writer_created_today": true,
+  "source": "coordinator statements, parent thread 01a0f1b4-69d1-736e-8a8e-63c9760ee02b; separate console writer read official CloudAudit; no new identity API here"
+}

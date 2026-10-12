@@ -8,9 +8,23 @@ is preserved under `rehearsal/tls-fixed-diagnostics-20261012/owner-binding-20261
 Its actual canonical SHA256 is
 `b66f72feec11c291833a46f7849c6365e22654efc22f7a8adeb67ab736a95e5a`.
 The bound source operation SHA256 is
-`7211be023d537f33afa730253f4041ce3c81f80f86f9bef176c89c486dc142aa`.
+`794292dd8b49611163956d03c8d0f8a419270f4d8ab36ed094c10bd8d2e9d85d`.
 This confirms the supplied readback, not exclusive effective account permissions
 or closure of all CAM invocation override fields.
+
+The coordinator forwarded exact official CloudAudit confirmation for the
+06:55:49–06:55:50UTC read-only `DescribeCommands` request
+`9baa6db8-6703-4616-b822-dd01d87ad94d`: CAMUser `costflow-dot-ops`,
+principalId `100053394717`, accountId `100049796149`, region `ap-shanghai`.
+This binds the actual injected-credential request to the intended principal;
+it is owner-console audit evidence, not an additional identity API probe.
+That request returned HTTP200 and exact settings acceptance with zero Invoke.
+
+The coordinator confirms the new command's sole console writer created it today,
+without a schedule or Invoke; the sole server installer performed only local SSH
+acceptance; all arranged tasks have made no new-command submission. This cloud
+task is the sole authorized new-command submitter. These are new-command scope
+coordination facts; old v2 command/permissions remain and are not globally fenced.
 
 The owner-installed helper/library match the5b source hashes. The supplied
 local report is exactly1196bytes, one ASCII JSON line plus LF, SHA256
@@ -53,7 +67,9 @@ rewrite v2 continuity. An arbitrary source/receipt commit is not this anchor.
    and tree, not the old unregistered descriptor hash.
 2. The coordinating owner confirms the new command's exact saved settings/body,
    actual grant association/route, instance identity and trusted TAT launcher,
-   and records old-submitters fencing plus resolved-unknown references. Preserve
+   and records known submitter coordination plus resolved-unknown references for
+   this new command. The supplied coordinator facts above establish no known
+   new-command submission so far; preserve their references. Preserve
    old v2 files/grants/custody; do not expand API scope to inspect account-wide
    history. Stop if any new-command submission has an uncertain outcome.
 3. Under that explicit initialization authority, read the exact new ref
@@ -77,17 +93,24 @@ rewrite v2 continuity. An arbitrary source/receipt commit is not this anchor.
 6. Use the existing fixed `--prepare-cache` route to fetch/verify the known
    immutable ref; it does not create state, read SDK credentials or Invoke.
    Preserve failed partial state; do not repair/reset. Then let the coordinator
-   authorize exactly the fixed acceptance request after the time gate below.
+   authorize exactly the fixed acceptance request under the initial rule below.
 
-## Important first-request timing in the current design
+## TLS initial request rule, before any anchor exists
 
-The unchanged seed contract sets `updated_at=T` and
-`next_request_after=T+3600`. Thus the first live request cannot occur until
-**one real hour after the real initialization event**. Do not use06:30 approval,
-06:36 host acceptance, source/Git author dates or a synthetic `now-3600` fixture
-as initialization time to bypass it. If immediate first acceptance is desired,
-that requires an explicitly reviewed TLS-only initial-request rule change;
-this preparation leaves the existing safety/time contract unchanged.
+Following independent review, the coordinator authorized the minimal TLS-only
+initial-rule correction before any live anchor exists. The operation explicitly
+binds `initial_ready_delay_seconds=0`. Only a newly created TLS `ready` seed with
+sequence0 and every request/executor/reservation/submission/invocation/task/report
+field empty is immediately eligible: `updated_at=T`, `next_request_after=T`.
+`T` remains the real `KernelClock.sample()` initialization time. Never use06:30
+approval,06:36 host acceptance, source/Git author dates or a synthetic past time.
+
+The old v2 ready seed still requires `T+3600`. Every completed report, including
+TLS, still requires3600 seconds after its actual successful terminal time before
+the next request. Unknown submission blocking, sole-parent/CAS, original PID and
+one-use permit, irreversible state transitions and real clock checks are unchanged.
+This rule cannot turn an existing submitted/completed history back into a seed;
+the new operation hash also rejects an anchor bound to the earlier descriptor.
 
 After a known invocation, only its bound IDs may be queried. Unknown submissions
 never expire or gain retry authority. Initial epoch/anchor creation is outside

@@ -97,7 +97,7 @@ def seed_record(epoch, sample, *, scope=None):
         "operation_sha256": OPERATION_SHA256 if scope is None else scope.OPERATION_SHA256,
         "history_continuity": "broken", "sequence": 0, "phase": "ready", "request_id": None,
         "executor_id": None, "reserved_at": None, "submitted_at": None, "updated_at": now,
-        "next_request_after": now + report.HOUR_SECONDS, "invocation_id": None, "task_id": None,
+        "next_request_after": now + getattr(scope, "INITIAL_READY_DELAY_SECONDS", report.HOUR_SECONDS), "invocation_id": None, "task_id": None,
         "report_sha256": None, "reason": None,
     }
 
@@ -118,7 +118,7 @@ def validate_record(record, epoch, *, scope=None):
     if phase == "ready":
         if (record["sequence"] != 0 or any(record[key] is not None for key in
                 ("request_id", "executor_id", "reserved_at", "submitted_at", "invocation_id", "task_id", "report_sha256", "reason"))
-                or record["next_request_after"] != record["updated_at"] + report.HOUR_SECONDS):
+                or record["next_request_after"] != record["updated_at"] + getattr(scope, "INITIAL_READY_DELAY_SECONDS", report.HOUR_SECONDS)):
             stop("LedgerRejected")
         return
     if (record["sequence"] < 1 or not hex_value(record["request_id"], 32)

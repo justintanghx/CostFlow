@@ -148,7 +148,7 @@ def test_owner_registration_and_grant_are_exact_source_bindings():
     assert cli.plan()["activation_ready"] is False
 
 
-def test_new_initial_epoch_is_not_approval_hash_and_first_call_waits_a_real_hour():
+def test_tls_initial_ready_rule_is_operation_bound_and_v2_initial_hour_is_unchanged():
     engine = cli.engine
     epoch = "f" * 32  # Synthetic epoch, not a live initialization.
     now = int(time.time())
@@ -156,10 +156,40 @@ def test_new_initial_epoch_is_not_approval_hash_and_first_call_waits_a_real_hour
     engine.custody.validate_record(record, epoch, scope=cli.contract.SCOPE)
     assert record["installation_epoch"] == epoch
     assert record["operation_sha256"] == cli.contract.OPERATION_SHA256
-    assert record["next_request_after"] == now + 3600
+    assert record["updated_at"] == record["next_request_after"] == now
+    assert cli.contract.OPERATION["initial_ready_delay_seconds"] == 0
     assert record["sequence"] == 0 and record["phase"] == "ready"
     assert record["history_continuity"] == "broken"
     assert record["invocation_id"] is None and record["task_id"] is None
+    old = engine.custody.seed_record(epoch, engine.custody.ClockSample(now, True))
+    engine.custody.validate_record(old, epoch)
+    assert old["next_request_after"] == now + 3600
+    old["next_request_after"] = now
+    with pytest.raises(engine.custody.CustodyError, match="LedgerRejected"):
+        engine.custody.validate_record(old, epoch)
+
+
+@pytest.mark.parametrize("field,value", [("sequence", 1), ("request_id", "a" * 32),
+    ("executor_id", "a" * 32), ("reserved_at", 1), ("submitted_at", 1),
+    ("invocation_id", "inv-synthetic"), ("task_id", "invt-synthetic"),
+    ("report_sha256", "a" * 64), ("reason", "terminal_rejected"),
+    ("operation_sha256", "7211be023d537f33afa730253f4041ce3c81f80f86f9bef176c89c486dc142aa")])
+def test_tls_immediate_ready_seed_rejects_submission_history_or_old_operation(field, value):
+    custody = cli.engine.custody
+    record = custody.seed_record("f" * 32, custody.ClockSample(int(time.time()), True), scope=cli.contract.SCOPE)
+    record[field] = value
+    with pytest.raises(custody.CustodyError, match="LedgerRejected"):
+        custody.validate_record(record, "f" * 32, scope=cli.contract.SCOPE)
+
+
+@pytest.mark.parametrize("delta", [-1, 1, 3600])
+def test_tls_initial_ready_time_must_equal_initialization_time(delta):
+    custody = cli.engine.custody
+    now = int(time.time())
+    record = custody.seed_record("f" * 32, custody.ClockSample(now, True), scope=cli.contract.SCOPE)
+    record["next_request_after"] = now + delta
+    with pytest.raises(custody.CustodyError, match="LedgerRejected"):
+        custody.validate_record(record, "f" * 32, scope=cli.contract.SCOPE)
 
 
 def test_new_scope_cannot_consume_v2_state_and_unknown_submission_does_not_retry(tmp_path, monkeypatch):
@@ -172,7 +202,7 @@ def test_new_scope_cannot_consume_v2_state_and_unknown_submission_does_not_retry
     store = engine.custody.OfflineGit(repo, offline_root=tmp_path, scope=cli.contract.SCOPE)
     now = int(time.time())
     epoch = "b" * 32
-    seed = engine.custody.seed_record(epoch, engine.custody.ClockSample(now - 3600, True), scope=cli.contract.SCOPE)
+    seed = engine.custody.seed_record(epoch, engine.custody.ClockSample(now, True), scope=cli.contract.SCOPE)
     blob = store.git("hash-object", "-w", "--stdin", data=engine.custody.canonical(seed)).strip()
     tree = store.git("mktree", data=b"100644 blob " + blob + b"\t" + store.state_file.encode() + b"\n").strip()
     anchor = store.git("commit-tree", tree.decode(), data=b"Owned TLS fixture\n").decode().strip()
@@ -181,9 +211,15 @@ def test_new_scope_cannot_consume_v2_state_and_unknown_submission_does_not_retry
         engine.custody.validate_record(seed, epoch)
     old_op = engine.custody.OPERATION_SHA256
     owner = engine.custody.Custody(store, epoch=epoch, anchor_sha=anchor, scope=cli.contract.SCOPE)
+    with pytest.raises(engine.custody.CustodyError, match="ClockUntrusted"):
+        owner.reserve(engine.custody.ClockSample(now - 1, True))
+    with pytest.raises(engine.custody.CustodyError, match="ClockUntrusted"):
+        owner.reserve(engine.custody.ClockSample(now, False))
     owner.reserve(engine.custody.ClockSample(now, True))
     owner.prepare_invoke(engine.custody.ClockSample(now, True))
     assert owner.invoke_plan()["payload"]["CommandId"] == "cmd-tlssynthetic"
+    with pytest.raises(engine.custody.CustodyError, match="InvocationNotOwned"):
+        owner.invoke_plan()
     replacement = engine.custody.Custody(store, epoch=epoch, anchor_sha=anchor, scope=cli.contract.SCOPE)
     with pytest.raises(engine.custody.CustodyError, match="UnknownSubmissionBlocked"):
         replacement.poll_plan()
@@ -230,7 +266,7 @@ def test_registered_synthetic_sdk_pipeline_uses_new_contract_and_reused_executor
     subprocess.run(["git", "init", "--bare", "--quiet", str(repo)], check=True)
     store = engine.custody.OfflineGit(repo, offline_root=tmp_path, scope=cli.contract.SCOPE)
     epoch = "b" * 32
-    seed = engine.custody.seed_record(epoch, engine.custody.ClockSample(now - 3600, True), scope=cli.contract.SCOPE)
+    seed = engine.custody.seed_record(epoch, engine.custody.ClockSample(now, True), scope=cli.contract.SCOPE)
     blob = store.git("hash-object", "-w", "--stdin", data=engine.custody.canonical(seed)).strip()
     tree = store.git("mktree", data=b"100644 blob " + blob + b"\t" + store.state_file.encode() + b"\n").strip()
     anchor = store.git("commit-tree", tree.decode(), data=b"Owned TLS fixture\n").decode().strip()
@@ -255,3 +291,9 @@ def test_registered_synthetic_sdk_pipeline_uses_new_contract_and_reused_executor
     assert queried["verified_command_sha256"] != engine.report.reader.BODY_HASH
     assert queried["custody_written"] is False and store.head() == before
     assert actions[-2:] == ["DescribeCommands", "DescribeInvocationTasks"]
+    completed = owner.snapshot().record
+    assert completed["next_request_after"] == completed["updated_at"] + 3600
+    with pytest.raises(engine.custody.CustodyError, match="HourlyLimit"):
+        query_owner.reserve(engine.custody.ClockSample(now + 3599, True))
+    assert store.head() == before
+    assert query_owner.reserve(engine.custody.ClockSample(now + 3600, True)).record["sequence"] == 2

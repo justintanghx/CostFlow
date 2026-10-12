@@ -1,0 +1,58 @@
+{
+  "Invoke_performed": false,
+  "activation_present": false,
+  "anchor_created": false,
+  "custody_ref_observed": "absent, not created",
+  "diff_check": "passed",
+  "epoch_generated": false,
+  "evidence_sha256": {
+    "clock2.junit.xml": "2c0431174a1e48dfde81696de867e02407435871ba6681690ffd064ed9c5f8dc",
+    "coordination-and-identity.json": "4bca9fb090258027167e9000b081acd525f74e91dcc912b21f214d2db698083a",
+    "package.plan.json": "34e9ea788ec1fb0b31d78eb6b42df27c852ee8880b3e27d64ff1b2411a2584f0",
+    "package33.junit.xml": "31a27c7d2df0d290d0cfd724a6735a10f09c363b169a5a0f909b664ca2217b95",
+    "shared-and-initial-package50.junit.xml": "322d0682f3f7c9d0f33285c7477a0a6e98a76d97b09539a7249e1ae2e991bfcb"
+  },
+  "literal_push_rules": 19,
+  "open_PR_for_prep_branch": false,
+  "operation": {
+    "api_version": "2020-10-28",
+    "body_sha256": "2f7a2faddaa445748d6a110d865f53f687fa7c562cdc2d7ef31d8b8857cf89bb",
+    "command_id": "cmd-r4ypm4jm",
+    "endpoint": "tat.tencentcloudapi.com",
+    "grant_policy_sha256": "b66f72feec11c291833a46f7849c6365e22654efc22f7a8adeb67ab736a95e5a",
+    "helper_sha256": "3a10c0eaed946c08950bd2c67c3104e74b3d0d90d4f025900acaf2c778ada0e4",
+    "initial_ready_delay_seconds": 0,
+    "instance_id": "lhins-aj1j9uqu",
+    "inventory_sha256": "768aff809a49947db291c378c28ae5df81f0f73604f490f5a77b4c2881668180",
+    "output_cos": false,
+    "parameters": false,
+    "region": "ap-shanghai",
+    "registration": "registered_grant_bound_activation_pending",
+    "report_schema": "costflow.tls_diagnostic_report.v1",
+    "timeout": 50,
+    "username": "root",
+    "version": "tls-diagnostic-v1",
+    "working_directory": "/"
+  },
+  "operation_sha256": "794292dd8b49611163956d03c8d0f8a419270f4d8ab36ed094c10bd8d2e9d85d",
+  "push_branch_match": false,
+  "python310_AST": "passed",
+  "ruff": "passed",
+  "source_base_commit": "e2e0e3125e5718fe83fcdda24d5482007deab4f4",
+  "source_file_sha256": {
+    "scripts/host_report_git_custody.py": "edf57ad097ad5fc36318d295b3e45f30f151b1eea6fab48b63ae2ae9daf49899",
+    "scripts/tls_diagnostic_contract_v1.py": "d58a0fc5bf35606ad3c9195d99c71e32257ee19f2e3377ae7ac33fa3eceab203",
+    "tests/test_tls_diagnostic_package_v1.py": "a3d36f076ce9de645011e3486299a990aff6b9f09c7ae0e58f9d1344afcb8234"
+  },
+  "tests": {
+    "concrete_clock": 2,
+    "final_tls_package": 33,
+    "note": "shared50 JUnit includes 21 retained custody and 29 earlier package tests; final package33 supersedes those29; JUnit tests attribute also counts subtests",
+    "retained_v2_git_custody": 21,
+    "skipped": 0,
+    "subtests": 17
+  },
+  "verified_utc": "2026-10-12T07:02:10.247191+00:00",
+  "workflow_changes": false,
+  "workflow_count": 26
+}
