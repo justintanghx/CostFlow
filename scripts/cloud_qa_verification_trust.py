@@ -280,6 +280,36 @@ def bound_approval(env=None):
     return selected, context, proof
 
 
+def native_budget_started(grant, receipt, admission, now, clock):
+    """Anchor every original offset to the earliest authenticated limit."""
+    from datetime import timedelta
+    import math
+
+    official = scoped_utc(receipt["qa_job_started_utc"])
+    local = scoped_utc(admission["batch_started_utc"])
+    require(receipt["batch_started_utc"] == admission["batch_started_utc"]
+            and official <= local <= now, "NATIVE_ORIGIN")
+    origin = min(official, local, scoped_utc(grant["expires_utc"]) - timedelta(seconds=1200))
+    elapsed = (now - origin).total_seconds()
+    require(type(clock) in (int, float) and math.isfinite(clock)
+            and 0 <= elapsed < SCOPE_LIMITS["work_seconds"], "NATIVE_TIME")
+    return clock - elapsed
+
+
+def native_started(batch_started_utc, env=None):
+    """Hash-authenticated original clocks; sampled conservatively without reset."""
+    from datetime import UTC, datetime
+
+    env = os.environ if env is None else env
+    # Sample monotonic BEFORE reads/UTC so time spent here cannot extend a limit.
+    clock = time.monotonic()
+    _, _, proof = bound_approval(env)
+    values = {key: gate._json(Path(proof[key]["path"]), proof[key]["sha256"])
+              for key in ("scope", "receipt", "admission")}
+    require(batch_started_utc == values["admission"]["batch_started_utc"], "NATIVE_ORIGIN")
+    return native_budget_started(values["scope"], values["receipt"], values["admission"], datetime.now(UTC), clock)
+
+
 def approve(value, identities, deadline):
     from scripts import cloud_derived_package_owner as owner
 

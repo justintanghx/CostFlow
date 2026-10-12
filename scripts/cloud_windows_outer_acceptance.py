@@ -399,7 +399,12 @@ def run_outer_functional(context, packed, root, source, started, policy_path, po
         acquisition.payload_qa_host(source, os.environ)
     require(ctypes.windll.shell32.IsUserAnAdmin() != 0, "OWNER_ELEVATION_REQUIRED")
     require(not any("PFX" in key.upper() or key.upper().startswith("SIGNING_") for key in os.environ), "PUBLIC_ONLY")
-    require(type(started) in (int, float) and math.isfinite(started) and 0 < qa.functional_time_remaining(started) <= 1200,
+    require(type(started) in (int, float) and math.isfinite(started), "ORIGINAL_JOB_CLOCK")
+    if "completed_package" in packed:
+        from scripts import cloud_qa_verification_trust as qa_trust
+
+        started = min(started, qa_trust.native_started(os.environ.get("BATCH_STARTED_UTC", "")))
+    require(0 < qa.functional_time_remaining(started) <= 1200,
             "ORIGINAL_JOB_CLOCK")
     qa.clear_functional_download_credentials()
     cloud_dev.check_source(**source)

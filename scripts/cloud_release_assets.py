@@ -623,6 +623,11 @@ def acquire_payload_qa_inputs(binding: dict, source: dict, staging: Path, batch_
         expiry = datetime.datetime.fromisoformat(artifact["expiry_utc"].replace("Z", "+00:00"))
         if start.tzinfo is None or not 0 <= elapsed < 1170 or now >= expiry:
             raise AcquisitionError("Original job budget or artifact lifetime exhausted")
+        native_work_deadline = None
+        if completed_package:
+            from scripts import cloud_qa_verification_trust as qa_trust
+
+            native_work_deadline = qa_trust.native_started(batch_started_utc, env) + 1170
         own_token, source_token = env.get("GITHUB_TOKEN"), env.get("COSTFLOW_SOURCE_READ_TOKEN")
         if not _valid_token(own_token) or not _valid_token(source_token) or own_token == source_token:
             raise AcquisitionError("Existing separate read credentials unavailable")
@@ -630,6 +635,8 @@ def acquire_payload_qa_inputs(binding: dict, source: dict, staging: Path, batch_
         own_headers = {**headers, "Authorization": "Bearer " + own_token}
         source_headers = {**headers, "Authorization": "Bearer " + source_token}
         deadline = time.monotonic() + min(TOTAL_TIMEOUT, 1170 - elapsed, (expiry - now).total_seconds())
+        if native_work_deadline is not None:
+            deadline = min(deadline, native_work_deadline)
         transport = HttpTransport() if transport is None else transport
         run = _json_response(transport, f"https://api.github.com/repos/justintanghx/CostFlow-Signing/actions/runs/{binding['run_id']}",
                              own_headers, deadline, stage="asset-metadata", retries=retries)

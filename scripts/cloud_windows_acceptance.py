@@ -2283,6 +2283,10 @@ def run_payload_functional(binding: dict, archive: Path, baseline_setup: Path, b
     if not 0 <= elapsed < 1170:
         raise RuntimeError("Original 20-minute job budget unavailable")
     started = time.monotonic() - elapsed
+    if completed_package is not None:
+        from scripts import cloud_qa_verification_trust as qa_trust
+
+        started = qa_trust.native_started(batch_started_utc)
     if completed_package is None:
         clear_functional_download_credentials()
     cloud_dev.check_source(**source)
