@@ -4,8 +4,11 @@
 Owner在2026-10-11T23:53:54Z批准限定单轮机制/测试范围；v3事前同意保留真实原批准时间，
 v4机械binding及v2 receiver admission分别保存运行证据与原始60秒时钟。
 新controller为b47a51d7/tree0d0fe87f（完整身份见packet），不能继续标96；产品仍e175。
-45项inert tests通过，全部激活gates关闭，独审/真实inputs/安装身份和资源admission仍必要；
+完整关闭源码已冻结为c15a14476731ff0a1276441679c800511e337e37（tree851823065ffb02032d057c1f64ba8c9388f3911f）；
+最新104项inert tests通过，定向7项单列；全部激活gates关闭，独审/真实inputs/安装身份和资源admission仍必要；
 本轮不运行Actions/签名/native。下方transport-only的contradiction结论为此前历史状态。
+
+接手用[既有签名交接的当前摘要](../../../../CLOUD_SIGNING_HANDOFF.md#current-closed-signing-entry-20261012)。当前V7 producer依赖应从固定7e628f5a8d036beeee997f8f3596d487ddab11ec读取；c15根旧generic workflow不自含该producer，不是当前构建入口。下方96／旧transport／1分钟阶段叙述按历史来源保留。
 
 2026-10-11 后继：[关闭态 immutable file delivery 修正](immutable-file-delivery-20261011/README.md)
 移除 d90 candidate 的 issue comment transport 和 `issues:read`，保留原 exact-run
@@ -49,10 +52,10 @@ consent、60秒/1170秒及所有 false gates。**纯云无人值守仍被原同�
 | 公共工具交付 | ZIP已固定17983993B / SHA `5c8e195119d0a98004d392ecd2e88bce22a71528b057ea2fba1f4354c24ed662`，104成员，sourcebbcbb30/tree2f583；缺 owner/QA artifact run/name/原 membership/digest 和交付绑定。 | 复用既有字节/compile/extract证据，不提出工具字节重资格。固定96工具锁的 operational flags 仍为 false，独立正式 promotion 未发生 |
 | 原生密钥/信任/取消覆盖 | 先将已有精确 receipts 与选定 source、权限和 cases 对齐；unknown不自动触发一整套新资格测试。 | run38150392508证明同 bytes 编译1/提取3及成功路径进程清理；platform cancellation 明示 false，未使用 PFX/改变信任。3个 inert fixtures只是离线契约。只为真正缺失且经审查的 cases 制定后续界限 |
 | signed root / 三角色包 | signing/custody、assembly、stage、temporary CurrentUserRoot 等独立范围仍由父线程确认。 | owner22分钟 / 条件上界44标准单位；三角色签名/时间戳、原件/单pack/清理证据 |
-| 独立 QA 与外层验收 | QA CurrentUserRoot单独授权；installer/app、machine Root/TrustedPublisher、提权与交互不能继承普通测试授权。source templates未授予权限。 | QA Windows20分钟条件上界40单位；issuer Linux1分钟条件上界1单位；queue/admission/setup/upload须全部进入 challenge60秒。真实 exact-run/SID批准、安装/升级/重装/UI及信任/安装清理 |
+| 独立 QA 与外层验收 | QA CurrentUserRoot单独授权；installer/app、machine Root/TrustedPublisher、提权与交互不能继承普通测试授权。source templates未授予权限。 | QA Windows20分钟；当前scoped-consent issuer候选Linux3分钟，原job gate false／首步exit1不变。issuer先完成readiness，QA认证后首次生成challenge；后续原60秒／1170秒界限不重置。真实exact-run/SID binding、安装/升级/重装/UI及信任／安装清理 |
 | 资源与收尾 | 新鲜余额、存储、并发、实际输出及重叠 retention 未 admission；父线程独审先行。 | 普通准备分支push已授权；全部activation closed、无production/main merge/signing publication |
 
-84(owner+QA)、85(加入原文已核验的1分钟issuer)、270(六-job CI)仅是条件 timeout 上界，不能当实际计费预测或已作预留。没有自动加入一整套资格任务。存储按实际输出、重叠保留及可执行 cap核算；768MiB上限不是实际包大小，不能单凭 cap 判断预算不足。历史余额也不构成新 admission。
+84(owner+QA)、85(加入旧1分钟issuer)、270(六-job CI)保留为历史条件timeout上界；85不适用于当前3分钟issuer候选。须按完整最终owner/QA/issuer workflow和新鲜零预算admission重新核对，不能当实际计费预测或已作预留。没有自动加入一整套资格任务。存储按实际输出、重叠保留及可执行 cap核算；768MiB上限不是实际包大小，不能单凭 cap 判断预算不足。历史余额也不构成新 admission。
 
 六个 QA 控制模块与旧controller原字节一致。纠正前次说明：`admit_role(..., *, expected_request_sha256)` 的 keyword-only 参数是 REQUIRED，没有默认 None，旧 positional 调用缺此 keyword 会拒绝。已发布 supplier不调用它，因此不阻塞这次源码同步；不声称接口普遍向后兼容。没有执行交接脚本、内嵌 Python/C#、CI 或 unsigned tests；既有14项定向和三个 inert依赖检查直接复用，旧34/105大套件未跑。
 

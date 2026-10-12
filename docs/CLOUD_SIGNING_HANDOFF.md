@@ -1,5 +1,122 @@
 # CostFlow cloud signing preparation — zero added spend
 
+<a id="current-closed-signing-entry-20261012"></a>
+
+## 当前可迁移入口与关闭态收尾 — 2026-10-12
+
+此节供新AI／新服务器接手，优先于下方October3/4及其他历史“Current”章节。
+复用原方案和已有脚本，不新增架构或批准框架。完整准备源码已冻结为
+`c15a14476731ff0a1276441679c800511e337e37` / tree
+`851823065ffb02032d057c1f64ba8c9388f3911f`，审查分支
+`prep/full-setup-retained-inputs-20261011`。本次后继只补本文及准备README/文档hash，
+不改变任何已测可执行字节或权限，不重新运行测试、数据库复现、Actions或native。
+其他任务被平台拦截的数据库复现保持停止；不能在此换路径或通过CI间接重跑。
+
+### 分开读取工作source、controller、产品与producer
+
+| 角色 | 固定commit / tree | 接手边界 |
+| --- | --- | --- |
+| 关闭准备包／审查入口 | `c15a14476731ff0a1276441679c800511e337e37` / `851823065ffb02032d057c1f64ba8c9388f3911f` | [完整packet及入口](signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/signing-qa-closed-source-preparation/scoped-consent-20261011/README.md)、source-binding、manifest、实际diff和测试证据；不是Signing已安装source。 |
+| 原生controller | `b47a51d7d55ab2076c6fd3fd6ac43d36baf29c49` / `0d0fe87f3578c994647279b5f5654d7b5395bdd7` | QA/issuer candidate的固定checkout；25个profile code pins与本树对应字节一致，但`check_source`仍要求实际HEAD/tree为b47，不能用c15 HEAD冒充；96为历史源。 |
+| 应用产品 | `e1753a97b95ced195fe2ccb958d3cdc44ae0fe9d` / `8ecb5d37db7643e8ae795536a4a84cde1944d805` | 推荐2.4.7-rc.1；原2.4.6 Setup/full仅作安装／恢复基线，不借别的source的CI通过。 |
+| generic producer控制参考 | `7e628f5a8d036beeee997f8f3596d487ddab11ec` / `fecfd6b37488d2ca11f9b782c9ab9e61fd7fb1d9` | [固定producer源码](https://github.com/justintanghx/CostFlow/blob/7e628f5a8d036beeee997f8f3596d487ddab11ec/scripts/generic_producer/producer.py)、policy、fixed_signing_runtime及15个控制pins必须从此固定来源读取；该参考当时注册V6，不是V7实际安装身份。 |
+
+**c15不是自含producer运行树。** 本树旧 `.github/workflows/cloud-unsigned-generic.yml`
+为v1，引用了本树不存在的`scripts/generic_producer/producer.py`；其policy及
+`scripts/fixed_signing_runtime/release_signing_preflight.py`也在上述7e628控制源中。
+不要在c15直接执行这个旧入口或替换为moving HEAD。
+当前选择的[关闭V7 registration](signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/signing-qa-closed-source-preparation/runtime-input-plan-20261011/registration-v7.closed.yml)
+为7351B / SHA`e53066c044c9c817c921098c24c2a53c12df32a32efa777cfae6e9c2bf8d7a39`，
+与profile pin一致；installed commit/tree/ref仍空。仅source参考和byte一致不能当注册或激活。
+
+### 干净Linux云环境使用既有固定启动协议
+
+依照[已有云端启动交接](CLOUD_DEVELOPMENT_HANDOFF.md#current-cloud-entry-20261009)，
+由协调AI取得并核对完整canonical Start，带入新任务；链接本身不证明协议注入。
+[Start完整原件](https://github.com/justintanghx/CostFlow/blob/6cdc60dd7c90bd8f7f88c8952d311102d6dd5f5a/docs/cloud-environment/task-start-95fda64d-20261005/Start.md)
+固定在`6cdc60dd7c90bd8f7f88c8952d311102d6dd5f5a`，SHA
+`f413b15c6c55f0fef7d8a074255917b8f857814234b0009d6d59490b9fb64b61`。
+它与Install不在c15工作树；本次只读核实固定Git原对象，不执行协议。
+
+- bootstrap application固定`95fda64de9e06ddd31be23edcf09319dee42740a` / tree
+  `b95947a2c40e6131159b4c882e0fb7982ac72009`，Python3.13.7，固定venv路径
+  `/workspace/CostFlow-Recovery-venv-95fda64d/bin/python`。
+- [Install原件](https://github.com/justintanghx/CostFlow/blob/74ba3e166dfc19c18bacaf181fc160ddd8bbb912/docs/cloud-environment/validated-95fda64d-20261005/Install.sh)
+  固定`74ba3e166dfc19c18bacaf181fc160ddd8bbb912`，SHA
+  `14b74e11dc39b66305f2563fef3159d27b3d92fc67bbf5e2a4b4943aa1ac42e6`。
+- [外置helper原件](https://github.com/justintanghx/CostFlow/blob/ce15e7364e4fd615b47489dc493a2904af02d3f9/scripts/cloud_environment_bootstrap.py)
+  固定`ce15e7364e4fd615b47489dc493a2904af02d3f9`，SHA
+  `b824b9f5a67e688dff2fce663e396f250dddeb7c3c1ea67916583f10bc5b5b1d`，
+  使用位置`/workspace/CostFlow-Recovery-bootstrap-b824b9f5a67e.py`；c15同名历史脚本
+  hash不同，禁止替代。checkout专用位置为`/workspace/CostFlow-Recovery-task-95fda64d`。
+
+只有新任务有启动授权且三条专用位置均缺失时，原协议才做一次Install；完整存在只verify，
+partial/symlink/dirty/source/hash错误停止。原helper strict verify、doctor、exit0/status passed
+均满足后，在bootstrap之外选择明确c15 commit/tree的干净工作树；原生controller另取b47。
+不得重试／原地修补／改凭据权限掩盖失败。自动Start/Install注入与文件继承仍未验证；
+此交接不提供本轮启动授权或新的服务器迁移通过结论。现有`scripts/cloud_dev.py`
+setup/doctor/build-unsigned/prepare-signing-policy路径存在，但本文不是执行批准。
+
+### Secret名称与当前接线（未读值，未核实当前存在性）
+
+| 名称／映射 | 源码可见用途 | 边界 |
+| --- | --- | --- |
+| `COSTFLOW_FIXED_SOURCE_READ_TOKEN` | 当前QA/issuer读取CostFlow固定b47；QA下载固定public-tools artifact，并在acquire/run映射为env`COSTFLOW_SOURCE_READ_TOKEN`。 | Contents:read/Actions:read用途；不创建、读取、rename或调整Secret。 |
+| `COSTFLOW_BUILD_READ_TOKEN` | 旧prepared签名模板用于固定实现checkout、source run/artifact元数据与下载。 | 旧名称，不推定与当前FIXED_SOURCE等价；真正Signing root/owner完整接线仍需原件读回。 |
+| `COSTFLOW_SIGNING_LEAF_PFX_B64`、`COSTFLOW_SIGNING_LEAF_PFX_PASSWORD` | 既有owner PS和旧签名step在custody/批准guards后消费leaf材料。 | 仅owner管理的Signing安全边界；不迁入Git、文档或AI，不导出CA key。 |
+| `github.token`→`GITHUB_TOKEN` | 平台本repo token用于Signing Actions元数据／原artifact；upload走固定action。 | 不是另建Secret，不替代跨repo source-read credential；QA/issuer global权限空、job仅actions:read。 |
+
+`GH_TOKEN`、`COSTFLOW_SOURCE_READ_TOKEN`是env映射；
+`COSTFLOW_GENERIC_PRODUCER_AUTHORITY_JSON`是producer Repository Variable。
+原grant/pin/profile/current/resource JSON是受控dispatch数据，body加自供hash本身不产生批准。
+公开代码恢复不能重建私密材料或真实scope；真实Secret存在性和权限不能从名称推断。
+
+### 既有Windows阶段入口与仍需的前提
+
+| 阶段 | 现有入口与顺序 | 必备条件及未验项 |
+| --- | --- | --- |
+| unsigned构建／pack | 固定7e628的producer：inspect→setup→build→package→readback→handoff-readback；既有cloud_dev build和一次vpk pack。 | 同e175完整六jobCI、真实V7安装source／scope／资源admission、Python3.13.7／锁和hosted windows-2025；输出canonical unsigned-product及signing-inputs。当前缺正式CI／producer原件，诊断ZIP不可替代。 |
+| root EXE及三角色签名／Full Setup | `Invoke-PreparedSigning.ps1`、`Invoke-DerivedPackageOwner.ps1`、`cloud_derived_package_owner.py`、`cloud_full_setup.py`、`build_full_setup.py`、`read_inno_payload.py`。 | 实际Signing root/owner完整workflow与commit/tree/ref/modes/full SHA、外部hash-selected批准profile、真实canonical root artifact、原receipt/member身份、leaf custody、signtool/TSA/CA工具byte pins、临时Root及取消／进程／证书cleanup资格。owner在同一pwsh签名；公共children不得继承PFX。原profile stub/setup/full_setup三角色、一次pack及原caps不变。 |
+| 独立issuer | packet中完整`cloud-qa-exact-run-approval-owner.disabled.yml`：materialize→issuer-ready→ready artifact→issuer-wait→四成员packet。 | ubuntu-24.04、17steps、**timeout3分钟**；job false、首步exit1。独立原body/hash/pin及真实一use slot；只机械绑定，不签名或改approved_utc。旧1分钟／85单位说明不适用本候选，预算须重新准入。 |
+| QA／安装升级 | packet中完整`cloud-signing-prepared.yml`：input prepare→intent→ready-barrier→challenge-clock→challenge/upload→receiver→verify→acquire→run→公共cleanup/report；薄入口`cloud_completed_qa_entry.py`。 | windows-2025、36steps、20min；全部关闭。真实tag/run/attempt/SID、完整signed root/derived package、原2.4.6基线、独立QA Root/outer安装／machine Root/TrustedPublisher／elevation/interaction范围、host工具与runtime pins、DPAPI/test-account资格及owned cleanup。不得在普通新Windows服务器伪造hosted身份。 |
+
+QA沿用candidate_first_install、ordinary_setup_upgrade、shipping_update_now、login_update_preflight、
+automatic_restart、second_cold_gui、profile_preserved、old_version_reinstall及原绑定／cleanup矩阵。
+原60秒challenge/materialize readiness、1170work/1190process cleanup/1195trust cleanup/1200job
+界限保持；不是把issuer整个3分钟job塞进challenge60秒。独立issuer先完成readiness，QA认证后才
+首次发布challenge，后续不重置时钟，也不要求owner发评论。两工作流消费controlled inputs和artifact，
+未包含自动dispatch另一个workflow的步骤；实际调用时序由父线程既有已授权路线负责，不能声称一命令
+自启动完整链。owner临时Root不授予QA Root；机械grant不授予signing/installation/production。
+
+### 已有证据、可复用产物与下一最小核验
+
+[最新既有104项结果](signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/signing-qa-closed-source-preparation/scoped-consent-20261011/final-affected-preflight-20261012-latest.json)
+及对应JUnit记录104passed/0failed/0error/0skip；定向7passed单独记录、不加进总数。
+这次只读75路径、7固定Git引用、25controller pins与4份chunk literal payload，未运行新测试。
+104项仅offline inert；真实GitHub parser/runner/REST异步发布、Windows签名／trust／安装／UI及完整云链
+仍未验收。父线程已确认三个关键函数逻辑通过，完整冻结源码独审结论仍须分别取得。
+
+可复用：c15完整七路径packet／diff／测试源码摘要；关闭V7的e53066字节与既有15controls对齐记录；
+本树公开CA1382B/SHA5d4e6ba6…；public-tools.zip17983993B/SHA5c8e1951…的原公开工具证据；
+release409722520的e175诊断ZIP和回执固定资产记录；unsigned Windows run38150392508的原范围日志。
+最后一项独立native summary正文下载被拒绝且停止，不能补称独立读回通过；本轮不下载或换路径绕过。
+repo没有上述大型二进制，不保证新机器已有cache或artifact仍在保留期；工具artifact run/name/membership/digest
+交付绑定、operational promotion和真实canonical producer仍缺。
+
+当前还缺：完整实际owner workflow/full hash，Signing root/owner/QA/issuer安装身份；外部真实
+profile/current/grant/QA/outer body、独立hash、有限expiry及准确slot；QA19项env和两个admission policy
+仍空；真实原件／native资格与新鲜零预算资源admission。既有owner decision清单由父线程匹配先前批准，
+不补造身份或许可，也不把资格false当普通owner开关翻转。历史88.3免费余量不是当前admission；
+旧1分钟issuer/85总单位或270 CI上界都不是本候选的实际账单／预留，不增加预算或缩减coverage。
+
+**下一条最小验证：** 独立只读核对c15完整关闭workflow的chunk写入、selector／input／artifact接线、
+source-binding/manifest与controller pins；再明确owner完整原件／安装readback的缺口。
+未变的104项无需重跑。实际注册／安装／dispatch／Windows实跑须父线程另行安排与当前授权；
+不能通过CI或其他入口重启被平台拦截的数据库复现。此次只把核实摘要纳入既有交接，不发布或激活。
+
+下文按原日期保留历史材料；其中“Current”“最新”、Secret状态、预算和命令不作2026-10-12现状或执行授权。
+
+
 ## Current public Root normal-path qualification — October 4
 
 [Run37167446084 attempt1](https://github.com/justintanghx/CostFlow/actions/runs/37167446084)
