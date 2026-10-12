@@ -1,0 +1,10 @@
+{
+  "source_commit": "f54c7de9d765f6d19a056e7f715d1f2835c8af6c",
+  "scope": "original immutable nonsecret offline evidence; initial suite at e82 recorded separately",
+  "files": {
+    "sdk19.junit.xml": "45e282c9b55f15a4dd7b7c99670622b76645c723400da65f1d691bb557e7e5a3",
+    "sdk19.environment.json": "704e85b237bc80759b0d1d9a66fbe8427340f80bb3a109c4413c68d85b738cd0",
+    "compat48.junit.xml": "97f95ac117dbcba73ca892521b99c4d7a6e8d2a8adc8ce9e5a59222ed20d29d1",
+    "initial-e82b9367.junit.xml": "a888a8c0acb958ad2ca8794666a8cf198fa7bb9ae63c2bf6902ba8f67515f129"
+  }
+}

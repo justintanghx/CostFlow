@@ -1,0 +1,31 @@
+{
+  "base_commit": "f54c7de9d765f6d19a056e7f715d1f2835c8af6c",
+  "source_file_sha256": {
+    "scripts/host_report_git_custody.py": "898245ba9c088ea219312a4fe25392f056e4179d3d87a149b575ca596cd3955f",
+    "scripts/host_report_git_orchestration.py": "b3a69bb9f9a9ee426b99953a3775643d0e865686ff94f813e11f801e9b1f9e97",
+    "scripts/ops_host_inventory.py": "768aff809a49947db291c378c28ae5df81f0f73604f490f5a77b4c2881668180",
+    "scripts/ops_tls_diagnostic_v1.py": "3a10c0eaed946c08950bd2c67c3104e74b3d0d90d4f025900acaf2c778ada0e4",
+    "scripts/tls_diagnostic_contract_v1.py": "c172cc5252c828a43ae8a0e242f07d302ce6fb5cb22bfa1ca72d47956971f3e3",
+    "scripts/tls_diagnostic_cli_v1.py": "09f05c555249052224c0d93eadd78bab0137bf3e6713c6b4d6c19bd81c645d1a",
+    "tests/test_tls_diagnostic_package_v1.py": "2f0a41cda8e341d334355c0e5c6cd2dc89d71ff5ab6d529c4b4ebb447c3a6fb0"
+  },
+  "artifacts": {
+    "package60.junit.xml": "3fd1f9aa91a2315b9b0ff5a428347c85504342e29b63a4ea7ad2f90f357847e2",
+    "shared98.junit.xml": "1325377a5e6f98bc893ad0a441940b45c4da4d000b42f9710909b9162aabe9db",
+    "sdk19.junit.xml": "4881a8631d0893dde51f07fe88b25f552c1aee70cff108fbec05ad99e1c9f166",
+    "sdk19.environment.json": "5e81bd72be3fcc5cca2aba9fd8d9eb3426bdba87652a713626ce386f8566f4ab",
+    "package.plan.json": "cda8a03c3111202f7ef8d1aeb4a30517b20f24b1b939a8c50688eba5e0551a6b"
+  },
+  "commands": {
+    "package": "pytest -q tests/test_tls_diagnostic_package_v1.py tests/test_tls_fixed_diagnostics.py",
+    "shared": "pytest -q tests/test_tls_diagnostic_package_v1.py tests/test_host_report_git_custody.py tests/test_host_report_git_orchestration.py tests/test_tls_fixed_diagnostics.py",
+    "sdk": "isolated pinned SDK venv; exact prior SDK19 selection with global HTTP/DNS/socket/netrc guards"
+  },
+  "notes": [
+    "shared98 contains 13 optional SDK skips, separately covered by sdk19 with zero skips",
+    "package60 is the final package/parser pass including the two additional guard tests",
+    "shared98 was before the final two new test-only guard cases and legacy plan delegation; runtime request/state flow unchanged thereafter",
+    "no production calls, SDK credentials synthetic only, local bare Git only",
+    "current command_id/grant hash null; package activation_ready=false"
+  ]
+}

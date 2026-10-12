@@ -87,13 +87,14 @@ def checked_time(sample, floor):
     return sample.utc_seconds
 
 
-def seed_record(epoch, sample):
+def seed_record(epoch, sample, *, scope=None):
     """Pure review/fixture data only. Live bootstrap must separately fence old callers."""
     if not hex_value(epoch, 32):
         stop("EpochRejected")
     now = checked_time(sample, 0)
     return {
-        "schema": SCHEMA, "installation_epoch": epoch, "operation_sha256": OPERATION_SHA256,
+        "schema": SCHEMA if scope is None else scope.SCHEMA, "installation_epoch": epoch,
+        "operation_sha256": OPERATION_SHA256 if scope is None else scope.OPERATION_SHA256,
         "history_continuity": "broken", "sequence": 0, "phase": "ready", "request_id": None,
         "executor_id": None, "reserved_at": None, "submitted_at": None, "updated_at": now,
         "next_request_after": now + report.HOUR_SECONDS, "invocation_id": None, "task_id": None,
@@ -101,10 +102,10 @@ def seed_record(epoch, sample):
     }
 
 
-def validate_record(record, epoch):
+def validate_record(record, epoch, *, scope=None):
     if (type(record) is not dict or set(record) != KEYS or len(canonical(record)) > MAX_STATE_BYTES
-            or record["schema"] != SCHEMA or record["installation_epoch"] != epoch
-            or not hex_value(epoch, 32) or record["operation_sha256"] != OPERATION_SHA256
+            or record["schema"] != (SCHEMA if scope is None else scope.SCHEMA) or record["installation_epoch"] != epoch
+            or not hex_value(epoch, 32) or record["operation_sha256"] != (OPERATION_SHA256 if scope is None else scope.OPERATION_SHA256)
             or record["history_continuity"] != "broken" or type(record["phase"]) is not str
             or record["phase"] not in PHASES
             or (record["reason"] is not None and type(record["reason"]) is not str)
@@ -187,19 +188,20 @@ def validate_transition(before, after):
         stop("TransitionRejected")
 
 
-def validate_terminal(task, submitted_at, now, secrets=()):
+def validate_terminal(task, submitted_at, now, secrets=(), *, scope=None):
     """Shared read-only terminal validator; state ownership is checked by finish."""
+    package = report if scope is None else scope.REPORT
     try:
         document, result = task.CommandDocument, task.TaskResult
         if (task.TaskStatus != "SUCCESS" or document.CommandType != "SHELL" or document.Username != "root"
                 or document.WorkingDirectory != "/" or type(document.Timeout) is not int or document.Timeout != 50
                 or document.OutputCOSBucketUrl != "" or document.OutputCOSKeyPrefix != ""
-                or document.Content != base64.b64encode(report.reader.BODY).decode("ascii")
+                or document.Content != base64.b64encode(package.reader.BODY).decode("ascii")
                 or type(result.ExitCode) is not int or result.ExitCode != 0
                 or type(result.Dropped) is not int or result.Dropped != 0
                 or result.OutputUrl != "" or result.OutputUploadCOSErrorInfo != ""):
             stop("TerminalRejected")
-        validated = report.validate_report(result.Output, submitted_at, now)
+        validated = package.validate_report(result.Output, submitted_at, now)
         if any(secret and secret in canonical(validated).decode("ascii") for secret in secrets):
             stop("TerminalRejected")
         return validated
@@ -229,7 +231,10 @@ class WriteUncertain(CustodyError):
 class OfflineGit:
     """Real local bare Git only. No clone, fetch, push, branch creation or network."""
 
-    def __init__(self, repository, *, offline_root):
+    def __init__(self, repository, *, offline_root, scope=None):
+        self.ref = REF if scope is None else scope.REF
+        self.state_file = STATE_FILE if scope is None else scope.STATE_FILE
+        self.branch = BRANCH if scope is None else scope.BRANCH
         self.path, root = Path(repository).absolute(), Path(offline_root).absolute()
         if (self.path.resolve() != self.path or root.resolve() != root
                 or not self.path.is_relative_to(root) or not self.path.is_dir()):
@@ -253,9 +258,9 @@ class OfflineGit:
         return completed.stdout if check else completed.returncode
 
     def head(self):
-        if self.git("symbolic-ref", "-q", REF, check=False) == 0:
+        if self.git("symbolic-ref", "-q", self.ref, check=False) == 0:
             stop("RefRejected")
-        value = self.git("show-ref", "--verify", "--hash", REF).decode().strip()
+        value = self.git("show-ref", "--verify", "--hash", self.ref).decode().strip()
         if not hex_value(value, 40) or self.git("cat-file", "-t", value) != b"commit\n":
             stop("RefRejected")
         return value
@@ -269,7 +274,7 @@ class OfflineGit:
     def record(self, sha):
         entries = self.git("ls-tree", "-z", sha, limit=4096).split(b"\0")
         if len(entries) != 2 or entries[-1] or not re.fullmatch(
-                rb"100644 blob [0-9a-f]{40}\t" + STATE_FILE.encode(), entries[0]):
+                rb"100644 blob [0-9a-f]{40}\t" + self.state_file.encode(), entries[0]):
             stop("TreeRejected")
         blob = entries[0].split(b" ")[2].split(b"\t")[0].decode()
         size = int(self.git("cat-file", "-s", blob))
@@ -285,7 +290,7 @@ class OfflineGit:
         if not hex_value(expected_sha, 40) or len(raw) > MAX_STATE_BYTES:
             stop("LedgerRejected")
         blob = self.git("hash-object", "-w", "--stdin", data=raw).strip()
-        tree = self.git("mktree", data=b"100644 blob " + blob + b"\t" + STATE_FILE.encode() + b"\n").strip()
+        tree = self.git("mktree", data=b"100644 blob " + blob + b"\t" + self.state_file.encode() + b"\n").strip()
         sha = self.git("commit-tree", tree.decode(), "-p", expected_sha,
                        data=("Host report custody: " + record["phase"] + "\n").encode()).decode().strip()
         if self.parents(sha) != [expected_sha]:
@@ -300,14 +305,14 @@ class OfflineGit:
         if force is not False or self.parents(sha) != [expected_sha]:
             stop("ParentRejected")
         # Git's old-OID compare is atomic. Both contender children cannot win.
-        if self.git("update-ref", "--no-deref", REF, sha, expected_sha, check=False):
+        if self.git("update-ref", "--no-deref", self.ref, sha, expected_sha, check=False):
             stop("CASConflict")
 
     def connector_update_request(self, proposal):
         """Reviewable mapping to the supported tool; never dispatch it here."""
         if self.parents(proposal.sha) != [proposal.expected_sha]:
             stop("ParentRejected")
-        return {"repository_full_name": REPOSITORY, "branch_name": BRANCH,
+        return {"repository_full_name": REPOSITORY, "branch_name": self.branch,
                 "sha": proposal.sha, "expected_sha": proposal.expected_sha, "force": False}
 
     def connector_commit_request(self, proposal):
@@ -320,7 +325,12 @@ class OfflineGit:
 
 
 class Custody:
-    def __init__(self, store, *, epoch, anchor_sha):
+    def __init__(self, store, *, epoch, anchor_sha, scope=None):
+        self.scope = scope
+        self.report = report if scope is None else scope.REPORT
+        if scope is not None and (getattr(store, "ref", None) != scope.REF
+                                  or getattr(store, "state_file", None) != scope.STATE_FILE):
+            stop("BindingRejected")
         if not hex_value(epoch, 32) or not hex_value(anchor_sha, 40):
             stop("BindingRejected")
         self.store, self.epoch, self.anchor = store, epoch, anchor_sha
@@ -354,7 +364,7 @@ class Custody:
         if self.last_seen and self.last_seen not in visited:
             stop("RefRewritten")
         state = self.store.record(self.anchor)
-        validate_record(state, self.epoch)
+        validate_record(state, self.epoch, scope=self.scope)
         if state["phase"] != "ready":
             stop("AnchorRejected")
         previous, seen = self.anchor, set()
@@ -362,7 +372,7 @@ class Custody:
             if self.store.parents(sha) != [previous]:
                 stop("ParentRejected")
             following = self.store.record(sha)
-            validate_record(following, self.epoch)
+            validate_record(following, self.epoch, scope=self.scope)
             validate_transition(state, following)
             if following["phase"] == "reserved":
                 if following["request_id"] in seen:
@@ -381,7 +391,7 @@ class Custody:
     def _write(self, before, after):
         if self.unconfirmed is not None:
             stop("WriteUnconfirmed")
-        validate_record(after, self.epoch)
+        validate_record(after, self.epoch, scope=self.scope)
         validate_transition(before.record, after)
         proposal = Proposal(before.sha, self.store.child(before.sha, after), copy.deepcopy(after))
         self.unconfirmed = proposal  # Set before the possibly uncertain external boundary.
@@ -451,7 +461,7 @@ class Custody:
                 or state["request_id"] != self.owned_request):
             stop("InvocationNotOwned")
         self.permit_consumed = True
-        return {"action": "InvokeCommand", "payload": report.invoke_payload()}
+        return {"action": "InvokeCommand", "payload": self.report.invoke_payload()}
 
     def record_invocation(self, invocation_id, sample):
         self._owner_process()
@@ -469,7 +479,7 @@ class Custody:
         state = self.snapshot().record
         if state["invocation_id"] is None:
             stop("UnknownSubmissionBlocked")
-        return {"action": "DescribeInvocationTasks", "payload": report.task_payload(state["invocation_id"])}
+        return {"action": "DescribeInvocationTasks", "payload": self.report.task_payload(state["invocation_id"])}
 
     def finish(self, response, sample, *, secrets=(), return_report=False):
         """Persist terminal blocking BEFORE the retained output validator runs."""
@@ -486,16 +496,16 @@ class Custody:
         if type(response.TotalCount) is not int or response.TotalCount != 1 or type(rows) is not list or len(rows) != 1:
             stop("TaskRejected")
         task = rows[0]
-        if (task.InvocationId != state["invocation_id"] or task.CommandId != report.COMMAND
-                or task.InstanceId != report.INSTANCE or type(task.InvocationTaskId) is not str
+        if (task.InvocationId != state["invocation_id"] or task.CommandId != self.report.COMMAND
+                or task.InstanceId != self.report.INSTANCE or type(task.InvocationTaskId) is not str
                 or not re.fullmatch(r"invt-[a-z0-9]{1,64}", task.InvocationTaskId)
-                or state["task_id"] not in (None, task.InvocationTaskId) or task.TaskStatus not in report.TERMINAL):
+                or state["task_id"] not in (None, task.InvocationTaskId) or task.TaskStatus not in self.report.TERMINAL):
             stop("TaskRejected")
         if state["phase"] == "pending":
             state.update(phase="blocked", reason="terminal_unvalidated", task_id=task.InvocationTaskId, updated_at=now)
             current = self._write(current, state)
         try:
-            validated = validate_terminal(task, state["submitted_at"], now, secrets)
+            validated = validate_terminal(task, state["submitted_at"], now, secrets, scope=self.scope)
         except Exception:
             rejected = copy.deepcopy(current.record)
             rejected.update(reason="terminal_rejected", updated_at=now)

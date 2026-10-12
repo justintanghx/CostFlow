@@ -13,8 +13,10 @@ file or Git custody state, and performs no network or execution request. It
 accepts no other argument in combination with this flag. Existing default,
 `--live-report`, `--query-known` and `--prepare-cache` modes retain their behavior.
 
-The candidate extension in `ops_host_inventory.py` is deliberately **not called
-by the retained v2 collect/main entry**. Its only proposed target is Shanghai
+The extension in `ops_host_inventory.py` is deliberately **not called
+by the retained v2 collect/main entry**. The independent versioned host entry
+now calls its raw collector and post-drop adapter; see
+[the finite v1 install review](TLS_DIAGNOSTIC_V1_INSTALL_REVIEW.md). Its only proposed target is Shanghai
 Lighthouse `lhins-aj1j9uqu`; its only certificate input is the owner-confirmed
 public chain `/etc/nginx/ssl/api.costflowx.com/fullchain.pem`. It never selects
 a caller path, private key, CSR, root-site certificate, URL, shell fragment,
@@ -60,16 +62,19 @@ not a fresh schedule read or a proof of execution. No unit file is dumped.
 Neither unit status nor a start/exit timestamp proves a successful certificate
 check or alert delivery. The identity observation is historical scope evidence,
 not current health. `activation_ready` remains false because the new
-helper/report/CommandId/grant bindings do not exist.
+owner installation, actual CommandId/grant and clean source activation bindings
+do not exist. Source helper/report bindings are now implemented.
 
 ## Reuse and next activation boundary
 
-The next versioned diagnostic helper/report binding must reuse
+The independent versioned diagnostic helper/report binding reuses
 `host_report_git_orchestration.py`, the retained pinned Tencent SDK,
 `host_report_git_custody.py` and fixed request/query protocol. The extension is
-not accepted as a v2 report under the old helper hash. No new live mode,
-CommandId, helper hash, policy hash, custody branch/epoch or activation file is
-manufactured here. That is an explicit interface gap, not a hidden fallback.
+not accepted as a v2 report under the old helper hash. The v1 live/query/cache
+CLI flags exist but are blocked before runtime access while CommandId/grant are
+unregistered. No actual CommandId, grant, custody branch/epoch or activation
+file is manufactured here. Helper/body/library hashes are source-derived;
+none pretends to be a production installation receipt.
 
 After independent review and a separate owner safety approval, activation needs:
 

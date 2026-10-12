@@ -534,6 +534,11 @@ def _read_tls_extension(deadline: float) -> dict:
     consumed TAT authorization remain unchanged. No source caller uses this seam.
     """
     preflight()  # Includes exact entry/instance, approved helper hash and clean env.
+    return _tls_raw(deadline)
+
+
+def _tls_raw(deadline: float) -> dict:
+    """Fixed raw collection shared with the independently approved TLS v1 entry."""
     if (type(TLS_MONITOR_UNITS) is not tuple or len(TLS_MONITOR_UNITS) > 2
             or any(type(unit) is not str or re.fullmatch(
                 r"[A-Za-z0-9][A-Za-z0-9_.-]{0,80}\.(?:service|timer)", unit

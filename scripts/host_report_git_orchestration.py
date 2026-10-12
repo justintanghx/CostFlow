@@ -111,7 +111,10 @@ class NativeGit(custody.OfflineGit):
     old-OID validation and receive-pack's atomic old-OID transaction.
     """
 
-    def __init__(self, *, deadline, authorized=False):
+    def __init__(self, *, deadline, authorized=False, scope=None):
+        self.ref = custody.REF if scope is None else scope.REF
+        self.state_file = custody.STATE_FILE if scope is None else scope.STATE_FILE
+        self.branch = custody.BRANCH if scope is None else scope.BRANCH
         if authorized is not True:
             custody.stop("CustodyActivationBlocked")
         self.path, self.deadline = ROOT, deadline
@@ -160,8 +163,8 @@ class NativeGit(custody.OfflineGit):
         return result.stdout if check else result.returncode
 
     def refresh(self, *, fetch=False):
-        result = self._process(("ls-remote", "--symref", "--refs", "origin", custody.REF), limit=256, network="ls-remote")
-        match = re.fullmatch(rb"([0-9a-f]{40})\t" + custody.REF.encode() + rb"\n", result.stdout)
+        result = self._process(("ls-remote", "--symref", "--refs", "origin", self.ref), limit=256, network="ls-remote")
+        match = re.fullmatch(rb"([0-9a-f]{40})\t" + self.ref.encode() + rb"\n", result.stdout)
         if result.returncode or match is None or match[1] == b"0" * 40:
             custody.stop("RefRejected")  # A missing ref never grants creation authority.
         sha = match[1].decode()
@@ -215,13 +218,13 @@ class NativeGit(custody.OfflineGit):
                     + "allowed=len(raw)<=1024 and len(rows)==1 and sys.argv[1:]==" + repr(["origin", ORIGIN_URL]) + "\n"
                     + "fields=rows[0].split() if rows else []\n"
                     + "allowed=allowed and len(fields)==4 and fields[1:]=="
-                    + repr([sha, custody.REF, expected_sha]) + "\n"
+                    + repr([sha, self.ref, expected_sha]) + "\n"
                     + "if not allowed:\n Path(" + repr(str(denied)) + ").write_bytes(b'CASConflict')\n sys.exit(1)\n")
             hook.write_text(text)
             hook.chmod(0o700)  # Only this newly owned temporary transport hook.
             result = self._process(("-c", "core.hooksPath=" + str(directory), "push", "--porcelain",
                                     "--no-force", "--no-follow-tags", "--no-mirror", "--recurse-submodules=no",
-                                    "origin", sha + ":" + custody.REF), limit=4096, network="push")
+                                    "origin", sha + ":" + self.ref), limit=4096, network="push")
             if denied.exists():
                 custody.stop("CASConflict")
             if result.returncode:
@@ -321,7 +324,8 @@ def sdk_call(client, models, protocol, action, payload):
     return response
 
 
-def poll_known(owner, client, models, protocol, clock, *, query_only, secrets=(), sleep=time.sleep):
+def poll_known(owner, client, models, protocol, clock, *, query_only, secrets=(), sleep=time.sleep, package=None):
+    package = report if package is None else package
     state = owner.snapshot().record
     invocation_id = state["invocation_id"]
     if invocation_id is None:
@@ -329,14 +333,14 @@ def poll_known(owner, client, models, protocol, clock, *, query_only, secrets=()
     report.identifier(invocation_id, secrets)
     task_id = state["task_id"]
     for index in range(report.MAX_POLLS):
-        response = sdk_call(client, models, protocol, "DescribeInvocationTasks", report.task_payload(invocation_id))
+        response = sdk_call(client, models, protocol, "DescribeInvocationTasks", package.task_payload(invocation_id))
         rows = response.InvocationTaskSet
         if (type(response.TotalCount) is not int or type(rows) is not list
                 or response.TotalCount != len(rows) or len(rows) > 1):
             report.fail("TaskRejected")
         if rows:
             task = rows[0]
-            if (task.InvocationId != invocation_id or task.CommandId != report.COMMAND
+            if (task.InvocationId != invocation_id or task.CommandId != package.COMMAND
                     or task.InstanceId != report.INSTANCE):
                 report.fail("TaskRejected")
             observed_id = report.identifier(task.InvocationTaskId, secrets)
@@ -352,7 +356,7 @@ def poll_known(owner, client, models, protocol, clock, *, query_only, secrets=()
                               "task_id": task_id, "task_status": task.TaskStatus, "report_qualified": False,
                               "RequestId": request_id, "custody_written": False}
                     try:
-                        validated = custody.validate_terminal(task, state["submitted_at"], now.utc_seconds, secrets)
+                        validated = custody.validate_terminal(task, state["submitted_at"], now.utc_seconds, secrets, scope=owner.scope)
                         if state["report_sha256"] and hashlib.sha256(custody.canonical(validated)).hexdigest() != state["report_sha256"]:
                             custody.stop("TerminalRejected")
                     except custody.CustodyError as exc:
@@ -377,12 +381,17 @@ def poll_known(owner, client, models, protocol, clock, *, query_only, secrets=()
     report.fail("PollLimit")
 
 
-def run_fixed_report(owner, client, models, protocol, clock, *, query_only=False, secrets=(), sleep=time.sleep):
+def run_fixed_report(owner, client, models, protocol, clock, *, query_only=False, secrets=(), sleep=time.sleep, package=None):
+    selected = report if package is None else package
     invocation_id = None
     try:
-        if protocol.binding is not None or protocol.max_polls != report.MAX_POLLS:
+        if selected is not (report if owner.scope is None else owner.scope.REPORT):
             report.fail("ScopeRejected")
-        settings = report.reader.sanitize_response(sdk_call(client, models, protocol, "DescribeCommands", report.reader.payload_for()))
+        if ((package is None and protocol.binding is not None)
+                or (package is not None and protocol.binding is not package)
+                or protocol.max_polls != report.MAX_POLLS):
+            report.fail("ScopeRejected")
+        settings = selected.reader.sanitize_response(sdk_call(client, models, protocol, "DescribeCommands", selected.reader.payload_for()))
         if settings["settings_accepted"] is not True:
             report.fail("SettingsRejected")
         if not query_only:
@@ -395,7 +404,7 @@ def run_fixed_report(owner, client, models, protocol, clock, *, query_only=False
             owner.record_invocation(invocation_id, clock.sample())
         else:
             invocation_id = owner.snapshot().record["invocation_id"]
-        return poll_known(owner, client, models, protocol, clock, query_only=query_only, secrets=secrets, sleep=sleep)
+        return poll_known(owner, client, models, protocol, clock, query_only=query_only, secrets=secrets, sleep=sleep, package=selected)
     except BaseException as exc:
         return error_result(exc, owner=owner, protocol=protocol, invocation_id=invocation_id, secrets=secrets)
 
@@ -450,6 +459,7 @@ def doctor():
 def diagnostic_plan():
     """Offline scope review only; never activate or widen the retained v2 route."""
     inventory = load("costflow_prepared_tls_scope", "ops_host_inventory.py")
+    versioned = load("costflow_prepared_tls_v1_cli", "tls_diagnostic_cli_v1.py").plan()
     return {
         "mode": "diagnostic-plan", "live_authorized": False, "activation_ready": False,
         "runtime_initialized": False, "credentials_read": False, "network_calls": 0,
@@ -462,7 +472,12 @@ def diagnostic_plan():
         "monitor_binding_observed_at": inventory.TLS_MONITOR_BINDING_OBSERVED_AT,
         "monitor_expected_schedule": inventory.TLS_MONITOR_EXPECTED_SCHEDULE,
         "retained_command_id": report.COMMAND, "new_command_id": None,
-        "activation_gaps": ["versioned_helper_and_report_binding",
+        "versioned_cli": "scripts/tls_diagnostic_cli_v1.py",
+        "host_entry": "/usr/local/libexec/costflow/tls-diagnostic-v1.py",
+        "operation_sha256": versioned["operation_sha256"],
+        "helper_sha256": versioned["helper_sha256"],
+        "inventory_sha256": versioned["inventory_sha256"],
+        "activation_gaps": ["owner_installation_and_source_activation",
                             "new_fixed_command_id_and_owner_grant"],
     }
 

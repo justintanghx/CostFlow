@@ -1,0 +1,24 @@
+{
+  "mode": "tls-diagnostic-v1-plan",
+  "activation_ready": false,
+  "command_id": null,
+  "instance_id": "lhins-aj1j9uqu",
+  "state_ref": "refs/heads/ops/tls-diagnostic-custody-v1",
+  "state_file": "tls-diagnostic-state.json",
+  "operation_sha256": "e57140dd2dfaf20c185113c9541ed4ae47b4850466032821ad966adaa363976c",
+  "body_sha256": "2f7a2faddaa445748d6a110d865f53f687fa7c562cdc2d7ef31d8b8857cf89bb",
+  "helper_sha256": "3a10c0eaed946c08950bd2c67c3104e74b3d0d90d4f025900acaf2c778ada0e4",
+  "inventory_sha256": "768aff809a49947db291c378c28ae5df81f0f73604f490f5a77b4c2881668180",
+  "public_certificate_path": "/etc/nginx/ssl/api.costflowx.com/fullchain.pem",
+  "monitor_units": [
+    "costflow-tls-monitor.timer",
+    "costflow-tls-monitor.service"
+  ],
+  "monitor_script_path": "/usr/local/sbin/costflow-tls-monitor",
+  "monitor_expected_schedule": {
+    "OnBootSec": "2min",
+    "OnUnitActiveSec": "15min"
+  },
+  "credentials_read": false,
+  "network_calls": 0
+}
