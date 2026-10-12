@@ -6,6 +6,10 @@ not replace canonical Install/Start. Ordinary development startup is unchanged;
 default/no arguments and `--plan` do not prepare files, read credentials or use
 Git/Tencent. This candidate has only offline/mock qualification so far.
 
+This is a Linux cloud operations entry. Its Unix ownership/link/clock/deadline
+tests join `LINUX_OWNER_MODULES` before Windows imports, like the existing host
+custody/orchestration modules. Portable product tests retain their ownership.
+
 After the existing canonical bootstrap prepares Python3.13.7, use a clean,
 independently reviewed control checkout of this candidate. An explicit authorized
 diagnostic recovery request uses:

@@ -13,6 +13,32 @@ from scripts import ci_postgres_partition as partition
 from scripts.ci_postgres_partition import verify
 
 
+@pytest.mark.parametrize("lane", ["a", "b", "c"])
+def test_tls_query_only_recovery_has_exact_linux_module_ownership(lane):
+    import ast
+
+    root = Path(__file__).resolve().parents[1]
+    module = "tests/test_tls_query_only_recovery.py"
+    assert module in partition.LINUX_OWNER_MODULES
+    functions = [node.name for node in ast.parse((root / module).read_text()).body
+                 if isinstance(node, ast.FunctionDef) and node.name.startswith("test_")]
+    assert functions
+    for function in functions:
+        assert partition.node_platform(module + "::" + function + "[ownership]", lane) == "linux"
+        if lane != "c":
+            assert partition.node_platform("tests/test_other.py::" + function, lane) == "windows"
+    # Exercise the actual pre-import exclusion function without collecting the suite.
+    parsed = ast.parse((root / "tests/conftest.py").read_text())
+    function = next(node for node in parsed.body if isinstance(node, ast.FunctionDef)
+                    and node.name == "_non_linux_owner_collect_ignore")
+    namespace = {}
+    exec(compile(ast.Module(body=[function], type_ignores=[]), "tests/conftest.py", "exec"), namespace)
+    ignore = namespace["_non_linux_owner_collect_ignore"]
+    assert "test_tls_query_only_recovery.py" in ignore("win32")
+    assert "test_tls_query_only_recovery.py" in ignore("darwin")
+    assert ignore("linux") == []
+
+
 def _receipts(tmp_path):
     shared = {
         "source_commit": "a" * 40,

@@ -49,6 +49,8 @@ LINUX_OWNER_MODULES = frozenset({
     "tests/test_ops_host_inventory.py",
     "tests/test_host_report_git_custody.py",
     "tests/test_host_report_git_orchestration.py",
+    # Linux cloud query-only recovery: Unix ownership/links and real clock/deadline APIs.
+    "tests/test_tls_query_only_recovery.py",
     "tests/test_ops_host_inventory_install.py",
     "tests/test_phase9_synthetic_api_rehearsal.py",
     "tests/test_phase9_synthetic_migration_rehearsal.py",

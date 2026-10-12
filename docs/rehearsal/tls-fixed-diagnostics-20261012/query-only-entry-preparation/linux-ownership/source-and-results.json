@@ -1,0 +1,23 @@
+{
+  "Actions_started": 0,
+  "assertions": "all module test functions belong to Linux in A/B/C; actual exclusion function excludes it on win32/darwin and leaves Linux unignored; portable other-module ownership preserved",
+  "base_commit": "33ac5067000c3350f01a74d41f4d197bdcf98ef3",
+  "change": "register only tests/test_tls_query_only_recovery.py in existing LINUX_OWNER_MODULES; existing conftest pre-import exclusion unchanged",
+  "diff_check": "passed",
+  "junit_sha256": "4818d35a47f9719f96774d4585444db98a0c5ec4761f287039c1b17ef61585ce",
+  "production_API_or_Invoke": 0,
+  "python310_AST": "passed",
+  "recovery_implementation_changed": false,
+  "ruff": "passed",
+  "source_file_sha256": {
+    "scripts/ci_postgres_partition.py": "746445447b098f81ce47dd497fc372938000a38cecd7519ea6c85d505cc036a7",
+    "tests/test_ci_postgres_partition.py": "64e821e35dd95c8126f59d4ba3d58d3d8991a3b48e92a51eb7508bf2fe3deb08"
+  },
+  "tests": {
+    "failed": 0,
+    "original_recovery33_rerun": false,
+    "passed": 3,
+    "skipped": 0
+  },
+  "verified_utc": "2026-10-12T08:35:14.035409+00:00"
+}
