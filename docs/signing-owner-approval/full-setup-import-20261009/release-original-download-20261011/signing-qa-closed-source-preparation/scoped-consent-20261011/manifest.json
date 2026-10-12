@@ -1,5 +1,6 @@
 {
   "current_correction": "object-media-correction-20261012/directed-results.json; older suites/patches remain historical for their pinned original sources",
+  "existing_http_evidence_archive": "object-media-correction-20261012/live-http-20261012/manifest.json; archive only, no rerun or authority",
   "files": {
     "README.md": {
       "bytes": 18774,
@@ -125,6 +126,10 @@
       "bytes": 15586,
       "sha256": "98306ab7f5b698f4ef4947b1b2c1557d8cef0a9002617c063b27089ffc737430"
     },
+    "object-media-correction-20261012/README.md": {
+      "bytes": 1294,
+      "sha256": "81e2698b9c6becdd493e80c372e4cf988e146e109e864824296a2a2a3d523d84"
+    },
     "object-media-correction-20261012/directed-results.json": {
       "bytes": 5193,
       "sha256": "d366af09d566a07a6dc3e3a2a0566802b12fa2ee76481a1074e751047e3c2fe3"
@@ -136,6 +141,34 @@
     "object-media-correction-20261012/implementation.patch": {
       "bytes": 47934,
       "sha256": "b4125e4662993b3b39716bc4297ebd8339e1542ae8184e4d4c7dc8dd898f7acc"
+    },
+    "object-media-correction-20261012/live-http-20261012/attempt.started.json": {
+      "bytes": 1535,
+      "sha256": "e16b9966378a6eee4114449ec038f4a9fefa79027d44a89f2d66307a265b91cd"
+    },
+    "object-media-correction-20261012/live-http-20261012/candidate-receipt.original.json": {
+      "bytes": 547,
+      "sha256": "2328864117a9af238441c17f8ef3e3cf846f3e2ce3529c80c8071ec1bdcef118"
+    },
+    "object-media-correction-20261012/live-http-20261012/git-source-receipt.json": {
+      "bytes": 575,
+      "sha256": "cd0f1797c6d746ea8ec76a23f085483d5157bfaa1a2ac32bbb4a3135e95752fc"
+    },
+    "object-media-correction-20261012/live-http-20261012/manifest.json": {
+      "bytes": 3034,
+      "sha256": "dba7492a8480efd1b2395eb03264180e30dd23d0ed0b16823fee1516b8b9ba1c"
+    },
+    "object-media-correction-20261012/live-http-20261012/result.json": {
+      "bytes": 2678,
+      "sha256": "e2479e3c3d33ea767c48d6532e95902d03508156a8e0cfe153f27f20e6f4f4bc"
+    },
+    "object-media-correction-20261012/live-http-20261012/stderr.log.txt": {
+      "bytes": 577,
+      "sha256": "ddc367cad28fd60f8aa313efbbfb59ec280293330df3abc474bb19528327f935"
+    },
+    "object-media-correction-20261012/live-http-20261012/stdout.log.txt": {
+      "bytes": 89,
+      "sha256": "f19f673f6b7ea7e0aaceb63b893942269a4fe3c2df24354f4e1359b5f1f064b2"
     },
     "object-media-correction-20261012/tests.patch": {
       "bytes": 2497,

@@ -1,0 +1,74 @@
+{
+  "actions_artifact": false,
+  "approval": false,
+  "archive_only_no_rerun": true,
+  "elapsed_seconds": 16.50801273900106,
+  "execution_authorized": false,
+  "files": {
+    "attempt.started.json": {
+      "bytes": 1535,
+      "original_bytes_preserved": true,
+      "original_name": "attempt.started.json",
+      "sha256": "e16b9966378a6eee4114449ec038f4a9fefa79027d44a89f2d66307a265b91cd"
+    },
+    "candidate-receipt.original.json": {
+      "bytes": 547,
+      "normalized_view": "git-source-receipt.json",
+      "original_bytes_preserved": true,
+      "original_name": "costflow-public-tool-git-source.json",
+      "sha256": "2328864117a9af238441c17f8ef3e3cf846f3e2ce3529c80c8071ec1bdcef118"
+    },
+    "git-source-receipt.json": {
+      "bytes": 575,
+      "original_bytes_preserved": true,
+      "original_name": "git-source-receipt.json",
+      "sha256": "cd0f1797c6d746ea8ec76a23f085483d5157bfaa1a2ac32bbb4a3135e95752fc"
+    },
+    "result.json": {
+      "bytes": 2678,
+      "original_bytes_preserved": true,
+      "original_name": "result.json",
+      "sha256": "e2479e3c3d33ea767c48d6532e95902d03508156a8e0cfe153f27f20e6f4f4bc"
+    },
+    "stderr.log.txt": {
+      "bytes": 577,
+      "original_bytes_preserved": true,
+      "original_name": "stderr.log",
+      "sha256": "ddc367cad28fd60f8aa313efbbfb59ec280293330df3abc474bb19528327f935"
+    },
+    "stdout.log.txt": {
+      "bytes": 89,
+      "original_bytes_preserved": true,
+      "original_name": "stdout.log",
+      "sha256": "f19f673f6b7ea7e0aaceb63b893942269a4fe3c2df24354f4e1359b5f1f064b2"
+    }
+  },
+  "mode": "EVIDENCE_ONLY",
+  "native_qualified": false,
+  "redaction": "Prior fixed single-attempt records copied byte-for-byte after known-hash/secret-pattern checks. No credential values, signed download URLs, headers or ZIP bytes archived. Token channel names are descriptive only.",
+  "schema": "costflow.public_git_http_evidence_archive.v1",
+  "source_identity": {
+    "candidate_commit": "a61c612f0404740eb812205129b968ee23acf07c",
+    "candidate_tree": "02cbf69ba20197c1d3bafb05701f2914d43d335f",
+    "controller_commit": "b47a51d7d55ab2076c6fd3fd6ac43d36baf29c49",
+    "controller_tree": "0d0fe87f3578c994647279b5f5654d7b5395bdd7",
+    "entry_bytes": 31022,
+    "entry_sha256": "01f6533331ab89c6b8e64dc069cf0814678bae6c8fcbc12cba4e6514b9f311e0",
+    "public_zip_git": {
+      "actions_artifact": false,
+      "approval": false,
+      "blob": "e76e8391debbe2133e0b3c933e8bcffd43738854",
+      "bytes": 17983993,
+      "commit": "bbcbb30cf33f0b19efba64eb3623d8948dfb2273",
+      "execution_authorized": false,
+      "native_qualified": false,
+      "path": "tools/public-supply/inno-6.4.0-666bbba8/public-tools.zip",
+      "repository": "justintanghx/CostFlow",
+      "schema": "costflow.public_tool_git_source.v1",
+      "sha256": "5c8e195119d0a98004d392ecd2e88bce22a71528b057ea2fba1f4354c24ed662",
+      "transport": "github_git_blob",
+      "tree": "2f58307b3b0b05d12e3753eb86f630eca772de8a"
+    }
+  },
+  "started_utc": "2026-10-12T18:24:42.131498Z"
+}

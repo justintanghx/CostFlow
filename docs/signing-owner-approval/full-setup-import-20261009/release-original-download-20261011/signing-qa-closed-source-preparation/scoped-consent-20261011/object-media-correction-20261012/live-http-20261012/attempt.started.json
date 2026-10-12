@@ -1,0 +1,30 @@
+{
+  "candidate_commit": "a61c612f0404740eb812205129b968ee23acf07c",
+  "candidate_original_batch_seconds": 1170,
+  "candidate_original_transfer_deadline_seconds": 60,
+  "candidate_tree": "02cbf69ba20197c1d3bafb05701f2914d43d335f",
+  "command": [
+    "/workspace/CostFlow-Recovery-venv-95fda64d/bin/python",
+    "-I",
+    "-B",
+    "/workspace/CostFlow-cloud-correction/docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/signing-qa-closed-source-preparation/scoped-consent-20261011/candidate/scripts/stage_derived_owner_inputs.py",
+    "git-public-tools",
+    "--owner-root",
+    "/workspace/CostFlow-public-http-b47a51d7",
+    "--apply"
+  ],
+  "controller_commit": "b47a51d7d55ab2076c6fd3fd6ac43d36baf29c49",
+  "controller_tree": "0d0fe87f3578c994647279b5f5654d7b5395bdd7",
+  "credential_channel": "Existing environment GH_TOKEN; process-only COSTFLOW_SOURCE_READ_TOKEN alias; no new credentials or scopes",
+  "entry_bytes": 31022,
+  "entry_sha256": "01f6533331ab89c6b8e64dc069cf0814678bae6c8fcbc12cba4e6514b9f311e0",
+  "maximum_attempts": 1,
+  "native_or_zip_content_execution": false,
+  "outer_deadline_seconds": 60,
+  "runtime_directory": "/tmp/costflow-public-git-http-wqcd4nvo",
+  "schema": "costflow.public_git_http_single_attempt.v1",
+  "signing_authorization": false,
+  "started_utc": "2026-10-12T18:24:42.131498Z",
+  "transport": "Actual unmodified candidate CLI and frozen cloud_release_assets.HttpTransport; no mock/monkeypatch/connector substitution",
+  "workflow_activation": false
+}
