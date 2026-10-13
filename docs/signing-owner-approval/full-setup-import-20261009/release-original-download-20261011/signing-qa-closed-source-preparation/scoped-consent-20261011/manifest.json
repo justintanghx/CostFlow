@@ -3,8 +3,8 @@
   "existing_http_evidence_archive": "object-media-correction-20261012/live-http-20261012/manifest.json; archive only, no rerun or authority",
   "files": {
     "README.md": {
-      "bytes": 37405,
-      "sha256": "522fab0c6baf6f5720421cccc2ca3db959958e4ed6a67fe9baa6e8f6a26f67d8"
+      "bytes": 45145,
+      "sha256": "4c2987d6aff5e43fcbaed8d34d15371b9210f451d639fd76a89d5caa5f01c2d1"
     },
     "bridge-review.diff": {
       "bytes": 30310,

@@ -1,3 +1,56 @@
+## Dependency and waste check — local readback cutoff2026-10-13T02:18:34Z
+
+The following are the parent-reported completed local nonsecret readback, not
+this cloud task's new Signing/API observation. Fixed374600393 is windows-2025,
+timeout12min,max run_number6 (candidate next7); owner382682865 is22min,0→candidate1;
+QA373900761 is20min,11→candidate12; issuer382682866 is ubuntu,3min,0→candidate1.
+Signing history17,queue0,four jobs false. These next numbers are inferences, not
+reservations or permission; refresh before freezing and reject consumed slots.
+Under the existing Windows2/Linux1 convention, fixed24 + owner44 + QA40 + issuer3
+=111 units. Add exacte175 six-job timeout270 and known V7 producer80:461 known
+conditional timeout units, before any genuinely missing bounded qualification
+operation. No prediction/reservation/new spend; all other unread limits remain
+unknown. Old fixed60/combined497 and root-excluding437 are superseded.
+
+Official balance browser/kernel reset failed. The parent already made one request
+for current allowance/storage/Stop-Usage screenshots: wait for that response; do
+not retry the failed interface or duplicate the question. e175 still has no
+canonical CI. Latest six-job37775552862 is ee3a0be…:3 success,server failed,WindowsA
+cancelled,coverage skipped,artifacts empty. It proves neither success nor e175.
+Diagnostic release metadata1003B remains; original run38016567437/artifact
+11656937054/209733641B/SHAaec8ddf17335a4ac609a41e9708226b229c2e62fb283c6bf0bec8388facca77a
+retains three false qualification flags. Do not relabel it as canonical/signed
+input. Three secret names exist by local report; values were not read, and name
+presence does not prove matching custody/key availability or authority. Cleanup
+interfaces exist in source; fixed#5 succeeded historically but its originals are
+not retrievable. Current native-pending has no receipt; code/status are not that
+receipt. No credential/PFX, test, network execution entry, installer or DB ran here.
+
+### Static dependence findings and shortest legal order
+
+| Boundary | Actual code dependency / disposition |
+| --- | --- |
+| Non-signing evidence preparation | Public byte/path/hash/ordinary-file inventory, existing runtime3.13.7/pwsh/signtool/.NET metadata, source/tag/counter and original-receipt availability can be read without signing/custody/Root/installer/DB access on an existing permitted host. No new hosted job is cost-free by definition. Do only ordinary already-authorized reads; do not run a new probe/test or promote qualification flags. A local3.14 inventory is not the target host. |
+| Full preflight qualification gate | `stage_derived_owner_inputs.validate_inputs` requires all authority flags/pending[] and operational locks before runtime verification. Frozen b47 `cloud_derived_package_owner.check_policy` requires windows_rehearsal_qualified and approvals; `controller_preflight` then calls `cloud_full_setup.tools`, which requires enabled/ready/windows_qualified locks. The name preflight does not make this an unprivileged bootstrap entry. If matching prior native receipts are absent and no separately authorized permitted qualification path exists, this gate cannot be reached; do not invoke final signing to create the receipt used to authorize itself. Source cleanup functions or #5 success do not satisfy it. No gate changed. |
+| CI / unsigned producer / fixed root | CI success is a prior product requirement, not a result of fixed/owner/QA. Genuine canonical unsigned producer output precedes fixed signing; signed fixed-root receipt follows fixed and precedes owner. With no same-e175 canonical CI and no permitted complete evidence path, stop; do not replay the platform-blocked database, mark skipped lanes successful, borrow ee3a, change product/coverage, or repeat retained diagnostic runs. |
+| Owner → QA outputs | `owner.authenticate_root` consumes completed fixed output. `input_delivery.prepare/bindings` requires current input, profile and DERIVED_OWNER_RUN_ID/DERIVED_ARTIFACT_ID/digest before QA challenge, and owner ID differs from QA ID. These are correct predecessor dependencies, not self-cycles. Owner has no admission field for its own future completed-package/QA success; its signing/pack/cleanup receipts are verified during/after owner, then used by QA. Do not require QA's future result to launch fixed or owner. A historical disabled pending-list item about final completed-package review is a terminal acceptance condition, not proof needed before its producing stage; this interpretation does not authorize clearing the protected pending list or other gates. |
+| Final QA literals / grant freeze | Owner output IDs and predecessor current-input receipt hashes are needed to fill existing QA literals; do not invent outputs. The owner profile must be frozen before owner admission and reused byte-for-byte by QA; its hash may not be changed after producing the owner artifact. Complete owner first, then finish closed QA source/config and genuine final ref/hash, then select/freeze the QA/current/outer/grant/pin originals while retaining that same owner profile. Do not freeze QA grants against065/3b5d and later change literals while pretending the same source; any final literal change creates a real new identity. Ordinary derivation is not another user approval, but actual source/scope binding must remain true. |
+| QA ↔ issuer readiness | `materialize` for issuer and `issuer_ready` authenticate a real QA_RUN_ID. Thus “issuer before QA exists” is invalid. QA can start its permitted prepared stage, `intent` emits readiness request from actual QA job/SID within original batch, then the existing cloud controller can dispatch the pinned issuer using actual QA_RUN_ID. `intent` does not require issuer approval output; `issuer_ready` reads its already-frozen original approval bodies and then handles request. QA waits at ready_barrier before challenge-clock. No dependency cycle or post-challenge human consent is needed. Issuer must be ready before challenge, not before QA allocation. Its3min job limit remains; do not start it unnecessarily early or give it a new1170/60 window. |
+| Runtime / final results | Actual challenge/run/SID/bound_utc/artifact observations are mechanical evidence after their producing phase; they never authorize permissions. Original challenge60,QA work1170 and cleanup/job bounds remain. Signature/TSA/key/Root baseline-restoration and final installer/UI/cleanup outcomes are in-run/post-run acceptance evidence; prior operational/custody qualification and real authority remain mandatory. Do not manufacture prospective success receipts or use readiness as qualification. |
+
+The shortest order is: (1) wait for the single already-requested official resource
+response while doing only existing nonsecret inventory/evidence reads; (2) resolve
+true prior qualification and exacte175 complete CI/canonical intake under an
+actually permitted, funded path; (3) freeze independently approved root/owner
+source and inputs, then fixed→owner; (4) bind real predecessor outputs into the
+final QA closed source/ref and freeze independently selected QA/current/outer/
+grant/pin originals/one-use slots, retaining the exact pre-owner profile; (5) actual QA allocation→intent→issuer readiness→original challenge→packet
+binding→QA intake/continuation→final cleanup/readback. Execute none of these stages
+in this task. If step2 lacks a permitted database/evidence path or native receipt,
+there is no legal complete-chain continuation inside current constraints. This
+is a concrete stop condition, not an invitation to rerun a blocked platform or
+weaken gates. Public metadata work can proceed but cannot remove that stop.
+
 ## Concentrated pre-execution input check — 2026-10-13 01:59 UTC
 
 This read-only/nonsecret inspection supersedes the old installation and input
