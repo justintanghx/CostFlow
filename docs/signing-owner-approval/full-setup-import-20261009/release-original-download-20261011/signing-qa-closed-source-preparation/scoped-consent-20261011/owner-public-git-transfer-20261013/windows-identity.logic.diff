@@ -1,0 +1,77 @@
+--- a/candidate/owner-public-git-delivery.py
++++ b/candidate/owner-public-git-delivery.py
+@@ -466,7 +466,11 @@
+     # Existing consumer requires this directory to contain exactly one ordinary public-tools.zip.
+     # No Git receipt is placed inside it, and no artifact/run/id is invented.
+     def identity(value):
+-        return (value.st_dev, value.st_ino, value.st_size, value.st_mtime_ns, value.st_ctime_ns)
++        # Windows path ctime is creation time; handle ctime is metadata change time.
++        stamp = value.st_birthtime_ns if os.name == 'nt' else value.st_ctime_ns
++        return (value.st_dev, value.st_ino, value.st_size, value.st_mtime_ns, stamp)
++    def snapshot(value):
++        return identity(value) + (value.st_ctime_ns,)
+     destination.mkdir()
+     directory_identity = destination.stat().st_dev, destination.stat().st_ino
+     target = destination / 'public-tools.zip'
+@@ -479,14 +483,19 @@
+             owned_identity = owned.st_dev, owned.st_ino
+             require(stream.write(raw) == len(raw), 'GIT_WRITE')
+         ordinary(target)
+-        require(target.stat().st_size == GIT_PUBLIC_BYTES, 'GIT_WRITE')
++        before = target.stat()
++        require(before.st_size == GIT_PUBLIC_BYTES, 'GIT_WRITE')
+         with target.open('rb') as stream:
+             opened = os.fstat(stream.fileno())
+-            require((opened.st_dev, opened.st_ino) == owned_identity, 'GIT_WRITE')
++            require((opened.st_dev, opened.st_ino) == owned_identity
++                    and identity(opened) == identity(before), 'GIT_WRITE')
+             reread = stream.read(GIT_PUBLIC_BYTES + 1)
+-            require(identity(os.fstat(stream.fileno())) == identity(opened), 'GIT_WRITE')
++            require(snapshot(os.fstat(stream.fileno())) == snapshot(opened), 'GIT_WRITE')
++        ordinary(target)
++        after = target.stat()
+         require(len(reread) == GIT_PUBLIC_BYTES and sha(reread) == GIT_PUBLIC_SHA256
+-                and identity(target.stat()) == identity(opened) and clock() < deadline, 'GIT_WRITE')
++                and snapshot(after) == snapshot(before)
++                and identity(after) == identity(opened) and clock() < deadline, 'GIT_WRITE')
+         with receipt_path.open('xb') as stream:
+             stream.write((json.dumps(proof, sort_keys=True) + '\n').encode())
+     except Exception:
+--- a/decoded-step5-reconstruction.py
++++ b/decoded-step5-reconstruction.py
+@@ -14,7 +14,11 @@
+         assert stat.S_ISREG(value.st_mode)
+         return value
+     def identity(value):
+-        return (value.st_dev, value.st_ino, value.st_size, value.st_mtime_ns, value.st_ctime_ns)
++        # Windows path ctime is creation time; handle ctime is metadata change time.
++        stamp = value.st_birthtime_ns if os.name == 'nt' else value.st_ctime_ns
++        return (value.st_dev, value.st_ino, value.st_size, value.st_mtime_ns, stamp)
++    def snapshot(value):
++        return identity(value) + (value.st_ctime_ns,)
+     bodies = []
+     for filename, size, expected_hash in parts:
+         path = root / filename
+@@ -24,16 +28,18 @@
+             opened = os.fstat(stream.fileno())
+             assert identity(opened) == identity(before)
+             body = stream.read(size + 1)
+-            assert identity(os.fstat(stream.fileno())) == identity(opened)
+-        assert identity(ordinary(path)) == identity(opened)
++            assert snapshot(os.fstat(stream.fileno())) == snapshot(opened)
++        after = ordinary(path)
++        assert snapshot(after) == snapshot(before)
++        assert identity(after) == identity(opened)
+         assert len(body) == size and hashlib.sha256(body).hexdigest() == expected_hash
+         bodies.append(body)
+     raw = b"".join(bodies)
+     assert len(raw) == expected_bytes and hashlib.sha256(raw).hexdigest() == expected_sha256
+     return raw
+ 
+-raw = reconstruct([('costflow-owner-public-git-delivery.py.part-01', 9000, '3984e5c34cd273acb60fbaddbf079a7a4e888531b4b96ba5b44ce685f572879d'), ('costflow-owner-public-git-delivery.py.part-02', 9000, 'ebda3d03ebe4eae7d54146f234aade2e09896c3b48e208172faec50ac0aaad56'), ('costflow-owner-public-git-delivery.py.part-03', 9000, 'ca8995631a89776656a3b8abdd105a08ce07b80a13576f2fff4f930d13b14b13'), ('costflow-owner-public-git-delivery.py.part-04', 4329, 'e2db33d3f3936a9157d46522afba37bd169daddc8c101e8fc4ebec52ab945eac')], 31329, '83733f69b2cdac427c4eca80ac1c23c9b2e9f44eb7ac4a2d721c4d6940634069')
+-assert len(raw) == 31329 and hashlib.sha256(raw).hexdigest() == "83733f69b2cdac427c4eca80ac1c23c9b2e9f44eb7ac4a2d721c4d6940634069", "PUBLIC_DELIVERY_CODE_HASH"
++raw = reconstruct([('costflow-owner-public-git-delivery.py.part-01', 9000, '3984e5c34cd273acb60fbaddbf079a7a4e888531b4b96ba5b44ce685f572879d'), ('costflow-owner-public-git-delivery.py.part-02', 9000, 'ebda3d03ebe4eae7d54146f234aade2e09896c3b48e208172faec50ac0aaad56'), ('costflow-owner-public-git-delivery.py.part-03', 9000, '6c7dbde24a77506267baa419df2f1ca9424833c8fae77d67d615babd454f5b04'), ('costflow-owner-public-git-delivery.py.part-04', 4749, 'ac10823acdafe3166b5ce822e0bf73abea1c60a78e8e6ba58894f6521e83536a')], 31749, 'dd1ff595abea7615f2068053cc1384de261c70215b3f0e73e8c8e866219798b4')
++assert len(raw) == 31749 and hashlib.sha256(raw).hexdigest() == "dd1ff595abea7615f2068053cc1384de261c70215b3f0e73e8c8e866219798b4", "PUBLIC_DELIVERY_CODE_HASH"
+ root = Path(os.environ.get("RUNNER_TEMP", ""))
+ source = Path(os.environ["GITHUB_WORKSPACE"]) / "owner-code"
+ signing_source = Path(os.environ["GITHUB_WORKSPACE"]) / "signing-entry"

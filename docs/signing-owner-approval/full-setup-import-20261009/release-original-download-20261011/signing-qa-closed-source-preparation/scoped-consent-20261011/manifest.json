@@ -3,8 +3,8 @@
   "existing_http_evidence_archive": "object-media-correction-20261012/live-http-20261012/manifest.json; archive only, no rerun or authority",
   "files": {
     "README.md": {
-      "bytes": 18774,
-      "sha256": "6850554ba9db04eb7123672479b03eb43931e847236f87e5d6638ab8cc3c83b8"
+      "bytes": 24726,
+      "sha256": "a355834d2a4682919928c5002d7f2b3757c1a7338c3fd9dc756858537978c907"
     },
     "bridge-review.diff": {
       "bytes": 30310,
@@ -15,8 +15,8 @@
       "sha256": "de8bf6fb65130cff3377ddb11a7b9ef46af6765a296b095ea0befdeb06d6c3ff"
     },
     "candidate/.github/workflows/cloud-signing-prepared.yml": {
-      "bytes": 196964,
-      "sha256": "88efb47aaf14e0170104cfe260bdc88b64963527814cbe0e894c4e2262f020c0"
+      "bytes": 198594,
+      "sha256": "3b5d784a1171ea9fbd7f86825747e4f8176ece08740e6444ddf8913a346ba9e1"
     },
     "candidate/docs/derived-package-owner/profile.disabled.json": {
       "bytes": 6821,
@@ -27,8 +27,8 @@
       "sha256": "455ee0f25d9989d9e9d7f975b7056fd801c6e6ac46f5607ef31eb62ce2988f63"
     },
     "candidate/scripts/qa/exact-run/input_delivery.py": {
-      "bytes": 10530,
-      "sha256": "92d17e83ccb39f4d0b57f5ecfabdc89bb1cab81b26b658ad8cbf40fb5583cbae"
+      "bytes": 10819,
+      "sha256": "7d9e82f9e26d358c3e58bad36c92d3beff876bb7b15893cf59089615b630366d"
     },
     "candidate/scripts/qa/exact-run/issuer-pin.disabled.json": {
       "bytes": 1083,
@@ -39,8 +39,8 @@
       "sha256": "2d22010f882cb040ed5163adcedbd350a7002f137e1c4347b7dcc24c54bb788e"
     },
     "candidate/scripts/stage_derived_owner_inputs.py": {
-      "bytes": 31022,
-      "sha256": "01f6533331ab89c6b8e64dc069cf0814678bae6c8fcbc12cba4e6514b9f311e0"
+      "bytes": 31442,
+      "sha256": "d0ffa4200147d6a14fc18fc2b539975a027f41f5bcfc8a1741aef6fac2cbbcb3"
     },
     "changed-controller-pins.json": {
       "bytes": 883,
@@ -191,8 +191,8 @@
       "sha256": "e8d21b808789778a8c3ad4ed4568f3d2491412a0216d0684fe5ba597f7c457e5"
     },
     "source-binding.json": {
-      "bytes": 13369,
-      "sha256": "416b453376737dfce8ee7bc15975a22e5ceadbf2b30bce95c5c12111f2c43698"
+      "bytes": 15083,
+      "sha256": "e117cd2b1c7ed3f05bbe5fd1a563f3f9936ae6e88b9e046f57e1b537d50af3bb"
     },
     "static-validation.json": {
       "bytes": 7581,

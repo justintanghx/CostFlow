@@ -1,0 +1,83 @@
+{
+  "allocation": {
+    "issuer": {
+      "run_number": 0,
+      "workflow_id": 0
+    },
+    "qa": {
+      "run_number": 0,
+      "workflow_id": 0
+    }
+  },
+  "approval_hashes": {
+    "outer": "",
+    "qa": ""
+  },
+  "approved_utc": "2026-10-11T23:53:54Z",
+  "controller_source": {
+    "commit": "b47a51d7d55ab2076c6fd3fd6ac43d36baf29c49",
+    "tree": "0d0fe87f3578c994647279b5f5654d7b5395bdd7"
+  },
+  "delivery_approved": false,
+  "delivery_code_sha256": "455ee0f25d9989d9e9d7f975b7056fd801c6e6ac46f5607ef31eb62ce2988f63",
+  "expires_utc": "",
+  "input_hashes": {
+    "current": "",
+    "profile": ""
+  },
+  "issuer_pin": {
+    "commit": "",
+    "job_name": "exact_run_approvals",
+    "ref": "",
+    "repository": "justintanghx/CostFlow-Signing",
+    "run_number": 0,
+    "workflow_id": 0,
+    "workflow_path": ".github/workflows/cloud-qa-exact-run-approval-owner.disabled.yml",
+    "workflow_sha256": "de8bf6fb65130cff3377ddb11a7b9ef46af6765a296b095ea0befdeb06d6c3ff"
+  },
+  "limits": {
+    "challenge_seconds": 60,
+    "cleanup_until_seconds": 1195,
+    "job_seconds": 1200,
+    "max_attempts": 1,
+    "max_issuer_runs": 1,
+    "max_qa_runs": 1,
+    "process_cleanup_until_seconds": 1190,
+    "work_seconds": 1170
+  },
+  "mechanical_binding_allowed": false,
+  "owner_batch_sha256": "",
+  "product_source": {
+    "commit": "e1753a97b95ced195fe2ccb958d3cdc44ae0fe9d",
+    "lock_manifest_sha256": "0cdf6ccf7022ca3345ab4d28c58c3aac7596ae4ec41f69bfc7c65c3523475f01",
+    "python": "3.13.7",
+    "release_version": "2.4.7-rc.1",
+    "tree": "8ecb5d37db7643e8ae795536a4a84cde1944d805"
+  },
+  "production_allowed": false,
+  "qa_pin": {
+    "commit": "",
+    "job_name": "completed_package_qa",
+    "ref": "",
+    "repository": "justintanghx/CostFlow-Signing",
+    "run_number": 0,
+    "workflow_id": 0,
+    "workflow_path": ".github/workflows/cloud-signing-prepared.yml",
+    "workflow_sha256": "88efb47aaf14e0170104cfe260bdc88b64963527814cbe0e894c4e2262f020c0"
+  },
+  "qa_scope": {
+    "account_policy": "actual-account-of-pinned-hosted-job",
+    "actor": "justintanghx",
+    "attempt": 1,
+    "event": "workflow_dispatch",
+    "ref": "",
+    "repository": "justintanghx/CostFlow-Signing",
+    "triggering_actor": "justintanghx",
+    "workflow_sha": ""
+  },
+  "qualification_bridge_only": true,
+  "schema": "costflow.qa_exact_run_delivery_authorization.v3",
+  "scope_id": "",
+  "signing_allowed": false,
+  "unattended_allowed": false
+}

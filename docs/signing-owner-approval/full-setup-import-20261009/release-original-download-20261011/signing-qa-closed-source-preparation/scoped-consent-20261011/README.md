@@ -1,3 +1,82 @@
+## Current handoff — reviewed owner v2 and QA identity correction, 2026-10-13
+
+This section supersedes historical pending/acquisition/registration statements
+below. Owner Library version2 and the separate QA review packet are independently
+reviewed closed candidates by parent report. Their exact implementation bytes are
+unchanged. Current source/hash evidence is in the existing owner and QA review
+folders. No tests are rerun for this archival metadata update; retained owner13+16
+and QA18 inert results are not Windows execution qualification.
+
+Actual local evidence is reported by task01a12e1e-9995-768f-863f-57f4645020ac:
+owner turn01a132d6-9b47-7195-9018-1155aaf3d6ca passed all five original Windows
+staging/reconstruction steps with Python3.14 and space-bearing paths; helper31749B
+SHA dd1ff595 matched exactly. Helper/download was not executed. QA turn
+01a132e5-ddc8-76e7-98a0-0f6451f7f191 passed14 pieces and two selected reconstruction
+portions, producing exact supplier31442B/d0ffa420, input10819B/7d9e82f9 and
+bridge69445B/455ee0f2, plus two isolated read/verification gates. Original QA steps
+use shell:python; the local task wrapped their original Python source in pwsh.
+Step9 used its complete reconstruction body; step22 only its reconstruction
+portion. Pin binding, bridge materialize --apply and module loading were not
+executed. Both local checks used3.14, not target3.13.7; no network entry,
+credentials, Actions, installation or signing ran, and temporary data was cleaned.
+These reports establish that subset only, not the complete cloud chain or runtime
+qualification. All activation/approval/qualification gates remain false.
+
+### Minimal future closed installation update — proposal only, not performed
+
+1. Read the actual Signing head/commit/tree/ref and exact originals first. The
+   parent-reported baseline is1241e3a0d85fd937d9dcf4255c3b6ffed3810b41, not a new
+   readback here. If any installed bytes differ from the stated originals, stop
+   and reconcile; never blind-replace or claim a fabricated installed identity.
+2. Replace only these three verified installed paths in one closed candidate:
+
+   | Signing path | Expected prior SHA256 | New bytes / SHA256 |
+   | --- | --- | --- |
+   | `.github/workflows/cloud-derived-package-owner.disabled.yml` | `7161254f7b39177f9d2c3763edf1368247ccc6b753e19701f1f72948642a1e5e` | 72838 / `a11991135ee153eca169b6052038195accf24c10fee4863cbc0e2b3bd14eae92` |
+   | `.github/workflows/cloud-signing-prepared.yml` | `88efb47aaf14e0170104cfe260bdc88b64963527814cbe0e894c4e2262f020c0` | 198594 / `3b5d784a1171ea9fbd7f86825747e4f8176ece08740e6444ddf8913a346ba9e1` |
+   | `scripts/qa/exact-run/input_delivery.py` | `92d17e83ccb39f4d0b57f5ecfabdc89bb1cab81b26b658ad8cbf40fb5583cbae` | 10819 / `7d9e82f9e26d358c3e58bad36c92d3beff876bb7b15893cf59089615b630366d` |
+
+   Verify the third installed path against its original before including it;
+   this cloud task has not directly read back that Signing path. Owner helper
+   31749B/dd1ff595 and QA supplier31442B/d0ffa420 are already embedded in their
+   workflows and materialize outside frozen source at RUNNER_TEMP. The latter's
+   `candidate/scripts/stage_derived_owner_inputs.py` is the auditable embedded
+   supplier source, not a command to overwrite Signing's original20257B supplier
+   `2585e23eea3b5564f1761ae293afe162f2977640bebb4790b0497994556133c8`.
+   Keep that original supplier, issuer workflow, bridge69445B/455ee0f2, controller
+   b47, producte175, original ROOT inputs/permissions, variable configuration and
+   every false/unconfigured gate unchanged. No tag retarget or registration change.
+3. Only after separately authorized closed installation, obtain its genuine new
+   Signing commit/tree/ref and all file-byte/mode readbacks. Do not substitute
+   this CostFlow archive commit for Signing identity. A closed installation is
+   not runnable approval, activation or a successful source/CI/native execution.
+4. Handle bindings with the existing pre-run independent selection/materializer.
+   Ordinary derived metadata comprises byte counts, SHA256s, chunk manifests,
+   embedded code check literals, review manifests and readback reports. Updating
+   those does not authorize changing JSON bodies. The existing issuer-pin and
+   grant originals still pin old QA hash88efb47a. Preserve their bytes, hashes and
+   original approved_utc; their current mismatch must reject the new QA source.
+   Issuer bytes may stay unchanged while its genuine installation commit changes;
+   exact issuer/QA commit/ref/IDs/counters must still match the actual selected
+   installation, not guesses. New owner stage commit/ref and approval identities
+   must likewise match real installed source. Changes to these frozen scope pins,
+   body hashes, decision/scope/expiry/allocation, permissions, unattended/signing
+   flags or profile qualification are authorization-scope changes, not ordinary
+   checksum maintenance. Parent must match them to actual prior scoped approval
+   or obtain the genuinely missing authority/input; do not generate, rewrite,
+   auto-upgrade or falsely approve bodies in code. Authentic challenge/run/attempt/
+   SID/artifact/hash observations can only be mechanically bound within that scope.
+
+Still required: actual installed originals and the eventual closed-installation
+commit/tree/ref; independently selected real grant/pin/QA/outer/current/profile
+original bodies and hashes covering that identity; actual workflow IDs and genuine
+one-use run-number slots/expiry; matching target3.13.7 Windows/controller/original
+input and full preparation-time qualification; authentic source/producer evidence
+and fresh zero-new-budget resource admission. Parent matches custody/signing,
+public-tool root/temporaryRoot, installation/elevation and account permissions
+against prior decisions rather than inferring them from these checks. This task
+asks no new permission, installs nothing and activates nothing.
+
 # Versioned prior consent and one-run mechanical binding — closed implementation
 
 The owner approved the consolidated proposal at **2026-10-11T23:53:54Z**:

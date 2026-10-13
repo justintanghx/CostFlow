@@ -1,0 +1,143 @@
+--- a/candidate/scripts/stage_derived_owner_inputs.py
++++ b/candidate/scripts/stage_derived_owner_inputs.py
+@@ -464,7 +464,11 @@
+     # Existing consumer requires this directory to contain exactly one ordinary public-tools.zip.
+     # No Git receipt is placed inside it, and no artifact/run/id is invented.
+     def identity(value):
+-        return (value.st_dev, value.st_ino, value.st_size, value.st_mtime_ns, value.st_ctime_ns)
++        # Windows path ctime is creation time; handle ctime is metadata change time.
++        stamp = value.st_birthtime_ns if os.name == 'nt' else value.st_ctime_ns
++        return (value.st_dev, value.st_ino, value.st_size, value.st_mtime_ns, stamp)
++    def snapshot(value):
++        return identity(value) + (value.st_ctime_ns,)
+     destination.mkdir()
+     directory_identity = destination.stat().st_dev, destination.stat().st_ino
+     target = destination / 'public-tools.zip'
+@@ -477,14 +481,19 @@
+             owned_identity = owned.st_dev, owned.st_ino
+             require(stream.write(raw) == len(raw), 'GIT_WRITE')
+         ordinary(target)
+-        require(target.stat().st_size == GIT_PUBLIC_BYTES, 'GIT_WRITE')
++        before = target.stat()
++        require(before.st_size == GIT_PUBLIC_BYTES, 'GIT_WRITE')
+         with target.open('rb') as stream:
+             opened = os.fstat(stream.fileno())
+-            require((opened.st_dev, opened.st_ino) == owned_identity, 'GIT_WRITE')
++            require((opened.st_dev, opened.st_ino) == owned_identity
++                    and identity(opened) == identity(before), 'GIT_WRITE')
+             reread = stream.read(GIT_PUBLIC_BYTES + 1)
+-            require(identity(os.fstat(stream.fileno())) == identity(opened), 'GIT_WRITE')
++            require(snapshot(os.fstat(stream.fileno())) == snapshot(opened), 'GIT_WRITE')
++        ordinary(target)
++        after = target.stat()
+         require(len(reread) == GIT_PUBLIC_BYTES and sha(reread) == GIT_PUBLIC_SHA256
+-                and identity(target.stat()) == identity(opened) and clock() < deadline, 'GIT_WRITE')
++                and snapshot(after) == snapshot(before)
++                and identity(after) == identity(opened) and clock() < deadline, 'GIT_WRITE')
+         with receipt_path.open('xb') as stream:
+             stream.write((json.dumps(proof, sort_keys=True) + '\n').encode())
+     except Exception:
+--- a/candidate/scripts/qa/exact-run/input_delivery.py
++++ b/candidate/scripts/qa/exact-run/input_delivery.py
+@@ -166,7 +166,11 @@
+             or any(p.is_symlink() or p.is_junction() for p in (path, *path.parents))):
+         raise ValueError
+     def identity(value):
+-        return (value.st_dev, value.st_ino, value.st_size, value.st_mtime_ns, value.st_ctime_ns)
++        # Windows path ctime is creation time; handle ctime is metadata change time.
++        stamp = value.st_birthtime_ns if os.name == 'nt' else value.st_ctime_ns
++        return (value.st_dev, value.st_ino, value.st_size, value.st_mtime_ns, stamp)
++    def snapshot(value):
++        return identity(value) + (value.st_ctime_ns,)
+     before = path.stat(follow_symlinks=False)
+     if not stat.S_ISREG(before.st_mode) or before.st_size != BRIDGE_BYTES:
+         raise ValueError
+@@ -175,10 +179,11 @@
+         if not stat.S_ISREG(opened.st_mode) or identity(opened) != identity(before):
+             raise ValueError
+         raw = stream.read(BRIDGE_BYTES + 1)
+-        if identity(os.fstat(stream.fileno())) != identity(opened):
++        if snapshot(os.fstat(stream.fileno())) != snapshot(opened):
+             raise ValueError
++    after = path.stat(follow_symlinks=False)
+     if (any(p.is_symlink() or p.is_junction() for p in (path, *path.parents))
+-            or identity(path.stat(follow_symlinks=False)) != identity(opened)
++            or snapshot(after) != snapshot(before) or identity(after) != identity(opened)
+             or len(raw) != BRIDGE_BYTES or hashlib.sha256(raw).hexdigest() != BRIDGE_SHA256):
+         raise ValueError
+     spec = importlib.util.spec_from_file_location("accepted_qa_bridge", path)
+--- a/decoded-QA-reconstruction-9.py
++++ b/decoded-QA-reconstruction-9.py
+@@ -12,7 +12,11 @@
+         assert stat.S_ISREG(value.st_mode)
+         return value
+     def identity(value):
+-        return (value.st_dev, value.st_ino, value.st_size, value.st_mtime_ns, value.st_ctime_ns)
++        # Windows path ctime is creation time; handle ctime is metadata change time.
++        stamp = value.st_birthtime_ns if os.name == 'nt' else value.st_ctime_ns
++        return (value.st_dev, value.st_ino, value.st_size, value.st_mtime_ns, stamp)
++    def snapshot(value):
++        return identity(value) + (value.st_ctime_ns,)
+     bodies = []
+     for filename, size, expected_hash in parts:
+         path = root / filename
+@@ -22,16 +26,18 @@
+             opened = os.fstat(stream.fileno())
+             assert identity(opened) == identity(before)
+             body = stream.read(size + 1)
+-            assert identity(os.fstat(stream.fileno())) == identity(opened)
+-        assert identity(ordinary(path)) == identity(opened)
++            assert snapshot(os.fstat(stream.fileno())) == snapshot(opened)
++        after = ordinary(path)
++        assert snapshot(after) == snapshot(before)
++        assert identity(after) == identity(opened)
+         assert len(body) == size and hashlib.sha256(body).hexdigest() == expected_hash
+         bodies.append(body)
+     raw = b"".join(bodies)
+     assert len(raw) == expected_bytes and hashlib.sha256(raw).hexdigest() == expected_sha256
+     return raw
+ 
+-raw = reconstruct([('costflow-public-tool-delivery.py.part-01', 9000, '3984e5c34cd273acb60fbaddbf079a7a4e888531b4b96ba5b44ce685f572879d'), ('costflow-public-tool-delivery.py.part-02', 9000, 'ebda3d03ebe4eae7d54146f234aade2e09896c3b48e208172faec50ac0aaad56'), ('costflow-public-tool-delivery.py.part-03', 9000, 'e2806a7d26bffae5bc51af53c77e017c58dc12525afa7ef814ef502c8ef8aae2'), ('costflow-public-tool-delivery.py.part-04', 4022, 'd9f483f65fe0462307a31433403fe60f8716b5fe9562328b69dcf59d7b85d042')], 31022, '01f6533331ab89c6b8e64dc069cf0814678bae6c8fcbc12cba4e6514b9f311e0')
+-assert len(raw) == 31022 and hashlib.sha256(raw).hexdigest() == "01f6533331ab89c6b8e64dc069cf0814678bae6c8fcbc12cba4e6514b9f311e0", "PUBLIC_DELIVERY_CODE_HASH"
++raw = reconstruct([('costflow-public-tool-delivery.py.part-01', 9000, '3984e5c34cd273acb60fbaddbf079a7a4e888531b4b96ba5b44ce685f572879d'), ('costflow-public-tool-delivery.py.part-02', 9000, 'ebda3d03ebe4eae7d54146f234aade2e09896c3b48e208172faec50ac0aaad56'), ('costflow-public-tool-delivery.py.part-03', 9000, '83e6f21c638d1b2c3f1e2c378eb6454cc4fc9a529685e0dcbbdacae93d16ef20'), ('costflow-public-tool-delivery.py.part-04', 4442, '45e79dd4dae25b82f42cd247bdc79738f0b27d02ecb5e9c36457376688978f8b')], 31442, 'd0ffa4200147d6a14fc18fc2b539975a027f41f5bcfc8a1741aef6fac2cbbcb3')
++assert len(raw) == 31442 and hashlib.sha256(raw).hexdigest() == "d0ffa4200147d6a14fc18fc2b539975a027f41f5bcfc8a1741aef6fac2cbbcb3", "PUBLIC_DELIVERY_CODE_HASH"
+ root = Path(os.environ.get("RUNNER_TEMP", ""))
+ source = Path(os.environ["GITHUB_WORKSPACE"]) / "source"
+ if (not root.is_absolute() or not root.is_dir() or ".." in root.parts
+--- a/decoded-QA-reconstruction-22.py
++++ b/decoded-QA-reconstruction-22.py
+@@ -12,7 +12,11 @@
+         assert stat.S_ISREG(value.st_mode)
+         return value
+     def identity(value):
+-        return (value.st_dev, value.st_ino, value.st_size, value.st_mtime_ns, value.st_ctime_ns)
++        # Windows path ctime is creation time; handle ctime is metadata change time.
++        stamp = value.st_birthtime_ns if os.name == 'nt' else value.st_ctime_ns
++        return (value.st_dev, value.st_ino, value.st_size, value.st_mtime_ns, stamp)
++    def snapshot(value):
++        return identity(value) + (value.st_ctime_ns,)
+     bodies = []
+     for filename, size, expected_hash in parts:
+         path = root / filename
+@@ -22,8 +26,10 @@
+             opened = os.fstat(stream.fileno())
+             assert identity(opened) == identity(before)
+             body = stream.read(size + 1)
+-            assert identity(os.fstat(stream.fileno())) == identity(opened)
+-        assert identity(ordinary(path)) == identity(opened)
++            assert snapshot(os.fstat(stream.fileno())) == snapshot(opened)
++        after = ordinary(path)
++        assert snapshot(after) == snapshot(before)
++        assert identity(after) == identity(opened)
+         assert len(body) == size and hashlib.sha256(body).hexdigest() == expected_hash
+         bodies.append(body)
+     raw = b"".join(bodies)
+@@ -39,7 +45,7 @@
+     stream.write(raw)
+ raw_pin = os.environ.get("ISSUER_PIN_JSON", "").encode("utf-8")
+ assert 0 < len(raw_pin) <= 65536 and hashlib.sha256(raw_pin).hexdigest() == os.environ.get("ISSUER_PIN_SHA256"), "Independent issuer pin"
+-raw_input = reconstruct([('costflow-qa-input-delivery.py.part-01', 9000, 'eb77383b396860c0c86e8c1546e39e58f44750718a098b7ef7160844b9f3d2cc'), ('costflow-qa-input-delivery.py.part-02', 1530, 'c906013707ffd3134f04f38402cf0db36d0019cdb6e146ca410593f74edba685')], 10530, '92d17e83ccb39f4d0b57f5ecfabdc89bb1cab81b26b658ad8cbf40fb5583cbae')
++raw_input = reconstruct([('costflow-qa-input-delivery.py.part-01', 9000, '6b459151a33c9062d1a9004891eba31a07760d814e72240ab962931ad02758f3'), ('costflow-qa-input-delivery.py.part-02', 1819, '6f096fd128938c25b87fce07539e2f37cbd6099572c2dc0cf9a6c6a13bed3e08')], 10819, '7d9e82f9e26d358c3e58bad36c92d3beff876bb7b15893cf59089615b630366d')
+ with (root / "costflow-qa-input-delivery.py").open("xb") as stream:
+     stream.write(raw_input)
+ 

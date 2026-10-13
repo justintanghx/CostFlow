@@ -79,3 +79,23 @@ local task is performing actual PowerShell validation; it is still in progress
 and has not passed. Neither independent review nor simulated clock checks grant
 Windows/native/signing/install qualification. No16-case rerun is needed for this
 metadata-only archive. See archive-status.json for the reported provenance.
+
+Current Windows identity correction supersedes the previously reviewed helper
+83733f69 and workflow aabfe52b. The parent reports actual local PowerShell/Python
+3.14 succeeded in four parts but failed fifth-step reconstruction; read-only
+concatenation is not a pass. Target3.13.7 has the same ctime mapping discrepancy,
+verified independently from exact CPython source. The two current owner readers
+now use birthtime in the common Windows file key while retaining ctime in
+same-method handle/path snapshots; POSIX retains its prior ctime key. Both
+post-close path guards and all lengths/hashes/ownership/deadline controls remain.
+
+Thirteen new directed Windows-metadata regressions passed, and16 existing
+contracts passed after the correction. Actual old reader functions fail the two
+positive regression scenarios as expected. These are inert Linux files with
+injected Windows metadata, not actual Windows or target-runtime qualification.
+The new correction is pending independent review and actual local validation.
+The same QA supplier, two QA reconstruction steps and input_delivery.load_bridge
+remain affected and unchanged; exact paths/hashes are listed in
+windows-identity-analysis.json. No wider audit or QA repair was performed.
+See windows-identity.logic.diff for the minimal readable helper/reconstruction
+change; full encoded candidate/workflow hashes and patch are separately supplied.

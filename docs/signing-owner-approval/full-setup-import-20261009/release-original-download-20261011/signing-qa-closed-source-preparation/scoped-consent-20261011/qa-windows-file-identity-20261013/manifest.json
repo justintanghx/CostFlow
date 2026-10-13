@@ -1,0 +1,110 @@
+{
+  "activation_allowed": false,
+  "approval": false,
+  "execution_authorized": false,
+  "files": {
+    "README.md": {
+      "bytes": 3076,
+      "sha256": "c4c2b451f17b59c60a9662257d499c33e2a45130811089b5ce2ba4c016b90135"
+    },
+    "base-manifest.json": {
+      "bytes": 10179,
+      "sha256": "f1eb3458c2d5d0a1e96e61c068dcb56966e785f1e20a763a29a958f3e57b7966"
+    },
+    "base-parent-source-binding.json": {
+      "bytes": 13369,
+      "sha256": "416b453376737dfce8ee7bc15975a22e5ceadbf2b30bce95c5c12111f2c43698"
+    },
+    "base-source-binding.json": {
+      "bytes": 5458,
+      "sha256": "5780170ab55c12b154b38ad61dfeceaaf7684f2c915c75660cef76d3e6bf5205"
+    },
+    "candidate/.github/workflows/cloud-signing-prepared.yml": {
+      "bytes": 198594,
+      "sha256": "3b5d784a1171ea9fbd7f86825747e4f8176ece08740e6444ddf8913a346ba9e1"
+    },
+    "candidate/scripts/qa/exact-run/input_delivery.py": {
+      "bytes": 10819,
+      "sha256": "7d9e82f9e26d358c3e58bad36c92d3beff876bb7b15893cf59089615b630366d"
+    },
+    "candidate/scripts/stage_derived_owner_inputs.py": {
+      "bytes": 31442,
+      "sha256": "d0ffa4200147d6a14fc18fc2b539975a027f41f5bcfc8a1741aef6fac2cbbcb3"
+    },
+    "context/exact_run_delivery.py": {
+      "bytes": 69445,
+      "sha256": "455ee0f25d9989d9e9d7f975b7056fd801c6e6ac46f5607ef31eb62ce2988f63"
+    },
+    "context/protected-json/docs/derived-package-owner/profile.disabled.json": {
+      "bytes": 6821,
+      "sha256": "897a627404800c949107251e8a563e8a206b1f8a3bf6430b2e5381fce24f0c29"
+    },
+    "context/protected-json/scripts/qa/exact-run/issuer-pin.disabled.json": {
+      "bytes": 1083,
+      "sha256": "b7ed6bf60b16ae2cb5e8ba23839f97c2d512602f6cb528131113dbd97dc48d7f"
+    },
+    "context/protected-json/scripts/qa/exact-run/owner-delivery-authorization.disabled.json": {
+      "bytes": 2433,
+      "sha256": "2d22010f882cb040ed5163adcedbd350a7002f137e1c4347b7dcc24c54bb788e"
+    },
+    "directed.junit.xml": {
+      "bytes": 6482,
+      "sha256": "70efd9ab262d96a8e36704fd0a7d6c18cfbf3b7407971e28a8665c6ce8200415"
+    },
+    "git_public_tools_fixture.py": {
+      "bytes": 3774,
+      "sha256": "10bf80554b92eb25ea763019421a7fb915d1a7715eabd507e4256962891029b9"
+    },
+    "initial-directed.junit.xml": {
+      "bytes": 46826,
+      "sha256": "8853c7841388bc5e209f18d0d4d39c68b5f7f6a19f2bd86004d96667cb1b3a01"
+    },
+    "original/.github/workflows/cloud-signing-prepared.yml": {
+      "bytes": 196964,
+      "sha256": "88efb47aaf14e0170104cfe260bdc88b64963527814cbe0e894c4e2262f020c0"
+    },
+    "original/scripts/qa/exact-run/input_delivery.py": {
+      "bytes": 10530,
+      "sha256": "92d17e83ccb39f4d0b57f5ecfabdc89bb1cab81b26b658ad8cbf40fb5583cbae"
+    },
+    "original/scripts/stage_derived_owner_inputs.py": {
+      "bytes": 31022,
+      "sha256": "01f6533331ab89c6b8e64dc069cf0814678bae6c8fcbc12cba4e6514b9f311e0"
+    },
+    "prepare_qa_candidate.py": {
+      "bytes": 5519,
+      "sha256": "1a5fac35e63bcabe4ae8446f4021b17222785a8d668f7ab61511f5d92b0429c8"
+    },
+    "qa-windows-identity.closed.patch": {
+      "bytes": 88636,
+      "sha256": "6569368574b634d7d8bcb0227885e2a9486a8d667cb95901edd241cc91809d77"
+    },
+    "qa-windows-identity.logic.diff": {
+      "bytes": 9594,
+      "sha256": "973001b98069f0ba234219fe8d5aa224414da107ad001b3e00f525dd7379d6b1"
+    },
+    "source-binding.json": {
+      "bytes": 10694,
+      "sha256": "e7f1597989f02ef3defd05d84b1c51090ec5b71cba6a61fbe3108dbc9da310ba"
+    },
+    "test_qa_windows_identity.py": {
+      "bytes": 8607,
+      "sha256": "c32880199b23bb7a44af660f1b0a325fd6b1913636e6ccc67f5ffbb9433696bb"
+    },
+    "updated-parent-manifest.json": {
+      "bytes": 10179,
+      "sha256": "a3e5c7384a76df72d82be1fcc4758142ebf27ef0e1f759881209056d4649e0e0"
+    },
+    "updated-parent-source-binding.json": {
+      "bytes": 13916,
+      "sha256": "40f13738135dd82f5f5708993fb3c77cce7fa969b789e7ca51d45a663bf3cd97"
+    },
+    "windows_metadata_fixture.py": {
+      "bytes": 2239,
+      "sha256": "edbe7c0a9d8904a42e8fd3e1ea57f76bcffbcb20ba287e2040358f3cbfd260a9"
+    }
+  },
+  "mode": "CLOSED_DOCS_CANDIDATE_ONLY",
+  "native_qualified": false,
+  "schema": "costflow.qa_windows_identity_review_manifest.v1"
+}

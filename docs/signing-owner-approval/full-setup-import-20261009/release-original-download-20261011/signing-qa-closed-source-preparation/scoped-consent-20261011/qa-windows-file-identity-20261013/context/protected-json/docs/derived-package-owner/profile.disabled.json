@@ -1,0 +1,154 @@
+{
+  "schema": "costflow.derived_package_policy.v1",
+  "enabled": false,
+  "signing_allowed": false,
+  "key_handoff_approved": false,
+  "package_assembly_approved": false,
+  "fixed_stage_approved": false,
+  "windows_rehearsal_qualified": false,
+  "temporary_root_approved": false,
+  "source": {
+    "commit": "",
+    "tree": "",
+    "release_version": "",
+    "python": "3.13.7",
+    "lock_manifest_sha256": ""
+  },
+  "producer": {
+    "repository": "justintanghx/CostFlow",
+    "commit": "",
+    "tree": "",
+    "ref": "",
+    "workflow_path": ".github/workflows/cloud-unsigned-generic.yml",
+    "workflow_sha256": "e53066c044c9c817c921098c24c2a53c12df32a32efa777cfae6e9c2bf8d7a39"
+  },
+  "root_signing": {
+    "repository": "justintanghx/CostFlow-Signing",
+    "commit": "",
+    "tree": "",
+    "ref": "",
+    "workflow_path": ".github/workflows/cloud-signing-fixed.yml",
+    "workflow_sha256": ""
+  },
+  "stage": {
+    "repository": "justintanghx/CostFlow-Signing",
+    "commit": "",
+    "tree": "",
+    "ref": "",
+    "workflow_path": ".github/workflows/cloud-derived-package-owner.disabled.yml",
+    "workflow_sha256": ""
+  },
+  "implementation": {
+    "commit": "b47a51d7d55ab2076c6fd3fd6ac43d36baf29c49",
+    "tree": "0d0fe87f3578c994647279b5f5654d7b5395bdd7",
+    "code": {
+      "installer/CostFlow-Full-Setup.iss": "4313c1a5680fe6c28a736734321c0efab175f3bf92131cc9f1cbae54cdef8d6d",
+      "scripts/CostFlowCurrentUserRoot.cs": "afcab80085ebffbaf316b05becb7179072ab761c59737a5af03d19fce050b0c9",
+      "scripts/Invoke-DerivedPackageOwner.ps1": "daddb1d0cf90dd1a9eefe269a930b5069fdf80d27fc464c91b28b80c6ad99a3a",
+      "scripts/Invoke-PreparedSigning.ps1": "6b5729d3c6fff42056b861978781180cb6cb3f7fd8b69ede8d16dfe9bd17d07a",
+      "scripts/Verify-CostFlowWrapperSignature.ps1": "f88633e753f3a1c431d5c321ec22a355866d1dc5ddf369065ce50e33e4bd1998",
+      "scripts/build_full_setup.py": "16b8fd7f2f8198b2bf34aa86ead43ef659fe8f4118257272918385739148fe35",
+      "scripts/cloud_derived_package_owner.py": "23f9072d2bd14846bc4624df6fed15b315f6920a4fde33b7d3352339d7c65e74",
+      "scripts/cloud_full_setup.py": "aff8e73076aa4e62259841cb74770d436378221f1e581b5e6878d018b86c606b",
+      "scripts/cloud_inno_compiler_lock.json": "c44e4bc9d2993bba84b68fede783b7f6e0a772df9a1811445b6af0f776e9776e",
+      "scripts/cloud_inno_extract_windows_lock.json": "5e5ce0cad603feade8b7a3d2eecd0a1fad0c39c24c6be99d66395932cd04f7b5",
+      "scripts/cloud_qa_verification_approval.disabled.json": "09144de0c6403d953153410d0d567df2aed2a105755da8f91ef1df97404451a4",
+      "scripts/cloud_qa_verification_trust.py": "1484fb3f8500236622d261c6525da8e7a3758865d982ad6534b10813a6755cda",
+      "scripts/cloud_release_assets.py": "87d47649998a424b765daf13573983637f9d42de1cb60f1282ab4ba1dffe0fcb",
+      "scripts/cloud_signed_package_intake.py": "393e66178f12bd464dcc836d815b09004113930c288528ff7dede45086d2030c",
+      "scripts/cloud_signing_trust.py": "2a6dee4692ef166b00ff98675ebf09aa7ffc2db41210b6d60de05856aaede343",
+      "scripts/cloud_velopack_fixture.py": "00ae39d8b02ec9fbccc7c0b3e82afbb2760370bf97f601e16a3365f97a1ebc28",
+      "scripts/cloud_velopack_tool_lock.json": "c312511cefc053d2499ba2eddfdc914532b6cda7077b985debe4f98901838dec",
+      "scripts/cloud_windows_acceptance.py": "4d492753d6dfbdb763a1e4751f4f868b745db7f081de402442af0fadd80babca",
+      "scripts/cloud_windows_signature.py": "933ba518a547404c1bc2bf2f59d06bf836475b2f9d0fe611c62116ea33e63786",
+      "scripts/cloud_wrapper_checkpoint.py": "26e1757a084749884868f9f09893d6e20777c32dc0d85a25c49e7da20f7129ed",
+      "scripts/cloud_wrapper_live_owner.py": "2752efd130278bb421224ca209cabb3dcbdca282f702d81f3ee05845626b3709",
+      "scripts/cloud_wrapper_signing.py": "b74c5bbd90f1e76b8033d3f77ae5d4b75ecb66cec18613dc470c611acc873131",
+      "scripts/read_inno_payload.py": "ca863d5df8c6dbae8b3dc6983ea9180a22bc80d8f06b5fde6e22bd6de75e0a2f",
+      "scripts/release_signing_preflight.py": "c6962fa13d16cf3a159925cec13a27232269e3815360423476797bc6d4f6afce",
+      "velopack_poc/InstallCert.ps1": "162af7974c774d68a3ba84f9e97ddd9a06bdbcadd5c643d075d6a942a5070ae9"
+    }
+  },
+  "ci_sha256": "b1a8ce43ebf6f1b482089e58fa2fbf39aefea49a66b33b9092a4af217e38bbf0",
+  "signer": {
+    "subject": "CN=CostFlow Code Signing",
+    "issuer": "CN=CostFlow Internal CA",
+    "thumbprint": "91BBE2E6D18AB05DBF80BC02DDE18C358D58E896",
+    "certificate_sha256": "7b250c5ba84981a81d2077fb3a5392be0d6610903c3e7bf6557e34e426b3e19e",
+    "root_sha256": "5d4e6ba6d3bb0ac2a39e270874f3ea6a9afa3239c05cb9d706583b0cbd44e5a9"
+  },
+  "timestamp": {
+    "required": true,
+    "protocol": "RFC3161",
+    "digest": "sha256",
+    "servers": [
+      "http://timestamp.digicert.com",
+      "http://timestamp.sectigo.com",
+      "http://time.certum.pl"
+    ],
+    "max_attempts": 3
+  },
+  "verification_tools": {
+    "python": {
+      "path": "",
+      "bytes": 0,
+      "sha256": ""
+    },
+    "pwsh": {
+      "path": "",
+      "bytes": 0,
+      "sha256": ""
+    },
+    "signtool": {
+      "path": "",
+      "bytes": 0,
+      "sha256": ""
+    }
+  },
+  "custody": {
+    "pfx_bytes": 0,
+    "pfx_sha256": ""
+  },
+  "assembly": {
+    "compiler_root": "",
+    "extractor": {
+      "path": "",
+      "bytes": 0,
+      "sha256": ""
+    },
+    "ca": {
+      "path": "",
+      "bytes": 1382,
+      "sha256": "5d4e6ba6d3bb0ac2a39e270874f3ea6a9afa3239c05cb9d706583b0cbd44e5a9"
+    }
+  },
+  "limits": {
+    "seconds": 1200,
+    "attempts": 1,
+    "roles": [
+      "stub",
+      "setup",
+      "full_setup"
+    ],
+    "root_artifact_bytes": 251658240,
+    "unsigned_artifact_bytes": 249561088,
+    "package_artifact_bytes": 805306368,
+    "expanded_bytes": 2147483648,
+    "retention_days": 1,
+    "application_execution_allowed": false,
+    "installer_execution_allowed": false,
+    "machine_trust_allowed": false
+  },
+  "promotion_allowed": false,
+  "pending": [
+    "reviewed fixed EXE signing next version and successful authenticated same-source root artifact",
+    "reviewed fixed producer V7 tag (not presumed installed)",
+    "exact product source, Python/lock identity and latest real six-job CI",
+    "separate Signing-stage fixed tag/workflow and CostFlow implementation commit/tree/code pins",
+    "explicit three-role custody duration and assembly/temporary CurrentUser Root scope review",
+    "pinned existing public root/tools; Windows compiler/extractor qualification remains false",
+    "owned Windows cancellation, timeout, native key/certificate/Root and process-tree cleanup rehearsal",
+    "completed original package artifact and independent review before any activation",
+    "separate QA verification CurrentUser Root approval binding exact public CA/account SID/QA workflow/ref/run, held-process completion and persisted baseline restoration; owner-stage approval grants no QA trust authority"
+  ]
+}

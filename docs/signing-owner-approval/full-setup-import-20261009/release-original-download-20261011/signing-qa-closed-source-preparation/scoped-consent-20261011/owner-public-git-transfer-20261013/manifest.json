@@ -4,32 +4,32 @@
   "execution_authorized": false,
   "files": {
     "archive-status.json": {
-      "bytes": 1302,
-      "sha256": "3f800559dce275cee8ca3284c11906c91aca6796a738ac448146762c2277de56"
+      "bytes": 1448,
+      "sha256": "2070a4d8c1a23b9d5c784a3b7a84c0ab10a578e98a6435dfd16c84a3cc3b620a"
     },
     "archive-trigger-preflight.json": {
       "bytes": 13660,
       "sha256": "f9e5fc0afe22fb926a6d699566a049ab58c07d61ce77b5486cdb0d52b5a310f2"
     },
     "candidate/cloud-derived-package-owner.disabled.yml": {
-      "bytes": 71913,
-      "sha256": "aabfe52be24d77109feb61ccbeb97a0c9ed022d42f33a5b23ccc5496c06daca5"
+      "bytes": 72838,
+      "sha256": "a11991135ee153eca169b6052038195accf24c10fee4863cbc0e2b3bd14eae92"
     },
     "candidate/owner-public-git-delivery.py": {
-      "bytes": 31329,
-      "sha256": "83733f69b2cdac427c4eca80ac1c23c9b2e9f44eb7ac4a2d721c4d6940634069"
+      "bytes": 31749,
+      "sha256": "dd1ff595abea7615f2068053cc1384de261c70215b3f0e73e8c8e866219798b4"
     },
     "candidate/owner-public-git.steps.yml": {
-      "bytes": 51845,
-      "sha256": "000df0e3c8eca7470407580af62e44547c88c440251e4e62c85dd3aa0b6de9fa"
+      "bytes": 52734,
+      "sha256": "ad8208e3fec953d586a04499df68db593fe3c11da79125c97c56c41394b0ed00"
     },
     "final-directed.junit.xml": {
       "bytes": 4242,
       "sha256": "702d4dfd622f99edb3f9376416ee1fffbeb49fe1f684691e6e5bc0bbe608dfed"
     },
     "helper-vs-existing-QA.diff": {
-      "bytes": 2596,
-      "sha256": "1874f9654b8eea3449ff4100ab6b99b04ffbffd733eebd2fa8e60c26e4ed1b79"
+      "bytes": 4851,
+      "sha256": "4afa967a632359719d7e6a29f4f577aa5d48d44c491c12102f7831cbd5a53208"
     },
     "initial-directed.junit.xml": {
       "bytes": 5913,
@@ -40,16 +40,16 @@
       "sha256": "96836cd96032f7453a6b39fe10a162f5982c693d8c2c7ba93157159c682b9697"
     },
     "interface-review.md": {
-      "bytes": 5846,
-      "sha256": "5f5eb07e047d83d1125b58efeed9e08998d3c0cf9309251b0bbbeb4b8953bc8e"
+      "bytes": 7246,
+      "sha256": "27663b750670cab46457cab75d85d71410d565681ea4e8e3ed910153e501e5bf"
     },
     "original/cloud-derived-package-owner.disabled.yml": {
       "bytes": 19670,
       "sha256": "7161254f7b39177f9d2c3763edf1368247ccc6b753e19701f1f72948642a1e5e"
     },
     "owner-public-git.closed.patch": {
-      "bytes": 55200,
-      "sha256": "c3977d0d82f3d6c13b17c17d742eac731dc4993ddaec064024c8efa12817d074"
+      "bytes": 56131,
+      "sha256": "158d4af1772c3f80521073de54cd2b101d7efa056d755891465595584dbcaedc"
     },
     "prepare_closed_candidate.py": {
       "bytes": 4158,
@@ -68,12 +68,36 @@
       "sha256": "d50659574edb26282751d16537958a7b2e5955a0cf4ce481a4c112f90aa82f56"
     },
     "source-binding.json": {
-      "bytes": 8369,
-      "sha256": "89ca684e182e66fb87447f90d1d51ca4ec1748d442b6a58b7ad42bc852768c7b"
+      "bytes": 9929,
+      "sha256": "868770680d13b1ecf42ce1ee6c9b25e49116b2a5c26e9e0c7c69b1b669443d0e"
     },
     "test_owner_public_git_contract.py": {
       "bytes": 17534,
       "sha256": "267318618d4349d724c070131bcf19f8e19199cc550ece4ee87a580652b2dcd9"
+    },
+    "test_windows_file_identity.py": {
+      "bytes": 8368,
+      "sha256": "3bdce4cd5866b3a68a7fa80c60b9db0c632d3e095f798e72c0f566e6bc0d912c"
+    },
+    "windows-identity-analysis.json": {
+      "bytes": 5350,
+      "sha256": "a019adaf72ccc086150835b60f557941db02ce84a9dd40f66f183f425be398dc"
+    },
+    "windows-identity-directed.junit.xml": {
+      "bytes": 4625,
+      "sha256": "1f3cb647f8b00db66e2529b33e90f2b91b2dd638e9c27faece78ab1283b4bb47"
+    },
+    "windows-identity-existing-contract.junit.xml": {
+      "bytes": 5765,
+      "sha256": "8f8ed16399fc6b5714808003623cca8055ef8770d8296670243e39b6c05a71f0"
+    },
+    "windows-identity.baseline-regression.json": {
+      "bytes": 795,
+      "sha256": "6a1f057287b2c1318a689cb6a09dfc7f79df9ec50a73d01c9d706ad69dc7e4c9"
+    },
+    "windows-identity.logic.diff": {
+      "bytes": 5532,
+      "sha256": "a532df7e4861c84f4fdd53b7ed99fd1b3253b84dc8de4224ab9c8965c9962229"
     }
   },
   "mode": "INTEGRATED_DOCS_ONLY_CLOSED_REVIEW",

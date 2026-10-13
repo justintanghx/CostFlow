@@ -1,0 +1,447 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="14" skipped="0" tests="18" time="1.114" timestamp="2026-10-13T01:24:43.097755+00:00" hostname="e9e5d37ad8a1"><testcase classname="docs.signing-owner-approval.full-setup-import-20261009.release-original-download-20261011.signing-qa-closed-source-preparation.scoped-consent-20261011.qa-windows-file-identity-20261013.test_qa_windows_identity" name="test_actual_old_reader_fails_and_corrected_reader_accepts_windows_metadata[git_zip]" time="0.036"><failure message="NameError: name 'copy' is not defined. Did you forget to import 'copy'?">tmp_path = PosixPath('/tmp/pytest-of-agent/pytest-11/test_actual_old_reader_fails_a0')
+reader = 'git_zip'
+
+    @pytest.mark.parametrize('reader',READERS)
+    def test_actual_old_reader_fails_and_corrected_reader_accepts_windows_metadata(tmp_path,reader):
+        for revision in ('original','candidate'):
+            location=tmp_path/revision;location.mkdir()
+            with pytest.MonkeyPatch.context() as mp:
+                if revision=='original':
+                    with pytest.raises((AssertionError,ValueError,RuntimeError)):
+&gt;                       read_actual(reader,revision,location,mp)
+
+docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/signing-qa-closed-source-preparation/scoped-consent-20261011/qa-windows-file-identity-20261013/test_qa_windows_identity.py:83: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/signing-qa-closed-source-preparation/scoped-consent-20261011/qa-windows-file-identity-20261013/test_qa_windows_identity.py:39: in read_actual
+    proof=qa.git_public_tools(f.env,f.owner,f.http,transport=f,clock=f.clock,now=f.now)
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/signing-qa-closed-source-preparation/scoped-consent-20261011/qa-windows-file-identity-20261013/original/scripts/stage_derived_owner_inputs.py:449: in git_public_tools
+    git_public_metadata(http, transport, token, deadline, clock)
+docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/signing-qa-closed-source-preparation/scoped-consent-20261011/qa-windows-file-identity-20261013/original/scripts/stage_derived_owner_inputs.py:408: in git_public_metadata
+    item = decode(git_public_get(http, transport, '/contents/' + GIT_PUBLIC_PATH + '?ref=' + GIT_PUBLIC_COMMIT,
+docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/signing-qa-closed-source-preparation/scoped-consent-20261011/qa-windows-file-identity-20261013/original/scripts/stage_derived_owner_inputs.py:380: in git_public_get
+    response = http._bounded_io(lambda timeout: transport.open(GIT_PUBLIC_API + route, headers, timeout),
+docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/signing-qa-closed-source-preparation/scoped-consent-20261011/qa-windows-file-identity-20261013/git_public_tools_fixture.py:35: in bounded
+    return fn(min(30, deadline - self.t))
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/signing-qa-closed-source-preparation/scoped-consent-20261011/qa-windows-file-identity-20261013/original/scripts/stage_derived_owner_inputs.py:380: in &lt;lambda&gt;
+    response = http._bounded_io(lambda timeout: transport.open(GIT_PUBLIC_API + route, headers, timeout),
+                                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = &lt;qa_inert_git_transport.Fixture object at 0x7fe673a3c440&gt;
+url = 'https://api.github.com/repos/justintanghx/CostFlow/contents/tools/public-supply/inno-6.4.0-666bbba8/public-tools.zip?ref=bbcbb30cf33f0b19efba64eb3623d8948dfb2273'
+headers = {'Authorization': 'Bearer inert-source-token', 'X-GitHub-Api-Version': '2026-03-10', 'Accept': 'application/vnd.github.object+json'}
+timeout = 30
+
+    def open(self, url, headers, timeout):
+        assert url.startswith(g.GIT_PUBLIC_API) and timeout &gt; 0
+        assert headers['Authorization'] == 'Bearer inert-source-token'
+        self.requests.append((url, dict(headers)))
+        route = url[len(g.GIT_PUBLIC_API):]
+        raw = False
+        if route == '': body = json.dumps(self.repo).encode()
+        elif route == '/git/commits/' + g.GIT_PUBLIC_COMMIT: body = json.dumps(self.commit).encode()
+        elif route == '/contents/' + g.GIT_PUBLIC_PATH + '?ref=' + g.GIT_PUBLIC_COMMIT:
+            self.contents_calls += 1
+&gt;           item = copy.deepcopy(self.item)
+                   ^^^^
+E           NameError: name 'copy' is not defined. Did you forget to import 'copy'?
+
+docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/signing-qa-closed-source-preparation/scoped-consent-20261011/qa-windows-file-identity-20261013/git_public_tools_fixture.py:52: NameError</failure></testcase><testcase classname="docs.signing-owner-approval.full-setup-import-20261009.release-original-download-20261011.signing-qa-closed-source-preparation.scoped-consent-20261011.qa-windows-file-identity-20261013.test_qa_windows_identity" name="test_actual_old_reader_fails_and_corrected_reader_accepts_windows_metadata[public_reconstruct]" time="0.065"><failure message="KeyError: 'name'">tmp_path = PosixPath('/tmp/pytest-of-agent/pytest-11/test_actual_old_reader_fails_a1')
+reader = 'public_reconstruct'
+
+    @pytest.mark.parametrize('reader',READERS)
+    def test_actual_old_reader_fails_and_corrected_reader_accepts_windows_metadata(tmp_path,reader):
+        for revision in ('original','candidate'):
+            location=tmp_path/revision;location.mkdir()
+            with pytest.MonkeyPatch.context() as mp:
+                if revision=='original':
+                    with pytest.raises((AssertionError,ValueError,RuntimeError)):
+&gt;                       read_actual(reader,revision,location,mp)
+
+docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/signing-qa-closed-source-preparation/scoped-consent-20261011/qa-windows-file-identity-20261013/test_qa_windows_identity.py:83: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/signing-qa-closed-source-preparation/scoped-consent-20261011/qa-windows-file-identity-20261013/test_qa_windows_identity.py:56: in read_actual
+    final=next(s for s in steps if s['name']=='Prepare identical public byte supplier outside the frozen controller')
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+.0 = &lt;list_iterator object at 0x7fe673bc9d80&gt;
+
+&gt;   final=next(s for s in steps if s['name']=='Prepare identical public byte supplier outside the frozen controller')
+                                   ^^^^^^^^^
+E   KeyError: 'name'
+
+docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/signing-qa-closed-source-preparation/scoped-consent-20261011/qa-windows-file-identity-20261013/test_qa_windows_identity.py:56: KeyError</failure></testcase><testcase classname="docs.signing-owner-approval.full-setup-import-20261009.release-original-download-20261011.signing-qa-closed-source-preparation.scoped-consent-20261011.qa-windows-file-identity-20261013.test_qa_windows_identity" name="test_actual_old_reader_fails_and_corrected_reader_accepts_windows_metadata[input_reconstruct]" time="0.063"><failure message="KeyError: 'name'">tmp_path = PosixPath('/tmp/pytest-of-agent/pytest-11/test_actual_old_reader_fails_a2')
+reader = 'input_reconstruct'
+
+    @pytest.mark.parametrize('reader',READERS)
+    def test_actual_old_reader_fails_and_corrected_reader_accepts_windows_metadata(tmp_path,reader):
+        for revision in ('original','candidate'):
+            location=tmp_path/revision;location.mkdir()
+            with pytest.MonkeyPatch.context() as mp:
+                if revision=='original':
+                    with pytest.raises((AssertionError,ValueError,RuntimeError)):
+&gt;                       read_actual(reader,revision,location,mp)
+
+docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/signing-qa-closed-source-preparation/scoped-consent-20261011/qa-windows-file-identity-20261013/test_qa_windows_identity.py:83: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/signing-qa-closed-source-preparation/scoped-consent-20261011/qa-windows-file-identity-20261013/test_qa_windows_identity.py:59: in read_actual
+    final=next(s for s in steps if s['name'].startswith('Select prior grant '))
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+.0 = &lt;list_iterator object at 0x7fe673a41900&gt;
+
+&gt;   final=next(s for s in steps if s['name'].startswith('Select prior grant '))
+                                   ^^^^^^^^^
+E   KeyError: 'name'
+
+docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/signing-qa-closed-source-preparation/scoped-consent-20261011/qa-windows-file-identity-20261013/test_qa_windows_identity.py:59: KeyError</failure></testcase><testcase classname="docs.signing-owner-approval.full-setup-import-20261009.release-original-download-20261011.signing-qa-closed-source-preparation.scoped-consent-20261011.qa-windows-file-identity-20261013.test_qa_windows_identity" name="test_actual_old_reader_fails_and_corrected_reader_accepts_windows_metadata[load_bridge]" time="0.016"><failure message="AssertionError: assert ('accepted_qa_bridge' == 'accepted_qa_bridge'&#10;  &#10;    accepted_qa_bridge and {'commit': 'b47a51d7d55ab2076c6fd3fd6ac43d36baf29c49', 'tree': '0d0fe87f3578c994647279b5f5654d7b5395bdd7'} == 'b47a51d7d55ab2076c6fd3fd6ac43d36baf29c49')&#10; +  where {'commit': 'b47a51d7d55ab2076c6fd3fd6ac43d36baf29c49', 'tree': '0d0fe87f3578c994647279b5f5654d7b5395bdd7'} = &lt;module 'accepted_qa_bridge' from '/tmp/pytest-of-agent/pytest-11/test_actual_old_reader_fails_a3/candidate/bridge with spaces.py'&gt;.CONTROLLER">tmp_path = PosixPath('/tmp/pytest-of-agent/pytest-11/test_actual_old_reader_fails_a3')
+reader = 'load_bridge'
+
+    @pytest.mark.parametrize('reader',READERS)
+    def test_actual_old_reader_fails_and_corrected_reader_accepts_windows_metadata(tmp_path,reader):
+        for revision in ('original','candidate'):
+            location=tmp_path/revision;location.mkdir()
+            with pytest.MonkeyPatch.context() as mp:
+                if revision=='original':
+                    with pytest.raises((AssertionError,ValueError,RuntimeError)):
+                        read_actual(reader,revision,location,mp)
+&gt;               else:read_actual(reader,revision,location,mp)
+                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/signing-qa-closed-source-preparation/scoped-consent-20261011/qa-windows-file-identity-20261013/test_qa_windows_identity.py:84: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+reader = 'load_bridge', revision = 'candidate'
+location = PosixPath('/tmp/pytest-of-agent/pytest-11/test_actual_old_reader_fails_a3/candidate')
+monkeypatch = &lt;_pytest.monkeypatch.MonkeyPatch object at 0x7fe673ae46e0&gt;
+change = None
+
+    def read_actual(reader, revision, location, monkeypatch, change=None):
+        source=HERE/revision
+        if reader == 'git_zip':
+            qa=module(source/'scripts/stage_derived_owner_inputs.py','qa_'+revision);monkeypatch.setattr(transport,'g',qa)
+            f=transport.Fixture(location);target=f.root/'costflow-derived-public-delivery/public-tools.zip'
+            model=metadata.WindowsMetadata(monkeypatch,[target],change);monkeypatch.setattr(qa,'os',model)
+            proof=qa.git_public_tools(f.env,f.owner,f.http,transport=f,clock=f.clock,now=f.now)
+            assert proof['sha256']==hashlib.sha256(f.raw).hexdigest() and target.read_bytes()==f.raw
+            assert proof['approval'] is proof['execution_authorized'] is proof['native_qualified'] is False
+            assert model.closed_checked=={target}
+            return
+        if reader == 'load_bridge':
+            qa=module(source/'scripts/qa/exact-run/input_delivery.py','qa_delivery_'+revision)
+            target=location/'bridge with spaces.py';target.write_bytes((HERE/'context/exact_run_delivery.py').read_bytes())
+            model=metadata.WindowsMetadata(monkeypatch,[target],change);monkeypatch.setattr(qa,'os',model)
+            loaded=qa.load_bridge(target)
+&gt;           assert loaded.__name__=='accepted_qa_bridge' and loaded.CONTROLLER=='b47a51d7d55ab2076c6fd3fd6ac43d36baf29c49'
+E           AssertionError: assert ('accepted_qa_bridge' == 'accepted_qa_bridge'
+E             
+E               accepted_qa_bridge and {'commit': 'b47a51d7d55ab2076c6fd3fd6ac43d36baf29c49', 'tree': '0d0fe87f3578c994647279b5f5654d7b5395bdd7'} == 'b47a51d7d55ab2076c6fd3fd6ac43d36baf29c49')
+E            +  where {'commit': 'b47a51d7d55ab2076c6fd3fd6ac43d36baf29c49', 'tree': '0d0fe87f3578c994647279b5f5654d7b5395bdd7'} = &lt;module 'accepted_qa_bridge' from '/tmp/pytest-of-agent/pytest-11/test_actual_old_reader_fails_a3/candidate/bridge with spaces.py'&gt;.CONTROLLER
+
+docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/signing-qa-closed-source-preparation/scoped-consent-20261011/qa-windows-file-identity-20261013/test_qa_windows_identity.py:49: AssertionError</failure></testcase><testcase classname="docs.signing-owner-approval.full-setup-import-20261009.release-original-download-20261011.signing-qa-closed-source-preparation.scoped-consent-20261011.qa-windows-file-identity-20261013.test_qa_windows_identity" name="test_corrected_actual_reader_still_rejects_handle_or_closed_path_change[change0-git_zip]" time="0.025"><failure message="NameError: name 'copy' is not defined. Did you forget to import 'copy'?">tmp_path = PosixPath('/tmp/pytest-of-agent/pytest-11/test_corrected_actual_reader_s0')
+monkeypatch = &lt;_pytest.monkeypatch.MonkeyPatch object at 0x7fe673aeec10&gt;
+reader = 'git_zip', change = ('handle', 'st_ctime_ns')
+
+    @pytest.mark.parametrize('reader',READERS)
+    @pytest.mark.parametrize('change',[('handle','st_ctime_ns'),('path','st_ino'),('path','st_birthtime_ns')])
+    def test_corrected_actual_reader_still_rejects_handle_or_closed_path_change(tmp_path,monkeypatch,reader,change):
+        with pytest.raises((AssertionError,ValueError,RuntimeError)):
+&gt;           read_actual(reader,'candidate',tmp_path,monkeypatch,change)
+
+docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/signing-qa-closed-source-preparation/scoped-consent-20261011/qa-windows-file-identity-20261013/test_qa_windows_identity.py:91: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/signing-qa-closed-source-preparation/scoped-consent-20261011/qa-windows-file-identity-20261013/test_qa_windows_identity.py:39: in read_actual
+    proof=qa.git_public_tools(f.env,f.owner,f.http,transport=f,clock=f.clock,now=f.now)
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/signing-qa-closed-source-preparation/scoped-consent-20261011/qa-windows-file-identity-20261013/candidate/scripts/stage_derived_owner_inputs.py:449: in git_public_tools
+    git_public_metadata(http, transport, token, deadline, clock)
+docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/signing-qa-closed-source-preparation/scoped-consent-20261011/qa-windows-file-identity-20261013/candidate/scripts/stage_derived_owner_inputs.py:408: in git_public_metadata
+    item = decode(git_public_get(http, transport, '/contents/' + GIT_PUBLIC_PATH + '?ref=' + GIT_PUBLIC_COMMIT,
+docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/signing-qa-closed-source-preparation/scoped-consent-20261011/qa-windows-file-identity-20261013/candidate/scripts/stage_derived_owner_inputs.py:380: in git_public_get
+    response = http._bounded_io(lambda timeout: transport.open(GIT_PUBLIC_API + route, headers, timeout),
+docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/signing-qa-closed-source-preparation/scoped-consent-20261011/qa-windows-file-identity-20261013/git_public_tools_fixture.py:35: in bounded
+    return fn(min(30, deadline - self.t))
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/signing-qa-closed-source-preparation/scoped-consent-20261011/qa-windows-file-identity-20261013/candidate/scripts/stage_derived_owner_inputs.py:380: in &lt;lambda&gt;
+    response = http._bounded_io(lambda timeout: transport.open(GIT_PUBLIC_API + route, headers, timeout),
+                                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = &lt;qa_inert_git_transport.Fixture object at 0x7fe673b4fd90&gt;
+url = 'https://api.github.com/repos/justintanghx/CostFlow/contents/tools/public-supply/inno-6.4.0-666bbba8/public-tools.zip?ref=bbcbb30cf33f0b19efba64eb3623d8948dfb2273'
+headers = {'Authorization': 'Bearer inert-source-token', 'X-GitHub-Api-Version': '2026-03-10', 'Accept': 'application/vnd.github.object+json'}
+timeout = 30
+
+    def open(self, url, headers, timeout):
+        assert url.startswith(g.GIT_PUBLIC_API) and timeout &gt; 0
+        assert headers['Authorization'] == 'Bearer inert-source-token'
+        self.requests.append((url, dict(headers)))
+        route = url[len(g.GIT_PUBLIC_API):]
+        raw = False
+        if route == '': body = json.dumps(self.repo).encode()
+        elif route == '/git/commits/' + g.GIT_PUBLIC_COMMIT: body = json.dumps(self.commit).encode()
+        elif route == '/contents/' + g.GIT_PUBLIC_PATH + '?ref=' + g.GIT_PUBLIC_COMMIT:
+            self.contents_calls += 1
+&gt;           item = copy.deepcopy(self.item)
+                   ^^^^
+E           NameError: name 'copy' is not defined. Did you forget to import 'copy'?
+
+docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/signing-qa-closed-source-preparation/scoped-consent-20261011/qa-windows-file-identity-20261013/git_public_tools_fixture.py:52: NameError</failure></testcase><testcase classname="docs.signing-owner-approval.full-setup-import-20261009.release-original-download-20261011.signing-qa-closed-source-preparation.scoped-consent-20261011.qa-windows-file-identity-20261013.test_qa_windows_identity" name="test_corrected_actual_reader_still_rejects_handle_or_closed_path_change[change0-public_reconstruct]" time="0.066"><failure message="KeyError: 'name'">tmp_path = PosixPath('/tmp/pytest-of-agent/pytest-11/test_corrected_actual_reader_s1')
+monkeypatch = &lt;_pytest.monkeypatch.MonkeyPatch object at 0x7fe673aee350&gt;
+reader = 'public_reconstruct', change = ('handle', 'st_ctime_ns')
+
+    @pytest.mark.parametrize('reader',READERS)
+    @pytest.mark.parametrize('change',[('handle','st_ctime_ns'),('path','st_ino'),('path','st_birthtime_ns')])
+    def test_corrected_actual_reader_still_rejects_handle_or_closed_path_change(tmp_path,monkeypatch,reader,change):
+        with pytest.raises((AssertionError,ValueError,RuntimeError)):
+&gt;           read_actual(reader,'candidate',tmp_path,monkeypatch,change)
+
+docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/signing-qa-closed-source-preparation/scoped-consent-20261011/qa-windows-file-identity-20261013/test_qa_windows_identity.py:91: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/signing-qa-closed-source-preparation/scoped-consent-20261011/qa-windows-file-identity-20261013/test_qa_windows_identity.py:56: in read_actual
+    final=next(s for s in steps if s['name']=='Prepare identical public byte supplier outside the frozen controller')
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+.0 = &lt;list_iterator object at 0x7fe673b93400&gt;
+
+&gt;   final=next(s for s in steps if s['name']=='Prepare identical public byte supplier outside the frozen controller')
+                                   ^^^^^^^^^
+E   KeyError: 'name'
+
+docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/signing-qa-closed-source-preparation/scoped-consent-20261011/qa-windows-file-identity-20261013/test_qa_windows_identity.py:56: KeyError</failure></testcase><testcase classname="docs.signing-owner-approval.full-setup-import-20261009.release-original-download-20261011.signing-qa-closed-source-preparation.scoped-consent-20261011.qa-windows-file-identity-20261013.test_qa_windows_identity" name="test_corrected_actual_reader_still_rejects_handle_or_closed_path_change[change0-input_reconstruct]" time="0.064"><failure message="KeyError: 'name'">tmp_path = PosixPath('/tmp/pytest-of-agent/pytest-11/test_corrected_actual_reader_s2')
+monkeypatch = &lt;_pytest.monkeypatch.MonkeyPatch object at 0x7fe6726e7040&gt;
+reader = 'input_reconstruct', change = ('handle', 'st_ctime_ns')
+
+    @pytest.mark.parametrize('reader',READERS)
+    @pytest.mark.parametrize('change',[('handle','st_ctime_ns'),('path','st_ino'),('path','st_birthtime_ns')])
+    def test_corrected_actual_reader_still_rejects_handle_or_closed_path_change(tmp_path,monkeypatch,reader,change):
+        with pytest.raises((AssertionError,ValueError,RuntimeError)):
+&gt;           read_actual(reader,'candidate',tmp_path,monkeypatch,change)
+
+docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/signing-qa-closed-source-preparation/scoped-consent-20261011/qa-windows-file-identity-20261013/test_qa_windows_identity.py:91: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/signing-qa-closed-source-preparation/scoped-consent-20261011/qa-windows-file-identity-20261013/test_qa_windows_identity.py:59: in read_actual
+    final=next(s for s in steps if s['name'].startswith('Select prior grant '))
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+.0 = &lt;list_iterator object at 0x7fe679356530&gt;
+
+&gt;   final=next(s for s in steps if s['name'].startswith('Select prior grant '))
+                                   ^^^^^^^^^
+E   KeyError: 'name'
+
+docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/signing-qa-closed-source-preparation/scoped-consent-20261011/qa-windows-file-identity-20261013/test_qa_windows_identity.py:59: KeyError</failure></testcase><testcase classname="docs.signing-owner-approval.full-setup-import-20261009.release-original-download-20261011.signing-qa-closed-source-preparation.scoped-consent-20261011.qa-windows-file-identity-20261013.test_qa_windows_identity" name="test_corrected_actual_reader_still_rejects_handle_or_closed_path_change[change0-load_bridge]" time="0.003" /><testcase classname="docs.signing-owner-approval.full-setup-import-20261009.release-original-download-20261011.signing-qa-closed-source-preparation.scoped-consent-20261011.qa-windows-file-identity-20261013.test_qa_windows_identity" name="test_corrected_actual_reader_still_rejects_handle_or_closed_path_change[change1-git_zip]" time="0.031"><failure message="NameError: name 'copy' is not defined. Did you forget to import 'copy'?">tmp_path = PosixPath('/tmp/pytest-of-agent/pytest-11/test_corrected_actual_reader_s4')
+monkeypatch = &lt;_pytest.monkeypatch.MonkeyPatch object at 0x7fe673b668d0&gt;
+reader = 'git_zip', change = ('path', 'st_ino')
+
+    @pytest.mark.parametrize('reader',READERS)
+    @pytest.mark.parametrize('change',[('handle','st_ctime_ns'),('path','st_ino'),('path','st_birthtime_ns')])
+    def test_corrected_actual_reader_still_rejects_handle_or_closed_path_change(tmp_path,monkeypatch,reader,change):
+        with pytest.raises((AssertionError,ValueError,RuntimeError)):
+&gt;           read_actual(reader,'candidate',tmp_path,monkeypatch,change)
+
+docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/signing-qa-closed-source-preparation/scoped-consent-20261011/qa-windows-file-identity-20261013/test_qa_windows_identity.py:91: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/signing-qa-closed-source-preparation/scoped-consent-20261011/qa-windows-file-identity-20261013/test_qa_windows_identity.py:39: in read_actual
+    proof=qa.git_public_tools(f.env,f.owner,f.http,transport=f,clock=f.clock,now=f.now)
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/signing-qa-closed-source-preparation/scoped-consent-20261011/qa-windows-file-identity-20261013/candidate/scripts/stage_derived_owner_inputs.py:449: in git_public_tools
+    git_public_metadata(http, transport, token, deadline, clock)
+docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/signing-qa-closed-source-preparation/scoped-consent-20261011/qa-windows-file-identity-20261013/candidate/scripts/stage_derived_owner_inputs.py:408: in git_public_metadata
+    item = decode(git_public_get(http, transport, '/contents/' + GIT_PUBLIC_PATH + '?ref=' + GIT_PUBLIC_COMMIT,
+docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/signing-qa-closed-source-preparation/scoped-consent-20261011/qa-windows-file-identity-20261013/candidate/scripts/stage_derived_owner_inputs.py:380: in git_public_get
+    response = http._bounded_io(lambda timeout: transport.open(GIT_PUBLIC_API + route, headers, timeout),
+docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/signing-qa-closed-source-preparation/scoped-consent-20261011/qa-windows-file-identity-20261013/git_public_tools_fixture.py:35: in bounded
+    return fn(min(30, deadline - self.t))
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/signing-qa-closed-source-preparation/scoped-consent-20261011/qa-windows-file-identity-20261013/candidate/scripts/stage_derived_owner_inputs.py:380: in &lt;lambda&gt;
+    response = http._bounded_io(lambda timeout: transport.open(GIT_PUBLIC_API + route, headers, timeout),
+                                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = &lt;qa_inert_git_transport.Fixture object at 0x7fe6726f0e10&gt;
+url = 'https://api.github.com/repos/justintanghx/CostFlow/contents/tools/public-supply/inno-6.4.0-666bbba8/public-tools.zip?ref=bbcbb30cf33f0b19efba64eb3623d8948dfb2273'
+headers = {'Authorization': 'Bearer inert-source-token', 'X-GitHub-Api-Version': '2026-03-10', 'Accept': 'application/vnd.github.object+json'}
+timeout = 30
+
+    def open(self, url, headers, timeout):
+        assert url.startswith(g.GIT_PUBLIC_API) and timeout &gt; 0
+        assert headers['Authorization'] == 'Bearer inert-source-token'
+        self.requests.append((url, dict(headers)))
+        route = url[len(g.GIT_PUBLIC_API):]
+        raw = False
+        if route == '': body = json.dumps(self.repo).encode()
+        elif route == '/git/commits/' + g.GIT_PUBLIC_COMMIT: body = json.dumps(self.commit).encode()
+        elif route == '/contents/' + g.GIT_PUBLIC_PATH + '?ref=' + g.GIT_PUBLIC_COMMIT:
+            self.contents_calls += 1
+&gt;           item = copy.deepcopy(self.item)
+                   ^^^^
+E           NameError: name 'copy' is not defined. Did you forget to import 'copy'?
+
+docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/signing-qa-closed-source-preparation/scoped-consent-20261011/qa-windows-file-identity-20261013/git_public_tools_fixture.py:52: NameError</failure></testcase><testcase classname="docs.signing-owner-approval.full-setup-import-20261009.release-original-download-20261011.signing-qa-closed-source-preparation.scoped-consent-20261011.qa-windows-file-identity-20261013.test_qa_windows_identity" name="test_corrected_actual_reader_still_rejects_handle_or_closed_path_change[change1-public_reconstruct]" time="0.065"><failure message="KeyError: 'name'">tmp_path = PosixPath('/tmp/pytest-of-agent/pytest-11/test_corrected_actual_reader_s5')
+monkeypatch = &lt;_pytest.monkeypatch.MonkeyPatch object at 0x7fe673b4b750&gt;
+reader = 'public_reconstruct', change = ('path', 'st_ino')
+
+    @pytest.mark.parametrize('reader',READERS)
+    @pytest.mark.parametrize('change',[('handle','st_ctime_ns'),('path','st_ino'),('path','st_birthtime_ns')])
+    def test_corrected_actual_reader_still_rejects_handle_or_closed_path_change(tmp_path,monkeypatch,reader,change):
+        with pytest.raises((AssertionError,ValueError,RuntimeError)):
+&gt;           read_actual(reader,'candidate',tmp_path,monkeypatch,change)
+
+docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/signing-qa-closed-source-preparation/scoped-consent-20261011/qa-windows-file-identity-20261013/test_qa_windows_identity.py:91: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/signing-qa-closed-source-preparation/scoped-consent-20261011/qa-windows-file-identity-20261013/test_qa_windows_identity.py:56: in read_actual
+    final=next(s for s in steps if s['name']=='Prepare identical public byte supplier outside the frozen controller')
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+.0 = &lt;list_iterator object at 0x7fe673a3b700&gt;
+
+&gt;   final=next(s for s in steps if s['name']=='Prepare identical public byte supplier outside the frozen controller')
+                                   ^^^^^^^^^
+E   KeyError: 'name'
+
+docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/signing-qa-closed-source-preparation/scoped-consent-20261011/qa-windows-file-identity-20261013/test_qa_windows_identity.py:56: KeyError</failure></testcase><testcase classname="docs.signing-owner-approval.full-setup-import-20261009.release-original-download-20261011.signing-qa-closed-source-preparation.scoped-consent-20261011.qa-windows-file-identity-20261013.test_qa_windows_identity" name="test_corrected_actual_reader_still_rejects_handle_or_closed_path_change[change1-input_reconstruct]" time="0.067"><failure message="KeyError: 'name'">tmp_path = PosixPath('/tmp/pytest-of-agent/pytest-11/test_corrected_actual_reader_s6')
+monkeypatch = &lt;_pytest.monkeypatch.MonkeyPatch object at 0x7fe673b4b540&gt;
+reader = 'input_reconstruct', change = ('path', 'st_ino')
+
+    @pytest.mark.parametrize('reader',READERS)
+    @pytest.mark.parametrize('change',[('handle','st_ctime_ns'),('path','st_ino'),('path','st_birthtime_ns')])
+    def test_corrected_actual_reader_still_rejects_handle_or_closed_path_change(tmp_path,monkeypatch,reader,change):
+        with pytest.raises((AssertionError,ValueError,RuntimeError)):
+&gt;           read_actual(reader,'candidate',tmp_path,monkeypatch,change)
+
+docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/signing-qa-closed-source-preparation/scoped-consent-20261011/qa-windows-file-identity-20261013/test_qa_windows_identity.py:91: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/signing-qa-closed-source-preparation/scoped-consent-20261011/qa-windows-file-identity-20261013/test_qa_windows_identity.py:59: in read_actual
+    final=next(s for s in steps if s['name'].startswith('Select prior grant '))
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+.0 = &lt;list_iterator object at 0x7fe679403fa0&gt;
+
+&gt;   final=next(s for s in steps if s['name'].startswith('Select prior grant '))
+                                   ^^^^^^^^^
+E   KeyError: 'name'
+
+docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/signing-qa-closed-source-preparation/scoped-consent-20261011/qa-windows-file-identity-20261013/test_qa_windows_identity.py:59: KeyError</failure></testcase><testcase classname="docs.signing-owner-approval.full-setup-import-20261009.release-original-download-20261011.signing-qa-closed-source-preparation.scoped-consent-20261011.qa-windows-file-identity-20261013.test_qa_windows_identity" name="test_corrected_actual_reader_still_rejects_handle_or_closed_path_change[change1-load_bridge]" time="0.007" /><testcase classname="docs.signing-owner-approval.full-setup-import-20261009.release-original-download-20261011.signing-qa-closed-source-preparation.scoped-consent-20261011.qa-windows-file-identity-20261013.test_qa_windows_identity" name="test_corrected_actual_reader_still_rejects_handle_or_closed_path_change[change2-git_zip]" time="0.027"><failure message="NameError: name 'copy' is not defined. Did you forget to import 'copy'?">tmp_path = PosixPath('/tmp/pytest-of-agent/pytest-11/test_corrected_actual_reader_s8')
+monkeypatch = &lt;_pytest.monkeypatch.MonkeyPatch object at 0x7fe672667e30&gt;
+reader = 'git_zip', change = ('path', 'st_birthtime_ns')
+
+    @pytest.mark.parametrize('reader',READERS)
+    @pytest.mark.parametrize('change',[('handle','st_ctime_ns'),('path','st_ino'),('path','st_birthtime_ns')])
+    def test_corrected_actual_reader_still_rejects_handle_or_closed_path_change(tmp_path,monkeypatch,reader,change):
+        with pytest.raises((AssertionError,ValueError,RuntimeError)):
+&gt;           read_actual(reader,'candidate',tmp_path,monkeypatch,change)
+
+docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/signing-qa-closed-source-preparation/scoped-consent-20261011/qa-windows-file-identity-20261013/test_qa_windows_identity.py:91: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/signing-qa-closed-source-preparation/scoped-consent-20261011/qa-windows-file-identity-20261013/test_qa_windows_identity.py:39: in read_actual
+    proof=qa.git_public_tools(f.env,f.owner,f.http,transport=f,clock=f.clock,now=f.now)
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/signing-qa-closed-source-preparation/scoped-consent-20261011/qa-windows-file-identity-20261013/candidate/scripts/stage_derived_owner_inputs.py:449: in git_public_tools
+    git_public_metadata(http, transport, token, deadline, clock)
+docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/signing-qa-closed-source-preparation/scoped-consent-20261011/qa-windows-file-identity-20261013/candidate/scripts/stage_derived_owner_inputs.py:408: in git_public_metadata
+    item = decode(git_public_get(http, transport, '/contents/' + GIT_PUBLIC_PATH + '?ref=' + GIT_PUBLIC_COMMIT,
+docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/signing-qa-closed-source-preparation/scoped-consent-20261011/qa-windows-file-identity-20261013/candidate/scripts/stage_derived_owner_inputs.py:380: in git_public_get
+    response = http._bounded_io(lambda timeout: transport.open(GIT_PUBLIC_API + route, headers, timeout),
+docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/signing-qa-closed-source-preparation/scoped-consent-20261011/qa-windows-file-identity-20261013/git_public_tools_fixture.py:35: in bounded
+    return fn(min(30, deadline - self.t))
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/signing-qa-closed-source-preparation/scoped-consent-20261011/qa-windows-file-identity-20261013/candidate/scripts/stage_derived_owner_inputs.py:380: in &lt;lambda&gt;
+    response = http._bounded_io(lambda timeout: transport.open(GIT_PUBLIC_API + route, headers, timeout),
+                                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = &lt;qa_inert_git_transport.Fixture object at 0x7fe679336ea0&gt;
+url = 'https://api.github.com/repos/justintanghx/CostFlow/contents/tools/public-supply/inno-6.4.0-666bbba8/public-tools.zip?ref=bbcbb30cf33f0b19efba64eb3623d8948dfb2273'
+headers = {'Authorization': 'Bearer inert-source-token', 'X-GitHub-Api-Version': '2026-03-10', 'Accept': 'application/vnd.github.object+json'}
+timeout = 30
+
+    def open(self, url, headers, timeout):
+        assert url.startswith(g.GIT_PUBLIC_API) and timeout &gt; 0
+        assert headers['Authorization'] == 'Bearer inert-source-token'
+        self.requests.append((url, dict(headers)))
+        route = url[len(g.GIT_PUBLIC_API):]
+        raw = False
+        if route == '': body = json.dumps(self.repo).encode()
+        elif route == '/git/commits/' + g.GIT_PUBLIC_COMMIT: body = json.dumps(self.commit).encode()
+        elif route == '/contents/' + g.GIT_PUBLIC_PATH + '?ref=' + g.GIT_PUBLIC_COMMIT:
+            self.contents_calls += 1
+&gt;           item = copy.deepcopy(self.item)
+                   ^^^^
+E           NameError: name 'copy' is not defined. Did you forget to import 'copy'?
+
+docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/signing-qa-closed-source-preparation/scoped-consent-20261011/qa-windows-file-identity-20261013/git_public_tools_fixture.py:52: NameError</failure></testcase><testcase classname="docs.signing-owner-approval.full-setup-import-20261009.release-original-download-20261011.signing-qa-closed-source-preparation.scoped-consent-20261011.qa-windows-file-identity-20261013.test_qa_windows_identity" name="test_corrected_actual_reader_still_rejects_handle_or_closed_path_change[change2-public_reconstruct]" time="0.072"><failure message="KeyError: 'name'">tmp_path = PosixPath('/tmp/pytest-of-agent/pytest-11/test_corrected_actual_reader_s9')
+monkeypatch = &lt;_pytest.monkeypatch.MonkeyPatch object at 0x7fe673a94050&gt;
+reader = 'public_reconstruct', change = ('path', 'st_birthtime_ns')
+
+    @pytest.mark.parametrize('reader',READERS)
+    @pytest.mark.parametrize('change',[('handle','st_ctime_ns'),('path','st_ino'),('path','st_birthtime_ns')])
+    def test_corrected_actual_reader_still_rejects_handle_or_closed_path_change(tmp_path,monkeypatch,reader,change):
+        with pytest.raises((AssertionError,ValueError,RuntimeError)):
+&gt;           read_actual(reader,'candidate',tmp_path,monkeypatch,change)
+
+docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/signing-qa-closed-source-preparation/scoped-consent-20261011/qa-windows-file-identity-20261013/test_qa_windows_identity.py:91: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/signing-qa-closed-source-preparation/scoped-consent-20261011/qa-windows-file-identity-20261013/test_qa_windows_identity.py:56: in read_actual
+    final=next(s for s in steps if s['name']=='Prepare identical public byte supplier outside the frozen controller')
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+.0 = &lt;list_iterator object at 0x7fe673a40dc0&gt;
+
+&gt;   final=next(s for s in steps if s['name']=='Prepare identical public byte supplier outside the frozen controller')
+                                   ^^^^^^^^^
+E   KeyError: 'name'
+
+docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/signing-qa-closed-source-preparation/scoped-consent-20261011/qa-windows-file-identity-20261013/test_qa_windows_identity.py:56: KeyError</failure></testcase><testcase classname="docs.signing-owner-approval.full-setup-import-20261009.release-original-download-20261011.signing-qa-closed-source-preparation.scoped-consent-20261011.qa-windows-file-identity-20261013.test_qa_windows_identity" name="test_corrected_actual_reader_still_rejects_handle_or_closed_path_change[change2-input_reconstruct]" time="0.066"><failure message="KeyError: 'name'">tmp_path = PosixPath('/tmp/pytest-of-agent/pytest-11/test_corrected_actual_reader_s10')
+monkeypatch = &lt;_pytest.monkeypatch.MonkeyPatch object at 0x7fe6739fa7d0&gt;
+reader = 'input_reconstruct', change = ('path', 'st_birthtime_ns')
+
+    @pytest.mark.parametrize('reader',READERS)
+    @pytest.mark.parametrize('change',[('handle','st_ctime_ns'),('path','st_ino'),('path','st_birthtime_ns')])
+    def test_corrected_actual_reader_still_rejects_handle_or_closed_path_change(tmp_path,monkeypatch,reader,change):
+        with pytest.raises((AssertionError,ValueError,RuntimeError)):
+&gt;           read_actual(reader,'candidate',tmp_path,monkeypatch,change)
+
+docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/signing-qa-closed-source-preparation/scoped-consent-20261011/qa-windows-file-identity-20261013/test_qa_windows_identity.py:91: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/signing-qa-closed-source-preparation/scoped-consent-20261011/qa-windows-file-identity-20261013/test_qa_windows_identity.py:59: in read_actual
+    final=next(s for s in steps if s['name'].startswith('Select prior grant '))
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+.0 = &lt;list_iterator object at 0x7fe673a347c0&gt;
+
+&gt;   final=next(s for s in steps if s['name'].startswith('Select prior grant '))
+                                   ^^^^^^^^^
+E   KeyError: 'name'
+
+docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/signing-qa-closed-source-preparation/scoped-consent-20261011/qa-windows-file-identity-20261013/test_qa_windows_identity.py:59: KeyError</failure></testcase><testcase classname="docs.signing-owner-approval.full-setup-import-20261009.release-original-download-20261011.signing-qa-closed-source-preparation.scoped-consent-20261011.qa-windows-file-identity-20261013.test_qa_windows_identity" name="test_corrected_actual_reader_still_rejects_handle_or_closed_path_change[change2-load_bridge]" time="0.003" /><testcase classname="docs.signing-owner-approval.full-setup-import-20261009.release-original-download-20261011.signing-qa-closed-source-preparation.scoped-consent-20261011.qa-windows-file-identity-20261013.test_qa_windows_identity" name="test_actual_workflow_chunks_rebuild_both_helpers_and_contracts_stay_closed" time="0.134"><failure message="KeyError: 'name'">tmp_path = PosixPath('/tmp/pytest-of-agent/pytest-11/test_actual_workflow_chunks_re0')
+monkeypatch = &lt;_pytest.monkeypatch.MonkeyPatch object at 0x7fe673ac7070&gt;
+
+    def test_actual_workflow_chunks_rebuild_both_helpers_and_contracts_stay_closed(tmp_path,monkeypatch):
+        old=yaml.safe_load((HERE/'original'/WORKFLOW).read_text());new=yaml.safe_load((HERE/'candidate'/WORKFLOW).read_text())
+        b=old['jobs']['completed_package_qa'];a=new['jobs']['completed_package_qa']
+        assert {k:v for k,v in old.items() if k!='jobs'}=={k:v for k,v in new.items() if k!='jobs'}
+        assert {k:v for k,v in b.items() if k!='steps'}=={k:v for k,v in a.items() if k!='steps'}
+        assert a['if'] is False and a['permissions']=={'actions':'read'} and new['permissions']=={}
+        assert len(a['steps'])==len(b['steps'])
+        for before,after in zip(b['steps'],a['steps']):
+            assert {k:v for k,v in before.items() if k!='run'}=={k:v for k,v in after.items() if k!='run'}
+            assert len(after.get('run',''))&lt;=21000
+        monkeypatch.setenv('RUNNER_TEMP',str(tmp_path));monkeypatch.setenv('GITHUB_WORKSPACE',str(tmp_path/'workspace'))
+        (tmp_path/'workspace/source').mkdir(parents=True)
+        for step in a['steps']:
+&gt;           if step['name'].startswith(('Stage fixed costflow-public-tool-delivery.py part ','Stage fixed costflow-qa-input-delivery.py part ')):
+               ^^^^^^^^^^^^
+E           KeyError: 'name'
+
+docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/signing-qa-closed-source-preparation/scoped-consent-20261011/qa-windows-file-identity-20261013/test_qa_windows_identity.py:107: KeyError</failure></testcase><testcase classname="docs.signing-owner-approval.full-setup-import-20261009.release-original-download-20261011.signing-qa-closed-source-preparation.scoped-consent-20261011.qa-windows-file-identity-20261013.test_qa_windows_identity" name="test_original_authority_bodies_owner_packet_and_unrelated_functions_are_immutable" time="0.033" /></testsuite></testsuites>

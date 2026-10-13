@@ -1,0 +1,102 @@
+{
+  "changed_owner_sites": [
+    "candidate/owner-public-git-delivery.py: git_public_tools ZIP readback",
+    "candidate/owner-public-git.steps.yml: fifth step reconstruct (propagated into complete docs workflow)"
+  ],
+  "current_native_qualified": false,
+  "documentation": [
+    "https://docs.python.org/3.13/library/os.html#os.stat_result",
+    "https://docs.python.org/3.14/library/os.html#os.stat_result",
+    "https://learn.microsoft.com/en-us/windows/win32/api/winbase/ns-winbase-file_basic_info",
+    "https://github.com/python/cpython/issues/157671"
+  ],
+  "fix": "Same cross-API key in both owner readers: dev,ino,size,mtime_ns and Windows birthtime_ns. POSIX retains ctime_ns. Same-method snapshots add ctime_ns and are compared fstat-to-fstat and path-to-path; no rounding, tolerance or missing-birthtime fallback.",
+  "local_report": {
+    "fstat_ctime_ns": 1791853446187463800,
+    "other_reported_equal": [
+      "st_dev",
+      "st_ino",
+      "st_size",
+      "st_mtime_ns"
+    ],
+    "path_ctime_ns": 1791853446186472000,
+    "readonly_concatenation": "31329B/hash83733f69 matched; not an execution pass",
+    "source": "Parent independent actual local task, Python3.14 patch unspecified",
+    "step5": "failed before hashing",
+    "steps1_4": "passed"
+  },
+  "new_actual_windows_validation": "NOT_RUN",
+  "new_review_status": "PENDING_INDEPENDENT_REVIEW",
+  "related_unchanged_sites": [
+    {
+      "changed_this_task": false,
+      "path": "docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/signing-qa-closed-source-preparation/scoped-consent-20261011/candidate/scripts/stage_derived_owner_inputs.py",
+      "sha256": "01f6533331ab89c6b8e64dc069cf0814678bae6c8fcbc12cba4e6514b9f311e0",
+      "sites": [
+        "git_public_tools.identity/readback"
+      ],
+      "status": "Same mixed path/fstat ctime pattern; separately review before Windows use. No installed QA readback claimed."
+    },
+    {
+      "changed_this_task": false,
+      "path": "docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/signing-qa-closed-source-preparation/scoped-consent-20261011/candidate/.github/workflows/cloud-signing-prepared.yml",
+      "sha256": "88efb47aaf14e0170104cfe260bdc88b64963527814cbe0e894c4e2262f020c0",
+      "sites": [
+        "Prepare identical public byte supplier outside the frozen controller: reconstruct",
+        "Select prior grant ${{ inputs.owner_authorization_sha256 }} pin ${{ inputs.issuer_pin_sha256 }}: reconstruct"
+      ],
+      "status": "Same mixed path/fstat ctime pattern; separately review before Windows use. No installed QA readback claimed."
+    },
+    {
+      "changed_this_task": false,
+      "path": "docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/signing-qa-closed-source-preparation/scoped-consent-20261011/candidate/scripts/qa/exact-run/input_delivery.py",
+      "sha256": "92d17e83ccb39f4d0b57f5ecfabdc89bb1cab81b26b658ad8cbf40fb5583cbae",
+      "sites": [
+        "load_bridge.identity/readback"
+      ],
+      "status": "Same mixed path/fstat ctime pattern; separately review before Windows use. No installed QA readback claimed."
+    }
+  ],
+  "retained_controls": [
+    "ordinary path and ancestors before open",
+    "path/held file ID match",
+    "same held handle ctime/mtime/identity before and after read",
+    "ordinary path after close, same-path snapshot and same closed path/held file identity",
+    "exact sizes and hashes",
+    "exclusive writes, owned-file cleanup and failure closure",
+    "original preparation and batch deadlines, private env separation and immutable approval bodies"
+  ],
+  "schema": "costflow.windows_file_identity_analysis.v1",
+  "sources": [
+    {
+      "bytes": 487214,
+      "path": "Modules/posixmodule.c",
+      "sha256": "d7c234fe19bf204c9c776caf9e4619a0327ff535e6f4fc29f5bcd6f9b1a98eaf",
+      "source": "https://raw.githubusercontent.com/python/cpython/v3.13.7/Modules/posixmodule.c",
+      "version": "v3.13.7"
+    },
+    {
+      "bytes": 87660,
+      "path": "Python/fileutils.c",
+      "sha256": "120c3277a0d5557e6fec23396ace2613582dbcea72ca40b5dba202b2073a1788",
+      "source": "https://raw.githubusercontent.com/python/cpython/v3.13.7/Python/fileutils.c",
+      "version": "v3.13.7"
+    },
+    {
+      "bytes": 493061,
+      "path": "Modules/posixmodule.c",
+      "sha256": "1d7d6dc77a28d0cbc16054a3e382a1d50cc60656ac6ea7beb38baa88b2bac86a",
+      "source": "https://raw.githubusercontent.com/python/cpython/v3.14.0/Modules/posixmodule.c",
+      "version": "v3.14.0"
+    },
+    {
+      "bytes": 88003,
+      "path": "Python/fileutils.c",
+      "sha256": "7141679d2d4d1ac7faa9f17b4fa3596e042bbd4d32bbab659bb5336c24b79d95",
+      "source": "https://raw.githubusercontent.com/python/cpython/v3.14.0/Python/fileutils.c",
+      "version": "v3.14.0"
+    }
+  ],
+  "target_runtime": "Original exact3.13.7 pin remains; do not dismiss as3.14-only and do not qualify3.13.7 by Linux simulation",
+  "verified_mechanism": "In both exact v3.13.7 and v3.14.0 sources, _Py_attribute_data_to_stat maps CreationTime to birthtime and ChangeTime to ctime; win32_xstat overwrites path ctime with birthtime; _Py_fstat_noraise/os_fstat_impl do not apply that override. Locate by named functions and archived source SHA, not line-number assumptions."
+}

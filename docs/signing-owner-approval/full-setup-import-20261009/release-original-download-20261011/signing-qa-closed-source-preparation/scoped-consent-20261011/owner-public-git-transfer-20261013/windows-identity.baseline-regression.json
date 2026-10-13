@@ -1,0 +1,23 @@
+{
+  "execution": "Actual old reader functions under injected Windows metadata on inert Linux files; network/subprocess forbidden; no Windows/PowerShell execution",
+  "handle_ctime_ns": 1791853446187463800,
+  "native_qualified": false,
+  "old_helper_sha256": "83733f69b2cdac427c4eca80ac1c23c9b2e9f44eb7ac4a2d721c4d6940634069",
+  "path_ctime_ns": 1791853446186472000,
+  "results": [
+    {
+      "exception": "AssertionError",
+      "expected_old_failure": true,
+      "message": "",
+      "reader": "reconstruct"
+    },
+    {
+      "exception": "WiringError",
+      "expected_old_failure": true,
+      "message": "OWNER_GIT_WRITE",
+      "reader": "git_zip"
+    }
+  ],
+  "schema": "costflow.windows_identity_baseline_regression.v1",
+  "source_commit": "21146d0f4fff5b5a5b13628453f01566b1fd826a"
+}

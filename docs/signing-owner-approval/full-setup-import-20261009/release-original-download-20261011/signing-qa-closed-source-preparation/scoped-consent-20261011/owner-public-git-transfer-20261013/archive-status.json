@@ -2,13 +2,13 @@
   "activation_allowed": false,
   "approval": false,
   "archive_scope": "Existing docs review directory only; no installed workflow, main, Signing, tag, variable, permission or credential change",
-  "closed_candidate_review": "Prior shell defect closed; no new concrete defect reported. Helper, five Python bodies, single clock, credential scope and closed gates retained.",
+  "closed_candidate_review": "Historical Library version1 shell review accepted; actual local validation subsequently failed its fifth step. New Windows identity correction pending independent review.",
   "execution_authorized": false,
   "independent_actual_powershell_validation": {
     "directly_observed_by_archive_task": false,
     "native_qualified": false,
     "provenance": "Parent reports separate local independent task in progress",
-    "status": "IN_PROGRESS_NOT_PASSED"
+    "status": "PREVIOUS_CANDIDATE_FAILED_STEP5_CURRENT_CORRECTION_NOT_VALIDATED"
   },
   "library_reviewed": {
     "file_id": "file_000000006a4482069b85470cdeefc7e7",
@@ -20,5 +20,5 @@
   "native_qualified": false,
   "schema": "costflow.owner_public_git_archive_status.v1",
   "source": "Parent delegation: independent review actually retrieved Library version1 and verified ZIP/workflow/diff identities; this task does not invent a review result",
-  "test_results": "Retained16-case directed inert result; no rerun for this metadata-only archive"
+  "test_results": "Retained historical16-case shell result; current13 Windows metadata regressions and16 existing contracts passed offline; no Windows/PowerShell qualification."
 }

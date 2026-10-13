@@ -166,7 +166,11 @@ def load_bridge(path):
             or any(p.is_symlink() or p.is_junction() for p in (path, *path.parents))):
         raise ValueError
     def identity(value):
-        return (value.st_dev, value.st_ino, value.st_size, value.st_mtime_ns, value.st_ctime_ns)
+        # Windows path ctime is creation time; handle ctime is metadata change time.
+        stamp = value.st_birthtime_ns if os.name == 'nt' else value.st_ctime_ns
+        return (value.st_dev, value.st_ino, value.st_size, value.st_mtime_ns, stamp)
+    def snapshot(value):
+        return identity(value) + (value.st_ctime_ns,)
     before = path.stat(follow_symlinks=False)
     if not stat.S_ISREG(before.st_mode) or before.st_size != BRIDGE_BYTES:
         raise ValueError
@@ -175,10 +179,11 @@ def load_bridge(path):
         if not stat.S_ISREG(opened.st_mode) or identity(opened) != identity(before):
             raise ValueError
         raw = stream.read(BRIDGE_BYTES + 1)
-        if identity(os.fstat(stream.fileno())) != identity(opened):
+        if snapshot(os.fstat(stream.fileno())) != snapshot(opened):
             raise ValueError
+    after = path.stat(follow_symlinks=False)
     if (any(p.is_symlink() or p.is_junction() for p in (path, *path.parents))
-            or identity(path.stat(follow_symlinks=False)) != identity(opened)
+            or snapshot(after) != snapshot(before) or identity(after) != identity(opened)
             or len(raw) != BRIDGE_BYTES or hashlib.sha256(raw).hexdigest() != BRIDGE_SHA256):
         raise ValueError
     spec = importlib.util.spec_from_file_location("accepted_qa_bridge", path)

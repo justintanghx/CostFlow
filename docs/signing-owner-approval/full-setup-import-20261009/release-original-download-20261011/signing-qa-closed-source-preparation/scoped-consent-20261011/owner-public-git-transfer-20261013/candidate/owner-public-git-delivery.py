@@ -466,7 +466,11 @@ def git_public_tools(environ, owner_root, http, *, transport=None, clock=time.mo
     # Existing consumer requires this directory to contain exactly one ordinary public-tools.zip.
     # No Git receipt is placed inside it, and no artifact/run/id is invented.
     def identity(value):
-        return (value.st_dev, value.st_ino, value.st_size, value.st_mtime_ns, value.st_ctime_ns)
+        # Windows path ctime is creation time; handle ctime is metadata change time.
+        stamp = value.st_birthtime_ns if os.name == 'nt' else value.st_ctime_ns
+        return (value.st_dev, value.st_ino, value.st_size, value.st_mtime_ns, stamp)
+    def snapshot(value):
+        return identity(value) + (value.st_ctime_ns,)
     destination.mkdir()
     directory_identity = destination.stat().st_dev, destination.stat().st_ino
     target = destination / 'public-tools.zip'
@@ -479,14 +483,19 @@ def git_public_tools(environ, owner_root, http, *, transport=None, clock=time.mo
             owned_identity = owned.st_dev, owned.st_ino
             require(stream.write(raw) == len(raw), 'GIT_WRITE')
         ordinary(target)
-        require(target.stat().st_size == GIT_PUBLIC_BYTES, 'GIT_WRITE')
+        before = target.stat()
+        require(before.st_size == GIT_PUBLIC_BYTES, 'GIT_WRITE')
         with target.open('rb') as stream:
             opened = os.fstat(stream.fileno())
-            require((opened.st_dev, opened.st_ino) == owned_identity, 'GIT_WRITE')
+            require((opened.st_dev, opened.st_ino) == owned_identity
+                    and identity(opened) == identity(before), 'GIT_WRITE')
             reread = stream.read(GIT_PUBLIC_BYTES + 1)
-            require(identity(os.fstat(stream.fileno())) == identity(opened), 'GIT_WRITE')
+            require(snapshot(os.fstat(stream.fileno())) == snapshot(opened), 'GIT_WRITE')
+        ordinary(target)
+        after = target.stat()
         require(len(reread) == GIT_PUBLIC_BYTES and sha(reread) == GIT_PUBLIC_SHA256
-                and identity(target.stat()) == identity(opened) and clock() < deadline, 'GIT_WRITE')
+                and snapshot(after) == snapshot(before)
+                and identity(after) == identity(opened) and clock() < deadline, 'GIT_WRITE')
         with receipt_path.open('xb') as stream:
             stream.write((json.dumps(proof, sort_keys=True) + '\n').encode())
     except Exception:
