@@ -260,7 +260,9 @@ def test_ci_has_one_controlled_attempt_without_new_caches_or_unbounded_reports()
 def _full_receipts(tmp_path):
     shared, _ = _receipts(tmp_path)
     nodes = {
-        "a": ["tests/test_cloud_paths.py::test_client", "tests/test_cloud_environment_bootstrap.py::test_host"],
+        "a": ["tests/test_cloud_paths.py::test_client", "tests/test_cloud_environment_bootstrap.py::test_host",
+              "tests/test_cloud_disk_restore.py::test_simulated_lifecycle_cleans_exact_owned_ids_and_new_empty_volume",
+              "tests/test_cloud_disk_restore.py::test_real_unprivileged_python_child_can_use_client_as_ceiling"],
         "b": ["tests/test_cloud_view_authority.py::test_desktop"],
         "c": ["tests/test_project_navigation_postgres.py::test_qt", "tests/test_source_inventory_cold.py::test_server",
               "tests/test_publication_flow_identity_postgres.py::test_publication"],
@@ -283,6 +285,13 @@ def test_platform_union_executes_linux_ops_and_retains_desktop_clients(tmp_path)
     values, paths = _full_receipts(tmp_path)
     _write(values, paths)
     verify(paths)
+    module = "tests/test_cloud_disk_restore.py"
+    assert module in partition.LINUX_OWNER_MODULES
+    windows_a, linux_a = values[:2]
+    for node in linux_a["all_nodeids"]:
+        if node.startswith(module + "::"):
+            assert node in linux_a["selected_nodeids"] and node not in windows_a["all_nodeids"]
+            assert all(partition.node_platform(node, lane) == "linux" for lane in ("a", "b", "c"))
 
 
 PLATFORM_FIXTURE_LINUX_NODES = (

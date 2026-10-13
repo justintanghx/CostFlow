@@ -886,6 +886,7 @@ def _restore_dump(
     schemas: Sequence[str],
     timeout: int,
     dump_location: str = "/restore/input.dump",
+    stdin_archive: bool = False,
 ) -> subprocess.CompletedProcess[str]:
     command = [
         "docker",
@@ -898,6 +899,8 @@ def _restore_dump(
         database,
         "--exit-on-error",
     ]
+    if stdin_archive:
+        command.insert(2, "--interactive")
     if no_owner:
         command.append("--no-owner")
     if no_acl:
@@ -906,7 +909,8 @@ def _restore_dump(
         command.extend(("--schema", schema))
     if dump_location != "/restore/input.dump" and re.fullmatch(r"/restore/components/[0-9]+\.dump", dump_location) is None:
         raise RestoreFailure("component_dump_location_invalid")
-    command.append(dump_location)
+    if not stdin_archive:
+        command.append(dump_location)
     return _run(runner, command, timeout=timeout)
 
 
@@ -1634,7 +1638,8 @@ def _diagnostic_file_identity(info):
             info.st_uid, info.st_gid, info.st_mode, info.st_nlink)
 
 
-def _diagnostic_run(command, *, private_dir, check_capacity, synthetic_observer=None, helper_envelope=None, **kwargs):
+def _diagnostic_run(command, *, private_dir, check_capacity, synthetic_observer=None, helper_envelope=None,
+                    client_limits=None, child_observer=None, terminate_descendants=False, stdin_fd=None, **kwargs):
     """Bound both output streams and watch reserves while a Docker client runs.
 
     Files are newly created, private, unlinked TemporaryFiles. Child limits
@@ -1650,22 +1655,30 @@ def _diagnostic_run(command, *, private_dir, check_capacity, synthetic_observer=
         resource.setrlimit(resource.RLIMIT_FSIZE, (65536, 65536))
         if helper_envelope is not None:
             helper_envelope.client_limits()
+        if client_limits is not None:
+            client_limits()
 
     finish = time.monotonic() + kwargs["timeout"]
     with tempfile.TemporaryFile(dir=private_dir) as out, tempfile.TemporaryFile(dir=private_dir) as err, tempfile.TemporaryFile(dir=private_dir) as source:
         input_data = kwargs.get("input")
+        if stdin_fd is not None:
+            require_stream = os.fstat(stdin_fd)
+            if (input_data is not None or not stat.S_ISREG(require_stream.st_mode)
+                    or not 0 < require_stream.st_size <= 5 * 1024**3):
+                raise RestoreFailure("diagnostic_stdin_stream_rejected")
         if input_data is not None:
             if type(input_data) is not bytes or len(input_data) > 16 * 1024**2:
                 raise RestoreFailure("diagnostic_input_limit")
             source.write(input_data)
             source.seek(0)
         try:
-            process = subprocess.Popen(command, stdin=source if input_data is not None else subprocess.DEVNULL, stdout=out, stderr=err,
+            process = subprocess.Popen(command, stdin=stdin_fd if stdin_fd is not None else source if input_data is not None else subprocess.DEVNULL, stdout=out, stderr=err,
                                        env=kwargs["env"], preexec_fn=limits, start_new_session=True,
                                        **({"pass_fds": (helper_envelope.worker_fd,)} if helper_envelope is not None else {}))
         except (OSError, subprocess.SubprocessError):
             raise RestoreFailure("diagnostic_client_process_start_failed") from None
         try:
+            _bounded_child_started(process, child_observer, terminate_descendants)
             while process.poll() is None:
                 check_capacity()
                 if time.monotonic() >= finish:
@@ -1680,9 +1693,7 @@ def _diagnostic_run(command, *, private_dir, check_capacity, synthetic_observer=
                     out.read(65536).decode("utf-8", errors="replace"),
                     err.read(65536).decode("utf-8", errors="replace"))
         finally:
-            if process.poll() is None:
-                process.kill()
-            process.wait(timeout=5)
+            _bounded_child_finished(process, child_observer, terminate_descendants)
             if synthetic_observer is not None:
                 err.seek(0)
                 synthetic_observer(returncode=process.returncode, stderr=err.read(4096),
@@ -2276,7 +2287,35 @@ def _diagnostic_cached_image(*, runner, budget):
     return image_id, _diagnostic_startup(runner=runner, budget=budget), _diagnostic_image_defaults(budget["image"])
 
 
-def _bounded_decode(source_fd, output_fd, *, binary_fd, maximum_bytes, timeout, check_capacity, synthetic_observer=None):
+def _bounded_child_started(process, observer, terminate_descendants):
+    if terminate_descendants:
+        from scripts.phase7s_pytest_lanes import _lane_process_identity
+
+        process._costflow_spawn_identity = _lane_process_identity(process.pid)
+    if observer is not None:
+        observer("started", process)
+
+
+def _bounded_child_finished(process, observer, terminate_descendants):
+    finished = False
+    try:
+        if terminate_descendants:
+            from scripts.phase7s_pytest_lanes import _terminate_lane_process
+
+            if not _terminate_lane_process(process, grace=0.5)["cleanup_complete"]:
+                raise RestoreFailure("diagnostic_owned_process_group_cleanup_unverified")
+        else:
+            if process.poll() is None:
+                process.kill()
+            process.wait(timeout=5)
+        finished = True
+    finally:
+        if observer is not None:
+            observer("finished" if finished else "cleanup_failed", process)
+
+
+def _bounded_decode(source_fd, output_fd, *, binary_fd, maximum_bytes, timeout, check_capacity,
+                    synthetic_observer=None, child_observer=None, terminate_descendants=False):
     """Stream one already bound source FD to a new private file with hard caps."""
     import resource
 
@@ -2314,6 +2353,7 @@ def _bounded_decode(source_fd, output_fd, *, binary_fd, maximum_bytes, timeout, 
             if stderr_bytes >= 65536:
                 raise RestoreFailure("diagnostic_decode_stderr_limit")
     try:
+        _bounded_child_started(process, child_observer, terminate_descendants)
         while process.poll() is None:
             check_capacity()
             drain()
@@ -2329,9 +2369,7 @@ def _bounded_decode(source_fd, output_fd, *, binary_fd, maximum_bytes, timeout, 
         if not 0 < size <= maximum_bytes:
             raise RestoreFailure("diagnostic_decoded_size_rejected")
     finally:
-        if process.poll() is None:
-            process.kill()
-        process.wait(timeout=5)
+        _bounded_child_finished(process, child_observer, terminate_descendants)
         if synthetic_observer is not None:
             synthetic_observer(returncode=process.returncode, stderr=bytes(prefix),
                 stderr_bytes=stderr_bytes, error=sys.exc_info()[1])
@@ -4597,6 +4635,10 @@ def main(
     synthetic_component_observer=None,
 ) -> int:
     arguments = sys.argv[1:] if argv is None else argv
+    if arguments and arguments[0] == "--cloud-disk-restore":
+        from scripts.cloud_disk_restore import entry
+
+        return entry(arguments[1:], stdout=stdout or sys.stdout, runner=runner)
     if arguments and arguments[0] == "--single-db-resource-plan":
         return _single_db_resource_main(arguments[1:], stdout=stdout or sys.stdout)
     if arguments and arguments[0] == "--same-host-batch":

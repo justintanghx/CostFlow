@@ -359,7 +359,7 @@ def bounded_signals():
 
 class OwnedStack:
     relay_endpoints = {("postgres", 5432), ("kong", 8000)}
-    def __init__(self, image_ids, *, runner=subprocess.run):
+    def __init__(self, image_ids, *, runner=subprocess.run, named_volume_request_sha256=None):
         self.run_id = uuid4().hex
         self.network = "cf-auth-" + self.run_id
         self.network_pending = False
@@ -379,6 +379,9 @@ class OwnedStack:
         self.stage = "preparing"
         self.deadline = None
         self.cleanup_mode = False
+        self.named_volume_request_sha256 = named_volume_request_sha256
+        self.owned_volumes = []
+        self.cloud_container_ids = {}
 
     def command_timeout(self, maximum=20):
         if self.deadline is None:
@@ -400,6 +403,9 @@ class OwnedStack:
                 "Error response from daemon: No such container: " + args[-1],
                 "Error response from daemon: network " + args[-1] + " not found",
             }
+            if self.named_volume_request_sha256 is not None:
+                expected_absence |= {"Error: No such volume: " + args[-1],
+                                     "Error response from daemon: get " + args[-1] + ": no such volume"}
             if absent_ok and args[1:2] == ("inspect",) and result.stderr.strip() in expected_absence:
                 return None
             raise contract.RehearsalBlocked("docker:command_rejected")
@@ -416,6 +422,57 @@ class OwnedStack:
             return rows[0]
         except (ValueError, TypeError):
             raise contract.RehearsalBlocked("docker:invalid_inspection") from None
+
+    def create_owned_volume(self):
+        """One explicit cloud volume; never adopt an existing name or driver option."""
+        require(type(self.named_volume_request_sha256) is str
+                and re.fullmatch(r"[0-9a-f]{64}", self.named_volume_request_sha256)
+                and re.fullmatch(r"[0-9a-f]{32}", self.run_id), "volume:explicit_cloud_scope_required")
+        require(not self.owned_volumes, "volume:single_owned_target_required")
+        name = "cf-cloud-data-" + self.run_id
+        require(self.inspect("volume", name, absent_ok=True) is None, "volume:existing_target_refused")
+        started = time.time()
+        record = {"name": name, "created_at": None, "empty_verified": False, "unexpected_contents": False,
+                  "creation_not_before": started - 1, "creation_not_after": started + self.command_timeout() + 1}
+        self.owned_volumes.append(record)  # Reserve before a possibly ambiguous create result.
+        result = self.docker("volume", "create", "--driver", "local", "--label", LABEL + "=" + self.run_id,
+                            "--label", "com.costflow.restore.request_sha256=" + self.named_volume_request_sha256,
+                            "--label", "com.costflow.restore.profile=cloud_disk_v1", name)
+        require(result.strip() == name, "volume:create_identity_rejected")
+        self.require_owned_volume(self.inspect("volume", name), record)
+        return name
+
+    def require_owned_volume(self, info, record):
+        from datetime import datetime
+
+        expected = {LABEL: self.run_id,
+                    "com.costflow.restore.request_sha256": self.named_volume_request_sha256,
+                    "com.costflow.restore.profile": "cloud_disk_v1"}
+        require(type(info) is dict and info.get("Name") == record["name"]
+                and info.get("Labels") == expected and info.get("Driver") == "local"
+                and info.get("Scope") == "local" and not info.get("Options")
+                and type(info.get("CreatedAt")) is str and 0 < len(info["CreatedAt"]) <= 128,
+                "volume:ownership_rejected")
+        try:
+            created = datetime.fromisoformat(info["CreatedAt"].replace("Z", "+00:00"))
+            require(created.tzinfo is not None
+                    and record["creation_not_before"] <= created.timestamp() <= record["creation_not_after"],
+                    "volume:creation_window_rejected")
+        except (ValueError, TypeError):
+            raise contract.RehearsalBlocked("volume:creation_window_rejected") from None
+        require(record["created_at"] in (None, info["CreatedAt"]), "volume:creation_identity_changed")
+        record["created_at"] = info["CreatedAt"]
+
+    def mark_owned_volume_empty(self, name, *, mounted_name, empty_entry_count):
+        require(len(self.owned_volumes) == 1 and name == self.owned_volumes[0]["name"]
+                and mounted_name == name and type(empty_entry_count) is int and empty_entry_count >= 0,
+                "volume:empty_target_unverified")
+        record = self.owned_volumes[0]
+        self.require_owned_volume(self.inspect("volume", name), record)
+        if empty_entry_count:
+            record["unexpected_contents"] = True
+        require(empty_entry_count == 0, "volume:unexpected_initial_contents")
+        record["empty_verified"] = True
 
     def set_stage(self, stage):
         require(re.fullmatch(r"[a-z_]+", stage) is not None, "runtime:invalid_stage")
@@ -799,6 +856,12 @@ class OwnedStack:
                         require(info.get("Image") == image_id
                                 and info.get("Config", {}).get("Labels", {}).get(LABEL) == self.run_id,
                                 "cleanup:container_ownership")
+                        if self.named_volume_request_sha256 is not None:
+                            require(info.get("Config", {}).get("Labels", {}).get("com.costflow.restore.request_sha256")
+                                    == self.named_volume_request_sha256
+                                    and info.get("Name") == "/" + name
+                                    and self.cloud_container_ids.get(name, info.get("Id")) == info.get("Id"),
+                                    "cleanup:cloud_container_binding")
                         require(re.fullmatch(r"[0-9a-f]{64}", info.get("Id", "")) is not None,
                                 "cleanup:container_id")
                         self.docker("rm", "--force", "--volumes", info["Id"])
@@ -808,6 +871,24 @@ class OwnedStack:
                 except Exception as error:
                     note(error)
                     errors.append("container_cleanup_failed")
+            if self.named_volume_request_sha256 is not None:
+                resources["volumes"] = []
+                for record in reversed(self.owned_volumes):
+                    receipt = {"name": record["name"], "absent": False}
+                    resources["volumes"].append(receipt)
+                    try:
+                        info = self.inspect("volume", record["name"], absent_ok=True)
+                        if info is not None:
+                            self.require_owned_volume(info, record)
+                            require(not record["unexpected_contents"], "volume:unexpected_contents_retained")
+                            # No force: Docker must refuse a volume still held by any container.
+                            self.docker("volume", "rm", record["name"])
+                        require(self.inspect("volume", record["name"], absent_ok=True) is None,
+                                "volume:owned_target_remains")
+                        receipt["absent"] = True
+                    except Exception as error:
+                        note(error)
+                        errors.append("owned_volume_cleanup_failed")
             if self.network_pending:
                 resources["network"] = {"name": self.network, "absent": False}
                 try:

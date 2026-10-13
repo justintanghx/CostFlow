@@ -1,0 +1,577 @@
+"""Mock Docker/decoder contracts only; no PG, real dump, pull, or qualification."""
+import hashlib
+import json
+import os
+import subprocess
+import sys
+from datetime import UTC, datetime, timedelta
+from io import StringIO
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from scripts import cloud_disk_restore as cloud
+from scripts import phase7s_pytest_lanes as lanes
+from scripts import phase9_local_dump_restore as retained
+from scripts.real_auth_stack import LABEL, OwnedStack
+
+GIB = 1024**3
+MIB = 1024**2
+PG_IMAGE_ID = "sha256:" + "a" * 64
+PROBE_IMAGE_ID = "sha256:" + "b" * 64
+STARTUP = ["/unit-only-entrypoint", "postgres"]
+PAYLOAD = b"PGDMP-unit-data-not-an-archive"
+ORIGINAL_DECODE = cloud.CloudDockerRun.decode
+
+
+@pytest.fixture
+def packet():
+    resource = dict(schema="costflow.single_db_resource_request.v1", metadata_sha256="c" * 64,
+        source_bytes=8, source_present_on_target=True, observed_at=datetime.now(UTC).isoformat(),
+        memory_available_bytes=16 * GIB, root_available_bytes=None, swap_free_bytes=0, swap_free_floor_bytes=0,
+        production_memory_reserve_bytes=4 * GIB, production_root_reserve_bytes=4 * GIB,
+        helper_memory_reserve_bytes=5 * GIB, maximum_decoded_bytes=5 * GIB, decoded_bytes=len(PAYLOAD),
+        postgres_memory_mib=2048, pgdata_tmpfs_mib=0, heap_bytes=None, wal_bytes=None,
+        index_bytes=None, temp_bytes=None, resource_profile="cloud_disk_v1",
+        cloud_disk=dict(volume_binding_reference="unit-only-volume-observation", volume_available_bytes=32028762112,
+            memory_limit_bytes=16 * GIB, memory_current_bytes=64 * MIB, pgdata_budget_bytes=12 * GIB,
+            wal_budget_bytes=2 * GIB, temp_budget_bytes=2 * GIB, image_peak_budget_bytes=8 * GIB,
+            log_budget_bytes=64 * MIB, disk_enforcement="reserve_watch_only", source_sizes=None))
+    return dict(schema="costflow.cloud_disk_restore_request.v1", resource=resource,
+                source_sha256="d" * 64, decoded_sha256=hashlib.sha256(PAYLOAD).hexdigest(),
+                decoder_sha256="e" * 64, image_id=PG_IMAGE_ID, probe_image_id=PROBE_IMAGE_ID,
+                image_startup_sha256=retained._diagnostic_startup_digest(STARTUP))
+
+
+def admission(packet):
+    return dict(schema="costflow.cloud_disk_restore_admission.v1", request_sha256=cloud.fingerprint(packet),
+                apply_authorized=True, observed_at=datetime.now(UTC).isoformat(),
+                authorization_reference="unit-simulation-not-real-authorization",
+                evidence_reference="unit-simulation-not-real-evidence", **dict.fromkeys(cloud.QUALIFICATIONS, True))
+
+
+class FakeDocker:
+    def __init__(self, failure=None):
+        self.failure = failure
+        self.calls, self.containers, self.volumes = [], {}, {}
+        self.available, self.inodes, self.used, self.count = 29 * GIB, 200000, 0, 0
+        self.sequence = 0
+
+    @staticmethod
+    def flags(args, name):
+        return [args[i + 1] for i, v in enumerate(args) if v == name]
+
+    def result(self, argv, stdout="", code=0, stderr=""):
+        return subprocess.CompletedProcess(argv, code, stdout, stderr)
+
+    def container(self, target):
+        return next((x for x in self.containers.values() if x["Id"] == target or x["Name"] == "/" + target), None)
+
+    def __call__(self, argv, **kwargs):
+        assert argv[:2] == ["docker", "--config"]
+        assert Path(argv[2], "config.json").read_bytes() == b"{}\n"
+        assert argv[3:5] == ["--host", "unix:///var/run/docker.sock"]
+        args = argv[5:]
+        self.calls.append(args)
+        assert args[0] not in {"pull", "login", "build", "system", "network"}
+        if args[:2] == ["image", "inspect"]:
+            image = args[-1]
+            image_id = PROBE_IMAGE_ID if image == cloud.PROBE_IMAGE else PG_IMAGE_ID
+            value = {"{{.Id}}": image_id, "{{json .RepoDigests}}": json.dumps([image]),
+                     "{{json .Config}}": json.dumps({"Entrypoint": STARTUP[:1], "Cmd": STARTUP[1:]})}[args[3]]
+            return self.result(argv, value)
+        if args[:2] == ["volume", "inspect"]:
+            value = self.volumes.get(args[-1])
+            return self.result(argv, json.dumps([value])) if value else self.result(argv, code=1, stderr="Error: No such volume: " + args[-1])
+        if args[:2] == ["volume", "create"]:
+            name = args[-1]
+            labels = dict(x.split("=", 1) for x in self.flags(args, "--label"))
+            self.volumes[name] = dict(Name=name, Labels=labels, Driver="local", Scope="local",
+                                      Options=None, CreatedAt=datetime.now(UTC).isoformat())
+            if self.failure == "old_volume_creation":
+                self.volumes[name]["CreatedAt"] = (datetime.now(UTC) - timedelta(days=1)).isoformat()
+                raise subprocess.TimeoutExpired(argv, 1)
+            if self.failure in ("volume_create", "volume_create_unknown_labels"):
+                if self.failure == "volume_create_unknown_labels":
+                    self.volumes[name]["Labels"][LABEL] = "someone-else"
+                raise subprocess.TimeoutExpired(argv, 1)
+            return self.result(argv, name)
+        if args[:2] == ["volume", "rm"]:
+            name = args[-1]
+            if self.failure == "volume_remove" or any(m.get("Name") == name for c in self.containers.values() for m in c["Mounts"]):
+                return self.result(argv, code=1, stderr="unit-volume-removal-refused")
+            del self.volumes[name]
+            return self.result(argv, name)
+        if args[:2] == ["container", "inspect"] or args[0] == "inspect":
+            info = self.container(args[-1])
+            if not info:
+                return self.result(argv, code=1, stderr="Error: No such container: " + args[-1])
+            return self.result(argv, json.dumps([info]) if args[0] == "container" else json.dumps(info))
+        if args[0] == "create":
+            name = self.flags(args, "--name")[0]
+            pg = name.endswith("-pg")
+            image = retained.SUPABASE_DIAGNOSTIC_IMAGE if pg else cloud.PROBE_IMAGE
+            image_id = PG_IMAGE_ID if pg else PROBE_IMAGE_ID
+            self.sequence += 1
+            cid = f"{self.sequence:064x}"
+            labels = dict(x.split("=", 1) for x in self.flags(args, "--label"))
+            if self.failure == "wrong_container_label":
+                labels[LABEL] = "someone-else"
+            mounts = []
+            for raw in self.flags(args, "--mount"):
+                items = raw.split(",")
+                values = dict(v.split("=", 1) for v in items if "=" in v)
+                mounts.append(dict(Type=values["type"], Source=values["source"], Name=values["source"] if values["type"] == "volume" else "",
+                                   Destination=values["target"], RW="readonly" not in items))
+            host = dict(NetworkMode="none", ReadonlyRootfs=True, Privileged=False,
+                        Memory=int(self.flags(args, "--memory")[0]), MemorySwap=int(self.flags(args, "--memory-swap")[0]),
+                        NanoCpus=int(float(self.flags(args, "--cpus")[0]) * 1e9), PidsLimit=int(self.flags(args, "--pids-limit")[0]),
+                        CapDrop=["ALL"], CapAdd=None, SecurityOpt=["no-new-privileges:true"],
+                        PidMode="", IpcMode="private", UTSMode="", UsernsMode="",
+                        CgroupnsMode="private", RestartPolicy={"Name": "no"},
+                        Tmpfs=dict(v.split(":", 1) for v in self.flags(args, "--tmpfs")), LogConfig={"Type": "none"})
+            config = dict(User="105:106", Labels=labels, Entrypoint=self.flags(args, "--entrypoint"),
+                          Cmd=args[args.index(image) + 1:], Env=["PGDATA=/var/lib/postgresql/data"] if pg else [])
+            if self.failure == "wrong_expiry":
+                config["Cmd"] = ["unit-unbounded"]
+            self.containers[name] = dict(Id=cid, Name="/" + name, Image=image_id, Config=config,
+                                        HostConfig=host, Mounts=mounts, NetworkSettings={"Ports": {}}, State={"Running": False})
+            if self.failure == ("pg_create" if pg else "probe_create"):
+                raise subprocess.TimeoutExpired(argv, 1)
+            return self.result(argv, cid)
+        if args[0] == "start":
+            self.container(args[-1])["State"]["Running"] = True
+            return self.result(argv, args[-1])
+        if args[0] == "rm":
+            info = self.container(args[-1])
+            assert info and info["Config"]["Labels"].get(LABEL) != "someone-else"
+            if self.failure == "container_remove":
+                return self.result(argv, code=1, stderr="unit-removal-failed")
+            del self.containers[info["Name"].lstrip("/")]
+            return self.result(argv, args[-1])
+        if args[0] == "exec" and args[2:4] == ["sh", "-c"]:
+            assert args[4] == cloud.VOLUME_PROBE
+            if self.failure == "disk":
+                self.available = 4 * GIB - 1024
+            if self.failure == "inode":
+                self.inodes = cloud.INODE_RESERVE - 1
+            return self.result(argv, f"overlay 99999999 0 {self.available // 1024} 0% /\n"
+                               f"overlay 99999999 0 {self.inodes} 0% /\n{self.used // 1024} /work\n{self.count}\n")
+        if args[0] == "exec":
+            cid = args[2] if args[1] == "--interactive" else args[1]
+            if "pg_restore" in args:
+                assert args[:3] == ["exec", "--interactive", cid]
+                assert "/restore/input.dump" not in args and not any(m["Type"] == "bind" for m in self.container(cid)["Mounts"])
+                stream = kwargs["stdin"]
+                info = os.fstat(stream)
+                assert info.st_uid == os.geteuid() and info.st_mode & 0o777 == 0o600
+                assert self.container(cid)["Config"]["User"] == "105:106"
+                self.stdin_payload = os.read(stream, 1024)
+                assert self.stdin_payload == PAYLOAD
+            if "pg_restore" in args and self.failure == "volume_label_changed":
+                next(iter(self.volumes.values()))["Labels"]["com.costflow.restore.request_sha256"] = "f" * 64
+            if "pg_restore" in args and self.failure == "container_id_changed":
+                self.container(cid)["Id"] = "f" * 64
+            if "pg_restore" in args and self.failure == "restore_timeout":
+                raise subprocess.TimeoutExpired(argv, 1)
+            if "pg_restore" in args and self.failure == "restore_failed":
+                return self.result(argv, code=1, stderr="unit-restore-failed")
+            if "psql" in args:
+                return self.result(argv, json.dumps(dict(server_version="15.8", schema_count=4, table_count=7, extension_count=3)))
+            return self.result(argv)
+        raise AssertionError("Unexpected mocked Docker command: " + repr(args))
+
+
+@pytest.fixture
+def simulation(monkeypatch, tmp_path, packet):
+    vault, runs = tmp_path / "inputs", tmp_path / "runs"
+    vault.mkdir(mode=0o700)
+    runs.mkdir(mode=0o700)
+    monkeypatch.setattr(cloud, "INPUT_ROOT", vault)
+    monkeypatch.setattr(cloud, "RUN_ROOT", runs)
+    proof = admission(packet)
+    monkeypatch.setattr(cloud, "ACCEPTED_ADMISSION_SHA256", cloud.fingerprint(proof))
+    def forbidden(*args, **kwargs):
+        pytest.fail("mock backend attempted a real child process")
+    monkeypatch.setattr(retained.subprocess, "Popen", forbidden)
+    monkeypatch.setattr(retained, "_default_secret", lambda: "unit-not-production-secret")
+    def decoded(run):
+        path = run.directory / "decoded.dump"
+        run.write_file(path, PAYLOAD)
+    monkeypatch.setattr(cloud.CloudDockerRun, "decode", decoded)
+    source = vault / cloud.fingerprint(packet)
+    source.mkdir(mode=0o700)
+    return proof, runs
+
+
+def test_default_gate_rejects_apply_before_any_file_or_process(monkeypatch, packet):
+    monkeypatch.setattr(cloud, "ACCEPTED_ADMISSION_SHA256", None)
+    monkeypatch.setattr(cloud, "CloudDockerRun", lambda *a, **k: pytest.fail("side effect before admission"))
+    result = cloud.execute(packet, admission(packet), apply=True)
+    assert result["error_code"] == "cloud_execution_not_qualified"
+    assert not result["execution_performed"] and not result["execution_supported"]
+    monkeypatch.setattr(retained, "_diagnostic_record", lambda *a, **k: pytest.fail("file read before admission"))
+    out = StringIO()
+    assert retained.main(["--cloud-disk-restore", "--request-sha256", "a" * 64, "--apply"], stdout=out) == 2
+    assert json.loads(out.getvalue())["ready"] is False
+
+
+@pytest.mark.parametrize("change", [dict(apply_authorized=False), dict(storage_budget_qualified=False),
+    dict(controller_loss_retention_accepted=False), dict(platform_execution_authorization_qualified=False),
+    dict(observed_at=(datetime.now(UTC) - timedelta(seconds=301)).isoformat())])
+def test_missing_authorization_or_evidence_rejects_before_effects(monkeypatch, packet, change):
+    proof = admission(packet)
+    proof.update(change)
+    monkeypatch.setattr(cloud, "ACCEPTED_ADMISSION_SHA256", cloud.fingerprint(proof))
+    monkeypatch.setattr(cloud, "CloudDockerRun", lambda *a, **k: pytest.fail("side effect before admission"))
+    assert cloud.execute(packet, proof, apply=True)["status"] == "blocked"
+
+
+def test_actual_decoded_length_uses_one_five_gib_policy_and_never_grants_execution(packet):
+    packet["resource"].update(source_bytes=174770406, decoded_bytes=5000548963)
+    limits = cloud.policy(packet)
+    assert limits["decode_bytes"] == 5 * GIB and limits["decoded_bytes"] == 5000548963
+    assert limits["pgdata_bytes"] == 12 * GIB and limits["swap_bytes"] == 0
+    assert limits["cpus"] == 1 and limits["pids"] == 64 and limits["total_seconds"] == 1800
+    assert not limits["ready"] and not limits["execution_supported"]
+
+
+@pytest.mark.parametrize("field", ["pgdata_budget_bytes", "wal_budget_bytes", "image_peak_budget_bytes", "volume_available_bytes"])
+def test_missing_budget_is_blocked(packet, field):
+    packet["resource"]["cloud_disk"][field] = None
+    assert cloud.execute(packet)["status"] == "blocked"
+
+
+def test_simulated_lifecycle_cleans_exact_owned_ids_and_new_empty_volume(simulation, packet):
+    proof, runs = simulation
+    docker = FakeDocker()
+    result = cloud.execute(packet, proof, apply=True, runner=docker)
+    assert result["status"] == "bounded_restore_readback_completed_not_qualified", result
+    assert result["cleanup"]["complete"]
+    assert not docker.containers and not docker.volumes and not list(runs.iterdir())
+    assert not result["ready"] and not result["execution_supported"] and not result["complete_recovery_qualified"]
+    assert result["aggregate_disk_hard_quota"] is result["controller_loss_cleanup_guaranteed"] is False
+    assert result["soft_disk_budget_overshoot_possible"] is True
+    assert docker.stdin_payload == PAYLOAD
+    removals = [a[-1] for a in docker.calls if a[0] == "rm"]
+    assert len(removals) == 2 and all(retained.CONTAINER_ID_RE.fullmatch(cid) for cid in removals)
+
+
+@pytest.mark.parametrize("failure", ["disk", "inode", "restore_failed", "restore_timeout", "pg_create", "probe_create", "volume_create"])
+def test_failure_and_half_creation_clean_only_verified_owned_resources(simulation, packet, failure):
+    proof, runs = simulation
+    docker = FakeDocker(failure)
+    result = cloud.execute(packet, proof, apply=True, runner=docker)
+    assert result["status"] == "blocked"
+    assert result["cleanup"]["complete"], result
+    assert not docker.containers and not docker.volumes and not list(runs.iterdir())
+
+
+@pytest.mark.parametrize("failure", ["wrong_container_label", "container_remove", "volume_remove", "old_volume_creation", "volume_create_unknown_labels"])
+def test_uncertain_ownership_or_cleanup_failure_is_reported_and_retained(simulation, packet, failure):
+    proof, _ = simulation
+    docker = FakeDocker(failure)
+    result = cloud.execute(packet, proof, apply=True, runner=docker)
+    assert result["status"] == "blocked" and not result["cleanup"]["complete"]
+    assert result["error_code"] == "cloud_owned_cleanup_unverified"
+    assert docker.containers or docker.volumes
+    if failure == "wrong_container_label":
+        assert not any(c[0] == "rm" for c in docker.calls)
+
+
+def test_intrinsic_expiry_readback_is_required(simulation, packet):
+    proof, _ = simulation
+    result = cloud.execute(packet, proof, apply=True, runner=FakeDocker("wrong_expiry"))
+    assert result["status"] == "blocked" and not result["execution_performed"]
+
+
+def test_deadline_and_directory_replacement_stop_work(simulation, packet):
+    proof, _ = simulation
+    limits = cloud.admit(packet, proof)
+    docker = FakeDocker()
+    run = cloud.CloudDockerRun(packet, limits, admission=proof, runner=docker, clock=lambda: 100)
+    run.deadline = 100
+    with pytest.raises(retained.RestoreFailure, match="cloud_deadline_exhausted"):
+        run.check_work()
+    run.deadline = 1900
+    run.config.rename(run.directory / "replaced-config")
+    run.config.mkdir(mode=0o700)
+    with pytest.raises(retained.RestoreFailure, match="cloud_directory_identity_changed"):
+        run.check_paths()
+    assert not run.cleanup()["complete"]
+
+
+def test_legacy_owner_has_no_volume_authority_and_identical_empty_cleanup():
+    owner = OwnedStack({}, runner=lambda *a, **k: pytest.fail("legacy empty cleanup accessed Docker"))
+    assert owner.cleanup() == {"complete": True, "errors": [], "resources": {"processes": [], "containers": [], "network": None, "ports": []}}
+    with pytest.raises(Exception, match="explicit_cloud_scope_required"):
+        owner.create_owned_volume()
+
+
+class FakeProcess:
+    pid = 42
+    stderr = None
+    returncode = 0
+    def __init__(self, running=False):
+        self.running, self.killed, self.waited = running, False, False
+    def poll(self):
+        return None if self.running else self.returncode
+    def kill(self):
+        self.killed, self.running = True, False
+    def wait(self, **kwargs):
+        self.waited, self.running = True, False
+        return self.returncode
+
+
+def test_retained_capture_timeout_uses_existing_owned_group_cleanup(monkeypatch, tmp_path):
+    process, events = FakeProcess(running=True), []
+    ticks = iter([0, 2])
+    monkeypatch.setattr(retained.time, "monotonic", lambda: next(ticks))
+    monkeypatch.setattr(retained.subprocess, "Popen", lambda *a, **k: process)
+    monkeypatch.setattr(lanes, "_lane_process_identity", lambda pid: {"pid": pid, "unit": True})
+    def terminate(p, **kwargs):
+        assert p is process and p._costflow_spawn_identity["pid"] == 42
+        p.kill()
+        p.wait()
+        return {"cleanup_complete": True}
+    monkeypatch.setattr(lanes, "_terminate_lane_process", terminate)
+    with pytest.raises(retained.RestoreFailure, match="diagnostic_command_timed_out"):
+        retained._diagnostic_run(["unit-no-command"], private_dir=tmp_path, check_capacity=lambda: None,
+            timeout=1, env={}, terminate_descendants=True, child_observer=lambda event, p: events.append(event))
+    assert process.killed and process.waited and events == ["started", "finished"]
+
+
+def test_retained_default_capture_preserves_direct_child_behavior(monkeypatch, tmp_path):
+    process = FakeProcess()
+    monkeypatch.setattr(retained.subprocess, "Popen", lambda *a, **k: process)
+    monkeypatch.setattr(lanes, "_terminate_lane_process", lambda *a, **k: pytest.fail("default lane changed"))
+    assert retained._diagnostic_run(["unit-no-command"], private_dir=tmp_path, check_capacity=lambda: None,
+                                   timeout=1, env={}).returncode == 0
+    assert process.waited and not process.killed
+
+
+def test_decoder_consumes_five_gib_fsize_cap_without_launching_a_binary(monkeypatch, tmp_path):
+    import resource
+    calls = []
+    process = FakeProcess()
+    monkeypatch.setattr(resource, "setrlimit", lambda kind, value: calls.append((kind, value)))
+    monkeypatch.setattr(retained.os, "nice", lambda value: None)
+    def popen(*args, **kwargs):
+        kwargs["preexec_fn"]()
+        os.write(kwargs["stdout"], PAYLOAD)
+        return process
+    monkeypatch.setattr(retained.subprocess, "Popen", popen)
+    with (tmp_path / "unit-input").open("w+b") as src, (tmp_path / "unit-output").open("w+b") as out:
+        retained._bounded_decode(src.fileno(), out.fileno(), binary_fd=src.fileno(), maximum_bytes=5 * GIB,
+                                 timeout=1, check_capacity=lambda: None)
+    assert (resource.RLIMIT_FSIZE, (5 * GIB, 5 * GIB)) in calls
+    assert (resource.RLIMIT_AS, (256 * MIB, 256 * MIB)) in calls
+    assert process.waited
+
+
+def test_failed_group_cleanup_is_never_certified(monkeypatch):
+    process, events = FakeProcess(), []
+    monkeypatch.setattr(lanes, "_terminate_lane_process", lambda *a, **k: {"cleanup_complete": False})
+    with pytest.raises(retained.RestoreFailure, match="process_group_cleanup_unverified"):
+        retained._bounded_child_finished(process, lambda e, p: events.append(e), True)
+    assert events == ["cleanup_failed"]
+
+
+def test_runtime_constructor_cannot_bypass_default_admission(monkeypatch, packet):
+    limits = cloud.policy(packet)
+    monkeypatch.setattr(cloud, "ACCEPTED_ADMISSION_SHA256", None)
+    monkeypatch.setattr(cloud, "private_directory", lambda *a: pytest.fail("path before admission"))
+    with pytest.raises(retained.RestoreFailure, match="cloud_execution_not_qualified"):
+        cloud.CloudDockerRun(packet, limits)
+
+
+@pytest.mark.parametrize("failure", ["volume_label_changed", "container_id_changed"])
+def test_cleanup_rejects_changed_volume_labels_or_verified_container_id(simulation, packet, failure):
+    proof, _ = simulation
+    docker = FakeDocker(failure)
+    result = cloud.execute(packet, proof, apply=True, runner=docker)
+    assert result["status"] == "blocked" and not result["cleanup"]["complete"]
+    assert docker.volumes
+    assert not any(a[0] == "rm" and a[-1] == "f" * 64 for a in docker.calls)
+    if failure == "volume_label_changed":
+        assert not any(a[:2] == ["volume", "rm"] for a in docker.calls)
+
+
+def test_unknown_initial_volume_contents_are_preserved(simulation, packet):
+    proof, _ = simulation
+    docker = FakeDocker()
+    docker.count = 1
+    result = cloud.execute(packet, proof, apply=True, runner=docker)
+    assert not result["execution_performed"] and not result["cleanup"]["complete"]
+    assert docker.volumes and not any(a[:2] == ["volume", "rm"] for a in docker.calls)
+
+
+def test_half_local_setup_removes_only_its_new_private_directory(monkeypatch, simulation, packet):
+    proof, runs = simulation
+    def failed(*args, **kwargs):
+        raise OSError("unit-new-config-write-failure")
+    monkeypatch.setattr(cloud.CloudDockerRun, "write_file", failed)
+    docker = FakeDocker()
+    result = cloud.execute(packet, proof, apply=True, runner=docker)
+    assert result["status"] == "blocked" and result["cleanup"]["complete"]
+    assert not list(runs.iterdir()) and not docker.calls
+
+
+def test_existing_operation_is_never_adopted_or_deleted(monkeypatch, simulation, packet):
+    proof, runs = simulation
+    monkeypatch.setattr(cloud, "uuid4", lambda: SimpleNamespace(hex="1" * 32))
+    existing = runs / ("run-" + "1" * 32)
+    existing.mkdir(mode=0o700)
+    marker = existing / "user-file"
+    marker.write_bytes(b"user-owned-unit-marker")
+    result = cloud.execute(packet, proof, apply=True, runner=FakeDocker())
+    assert result["status"] == "blocked" and marker.read_bytes() == b"user-owned-unit-marker"
+
+
+def test_changed_private_config_is_stopped_before_docker(simulation, packet):
+    proof, _ = simulation
+    docker = FakeDocker()
+    run = cloud.CloudDockerRun(packet, cloud.admit(packet, proof), admission=proof, runner=docker)
+    (run.config / "config.json").write_bytes(b"unit-changed-private-config")
+    with pytest.raises(retained.RestoreFailure, match="cloud_owned_file_content_changed"):
+        run.command(["docker", "image", "inspect", cloud.PROBE_IMAGE])
+    assert not docker.calls
+    assert run.cleanup()["complete"]
+
+
+@pytest.mark.parametrize("available_gib", [32, 8])
+def test_cloud_decode_wires_exact_size_hash_and_five_gib_cap(monkeypatch, simulation, packet, tmp_path, available_gib):
+    proof, _ = simulation
+    source_bytes, binary_bytes = b"UNIT-ZIP", b"UNIT-DECODER"
+    packet["source_sha256"] = hashlib.sha256(source_bytes).hexdigest()
+    packet["decoder_sha256"] = hashlib.sha256(binary_bytes).hexdigest()
+    proof = admission(packet)
+    monkeypatch.setattr(cloud, "ACCEPTED_ADMISSION_SHA256", cloud.fingerprint(proof))
+    directory = cloud.INPUT_ROOT / cloud.fingerprint(packet)
+    directory.mkdir(mode=0o700)
+    (directory / "source.dump.zst").write_bytes(source_bytes)
+    (directory / "source.dump.zst").chmod(0o600)
+    binary = tmp_path / "unit-decoder-public-binary"
+    binary.write_bytes(binary_bytes)
+    original_open, original_fstat = os.open, os.fstat
+    observed = {}
+    def opened(path, flags, *args, **kwargs):
+        if str(path) == "/usr/bin/zstd":
+            observed["binary_fd"] = original_open(binary, flags, *args, **kwargs)
+            return observed["binary_fd"]
+        return original_open(path, flags, *args, **kwargs)
+    def info(fd):
+        if fd == observed.get("binary_fd"):
+            return SimpleNamespace(st_mode=0o100555, st_uid=0, st_size=len(binary_bytes))
+        return original_fstat(fd)
+    def decoded(src, out, **kwargs):
+        observed["cap"] = kwargs["maximum_bytes"]
+        assert kwargs["terminate_descendants"] is True
+        os.write(out, PAYLOAD)
+    monkeypatch.setattr(cloud.os, "open", opened)
+    monkeypatch.setattr(cloud.os, "fstat", info)
+    # Model the declared target, rather than borrowing this runner's /tmp capacity.
+    monkeypatch.setattr(cloud.os, "statvfs", lambda path: SimpleNamespace(
+        f_bavail=available_gib * GIB // 1024, f_frsize=1024, f_favail=200000))
+    monkeypatch.setattr(retained, "_bounded_decode", decoded)
+    run = cloud.CloudDockerRun(packet, cloud.admit(packet, proof), admission=proof, runner=FakeDocker())
+    if available_gib == 32:
+        ORIGINAL_DECODE(run)
+        assert observed["cap"] == 5 * GIB and (run.directory / "decoded.dump").read_bytes() == PAYLOAD
+    else:
+        with pytest.raises(retained.RestoreFailure, match="cloud_private_decode_headroom_insufficient"):
+            ORIGINAL_DECODE(run)
+        assert "cap" not in observed and not (run.directory / "decoded.dump").exists()
+    assert run.cleanup()["complete"]
+
+
+def test_legacy_decoder_budget_still_rejects_above_four_gib():
+    value = dict(schema="costflow.same_host_decode_budget.v1", instance_id=retained.DIAGNOSTIC_INSTANCE,
+        accepted_decision_reference="unit-legacy-budget", precheck_sha256="a" * 64,
+        source_dump_name="costflow-20261013.dump.zst", source_dump_sha256="b" * 64, source_bytes=8,
+        decoder_sha256="c" * 64, maximum_decoded_bytes=4 * GIB, timeout_seconds=180,
+        production_memory_reserve_bytes=MIB, helper_memory_reserve_bytes=128 * MIB,
+        production_root_reserve_bytes=4 * GIB, additional_root_peak_bytes=4 * GIB + 4 * MIB, swap_free_floor_bytes=0)
+    retained._decode_budget_definition(value)
+    value["maximum_decoded_bytes"] = 5 * GIB
+    with pytest.raises(retained.RestoreFailure):
+        retained._decode_budget_definition(value)
+
+
+def test_private_staging_space_is_checked_without_claiming_daemon_capacity(monkeypatch, simulation, packet):
+    proof, _ = simulation
+    docker = FakeDocker()
+    monkeypatch.setattr(cloud.os, "statvfs", lambda path: SimpleNamespace(f_bavail=1, f_frsize=1024, f_favail=100000))
+    result = cloud.execute(packet, proof, apply=True, runner=docker)
+    assert result["error_code"] == "cloud_private_space_or_inode_reserve_breached"
+    assert not docker.calls and result["cleanup"]["complete"]
+
+
+def test_plain_reference_text_never_supplies_permission(monkeypatch, packet):
+    monkeypatch.setattr(cloud, "ACCEPTED_ADMISSION_SHA256", None)
+    for text in ("approved-looking-reference", "prefix192-renamed-reference"):
+        proof = admission(packet)
+        proof["authorization_reference"] = text
+        assert cloud.execute(packet, proof, apply=True)["error_code"] == "cloud_execution_not_qualified"
+
+
+def test_retained_restore_default_filename_and_opt_in_stdin_are_distinct():
+    calls = []
+    def runner(argv, **kwargs):
+        calls.append(argv)
+        return subprocess.CompletedProcess(argv, 0, "", "")
+    values = dict(runner=runner, container_id="a" * 64, database="unit_db", no_owner=False,
+                  no_acl=False, schemas=(), timeout=1)
+    retained._restore_dump(**values)
+    retained._restore_dump(**values, stdin_archive=True)
+    assert calls[0][-1] == "/restore/input.dump" and "--interactive" not in calls[0]
+    assert calls[1][:4] == ["docker", "exec", "--interactive", "a" * 64]
+    assert "/restore/input.dump" not in calls[1] and calls[1][-1] == "--exit-on-error"
+
+
+def test_bounded_capture_uses_regular_stdin_fd_without_spooling(monkeypatch, tmp_path):
+    source = tmp_path / "unit-private-archive"
+    source.write_bytes(PAYLOAD)
+    source.chmod(0o600)
+    observed = {}
+    def popen(argv, **kwargs):
+        observed["stdin"] = kwargs["stdin"]
+        observed["bytes"] = os.read(kwargs["stdin"], 1024)
+        return FakeProcess()
+    monkeypatch.setattr(retained.subprocess, "Popen", popen)
+    with source.open("rb") as stream:
+        retained._diagnostic_run(["unit-not-a-command"], private_dir=tmp_path, check_capacity=lambda: None,
+            stdin_fd=stream.fileno(), timeout=1, env={})
+        assert observed["stdin"] == stream.fileno() and stream.tell() == len(PAYLOAD)
+    assert observed["bytes"] == PAYLOAD and source.stat().st_mode & 0o777 == 0o600
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux ordinary-user rlimit semantics")
+def test_real_unprivileged_python_child_can_use_client_as_ceiling():
+    # Explicitly authorized native *Python-only* check; no Docker, data, or DB.
+    program = '''
+import json,os,resource,subprocess,sys
+sys.path.insert(0,sys.argv[1])
+from scripts import cloud_disk_restore as c
+before=resource.getrlimit(resource.RLIMIT_AS)[1]
+c.controller_limits()
+assert resource.getrlimit(resource.RLIMIT_AS)==(256*c.MIB,before)
+body="import json,os,resource; print(json.dumps({'uid':os.geteuid(),'as':resource.getrlimit(resource.RLIMIT_AS),'cpu':resource.getrlimit(resource.RLIMIT_CPU)}))"
+child=subprocess.run([sys.executable,'-I','-B','-c',body],capture_output=True,text=True,check=True,timeout=5,preexec_fn=lambda:c.client_limits(5))
+facts=json.loads(child.stdout)
+resource.setrlimit(resource.RLIMIT_AS,(256*c.MIB,256*c.MIB))
+blocked=False
+try:
+    subprocess.run([sys.executable,'-I','-B','-c','pass'],capture_output=True,timeout=5,preexec_fn=lambda:c.client_limits(5))
+except subprocess.SubprocessError:
+    blocked=True
+print(json.dumps({'parent_hard':before,'child':facts,'old_hard_lowering_fails':blocked}))
+'''
+    result = subprocess.run([sys.executable, "-I", "-B", "-c", program, str(cloud.retained.ROOT)],
+                            capture_output=True, text=True, check=True, timeout=15,
+                            env={"PATH": "/usr/local/bin:/usr/bin:/bin", "LANG": "C"})
+    facts = json.loads(result.stdout)
+    assert facts["child"]["uid"] == os.geteuid() != 0
+    assert facts["child"]["as"] == [cloud.CLIENT_AS_BYTES, cloud.CLIENT_AS_BYTES]
+    assert facts["child"]["cpu"] == [5, 5] and facts["old_hard_lowering_fails"] is True
