@@ -1,6 +1,6 @@
 {
   "schema": "costflow.linux_preflight_environment.v1",
-  "status": "partial_local_verification",
+  "status": "ubuntu_local_preflight_verified",
   "product_commit": "e1753a97b95ced195fe2ccb958d3cdc44ae0fe9d",
   "product_tree": "8ecb5d37db7643e8ae795536a4a84cde1944d805",
   "verified_execution_commit": "e8ad8649c41a47f47b301b1bd46c908801459541",
@@ -41,11 +41,30 @@
   },
   "ubuntu_recipe": {
     "dockerfile_check": "passed",
-    "image_build": "blocked",
-    "blocker": "Temporary failure resolving archive.ubuntu.com and security.ubuntu.com in Docker build",
+    "image_build": "passed",
+    "blocker": null,
     "repositories_or_network_changed": false,
     "apt_packages_snapshot_pinned": false,
-    "hosted_runner_kernel_reproduced": false
+    "hosted_runner_kernel_reproduced": false,
+    "image_id": "sha256:226edfc666a0119cdeddebe960ab09dd5a64e039b4a8e6f51362dbe2bdc72aef",
+    "original_failures_retained": [
+      "read-only default Buildx cache",
+      "empty Docker config omitted existing proxy and caused direct DNS failure",
+      "container HTTPS correctly rejected missing proxy trust",
+      "root installer/source UID ownership mismatch",
+      "direct wheelhouse bind inherited task-private ownership"
+    ],
+    "minimal_repairs": [
+      "BUILDX_CONFIG points to task state; original Docker config unchanged",
+      "host trusted HTTPS downloads110 original distributions; lock hashes verified",
+      "app install RUN network=none with read-only UID1000-owned intermediate wheels stage",
+      "app install and runtime as source ownerUID1000"
+    ],
+    "host_or_container_ca_changed": false,
+    "package_endpoints_changed": false,
+    "dockerfile_sha256": "03455b9010f8fd73ac23b4b43324c8699b4e1fde619fc84da0c43be93e275543",
+    "distribution_artifacts": 110,
+    "distribution_bytes": 408370073
   },
   "domain_test_modules": [
     "tests/test_formula_engine.py",
@@ -75,5 +94,55 @@
     "windows_desktop_dpapi": false,
     "installer_or_signing": false,
     "release_or_production": false
+  },
+  "tested_ubuntu": {
+    "release": "24.04",
+    "uid": 1000,
+    "python": "3.13.7",
+    "active_locked_requirements": 113,
+    "pip_check": "passed",
+    "pure_domain_tests_passed": 92,
+    "environment_and_build_contract_tests_passed": 39,
+    "windows_dpapi_tests_deselected": 1,
+    "network": "none",
+    "read_only": true,
+    "host_mounts": false,
+    "capabilities": "ALL dropped",
+    "no_new_privileges": true,
+    "native_memfd_pidfd_affinity": "passed",
+    "packaging_qt_sdk_imports": "passed",
+    "owned_container_absent": true,
+    "test_execution_source_commit": "e8ad8649c41a47f47b301b1bd46c908801459541",
+    "test_execution_source_tree": "ff13eaf8de7622a423242152f72e8a4d8a4a2972",
+    "test_times": {
+      "domain": {
+        "counts": {
+          "tests": 92,
+          "failures": 0,
+          "errors": 0,
+          "skipped": 0
+        },
+        "suite_timestamps": [
+          "2026-10-13T07:50:32.780617+00:00"
+        ],
+        "suite_seconds": [
+          "3.483"
+        ]
+      },
+      "contract": {
+        "counts": {
+          "tests": 39,
+          "failures": 0,
+          "errors": 0,
+          "skipped": 0
+        },
+        "suite_timestamps": [
+          "2026-10-13T07:50:37.739877+00:00"
+        ],
+        "suite_seconds": [
+          "1.057"
+        ]
+      }
+    }
   }
 }

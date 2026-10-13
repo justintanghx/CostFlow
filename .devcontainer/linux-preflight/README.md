@@ -50,18 +50,42 @@ The official interpreter provides memfd/pidfd exports missing from the existing
 standalone 3.13.7 runtime. It copies `/usr/local` into Ubuntu, installs required
 system libraries and uses the unchanged application locks. Its build context
 must contain `source/` as a clean detached clone, including `.git` and only
-versioned source, plus the Dockerfile. Keep credentials, private config, caches,
+versioned source, the Dockerfile, and `wheelhouse/`. Keep credentials, private config, caches,
 real data and untracked task files outside the context.
 
-Use the ordinary local Docker socket and a task-owned writable Docker client
-configuration directory. Never redefine `HOME`, mount the Docker socket into a
-test container, use host networking, add privileges, or change network settings
-after a failed fetch. Build on an authorized machine with working access to the
-image's existing signed Ubuntu repositories and package sources:
+Download the original locked distributions on the host using the already
+verified application venv and its existing trusted HTTPS route. The sole source
+artifact is `crcmod==1.7`; its metadata/build uses the installed locked backend.
+Every downloaded artifact must match a hash in the original two locks:
 
 ```sh
-docker --config /workspace/costflow-linux-new-docker-client \
-  --host unix:///var/run/docker.sock build --platform linux/amd64 \
+/workspace/costflow-linux-new-venv/bin/python -m pip download \
+  --require-hashes --no-deps --no-build-isolation \
+  --only-binary=:all: --no-binary=crcmod \
+  -r requirements/cloud-build.lock -r requirements/cloud-dev.lock \
+  --dest /workspace/costflow-linux-new-context/wheelhouse
+```
+
+The intermediate wheels stage assigns only these public distribution files to
+UID/GID 1000. Installation runs as the same owner as the source checkout, with
+`RUN --network=none`, a read-only wheelhouse mount, `PIP_NO_INDEX=1` and the
+unchanged `setup` hash checks. Wheels are not copied into the final image.
+This avoids introducing container CA exceptions or changing package endpoints.
+
+Use the ordinary local Docker socket. Preserve the existing Docker client
+configuration, including its platform-provided proxy settings. Set only
+`BUILDX_CONFIG` to a task-owned writable state directory; replacing the entire
+Docker config with an empty directory loses those existing settings. This
+separation follows [Docker's Buildx variables](https://docs.docker.com/build/building/variables/)
+and [client proxy configuration](https://docs.docker.com/engine/cli/proxy/).
+Never redefine `HOME`, mount the Docker socket into a
+test container, use host networking, add privileges, or change network settings
+after a failed fetch. Build on an authorized machine with working access to the
+image's existing signed Ubuntu repositories:
+
+```sh
+BUILDX_CONFIG=/workspace/costflow-linux-new-buildx-cache \
+  docker --host unix:///var/run/docker.sock build --platform linux/amd64 \
   --iidfile /workspace/costflow-linux-new-image.id /workspace/costflow-linux-new-context
 ```
 
@@ -87,10 +111,30 @@ are not snapshots; this is not bit-for-bit reproduction of a GitHub runner.
   no network/capabilities/host mounts, passed real memfd sealing/readback,
   pidfd self-signal-zero and affinity. Its exact container absence was read back.
 - Initial Docker build did not start because the default client cache was
-  read-only. That failure was retained; a permitted task cache was then used.
-  The image build stopped at official Ubuntu apt DNS resolution failure.
-  No DNS, proxy, repository, credential or permission was changed. The final
-  fail-fast Dockerfile passed `docker build --check`; no image build is claimed.
+  read-only. Redirecting the entire client config to an empty task directory
+  omitted existing platform proxy settings and produced apt DNS failures.
+  Host/container/build probes identified this: direct DNS failed, while the
+  existing normal proxy route returned official InRelease HTTP 200. Preserving
+  the original Docker config and redirecting only Buildx state allowed signed
+  apt indices and system packages to install. No DNS, proxy value, repository,
+  credential or network permission changed.
+- Online container pip then correctly rejected the untrusted platform proxy
+  certificate. A host HTTPS download produced 110 original distributions,
+  408,370,073 bytes, all matching the existing locks. The container installation
+  uses them offline. Ownership failures were preserved and repaired by running
+  installation as the source owner and assigning the intermediate public wheel
+  files to that owner; Git and dependency assertions were not weakened.
+- The final image built successfully as
+  `sha256:226edfc666a0119cdeddebe960ab09dd5a64e039b4a8e6f51362dbe2bdc72aef`.
+  Ubuntu 24.04, Python 3.13.7, UID 1000, all 113 applicable locked requirements,
+  pip consistency and packaging/Qt/SDK imports passed. Under network=none,
+  read-only filesystem, dropped capabilities, no new privileges or host mounts,
+  the same **92 domain + 39 environment/build tests passed**, zero errors,
+  failures or skips, with one Windows DPAPI test explicitly deselected. The
+  memfd/pidfd/affinity probe passed in this combined Ubuntu/application image.
+  Exact source stayed clean; the owned container was removed and absence read
+  back. Image ID, Dockerfile hash, OS package inventory, JUnit and commands are
+  retained in the evidence archive.
 - Local host lacks `pwsh`, `sudo` and fixed PostgreSQL 16 host paths. Native
   `--host/--prepare` requires authentic GitHub Actions repository/run/attempt
   identity. No identity variables were fabricated and those entries were not run.
@@ -103,6 +147,20 @@ are not snapshots; this is not bit-for-bit reproduction of a GitHub runner.
   combined-status and PR-only workflow-run wrapper results establish no green
   CI evidence; the latter does not list all trigger types. Historical diagnostic
   package retention is not the required six-job product gate.
+
+The original 131 tests ran on `e8ad8649`/`ff13eaf8` before environment commit
+`dac79383`/`1a7a313c`, rather than on a silently substituted baseline or final
+environment tree. The domain suite started at `2026-10-13T07:26:06.086390+00:00`
+and took 2.137 seconds; the contract suite started at
+`2026-10-13T07:26:06.067558+00:00` and took 0.611 seconds. The executed modules,
+`tests/conftest.py` and `pyproject.toml` exactly match the product baseline and
+environment tree. External evidence includes full node lists, per-case JUnit
+times, source trees, original two-lock digests and test-file byte comparisons.
+The Ubuntu rerun used that same clean `e8ad8649`/`ff13eaf8` source and the same
+131 node identities: domain timestamp `2026-10-13T07:50:32.780617+00:00`,
+3.483 seconds; contract timestamp `2026-10-13T07:50:37.739877+00:00`,
+1.057 seconds. Both test bindings record the two original lock digests. These
+results qualify the Linux preflight subset and this image, not the full CI.
 
 Only this new directory is added. Product, tests, locks, main and workflows are
 unchanged. No Actions, paid resource, budget, credential, production connection,

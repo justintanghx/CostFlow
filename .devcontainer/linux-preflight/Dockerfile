@@ -1,6 +1,9 @@
 # Linux preflight only. No database, production configuration, or Docker socket.
-# Build context: a fresh clean detached clone under source/, plus this Dockerfile.
+# Build context: a fresh clean detached clone under source/, this Dockerfile,
+# and wheelhouse/ downloaded over the host's existing trusted HTTPS route.
 # This matches CI's Ubuntu release and Python/lock versions, not its hosted identity.
+FROM scratch AS wheels
+COPY --chown=1000:1000 wheelhouse/ /wheels/
 FROM python@sha256:dff7bf7639ce459600e6e042228480eb9b6c627ce590e282c9b1d7c03fcad30b AS python
 FROM ubuntu@sha256:534baea6a22c03a63003dbc8dbe78fe34bc0d7e595d9a9dc9834884ff530eb55
 
@@ -15,8 +18,11 @@ RUN ldconfig && python -I -B -c \
 
 COPY --chown=1000:1000 source/ /workspace/CostFlow/
 WORKDIR /workspace/CostFlow
-RUN python -B scripts/cloud_dev.py setup --venv /opt/costflow-app \
-    && /opt/costflow-app/bin/python -I -B -c 'from PyQt6 import QtCore, QtGui, QtWidgets'
-ENV PATH=/opt/costflow-app/bin:/usr/local/bin:/usr/bin:/bin
+RUN install -d -o 1000 -g 1000 /opt/costflow-runtime
 USER 1000:1000
+RUN --network=none --mount=type=bind,from=wheels,source=/wheels,target=/opt/costflow-wheelhouse,readonly \
+    PIP_NO_INDEX=1 PIP_FIND_LINKS=/opt/costflow-wheelhouse \
+    python -B scripts/cloud_dev.py setup --venv /opt/costflow-runtime/app \
+    && /opt/costflow-runtime/app/bin/python -I -B -c 'from PyQt6 import QtCore, QtGui, QtWidgets'
+ENV PATH=/opt/costflow-runtime/app/bin:/usr/local/bin:/usr/bin:/bin
 CMD ["python", "-B", "scripts/cloud_dev.py", "doctor"]
