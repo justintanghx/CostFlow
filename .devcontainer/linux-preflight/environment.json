@@ -1,0 +1,79 @@
+{
+  "schema": "costflow.linux_preflight_environment.v1",
+  "status": "partial_local_verification",
+  "product_commit": "e1753a97b95ced195fe2ccb958d3cdc44ae0fe9d",
+  "product_tree": "8ecb5d37db7643e8ae795536a4a84cde1944d805",
+  "verified_execution_commit": "e8ad8649c41a47f47b301b1bd46c908801459541",
+  "verified_execution_tree": "ff13eaf8de7622a423242152f72e8a4d8a4a2972",
+  "python": "3.13.7",
+  "platform": "linux/amd64",
+  "application_requirements": "requirements/cloud-dev.lock",
+  "application_requirements_sha256": "f9b3e560dcd1f62a1ddde8c8f61447a1dd33944b3c9725b8a3e249fa19163477",
+  "build_requirements": "requirements/cloud-build.lock",
+  "build_requirements_sha256": "bf8824b83da90e76b9bd4854d756d08ba3e85f934ffe13ca9ae529e83d500002",
+  "ubuntu_image": "ubuntu@sha256:534baea6a22c03a63003dbc8dbe78fe34bc0d7e595d9a9dc9834884ff530eb55",
+  "python_image": "python@sha256:dff7bf7639ce459600e6e042228480eb9b6c627ce590e282c9b1d7c03fcad30b",
+  "ci_workflow_blob": "3394007fb7519c34989fccb8c99893cc7171acd6",
+  "ci_workflow_sha256": "b1a8ce43ebf6f1b482089e58fa2fbf39aefea49a66b33b9092a4af217e38bbf0",
+  "tested_host": {
+    "distribution": "Debian 13.6",
+    "uid": 1000,
+    "active_locked_requirements": 113,
+    "pip_check": "passed",
+    "native_memfd_pidfd_available": false,
+    "pure_domain_tests_passed": 92,
+    "environment_and_build_contract_tests_passed": 39,
+    "windows_dpapi_tests_deselected": 1,
+    "static_checks": "passed"
+  },
+  "official_python_probe": {
+    "status": "passed",
+    "uid": 1000,
+    "network": "none",
+    "read_only": true,
+    "capabilities": "ALL dropped",
+    "no_new_privileges": true,
+    "memfd_sealing_readback": "passed",
+    "pidfd_self_signal_zero": "passed",
+    "affinity": "passed",
+    "owned_container_absent": true,
+    "database_started": false
+  },
+  "ubuntu_recipe": {
+    "dockerfile_check": "passed",
+    "image_build": "blocked",
+    "blocker": "Temporary failure resolving archive.ubuntu.com and security.ubuntu.com in Docker build",
+    "repositories_or_network_changed": false,
+    "apt_packages_snapshot_pinned": false,
+    "hosted_runner_kernel_reproduced": false
+  },
+  "domain_test_modules": [
+    "tests/test_formula_engine.py",
+    "tests/test_budget_formula_calc.py",
+    "tests/test_schema.py",
+    "tests/test_time_format.py",
+    "tests/test_filter_terms.py",
+    "tests/test_financial_authority.py",
+    "tests/test_contract_financial_rollup.py"
+  ],
+  "contract_test_modules": [
+    "tests/test_service_build_locks.py",
+    "tests/test_cloud_dev_contract.py"
+  ],
+  "forbidden_execution": [
+    "production connections",
+    "server632, prefix192, or equivalent database reproduction",
+    "GitHub Actions dispatch or rerun",
+    "fabricated GitHub Actions identity variables",
+    "main or remote branch mutations",
+    "new paid resources, budgets, or credentials"
+  ],
+  "qualification": {
+    "retained_linux_ci": false,
+    "postgres_server_or_publication": false,
+    "coverage": false,
+    "windows_desktop_dpapi": false,
+    "installer_or_signing": false,
+    "release_or_production": false
+  }
+}
