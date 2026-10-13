@@ -1,0 +1,24 @@
+{
+  "activation_allowed": false,
+  "approval": false,
+  "archive_scope": "Existing docs review directory only; no installed workflow, main, Signing, tag, variable, permission or credential change",
+  "closed_candidate_review": "Prior shell defect closed; no new concrete defect reported. Helper, five Python bodies, single clock, credential scope and closed gates retained.",
+  "execution_authorized": false,
+  "independent_actual_powershell_validation": {
+    "directly_observed_by_archive_task": false,
+    "native_qualified": false,
+    "provenance": "Parent reports separate local independent task in progress",
+    "status": "IN_PROGRESS_NOT_PASSED"
+  },
+  "library_reviewed": {
+    "file_id": "file_000000006a4482069b85470cdeefc7e7",
+    "library_file_id": "libfile_42df4c1c49cc8191b36664c1fe167dc5",
+    "version": 1,
+    "zip_bytes": 95645,
+    "zip_sha256": "e973b675cb5d7ed46771abbf3bb3410a6ec50fc70a41d746320ef64847e4dcf0"
+  },
+  "native_qualified": false,
+  "schema": "costflow.owner_public_git_archive_status.v1",
+  "source": "Parent delegation: independent review actually retrieved Library version1 and verified ZIP/workflow/diff identities; this task does not invent a review result",
+  "test_results": "Retained16-case directed inert result; no rerun for this metadata-only archive"
+}

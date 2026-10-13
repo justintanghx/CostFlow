@@ -1,0 +1,17 @@
+{
+  "check_scope": "Inert source-backed command lookup contract plus actual embedded Python execution under network/subprocess denial; no PowerShell/runner/native qualification",
+  "commit": "5f0b3ddcc6ee9fe9441e00d55e85b94ea4aad798",
+  "files": {
+    "src/Runner.Worker/Handlers/ScriptHandler.cs": {
+      "bytes": 17013,
+      "sha256": "c0e077799529bcac4ad5f8865a5b68bf1b04aca825865d274efc40abc22b094b"
+    },
+    "src/Runner.Worker/Handlers/ScriptHandlerHelpers.cs": {
+      "bytes": 3032,
+      "sha256": "be2dd692bfc6c75f2376010a7b8038ee165f7889691b94b5b768f225e18aa86a"
+    }
+  },
+  "repository": "actions/runner",
+  "rule": "ParseShellOptionString splits once on first ASCII space without unquoting; ScriptHandler passes that command literally to WhichUtil",
+  "source_read": "Direct read-only public GitHub commit+raw source retrieval, no workflow run"
+}

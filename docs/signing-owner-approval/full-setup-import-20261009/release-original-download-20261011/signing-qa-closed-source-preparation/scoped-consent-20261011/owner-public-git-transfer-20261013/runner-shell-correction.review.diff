@@ -1,0 +1,222 @@
+--- superseded-v0/candidate/cloud-derived-package-owner.disabled.yml
++++ shell-corrected/candidate/cloud-derived-package-owner.disabled.yml
+@@ -126,8 +126,11 @@
+           token: ${{ secrets.COSTFLOW_FIXED_SOURCE_READ_TOKEN }}
+           persist-credentials: false
+       - name: Stage fixed costflow-owner-public-git-delivery.py part 1/4
+-        shell: '"${{ steps.python.outputs.python-path }}" -I -B {0}'
+-        run: |
++        shell: pwsh
++        run: |
++          $ErrorActionPreference = 'Stop'
++          if (-not $env:OWNER_VERIFIED_PYTHON) { throw 'OWNER_EXISTING_VERIFIED_PYTHON_BINDING_PENDING' }
++          $source = @'
+           import base64, hashlib, os
+           from pathlib import Path
+           root = Path(os.environ["RUNNER_TEMP"])
+@@ -142,9 +145,17 @@
+           path = root / 'costflow-owner-public-git-delivery.py.part-01'
+           with path.open("xb") as stream:
+               assert stream.write(raw) == len(raw)
++          '@
++          & $env:OWNER_VERIFIED_PYTHON -I -B -c $source
++          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
++        env:
++          OWNER_VERIFIED_PYTHON: ${{ steps.python.outputs.python-path }}
+       - name: Stage fixed costflow-owner-public-git-delivery.py part 2/4
+-        shell: '"${{ steps.python.outputs.python-path }}" -I -B {0}'
+-        run: |
++        shell: pwsh
++        run: |
++          $ErrorActionPreference = 'Stop'
++          if (-not $env:OWNER_VERIFIED_PYTHON) { throw 'OWNER_EXISTING_VERIFIED_PYTHON_BINDING_PENDING' }
++          $source = @'
+           import base64, hashlib, os
+           from pathlib import Path
+           root = Path(os.environ["RUNNER_TEMP"])
+@@ -159,9 +170,17 @@
+           path = root / 'costflow-owner-public-git-delivery.py.part-02'
+           with path.open("xb") as stream:
+               assert stream.write(raw) == len(raw)
++          '@
++          & $env:OWNER_VERIFIED_PYTHON -I -B -c $source
++          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
++        env:
++          OWNER_VERIFIED_PYTHON: ${{ steps.python.outputs.python-path }}
+       - name: Stage fixed costflow-owner-public-git-delivery.py part 3/4
+-        shell: '"${{ steps.python.outputs.python-path }}" -I -B {0}'
+-        run: |
++        shell: pwsh
++        run: |
++          $ErrorActionPreference = 'Stop'
++          if (-not $env:OWNER_VERIFIED_PYTHON) { throw 'OWNER_EXISTING_VERIFIED_PYTHON_BINDING_PENDING' }
++          $source = @'
+           import base64, hashlib, os
+           from pathlib import Path
+           root = Path(os.environ["RUNNER_TEMP"])
+@@ -176,9 +195,17 @@
+           path = root / 'costflow-owner-public-git-delivery.py.part-03'
+           with path.open("xb") as stream:
+               assert stream.write(raw) == len(raw)
++          '@
++          & $env:OWNER_VERIFIED_PYTHON -I -B -c $source
++          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
++        env:
++          OWNER_VERIFIED_PYTHON: ${{ steps.python.outputs.python-path }}
+       - name: Stage fixed costflow-owner-public-git-delivery.py part 4/4
+-        shell: '"${{ steps.python.outputs.python-path }}" -I -B {0}'
+-        run: |
++        shell: pwsh
++        run: |
++          $ErrorActionPreference = 'Stop'
++          if (-not $env:OWNER_VERIFIED_PYTHON) { throw 'OWNER_EXISTING_VERIFIED_PYTHON_BINDING_PENDING' }
++          $source = @'
+           import base64, hashlib, os
+           from pathlib import Path
+           root = Path(os.environ["RUNNER_TEMP"])
+@@ -193,9 +220,17 @@
+           path = root / 'costflow-owner-public-git-delivery.py.part-04'
+           with path.open("xb") as stream:
+               assert stream.write(raw) == len(raw)
++          '@
++          & $env:OWNER_VERIFIED_PYTHON -I -B -c $source
++          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
++        env:
++          OWNER_VERIFIED_PYTHON: ${{ steps.python.outputs.python-path }}
+       - name: Prepare identical public byte supplier outside the frozen controller
+-        shell: '"${{ steps.python.outputs.python-path }}" -I -B {0}'
+-        run: |
++        shell: pwsh
++        run: |
++          $ErrorActionPreference = 'Stop'
++          if (-not $env:OWNER_VERIFIED_PYTHON) { throw 'OWNER_EXISTING_VERIFIED_PYTHON_BINDING_PENDING' }
++          $source = @'
+           import base64, hashlib, os
+           from pathlib import Path
+           def reconstruct(parts, expected_bytes, expected_sha256):
+@@ -242,6 +277,11 @@
+               raise ValueError("PUBLIC_DELIVERY_LOCATION")
+           with (root / "costflow-owner-public-git-delivery.py").open("xb") as stream:
+               stream.write(raw)
++          '@
++          & $env:OWNER_VERIFIED_PYTHON -I -B -c $source
++          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
++        env:
++          OWNER_VERIFIED_PYTHON: ${{ steps.python.outputs.python-path }}
+       - name: Read exact fixed Git public tool bundle; no Actions artifact identity
+         shell: pwsh
+         env:
+--- superseded-v0/prepare_closed_candidate.py
++++ shell-corrected/prepare_closed_candidate.py
+@@ -10,6 +10,11 @@
+ CANDIDATE = HERE / 'candidate/cloud-derived-package-owner.disabled.yml'
+ FRAGMENT = HERE / 'candidate/owner-public-git.steps.yml'
+ ORIGINAL_SHA = '7161254f7b39177f9d2c3763edf1368247ccc6b753e19701f1f72948642a1e5e'
++STAGING_PREFIX = ("$ErrorActionPreference = 'Stop'\n"
++                  "if (-not $env:OWNER_VERIFIED_PYTHON) { throw 'OWNER_EXISTING_VERIFIED_PYTHON_BINDING_PENDING' }\n"
++                  "$source = @'\n")
++STAGING_SUFFIX = ("'@\n& $env:OWNER_VERIFIED_PYTHON -I -B -c $source\n"
++                  "if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }\n")
+ 
+ 
+ class LiteralDumper(yaml.SafeDumper):
+@@ -39,8 +44,16 @@
+     assert len(steps) == 6
+     python_shell = '"${{ steps.python.outputs.python-path }}" -I -B {0}'
+     for step in steps[:-1]:
+-        assert step['shell'] in ('python', python_shell)
+-        step['shell'] = python_shell
++        if step['shell'] == 'pwsh':
++            assert step['run'].startswith(STAGING_PREFIX) and step['run'].endswith(STAGING_SUFFIX)
++            code = step['run'][len(STAGING_PREFIX):-len(STAGING_SUFFIX)]
++        else:
++            assert step['shell'] in ('python', python_shell)
++            code = step['run']
++        assert code.endswith('\n') and "'@" not in code.splitlines()
++        step['shell'] = 'pwsh'
++        step['env'] = {'OWNER_VERIFIED_PYTHON': '${{ steps.python.outputs.python-path }}'}
++        step['run'] = STAGING_PREFIX + code + STAGING_SUFFIX
+     fetch = steps[-1]
+     fetch['env']['OWNER_VERIFIED_PYTHON'] = '${{ steps.python.outputs.python-path }}'
+     for name in ('FROZEN_PUBLIC_TOOL_BUNDLE_BYTES', 'FROZEN_PUBLIC_TOOL_BUNDLE_SHA256'):
+--- superseded-v0/test_owner_public_git_contract.py
++++ shell-corrected/test_owner_public_git_contract.py
+@@ -4,6 +4,7 @@
+ import datetime as dt
+ import importlib.util
+ import json
++import re
+ import socket
+ import subprocess
+ from pathlib import Path
+@@ -35,6 +36,18 @@
+ 
+ def fetch(f, *, owner_preparation=True):
+     return owner.git_public_tools(f.env,f.owner,f.http,transport=f,clock=f.clock,now=f.now,owner_preparation=owner_preparation)
++
++
++def staging_code(step):
++    assert step['shell']=='pwsh'
++    assert step['env']=={'OWNER_VERIFIED_PYTHON':'${{ steps.python.outputs.python-path }}'}
++    match=re.fullmatch(r"\$ErrorActionPreference = 'Stop'\n"
++        r"if \(-not \$env:OWNER_VERIFIED_PYTHON\) \{ throw 'OWNER_EXISTING_VERIFIED_PYTHON_BINDING_PENDING' \}\n"
++        r"\$source = @'\n(?P<code>.*\n)'@\n"
++        r"& \$env:OWNER_VERIFIED_PYTHON -I -B -c \$source\n"
++        r"if \(\$LASTEXITCODE -ne 0\) \{ exit \$LASTEXITCODE \}\n",step['run'],re.DOTALL)
++    assert match is not None, 'Python must be called inside pwsh with a scalar path and unchanged flags/source'
++    return match['code']
+ 
+ 
+ def original_profile(f, *, assembly=False):
+@@ -75,8 +88,8 @@
+     assert isinstance(steps,list) and len(steps)==6
+     for step in steps:
+         assert len(step.get('run',''))<=21000 and 'id' not in step and 'uses' not in step
+-        if step['shell']=='"${{ steps.python.outputs.python-path }}" -I -B {0}':
+-            exec(compile(step['run'],'<actual-owner-review-step>','exec'),{})
++        if step is not steps[-1]:
++            exec(compile(staging_code(step),'<actual-owner-review-step>','exec'),{})
+     emitted=runtime/'costflow-owner-public-git-delivery.py'
+     assert emitted.read_bytes()==OWNER_PATH.read_bytes() and emitted.is_relative_to(runtime)
+     fetch_step=steps[-1]
+@@ -134,11 +147,38 @@
+     assert len({s['id'] for s in steps if 'id' in s})==sum('id' in s for s in steps)
+     for step in steps:
+         assert len(step.get('run',''))<=21000
+-        if step.get('shell')=='"${{ steps.python.outputs.python-path }}" -I -B {0}':
+-            ast.parse(step['run'])
++        if step in fragment[:-1]:
++            ast.parse(staging_code(step))
+         assert not any('PFX' in k.upper() or k.upper().startswith(('SIGNING_','COSTFLOW_SIGNING_')) for k in step.get('env',{}))
+     assert workflow['jobs']['derived_package']['steps'][0]['run'].count('BATCH_STARTED_UTC=')==1
+     assert sum(s.get('run','').count('BATCH_STARTED_UTC=') for s in steps)==1
++
++
++@pytest.mark.parametrize('python_path',[r'C:\hostedtoolcache\Python\3.13.7\x64\python.exe',
++                                      r'C:\hosted tool cache\Python\3.13.7\x64\python.exe'])
++def test_runner_literal_command_lookup_rejects_previous_shell_and_pwsh_keeps_full_python_path(python_path):
++    # Official runner5f0b3dd: ParseShellOptionString uses Split(" ",2),
++    # and ScriptHandler passes the first token literally to WhichUtil.
++    # This inert resolver checks the runner boundary; no shell/process is executed.
++    available={python_path:python_path,'pwsh':r'C:\Program Files\PowerShell\7\pwsh.exe'}
++    def locate(shell_option):
++        command=shell_option.split(' ',1)[0]
++        if command not in available:raise FileNotFoundError(command)
++        return available[command]
++    previous='"'+python_path+'" -I -B {0}'
++    with pytest.raises(FileNotFoundError):locate(previous)
++    fragment=yaml.safe_load((HERE/'candidate/owner-public-git.steps.yml').read_text())
++    for step in fragment[:-1]:
++        assert locate(step['shell'])==available['pwsh']
++        source=staging_code(step)
++        # PowerShell call operator receives the scalar env value as one target;
++        # it is never embedded in or split by the runner's shell option string.
++        native_target={'OWNER_VERIFIED_PYTHON':python_path}['OWNER_VERIFIED_PYTHON']
++        arguments=('-I','-B','-c',source)
++        assert native_target==python_path and arguments[:3]==('-I','-B','-c')
++        assert arguments[3]==source and python_path not in step['shell']
++        changed=dict(step,shell=previous)
++        with pytest.raises(AssertionError):staging_code(changed)
+ 
+ 
+ @pytest.mark.parametrize('key',['COSTFLOW_SIGNING_LEAF_PFX_B64','SIGNING_PASSWORD','PRIVATE_PFX_BYTES'])

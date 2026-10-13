@@ -1,0 +1,45 @@
+--- existing-QA-public-helper-01f65333.py
++++ owner-public-helper-83733f69.py
+@@ -419,7 +419,9 @@
+ 
+ 
+ def git_public_tools(environ, owner_root, http, *, transport=None, clock=time.monotonic,
+-                     now=lambda: dt.datetime.now(dt.UTC)):
++                     now=lambda: dt.datetime.now(dt.UTC), owner_preparation=False):
++    require(type(owner_preparation) is bool, 'GIT_PREPARATION_SCOPE')
++    batch_seconds = 60 if owner_preparation else 1170
+     began = clock()  # One transfer deadline, clamped to the original local batch; never a challenge clock.
+     require(not any('PFX' in k.upper() or k.upper().startswith(('SIGNING_', 'COSTFLOW_SIGNING_'))
+                     for k in environ), 'GIT_PRIVATE_ENV')
+@@ -439,8 +441,8 @@
+     except (TypeError, ValueError):
+         raise WiringError('OWNER_GIT_CLOCK') from None
+     require(batch.tzinfo is not None and batch.utcoffset() == dt.timedelta(0)
+-            and 0 <= elapsed < 1170, 'GIT_CLOCK')
+-    deadline = began + min(60, 1170 - elapsed)
++            and 0 <= elapsed < batch_seconds, 'GIT_CLOCK')
++    deadline = began + min(60, batch_seconds - elapsed)
+     token = environ.get('COSTFLOW_SOURCE_READ_TOKEN', '')
+     require(isinstance(token, str) and 0 < len(token) <= 4096 and token.isascii()
+             and not any(ord(c) <= 32 or ord(c) == 127 for c in token), 'GIT_TOKEN')
+@@ -522,16 +524,17 @@
+ 
+ def main():
+     parser = argparse.ArgumentParser()
+-    parser.add_argument('mode', choices=('public', 'materialize', 'validate', 'time', 'cleanup', 'git-public-tools'))
++    parser.add_argument('mode', choices=('public', 'materialize', 'validate', 'time', 'cleanup', 'git-public-tools', 'owner-git-public-tools'))
+     parser.add_argument('--owner-root', type=Path)
+     parser.add_argument('--signing-root', type=Path)
+     parser.add_argument('--apply', action='store_true')
+     args = parser.parse_args()
+     try:
+-        if args.mode == 'git-public-tools':
++        if args.mode in ('git-public-tools', 'owner-git-public-tools'):
+             require(args.apply, 'GIT_DISABLED')
+             http = load_public_git_http(args.owner_root)
+-            git_public_tools(os.environ, args.owner_root, http)
++            git_public_tools(os.environ, args.owner_root, http,
++                             owner_preparation=args.mode == 'owner-git-public-tools')
+         elif args.mode == 'public':
+             public_inputs(os.environ.get('OWNER_PROFILE_B64', ''), os.environ.get('PROFILE_SHA256', ''),
+                 os.environ.get('RUNNER_TEMP', ''), args.owner_root, args.signing_root, os.environ)

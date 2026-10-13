@@ -1,0 +1,154 @@
+{
+  "activation_allowed": false,
+  "approval": false,
+  "candidate_fragment": {
+    "bytes": 51845,
+    "executable_workflow": false,
+    "path": "docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/signing-qa-closed-source-preparation/scoped-consent-20261011/owner-public-git-transfer-20261013/candidate/owner-public-git.steps.yml",
+    "sha256": "000df0e3c8eca7470407580af62e44547c88c440251e4e62c85dd3aa0b6de9fa",
+    "steps": 6
+  },
+  "complete_workflow_candidate": {
+    "activation_allowed": false,
+    "bytes": 71913,
+    "installed": false,
+    "job_gate": "${{ false }}",
+    "path": "docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/signing-qa-closed-source-preparation/scoped-consent-20261011/owner-public-git-transfer-20261013/candidate/cloud-derived-package-owner.disabled.yml",
+    "permissions": {
+      "actions": "read",
+      "contents": "read"
+    },
+    "sha256": "aabfe52be24d77109feb61ccbeb97a0c9ed022d42f33a5b23ccc5496c06daca5"
+  },
+  "complete_workflow_diff": {
+    "bytes": 55200,
+    "path": "docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/signing-qa-closed-source-preparation/scoped-consent-20261011/owner-public-git-transfer-20261013/owner-public-git.closed.patch",
+    "sha256": "c3977d0d82f3d6c13b17c17d742eac731dc4993ddaec064024c8efa12817d074"
+  },
+  "directed_results": {
+    "errors": "0",
+    "failures": "0",
+    "junit": "runner-shell-directed.junit.xml",
+    "skipped": "0",
+    "tests": "16",
+    "time": "0.813",
+    "timestamp": "2026-10-13T00:58:34.146012+00:00"
+  },
+  "execution_authorized": false,
+  "git_public_pins": {
+    "actions_artifact": false,
+    "blob": "e76e8391debbe2133e0b3c933e8bcffd43738854",
+    "bytes": 17983993,
+    "commit": "bbcbb30cf33f0b19efba64eb3623d8948dfb2273",
+    "path": "tools/public-supply/inno-6.4.0-666bbba8/public-tools.zip",
+    "repository": "justintanghx/CostFlow",
+    "sha256": "5c8e195119d0a98004d392ecd2e88bce22a71528b057ea2fba1f4354c24ed662",
+    "tree": "2f58307b3b0b05d12e3753eb86f630eca772de8a"
+  },
+  "independent_actual_powershell_validation": "Parent reports separate local independent task IN_PROGRESS_NOT_PASSED; no qualification claimed. See archive-status.json.",
+  "initial_failure": "One generated reconstruction-step indentation error, fixed; original11pass/1fail retained in initial-directed.junit.xml.",
+  "installed_identities_provenance": "Parent reports only; current task does not independently read back either installation",
+  "integration_required": [
+    "Independent review reports Library version1 shell correction accepted with no new concrete defect; installation remains unauthorized",
+    "Original false job/custody gates, empty resource policy and empty public-root gate remain; no permission/approval bodies rewritten",
+    "Whole Windows preparation timing remains unqualified; preserve original60 and reject if setup/checkouts/staging/download/original consumers exceed it",
+    "Any future owner profile stage/workflow identity must be resolved under real owner authorization outside this correction; never rewrite existing approval bytes"
+  ],
+  "interpreter_binding": "All five staging/reconstruction steps use built-in pwsh; each calls the scalar step-local OWNER_VERIFIED_PYTHON=original steps.python.outputs.python-path with -I -B -c and a literal here-string source. Fetch retains the same original interpreter binding. No custom path-valued shell.",
+  "mode": "INTEGRATED_DOCS_ONLY_CLOSED_REVIEW",
+  "native_or_network_tests_allowed": false,
+  "native_qualified": false,
+  "new_permissions": false,
+  "original_owner_source": {
+    "blob": "690be60cc77db91f2386de96fbf7a30ae00a5cb0",
+    "bytes": 19670,
+    "commit": "1241e3a0d85fd937d9dcf4255c3b6ffed3810b41",
+    "path": ".github/workflows/cloud-derived-package-owner.disabled.yml",
+    "repository": "justintanghx/CostFlow-Signing",
+    "sha256": "7161254f7b39177f9d2c3763edf1368247ccc6b753e19701f1f72948642a1e5e",
+    "source": "Original installation task read-only transfer in parent delegation; byte/hash/blob independently recomputed here; no direct Signing readback claimed"
+  },
+  "owner_helper": {
+    "QA_default": "unchanged1170 batch deadline",
+    "bytes": 31329,
+    "narrower_owner_entry": "owner-git-public-tools; deadline=min(one60 transfer, remaining original60 preparation window); original batch UTC unchanged",
+    "network_IO_methods_unchanged": [
+      "git_public_get",
+      "git_public_metadata",
+      "load_public_git_http"
+    ],
+    "path": "docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/signing-qa-closed-source-preparation/scoped-consent-20261011/owner-public-git-transfer-20261013/candidate/owner-public-git-delivery.py",
+    "sha256": "83733f69b2cdac427c4eca80ac1c23c9b2e9f44eb7ac4a2d721c4d6940634069"
+  },
+  "owner_legacy_supplier": {
+    "bytes": 20257,
+    "installed_supplier_to_overwrite": false,
+    "sha256": "2585e23eea3b5564f1761ae293afe162f2977640bebb4790b0497994556133c8",
+    "source_path": "docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/signing-qa-closed-source-preparation/scoped-consent-20261011/git-public-tool-transfer-20261012/public_supplier_before_c15.py.txt"
+  },
+  "patch_apply": {
+    "bytes": 71913,
+    "check": "git apply --check --whitespace=error-all passed against an inert original fixture",
+    "readback": "Applied bytes equal the complete candidate exactly; no installed workflow changed",
+    "sha256": "aabfe52be24d77109feb61ccbeb97a0c9ed022d42f33a5b23ccc5496c06daca5"
+  },
+  "post_test_source_change": "None; final executable candidate and assertions unchanged after16-case shell-corrected pass.",
+  "previous_integrated_directed_results": {
+    "errors": "0",
+    "failures": "0",
+    "junit": "integrated-directed.junit.xml",
+    "skipped": "0",
+    "tests": "14",
+    "time": "0.864",
+    "timestamp": "2026-10-13T00:52:56.523636+00:00"
+  },
+  "product_bindings_preserved": [
+    "ROOT_RUN_ID",
+    "ROOT_ARTIFACT_ID",
+    "ROOT_ARTIFACT_SHA256"
+  ],
+  "remaining_source_blocker": null,
+  "reported_costflow_V7": {
+    "commit": "1bf01c9839e25aff3d07ba37440a8c926cfe0abe",
+    "execution_authorized": false,
+    "ref": "refs/tags/costflow-unsigned-generic-v7",
+    "tree": "227eca314d642c0dc7f86b1e01d4a45160ee3dae",
+    "workflow_sha256": "e53066c044c9c817c921098c24c2a53c12df32a32efa777cfae6e9c2bf8d7a39"
+  },
+  "reported_signing": {
+    "actions_before_after": [
+      17,
+      17
+    ],
+    "all_dispatch_only": true,
+    "all_four_jobs_false": true,
+    "commit": "1241e3a0d85fd937d9dcf4255c3b6ffed3810b41",
+    "owner_workflow_sha256": "7161254f7b39177f9d2c3763edf1368247ccc6b753e19701f1f72948642a1e5e",
+    "parent": "181cc0703fece4a6dbe187c068a3945497b437bc",
+    "tree": "c658e47df66e1582963d69ac904196256e465a39",
+    "v8_registered": false,
+    "variable_changes": false,
+    "workflow_ids": {
+      "fixed": 374600393,
+      "issuer": 382682866,
+      "owner": 382682865,
+      "qa": 373900761
+    }
+  },
+  "ruff_F": "passed; owner helper, new regression file and docs-only patch generator",
+  "runner_shell_sources": "runner-shell-provenance.json; official source-backed inert lookup contract, not a PowerShell/runner/native execution result",
+  "schema": "costflow.owner_public_git_review_fragment.v1",
+  "shared_QA_git_helper": {
+    "bytes": 31022,
+    "network_code_modified": false,
+    "sha256": "01f6533331ab89c6b8e64dc069cf0814678bae6c8fcbc12cba4e6514b9f311e0",
+    "source_commit": "a61c612f0404740eb812205129b968ee23acf07c",
+    "source_path": "docs/signing-owner-approval/full-setup-import-20261009/release-original-download-20261011/signing-qa-closed-source-preparation/scoped-consent-20261011/candidate/scripts/stage_derived_owner_inputs.py"
+  },
+  "superseded_shell_candidate": {
+    "bytes": 70238,
+    "sha256": "a5624b4df8127387d3c8f652f3b8e29224e5e5ed6493eadcbd7a432ac53ae2b9",
+    "status": "Rejected by independent review: runner passes quoted shell command literally to WhichUtil; no execution occurred"
+  },
+  "timing_qualification": "Directed inert tests prove original-clock rejection (52+6=58 accepted by old time_reserve; 52+8 exhausts60; original61 rejects before I/O). They do not qualify whole Windows preparation timing. No new owner live HTTP or native run."
+}

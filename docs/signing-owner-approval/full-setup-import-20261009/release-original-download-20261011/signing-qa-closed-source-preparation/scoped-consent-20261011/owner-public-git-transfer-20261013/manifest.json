@@ -1,0 +1,82 @@
+{
+  "activation_allowed": false,
+  "approval": false,
+  "execution_authorized": false,
+  "files": {
+    "archive-status.json": {
+      "bytes": 1302,
+      "sha256": "3f800559dce275cee8ca3284c11906c91aca6796a738ac448146762c2277de56"
+    },
+    "archive-trigger-preflight.json": {
+      "bytes": 13660,
+      "sha256": "f9e5fc0afe22fb926a6d699566a049ab58c07d61ce77b5486cdb0d52b5a310f2"
+    },
+    "candidate/cloud-derived-package-owner.disabled.yml": {
+      "bytes": 71913,
+      "sha256": "aabfe52be24d77109feb61ccbeb97a0c9ed022d42f33a5b23ccc5496c06daca5"
+    },
+    "candidate/owner-public-git-delivery.py": {
+      "bytes": 31329,
+      "sha256": "83733f69b2cdac427c4eca80ac1c23c9b2e9f44eb7ac4a2d721c4d6940634069"
+    },
+    "candidate/owner-public-git.steps.yml": {
+      "bytes": 51845,
+      "sha256": "000df0e3c8eca7470407580af62e44547c88c440251e4e62c85dd3aa0b6de9fa"
+    },
+    "final-directed.junit.xml": {
+      "bytes": 4242,
+      "sha256": "702d4dfd622f99edb3f9376416ee1fffbeb49fe1f684691e6e5bc0bbe608dfed"
+    },
+    "helper-vs-existing-QA.diff": {
+      "bytes": 2596,
+      "sha256": "1874f9654b8eea3449ff4100ab6b99b04ffbffd733eebd2fa8e60c26e4ed1b79"
+    },
+    "initial-directed.junit.xml": {
+      "bytes": 5913,
+      "sha256": "f96208ee250de06e9f150d2b959352f82e6f139d48398003b3c3d546fa6dfca9"
+    },
+    "integrated-directed.junit.xml": {
+      "bytes": 4953,
+      "sha256": "96836cd96032f7453a6b39fe10a162f5982c693d8c2c7ba93157159c682b9697"
+    },
+    "interface-review.md": {
+      "bytes": 5846,
+      "sha256": "5f5eb07e047d83d1125b58efeed9e08998d3c0cf9309251b0bbbeb4b8953bc8e"
+    },
+    "original/cloud-derived-package-owner.disabled.yml": {
+      "bytes": 19670,
+      "sha256": "7161254f7b39177f9d2c3763edf1368247ccc6b753e19701f1f72948642a1e5e"
+    },
+    "owner-public-git.closed.patch": {
+      "bytes": 55200,
+      "sha256": "c3977d0d82f3d6c13b17c17d742eac731dc4993ddaec064024c8efa12817d074"
+    },
+    "prepare_closed_candidate.py": {
+      "bytes": 4158,
+      "sha256": "237ae13d593479eb9ace26d300a899ca85254f7f6e450dd7e852493d695a8e7d"
+    },
+    "runner-shell-correction.review.diff": {
+      "bytes": 10963,
+      "sha256": "dd8777954cd09de63ee95334832843fd09146477767ffdd7bd45a3cc4912da1f"
+    },
+    "runner-shell-directed.junit.xml": {
+      "bytes": 5765,
+      "sha256": "0c2a596ef28b665ce423b003c1cec5aedc1e517db24d0873c7c74b0ea4ac31e5"
+    },
+    "runner-shell-provenance.json": {
+      "bytes": 864,
+      "sha256": "d50659574edb26282751d16537958a7b2e5955a0cf4ce481a4c112f90aa82f56"
+    },
+    "source-binding.json": {
+      "bytes": 8369,
+      "sha256": "89ca684e182e66fb87447f90d1d51ca4ec1748d442b6a58b7ad42bc852768c7b"
+    },
+    "test_owner_public_git_contract.py": {
+      "bytes": 17534,
+      "sha256": "267318618d4349d724c070131bcf19f8e19199cc550ece4ee87a580652b2dcd9"
+    }
+  },
+  "mode": "INTEGRATED_DOCS_ONLY_CLOSED_REVIEW",
+  "native_qualified": false,
+  "schema": "costflow.owner_public_git_review_manifest.v1"
+}
