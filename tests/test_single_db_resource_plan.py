@@ -7,6 +7,7 @@ import pytest
 from scripts import phase9_local_dump_restore as mod
 
 MIB = 1024**2
+GIB = 1024**3
 
 
 @pytest.fixture
@@ -168,3 +169,185 @@ def test_incomplete_cli_cannot_probe_runtime_or_turn_null_into_authority(monkeyp
     plan = json.loads(output.getvalue())
     assert plan["resource_plan_status"] == "blocked" and plan["observed_resource_numbers_fresh"] is False
     assert plan["restore_admitted"] is False and plan["execution_performed"] is False
+
+
+@pytest.fixture
+def cloud_resource_request(resource_request):
+    """Known source observations plus selected test budgets, not measured peaks."""
+    record = deepcopy(resource_request)
+    record.update(resource_profile="cloud_disk_v1", source_bytes=174770406,
+                  source_present_on_target=False, decoded_bytes=5000548963,
+                  maximum_decoded_bytes=5 * GIB, memory_available_bytes=18183372800,
+                  root_available_bytes=None, swap_free_bytes=0, swap_free_floor_bytes=0,
+                  postgres_memory_mib=2048, pgdata_tmpfs_mib=0,
+                  helper_memory_reserve_bytes=512 * MIB,
+                  production_memory_reserve_bytes=4 * GIB, production_root_reserve_bytes=4 * GIB)
+    record["cloud_disk"] = dict(
+        volume_binding_reference="task-owned-volume-observation", volume_available_bytes=32028762112,
+        memory_limit_bytes=16 * GIB, memory_current_bytes=128 * MIB,
+        pgdata_budget_bytes=12 * GIB, wal_budget_bytes=2 * GIB, temp_budget_bytes=2 * GIB,
+        image_peak_budget_bytes=2 * GIB, log_budget_bytes=64 * MIB,
+        disk_enforcement="reserve_watch_only",
+        source_sizes=dict(observed_at="2026-10-13T14:50:41.526284Z",
+                          database_bytes=4273419055, heap_toast_bytes=3681263616,
+                          index_bytes=578265088, largest_table_bytes=2692620288,
+                          largest_index_bytes=340205568))
+    return record
+
+
+def test_cloud_known_dump_can_be_budgeted_without_pretending_peaks_are_measured(cloud_resource_request):
+    before = deepcopy(cloud_resource_request)
+    plan = mod.single_db_resource_plan(cloud_resource_request)
+    assert cloud_resource_request == before
+    assert plan["resource_plan_status"] == "arithmetic_complete_not_admitted"
+    assert plan["resource_blockers"] == []
+    assert plan["decoded_bytes"] == 5000548963 and plan["maximum_decoded_bytes"] == 5 * GIB
+    assert plan["combined_pgdata_peak_bytes"] is None
+    assert plan["unmeasured_restore_peaks"] == ["heap_bytes", "index_bytes", "temp_bytes", "wal_bytes"]
+    assert plan["source_sizes"]["heap_toast_bytes"] == 3681263616
+    assert plan["source_storage_reference_bytes"] == 4273419055
+    assert plan["source_sizes_match_dump_snapshot"] is plan["source_sizes_are_restore_oracle"] is False
+    assert plan["effective_memory_available_bytes"] == 16 * GIB - 128 * MIB
+    assert plan["proposed_runtime_limits"]["swap_bytes"] == 0
+    for field in ("ready", "execution_supported", "restore_admitted", "transfer_performed",
+                  "execution_performed", "runtime_limits_enforced", "owned_failure_cleanup_verified",
+                  "aggregate_disk_hard_quota_verified", "volume_binding_verified"):
+        assert plan[field] is False
+    assert plan["reserve_watch_stop_overshoot_possible"] is True
+
+
+def test_cloud_selection_does_not_relax_retained_four_gib_limit(resource_request):
+    resource_request.update(decoded_bytes=4 * GIB, heap_bytes=100 * MIB,
+                            wal_bytes=32 * MIB, index_bytes=50 * MIB, temp_bytes=10 * MIB)
+    plan = mod.single_db_resource_plan(resource_request)
+    assert plan["resource_plan_status"] == "arithmetic_complete_not_admitted"
+    assert plan["ready"] is plan["execution_supported"] is False
+    for decoded in (4 * GIB + 1, 5000548963):
+        resource_request["decoded_bytes"] = decoded
+        with pytest.raises(mod.RestoreFailure, match="single_db_retained_limits_rejected"):
+            mod.single_db_resource_plan(resource_request)
+
+
+def test_cloud_volume_budget_counts_pgdata_wal_temp_and_source_once(cloud_resource_request):
+    plan = mod.single_db_resource_plan(cloud_resource_request)
+    phase = plan["phases"]["restore_one_db_and_read_only_oracles"]
+    expected = 174770406 + 5000548963 + 12 * GIB + 2 * GIB + 64 * MIB + 4 * MIB
+    assert phase["additional_volume_budget_bytes"] == expected
+    assert phase["volume_required_with_reserve_bytes"] == expected + 4 * GIB
+    cloud_resource_request["cloud_disk"]["wal_budget_bytes"] = 3 * GIB
+    changed = mod.single_db_resource_plan(cloud_resource_request)
+    assert changed["phases"] == plan["phases"]  # WAL is a subset of the unchanged PGDATA allowance.
+    cloud_resource_request["source_present_on_target"] = True
+    resident = mod.single_db_resource_plan(cloud_resource_request)
+    for name in plan["phases"]:
+        assert plan["phases"][name]["additional_volume_budget_bytes"] - resident["phases"][name]["additional_volume_budget_bytes"] == 174770406
+
+
+@pytest.mark.parametrize("field", [
+    "volume_binding_reference", "volume_available_bytes", "memory_limit_bytes", "memory_current_bytes",
+    "pgdata_budget_bytes", "wal_budget_bytes", "temp_budget_bytes", "image_peak_budget_bytes",
+    "log_budget_bytes", "disk_enforcement",
+])
+def test_cloud_unknown_required_budget_remains_blocked(cloud_resource_request, field):
+    cloud_resource_request["cloud_disk"][field] = None
+    plan = mod.single_db_resource_plan(cloud_resource_request)
+    assert plan["resource_plan_status"] == "blocked"
+    assert "cloud_disk." + field in plan["missing_inputs"]
+    assert "resource_inputs_missing" in plan["resource_blockers"]
+    assert plan["ready"] is plan["execution_supported"] is False
+
+
+@pytest.mark.parametrize("location,field,value", [
+    ("request", "resource_profile", "cloud_disk_v2"),
+    ("request", "maximum_decoded_bytes", 5 * GIB + 1),
+    ("request", "maximum_decoded_bytes", 4 * GIB),
+    ("request", "decoded_bytes", True),
+    ("request", "decoded_bytes", 0),
+    ("request", "postgres_memory_mib", 4097),
+    ("request", "pgdata_tmpfs_mib", 128),
+    ("request", "swap_free_floor_bytes", 1),
+    ("disk", "pgdata_budget_bytes", -1),
+    ("disk", "wal_budget_bytes", 12 * GIB),
+    ("disk", "memory_current_bytes", 16 * GIB + 1),
+    ("disk", "volume_available_bytes", 1.5),
+    ("disk", "disk_enforcement", "hard_quota"),
+    ("disk", "unexpected", 1),
+    ("source", "heap_toast_bytes", True),
+])
+def test_cloud_illegal_or_unsupported_inputs_are_rejected(cloud_resource_request, location, field, value):
+    target = {"request": cloud_resource_request, "disk": cloud_resource_request["cloud_disk"],
+              "source": cloud_resource_request["cloud_disk"]["source_sizes"]}[location]
+    target[field] = value
+    with pytest.raises(mod.RestoreFailure):
+        mod.single_db_resource_plan(cloud_resource_request)
+
+
+def test_cloud_disk_reserve_is_required_at_the_exact_capacity_boundary(cloud_resource_request):
+    required = mod.single_db_resource_plan(cloud_resource_request)["phases"]["restore_one_db_and_read_only_oracles"]["volume_required_with_reserve_bytes"]
+    cloud_resource_request["cloud_disk"]["volume_available_bytes"] = required
+    assert mod.single_db_resource_plan(cloud_resource_request)["resource_plan_status"] == "arithmetic_complete_not_admitted"
+    cloud_resource_request["cloud_disk"]["volume_available_bytes"] -= 1
+    plan = mod.single_db_resource_plan(cloud_resource_request)
+    assert "phase_exceeds_selected_target_reserve" in plan["resource_blockers"]
+    assert plan["ready"] is plan["execution_supported"] is False
+
+
+def test_cloud_cgroup_usage_and_source_sizes_can_block_fitting_host_numbers(cloud_resource_request):
+    cloud_resource_request["cloud_disk"]["memory_current_bytes"] = 16 * GIB
+    plan = mod.single_db_resource_plan(cloud_resource_request)
+    assert plan["effective_memory_available_bytes"] == 0
+    assert "phase_exceeds_selected_target_reserve" in plan["resource_blockers"]
+    cloud_resource_request["cloud_disk"]["memory_current_bytes"] = 128 * MIB
+    cloud_resource_request["cloud_disk"]["pgdata_budget_bytes"] = 6 * GIB
+    plan = mod.single_db_resource_plan(cloud_resource_request)
+    assert "source_sizes_exceed_selected_pgdata_budget" in plan["resource_blockers"]
+
+
+def test_cloud_observed_peaks_feed_back_into_the_selected_budget(cloud_resource_request):
+    cloud_resource_request["wal_bytes"] = 2 * GIB + 1
+    plan = mod.single_db_resource_plan(cloud_resource_request)
+    assert "observed_components_exceed_selected_budget" in plan["resource_blockers"]
+    assert plan["combined_pgdata_peak_bytes"] is None
+
+
+def test_cloud_partial_source_sizes_do_not_discard_a_known_database_size(cloud_resource_request):
+    cloud_resource_request["cloud_disk"]["source_sizes"]["index_bytes"] = None
+    cloud_resource_request["cloud_disk"]["pgdata_budget_bytes"] = 6 * GIB
+    plan = mod.single_db_resource_plan(cloud_resource_request)
+    assert plan["source_storage_reference_bytes"] == 4273419055
+    assert "source_sizes_exceed_selected_pgdata_budget" in plan["resource_blockers"]
+
+
+def test_cloud_stale_target_observation_blocks_declared_fitting_budgets(cloud_resource_request):
+    cloud_resource_request["observed_at"] = (datetime.now(UTC) - timedelta(seconds=301)).isoformat()
+    plan = mod.single_db_resource_plan(cloud_resource_request)
+    assert "fresh_owner_resource_observation_required" in plan["resource_blockers"]
+    assert plan["ready"] is plan["execution_supported"] is False
+
+
+def test_cloud_cli_is_offline_and_never_grants_execution(monkeypatch, tmp_path, cloud_resource_request):
+    import hashlib
+    import io
+    import json
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("cloud resource worksheet reached runtime")
+
+    monkeypatch.setattr(mod.subprocess, "run", forbidden)
+    monkeypatch.setattr(mod.subprocess, "Popen", forbidden)
+    monkeypatch.setattr(mod, "_diagnostic_capacity", forbidden)
+    source = tmp_path / "cloud-request.json"
+    raw = (json.dumps(cloud_resource_request) + "\n").encode()
+    source.write_bytes(raw)
+    source.chmod(0o600)
+    output = io.StringIO()
+    assert mod.main(["--single-db-resource-plan", "--request-json", str(source),
+                     "--expected-request-sha256", hashlib.sha256(raw).hexdigest()], stdout=output) == 0
+    plan = json.loads(output.getvalue())
+    assert plan["resource_plan_status"] == "arithmetic_complete_not_admitted"
+    assert plan["ready"] is plan["execution_supported"] is plan["execution_performed"] is False
+    output = io.StringIO()
+    assert mod.main(["--single-db-resource-plan", "--request-json", str(source),
+                     "--expected-request-sha256", "0" * 64], stdout=output) == 2
+    rejected = json.loads(output.getvalue())
+    assert rejected["ready"] is rejected["execution_supported"] is rejected["execution_performed"] is False

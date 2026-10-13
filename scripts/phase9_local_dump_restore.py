@@ -1741,6 +1741,8 @@ def single_db_resource_plan(record: dict, *, now=None) -> dict:
     An object length is never a compression ratio, PGDATA estimate or permission
     to retrieve it. This entry opens no backup, DSN, Docker or network connection.
     """
+    if type(record) is dict and record.get("resource_profile") == "cloud_disk_v1":
+        return _single_db_cloud_disk_resource_plan(record, now=now)
     keys = {"schema", "metadata_sha256", "source_bytes", "source_present_on_target",
             "observed_at", "memory_available_bytes", "root_available_bytes", "swap_free_bytes",
             "swap_free_floor_bytes", "production_memory_reserve_bytes", "production_root_reserve_bytes",
@@ -1854,10 +1856,182 @@ def single_db_resource_plan(record: dict, *, now=None) -> dict:
         "tmpfs_is_inside_postgres_cap": True, "tmpfs_counted_as_root_disk": False,
         "resident_source_counted_as_additional_disk": False, "decoded_length_inferred_from_object": False,
         "images_must_already_be_cached": True, "deployment_floors_used_as_restore_gate": False,
+        "ready": False, "execution_supported": False,
         "transfer_performed": False, "execution_performed": False, "restore_admitted": False,
         "remaining_authority": ["exact_source_custody_and_format", "existing_private_target_and_local_dump_read",
             "current_single_db_owner_decision_and_precheck", "exact_image_startup_and_controller_loss_cleanup",
             "coverage_and_independent_restore_oracles"]}
+
+
+def _single_db_cloud_disk_resource_plan(record: dict, *, now=None) -> dict:
+    """Budget one isolated disk-backed target; never enable a restore lane.
+
+    All budgets are caller-selected upper allowances, not measured peaks.
+    PGDATA includes heap/TOAST, indexes, WAL, temporary files and bootstrap;
+    its WAL/temp allowances are subsets and are never added again to disk.
+    Source sizes describe the current source, not the dump snapshot or oracle.
+    A normal local volume has no verified aggregate byte quota: reserve-watch
+    stopping can overshoot, and every reported runtime limit is proposed only.
+    """
+    keys = {"schema", "metadata_sha256", "source_bytes", "source_present_on_target",
+            "observed_at", "memory_available_bytes", "root_available_bytes", "swap_free_bytes",
+            "swap_free_floor_bytes", "production_memory_reserve_bytes", "production_root_reserve_bytes",
+            "helper_memory_reserve_bytes", "maximum_decoded_bytes", "decoded_bytes",
+            "postgres_memory_mib", "pgdata_tmpfs_mib", "heap_bytes", "wal_bytes", "index_bytes", "temp_bytes",
+            "resource_profile", "cloud_disk"}
+    disk_keys = {"volume_binding_reference", "volume_available_bytes", "memory_limit_bytes",
+                 "memory_current_bytes", "pgdata_budget_bytes", "wal_budget_bytes", "temp_budget_bytes",
+                 "image_peak_budget_bytes", "log_budget_bytes", "disk_enforcement", "source_sizes"}
+    disk = record.get("cloud_disk")
+    if (set(record) != keys or record["schema"] != "costflow.single_db_resource_request.v1"
+            or type(disk) is not dict or set(disk) != disk_keys):
+        raise RestoreFailure("single_db_resource_request_rejected")
+    if ((record["metadata_sha256"] is not None and
+            (type(record["metadata_sha256"]) is not str
+             or not re.fullmatch(r"[0-9a-f]{64}", record["metadata_sha256"])))
+            or record["source_present_on_target"] is not None and type(record["source_present_on_target"]) is not bool
+            or disk["volume_binding_reference"] is not None and
+            (type(disk["volume_binding_reference"]) is not str
+             or not 1 <= len(disk["volume_binding_reference"]) <= 256
+             or any(ord(c) < 32 for c in disk["volume_binding_reference"]))
+            or disk["disk_enforcement"] not in (None, "reserve_watch_only")):
+        raise RestoreFailure("single_db_resource_request_rejected")
+    numbers = keys - {"schema", "metadata_sha256", "source_present_on_target", "observed_at",
+                      "resource_profile", "cloud_disk"}
+    disk_numbers = disk_keys - {"volume_binding_reference", "disk_enforcement", "source_sizes"}
+    for values, fields in ((record, numbers), (disk, disk_numbers)):
+        for key in fields:
+            value = values[key]
+            if value is not None and (type(value) is not int or not 0 <= value <= 2**60):
+                raise RestoreFailure("single_db_resource_request_rejected")
+    mib, gib = 1024**2, 1024**3
+
+    def outside(values, key, low, high):
+        return values[key] is not None and not low <= values[key] <= high
+
+    if (outside(record, "source_bytes", 1, 256 * mib)
+            or outside(record, "maximum_decoded_bytes", 1, 5 * gib)
+            or outside(record, "decoded_bytes", 1, 5 * gib)
+            or outside(record, "postgres_memory_mib", 512, 4096)
+            or outside(record, "helper_memory_reserve_bytes", 128 * mib, 2**60)
+            or outside(record, "production_memory_reserve_bytes", 1, 2**60)
+            or outside(record, "production_root_reserve_bytes", 1, 2**60)
+            or outside(disk, "memory_limit_bytes", 1, 16 * gib)
+            or outside(disk, "pgdata_budget_bytes", 1, 2**60)
+            or record["pgdata_tmpfs_mib"] not in (None, 0)
+            or record["swap_free_floor_bytes"] not in (None, 0)
+            or record["decoded_bytes"] is not None and record["maximum_decoded_bytes"] is not None
+            and record["decoded_bytes"] > record["maximum_decoded_bytes"]
+            or disk["memory_current_bytes"] is not None and disk["memory_limit_bytes"] is not None
+            and disk["memory_current_bytes"] > disk["memory_limit_bytes"]
+            or all(disk[k] is not None for k in ("pgdata_budget_bytes", "wal_budget_bytes", "temp_budget_bytes"))
+            and disk["wal_budget_bytes"] + disk["temp_budget_bytes"] > disk["pgdata_budget_bytes"]):
+        raise RestoreFailure("single_db_cloud_disk_limits_rejected")
+    source = disk["source_sizes"]
+    source_keys = {"observed_at", "database_bytes", "heap_toast_bytes", "index_bytes",
+                   "largest_table_bytes", "largest_index_bytes"}
+    if source is not None:
+        if type(source) is not dict or set(source) != source_keys:
+            raise RestoreFailure("single_db_resource_request_rejected")
+        for key in source_keys - {"observed_at"}:
+            if source[key] is not None and (type(source[key]) is not int or not 0 <= source[key] <= 2**60):
+                raise RestoreFailure("single_db_resource_request_rejected")
+        source = dict(source)
+    fresh = False
+    try:
+        for observed_at in (record["observed_at"], None if source is None else source["observed_at"]):
+            if observed_at is not None:
+                observed = datetime.fromisoformat(observed_at.replace("Z", "+00:00"))
+                if observed.tzinfo is None:
+                    raise ValueError
+        if record["observed_at"] is not None:
+            observed = datetime.fromisoformat(record["observed_at"].replace("Z", "+00:00"))
+            fresh = -60 <= ((now or datetime.now(UTC)) - observed).total_seconds() <= 300
+    except (AttributeError, TypeError, ValueError):
+        raise RestoreFailure("single_db_observation_time_rejected") from None
+
+    def total(*values):
+        return None if any(v is None for v in values) else sum(values)
+
+    def fits(required, available):
+        return None if required is None or available is None else required <= available
+
+    memory_headroom = (None if disk["memory_limit_bytes"] is None or disk["memory_current_bytes"] is None
+                       else disk["memory_limit_bytes"] - disk["memory_current_bytes"])
+    available_memory = (None if memory_headroom is None or record["memory_available_bytes"] is None
+                        else min(memory_headroom, record["memory_available_bytes"]))
+    source_added = (None if record["source_present_on_target"] is None else
+                    0 if record["source_present_on_target"] else record["source_bytes"])
+    pg_bytes = None if record["postgres_memory_mib"] is None else record["postgres_memory_mib"] * mib
+    helper = record["helper_memory_reserve_bytes"]
+    decoded = record["decoded_bytes"] if record["decoded_bytes"] is not None else record["maximum_decoded_bytes"]
+    common_disk = total(source_added, disk["image_peak_budget_bytes"], disk["log_budget_bytes"], 4 * mib)
+    phases = {
+        "retrieve_if_separately_authorized": (common_disk, helper),
+        "decode_existing_private_source": (total(common_disk, record["maximum_decoded_bytes"]), total(256 * mib, helper)),
+        "restore_one_db_and_read_only_oracles": (total(common_disk, decoded, disk["pgdata_budget_bytes"]), total(pg_bytes, helper)),
+    }
+    reports = {}
+    for name, (space, memory) in phases.items():
+        required_disk = total(space, record["production_root_reserve_bytes"])
+        required_memory = total(memory, record["production_memory_reserve_bytes"])
+        reports[name] = {"additional_volume_budget_bytes": space, "additional_memory_budget_bytes": memory,
+                         "volume_required_with_reserve_bytes": required_disk,
+                         "memory_required_with_reserve_bytes": required_memory,
+                         "fits_observed_volume": fits(required_disk, disk["volume_available_bytes"]),
+                         "fits_observed_memory": fits(required_memory, available_memory)}
+    components = {k: record[k] for k in ("heap_bytes", "wal_bytes", "index_bytes", "temp_bytes")}
+    pgdata_peak = total(*components.values())
+    optional = {*components, "root_available_bytes"}
+    missing = sorted([k for k in keys - optional if record[k] is None]
+                     + ["cloud_disk." + k for k in disk_keys - {"source_sizes"} if disk[k] is None])
+    reasons = ["resource_inputs_missing"] if missing else []
+    if not fresh:
+        reasons.append("fresh_owner_resource_observation_required")
+    if record["decoded_bytes"] is None:
+        reasons.append("decoded_length_unmeasured")
+    source_reference = None
+    if source is not None:
+        candidates = [] if source["database_bytes"] is None else [source["database_bytes"]]
+        known_parts = [source[k] for k in ("heap_toast_bytes", "index_bytes") if source[k] is not None]
+        if known_parts:
+            candidates.append(sum(known_parts))
+        source_reference = max(candidates) if candidates else None
+    if (source_reference is not None and disk["wal_budget_bytes"] is not None and disk["temp_budget_bytes"] is not None
+            and disk["pgdata_budget_bytes"] is not None
+            and source_reference + disk["wal_budget_bytes"] + disk["temp_budget_bytes"] > disk["pgdata_budget_bytes"]):
+        reasons.append("source_sizes_exceed_selected_pgdata_budget")
+    if (disk["pgdata_budget_bytes"] is not None and sum(v for v in components.values() if v is not None) > disk["pgdata_budget_bytes"]
+            or any(record[k] is not None and disk[b] is not None and record[k] > disk[b]
+                   for k, b in (("wal_bytes", "wal_budget_bytes"), ("temp_bytes", "temp_budget_bytes")))):
+        reasons.append("observed_components_exceed_selected_budget")
+    if any(p["fits_observed_volume"] is False or p["fits_observed_memory"] is False for p in reports.values()):
+        reasons.append("phase_exceeds_selected_target_reserve")
+    return {"schema": "costflow.single_db_resource_plan.v1", "mode": "offline_resource_worksheet",
+            "resource_profile": "cloud_disk_v1", "resource_plan_status": "blocked" if reasons else "arithmetic_complete_not_admitted",
+            "metadata_sha256": record["metadata_sha256"], "source_object_bytes": record["source_bytes"],
+            "source_added_to_volume_bytes": source_added, "decoded_bytes": record["decoded_bytes"],
+            "maximum_decoded_bytes": record["maximum_decoded_bytes"], "pgdata_components": components,
+            "combined_pgdata_peak_bytes": pgdata_peak,
+            "unmeasured_restore_peaks": sorted(k for k, v in components.items() if v is None),
+            "source_sizes": source, "source_storage_reference_bytes": source_reference,
+            "source_sizes_match_dump_snapshot": False, "source_sizes_are_restore_oracle": False,
+            "budget_basis": "caller_selected_conservative_allowances_not_measured_peaks",
+            "volume_binding_reference": disk["volume_binding_reference"], "volume_binding_verified": False,
+            "pgdata_budget_bytes": disk["pgdata_budget_bytes"],
+            "pgdata_budget_includes": ["heap_toast", "indexes", "wal", "temp", "bootstrap"],
+            "pgdata_subset_budgets": {"wal_bytes": disk["wal_budget_bytes"], "temp_bytes": disk["temp_budget_bytes"]},
+            "image_peak_budget_bytes": disk["image_peak_budget_bytes"], "log_budget_bytes": disk["log_budget_bytes"],
+            "reserve_scope": "isolated_target", "effective_memory_available_bytes": available_memory,
+            "postgres_cgroup_cap_bytes": pg_bytes, "pgdata_tmpfs_cap_bytes": 0, "phases": reports,
+            "missing_inputs": missing, "resource_blockers": reasons, "observed_resource_numbers_fresh": fresh,
+            "disk_enforcement": disk["disk_enforcement"], "aggregate_disk_hard_quota_verified": False,
+            "reserve_watch_stop_overshoot_possible": True,
+            "proposed_runtime_limits": {"memory_bytes": pg_bytes, "swap_bytes": 0, "cpus": 1,
+                                        "pids": 64, "timeout_seconds": 1800, "decoded_file_bytes": record["maximum_decoded_bytes"]},
+            "runtime_limits_enforced": False, "owned_failure_cleanup_verified": False,
+            "ready": False, "execution_supported": False, "restore_admitted": False,
+            "transfer_performed": False, "execution_performed": False}
 
 
 def _single_db_resource_main(argv, *, stdout):
@@ -1870,7 +2044,7 @@ def _single_db_resource_main(argv, *, stdout):
         stdout.write(json.dumps(single_db_resource_plan(record), sort_keys=True) + "\n")
         return 0
     except (RestoreFailure, OSError, ValueError, TypeError, KeyError):
-        stdout.write('{"status":"blocked","code":"single_db_resource_request_rejected","execution_performed":false}\n')
+        stdout.write('{"status":"blocked","code":"single_db_resource_request_rejected","ready":false,"execution_supported":false,"execution_performed":false}\n')
         return 2
 
 
