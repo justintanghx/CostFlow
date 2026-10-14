@@ -1639,7 +1639,8 @@ def _diagnostic_file_identity(info):
 
 
 def _diagnostic_run(command, *, private_dir, check_capacity, synthetic_observer=None, helper_envelope=None,
-                    client_limits=None, child_observer=None, terminate_descendants=False, stdin_fd=None, **kwargs):
+                    client_limits=None, child_observer=None, terminate_descendants=False, stdin_fd=None,
+                    file_size_limit=65536, **kwargs):
     """Bound both output streams and watch reserves while a Docker client runs.
 
     Files are newly created, private, unlinked TemporaryFiles. Child limits
@@ -1650,9 +1651,12 @@ def _diagnostic_run(command, *, private_dir, check_capacity, synthetic_observer=
     """
     import resource
 
+    if type(file_size_limit) is not int or not 65536 <= file_size_limit <= 64 * 1024**3:
+        raise RestoreFailure("diagnostic_file_size_limit_invalid")
+
     def limits():
         resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
-        resource.setrlimit(resource.RLIMIT_FSIZE, (65536, 65536))
+        resource.setrlimit(resource.RLIMIT_FSIZE, (file_size_limit, file_size_limit))
         if helper_envelope is not None:
             helper_envelope.client_limits()
         if client_limits is not None:
@@ -1680,6 +1684,8 @@ def _diagnostic_run(command, *, private_dir, check_capacity, synthetic_observer=
         try:
             _bounded_child_started(process, child_observer, terminate_descendants)
             while process.poll() is None:
+                if any(os.fstat(stream.fileno()).st_size >= 65536 for stream in (out, err)):
+                    raise RestoreFailure("diagnostic_command_output_limit")
                 check_capacity()
                 if time.monotonic() >= finish:
                     raise RestoreFailure("diagnostic_command_timed_out")

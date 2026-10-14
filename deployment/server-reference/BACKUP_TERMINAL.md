@@ -117,6 +117,59 @@ consistent capture epoch, independent source oracle and actual readback before
 admitting the existing bounded restore helper. See
 [OWNER_RECOVERY_SETUP.md](OWNER_RECOVERY_SETUP.md) for that exact sequence.
 
+## Prepared single-database snapshot generation
+
+The existing `scripts/phase9_capture_business_restore_expected.py` now also
+accepts `--generate-dump` with explicit `--timeout-seconds` (1–3600),
+`--max-dump-bytes` (64KiB–64GiB) and `--reserve-disk-bytes` (1MiB–64GiB).
+This is a prepared Linux foreground operation, with no server installation,
+scheduler, workflow, transfer or production authorization. Existing legacy
+`backup.sh` behavior is unchanged. Do not run it for discovery.
+
+Reuse the existing source/spec/independent database-identity inputs and the
+explicit `COSTFLOW_AUTHORITY_DSN`. `COSTFLOW_AUTHORITY_DUMP` must name a new
+output; omit `COSTFLOW_AUTHORITY_DUMP_SHA256`, which is derived from the new
+bytes. The dump, expected-manifest and capture-evidence outputs must be distinct
+unused paths in the same accepted private directory. Generation deliberately
+rejects SSH transport and an externally supplied `--snapshot-id`: it owns the
+exporting session's lifetime and requires one accepted database endpoint.
+
+One `REPEATABLE READ READ ONLY` transaction checks the independent identity and
+exports `pg_export_snapshot()`. One serial, full-database `pg_dump` uses that
+snapshot, custom format, no internal compression, and preserves owners/ACLs.
+The existing oracle collector reads on the exporting transaction itself.
+Rollback/close occur after both operations. PostgreSQL15 specifies the
+[snapshot lifetime](https://www.postgresql.org/docs/15/functions-admin.html#FUNCTIONS-SNAPSHOT-SYNCHRONIZATION)
+and [`pg_dump --snapshot`](https://www.postgresql.org/docs/15/app-pgdump.html).
+The hashed generation extension references the unchanged existing capture
+binding, dump hash and manifest hash, alongside the hashed snapshot ID. Existing
+capture readers retain their exact binding shape. No raw DSN, snapshot ID,
+subprocess output or exception text is logged.
+
+A Linux main-thread deadline covers connect, SQL, dump, hash and publication,
+with a separate five-second cleanup allowance. The retained capture runner
+terminates its verified process group on ordinary failure/timeout, limits each
+child file to the explicit dump ceiling, retains at most64KiB per diagnostic
+stream, and monitors output growth/disk reserve. Reserve monitoring is not a
+hard filesystem quota. A killed controller, endpoint failover, client version,
+real PostgreSQL snapshot semantics and measured production cost remain unqualified.
+Nonzero dump exits, diagnostics (including warnings), bad headers, capacity
+loss, oracle failure or deadline prevent a successful terminal. Header checking
+is not archive/readability or restoration qualification.
+
+Files use0700/0600 staging and no-overwrite hardlink publication. Publication
+failure removes only the new links still matching their recorded inode; an
+independent conflicting file is retained. These three links are not one atomic
+filesystem transaction. Ordinary failure removes the owned temporary dump;
+cleanup failure stays visibly failed and requires exact owner review. The
+exporting transaction never commits.
+
+The terminal explicitly retains `complete_recovery_qualified=false`. Other
+databases, cluster globals/roles/tablespaces, external attachments, non-MVCC
+sequence state and production-equivalent runtime are not coordinated or proven
+by this step. Pure adapter tests establish controller behavior only; this
+preparation does not complete the four cloud acceptance gates.
+
 Run37198736182 already qualifies synthetic two-DB/six-file components and actual
 receipt delivery. Its evidence does not admit real data, a ten-service stack or
 container migration. Keep the accepted baseline and checksum-bound013–086 gate

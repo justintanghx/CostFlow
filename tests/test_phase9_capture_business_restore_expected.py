@@ -3,9 +3,12 @@ from __future__ import annotations
 import csv
 import hashlib
 import json
+import signal
+import subprocess
 import sys
 from io import StringIO
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -1329,3 +1332,304 @@ def test_ssh_admin_transport_rejects_write_and_role_change_before_remote_io(
         assert captured.value.error_code == "ssh_admin_query_not_allowed"
     assert process.stdin.getvalue() == ""
     connection.close()
+
+
+class _GeneratingConnection(_Connection):
+    def __init__(self, *, spec, **kwargs):
+        super().__init__(spec=spec, **kwargs)
+        self.exported = False
+        self.events = []
+
+    def execute(self, sql, params=None):
+        if "costflow:capture_snapshot_export" in sql:
+            assert self.rollback_count == self.close_count == 0
+            self.calls.append((sql, params))
+            self.exported = True
+            self.events.append("export")
+            return _Result([(SNAPSHOT_ID,)])
+        if "costflow:capture_table_inventory" in sql:
+            assert self.exported and self.rollback_count == self.close_count == 0
+            self.events.append("oracle")
+        return super().execute(sql, params)
+
+    def rollback(self):
+        self.events.append("rollback")
+        return super().rollback()
+
+    def close(self):
+        self.events.append("close")
+        return super().close()
+
+
+GENERATION_ARGS = ["--generate-dump", "--timeout-seconds", "30", "--max-dump-bytes", "65536",
+                   "--reserve-disk-bytes", "1048576"]
+
+
+def _generation_fixture(tmp_path):
+    spec = _capture_spec(tmp_path)
+    environment = _environ(tmp_path, tmp_path / "new.dump", "")
+    connection = _GeneratingConnection(spec=spec)
+    return spec, environment, connection
+
+
+def _generation_runner(connection, environment, *, result_code=0, stderr=""):
+    def run(command, **kwargs):
+        assert connection.exported and connection.rollback_count == connection.close_count == 0
+        assert command[0] == "pg_dump"
+        assert command.count("--snapshot=" + SNAPSHOT_ID) == 1
+        assert all(SECRET not in arg and PRODUCTION_IDENTITY[0] not in arg for arg in command)
+        assert kwargs["env"]["PGDATABASE"] == environment["COSTFLOW_AUTHORITY_DSN"]
+        assert kwargs["env"]["PGPASSFILE"] == "/dev/null"
+        assert set(kwargs["env"]) == {"PGDATABASE", "PGPASSFILE", "PGCONNECT_TIMEOUT", "PATH", "LANG", "LC_ALL"}
+        assert kwargs["terminate_descendants"] is True
+        assert kwargs["file_size_limit"] == 65536 and 0 < kwargs["timeout"] <= 30
+        assert "--format=custom" in command and "--compress=0" in command
+        assert not any(arg.startswith(("--schema", "--table", "--no-owner", "--no-acl", "--jobs")) for arg in command)
+        path = Path(next(arg.split("=", 1)[1] for arg in command if arg.startswith("--file=")))
+        assert path.parent.stat().st_mode & 0o777 == 0o700
+        assert path.stat().st_mode & 0o777 == 0o600
+        connection.events.append("dump")
+        path.write_bytes(b"PGDMP\x01synthetic-unit-only")
+        kwargs["check_capacity"]()
+        return subprocess.CompletedProcess(command, result_code, "", stderr)
+    return run
+
+
+def test_generation_keeps_one_snapshot_through_dump_and_oracle_and_binds_bytes(tmp_path):
+    spec, environment, connection = _generation_fixture(tmp_path)
+    output = StringIO()
+    code = mod.main(argv=GENERATION_ARGS, environ=environment, connector=lambda _dsn: connection,
+                    capture_spec=spec, stdout=output, dump_runner=_generation_runner(connection, environment))
+    assert code == 0
+    assert connection.events == ["export", "dump", "oracle", "rollback", "close"]
+    assert sum("costflow:capture_begin" in sql for sql, _ in connection.calls) == 1
+    assert not any("capture_snapshot_import" in sql for sql, _ in connection.calls)
+    assert connection.commit_count == 0
+    evidence = json.loads(output.getvalue())
+    dump = Path(environment["COSTFLOW_AUTHORITY_DUMP"])
+    assert evidence["dump"]["sha256"] == hashlib.sha256(dump.read_bytes()).hexdigest()
+    generation = evidence["generation"]
+    assert generation["snapshot_id_sha256"] == hashlib.sha256(SNAPSHOT_ID.encode()).hexdigest()
+    assert generation["exporter_held_through_dump_and_oracle"] is True
+    assert generation["complete_recovery_qualified"] is False
+    assert set(generation["unqualified"]) == {"other_databases", "cluster_globals", "external_attachments",
+                                             "non_mvcc_sequence_state", "production_equivalent_runtime"}
+    assert generation["capture_binding_sha256"] == evidence["binding"]["sha256"]
+    assert generation["dump_sha256"] == evidence["dump"]["sha256"]
+    assert generation["expected_manifest_sha256"] == evidence["expected_manifest"]["sha256"]
+    assert generation["sha256"] == _canonical_sha({k: v for k, v in generation.items() if k != "sha256"})
+    assert set(evidence["binding"]) == {"dump_sha256", "production_database_identity_sha256",
+                                       "capture_spec_sha256", "expected_manifest_sha256", "source", "sha256"}
+    assert evidence["binding"]["sha256"] == _canonical_sha({k: v for k, v in evidence["binding"].items() if k != "sha256"})
+    for path in (dump, Path(environment["COSTFLOW_BUSINESS_RESTORE_EXPECTED_OUT"]),
+                 Path(environment["COSTFLOW_BUSINESS_RESTORE_CAPTURE_EVIDENCE_OUT"])):
+        assert path.stat().st_mode & 0o777 == 0o600
+    for secret in (SECRET, SNAPSHOT_ID, PRODUCTION_IDENTITY[0], ACCOUNT_UUID, MFA_UUID):
+        assert secret not in output.getvalue()
+    assert not list(tmp_path.glob(".costflow-dump-*"))
+
+    from scripts.phase9_acceptance_evidence import _validate_expected_capture
+    failures = _validate_expected_capture(
+        evidence, expected_binding=evidence["source"], expected_dump_sha256=evidence["dump"]["sha256"],
+        expected_manifest_sha256=evidence["expected_manifest"]["sha256"],
+    )
+    assert "expected capture canonical binding is incomplete or mismatched" not in failures
+
+
+@pytest.mark.parametrize("reason", ["dump_failure", "diagnostic_warning", "timeout", "oracle", "capacity", "size", "header"])
+def test_generation_failure_never_publishes_and_cleans_owned_files(tmp_path, reason):
+    spec, environment, connection = _generation_fixture(tmp_path)
+    normal = _generation_runner(connection, environment)
+    def runner(command, **kwargs):
+        result = normal(command, **kwargs)
+        path = Path(next(arg.split("=", 1)[1] for arg in command if arg.startswith("--file=")))
+        if reason == "dump_failure":
+            return subprocess.CompletedProcess(command, 7, SECRET, f"{SNAPSHOT_ID} {SECRET}")
+        if reason == "diagnostic_warning":
+            return subprocess.CompletedProcess(command, 0, "", SECRET)
+        if reason == "timeout":
+            raise subprocess.TimeoutExpired(command, 1, output=SECRET, stderr=SECRET)
+        if reason == "oracle":
+            connection.query_error = RuntimeError(f"{SNAPSHOT_ID} {SECRET}")
+        if reason == "capacity":
+            space[0] = 0
+            kwargs["check_capacity"]()
+        if reason == "size":
+            path.write_bytes(b"PGDMP" + b"x" * 65536)
+            kwargs["check_capacity"]()
+        if reason == "header":
+            path.write_bytes(b"wrong")
+        return result
+    space = [10 * 1024**2]
+    output = StringIO()
+    assert mod.main(argv=GENERATION_ARGS, environ=environment, connector=lambda _dsn: connection,
+                    capture_spec=spec, stdout=output, dump_runner=runner,
+                    disk_usage=lambda _path: SimpleNamespace(free=space[0])) == 3
+    assert connection.rollback_count == connection.close_count == 1
+    assert connection.commit_count == 0
+    assert not list(tmp_path.glob(".costflow-dump-*"))
+    assert not Path(environment["COSTFLOW_AUTHORITY_DUMP"]).exists()
+    assert not Path(environment["COSTFLOW_BUSINESS_RESTORE_EXPECTED_OUT"]).exists()
+    assert not Path(environment["COSTFLOW_BUSINESS_RESTORE_CAPTURE_EVIDENCE_OUT"]).exists()
+    assert SECRET not in output.getvalue() and SNAPSHOT_ID not in output.getvalue()
+
+
+def test_generation_insufficient_initial_capacity_never_connects(tmp_path):
+    spec, environment, _connection = _generation_fixture(tmp_path)
+    output = StringIO()
+    assert mod.main(argv=GENERATION_ARGS, environ=environment,
+                    connector=lambda _dsn: pytest.fail("must not connect"), capture_spec=spec, stdout=output,
+                    disk_usage=lambda _path: SimpleNamespace(free=1048576)) == 3
+    assert json.loads(output.getvalue())["error_code"] == "generation_capacity_insufficient"
+    assert not list(tmp_path.glob(".costflow-dump-*"))
+
+
+@pytest.mark.parametrize("mutation", ["stale_hash", "existing_dump", "missing_budget", "external_snapshot", "budget_without_generation"])
+def test_generation_input_refusal_precedes_connection(tmp_path, mutation):
+    spec, environment, _connection = _generation_fixture(tmp_path)
+    args = list(GENERATION_ARGS)
+    if mutation == "stale_hash":
+        environment["COSTFLOW_AUTHORITY_DUMP_SHA256"] = "a" * 64
+    elif mutation == "existing_dump":
+        Path(environment["COSTFLOW_AUTHORITY_DUMP"]).write_bytes(b"preserve-existing")
+    elif mutation == "missing_budget":
+        args = ["--generate-dump"]
+    elif mutation == "external_snapshot":
+        args += ["--snapshot-id", SNAPSHOT_ID]
+    else:
+        args.remove("--generate-dump")
+    output = StringIO()
+    assert mod.main(argv=args, environ=environment, connector=lambda _dsn: pytest.fail("must not connect"),
+                    capture_spec=spec, stdout=output) == 2
+    assert SECRET not in output.getvalue() and SNAPSHOT_ID not in output.getvalue()
+    if mutation == "existing_dump":
+        assert Path(environment["COSTFLOW_AUTHORITY_DUMP"]).read_bytes() == b"preserve-existing"
+
+
+def test_generation_absolute_timeout_and_handler_restore(tmp_path):
+    spec, environment, connection = _generation_fixture(tmp_path)
+    clock = [0.0]
+    normal = _generation_runner(connection, environment)
+    previous = signal.getsignal(signal.SIGALRM)
+    def runner(command, **kwargs):
+        result = normal(command, **kwargs)
+        clock[0] = 31.0
+        return result
+    output = StringIO()
+    assert mod.main(argv=GENERATION_ARGS, environ=environment, connector=lambda _dsn: connection,
+                    capture_spec=spec, stdout=output, dump_runner=runner, monotonic=lambda: clock[0]) == 3
+    assert json.loads(output.getvalue())["error_code"] == "generation_timed_out"
+    assert connection.rollback_count == connection.close_count == 1
+    assert signal.getsignal(signal.SIGALRM) == previous
+    assert signal.getitimer(signal.ITIMER_REAL) == (0.0, 0.0)
+
+
+def test_generation_rollback_failure_still_closes_and_removes_owned_partial(tmp_path):
+    spec, environment, connection = _generation_fixture(tmp_path)
+    def rollback_failure():
+        connection.rollback_count += 1
+        raise RuntimeError(SECRET)
+    connection.rollback = rollback_failure
+    output = StringIO()
+    assert mod.main(argv=GENERATION_ARGS, environ=environment, connector=lambda _dsn: connection,
+                    capture_spec=spec, stdout=output, dump_runner=_generation_runner(connection, environment)) == 3
+    assert connection.close_count == 1
+    assert json.loads(output.getvalue())["error_code"] == "generation_cleanup_failed"
+    assert SECRET not in output.getvalue()
+    assert not list(tmp_path.glob(".costflow-dump-*"))
+    assert not Path(environment["COSTFLOW_AUTHORITY_DUMP"]).exists()
+
+
+def test_generation_publication_conflict_preserves_other_file_and_removes_own_links(tmp_path):
+    spec, environment, connection = _generation_fixture(tmp_path)
+    normal = _generation_runner(connection, environment)
+    final = Path(environment["COSTFLOW_AUTHORITY_DUMP"])
+    def runner(command, **kwargs):
+        result = normal(command, **kwargs)
+        final.write_bytes(b"independent-file")
+        return result
+    output = StringIO()
+    assert mod.main(argv=GENERATION_ARGS, environ=environment, connector=lambda _dsn: connection,
+                    capture_spec=spec, stdout=output, dump_runner=runner) == 3
+    assert final.read_bytes() == b"independent-file"
+    assert not Path(environment["COSTFLOW_BUSINESS_RESTORE_EXPECTED_OUT"]).exists()
+    assert not Path(environment["COSTFLOW_BUSINESS_RESTORE_CAPTURE_EVIDENCE_OUT"]).exists()
+    assert not list(tmp_path.glob(".costflow-dump-*"))
+
+
+def test_generation_alarm_bounds_blocked_connector_and_sanitizes(tmp_path):
+    spec, environment, _connection = _generation_fixture(tmp_path)
+    def connector(_dsn):
+        signal.getsignal(signal.SIGALRM)(signal.SIGALRM, None)
+        pytest.fail("deadline handler must interrupt")
+    output = StringIO()
+    assert mod.main(argv=GENERATION_ARGS, environ=environment, connector=connector,
+                    capture_spec=spec, stdout=output) == 3
+    assert json.loads(output.getvalue())["error_code"] == "generation_timed_out"
+    assert not list(tmp_path.glob(".costflow-dump-*"))
+
+
+def test_generation_mismatched_database_identity_prevents_export_and_dump(tmp_path):
+    spec, environment, connection = _generation_fixture(tmp_path)
+    connection.identity = DISPOSABLE_IDENTITY
+    output = StringIO()
+    assert mod.main(argv=GENERATION_ARGS, environ=environment, connector=lambda _dsn: connection,
+                    capture_spec=spec, stdout=output,
+                    dump_runner=lambda *_a, **_kw: pytest.fail("wrong identity must not dump")) == 3
+    assert json.loads(output.getvalue())["error_code"] == "production_database_identity_mismatch"
+    assert connection.exported is False
+    assert connection.rollback_count == connection.close_count == 1
+    assert not list(tmp_path.glob(".costflow-dump-*"))
+
+
+def test_generation_deadline_during_publication_removes_only_owned_links(tmp_path, monkeypatch):
+    spec, environment, connection = _generation_fixture(tmp_path)
+    original = mod.os.link
+    count = [0]
+    def interrupted_link(source, target):
+        count[0] += 1
+        if count[0] == 3:
+            raise mod.CaptureRuntimeError("generation_timed_out")
+        original(source, target)
+    monkeypatch.setattr(mod.os, "link", interrupted_link)
+    output = StringIO()
+    assert mod.main(argv=GENERATION_ARGS, environ=environment, connector=lambda _dsn: connection,
+                    capture_spec=spec, stdout=output, dump_runner=_generation_runner(connection, environment)) == 3
+    assert json.loads(output.getvalue())["error_code"] == "generation_timed_out"
+    for key in ("COSTFLOW_AUTHORITY_DUMP", "COSTFLOW_BUSINESS_RESTORE_EXPECTED_OUT",
+                "COSTFLOW_BUSINESS_RESTORE_CAPTURE_EVIDENCE_OUT"):
+        assert not Path(environment[key]).exists()
+    assert not list(tmp_path.glob(".*.tmp")) and not list(tmp_path.glob(".costflow-dump-*"))
+
+
+@pytest.mark.parametrize("output_bytes", [0, 65536])
+def test_generation_capture_runner_enforces_dump_limit_and_stream_cap_without_process(tmp_path, monkeypatch, output_bytes):
+    import resource
+
+    from scripts import phase9_local_dump_restore as retained
+    limits = []
+    events = []
+    monkeypatch.setattr(resource, "setrlimit", lambda kind, limit: limits.append((kind, limit)))
+    class Process:
+        returncode = None
+        def poll(self):
+            self.returncode = None if output_bytes else 0
+            return self.returncode
+    def popen(command, **kwargs):
+        assert kwargs["start_new_session"] is True
+        kwargs["preexec_fn"]()
+        kwargs["stderr"].write(b"x" * output_bytes)
+        kwargs["stderr"].flush()
+        return Process()
+    monkeypatch.setattr(retained.subprocess, "Popen", popen)
+    monkeypatch.setattr(retained, "_bounded_child_started", lambda *_a: events.append("start"))
+    monkeypatch.setattr(retained, "_bounded_child_finished", lambda *_a: events.append("finish"))
+    kwargs = dict(private_dir=tmp_path, check_capacity=lambda: None, timeout=1, env={},
+                  terminate_descendants=True, file_size_limit=1048576)
+    if output_bytes:
+        with pytest.raises(retained.RestoreFailure, match="diagnostic_command_output_limit"):
+            retained._diagnostic_run(["synthetic-never-executed"], **kwargs)
+    else:
+        assert retained._diagnostic_run(["synthetic-never-executed"], **kwargs).returncode == 0
+    assert (resource.RLIMIT_FSIZE, (1048576, 1048576)) in limits
+    assert events == ["start", "finish"]
