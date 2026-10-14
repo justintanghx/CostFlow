@@ -146,6 +146,13 @@ binding, dump hash and manifest hash, alongside the hashed snapshot ID. Existing
 capture readers retain their exact binding shape. No raw DSN, snapshot ID,
 subprocess output or exception text is logged.
 
+The default psycopg connection uses `autocommit=True` so its explicit read-only
+RR `BEGIN` is not preceded by psycopg's implicit default transaction. The owned
+dump-client interval defers cancellation signals, polls pending cancellation
+and the deadline, and completes bounded group cleanup before redelivery. Child
+pre-exec restores unblocked signals. Exact Linux test-function ownership keeps
+these signal/resource cases off Windows while retaining neutral capture tests.
+
 A Linux main-thread deadline covers connect, SQL, dump, hash and publication,
 with a separate five-second cleanup allowance. The retained capture runner
 terminates its verified process group on ordinary failure/timeout, limits each

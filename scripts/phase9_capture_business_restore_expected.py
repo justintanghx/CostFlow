@@ -578,7 +578,9 @@ class _Inputs:
 def _default_connector(dsn: str):
     import psycopg
 
-    return psycopg.connect(dsn)
+    # The first execute is our explicit BEGIN; psycopg must not implicitly
+    # begin a default READ COMMITTED transaction ahead of it.
+    return psycopg.connect(dsn, autocommit=True)
 
 
 def _canonical_json(value: Any) -> str:

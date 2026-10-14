@@ -1650,11 +1650,17 @@ def _diagnostic_run(command, *, private_dir, check_capacity, synthetic_observer=
     no effect on the normal private/production route's suppressed stderr.
     """
     import resource
+    import signal
+    from contextlib import nullcontext
+
+    from scripts.real_auth_stack import clear_child_signals, deferred_signals
 
     if type(file_size_limit) is not int or not 65536 <= file_size_limit <= 64 * 1024**3:
         raise RestoreFailure("diagnostic_file_size_limit_invalid")
 
     def limits():
+        if terminate_descendants:
+            clear_child_signals()
         resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
         resource.setrlimit(resource.RLIMIT_FSIZE, (file_size_limit, file_size_limit))
         if helper_envelope is not None:
@@ -1675,35 +1681,45 @@ def _diagnostic_run(command, *, private_dir, check_capacity, synthetic_observer=
                 raise RestoreFailure("diagnostic_input_limit")
             source.write(input_data)
             source.seek(0)
-        try:
-            process = subprocess.Popen(command, stdin=stdin_fd if stdin_fd is not None else source if input_data is not None else subprocess.DEVNULL, stdout=out, stderr=err,
-                                       env=kwargs["env"], preexec_fn=limits, start_new_session=True,
-                                       **({"pass_fds": (helper_envelope.worker_fd,)} if helper_envelope is not None else {}))
-        except (OSError, subprocess.SubprocessError):
-            raise RestoreFailure("diagnostic_client_process_start_failed") from None
-        try:
-            _bounded_child_started(process, child_observer, terminate_descendants)
-            while process.poll() is None:
+        # Keep the entire owned-client interval protected, including the
+        # transition into finally. Cancellation is polled; the command deadline
+        # and existing bounded kill/wait cleanup still apply while masked.
+        with deferred_signals() if terminate_descendants else nullcontext():
+            process = None
+            try:
+                try:
+                    process = subprocess.Popen(command, stdin=stdin_fd if stdin_fd is not None else source if input_data is not None else subprocess.DEVNULL, stdout=out, stderr=err,
+                                               env=kwargs["env"], preexec_fn=limits, start_new_session=True,
+                                               **({"pass_fds": (helper_envelope.worker_fd,)} if helper_envelope is not None else {}))
+                except (OSError, subprocess.SubprocessError):
+                    raise RestoreFailure("diagnostic_client_process_start_failed") from None
+                _bounded_child_started(process, child_observer, terminate_descendants)
+                while process.poll() is None:
+                    if terminate_descendants and signal.sigpending() & {signal.SIGINT, signal.SIGTERM, signal.SIGALRM}:
+                        raise RestoreFailure("diagnostic_client_cancelled")
+                    if any(os.fstat(stream.fileno()).st_size >= 65536 for stream in (out, err)):
+                        raise RestoreFailure("diagnostic_command_output_limit")
+                    check_capacity()
+                    if time.monotonic() >= finish:
+                        raise RestoreFailure("diagnostic_command_timed_out")
+                    time.sleep(0.2)
+                if terminate_descendants and signal.sigpending() & {signal.SIGINT, signal.SIGTERM, signal.SIGALRM}:
+                    raise RestoreFailure("diagnostic_client_cancelled")
+                check_capacity()
                 if any(os.fstat(stream.fileno()).st_size >= 65536 for stream in (out, err)):
                     raise RestoreFailure("diagnostic_command_output_limit")
-                check_capacity()
-                if time.monotonic() >= finish:
-                    raise RestoreFailure("diagnostic_command_timed_out")
-                time.sleep(0.2)
-            check_capacity()
-            if any(os.fstat(stream.fileno()).st_size >= 65536 for stream in (out, err)):
-                raise RestoreFailure("diagnostic_command_output_limit")
-            out.seek(0)
-            err.seek(0)
-            return subprocess.CompletedProcess(command, process.returncode,
-                    out.read(65536).decode("utf-8", errors="replace"),
-                    err.read(65536).decode("utf-8", errors="replace"))
-        finally:
-            _bounded_child_finished(process, child_observer, terminate_descendants)
-            if synthetic_observer is not None:
+                out.seek(0)
                 err.seek(0)
-                synthetic_observer(returncode=process.returncode, stderr=err.read(4096),
-                    stderr_bytes=os.fstat(err.fileno()).st_size, error=sys.exc_info()[1])
+                return subprocess.CompletedProcess(command, process.returncode,
+                        out.read(65536).decode("utf-8", errors="replace"),
+                        err.read(65536).decode("utf-8", errors="replace"))
+            finally:
+                if process is not None:
+                    _bounded_child_finished(process, child_observer, terminate_descendants)
+                if process is not None and synthetic_observer is not None:
+                    err.seek(0)
+                    synthetic_observer(returncode=process.returncode, stderr=err.read(4096),
+                        stderr_bytes=os.fstat(err.fileno()).st_size, error=sys.exc_info()[1])
 
 
 def _diagnostic_record(path: Path, expected_hash: str | None = None) -> dict:

@@ -117,6 +117,19 @@ LINUX_FUNCTIONS = frozenset({
     ("tests/test_server_rebuild_reference.py", "test_compose_native_parser_accepts_generated_synthetic_config_without_daemon_or_environment_reads"),
     ("tests/test_server_rebuild_reference.py", "test_native_compose_preserves_pooler_shell_and_stops_failed_stages"),
     ("tests/test_server_rebuild_reference.py", "test_native_compose_waits_for_health_and_blocks_dependents_on_failure"),
+    # The generation controller uses Linux SIGALRM/masks, RLIMITs and private modes.
+    ("tests/test_phase9_capture_business_restore_expected.py", "test_generation_keeps_one_snapshot_through_dump_and_oracle_and_binds_bytes"),
+    ("tests/test_phase9_capture_business_restore_expected.py", "test_generation_failure_never_publishes_and_cleans_owned_files"),
+    ("tests/test_phase9_capture_business_restore_expected.py", "test_generation_insufficient_initial_capacity_never_connects"),
+    ("tests/test_phase9_capture_business_restore_expected.py", "test_generation_input_refusal_precedes_connection"),
+    ("tests/test_phase9_capture_business_restore_expected.py", "test_generation_absolute_timeout_and_handler_restore"),
+    ("tests/test_phase9_capture_business_restore_expected.py", "test_generation_rollback_failure_still_closes_and_removes_owned_partial"),
+    ("tests/test_phase9_capture_business_restore_expected.py", "test_generation_publication_conflict_preserves_other_file_and_removes_own_links"),
+    ("tests/test_phase9_capture_business_restore_expected.py", "test_generation_alarm_bounds_blocked_connector_and_sanitizes"),
+    ("tests/test_phase9_capture_business_restore_expected.py", "test_generation_mismatched_database_identity_prevents_export_and_dump"),
+    ("tests/test_phase9_capture_business_restore_expected.py", "test_generation_deadline_during_publication_removes_only_owned_links"),
+    ("tests/test_phase9_capture_business_restore_expected.py", "test_generation_capture_runner_enforces_dump_limit_and_stream_cap_without_process"),
+    ("tests/test_phase9_capture_business_restore_expected.py", "test_generation_signal_safe_owned_client_start_and_cleanup"),
 })
 LINUX_PARAMETER_NODES = frozenset({
     "tests/test_cloud_release_assets.py::test_partial_replacement_after_exclusive_open_is_never_owned[open-posix-handle]",

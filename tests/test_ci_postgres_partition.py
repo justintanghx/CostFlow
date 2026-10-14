@@ -262,7 +262,10 @@ def _full_receipts(tmp_path):
     nodes = {
         "a": ["tests/test_cloud_paths.py::test_client", "tests/test_cloud_environment_bootstrap.py::test_host",
               "tests/test_cloud_disk_restore.py::test_simulated_lifecycle_cleans_exact_owned_ids_and_new_empty_volume",
-              "tests/test_cloud_disk_restore.py::test_real_unprivileged_python_child_can_use_client_as_ceiling"],
+              "tests/test_cloud_disk_restore.py::test_real_unprivileged_python_child_can_use_client_as_ceiling",
+              "tests/test_phase9_capture_business_restore_expected.py::test_generation_keeps_one_snapshot_through_dump_and_oracle_and_binds_bytes",
+              "tests/test_phase9_capture_business_restore_expected.py::test_generation_signal_safe_owned_client_start_and_cleanup[spawn]",
+              "tests/test_phase9_capture_business_restore_expected.py::test_default_connector_uses_autocommit_for_explicit_repeatable_read_begin"],
         "b": ["tests/test_cloud_view_authority.py::test_desktop"],
         "c": ["tests/test_project_navigation_postgres.py::test_qt", "tests/test_source_inventory_cold.py::test_server",
               "tests/test_publication_flow_identity_postgres.py::test_publication"],
@@ -292,6 +295,31 @@ def test_platform_union_executes_linux_ops_and_retains_desktop_clients(tmp_path)
         if node.startswith(module + "::"):
             assert node in linux_a["selected_nodeids"] and node not in windows_a["all_nodeids"]
             assert all(partition.node_platform(node, lane) == "linux" for lane in ("a", "b", "c"))
+
+
+def test_snapshot_generation_functions_are_linux_and_neutral_capture_remains_windows(tmp_path):
+    import ast
+
+    module = "tests/test_phase9_capture_business_restore_expected.py"
+    source = Path(__file__).resolve().parents[1] / module
+    functions = {n.name for n in ast.parse(source.read_text()).body
+                 if isinstance(n, ast.FunctionDef) and n.name.startswith("test_generation_")}
+    registered = {function for path, function in partition.LINUX_FUNCTIONS if path == module}
+    assert functions == registered and module not in partition.LINUX_OWNER_MODULES
+    neutral = module + "::test_default_connector_uses_autocommit_for_explicit_repeatable_read_begin"
+    for function in functions:
+        node = module + "::" + function
+        assert all(partition.node_platform(node + "[case]", lane) == "linux" for lane in ("a", "b", "c"))
+        assert all(partition.node_platform(node + "_neighbor", lane) == "windows" for lane in ("a", "b"))
+    assert all(partition.node_platform(neutral, lane) == "windows" for lane in ("a", "b"))
+    values, paths = _full_receipts(tmp_path)
+    _write(values, paths)
+    verify(paths)
+    windows_a, linux_a = values[:2]
+    assert neutral in windows_a["selected_nodeids"] and neutral not in linux_a["selected_nodeids"]
+    for node in linux_a["all_nodeids"]:
+        if node.startswith(module + "::test_generation_"):
+            assert node in linux_a["selected_nodeids"] and node not in windows_a["selected_nodeids"]
 
 
 PLATFORM_FIXTURE_LINUX_NODES = (

@@ -1607,8 +1607,12 @@ def test_generation_capture_runner_enforces_dump_limit_and_stream_cap_without_pr
     import resource
 
     from scripts import phase9_local_dump_restore as retained
+    from scripts import real_auth_stack as owners
+
     limits = []
     events = []
+    cleared = []
+    monkeypatch.setattr(owners, "clear_child_signals", lambda: cleared.append(True))
     monkeypatch.setattr(resource, "setrlimit", lambda kind, limit: limits.append((kind, limit)))
     class Process:
         returncode = None
@@ -1632,4 +1636,88 @@ def test_generation_capture_runner_enforces_dump_limit_and_stream_cap_without_pr
     else:
         assert retained._diagnostic_run(["synthetic-never-executed"], **kwargs).returncode == 0
     assert (resource.RLIMIT_FSIZE, (1048576, 1048576)) in limits
+    assert cleared == [True]
     assert events == ["start", "finish"]
+
+
+def test_default_connector_uses_autocommit_for_explicit_repeatable_read_begin(tmp_path, monkeypatch):
+    import psycopg
+
+    spec = _capture_spec(tmp_path)
+    connection = _Connection(spec=spec)
+    calls = []
+    def connect(dsn, **kwargs):
+        calls.append((dsn, kwargs))
+        # psycopg's implicit BEGIN would otherwise precede the explicit RR BEGIN.
+        assert kwargs == {"autocommit": True}
+        return connection
+    monkeypatch.setattr(psycopg, "connect", connect)
+    result = mod._default_connector("postgresql://synthetic@127.0.0.1:65432/postgres")
+    mod._begin_read_only_snapshot(result)
+    assert result is connection and len(calls) == 1
+    assert "begin isolation level repeatable read read only" in connection.calls[0][0]
+    assert len(connection.calls) == 2
+
+
+@pytest.mark.parametrize("fault", ["spawn", "registration", "poll", "cleanup"])
+def test_generation_signal_safe_owned_client_start_and_cleanup(tmp_path, monkeypatch, fault):
+    from scripts import phase7s_pytest_lanes as lanes
+    from scripts import phase9_local_dump_restore as retained
+
+    events = []
+    class Process:
+        pid = 42
+        returncode = 0
+        killed = waited = False
+        def poll(self):
+            if fault == "poll":
+                blocked_alarm("poll")
+                return None
+            return 0
+        def kill(self):
+            self.killed = True
+            events.append("kill")
+        def wait(self, **_kwargs):
+            self.waited = True
+            events.append("wait")
+            return 0
+    process = Process()
+    previous_mask = signal.pthread_sigmask(signal.SIG_BLOCK, set())
+
+    def blocked_alarm(stage):
+        assert signal.SIGALRM in signal.pthread_sigmask(signal.SIG_BLOCK, set())
+        if fault == stage:
+            signal.raise_signal(signal.SIGALRM)
+            assert signal.SIGALRM in signal.sigpending()
+
+    def popen(*_args, **_kwargs):
+        events.append("spawn")
+        blocked_alarm("spawn")
+        return process
+
+    def identity(pid):
+        assert pid == process.pid
+        events.append("register")
+        blocked_alarm("registration")
+        return {"pid": pid, "unit": True}
+
+    def terminate(p, **kwargs):
+        assert p is process and p._costflow_spawn_identity == {"pid": 42, "unit": True}
+        assert kwargs == {"grace": 0.5}
+        events.append("cleanup")
+        blocked_alarm("cleanup")
+        p.kill()
+        p.wait()
+        return {"cleanup_complete": True}
+
+    monkeypatch.setattr(retained.subprocess, "Popen", popen)
+    monkeypatch.setattr(lanes, "_lane_process_identity", identity)
+    monkeypatch.setattr(lanes, "_terminate_lane_process", terminate)
+    with mod._generation_deadline(30):
+        with pytest.raises(mod.CaptureRuntimeError, match="generation_timed_out"):
+            retained._diagnostic_run(["synthetic-never-executed"], private_dir=tmp_path,
+                                    check_capacity=lambda: None, timeout=1, env={}, terminate_descendants=True)
+    assert events == ["spawn", "register", "cleanup", "kill", "wait"]
+    assert process.killed and process.waited
+    assert signal.SIGALRM not in signal.sigpending()
+    assert signal.pthread_sigmask(signal.SIG_BLOCK, set()) == previous_mask
