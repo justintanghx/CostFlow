@@ -43,17 +43,49 @@ references must come from that line's retained handoff, not an archived template
   evidence. None is rerun or promoted to production coverage here.
 - **Code/configuration only:** source defines a producer, validator, reference or
   test. This does not establish installed-script parity, actual contents or custody.
+- **Actual observed projection:** bounded production metadata/static observations
+  forwarded by the designated observer through the parent. This layer does not
+  establish payload contents, runtime coverage or recovery readiness.
 - **Production unknown:** no independently bound complete production evidence is
   available for the requirement in this index. Unknown does not mean absent.
 
+## Actual evidence projection 2026-10-16
+
+The parent supplied only the approved nonsecret projection below. This task has
+not received or independently read/hashed either original identified here:
+
+- Safe summary schema `costflow.backup-coverage.safe-summary.v1`, observation
+  window `2026-10-16T16:13:17.015229Z` through
+  `2026-10-16T16:23:54.935996Z`, 10321 bytes, forwarded SHA256
+  `462c4b6be7216ffd4ec09a2fde8a181236b43a26118892ea34b78d89e2b58370`.
+- Referenced `topology-v2` original: 21137 bytes, forwarded SHA256
+  `0a09fd509865557c3b517bf378cfb10f2b0a8ef6add9a55ea23721be67dbfe65`.
+  Its per-file hashes/content are not supplied here and must not be invented.
+
+| Observed subject | Approved actual projection | Limit / remaining evidence |
+| --- | --- | --- |
+| Installed main backup script | 989 bytes, SHA256 `67892ba789ed7bb5a8d7db828f7f913888ccc8c970de6d3a0289626022df6621`; static `pg_dump` of `postgres` without schema/table filters. Different bytes from the repository version. | Static command scope is not a successful execution or complete backup proof. Do not replace installed identity with the repository candidate hash. |
+| Installed second backup script | 523 bytes, SHA256 `aa1c41a3d8071000eefcbb2d361135925fd9c0a496e0d1b745fb31fe868e5c08`; static unfiltered `pg_dumpall` declaration. Both backup scripts contain `pipefail` and temporary naming/rename. | Runtime scope, complete globals/database coverage and error handling outcomes remain unproved. |
+| Schedules and local backup metadata | Root system cron literal `0 * * * *` for the main script; ubuntu cron literal `0 3 * * *` for the second. Main hourly/daily metadata updated around `2026-10-16 16:01 UTC`, approximately 186 MB; second compressed SQL approximately 182 MB, mtime `2026-10-15 19:01 UTC`. | Timezone was not rechecked; cron literals are not asserted to be UTC schedules. Only stat metadata was read: no payload, complete hash, decode or restore. Approximate sizes are not exact artifact bindings. |
+| Non-template database visibility | `postgres` and `_supabase` were connectable. Another historical rollback database was not connectable; its identifier is intentionally omitted. | A `pg_dumpall` declaration does not prove that this database or complete globals were captured. Full required scope, capture boundary and artifact coverage remain unknown. |
+| Installed uploader | 480 bytes, SHA256 `3af85ba4f7821de4967ffb20970d1338c33491fe7ac5c0019165bf40935aac75`; static target casing `CostFlowBackups`. | Remote alias and actual successful upload remain unproved. Repository default casing differences remain a static risk, not evidence of production misrouting. The designated observer's OneDrive metadata result is pending; do not record success. |
+| Fixed topology inventory | Ten selected services running, 12 binds and one named volume. Hashes were obtained for 27 distinct Compose files without reading their contents; the business three-service ordered chain has 25 entries. | This was a fixed inventory, not a full-daemon scan. Refer only to the topology original above; no individual path/hash or complete deployment content is inferred. File/object backup inclusion, secret custody and certificate references remain unknown. |
+
+The source observation performed no backup, upload, restore or production
+mutation, and returned no dump or credential body. `recovery_ready=false` remains
+the actual summary's disposition; this index also remains not ready. The limited
+Auth oracle cannot show that a dump is free of secrets. Historical observations
+are not refreshed by adding this section.
+
 ## Exact mapping to the existing coverage template
 
-All production rows below remain unknown. References are to existing source;
-historical production metadata is not refreshed by this documentation change.
+Complete production coverage for all rows below remains unknown. The bounded
+actual observations above refine installed-route/topology facts only. References
+below are to existing source, not proof of installed parity or successful backup.
 
 | Requirement and existing source | Template location | Evidence now | Minimum missing evidence/artifact |
 | --- | --- | --- | --- |
-| Every database, DB metadata, migration ledger and sequences. [Scope](RESTORE_PORTABILITY_PREPARATION.md#L344); legacy [dump command](../admin_service/backup.sh#L189). | `databases.*`, `capture`, `oracle`; coordinated sequence descriptors when that capture mode is selected. | Synthetic three-DB restore/full manifest; code/configuration only for the installed production route. | Actual non-template DB inventory, full per-DB custom dumps/hash/bytes, owners/ACLs/settings, actual migration checksums and independently captured expectations. Establish the common capture boundary and fenced non-MVCC sequence values. A single `postgres` dump does not close other DBs. |
+| Every database, DB metadata, migration ledger and sequences. [Scope](RESTORE_PORTABILITY_PREPARATION.md#L344); legacy [dump command](../admin_service/backup.sh#L189). | `databases.*`, `capture`, `oracle`; coordinated sequence descriptors when that capture mode is selected. | Synthetic three-DB restore/full manifest; forwarded static installed-script and partial DB visibility observations above, with runtime coverage unproved. | Full required DB inventory, full per-DB custom dumps/hash/bytes, owners/ACLs/settings, actual migration checksums and independently captured expectations. Establish the common capture boundary and fenced non-MVCC sequence values. A single `postgres` dump does not close other DBs. |
 | Cluster globals, roles, memberships, settings and tablespace mappings. [Contract](RESTORE_PORTABILITY_PREPARATION.md#L345). | `components.globals`, scope inventory and independent globals oracle. | Synthetic globals/permissions readback. | Private actual globals artifact and reviewed bootstrap-compatible role/tablespace mapping with independent readback. Retain the original; do not blindly execute it over bootstrap roles. |
 | Auth/MFA, sessions and provider migration state. [Current limited account probe](../scripts/phase9_capture_business_restore_expected.py#L1295); [full gap](../deployment/server-reference/OWNER_RECOVERY_SETUP.md#L131). | Actual DB scope, `capture.scope_inventory_sha256`, reviewed per-DB oracle, `components.configuration`. | Synthetic UUID and MFA type/status probes; code/configuration only for full Auth. | Full required Auth schema/data and provider ledger, separately controlled key/config references, approved target login/MFA/session readback. UUID/factor-status hashes do not prove password, TOTP secret or refresh-session recoverability. |
 | Storage, external objects and attachments. [Contract](RESTORE_PORTABILITY_PREPARATION.md#L348); vendor [file backend mount](../deployment/server-reference/vendor/supabase/docker/docker-compose.yml#L392). | `components.files`, `components.attachments`, scope inventory and file epoch. | Synthetic six-file content/mode/owner readback, not production object coverage. | Actual backend and DB-reference-to-object/version inventory; payload bytes/hash and ownership or object version readback. DB rows, URLs and attachment-presence flags are metadata, not object content. Absence requires an independent positive inventory, not an absent container. |
@@ -62,7 +94,7 @@ historical production metadata is not refreshed by this documentation change.
 | Container/image/runtime definitions. [Exact service/image contract](../scripts/staging_restore_binding.py#L350); [source template](../scripts/server_rebuild_reference.py#L733). | `services`, `components.image_inventory`, `components.configuration`. | Explicit component profile and runtime-export verified; production deployment handoffs are separate point-in-time evidence. | Complete actual service set, image ID/digest/platform/source plus effective configuration, startup dependencies and one verified rollback set. Public runtime-export is a material image, not a replacement worker or production image. |
 | TLS certificates and private-key continuity. [External TLS requirement](RESTORE_PORTABILITY_PREPARATION.md#L347). | Scope inventory, `components.configuration`/`files`, separate custody references. | Code/documentation only. | Public chain/domain/expiry and renewal/configuration references; private-key custody and later private usability proof. A public CA certificate does not reconstruct a server private key. No private key is read or exported for this index. |
 | Rollback/cutover and retained state. [Existing gates](RESTORE_PORTABILITY_PREPARATION.md#L495). | Scope inventory and existing deployment/recovery review, not a new coverage-schema flag. | Operational code/contract only for complete production recovery. | Exact preceding images/configuration, DB compatibility or verified maintenance clone, writer-stop/start order and accepted cutover checks. After writes reopen, image rollback does not undo business data; preserve state and use separately reviewed reconciliation. Preserve consumed guards/attempts. |
-| Backup route, encrypted offhost copy and custody. [Backup](../admin_service/backup.sh#L135), [uploader](../admin_service/onedrive-upload.sh#L25), [readback code](../admin_service/backup.sh#L113). | `capture`, `private_transfer`, `retention`, scope inventory. | Repository code/tests and historical route/object metadata only. | Installed script hash/parity, effective scheduler/user/timezone and successful capture, exact case-sensitive destination, ciphertext bytes/hash/readback, separate decrypt custody and quota/retention evidence. Default `costflow-backups` versus `CostFlowBackups` is a static routing risk; it does not prove production misrouting. Do not execute backup/upload scripts for discovery. |
+| Backup route, encrypted offhost copy and custody. [Backup](../admin_service/backup.sh#L135), [uploader](../admin_service/onedrive-upload.sh#L25), [readback code](../admin_service/backup.sh#L113). | `capture`, `private_transfer`, `retention`, scope inventory. | Repository code/tests plus forwarded installed-script hashes, cron literals and stat metadata above; installed main-script parity is known not to match this candidate. | Effective timezone and successful capture, exact remote alias/destination, ciphertext bytes/hash/readback, separate decrypt custody and quota/retention evidence. Uploader target casing alone does not prove the actual route or successful offhost copy. Do not execute backup/upload scripts for discovery. |
 
 See the existing [capture/epoch requirements](RESTORE_PORTABILITY_PREPARATION.md#L313)
 and [owner evidence sequence](../deployment/server-reference/OWNER_RECOVERY_SETUP.md#L75).
