@@ -52,6 +52,27 @@ polling, test, Actions, Windows, signing, issuer, production or version/ref/gate
 change is required to preserve this decision. Without a permitted complete
 canonical evidence path, the downstream signing chain remains blocked.
 
+### Two-node static review and save preflight — 2026-10-16
+
+Original failed CI37292908847 has head9c1c54f687b8742997753512ccbb5b7d5f1597f6.
+Its desktop ledger test module and tests/conftest.py are byte-identical to e175;
+the controller delta is the47-line permission renewal/identity-resume guard from
+5a1548a0. The40k/438-project node retains SQL counts, accounting and independent
+display assertions; stale-lease causality for its original failure is not proved.
+The private-decisions node explicitly expires the lease before a fresh-store
+reopen and retains published revision/lines/decisions and eventual encrypted-save
+assertions: renewal-before-client-read directly covers that mechanism. The added
+dialog regression uses an isolated protector, not native DPAPI qualification.
+The original failing traceback/JUnit is absent from selected repository evidence;
+no exact failing line or native pass is invented. See the index's two-node record.
+
+For a future save only, remote prep readback is e8ad8649 and matching PR query is
+empty. All26 candidate workflow hashes match the existing complete prep trigger
+inventory in owner-public-git-transfer-20261013/archive-trigger-preflight.json;
+the index records branch filters and save conditions. Changes remain these two
+docs only. No push/ref mutation occurs here. The plan must stop if the remote
+expected SHA or PR/workflow conditions change; no force/update-ref bypass.
+
 The dated sections below are historical. This section supersedes their requests
 to reselect the desktop candidate, retry billing or plan a full forbidden replay;
 it does not rewrite retained original evidence or approval bodies.
