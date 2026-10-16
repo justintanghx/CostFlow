@@ -1389,3 +1389,9 @@ body-version execution binding exists. All preparation workflows/policies remain
 disabled. Actual production archive/path/coverage, fresh host budgets, narrowly
 authorized wrapper, full ten-container recovery/migration/rollback and secure
 owner-selected offhost retention remain pending.
+
+## Production coverage evidence index
+
+The [production coverage gap index](PRODUCTION_RECOVERY_COVERAGE_GAPS.md) maps
+existing evidence and unknowns to the unchanged coverage template. It remains
+not ready and grants no production operation or recovery qualification.
