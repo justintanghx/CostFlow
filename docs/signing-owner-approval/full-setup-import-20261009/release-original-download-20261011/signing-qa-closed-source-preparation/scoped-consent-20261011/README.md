@@ -1,3 +1,61 @@
+## Selected closed desktop candidate and execution conflict — 2026-10-16
+
+The parent accepted **e1753a97b95ced195fe2ccb958d3cdc44ae0fe9d**, tree
+**8ecb5d37db7643e8ae795536a4a84cde1944d805**, existing version **2.4.7-rc.1**,
+as the single closed desktop acceptance candidate. Upgrade/rollback baseline is
+the published **095e488d85ac9c5540d8383992054922af42d2c0 / 2.4.6**. This is
+candidate selection, not release, execution or signing approval. Production
+service d934 is separate; its full identity was not supplied here. Recovery
+component acceptance remains separate and is not reaudited. All new qualification
+claims remain **false**. The concise [evidence index](candidate-preflight-20261016.json)
+records exact identities, locks, source comparisons and failure-to-repair links.
+
+Git ancestry is 095 -> d0b28eb3 -> e175. The eight 095-to-d0 changed paths are
+workflows/diagnostics/release docs, with identical desktop/service product trees,
+installer and build script. e175 retains those ancestors and adds 23 desktop
+paths: ledger permission/return guards, finished-worker generation isolation,
+source-import receipt display, cancellable SSE/snapshot teardown, packaging and
+acceptance support. Root requirements, launcher, PyInstaller spec and check.ps1
+are unchanged; Python3.13.7 cloud locks and rc numeric installer mapping exist.
+Keeping e175 avoids reverting these changes; it does not prove no regressions
+or claim that e175 contains the independent production-service repair.
+
+**The original six-stage CI cannot currently be executed legally in full.**
+Its first `postgres-linux` job calls `ci_postgres_partition.py --lane a --platform
+linux --native-linux`, then Linux C `--partition server`. These full selections
+contain the permanently prohibited prefix192 and server632 replay scopes.
+`phase7s_pytest_lanes._run_lane` -> `ci_native_prerequisites.run_slices` preserves
+the complete selected Linux A set; `node_partition` assigns all Linux C outside
+the publication module to server. Whole Linux C/default-partition commands and
+equivalent pytest selections also include the forbidden server scope. The labels
+192/632 come from the controlling instruction, not a fresh collection/count.
+No collection or replay was run. Renaming/sharding, dropping required nodes,
+skipping the first stage, fabricating coverage or borrowing another SHA cannot
+produce the required six successful same-source job receipts. Later jobs do not
+resolve this conflict, and no new coordinator or alternate gate is proposed.
+
+The two original financial nodes remain an existing directed follow-up scope,
+not authority to run Windows/Actions in this docs-only task. Their source/fixture
+analysis and exact selection preservation can continue without a runner; actual
+execution still requires the original scope/source match, real Windows/PG and
+cleanup prerequisites and valid zero-spend admission. Current saved Linux lacks
+memfd/pidfd exports, pwsh and fixed PG16 host paths; it cannot qualify the native
+server entry. Parent billing readback at about17:00UTC is88.3 included minutes
+remaining/USD0 payable, not exhausted; no allocation was made. Historical111/461
+timeout envelopes are neither actual usage nor proof that the chain fits88.3.
+
+The executable next action in this task is only this local documentation/index
+commit, with source/hash/JSON/whitespace checks and **no push**. Further ordinary
+static comparison of the two exact failed nodes is permitted. Existing receipts
+are reused; unresolved host/native/CI/custody facts stay unresolved. No metadata
+polling, test, Actions, Windows, signing, issuer, production or version/ref/gate
+change is required to preserve this decision. Without a permitted complete
+canonical evidence path, the downstream signing chain remains blocked.
+
+The dated sections below are historical. This section supersedes their requests
+to reselect the desktop candidate, retry billing or plan a full forbidden replay;
+it does not rewrite retained original evidence or approval bodies.
+
 ## Dependency and waste check — local readback cutoff2026-10-13T02:18:34Z
 
 The following are the parent-reported completed local nonsecret readback, not

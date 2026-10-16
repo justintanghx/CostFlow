@@ -1,0 +1,77 @@
+{
+  "purpose": "Read-only evidence index and parent-selected closed candidate; not executable approval or a runtime receipt",
+  "recorded_utc": "2026-10-16T17:24:06Z",
+  "qualification": false,
+  "execution_authorized_by_this_index": false,
+  "push_authorized_for_this_update": false,
+  "archive_base": "e8ad8649c41a47f47b301b1bd46c908801459541",
+  "candidate": {"commit": "e1753a97b95ced195fe2ccb958d3cdc44ae0fe9d", "tree": "8ecb5d37db7643e8ae795536a4a84cde1944d805", "version": "2.4.7-rc.1", "selection": "parent accepted for closed desktop acceptance only"},
+  "upgrade_baseline": {"commit": "095e488d85ac9c5540d8383992054922af42d2c0", "tree": "e7efa735282a5598063b797b9fc00ce9c0868eb9", "version": "2.4.6", "release_url": "https://github.com/justintanghx/CostFlow/releases/tag/v2.4.6"},
+  "compared_main": {"commit": "d0b28eb3f588a16757019b27d3382e40cd2c5019", "tree": "3925df1d158c53657213c34147e861e13daa7161", "version": "2.4.6"},
+  "separate_service": {"reported_short_commit": "d934", "commit": null, "tree": null, "provenance": "parent reports production20860 repaired; not a desktop payload claim or a new audit"},
+  "comparison": {
+    "ancestry": "baseline is ancestor of main; main is ancestor of candidate",
+    "baseline_to_main_changed_paths": 8,
+    "baseline_to_main_product_changes": 0,
+    "baseline_to_main_categories": ["diagnostics", "workflows", "release documentation"],
+    "main_to_candidate_desktop_changed_paths": 23,
+    "main_to_candidate_service_changed_paths": {"business_api": 22, "admin_service": 9, "ai_gateway": 7},
+    "unchanged_across_all_three": ["CostFlow.py", "CostFlow.spec", "pyproject.toml", "requirements.txt", "requirements-dev.txt", "scripts/check.ps1"],
+    "desktop_changes_retained": ["ledger live permission renewal and return guards", "finished snapshot worker generation isolation", "source import receipt/conflict display", "SSE and snapshot read cancellation/teardown", "packaging and signed acceptance support"],
+    "not_proved": ["complete regression freedom", "candidate includes production d934 repair", "new formal release qualification"]
+  },
+  "candidate_pins": {
+    "python": "3.13.7",
+    "requirements/cloud-locks.json": "0cdf6ccf7022ca3345ab4d28c58c3aac7596ae4ec41f69bfc7c65c3523475f01",
+    "requirements/cloud-dev.lock": "f9b3e560dcd1f62a1ddde8c8f61447a1dd33944b3c9725b8a3e249fa19163477",
+    "requirements/cloud-build.lock": "bf8824b83da90e76b9bd4854d756d08ba3e85f934ffe13ca9ae529e83d500002",
+    ".github/workflows/ci.yml": "b1a8ce43ebf6f1b482089e58fa2fbf39aefea49a66b33b9092a4af217e38bbf0",
+    "scripts/ci_postgres_partition.py": "86e05e67e7412aafb01b8e15e6fa5763caebcc2577a24c049e5446bedff6c35b",
+    "scripts/phase7s_pytest_lanes.py": "282022633c32805cf633bb7b3e6ccda6ba7027aa74919fbcfe9a9f2276253c3d",
+    "scripts/ci_native_prerequisites.py": "f84f6b0ed7e53db26079f674f558be1b360f6b1dfb46880f33e8f173f8255bfa"
+  },
+  "canonical_order": [
+    {"job_id": "postgres-linux", "job_name": "postgres-server", "scope": "Linux A, Linux B and Linux C server; prohibited replay conflict"},
+    {"job_id": "windows-checks", "job_name": "windows-a", "scope": "real Windows A; requires server predecessor"},
+    {"job_id": "postgres-publication", "job_name": "postgres-publication", "scope": "real Linux publication PG; requires Windows A"},
+    {"job_id": "windows-b", "job_name": "windows-b", "scope": "real Windows B; requires publication"},
+    {"job_id": "windows-c", "job_name": "windows-c", "scope": "real Windows C; requires Windows B"},
+    {"job_id": "postgres-coverage", "job_name": "postgres-coverage", "scope": "same-run seven receipts, exact union; requires all five execution jobs"}
+  ],
+  "execution_conflict": {
+    "forbidden_scopes_from_controlling_instruction": ["prefix192", "server632", "equivalent replay"],
+    "no_fresh_collection_or_count_claim": true,
+    "linux_a_entry": "ci_postgres_partition.py --lane a --workers 2 --platform linux --native-linux",
+    "linux_a_call_chain": "run_partition -> _run_lane(strict_coverage=True) -> run_slices; ordinary/other-device/root preserve the full selection including the forbidden prefix",
+    "server_entry": "ci_postgres_partition.py --platform linux --partition server",
+    "whole_c_entry": "ci_postgres_partition.py --platform linux (default lane c, partition whole)",
+    "server_selection_rule": "all Linux C nodes outside tests/test_publication_flow_identity_postgres.py; includes the forbidden server scope",
+    "conclusion": "Full original canonical CI is not executable under the permanent replay prohibition. Existing same-source success originals could satisfy evidence only if authentic; none found for e175.",
+    "disallowed_workarounds": ["rename", "shard/repackage equivalent replay", "omit required nodes", "skip required jobs", "synthetic pass receipts", "borrow another SHA"]
+  },
+  "evidence_and_repairs": [
+    {"issue": "four original complete-C failures", "run": "https://github.com/justintanghx/CostFlow/actions/runs/36829048418", "source": "ed1f2c3c5195e054f063146082daeec83758964e", "record": "docs/CLOUD_C_FAILURE_FOLLOWUP.md", "status": "migration/async transport/worker race repairs and focused45 passes retained; no repaired full-C receipt; exact original native navigation exception attribution limited"},
+    {"issue": "60 stale current-release deployment fixture failures", "record": "docs/CLOUD_DEPLOY_CONTRACT_FOLLOWUP.md", "status": "reconciled; retained local226 pass, no reproduced module failures; mocked external deployment boundaries, not native/production qualification"},
+    {"issue": "Compose raw config preflight", "repair_commit": "bf611f091f60ccd136a346583483d1fa71b3ac59", "record": "scripts/ci_native_prerequisites.py; tests/test_ci_native_prerequisites.py", "status": "repair and regression source included in e175; no claim of repaired full server success"},
+    {"issue": "Windows A timeout/progress", "repair_commit_prefix": "fe58b0c4", "record": "scripts/ci_postgres_partition.py; scripts/phase7s_pytest_lanes.py; tests/test_ci_windows_a_progress.py", "status": "bounded progress/cleanup reserve source included; not proof of completion inside25 minutes"},
+    {"issue": "synthetic Windows platform fixtures and exact Linux ownership", "repair_commit": "5114890ffa8f91a6125082d316b05d56bc5f83a2", "record": "tests/test_cloud_windows_observer_primitives.py; tests/test_cloud_windows_setup_lifecycle_evidence.py; tests/test_ci_postgres_partition.py", "status": "repair/regression source included; no complete current Windows receipt claimed"},
+    {"issue": "merged JUnit byte parity", "repair_commit_prefix": "9506a6af", "record": "tests/test_ci_report_compaction.py", "status": "repair/regression source included; no full-CI pass claimed"},
+    {"issue": "two original financial reopen failures", "run": "https://github.com/justintanghx/CostFlow/actions/runs/37292908847", "repair_commit": "5a1548a0ffa903d6ea7ef8a6637cc9e63a2cbf64", "record": ".github/diagnostics/NATIVE_REOPEN_DIRECTED.md", "status": "repair included; retain exact two-node scope; subsequent real PG startup/cleanup evidence incomplete, no e175 native pass claimed"},
+    {"issue": "earlier five financial endpoints", "run": "https://github.com/justintanghx/CostFlow/actions/runs/36822848577", "source": "0e98b7eb99d8018d4f28f4f36b189c93c51da8e9", "record": "docs/CLOUD_DEVELOPMENT_HANDOFF.md", "status": "historical Windows19/Linux33 passed; reuse only at that source, do not repeat or replace later failed-source evidence"},
+    {"issue": "native PG startup/cleanup", "record": ".github/diagnostics/NATIVE_POSTGRES_REFUSAL_CHECK.md", "status": "log-layout restoration/read-only diagnostics prepared; original denial causality and matching successful same-run startup/stop/refusal remain unproved"},
+    {"issue": "e175 canonical CI and producer", "run": "https://github.com/justintanghx/CostFlow/actions/runs/38016567437", "record": "../source-ci-lookup-evidence.json", "status": "only diagnostic success at e175, current artifacts0 in prior2026-10-16 read; no new query this update and no canonical receipt"},
+    {"issue": "unsigned compile/extract", "run": "https://github.com/justintanghx/CostFlow/actions/runs/38150392508", "source": "a4200913e02b288c199f1046bbbe8e8affc012f5", "status": "retained success compile/extract and ordinary cleanup only; not e175 CI, signing, forced cancellation or install qualification"}
+  ],
+  "directed_nodes_preserved_not_run": [
+    "tests/test_financial_ledger_desktop_postgres.py::test_file_mapping_private_reopen_then_accounting_reaches_postgres[40000-438-projects-086]",
+    "tests/test_financial_ledger_desktop_postgres.py::test_real_qt_private_decisions_preview_atomic_accounting_and_display[086]"
+  ],
+  "directed_scope_limit": "Existing directed approval is not a new Actions/Windows allowance for this task; source/scope match, actual Windows/PG cleanup qualification and valid unreserved admission remain prerequisites.",
+  "runtime_inventory_previous_read_20261016": {"python": "3.13.7", "platform": "linux", "uid": 1000, "memfd_create": false, "pidfd_open": false, "pwsh_on_path": false, "fixed_pg16_bin": false, "fixed_pg16_share": false, "qualification": false},
+  "resource_snapshot": {"provenance": "parent browser read about2026-10-16T17:00Z; not refreshed or reserved here", "included_minutes_remaining": 88.3, "actions_payable_usd": 0, "new_budget": 0, "unreserved_minutes": null, "artifact_existing_bytes": null, "reservation_ledger": null, "chain_fit_proved": false, "timeout_envelopes_111_461_are_actual_usage": false},
+  "signing_parent_browser_observation": {"commit": "0656389c862bb382d2aaab96e66c87575e425745", "parent": "1241e3a0d85fd937d9dcf4255c3b6ffed3810b41", "tree": null, "jobs_hard_false": true, "custody_configured": false, "custody_reference": null, "actual_qa_workflow_sha256": "3b5d784a1171ea9fbd7f86825747e4f8176ece08740e6444ddf8913a346ba9e1", "disabled_pin_qa_sha256": "88efb47aaf14e0170104cfe260bdc88b64963527814cbe0e894c4e2262f020c0", "full_approval_present": false},
+  "minimal_next_action_now": "Local docs/index commit and ordinary static review of the exact two nodes; no push, metadata polling, tests, Actions, Windows or production actions.",
+  "downstream_order_retained": "same-source canonical evidence -> fixed -> owner -> final QA source/input freeze -> QA allocation -> intent -> issuer readiness -> original60-second challenge -> packet -> QA/install/upgrade/UI/cleanup; original1170-second work bound",
+  "remaining_blockers": ["permanent replay prohibition conflicts with mandatory first canonical job", "no authentic e175 complete canonical originals", "saved Linux cannot qualify native server; real Windows/PG prerequisites missing", "real custody and immutable approved source/input scope not configured", "complete zero-spend resource admission not established"],
+  "not_reaudited": ["production20860 repair", "accepted510ce/0249 recovery component", "earlier completed diagnostics and full suites"]
+}
