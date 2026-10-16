@@ -77,6 +77,29 @@ the actual summary's disposition; this index also remains not ready. The limited
 Auth oracle cannot show that a dump is free of secrets. Historical observations
 are not refreshed by adding this section.
 
+### Bounded follow-up projection 2026-10-16
+
+The parent subsequently supplied the approved projection of
+`costflow.backup-coverage-followup-summary.v1`, assembled
+`2026-10-16T16:46:38Z`, 3683 bytes, forwarded SHA256
+`19e32642edc9a9a0d57fc4f598ad4eceb86e2b65383ad04d1915dd08e243d4d8`.
+This task has not received or read that original or the three receipts below.
+These later bounded observations qualify the earlier pending/stat-only entries;
+they do not rewrite what was observed in the earlier window.
+
+| Subject | Approved follow-up fact | Proof boundary and receipt identity |
+| --- | --- | --- |
+| A: Latest completed main daily backup | Compressed artifact 186082162 bytes, SHA256 `dbf3f8c3b3e1b9a69a6d6fd24f30eb01400c4f2004e2729af6a7cc91fa266b95`. Pressure gate passed and before/after stat remained stable. `zstd` exited 0 in 7.883 seconds; 5114422667 expanded bytes were streamed directly to discard. | Establishes compressed-stream integrity, not DB restore, content coverage or independent recovery readback. Original integrity receipt: 1160 bytes, forwarded SHA256 `6cd3258f84dffd2a7d584e2ac9a553278620eb3def8b411b687fb56cb4bf2e7e`. |
+| B: Two exact remote metadata observations | Only the latest hourly and daily object categories at the declared OneDrive destination were queried. Both tool calls returned rc0, empty stderr and JSON value `null`; result `not_observed`. Object keys/paths are intentionally omitted. | Raw rclone output and HTTP status were not separately preserved. This does not prove HTTP404, absence or upload failure; latest successful upload remains unproved. Original remote receipt: 1426 bytes, forwarded SHA256 `a9c15d3af2c1a4a6dac68c3cd8b70e9e4d08296b45857683de087acfbf570ffc`. |
+| C: Limited upload-schedule inspection | Within only three fixed scripts, root and ubuntu crontabs and one existing system cron file, no explicit automatic upload invocation was seen. Another system line only assigned `RCLONE_CONFIG`, without a call or implicit shell-init variable. Main root hourly and secondary ubuntu03:00 schedules were unchanged; timezone remains unverified. The standalone uploader statically contains one `rclone copy` and two `delete` calls; it was not executed. | This does not establish absence of other systemd/timer/wrapper/external scheduling or successful upload. Original schedule receipt: 2798 bytes, forwarded SHA256 `6cf8286d58a039967e40afe234f0a00d6034908e73da8f6241b878e9148f9144`. |
+
+`recovery_ready=false` is unchanged. The smallest future sequence is: a stable
+completed artifact; existing lawful key custody, encryption and permission
+checks; explicit owner activation of an upload with no deletion; then exact
+remote integrity readback. Separately verify authorization before any actual
+secret transfer, credential operation or cron change. Do not blindly run the
+existing delete-capable uploader. No uploader or scheduler is implemented here.
+
 ## Exact mapping to the existing coverage template
 
 Complete production coverage for all rows below remains unknown. The bounded
