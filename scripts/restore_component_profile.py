@@ -198,7 +198,8 @@ def plan(args, repository):
     if ready:
         argv.extend(["--expected-commit", args.expected_commit, "--expected-tree", args.expected_tree])
     return {"schema": "costflow.restore_component.plan.v1", "profile": profile,
-            "execution_performed": False, "execution_ready": ready,
+            "execution_performed": False, "bound_plan_ready": ready,
+            "live_capacity_and_container_gates_checked": False,
             "not_ready_reason": None if ready else "reviewed_clean_entry_commit_and_tree_required",
             "source_checkout": str(values["source_root"]), "backend_root": str(values["backend_root"]),
             "runtime_paths": {k: str(v) for k, v in values.items()},

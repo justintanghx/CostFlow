@@ -1414,7 +1414,7 @@
   },
   "entry_files": {
     "scripts/cloud_dev.py": "1ed1a81a09e5e8a6cb47e888bf76ceba08508f70dd71f9e4ac31c2e54f538fe2",
-    "scripts/restore_component_profile.py": "a727e47e8d915ab9471de8ef65438c58bccc22579c3085b5e7684342b1bf21f7",
+    "scripts/restore_component_profile.py": "4b4f9d18117a86f7698d85aef42a754d899653c87832b644f91cc406d4a94de1",
     "requirements/cloud-test-runtime.json": "f044eeaf6c0521298e1ef242a6124a8dd77326e80fe5cfe59044ebf8d044c9f4",
     ".devcontainer/restore-component/Dockerfile": "956053314ee115b74bd47a0814c7556f331232cfeb19fbc910e55eb119ec3328",
     "tests/restore_component_harness/runtime-provenance/composite-runtime-v2-receipt.json": "8438a20aa871d5132467afa4e64c876d4338178988ea171382e617e8e063dd0a",
