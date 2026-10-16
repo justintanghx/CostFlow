@@ -1,0 +1,51 @@
+{
+  "schema": "costflow.synthetic.runtime-bridge-check.v2",
+  "utc_start": "2026-10-15T21:58:57.334437+00:00",
+  "stage": "complete",
+  "complete": true,
+  "owner_uid": 1000,
+  "owner_gid": 1000,
+  "no_chmod_or_host_bin_changes": true,
+  "cleanup": [
+    {
+      "identity_verified": true,
+      "remove_exit": 0
+    }
+  ],
+  "previous_failure_boundary": "first probe UID65534 cannot read owner1000 mode0700/0600 mounts; original stderr not retained; inner exception not retrospectively asserted",
+  "child": {
+    "exit": 0,
+    "stderr_bytes": 0,
+    "result": {
+      "stage": "complete",
+      "complete": true,
+      "python": "3.13.16",
+      "python_path": "/usr/local/bin/python",
+      "os_defpath": "/bin:/usr/bin",
+      "uid": 1000,
+      "psycopg": "3.2.3",
+      "driver_libpq_version": 170000,
+      "driver_libpq_is_not_server_version": true,
+      "pg_dump_path": "/bin/pg_dump",
+      "child_exit": 0,
+      "stderr_bytes": 0,
+      "expected_version": true,
+      "generator_sha256": "e4a2474b14730647839be0a3bd4362f0bd61f5568212a0cf805924f086daf520",
+      "generator_unchanged_uses_os_defpath": true,
+      "memory_peak_bytes": 25448448
+    }
+  },
+  "owned_containers_remaining": false,
+  "utc_end": "2026-10-15T21:59:00.522064+00:00",
+  "elapsed_seconds": 3.1876375779975206,
+  "exit": 0,
+  "driver_cache_verified": {
+    "code_files_verified": 86,
+    "proof_sha256": "be0c7a670606f472b9c3f400dd76212ed1d2962a20e987a5cf90bc6c2297913b",
+    "metadata_archive_bytes": 10240,
+    "metadata_archive_sha256": "b2713df9938a29bc22de3d7d1543a53bbf02502c20a7f45cecdb8be92a8c4e93",
+    "metadata_added_to_original_cache": false,
+    "files_installed_or_downloaded": false
+  },
+  "earlier_version_check_failure": "cached code-only archive lacked distribution metadata; matching existing 3.2.3 metadata restored only to temporary copy"
+}

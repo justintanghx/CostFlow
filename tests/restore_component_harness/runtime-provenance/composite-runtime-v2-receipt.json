@@ -1,0 +1,395 @@
+{
+  "schema": "costflow.synthetic.composite-runtime-capability.v2",
+  "utc_start": "2026-10-15T22:12:34.159922+00:00",
+  "stage": "pure_tool_probe_complete",
+  "complete": true,
+  "probe_start_count": 1,
+  "no_path_change": true,
+  "existing_system_paths_overmounted": false,
+  "host_or_original_cache_changed": false,
+  "postgres_started": false,
+  "full_backend_admitted": false,
+  "cleanup": [
+    {
+      "identity_verified": true,
+      "remove_exit": 0
+    },
+    {
+      "identity_verified": true,
+      "remove_exit": 0
+    }
+  ],
+  "safe_argv": [
+    [
+      "docker",
+      "--host=unix:///var/run/docker.sock",
+      "create",
+      "--pull=never",
+      "--name",
+      "costflow-v2-static-f60ff4beded94aa4b2fa367ce076bb69",
+      "--label",
+      "costflow.synthetic.composite-runtime-v2=f60ff4beded94aa4b2fa367ce076bb69",
+      "--network=none",
+      "--read-only",
+      "--memory=256m",
+      "--memory-swap=256m",
+      "--cpus=0.5",
+      "--pids-limit=64",
+      "--tmpfs",
+      "/var/lib/postgresql/data:rw,nosuid,nodev,noexec,size=16m",
+      "--entrypoint",
+      "/bin/true",
+      "postgres@sha256:8b963ea3038c3b32182ee7f592ccde21242fa7c5fd9d1b72aa333c27f1bfc809"
+    ],
+    [
+      "docker",
+      "--host=unix:///var/run/docker.sock",
+      "cp",
+      "83c90c331a26d21e30165f37ab2f6fde7e200ed6ffdd6b14728372333ae44b78:/usr/bin/timeout",
+      "-"
+    ],
+    [
+      "docker",
+      "--host=unix:///var/run/docker.sock",
+      "cp",
+      "83c90c331a26d21e30165f37ab2f6fde7e200ed6ffdd6b14728372333ae44b78:/usr/bin/find",
+      "-"
+    ],
+    [
+      "docker",
+      "--host=unix:///var/run/docker.sock",
+      "cp",
+      "83c90c331a26d21e30165f37ab2f6fde7e200ed6ffdd6b14728372333ae44b78:/usr/bin/env",
+      "-"
+    ],
+    [
+      "docker",
+      "--host=unix:///var/run/docker.sock",
+      "cp",
+      "83c90c331a26d21e30165f37ab2f6fde7e200ed6ffdd6b14728372333ae44b78:/bin/sh",
+      "-"
+    ],
+    [
+      "docker",
+      "--host=unix:///var/run/docker.sock",
+      "cp",
+      "83c90c331a26d21e30165f37ab2f6fde7e200ed6ffdd6b14728372333ae44b78:/lib/ld-musl-x86_64.so.1",
+      "-"
+    ],
+    [
+      "docker",
+      "--host=unix:///var/run/docker.sock",
+      "cp",
+      "83c90c331a26d21e30165f37ab2f6fde7e200ed6ffdd6b14728372333ae44b78:/gnu",
+      "-"
+    ],
+    [
+      "docker",
+      "--host=unix:///var/run/docker.sock",
+      "create",
+      "--pull=never",
+      "--name",
+      "costflow-v2-tool-f60ff4beded94aa4b2fa367ce076bb69",
+      "--label",
+      "costflow.synthetic.composite-runtime-v2=f60ff4beded94aa4b2fa367ce076bb69",
+      "--network=none",
+      "--read-only",
+      "--memory=256m",
+      "--memory-swap=256m",
+      "--cpus=0.5",
+      "--pids-limit=64",
+      "--cap-drop=ALL",
+      "--security-opt=no-new-privileges",
+      "--user",
+      "1000:1000",
+      "--tmpfs",
+      "/tmp:rw,nosuid,nodev,noexec,size=16m",
+      "--tmpfs",
+      "/var/lib/postgresql/data:rw,nosuid,nodev,noexec,size=16m",
+      "--mount",
+      "type=bind,src=/workspace/work/restore-runtime-preflight-20261015/official-gnu-runtime,dst=/gnu,readonly",
+      "--entrypoint",
+      "/usr/bin/env",
+      "postgres@sha256:8b963ea3038c3b32182ee7f592ccde21242fa7c5fd9d1b72aa333c27f1bfc809",
+      "-i",
+      "PATH=/usr/local/bin:/usr/bin:/bin",
+      "LANG=C",
+      "LC_ALL=C",
+      "/bin/sh",
+      "-c",
+      "set -eu\nprintf 'STAGE|pg_native_versions\\n'\nfor t in postgres pg_dump pg_restore initdb pg_ctl; do /usr/local/bin/\"$t\" --version; done\nprintf 'STAGE|gnu_versions\\n'\n/gnu/lib64/ld-linux-x86-64.so.2 --library-path /gnu/lib/x86_64-linux-gnu:/gnu/usr/lib/x86_64-linux-gnu /gnu/usr/bin/timeout --version\n/gnu/lib64/ld-linux-x86-64.so.2 --library-path /gnu/lib/x86_64-linux-gnu:/gnu/usr/lib/x86_64-linux-gnu /gnu/usr/bin/find --version\nprintf 'STAGE|gnu_timeout_native_child\\n'\n/gnu/lib64/ld-linux-x86-64.so.2 --library-path /gnu/lib/x86_64-linux-gnu:/gnu/usr/lib/x86_64-linux-gnu /gnu/usr/bin/timeout --signal=TERM --kill-after=5s 3s /usr/local/bin/pg_dump --version\nprintf 'NATIVE_TIMEOUT_CHILD_EXIT|0\\n'\nprintf 'STAGE|gnu_timeout_term\\n'\nif /gnu/lib64/ld-linux-x86-64.so.2 --library-path /gnu/lib/x86_64-linux-gnu:/gnu/usr/lib/x86_64-linux-gnu /gnu/usr/bin/timeout --signal=TERM --kill-after=5s 0.1s /bin/sleep 10; then rc=0; else rc=$?; fi\nprintf 'TERM_TIMEOUT_EXIT|%s\\n' \"$rc\"\ntest \"$rc\" -eq 124\nprintf 'STAGE|gnu_timeout_kill_after\\n'\nif /gnu/lib64/ld-linux-x86-64.so.2 --library-path /gnu/lib/x86_64-linux-gnu:/gnu/usr/lib/x86_64-linux-gnu /gnu/usr/bin/timeout --signal=TERM --kill-after=5s 0.1s /bin/sh -c 'trap \"\" TERM; exec /bin/sleep 10'; then rc=0; else rc=$?; fi\nprintf 'KILL_TIMEOUT_EXIT|%s\\n' \"$rc\"\ntest \"$rc\" -eq 137\nprintf 'STAGE|gnu_find_printf\\n'\nmkdir -p /tmp/gnu-probe/sub\nprintf x >/tmp/gnu-probe/sub/file\n/gnu/lib64/ld-linux-x86-64.so.2 --library-path /gnu/lib/x86_64-linux-gnu:/gnu/usr/lib/x86_64-linux-gnu /gnu/usr/bin/find /tmp/gnu-probe -mindepth 1 -printf '%y|%P\\n'\nprintf 'FIND_PRINTF_EXIT|0\\n'\nprintf 'STAGE|resource_readback\\n'\nprintf 'MEMORY_MAX|'; cat /sys/fs/cgroup/memory.max\nprintf 'MEMORY_PEAK|'; cat /sys/fs/cgroup/memory.peak\nprintf 'CPU_MAX|'; cat /sys/fs/cgroup/cpu.max\nprintf 'PIDS_MAX|'; cat /sys/fs/cgroup/pids.max\nprintf 'STAGE|tool_probe_complete\\n'\n"
+    ],
+    [
+      "docker",
+      "--host=unix:///var/run/docker.sock",
+      "start",
+      "--attach",
+      "c17c9b75c7061a3b9f9a96152a7a8ad946ada25c2f6613ec1166eed0d30dfdae"
+    ],
+    [
+      "docker",
+      "--host=unix:///var/run/docker.sock",
+      "inspect",
+      "c17c9b75c7061a3b9f9a96152a7a8ad946ada25c2f6613ec1166eed0d30dfdae",
+      "--format",
+      "{{.Image}}|{{index .Config.Labels \"costflow.synthetic.composite-runtime-v2\"}}"
+    ],
+    [
+      "docker",
+      "--host=unix:///var/run/docker.sock",
+      "rm",
+      "--force",
+      "--volumes",
+      "c17c9b75c7061a3b9f9a96152a7a8ad946ada25c2f6613ec1166eed0d30dfdae"
+    ],
+    [
+      "docker",
+      "--host=unix:///var/run/docker.sock",
+      "inspect",
+      "83c90c331a26d21e30165f37ab2f6fde7e200ed6ffdd6b14728372333ae44b78",
+      "--format",
+      "{{.Image}}|{{index .Config.Labels \"costflow.synthetic.composite-runtime-v2\"}}"
+    ],
+    [
+      "docker",
+      "--host=unix:///var/run/docker.sock",
+      "rm",
+      "--force",
+      "--volumes",
+      "83c90c331a26d21e30165f37ab2f6fde7e200ed6ffdd6b14728372333ae44b78"
+    ],
+    [
+      "docker",
+      "--host=unix:///var/run/docker.sock",
+      "ps",
+      "-aq",
+      "--filter",
+      "label=costflow.synthetic.composite-runtime-v2=f60ff4beded94aa4b2fa367ce076bb69"
+    ]
+  ],
+  "original_image_path_topology": [
+    {
+      "path": "/usr/bin/timeout",
+      "symlink": true,
+      "target": "/bin/busybox",
+      "uid": 0,
+      "gid": 0,
+      "mode_octal": "0o777",
+      "bytes": 0
+    },
+    {
+      "path": "/usr/bin/find",
+      "symlink": true,
+      "target": "/bin/busybox",
+      "uid": 0,
+      "gid": 0,
+      "mode_octal": "0o777",
+      "bytes": 0
+    },
+    {
+      "path": "/usr/bin/env",
+      "symlink": true,
+      "target": "/bin/busybox",
+      "uid": 0,
+      "gid": 0,
+      "mode_octal": "0o777",
+      "bytes": 0
+    },
+    {
+      "path": "/bin/sh",
+      "symlink": true,
+      "target": "/bin/busybox",
+      "uid": 0,
+      "gid": 0,
+      "mode_octal": "0o777",
+      "bytes": 0
+    },
+    {
+      "path": "/lib/ld-musl-x86_64.so.1",
+      "symlink": false,
+      "target": null,
+      "uid": 0,
+      "gid": 0,
+      "mode_octal": "0o755",
+      "bytes": 649832
+    }
+  ],
+  "new_gnu_path_check": {
+    "exit": 1,
+    "stdout_bytes": 0,
+    "stderr": {
+      "file": "v2-static-gnu-path.stderr.txt",
+      "bytes": 135,
+      "sha256": "8fc1a5a66d5def6f3baaad8d7e3938b43f2e8e49d02f4e5e2ba6a9d0d966b57e"
+    }
+  },
+  "gnu_source_image": "python@sha256:70729b46c69b4f1e97c4822c1af3df53a1476cf5ddc6c087c0c10bc3a5678c2f",
+  "gnu_source_image_id": "sha256:ce3ff9524414289fc922d9d5dc1de87abc77a39ff2ff5007435839f2af1d7569",
+  "gnu_manifest": [
+    {
+      "path": "/lib/x86_64-linux-gnu/libc.so.6",
+      "bytes": 1995216,
+      "sha256": "9792e3cbb541c8f44c7acf5f14f4022ea62998ecc787d326bed4d8b6547dfd92"
+    },
+    {
+      "path": "/lib/x86_64-linux-gnu/libm.so.6",
+      "bytes": 977112,
+      "sha256": "6d567d53e895273ca14a1f9dc164fc6c8d39aed2f60aa46a733c2784228915f3"
+    },
+    {
+      "path": "/lib/x86_64-linux-gnu/libpcre2-8.so.0",
+      "bytes": 711216,
+      "sha256": "92e9b4167f9bbc237ca8f5526d82ee99ec9f8dbd0270ef1dd0ab24e2217f48e3"
+    },
+    {
+      "path": "/lib/x86_64-linux-gnu/libselinux.so.1",
+      "bytes": 202984,
+      "sha256": "5cb5293b4e7590463b94f7b23152d54807a6a2ccaf8cac9e343908c6692c086c"
+    },
+    {
+      "path": "/lib64/ld-linux-x86-64.so.2",
+      "bytes": 225672,
+      "sha256": "c8438e4fde1934e61c88311633f00949ff645d5c04cdb8671fa3d78164d2f307"
+    },
+    {
+      "path": "/usr/bin/find",
+      "bytes": 233040,
+      "sha256": "91b75e72c495e68dd6aab198c2fd6c458fd51a2dc361045ee31f8e657417de26"
+    },
+    {
+      "path": "/usr/bin/timeout",
+      "bytes": 47984,
+      "sha256": "6ca1891dfc0b05d7680770c2884c0391b92467c7bb6500a5c84677e6481739f1"
+    }
+  ],
+  "existing_exported_attributes": [
+    {
+      "path": "/workspace/work/restore-runtime-preflight-20261015/official-gnu-runtime/lib/x86_64-linux-gnu/libc.so.6",
+      "uid": 1000,
+      "gid": 1000,
+      "mode_octal": "0o755",
+      "sha256": "9792e3cbb541c8f44c7acf5f14f4022ea62998ecc787d326bed4d8b6547dfd92"
+    },
+    {
+      "path": "/workspace/work/restore-runtime-preflight-20261015/official-gnu-runtime/lib/x86_64-linux-gnu/libm.so.6",
+      "uid": 1000,
+      "gid": 1000,
+      "mode_octal": "0o644",
+      "sha256": "6d567d53e895273ca14a1f9dc164fc6c8d39aed2f60aa46a733c2784228915f3"
+    },
+    {
+      "path": "/workspace/work/restore-runtime-preflight-20261015/official-gnu-runtime/lib/x86_64-linux-gnu/libpcre2-8.so.0",
+      "uid": 1000,
+      "gid": 1000,
+      "mode_octal": "0o644",
+      "sha256": "92e9b4167f9bbc237ca8f5526d82ee99ec9f8dbd0270ef1dd0ab24e2217f48e3"
+    },
+    {
+      "path": "/workspace/work/restore-runtime-preflight-20261015/official-gnu-runtime/lib/x86_64-linux-gnu/libselinux.so.1",
+      "uid": 1000,
+      "gid": 1000,
+      "mode_octal": "0o644",
+      "sha256": "5cb5293b4e7590463b94f7b23152d54807a6a2ccaf8cac9e343908c6692c086c"
+    },
+    {
+      "path": "/workspace/work/restore-runtime-preflight-20261015/official-gnu-runtime/lib64/ld-linux-x86-64.so.2",
+      "uid": 1000,
+      "gid": 1000,
+      "mode_octal": "0o755",
+      "sha256": "c8438e4fde1934e61c88311633f00949ff645d5c04cdb8671fa3d78164d2f307"
+    },
+    {
+      "path": "/workspace/work/restore-runtime-preflight-20261015/official-gnu-runtime/usr/bin/find",
+      "uid": 1000,
+      "gid": 1000,
+      "mode_octal": "0o755",
+      "sha256": "91b75e72c495e68dd6aab198c2fd6c458fd51a2dc361045ee31f8e657417de26"
+    },
+    {
+      "path": "/workspace/work/restore-runtime-preflight-20261015/official-gnu-runtime/usr/bin/timeout",
+      "uid": 1000,
+      "gid": 1000,
+      "mode_octal": "0o755",
+      "sha256": "6ca1891dfc0b05d7680770c2884c0391b92467c7bb6500a5c84677e6481739f1"
+    },
+    {
+      "path": "/workspace/work/restore-runtime-preflight-20261015/gnu-timeout-entrypoint.sh",
+      "uid": 1000,
+      "gid": 1000,
+      "mode_octal": "0o700",
+      "sha256": "adff22a51271c2a330a25ae4dceee0cb7315a7b60bb3644d4012851ada0d43e7",
+      "used_in_v2_probe": false
+    },
+    {
+      "path": "/workspace/work/restore-runtime-preflight-20261015/gnu-find-entrypoint.sh",
+      "uid": 1000,
+      "gid": 1000,
+      "mode_octal": "0o700",
+      "sha256": "4138c8252b47b16416f3ba3acd5e238e226cfb5601a40ac52906f3b84c047835",
+      "used_in_v2_probe": false
+    },
+    {
+      "path": "/workspace/work/restore-runtime-preflight-20261015/pg_dump-entrypoint.sh",
+      "uid": 1000,
+      "gid": 1000,
+      "mode_octal": "0o700",
+      "sha256": "7ef6b6fb409265339cdd345f3d7d35839889d05b4d4c6eb5a85e9f9bff2de55a",
+      "used_in_v2_probe": false
+    }
+  ],
+  "pg_elf_manifest": [
+    {
+      "tool": "postgres",
+      "path": "/usr/local/bin/postgres",
+      "sha256": "32f31d6d33392e07ae5e831cc57628a13e2b7f69e5910b342c9b62451e7bec3b",
+      "pt_interp": "/lib/ld-musl-x86_64.so.1"
+    },
+    {
+      "tool": "pg_dump",
+      "path": "/usr/local/bin/pg_dump",
+      "sha256": "e23acdedb157b1eb81fccc4f815f0add26dd68342cce992b8ba1ab4ce92b30cf",
+      "pt_interp": "/lib/ld-musl-x86_64.so.1"
+    },
+    {
+      "tool": "pg_restore",
+      "path": "/usr/local/bin/pg_restore",
+      "sha256": "3068cccf27af9b154bd4fccbe7543113ec1c010ec9917c99e0f7f670e0d68889",
+      "pt_interp": "/lib/ld-musl-x86_64.so.1"
+    },
+    {
+      "tool": "initdb",
+      "path": "/usr/local/bin/initdb",
+      "sha256": "51663f11fbe84e8ddda2f065b511b6eca7730f8b162a50ae02e44146083449a0",
+      "pt_interp": "/lib/ld-musl-x86_64.so.1"
+    },
+    {
+      "tool": "pg_ctl",
+      "path": "/usr/local/bin/pg_ctl",
+      "sha256": "2343e1c7120b41732886029665942c3ac24811dbe168d393bc105bc374b9ffa5",
+      "pt_interp": "/lib/ld-musl-x86_64.so.1"
+    }
+  ],
+  "execution": {
+    "utc_start": "2026-10-15T22:12:34.918595+00:00",
+    "utc_end": "2026-10-15T22:12:40.267201+00:00",
+    "elapsed_seconds": 5.3486044490055065,
+    "exit": 0,
+    "stdout": {
+      "file": "composite-v2.stdout.txt",
+      "bytes": 1305,
+      "sha256": "17aa663239363a40237143215a3f3c3b8e13b32559ec388dbc4757016242c640"
+    },
+    "stderr": {
+      "file": "composite-v2.stderr.txt",
+      "bytes": 7,
+      "sha256": "0089bb674406997eb0e6850cf01c46d23d8689610788516cebf2a31b9276d691"
+    },
+    "capture_complete": true
+  },
+  "last_completed_or_entered_child_stage": "tool_probe_complete",
+  "owned_containers_remaining": false,
+  "utc_end": "2026-10-15T22:12:40.487213+00:00",
+  "elapsed_seconds": 6.327382745999785,
+  "full_backend_boundary": "Only one authorized pure-tool capability probe. Original PG cache and backend checks unchanged. Temporary /gnu composition is not original backend mount/startup admission; no DB or full chain started.",
+  "exit": 0
+}

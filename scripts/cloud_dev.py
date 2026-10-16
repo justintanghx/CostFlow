@@ -1795,6 +1795,11 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("doctor")
+    restore_component = sub.add_parser("restore-component", help="Pinned synthetic component; plan only by default")
+    if sys.argv[1:2] == ["restore-component"]:
+        sys.path.insert(0, str(ROOT))
+        from scripts import restore_component_profile
+        restore_component_profile.add_arguments(restore_component)
     sub.add_parser("verify-material-bytes")
     components = sub.add_parser("verify-components", help="Plan-only by default; Linux three-service component checks")
     components.add_argument("--expected-commit", required=True)
@@ -1859,6 +1864,8 @@ def main() -> int:
     args = parser.parse_args()
     check_python()
     check_locks()
+    if args.command == "restore-component":
+        return restore_component_profile.dispatch(args, ROOT)
     if args.command == "verify-components":
         sys.path.insert(0, str(ROOT))
         from scripts import service_component_validation

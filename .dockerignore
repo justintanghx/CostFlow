@@ -23,3 +23,12 @@ release_out*
 **/*.pem
 **/*.pfx
 **/*.p12
+
+# Private component state belongs outside checkout and build contexts.
+**/*.dump
+**/component-execution-*/
+**/execution-envelope-*/
+**/target-dump-staging/
+**/synthetic-password
+**/source-password
+**/target-password

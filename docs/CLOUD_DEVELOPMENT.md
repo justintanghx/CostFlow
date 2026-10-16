@@ -1039,3 +1039,24 @@ Native cache-only trust remains false (`0x800b010a`). Current candidate/source,
 upgrade, BUSINESS, consumer and release gates remain unqualified. Recovery copied
 only selected qualified preparation/dependencies and public inputs; all workflows
 remain disabled, no activation ancestry is merged, and no native rerun occurred.
+
+## Explicit synthetic restore-component profile
+
+The additive `requirements/cloud-test-runtime.json:restore_component` and
+[component runtime notes](../.devcontainer/restore-component/README.md) preserve
+the separately reviewed PG15.8/Python3.13.16 component configuration. The normal
+PG16.15/Python3.13.7 definitions remain unchanged. Use the existing
+`cloud_dev.py restore-component` entry for a non-executing bound plan.
+Execution is explicit and requires a reviewed clean integration commit/tree,
+frozen generator12282/backendbdc6/prerequisite362cb, exact public runtime files
+and an absent state directory under an external owned0700 parent. Private state
+may not overlap any checkout or build context. No private dump or credentials
+belong in Git or images.
+
+The sixth original isolated component passed with30685 active synthetic sources,
+three restored databases and matching full manifests. That historical evidence
+does not qualify this newly relocated code or a new image/clean environment,
+the original same-host entry, production recovery, migration rollback or desktop.
+Original workflows remain disabled; no automatic pull, Actions activation or
+extra budget follows from a plan. Source/RECORD verification does not claim the
+compressed wheel archives were all rehashed.

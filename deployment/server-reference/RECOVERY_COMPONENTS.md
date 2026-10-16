@@ -200,3 +200,19 @@ owned primary path. No blanket deletion or consumed-ledger reuse is added.
 Follow [OWNER_RECOVERY_SETUP.md](OWNER_RECOVERY_SETUP.md) for synthetic CI startup,
 exact Auth/pooler migration gates, current deployment and maintenance rollback.
 Do not treat disposable diagnostic success as a production cutover approval.
+
+## Repository-managed independent component profile
+
+The separately named `restore_component` profile and
+[component notes](../../.devcontainer/restore-component/README.md) expose the
+already-reviewed isolated helper through `scripts/cloud_dev.py`, defaulting to
+plan only. `tests/restore_component_harness/` retains the original fixture,
+runner and component algorithms with explicit external path bindings.
+Its local synthetic plan is not `costflow.restore_components.v1`, and its
+`same_host_entry_admitted`/`full_restore_qualification` stay false. Do not feed
+its historical receipts or synthetic coverage into the formal root entry.
+The original root/instance/storage, fresh precheck, durable lock/attempt,
+startup/tool-layout, supervised cleanup and complete coverage gates remain
+unchanged. The15min disabled workflow is not automatically compatible with
+the1200+60s component budget. Clean-environment execution and any later CI
+activation require separately bound source, runtime and actual results.

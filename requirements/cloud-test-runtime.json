@@ -168,5 +168,78 @@
     "frozen_source_sha256": {
       "docs/recovery_coverage_manifest.template.json": "b0e2cdd9a51f33904120274f2b0ba10dded1c6c7d7ea4afbda0b603004e30250"
     }
+  },
+  "restore_component": {
+    "schema": "costflow.restore_component_profile.v1",
+    "qualification": "synthetic_component_only",
+    "generator": {
+      "commit": "12282c3df25372aa21cd85d4205033948f4fd499",
+      "tree": "f16ab1abc104c9e0ddb1f7e56d9ef1298d375dd9"
+    },
+    "backend": {
+      "commit": "bdc6a15d7cf2f55bb97d75b85010bb2df6058a07",
+      "tree": "5d352a5fe5b095a8c19331bb5d174bcdf604dfe2"
+    },
+    "prerequisite": {
+      "commit": "362cbda2eb13ea7164841e2ff55e139aa91c5f3c",
+      "tree": "c5ec0f6ed3f7553f47a2e9ac972416cb9e362d35"
+    },
+    "python": {
+      "version": "3.13.16",
+      "reference": "python@sha256:70729b46c69b4f1e97c4822c1af3df53a1476cf5ddc6c087c0c10bc3a5678c2f",
+      "image_id": "sha256:ce3ff9524414289fc922d9d5dc1de87abc77a39ff2ff5007435839f2af1d7569"
+    },
+    "postgres": {
+      "version": "15.8",
+      "reference": "postgres@sha256:8b963ea3038c3b32182ee7f592ccde21242fa7c5fd9d1b72aa333c27f1bfc809",
+      "image_id": "sha256:0b42deb40e1694f2595be402b1c3d9f0ab132aef0912f0904d1f3efc94edc9e1"
+    },
+    "dependency_lock": {
+      "path": "requirements/cloud-dev.lock",
+      "sha256": "f9b3e560dcd1f62a1ddde8c8f61447a1dd33944b3c9725b8a3e249fa19163477",
+      "scope": "reviewed component import closure, not the full application environment",
+      "wheel_archive_rehash_complete": false
+    },
+    "budgets": {
+      "work_seconds": 1200,
+      "cleanup_seconds": 60,
+      "generator_inner_seconds": 120,
+      "generator_cleanup_seconds": 5,
+      "generator_outer_seconds": 125,
+      "scratch_bytes": 1073741824,
+      "resource_floor_bytes": 4294967296
+    },
+    "isolation": {
+      "network": "none",
+      "published_ports": 0,
+      "worker_uid": 1000,
+      "worker_gid": 1000,
+      "postgres_uid": 70,
+      "postgres_gid": 70,
+      "worker_memory_bytes": 805306368,
+      "postgres_memory_bytes": 1073741824,
+      "cpus_per_container": 1,
+      "worker_pids": 128,
+      "postgres_pids": 256,
+      "readonly_root": true,
+      "cap_drop": [
+        "ALL"
+      ],
+      "no_new_privileges": true
+    },
+    "active_sources": 30685,
+    "business_tables": 119,
+    "same_host_entry_admitted": false,
+    "full_restore_qualification": false,
+    "preparation_image_is_worker_image": false,
+    "original_sixth_code_sha256": {
+      "harness_controller.py": "c35f0103fc04247ac7654018a26f215a6895cf8e3e6a5dbf64f058c7ec1b722c",
+      "component_materials.py": "e40d36c6e47648acf97d609bb3a90b16beab98da7ca2e4925e5a85468e334b96",
+      "dump_restore_steps.py": "e1c256ef1dee9ac5d82dfa98307ccba17955d6df61a0050b628dcb8de70ecaa3",
+      "ddl_fixture.py": "ae4e5917ac46f8b4facdd494834c4a64fb5faceee24c93fda89bbd28dc75121b",
+      "synthetic_population.py": "0b3f6207ee497cfe964ad099123515f3262859a90d471015d92c7410d2a5f564",
+      "phase_worker.py": "431a5d400663b8932ebfd30361f4f2ef44728bc510e222d1aa6d4bfab0c69244",
+      "pg_dump_entrypoint.py": "9a0150e985644d9b3d98c415b8db40bb74157a7bfbec788549668d91a1efcbac"
+    }
   }
 }
