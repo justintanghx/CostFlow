@@ -25,6 +25,28 @@ uses stdin and exact catalog/row readback. The fixed public run shares the
 private path's owner/ACL-preserving dump and restore flags, without adding roles.
 It also shares the private adapter's container isolation, OwnedStack volume ownership, reserve
 watching, deadlines, child cleanup and identity-checked file cleanup.
+The public sample alone mounts its new empty named volume at
+`/var/lib/postgresql`, using normal initial Docker copy-up from that fixed image
+directory. The supplied read-only image observation recorded105:106/mode0755
+there and no `data` child; it did not qualify actual volume copy-up. The private
+caller retains its original `/var/lib/postgresql/data` mount destination.
+`PGDATA`, initdb, temporary PG and the final vendor `data_directory` all remain
+`/var/lib/postgresql/data`. The fixed nonroot user creates that new child through
+the unchanged entrypoint; no parent/host chmod, chown, root or capability repair
+is added.
+
+After PG container creation, the same probe at `/work` still observes the entire
+owned volume, including its root, data child and any other copied contents.
+The preflight rechecks volume ownership and exact mounts, rejects any copy-up
+contents through the existing unexpected-content retention rule, and requires
+parent105:106/mode0755, a real directory, write/search access and an absent
+`data` child (including no dangling symlink). The public bootstrap repeats the
+fixed checks before invoking the entrypoint, and rejects a nonempty parent.
+Normal copy-up is not assumed successful: wrong ownership/mode, read-only
+backing, preexisting PGDATA or unexpected copied files block without repair.
+Creation, work and cleanup bind the public parent destination to the same
+owned volume; an unexpected mount is retained. All existing reserve/inode and
+whole-volume soft-budget thresholds remain unchanged.
 Public output uses a new, exclusively created0700
 `/var/tmp/costflow-public-fixture-<run-id>` task directory, independent of
 `/workspace` and environment temp-directory overrides. Existing directories or
@@ -95,11 +117,14 @@ observer is published before Popen; a returned Popen marks dispatch immediately,
 even if thread startup fails. Such a failure retains `execution_performed=true`
 without claiming PG reached readiness, and precise client cleanup still runs.
 
-These are diagnostic repairs, not a PG startup root-cause fix. The13f131b3
-local attempt exited before readiness and its original cleanup was unverified;
-later independent manual cleanup does not alter that original receipt. PG's
-startup cause remains unknown. Pure-code Go-template, pipe-concurrency and
-failure-injection tests cannot qualify an actual Docker/PG startup or restore.
+The13f131b3 local attempt exited before readiness and its original cleanup was
+unverified; later manual cleanup does not alter that receipt. The subsequently
+supplied63b90b7d diagnostic established an initdb permission failure on the
+existing PGDATA directory, with successful original cleanup. The failed volume
+root's numeric owner was not recorded and is not inferred. The new layout
+addresses that diagnosed configuration mechanism; it is not a successful
+Docker/PG startup or restore result. Pure-code Go-template, pipe-concurrency,
+mocked-metadata shell and failure-injection tests cannot provide that result.
 No automatic rerun is authorized by this source preparation.
 
 Image identity is store-specific, with both client/server API at least1.49.

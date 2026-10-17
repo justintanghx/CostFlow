@@ -30,6 +30,20 @@ PUBLIC_RUN_PARENT = Path("/var/tmp")
 PG_CONFIG_DIGEST = "sha256:8613ba8eab946dff6674a2db6aab75b80aa101da39035fe20f62b0c7591ab35d"
 IMAGE_STARTUP = ["docker-entrypoint.sh", "postgres", "-D", "/etc/postgresql"]
 CUSTOM_TMPFS = "rw,nosuid,nodev,noexec,size=16m,uid=105,gid=106,mode=0700"
+# Both views address the root of the same newly owned volume. No mutation or repair.
+LAYOUT_PROBE = ('set -eu; test "$(id -u):$(id -g)" = 105:106; '
+    "stat -c '%u:%g:%a' /work; "
+    'if test -d /work && test ! -L /work; then echo directory; else echo rejected; fi; '
+    'if test -w /work && test -x /work; then echo writable; else echo rejected; fi; '
+    'if test ! -e /work/data && test ! -L /work/data; then echo absent; else echo present; fi')
+LAYOUT_GUARD = '''fixture_layout_blocked() { printf '%s\\n' fixture_layout_guard_rejected >&2; exit 1; }
+test "${PGDATA:-}" = /var/lib/postgresql/data || fixture_layout_blocked
+test -d /var/lib/postgresql && test ! -L /var/lib/postgresql || fixture_layout_blocked
+test "$(stat -c '%u:%g:%a' /var/lib/postgresql)" = 105:106:755 || fixture_layout_blocked
+test -w /var/lib/postgresql && test -x /var/lib/postgresql || fixture_layout_blocked
+test ! -e /var/lib/postgresql/data && test ! -L /var/lib/postgresql/data || fixture_layout_blocked
+test "$(find /var/lib/postgresql -mindepth 1 -maxdepth 1 | wc -l)" -eq 0 || fixture_layout_blocked
+'''
 SEED_SQL = """CREATE SCHEMA cf_backend_micro;
 CREATE TABLE cf_backend_micro.sample (id smallint NOT NULL, label text NOT NULL);
 INSERT INTO cf_backend_micro.sample VALUES (1, 'alpha'), (2, 'beta'), (3, 'gamma');
@@ -136,6 +150,27 @@ def _error_record(error, stage):
 
 
 class _PublicFixtureOwner(stack.OwnedStack):
+    def docker(self, *args, absent_ok=False):
+        if args[:3] == ("rm", "--force", "--volumes"):
+            info = self.inspect("container", args[-1])
+            name = info.get("Name", "").removeprefix("/")
+            labels = info.get("Config", {}).get("Labels", {})
+            cloud.require(info.get("Id") == args[-1] and info.get("Name") == "/" + name
+                and name in self.public_mounts and labels.get(stack.LABEL) == self.run_id
+                and labels.get("com.costflow.restore.request_sha256") == self.named_volume_request_sha256,
+                "fixture_cleanup_container_binding_rejected")
+            stack.require_cloud_image_binding(info, self.cloud_image_expectations.get(name))
+            expected = self.public_mounts[name]
+            mounts = info.get("Mounts")
+            cloud.require(info.get("Id") == args[-1] and expected is not None and type(mounts) is list
+                and all(type(m) is dict and m.get("Type") in {"volume", "tmpfs"} for m in mounts),
+                "fixture_cleanup_mount_binding_rejected")
+            volumes = [m for m in mounts if m["Type"] == "volume"]
+            cloud.require(len(volumes) == 1 and volumes[0].get("Name") == expected["volume"]
+                and volumes[0].get("Destination") == expected["destination"] and volumes[0].get("RW") is True,
+                "fixture_cleanup_mount_binding_rejected")
+        return super().docker(*args, absent_ok=absent_ok)
+
     def stop_startup_observer(self, process, created):
         super().stop_startup_observer(process, created)
         self.observer_finished(process)
@@ -344,6 +379,7 @@ def _bootstrap():
     folder = retained.ROOT / "deployment/server-reference/vendor/supabase/pg15-image-defaults"
     lines = ["set -euo pipefail", "export PATH=/usr/local/bin:/usr/bin:/bin", "umask 077",
              'test "$(id -u):$(id -g)" = 105:106',
+             LAYOUT_GUARD.rstrip(),
              'test -z "$(ls -A /etc/postgresql-custom)"']
     for relative, digest in retained.SUPABASE_IMAGE_DEFAULTS.items():
         source = folder / relative
@@ -383,6 +419,7 @@ def preparation():
         backend_observation_scope="one_new_cluster_two_fresh_databases_one_owned_volume",
         cross_cluster_migration_qualified=False, pgdata_soft_budget_bytes=256 * cloud.MIB,
         pgdata_initialization_fit_qualified=False,
+        public_volume_destination="/var/lib/postgresql", pgdata="/var/lib/postgresql/data",
         source_scope="compiled_public_fixture_only", ready=False, execution_supported=False,
         restore_admitted=False, backend_qualified=False, complete_recovery_qualified=False,
         application_restore_qualified=False, private_apply_qualified=False, storage_budget_qualified=False,
@@ -418,6 +455,7 @@ class _FixedFixtureRun(cloud._CloudOwnedRun):
         self.owner.on_cleanup_failure = lambda error: _error_record(error, "owned_cleanup")
         self.owner.cloud_image_expectations = {}
         self.owner.cloud_image_expectations_required = True
+        self.owner.public_mounts = {}
 
     def _prepare_run_root(self):
         root = PUBLIC_RUN_PARENT / ("costflow-public-fixture-" + self.run_id)
@@ -490,12 +528,44 @@ class _FixedFixtureRun(cloud._CloudOwnedRun):
     def _create_image_options(self, kind):
         return ["--platform", "linux/amd64"]
 
+    def _volume_destination(self, kind):
+        return "/work" if kind == "probe" else "/var/lib/postgresql"
+
+    def _check_public_layout(self):
+        state = self.checked_pg_state()
+        cloud.require(state["status"] == "created" and not state["running"], "fixture_postgres_already_started")
+        # Copy-up must not import any existing contents, including an empty data
+        # directory. Preserve the owner's unexpected-content retention marker.
+        try:
+            self.observe_volume(require_empty=True)
+        except RehearsalBlocked as error:
+            if str(error) == "volume:unexpected_initial_contents":
+                raise retained.RestoreFailure("fixture_copy_up_target_not_empty") from None
+            raise
+        raw = self.docker("exec", self.probe_id, "sh", "-c", LAYOUT_PROBE, monitor=False)
+        lines = raw.splitlines()
+        cloud.require(len(lines) == 4, "fixture_layout_probe_rejected")
+        cloud.require(lines[0] == "105:106:755", "fixture_volume_parent_owner_mode_rejected")
+        cloud.require(lines[1] == "directory", "fixture_volume_parent_not_directory")
+        cloud.require(lines[2] == "writable", "fixture_volume_parent_not_writable")
+        if lines[3] == "present":
+            try:
+                self.owner.mark_owned_volume_empty(self.volume, mounted_name=self.volume, empty_entry_count=1)
+            except RehearsalBlocked as error:
+                if str(error) == "volume:unexpected_initial_contents":
+                    raise retained.RestoreFailure("fixture_existing_pgdata_refused") from None
+                raise
+        cloud.require(lines[3] == "absent", "fixture_existing_pgdata_refused")
+        return {"volume_destination": "/var/lib/postgresql", "parent_uid": 105, "parent_gid": 106,
+                "parent_mode": "0755", "parent_writable": True, "pgdata": "/var/lib/postgresql/data", "pgdata_absent": True}
+
     def _register_image_expectation(self, kind, name, image_id):
         binding = self.image_bindings[kind]
         expected = binding["config_digest"] if binding["store"] == "classic" else binding["target"]["digest"]
         cloud.require(image_id == expected, "fixture_container_image_binding_rejected")
         # Separate copy survives any later readback failure or mutable run state.
         self.owner.cloud_image_expectations[name] = json.loads(json.dumps(binding))
+        self.owner.public_mounts[name] = {"volume": self.volume, "destination": self._volume_destination(kind)}
 
     def verify_container(self, info, kind, image_id, memory, pids):
         from scripts.real_auth_stack import require_cloud_image_binding
@@ -627,7 +697,8 @@ def _run_fixed_fixture(*, runner=None):
         run.write_file(run.directory / "postgres.env", ("POSTGRES_USER=supabase_admin\nPOSTGRES_DB=postgres\n"
             "PGDATA=/var/lib/postgresql/data\nPOSTGRES_PASSWORD=" + password + "\nPGPASSWORD=" + password + "\n").encode())
         run.pg_id = run.create_container("pg", retained.SUPABASE_DIAGNOSTIC_IMAGE, run.request["image_id"], startup=IMAGE_STARTUP)
-        run.observe_volume(require_empty=True)
+        stage = "public_layout_preflight"
+        result["layout_preflight"] = run._check_public_layout()
         stage = "postgres_startup"
         run.startup_observer = _PublicStartupObserver(run, password)
         result["execution_performed"] = True

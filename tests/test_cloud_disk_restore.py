@@ -667,6 +667,9 @@ class PublicDocker(FakeDocker):
             info = self.raw_image_info(kind, selected="--platform" in args)
             return self.result(argv, render_json_projection(args[args.index("--format") + 1], info))
         if args[0] == "exec":
+            if args[2:5] == ["sh", "-c", public.LAYOUT_PROBE]:
+                self.calls.append(args)
+                return self.result(argv, "105:106:755\ndirectory\nwritable\nabsent\n")
             if "sha256sum" in args:
                 assert args[3:] == ["/etc/postgresql-custom/" + n for n in retained.SUPABASE_IMAGE_DEFAULTS]
                 values = [digest + "  " + name for name, digest in zip(args[3:], retained.SUPABASE_IMAGE_DEFAULTS.values(), strict=True)]
@@ -2012,3 +2015,163 @@ def test_public_entry_tracks_dispatched_start_and_cancel_reaps_observer_first(pu
             process.stdout.close()
             process.stderr.close()
     assert {sig: signal.getsignal(sig) for sig in original_handlers} == original_handlers
+
+
+@pytest.mark.parametrize("fault,expected", [
+    (None, None), ("owner", "fixture_volume_parent_owner_mode_rejected"),
+    ("gid", "fixture_volume_parent_owner_mode_rejected"), ("mode", "fixture_volume_parent_owner_mode_rejected"),
+    ("readonly", "fixture_volume_parent_not_writable"), ("parent_link", "fixture_volume_parent_not_directory"),
+    ("existing_data", "fixture_existing_pgdata_refused"), ("dangling_data_link", "fixture_existing_pgdata_refused"),
+    ("copy_up_contents", "fixture_copy_up_target_not_empty"), ("malformed", "fixture_layout_probe_rejected"),
+    ("old_mount", "cloud_volume_mount_rejected"), ("wrong_volume", "cloud_volume_mount_rejected"),
+    ("readonly_mount", "cloud_volume_mount_rejected"), ("extra_volume", "cloud_volume_mount_rejected"),
+])
+def test_public_parent_volume_layout_and_fail_closed_preflight(public_simulation, fault, expected):
+    class LayoutDocker(PublicDocker):
+        def annotate_container(self, value):
+            super().annotate_container(value)
+            if not value["Name"].endswith("-pg"):
+                return
+            self.pg = value["Id"]
+            mount = value["Mounts"][0]
+            if fault == "old_mount":
+                mount["Destination"] = "/var/lib/postgresql/data"
+            elif fault == "wrong_volume":
+                mount["Name"] = "unit-foreign-volume"
+            elif fault == "readonly_mount":
+                mount["RW"] = False
+            elif fault == "extra_volume":
+                value["Mounts"].append(dict(Type="volume", Name="unit-anonymous", RW=True, Destination="/other"))
+            elif fault == "copy_up_contents":
+                self.count = 1
+
+        def __call__(self, argv, **kwargs):
+            if argv[5:] == ["exec", getattr(self, "probe", None), "sh", "-c", public.LAYOUT_PROBE]:
+                self.calls.append(argv[5:])
+                fields = ["105:106:755", "directory", "writable", "absent"]
+                if fault in {"owner", "gid", "mode"}:
+                    fields[0] = {"owner": "0:106:755", "gid": "105:0:755", "mode": "105:106:777"}[fault]
+                if fault == "readonly":
+                    fields[2] = "rejected"
+                if fault == "parent_link":
+                    fields[1] = "rejected"
+                if fault in {"existing_data", "dangling_data_link"}:
+                    fields[3] = "present"
+                if fault == "malformed":
+                    fields.append("untrusted-extra")
+                return self.result(argv, "\n".join(fields) + "\n")
+            result = super().__call__(argv, **kwargs)
+            if argv[5] == "create" and self.flags(argv[5:], "--name")[0].endswith("-probe"):
+                self.probe = result.stdout
+            return result
+    docker = LayoutDocker()
+    result = public.run_fixed_fixture(runner=docker)
+    assert not result["backend_qualified"]
+    pg = next(args for args in docker.calls if args[0] == "create" and docker.flags(args, "--name")[0].endswith("-pg"))
+    volume = next(args[-1] for args in docker.calls if args[:2] == ["volume", "create"])
+    assert docker.flags(pg, "--mount") == ["type=volume,source=" + volume + ",target=/var/lib/postgresql"]
+    probe = next(args for args in docker.calls if args[0] == "create" and docker.flags(args, "--name")[0].endswith("-probe"))
+    assert docker.flags(probe, "--mount")[0].endswith("target=/work,volume-nocopy")
+    assert "volume-nocopy" not in docker.flags(pg, "--mount")[0]
+    assert all(docker.flags(args, "--user") == ["105:106"] and docker.flags(args, "--cap-drop") == ["ALL"]
+               for args in (pg, probe))
+    assert not any(any(value in args for value in ("chown", "chmod", "--privileged")) for args in docker.calls)
+    if expected is None:
+        assert result["status"] == "public_fixture_observed_not_qualified" and result["cleanup"]["complete"]
+        assert result["layout_preflight"]["pgdata"] == "/var/lib/postgresql/data"
+        assert result["layout_preflight"]["parent_uid"] == 105 and result["layout_preflight"]["pgdata_absent"]
+    else:
+        assert result["status"] == "blocked" and result["primary_error"]["code"] == expected
+        assert not result["postgres_start_attempted"] and not result["execution_performed"]
+        assert not any(args[0] == "start" and args[-1] == docker.pg for args in docker.calls)
+        if fault in {"existing_data", "dangling_data_link", "copy_up_contents", "old_mount", "readonly_mount", "extra_volume"}:
+            assert not result["cleanup"]["complete"] and docker.volumes
+        elif fault == "wrong_volume":
+            assert not result["cleanup"]["complete"] and docker.container(docker.pg) is not None
+        else:
+            assert result["cleanup"]["complete"] and not docker.volumes
+
+
+@pytest.mark.parametrize("change", ["pg_target", "pg_volume", "pg_rw", "probe_target"])
+def test_public_cleanup_rejects_mount_changes_against_creation_snapshot(public_simulation, change):
+    run, docker = _public_owned_pg()
+    info = docker.container(run.probe_id if change == "probe_target" else run.pg_id)
+    mount = info["Mounts"][0]
+    if change in {"pg_target", "probe_target"}:
+        mount["Destination"] = "/var/lib/postgresql/data"
+    elif change == "pg_volume":
+        mount["Name"] = "unit-foreign-volume"
+    else:
+        mount["RW"] = False
+    result = run.cleanup()
+    assert not result["complete"] and docker.container(info["Id"]) is not None
+    assert not any(args[0] == "rm" and args[-1] == info["Id"] for args in docker.calls)
+    assert any(row.get("code") == "fixture_cleanup_mount_binding_rejected" for row in result["failure_diagnostics"])
+
+
+@pytest.mark.parametrize("case", ["valid", "owner", "gid", "mode", "readonly", "no_search", "parent_link",
+                                  "existing_data", "data_link", "copy_contents", "wrong_pgdata"])
+def test_real_bash_layout_guard_uses_mocked_metadata_and_never_repairs_permissions(case):
+    # Execute only this read-only guard with all filesystem metadata operations
+    # mocked as shell functions. No actual container/image/path is accessed.
+    shim = r'''
+stat() {
+    builtin test "$*" = '-c %u:%g:%a /var/lib/postgresql' || return 99
+    printf '%s\n' "$UNIT_STAT"
+}
+find() {
+    builtin test "$*" = '/var/lib/postgresql -mindepth 1 -maxdepth 1' || return 99
+    if builtin test "$UNIT_CASE" = copy_contents; then printf '/unit-extra\n'; fi
+}
+test() {
+    case "$1" in
+      -d) builtin test "$2" = /var/lib/postgresql && return 0; return 99;;
+      -w) builtin test "$2" = /var/lib/postgresql || return 99; builtin test "$UNIT_CASE" != readonly;;
+      -x) builtin test "$2" = /var/lib/postgresql || return 99; builtin test "$UNIT_CASE" != no_search;;
+      !) case "$2:$3" in
+           -L:/var/lib/postgresql) builtin test "$UNIT_CASE" != parent_link;;
+           -L:/var/lib/postgresql/data) builtin test "$UNIT_CASE" != data_link;;
+           -e:/var/lib/postgresql/data) builtin test "$UNIT_CASE" != existing_data;;
+           *) return 99;; esac;;
+      *) builtin test "$@";;
+    esac
+}
+'''
+    metadata = {"owner": "0:106:755", "gid": "105:0:755", "mode": "105:106:777"}.get(case, "105:106:755")
+    result = subprocess.run(["/bin/bash", "--noprofile", "--norc", "-c", "set -euo pipefail\n" + shim +
+        public.LAYOUT_GUARD + "printf VALID"], capture_output=True, text=True, timeout=3,
+        env={"PATH": os.defpath, "UNIT_CASE": case, "UNIT_STAT": metadata,
+             "PGDATA": "/other" if case == "wrong_pgdata" else "/var/lib/postgresql/data"})
+    assert result.returncode == (0 if case == "valid" else 1)
+    assert result.stdout == ("VALID" if case == "valid" else "")
+    assert ("fixture_layout_guard_rejected" in result.stderr) == (case != "valid")
+    assert not re.search(r"\b(chown|chmod|mkdir)\b", public.LAYOUT_GUARD)
+
+
+def test_public_layout_keeps_pgdata_initdb_and_both_server_paths_aligned():
+    root = retained.ROOT / "deployment/server-reference/vendor/supabase/pg15-image-defaults"
+    config = (root / "postgresql.conf").read_text()
+    entrypoint = (root / "docker-entrypoint.sh").read_text()
+    assert re.search(r"^data_directory\s*=\s*'/var/lib/postgresql/data'", config, re.M)
+    assert "mkdir -p \"$PGDATA\"" in entrypoint and "initdb --username=" in entrypoint
+    assert 'pg_ctl -D "$PGDATA"' in entrypoint
+    assert public.IMAGE_STARTUP == ["docker-entrypoint.sh", "postgres", "-D", "/etc/postgresql"]
+    assert "PGDATA=/var/lib/postgresql/data" in Path(public.__file__).read_text()
+    assert 'test "${PGDATA:-}" = /var/lib/postgresql/data' in public.LAYOUT_GUARD
+    syntax = subprocess.run(["/bin/bash", "--noprofile", "--norc", "-n"], input=public._bootstrap(),
+                            text=True, capture_output=True, timeout=3, env={"PATH": os.defpath})
+    assert syntax.returncode == 0, syntax.stderr
+
+
+def test_private_caller_retains_original_pg_volume_destination(simulation, packet):
+    proof, _ = simulation
+    docker = FakeDocker()
+    run = cloud.CloudDockerRun(packet, cloud.admit(packet, proof), admission=proof, runner=docker)
+    try:
+        run.volume = run.owner.create_owned_volume()
+        run.pg_id = run.create_container("pg", retained.SUPABASE_DIAGNOSTIC_IMAGE, PG_IMAGE_ID, startup=STARTUP)
+        created = next(args for args in docker.calls if args[0] == "create")
+        assert docker.flags(created, "--mount") == ["type=volume,source=" + run.volume + ",target=/var/lib/postgresql/data"]
+        assert docker.container(run.pg_id)["Config"]["Env"] == ["PGDATA=/var/lib/postgresql/data"]
+    finally:
+        assert run.cleanup()["complete"]

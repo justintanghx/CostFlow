@@ -286,7 +286,7 @@ class _CloudOwnedRun:
                 "cloud_container_isolation_rejected")
         volumes = [m for m in info.get("Mounts", []) if m.get("Type") == "volume"]
         require(len(volumes) == 1 and volumes[0].get("Name") == self.volume and volumes[0].get("RW") is True
-                and volumes[0].get("Destination") == ("/work" if kind == "probe" else "/var/lib/postgresql/data"),
+                and volumes[0].get("Destination") == self._volume_destination(kind),
                 "cloud_volume_mount_rejected")
         binds = [m for m in info.get("Mounts", []) if m.get("Type") == "bind"]
         require(not binds, "cloud_unexpected_bind_rejected")
@@ -323,8 +323,8 @@ class _CloudOwnedRun:
                      str(math.ceil(self.remaining(TOTAL_SECONDS))), "/bin/busybox", "sleep", str(TOTAL_SECONDS)]
         else:
             startup, extra_tmpfs = self._pg_runtime(startup)
-            # Qualified image copy-up must supply an empty directory owned by 105:106.
-            args += ["--mount", "type=volume,source=" + self.volume + ",target=/var/lib/postgresql/data",
+            # The private default is unchanged; public layout overrides only this fixed destination.
+            args += ["--mount", "type=volume,source=" + self.volume + ",target=" + self._volume_destination(kind),
                      "--env-file", str(self.directory / "postgres.env"),
                      "--tmpfs", "/tmp:rw,nosuid,nodev,noexec,size=16m,uid=105,gid=106,mode=0700",
                      "--tmpfs", "/run:rw,nosuid,nodev,size=16m,uid=105,gid=106,mode=0700",
@@ -343,6 +343,9 @@ class _CloudOwnedRun:
 
     def _pg_runtime(self, startup):
         return startup, {}
+
+    def _volume_destination(self, kind):
+        return "/work" if kind == "probe" else "/var/lib/postgresql/data"
 
     def _create_image_options(self, kind):
         return []
