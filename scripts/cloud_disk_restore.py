@@ -143,11 +143,10 @@ def client_limits(timeout):
     resource.setrlimit(resource.RLIMIT_CPU, (seconds, seconds))
 
 
-class CloudDockerRun:
-    """One closed operation, bounded clients, and identity-checked owned resources."""
+class _CloudOwnedRun:
+    """Internal ownership/isolation mechanics; no input or execution entrypoint."""
 
-    def __init__(self, request, limits, *, admission=None, runner=None, clock=time.monotonic):
-        require(limits == admit(request, admission), "cloud_runtime_policy_binding_rejected")
+    def _init_owned(self, request, limits, *, runner=None, clock=time.monotonic):
         from scripts.real_auth_stack import OwnedStack
         self.request, self.limits, self.runner, self.clock = request, limits, runner, clock
         self.run_id = uuid4().hex
@@ -161,9 +160,6 @@ class CloudDockerRun:
         self.expected_config = {}
         self.volume = None
         self.next_observation = 0
-        self.source_dir = INPUT_ROOT / limits["request_sha256"]
-        private_directory(INPUT_ROOT)
-        private_directory(self.source_dir)
         if not RUN_ROOT.exists():
             require(RUN_ROOT.parent.resolve() == RUN_ROOT.parent, "cloud_run_parent_rejected")
             RUN_ROOT.mkdir(mode=0o700)
@@ -321,11 +317,13 @@ class CloudDockerRun:
                      "--entrypoint", "/bin/busybox", image, "timeout", "-s", "TERM", "-k", "5",
                      str(math.ceil(self.remaining(TOTAL_SECONDS))), "/bin/busybox", "sleep", str(TOTAL_SECONDS)]
         else:
+            startup, extra_tmpfs = self._pg_runtime(startup)
             # Qualified image copy-up must supply an empty directory owned by 105:106.
             args += ["--mount", "type=volume,source=" + self.volume + ",target=/var/lib/postgresql/data",
                      "--env-file", str(self.directory / "postgres.env"),
                      "--tmpfs", "/tmp:rw,nosuid,nodev,noexec,size=16m,uid=105,gid=106,mode=0700",
                      "--tmpfs", "/run:rw,nosuid,nodev,size=16m,uid=105,gid=106,mode=0700",
+                     *[item for target, options in extra_tmpfs.items() for item in ("--tmpfs", target + ":" + options)],
                      "--entrypoint", "/usr/bin/timeout", image, "--signal=TERM", "--kill-after=5s",
                      str(math.ceil(self.remaining(TOTAL_SECONDS))) + "s", *startup]
         self.expected_config[kind] = {
@@ -337,6 +335,9 @@ class CloudDockerRun:
         self.verify_container(self.owner.inspect("container", cid), kind, image_id, memory, pids)
         self.owner.cloud_container_ids[name] = cid
         return cid
+
+    def _pg_runtime(self, startup):
+        return startup, {}
 
     def observe_volume(self, *, require_empty=False):
         self.observing = True
@@ -378,6 +379,44 @@ class CloudDockerRun:
         os.lseek(fd, 0, os.SEEK_SET)
         return digest.hexdigest()
 
+    def cleanup(self):
+        self.cleaning = True
+        result = {"complete": True, "errors": [], "resources": {}}
+        if self.owner is not None:
+            self.owner.cleanup_mode = True
+            result = self.owner.cleanup()
+        if self.active_children:
+            result["complete"] = False
+            result["errors"].append("cloud_owned_process_cleanup_unverified")
+        if result["complete"] and self.directory_identity is not None:
+            try:
+                require(private_directory(self.directory) == self.directory_identity, "cloud_directory_identity_changed")
+                for path in reversed(self.files):
+                    require(file_identity(path) == self.identities[path], "cloud_cleanup_file_identity_changed")
+                    path.unlink()
+                if self.config_identity is not None:
+                    require(private_directory(self.config) == self.config_identity, "cloud_directory_identity_changed")
+                    self.config.rmdir()
+                self.directory.rmdir()  # Unknown files cause failure; never recursive deletion.
+            except (OSError, retained.RestoreFailure):
+                result["complete"] = False
+                result["errors"].append("cloud_private_file_cleanup_failed")
+        result["controller_loss_cleanup_guaranteed"] = False
+        result["soft_disk_budget_overshoot_possible"] = True
+        return result
+
+
+class CloudDockerRun(_CloudOwnedRun):
+    """Private input route: admission always precedes paths or owned resources."""
+
+    def __init__(self, request, limits, *, admission=None, runner=None, clock=time.monotonic):
+        require(limits == admit(request, admission), "cloud_runtime_policy_binding_rejected")
+        self.owner, self.active_children, self.directory_identity = None, set(), None
+        self.source_dir = INPUT_ROOT / limits["request_sha256"]
+        private_directory(INPUT_ROOT)
+        private_directory(self.source_dir)
+        self._init_owned(request, limits, runner=runner, clock=clock)
+
     def decode(self):
         source_path = self.source_dir / "source.dump.zst"
         identity = file_identity(source_path)
@@ -414,32 +453,6 @@ class CloudDockerRun:
             for fd in (source_fd, binary_fd, output_fd):
                 if fd is not None:
                     os.close(fd)
-
-    def cleanup(self):
-        self.cleaning = True
-        result = {"complete": True, "errors": [], "resources": {}}
-        if self.owner is not None:
-            self.owner.cleanup_mode = True
-            result = self.owner.cleanup()
-        if self.active_children:
-            result["complete"] = False
-            result["errors"].append("cloud_owned_process_cleanup_unverified")
-        if result["complete"] and self.directory_identity is not None:
-            try:
-                require(private_directory(self.directory) == self.directory_identity, "cloud_directory_identity_changed")
-                for path in reversed(self.files):
-                    require(file_identity(path) == self.identities[path], "cloud_cleanup_file_identity_changed")
-                    path.unlink()
-                if self.config_identity is not None:
-                    require(private_directory(self.config) == self.config_identity, "cloud_directory_identity_changed")
-                    self.config.rmdir()
-                self.directory.rmdir()  # Unknown files cause failure; never recursive deletion.
-            except (OSError, retained.RestoreFailure):
-                result["complete"] = False
-                result["errors"].append("cloud_private_file_cleanup_failed")
-        result["controller_loss_cleanup_guaranteed"] = False
-        result["soft_disk_budget_overshoot_possible"] = True
-        return result
 
 
 def execute(request, admission=None, *, apply=False, runner=None):

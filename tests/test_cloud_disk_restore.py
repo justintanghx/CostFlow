@@ -1,9 +1,11 @@
 """Mock Docker/decoder contracts only; no PG, real dump, pull, or qualification."""
+import base64
 import hashlib
 import json
 import os
 import subprocess
 import sys
+from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 from io import StringIO
 from pathlib import Path
@@ -11,6 +13,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from scripts import cloud_backend_fixture as public
 from scripts import cloud_disk_restore as cloud
 from scripts import phase7s_pytest_lanes as lanes
 from scripts import phase9_local_dump_restore as retained
@@ -23,6 +26,7 @@ PROBE_IMAGE_ID = "sha256:" + "b" * 64
 STARTUP = ["/unit-only-entrypoint", "postgres"]
 PAYLOAD = b"PGDMP-unit-data-not-an-archive"
 ORIGINAL_DECODE = cloud.CloudDockerRun.decode
+ORIGINAL_PUBLIC_ROUNDTRIP = public._FixedFixtureRun._roundtrip_public_dump
 
 
 @pytest.fixture
@@ -575,3 +579,233 @@ print(json.dumps({'parent_hard':before,'child':facts,'old_hard_lowering_fails':b
     assert facts["child"]["uid"] == os.geteuid() != 0
     assert facts["child"]["as"] == [cloud.CLIENT_AS_BYTES, cloud.CLIENT_AS_BYTES]
     assert facts["child"]["cpu"] == [5, 5] and facts["old_hard_lowering_fails"] is True
+
+
+class PublicDocker(FakeDocker):
+    """Fixed fixture simulation only; never a child process or a valid dump."""
+
+    def __call__(self, argv, **kwargs):
+        args = argv[5:]
+        if args[:2] == ["image", "inspect"]:
+            if args[3] == "{{json .Config.Volumes}}":
+                return self.result(argv, json.dumps({"/unexpected": {}}) if self.failure == "image_volume" else "null")
+            if args[-1] == retained.SUPABASE_DIAGNOSTIC_IMAGE:
+                if args[3] == "{{.Id}}":
+                    return self.result(argv, public.PG_IMAGE_ID)
+                if args[3] == "{{json .Config}}":
+                    return self.result(argv, json.dumps(dict(Entrypoint=public.IMAGE_STARTUP[:1], Cmd=public.IMAGE_STARTUP[1:])))
+        if args[0] == "exec":
+            if "sha256sum" in args:
+                assert args[3:] == ["/etc/postgresql-custom/" + n for n in retained.SUPABASE_IMAGE_DEFAULTS]
+                values = [digest + "  " + name for name, digest in zip(args[3:], retained.SUPABASE_IMAGE_DEFAULTS.values(), strict=True)]
+                if self.failure == "defaults_changed":
+                    values[0] = "0" * 64 + values[0][64:]
+                return self.result(argv, "\n".join(values) + "\n")
+            if "stat" in args:
+                return self.result(argv, "\n".join(["600" if self.failure == "default_mode" else "400"] * len(retained.SUPABASE_IMAGE_DEFAULTS)))
+            if "/bin/bash" in args:
+                assert args[-1] == public.DUMP_COMMAND
+                return self.result(argv, base64.b64encode(PAYLOAD).decode("ascii"))
+            if "psql" in args:
+                assert args[-2] == "--command" and args[-1] in (public.SEED_SQL, public.READBACK_SQL)
+                if args[-1] == public.SEED_SQL:
+                    assert "cf_micro_seed" in args
+                    return self.result(argv)
+                assert "cf_micro_restore" in args
+                value = deepcopy(public.EXPECTED)
+                if self.failure == "extra_row":
+                    value["rows"].append([4, "unapproved"])
+                if self.failure == "bool_count":
+                    value["routines"] = False
+                if self.failure == "extra_extension":
+                    value["extensions"].append("pg_cron")
+                return self.result(argv, json.dumps(value))
+        try:
+            result = super().__call__(argv, **kwargs)
+        except subprocess.TimeoutExpired:
+            if args[0] == "create" and self.flags(args, "--name")[0].endswith("-pg"):
+                self.container(self.flags(args, "--name")[0])["Image"] = public.PG_IMAGE_ID
+            raise
+        if args[0] == "create" and self.flags(args, "--name")[0].endswith("-pg"):
+            value = self.container(result.stdout)
+            value["Image"] = public.PG_IMAGE_ID
+            if self.failure == "bootstrap_changed":
+                value["Config"]["Cmd"][-len(public.IMAGE_STARTUP) - 2] += "\nfalse"
+            if self.failure == "tmpfs_changed":
+                del value["HostConfig"]["Tmpfs"]["/etc/postgresql-custom"]
+        return result
+
+
+@pytest.fixture
+def public_simulation(monkeypatch, tmp_path):
+    runs = tmp_path / "runs"
+    runs.mkdir(mode=0o700)
+    monkeypatch.setattr(cloud, "RUN_ROOT", runs)
+    monkeypatch.setattr(cloud, "INPUT_ROOT", tmp_path / "must-never-be-read")
+    def forbidden(*args, **kwargs):
+        pytest.fail("public fixture simulation attempted a child process or private admission")
+    monkeypatch.setattr(retained.subprocess, "Popen", forbidden)
+    monkeypatch.setattr(cloud, "admit", forbidden)
+    monkeypatch.setattr(retained, "_default_secret", lambda: "unit-public-target-only")
+    def roundtrip(run, raw):
+        assert raw == PAYLOAD and len(raw) < public.MAX_BYTES
+        run.write_file(run.directory / "decoded.dump", raw)
+        return dict(compressed_bytes=20, decoded_bytes=len(raw), decoded_sha256=hashlib.sha256(raw).hexdigest())
+    monkeypatch.setattr(public._FixedFixtureRun, "_roundtrip_public_dump", roundtrip)
+    assert cloud.ACCEPTED_ADMISSION_SHA256 is None
+    return runs
+
+
+def test_public_plan_has_no_execution_or_private_input_side_effect(monkeypatch):
+    def forbidden(*args, **kwargs):
+        pytest.fail("plan touched a runtime, private path or process")
+    monkeypatch.setattr(cloud._CloudOwnedRun, "_init_owned", forbidden)
+    monkeypatch.setattr(cloud, "private_directory", forbidden)
+    monkeypatch.setattr(retained.subprocess, "Popen", forbidden)
+    out = StringIO()
+    assert public.entry([], stdout=out, runner=forbidden) == 0
+    plan = json.loads(out.getvalue())
+    assert plan["maximum_compressed_bytes"] == plan["maximum_decoded_bytes"] == 1024**2
+    assert plan["source_scope"] == "compiled_public_fixture_only"
+    assert not any(plan[k] for k in ("ready", "execution_supported", "restore_admitted", "backend_qualified", "private_apply_qualified"))
+    assert cloud.ACCEPTED_ADMISSION_SHA256 is None
+
+
+@pytest.mark.parametrize("option", ["--apply", "--request", "--path", "--sql", "--admission-sha256", "--dump"])
+def test_public_cli_has_no_private_or_generic_input_options(monkeypatch, option):
+    monkeypatch.setattr(public, "_bootstrap", lambda: pytest.fail("invalid CLI reached file reads"))
+    with pytest.raises(SystemExit) as error:
+        public.entry([option, "unapproved-input"], stdout=StringIO())
+    assert error.value.code == 2
+
+
+def test_public_bootstrap_preserves_exact_public_defaults_and_new_identity():
+    bootstrap, plan = public._bootstrap(), public.preparation()
+    assert "pgsodium_root.key" not in bootstrap
+    assert bootstrap.endswith('exec "$@"\n') and "umask 077" in bootstrap
+    assert hashlib.sha256(bootstrap.encode()).hexdigest() == plan["bootstrap_sha256"]
+    assert plan["candidate_startup_sha256"] != retained._diagnostic_startup_digest(public.IMAGE_STARTUP)
+    for relative, digest in retained.SUPABASE_IMAGE_DEFAULTS.items():
+        raw = (retained.ROOT / "deployment/server-reference/vendor/supabase/pg15-image-defaults" / relative).read_bytes()
+        assert hashlib.sha256(raw).hexdigest() == digest
+        assert base64.b64encode(raw).decode() in bootstrap
+        assert "chmod 0400 /etc/postgresql-custom/" + relative in bootstrap
+    assert "--mount" not in bootstrap
+
+
+def test_public_default_tampering_blocks_before_runtime(monkeypatch):
+    monkeypatch.setattr(public.os, "read", lambda *a: b"unapproved-public-default")
+    monkeypatch.setattr(cloud._CloudOwnedRun, "_init_owned", lambda *a, **k: pytest.fail("runtime before defaults validation"))
+    out = StringIO()
+    assert public.entry([], stdout=out) == 2
+    assert json.loads(out.getvalue())["status"] == "blocked"
+
+
+def test_fixed_public_cli_reuses_backend_without_private_admission(public_simulation):
+    docker, out = PublicDocker(), StringIO()
+    assert public.entry(["--run-fixed-public-fixture"], stdout=out, runner=docker) == 0
+    result = json.loads(out.getvalue())
+    assert result["status"] == "public_fixture_observed_not_qualified" and result["execution_performed"]
+    assert not any(result[k] for k in ("backend_qualified", "private_apply_qualified", "complete_recovery_qualified", "application_restore_qualified"))
+    assert result["cleanup"]["complete"] and not docker.containers and not docker.volumes
+    assert not list(public_simulation.iterdir()) and cloud.ACCEPTED_ADMISSION_SHA256 is None
+    pg = next(a for a in docker.calls if a[0] == "create" and docker.flags(a, "--name")[0].endswith("-pg"))
+    assert "/etc/postgresql-custom:" + public.CUSTOM_TMPFS in docker.flags(pg, "--tmpfs")
+    assert not any("type=bind" in a for a in pg)
+    assert public._FixedFixtureRun.cleanup is cloud.CloudDockerRun.cleanup
+    assert public._FixedFixtureRun.verify_container is cloud.CloudDockerRun.verify_container
+    assert public._FixedFixtureRun.command is cloud.CloudDockerRun.command
+    assert not hasattr(public._FixedFixtureRun, "decode")
+
+
+@pytest.mark.parametrize("failure", ["extra_row", "bool_count", "extra_extension", "defaults_changed", "default_mode", "bootstrap_changed", "tmpfs_changed", "restore_failed", "restore_timeout", "pg_create", "probe_create", "volume_create", "image_volume"])
+def test_public_failure_never_qualifies_and_cleans_owned_resources(public_simulation, failure):
+    docker = PublicDocker(failure)
+    result = public.run_fixed_fixture(runner=docker)
+    assert result["status"] == "blocked" and not result["backend_qualified"]
+    assert result["cleanup"]["complete"], result
+    assert not docker.containers and not docker.volumes and not list(public_simulation.iterdir())
+    assert cloud.ACCEPTED_ADMISSION_SHA256 is None
+
+
+@pytest.mark.parametrize("failure", ["wrong_container_label", "container_remove", "volume_remove", "volume_label_changed", "container_id_changed"])
+def test_public_uncertain_ownership_preserves_resources_and_blocks(public_simulation, failure):
+    result = public.run_fixed_fixture(runner=PublicDocker(failure))
+    assert result["status"] == "blocked" and not result["cleanup"]["complete"]
+    assert result["error_code"] == "cloud_owned_cleanup_unverified"
+    assert not result["private_apply_qualified"] and cloud.ACCEPTED_ADMISSION_SHA256 is None
+
+
+@pytest.mark.parametrize("compress", [False, True])
+def test_public_codec_mechanics_bound_both_directions_without_child(monkeypatch, tmp_path, compress):
+    import resource
+    calls, argv = [], []
+    monkeypatch.setattr(resource, "setrlimit", lambda kind, value: calls.append((kind, value)))
+    monkeypatch.setattr(retained.os, "nice", lambda value: None)
+    def popen(command, **kwargs):
+        argv.extend(command)
+        kwargs["preexec_fn"]()
+        os.write(kwargs["stdout"], b"UNIT-PUBLIC-CODEC")
+        return FakeProcess()
+    monkeypatch.setattr(retained.subprocess, "Popen", popen)
+    with (tmp_path / "unit-source").open("w+b") as source, (tmp_path / "unit-output").open("w+b") as out:
+        retained._bounded_zstd(source.fileno(), out.fileno(), binary_fd=source.fileno(), maximum_bytes=public.MAX_BYTES,
+            timeout=1, check_capacity=lambda: None, compress=compress)
+    assert (resource.RLIMIT_FSIZE, (public.MAX_BYTES, public.MAX_BYTES)) in calls
+    assert (resource.RLIMIT_AS, (256 * MIB, 256 * MIB)) in calls
+    assert ("--compress" if compress else "--decompress") in argv
+
+
+@pytest.mark.parametrize("raw", [b"", b"not-a-dump", b"PGDMP" + b"x" * public.MAX_BYTES, "PGDMP"])
+def test_public_generated_archive_rejects_wrong_format_or_size_before_file(raw, monkeypatch):
+    monkeypatch.setattr(public.os, "open", lambda *a, **k: pytest.fail("opened a file before fixed archive validation"))
+    with pytest.raises(retained.RestoreFailure, match="fixture_generated_dump_rejected"):
+        ORIGINAL_PUBLIC_ROUNDTRIP(object.__new__(public._FixedFixtureRun), raw)
+
+
+@pytest.mark.parametrize("failure", [None, "mismatch", "oversized_compressed", "oversized_decoded", "changed_source"])
+def test_public_roundtrip_owns_files_checks_identity_and_never_launches_codec(public_simulation, monkeypatch, tmp_path, failure):
+    binary = tmp_path / "unit-codec-not-executable"
+    binary.write_bytes(b"unit-codec")
+    original_open, original_stat, original_fstat = os.open, os.stat, os.fstat
+    selected = {}
+    def opened(path, flags, *args, **kwargs):
+        fd = original_open(binary if str(path) == "/usr/bin/zstd" else path, flags, *args, **kwargs)
+        if str(path) == "/usr/bin/zstd":
+            selected["fd"] = fd
+        return fd
+    def fstat(fd):
+        info = original_fstat(fd)
+        if fd == selected.get("fd"):
+            values = list(info)
+            values[4] = 0  # Model the fixed root-owned binary; no ownership mutation.
+            return os.stat_result(values)
+        return info
+    def stat_path(path, *args, **kwargs):
+        return fstat(selected["fd"]) if str(path) == "/usr/bin/zstd" else original_stat(path, *args, **kwargs)
+    observed = []
+    def compress(src, out, **kwargs):
+        assert kwargs["compress"] is True and kwargs["maximum_bytes"] == public.MAX_BYTES
+        assert kwargs["terminate_descendants"] is True
+        observed.append("compress")
+        os.write(out, b"x" * (public.MAX_BYTES + 1) if failure == "oversized_compressed" else b"UNIT-ZST")
+        if failure == "changed_source":
+            (run.directory / "generated.dump").write_bytes(b"PGDMP-changed")
+    def decode(src, out, **kwargs):
+        assert kwargs["maximum_bytes"] == public.MAX_BYTES and kwargs["terminate_descendants"] is True
+        observed.append("decode")
+        os.write(out, b"x" * (public.MAX_BYTES + 1) if failure == "oversized_decoded" else b"PGDMP-mismatch" if failure == "mismatch" else PAYLOAD)
+    monkeypatch.setattr(public.os, "open", opened)
+    monkeypatch.setattr(public.os, "fstat", fstat)
+    monkeypatch.setattr(public.os, "stat", stat_path)
+    monkeypatch.setattr(retained, "_bounded_zstd", compress)
+    monkeypatch.setattr(retained, "_bounded_decode", decode)
+    run = public._FixedFixtureRun(runner=PublicDocker())
+    if failure:
+        with pytest.raises(retained.RestoreFailure):
+            ORIGINAL_PUBLIC_ROUNDTRIP(run, PAYLOAD)
+    else:
+        result = ORIGINAL_PUBLIC_ROUNDTRIP(run, PAYLOAD)
+        assert result["compressed_bytes"] == 8 and result["decoded_bytes"] == len(PAYLOAD)
+        assert observed == ["compress", "decode"]
+    assert run.cleanup()["complete"] and not list(public_simulation.iterdir())

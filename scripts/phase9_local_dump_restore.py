@@ -2338,6 +2338,14 @@ def _bounded_child_finished(process, observer, terminate_descendants):
 
 def _bounded_decode(source_fd, output_fd, *, binary_fd, maximum_bytes, timeout, check_capacity,
                     synthetic_observer=None, child_observer=None, terminate_descendants=False):
+    return _bounded_zstd(source_fd, output_fd, binary_fd=binary_fd, maximum_bytes=maximum_bytes,
+        timeout=timeout, check_capacity=check_capacity, synthetic_observer=synthetic_observer,
+        child_observer=child_observer, terminate_descendants=terminate_descendants, compress=False)
+
+
+def _bounded_zstd(source_fd, output_fd, *, binary_fd, maximum_bytes, timeout, check_capacity,
+                  synthetic_observer=None, child_observer=None, terminate_descendants=False,
+                  compress=False):
     """Stream one already bound source FD to a new private file with hard caps."""
     import resource
 
@@ -2350,8 +2358,9 @@ def _bounded_decode(source_fd, output_fd, *, binary_fd, maximum_bytes, timeout, 
 
     os.lseek(source_fd, 0, os.SEEK_SET)
     finish = time.monotonic() + timeout
-    process = subprocess.Popen([f"/proc/self/fd/{binary_fd}", "--decompress", "--stdout", "--quiet",
-                                "--memory=128MiB"], stdin=source_fd, stdout=output_fd,
+    mode = (["--compress", "-1", "--threads=1", "--stdout", "--quiet"] if compress else
+            ["--decompress", "--stdout", "--quiet", "--memory=128MiB"])
+    process = subprocess.Popen([f"/proc/self/fd/{binary_fd}", *mode], stdin=source_fd, stdout=output_fd,
                                stderr=subprocess.PIPE if synthetic_observer is not None else subprocess.DEVNULL,
                                pass_fds=(binary_fd,), preexec_fn=limits,
                                env={"LANG": "C", "LC_ALL": "C"}, start_new_session=True)
