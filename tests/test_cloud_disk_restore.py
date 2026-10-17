@@ -8,7 +8,7 @@ import sys
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 from io import StringIO
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
 
 import pytest
@@ -17,6 +17,7 @@ from scripts import cloud_backend_fixture as public
 from scripts import cloud_disk_restore as cloud
 from scripts import phase7s_pytest_lanes as lanes
 from scripts import phase9_local_dump_restore as retained
+from scripts.real_auth_rehearsal import RehearsalBlocked
 from scripts.real_auth_stack import LABEL, OwnedStack
 
 GIB = 1024**3
@@ -636,6 +637,25 @@ class PublicDocker(FakeDocker):
         return result
 
 
+class NonzeroPublicDocker(PublicDocker):
+    def __call__(self, argv, **kwargs):
+        args = argv[5:]
+        if args[:2] == ["volume", "inspect"] and self.failure == "inspect_nonzero":
+            self.calls.append(args)
+            return self.result(argv, code=1, stderr="UNIT-UNTRUSTED-DOCKER-DETAIL")
+        if args[:2] == ["volume", "create"]:
+            if self.failure == "volume_create_nonzero":
+                self.calls.append(args)
+                return self.result(argv, code=1, stderr="UNIT-UNTRUSTED-DOCKER-DETAIL")
+            result = super().__call__(argv, **kwargs)
+            if self.failure == "volume_create_nonzero_after_creation":
+                return self.result(argv, code=1, stderr="UNIT-UNTRUSTED-DOCKER-DETAIL")
+            if self.failure == "ownership_rejected":
+                self.volumes[args[-1]]["Labels"][LABEL] = "UNIT-UNTRUSTED-OWNER"
+            return result
+        return super().__call__(argv, **kwargs)
+
+
 @pytest.fixture
 def public_simulation(monkeypatch, tmp_path):
     runs = tmp_path / "runs"
@@ -667,6 +687,9 @@ def test_public_plan_has_no_execution_or_private_input_side_effect(monkeypatch):
     plan = json.loads(out.getvalue())
     assert plan["maximum_compressed_bytes"] == plan["maximum_decoded_bytes"] == 1024**2
     assert plan["source_scope"] == "compiled_public_fixture_only"
+    assert plan["backend_observation_scope"] == "one_new_cluster_two_fresh_databases_one_owned_volume"
+    assert not plan["cross_cluster_migration_qualified"] and not plan["pgdata_initialization_fit_qualified"]
+    assert plan["pgdata_soft_budget_bytes"] == 256 * MIB
     assert not any(plan[k] for k in ("ready", "execution_supported", "restore_admitted", "backend_qualified", "private_apply_qualified"))
     assert cloud.ACCEPTED_ADMISSION_SHA256 is None
 
@@ -693,6 +716,28 @@ def test_public_bootstrap_preserves_exact_public_defaults_and_new_identity():
     assert "--mount" not in bootstrap
 
 
+def test_public_bootstrap_path_resolves_the_pinned_image_entrypoint():
+    folder = retained.ROOT / "docs/rehearsal/same-host-recovery-ci-proposal-20261003"
+    config_raw = (folder / "linux-amd64.config.json").read_bytes()
+    manifest = json.loads((folder / "linux-amd64.manifest.json").read_bytes())
+    provenance = json.loads((folder / "public-image-defaults-provenance.json").read_bytes())
+    config = json.loads(config_raw)
+    assert "sha256:" + hashlib.sha256(config_raw).hexdigest() == public.PG_IMAGE_ID == manifest["config"]["digest"]
+    assert provenance["image_reference"] == retained.SUPABASE_DIAGNOSTIC_IMAGE
+    assert config["config"]["Entrypoint"] + config["config"]["Cmd"] == public.IMAGE_STARTUP
+    entrypoint = public.IMAGE_STARTUP[0]
+    record = next(item for item in provenance["files"] if item["filename"] == entrypoint)
+    assert record["layer_digest"] == manifest["layers"][record["layer_index"]]["digest"]
+    assert record["uncompressed_diff_id"] == config["rootfs"]["diff_ids"][record["layer_index"]]
+    script = retained.ROOT / "deployment/server-reference/vendor/supabase/pg15-image-defaults" / entrypoint
+    assert hashlib.sha256(script.read_bytes()).hexdigest() == record["sha256"]
+    assert record["mode"] == "0755"
+    path = next(line.removeprefix("export PATH=") for line in public._bootstrap().splitlines()
+                if line.startswith("export PATH="))
+    # Resolve against the image's bound file inventory, never this host's PATH.
+    assert PurePosixPath(record["image_path"]) in [PurePosixPath(directory) / entrypoint for directory in path.split(":")]
+
+
 def test_public_default_tampering_blocks_before_runtime(monkeypatch):
     monkeypatch.setattr(public.os, "read", lambda *a: b"unapproved-public-default")
     monkeypatch.setattr(cloud._CloudOwnedRun, "_init_owned", lambda *a, **k: pytest.fail("runtime before defaults validation"))
@@ -716,6 +761,50 @@ def test_fixed_public_cli_reuses_backend_without_private_admission(public_simula
     assert public._FixedFixtureRun.verify_container is cloud.CloudDockerRun.verify_container
     assert public._FixedFixtureRun.command is cloud.CloudDockerRun.command
     assert not hasattr(public._FixedFixtureRun, "decode")
+
+
+@pytest.mark.parametrize("failure", ["volume_create_nonzero", "volume_create_nonzero_after_creation", "inspect_nonzero", "ownership_rejected"])
+def test_public_nonzero_backend_errors_emit_sanitized_cleanup_json(public_simulation, failure):
+    docker, out = NonzeroPublicDocker(failure), StringIO()
+    assert public.entry(["--run-fixed-public-fixture"], stdout=out, runner=docker) == 2
+    payload = out.getvalue()
+    result = json.loads(payload)
+    assert result["status"] == "blocked" and not result["private_apply_qualified"]
+    assert "UNIT-UNTRUSTED" not in payload and "Traceback" not in payload
+    if failure == "ownership_rejected":
+        assert result["error_code"] == "cloud_owned_cleanup_unverified"
+        assert not result["cleanup"]["complete"] and docker.volumes
+        assert result["cleanup"]["resources"]["volumes"]
+        assert not any(args[:2] == ["volume", "rm"] for args in docker.calls)
+    else:
+        assert result["error_code"] == "fixture_backend_blocked"
+        assert result["cleanup"]["complete"]
+        assert not docker.containers and not docker.volumes and not list(public_simulation.iterdir())
+    print(payload, end="")
+
+
+def test_public_entry_catches_owned_stack_failure_without_claiming_cleanup(monkeypatch):
+    def blocked(**kwargs):
+        raise RehearsalBlocked("UNIT-UNTRUSTED-EXCEPTION-DETAIL")
+    monkeypatch.setattr(public, "run_fixed_fixture", blocked)
+    out = StringIO()
+    assert public.entry(["--run-fixed-public-fixture"], stdout=out) == 2
+    payload = out.getvalue()
+    result = json.loads(payload)
+    assert result["status"] == "blocked" and result["error_code"] == "fixture_backend_blocked"
+    assert not result["cleanup"]["complete"] and result["cleanup"]["errors"]
+    assert not result["execution_performed"] and not result["private_apply_qualified"]
+    assert "UNIT-UNTRUSTED" not in payload and "Traceback" not in payload
+    print(payload, end="")
+
+
+def test_public_fixture_preserves_owner_acl_semantics(public_simulation):
+    docker = PublicDocker()
+    result = public.run_fixed_fixture(runner=docker)
+    assert result["status"] == "public_fixture_observed_not_qualified"
+    assert "--no-owner" not in public.DUMP_COMMAND and "--no-acl" not in public.DUMP_COMMAND
+    restore = next(args for args in docker.calls if "pg_restore" in args)
+    assert "--no-owner" not in restore and "--no-acl" not in restore
 
 
 @pytest.mark.parametrize("failure", ["extra_row", "bool_count", "extra_extension", "defaults_changed", "default_mode", "bootstrap_changed", "tmpfs_changed", "restore_failed", "restore_timeout", "pg_create", "probe_create", "volume_create", "image_volume"])

@@ -18,6 +18,7 @@ from pathlib import Path
 
 from scripts import cloud_disk_restore as cloud
 from scripts import phase9_local_dump_restore as retained
+from scripts.real_auth_rehearsal import RehearsalBlocked
 
 MAX_BYTES = 1024**2
 PG_IMAGE_ID = "sha256:8613ba8eab946dff6674a2db6aab75b80aa101da39035fe20f62b0c7591ab35d"
@@ -66,13 +67,13 @@ EXPECTED = dict(schemas=["cf_backend_micro"], relations=[
     indexes=["CREATE INDEX sample_label_idx ON cf_backend_micro.sample USING btree (label)"],
     routines=0, triggers=0, extensions=["plpgsql"], external_objects=0, extra_features=0)
 DUMP_COMMAND = ("set -euo pipefail; pg_dump -U supabase_admin -d cf_micro_seed --format=custom "
-                "--compress=0 --no-owner --no-acl --schema=cf_backend_micro | base64 -w0")
+                "--compress=0 --schema=cf_backend_micro | base64 -w0")
 
 
 def _bootstrap():
     """Only fixed, hash-bound public repository bytes; no host bind or key."""
     folder = retained.ROOT / "deployment/server-reference/vendor/supabase/pg15-image-defaults"
-    lines = ["set -euo pipefail", "export PATH=/usr/bin:/bin", "umask 077",
+    lines = ["set -euo pipefail", "export PATH=/usr/local/bin:/usr/bin:/bin", "umask 077",
              'test "$(id -u):$(id -g)" = 105:106',
              'test -z "$(ls -A /etc/postgresql-custom)"']
     for relative, digest in retained.SUPABASE_IMAGE_DEFAULTS.items():
@@ -110,6 +111,9 @@ def preparation():
         candidate_startup_sha256=cloud.fingerprint(startup), public_defaults=dict(retained.SUPABASE_IMAGE_DEFAULTS),
         image=retained.SUPABASE_DIAGNOSTIC_IMAGE, image_id=PG_IMAGE_ID, probe_image=cloud.PROBE_IMAGE,
         maximum_compressed_bytes=MAX_BYTES, maximum_decoded_bytes=MAX_BYTES,
+        backend_observation_scope="one_new_cluster_two_fresh_databases_one_owned_volume",
+        cross_cluster_migration_qualified=False, pgdata_soft_budget_bytes=256 * cloud.MIB,
+        pgdata_initialization_fit_qualified=False,
         source_scope="compiled_public_fixture_only", ready=False, execution_supported=False,
         restore_admitted=False, backend_qualified=False, complete_recovery_qualified=False,
         application_restore_qualified=False, private_apply_qualified=False, storage_budget_qualified=False,
@@ -127,7 +131,7 @@ class _FixedFixtureRun(cloud._CloudOwnedRun):
                       "fixture_bootstrap_changed")
         request = {"image_id": PG_IMAGE_ID, "probe_image_id": None}
         limits = dict(request_sha256=cloud.fingerprint(plan), total_seconds=300, cleanup_seconds=90,
-            pg_memory_bytes=768 * cloud.MIB, pids=64, pgdata_bytes=256 * cloud.MIB,
+            pg_memory_bytes=768 * cloud.MIB, pids=64, pgdata_bytes=plan["pgdata_soft_budget_bytes"],
             disk_reserve_bytes=4 * 1024**3, inode_reserve=cloud.INODE_RESERVE)
         self._init_owned(request, limits, runner=runner)
 
@@ -244,7 +248,7 @@ def run_fixed_fixture(*, runner=None):
         with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW), "rb") as archive:
             cloud.require(_file_same(archive.fileno(), path, run), "fixture_owned_stream_changed")
             restored = retained._restore_dump(runner=lambda argv, **kw: run.command(argv, stdin_fd=archive.fileno(), **kw),
-                container_id=run.pg_id, database="cf_micro_restore", no_owner=True, no_acl=True, schemas=(),
+                container_id=run.pg_id, database="cf_micro_restore", no_owner=False, no_acl=False, schemas=(),
                 timeout=run.remaining(30), stdin_archive=True)
             cloud.require(restored.returncode == 0 and archive.tell() == len(raw), "fixture_restore_incomplete")
             cloud.require(_file_same(archive.fileno(), path, run), "fixture_owned_stream_changed")
@@ -253,8 +257,11 @@ def run_fixed_fixture(*, runner=None):
         cloud.require(cloud.canonical(readback) == cloud.canonical(EXPECTED), "fixture_readback_rejected")
         run._check_defaults()
         result["status"] = "public_fixture_observed_not_qualified"
-    except (retained.RestoreFailure, OSError, ValueError, TypeError, KeyError) as error:
-        result["error_code"] = error.error_code if isinstance(error, retained.RestoreFailure) else "fixture_operation_failed"
+    except (retained.RestoreFailure, RehearsalBlocked, OSError, ValueError, TypeError, KeyError) as error:
+        # The backend's RuntimeError subtype is explicit; never export its text
+        # or Docker stderr. finally still supplies the actual owned cleanup receipt.
+        result["error_code"] = (error.error_code if isinstance(error, retained.RestoreFailure) else
+            "fixture_backend_blocked" if isinstance(error, RehearsalBlocked) else "fixture_operation_failed")
     finally:
         if run is not None:
             try:
@@ -272,9 +279,12 @@ def entry(argv, *, stdout, runner=None):
     args = parser.parse_args(argv)
     try:
         result = run_fixed_fixture(runner=runner) if args.run_fixed_public_fixture else preparation()
-    except (retained.RestoreFailure, OSError, ValueError, TypeError):
-        result = {"status": "blocked", "error_code": "fixture_preparation_rejected", "ready": False,
-                  "restore_admitted": False, "execution_performed": False, "private_apply_qualified": False}
+    except (retained.RestoreFailure, RehearsalBlocked, OSError, ValueError, TypeError) as error:
+        result = {"status": "blocked", "error_code": "fixture_backend_blocked" if isinstance(error, RehearsalBlocked) else "fixture_preparation_rejected",
+                  "ready": False, "restore_admitted": False, "execution_performed": False,
+                  "private_apply_qualified": False, "backend_qualified": False,
+                  "cross_cluster_migration_qualified": False,
+                  "cleanup": {"complete": False, "errors": ["fixture_cleanup_not_reported"]}}
     stdout.write(json.dumps(result, sort_keys=True) + "\n")
     return 0 if result["status"] in ("prepared_not_executed", "public_fixture_observed_not_qualified") else 2
 
