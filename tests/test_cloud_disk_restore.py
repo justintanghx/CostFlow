@@ -2275,7 +2275,7 @@ def test_shared_private_flow_keeps_limits_serial_order_and_request_identity(simu
         return original_layout(run)
     def decode(run):
         events.append("decode")
-        assert docker.container(run.pg_id)["State"]["Running"] is False
+        assert run.pg_id is None
         assert run.limits["pg_memory_bytes"] == 2048 * MIB
         assert run.limits["pgdata_bytes"] == 12 * GIB and run.limits["decode_bytes"] == 5 * GIB
         assert run.limits["total_seconds"] == 1800 and run.limits["cleanup_seconds"] == 90
@@ -2295,7 +2295,7 @@ def test_shared_private_flow_keeps_limits_serial_order_and_request_identity(simu
     monkeypatch.setattr(cloud._FixedPGRun, "wait_ready", ready)
     result = cloud.execute(packet, proof, apply=True, runner=docker)
     assert result["status"] == "bounded_restore_readback_completed_not_qualified", result
-    assert events == ["layout", "decode", "attach", "ready", "restore"]
+    assert events == ["decode", "layout", "attach", "ready", "restore"]
     assert cloud.canonical(packet) == before
     assert result["runtime_identity"]["startup_sha256"] == packet["runtime_startup_sha256"]
     assert result["runtime_identity"]["requires_new_private_admission"]
@@ -2310,8 +2310,10 @@ def test_shared_private_flow_keeps_limits_serial_order_and_request_identity(simu
 
 
 @pytest.mark.parametrize("fault", ["owner", "existing_data"])
-def test_private_layout_failure_never_decodes_or_starts_pg(simulation, packet, monkeypatch, fault):
+def test_private_layout_failure_after_decode_never_starts_pg(simulation, packet, monkeypatch, fault):
     proof, _ = simulation
+    decoded = []
+    original_decode = cloud.CloudDockerRun.decode
     class Docker(FakeDocker):
         def __call__(self, argv, **kwargs):
             result = super().__call__(argv, **kwargs)
@@ -2321,14 +2323,19 @@ def test_private_layout_failure_never_decodes_or_starts_pg(simulation, packet, m
                 result.stdout = "0:0:755\ndirectory\nrejected\nabsent\n"
             return result
     def forbidden(*args, **kwargs):
-        pytest.fail("private layout rejection reached decode or startup")
-    monkeypatch.setattr(cloud.CloudDockerRun, "decode", forbidden)
+        pytest.fail("private layout rejection reached startup")
+    def decode(run):
+        assert run.pg_id is None
+        original_decode(run)
+        decoded.append(True)
+    monkeypatch.setattr(cloud.CloudDockerRun, "decode", decode)
     monkeypatch.setattr(cloud, "_StartupObserver", forbidden)
     docker = Docker()
     result = cloud.execute(packet, proof, apply=True, runner=docker)
     assert result["primary_error"]["stage"] == "pg_layout_preflight"
     assert result["primary_error"]["code"] == ("fixture_volume_parent_owner_mode_rejected" if fault == "owner" else "fixture_copy_up_target_not_empty")
     assert not result["execution_performed"] and not result["postgres_start_attempted"]
+    assert decoded == [True]
     assert result["cleanup"]["complete"] == (fault == "owner")
 
 
@@ -2374,3 +2381,101 @@ def test_private_store_specific_ids_are_bound_without_mutating_request(simulatio
         assert not any(args[:2] == ["volume", "create"] for args in docker.calls)
     else:
         assert result["status"] == "bounded_restore_readback_completed_not_qualified", result
+
+
+@pytest.fixture
+def private_workflow_clock(monkeypatch):
+    """Isolate ordering/timer tests from the separately migrated worksheet packet."""
+    now = [100.25]
+    monkeypatch.setattr(cloud.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(retained, "single_db_resource_plan", lambda *a, **k: {
+        "resource_plan_status": "arithmetic_complete_not_admitted",
+        "postgres_cgroup_cap_bytes": 2048 * MIB, "pgdata_budget_bytes": 12 * GIB})
+    return now
+
+
+@pytest.mark.parametrize("hash_decode_seconds", [(0.125, 0.75, 0.25, 0.5),
+                                                  (11.3, 2.4, 180.0, 17.9),
+                                                  (60.125, 7.25, 180.0, 100.5)])
+def test_private_pg_expiry_is_sampled_after_decode_and_all_hashes(
+        simulation, packet, monkeypatch, private_workflow_clock, hash_decode_seconds):
+    import math
+    now = private_workflow_clock
+    proof, runs = simulation
+    events, created_at, cutoffs, starts = [], [], [], []
+    observer = cloud._StartupObserver
+    original_layout = cloud._FixedPGRun._check_public_layout
+    class Docker(FakeDocker):
+        def __call__(self, argv, **kwargs):
+            args = argv[5:]
+            if args[0] == "create" and self.flags(args, "--name")[0].endswith("-pg"):
+                events.append("create")
+                created_at.append(now[0])
+            return super().__call__(argv, **kwargs)
+    docker = Docker()
+    def decode(run):
+        cutoffs.append(run.deadline - run.limits["cleanup_seconds"])
+        for phase, elapsed in zip(("source_hash", "decoder_hash", "decode", "result_hash"), hash_decode_seconds, strict=True):
+            assert run.pg_id is None and not any(c["Name"].endswith("-pg") for c in docker.containers.values())
+            events.append(phase)
+            now[0] += elapsed
+            run.check_work()  # Owned probe/volume resource checks remain available.
+        run.write_file(run.directory / "decoded.dump", PAYLOAD)
+    def layout(run):
+        events.append("layout")
+        assert docker.container(run.pg_id)["State"]["Running"] is False
+        now[0] += 2.125  # This residual scheduling/layout interval is not a hard realtime guarantee.
+        return original_layout(run)
+    def attach(run, password):
+        events.append("attach")
+        starts.append(now[0])
+        return observer(run, password)
+    monkeypatch.setattr(cloud.CloudDockerRun, "decode", decode)
+    monkeypatch.setattr(cloud._FixedPGRun, "_check_public_layout", layout)
+    monkeypatch.setattr(cloud, "_StartupObserver", attach)
+    result = cloud.execute(packet, proof, apply=True, runner=docker)
+    assert result["status"] == "bounded_restore_readback_completed_not_qualified", result
+    assert events == ["source_hash", "decoder_hash", "decode", "result_hash", "create", "layout", "attach"]
+    pg = next(a for a in docker.calls if a[0] == "create" and docker.flags(a, "--name")[0].endswith("-pg"))
+    seconds = int(pg[pg.index("--kill-after=5s") + 1].removesuffix("s"))
+    assert created_at == [pytest.approx(100.25 + sum(hash_decode_seconds))]
+    assert seconds == math.floor(cutoffs[0] - created_at[0]) - 5
+    assert created_at[0] + seconds + 5 <= cutoffs[0]
+    assert 0 <= cutoffs[0] - (created_at[0] + seconds + 5) < 1
+    assert starts[0] > created_at[0]  # No assertion equates create-time sampling with actual daemon start.
+    assert result["policy"]["total_seconds"] == 1800 and result["policy"]["cleanup_seconds"] == 90
+    assert result["primary_error"] is result["cleanup_error"] is None and result["cleanup"]["complete"]
+    assert not docker.containers and not docker.volumes and not list(runs.iterdir())
+
+
+@pytest.mark.parametrize("failure_at", ["source_hash", "decode", "result_hash", "layout", "kill_grace"])
+def test_private_decode_or_layout_deadline_never_dispatches_pg_start(
+        simulation, packet, monkeypatch, private_workflow_clock, failure_at):
+    now = private_workflow_clock
+    proof, runs = simulation
+    original_layout = cloud._FixedPGRun._check_public_layout
+    def decode(run):
+        assert run.pg_id is None
+        for phase in ("source_hash", "decode", "result_hash"):
+            if phase == failure_at:
+                now[0] = run.deadline - run.limits["cleanup_seconds"] + 0.125
+            run.check_work()
+        if failure_at == "kill_grace":
+            now[0] = run.deadline - run.limits["cleanup_seconds"] - 5.875
+        run.write_file(run.directory / "decoded.dump", PAYLOAD)
+    def layout(run):
+        now[0] = run.deadline - run.limits["cleanup_seconds"] + 0.125
+        return original_layout(run)
+    monkeypatch.setattr(cloud.CloudDockerRun, "decode", decode)
+    if failure_at == "layout":
+        monkeypatch.setattr(cloud._FixedPGRun, "_check_public_layout", layout)
+    monkeypatch.setattr(cloud, "_StartupObserver", lambda *a, **k: pytest.fail("expired workflow reached PG attach"))
+    docker = FakeDocker()
+    result = cloud.execute(packet, proof, apply=True, runner=docker)
+    assert result["status"] == "blocked" and not result["execution_performed"]
+    assert result["primary_error"]["code"] == ("cloud_intrinsic_expiry_budget_exhausted" if failure_at == "kill_grace" else "cloud_deadline_exhausted")
+    assert result["primary_error"]["stage"] == ("pg_layout_preflight" if failure_at == "layout" else
+                                                 "create_postgres" if failure_at == "kill_grace" else "decode")
+    assert not result["postgres_start_attempted"] and not result["postgres_start_dispatched"]
+    assert result["cleanup"]["complete"] and result["cleanup_error"] is None
+    assert not docker.containers and not docker.volumes and not list(runs.iterdir())

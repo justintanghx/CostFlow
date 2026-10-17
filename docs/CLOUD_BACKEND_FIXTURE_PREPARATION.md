@@ -168,10 +168,20 @@ the literal created argv hash, including its intrinsic expiry arguments; the
 new backend/source/runtime must be independently rebound before any pin opens.
 Private limits come only from its existing policy (including1800-second total,
 90-second cleanup,180-second decode and the selected memory/PGDATA budgets),
-never from the public micro profile. The sequence is unstarted PG creation and
-layout verification, bounded decode, owned attach/readiness, then stdin restore;
-decode and PG startup do not run concurrently. The existing capacity planner
-is unchanged and its storage-domain admission gap remains unresolved.
+never from the public micro profile. The private sequence is source/decoder
+hashes, bounded decode and result hash, then PG creation, layout verification,
+owned attach/readiness and stdin restore. Volume/probe checks remain active
+during decode; no PG container exists then. A layout failure is consequently
+discovered after decode and still blocks PG startup. Relative expiry is sampled
+after all decode/hash work, rounded down, with the existing5-second kill grace
+inside the sampled work budget and the90-second cleanup window retained.
+Create/layout/attach scheduling delays, late daemon requests and controller
+loss still do not provide a hard realtime expiry or guaranteed cleanup. No
+Docker clock binding, replacement PG container or new startup parameter is
+introduced. The existing offline capacity planner now requires separate
+filesystem/Windows backing observations and budget bases; legacy single-volume
+inputs block. Shared packet migration belongs in its own test-only commit. Arithmetic never admits
+private execution or proves actual capacity.
 
 The independently reviewed5ab1f9f8 public pass covered one new cluster, two
 fresh databases and three fixed rows, with automatic zero-resource cleanup.

@@ -726,10 +726,14 @@ class _CloudOwnedRun:
                 "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true", "--user", "105:106",
                 "--memory", str(memory), "--memory-swap", str(memory), "--pids-limit", str(pids),
                 "--cpus", "0.25" if kind == "probe" else "1", "--log-driver", "none"]
+        # Preserve the cleanup window and fit the existing kill grace inside
+        # the sampled work budget. Daemon/start scheduling is not hard realtime.
+        expiry_seconds = math.floor(self.remaining(TOTAL_SECONDS)) - 5
+        require(expiry_seconds > 0, "cloud_intrinsic_expiry_budget_exhausted")
         if kind == "probe":
             args += ["--mount", "type=volume,source=" + self.volume + ",target=/work,volume-nocopy",
                      "--entrypoint", "/bin/busybox", image, "timeout", "-s", "TERM", "-k", "5",
-                     str(math.ceil(self.remaining(TOTAL_SECONDS))), "/bin/busybox", "sleep", str(TOTAL_SECONDS)]
+                     str(expiry_seconds), "/bin/busybox", "sleep", str(TOTAL_SECONDS)]
         else:
             startup, extra_tmpfs = self._pg_runtime(startup)
             # The private default is unchanged; public layout overrides only this fixed destination.
@@ -739,7 +743,7 @@ class _CloudOwnedRun:
                      "--tmpfs", "/run:rw,nosuid,nodev,size=16m,uid=105,gid=106,mode=0700",
                      *[item for target, options in extra_tmpfs.items() for item in ("--tmpfs", target + ":" + options)],
                      "--entrypoint", "/usr/bin/timeout", image, "--signal=TERM", "--kill-after=5s",
-                     str(math.ceil(self.remaining(TOTAL_SECONDS))) + "s", *startup]
+                     str(expiry_seconds) + "s", *startup]
         self.expected_config[kind] = {
             "entrypoint": [args[args.index("--entrypoint") + 1]],
             "cmd": args[args.index(image) + 1:],
@@ -1089,6 +1093,9 @@ def execute(request, admission=None, *, apply=False, runner=None):
             run.probe_id = run.create_container("probe", PROBE_IMAGE, request["probe_image_id"])
             run.docker("start", run.probe_id, monitor=False)
             run.observe_volume(require_empty=True)
+            stage = "decode"
+            run.decode()  # Includes source/decoder/result hashes; no PG exists yet.
+            stage = "create_postgres"
             password = retained._default_secret()  # New target only, after admission.
             run.write_file(run.directory / "postgres.env", (
                 "POSTGRES_USER=supabase_admin\nPOSTGRES_DB=postgres\nPGDATA=/var/lib/postgresql/data\n"
@@ -1099,8 +1106,6 @@ def execute(request, admission=None, *, apply=False, runner=None):
             run.runtime_identity["actual_argv_sha256"] = fingerprint(config["entrypoint"] + config["cmd"])
             stage = "pg_layout_preflight"
             result["layout_preflight"] = run._check_public_layout()
-            stage = "decode"
-            run.decode()  # PG is still unstarted: preserve the original memory phase model.
             stage = "postgres_startup"
             run.startup_observer = _StartupObserver(run, password)
             stage = "postgres_readiness"
