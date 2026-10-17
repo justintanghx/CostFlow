@@ -22,7 +22,7 @@ from scripts import phase9_local_dump_restore as retained
 from scripts.real_auth_rehearsal import RehearsalBlocked
 
 MAX_BYTES = 1024**2
-PUBLIC_RUN_PARENT = Path("/tmp")
+PUBLIC_RUN_PARENT = Path("/var/tmp")
 PG_CONFIG_DIGEST = "sha256:8613ba8eab946dff6674a2db6aab75b80aa101da39035fe20f62b0c7591ab35d"
 IMAGE_STARTUP = ["docker-entrypoint.sh", "postgres", "-D", "/etc/postgresql"]
 CUSTOM_TMPFS = "rw,nosuid,nodev,noexec,size=16m,uid=105,gid=106,mode=0700"

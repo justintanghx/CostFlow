@@ -26,12 +26,18 @@ private path's owner/ACL-preserving dump and restore flags, without adding roles
 It also shares the private adapter's container isolation, OwnedStack volume ownership, reserve
 watching, deadlines, child cleanup and identity-checked file cleanup.
 Public output uses a new, exclusively created0700
-`/tmp/costflow-public-fixture-<run-id>` task directory, independent of
+`/var/tmp/costflow-public-fixture-<run-id>` task directory, independent of
 `/workspace` and environment temp-directory overrides. Existing directories or
 symlinks are never adopted. Root/file identities remain checked throughout;
 successful cleanup removes only the exact owned files and empty directories.
 Uncertain identities or unknown files retain the task directory with an
 incomplete cleanup receipt. The private caller keeps its original root.
+Controller `statvfs` watches the scratch filesystem; Docker probe `df`/`du`
+separately watches the owned PGDATA filesystem. Both retain their fixed4GiB
+space and10000-inode reserve checks. Neither observes Windows backing-volume
+free space. Logical filesystem headroom does not establish host capacity;
+moving scratch does not admit execution, and the Ubuntu VHDX host location
+remains unknown.
 
 The new startup identity includes a fixed bootstrap and the original image
 argv. A16MiB private `/etc/postgresql-custom` tmpfs receives only the14 retained

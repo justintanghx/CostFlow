@@ -827,7 +827,7 @@ def test_fixed_public_cli_reuses_backend_without_private_admission(public_simula
 
 
 def test_public_output_has_fixed_tmp_parent_without_changing_private_default():
-    assert public.PUBLIC_RUN_PARENT == Path("/tmp")
+    assert public.PUBLIC_RUN_PARENT == Path("/var/tmp")
     assert cloud.RUN_ROOT == Path("/workspace/CostFlow-Recovery-cloud-runs")
 
 
