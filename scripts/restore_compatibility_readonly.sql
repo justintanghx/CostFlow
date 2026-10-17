@@ -91,7 +91,7 @@ bounded AS (
     AND NOT EXISTS (SELECT 1 FROM extensions WHERE name !~ '^[a-z_][a-z0-9_-]{0,62}$'
       OR version !~ '^[0-9][A-Za-z0-9_.+-]{0,63}$')
     AND NOT EXISTS (SELECT 1 FROM databases WHERE encoding !~ '^[A-Z0-9_]{1,32}$'
-      OR collate !~ '^[A-Za-z0-9_.@-]{1,128}$' OR ctype !~ '^[A-Za-z0-9_.@-]{1,128}$'
+      OR "collate" !~ '^[A-Za-z0-9_.@-]{1,128}$' OR ctype !~ '^[A-Za-z0-9_.@-]{1,128}$'
       OR provider NOT IN ('c', 'i') OR (icu_locale IS NOT NULL AND icu_locale !~ '^[A-Za-z0-9_.@-]{1,128}$'))
     AND NOT EXISTS (SELECT 1 FROM db_settings WHERE has_equals IS NOT TRUE OR name IS NULL
       OR name !~ '^[A-Za-z_][A-Za-z0-9_.]{0,127}$') AS valid
