@@ -84,7 +84,7 @@ IMAGE_RECORDS = {
 IMAGE_FORMAT = ('{"Id":{{json .Id}},"RepoDigests":{{json .RepoDigests}},'
     '"Os":{{json .Os}},"Architecture":{{json .Architecture}},"RootFS":{{json .RootFS}},'
     '"Config":{"Entrypoint":{{json .Config.Entrypoint}},"Cmd":{{json .Config.Cmd}},'
-    '"Volumes":{{json .Config.Volumes}}}')
+    '"Volumes":{{json .Config.Volumes}}}}')
 STORE_FORMAT = ('{"Driver":{{json .Driver}},"DriverStatus":{{json .DriverStatus}},'
                 '"OSType":{{json .OSType}},"Architecture":{{json .Architecture}}}')
 API_FORMAT = '{"Client":{{json .Client.APIVersion}},"Server":{{json .Server.APIVersion}}}'
@@ -246,8 +246,8 @@ class _FixedFixtureRun(cloud._CloudOwnedRun):
 
     def verify_container(self, info, kind, image_id, memory, pids):
         from scripts.real_auth_stack import require_cloud_image_binding
-        super().verify_container(info, kind, image_id, memory, pids)
         require_cloud_image_binding(info, self.image_bindings[kind])
+        super().verify_container(info, kind, image_id, memory, pids)
 
     def _bind_images(self):
         store = _image_store(json.loads(self.docker("info", "--format", STORE_FORMAT)),

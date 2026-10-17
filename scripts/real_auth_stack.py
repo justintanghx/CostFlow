@@ -359,7 +359,13 @@ def bounded_signals():
 
 def require_descriptor(actual, expected):
     """Bind OCI identity fields; optional descriptor platform must agree too."""
-    require(type(actual) is dict and all(actual.get(k) == expected[k] for k in ("digest", "size", "mediaType")),
+    fields = {"digest", "size", "mediaType"}
+    require(type(expected) is dict and set(expected) == fields
+            and type(expected["digest"]) is str and re.fullmatch(r"sha256:[0-9a-f]{64}", expected["digest"])
+            and type(expected["size"]) is int and expected["size"] > 0
+            and type(expected["mediaType"]) is str and bool(expected["mediaType"])
+            and type(actual) is dict and all(type(actual.get(k)) is type(expected[k])
+                and actual.get(k) == expected[k] for k in fields),
             "image:manifest_descriptor_rejected")
     if "platform" in actual:
         platform = actual["platform"]
@@ -372,10 +378,34 @@ def require_cloud_image_binding(info, binding):
     """Same typed image contract for public create readback and owned cleanup."""
     require(type(binding) is dict and set(binding) == {"store", "reference", "target", "manifest", "config_digest", "platform"}
             and binding["store"] in ("classic", "containerd") and binding["platform"] == "linux/amd64"
-            and binding["reference"].split("@", 1)[-1] == binding["target"]["digest"], "image:typed_binding_rejected")
+            and type(binding["reference"]) is str and binding["reference"].count("@") == 1
+            and bool(binding["reference"].split("@", 1)[0])
+            and type(binding["config_digest"]) is str
+            and re.fullmatch(r"sha256:[0-9a-f]{64}", binding["config_digest"]), "image:typed_binding_rejected")
+    for key in ("target", "manifest"):
+        require_descriptor(binding[key], binding[key])
+    require(binding["reference"].split("@", 1)[1] == binding["target"]["digest"], "image:typed_binding_rejected")
+    # Validate every nested object consumed by the public isolation verifier or
+    # owned cleanup before either path dereferences untrusted Docker readback.
+    require(type(info) is dict and all(type(info.get(k)) is dict
+            for k in ("Config", "HostConfig", "NetworkSettings", "State"))
+            and type(info.get("Id")) is str and re.fullmatch(r"[0-9a-f]{64}", info["Id"])
+            and type(info.get("Mounts")) is list and all(type(m) is dict for m in info["Mounts"]),
+            "image:container_shape_rejected")
+    config, host = info["Config"], info["HostConfig"]
+    ports = info["NetworkSettings"].get("Ports")
+    require(type(config.get("Labels")) is dict
+            and all(type(k) is str and type(v) is str for k, v in config["Labels"].items())
+            and type(config.get("Env")) is list and all(type(v) is str for v in config["Env"])
+            and all(type(host.get(k)) is dict for k in ("RestartPolicy", "LogConfig"))
+            and type(host.get("SecurityOpt")) is list and all(type(v) is str for v in host["SecurityOpt"])
+            and (host.get("Tmpfs") is None or type(host["Tmpfs"]) is dict)
+            and (ports is None or type(ports) is dict and all(type(k) is str
+                and (rows is None or type(rows) is list and all(type(row) is dict for row in rows))
+                for k, rows in ports.items())), "image:container_shape_rejected")
     expected = binding["config_digest"] if binding["store"] == "classic" else binding["target"]["digest"]
     require(info.get("Image") == expected and info.get("Platform") == "linux"
-            and info.get("Config", {}).get("Image") == binding["reference"], "image:container_binding_rejected")
+            and config.get("Image") == binding["reference"], "image:container_binding_rejected")
     descriptor = info.get("ImageManifestDescriptor")
     if binding["store"] == "containerd" or descriptor is not None:
         require_descriptor(descriptor, binding["manifest"])
@@ -875,6 +905,10 @@ class OwnedStack:
                     info = self.inspect("container", name, absent_ok=True)
                     if info is not None:
                         record["id"] = info.get("Id")
+                        if self.named_volume_request_sha256 is not None and self.cloud_image_expectations_required:
+                            require(type(self.cloud_image_expectations) is dict and name in self.cloud_image_expectations,
+                                    "cleanup:typed_image_binding_missing")
+                            require_cloud_image_binding(info, self.cloud_image_expectations[name])
                         for rows in (info.get("NetworkSettings", {}).get("Ports") or {}).values():
                             for row in rows or []:
                                 if row.get("HostIp") == "127.0.0.1" and str(row.get("HostPort", "")).isdigit():
@@ -888,10 +922,6 @@ class OwnedStack:
                                     and info.get("Name") == "/" + name
                                     and self.cloud_container_ids.get(name, info.get("Id")) == info.get("Id"),
                                     "cleanup:cloud_container_binding")
-                            if self.cloud_image_expectations_required:
-                                require(type(self.cloud_image_expectations) is dict and name in self.cloud_image_expectations,
-                                        "cleanup:typed_image_binding_missing")
-                                require_cloud_image_binding(info, self.cloud_image_expectations[name])
                         require(re.fullmatch(r"[0-9a-f]{64}", info.get("Id", "")) is not None,
                                 "cleanup:container_id")
                         self.docker("rm", "--force", "--volumes", info["Id"])

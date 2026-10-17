@@ -3,6 +3,7 @@ import base64
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 from copy import deepcopy
@@ -17,6 +18,7 @@ from scripts import cloud_backend_fixture as public
 from scripts import cloud_disk_restore as cloud
 from scripts import phase7s_pytest_lanes as lanes
 from scripts import phase9_local_dump_restore as retained
+from scripts import real_auth_stack as stack
 from scripts.real_auth_rehearsal import RehearsalBlocked
 from scripts.real_auth_stack import LABEL, OwnedStack
 
@@ -582,6 +584,20 @@ print(json.dumps({'parent_hard':before,'child':facts,'old_hard_lowering_fails':b
     assert facts["child"]["cpu"] == [5, 5] and facts["old_hard_lowering_fails"] is True
 
 
+def render_json_projection(template, info):
+    """Replace the actual json field actions, retaining all literal JSON bytes."""
+
+    def field(match):
+        value = info
+        for key in match[1].split("."):
+            value = value[key]
+        return json.dumps(value)
+
+    rendered = re.sub(r"\{\{json \.([A-Za-z][A-Za-z0-9_.]*)\}\}", field, template)
+    assert "{{" not in rendered
+    return rendered
+
+
 class PublicDocker(FakeDocker):
     """Fixed fixture simulation only; never a child process or a valid dump."""
 
@@ -621,7 +637,8 @@ class PublicDocker(FakeDocker):
         if args[:2] == ["image", "inspect"]:
             self.calls.append(args)
             kind = "pg" if args[-1] == retained.SUPABASE_DIAGNOSTIC_IMAGE else "probe"
-            return self.result(argv, json.dumps(self.image_info(kind, selected="--platform" in args)))
+            info = self.image_info(kind, selected="--platform" in args)
+            return self.result(argv, render_json_projection(args[args.index("--format") + 1], info))
         if args[0] == "exec":
             if "sha256sum" in args:
                 assert args[3:] == ["/etc/postgresql-custom/" + n for n in retained.SUPABASE_IMAGE_DEFAULTS]
@@ -931,6 +948,50 @@ def test_public_roundtrip_owns_files_checks_identity_and_never_launches_codec(pu
 
 
 @pytest.mark.parametrize("store", ["classic", "containerd"])
+def test_image_inspect_actual_format_renders_complete_json_with_top_level_descriptor(store):
+    observed = []
+    images = PublicDocker(store=store)
+
+    def docker(*args):
+        if args[0] == "info":
+            return json.dumps(
+                dict(
+                    Driver="overlayfs" if store == "containerd" else "overlay2",
+                    DriverStatus=[["driver-type", "io.containerd.snapshotter.v1"]]
+                    if store == "containerd"
+                    else [],
+                    OSType="linux",
+                    Architecture="amd64",
+                )
+            )
+        if args[0] == "version":
+            return json.dumps(dict(Client="1.49", Server="1.49"))
+        assert args[:2] == ("image", "inspect")
+        kind = "pg" if args[-1] == retained.SUPABASE_DIAGNOSTIC_IMAGE else "probe"
+        info = images.image_info(kind, selected="--platform" in args)
+        template = args[args.index("--format") + 1]
+        rendered = render_json_projection(template, info)
+        parsed = json.loads(rendered)
+        assert parsed == info
+        assert set(parsed["Config"]) == {"Entrypoint", "Cmd", "Volumes"}
+        assert "Descriptor" not in parsed["Config"]
+        if store == "containerd":
+            assert parsed["Descriptor"] == info["Descriptor"]
+        else:
+            assert "Descriptor" not in parsed
+        observed.append((kind, "--platform" in args))
+        return rendered
+
+    run = SimpleNamespace(docker=docker, request={}, image_bindings={})
+    assert public._FixedFixtureRun._bind_images(run) == store
+    assert observed == (
+        [("pg", False), ("probe", False)]
+        if store == "classic"
+        else [("pg", False), ("pg", True), ("probe", False), ("probe", True)]
+    )
+
+
+@pytest.mark.parametrize("store", ["classic", "containerd"])
 def test_image_store_uses_capabilities_not_docker_release(store):
     info = dict(
         Driver="overlayfs" if store == "containerd" else "overlay2",
@@ -1129,6 +1190,108 @@ def test_bad_created_image_identity_is_retained_by_typed_cleanup(public_simulati
     assert result["error_code"] == "cloud_owned_cleanup_unverified"
     assert docker.container(docker.bad_id) is not None
     assert not any(args[0] == "rm" and args[-1] == docker.bad_id for args in docker.calls)
+
+
+@pytest.mark.parametrize("store", ["classic", "containerd"])
+@pytest.mark.parametrize(
+    "scope,path,value",
+    [
+        ("readback", ("Config",), None),
+        ("readback", ("Config",), []),
+        ("readback", ("HostConfig",), None),
+        ("readback", ("HostConfig",), []),
+        ("readback", ("Config", "Labels"), None),
+        ("readback", ("HostConfig", "RestartPolicy"), []),
+        ("readback", ("NetworkSettings", "Ports"), {"5432/tcp": [None]}),
+        ("readback", ("Mounts",), [None]),
+        ("readback", ("ImageManifestDescriptor",), []),
+        ("readback", ("ImageManifestDescriptor", "platform"), None),
+        ("binding", (), None),
+        ("binding", (), []),
+        ("binding", ("target",), None),
+        ("binding", ("manifest",), []),
+        ("binding", ("reference",), None),
+        ("binding", ("config_digest",), []),
+    ],
+)
+def test_malformed_public_readback_or_binding_emits_blocked_receipt_and_retains_target(
+    public_simulation, monkeypatch, store, scope, path, value
+):
+    def corrupt(record):
+        if not path:
+            return deepcopy(value)
+        parent = record
+        for key in path[:-1]:
+            parent = parent[key]
+        parent[path[-1]] = deepcopy(value)
+        return record
+
+    class MalformedDocker(PublicDocker):
+        def annotate_container(self, info):
+            super().annotate_container(info)
+            if info["Name"].endswith("-pg"):
+                self.bad_id = info["Id"]
+
+        def __call__(self, argv, **kwargs):
+            result = super().__call__(argv, **kwargs)
+            if (
+                scope == "readback"
+                and argv[5:7] == ["container", "inspect"]
+                and result.returncode == 0
+            ):
+                rows = json.loads(result.stdout)
+                info = rows[0]
+                if not info["Name"].endswith("-pg"):
+                    return result
+                if path[0] == "ImageManifestDescriptor":
+                    info["ImageManifestDescriptor"] = deepcopy(
+                        public._image_definitions()["pg"]["manifest"]
+                    )
+                corrupt(info)
+                return self.result(argv, json.dumps(rows))
+            return result
+
+    original_register = public._FixedFixtureRun._register_image_expectation
+    original_binding = stack.require_cloud_image_binding
+    rejected = []
+
+    def register(run, kind, name, image_id):
+        original_register(run, kind, name, image_id)
+        if scope == "binding" and kind == "pg":
+            run.image_bindings[kind] = corrupt(run.image_bindings[kind])
+            run.owner.cloud_image_expectations[name] = corrupt(
+                run.owner.cloud_image_expectations[name]
+            )
+
+    def binding(info, expected):
+        try:
+            return original_binding(info, expected)
+        except RehearsalBlocked:
+            rejected.append(info["Id"])
+            raise
+
+    monkeypatch.setattr(public._FixedFixtureRun, "_register_image_expectation", register)
+    monkeypatch.setattr(stack, "require_cloud_image_binding", binding)
+    docker, out = MalformedDocker(store=store), StringIO()
+    assert public.entry(["--run-fixed-public-fixture"], stdout=out, runner=docker) == 2
+    payload = out.getvalue()
+    result = json.loads(payload)
+    assert result["status"] == "blocked" and not result["execution_performed"]
+    assert result["error_code"] == "cloud_owned_cleanup_unverified"
+    assert not result["backend_qualified"] and not result["private_apply_qualified"]
+    assert "Traceback" not in payload and "AttributeError" not in payload
+    assert rejected == [docker.bad_id, docker.bad_id]  # Explicit rejection at create and cleanup.
+    cleanup = result["cleanup"]
+    assert not cleanup["complete"]
+    assert {"container_cleanup_failed", "owned_volume_cleanup_failed"} <= set(cleanup["errors"])
+    records = cleanup["resources"]["containers"]
+    assert any(row["id"] == docker.bad_id and row["absent"] is False for row in records)
+    assert cleanup["resources"]["volumes"] and all(
+        row["absent"] is False for row in cleanup["resources"]["volumes"]
+    )
+    assert docker.container(docker.bad_id) is not None and docker.volumes
+    assert not any(args[0] == "rm" and args[-1] == docker.bad_id for args in docker.calls)
+    assert not list(public_simulation.glob("run-*/decoded.dump"))
 
 
 @pytest.mark.parametrize("loss", ["empty", "none"])
