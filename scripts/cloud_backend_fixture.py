@@ -272,10 +272,16 @@ def run_cluster_fixture(*, runner=None):
         return _run_cluster_fixture(runner=runner)
 
 
-def _public_oracle_diff(expected, observed):
+def _public_oracle_diff(expected, observed, *, stage=None):
     """Fixed public fixture paths/types only; no values or arbitrary key text."""
     report = dict(schema="costflow.public_oracle_diff.v1", status="unavailable", differences=[], truncated=False)
-    if any(type(v) is not dict or v.get("schema") != cluster.ORACLE_SCHEMA or v.get("unavailable")
+    if stage is not None and stage not in {
+            "source_initdb_baseline", "source_baseline_recheck", "target_initdb_baseline"}:
+        return report
+    if stage is not None:
+        report["stage"] = stage
+    schema = cluster.BASELINE_SCHEMA if stage is not None else cluster.ORACLE_SCHEMA
+    if any(type(v) is not dict or v.get("schema") != schema or v.get("unavailable")
            for v in (expected, observed)):
         return report
     report["status"] = "different"
@@ -283,6 +289,8 @@ def _public_oracle_diff(expected, observed):
         "schema", "roles", "globals", "databases", "postgres", "template1", "metadata", "data", "catalog",
         "memberships", "role", "member", "grantor", "admin_option", "schemas", "extensions", "default_acls",
         "parameter_acl_count", "role_security_label_count", "external_tablespace_count", "verified_initdb_bootstrap_oid"}
+    if stage is not None:
+        allowed = {"schema", "initdb", "bootstrap", "memberships"}
     missing, visits = object(), 0
 
     def typename(value):
@@ -342,6 +350,12 @@ def _run_cluster_fixture(*, runner=None):
         result["oracle_diff"] = dict(schema="costflow.public_oracle_diff.v1", status="unavailable")
         result["oracle_diff"] = _public_oracle_diff(source_details, observed)
 
+    def diagnose_initdb(expected, observed):
+        result["oracle_diff"] = dict(schema="costflow.public_oracle_diff.v1", status="unavailable", stage=stage)
+        result["oracle_diff"] = _public_oracle_diff(
+            dict(schema=cluster.BASELINE_SCHEMA, initdb=expected),
+            dict(schema=cluster.BASELINE_SCHEMA, initdb=observed), stage=stage)
+
     try:
         cloud.require(runner is not cloud.subprocess.run, "fixture_unbounded_runner_rejected")
         finish = cloud.time.monotonic() + CLUSTER_TOTAL_SECONDS
@@ -369,8 +383,9 @@ def _run_cluster_fixture(*, runner=None):
                          runtime_identity=current.runtime_identity)
             result["execution_performed"] = True
             if index == 0:
+                stage = "source_initdb_baseline"
+                source_baseline = cluster.baseline(current, current.pg_id, initdb_diagnostics=diagnose_initdb)
                 stage = "source_seed"
-                source_baseline = cluster.baseline(current, current.pg_id)
                 _public_cluster_seed(current, "postgres", CLUSTER_GLOBAL_SEED, 0)
                 for ordinal, db in enumerate(CLUSTER_DATABASES, 1):
                     _public_cluster_seed(current, db, CLUSTER_SEED_SQL, ordinal)
@@ -378,8 +393,10 @@ def _run_cluster_fixture(*, runner=None):
                                   "cluster_fixture_source_oracle_failed")
                 stage = "source_capture"
                 expected = cluster.capture(current, current.pg_id, CLUSTER_TARGET_BOOTSTRAP, details=source_details)
-                cloud.require(cluster.baseline(current, current.pg_id) == source_baseline,
+                stage = "source_baseline_recheck"
+                cloud.require(cluster.baseline(current, current.pg_id, initdb_diagnostics=diagnose_initdb) == source_baseline,
                               "cluster_fixture_source_baseline_changed")
+                stage = "source_dump"
                 encoded = current.docker("exec", current.pg_id, "/bin/bash", "-c", CLUSTER_DUMP_COMMAND,
                                          "costflow-public-pg-dumpall", role, seconds=120)
                 raw = base64.b64decode(encoded, validate=True)
@@ -395,7 +412,9 @@ def _run_cluster_fixture(*, runner=None):
                 stage = "target_restore"
                 path = current.directory / "public-cluster.sql"
                 current.write_file(path, raw)
-                before = cluster.baseline(current, current.pg_id)
+                stage = "target_initdb_baseline"
+                before = cluster.baseline(current, current.pg_id, initdb_diagnostics=diagnose_initdb)
+                stage = "target_restore"
                 with path.open("rb") as source:
                     phase["readback"] = cluster.restore(current, current.pg_id, source.fileno(), expected, before,
                                                         oracle_diagnostics=diagnose)

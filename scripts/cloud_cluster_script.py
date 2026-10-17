@@ -108,9 +108,9 @@ def query(run, container_id, database, statement):
 
 
 INITDB_SQL = """SELECT json_build_object(
- 'bootstrap',(SELECT json_build_array(oid,rolname) FROM pg_roles WHERE oid=10),
- 'memberships',(SELECT json_agg(json_build_array(a.roleid,r.rolname,a.member,m.rolname,
- a.grantor,g.rolname,a.admin_option) ORDER BY a.roleid,a.member)
+ 'bootstrap',(SELECT json_build_array(oid::bigint,rolname) FROM pg_roles WHERE oid=10),
+ 'memberships',(SELECT json_agg(json_build_array(a.roleid::bigint,r.rolname,a.member::bigint,m.rolname,
+ a.grantor::bigint,g.rolname,a.admin_option) ORDER BY a.roleid,a.member)
  FROM pg_auth_members a LEFT JOIN pg_roles r ON r.oid=a.roleid
  LEFT JOIN pg_roles m ON m.oid=a.member LEFT JOIN pg_roles g ON g.oid=a.grantor
  WHERE (a.roleid IN (3374,3375,3377) AND a.member=3373)
@@ -183,11 +183,17 @@ def native_hash(run, container_id, database, section):
     return value[0]
 
 
-def verify_initdb(value, bootstrap_role):
+def verify_initdb(value, bootstrap_role, *, diagnostics=None):
     require(type(bootstrap_role) is str and BOOTSTRAP.fullmatch(bootstrap_role))
     expected = {"bootstrap": [10, bootstrap_role], "memberships": [
         [oid, name, 3373, "pg_monitor", 10, bootstrap_role, False] for oid, name in INITDB_ROLES]}
-    require(digest(value) == digest(expected), "cluster_initdb_memberships_rejected")
+    matched = digest(value) == digest(expected)
+    if not matched and diagnostics is not None:
+        try:
+            diagnostics(expected, value)
+        except Exception:
+            pass  # Optional public diagnostics cannot replace the strict rejection.
+    require(matched, "cluster_initdb_memberships_rejected")
     return digest({"schema": BASELINE_SCHEMA, "value": value})
 
 
@@ -243,13 +249,13 @@ def capture(run, container_id, excluded_role, *, details=None):
     return result
 
 
-def baseline(run, container_id):
+def baseline(run, container_id, *, initdb_diagnostics=None):
     # SYSTEM_SQL checks template0's shared pg_database row without connecting
     # to template0, which pristine initdb deliberately makes non-connectable.
     system = {db: sql(run, container_id, db, SYSTEM_SQL) for db in ("postgres", "template1")}
     value = query(run, container_id, "postgres", TASK_SQL.replace("__TASK__", run.bootstrap_role))
     return {"schema": BASELINE_SCHEMA, "system": system, "task": digest(value["task"]),
-            "initdb_memberships": verify_initdb(value["initdb"], run.bootstrap_role)}
+            "initdb_memberships": verify_initdb(value["initdb"], run.bootstrap_role, diagnostics=initdb_diagnostics)}
 
 
 def restore(run, container_id, source_fd, expected, before, *, oracle_diagnostics=None):

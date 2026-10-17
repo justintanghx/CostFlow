@@ -243,6 +243,8 @@ The existing globals/task queries also return the three PG15.8 initdb membership
 pg_read_all_settings(3374), pg_read_all_stats(3375), pg_stat_scan_tables(3377)
 to pg_monitor(3373), each with grantor OID10 and admin=false. Both role names/OIDs,
 the exact three-row set, and OID10's bound local bootstrap name are verified.
+The four OID expressions are explicitly cast to bigint for JSON numbers; PG15
+serializes uncast OIDs as strings, which the strict typed proof still rejects.
 Only after this proof may those three grantors use a fixed initdb identity marker
 in the global fingerprint. Every other pg_ or business membership/grantor remains
 strict. Source/target baselines verify the same identities before/after; there
@@ -253,6 +255,9 @@ On oracle mismatch it records at most16 path/kind/type differences, with the
 whole diagnostic capped at4KiB, before owned cleanup. Values, arbitrary key text,
 SQL and stderr are not exported. Optional snapshots are bounded at64KiB per side
 and use the existing query/native-hash results, with no extra database query.
+For initdb proof rejection, the same bounded path/type diagnostic identifies
+source_initdb_baseline, source_baseline_recheck or target_initdb_baseline using
+the existing task query output. Private baseline diagnostics default to None.
 Unavailable/truncated/failed diagnostics never replace the primary mismatch,
 relax equality, extend deadlines or prevent cleanup. Private callers request no
 details and receive no public diff output. Native schema/data mismatches identify

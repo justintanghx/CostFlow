@@ -77,6 +77,72 @@ def initdb_identity(role=ROLE):
     ]}
 
 
+def pg15_oid_identity(role=ROLE):
+    # PG15 json.c treats oid as JSONTYPE_OTHER, so uncast OIDs are strings.
+    # Literal wire JSON avoids constructing this regression from Python ints.
+    return json.loads('''{"bootstrap":["10","__BOOTSTRAP__"],"memberships":[
+      ["3374","pg_read_all_settings","3373","pg_monitor","10","__BOOTSTRAP__",false],
+      ["3375","pg_read_all_stats","3373","pg_monitor","10","__BOOTSTRAP__",false],
+      ["3377","pg_stat_scan_tables","3373","pg_monitor","10","__BOOTSTRAP__",false]
+    ]}'''.replace("__BOOTSTRAP__", role))
+
+
+def test_pg15_oid_wire_strings_reject_but_bigint_json_numbers_pass():
+    raw = pg15_oid_identity()
+    with pytest.raises(retained.RestoreFailure, match="cluster_initdb_memberships_rejected"):
+        cluster.verify_initdb(raw, ROLE)
+    numeric_json = json.dumps(raw)
+    for oid in (10, 3373, 3374, 3375, 3377):
+        numeric_json = numeric_json.replace('"' + str(oid) + '"', str(oid))
+    numeric = json.loads(numeric_json)
+    assert numeric == initdb_identity() and numeric["memberships"][0][-1] is False
+    assert cluster.verify_initdb(numeric, ROLE, diagnostics=lambda *args: pytest.fail("matched proof diagnostic")) == cluster.digest(
+        dict(schema=cluster.BASELINE_SCHEMA, value=numeric))
+
+
+def test_shared_initdb_sql_casts_all_four_oid_expressions_to_bigint():
+    assert cluster.INITDB_SQL.count("::bigint") == 4
+    for statement in (cluster.INITDB_SQL, cluster.TASK_SQL, cluster.GLOBAL_SQL):
+        assert "json_build_array(oid::bigint,rolname)" in statement
+        assert "json_build_array(a.roleid::bigint,r.rolname,a.member::bigint,m.rolname," in statement
+        assert "a.grantor::bigint,g.rolname,a.admin_option)" in statement
+
+
+@pytest.mark.parametrize("path", [("bootstrap", 0)] + [
+    ("memberships", row, field) for row in range(3) for field in (0, 2, 4)])
+def test_each_oid_still_rejects_a_numeric_string(path):
+    value = initdb_identity()
+    item = value
+    for key in path[:-1]:
+        item = item[key]
+    item[path[-1]] = str(item[path[-1]])
+    with pytest.raises(retained.RestoreFailure, match="cluster_initdb_memberships_rejected"):
+        cluster.verify_initdb(value, ROLE)
+
+
+@pytest.mark.parametrize("valid", [False, True])
+def test_private_baseline_default_never_observes_or_exports_proof(valid, monkeypatch):
+    proof = initdb_identity() if valid else pg15_oid_identity()
+    if not valid:
+        proof["PRIVATE-PROOF-KEY"] = "PRIVATE-PROOF-VALUE"
+    monkeypatch.setattr(cluster, "query", lambda *args: dict(task=[], initdb=proof))
+    original_verify = cluster.verify_initdb
+
+    def verify(value, role, **kwargs):
+        assert kwargs == {"diagnostics": None}
+        return original_verify(value, role, **kwargs)
+
+    monkeypatch.setattr(cluster, "verify_initdb", verify)
+    monkeypatch.setattr(public, "_public_oracle_diff", lambda *args, **kwargs: pytest.fail("private diagnostic"))
+    if valid:
+        result = cluster.baseline(ScriptRun(), "a" * 64)
+    else:
+        with pytest.raises(retained.RestoreFailure, match="cluster_initdb_memberships_rejected") as error:
+            cluster.baseline(ScriptRun(), "a" * 64)
+        result = dict(error_code=error.value.error_code)
+    assert "PRIVATE" not in json.dumps(result) and "oracle_diff" not in result
+
+
 def global_observation(role=ROLE):
     return dict(roles=[["cf_owner", False]], parameter_acl_count=0, role_security_label_count=0,
         external_tablespace_count=0, initdb=initdb_identity(role), memberships=[
@@ -269,6 +335,17 @@ def test_public_diff_known_field_kind_and_missing_are_explicit(left, right, kind
     record = public._public_oracle_diff(a, b)["differences"][0]
     assert record["kind"] == "missing" and record["observed_type"] == "missing"
     assert "PRIVATE" not in json.dumps(report)
+
+
+def test_pre_oracle_diagnostic_requires_fixed_stage_and_baseline_schema():
+    a = dict(schema=cluster.BASELINE_SCHEMA, initdb=initdb_identity())
+    b = dict(schema=cluster.BASELINE_SCHEMA, initdb=pg15_oid_identity())
+    for stage in (None, "PRIVATE-ARBITRARY-STAGE"):
+        report = public._public_oracle_diff(a, b, stage=stage)
+        assert report["status"] == "unavailable" and not report["differences"]
+        assert "PRIVATE" not in json.dumps(report)
+    report = public._public_oracle_diff(oracle(), oracle(), stage="source_initdb_baseline")
+    assert report["status"] == "unavailable" and not report["differences"]
 
 
 def test_cluster_closed_gate_precedes_any_files_or_runtime(monkeypatch):
@@ -607,7 +684,7 @@ def test_public_cluster_real_runner_route_is_bounded_and_cleans_before_output(
         f_frsize=1, f_favail=20000))
     monkeypatch.setattr(cluster, "query", query)
     monkeypatch.setattr(cluster, "capture", lambda *args, **kwargs: deepcopy(expected))
-    monkeypatch.setattr(cluster, "baseline", lambda *args: {"system": "unit", "task": "unit"})
+    monkeypatch.setattr(cluster, "baseline", lambda *args, **kwargs: {"system": "unit", "task": "unit"})
 
     class Output(io.StringIO):
         def write(self, value):
@@ -691,7 +768,7 @@ def test_cluster_failure_then_term_during_real_owned_cleanup_preserves_primary(
 
     monkeypatch.setattr(retained.subprocess, "Popen", popen)
     monkeypatch.setattr(cloud, "_StartupObserver", shared_tests.ORIGINAL_PUBLIC_OBSERVER)
-    monkeypatch.setattr(cluster, "baseline", lambda *args: {"system": "unit", "task": "unit"})
+    monkeypatch.setattr(cluster, "baseline", lambda *args, **kwargs: {"system": "unit", "task": "unit"})
     monkeypatch.setattr(cluster, "query", lambda *args: [
         "/var/lib/postgresql/data", "/var/lib/postgresql/data/postgresql.conf",
         "/var/lib/postgresql/data/pg_hba.conf", "", "", "/run/postgresql"])
@@ -751,12 +828,19 @@ def test_native_oracles_are_fixed_readonly_clients_and_never_dump_to_host():
 @pytest.mark.parametrize(
     "fault", [None, "sql_error", "early_quit", "truncated", "cleanup", "both", "source_cleanup",
               "source_timeout", "target_timeout", "source_cleanup_delay", "target_budget_clamped",
-              "diagnostic_failure", "diagnostic_truncated", "diagnostic_failure_cleanup"]
+              "diagnostic_failure", "diagnostic_truncated", "diagnostic_failure_cleanup",
+              "source_initdb_baseline", "source_baseline_recheck", "target_initdb_baseline",
+              "baseline_diagnostic_failure", "baseline_diagnostic_truncated", "baseline_diagnostic_failure_cleanup"]
 )
 def test_public_native_roundtrip_two_fresh_clusters_sequential_with_failures(
     tmp_path, monkeypatch, fault
 ):
     events, live, constructed = [], set(), []
+    baseline_calls = [0, 0]
+    baseline_stages = {(0, 1): "source_initdb_baseline", (0, 2): "source_baseline_recheck",
+                       (1, 1): "target_initdb_baseline"}
+    failed_baseline = "source_initdb_baseline" if fault and fault.startswith("baseline_diagnostic_") else (
+        fault if fault in baseline_stages.values() else None)
     clock = [1000.0]
     monkeypatch.setattr(cloud.time, "monotonic", lambda: clock[0])
     expected = oracle()
@@ -804,6 +888,8 @@ def test_public_native_roundtrip_two_fresh_clusters_sequential_with_failures(
 
         def command(self, argv, **kwargs):
             if "--file=-" in argv:
+                if self.ordinal == 0:
+                    events.append("native_source_seed")
                 if fault == ("source_timeout" if self.ordinal == 0 else "target_timeout"):
                     clock[0] = self.deadline - 90
                     self.remaining(1)
@@ -828,6 +914,8 @@ def test_public_native_roundtrip_two_fresh_clusters_sequential_with_failures(
             events.append("cleanup_source" if self.ordinal == 0 else "cleanup_target")
             if self.ordinal == 1 and fault in {"diagnostic_failure", "diagnostic_truncated", "diagnostic_failure_cleanup"}:
                 assert events.index("diagnostic") < events.index("cleanup_target")
+            if failed_baseline and self.ordinal == (1 if failed_baseline == "target_initdb_baseline" else 0):
+                assert events.index("diagnostic") < len(events) - 1
             if fault == "source_cleanup_delay" and self.ordinal == 0:
                 clock[0] = 1511  # Late completion must not spend target's 90s cleanup window.
             if fault == "target_budget_clamped" and self.ordinal == 0:
@@ -835,6 +923,7 @@ def test_public_native_roundtrip_two_fresh_clusters_sequential_with_failures(
             failed = (
                 fault == "source_cleanup"
                 and self.ordinal == 0
+                or fault == "baseline_diagnostic_failure_cleanup"
                 or fault in {"cleanup", "both", "diagnostic_failure_cleanup"}
                 and self.ordinal == 1
             )
@@ -858,23 +947,62 @@ def test_public_native_roundtrip_two_fresh_clusters_sequential_with_failures(
 
     formatter = public._public_oracle_diff
 
-    def diagnose(*args):
+    def diagnose(*args, **kwargs):
         events.append("diagnostic")
-        if fault in {"diagnostic_failure", "diagnostic_failure_cleanup"}:
+        if fault in {"diagnostic_failure", "diagnostic_failure_cleanup",
+                     "baseline_diagnostic_failure", "baseline_diagnostic_failure_cleanup"}:
             raise RuntimeError("PRIVATE-DIAGNOSTIC-ERROR")
-        return formatter(*args)
+        return formatter(*args, **kwargs)
+
+    def query(run, cid, database, statement):
+        if statement != cluster.TASK_SQL.replace("__TASK__", run.bootstrap_role):
+            assert statement == public.CLUSTER_READBACK_SQL
+            return deepcopy(public.CLUSTER_READBACK_EXPECTED)
+        baseline_calls[run.ordinal] += 1
+        at_stage = baseline_stages.get((run.ordinal, baseline_calls[run.ordinal]))
+        proof = initdb_identity(run.bootstrap_role)
+        if at_stage == failed_baseline and failed_baseline is not None:
+            proof = pg15_oid_identity(run.bootstrap_role)
+            proof["zz_PRIVATE-PROOF-KEY"] = "PRIVATE-PROOF-VALUE"
+            if fault == "baseline_diagnostic_truncated":
+                proof["bootstrap"] = [None, None]
+                proof["memberships"] = [[None] * 7 for _ in range(3)]
+        return dict(task=[], initdb=proof)
 
     monkeypatch.setattr(public, "_PristineFixtureRun", Run)
     monkeypatch.setattr(public, "_prepare_pristine_fixture", lambda *args: None)
     monkeypatch.setattr(retained, "_default_secret", lambda: "public-unit-target-only")
-    monkeypatch.setattr(cluster, "query", lambda *args: deepcopy(public.CLUSTER_READBACK_EXPECTED))
+    monkeypatch.setattr(cluster, "query", query)
     monkeypatch.setattr(cluster, "capture", capture)
     monkeypatch.setattr(public, "_public_oracle_diff", diagnose)
-    monkeypatch.setattr(
-        cluster, "baseline", lambda *args: {"system": "unit-baseline", "task": "unit-bootstrap"}
-    )
     result = public.run_cluster_fixture(runner=lambda *args: pytest.fail("real process"))
     assert "PRIVATE" not in json.dumps(result) and "PASSWORD" not in json.dumps(result)
+    if failed_baseline:
+        assert result["primary_error"] == {"stage": failed_baseline, "code": "cluster_initdb_memberships_rejected"}
+        assert len(constructed) == (2 if failed_baseline == "target_initdb_baseline" else 1)
+        assert events.count("cleanup_source") == 1 and "native_psql_restore" not in events
+        assert (result["cleanup_error"] is not None) == (fault == "baseline_diagnostic_failure_cleanup")
+        assert bool(live) == (fault == "baseline_diagnostic_failure_cleanup")
+        report = result["oracle_diff"]
+        assert report["stage"] == failed_baseline
+        if fault in {"baseline_diagnostic_failure", "baseline_diagnostic_failure_cleanup"}:
+            assert report["status"] == "unavailable"
+        else:
+            assert len(report["differences"]) <= 16 and len(json.dumps(report).encode()) <= 4096
+            assert report["truncated"] == (fault == "baseline_diagnostic_truncated")
+            assert report["differences"][0] == dict(path="/initdb/bootstrap/0", kind="type",
+                expected_type="integer", observed_type="null" if report["truncated"] else "string")
+            if not report["truncated"]:
+                assert {r["path"] for r in report["differences"] if r["kind"] == "type"} == {
+                    "/initdb/bootstrap/0", *{"/initdb/memberships/" + str(row) + "/" + str(field)
+                        for row in range(3) for field in (0, 2, 4)}}
+        if failed_baseline == "source_initdb_baseline":
+            assert "native_source_seed" not in events
+        else:
+            assert "native_source_seed" in events
+        assert baseline_calls == {"source_initdb_baseline": [1, 0], "source_baseline_recheck": [2, 0],
+                                  "target_initdb_baseline": [2, 1]}[failed_baseline]
+        return
     if fault == "source_cleanup":
         assert len(constructed) == 1 and events.count("cleanup_source") == 1
         assert result["cleanup_error"] and result["primary_error"]
