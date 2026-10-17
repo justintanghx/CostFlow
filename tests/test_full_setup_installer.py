@@ -35,6 +35,41 @@ def test_inno_installers_do_not_block_silent_failure_dialogs() -> None:
         assert "InstallCert.ps1" in text
 
 
+@pytest.mark.parametrize("failure_guard", ["if not Exec(", "if rc <> 0 then begin"])
+def test_inno_old_uninstaller_failure_aborts_before_followup(failure_guard: str) -> None:
+    """Static ISS control-flow contract; no Inno interpreter or process execution."""
+    source = (ROOT / "installer/CostFlow-Full-Setup.iss").read_text(encoding="utf-8-sig")
+    helper = source.split("procedure RunOrAbort(", 1)[1].split("procedure InstallCA();", 1)[0]
+    failed = helper.split(failure_guard, 1)[1].split("  end;", 1)[0]
+    assert "\n    Abort;\n" in failed
+    assert "except" not in helper
+    step = source.split("procedure CurStepChanged(", 1)[1].split("function InitializeSetup()", 1)[0]
+    install = step.split("else if CurStep = ssPostInstall then begin", 1)[0]
+    assert "if CurStep = ssInstall then begin" in install and "except" not in step
+    assert "RunOrAbort(unins, '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART', '卸载旧版 CostFlow');" in install
+    assert "Exec(" not in install
+    ordered = ["RunOrAbort(unins,", "Sleep(3000);", "StopCostFlowRuntime();",
+               "ExtractTemporaryFile(", "InstallCA();", "InstallVelopack();"]
+    positions = [install.index(call) for call in ordered]
+    assert positions == sorted(positions)
+
+
+def test_inno_old_uninstaller_success_keeps_existing_restart_and_install_flow() -> None:
+    source = (ROOT / "installer/CostFlow-Full-Setup.iss").read_text(encoding="utf-8-sig")
+    helper = source.split("procedure RunOrAbort(", 1)[1].split("procedure InstallCA();", 1)[0]
+    assert "ewWaitUntilTerminated, rc) then begin" in helper
+    assert helper.count("if rc <> 0 then begin") == 1 and helper.count("Abort;") == 2
+    assert "3010" not in helper and "1641" not in helper
+    step = source.split("procedure CurStepChanged(", 1)[1].split("function InitializeSetup()", 1)[0]
+    legacy = step.split("if (unins <> '') and FileExists(unins) then begin", 1)[1].split("    end;", 1)[0]
+    assert legacy.count("RunOrAbort(") == 1 and "Sleep(3000);" in legacy
+    assert "/NORESTART" in legacy and "/RESTARTEXITCODE" not in legacy
+    assert "Abort;" not in legacy and "Exit;" not in legacy
+    post_install = step.split("else if CurStep = ssPostInstall then begin", 1)[1]
+    assert post_install.index("GrantUserWriteAccess(") < post_install.index("WriteMigrationMarker();")
+    assert "PrivilegesRequired=admin" in source and "PrivilegesRequiredOverridesAllowed=dialog" in source
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows certificate-chain preflight")
 @pytest.mark.parametrize("case", ["valid", "wrong_ca", "same_name_wrong_key", "expired"])
 def test_signing_ca_preflight_checks_the_real_chain(tmp_path: Path, case: str) -> None:

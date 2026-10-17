@@ -211,7 +211,6 @@ end;
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   unins: String;
-  rc: Integer;
 begin
   if CurStep = ssInstall then begin
     // 装码前: 静默卸载老 Inno CostFlow_X → 机上只剩一个 CostFlow。
@@ -219,7 +218,7 @@ begin
     //   卸载只删程序目录绝不碰数据; Velopack 读同一 %APPDATA% → 数据无缝延续。新用户无老 Inno → 跳过。
     unins := GetOldInnoUninstaller();
     if (unins <> '') and FileExists(unins) then begin
-      Exec(unins, '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART', '', SW_HIDE, ewWaitUntilTerminated, rc);
+      RunOrAbort(unins, '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART', '卸载旧版 CostFlow');
       Sleep(3000);  // 老卸载器复制自身到 temp 异步收尾, 留点时间(不影响新装, 目录不同)。
     end;
     // 所有 RunOrAbort 均在 ssInstall: Abort 确实退出 Setup, 不靠 ssPostInstall 静默中断。
