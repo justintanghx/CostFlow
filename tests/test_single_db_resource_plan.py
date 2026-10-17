@@ -180,7 +180,7 @@ def cloud_resource_request(resource_request):
                   maximum_decoded_bytes=5 * GIB, memory_available_bytes=18183372800,
                   root_available_bytes=None, swap_free_bytes=0, swap_free_floor_bytes=0,
                   postgres_memory_mib=2048, pgdata_tmpfs_mib=0,
-                  helper_memory_reserve_bytes=512 * MIB,
+                  helper_memory_reserve_bytes=5 * GIB,
                   production_memory_reserve_bytes=4 * GIB, production_root_reserve_bytes=4 * GIB)
     record["cloud_disk"] = dict(
         volume_binding_reference="task-owned-volume-observation", volume_available_bytes=32028762112,
@@ -192,6 +192,30 @@ def cloud_resource_request(resource_request):
                           database_bytes=4273419055, heap_toast_bytes=3681263616,
                           index_bytes=578265088, largest_table_bytes=2692620288,
                           largest_index_bytes=340205568))
+    observed = record["observed_at"]
+    observation = dict(binding_reference="unit-only-physical-filesystem-evidence", observed_at=observed,
+                       available_bytes=64 * GIB, reserve_bytes=4 * GIB)
+    methods = dict(pgdata_budget_bytes="restore_peak_envelope", maximum_decoded_bytes="bounded_decode_cap",
+                   image_peak_budget_bytes="additional_image_storage_envelope", log_budget_bytes="bounded_log_envelope",
+                   helper_memory_reserve_bytes="concurrent_process_envelope",
+                   production_memory_reserve_bytes="owner_selected_reserve", production_root_reserve_bytes="owner_selected_reserve")
+    record["cloud_disk"]["capacity"] = dict(schema="costflow.cloud_disk_capacity.v2",
+        placements=dict(source_input="scratch-fs", controller_scratch="scratch-fs",
+                        docker_data="docker-fs", docker_images="image-fs"),
+        filesystems={identity: dict(observation, binding_reference="unit-only-" + identity,
+                                   windows_host_id=host, backing_reference="unit-only-vhdx-binding-" + identity)
+                     for identity, host in (("scratch-fs", "host-D"), ("docker-fs", "host-C"), ("image-fs", "host-C"))},
+        windows_hosts={identity: dict(observation, binding_reference="unit-only-" + identity) for identity in ("host-C", "host-D")},
+        budget_basis={key: dict(selected_bytes=record.get(key, record["cloud_disk"].get(key)),
+                               reference="unit-only-budget-evidence-" + key, evidence_sha256="b" * 64,
+                               source_metadata_sha256=record["metadata_sha256"], method=method)
+                      for key, method in methods.items()},
+        phase_memory={name: dict(controller_bytes=256 * MIB, client_bytes=2 * GIB, concurrent_clients=2,
+                                 probe_bytes=64 * MIB, other_helper_bytes=256 * MIB,
+                                 postgres_bytes=2 * GIB if name == "restore_one_db_and_read_only_oracles" else 0,
+                                 reference="unit-only-concurrency-evidence", evidence_sha256="c" * 64)
+                      for name in ("retrieve_if_separately_authorized", "decode_existing_private_source",
+                                   "restore_one_db_and_read_only_oracles")})
     return record
 
 
@@ -228,23 +252,29 @@ def test_cloud_selection_does_not_relax_retained_four_gib_limit(resource_request
             mod.single_db_resource_plan(resource_request)
 
 
-def test_cloud_volume_budget_counts_pgdata_wal_temp_and_source_once(cloud_resource_request):
+def test_cloud_split_domains_count_pgdata_wal_temp_and_source_once(cloud_resource_request):
     plan = mod.single_db_resource_plan(cloud_resource_request)
     phase = plan["phases"]["restore_one_db_and_read_only_oracles"]
-    expected = 174770406 + 5000548963 + 12 * GIB + 2 * GIB + 64 * MIB + 4 * MIB
-    assert phase["additional_volume_budget_bytes"] == expected
-    assert phase["volume_required_with_reserve_bytes"] == expected + 4 * GIB
+    domains = phase["filesystem_budgets"]
+    assert domains["scratch-fs"]["additional_bytes"] == 174770406 + 5000548963 + 4 * MIB
+    assert domains["docker-fs"]["additional_bytes"] == 12 * GIB + 64 * MIB
+    assert domains["image-fs"]["additional_bytes"] == 2 * GIB
+    assert domains["docker-fs"]["required_with_reserve_bytes"] == 16 * GIB + 64 * MIB
+    host = phase["windows_host_budgets"]["host-C"]
+    assert host["additional_growth_bytes"] == 14 * GIB + 64 * MIB
+    assert host["required_with_reserve_bytes"] == 18 * GIB + 64 * MIB
     cloud_resource_request["cloud_disk"]["wal_budget_bytes"] = 3 * GIB
     changed = mod.single_db_resource_plan(cloud_resource_request)
     assert changed["phases"] == plan["phases"]  # WAL is a subset of the unchanged PGDATA allowance.
     cloud_resource_request["source_present_on_target"] = True
     resident = mod.single_db_resource_plan(cloud_resource_request)
     for name in plan["phases"]:
-        assert plan["phases"][name]["additional_volume_budget_bytes"] - resident["phases"][name]["additional_volume_budget_bytes"] == 174770406
+        assert (plan["phases"][name]["filesystem_budgets"]["scratch-fs"]["additional_bytes"]
+                - resident["phases"][name]["filesystem_budgets"]["scratch-fs"]["additional_bytes"]) == 174770406
 
 
 @pytest.mark.parametrize("field", [
-    "volume_binding_reference", "volume_available_bytes", "memory_limit_bytes", "memory_current_bytes",
+    "memory_limit_bytes", "memory_current_bytes",
     "pgdata_budget_bytes", "wal_budget_bytes", "temp_budget_bytes", "image_peak_budget_bytes",
     "log_budget_bytes", "disk_enforcement",
 ])
@@ -283,10 +313,10 @@ def test_cloud_illegal_or_unsupported_inputs_are_rejected(cloud_resource_request
 
 
 def test_cloud_disk_reserve_is_required_at_the_exact_capacity_boundary(cloud_resource_request):
-    required = mod.single_db_resource_plan(cloud_resource_request)["phases"]["restore_one_db_and_read_only_oracles"]["volume_required_with_reserve_bytes"]
-    cloud_resource_request["cloud_disk"]["volume_available_bytes"] = required
+    required = mod.single_db_resource_plan(cloud_resource_request)["phases"]["restore_one_db_and_read_only_oracles"]["filesystem_budgets"]["docker-fs"]["required_with_reserve_bytes"]
+    cloud_resource_request["cloud_disk"]["capacity"]["filesystems"]["docker-fs"]["available_bytes"] = required
     assert mod.single_db_resource_plan(cloud_resource_request)["resource_plan_status"] == "arithmetic_complete_not_admitted"
-    cloud_resource_request["cloud_disk"]["volume_available_bytes"] -= 1
+    cloud_resource_request["cloud_disk"]["capacity"]["filesystems"]["docker-fs"]["available_bytes"] -= 1
     plan = mod.single_db_resource_plan(cloud_resource_request)
     assert "phase_exceeds_selected_target_reserve" in plan["resource_blockers"]
     assert plan["ready"] is plan["execution_supported"] is False
@@ -299,6 +329,7 @@ def test_cloud_cgroup_usage_and_source_sizes_can_block_fitting_host_numbers(clou
     assert "phase_exceeds_selected_target_reserve" in plan["resource_blockers"]
     cloud_resource_request["cloud_disk"]["memory_current_bytes"] = 128 * MIB
     cloud_resource_request["cloud_disk"]["pgdata_budget_bytes"] = 6 * GIB
+    cloud_resource_request["cloud_disk"]["capacity"]["budget_basis"]["pgdata_budget_bytes"]["selected_bytes"] = 6 * GIB
     plan = mod.single_db_resource_plan(cloud_resource_request)
     assert "source_sizes_exceed_selected_pgdata_budget" in plan["resource_blockers"]
 
@@ -313,6 +344,7 @@ def test_cloud_observed_peaks_feed_back_into_the_selected_budget(cloud_resource_
 def test_cloud_partial_source_sizes_do_not_discard_a_known_database_size(cloud_resource_request):
     cloud_resource_request["cloud_disk"]["source_sizes"]["index_bytes"] = None
     cloud_resource_request["cloud_disk"]["pgdata_budget_bytes"] = 6 * GIB
+    cloud_resource_request["cloud_disk"]["capacity"]["budget_basis"]["pgdata_budget_bytes"]["selected_bytes"] = 6 * GIB
     plan = mod.single_db_resource_plan(cloud_resource_request)
     assert plan["source_storage_reference_bytes"] == 4273419055
     assert "source_sizes_exceed_selected_pgdata_budget" in plan["resource_blockers"]
@@ -351,3 +383,222 @@ def test_cloud_cli_is_offline_and_never_grants_execution(monkeypatch, tmp_path, 
                      "--expected-request-sha256", "0" * 64], stdout=output) == 2
     rejected = json.loads(output.getvalue())
     assert rejected["ready"] is rejected["execution_supported"] is rejected["execution_performed"] is False
+
+
+def test_legacy_single_volume_never_proves_new_capacity_domains(cloud_resource_request):
+    del cloud_resource_request["cloud_disk"]["capacity"]
+    cloud_resource_request["cloud_disk"]["volume_available_bytes"] = 2**60
+    plan = mod.single_db_resource_plan(cloud_resource_request)
+    assert plan["resource_plan_status"] == "blocked"
+    assert "storage_domains_and_budget_basis_required" in plan["resource_blockers"]
+    assert plan["legacy_volume_available_bytes_used_for_capacity"] is False
+    assert plan["phases"] == {}
+
+
+def test_legacy_volume_and_root_numbers_cannot_override_bound_domains(cloud_resource_request):
+    before = mod.single_db_resource_plan(cloud_resource_request)
+    cloud_resource_request["cloud_disk"].update(volume_available_bytes=None, volume_binding_reference=None)
+    cloud_resource_request["root_available_bytes"] = 0
+    after = mod.single_db_resource_plan(cloud_resource_request)
+    assert after["resource_plan_status"] == "arithmetic_complete_not_admitted"
+    assert after["phases"] == before["phases"]
+
+
+def test_same_filesystem_and_same_windows_host_are_counted_once(cloud_resource_request):
+    capacity = cloud_resource_request["cloud_disk"]["capacity"]
+    capacity["placements"] = dict.fromkeys(capacity["placements"], "scratch-fs")
+    capacity["filesystems"] = {"scratch-fs": capacity["filesystems"]["scratch-fs"]}
+    capacity["windows_hosts"] = {"host-D": capacity["windows_hosts"]["host-D"]}
+    plan = mod.single_db_resource_plan(cloud_resource_request)
+    phase = plan["phases"]["restore_one_db_and_read_only_oracles"]
+    expected = 174770406 + 5000548963 + 14 * GIB + 68 * MIB
+    logical = phase["filesystem_budgets"]["scratch-fs"]
+    host = phase["windows_host_budgets"]["host-D"]
+    assert logical["additional_bytes"] == host["additional_growth_bytes"] == expected
+    assert logical["required_with_reserve_bytes"] == host["required_with_reserve_bytes"] == expected + 4 * GIB
+    assert plan["resource_plan_status"] == "arithmetic_complete_not_admitted"
+
+
+def test_two_vhdx_on_one_host_do_not_each_receive_the_hosts_free_capacity(cloud_resource_request):
+    capacity = cloud_resource_request["cloud_disk"]["capacity"]
+    for item in capacity["filesystems"].values():
+        item["windows_host_id"] = "host-C"
+    del capacity["windows_hosts"]["host-D"]
+    # Every logical filesystem fits; their shared physical backing does not.
+    capacity["windows_hosts"]["host-C"]["available_bytes"] = 20 * GIB
+    plan = mod.single_db_resource_plan(cloud_resource_request)
+    phase = plan["phases"]["restore_one_db_and_read_only_oracles"]
+    assert all(v["fits_observed_available"] for v in phase["filesystem_budgets"].values())
+    assert phase["windows_host_budgets"]["host-C"]["fits_observed_available"] is False
+    assert plan["resource_plan_status"] == "blocked"
+
+
+@pytest.mark.parametrize("kind,identity", [("filesystems", "scratch-fs"), ("filesystems", "docker-fs"),
+                                           ("filesystems", "image-fs"), ("windows_hosts", "host-C"), ("windows_hosts", "host-D")])
+def test_each_capacity_domain_enforces_full_reserve_boundary(cloud_resource_request, kind, identity):
+    capacity = cloud_resource_request["cloud_disk"]["capacity"]
+    key = "filesystem_budgets" if kind == "filesystems" else "windows_host_budgets"
+    report = mod.single_db_resource_plan(cloud_resource_request)
+    required = max(phase[key][identity]["required_with_reserve_bytes"] for phase in report["phases"].values())
+    capacity[kind][identity]["available_bytes"] = required
+    assert mod.single_db_resource_plan(cloud_resource_request)["resource_plan_status"] == "arithmetic_complete_not_admitted"
+    capacity[kind][identity]["available_bytes"] -= 1
+    assert mod.single_db_resource_plan(cloud_resource_request)["resource_plan_status"] == "blocked"
+
+
+@pytest.mark.parametrize("kind,identity,field", [
+    ("filesystems", "scratch-fs", "windows_host_id"), ("filesystems", "scratch-fs", "backing_reference"),
+    ("filesystems", "docker-fs", "available_bytes"), ("filesystems", "image-fs", "reserve_bytes"),
+    ("windows_hosts", "host-C", "available_bytes"), ("windows_hosts", "host-D", "binding_reference"),
+])
+def test_unknown_backing_or_domain_is_blocked_despite_large_logical_capacity(cloud_resource_request, kind, identity, field):
+    cloud_resource_request["cloud_disk"]["capacity"][kind][identity][field] = None
+    plan = mod.single_db_resource_plan(cloud_resource_request)
+    assert plan["resource_plan_status"] == "blocked"
+    assert "resource_inputs_missing" in plan["resource_blockers"]
+    assert any(identity + "." + field in path for path in plan["missing_inputs"])
+
+
+@pytest.mark.parametrize("kind,identity", [("filesystems", "scratch-fs"), ("filesystems", "docker-fs"),
+                                          ("filesystems", "image-fs"), ("windows_hosts", "host-C"), ("windows_hosts", "host-D")])
+@pytest.mark.parametrize("age", [301, -61, None])
+def test_each_logical_and_backing_observation_must_be_fresh(cloud_resource_request, kind, identity, age):
+    now = datetime.now(UTC)
+    cloud_resource_request["cloud_disk"]["capacity"][kind][identity]["observed_at"] = (
+        None if age is None else (now - timedelta(seconds=age)).isoformat())
+    plan = mod.single_db_resource_plan(cloud_resource_request, now=now)
+    assert plan["resource_plan_status"] == "blocked" and plan["observed_resource_numbers_fresh"] is False
+    assert "fresh_storage_and_backing_observations_required" in plan["resource_blockers"]
+
+
+@pytest.mark.parametrize("age", [300, -60])
+def test_exact_freshness_boundary_is_accepted(cloud_resource_request, age):
+    now = datetime.now(UTC)
+    cloud_resource_request["observed_at"] = (now - timedelta(seconds=age)).isoformat()
+    capacity = cloud_resource_request["cloud_disk"]["capacity"]
+    for item in [*capacity["filesystems"].values(), *capacity["windows_hosts"].values()]:
+        item["observed_at"] = cloud_resource_request["observed_at"]
+    assert mod.single_db_resource_plan(cloud_resource_request, now=now)["resource_plan_status"] == "arithmetic_complete_not_admitted"
+
+
+def test_historical_decoded_length_and_live_database_size_cannot_replace_restore_peak_basis(cloud_resource_request):
+    cloud_resource_request["decoded_bytes"] = 5114422667
+    cloud_resource_request["cloud_disk"]["source_sizes"]["database_bytes"] = int(3.77 * GIB)
+    plan = mod.single_db_resource_plan(cloud_resource_request)
+    assert plan["decoded_bytes"] == 5114422667 and plan["combined_pgdata_peak_bytes"] is None
+    assert plan["pgdata_budget_bytes"] == 12 * GIB
+    assert plan["budget_evidence_independently_verified"] is False
+    cloud_resource_request["cloud_disk"]["capacity"]["budget_basis"]["pgdata_budget_bytes"] = None
+    plan = mod.single_db_resource_plan(cloud_resource_request)
+    assert plan["resource_plan_status"] == "blocked"
+    assert "cloud_disk.capacity.budget_basis.pgdata_budget_bytes" in plan["missing_inputs"]
+
+
+@pytest.mark.parametrize("method", ["decoded_length", "source_database_size"])
+def test_observation_kind_is_not_a_restore_peak_envelope(cloud_resource_request, method):
+    cloud_resource_request["cloud_disk"]["capacity"]["budget_basis"]["pgdata_budget_bytes"]["method"] = method
+    with pytest.raises(mod.RestoreFailure, match="capacity_contract_rejected"):
+        mod.single_db_resource_plan(cloud_resource_request)
+
+
+@pytest.mark.parametrize("field", ["selected_bytes", "source_metadata_sha256", "evidence_sha256", "reference"])
+def test_budget_basis_unknown_or_changed_is_never_silently_accepted(cloud_resource_request, field):
+    evidence = cloud_resource_request["cloud_disk"]["capacity"]["budget_basis"]["pgdata_budget_bytes"]
+    evidence[field] = None
+    assert mod.single_db_resource_plan(cloud_resource_request)["resource_plan_status"] == "blocked"
+    evidence[field] = 13 * GIB if field == "selected_bytes" else "0" * 64 if field == "source_metadata_sha256" else ""
+    with pytest.raises(mod.RestoreFailure, match="capacity_contract_rejected"):
+        mod.single_db_resource_plan(cloud_resource_request)
+
+
+def test_memory_accounts_serial_pg_and_concurrent_clients_without_decoder_double_count(cloud_resource_request):
+    plan = mod.single_db_resource_plan(cloud_resource_request)
+    decode = plan["phases"]["decode_existing_private_source"]
+    restore = plan["phases"]["restore_one_db_and_read_only_oracles"]
+    assert decode["postgres_running_budget_bytes"] == 0
+    assert restore["postgres_running_budget_bytes"] == 2 * GIB
+    assert decode["helper_process_envelope_bytes"] == restore["helper_process_envelope_bytes"] == 4 * GIB + 512 * MIB
+    assert decode["additional_memory_budget_bytes"] == 5 * GIB + 64 * MIB
+    assert restore["additional_memory_budget_bytes"] == 7 * GIB + 64 * MIB
+    memory = cloud_resource_request["cloud_disk"]["capacity"]["phase_memory"]
+    memory["decode_existing_private_source"]["concurrent_clients"] = 3
+    plan = mod.single_db_resource_plan(cloud_resource_request)
+    assert "phase_helper_envelope_exceeds_selected_reserve" in plan["resource_blockers"]
+
+
+@pytest.mark.parametrize("key,value", [("controller_bytes", 255 * MIB), ("client_bytes", 2 * GIB - 1),
+                                      ("concurrent_clients", 1), ("probe_bytes", 64 * MIB - 1), ("other_helper_bytes", 256 * MIB - 1)])
+def test_existing_process_envelopes_cannot_be_lowered_to_fit(cloud_resource_request, key, value):
+    cloud_resource_request["cloud_disk"]["capacity"]["phase_memory"]["decode_existing_private_source"][key] = value
+    plan = mod.single_db_resource_plan(cloud_resource_request)
+    assert "phase_memory_below_existing_process_envelope" in plan["resource_blockers"]
+
+
+@pytest.mark.parametrize("kind,identity", [("filesystems", "scratch-fs"), ("windows_hosts", "host-C")])
+def test_selected_disk_reserve_is_not_lowered_for_either_domain(cloud_resource_request, kind, identity):
+    cloud_resource_request["cloud_disk"]["capacity"][kind][identity]["reserve_bytes"] = 4 * GIB - 1
+    assert "storage_domain_reserve_below_selected_floor" in mod.single_db_resource_plan(cloud_resource_request)["resource_blockers"]
+
+
+@pytest.mark.parametrize("where", ["disk_sum", "client_product", "source_sum", "component_sum"])
+def test_checked_aggregate_arithmetic_blocks_overflow(cloud_resource_request, where):
+    disk = cloud_resource_request["cloud_disk"]
+    if where == "disk_sum":
+        disk["pgdata_budget_bytes"] = 2**60
+        disk["capacity"]["budget_basis"]["pgdata_budget_bytes"]["selected_bytes"] = 2**60
+    elif where == "client_product":
+        disk["capacity"]["phase_memory"]["decode_existing_private_source"]["concurrent_clients"] = 2**60
+    elif where == "source_sum":
+        disk["source_sizes"].update(heap_toast_bytes=2**60, index_bytes=2**60)
+    else:
+        cloud_resource_request.update(heap_bytes=2**60, wal_bytes=2**60, index_bytes=0, temp_bytes=0)
+    plan = mod.single_db_resource_plan(cloud_resource_request)
+    assert plan["resource_plan_status"] == "blocked"
+    assert "resource_arithmetic_overflow" in plan["resource_blockers"]
+    assert plan["ready"] is plan["execution_supported"] is plan["restore_admitted"] is False
+
+
+@pytest.mark.parametrize("field,value", [("available_bytes", True), ("reserve_bytes", -1), ("available_bytes", 2**60 + 1)])
+def test_domain_numeric_contract_rejects_invalid_or_overflowing_inputs(cloud_resource_request, field, value):
+    cloud_resource_request["cloud_disk"]["capacity"]["filesystems"]["scratch-fs"][field] = value
+    with pytest.raises(mod.RestoreFailure, match="capacity_contract_rejected"):
+        mod.single_db_resource_plan(cloud_resource_request)
+
+
+def test_duplicate_physical_observation_aliases_are_rejected(cloud_resource_request):
+    capacity = cloud_resource_request["cloud_disk"]["capacity"]
+    capacity["windows_hosts"]["host-D"]["binding_reference"] = capacity["windows_hosts"]["host-C"]["binding_reference"]
+    with pytest.raises(mod.RestoreFailure, match="capacity_contract_rejected"):
+        mod.single_db_resource_plan(cloud_resource_request)
+
+
+@pytest.mark.parametrize("field", ["metadata_sha256", "observed_at", "production_root_reserve_bytes",
+                                 "helper_memory_reserve_bytes", "postgres_memory_mib"])
+def test_unknown_outer_bindings_block_even_with_complete_domain_numbers(cloud_resource_request, field):
+    cloud_resource_request[field] = None
+    plan = mod.single_db_resource_plan(cloud_resource_request)
+    assert plan["resource_plan_status"] == "blocked" and field in plan["missing_inputs"]
+
+
+@pytest.mark.parametrize("field", ["reference", "evidence_sha256", "client_bytes"])
+def test_each_phase_requires_its_own_memory_input_basis(cloud_resource_request, field):
+    cloud_resource_request["cloud_disk"]["capacity"]["phase_memory"]["decode_existing_private_source"][field] = None
+    plan = mod.single_db_resource_plan(cloud_resource_request)
+    assert plan["resource_plan_status"] == "blocked"
+    assert "cloud_disk.capacity.phase_memory.decode_existing_private_source" in plan["missing_inputs"]
+
+
+def test_host_reserve_preserves_largest_child_floor_without_summing_duplicate_reserves(cloud_resource_request):
+    capacity = cloud_resource_request["cloud_disk"]["capacity"]
+    capacity["filesystems"]["docker-fs"]["reserve_bytes"] = 8 * GIB
+    phase = mod.single_db_resource_plan(cloud_resource_request)["phases"]["restore_one_db_and_read_only_oracles"]
+    host = phase["windows_host_budgets"]["host-C"]
+    assert host["required_with_reserve_bytes"] == host["additional_growth_bytes"] + 8 * GIB
+
+
+@pytest.mark.parametrize("phase,value", [("decode_existing_private_source", 2 * GIB),
+                                       ("restore_one_db_and_read_only_oracles", 2 * GIB - 1)])
+def test_phase_pg_envelope_binds_the_existing_cap_and_serial_order(cloud_resource_request, phase, value):
+    cloud_resource_request["cloud_disk"]["capacity"]["phase_memory"][phase]["postgres_bytes"] = value
+    with pytest.raises(mod.RestoreFailure, match="capacity_contract_rejected"):
+        mod.single_db_resource_plan(cloud_resource_request)

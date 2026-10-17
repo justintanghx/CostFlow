@@ -1896,10 +1896,210 @@ def single_db_resource_plan(record: dict, *, now=None) -> dict:
             "coverage_and_independent_restore_oracles"]}
 
 
+def _cloud_capacity_plan(record, disk, source_added, decoded, available_memory, *, now=None):
+    """Offline, source-bound envelopes across logical and Windows backing disks.
+
+    Identity keys denote actual filesystems, not role aliases. Every additional
+    logical byte is conservatively charged once to its declared Windows host;
+    logical free space never establishes backing capacity. No evidence is read
+    or independently verified here.
+    """
+    mib, ceiling = 1024**2, 2**60
+    phase_names = ("retrieve_if_separately_authorized", "decode_existing_private_source",
+                   "restore_one_db_and_read_only_oracles")
+    roles = {"source_input", "controller_scratch", "docker_data", "docker_images"}
+    reasons, missing = [], []
+    overflow = False
+
+    def reject():
+        raise RestoreFailure("single_db_capacity_contract_rejected")
+
+    def reference(value):
+        return type(value) is str and 0 < len(value) <= 256 and value.isascii() and not any(ord(c) < 32 for c in value)
+
+    def number(value):
+        return value is None or type(value) is int and 0 <= value <= ceiling
+
+    def total(*values):
+        nonlocal overflow
+        result = sum(value for value in values if value is not None)
+        if result > ceiling:
+            overflow = True
+            return None
+        return None if any(value is None for value in values) else result
+
+    def fits(required, available):
+        return None if required is None or available is None else required <= available
+
+    def fresh(value):
+        if value is None:
+            return False
+        try:
+            observed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+            if observed.tzinfo is None:
+                raise ValueError
+            return -60 <= ((now or datetime.now(UTC)) - observed).total_seconds() <= 300
+        except (AttributeError, TypeError, ValueError):
+            raise RestoreFailure("single_db_observation_time_rejected") from None
+
+    capacity = disk.get("capacity")
+    if capacity is None:
+        return {"phases": {}, "missing_inputs": ["cloud_disk.capacity"],
+                "resource_blockers": ["storage_domains_and_budget_basis_required"],
+                "observations_fresh": False, "placements": {}, "filesystems": {}, "windows_hosts": {}}
+    fields = {"schema", "placements", "filesystems", "windows_hosts", "budget_basis", "phase_memory"}
+    if type(capacity) is not dict or set(capacity) != fields or capacity["schema"] != "costflow.cloud_disk_capacity.v2":
+        reject()
+    placement, filesystems, hosts = (capacity[k] for k in ("placements", "filesystems", "windows_hosts"))
+    if (type(placement) is not dict or set(placement) != roles
+            or any(v is not None and not reference(v) for v in placement.values())
+            or any(type(table) is not dict or len(table) > 4 or any(not reference(k) for k in table)
+                   for table in (filesystems, hosts))):
+        reject()
+    fs_fields = {"binding_reference", "observed_at", "available_bytes", "reserve_bytes",
+                 "windows_host_id", "backing_reference"}
+    host_fields = {"binding_reference", "observed_at", "available_bytes", "reserve_bytes"}
+    freshness = []
+    for kind, table, expected in (("filesystems", filesystems, fs_fields), ("windows_hosts", hosts, host_fields)):
+        for identity, item in table.items():
+            if type(item) is not dict or set(item) != expected:
+                reject()
+            for key, value in item.items():
+                path = "cloud_disk.capacity." + kind + "." + identity + "." + key
+                if value is None:
+                    missing.append(path)
+                elif key in {"available_bytes", "reserve_bytes"}:
+                    if not number(value):
+                        reject()
+                elif key != "observed_at" and not reference(value):
+                    reject()
+            freshness.append(fresh(item["observed_at"]))
+            if (item["reserve_bytes"] is not None and record["production_root_reserve_bytes"] is not None
+                    and item["reserve_bytes"] < record["production_root_reserve_bytes"]):
+                reasons.append("storage_domain_reserve_below_selected_floor")
+        references = [item["binding_reference"] for item in table.values() if item["binding_reference"] is not None]
+        if len(references) != len(set(references)):
+            reject()  # The same physical observation cannot be aliased into more free space.
+    for role, identity in placement.items():
+        if identity is None or identity not in filesystems:
+            missing.append("cloud_disk.capacity.placements." + role)
+    for identity, item in filesystems.items():
+        if item["windows_host_id"] not in hosts:
+            missing.append("cloud_disk.capacity.filesystems." + identity + ".windows_host_id")
+    if not missing and (set(filesystems) - set(placement.values())
+                        or set(hosts) - {v["windows_host_id"] for v in filesystems.values()}):
+        reject()  # Unused observations must not appear as additional capacity.
+
+    selections = {k: record[k] for k in ("maximum_decoded_bytes", "helper_memory_reserve_bytes",
+                                        "production_memory_reserve_bytes", "production_root_reserve_bytes")}
+    selections.update({k: disk[k] for k in ("pgdata_budget_bytes", "image_peak_budget_bytes", "log_budget_bytes")})
+    methods = {"pgdata_budget_bytes": "restore_peak_envelope", "maximum_decoded_bytes": "bounded_decode_cap",
+               "image_peak_budget_bytes": "additional_image_storage_envelope", "log_budget_bytes": "bounded_log_envelope",
+               "helper_memory_reserve_bytes": "concurrent_process_envelope",
+               "production_memory_reserve_bytes": "owner_selected_reserve", "production_root_reserve_bytes": "owner_selected_reserve"}
+    basis = capacity["budget_basis"]
+    basis_fields = {"selected_bytes", "reference", "evidence_sha256", "source_metadata_sha256", "method"}
+    if type(basis) is not dict or set(basis) != set(selections):
+        reject()
+    for key, evidence in basis.items():
+        if evidence is None:
+            missing.append("cloud_disk.capacity.budget_basis." + key)
+            continue
+        if type(evidence) is not dict or set(evidence) != basis_fields:
+            reject()
+        if any(value is None for value in evidence.values()):
+            missing.append("cloud_disk.capacity.budget_basis." + key)
+        if (not number(evidence["selected_bytes"])
+                or evidence["selected_bytes"] is not None and selections[key] is not None and evidence["selected_bytes"] != selections[key]
+                or evidence["reference"] is not None and not reference(evidence["reference"])
+                or evidence["method"] is not None and evidence["method"] != methods[key]
+                or any(value is not None and (type(value) is not str or not re.fullmatch(r"[0-9a-f]{64}", value))
+                       for value in (evidence["evidence_sha256"], evidence["source_metadata_sha256"]))
+                or evidence["source_metadata_sha256"] is not None and record["metadata_sha256"] is not None
+                and evidence["source_metadata_sha256"] != record["metadata_sha256"]):
+            reject()
+
+    memory = capacity["phase_memory"]
+    memory_numbers = {"controller_bytes", "client_bytes", "concurrent_clients", "probe_bytes", "other_helper_bytes", "postgres_bytes"}
+    memory_fields = memory_numbers | {"reference", "evidence_sha256"}
+    if type(memory) is not dict or set(memory) != set(phase_names):
+        reject()
+    reports = {}
+    for index, name in enumerate(phase_names):
+        selected = memory[name]
+        if selected is None:
+            selected = dict.fromkeys(memory_fields)
+        if type(selected) is not dict or set(selected) != memory_fields:
+            reject()
+        if any(v is None for v in selected.values()):
+            missing.append("cloud_disk.capacity.phase_memory." + name)
+        if (any(not number(selected[k]) for k in memory_numbers)
+                or selected["reference"] is not None and not reference(selected["reference"])
+                or selected["evidence_sha256"] is not None and
+                (type(selected["evidence_sha256"]) is not str or not re.fullmatch(r"[0-9a-f]{64}", selected["evidence_sha256"]))):
+            reject()
+        # Existing private controller/client ceilings and whole-helper reserve;
+        # the separate 64MiB probe is already running during bounded decode.
+        floors = {"controller_bytes": 256 * mib, "client_bytes": 2048 * mib,
+                  "concurrent_clients": 2, "probe_bytes": 64 * mib, "other_helper_bytes": 256 * mib}
+        if any(selected[k] is not None and selected[k] < floor for k, floor in floors.items()):
+            reasons.append("phase_memory_below_existing_process_envelope")
+        clients = None
+        if selected["client_bytes"] is not None and selected["concurrent_clients"] is not None:
+            clients = total(selected["client_bytes"] * selected["concurrent_clients"])
+        helper = total(selected["controller_bytes"], clients, selected["other_helper_bytes"])
+        if helper is not None and record["helper_memory_reserve_bytes"] is not None and helper > record["helper_memory_reserve_bytes"]:
+            reasons.append("phase_helper_envelope_exceeds_selected_reserve")
+        pg = selected["postgres_bytes"]
+        expected_pg = 0 if index < 2 else None if record["postgres_memory_mib"] is None else record["postgres_memory_mib"] * mib
+        if pg is not None and expected_pg is not None and pg != expected_pg:
+            reject()  # Bind the PG phase envelope, including the unstarted decode phase.
+        used_memory = total(pg, selected["probe_bytes"], record["helper_memory_reserve_bytes"])
+        required_memory = total(used_memory, record["production_memory_reserve_bytes"])
+        allocation = {"source_input": source_added, "controller_scratch": total(4 * mib, 0 if index == 0 else
+                         record["maximum_decoded_bytes"] if index == 1 else decoded),
+                      "docker_data": total(disk["log_budget_bytes"], disk["pgdata_budget_bytes"] if index == 2 else 0),
+                      "docker_images": disk["image_peak_budget_bytes"]}
+        fs_reports, host_reports = {}, {}
+        for identity, item in filesystems.items():
+            members = sorted(role for role in roles if placement[role] == identity)
+            added = total(*(allocation[role] for role in members))
+            required = total(added, item["reserve_bytes"])
+            fs_reports[identity] = {"roles": members, "additional_bytes": added, "required_with_reserve_bytes": required,
+                                    "fits_observed_available": fits(required, item["available_bytes"])}
+        for identity, item in hosts.items():
+            members = sorted(k for k, v in filesystems.items() if v["windows_host_id"] == identity)
+            added = total(*(fs_reports[k]["additional_bytes"] for k in members))
+            # Co-located roles/filesystems share one physical free-space report
+            # and one floor, never a sum of duplicate available capacities.
+            reserves = [item["reserve_bytes"], *(filesystems[k]["reserve_bytes"] for k in members)]
+            reserve = None if any(v is None for v in reserves) else max(reserves)
+            required = total(added, reserve)
+            host_reports[identity] = {"filesystems": members, "additional_growth_bytes": added,
+                                      "required_with_reserve_bytes": required,
+                                      "fits_observed_available": fits(required, item["available_bytes"])}
+        fits_memory = fits(required_memory, available_memory)
+        if (fits_memory is False or any(v["fits_observed_available"] is False for v in [*fs_reports.values(), *host_reports.values()])):
+            reasons.append("phase_exceeds_selected_target_reserve")
+        reports[name] = {"filesystem_budgets": fs_reports, "windows_host_budgets": host_reports,
+                         "helper_process_envelope_bytes": helper, "postgres_running_budget_bytes": pg,
+                         "additional_memory_budget_bytes": used_memory, "memory_required_with_reserve_bytes": required_memory,
+                         "fits_observed_memory": fits_memory}
+    if missing:
+        reasons.append("resource_inputs_missing")
+    if not freshness or not all(freshness):
+        reasons.append("fresh_storage_and_backing_observations_required")
+    if overflow:
+        reasons.append("resource_arithmetic_overflow")
+    return {"phases": reports, "placements": dict(placement), "filesystems": filesystems, "windows_hosts": hosts,
+            "missing_inputs": sorted(set(missing)), "resource_blockers": sorted(set(reasons)),
+            "observations_fresh": bool(freshness) and all(freshness)}
+
+
 def _single_db_cloud_disk_resource_plan(record: dict, *, now=None) -> dict:
     """Budget one isolated disk-backed target; never enable a restore lane.
 
-    All budgets are caller-selected upper allowances, not measured peaks.
+    All budgets require source-bound envelope evidence, not inferred peaks.
     PGDATA includes heap/TOAST, indexes, WAL, temporary files and bootstrap;
     its WAL/temp allowances are subsets and are never added again to disk.
     Source sizes describe the current source, not the dump snapshot or oracle.
@@ -1917,7 +2117,7 @@ def _single_db_cloud_disk_resource_plan(record: dict, *, now=None) -> dict:
                  "image_peak_budget_bytes", "log_budget_bytes", "disk_enforcement", "source_sizes"}
     disk = record.get("cloud_disk")
     if (set(record) != keys or record["schema"] != "costflow.single_db_resource_request.v1"
-            or type(disk) is not dict or set(disk) != disk_keys):
+            or type(disk) is not dict or set(disk) not in (disk_keys, disk_keys | {"capacity"})):
         raise RestoreFailure("single_db_resource_request_rejected")
     if ((record["metadata_sha256"] is not None and
             (type(record["metadata_sha256"]) is not str
@@ -1983,11 +2183,15 @@ def _single_db_cloud_disk_resource_plan(record: dict, *, now=None) -> dict:
     except (AttributeError, TypeError, ValueError):
         raise RestoreFailure("single_db_observation_time_rejected") from None
 
-    def total(*values):
-        return None if any(v is None for v in values) else sum(values)
+    overflow = False
 
-    def fits(required, available):
-        return None if required is None or available is None else required <= available
+    def total(*values):
+        nonlocal overflow
+        result = sum(value for value in values if value is not None)
+        if result > 2**60:
+            overflow = True
+            return None
+        return None if any(value is None for value in values) else result
 
     memory_headroom = (None if disk["memory_limit_bytes"] is None or disk["memory_current_bytes"] is None
                        else disk["memory_limit_bytes"] - disk["memory_current_bytes"])
@@ -1996,29 +2200,17 @@ def _single_db_cloud_disk_resource_plan(record: dict, *, now=None) -> dict:
     source_added = (None if record["source_present_on_target"] is None else
                     0 if record["source_present_on_target"] else record["source_bytes"])
     pg_bytes = None if record["postgres_memory_mib"] is None else record["postgres_memory_mib"] * mib
-    helper = record["helper_memory_reserve_bytes"]
     decoded = record["decoded_bytes"] if record["decoded_bytes"] is not None else record["maximum_decoded_bytes"]
-    common_disk = total(source_added, disk["image_peak_budget_bytes"], disk["log_budget_bytes"], 4 * mib)
-    phases = {
-        "retrieve_if_separately_authorized": (common_disk, helper),
-        "decode_existing_private_source": (total(common_disk, record["maximum_decoded_bytes"]), total(256 * mib, helper)),
-        "restore_one_db_and_read_only_oracles": (total(common_disk, decoded, disk["pgdata_budget_bytes"]), total(pg_bytes, helper)),
-    }
-    reports = {}
-    for name, (space, memory) in phases.items():
-        required_disk = total(space, record["production_root_reserve_bytes"])
-        required_memory = total(memory, record["production_memory_reserve_bytes"])
-        reports[name] = {"additional_volume_budget_bytes": space, "additional_memory_budget_bytes": memory,
-                         "volume_required_with_reserve_bytes": required_disk,
-                         "memory_required_with_reserve_bytes": required_memory,
-                         "fits_observed_volume": fits(required_disk, disk["volume_available_bytes"]),
-                         "fits_observed_memory": fits(required_memory, available_memory)}
+    capacity = _cloud_capacity_plan(record, disk, source_added, decoded, available_memory, now=now)
+    reports = capacity["phases"]
     components = {k: record[k] for k in ("heap_bytes", "wal_bytes", "index_bytes", "temp_bytes")}
     pgdata_peak = total(*components.values())
     optional = {*components, "root_available_bytes"}
     missing = sorted([k for k in keys - optional if record[k] is None]
-                     + ["cloud_disk." + k for k in disk_keys - {"source_sizes"} if disk[k] is None])
+                     + ["cloud_disk." + k for k in disk_keys - {"source_sizes", "volume_binding_reference", "volume_available_bytes"}
+                        if disk[k] is None] + capacity["missing_inputs"])
     reasons = ["resource_inputs_missing"] if missing else []
+    reasons.extend(capacity["resource_blockers"])
     if not fresh:
         reasons.append("fresh_owner_resource_observation_required")
     if record["decoded_bytes"] is None:
@@ -2028,36 +2220,46 @@ def _single_db_cloud_disk_resource_plan(record: dict, *, now=None) -> dict:
         candidates = [] if source["database_bytes"] is None else [source["database_bytes"]]
         known_parts = [source[k] for k in ("heap_toast_bytes", "index_bytes") if source[k] is not None]
         if known_parts:
-            candidates.append(sum(known_parts))
+            parts = total(*known_parts)
+            if parts is not None:
+                candidates.append(parts)
         source_reference = max(candidates) if candidates else None
+    source_lower_bound = total(source_reference, disk["wal_budget_bytes"], disk["temp_budget_bytes"])
     if (source_reference is not None and disk["wal_budget_bytes"] is not None and disk["temp_budget_bytes"] is not None
             and disk["pgdata_budget_bytes"] is not None
-            and source_reference + disk["wal_budget_bytes"] + disk["temp_budget_bytes"] > disk["pgdata_budget_bytes"]):
+            and source_lower_bound is not None and source_lower_bound > disk["pgdata_budget_bytes"]):
         reasons.append("source_sizes_exceed_selected_pgdata_budget")
     if (disk["pgdata_budget_bytes"] is not None and sum(v for v in components.values() if v is not None) > disk["pgdata_budget_bytes"]
             or any(record[k] is not None and disk[b] is not None and record[k] > disk[b]
                    for k, b in (("wal_bytes", "wal_budget_bytes"), ("temp_bytes", "temp_budget_bytes")))):
         reasons.append("observed_components_exceed_selected_budget")
-    if any(p["fits_observed_volume"] is False or p["fits_observed_memory"] is False for p in reports.values()):
-        reasons.append("phase_exceeds_selected_target_reserve")
+    if overflow:
+        reasons.append("resource_arithmetic_overflow")
     return {"schema": "costflow.single_db_resource_plan.v1", "mode": "offline_resource_worksheet",
             "resource_profile": "cloud_disk_v1", "resource_plan_status": "blocked" if reasons else "arithmetic_complete_not_admitted",
             "metadata_sha256": record["metadata_sha256"], "source_object_bytes": record["source_bytes"],
-            "source_added_to_volume_bytes": source_added, "decoded_bytes": record["decoded_bytes"],
+            "source_added_to_source_input_bytes": source_added, "decoded_bytes": record["decoded_bytes"],
             "maximum_decoded_bytes": record["maximum_decoded_bytes"], "pgdata_components": components,
             "combined_pgdata_peak_bytes": pgdata_peak,
             "unmeasured_restore_peaks": sorted(k for k, v in components.items() if v is None),
             "source_sizes": source, "source_storage_reference_bytes": source_reference,
             "source_sizes_match_dump_snapshot": False, "source_sizes_are_restore_oracle": False,
-            "budget_basis": "caller_selected_conservative_allowances_not_measured_peaks",
+            "budget_basis": "source_bound_restore_envelope_and_per_phase_concurrency",
+            "budget_evidence_independently_verified": False,
+            "capacity_contract": "costflow.cloud_disk_capacity.v2",
+            "storage_placements": capacity["placements"], "filesystem_observations": capacity["filesystems"],
+            "windows_host_observations": capacity["windows_hosts"],
+            "windows_backing_growth_assumption": "every_additional_logical_byte_may_grow_backing_storage",
             "volume_binding_reference": disk["volume_binding_reference"], "volume_binding_verified": False,
+            "legacy_volume_available_bytes_used_for_capacity": False,
             "pgdata_budget_bytes": disk["pgdata_budget_bytes"],
             "pgdata_budget_includes": ["heap_toast", "indexes", "wal", "temp", "bootstrap"],
             "pgdata_subset_budgets": {"wal_bytes": disk["wal_budget_bytes"], "temp_bytes": disk["temp_budget_bytes"]},
             "image_peak_budget_bytes": disk["image_peak_budget_bytes"], "log_budget_bytes": disk["log_budget_bytes"],
-            "reserve_scope": "isolated_target", "effective_memory_available_bytes": available_memory,
+            "reserve_scope": "each_filesystem_and_each_windows_host", "effective_memory_available_bytes": available_memory,
             "postgres_cgroup_cap_bytes": pg_bytes, "pgdata_tmpfs_cap_bytes": 0, "phases": reports,
-            "missing_inputs": missing, "resource_blockers": reasons, "observed_resource_numbers_fresh": fresh,
+            "missing_inputs": sorted(set(missing)), "resource_blockers": sorted(set(reasons)),
+            "observed_resource_numbers_fresh": fresh and capacity["observations_fresh"],
             "disk_enforcement": disk["disk_enforcement"], "aggregate_disk_hard_quota_verified": False,
             "reserve_watch_stop_overshoot_possible": True,
             "proposed_runtime_limits": {"memory_bytes": pg_bytes, "swap_bytes": 0, "cpus": 1,

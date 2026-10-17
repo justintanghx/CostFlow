@@ -76,6 +76,96 @@ against a selected ceiling fits.
 
 ## Offline worksheet entry
 
+### Cloud disk capacity domains (offline contract v2)
+
+The explicit `cloud_disk_v1` worksheet now requires the nested
+`cloud_disk.capacity` contract `costflow.cloud_disk_capacity.v2`. The outer
+request/profile names remain unchanged. Old requests containing only
+`volume_available_bytes` return **blocked**; that legacy number and
+`root_available_bytes` cannot establish any of the new domains. This does not
+open private execution: `ACCEPTED_ADMISSION_SHA256` remains `None`.
+
+`placements` binds the four literal roles `source_input`, `controller_scratch`,
+`docker_data` and `docker_images` to keys in `filesystems`. Keys must identify
+actual filesystems, not role aliases. Each filesystem supplies
+`binding_reference`, `observed_at`, `available_bytes`, `reserve_bytes`,
+`windows_host_id` and `backing_reference`. The last two identify and bind its
+Windows VHDX backing filesystem; they cannot be inferred from Linux `df`.
+`windows_hosts` is keyed by actual Windows filesystem identity and supplies
+`binding_reference`, `observed_at`, `available_bytes` and `reserve_bytes`.
+Different VHDX files on the same host filesystem must reference the same key.
+Repeated physical observation references under different keys are rejected.
+Every capacity and backing relation needs its own current evidence, no older
+than 300 seconds or more than 60 seconds in the future. Unknown values produce
+blocked partial arithmetic; invalid nonnull values are rejected.
+
+The serial allocations are:
+
+| Phase | Source input filesystem | Controller scratch | Docker data | Docker images |
+| --- | --- | --- | --- | --- |
+| Separately authorized retrieval | Missing source only | 4MiB spool allowance | Log envelope | Additional image envelope |
+| Bounded decode, PG unstarted | Missing source only | Decoded ceiling +4MiB | Log envelope | Additional image envelope |
+| Startup/restore/readback | Missing source only | Measured decoded bytes +4MiB | Whole PGDATA envelope +log envelope | Additional image envelope |
+
+Roles on one filesystem are summed before one capacity comparison. Additional
+logical bytes from all filesystems on one Windows host are summed again for
+one backing-capacity comparison, conservatively assuming every additional byte
+can grow the VHDX. Host free bytes are never multiplied by VHDX count. Logical
+and physical checks are separate constraints, not capacities to add together.
+Each filesystem retains at least the selected `production_root_reserve_bytes`;
+each host comparison retains the maximum of its own and its child filesystem
+reserves. No selected reserve is reduced. Resident source bytes are already
+reflected in observed free space. WAL and temporary allowances remain subsets
+of the whole PGDATA envelope. Every sum/product is bounded to `2**60`; an
+overflow blocks rather than wrapping or saturating into a fitted plan.
+
+`budget_basis` must bind each of `maximum_decoded_bytes`, `pgdata_budget_bytes`,
+`image_peak_budget_bytes`, `log_budget_bytes`, `helper_memory_reserve_bytes`,
+`production_memory_reserve_bytes` and `production_root_reserve_bytes` to
+`selected_bytes`, `reference`, `evidence_sha256`, `source_metadata_sha256` and
+`method`. The source metadata hash must match the request, and selected bytes
+must match the corresponding allowance. Methods respectively are
+`bounded_decode_cap`, `restore_peak_envelope`,
+`additional_image_storage_envelope`, `bounded_log_envelope`,
+`concurrent_process_envelope` and `owner_selected_reserve` for both reserves.
+The evidence must substantiate the selected bounds, including heap/TOAST,
+indexes, WAL, temporary files and bootstrap in the restore envelope. A reference
+string or hash does not independently verify that evidence: the worksheet
+reports `budget_evidence_independently_verified=false` and never grants admission.
+
+`phase_memory` has the same three phase keys as the output. Each supplies
+`controller_bytes`, `client_bytes`, `concurrent_clients`, `probe_bytes`,
+`other_helper_bytes`, `postgres_bytes`, `reference` and `evidence_sha256`.
+`postgres_bytes` must be zero before startup and exactly the selected PG cap
+in startup/restore/readback. The retained private
+ceilings require at least 256MiB controller, two concurrent 2GiB clients and
+256MiB other helper allowance; the running probe adds 64MiB separately. The
+whole selected helper reserve must cover that process envelope. A decoder is
+one of those clients, not another full helper allocation. PG is unstarted in
+decode; its selected cgroup cap is added only in startup/restore/readback.
+Each phase then adds the selected production memory reserve and compares with
+the smaller of host MemAvailable and cgroup headroom. These are conservative
+process envelopes, not measured resident-memory peaks or changed runtime limits.
+
+The historical 5,114,422,667-byte expanded dump and approximately 3.77GiB live
+database describe different observations. Neither is a target restore peak,
+memory requirement, compression-derived estimate or a substitute for the
+source-bound restore envelope. Source-size observations remain explicitly
+separate from dump-snapshot identity and recovery oracles.
+
+Current reported `/var/tmp`, Docker PGDATA and Windows C: free capacities are
+distinct observations. The Ubuntu VHDX Windows backing location remains unknown;
+its prior registry lookup was denied. This change performs no replacement
+lookup, and that missing relationship keeps an actual worksheet blocked.
+Controller `statvfs` reserve-watch and Docker PGDATA `df`/`du` do not observe
+Windows host free capacity or replace this offline binding.
+
+The frozen shared-backend test packet still uses the old single-volume input.
+Its minimal follow-up is migration of that packet to these evidence fields;
+the adapter implementation itself consumes the retained plan outputs unchanged.
+This planner-only commit does not edit the four shared-backend files, migrate
+that packet, run its runtime simulations, or qualify any real restore.
+
 Copy [the incomplete request template](single-db.resource.template.json) to
 an existing private directory outside Git. Bind the exact metadata evidence
 SHA, source custody/residency, current resource observation, selected reserves
