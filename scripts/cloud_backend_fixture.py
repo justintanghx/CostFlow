@@ -227,26 +227,7 @@ def _run_fixed_fixture(*, runner=None):
         result["primary_error"] = cloud._error_record(error, stage)
         result["error_code"] = result["primary_error"]["code"]
     finally:
-        if run is not None:
-            result["postgres_start_attempted"] = getattr(run, "postgres_start_attempted", False)
-            result["postgres_start_dispatched"] = getattr(run, "postgres_start_dispatched", False)
-            result["execution_performed"] = result["execution_performed"] or result["postgres_start_dispatched"]
-            try:
-                result["cleanup"] = run.cleanup()
-            except Exception as error:
-                result["cleanup"] = {"complete": False, "errors": ["cloud_owned_cleanup_unverified"]}
-                result["cleanup_error"] = cloud._error_record(error, "cleanup")
-            if getattr(run, "startup_observer", None) is not None:
-                result["startup_diagnostics"] = run.startup_observer.record
-                if run.startup_observer.error:
-                    result["startup_observer_error"] = run.startup_observer.error
-            if getattr(run, "pg_state", None) is not None:
-                result["postgres_state"] = run.pg_state
-            if not result["cleanup"]["complete"]:
-                result["cleanup_error"] = result["cleanup_error"] or {
-                    "stage": "cleanup", "code": "cloud_owned_cleanup_unverified",
-                    "errors": result["cleanup"]["errors"]}
-                result.update(status="blocked", error_code="cloud_owned_cleanup_unverified")
+        cloud._finish_owned_result(run, result)
     return result
 
 

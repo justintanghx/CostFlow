@@ -25,9 +25,9 @@ from scripts.real_auth_stack import LABEL, OwnedStack
 
 GIB = 1024**3
 MIB = 1024**2
-PG_IMAGE_ID = "sha256:" + "a" * 64
-PROBE_IMAGE_ID = "sha256:" + "b" * 64
-STARTUP = ["/unit-only-entrypoint", "postgres"]
+PG_IMAGE_ID = cloud.PG_CONFIG_DIGEST
+PROBE_IMAGE_ID = "sha256:" + cloud.IMAGE_RECORDS["probe"][3][1]
+STARTUP = list(cloud.IMAGE_STARTUP)
 PAYLOAD = b"PGDMP-unit-data-not-an-archive"
 ORIGINAL_DECODE = cloud.CloudDockerRun.decode
 ORIGINAL_PUBLIC_ROUNDTRIP = public._FixedFixtureRun._roundtrip_public_dump
@@ -48,20 +48,21 @@ def packet():
             memory_limit_bytes=16 * GIB, memory_current_bytes=64 * MIB, pgdata_budget_bytes=12 * GIB,
             wal_budget_bytes=2 * GIB, temp_budget_bytes=2 * GIB, image_peak_budget_bytes=8 * GIB,
             log_budget_bytes=64 * MIB, disk_enforcement="reserve_watch_only", source_sizes=None))
-    return dict(schema="costflow.cloud_disk_restore_request.v1", resource=resource,
+    return dict(schema="costflow.cloud_disk_restore_request.v2", resource=resource,
                 source_sha256="d" * 64, decoded_sha256=hashlib.sha256(PAYLOAD).hexdigest(),
                 decoder_sha256="e" * 64, image_id=PG_IMAGE_ID, probe_image_id=PROBE_IMAGE_ID,
-                image_startup_sha256=retained._diagnostic_startup_digest(STARTUP))
+                image_startup_sha256=retained._diagnostic_startup_digest(STARTUP),
+                runtime_startup_sha256=cloud._runtime_identity()["startup_sha256"])
 
 
 def admission(packet):
-    return dict(schema="costflow.cloud_disk_restore_admission.v1", request_sha256=cloud.fingerprint(packet),
+    return dict(schema="costflow.cloud_disk_restore_admission.v2", request_sha256=cloud.fingerprint(packet),
                 apply_authorized=True, observed_at=datetime.now(UTC).isoformat(),
                 authorization_reference="unit-simulation-not-real-authorization",
                 evidence_reference="unit-simulation-not-real-evidence", **dict.fromkeys(cloud.QUALIFICATIONS, True))
 
 
-class FakeDocker:
+class _DockerModel:
     def __init__(self, failure=None):
         self.failure = failure
         self.calls, self.containers, self.volumes = [], {}, {}
@@ -200,12 +201,23 @@ def simulation(monkeypatch, tmp_path, packet):
     runs.mkdir(mode=0o700)
     monkeypatch.setattr(cloud, "INPUT_ROOT", vault)
     monkeypatch.setattr(cloud, "RUN_ROOT", runs)
+    monkeypatch.setattr(cloud, "PG_RUN_PARENT", runs)
     proof = admission(packet)
     monkeypatch.setattr(cloud, "ACCEPTED_ADMISSION_SHA256", cloud.fingerprint(proof))
     def forbidden(*args, **kwargs):
         pytest.fail("mock backend attempted a real child process")
     monkeypatch.setattr(retained.subprocess, "Popen", forbidden)
     monkeypatch.setattr(retained, "_default_secret", lambda: "unit-not-production-secret")
+    class Observer:
+        def __init__(self, run, password):
+            assert password == "unit-not-production-secret"
+            run.postgres_start_attempted = run.postgres_start_dispatched = True
+            run.docker("start", run.pg_id)
+            self.record = {"container_id": run.pg_id, "captured_bytes": 0, "excerpt": ""}
+            self.error = None
+        def finish(self):
+            return self.record
+    monkeypatch.setattr(cloud, "_StartupObserver", Observer)
     def decoded(run):
         path = run.directory / "decoded.dump"
         run.write_file(path, PAYLOAD)
@@ -431,7 +443,7 @@ def test_half_local_setup_removes_only_its_new_private_directory(monkeypatch, si
 def test_existing_operation_is_never_adopted_or_deleted(monkeypatch, simulation, packet):
     proof, runs = simulation
     monkeypatch.setattr(cloud, "uuid4", lambda: SimpleNamespace(hex="1" * 32))
-    existing = runs / ("run-" + "1" * 32)
+    existing = runs / ("costflow-private-restore-" + "1" * 32)
     existing.mkdir(mode=0o700)
     marker = existing / "user-file"
     marker.write_bytes(b"user-owned-unit-marker")
@@ -617,7 +629,7 @@ def render_json_projection(template, info):
     return rendered
 
 
-class PublicDocker(FakeDocker):
+class PublicDocker(_DockerModel):
     """Fixed fixture simulation only; never a child process or a valid dump."""
 
     def __init__(self, failure=None, *, store="classic"):
@@ -681,6 +693,8 @@ class PublicDocker(FakeDocker):
             if "/bin/bash" in args:
                 assert args[-1] == public.DUMP_COMMAND
                 return self.result(argv, base64.b64encode(PAYLOAD).decode("ascii"))
+            if "psql" in args and args[-1] == retained.METADATA_SQL:
+                return _DockerModel.__call__(self, argv, **kwargs)
             if "psql" in args:
                 assert args[-2] == "--command" and args[-1] in (public.SEED_SQL, public.READBACK_SQL)
                 if args[-1] == public.SEED_SQL:
@@ -717,6 +731,10 @@ class PublicDocker(FakeDocker):
             except (KeyError, TypeError, AttributeError):
                 result = self.result(argv, code=1, stderr="unit-template-error")
         return result
+
+
+class FakeDocker(PublicDocker):
+    """Same fixed backend simulation, entered only through mocked private admission."""
 
 
 class NonzeroPublicDocker(PublicDocker):
@@ -2163,15 +2181,16 @@ def test_public_layout_keeps_pgdata_initdb_and_both_server_paths_aligned():
     assert syntax.returncode == 0, syntax.stderr
 
 
-def test_private_caller_retains_original_pg_volume_destination(simulation, packet):
+def test_private_caller_uses_shared_parent_destination_after_mock_admission(simulation, packet):
     proof, _ = simulation
     docker = FakeDocker()
     run = cloud.CloudDockerRun(packet, cloud.admit(packet, proof), admission=proof, runner=docker)
     try:
+        run._bind_images()
         run.volume = run.owner.create_owned_volume()
         run.pg_id = run.create_container("pg", retained.SUPABASE_DIAGNOSTIC_IMAGE, PG_IMAGE_ID, startup=STARTUP)
         created = next(args for args in docker.calls if args[0] == "create")
-        assert docker.flags(created, "--mount") == ["type=volume,source=" + run.volume + ",target=/var/lib/postgresql/data"]
+        assert docker.flags(created, "--mount") == ["type=volume,source=" + run.volume + ",target=/var/lib/postgresql"]
         assert docker.container(run.pg_id)["Config"]["Env"] == ["PGDATA=/var/lib/postgresql/data"]
     finally:
         assert run.cleanup()["complete"]
@@ -2188,3 +2207,170 @@ def test_shared_backend_preserves_public_runtime_identity_without_reverse_import
     assert not any(isinstance(n, ast.ImportFrom) and any(alias.name == "cloud_backend_fixture" for alias in n.names)
                    or isinstance(n, ast.Import) and any("cloud_backend_fixture" in alias.name for alias in n.names)
                    for n in ast.walk(tree))
+
+
+def test_closed_shared_private_gate_precedes_runtime_reads_signals_and_inputs(monkeypatch, packet):
+    limits, proof = cloud.policy(packet), admission(packet)
+    monkeypatch.setattr(cloud, "ACCEPTED_ADMISSION_SHA256", None)
+    def forbidden(*args, **kwargs):
+        pytest.fail("unadmitted shared private backend performed a side effect")
+    for name in ("_runtime_identity", "_bootstrap", "private_directory", "_cancel_signals"):
+        monkeypatch.setattr(cloud, name, forbidden)
+    monkeypatch.setattr(retained, "_default_secret", forbidden)
+    monkeypatch.setattr(retained, "_diagnostic_record", forbidden)
+    monkeypatch.setattr(retained.subprocess, "Popen", forbidden)
+    result = cloud.execute(packet, proof, apply=True, runner=forbidden)
+    assert result["primary_error"]["code"] == "cloud_execution_not_qualified"
+    assert result["cleanup_error"] is None and result["cleanup"]["complete"]
+    with pytest.raises(retained.RestoreFailure, match="cloud_execution_not_qualified"):
+        cloud.CloudDockerRun(packet, limits, admission=proof, runner=forbidden)
+    assert cloud.execute(packet, runner=forbidden)["status"] == "planned_not_admitted"
+    assert cloud.entry(["--request-sha256", "a" * 64, "--apply"], stdout=StringIO(), runner=forbidden) == 2
+
+
+@pytest.mark.parametrize("change,expected", [
+    ("v1_request", "cloud_request_rejected"), ("v1_admission", "cloud_explicit_admission_required"),
+    ("missing_runtime", "cloud_request_rejected"), ("wrong_runtime", "cloud_runtime_startup_binding_rejected"),
+    ("wrong_vendor", "cloud_startup_binding_rejected"),
+])
+def test_old_or_unbound_private_approval_is_rejected_before_paths(monkeypatch, packet, change, expected):
+    if change == "v1_request":
+        packet["schema"] = "costflow.cloud_disk_restore_request.v1"
+        del packet["runtime_startup_sha256"]
+    elif change == "missing_runtime":
+        del packet["runtime_startup_sha256"]
+    elif change == "wrong_runtime":
+        packet["runtime_startup_sha256"] = "f" * 64
+    elif change == "wrong_vendor":
+        packet["image_startup_sha256"] = "f" * 64
+    proof = admission(packet)
+    if change == "v1_admission":
+        proof["schema"] = "costflow.cloud_disk_restore_admission.v1"
+    monkeypatch.setattr(cloud, "ACCEPTED_ADMISSION_SHA256", cloud.fingerprint(proof))
+    def forbidden(*args, **kwargs):
+        pytest.fail("old approval reached private inputs, resources or cancellation handlers")
+    monkeypatch.setattr(cloud, "private_directory", forbidden)
+    monkeypatch.setattr(cloud, "_cancel_signals", forbidden)
+    monkeypatch.setattr(retained, "_default_secret", forbidden)
+    result = cloud.execute(packet, proof, apply=True, runner=forbidden)
+    assert result["primary_error"]["code"] == expected and result["cleanup"]["complete"]
+    assert not result["execution_performed"]
+
+
+def test_shared_private_flow_keeps_limits_serial_order_and_request_identity(simulation, packet, monkeypatch):
+    proof, runs = simulation
+    before, events = cloud.canonical(packet), []
+    original_layout = cloud._FixedPGRun._check_public_layout
+    original_ready = cloud._FixedPGRun.wait_ready
+    observer = cloud._StartupObserver
+    class Docker(FakeDocker):
+        def __call__(self, argv, **kwargs):
+            if "pg_restore" in argv:
+                events.append("restore")
+            return super().__call__(argv, **kwargs)
+    docker = Docker()
+    def layout(run):
+        events.append("layout")
+        assert docker.container(run.pg_id)["State"]["Running"] is False
+        return original_layout(run)
+    def decode(run):
+        events.append("decode")
+        assert docker.container(run.pg_id)["State"]["Running"] is False
+        assert run.limits["pg_memory_bytes"] == 2048 * MIB
+        assert run.limits["pgdata_bytes"] == 12 * GIB and run.limits["decode_bytes"] == 5 * GIB
+        assert run.limits["total_seconds"] == 1800 and run.limits["cleanup_seconds"] == 90
+        assert run.limits["decode_seconds"] == 180
+        assert run.run_root.parent == runs and run.run_root.name.startswith("costflow-private-restore-")
+        assert run.run_root.stat().st_mode & 0o777 == 0o700
+        run.write_file(run.directory / "decoded.dump", PAYLOAD)
+    def attach(run, password):
+        events.append("attach")
+        return observer(run, password)
+    def ready(run):
+        events.append("ready")
+        return original_ready(run)
+    monkeypatch.setattr(cloud._FixedPGRun, "_check_public_layout", layout)
+    monkeypatch.setattr(cloud.CloudDockerRun, "decode", decode)
+    monkeypatch.setattr(cloud, "_StartupObserver", attach)
+    monkeypatch.setattr(cloud._FixedPGRun, "wait_ready", ready)
+    result = cloud.execute(packet, proof, apply=True, runner=docker)
+    assert result["status"] == "bounded_restore_readback_completed_not_qualified", result
+    assert events == ["layout", "decode", "attach", "ready", "restore"]
+    assert cloud.canonical(packet) == before
+    assert result["runtime_identity"]["startup_sha256"] == packet["runtime_startup_sha256"]
+    assert result["runtime_identity"]["requires_new_private_admission"]
+    pg = next(args for args in docker.calls if args[0] == "create" and docker.flags(args, "--name")[0].endswith("-pg"))
+    assert docker.flags(pg, "--memory") == docker.flags(pg, "--memory-swap") == [str(2048 * MIB)]
+    assert docker.flags(pg, "--pids-limit") == ["64"] and docker.flags(pg, "--cap-drop") == ["ALL"]
+    actual = docker.flags(pg, "--entrypoint") + pg[pg.index(retained.SUPABASE_DIAGNOSTIC_IMAGE) + 1:]
+    assert result["runtime_identity"]["actual_argv_sha256"] == cloud.fingerprint(actual)
+    assert result["primary_error"] is result["cleanup_error"] is None and result["cleanup"]["complete"]
+    assert not any(result[key] for key in ("ready", "execution_supported", "restore_admitted", "complete_recovery_qualified", "application_restore_qualified"))
+    assert not docker.volumes and not docker.containers and not list(runs.iterdir())
+
+
+@pytest.mark.parametrize("fault", ["owner", "existing_data"])
+def test_private_layout_failure_never_decodes_or_starts_pg(simulation, packet, monkeypatch, fault):
+    proof, _ = simulation
+    class Docker(FakeDocker):
+        def __call__(self, argv, **kwargs):
+            result = super().__call__(argv, **kwargs)
+            if argv[5] == "create" and self.flags(argv[5:], "--name")[0].endswith("-pg") and fault == "existing_data":
+                self.count = 1
+            if argv[-1] == cloud.LAYOUT_PROBE and fault == "owner":
+                result.stdout = "0:0:755\ndirectory\nrejected\nabsent\n"
+            return result
+    def forbidden(*args, **kwargs):
+        pytest.fail("private layout rejection reached decode or startup")
+    monkeypatch.setattr(cloud.CloudDockerRun, "decode", forbidden)
+    monkeypatch.setattr(cloud, "_StartupObserver", forbidden)
+    docker = Docker()
+    result = cloud.execute(packet, proof, apply=True, runner=docker)
+    assert result["primary_error"]["stage"] == "pg_layout_preflight"
+    assert result["primary_error"]["code"] == ("fixture_volume_parent_owner_mode_rejected" if fault == "owner" else "fixture_copy_up_target_not_empty")
+    assert not result["execution_performed"] and not result["postgres_start_attempted"]
+    assert result["cleanup"]["complete"] == (fault == "owner")
+
+
+@pytest.mark.parametrize("cleanup_fails", [False, True])
+def test_private_early_exit_keeps_primary_and_cleanup_separate(simulation, packet, cleanup_fails):
+    proof, _ = simulation
+    class Docker(FakeDocker):
+        def __call__(self, argv, **kwargs):
+            result = super().__call__(argv, **kwargs)
+            if argv[5] == "start" and self.container(argv[-1])["Name"].endswith("-pg"):
+                self.container(argv[-1])["State"].update(Status="exited", Running=False, ExitCode=1, OOMKilled=False)
+                if cleanup_fails:
+                    self.failure = "container_remove"
+            return result
+    result = cloud.execute(packet, proof, apply=True, runner=Docker())
+    assert result["primary_error"]["code"] == "fixture_postgres_exited_before_ready"
+    assert result["postgres_state"]["exit_code"] == 1 and not result["postgres_state"]["oom_killed"]
+    assert result["cleanup"]["complete"] is not cleanup_fails
+    assert (result["cleanup_error"] is not None) == cleanup_fails
+    if cleanup_fails:
+        assert result["error_code"] == "cloud_owned_cleanup_unverified"
+
+
+@pytest.mark.parametrize("store", ["classic", "containerd"])
+@pytest.mark.parametrize("wrong_id", [False, True])
+def test_private_store_specific_ids_are_bound_without_mutating_request(simulation, packet, monkeypatch, store, wrong_id):
+    if store == "containerd":
+        packet["image_id"] = "sha256:" + cloud.IMAGE_RECORDS["pg"][1][1]
+        packet["probe_image_id"] = "sha256:" + cloud.IMAGE_RECORDS["probe"][1][1]
+    if wrong_id:
+        packet["image_id"] = "sha256:" + "f" * 64
+    proof = admission(packet)
+    monkeypatch.setattr(cloud, "ACCEPTED_ADMISSION_SHA256", cloud.fingerprint(proof))
+    directory = cloud.INPUT_ROOT / cloud.fingerprint(packet)
+    directory.mkdir(mode=0o700, exist_ok=True)
+    before = cloud.canonical(packet)
+    docker = FakeDocker(store=store)
+    result = cloud.execute(packet, proof, apply=True, runner=docker)
+    assert cloud.canonical(packet) == before
+    assert result["cleanup"]["complete"]
+    if wrong_id:
+        assert result["primary_error"]["code"] == "cloud_cached_image_binding_rejected"
+        assert not any(args[:2] == ["volume", "create"] for args in docker.calls)
+    else:
+        assert result["status"] == "bounded_restore_readback_completed_not_qualified", result

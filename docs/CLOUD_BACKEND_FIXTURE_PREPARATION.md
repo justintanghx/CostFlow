@@ -31,11 +31,11 @@ observation and cleanup mechanics live in `_FixedPGRun` in the existing
 retains only its plan, literal seed and micro roundtrip. The backend never
 imports the public fixture module. Mechanism reuse does not confer admission
 or copy the public fixture's resource limits into a private caller.
-The public sample alone mounts its new empty named volume at
+Both callers now mount their newly owned empty named volume at
 `/var/lib/postgresql`, using normal initial Docker copy-up from that fixed image
 directory. The supplied read-only image observation recorded105:106/mode0755
-there and no `data` child; it did not qualify actual volume copy-up. The private
-caller retains its original `/var/lib/postgresql/data` mount destination.
+there and no `data` child. The later public sample qualified only its exact
+fixed three-row roundtrip; it did not execute the private caller.
 `PGDATA`, initdb, temporary PG and the final vendor `data_directory` all remain
 `/var/lib/postgresql/data`. The fixed nonroot user creates that new child through
 the unchanged entrypoint; no parent/host chmod, chown, root or capability repair
@@ -46,11 +46,11 @@ owned volume, including its root, data child and any other copied contents.
 The preflight rechecks volume ownership and exact mounts, rejects any copy-up
 contents through the existing unexpected-content retention rule, and requires
 parent105:106/mode0755, a real directory, write/search access and an absent
-`data` child (including no dangling symlink). The public bootstrap repeats the
+`data` child (including no dangling symlink). The shared bootstrap repeats the
 fixed checks before invoking the entrypoint, and rejects a nonempty parent.
 Normal copy-up is not assumed successful: wrong ownership/mode, read-only
 backing, preexisting PGDATA or unexpected copied files block without repair.
-Creation, work and cleanup bind the public parent destination to the same
+Creation, work and cleanup bind the fixed parent destination to the same
 owned volume; an unexpected mount is retained. All existing reserve/inode and
 whole-volume soft-budget thresholds remain unchanged.
 Public output uses a new, exclusively created0700
@@ -59,10 +59,13 @@ Public output uses a new, exclusively created0700
 symlinks are never adopted. Root/file identities remain checked throughout;
 successful cleanup removes only the exact owned files and empty directories.
 Uncertain identities or unknown files retain the task directory with an
-incomplete cleanup receipt. The private caller keeps its original root.
+incomplete cleanup receipt. After admitted construction only, the private caller
+uses a separate exclusive `/var/tmp/costflow-private-restore-<run-id>` root with
+the same identity/cleanup rules. Its input root remains unchanged; no real input
+is staged here.
 Controller `statvfs` watches the scratch filesystem; Docker probe `df`/`du`
-separately watches the owned PGDATA filesystem. Both retain their fixed4GiB
-space and10000-inode reserve checks. Neither observes Windows backing-volume
+separately watches the owned PGDATA filesystem. The public sample retains its fixed4GiB/10000-inode checks; the private caller
+uses its existing validated policy limits. Neither observes Windows backing-volume
 free space. Logical filesystem headroom does not establish host capacity;
 moving scratch does not admit execution, and the Ubuntu VHDX host location
 remains unknown.
@@ -78,16 +81,16 @@ places `docker-entrypoint.sh`; the image startup argv is preserved. OwnedStack
 failures produce sanitized blocked JSON and the actual cleanup receipt. An
 outer failure without a receipt explicitly reports cleanup as unverified.
 
-Public results retain `primary_error` and `cleanup_error` separately, including
-when the overall error is cleanup-unverified. Public container inspect uses one
+Both callers retain `primary_error` and `cleanup_error` separately, including
+when the overall error is cleanup-unverified. Both callers use one
 fixed Go JSON projection containing every existing identity, isolation and
 cleanup input; optional absent fields use map lookup, and the existing64KiB
 per-stream command-output rejection remains. Raw inspect and provider errors
-are never exported. Private inspect and callers keep their existing behavior.
+are never exported. Public and private execution now use the same finite inspector.
 Readiness checks the fixed owned PG ID and state before and after each probe;
 an exited/dead/removing container blocks immediately with its exit/OOM state.
 
-The public first start now uses an owned `start --attach` observer with closed
+Both callers use an owned `start --attach` observer with closed
 stdin and private pipes. The existing collector drains both pipes on a separate
 thread while readiness runs, with at most64KiB combined capture and a15-second
 window; readiness retains its120-second bound. Each stream is reconstructed
@@ -105,8 +108,8 @@ observer reclamation is safe; an old supervisor recursively sending TERM on
 early cancellation is still unsafe. Required minimal supervisor delta:
 
 1. Send early-cancel TERM/INT only to the exact owned controller PID, never to
-   its whole group or all descendants. The public controller installs temporary
-   handlers before resource work and defers signals across observer registration
+   its whole group or all descendants. The controller installs temporary
+   handlers before resource work (and, for private execution, only after admission) and defers signals across observer registration
    and cleanup. It reclaims the exact observer with SIGKILL before other cleanup.
 2. Do not send catchable signals to any remaining descendant until attach
    observers are verified absent. At the unchanged hard cutoff, reclaim only
@@ -118,7 +121,7 @@ early cancellation is still unsafe. Required minimal supervisor delta:
    of signal isolation under that old supervisor is made, and execution remains
    blocked pending this external binding. No automatic rerun is authorized.
 
-Public output separately records PG start attempted and client dispatched. An
+Both callers separately record PG start attempted and client dispatched. An
 observer is published before Popen; a returned Popen marks dispatch immediately,
 even if thread startup fails. Such a failure retains `execution_performed=true`
 without claiming PG reached readiness, and precise client cleanup still runs.
@@ -156,9 +159,25 @@ Creation snapshots the typed contract for cleanup, which also checks reference,
 platform, owned ID/name/labels/request binding. A missing typed contract or leaf
 descriptor cannot downgrade to classic or image-only ownership.
 
-`CloudDockerRun.__init__`, private CLI admission and the absent admission pin
-remain intact. The new bootstrap belongs only to the fixed public fixture;
-the private request/startup contract gains no qualification from it.
+The admission pin remains `None`, and private admission still precedes input
+paths, credentials, handlers, Docker or child processes. Private request and
+admission schemas are now v2: `runtime_startup_sha256` binds the complete fixed
+bootstrap/startup body, separately from the vendor-only `image_startup_sha256`.
+Old v1 approvals and mismatched runtime identities reject. The result records
+the literal created argv hash, including its intrinsic expiry arguments; the
+new backend/source/runtime must be independently rebound before any pin opens.
+Private limits come only from its existing policy (including1800-second total,
+90-second cleanup,180-second decode and the selected memory/PGDATA budgets),
+never from the public micro profile. The sequence is unstarted PG creation and
+layout verification, bounded decode, owned attach/readiness, then stdin restore;
+decode and PG startup do not run concurrently. The existing capacity planner
+is unchanged and its storage-domain admission gap remains unresolved.
+
+The independently reviewed5ab1f9f8 public pass covered one new cluster, two
+fresh databases and three fixed rows, with automatic zero-resource cleanup.
+It did not exercise custom roles/GRANT or verify owner/ACL readback; preserving
+restore flags alone is not ACL migration evidence. It does not qualify the
+new private path, real input custody, capacity, cross-cluster or full recovery.
 A public result never admits private apply or marks backend,
 storage, complete recovery or application recovery qualified. A micro pass
 cannot establish real dump capacity, extension compatibility or business

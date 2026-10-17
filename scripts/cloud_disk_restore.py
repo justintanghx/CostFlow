@@ -18,7 +18,7 @@ import stat
 import subprocess
 import threading
 import time
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from datetime import datetime
 from pathlib import Path
 from uuid import uuid4
@@ -39,7 +39,7 @@ MIB = 1024**2
 CLIENT_AS_BYTES = 2048 * MIB
 SHA = re.compile(r"[0-9a-f]{64}")
 REQUEST_KEYS = {"schema", "resource", "source_sha256", "decoded_sha256", "decoder_sha256",
-                "image_id", "probe_image_id", "image_startup_sha256"}
+                "image_id", "probe_image_id", "image_startup_sha256", "runtime_startup_sha256"}
 QUALIFICATIONS = {"source_identity_qualified", "docker_backend_qualified", "storage_budget_qualified",
                   "owned_failure_cleanup_qualified", "platform_execution_authorization_qualified",
                   "soft_disk_overshoot_accepted", "controller_loss_retention_accepted"}
@@ -65,8 +65,8 @@ def fingerprint(value):
 
 def policy(request, *, now=None):
     require(type(request) is dict and set(request) == REQUEST_KEYS
-            and request["schema"] == "costflow.cloud_disk_restore_request.v1", "cloud_request_rejected")
-    for key in ("source_sha256", "decoded_sha256", "decoder_sha256", "image_startup_sha256"):
+            and request["schema"] == "costflow.cloud_disk_restore_request.v2", "cloud_request_rejected")
+    for key in ("source_sha256", "decoded_sha256", "decoder_sha256", "image_startup_sha256", "runtime_startup_sha256"):
         require(type(request[key]) is str and SHA.fullmatch(request[key]), "cloud_identity_rejected")
     for key in ("image_id", "probe_image_id"):
         require(type(request[key]) is str and retained.IMAGE_ID_RE.fullmatch(request[key]), "cloud_image_id_rejected")
@@ -93,7 +93,7 @@ def admit(request, admission, *, now=None):
             "cloud_execution_not_qualified")
     require(type(admission) is dict and set(admission) == ADMISSION_KEYS
             and fingerprint(admission) == ACCEPTED_ADMISSION_SHA256
-            and admission["schema"] == "costflow.cloud_disk_restore_admission.v1"
+            and admission["schema"] == "costflow.cloud_disk_restore_admission.v2"
             and admission["apply_authorized"] is True
             and all(admission[k] is True for k in QUALIFICATIONS), "cloud_explicit_admission_required")
     require(admission["request_sha256"] == fingerprint(request), "cloud_admission_request_mismatch")
@@ -109,6 +109,10 @@ def admit(request, admission, *, now=None):
         raise retained.RestoreFailure("cloud_fresh_admission_required") from None
     limits = policy(request, now=now)
     require(request["resource"]["source_present_on_target"] is True, "cloud_private_source_not_present")
+    require(request["image_startup_sha256"] == retained._diagnostic_startup_digest(IMAGE_STARTUP),
+            "cloud_startup_binding_rejected")
+    require(request["runtime_startup_sha256"] == _runtime_identity()["startup_sha256"],
+            "cloud_runtime_startup_binding_rejected")
     return limits
 
 
@@ -516,6 +520,38 @@ def _cancel_signals():
             signal.signal(sig, handler)
 
 
+def _runtime_identity(bootstrap=None):
+    bootstrap = _bootstrap() if bootstrap is None else bootstrap
+    startup = ["/bin/bash", "-c", bootstrap, "costflow-public-bootstrap", *IMAGE_STARTUP]
+    return {"schema": "costflow.fixed_pg_runtime.v1",
+            "bootstrap_sha256": hashlib.sha256(bootstrap.encode("ascii")).hexdigest(),
+            "startup_sha256": fingerprint(startup), "actual_argv_sha256": None,
+            "requires_new_private_admission": True}
+
+
+def _finish_owned_result(run, result):
+    if run is None:
+        return
+    result["postgres_start_attempted"] = getattr(run, "postgres_start_attempted", False)
+    result["postgres_start_dispatched"] = getattr(run, "postgres_start_dispatched", False)
+    result["execution_performed"] = result["execution_performed"] or result["postgres_start_dispatched"]
+    try:
+        result["cleanup"] = run.cleanup()
+    except Exception as error:
+        result["cleanup"] = {"complete": False, "errors": ["cloud_owned_cleanup_unverified"]}
+        result["cleanup_error"] = _error_record(error, "cleanup")
+    if getattr(run, "startup_observer", None) is not None:
+        result["startup_diagnostics"] = run.startup_observer.record
+        if run.startup_observer.error:
+            result["startup_observer_error"] = run.startup_observer.error
+    if getattr(run, "pg_state", None) is not None:
+        result["postgres_state"] = run.pg_state
+    if not result["cleanup"]["complete"]:
+        result["cleanup_error"] = result["cleanup_error"] or {
+            "stage": "cleanup", "code": "cloud_owned_cleanup_unverified", "errors": result["cleanup"]["errors"]}
+        result.update(status="blocked", error_code="cloud_owned_cleanup_unverified")
+
+
 class _CloudOwnedRun:
     """Internal ownership/isolation mechanics; no input or execution entrypoint."""
 
@@ -803,6 +839,10 @@ class _FixedPGRun(_CloudOwnedRun):
         self.postgres_start_attempted = self.postgres_start_dispatched = False
         self.pg_state = None
         self.bootstrap = _bootstrap()
+        self.runtime_identity = _runtime_identity(self.bootstrap)
+        if "runtime_startup_sha256" in request:
+            require(request["runtime_startup_sha256"] == self.runtime_identity["startup_sha256"],
+                    "cloud_runtime_startup_binding_rejected")
         self.image_bindings = {}
         self._init_owned(request, limits, runner=runner, clock=clock)
         self.owner = _FixedPGOwner({}, runner=self._owner_command,
@@ -943,8 +983,11 @@ class _FixedPGRun(_CloudOwnedRun):
             binding = {k: definition[k] for k in ("reference", "target", "manifest", "config_digest", "platform")}
             binding["store"] = store
             self.image_bindings[kind] = binding
-            self.request["image_id" if kind == "pg" else "probe_image_id"] = (
-                binding["config_digest"] if store == "classic" else binding["target"]["digest"])
+            key = "image_id" if kind == "pg" else "probe_image_id"
+            expected = binding["config_digest"] if store == "classic" else binding["target"]["digest"]
+            require(self.request.get(key) in (None, expected), "cloud_cached_image_binding_rejected")
+            if self.request.get(key) is None:  # Only the compiled public plan has unbound IDs.
+                self.request[key] = expected
         return store
 
     def _pg_runtime(self, startup):
@@ -961,16 +1004,18 @@ class _FixedPGRun(_CloudOwnedRun):
             "fixture_default_readback_rejected")
 
 
-class CloudDockerRun(_CloudOwnedRun):
+class CloudDockerRun(_FixedPGRun):
     """Private input route: admission always precedes paths or owned resources."""
 
     def __init__(self, request, limits, *, admission=None, runner=None, clock=time.monotonic):
         require(limits == admit(request, admission), "cloud_runtime_policy_binding_rejected")
         self.owner, self.active_children, self.directory_identity = None, set(), None
+        self.owned_run_root = self.startup_observer = self.pg_state = None
+        self.postgres_start_attempted = self.postgres_start_dispatched = False
         self.source_dir = INPUT_ROOT / limits["request_sha256"]
         private_directory(INPUT_ROOT)
         private_directory(self.source_dir)
-        self._init_owned(request, limits, runner=runner, clock=clock)
+        self._init_fixed_pg(request, limits, runner=runner, clock=clock)
 
     def decode(self):
         source_path = self.source_dir / "source.dump.zst"
@@ -1011,78 +1056,78 @@ class CloudDockerRun(_CloudOwnedRun):
 
 
 def execute(request, admission=None, *, apply=False, runner=None):
-    result = {"schema": "costflow.cloud_disk_restore_result.v1", "status": "blocked", "ready": False,
+    result = {"schema": "costflow.cloud_disk_restore_result.v2", "status": "blocked", "ready": False,
               "execution_supported": False, "restore_admitted": False, "execution_performed": False,
               "complete_recovery_qualified": False, "application_restore_qualified": False,
               "aggregate_disk_hard_quota": False, "controller_loss_cleanup_guaranteed": False,
-              "soft_disk_budget_overshoot_possible": True, "cleanup": {"complete": True, "errors": []}}
+              "soft_disk_budget_overshoot_possible": True, "cleanup": {"complete": True, "errors": []},
+              "primary_error": None, "cleanup_error": None, "startup_diagnostics": None}
     run = None
-    try:
-        limits = admit(request, admission) if apply else policy(request)
-        result["policy"] = limits
-        if not apply:
-            result["status"] = "planned_not_admitted"
-            return result
-        if runner is None:
-            controller_limits()
-        run = CloudDockerRun.__new__(CloudDockerRun)
-        CloudDockerRun.__init__(run, request, limits, admission=admission, runner=runner, clock=time.monotonic)
-        # No credential helper: every command uses the new private empty Docker config.
-        for image, key in ((retained.SUPABASE_DIAGNOSTIC_IMAGE, "image_id"), (PROBE_IMAGE, "probe_image_id")):
-            image_id, _ = retained._image_provenance(runner=run.command, image=image, timeout=run.remaining(10))
-            require(image_id == request[key], "cloud_cached_image_binding_rejected")
-        raw = run.docker("image", "inspect", "--format", "{{json .Config}}", retained.SUPABASE_DIAGNOSTIC_IMAGE)
-        config = json.loads(raw)
-        startup = (config.get("Entrypoint") or []) + (config.get("Cmd") or [])
-        require(retained._diagnostic_startup_digest(startup) == request["image_startup_sha256"], "cloud_startup_binding_rejected")
-        run.volume = run.owner.create_owned_volume()
-        run.probe_id = run.create_container("probe", PROBE_IMAGE, request["probe_image_id"])
-        run.docker("start", run.probe_id, monitor=False)
-        run.observe_volume(require_empty=True)
-        run.decode()
-        # Ephemeral local target password is generated only after pinned admission.
-        password = retained._default_secret()
-        run.write_file(run.directory / "postgres.env", (
-            "POSTGRES_USER=supabase_admin\nPOSTGRES_DB=postgres\nPGDATA=/var/lib/postgresql/data\n"
-            + "POSTGRES_PASSWORD=" + password + "\nPGPASSWORD=" + password + "\n").encode())
-        run.pg_id = run.create_container("pg", retained.SUPABASE_DIAGNOSTIC_IMAGE, request["image_id"], startup=startup)
-        run.observe_volume(require_empty=True)
-        run.docker("start", run.pg_id)
-        result["execution_performed"] = True
-        ready_deadline = min(run.clock() + 120, run.deadline - CLEANUP_SECONDS)
-        while True:
-            probe = run.command(["docker", "exec", run.pg_id, "pg_isready", "-U", "supabase_admin", "-t", "1"], timeout=5)
-            if probe.returncode == 0:
-                break
-            require(run.clock() < ready_deadline, "cloud_postgres_ready_timeout")
-            time.sleep(0.2)
-        retained._create_restore_database(runner=run.command, container_id=run.pg_id,
-            database="costflow_restore", timeout=run.remaining(30))
-        path = run.directory / "decoded.dump"
-        with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW), "rb") as archive:
-            require(retained._diagnostic_file_identity(os.fstat(archive.fileno())) == run.immutable_files[path],
-                    "cloud_restore_source_changed")
-            restored = retained._restore_dump(runner=lambda argv, **kw: run.command(argv, stdin_fd=archive.fileno(), **kw),
-                container_id=run.pg_id, database="costflow_restore", no_owner=False, no_acl=False, schemas=(),
-                timeout=run.remaining(1200), stdin_archive=True)
-            require(restored.returncode == 0 and archive.tell() == limits["decoded_bytes"], "cloud_restore_failed_or_input_incomplete")
-        metadata = retained._read_metadata(runner=run.command, container_id=run.pg_id,
-                                          database="costflow_restore", timeout=run.remaining(30))
-        result["readback"] = {k: metadata.get(k) for k in ("server_version", "schema_count", "table_count", "extension_count")}
-        result["status"] = "bounded_restore_readback_completed_not_qualified"
-    except (retained.RestoreFailure, OSError, ValueError, TypeError, KeyError) as error:
-        result["error_code"] = error.error_code if isinstance(error, retained.RestoreFailure) else "cloud_operation_failed"
-    except Exception:
-        result["error_code"] = "cloud_operation_failed"
-    finally:
-        if run is not None:
-            try:
-                result["cleanup"] = run.cleanup()
-            except Exception:
-                result["cleanup"] = {"complete": False, "errors": ["cloud_owned_cleanup_unverified"]}
-            if not result["cleanup"]["complete"]:
-                result["status"] = "blocked"
-                result["error_code"] = "cloud_owned_cleanup_unverified"
+    stage = "admission"
+    with ExitStack() as cancellation:
+        try:
+            limits = admit(request, admission) if apply else policy(request)
+            result["policy"] = limits
+            if not apply:
+                result["status"] = "planned_not_admitted"
+                return result
+            # No handler, metadata read, path or process precedes pinned admission.
+            cancellation.enter_context(_cancel_signals())
+            if runner is None:
+                controller_limits()
+            stage = "prepare_owned_target"
+            run = CloudDockerRun.__new__(CloudDockerRun)
+            CloudDockerRun.__init__(run, request, limits, admission=admission, runner=runner, clock=time.monotonic)
+            result["runtime_identity"] = run.runtime_identity
+            stage = "bind_images"
+            result["image_store"] = run._bind_images()
+            result["image_bindings"] = run.image_bindings
+            require(retained._diagnostic_startup_digest(IMAGE_STARTUP) == request["image_startup_sha256"],
+                    "cloud_startup_binding_rejected")
+            stage = "create_owned_resources"
+            run.volume = run.owner.create_owned_volume()
+            run.probe_id = run.create_container("probe", PROBE_IMAGE, request["probe_image_id"])
+            run.docker("start", run.probe_id, monitor=False)
+            run.observe_volume(require_empty=True)
+            password = retained._default_secret()  # New target only, after admission.
+            run.write_file(run.directory / "postgres.env", (
+                "POSTGRES_USER=supabase_admin\nPOSTGRES_DB=postgres\nPGDATA=/var/lib/postgresql/data\n"
+                + "POSTGRES_PASSWORD=" + password + "\nPGPASSWORD=" + password + "\n").encode())
+            run.pg_id = run.create_container("pg", retained.SUPABASE_DIAGNOSTIC_IMAGE,
+                                             request["image_id"], startup=IMAGE_STARTUP)
+            config = run.expected_config["pg"]
+            run.runtime_identity["actual_argv_sha256"] = fingerprint(config["entrypoint"] + config["cmd"])
+            stage = "pg_layout_preflight"
+            result["layout_preflight"] = run._check_public_layout()
+            stage = "decode"
+            run.decode()  # PG is still unstarted: preserve the original memory phase model.
+            stage = "postgres_startup"
+            run.startup_observer = _StartupObserver(run, password)
+            stage = "postgres_readiness"
+            run.wait_ready()
+            result["startup_diagnostics"] = run.startup_observer.finish()
+            run._check_defaults()
+            stage = "restore"
+            retained._create_restore_database(runner=run.command, container_id=run.pg_id,
+                database="costflow_restore", timeout=run.remaining(30))
+            path = run.directory / "decoded.dump"
+            with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW), "rb") as archive:
+                require(retained._diagnostic_file_identity(os.fstat(archive.fileno())) == run.immutable_files[path],
+                        "cloud_restore_source_changed")
+                restored = retained._restore_dump(runner=lambda argv, **kw: run.command(argv, stdin_fd=archive.fileno(), **kw),
+                    container_id=run.pg_id, database="costflow_restore", no_owner=False, no_acl=False, schemas=(),
+                    timeout=run.remaining(1200), stdin_archive=True)
+                require(restored.returncode == 0 and archive.tell() == limits["decoded_bytes"], "cloud_restore_failed_or_input_incomplete")
+            stage = "readback"
+            metadata = retained._read_metadata(runner=run.command, container_id=run.pg_id,
+                                              database="costflow_restore", timeout=run.remaining(30))
+            result["readback"] = {k: metadata.get(k) for k in ("server_version", "schema_count", "table_count", "extension_count")}
+            result["status"] = "bounded_restore_readback_completed_not_qualified"
+        except Exception as error:
+            result["primary_error"] = _error_record(error, stage)
+            result["error_code"] = result["primary_error"]["code"]
+        finally:
+            _finish_owned_result(run, result)
     return result
 
 
@@ -1103,8 +1148,11 @@ def entry(argv, *, stdout, runner=None):
         request = retained._diagnostic_record(directory / "request.json", args.request_sha256)
         admission = retained._diagnostic_record(directory / "admission.json", args.admission_sha256) if args.apply else None
         result = execute(request, admission, apply=args.apply, runner=runner)
-    except (retained.RestoreFailure, OSError, ValueError, TypeError):
+    except (retained.RestoreFailure, RehearsalBlocked, OSError, ValueError, TypeError) as error:
         result = {"status": "blocked", "error_code": "cloud_input_or_admission_rejected",
-                  "ready": False, "execution_supported": False, "execution_performed": False}
+                  "ready": False, "execution_supported": False, "execution_performed": False,
+                  "primary_error": _error_record(error, "entry"),
+                  "cleanup_error": {"stage": "entry", "code": "cloud_cleanup_not_reported"},
+                  "cleanup": {"complete": False, "errors": ["cloud_cleanup_not_reported"]}}
     stdout.write(json.dumps(result, sort_keys=True) + "\n")
     return 0 if result["status"] in ("planned_not_admitted", "bounded_restore_readback_completed_not_qualified") else 2
