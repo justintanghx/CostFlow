@@ -4,7 +4,7 @@
 defaults and prints a plan. It does not inspect Docker, read private inputs or
 create resources. The candidate has not been run or qualified on Docker.
 
-The sole execution option is `--run-fixed-public-fixture`. This is source
+The original micro execution option is `--run-fixed-public-fixture`. This is source
 preparation for a later independently reviewed and authorized backend check;
 its presence does not authorize execution. It has no request, path, SQL,
 archive, credentials, image, budget or admission options. The fixed program
@@ -236,14 +236,29 @@ SELECT cannot replace these oracles. Native serialization must be qualified with
 the pinned client/server version; nondeterministic output fails comparison and
 is not silently normalized. Credential values are never exported or qualified.
 
-`--plan-cluster-script` exposes only a fixed public fixture definition in the
-existing fixture module. Its injected-runner path defines two sequential fresh
+`--plan-cluster-script` exposes a fixed public fixture definition in the
+existing fixture module. `--run-fixed-public-cluster-fixture` selects its fixed
+real entry with `runner=None`: the retained bounded client/resource guards,
+parallel owned startup observer and identity-checked cleanup. It accepts no
+SQL, DSN, image, path or budget arguments. Injecting `subprocess.run` is rejected.
+Controller reserve and pinned cached-image identity checks precede creation of
+the owned volume or containers. No image pull is permitted. This defines two sequential fresh
 clusters with distinct bootstrap identities: fixed owner/reader/member roles,
 two application DBs with3 rows each, GRANT/REVOKE/default ACL and sequence state,
 native pg_dumpall, strict source readback and native schema/data oracles, complete
-source destruction, then a new pristine restore target. Real execution through
-this path remains blocked without a separate qualification change; there is no
-new real-run CLI. Existing cancellation/precise cleanup machinery is reused.
+source destruction, then a new pristine restore target. Target creation requires
+verified source container/probe/volume cleanup; any failure stops without retry.
+The public-only fixed budget is600 seconds from source start, with each phase's
+deadline bounded by min(phase start +300 seconds, overall deadline). Run and
+owner share that deadline and do not extend it during cleanup. Each phase reserves
+90 seconds for cleanup, leaving at most210 seconds for work. The source phase
+also preserves the target's90-second cleanup window. Each active PG has768MiB
+memory, no swap and a512MiB PGDATA watched soft threshold. CPU/PID,4GiB reserve,
+inode, client, input/output and observer limits remain unchanged. The512MiB watch
+is not a hard quota; overshoot and controller-loss limitations still apply.
+Private limits and admission are unchanged; the real private pin remains `None`.
+CLI availability does not qualify or authorize a real run: fresh local capacity
+evidence and independent review are still required. No real run occurred here.
 Mid-script SQL errors, early quit/truncation before DB2, oracle drift and cleanup
 failures are covered only by offline mocked tests in this delivery.
 

@@ -22,6 +22,9 @@ from scripts.real_auth_rehearsal import RehearsalBlocked
 
 MAX_BYTES = 1024**2
 PUBLIC_RUN_PARENT = Path("/var/tmp")
+CLUSTER_PHASE_SECONDS = 300
+CLUSTER_TOTAL_SECONDS = 600
+CLUSTER_CLEANUP_SECONDS = 90
 # Both views address the root of the same newly owned volume. No mutation or repair.
 SEED_SQL = """CREATE SCHEMA cf_backend_micro;
 CREATE TABLE cf_backend_micro.sample (id smallint NOT NULL, label text NOT NULL);
@@ -212,23 +215,30 @@ def cluster_preparation():
                 source_startup=cloud._runtime_identity(profile="pristine", bootstrap_role=CLUSTER_SOURCE_BOOTSTRAP),
                 target_startup=cloud._runtime_identity(profile="pristine", bootstrap_role=CLUSTER_TARGET_BOOTSTRAP),
                 independent_native_schema_data_oracles=True, execution_performed=False,
+                execution_option="--run-fixed-public-cluster-fixture",
+                public_limits=dict(total_seconds=CLUSTER_TOTAL_SECONDS, phase_seconds=CLUSTER_PHASE_SECONDS,
+                    cleanup_seconds_per_phase=CLUSTER_CLEANUP_SECONDS, pg_memory_bytes=768 * cloud.MIB,
+                    pgdata_soft_budget_bytes=512 * cloud.MIB, disk_reserve_bytes=4 * 1024**3,
+                    inode_reserve=cloud.INODE_RESERVE),
                 execution_supported=False, restore_admitted=False, complete_recovery_qualified=False,
                 private_apply_qualified=False, real_container_execution_qualified=False)
 
 
 class _PristineFixtureRun(_FixedFixtureRun):
-    def __init__(self, role, *, runner, total_seconds=cloud.TOTAL_SECONDS):
+    def __init__(self, role, *, runner=None):
         self.public_run_root = None
         self.owner, self.active_children, self.directory_identity = None, set(), None
+        cloud.require(role in (CLUSTER_SOURCE_BOOTSTRAP, CLUSTER_TARGET_BOOTSTRAP), "fixture_bootstrap_rejected")
         limits = dict(request_sha256=cloud.fingerprint([cluster_preparation(), role]),
-                      total_seconds=total_seconds, cleanup_seconds=cloud.CLEANUP_SECONDS,
-                      pg_memory_bytes=2048 * cloud.MIB, pids=64, pgdata_bytes=12 * 1024**3,
+                      total_seconds=CLUSTER_PHASE_SECONDS, cleanup_seconds=CLUSTER_CLEANUP_SECONDS,
+                      pg_memory_bytes=768 * cloud.MIB, pids=64, pgdata_bytes=512 * cloud.MIB,
                       disk_reserve_bytes=4 * 1024**3, inode_reserve=cloud.INODE_RESERVE)
         self._init_fixed_pg({"image_id": None, "probe_image_id": None}, limits, runner=runner,
-                            profile="pristine", bootstrap_role=role)
+                            clock=cloud.time.monotonic, profile="pristine", bootstrap_role=role)
 
 
 def _prepare_pristine_fixture(run, password):
+    run.check_work(observe=False)
     run._bind_images()
     run.volume = run.owner.create_owned_volume()
     run.probe_id = run.create_container("probe", cloud.PROBE_IMAGE, run.request["probe_image_id"])
@@ -257,23 +267,31 @@ def _public_cluster_seed(run, database, text, index):
 
 
 def run_cluster_fixture(*, runner=None):
-    """Only injected offline runners for now; no new real run CLI or pin."""
+    """Fixed public source only; runner=None uses the retained bounded backend."""
     result = cluster_preparation()
     result.update(status="blocked", primary_error=None, cleanup_error=None, cleanup={"complete": True, "errors": []}, clusters=[])
     stage = "qualification"
     current = None
     try:
-        cloud.require(runner is not None, "cluster_fixture_execution_unqualified")
+        cloud.require(runner is not cloud.subprocess.run, "fixture_unbounded_runner_rejected")
         with cloud._cancel_signals():
-            finish = cloud.time.monotonic() + cloud.TOTAL_SECONDS
+            finish = cloud.time.monotonic() + CLUSTER_TOTAL_SECONDS
+            if runner is None:
+                cloud.controller_limits()
             raw = expected = None
             previous = None
             for index, role in enumerate((CLUSTER_SOURCE_BOOTSTRAP, CLUSTER_TARGET_BOOTSTRAP)):
                 stage = "source_prepare" if index == 0 else "target_prepare"
-                remaining = math.floor(finish - cloud.time.monotonic())
-                cloud.require(remaining > cloud.CLEANUP_SECONDS + 5, "cloud_deadline_exhausted")
+                # Source work/cleanup cannot spend the target cleanup reserve.
+                phase_started = cloud.time.monotonic()
+                phase_finish = min(phase_started + CLUSTER_PHASE_SECONDS, finish)
+                cloud.require(phase_finish - phase_started > CLUSTER_CLEANUP_SECONDS + 5
+                              and (index != 0 or phase_finish <= finish - CLUSTER_CLEANUP_SECONDS),
+                              "cloud_deadline_exhausted")
                 current = _PristineFixtureRun.__new__(_PristineFixtureRun)
-                _PristineFixtureRun.__init__(current, role, runner=runner, total_seconds=remaining)
+                _PristineFixtureRun.__init__(current, role, runner=runner)
+                current.deadline = min(current.deadline, phase_finish)
+                current.owner.deadline = current.deadline
                 _prepare_pristine_fixture(current, retained._default_secret())
                 identity = (current.run_id, current.pg_id, current.volume)
                 cloud.require(previous is None or all(a != b for a, b in zip(previous, identity, strict=True)), "cluster_fixture_target_reused")
@@ -319,6 +337,7 @@ def run_cluster_fixture(*, runner=None):
             result["status"] = "public_cluster_fixture_observed_not_qualified"
     except Exception as error:
         result["primary_error"] = cloud._error_record(error, stage)
+        result["error_code"] = result["primary_error"]["code"]
     finally:
         if current is not None:
             cloud._finish_owned_result(current, result)
@@ -401,10 +420,15 @@ def entry(argv, *, stdout, runner=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--run-fixed-public-fixture", action="store_true")
     parser.add_argument("--plan-cluster-script", action="store_true")
+    parser.add_argument("--run-fixed-public-cluster-fixture", action="store_true")
     args = parser.parse_args(argv)
     try:
-        cloud.require(not (args.run_fixed_public_fixture and args.plan_cluster_script), "fixture_mode_rejected")
-        result = cluster_preparation() if args.plan_cluster_script else run_fixed_fixture(runner=runner) if args.run_fixed_public_fixture else preparation()
+        cloud.require(sum((args.run_fixed_public_fixture, args.plan_cluster_script,
+                           args.run_fixed_public_cluster_fixture)) <= 1, "fixture_mode_rejected")
+        if args.run_fixed_public_cluster_fixture:
+            result = run_cluster_fixture(runner=runner)
+        else:
+            result = cluster_preparation() if args.plan_cluster_script else run_fixed_fixture(runner=runner) if args.run_fixed_public_fixture else preparation()
     except (retained.RestoreFailure, RehearsalBlocked, OSError, ValueError, TypeError) as error:
         result = {"status": "blocked", "error_code": "fixture_backend_blocked" if isinstance(error, RehearsalBlocked) else "fixture_preparation_rejected",
                   "primary_error": cloud._error_record(error, "entry"),
@@ -414,7 +438,8 @@ def entry(argv, *, stdout, runner=None):
                   "cross_cluster_migration_qualified": False,
                   "cleanup": {"complete": False, "errors": ["fixture_cleanup_not_reported"]}}
     stdout.write(json.dumps(result, sort_keys=True) + "\n")
-    return 0 if result["status"] in ("prepared_not_executed", "public_fixture_observed_not_qualified") else 2
+    return 0 if result["status"] in ("prepared_not_executed", "public_fixture_observed_not_qualified",
+                                     "public_cluster_fixture_observed_not_qualified") else 2
 
 
 if __name__ == "__main__":

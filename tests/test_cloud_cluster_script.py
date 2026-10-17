@@ -1,10 +1,12 @@
 """Offline contracts only. No Docker, PostgreSQL, private input or new fixture run."""
 
 import base64
+import io
 import json
 import os
 import subprocess
 from copy import deepcopy
+from types import SimpleNamespace
 
 import pytest
 import test_cloud_disk_restore as shared_tests
@@ -16,6 +18,7 @@ from scripts import phase9_local_dump_restore as retained
 
 ROLE = "cf_restore_" + "2" * 32
 base_packet = shared_tests.packet
+public_simulation = shared_tests.public_simulation
 
 
 def oracle():
@@ -292,13 +295,149 @@ def test_public_cluster_definition_has_two_serial_fresh_clusters_and_native_dump
     assert plan["execution_supported"] is plan["restore_admitted"] is False
 
 
-def test_public_cluster_real_execution_stays_blocked_without_qualification(monkeypatch):
-    monkeypatch.setattr(
-        public, "_PristineFixtureRun", lambda *a, **k: pytest.fail("created resources")
+def test_public_cluster_plan_stays_pure_and_budget_is_public_only(monkeypatch):
+    def forbidden(*args, **kwargs):
+        pytest.fail("plan touched runtime")
+
+    monkeypatch.setattr(public, "_PristineFixtureRun", forbidden)
+    monkeypatch.setattr(cloud, "controller_limits", forbidden)
+    stdout = io.StringIO()
+    assert public.entry(["--plan-cluster-script"], stdout=stdout) == 0
+    result = json.loads(stdout.getvalue())
+    assert result["public_limits"] == dict(
+        total_seconds=600, phase_seconds=300, cleanup_seconds_per_phase=90,
+        pg_memory_bytes=768 * cloud.MIB, pgdata_soft_budget_bytes=512 * cloud.MIB,
+        disk_reserve_bytes=4 * 1024**3, inode_reserve=cloud.INODE_RESERVE,
     )
-    result = public.run_cluster_fixture()
-    assert result["primary_error"]["code"] == "cluster_fixture_execution_unqualified"
-    assert result["cleanup"]["complete"] and not result["execution_performed"]
+    assert cloud.TOTAL_SECONDS == 1800 and cloud.ACCEPTED_ADMISSION_SHA256 is None
+
+
+@pytest.mark.parametrize("option", ["--sql", "--dsn", "--image", "--path", "--budget"])
+def test_public_cluster_cli_rejects_arbitrary_inputs(monkeypatch, option):
+    monkeypatch.setattr(public, "run_cluster_fixture", lambda **kw: pytest.fail("dispatched"))
+    with pytest.raises(SystemExit) as error:
+        public.entry(["--run-fixed-public-cluster-fixture", option, "unit"], stdout=io.StringIO())
+    assert error.value.code == 2
+
+
+def test_public_cluster_cli_rejects_combined_modes_and_unbounded_runner(monkeypatch):
+    monkeypatch.setattr(public, "_PristineFixtureRun", lambda **kw: pytest.fail("created"))
+    output = io.StringIO()
+    assert public.entry(
+        ["--run-fixed-public-cluster-fixture", "--run-fixed-public-fixture"], stdout=output
+    ) == 2
+    assert json.loads(output.getvalue())["primary_error"]["code"] == "fixture_mode_rejected"
+    result = public.run_cluster_fixture(runner=subprocess.run)
+    assert result["primary_error"]["code"] == "fixture_unbounded_runner_rejected"
+    assert not result["execution_performed"]
+
+
+@pytest.mark.parametrize("fault", [None, "reserve", "image", "pgdata", "target_sql", "output",
+                                  "source_cancel", "target_cancel"])
+def test_public_cluster_real_runner_route_is_bounded_and_cleans_before_output(
+    public_simulation, monkeypatch, fault
+):
+    runs, controller_calls, client_calls = [], [], []
+    original_init = public._PristineFixtureRun.__init__
+    raw = b"-- fixed offline native public bytes\nSELECT 1;\n"
+    expected = oracle()
+    expected["databases"]["cf_cluster_one"] = expected["databases"].pop("app_one")
+    expected["databases"]["cf_cluster_two"] = expected["databases"].pop("app_two")
+
+    def init(run, role, *, runner=None):
+        assert runner is None  # Exercise the real path, with only its process boundary mocked.
+        original_init(run, role, runner=runner)
+        runs.append(run)
+        assert run.limits["total_seconds"] == 300 and run.limits["cleanup_seconds"] == 90
+        assert run.limits["pg_memory_bytes"] == 768 * cloud.MIB
+        assert run.limits["pgdata_bytes"] == 512 * cloud.MIB
+
+    class Docker(shared_tests.PublicDocker):
+        def __call__(self, argv, **kwargs):
+            args = argv[5:]
+            if args[:2] == ["volume", "create"]:
+                assert not self.volumes and not self.containers, "source was not fully removed"
+            if args[0] == "exec" and "/bin/bash" in args:
+                self.calls.append(args)
+                assert public.CLUSTER_DUMP_COMMAND in args
+                return self.result(argv, base64.b64encode(raw).decode())
+            if "psql" in args:
+                self.calls.append(args)
+                if "--file=-" in args:
+                    target = "--username=" + public.CLUSTER_TARGET_BOOTSTRAP in args
+                    if fault == ("target_cancel" if target else "source_cancel"):
+                        raise cloud.RehearsalBlocked("runtime:interrupted")
+                    payload = os.read(kwargs["stdin"], 65536)
+                    if target:
+                        assert payload == raw
+                        if fault == "target_sql":
+                            return self.result(argv, code=3, stderr="PRIVATE SQL")
+                return self.result(argv)
+            return super().__call__(argv, **kwargs)
+
+    docker = Docker(failure="image_volume" if fault == "image" else None)
+    if fault == "pgdata":
+        docker.used = 512 * cloud.MIB + 1024
+
+    def diagnostic(argv, **kwargs):
+        assert controller_calls and all(run.runner is None for run in runs)
+        assert kwargs["terminate_descendants"] is True and kwargs["timeout"] <= 210
+        assert callable(kwargs["child_observer"]) and callable(kwargs["check_capacity"])
+        kwargs["client_limits"]()
+        kwargs["check_capacity"]()
+        return docker(argv, stdin=kwargs["stdin_fd"])
+
+    def query(run, container_id, database, statement):
+        if statement == cluster.SETTINGS_SQL:
+            return ["/var/lib/postgresql/data", "/var/lib/postgresql/data/postgresql.conf",
+                    "/var/lib/postgresql/data/pg_hba.conf", "", "", "/run/postgresql"]
+        return deepcopy(public.CLUSTER_READBACK_EXPECTED)
+
+    monkeypatch.setattr(public._PristineFixtureRun, "__init__", init)
+    monkeypatch.setattr(cloud, "controller_limits", lambda: controller_calls.append(True))
+    monkeypatch.setattr(cloud, "client_limits", lambda timeout: client_calls.append(timeout))
+    monkeypatch.setattr(retained, "_diagnostic_run", diagnostic)
+    monkeypatch.setattr(cloud.os, "statvfs", lambda path: SimpleNamespace(
+        f_bavail=4 * 1024**3 - 1 if fault == "reserve" else 8 * 1024**3,
+        f_frsize=1, f_favail=20000))
+    monkeypatch.setattr(cluster, "query", query)
+    monkeypatch.setattr(cluster, "capture", lambda *args: deepcopy(expected))
+    monkeypatch.setattr(cluster, "baseline", lambda *args: {"system": "unit", "task": "unit"})
+
+    class Output(io.StringIO):
+        def write(self, value):
+            assert not docker.volumes and not docker.containers
+            assert not list(public_simulation.iterdir())
+            if fault == "output":
+                raise BrokenPipeError("offline output failure after verified cleanup")
+            return super().write(value)
+
+    output = Output()
+    if fault == "output":
+        with pytest.raises(BrokenPipeError):
+            public.entry(["--run-fixed-public-cluster-fixture"], stdout=output)
+    else:
+        code = public.entry(["--run-fixed-public-cluster-fixture"], stdout=output)
+        result = json.loads(output.getvalue())
+        assert result["cleanup"]["complete"] and result["cleanup_error"] is None
+        assert code == (2 if fault else 0)
+        assert not any(result[k] for k in ("restore_admitted", "private_apply_qualified",
+                                          "real_container_execution_qualified"))
+        if fault == "target_sql":
+            assert result["primary_error"]["code"] == "cluster_native_psql_failed"
+        if fault in {"source_cancel", "target_cancel"}:
+            assert result["primary_error"]["code"] == "fixture_backend_blocked"
+            assert result["primary_error"]["reason"] == "runtime:interrupted"
+        if fault in {"reserve", "image"}:
+            assert not any(a[:2] == ["volume", "create"] for a in docker.calls)
+    assert controller_calls == [True] and cloud.ACCEPTED_ADMISSION_SHA256 is None
+    assert len(runs) == (1 if fault in {"reserve", "image", "pgdata", "source_cancel"} else 2)
+    assert not docker.volumes and not docker.containers and not list(public_simulation.iterdir())
+    for run in runs:
+        assert run.owner.deadline == run.deadline
+        assert run.deadline - run.limits["cleanup_seconds"] < run.deadline
+    if fault != "reserve":
+        assert client_calls
 
 
 def test_v3_policy_is_explicit_source_bound_and_uses_unchanged_limits(base_packet):
@@ -331,12 +470,15 @@ def test_native_oracles_are_fixed_readonly_clients_and_never_dump_to_host():
 
 
 @pytest.mark.parametrize(
-    "fault", [None, "sql_error", "early_quit", "truncated", "cleanup", "both", "source_cleanup"]
+    "fault", [None, "sql_error", "early_quit", "truncated", "cleanup", "both", "source_cleanup",
+              "source_timeout", "target_timeout", "source_cleanup_delay", "target_budget_clamped"]
 )
 def test_public_native_roundtrip_two_fresh_clusters_sequential_with_failures(
     tmp_path, monkeypatch, fault
 ):
     events, live, constructed = [], set(), []
+    clock = [1000.0]
+    monkeypatch.setattr(cloud.time, "monotonic", lambda: clock[0])
     expected = oracle()
     expected["databases"]["cf_cluster_one"] = expected["databases"].pop("app_one")
     expected["databases"]["cf_cluster_two"] = expected["databases"].pop("app_two")
@@ -347,7 +489,7 @@ def test_public_native_roundtrip_two_fresh_clusters_sequential_with_failures(
         raw += b"-- EOF before second database\n"
 
     class Run:
-        def __init__(self, role, *, runner, total_seconds):
+        def __init__(self, role, *, runner=None):
             assert not live, "clusters overlapped or source cleanup was bypassed"
             self.bootstrap_role = role
             self.ordinal = len(constructed)
@@ -359,13 +501,18 @@ def test_public_native_roundtrip_two_fresh_clusters_sequential_with_failures(
             self.runtime_identity = cloud._runtime_identity(profile="pristine", bootstrap_role=role)
             self.startup_observer = self.pg_state = None
             self.postgres_start_attempted = self.postgres_start_dispatched = True
+            self.clock = cloud.time.monotonic
+            self.started_at = self.clock()
+            self.cleaning = False
+            self.deadline = self.clock() + 300
+            self.owner = SimpleNamespace(deadline=self.deadline)
+            self.limits = {"cleanup_seconds": 90}
             constructed.append(self)
             live.add(self.run_id)
             events.append("create_source" if self.ordinal == 0 else "create_target")
-            assert total_seconds <= cloud.TOTAL_SECONDS
 
         def remaining(self, maximum):
-            return maximum
+            return cloud._CloudOwnedRun.remaining(self, maximum)
 
         def write_file(self, path, content):
             path.write_bytes(content)
@@ -377,6 +524,9 @@ def test_public_native_roundtrip_two_fresh_clusters_sequential_with_failures(
 
         def command(self, argv, **kwargs):
             if "--file=-" in argv:
+                if fault == ("source_timeout" if self.ordinal == 0 else "target_timeout"):
+                    clock[0] = self.deadline - 90
+                    self.remaining(1)
                 payload = os.read(kwargs["stdin_fd"], 65536)
                 if self.ordinal == 1:
                     assert payload == raw  # No skipped CREATE ROLE or rewritten bytes.
@@ -390,7 +540,16 @@ def test_public_native_roundtrip_two_fresh_clusters_sequential_with_failures(
             return subprocess.CompletedProcess(argv, 0, "", "")
 
         def cleanup(self):
+            self.cleaning = True
+            assert self.remaining(90) > 0
+            assert self.owner.deadline == self.deadline
+            assert self.deadline == min(self.started_at + 300, 1600)
+            assert self.deadline <= (1510 if self.ordinal == 0 else 1600)
             events.append("cleanup_source" if self.ordinal == 0 else "cleanup_target")
+            if fault == "source_cleanup_delay" and self.ordinal == 0:
+                clock[0] = 1511  # Late completion must not spend target's 90s cleanup window.
+            if fault == "target_budget_clamped" and self.ordinal == 0:
+                clock[0] = 1305  # A late source cleanup must not extend the total deadline.
             failed = (
                 fault == "source_cleanup"
                 and self.ordinal == 0
@@ -425,19 +584,27 @@ def test_public_native_roundtrip_two_fresh_clusters_sequential_with_failures(
         assert len(constructed) == 1 and events.count("cleanup_source") == 1
         assert result["cleanup_error"] and result["primary_error"]
         return
+    if fault in {"source_timeout", "source_cleanup_delay"}:
+        assert len(constructed) == 1 and events.count("cleanup_source") == 1 and not live
+        assert result["primary_error"]["code"] == "cloud_deadline_exhausted"
+        assert result["cleanup"]["complete"] and result["cleanup_error"] is None
+        return
     assert len(constructed) == 2
     assert (
         events.index("cleanup_source")
         < events.index("create_target")
-        < events.index("native_psql_restore")
     )
+    if fault != "target_timeout":
+        assert events.index("create_target") < events.index("native_psql_restore")
     assert constructed[0].bootstrap_role != constructed[1].bootstrap_role
-    if fault:
+    if fault and fault != "target_budget_clamped":
         assert result["status"] == "blocked"
         if fault in {"sql_error", "both"}:
             assert result["primary_error"]["code"] == "cluster_native_psql_failed"
         elif fault in {"early_quit", "truncated"}:
             assert result["primary_error"]["code"] == "cluster_independent_oracle_mismatch"
+        elif fault == "target_timeout":
+            assert result["primary_error"]["code"] == "cloud_deadline_exhausted" and not live
         assert (result["cleanup_error"] is not None) == (fault in {"cleanup", "both"})
     else:
         assert result["status"] == "public_cluster_fixture_observed_not_qualified"
