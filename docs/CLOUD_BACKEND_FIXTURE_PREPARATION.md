@@ -25,6 +25,12 @@ uses stdin and exact catalog/row readback. The fixed public run shares the
 private path's owner/ACL-preserving dump and restore flags, without adding roles.
 It also shares the private adapter's container isolation, OwnedStack volume ownership, reserve
 watching, deadlines, child cleanup and identity-checked file cleanup.
+Fixed-image identity, finite inspection, layout/bootstrap, bounded startup
+observation and cleanup mechanics live in `_FixedPGRun` in the existing
+`cloud_disk_restore.py`. The public module delegates to those mechanics and
+retains only its plan, literal seed and micro roundtrip. The backend never
+imports the public fixture module. Mechanism reuse does not confer admission
+or copy the public fixture's resource limits into a private caller.
 The public sample alone mounts its new empty named volume at
 `/var/lib/postgresql`, using normal initial Docker copy-up from that fixed image
 directory. The supplied read-only image observation recorded105:106/mode0755

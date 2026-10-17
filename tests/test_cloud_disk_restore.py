@@ -31,7 +31,7 @@ STARTUP = ["/unit-only-entrypoint", "postgres"]
 PAYLOAD = b"PGDMP-unit-data-not-an-archive"
 ORIGINAL_DECODE = cloud.CloudDockerRun.decode
 ORIGINAL_PUBLIC_ROUNDTRIP = public._FixedFixtureRun._roundtrip_public_dump
-ORIGINAL_PUBLIC_OBSERVER = public._PublicStartupObserver
+ORIGINAL_PUBLIC_OBSERVER = cloud._StartupObserver
 UNIT_POPEN = subprocess.Popen
 
 
@@ -603,7 +603,7 @@ def render_json_projection(template, info):
             value = value[key]
         return json.dumps(value)
 
-    if template == public.CONTAINER_FORMAT:
+    if template == cloud.CONTAINER_FORMAT:
         start, tail = template.split('{{range $i, $m := .Mounts}}', 1)
         _, end = tail.split('{{end}}]', 1)
         mounts = [{k: m.get(k) for k in ("Type", "Name", "RW", "Destination")} for m in info["Mounts"]]
@@ -625,7 +625,7 @@ class PublicDocker(FakeDocker):
         self.store = store
 
     def image_info(self, kind, *, selected=False):
-        definition = public._image_definitions()[kind]
+        definition = cloud._image_definitions()[kind]
         expected = definition["config_digest"] if self.store == "classic" else definition["manifest" if selected else "target"]["digest"]
         value = dict(Id=expected, RepoDigests=[definition["reference"]], Os="linux", Architecture="amd64",
                      RootFS=deepcopy(definition["rootfs"]), Config=deepcopy(definition["config"]))
@@ -644,7 +644,7 @@ class PublicDocker(FakeDocker):
 
     def annotate_container(self, value):
         kind = "pg" if value["Name"].endswith("-pg") else "probe"
-        definition = public._image_definitions()[kind]
+        definition = cloud._image_definitions()[kind]
         value["Image"] = definition["config_digest"] if self.store == "classic" else definition["target"]["digest"]
         value["Platform"] = "linux"
         value["Config"]["Image"] = definition["reference"]
@@ -667,7 +667,7 @@ class PublicDocker(FakeDocker):
             info = self.raw_image_info(kind, selected="--platform" in args)
             return self.result(argv, render_json_projection(args[args.index("--format") + 1], info))
         if args[0] == "exec":
-            if args[2:5] == ["sh", "-c", public.LAYOUT_PROBE]:
+            if args[2:5] == ["sh", "-c", cloud.LAYOUT_PROBE]:
                 self.calls.append(args)
                 return self.result(argv, "105:106:755\ndirectory\nwritable\nabsent\n")
             if "sha256sum" in args:
@@ -705,15 +705,15 @@ class PublicDocker(FakeDocker):
             value = self.container(result.stdout)
             self.annotate_container(value)
             if self.failure == "bootstrap_changed":
-                value["Config"]["Cmd"][-len(public.IMAGE_STARTUP) - 2] += "\nfalse"
+                value["Config"]["Cmd"][-len(cloud.IMAGE_STARTUP) - 2] += "\nfalse"
             if self.failure == "tmpfs_changed":
                 del value["HostConfig"]["Tmpfs"]["/etc/postgresql-custom"]
         if args[0] == "start":
             self.container(args[-1])["State"]["Status"] = "running"
         if args[:2] == ["container", "inspect"] and "--format" in args and result.returncode == 0:
-            assert args[2:4] == ["--format", public.CONTAINER_FORMAT]
+            assert args[2:4] == ["--format", cloud.CONTAINER_FORMAT]
             try:
-                result.stdout = render_json_projection(public.CONTAINER_FORMAT, json.loads(result.stdout)[0])
+                result.stdout = render_json_projection(cloud.CONTAINER_FORMAT, json.loads(result.stdout)[0])
             except (KeyError, TypeError, AttributeError):
                 result = self.result(argv, code=1, stderr="unit-template-error")
         return result
@@ -759,7 +759,7 @@ def public_simulation(monkeypatch, tmp_path):
             self.error = None
         def finish(self):
             return self.record
-    monkeypatch.setattr(public, "_PublicStartupObserver", Observer)
+    monkeypatch.setattr(cloud, "_StartupObserver", Observer)
     def roundtrip(run, raw):
         assert raw == PAYLOAD and len(raw) < public.MAX_BYTES
         run.write_file(run.directory / "decoded.dump", raw)
@@ -789,18 +789,18 @@ def test_public_plan_has_no_execution_or_private_input_side_effect(monkeypatch):
 
 @pytest.mark.parametrize("option", ["--apply", "--request", "--path", "--sql", "--admission-sha256", "--dump"])
 def test_public_cli_has_no_private_or_generic_input_options(monkeypatch, option):
-    monkeypatch.setattr(public, "_bootstrap", lambda: pytest.fail("invalid CLI reached file reads"))
+    monkeypatch.setattr(cloud, "_bootstrap", lambda: pytest.fail("invalid CLI reached file reads"))
     with pytest.raises(SystemExit) as error:
         public.entry([option, "unapproved-input"], stdout=StringIO())
     assert error.value.code == 2
 
 
 def test_public_bootstrap_preserves_exact_public_defaults_and_new_identity():
-    bootstrap, plan = public._bootstrap(), public.preparation()
+    bootstrap, plan = cloud._bootstrap(), public.preparation()
     assert "pgsodium_root.key" not in bootstrap
     assert bootstrap.endswith('exec "$@"\n') and "umask 077" in bootstrap
     assert hashlib.sha256(bootstrap.encode()).hexdigest() == plan["bootstrap_sha256"]
-    assert plan["candidate_startup_sha256"] != retained._diagnostic_startup_digest(public.IMAGE_STARTUP)
+    assert plan["candidate_startup_sha256"] != retained._diagnostic_startup_digest(cloud.IMAGE_STARTUP)
     for relative, digest in retained.SUPABASE_IMAGE_DEFAULTS.items():
         raw = (retained.ROOT / "deployment/server-reference/vendor/supabase/pg15-image-defaults" / relative).read_bytes()
         assert hashlib.sha256(raw).hexdigest() == digest
@@ -815,17 +815,17 @@ def test_public_bootstrap_path_resolves_the_pinned_image_entrypoint():
     manifest = json.loads((folder / "linux-amd64.manifest.json").read_bytes())
     provenance = json.loads((folder / "public-image-defaults-provenance.json").read_bytes())
     config = json.loads(config_raw)
-    assert "sha256:" + hashlib.sha256(config_raw).hexdigest() == public.PG_CONFIG_DIGEST == manifest["config"]["digest"]
+    assert "sha256:" + hashlib.sha256(config_raw).hexdigest() == cloud.PG_CONFIG_DIGEST == manifest["config"]["digest"]
     assert provenance["image_reference"] == retained.SUPABASE_DIAGNOSTIC_IMAGE
-    assert config["config"]["Entrypoint"] + config["config"]["Cmd"] == public.IMAGE_STARTUP
-    entrypoint = public.IMAGE_STARTUP[0]
+    assert config["config"]["Entrypoint"] + config["config"]["Cmd"] == cloud.IMAGE_STARTUP
+    entrypoint = cloud.IMAGE_STARTUP[0]
     record = next(item for item in provenance["files"] if item["filename"] == entrypoint)
     assert record["layer_digest"] == manifest["layers"][record["layer_index"]]["digest"]
     assert record["uncompressed_diff_id"] == config["rootfs"]["diff_ids"][record["layer_index"]]
     script = retained.ROOT / "deployment/server-reference/vendor/supabase/pg15-image-defaults" / entrypoint
     assert hashlib.sha256(script.read_bytes()).hexdigest() == record["sha256"]
     assert record["mode"] == "0755"
-    path = next(line.removeprefix("export PATH=") for line in public._bootstrap().splitlines()
+    path = next(line.removeprefix("export PATH=") for line in cloud._bootstrap().splitlines()
                 if line.startswith("export PATH="))
     # Resolve against the image's bound file inventory, never this host's PATH.
     assert PurePosixPath(record["image_path"]) in [PurePosixPath(directory) / entrypoint for directory in path.split(":")]
@@ -849,11 +849,11 @@ def test_fixed_public_cli_reuses_backend_without_private_admission(public_simula
     assert result["cleanup"]["complete"] and not docker.containers and not docker.volumes
     assert not list(public_simulation.iterdir()) and cloud.ACCEPTED_ADMISSION_SHA256 is None
     pg = next(a for a in docker.calls if a[0] == "create" and docker.flags(a, "--name")[0].endswith("-pg"))
-    assert "/etc/postgresql-custom:" + public.CUSTOM_TMPFS in docker.flags(pg, "--tmpfs")
+    assert "/etc/postgresql-custom:" + cloud.CUSTOM_TMPFS in docker.flags(pg, "--tmpfs")
     assert not any("type=bind" in a for a in pg)
-    assert public._FixedFixtureRun.__mro__[1].cleanup is cloud.CloudDockerRun.cleanup
+    assert public._FixedFixtureRun.__mro__[1] is cloud._FixedPGRun
     assert all(row["absent"] for row in result["cleanup"]["resources"]["directories"])
-    assert public._FixedFixtureRun.__mro__[1].verify_container is cloud.CloudDockerRun.verify_container
+    assert public._FixedFixtureRun.__mro__[1].verify_container is cloud._FixedPGRun.verify_container
     assert result["image_store"] == store
     assert docker.flags(pg, "--platform") == ["linux/amd64"]
     assert public._FixedFixtureRun.command is cloud.CloudDockerRun.command
@@ -1220,7 +1220,7 @@ def test_real_go_template_still_rejects_missing_critical_fields(go_template_rend
     for key in path[:-1]:
         parent = parent[key]
     del parent[path[-1]]
-    template = public.IMAGE_FORMAT[:-1] + ',"Descriptor":{{json .Descriptor}}}'
+    template = cloud.IMAGE_FORMAT[:-1] + ',"Descriptor":{{json .Descriptor}}}'
     assert go_template_renderer(template, info)["error"]
 
 
@@ -1228,8 +1228,8 @@ def test_real_go_template_still_rejects_missing_critical_fields(go_template_rend
 def test_real_go_dot_lookup_reproduces_each_absent_optional_key_failure(go_template_renderer, key):
     info = PublicDocker().raw_image_info("probe")
     assert key not in info["Config"]
-    unsafe = public.IMAGE_FORMAT.replace('(index .Config "' + key + '")', ".Config." + key)
-    assert unsafe != public.IMAGE_FORMAT and go_template_renderer(unsafe, info)["error"]
+    unsafe = cloud.IMAGE_FORMAT.replace('(index .Config "' + key + '")', ".Config." + key)
+    assert unsafe != cloud.IMAGE_FORMAT and go_template_renderer(unsafe, info)["error"]
 
 
 @pytest.mark.parametrize(
@@ -1245,7 +1245,7 @@ def test_optional_empty_normalization_never_accepts_changed_fixed_config(kind, k
     info = PublicDocker().image_info(kind)
     info["Config"][key] = value
     with pytest.raises(retained.RestoreFailure, match="fixture_image_identity_rejected"):
-        public._verify_image(public._image_definitions()[kind], "classic", info)
+        cloud._verify_image(cloud._image_definitions()[kind], "classic", info)
 
 
 @pytest.mark.parametrize("store", ["classic", "containerd"])
@@ -1259,7 +1259,7 @@ def test_image_store_uses_capabilities_not_docker_release(store):
         Architecture="x86_64",
         ServerVersion="not-a-store-selector",
     )
-    assert public._image_store(info, dict(Client="1.49", Server="1.54")) == store
+    assert cloud._image_store(info, dict(Client="1.49", Server="1.54")) == store
 
 
 @pytest.mark.parametrize(
@@ -1278,7 +1278,7 @@ def test_unknown_or_incomplete_store_metadata_is_not_classic(field, value):
     info = dict(Driver="overlay2", DriverStatus=[], OSType="linux", Architecture="amd64")
     info[field] = value
     with pytest.raises(retained.RestoreFailure, match="fixture_image_store_rejected"):
-        public._image_store(info, dict(Client="1.54", Server="1.54"))
+        cloud._image_store(info, dict(Client="1.54", Server="1.54"))
 
 
 @pytest.mark.parametrize(
@@ -1293,7 +1293,7 @@ def test_unknown_or_incomplete_store_metadata_is_not_classic(field, value):
 )
 def test_full_image_binding_requires_negotiable_api149(api):
     with pytest.raises(retained.RestoreFailure, match="fixture_docker_api_rejected"):
-        public._image_store(
+        cloud._image_store(
             dict(Driver="overlay2", DriverStatus=[], OSType="linux", Architecture="amd64"), api
         )
 
@@ -1303,15 +1303,15 @@ def test_full_image_binding_requires_negotiable_api149(api):
     "store,selected", [("classic", False), ("containerd", False), ("containerd", True)]
 )
 def test_fixed_image_chain_binds_one_exact_id_for_each_view(kind, store, selected):
-    definition = public._image_definitions()[kind]
+    definition = cloud._image_definitions()[kind]
     info = PublicDocker(store=store).image_info(kind, selected=selected)
-    public._verify_image(definition, store, info, selected=selected)
+    cloud._verify_image(definition, store, info, selected=selected)
     wrong = deepcopy(info)
     wrong["Id"] = (
         definition["config_digest"] if store == "containerd" else definition["target"]["digest"]
     )
     with pytest.raises(retained.RestoreFailure, match="fixture_image_identity_rejected"):
-        public._verify_image(definition, store, wrong, selected=selected)
+        cloud._verify_image(definition, store, wrong, selected=selected)
 
 
 @pytest.mark.parametrize(
@@ -1335,7 +1335,7 @@ def test_fixed_image_chain_binds_one_exact_id_for_each_view(kind, store, selecte
     ],
 )
 def test_containerd_leaf_view_rejects_unbound_content(change):
-    definition = public._image_definitions()["pg"]
+    definition = cloud._image_definitions()["pg"]
     info = PublicDocker(store="containerd").image_info("pg", selected=True)
     if change == "config_as_leaf_id":
         info["Id"] = definition["config_digest"]
@@ -1368,7 +1368,7 @@ def test_containerd_leaf_view_rejects_unbound_content(change):
     elif change == "wrong_reference":
         info["RepoDigests"] = ["wrong/repository@" + definition["target"]["digest"]]
     with pytest.raises((retained.RestoreFailure, RehearsalBlocked)):
-        public._verify_image(definition, "containerd", info, selected=True)
+        cloud._verify_image(definition, "containerd", info, selected=True)
 
 
 @pytest.mark.parametrize(
@@ -1376,33 +1376,33 @@ def test_containerd_leaf_view_rejects_unbound_content(change):
     ["config_mapping", "leaf_mapping", "selected_platform", "config_platform", "layer_count"],
 )
 def test_source_manifest_config_association_is_checked_independently(monkeypatch, change):
-    original = public._public_json
+    original = cloud._public_json
 
     def inconsistent(record):
         value = original(record)
-        if record == public.IMAGE_RECORDS["pg"][1]:
+        if record == cloud.IMAGE_RECORDS["pg"][1]:
             if change == "leaf_mapping":
                 value["manifests"][0]["digest"] = "sha256:" + "e" * 64
             if change == "selected_platform":
                 value["manifests"][0]["platform"]["architecture"] = "arm64"
-        if record == public.IMAGE_RECORDS["pg"][2] and change == "config_mapping":
+        if record == cloud.IMAGE_RECORDS["pg"][2] and change == "config_mapping":
             value["config"]["digest"] = "sha256:" + "f" * 64
-        if record == public.IMAGE_RECORDS["pg"][3]:
+        if record == cloud.IMAGE_RECORDS["pg"][3]:
             if change == "config_platform":
                 value["architecture"] = "arm64"
             if change == "layer_count":
                 value["rootfs"]["diff_ids"].pop()
         return value
 
-    monkeypatch.setattr(public, "_public_json", inconsistent)
+    monkeypatch.setattr(cloud, "_public_json", inconsistent)
     with pytest.raises(retained.RestoreFailure, match="fixture_image_metadata_chain_rejected"):
-        public._image_definitions()
+        cloud._image_definitions()
 
 
 def test_public_image_metadata_hash_cannot_be_replaced_by_json_shape(monkeypatch):
     monkeypatch.setattr(public.os, "read", lambda *a: b"{}")
     with pytest.raises(retained.RestoreFailure, match="fixture_image_metadata_rejected"):
-        public._image_definitions()
+        cloud._image_definitions()
 
 
 @pytest.mark.parametrize(
@@ -1425,7 +1425,7 @@ def test_bad_created_image_identity_is_retained_by_typed_cleanup(public_simulati
             if not value["Name"].endswith("-pg"):
                 return
             self.bad_id = value["Id"]
-            definition = public._image_definitions()["pg"]
+            definition = cloud._image_definitions()["pg"]
             if change == "leaf_as_target":
                 value["Image"] = definition["manifest"]["digest"]
             elif change == "config_as_target":
@@ -1501,7 +1501,7 @@ def test_malformed_public_readback_or_binding_emits_blocked_receipt_and_retains_
                     return result
                 if path[0] == "ImageManifestDescriptor":
                     info["ImageManifestDescriptor"] = deepcopy(
-                        public._image_definitions()["pg"]["manifest"]
+                        cloud._image_definitions()["pg"]["manifest"]
                     )
                 corrupt(info)
                 return self.result(argv, json.dumps(info))
@@ -1590,7 +1590,7 @@ def _public_owned_pg():
     run.observe_volume(require_empty=True)
     run.write_file(run.directory / "postgres.env", b"UNIT-NONSECRET\n")
     run.pg_id = run.create_container("pg", retained.SUPABASE_DIAGNOSTIC_IMAGE,
-                                   run.request["image_id"], startup=public.IMAGE_STARTUP)
+                                   run.request["image_id"], startup=cloud.IMAGE_STARTUP)
     return run, docker
 
 
@@ -1645,7 +1645,7 @@ def test_public_container_projection_real_go_keeps_guards_and_optional_compatibi
                     value["HostConfig"][key] = None if representation == "null" else ([] if key != "PortBindings" else {})
             if store == "classic":
                 value.pop("ImageManifestDescriptor", None)
-            projected = go_template_renderer(public.CONTAINER_FORMAT, value)
+            projected = go_template_renderer(cloud.CONTAINER_FORMAT, value)
             assert not projected["error"] and len(projected["rendered"].encode()) < 65536
             parsed = json.loads(projected["rendered"])
             assert "GraphDriver" not in parsed and "Args" not in parsed
@@ -1656,7 +1656,7 @@ def test_public_container_projection_real_go_keeps_guards_and_optional_compatibi
         for key in ("Id", "Platform", "Config", "HostConfig", "State", "Mounts"):
             value = deepcopy(info)
             del value[key]
-            assert go_template_renderer(public.CONTAINER_FORMAT, value)["error"]
+            assert go_template_renderer(cloud.CONTAINER_FORMAT, value)["error"]
     finally:
         run.image_bindings["pg"]["store"] = "classic"
         assert run.cleanup()["complete"]
@@ -1692,7 +1692,7 @@ def test_public_projection_preserves_every_isolation_guard(public_simulation, pa
     for key in path[:-1]:
         parent = parent[key]
     parent[path[-1]] = deepcopy(value)
-    projected = json.loads(render_json_projection(public.CONTAINER_FORMAT, info))
+    projected = json.loads(render_json_projection(cloud.CONTAINER_FORMAT, info))
     try:
         with pytest.raises((retained.RestoreFailure, RehearsalBlocked)):
             run.verify_container(projected, "pg", run.request["image_id"], run.limits["pg_memory_bytes"], run.limits["pids"])
@@ -1799,7 +1799,7 @@ def test_public_owned_attach_parallel_ready_and_bounded_reaping(public_simulatio
         monkeypatch.setattr(run.owner, "stop_startup_observer", lambda *a: (_ for _ in ()).throw(
             RehearsalBlocked("cleanup:startup_observer_ownership")))
     if fault == "thread_start_failure":
-        monkeypatch.setattr(public.threading.Thread, "start", lambda *a: (_ for _ in ()).throw(
+        monkeypatch.setattr(cloud.threading.Thread, "start", lambda *a: (_ for _ in ()).throw(
             RuntimeError("UNIT-UNTRUSTED-ERROR")))
     try:
         if fault == "thread_start_failure":
@@ -1854,10 +1854,10 @@ def test_public_startup_excerpt_redacts_before_utf8_bound_and_truncated_secret()
     secret = "unit-known-target-secret"
     raw = (b"FATAL: " + secret.encode() + b" password=other-secret postgres://unit:secret@host/db "
            + b"aabbccddeeff.gghhiijjkkll.mmnnooppqqrr /var/tmp/task/file\n" + b"x" * 6000)
-    record = public._startup_excerpt(raw, redactions=(secret,), truncated=False)
+    record = cloud._startup_excerpt(raw, redactions=(secret,), truncated=False)
     assert len(record["excerpt"].encode()) == 4096 and record["excerpt_truncated"]
     assert not any(text in record["excerpt"] for text in (secret, "other-secret", "://", "/var/tmp", "aabbccddeeff"))
-    record = public._startup_excerpt(b"FATAL: " + secret[:-3].encode(), redactions=(secret,), truncated=True)
+    record = cloud._startup_excerpt(b"FATAL: " + secret[:-3].encode(), redactions=(secret,), truncated=True)
     assert secret[:5] not in record["excerpt"]
 
 
@@ -1903,7 +1903,7 @@ def test_requested_observer_drains_queued_bytes_without_waiting_or_a_child():
         process = SimpleNamespace(stdout=streams[0], stderr=streams[1], returncode=None)
         def stop():
             process.returncode = -9
-        record = stack.collect_startup(process, stop=stop, stop_requested=event, summarize=public._startup_excerpt)
+        record = stack.collect_startup(process, stop=stop, stop_requested=event, summarize=cloud._startup_excerpt)
         assert record["captured_bytes"] == 6000 and record["capture_limit"] == "requested"
         assert len(record["excerpt"].encode()) == 4096 and record["observer_returncode"] == -9
         assert all(stream.closed for stream in streams)
@@ -1946,7 +1946,7 @@ def test_startup_reassembles_each_stream_normalizes_then_redacts_interleaved_blo
     process = SimpleNamespace(stdout=streams[0], stderr=streams[1], returncode=0)
     maximum = len(first) + len(chunks[other][0]) if variant == "truncated_ansi" else 65536
     record = stack.collect_startup(process, stop=lambda: None, redactions=(secret,), maximum_bytes=maximum,
-                                   summarize=public._startup_excerpt if summary == "public" else None)
+                                   summarize=cloud._startup_excerpt if summary == "public" else None)
     excerpt = record["excerpt"] if summary == "public" else record["lua_cause"]["message"]
     assert secret not in excerpt and "unit-public-" not in excerpt
     assert "<redacted>" in excerpt and (("interleaved" in excerpt) == (summary == "public"))
@@ -1967,7 +1967,7 @@ def test_public_entry_tracks_dispatched_start_and_cancel_reaps_observer_first(pu
                 events.append("container_remove")
             return super().__call__(argv, **kwargs)
     docker = Docker()
-    monkeypatch.setattr(public, "_PublicStartupObserver", ORIGINAL_PUBLIC_OBSERVER)
+    monkeypatch.setattr(cloud, "_StartupObserver", ORIGINAL_PUBLIC_OBSERVER)
     def popen(argv, **kwargs):
         assert argv[5:7] == ["start", "--attach"] and len(argv) == 8
         assert "--sig-proxy" not in " ".join(argv)
@@ -1983,12 +1983,12 @@ def test_public_entry_tracks_dispatched_start_and_cancel_reaps_observer_first(pu
         return process
     monkeypatch.setattr(retained.subprocess, "Popen", popen)
     if fault == "thread_start_failure":
-        monkeypatch.setattr(public.threading.Thread, "start", lambda *a: (_ for _ in ()).throw(RuntimeError("UNIT-UNTRUSTED")))
-    original_stop = public._PublicFixtureOwner.stop_startup_observer
+        monkeypatch.setattr(cloud.threading.Thread, "start", lambda *a: (_ for _ in ()).throw(RuntimeError("UNIT-UNTRUSTED")))
+    original_stop = cloud._FixedPGOwner.stop_startup_observer
     def stop(owner, process, created):
         original_stop(owner, process, created)
         events.append("observer_reaped")
-    monkeypatch.setattr(public._PublicFixtureOwner, "stop_startup_observer", stop)
+    monkeypatch.setattr(cloud._FixedPGOwner, "stop_startup_observer", stop)
     def cancel(run):
         handler = signal.getsignal(signal.SIGTERM)
         assert callable(handler) and handler != original_handlers[signal.SIGTERM]
@@ -2046,7 +2046,7 @@ def test_public_parent_volume_layout_and_fail_closed_preflight(public_simulation
                 self.count = 1
 
         def __call__(self, argv, **kwargs):
-            if argv[5:] == ["exec", getattr(self, "probe", None), "sh", "-c", public.LAYOUT_PROBE]:
+            if argv[5:] == ["exec", getattr(self, "probe", None), "sh", "-c", cloud.LAYOUT_PROBE]:
                 self.calls.append(argv[5:])
                 fields = ["105:106:755", "directory", "writable", "absent"]
                 if fault in {"owner", "gid", "mode"}:
@@ -2139,13 +2139,13 @@ test() {
 '''
     metadata = {"owner": "0:106:755", "gid": "105:0:755", "mode": "105:106:777"}.get(case, "105:106:755")
     result = subprocess.run(["/bin/bash", "--noprofile", "--norc", "-c", "set -euo pipefail\n" + shim +
-        public.LAYOUT_GUARD + "printf VALID"], capture_output=True, text=True, timeout=3,
+        cloud.LAYOUT_GUARD + "printf VALID"], capture_output=True, text=True, timeout=3,
         env={"PATH": os.defpath, "UNIT_CASE": case, "UNIT_STAT": metadata,
              "PGDATA": "/other" if case == "wrong_pgdata" else "/var/lib/postgresql/data"})
     assert result.returncode == (0 if case == "valid" else 1)
     assert result.stdout == ("VALID" if case == "valid" else "")
     assert ("fixture_layout_guard_rejected" in result.stderr) == (case != "valid")
-    assert not re.search(r"\b(chown|chmod|mkdir)\b", public.LAYOUT_GUARD)
+    assert not re.search(r"\b(chown|chmod|mkdir)\b", cloud.LAYOUT_GUARD)
 
 
 def test_public_layout_keeps_pgdata_initdb_and_both_server_paths_aligned():
@@ -2155,10 +2155,10 @@ def test_public_layout_keeps_pgdata_initdb_and_both_server_paths_aligned():
     assert re.search(r"^data_directory\s*=\s*'/var/lib/postgresql/data'", config, re.M)
     assert "mkdir -p \"$PGDATA\"" in entrypoint and "initdb --username=" in entrypoint
     assert 'pg_ctl -D "$PGDATA"' in entrypoint
-    assert public.IMAGE_STARTUP == ["docker-entrypoint.sh", "postgres", "-D", "/etc/postgresql"]
+    assert cloud.IMAGE_STARTUP == ["docker-entrypoint.sh", "postgres", "-D", "/etc/postgresql"]
     assert "PGDATA=/var/lib/postgresql/data" in Path(public.__file__).read_text()
-    assert 'test "${PGDATA:-}" = /var/lib/postgresql/data' in public.LAYOUT_GUARD
-    syntax = subprocess.run(["/bin/bash", "--noprofile", "--norc", "-n"], input=public._bootstrap(),
+    assert 'test "${PGDATA:-}" = /var/lib/postgresql/data' in cloud.LAYOUT_GUARD
+    syntax = subprocess.run(["/bin/bash", "--noprofile", "--norc", "-n"], input=cloud._bootstrap(),
                             text=True, capture_output=True, timeout=3, env={"PATH": os.defpath})
     assert syntax.returncode == 0, syntax.stderr
 
@@ -2175,3 +2175,16 @@ def test_private_caller_retains_original_pg_volume_destination(simulation, packe
         assert docker.container(run.pg_id)["Config"]["Env"] == ["PGDATA=/var/lib/postgresql/data"]
     finally:
         assert run.cleanup()["complete"]
+
+
+def test_shared_backend_preserves_public_runtime_identity_without_reverse_import():
+    import ast
+    plan = public.preparation()
+    assert plan["bootstrap_sha256"] == "a3f3f99d6a7aa05061f8ba81ba3d462187d5f0f3cc98cc2d631add240a75ea38"
+    assert plan["candidate_startup_sha256"] == "77aec067ca58efc82b223e99b94e8ccfbf5364e679928320a533badb61373ff0"
+    assert public._FixedFixtureRun._bind_images is cloud._FixedPGRun._bind_images
+    assert public._FixedFixtureRun._check_public_layout is cloud._FixedPGRun._check_public_layout
+    tree = ast.parse(Path(cloud.__file__).read_text())
+    assert not any(isinstance(n, ast.ImportFrom) and any(alias.name == "cloud_backend_fixture" for alias in n.names)
+                   or isinstance(n, ast.Import) and any("cloud_backend_fixture" in alias.name for alias in n.names)
+                   for n in ast.walk(tree))
