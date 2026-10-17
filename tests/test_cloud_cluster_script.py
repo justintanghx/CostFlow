@@ -4,7 +4,9 @@ import base64
 import io
 import json
 import os
+import signal
 import subprocess
+import sys
 from copy import deepcopy
 from types import SimpleNamespace
 
@@ -438,6 +440,80 @@ def test_public_cluster_real_runner_route_is_bounded_and_cleans_before_output(
         assert run.deadline - run.limits["cleanup_seconds"] < run.deadline
     if fault != "reserve":
         assert client_calls
+
+
+@pytest.mark.parametrize("failure", ["sql", "timeout"])
+def test_cluster_failure_then_term_during_real_owned_cleanup_preserves_primary(
+    public_simulation, monkeypatch, failure
+):
+    import select
+
+    handlers = {sig: signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGTERM)}
+    processes, events = [], []
+
+    class Docker(shared_tests.PublicDocker):
+        sent_term = False
+
+        def __call__(self, argv, **kwargs):
+            args = argv[5:]
+            if "psql" in args and "--file=-" in args:
+                events.append("primary_failure")
+                if failure == "timeout":
+                    raise subprocess.TimeoutExpired(argv, 1)
+                return self.result(argv, code=3, stderr="PRIVATE SQL")
+            if args[0] == "rm":
+                assert processes and not cloud.stack.psutil.pid_exists(processes[0].pid)
+                handler = signal.getsignal(signal.SIGTERM)
+                if not callable(handler) or handler == handlers[signal.SIGTERM]:
+                    pytest.fail("cancellation handler restored before owned cleanup finished")
+                if not self.sent_term:
+                    events.append("term_during_cleanup")
+                    self.sent_term = True
+                    signal.raise_signal(signal.SIGTERM)  # Controller only; real cleanup defers it.
+                events.append("container_remove")
+            return super().__call__(argv, **kwargs)
+
+    docker = Docker()
+
+    def popen(argv, **kwargs):
+        assert argv[5:7] == ["start", "--attach"] and len(argv) == 8
+        program = ('import os,signal,time;signal.signal(signal.SIGTERM,lambda *a:os.write(2,b"FORWARDED_TERM"));'
+                   'os.write(1,b"UNIT-READY");time.sleep(30)')
+        process = shared_tests.UNIT_POPEN([sys.executable, "-I", "-B", "-c", program], **kwargs)
+        processes.append(process)
+        assert select.select([process.stdout], [], [], 3)[0]
+        assert os.read(process.stdout.fileno(), 10) == b"UNIT-READY"
+        docker.container(argv[-1])["State"].update(Running=True, Status="running")
+        return process
+
+    monkeypatch.setattr(retained.subprocess, "Popen", popen)
+    monkeypatch.setattr(cloud, "_StartupObserver", shared_tests.ORIGINAL_PUBLIC_OBSERVER)
+    monkeypatch.setattr(cluster, "baseline", lambda *args: {"system": "unit", "task": "unit"})
+    monkeypatch.setattr(cluster, "query", lambda *args: [
+        "/var/lib/postgresql/data", "/var/lib/postgresql/data/postgresql.conf",
+        "/var/lib/postgresql/data/pg_hba.conf", "", "", "/run/postgresql"])
+    try:
+        result = public.run_cluster_fixture(runner=docker)
+        assert events.index("primary_failure") < events.index("term_during_cleanup")
+        assert result["primary_error"] == {"stage": "source_seed", "code":
+            "command_timed_out" if failure == "timeout" else "cluster_fixture_seed_failed"}
+        # Pending TERM is reported separately on exiting the deferred cleanup;
+        # primary SQL/timeout evidence is retained even though cleanup finished.
+        assert result["cleanup_error"]["reason"] == "runtime:interrupted"
+        assert result["status"] == "blocked" and not result["cleanup"]["complete"]
+        assert len(processes) == 1 and processes[0].returncode == -signal.SIGKILL
+        assert not cloud.stack.psutil.pid_exists(processes[0].pid)
+        assert "FORWARDED_TERM" not in result["startup_diagnostics"]["excerpt"]
+        assert not docker.volumes and not docker.containers and not list(public_simulation.iterdir())
+        assert sum(a[0] == "create" and docker.flags(a, "--name")[0].endswith("-pg") for a in docker.calls) == 1
+    finally:
+        for process in processes:
+            if process.poll() is None:
+                process.kill()
+                process.wait(timeout=5)
+            process.stdout.close()
+            process.stderr.close()
+    assert {sig: signal.getsignal(sig) for sig in handlers} == handlers
 
 
 def test_v3_policy_is_explicit_source_bound_and_uses_unchanged_limits(base_packet):

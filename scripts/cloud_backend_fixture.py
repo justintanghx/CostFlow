@@ -267,6 +267,11 @@ def _public_cluster_seed(run, database, text, index):
 
 
 def run_cluster_fixture(*, runner=None):
+    with cloud._cancel_signals():
+        return _run_cluster_fixture(runner=runner)
+
+
+def _run_cluster_fixture(*, runner=None):
     """Fixed public source only; runner=None uses the retained bounded backend."""
     result = cluster_preparation()
     result.update(status="blocked", primary_error=None, cleanup_error=None, cleanup={"complete": True, "errors": []}, clusters=[])
@@ -274,67 +279,66 @@ def run_cluster_fixture(*, runner=None):
     current = None
     try:
         cloud.require(runner is not cloud.subprocess.run, "fixture_unbounded_runner_rejected")
-        with cloud._cancel_signals():
-            finish = cloud.time.monotonic() + CLUSTER_TOTAL_SECONDS
-            if runner is None:
-                cloud.controller_limits()
-            raw = expected = None
-            previous = None
-            for index, role in enumerate((CLUSTER_SOURCE_BOOTSTRAP, CLUSTER_TARGET_BOOTSTRAP)):
-                stage = "source_prepare" if index == 0 else "target_prepare"
-                # Source work/cleanup cannot spend the target cleanup reserve.
-                phase_started = cloud.time.monotonic()
-                phase_finish = min(phase_started + CLUSTER_PHASE_SECONDS, finish)
-                cloud.require(phase_finish - phase_started > CLUSTER_CLEANUP_SECONDS + 5
-                              and (index != 0 or phase_finish <= finish - CLUSTER_CLEANUP_SECONDS),
-                              "cloud_deadline_exhausted")
-                current = _PristineFixtureRun.__new__(_PristineFixtureRun)
-                _PristineFixtureRun.__init__(current, role, runner=runner)
-                current.deadline = min(current.deadline, phase_finish)
-                current.owner.deadline = current.deadline
-                _prepare_pristine_fixture(current, retained._default_secret())
-                identity = (current.run_id, current.pg_id, current.volume)
-                cloud.require(previous is None or all(a != b for a, b in zip(previous, identity, strict=True)), "cluster_fixture_target_reused")
-                phase = dict(status="blocked", execution_performed=True, primary_error=None, cleanup_error=None,
-                             cleanup={"complete": True, "errors": []}, run_id=current.run_id,
-                             runtime_identity=current.runtime_identity)
-                result["execution_performed"] = True
-                if index == 0:
-                    stage = "source_seed"
-                    source_baseline = cluster.baseline(current, current.pg_id)
-                    _public_cluster_seed(current, "postgres", CLUSTER_GLOBAL_SEED, 0)
-                    for ordinal, db in enumerate(CLUSTER_DATABASES, 1):
-                        _public_cluster_seed(current, db, CLUSTER_SEED_SQL, ordinal)
-                        cloud.require(cluster.query(current, current.pg_id, db, CLUSTER_READBACK_SQL) == CLUSTER_READBACK_EXPECTED,
-                                      "cluster_fixture_source_oracle_failed")
-                    stage = "source_capture"
-                    expected = cluster.capture(current, current.pg_id, CLUSTER_TARGET_BOOTSTRAP)
-                    cloud.require(cluster.baseline(current, current.pg_id) == source_baseline,
-                                  "cluster_fixture_source_baseline_changed")
-                    encoded = current.docker("exec", current.pg_id, "/bin/bash", "-c", CLUSTER_DUMP_COMMAND,
-                                             "costflow-public-pg-dumpall", role, seconds=120)
-                    raw = base64.b64decode(encoded, validate=True)
-                    cloud.require(0 < len(raw) <= 49152, "cluster_fixture_dump_limit")
-                    result["artifact"] = {"kind": "native_pg_dumpall", "bytes": len(raw),
-                                          "sha256": hashlib.sha256(raw).hexdigest(), "oracle_sha256": cloud.fingerprint(expected)}
-                    cluster.validate(dict(schema="costflow.cluster_script.v1", source_kind="native_pg_dumpall",
-                        provenance_sha256=cloud.fingerprint(cluster_preparation()), oracle_source_sha256=hashlib.sha256(raw).hexdigest(),
-                        baseline_receipt_sha256=cloud.fingerprint(source_baseline),
-                        producer_major=15, bootstrap_role=CLUSTER_TARGET_BOOTSTRAP, oracle=expected), hashlib.sha256(raw).hexdigest())
-                    previous = identity
-                else:
-                    stage = "target_restore"
-                    path = current.directory / "public-cluster.sql"
-                    current.write_file(path, raw)
-                    before = cluster.baseline(current, current.pg_id)
-                    with path.open("rb") as source:
-                        phase["readback"] = cluster.restore(current, current.pg_id, source.fileno(), expected, before)
-                phase["status"] = "observed_not_qualified"
-                cloud._finish_owned_result(current, phase)
-                result["clusters"].append(phase)
-                current = None
-                cloud.require(phase["cleanup"]["complete"], "cluster_fixture_phase_cleanup_failed")
-            result["status"] = "public_cluster_fixture_observed_not_qualified"
+        finish = cloud.time.monotonic() + CLUSTER_TOTAL_SECONDS
+        if runner is None:
+            cloud.controller_limits()
+        raw = expected = None
+        previous = None
+        for index, role in enumerate((CLUSTER_SOURCE_BOOTSTRAP, CLUSTER_TARGET_BOOTSTRAP)):
+            stage = "source_prepare" if index == 0 else "target_prepare"
+            # Source work/cleanup cannot spend the target cleanup reserve.
+            phase_started = cloud.time.monotonic()
+            phase_finish = min(phase_started + CLUSTER_PHASE_SECONDS, finish)
+            cloud.require(phase_finish - phase_started > CLUSTER_CLEANUP_SECONDS + 5
+                          and (index != 0 or phase_finish <= finish - CLUSTER_CLEANUP_SECONDS),
+                          "cloud_deadline_exhausted")
+            current = _PristineFixtureRun.__new__(_PristineFixtureRun)
+            _PristineFixtureRun.__init__(current, role, runner=runner)
+            current.deadline = min(current.deadline, phase_finish)
+            current.owner.deadline = current.deadline
+            _prepare_pristine_fixture(current, retained._default_secret())
+            identity = (current.run_id, current.pg_id, current.volume)
+            cloud.require(previous is None or all(a != b for a, b in zip(previous, identity, strict=True)), "cluster_fixture_target_reused")
+            phase = dict(status="blocked", execution_performed=True, primary_error=None, cleanup_error=None,
+                         cleanup={"complete": True, "errors": []}, run_id=current.run_id,
+                         runtime_identity=current.runtime_identity)
+            result["execution_performed"] = True
+            if index == 0:
+                stage = "source_seed"
+                source_baseline = cluster.baseline(current, current.pg_id)
+                _public_cluster_seed(current, "postgres", CLUSTER_GLOBAL_SEED, 0)
+                for ordinal, db in enumerate(CLUSTER_DATABASES, 1):
+                    _public_cluster_seed(current, db, CLUSTER_SEED_SQL, ordinal)
+                    cloud.require(cluster.query(current, current.pg_id, db, CLUSTER_READBACK_SQL) == CLUSTER_READBACK_EXPECTED,
+                                  "cluster_fixture_source_oracle_failed")
+                stage = "source_capture"
+                expected = cluster.capture(current, current.pg_id, CLUSTER_TARGET_BOOTSTRAP)
+                cloud.require(cluster.baseline(current, current.pg_id) == source_baseline,
+                              "cluster_fixture_source_baseline_changed")
+                encoded = current.docker("exec", current.pg_id, "/bin/bash", "-c", CLUSTER_DUMP_COMMAND,
+                                         "costflow-public-pg-dumpall", role, seconds=120)
+                raw = base64.b64decode(encoded, validate=True)
+                cloud.require(0 < len(raw) <= 49152, "cluster_fixture_dump_limit")
+                result["artifact"] = {"kind": "native_pg_dumpall", "bytes": len(raw),
+                                      "sha256": hashlib.sha256(raw).hexdigest(), "oracle_sha256": cloud.fingerprint(expected)}
+                cluster.validate(dict(schema="costflow.cluster_script.v1", source_kind="native_pg_dumpall",
+                    provenance_sha256=cloud.fingerprint(cluster_preparation()), oracle_source_sha256=hashlib.sha256(raw).hexdigest(),
+                    baseline_receipt_sha256=cloud.fingerprint(source_baseline),
+                    producer_major=15, bootstrap_role=CLUSTER_TARGET_BOOTSTRAP, oracle=expected), hashlib.sha256(raw).hexdigest())
+                previous = identity
+            else:
+                stage = "target_restore"
+                path = current.directory / "public-cluster.sql"
+                current.write_file(path, raw)
+                before = cluster.baseline(current, current.pg_id)
+                with path.open("rb") as source:
+                    phase["readback"] = cluster.restore(current, current.pg_id, source.fileno(), expected, before)
+            phase["status"] = "observed_not_qualified"
+            cloud._finish_owned_result(current, phase)
+            result["clusters"].append(phase)
+            current = None
+            cloud.require(phase["cleanup"]["complete"], "cluster_fixture_phase_cleanup_failed")
+        result["status"] = "public_cluster_fixture_observed_not_qualified"
     except Exception as error:
         result["primary_error"] = cloud._error_record(error, stage)
         result["error_code"] = result["primary_error"]["code"]
