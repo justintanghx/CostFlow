@@ -15,6 +15,7 @@ import stat
 import sys
 from pathlib import Path
 
+from scripts import cloud_cluster_script as cluster
 from scripts import cloud_disk_restore as cloud
 from scripts import phase9_local_dump_restore as retained
 from scripts.real_auth_rehearsal import RehearsalBlocked
@@ -162,6 +163,171 @@ def _file_same(fd, path, run):
         and cloud.file_identity(path) == run.identities[path])
 
 
+CLUSTER_SOURCE_BOOTSTRAP = "cf_restore_" + "1" * 32
+CLUSTER_TARGET_BOOTSTRAP = "cf_restore_" + "2" * 32
+CLUSTER_DATABASES = ("cf_cluster_one", "cf_cluster_two")
+CLUSTER_GLOBAL_SEED = """CREATE ROLE cf_owner NOLOGIN;
+CREATE ROLE cf_reader NOLOGIN;
+CREATE ROLE cf_member NOLOGIN;
+GRANT cf_reader TO cf_member;
+CREATE DATABASE cf_cluster_one OWNER cf_owner TEMPLATE template0;
+CREATE DATABASE cf_cluster_two OWNER cf_owner TEMPLATE template0;
+"""
+CLUSTER_SEED_SQL = """SET ROLE cf_owner;
+CREATE SEQUENCE public.sample_seq;
+CREATE TABLE public.sample(id integer PRIMARY KEY DEFAULT nextval('public.sample_seq'),label text NOT NULL);
+ALTER SEQUENCE public.sample_seq OWNED BY public.sample.id;
+INSERT INTO public.sample(label) VALUES ('alpha'),('beta'),('gamma');
+SELECT pg_catalog.setval('public.sample_seq',42,true);
+GRANT USAGE ON SCHEMA public TO cf_reader;
+REVOKE ALL ON public.sample FROM PUBLIC;
+GRANT SELECT,UPDATE ON public.sample TO cf_reader;
+REVOKE UPDATE ON public.sample FROM cf_reader;
+GRANT USAGE,SELECT ON SEQUENCE public.sample_seq TO cf_reader;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO cf_reader;
+CREATE TABLE public.future_sample(id integer);
+RESET ROLE;
+"""
+CLUSTER_READBACK_SQL = """SELECT json_build_array(
+ (SELECT json_agg(json_build_array(id,label) ORDER BY id) FROM public.sample),
+ (SELECT last_value FROM public.sample_seq),
+ pg_get_userbyid((SELECT relowner FROM pg_class WHERE oid='public.sample'::regclass)),
+ has_table_privilege('cf_reader','public.sample','SELECT'),
+ has_table_privilege('cf_reader','public.sample','UPDATE'),
+ has_table_privilege('cf_member','public.sample','SELECT'),
+ has_table_privilege('cf_reader','public.future_sample','SELECT'))"""
+CLUSTER_READBACK_EXPECTED = [[[1, "alpha"], [2, "beta"], [3, "gamma"]], 42, "cf_owner", True, False, True, True]
+CLUSTER_DUMP_COMMAND = ('set -euo pipefail; pg_dumpall --no-password --host=/run/postgresql --username="$1" '
+                        '--no-role-passwords --no-tablespaces --quote-all-identifiers | base64 -w0')
+
+
+def cluster_preparation():
+    """Fixed definition only; actual container qualification is a later task."""
+    return dict(schema="costflow.public_cluster_script_fixture.v1", status="prepared_not_executed",
+                source_bootstrap=CLUSTER_SOURCE_BOOTSTRAP, target_bootstrap=CLUSTER_TARGET_BOOTSTRAP,
+                cluster_sequence=["new_source", "destroy_source", "new_target", "destroy_target"],
+                application_databases=list(CLUSTER_DATABASES), rows_per_application_database=3,
+                seed_sha256=cloud.fingerprint([CLUSTER_GLOBAL_SEED, CLUSTER_SEED_SQL]),
+                dump_command_sha256=cloud.fingerprint(CLUSTER_DUMP_COMMAND),
+                source_startup=cloud._runtime_identity(profile="pristine", bootstrap_role=CLUSTER_SOURCE_BOOTSTRAP),
+                target_startup=cloud._runtime_identity(profile="pristine", bootstrap_role=CLUSTER_TARGET_BOOTSTRAP),
+                independent_native_schema_data_oracles=True, execution_performed=False,
+                execution_supported=False, restore_admitted=False, complete_recovery_qualified=False,
+                private_apply_qualified=False, real_container_execution_qualified=False)
+
+
+class _PristineFixtureRun(_FixedFixtureRun):
+    def __init__(self, role, *, runner, total_seconds=cloud.TOTAL_SECONDS):
+        self.public_run_root = None
+        self.owner, self.active_children, self.directory_identity = None, set(), None
+        limits = dict(request_sha256=cloud.fingerprint([cluster_preparation(), role]),
+                      total_seconds=total_seconds, cleanup_seconds=cloud.CLEANUP_SECONDS,
+                      pg_memory_bytes=2048 * cloud.MIB, pids=64, pgdata_bytes=12 * 1024**3,
+                      disk_reserve_bytes=4 * 1024**3, inode_reserve=cloud.INODE_RESERVE)
+        self._init_fixed_pg({"image_id": None, "probe_image_id": None}, limits, runner=runner,
+                            profile="pristine", bootstrap_role=role)
+
+
+def _prepare_pristine_fixture(run, password):
+    run._bind_images()
+    run.volume = run.owner.create_owned_volume()
+    run.probe_id = run.create_container("probe", cloud.PROBE_IMAGE, run.request["probe_image_id"])
+    run.docker("start", run.probe_id, monitor=False)
+    run.observe_volume(require_empty=True)
+    run.write_file(run.directory / "postgres.env", (
+        "POSTGRES_USER=" + run.bootstrap_role + "\nPOSTGRES_DB=postgres\nPGDATA=/var/lib/postgresql/data\n"
+        + "POSTGRES_PASSWORD=" + password + "\n").encode())
+    run.pg_id = run.create_container("pg", retained.SUPABASE_DIAGNOSTIC_IMAGE, run.request["image_id"], startup=cloud.IMAGE_STARTUP)
+    config = run.expected_config["pg"]
+    run.runtime_identity["actual_argv_sha256"] = cloud.fingerprint(config["entrypoint"] + config["cmd"])
+    run._check_public_layout()
+    run.startup_observer = cloud._StartupObserver(run, password)
+    run.wait_ready()
+    run.startup_observer.finish()
+    run._check_defaults()
+
+
+def _public_cluster_seed(run, database, text, index):
+    path = run.directory / ("public-seed-" + str(index) + ".sql")
+    run.write_file(path, text.encode("ascii"))
+    with path.open("rb") as source:
+        result = run.command([*cluster.psql(run.pg_id, run.bootstrap_role, database), "--file=-"],
+                             stdin_fd=source.fileno(), timeout=run.remaining(30))
+    cloud.require(result.returncode == 0, "cluster_fixture_seed_failed")
+
+
+def run_cluster_fixture(*, runner=None):
+    """Only injected offline runners for now; no new real run CLI or pin."""
+    result = cluster_preparation()
+    result.update(status="blocked", primary_error=None, cleanup_error=None, cleanup={"complete": True, "errors": []}, clusters=[])
+    stage = "qualification"
+    current = None
+    try:
+        cloud.require(runner is not None, "cluster_fixture_execution_unqualified")
+        with cloud._cancel_signals():
+            finish = cloud.time.monotonic() + cloud.TOTAL_SECONDS
+            raw = expected = None
+            previous = None
+            for index, role in enumerate((CLUSTER_SOURCE_BOOTSTRAP, CLUSTER_TARGET_BOOTSTRAP)):
+                stage = "source_prepare" if index == 0 else "target_prepare"
+                remaining = math.floor(finish - cloud.time.monotonic())
+                cloud.require(remaining > cloud.CLEANUP_SECONDS + 5, "cloud_deadline_exhausted")
+                current = _PristineFixtureRun.__new__(_PristineFixtureRun)
+                _PristineFixtureRun.__init__(current, role, runner=runner, total_seconds=remaining)
+                _prepare_pristine_fixture(current, retained._default_secret())
+                identity = (current.run_id, current.pg_id, current.volume)
+                cloud.require(previous is None or all(a != b for a, b in zip(previous, identity, strict=True)), "cluster_fixture_target_reused")
+                phase = dict(status="blocked", execution_performed=True, primary_error=None, cleanup_error=None,
+                             cleanup={"complete": True, "errors": []}, run_id=current.run_id,
+                             runtime_identity=current.runtime_identity)
+                result["execution_performed"] = True
+                if index == 0:
+                    stage = "source_seed"
+                    source_baseline = cluster.baseline(current, current.pg_id)
+                    _public_cluster_seed(current, "postgres", CLUSTER_GLOBAL_SEED, 0)
+                    for ordinal, db in enumerate(CLUSTER_DATABASES, 1):
+                        _public_cluster_seed(current, db, CLUSTER_SEED_SQL, ordinal)
+                        cloud.require(cluster.query(current, current.pg_id, db, CLUSTER_READBACK_SQL) == CLUSTER_READBACK_EXPECTED,
+                                      "cluster_fixture_source_oracle_failed")
+                    stage = "source_capture"
+                    expected = cluster.capture(current, current.pg_id, CLUSTER_TARGET_BOOTSTRAP)
+                    cloud.require(cluster.baseline(current, current.pg_id) == source_baseline,
+                                  "cluster_fixture_source_baseline_changed")
+                    encoded = current.docker("exec", current.pg_id, "/bin/bash", "-c", CLUSTER_DUMP_COMMAND,
+                                             "costflow-public-pg-dumpall", role, seconds=120)
+                    raw = base64.b64decode(encoded, validate=True)
+                    cloud.require(0 < len(raw) <= 49152, "cluster_fixture_dump_limit")
+                    result["artifact"] = {"kind": "native_pg_dumpall", "bytes": len(raw),
+                                          "sha256": hashlib.sha256(raw).hexdigest(), "oracle_sha256": cloud.fingerprint(expected)}
+                    cluster.validate(dict(schema="costflow.cluster_script.v1", source_kind="native_pg_dumpall",
+                        provenance_sha256=cloud.fingerprint(cluster_preparation()), oracle_source_sha256=hashlib.sha256(raw).hexdigest(),
+                        baseline_receipt_sha256=cloud.fingerprint(source_baseline),
+                        producer_major=15, bootstrap_role=CLUSTER_TARGET_BOOTSTRAP, oracle=expected), hashlib.sha256(raw).hexdigest())
+                    previous = identity
+                else:
+                    stage = "target_restore"
+                    path = current.directory / "public-cluster.sql"
+                    current.write_file(path, raw)
+                    before = cluster.baseline(current, current.pg_id)
+                    with path.open("rb") as source:
+                        phase["readback"] = cluster.restore(current, current.pg_id, source.fileno(), expected, before)
+                phase["status"] = "observed_not_qualified"
+                cloud._finish_owned_result(current, phase)
+                result["clusters"].append(phase)
+                current = None
+                cloud.require(phase["cleanup"]["complete"], "cluster_fixture_phase_cleanup_failed")
+            result["status"] = "public_cluster_fixture_observed_not_qualified"
+    except Exception as error:
+        result["primary_error"] = cloud._error_record(error, stage)
+    finally:
+        if current is not None:
+            cloud._finish_owned_result(current, result)
+        if any(not phase["cleanup"]["complete"] for phase in result["clusters"]):
+            result.update(status="blocked", cleanup_error={"stage": "cleanup", "code": "cluster_fixture_phase_cleanup_failed"},
+                          cleanup={"complete": False, "errors": ["cluster_fixture_phase_cleanup_failed"]})
+    return result
+
+
 def run_fixed_fixture(*, runner=None):
     # The external supervisor must signal ONLY this controller on cancellation.
     # Attach clients use a separate session and are killed first during cleanup.
@@ -234,9 +400,11 @@ def _run_fixed_fixture(*, runner=None):
 def entry(argv, *, stdout, runner=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--run-fixed-public-fixture", action="store_true")
+    parser.add_argument("--plan-cluster-script", action="store_true")
     args = parser.parse_args(argv)
     try:
-        result = run_fixed_fixture(runner=runner) if args.run_fixed_public_fixture else preparation()
+        cloud.require(not (args.run_fixed_public_fixture and args.plan_cluster_script), "fixture_mode_rejected")
+        result = cluster_preparation() if args.plan_cluster_script else run_fixed_fixture(runner=runner) if args.run_fixed_public_fixture else preparation()
     except (retained.RestoreFailure, RehearsalBlocked, OSError, ValueError, TypeError) as error:
         result = {"status": "blocked", "error_code": "fixture_backend_blocked" if isinstance(error, RehearsalBlocked) else "fixture_preparation_rejected",
                   "primary_error": cloud._error_record(error, "entry"),

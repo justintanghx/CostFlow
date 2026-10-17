@@ -1,0 +1,482 @@
+"""Offline contracts only. No Docker, PostgreSQL, private input or new fixture run."""
+
+import base64
+import json
+import os
+import subprocess
+from copy import deepcopy
+
+import pytest
+import test_cloud_disk_restore as shared_tests
+
+from scripts import cloud_backend_fixture as public
+from scripts import cloud_cluster_script as cluster
+from scripts import cloud_disk_restore as cloud
+from scripts import phase9_local_dump_restore as retained
+
+ROLE = "cf_restore_" + "2" * 32
+base_packet = shared_tests.packet
+
+
+def oracle():
+    meta = dict(
+        owner="cf_owner",
+        encoding="UTF8",
+        collate="C.UTF-8",
+        ctype="C.UTF-8",
+        provider="c",
+        icu_locale=None,
+        tablespace="pg_default",
+        acl=None,
+        settings=[],
+        connection_limit=-1,
+        allow_connections=True,
+        is_template=False,
+        comment=None,
+        collation_version=None,
+    )
+    return dict(
+        roles=["cf_owner", "cf_reader"],
+        globals="a" * 64,
+        databases={
+            name: dict(
+                metadata=dict(meta, is_template=name == "template1"),
+                schema="b" * 64,
+                data="c" * 64,
+                catalog="d" * 64,
+            )
+            for name in ("postgres", "template1", "app_one", "app_two")
+        },
+    )
+
+
+def contract():
+    return dict(
+        schema="costflow.cluster_script.v1",
+        source_kind="native_pg_dumpall",
+        provenance_sha256="d" * 64,
+        baseline_receipt_sha256="f" * 64,
+        oracle_source_sha256="e" * 64,
+        producer_major=15,
+        bootstrap_role=ROLE,
+        oracle=oracle(),
+    )
+
+
+def test_cluster_closed_gate_precedes_any_files_or_runtime(monkeypatch):
+    monkeypatch.setattr(cloud, "ACCEPTED_ADMISSION_SHA256", None)
+    monkeypatch.setattr(cloud, "policy", lambda *a, **k: pytest.fail("policy before closed gate"))
+    result = cloud.execute({"schema": "costflow.cloud_disk_restore_request.v3"}, {}, apply=True)
+    assert result["primary_error"]["code"] == "cloud_execution_not_qualified"
+    assert not result["execution_performed"]
+
+
+def test_pristine_profile_is_fixed_and_does_not_enter_vendor_main():
+    script = cluster.bootstrap(ROLE, cloud.LAYOUT_GUARD)
+    assert "source /usr/local/bin/docker-entrypoint.sh" in script
+    assert (
+        "docker_init_database_dir --encoding=UTF8 --locale=C.UTF-8 --auth-local=trust --auth-host=reject"
+        in script
+    )
+    assert "POSTGRES_INITDB_ARGS=''" in script
+    assert "exec postgres -D /var/lib/postgresql/data" in script
+    assert "shared_preload_libraries=''" in script and "/etc/postgresql" not in script
+    assert not any(
+        x in script
+        for x in (
+            "docker_process_init_files",
+            "docker_setup_db",
+            "docker_temp_server_start",
+            "_main ",
+        )
+    )
+    assert cluster.bootstrap(ROLE, cloud.LAYOUT_GUARD) != cluster.bootstrap(
+        "cf_restore_" + "1" * 32, cloud.LAYOUT_GUARD
+    )
+
+
+def test_only_explicit_initdb_template1_acl_is_supported():
+    value = contract()
+    meta = value["oracle"]["databases"]["template1"]["metadata"]
+    meta["acl"] = ["=c/cf_owner", "cf_owner=CTc/cf_owner"]
+    cluster.validate(value, "e" * 64)
+    meta["acl"].append("cf_reader=CTc/cf_owner")
+    with pytest.raises(retained.RestoreFailure, match="cluster_database_properties_unsupported"):
+        cluster.validate(value, "e" * 64)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "bootstrap_collision",
+        "database_acl",
+        "database_settings",
+        "missing_db",
+        "source_hash",
+        "producer",
+        "arbitrary_sql",
+    ],
+)
+def test_cluster_contract_rejects_unsupported_scope_before_execution(change):
+    value = contract()
+    if change == "bootstrap_collision":
+        value["oracle"]["roles"].append(ROLE)
+    elif change == "database_acl":
+        value["oracle"]["databases"]["app_one"]["metadata"]["acl"] = ["public=CT"]
+    elif change == "database_settings":
+        value["oracle"]["databases"]["app_one"]["metadata"]["settings"] = [[None, ["work_mem=1GB"]]]
+    elif change == "missing_db":
+        del value["oracle"]["databases"]["postgres"]
+    elif change == "source_hash":
+        value["oracle_source_sha256"] = "0" * 64
+    elif change == "producer":
+        value["producer_major"] = 18
+    else:
+        value["sql"] = "SELECT anything"
+    with pytest.raises(retained.RestoreFailure):
+        cluster.validate(value, "e" * 64)
+
+
+class ScriptRun:
+    def __init__(self, fault=None):
+        self.bootstrap_role, self.calls, self.fault = ROLE, [], fault
+        self.before = {
+            "system": {db: "1" * 64 for db in ("postgres", "template0", "template1")},
+            "task": "2" * 64,
+        }
+
+    def remaining(self, maximum):
+        return maximum
+
+    def command(self, argv, **kwargs):
+        self.calls.append((argv, kwargs))
+        if "--file=-" in argv:
+            assert kwargs["stdin_fd"] is not None
+            os.read(kwargs["stdin_fd"], 65536)
+            return subprocess.CompletedProcess(
+                argv,
+                3 if self.fault == "sql_error" else 0,
+                "",
+                "PRIVATE SQL/PASSWORD" if self.fault == "sql_error" else "",
+            )
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        None,
+        "sql_error",
+        "early_quit",
+        "truncated",
+        "owner",
+        "acl",
+        "extension",
+        "public_schema",
+        "membership",
+        "baseline",
+        "task",
+    ],
+)
+def test_native_script_unmodified_and_independent_oracle_required(tmp_path, monkeypatch, fault):
+    original = b"-- native pg_dumpall public unit bytes\nCOPY public.sample FROM stdin;\n1\n\\.\n"
+    if fault == "early_quit":
+        original += b"\\q\n-- second database never restored\n"
+    if fault == "truncated":
+        original += b"-- second database missing\n"
+    path = tmp_path / "public.sql"
+    path.write_bytes(original)
+    run = ScriptRun(fault)
+    expected = oracle()
+    actual = deepcopy(expected)
+    if fault in {"early_quit", "truncated", "owner", "acl", "extension", "public_schema"}:
+        actual["databases"]["app_two"]["schema"] = "0" * 64
+    if fault == "membership":
+        actual["globals"] = "0" * 64
+    baseline = deepcopy(run.before)
+    if fault == "baseline":
+        baseline["system"]["postgres"] = "0" * 64
+    if fault == "task":
+        baseline["task"] = "0" * 64
+    monkeypatch.setattr(cluster, "capture", lambda *a, **k: actual)
+    monkeypatch.setattr(cluster, "baseline", lambda *a, **k: baseline)
+    with path.open("rb") as source:
+        if fault:
+            with pytest.raises(retained.RestoreFailure):
+                cluster.restore(run, "a" * 64, source.fileno(), expected, run.before)
+        else:
+            cluster.restore(run, "a" * 64, source.fileno(), expected, run.before)
+    assert path.read_bytes() == original
+    argv = run.calls[0][0]
+    assert (
+        "psql" in argv
+        and "-X" in argv
+        and "--no-password" in argv
+        and "--set=ON_ERROR_STOP=1" in argv
+    )
+    assert "--single-transaction" not in argv
+    assert "--host=/run/postgresql" in argv and "--set=VERBOSITY=sqlstate" in argv
+    assert not any("skip" in str(x) for x in run.calls)
+
+
+def test_public_cluster_definition_has_two_serial_fresh_clusters_and_native_dump():
+    plan = public.cluster_preparation()
+    assert plan["cluster_sequence"] == [
+        "new_source",
+        "destroy_source",
+        "new_target",
+        "destroy_target",
+    ]
+    assert plan["source_bootstrap"] != plan["target_bootstrap"]
+    assert (
+        "pg_dumpall" in public.CLUSTER_DUMP_COMMAND
+        and "--no-role-passwords" in public.CLUSTER_DUMP_COMMAND
+    )
+    assert plan["rows_per_application_database"] == 3
+    for clause in ("GRANT", "REVOKE", "ALTER DEFAULT PRIVILEGES", "CREATE SEQUENCE"):
+        assert clause in public.CLUSTER_SEED_SQL
+    assert plan["execution_supported"] is plan["restore_admitted"] is False
+
+
+def test_public_cluster_real_execution_stays_blocked_without_qualification(monkeypatch):
+    monkeypatch.setattr(
+        public, "_PristineFixtureRun", lambda *a, **k: pytest.fail("created resources")
+    )
+    result = public.run_cluster_fixture()
+    assert result["primary_error"]["code"] == "cluster_fixture_execution_unqualified"
+    assert result["cleanup"]["complete"] and not result["execution_performed"]
+
+
+def test_v3_policy_is_explicit_source_bound_and_uses_unchanged_limits(base_packet):
+    request = deepcopy(base_packet)
+    request.update(
+        schema="costflow.cloud_disk_restore_request.v3", cluster=contract(), decoded_sha256="e" * 64
+    )
+    request["runtime_startup_sha256"] = cloud._runtime_identity(
+        profile="pristine", bootstrap_role=ROLE
+    )["startup_sha256"]
+    before = deepcopy(request)
+    limits = cloud.policy(request)
+    assert request == before and limits["pg_memory_bytes"] == 2 * 1024**3
+    assert limits["decode_bytes"] == 5 * 1024**3 and limits["pgdata_bytes"] == 12 * 1024**3
+    assert limits["total_seconds"] == 1800 and limits["cleanup_seconds"] == 90
+    request["cluster"]["oracle"]["roles"].append(ROLE)
+    with pytest.raises(retained.RestoreFailure, match="cluster_bootstrap_name_collision"):
+        cloud.policy(request)
+
+
+def test_native_oracles_are_fixed_readonly_clients_and_never_dump_to_host():
+    assert "pg_dump" in cluster.NATIVE_HASH_COMMAND and "| sha256sum" in cluster.NATIVE_HASH_COMMAND
+    assert "set -euo pipefail" in cluster.NATIVE_HASH_COMMAND
+    assert "GRANT" not in cluster.GLOBAL_SQL and "pg_auth_members" in cluster.GLOBAL_SQL
+    assert "pg_parameter_acl" in cluster.GLOBAL_SQL
+    assert "datacl" in cluster.DATABASE_SQL and "setconfig" in cluster.DATABASE_SQL
+    assert "n.nspname<>'public'" in cluster.SYSTEM_SQL
+    assert "e.extversion" in cluster.CATALOG_SQL and "pg_default_acl" in cluster.CATALOG_SQL
+    assert "nspacl" in cluster.CATALOG_SQL and "unchanged_initdb_bootstrap" in cluster.CATALOG_SQL
+
+
+@pytest.mark.parametrize(
+    "fault", [None, "sql_error", "early_quit", "truncated", "cleanup", "both", "source_cleanup"]
+)
+def test_public_native_roundtrip_two_fresh_clusters_sequential_with_failures(
+    tmp_path, monkeypatch, fault
+):
+    events, live, constructed = [], set(), []
+    expected = oracle()
+    expected["databases"]["cf_cluster_one"] = expected["databases"].pop("app_one")
+    expected["databases"]["cf_cluster_two"] = expected["databases"].pop("app_two")
+    raw = b"-- PostgreSQL database cluster dump\nCOPY public.sample FROM stdin;\n1\n\\.\n"
+    if fault == "early_quit":
+        raw += b"\\q\n-- second database never restored\n"
+    elif fault == "truncated":
+        raw += b"-- EOF before second database\n"
+
+    class Run:
+        def __init__(self, role, *, runner, total_seconds):
+            assert not live, "clusters overlapped or source cleanup was bypassed"
+            self.bootstrap_role = role
+            self.ordinal = len(constructed)
+            self.run_id = "public-unit-" + str(self.ordinal)
+            self.pg_id = str(self.ordinal + 1) * 64
+            self.volume = "unit-volume-" + str(self.ordinal)
+            self.directory = tmp_path / self.run_id
+            self.directory.mkdir()
+            self.runtime_identity = cloud._runtime_identity(profile="pristine", bootstrap_role=role)
+            self.startup_observer = self.pg_state = None
+            self.postgres_start_attempted = self.postgres_start_dispatched = True
+            constructed.append(self)
+            live.add(self.run_id)
+            events.append("create_source" if self.ordinal == 0 else "create_target")
+            assert total_seconds <= cloud.TOTAL_SECONDS
+
+        def remaining(self, maximum):
+            return maximum
+
+        def write_file(self, path, content):
+            path.write_bytes(content)
+
+        def docker(self, *args, **kwargs):
+            assert args[0] == "exec" and args[4] == public.CLUSTER_DUMP_COMMAND
+            events.append("native_pg_dumpall")
+            return base64.b64encode(raw).decode()
+
+        def command(self, argv, **kwargs):
+            if "--file=-" in argv:
+                payload = os.read(kwargs["stdin_fd"], 65536)
+                if self.ordinal == 1:
+                    assert payload == raw  # No skipped CREATE ROLE or rewritten bytes.
+                    events.append("native_psql_restore")
+                    return subprocess.CompletedProcess(
+                        argv,
+                        3 if fault in {"sql_error", "both"} else 0,
+                        "",
+                        "PRIVATE SQL/PASSWORD" if fault in {"sql_error", "both"} else "",
+                    )
+            return subprocess.CompletedProcess(argv, 0, "", "")
+
+        def cleanup(self):
+            events.append("cleanup_source" if self.ordinal == 0 else "cleanup_target")
+            failed = (
+                fault == "source_cleanup"
+                and self.ordinal == 0
+                or fault in {"cleanup", "both"}
+                and self.ordinal == 1
+            )
+            if not failed:
+                live.remove(self.run_id)
+            return dict(
+                complete=not failed,
+                errors=["unit_owned_cleanup_failed"] if failed else [],
+                resources={},
+            )
+
+    def capture(run, *args):
+        result = deepcopy(expected)
+        if run.ordinal == 1 and fault in {"early_quit", "truncated"}:
+            result["databases"]["cf_cluster_two"]["data"] = "0" * 64
+        return result
+
+    monkeypatch.setattr(public, "_PristineFixtureRun", Run)
+    monkeypatch.setattr(public, "_prepare_pristine_fixture", lambda *args: None)
+    monkeypatch.setattr(retained, "_default_secret", lambda: "public-unit-target-only")
+    monkeypatch.setattr(cluster, "query", lambda *args: deepcopy(public.CLUSTER_READBACK_EXPECTED))
+    monkeypatch.setattr(cluster, "capture", capture)
+    monkeypatch.setattr(
+        cluster, "baseline", lambda *args: {"system": "unit-baseline", "task": "unit-bootstrap"}
+    )
+    result = public.run_cluster_fixture(runner=lambda *args: pytest.fail("real process"))
+    assert "PRIVATE" not in json.dumps(result) and "PASSWORD" not in json.dumps(result)
+    if fault == "source_cleanup":
+        assert len(constructed) == 1 and events.count("cleanup_source") == 1
+        assert result["cleanup_error"] and result["primary_error"]
+        return
+    assert len(constructed) == 2
+    assert (
+        events.index("cleanup_source")
+        < events.index("create_target")
+        < events.index("native_psql_restore")
+    )
+    assert constructed[0].bootstrap_role != constructed[1].bootstrap_role
+    if fault:
+        assert result["status"] == "blocked"
+        if fault in {"sql_error", "both"}:
+            assert result["primary_error"]["code"] == "cluster_native_psql_failed"
+        elif fault in {"early_quit", "truncated"}:
+            assert result["primary_error"]["code"] == "cluster_independent_oracle_mismatch"
+        assert (result["cleanup_error"] is not None) == (fault in {"cleanup", "both"})
+    else:
+        assert result["status"] == "public_cluster_fixture_observed_not_qualified"
+        assert result["primary_error"] is result["cleanup_error"] is None and not live
+
+
+def test_pristine_settings_oracle_is_not_vendor_preload_config():
+    assert "shared_preload_libraries=''" in cluster.bootstrap(ROLE, cloud.LAYOUT_GUARD)
+    assert "config_file" in cluster.SETTINGS_SQL and "hba_file" in cluster.SETTINGS_SQL
+    assert "source /usr/local/bin/docker-entrypoint.sh" in cluster.bootstrap(
+        ROLE, cloud.LAYOUT_GUARD
+    )
+    assert str(public.MAX_BYTES) != str(
+        5 * 1024**3
+    )  # Public micro cap is never the private decode cap.
+
+
+packet = shared_tests.packet
+simulation = shared_tests.simulation
+
+
+@pytest.mark.parametrize("fault", [None, "sql_error", "early_quit"])
+def test_v3_private_branch_uses_same_owned_backend_and_requires_oracle(
+    simulation, packet, monkeypatch, fault
+):
+    import hashlib
+
+    payload = (
+        b"-- PostgreSQL database cluster dump\n\\q\n"
+        if fault == "early_quit"
+        else b"-- native public unit script\nSELECT 1;\n"
+    )
+    request = deepcopy(packet)
+    options = contract()
+    options["oracle_source_sha256"] = hashlib.sha256(payload).hexdigest()
+    request.update(
+        schema="costflow.cloud_disk_restore_request.v3",
+        cluster=options,
+        decoded_sha256=options["oracle_source_sha256"],
+        runtime_startup_sha256=cloud._runtime_identity(profile="pristine", bootstrap_role=ROLE)[
+            "startup_sha256"
+        ],
+    )
+    request["resource"]["decoded_bytes"] = len(payload)
+    proof = shared_tests.admission(request)
+    proof["schema"] = "costflow.cloud_disk_restore_admission.v3"
+    monkeypatch.setattr(cloud, "ACCEPTED_ADMISSION_SHA256", cloud.fingerprint(proof))
+    directory = cloud.INPUT_ROOT / cloud.fingerprint(request)
+    directory.mkdir(mode=0o700)
+    monkeypatch.setattr(
+        cloud.CloudDockerRun,
+        "decode",
+        lambda run: run.write_file(run.directory / "decoded.dump", payload),
+    )
+    monkeypatch.setattr(cloud._FixedPGRun, "_check_defaults", lambda run: None)
+    monkeypatch.setattr(
+        cluster, "baseline", lambda *args: {"system": "unchanged", "task": "unchanged"}
+    )
+    observed = deepcopy(options["oracle"])
+    if fault == "early_quit":
+        observed["databases"]["app_two"]["catalog"] = "0" * 64
+    monkeypatch.setattr(cluster, "capture", lambda *args: observed)
+
+    class Docker(shared_tests.FakeDocker):
+        def __call__(self, argv, **kwargs):
+            if "psql" in argv and "--file=-" in argv:
+                self.calls.append(argv[5:])
+                assert os.read(kwargs["stdin"], 65536) == payload
+                return self.result(
+                    argv,
+                    code=3 if fault == "sql_error" else 0,
+                    stderr="PRIVATE SQL" if fault == "sql_error" else "",
+                )
+            if "psql" in argv and "--command" in argv and argv[-1].startswith("ALTER DATABASE"):
+                self.calls.append(argv[5:])
+                return self.result(argv)
+            return super().__call__(argv, **kwargs)
+
+    docker = Docker()
+    result = cloud.execute(request, proof, apply=True, runner=docker)
+    assert result["cleanup"]["complete"] and not docker.containers and not docker.volumes
+    assert "PRIVATE SQL" not in json.dumps(result)
+    if fault:
+        assert result["status"] == "blocked"
+        assert result["primary_error"]["code"] == (
+            "cluster_native_psql_failed"
+            if fault == "sql_error"
+            else "cluster_independent_oracle_mismatch"
+        )
+    else:
+        assert result["status"] == "bounded_cluster_script_readback_completed_not_qualified"
+        assert result["readback"]["independent_oracles_matched"]
+    pg = next(
+        a for a in docker.calls if a[0] == "create" and docker.flags(a, "--name")[0].endswith("-pg")
+    )
+    assert "costflow-pristine-bootstrap" in pg

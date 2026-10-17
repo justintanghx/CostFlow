@@ -1,0 +1,202 @@
+"""Trusted, hash-bound native pg_dumpall profile; not an arbitrary SQL sandbox.
+
+No SQL rewriting or parsing. Native clients run only through an existing owned
+backend. Source receipts and independent oracle hashes are admission inputs.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+
+from scripts import phase9_local_dump_restore as retained
+
+NAME = re.compile(r"[a-z_][a-z0-9_]{0,62}")
+BOOTSTRAP = re.compile(r"cf_restore_[0-9a-f]{32}")
+SHA = re.compile(r"[0-9a-f]{64}")
+ENTRYPOINT_SHA256 = "1f8ff7a1e55307db27baf8b5b2f9b6fb50c7b12beec65a84e8b4bc2a629fc3bb"
+METADATA_KEYS = {"owner", "encoding", "collate", "ctype", "provider", "icu_locale", "tablespace",
+                 "acl", "settings", "connection_limit", "allow_connections", "is_template", "comment", "collation_version"}
+
+
+def require(value, code="cluster_contract_rejected"):
+    if not value:
+        raise retained.RestoreFailure(code)
+
+
+def digest(value):
+    return hashlib.sha256((json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False) + "\n").encode()).hexdigest()
+
+
+def validate(value, decoded_sha256):
+    keys = {"schema", "source_kind", "provenance_sha256", "baseline_receipt_sha256", "oracle_source_sha256", "producer_major", "bootstrap_role", "oracle"}
+    require(type(value) is dict and set(value) == keys and value["schema"] == "costflow.cluster_script.v1"
+            and value["source_kind"] == "native_pg_dumpall" and type(value["producer_major"]) is int and value["producer_major"] == 15)
+    require(type(value["bootstrap_role"]) is str and BOOTSTRAP.fullmatch(value["bootstrap_role"]))
+    require(all(type(value[k]) is str and SHA.fullmatch(value[k]) for k in ("provenance_sha256", "baseline_receipt_sha256", "oracle_source_sha256"))
+            and value["oracle_source_sha256"] == decoded_sha256)
+    oracle = value["oracle"]
+    require(type(oracle) is dict and set(oracle) == {"roles", "globals", "databases"}
+            and type(oracle["roles"]) is list and 0 < len(oracle["roles"]) <= 128
+            and all(type(r) is str and NAME.fullmatch(r) for r in oracle["roles"])
+            and len(oracle["roles"]) == len(set(oracle["roles"]))
+            and type(oracle["globals"]) is str and SHA.fullmatch(oracle["globals"]))
+    require(value["bootstrap_role"] not in oracle["roles"], "cluster_bootstrap_name_collision")
+    databases = oracle["databases"]
+    require(type(databases) is dict and {"postgres", "template1"} <= set(databases)
+            and "template0" not in databases and 2 <= len(databases) <= 16)
+    for name, item in databases.items():
+        require(type(name) is str and NAME.fullmatch(name) and type(item) is dict and set(item) == {"metadata", "schema", "data", "catalog"})
+        require(all(type(item[k]) is str and SHA.fullmatch(item[k]) for k in ("schema", "data", "catalog")))
+        meta = item["metadata"]
+        require(type(meta) is dict and set(meta) == METADATA_KEYS and meta["owner"] in oracle["roles"]
+                and meta["encoding"] == "UTF8" and meta["collate"] == meta["ctype"] == "C.UTF-8"
+                and meta["provider"] == "c" and meta["icu_locale"] is None and meta["tablespace"] == "pg_default"
+                and meta["settings"] == [], "cluster_database_properties_unsupported")
+        # Explicit support only for initdb's template1 CONNECT/owner ACL, bound
+        # to its source owner. Every other non-default database ACL blocks.
+        require(meta["acl"] is None or name == "template1" and type(meta["acl"]) is list
+                and all(type(x) is str for x in meta["acl"])
+                and sorted(meta["acl"]) == sorted(["=c/" + meta["owner"], meta["owner"] + "=CTc/" + meta["owner"]]),
+                "cluster_database_properties_unsupported")
+        require(type(meta["connection_limit"]) is int and meta["connection_limit"] >= -1
+                and meta["allow_connections"] is True and type(meta["is_template"]) is bool
+                and all(meta[k] is None or type(meta[k]) is str and len(meta[k]) <= 1024 for k in ("comment", "collation_version")))
+    return value
+
+
+def bootstrap(role, layout_guard):
+    require(type(role) is str and BOOTSTRAP.fullmatch(role))
+    return ("set -euo pipefail\nexport PATH=/usr/local/bin:/usr/bin:/bin\numask 077\n"
+            + layout_guard + "\n"
+            + f'test "$POSTGRES_USER" = {role}\n'
+            + f"printf '%s  %s\\n' {ENTRYPOINT_SHA256} /usr/local/bin/docker-entrypoint.sh | sha256sum -c - >/dev/null\n"
+            + "source /usr/local/bin/docker-entrypoint.sh\n"
+            + "export POSTGRES_INITDB_ARGS=''\nexport POSTGRES_DB=postgres\nunset POSTGRES_INITDB_WALDIR\n"
+            + "docker_setup_env\ntest -z \"$DATABASE_ALREADY_EXISTS\"\ndocker_verify_minimum_env\n"
+            + "docker_create_db_directories\n"
+            + "docker_init_database_dir --encoding=UTF8 --locale=C.UTF-8 --auth-local=trust --auth-host=reject\n"
+            + "exec postgres -D /var/lib/postgresql/data -c TimeZone=UTC -c listen_addresses='' "
+              "-c unix_socket_directories=/run/postgresql -c shared_preload_libraries=''\n")
+
+
+def psql(container_id, role, database):
+    require(NAME.fullmatch(role) and NAME.fullmatch(database))
+    return ["docker", "exec", "-i", container_id, "psql", "-X", "--quiet", "--no-password",
+            "--host=/run/postgresql", "--username=" + role, "--dbname=" + database,
+            "--set=ON_ERROR_STOP=1", "--set=ECHO=none", "--set=VERBOSITY=sqlstate", "--set=SHOW_CONTEXT=never"]
+
+
+def sql(run, container_id, database, statement):
+    result = run.command([*psql(container_id, run.bootstrap_role, database), "--tuples-only", "--no-align", "--command", statement],
+                         timeout=run.remaining(30))
+    require(result.returncode == 0, "cluster_sql_failed")
+    return result.stdout.strip()
+
+
+def query(run, container_id, database, statement):
+    try:
+        return json.loads(sql(run, container_id, database, "BEGIN READ ONLY; SET LOCAL search_path=pg_catalog; " + statement + "; COMMIT;"))
+    except (TypeError, ValueError):
+        raise retained.RestoreFailure("cluster_oracle_output_rejected") from None
+
+
+GLOBAL_SQL = """SELECT json_build_object(
+ 'roles',(SELECT json_agg(json_build_array(rolname,rolsuper,rolinherit,rolcreaterole,rolcreatedb,rolcanlogin,
+ rolreplication,rolbypassrls,rolconnlimit,rolvaliduntil,rolconfig,shobj_description(oid,'pg_authid')) ORDER BY rolname)
+ FROM pg_roles WHERE rolname <> '__TASK__'),
+ 'memberships',(SELECT coalesce(json_agg(json_build_array(r.rolname,m.rolname,g.rolname,a.admin_option)
+ ORDER BY r.rolname,m.rolname,g.rolname),'[]') FROM pg_auth_members a JOIN pg_roles r ON r.oid=a.roleid
+ JOIN pg_roles m ON m.oid=a.member JOIN pg_roles g ON g.oid=a.grantor),
+ 'parameter_acl_count',(SELECT count(*) FROM pg_parameter_acl),
+ 'role_security_label_count',(SELECT count(*) FROM pg_shseclabel),
+ 'external_tablespace_count',(SELECT count(*) FROM pg_tablespace WHERE spcname NOT IN ('pg_default','pg_global'))
+)"""
+DATABASE_SQL = """SELECT coalesce(json_object_agg(datname,value ORDER BY datname),'{}') FROM (
+ SELECT d.datname,json_build_object('owner',pg_get_userbyid(d.datdba),'encoding',pg_encoding_to_char(d.encoding),
+ 'collate',d.datcollate,'ctype',d.datctype,'provider',d.datlocprovider,'icu_locale',d.daticulocale,
+ 'tablespace',t.spcname,'acl',d.datacl,'comment',shobj_description(d.oid,'pg_database'),
+ 'collation_version',d.datcollversion,'connection_limit',d.datconnlimit,'allow_connections',d.datallowconn,
+ 'is_template',d.datistemplate,'settings',(SELECT coalesce(json_agg(json_build_array(r.rolname,s.setconfig)
+ ORDER BY s.setrole),'[]') FROM pg_db_role_setting s LEFT JOIN pg_roles r ON r.oid=s.setrole WHERE s.setdatabase=d.oid)) value
+ FROM pg_database d JOIN pg_tablespace t ON t.oid=d.dattablespace WHERE d.datname <> 'template0'
+) q"""
+TASK_SQL = """SELECT json_build_array(rolsuper,rolinherit,rolcreaterole,rolcreatedb,rolcanlogin,
+ rolreplication,rolbypassrls,rolconnlimit,rolvaliduntil,rolconfig) FROM pg_roles WHERE rolname='__TASK__'"""
+# Compare each target's fixed initdb system objects before/after. Public schema
+# and all application objects are covered independently by native pg_dump.
+SYSTEM_SQL = """SELECT md5(json_build_array(
+ (SELECT json_agg(json_build_array(n.nspname,c.relname,c.relkind,c.relowner,c.relacl) ORDER BY c.oid)
+ FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE c.oid<16384 AND n.nspname<>'public'),
+ (SELECT json_agg(json_build_array(p.oid,p.proowner,p.proacl,p.prosrc,p.probin,p.proconfig,p.provolatile,p.prosecdef) ORDER BY p.oid)
+ FROM pg_proc p WHERE p.oid<16384),
+ (SELECT json_agg(json_build_array(n.oid,n.nspname,n.nspowner,n.nspacl) ORDER BY n.oid)
+ FROM pg_namespace n WHERE n.oid<16384 AND n.nspname<>'public'),
+ (SELECT json_agg(row_to_json(t) ORDER BY t.oid) FROM pg_type t WHERE t.oid<16384),
+ (SELECT row_to_json(e) FROM pg_extension e WHERE extname='plpgsql'),
+ (SELECT row_to_json(d) FROM pg_database d WHERE datname='template0')
+)::text)"""
+CATALOG_SQL = """SELECT json_build_object(
+ 'schemas',(SELECT json_agg(json_build_array(nspname,pg_get_userbyid(nspowner),nspacl) ORDER BY nspname)
+ FROM pg_namespace WHERE nspname !~ '^pg_' AND nspname<>'information_schema'),
+ 'extensions',(SELECT json_agg(json_build_array(e.extname,e.extversion,
+ CASE WHEN e.extname='plpgsql' AND n.nspname='pg_catalog' AND e.extowner=10
+ AND e.extconfig IS NULL AND e.extcondition IS NULL THEN 'unchanged_initdb_bootstrap' ELSE pg_get_userbyid(e.extowner) END,
+ n.nspname,e.extrelocatable,(SELECT array_agg(format('%I.%I',ns.nspname,c.relname) ORDER BY z.ordinality)
+ FROM unnest(e.extconfig) WITH ORDINALITY z(id,ordinality) JOIN pg_class c ON c.oid=z.id
+ JOIN pg_namespace ns ON ns.oid=c.relnamespace),e.extcondition) ORDER BY e.extname)
+ FROM pg_extension e JOIN pg_namespace n ON n.oid=e.extnamespace),
+ 'default_acls',(SELECT json_agg(json_build_array(pg_get_userbyid(d.defaclrole),n.nspname,d.defaclobjtype,d.defaclacl)
+ ORDER BY pg_get_userbyid(d.defaclrole),n.nspname,d.defaclobjtype) FROM pg_default_acl d
+ LEFT JOIN pg_namespace n ON n.oid=d.defaclnamespace))"""
+SETTINGS_SQL = """SELECT json_build_array(current_setting('data_directory'),current_setting('config_file'),
+ current_setting('hba_file'),current_setting('shared_preload_libraries'),current_setting('listen_addresses'),
+ current_setting('unix_socket_directories'))"""
+NATIVE_HASH_COMMAND = ('set -euo pipefail; pg_dump --no-password --host=/run/postgresql --username="$1" '
+                       '--dbname="$2" --quote-all-identifiers "$3" | sha256sum')
+
+
+def native_hash(run, container_id, database, section):
+    require(section in ("--schema-only", "--data-only") and NAME.fullmatch(database))
+    result = run.command(["docker", "exec", container_id, "/bin/bash", "-c", NATIVE_HASH_COMMAND,
+                          "costflow-native-oracle", run.bootstrap_role, database, section], timeout=run.remaining(1200))
+    require(result.returncode == 0, "cluster_native_oracle_failed")
+    value = result.stdout.strip().split()
+    require(len(value) == 2 and SHA.fullmatch(value[0]) and value[1] == "-", "cluster_oracle_output_rejected")
+    return value[0]
+
+
+def capture(run, container_id, excluded_role):
+    require(BOOTSTRAP.fullmatch(excluded_role))
+    globals_ = query(run, container_id, "postgres", GLOBAL_SQL.replace("__TASK__", excluded_role))
+    require(type(globals_) is dict and globals_.get("parameter_acl_count") == 0
+            and globals_.get("external_tablespace_count") == 0 and globals_.get("role_security_label_count") == 0,
+            "cluster_globals_unsupported")
+    databases = query(run, container_id, "postgres", DATABASE_SQL)
+    require(type(databases) is dict and 2 <= len(databases) <= 16, "cluster_database_scope_rejected")
+    return {"roles": sorted(row[0] for row in globals_["roles"]), "globals": digest(globals_),
+            "databases": {name: {"metadata": meta, "schema": native_hash(run, container_id, name, "--schema-only"),
+                                  "data": native_hash(run, container_id, name, "--data-only"),
+                                  "catalog": digest(query(run, container_id, name, CATALOG_SQL))}
+                          for name, meta in sorted(databases.items())}}
+
+
+def baseline(run, container_id):
+    return {"system": {db: sql(run, container_id, db, SYSTEM_SQL) for db in ("postgres", "template0", "template1")},
+            "task": digest(query(run, container_id, "postgres", TASK_SQL.replace("__TASK__", run.bootstrap_role)))}
+
+
+def restore(run, container_id, source_fd, expected, before):
+    # Neither EOF nor native psql success establishes restoration completeness.
+    result = run.command([*psql(container_id, run.bootstrap_role, "postgres"), "--file=-"],
+                         stdin_fd=source_fd, timeout=run.remaining(1200))
+    require(result.returncode == 0, "cluster_native_psql_failed")
+    for name in ("postgres", "template1"):
+        owner = expected["databases"][name]["metadata"]["owner"]
+        require(NAME.fullmatch(owner))
+        sql(run, container_id, "postgres", f'ALTER DATABASE "{name}" OWNER TO "{owner}"')
+    require(baseline(run, container_id) == before, "cluster_initdb_baseline_changed")
+    observed = capture(run, container_id, run.bootstrap_role)
+    require(observed == expected, "cluster_independent_oracle_mismatch")
+    return {"independent_oracles_matched": True, "databases": len(expected["databases"]),
+            "original_script_unmodified": True, "credentials_verified": False}

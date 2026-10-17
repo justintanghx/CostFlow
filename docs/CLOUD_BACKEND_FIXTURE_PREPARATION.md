@@ -194,3 +194,61 @@ cannot establish real dump capacity, extension compatibility or business
 coverage. Disk watching remains a soft reserve check; hard aggregate disk
 quota and cleanup after controller loss remain unproved. Missing images fail
 without pulling. This preparation changes no workflow, permissions or pin.
+
+## Offline pristine cluster-script preparation
+
+The existing backend now has an explicit v3 request/admission branch carrying
+`cluster` (`costflow.cluster_script.v1`). v2 custom archives keep their existing
+path. The v3 contract accepts only a trusted native PostgreSQL15 pg_dumpall
+artifact with compressed/decoded identity, a provenance receipt, an independent
+source-initdb-baseline receipt, an oracle bound to the decoded SHA and a task
+bootstrap absent from the complete source role inventory. It does not interpret,
+rewrite or skip SQL, and is not an arbitrary-script sandbox. The pin remains
+`None`; older approvals cannot activate the v3 branch.
+
+`cloud_cluster_script.bootstrap` sources the pinned vendor entrypoint only for
+its initdb functions. INITDB_ARGS are empty; encoding/locale/auth/startup are
+compiled fixed values. It starts using the newly generated PGDATA configuration,
+empty shared_preload_libraries, socket-only connectivity and the existing
+unprivileged owned container. It never runs vendor application init scripts or
+borrows the vendor preload configuration as a pristine baseline. The new body
+and bootstrap role have distinct startup identities. No new runtime qualification
+is asserted for the entrypoint hash, locale, binaries or libraries here.
+
+Native in-container psql uses `-X`, no password prompt, fixed local socket,
+ON_ERROR_STOP and SQLSTATE-only diagnostics, without a cluster-wide transaction.
+The original dump reaches its stdin unchanged. The extra task bootstrap remains
+until the entire task cluster is destroyed. Only bound ALTER DATABASE OWNER for
+postgres/template1 is added. Encoding/locale/provider/tablespace and all database
+metadata must match. Non-default database ACLs/settings block, except explicit
+support for the exact initdb template1 CONNECT/owner ACL bound to its source
+owner. Parameter ACLs, role security labels and external tablespaces currently
+block. There is no generic duplicate-object error exemption.
+
+Success requires independent global-role/membership fingerprints and per-database
+native schema/data SHA-256 oracles, plus explicit schema/extension-version/owner/
+default-ACL catalog fingerprints. Public schema is included. Only the unchanged
+initdb plpgsql bootstrap owner is normalized across the two bootstrap identities;
+its complete target baseline row is checked before/after. Fixed initdb system
+objects, template0 and the task role must stay unchanged; the source baseline
+receipt must separately attest the same scope. Exit0, input EOF or a completion
+SELECT cannot replace these oracles. Native serialization must be qualified with
+the pinned client/server version; nondeterministic output fails comparison and
+is not silently normalized. Credential values are never exported or qualified.
+
+`--plan-cluster-script` exposes only a fixed public fixture definition in the
+existing fixture module. Its injected-runner path defines two sequential fresh
+clusters with distinct bootstrap identities: fixed owner/reader/member roles,
+two application DBs with3 rows each, GRANT/REVOKE/default ACL and sequence state,
+native pg_dumpall, strict source readback and native schema/data oracles, complete
+source destruction, then a new pristine restore target. Real execution through
+this path remains blocked without a separate qualification change; there is no
+new real-run CLI. Existing cancellation/precise cleanup machinery is reused.
+Mid-script SQL errors, early quit/truncation before DB2, oracle drift and cleanup
+failures are covered only by offline mocked tests in this delivery.
+
+No real backup, credential or production connection was read, no container or
+image was created/pulled, and no successful old public micro was repeated.
+Actual native dump/psql roundtrip, extension compatibility, peak budgets, image
+availability and daemon filesystem/backing capacity still require separately
+authorized qualification. This is source preparation, not backup acceptance.

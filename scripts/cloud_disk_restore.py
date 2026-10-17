@@ -23,6 +23,7 @@ from datetime import datetime
 from pathlib import Path
 from uuid import uuid4
 
+from scripts import cloud_cluster_script as cluster
 from scripts import phase9_local_dump_restore as retained
 from scripts import real_auth_stack as stack
 from scripts.real_auth_rehearsal import RehearsalBlocked
@@ -64,8 +65,11 @@ def fingerprint(value):
 
 
 def policy(request, *, now=None):
-    require(type(request) is dict and set(request) == REQUEST_KEYS
-            and request["schema"] == "costflow.cloud_disk_restore_request.v2", "cloud_request_rejected")
+    is_cluster = type(request) is dict and request.get("schema") == "costflow.cloud_disk_restore_request.v3"
+    require(type(request) is dict and set(request) == REQUEST_KEYS | ({"cluster"} if is_cluster else set())
+            and request["schema"] == ("costflow.cloud_disk_restore_request.v3" if is_cluster else "costflow.cloud_disk_restore_request.v2"), "cloud_request_rejected")
+    if is_cluster:
+        cluster.validate(request["cluster"], request["decoded_sha256"])
     for key in ("source_sha256", "decoded_sha256", "decoder_sha256", "image_startup_sha256", "runtime_startup_sha256"):
         require(type(request[key]) is str and SHA.fullmatch(request[key]), "cloud_identity_rejected")
     for key in ("image_id", "probe_image_id"):
@@ -93,7 +97,7 @@ def admit(request, admission, *, now=None):
             "cloud_execution_not_qualified")
     require(type(admission) is dict and set(admission) == ADMISSION_KEYS
             and fingerprint(admission) == ACCEPTED_ADMISSION_SHA256
-            and admission["schema"] == "costflow.cloud_disk_restore_admission.v2"
+            and admission["schema"] == ("costflow.cloud_disk_restore_admission.v3" if request.get("schema") == "costflow.cloud_disk_restore_request.v3" else "costflow.cloud_disk_restore_admission.v2")
             and admission["apply_authorized"] is True
             and all(admission[k] is True for k in QUALIFICATIONS), "cloud_explicit_admission_required")
     require(admission["request_sha256"] == fingerprint(request), "cloud_admission_request_mismatch")
@@ -111,7 +115,9 @@ def admit(request, admission, *, now=None):
     require(request["resource"]["source_present_on_target"] is True, "cloud_private_source_not_present")
     require(request["image_startup_sha256"] == retained._diagnostic_startup_digest(IMAGE_STARTUP),
             "cloud_startup_binding_rejected")
-    require(request["runtime_startup_sha256"] == _runtime_identity()["startup_sha256"],
+    options = request.get("cluster")
+    require(request["runtime_startup_sha256"] == _runtime_identity(
+        profile="pristine" if options else "vendor", bootstrap_role=options["bootstrap_role"] if options else None)["startup_sha256"],
             "cloud_runtime_startup_binding_rejected")
     return limits
 
@@ -520,9 +526,14 @@ def _cancel_signals():
             signal.signal(sig, handler)
 
 
-def _runtime_identity(bootstrap=None):
-    bootstrap = _bootstrap() if bootstrap is None else bootstrap
-    startup = ["/bin/bash", "-c", bootstrap, "costflow-public-bootstrap", *IMAGE_STARTUP]
+def _runtime_identity(bootstrap=None, *, profile="vendor", bootstrap_role=None):
+    require(profile in ("vendor", "pristine"), "cloud_runtime_profile_rejected")
+    if profile == "pristine":
+        bootstrap = cluster.bootstrap(bootstrap_role, LAYOUT_GUARD) if bootstrap is None else bootstrap
+        startup = ["/bin/bash", "-c", bootstrap, "costflow-pristine-bootstrap"]
+    else:
+        bootstrap = _bootstrap() if bootstrap is None else bootstrap
+        startup = ["/bin/bash", "-c", bootstrap, "costflow-public-bootstrap", *IMAGE_STARTUP]
     return {"schema": "costflow.fixed_pg_runtime.v1",
             "bootstrap_sha256": hashlib.sha256(bootstrap.encode("ascii")).hexdigest(),
             "startup_sha256": fingerprint(startup), "actual_argv_sha256": None,
@@ -837,13 +848,15 @@ class _CloudOwnedRun:
 class _FixedPGRun(_CloudOwnedRun):
     """Fixed-image PG mechanics; callers supply independently validated limits."""
 
-    def _init_fixed_pg(self, request, limits, *, runner=None, clock=time.monotonic):
+    def _init_fixed_pg(self, request, limits, *, runner=None, clock=time.monotonic, profile="vendor", bootstrap_role=None):
         self.owned_run_root = None
         self.startup_observer = None
         self.postgres_start_attempted = self.postgres_start_dispatched = False
         self.pg_state = None
-        self.bootstrap = _bootstrap()
-        self.runtime_identity = _runtime_identity(self.bootstrap)
+        self.profile = profile
+        self.bootstrap_role = bootstrap_role if profile == "pristine" else "supabase_admin"
+        self.bootstrap = cluster.bootstrap(self.bootstrap_role, LAYOUT_GUARD) if profile == "pristine" else _bootstrap()
+        self.runtime_identity = _runtime_identity(self.bootstrap, profile=profile, bootstrap_role=self.bootstrap_role)
         if "runtime_startup_sha256" in request:
             require(request["runtime_startup_sha256"] == self.runtime_identity["startup_sha256"],
                     "cloud_runtime_startup_binding_rejected")
@@ -916,7 +929,8 @@ class _FixedPGRun(_CloudOwnedRun):
             require(state["status"] not in {"exited", "dead", "removing"}, "fixture_postgres_exited_before_ready")
             if self.startup_observer.error is not None:
                 raise retained.RestoreFailure("fixture_startup_observer_failed")
-            ready = self.command(["docker", "exec", self.pg_id, "pg_isready", "-U", "supabase_admin", "-t", "1"],
+            ready = self.command(["docker", "exec", self.pg_id, "pg_isready", "-U", self.bootstrap_role, "-t", "1",
+                                  *(["--host=/run/postgresql"] if self.profile == "pristine" else [])],
                                  timeout=5, cloud_monitor=False)
             state = self.checked_pg_state()
             require(state["status"] not in {"exited", "dead", "removing"}, "fixture_postgres_exited_before_ready")
@@ -996,10 +1010,17 @@ class _FixedPGRun(_CloudOwnedRun):
 
     def _pg_runtime(self, startup):
         require(startup == IMAGE_STARTUP, "fixture_image_startup_rejected")
+        if self.profile == "pristine":
+            return ["/bin/bash", "-c", self.bootstrap, "costflow-pristine-bootstrap"], {}
         return ["/bin/bash", "-c", self.bootstrap, "costflow-public-bootstrap", *IMAGE_STARTUP], {
             "/etc/postgresql-custom": CUSTOM_TMPFS}
 
     def _check_defaults(self):
+        if self.profile == "pristine":
+            settings = cluster.query(self, self.pg_id, "postgres", cluster.SETTINGS_SQL)
+            require(settings == ["/var/lib/postgresql/data", "/var/lib/postgresql/data/postgresql.conf",
+                    "/var/lib/postgresql/data/pg_hba.conf", "", "", "/run/postgresql"], "cluster_pristine_settings_rejected")
+            return
         names = ["/etc/postgresql-custom/" + n for n in retained.SUPABASE_IMAGE_DEFAULTS]
         hashes = self.docker("exec", self.pg_id, "sha256sum", *names).splitlines()
         modes = self.docker("exec", self.pg_id, "stat", "--format=%a", *names).splitlines()
@@ -1019,7 +1040,9 @@ class CloudDockerRun(_FixedPGRun):
         self.source_dir = INPUT_ROOT / limits["request_sha256"]
         private_directory(INPUT_ROOT)
         private_directory(self.source_dir)
-        self._init_fixed_pg(request, limits, runner=runner, clock=clock)
+        options = request.get("cluster")
+        self._init_fixed_pg(request, limits, runner=runner, clock=clock,
+                            profile="pristine" if options else "vendor", bootstrap_role=options["bootstrap_role"] if options else None)
 
     def decode(self):
         source_path = self.source_dir / "source.dump.zst"
@@ -1051,7 +1074,7 @@ class CloudDockerRun(_FixedPGRun):
                     and file_identity(source_path) == identity
                     and os.fstat(output_fd).st_size == self.limits["decoded_bytes"]
                     and self.hash_fd(output_fd) == self.request["decoded_sha256"]
-                    and os.read(output_fd, 5) == b"PGDMP", "cloud_decoded_binding_rejected")
+                    and ("cluster" in self.request or os.read(output_fd, 5) == b"PGDMP"), "cloud_decoded_binding_rejected")
             self.immutable_files[path] = retained._diagnostic_file_identity(path.stat(follow_symlinks=False))
         finally:
             for fd in (source_fd, binary_fd, output_fd):
@@ -1060,7 +1083,7 @@ class CloudDockerRun(_FixedPGRun):
 
 
 def execute(request, admission=None, *, apply=False, runner=None):
-    result = {"schema": "costflow.cloud_disk_restore_result.v2", "status": "blocked", "ready": False,
+    result = {"schema": "costflow.cloud_disk_restore_result.v3" if type(request) is dict and request.get("schema") == "costflow.cloud_disk_restore_request.v3" else "costflow.cloud_disk_restore_result.v2", "status": "blocked", "ready": False,
               "execution_supported": False, "restore_admitted": False, "execution_performed": False,
               "complete_recovery_qualified": False, "application_restore_qualified": False,
               "aggregate_disk_hard_quota": False, "controller_loss_cleanup_guaranteed": False,
@@ -1098,7 +1121,7 @@ def execute(request, admission=None, *, apply=False, runner=None):
             stage = "create_postgres"
             password = retained._default_secret()  # New target only, after admission.
             run.write_file(run.directory / "postgres.env", (
-                "POSTGRES_USER=supabase_admin\nPOSTGRES_DB=postgres\nPGDATA=/var/lib/postgresql/data\n"
+                "POSTGRES_USER=" + run.bootstrap_role + "\nPOSTGRES_DB=postgres\nPGDATA=/var/lib/postgresql/data\n"
                 + "POSTGRES_PASSWORD=" + password + "\nPGPASSWORD=" + password + "\n").encode())
             run.pg_id = run.create_container("pg", retained.SUPABASE_DIAGNOSTIC_IMAGE,
                                              request["image_id"], startup=IMAGE_STARTUP)
@@ -1113,6 +1136,18 @@ def execute(request, admission=None, *, apply=False, runner=None):
             result["startup_diagnostics"] = run.startup_observer.finish()
             run._check_defaults()
             stage = "restore"
+            if "cluster" in request:
+                before = cluster.baseline(run, run.pg_id)
+                path = run.directory / "decoded.dump"
+                with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW), "rb") as script:
+                    require(retained._diagnostic_file_identity(os.fstat(script.fileno())) == run.immutable_files[path],
+                            "cloud_restore_source_changed")
+                    result["readback"] = cluster.restore(run, run.pg_id, script.fileno(), request["cluster"]["oracle"], before)
+                    require(script.tell() == limits["decoded_bytes"]
+                            and retained._diagnostic_file_identity(os.fstat(script.fileno())) == run.immutable_files[path]
+                            and file_identity(path) == run.identities[path], "cloud_restore_source_changed")
+                result["status"] = "bounded_cluster_script_readback_completed_not_qualified"
+                return result
             retained._create_restore_database(runner=run.command, container_id=run.pg_id,
                 database="costflow_restore", timeout=run.remaining(30))
             path = run.directory / "decoded.dump"
@@ -1160,4 +1195,5 @@ def entry(argv, *, stdout, runner=None):
                   "cleanup_error": {"stage": "entry", "code": "cloud_cleanup_not_reported"},
                   "cleanup": {"complete": False, "errors": ["cloud_cleanup_not_reported"]}}
     stdout.write(json.dumps(result, sort_keys=True) + "\n")
-    return 0 if result["status"] in ("planned_not_admitted", "bounded_restore_readback_completed_not_qualified") else 2
+    return 0 if result["status"] in ("planned_not_admitted", "bounded_restore_readback_completed_not_qualified",
+                                    "bounded_cluster_script_readback_completed_not_qualified") else 2
