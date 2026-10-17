@@ -3,16 +3,16 @@
   "existing_http_evidence_archive": "object-media-correction-20261012/live-http-20261012/manifest.json; archive only, no rerun or authority",
   "files": {
     "README.md": {
-      "bytes": 52320,
-      "sha256": "7b3a5ca0fb7b17fb64746ab42a5ebe422bbde00b969667b8622c5cf345e9b592"
+      "bytes": 52811,
+      "sha256": "3548a1b66ccf7b1fac1fa957de88442e7de5d5881f3b8c00b92fb785777831bf"
     },
     "bridge-review.diff": {
       "bytes": 30310,
       "sha256": "e270230d57df41d6ac6c647ea8a6b67d7991546bf6fb583fe94ac16acc4bb5fc"
     },
     "candidate-preflight-20261016.json": {
-      "bytes": 17679,
-      "sha256": "c2f5703c2d3eb59edfe0b71f6fc853fa5d69f79d325785fd74b264d31360b2b9"
+      "bytes": 18937,
+      "sha256": "fe4c5b9e6d43058d42bb91b56f404af09b83459d633dc13174ab5f4b94e53a3d"
     },
     "candidate/.github/workflows/cloud-qa-exact-run-approval-owner.disabled.yml": {
       "bytes": 116233,

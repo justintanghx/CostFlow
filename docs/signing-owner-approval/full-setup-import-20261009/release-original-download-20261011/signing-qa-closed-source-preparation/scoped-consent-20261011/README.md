@@ -48,7 +48,13 @@ or claim that e175 contains the independent production-service repair.
 **The original six-stage CI cannot currently be executed legally in full.**
 Its first `postgres-linux` job calls `ci_postgres_partition.py --lane a --platform
 linux --native-linux`, then Linux C `--partition server`. These full selections
-contain the permanently prohibited prefix192 and server632 replay scopes.
+overlap the held prefix192 reproduction and server632 coordination scopes.
+The parent located a2026-10-12 platform cybersecurity-risk-review block of the
+exact e175 first192-node reproduction (recording turn01a13084-d5ae-752b-8096-480f865710fe).
+This is not a final-user ban or proof of a permanent restriction. The original
+tool rejection text/environment and detailed reason remain unavailable; user
+approval or another environment is not a workaround. The earlier approved full632
+run failed in a separate event, not this verified platform block. See the index.
 `phase7s_pytest_lanes._run_lane` -> `ci_native_prerequisites.run_slices` preserves
 the complete selected Linux A set; `node_partition` assigns all Linux C outside
 the publication module to server. Whole Linux C/default-partition commands and

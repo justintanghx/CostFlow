@@ -39,14 +39,28 @@
     {"job_id": "postgres-coverage", "job_name": "postgres-coverage", "scope": "same-run seven receipts, exact union; requires all five execution jobs"}
   ],
   "execution_conflict": {
-    "forbidden_scopes_from_controlling_instruction": ["prefix192", "server632", "equivalent replay"],
+    "coordination_holds": ["prefix192", "server632", "equivalent replay"],
+    "restriction_provenance": {
+      "source": "Parent located original task records; not a final-user prohibition",
+      "task": "01a12e1e-9995-768f-863f-57f4645020ac",
+      "launch_turn": "01a13075-b4bc-761d-920a-a7a0520b76bb",
+      "recording_turn": "01a13084-d5ae-752b-8096-480f865710fe",
+      "earliest_index_utc": "2026-10-12T14:39:00Z",
+      "restricted_action": "Exact e175 first192-node diagnostic reproduction",
+      "platform_error": "cybersecurity risk",
+      "stop_utc": "2026-10-12T14:30:30Z", "exit_utc": "2026-10-12T14:30:32Z", "exit_code": 2,
+      "observed_progress": "Approximately123 nodes;149/192 not completed",
+      "original_rejection_tool_text": null, "detailed_reason": null, "environment": null,
+      "server632": "Earlier approved full632 execution failed separately; not evidence of the same platform rejection",
+      "boundary": "No user-approval, environment change or renamed equivalent replay bypass; no claim of a permanent ban on ordinary development"
+    },
     "no_fresh_collection_or_count_claim": true,
     "linux_a_entry": "ci_postgres_partition.py --lane a --workers 2 --platform linux --native-linux",
     "linux_a_call_chain": "run_partition -> _run_lane(strict_coverage=True) -> run_slices; ordinary/other-device/root preserve the full selection including the forbidden prefix",
     "server_entry": "ci_postgres_partition.py --platform linux --partition server",
     "whole_c_entry": "ci_postgres_partition.py --platform linux (default lane c, partition whole)",
-    "server_selection_rule": "all Linux C nodes outside tests/test_publication_flow_identity_postgres.py; includes the forbidden server scope",
-    "conclusion": "Full original canonical CI is not executable under the permanent replay prohibition. Existing same-source success originals could satisfy evidence only if authentic; none found for e175.",
+    "server_selection_rule": "all Linux C nodes outside tests/test_publication_flow_identity_postgres.py; includes the held server632 scope, whose earlier failure is a separate event",
+    "conclusion": "Full original canonical CI includes the restricted prefix operation/equivalent scope and cannot currently be executed. The platform's detailed reason is unknown; no bypass approval is sought. Authentic existing same-source complete CI originals remain absent.",
     "disallowed_workarounds": ["rename", "shard/repackage equivalent replay", "omit required nodes", "skip required jobs", "synthetic pass receipts", "borrow another SHA"]
   },
   "evidence_and_repairs": [
@@ -126,8 +140,8 @@
     "scope": "Only the original two financial reopen nodes and matching native lifecycle/cleanup",
     "full_product_gate": false, "cloud_final_acceptance": false, "installer_qualified": false
   },
-  "minimal_next_action_now": "Closed QA workflow application identity literals prepared for selected e175/tree/version only; match reviewed installation/source and immutable approval pins before any execution. No tests, Actions, signing, gate change or publication in this update.",
+  "minimal_next_action_now": "Save reviewed control repair c96b3b418775e8efb187ca2d8e22d9b176ab028e and closed QA preparation184b0a5b2d40f2b42981593161b487e4a0a80b78 after exact lease/trigger review. Stop dependency execution: restricted canonical overlap and missing genuine signed e175 products remain; no additional placeholder task or bypass is proposed.",
   "downstream_order_retained": "same-source canonical evidence -> fixed -> owner -> final QA source/input freeze -> QA allocation -> intent -> issuer readiness -> original60-second challenge -> packet -> QA/install/upgrade/UI/cleanup; original1170-second work bound",
-  "remaining_blockers": ["permanent replay prohibition conflicts with mandatory first canonical job", "no authentic e175 complete canonical originals", "saved Linux cannot qualify native server; completed directed Windows/PG scope does not qualify unrelated native stages", "real custody and immutable approved source/input scope not configured", "fresh zero-spend admission required for each subsequent stage; completed run allocation is not reusable"],
+  "remaining_blockers": ["mandatory first canonical job overlaps platform-blocked prefix192 reproduction/equivalent scope; detailed rejection reason unknown", "no authentic e175 complete canonical originals", "genuine signed e175 fixed/owner packages and bound inputs not available to this chain", "completed directed Windows/PG scope does not qualify unrelated native stages", "real custody and immutable approved source/input scope not configured", "fresh zero-spend admission required for each subsequent stage; no new budget requested"],
   "not_reaudited": ["production20860 repair", "accepted510ce/0249 recovery component", "earlier completed diagnostics and full suites"]
 }
