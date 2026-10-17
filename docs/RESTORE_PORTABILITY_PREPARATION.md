@@ -393,8 +393,19 @@ For an independently reviewed deployment, repeat
 `--expected-service-image-id SERVICE=sha256:ID` for all ten services in `services`.
 Incomplete, duplicate, malformed or mismatched expectations reject. The report's
 `service_image_ids_bound_to_expected` is false when omitted and true only after
-all IDs match. This does not inspect Compose order/content, verify the freshness
+all IDs match. Image-ID comparison does not inspect Compose order/content, verify the freshness
 of the supplied expectations, or change either acceptance flag above.
+
+Coverage may also declare `compose_chain` using deployment's existing ordered
+`{path, bytes, sha256}` descriptor list for the managed application services.
+Pass the independently reviewed current list as JSON to `--expected-compose-chain`.
+The complete sequence must match: missing/extra files, reordering, changed paths,
+sizes or hashes reject; malformed or duplicate descriptors reject even without
+an expectation. `compose_chain_bound_to_expected` remains false without an
+external expectation, including for legacy records without the optional field.
+A matching self-reported list does not authenticate a production snapshot or
+verify archived/restored bytes; external assertions and production acceptance
+remain false. The inert template is unchanged and supplies no production chain.
 
 The owner must choose **one existing private** destination: already-operated
 OneDrive first, or an existing Tencent recovery/export destination whose actual

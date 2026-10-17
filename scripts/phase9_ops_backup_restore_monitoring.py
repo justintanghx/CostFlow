@@ -34,7 +34,11 @@ from phase9_postgres_prepare import (  # noqa: E402
     _ssh_base,
 )
 from phase9_prepare_env import DEFAULT_ENV_PATH, _parse_env  # noqa: E402
-from staging_restore_binding import StagingBindingError, validate_recovery_coverage  # noqa: E402
+from staging_restore_binding import (  # noqa: E402
+    StagingBindingError,
+    _recovery_json,
+    validate_recovery_coverage,
+)
 
 HEALTH_MONITOR_PATH = "/opt/costflow/health-monitor.sh"
 HEALTH_MONITOR_CRON_PATH = "/etc/cron.d/costflow-monitor"
@@ -394,6 +398,10 @@ def main(argv: list[str] | None = None) -> int:
         "--expected-service-image-id", action="append", metavar="SERVICE=sha256:ID",
         help="Offline coverage only: repeat for all ten services using independently reviewed image IDs",
     )
+    parser.add_argument(
+        "--expected-compose-chain", metavar="JSON",
+        help="Offline coverage only: independently reviewed ordered list of path/bytes/sha256 descriptors",
+    )
     args = parser.parse_args(argv)
 
     if args.recovery_coverage_manifest is not None:
@@ -401,6 +409,17 @@ def main(argv: list[str] | None = None) -> int:
             print("recovery_offline_validation_cannot_request_remote_operations")
             return 2
         try:
+            expected_compose = None
+            if args.expected_compose_chain is not None:
+                try:
+                    raw = args.expected_compose_chain.encode("utf-8")
+                    if len(raw) > 1024 * 1024:
+                        raise ValueError
+                    expected_compose = _recovery_json(raw)
+                    if type(expected_compose) is not list:
+                        raise ValueError
+                except (ValueError, RecursionError) as exc:
+                    raise StagingBindingError("recovery_compose_chain_binding") from exc
             expected_images = None
             if args.expected_service_image_id is not None:
                 expected_images = {}
@@ -416,6 +435,7 @@ def main(argv: list[str] | None = None) -> int:
                 dump_sha256=args.expected_dump_sha256,
                 canonical_snapshot_sha256=args.expected_canonical_snapshot_sha256,
                 expected_service_image_ids=expected_images,
+                expected_compose_chain=expected_compose,
             )
         except StagingBindingError as exc:
             print(str(exc))
@@ -429,6 +449,7 @@ def main(argv: list[str] | None = None) -> int:
             args.expected_dump_sha256,
             args.expected_canonical_snapshot_sha256,
             args.expected_service_image_id,
+            args.expected_compose_chain is not None,
         )
     ):
         print("recovery_coverage_manifest_required")

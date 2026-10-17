@@ -230,6 +230,7 @@ def validate_recovery_coverage(
     business_manifest_sha256: str | None = None,
     raw_bytes: bytes | None = None,
     expected_service_image_ids: dict[str, str] | None = None,
+    expected_compose_chain: list[dict] | None = None,
 ) -> dict:
     """Check a reviewed coverage record; never assert external capture/restore truth.
 
@@ -240,7 +241,9 @@ def validate_recovery_coverage(
     bytes; the same hash and coverage checks then run without reopening its path.
     Optional service image IDs must come from an independently selected deployment
     expectation and cover every service. Without them, image pins are format-only
-    checks. Equality does not verify deployment freshness, Compose or artifact truth.
+    checks. An optional compose_chain reuses deployment's ordered path/bytes/sha256
+    descriptors; expected_compose_chain must be selected independently. Equality
+    verifies neither expectation freshness/authenticity nor artifact contents.
     """
 
     def require(condition: bool, field: str) -> None:
@@ -263,6 +266,21 @@ def validate_recovery_coverage(
             field,
         )
 
+    def compose_chain(value: object, field: str) -> None:
+        require(type(value) is list and bool(value), field)
+        paths = set()
+        for item in value:
+            require(type(item) is dict and set(item) == {"path", "bytes", "sha256"}, field)
+            require(type(item["path"]) is str, field)
+            path = item["path"]
+            parsed = PurePosixPath(path)
+            require(parsed.is_absolute() and str(parsed) == path and ".." not in parsed.parts
+                    and "\\" not in path and not any(ord(char) < 32 for char in path)
+                    and parsed.suffix in {".yml", ".yaml", ".json"} and path not in paths, field)
+            paths.add(path)
+            require(type(item["bytes"]) is int and item["bytes"] > 0, field)
+            digest(item["sha256"], field)
+
     try:
         if raw_bytes is None:
             require(not path.is_symlink() and path.stat().st_size <= 1024 * 1024, "manifest")
@@ -277,8 +295,7 @@ def validate_recovery_coverage(
         data = _recovery_json(raw)
         require(
             isinstance(data, dict)
-            and set(data)
-            == {
+            and set(data) - {"compose_chain"} == {
                 "schema",
                 "source_fingerprint_sha256",
                 "capture",
@@ -379,6 +396,11 @@ def validate_recovery_coverage(
                 require(type(image_id) is str
                         and bool(re.fullmatch(r"sha256:[0-9a-f]{64}", image_id))
                         and services[name]["image_id"] == image_id, "service_image_binding")
+        if "compose_chain" in data:
+            compose_chain(data["compose_chain"], "compose_chain")
+        if expected_compose_chain is not None:
+            compose_chain(expected_compose_chain, "compose_chain_binding")
+            require(data.get("compose_chain") == expected_compose_chain, "compose_chain_binding")
         oracle = data["oracle"]
         require(
             isinstance(oracle, dict)
@@ -570,6 +592,7 @@ def validate_recovery_coverage(
             "database_count": len(databases),
             "service_count": len(services),
             "service_image_ids_bound_to_expected": expected_service_image_ids is not None,
+            "compose_chain_bound_to_expected": expected_compose_chain is not None,
             "coverage_contract_validated": True,
             "external_assertions_verified": False,
             "production_restore_accepted": False,
@@ -625,6 +648,7 @@ def validate_recovery_oracle_bindings(
     now: datetime | None = None,
     raw_bytes: bytes | None = None,
     expected_service_image_ids: dict[str, str] | None = None,
+    expected_compose_chain: list[dict] | None = None,
 ) -> dict:
     """Bind a restore's SQL expectations to independently referenced source facts.
 
@@ -644,7 +668,8 @@ def validate_recovery_oracle_bindings(
     checks declarations/hash equalities, not capture authenticity, SQL semantics,
     filesystem custody, or the contents of artifacts it never opens.
     Both maintenance and coordinated coverage retain every existing safeguard.
-    Optional independent service image expectations pass through unchanged.
+    Optional independent service image and ordered Compose expectations pass through
+    unchanged. A matching self-reported expectation cannot authenticate a snapshot.
     """
     def require(condition: bool, field: str) -> None:
         if not condition:
@@ -672,7 +697,8 @@ def validate_recovery_oracle_bindings(
             source_fingerprint_sha256=source_fingerprint_sha256, dump_sha256=dump_sha256,
             canonical_snapshot_sha256=canonical_snapshot_sha256,
             business_manifest_sha256=business_manifest_sha256, now=now, raw_bytes=raw,
-            expected_service_image_ids=expected_service_image_ids)
+            expected_service_image_ids=expected_service_image_ids,
+            expected_compose_chain=expected_compose_chain)
         coverage = _recovery_json(raw)
         digest(expected_capture_sha256, "capture_binding")
         actual_capture = recovery_capture_sha256(coverage["capture"])
