@@ -390,6 +390,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--expected-source-fingerprint-sha256", default="")
     parser.add_argument("--expected-dump-sha256", default="")
     parser.add_argument("--expected-canonical-snapshot-sha256", default="")
+    parser.add_argument(
+        "--expected-service-image-id", action="append", metavar="SERVICE=sha256:ID",
+        help="Offline coverage only: repeat for all ten services using independently reviewed image IDs",
+    )
     args = parser.parse_args(argv)
 
     if args.recovery_coverage_manifest is not None:
@@ -397,12 +401,21 @@ def main(argv: list[str] | None = None) -> int:
             print("recovery_offline_validation_cannot_request_remote_operations")
             return 2
         try:
+            expected_images = None
+            if args.expected_service_image_id is not None:
+                expected_images = {}
+                for binding in args.expected_service_image_id:
+                    name, separator, image_id = binding.partition("=")
+                    if not separator or name in expected_images:
+                        raise StagingBindingError("recovery_service_image_binding")
+                    expected_images[name] = image_id
             report = validate_recovery_coverage(
                 args.recovery_coverage_manifest,
                 expected_sha256=args.expected_recovery_coverage_sha256,
                 source_fingerprint_sha256=args.expected_source_fingerprint_sha256,
                 dump_sha256=args.expected_dump_sha256,
                 canonical_snapshot_sha256=args.expected_canonical_snapshot_sha256,
+                expected_service_image_ids=expected_images,
             )
         except StagingBindingError as exc:
             print(str(exc))
@@ -415,6 +428,7 @@ def main(argv: list[str] | None = None) -> int:
             args.expected_source_fingerprint_sha256,
             args.expected_dump_sha256,
             args.expected_canonical_snapshot_sha256,
+            args.expected_service_image_id,
         )
     ):
         print("recovery_coverage_manifest_required")

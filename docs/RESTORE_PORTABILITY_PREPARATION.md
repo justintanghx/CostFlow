@@ -389,6 +389,13 @@ unsupported or unbound consistency epochs, overlong captures, stale records, der
 plaintext transfer, collocated key custody, unverified readback/quota and
 unbounded retention. It cannot establish the truth of owner/provider assertions.
 
+For an independently reviewed deployment, repeat
+`--expected-service-image-id SERVICE=sha256:ID` for all ten services in `services`.
+Incomplete, duplicate, malformed or mismatched expectations reject. The report's
+`service_image_ids_bound_to_expected` is false when omitted and true only after
+all IDs match. This does not inspect Compose order/content, verify the freshness
+of the supplied expectations, or change either acceptance flag above.
+
 The owner must choose **one existing private** destination: already-operated
 OneDrive first, or an existing Tencent recovery/export destination whose actual
 coverage and zero-added-cost quota/traffic are verified. A Lighthouse snapshot,

@@ -164,6 +164,81 @@ def test_coverage_contract_cannot_claim_external_or_production_acceptance(tmp_pa
     assert result["database_count"] == 2 and result["service_count"] == 10
 
 
+@pytest.mark.parametrize("mode", ["maintenance_window", "coordinated_snapshots"])
+def test_service_image_identity_binding_is_explicit_and_offline(tmp_path, monkeypatch, mode):
+    data = _coverage() if mode == "maintenance_window" else _coordinated_coverage()
+    raw = json.dumps(data).encode()
+
+    def forbidden(*_args, **_kwargs):
+        raise AssertionError("preopened image binding must not read files or contact a target")
+
+    monkeypatch.setattr(Path, "open", forbidden)
+    monkeypatch.setattr(Path, "stat", forbidden)
+    monkeypatch.setattr(ops.subprocess, "run", forbidden)
+    arguments = dict(
+        expected_sha256=hashlib.sha256(raw).hexdigest(), source_fingerprint_sha256=SOURCE,
+        dump_sha256=DUMP, canonical_snapshot_sha256=ORACLE, now=NOW, raw_bytes=raw,
+    )
+    unbound = validate_recovery_coverage(tmp_path / "unopened", **arguments)
+    bound = validate_recovery_coverage(
+        tmp_path / "unopened", **arguments,
+        expected_service_image_ids={name: value["image_id"] for name, value in data["services"].items()},
+    )
+    assert unbound["service_image_ids_bound_to_expected"] is False
+    assert bound["service_image_ids_bound_to_expected"] is True
+    for result in (unbound, bound):
+        assert result["coverage_contract_validated"] is True
+        assert result["external_assertions_verified"] is False
+        assert result["production_restore_accepted"] is False
+
+
+@pytest.mark.parametrize("changed_services", [
+    ("business_api", "projection_job_executor", "diagnostics_retention"),
+    *((name,) for name in ("db", "auth", "kong", "rest", "supavisor", "admin_service", "ai_gateway")),
+], ids=["application_services", "db", "auth", "kong", "rest", "supavisor", "admin_service", "ai_gateway"])
+def test_consistently_stale_service_images_cannot_rebind_themselves(tmp_path, changed_services):
+    data = _coverage()
+    expected = {name: value["image_id"] for name, value in data["services"].items()}
+    for name in changed_services:
+        data["services"][name] = {
+            "reference": "synthetic/old@sha256:" + "a" * 64, "image_id": "sha256:" + "b" * 64,
+        }
+    # Rehash the internally consistent stale record; its own hash cannot prove
+    # equality with independently selected current deployment expectations.
+    path, digest = _save(tmp_path, data)
+    assert _validate(path, digest)["coverage_contract_validated"] is True
+    with pytest.raises(StagingBindingError, match="^recovery_service_image_binding$"):
+        validate_recovery_coverage(
+            path, expected_sha256=digest, source_fingerprint_sha256=SOURCE,
+            dump_sha256=DUMP, canonical_snapshot_sha256=ORACLE, now=NOW,
+            expected_service_image_ids=expected,
+        )
+
+
+@pytest.mark.parametrize("case", ["missing", "extra", "empty", "list", "floating", "nonstring"])
+def test_service_image_identity_requires_complete_valid_expected_inventory(tmp_path, case):
+    data = _coverage()
+    expected = {name: value["image_id"] for name, value in data["services"].items()}
+    if case == "missing":
+        expected.pop("auth")
+    elif case == "extra":
+        expected["PRIVATE_SENTINEL_NEVER_PRINT"] = "sha256:" + "7" * 64
+    elif case == "empty":
+        expected = {}
+    elif case == "list":
+        expected = list(expected)
+    else:
+        expected["auth"] = "PRIVATE_SENTINEL_NEVER_PRINT" if case == "floating" else 1
+    path, digest = _save(tmp_path, data)
+    with pytest.raises(StagingBindingError, match="^recovery_service_image_binding$") as caught:
+        validate_recovery_coverage(
+            path, expected_sha256=digest, source_fingerprint_sha256=SOURCE,
+            dump_sha256=DUMP, canonical_snapshot_sha256=ORACLE, now=NOW,
+            expected_service_image_ids=expected,
+        )
+    assert "PRIVATE_SENTINEL" not in str(caught.value)
+
+
 @pytest.mark.parametrize("file_mode", ["immutable_versioned", "existing_file_snapshot"])
 def test_coordinated_capture_releases_boundary_before_long_dump_completes(tmp_path, file_mode):
     data = _coordinated_coverage()
@@ -504,6 +579,48 @@ def test_offline_ops_validation_never_reads_env_or_contacts_server(tmp_path, mon
     assert ops.main(["--expected-dump-sha256", DUMP]) == 2
 
 
+@pytest.mark.parametrize("case", ["current", "stale", "incomplete", "duplicate", "malformed", "no_manifest"])
+def test_offline_ops_can_bind_expected_service_image_ids(tmp_path, monkeypatch, capsys, case):
+    def forbidden(*_args, **_kwargs):
+        raise AssertionError("offline image binding must not read credentials or invoke a server")
+
+    monkeypatch.setattr(ops, "_parse_env", forbidden)
+    monkeypatch.setattr(ops, "_remote", forbidden)
+    monkeypatch.setattr(ops, "build_report", forbidden)
+    monkeypatch.setattr(ops.subprocess, "run", forbidden)
+    data = _coverage(datetime.now(UTC))
+    expected = {name: value["image_id"] for name, value in data["services"].items()}
+    if case == "stale":
+        for name in ("business_api", "projection_job_executor", "diagnostics_retention"):
+            data["services"][name]["image_id"] = "sha256:" + "b" * 64
+    path, digest = _save(tmp_path, data)
+    images = [part for name, value in sorted(expected.items())
+              for part in ("--expected-service-image-id", name + "=" + value)]
+    if case == "incomplete":
+        images = images[:-2]
+    elif case == "duplicate":
+        images += ["--expected-service-image-id", "auth=" + expected["auth"]]
+    elif case == "malformed":
+        images[-1] = "PRIVATE_SENTINEL_NEVER_PRINT"
+    arguments = [
+        "--recovery-coverage-manifest", str(path), "--expected-recovery-coverage-sha256", digest,
+        "--expected-source-fingerprint-sha256", SOURCE, "--expected-dump-sha256", DUMP,
+        "--expected-canonical-snapshot-sha256", ORACLE,
+    ]
+    code = ops.main(images if case == "no_manifest" else [*arguments, *images])
+    output = capsys.readouterr().out
+    assert "PRIVATE_SENTINEL" not in output
+    if case == "current":
+        assert code == 0
+        result = json.loads(output)
+        assert result["service_image_ids_bound_to_expected"] is True
+        assert result["production_restore_accepted"] is False
+    else:
+        assert code == 2
+        assert output.strip() == ("recovery_coverage_manifest_required" if case == "no_manifest"
+                                  else "recovery_service_image_binding")
+
+
 def _sha(label):
     return hashlib.sha256(label.encode("ascii")).hexdigest()
 
@@ -545,7 +662,8 @@ def _oracle_inputs(tmp_path, mode):
                 business_sha=business, databases=sorted(coverage["databases"]))
 
 
-def _bind_oracles(inputs, *, coverage_raw=None, projection_raw=None, expected_projection_sha=None):
+def _bind_oracles(inputs, *, coverage_raw=None, projection_raw=None, expected_projection_sha=None,
+                  expected_service_image_ids=None):
     raw = json.dumps(inputs["coverage"]).encode() if coverage_raw is None else coverage_raw
     source = json.dumps(inputs["projection"]).encode() if projection_raw is None else projection_raw
     return validate_recovery_oracle_bindings(inputs["path"], expected_sha256=hashlib.sha256(raw).hexdigest(),
@@ -554,7 +672,22 @@ def _bind_oracles(inputs, *, coverage_raw=None, projection_raw=None, expected_pr
         expected_database_names=inputs["databases"], artifact_bindings=inputs["artifacts"],
         source_oracle_projection=source,
         expected_projection_sha256=expected_projection_sha or hashlib.sha256(source).hexdigest(),
-        restore_oracles=inputs["planned"], now=NOW, raw_bytes=raw)
+        restore_oracles=inputs["planned"], now=NOW, raw_bytes=raw,
+        expected_service_image_ids=expected_service_image_ids)
+
+
+@pytest.mark.parametrize("mode", ["maintenance_window", "coordinated_snapshots"])
+def test_source_oracle_preflight_preserves_service_image_identity_binding(tmp_path, mode):
+    inputs = _oracle_inputs(tmp_path, mode)
+    services = inputs["coverage"]["services"]
+    expected = {name: value["image_id"] for name, value in services.items()}
+    result = _bind_oracles(inputs, expected_service_image_ids=expected)
+    assert result["service_image_ids_bound_to_expected"] is True
+    assert result["production_restore_accepted"] is False
+    for name in ("business_api", "projection_job_executor", "diagnostics_retention"):
+        services[name]["image_id"] = "sha256:" + "b" * 64
+    with pytest.raises(StagingBindingError, match="^recovery_service_image_binding$"):
+        _bind_oracles(inputs, expected_service_image_ids=expected)
 
 
 @pytest.mark.parametrize("mode", ["maintenance_window", "coordinated_snapshots"])
