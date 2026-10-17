@@ -6,6 +6,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 from io import StringIO
@@ -30,6 +31,8 @@ STARTUP = ["/unit-only-entrypoint", "postgres"]
 PAYLOAD = b"PGDMP-unit-data-not-an-archive"
 ORIGINAL_DECODE = cloud.CloudDockerRun.decode
 ORIGINAL_PUBLIC_ROUNDTRIP = public._FixedFixtureRun._roundtrip_public_dump
+ORIGINAL_PUBLIC_OBSERVER = public._PublicStartupObserver
+UNIT_POPEN = subprocess.Popen
 
 
 @pytest.fixture
@@ -588,16 +591,25 @@ def render_json_projection(template, info):
     """Replace the actual json field actions, retaining all literal JSON bytes."""
 
     def field(match):
-        if match[2] is not None:
-            assert type(info["Config"]) is dict
-            return json.dumps(info["Config"].get(match[2]))
+        if match[3] is not None:
+            parent = info
+            if match[2]:
+                for key in match[2].split("."):
+                    parent = parent[key]
+            assert type(parent) is dict
+            return json.dumps(parent.get(match[3]))
         value = info
         for key in match[1].split("."):
             value = value[key]
         return json.dumps(value)
 
+    if template == public.CONTAINER_FORMAT:
+        start, tail = template.split('{{range $i, $m := .Mounts}}', 1)
+        _, end = tail.split('{{end}}]', 1)
+        mounts = [{k: m.get(k) for k in ("Type", "Name", "RW", "Destination")} for m in info["Mounts"]]
+        template = start[:-1] + json.dumps(mounts) + end
     rendered = re.sub(
-        r'\{\{json (?:\.([A-Za-z][A-Za-z0-9_.]*)|\(index \.Config "(Entrypoint|Volumes)"\))\}\}',
+        r'\{\{json (?:\.([A-Za-z][A-Za-z0-9_.]*)|\(index \.(?:([A-Za-z][A-Za-z0-9_.]*))? "([A-Za-z]+)"\))\}\}',
         field,
         template,
     )
@@ -637,6 +649,7 @@ class PublicDocker(FakeDocker):
         value["Platform"] = "linux"
         value["Config"]["Image"] = definition["reference"]
         value["ImageManifestDescriptor"] = deepcopy(definition["manifest"]) if self.store == "containerd" else None
+        value["State"].update(Status="created", ExitCode=0, OOMKilled=False)
 
     def __call__(self, argv, **kwargs):
         args = argv[5:]
@@ -692,6 +705,14 @@ class PublicDocker(FakeDocker):
                 value["Config"]["Cmd"][-len(public.IMAGE_STARTUP) - 2] += "\nfalse"
             if self.failure == "tmpfs_changed":
                 del value["HostConfig"]["Tmpfs"]["/etc/postgresql-custom"]
+        if args[0] == "start":
+            self.container(args[-1])["State"]["Status"] = "running"
+        if args[:2] == ["container", "inspect"] and "--format" in args and result.returncode == 0:
+            assert args[2:4] == ["--format", public.CONTAINER_FORMAT]
+            try:
+                result.stdout = render_json_projection(public.CONTAINER_FORMAT, json.loads(result.stdout)[0])
+            except (KeyError, TypeError, AttributeError):
+                result = self.result(argv, code=1, stderr="unit-template-error")
         return result
 
 
@@ -726,6 +747,15 @@ def public_simulation(monkeypatch, tmp_path):
     monkeypatch.setattr(retained.subprocess, "Popen", forbidden)
     monkeypatch.setattr(cloud, "admit", forbidden)
     monkeypatch.setattr(retained, "_default_secret", lambda: "unit-public-target-only")
+    class Observer:
+        def __init__(self, run, password):
+            assert password == "unit-public-target-only"
+            run.docker("start", run.pg_id)
+            self.record = {"container_id": run.pg_id, "captured_bytes": 0, "excerpt": ""}
+            self.error = None
+        def finish(self):
+            return self.record
+    monkeypatch.setattr(public, "_PublicStartupObserver", Observer)
     def roundtrip(run, raw):
         assert raw == PAYLOAD and len(raw) < public.MAX_BYTES
         run.write_file(run.directory / "decoded.dump", raw)
@@ -1105,7 +1135,7 @@ def go_template_renderer(tmp_path_factory):
     directory = tmp_path_factory.mktemp("go-template-unit")
     binary = directory / "renderer"
     env = {
-        **os.environ,
+        "PATH": os.defpath,
         "GOTOOLCHAIN": "local",
         "GOPROXY": "off",
         "GOSUMDB": "off",
@@ -1462,8 +1492,7 @@ def test_malformed_public_readback_or_binding_emits_blocked_receipt_and_retains_
                 and argv[5:7] == ["container", "inspect"]
                 and result.returncode == 0
             ):
-                rows = json.loads(result.stdout)
-                info = rows[0]
+                info = json.loads(result.stdout)
                 if not info["Name"].endswith("-pg"):
                     return result
                 if path[0] == "ImageManifestDescriptor":
@@ -1471,7 +1500,7 @@ def test_malformed_public_readback_or_binding_emits_blocked_receipt_and_retains_
                         public._image_definitions()["pg"]["manifest"]
                     )
                 corrupt(info)
-                return self.result(argv, json.dumps(rows))
+                return self.result(argv, json.dumps(info))
             return result
 
     original_register = public._FixedFixtureRun._register_image_expectation
@@ -1545,3 +1574,334 @@ def test_cleanup_uses_creation_snapshot_not_mutable_run_bindings(public_simulati
     docker = PublicDocker(store="containerd")
     result = public.run_fixed_fixture(runner=docker)
     assert result["cleanup"]["complete"] and not docker.containers and not docker.volumes
+
+
+def _public_owned_pg():
+    docker = PublicDocker()
+    run = public._FixedFixtureRun(runner=docker)
+    run._bind_images()
+    run.volume = run.owner.create_owned_volume()
+    run.probe_id = run.create_container("probe", cloud.PROBE_IMAGE, run.request["probe_image_id"])
+    run.docker("start", run.probe_id, monitor=False)
+    run.observe_volume(require_empty=True)
+    run.write_file(run.directory / "postgres.env", b"UNIT-NONSECRET\n")
+    run.pg_id = run.create_container("pg", retained.SUPABASE_DIAGNOSTIC_IMAGE,
+                                   run.request["image_id"], startup=public.IMAGE_STARTUP)
+    return run, docker
+
+
+@pytest.mark.parametrize("state", ["exited", "dead"])
+@pytest.mark.parametrize("when", ["before_probe", "during_probe"])
+def test_public_readiness_early_exit_preserves_primary_and_cleanup_error(
+    public_simulation, state, when
+):
+    class Exits(PublicDocker):
+        def __call__(self, argv, **kwargs):
+            args = argv[5:]
+            result = super().__call__(argv, **kwargs)
+            if ((args[0] == "start" and args[-1].endswith("2") and when == "before_probe")
+                    or ("pg_isready" in args and when == "during_probe")):
+                self.container(args[-1] if args[0] == "start" else args[1])["State"].update(
+                    Status=state, Running=False, ExitCode=1, OOMKilled=False)
+                self.failure = "container_remove"
+            return result
+    docker = Exits()
+    result = public.run_fixed_fixture(runner=docker)
+    assert result["primary_error"] == {"stage": "postgres_readiness", "code": "fixture_postgres_exited_before_ready"}
+    assert result["error_code"] == result["cleanup_error"]["code"] == "cloud_owned_cleanup_unverified"
+    assert result["postgres_state"]["exit_code"] == 1 and not result["postgres_state"]["oom_killed"]
+    assert not result["cleanup"]["complete"] and not result["backend_qualified"]
+    assert sum("pg_isready" in args for args in docker.calls) == (when == "during_probe")
+
+
+@pytest.mark.parametrize("store", ["classic", "containerd"])
+def test_public_container_projection_real_go_keeps_guards_and_optional_compatibility(
+    public_simulation, go_template_renderer, store, monkeypatch
+):
+    def template_only(command, **kwargs):
+        assert len(command) == 1 and Path(command[0]).name == "renderer"
+        return UNIT_POPEN(command, **kwargs)
+    monkeypatch.setattr(subprocess, "Popen", template_only)
+    run, docker = _public_owned_pg()
+    try:
+        info = deepcopy(docker.container(run.pg_id))
+        binding = deepcopy(run.image_bindings["pg"])
+        binding["store"] = store
+        info["Image"] = binding["config_digest"] if store == "classic" else binding["target"]["digest"]
+        info["ImageManifestDescriptor"] = binding["manifest"] if store == "containerd" else None
+        # Unused full-inspect fields cannot push this finite projection over its cap.
+        info["GraphDriver"] = {"Data": {"LowerDir": "x" * 200000}}
+        info["Args"] = ["x" * 200000]
+        optional = ("CapAdd", "Devices", "DeviceRequests", "VolumesFrom", "PortBindings")
+        for representation in ("missing", "null", "empty"):
+            value = deepcopy(info)
+            for key in optional:
+                value["HostConfig"].pop(key, None)
+                if representation != "missing":
+                    value["HostConfig"][key] = None if representation == "null" else ([] if key != "PortBindings" else {})
+            if store == "classic":
+                value.pop("ImageManifestDescriptor", None)
+            projected = go_template_renderer(public.CONTAINER_FORMAT, value)
+            assert not projected["error"] and len(projected["rendered"].encode()) < 65536
+            parsed = json.loads(projected["rendered"])
+            assert "GraphDriver" not in parsed and "Args" not in parsed
+            stack.require_cloud_image_binding(parsed, binding)
+            # Existing creation/isolation checks run against actual Go-rendered bytes.
+            run.image_bindings["pg"] = binding
+            run.verify_container(parsed, "pg", info["Image"], run.limits["pg_memory_bytes"], run.limits["pids"])
+        for key in ("Id", "Platform", "Config", "HostConfig", "State", "Mounts"):
+            value = deepcopy(info)
+            del value[key]
+            assert go_template_renderer(public.CONTAINER_FORMAT, value)["error"]
+    finally:
+        run.image_bindings["pg"]["store"] = "classic"
+        assert run.cleanup()["complete"]
+
+
+@pytest.mark.parametrize("path,value", [
+    (("Name",), "/foreign"), (("Image",), "sha256:" + "f" * 64), (("Platform",), "windows"),
+    (("Config", "Image"), cloud.PROBE_IMAGE), (("Config", "User"), "0:0"),
+    (("Config", "Labels", LABEL), "foreign"),
+    (("Config", "Labels", "com.costflow.restore.request_sha256"), "f" * 64),
+    (("Config", "Entrypoint"), ["foreign"]), (("Config", "Cmd"), ["foreign"]),
+    (("Config", "Env"), []), (("HostConfig", "NetworkMode"), "host"),
+    (("HostConfig", "ReadonlyRootfs"), False), (("HostConfig", "Privileged"), True),
+    (("HostConfig", "Memory"), 1), (("HostConfig", "MemorySwap"), 1),
+    (("HostConfig", "NanoCpus"), 1), (("HostConfig", "PidsLimit"), 1),
+    (("HostConfig", "CapDrop"), []), (("HostConfig", "SecurityOpt"), []),
+    (("HostConfig", "CapAdd"), ["SYS_ADMIN"]), (("HostConfig", "Devices"), [{}]),
+    (("HostConfig", "DeviceRequests"), [{}]), (("HostConfig", "VolumesFrom"), ["foreign"]),
+    (("HostConfig", "PortBindings"), {"5432/tcp": [{}]}),
+    *(((("HostConfig", key)), "host") for key in ("PidMode", "IpcMode", "UTSMode", "UsernsMode", "CgroupnsMode")),
+    (("HostConfig", "RestartPolicy", "Name"), "always"), (("HostConfig", "Tmpfs"), {}),
+    (("HostConfig", "LogConfig", "Type"), "json-file"),
+    (("NetworkSettings", "Ports"), {"5432/tcp": [{}]}),
+    (("Mounts",), []),
+    (("Mounts",), [dict(Type="bind", Name="foreign", RW=True, Destination="/var/lib/postgresql/data")]),
+    (("Mounts",), [dict(Type="volume", Name="foreign", RW=True, Destination="/var/lib/postgresql/data")]),
+    (("Mounts",), [dict(Type="volume", Name="foreign", RW=False, Destination="/foreign")]),
+])
+def test_public_projection_preserves_every_isolation_guard(public_simulation, path, value):
+    run, docker = _public_owned_pg()
+    info = deepcopy(docker.container(run.pg_id))
+    parent = info
+    for key in path[:-1]:
+        parent = parent[key]
+    parent[path[-1]] = deepcopy(value)
+    projected = json.loads(render_json_projection(public.CONTAINER_FORMAT, info))
+    try:
+        with pytest.raises((retained.RestoreFailure, RehearsalBlocked)):
+            run.verify_container(projected, "pg", run.request["image_id"], run.limits["pg_memory_bytes"], run.limits["pids"])
+    finally:
+        assert run.cleanup()["complete"]
+
+
+@pytest.mark.parametrize("fault", ["stdout_limit", "stderr_limit", "malformed", "nonzero", "timeout"])
+def test_public_inspect_output_failures_keep_both_errors_and_retain_target(public_simulation, fault):
+    class OutputFailure(PublicDocker):
+        def __call__(self, argv, **kwargs):
+            args = argv[5:]
+            if args[:2] == ["container", "inspect"] and self.container(args[-1]) is not None:
+                if self.container(args[-1])["Name"].endswith("-pg"):
+                    self.calls.append(args)
+                    if fault == "timeout":
+                        raise subprocess.TimeoutExpired(argv, 1)
+                    if fault == "stdout_limit":
+                        return self.result(argv, "x" * 65536)
+                    if fault == "stderr_limit":
+                        return self.result(argv, stderr="x" * 65536)
+                    return self.result(argv, "UNIT-NONSECRET" if fault == "malformed" else "", code=fault == "nonzero")
+            return super().__call__(argv, **kwargs)
+    docker = OutputFailure()
+    result = public.run_fixed_fixture(runner=docker)
+    expected = {"stdout_limit": "cloud_client_output_limit", "stderr_limit": "cloud_client_output_limit",
+                "malformed": "fixture_container_projection_rejected", "nonzero": "fixture_backend_blocked",
+                "timeout": "command_timed_out"}[fault]
+    assert result["primary_error"]["code"] == expected
+    assert result["cleanup_error"]["code"] == "cloud_owned_cleanup_unverified"
+    assert not result["execution_performed"] and not result["cleanup"]["complete"]
+    assert not any(a[0] == "rm" and docker.container(a[-1]) and docker.container(a[-1])["Name"].endswith("-pg") for a in docker.calls)
+    assert "UNIT-NONSECRET" not in json.dumps(result)
+
+
+@pytest.mark.parametrize("stream", ["stdout", "stderr"])
+def test_actual_capture_cap_remains_64k_without_a_child(monkeypatch, tmp_path, stream):
+    process = FakeProcess()
+    def popen(*args, **kwargs):
+        kwargs[stream].write(b"x" * 65536)
+        kwargs[stream].flush()
+        return process
+    monkeypatch.setattr(retained.subprocess, "Popen", popen)
+    with pytest.raises(retained.RestoreFailure, match="diagnostic_command_output_limit"):
+        retained._diagnostic_run(["UNIT-NOT-EXECUTED"], private_dir=tmp_path, check_capacity=lambda: None,
+                                 timeout=1, env={})
+    assert process.waited
+
+
+@pytest.mark.parametrize("fault", ["byte_ceiling", "deadline", "requested", "read_failure", "stop_failure", "thread_start_failure"])
+def test_public_owned_attach_parallel_ready_and_bounded_reaping(public_simulation, monkeypatch, fault):
+    import signal
+    run, docker = _public_owned_pg()
+    created = []
+    original_stop = stack.OwnedStack.stop_startup_observer
+    original_read = os.read
+    original_collect = stack.collect_startup
+    captured = threading.Event()
+    waiting = threading.Event()
+    monkeypatch.setattr(stack, "STARTUP_SECONDS", 0.5)
+
+    def collect(*args, **kwargs):
+        assert waiting.wait(2)
+        captured.set()
+        return original_collect(*args, **kwargs)
+    monkeypatch.setattr(stack, "collect_startup", collect)
+    def popen(argv, **kwargs):
+        assert argv == ["docker", "--config", str(run.config), "--host", "unix:///var/run/docker.sock",
+                        "start", "--attach", run.pg_id]
+        assert kwargs["stdin"] == subprocess.DEVNULL and kwargs["start_new_session"]
+        assert kwargs["env"]["COSTFLOW_AUTH_RUN_ID"] == run.run_id
+        # A pipe-only ordinary Python child stands in for the CLI. No Docker or fixture executes.
+        program = ('import os,time;os.write(1,b"FATAL: password=unit-public-target-only /var/tmp/private\\n");'
+                   + ('os.write(1,b"x"*48000);os.write(2,b"y"*48000);' if fault == "byte_ceiling" else '')
+                   + 'time.sleep(30)')
+        process = UNIT_POPEN([sys.executable, "-I", "-B", "-c", program], **kwargs)
+        created.append(process)
+        docker.container(run.pg_id)["State"].update(Running=True, Status="running")
+        return process
+    monkeypatch.setattr(retained.subprocess, "Popen", popen)
+    def read(fd, size):
+        if created and fd in {created[0].stdout.fileno(), created[0].stderr.fileno()}:
+            if fault == "read_failure":
+                raise OSError("UNIT-UNTRUSTED-ERROR")
+            if waiting.is_set():
+                captured.set()
+        return original_read(fd, size)
+    monkeypatch.setattr(stack.os, "read", read)
+    def command(argv, **kwargs):
+        client = SimpleNamespace(pid=99999999)
+        if "pg_isready" in argv:
+            assert kwargs["cloud_monitor"] is False
+            waiting.set()
+            # Main-thread readiness waits for background capture; sequential capture would deadlock.
+            assert captured.wait(2)
+        run.child_event("started", client)
+        try:
+            assert len(run.active_children) <= 2
+            return cloud._CloudOwnedRun.command(run, argv, **kwargs)
+        finally:
+            run.child_event("finished", client)
+    run.command = command
+    if fault == "stop_failure":
+        monkeypatch.setattr(run.owner, "stop_startup_observer", lambda *a: (_ for _ in ()).throw(
+            RehearsalBlocked("cleanup:startup_observer_ownership")))
+    if fault == "thread_start_failure":
+        monkeypatch.setattr(public.threading.Thread, "start", lambda *a: (_ for _ in ()).throw(
+            RuntimeError("UNIT-UNTRUSTED-ERROR")))
+    try:
+        if fault == "thread_start_failure":
+            with pytest.raises(retained.RestoreFailure, match="fixture_startup_observer_start_failed"):
+                ORIGINAL_PUBLIC_OBSERVER(run, "unit-public-target-only")
+            assert len(run.owner.startup_observers) == 1 and created[0].pid in run.active_children
+            assert run.cleanup()["complete"] and not run.active_children
+            assert created[0].returncode == -signal.SIGKILL and not stack.psutil.pid_exists(created[0].pid)
+            return
+        run.startup_observer = ORIGINAL_PUBLIC_OBSERVER(run, "unit-public-target-only")
+        observer = run.startup_observer
+        run.wait_ready()
+        assert waiting.is_set() and len(run.active_children) <= 2
+        if fault != "requested":
+            observer.thread.join(timeout=3)
+        if fault in {"read_failure", "stop_failure"}:
+            with pytest.raises(retained.RestoreFailure, match="fixture_startup_observer_failed"):
+                observer.finish()
+            assert observer.error and "UNIT-UNTRUSTED" not in json.dumps(observer.error)
+        else:
+            record = observer.finish()
+            assert record["capture_limit"] == fault
+            assert record["captured_bytes"] <= 65536 and len(record["excerpt"].encode()) <= 4096
+            assert "unit-public-target-only" not in record["excerpt"] and "/var/tmp/private" not in record["excerpt"]
+            if fault == "byte_ceiling":
+                assert record["captured_bytes"] == 65536
+        if fault == "stop_failure":
+            assert created[0].poll() is None
+            assert not run.cleanup()["complete"]
+            monkeypatch.setattr(run.owner, "stop_startup_observer", lambda p, c: (original_stop(run.owner, p, c),
+                                  run.child_event("finished", p)))
+        if fault in {"read_failure", "stop_failure"}:
+            # Preserve the diagnostic failure, but independently prove exact-client cleanup.
+            observer.error = None
+            observer.record = observer.record or {"captured_bytes": 0}
+        result = run.cleanup()
+        assert result["complete"] and not run.active_children
+        assert created[0].returncode == -signal.SIGKILL
+        assert created[0].stdout.closed and created[0].stderr.closed
+        assert not stack.psutil.pid_exists(created[0].pid)
+        assert all(row["absent"] for row in result["resources"]["processes"])
+    finally:
+        for process in created:
+            if process.poll() is None:
+                original_stop(run.owner, process, stack.psutil.Process(process.pid).create_time())
+            process.stdout.close()
+            process.stderr.close()
+
+
+def test_public_startup_excerpt_redacts_before_utf8_bound_and_truncated_secret():
+    secret = "unit-known-target-secret"
+    raw = (b"FATAL: " + secret.encode() + b" password=other-secret postgres://unit:secret@host/db "
+           + b"aabbccddeeff.gghhiijjkkll.mmnnooppqqrr /var/tmp/task/file\n" + b"x" * 6000)
+    record = public._startup_excerpt(raw, redactions=(secret,), truncated=False)
+    assert len(record["excerpt"].encode()) == 4096 and record["excerpt_truncated"]
+    assert not any(text in record["excerpt"] for text in (secret, "other-secret", "://", "/var/tmp", "aabbccddeeff"))
+    record = public._startup_excerpt(b"FATAL: " + secret[:-3].encode(), redactions=(secret,), truncated=True)
+    assert secret[:5] not in record["excerpt"]
+
+
+def test_public_output_write_failure_happens_after_owned_cleanup(public_simulation):
+    class BrokenOutput:
+        def write(self, value):
+            result = json.loads(value)
+            assert result["cleanup"]["complete"]
+            raise BrokenPipeError("unit-output-closed")
+    docker = PublicDocker()
+    with pytest.raises(BrokenPipeError, match="unit-output-closed"):
+        public.entry(["--run-fixed-public-fixture"], stdout=BrokenOutput(), runner=docker)
+    assert not docker.containers and not docker.volumes and not list(public_simulation.iterdir())
+
+
+@pytest.mark.parametrize("change", ["id", "already_running"])
+def test_public_attach_refuses_changed_identity_or_started_pg_before_spawn(public_simulation, monkeypatch, change):
+    run, docker = _public_owned_pg()
+    try:
+        info = docker.container(run.pg_id)
+        if change == "id":
+            run.owner.cloud_container_ids[run.names["pg"]] = "f" * 64
+        else:
+            info["State"].update(Status="running", Running=True)
+        with pytest.raises(retained.RestoreFailure, match="fixture_postgres_(identity_changed|already_started)"):
+            ORIGINAL_PUBLIC_OBSERVER(run, "unit-public-target-only")
+        assert not run.owner.startup_observers
+    finally:
+        run.owner.cloud_container_ids[run.names["pg"]] = run.pg_id
+        assert run.cleanup()["complete"]
+
+
+def test_requested_observer_drains_queued_bytes_without_waiting_or_a_child():
+    streams = []
+    try:
+        for byte in (b"a", b"b"):
+            read_fd, write_fd = os.pipe()
+            streams.append(os.fdopen(read_fd, "rb"))
+            os.write(write_fd, byte * 3000)
+            os.close(write_fd)
+        event = threading.Event()
+        event.set()
+        process = SimpleNamespace(stdout=streams[0], stderr=streams[1], returncode=None)
+        def stop():
+            process.returncode = -9
+        record = stack.collect_startup(process, stop=stop, stop_requested=event, summarize=public._startup_excerpt)
+        assert record["captured_bytes"] == 6000 and record["capture_limit"] == "requested"
+        assert len(record["excerpt"].encode()) == 4096 and record["observer_returncode"] == -9
+        assert all(stream.closed for stream in streams)
+    finally:
+        for stream in streams:
+            stream.close()

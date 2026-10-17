@@ -220,7 +220,8 @@ def startup_cause(raw, *, redactions, truncated=False):
             "module_locations": modules, "scope": "redacted_synthetic_lua_startup_only"}
 
 
-def collect_startup(process, *, stop, redactions=(), maximum_seconds=None, maximum_bytes=None):
+def collect_startup(process, *, stop, redactions=(), maximum_seconds=None, maximum_bytes=None,
+                    stop_requested=None, summarize=None):
     """Bound an owned observer's private pipes; kill the CLI, never forward signals."""
     maximum_seconds = STARTUP_SECONDS if maximum_seconds is None else maximum_seconds
     maximum_bytes = STARTUP_BYTES if maximum_bytes is None else maximum_bytes
@@ -235,11 +236,17 @@ def collect_startup(process, *, stop, redactions=(), maximum_seconds=None, maxim
                 os.set_blocking(stream.fileno(), False)
                 selector.register(stream, selectors.EVENT_READ)
             while selector.get_map():
+                requested = stop_requested is not None and stop_requested.is_set()
+                if requested:
+                    limited = "requested"
                 remaining = deadline - time.monotonic()
-                if remaining <= 0:
+                if remaining <= 0 and not requested:
                     limited = "deadline"
                     break
-                for key, _ in selector.select(min(remaining, 0.1)):
+                events = selector.select(0 if requested else min(remaining, 0.1))
+                if requested and not events:
+                    break  # Drain already-readable bytes before stopping; never wait for more.
+                for key, _ in events:
                     chunk = os.read(key.fd, min(4096, maximum_bytes - len(raw)))
                     if not chunk:
                         selector.unregister(key.fileobj)
@@ -248,7 +255,7 @@ def collect_startup(process, *, stop, redactions=(), maximum_seconds=None, maxim
                     if len(raw) == maximum_bytes:
                         limited = "byte_ceiling"
                         break
-                if limited:
+                if limited == "byte_ceiling":
                     break
     finally:
         with deferred_signals():
@@ -264,8 +271,9 @@ def collect_startup(process, *, stop, redactions=(), maximum_seconds=None, maxim
             finally:
                 for stream in (process.stdout, process.stderr):
                     stream.close()
-    return {"codes": startup_codes(raw),
-            "lua_cause": startup_cause(raw, redactions=redactions, truncated=limited is not None),
+    summary = ({"lua_cause": startup_cause(raw, redactions=redactions, truncated=limited is not None)}
+               if summarize is None else summarize(raw, redactions=redactions, truncated=limited is not None))
+    return {"codes": startup_codes(raw), **summary,
             "captured_bytes": len(raw),
             "capture_limit": limited, "observer_returncode": process.returncode}
 

@@ -14,11 +14,13 @@ import os
 import re
 import stat
 import sys
+import threading
 import time
 from pathlib import Path
 
 from scripts import cloud_disk_restore as cloud
 from scripts import phase9_local_dump_restore as retained
+from scripts import real_auth_stack as stack
 from scripts.real_auth_rehearsal import RehearsalBlocked
 
 MAX_BYTES = 1024**2
@@ -89,6 +91,143 @@ IMAGE_FORMAT = ('{"Id":{{json .Id}},"RepoDigests":{{json .RepoDigests}},'
 STORE_FORMAT = ('{"Driver":{{json .Driver}},"DriverStatus":{{json .DriverStatus}},'
                 '"OSType":{{json .OSType}},"Architecture":{{json .Architecture}}}')
 API_FORMAT = '{"Client":{{json .Client.APIVersion}},"Server":{{json .Server.APIVersion}}}'
+
+# Public-only fixed projection: every field consumed by creation, isolation,
+# typed identity and cleanup remains present. Never export raw inspect output.
+CONTAINER_FORMAT = (
+    '{"Id":{{json .Id}},"Name":{{json .Name}},"Image":{{json .Image}},"Platform":{{json .Platform}},'
+    '"ImageManifestDescriptor":{{json (index . "ImageManifestDescriptor")}},'
+    '"Config":{"Image":{{json .Config.Image}},"Labels":{{json .Config.Labels}},'
+    '"User":{{json .Config.User}},"Entrypoint":{{json (index .Config "Entrypoint")}},'
+    '"Cmd":{{json .Config.Cmd}},"Env":{{json .Config.Env}}},'
+    '"HostConfig":{' + ','.join(
+        '"' + key + '":{{json .HostConfig.' + key + '}}' for key in (
+            "NetworkMode", "ReadonlyRootfs", "Privileged", "Memory", "MemorySwap", "NanoCpus", "PidsLimit",
+            "CapDrop", "SecurityOpt", "PidMode", "IpcMode", "UTSMode", "UsernsMode", "CgroupnsMode")) + ','
+    '"RestartPolicy":{"Name":{{json .HostConfig.RestartPolicy.Name}}},'
+    '"LogConfig":{"Type":{{json .HostConfig.LogConfig.Type}}},' + ','.join(
+        '"' + key + '":{{json (index .HostConfig "' + key + '")}}' for key in (
+            "CapAdd", "Devices", "DeviceRequests", "VolumesFrom", "PortBindings", "Tmpfs")) + '},'
+    '"Mounts":[{{range $i, $m := .Mounts}}{{if $i}},{{end}}'
+    '{"Type":{{json $m.Type}},"Name":{{json (index $m "Name")}},'
+    '"RW":{{json $m.RW}},"Destination":{{json $m.Destination}}}{{end}}],'
+    '"NetworkSettings":{"Ports":{{json (index .NetworkSettings "Ports")}}},'
+    '"State":{"Running":{{json .State.Running}},"Status":{{json .State.Status}},'
+    '"ExitCode":{{json .State.ExitCode}},"OOMKilled":{{json .State.OOMKilled}}}}')
+
+
+def _error_record(error, stage):
+    code = (error.error_code if isinstance(error, retained.RestoreFailure) else
+            "fixture_backend_blocked" if isinstance(error, RehearsalBlocked) else "fixture_operation_failed")
+    record = {"stage": stage, "code": code}
+    # Explicit fixed classifications only; never arbitrary exception/provider text.
+    if isinstance(error, RehearsalBlocked) and str(error) in {
+        "docker:command_failed", "docker:command_rejected", "docker:invalid_inspection",
+        "image:container_shape_rejected", "image:container_binding_rejected",
+        "image:descriptor_rejected", "cleanup:container_ownership", "cleanup:cloud_container_binding",
+        "cleanup:container_id", "cleanup:startup_observer_ownership", "cleanup:startup_observer_remains",
+        "cleanup:typed_image_binding_missing", "volume:unexpected_contents_retained",
+    }:
+        record["reason"] = str(error)
+    return record
+
+
+class _PublicFixtureOwner(stack.OwnedStack):
+    def stop_startup_observer(self, process, created):
+        super().stop_startup_observer(process, created)
+        self.observer_finished(process)
+
+    def inspect(self, kind, name, *, absent_ok=False):
+        if kind != "container":
+            return super().inspect(kind, name, absent_ok=absent_ok)
+        raw = self.docker("container", "inspect", "--format", CONTAINER_FORMAT, name, absent_ok=absent_ok)
+        if raw is None:
+            return None
+        try:
+            value = json.loads(raw)
+            cloud.require(type(value) is dict, "fixture_container_projection_rejected")
+            return value
+        except (ValueError, TypeError):
+            raise retained.RestoreFailure("fixture_container_projection_rejected") from None
+
+
+def _startup_excerpt(raw, *, redactions, truncated):
+    # Redact the full bounded buffer BEFORE selecting or truncating its excerpt.
+    value = bytes(raw).decode("utf-8", errors="replace")
+    for private in sorted(set(redactions), key=len, reverse=True):
+        cloud.require(type(private) is str and len(private) >= 8, "fixture_startup_redaction_rejected")
+        value = value.replace(private, "<redacted>")
+        if truncated:
+            for size in range(min(len(private) - 1, len(value)), 0, -1):
+                if value.endswith(private[:size]):
+                    value = value[:-size] + "<redacted>"
+                    break
+    value = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", value)
+    value = re.sub(r"[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}", "<redacted-jwt>", value)
+    value = re.sub(r"(?i)\b[a-z][a-z0-9+.-]{1,20}://[^\s<>\"']+", "<redacted-uri>", value)
+    value = re.sub(r"(?im)\b(password|passwd|secret|token|apikey|api_key|authorization)\b"
+                   r"[\"']?\s*[:=]\s*(?:\"[^\"\n]*(?:\"|$)|'[^'\n]*(?:'|$)|[^\s,;]+)", r"\1=<redacted>", value)
+    value = re.sub(r"/[^\s<>\"'(){}\[\],;]+", "<redacted-path>", value)
+    value = "".join(c if c in "\n\t" or 32 <= ord(c) <= 126 else "?" for c in value)
+    return {"excerpt": value[:4096], "excerpt_truncated": truncated or len(value) > 4096}
+
+
+class _PublicStartupObserver:
+    """Drain attach pipes concurrently with readiness; only the owned CLI is killed."""
+
+    def __init__(self, run, password):
+        self.run, self.record, self.error = run, None, None
+        self.stop_requested = threading.Event()
+        run.check_work()
+        state = run.checked_pg_state()  # Validate fixed ID and every existing isolation guard before attach.
+        cloud.require(state["status"] == "created" and not state["running"], "fixture_postgres_already_started")
+        cloud.require(len(run.active_children) < 2, "cloud_child_count_bound")
+        command = ["docker", "--config", str(run.config), "--host", "unix:///var/run/docker.sock",
+                   "start", "--attach", run.pg_id]
+        def limits():
+            stack.clear_child_signals()
+            cloud.client_limits(stack.STARTUP_SECONDS)
+        with stack.deferred_signals():
+            self.process = retained.subprocess.Popen(command,
+                env=stack.clean_env() | {"COSTFLOW_AUTH_RUN_ID": run.run_id}, stdin=retained.subprocess.DEVNULL,
+                stdout=retained.subprocess.PIPE, stderr=retained.subprocess.PIPE,
+                start_new_session=True, cwd=retained.ROOT, preexec_fn=limits)
+            run.owner.startup_observers.append((self.process, None))
+            run.child_event("started", self.process)
+            try:
+                created = stack.psutil.Process(self.process.pid).create_time()
+            except stack.psutil.NoSuchProcess:
+                created = None
+            run.owner.startup_observers[-1] = (self.process, created)
+        self.created = created
+        self.redactions = (password, run.run_id, str(run.run_root), str(run.directory), str(run.config))
+        self.seconds = min(stack.STARTUP_SECONDS, run.remaining(stack.STARTUP_SECONDS))
+        self.thread = threading.Thread(target=self._collect, name="costflow-public-startup", daemon=True)
+        try:
+            self.thread.start()
+        except (OSError, RuntimeError):
+            # The CLI is already registered; owned cleanup still reaps it.
+            raise retained.RestoreFailure("fixture_startup_observer_start_failed") from None
+
+    def _stop(self):
+        self.run.owner.stop_startup_observer(self.process, self.created)
+        self.run.child_event("finished", self.process)
+
+    def _collect(self):
+        try:
+            self.record = stack.collect_startup(self.process, stop=self._stop, redactions=self.redactions,
+                maximum_seconds=self.seconds, stop_requested=self.stop_requested, summarize=_startup_excerpt)
+            self.record.update(service="postgres", container_id=self.run.pg_id)
+        except Exception as error:
+            self.record = getattr(error, "costflow_startup_summary", None)
+            self.error = _error_record(error, "startup_observer")
+
+    def finish(self):
+        self.stop_requested.set()
+        self.thread.join(timeout=6)  # Collector polls at 0.1s; existing precise kill/wait is bounded at 5s.
+        cloud.require(not self.thread.is_alive(), "fixture_startup_observer_join_failed")
+        cloud.require(self.error is None and self.record is not None, "fixture_startup_observer_failed")
+        return self.record
 
 
 def _public_json(record):
@@ -230,6 +369,8 @@ class _FixedFixtureRun(cloud._CloudOwnedRun):
 
     def __init__(self, *, runner=None):
         self.public_run_root = None
+        self.startup_observer = None
+        self.pg_state = None
         self.bootstrap = _bootstrap()
         plan = preparation()
         cloud.require(hashlib.sha256(self.bootstrap.encode("ascii")).hexdigest() == plan["bootstrap_sha256"],
@@ -240,6 +381,14 @@ class _FixedFixtureRun(cloud._CloudOwnedRun):
             pg_memory_bytes=768 * cloud.MIB, pids=64, pgdata_bytes=plan["pgdata_soft_budget_bytes"],
             disk_reserve_bytes=4 * 1024**3, inode_reserve=cloud.INODE_RESERVE)
         self._init_owned(request, limits, runner=runner)
+        # No resources have been created yet; the private owner's factory and
+        # caller stay unchanged. Public owner commands cannot nest a probe while
+        # attach + readiness already use the existing two-client allowance.
+        self.owner = _PublicFixtureOwner({}, runner=self._owner_command,
+            named_volume_request_sha256=limits["request_sha256"])
+        self.owner.run_id, self.owner.deadline = self.run_id, self.deadline
+        self.owner.observer_finished = lambda process: self.child_event("finished", process)
+        self.owner.on_cleanup_failure = lambda error: _error_record(error, "owned_cleanup")
         self.owner.cloud_image_expectations = {}
         self.owner.cloud_image_expectations_required = True
 
@@ -251,7 +400,17 @@ class _FixedFixtureRun(cloud._CloudOwnedRun):
         return root
 
     def cleanup(self):
+        observer_error = None
+        if self.startup_observer is not None:
+            try:
+                self.startup_observer.finish()
+            except Exception as error:
+                observer_error = _error_record(error, "startup_observer_cleanup")
         result = super().cleanup()
+        if observer_error is not None:
+            result["complete"] = False
+            result["errors"].append(observer_error["code"])
+            result.setdefault("diagnostics", []).append(observer_error)
         if self.public_run_root is not None:
             record = {"path": str(self.public_run_root), "absent": False}
             result["resources"]["directories"] = [record]
@@ -265,6 +424,40 @@ class _FixedFixtureRun(cloud._CloudOwnedRun):
                     result["complete"] = False
                     result["errors"].append("fixture_temp_root_cleanup_failed")
         return result
+
+    def _owner_command(self, argv, **kwargs):
+        return self.command(argv, cloud_monitor=False, **kwargs)
+
+    def checked_pg_state(self):
+        info = self.owner.inspect("container", self.pg_id)
+        self.verify_container(info, "pg", self.request["image_id"], self.limits["pg_memory_bytes"], self.limits["pids"])
+        cloud.require(info["Id"] == self.pg_id == self.owner.cloud_container_ids[self.names["pg"]],
+                      "fixture_postgres_identity_changed")
+        state = info["State"]
+        cloud.require(state.get("Status") in {"created", "running", "exited", "dead", "restarting", "paused", "removing"}
+                      and type(state.get("Running")) is bool and type(state.get("ExitCode")) is int
+                      and type(state.get("OOMKilled")) is bool, "fixture_postgres_state_rejected")
+        self.pg_state = {"container_id": self.pg_id, "status": state["Status"], "running": state["Running"],
+                         "exit_code": state["ExitCode"], "oom_killed": state["OOMKilled"]}
+        return self.pg_state
+
+    def wait_ready(self):
+        finish = self.clock() + min(120, self.remaining(120))
+        while True:
+            self.check_work()
+            state = self.checked_pg_state()
+            cloud.require(state["status"] not in {"exited", "dead", "removing"}, "fixture_postgres_exited_before_ready")
+            if self.startup_observer.error is not None:
+                raise retained.RestoreFailure("fixture_startup_observer_failed")
+            ready = self.command(["docker", "exec", self.pg_id, "pg_isready", "-U", "supabase_admin", "-t", "1"],
+                                 timeout=5, cloud_monitor=False)
+            state = self.checked_pg_state()
+            cloud.require(state["status"] not in {"exited", "dead", "removing"}, "fixture_postgres_exited_before_ready")
+            if ready.returncode == 0:
+                cloud.require(state["running"] and state["status"] == "running", "fixture_postgres_state_rejected")
+                return
+            cloud.require(self.clock() < finish, "fixture_postgres_ready_timeout")
+            time.sleep(0.2)
 
     def _create_image_options(self, kind):
         return ["--platform", "linux/amd64"]
@@ -366,14 +559,18 @@ def _file_same(fd, path, run):
 def run_fixed_fixture(*, runner=None):
     result = preparation()
     result.update(status="blocked", execution_performed=False, cleanup={"complete": True, "errors": []})
+    result.update(primary_error=None, cleanup_error=None, startup_diagnostics=None)
     run = None
+    stage = "prepare"
     try:
         if runner is None:
             cloud.controller_limits()
         run = _FixedFixtureRun.__new__(_FixedFixtureRun)
         _FixedFixtureRun.__init__(run, runner=runner)
+        stage = "bind_images"
         result["image_store"] = run._bind_images()
         result["image_bindings"] = run.image_bindings
+        stage = "create_owned_resources"
         run.volume = run.owner.create_owned_volume()
         run.probe_id = run.create_container("probe", cloud.PROBE_IMAGE, run.request["probe_image_id"])
         run.docker("start", run.probe_id, monitor=False)
@@ -383,12 +580,13 @@ def run_fixed_fixture(*, runner=None):
             "PGDATA=/var/lib/postgresql/data\nPOSTGRES_PASSWORD=" + password + "\nPGPASSWORD=" + password + "\n").encode())
         run.pg_id = run.create_container("pg", retained.SUPABASE_DIAGNOSTIC_IMAGE, run.request["image_id"], startup=IMAGE_STARTUP)
         run.observe_volume(require_empty=True)
-        run.docker("start", run.pg_id)
+        stage = "postgres_startup"
+        run.startup_observer = _PublicStartupObserver(run, password)
         result["execution_performed"] = True
-        finish = run.clock() + min(120, run.remaining(120))
-        while run.command(["docker", "exec", run.pg_id, "pg_isready", "-U", "supabase_admin", "-t", "1"], timeout=5).returncode:
-            cloud.require(run.clock() < finish, "fixture_postgres_ready_timeout")
-            time.sleep(0.2)
+        stage = "postgres_readiness"
+        run.wait_ready()
+        result["startup_diagnostics"] = run.startup_observer.finish()
+        stage = "public_roundtrip"
         run._check_defaults()
         for database in ("cf_micro_seed", "cf_micro_restore"):
             retained._create_restore_database(runner=run.command, container_id=run.pg_id, database=database, timeout=run.remaining(15))
@@ -412,17 +610,25 @@ def run_fixed_fixture(*, runner=None):
         run._check_defaults()
         result["status"] = "public_fixture_observed_not_qualified"
     except (retained.RestoreFailure, RehearsalBlocked, OSError, ValueError, TypeError, KeyError) as error:
-        # The backend's RuntimeError subtype is explicit; never export its text
-        # or Docker stderr. finally still supplies the actual owned cleanup receipt.
-        result["error_code"] = (error.error_code if isinstance(error, retained.RestoreFailure) else
-            "fixture_backend_blocked" if isinstance(error, RehearsalBlocked) else "fixture_operation_failed")
+        result["primary_error"] = _error_record(error, stage)
+        result["error_code"] = result["primary_error"]["code"]
     finally:
         if run is not None:
             try:
                 result["cleanup"] = run.cleanup()
-            except Exception:
+            except Exception as error:
                 result["cleanup"] = {"complete": False, "errors": ["cloud_owned_cleanup_unverified"]}
+                result["cleanup_error"] = _error_record(error, "cleanup")
+            if getattr(run, "startup_observer", None) is not None:
+                result["startup_diagnostics"] = run.startup_observer.record
+                if run.startup_observer.error:
+                    result["startup_observer_error"] = run.startup_observer.error
+            if getattr(run, "pg_state", None) is not None:
+                result["postgres_state"] = run.pg_state
             if not result["cleanup"]["complete"]:
+                result["cleanup_error"] = result["cleanup_error"] or {
+                    "stage": "cleanup", "code": "cloud_owned_cleanup_unverified",
+                    "errors": result["cleanup"]["errors"]}
                 result.update(status="blocked", error_code="cloud_owned_cleanup_unverified")
     return result
 
@@ -435,6 +641,8 @@ def entry(argv, *, stdout, runner=None):
         result = run_fixed_fixture(runner=runner) if args.run_fixed_public_fixture else preparation()
     except (retained.RestoreFailure, RehearsalBlocked, OSError, ValueError, TypeError) as error:
         result = {"status": "blocked", "error_code": "fixture_backend_blocked" if isinstance(error, RehearsalBlocked) else "fixture_preparation_rejected",
+                  "primary_error": _error_record(error, "entry"),
+                  "cleanup_error": {"stage": "entry", "code": "fixture_cleanup_not_reported"},
                   "ready": False, "restore_admitted": False, "execution_performed": False,
                   "private_apply_qualified": False, "backend_qualified": False,
                   "cross_cluster_migration_qualified": False,

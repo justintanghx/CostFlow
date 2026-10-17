@@ -50,6 +50,32 @@ places `docker-entrypoint.sh`; the image startup argv is preserved. OwnedStack
 failures produce sanitized blocked JSON and the actual cleanup receipt. An
 outer failure without a receipt explicitly reports cleanup as unverified.
 
+Public results retain `primary_error` and `cleanup_error` separately, including
+when the overall error is cleanup-unverified. Public container inspect uses one
+fixed Go JSON projection containing every existing identity, isolation and
+cleanup input; optional absent fields use map lookup, and the existing64KiB
+per-stream command-output rejection remains. Raw inspect and provider errors
+are never exported. Private inspect and callers keep their existing behavior.
+Readiness checks the fixed owned PG ID and state before and after each probe;
+an exited/dead/removing container blocks immediately with its exit/OOM state.
+
+The public first start now uses an owned `start --attach` observer with closed
+stdin and private pipes. The existing collector drains both pipes on a separate
+thread while readiness runs, with at most64KiB combined capture and a15-second
+window; readiness retains its120-second bound. After full-buffer redaction,
+the exported startup excerpt is at most4KiB. Existing exact PID/create-time,
+environment marker and command checks precede SIGKILL of the observer client;
+no signal is forwarded to PG. The client is registered before collection and
+rechecked during cleanup. The two-client allowance, container budgets,
+`--log-driver none` and Docker global logging configuration are unchanged.
+
+These are diagnostic repairs, not a PG startup root-cause fix. The13f131b3
+local attempt exited before readiness and its original cleanup was unverified;
+later independent manual cleanup does not alter that original receipt. PG's
+startup cause remains unknown. Pure-code Go-template, pipe-concurrency and
+failure-injection tests cannot qualify an actual Docker/PG startup or restore.
+No automatic rerun is authorized by this source preparation.
+
 Image identity is store-specific, with both client/server API at least1.49.
 The actual `DriverStatus` containerd marker plus `overlayfs` selects containerd;
 explicit classic `overlay2`/`vfs` metadata without that marker selects classic.
