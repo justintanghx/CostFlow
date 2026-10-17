@@ -294,3 +294,74 @@ image was created/pulled, and no successful old public micro was repeated.
 Actual native dump/psql roundtrip, extension compatibility, peak budgets, image
 availability and daemon filesystem/backing capacity still require separately
 authorized qualification. This is source preparation, not backup acceptance.
+
+## Fixed non-secret compatibility inventory — review only
+
+[`restore_compatibility_readonly.sql`](../scripts/restore_compatibility_readonly.sql)
+is a fixed PG15 catalog projection, separate from `GLOBAL_SQL`. It has no
+connection target or authentication configuration and is not executed by any
+restore entry. No database, container, fixture or production operation is
+authorized by adding this file. The private admission pin remains `None`.
+
+The SQL uses one repeatable-read, read-only transaction, statement timeout5s,
+lock timeout1s, fixed pg_catalog search path and ROLLBACK. Its only relations
+are pg_roles, pg_database, pg_tablespace, pg_extension, pg_namespace,
+pg_auth_members and pg_db_role_setting. Only explicitly projected pg_roles
+OID/name/boolean privilege flags/connection limit are read. DB settings are
+reduced on-server to names and counts; no setting values, role config,
+comments, authentication columns, connection options, business or Vault rows
+are requested/exported. ACL output contains only NULL/default/template1-initdb
+booleans and ACL item counts; no ACL text. Extension configuration output is
+only a table count. Extensions belong to the current connected database;
+the database/role/membership/settings projections are cluster-wide. Template0
+appears as catalog metadata only; never connect to it.
+
+Future execution, separately authorized, must use an existing approved local
+connection with PGCONNECT_TIMEOUT=5 and noninteractive psql flags
+`-X --no-password --quiet --tuples-only --no-align --set=ON_ERROR_STOP=1`.
+Do not discover credentials, change privileges, pass a DSN/token in a command,
+echo environment/configuration, or load startup files. The approved bounded
+client supervisor must enforce60s total (including connections) and65536 bytes
+combined stdout/stderr across the complete collection, not per database.
+Only postgres and template1 are proposed connections; additional discovered
+databases require scope review. Do not run this SQL without those external
+bounds: SQL cannot enforce connect timeout, aggregate client output or the
+overall collection deadline. On timeout/output/permission/error, stop the
+owned client, discard partial output and record only a fixed failure class;
+never publish raw server/client errors, retry with another account or raise
+limits. Closing the connection rolls back the read-only transaction.
+
+The SQL separately blocks on catalog limits (16 databases,128 roles,
+64 extensions per database,512 memberships,256 DB-setting entries,32 preload
+modules), unsafe/null identifier projections or a JSON row over65535 bytes
+(plus the output newline). It returns a fixed blocked envelope instead of a
+partial inventory. Its narrow ASCII identifier/module/locale/version formats
+may reject legitimate unusual names; this is an unresolved compatibility
+case, not authority to loosen admission. A successful inventory is still
+`observed_not_admitted`: current configuration cannot attest an old snapshot,
+restore success, extension functionality, credentials, external key custody,
+complete backup coverage or capacity/time budgets.
+
+### Source bootstrap identity parameterization — design only
+
+Keep target `BOOTSTRAP`/cf_restore_<32hex>, OID10, source-role non-collision,
+pristine initialization, exact three initdb memberships and private pin unchanged.
+Do not replace the target regex with general `NAME` or add a CLI role override.
+The smallest future change is an internal source-proof identity argument
+obtained only from a hash-bound, independently reviewed source manifest:
+`source_bootstrap = {"oid": 10, "name": <existing NAME-compatible source role>}`.
+Bind that manifest to the immutable backup/decoded hashes, producer identity
+and the existing source-baseline/oracle receipts; a matching self-declared hash
+does not authenticate capture. The name must match the source pg_roles OID10
+row and every grantor OID/name in the exact three-row proof, with admin=false.
+Unknown/missing/duplicate/drifted proof rejects before normalization.
+
+Only the source verification/normalization path consumes that reviewed identity;
+target verification derives its identity from the existing owned target.
+Keep the actual source bootstrap role in the global inventory; exclude only
+the separately bound, absent-from-source target bootstrap. Normalize only the
+three verified builtin grantors to the existing fixed marker. All other role,
+grantor, owner and ACL comparisons remain strict. Any changed proof contract
+needs explicit schema/version binding; never relabel old hashes or derive an
+old expected oracle from a restored target. No parameterization is implemented
+in this delivery and no private gate is opened.
