@@ -182,7 +182,9 @@ def capture(run, container_id, excluded_role):
 
 
 def baseline(run, container_id):
-    return {"system": {db: sql(run, container_id, db, SYSTEM_SQL) for db in ("postgres", "template0", "template1")},
+    # SYSTEM_SQL checks template0's shared pg_database row without connecting
+    # to template0, which pristine initdb deliberately makes non-connectable.
+    return {"system": {db: sql(run, container_id, db, SYSTEM_SQL) for db in ("postgres", "template1")},
             "task": digest(query(run, container_id, "postgres", TASK_SQL.replace("__TASK__", run.bootstrap_role)))}
 
 

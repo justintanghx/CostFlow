@@ -162,6 +162,60 @@ class ScriptRun:
         return subprocess.CompletedProcess(argv, 0, "", "")
 
 
+@pytest.mark.parametrize("template0_changed", [False, True])
+def test_real_baseline_command_checks_template0_without_connecting(
+    tmp_path, monkeypatch, template0_changed
+):
+    class BaselineRun(ScriptRun):
+        template0_identity = {"oid": 4, "datname": "template0", "datallowconn": False}
+
+        def command(self, argv, **kwargs):
+            assert "--dbname=template0" not in argv
+            result = super().command(argv, **kwargs)
+            if "--command" in argv:
+                statement = argv[-1]
+                if statement == cluster.SYSTEM_SQL:
+                    assert (
+                        "SELECT row_to_json(d) FROM pg_database d WHERE datname='template0'"
+                        in statement
+                    )
+                    result.stdout = cluster.digest(self.template0_identity)
+                elif "BEGIN READ ONLY" in statement:
+                    assert cluster.TASK_SQL.replace("__TASK__", ROLE) in statement
+                    result.stdout = json.dumps([True, True, True, True, True, False])
+                else:
+                    assert statement.startswith("ALTER DATABASE")
+                    assert '"template0"' not in statement
+            return result
+
+    run = BaselineRun()
+    before = cluster.baseline(run, "a" * 64)
+    assert set(before["system"]) == {"postgres", "template1"}
+    assert [
+        next(arg for arg in argv if arg.startswith("--dbname=")) for argv, _ in run.calls
+    ] == ["--dbname=postgres", "--dbname=template1", "--dbname=postgres"]
+    if template0_changed:
+        run.template0_identity = dict(run.template0_identity, datallowconn=True)
+    expected = oracle()
+
+    def capture(*args):
+        assert not template0_changed, "catalog drift must block before oracle capture"
+        return expected
+
+    monkeypatch.setattr(cluster, "capture", capture)
+    path = tmp_path / "public.sql"
+    path.write_bytes(b"-- unchanged native public unit script\nSELECT 1;\n")
+    with path.open("rb") as source:
+        if template0_changed:
+            with pytest.raises(retained.RestoreFailure, match="cluster_initdb_baseline_changed"):
+                cluster.restore(run, "a" * 64, source.fileno(), expected, before)
+        else:
+            assert cluster.restore(run, "a" * 64, source.fileno(), expected, before)[
+                "independent_oracles_matched"
+            ]
+    assert all("--dbname=template0" not in argv for argv, _ in run.calls)
+
+
 @pytest.mark.parametrize(
     "fault",
     [
