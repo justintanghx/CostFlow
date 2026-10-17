@@ -25,6 +25,13 @@ uses stdin and exact catalog/row readback. The fixed public run shares the
 private path's owner/ACL-preserving dump and restore flags, without adding roles.
 It also shares the private adapter's container isolation, OwnedStack volume ownership, reserve
 watching, deadlines, child cleanup and identity-checked file cleanup.
+Public output uses a new, exclusively created0700
+`/tmp/costflow-public-fixture-<run-id>` task directory, independent of
+`/workspace` and environment temp-directory overrides. Existing directories or
+symlinks are never adopted. Root/file identities remain checked throughout;
+successful cleanup removes only the exact owned files and empty directories.
+Uncertain identities or unknown files retain the task directory with an
+incomplete cleanup receipt. The private caller keeps its original root.
 
 The new startup identity includes a fixed bootstrap and the original image
 argv. A16MiB private `/etc/postgresql-custom` tmpfs receives only the14 retained
@@ -46,7 +53,11 @@ Docker release numbers do not select this branch.
 Only the two fixed references are supported. Hash-bound public metadata binds
 the PG top-level index to its single approved linux/amd64 leaf and config;
 BusyBox has one fixed leaf target/config. Image readback checks platform,
-startup/volumes and every ordered RootFS diffID against that config. Classic
+startup/volumes and every ordered RootFS diffID against that config. Image
+projection uses safe map lookup only for the known optional Entrypoint and
+Volumes fields. Missing/null and the corresponding empty value agree only
+when the bound fixed config has no value; nonempty changes and missing
+identity, RootFS or Descriptor fields still reject. Classic
 inspect/container Image must equal config digest. Containerd checks target
 Id/Descriptor and a separate explicit-platform leaf Id/Descriptor. Creation
 uses the original immutable target reference and `--platform linux/amd64`;

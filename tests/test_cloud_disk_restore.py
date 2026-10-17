@@ -588,12 +588,19 @@ def render_json_projection(template, info):
     """Replace the actual json field actions, retaining all literal JSON bytes."""
 
     def field(match):
+        if match[2] is not None:
+            assert type(info["Config"]) is dict
+            return json.dumps(info["Config"].get(match[2]))
         value = info
         for key in match[1].split("."):
             value = value[key]
         return json.dumps(value)
 
-    rendered = re.sub(r"\{\{json \.([A-Za-z][A-Za-z0-9_.]*)\}\}", field, template)
+    rendered = re.sub(
+        r'\{\{json (?:\.([A-Za-z][A-Za-z0-9_.]*)|\(index \.Config "(Entrypoint|Volumes)"\))\}\}',
+        field,
+        template,
+    )
     assert "{{" not in rendered
     return rendered
 
@@ -614,6 +621,13 @@ class PublicDocker(FakeDocker):
             value["Descriptor"] = deepcopy(definition["manifest" if selected else "target"])
         if self.failure == "image_volume":
             value["Config"]["Volumes"] = {"/unexpected": {}}
+        return value
+
+    def raw_image_info(self, kind, *, selected=False):
+        value = self.image_info(kind, selected=selected)
+        for key in ("Entrypoint", "Volumes"):
+            if value["Config"].get(key) is None:
+                del value["Config"][key]
         return value
 
     def annotate_container(self, value):
@@ -637,7 +651,7 @@ class PublicDocker(FakeDocker):
         if args[:2] == ["image", "inspect"]:
             self.calls.append(args)
             kind = "pg" if args[-1] == retained.SUPABASE_DIAGNOSTIC_IMAGE else "probe"
-            info = self.image_info(kind, selected="--platform" in args)
+            info = self.raw_image_info(kind, selected="--platform" in args)
             return self.result(argv, render_json_projection(args[args.index("--format") + 1], info))
         if args[0] == "exec":
             if "sha256sum" in args:
@@ -704,7 +718,8 @@ class NonzeroPublicDocker(PublicDocker):
 def public_simulation(monkeypatch, tmp_path):
     runs = tmp_path / "runs"
     runs.mkdir(mode=0o700)
-    monkeypatch.setattr(cloud, "RUN_ROOT", runs)
+    monkeypatch.setattr(public, "PUBLIC_RUN_PARENT", runs)
+    monkeypatch.setattr(cloud, "RUN_ROOT", tmp_path / "missing-workspace" / "private-runs")
     monkeypatch.setattr(cloud, "INPUT_ROOT", tmp_path / "must-never-be-read")
     def forbidden(*args, **kwargs):
         pytest.fail("public fixture simulation attempted a child process or private admission")
@@ -802,12 +817,101 @@ def test_fixed_public_cli_reuses_backend_without_private_admission(public_simula
     pg = next(a for a in docker.calls if a[0] == "create" and docker.flags(a, "--name")[0].endswith("-pg"))
     assert "/etc/postgresql-custom:" + public.CUSTOM_TMPFS in docker.flags(pg, "--tmpfs")
     assert not any("type=bind" in a for a in pg)
-    assert public._FixedFixtureRun.cleanup is cloud.CloudDockerRun.cleanup
+    assert public._FixedFixtureRun.__mro__[1].cleanup is cloud.CloudDockerRun.cleanup
+    assert all(row["absent"] for row in result["cleanup"]["resources"]["directories"])
     assert public._FixedFixtureRun.__mro__[1].verify_container is cloud.CloudDockerRun.verify_container
     assert result["image_store"] == store
     assert docker.flags(pg, "--platform") == ["linux/amd64"]
     assert public._FixedFixtureRun.command is cloud.CloudDockerRun.command
     assert not hasattr(public._FixedFixtureRun, "decode")
+
+
+def test_public_output_has_fixed_tmp_parent_without_changing_private_default():
+    assert public.PUBLIC_RUN_PARENT == Path("/tmp")
+    assert cloud.RUN_ROOT == Path("/workspace/CostFlow-Recovery-cloud-runs")
+
+
+def test_public_task_root_is_new_private_and_removed_after_success(public_simulation):
+    class ObserveRoot(PublicDocker):
+        def __call__(self, argv, **kwargs):
+            root = Path(argv[2]).parents[1]
+            assert root.parent == public_simulation
+            assert root.name.startswith("costflow-public-fixture-")
+            assert root.stat().st_mode & 0o777 == 0o700
+            assert root.stat().st_uid == os.geteuid() and not root.is_symlink()
+            self.root = root
+            return super().__call__(argv, **kwargs)
+
+    docker = ObserveRoot()
+    result = public.run_fixed_fixture(runner=docker)
+    assert result["cleanup"]["complete"] and not docker.root.exists()
+    assert result["cleanup"]["resources"]["directories"] == [
+        {"path": str(docker.root), "absent": True}
+    ]
+    assert not cloud.RUN_ROOT.parent.exists()
+
+
+@pytest.mark.parametrize("kind", ["directory", "symlink", "file"])
+def test_public_task_root_never_adopts_existing_path(
+    public_simulation, monkeypatch, tmp_path, kind
+):
+    monkeypatch.setattr(cloud, "uuid4", lambda: SimpleNamespace(hex="2" * 32))
+    target = tmp_path / "existing-owned-directory"
+    target.mkdir(mode=0o700)
+    marker = target / "keep"
+    marker.write_bytes(b"unit-existing-content")
+    root = public_simulation / ("costflow-public-fixture-" + "2" * 32)
+    if kind == "directory":
+        target.rename(root)
+        marker = root / "keep"
+    elif kind == "symlink":
+        root.symlink_to(target, target_is_directory=True)
+    else:
+        root.write_bytes(b"unit-existing-path")
+    docker, out = PublicDocker(), StringIO()
+    assert public.entry(["--run-fixed-public-fixture"], stdout=out, runner=docker) == 2
+    result = json.loads(out.getvalue())
+    assert result["status"] == "blocked" and not result["execution_performed"]
+    assert result["cleanup"]["complete"] and not docker.calls
+    assert marker.read_bytes() == b"unit-existing-content"
+    assert root.is_symlink() if kind == "symlink" else root.exists()
+
+
+def test_public_partial_setup_removes_only_its_new_task_root(public_simulation, monkeypatch):
+    def failed(*args, **kwargs):
+        raise OSError("unit-new-config-failure")
+
+    monkeypatch.setattr(public._FixedFixtureRun, "write_file", failed)
+    docker = PublicDocker()
+    result = public.run_fixed_fixture(runner=docker)
+    assert result["status"] == "blocked" and result["cleanup"]["complete"]
+    assert not docker.calls and not list(public_simulation.iterdir())
+
+
+def test_public_root_replacement_blocks_work_and_retains_both_directories(public_simulation):
+    run = public._FixedFixtureRun(runner=PublicDocker())
+    root = run.public_run_root
+    retained_root = root.with_name(root.name + "-retained")
+    root.rename(retained_root)
+    root.mkdir(mode=0o700)
+    marker = root / "foreign-file"
+    marker.write_bytes(b"unit-foreign-file")
+    with pytest.raises(retained.RestoreFailure, match="cloud_directory_identity_changed"):
+        run.check_paths()
+    cleanup = run.cleanup()
+    assert not cleanup["complete"] and not cleanup["resources"]["directories"][0]["absent"]
+    assert marker.read_bytes() == b"unit-foreign-file"
+    assert (retained_root / run.directory.name / "config" / "config.json").read_bytes() == b"{}\n"
+
+
+def test_public_root_unknown_file_retains_directory_and_failed_receipt(public_simulation):
+    run = public._FixedFixtureRun(runner=PublicDocker())
+    marker = run.public_run_root / "unknown-file"
+    marker.write_bytes(b"unit-unknown-file")
+    cleanup = run.cleanup()
+    assert not cleanup["complete"] and "fixture_temp_root_cleanup_failed" in cleanup["errors"]
+    assert marker.read_bytes() == b"unit-unknown-file"
+    assert not cleanup["resources"]["directories"][0]["absent"]
 
 
 @pytest.mark.parametrize("failure", ["volume_create_nonzero", "volume_create_nonzero_after_creation", "inspect_nonzero", "ownership_rejected"])
@@ -968,11 +1072,11 @@ def test_image_inspect_actual_format_renders_complete_json_with_top_level_descri
             return json.dumps(dict(Client="1.49", Server="1.49"))
         assert args[:2] == ("image", "inspect")
         kind = "pg" if args[-1] == retained.SUPABASE_DIAGNOSTIC_IMAGE else "probe"
-        info = images.image_info(kind, selected="--platform" in args)
+        info = images.raw_image_info(kind, selected="--platform" in args)
         template = args[args.index("--format") + 1]
         rendered = render_json_projection(template, info)
         parsed = json.loads(rendered)
-        assert parsed == info
+        assert parsed == images.image_info(kind, selected="--platform" in args)
         assert set(parsed["Config"]) == {"Entrypoint", "Cmd", "Volumes"}
         assert "Descriptor" not in parsed["Config"]
         if store == "containerd":
@@ -989,6 +1093,125 @@ def test_image_inspect_actual_format_renders_complete_json_with_top_level_descri
         if store == "classic"
         else [("pg", False), ("pg", True), ("probe", False), ("probe", True)]
     )
+
+
+@pytest.fixture(scope="session")
+def go_template_renderer(tmp_path_factory):
+    compiler = os.environ.get("COSTFLOW_TEMPLATE_GO")
+    if not compiler:
+        pytest.skip("explicit local Go compiler required for the pure template-engine check")
+    compiler = Path(compiler)
+    assert compiler.is_absolute() and compiler.is_file()
+    directory = tmp_path_factory.mktemp("go-template-unit")
+    binary = directory / "renderer"
+    env = {
+        **os.environ,
+        "GOTOOLCHAIN": "local",
+        "GOPROXY": "off",
+        "GOSUMDB": "off",
+        "GOENV": "off",
+        "GOWORK": "off",
+        "CGO_ENABLED": "0",
+        "GOFLAGS": "-mod=readonly",
+        "GOCACHE": str(directory / "cache"),
+        "GOPATH": str(directory / "gopath"),
+    }
+    source = Path(__file__).parent / "fixtures" / "cloud_image_template_renderer.go"
+    subprocess.run(
+        [str(compiler), "build", "-p=2", "-trimpath", "-o", str(binary), str(source)],
+        env=env,
+        capture_output=True,
+        check=True,
+        timeout=60,
+    )
+
+    def render(template, data):
+        result = subprocess.run(
+            [str(binary)],
+            input=json.dumps([dict(format=template, data=data)]),
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=5,
+            env=env,
+        )
+        return json.loads(result.stdout)[0]
+
+    return render
+
+
+@pytest.mark.parametrize("store", ["classic", "containerd"])
+@pytest.mark.parametrize("representation", ["missing", "null", "empty"])
+def test_real_go_templates_bind_missing_null_and_empty_optional_fields(
+    go_template_renderer, store, representation
+):
+    images = PublicDocker(store=store)
+
+    def docker(*args):
+        if args[0] == "info":
+            return json.dumps(
+                dict(
+                    Driver="overlayfs" if store == "containerd" else "overlay2",
+                    DriverStatus=[["driver-type", "io.containerd.snapshotter.v1"]]
+                    if store == "containerd"
+                    else [],
+                    OSType="linux",
+                    Architecture="amd64",
+                )
+            )
+        if args[0] == "version":
+            return json.dumps(dict(Client="1.49", Server="1.49"))
+        kind = "pg" if args[-1] == retained.SUPABASE_DIAGNOSTIC_IMAGE else "probe"
+        info = images.raw_image_info(kind, selected="--platform" in args)
+        for key, empty in (("Entrypoint", []), ("Volumes", {})):
+            if key not in info["Config"] and representation != "missing":
+                info["Config"][key] = None if representation == "null" else empty
+        result = go_template_renderer(args[args.index("--format") + 1], info)
+        assert not result["error"]
+        parsed = json.loads(result["rendered"])
+        assert set(parsed["Config"]) == {"Entrypoint", "Cmd", "Volumes"}
+        assert ("Descriptor" in parsed) == (store == "containerd")
+        return result["rendered"]
+
+    run = SimpleNamespace(docker=docker, request={}, image_bindings={})
+    assert public._FixedFixtureRun._bind_images(run) == store
+
+
+@pytest.mark.parametrize(
+    "path", [("Id",), ("RootFS",), ("Descriptor",), ("Config",), ("Config", "Cmd")]
+)
+def test_real_go_template_still_rejects_missing_critical_fields(go_template_renderer, path):
+    info = PublicDocker(store="containerd").raw_image_info("probe")
+    parent = info
+    for key in path[:-1]:
+        parent = parent[key]
+    del parent[path[-1]]
+    template = public.IMAGE_FORMAT[:-1] + ',"Descriptor":{{json .Descriptor}}}'
+    assert go_template_renderer(template, info)["error"]
+
+
+@pytest.mark.parametrize("key", ["Entrypoint", "Volumes"])
+def test_real_go_dot_lookup_reproduces_each_absent_optional_key_failure(go_template_renderer, key):
+    info = PublicDocker().raw_image_info("probe")
+    assert key not in info["Config"]
+    unsafe = public.IMAGE_FORMAT.replace('(index .Config "' + key + '")', ".Config." + key)
+    assert unsafe != public.IMAGE_FORMAT and go_template_renderer(unsafe, info)["error"]
+
+
+@pytest.mark.parametrize(
+    "kind,key,value",
+    [
+        ("probe", "Entrypoint", ["unapproved"]),
+        ("pg", "Entrypoint", None),
+        ("probe", "Volumes", {"/unapproved": {}}),
+        ("pg", "Volumes", []),
+    ],
+)
+def test_optional_empty_normalization_never_accepts_changed_fixed_config(kind, key, value):
+    info = PublicDocker().image_info(kind)
+    info["Config"][key] = value
+    with pytest.raises(retained.RestoreFailure, match="fixture_image_identity_rejected"):
+        public._verify_image(public._image_definitions()[kind], "classic", info)
 
 
 @pytest.mark.parametrize("store", ["classic", "containerd"])
@@ -1291,7 +1514,7 @@ def test_malformed_public_readback_or_binding_emits_blocked_receipt_and_retains_
     )
     assert docker.container(docker.bad_id) is not None and docker.volumes
     assert not any(args[0] == "rm" and args[-1] == docker.bad_id for args in docker.calls)
-    assert not list(public_simulation.glob("run-*/decoded.dump"))
+    assert not list(public_simulation.glob("costflow-public-fixture-*/run-*/decoded.dump"))
 
 
 @pytest.mark.parametrize("loss", ["empty", "none"])

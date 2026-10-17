@@ -160,11 +160,9 @@ class _CloudOwnedRun:
         self.expected_config = {}
         self.volume = None
         self.next_observation = 0
-        if not RUN_ROOT.exists():
-            require(RUN_ROOT.parent.resolve() == RUN_ROOT.parent, "cloud_run_parent_rejected")
-            RUN_ROOT.mkdir(mode=0o700)
-        self.root_identity = private_directory(RUN_ROOT)
-        self.directory = RUN_ROOT / ("run-" + self.run_id)
+        self.run_root = self._prepare_run_root()
+        self.root_identity = private_directory(self.run_root)
+        self.directory = self.run_root / ("run-" + self.run_id)
         self.directory.mkdir(mode=0o700)  # Never adopt an existing operation.
         self.directory_identity = private_directory(self.directory)
         self.config = self.directory / "config"
@@ -174,6 +172,12 @@ class _CloudOwnedRun:
         self.owner = OwnedStack({}, runner=self.command, named_volume_request_sha256=limits["request_sha256"])
         self.owner.run_id, self.owner.deadline = self.run_id, self.deadline
         self.names = {kind: "cf-cloud-" + self.run_id + "-" + kind for kind in ("probe", "pg")}
+
+    def _prepare_run_root(self):
+        if not RUN_ROOT.exists():
+            require(RUN_ROOT.parent.resolve() == RUN_ROOT.parent, "cloud_run_parent_rejected")
+            RUN_ROOT.mkdir(mode=0o700)
+        return RUN_ROOT
 
     def write_file(self, path, raw):
         require(path.parent in (self.directory, self.config), "cloud_output_scope_rejected")
@@ -191,7 +195,7 @@ class _CloudOwnedRun:
         self.immutable_files[path] = retained._diagnostic_file_identity(path.stat(follow_symlinks=False))
 
     def check_paths(self):
-        require(private_directory(RUN_ROOT) == self.root_identity
+        require(private_directory(self.run_root) == self.root_identity
                 and private_directory(self.directory) == self.directory_identity
                 and private_directory(self.config) == self.config_identity, "cloud_directory_identity_changed")
         for path, identity in self.identities.items():
@@ -397,7 +401,8 @@ class _CloudOwnedRun:
             result["errors"].append("cloud_owned_process_cleanup_unverified")
         if result["complete"] and self.directory_identity is not None:
             try:
-                require(private_directory(self.directory) == self.directory_identity, "cloud_directory_identity_changed")
+                require(private_directory(self.run_root) == self.root_identity
+                        and private_directory(self.directory) == self.directory_identity, "cloud_directory_identity_changed")
                 for path in reversed(self.files):
                     require(file_identity(path) == self.identities[path], "cloud_cleanup_file_identity_changed")
                     path.unlink()

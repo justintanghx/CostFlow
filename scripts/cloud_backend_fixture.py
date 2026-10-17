@@ -22,6 +22,7 @@ from scripts import phase9_local_dump_restore as retained
 from scripts.real_auth_rehearsal import RehearsalBlocked
 
 MAX_BYTES = 1024**2
+PUBLIC_RUN_PARENT = Path("/tmp")
 PG_CONFIG_DIGEST = "sha256:8613ba8eab946dff6674a2db6aab75b80aa101da39035fe20f62b0c7591ab35d"
 IMAGE_STARTUP = ["docker-entrypoint.sh", "postgres", "-D", "/etc/postgresql"]
 CUSTOM_TMPFS = "rw,nosuid,nodev,noexec,size=16m,uid=105,gid=106,mode=0700"
@@ -83,8 +84,8 @@ IMAGE_RECORDS = {
 }
 IMAGE_FORMAT = ('{"Id":{{json .Id}},"RepoDigests":{{json .RepoDigests}},'
     '"Os":{{json .Os}},"Architecture":{{json .Architecture}},"RootFS":{{json .RootFS}},'
-    '"Config":{"Entrypoint":{{json .Config.Entrypoint}},"Cmd":{{json .Config.Cmd}},'
-    '"Volumes":{{json .Config.Volumes}}}}')
+    '"Config":{"Entrypoint":{{json (index .Config "Entrypoint")}},"Cmd":{{json .Config.Cmd}},'
+    '"Volumes":{{json (index .Config "Volumes")}}}}')
 STORE_FORMAT = ('{"Driver":{{json .Driver}},"DriverStatus":{{json .DriverStatus}},'
                 '"OSType":{{json .OSType}},"Architecture":{{json .Architecture}}}')
 API_FORMAT = '{"Client":{{json .Client.APIVersion}},"Server":{{json .Server.APIVersion}}}'
@@ -155,11 +156,18 @@ def _image_store(info, api):
 
 def _verify_image(definition, store, info, *, selected=False):
     cloud.require(type(info) is dict and store in ("classic", "containerd"), "fixture_image_identity_rejected")
+    config = info.get("Config")
+    if type(config) is dict:
+        config = dict(config)
+        # Only empty representations of these two bound optional fields agree.
+        for key, empty in (("Entrypoint", []), ("Volumes", {})):
+            if definition["config"][key] is None and config.get(key) == empty:
+                config[key] = None
     expected = definition["config_digest"] if store == "classic" else definition["manifest" if selected else "target"]["digest"]
     cloud.require(store in ("classic", "containerd") and info.get("Id") == expected
         and type(info.get("RepoDigests")) is list and definition["reference"] in info["RepoDigests"]
         and info.get("Os") == "linux" and info.get("Architecture") == "amd64"
-        and info.get("RootFS") == definition["rootfs"] and info.get("Config") == definition["config"],
+        and info.get("RootFS") == definition["rootfs"] and config == definition["config"],
         "fixture_image_identity_rejected")
     if store == "containerd":
         from scripts.real_auth_stack import require_descriptor
@@ -221,6 +229,7 @@ class _FixedFixtureRun(cloud._CloudOwnedRun):
     """No private decoder, input directory, request, SQL or path parameters."""
 
     def __init__(self, *, runner=None):
+        self.public_run_root = None
         self.bootstrap = _bootstrap()
         plan = preparation()
         cloud.require(hashlib.sha256(self.bootstrap.encode("ascii")).hexdigest() == plan["bootstrap_sha256"],
@@ -233,6 +242,29 @@ class _FixedFixtureRun(cloud._CloudOwnedRun):
         self._init_owned(request, limits, runner=runner)
         self.owner.cloud_image_expectations = {}
         self.owner.cloud_image_expectations_required = True
+
+    def _prepare_run_root(self):
+        root = PUBLIC_RUN_PARENT / ("costflow-public-fixture-" + self.run_id)
+        cloud.require(root.parent.resolve() == root.parent, "cloud_run_parent_rejected")
+        root.mkdir(mode=0o700)  # Exclusive: an existing directory or symlink is never adopted.
+        self.public_run_root = root
+        return root
+
+    def cleanup(self):
+        result = super().cleanup()
+        if self.public_run_root is not None:
+            record = {"path": str(self.public_run_root), "absent": False}
+            result["resources"]["directories"] = [record]
+            if result["complete"]:
+                try:
+                    cloud.require(cloud.private_directory(self.public_run_root) == getattr(self, "root_identity", None),
+                                  "cloud_directory_identity_changed")
+                    self.public_run_root.rmdir()  # Unknown files retain this task directory.
+                    record["absent"] = True
+                except (OSError, retained.RestoreFailure):
+                    result["complete"] = False
+                    result["errors"].append("fixture_temp_root_cleanup_failed")
+        return result
 
     def _create_image_options(self, kind):
         return ["--platform", "linux/amd64"]
