@@ -206,7 +206,8 @@ CLUSTER_DUMP_COMMAND = ('set -euo pipefail; pg_dumpall --no-password --host=/run
 
 def cluster_preparation():
     """Fixed definition only; actual container qualification is a later task."""
-    return dict(schema="costflow.public_cluster_script_fixture.v1", status="prepared_not_executed",
+    return dict(schema="costflow.public_cluster_script_fixture.v2", status="prepared_not_executed",
+                contract_schema=cluster.CONTRACT_SCHEMA, oracle_schema=cluster.ORACLE_SCHEMA,
                 source_bootstrap=CLUSTER_SOURCE_BOOTSTRAP, target_bootstrap=CLUSTER_TARGET_BOOTSTRAP,
                 cluster_sequence=["new_source", "destroy_source", "new_target", "destroy_target"],
                 application_databases=list(CLUSTER_DATABASES), rows_per_application_database=3,
@@ -271,12 +272,76 @@ def run_cluster_fixture(*, runner=None):
         return _run_cluster_fixture(runner=runner)
 
 
+def _public_oracle_diff(expected, observed):
+    """Fixed public fixture paths/types only; no values or arbitrary key text."""
+    report = dict(schema="costflow.public_oracle_diff.v1", status="unavailable", differences=[], truncated=False)
+    if any(type(v) is not dict or v.get("schema") != cluster.ORACLE_SCHEMA or v.get("unavailable")
+           for v in (expected, observed)):
+        return report
+    report["status"] = "different"
+    allowed = cluster.METADATA_KEYS | set(CLUSTER_DATABASES) | {
+        "schema", "roles", "globals", "databases", "postgres", "template1", "metadata", "data", "catalog",
+        "memberships", "role", "member", "grantor", "admin_option", "schemas", "extensions", "default_acls",
+        "parameter_acl_count", "role_security_label_count", "external_tablespace_count", "verified_initdb_bootstrap_oid"}
+    missing, visits = object(), 0
+
+    def typename(value):
+        return {type(None): "null", bool: "boolean", int: "integer", float: "number", str: "string",
+                list: "array", dict: "object"}.get(type(value), "missing" if value is missing else "unsupported")
+
+    def add(path, kind, left, right):
+        report["differences"].append(dict(path=path, kind=kind, expected_type=typename(left), observed_type=typename(right)))
+        if len(report["differences"]) > 16 or len(json.dumps(report, sort_keys=True).encode()) > 4096:
+            report["differences"].pop()
+            report["truncated"] = True
+
+    def walk(left, right, path="", depth=0):
+        nonlocal visits
+        visits += 1
+        if report["truncated"]:
+            return
+        if visits > 512 or depth > 12:
+            report["truncated"] = True
+        elif left is missing or right is missing:
+            add(path, "missing", left, right)
+        elif type(left) is not type(right):
+            add(path, "type", left, right)
+        elif type(left) is dict:
+            for key in sorted(left.keys() | right.keys()):
+                if key not in allowed:
+                    a, b = left.get(key, missing), right.get(key, missing)
+                    if type(a) is not type(b) or a != b:
+                        add(path + "/unexpected_key", "unexpected_key", a, b)
+                else:
+                    walk(left.get(key, missing), right.get(key, missing), path + "/" + key, depth + 1)
+                if report["truncated"]:
+                    break
+        elif type(left) is list:
+            if len(left) != len(right):
+                add(path, "length", left, right)
+            for index, (a, b) in enumerate(zip(left, right, strict=False)):
+                walk(a, b, path + "/" + str(index), depth + 1)
+                if report["truncated"]:
+                    break
+        elif left != right:
+            add(path, "value", left, right)
+
+    walk(expected, observed)
+    return report
+
+
 def _run_cluster_fixture(*, runner=None):
     """Fixed public source only; runner=None uses the retained bounded backend."""
     result = cluster_preparation()
     result.update(status="blocked", primary_error=None, cleanup_error=None, cleanup={"complete": True, "errors": []}, clusters=[])
     stage = "qualification"
     current = None
+    source_details = {}
+
+    def diagnose(observed):
+        result["oracle_diff"] = dict(schema="costflow.public_oracle_diff.v1", status="unavailable")
+        result["oracle_diff"] = _public_oracle_diff(source_details, observed)
+
     try:
         cloud.require(runner is not cloud.subprocess.run, "fixture_unbounded_runner_rejected")
         finish = cloud.time.monotonic() + CLUSTER_TOTAL_SECONDS
@@ -312,7 +377,7 @@ def _run_cluster_fixture(*, runner=None):
                     cloud.require(cluster.query(current, current.pg_id, db, CLUSTER_READBACK_SQL) == CLUSTER_READBACK_EXPECTED,
                                   "cluster_fixture_source_oracle_failed")
                 stage = "source_capture"
-                expected = cluster.capture(current, current.pg_id, CLUSTER_TARGET_BOOTSTRAP)
+                expected = cluster.capture(current, current.pg_id, CLUSTER_TARGET_BOOTSTRAP, details=source_details)
                 cloud.require(cluster.baseline(current, current.pg_id) == source_baseline,
                               "cluster_fixture_source_baseline_changed")
                 encoded = current.docker("exec", current.pg_id, "/bin/bash", "-c", CLUSTER_DUMP_COMMAND,
@@ -321,7 +386,7 @@ def _run_cluster_fixture(*, runner=None):
                 cloud.require(0 < len(raw) <= 49152, "cluster_fixture_dump_limit")
                 result["artifact"] = {"kind": "native_pg_dumpall", "bytes": len(raw),
                                       "sha256": hashlib.sha256(raw).hexdigest(), "oracle_sha256": cloud.fingerprint(expected)}
-                cluster.validate(dict(schema="costflow.cluster_script.v1", source_kind="native_pg_dumpall",
+                cluster.validate(dict(schema=cluster.CONTRACT_SCHEMA, source_kind="native_pg_dumpall",
                     provenance_sha256=cloud.fingerprint(cluster_preparation()), oracle_source_sha256=hashlib.sha256(raw).hexdigest(),
                     baseline_receipt_sha256=cloud.fingerprint(source_baseline),
                     producer_major=15, bootstrap_role=CLUSTER_TARGET_BOOTSTRAP, oracle=expected), hashlib.sha256(raw).hexdigest())
@@ -332,7 +397,8 @@ def _run_cluster_fixture(*, runner=None):
                 current.write_file(path, raw)
                 before = cluster.baseline(current, current.pg_id)
                 with path.open("rb") as source:
-                    phase["readback"] = cluster.restore(current, current.pg_id, source.fileno(), expected, before)
+                    phase["readback"] = cluster.restore(current, current.pg_id, source.fileno(), expected, before,
+                                                        oracle_diagnostics=diagnose)
             phase["status"] = "observed_not_qualified"
             cloud._finish_owned_result(current, phase)
             result["clusters"].append(phase)

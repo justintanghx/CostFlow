@@ -198,7 +198,7 @@ without pulling. This preparation changes no workflow, permissions or pin.
 ## Offline pristine cluster-script preparation
 
 The existing backend now has an explicit v3 request/admission branch carrying
-`cluster` (`costflow.cluster_script.v1`). v2 custom archives keep their existing
+`cluster` (`costflow.cluster_script.v2`). v2 custom archives keep their existing
 path. The v3 contract accepts only a trusted native PostgreSQL15 pg_dumpall
 artifact with compressed/decoded identity, a provenance receipt, an independent
 source-initdb-baseline receipt, an oracle bound to the decoded SHA and a task
@@ -235,6 +235,28 @@ receipt must separately attest the same scope. Exit0, input EOF or a completion
 SELECT cannot replace these oracles. Native serialization must be qualified with
 the pinned client/server version; nondeterministic output fails comparison and
 is not silently normalized. Credential values are never exported or qualified.
+
+The fingerprint contract is explicitly versioned: `costflow.cluster_oracle.v2`,
+`costflow.cluster_globals.v2` and `costflow.cluster_initdb_baseline.v2`. Old v1
+contracts/oracles are rejected; old hashes cannot be relabeled as new evidence.
+The existing globals/task queries also return the three PG15.8 initdb memberships:
+pg_read_all_settings(3374), pg_read_all_stats(3375), pg_stat_scan_tables(3377)
+to pg_monitor(3373), each with grantor OID10 and admin=false. Both role names/OIDs,
+the exact three-row set, and OID10's bound local bootstrap name are verified.
+Only after this proof may those three grantors use a fixed initdb identity marker
+in the global fingerprint. Every other pg_ or business membership/grantor remains
+strict. Source/target baselines verify the same identities before/after; there
+is no blanket pg_ exclusion or global replacement of bootstrap names.
+
+Only the compiled public fixture requests optional decomposed query results.
+On oracle mismatch it records at most16 path/kind/type differences, with the
+whole diagnostic capped at4KiB, before owned cleanup. Values, arbitrary key text,
+SQL and stderr are not exported. Optional snapshots are bounded at64KiB per side
+and use the existing query/native-hash results, with no extra database query.
+Unavailable/truncated/failed diagnostics never replace the primary mismatch,
+relax equality, extend deadlines or prevent cleanup. Private callers request no
+details and receive no public diff output. Native schema/data mismatches identify
+their database/section leaf; the hashes do not establish a deeper semantic cause.
 
 `--plan-cluster-script` exposes a fixed public fixture definition in the
 existing fixture module. `--run-fixed-public-cluster-fixture` selects its fixed

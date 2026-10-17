@@ -41,6 +41,7 @@ def oracle():
         collation_version=None,
     )
     return dict(
+        schema=cluster.ORACLE_SCHEMA,
         roles=["cf_owner", "cf_reader"],
         globals="a" * 64,
         databases={
@@ -57,7 +58,7 @@ def oracle():
 
 def contract():
     return dict(
-        schema="costflow.cluster_script.v1",
+        schema=cluster.CONTRACT_SCHEMA,
         source_kind="native_pg_dumpall",
         provenance_sha256="d" * 64,
         baseline_receipt_sha256="f" * 64,
@@ -66,6 +67,208 @@ def contract():
         bootstrap_role=ROLE,
         oracle=oracle(),
     )
+
+
+def initdb_identity(role=ROLE):
+    return {"bootstrap": [10, role], "memberships": [
+        [3374, "pg_read_all_settings", 3373, "pg_monitor", 10, role, False],
+        [3375, "pg_read_all_stats", 3373, "pg_monitor", 10, role, False],
+        [3377, "pg_stat_scan_tables", 3373, "pg_monitor", 10, role, False],
+    ]}
+
+
+def global_observation(role=ROLE):
+    return dict(roles=[["cf_owner", False]], parameter_acl_count=0, role_security_label_count=0,
+        external_tablespace_count=0, initdb=initdb_identity(role), memberships=[
+            dict(role=name, member="pg_monitor", grantor=role, admin_option=False)
+            for name in ("pg_read_all_settings", "pg_read_all_stats", "pg_stat_scan_tables")])
+
+
+@pytest.mark.parametrize("row", range(3))
+@pytest.mark.parametrize("field", range(7))
+def test_every_initdb_membership_identity_field_is_verified(row, field, monkeypatch):
+    value = global_observation()
+    old = value["initdb"]["memberships"][row][field]
+    value["initdb"]["memberships"][row][field] = (
+        True if type(old) is bool else old + 1 if type(old) is int else "unexpected_role"
+    )
+    with pytest.raises(retained.RestoreFailure, match="cluster_initdb_memberships_rejected"):
+        cluster.normalize_globals(value, ROLE)
+    monkeypatch.setattr(cluster, "query", lambda *args: dict(task=[], initdb=value["initdb"]))
+    with pytest.raises(retained.RestoreFailure, match="cluster_initdb_memberships_rejected"):
+        cluster.baseline(ScriptRun(), "a" * 64)
+
+
+@pytest.mark.parametrize("change", ["bootstrap_oid", "bootstrap_name", "missing", "extra", "admin_type",
+                                   "names_only_grantor", "names_only_admin", "duplicate"])
+def test_initdb_proof_and_full_membership_rows_must_agree(change):
+    value = global_observation()
+    if change == "bootstrap_oid":
+        value["initdb"]["bootstrap"][0] = 11
+    elif change == "bootstrap_name":
+        value["initdb"]["bootstrap"][1] = "another_bootstrap"
+    elif change == "missing":
+        value["initdb"]["memberships"].pop()
+    elif change == "extra":
+        value["initdb"]["memberships"].append(list(value["initdb"]["memberships"][0]))
+    elif change == "admin_type":
+        value["initdb"]["memberships"][0][-1] = 0  # false must retain its JSON boolean type.
+    elif change == "names_only_grantor":
+        value["memberships"][0]["grantor"] = "cf_owner"
+    elif change == "names_only_admin":
+        value["memberships"][0]["admin_option"] = True
+    else:
+        value["memberships"].append(dict(value["memberships"][0]))
+    with pytest.raises(retained.RestoreFailure, match="cluster_initdb_memberships_rejected"):
+        cluster.normalize_globals(value, ROLE)
+
+
+def test_only_verified_three_grantors_normalize_across_bootstraps():
+    source = public.CLUSTER_SOURCE_BOOTSTRAP
+    left, right = global_observation(source), global_observation(ROLE)
+    for value in (left, right):
+        value["roles"].append([source, True])  # Restored source role retains its own name.
+    assert cluster.verify_initdb(left["initdb"], source) != cluster.verify_initdb(right["initdb"], ROLE)
+    a, b = cluster.normalize_globals(left, source), cluster.normalize_globals(right, ROLE)
+    assert a == b and cluster.digest(a) == cluster.digest(b)
+    assert a["schema"] == "costflow.cluster_globals.v2"
+    assert a["roles"][-1][0] == source
+    assert all(row["grantor"] == {"verified_initdb_bootstrap_oid": 10} for row in a["memberships"])
+    assert left["memberships"][0]["grantor"] == source  # Original observation is not rewritten.
+
+
+@pytest.mark.parametrize("role,member", [("pg_read_all_data", "pg_monitor"), ("cf_reader", "cf_member")])
+def test_other_pg_and_business_grantors_are_never_normalized(role, member, tmp_path, monkeypatch):
+    left, right = global_observation(), global_observation()
+    left["memberships"].append(dict(role=role, member=member, grantor=ROLE, admin_option=False))
+    right["memberships"].append(dict(role=role, member=member, grantor="cf_owner", admin_option=False))
+    expected, observed = oracle(), oracle()
+    expected["globals"] = cluster.digest(cluster.normalize_globals(left, ROLE))
+    observed["globals"] = cluster.digest(cluster.normalize_globals(right, ROLE))
+    assert expected != observed
+    run = ScriptRun()
+    monkeypatch.setattr(cluster, "capture", lambda *args: observed)
+    monkeypatch.setattr(cluster, "baseline", lambda *args: run.before)
+    path = tmp_path / "unit.sql"
+    path.write_bytes(b"-- fixed unit input\n")
+    with path.open("rb") as stream, pytest.raises(retained.RestoreFailure, match="cluster_independent_oracle_mismatch"):
+        cluster.restore(run, "a" * 64, stream.fileno(), expected, run.before)
+
+
+@pytest.mark.parametrize("change", ["legacy_contract", "legacy_oracle", "missing_oracle_version"])
+def test_new_fingerprint_contract_rejects_old_unversioned_hashes(change):
+    value = contract()
+    if change == "legacy_contract":
+        value["schema"] = "costflow.cluster_script.v1"
+    elif change == "legacy_oracle":
+        value["oracle"]["schema"] = "costflow.cluster_oracle.v1"
+    else:
+        del value["oracle"]["schema"]
+    with pytest.raises(retained.RestoreFailure):
+        cluster.validate(value, "e" * 64)
+
+
+@pytest.mark.parametrize("mismatch", [False, True])
+def test_capture_reuses_existing_queries_and_private_restore_never_collects_details(tmp_path, monkeypatch, mismatch):
+    calls = []
+    secret = "PRIVATE-ORACLE-VALUE-DO-NOT-EXPORT"
+    globals_ = global_observation()
+    globals_["roles"][0].append(secret)
+
+    def query(run, cid, database, statement):
+        calls.append((database, statement))
+        if statement == cluster.GLOBAL_SQL.replace("__TASK__", ROLE):
+            return deepcopy(globals_)
+        if statement == cluster.DATABASE_SQL:
+            return {name: item["metadata"] for name, item in oracle()["databases"].items()}
+        assert statement == cluster.CATALOG_SQL
+        return dict(schemas=[["public", "cf_owner", secret]], extensions=[], default_acls=[])
+
+    monkeypatch.setattr(cluster, "query", query)
+    monkeypatch.setattr(cluster, "native_hash", lambda *args: "a" * 64)
+    run = ScriptRun()
+    expected = cluster.capture(run, "a" * 64, ROLE)
+    assert len(calls) == 6  # globals + database metadata + one catalog query per DB.
+    details = {}
+    assert cluster.capture(run, "a" * 64, ROLE, details=details) == expected
+    assert secret in json.dumps(details) and len(calls) == 12
+    original_capture = cluster.capture
+
+    def private_capture(*args, **kwargs):
+        assert not kwargs, "private must not request raw diagnostic details"
+        actual = original_capture(*args, **kwargs)
+        if mismatch:
+            actual["globals"] = "0" * 64
+        return actual
+
+    monkeypatch.setattr(cluster, "capture", private_capture)
+    monkeypatch.setattr(cluster, "baseline", lambda *args: run.before)
+    monkeypatch.setattr(public, "_public_oracle_diff", lambda *args: pytest.fail("private formatter called"))
+    path = tmp_path / "private-unit.sql"
+    path.write_bytes(b"-- public unit bytes standing in for private transport\n")
+    with path.open("rb") as stream:
+        if mismatch:
+            with pytest.raises(retained.RestoreFailure, match="cluster_independent_oracle_mismatch") as error:
+                cluster.restore(run, "a" * 64, stream.fileno(), expected, run.before)
+            result = dict(error_code=error.value.error_code)
+        else:
+            result = cluster.restore(run, "a" * 64, stream.fileno(), expected, run.before)
+    assert secret not in json.dumps(result) and "oracle_diff" not in result
+    assert len(calls) == 18
+
+
+def test_oversized_optional_details_do_not_change_capture_or_acceptance(monkeypatch):
+    def query(run, cid, database, statement):
+        if statement == cluster.GLOBAL_SQL.replace("__TASK__", ROLE):
+            return global_observation()
+        if statement == cluster.DATABASE_SQL:
+            return {name: item["metadata"] for name, item in oracle()["databases"].items()}
+        return dict(schemas=[["public", "x" * 20000]], extensions=[], default_acls=[])
+
+    monkeypatch.setattr(cluster, "query", query)
+    monkeypatch.setattr(cluster, "native_hash", lambda *args: "a" * 64)
+    details = {}
+    assert cluster.capture(ScriptRun(), "a" * 64, ROLE, details=details) == cluster.capture(ScriptRun(), "a" * 64, ROLE)
+    assert details == {"unavailable": True}
+    assert public._public_oracle_diff(details, details)["status"] == "unavailable"
+
+
+@pytest.mark.parametrize("limit", ["count", "bytes"])
+def test_public_diff_is_typed_bounded_and_never_exports_values_or_unknown_keys(limit):
+    left = {"schema": cluster.ORACLE_SCHEMA, "globals": {"memberships": []}}
+    right = deepcopy(left)
+    for _ in range(40):
+        a, b = {"grantor": "PRIVATE-EXPECTED"}, {"grantor": None}
+        if limit == "bytes":
+            for _ in range(7):
+                a, b = {"external_tablespace_count": a}, {"external_tablespace_count": b}
+        left["globals"]["memberships"].append(a)
+        right["globals"]["memberships"].append(b)
+    report = public._public_oracle_diff(left, right)
+    assert report["truncated"] and len(report["differences"]) <= 16
+    assert len(json.dumps(report, sort_keys=True).encode()) <= 4096
+    assert report["differences"][0]["path"].endswith("/grantor")
+    assert report["differences"][0]["expected_type"] == "string"
+    assert report["differences"][0]["observed_type"] == "null"
+    assert len(report["differences"]) == 16 if limit == "count" else len(report["differences"]) < 16
+    left["globals"] = {"PRIVATE-KEY": "PRIVATE-VALUE"}
+    right["globals"] = {}
+    text = json.dumps(public._public_oracle_diff(left, right))
+    assert "PRIVATE" not in text and "unexpected_key" in text
+
+
+@pytest.mark.parametrize("left,right,kind", [(1, True, "type"), (None, [], "type"),
+    ("PRIVATE-A", "PRIVATE-B", "value"), ([1], [1, 2], "length")])
+def test_public_diff_known_field_kind_and_missing_are_explicit(left, right, kind):
+    a = dict(schema=cluster.ORACLE_SCHEMA, globals=dict(memberships=left))
+    b = dict(schema=cluster.ORACLE_SCHEMA, globals=dict(memberships=right))
+    report = public._public_oracle_diff(a, b)
+    assert report["differences"][0]["path"] == "/globals/memberships"
+    assert report["differences"][0]["kind"] == kind
+    del b["globals"]["memberships"]
+    record = public._public_oracle_diff(a, b)["differences"][0]
+    assert record["kind"] == "missing" and record["observed_type"] == "missing"
+    assert "PRIVATE" not in json.dumps(report)
 
 
 def test_cluster_closed_gate_precedes_any_files_or_runtime(monkeypatch):
@@ -187,7 +390,7 @@ def test_real_baseline_command_checks_template0_without_connecting(
                     result.stdout = cluster.digest(self.template0_identity)
                 elif "BEGIN READ ONLY" in statement:
                     assert cluster.TASK_SQL.replace("__TASK__", ROLE) in statement
-                    result.stdout = json.dumps([True, True, True, True, True, False])
+                    result.stdout = json.dumps(dict(task=[True, True, True, True, True, False], initdb=initdb_identity()))
                 else:
                     assert statement.startswith("ALTER DATABASE")
                     assert '"template0"' not in statement
@@ -203,7 +406,7 @@ def test_real_baseline_command_checks_template0_without_connecting(
         run.template0_identity = dict(run.template0_identity, datallowconn=True)
     expected = oracle()
 
-    def capture(*args):
+    def capture(*args, **kwargs):
         assert not template0_changed, "catalog drift must block before oracle capture"
         return expected
 
@@ -403,7 +606,7 @@ def test_public_cluster_real_runner_route_is_bounded_and_cleans_before_output(
         f_bavail=4 * 1024**3 - 1 if fault == "reserve" else 8 * 1024**3,
         f_frsize=1, f_favail=20000))
     monkeypatch.setattr(cluster, "query", query)
-    monkeypatch.setattr(cluster, "capture", lambda *args: deepcopy(expected))
+    monkeypatch.setattr(cluster, "capture", lambda *args, **kwargs: deepcopy(expected))
     monkeypatch.setattr(cluster, "baseline", lambda *args: {"system": "unit", "task": "unit"})
 
     class Output(io.StringIO):
@@ -547,7 +750,8 @@ def test_native_oracles_are_fixed_readonly_clients_and_never_dump_to_host():
 
 @pytest.mark.parametrize(
     "fault", [None, "sql_error", "early_quit", "truncated", "cleanup", "both", "source_cleanup",
-              "source_timeout", "target_timeout", "source_cleanup_delay", "target_budget_clamped"]
+              "source_timeout", "target_timeout", "source_cleanup_delay", "target_budget_clamped",
+              "diagnostic_failure", "diagnostic_truncated", "diagnostic_failure_cleanup"]
 )
 def test_public_native_roundtrip_two_fresh_clusters_sequential_with_failures(
     tmp_path, monkeypatch, fault
@@ -622,6 +826,8 @@ def test_public_native_roundtrip_two_fresh_clusters_sequential_with_failures(
             assert self.deadline == min(self.started_at + 300, 1600)
             assert self.deadline <= (1510 if self.ordinal == 0 else 1600)
             events.append("cleanup_source" if self.ordinal == 0 else "cleanup_target")
+            if self.ordinal == 1 and fault in {"diagnostic_failure", "diagnostic_truncated", "diagnostic_failure_cleanup"}:
+                assert events.index("diagnostic") < events.index("cleanup_target")
             if fault == "source_cleanup_delay" and self.ordinal == 0:
                 clock[0] = 1511  # Late completion must not spend target's 90s cleanup window.
             if fault == "target_budget_clamped" and self.ordinal == 0:
@@ -629,7 +835,7 @@ def test_public_native_roundtrip_two_fresh_clusters_sequential_with_failures(
             failed = (
                 fault == "source_cleanup"
                 and self.ordinal == 0
-                or fault in {"cleanup", "both"}
+                or fault in {"cleanup", "both", "diagnostic_failure_cleanup"}
                 and self.ordinal == 1
             )
             if not failed:
@@ -640,17 +846,30 @@ def test_public_native_roundtrip_two_fresh_clusters_sequential_with_failures(
                 resources={},
             )
 
-    def capture(run, *args):
+    def capture(run, *args, **kwargs):
         result = deepcopy(expected)
-        if run.ordinal == 1 and fault in {"early_quit", "truncated"}:
+        if "details" in kwargs:
+            kwargs["details"].update(schema=cluster.ORACLE_SCHEMA, globals={"memberships": [
+                dict(grantor="source" if run.ordinal == 0 else "observed") for _ in range(40)]})
+        if run.ordinal == 1 and fault in {"early_quit", "truncated", "diagnostic_failure", "diagnostic_truncated",
+                                         "diagnostic_failure_cleanup"}:
             result["databases"]["cf_cluster_two"]["data"] = "0" * 64
         return result
+
+    formatter = public._public_oracle_diff
+
+    def diagnose(*args):
+        events.append("diagnostic")
+        if fault in {"diagnostic_failure", "diagnostic_failure_cleanup"}:
+            raise RuntimeError("PRIVATE-DIAGNOSTIC-ERROR")
+        return formatter(*args)
 
     monkeypatch.setattr(public, "_PristineFixtureRun", Run)
     monkeypatch.setattr(public, "_prepare_pristine_fixture", lambda *args: None)
     monkeypatch.setattr(retained, "_default_secret", lambda: "public-unit-target-only")
     monkeypatch.setattr(cluster, "query", lambda *args: deepcopy(public.CLUSTER_READBACK_EXPECTED))
     monkeypatch.setattr(cluster, "capture", capture)
+    monkeypatch.setattr(public, "_public_oracle_diff", diagnose)
     monkeypatch.setattr(
         cluster, "baseline", lambda *args: {"system": "unit-baseline", "task": "unit-bootstrap"}
     )
@@ -677,11 +896,17 @@ def test_public_native_roundtrip_two_fresh_clusters_sequential_with_failures(
         assert result["status"] == "blocked"
         if fault in {"sql_error", "both"}:
             assert result["primary_error"]["code"] == "cluster_native_psql_failed"
-        elif fault in {"early_quit", "truncated"}:
+        elif fault in {"early_quit", "truncated", "diagnostic_failure", "diagnostic_truncated", "diagnostic_failure_cleanup"}:
             assert result["primary_error"]["code"] == "cluster_independent_oracle_mismatch"
         elif fault == "target_timeout":
             assert result["primary_error"]["code"] == "cloud_deadline_exhausted" and not live
-        assert (result["cleanup_error"] is not None) == (fault in {"cleanup", "both"})
+        assert (result["cleanup_error"] is not None) == (fault in {"cleanup", "both", "diagnostic_failure_cleanup"})
+        if fault in {"diagnostic_failure", "diagnostic_failure_cleanup"}:
+            assert result["oracle_diff"]["status"] == "unavailable"
+        if fault == "diagnostic_truncated":
+            assert result["oracle_diff"]["truncated"] and not live
+            assert len(result["oracle_diff"]["differences"]) == 16
+            assert len(json.dumps(result["oracle_diff"]).encode()) <= 4096
     else:
         assert result["status"] == "public_cluster_fixture_observed_not_qualified"
         assert result["primary_error"] is result["cleanup_error"] is None and not live
@@ -715,6 +940,7 @@ def test_v3_private_branch_uses_same_owned_backend_and_requires_oracle(
     )
     request = deepcopy(packet)
     options = contract()
+    options["oracle"]["databases"]["app_one"]["metadata"]["comment"] = "PRIVATE-ORACLE-UNIT-SENTINEL"
     options["oracle_source_sha256"] = hashlib.sha256(payload).hexdigest()
     request.update(
         schema="costflow.cloud_disk_restore_request.v3",
@@ -763,6 +989,7 @@ def test_v3_private_branch_uses_same_owned_backend_and_requires_oracle(
     result = cloud.execute(request, proof, apply=True, runner=docker)
     assert result["cleanup"]["complete"] and not docker.containers and not docker.volumes
     assert "PRIVATE SQL" not in json.dumps(result)
+    assert "PRIVATE-ORACLE-UNIT-SENTINEL" not in json.dumps(result) and "oracle_diff" not in result
     if fault:
         assert result["status"] == "blocked"
         assert result["primary_error"]["code"] == (
