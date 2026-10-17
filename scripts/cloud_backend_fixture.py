@@ -12,10 +12,12 @@ import json
 import math
 import os
 import re
+import signal
 import stat
 import sys
 import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 from scripts import cloud_disk_restore as cloud
@@ -127,6 +129,7 @@ def _error_record(error, stage):
         "image:descriptor_rejected", "cleanup:container_ownership", "cleanup:cloud_container_binding",
         "cleanup:container_id", "cleanup:startup_observer_ownership", "cleanup:startup_observer_remains",
         "cleanup:typed_image_binding_missing", "volume:unexpected_contents_retained",
+        "runtime:interrupted",
     }:
         record["reason"] = str(error)
     return record
@@ -152,8 +155,17 @@ class _PublicFixtureOwner(stack.OwnedStack):
 
 
 def _startup_excerpt(raw, *, redactions, truncated):
+    if type(raw) is tuple:
+        parts = [_startup_excerpt(stream, redactions=redactions, truncated=truncated) for stream in raw]
+        value = "\n".join(name + ":\n" + part["excerpt"] for name, part in zip(("stdout", "stderr"), parts, strict=True)
+                          if part["excerpt"])
+        return {"excerpt": value[:4096], "excerpt_truncated": len(value) > 4096 or any(p["excerpt_truncated"] for p in parts)}
     # Redact the full bounded buffer BEFORE selecting or truncating its excerpt.
     value = bytes(raw).decode("utf-8", errors="replace")
+    value = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", value)
+    if truncated:
+        value = re.sub(r"\x1b(?:\[[0-?]*[ -/]*)?$", "", value)
+    value = value.replace("\r\n", "\n").replace("\r", "\n")
     for private in sorted(set(redactions), key=len, reverse=True):
         cloud.require(type(private) is str and len(private) >= 8, "fixture_startup_redaction_rejected")
         value = value.replace(private, "<redacted>")
@@ -162,7 +174,6 @@ def _startup_excerpt(raw, *, redactions, truncated):
                 if value.endswith(private[:size]):
                     value = value[:-size] + "<redacted>"
                     break
-    value = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", value)
     value = re.sub(r"[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}", "<redacted-jwt>", value)
     value = re.sub(r"(?i)\b[a-z][a-z0-9+.-]{1,20}://[^\s<>\"']+", "<redacted-uri>", value)
     value = re.sub(r"(?im)\b(password|passwd|secret|token|apikey|api_key|authorization)\b"
@@ -177,6 +188,8 @@ class _PublicStartupObserver:
 
     def __init__(self, run, password):
         self.run, self.record, self.error = run, None, None
+        self.process = self.created = self.thread = None
+        self.thread_started = False
         self.stop_requested = threading.Event()
         run.check_work()
         state = run.checked_pg_state()  # Validate fixed ID and every existing isolation guard before attach.
@@ -184,14 +197,19 @@ class _PublicStartupObserver:
         cloud.require(len(run.active_children) < 2, "cloud_child_count_bound")
         command = ["docker", "--config", str(run.config), "--host", "unix:///var/run/docker.sock",
                    "start", "--attach", run.pg_id]
+        self.redactions = (password, run.run_id, str(run.run_root), str(run.directory), str(run.config))
+        self.seconds = min(stack.STARTUP_SECONDS, run.remaining(stack.STARTUP_SECONDS))
+        run.startup_observer = self  # Publish before Popen or pending cancellation can unwind.
         def limits():
             stack.clear_child_signals()
             cloud.client_limits(stack.STARTUP_SECONDS)
         with stack.deferred_signals():
+            run.postgres_start_attempted = True
             self.process = retained.subprocess.Popen(command,
                 env=stack.clean_env() | {"COSTFLOW_AUTH_RUN_ID": run.run_id}, stdin=retained.subprocess.DEVNULL,
                 stdout=retained.subprocess.PIPE, stderr=retained.subprocess.PIPE,
                 start_new_session=True, cwd=retained.ROOT, preexec_fn=limits)
+            run.postgres_start_dispatched = True
             run.owner.startup_observers.append((self.process, None))
             run.child_event("started", self.process)
             try:
@@ -199,14 +217,15 @@ class _PublicStartupObserver:
             except stack.psutil.NoSuchProcess:
                 created = None
             run.owner.startup_observers[-1] = (self.process, created)
-        self.created = created
-        self.redactions = (password, run.run_id, str(run.run_root), str(run.directory), str(run.config))
-        self.seconds = min(stack.STARTUP_SECONDS, run.remaining(stack.STARTUP_SECONDS))
-        self.thread = threading.Thread(target=self._collect, name="costflow-public-startup", daemon=True)
+            self.created = created
         try:
-            self.thread.start()
+            with stack.deferred_signals():
+                self.thread = threading.Thread(target=self._collect, name="costflow-public-startup", daemon=True)
+                self.thread.start()
+                self.thread_started = True
         except (OSError, RuntimeError):
             # The CLI is already registered; owned cleanup still reaps it.
+            self.error = {"stage": "startup_observer", "code": "fixture_startup_observer_start_failed"}
             raise retained.RestoreFailure("fixture_startup_observer_start_failed") from None
 
     def _stop(self):
@@ -224,6 +243,13 @@ class _PublicStartupObserver:
 
     def finish(self):
         self.stop_requested.set()
+        if not self.thread_started:
+            if self.process is not None:
+                self._stop()
+            self.record = {"service": "postgres", "container_id": self.run.pg_id,
+                "captured_bytes": 0, "capture_limit": "collector_not_started", "excerpt": "",
+                "excerpt_truncated": True, "observer_returncode": None if self.process is None else self.process.returncode}
+            return self.record
         self.thread.join(timeout=6)  # Collector polls at 0.1s; existing precise kill/wait is bounded at 5s.
         cloud.require(not self.thread.is_alive(), "fixture_startup_observer_join_failed")
         cloud.require(self.error is None and self.record is not None, "fixture_startup_observer_failed")
@@ -370,6 +396,7 @@ class _FixedFixtureRun(cloud._CloudOwnedRun):
     def __init__(self, *, runner=None):
         self.public_run_root = None
         self.startup_observer = None
+        self.postgres_start_attempted = self.postgres_start_dispatched = False
         self.pg_state = None
         self.bootstrap = _bootstrap()
         plan = preparation()
@@ -399,6 +426,7 @@ class _FixedFixtureRun(cloud._CloudOwnedRun):
         self.public_run_root = root
         return root
 
+    @stack.deferred_signals()
     def cleanup(self):
         observer_error = None
         if self.startup_observer is not None:
@@ -556,7 +584,27 @@ def _file_same(fd, path, run):
         and cloud.file_identity(path) == run.identities[path])
 
 
+@contextmanager
+def _public_cancel_signals():
+    def interrupted(signum, frame):
+        raise RehearsalBlocked("runtime:interrupted")
+    watched = (signal.SIGINT, signal.SIGTERM)
+    previous = {sig: signal.signal(sig, interrupted) for sig in watched}
+    try:
+        yield
+    finally:
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
+
+
 def run_fixed_fixture(*, runner=None):
+    # The external supervisor must signal ONLY this controller on cancellation.
+    # Attach clients use a separate session and are killed first during cleanup.
+    with _public_cancel_signals():
+        return _run_fixed_fixture(runner=runner)
+
+
+def _run_fixed_fixture(*, runner=None):
     result = preparation()
     result.update(status="blocked", execution_performed=False, cleanup={"complete": True, "errors": []})
     result.update(primary_error=None, cleanup_error=None, startup_diagnostics=None)
@@ -614,6 +662,9 @@ def run_fixed_fixture(*, runner=None):
         result["error_code"] = result["primary_error"]["code"]
     finally:
         if run is not None:
+            result["postgres_start_attempted"] = getattr(run, "postgres_start_attempted", False)
+            result["postgres_start_dispatched"] = getattr(run, "postgres_start_dispatched", False)
+            result["execution_performed"] = result["execution_performed"] or result["postgres_start_dispatched"]
             try:
                 result["cleanup"] = run.cleanup()
             except Exception as error:

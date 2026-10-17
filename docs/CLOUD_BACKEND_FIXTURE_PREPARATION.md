@@ -62,12 +62,38 @@ an exited/dead/removing container blocks immediately with its exit/OOM state.
 The public first start now uses an owned `start --attach` observer with closed
 stdin and private pipes. The existing collector drains both pipes on a separate
 thread while readiness runs, with at most64KiB combined capture and a15-second
-window; readiness retains its120-second bound. After full-buffer redaction,
-the exported startup excerpt is at most4KiB. Existing exact PID/create-time,
-environment marker and command checks precede SIGKILL of the observer client;
-no signal is forwarded to PG. The client is registered before collection and
+window; readiness retains its120-second bound. Each stream is reconstructed
+independently, ANSI-normalized and redacted before their bounded excerpts are
+merged; interleaved reads cannot split a known password match. The final exported
+excerpt is at most4KiB. Existing exact PID/create-time, environment marker and
+command checks precede SIGKILL of the observer client, which cannot be forwarded.
+The client is registered before collection and
 rechecked during cleanup. The two-client allowance, container budgets,
 `--log-driver none` and Docker global logging configuration are unchanged.
+
+`docker start --attach` forwards catchable signals by default and has no
+`--sig-proxy` option. This candidate does not add such a flag. Normal15-second
+observer reclamation is safe; an old supervisor recursively sending TERM on
+early cancellation is still unsafe. Required minimal supervisor delta:
+
+1. Send early-cancel TERM/INT only to the exact owned controller PID, never to
+   its whole group or all descendants. The public controller installs temporary
+   handlers before resource work and defers signals across observer registration
+   and cleanup. It reclaims the exact observer with SIGKILL before other cleanup.
+2. Do not send catchable signals to any remaining descendant until attach
+   observers are verified absent. At the unchanged hard cutoff, reclaim only
+   existing identity-verified owned processes using SIGKILL, observers first;
+   unknown identity or missing cleanup receipt stays blocked/unverified.
+3. Bind and independently review that external supervisor implementation with
+   this exact source candidate before any further run. Its old descendant-TERM
+   path has not been changed or verified by this source-only delivery. No claim
+   of signal isolation under that old supervisor is made, and execution remains
+   blocked pending this external binding. No automatic rerun is authorized.
+
+Public output separately records PG start attempted and client dispatched. An
+observer is published before Popen; a returned Popen marks dispatch immediately,
+even if thread startup fails. Such a failure retains `execution_performed=true`
+without claiming PG reached readiness, and precise client cleanup still runs.
 
 These are diagnostic repairs, not a PG startup root-cause fix. The13f131b3
 local attempt exited before readiness and its original cleanup was unverified;

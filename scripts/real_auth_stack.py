@@ -165,6 +165,9 @@ def docker_error_diagnostic(stdout, stderr, *, redactions=None, operation=None):
 def startup_cause(raw, *, redactions, truncated=False):
     """Keep a bounded Lua cause from our synthetic startup, after full-buffer redaction."""
     value = bytes(raw).decode("utf-8", errors="replace")
+    value = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", value)
+    if truncated:
+        value = re.sub(r"\x1b(?:\[[0-?]*[ -/]*)?$", "", value)
     for private in sorted(set(redactions), key=len, reverse=True):
         require(isinstance(private, str) and len(private) >= 8, "startup:invalid_redaction")
         value = value.replace(private, "<redacted>")
@@ -175,7 +178,6 @@ def startup_cause(raw, *, redactions, truncated=False):
                 if value.endswith(private[:size]):
                     value = value[:-size] + "<redacted>"
                     break
-    value = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", value)
     value = re.sub(r"[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}",
                    "<redacted-jwt>", value)
     value = re.sub(r"(?i)\b[a-z][a-z0-9+.-]{1,20}://[^\s<>\"']+", "<redacted-uri>", value)
@@ -227,14 +229,18 @@ def collect_startup(process, *, stop, redactions=(), maximum_seconds=None, maxim
     maximum_bytes = STARTUP_BYTES if maximum_bytes is None else maximum_bytes
     require(type(maximum_seconds) in (int, float) and 0 < maximum_seconds <= STARTUP_SECONDS
             and type(maximum_bytes) is int and 0 < maximum_bytes <= STARTUP_BYTES, "startup:observer_limits")
-    raw = bytearray()
+    streams = (bytearray(), bytearray())
+    captured = 0
+    def codes():
+        classified = {code for raw in streams for code in startup_codes(raw) if code != "unclassified_output"}
+        return sorted(classified) or ["unclassified_output"]
     limited = None
     deadline = time.monotonic() + maximum_seconds
     try:
         with selectors.DefaultSelector() as selector:
-            for stream in (process.stdout, process.stderr):
+            for index, stream in enumerate((process.stdout, process.stderr)):
                 os.set_blocking(stream.fileno(), False)
-                selector.register(stream, selectors.EVENT_READ)
+                selector.register(stream, selectors.EVENT_READ, index)
             while selector.get_map():
                 requested = stop_requested is not None and stop_requested.is_set()
                 if requested:
@@ -247,12 +253,13 @@ def collect_startup(process, *, stop, redactions=(), maximum_seconds=None, maxim
                 if requested and not events:
                     break  # Drain already-readable bytes before stopping; never wait for more.
                 for key, _ in events:
-                    chunk = os.read(key.fd, min(4096, maximum_bytes - len(raw)))
+                    chunk = os.read(key.fd, min(4096, maximum_bytes - captured))
                     if not chunk:
                         selector.unregister(key.fileobj)
                     else:
-                        raw.extend(chunk)
-                    if len(raw) == maximum_bytes:
+                        streams[key.data].extend(chunk)
+                        captured += len(chunk)
+                    if captured == maximum_bytes:
                         limited = "byte_ceiling"
                         break
                 if limited == "byte_ceiling":
@@ -264,17 +271,30 @@ def collect_startup(process, *, stop, redactions=(), maximum_seconds=None, maxim
             except BaseException as error:
                 # Preserve only fixed classifications if ownership verification
                 # fails. The observer still must be handled by retained cleanup.
-                error.costflow_startup_summary = {"codes": startup_codes(raw),
-                    "captured_bytes": len(raw), "capture_limit": limited,
+                error.costflow_startup_summary = {"codes": codes(),
+                    "captured_bytes": captured, "capture_limit": limited,
                     "observer_returncode": process.returncode, "observer_pid": process.pid}
                 raise
             finally:
                 for stream in (process.stdout, process.stderr):
                     stream.close()
-    summary = ({"lua_cause": startup_cause(raw, redactions=redactions, truncated=limited is not None)}
-               if summarize is None else summarize(raw, redactions=redactions, truncated=limited is not None))
-    return {"codes": startup_codes(raw), **summary,
-            "captured_bytes": len(raw),
+    if summarize is None:
+        # Redact each reconstructed stream before merging; interleaved reads
+        # must not split a secret or manufacture cross-stream error messages.
+        causes = [startup_cause(raw, redactions=redactions, truncated=limited is not None) for raw in streams]
+        message = "\n".join(cause["message"] for cause in causes if cause["message"])
+        modules = []
+        for cause in causes:
+            for module in cause["module_locations"]:
+                if module not in modules:
+                    modules.append(module)
+        summary = {"lua_cause": {"message": message[:1024] or None,
+            "message_truncated": len(message) > 1024 or any(cause["message_truncated"] for cause in causes),
+            "module_locations": modules[:8], "scope": causes[0]["scope"]}}
+    else:
+        summary = summarize(streams, redactions=redactions, truncated=limited is not None)
+    return {"codes": codes(), **summary,
+            "captured_bytes": captured,
             "capture_limit": limited, "observer_returncode": process.returncode}
 
 

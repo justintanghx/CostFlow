@@ -750,6 +750,7 @@ def public_simulation(monkeypatch, tmp_path):
     class Observer:
         def __init__(self, run, password):
             assert password == "unit-public-target-only"
+            run.postgres_start_attempted = run.postgres_start_dispatched = True
             run.docker("start", run.pg_id)
             self.record = {"container_id": run.pg_id, "captured_bytes": 0, "excerpt": ""}
             self.error = None
@@ -1801,6 +1802,7 @@ def test_public_owned_attach_parallel_ready_and_bounded_reaping(public_simulatio
         if fault == "thread_start_failure":
             with pytest.raises(retained.RestoreFailure, match="fixture_startup_observer_start_failed"):
                 ORIGINAL_PUBLIC_OBSERVER(run, "unit-public-target-only")
+            assert run.startup_observer is not None and run.postgres_start_attempted and run.postgres_start_dispatched
             assert len(run.owner.startup_observers) == 1 and created[0].pid in run.active_children
             assert run.cleanup()["complete"] and not run.active_children
             assert created[0].returncode == -signal.SIGKILL and not stack.psutil.pid_exists(created[0].pid)
@@ -1905,3 +1907,108 @@ def test_requested_observer_drains_queued_bytes_without_waiting_or_a_child():
     finally:
         for stream in streams:
             stream.close()
+
+
+@pytest.mark.parametrize("target", [0, 1])
+@pytest.mark.parametrize("variant", ["plain", "ansi", "truncated_ansi"])
+@pytest.mark.parametrize("summary", ["public", "retained_lua"])
+def test_startup_reassembles_each_stream_normalizes_then_redacts_interleaved_blocks(monkeypatch, target, variant, summary):
+    secret = "unit-public-target-only"
+    first = (b"FATAL: " if summary == "public" else b"init_by_lua error: ") + b"unit-public-"
+    second = (b"\x1b[0m" if variant == "ansi" else b"") + b"target-only\n"
+    if variant == "truncated_ansi":
+        first += b"\x1b[0"
+    other = 1 - target
+    chunks = {target: [first, second, b""], other: [b"NOTICE: interleaved\n", b""]}
+    order = [target, other, target, target, other]
+    streams = [SimpleNamespace(fileno=lambda i=i: 100 + i, close=lambda: None) for i in (0, 1)]
+    class Selector:
+        def __init__(self):
+            self.keys = {}
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def register(self, stream, events, data):
+            self.keys[data] = SimpleNamespace(fd=stream.fileno(), fileobj=stream, data=data)
+        def unregister(self, stream):
+            self.keys.pop(stream.fileno() - 100)
+        def get_map(self):
+            return self.keys
+        def select(self, timeout):
+            return [(self.keys[order.pop(0)], 1)]
+    monkeypatch.setattr(stack.selectors, "DefaultSelector", Selector)
+    monkeypatch.setattr(stack.os, "set_blocking", lambda *args: None)
+    monkeypatch.setattr(stack.os, "read", lambda fd, size: chunks[fd - 100].pop(0)[:size])
+    process = SimpleNamespace(stdout=streams[0], stderr=streams[1], returncode=0)
+    maximum = len(first) + len(chunks[other][0]) if variant == "truncated_ansi" else 65536
+    record = stack.collect_startup(process, stop=lambda: None, redactions=(secret,), maximum_bytes=maximum,
+                                   summarize=public._startup_excerpt if summary == "public" else None)
+    excerpt = record["excerpt"] if summary == "public" else record["lua_cause"]["message"]
+    assert secret not in excerpt and "unit-public-" not in excerpt
+    assert "<redacted>" in excerpt and (("interleaved" in excerpt) == (summary == "public"))
+    assert record["captured_bytes"] <= maximum <= 65536
+    assert len(excerpt.encode()) <= 4096
+
+
+@pytest.mark.parametrize("fault", ["popen_failure", "thread_start_failure", "controller_cancel"])
+def test_public_entry_tracks_dispatched_start_and_cancel_reaps_observer_first(public_simulation, monkeypatch, fault):
+    import select
+    import signal
+    original_handlers = {sig: signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGTERM)}
+    processes, events = [], []
+    class Docker(PublicDocker):
+        def __call__(self, argv, **kwargs):
+            if argv[5] == "rm" and processes:
+                assert not stack.psutil.pid_exists(processes[0].pid)
+                events.append("container_remove")
+            return super().__call__(argv, **kwargs)
+    docker = Docker()
+    monkeypatch.setattr(public, "_PublicStartupObserver", ORIGINAL_PUBLIC_OBSERVER)
+    def popen(argv, **kwargs):
+        assert argv[5:7] == ["start", "--attach"] and len(argv) == 8
+        assert "--sig-proxy" not in " ".join(argv)
+        if fault == "popen_failure":
+            raise OSError("UNIT-UNTRUSTED-DETAIL")
+        program = ('import os,signal,time;signal.signal(signal.SIGTERM,lambda *a:os.write(2,b"FORWARDED_TERM"));'
+                   'os.write(1,b"UNIT-READY");time.sleep(30)')
+        process = UNIT_POPEN([sys.executable, "-I", "-B", "-c", program], **kwargs)
+        processes.append(process)
+        assert select.select([process.stdout], [], [], 3)[0]
+        assert os.read(process.stdout.fileno(), 10) == b"UNIT-READY"
+        docker.container(argv[-1])["State"].update(Running=True, Status="running")
+        return process
+    monkeypatch.setattr(retained.subprocess, "Popen", popen)
+    if fault == "thread_start_failure":
+        monkeypatch.setattr(public.threading.Thread, "start", lambda *a: (_ for _ in ()).throw(RuntimeError("UNIT-UNTRUSTED")))
+    original_stop = public._PublicFixtureOwner.stop_startup_observer
+    def stop(owner, process, created):
+        original_stop(owner, process, created)
+        events.append("observer_reaped")
+    monkeypatch.setattr(public._PublicFixtureOwner, "stop_startup_observer", stop)
+    def cancel(run):
+        handler = signal.getsignal(signal.SIGTERM)
+        assert callable(handler) and handler != original_handlers[signal.SIGTERM]
+        handler(signal.SIGTERM, None)  # Supervisor delivers only to controller; never to descendants.
+    monkeypatch.setattr(public._FixedFixtureRun, "wait_ready", cancel)
+    try:
+        result = public.run_fixed_fixture(runner=docker)
+        assert result["postgres_start_attempted"]
+        assert result["postgres_start_dispatched"] == result["execution_performed"] == (fault != "popen_failure")
+        assert result["status"] == "blocked" and result["cleanup"]["complete"] and result["cleanup_error"] is None
+        assert result["primary_error"]["code"] == {"popen_failure": "fixture_operation_failed",
+            "thread_start_failure": "fixture_startup_observer_start_failed", "controller_cancel": "fixture_backend_blocked"}[fault]
+        assert not docker.containers and not docker.volumes and not list(public_simulation.iterdir())
+        if processes:
+            assert events.index("observer_reaped") < events.index("container_remove")
+            assert processes[0].returncode == -signal.SIGKILL and not stack.psutil.pid_exists(processes[0].pid)
+            assert "FORWARDED_TERM" not in result["startup_diagnostics"]["excerpt"]
+        assert "UNIT-UNTRUSTED" not in json.dumps(result)
+    finally:
+        for process in processes:
+            if process.poll() is None:
+                process.kill()
+                process.wait(timeout=5)
+            process.stdout.close()
+            process.stderr.close()
+    assert {sig: signal.getsignal(sig) for sig in original_handlers} == original_handlers
