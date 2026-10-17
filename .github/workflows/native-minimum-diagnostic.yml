@@ -1,6 +1,6 @@
 # Manual directed product integration validation; no full/cloud final acceptance.
 name: Native Windows ledger reopen two-case validation
-run-name: CostFlow ledger reopen two cases 5a1548a attempt ${{ github.run_attempt }}
+run-name: CostFlow ledger reopen two cases e1753a9 attempt ${{ github.run_attempt }}
 'on':
   workflow_dispatch:
     inputs:
@@ -13,7 +13,7 @@ run-name: CostFlow ledger reopen two cases 5a1548a attempt ${{ github.run_attemp
         required: true
         type: string
       included_standard_minutes_remaining:
-        description: Included standard minutes remaining, at least 40 for this 20-minute Windows ceiling
+        description: Fresh unreserved included allowance, at least 40 conservatively reserved units; not a measured runner multiplier
         required: true
         type: string
       included_artifact_bytes_remaining:
@@ -51,8 +51,8 @@ jobs:
       GIT_CONFIG_COUNT: '1'
       GIT_CONFIG_KEY_0: core.autocrlf
       GIT_CONFIG_VALUE_0: 'false'
-      SOURCE_COMMIT: 5a1548a0ffa903d6ea7ef8a6637cc9e63a2cbf64
-      SOURCE_TREE: 495a21abfdc6e36146d1edfb74e498aa1af9aa48
+      SOURCE_COMMIT: e1753a97b95ced195fe2ccb958d3cdc44ae0fe9d
+      SOURCE_TREE: 8ecb5d37db7643e8ae795536a4a84cde1944d805
       ENTRY_COMMIT: ${{ github.workflow_sha }}
       COSTFLOW_TEST_BASH: C:\Program Files\Git\bin\bash.exe
       COSTFLOW_TEST_POSTGRES_DSN: postgresql://costflow_business@127.0.0.1:55439/costflow_shadow
@@ -78,7 +78,7 @@ jobs:
         assert int(e["CF_INCLUDED_MINUTES"]) >= 40 and int(e["CF_INCLUDED_ARTIFACT_BYTES"]) >= 2097152
         with open(e["GITHUB_ENV"], "a", encoding="utf-8") as target:
             target.write("CF_NATIVE_DEADLINE=" + str(datetime.datetime.now(datetime.timezone.utc).timestamp() + 18 * 60) + "\n")
-        print("Fresh owner allowance: at most 40 standard minutes and 2 MiB for one day")
+        print("Fresh owner allowance: conservative 40-unit reservation and 2 MiB storage floor; not measured usage")
         '@ | python -
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     - name: Checkout the registered diagnostic manifests
@@ -95,7 +95,7 @@ jobs:
       uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
       timeout-minutes: 1
       with:
-        ref: 5a1548a0ffa903d6ea7ef8a6637cc9e63a2cbf64
+        ref: e1753a97b95ced195fe2ccb958d3cdc44ae0fe9d
         path: product-source
         fetch-depth: 1
         persist-credentials: false
@@ -130,7 +130,8 @@ jobs:
             raise RuntimeError("Focused diagnostic environment differs")
         out = Path(os.environ["RUNNER_TEMP"]) / "costflow-native-minimum"
         out.mkdir(exist_ok=False)
-        assert hashlib.sha256(Path(".github/workflows/ci.yml").read_bytes()).hexdigest() == "417acbb1db3b2aac807a9ca9ce6646ee5bf87201fbdfbdb2f23de88d72f7498f"
+        assert hashlib.sha256(Path(".github/workflows/ci.yml").read_bytes()).hexdigest() == "b1a8ce43ebf6f1b482089e58fa2fbf39aefea49a66b33b9092a4af217e38bbf0"
+        assert hashlib.sha256(Path(".github/diagnostics/native-postgres-cleanup.py").read_bytes()).hexdigest() == "6f184b552c86ff20ad33ef9291fe4264c77398600822b54b795ee38ea1f2f547"
         assert (Path(os.environ["PGBIN"]) / "initdb.exe").is_file()
         print("Native Windows source, entry and exact two original cases verified")
         '@ | python -
@@ -149,6 +150,7 @@ jobs:
         if (Test-Path -LiteralPath $pgTask) { throw 'Unexpected existing directed database directory' }
         & "$env:PGBIN/initdb.exe" -D $pgTask -U postgres --auth=trust --encoding=UTF8 --locale=C
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value 'owned_pg_data=true' -Encoding utf8
         & "$env:PGBIN/pg_ctl.exe" -D $pgTask -l "$env:RUNNER_TEMP/costflow-native-minimum/postgres.log" -o '-h 127.0.0.1 -p 55439' -w start
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         & "$env:PGBIN/psql.exe" -X -h 127.0.0.1 -p 55439 -U postgres -d postgres -v ON_ERROR_STOP=1 -c 'CREATE ROLE costflow_business LOGIN NOSUPERUSER NOBYPASSRLS'
@@ -182,21 +184,40 @@ jobs:
       id: stop
       if: ${{ always() && steps.binding.outcome == 'success' }}
       timeout-minutes: 1
+      env:
+        CF_OWNED_PG_DATA: ${{ steps.postgres.outputs.owned_pg_data }}
       run: |
         $pgTask = Join-Path $env:RUNNER_TEMP 'costflow-native-reopen-postgres'
-        if (Test-Path -LiteralPath (Join-Path $pgTask 'postmaster.pid')) {
-          & "$env:PGBIN/pg_ctl.exe" -D $pgTask -m fast -w stop
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        $pgStop = 0
+        $pgStopAttempted = 'false'
+        $ownedPid = $null; $beforeCount = $null; $afterCount = $null; $pgIdentityVerified = $false
+        if ($env:CF_OWNED_PG_DATA -eq 'true' -and (Test-Path -LiteralPath (Join-Path $pgTask 'postmaster.pid'))) {
+          if ((Get-Item -LiteralPath $pgTask).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Owned database path is aliased' }
+          $pidFile = Join-Path $pgTask 'postmaster.pid'
+          if ((Get-Item -LiteralPath $pidFile).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Owned PID file is aliased' }
+          $pidLines = @(Get-Content -LiteralPath $pidFile -TotalCount 2)
+          if ($pidLines.Count -ne 2 -or $pidLines[0] -cnotmatch '^[1-9][0-9]{0,9}$') { throw 'Owned PID file identity invalid' }
+          $ownedPid = [int]$pidLines[0]
+          if ([IO.Path]::GetFullPath($pidLines[1]) -ine [IO.Path]::GetFullPath($pgTask)) { throw 'Owned PID data directory differs' }
+          $before = @(Get-Process -Id $ownedPid -ErrorAction SilentlyContinue)
+          $beforeCount = $before.Count
+          if ($beforeCount -ne 1 -or [IO.Path]::GetFullPath($before[0].Path) -ine [IO.Path]::GetFullPath((Join-Path $env:PGBIN 'postgres.exe'))) { throw 'Owned postmaster image differs' }
+          $pgIdentityVerified = $true
+          $pgStopAttempted = 'true'
+          & "$env:PGBIN/pg_ctl.exe" -D $pgTask -m fast -w -t 30 stop
+          $pgStop = $LASTEXITCODE
+          $afterCount = @(Get-Process -Id $ownedPid -ErrorAction SilentlyContinue).Count
         }
-        @'
-        import errno, os, socket
-        from pathlib import Path
-        assert not (Path(os.environ["RUNNER_TEMP"]) / "costflow-native-reopen-postgres/postmaster.pid").exists()
-        with socket.socket() as connection:
-            connection.settimeout(2)
-            assert connection.connect_ex(("127.0.0.1", 55439)) == errno.ECONNREFUSED
-        print("Owned PostgreSQL stopped; PID absent and loopback port positively refused")
-        '@ | python -
+        $stopRecord = [ordered]@{ schema='costflow.native_reopen_stop.v1'; run_id=$env:GITHUB_RUN_ID; run_attempt=$env:GITHUB_RUN_ATTEMPT;
+          entry_commit=$env:ENTRY_COMMIT; owned_data_acquired=($env:CF_OWNED_PG_DATA -eq 'true'); postmaster_pid=$ownedPid;
+          process_identity_verified=$pgIdentityVerified; process_count_before=$beforeCount; process_count_after=$afterCount;
+          stop_attempted=($pgStopAttempted -eq 'true'); pg_ctl_exit_code=$pgStop; pg_ctl_timeout_seconds=30 }
+        $stopBytes = [Text.UTF8Encoding]::new($false).GetBytes(($stopRecord | ConvertTo-Json) + "`n")
+        if ($stopBytes.Length -gt 16384) { throw 'Stop receipt exceeds bound' }
+        $stopPath = Join-Path $env:RUNNER_TEMP 'costflow-native-minimum/postgres-stop.json'
+        $stream = [IO.File]::Open($stopPath, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+        try { $stream.Write($stopBytes, 0, $stopBytes.Length) } finally { $stream.Dispose() }
+        python -B .github/diagnostics/native-postgres-cleanup.py --pid-file "$pgTask/postmaster.pid" --stop-exit-code $pgStop --stop-attempted $pgStopAttempted --output "$env:RUNNER_TEMP/costflow-native-minimum/postgres-cleanup.json"
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     - name: Strict JUnit readback and bounded sanitized reports
       id: reports
@@ -205,10 +226,11 @@ jobs:
       env:
         LANE_C_OUTCOME: ${{ steps.lane_c.outcome }}
         BASELINE_OUTCOME: ${{ steps.baseline.outcome }}
+        POSTGRES_OUTCOME: ${{ steps.postgres.outcome }}
         STOP_OUTCOME: ${{ steps.stop.outcome }}
       run: |
         @'
-        import hashlib, json, os, sys, zipfile
+        import hashlib, json, math, os, sys, zipfile
         from pathlib import Path
         from scripts.cloud_dev import check_python, check_source
         from scripts.phase7s_pytest_lanes import LaneConfigurationError, _junit_counts, _sanitize_evidence_file, complete_junit, redact_postgres_userinfo
@@ -222,7 +244,65 @@ jobs:
                    "entry_commit": os.environ["ENTRY_COMMIT"], "run_id": os.environ["GITHUB_RUN_ID"],
                    "run_attempt": 1, "platform": "win32", "python": "3.13.7", "selected_tests": 2,
                    "full_product_gate": False, "cloud_final_acceptance": False, "lanes": {}}
+        def cleanup_matches(record):
+            if not isinstance(record, dict):
+                return False
+            probe = record.get("probe")
+            if not isinstance(probe, dict):
+                return False
+            elapsed = probe.get("elapsed_seconds")
+            return (record.get("schema") == "costflow.native_postgres_cleanup.v1"
+                and record.get("complete") is True and record.get("owned_data_acquired") is True
+                and record.get("pg_ctl_stop_attempted") is True and type(record.get("pg_ctl_exit_code")) is int
+                and record["pg_ctl_exit_code"] == 0 and record.get("owned_pid_file_absent") is True
+                and record.get("run_id") == os.environ["GITHUB_RUN_ID"] and record.get("run_attempt") == "1"
+                and record.get("job") == os.environ["GITHUB_JOB"] == "native_minimum"
+                and record.get("platform") == "win32" and record.get("python") == "3.13.7"
+                and record.get("source_commit") == os.environ["SOURCE_COMMIT"]
+                and record.get("source_tree") == os.environ["SOURCE_TREE"] and record.get("source_dirty") is False
+                and record.get("helper_sha256") == "6f184b552c86ff20ad33ef9291fe4264c77398600822b54b795ee38ea1f2f547"
+                and probe.get("host") == "127.0.0.1" and probe.get("port") == 55439
+                and probe.get("timeout_seconds") == 10.0 and probe.get("outcome") == "refused"
+                and probe.get("positive_refusal") is True and type(probe.get("connect_ex_return")) is int
+                and probe["connect_ex_return"] == probe.get("expected_refusal_errno") == 10061
+                and type(elapsed) in (int, float) and math.isfinite(elapsed) and 0 <= elapsed <= 10.0)
+        def stop_matches(record):
+            return (isinstance(record, dict) and record.get("schema") == "costflow.native_reopen_stop.v1"
+                and record.get("run_id") == os.environ["GITHUB_RUN_ID"] and record.get("run_attempt") == "1"
+                and record.get("entry_commit") == os.environ["ENTRY_COMMIT"]
+                and record.get("owned_data_acquired") is True and record.get("process_identity_verified") is True
+                and type(record.get("postmaster_pid")) is int and record["postmaster_pid"] > 0
+                and type(record.get("process_count_before")) is int and record["process_count_before"] == 1
+                and type(record.get("process_count_after")) is int and record["process_count_after"] == 0
+                and record.get("stop_attempted") is True and type(record.get("pg_ctl_exit_code")) is int
+                and record["pg_ctl_exit_code"] == 0 and record.get("pg_ctl_timeout_seconds") == 30)
         contents = {}
+        summary["stop_verified"] = False
+        stop_path = out / "postgres-stop.json"
+        if stop_path.exists():
+            assert stop_path.is_file() and not stop_path.is_symlink() and not stop_path.is_junction()
+            with stop_path.open("rb") as stream:
+                stop_raw = stream.read(16385)
+            assert len(stop_raw) <= 16384
+            contents[stop_path.name] = stop_raw
+            summary["stop_sha256"] = hashlib.sha256(stop_raw).hexdigest()
+            try:
+                summary["stop_verified"] = stop_matches(json.loads(stop_raw))
+            except (UnicodeDecodeError, ValueError):
+                summary["stop_diagnostic"] = "Stop receipt JSON invalid; original bounded bytes retained"
+        summary["cleanup_verified"] = False
+        cleanup_path = out / "postgres-cleanup.json"
+        if cleanup_path.exists():
+            assert cleanup_path.is_file() and not cleanup_path.is_symlink() and not cleanup_path.is_junction()
+            with cleanup_path.open("rb") as stream:
+                cleanup_raw = stream.read(16385)
+            assert len(cleanup_raw) <= 16384
+            contents[cleanup_path.name] = cleanup_raw
+            summary["cleanup_sha256"] = hashlib.sha256(cleanup_raw).hexdigest()
+            try:
+                summary["cleanup_verified"] = cleanup_matches(json.loads(cleanup_raw))
+            except (UnicodeDecodeError, ValueError):
+                summary["cleanup_diagnostic"] = "Cleanup receipt JSON invalid; original bounded bytes retained"
         for lane, expected in (("c", 2),):
             name = "native-reopen-two-nodes.txt"
             manifest = (control / name).read_bytes()
@@ -264,9 +344,11 @@ jobs:
         summary["pytest_exit_code"] = int(exit_path.read_text(encoding="utf-8-sig").strip()) if exit_path.is_file() else None
         summary["baseline_outcome"] = os.environ["BASELINE_OUTCOME"]
         summary["cleanup_outcome"] = os.environ["STOP_OUTCOME"]
+        summary["postgres_outcome"] = os.environ["POSTGRES_OUTCOME"]
         summary["postgres_version_num"] = 170011 if summary["baseline_outcome"] == "success" else None
         summary["passed"] = (all(x["complete_junit"] and x["step_outcome"] == "success" for x in summary["lanes"].values())
-            and summary["pytest_exit_code"] == 0 and summary["baseline_outcome"] == summary["cleanup_outcome"] == "success")
+            and summary["pytest_exit_code"] == 0 and summary["baseline_outcome"] == summary["cleanup_outcome"] == summary["postgres_outcome"] == "success"
+            and summary["stop_verified"] is True and summary["cleanup_verified"] is True)
         contents["native-minimum-summary.json"] = (json.dumps(summary, indent=2) + "\n").encode("utf-8")
         if sum(map(len, contents.values())) > 900 * 1024:
             raise RuntimeError("Diagnostic expanded report cap exceeded")
