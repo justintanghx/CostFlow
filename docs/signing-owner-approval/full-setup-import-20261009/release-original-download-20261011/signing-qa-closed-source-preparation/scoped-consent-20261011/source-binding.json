@@ -1,4 +1,20 @@
 {
+  "application_identity_preparation_20261017": {
+    "base_commit": "ba18fabb15904eb79cab08a8bfad255f0a106940",
+    "prior_qa_workflow_sha256": "3b5d784a1171ea9fbd7f86825747e4f8176ece08740e6444ddf8913a346ba9e1",
+    "qa_workflow_sha256": "c79c5f496f44ed0194a20f052e334a19b6c9312adc4e0767f2ca4e267da8c25d",
+    "changed_fields": [
+      "EXPECTED_APPLICATION_COMMIT",
+      "EXPECTED_APPLICATION_TREE",
+      "EXPECTED_APPLICATION_VERSION"
+    ],
+    "historical_review_packet_unchanged": "qa-windows-file-identity-20261013",
+    "original_approval_bodies_and_pins_unchanged": true,
+    "old_qa_pin_authorizes_this_revision": false,
+    "independent_revision_review": "pending",
+    "static_only": true,
+    "new_tests_or_execution": false
+  },
   "activation_injection_interface": {
     "authority": "Prior scoped owner decision plus authenticated owner selector dispatch into approved frozen source; body/self-supplied hash alone never authorization; installation/source readback and retained official history remain prerequisites",
     "decision_reference": "01a0f1b4-69d1-736e-8a8e-63c9760ee02b@2026-10-11T23:53:54Z",
@@ -21,7 +37,7 @@
     "tree": "66f5e7de5c7d4d2aa830b77769517fd419239fff"
   },
   "baseline": "2.4.6",
-  "candidate_content_fingerprint_sha256": "df5db5203d3b0ff726708f693c8fd4c0a5e5de8df023a678356a38aace5cb7a5",
+  "candidate_content_fingerprint_sha256": "6e7572da0c9729b03915e0816d1a5d91b3633a93d58f8ae058396c20b1c279ea",
   "controller_files": {
     "scripts/cloud_qa_verification_approval.disabled.json": {
       "sha256": "09144de0c6403d953153410d0d567df2aed2a105755da8f91ef1df97404451a4"
@@ -63,8 +79,8 @@
     ".github/workflows/cloud-signing-prepared.yml": {
       "base_bytes": 150066,
       "base_sha256": "8dc5bfd59b1cf3471b800189ca3f9040a7fcee3cb949e4869e801b577d5a8186",
-      "bytes": 198594,
-      "sha256": "3b5d784a1171ea9fbd7f86825747e4f8176ece08740e6444ddf8913a346ba9e1"
+      "bytes": 198678,
+      "sha256": "c79c5f496f44ed0194a20f052e334a19b6c9312adc4e0767f2ca4e267da8c25d"
     },
     "docs/derived-package-owner/profile.disabled.json": {
       "base_bytes": 6821,
@@ -274,7 +290,7 @@
       "cloud-signing-prepared.yml": {
         "fixed_chunk_steps": 14,
         "max_run_characters": 12651,
-        "sha256": "3b5d784a1171ea9fbd7f86825747e4f8176ece08740e6444ddf8913a346ba9e1",
+        "sha256": "c79c5f496f44ed0194a20f052e334a19b6c9312adc4e0767f2ca4e267da8c25d",
         "steps": 37
       }
     }

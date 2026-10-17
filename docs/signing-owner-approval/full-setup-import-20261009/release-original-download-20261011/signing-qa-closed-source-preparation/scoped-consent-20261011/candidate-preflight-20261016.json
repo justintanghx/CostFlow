@@ -109,8 +109,25 @@
     "secret_scan_scope": "only added lines in these two docs against expected remote; no large package rescan or credential reads",
     "secret_scan_result": "added docs lines scanned:0 private-key, GitHub-token, AWS-access-key and credential-URL pattern matches; this limited scan is not a claim about all historical packages and grants no push authority"
   },
-  "minimal_next_action_now": "The two-node static review is complete within its evidence limits. Preserve local docs commit; no push, collection, tests, Actions, Windows or production actions. Future GitHub save uses the explicit preflight plan only after save authority.",
+  "directed_validation_20261017": {
+    "provenance": "Parent retrieved original through existing GitHub download_workflow_artifact connector and reports independent raw ZIP/JUnit/cleanup/hash verification; not a new download or replay in this preparation",
+    "run_id": 38989551659, "attempt": 1, "job_id": 117268664806,
+    "entry_commit": "bd9feee4e3235bc90727e5390eb380f4bcb20bd0",
+    "entry_tree": "538957dd9a8156ec3e37764872ed9544ef89db79",
+    "entry_workflow_sha256": "296ef7fc0bc8934f310e8f4665bc4fcb9c9a0b98f0c5c0413dfabe72f3e919fe",
+    "source_commit": "e1753a97b95ced195fe2ccb958d3cdc44ae0fe9d", "source_tree": "8ecb5d37db7643e8ae795536a4a84cde1944d805",
+    "artifact_id": 12084548318, "artifact_bytes": 9938,
+    "artifact_sha256": "08f45867f560fa878480a0a1915992e9cf66c79b6c4407e9f4fb488b3b57fd50",
+    "tests": 2, "failures": 0, "errors": 0, "skipped": 0, "junit_seconds": 204.894,
+    "owned_pid": 532, "process_identity_verified": true, "process_counts": [1, 0],
+    "pg_ctl_exit_code": 0, "pg_ctl_timeout_seconds": 30, "pid_file_absent": true,
+    "connect_ex_return": 10061, "refusal_elapsed_seconds": 2.0276712, "refusal_limit_seconds": 10,
+    "summary_hashes_verified": true, "old_failure_root_cause": "unknown",
+    "scope": "Only the original two financial reopen nodes and matching native lifecycle/cleanup",
+    "full_product_gate": false, "cloud_final_acceptance": false, "installer_qualified": false
+  },
+  "minimal_next_action_now": "Closed QA workflow application identity literals prepared for selected e175/tree/version only; match reviewed installation/source and immutable approval pins before any execution. No tests, Actions, signing, gate change or publication in this update.",
   "downstream_order_retained": "same-source canonical evidence -> fixed -> owner -> final QA source/input freeze -> QA allocation -> intent -> issuer readiness -> original60-second challenge -> packet -> QA/install/upgrade/UI/cleanup; original1170-second work bound",
-  "remaining_blockers": ["permanent replay prohibition conflicts with mandatory first canonical job", "no authentic e175 complete canonical originals", "saved Linux cannot qualify native server; real Windows/PG prerequisites missing", "real custody and immutable approved source/input scope not configured", "complete zero-spend resource admission not established"],
+  "remaining_blockers": ["permanent replay prohibition conflicts with mandatory first canonical job", "no authentic e175 complete canonical originals", "saved Linux cannot qualify native server; completed directed Windows/PG scope does not qualify unrelated native stages", "real custody and immutable approved source/input scope not configured", "fresh zero-spend admission required for each subsequent stage; completed run allocation is not reusable"],
   "not_reaudited": ["production20860 repair", "accepted510ce/0249 recovery component", "earlier completed diagnostics and full suites"]
 }

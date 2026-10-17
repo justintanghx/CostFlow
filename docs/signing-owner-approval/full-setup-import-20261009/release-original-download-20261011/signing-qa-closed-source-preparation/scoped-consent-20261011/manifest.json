@@ -1,22 +1,26 @@
 {
-  "current_correction": "object-media-correction-20261012/directed-results.json; older suites/patches remain historical for their pinned original sources",
+  "current_correction": "Closed e175 QA application identity literals; previous test/review packets remain historical at their exact sources",
   "existing_http_evidence_archive": "object-media-correction-20261012/live-http-20261012/manifest.json; archive only, no rerun or authority",
   "files": {
     "README.md": {
-      "bytes": 45145,
-      "sha256": "4c2987d6aff5e43fcbaed8d34d15371b9210f451d639fd76a89d5caa5f01c2d1"
+      "bytes": 52320,
+      "sha256": "7b3a5ca0fb7b17fb64746ab42a5ebe422bbde00b969667b8622c5cf345e9b592"
     },
     "bridge-review.diff": {
       "bytes": 30310,
       "sha256": "e270230d57df41d6ac6c647ea8a6b67d7991546bf6fb583fe94ac16acc4bb5fc"
+    },
+    "candidate-preflight-20261016.json": {
+      "bytes": 17679,
+      "sha256": "c2f5703c2d3eb59edfe0b71f6fc853fa5d69f79d325785fd74b264d31360b2b9"
     },
     "candidate/.github/workflows/cloud-qa-exact-run-approval-owner.disabled.yml": {
       "bytes": 116233,
       "sha256": "de8bf6fb65130cff3377ddb11a7b9ef46af6765a296b095ea0befdeb06d6c3ff"
     },
     "candidate/.github/workflows/cloud-signing-prepared.yml": {
-      "bytes": 198594,
-      "sha256": "3b5d784a1171ea9fbd7f86825747e4f8176ece08740e6444ddf8913a346ba9e1"
+      "bytes": 198678,
+      "sha256": "c79c5f496f44ed0194a20f052e334a19b6c9312adc4e0767f2ca4e267da8c25d"
     },
     "candidate/docs/derived-package-owner/profile.disabled.json": {
       "bytes": 6821,
@@ -191,8 +195,8 @@
       "sha256": "e8d21b808789778a8c3ad4ed4568f3d2491412a0216d0684fe5ba597f7c457e5"
     },
     "source-binding.json": {
-      "bytes": 15083,
-      "sha256": "e117cd2b1c7ed3f05bbe5fd1a563f3f9936ae6e88b9e046f57e1b537d50af3bb"
+      "bytes": 15827,
+      "sha256": "07050bc68cdeb4f672b57a6546394ccc06826d39bba9fbc3e8cb8885b0f488fd"
     },
     "static-validation.json": {
       "bytes": 7581,

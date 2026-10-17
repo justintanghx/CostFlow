@@ -1,3 +1,28 @@
+## Directed evidence closed; selected QA application pins — 2026-10-17
+
+The parent retrieved artifact12084548318 through the existing GitHub connector and
+independently verified run38989551659/attempt1, entrybd9feee4 and producte175/tree8ecb5d37.
+The original ZIP is9938B/SHA08f45867f560fa878480a0a1915992e9cf66c79b6c4407e9f4fb488b3b57fd50.
+Both original nodes passed:2 tests,0 failures/errors/skips,204.894s. Owned PID532
+was authenticated, processes1→0, pg_ctl exit0 with30s bound, PID file absent,
+refusal10061 after2.0276712s within10s; summary hashes matched. This closes the
+directed e175 Windows/PG/DPAPI and cleanup evidence gap, not canonical coverage,
+signing, installation or complete-chain acceptance. The old run's cause stays unknown.
+
+The current closed QA candidate now fills only EXPECTED_APPLICATION_COMMIT/TREE/VERSION
+with the already selected e175/8ecb5d37/2.4.7-rc.1. The reviewed file-identity packet
+is retained unchanged as history. Original grant/pin/profile bodies, runtime input
+hashes, controller b47, permissions, false gates and all clocks are unchanged;
+their old QA hash does not authorize these new workflow bytes. Exact installation
+identity and approval matching remain required. No test, native tool, Actions,
+signing or publication was run for this three-field preparation.
+
+The canonical contradiction below remains: producer and owner require one authentic
+same-e175 six-job CI result; mandatory first Linux A/server selections contain the
+prohibited replay scopes. The directed result cannot satisfy that requirement.
+Installation/upgrade source preparation can proceed independently; execution still
+requires genuine signed packages and the existing fixed→owner→QA/issuer order.
+
 ## Selected closed desktop candidate and execution conflict — 2026-10-16
 
 The parent accepted **e1753a97b95ced195fe2ccb958d3cdc44ae0fe9d**, tree
