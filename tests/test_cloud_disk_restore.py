@@ -48,6 +48,31 @@ def packet():
             memory_limit_bytes=16 * GIB, memory_current_bytes=64 * MIB, pgdata_budget_bytes=12 * GIB,
             wal_budget_bytes=2 * GIB, temp_budget_bytes=2 * GIB, image_peak_budget_bytes=8 * GIB,
             log_budget_bytes=64 * MIB, disk_enforcement="reserve_watch_only", source_sizes=None))
+    # Synthetic evidence declarations for code tests only, never actual host
+    # observations or private restore qualification. Selected limits stay fixed.
+    observation = dict(observed_at=resource["observed_at"], available_bytes=32 * GIB, reserve_bytes=4 * GIB)
+    methods = dict(maximum_decoded_bytes="bounded_decode_cap", pgdata_budget_bytes="restore_peak_envelope",
+                   image_peak_budget_bytes="additional_image_storage_envelope", log_budget_bytes="bounded_log_envelope",
+                   helper_memory_reserve_bytes="concurrent_process_envelope",
+                   production_memory_reserve_bytes="owner_selected_reserve", production_root_reserve_bytes="owner_selected_reserve")
+    resource["cloud_disk"]["capacity"] = dict(schema="costflow.cloud_disk_capacity.v2",
+        placements=dict(source_input="unit-controller-fs", controller_scratch="unit-controller-fs",
+                        docker_data="unit-docker-fs", docker_images="unit-docker-fs"),
+        filesystems={identity: dict(observation, binding_reference="unit-only-" + identity,
+                                   windows_host_id=host, backing_reference="unit-only-backing-" + identity)
+                     for identity, host in (("unit-controller-fs", "unit-host-D"), ("unit-docker-fs", "unit-host-C"))},
+        windows_hosts={identity: dict(observation, binding_reference="unit-only-" + identity)
+                       for identity in ("unit-host-C", "unit-host-D")},
+        budget_basis={key: dict(selected_bytes=resource.get(key, resource["cloud_disk"].get(key)),
+                               reference="unit-only-budget-" + key, evidence_sha256="a" * 64,
+                               source_metadata_sha256=resource["metadata_sha256"], method=method)
+                      for key, method in methods.items()},
+        phase_memory={name: dict(controller_bytes=256 * MIB, client_bytes=2 * GIB, concurrent_clients=2,
+                                 probe_bytes=64 * MIB, other_helper_bytes=256 * MIB,
+                                 postgres_bytes=2 * GIB if name == "restore_one_db_and_read_only_oracles" else 0,
+                                 reference="unit-only-phase-memory", evidence_sha256="b" * 64)
+                      for name in ("retrieve_if_separately_authorized", "decode_existing_private_source",
+                                   "restore_one_db_and_read_only_oracles")})
     return dict(schema="costflow.cloud_disk_restore_request.v2", resource=resource,
                 source_sha256="d" * 64, decoded_sha256=hashlib.sha256(PAYLOAD).hexdigest(),
                 decoder_sha256="e" * 64, image_id=PG_IMAGE_ID, probe_image_id=PROBE_IMAGE_ID,
@@ -259,9 +284,19 @@ def test_actual_decoded_length_uses_one_five_gib_policy_and_never_grants_executi
     assert not limits["ready"] and not limits["execution_supported"]
 
 
-@pytest.mark.parametrize("field", ["pgdata_budget_bytes", "wal_budget_bytes", "image_peak_budget_bytes", "volume_available_bytes"])
+@pytest.mark.parametrize("field", ["pgdata_budget_bytes", "wal_budget_bytes", "image_peak_budget_bytes"])
 def test_missing_budget_is_blocked(packet, field):
     packet["resource"]["cloud_disk"][field] = None
+    assert cloud.execute(packet)["status"] == "blocked"
+
+
+@pytest.mark.parametrize("kind,identity,field", [
+    ("filesystems", "unit-controller-fs", "available_bytes"),
+    ("filesystems", "unit-docker-fs", "windows_host_id"),
+    ("windows_hosts", "unit-host-C", "available_bytes"),
+])
+def test_missing_packet_capacity_domain_is_blocked(packet, kind, identity, field):
+    packet["resource"]["cloud_disk"]["capacity"][kind][identity][field] = None
     assert cloud.execute(packet)["status"] == "blocked"
 
 
@@ -2385,12 +2420,9 @@ def test_private_store_specific_ids_are_bound_without_mutating_request(simulatio
 
 @pytest.fixture
 def private_workflow_clock(monkeypatch):
-    """Isolate ordering/timer tests from the separately migrated worksheet packet."""
+    """Fake controller time with the real offline worksheet and migrated packet."""
     now = [100.25]
     monkeypatch.setattr(cloud.time, "monotonic", lambda: now[0])
-    monkeypatch.setattr(retained, "single_db_resource_plan", lambda *a, **k: {
-        "resource_plan_status": "arithmetic_complete_not_admitted",
-        "postgres_cgroup_cap_bytes": 2048 * MIB, "pgdata_budget_bytes": 12 * GIB})
     return now
 
 
