@@ -357,6 +357,30 @@ def bounded_signals():
             signal.signal(sig, handler)
 
 
+def require_descriptor(actual, expected):
+    """Bind OCI identity fields; optional descriptor platform must agree too."""
+    require(type(actual) is dict and all(actual.get(k) == expected[k] for k in ("digest", "size", "mediaType")),
+            "image:manifest_descriptor_rejected")
+    if "platform" in actual:
+        platform = actual["platform"]
+        require(type(platform) is dict and platform.get("os") == "linux"
+                and platform.get("architecture") == "amd64" and platform.get("variant") in (None, ""),
+                "image:descriptor_platform_rejected")
+
+
+def require_cloud_image_binding(info, binding):
+    """Same typed image contract for public create readback and owned cleanup."""
+    require(type(binding) is dict and set(binding) == {"store", "reference", "target", "manifest", "config_digest", "platform"}
+            and binding["store"] in ("classic", "containerd") and binding["platform"] == "linux/amd64"
+            and binding["reference"].split("@", 1)[-1] == binding["target"]["digest"], "image:typed_binding_rejected")
+    expected = binding["config_digest"] if binding["store"] == "classic" else binding["target"]["digest"]
+    require(info.get("Image") == expected and info.get("Platform") == "linux"
+            and info.get("Config", {}).get("Image") == binding["reference"], "image:container_binding_rejected")
+    descriptor = info.get("ImageManifestDescriptor")
+    if binding["store"] == "containerd" or descriptor is not None:
+        require_descriptor(descriptor, binding["manifest"])
+
+
 class OwnedStack:
     relay_endpoints = {("postgres", 5432), ("kong", 8000)}
     def __init__(self, image_ids, *, runner=subprocess.run, named_volume_request_sha256=None):
@@ -382,6 +406,8 @@ class OwnedStack:
         self.named_volume_request_sha256 = named_volume_request_sha256
         self.owned_volumes = []
         self.cloud_container_ids = {}
+        self.cloud_image_expectations = None  # Legacy callers keep their existing image contract.
+        self.cloud_image_expectations_required = False
 
     def command_timeout(self, maximum=20):
         if self.deadline is None:
@@ -862,6 +888,10 @@ class OwnedStack:
                                     and info.get("Name") == "/" + name
                                     and self.cloud_container_ids.get(name, info.get("Id")) == info.get("Id"),
                                     "cleanup:cloud_container_binding")
+                            if self.cloud_image_expectations_required:
+                                require(type(self.cloud_image_expectations) is dict and name in self.cloud_image_expectations,
+                                        "cleanup:typed_image_binding_missing")
+                                require_cloud_image_binding(info, self.cloud_image_expectations[name])
                         require(re.fullmatch(r"[0-9a-f]{64}", info.get("Id", "")) is not None,
                                 "cleanup:container_id")
                         self.docker("rm", "--force", "--volumes", info["Id"])

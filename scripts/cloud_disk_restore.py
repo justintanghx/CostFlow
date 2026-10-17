@@ -231,7 +231,7 @@ class _CloudOwnedRun:
         tail = list(argv[1:])
         if tail[:2] == ["--host", "unix:///var/run/docker.sock"]:
             tail = tail[2:]
-        require(tail and tail[0] in {"image", "volume", "container", "inspect", "create", "start", "exec", "rm"},
+        require(tail and tail[0] in {"info", "version", "image", "volume", "container", "inspect", "create", "start", "exec", "rm"},
                 "cloud_command_scope_rejected")
         require(not any(v in tail for v in ("--privileged", "--pid=host", "--network=host", "--volumes-from", "--cap-add")),
                 "cloud_command_scope_rejected")
@@ -305,8 +305,9 @@ class _CloudOwnedRun:
         name = self.names[kind]
         # Register generated name before create; cleanup still verifies returned ID and labels.
         require(self.owner.inspect("container", name, absent_ok=True) is None, "cloud_existing_container_refused")
+        self._register_image_expectation(kind, name, image_id)
         self.owner.containers.append((name, image_id))
-        args = ["create", "--pull=never", "--name", name, "--label", LABEL + "=" + self.run_id,
+        args = ["create", "--pull=never", *self._create_image_options(kind), "--name", name, "--label", LABEL + "=" + self.run_id,
                 "--label", "com.costflow.restore.request_sha256=" + self.limits["request_sha256"],
                 "--network", "none", "--cgroupns", "private", "--ipc", "private", "--read-only", "--restart", "no",
                 "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true", "--user", "105:106",
@@ -338,6 +339,12 @@ class _CloudOwnedRun:
 
     def _pg_runtime(self, startup):
         return startup, {}
+
+    def _create_image_options(self, kind):
+        return []
+
+    def _register_image_expectation(self, kind, name, image_id):
+        pass
 
     def observe_volume(self, *, require_empty=False):
         self.observing = True

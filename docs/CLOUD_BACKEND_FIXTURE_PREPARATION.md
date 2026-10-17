@@ -37,6 +37,25 @@ places `docker-entrypoint.sh`; the image startup argv is preserved. OwnedStack
 failures produce sanitized blocked JSON and the actual cleanup receipt. An
 outer failure without a receipt explicitly reports cleanup as unverified.
 
+Image identity is store-specific, with both client/server API at least1.49.
+The actual `DriverStatus` containerd marker plus `overlayfs` selects containerd;
+explicit classic `overlay2`/`vfs` metadata without that marker selects classic.
+Unknown, conflicting or missing store metadata blocks before volume creation.
+Docker release numbers do not select this branch.
+
+Only the two fixed references are supported. Hash-bound public metadata binds
+the PG top-level index to its single approved linux/amd64 leaf and config;
+BusyBox has one fixed leaf target/config. Image readback checks platform,
+startup/volumes and every ordered RootFS diffID against that config. Classic
+inspect/container Image must equal config digest. Containerd checks target
+Id/Descriptor and a separate explicit-platform leaf Id/Descriptor. Creation
+uses the original immutable target reference and `--platform linux/amd64`;
+container Image must equal top-level target, and ImageManifestDescriptor must
+equal the approved leaf. These are distinct identities, never an OR fallback.
+Creation snapshots the typed contract for cleanup, which also checks reference,
+platform, owned ID/name/labels/request binding. A missing typed contract or leaf
+descriptor cannot downgrade to classic or image-only ownership.
+
 `CloudDockerRun.__init__`, private CLI admission and the absent admission pin
 remain intact. The new bootstrap belongs only to the fixed public fixture;
 the private request/startup contract gains no qualification from it.

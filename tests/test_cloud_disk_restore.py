@@ -585,16 +585,43 @@ print(json.dumps({'parent_hard':before,'child':facts,'old_hard_lowering_fails':b
 class PublicDocker(FakeDocker):
     """Fixed fixture simulation only; never a child process or a valid dump."""
 
+    def __init__(self, failure=None, *, store="classic"):
+        super().__init__(failure)
+        self.store = store
+
+    def image_info(self, kind, *, selected=False):
+        definition = public._image_definitions()[kind]
+        expected = definition["config_digest"] if self.store == "classic" else definition["manifest" if selected else "target"]["digest"]
+        value = dict(Id=expected, RepoDigests=[definition["reference"]], Os="linux", Architecture="amd64",
+                     RootFS=deepcopy(definition["rootfs"]), Config=deepcopy(definition["config"]))
+        if self.store == "containerd":
+            value["Descriptor"] = deepcopy(definition["manifest" if selected else "target"])
+        if self.failure == "image_volume":
+            value["Config"]["Volumes"] = {"/unexpected": {}}
+        return value
+
+    def annotate_container(self, value):
+        kind = "pg" if value["Name"].endswith("-pg") else "probe"
+        definition = public._image_definitions()[kind]
+        value["Image"] = definition["config_digest"] if self.store == "classic" else definition["target"]["digest"]
+        value["Platform"] = "linux"
+        value["Config"]["Image"] = definition["reference"]
+        value["ImageManifestDescriptor"] = deepcopy(definition["manifest"]) if self.store == "containerd" else None
+
     def __call__(self, argv, **kwargs):
         args = argv[5:]
+        if args[0] == "info":
+            self.calls.append(args)
+            return self.result(argv, json.dumps(dict(Driver="overlayfs" if self.store == "containerd" else "overlay2",
+                DriverStatus=[["driver-type", "io.containerd.snapshotter.v1"]] if self.store == "containerd" else [],
+                OSType="linux", Architecture="x86_64")))
+        if args[0] == "version":
+            self.calls.append(args)
+            return self.result(argv, json.dumps(dict(Client="1.54", Server="1.54")))
         if args[:2] == ["image", "inspect"]:
-            if args[3] == "{{json .Config.Volumes}}":
-                return self.result(argv, json.dumps({"/unexpected": {}}) if self.failure == "image_volume" else "null")
-            if args[-1] == retained.SUPABASE_DIAGNOSTIC_IMAGE:
-                if args[3] == "{{.Id}}":
-                    return self.result(argv, public.PG_IMAGE_ID)
-                if args[3] == "{{json .Config}}":
-                    return self.result(argv, json.dumps(dict(Entrypoint=public.IMAGE_STARTUP[:1], Cmd=public.IMAGE_STARTUP[1:])))
+            self.calls.append(args)
+            kind = "pg" if args[-1] == retained.SUPABASE_DIAGNOSTIC_IMAGE else "probe"
+            return self.result(argv, json.dumps(self.image_info(kind, selected="--platform" in args)))
         if args[0] == "exec":
             if "sha256sum" in args:
                 assert args[3:] == ["/etc/postgresql-custom/" + n for n in retained.SUPABASE_IMAGE_DEFAULTS]
@@ -624,12 +651,12 @@ class PublicDocker(FakeDocker):
         try:
             result = super().__call__(argv, **kwargs)
         except subprocess.TimeoutExpired:
-            if args[0] == "create" and self.flags(args, "--name")[0].endswith("-pg"):
-                self.container(self.flags(args, "--name")[0])["Image"] = public.PG_IMAGE_ID
+            if args[0] == "create":
+                self.annotate_container(self.container(self.flags(args, "--name")[0]))
             raise
-        if args[0] == "create" and self.flags(args, "--name")[0].endswith("-pg"):
+        if args[0] == "create":
             value = self.container(result.stdout)
-            value["Image"] = public.PG_IMAGE_ID
+            self.annotate_container(value)
             if self.failure == "bootstrap_changed":
                 value["Config"]["Cmd"][-len(public.IMAGE_STARTUP) - 2] += "\nfalse"
             if self.failure == "tmpfs_changed":
@@ -722,7 +749,7 @@ def test_public_bootstrap_path_resolves_the_pinned_image_entrypoint():
     manifest = json.loads((folder / "linux-amd64.manifest.json").read_bytes())
     provenance = json.loads((folder / "public-image-defaults-provenance.json").read_bytes())
     config = json.loads(config_raw)
-    assert "sha256:" + hashlib.sha256(config_raw).hexdigest() == public.PG_IMAGE_ID == manifest["config"]["digest"]
+    assert "sha256:" + hashlib.sha256(config_raw).hexdigest() == public.PG_CONFIG_DIGEST == manifest["config"]["digest"]
     assert provenance["image_reference"] == retained.SUPABASE_DIAGNOSTIC_IMAGE
     assert config["config"]["Entrypoint"] + config["config"]["Cmd"] == public.IMAGE_STARTUP
     entrypoint = public.IMAGE_STARTUP[0]
@@ -746,8 +773,9 @@ def test_public_default_tampering_blocks_before_runtime(monkeypatch):
     assert json.loads(out.getvalue())["status"] == "blocked"
 
 
-def test_fixed_public_cli_reuses_backend_without_private_admission(public_simulation):
-    docker, out = PublicDocker(), StringIO()
+@pytest.mark.parametrize("store", ["classic", "containerd"])
+def test_fixed_public_cli_reuses_backend_without_private_admission(public_simulation, store):
+    docker, out = PublicDocker(store=store), StringIO()
     assert public.entry(["--run-fixed-public-fixture"], stdout=out, runner=docker) == 0
     result = json.loads(out.getvalue())
     assert result["status"] == "public_fixture_observed_not_qualified" and result["execution_performed"]
@@ -758,7 +786,9 @@ def test_fixed_public_cli_reuses_backend_without_private_admission(public_simula
     assert "/etc/postgresql-custom:" + public.CUSTOM_TMPFS in docker.flags(pg, "--tmpfs")
     assert not any("type=bind" in a for a in pg)
     assert public._FixedFixtureRun.cleanup is cloud.CloudDockerRun.cleanup
-    assert public._FixedFixtureRun.verify_container is cloud.CloudDockerRun.verify_container
+    assert public._FixedFixtureRun.__mro__[1].verify_container is cloud.CloudDockerRun.verify_container
+    assert result["image_store"] == store
+    assert docker.flags(pg, "--platform") == ["linux/amd64"]
     assert public._FixedFixtureRun.command is cloud.CloudDockerRun.command
     assert not hasattr(public._FixedFixtureRun, "decode")
 
@@ -898,3 +928,234 @@ def test_public_roundtrip_owns_files_checks_identity_and_never_launches_codec(pu
         assert result["compressed_bytes"] == 8 and result["decoded_bytes"] == len(PAYLOAD)
         assert observed == ["compress", "decode"]
     assert run.cleanup()["complete"] and not list(public_simulation.iterdir())
+
+
+@pytest.mark.parametrize("store", ["classic", "containerd"])
+def test_image_store_uses_capabilities_not_docker_release(store):
+    info = dict(
+        Driver="overlayfs" if store == "containerd" else "overlay2",
+        DriverStatus=[["driver-type", "io.containerd.snapshotter.v1"]]
+        if store == "containerd"
+        else [],
+        OSType="linux",
+        Architecture="x86_64",
+        ServerVersion="not-a-store-selector",
+    )
+    assert public._image_store(info, dict(Client="1.49", Server="1.54")) == store
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("Driver", "unknown"),
+        ("DriverStatus", None),
+        ("DriverStatus", "unknown"),
+        ("DriverStatus", [["driver-type", "unknown"]]),
+        ("DriverStatus", [["driver-type", "io.containerd.snapshotter.v1"]] * 2),
+        ("OSType", "windows"),
+        ("Architecture", "arm64"),
+    ],
+)
+def test_unknown_or_incomplete_store_metadata_is_not_classic(field, value):
+    info = dict(Driver="overlay2", DriverStatus=[], OSType="linux", Architecture="amd64")
+    info[field] = value
+    with pytest.raises(retained.RestoreFailure, match="fixture_image_store_rejected"):
+        public._image_store(info, dict(Client="1.54", Server="1.54"))
+
+
+@pytest.mark.parametrize(
+    "api",
+    [
+        dict(Client="1.48", Server="1.54"),
+        dict(Client="1.54", Server="1.48"),
+        dict(Client="1.54"),
+        dict(Client="1.54", Server=None),
+        dict(Client="1.49-dev", Server="1.54"),
+    ],
+)
+def test_full_image_binding_requires_negotiable_api149(api):
+    with pytest.raises(retained.RestoreFailure, match="fixture_docker_api_rejected"):
+        public._image_store(
+            dict(Driver="overlay2", DriverStatus=[], OSType="linux", Architecture="amd64"), api
+        )
+
+
+@pytest.mark.parametrize("kind", ["pg", "probe"])
+@pytest.mark.parametrize(
+    "store,selected", [("classic", False), ("containerd", False), ("containerd", True)]
+)
+def test_fixed_image_chain_binds_one_exact_id_for_each_view(kind, store, selected):
+    definition = public._image_definitions()[kind]
+    info = PublicDocker(store=store).image_info(kind, selected=selected)
+    public._verify_image(definition, store, info, selected=selected)
+    wrong = deepcopy(info)
+    wrong["Id"] = (
+        definition["config_digest"] if store == "containerd" else definition["target"]["digest"]
+    )
+    with pytest.raises(retained.RestoreFailure, match="fixture_image_identity_rejected"):
+        public._verify_image(definition, store, wrong, selected=selected)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "config_as_leaf_id",
+        "target_as_leaf_id",
+        "missing_descriptor",
+        "wrong_descriptor",
+        "wrong_size",
+        "wrong_media",
+        "wrong_descriptor_platform",
+        "wrong_os",
+        "wrong_arch",
+        "missing_layers",
+        "reordered_layers",
+        "changed_layer",
+        "wrong_rootfs_type",
+        "wrong_startup",
+        "wrong_reference",
+    ],
+)
+def test_containerd_leaf_view_rejects_unbound_content(change):
+    definition = public._image_definitions()["pg"]
+    info = PublicDocker(store="containerd").image_info("pg", selected=True)
+    if change == "config_as_leaf_id":
+        info["Id"] = definition["config_digest"]
+    elif change == "target_as_leaf_id":
+        info["Id"] = definition["target"]["digest"]
+    elif change == "missing_descriptor":
+        del info["Descriptor"]
+    elif change == "wrong_descriptor":
+        info["Descriptor"]["digest"] = definition["config_digest"]
+    elif change == "wrong_size":
+        info["Descriptor"]["size"] += 1
+    elif change == "wrong_media":
+        info["Descriptor"]["mediaType"] = "unapproved"
+    elif change == "wrong_descriptor_platform":
+        info["Descriptor"]["platform"] = dict(os="linux", architecture="arm64")
+    elif change == "wrong_os":
+        info["Os"] = "windows"
+    elif change == "wrong_arch":
+        info["Architecture"] = "arm64"
+    elif change == "missing_layers":
+        del info["RootFS"]["Layers"]
+    elif change == "reordered_layers":
+        info["RootFS"]["Layers"].reverse()
+    elif change == "changed_layer":
+        info["RootFS"]["Layers"][0] = "sha256:" + "f" * 64
+    elif change == "wrong_rootfs_type":
+        info["RootFS"]["Type"] = "unapproved"
+    elif change == "wrong_startup":
+        info["Config"]["Cmd"] = ["sh"]
+    elif change == "wrong_reference":
+        info["RepoDigests"] = ["wrong/repository@" + definition["target"]["digest"]]
+    with pytest.raises((retained.RestoreFailure, RehearsalBlocked)):
+        public._verify_image(definition, "containerd", info, selected=True)
+
+
+@pytest.mark.parametrize(
+    "change",
+    ["config_mapping", "leaf_mapping", "selected_platform", "config_platform", "layer_count"],
+)
+def test_source_manifest_config_association_is_checked_independently(monkeypatch, change):
+    original = public._public_json
+
+    def inconsistent(record):
+        value = original(record)
+        if record == public.IMAGE_RECORDS["pg"][1]:
+            if change == "leaf_mapping":
+                value["manifests"][0]["digest"] = "sha256:" + "e" * 64
+            if change == "selected_platform":
+                value["manifests"][0]["platform"]["architecture"] = "arm64"
+        if record == public.IMAGE_RECORDS["pg"][2] and change == "config_mapping":
+            value["config"]["digest"] = "sha256:" + "f" * 64
+        if record == public.IMAGE_RECORDS["pg"][3]:
+            if change == "config_platform":
+                value["architecture"] = "arm64"
+            if change == "layer_count":
+                value["rootfs"]["diff_ids"].pop()
+        return value
+
+    monkeypatch.setattr(public, "_public_json", inconsistent)
+    with pytest.raises(retained.RestoreFailure, match="fixture_image_metadata_chain_rejected"):
+        public._image_definitions()
+
+
+def test_public_image_metadata_hash_cannot_be_replaced_by_json_shape(monkeypatch):
+    monkeypatch.setattr(public.os, "read", lambda *a: b"{}")
+    with pytest.raises(retained.RestoreFailure, match="fixture_image_metadata_rejected"):
+        public._image_definitions()
+
+
+@pytest.mark.parametrize(
+    "store,change",
+    [
+        ("containerd", "leaf_as_target"),
+        ("containerd", "config_as_target"),
+        ("containerd", "missing_leaf"),
+        ("containerd", "wrong_leaf"),
+        ("containerd", "wrong_platform"),
+        ("classic", "target_as_config"),
+        ("classic", "wrong_reference"),
+        ("classic", "wrong_platform"),
+    ],
+)
+def test_bad_created_image_identity_is_retained_by_typed_cleanup(public_simulation, store, change):
+    class WrongIdentity(PublicDocker):
+        def annotate_container(self, value):
+            super().annotate_container(value)
+            if not value["Name"].endswith("-pg"):
+                return
+            self.bad_id = value["Id"]
+            definition = public._image_definitions()["pg"]
+            if change == "leaf_as_target":
+                value["Image"] = definition["manifest"]["digest"]
+            elif change == "config_as_target":
+                value["Image"] = definition["config_digest"]
+            elif change == "target_as_config":
+                value["Image"] = definition["target"]["digest"]
+            elif change == "missing_leaf":
+                del value["ImageManifestDescriptor"]
+            elif change == "wrong_leaf":
+                value["ImageManifestDescriptor"]["digest"] = definition["config_digest"]
+            elif change == "wrong_reference":
+                value["Config"]["Image"] = cloud.PROBE_IMAGE
+            elif change == "wrong_platform":
+                value["Platform"] = "windows"
+
+    docker = WrongIdentity(store=store)
+    result = public.run_fixed_fixture(runner=docker)
+    assert result["status"] == "blocked" and not result["cleanup"]["complete"]
+    assert result["error_code"] == "cloud_owned_cleanup_unverified"
+    assert docker.container(docker.bad_id) is not None
+    assert not any(args[0] == "rm" and args[-1] == docker.bad_id for args in docker.calls)
+
+
+@pytest.mark.parametrize("loss", ["empty", "none"])
+def test_typed_cleanup_does_not_downgrade_when_expectations_are_lost(
+    public_simulation, monkeypatch, loss
+):
+    original = public._FixedFixtureRun.cleanup
+
+    def cleanup(run):
+        run.owner.cloud_image_expectations = {} if loss == "empty" else None
+        return original(run)
+
+    monkeypatch.setattr(public._FixedFixtureRun, "cleanup", cleanup)
+    docker = PublicDocker(store="containerd")
+    result = public.run_fixed_fixture(runner=docker)
+    assert result["status"] == "blocked" and not result["cleanup"]["complete"]
+    assert len(docker.containers) == 2 and not any(args[0] == "rm" for args in docker.calls)
+
+
+def test_cleanup_uses_creation_snapshot_not_mutable_run_bindings(public_simulation, monkeypatch):
+    original = public._FixedFixtureRun.cleanup
+
+    def cleanup(run):
+        run.image_bindings["pg"]["manifest"]["digest"] = "sha256:" + "f" * 64
+        return original(run)
+
+    monkeypatch.setattr(public._FixedFixtureRun, "cleanup", cleanup)
+    docker = PublicDocker(store="containerd")
+    result = public.run_fixed_fixture(runner=docker)
+    assert result["cleanup"]["complete"] and not docker.containers and not docker.volumes

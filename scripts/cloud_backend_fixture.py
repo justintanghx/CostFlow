@@ -11,6 +11,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import stat
 import sys
 import time
@@ -21,7 +22,7 @@ from scripts import phase9_local_dump_restore as retained
 from scripts.real_auth_rehearsal import RehearsalBlocked
 
 MAX_BYTES = 1024**2
-PG_IMAGE_ID = "sha256:8613ba8eab946dff6674a2db6aab75b80aa101da39035fe20f62b0c7591ab35d"
+PG_CONFIG_DIGEST = "sha256:8613ba8eab946dff6674a2db6aab75b80aa101da39035fe20f62b0c7591ab35d"
 IMAGE_STARTUP = ["docker-entrypoint.sh", "postgres", "-D", "/etc/postgresql"]
 CUSTOM_TMPFS = "rw,nosuid,nodev,noexec,size=16m,uid=105,gid=106,mode=0700"
 SEED_SQL = """CREATE SCHEMA cf_backend_micro;
@@ -68,6 +69,101 @@ EXPECTED = dict(schemas=["cf_backend_micro"], relations=[
     routines=0, triggers=0, extensions=["plpgsql"], external_objects=0, extra_features=0)
 DUMP_COMMAND = ("set -euo pipefail; pg_dump -U supabase_admin -d cf_micro_seed --format=custom "
                 "--compress=0 --schema=cf_backend_micro | base64 -w0")
+METADATA = "deployment/server-reference/vendor/cloud-fixture-image-metadata/"
+OLD_METADATA = "docs/rehearsal/same-host-recovery-ci-proposal-20261003/"
+IMAGE_RECORDS = {
+    "pg": (retained.SUPABASE_DIAGNOSTIC_IMAGE,
+        (METADATA + "postgres-index.json", "af083ef64d0408c8f098ee6f5c364a59b26f36fbc0f3a334a62c5c1d57362e9b", 1609),
+        (OLD_METADATA + "linux-amd64.manifest.json", "caae3d066f437332d593011e3e7ecf78ab005ce9b89378efd53f97f0410563ad", 9392),
+        (OLD_METADATA + "linux-amd64.config.json", PG_CONFIG_DIGEST[7:], 20164)),
+    "probe": (cloud.PROBE_IMAGE,
+        (METADATA + "busybox-manifest.json", "dc88b80842580654294472735332ec7c7789a4010ec9a68b69f9b88c19abede6", 608),
+        (METADATA + "busybox-manifest.json", "dc88b80842580654294472735332ec7c7789a4010ec9a68b69f9b88c19abede6", 608),
+        (METADATA + "busybox-config.json", "4b3c3c5fa628f793b84f999b8be30200339beb0a017e8546983af9766480029a", 462)),
+}
+IMAGE_FORMAT = ('{"Id":{{json .Id}},"RepoDigests":{{json .RepoDigests}},'
+    '"Os":{{json .Os}},"Architecture":{{json .Architecture}},"RootFS":{{json .RootFS}},'
+    '"Config":{"Entrypoint":{{json .Config.Entrypoint}},"Cmd":{{json .Config.Cmd}},'
+    '"Volumes":{{json .Config.Volumes}}}')
+STORE_FORMAT = ('{"Driver":{{json .Driver}},"DriverStatus":{{json .DriverStatus}},'
+                '"OSType":{{json .OSType}},"Architecture":{{json .Architecture}}}')
+API_FORMAT = '{"Client":{{json .Client.APIVersion}},"Server":{{json .Server.APIVersion}}}'
+
+
+def _public_json(record):
+    relative, digest, size = record
+    path = retained.ROOT / relative
+    cloud.require(path.resolve() == path, "fixture_image_metadata_rejected")
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        before = os.fstat(fd)
+        cloud.require(stat.S_ISREG(before.st_mode) and before.st_size == size <= 65536,
+                      "fixture_image_metadata_rejected")
+        raw = os.read(fd, size + 1)
+        cloud.require(len(raw) == size and hashlib.sha256(raw).hexdigest() == digest
+            and retained._diagnostic_file_identity(before) == retained._diagnostic_file_identity(os.fstat(fd)),
+            "fixture_image_metadata_rejected")
+        return json.loads(raw)
+    finally:
+        os.close(fd)
+
+
+def _image_definitions():
+    definitions = {}
+    for kind, (reference, root_record, leaf_record, config_record) in IMAGE_RECORDS.items():
+        root, leaf, config = (_public_json(r) for r in (root_record, leaf_record, config_record))
+        target = dict(digest="sha256:" + root_record[1], size=root_record[2], mediaType=root["mediaType"])
+        manifest = dict(digest="sha256:" + leaf_record[1], size=leaf_record[2], mediaType=leaf["mediaType"])
+        cloud.require(reference.split("@", 1)[1] == target["digest"] and root["schemaVersion"] == leaf["schemaVersion"] == 2,
+                      "fixture_image_metadata_chain_rejected")
+        if kind == "pg":
+            selected = [r for r in root["manifests"] if r.get("platform") == {"os": "linux", "architecture": "amd64"}]
+            cloud.require(len(selected) == 1 and all(selected[0].get(k) == v for k, v in manifest.items()),
+                          "fixture_image_metadata_chain_rejected")
+        else:
+            cloud.require(target == manifest, "fixture_image_metadata_chain_rejected")
+        cloud.require(leaf["config"] == dict(digest="sha256:" + config_record[1], size=config_record[2],
+                mediaType="application/vnd.oci.image.config.v1+json")
+            and config["os"] == "linux" and config["architecture"] == "amd64"
+            and config["rootfs"]["type"] == "layers"
+            and len(config["rootfs"]["diff_ids"]) == len(leaf["layers"])
+            and all(type(d) is str and retained.IMAGE_ID_RE.fullmatch(d) for d in config["rootfs"]["diff_ids"]),
+            "fixture_image_metadata_chain_rejected")
+        cfg = config["config"]
+        definitions[kind] = dict(reference=reference, target=target, manifest=manifest,
+            config_digest="sha256:" + config_record[1], rootfs={"Type": "layers", "Layers": config["rootfs"]["diff_ids"]},
+            config={k: cfg.get(k) for k in ("Entrypoint", "Cmd", "Volumes")}, platform="linux/amd64")
+    return definitions
+
+
+def _image_store(info, api):
+    cloud.require(type(info) is dict and type(api) is dict, "fixture_image_store_rejected")
+    for key in ("Client", "Server"):
+        value = api.get(key)
+        cloud.require(type(value) is str and re.fullmatch(r"1\.[0-9]+", value)
+            and int(value.split(".")[1]) >= 49, "fixture_docker_api_rejected")
+    status = info.get("DriverStatus")
+    cloud.require(info.get("OSType") == "linux" and info.get("Architecture") in ("amd64", "x86_64")
+        and type(status) is list and all(type(row) is list and len(row) == 2
+            and all(type(v) is str for v in row) for row in status), "fixture_image_store_rejected")
+    markers = [row[1] for row in status if row[0] == "driver-type"]
+    if markers == ["io.containerd.snapshotter.v1"] and info.get("Driver") == "overlayfs":
+        return "containerd"
+    cloud.require(not markers and info.get("Driver") in ("overlay2", "vfs"), "fixture_image_store_rejected")
+    return "classic"
+
+
+def _verify_image(definition, store, info, *, selected=False):
+    cloud.require(type(info) is dict and store in ("classic", "containerd"), "fixture_image_identity_rejected")
+    expected = definition["config_digest"] if store == "classic" else definition["manifest" if selected else "target"]["digest"]
+    cloud.require(store in ("classic", "containerd") and info.get("Id") == expected
+        and type(info.get("RepoDigests")) is list and definition["reference"] in info["RepoDigests"]
+        and info.get("Os") == "linux" and info.get("Architecture") == "amd64"
+        and info.get("RootFS") == definition["rootfs"] and info.get("Config") == definition["config"],
+        "fixture_image_identity_rejected")
+    if store == "containerd":
+        from scripts.real_auth_stack import require_descriptor
+        require_descriptor(info.get("Descriptor"), definition["manifest" if selected else "target"])
 
 
 def _bootstrap():
@@ -105,11 +201,11 @@ def preparation():
     startup = ["/bin/bash", "-c", bootstrap, "costflow-public-bootstrap", *IMAGE_STARTUP]
     # Retained startup hashes cap individual argv at 512 bytes. The complete
     # bootstrap is a separate canonical startup identity, never a v1 private pin.
-    return dict(schema="costflow.cloud_public_fixture_preparation.v1", status="prepared_not_executed",
+    return dict(schema="costflow.cloud_public_fixture_preparation.v2", status="prepared_not_executed",
         fixture_sha256=hashlib.sha256(SEED_SQL.encode("ascii")).hexdigest(),
         bootstrap_sha256=hashlib.sha256(bootstrap.encode("ascii")).hexdigest(),
         candidate_startup_sha256=cloud.fingerprint(startup), public_defaults=dict(retained.SUPABASE_IMAGE_DEFAULTS),
-        image=retained.SUPABASE_DIAGNOSTIC_IMAGE, image_id=PG_IMAGE_ID, probe_image=cloud.PROBE_IMAGE,
+        images=_image_definitions(),
         maximum_compressed_bytes=MAX_BYTES, maximum_decoded_bytes=MAX_BYTES,
         backend_observation_scope="one_new_cluster_two_fresh_databases_one_owned_volume",
         cross_cluster_migration_qualified=False, pgdata_soft_budget_bytes=256 * cloud.MIB,
@@ -129,11 +225,47 @@ class _FixedFixtureRun(cloud._CloudOwnedRun):
         plan = preparation()
         cloud.require(hashlib.sha256(self.bootstrap.encode("ascii")).hexdigest() == plan["bootstrap_sha256"],
                       "fixture_bootstrap_changed")
-        request = {"image_id": PG_IMAGE_ID, "probe_image_id": None}
+        self.image_bindings = {}
+        request = {"image_id": None, "probe_image_id": None}
         limits = dict(request_sha256=cloud.fingerprint(plan), total_seconds=300, cleanup_seconds=90,
             pg_memory_bytes=768 * cloud.MIB, pids=64, pgdata_bytes=plan["pgdata_soft_budget_bytes"],
             disk_reserve_bytes=4 * 1024**3, inode_reserve=cloud.INODE_RESERVE)
         self._init_owned(request, limits, runner=runner)
+        self.owner.cloud_image_expectations = {}
+        self.owner.cloud_image_expectations_required = True
+
+    def _create_image_options(self, kind):
+        return ["--platform", "linux/amd64"]
+
+    def _register_image_expectation(self, kind, name, image_id):
+        binding = self.image_bindings[kind]
+        expected = binding["config_digest"] if binding["store"] == "classic" else binding["target"]["digest"]
+        cloud.require(image_id == expected, "fixture_container_image_binding_rejected")
+        # Separate copy survives any later readback failure or mutable run state.
+        self.owner.cloud_image_expectations[name] = json.loads(json.dumps(binding))
+
+    def verify_container(self, info, kind, image_id, memory, pids):
+        from scripts.real_auth_stack import require_cloud_image_binding
+        super().verify_container(info, kind, image_id, memory, pids)
+        require_cloud_image_binding(info, self.image_bindings[kind])
+
+    def _bind_images(self):
+        store = _image_store(json.loads(self.docker("info", "--format", STORE_FORMAT)),
+                             json.loads(self.docker("version", "--format", API_FORMAT)))
+        definitions = _image_definitions()
+        for kind, definition in definitions.items():
+            fmt = IMAGE_FORMAT if store == "classic" else IMAGE_FORMAT[:-1] + ',"Descriptor":{{json .Descriptor}}}'
+            info = json.loads(self.docker("image", "inspect", "--format", fmt, definition["reference"]))
+            _verify_image(definition, store, info)
+            if store == "containerd":
+                selected = json.loads(self.docker("image", "inspect", "--platform", "linux/amd64", "--format", fmt, definition["reference"]))
+                _verify_image(definition, store, selected, selected=True)
+            binding = {k: definition[k] for k in ("reference", "target", "manifest", "config_digest", "platform")}
+            binding["store"] = store
+            self.image_bindings[kind] = binding
+            self.request["image_id" if kind == "pg" else "probe_image_id"] = (
+                binding["config_digest"] if store == "classic" else binding["target"]["digest"])
+        return store
 
     def _pg_runtime(self, startup):
         cloud.require(startup == IMAGE_STARTUP, "fixture_image_startup_rejected")
@@ -208,18 +340,8 @@ def run_fixed_fixture(*, runner=None):
             cloud.controller_limits()
         run = _FixedFixtureRun.__new__(_FixedFixtureRun)
         _FixedFixtureRun.__init__(run, runner=runner)
-        for image, key in ((retained.SUPABASE_DIAGNOSTIC_IMAGE, "image_id"), (cloud.PROBE_IMAGE, "probe_image_id")):
-            image_id, _ = retained._image_provenance(runner=run.command, image=image, timeout=run.remaining(10))
-            if key == "image_id":
-                cloud.require(image_id == PG_IMAGE_ID, "fixture_cached_image_rejected")
-            run.request[key] = image_id
-            volumes = json.loads(run.docker("image", "inspect", "--format", "{{json .Config.Volumes}}", image))
-            allowed = {"/var/lib/postgresql/data", "/tmp", "/run", "/etc/postgresql-custom"} if key == "image_id" else set()
-            cloud.require(volumes is None or type(volumes) is dict and set(volumes) <= allowed,
-                          "fixture_image_volume_rejected")
-        config = json.loads(run.docker("image", "inspect", "--format", "{{json .Config}}", retained.SUPABASE_DIAGNOSTIC_IMAGE))
-        cloud.require((config.get("Entrypoint") or []) + (config.get("Cmd") or []) == IMAGE_STARTUP,
-                      "fixture_image_startup_rejected")
+        result["image_store"] = run._bind_images()
+        result["image_bindings"] = run.image_bindings
         run.volume = run.owner.create_owned_volume()
         run.probe_id = run.create_container("probe", cloud.PROBE_IMAGE, run.request["probe_image_id"])
         run.docker("start", run.probe_id, monitor=False)
@@ -227,7 +349,7 @@ def run_fixed_fixture(*, runner=None):
         password = retained._default_secret()  # New local target only; no existing credential is read.
         run.write_file(run.directory / "postgres.env", ("POSTGRES_USER=supabase_admin\nPOSTGRES_DB=postgres\n"
             "PGDATA=/var/lib/postgresql/data\nPOSTGRES_PASSWORD=" + password + "\nPGPASSWORD=" + password + "\n").encode())
-        run.pg_id = run.create_container("pg", retained.SUPABASE_DIAGNOSTIC_IMAGE, PG_IMAGE_ID, startup=IMAGE_STARTUP)
+        run.pg_id = run.create_container("pg", retained.SUPABASE_DIAGNOSTIC_IMAGE, run.request["image_id"], startup=IMAGE_STARTUP)
         run.observe_volume(require_empty=True)
         run.docker("start", run.pg_id)
         result["execution_performed"] = True
