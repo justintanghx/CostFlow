@@ -1350,7 +1350,9 @@ def test_bound_public_plan_is_fixed_pure_and_separate_from_v2(monkeypatch):
 @pytest.mark.parametrize("fault", [None, "owner", "version", "schema", "acl", "settings", "source_metadata",
                                    "hook_acl", "noop_acl", "target_sql", "both", "source_cleanup", "dump_output", "output",
                                    "source_identity", "source_membership", "bound_baseline",
-                                   "oracle_diagnostic_failure", "oracle_diagnostic_failure_cleanup"])
+                                   "oracle_diagnostic_failure", "oracle_diagnostic_failure_cleanup",
+                                   "schema_owner", "schema_acl", "default_acl", "conditions",
+                                   "catalog_projection_failure", "catalog_projection_failure_cleanup"])
 def test_bound_public_native_flow_uses_real_v3_oracles_and_existing_owned_backend(
     public_simulation, monkeypatch, fault
 ):
@@ -1406,7 +1408,7 @@ def test_bound_public_native_flow_uses_real_v3_oracles_and_existing_owned_backen
                             if fault in {"target_sql", "both"}:
                                 self.failure = "container_remove" if fault == "both" else None
                                 return self.result(argv, code=3, stderr="PRIVATE-ERROR")
-                            if fault == "oracle_diagnostic_failure_cleanup":
+                            if fault in {"oracle_diagnostic_failure_cleanup", "catalog_projection_failure_cleanup"}:
                                 self.failure = "container_remove"
                         else:
                             assert payload == public.BOUND_EXTENSION_SQL.encode()
@@ -1459,14 +1461,28 @@ def test_bound_public_native_flow_uses_real_v3_oracles_and_existing_owned_backen
                     proof["memberships"][0][4] = "10"
             return dict(task=[True] if not target and fault == "bound_baseline" and source_baselines[0] == 3 else [], initdb=proof)
         assert statement == cluster.CATALOG_SQL
-        result = dict(schemas=[], extensions=deepcopy(public.BOUND_READBACK_EXPECTED["extensions"]), default_acls=[])
+        result = dict(schemas=[["vault", "supabase_admin", ["postgres=U/supabase_admin"]]],
+            extensions=[[*row, False, ["vault.secrets"] if row[0] == "supabase_vault" else None,
+                         [""] if row[0] == "supabase_vault" else None] for row in public.BOUND_READBACK_EXPECTED["extensions"]],
+            default_acls=[["cf_owner", "public", "r", ["cf_reader=r/cf_owner"]]])
         if target:
             if fault in {"owner", "version", "schema"}:
-                result["extensions"][0][{"owner": 2, "version": 1, "schema": 3}[fault]] = "wrong"
-            elif fault in {"oracle_diagnostic_failure", "oracle_diagnostic_failure_cleanup"}:
+                result["extensions"][0][{"owner": 2, "version": 1, "schema": 3}[fault]] = {
+                    "owner": ROLE, "version": "1.3", "schema": "extensions"}[fault]
+            elif fault in {"oracle_diagnostic_failure", "oracle_diagnostic_failure_cleanup",
+                           "catalog_projection_failure", "catalog_projection_failure_cleanup"}:
                 result["extensions"][0][2] = "wrong"
             if fault == "acl" or fault == "noop_acl" and noop[0]:
                 result["schemas"] = [["vault", "supabase_admin", ["wrong=U/supabase_admin"]]]
+            if database == "postgres":
+                if fault == "schema_owner":
+                    result["schemas"][0][1] = ROLE
+                elif fault == "schema_acl":
+                    result["schemas"][0][2] = ["PRIVATE-SCHEMA-ACL"]
+                elif fault == "default_acl":
+                    result["default_acls"][0][3] = ["PRIVATE-DEFAULT-ACL"]
+                elif fault == "conditions":
+                    next(row for row in result["extensions"] if row[0] == "supabase_vault")[6] = ["PRIVATE-CONDITION"]
         return result
 
     def capture(run, cid, excluded, **kwargs):
@@ -1494,6 +1510,10 @@ def test_bound_public_native_flow_uses_real_v3_oracles_and_existing_owned_backen
         def broken(*args, **kwargs):
             raise ValueError("PRIVATE-DIAGNOSTIC-ERROR")
         monkeypatch.setattr(public, "_public_oracle_diff", broken)
+    elif fault in {"catalog_projection_failure", "catalog_projection_failure_cleanup"}:
+        def broken(*args, **kwargs):
+            raise ValueError("PRIVATE-PROJECTION-ERROR")
+        monkeypatch.setattr(public, "_public_catalog_projection", broken)
     class Output(io.StringIO):
         def write(self, value):
             if fault == "output":
@@ -1510,7 +1530,7 @@ def test_bound_public_native_flow_uses_real_v3_oracles_and_existing_owned_backen
     code = public.entry(["--run-fixed-public-bound-cluster-fixture"], stdout=output)
     result = json.loads(output.getvalue())
     assert code == (2 if fault else 0), result.get("primary_error")
-    assert all(s not in output.getvalue() for s in ("COSTFLOW-PUBLIC-FAKE", "PRIVATE-ERROR", "secret="))
+    assert all(s not in output.getvalue() for s in ("COSTFLOW-PUBLIC-FAKE", "PRIVATE", "secret="))
     assert cloud.ACCEPTED_ADMISSION_SHA256 is None
     assert len(runs) == (1 if fault in {"source_metadata", "hook_acl", "source_cleanup", "dump_output",
                                       "source_identity", "source_membership", "bound_baseline"} else 2)
@@ -1519,11 +1539,12 @@ def test_bound_public_native_flow_uses_real_v3_oracles_and_existing_owned_backen
         assert result["clusters"][1]["extension_if_not_exists_preserved_oracles"] is True
         assert events == ["new_cluster", "source_extensions", "native_dumpall", "new_cluster", "target_restore", "target_noop"]
     elif fault in {"owner", "version", "schema", "acl", "settings", "noop_acl",
-                   "oracle_diagnostic_failure", "oracle_diagnostic_failure_cleanup"}:
+                   "oracle_diagnostic_failure", "oracle_diagnostic_failure_cleanup", "schema_owner", "schema_acl", "default_acl", "conditions",
+                   "catalog_projection_failure", "catalog_projection_failure_cleanup"}:
         assert result["primary_error"]["code"] == "cluster_independent_oracle_mismatch"
         assert result["primary_error"]["stage"] == ("target_extension_noop" if fault == "noop_acl" else "target_restore")
         report = result["oracle_diff"]
-        if fault.startswith("oracle_diagnostic"):
+        if fault.startswith(("oracle_diagnostic", "catalog_projection")):
             assert report["status"] == "unavailable" and "PRIVATE" not in json.dumps(report)
         else:
             assert report["status"] == "different" and not report["truncated"]
@@ -1531,6 +1552,18 @@ def test_bound_public_native_flow_uses_real_v3_oracles_and_existing_owned_backen
             row = next(row for row in report["differences"] if row["path"] == "/databases/postgres" + field)
             assert row["expected_sha256"] != row["actual_sha256"]
             assert cluster.SHA.fullmatch(row["expected_sha256"]) and cluster.SHA.fullmatch(row["actual_sha256"])
+            expected_paths = {
+                "owner": "/extensions/pg_graphql/owner/value", "version": "/extensions/pg_graphql/version/value",
+                "schema": "/extensions/pg_graphql/schema/value", "schema_owner": "/schemas/vault/owner/value",
+                "acl": "/schemas/vault/acl/sha256", "noop_acl": "/schemas/vault/acl/sha256",
+                "schema_acl": "/schemas/vault/acl/sha256", "default_acl": "/default_acls/0/acl/sha256",
+                "conditions": "/extensions/supabase_vault/conditions/sha256"}
+            if fault in expected_paths:
+                row = next(row for row in report["differences"] if row["path"] == "/databases/postgres/catalog_details" + expected_paths[fault])
+                if fault in {"owner", "schema_owner"}:
+                    assert row["expected_value"] == "supabase_admin" and row["actual_value"] == ROLE
+                elif fault in {"version", "schema"}:
+                    assert row["expected_value"] in {"1.5.11", "graphql"} and row["actual_value"] in {"1.3", "extensions"}
     elif fault in {"target_sql", "both"}:
         assert result["primary_error"]["code"] == "cluster_native_psql_failed"
     elif fault in {"source_identity", "source_membership"}:
@@ -1539,9 +1572,10 @@ def test_bound_public_native_flow_uses_real_v3_oracles_and_existing_owned_backen
     elif fault == "bound_baseline":
         assert result["primary_error"] == {"code": "cluster_fixture_source_baseline_changed", "stage": "source_capture"}
         assert source_baselines[0] == 3 and "target_restore" not in events
-    assert result["cleanup"]["complete"] == (fault not in {"both", "source_cleanup", "oracle_diagnostic_failure_cleanup"})
-    assert (result["cleanup_error"] is not None) == (fault in {"both", "source_cleanup", "oracle_diagnostic_failure_cleanup"})
-    if fault not in {"both", "source_cleanup", "oracle_diagnostic_failure_cleanup"}:
+    cleanup_failed = fault in {"both", "source_cleanup", "oracle_diagnostic_failure_cleanup", "catalog_projection_failure_cleanup"}
+    assert result["cleanup"]["complete"] == (not cleanup_failed)
+    assert (result["cleanup_error"] is not None) == cleanup_failed
+    if not cleanup_failed:
         assert not docker.volumes and not docker.containers and not list(public_simulation.iterdir())
 
 
@@ -1911,20 +1945,21 @@ def test_same_capture_public_observer_receives_only_protected_v3_projection_with
                 settings=[[None, ["search_path=public, extensions", "app.settings.jwt_secret=UNIT-SETTING-PRIVATE-SENTINEL"]]])
                 for db, item in expected["databases"].items()}
         assert statement == cluster.CATALOG_SQL
-        return dict(schemas=[], extensions=deepcopy(public.BOUND_READBACK_EXPECTED["extensions"]), default_acls=[])
+        return dict(schemas=[], extensions=[[*row, False, None, None] for row in public.BOUND_READBACK_EXPECTED["extensions"]], default_acls=[])
 
     def native_hash(*args):
         hashes.append(args)
         return "a" * 64
 
     if caller == "public_observer_failure":
-        def broken(value):
+        def broken(value, **kwargs):
             raise ValueError("PRIVATE-OBSERVER-ERROR")
         run._observe_public_bound_oracle = broken
     elif caller == "public_observer_mutation":
-        def mutate(value):
+        def mutate(value, **kwargs):
             value["globals"] = "f" * 64
             value["databases"].clear()
+            kwargs["catalogs"].clear()
         run._observe_public_bound_oracle = mutate
     monkeypatch.setattr(cluster, "query", query)
     monkeypatch.setattr(cluster, "native_hash", native_hash)
@@ -1938,7 +1973,12 @@ def test_same_capture_public_observer_receives_only_protected_v3_projection_with
         assert set(observed["databases"]) == {"postgres", "template1", *public.CLUSTER_DATABASES}
         assert observed["globals"] != "f" * 64
     else:
-        assert run._public_bound_oracle == observed and run._public_bound_oracle is not observed
+        projected = deepcopy(run._public_bound_oracle)
+        for item in projected["databases"].values():
+            details = item.pop("catalog_details")
+            assert set(details["extensions"]) == {row[0] for row in public.BOUND_EXTENSIONS}
+            assert "PRIVATE" not in json.dumps(details)
+        assert projected == observed and run._public_bound_oracle is not observed
     with pytest.raises(retained.RestoreFailure, match="cluster_private_details_forbidden"):
         cluster.capture(run, "a" * 64, ROLE, manifest=manifest, source=source, details={})
 
@@ -1977,3 +2017,103 @@ def test_actual_private_class_still_has_no_public_observer_and_rejects_callbacks
         cluster.capture(run, "a" * 64, ROLE, manifest=value["source_manifest"], details={})
     with pytest.raises(retained.RestoreFailure, match="cluster_private_details_forbidden"):
         cluster.restore(run, "a" * 64, -1, value["oracle"], {}, manifest=value["source_manifest"], oracle_diagnostics=forbidden)
+
+
+@pytest.mark.parametrize("field", ["extension_owner", "version", "extension_schema", "schema_owner", "schema_acl", "default_acl", "conditions", "config_tables"])
+def test_public_catalog_diff_identifies_fixed_extension_schema_and_acl_fields_without_raw_contents(field):
+    raw = dict(extensions=[["pgcrypto", "1.3", "supabase_admin", "extensions", True, ["public.config"], [""]]],
+               schemas=[["vault", "supabase_admin", ["postgres=U/supabase_admin"]]],
+               default_acls=[["cf_owner", "public", "r", ["cf_reader=r/cf_owner"]]])
+    altered = deepcopy(raw)
+    paths = {"extension_owner": "/extensions/pgcrypto/owner/value", "version": "/extensions/pgcrypto/version/value",
+             "extension_schema": "/extensions/pgcrypto/schema/value", "schema_owner": "/schemas/vault/owner/value",
+             "schema_acl": "/schemas/vault/acl/sha256", "default_acl": "/default_acls/0/acl/sha256",
+             "conditions": "/extensions/pgcrypto/conditions/sha256", "config_tables": "/extensions/pgcrypto/config_tables/entries"}
+    if field in {"extension_owner", "version", "extension_schema"}:
+        altered["extensions"][0][{"extension_owner": 2, "version": 1, "extension_schema": 3}[field]] = {
+            "extension_owner": ROLE, "version": "1.1", "extension_schema": "public"}[field]
+    elif field == "schema_owner":
+        altered["schemas"][0][1] = ROLE
+    elif field == "schema_acl":
+        altered["schemas"][0][2] = ["PRIVATE-ACL-GRANTOR-AND-PRIVILEGES"]
+    elif field == "default_acl":
+        altered["default_acls"][0][3] = ["PRIVATE-DEFAULT-ACL"]
+    elif field == "conditions":
+        altered["extensions"][0][6] = ["PRIVATE-CONDITION-SQL"]
+    else:
+        altered["extensions"][0][5].append("PRIVATE-CONFIG-TABLE")
+    left, right = deepcopy(bound_contract()["oracle"]), deepcopy(bound_contract()["oracle"])
+    for value, catalog in ((left, raw), (right, altered)):
+        value["databases"]["postgres"]["catalog"] = cluster.digest(catalog)
+        value["databases"]["postgres"]["catalog_details"] = public._public_catalog_projection(catalog)
+    report = public._public_oracle_diff(left, right, bound=True)
+    row = next(row for row in report["differences"] if row["path"] == "/databases/postgres/catalog_details" + paths[field])
+    if field in {"extension_owner", "schema_owner"}:
+        assert row["expected_value"] == "supabase_admin" and row["actual_value"] == ROLE
+    elif field == "version":
+        assert row["expected_value"] == "1.3" and row["actual_value"] == "1.1"
+    elif field == "extension_schema":
+        assert row["expected_value"] == "extensions" and row["actual_value"] == "public"
+    elif field == "config_tables":
+        assert row["expected_value"] == 1 and row["actual_value"] == 2
+    else:
+        assert row["expected_sha256"] != row["actual_sha256"] and "expected_value" not in row and "actual_value" not in row
+    assert "PRIVATE" not in json.dumps(report) and not report["truncated"]
+    assert len(report["differences"]) <= 16 and len(json.dumps(report, sort_keys=True).encode()) <= 4096
+
+
+def test_public_catalog_projection_maps_unknown_names_to_unknown_and_digests_only():
+    raw = dict(extensions=[["PRIVATE-EXTENSION", "PRIVATE-VERSION", "PRIVATE-OWNER", "PRIVATE-SCHEMA", False,
+                            ["PRIVATE-CONFIG"], ["PRIVATE-CONDITION"]]],
+               schemas=[["PRIVATE-SCHEMA", "PRIVATE-OWNER", ["PRIVATE-ACL"]]],
+               default_acls=[["PRIVATE-OWNER", "PRIVATE-SCHEMA", "PRIVATE-TYPE", ["PRIVATE-DEFAULT-ACL"]]])
+    observed = public._public_catalog_projection(raw)
+    assert observed["extensions"] == observed["schemas"] == {}
+    assert observed["unknown_extensions"][0]["name"] == {"value": "unknown", "sha256": cluster.digest("PRIVATE-EXTENSION")}
+    assert observed["unknown_schemas"][0]["owner"] == {"value": "unknown", "sha256": cluster.digest("PRIVATE-OWNER")}
+    assert observed["unknown_extensions"][0]["conditions"] == {"entries": 1, "is_null": False, "sha256": cluster.digest(["PRIVATE-CONDITION"])}
+    assert "PRIVATE" not in json.dumps(observed)
+    changed = deepcopy(raw)
+    changed["extensions"][0][0] = "PRIVATE-OTHER-EXTENSION"
+    left, right = deepcopy(bound_contract()["oracle"]), deepcopy(bound_contract()["oracle"])
+    left["databases"]["postgres"]["catalog_details"] = observed
+    right["databases"]["postgres"]["catalog_details"] = public._public_catalog_projection(changed)
+    report = public._public_oracle_diff(left, right, bound=True)
+    row, = report["differences"]
+    assert row["path"] == "/databases/postgres/catalog_details/unknown_extensions/0/name/sha256"
+    assert row["expected_sha256"] == cluster.digest("PRIVATE-EXTENSION")
+    assert row["actual_sha256"] == cluster.digest("PRIVATE-OTHER-EXTENSION")
+    assert "PRIVATE" not in json.dumps(report)
+
+
+@pytest.mark.parametrize("bad", ["extra_keys", "wrong_row_shape", "too_many_rows"])
+def test_public_catalog_projection_rejects_non_catalog_or_unbounded_inputs(bad):
+    raw = dict(extensions=[], schemas=[], default_acls=[])
+    if bad == "extra_keys":
+        raw["settings"] = "PRIVATE-SETTING"
+    elif bad == "wrong_row_shape":
+        raw["extensions"] = [["pgcrypto", "1.3", "supabase_admin", "extensions"]]
+    else:
+        raw["schemas"] = [["vault", "supabase_admin", None]] * 129
+    with pytest.raises(retained.RestoreFailure, match="fixture_public_catalog_rejected"):
+        public._public_catalog_projection(raw)
+
+
+def test_public_catalog_diff_keeps_actionable_owner_values_within_existing_total_bounds():
+    raw = dict(extensions=[[*row[:2], "supabase_admin", row[2], False, None, None] for row in public.BOUND_EXTENSIONS],
+               schemas=[], default_acls=[])
+    changed = deepcopy(raw)
+    for row in changed["extensions"]:
+        row[2] = ROLE
+    left, right = deepcopy(bound_contract()["oracle"]), deepcopy(bound_contract()["oracle"])
+    for value, catalog in ((left, raw), (right, changed)):
+        for before, after in zip(("app_one", "app_two"), public.CLUSTER_DATABASES, strict=True):
+            value["databases"][after] = value["databases"].pop(before)
+        for item in value["databases"].values():
+            item["catalog"] = cluster.digest(catalog)
+            item["catalog_details"] = public._public_catalog_projection(catalog)
+    report = public._public_oracle_diff(left, right, bound=True)
+    assert report["status"] == "different" and report["truncated"]
+    assert 0 < len(report["differences"]) <= 16 and len(json.dumps(report, sort_keys=True).encode()) <= 4096
+    assert any(row.get("expected_value") == "supabase_admin" and row.get("actual_value") == ROLE
+               and "/catalog_details/extensions/" in row["path"] for row in report["differences"])

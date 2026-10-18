@@ -585,3 +585,30 @@ SQL, target SQL, role/ACL/extension acceptance, normalization, oracle digest
 definitions, private pin, startup/preload settings and resource limits are
 unchanged. This delivery contains offline diff/observer/failure tests only;
 no new native run is performed or automatically requested.
+
+Before the next separately reviewed native run, the same public observer also
+receives a copy of each existing CATALOG_SQL result from that capture. It adds
+catalog_details only to the diagnostic copy, never to the strict oracle. The
+fixed seven extension names map to typed version/owner/schema/relocatable fields;
+fixed schemas map to owner and ACL summary; default ACLs retain typed owner,
+schema and object type plus ACL summary. The name/value allowlists contain only
+the compiled seven extensions, fixed fixture schemas/roles, recorded versions
+and the initdb baseline marker. Unknown names/values become unknown plus a
+digest. ACL, extension condition and configuration-table contents are never
+printed: only null state, count and exact digest are retained. Settings, role
+configuration and comments are not part of this catalog projection.
+
+The diff now includes literal expected/actual values only from those fixed
+nonsecret allowlists and bounded boolean/count fields under catalog_details.
+For example, an owner difference can identify
+`/databases/postgres/catalog_details/extensions/pgcrypto/owner/value`, with
+supabase_admin versus the compiled target role. ACL/condition differences identify
+the exact corresponding summary field. Unknown names never enter paths or
+output as plaintext. Collection inputs cap at128 rows; the combined observer
+input and final diagnostic observation retain the64KiB bound. Identical subtrees
+are skipped using the existing canonical digest so they do not exhaust the
+unchanged512-visit budget. The16-difference/4096-byte output limits remain.
+No SQL, native hash, acceptance comparison, normalization, query count, private
+observer, resource limit or cleanup policy changes. Projection/formatting failure
+still cannot hide primary or cleanup errors. The original native mismatch is
+not retrospectively identified; this delivery performs offline tests only.

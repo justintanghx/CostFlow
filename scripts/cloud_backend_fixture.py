@@ -211,6 +211,11 @@ BOUND_EXTENSIONS = (
     ("pg_stat_statements", "1.10", "extensions"), ("pgcrypto", "1.3", "extensions"),
     ("pgjwt", "0.2.0", "extensions"), ("supabase_vault", "0.3.1", "vault"),
     ("uuid-ossp", "1.1", "extensions"))
+PUBLIC_CATALOG_SCHEMAS = {"public", "extensions", "graphql", "graphql_public", "net", "vault", "pg_catalog"}
+PUBLIC_CATALOG_ROLES = {BOUND_SOURCE_BOOTSTRAP, CLUSTER_TARGET_BOOTSTRAP, "cf_owner", "cf_reader", "cf_member",
+                        "postgres", "service_role", "pg_database_owner", "unchanged_initdb_bootstrap"}
+PUBLIC_CATALOG_VERSIONS = {version for _, version, _ in BOUND_EXTENSIONS} | {"1.0"}
+PUBLIC_CATALOG_VALUES = PUBLIC_CATALOG_SCHEMAS | PUBLIC_CATALOG_ROLES | PUBLIC_CATALOG_VERSIONS | {"unknown", "r", "S", "f", "T", "n"}
 BOUND_HOOK_ROOT = "/etc/postgresql-custom/extension-custom-scripts"
 BOUND_HOOKS = {name: retained.SUPABASE_IMAGE_DEFAULTS["extension-custom-scripts/" + name]
                for name in ("before-create.sql", "supabase_vault/after-create.sql")}
@@ -341,6 +346,45 @@ def bound_cluster_preparation():
     return plan
 
 
+def _public_catalog_projection(catalog):
+    """Fixed public names only; ACLs/configuration/conditions are exact digests."""
+    def known(value, allowed):
+        return {"value": value} if (type(value) is str or value is None) and value in allowed else {
+            "value": "unknown", "sha256": cluster.digest(value)}
+
+    def summary(value):
+        return {"is_null": value is None, "entries": len(value) if type(value) is list else 0 if value is None else None,
+                "sha256": cluster.digest(value)}
+
+    cloud.require(type(catalog) is dict and set(catalog) == {"extensions", "schemas", "default_acls"}
+                  and all(v is None or type(v) is list and len(v) <= 128 for v in catalog.values()), "fixture_public_catalog_rejected")
+    result = dict(extensions={}, schemas={}, default_acls=[], unknown_extensions=[], unknown_schemas=[])
+    for row in catalog["extensions"] or []:
+        cloud.require(type(row) is list and len(row) == 7, "fixture_public_catalog_rejected")
+        name, version, owner, schema, relocatable, config, conditions = row
+        item = dict(version=known(version, PUBLIC_CATALOG_VERSIONS), owner=known(owner, PUBLIC_CATALOG_ROLES),
+                    schema=known(schema, PUBLIC_CATALOG_SCHEMAS), relocatable=relocatable if type(relocatable) is bool else known(relocatable, set()),
+                    config_tables=summary(config), conditions=summary(conditions))
+        if type(name) is str and name in {ext for ext, _, _ in BOUND_EXTENSIONS}:
+            result["extensions"][name] = item
+        else:
+            result["unknown_extensions"].append(dict(name=known(name, set()), **item))
+    for row in catalog["schemas"] or []:
+        cloud.require(type(row) is list and len(row) == 3, "fixture_public_catalog_rejected")
+        name, owner, acl = row
+        item = dict(owner=known(owner, PUBLIC_CATALOG_ROLES), acl=summary(acl))
+        if type(name) is str and name in PUBLIC_CATALOG_SCHEMAS:
+            result["schemas"][name] = item
+        else:
+            result["unknown_schemas"].append(dict(name=known(name, set()), **item))
+    for row in catalog["default_acls"] or []:
+        cloud.require(type(row) is list and len(row) == 4, "fixture_public_catalog_rejected")
+        owner, schema, kind, acl = row
+        result["default_acls"].append(dict(owner=known(owner, PUBLIC_CATALOG_ROLES), schema=known(schema, PUBLIC_CATALOG_SCHEMAS | {None}),
+            object_type=known(kind, {"r", "S", "f", "T", "n"}), acl=summary(acl)))
+    return result
+
+
 class _BoundFixtureRun(_PristineFixtureRun):
     def __init__(self, role, *, runner=None):
         self.public_run_root = None
@@ -359,7 +403,7 @@ class _BoundFixtureRun(_PristineFixtureRun):
         self.bootstrap = body
         self.runtime_identity = cloud._runtime_identity(body, profile="pristine")
 
-    def _observe_public_bound_oracle(self, value):
+    def _observe_public_bound_oracle(self, value, *, catalogs=None):
         self._public_bound_oracle = {"unavailable": True}
         if (self.bootstrap_role in (BOUND_SOURCE_BOOTSTRAP, CLUSTER_TARGET_BOOTSTRAP)
                 and type(value) is dict and value.get("schema") == cluster.BOUND_ORACLE_SCHEMA
@@ -370,7 +414,12 @@ class _BoundFixtureRun(_PristineFixtureRun):
                         and set(item["metadata"]["settings"]) == {"keys", "sha256"}
                         for item in value["databases"].values())
                 and len(json.dumps(value).encode()) <= 65536):
-            self._public_bound_oracle = value
+            if catalogs is not None:
+                cloud.require(type(catalogs) is dict and set(catalogs) == set(value["databases"]), "fixture_public_catalog_rejected")
+                for db, item in value["databases"].items():
+                    item["catalog_details"] = _public_catalog_projection(catalogs[db])
+            if len(json.dumps(value).encode()) <= 65536:
+                self._public_bound_oracle = value
 
     def _check_defaults(self):
         cloud.require(cluster.query(self, self.pg_id, "postgres", cluster.SETTINGS_SQL) == [
@@ -480,7 +529,9 @@ def _public_oracle_diff(expected, observed, *, stage=None, bound=False):
     if stage is not None:
         allowed = {"schema", "initdb", "bootstrap", "memberships"}
     elif bound:
-        allowed |= {"entries", "sha256", "keys"}
+        allowed |= {"entries", "sha256", "keys", "catalog_details", "owner", "version", "name", "value", "relocatable",
+                    "conditions", "config_tables", "object_type", "acl", "is_null", "unknown_extensions", "unknown_schemas"}
+        allowed |= PUBLIC_CATALOG_SCHEMAS | {name for name, _, _ in BOUND_EXTENSIONS}
     digest_paths = {"/globals"} | {f"/databases/{db}/{field}" for db in ("postgres", "template1", *CLUSTER_DATABASES)
         for field in ("schema", "data", "catalog", "metadata/acl/sha256", "metadata/settings/sha256")}
     missing, visits = object(), 0
@@ -496,7 +547,13 @@ def _public_oracle_diff(expected, observed, *, stage=None, bound=False):
             # projected fields get a digest; no setting/comment/name value is exported.
             for name, value in (("expected_sha256", left), ("actual_sha256", right)):
                 row[name] = (None if value is missing else value
-                    if path in digest_paths and type(value) is str and cluster.SHA.fullmatch(value) else cluster.digest(value))
+                    if (path in digest_paths or "/catalog_details/" in path and path.endswith("/sha256"))
+                    and type(value) is str and cluster.SHA.fullmatch(value) else cluster.digest(value))
+            if "/catalog_details/" in path:
+                for name, value in (("expected_value", left), ("actual_value", right)):
+                    if (value is None or type(value) is bool or type(value) is int and 0 <= value <= 128
+                            or type(value) is str and value in PUBLIC_CATALOG_VALUES):
+                        row[name] = value
         report["differences"].append(row)
         if len(report["differences"]) > 16 or len(json.dumps(report, sort_keys=True).encode()) > 4096:
             report["differences"].pop()
@@ -507,6 +564,8 @@ def _public_oracle_diff(expected, observed, *, stage=None, bound=False):
         visits += 1
         if report["truncated"]:
             return
+        if bound and left is not missing and right is not missing and cluster.digest(left) == cluster.digest(right):
+            return  # Equal catalog subtrees must not spend the fixed visit/output budget.
         if visits > 512 or depth > 12:
             report["truncated"] = True
         elif left is missing or right is missing:

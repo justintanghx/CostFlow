@@ -337,6 +337,13 @@ def capture(run, container_id, excluded_role, *, details=None, manifest=None, so
               "globals": digest(globals_), "databases": {}}
     if manifest is not None:
         require(set(databases) == set(manifest["database_metadata_sha256"]), "cluster_database_manifest_mismatch")
+    public_observer = None
+    if manifest is not None:
+        try:
+            public_observer = getattr(run, "_observe_public_bound_oracle", None)
+        except Exception:
+            pass
+    public_catalogs = {} if public_observer is not None else None
     catalogs = {} if details is not None else None
     for name, meta in sorted(databases.items()):
         if manifest is not None:
@@ -347,6 +354,8 @@ def capture(run, container_id, excluded_role, *, details=None, manifest=None, so
                 "data": native_hash(run, container_id, name, "--data-only")}
         catalog = query(run, container_id, name, CATALOG_SQL)
         result["databases"][name] = dict(item, catalog=digest(catalog))
+        if public_catalogs is not None:
+            public_catalogs[name] = catalog
         if catalogs is not None:
             catalogs[name] = dict(item, catalog=catalog)
     if details is not None:
@@ -357,13 +366,16 @@ def capture(run, container_id, excluded_role, *, details=None, manifest=None, so
             details.clear()
             details["unavailable"] = True
     # Only the fixed public run implements this observer. Pass the already
-    # protected v3 oracle, never decomposed globals/catalogs or setting values.
-    if manifest is not None:
+    # protected v3 oracle plus same-query catalogs for its fixed safe projection.
+    # Private callers have no observer and collect no public_catalogs.
+    if public_observer is not None:
         try:
-            observer = getattr(run, "_observe_public_bound_oracle", None)
-            if observer is not None:
-                snapshot = json.dumps(result)
-                observer(json.loads(snapshot) if len(snapshot.encode()) <= 65536 else None)
+            snapshot = json.dumps({"oracle": result, "catalogs": public_catalogs})
+            if len(snapshot.encode()) <= 65536:
+                copied = json.loads(snapshot)
+                public_observer(copied["oracle"], catalogs=copied["catalogs"])
+            else:
+                public_observer(None)
         except Exception:
             pass  # Observation cannot change acceptance or prevent owned cleanup.
     return result
