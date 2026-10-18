@@ -344,6 +344,7 @@ def bound_cluster_preparation():
 class _BoundFixtureRun(_PristineFixtureRun):
     def __init__(self, role, *, runner=None):
         self.public_run_root = None
+        self._public_bound_oracle = {"unavailable": True}
         self.owner, self.active_children, self.directory_identity = None, set(), None
         body = _bound_bootstrap(role)
         limits = dict(request_sha256=cloud.fingerprint([bound_cluster_preparation(), role]),
@@ -357,6 +358,19 @@ class _BoundFixtureRun(_PristineFixtureRun):
         self.bootstrap_role = role
         self.bootstrap = body
         self.runtime_identity = cloud._runtime_identity(body, profile="pristine")
+
+    def _observe_public_bound_oracle(self, value):
+        self._public_bound_oracle = {"unavailable": True}
+        if (self.bootstrap_role in (BOUND_SOURCE_BOOTSTRAP, CLUSTER_TARGET_BOOTSTRAP)
+                and type(value) is dict and value.get("schema") == cluster.BOUND_ORACLE_SCHEMA
+                and type(value.get("globals")) is str and cluster.SHA.fullmatch(value["globals"])
+                and set(value.get("databases", {})) == {"postgres", "template1", *CLUSTER_DATABASES}
+                and all(type(item.get("catalog")) is str and cluster.SHA.fullmatch(item["catalog"])
+                        and type(item["metadata"]["settings"]) is dict
+                        and set(item["metadata"]["settings"]) == {"keys", "sha256"}
+                        for item in value["databases"].values())
+                and len(json.dumps(value).encode()) <= 65536):
+            self._public_bound_oracle = value
 
     def _check_defaults(self):
         cloud.require(cluster.query(self, self.pg_id, "postgres", cluster.SETTINGS_SQL) == [
@@ -444,7 +458,7 @@ def run_cluster_fixture(*, runner=None, bound=False):
         return _run_cluster_fixture(runner=runner, bound=bound)
 
 
-def _public_oracle_diff(expected, observed, *, stage=None):
+def _public_oracle_diff(expected, observed, *, stage=None, bound=False):
     """Fixed public fixture paths/types only; no values or arbitrary key text."""
     report = dict(schema="costflow.public_oracle_diff.v1", status="unavailable", differences=[], truncated=False)
     if stage is not None and stage not in {
@@ -452,7 +466,9 @@ def _public_oracle_diff(expected, observed, *, stage=None):
         return report
     if stage is not None:
         report["stage"] = stage
-    schema = cluster.BASELINE_SCHEMA if stage is not None else cluster.ORACLE_SCHEMA
+    if bound and stage is not None:
+        return report
+    schema = cluster.BASELINE_SCHEMA if stage is not None else cluster.BOUND_ORACLE_SCHEMA if bound else cluster.ORACLE_SCHEMA
     if any(type(v) is not dict or v.get("schema") != schema or v.get("unavailable")
            for v in (expected, observed)):
         return report
@@ -463,6 +479,10 @@ def _public_oracle_diff(expected, observed, *, stage=None):
         "parameter_acl_count", "role_security_label_count", "external_tablespace_count", "verified_initdb_bootstrap_oid"}
     if stage is not None:
         allowed = {"schema", "initdb", "bootstrap", "memberships"}
+    elif bound:
+        allowed |= {"entries", "sha256", "keys"}
+    digest_paths = {"/globals"} | {f"/databases/{db}/{field}" for db in ("postgres", "template1", *CLUSTER_DATABASES)
+        for field in ("schema", "data", "catalog", "metadata/acl/sha256", "metadata/settings/sha256")}
     missing, visits = object(), 0
 
     def typename(value):
@@ -470,7 +490,14 @@ def _public_oracle_diff(expected, observed, *, stage=None):
                 list: "array", dict: "object"}.get(type(value), "missing" if value is missing else "unsupported")
 
     def add(path, kind, left, right):
-        report["differences"].append(dict(path=path, kind=kind, expected_type=typename(left), observed_type=typename(right)))
+        row = dict(path=path, kind=kind, expected_type=typename(left), observed_type=typename(right))
+        if bound:
+            # Existing oracle hashes remain literal hashes. Other mismatching
+            # projected fields get a digest; no setting/comment/name value is exported.
+            for name, value in (("expected_sha256", left), ("actual_sha256", right)):
+                row[name] = (None if value is missing else value
+                    if path in digest_paths and type(value) is str and cluster.SHA.fullmatch(value) else cluster.digest(value))
+        report["differences"].append(row)
         if len(report["differences"]) > 16 or len(json.dumps(report, sort_keys=True).encode()) > 4096:
             report["differences"].pop()
             report["truncated"] = True
@@ -521,7 +548,7 @@ def _run_cluster_fixture(*, runner=None, bound=False):
 
     def diagnose(observed):
         result["oracle_diff"] = dict(schema="costflow.public_oracle_diff.v1", status="unavailable")
-        result["oracle_diff"] = _public_oracle_diff(source_details, observed)
+        result["oracle_diff"] = _public_oracle_diff(source_details, observed, **({"bound": True} if bound else {}))
 
     def diagnose_initdb(expected, observed):
         result["oracle_diff"] = dict(schema="costflow.public_oracle_diff.v1", status="unavailable", stage=stage)
@@ -604,6 +631,7 @@ def _run_cluster_fixture(*, runner=None, bound=False):
                     # Actual native script hash and resident protected metadata,
                     # then full source inventory/proof through the v3 route.
                     expected = cluster.capture(current, current.pg_id, CLUSTER_TARGET_BOOTSTRAP, manifest=manifest, source=True)
+                    source_details.update(current._public_bound_oracle)
                     # The real dump-bound manifest must verify exactly the
                     # same source baseline captured before any seed mutation.
                     cloud.require(cluster.baseline(current, current.pg_id, source=manifest) == source_baseline,
@@ -648,6 +676,11 @@ def _run_cluster_fixture(*, runner=None, bound=False):
     except Exception as error:
         result["primary_error"] = cloud._error_record(error, stage)
         result["error_code"] = result["primary_error"]["code"]
+        if bound and current is not None and result["error_code"] == "cluster_independent_oracle_mismatch":
+            try:
+                diagnose(current._public_bound_oracle)
+            except Exception:
+                pass  # A bounded public diff cannot replace the strict mismatch or cleanup.
     finally:
         if current is not None:
             cloud._finish_owned_result(current, result)

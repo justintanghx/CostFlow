@@ -1235,6 +1235,7 @@ def test_public_native_roundtrip_two_fresh_clusters_sequential_with_failures(
         assert report["stage"] == failed_baseline
         if fault in {"baseline_diagnostic_failure", "baseline_diagnostic_failure_cleanup"}:
             assert report["status"] == "unavailable"
+
         else:
             assert len(report["differences"]) <= 16 and len(json.dumps(report).encode()) <= 4096
             assert report["truncated"] == (fault == "baseline_diagnostic_truncated")
@@ -1348,7 +1349,8 @@ def test_bound_public_plan_is_fixed_pure_and_separate_from_v2(monkeypatch):
 
 @pytest.mark.parametrize("fault", [None, "owner", "version", "schema", "acl", "settings", "source_metadata",
                                    "hook_acl", "noop_acl", "target_sql", "both", "source_cleanup", "dump_output", "output",
-                                   "source_identity", "source_membership", "bound_baseline"])
+                                   "source_identity", "source_membership", "bound_baseline",
+                                   "oracle_diagnostic_failure", "oracle_diagnostic_failure_cleanup"])
 def test_bound_public_native_flow_uses_real_v3_oracles_and_existing_owned_backend(
     public_simulation, monkeypatch, fault
 ):
@@ -1404,6 +1406,8 @@ def test_bound_public_native_flow_uses_real_v3_oracles_and_existing_owned_backen
                             if fault in {"target_sql", "both"}:
                                 self.failure = "container_remove" if fault == "both" else None
                                 return self.result(argv, code=3, stderr="PRIVATE-ERROR")
+                            if fault == "oracle_diagnostic_failure_cleanup":
+                                self.failure = "container_remove"
                         else:
                             assert payload == public.BOUND_EXTENSION_SQL.encode()
                             noop[0] = True
@@ -1459,6 +1463,8 @@ def test_bound_public_native_flow_uses_real_v3_oracles_and_existing_owned_backen
         if target:
             if fault in {"owner", "version", "schema"}:
                 result["extensions"][0][{"owner": 2, "version": 1, "schema": 3}[fault]] = "wrong"
+            elif fault in {"oracle_diagnostic_failure", "oracle_diagnostic_failure_cleanup"}:
+                result["extensions"][0][2] = "wrong"
             if fault == "acl" or fault == "noop_acl" and noop[0]:
                 result["schemas"] = [["vault", "supabase_admin", ["wrong=U/supabase_admin"]]]
         return result
@@ -1484,6 +1490,10 @@ def test_bound_public_native_flow_uses_real_v3_oracles_and_existing_owned_backen
     monkeypatch.setattr(cluster, "capture", capture)
     monkeypatch.setattr(cluster, "native_hash", lambda *args: "a" * 64)
     monkeypatch.setattr(cluster, "sql", lambda *args: "a" * 32)
+    if fault in {"oracle_diagnostic_failure", "oracle_diagnostic_failure_cleanup"}:
+        def broken(*args, **kwargs):
+            raise ValueError("PRIVATE-DIAGNOSTIC-ERROR")
+        monkeypatch.setattr(public, "_public_oracle_diff", broken)
     class Output(io.StringIO):
         def write(self, value):
             if fault == "output":
@@ -1508,9 +1518,19 @@ def test_bound_public_native_flow_uses_real_v3_oracles_and_existing_owned_backen
         assert result["source_manifest"] == manifests[0] and result["artifact"]["sha256"] == raw_sha
         assert result["clusters"][1]["extension_if_not_exists_preserved_oracles"] is True
         assert events == ["new_cluster", "source_extensions", "native_dumpall", "new_cluster", "target_restore", "target_noop"]
-    elif fault in {"owner", "version", "schema", "acl", "settings", "noop_acl"}:
+    elif fault in {"owner", "version", "schema", "acl", "settings", "noop_acl",
+                   "oracle_diagnostic_failure", "oracle_diagnostic_failure_cleanup"}:
         assert result["primary_error"]["code"] == "cluster_independent_oracle_mismatch"
         assert result["primary_error"]["stage"] == ("target_extension_noop" if fault == "noop_acl" else "target_restore")
+        report = result["oracle_diff"]
+        if fault.startswith("oracle_diagnostic"):
+            assert report["status"] == "unavailable" and "PRIVATE" not in json.dumps(report)
+        else:
+            assert report["status"] == "different" and not report["truncated"]
+            field = "/metadata/settings/sha256" if fault == "settings" else "/catalog"
+            row = next(row for row in report["differences"] if row["path"] == "/databases/postgres" + field)
+            assert row["expected_sha256"] != row["actual_sha256"]
+            assert cluster.SHA.fullmatch(row["expected_sha256"]) and cluster.SHA.fullmatch(row["actual_sha256"])
     elif fault in {"target_sql", "both"}:
         assert result["primary_error"]["code"] == "cluster_native_psql_failed"
     elif fault in {"source_identity", "source_membership"}:
@@ -1519,9 +1539,9 @@ def test_bound_public_native_flow_uses_real_v3_oracles_and_existing_owned_backen
     elif fault == "bound_baseline":
         assert result["primary_error"] == {"code": "cluster_fixture_source_baseline_changed", "stage": "source_capture"}
         assert source_baselines[0] == 3 and "target_restore" not in events
-    assert result["cleanup"]["complete"] == (fault not in {"both", "source_cleanup"})
-    assert (result["cleanup_error"] is not None) == (fault in {"both", "source_cleanup"})
-    if fault not in {"both", "source_cleanup"}:
+    assert result["cleanup"]["complete"] == (fault not in {"both", "source_cleanup", "oracle_diagnostic_failure_cleanup"})
+    assert (result["cleanup_error"] is not None) == (fault in {"both", "source_cleanup", "oracle_diagnostic_failure_cleanup"})
+    if fault not in {"both", "source_cleanup", "oracle_diagnostic_failure_cleanup"}:
         assert not docker.volumes and not docker.containers and not list(public_simulation.iterdir())
 
 
@@ -1816,3 +1836,144 @@ def test_v3_private_branch_uses_same_owned_backend_and_requires_oracle(
     )
     assert "costflow-pristine-bootstrap" in pg
     assert ("--locale=en_US.UTF-8" in " ".join(pg)) is bound
+
+
+@pytest.mark.parametrize("field", ["globals", "schema", "data", "catalog", "settings", "acl_count", "comment"])
+def test_public_bound_diff_keeps_exact_field_paths_and_safe_expected_actual_digests(field):
+    left = deepcopy(bound_contract()["oracle"])
+    if field == "globals":
+        a, key, path = left, "globals", "/globals"
+    elif field in {"schema", "data", "catalog"}:
+        a, key, path = left["databases"]["postgres"], field, "/databases/postgres/" + field
+    elif field == "settings":
+        a, key, path = left["databases"]["postgres"]["metadata"]["settings"], "sha256", "/databases/postgres/metadata/settings/sha256"
+    elif field == "acl_count":
+        a, key, path = left["databases"]["postgres"]["metadata"]["acl"], "entries", "/databases/postgres/metadata/acl/entries"
+    else:
+        a, key, path = left["databases"]["postgres"]["metadata"], "comment", "/databases/postgres/metadata/comment"
+    a[key] = 4 if field == "acl_count" else "a" * 64
+    right = deepcopy(left)
+    b = right
+    for component in path.split("/")[1:-1]:
+        b = b[component]
+    b[key] = 5 if field == "acl_count" else "b" * 64
+    report = public._public_oracle_diff(left, right, bound=True)
+    assert report["status"] == "different" and not report["truncated"]
+    row, = report["differences"]
+    assert row["path"] == path
+    if field in {"acl_count", "comment"}:
+        assert row["expected_sha256"] == cluster.digest(a[key]) and row["actual_sha256"] == cluster.digest(b[key])
+    else:
+        assert row["expected_sha256"] == "a" * 64 and row["actual_sha256"] == "b" * 64
+    assert public._public_oracle_diff(left, right)["status"] == "unavailable"
+
+
+def test_public_bound_diff_is_bounded_and_never_exports_projection_values_or_unknown_keys():
+    left = dict(schema=cluster.BOUND_ORACLE_SCHEMA, roles=["PRIVATE-EXPECTED-ROLE"] * 40,
+                globals="a" * 64, databases={})
+    right = dict(schema=cluster.BOUND_ORACLE_SCHEMA, roles=["PRIVATE-ACTUAL-ROLE"] * 40,
+                 globals="b" * 64, databases={})
+    report = public._public_oracle_diff(left, right, bound=True)
+    assert report["status"] == "different" and report["truncated"]
+    assert 0 < len(report["differences"]) <= 16 and len(json.dumps(report, sort_keys=True).encode()) <= 4096
+    assert "PRIVATE" not in json.dumps(report)
+    left["databases"] = {"PRIVATE-KEY": "PRIVATE-EXPECTED-SETTING-VALUE"}
+    right["databases"] = {"PRIVATE-KEY": "PRIVATE-ACTUAL-SETTING-VALUE"}
+    left["roles"] = right["roles"] = []
+    report = public._public_oracle_diff(left, right, bound=True)
+    assert any(row["path"].endswith("/unexpected_key") for row in report["differences"])
+    assert "PRIVATE" not in json.dumps(report)
+
+
+@pytest.mark.parametrize("caller", ["public_source", "public_target", "private", "public_observer_failure", "public_observer_mutation"])
+def test_same_capture_public_observer_receives_only_protected_v3_projection_without_extra_queries(monkeypatch, caller):
+    value = bound_contract()
+    expected = value["oracle"]
+    for before, after in zip(("app_one", "app_two"), public.CLUSTER_DATABASES, strict=True):
+        expected["databases"][after] = expected["databases"].pop(before)
+    manifest = value["source_manifest"]
+    manifest["database_metadata_sha256"] = {db: cluster.digest(item["metadata"]) for db, item in expected["databases"].items()}
+    source = caller == "public_source"
+    run = ScriptRun() if caller == "private" else public._BoundFixtureRun.__new__(public._BoundFixtureRun)
+    run.bootstrap_role = "supabase_admin" if source else ROLE
+    if caller != "private":
+        run._public_bound_oracle = {"unavailable": True}
+    queries, hashes = [], []
+
+    def query(run, cid, db, statement):
+        queries.append(statement)
+        if statement == cluster.GLOBAL_SQL.replace("__TASK__", "" if source else ROLE):
+            observation = global_observation(run.bootstrap_role)
+            observation["roles"].append(["supabase_admin", True, "PRIVATE-ROLE-CONFIG-SENTINEL"])
+            return observation
+        if statement == cluster.DATABASE_SQL:
+            return {db: dict(item["metadata"], acl=["cf_owner=CTc/cf_owner", "=c/cf_owner", "cf_reader=c/cf_owner", "cf_member=c/cf_owner"],
+                settings=[[None, ["search_path=public, extensions", "app.settings.jwt_secret=UNIT-SETTING-PRIVATE-SENTINEL"]]])
+                for db, item in expected["databases"].items()}
+        assert statement == cluster.CATALOG_SQL
+        return dict(schemas=[], extensions=deepcopy(public.BOUND_READBACK_EXPECTED["extensions"]), default_acls=[])
+
+    def native_hash(*args):
+        hashes.append(args)
+        return "a" * 64
+
+    if caller == "public_observer_failure":
+        def broken(value):
+            raise ValueError("PRIVATE-OBSERVER-ERROR")
+        run._observe_public_bound_oracle = broken
+    elif caller == "public_observer_mutation":
+        def mutate(value):
+            value["globals"] = "f" * 64
+            value["databases"].clear()
+        run._observe_public_bound_oracle = mutate
+    monkeypatch.setattr(cluster, "query", query)
+    monkeypatch.setattr(cluster, "native_hash", native_hash)
+    observed = cluster.capture(run, "a" * 64, ROLE, manifest=manifest, source=source)
+    assert observed["schema"] == cluster.BOUND_ORACLE_SCHEMA and len(queries) == 6 and len(hashes) == 8
+    assert "PRIVATE" not in json.dumps(observed)
+    if caller == "private":
+        assert not hasattr(run, "_public_bound_oracle") and not hasattr(run, "_observe_public_bound_oracle")
+    elif caller in {"public_observer_failure", "public_observer_mutation"}:
+        assert run._public_bound_oracle == {"unavailable": True}
+        assert set(observed["databases"]) == {"postgres", "template1", *public.CLUSTER_DATABASES}
+        assert observed["globals"] != "f" * 64
+    else:
+        assert run._public_bound_oracle == observed and run._public_bound_oracle is not observed
+    with pytest.raises(retained.RestoreFailure, match="cluster_private_details_forbidden"):
+        cluster.capture(run, "a" * 64, ROLE, manifest=manifest, source=source, details={})
+
+
+@pytest.mark.parametrize("invalid", ["scope", "bytes", "raw_globals", "raw_catalog", "raw_settings"])
+def test_fixed_public_bound_observation_rejects_oversize_scope_or_raw_details(invalid):
+    run = public._BoundFixtureRun.__new__(public._BoundFixtureRun)
+    run.bootstrap_role = "supabase_admin"
+    observed = deepcopy(bound_contract()["oracle"])
+    for before, after in zip(("app_one", "app_two"), public.CLUSTER_DATABASES, strict=True):
+        observed["databases"][after] = observed["databases"].pop(before)
+    if invalid == "scope":
+        observed["databases"]["other_database"] = observed["databases"].pop("postgres")
+    elif invalid == "bytes":
+        observed["databases"]["postgres"]["metadata"]["comment"] = "PUBLIC-LARGE-COMMENT" * 5000
+    elif invalid == "raw_globals":
+        observed["globals"] = {"roles": [["PRIVATE-ROLE-CONFIG"]]}
+    elif invalid == "raw_catalog":
+        observed["databases"]["postgres"]["catalog"] = {"extensions": [["pgcrypto", "PRIVATE-DETAIL"]]}
+    else:
+        observed["databases"]["postgres"]["metadata"]["settings"] = [[None, ["app.secret=PRIVATE-SETTING"]]]
+    run._observe_public_bound_oracle(observed)
+    assert run._public_bound_oracle == {"unavailable": True}
+
+
+def test_actual_private_class_still_has_no_public_observer_and_rejects_callbacks_before_io(monkeypatch):
+    run = cloud.CloudDockerRun.__new__(cloud.CloudDockerRun)
+    run.bootstrap_role = ROLE
+    assert not hasattr(run, "_observe_public_bound_oracle") and not hasattr(run, "_public_bound_oracle")
+    value = bound_contract()
+    def forbidden(*args, **kwargs):
+        pytest.fail("private diagnostic attempted SQL or a callback")
+    run.command = forbidden
+    monkeypatch.setattr(cluster, "query", forbidden)
+    with pytest.raises(retained.RestoreFailure, match="cluster_private_details_forbidden"):
+        cluster.capture(run, "a" * 64, ROLE, manifest=value["source_manifest"], details={})
+    with pytest.raises(retained.RestoreFailure, match="cluster_private_details_forbidden"):
+        cluster.restore(run, "a" * 64, -1, value["oracle"], {}, manifest=value["source_manifest"], oracle_diagnostics=forbidden)

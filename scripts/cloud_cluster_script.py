@@ -356,6 +356,16 @@ def capture(run, container_id, excluded_role, *, details=None, manifest=None, so
         except Exception:
             details.clear()
             details["unavailable"] = True
+    # Only the fixed public run implements this observer. Pass the already
+    # protected v3 oracle, never decomposed globals/catalogs or setting values.
+    if manifest is not None:
+        try:
+            observer = getattr(run, "_observe_public_bound_oracle", None)
+            if observer is not None:
+                snapshot = json.dumps(result)
+                observer(json.loads(snapshot) if len(snapshot.encode()) <= 65536 else None)
+        except Exception:
+            pass  # Observation cannot change acceptance or prevent owned cleanup.
     return result
 
 

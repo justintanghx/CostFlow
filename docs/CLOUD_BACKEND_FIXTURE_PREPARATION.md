@@ -551,3 +551,37 @@ such output. Existing client output caps, timeouts, ownership, privileges,
 preloads and resource/cleanup limits are unchanged. This source delivery runs
 only new offline diagnostic checks; B's later one directed native run remains
 separate and is not automatically started here.
+
+The independently reported8318f1c0 native run reached target restore after
+successful seven-extension source seed and a16084-byte dump, then rejected at
+cluster_independent_oracle_mismatch after76.92s. Reported cleanup covered four
+containers, two volumes, two directories and328 process identities. Independent
+review confirms exact_oracle_difference_retained=false in the existing evidence
+(Library libfile_f5d60767794c8191a5b598f37d81235f v0). This executor read its
+97338-byte ZIP metadata, but standard materialization failed; it did not read
+or rehash the ZIP. No particular oracle field or owner/ACL/hash-definition defect
+is established by that evidence, and none is repaired or normalized here.
+
+The loss is in the bound branch of cluster.restore: it captures observed,
+compares it strictly and raises the generic mismatch without retaining observed.
+That branch rejects oracle_diagnostics, capture rejects decomposed details,
+and the public formatter previously accepted only v2. The fixed public run now
+implements a bounded observer of the same capture's v3 result. It retains only
+the already protected oracle projection, with digested globals/catalogs and
+protected settings/ACL metadata; it accepts neither raw details nor an unrelated
+DB scope. The64KiB internal observation cap adds no query, container, parser,
+input parameter or native execution. Private run classes implement no observer;
+their existing details/callback prohibitions remain intact.
+
+On a strict mismatch, the public controller compares the saved source and target
+projections before cleanup. oracle_diff retains at most16 differences/4096 total
+JSON bytes, with fixed field paths, kinds/types and expected_sha256/actual_sha256.
+Original oracle digest fields are preserved as digest strings; other differing
+projected values are hashed, including comments, role names and counts. No
+setting value, role configuration, comment text or arbitrary key is exported.
+Oversize/unavailable observation or failed formatting records unavailable;
+primary mismatch and independent cleanup reporting remain unchanged. Source
+SQL, target SQL, role/ACL/extension acceptance, normalization, oracle digest
+definitions, private pin, startup/preload settings and resource limits are
+unchanged. This delivery contains offline diff/observer/failure tests only;
+no new native run is performed or automatically requested.
