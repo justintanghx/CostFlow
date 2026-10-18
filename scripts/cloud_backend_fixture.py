@@ -206,6 +206,9 @@ CLUSTER_DUMP_COMMAND = ('set -euo pipefail; pg_dumpall --no-password --host=/run
 # One compiled public v3 sample. These are deliberately fake, public values;
 # only their protected metadata digests enter the manifest/oracle/output.
 BOUND_SOURCE_BOOTSTRAP = "supabase_admin"
+BOUND_PG_NET_DATABASE = CLUSTER_DATABASES[0]
+BOUND_CLUSTER_DUMP_COMMAND = ('set -euo pipefail; pg_dumpall --clean --if-exists --no-password '
+    '--host=/run/postgresql --username="$1" --no-role-passwords --no-tablespaces --quote-all-identifiers | base64 -w0')
 BOUND_EXTENSIONS = (
     ("pg_graphql", "1.5.11", "graphql"), ("pg_net", "0.14.0", "extensions"),
     ("pg_stat_statements", "1.10", "extensions"), ("pgcrypto", "1.3", "extensions"),
@@ -270,7 +273,7 @@ BOUND_READBACK_EXPECTED = dict(extensions=[[name, version, "supabase_admin", sch
     for name, version, schema in BOUND_EXTENSIONS], vault_rows=1, vault_row_matches=True, hook_acls=[True] * 6)
 BOUND_SETTINGS_SQL = """SELECT json_build_array(current_setting('session_preload_libraries'),
  current_setting('supautils.privileged_extensions'),current_setting('supautils.privileged_extensions_superuser'),
- current_setting('supautils.privileged_extensions_custom_scripts_path'))"""
+ current_setting('supautils.privileged_extensions_custom_scripts_path'),current_setting('pg_net.database_name'))"""
 
 
 def _bound_bootstrap(role):
@@ -292,6 +295,7 @@ def _bound_bootstrap(role):
                         checks + "source /usr/local/bin/docker-entrypoint.sh\n", 1)
     return body[:-len(tail)] + (
         "-c shared_preload_libraries=pg_net -c session_preload_libraries=supautils "
+        "-c pg_net.database_name=" + BOUND_PG_NET_DATABASE + " "
         "-c supautils.privileged_extensions='" + ",".join(name for name, _, _ in BOUND_EXTENSIONS) + "' "
         "-c supautils.privileged_extensions_superuser=supabase_admin "
         "-c supautils.privileged_extensions_custom_scripts_path=" + BOUND_HOOK_ROOT + "\n")
@@ -339,6 +343,7 @@ def bound_cluster_preparation():
                 extension_owner="supabase_admin",
                 extensions=[list(row) for row in BOUND_EXTENSIONS], image_hooks=dict(BOUND_HOOKS),
                 seed_sha256=cloud.fingerprint([BOUND_GLOBAL_SEED, CLUSTER_SEED_SQL, BOUND_EXTENSION_SQL, BOUND_VAULT_SQL]),
+                dump_command_sha256=cloud.fingerprint(BOUND_CLUSTER_DUMP_COMMAND), pg_net_database=BOUND_PG_NET_DATABASE,
                 execution_option="--run-fixed-public-bound-cluster-fixture",
                 source_startup=cloud._runtime_identity(_bound_bootstrap(BOUND_SOURCE_BOOTSTRAP), profile="pristine"),
                 target_startup=cloud._runtime_identity(_bound_bootstrap(CLUSTER_TARGET_BOOTSTRAP), profile="pristine"),
@@ -426,7 +431,7 @@ class _BoundFixtureRun(_PristineFixtureRun):
             "/var/lib/postgresql/data", "/var/lib/postgresql/data/postgresql.conf",
             "/var/lib/postgresql/data/pg_hba.conf", "pg_net", "", "/run/postgresql"], "cluster_bound_settings_rejected")
         cloud.require(cluster.query(self, self.pg_id, "postgres", BOUND_SETTINGS_SQL) == [
-            "supautils", ",".join(name for name, _, _ in BOUND_EXTENSIONS), "supabase_admin", BOUND_HOOK_ROOT],
+            "supautils", ",".join(name for name, _, _ in BOUND_EXTENSIONS), "supabase_admin", BOUND_HOOK_ROOT, BOUND_PG_NET_DATABASE],
             "cluster_bound_settings_rejected")
 
 
@@ -665,7 +670,7 @@ def _run_cluster_fixture(*, runner=None, bound=False):
                                cluster.baseline(current, current.pg_id, initdb_diagnostics=diagnose_initdb)) == source_baseline,
                               "cluster_fixture_source_baseline_changed")
                 stage = "source_dump"
-                encoded = current.docker("exec", current.pg_id, "/bin/bash", "-c", CLUSTER_DUMP_COMMAND,
+                encoded = current.docker("exec", current.pg_id, "/bin/bash", "-c", BOUND_CLUSTER_DUMP_COMMAND if bound else CLUSTER_DUMP_COMMAND,
                                          "costflow-public-pg-dumpall", role, seconds=120)
                 raw = base64.b64decode(encoded, validate=True)
                 cloud.require(0 < len(raw) <= 49152, "cluster_fixture_dump_limit")

@@ -1311,7 +1311,11 @@ def test_bound_public_plan_is_fixed_pure_and_separate_from_v2(monkeypatch):
     plan = json.loads(output.getvalue())
     old = public.cluster_preparation()
     assert plan["contract_schema"] == cluster.BOUND_CONTRACT_SCHEMA and plan["source_capture"] is True
-    assert plan["public_limits"] == old["public_limits"] and plan["dump_command_sha256"] == old["dump_command_sha256"]
+    assert plan["public_limits"] == old["public_limits"]
+    assert plan["dump_command_sha256"] == cloud.fingerprint(public.BOUND_CLUSTER_DUMP_COMMAND) != old["dump_command_sha256"]
+    assert plan["pg_net_database"] == public.CLUSTER_DATABASES[0]
+    assert "pg_dumpall --clean --if-exists " in public.BOUND_CLUSTER_DUMP_COMMAND
+    assert "--clean" not in public.CLUSTER_DUMP_COMMAND
     assert plan["source_bootstrap"] == "supabase_admin" != plan["target_bootstrap"]
     assert plan["locale"] == "en_US.UTF-8" and len(plan["extensions"]) == 7
     assert old["contract_schema"] == cluster.CONTRACT_SCHEMA
@@ -1321,6 +1325,7 @@ def test_bound_public_plan_is_fixed_pure_and_separate_from_v2(monkeypatch):
         assert body.startswith("set -euo pipefail\nexport PATH=/usr/local/bin:/usr/bin:/bin")
         assert f'test "$POSTGRES_USER" = {role}' in body and "--locale=en_US.UTF-8" in body
         assert "shared_preload_libraries=pg_net " in body and "session_preload_libraries=supautils " in body
+        assert "-c pg_net.database_name=cf_cluster_one " in body
         assert "privileged_extensions_superuser=supabase_admin" in body
         assert plan[key]["bootstrap_sha256"] == public.hashlib.sha256(body.encode()).hexdigest()
         assert plan[key]["startup_sha256"] != old[key]["startup_sha256"]
@@ -1352,7 +1357,8 @@ def test_bound_public_plan_is_fixed_pure_and_separate_from_v2(monkeypatch):
                                    "source_identity", "source_membership", "bound_baseline",
                                    "oracle_diagnostic_failure", "oracle_diagnostic_failure_cleanup",
                                    "schema_owner", "schema_acl", "default_acl", "conditions",
-                                   "catalog_projection_failure", "catalog_projection_failure_cleanup"])
+                                   "catalog_projection_failure", "catalog_projection_failure_cleanup",
+                                   "postgres_acl_missing", "postgres_settings_missing", "legacy_special_metadata_missing", "target_baseline"])
 def test_bound_public_native_flow_uses_real_v3_oracles_and_existing_owned_backend(
     public_simulation, monkeypatch, fault
 ):
@@ -1365,6 +1371,7 @@ def test_bound_public_native_flow_uses_real_v3_oracles_and_existing_owned_backen
     raw_sha = public.hashlib.sha256(raw).hexdigest()
     noop = [False]
     source_baselines = [0]
+    target_baselines = [0]
     metadata = {name: dict(oracle()["databases"]["postgres"]["metadata"],
         owner=public.BOUND_SOURCE_BOOTSTRAP if name in ("postgres", "template1") else "cf_owner",
         is_template=name == "template1", collate="en_US.UTF-8", ctype="en_US.UTF-8")
@@ -1392,7 +1399,7 @@ def test_bound_public_native_flow_uses_real_v3_oracles_and_existing_owned_backen
                 assert not self.volumes and not self.containers, "source not fully destroyed before fresh target"
                 events.append("new_cluster")
             if args[0] == "exec" and "/bin/bash" in args:
-                assert public.CLUSTER_DUMP_COMMAND in args
+                assert public.BOUND_CLUSTER_DUMP_COMMAND in args
                 events.append("native_dumpall")
                 if fault == "source_cleanup":
                     self.failure = "container_remove"
@@ -1433,7 +1440,7 @@ def test_bound_public_native_flow_uses_real_v3_oracles_and_existing_owned_backen
             return ["/var/lib/postgresql/data", "/var/lib/postgresql/data/postgresql.conf",
                     "/var/lib/postgresql/data/pg_hba.conf", "pg_net", "", "/run/postgresql"]
         if statement == public.BOUND_SETTINGS_SQL:
-            return ["supautils", ",".join(row[0] for row in public.BOUND_EXTENSIONS), "supabase_admin", public.BOUND_HOOK_ROOT]
+            return ["supautils", ",".join(row[0] for row in public.BOUND_EXTENSIONS), "supabase_admin", public.BOUND_HOOK_ROOT, public.BOUND_PG_NET_DATABASE]
         if statement == public.CLUSTER_READBACK_SQL:
             return deepcopy(public.CLUSTER_READBACK_EXPECTED)
         if statement == public.BOUND_READBACK_SQL:
@@ -1445,6 +1452,10 @@ def test_bound_public_native_flow_uses_real_v3_oracles_and_existing_owned_backen
             result = deepcopy(metadata)
             if target and fault == "settings" or not target and fault == "source_metadata":
                 result["postgres"]["settings"][0][1][0] += "CHANGED"
+            if target and fault in {"postgres_acl_missing", "legacy_special_metadata_missing"}:
+                result["postgres"]["acl"] = None
+            if target and fault in {"postgres_settings_missing", "legacy_special_metadata_missing"}:
+                result["postgres"]["settings"] = []
             return result
         if statement.startswith(cluster.GLOBAL_SQL.split("__TASK__")[0]):
             assert statement == cluster.GLOBAL_SQL.replace("__TASK__", ROLE if target else "")
@@ -1459,7 +1470,11 @@ def test_bound_public_native_flow_uses_real_v3_oracles_and_existing_owned_backen
                     proof["bootstrap"][1] = public.CLUSTER_SOURCE_BOOTSTRAP
                 elif fault == "source_membership":
                     proof["memberships"][0][4] = "10"
-            return dict(task=[True] if not target and fault == "bound_baseline" and source_baselines[0] == 3 else [], initdb=proof)
+            else:
+                target_baselines[0] += 1
+            changed = (not target and fault == "bound_baseline" and source_baselines[0] == 3
+                       or target and fault == "target_baseline" and target_baselines[0] == 2)
+            return dict(task=[True] if changed else [], initdb=proof)
         assert statement == cluster.CATALOG_SQL
         result = dict(schemas=[["vault", "supabase_admin", ["postgres=U/supabase_admin"]]],
             extensions=[[*row, False, ["vault.secrets"] if row[0] == "supabase_vault" else None,
@@ -1540,7 +1555,7 @@ def test_bound_public_native_flow_uses_real_v3_oracles_and_existing_owned_backen
         assert events == ["new_cluster", "source_extensions", "native_dumpall", "new_cluster", "target_restore", "target_noop"]
     elif fault in {"owner", "version", "schema", "acl", "settings", "noop_acl",
                    "oracle_diagnostic_failure", "oracle_diagnostic_failure_cleanup", "schema_owner", "schema_acl", "default_acl", "conditions",
-                   "catalog_projection_failure", "catalog_projection_failure_cleanup"}:
+                   "catalog_projection_failure", "catalog_projection_failure_cleanup", "postgres_acl_missing", "postgres_settings_missing", "legacy_special_metadata_missing"}:
         assert result["primary_error"]["code"] == "cluster_independent_oracle_mismatch"
         assert result["primary_error"]["stage"] == ("target_extension_noop" if fault == "noop_acl" else "target_restore")
         report = result["oracle_diff"]
@@ -1548,10 +1563,16 @@ def test_bound_public_native_flow_uses_real_v3_oracles_and_existing_owned_backen
             assert report["status"] == "unavailable" and "PRIVATE" not in json.dumps(report)
         else:
             assert report["status"] == "different" and not report["truncated"]
-            field = "/metadata/settings/sha256" if fault == "settings" else "/catalog"
+            field = ("/metadata/acl" if fault == "postgres_acl_missing" else "/metadata/settings/sha256"
+                     if fault in {"settings", "postgres_settings_missing", "legacy_special_metadata_missing"} else "/catalog")
             row = next(row for row in report["differences"] if row["path"] == "/databases/postgres" + field)
             assert row["expected_sha256"] != row["actual_sha256"]
             assert cluster.SHA.fullmatch(row["expected_sha256"]) and cluster.SHA.fullmatch(row["actual_sha256"])
+            if fault == "legacy_special_metadata_missing":
+                assert {row["path"] for row in report["differences"]} == {
+                    "/databases/postgres/metadata/acl", "/databases/postgres/metadata/settings/keys",
+                    "/databases/postgres/metadata/settings/sha256"}
+                assert len(report["differences"]) == 3
             expected_paths = {
                 "owner": "/extensions/pg_graphql/owner/value", "version": "/extensions/pg_graphql/version/value",
                 "schema": "/extensions/pg_graphql/schema/value", "schema_owner": "/schemas/vault/owner/value",
@@ -1572,6 +1593,9 @@ def test_bound_public_native_flow_uses_real_v3_oracles_and_existing_owned_backen
     elif fault == "bound_baseline":
         assert result["primary_error"] == {"code": "cluster_fixture_source_baseline_changed", "stage": "source_capture"}
         assert source_baselines[0] == 3 and "target_restore" not in events
+    elif fault == "target_baseline":
+        assert result["primary_error"] == {"code": "cluster_initdb_baseline_changed", "stage": "target_restore"}
+        assert target_baselines[0] == 2 and "target_noop" not in events
     cleanup_failed = fault in {"both", "source_cleanup", "oracle_diagnostic_failure_cleanup", "catalog_projection_failure_cleanup"}
     assert result["cleanup"]["complete"] == (not cleanup_failed)
     assert (result["cleanup_error"] is not None) == cleanup_failed
@@ -1722,7 +1746,7 @@ def test_public_seed_diagnostics_survive_owned_cleanup_and_preserve_both_errors(
             return ["/var/lib/postgresql/data", "/var/lib/postgresql/data/postgresql.conf",
                     "/var/lib/postgresql/data/pg_hba.conf", "pg_net", "", "/run/postgresql"]
         if statement == public.BOUND_SETTINGS_SQL:
-            return ["supautils", ",".join(row[0] for row in public.BOUND_EXTENSIONS), "supabase_admin", public.BOUND_HOOK_ROOT]
+            return ["supautils", ",".join(row[0] for row in public.BOUND_EXTENSIONS), "supabase_admin", public.BOUND_HOOK_ROOT, public.BOUND_PG_NET_DATABASE]
         if statement == cluster.TASK_SQL.replace("__TASK__", "supabase_admin"):
             return dict(task=[], initdb=initdb_identity("supabase_admin"))
         assert statement == public.CLUSTER_READBACK_SQL
@@ -2117,3 +2141,66 @@ def test_public_catalog_diff_keeps_actionable_owner_values_within_existing_total
     assert 0 < len(report["differences"]) <= 16 and len(json.dumps(report, sort_keys=True).encode()) <= 4096
     assert any(row.get("expected_value") == "supabase_admin" and row.get("actual_value") == ROLE
                and "/catalog_details/extensions/" in row["path"] for row in report["differences"])
+
+
+@pytest.mark.parametrize("role", ["supabase_admin", ROLE])
+@pytest.mark.parametrize("worker_database", ["cf_cluster_one", "postgres", "template1", "cf_cluster_two"])
+def test_fixed_clean_profile_requires_exact_late_created_worker_database_before_restore(monkeypatch, role, worker_database):
+    run = public._BoundFixtureRun.__new__(public._BoundFixtureRun)
+    run.bootstrap_role, run.pg_id = role, "a" * 64
+    calls = []
+    def query(run, cid, db, statement):
+        calls.append((db, statement))
+        assert db == "postgres"
+        if statement == cluster.SETTINGS_SQL:
+            return ["/var/lib/postgresql/data", "/var/lib/postgresql/data/postgresql.conf",
+                    "/var/lib/postgresql/data/pg_hba.conf", "pg_net", "", "/run/postgresql"]
+        assert statement == public.BOUND_SETTINGS_SQL
+        return ["supautils", ",".join(name for name, _, _ in public.BOUND_EXTENSIONS),
+                "supabase_admin", public.BOUND_HOOK_ROOT, worker_database]
+    monkeypatch.setattr(cluster, "query", query)
+    if worker_database == "cf_cluster_one":
+        run._check_defaults()
+    else:
+        with pytest.raises(retained.RestoreFailure, match="cluster_bound_settings_rejected"):
+            run._check_defaults()
+    assert len(calls) == 2 and "pg_net.database_name" in calls[-1][1]
+
+
+def test_clean_dump_selection_stays_public_v3_and_uses_unchanged_native_restore_entry(tmp_path, monkeypatch):
+    import shlex
+    command = public.BOUND_CLUSTER_DUMP_COMMAND
+    tokens = shlex.split(command)
+    assert tokens.count("--clean") == tokens.count("--if-exists") == 1
+    assert all(flag in tokens for flag in ("--no-role-passwords", "--no-tablespaces", "--quote-all-identifiers"))
+    assert "--clean" not in shlex.split(public.CLUSTER_DUMP_COMMAND)
+    assert all(part not in command for part in ("sed ", "awk ", "grep ", "pg_restore", "--use-list", "--no-acl", "--no-owner"))
+    # A representative native stream, not generated/executed PostgreSQL output.
+    # It exercises transport of DROP/reconnect commands without SQL rewriting.
+    raw = (b'DROP DATABASE IF EXISTS "cf_cluster_one";\nDROP DATABASE IF EXISTS "cf_cluster_two";\n'
+           b"UPDATE pg_catalog.pg_database SET datistemplate = false WHERE datname = 'template1';\n"
+           b'DROP DATABASE "template1";\nCREATE DATABASE "template1" WITH TEMPLATE = template0;\n'
+           b'\\connect template1\nCREATE DATABASE "cf_cluster_one" WITH TEMPLATE = template0;\n'
+           b'\\connect cf_cluster_one\nCREATE DATABASE "cf_cluster_two" WITH TEMPLATE = template0;\n'
+           b'\\connect cf_cluster_two\nDROP DATABASE "postgres";\n'
+           b'CREATE DATABASE "postgres" WITH TEMPLATE = template0;\n\\connect postgres\n')
+    run = ScriptRun()
+    value = bound_contract()
+    original = run.command
+    def dispatch(argv, **kwargs):
+        if "--file=-" in argv:
+            assert "--dbname=postgres" in argv and "--set=ON_ERROR_STOP=1" in argv
+            assert os.read(kwargs["stdin_fd"], len(raw) + 1) == raw
+            run.calls.append((argv, kwargs))
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        return original(argv, **kwargs)
+    run.command = dispatch
+    monkeypatch.setattr(cluster, "baseline", lambda *args: run.before)
+    monkeypatch.setattr(cluster, "capture", lambda *args, **kwargs: value["oracle"])
+    path = tmp_path / "offline-clean.sql"
+    path.write_bytes(raw)
+    with path.open("rb") as stream:
+        result = cluster.restore(run, "a" * 64, stream.fileno(), value["oracle"], run.before, manifest=value["source_manifest"])
+    assert result["original_script_unmodified"] and result["independent_oracles_matched"]
+    assert all("DROP DATABASE" not in str(argv) for argv, _ in run.calls)
+    assert path.read_bytes() == raw and cloud.ACCEPTED_ADMISSION_SHA256 is None

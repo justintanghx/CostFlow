@@ -612,3 +612,49 @@ No SQL, native hash, acceptance comparison, normalization, query count, private
 observer, resource limit or cleanup policy changes. Projection/formatting failure
 still cannot hide primary or cleanup errors. The original native mismatch is
 not retrospectively identified; this delivery performs offline tests only.
+
+The independently reviewed b57a1086 native result now identifies exactly three
+postgres differences: nondefault database ACL became NULL, settings keys became
+empty and the settings digest changed; no extension/schema diff was reported.
+That76.104s attempt cleaned four containers, two volumes, two directories and328
+process identities (Library libfile_d29acf1de84881918af51848b84aae76 v0,
+129321 bytes,SHA256 feab51c6dcab887c61685fe1e9b70bcdff6c90f409a71d0b82f62708d97c3212).
+The old raw dump was not retained. The cause is established from the fixed argv,
+these three differences and the exact PG15.8 implementation, not a claim to
+have read the missing script: [dumpDatabases](https://github.com/postgres/postgres/blob/REL_15_8/src/bin/pg_dump/pg_dumpall.c)
+uses no createDB mode for postgres/template1 unless --clean is requested;
+[the archiver](https://github.com/postgres/postgres/blob/REL_15_8/src/bin/pg_dump/pg_backup_archiver.c)
+then omits DATABASE PROPERTIES and database ACL entries. Ordinary application
+DBs already use --create, explaining why their metadata did not fail.
+
+Only the fixed public v3 producer now requests native `--clean --if-exists`.
+The complete resulting pg_dumpall stream remains byte-for-byte intact. Its
+command fingerprint is distinct from the unchanged v2 command. No ACL/settings
+repair SQL, TOC filtering, oracle normalization or relaxed comparison is added.
+The proposed TOC workaround is not used: PG15.8 handles DATABASE/PROPERTIES
+according to createDB before the use-list filter.
+
+Both fixed public v3 startups now set pg_net.database_name=cf_cluster_one and
+read it back exactly. [pg_net0.14.0](https://github.com/supabase/pg_net/blob/v0.14.0/src/worker.c)
+otherwise connects its shared worker to postgres even before CREATE EXTENSION.
+Using the compiled existing application DB keeps it away from postgres/template1
+recreation. No maintenance DB, extra container, backend termination, permission
+change or new preload library is introduced. Source cf_cluster_one has no
+pg_net extension; this does not qualify network request execution.
+
+The original restore client still initially connects to postgres. Native PG15.8
+emits application DB drops at the start, when the pristine target has none;
+template1 is restored first while the client is in postgres. It then creates
+cf_cluster_one, creates/connects cf_cluster_two, and finally recreates postgres
+while the client is in cf_cluster_two. The worker cannot connect to the absent
+cf_cluster_one before its initial drop; once that DB is created, it is not
+dropped again. Native pg_dump handles template1's template flag itself.
+The existing full before/after initdb baseline and source/target oracles remain
+mandatory. DB recreation, worker startup/retry behavior, baseline equality,
+dump size and timing still need the next reviewed native result; none is
+claimed from offline tests. All resource/cleanup limits remain unchanged.
+
+This corrects future fixed-public native export. Historical no-clean plain
+backups that omitted these properties still lack that data; current live ACLs
+or settings cannot stand in for an old backup snapshot. Private admission stays
+None and is not opened by the public producer/startup change.
