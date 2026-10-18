@@ -1311,11 +1311,11 @@ def test_bound_public_plan_is_fixed_pure_and_separate_from_v2(monkeypatch):
     old = public.cluster_preparation()
     assert plan["contract_schema"] == cluster.BOUND_CONTRACT_SCHEMA and plan["source_capture"] is True
     assert plan["public_limits"] == old["public_limits"] and plan["dump_command_sha256"] == old["dump_command_sha256"]
-    assert plan["source_bootstrap"] != plan["target_bootstrap"]
+    assert plan["source_bootstrap"] == "supabase_admin" != plan["target_bootstrap"]
     assert plan["locale"] == "en_US.UTF-8" and len(plan["extensions"]) == 7
     assert old["contract_schema"] == cluster.CONTRACT_SCHEMA
     assert "COSTFLOW-PUBLIC-FAKE" not in output.getvalue()
-    for role, key in ((public.CLUSTER_SOURCE_BOOTSTRAP, "source_startup"), (ROLE, "target_startup")):
+    for role, key in ((public.BOUND_SOURCE_BOOTSTRAP, "source_startup"), (ROLE, "target_startup")):
         body = public._bound_bootstrap(role)
         assert body.startswith("set -euo pipefail\nexport PATH=/usr/local/bin:/usr/bin:/bin")
         assert f'test "$POSTGRES_USER" = {role}' in body and "--locale=en_US.UTF-8" in body
@@ -1328,6 +1328,16 @@ def test_bound_public_plan_is_fixed_pure_and_separate_from_v2(monkeypatch):
         assert all(word not in body for word in ("chmod", "chown", "getkey", "pgsodium.getkey", "pg_net/after-create"))
     assert "create_secret(" not in public.BOUND_VAULT_SQL and "decrypted_secrets" not in public.BOUND_VAULT_SQL
     assert all(name in public.BOUND_VAULT_SQL for name in ("nonce", "created_at", "updated_at", "key_id"))
+    assert "CREATE ROLE supabase_admin" not in public.BOUND_GLOBAL_SEED
+    assert "CREATE SCHEMA extensions AUTHORIZATION supabase_admin" in public.BOUND_GLOBAL_SEED
+    assert dict((name, schema) for name, _, schema in public.BOUND_EXTENSIONS) == {
+        "pg_graphql": "graphql", "supabase_vault": "vault",
+        **dict.fromkeys(("pg_net", "pg_stat_statements", "pgcrypto", "pgjwt", "uuid-ossp"), "extensions")}
+    for rejected in (public.CLUSTER_SOURCE_BOOTSTRAP, "other_public_source"):
+        with pytest.raises(retained.RestoreFailure, match="fixture_bootstrap_rejected"):
+            public._bound_bootstrap(rejected)
+    with pytest.raises(retained.RestoreFailure):
+        cluster.bootstrap(public.BOUND_SOURCE_BOOTSTRAP, cloud.LAYOUT_GUARD)
     assert cloud.ACCEPTED_ADMISSION_SHA256 is None
     with pytest.raises(SystemExit):
         public.entry(["--run-fixed-public-bound-cluster-fixture", "--sql", "SELECT 1"], stdout=io.StringIO())
@@ -1337,7 +1347,8 @@ def test_bound_public_plan_is_fixed_pure_and_separate_from_v2(monkeypatch):
 
 
 @pytest.mark.parametrize("fault", [None, "owner", "version", "schema", "acl", "settings", "source_metadata",
-                                   "hook_acl", "noop_acl", "target_sql", "both", "source_cleanup", "dump_output", "output"])
+                                   "hook_acl", "noop_acl", "target_sql", "both", "source_cleanup", "dump_output", "output",
+                                   "source_identity", "source_membership", "bound_baseline"])
 def test_bound_public_native_flow_uses_real_v3_oracles_and_existing_owned_backend(
     public_simulation, monkeypatch, fault
 ):
@@ -1349,8 +1360,9 @@ def test_bound_public_native_flow_uses_real_v3_oracles_and_existing_owned_backen
     raw = b"-- fixed offline native public v3 script\nSELECT 1;\n"
     raw_sha = public.hashlib.sha256(raw).hexdigest()
     noop = [False]
+    source_baselines = [0]
     metadata = {name: dict(oracle()["databases"]["postgres"]["metadata"],
-        owner=public.CLUSTER_SOURCE_BOOTSTRAP if name in ("postgres", "template1") else "cf_owner",
+        owner=public.BOUND_SOURCE_BOOTSTRAP if name in ("postgres", "template1") else "cf_owner",
         is_template=name == "template1", collate="en_US.UTF-8", ctype="en_US.UTF-8")
         for name in ("postgres", "template1", *public.CLUSTER_DATABASES)}
     for name in ("postgres", public.CLUSTER_DATABASES[1]):
@@ -1366,6 +1378,8 @@ def test_bound_public_native_flow_uses_real_v3_oracles_and_existing_owned_backen
         assert run.limits["pg_memory_bytes"] == 768 * cloud.MIB and run.limits["pids"] == 64
         assert run.limits["pgdata_bytes"] == 512 * cloud.MIB and run.limits["disk_reserve_bytes"] == 4 * 1024**3
         assert run.limits["total_seconds"] == 300 and run.limits["cleanup_seconds"] == 90
+        assert run.bootstrap_role == role in (public.BOUND_SOURCE_BOOTSTRAP, ROLE)
+        assert f'test "$POSTGRES_USER" = {role}\n' in run.bootstrap
 
     class Docker(shared_tests.PublicDocker):
         def __call__(self, argv, **kwargs):
@@ -1400,6 +1414,7 @@ def test_bound_public_native_flow_uses_real_v3_oracles_and_existing_owned_backen
                         events.append("source_extensions")
                     else:
                         assert b"ALTER ROLE" not in payload
+                        assert b"CREATE ROLE supabase_admin" not in payload
                 return self.result(argv)
             return super().__call__(argv, **kwargs)
 
@@ -1408,6 +1423,7 @@ def test_bound_public_native_flow_uses_real_v3_oracles_and_existing_owned_backen
     def query(run, cid, database, statement):
         target = run.bootstrap_role == ROLE
         if statement == cluster.SETTINGS_SQL:
+            assert "POSTGRES_USER=" + run.bootstrap_role in (run.directory / "postgres.env").read_text().splitlines()
             return ["/var/lib/postgresql/data", "/var/lib/postgresql/data/postgresql.conf",
                     "/var/lib/postgresql/data/pg_hba.conf", "pg_net", "", "/run/postgresql"]
         if statement == public.BOUND_SETTINGS_SQL:
@@ -1427,10 +1443,17 @@ def test_bound_public_native_flow_uses_real_v3_oracles_and_existing_owned_backen
         if statement.startswith(cluster.GLOBAL_SQL.split("__TASK__")[0]):
             assert statement == cluster.GLOBAL_SQL.replace("__TASK__", ROLE if target else "")
             result = global_observation(run.bootstrap_role)
-            result["roles"] += [[name, False] for name in [public.CLUSTER_SOURCE_BOOTSTRAP, "supabase_admin", "cf_reader", "cf_member"]]
+            result["roles"] += [[name, False] for name in [public.BOUND_SOURCE_BOOTSTRAP, "cf_reader", "cf_member"]]
             return result
         if statement == cluster.TASK_SQL.replace("__TASK__", run.bootstrap_role):
-            return dict(task=[], initdb=initdb_identity(run.bootstrap_role))
+            proof = initdb_identity(run.bootstrap_role)
+            if not target:
+                source_baselines[0] += 1
+                if fault == "source_identity":
+                    proof["bootstrap"][1] = public.CLUSTER_SOURCE_BOOTSTRAP
+                elif fault == "source_membership":
+                    proof["memberships"][0][4] = "10"
+            return dict(task=[True] if not target and fault == "bound_baseline" and source_baselines[0] == 3 else [], initdb=proof)
         assert statement == cluster.CATALOG_SQL
         result = dict(schemas=[], extensions=deepcopy(public.BOUND_READBACK_EXPECTED["extensions"]), default_acls=[])
         if target:
@@ -1444,7 +1467,9 @@ def test_bound_public_native_flow_uses_real_v3_oracles_and_existing_owned_backen
         assert "details" not in kwargs
         assert kwargs["manifest"]["decoded_sha256"] == raw_sha
         if run.bootstrap_role != ROLE:
+            assert run.bootstrap_role == public.BOUND_SOURCE_BOOTSTRAP == "supabase_admin"
             assert kwargs["source"] is True and events[-1] == "native_dumpall"
+            assert kwargs["manifest"]["bootstrap"] == {"oid": 10, "name": "supabase_admin"}
             manifests.append(deepcopy(kwargs["manifest"]))
         else:
             assert "source" not in kwargs and "target_restore" in events
@@ -1477,7 +1502,8 @@ def test_bound_public_native_flow_uses_real_v3_oracles_and_existing_owned_backen
     assert code == (2 if fault else 0), result.get("primary_error")
     assert all(s not in output.getvalue() for s in ("COSTFLOW-PUBLIC-FAKE", "PRIVATE-ERROR", "secret="))
     assert cloud.ACCEPTED_ADMISSION_SHA256 is None
-    assert len(runs) == (1 if fault in {"source_metadata", "hook_acl", "source_cleanup", "dump_output"} else 2)
+    assert len(runs) == (1 if fault in {"source_metadata", "hook_acl", "source_cleanup", "dump_output",
+                                      "source_identity", "source_membership", "bound_baseline"} else 2)
     if not fault:
         assert result["source_manifest"] == manifests[0] and result["artifact"]["sha256"] == raw_sha
         assert result["clusters"][1]["extension_if_not_exists_preserved_oracles"] is True
@@ -1487,10 +1513,61 @@ def test_bound_public_native_flow_uses_real_v3_oracles_and_existing_owned_backen
         assert result["primary_error"]["stage"] == ("target_extension_noop" if fault == "noop_acl" else "target_restore")
     elif fault in {"target_sql", "both"}:
         assert result["primary_error"]["code"] == "cluster_native_psql_failed"
+    elif fault in {"source_identity", "source_membership"}:
+        assert result["primary_error"] == {"code": "cluster_initdb_memberships_rejected", "stage": "source_initdb_baseline"}
+        assert events == ["new_cluster"]
+    elif fault == "bound_baseline":
+        assert result["primary_error"] == {"code": "cluster_fixture_source_baseline_changed", "stage": "source_capture"}
+        assert source_baselines[0] == 3 and "target_restore" not in events
     assert result["cleanup"]["complete"] == (fault not in {"both", "source_cleanup"})
     assert (result["cleanup_error"] is not None) == (fault in {"both", "source_cleanup"})
     if fault not in {"both", "source_cleanup"}:
         assert not docker.volumes and not docker.containers and not list(public_simulation.iterdir())
+
+
+@pytest.mark.parametrize("change", [None, "bootstrap_oid", "bootstrap_name", "json_oid_string", "extra", "missing",
+    *[(row, field) for row in range(3) for field in range(7)]])
+def test_bound_source_baseline_is_exact_fixed_identity_then_matches_manifest_proof(monkeypatch, change):
+    run = SimpleNamespace(bootstrap_role=public.BOUND_SOURCE_BOOTSTRAP, pg_id="a" * 64)
+    proof = initdb_identity("supabase_admin")
+    if change == "bootstrap_oid":
+        proof["bootstrap"][0] = 11
+    elif change == "bootstrap_name":
+        proof["bootstrap"][1] = ROLE
+    elif change == "json_oid_string":
+        proof = pg15_oid_identity("supabase_admin")
+    elif change == "extra":
+        proof["memberships"].append(deepcopy(proof["memberships"][0]))
+    elif change == "missing":
+        proof["memberships"].pop()
+    elif isinstance(change, tuple):
+        row, field = change
+        value = proof["memberships"][row][field]
+        proof["memberships"][row][field] = not value if type(value) is bool else value + 1 if type(value) is int else value + "_changed"
+    calls, diagnostics = [], []
+
+    def sql(run, cid, db, statement):
+        calls.append((db, statement))
+        assert statement == cluster.SYSTEM_SQL and db in ("postgres", "template1")
+        return "a" * 32
+
+    def query(run, cid, db, statement):
+        assert statement == cluster.TASK_SQL.replace("__TASK__", "supabase_admin")
+        return dict(task=[], initdb=deepcopy(proof))
+
+    monkeypatch.setattr(cluster, "sql", sql)
+    monkeypatch.setattr(cluster, "query", query)
+    if change is not None:
+        with pytest.raises(retained.RestoreFailure, match="cluster_initdb_memberships_rejected"):
+            public._bound_source_baseline(run, diagnostics=lambda *args: diagnostics.append(args))
+        assert len(diagnostics) == 1
+        return
+    before = public._bound_source_baseline(run)
+    assert before == cluster.baseline(run, run.pg_id, source=bound_contract()["source_manifest"])
+    assert before["schema"] == cluster.SOURCE_BASELINE_SCHEMA
+    with pytest.raises(retained.RestoreFailure):
+        cluster.baseline(run, run.pg_id)  # Target proof still rejects the non-cf_restore name.
+    assert all(db != "template0" for db, _ in calls)
 
 
 packet = shared_tests.packet

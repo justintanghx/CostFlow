@@ -205,20 +205,21 @@ CLUSTER_DUMP_COMMAND = ('set -euo pipefail; pg_dumpall --no-password --host=/run
 
 # One compiled public v3 sample. These are deliberately fake, public values;
 # only their protected metadata digests enter the manifest/oracle/output.
+BOUND_SOURCE_BOOTSTRAP = "supabase_admin"
 BOUND_EXTENSIONS = (
-    ("pg_graphql", "1.5.11", "graphql"), ("pg_net", "0.14.0", "public"),
-    ("pg_stat_statements", "1.10", "public"), ("pgcrypto", "1.3", "public"),
-    ("pgjwt", "0.2.0", "public"), ("supabase_vault", "0.3.1", "vault"),
-    ("uuid-ossp", "1.1", "public"))
+    ("pg_graphql", "1.5.11", "graphql"), ("pg_net", "0.14.0", "extensions"),
+    ("pg_stat_statements", "1.10", "extensions"), ("pgcrypto", "1.3", "extensions"),
+    ("pgjwt", "0.2.0", "extensions"), ("supabase_vault", "0.3.1", "vault"),
+    ("uuid-ossp", "1.1", "extensions"))
 BOUND_HOOK_ROOT = "/etc/postgresql-custom/extension-custom-scripts"
 BOUND_HOOKS = {name: retained.SUPABASE_IMAGE_DEFAULTS["extension-custom-scripts/" + name]
                for name in ("before-create.sql", "supabase_vault/after-create.sql")}
 BOUND_EXTENSION_SQL = "\n".join(
     f'CREATE EXTENSION IF NOT EXISTS "{name}" WITH SCHEMA "{schema}" VERSION \'{version}\';'
     for name, version, schema in BOUND_EXTENSIONS) + "\n"
-BOUND_GLOBAL_SEED = CLUSTER_GLOBAL_SEED + """CREATE ROLE supabase_admin SUPERUSER NOLOGIN;
-CREATE ROLE postgres NOLOGIN;
+BOUND_GLOBAL_SEED = CLUSTER_GLOBAL_SEED + """CREATE ROLE postgres NOLOGIN;
 CREATE ROLE service_role NOLOGIN;
+CREATE SCHEMA extensions AUTHORIZATION supabase_admin;
 """ + "\n".join(
     f"REVOKE ALL ON DATABASE {db} FROM PUBLIC;\n"
     f"GRANT CONNECT ON DATABASE {db} TO cf_reader;\n"
@@ -266,8 +267,14 @@ BOUND_SETTINGS_SQL = """SELECT json_build_array(current_setting('session_preload
 
 
 def _bound_bootstrap(role):
-    cloud.require(role in (CLUSTER_SOURCE_BOOTSTRAP, CLUSTER_TARGET_BOOTSTRAP), "fixture_bootstrap_rejected")
-    body = cluster.bootstrap(role, cloud.LAYOUT_GUARD, locale="en_US.UTF-8")
+    cloud.require(role in (BOUND_SOURCE_BOOTSTRAP, CLUSTER_TARGET_BOOTSTRAP), "fixture_bootstrap_rejected")
+    # Adapt this one compiled public source literal; the shared target builder
+    # and every private/target BOOTSTRAP guard keep their cf_restore restriction.
+    builder_role = CLUSTER_SOURCE_BOOTSTRAP if role == BOUND_SOURCE_BOOTSTRAP else role
+    body = cluster.bootstrap(builder_role, cloud.LAYOUT_GUARD, locale="en_US.UTF-8")
+    identity_check = f'test "$POSTGRES_USER" = {builder_role}\n'
+    cloud.require(body.count(identity_check) == 1, "fixture_bootstrap_changed")
+    body = body.replace(identity_check, f'test "$POSTGRES_USER" = {role}\n', 1)
     tail = "-c shared_preload_libraries=''\n"
     cloud.require(body.endswith(tail), "fixture_bootstrap_changed")
     checks = "".join(f"printf '%s  %s\\n' '{digest}' '{BOUND_HOOK_ROOT}/{name}' | sha256sum -c - >/dev/null\n"
@@ -321,11 +328,12 @@ def bound_cluster_preparation():
     plan = cluster_preparation()
     plan.update(schema="costflow.public_bound_cluster_script_fixture.v3",
                 contract_schema=cluster.BOUND_CONTRACT_SCHEMA, oracle_schema=cluster.BOUND_ORACLE_SCHEMA,
-                locale="en_US.UTF-8", source_capture=True, extension_owner="supabase_admin",
+                locale="en_US.UTF-8", source_capture=True, source_bootstrap=BOUND_SOURCE_BOOTSTRAP,
+                extension_owner="supabase_admin",
                 extensions=[list(row) for row in BOUND_EXTENSIONS], image_hooks=dict(BOUND_HOOKS),
                 seed_sha256=cloud.fingerprint([BOUND_GLOBAL_SEED, CLUSTER_SEED_SQL, BOUND_EXTENSION_SQL, BOUND_VAULT_SQL]),
                 execution_option="--run-fixed-public-bound-cluster-fixture",
-                source_startup=cloud._runtime_identity(_bound_bootstrap(CLUSTER_SOURCE_BOOTSTRAP), profile="pristine"),
+                source_startup=cloud._runtime_identity(_bound_bootstrap(BOUND_SOURCE_BOOTSTRAP), profile="pristine"),
                 target_startup=cloud._runtime_identity(_bound_bootstrap(CLUSTER_TARGET_BOOTSTRAP), profile="pristine"),
                 vault_decryption_qualified=False, pg_stat_statements_statistics_qualified=False)
     return plan
@@ -341,8 +349,10 @@ class _BoundFixtureRun(_PristineFixtureRun):
                       pg_memory_bytes=768 * cloud.MIB, pids=64, pgdata_bytes=512 * cloud.MIB,
                       disk_reserve_bytes=4 * 1024**3, inode_reserve=cloud.INODE_RESERVE)
         self._init_fixed_pg({"image_id": None, "probe_image_id": None}, limits, runner=runner,
-                            clock=cloud.time.monotonic, profile="pristine", bootstrap_role=role,
+                            clock=cloud.time.monotonic, profile="pristine",
+                            bootstrap_role=CLUSTER_SOURCE_BOOTSTRAP if role == BOUND_SOURCE_BOOTSTRAP else role,
                             bootstrap_locale="en_US.UTF-8")
+        self.bootstrap_role = role
         self.bootstrap = body
         self.runtime_identity = cloud._runtime_identity(body, profile="pristine")
 
@@ -353,6 +363,24 @@ class _BoundFixtureRun(_PristineFixtureRun):
         cloud.require(cluster.query(self, self.pg_id, "postgres", BOUND_SETTINGS_SQL) == [
             "supautils", ",".join(name for name, _, _ in BOUND_EXTENSIONS), "supabase_admin", BOUND_HOOK_ROOT],
             "cluster_bound_settings_rejected")
+
+
+def _bound_source_baseline(run, *, diagnostics=None):
+    """Pre-dump proof for this fixed public source, never a private identity API."""
+    cloud.require(run.bootstrap_role == BOUND_SOURCE_BOOTSTRAP, "fixture_bootstrap_rejected")
+    system = {db: cluster.sql(run, run.pg_id, db, cluster.SYSTEM_SQL) for db in ("postgres", "template1")}
+    value = cluster.query(run, run.pg_id, "postgres", cluster.TASK_SQL.replace("__TASK__", BOUND_SOURCE_BOOTSTRAP))
+    expected = {"bootstrap": [10, BOUND_SOURCE_BOOTSTRAP], "memberships": [
+        [oid, name, 3373, "pg_monitor", 10, BOUND_SOURCE_BOOTSTRAP, False] for oid, name in cluster.INITDB_ROLES]}
+    matched = cluster.digest(value["initdb"]) == cluster.digest(expected)
+    if not matched and diagnostics is not None:
+        try:
+            diagnostics(expected, value["initdb"])
+        except Exception:
+            pass
+    cloud.require(matched, "cluster_initdb_memberships_rejected")
+    return dict(schema=cluster.SOURCE_BASELINE_SCHEMA, system=system, task=cluster.digest(value["task"]),
+                initdb_memberships=cluster.digest({"schema": cluster.SOURCE_BASELINE_SCHEMA, "value": value["initdb"]}))
 
 
 def _prepare_pristine_fixture(run, password):
@@ -481,7 +509,7 @@ def _run_cluster_fixture(*, runner=None, bound=False):
             cloud.controller_limits()
         raw = expected = manifest = None
         previous = None
-        for index, role in enumerate((CLUSTER_SOURCE_BOOTSTRAP, CLUSTER_TARGET_BOOTSTRAP)):
+        for index, role in enumerate((BOUND_SOURCE_BOOTSTRAP if bound else CLUSTER_SOURCE_BOOTSTRAP, CLUSTER_TARGET_BOOTSTRAP)):
             stage = "source_prepare" if index == 0 else "target_prepare"
             # Source work/cleanup cannot spend the target cleanup reserve.
             phase_started = cloud.time.monotonic()
@@ -503,7 +531,8 @@ def _run_cluster_fixture(*, runner=None, bound=False):
             result["execution_performed"] = True
             if index == 0:
                 stage = "source_initdb_baseline"
-                source_baseline = cluster.baseline(current, current.pg_id, initdb_diagnostics=diagnose_initdb)
+                source_baseline = (_bound_source_baseline(current, diagnostics=diagnose_initdb) if bound else
+                                   cluster.baseline(current, current.pg_id, initdb_diagnostics=diagnose_initdb))
                 stage = "source_seed"
                 _public_cluster_seed(current, "postgres", BOUND_GLOBAL_SEED if bound else CLUSTER_GLOBAL_SEED, 0)
                 for ordinal, db in enumerate(CLUSTER_DATABASES, 1):
@@ -519,7 +548,8 @@ def _run_cluster_fixture(*, runner=None, bound=False):
                     stage = "source_capture"
                     expected = cluster.capture(current, current.pg_id, CLUSTER_TARGET_BOOTSTRAP, details=source_details)
                 stage = "source_baseline_recheck"
-                cloud.require(cluster.baseline(current, current.pg_id, initdb_diagnostics=diagnose_initdb) == source_baseline,
+                cloud.require((_bound_source_baseline(current, diagnostics=diagnose_initdb) if bound else
+                               cluster.baseline(current, current.pg_id, initdb_diagnostics=diagnose_initdb)) == source_baseline,
                               "cluster_fixture_source_baseline_changed")
                 stage = "source_dump"
                 encoded = current.docker("exec", current.pg_id, "/bin/bash", "-c", CLUSTER_DUMP_COMMAND,
@@ -547,7 +577,10 @@ def _run_cluster_fixture(*, runner=None, bound=False):
                     # Actual native script hash and resident protected metadata,
                     # then full source inventory/proof through the v3 route.
                     expected = cluster.capture(current, current.pg_id, CLUSTER_TARGET_BOOTSTRAP, manifest=manifest, source=True)
-                    source_baseline = cluster.baseline(current, current.pg_id, source=manifest)
+                    # The real dump-bound manifest must verify exactly the
+                    # same source baseline captured before any seed mutation.
+                    cloud.require(cluster.baseline(current, current.pg_id, source=manifest) == source_baseline,
+                                  "cluster_fixture_source_baseline_changed")
                     cluster.validate(dict(schema=cluster.BOUND_CONTRACT_SCHEMA, source_kind="native_pg_dumpall",
                         provenance_sha256=cluster.digest(manifest), source_manifest=manifest,
                         oracle_source_sha256=decoded_sha256, baseline_receipt_sha256=cluster.digest(source_baseline),

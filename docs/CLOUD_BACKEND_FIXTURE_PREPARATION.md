@@ -450,10 +450,15 @@ pull images, change the private pin (`None`), or admit a real backup.
 Independent review and the existing bounded external supervisor are required
 before B's one native execution; do not auto-run or retry a blocked result.
 
-The source/target initdb roles remain the two distinct compiled cf_restore_
-identities; the extension owner is the separately seeded NOLOGIN superuser
-supabase_admin. This sample tests that owner independently from both bootstraps;
-it is not an assertion that the production source bootstrap is cf_restore_.
+The one public source initdb identity is now fixed to OID10=supabase_admin;
+target remains the distinct compiled cf_restore_222... identity. The source
+seed does not create supabase_admin again. This source-only public wiring
+does not widen the shared/private/target BOOTSTRAP guard. Before any seed,
+the public source proof requires the exact OID/name and three initdb membership
+rows, using the existing queries and fixed initdb constants. Its post-seed
+recheck is strict. Once the real dump hash exists, the actual source manifest
+must verify that same complete baseline through `baseline(source=manifest)`;
+capture uses `source=True`. No provisional or invented backup hash is used.
 Both clusters use UTF8/libc/en_US.UTF-8 and pg_default. Source postgres and
 cf_cluster_two get fixed REVOKE/GRANT/REVOKE database ACLs and two unmistakably
 public fake JWT GUC values. Protected metadata must match the exact fixed ACL
@@ -465,10 +470,11 @@ validates the v3 contract. No setting values or decomposed private diagnostics
 are exported. The initial pristine baseline and post-seed recheck remain strict.
 
 Source postgres creates exactly seven non-plpgsql extensions, owner
-supabase_admin: pg_graphql1.5.11/graphql, pg_net0.14.0/public,
-pg_stat_statements1.10/public, pgcrypto1.3/public, pgjwt0.2.0/public,
-supabase_vault0.3.1/vault, uuid-ossp1.1/public. These are the sample's fixed
-schemas, not an inferred production schema inventory. Required pgcrypto is
+supabase_admin: pg_graphql1.5.11/graphql, pg_net0.14.0/extensions,
+pg_stat_statements1.10/extensions, pgcrypto1.3/extensions, pgjwt0.2.0/extensions,
+supabase_vault0.3.1/vault, uuid-ossp1.1/extensions. These fixed schemas match
+the independently supplied current inventory; that observation does not attest
+an old backup snapshot. Required pgcrypto is
 created before pgjwt. Only pg_net is shared-preloaded; supautils is session-
 preloaded with exactly that seven-name delegation list and configured owner.
 The bootstrap checks the retained SHA256 of the existing image files
