@@ -434,7 +434,78 @@ Vault after hook exist; pg_net/after-create.sql does not exist and must not be
 configured. Use only those actually recorded hook paths/bytes. The8.6s read-only
 probe's successful cleanup proves no native extension creation or preservation.
 Vault catalog/ACL/config-table checks do not establish decryption or key custody.
-This remains a proposed fixture arm, not an enabled profile or native result.
-Keep shared_preload_libraries empty in this preparation; the twelve production
-modules are requirement clues, not an approved target preload list. No new
-fixture CLI/profile, delegated configuration or container execution is added.
+The separate fixed v3 candidate below implements that proposed arm. The original
+v2 profile retains empty shared_preload_libraries; the twelve production modules
+are requirement clues, not a target preload list. No container execution is
+part of this source delivery.
+
+### Fixed public bound-v3 candidate — offline preparation only
+
+Pure plan: `python -B -m scripts.cloud_backend_fixture --plan-bound-cluster-script`.
+The distinct later execution command, for B's existing pinned image cache only,
+is `python -B -m scripts.cloud_backend_fixture --run-fixed-public-bound-cluster-fixture`.
+Do not substitute the original v2 CLI. No path, SQL, identity, image, credentials,
+budget or preload arguments are accepted. This delivery does not execute it,
+pull images, change the private pin (`None`), or admit a real backup.
+Independent review and the existing bounded external supervisor are required
+before B's one native execution; do not auto-run or retry a blocked result.
+
+The source/target initdb roles remain the two distinct compiled cf_restore_
+identities; the extension owner is the separately seeded NOLOGIN superuser
+supabase_admin. This sample tests that owner independently from both bootstraps;
+it is not an assertion that the production source bootstrap is cf_restore_.
+Both clusters use UTF8/libc/en_US.UTF-8 and pg_default. Source postgres and
+cf_cluster_two get fixed REVOKE/GRANT/REVOKE database ACLs and two unmistakably
+public fake JWT GUC values. Protected metadata must match the exact fixed ACL
+and full fake setting digests before it can enter the source manifest.
+The manifest binds the actual native script SHA256, OID10/source name and every
+non-template0 database's protected metadata. Capture really calls v3
+`source=True`, checks the complete role inventory and source initdb proof, and
+validates the v3 contract. No setting values or decomposed private diagnostics
+are exported. The initial pristine baseline and post-seed recheck remain strict.
+
+Source postgres creates exactly seven non-plpgsql extensions, owner
+supabase_admin: pg_graphql1.5.11/graphql, pg_net0.14.0/public,
+pg_stat_statements1.10/public, pgcrypto1.3/public, pgjwt0.2.0/public,
+supabase_vault0.3.1/vault, uuid-ossp1.1/public. These are the sample's fixed
+schemas, not an inferred production schema inventory. Required pgcrypto is
+created before pgjwt. Only pg_net is shared-preloaded; supautils is session-
+preloaded with exactly that seven-name delegation list and configured owner.
+The bootstrap checks the retained SHA256 of the existing image files
+`/etc/postgresql-custom/extension-custom-scripts/before-create.sql` and
+`/etc/postgresql-custom/extension-custom-scripts/supabase_vault/after-create.sql`.
+It neither copies configuration nor changes permissions/mounts. Other hooks
+are not synthesized, including the absent pg_net after-create hook.
+
+The public Vault row explicitly supplies all columns, including a fixed nonce,
+UUID and timestamps; its fake ciphertext is deliberately not encrypted.
+Neither a Vault key helper nor create_secret/update_secret/decryption is called.
+The fixed source probe checks the seven owner/version/schema tuples, one exact
+configuration row and the public hooks' PostgreSQL/service_role ACL effects,
+including grant options. Native schema/data hashes and catalog hashes retain
+exact owner, version, schema, ACL, configuration-table and row comparisons.
+See the pinned [Vault table/install SQL](https://github.com/supabase/vault/blob/v0.3.1/sql/supabase_vault--0.3.0.sql)
+and [supautils creation/delegation implementation](https://github.com/supabase/supautils/blob/v2.9.1/src/privileged_extensions.c).
+Catalog transport establishes neither Vault decryption/key custody nor
+pg_stat_statements statistics. No network request is enqueued.
+
+The existing unmodified native pg_dumpall command produces the entire script;
+no extension SQL, owner fixup or settings rewrite is spliced into it. The source
+is fully destroyed before the fresh target is created. Target preparation
+creates no roles or extensions; all globals and extensions come from that
+original script. After strict v3 restore/oracle comparison, one fixed
+IF NOT EXISTS pass runs against already restored extensions; another complete
+v3 capture must still equal the original source oracle. Wrong owner, version,
+schema, ACL or settings continue to reject. SQL/observer/cleanup errors remain
+separate, and JSON output follows owned cleanup.
+
+The original limits apply unchanged:600s total;300s per serial phase including
+90s cleanup reserve each;768MiB PG memory;64 PIDs;512MiB soft whole-volume watch;
+4GiB free/10000 inodes on each independently watched controller/PGDATA filesystem.
+The command cap stays below65536 bytes per stream and decoded script at most
+49152 bytes (the base64 cap is tighter at the boundary); startup observation
+stays64KiB combined/4KiB redacted export. No greater resource allowance or
+Windows-host-capacity claim follows from adding extensions. Locale availability,
+native SQL/hook behavior, dump fit, timing/PGDATA fit, original native restore
+and precise cleanup still require B's one native result. Offline tests cannot
+prove them or real-backup coverage.

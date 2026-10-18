@@ -522,11 +522,12 @@ def test_source_capture_checks_complete_role_inventory_before_excluding_target(m
         cluster.capture(run, "a" * 64, ROLE, manifest=bound_contract()["source_manifest"], source=True)
 
 
-@pytest.mark.parametrize("field,new_value", [(1, "other_version"), (2, ROLE)])
-def test_extension_owner_and_version_stay_strict_under_bound_metadata(monkeypatch, field, new_value):
+@pytest.mark.parametrize("extension", range(7))
+@pytest.mark.parametrize("field,new_value", [(1, "other_version"), (2, ROLE), (3, "other_schema")])
+def test_extension_owner_and_version_stay_strict_under_bound_metadata(monkeypatch, field, new_value, extension):
     value = bound_contract()
     run = ScriptRun()
-    catalog = dict(schemas=[], extensions=[["pgcrypto", "1.3", "supabase_admin", "extensions"]], default_acls=[])
+    catalog = dict(schemas=[], extensions=deepcopy(public.BOUND_READBACK_EXPECTED["extensions"]), default_acls=[])
     metadata = {name: dict(item["metadata"], acl=None, settings=[]) for name, item in value["oracle"]["databases"].items()}
 
     def query(run, cid, database, statement):
@@ -540,7 +541,7 @@ def test_extension_owner_and_version_stay_strict_under_bound_metadata(monkeypatc
     monkeypatch.setattr(cluster, "query", query)
     monkeypatch.setattr(cluster, "native_hash", lambda *args: "a" * 64)
     before = cluster.capture(run, "a" * 64, ROLE, manifest=value["source_manifest"])
-    catalog["extensions"][0][field] = new_value
+    catalog["extensions"][extension][field] = new_value
     after = cluster.capture(run, "a" * 64, ROLE, manifest=value["source_manifest"])
     assert before != after and before["databases"]["postgres"]["catalog"] != after["databases"]["postgres"]["catalog"]
     assert "REASSIGN OWNED" not in cluster.bootstrap(ROLE, cloud.LAYOUT_GUARD)
@@ -1296,6 +1297,200 @@ def test_pristine_settings_oracle_is_not_vendor_preload_config():
     assert str(public.MAX_BYTES) != str(
         5 * 1024**3
     )  # Public micro cap is never the private decode cap.
+
+
+def test_bound_public_plan_is_fixed_pure_and_separate_from_v2(monkeypatch):
+    def forbidden(*args, **kwargs):
+        pytest.fail("plan attempted a resource, file, private admission or process")
+    monkeypatch.setattr(cloud._CloudOwnedRun, "_init_owned", forbidden)
+    monkeypatch.setattr(retained.subprocess, "Popen", forbidden)
+    monkeypatch.setattr(cloud, "admit", forbidden)
+    output = io.StringIO()
+    assert public.entry(["--plan-bound-cluster-script"], stdout=output) == 0
+    plan = json.loads(output.getvalue())
+    old = public.cluster_preparation()
+    assert plan["contract_schema"] == cluster.BOUND_CONTRACT_SCHEMA and plan["source_capture"] is True
+    assert plan["public_limits"] == old["public_limits"] and plan["dump_command_sha256"] == old["dump_command_sha256"]
+    assert plan["source_bootstrap"] != plan["target_bootstrap"]
+    assert plan["locale"] == "en_US.UTF-8" and len(plan["extensions"]) == 7
+    assert old["contract_schema"] == cluster.CONTRACT_SCHEMA
+    assert "COSTFLOW-PUBLIC-FAKE" not in output.getvalue()
+    for role, key in ((public.CLUSTER_SOURCE_BOOTSTRAP, "source_startup"), (ROLE, "target_startup")):
+        body = public._bound_bootstrap(role)
+        assert body.startswith("set -euo pipefail\nexport PATH=/usr/local/bin:/usr/bin:/bin")
+        assert f'test "$POSTGRES_USER" = {role}' in body and "--locale=en_US.UTF-8" in body
+        assert "shared_preload_libraries=pg_net " in body and "session_preload_libraries=supautils " in body
+        assert "privileged_extensions_superuser=supabase_admin" in body
+        assert plan[key]["bootstrap_sha256"] == public.hashlib.sha256(body.encode()).hexdigest()
+        assert plan[key]["startup_sha256"] != old[key]["startup_sha256"]
+        for name, digest in public.BOUND_HOOKS.items():
+            assert digest in body and public.BOUND_HOOK_ROOT + "/" + name in body
+        assert all(word not in body for word in ("chmod", "chown", "getkey", "pgsodium.getkey", "pg_net/after-create"))
+    assert "create_secret(" not in public.BOUND_VAULT_SQL and "decrypted_secrets" not in public.BOUND_VAULT_SQL
+    assert all(name in public.BOUND_VAULT_SQL for name in ("nonce", "created_at", "updated_at", "key_id"))
+    assert cloud.ACCEPTED_ADMISSION_SHA256 is None
+    with pytest.raises(SystemExit):
+        public.entry(["--run-fixed-public-bound-cluster-fixture", "--sql", "SELECT 1"], stdout=io.StringIO())
+    output = io.StringIO()
+    assert public.entry(["--run-fixed-public-bound-cluster-fixture", "--run-fixed-public-cluster-fixture"], stdout=output) == 2
+    assert json.loads(output.getvalue())["primary_error"]["code"] == "fixture_mode_rejected"
+
+
+@pytest.mark.parametrize("fault", [None, "owner", "version", "schema", "acl", "settings", "source_metadata",
+                                   "hook_acl", "noop_acl", "target_sql", "both", "source_cleanup", "dump_output", "output"])
+def test_bound_public_native_flow_uses_real_v3_oracles_and_existing_owned_backend(
+    public_simulation, monkeypatch, fault
+):
+    # The actual owned backend, baseline, capture, validate and restore run;
+    # only OS/Docker/query results and native pg_dump hashes are simulated.
+    events, runs, manifests = [], [], []
+    original_init = public._BoundFixtureRun.__init__
+    original_capture = cluster.capture
+    raw = b"-- fixed offline native public v3 script\nSELECT 1;\n"
+    raw_sha = public.hashlib.sha256(raw).hexdigest()
+    noop = [False]
+    metadata = {name: dict(oracle()["databases"]["postgres"]["metadata"],
+        owner=public.CLUSTER_SOURCE_BOOTSTRAP if name in ("postgres", "template1") else "cf_owner",
+        is_template=name == "template1", collate="en_US.UTF-8", ctype="en_US.UTF-8")
+        for name in ("postgres", "template1", *public.CLUSTER_DATABASES)}
+    for name in ("postgres", public.CLUSTER_DATABASES[1]):
+        meta = metadata[name]
+        meta.update(acl=[meta["owner"] + "=CTc/" + meta["owner"], "cf_reader=c/" + meta["owner"]],
+            settings=[[None, ["app.settings.jwt_secret=COSTFLOW-PUBLIC-FAKE-JWT-DO-NOT-USE",
+                              "app.settings.jwt_aud=COSTFLOW-PUBLIC-FAKE-AUDIENCE"]]])
+
+    def init(run, role, *, runner=None):
+        assert runner is None
+        original_init(run, role, runner=runner)
+        runs.append(run)
+        assert run.limits["pg_memory_bytes"] == 768 * cloud.MIB and run.limits["pids"] == 64
+        assert run.limits["pgdata_bytes"] == 512 * cloud.MIB and run.limits["disk_reserve_bytes"] == 4 * 1024**3
+        assert run.limits["total_seconds"] == 300 and run.limits["cleanup_seconds"] == 90
+
+    class Docker(shared_tests.PublicDocker):
+        def __call__(self, argv, **kwargs):
+            args = argv[5:]
+            if args[:2] == ["volume", "create"]:
+                assert not self.volumes and not self.containers, "source not fully destroyed before fresh target"
+                events.append("new_cluster")
+            if args[0] == "exec" and "/bin/bash" in args:
+                assert public.CLUSTER_DUMP_COMMAND in args
+                events.append("native_dumpall")
+                if fault == "source_cleanup":
+                    self.failure = "container_remove"
+                return self.result(argv, "x" * 65536 if fault == "dump_output" else base64.b64encode(raw).decode())
+            if "psql" in args:
+                if "--file=-" in args:
+                    target = "--username=" + ROLE in args
+                    payload = os.read(kwargs["stdin"], 65536)
+                    if target:
+                        if "target_restore" not in events:
+                            assert payload == raw
+                            events.append("target_restore")
+                            if fault in {"target_sql", "both"}:
+                                self.failure = "container_remove" if fault == "both" else None
+                                return self.result(argv, code=3, stderr="PRIVATE-ERROR")
+                        else:
+                            assert payload == public.BOUND_EXTENSION_SQL.encode()
+                            noop[0] = True
+                            events.append("target_noop")
+                    elif "CREATE EXTENSION" in payload.decode():
+                        assert payload == (public.BOUND_EXTENSION_SQL + public.BOUND_VAULT_SQL).encode()
+                        assert b"CREATE ROLE" not in payload
+                        events.append("source_extensions")
+                    else:
+                        assert b"ALTER ROLE" not in payload
+                return self.result(argv)
+            return super().__call__(argv, **kwargs)
+
+    docker = Docker()
+
+    def query(run, cid, database, statement):
+        target = run.bootstrap_role == ROLE
+        if statement == cluster.SETTINGS_SQL:
+            return ["/var/lib/postgresql/data", "/var/lib/postgresql/data/postgresql.conf",
+                    "/var/lib/postgresql/data/pg_hba.conf", "pg_net", "", "/run/postgresql"]
+        if statement == public.BOUND_SETTINGS_SQL:
+            return ["supautils", ",".join(row[0] for row in public.BOUND_EXTENSIONS), "supabase_admin", public.BOUND_HOOK_ROOT]
+        if statement == public.CLUSTER_READBACK_SQL:
+            return deepcopy(public.CLUSTER_READBACK_EXPECTED)
+        if statement == public.BOUND_READBACK_SQL:
+            result = deepcopy(public.BOUND_READBACK_EXPECTED)
+            if fault == "hook_acl":
+                result["hook_acls"][0] = False
+            return result
+        if statement == cluster.DATABASE_SQL:
+            result = deepcopy(metadata)
+            if target and fault == "settings" or not target and fault == "source_metadata":
+                result["postgres"]["settings"][0][1][0] += "CHANGED"
+            return result
+        if statement.startswith(cluster.GLOBAL_SQL.split("__TASK__")[0]):
+            assert statement == cluster.GLOBAL_SQL.replace("__TASK__", ROLE if target else "")
+            result = global_observation(run.bootstrap_role)
+            result["roles"] += [[name, False] for name in [public.CLUSTER_SOURCE_BOOTSTRAP, "supabase_admin", "cf_reader", "cf_member"]]
+            return result
+        if statement == cluster.TASK_SQL.replace("__TASK__", run.bootstrap_role):
+            return dict(task=[], initdb=initdb_identity(run.bootstrap_role))
+        assert statement == cluster.CATALOG_SQL
+        result = dict(schemas=[], extensions=deepcopy(public.BOUND_READBACK_EXPECTED["extensions"]), default_acls=[])
+        if target:
+            if fault in {"owner", "version", "schema"}:
+                result["extensions"][0][{"owner": 2, "version": 1, "schema": 3}[fault]] = "wrong"
+            if fault == "acl" or fault == "noop_acl" and noop[0]:
+                result["schemas"] = [["vault", "supabase_admin", ["wrong=U/supabase_admin"]]]
+        return result
+
+    def capture(run, cid, excluded, **kwargs):
+        assert "details" not in kwargs
+        assert kwargs["manifest"]["decoded_sha256"] == raw_sha
+        if run.bootstrap_role != ROLE:
+            assert kwargs["source"] is True and events[-1] == "native_dumpall"
+            manifests.append(deepcopy(kwargs["manifest"]))
+        else:
+            assert "source" not in kwargs and "target_restore" in events
+        return original_capture(run, cid, excluded, **kwargs)
+
+    monkeypatch.setattr(public._BoundFixtureRun, "__init__", init)
+    monkeypatch.setattr(cloud, "controller_limits", lambda: None)
+    monkeypatch.setattr(cloud, "client_limits", lambda timeout: None)
+    monkeypatch.setattr(retained, "_diagnostic_run", lambda argv, **kw: docker(argv, stdin=kw["stdin_fd"]))
+    monkeypatch.setattr(cloud.os, "statvfs", lambda path: SimpleNamespace(f_bavail=8 * 1024**3, f_frsize=1, f_favail=20000))
+    monkeypatch.setattr(cluster, "query", query)
+    monkeypatch.setattr(cluster, "capture", capture)
+    monkeypatch.setattr(cluster, "native_hash", lambda *args: "a" * 64)
+    monkeypatch.setattr(cluster, "sql", lambda *args: "a" * 32)
+    class Output(io.StringIO):
+        def write(self, value):
+            if fault == "output":
+                assert not docker.volumes and not docker.containers and not list(public_simulation.iterdir())
+                raise BrokenPipeError("offline bounded v3 output failure after cleanup")
+            return super().write(value)
+
+    output = Output()
+    if fault == "output":
+        with pytest.raises(BrokenPipeError):
+            public.entry(["--run-fixed-public-bound-cluster-fixture"], stdout=output)
+        assert len(runs) == 2 and noop[0]
+        return
+    code = public.entry(["--run-fixed-public-bound-cluster-fixture"], stdout=output)
+    result = json.loads(output.getvalue())
+    assert code == (2 if fault else 0), result.get("primary_error")
+    assert all(s not in output.getvalue() for s in ("COSTFLOW-PUBLIC-FAKE", "PRIVATE-ERROR", "secret="))
+    assert cloud.ACCEPTED_ADMISSION_SHA256 is None
+    assert len(runs) == (1 if fault in {"source_metadata", "hook_acl", "source_cleanup", "dump_output"} else 2)
+    if not fault:
+        assert result["source_manifest"] == manifests[0] and result["artifact"]["sha256"] == raw_sha
+        assert result["clusters"][1]["extension_if_not_exists_preserved_oracles"] is True
+        assert events == ["new_cluster", "source_extensions", "native_dumpall", "new_cluster", "target_restore", "target_noop"]
+    elif fault in {"owner", "version", "schema", "acl", "settings", "noop_acl"}:
+        assert result["primary_error"]["code"] == "cluster_independent_oracle_mismatch"
+        assert result["primary_error"]["stage"] == ("target_extension_noop" if fault == "noop_acl" else "target_restore")
+    elif fault in {"target_sql", "both"}:
+        assert result["primary_error"]["code"] == "cluster_native_psql_failed"
+    assert result["cleanup"]["complete"] == (fault not in {"both", "source_cleanup"})
+    assert (result["cleanup_error"] is not None) == (fault in {"both", "source_cleanup"})
+    if fault not in {"both", "source_cleanup"}:
+        assert not docker.volumes and not docker.containers and not list(public_simulation.iterdir())
 
 
 packet = shared_tests.packet

@@ -203,6 +203,85 @@ CLUSTER_READBACK_EXPECTED = [[[1, "alpha"], [2, "beta"], [3, "gamma"]], 42, "cf_
 CLUSTER_DUMP_COMMAND = ('set -euo pipefail; pg_dumpall --no-password --host=/run/postgresql --username="$1" '
                         '--no-role-passwords --no-tablespaces --quote-all-identifiers | base64 -w0')
 
+# One compiled public v3 sample. These are deliberately fake, public values;
+# only their protected metadata digests enter the manifest/oracle/output.
+BOUND_EXTENSIONS = (
+    ("pg_graphql", "1.5.11", "graphql"), ("pg_net", "0.14.0", "public"),
+    ("pg_stat_statements", "1.10", "public"), ("pgcrypto", "1.3", "public"),
+    ("pgjwt", "0.2.0", "public"), ("supabase_vault", "0.3.1", "vault"),
+    ("uuid-ossp", "1.1", "public"))
+BOUND_HOOK_ROOT = "/etc/postgresql-custom/extension-custom-scripts"
+BOUND_HOOKS = {name: retained.SUPABASE_IMAGE_DEFAULTS["extension-custom-scripts/" + name]
+               for name in ("before-create.sql", "supabase_vault/after-create.sql")}
+BOUND_EXTENSION_SQL = "\n".join(
+    f'CREATE EXTENSION IF NOT EXISTS "{name}" WITH SCHEMA "{schema}" VERSION \'{version}\';'
+    for name, version, schema in BOUND_EXTENSIONS) + "\n"
+BOUND_GLOBAL_SEED = CLUSTER_GLOBAL_SEED + """CREATE ROLE supabase_admin SUPERUSER NOLOGIN;
+CREATE ROLE postgres NOLOGIN;
+CREATE ROLE service_role NOLOGIN;
+""" + "\n".join(
+    f"REVOKE ALL ON DATABASE {db} FROM PUBLIC;\n"
+    f"GRANT CONNECT ON DATABASE {db} TO cf_reader;\n"
+    f"GRANT TEMPORARY ON DATABASE {db} TO cf_reader;\n"
+    f"REVOKE TEMPORARY ON DATABASE {db} FROM cf_reader;\n"
+    f"ALTER DATABASE {db} SET app.settings.jwt_secret = 'COSTFLOW-PUBLIC-FAKE-JWT-DO-NOT-USE';\n"
+    f"ALTER DATABASE {db} SET app.settings.jwt_aud = 'COSTFLOW-PUBLIC-FAKE-AUDIENCE';"
+    for db in ("postgres", CLUSTER_DATABASES[1])) + "\n"
+BOUND_VAULT_SQL = """INSERT INTO vault.secrets
+ (id,name,description,secret,key_id,nonce,created_at,updated_at) VALUES
+ ('11111111-1111-4111-8111-111111111111','costflow_public_fixture','public synthetic transport only',
+ 'COSTFLOW-PUBLIC-FAKE-CIPHERTEXT-NOT-ENCRYPTED',NULL,decode(repeat('00',16),'hex'),
+ '2000-01-01T00:00:00Z','2000-01-01T00:00:00Z');
+"""
+BOUND_READBACK_SQL = """SELECT json_build_object(
+ 'extensions',(SELECT json_agg(json_build_array(e.extname,e.extversion,pg_get_userbyid(e.extowner),n.nspname)
+ ORDER BY e.extname) FROM pg_extension e JOIN pg_namespace n ON n.oid=e.extnamespace WHERE e.extname<>'plpgsql'),
+ 'vault_rows',(SELECT count(*) FROM vault.secrets),
+ 'vault_row_matches',(SELECT count(*)=1 FROM vault.secrets WHERE
+ id='11111111-1111-4111-8111-111111111111' AND name='costflow_public_fixture'
+ AND description='public synthetic transport only' AND secret='COSTFLOW-PUBLIC-FAKE-CIPHERTEXT-NOT-ENCRYPTED'
+ AND key_id IS NULL AND nonce=decode(repeat('00',16),'hex')
+ AND created_at='2000-01-01T00:00:00Z' AND updated_at='2000-01-01T00:00:00Z'),
+ 'hook_acls',json_build_array(
+ has_schema_privilege('postgres','vault','USAGE WITH GRANT OPTION'),
+ has_schema_privilege('service_role','vault','USAGE'),
+ (SELECT bool_and(has_table_privilege('postgres',r,p||' WITH GRANT OPTION'))
+ FROM unnest(ARRAY['vault.secrets','vault.decrypted_secrets']) r
+ CROSS JOIN unnest(ARRAY['SELECT','DELETE','TRUNCATE','REFERENCES']) p),
+ (SELECT bool_and(has_table_privilege('service_role',r,p))
+ FROM unnest(ARRAY['vault.secrets','vault.decrypted_secrets']) r CROSS JOIN unnest(ARRAY['SELECT','DELETE']) p),
+ (SELECT bool_and(NOT has_table_privilege('service_role',r,p))
+ FROM unnest(ARRAY['vault.secrets','vault.decrypted_secrets']) r
+ CROSS JOIN unnest(ARRAY['INSERT','UPDATE','TRUNCATE','REFERENCES']) p),
+ (SELECT bool_and(has_function_privilege('postgres',p.oid,'EXECUTE WITH GRANT OPTION')
+ AND has_function_privilege('service_role',p.oid,'EXECUTE')) AND count(*)=3
+ FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+ WHERE n.nspname='vault' AND p.proname IN ('create_secret','update_secret','_crypto_aead_det_decrypt'))))
+"""
+BOUND_READBACK_EXPECTED = dict(extensions=[[name, version, "supabase_admin", schema]
+    for name, version, schema in BOUND_EXTENSIONS], vault_rows=1, vault_row_matches=True, hook_acls=[True] * 6)
+BOUND_SETTINGS_SQL = """SELECT json_build_array(current_setting('session_preload_libraries'),
+ current_setting('supautils.privileged_extensions'),current_setting('supautils.privileged_extensions_superuser'),
+ current_setting('supautils.privileged_extensions_custom_scripts_path'))"""
+
+
+def _bound_bootstrap(role):
+    cloud.require(role in (CLUSTER_SOURCE_BOOTSTRAP, CLUSTER_TARGET_BOOTSTRAP), "fixture_bootstrap_rejected")
+    body = cluster.bootstrap(role, cloud.LAYOUT_GUARD, locale="en_US.UTF-8")
+    tail = "-c shared_preload_libraries=''\n"
+    cloud.require(body.endswith(tail), "fixture_bootstrap_changed")
+    checks = "".join(f"printf '%s  %s\\n' '{digest}' '{BOUND_HOOK_ROOT}/{name}' | sha256sum -c - >/dev/null\n"
+                     for name, digest in BOUND_HOOKS.items())
+    # Existing immutable image hooks only: no configuration copy, chmod, key
+    # helper, extra mount, broad vendor preload list, or pg_net after hook.
+    body = body.replace("source /usr/local/bin/docker-entrypoint.sh\n",
+                        checks + "source /usr/local/bin/docker-entrypoint.sh\n", 1)
+    return body[:-len(tail)] + (
+        "-c shared_preload_libraries=pg_net -c session_preload_libraries=supautils "
+        "-c supautils.privileged_extensions='" + ",".join(name for name, _, _ in BOUND_EXTENSIONS) + "' "
+        "-c supautils.privileged_extensions_superuser=supabase_admin "
+        "-c supautils.privileged_extensions_custom_scripts_path=" + BOUND_HOOK_ROOT + "\n")
+
 
 def cluster_preparation():
     """Fixed definition only; actual container qualification is a later task."""
@@ -238,6 +317,44 @@ class _PristineFixtureRun(_FixedFixtureRun):
                             clock=cloud.time.monotonic, profile="pristine", bootstrap_role=role)
 
 
+def bound_cluster_preparation():
+    plan = cluster_preparation()
+    plan.update(schema="costflow.public_bound_cluster_script_fixture.v3",
+                contract_schema=cluster.BOUND_CONTRACT_SCHEMA, oracle_schema=cluster.BOUND_ORACLE_SCHEMA,
+                locale="en_US.UTF-8", source_capture=True, extension_owner="supabase_admin",
+                extensions=[list(row) for row in BOUND_EXTENSIONS], image_hooks=dict(BOUND_HOOKS),
+                seed_sha256=cloud.fingerprint([BOUND_GLOBAL_SEED, CLUSTER_SEED_SQL, BOUND_EXTENSION_SQL, BOUND_VAULT_SQL]),
+                execution_option="--run-fixed-public-bound-cluster-fixture",
+                source_startup=cloud._runtime_identity(_bound_bootstrap(CLUSTER_SOURCE_BOOTSTRAP), profile="pristine"),
+                target_startup=cloud._runtime_identity(_bound_bootstrap(CLUSTER_TARGET_BOOTSTRAP), profile="pristine"),
+                vault_decryption_qualified=False, pg_stat_statements_statistics_qualified=False)
+    return plan
+
+
+class _BoundFixtureRun(_PristineFixtureRun):
+    def __init__(self, role, *, runner=None):
+        self.public_run_root = None
+        self.owner, self.active_children, self.directory_identity = None, set(), None
+        body = _bound_bootstrap(role)
+        limits = dict(request_sha256=cloud.fingerprint([bound_cluster_preparation(), role]),
+                      total_seconds=CLUSTER_PHASE_SECONDS, cleanup_seconds=CLUSTER_CLEANUP_SECONDS,
+                      pg_memory_bytes=768 * cloud.MIB, pids=64, pgdata_bytes=512 * cloud.MIB,
+                      disk_reserve_bytes=4 * 1024**3, inode_reserve=cloud.INODE_RESERVE)
+        self._init_fixed_pg({"image_id": None, "probe_image_id": None}, limits, runner=runner,
+                            clock=cloud.time.monotonic, profile="pristine", bootstrap_role=role,
+                            bootstrap_locale="en_US.UTF-8")
+        self.bootstrap = body
+        self.runtime_identity = cloud._runtime_identity(body, profile="pristine")
+
+    def _check_defaults(self):
+        cloud.require(cluster.query(self, self.pg_id, "postgres", cluster.SETTINGS_SQL) == [
+            "/var/lib/postgresql/data", "/var/lib/postgresql/data/postgresql.conf",
+            "/var/lib/postgresql/data/pg_hba.conf", "pg_net", "", "/run/postgresql"], "cluster_bound_settings_rejected")
+        cloud.require(cluster.query(self, self.pg_id, "postgres", BOUND_SETTINGS_SQL) == [
+            "supautils", ",".join(name for name, _, _ in BOUND_EXTENSIONS), "supabase_admin", BOUND_HOOK_ROOT],
+            "cluster_bound_settings_rejected")
+
+
 def _prepare_pristine_fixture(run, password):
     run.check_work(observe=False)
     run._bind_images()
@@ -267,9 +384,9 @@ def _public_cluster_seed(run, database, text, index):
     cloud.require(result.returncode == 0, "cluster_fixture_seed_failed")
 
 
-def run_cluster_fixture(*, runner=None):
+def run_cluster_fixture(*, runner=None, bound=False):
     with cloud._cancel_signals():
-        return _run_cluster_fixture(runner=runner)
+        return _run_cluster_fixture(runner=runner, bound=bound)
 
 
 def _public_oracle_diff(expected, observed, *, stage=None):
@@ -338,9 +455,10 @@ def _public_oracle_diff(expected, observed, *, stage=None):
     return report
 
 
-def _run_cluster_fixture(*, runner=None):
+def _run_cluster_fixture(*, runner=None, bound=False):
     """Fixed public source only; runner=None uses the retained bounded backend."""
-    result = cluster_preparation()
+    cloud.require(type(bound) is bool, "fixture_mode_rejected")
+    result = bound_cluster_preparation() if bound else cluster_preparation()
     result.update(status="blocked", primary_error=None, cleanup_error=None, cleanup={"complete": True, "errors": []}, clusters=[])
     stage = "qualification"
     current = None
@@ -361,7 +479,7 @@ def _run_cluster_fixture(*, runner=None):
         finish = cloud.time.monotonic() + CLUSTER_TOTAL_SECONDS
         if runner is None:
             cloud.controller_limits()
-        raw = expected = None
+        raw = expected = manifest = None
         previous = None
         for index, role in enumerate((CLUSTER_SOURCE_BOOTSTRAP, CLUSTER_TARGET_BOOTSTRAP)):
             stage = "source_prepare" if index == 0 else "target_prepare"
@@ -371,8 +489,9 @@ def _run_cluster_fixture(*, runner=None):
             cloud.require(phase_finish - phase_started > CLUSTER_CLEANUP_SECONDS + 5
                           and (index != 0 or phase_finish <= finish - CLUSTER_CLEANUP_SECONDS),
                           "cloud_deadline_exhausted")
-            current = _PristineFixtureRun.__new__(_PristineFixtureRun)
-            _PristineFixtureRun.__init__(current, role, runner=runner)
+            run_type = _BoundFixtureRun if bound else _PristineFixtureRun
+            current = run_type.__new__(run_type)
+            run_type.__init__(current, role, runner=runner)
             current.deadline = min(current.deadline, phase_finish)
             current.owner.deadline = current.deadline
             _prepare_pristine_fixture(current, retained._default_secret())
@@ -386,13 +505,19 @@ def _run_cluster_fixture(*, runner=None):
                 stage = "source_initdb_baseline"
                 source_baseline = cluster.baseline(current, current.pg_id, initdb_diagnostics=diagnose_initdb)
                 stage = "source_seed"
-                _public_cluster_seed(current, "postgres", CLUSTER_GLOBAL_SEED, 0)
+                _public_cluster_seed(current, "postgres", BOUND_GLOBAL_SEED if bound else CLUSTER_GLOBAL_SEED, 0)
                 for ordinal, db in enumerate(CLUSTER_DATABASES, 1):
                     _public_cluster_seed(current, db, CLUSTER_SEED_SQL, ordinal)
                     cloud.require(cluster.query(current, current.pg_id, db, CLUSTER_READBACK_SQL) == CLUSTER_READBACK_EXPECTED,
                                   "cluster_fixture_source_oracle_failed")
-                stage = "source_capture"
-                expected = cluster.capture(current, current.pg_id, CLUSTER_TARGET_BOOTSTRAP, details=source_details)
+                if bound:
+                    stage = "source_extensions"
+                    _public_cluster_seed(current, "postgres", BOUND_EXTENSION_SQL + BOUND_VAULT_SQL, 3)
+                    cloud.require(cluster.query(current, current.pg_id, "postgres", BOUND_READBACK_SQL)
+                                  == BOUND_READBACK_EXPECTED, "cluster_bound_readback_rejected")
+                else:
+                    stage = "source_capture"
+                    expected = cluster.capture(current, current.pg_id, CLUSTER_TARGET_BOOTSTRAP, details=source_details)
                 stage = "source_baseline_recheck"
                 cloud.require(cluster.baseline(current, current.pg_id, initdb_diagnostics=diagnose_initdb) == source_baseline,
                               "cluster_fixture_source_baseline_changed")
@@ -401,12 +526,40 @@ def _run_cluster_fixture(*, runner=None):
                                          "costflow-public-pg-dumpall", role, seconds=120)
                 raw = base64.b64decode(encoded, validate=True)
                 cloud.require(0 < len(raw) <= 49152, "cluster_fixture_dump_limit")
+                decoded_sha256 = hashlib.sha256(raw).hexdigest()
+                if bound:
+                    stage = "source_capture"
+                    metadata = cluster.query(current, current.pg_id, "postgres", cluster.DATABASE_SQL)
+                    cloud.require(set(metadata) == {"postgres", "template1", *CLUSTER_DATABASES}
+                                  and all(meta["encoding"] == "UTF8" and meta["collate"] == meta["ctype"] == "en_US.UTF-8"
+                                          for meta in metadata.values()), "cluster_bound_metadata_rejected")
+                    for db in ("postgres", CLUSTER_DATABASES[1]):
+                        meta = metadata[db]
+                        fixed = dict(meta, acl=[meta["owner"] + "=CTc/" + meta["owner"], "cf_reader=c/" + meta["owner"]],
+                            settings=[[None, ["app.settings.jwt_secret=COSTFLOW-PUBLIC-FAKE-JWT-DO-NOT-USE",
+                                              "app.settings.jwt_aud=COSTFLOW-PUBLIC-FAKE-AUDIENCE"]]])
+                        cloud.require(cluster.protect_database_metadata(meta) == cluster.protect_database_metadata(fixed),
+                                      "cluster_bound_metadata_rejected")
+                    manifest = cluster.source_manifest(dict(schema=cluster.SOURCE_MANIFEST_SCHEMA, origin="backup_snapshot",
+                        decoded_sha256=decoded_sha256, bootstrap={"oid": 10, "name": role},
+                        database_metadata_sha256={name: cluster.digest(cluster.protect_database_metadata(meta))
+                                                  for name, meta in metadata.items()}))
+                    # Actual native script hash and resident protected metadata,
+                    # then full source inventory/proof through the v3 route.
+                    expected = cluster.capture(current, current.pg_id, CLUSTER_TARGET_BOOTSTRAP, manifest=manifest, source=True)
+                    source_baseline = cluster.baseline(current, current.pg_id, source=manifest)
+                    cluster.validate(dict(schema=cluster.BOUND_CONTRACT_SCHEMA, source_kind="native_pg_dumpall",
+                        provenance_sha256=cluster.digest(manifest), source_manifest=manifest,
+                        oracle_source_sha256=decoded_sha256, baseline_receipt_sha256=cluster.digest(source_baseline),
+                        producer_major=15, bootstrap_role=CLUSTER_TARGET_BOOTSTRAP, oracle=expected), decoded_sha256)
+                    result["source_manifest"] = manifest
                 result["artifact"] = {"kind": "native_pg_dumpall", "bytes": len(raw),
-                                      "sha256": hashlib.sha256(raw).hexdigest(), "oracle_sha256": cloud.fingerprint(expected)}
-                cluster.validate(dict(schema=cluster.CONTRACT_SCHEMA, source_kind="native_pg_dumpall",
-                    provenance_sha256=cloud.fingerprint(cluster_preparation()), oracle_source_sha256=hashlib.sha256(raw).hexdigest(),
-                    baseline_receipt_sha256=cloud.fingerprint(source_baseline),
-                    producer_major=15, bootstrap_role=CLUSTER_TARGET_BOOTSTRAP, oracle=expected), hashlib.sha256(raw).hexdigest())
+                                      "sha256": decoded_sha256, "oracle_sha256": cloud.fingerprint(expected)}
+                if not bound:
+                    cluster.validate(dict(schema=cluster.CONTRACT_SCHEMA, source_kind="native_pg_dumpall",
+                        provenance_sha256=cloud.fingerprint(cluster_preparation()), oracle_source_sha256=decoded_sha256,
+                        baseline_receipt_sha256=cloud.fingerprint(source_baseline),
+                        producer_major=15, bootstrap_role=CLUSTER_TARGET_BOOTSTRAP, oracle=expected), decoded_sha256)
                 previous = identity
             else:
                 stage = "target_restore"
@@ -417,13 +570,21 @@ def _run_cluster_fixture(*, runner=None):
                 stage = "target_restore"
                 with path.open("rb") as source:
                     phase["readback"] = cluster.restore(current, current.pg_id, source.fileno(), expected, before,
-                                                        oracle_diagnostics=diagnose)
+                                                        **({"manifest": manifest} if bound else {"oracle_diagnostics": diagnose}))
+                if bound:
+                    stage = "target_extension_noop"
+                    cloud.require(cluster.query(current, current.pg_id, "postgres", BOUND_READBACK_SQL)
+                                  == BOUND_READBACK_EXPECTED, "cluster_bound_readback_rejected")
+                    _public_cluster_seed(current, "postgres", BOUND_EXTENSION_SQL, 4)
+                    cloud.require(cluster.capture(current, current.pg_id, role, manifest=manifest) == expected,
+                                  "cluster_independent_oracle_mismatch")
+                    phase["extension_if_not_exists_preserved_oracles"] = True
             phase["status"] = "observed_not_qualified"
             cloud._finish_owned_result(current, phase)
             result["clusters"].append(phase)
             current = None
             cloud.require(phase["cleanup"]["complete"], "cluster_fixture_phase_cleanup_failed")
-        result["status"] = "public_cluster_fixture_observed_not_qualified"
+        result["status"] = "public_bound_cluster_fixture_observed_not_qualified" if bound else "public_cluster_fixture_observed_not_qualified"
     except Exception as error:
         result["primary_error"] = cloud._error_record(error, stage)
         result["error_code"] = result["primary_error"]["code"]
@@ -510,11 +671,18 @@ def entry(argv, *, stdout, runner=None):
     parser.add_argument("--run-fixed-public-fixture", action="store_true")
     parser.add_argument("--plan-cluster-script", action="store_true")
     parser.add_argument("--run-fixed-public-cluster-fixture", action="store_true")
+    parser.add_argument("--plan-bound-cluster-script", action="store_true")
+    parser.add_argument("--run-fixed-public-bound-cluster-fixture", action="store_true")
     args = parser.parse_args(argv)
     try:
         cloud.require(sum((args.run_fixed_public_fixture, args.plan_cluster_script,
-                           args.run_fixed_public_cluster_fixture)) <= 1, "fixture_mode_rejected")
-        if args.run_fixed_public_cluster_fixture:
+                           args.run_fixed_public_cluster_fixture, args.plan_bound_cluster_script,
+                           args.run_fixed_public_bound_cluster_fixture)) <= 1, "fixture_mode_rejected")
+        if args.plan_bound_cluster_script:
+            result = bound_cluster_preparation()
+        elif args.run_fixed_public_bound_cluster_fixture:
+            result = run_cluster_fixture(runner=runner, bound=True)
+        elif args.run_fixed_public_cluster_fixture:
             result = run_cluster_fixture(runner=runner)
         else:
             result = cluster_preparation() if args.plan_cluster_script else run_fixed_fixture(runner=runner) if args.run_fixed_public_fixture else preparation()
@@ -528,7 +696,8 @@ def entry(argv, *, stdout, runner=None):
                   "cleanup": {"complete": False, "errors": ["fixture_cleanup_not_reported"]}}
     stdout.write(json.dumps(result, sort_keys=True) + "\n")
     return 0 if result["status"] in ("prepared_not_executed", "public_fixture_observed_not_qualified",
-                                     "public_cluster_fixture_observed_not_qualified") else 2
+                                     "public_cluster_fixture_observed_not_qualified",
+                                     "public_bound_cluster_fixture_observed_not_qualified") else 2
 
 
 if __name__ == "__main__":
