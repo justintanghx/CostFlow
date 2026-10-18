@@ -220,6 +220,8 @@ BOUND_EXTENSION_SQL = "\n".join(
 BOUND_GLOBAL_SEED = CLUSTER_GLOBAL_SEED + """CREATE ROLE postgres NOLOGIN;
 CREATE ROLE service_role NOLOGIN;
 CREATE SCHEMA extensions AUTHORIZATION supabase_admin;
+CREATE SCHEMA graphql AUTHORIZATION supabase_admin;
+CREATE SCHEMA vault AUTHORIZATION supabase_admin;
 """ + "\n".join(
     f"REVOKE ALL ON DATABASE {db} FROM PUBLIC;\n"
     f"GRANT CONNECT ON DATABASE {db} TO cf_reader;\n"
@@ -403,12 +405,37 @@ def _prepare_pristine_fixture(run, password):
     run._check_defaults()
 
 
-def _public_cluster_seed(run, database, text, index):
+def _public_cluster_seed(run, database, text, index, *, failure_report=None):
+    # Diagnostics never accept private callers, arbitrary SQL or discovered DBs.
+    fixed = {("postgres", 0): (CLUSTER_GLOBAL_SEED, BOUND_GLOBAL_SEED),
+             (CLUSTER_DATABASES[0], 1): (CLUSTER_SEED_SQL,), (CLUSTER_DATABASES[1], 2): (CLUSTER_SEED_SQL,),
+             ("postgres", 3): (BOUND_EXTENSION_SQL + BOUND_VAULT_SQL,), ("postgres", 4): (BOUND_EXTENSION_SQL,)}
+    cloud.require(isinstance(run, (_PristineFixtureRun, _BoundFixtureRun)) and type(database) is str
+                  and type(index) is int and type(text) is str and text in fixed.get((database, index), ())
+                  and (failure_report is None or type(failure_report) is dict), "fixture_seed_scope_rejected")
     path = run.directory / ("public-seed-" + str(index) + ".sql")
     run.write_file(path, text.encode("ascii"))
     with path.open("rb") as source:
-        result = run.command([*cluster.psql(run.pg_id, run.bootstrap_role, database), "--file=-"],
+        result = run.command([*cluster.psql(run.pg_id, run.bootstrap_role, database),
+                              "--set=VERBOSITY=default", "--file=-"],
                              stdin_fd=source.fileno(), timeout=run.remaining(30))
+    if result.returncode != 0 and failure_report is not None:
+        record = dict(schema="costflow.public_seed_failure.v1", seed_index=index, database=database,
+                      returncode=result.returncode, status="unavailable", stdout="", stderr="", truncated=False)
+        failure_report["seed_failure"] = record  # Retained before cleanup, even if formatting fails.
+        try:
+            redactions = getattr(getattr(run, "startup_observer", None), "redactions", ())
+            fragments = {name: cloud._startup_excerpt((getattr(result, name) or "").encode("utf-8"),
+                redactions=redactions, truncated=False) for name in ("stdout", "stderr")}
+            # The existing sanitizer returns ASCII. Keep both streams when
+            # large, with stderr priority and 4096 bytes combined after redaction.
+            record["stderr"] = fragments["stderr"]["excerpt"][:4096 - min(2048, len(fragments["stdout"]["excerpt"]))]
+            record["stdout"] = fragments["stdout"]["excerpt"][:4096 - len(record["stderr"])]
+            record["truncated"] = any(fragments[name]["excerpt_truncated"]
+                or len(record[name]) < len(fragments[name]["excerpt"]) for name in fragments)
+            record["status"] = "captured"
+        except Exception:
+            pass  # Optional public diagnostics cannot replace primary or prevent cleanup.
     cloud.require(result.returncode == 0, "cluster_fixture_seed_failed")
 
 
@@ -534,14 +561,14 @@ def _run_cluster_fixture(*, runner=None, bound=False):
                 source_baseline = (_bound_source_baseline(current, diagnostics=diagnose_initdb) if bound else
                                    cluster.baseline(current, current.pg_id, initdb_diagnostics=diagnose_initdb))
                 stage = "source_seed"
-                _public_cluster_seed(current, "postgres", BOUND_GLOBAL_SEED if bound else CLUSTER_GLOBAL_SEED, 0)
+                _public_cluster_seed(current, "postgres", BOUND_GLOBAL_SEED if bound else CLUSTER_GLOBAL_SEED, 0, failure_report=result)
                 for ordinal, db in enumerate(CLUSTER_DATABASES, 1):
-                    _public_cluster_seed(current, db, CLUSTER_SEED_SQL, ordinal)
+                    _public_cluster_seed(current, db, CLUSTER_SEED_SQL, ordinal, failure_report=result)
                     cloud.require(cluster.query(current, current.pg_id, db, CLUSTER_READBACK_SQL) == CLUSTER_READBACK_EXPECTED,
                                   "cluster_fixture_source_oracle_failed")
                 if bound:
                     stage = "source_extensions"
-                    _public_cluster_seed(current, "postgres", BOUND_EXTENSION_SQL + BOUND_VAULT_SQL, 3)
+                    _public_cluster_seed(current, "postgres", BOUND_EXTENSION_SQL + BOUND_VAULT_SQL, 3, failure_report=result)
                     cloud.require(cluster.query(current, current.pg_id, "postgres", BOUND_READBACK_SQL)
                                   == BOUND_READBACK_EXPECTED, "cluster_bound_readback_rejected")
                 else:
@@ -608,7 +635,7 @@ def _run_cluster_fixture(*, runner=None, bound=False):
                     stage = "target_extension_noop"
                     cloud.require(cluster.query(current, current.pg_id, "postgres", BOUND_READBACK_SQL)
                                   == BOUND_READBACK_EXPECTED, "cluster_bound_readback_rejected")
-                    _public_cluster_seed(current, "postgres", BOUND_EXTENSION_SQL, 4)
+                    _public_cluster_seed(current, "postgres", BOUND_EXTENSION_SQL, 4, failure_report=result)
                     cloud.require(cluster.capture(current, current.pg_id, role, manifest=manifest) == expected,
                                   "cluster_independent_oracle_mismatch")
                     phase["extension_if_not_exists_preserved_oracles"] = True

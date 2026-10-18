@@ -1570,6 +1570,159 @@ def test_bound_source_baseline_is_exact_fixed_identity_then_matches_manifest_pro
     assert all(db != "template0" for db, _ in calls)
 
 
+@pytest.mark.parametrize("mode", ["success", "stderr", "stdout", "both", "large", "unicode", "formatter_error"])
+def test_fixed_public_seed_failure_diagnostics_are_bounded_and_do_not_replace_primary(tmp_path, monkeypatch, mode):
+    run = public._BoundFixtureRun.__new__(public._BoundFixtureRun)
+    run.directory, run.pg_id, run.bootstrap_role = tmp_path, "a" * 64, "supabase_admin"
+    run.startup_observer = SimpleNamespace(redactions=("UNIT-EPHEMERAL-PASSWORD",))
+    run.write_file = lambda path, raw: path.write_bytes(raw)
+    run.remaining = lambda maximum: maximum
+    stderr = "psql:<stdin>:4: ERROR: fixed public extension diagnostic\n"
+    stdout = "fixed public progress\n"
+    if mode == "stderr":
+        stdout = ""
+    elif mode == "stdout":
+        stderr = ""
+    elif mode == "large":
+        stderr += "E" * 12000
+        stdout += "O" * 12000
+    elif mode == "unicode":
+        stderr += "\x1b[31m错误\x1b[0m " * 3000
+        stdout += "输出" * 3000
+    if mode == "both":
+        stderr += " UNIT-EPHEMERAL-PASSWORD password=FAKE-PRIVATE-UNIT-VALUE /fake/private/path"
+
+    def command(argv, **kwargs):
+        assert argv[-2:] == ["--set=VERBOSITY=default", "--file=-"]
+        assert "--set=VERBOSITY=sqlstate" in argv and "--set=SHOW_CONTEXT=never" in argv
+        assert "--set=ECHO=none" in argv and "--set=ON_ERROR_STOP=1" in argv
+        assert kwargs["timeout"] == 30
+        assert os.read(kwargs["stdin_fd"], 65536) == (public.BOUND_EXTENSION_SQL + public.BOUND_VAULT_SQL).encode()
+        return subprocess.CompletedProcess(argv, 0 if mode == "success" else 3, stdout, stderr)
+
+    run.command = command
+    if mode == "formatter_error":
+        def broken(*args, **kwargs):
+            raise ValueError("PRIVATE-FORMATTER-ERROR")
+        monkeypatch.setattr(cloud, "_startup_excerpt", broken)
+    report = {}
+    if mode == "success":
+        public._public_cluster_seed(run, "postgres", public.BOUND_EXTENSION_SQL + public.BOUND_VAULT_SQL, 3, failure_report=report)
+        assert report == {}
+        return
+    with pytest.raises(retained.RestoreFailure, match="^cluster_fixture_seed_failed$"):
+        public._public_cluster_seed(run, "postgres", public.BOUND_EXTENSION_SQL + public.BOUND_VAULT_SQL, 3, failure_report=report)
+    record = report["seed_failure"]
+    assert record["seed_index"] == 3 and record["database"] == "postgres" and record["returncode"] == 3
+    assert len(record["stderr"].encode()) + len(record["stdout"].encode()) <= 4096
+    assert record["status"] == ("unavailable" if mode == "formatter_error" else "captured")
+    assert all(word not in json.dumps(record) for word in ("UNIT-EPHEMERAL-PASSWORD", "FAKE-PRIVATE-UNIT-VALUE", "PRIVATE-FORMATTER-ERROR", "/fake/private/path"))
+    if mode not in {"stdout", "formatter_error"}:
+        assert "psql:<stdin>:4: ERROR: fixed public extension diagnostic" in record["stderr"]
+    assert record["truncated"] == (mode in {"large", "unicode"})
+
+
+@pytest.mark.parametrize("change", ["private", "sql", "database", "index", "bool_index", "report"])
+def test_public_seed_diagnostics_reject_private_or_uncompiled_inputs_before_any_io(change):
+    run = (cloud.CloudDockerRun if change == "private" else public._BoundFixtureRun).__new__(
+        cloud.CloudDockerRun if change == "private" else public._BoundFixtureRun)
+    database, text, index, report = "postgres", public.BOUND_EXTENSION_SQL + public.BOUND_VAULT_SQL, 3, {}
+    if change == "sql":
+        text = "SELECT 'PRIVATE-RAW-SQL-SENTINEL';"
+    elif change == "database":
+        database = "private_database"
+    elif change == "index":
+        index = 99
+    elif change == "bool_index":
+        index = True
+    elif change == "report":
+        report = []
+    with pytest.raises(retained.RestoreFailure, match="^fixture_seed_scope_rejected$"):
+        public._public_cluster_seed(run, database, text, index, failure_report=report)
+    assert not report  # Uninitialized instances have no directory or command: no IO could occur.
+
+
+@pytest.mark.parametrize("fault", ["normal", "cleanup", "formatter", "output"])
+def test_public_seed_diagnostics_survive_owned_cleanup_and_preserve_both_errors(public_simulation, monkeypatch, fault):
+    finished, seeds = [], []
+    original_finish = cloud._finish_owned_result
+
+    class Docker(shared_tests.PublicDocker):
+        def __call__(self, argv, **kwargs):
+            args = argv[5:]
+            if "psql" in args:
+                assert "--file=-" in args
+                payload = os.read(kwargs["stdin"], 65536)
+                seeds.append(payload)
+                if payload == (public.BOUND_EXTENSION_SQL + public.BOUND_VAULT_SQL).encode():
+                    self.failure = "container_remove" if fault == "cleanup" else None
+                    return self.result(argv, "fixed public output\n", code=3,
+                        stderr="psql:<stdin>:4: ERROR: fixed public extension failure\n")
+                return self.result(argv)
+            return super().__call__(argv, **kwargs)
+
+    docker = Docker()
+
+    def query(run, cid, db, statement):
+        if statement == cluster.SETTINGS_SQL:
+            return ["/var/lib/postgresql/data", "/var/lib/postgresql/data/postgresql.conf",
+                    "/var/lib/postgresql/data/pg_hba.conf", "pg_net", "", "/run/postgresql"]
+        if statement == public.BOUND_SETTINGS_SQL:
+            return ["supautils", ",".join(row[0] for row in public.BOUND_EXTENSIONS), "supabase_admin", public.BOUND_HOOK_ROOT]
+        if statement == cluster.TASK_SQL.replace("__TASK__", "supabase_admin"):
+            return dict(task=[], initdb=initdb_identity("supabase_admin"))
+        assert statement == public.CLUSTER_READBACK_SQL
+        return deepcopy(public.CLUSTER_READBACK_EXPECTED)
+
+    def finish(run, result):
+        assert result["primary_error"] == {"stage": "source_extensions", "code": "cluster_fixture_seed_failed"}
+        assert result["seed_failure"]["seed_index"] == 3
+        finished.append(True)
+        original_finish(run, result)
+
+    monkeypatch.setattr(cloud, "_finish_owned_result", finish)
+    monkeypatch.setattr(cloud, "controller_limits", lambda: None)
+    monkeypatch.setattr(cloud, "client_limits", lambda timeout: None)
+    monkeypatch.setattr(retained, "_diagnostic_run", lambda argv, **kw: docker(argv, stdin=kw["stdin_fd"]))
+    monkeypatch.setattr(cloud.os, "statvfs", lambda path: SimpleNamespace(f_bavail=8 * 1024**3, f_frsize=1, f_favail=20000))
+    monkeypatch.setattr(cluster, "query", query)
+    monkeypatch.setattr(cluster, "sql", lambda *args: "a" * 32)
+    if fault == "formatter":
+        def broken(*args, **kwargs):
+            raise RuntimeError("PRIVATE-FORMATTER-ERROR")
+        monkeypatch.setattr(cloud, "_startup_excerpt", broken)
+
+    class Output(io.StringIO):
+        def write(self, value):
+            assert finished == [True]
+            if fault != "cleanup":
+                assert not docker.containers and not docker.volumes and not list(public_simulation.iterdir())
+            if fault == "output":
+                raise BrokenPipeError("offline public diagnostic output failure after cleanup")
+            return super().write(value)
+
+    output = Output()
+    if fault == "output":
+        with pytest.raises(BrokenPipeError):
+            public.entry(["--run-fixed-public-bound-cluster-fixture"], stdout=output)
+    else:
+        assert public.entry(["--run-fixed-public-bound-cluster-fixture"], stdout=output) == 2
+        result = json.loads(output.getvalue())
+        assert result["primary_error"] == {"stage": "source_extensions", "code": "cluster_fixture_seed_failed"}
+        assert result["cleanup"]["complete"] == (fault != "cleanup")
+        assert (result["cleanup_error"] is not None) == (fault == "cleanup")
+        assert result["seed_failure"]["returncode"] == 3 and result["seed_failure"]["database"] == "postgres"
+        assert result["seed_failure"]["status"] == ("unavailable" if fault == "formatter" else "captured")
+        assert "PRIVATE-FORMATTER-ERROR" not in output.getvalue()
+        assert result["clusters"] == [] and "artifact" not in result and "source_manifest" not in result
+    assert len(seeds) == 4 and finished == [True]
+    assert seeds[0] == public.BOUND_GLOBAL_SEED.encode()
+    assert all(f"CREATE SCHEMA {name} AUTHORIZATION supabase_admin;".encode() in seeds[0]
+               for name in ("extensions", "graphql", "vault"))
+    assert seeds[-1] == (public.BOUND_EXTENSION_SQL + public.BOUND_VAULT_SQL).encode()
+    assert cloud.ACCEPTED_ADMISSION_SHA256 is None
+
+
 packet = shared_tests.packet
 simulation = shared_tests.simulation
 

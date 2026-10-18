@@ -515,3 +515,39 @@ Windows-host-capacity claim follows from adding extensions. Locale availability,
 native SQL/hook behavior, dump fit, timing/PGDATA fit, original native restore
 and precise cleanup still require B's one native result. Offline tests cannot
 prove them or real-backup coverage.
+
+The independently supplied first a0a02100 native attempt ended after22.490s at
+source_extensions/cluster_fixture_seed_failed, before source dump or target,
+with cleanup complete and no reported OOM/timeout (Library
+libfile_7039f77ed6d081918648c9b9cdd5d47b v0,34405 bytes,SHA256
+a5fb031eb751587b96876e935646e2da0950c6fbf9f3c87c05bf1e273101d74f).
+This executor has not downloaded that evidence. Seed index3 contains seven
+CREATE EXTENSION statements followed by the public Vault INSERT; the old
+helper discarded psql output, so no original SQLSTATE/failed statement has been
+established. The startup message about a missing supabase_admin database is
+not attributed as its cause.
+
+Static review does establish a prerequisite defect: PG15.8 checks an explicitly
+specified schema with `get_namespace_oid(schemaName,false)` before processing
+the control file's automatic schema creation. See the pinned
+[extension implementation](https://github.com/postgres/postgres/blob/REL_15_8/src/backend/commands/extension.c#L1401).
+The source seed now explicitly creates graphql and vault, owner supabase_admin,
+alongside extensions, before the unchanged seven-extension batch. The fixed
+global before hook returns when CASCADE is absent and cannot supply those
+schemas. This is a source-backed missing prerequisite fix, not a claim that the
+original native SQLSTATE was captured. Target still restores the unmodified
+native dump and creates no extensions or schemas during preparation.
+
+Fixed public seed failures now retain seed_index/database/returncode and
+separate sanitized stderr/stdout, at most4096 combined text bytes. The record
+is attached before cleanup; truncation or diagnostic formatting failure cannot
+replace primary_error or prevent cleanup_error reporting. Only the public
+fixture classes and exact compiled SQL/database/index combinations are allowed,
+before any file/process IO. That public-only command overrides VERBOSITY to
+default while keeping ECHO=none, SHOW_CONTEXT=never and ON_ERROR_STOP=1;
+stderr therefore retains bounded default error text and psql's source line,
+when available. Private/shared clients keep VERBOSITY=sqlstate and collect no
+such output. Existing client output caps, timeouts, ownership, privileges,
+preloads and resource/cleanup limits are unchanged. This source delivery runs
+only new offline diagnostic checks; B's later one directed native run remains
+separate and is not automatically started here.
