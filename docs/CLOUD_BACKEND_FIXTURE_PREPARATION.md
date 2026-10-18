@@ -410,26 +410,31 @@ initdb plpgsql has the prior narrow marker. No additional extension owner is
 normalized. Presence of files or successful CREATE EXTENSION is not proof of
 native owner/version preservation or extension functionality.
 
-Reuse the existing fixed public two-cluster fixture for a separately approved
-proof, beginning with pgcrypto1.3 (no blanket seven-extension activation):
-create one inert source owner distinct from the target task bootstrap, create
-the extension as that owner, freeze its exact version/schema/owner catalog and
-native source hashes, then pass the original native pg_dumpall into a fresh
-target. First retain the negative control: task-owned/default-version drift
-must fail the unchanged strict catalog oracle and still clean owned resources.
-Only after the fixed image's existing supautils delegation implementation and
-required narrow configuration are independently reviewed may a candidate arm
-test native owner/version preservation. Then expand to the seven exact bound
-extensions/versions individually. No SQL rewriting, REASSIGN OWNED, owner
-whitelist, or synthetic result may replace those original native comparisons.
+Reuse the existing fixed public two-cluster fixture for one separately approved
+seven-extension proof: create one inert source extension owner distinct from
+the target task bootstrap, create exactly the seven recorded versions as that
+owner, freeze native source hashes and exact version/schema/owner/ACL/config-table
+catalogs, then pass the original native pg_dumpall into a fresh target. Existing
+offline negative controls retain rejection of owner/version drift; do not start
+additional native control runs. Compare the strict original source/target
+oracles and precise resource cleanup. Within that same bounded fixture, check
+the auxiliary control dependencies and a fixed IF NOT EXISTS no-op against
+before/after catalog/ACL hashes, including required role ordering before hooks.
+No SQL rewriting, REASSIGN OWNED, owner whitelist, or synthetic result may replace
+those original native comparisons.
 The separately supplied static research proposes supautils2.9.1 with exactly
 seven delegated extensions and privileged_extensions_superuser=supabase_admin,
-session-preloaded supautils and shared-preloaded pg_net only. It does not bind
-the actual image control/default/install chains or prove native preservation;
-schema overrides cannot pin versions. The candidate fixture must also check
-afterhook role order/ACLs and IF NOT EXISTS hooks. Vault catalog/ACL/config-table
-checks do not establish decryption or key custody. This research is a proposed
-arm, not an enabled profile or result in this delivery.
+session-preloaded supautils and shared-preloaded pg_net only. Schema overrides
+cannot pin versions. The subsequently supplied read-only image inventory
+(libfile_75cfa60265e8819180f78af62ce8e324 v0,24498 bytes,SHA256
+3ace3c032ae4efffe9e72a5fcad903d29490f3db23ba3eedf520c3666ab12d92)
+reports matching seven control defaults/install chains, supautils2.9.1 and six
+C-module path/ELF/hashes; pgjwt is pure SQL. The recorded global before hook and
+Vault after hook exist; pg_net/after-create.sql does not exist and must not be
+configured. Use only those actually recorded hook paths/bytes. The8.6s read-only
+probe's successful cleanup proves no native extension creation or preservation.
+Vault catalog/ACL/config-table checks do not establish decryption or key custody.
+This remains a proposed fixture arm, not an enabled profile or native result.
 Keep shared_preload_libraries empty in this preparation; the twelve production
 modules are requirement clues, not an approved target preload list. No new
 fixture CLI/profile, delegated configuration or container execution is added.
