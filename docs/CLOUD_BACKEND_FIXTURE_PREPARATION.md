@@ -342,26 +342,94 @@ case, not authority to loosen admission. A successful inventory is still
 restore success, extension functionality, credentials, external key custody,
 complete backup coverage or capacity/time budgets.
 
-### Source bootstrap identity parameterization — design only
+### Source bootstrap identity parameterization — bound preparation
 
 Keep target `BOOTSTRAP`/cf_restore_<32hex>, OID10, source-role non-collision,
 pristine initialization, exact three initdb memberships and private pin unchanged.
 Do not replace the target regex with general `NAME` or add a CLI role override.
-The smallest future change is an internal source-proof identity argument
-obtained only from a hash-bound, independently reviewed source manifest:
-`source_bootstrap = {"oid": 10, "name": <existing NAME-compatible source role>}`.
-Bind that manifest to the immutable backup/decoded hashes, producer identity
-and the existing source-baseline/oracle receipts; a matching self-declared hash
-does not authenticate capture. The name must match the source pg_roles OID10
-row and every grantor OID/name in the exact three-row proof, with admin=false.
-Unknown/missing/duplicate/drifted proof rejects before normalization.
+The opt-in `costflow.cluster_script.v3` adds `source_manifest` with exact keys
+schema=`costflow.cluster_source_manifest.v1`, origin=`backup_snapshot`,
+decoded_sha256, bootstrap={oid:10,name:<bound source role>} and
+database_metadata_sha256={<each non-template0 DB>:<protected-metadata digest>}.
+The contract's provenance_sha256 must equal the manifest digest; its decoded
+hash, complete DB set and source-role inventory must agree with the oracle.
+Current-observation inventories are not this contract. Hash equality checks
+declarations, not source authenticity or snapshot consistency: independent
+source/baseline/oracle evidence and pinned admission remain mandatory.
 
-Only the source verification/normalization path consumes that reviewed identity;
-target verification derives its identity from the existing owned target.
+Only explicit `source=True` capture/source-baseline verification consumes that
+identity. The source query includes every role before checking target-name
+non-collision. Source OID10/name and every OID/name/admin field in the exact
+three initdb membership rows must match; target verification still requires
+its own cf_restore_<32hex> identity. Source proof hashes have the separate
+`costflow.cluster_source_initdb_baseline.v1` domain.
 Keep the actual source bootstrap role in the global inventory; exclude only
 the separately bound, absent-from-source target bootstrap. Normalize only the
 three verified builtin grantors to the existing fixed marker. All other role,
-grantor, owner and ACL comparisons remain strict. Any changed proof contract
-needs explicit schema/version binding; never relabel old hashes or derive an
-old expected oracle from a restored target. No parameterization is implemented
-in this delivery and no private gate is opened.
+grantor, owner and ACL comparisons remain strict. No private gate is opened.
+
+The new oracle is `costflow.cluster_oracle.v3`; public v2 keeps its original
+C.UTF-8/default-ACL/no-DB-settings restrictions and default startup bytes.
+Bound v3 permits only UTF8/libc/pg_default and the two compiled locales
+C.UTF-8/en_US.UTF-8. postgres/template1 must share collate/ctype; that bound
+locale selects initdb and changes runtime_startup_sha256. It is not a free-form
+startup parameter. Image locale availability remains a native qualification gap.
+
+Existing DATABASE_SQL output is projected inside the controlled process:
+non-NULL ACL becomes {entries,sha256}; DB settings become {keys,sha256} with
+role scopes/key names only. Digests retain every complete key=value string,
+ACL grantor/privilege/grant option and multiplicity; only records are sorted.
+Values are never copied into the bound manifest/oracle/diagnostic output.
+The exact protected metadata digest for every DB must match the independently
+bound source manifest, and restored metadata must match the complete source
+oracle. Counts/key names alone or a missing digest reject. No JWT/configuration
+values are inferred from current metadata. Fixed startup/path/preload settings
+remain rejected, even if named in a manifest. Bound capture forbids decomposed
+diagnostic snapshots. Native pg_dumpall input remains untouched: there is no
+added ACL/settings repair SQL, skipped check, general grantor replacement or
+REASSIGN OWNED. The existing bound owner correction for postgres/template1 stays.
+
+These changes use the user/independent-review facts: five current catalog DBs
+including template0, en_US.UTF-8, source OID10=supabase_admin, and postgres plus
+rollback DB non-default ACLs/four items and two settings keys each. The supplied
+Library evidence (libfile_85a6fdd43e34819195d5b08bf5b44736 v0,24996 bytes,
+SHA256 92a7858ad2c0adf7dc1cfedee455ab0d33bc25b4b324c6daa6d0dc4c867ee7a2)
+could not be materialized in this executor because transfer-host DNS failed.
+This executor did not read/rehash its ZIP members. No observed current catalog
+is converted into an old backup's manifest, data oracle or source baseline.
+Actual ACL/setting snapshot digests and backup identities remain missing.
+
+### Extension owner/version gap and minimal public proof plan — not executed
+
+The supplied eight-extension inventory covers postgres only; other DB extension
+inventories remain unknown. All seven non-plpgsql source owners are reported as
+supabase_admin. PG15 ordinary pg_dump extension creation uses target default
+versions and does not emit an extension-owner fixup. Existing CATALOG_SQL still
+compares each version/schema/owner/configuration strictly; only unchanged
+initdb plpgsql has the prior narrow marker. No additional extension owner is
+normalized. Presence of files or successful CREATE EXTENSION is not proof of
+native owner/version preservation or extension functionality.
+
+Reuse the existing fixed public two-cluster fixture for a separately approved
+proof, beginning with pgcrypto1.3 (no blanket seven-extension activation):
+create one inert source owner distinct from the target task bootstrap, create
+the extension as that owner, freeze its exact version/schema/owner catalog and
+native source hashes, then pass the original native pg_dumpall into a fresh
+target. First retain the negative control: task-owned/default-version drift
+must fail the unchanged strict catalog oracle and still clean owned resources.
+Only after the fixed image's existing supautils delegation implementation and
+required narrow configuration are independently reviewed may a candidate arm
+test native owner/version preservation. Then expand to the seven exact bound
+extensions/versions individually. No SQL rewriting, REASSIGN OWNED, owner
+whitelist, or synthetic result may replace those original native comparisons.
+The separately supplied static research proposes supautils2.9.1 with exactly
+seven delegated extensions and privileged_extensions_superuser=supabase_admin,
+session-preloaded supautils and shared-preloaded pg_net only. It does not bind
+the actual image control/default/install chains or prove native preservation;
+schema overrides cannot pin versions. The candidate fixture must also check
+afterhook role order/ACLs and IF NOT EXISTS hooks. Vault catalog/ACL/config-table
+checks do not establish decryption or key custody. This research is a proposed
+arm, not an enabled profile or result in this delivery.
+Keep shared_preload_libraries empty in this preparation; the twelve production
+modules are requirement clues, not an approved target preload list. No new
+fixture CLI/profile, delegated configuration or container execution is added.

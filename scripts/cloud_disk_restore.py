@@ -117,7 +117,8 @@ def admit(request, admission, *, now=None):
             "cloud_startup_binding_rejected")
     options = request.get("cluster")
     require(request["runtime_startup_sha256"] == _runtime_identity(
-        profile="pristine" if options else "vendor", bootstrap_role=options["bootstrap_role"] if options else None)["startup_sha256"],
+        profile="pristine" if options else "vendor", bootstrap_role=options["bootstrap_role"] if options else None,
+        bootstrap_locale=cluster.target_locale(options) if options else "C.UTF-8")["startup_sha256"],
             "cloud_runtime_startup_binding_rejected")
     return limits
 
@@ -526,10 +527,10 @@ def _cancel_signals():
             signal.signal(sig, handler)
 
 
-def _runtime_identity(bootstrap=None, *, profile="vendor", bootstrap_role=None):
+def _runtime_identity(bootstrap=None, *, profile="vendor", bootstrap_role=None, bootstrap_locale="C.UTF-8"):
     require(profile in ("vendor", "pristine"), "cloud_runtime_profile_rejected")
     if profile == "pristine":
-        bootstrap = cluster.bootstrap(bootstrap_role, LAYOUT_GUARD) if bootstrap is None else bootstrap
+        bootstrap = cluster.bootstrap(bootstrap_role, LAYOUT_GUARD, locale=bootstrap_locale) if bootstrap is None else bootstrap
         startup = ["/bin/bash", "-c", bootstrap, "costflow-pristine-bootstrap"]
     else:
         bootstrap = _bootstrap() if bootstrap is None else bootstrap
@@ -848,14 +849,15 @@ class _CloudOwnedRun:
 class _FixedPGRun(_CloudOwnedRun):
     """Fixed-image PG mechanics; callers supply independently validated limits."""
 
-    def _init_fixed_pg(self, request, limits, *, runner=None, clock=time.monotonic, profile="vendor", bootstrap_role=None):
+    def _init_fixed_pg(self, request, limits, *, runner=None, clock=time.monotonic, profile="vendor", bootstrap_role=None,
+                       bootstrap_locale="C.UTF-8"):
         self.owned_run_root = None
         self.startup_observer = None
         self.postgres_start_attempted = self.postgres_start_dispatched = False
         self.pg_state = None
         self.profile = profile
         self.bootstrap_role = bootstrap_role if profile == "pristine" else "supabase_admin"
-        self.bootstrap = cluster.bootstrap(self.bootstrap_role, LAYOUT_GUARD) if profile == "pristine" else _bootstrap()
+        self.bootstrap = cluster.bootstrap(self.bootstrap_role, LAYOUT_GUARD, locale=bootstrap_locale) if profile == "pristine" else _bootstrap()
         self.runtime_identity = _runtime_identity(self.bootstrap, profile=profile, bootstrap_role=self.bootstrap_role)
         if "runtime_startup_sha256" in request:
             require(request["runtime_startup_sha256"] == self.runtime_identity["startup_sha256"],
@@ -1042,7 +1044,8 @@ class CloudDockerRun(_FixedPGRun):
         private_directory(self.source_dir)
         options = request.get("cluster")
         self._init_fixed_pg(request, limits, runner=runner, clock=clock,
-                            profile="pristine" if options else "vendor", bootstrap_role=options["bootstrap_role"] if options else None)
+                            profile="pristine" if options else "vendor", bootstrap_role=options["bootstrap_role"] if options else None,
+                            bootstrap_locale=cluster.target_locale(options) if options else "C.UTF-8")
 
     def decode(self):
         source_path = self.source_dir / "source.dump.zst"
@@ -1142,7 +1145,11 @@ def execute(request, admission=None, *, apply=False, runner=None):
                 with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW), "rb") as script:
                     require(retained._diagnostic_file_identity(os.fstat(script.fileno())) == run.immutable_files[path],
                             "cloud_restore_source_changed")
-                    result["readback"] = cluster.restore(run, run.pg_id, script.fileno(), request["cluster"]["oracle"], before)
+                    if request["cluster"]["schema"] == cluster.BOUND_CONTRACT_SCHEMA:
+                        result["readback"] = cluster.restore(run, run.pg_id, script.fileno(), request["cluster"]["oracle"], before,
+                                                              manifest=request["cluster"]["source_manifest"])
+                    else:
+                        result["readback"] = cluster.restore(run, run.pg_id, script.fileno(), request["cluster"]["oracle"], before)
                     require(script.tell() == limits["decoded_bytes"]
                             and retained._diagnostic_file_identity(os.fstat(script.fileno())) == run.immutable_files[path]
                             and file_identity(path) == run.identities[path], "cloud_restore_source_changed")

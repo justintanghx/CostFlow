@@ -15,9 +15,18 @@ NAME = re.compile(r"[a-z_][a-z0-9_]{0,62}")
 BOOTSTRAP = re.compile(r"cf_restore_[0-9a-f]{32}")
 SHA = re.compile(r"[0-9a-f]{64}")
 CONTRACT_SCHEMA = "costflow.cluster_script.v2"
+BOUND_CONTRACT_SCHEMA = "costflow.cluster_script.v3"
+SOURCE_MANIFEST_SCHEMA = "costflow.cluster_source_manifest.v1"
 ORACLE_SCHEMA = "costflow.cluster_oracle.v2"
+BOUND_ORACLE_SCHEMA = "costflow.cluster_oracle.v3"
 GLOBAL_SCHEMA = "costflow.cluster_globals.v2"
 BASELINE_SCHEMA = "costflow.cluster_initdb_baseline.v2"
+SOURCE_BASELINE_SCHEMA = "costflow.cluster_source_initdb_baseline.v1"
+LOCALES = {"C.UTF-8", "en_US.UTF-8"}
+SETTING_KEY = re.compile(r"[A-Za-z_][A-Za-z0-9_.]{0,127}")
+FIXED_SETTINGS = {"shared_preload_libraries", "session_preload_libraries", "local_preload_libraries",
+                  "dynamic_library_path", "data_directory", "config_file", "hba_file", "ident_file",
+                  "listen_addresses", "unix_socket_directories"}
 INITDB_ROLES = ((3374, "pg_read_all_settings"), (3375, "pg_read_all_stats"), (3377, "pg_stat_scan_tables"))
 ENTRYPOINT_SHA256 = "1f8ff7a1e55307db27baf8b5b2f9b6fb50c7b12beec65a84e8b4bc2a629fc3bb"
 METADATA_KEYS = {"owner", "encoding", "collate", "ctype", "provider", "icu_locale", "tablespace",
@@ -33,16 +42,71 @@ def digest(value):
     return hashlib.sha256((json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False) + "\n").encode()).hexdigest()
 
 
+def source_manifest(value):
+    require(type(value) is dict and set(value) == {"schema", "origin", "decoded_sha256", "bootstrap", "database_metadata_sha256"}
+            and value["schema"] == SOURCE_MANIFEST_SCHEMA and value["origin"] == "backup_snapshot",
+            "cluster_source_manifest_required")
+    identity, databases = value["bootstrap"], value["database_metadata_sha256"]
+    require(type(identity) is dict and set(identity) == {"oid", "name"}
+            and type(identity["oid"]) is int and identity["oid"] == 10
+            and type(identity["name"]) is str and NAME.fullmatch(identity["name"]), "cluster_source_bootstrap_rejected")
+    require(type(value["decoded_sha256"]) is str and SHA.fullmatch(value["decoded_sha256"])
+            and type(databases) is dict and {"postgres", "template1"} <= set(databases)
+            and "template0" not in databases and 2 <= len(databases) <= 16
+            and all(type(k) is str and NAME.fullmatch(k) and type(v) is str and SHA.fullmatch(v)
+                    for k, v in databases.items()), "cluster_source_manifest_incomplete")
+    return value
+
+
+def protect_database_metadata(meta):
+    """Resident catalog values become exact digests; never export setting values."""
+    require(type(meta) is dict and set(meta) == METADATA_KEYS, "cluster_database_properties_unsupported")
+    acl, settings = meta["acl"], meta["settings"]
+    require(acl is None or type(acl) is list and len(acl) <= 128
+            and all(type(v) is str and len(v) <= 1024 for v in acl), "cluster_database_acl_rejected")
+    require(type(settings) is list and len(settings) <= 128, "cluster_database_settings_rejected")
+    scopes = {}
+    for row in settings:
+        require(type(row) is list and len(row) == 2 and (row[0] is None or type(row[0]) is str and NAME.fullmatch(row[0]))
+                and row[0] not in scopes and type(row[1]) is list and len(row[1]) <= 128,
+                "cluster_database_settings_rejected")
+        values = {}
+        for item in row[1]:
+            require(type(item) is str and len(item) <= 8192 and "=" in item, "cluster_database_settings_rejected")
+            key = item.partition("=")[0]
+            require(SETTING_KEY.fullmatch(key) and key.lower() not in FIXED_SETTINGS and key not in values,
+                    "cluster_database_settings_rejected")
+            values[key] = item  # Preserve the complete original key=value bytes; sort records only.
+        scopes[row[0]] = values
+    ordered = [[role, [values[k] for k in sorted(values)]] for role, values in sorted(scopes.items(), key=lambda x: x[0] or "")]
+    return dict(meta, acl=None if acl is None else {"entries": len(acl), "sha256": digest(sorted(acl))},
+                settings={"keys": [[role, sorted(values)] for role, values in sorted(scopes.items(), key=lambda x: x[0] or "")],
+                          "sha256": digest(ordered)})
+
+
+def target_locale(value):
+    if value["schema"] == CONTRACT_SCHEMA:
+        return "C.UTF-8"
+    require(value["schema"] == BOUND_CONTRACT_SCHEMA, "cluster_contract_rejected")
+    databases = value["oracle"]["databases"]
+    locale = databases["postgres"]["metadata"]["collate"]
+    require(type(locale) is str and locale in LOCALES and all(databases[n]["metadata"][k] == locale
+            for n in ("postgres", "template1") for k in ("collate", "ctype")), "cluster_initdb_locale_rejected")
+    return locale
+
+
 def validate(value, decoded_sha256):
+    bound = type(value) is dict and value.get("schema") == BOUND_CONTRACT_SCHEMA
     keys = {"schema", "source_kind", "provenance_sha256", "baseline_receipt_sha256", "oracle_source_sha256", "producer_major", "bootstrap_role", "oracle"}
-    require(type(value) is dict and set(value) == keys and value["schema"] == CONTRACT_SCHEMA
+    require(type(value) is dict and set(value) == keys | ({"source_manifest"} if bound else set())
+            and value["schema"] == (BOUND_CONTRACT_SCHEMA if bound else CONTRACT_SCHEMA)
             and value["source_kind"] == "native_pg_dumpall" and type(value["producer_major"]) is int and value["producer_major"] == 15)
     require(type(value["bootstrap_role"]) is str and BOOTSTRAP.fullmatch(value["bootstrap_role"]))
     require(all(type(value[k]) is str and SHA.fullmatch(value[k]) for k in ("provenance_sha256", "baseline_receipt_sha256", "oracle_source_sha256"))
             and value["oracle_source_sha256"] == decoded_sha256)
     oracle = value["oracle"]
     require(type(oracle) is dict and set(oracle) == {"schema", "roles", "globals", "databases"}
-            and oracle["schema"] == ORACLE_SCHEMA
+            and oracle["schema"] == (BOUND_ORACLE_SCHEMA if bound else ORACLE_SCHEMA)
             and type(oracle["roles"]) is list and 0 < len(oracle["roles"]) <= 128
             and all(type(r) is str and NAME.fullmatch(r) for r in oracle["roles"])
             and len(oracle["roles"]) == len(set(oracle["roles"]))
@@ -51,28 +115,54 @@ def validate(value, decoded_sha256):
     databases = oracle["databases"]
     require(type(databases) is dict and {"postgres", "template1"} <= set(databases)
             and "template0" not in databases and 2 <= len(databases) <= 16)
+    if bound:
+        manifest = source_manifest(value["source_manifest"])
+        require(manifest["decoded_sha256"] == decoded_sha256 and digest(manifest) == value["provenance_sha256"]
+                and set(manifest["database_metadata_sha256"]) == set(databases)
+                and manifest["bootstrap"]["name"] in oracle["roles"], "cluster_source_manifest_binding_rejected")
     for name, item in databases.items():
         require(type(name) is str and NAME.fullmatch(name) and type(item) is dict and set(item) == {"metadata", "schema", "data", "catalog"})
         require(all(type(item[k]) is str and SHA.fullmatch(item[k]) for k in ("schema", "data", "catalog")))
         meta = item["metadata"]
         require(type(meta) is dict and set(meta) == METADATA_KEYS and meta["owner"] in oracle["roles"]
-                and meta["encoding"] == "UTF8" and meta["collate"] == meta["ctype"] == "C.UTF-8"
+                and meta["encoding"] == "UTF8" and type(meta["collate"]) is str and meta["collate"] == meta["ctype"]
+                and meta["collate"] in (LOCALES if bound else {"C.UTF-8"})
                 and meta["provider"] == "c" and meta["icu_locale"] is None and meta["tablespace"] == "pg_default"
-                and meta["settings"] == [], "cluster_database_properties_unsupported")
+                and (bound or meta["settings"] == []), "cluster_database_properties_unsupported")
         # Explicit support only for initdb's template1 CONNECT/owner ACL, bound
         # to its source owner. Every other non-default database ACL blocks.
-        require(meta["acl"] is None or name == "template1" and type(meta["acl"]) is list
+        require(bound or meta["acl"] is None or name == "template1" and type(meta["acl"]) is list
                 and all(type(x) is str for x in meta["acl"])
                 and sorted(meta["acl"]) == sorted(["=c/" + meta["owner"], meta["owner"] + "=CTc/" + meta["owner"]]),
                 "cluster_database_properties_unsupported")
+        if bound:
+            acl, settings = meta["acl"], meta["settings"]
+            require(acl is None or type(acl) is dict and set(acl) == {"entries", "sha256"}
+                    and type(acl["entries"]) is int and 0 <= acl["entries"] <= 128
+                    and type(acl["sha256"]) is str and SHA.fullmatch(acl["sha256"]), "cluster_database_acl_rejected")
+            require(type(settings) is dict and set(settings) == {"keys", "sha256"}
+                    and type(settings["sha256"]) is str and SHA.fullmatch(settings["sha256"])
+                    and type(settings["keys"]) is list and len(settings["keys"]) <= 128,
+                    "cluster_database_settings_unbound")
+            scopes = set()
+            for row in settings["keys"]:
+                require(type(row) is list and len(row) == 2 and (row[0] is None or row[0] in oracle["roles"])
+                        and row[0] not in scopes and type(row[1]) is list and len(row[1]) <= 128
+                        and all(type(k) is str and SETTING_KEY.fullmatch(k) and k.lower() not in FIXED_SETTINGS for k in row[1])
+                        and len(row[1]) == len(set(row[1])), "cluster_database_settings_rejected")
+                scopes.add(row[0])
+            require(digest(meta) == manifest["database_metadata_sha256"][name], "cluster_database_manifest_mismatch")
         require(type(meta["connection_limit"]) is int and meta["connection_limit"] >= -1
                 and meta["allow_connections"] is True and type(meta["is_template"]) is bool
                 and all(meta[k] is None or type(meta[k]) is str and len(meta[k]) <= 1024 for k in ("comment", "collation_version")))
+    if bound:
+        target_locale(value)
     return value
 
 
-def bootstrap(role, layout_guard):
+def bootstrap(role, layout_guard, *, locale="C.UTF-8"):
     require(type(role) is str and BOOTSTRAP.fullmatch(role))
+    require(type(locale) is str and locale in LOCALES, "cluster_initdb_locale_rejected")
     return ("set -euo pipefail\nexport PATH=/usr/local/bin:/usr/bin:/bin\numask 077\n"
             + layout_guard + "\n"
             + f'test "$POSTGRES_USER" = {role}\n'
@@ -81,7 +171,7 @@ def bootstrap(role, layout_guard):
             + "export POSTGRES_INITDB_ARGS=''\nexport POSTGRES_DB=postgres\nunset POSTGRES_INITDB_WALDIR\n"
             + "docker_setup_env\ntest -z \"$DATABASE_ALREADY_EXISTS\"\ndocker_verify_minimum_env\n"
             + "docker_create_db_directories\n"
-            + "docker_init_database_dir --encoding=UTF8 --locale=C.UTF-8 --auth-local=trust --auth-host=reject\n"
+            + f"docker_init_database_dir --encoding=UTF8 --locale={locale} --auth-local=trust --auth-host=reject\n"
             + "exec postgres -D /var/lib/postgresql/data -c TimeZone=UTC -c listen_addresses='' "
               "-c unix_socket_directories=/run/postgresql -c shared_preload_libraries=''\n")
 
@@ -183,8 +273,11 @@ def native_hash(run, container_id, database, section):
     return value[0]
 
 
-def verify_initdb(value, bootstrap_role, *, diagnostics=None):
-    require(type(bootstrap_role) is str and BOOTSTRAP.fullmatch(bootstrap_role))
+def verify_initdb(value, bootstrap_role, *, diagnostics=None, source=None):
+    if source is None:
+        require(type(bootstrap_role) is str and BOOTSTRAP.fullmatch(bootstrap_role))
+    else:
+        require(bootstrap_role == source_manifest(source)["bootstrap"]["name"], "cluster_source_bootstrap_rejected")
     expected = {"bootstrap": [10, bootstrap_role], "memberships": [
         [oid, name, 3373, "pg_monitor", 10, bootstrap_role, False] for oid, name in INITDB_ROLES]}
     matched = digest(value) == digest(expected)
@@ -194,13 +287,16 @@ def verify_initdb(value, bootstrap_role, *, diagnostics=None):
         except Exception:
             pass  # Optional public diagnostics cannot replace the strict rejection.
     require(matched, "cluster_initdb_memberships_rejected")
-    return digest({"schema": BASELINE_SCHEMA, "value": value})
+    return digest({"schema": SOURCE_BASELINE_SCHEMA if source is not None else BASELINE_SCHEMA, "value": value})
 
 
-def normalize_globals(value, bootstrap_role):
+def normalize_globals(value, bootstrap_role, *, source=None):
     require(type(value) is dict and set(value) == {"roles", "memberships", "parameter_acl_count",
             "role_security_label_count", "external_tablespace_count", "initdb"}, "cluster_oracle_output_rejected")
-    verify_initdb(value.get("initdb"), bootstrap_role)
+    if source is None:
+        verify_initdb(value.get("initdb"), bootstrap_role)
+    else:
+        verify_initdb(value.get("initdb"), bootstrap_role, source=source)
     result = {k: v for k, v in value.items() if k != "initdb"}
     fixed = {(name, "pg_monitor") for _, name in INITDB_ROLES}
     seen, rows = set(), []
@@ -220,19 +316,33 @@ def normalize_globals(value, bootstrap_role):
     return dict(result, schema=GLOBAL_SCHEMA, memberships=rows)
 
 
-def capture(run, container_id, excluded_role, *, details=None):
+def capture(run, container_id, excluded_role, *, details=None, manifest=None, source=False):
     require(BOOTSTRAP.fullmatch(excluded_role))
-    globals_ = query(run, container_id, "postgres", GLOBAL_SQL.replace("__TASK__", excluded_role))
+    require(type(source) is bool and (not source or manifest is not None), "cluster_source_manifest_required")
+    if manifest is not None:
+        source_manifest(manifest)
+        require(details is None, "cluster_private_details_forbidden")
+    # Source inventory must be complete before checking target-name non-collision.
+    globals_ = query(run, container_id, "postgres", GLOBAL_SQL.replace("__TASK__", "" if source else excluded_role))
     require(type(globals_) is dict and globals_.get("parameter_acl_count") == 0
             and globals_.get("external_tablespace_count") == 0 and globals_.get("role_security_label_count") == 0,
             "cluster_globals_unsupported")
-    globals_ = normalize_globals(globals_, run.bootstrap_role)
+    globals_ = normalize_globals(globals_, run.bootstrap_role, source=manifest) if source else normalize_globals(globals_, run.bootstrap_role)
+    if source:
+        require(excluded_role not in [row[0] for row in globals_["roles"]], "cluster_bootstrap_name_collision")
     databases = query(run, container_id, "postgres", DATABASE_SQL)
     require(type(databases) is dict and 2 <= len(databases) <= 16, "cluster_database_scope_rejected")
-    result = {"schema": ORACLE_SCHEMA, "roles": sorted(row[0] for row in globals_["roles"]),
+    result = {"schema": BOUND_ORACLE_SCHEMA if manifest is not None else ORACLE_SCHEMA,
+              "roles": sorted(row[0] for row in globals_["roles"]),
               "globals": digest(globals_), "databases": {}}
+    if manifest is not None:
+        require(set(databases) == set(manifest["database_metadata_sha256"]), "cluster_database_manifest_mismatch")
     catalogs = {} if details is not None else None
     for name, meta in sorted(databases.items()):
+        if manifest is not None:
+            meta = protect_database_metadata(meta)
+            if source:
+                require(digest(meta) == manifest["database_metadata_sha256"][name], "cluster_database_manifest_mismatch")
         item = {"metadata": meta, "schema": native_hash(run, container_id, name, "--schema-only"),
                 "data": native_hash(run, container_id, name, "--data-only")}
         catalog = query(run, container_id, name, CATALOG_SQL)
@@ -249,16 +359,23 @@ def capture(run, container_id, excluded_role, *, details=None):
     return result
 
 
-def baseline(run, container_id, *, initdb_diagnostics=None):
+def baseline(run, container_id, *, initdb_diagnostics=None, source=None):
     # SYSTEM_SQL checks template0's shared pg_database row without connecting
     # to template0, which pristine initdb deliberately makes non-connectable.
     system = {db: sql(run, container_id, db, SYSTEM_SQL) for db in ("postgres", "template1")}
     value = query(run, container_id, "postgres", TASK_SQL.replace("__TASK__", run.bootstrap_role))
-    return {"schema": BASELINE_SCHEMA, "system": system, "task": digest(value["task"]),
-            "initdb_memberships": verify_initdb(value["initdb"], run.bootstrap_role, diagnostics=initdb_diagnostics)}
+    proof = (verify_initdb(value["initdb"], run.bootstrap_role, diagnostics=initdb_diagnostics) if source is None
+             else verify_initdb(value["initdb"], run.bootstrap_role, source=source))
+    return {"schema": SOURCE_BASELINE_SCHEMA if source is not None else BASELINE_SCHEMA,
+            "system": system, "task": digest(value["task"]), "initdb_memberships": proof}
 
 
-def restore(run, container_id, source_fd, expected, before, *, oracle_diagnostics=None):
+def restore(run, container_id, source_fd, expected, before, *, oracle_diagnostics=None, manifest=None):
+    require(type(run.bootstrap_role) is str and BOOTSTRAP.fullmatch(run.bootstrap_role), "cluster_target_bootstrap_rejected")
+    if manifest is not None:
+        source_manifest(manifest)
+        require(oracle_diagnostics is None, "cluster_private_details_forbidden")
+        require(expected.get("schema") == BOUND_ORACLE_SCHEMA, "cluster_oracle_contract_rejected")
     # Neither EOF nor native psql success establishes restoration completeness.
     result = run.command([*psql(container_id, run.bootstrap_role, "postgres"), "--file=-"],
                          stdin_fd=source_fd, timeout=run.remaining(1200))
@@ -268,7 +385,9 @@ def restore(run, container_id, source_fd, expected, before, *, oracle_diagnostic
         require(NAME.fullmatch(owner))
         sql(run, container_id, "postgres", f'ALTER DATABASE "{name}" OWNER TO "{owner}"')
     require(baseline(run, container_id) == before, "cluster_initdb_baseline_changed")
-    if oracle_diagnostics is None:
+    if manifest is not None:
+        observed = capture(run, container_id, run.bootstrap_role, manifest=manifest)
+    elif oracle_diagnostics is None:
         observed = capture(run, container_id, run.bootstrap_role)
     else:
         details = {}

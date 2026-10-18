@@ -69,6 +69,116 @@ def contract():
     )
 
 
+def bound_contract():
+    """Offline shapes only: these settings/ACLs are not production expectations."""
+    value = contract()
+    value["schema"] = cluster.BOUND_CONTRACT_SCHEMA
+    value["oracle"]["schema"] = cluster.BOUND_ORACLE_SCHEMA
+    value["oracle"]["roles"] += ["supabase_admin", "cf_member"]
+    for item in value["oracle"]["databases"].values():
+        meta = item["metadata"]
+        meta.update(collate="en_US.UTF-8", ctype="en_US.UTF-8")
+        meta["acl"] = ["cf_owner=CTc/cf_owner", "=c/cf_owner", "cf_reader=c/cf_owner", "cf_member=c/cf_owner"]
+        meta["settings"] = [[None, ["search_path=public, extensions", "app.settings.jwt_secret=UNIT-SETTING-PRIVATE-SENTINEL"]]]
+        item["metadata"] = cluster.protect_database_metadata(meta)
+    manifest = dict(schema=cluster.SOURCE_MANIFEST_SCHEMA, origin="backup_snapshot", decoded_sha256="e" * 64,
+        bootstrap=dict(oid=10, name="supabase_admin"), database_metadata_sha256={
+            name: cluster.digest(item["metadata"]) for name, item in value["oracle"]["databases"].items()})
+    value["source_manifest"] = manifest
+    value["provenance_sha256"] = cluster.digest(manifest)
+    return value
+
+
+def test_bound_contract_protects_values_and_binds_locale_acl_settings_to_snapshot_manifest():
+    value = bound_contract()
+    assert cluster.validate(value, "e" * 64) is value
+    assert "UNIT-SETTING-PRIVATE-SENTINEL" not in json.dumps(value)
+    meta = value["oracle"]["databases"]["postgres"]["metadata"]
+    assert meta["acl"]["entries"] == 4 and len(meta["acl"]["sha256"]) == 64
+    assert meta["settings"]["keys"] == [[None, ["app.settings.jwt_secret", "search_path"]]]
+    assert cluster.target_locale(value) == "en_US.UTF-8" and cluster.target_locale(contract()) == "C.UTF-8"
+
+
+@pytest.mark.parametrize("change", ["missing_manifest", "current_observation", "manifest_hash", "source_hash",
+    "database_scope", "template0", "source_oid", "source_oid_bool", "source_name_missing", "target_is_source",
+    "target_collision", "unsupported_locale", "different_initdb_locales", "icu", "acl_count_only", "settings_names_only",
+    "unreviewed_preload", "acl_drift", "settings_drift", "owner_drift"])
+def test_bound_contract_refuses_unbound_observation_and_property_drift(change):
+    value = bound_contract()
+    manifest = value["source_manifest"]
+    meta = value["oracle"]["databases"]["postgres"]["metadata"]
+    if change == "missing_manifest":
+        del value["source_manifest"]
+    elif change == "current_observation":
+        manifest["origin"] = "current_observation"
+    elif change == "source_hash":
+        manifest["decoded_sha256"] = "0" * 64
+    elif change == "database_scope":
+        del manifest["database_metadata_sha256"]["app_two"]
+    elif change == "template0":
+        manifest["database_metadata_sha256"]["template0"] = "a" * 64
+    elif change == "source_oid":
+        manifest["bootstrap"]["oid"] = 11
+    elif change == "source_oid_bool":
+        manifest["bootstrap"]["oid"] = True
+    elif change == "source_name_missing":
+        manifest["bootstrap"]["name"] = "missing_source_role"
+    elif change == "target_is_source":
+        value["bootstrap_role"] = "supabase_admin"
+    elif change == "target_collision":
+        value["oracle"]["roles"].append(ROLE)
+    elif change == "unsupported_locale":
+        meta.update(collate="arbitrary_locale", ctype="arbitrary_locale")
+    elif change == "different_initdb_locales":
+        meta.update(collate="C.UTF-8", ctype="C.UTF-8")
+        manifest["database_metadata_sha256"]["postgres"] = cluster.digest(meta)
+    elif change == "icu":
+        meta.update(provider="i", icu_locale="und")
+    elif change == "acl_count_only":
+        del meta["acl"]["sha256"]
+    elif change == "settings_names_only":
+        meta["settings"]["sha256"] = None
+    elif change == "unreviewed_preload":
+        meta["settings"]["keys"][0][1].append("shared_preload_libraries")
+        manifest["database_metadata_sha256"]["postgres"] = cluster.digest(meta)
+    elif change == "acl_drift":
+        meta["acl"]["sha256"] = "a" * 64
+    elif change == "settings_drift":
+        meta["settings"]["sha256"] = "b" * 64
+    elif change == "owner_drift":
+        meta["owner"] = "cf_reader"
+    if change != "manifest_hash" and "source_manifest" in value:
+        value["provenance_sha256"] = cluster.digest(manifest)
+    else:
+        value["provenance_sha256"] = "0" * 64
+    with pytest.raises(retained.RestoreFailure):
+        cluster.validate(value, "e" * 64)
+
+
+def test_settings_and_acl_digest_sort_records_without_masking_values_or_grantors():
+    raw = oracle()["databases"]["postgres"]["metadata"]
+    raw["acl"] = ["cf_owner=CTc/cf_owner", "cf_reader=c/cf_owner"]
+    raw["settings"] = [[None, ["search_path=public", "app.settings.jwt_secret=UNIT-SECRET"]]]
+    expected = cluster.protect_database_metadata(raw)
+    reversed_ = deepcopy(raw)
+    reversed_["acl"].reverse()
+    reversed_["settings"][0][1].reverse()
+    assert cluster.protect_database_metadata(reversed_) == expected
+    for altered in (dict(raw, acl=["cf_owner=CTc/cf_owner", "cf_reader=c/cf_reader"]),
+                    dict(raw, settings=[[None, ["search_path=public", "app.settings.jwt_secret=OTHER-UNIT-SECRET"]]])):
+        assert cluster.protect_database_metadata(altered) != expected
+    assert "UNIT-SECRET" not in json.dumps(expected)
+
+
+@pytest.mark.parametrize("key", ["shared_preload_libraries", "session_preload_libraries", "local_preload_libraries",
+                                 "data_directory", "config_file", "listen_addresses"])
+def test_bound_setting_projection_keeps_startup_profile_fixed(key):
+    raw = oracle()["databases"]["postgres"]["metadata"]
+    raw["settings"] = [[None, [key + "=unit_only"]]]
+    with pytest.raises(retained.RestoreFailure, match="cluster_database_settings_rejected"):
+        cluster.protect_database_metadata(raw)
+
+
 def initdb_identity(role=ROLE):
     return {"bootstrap": [10, role], "memberships": [
         [3374, "pg_read_all_settings", 3373, "pg_monitor", 10, role, False],
@@ -148,6 +258,68 @@ def global_observation(role=ROLE):
         external_tablespace_count=0, initdb=initdb_identity(role), memberships=[
             dict(role=name, member="pg_monitor", grantor=role, admin_option=False)
             for name in ("pg_read_all_settings", "pg_read_all_stats", "pg_stat_scan_tables")])
+
+
+def test_source_bootstrap_manifest_never_relaxes_target_identity_or_other_grantors():
+    manifest = bound_contract()["source_manifest"]
+    proof = initdb_identity("supabase_admin")
+    assert cluster.verify_initdb(proof, "supabase_admin", source=manifest)
+    with pytest.raises(retained.RestoreFailure):
+        cluster.verify_initdb(proof, "supabase_admin")
+    with pytest.raises(retained.RestoreFailure, match="cluster_source_bootstrap_rejected"):
+        cluster.verify_initdb(initdb_identity(), ROLE, source=manifest)
+    left, right = global_observation("supabase_admin"), global_observation()
+    left["roles"].append(["supabase_admin", True])
+    right["roles"].append(["supabase_admin", True])
+    assert cluster.normalize_globals(left, "supabase_admin", source=manifest) == cluster.normalize_globals(right, ROLE)
+    left["memberships"].append(dict(role="cf_reader", member="cf_member", grantor="supabase_admin", admin_option=False))
+    right["memberships"].append(dict(role="cf_reader", member="cf_member", grantor=ROLE, admin_option=False))
+    assert cluster.normalize_globals(left, "supabase_admin", source=manifest) != cluster.normalize_globals(right, ROLE)
+
+
+@pytest.mark.parametrize("field", range(7))
+def test_source_initdb_proof_retains_all_identity_and_grantor_checks(field):
+    proof = initdb_identity("supabase_admin")
+    old = proof["memberships"][0][field]
+    proof["memberships"][0][field] = True if type(old) is bool else old + 1 if type(old) is int else "wrong_role"
+    with pytest.raises(retained.RestoreFailure, match="cluster_initdb_memberships_rejected"):
+        cluster.verify_initdb(proof, "supabase_admin", source=bound_contract()["source_manifest"])
+
+
+def test_bound_initdb_locale_is_in_startup_identity_without_loading_production_preload():
+    value = bound_contract()
+    locale = cluster.target_locale(value)
+    body = cluster.bootstrap(ROLE, cloud.LAYOUT_GUARD, locale=locale)
+    assert "--locale=en_US.UTF-8" in body and "shared_preload_libraries=''" in body
+    actual = cloud._runtime_identity(body, profile="pristine", bootstrap_role=ROLE)
+    assert actual == cloud._runtime_identity(profile="pristine", bootstrap_role=ROLE, bootstrap_locale=locale)
+    assert actual != cloud._runtime_identity(profile="pristine", bootstrap_role=ROLE)
+    with pytest.raises(retained.RestoreFailure):
+        cluster.bootstrap("supabase_admin", cloud.LAYOUT_GUARD, locale=locale)
+    with pytest.raises(retained.RestoreFailure):
+        cluster.bootstrap(ROLE, cloud.LAYOUT_GUARD, locale="en_US.UTF-8; unreviewed")
+
+
+@pytest.mark.parametrize("change", ["source_actor", "diagnostics", "current_observation", "old_oracle"])
+def test_bound_restore_refuses_identity_or_diagnostic_misuse_before_sql(tmp_path, change):
+    run = ScriptRun()
+    value = bound_contract()
+    callback = None
+    if change == "source_actor":
+        run.bootstrap_role = "supabase_admin"
+    elif change == "diagnostics":
+        def callback(*args):
+            pytest.fail("private callback")
+    elif change == "current_observation":
+        value["source_manifest"]["origin"] = "current_observation"
+    else:
+        value["oracle"]["schema"] = cluster.ORACLE_SCHEMA
+    path = tmp_path / "unit-only.sql"
+    path.write_bytes(b"-- offline only\n")
+    with path.open("rb") as stream, pytest.raises(retained.RestoreFailure):
+        cluster.restore(run, "a" * 64, stream.fileno(), value["oracle"], run.before,
+                        manifest=value["source_manifest"], oracle_diagnostics=callback)
+    assert not run.calls
 
 
 @pytest.mark.parametrize("row", range(3))
@@ -297,6 +469,81 @@ def test_oversized_optional_details_do_not_change_capture_or_acceptance(monkeypa
     assert cluster.capture(ScriptRun(), "a" * 64, ROLE, details=details) == cluster.capture(ScriptRun(), "a" * 64, ROLE)
     assert details == {"unavailable": True}
     assert public._public_oracle_diff(details, details)["status"] == "unavailable"
+
+
+@pytest.mark.parametrize("source", [False, True])
+def test_bound_capture_hashes_resident_settings_and_keeps_bootstrap_roles_separate(monkeypatch, source):
+    value = bound_contract()
+    manifest = value["source_manifest"]
+    run = ScriptRun()
+    run.bootstrap_role = "supabase_admin" if source else ROLE
+    calls = []
+    raw_metadata = {}
+    for name, item in value["oracle"]["databases"].items():
+        meta = deepcopy(item["metadata"])
+        meta["acl"] = ["cf_owner=CTc/cf_owner", "=c/cf_owner", "cf_reader=c/cf_owner", "cf_member=c/cf_owner"]
+        meta["settings"] = [[None, ["search_path=public, extensions", "app.settings.jwt_secret=UNIT-SETTING-PRIVATE-SENTINEL"]]]
+        raw_metadata[name] = meta
+
+    def query(run, cid, database, statement):
+        calls.append(statement)
+        if statement == cluster.GLOBAL_SQL.replace("__TASK__", "" if source else ROLE):
+            observed = global_observation(run.bootstrap_role)
+            observed["roles"].append(["supabase_admin", True])
+            return observed
+        if statement == cluster.DATABASE_SQL:
+            return raw_metadata
+        assert statement == cluster.CATALOG_SQL
+        return dict(schemas=[], extensions=[["pgcrypto", "1.3", "supabase_admin", "extensions"]], default_acls=[])
+
+    monkeypatch.setattr(cluster, "query", query)
+    monkeypatch.setattr(cluster, "native_hash", lambda *args: "a" * 64)
+    observed = cluster.capture(run, "a" * 64, ROLE, manifest=manifest, source=source)
+    assert observed["schema"] == cluster.BOUND_ORACLE_SCHEMA and "supabase_admin" in observed["roles"]
+    assert len(calls) == 6 and "UNIT-SETTING-PRIVATE-SENTINEL" not in json.dumps(observed)
+    assert all(item["metadata"] == value["oracle"]["databases"][name]["metadata"]
+               for name, item in observed["databases"].items())
+    with pytest.raises(retained.RestoreFailure, match="cluster_private_details_forbidden"):
+        cluster.capture(run, "a" * 64, ROLE, manifest=manifest, source=source, details={})
+
+
+def test_source_capture_checks_complete_role_inventory_before_excluding_target(monkeypatch):
+    run = ScriptRun()
+    run.bootstrap_role = "supabase_admin"
+    raw = global_observation("supabase_admin")
+    raw["roles"] += [["supabase_admin", True], [ROLE, True]]
+
+    def query(run, cid, database, statement):
+        assert statement == cluster.GLOBAL_SQL.replace("__TASK__", "")
+        return raw
+
+    monkeypatch.setattr(cluster, "query", query)
+    with pytest.raises(retained.RestoreFailure, match="cluster_bootstrap_name_collision"):
+        cluster.capture(run, "a" * 64, ROLE, manifest=bound_contract()["source_manifest"], source=True)
+
+
+@pytest.mark.parametrize("field,new_value", [(1, "other_version"), (2, ROLE)])
+def test_extension_owner_and_version_stay_strict_under_bound_metadata(monkeypatch, field, new_value):
+    value = bound_contract()
+    run = ScriptRun()
+    catalog = dict(schemas=[], extensions=[["pgcrypto", "1.3", "supabase_admin", "extensions"]], default_acls=[])
+    metadata = {name: dict(item["metadata"], acl=None, settings=[]) for name, item in value["oracle"]["databases"].items()}
+
+    def query(run, cid, database, statement):
+        if statement == cluster.GLOBAL_SQL.replace("__TASK__", ROLE):
+            return global_observation()
+        if statement == cluster.DATABASE_SQL:
+            return metadata
+        assert statement == cluster.CATALOG_SQL
+        return deepcopy(catalog)
+
+    monkeypatch.setattr(cluster, "query", query)
+    monkeypatch.setattr(cluster, "native_hash", lambda *args: "a" * 64)
+    before = cluster.capture(run, "a" * 64, ROLE, manifest=value["source_manifest"])
+    catalog["extensions"][0][field] = new_value
+    after = cluster.capture(run, "a" * 64, ROLE, manifest=value["source_manifest"])
+    assert before != after and before["databases"]["postgres"]["catalog"] != after["databases"]["postgres"]["catalog"]
+    assert "REASSIGN OWNED" not in cluster.bootstrap(ROLE, cloud.LAYOUT_GUARD)
 
 
 @pytest.mark.parametrize("limit", ["count", "bytes"])
@@ -1056,8 +1303,9 @@ simulation = shared_tests.simulation
 
 
 @pytest.mark.parametrize("fault", [None, "sql_error", "early_quit"])
+@pytest.mark.parametrize("bound", [False, True])
 def test_v3_private_branch_uses_same_owned_backend_and_requires_oracle(
-    simulation, packet, monkeypatch, fault
+    simulation, packet, monkeypatch, fault, bound
 ):
     import hashlib
 
@@ -1067,14 +1315,20 @@ def test_v3_private_branch_uses_same_owned_backend_and_requires_oracle(
         else b"-- native public unit script\nSELECT 1;\n"
     )
     request = deepcopy(packet)
-    options = contract()
+    options = bound_contract() if bound else contract()
     options["oracle"]["databases"]["app_one"]["metadata"]["comment"] = "PRIVATE-ORACLE-UNIT-SENTINEL"
     options["oracle_source_sha256"] = hashlib.sha256(payload).hexdigest()
+    if bound:
+        options["source_manifest"]["decoded_sha256"] = options["oracle_source_sha256"]
+        options["source_manifest"]["database_metadata_sha256"] = {
+            name: cluster.digest(item["metadata"]) for name, item in options["oracle"]["databases"].items()}
+        options["provenance_sha256"] = cluster.digest(options["source_manifest"])
     request.update(
         schema="costflow.cloud_disk_restore_request.v3",
         cluster=options,
         decoded_sha256=options["oracle_source_sha256"],
-        runtime_startup_sha256=cloud._runtime_identity(profile="pristine", bootstrap_role=ROLE)[
+        runtime_startup_sha256=cloud._runtime_identity(profile="pristine", bootstrap_role=ROLE,
+            bootstrap_locale=cluster.target_locale(options))[
             "startup_sha256"
         ],
     )
@@ -1096,7 +1350,11 @@ def test_v3_private_branch_uses_same_owned_backend_and_requires_oracle(
     observed = deepcopy(options["oracle"])
     if fault == "early_quit":
         observed["databases"]["app_two"]["catalog"] = "0" * 64
-    monkeypatch.setattr(cluster, "capture", lambda *args: observed)
+    def capture(*args, **kwargs):
+        assert kwargs == ({"manifest": options["source_manifest"]} if bound else {})
+        return observed
+
+    monkeypatch.setattr(cluster, "capture", capture)
 
     class Docker(shared_tests.FakeDocker):
         def __call__(self, argv, **kwargs):
@@ -1132,3 +1390,4 @@ def test_v3_private_branch_uses_same_owned_backend_and_requires_oracle(
         a for a in docker.calls if a[0] == "create" and docker.flags(a, "--name")[0].endswith("-pg")
     )
     assert "costflow-pristine-bootstrap" in pg
+    assert ("--locale=en_US.UTF-8" in " ".join(pg)) is bound
