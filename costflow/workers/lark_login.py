@@ -22,6 +22,22 @@ def revoke_lark_receipt(db, receipt: dict) -> tuple[bool, str]:
         ).auth_logout()
         return True, ""
     except Exception as exc:
+        if str(getattr(exc, "code", "")) in {
+            "session_revoked",
+            "session_unknown",
+            "session_expired",
+            "invalid_token",
+            "token_expired",
+            "lark_session_invalid_or_expired",
+            "lark_login_disabled",
+            "lark_membership_or_permissions_changed",
+            "lark_employee_inactive_or_unknown",
+            "lark_directory_incomplete",
+            "lark_directory_unavailable",
+            "lark_proof_rejected",
+            "lark_tenant_or_identity_rejected",
+        }:
+            return True, ""  # Confirmed revocation/expiry already ended this credential.
         # Cancellation may ignore this result; explicit sign-out must display it.
         return False, str(getattr(exc, "diagnostics_id", ""))
 

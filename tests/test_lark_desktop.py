@@ -247,3 +247,33 @@ def test_pending_signout_failure_is_visible_and_retryable(qapp, monkeypatch):
             break
         QTest.qWait(10)
     assert dialog._receipt is None
+
+
+@pytest.mark.parametrize(
+    "code,success",
+    [
+        ("session_revoked", True),
+        ("session_unknown", True),
+        ("lark_login_disabled", True),
+        ("lark_session_invalid_or_expired", True),
+        ("lark_unavailable", False),
+    ],
+)
+def test_signout_distinguishes_confirmed_revocation_from_uncertain_failure(
+    monkeypatch, code, success
+):
+    from costflow.services.business_api_client import BusinessApiAuthError
+    from costflow.workers import lark_login
+
+    def logout():
+        raise BusinessApiAuthError("mock failure", code=code, diagnostics_id="mock-diagnostic")
+
+    monkeypatch.setattr(
+        lark_login,
+        "build_business_api_client",
+        lambda *args, **kwargs: SimpleNamespace(auth_logout=logout),
+    )
+    assert lark_login.revoke_lark_receipt(None, receipt()) == (
+        success,
+        "" if success else "mock-diagnostic",
+    )

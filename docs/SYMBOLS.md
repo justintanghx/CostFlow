@@ -2937,10 +2937,10 @@ _System-browser Lark login; only a transaction secret and CostFlow receipt reach
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
 | function | `revoke_lark_receipt` | 15 | Best-effort remote sign-out; local cancellation never waits for this call. |
-| class | `LarkLoginWorker` | 29 |  |
-| method | `LarkLoginWorker.__init__ `(private)`` | 32 |  |
-| method | `LarkLoginWorker.cancel_attempt` | 36 |  |
-| method | `LarkLoginWorker.run` | 44 |  |
+| class | `LarkLoginWorker` | 45 |  |
+| method | `LarkLoginWorker.__init__ `(private)`` | 48 |  |
+| method | `LarkLoginWorker.cancel_attempt` | 52 |  |
+| method | `LarkLoginWorker.run` | 60 |  |
 
 ### `costflow/workers/permission_profile_worker.py`
 
