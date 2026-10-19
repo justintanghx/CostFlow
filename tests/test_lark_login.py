@@ -68,7 +68,7 @@ class Harness:
             "company-tenant",
             "company",
             "https://costflow.example/business-api/auth/lark/callback",
-            ("deployment-confirmed-scope",),
+            (),
             grants,
             cost_policy=cost_policy,
         )
@@ -319,7 +319,7 @@ def test_cost_policy_configuration_requires_confirmed_scope_and_has_fixed_roles(
             "LARK_APP_ID": "app-test", "LARK_APP_SECRET": "dummy-server-secret",
             "LARK_TENANT_KEY": "company-tenant", "LARK_ORG_ID": "company",
             "LARK_REDIRECT_URI": "https://costflow.example/auth/lark/callback",
-            "LARK_LOGIN_SCOPES": "deployment-confirmed-scope",
+            "LARK_LOGIN_SCOPES": "",
             "LARK_COST_DEPARTMENT_POLICY_JSON": json.dumps(policy),
         }
         monkeypatch.setattr(lark_provider.os, "environ", environment)
@@ -350,6 +350,51 @@ def test_feature_is_off_by_default_and_password_login_remains_available():
             == "old-user"
         )
     assert not h.calls
+
+
+def test_no_user_scope_authorization_and_token_exchange_preserve_pkce():
+    h = Harness()
+    assert h.settings.scopes == ()
+    with h.client() as client:
+        started = h.start(client)
+        query = parse_qs(urlsplit(started["authorization_url"]).query, keep_blank_values=True)
+        assert "scope" not in query
+        assert query["state"][0]
+        assert query["code_challenge"][0]
+        assert query["code_challenge_method"] == ["S256"]
+        receipt = h.finish(client, started)
+        assert receipt["status"] == "authenticated"
+        exchange = next(call for call in h.calls if call.url.path.endswith("/oauth/token"))
+        payload = json.loads(exchange.content)
+        assert "scope" not in payload
+        assert payload["grant_type"] == "authorization_code"
+        assert payload["code_verifier"]
+        assert client.get("/auth/me", headers=headers(receipt)).status_code == 200
+
+
+@pytest.mark.parametrize("raw", [None, "", "   "])
+def test_missing_or_empty_user_scope_environment_is_supported(monkeypatch, raw):
+    from business_api import lark_provider
+
+    environment = {
+        "LARK_APP_ID": "app-test", "LARK_APP_SECRET": "dummy-server-secret",
+        "LARK_TENANT_KEY": "company-tenant", "LARK_ORG_ID": "company",
+        "LARK_REDIRECT_URI": "https://costflow.example/auth/lark/callback",
+    }
+    if raw is not None:
+        environment["LARK_LOGIN_SCOPES"] = raw
+    monkeypatch.setattr(lark_provider.os, "environ", environment)
+    assert LarkSettings.from_env().scopes == ()
+
+
+@pytest.mark.parametrize(
+    "scopes",
+    [("unknown_scope",), ("offline_access",), ("contact:user.email:readonly",),
+     ("contact:contact.base:readonly",), ("",), ("invalid scope",), [], ""],
+)
+def test_nonempty_or_malformed_user_scopes_fail_closed(scopes):
+    with pytest.raises(ValueError, match="user scopes"):
+        replace(Harness().settings, scopes=scopes)
 
 
 @pytest.mark.parametrize("mapped", [False, True])
@@ -597,11 +642,11 @@ def test_session_expiration_and_policy_change_require_a_new_sign_in():
         assert client.get("/auth/me", headers=headers(receipt)).status_code == 401
 
 
-def test_configuration_rejects_insecure_callbacks_missing_scopes_and_department_admins():
+def test_configuration_rejects_insecure_callbacks_extra_scopes_and_department_admins():
     settings = Harness().settings
     for changes in (
         {"redirect_uri": "http://localhost/auth/lark/callback"},
-        {"scopes": ()},
+        {"scopes": ("unknown_scope",)},
         {"grants": (DepartmentGrant(("dept-a",), "super_admin", ("project-1",), True),)},
         {"grants": (grant("dept-a"), grant("dept-a"))},
     ):

@@ -61,7 +61,7 @@ class LarkSettings:
     tenant_key: str
     org_id: str
     redirect_uri: str
-    scopes: tuple[str, ...]
+    scopes: tuple[str, ...] = ()
     grants: tuple[DepartmentGrant, ...] = ()
     transaction_seconds: int = 300
     session_seconds: int = 3600
@@ -70,7 +70,7 @@ class LarkSettings:
     def __post_init__(self) -> None:
         callback = urlsplit(self.redirect_uri)
         if (
-            not all((self.app_id, self.app_secret, self.tenant_key, self.org_id, self.scopes))
+            not all((self.app_id, self.app_secret, self.tenant_key, self.org_id))
             or callback.scheme != "https"
             or not callback.netloc
             or callback.username
@@ -79,8 +79,11 @@ class LarkSettings:
             or not callback.path.endswith("/auth/lark/callback")
         ):
             raise ValueError(
-                "Lark requires explicit app, tenant, org, approved scopes and HTTPS callback"
+                "Lark requires explicit app, tenant, org and HTTPS callback"
             )
+        if self.scopes != ():
+            # authen/v1/user_info requires no user scopes. Directory proof uses app scopes.
+            raise ValueError("This Lark sign-in flow does not support additional user scopes")
         if not 30 <= self.transaction_seconds <= 600 or not 60 <= self.session_seconds <= 3600:
             raise ValueError("Lark transaction/session lifetime is outside the supported bound")
         if self.cost_policy is not None and (
@@ -107,7 +110,7 @@ class LarkSettings:
 
     @classmethod
     def from_env(cls) -> LarkSettings:
-        # No default scope is guessed. Deployment must verify field and data visibility.
+        # No OAuth user scope is needed; backend app scopes remain separately approved.
         grants = json.loads(os.environ.get("LARK_DEPARTMENT_GRANTS_JSON", "[]"))
         if not isinstance(grants, list):
             raise ValueError("LARK_DEPARTMENT_GRANTS_JSON must be a list")
@@ -195,7 +198,6 @@ class LarkProvider:
                     "state": state,
                     "code_challenge": challenge,
                     "code_challenge_method": "S256",
-                    "scope": " ".join(self.settings.scopes),
                 }
             )
         )

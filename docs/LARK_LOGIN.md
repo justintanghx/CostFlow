@@ -125,7 +125,8 @@ webhook can mutate authorization.
 ## Configuration contract (do not enable before acceptance)
 
 Server flag: `BUSINESS_API_LARK_LOGIN_ENABLED=0` by default. When explicitly
-enabled, PostgreSQL persistence and all following settings are mandatory:
+enabled, PostgreSQL persistence and explicit app/tenant/org/HTTPS configuration
+are mandatory. OAuth user scopes and backend directory scopes are separate:
 
 | Setting | Meaning |
 | --- | --- |
@@ -133,7 +134,7 @@ enabled, PostgreSQL persistence and all following settings are mandatory:
 | `LARK_TENANT_KEY` | Exactly one approved company tenant |
 | `LARK_ORG_ID` | Existing CostFlow organization authority for that tenant; verify against the deployment's current single-organization model |
 | `LARK_REDIRECT_URI` | Exact registered CostFlow HTTPS URL ending in `/auth/lark/callback`, with no query/fragment/userinfo |
-| `LARK_LOGIN_SCOPES` | Space-separated scope codes confirmed in the app console; deliberately no guessed default |
+| `LARK_LOGIN_SCOPES` | Leave unset or empty: `authen/v1/user_info` requires no user scopes; this minimal flow rejects every additional/nonempty user scope |
 | `LARK_COST_DEPARTMENT_POLICY_JSON` | Approved Cost editor/other guest rule; absent by default until the real Cost ID and editor project scope are confirmed |
 | `LARK_DEPARTMENT_GRANTS_JSON` | Legacy exact department-set policies; incompatible with Cost policy, default `[]` admits identity only |
 
@@ -155,7 +156,10 @@ and poll. The browser callback alone is exempt from the desktop-version header.
 Before enablement, separately verify app availability for all employees,
 permission to read each required field, and directory data range. App availability
 does not prove that the app can read all employees' status/departments. Exact
-scope codes remain a deployment-console confirmation. No mobile/email or
+backend tenant scope codes remain a deployment-console confirmation. An empty
+OAuth user scope set grants no tenant-directory permission. The authorization
+URL and code-exchange request both omit `scope`; state/S256 PKCE and the
+server-side company/status/department checks remain mandatory. No mobile/email or
 directory-write scope is requested by code. Confirm current Lark endpoint support
 and exact callback registration in an approved nonproduction app. Configure
 gateway rate limits on start/poll and redact callback query strings in access
@@ -178,6 +182,7 @@ support requires explicit authorization contracts before feature enablement.
 
 - [Lark's OAuth implementation](https://github.com/larksuite/lark-openapi-mcp/blob/main/src/auth/provider/oauth.ts): authorization `/open-apis/authen/v1/authorize`, token `/open-apis/authen/v2/oauth/token`, S256.
 - [Official user-info model](https://github.com/larksuite/oapi-sdk-python/blob/v2_main/lark_oapi/api/authen/v1/model/get_user_info_response_body.py): tenant and stable identity fields.
+- [Get User Information](https://open.larksuite.com/document/uAjLw4CM/ukTMukTMukTM/reference/authen-v1/user_info/get): required scopes are None; unused sensitive fields have separate field scopes.
 - [Official directory sample](https://github.com/larksuite/oapi-sdk-python/blob/v2_main/samples/api/contact/v3/get_user_sample.py) and [status model](https://github.com/larksuite/oapi-sdk-python/blob/v2_main/lark_oapi/api/contact/v3/model/user_status.py).
 - [Official department request](https://github.com/larksuite/oapi-sdk-python/blob/v2_main/lark_oapi/api/contact/v3/model/get_department_request.py) and [department model](https://github.com/larksuite/oapi-sdk-python/blob/v2_main/lark_oapi/api/contact/v3/model/department.py): tenant-authorized read and explicit stable ID/name/deleted proof.
 - [Lark login guide](https://open.larksuite.com/document/server-docs/getting-started/authen-v1/build-login-free-system-) and [contact API overview](https://open.larksuite.com/document/uAjLw4CM/ukTMukTMukTM/reference/contact-v3).
