@@ -135,6 +135,12 @@ class PostgresLarkStore:
             (session_id, user_id),
         )
 
+    async def touch_session(self, session_id: str, user_id: str, now: float) -> bool:
+        row = await self._one(
+            "select public.touch_lark_session(%s::uuid,%s::uuid) as active", (session_id, user_id)
+        )
+        return bool(row and row["active"])
+
 
 class InMemoryLarkStore:
     """Explicit mock/development store; never selected by server defaults."""
@@ -199,3 +205,15 @@ class InMemoryLarkStore:
         for row in self.sessions.values():
             if row["session_id"] == session_id and row["user_id"] == user_id:
                 row["revoked"] = True
+
+    async def touch_session(self, session_id, user_id, now):
+        for row in self.sessions.values():
+            if (
+                row["session_id"] == session_id
+                and row["user_id"] == user_id
+                and not row["revoked"]
+                and row["expires_at"] > now
+            ):
+                row["last_seen_at"] = now
+                return True
+        return False

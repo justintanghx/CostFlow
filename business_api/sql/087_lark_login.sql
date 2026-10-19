@@ -69,3 +69,19 @@ end;
 $$;
 revoke all on function public.register_lark_session(uuid,uuid) from public, anon, authenticated;
 grant execute on function public.register_lark_session(uuid,uuid) to costflow_business;
+
+-- Keep the existing Admin online-session view accurate without granting broad
+-- column writes or ever clearing revoked_at. A revoke wins any heartbeat race.
+create or replace function public.touch_lark_session(actor_session uuid, actor uuid)
+returns boolean language plpgsql security definer set search_path = pg_catalog as $$
+begin
+    update public.cloud_sessions set last_seen_at=clock_timestamp()
+      where session_id=actor_session and user_id=actor and revoked_at is null
+        and exists (select 1 from public.business_lark_sessions lark
+            where lark.session_id=actor_session and lark.user_id=actor
+              and not lark.revoked and lark.expires_at>extract(epoch from clock_timestamp()));
+    return found;
+end;
+$$;
+revoke all on function public.touch_lark_session(uuid,uuid) from public, anon, authenticated;
+grant execute on function public.touch_lark_session(uuid,uuid) to costflow_business;

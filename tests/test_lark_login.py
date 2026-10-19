@@ -7,6 +7,7 @@ import base64
 import hashlib
 import json
 from dataclasses import replace
+from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
@@ -15,11 +16,12 @@ from fastapi.testclient import TestClient
 
 from business_api.app import create_app
 from business_api.auth import AuthError
+from business_api.change_events import sse_event_stream
 from business_api.config import Settings
 from business_api.lark_login import LarkLoginService
 from business_api.lark_login_store import InMemoryLarkStore
 from business_api.lark_provider import DepartmentGrant, LarkProvider, LarkSettings
-from business_api.models import TokenResponse, UserContext
+from business_api.models import ChangeEventItem, ChangeEventPage, TokenResponse, UserContext
 from business_api.sessions import SessionCheckError
 
 VERSION = {"X-CostFlow-Client-Version": "99.0.0"}
@@ -425,3 +427,74 @@ def test_lark_keeps_the_existing_session_revocation_and_expected_account_gates()
         )
         checker.revoked = True
         assert client.get("/auth/me", headers=headers(receipt)).json()["code"] == "session_revoked"
+
+
+@pytest.mark.parametrize("change", ["expired", "department", "inactive", "admin_revoked"])
+def test_established_stream_rechecks_authority_before_emitting_more_business_data(change):
+    async def run():
+        h = Harness((grant("dept-a"),))
+        started = await h.service.begin()
+        state = parse_qs(urlsplit(started["authorization_url"]).query)["state"][0]
+        await h.service.callback(state, "code")
+        receipt = await h.service.poll(started["poll_secret"])
+        admin_revoked = False
+        event = ChangeEventItem(
+            event_sequence=1,
+            event_id="event-1",
+            scope_key="project-1",
+            audit_id="a",
+            operation_id="o",
+            diagnostics_id="d",
+            operation="upsert",
+            entity_type="project_profile",
+            revision=1,
+            actor_id="employee",
+            content_hash="hash",
+            authoritative={"financial_value": "private"},
+        )
+
+        async def list_events(**kwargs):
+            return ChangeEventPage(
+                scope_key="project-1", items=[event, event.model_copy(update={"event_sequence": 2})]
+            )
+
+        async def authorized():
+            try:
+                await h.service.authenticate(receipt["access_token"], receipt["session_id"])
+            except AuthError:
+                return False
+            return not admin_revoked
+
+        stream = sse_event_stream(
+            SimpleNamespace(list_events=list_events),
+            scope_key="project-1",
+            after_event_id=0,
+            authorization_check=authorized,
+        )
+        assert "private" in await anext(stream)
+        if change == "expired":
+            h.now += 3601
+        elif change == "department":
+            h.departments = ["other-department"]
+        elif change == "inactive":
+            h.employee_status["is_resigned"] = True
+        else:
+            admin_revoked = True
+        with pytest.raises(StopAsyncIteration):
+            await anext(stream)
+
+    asyncio.run(run())
+
+
+def test_existing_presence_is_touched_by_heartbeat_but_never_revived_after_revocation():
+    h = Harness()
+    with h.client() as client:
+        receipt = h.finish(client, h.start(client))
+        h.now += 181
+        assert client.get("/auth/me", headers=headers(receipt)).status_code == 200
+        assert next(iter(h.store.sessions.values()))["last_seen_at"] == h.now
+        assert client.get("/events", headers=headers(receipt)).status_code == 403
+        assert client.post("/auth/logout", headers=headers(receipt)).status_code == 200
+        h.now += 181
+        assert client.get("/auth/me", headers=headers(receipt)).status_code == 401
+        assert next(iter(h.store.sessions.values()))["last_seen_at"] < h.now

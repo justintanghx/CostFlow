@@ -12,7 +12,7 @@ from costflow.services.business_api_client import build_business_api_client
 from costflow.workers.cloud_session import CloudSessionLoginWorker
 
 
-def revoke_lark_receipt(db, receipt: dict) -> None:
+def revoke_lark_receipt(db, receipt: dict) -> tuple[bool, str]:
     """Best-effort remote sign-out; local cancellation never waits for this call."""
     try:
         build_business_api_client(
@@ -20,8 +20,10 @@ def revoke_lark_receipt(db, receipt: dict) -> None:
             lambda: str(receipt["access_token"]),
             actor_session_id_provider=lambda: str(receipt["session_id"]),
         ).auth_logout()
-    except Exception:
-        pass  # Server lifetime is bounded even when the desktop has lost connectivity.
+        return True, ""
+    except Exception as exc:
+        # Cancellation may ignore this result; explicit sign-out must display it.
+        return False, str(getattr(exc, "diagnostics_id", ""))
 
 
 class LarkLoginWorker(CloudSessionLoginWorker):

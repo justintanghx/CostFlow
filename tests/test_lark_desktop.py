@@ -189,7 +189,7 @@ def test_pending_dialog_has_no_business_entry_and_default_login_entry_is_hidden(
     from costflow.views.cloud_login_dialog import LoginForm
     from costflow.views.lark_login_dialog import LarkPermissionsPendingDialog
 
-    monkeypatch.setattr(lark_login_dialog, "revoke_lark_receipt", lambda *args: None)
+    monkeypatch.setattr(lark_login_dialog, "revoke_lark_receipt", lambda *args: (True, ""))
     db = open_db(str(tmp_path / "device.db"))
     cloud = CloudClient(db)
     form = LoginForm(cloud)
@@ -200,6 +200,13 @@ def test_pending_dialog_has_no_business_entry_and_default_login_entry_is_hidden(
     assert "权限" in dialog.status_label.text() or "permissions" in dialog.status_label.text()
     assert not cloud.is_session_ready
     dialog.reject()
+    from PyQt6.QtTest import QTest
+
+    for _ in range(50):
+        qapp.processEvents()
+        if dialog._receipt is None:
+            break
+        QTest.qWait(10)
     assert dialog._receipt is None
     db.close()
 
@@ -214,3 +221,29 @@ def test_lark_status_changes_close_existing_desktop_authority():
     assert _is_terminal_cloud_session_error(SimpleNamespace(code="lark_session_invalid_or_expired"))
     assert not _is_terminal_cloud_session_error(SimpleNamespace(code="lark_unavailable"))
     assert is_temporary_session_failure(SimpleNamespace(code="lark_unavailable"))
+
+
+def test_pending_signout_failure_is_visible_and_retryable(qapp, monkeypatch):
+    from PyQt6.QtTest import QTest
+
+    from costflow.views import lark_login_dialog
+
+    outcomes = iter([(False, "mock-diagnostic"), (True, "")])
+    monkeypatch.setattr(lark_login_dialog, "revoke_lark_receipt", lambda *args: next(outcomes))
+    dialog = lark_login_dialog.LarkPermissionsPendingDialog(None, receipt(permitted=False))
+    dialog.reject()
+    for _ in range(50):
+        qapp.processEvents()
+        if not dialog._signing_out:
+            break
+        QTest.qWait(10)
+    assert dialog._receipt is not None
+    assert dialog.logout_button.isEnabled()
+    assert "mock-diagnostic" in dialog.status_label.text()
+    dialog.reject()
+    for _ in range(50):
+        qapp.processEvents()
+        if dialog._receipt is None:
+            break
+        QTest.qWait(10)
+    assert dialog._receipt is None

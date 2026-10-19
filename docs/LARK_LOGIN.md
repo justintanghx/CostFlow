@@ -50,6 +50,9 @@ transaction as the opaque session row. Every Lark business request then passes
 the existing `SessionChecker`, expected-user and account-security checks.
 Existing administrator force-offline actions therefore still revoke Lark
 sessions. Logout revokes both the opaque session and the existing session row.
+Authenticated Lark heartbeats update the original `last_seen_at` through a
+second restricted function, conditional on both records remaining active. It
+never clears revocation, including in a concurrent heartbeat/revoke race.
 
 The external unique key is `(provider, tenant_key, app_id, open_id)`. A new
 identity receives a new internal UUID. Existing email/name matches are ignored.
@@ -82,7 +85,15 @@ is no stale permission cache. Inactive/deleted/invisible employees and changed
 department/policy proofs revoke all sessions for that external identity and
 require sign-in again. Provider outage denies requests without treating an
 unproven outage as a definite departure. Existing desktop heartbeat/session-loss
-handling recognizes the new terminal codes. Directory events may later improve
+handling recognizes the new terminal codes.
+An established Lark SSE stream repeats authorization before each business frame
+and heartbeat and closes when proof, expiry or revocation fails. This also
+prevents a long-lived connection from extending the one-hour session lifetime.
+The identity-only page confirms explicit sign-out asynchronously; failure keeps
+the page open with a sanitized diagnostic and retry. Cancellation cleanup remains
+best-effort and server expiry remains authoritative.
+
+Directory events may later improve
 idle-session latency, but are not accepted by this version: no unverified event
 webhook can mutate authorization.
 

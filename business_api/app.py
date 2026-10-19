@@ -1132,8 +1132,11 @@ async def _require_user(
             status_code=401,
             detail={"code": exc.code, "message": exc.message},
         ) from exc
-    if getattr(request.state, "lark_authenticated", False) and user.role == PENDING_ROLE and request.url.path not in {"/auth/me", "/auth/logout"}:
-        raise HTTPException(status_code=403, detail={"code": "lark_permissions_pending", "message": "Signed in; business permissions await configuration"})
+    if getattr(request.state, "lark_authenticated", False):
+        if not await lark.store.touch_session(actor_session_id, user.user_id, lark.clock()):
+            raise HTTPException(status_code=401, detail={"code": "session_revoked", "message": "Lark session is no longer active"})
+        if user.role == PENDING_ROLE and request.url.path not in {"/auth/me", "/auth/logout"}:
+            raise HTTPException(status_code=403, detail={"code": "lark_permissions_pending", "message": "Signed in; business permissions await configuration"})
     security: AccountSecurityStore = request.app.state.account_security
     forced = await security.requires_password_change(
         user_id=user.user_id,
@@ -2145,6 +2148,13 @@ def create_app(
                 }
             }
 
+        async def check_stream_authority() -> bool:
+            try:
+                await _require_user(request, authorization=request.headers.get("Authorization", ""), actor_session_id=request.headers.get("X-CostFlow-Actor-Session-Id", ""))
+            except HTTPException:
+                return False
+            return True
+
         return StreamingResponse(
             sse_event_stream(
                 store,
@@ -2152,6 +2162,7 @@ def create_app(
                 authorized_project_ids=(authorized_project_ids if scope == ORG_SCOPE_KEY else ()),
                 after_event_id=cursor,
                 event_enricher=enrich_flow_event,
+                authorization_check=check_stream_authority if getattr(request.state, "lark_authenticated", False) else None,
             ),
             media_type="text/event-stream",
             headers={
