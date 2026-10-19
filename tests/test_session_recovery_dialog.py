@@ -12,6 +12,9 @@ import pytest
 from PyQt6.QtCore import QTimer
 from PyQt6.QtWidgets import QMainWindow, QMessageBox
 
+# Prime SDK transport aliases before any process-wide HTTP mock is installed.
+from supabase import AuthApiError
+
 from costflow.app.controllers.cloud_authority import CloudAuthorityMixin
 from costflow.db import open_db
 from costflow.services.business_api_client import build_business_api_client_from_cloud
@@ -75,8 +78,6 @@ def test_server_rejected_access_token_renews_once_before_session_loss(
             if outcome == "outage":
                 raise OSError("temporary refresh outage")
             if outcome == "revoked":
-                from supabase_auth.errors import AuthApiError
-
                 raise AuthApiError("refresh was revoked", 400, "refresh_token_not_found")
             return SimpleNamespace(access_token=renewed_token, refresh_token="refresh-2",
                                    user=SimpleNamespace(id="user"))
@@ -233,11 +234,6 @@ def test_sdk_refresh_rejections_reach_the_existing_session_boundary(
 ):
     import base64
 
-    try:
-        from supabase_auth.errors import AuthApiError
-    except ImportError:
-        from gotrue.errors import AuthApiError
-
     cloud = active_client
     payload = base64.urlsafe_b64encode(json.dumps({"sub": "user", "exp": int(time.time()) - 5}).encode()).decode().rstrip("=")
     cloud._business_access_token = f"eyJhbGciOiJub25lIn0.{payload}.expired"
@@ -303,11 +299,6 @@ def test_sdk_refresh_rejections_reach_the_existing_session_boundary(
 @pytest.mark.parametrize("sdk_entry", ["get_session", "refresh_session"])
 def test_rejected_refresh_from_superseded_login_does_not_clear_new_login(active_client, sdk_entry):
     import base64
-
-    try:
-        from supabase_auth.errors import AuthApiError
-    except ImportError:
-        from gotrue.errors import AuthApiError
 
     cloud = active_client
     payload = base64.urlsafe_b64encode(json.dumps({"sub": "user", "exp": int(time.time()) - 5}).encode()).decode().rstrip("=")
