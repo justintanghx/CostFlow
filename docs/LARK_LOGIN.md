@@ -178,8 +178,11 @@ are mandatory. OAuth user scopes and backend directory scopes are separate:
 | `LARK_DEPARTMENT_GRANTS_JSON` | Legacy exact department-set policies; incompatible with Cost policy, default `[]` admits identity only |
 
 A Cost policy object has `cost_department_id`, `editor_project_ids`, and
-`organization_read`; its roles are fixed to editor/guest. No actual company IDs
-are committed or configured. The real Cost department ID remains unverified.
+`organization_read`; its roles are fixed to editor/guest and department mode
+requires a verified stable Cost department ID. The staged AlphaX profile uses
+verified public app, tenant and chat IDs in chat mode after a complete company
+department listing established that Cost is absent. Its editor project scope
+remains unconfigured, and production configuration is unchanged.
 App developers can configure Contacts data range through the normal developer
 console; a denied administration-console route is not evidence that this is
 impossible. Verify the effective all-member range, then enumerate root department
