@@ -1,5 +1,11 @@
 # CostFlow_X 版本演进
 
+## 2.4.7
+
+- Add feature-gated international Lark company-account sign-in to the original login window. Keep the existing password and update entries, layout, colors, fonts and green/black animated panel.
+- Open Lark authorization in the system browser and admit the desktop session only after server verification. Existing identity, permission, account-binding and session-revocation rules remain in force; the client does not assign roles.
+- This is a product-source candidate. Signed build, isolated installation and 2.4.6-to-2.4.7 upgrade acceptance remain separate release steps. No editing-performance or visual-redesign changes are included.
+
 ## 2.4.6
 
 - Commit an open cell editor through the existing save path before changing view or project scope. Clicking navigation no longer discards typed project type, cost owner or progress values; Escape still cancels without writing.

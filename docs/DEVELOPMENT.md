@@ -33,6 +33,10 @@ Table of contents
 11. [Maintenance contract (read this first)](#11-maintenance-contract-read-this-first)
 ---
 ## 0.5 AI and contributor onboarding
+The 2.4.7 candidate retains the original login appearance and the feature-gated
+international Lark entry. Product scope, version binding and the outstanding
+signed-build/install qualification are recorded in [RELEASE_2_4_7.md](RELEASE_2_4_7.md).
+
 The staged, disabled-by-default international Lark sign-in contract is documented
 in [LARK_LOGIN.md](LARK_LOGIN.md). It separates verified employee identity from
 department business authorization, preserves password login and existing session
