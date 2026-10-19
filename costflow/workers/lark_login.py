@@ -13,7 +13,7 @@ from costflow.workers.cloud_session import CloudSessionLoginWorker
 
 
 def revoke_lark_receipt(db, receipt: dict) -> tuple[bool, str]:
-    """Best-effort remote sign-out; local cancellation never waits for this call."""
+    """Confirm remote sign-out or an ended credential; cancellation remains best-effort."""
     try:
         build_business_api_client(
             db,
@@ -29,7 +29,6 @@ def revoke_lark_receipt(db, receipt: dict) -> tuple[bool, str]:
             "invalid_token",
             "token_expired",
             "lark_session_invalid_or_expired",
-            "lark_login_disabled",
             "lark_membership_or_permissions_changed",
             "lark_employee_inactive_or_unknown",
             "lark_directory_incomplete",
@@ -38,6 +37,7 @@ def revoke_lark_receipt(db, receipt: dict) -> tuple[bool, str]:
             "lark_tenant_or_identity_rejected",
         }:
             return True, ""  # Confirmed revocation/expiry already ended this credential.
+        # A disabled flag denies access without revoking stored credentials.
         # Cancellation may ignore this result; explicit sign-out must display it.
         return False, str(getattr(exc, "diagnostics_id", ""))
 

@@ -156,6 +156,55 @@ def test_feature_is_off_by_default_and_password_login_remains_available():
     assert not h.calls
 
 
+@pytest.mark.parametrize("mapped", [False, True])
+def test_disabled_logout_is_unconfirmed_until_reenabled_and_revoked(monkeypatch, mapped):
+    from costflow.services.business_api_client import BusinessApiClient
+    from costflow.workers import lark_login
+
+    h = Harness((grant("dept-a"),) if mapped else ())
+    with h.client() as enabled, h.client(enabled=False) as disabled:
+        receipt = h.finish(enabled, h.start(enabled))
+        row = h.store.sessions[hashlib.sha256(receipt["access_token"].encode()).hexdigest()]
+        target = disabled
+        responses = []
+
+        def transport(method, url, request_headers, body):
+            response = target.request(
+                method, urlsplit(url).path, headers=request_headers, content=body
+            )
+            responses.append(response)
+            return response.status_code, response.text
+
+        monkeypatch.setattr(
+            lark_login,
+            "build_business_api_client",
+            lambda db, token_provider, **kwargs: BusinessApiClient(
+                base_url="https://costflow.example",
+                token_provider=token_provider,
+                actor_session_id_provider=kwargs["actor_session_id_provider"],
+                version_provider=lambda: "99.0.0",
+                transport=transport,
+                diagnostics_enabled=False,
+            ),
+        )
+        # The flag denies requests without revoking stored credentials.
+        success, _ = lark_login.revoke_lark_receipt(None, receipt)
+        assert not success
+        assert responses[-1].json()["code"] == "lark_login_disabled"
+        assert row["revoked"] is False
+        assert not Settings().lark_login_enabled
+
+        # The original credential works again: the disabled response proved no revocation.
+        target = enabled
+        assert enabled.get("/auth/me", headers=headers(receipt)).status_code == 200
+        assert lark_login.revoke_lark_receipt(None, receipt) == (True, "")
+        assert row["revoked"] is True
+        assert enabled.get("/auth/me", headers=headers(receipt)).status_code == 401
+        # A repeated sign-out recognizes the confirmed terminal result as complete.
+        assert lark_login.revoke_lark_receipt(None, receipt) == (True, "")
+        assert responses[-1].json()["code"] == "lark_session_invalid_or_expired"
+
+
 def test_pkce_state_browser_callback_and_polling_are_bound_and_single_use():
     h = Harness()
     with h.client() as client:

@@ -92,6 +92,11 @@ prevents a long-lived connection from extending the one-hour session lifetime.
 The identity-only page confirms explicit sign-out asynchronously; failure keeps
 the page open with a sanitized diagnostic and retry. Cancellation cleanup remains
 best-effort and server expiry remains authoritative.
+Disabling the feature blocks authentication but does not revoke stored sessions;
+an unexpired credential can work again after re-enablement. A disabled-service
+response therefore never confirms remote sign-out. Explicit sign-out retains
+the receipt and visible retry until revocation/expiry is confirmed. Cancelling
+the local login UI is separate from confirmation that the server session ended.
 
 Directory events may later improve
 idle-session latency, but are not accepted by this version: no unverified event

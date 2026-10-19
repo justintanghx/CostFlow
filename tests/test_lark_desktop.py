@@ -223,13 +223,28 @@ def test_lark_status_changes_close_existing_desktop_authority():
     assert is_temporary_session_failure(SimpleNamespace(code="lark_unavailable"))
 
 
-def test_pending_signout_failure_is_visible_and_retryable(qapp, monkeypatch):
+@pytest.mark.parametrize("code", ["lark_login_disabled", "network_error"])
+def test_pending_signout_failure_is_visible_and_retryable(qapp, monkeypatch, code):
     from PyQt6.QtTest import QTest
 
+    from costflow.services.business_api_client import BusinessApiAuthError, BusinessApiUnavailable
     from costflow.views import lark_login_dialog
+    from costflow.workers import lark_login
 
-    outcomes = iter([(False, "mock-diagnostic"), (True, "")])
-    monkeypatch.setattr(lark_login_dialog, "revoke_lark_receipt", lambda *args: next(outcomes))
+    attempts = []
+
+    def logout():
+        attempts.append(True)
+        if len(attempts) == 1:
+            error = BusinessApiUnavailable if code == "network_error" else BusinessApiAuthError
+            raise error("mock failure", code=code, diagnostics_id="mock-diagnostic")
+        return {"ok": True}
+
+    monkeypatch.setattr(
+        lark_login,
+        "build_business_api_client",
+        lambda *args, **kwargs: SimpleNamespace(auth_logout=logout),
+    )
     dialog = lark_login_dialog.LarkPermissionsPendingDialog(None, receipt(permitted=False))
     dialog.reject()
     for _ in range(50):
@@ -254,7 +269,7 @@ def test_pending_signout_failure_is_visible_and_retryable(qapp, monkeypatch):
     [
         ("session_revoked", True),
         ("session_unknown", True),
-        ("lark_login_disabled", True),
+        ("lark_login_disabled", False),
         ("lark_session_invalid_or_expired", True),
         ("lark_unavailable", False),
     ],
