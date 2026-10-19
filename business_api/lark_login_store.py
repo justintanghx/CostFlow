@@ -84,6 +84,14 @@ class PostgresLarkStore:
         )
         return str(row["user_id"])
 
+    async def active_project_ids(self, org_id: str) -> list[str]:
+        row = await self._one(
+            """select coalesce(array_agg(project_id order by project_id), '{}'::text[]) as project_ids
+               from public.cloud_project_master where org_id=%s and coalesce(is_deleted,0)=0""",
+            (org_id,),
+        )
+        return row["project_ids"]
+
     async def put_session(self, token_hash: str, row: dict) -> None:
         await self._one(
             "delete from business_lark_sessions where expires_at < %s", (row["expires_at"] - 3600,)
@@ -149,6 +157,10 @@ class InMemoryLarkStore:
         self.attempts: dict[str, dict[str, Any]] = {}
         self.identities: dict[tuple, str] = {}
         self.sessions: dict[str, dict[str, Any]] = {}
+        self.project_catalog: dict[str, list[str]] = {}
+
+    async def active_project_ids(self, org_id: str) -> list[str]:
+        return list(self.project_catalog.get(org_id, []))
 
     async def put_attempt(self, state_hash, poll_hash, verifier, expires):
         self.attempts = {

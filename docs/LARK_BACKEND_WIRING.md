@@ -39,11 +39,17 @@ different layers: `_require_project_access` and PostgreSQL `_require_project`
 still require an explicit matching project ID for the relevant edits. There is no
 wildcard or automatic parent/child expansion in that claim check.
 
-Do not copy a person's scope, select all 438 projects, infer a parent/child
-definition or bind an existing UUID by email. The overlay intentionally has
-`editor_project_ids: []`; enabling that unchanged policy fails validation. Fill
-only an approved list of existing project IDs in a reviewed non-secret overlay.
-New projects do not automatically join the edit list. The shared organization
+Do not copy a person's scope, infer a parent/child definition or bind an existing
+UUID by email. The approved group rule uses explicit
+`editor_project_scope: all_active_org_projects`, restricted to the verified
+AlphaX app/tenant/group and existing `local` organization. After every successful
+employee/group proof the backend reads current non-deleted project identities
+from that organization. New canonical projects join on the next request; removed
+projects disappear without changing the stable session policy proof. Empty catalogs
+make the user read-only; errors reject the request with no cached editor grant.
+No owner-maintained ID list or implicit empty-list wildcard is used. Static
+exact-list policies remain supported and cannot be combined with this mode.
+The shared organization
 read approval is not a promise of project-private reads. The group's role is
 the retained editor role, never administrator; its existing import/report rules
 remain the same. Nonmember Lark guests retain the strict business-write guard.
@@ -91,7 +97,7 @@ rehearsal rather than silently retaining development mode.
 
 ## Pre-deployment sequence, for separate approval
 
-1. Review the explicit existing project IDs, the immutable candidate and the
+1. Review the explicit dynamic organization-scope policy, the immutable candidate and the
    full retained Compose chain. Keep server and desktop Lark flags off.
 2. Use [read-only SQL](../scripts/sql/lark_login_readonly_preflight.sql) through the
    existing private database connection. SQL exit zero is diagnostic only. Live
@@ -103,7 +109,7 @@ rehearsal rather than silently retaining development mode.
    Validate Compose using `config --quiet`; never emit the expanded configuration
    or container environment. Verify only non-secret keys and field-presence flags.
 4. Append the reviewed overlay after the qualified candidate-image override in
-   the existing chain. An unchanged empty project list must block enablement.
+   the existing chain. Missing/mixed scope configuration must block enablement.
    Deploy/recreate only through the separately approved release procedure; no
    production restart or migration has been performed by this task.
 5. With credentials, schema, ACLs and project configuration accepted, a separately

@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 from .auth import AuthBackendUnavailable, AuthError
 from .lark_login_store import InMemoryLarkStore, PostgresLarkStore
 from .lark_provider import (
+    ALL_ACTIVE_ORG_PROJECTS,
     PENDING_ROLE,
     ChatMemberPolicy,
     LarkEmployee,
@@ -120,6 +121,8 @@ class LarkLoginService:
         policy_key = {"mode": "exact"}
         if isinstance(policy, ChatMemberPolicy):
             policy_key = {"mode": "chat", "chat_id": policy.chat_id, "tenant_key": policy.tenant_key}
+            if policy.editor_project_scope == ALL_ACTIVE_ORG_PROJECTS:
+                policy_key["project_scope"] = ALL_ACTIVE_ORG_PROJECTS
         elif policy is not None:
             policy_key = {"mode": "department", "department_id": policy.cost_department_id}
         return _hash(
@@ -133,6 +136,26 @@ class LarkLoginService:
             )
         )
 
+    async def _current_user(self, employee: LarkEmployee, user_id: str) -> UserContext:
+        user = self._user(employee, user_id)
+        policy = self.provider.settings.active_policy
+        if not (
+            user.role == "editor" and isinstance(policy, ChatMemberPolicy)
+            and policy.editor_project_scope == ALL_ACTIVE_ORG_PROJECTS
+        ):
+            return user
+        try:
+            projects = await self.store.active_project_ids(user.org_id)
+            if not isinstance(projects, list) or any(
+                not isinstance(value, str) or not value or value != value.strip() for value in projects
+            ) or len(set(projects)) != len(projects):
+                raise ValueError("Invalid project identities")
+        except Exception:
+            raise lark_error("lark_project_catalog_unavailable", unavailable=True) from None
+        # Empty is read-only, never an implicit wildcard or a global-import grant.
+        # The stable proof binds the policy mode; catalog changes need no new login.
+        return user.model_copy(update={"project_ids": projects, "role": "editor" if projects else "guest"})
+
     async def poll(self, poll_secret: str) -> dict:
         row = await self.store.poll_attempt(_hash(poll_secret), self.clock())
         if not row:
@@ -144,6 +167,7 @@ class LarkLoginService:
         identity = _identity(row["identity"])
         employee = await self.provider.employee(identity)
         user_id = await self.store.identity_user_id(identity.values())
+        user = await self._current_user(employee, user_id)
         token, session_id = LARK_TOKEN_PREFIX + secrets.token_urlsafe(32), str(uuid.uuid4())
         await self.store.put_session(
             _hash(token),
@@ -155,7 +179,6 @@ class LarkLoginService:
                 "expires_at": self.clock() + self.provider.settings.session_seconds,
             },
         )
-        user = self._user(employee, user_id)
         return {
             "status": "authenticated",
             "access_token": token,
@@ -183,7 +206,7 @@ class LarkLoginService:
         ):
             await self.store.revoke_identity(identity.values())
             raise lark_error("lark_membership_or_permissions_changed")
-        return self._user(employee, row["user_id"])
+        return await self._current_user(employee, row["user_id"])
 
 
 class LarkPollRequest(BaseModel):

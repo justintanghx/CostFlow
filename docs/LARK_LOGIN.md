@@ -182,7 +182,11 @@ A Cost policy object has `cost_department_id`, `editor_project_ids`, and
 requires a verified stable Cost department ID. The staged AlphaX profile uses
 verified public app, tenant and chat IDs in chat mode after a complete company
 department listing established that Cost is absent. Its editor project scope
-remains unconfigured, and production configuration is unchanged.
+is explicitly `all_active_org_projects`, resolved on the server for every
+authentication; production configuration is unchanged. This mode is restricted
+to the verified AlphaX app/tenant/group and existing `local` organization. Empty
+catalogs give read-only access and directory errors deny the request. Static
+project-list mode still requires a nonempty exact list; the two modes cannot mix.
 App developers can configure Contacts data range through the normal developer
 console; a denied administration-console route is not evidence that this is
 impossible. Verify the effective all-member range, then enumerate root department

@@ -16,8 +16,7 @@ services:
       LARK_LOGIN_SCOPES: ""
       LARK_DEPARTMENT_GRANTS_JSON: "[]"
       LARK_COST_DEPARTMENT_POLICY_JSON: "null"
-      # Deliberately incomplete: the existing authorization contract requires
-      # explicit approved project IDs. An unchanged [] rejects enabled startup.
-      # Do not infer all projects, '*' or another employee's personal grants.
+      # Explicit approved group rule; derive current local-org identities on
+      # every authentication. Empty/failed catalogs never grant write access.
       LARK_EDITOR_POLICY_JSON: >-
-        {"mode":"chat","chat_id":"oc_3bdfe3ab137a0ecae7c3b22d378f7fcf","tenant_key":"122f944ae88f175a","cost_department_absence_confirmed":true,"organization_read":true,"editor_project_ids":[]}
+        {"mode":"chat","chat_id":"oc_3bdfe3ab137a0ecae7c3b22d378f7fcf","tenant_key":"122f944ae88f175a","cost_department_absence_confirmed":true,"organization_read":true,"editor_project_scope":"all_active_org_projects"}

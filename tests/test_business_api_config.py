@@ -58,16 +58,17 @@ def test_optional_lark_wiring_is_default_off_and_does_not_replace_the_deployment
     assert json.loads(environment["LARK_COST_DEPARTMENT_POLICY_JSON"]) is None
 
 
-@pytest.mark.parametrize("missing", ["secret", "projects"])
+@pytest.mark.parametrize("missing", ["secret", "scope"])
 def test_lark_wiring_cannot_enable_without_private_secret_and_reviewed_scope(monkeypatch, missing):
     from business_api.lark_provider import LarkSettings
 
     _, environment = _lark_wiring_environment(monkeypatch)
     policy = json.loads(environment["LARK_EDITOR_POLICY_JSON"])
     if missing == "secret":
-        policy["editor_project_ids"] = ["approved-existing-project"]
+        pass
     else:
         monkeypatch.setenv("LARK_APP_SECRET", "unit-test-only-canary")
+        policy.pop("editor_project_scope")
     monkeypatch.setenv("LARK_EDITOR_POLICY_JSON", json.dumps(policy))
     monkeypatch.setenv("BUSINESS_API_LARK_LOGIN_ENABLED", "1")
     with pytest.raises(ValueError) as exc:
@@ -80,7 +81,6 @@ def test_reviewed_lark_wiring_reuses_the_fixed_group_and_existing_org(monkeypatc
 
     _, environment = _lark_wiring_environment(monkeypatch)
     policy = json.loads(environment["LARK_EDITOR_POLICY_JSON"])
-    policy["editor_project_ids"] = ["approved-existing-project"]
     monkeypatch.setenv("LARK_EDITOR_POLICY_JSON", json.dumps(policy))
     monkeypatch.setenv("LARK_APP_SECRET", "unit-test-only-canary")
     settings = LarkSettings.from_env()
@@ -92,4 +92,5 @@ def test_reviewed_lark_wiring_reuses_the_fixed_group_and_existing_org(monkeypatc
     assert isinstance(settings.active_policy, ChatMemberPolicy)
     assert settings.active_policy.chat_id == "oc_3bdfe3ab137a0ecae7c3b22d378f7fcf"
     assert settings.active_policy.cost_department_absence_confirmed is True
-    assert settings.active_policy.editor_project_ids == ("approved-existing-project",)
+    assert settings.active_policy.editor_project_ids == ()
+    assert settings.active_policy.editor_project_scope == "all_active_org_projects"

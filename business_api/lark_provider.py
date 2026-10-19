@@ -18,6 +18,7 @@ LARK_ORIGIN = "https://open.larksuite.com"
 LARK_AUTHORIZE_ORIGIN = "https://accounts.larksuite.com"
 PENDING_ROLE = "pending_permissions"
 CHAT_PROOF_TIMEOUT_SECONDS = 10
+ALL_ACTIVE_ORG_PROJECTS = "all_active_org_projects"
 
 
 def lark_error(code: str, *, unavailable: bool = False) -> AuthError:
@@ -64,6 +65,7 @@ class ChatMemberPolicy:
     organization_read: bool = False
     cost_department_absence_confirmed: bool = False
     display_name: str = "成本沟通群"
+    editor_project_scope: str = "explicit"
 
     def __post_init__(self) -> None:
         if (
@@ -75,7 +77,9 @@ class ChatMemberPolicy:
             or not self.tenant_key.strip()
             or self.tenant_key != self.tenant_key.strip()
             or not isinstance(self.editor_project_ids, tuple)
-            or not self.editor_project_ids
+            or self.editor_project_scope not in {"explicit", ALL_ACTIVE_ORG_PROJECTS}
+            or (self.editor_project_scope == "explicit" and not self.editor_project_ids)
+            or (self.editor_project_scope == ALL_ACTIVE_ORG_PROJECTS and self.editor_project_ids)
             or any(not isinstance(value, str) or not value.strip() for value in self.editor_project_ids)
             or self.organization_read is not True
             or self.cost_department_absence_confirmed is not True
@@ -92,6 +96,16 @@ def _editor_policy_from_json(raw: str) -> CostDepartmentPolicy | ChatMemberPolic
         return None
     if not isinstance(policy, dict):
         raise ValueError("LARK_EDITOR_POLICY_JSON must explicitly select department or chat")
+    dynamic = {"mode", "chat_id", "tenant_key", "cost_department_absence_confirmed",
+               "organization_read", "editor_project_scope"}
+    if policy.get("mode") == "chat" and set(policy) in (dynamic, dynamic | {"display_name"}):
+        if policy["editor_project_scope"] != ALL_ACTIVE_ORG_PROJECTS:
+            raise ValueError("Unknown Lark editor project scope")
+        return ChatMemberPolicy(
+            policy["chat_id"], policy["tenant_key"], (), policy["organization_read"],
+            policy["cost_department_absence_confirmed"], policy.get("display_name", "成本沟通群"),
+            editor_project_scope=ALL_ACTIVE_ORG_PROJECTS,
+        )
     common = {"mode", "editor_project_ids", "organization_read"}
     if not isinstance(policy.get("editor_project_ids"), list):
         raise ValueError("Editor policy requires explicit project IDs")
@@ -158,6 +172,15 @@ class LarkSettings:
             raise ValueError("Select exactly one editor policy; legacy grants cannot be combined")
         if isinstance(self.active_policy, ChatMemberPolicy) and self.active_policy.tenant_key != self.tenant_key:
             raise ValueError("Chat policy tenant must match the configured company")
+        if (
+            isinstance(self.active_policy, ChatMemberPolicy)
+            and self.active_policy.editor_project_scope == ALL_ACTIVE_ORG_PROJECTS
+            and (self.app_id, self.tenant_key, self.org_id, self.active_policy.chat_id) != (
+                "cli_aa87c1d0d1355ed4", "122f944ae88f175a", "local",
+                "oc_3bdfe3ab137a0ecae7c3b22d378f7fcf",
+            )
+        ):
+            raise ValueError("Organization-wide Lark editing requires the verified AlphaX app/tenant/group")
         seen = set()
         for grant in self.grants:
             key = frozenset(grant.department_ids)
