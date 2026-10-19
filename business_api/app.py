@@ -41,6 +41,9 @@ from .config import Settings
 from .file_imports import ORG_ID, SOURCE_IMPORT_TYPES, apply_business_file_import
 from .impact import ImpactGraph
 from .import_lifecycle import PostgresImportLifecycleStore
+from .lark_login import LARK_TOKEN_PREFIX, LarkLoginService, create_lark_router
+from .lark_login_store import PostgresLarkStore
+from .lark_provider import PENDING_ROLE, LarkProvider, LarkSettings
 from .models import (
     ApiError,
     ClientDiagnosticListResponse,
@@ -161,7 +164,7 @@ from .security import LoginLockoutStore
 from .sessions import NoopSessionChecker, PostgresSessionChecker, SessionChecker, SessionCheckError
 from .source_data_read import PostgresSourceDataProvider, create_source_data_router
 
-VERSION_EXEMPT_PATHS = {"/health", "/ready", "/meta/version", "/docs", "/redoc", "/openapi.json"}
+VERSION_EXEMPT_PATHS = {"/health", "/ready", "/meta/version", "/docs", "/redoc", "/openapi.json", "/auth/lark/callback"}
 FORCED_PASSWORD_CHANGE_PATHS = {"/auth/logout", "/auth/password"}
 VERSION_RE = re.compile(r"\d+")
 
@@ -1096,18 +1099,28 @@ async def _require_user(
         )
     backend: AuthBackend = request.app.state.auth_backend
     token = authorization.split(" ", 1)[1].strip()
-    try:
-        user = await backend.user_from_bearer(token)
-    except AuthBackendUnavailable as exc:
-        raise HTTPException(
-            status_code=503,
-            detail={"code": "auth_backend_unavailable", "message": str(exc)},
-        ) from exc
-    except AuthError as exc:
-        raise HTTPException(
-            status_code=401,
-            detail={"code": "invalid_token", "message": str(exc)},
-        ) from exc
+    if token.startswith(LARK_TOKEN_PREFIX):
+        lark = request.app.state.lark_login
+        if lark is None:
+            raise HTTPException(status_code=401, detail={"code": "lark_login_disabled", "message": "Lark login is disabled"})
+        try:
+            user = await lark.authenticate(token, actor_session_id)
+        except AuthError as exc:
+            raise HTTPException(status_code=exc.status_code, detail={"code": exc.code, "message": str(exc)}) from None
+        request.state.lark_authenticated = True
+    else:
+        try:
+            user = await backend.user_from_bearer(token)
+        except AuthBackendUnavailable as exc:
+            raise HTTPException(
+                status_code=503,
+                detail={"code": "auth_backend_unavailable", "message": str(exc)},
+            ) from exc
+        except AuthError as exc:
+            raise HTTPException(
+                status_code=401,
+                detail={"code": "invalid_token", "message": str(exc)},
+            ) from exc
     expected_user = str(request.headers.get("X-CostFlow-Expected-User-Id") or "").strip()
     if expected_user and expected_user != user.user_id:
         raise HTTPException(status_code=401, detail={"code": "account_changed", "message": "request belongs to a different signed-in account"})
@@ -1119,6 +1132,8 @@ async def _require_user(
             status_code=401,
             detail={"code": exc.code, "message": exc.message},
         ) from exc
+    if getattr(request.state, "lark_authenticated", False) and user.role == PENDING_ROLE and request.url.path not in {"/auth/me", "/auth/logout"}:
+        raise HTTPException(status_code=403, detail={"code": "lark_permissions_pending", "message": "Signed in; business permissions await configuration"})
     security: AccountSecurityStore = request.app.state.account_security
     forced = await security.requires_password_change(
         user_id=user.user_id,
@@ -1149,6 +1164,7 @@ def create_app(
     change_event_store: ChangeEventStore | None = None,
     import_lifecycle_store: PostgresImportLifecycleStore | None = None,
     secure_import_apply: Callable[[Any, Any, str], Awaitable[dict[str, Any]]] | None = None,
+    lark_login: LarkLoginService | None = None,
 ) -> FastAPI:
     from .deferred_project_publication import deferred_publication_enabled
 
@@ -1178,6 +1194,20 @@ def create_app(
         if settings.business_db_dsn
         else None
     )
+    app.state.lark_login = None
+    if settings.lark_login_enabled:
+        if lark_login is not None:
+            if settings.is_production:
+                raise RuntimeError("production Lark login requires the default persistent server wiring")
+            app.state.lark_login = lark_login
+        else:
+            if app.state.async_postgres_pool is None:
+                raise RuntimeError("Lark login requires PostgreSQL persistence")
+            app.state.lark_login = LarkLoginService(
+                LarkProvider(LarkSettings.from_env()), PostgresLarkStore(app.state.async_postgres_pool)
+            )
+        app.include_router(create_lark_router(app.state.lark_login))
+        app.router.add_event_handler("shutdown", app.state.lark_login.close)
     app.state.repository = repository or _default_repository(
         settings,
         connection_pool=app.state.async_postgres_pool,
@@ -1707,6 +1737,8 @@ def create_app(
         actor_session_id: str = Header(default="", alias="X-CostFlow-Actor-Session-Id"),
         user: UserContext = Depends(_require_user),
     ) -> dict[str, bool]:
+        if getattr(request.state, "lark_authenticated", False):
+            await request.app.state.lark_login.store.end_session(actor_session_id, user.user_id)
         checker: SessionChecker = request.app.state.session_checker
         try:
             await checker.end_session(user=user, session_id=actor_session_id)

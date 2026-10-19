@@ -200,6 +200,12 @@ class BusinessApiClient:
     def auth_me(self) -> dict[str, Any]:
         return self._request("GET", "/auth/me")
 
+    def lark_login_start(self) -> dict[str, Any]:
+        return self._request("POST", "/auth/lark/start", auth_required=False)
+
+    def lark_login_poll(self, poll_secret: str) -> dict[str, Any]:
+        return self._request("POST", "/auth/lark/poll", payload={"poll_secret": poll_secret}, auth_required=False)
+
     def auth_logout(self) -> dict[str, Any]:
         return self._request("POST", "/auth/logout")
 

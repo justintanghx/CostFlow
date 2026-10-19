@@ -539,6 +539,19 @@ class LoginForm(QWidget):
         self.btn_login.clicked.connect(self._on_login)
         v.addWidget(self.btn_login)
 
+        from costflow.views.lark_login_dialog import LarkPermissionsPendingDialog
+
+        self._lark_pending_dialog_type = LarkPermissionsPendingDialog
+
+        self.btn_lark = QPushButton(_ui_t("login.lark.submit"), page)
+        try:
+            lark_enabled = self._client._setting("cloud.lark_login_enabled") == "1"
+        except (AttributeError, TypeError):
+            lark_enabled = False
+        self.btn_lark.setVisible(lark_enabled)
+        self.btn_lark.clicked.connect(self._on_lark_login)
+        v.addWidget(self.btn_lark)
+
         # Compatibility-only widget.  Full-cloud production never exposes it.
         self.btn_offline = QPushButton("", page)
         self.btn_offline.setObjectName("Forgot")
@@ -572,6 +585,42 @@ class LoginForm(QWidget):
     def _update_login_availability(self, *_args) -> None:
         self.btn_login.setEnabled(not self._login_busy and self.update_panel.login_allowed
                                   and time.monotonic() >= self._login_retry_deadline)
+        self.btn_lark.setEnabled(self.btn_login.isEnabled())
+
+    def _on_lark_login(self) -> None:
+        if self._login_worker is not None or not self.btn_lark.isEnabled() or not self.btn_lark.isVisible():
+            return
+        from costflow.workers.lark_login import LarkLoginWorker
+
+        self._submit_after_worker_finished = False
+        self._lark_pending_receipt = None
+        self._set_login_busy(True)
+        worker = LarkLoginWorker(self._client, parent=self)
+        self._login_worker = worker
+        worker.browser_requested.connect(lambda url, worker=worker: self._open_lark_browser(worker, url))
+        worker.ready.connect(lambda result, worker=worker: self._lark_login_ready(worker, result))
+        worker.failed.connect(lambda code, diagnostic, worker=worker: self._login_failed(worker, code, diagnostic))
+        worker.finished.connect(lambda worker=worker: self._login_worker_finished(worker))
+        worker.start()
+
+    def _open_lark_browser(self, worker, url: str) -> None:
+        if worker is not self._login_worker:
+            return
+        from PyQt6.QtCore import QUrl
+        from PyQt6.QtGui import QDesktopServices
+
+        if not QDesktopServices.openUrl(QUrl(url)):
+            worker.cancel_attempt()
+            self._login_failed(worker, "lark_login_failed", "")
+
+    def _lark_login_ready(self, worker, result: dict) -> None:
+        if worker is not self._login_worker:
+            return
+        worker._receipt = None
+        if result.get("permissions_pending") is True:
+            self._lark_pending_receipt = result["receipt"]
+        else:
+            self._login_ready(worker, result, "")
 
     def _refresh_login_failure(self):
         message = self._login_failure_base
@@ -696,11 +745,24 @@ class LoginForm(QWidget):
         except RuntimeError:
             pass
         self._set_login_busy(False)
+        pending = getattr(self, "_lark_pending_receipt", None)
+        if pending is not None:
+            self._lark_pending_receipt = None
+            worker.complete_attempt()
+            self._lark_pending_dialog_type(getattr(self._client, "db", None), pending, self).exec()
         if should_submit:
             self.submitted.emit()
 
     def cancel_login(self) -> None:
         self._login_retry_timer.stop()
+        pending = getattr(self, "_lark_pending_receipt", None)
+        if pending is not None:
+            self._lark_pending_receipt = None
+            import threading
+
+            from costflow.workers.lark_login import revoke_lark_receipt
+
+            threading.Thread(target=revoke_lark_receipt, args=(getattr(self._client, "db", None), pending), daemon=True).start()
         _cancel_login_worker(self)
         self.update_panel.cancel()
         self._set_login_busy(False)

@@ -9765,6 +9765,14 @@ def _is_terminal_cloud_session_error(error: object) -> bool:
         "token_expired",
         "session_revoked",
         "session_expired",
+        "lark_login_disabled",
+        "lark_session_invalid_or_expired",
+        "lark_membership_or_permissions_changed",
+        "lark_employee_inactive_or_unknown",
+        "lark_directory_incomplete",
+        "lark_directory_unavailable",
+        "lark_proof_rejected",
+        "lark_tenant_or_identity_rejected",
     }
 
 

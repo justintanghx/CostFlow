@@ -1,0 +1,207 @@
+"""Lark identity admission, exact department policy and transaction-bound sessions."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import secrets
+import time
+import uuid
+
+from fastapi import APIRouter, HTTPException, Response
+from fastapi.responses import HTMLResponse
+from pydantic import BaseModel, Field
+
+from .auth import AuthBackendUnavailable, AuthError
+from .lark_login_store import InMemoryLarkStore, PostgresLarkStore
+from .lark_provider import PENDING_ROLE, LarkEmployee, LarkIdentity, LarkProvider, lark_error
+from .models import UserContext
+
+LARK_TOKEN_PREFIX = "cf_lark_"
+
+
+def _hash(value: str) -> str:
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+
+def _identity(data: dict) -> LarkIdentity:
+    if data.get("provider") != "lark":
+        raise lark_error("lark_identity_invalid")
+    return LarkIdentity(data["tenant_key"], data["app_id"], data["open_id"])
+
+
+class LarkLoginService:
+    def __init__(
+        self,
+        provider: LarkProvider,
+        store: PostgresLarkStore | InMemoryLarkStore,
+        *,
+        clock=time.time,
+    ) -> None:
+        self.provider, self.store, self.clock = provider, store, clock
+
+    async def close(self) -> None:
+        await self.provider.close()
+
+    async def begin(self) -> dict:
+        state, poll_secret, verifier = (secrets.token_urlsafe(32) for _ in range(3))
+        await self.store.put_attempt(
+            _hash(state),
+            _hash(poll_secret),
+            verifier,
+            self.clock() + self.provider.settings.transaction_seconds,
+        )
+        return {
+            "authorization_url": self.provider.authorize_url(state, verifier),
+            "poll_secret": poll_secret,
+            "expires_in": self.provider.settings.transaction_seconds,
+        }
+
+    async def callback(self, state: str, code: str, error: str = "") -> None:
+        attempt = await self.store.claim_attempt(_hash(state), self.clock()) if state else None
+        if not attempt:
+            raise lark_error("lark_state_invalid_or_expired")
+        if error or not code:
+            await self.store.finish_attempt(_hash(state), None, "lark_authorization_cancelled")
+            raise lark_error("lark_authorization_cancelled")
+        try:
+            identity = await self.provider.exchange(code, attempt["verifier"])
+            await self.provider.employee(
+                identity
+            )  # Never trust departments supplied by the desktop.
+        except AuthError as exc:
+            await self.store.finish_attempt(_hash(state), None, exc.code)
+            raise
+        await self.store.finish_attempt(_hash(state), identity.values())
+
+    def _user(self, employee: LarkEmployee, user_id: str) -> UserContext:
+        # Match the entire set. No first-department, union-of-privileges or admin inference.
+        grant = next(
+            (
+                grant
+                for grant in self.provider.settings.grants
+                if grant.organization_read
+                and frozenset(grant.department_ids) == frozenset(employee.department_ids)
+            ),
+            None,
+        )
+        return UserContext(
+            user_id=user_id,
+            role=grant.role if grant else PENDING_ROLE,
+            display_name=employee.display_name,
+            org_id=self.provider.settings.org_id,
+            project_ids=list(grant.project_ids) if grant else [],
+        )
+
+    def _proof_hash(self, employee: LarkEmployee, user_id: str) -> str:
+        return _hash(
+            json.dumps(
+                {
+                    "departments": sorted(employee.department_ids),
+                    "user": self._user(employee, user_id).model_dump(exclude={"display_name"}),
+                },
+                sort_keys=True,
+            )
+        )
+
+    async def poll(self, poll_secret: str) -> dict:
+        row = await self.store.poll_attempt(_hash(poll_secret), self.clock())
+        if not row:
+            raise lark_error("lark_transaction_invalid_or_expired")
+        if row["status"] in {"waiting", "processing"}:
+            return {"status": "waiting"}
+        if row["status"] == "failed":
+            raise lark_error(row["error_code"])
+        identity = _identity(row["identity"])
+        employee = await self.provider.employee(identity)
+        user_id = await self.store.identity_user_id(identity.values())
+        token, session_id = LARK_TOKEN_PREFIX + secrets.token_urlsafe(32), str(uuid.uuid4())
+        await self.store.put_session(
+            _hash(token),
+            {
+                "session_id": session_id,
+                "user_id": user_id,
+                "identity": identity.values(),
+                "proof_hash": self._proof_hash(employee, user_id),
+                "expires_at": self.clock() + self.provider.settings.session_seconds,
+            },
+        )
+        user = self._user(employee, user_id)
+        return {
+            "status": "authenticated",
+            "access_token": token,
+            "token_type": "bearer",
+            "session_id": session_id,
+            "expires_in": self.provider.settings.session_seconds,
+            "business_access": user.role != PENDING_ROLE,
+            "user": user.model_dump(),
+        }
+
+    async def authenticate(self, token: str, session_id: str) -> UserContext:
+        row = await self.store.session(_hash(token), self.clock())
+        if not row or not secrets.compare_digest(row["session_id"], session_id):
+            raise lark_error("lark_session_invalid_or_expired")
+        identity = _identity(row["identity"])
+        try:
+            employee = await self.provider.employee(identity)
+        except AuthBackendUnavailable:
+            raise  # No cached grants during an outage. The request remains denied.
+        except AuthError:
+            await self.store.revoke_identity(identity.values())
+            raise
+        if not secrets.compare_digest(
+            row["proof_hash"], self._proof_hash(employee, row["user_id"])
+        ):
+            await self.store.revoke_identity(identity.values())
+            raise lark_error("lark_membership_or_permissions_changed")
+        return self._user(employee, row["user_id"])
+
+
+class LarkPollRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+    poll_secret: str = Field(min_length=40, max_length=128)
+
+
+def create_lark_router(service: LarkLoginService) -> APIRouter:
+    router = APIRouter(prefix="/auth/lark")
+
+    def rejected(exc: AuthError) -> HTTPException:
+        return HTTPException(
+            status_code=exc.status_code, detail={"code": exc.code, "message": str(exc)}
+        )
+
+    @router.post("/start")
+    async def start(response: Response) -> dict:
+        response.headers["Cache-Control"] = "no-store"
+        return await service.begin()
+
+    @router.get("/callback", response_class=HTMLResponse)
+    async def callback(state: str = "", code: str = "", error: str = "") -> HTMLResponse:
+        # No redirect destination or tokens are reflected into this browser response.
+        try:
+            await service.callback(state, code, error)
+            text, status = "Lark sign-in completed. Return to CostFlow.", 200
+        except AuthError as exc:
+            text, status = (
+                "Lark sign-in could not be completed. Return to CostFlow and retry.",
+                exc.status_code,
+            )
+        return HTMLResponse(
+            text,
+            status_code=status,
+            headers={
+                "Cache-Control": "no-store",
+                "Referrer-Policy": "no-referrer",
+                "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'",
+            },
+        )
+
+    @router.post("/poll")
+    async def poll(body: LarkPollRequest, response: Response) -> dict:
+        response.headers["Cache-Control"] = "no-store"
+        try:
+            return await service.poll(body.poll_secret)
+        except AuthError as exc:
+            raise rejected(exc) from None
+
+    return router

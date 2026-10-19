@@ -233,7 +233,7 @@ def is_temporary_session_failure(error: object) -> bool:
     code = str(getattr(error, "code", "") or "")
     status = int(getattr(error, "status_code", 0) or 0)
     return code in {
-        "auth_backend_unavailable", "session_backend_unavailable", "session_refresh_unavailable",
+        "auth_backend_unavailable", "session_backend_unavailable", "session_refresh_unavailable", "lark_unavailable",
     } or status in {408, 425, 429} or status >= 500
 
 
@@ -1129,6 +1129,8 @@ class CloudClient:
         ``force=True`` is reserved for the single exact ``session_unknown``
         recovery performed by :mod:`costflow.services.cloud_runtime`.
         """
+        if self._business_access_token.startswith("cf_lark_"):
+            return self.session_heartbeat()
         if self.is_session_ready and not force:
             return {
                 "active": True,
@@ -1175,6 +1177,7 @@ class CloudClient:
                 build_business_api_client(
                     self.db,
                     lambda: self._business_access_token,
+                    actor_session_id_provider=self.session_id,
                     base_url=(
                         str(
                             getattr(
@@ -1863,6 +1866,17 @@ class CloudClient:
         """Tell the server this instance is alive (every ~60s). Returns
         ``{others_online, other_devices}`` for the multi-login reminder."""
         context = auth_context or self._current_auth_context()
+        if context is not None and context.access_token.startswith("cf_lark_"):
+            from .business_api_client import build_business_api_client_from_cloud
+
+            try:
+                user = build_business_api_client_from_cloud(self.db, self).auth_me()
+            except Exception as exc:
+                raise CloudSessionReadyError("Lark session verification failed", code=str(getattr(exc, "code", "session_backend_unavailable")), diagnostics_id=str(getattr(exc, "diagnostics_id", "")), status_code=int(getattr(exc, "status_code", 0) or 0)) from None
+            if (user.get("user_id") != context.user_id or user.get("role") != context.role
+                    or user.get("org_id") != context.org_id or tuple(user.get("project_ids", [])) != context.project_ids):
+                raise CloudSessionReadyError("Lark session scope changed", code="account_changed")
+            return {"active": True, "session_id": self.session_id(), **user, "needs_admin_mfa_enrollment": False}
         if context is None:
             raise CloudSessionReadyError(
                 "authentication is required before session registration",
@@ -1882,7 +1896,37 @@ class CloudClient:
 
     def session_end(self) -> dict:
         """Drop this instance's session row (on logout / close)."""
+        if self._business_access_token.startswith("cf_lark_"):
+            from .business_api_client import build_business_api_client_from_cloud
+
+            return build_business_api_client_from_cloud(self.db, self).auth_logout()
         return self._admin_request("POST", "/sessions/end", {"session_id": self.session_id()})
+
+    def accept_lark_login(self, receipt: dict, *, attempt_id: str) -> dict:
+        """Publish a fresh server-proven Lark session only to its originating login."""
+        from .business_api_client import build_business_api_client
+
+        self._require_active_login_attempt(attempt_id)
+        token, session_id = str(receipt.get("access_token", "")), str(receipt.get("session_id", ""))
+        claimed = receipt.get("user")
+        if (receipt.get("business_access") is not True or not token.startswith("cf_lark_")
+                or not session_id or not isinstance(claimed, dict)):
+            raise CloudSessionReadyError("Lark permissions are pending", code="lark_permissions_pending")
+        api = build_business_api_client(self.db, lambda: token, actor_session_id_provider=lambda: session_id)
+        user = api.auth_me()
+        if (user != claimed or not user.get("user_id") or user["user_id"] == "local"
+                or user.get("role") not in {"guest", "editor", "special_editor"} or not user.get("org_id")
+                or not isinstance(user.get("project_ids"), list)):
+            raise CloudSessionReadyError("Lark identity proof changed", code="identity_incomplete")
+        context = _AuthContext(access_token=token, refresh_token="", user_id=user["user_id"], email="",
+            username=str(user.get("display_name") or user["user_id"]), role=user["role"], org_id=user["org_id"],
+            project_ids=tuple(user["project_ids"]), force_password_change=False, password_policy_version="")
+        with self._auth_lock:
+            self._require_active_login_attempt(attempt_id)
+            self._session_id = session_id
+            self._costflow_verified_business_api_url = api._base_url
+            self._publish_business_auth_context(context, attempt_id=attempt_id)
+        return {"active": True, "session_id": session_id, **user, "needs_admin_mfa_enrollment": False}
 
     def admin_list_sessions(self) -> list[dict]:
         """List recent sessions with an online flag (admin only)."""
