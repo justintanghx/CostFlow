@@ -1,0 +1,23 @@
+# Optional, reviewed overlay for the existing AlphaX assistant app.
+# Append AFTER the qualified immutable-image override and the retained Compose
+# chain. This file does not select/build an image or modify any other service.
+# Keep login disabled until migration 087, the project list, secret injection,
+# callback reachability and the real OAuth acceptance have been approved.
+services:
+  business_api:
+    environment:
+      BUSINESS_API_ENVIRONMENT: "production"
+      BUSINESS_API_LARK_LOGIN_ENABLED: "${BUSINESS_API_LARK_LOGIN_ENABLED:-0}"
+      LARK_APP_ID: "cli_aa87c1d0d1355ed4"
+      LARK_APP_SECRET: "${LARK_APP_SECRET}"
+      LARK_TENANT_KEY: "122f944ae88f175a"
+      LARK_ORG_ID: "local"
+      LARK_REDIRECT_URI: "https://api.costflowx.com/business-api/auth/lark/callback"
+      LARK_LOGIN_SCOPES: ""
+      LARK_DEPARTMENT_GRANTS_JSON: "[]"
+      LARK_COST_DEPARTMENT_POLICY_JSON: "null"
+      # Deliberately incomplete: the existing authorization contract requires
+      # explicit approved project IDs. An unchanged [] rejects enabled startup.
+      # Do not infer all projects, '*' or another employee's personal grants.
+      LARK_EDITOR_POLICY_JSON: >-
+        {"mode":"chat","chat_id":"oc_3bdfe3ab137a0ecae7c3b22d378f7fcf","tenant_key":"122f944ae88f175a","cost_department_absence_confirmed":true,"organization_read":true,"editor_project_ids":[]}

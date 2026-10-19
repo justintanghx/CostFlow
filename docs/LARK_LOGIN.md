@@ -12,6 +12,11 @@ permissions-pending page with `/auth/me` and logout only.
 Password/GoTrue login remains available. No application, consent, production
 configuration, deployment or production migration is authorized by this change.
 
+The separately approved AlphaX app configuration and default-off backend overlay,
+actual deployment gaps and rollback are recorded in
+[LARK_BACKEND_WIRING.md](LARK_BACKEND_WIRING.md). That wiring remains undeployed
+and requires a reviewed existing project edit scope and private backend credential.
+
 ## Entry and authority
 
 1. The desktop calls `POST /auth/lark/start`. The server creates a five-minute
