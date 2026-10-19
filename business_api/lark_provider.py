@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import json
@@ -16,6 +17,7 @@ from .auth import AuthBackendUnavailable, AuthError
 LARK_ORIGIN = "https://open.larksuite.com"
 LARK_AUTHORIZE_ORIGIN = "https://accounts.larksuite.com"
 PENDING_ROLE = "pending_permissions"
+CHAT_PROOF_TIMEOUT_SECONDS = 10
 
 
 def lark_error(code: str, *, unavailable: bool = False) -> AuthError:
@@ -55,6 +57,59 @@ class CostDepartmentPolicy:
 
 
 @dataclass(frozen=True)
+class ChatMemberPolicy:
+    chat_id: str
+    tenant_key: str
+    editor_project_ids: tuple[str, ...]
+    organization_read: bool = False
+    cost_department_absence_confirmed: bool = False
+    display_name: str = "成本沟通群"
+
+    def __post_init__(self) -> None:
+        if (
+            not isinstance(self.chat_id, str)
+            or not self.chat_id.startswith("oc_")
+            or len(self.chat_id) <= 3
+            or any(char.isspace() or char in "@/?#" for char in self.chat_id)
+            or not isinstance(self.tenant_key, str)
+            or not self.tenant_key.strip()
+            or self.tenant_key != self.tenant_key.strip()
+            or not isinstance(self.editor_project_ids, tuple)
+            or not self.editor_project_ids
+            or any(not isinstance(value, str) or not value.strip() for value in self.editor_project_ids)
+            or self.organization_read is not True
+            or self.cost_department_absence_confirmed is not True
+            or not isinstance(self.display_name, str)
+        ):
+            raise ValueError(
+                "Chat policy requires a verified chat ID/tenant, confirmed Cost absence and explicit read/edit scope"
+            )
+
+
+def _editor_policy_from_json(raw: str) -> CostDepartmentPolicy | ChatMemberPolicy | None:
+    policy = json.loads(raw)
+    if policy is None:
+        return None
+    if not isinstance(policy, dict):
+        raise ValueError("LARK_EDITOR_POLICY_JSON must explicitly select department or chat")
+    common = {"mode", "editor_project_ids", "organization_read"}
+    if not isinstance(policy.get("editor_project_ids"), list):
+        raise ValueError("Editor policy requires explicit project IDs")
+    if policy.get("mode") == "department" and set(policy) == common | {"cost_department_id"}:
+        return CostDepartmentPolicy(
+            policy["cost_department_id"], tuple(policy["editor_project_ids"]), policy["organization_read"]
+        )
+    required = common | {"chat_id", "tenant_key", "cost_department_absence_confirmed"}
+    if policy.get("mode") == "chat" and set(policy) in (required, required | {"display_name"}):
+        return ChatMemberPolicy(
+            policy["chat_id"], policy["tenant_key"], tuple(policy["editor_project_ids"]),
+            policy["organization_read"], policy["cost_department_absence_confirmed"],
+            policy.get("display_name", "成本沟通群"),
+        )
+    raise ValueError("Editor policy must select exactly one verified department or chat")
+
+
+@dataclass(frozen=True)
 class LarkSettings:
     app_id: str
     app_secret: str = field(repr=False)
@@ -66,6 +121,11 @@ class LarkSettings:
     transaction_seconds: int = 300
     session_seconds: int = 3600
     cost_policy: CostDepartmentPolicy | None = None
+    editor_policy: CostDepartmentPolicy | ChatMemberPolicy | None = None
+
+    @property
+    def active_policy(self) -> CostDepartmentPolicy | ChatMemberPolicy | None:
+        return self.editor_policy if self.editor_policy is not None else self.cost_policy
 
     def __post_init__(self) -> None:
         callback = urlsplit(self.redirect_uri)
@@ -90,6 +150,14 @@ class LarkSettings:
             not isinstance(self.cost_policy, CostDepartmentPolicy) or self.grants
         ):
             raise ValueError("Cost policy cannot be combined with exact department grants")
+        if self.editor_policy is not None and (
+            not isinstance(self.editor_policy, (CostDepartmentPolicy, ChatMemberPolicy))
+            or self.cost_policy is not None
+            or self.grants
+        ):
+            raise ValueError("Select exactly one editor policy; legacy grants cannot be combined")
+        if isinstance(self.active_policy, ChatMemberPolicy) and self.active_policy.tenant_key != self.tenant_key:
+            raise ValueError("Chat policy tenant must match the configured company")
         seen = set()
         for grant in self.grants:
             key = frozenset(grant.department_ids)
@@ -144,6 +212,7 @@ class LarkSettings:
                 tuple(policy["editor_project_ids"]),
                 policy["organization_read"],
             ) if policy is not None else None,
+            editor_policy=_editor_policy_from_json(os.environ.get("LARK_EDITOR_POLICY_JSON", "null")),
         )
 
 
@@ -167,6 +236,7 @@ class LarkEmployee:
     identity: LarkIdentity
     department_ids: tuple[str, ...]
     display_name: str = ""
+    group_editor: bool | None = None
 
 
 class LarkProvider:
@@ -288,10 +358,14 @@ class LarkProvider:
             not isinstance(value, str) or not value for value in departments
         ):
             raise lark_error("lark_directory_incomplete")
-        policy = self.settings.cost_policy
+        policy = self.settings.active_policy
         if policy is not None:
             if not departments:
                 raise lark_error("lark_directory_incomplete")
+        group_editor = None
+        if isinstance(policy, ChatMemberPolicy):
+            group_editor = await self._chat_member(identity, access, policy)
+        elif isinstance(policy, CostDepartmentPolicy):
             result = await self._json(
                 "GET",
                 "/open-apis/contact/v3/departments/" + quote(policy.cost_department_id, safe=""),
@@ -308,4 +382,65 @@ class LarkProvider:
                 or department["status"].get("is_deleted") is not False
             ):
                 raise lark_error("lark_directory_incomplete")
-        return LarkEmployee(identity, tuple(sorted(set(departments))), str(user.get("name") or ""))
+        return LarkEmployee(
+            identity, tuple(sorted(set(departments))), str(user.get("name") or ""), group_editor
+        )
+
+    async def _chat_member(self, identity: LarkIdentity, access: str, policy: ChatMemberPolicy) -> bool:
+        # Never return an early positive: later pages can invalidate the whole proof.
+        try:
+            async with asyncio.timeout(CHAT_PROOF_TIMEOUT_SECONDS):
+                cursor, expected_total = "", None
+                cursors: set[str] = set()
+                members: set[str] = set()
+                eligible = False
+                for _ in range(100):
+                    params = {"member_id_type": "open_id", "page_size": 100}
+                    if cursor:
+                        params["page_token"] = cursor
+                    result = await self._json(
+                        "GET", "/open-apis/im/v1/chats/" + quote(policy.chat_id, safe="") + "/members",
+                        headers={"Authorization": f"Bearer {access}"}, params=params,
+                    )
+                    data = result.get("data")
+                    if (
+                        not isinstance(data, dict)
+                        or not isinstance(data.get("items"), list)
+                        or type(data.get("has_more")) is not bool
+                        or type(data.get("member_total")) is not int
+                        or not 0 <= data["member_total"] <= 10000
+                        or data.get("trigger_security_conf_limit", False) is not False
+                    ):
+                        raise lark_error("lark_proof_rejected")
+                    if expected_total is None:
+                        expected_total = data["member_total"]
+                    if expected_total != data["member_total"]:
+                        raise lark_error("lark_proof_rejected")
+                    for member in data["items"]:
+                        if (
+                            not isinstance(member, dict)
+                            or member.get("member_id_type") != "open_id"
+                            or not isinstance(member.get("member_id"), str)
+                            or not member["member_id"]
+                            or not isinstance(member.get("tenant_key"), str)
+                            or not member["tenant_key"]
+                            or member["member_id"] in members
+                        ):
+                            raise lark_error("lark_proof_rejected")
+                        members.add(member["member_id"])
+                        if (member["tenant_key"] == policy.tenant_key
+                                and member["member_id"] == identity.open_id):
+                            eligible = True
+                    if len(members) > expected_total:
+                        raise lark_error("lark_proof_rejected")
+                    if not data["has_more"]:
+                        if len(members) != expected_total:
+                            raise lark_error("lark_proof_rejected")
+                        return eligible
+                    cursor = data.get("page_token")
+                    if not data["items"] or not isinstance(cursor, str) or not cursor or cursor in cursors:
+                        raise lark_error("lark_proof_rejected")
+                    cursors.add(cursor)
+                raise lark_error("lark_proof_rejected")
+        except TimeoutError:
+            raise lark_error("lark_unavailable", unavailable=True) from None

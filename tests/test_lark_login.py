@@ -21,6 +21,7 @@ from business_api.config import Settings
 from business_api.lark_login import LarkLoginService
 from business_api.lark_login_store import InMemoryLarkStore
 from business_api.lark_provider import (
+    ChatMemberPolicy,
     CostDepartmentPolicy,
     DepartmentGrant,
     LarkProvider,
@@ -43,12 +44,19 @@ class LegacyAuth:
 
 
 class Harness:
-    def __init__(self, grants=(), *, cost_policy=None):
+    def __init__(self, grants=(), *, cost_policy=None, editor_policy=None):
         self.now = 1000.0
         self.calls = []
         self.tenant = "company-tenant"
         self.directory_status = 200
         self.departments = ["dept-a"]
+        self.chat_status = 200
+        self.chat_code = 0
+        self.chat_timeout = False
+        self.chat_pages = {"": {
+            "items": [{"member_id_type": "open_id", "member_id": "employee-open-id", "tenant_key": "company-tenant"}],
+            "member_total": 1, "has_more": False,
+        }}
         self.cost_department_status = 200
         self.cost_department = {
             "open_department_id": "cost-department-id",
@@ -71,6 +79,7 @@ class Harness:
             (),
             grants,
             cost_policy=cost_policy,
+            editor_policy=editor_policy,
         )
         self.store = InMemoryLarkStore()
         self.provider = LarkProvider(
@@ -110,6 +119,16 @@ class Harness:
             return httpx.Response(
                 self.cost_department_status,
                 json={"code": 0, "data": {"department": self.cost_department}},
+            )
+        if "/im/v1/chats/" in request.url.path and request.url.path.endswith("/members"):
+            assert request.url.params["member_id_type"] == "open_id"
+            assert request.url.params["page_size"] == "100"
+            if self.chat_timeout:
+                raise httpx.ReadTimeout("synthetic timeout", request=request)
+            page = self.chat_pages.get(request.url.params.get("page_token", ""))
+            return httpx.Response(
+                self.chat_status if page is not None else 404,
+                json={"code": self.chat_code, "data": page},
             )
         raise AssertionError("unexpected provider call")
 
@@ -156,6 +175,217 @@ def grant(*departments, organization_read=True):
 def cost_policy():
     # Synthetic only: no real AlphaX department ID has been verified or configured.
     return CostDepartmentPolicy("cost-department-id", ("project-1",), True)
+
+
+def chat_policy(**changes):
+    # Synthetic stable ID; never infer one from the group name or group email.
+    return replace(ChatMemberPolicy(
+        "oc_synthetic_cost_group", "company-tenant", ("project-1",), True, True,
+    ), **changes)
+
+
+def member(open_id, tenant="company-tenant"):
+    return {"member_id_type": "open_id", "member_id": open_id, "tenant_key": tenant}
+
+
+def test_explicit_chat_policy_reads_all_pages_and_filters_external_tenants():
+    h = Harness(editor_policy=chat_policy())
+    h.chat_pages = {
+        "": {"items": [member("employee-open-id")], "member_total": 2,
+             "has_more": True, "page_token": "next"},
+        "next": {"items": [member("external-user", "other-tenant")],
+                 "member_total": 2, "has_more": False},
+    }
+    with h.client() as client:
+        receipt = h.finish(client, h.start(client))
+        assert receipt["user"]["role"] == "editor"
+        assert client.get("/auth/me", headers=headers(receipt)).status_code == 200
+        write = client.post("/mutations", headers=headers(receipt), json={
+            "operation": "upsert", "entity_type": "project_profile", "entity_id": "project-1",
+            "base_revision": 0, "payload": {"latest_progress": "verified group editor"},
+            "client_mutation_id": "group-policy-edit",
+        })
+        assert write.status_code == 200
+        pages = [call for call in h.calls if call.url.path.endswith("/members")]
+        assert [call.url.params.get("page_token", "") for call in pages] == ["", "next"] * 4
+        assert all("/oc_synthetic_cost_group/" in call.url.path for call in pages)
+        assert not any("is_in_chat" in call.url.path for call in h.calls)
+        assert not any("/contact/v3/departments/" in call.url.path for call in h.calls)
+
+
+@pytest.mark.parametrize("items", [[], [member("other-user")], [member("employee-open-id", "external")]])
+def test_verified_employee_without_same_tenant_group_membership_is_read_only(items):
+    h = Harness(editor_policy=chat_policy())
+    h.chat_pages = {"": {"items": items, "member_total": len(items), "has_more": False}}
+    with h.client() as client:
+        receipt = h.finish(client, h.start(client))
+        assert receipt["user"]["role"] == "guest"
+        assert client.get("/reports", headers=headers(receipt)).status_code == 200
+        assert client.post("/mutations/validate", headers=headers(receipt), json={}).status_code == 403
+
+
+@pytest.mark.parametrize("page", [
+    {"items": [member("employee-open-id")], "member_total": 2, "has_more": False},
+    {"items": [member("employee-open-id")], "member_total": 1},
+    {"items": [member("employee-open-id")], "member_total": 1, "has_more": True},
+    {"items": [member("employee-open-id")], "member_total": 1, "has_more": False, "trigger_security_conf_limit": True},
+    {"items": [member("employee-open-id"), member("employee-open-id")], "member_total": 2, "has_more": False},
+    {"items": [{"member_id": "employee-open-id", "member_id_type": "user_id", "tenant_key": "company-tenant"}], "member_total": 1, "has_more": False},
+    {"items": [{"member_id": "employee-open-id", "member_id_type": "open_id"}], "member_total": 1, "has_more": False},
+])
+def test_incomplete_or_ambiguous_group_proof_never_issues_an_editor_session(page):
+    h = Harness(editor_policy=chat_policy())
+    h.chat_pages = {"": page}
+    with h.client() as client:
+        started = h.start(client)
+        state = parse_qs(urlsplit(started["authorization_url"]).query)["state"][0]
+        response = client.get("/auth/lark/callback", params={"state": state, "code": "code"})
+        assert response.status_code == 401
+        assert not h.store.sessions
+
+
+def test_later_missing_page_or_cursor_cycle_rejects_an_earlier_positive_match():
+    h = Harness(editor_policy=chat_policy())
+    h.chat_pages = {"": {"items": [member("employee-open-id")], "member_total": 3,
+                         "has_more": True, "page_token": "next"}}
+    with h.client() as client:
+        for next_page in (None, {"items": [member("another-user")], "member_total": 3,
+                                "has_more": True, "page_token": "next"}):
+            if next_page is not None:
+                h.chat_pages["next"] = next_page
+            started = h.start(client)
+            state = parse_qs(urlsplit(started["authorization_url"]).query)["state"][0]
+            assert client.get("/auth/lark/callback", params={"state": state, "code": "code"}).status_code == 401
+            assert not h.store.sessions
+
+
+def test_group_exit_revokes_existing_sessions_before_editor_can_write():
+    h = Harness(editor_policy=chat_policy())
+    with h.client() as client:
+        first = h.finish(client, h.start(client))
+        second = h.finish(client, h.start(client))
+        h.chat_pages = {"": {"items": [], "member_total": 0, "has_more": False}}
+        assert client.post("/mutations/validate", headers=headers(first), json={}).status_code == 401
+        h.chat_pages = {"": {"items": [member("employee-open-id")], "member_total": 1, "has_more": False}}
+        assert client.get("/auth/me", headers=headers(second)).status_code == 401
+
+
+@pytest.mark.parametrize("kind", ["http403", "bot_removed", "app_disabled", "timeout", "rate_limit"])
+def test_unavailable_group_authority_denies_without_treating_it_as_nonmembership(kind):
+    h = Harness(editor_policy=chat_policy())
+    with h.client() as client:
+        receipt = h.finish(client, h.start(client))
+        h.chat_status = {"http403": 403, "rate_limit": 429}.get(kind, 200)
+        h.chat_code = {"bot_removed": 232011, "app_disabled": 232034}.get(kind, 0)
+        h.chat_timeout = kind == "timeout"
+        response = client.get("/auth/me", headers=headers(receipt))
+        assert response.status_code == (503 if kind in {"timeout", "rate_limit"} else 401)
+        h.chat_status, h.chat_code, h.chat_timeout = 200, 0, False
+        if kind not in {"timeout", "rate_limit"}:
+            assert client.get("/auth/me", headers=headers(receipt)).status_code == 401
+
+
+def test_group_policy_and_target_changes_invalidate_equal_role_sessions():
+    h = Harness(editor_policy=chat_policy())
+    with h.client() as client:
+        receipt = h.finish(client, h.start(client))
+        h.provider.settings = replace(h.settings, editor_policy=chat_policy(chat_id="oc_another_verified_group"))
+        assert client.get("/auth/me", headers=headers(receipt)).status_code == 401
+
+
+def test_group_total_changes_and_page_budget_never_count_as_complete():
+    h = Harness(editor_policy=chat_policy())
+    with h.client() as client:
+        for pages in (
+            {"": {"items": [member("employee-open-id")], "member_total": 2, "has_more": True, "page_token": "p1"},
+             "p1": {"items": [member("other")], "member_total": 3, "has_more": False}},
+            {("" if index == 0 else f"p{index}"): {
+                "items": [member("employee-open-id" if index == 0 else f"other-{index}")],
+                "member_total": 101, "has_more": True, "page_token": f"p{index + 1}",
+            } for index in range(101)},
+        ):
+            h.chat_pages = pages
+            started = h.start(client)
+            state = parse_qs(urlsplit(started["authorization_url"]).query)["state"][0]
+            assert client.get("/auth/lark/callback", params={"state": state, "code": "code"}).status_code == 401
+            assert not h.store.sessions
+
+
+def test_complete_group_proof_has_an_overall_deadline(monkeypatch):
+    from business_api import lark_provider
+
+    async def run():
+        h = Harness(editor_policy=chat_policy())
+        original = h.provider._json
+
+        async def delayed(method, path, **kwargs):
+            if "/im/v1/chats/" in path:
+                await asyncio.sleep(0.05)
+            return await original(method, path, **kwargs)
+
+        monkeypatch.setattr(h.provider, "_json", delayed)
+        monkeypatch.setattr(lark_provider, "CHAT_PROOF_TIMEOUT_SECONDS", 0.001)
+        from business_api.auth import AuthBackendUnavailable
+        from business_api.lark_provider import LarkIdentity
+
+        with pytest.raises(AuthBackendUnavailable):
+            await h.provider.employee(LarkIdentity("company-tenant", "app-test", "employee-open-id"))
+
+    asyncio.run(run())
+
+
+def test_group_membership_cannot_override_departure_or_other_company():
+    for kind in ("resigned", "external"):
+        h = Harness(editor_policy=chat_policy())
+        if kind == "resigned":
+            h.employee_status["is_resigned"] = True
+        else:
+            h.tenant = "another-company"
+        with h.client() as client:
+            started = h.start(client)
+            state = parse_qs(urlsplit(started["authorization_url"]).query)["state"][0]
+            assert client.get("/auth/lark/callback", params={"state": state, "code": "code"}).status_code == 401
+            assert not any("/im/v1/chats/" in call.url.path for call in h.calls)
+
+
+def test_department_failure_does_not_fall_back_to_available_group():
+    h = Harness(editor_policy=cost_policy())
+    h.cost_department_status = 403
+    with h.client() as client:
+        started = h.start(client)
+        state = parse_qs(urlsplit(started["authorization_url"]).query)["state"][0]
+        assert client.get("/auth/lark/callback", params={"state": state, "code": "code"}).status_code == 401
+        assert not any("/im/v1/chats/" in call.url.path for call in h.calls)
+
+
+def test_chat_config_requires_explicit_absence_id_tenant_and_one_policy(monkeypatch):
+    from business_api import lark_provider
+
+    for changes in ({"chat_id": "成本沟通群"}, {"chat_id": "group@example.invalid"},
+                    {"cost_department_absence_confirmed": False}, {"tenant_key": ""}):
+        with pytest.raises(ValueError):
+            chat_policy(**changes)
+    with pytest.raises(ValueError):
+        replace(Harness().settings, editor_policy=chat_policy(tenant_key="foreign-tenant"))
+    with pytest.raises(ValueError):
+        replace(Harness().settings, cost_policy=cost_policy(), editor_policy=chat_policy())
+    environment = {
+        "LARK_APP_ID": "app-test", "LARK_APP_SECRET": "dummy-server-secret",
+        "LARK_TENANT_KEY": "company-tenant", "LARK_ORG_ID": "company",
+        "LARK_REDIRECT_URI": "https://costflow.example/auth/lark/callback",
+        "LARK_EDITOR_POLICY_JSON": json.dumps({
+            "mode": "chat", "chat_id": "oc_synthetic_cost_group", "tenant_key": "company-tenant",
+            "editor_project_ids": ["project-1"], "organization_read": True,
+            "cost_department_absence_confirmed": True,
+        }),
+    }
+    monkeypatch.setattr(lark_provider.os, "environ", environment)
+    assert LarkSettings.from_env().active_policy == chat_policy()
+    policy = json.loads(environment["LARK_EDITOR_POLICY_JSON"])
+    policy["mode"] = "automatic_fallback"
+    environment["LARK_EDITOR_POLICY_JSON"] = json.dumps(policy)
+    with pytest.raises(ValueError):
+        LarkSettings.from_env()
 
 
 @pytest.mark.parametrize(
@@ -719,10 +949,10 @@ def test_lark_keeps_the_existing_session_revocation_and_expected_account_gates()
         assert client.get("/auth/me", headers=headers(receipt)).json()["code"] == "session_revoked"
 
 
-@pytest.mark.parametrize("change", ["expired", "department", "inactive", "admin_revoked"])
+@pytest.mark.parametrize("change", ["expired", "department", "group", "inactive", "admin_revoked"])
 def test_established_stream_rechecks_authority_before_emitting_more_business_data(change):
     async def run():
-        h = Harness((grant("dept-a"),))
+        h = Harness(editor_policy=chat_policy()) if change == "group" else Harness((grant("dept-a"),))
         started = await h.service.begin()
         state = parse_qs(urlsplit(started["authorization_url"]).query)["state"][0]
         await h.service.callback(state, "code")
@@ -766,6 +996,8 @@ def test_established_stream_rechecks_authority_before_emitting_more_business_dat
             h.now += 3601
         elif change == "department":
             h.departments = ["other-department"]
+        elif change == "group":
+            h.chat_pages = {"": {"items": [], "has_more": False, "member_total": 0}}
         elif change == "inactive":
             h.employee_status["is_resigned"] = True
         else:

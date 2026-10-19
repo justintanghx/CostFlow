@@ -14,7 +14,14 @@ from pydantic import BaseModel, Field
 
 from .auth import AuthBackendUnavailable, AuthError
 from .lark_login_store import InMemoryLarkStore, PostgresLarkStore
-from .lark_provider import PENDING_ROLE, LarkEmployee, LarkIdentity, LarkProvider, lark_error
+from .lark_provider import (
+    PENDING_ROLE,
+    ChatMemberPolicy,
+    LarkEmployee,
+    LarkIdentity,
+    LarkProvider,
+    lark_error,
+)
 from .models import UserContext
 
 LARK_TOKEN_PREFIX = "cf_lark_"
@@ -75,9 +82,14 @@ class LarkLoginService:
         await self.store.finish_attempt(_hash(state), identity.values())
 
     def _user(self, employee: LarkEmployee, user_id: str) -> UserContext:
-        policy = self.provider.settings.cost_policy
+        policy = self.provider.settings.active_policy
         if policy is not None:
-            editor = policy.cost_department_id in employee.department_ids
+            if isinstance(policy, ChatMemberPolicy):
+                if type(employee.group_editor) is not bool:
+                    raise lark_error("lark_proof_rejected")
+                editor = employee.group_editor
+            else:
+                editor = policy.cost_department_id in employee.department_ids
             return UserContext(
                 user_id=user_id,
                 role="editor" if editor else "guest",
@@ -104,10 +116,17 @@ class LarkLoginService:
         )
 
     def _proof_hash(self, employee: LarkEmployee, user_id: str) -> str:
+        policy = self.provider.settings.active_policy
+        policy_key = {"mode": "exact"}
+        if isinstance(policy, ChatMemberPolicy):
+            policy_key = {"mode": "chat", "chat_id": policy.chat_id, "tenant_key": policy.tenant_key}
+        elif policy is not None:
+            policy_key = {"mode": "department", "department_id": policy.cost_department_id}
         return _hash(
             json.dumps(
                 {
                     "departments": sorted(employee.department_ids),
+                    "editor_policy": policy_key,
                     "user": self._user(employee, user_id).model_dump(exclude={"display_name"}),
                 },
                 sort_keys=True,
