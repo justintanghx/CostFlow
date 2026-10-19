@@ -1137,6 +1137,17 @@ async def _require_user(
             raise HTTPException(status_code=401, detail={"code": "session_revoked", "message": "Lark session is no longer active"})
         if user.role == PENDING_ROLE and request.url.path not in {"/auth/me", "/auth/logout"}:
             raise HTTPException(status_code=403, detail={"code": "lark_permissions_pending", "message": "Signed in; business permissions await configuration"})
+        if (
+            user.role == "guest"
+            and request.method not in {"GET", "HEAD", "OPTIONS"}
+            and (request.method, request.url.path) not in {
+                ("POST", "/auth/logout"),
+                ("POST", "/read-models/project-mappings/batch"),
+                ("POST", "/diagnostics/client-errors"),
+            }
+        ):
+            # Lark guests stay read-only even if a legacy per-user rule permits a write.
+            raise HTTPException(status_code=403, detail={"code": "lark_read_only", "message": "This department has read-only business access"})
     security: AccountSecurityStore = request.app.state.account_security
     forced = await security.requires_password_change(
         user_id=user.user_id,

@@ -20,7 +20,12 @@ from business_api.change_events import sse_event_stream
 from business_api.config import Settings
 from business_api.lark_login import LarkLoginService
 from business_api.lark_login_store import InMemoryLarkStore
-from business_api.lark_provider import DepartmentGrant, LarkProvider, LarkSettings
+from business_api.lark_provider import (
+    CostDepartmentPolicy,
+    DepartmentGrant,
+    LarkProvider,
+    LarkSettings,
+)
 from business_api.models import ChangeEventItem, ChangeEventPage, TokenResponse, UserContext
 from business_api.sessions import SessionCheckError
 
@@ -38,12 +43,18 @@ class LegacyAuth:
 
 
 class Harness:
-    def __init__(self, grants=()):
+    def __init__(self, grants=(), *, cost_policy=None):
         self.now = 1000.0
         self.calls = []
         self.tenant = "company-tenant"
         self.directory_status = 200
         self.departments = ["dept-a"]
+        self.cost_department_status = 200
+        self.cost_department = {
+            "open_department_id": "cost-department-id",
+            "name": "Cost",
+            "status": {"is_deleted": False},
+        }
         self.employee_status = {
             "is_activated": True,
             "is_frozen": False,
@@ -59,6 +70,7 @@ class Harness:
             "https://costflow.example/business-api/auth/lark/callback",
             ("deployment-confirmed-scope",),
             grants,
+            cost_policy=cost_policy,
         )
         self.store = InMemoryLarkStore()
         self.provider = LarkProvider(
@@ -94,6 +106,11 @@ class Harness:
             if self.departments is not None:
                 user["department_ids"] = self.departments
             return httpx.Response(self.directory_status, json={"code": 0, "data": {"user": user}})
+        if "/contact/v3/departments/" in request.url.path:
+            return httpx.Response(
+                self.cost_department_status,
+                json={"code": 0, "data": {"department": self.cost_department}},
+            )
         raise AssertionError("unexpected provider call")
 
     def client(self, enabled=True, checker=None):
@@ -134,6 +151,185 @@ def headers(receipt):
 
 def grant(*departments, organization_read=True):
     return DepartmentGrant(tuple(departments), "editor", ("project-1",), organization_read)
+
+
+def cost_policy():
+    # Synthetic only: no real AlphaX department ID has been verified or configured.
+    return CostDepartmentPolicy("cost-department-id", ("project-1",), True)
+
+
+@pytest.mark.parametrize(
+    "departments,role",
+    [
+        (["cost-department-id"], "editor"),
+        (["other-department-id"], "guest"),
+        (["other-department-id", "cost-department-id"], "editor"),
+        (["cost-department-id", "cost-department-id"], "editor"),
+        (["cost-child-department-id"], "guest"),
+        (["different-department-named-Cost"], "guest"),
+        (["Cost"], "guest"),
+    ],
+)
+def test_cost_membership_grants_editor_and_other_verified_departments_read_only(departments, role):
+    h = Harness(cost_policy=cost_policy())
+    h.departments = departments
+    with h.client() as client:
+        receipt = h.finish(client, h.start(client))
+        assert receipt["business_access"] is True
+        assert receipt["user"]["role"] == role
+        assert receipt["user"]["project_ids"] == (["project-1"] if role == "editor" else [])
+        assert client.get("/auth/me", headers=headers(receipt)).status_code == 200
+        assert client.get("/reports", headers=headers(receipt)).status_code == 200
+        write = client.post(
+            "/mutations", headers=headers(receipt), json={
+                "operation": "upsert", "entity_type": "project_profile",
+                "entity_id": "project-1", "base_revision": 0,
+                "payload": {"latest_progress": "synthetic department permission check"},
+                "client_mutation_id": "cost-policy-edit",
+            },
+        )
+        assert write.status_code == (200 if role == "editor" else 403)
+        if role == "editor":
+            assert write.json()["revision"] == 1
+        proof = next(call for call in h.calls if "/contact/v3/departments/" in call.url.path)
+        assert proof.url.path.endswith("/cost-department-id")
+        assert proof.url.params["department_id_type"] == "open_department_id"
+
+
+def test_lark_guest_cannot_write_even_when_legacy_personal_rule_allows(monkeypatch):
+    from business_api.permissions import (
+        ACTION_EDIT_BUSINESS,
+        PermissionRule,
+        check_business_permission,
+    )
+
+    h = Harness(cost_policy=cost_policy())
+    h.departments = ["other-department-id"]
+    with h.client() as client:
+        receipt = h.finish(client, h.start(client))
+        repository = client.app.state.repository
+
+        async def allow_rule(**kwargs):
+            return [PermissionRule(kwargs["action"], "allow")]
+
+        monkeypatch.setattr(repository, "permission_rules", allow_rule)
+        # Preserve legacy guests' explicit-rule behavior; Lark's shared guard is stricter.
+        legacy = asyncio.run(check_business_permission(
+            repository, UserContext(user_id="legacy-guest", role="guest"),
+            action=ACTION_EDIT_BUSINESS,
+        ))
+        assert legacy.allowed
+        for path in (
+            "/mutations/validate", "/mutations", "/mutations/batch",
+            "/reports/generate-snapshot", "/jobs", "/source/delta", "/imports/files",
+            "/auth/password",
+        ):
+            rejected = client.post(path, headers={
+                **headers(receipt), "X-CostFlow-Base-Revision": "0",
+                "X-CostFlow-Import-Type": "project_master",
+            }, json={})
+            assert rejected.status_code == 403, path
+            assert rejected.json()["code"] == "lark_read_only", path
+        assert client.get("/reports", headers=headers(receipt)).status_code == 200
+        monkeypatch.setattr(
+            client.app.state.read_model_provider, "project_mappings",
+            lambda **kwargs: {"mappings": []},
+        )
+        read = client.post(
+            "/read-models/project-mappings/batch", headers=headers(receipt),
+            json={"source_project_tokens": ["source-project"]},
+        )
+        assert read.status_code == 200
+        assert client.post("/auth/logout", headers=headers(receipt)).status_code == 200
+
+
+@pytest.mark.parametrize("departments", [None, [], [""], [None]])
+def test_cost_policy_rejects_missing_or_unverified_employee_departments(departments):
+    h = Harness(cost_policy=cost_policy())
+    h.departments = departments
+    with h.client() as client:
+        started = h.start(client)
+        state = parse_qs(urlsplit(started["authorization_url"]).query)["state"][0]
+        response = client.get("/auth/lark/callback", params={"state": state, "code": "code"})
+        assert response.status_code == 401
+        assert not h.store.sessions
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"open_department_id": "another-tenant-department-id"},
+        {"name": "cost"},
+        {"status": {"is_deleted": True}},
+        {"status": {}},
+    ],
+)
+def test_unproven_cost_department_revokes_existing_sessions(change):
+    h = Harness(cost_policy=cost_policy())
+    with h.client() as client:
+        first = h.finish(client, h.start(client))
+        second = h.finish(client, h.start(client))
+        original = h.cost_department
+        h.cost_department = {**original, **change}
+        assert client.get("/auth/me", headers=headers(first)).status_code == 401
+        h.cost_department = original
+        assert client.get("/auth/me", headers=headers(second)).status_code == 401
+
+
+def test_cost_policy_directory_outage_denies_and_lost_scope_revokes():
+    h = Harness(cost_policy=cost_policy())
+    with h.client() as client:
+        receipt = h.finish(client, h.start(client))
+        h.cost_department_status = 503
+        assert client.get("/auth/me", headers=headers(receipt)).status_code == 503
+        h.cost_department_status = 200
+        assert client.get("/auth/me", headers=headers(receipt)).status_code == 200
+        h.cost_department_status = 403
+        assert client.get("/auth/me", headers=headers(receipt)).status_code == 401
+        h.cost_department_status = 200
+        assert client.get("/auth/me", headers=headers(receipt)).status_code == 401
+
+
+def test_cost_membership_change_requires_new_signin_without_old_editor_authority():
+    h = Harness(cost_policy=cost_policy())
+    h.departments = ["cost-department-id", "another-department-id"]
+    with h.client() as client:
+        first = h.finish(client, h.start(client))
+        assert first["user"]["role"] == "editor"
+        h.departments = ["another-department-id"]
+        assert client.get("/auth/me", headers=headers(first)).status_code == 401
+        second = h.finish(client, h.start(client))
+        assert second["user"]["user_id"] == first["user"]["user_id"]
+        assert second["user"]["role"] == "guest"
+        assert client.post("/mutations/validate", headers=headers(second), json={}).status_code == 403
+
+
+def test_cost_policy_configuration_requires_confirmed_scope_and_has_fixed_roles(monkeypatch):
+    from business_api import lark_provider
+
+    with pytest.raises(ValueError):
+        replace(Harness().settings, grants=(grant("dept-a"),), cost_policy=cost_policy())
+    for policy in (
+        {"cost_department_id": "", "editor_project_ids": ["project-1"], "organization_read": True},
+        {"cost_department_id": "cost-id", "editor_project_ids": [], "organization_read": True},
+        {"cost_department_id": "cost-id", "editor_project_ids": ["project-1"], "organization_read": False},
+        {"cost_department_id": "cost-id", "editor_project_ids": ["project-1"], "organization_read": True, "role": "super_admin"},
+    ):
+        environment = {
+            "LARK_APP_ID": "app-test", "LARK_APP_SECRET": "dummy-server-secret",
+            "LARK_TENANT_KEY": "company-tenant", "LARK_ORG_ID": "company",
+            "LARK_REDIRECT_URI": "https://costflow.example/auth/lark/callback",
+            "LARK_LOGIN_SCOPES": "deployment-confirmed-scope",
+            "LARK_COST_DEPARTMENT_POLICY_JSON": json.dumps(policy),
+        }
+        monkeypatch.setattr(lark_provider.os, "environ", environment)
+        with pytest.raises(ValueError):
+            LarkSettings.from_env()
+    environment["LARK_COST_DEPARTMENT_POLICY_JSON"] = json.dumps({
+        "cost_department_id": "cost-department-id", "editor_project_ids": ["project-1"],
+        "organization_read": True,
+    })
+    assert LarkSettings.from_env().cost_policy == cost_policy()
 
 
 def test_feature_is_off_by_default_and_password_login_remains_available():

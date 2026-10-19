@@ -1,4 +1,4 @@
-"""Lark identity admission, exact department policy and transaction-bound sessions."""
+"""Lark identity admission, verified department policy and transaction-bound sessions."""
 
 from __future__ import annotations
 
@@ -75,6 +75,16 @@ class LarkLoginService:
         await self.store.finish_attempt(_hash(state), identity.values())
 
     def _user(self, employee: LarkEmployee, user_id: str) -> UserContext:
+        policy = self.provider.settings.cost_policy
+        if policy is not None:
+            editor = policy.cost_department_id in employee.department_ids
+            return UserContext(
+                user_id=user_id,
+                role="editor" if editor else "guest",
+                display_name=employee.display_name,
+                org_id=self.provider.settings.org_id,
+                project_ids=list(policy.editor_project_ids) if editor else [],
+            )
         # Match the entire set. No first-department, union-of-privileges or admin inference.
         grant = next(
             (

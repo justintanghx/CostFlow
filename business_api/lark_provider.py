@@ -34,6 +34,27 @@ class DepartmentGrant:
 
 
 @dataclass(frozen=True)
+class CostDepartmentPolicy:
+    cost_department_id: str
+    editor_project_ids: tuple[str, ...]
+    organization_read: bool = False
+
+    def __post_init__(self) -> None:
+        if (
+            not isinstance(self.cost_department_id, str)
+            or not self.cost_department_id.strip()
+            or self.cost_department_id != self.cost_department_id.strip()
+            or not isinstance(self.editor_project_ids, tuple)
+            or not self.editor_project_ids
+            or any(not isinstance(value, str) or not value.strip() for value in self.editor_project_ids)
+            or self.organization_read is not True
+        ):
+            raise ValueError(
+                "Cost policy requires a verified department ID, explicit editor projects and organization read approval"
+            )
+
+
+@dataclass(frozen=True)
 class LarkSettings:
     app_id: str
     app_secret: str = field(repr=False)
@@ -44,6 +65,7 @@ class LarkSettings:
     grants: tuple[DepartmentGrant, ...] = ()
     transaction_seconds: int = 300
     session_seconds: int = 3600
+    cost_policy: CostDepartmentPolicy | None = None
 
     def __post_init__(self) -> None:
         callback = urlsplit(self.redirect_uri)
@@ -61,6 +83,10 @@ class LarkSettings:
             )
         if not 30 <= self.transaction_seconds <= 600 or not 60 <= self.session_seconds <= 3600:
             raise ValueError("Lark transaction/session lifetime is outside the supported bound")
+        if self.cost_policy is not None and (
+            not isinstance(self.cost_policy, CostDepartmentPolicy) or self.grants
+        ):
+            raise ValueError("Cost policy cannot be combined with exact department grants")
         seen = set()
         for grant in self.grants:
             key = frozenset(grant.department_ids)
@@ -85,6 +111,15 @@ class LarkSettings:
         grants = json.loads(os.environ.get("LARK_DEPARTMENT_GRANTS_JSON", "[]"))
         if not isinstance(grants, list):
             raise ValueError("LARK_DEPARTMENT_GRANTS_JSON must be a list")
+        policy = json.loads(os.environ.get("LARK_COST_DEPARTMENT_POLICY_JSON", "null"))
+        if policy is not None and (
+            not isinstance(policy, dict)
+            or set(policy) != {"cost_department_id", "editor_project_ids", "organization_read"}
+            or not isinstance(policy["editor_project_ids"], list)
+        ):
+            raise ValueError(
+                "LARK_COST_DEPARTMENT_POLICY_JSON requires department ID, editor projects and organization read approval"
+            )
         return cls(
             app_id=os.environ.get("LARK_APP_ID", "").strip(),
             app_secret=os.environ.get("LARK_APP_SECRET", "").strip(),
@@ -101,6 +136,11 @@ class LarkSettings:
                 )
                 for row in grants
             ),
+            cost_policy=CostDepartmentPolicy(
+                policy["cost_department_id"],
+                tuple(policy["editor_project_ids"]),
+                policy["organization_read"],
+            ) if policy is not None else None,
         )
 
 
@@ -246,4 +286,24 @@ class LarkProvider:
             not isinstance(value, str) or not value for value in departments
         ):
             raise lark_error("lark_directory_incomplete")
+        policy = self.settings.cost_policy
+        if policy is not None:
+            if not departments:
+                raise lark_error("lark_directory_incomplete")
+            result = await self._json(
+                "GET",
+                "/open-apis/contact/v3/departments/" + quote(policy.cost_department_id, safe=""),
+                headers={"Authorization": f"Bearer {access}"},
+                params={"department_id_type": "open_department_id"},
+            )
+            data = result.get("data")
+            department = data.get("department") if isinstance(data, dict) else None
+            if (
+                not isinstance(department, dict)
+                or department.get("open_department_id") != policy.cost_department_id
+                or department.get("name") != "Cost"
+                or not isinstance(department.get("status"), dict)
+                or department["status"].get("is_deleted") is not False
+            ):
+                raise lark_error("lark_directory_incomplete")
         return LarkEmployee(identity, tuple(sorted(set(departments))), str(user.get("name") or ""))

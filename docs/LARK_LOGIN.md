@@ -1,9 +1,11 @@
 # International Lark login (disabled by default)
 
 This staged integration lets a server-verified active employee sign in through
-the system browser. An employee without an exact department policy sees a
-signed-in, permissions-pending page. That identity can use `/auth/me` and logout;
-all business reads and writes are rejected before their handlers run.
+the system browser. The approved company rule gives Cost members `editor` and
+other verified departments `guest`, with shared organization reads. It requires
+a confirmed stable Cost department ID and explicit configuration. Until that
+configuration exists, an employee without a matching policy sees a signed-in,
+permissions-pending page with `/auth/me` and logout only.
 
 Password/GoTrue login remains available. No application, consent, production
 configuration, deployment or production migration is authorized by this change.
@@ -22,7 +24,8 @@ configuration, deployment or production migration is authorized by this change.
    verifies the configured company tenant, and queries its directory with the
    app's server-only tenant token. The employee must be activated and explicitly
    not frozen, resigned, exited or unjoined. Missing status fields deny admission.
-   Missing department fields can admit identity but grant no business access.
+   The Cost policy rejects missing/empty department proof. Legacy exact grants
+   can admit identity with missing departments but grant no business access.
 4. `POST /auth/lark/poll` accepts only the secret held by the initiating desktop.
    A ready transaction is consumed once, including across concurrent workers.
    Membership is proved again before the server issues a random opaque CostFlow
@@ -62,23 +65,40 @@ proving both the original account and a fresh Lark identity. Such a migration
 must revoke existing sessions, preserve the UUID, record `administrator_verified`
 and check existing password/security restrictions. It must not inherit old roles.
 
-## Department policy and business decisions still needed
+## Approved department policy and remaining configuration
 
-Policies use stable `open_department_id` values and match the **entire** employee
-department set. Ordering and duplicates do not matter. An additional/unmapped
-department, an unknown role, a missing rule or a conflicting configuration never
-silently selects the first department or unions privileges. No policy grants
-CostFlow administrator/super-administrator privileges; Lark administrator status
-is ignored. Supported mapped roles reuse `guest`, `editor`, `special_editor`.
+The approved rule is: active employees in the configured company who directly
+belong to the verified Cost department receive `editor`; other employees with
+verified nonempty department membership receive `guest`. Multiple direct
+departments including Cost still qualify for editor. The server reads the
+configured Cost department using the same app tenant token and requires its
+exact `open_department_id`, exact name `Cost`, and `status.is_deleted: false` on
+every proof. A same-named department with another ID, an external tenant, or a
+child department does not inherit Cost editing authority. Missing tenant,
+employee status or department proof fails closed. No administrator role is
+configurable in this policy, and Lark administrator status is ignored.
+
+`LARK_COST_DEPARTMENT_POLICY_JSON` enables this rule only after the real Cost ID
+has been confirmed. It requires `cost_department_id`, `editor_project_ids`, and
+`organization_read: true`. Editor project IDs reuse the existing edit scope;
+they must be explicit. Guest identities receive no editing projects. A shared
+Lark guest guard rejects business writes before handlers or legacy personal
+allow rules run. GET reads, the read-only project-mapping batch POST, diagnostics
+submission and logout remain available. This does not change old password
+guests' explicit personal-rule behavior.
+
+The earlier `LARK_DEPARTMENT_GRANTS_JSON` exact-set mechanism remains compatible
+for existing staged configurations/tests. It cannot be combined with the Cost
+policy. It matches the entire department set, with no first-department selection
+or privilege union, and defaults to no business grants. It is not the approved
+company policy for this deployment.
 
 CostFlow's retained read contract shares organization data with admitted
 business users. `project_ids` restrict edit authority in existing paths; they
 are not a promise that every read is filtered to those projects. Consequently
-each Lark grant must explicitly set `organization_read: true` to enable business
-access. Omitting that confirmation leaves the employee signed in with pending
-permissions. A requirement to hide financial/project reads by department needs
-an additional business decision and shared read-authorization change; no such
-policy is invented here.
+the Cost policy requires `organization_read: true`, which the user has approved.
+Exact legacy grants also require that confirmation. Project editing scope never
+promises department-private financial/project reads.
 
 Every authenticated request re-reads directory status and departments. There
 is no stale permission cache. Inactive/deleted/invisible employees and changed
@@ -114,12 +134,18 @@ enabled, PostgreSQL persistence and all following settings are mandatory:
 | `LARK_ORG_ID` | Existing CostFlow organization authority for that tenant; verify against the deployment's current single-organization model |
 | `LARK_REDIRECT_URI` | Exact registered CostFlow HTTPS URL ending in `/auth/lark/callback`, with no query/fragment/userinfo |
 | `LARK_LOGIN_SCOPES` | Space-separated scope codes confirmed in the app console; deliberately no guessed default |
-| `LARK_DEPARTMENT_GRANTS_JSON` | List of exact department-set policies; default `[]` admits identity only |
+| `LARK_COST_DEPARTMENT_POLICY_JSON` | Approved Cost editor/other guest rule; absent by default until the real Cost ID and editor project scope are confirmed |
+| `LARK_DEPARTMENT_GRANTS_JSON` | Legacy exact department-set policies; incompatible with Cost policy, default `[]` admits identity only |
 
-A policy object has `department_ids`, `role`, `project_ids`, and
-`organization_read`. No actual company IDs or business mappings are committed.
-Both department and project IDs must be nonempty, explicit strings. An editor
-policy must also be reviewed against existing per-user edit/import/report rules.
+A Cost policy object has `cost_department_id`, `editor_project_ids`, and
+`organization_read`; its roles are fixed to editor/guest. No actual company IDs
+are committed or configured. The real Cost department ID remains unverified
+because the current account lacks access to AlphaX's administration console.
+An existing authorized administrator must confirm its existence and stable ID;
+do not infer that ID from its name or create a new department.
+Legacy grant objects have `department_ids`, `role`, `project_ids`, and
+`organization_read`. Editor project scope and existing edit/import/report rules
+still require reviewed deployment configuration.
 
 The desktop entry additionally requires device-private setting
 `cloud.lark_login_enabled=1`; it is hidden by default. Changing that setting
@@ -153,6 +179,7 @@ support requires explicit authorization contracts before feature enablement.
 - [Lark's OAuth implementation](https://github.com/larksuite/lark-openapi-mcp/blob/main/src/auth/provider/oauth.ts): authorization `/open-apis/authen/v1/authorize`, token `/open-apis/authen/v2/oauth/token`, S256.
 - [Official user-info model](https://github.com/larksuite/oapi-sdk-python/blob/v2_main/lark_oapi/api/authen/v1/model/get_user_info_response_body.py): tenant and stable identity fields.
 - [Official directory sample](https://github.com/larksuite/oapi-sdk-python/blob/v2_main/samples/api/contact/v3/get_user_sample.py) and [status model](https://github.com/larksuite/oapi-sdk-python/blob/v2_main/lark_oapi/api/contact/v3/model/user_status.py).
+- [Official department request](https://github.com/larksuite/oapi-sdk-python/blob/v2_main/lark_oapi/api/contact/v3/model/get_department_request.py) and [department model](https://github.com/larksuite/oapi-sdk-python/blob/v2_main/lark_oapi/api/contact/v3/model/department.py): tenant-authorized read and explicit stable ID/name/deleted proof.
 - [Lark login guide](https://open.larksuite.com/document/server-docs/getting-started/authen-v1/build-login-free-system-) and [contact API overview](https://open.larksuite.com/document/uAjLw4CM/ukTMukTMukTM/reference/contact-v3).
 
 Authorization uses `https://accounts.larksuite.com`; token/user/directory APIs
