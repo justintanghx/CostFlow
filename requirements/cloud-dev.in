@@ -1,0 +1,6 @@
+# Combined cloud test/build environment; runtime dependency policy remains in
+# the existing source requirements. Regenerate the lock intentionally, not on CI.
+-r ../requirements-dev.txt
+-r ../business_api/requirements.txt
+-r cloud-build.in
+pyinstaller==6.21.0
