@@ -9,6 +9,7 @@ import zlib
 from operator import itemgetter
 
 from fastapi.responses import StreamingResponse
+from starlette.requests import ClientDisconnect
 
 from costflow.services.flow_column_values import FlowColumnValues, flow_json_default
 from costflow.services.flow_edit_routes import (
@@ -723,8 +724,22 @@ async def streaming_flow_bundle_response(load):
 
     class LiveBundleResponse(StreamingResponse):
         async def __call__(self, scope, receive, send):
+            async def client_send(message):
+                try:
+                    await send(message)
+                except OSError as exc:
+                    raise ClientDisconnect() from exc
+
             try:
-                await super().__call__(scope, receive, send)
+                try:
+                    await super().__call__(scope, receive, client_send)
+                except ExceptionGroup as exc:
+                    # Starlette 0.41 runs the stream in an AnyIO task group, so
+                    # even a send failure can surface as a single-leaf group.
+                    disconnected, other = exc.split(ClientDisconnect)
+                    if disconnected is not None and other is None:
+                        raise ClientDisconnect() from exc
+                    raise
             finally:
                 await detach()
 

@@ -244,9 +244,10 @@ def test_real_build_version_guard_accepts_minor_but_binds_current_and_older_base
     assert (result.returncode == 0) is accepted, result.stdout + result.stderr
 
 
-def test_v2_application_and_release_versions_match_the_approved_upgrade_baseline():
+def test_v2_application_and_release_versions_keep_separate_upgrade_baselines():
     from costflow import __version__
     from scripts.release_226_feed import PREVIOUS_VERSION, RELEASE_VERSION
 
-    assert RELEASE_VERSION == __version__ == "2.4.6"
+    assert RELEASE_VERSION == "2.4.6"
+    assert __version__ == "2.4.7"
     assert PREVIOUS_VERSION == "2.4.5"
