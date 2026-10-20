@@ -2715,7 +2715,9 @@ class CloudAuthorityMixin:
         if getattr(self, "_v2_view_mode", None) != ViewMode.FLOW:
             return False
         loading_scope = self.__dict__.get("_v2_cloud_loading_scope")
-        if loading_scope is None and self._v2_flow_base_is_complete():
+        if self._v2_flow_base_is_complete() and (
+            loading_scope is None or self.__dict__.get("_v2_cloud_showing_last_known")
+        ):
             return False
         self._v2_cloud_flow_complete_action = action if callable(action) else None
         self._v2_set_data_state_banner(
