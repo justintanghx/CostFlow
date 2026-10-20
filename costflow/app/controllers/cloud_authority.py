@@ -6178,10 +6178,20 @@ class CloudAuthorityMixin:
 
             QTimer.singleShot(1_000, resume_failed_cursor)
             return
+        publication_pending = (
+            isinstance(error, CloudRuntimeError)
+            and not isinstance(error, SnapshotVerificationError)
+            and getattr(error, "status_code", 0) == 503
+            and getattr(error, "code", "") in {"runtime_snapshot_pending", "runtime_transfer_pending"}
+        )
         state.invalidate(scope)
         self._v2_cloud_loading_scope = None
         error_state = {
-            "message_key": "status.cloud.project_repair_required" if repairable else "status.cloud.data_unavailable",
+            "message_key": (
+                "status.cloud.project_repair_required" if repairable else
+                "status.cloud.results_pending" if publication_pending else
+                "status.cloud.data_unavailable"
+            ),
             "diagnostics_id": record_error_diagnostic(
                 error,
                 context="cloud_authority._v2_on_authoritative_view_failed",
@@ -6194,9 +6204,9 @@ class CloudAuthorityMixin:
         )
         if repairable:
             self._v2_cloud_project_repair_token = self._v2_project_repair_binding(scope)
-        elif _is_cloud_transport_failure(error):
-            # A first load has no verified surface to retain, but a temporary
-            # transport failure must not strand it after connectivity returns.
+        elif _is_cloud_transport_failure(error) or publication_pending:
+            # A first load has no verified surface to retain. Retry a bounded
+            # transient read without making the unpublished candidate visible.
             self._v2_cloud_snapshot_worker = None
             self._v2_schedule_cloud_read_recovery(scope, state.begin(scope), False)
 

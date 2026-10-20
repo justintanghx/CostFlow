@@ -10626,6 +10626,36 @@ def test_publication_wait_and_connection_failure_have_distinct_readonly_copy(
     assert not window._v2_dyn_grid.grid_model()._business_read_only
 
 
+@pytest.mark.parametrize("code", ["runtime_snapshot_pending", "runtime_transfer_pending"])
+def test_first_uncached_publication_wait_recovers_when_snapshot_becomes_ready(
+    loaded_window, qapp, code,
+) -> None:
+    from costflow.services.cloud_runtime import HttpxCloudRuntimeAdapter
+
+    window = loaded_window
+    scope = _Scope("acct", "org", "project", "flow")
+    runtime = _Runtime({"flow": _envelope(scope, marker="published")})
+    window._v2_configure_cloud_runtime(
+        runtime, account_id="acct", org_id="org", project_id="project",
+        authorized_project_ids=("project",), scope_factory=_Scope,
+    )
+    window._v2_view_mode = ViewMode.FLOW
+    generation = window._v2_cloud_authority_state.begin(scope)
+    error = HttpxCloudRuntimeAdapter._error_from_response(
+        503, {"code": code, "message": "publication pending"},
+    )
+
+    window._v2_on_authoritative_view_failed(generation, scope, error)
+    assert window._v2_cloud_snapshot is None
+    assert not window._v2_dyn_grid.grid_model().rows()
+    timer = window._v2_cloud_read_recovery_timer
+    assert timer is not None and timer.isActive()
+    timer.stop()
+    timer.timeout.emit()
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None)
+    assert window._v2_cloud_snapshot.rows[0]["values"]["marker"] == "published"
+
+
 @pytest.mark.parametrize("same_revision_recovery", [False, True])
 @pytest.mark.parametrize("event_type,message", [("snapshot_pending", "status.cloud.results_pending"),
                                                ("snapshot_unavailable", "status.cloud.results_unavailable")])
