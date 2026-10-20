@@ -115,6 +115,11 @@ def _business_scopes(runtime):
     return [scope for scope in runtime.scopes if scope.view_key != "source_metadata"]
 
 
+def _assert_exact_recalc_flow_loads(runtime, scope):
+    flow_loads = [request for request in runtime.scopes if request.view_key == "flow"]
+    assert flow_loads == [scope, scope], f"flow_loads={flow_loads!r}"
+
+
 class _Runtime:
     def __init__(self, envelopes: dict[str, _Envelope]) -> None:
         self.envelopes = envelopes
@@ -10250,9 +10255,58 @@ def test_language_toggle_retranslates_loaded_contract_status_without_reload(
 def test_cloud_recalc_retains_verified_bytes_while_reloading_online(
     loaded_window, qapp
 ) -> None:
+    from business_api.runtime_snapshots import normalize_runtime_snapshot
+    from costflow.constants import SOURCE_RAMP
+    from costflow.services.cloud_runtime import CloudScope
+
+    class RecalcRuntime(_Runtime):
+        def __init__(self, envelopes):
+            super().__init__(envelopes)
+            self.refresh_started = threading.Event()
+            self.release_refresh = threading.Event()
+
+        def ensure_session_ready(self):
+            self.session_calls += 1
+            return SimpleNamespace(active=True, user_id="acct", session_id="session")
+
+        def load_authoritative_snapshot(self, requested_scope):
+            self.scopes.append(requested_scope)
+            if requested_scope.view_key == "flow" and len(_business_scopes(self)) == 2:
+                self.refresh_started.set()
+                if not self.release_refresh.wait(5.0):
+                    raise RuntimeError("timed out waiting to release recalculated snapshot")
+            return self.envelopes[requested_scope.view_key]
+
     window = loaded_window
     scope = _Scope("acct", "org", "project", "flow")
-    runtime = _Runtime({"flow": _editable_flow_envelope(scope)})
+    metadata_scope = CloudScope("acct", "org", "__org__", "source_metadata")
+    metadata_payload = normalize_runtime_snapshot(
+        "source_metadata",
+        {
+            "rows": [
+                {
+                    "source_key": SOURCE_RAMP,
+                    "status": "success",
+                    "updated_at": 1788656400,
+                    "revision": 1,
+                    "cursor_key": SOURCE_RAMP,
+                }
+            ],
+            "complete": True,
+            "revision": "1",
+            "has_more": False,
+            "total_count": 1,
+        },
+    )
+    runtime = RecalcRuntime(
+        {
+            "flow": _editable_flow_envelope(scope),
+            "source_metadata": _Envelope(
+                _Manifest(metadata_scope, "1", _hash(metadata_payload), 1),
+                metadata_payload,
+            ),
+        }
+    )
     window._v2_configure_cloud_runtime(
         runtime,
         account_id="acct",
@@ -10262,18 +10316,62 @@ def test_cloud_recalc_retains_verified_bytes_while_reloading_online(
         scope_factory=_Scope,
     )
     window._v2_view_mode = ViewMode.FLOW
+    assert _wait_until(
+        qapp,
+        lambda: window.source_meta.get(SOURCE_RAMP, {}).get("updated_at")
+        == 1788656400,
+    )
+    assert [
+        request for request in runtime.scopes if request.view_key == "source_metadata"
+    ] == [metadata_scope]
+    assert _wait_until(qapp, lambda: window._v2_source_status_worker is None)
     assert window._v2_request_authoritative_view()
     assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None)
+    verified_snapshot = window._v2_cloud_snapshot
+    verified_payload = copy.deepcopy(verified_snapshot.payload)
+    verified_rows = tuple(
+        (row.row_id, dict(row.raw_cells))
+        for row in window._v2_dyn_grid.grid_model().rows()
+    )
 
-    window._v2_recalc_and_refresh()
+    try:
+        window._v2_recalc_and_refresh()
+        assert _wait_until(qapp, runtime.refresh_started.is_set)
+        assert runtime.discarded == []
+        assert window._v2_cloud_snapshot is verified_snapshot
+        assert window._v2_cloud_snapshot.payload == verified_payload
+        assert tuple(
+            (row.row_id, dict(row.raw_cells))
+            for row in window._v2_dyn_grid.grid_model().rows()
+        ) == verified_rows
+        _assert_exact_recalc_flow_loads(runtime, scope)
+    finally:
+        runtime.release_refresh.set()
 
+    assert _wait_until(
+        qapp,
+        lambda: (
+            window.__dict__.get("_v2_cloud_loading_scope") is None
+            and not any(worker.isRunning() for worker in window._v2_cloud_workers)
+        ),
+    )
     assert runtime.discarded == []
-    assert _wait_until(qapp, lambda: len(runtime.scopes) == 2), {
-        "scopes_count": len(runtime.scopes),
-        "scope_views": tuple(item.view_key for item in runtime.scopes),
-        "workers_running": sum(worker.isRunning() for worker in window._v2_cloud_workers),
-        "loading_view": getattr(window.__dict__.get("_v2_cloud_loading_scope"), "view_key", None),
-    }
+    _assert_exact_recalc_flow_loads(runtime, scope)
+    assert window._v2_cloud_snapshot.payload == verified_payload
+    assert window.source_meta[SOURCE_RAMP]["updated_at"] == 1788656400
+
+
+@pytest.mark.gate_b
+def test_recalc_flow_request_contract_rejects_extra_flow_load() -> None:
+    scope = _Scope("acct", "org", "project", "flow")
+    metadata_scope = _Scope("acct", "org", "__org__", "source_metadata")
+    runtime = _Runtime({})
+    runtime.scopes = [metadata_scope, scope, scope]
+    _assert_exact_recalc_flow_loads(runtime, scope)
+
+    runtime.scopes.append(scope)
+    with pytest.raises(AssertionError, match="flow_loads="):
+        _assert_exact_recalc_flow_loads(runtime, scope)
 
 
 def test_failed_cross_view_load_clears_old_rows_and_rejects_create(loaded_window, qapp) -> None:
