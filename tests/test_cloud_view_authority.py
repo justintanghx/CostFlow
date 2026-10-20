@@ -10268,7 +10268,12 @@ def test_cloud_recalc_retains_verified_bytes_while_reloading_online(
     window._v2_recalc_and_refresh()
 
     assert runtime.discarded == []
-    assert _wait_until(qapp, lambda: len(runtime.scopes) == 2)
+    assert _wait_until(qapp, lambda: len(runtime.scopes) == 2), {
+        "scopes_count": len(runtime.scopes),
+        "scope_views": tuple(item.view_key for item in runtime.scopes),
+        "workers_running": sum(worker.isRunning() for worker in window._v2_cloud_workers),
+        "loading_view": getattr(window.__dict__.get("_v2_cloud_loading_scope"), "view_key", None),
+    }
 
 
 def test_failed_cross_view_load_clears_old_rows_and_rejects_create(loaded_window, qapp) -> None:
