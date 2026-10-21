@@ -37,6 +37,8 @@ def test_pre_dispatch_rejection_restores_verified_cell_and_allows_same_input_ret
     surface._v2_cloud_loading_scope = surface._v2_cloud_snapshot.scope if cause == 'loading' else None
     surface._v2_cloud_showing_last_known = cause == 'last_known'
     surface.lbl_table_hint = QLabel()
+    surface.banners = []
+    surface._v2_set_data_state_banner = lambda message, *, tone: surface.banners.append((message, tone))
     grid = Grid()
     surface._v2_dyn_grid = grid
     grid.set_view_mode(ViewMode.COST_CODE)
@@ -58,6 +60,12 @@ def test_pre_dispatch_rejection_restores_verified_cell_and_allows_same_input_ret
         assert model.rows()[0].raw_cells[field] == raw
         assert model.rows()[0].semantic_edit_values[field] == ('contract-old' if field == 'attributed_contract' else old)
         assert surface.lbl_table_hint.text()
+        if cause == 'history':
+            assert len(surface.banners) == 1
+            message, tone = surface.banners[0]
+            assert message in surface.lbl_table_hint.text()
+            assert tone == 'error'
+            assert 'font-weight: bold' in surface.lbl_table_hint.styleSheet()
         gate.blocked = False
         surface._v2_cloud_loading_scope = None
         surface._v2_cloud_showing_last_known = False

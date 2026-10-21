@@ -7982,9 +7982,14 @@ class CloudAuthorityMixin:
         history_gate = getattr(personal_history, "blocks_new_edits", None)
         if (callable(history_gate) and history_gate()) or getattr(personal_history, "pending", None):
             self._v2_cloud_last_mutation_error = {"message_key": "undo_history.resolve_pending"}
+            message = t("undo_history.resolve_pending")
             hint = getattr(self, "lbl_table_hint", None)
             if hint is not None:
-                hint.setText(t("undo_history.resolve_pending"))
+                hint.setText(message)
+                hint.setStyleSheet("color: #b3261e; font-weight: bold;")
+            banner = getattr(self, "_v2_set_data_state_banner", None)
+            if callable(banner):
+                banner(message, tone="error")
             return False
         mutation_context = dict(self.__dict__.get("_v2_cloud_mutation_context") or {})
         scoped_dialog = mutation_context.get("refresh_scoped_dialog")
