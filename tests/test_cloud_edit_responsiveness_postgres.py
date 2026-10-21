@@ -308,6 +308,54 @@ def test_two_desktops_edit_code_and_amount_without_waiting_for_other_project(
                 assert notes["n"] == 1
 
             run(verify())
+            # The reported subject pending-cost edit must cross the same real
+            # desktop -> HTTP -> database -> job -> independent-reader chain.
+            pending_field = "subject_unincurred_dynamic_cost"
+            model = models[0]
+            pending_rows = [row for row in model.rows() if row.row_id == "scope:01-01-0020"
+                            and pending_field in (row.editable_override or ())]
+            assert len(pending_rows) == 1, "The target subject pending-cost header is not editable"
+            pending_row = pending_rows[0]
+            pending_descriptor = windows[0]._v2_cloud_row_metadata[pending_row.row_id]["field_mutations"][pending_field]
+            pending_index = model.index(model.row_for_id(pending_row.row_id),
+                next(i for i, column in enumerate(model.columns()) if column.key == pending_field))
+            before_pending_hash = windows[0]._v2_cloud_snapshot.content_hash
+            assert model.setData(pending_index, "125", Qt.ItemDataRole.EditRole)
+            assert _wait_until(qapp, lambda: windows[0]._v2_cloud_active_mutation is None
+                and windows[0]._v2_cloud_snapshot.content_hash != before_pending_hash
+                and not windows[0]._v2_cloud_page_unavailable_reason, timeout=45), (
+                    windows[0]._v2_cloud_last_mutation_error,
+                    windows[0]._v2_cloud_page_unavailable_reason)
+            async def verify_pending_override():
+                async with repository._pool.connection() as conn:
+                    row = await (await conn.execute(
+                        "select override_value from cloud_cost_code_overrides "
+                        "where org_id='local' and project_id='project-1' "
+                        "and cost_code=%s and field_key='unincurred'",
+                        (pending_descriptor["payload"]["cost_code"],))).fetchone()
+                    assert row is not None and float(row["override_value"]) == 125
+            run(verify_pending_override())
+            # Projection and SSE may publish after the mutation ACK. Poll the
+            # independent HTTP reader for the terminal value, not an earlier
+            # hash transition from another queued job.
+            peer = {}
+            def peer_has_pending_value():
+                # A window returning to a previously cached project must
+                # perform the online manifest check used by view navigation.
+                independent = runtimes[1].revalidate_authoritative_snapshot(
+                    CloudScope("desktop-b", "local", "project-1", "cost_code"))
+                value = next(row for row in independent.payload["rows"]
+                             if row["row_key"] == pending_row.row_id)["values"][pending_field]
+                peer["last_value"] = value
+                peer["last_hash"] = independent.manifest.content_hash
+                if float(str(value or 0).replace(",", "")) == 125:
+                    peer["snapshot"] = independent
+                    return True
+                return False
+            assert _wait_until(qapp, peer_has_pending_value, timeout=20), (
+                pending_row.row_id, peer.get("last_value"))
+            assert _wait_until(qapp, lambda: windows[0]._v2_cloud_snapshot.content_hash
+                == peer["snapshot"].manifest.content_hash, timeout=15)
             record_property("fixture", "four real sources; two Qt desktops; loopback HTTP; automatic SSE; real PG jobs and OCC")
             worker_stop.set()
             worker_future.result(timeout=10)
