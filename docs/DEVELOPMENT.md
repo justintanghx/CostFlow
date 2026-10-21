@@ -44,6 +44,13 @@ the international Lark entry by default, subject to server authorization.
 Product scope, version binding and the outstanding
 signed-build/install qualification are recorded in [RELEASE_2_4_7.md](RELEASE_2_4_7.md).
 
+The 2.4.8 candidate fixes the shared write/retry, permission-refresh selection,
+contract identity/revision, and active Lark-session paths described in
+[HOTFIX_WRITE_PATH_MATRIX.md](../HOTFIX_WRITE_PATH_MATRIX.md). Its targeted real
+Qt/HTTP/PostgreSQL evidence is separate from the historical 2.4.7 full Gate.
+Migration 089 and the new signed build/install checks remain release prerequisites;
+long-offline Lark device refresh is outside this patch.
+
 The staged, disabled-by-default international Lark sign-in contract is documented
 in [LARK_LOGIN.md](LARK_LOGIN.md). It separates verified employee identity from
 department business authorization, preserves password login and existing session

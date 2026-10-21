@@ -40,7 +40,7 @@ def _real_bash_command(*arguments: str) -> list[str]:
 
 
 # This file exercises the already deployed server migration/release chain. Its
-# 2.4.6/2.4.5 pair is independent of the client-only 2.4.7 candidate and is
+# 2.4.6/2.4.5 pair is independent of the current desktop hotfix version and is
 # pinned independently of the controller under test so stale code fails closed.
 # The fixed 059 helper retains its historical previous-process cases.
 RELEASE_VERSION = "2.4.6"
@@ -49,8 +49,8 @@ PREVIOUS_VERSION = "2.4.5"
 
 @pytest.fixture(scope="module", autouse=True)
 def _release_controller_matches_fixture_contract():
-    assert CLIENT_RELEASE_VERSION == "2.4.7", (
-        "client-only candidate must remain 2.4.7"
+    assert CLIENT_RELEASE_VERSION == "2.4.8", (
+        "desktop hotfix candidate must remain 2.4.8"
     )
     assert deploy.release_226_tail.RELEASE_VERSION == RELEASE_VERSION, (
         "server release controller must match the deployed server contract"

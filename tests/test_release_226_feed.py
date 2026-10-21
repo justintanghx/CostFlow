@@ -249,5 +249,5 @@ def test_v2_application_and_release_versions_keep_separate_upgrade_baselines():
     from scripts.release_226_feed import PREVIOUS_VERSION, RELEASE_VERSION
 
     assert RELEASE_VERSION == "2.4.6"
-    assert __version__ == "2.4.7"
+    assert __version__ == "2.4.8"
     assert PREVIOUS_VERSION == "2.4.5"

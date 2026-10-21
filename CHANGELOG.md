@@ -1,5 +1,13 @@
 # CostFlow_X 版本演进
 
+## 2.4.8
+
+- Preserve grid selection during unchanged permission renewal and bind contract deletion to the selected contract header and its current revision.
+- Keep rejected edits retryable and show pending-request recovery explicitly. Reuse the original idempotency key when the user retries an uncertain edit.
+- Keep the original mutation acknowledgement intact when publishing project-scoped SSE events, so first responses and idempotent replays agree.
+- Renew verified active Lark sessions within the existing short expiry and treat incomplete directory proofs as temporary failures. Confirmed revocation remains enforced; long-offline device refresh is not included.
+- Stage migration 089 for the missing runtime INSERT/UPDATE grants on cost-code overrides, restricted to local-organization RLS policies. Production execution and signed distribution remain separately verified release steps.
+
 ## 2.4.7
 
 - Add feature-gated international Lark company-account sign-in to the original login window. Keep the existing password and update entries, layout, colors, fonts and green/black animated panel.
