@@ -4282,6 +4282,8 @@ REMAINING_UI_TEMPLATES: dict[str, dict[str, str]] = {
 }
 
 APP_CHROME: dict[str, dict[str, str]] = {
+    "grid.tooltip.split.preserved_difference": {"zh": "已保留人工拆分，差额 {difference}；未自动摊平。", "en": "Manual splits were preserved. Difference: {difference}; amounts were not redistributed."},
+    "grid.tooltip.split.legacy_amount_origin": {"zh": "历史编辑无法确定金额是否手改，已保留该金额；其他来源字段仍可更新。", "en": "Historical edits do not establish whether this amount was manual. It is retained while other source fields can update."},
     "app.window_title": {"zh": "CostFlow_X", "en": "CostFlow_X"},
     "app.window_title.readonly_offline": {
         "zh": "CostFlow_X  —（只读·离线超期）",

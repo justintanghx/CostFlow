@@ -1226,6 +1226,16 @@ def create_app(
         settings,
         connection_pool=app.state.async_postgres_pool,
     )
+    from .source_refresh import FEATURE as REFRESH_FEATURE
+    from .source_refresh import PostgresSourceRefresh, RefreshRejected
+
+    app.state.source_refresh = None
+    if settings.lark_refresh_generations_enabled or REFRESH_FEATURE in settings.features:
+        app.state.source_refresh = getattr(app.state.repository, "source_refresh", None)
+        if app.state.source_refresh is None and app.state.async_postgres_pool is not None:
+            app.state.source_refresh = PostgresSourceRefresh(app.state.async_postgres_pool)
+    if app.state.source_refresh is not None or hasattr(app.state.repository, "source_refresh"):
+        app.state.repository.source_refresh = app.state.source_refresh
     app.state.read_model_provider = read_model_provider or _default_read_model_provider(settings)
     app.state.session_checker = session_checker or _default_session_checker(
         settings,
@@ -1495,6 +1505,10 @@ def create_app(
                     status_code=503,
                     detail={"code": "production_database_not_ready", "message": str(exc)},
                 ) from exc
+        if settings.lark_refresh_generations_enabled or REFRESH_FEATURE in settings.features:
+            store = app.state.source_refresh
+            if store is None or not await store.available():
+                raise HTTPException(503, detail={"code": "source_refresh_schema_not_ready"})
         return HealthInfo(
             ok=True,
             service=settings.service_name,
@@ -1504,11 +1518,22 @@ def create_app(
 
     @app.get("/meta/version", response_model=VersionInfo)
     async def version() -> VersionInfo:
+        features = list(settings.features)
+        if settings.lark_refresh_generations_enabled and REFRESH_FEATURE not in features:
+            features.append(REFRESH_FEATURE)
+        if REFRESH_FEATURE in features:
+            store = app.state.source_refresh
+            try:
+                ready = store is not None and await store.available()
+            except Exception:
+                ready = False
+            if not ready:
+                features.remove(REFRESH_FEATURE)
         return VersionInfo(
             service=settings.service_name,
             api_version=settings.api_version,
             min_client_version=settings.min_client_version,
-            features=list(settings.features),
+            features=features,
         )
 
     @app.get("/admin/read-model-metrics")
@@ -3220,17 +3245,38 @@ def create_app(
                 detail={"code": exc.code, "message": exc.message},
             ) from exc
 
+    def bind_manual_lark_intent(body, request):
+        # A header is ignored by old servers: manual compatibility does not
+        # depend on sending new fields to their extra=forbid inventory model.
+        intent = request.headers.get("X-CostFlow-Lark-Import-Intent", "")
+        if intent and (intent != "manual_file" or body.capture is not None
+                       or body.source_key not in {"speed_lark", "payment_lark"}):
+            raise HTTPException(400, detail={"code": "invalid_lark_import_intent"})
+        update = {"lark_import_intent": intent or None}
+        if hasattr(body, "inventory"):
+            update["inventory"] = body.inventory.model_copy(update=update)
+        return body.model_copy(update=update)
+
     @app.post("/source/inventory", response_model=SourceInventoryResponse)
     async def compare_source_inventory(
-        body: SourceInventoryRequest, user: UserContext = Depends(_require_user),
+        body: SourceInventoryRequest, request: Request, user: UserContext = Depends(_require_user),
     ) -> SourceInventoryResponse:
         repository = app.state.repository
         await _require_business_permission(repository, user, action=ACTION_IMPORT_SOURCE_DATA, project_ids=[])
+        body = bind_manual_lark_intent(body, request)
         compare = getattr(repository, "compare_source_inventory", None)
         if not callable(compare):
             raise HTTPException(status_code=501, detail={"code": "source_delta_unavailable"})
         try:
+            if body.capture is not None:
+                store = app.state.source_refresh
+                if store is None:
+                    raise HTTPException(409, detail={"code": "source_refresh_unavailable"})
+                return await compare(body, user=user, actor_session_id=request.headers.get(
+                    "X-CostFlow-Actor-Session-Id", ""))
             return await compare(body, user=user)
+        except RefreshRejected as exc:
+            raise HTTPException(409, detail={"code": exc.code}) from exc
         except RevisionConflict as exc:
             raise HTTPException(status_code=409, detail={"code": "revision_conflict",
                 "current_revision": exc.current_revision}) from exc
@@ -3273,6 +3319,7 @@ def create_app(
             except ValueError as exc:
                 raise HTTPException(400, detail={"code": "invalid_source_delta",
                     "message": "invalid compressed source delta"}) from exc
+        body = bind_manual_lark_intent(body, request)
         # Old servers reject this unknown body field instead of accidentally
         # committing a preview if a rollback occurs after capability discovery.
         if preview != body.preview_only:
@@ -3298,6 +3345,8 @@ def create_app(
             raise HTTPException(409, detail={"code": "revision_conflict", "current_revision": exc.current_revision}) from exc
         except MutationRejected as exc:
             raise HTTPException(exc.status_code, detail={"code": exc.code, "message": exc.message}) from exc
+        except RefreshRejected as exc:
+            raise HTTPException(409, detail={"code": exc.code}) from exc
         except ValueError as exc:
             raise HTTPException(400, detail={"code": "invalid_source_delta", "message": str(exc)}) from exc
 
@@ -3348,6 +3397,22 @@ def create_app(
             authorization=request.headers.get("Authorization", ""),
             actor_session_id=request.headers.get("X-CostFlow-Actor-Session-Id", ""),
         )
+
+    async def source_refresh_authority(request):
+        user = await resolve_secure_import_user(request)
+        await _require_business_permission(app.state.repository, user,
+                                          action=ACTION_IMPORT_SOURCE_DATA, project_ids=[])
+        store = app.state.source_refresh
+        if store is None or not await store.available():
+            raise HTTPException(503, detail={"code": "source_refresh_unavailable"})
+        session = request.headers.get("X-CostFlow-Actor-Session-Id", "").strip()
+        if not session:
+            raise HTTPException(401, detail={"code": "actor_session_required"})
+        return store, user, session
+
+    from .source_refresh_router import create_source_refresh_router
+
+    app.include_router(create_source_refresh_router(source_refresh_authority))
 
     async def require_secure_import_session(user: UserContext, session_id: str) -> None:
         checker: SessionChecker = app.state.session_checker

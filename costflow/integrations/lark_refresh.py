@@ -13,6 +13,7 @@ import shutil
 import tempfile
 import threading
 import time
+import uuid
 from datetime import datetime
 
 from playwright.sync_api import sync_playwright
@@ -214,6 +215,9 @@ class LarkDataRefreshWorker(QThread):
     def _check_cancelled(self):
         if self._cancel_event.is_set() or self.isInterruptionRequested():
             raise SourceRefreshCancelled("source refresh cancelled")
+        capture = getattr(self, "capture", None)
+        if capture is not None:
+            capture.check()
 
     def _wait(self, seconds):
         self._check_cancelled()
@@ -316,6 +320,7 @@ class SingleLarkSourceRefreshWorker(LarkDataRefreshWorker):
         download_range_scope="current_table",
         import_adapter=None,
         defer_import=False,
+        capture_factory=None,
     ):
         super().__init__(script_dir)
         self.source_key = source_key
@@ -336,9 +341,14 @@ class SingleLarkSourceRefreshWorker(LarkDataRefreshWorker):
         self.download_range_scope = download_range_scope
         self.import_adapter = import_adapter
         self.defer_import = bool(defer_import)
+        self.capture_factory = capture_factory
+        self.capture = None
 
     def run(self):
         try:
+            if self.capture_factory is not None:
+                self.capture = self.capture_factory()
+                self.download_dir = self.capture.download_dir
             os.makedirs(self.profile_dir, exist_ok=True)
             os.makedirs(self.download_dir, exist_ok=True)
             os.makedirs(self.backup_dir, exist_ok=True)
@@ -353,6 +363,8 @@ class SingleLarkSourceRefreshWorker(LarkDataRefreshWorker):
                     )
                     self.require_login_signal.emit()
                     downloaded_path = self.export_lark_excel_with_source_browser(p, headless=False)
+            if self.capture is not None:
+                self.capture.bind_file(downloaded_path)
             target_path = workbook_path(self.script_dir)
             self.emit_stage_progress("preparing_cloud_preview", 70)
             if not self.defer_import:
@@ -370,13 +382,22 @@ class SingleLarkSourceRefreshWorker(LarkDataRefreshWorker):
             self.emit_stage_progress("awaiting_display_refresh", 95)
             self.succeeded.emit(self.source_key, target_path, downloaded_path)
         except SourceRefreshCancelled:
+            self._close_capture("cancelled")
             return
         except Exception as e:
+            self._close_capture("failed")
             if self._cancel_event.is_set() or self.isInterruptionRequested():
                 return
             message = str(e)
             print(f"{self.page_label} 更新失败: {message}")
             self.failed.emit(self.source_key, message)
+
+    def _close_capture(self, status):
+        if self.capture is not None:
+            try:
+                self.capture.close(status)
+            except Exception:
+                self.capture.stop_heartbeat()
 
     def export_lark_excel_with_source_browser(self, playwright, headless):
         context = None
@@ -425,7 +446,7 @@ class SpeedLarkRefreshWorker(SingleLarkSourceRefreshWorker):
     # expire before a download event exists.
     DOWNLOAD_TIMEOUT_MS = 300_000
 
-    def __init__(self, script_dir, *, import_adapter=None, defer_import=False):
+    def __init__(self, script_dir, *, import_adapter=None, defer_import=False, capture_factory=None):
         super().__init__(
             script_dir,
             source_key=SOURCE_SPEED_LARK,
@@ -443,11 +464,12 @@ class SpeedLarkRefreshWorker(SingleLarkSourceRefreshWorker):
             download_range_scope="all_tables",
             import_adapter=import_adapter,
             defer_import=defer_import,
+            capture_factory=capture_factory,
         )
 
 
 class PaymentLarkRefreshWorker(SingleLarkSourceRefreshWorker):
-    def __init__(self, script_dir, *, import_adapter=None, defer_import=False):
+    def __init__(self, script_dir, *, import_adapter=None, defer_import=False, capture_factory=None):
         super().__init__(
             script_dir,
             source_key=SOURCE_PAYMENT_LARK,
@@ -467,6 +489,7 @@ class PaymentLarkRefreshWorker(SingleLarkSourceRefreshWorker):
             select_download_range=False,
             import_adapter=import_adapter,
             defer_import=defer_import,
+            capture_factory=capture_factory,
         )
 
     def export_lark_data_with_browser(self, playwright, headless):
@@ -1350,7 +1373,7 @@ class PaymentLarkRefreshWorker(SingleLarkSourceRefreshWorker):
 
         suggested_name = self.safe_filename(download.suggested_filename or f"{prefix}.xlsx")
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        save_path = os.path.join(self.download_dir, f"{prefix}_{timestamp}_{suggested_name}")
+        save_path = os.path.join(self.download_dir, f"{prefix}_{timestamp}_{uuid.uuid4().hex}_{suggested_name}")
         download.save_as(save_path)
         save_path = self.normalize_downloaded_workbook(save_path, prefix=prefix)
         self.emit_stage_progress("fetching_latest", 55)

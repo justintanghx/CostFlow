@@ -1242,9 +1242,12 @@ class GridModel(QAbstractTableModel):
                                     )
                                 else:
                                     render_params[name] = value
-                            return _ui_t(message_key).format(
-                                **render_params
-                            )
+                            rendered = _ui_t(message_key).format(**render_params)
+                            if message_key == "grid.tooltip.split.flow_total_mismatch" and "difference" in render_params:
+                                rendered += "\n" + _ui_t("grid.tooltip.split.preserved_difference").format(**render_params)
+                            elif render_params.get("legacy_amount_origin"):
+                                rendered += "\n" + _ui_t("grid.tooltip.split.legacy_amount_origin")
+                            return rendered
                         except (KeyError, ValueError):
                             return _ui_t("grid.tooltip.unavailable")
                 return tip

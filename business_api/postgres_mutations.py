@@ -2364,6 +2364,14 @@ async def apply_split_row_mutation(
     if field_key and "new_value" in body.payload:
         if not existing or bool(existing.get("is_deleted", 0)):
             raise MutationRejected(404, "entity_not_found", "split row no longer exists")
+        from .manual_source_amounts import edited_overrides
+
+        if field_key in {"split_amount", "recognized_project_name", "recognized_cost_code",
+                         "remark", "include_in_dynamic", "recognized_vendor_name", "attributed_contract"}:
+            existing["leaf_overrides_json"] = json.dumps(edited_overrides(existing, field_key),
+                ensure_ascii=False, sort_keys=True)
+            await cur.execute("update split_rows set leaf_overrides_json=%s where org_id=%s and row_id=%s",
+                              (existing["leaf_overrides_json"], user.org_id, row_id))
         value = body.payload.get("new_value")
         from .leaf_cell_overrides import LEAF_EDIT_FIELDS
 
@@ -2465,7 +2473,7 @@ async def apply_split_row_mutation(
             body.payload.get("split_amount"),
             _stringify(body.payload.get("split_basis")),
             _json_payload_value(body.payload.get("warning_flags"), default=[]),
-            int(bool(body.payload.get("is_user_modified", True))),
+            1,  # Explicit user structure writes always own the resulting amount.
             project_id,
             _stringify(body.payload.get("recognized_project_state")),
             _stringify(body.payload.get("recognized_project_name")),
@@ -2475,6 +2483,10 @@ async def apply_split_row_mutation(
             ORG_ID,
         ),
     )
+    from .manual_source_amounts import edited_overrides
+
+    await cur.execute("update split_rows set leaf_overrides_json=%s where org_id=%s and row_id=%s",
+                      (json.dumps(edited_overrides(existing, "split_amount"), sort_keys=True), user.org_id, row_id))
     await advance_split_structure(cur, int(body.payload["record_id"]), org_id=user.org_id)
 
 

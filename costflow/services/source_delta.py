@@ -160,9 +160,18 @@ class SourceDeltaWorker:
                 return {**self.result, "status": "succeeded"}
         rows = [normalized_source_row(row) for row in
                 transform_artifact_to_flow_rows(self.source_key, self.request.file_path)]
+        capture = getattr(self.request, "capture", None)
+        if capture is not None:
+            capture.verify_file(self.request.file_path)
+            from costflow.integrations.lark_identity import coalesce_lark_parents
+
+            rows = coalesce_lark_parents(rows, strict_batch=True)
         self._check_cancelled()
         inventory = build_source_inventory(rows, source_key=self.source_key,
             base_revision=self.request.base_revision, import_mode=self.request.import_mode)
+        if capture is not None:
+            capture.verify_file(self.request.file_path)
+            inventory["capture"] = dict(capture.binding)
         checked = self._post("/source/inventory", inventory)
         self.commit_encoding = checked.get("commit_encoding", "")
         self._check_cancelled()
@@ -175,6 +184,8 @@ class SourceDeltaWorker:
             "source_detail": os.path.basename(self.request.file_path), "import_mode": self.request.import_mode,
             "rows": [row for row in rows if row["record_key"] in needed], "inventory": inventory,
             "inventory_hash": checked["inventory_hash"], "removed_record_keys": checked["removed_record_keys"]}
+        if capture is not None:
+            self.commit_body["capture"] = dict(capture.binding)
         if progress:
             progress(len(rows), len(rows))
         result = {"status": "awaiting_confirmation", "run_id": self.request.idempotency_key,
@@ -209,7 +220,21 @@ class SourceDeltaWorker:
         if self.result is None:
             if self.commit_body is None:
                 raise ValueError("source delta requires a confirmed preview")
-            self.result = self._post("/source/delta", self.commit_body)
+            capture = getattr(self.request, "capture", None)
+            if capture is not None:
+                capture.verify_file(self.request.file_path)
+            try:
+                self.result = self._post("/source/delta", self.commit_body)
+            except Exception as exc:
+                if capture is None or not bool(getattr(exc, "retryable", False)):
+                    raise
+                # Do not issue a new generation or change the request on an
+                # uncertain response. The result route waits for its original tx.
+                try:
+                    self.result = self._post("/source/delta/result", {
+                        "source_key": self.source_key, "idempotency_key": self.request.idempotency_key})
+                except Exception:
+                    raise exc from None
         return {**self.result, "status": "succeeded"}
 
     def cancel_preview(self):

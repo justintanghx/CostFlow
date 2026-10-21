@@ -4,6 +4,17 @@
 
 ## Language
 
+Automatic Lark refresh has a server-issued collection generation, acquired
+before browser collection and fenced through the atomic source commit. Only
+this coordinated automatic path uses collection order instead of event times
+between exports; manual file import remains strict. Same-batch contradictions
+remain conflicts. Source facts update independently of field-level manual
+overlays, and retained manual splits expose differences from a new total without
+redistribution when the independently gated money unit is enabled. Unknown
+historical ownership may retain an old automatic amount; it is not proof of a
+manual edit. Enabled coordination rejects old uncaptured Lark writes outside
+the explicit updated manual entry. See [the protocol and rollout contract](docs/LARK_REFRESH_GENERATIONS.md).
+
 **总流程**：
 全部 Speed Lark、Payment Lark 和 Ramp 流程的完整集合；即使流程被打回、撤回、未识别项目或默认不计入动态成本，仍属于总流程。
 _Avoid_: 全项目汇总表、项目流程合并表

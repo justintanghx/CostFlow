@@ -2631,6 +2631,14 @@ class PostgresBusinessRepository:
                 from .dependency_scopes import lock_global_scope, lock_source_import_inputs
 
                 await lock_source_import_inputs(cur, org_id=user.org_id)
+                refresh_store = getattr(self, "source_refresh", None)
+                refresh_context = None
+                if source_key in {"speed_lark", "payment_lark"}:
+                    if refresh_store is not None:
+                        refresh_context = await refresh_store.validate(cur, body, user=user,
+                            session_id=body.actor_session_id)
+                    elif body.capture is not None:
+                        raise MutationRejected(409, "source_refresh_unavailable", "Collection coordination is unavailable")
                 await cur.execute(
                     """
                     insert into business_revisions(entity_key, revision)
@@ -2665,7 +2673,7 @@ class PostgresBusinessRepository:
                 from .lark_source_reconciliation import reconcile_lark_import
 
                 changes, source_conflicts, source_identity_mappings = await reconcile_lark_import(
-                    cur, body, changes, org_id=user.org_id)
+                    cur, body, changes, org_id=user.org_id, refresh_context=refresh_context)
                 if delta_import and body.preview_hash:
                     from .source_import_changes import source_delta_preview
 
@@ -3208,6 +3216,9 @@ class PostgresBusinessRepository:
                     where audit_id=%s""",
                     (Jsonb(payload), audit_id),
                 )
+                if refresh_context is not None:
+                    await refresh_store.finish(cur, refresh_context, user=user,
+                        session_id=body.actor_session_id, audit_id=audit_id, source_batch_id=source_batch_id)
         return response
 
     async def source_delta_result(self, body, *, user):
@@ -3242,18 +3253,37 @@ class PostgresBusinessRepository:
         async with conn:
             async with conn.cursor() as cur:
                 await cur.execute("set transaction isolation level repeatable read read only")
+                refresh_context = None
+                store = getattr(self, "source_refresh", None)
+                if body.capture is not None and store is None:
+                    raise MutationRejected(409, "source_refresh_unavailable", "Collection coordination is unavailable")
+                if store is not None and body.source_key in {"speed_lark", "payment_lark"}:
+                    refresh_context = await store.validate(cur, body, user=user,
+                        session_id=body.actor_session_id, lock=False)
                 changes = await plan_source_delta_changes(cur, body, org_id=user.org_id)
                 changes, conflicts, mappings = await reconcile_lark_import(
-                    cur, body, changes, org_id=user.org_id, lock_rows=False)
+                    cur, body, changes, org_id=user.org_id, lock_rows=False, refresh_context=refresh_context)
                 return source_delta_preview(body, changes, conflicts, mappings)
 
-    async def compare_source_inventory(self, body, *, user):
+    async def compare_source_inventory(self, body, *, user, actor_session_id=""):
         from .source_import_changes import compare_source_inventory
 
         conn = await self._pool.acquire()
         async with conn:
             async with conn.cursor() as cur:
-                await cur.execute("set transaction isolation level repeatable read read only")
+                if body.capture is not None:
+                    from .dependency_scopes import lock_source_import_inputs
+
+                    store = getattr(self, "source_refresh", None)
+                    if store is None:
+                        raise MutationRejected(409, "source_refresh_unavailable", "Collection coordination is unavailable")
+                    await lock_source_import_inputs(cur, org_id=user.org_id)
+                    await store.validate(cur, body, user=user, session_id=actor_session_id, seal=True)
+                else:
+                    await cur.execute("set transaction isolation level repeatable read read only")
+                    store = getattr(self, "source_refresh", None)
+                    if store is not None and body.source_key in {"speed_lark", "payment_lark"}:
+                        await store.validate(cur, body, user=user, session_id=actor_session_id, lock=False)
                 return await compare_source_inventory(cur, body, org_id=user.org_id)
 
     async def source_revision(self, *, source_kind: str, source_key: str) -> int:

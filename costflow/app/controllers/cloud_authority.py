@@ -8291,7 +8291,7 @@ class CloudAuthorityMixin:
                 ]
         return visible_patched or source_patched
 
-    def _v2_apply_completed_amount_mutation(self, entry, result) -> bool | None:
+    def _v2_apply_completed_amount_mutation(self, entry, result) -> bool | str | None:
         """Apply a verified supported amount receipt while projection catches up."""
 
         command = entry.get("command") if isinstance(entry, dict) else None
@@ -8323,9 +8323,24 @@ class CloudAuthorityMixin:
             else self.__dict__.get("_v2_cloud_snapshot")
         )
         current_scope = _cloud_scope_identity(getattr(current_snapshot, "scope", None))
+        target_scope = (
+            current_scope
+            if scoped_dialog is not None
+            else _cloud_scope_identity(self._v2_cloud_scope_for_mode(self._v2_view_mode))
+        )
+        retired = scoped_dialog is None and (
+            context.get("scope_identity") != current_scope
+            or context.get("scope_identity") != target_scope
+        )
+        if retired:
+            # Navigation can finish before this successful response arrives.
+            # Verify its original authority, without patching or granting
+            # editability to the newly visible view (or a still-loading scope).
+            current_snapshot = context.get("authority_snapshot")
+            current_scope = _cloud_scope_identity(getattr(current_snapshot, "scope", None))
         metadata_by_row = (
             {row_id: dict(context.get("authority_meta") or {})}
-            if scoped_dialog is not None
+            if scoped_dialog is not None or retired
             else self.__dict__.get("_v2_cloud_row_metadata") or {}
         )
         metadata = metadata_by_row.get(row_id)
@@ -8378,6 +8393,8 @@ class CloudAuthorityMixin:
             and edited_revision == expected_revision
         ):
             return False
+        if retired:
+            return "retired"
 
         metadata_updates = {}
         for candidate_row_id, candidate_metadata in metadata_by_row.items():
@@ -8588,6 +8605,9 @@ class CloudAuthorityMixin:
             self._v2_continue_authoritative_mutations(refresh=False)
             return
         amount_applied = self._v2_apply_completed_amount_mutation(entry, result)
+        if amount_applied == "retired":
+            self._v2_continue_authoritative_mutations(preserve_verified_surface=True)
+            return
         if amount_applied is not None:
             if amount_applied:
                 self._v2_rebase_queued_entity_mutations(entry, result)

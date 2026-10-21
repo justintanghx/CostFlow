@@ -43,7 +43,9 @@ async def apply_leaf_contract_allocation(cur, body, user, existing, *, restoring
                           (user.org_id, str(line.get("scope_cost_code") or "")))
         dictionary = await cur.fetchone()
         recognized = (str((dictionary or {}).get("code") or ""), str((dictionary or {}).get("description") or ""))
-    overrides = json.loads(existing.get("leaf_overrides_json") or "{}")
+    from .manual_source_amounts import edited_overrides
+
+    overrides = edited_overrides(existing, "attributed_contract")
     overrides["attributed_contract"] = line_id
     if recognized is None:
         await cur.execute("""update split_rows set leaf_overrides_json=%s,is_user_modified=1,

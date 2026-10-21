@@ -60,6 +60,7 @@ class Settings:
     login_failure_window_seconds: int = 15 * 60
     active_session_enforcement_enabled: bool = True
     lark_login_enabled: bool = False
+    lark_refresh_generations_enabled: bool = False
     runtime_environment: str = "development"
     trusted_proxy_ips: tuple[str, ...] = ()
     features: tuple[str, ...] = field(
@@ -177,6 +178,8 @@ class Settings:
                 cls.active_session_enforcement_enabled,
             ),
             lark_login_enabled=_bool("BUSINESS_API_LARK_LOGIN_ENABLED", cls.lark_login_enabled),
+            lark_refresh_generations_enabled=_bool("BUSINESS_API_LARK_REFRESH_GENERATIONS_ENABLED",
+                                                  cls.lark_refresh_generations_enabled),
             runtime_environment=_env("BUSINESS_API_ENVIRONMENT", cls.runtime_environment).lower(),
             trusted_proxy_ips=tuple(
                 item.strip()

@@ -98,6 +98,9 @@ class MutationDryRunRequest(BaseModel):
     @model_validator(mode="after")
     def validate_currency_authority(self) -> MutationDryRunRequest:
         validate_explicit_currency_mapping(self.payload)
+        if self.entity_type == "split_row" and any(
+                key in self.payload for key in ("__amount_origin_v1", "amount_origin", "leaf_overrides_json")):
+            raise ValueError("split amount provenance is server-owned")
         return self
 
 
@@ -201,6 +204,15 @@ class RecoverableMutationListResponse(BaseModel):
     has_more: bool = False
 
 
+class SourceCaptureBinding(BaseModel):
+    model_config = {"extra": "forbid"}
+    run_id: str = Field(pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+    generation: int = Field(ge=1)
+    export_scope_id: str = Field(min_length=1, max_length=128)
+    artifact_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    artifact_bytes: int = Field(gt=0, le=100 * 1024 * 1024)
+
+
 class SourceImportRequest(BaseModel):
     source_kind: Literal["source_rows"]
     source_key: str = Field(min_length=1)
@@ -220,9 +232,14 @@ class SourceImportRequest(BaseModel):
     file_sha256: str = ""
     reconciliation_plan_hash: str = ""
     ramp_resolutions: list[dict[str, Any]] = Field(default_factory=list)
+    capture: SourceCaptureBinding | None = None
+    lark_import_intent: Literal["manual_file"] | None = None
 
     @model_validator(mode="after")
     def inherit_currency_authority(self) -> SourceImportRequest:
+        if self.lark_import_intent is not None and (
+                self.source_key not in {"speed_lark", "payment_lark"} or self.capture is not None):
+            raise ValueError("manual Lark intent requires an uncaptured Lark import")
         (
             self.import_mode,
             self.form_key,
@@ -256,9 +273,16 @@ class SourceInventoryRequest(BaseModel):
     base_revision: int = Field(ge=0)
     import_mode: Literal["incremental", "snapshot"]
     items: list[SourceInventoryItem] = Field(max_length=100000)
+    capture: SourceCaptureBinding | None = None
+    lark_import_intent: Literal["manual_file"] | None = None
 
     @model_validator(mode="after")
     def validate_identity_set(self):
+        if self.lark_import_intent is not None and (
+                self.source_key not in {"speed_lark", "payment_lark"} or self.capture is not None):
+            raise ValueError("manual Lark intent requires an uncaptured Lark inventory")
+        if self.capture and (self.protocol != "source.delta.lark.v2" or self.import_mode != "incremental"):
+            raise ValueError("collection generations require incremental Lark inventory")
         if self.protocol == "source.delta.lark.v2" and self.source_key not in {"speed_lark", "payment_lark"}:
             raise ValueError("Lark inventory protocol requires a Lark source")
         keys = [item.record_key for item in self.items]
@@ -307,6 +331,12 @@ class SourceDeltaCommitRequest(SourceImportRequest):
 
     @model_validator(mode="after")
     def validate_inventory_binding(self):
+        if self.lark_import_intent != self.inventory.lark_import_intent:
+            raise ValueError("manual Lark intent does not match the inventory")
+        if self.capture != self.inventory.capture:
+            raise ValueError("source capture does not match the inventory")
+        if self.capture is not None and not self.preview_only and not self.preview_hash:
+            raise ValueError("automatic collection requires its bound preview before confirmation")
         if (self.source_key, self.base_revision, self.import_mode) != (
             self.inventory.source_key, self.inventory.base_revision, self.inventory.import_mode
         ):

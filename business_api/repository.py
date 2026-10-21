@@ -345,6 +345,14 @@ def _compact_source_inventory(payload: dict[str, object]) -> dict[str, object]:
     already belong to the versioned source inventory and are not business edits.
     The same normalization accepts historical audits containing the full list.
     """
+    # Keep historical request identities byte-compatible when the optional
+    # collection protocol is absent; old receipts did not contain null capture.
+    for optional in ("capture", "lark_import_intent"):
+        if payload.get(optional) is None:
+            payload = {key: value for key, value in payload.items() if key != optional}
+        if isinstance(payload.get("inventory"), Mapping) and payload["inventory"].get(optional) is None:
+            payload = {**payload, "inventory": {key: value for key, value in payload["inventory"].items()
+                                               if key != optional}}
     if not payload.get("preview_hash"):
         payload = {key: value for key, value in payload.items() if key != "preview_hash"}
     if payload.get("preview_only") is False:

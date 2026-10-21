@@ -1,4 +1,4 @@
-# CostFlow 2.4.7 original login appearance and international Lark sign-in
+# CostFlow 2.4.7 four-issue integration candidate
 
 Status: product-source candidate; not yet a signed or published 2.4.7 release.
 The published 2.4.6 assets remain immutable and form the intended upgrade baseline.
@@ -9,7 +9,9 @@ The candidate preserves the original login window's layout, colors, fonts,
 shadow and green/black animated panel from product baseline
 `1753f3df2819bf08a151971b518b8a1e7aecae9a`. The Lark entry already present in
 that baseline is retained alongside password sign-in and the update entry.
-The later visual experiments and editing-performance work are excluded.
+The later visual experiments are excluded. This integrated candidate also carries
+the source-refresh generation protocol, amount receipt/navigation correction,
+manual amount protection, and a short-lived permission-refresh lease fix.
 
 International Lark authorization opens in the system browser. The server verifies
 company identity and permissions, and the desktop verifies the issued session
@@ -32,21 +34,29 @@ the existing version providers. Installer and Velopack version arguments must
 match the new baked version; a previous 2.4.6 binary cannot be relabelled 2.4.7.
 Historical release documents, fixtures and immutable assets are not rewritten.
 
-The separate release thread owns the 2.4.7/previous-2.4.6 controller and signing,
-installation and upgrade chain. This product-source change does not modify those
-controllers, certificate policy, qualification requirements, production feed,
-server image, migration state or minimum-client-version policy.
+The release owner binds signing, installation and the 2.4.6-to-2.4.7 upgrade to
+this exact integrated source. Source-refresh generation and manual amount behavior
+require the matching Business API and worker code plus migration 088. Keep
+`BUSINESS_API_LARK_REFRESH_GENERATIONS_ENABLED=0` and
+`BUSINESS_API_MANUAL_SOURCE_AMOUNTS_ENABLED=0` until the reviewed rollout sequence
+in [LARK_REFRESH_GENERATIONS.md](LARK_REFRESH_GENERATIONS.md) is complete. The
+certificate policy, production feed and minimum-client-version policy are not
+changed by this source candidate.
 
 ## Evidence and remaining qualification
 
 Existing evidence for the unchanged 1753 login implementation includes targeted
 Lark/configuration checks, isolated Qt/client interaction checks, real server
 OAuth/session/logout verification and the user's successful desktop-login report.
-Those results are not a passing 2.4.7 full Gate, signed build or installation test.
-Earlier pristine-baseline Gate failures remain documented and are not waived here.
+Those results are not a new-client real sign-in, signed build or installation
+test. The generation candidate has isolated real-PostgreSQL and two-HTTP-client
+tests, but no installed two-computer reproduction; the permission fix has isolated
+Qt/controller regression evidence. None of these results proves live service
+activation or production migration.
 
-Before publication, bind the final integrated source commit/tree, required Gate
-result, one corresponding locked build, approved signer, signed asset hashes,
-isolated installation and 2.4.6-to-2.4.7 upgrade acceptance. Preserve rollback and
-feed-last readback requirements. The already deployed Lark server does not need
-redeployment merely because the desktop retains its original appearance.
+The urgent four-issue scope uses fresh, truthfully bounded targeted evidence in
+place of a new full product Gate. Before publication, bind the final integrated
+commit/tree, corresponding locked build, approved signer, signed asset hashes,
+isolated installation and startup, and the 2.4.6-to-2.4.7 upgrade. Verify the
+matching API/worker, migration readiness and rollout order before enabling either
+new server flag. Preserve rollback and feed-last readback requirements.

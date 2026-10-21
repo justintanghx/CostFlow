@@ -1306,6 +1306,17 @@ def _runtime_style_defaults(
                 tip("recognized_vendor_name", "grid.tooltip.vendor.unmatched")
 
         warning_flags = _text(value("warning_flags")).casefold()
+        if "legacy_manual_amount_unknown" in warning_flags:
+            backgrounds["split_amount"] = ui_colors.WARN
+            tips.setdefault("split_amount", {"message_key": "grid.tooltip.cell.user_modified",
+                                             "params": {"legacy_amount_origin": True}})
+        if "manual_split_total_mismatch:" in warning_flags:
+            import re
+
+            difference = re.search(r"manual_split_total_mismatch:([-\d.]+):([-\d.]+):([-\d.]+)", warning_flags)
+            if difference:
+                tips["split_amount"] = {"message_key": "grid.tooltip.split.flow_total_mismatch", "params": {
+                    "flow_amount": difference[1], "split_total": difference[2], "difference": difference[3]}}
         if any(
             flag in warning_flags
             for flag in ("cost_code_count_mismatch", "unknown_cost_code")
@@ -1317,6 +1328,7 @@ def _runtime_style_defaults(
                 "split_amount_total_mismatch",
                 "amount_assumed_average",
                 "amount_needs_user",
+                "legacy_manual_amount_unknown",
             )
         ):
             backgrounds["split_amount"] = ui_colors.WARN
