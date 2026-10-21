@@ -545,7 +545,7 @@ class LoginForm(QWidget):
 
         self.btn_lark = QPushButton(_ui_t("login.lark.submit"), page)
         try:
-            lark_enabled = self._client._setting("cloud.lark_login_enabled") != "0"
+            lark_enabled = self._client._setting("cloud.lark_login_enabled") in (None, "1")
         except (AttributeError, TypeError):
             lark_enabled = False
         self.btn_lark.setVisible(lark_enabled)

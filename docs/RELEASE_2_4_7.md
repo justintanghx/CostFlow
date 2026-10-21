@@ -21,6 +21,7 @@ or email domain. Server credentials remain on the server.
 
 The desktop Lark entry is visible by default for this release. The device-private
 setting `cloud.lark_login_enabled=0` explicitly hides it; `1` also shows it.
+An unrecognized setting value leaves the entry hidden.
 Server-side enablement and identity/permission checks still govern whether login
 can complete. Verify the deployed server configuration and a real sign-in in the
 isolated signed-client canary. Password login remains available.
