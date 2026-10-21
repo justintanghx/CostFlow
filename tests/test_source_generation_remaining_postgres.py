@@ -5,6 +5,7 @@ Do not count preparation or collection as executed acceptance.
 """
 import asyncio
 import json
+import selectors
 import socket
 import threading
 import time
@@ -52,7 +53,15 @@ def _serve(app, *, lose_commit=False):
     sock.bind(("127.0.0.1", 0))
     sock.listen(32)
     server = uvicorn.Server(uvicorn.Config(Boundary(), log_level="critical", access_log=False))
-    thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
+    def serve():
+        # Psycopg async requires a selector loop on Windows as well as Linux.
+        loop = asyncio.SelectorEventLoop(selectors.SelectSelector())
+        asyncio.set_event_loop(loop)
+        try:
+            loop.run_until_complete(server.serve(sockets=[sock]))
+        finally:
+            loop.close()
+    thread = threading.Thread(target=serve, daemon=True)
     thread.start()
     deadline = time.monotonic() + 5
     while not server.started and thread.is_alive() and time.monotonic() < deadline:
@@ -82,6 +91,7 @@ def _capture(http, directory, *, heartbeat=False, user="user-1", session="sessio
 def _workbook(path, amount):
     """Three real Speed sheets consumed by the unchanged official parser."""
     from openpyxl import Workbook
+
     from costflow.integrations.source_ingestion import SOURCE_TO_EXPECTED_SHEETS
 
     book = Workbook()
@@ -107,7 +117,11 @@ def _lifecycle(http, capture, tmp_path, amount, *, transport_retries=0):
         _pending_identity_slot,
         _save_pending_identity,
     )
-    from costflow.services.raw_file_import_client import HttpxRawImportTransport, RawFileImportClient, RawImportRequest
+    from costflow.services.raw_file_import_client import (
+        HttpxRawImportTransport,
+        RawFileImportClient,
+        RawImportRequest,
+    )
     from costflow.services.source_delta import SourceDeltaWorker
 
     path = Path(capture.download_dir) / "synthetic-export.xlsx"
@@ -193,7 +207,7 @@ def test_real_120_second_lease_and_30_second_capture_heartbeat(postgres_dsn, tmp
             # Includes the final explicit read; the first four requests must
             # have come from the unchanged periodic heartbeat.
             assert len(renews) >= 5
-            intervals = [renews[0] - started, *[b - a for a, b in zip(renews[:3], renews[1:4])]]
+            intervals = [renews[0] - started, *[b - a for a, b in zip(renews[:3], renews[1:4], strict=True)]]
             assert all(27 <= seconds <= 45 for seconds in intervals), intervals
             record_property("actual_wait_seconds", round(time.monotonic() - started, 3))
             record_property("heartbeat_intervals_seconds", json.dumps(intervals))
@@ -214,7 +228,11 @@ def _scalar_snapshot(dsn):
 @pytest.mark.parametrize("money", [False, True])
 def test_atomic_scalar_note_recognition_amount_routing_and_idempotence(postgres_dsn, monkeypatch, money):
     from business_api.deferred_project_publication import DEFERRED_PUBLICATION_MODE
-    from business_api.flow_financial_changes import FinancialLeafBaseline, publish_financial_leaf_baseline, publish_resolved_financial_leaf_outputs
+    from business_api.flow_financial_changes import (
+        FinancialLeafBaseline,
+        publish_financial_leaf_baseline,
+        publish_resolved_financial_leaf_outputs,
+    )
     from business_api.impact import ImpactGraph
     from business_api.models import MutationDryRunRequest, UserContext
     from business_api.postgres_repository import PostgresBusinessRepository
@@ -307,12 +325,13 @@ def test_atomic_scalar_note_recognition_amount_routing_and_idempotence(postgres_
 def test_two_synthetic_http_clients_converge_after_alternating_real_workbook_imports(postgres_dsn, tmp_path):
     """Two HTTP clients and SQLite pending stores; no device, Qt or live-SSE claim."""
     import httpx
+
     from business_api.change_events import PostgresChangeEventStore
     from business_api.postgres_read_models import PostgresReadModelProvider
     from business_api.postgres_repository import PostgresBusinessRepository
+    from costflow.integrations.source_ingestion import transform_artifact_to_flow_rows
     from costflow.services.flow_bundle import read_flow_bundle
     from costflow.services.runtime_presentation import PRESENTATION_CONTRACT_VERSION
-    from costflow.integrations.source_ingestion import transform_artifact_to_flow_rows
     from tests.test_lark_parent_identity_postgres import finish_jobs
     from tests.test_leaf_flow_projection_jobs import _cost_code_rows
     from tests.test_source_generation_lease_postgres import _refresh_test_admin

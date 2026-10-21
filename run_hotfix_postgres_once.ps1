@@ -17,8 +17,13 @@ try {
     $started = $true
     $ready = $false
     for ($i = 0; $i -lt 60; $i++) {
-        docker exec $name pg_isready -U postgres -d costflow_shadow *> $null
-        if ($LASTEXITCODE -eq 0) { $ready = $true; break }
+        # The image briefly starts a socket-only server during initdb, then
+        # stops it. Do not mistake that transient server for the final one.
+        $startupLog = docker logs $name 2>&1 | Out-String
+        if ($startupLog.Contains('PostgreSQL init process complete; ready for start up.')) {
+            docker exec $name pg_isready -U postgres -d costflow_shadow *> $null
+            if ($LASTEXITCODE -eq 0) { $ready = $true; break }
+        }
         Start-Sleep -Milliseconds 500
     }
     if (-not $ready) { throw 'Isolated PostgreSQL did not become ready' }

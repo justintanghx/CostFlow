@@ -726,6 +726,9 @@ async def _append_change_event(
     from psycopg.types.json import Jsonb
 
     event_id = uuid.uuid4().hex
+    # Scope/redact only the event envelope. The original snapshot has already
+    # been persisted for idempotent replay and must also remain the first ACK.
+    authoritative = dict(authoritative)
     invalidation = dict(authoritative.get("invalidation") or {})
     if body.entity_type == "financial_ledger":
         # SSE carries a revision signal, never imported bank/payment details.

@@ -2,6 +2,8 @@
 
 import asyncio
 import copy
+import multiprocessing
+import os
 import selectors
 import socket
 import sys
@@ -9,11 +11,14 @@ import threading
 import time
 import traceback
 import uuid
+from pathlib import Path
+from types import SimpleNamespace
 
 import httpx
 import pytest
 import uvicorn
 from PyQt6.QtCore import Qt, QTimer
+from PyQt6.QtWidgets import QApplication, QMessageBox
 
 from business_api.app import create_app
 from business_api.change_events import PostgresChangeEventStore
@@ -23,7 +28,9 @@ from business_api.impact import ImpactGraph
 from business_api.models import SourceImportRequest, UserContext
 from business_api.postgres_read_models import PostgresReadModelProvider
 from business_api.postgres_repository import PostgresBusinessRepository
+from costflow.services.business_api_client import BusinessApiClient
 from costflow.services.cloud_runtime import (
+    CloudRuntimeError,
     CloudScope,
     HttpCloudRuntime,
     HttpxCloudRuntimeAdapter,
@@ -44,6 +51,61 @@ postgres_dsn = _postgres_dsn
 pytestmark = pytest.mark.parametrize("postgres_dsn", ["production_occ"], indirect=True)
 
 
+def _cold_desktop_readback(connection, base_url, root, supplier_row_id, contract_id):
+    """Start a separate source GUI process with no shared window or cache."""
+    from tests.conftest import _silence_dialogs
+
+    root = Path(root)
+    root.mkdir()
+    app = QApplication([])
+    patch = pytest.MonkeyPatch()
+    _silence_dialogs.__wrapped__(patch, SimpleNamespace(node=SimpleNamespace(get_closest_marker=lambda _name: None)))
+    fixture = _main_window.__wrapped__(app, root, patch)
+    window = next(fixture)
+    runtime = None
+    try:
+        api = BusinessApiClient(base_url=base_url, token_provider=lambda: "desktop-b",
+            actor_session_id_provider=lambda: "session-desktop-b", version_provider=lambda: "2.4.7",
+            diagnostics_enabled=False)
+        patch.setattr("costflow.services.business_api_read_models.build_business_api_client_from_cloud", lambda *_: api)
+        window.session = SimpleNamespace(user_id="desktop-b")
+        window._costflow_cloud = SimpleNamespace(is_configured=True, is_logged_in=True,
+            session_id=lambda: "session-desktop-b")
+        adapter = HttpxCloudRuntimeAdapter(base_url=base_url, token_provider=lambda: "desktop-b",
+            session_id_provider=lambda: "session-desktop-b",
+            session_registrar=lambda: SessionReady("desktop-b", "session-desktop-b", True),
+            client=httpx.Client(trust_env=False))
+        runtime = HttpCloudRuntime(adapter, cache=VerifiedSnapshotStore(root / "cache.sqlite", protector=_Protector()))
+        window._v2_configure_cloud_runtime(runtime, account_id="desktop-b", org_id="local", project_id="project-1",
+            authorized_project_ids=("project-1", "project-2"), scope_factory=CloudScope, mutation_factory=MutationCommand)
+        window._v2_view_mode = ViewMode.COST_CODE
+        window._v2_flow_group_by_cost_code = False
+        window.show()
+        assert window._v2_request_authoritative_view()
+        assert _wait_until(app, lambda: window._v2_cloud_snapshot is not None
+            and window._v2_cloud_loading_scope is None, timeout=20)
+        pending = window._v2_cloud_row_payload("scope:01-01-0020")["subject_unincurred_dynamic_cost"]
+        assert float(str(pending).replace(",", "")) == 125
+        assert window._v2_cloud_row_payload(supplier_row_id)["recognized_vendor_name"] == "Alternate supplier"
+        window._v2_on_view_mode_changed(ViewMode.CONTRACT_LEDGER)
+        assert _wait_until(app, lambda: window._v2_cloud_snapshot is not None
+            and window._v2_cloud_snapshot.scope.view_key == "contract_ledger"
+            and window._v2_cloud_loading_scope is None, timeout=20)
+        assert window._v2_dyn_grid.grid_model().row_for_id(contract_id) is None
+        connection.send({"status": "passed", "pid": os.getpid(), "pending": 125,
+                         "supplier": "Alternate supplier", "contract_deleted": True})
+    except BaseException as error:
+        connection.send({"status": "failed", "type": type(error).__name__, "message": str(error)})
+        raise
+    finally:
+        window._v2_cancel_cloud_change_listener()
+        if runtime is not None:
+            runtime.close()
+        fixture.close()
+        patch.undo()
+        connection.close()
+
+
 def test_two_desktops_edit_code_and_amount_without_waiting_for_other_project(
         postgres_dsn, monkeypatch, loaded_window, qapp, tmp_path, sample_source_bundle, record_property):
     monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", DEFERRED_PUBLICATION_MODE)
@@ -60,6 +122,19 @@ def test_two_desktops_edit_code_and_amount_without_waiting_for_other_project(
         supabase_url="http://unused-auth", supabase_anon_key="synthetic"), auth_backend=Auth(),
         session_checker=FakeSessionChecker(), repository=repository,
         read_model_provider=provider, change_event_store=events)
+    mutation_requests = []
+    @app.middleware("http")
+    async def observe_mutation(request, call_next):
+        observed = request.method == "POST" and request.url.path in {"/mutations", "/mutations/batch"}
+        try:
+            response = await call_next(request)
+        except Exception:
+            if observed:
+                mutation_requests.append((request.headers.get("Idempotency-Key"), 500))
+            raise
+        if observed:
+            mutation_requests.append((request.headers.get("Idempotency-Key"), response.status_code))
+        return response
     loop = asyncio.SelectorEventLoop(selectors.SelectSelector())
     sock = socket.socket()
     sock.bind(("127.0.0.1", 0))
@@ -94,8 +169,13 @@ def test_two_desktops_edit_code_and_amount_without_waiting_for_other_project(
             await conn.execute("insert into cloud_cost_code_dict(org_id,code,description,level) values "
                 "('local','01-00-0000','General',1),('local','01-01-0000','Labor',2),"
                 "('local','01-01-0010','Original',3),('local','01-01-0020','Changed',3)")
+            await conn.execute("insert into cloud_vendor_master(org_id,vendor_id,vendor_name) values "
+                "('local','vendor-a','Acme'),('local','vendor-b','Alternate supplier')")
             await conn.execute("insert into business_contract_rollup_outputs(output_revision,job_id,job_type,row_count) "
                                "values(1,'desktop-contracts','recalculate_contract_rollups',0)")
+            await conn.execute("insert into business_projection_revisions(projection_key,revision) "
+                               "values('contract_rollup',1) on conflict(projection_key) "
+                               "do update set revision=excluded.revision")
         source = [{"record_key": f"speed_lark:request:desktop-{p}-{i}", "request_no": f"20260909{p}{i:03}",
                    "amount": "100", "flow_split_amount": "100", "payee": "Acme", "status": "Approved",
                    "flow_type": "Speed Lark", "desc_project": name, "desc_cost_code": "01-01-0010",
@@ -133,6 +213,20 @@ def test_two_desktops_edit_code_and_amount_without_waiting_for_other_project(
             peer_fixture = _main_window.__wrapped__(qapp, peer_path, peer_patch)
             windows.append(_loaded_window.__wrapped__(next(peer_fixture), sample_source_bundle))
             for number, (account, window) in enumerate(zip(users, windows, strict=True), start=1):
+                def permission_transport(method, url, headers, body):
+                    response = httpx.request(method, url, headers=headers, content=body, trust_env=False)
+                    return response.status_code, response.text
+                permission_client = BusinessApiClient(base_url=base_url,
+                    token_provider=lambda account=account: account,
+                    actor_session_id_provider=lambda account=account: f"session-{account}",
+                    version_provider=lambda: "2.4.7", transport=permission_transport,
+                    diagnostics_enabled=False)
+                window.session = SimpleNamespace(user_id=account, role="super_admin")
+                window._costflow_cloud = SimpleNamespace(is_configured=True, is_logged_in=True,
+                    session_id=lambda account=account: f"session-{account}",
+                    test_permission_client=permission_client)
+                peer_patch.setattr("costflow.services.business_api_read_models.build_business_api_client_from_cloud",
+                    lambda db, cloud: cloud.test_permission_client)
                 adapter = HttpxCloudRuntimeAdapter(base_url=base_url,
                     token_provider=lambda account=account: account,
                     session_id_provider=lambda account=account: f"session-{account}",
@@ -174,6 +268,8 @@ def test_two_desktops_edit_code_and_amount_without_waiting_for_other_project(
                 assert window._v2_request_authoritative_view()
                 assert _wait_until(qapp, lambda window=window: window._v2_cloud_snapshot is not None, timeout=10)
                 assert window._v2_cloud_change_worker.isRunning()
+                assert _wait_until(qapp, lambda window=window:
+                    window._v2_permission_snapshot_state == "ready", timeout=10)
 
             originals = [window._v2_cloud_snapshot for window in windows]
             original_payloads = [copy.deepcopy(snapshot.payload) for snapshot in originals]
@@ -320,7 +416,37 @@ def test_two_desktops_edit_code_and_amount_without_waiting_for_other_project(
             pending_index = model.index(model.row_for_id(pending_row.row_id),
                 next(i for i, column in enumerate(model.columns()) if column.key == pending_field))
             before_pending_hash = windows[0]._v2_cloud_snapshot.content_hash
+            # Reproduce the production ACL failure, retain its exact pending
+            # request, and recover only through the user's retry-menu action.
+            from psycopg import Connection, conninfo, sql
+            options = conninfo.conninfo_to_dict(postgres_dsn)["options"]
+            with Connection.connect(os.environ["COSTFLOW_TEST_POSTGRES_ADMIN_DSN"], options=options) as admin:
+                schema = admin.execute("select current_schema()").fetchone()[0]
+                admin.execute(sql.SQL("revoke insert, update on {}.cloud_cost_code_overrides from costflow_business")
+                              .format(sql.Identifier(schema)))
             assert model.setData(pending_index, "125", Qt.ItemDataRole.EditRole)
+            history = windows[0]._v2_undo_stack
+            assert _wait_until(qapp, lambda: bool(history.pending) and history.worker is None
+                and windows[0]._v2_cloud_active_mutation is None, timeout=15)
+            original_pending = copy.deepcopy(history.pending)
+            retry_key = original_pending["idempotency_key"]
+            assert (retry_key, 500) in mutation_requests
+            assert history.blocks_new_edits()
+            with Connection.connect(os.environ["COSTFLOW_TEST_POSTGRES_ADMIN_DSN"], options=options) as admin:
+                migration = Path("business_api/sql/089_cost_code_override_runtime_write.sql").read_text(encoding="utf-8")
+                admin.execute(migration.replace("public.", '"' + schema + '".'))
+            menu = windows[0].btn_undo_tb.menu()
+            menu._populate()
+            assert menu._content._targets == [-1]
+            assert _wait_until(qapp, history._available, timeout=5), (
+                history.identity, history._scope(), bool(history.worker),
+                bool(windows[0]._v2_cloud_mutation_worker))
+            menu._content._list.itemClicked.emit(menu._content._list.item(0))
+            assert _wait_until(qapp, lambda: history.worker is None and history.pending is None, timeout=15), (
+                bool(history.pending), bool(history.worker), windows[0].lbl_table_hint.text(),
+                [(key, status) for key, status in mutation_requests if key == retry_key])
+            assert [(key, status) for key, status in mutation_requests if key == retry_key] == [
+                (retry_key, 500), (retry_key, 200)]
             assert _wait_until(qapp, lambda: windows[0]._v2_cloud_active_mutation is None
                 and windows[0]._v2_cloud_snapshot.content_hash != before_pending_hash
                 and not windows[0]._v2_cloud_page_unavailable_reason, timeout=45), (
@@ -334,6 +460,9 @@ def test_two_desktops_edit_code_and_amount_without_waiting_for_other_project(
                         "and cost_code=%s and field_key='unincurred'",
                         (pending_descriptor["payload"]["cost_code"],))).fetchone()
                     assert row is not None and float(row["override_value"]) == 125
+                    count = await (await conn.execute(
+                        "select count(*) as n from business_mutations where idempotency_key=%s", (retry_key,))).fetchone()
+                    assert count["n"] == 1
             run(verify_pending_override())
             # Projection and SSE may publish after the mutation ACK. Poll the
             # independent HTTP reader for the terminal value, not an earlier
@@ -356,6 +485,100 @@ def test_two_desktops_edit_code_and_amount_without_waiting_for_other_project(
                 pending_row.row_id, peer.get("last_value"))
             assert _wait_until(qapp, lambda: windows[0]._v2_cloud_snapshot.content_hash
                 == peer["snapshot"].manifest.content_hash, timeout=15)
+
+            vendor_field = "recognized_vendor_name"
+            vendor_rows = [row for row in model.rows()
+                           if not row.is_group and vendor_field in (row.editable_override or ())]
+            assert len(vendor_rows) == 2
+            vendor_row_id = vendor_rows[0].row_id
+            vendor_index = model.index(model.row_for_id(vendor_row_id),
+                next(i for i, column in enumerate(model.columns()) if column.key == vendor_field))
+            assert model.flags(vendor_index) & Qt.ItemFlag.ItemIsEditable
+            assert model.setData(vendor_index, "Alternate supplier", Qt.ItemDataRole.EditRole)
+            def supplier_published():
+                try:
+                    independent = runtimes[1].revalidate_authoritative_snapshot(
+                        CloudScope("desktop-b", "local", "project-1", "cost_code"))
+                except CloudRuntimeError as error:
+                    if error.code in {"runtime_snapshot_pending", "runtime_transfer_pending"}:
+                        return False
+                    raise
+                item = next(row for row in independent.payload["rows"] if row["row_key"] == vendor_row_id)
+                return item["values"].get(vendor_field) == "Alternate supplier"
+            assert _wait_until(qapp, supplier_published, timeout=30), windows[0]._v2_cloud_last_mutation_error
+            async def verify_supplier():
+                descriptor = windows[0]._v2_cloud_row_metadata[vendor_row_id]["field_mutations"][vendor_field]
+                async with repository._pool.connection() as conn:
+                    row = await (await conn.execute(
+                        "select leaf_overrides_json::jsonb->>'recognized_vendor_name' as name, "
+                        "leaf_overrides_json::jsonb->>'recognized_vendor_id' as vendor_id "
+                        "from split_rows where org_id='local' and row_id=%s",
+                        (descriptor["entity_id"],))).fetchone()
+                    assert dict(row) == {"name": "Alternate supplier", "vendor_id": "vendor-b"}
+            run(verify_supplier())
+
+            # Seed one disposable contract through the real API, then delete
+            # it using the actual toolbar button and live permission snapshot.
+            contract_id = "desktop-delete-contract"
+            create_id = uuid.uuid4().hex
+            response = httpx.post(base_url + "/mutations", trust_env=False, headers={
+                "Authorization": "Bearer desktop-a", "X-CostFlow-Actor-Session-Id": "session-desktop-a",
+                "X-CostFlow-Client-Version": "2.4.7", "Idempotency-Key": create_id}, json={
+                    "operation": "upsert", "entity_type": "contract_ledger", "entity_id": contract_id,
+                    "expected_revision": 0, "client_mutation_id": create_id,
+                    "payload": {"project_id": "project-1", "contract_no": "HOTFIX-TEST",
+                                "contract_name": "Disposable acceptance contract", "contract_amount": 0}})
+            assert response.status_code == 200, response.text
+            windows[0]._v2_on_view_mode_changed(ViewMode.CONTRACT_LEDGER)
+            def contract_visible():
+                if worker_future.done():
+                    worker_future.result()
+                snapshot = windows[0]._v2_cloud_snapshot
+                return (snapshot is not None and snapshot.scope.view_key == "contract_ledger"
+                    and windows[0]._v2_dyn_grid.grid_model().row_for_id(contract_id) is not None
+                    and windows[0]._v2_cloud_loading_scope is None)
+            assert _wait_until(qapp, contract_visible, timeout=30), windows[0]._v2_cloud_last_mutation_error
+            ledger_model = windows[0]._v2_dyn_grid.grid_model()
+            windows[0]._v2_dyn_grid.selectRow(ledger_model.row_for_id(contract_id))
+            monkeypatch.setattr(QMessageBox, "question", lambda *args, **kwargs: QMessageBox.StandardButton.Yes)
+            notices = []
+            monkeypatch.setattr(QMessageBox, "warning", lambda *args, **kwargs: notices.append(args))
+            button = windows[0]._v2_top_toolbar.btn_master_del_row
+            assert button.isEnabled() and not button.isHidden()
+            button.click()
+            assert _wait_until(qapp, lambda: windows[0]._v2_cloud_active_mutation is None
+                and windows[0]._v2_dyn_grid.grid_model().row_for_id(contract_id) is None, timeout=30), (
+                    windows[0]._v2_cloud_last_mutation_error, notices)
+            assert notices == []
+            async def verify_deleted_contract():
+                async with repository._pool.connection() as conn:
+                    row = await (await conn.execute(
+                        "select is_deleted from cloud_contract_ledger where org_id='local' and id=%s",
+                        (contract_id,))).fetchone()
+                    assert row is not None and row["is_deleted"] == 1
+            run(verify_deleted_contract())
+            independent = runtimes[1].revalidate_authoritative_snapshot(
+                CloudScope("desktop-b", "local", "project-1", "contract_ledger"))
+            assert contract_id not in {row["row_key"] for row in independent.payload["rows"]}
+            context = multiprocessing.get_context("spawn")
+            parent_pipe, child_pipe = context.Pipe()
+            cold = context.Process(target=_cold_desktop_readback,
+                args=(child_pipe, base_url, str(tmp_path / "cold-desktop"), vendor_row_id, contract_id))
+            cold.start()
+            child_pipe.close()
+            try:
+                assert _wait_until(qapp, parent_pipe.poll, timeout=50), "Cold GUI process produced no result"
+                cold_result = parent_pipe.recv()
+                assert cold_result["status"] == "passed", cold_result
+                assert cold_result["pid"] != os.getpid()
+                cold.join(timeout=15)
+                assert cold.exitcode == 0, cold.exitcode
+                record_property("cold_source_gui_readback", cold_result)
+            finally:
+                if cold.is_alive():
+                    cold.terminate()
+                    cold.join(timeout=5)
+                parent_pipe.close()
             record_property("fixture", "four real sources; two Qt desktops; loopback HTTP; automatic SSE; real PG jobs and OCC")
             worker_stop.set()
             worker_future.result(timeout=10)
@@ -366,15 +589,20 @@ def test_two_desktops_edit_code_and_amount_without_waiting_for_other_project(
             peer_fixture.close()
             peer_fixture = None
     finally:
-        if sys.exc_info()[0] is not None:
+        failed = sys.exc_info()[0] is not None
+        if failed:
             # A native teardown failure must not erase the first failed
             # financial/ACK/SSE assertion from the captured diagnostic log.
             traceback.print_exc()
         release_first_ack.set()
         heartbeat.stop()
         worker_stop.set()
+        worker_error = None
         if worker_future is not None:
-            worker_future.result(timeout=15)
+            try:
+                worker_future.result(timeout=15)
+            except Exception as error:
+                worker_error = error
         for window in windows:
             if window is loaded_window or peer_fixture is not None:
                 window._v2_cancel_cloud_change_listener()
@@ -387,3 +615,5 @@ def test_two_desktops_edit_code_and_amount_without_waiting_for_other_project(
         sock.close()
         provider.close()
         assert not thread.is_alive() and not errors, errors
+        if worker_error is not None and not failed:
+            raise worker_error
