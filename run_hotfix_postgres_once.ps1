@@ -1,3 +1,9 @@
+param(
+    [string[]]$TestPaths = @(
+        'tests/test_cost_code_override_runtime_acl_postgres.py',
+        'tests/test_cloud_edit_responsiveness_postgres.py::test_two_desktops_edit_code_and_amount_without_waiting_for_other_project'
+    )
+)
 $ErrorActionPreference = 'Stop'
 $name = 'costflow-hotfix-089-' + [guid]::NewGuid().ToString('N').Substring(0, 12)
 $adminPassword = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(24))
@@ -32,9 +38,7 @@ try {
     $env:COSTFLOW_TEST_POSTGRES_DSN = "postgresql://costflow_business:$runtimePassword@127.0.0.1:$port/costflow_shadow"
     $env:QT_QPA_PLATFORM = 'offscreen'
     Write-Host "Running isolated PostgreSQL regression on 127.0.0.1:$port"
-    & '..\venv-e1753a97-3137-private-temp\Scripts\python.exe' -m pytest -q `
-        tests/test_cost_code_override_runtime_acl_postgres.py `
-        tests/test_cloud_edit_responsiveness_postgres.py::test_two_desktops_edit_code_and_amount_without_waiting_for_other_project
+    & '..\venv-e1753a97-3137-private-temp\Scripts\python.exe' -m pytest -q @TestPaths
     if ($LASTEXITCODE -ne 0) { throw 'Isolated PostgreSQL regression failed' }
 }
 finally {

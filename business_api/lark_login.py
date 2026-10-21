@@ -208,6 +208,19 @@ class LarkLoginService:
         if not secrets.compare_digest(
             row["proof_hash"], self._proof_hash(employee, row["user_id"])
         ):
+            # A complete paginated group listing can still straddle a group
+            # update. Deny this request and require a second independent proof
+            # before revoking every device for the identity.
+            try:
+                confirmed = await self.provider.employee(identity)
+            except AuthBackendUnavailable:
+                raise
+            except AuthError:
+                raise lark_error("lark_proof_indeterminate", unavailable=True) from None
+            if secrets.compare_digest(
+                row["proof_hash"], self._proof_hash(confirmed, row["user_id"])
+            ):
+                raise lark_error("lark_proof_indeterminate", unavailable=True)
             await self.store.revoke_identity(identity.values())
             raise lark_error("lark_membership_or_permissions_changed")
         user = await self._current_user(employee, row["user_id"])

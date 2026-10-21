@@ -342,6 +342,27 @@ def test_transient_group_pagination_change_denies_request_without_revoking_eithe
         assert client.get("/auth/me", headers=headers(second)).status_code == 200
 
 
+def test_one_transient_complete_group_miss_does_not_revoke_other_device(monkeypatch):
+    h = Harness(editor_policy=chat_policy())
+    with h.client() as client:
+        first = h.finish(client, h.start(client))
+        second = h.finish(client, h.start(client))
+        employee = h.provider.employee
+        calls = 0
+
+        async def once_missing(identity):
+            nonlocal calls
+            calls += 1
+            result = await employee(identity)
+            return replace(result, group_editor=False) if calls == 1 else result
+
+        monkeypatch.setattr(h.provider, "employee", once_missing)
+        assert client.get("/auth/me", headers=headers(first)).status_code == 503
+        assert calls == 2
+        assert all(not row["revoked"] for row in h.store.sessions.values())
+        assert client.get("/auth/me", headers=headers(second)).status_code == 200
+
+
 def test_complete_group_proof_has_an_overall_deadline(monkeypatch):
     from business_api import lark_provider
 
