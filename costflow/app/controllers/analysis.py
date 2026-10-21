@@ -2479,7 +2479,9 @@ class AnalysisMixin(FinancialLedgerMixin, SupplierRecodeMixin, IndependentViewsM
         """删除当前选中的标准项目 / 标准供应商行(软删除); 「无法对应」/「空」行不可删。"""
         from costflow.services.i18n import t
 
-        if not self._v2_guard_edit(t("master.delete.title")):
+        if not self._v2_guard_edit(
+            t("master.delete.title"), on_allowed=self._v2_master_delete_selected,
+        ):
             return
         kind = self._v2_master_view_kind()
         if kind == "cost_code_dict":

@@ -197,8 +197,8 @@ Legacy grant objects have `department_ids`, `role`, `project_ids`, and
 `organization_read`. Editor project scope and existing edit/import/report rules
 still require reviewed deployment configuration.
 
-The desktop entry additionally requires device-private setting
-`cloud.lark_login_enabled=1`; it is hidden by default. Changing that setting
+In 2.4.7 the desktop entry is visible by default; device-private setting
+`cloud.lark_login_enabled=0` hides it explicitly. Changing that setting
 cannot enable a disabled server. The existing version gate also protects start
 and poll. The browser callback alone is exempt from the desktop-version header.
 

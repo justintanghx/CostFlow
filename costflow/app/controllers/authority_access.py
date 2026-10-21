@@ -23,6 +23,8 @@ class AuthorityAccessMixin:
     """Keep permission network reads off the Qt thread and fail closed."""
 
     _V2_PERMISSION_SNAPSHOT_LEASE_SECONDS = 30.0
+    _V2_PERMISSION_SNAPSHOT_REFRESH_SECONDS = 15.0
+    _V2_PERMISSION_SNAPSHOT_TIMEOUT_SECONDS = 10.0
 
     def _v2_permission_request_identity(
         self,
@@ -147,8 +149,7 @@ class AuthorityAccessMixin:
         ):
             return True
         if (
-            not force
-            and self.__dict__.get("_v2_permission_snapshot_state") == "loading"
+            self.__dict__.get("_v2_permission_snapshot_state") == "loading"
             and self.__dict__.get("_v2_permission_snapshot_request")
             == request_identity
         ):
@@ -180,22 +181,28 @@ class AuthorityAccessMixin:
                 cancel()
         generation = guard.begin()
         cloud = self.__dict__.get("_costflow_cloud")
+        retain_snapshot = self._v2_permission_snapshot_is_current(
+            current,
+            user_id=user_id,
+            project_uids=tuple(getattr(current, "project_uids", ()) or ()),
+        )
         # Retain same-session receipt identity while permissions are unavailable.
         # No action may use this binding as a lease without a valid snapshot.
         binding = self.__dict__.get("_v2_permission_snapshot_binding") or {}
-        if binding.get("request_identity") != request_identity:
+        if not retain_snapshot and binding.get("request_identity") != request_identity:
             self._v2_permission_snapshot_binding = None
             reset_ledger = getattr(self, "_v2_reset_financial_ledger", None)
             if callable(reset_ledger):
                 reset_ledger()
-        self._v2_permission_snapshot = None
+        # A refresh is not a revocation. Retain only the existing, unexpired
+        # online lease; this never extends its expiry or grants a new scope.
+        if not retain_snapshot:
+            self._v2_permission_snapshot = None
         self._v2_permission_snapshot_state = "loading"
         self._v2_permission_snapshot_error = ""
         self._v2_permission_snapshot_request = request_identity
-        self._v2_publish_permission_status(
-            t("permission.verifying"),
-            error=False,
-        )
+        if not retain_snapshot:
+            self._v2_publish_permission_status(t("permission.verifying"), error=False)
         worker = FlowProjectionReadWorker(
             generation=generation,
             guard=guard,
@@ -214,7 +221,31 @@ class AuthorityAccessMixin:
         if callable(retain):
             retain(worker)
         worker.start()
+        from PyQt6.QtCore import QTimer
+
+        QTimer.singleShot(
+            int(self._V2_PERMISSION_SNAPSHOT_TIMEOUT_SECONDS * 1000),
+            lambda: self._v2_permission_snapshot_timeout(generation),
+        )
         return True
+
+    def _v2_permission_snapshot_timeout(self, generation: int) -> None:
+        guard = self.__dict__.get("_v2_permission_snapshot_guard")
+        if (
+            guard is not None
+            and guard.is_current(generation)
+            and self.__dict__.get("_v2_permission_snapshot_state") == "loading"
+        ):
+            self._v2_set_permission_snapshot_unavailable("permission request timed out")
+
+    def _v2_refresh_permission_snapshot(self, generation: int) -> None:
+        guard = self.__dict__.get("_v2_permission_snapshot_guard")
+        if (
+            guard is not None
+            and guard.is_current(generation)
+            and self.__dict__.get("_v2_permission_snapshot_state") == "ready"
+        ):
+            self._v2_prefetch_business_permissions(force=True)
 
     def _v2_on_permission_snapshot_loaded(self, generation: int, result) -> None:
         guard = self.__dict__.get("_v2_permission_snapshot_guard")
@@ -261,6 +292,12 @@ class AuthorityAccessMixin:
         self._v2_permission_snapshot_state = "ready"
         self._v2_permission_snapshot_error = ""
         self._v2_publish_permission_status("", error=False)
+        from PyQt6.QtCore import QTimer
+
+        QTimer.singleShot(
+            int(self._V2_PERMISSION_SNAPSHOT_REFRESH_SECONDS * 1000),
+            lambda: self._v2_refresh_permission_snapshot(generation),
+        )
         repaint = getattr(self, "_v2_repaint_current_authoritative_view", None)
         self._v2_permission_repaint_active = True
         try:
@@ -304,6 +341,14 @@ class AuthorityAccessMixin:
         self._v2_set_permission_snapshot_unavailable(str(error))
 
     def _v2_set_permission_snapshot_unavailable(self, error: str) -> None:
+        # Fence a late success after timeout/failure. A cancelled worker may
+        # finish its HTTP read, but cannot restore permissions for this request.
+        guard = self.__dict__.get("_v2_permission_snapshot_guard")
+        if guard is not None:
+            guard.begin()
+        worker = self.__dict__.get("_v2_permission_snapshot_worker")
+        if worker is not None:
+            worker.cancel()
         reset_ledger = getattr(self, "_v2_reset_financial_ledger", None)
         if callable(reset_ledger):
             reset_ledger()
@@ -384,11 +429,11 @@ class AuthorityAccessMixin:
             request_user = str(request[0]) if request else ""
             requested_projects = tuple(request[1]) if request else ()
             if (
-                state == "ready"
+                state in {"ready", "loading"}
                 and self._v2_permission_snapshot_is_current(
                     snapshot,
                     user_id=user_id,
-                    project_uids=requested_projects,
+                    project_uids=tuple(getattr(snapshot, "project_uids", ()) or ()),
                 )
             ):
                 decision = getattr(snapshot, "decisions", {}).get(

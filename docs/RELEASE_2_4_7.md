@@ -17,10 +17,11 @@ before admitting it. Existing account-binding, revocation and authorization
 contracts remain unchanged; no role is granted from a client-supplied department
 or email domain. Server credentials remain on the server.
 
-The existing desktop setting `cloud.lark_login_enabled` controls entry visibility.
-This version-only change does not alter its default or write an activation setting.
-The release owner must verify the approved rollout configuration in the isolated
-signed-client canary. Password login remains available.
+The desktop Lark entry is visible by default for this release. The device-private
+setting `cloud.lark_login_enabled=0` explicitly hides it; `1` also shows it.
+Server-side enablement and identity/permission checks still govern whether login
+can complete. Verify the deployed server configuration and a real sign-in in the
+isolated signed-client canary. Password login remains available.
 
 ## Version binding
 

@@ -182,7 +182,7 @@ def test_worker_cancellation_and_untrusted_browser_target_do_not_publish(qapp, m
     assert errors == [("lark_login_failed", "")]
 
 
-def test_pending_dialog_has_no_business_entry_and_default_login_entry_is_hidden(
+def test_pending_dialog_has_no_business_entry_and_lark_login_defaults_visible(
     qapp, tmp_path, monkeypatch
 ):
     from costflow.views import lark_login_dialog
@@ -193,9 +193,19 @@ def test_pending_dialog_has_no_business_entry_and_default_login_entry_is_hidden(
     db = open_db(str(tmp_path / "device.db"))
     cloud = CloudClient(db)
     form = LoginForm(cloud)
-    assert form.btn_lark.isHidden()
+    assert not form.btn_lark.isHidden()
     form.cancel_login()
     form.deleteLater()
+    cloud._save_setting("cloud.lark_login_enabled", "0")
+    disabled_form = LoginForm(cloud)
+    assert disabled_form.btn_lark.isHidden()
+    disabled_form.cancel_login()
+    disabled_form.deleteLater()
+    cloud._save_setting("cloud.lark_login_enabled", "1")
+    enabled_form = LoginForm(cloud)
+    assert not enabled_form.btn_lark.isHidden()
+    enabled_form.cancel_login()
+    enabled_form.deleteLater()
     dialog = LarkPermissionsPendingDialog(db, receipt(permitted=False))
     assert "权限" in dialog.status_label.text() or "permissions" in dialog.status_label.text()
     assert not cloud.is_session_ready
