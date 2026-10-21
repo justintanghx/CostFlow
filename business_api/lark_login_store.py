@@ -124,6 +124,15 @@ class PostgresLarkStore:
             row["session_id"], row["user_id"] = str(row["session_id"]), str(row["user_id"])
         return row
 
+    async def renew_session(self, token_hash: str, session_id: str, now: float, expires: float) -> bool:
+        row = await self._one(
+            """update business_lark_sessions set expires_at=%s
+               where token_hash=%s and session_id=%s and expires_at>%s and not revoked
+               returning session_id""",
+            (expires, token_hash, session_id, now),
+        )
+        return row is not None
+
     async def revoke_identity(self, identity: dict) -> None:
         async with self.pool.connection() as conn:
             async with conn.cursor() as cur:
@@ -207,6 +216,13 @@ class InMemoryLarkStore:
     async def session(self, token_hash, now):
         row = self.sessions.get(token_hash)
         return dict(row) if row and row["expires_at"] > now and not row["revoked"] else None
+
+    async def renew_session(self, token_hash, session_id, now, expires):
+        row = self.sessions.get(token_hash)
+        if not row or row["session_id"] != session_id or row["expires_at"] <= now or row["revoked"]:
+            return False
+        row["expires_at"] = expires
+        return True
 
     async def revoke_identity(self, identity):
         for row in self.sessions.values():

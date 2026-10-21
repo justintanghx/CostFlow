@@ -198,15 +198,28 @@ class LarkLoginService:
             employee = await self.provider.employee(identity)
         except AuthBackendUnavailable:
             raise  # No cached grants during an outage. The request remains denied.
-        except AuthError:
-            await self.store.revoke_identity(identity.values())
+        except AuthError as exc:
+            if exc.code in {
+                "lark_employee_inactive_or_unknown", "lark_tenant_or_identity_rejected",
+                "lark_membership_or_permissions_changed",
+            }:
+                await self.store.revoke_identity(identity.values())
             raise
         if not secrets.compare_digest(
             row["proof_hash"], self._proof_hash(employee, row["user_id"])
         ):
             await self.store.revoke_identity(identity.values())
             raise lark_error("lark_membership_or_permissions_changed")
-        return await self._current_user(employee, row["user_id"])
+        user = await self._current_user(employee, row["user_id"])
+        # Refresh only a verified, still-active session. A login that is idle
+        # past its expiry still needs a fresh Lark authorization.
+        now = self.clock()
+        if row["expires_at"] - now <= self.provider.settings.session_seconds / 2:
+            if not await self.store.renew_session(
+                _hash(token), session_id, now, now + self.provider.settings.session_seconds
+            ):
+                raise lark_error("lark_session_invalid_or_expired")
+        return user
 
 
 class LarkPollRequest(BaseModel):

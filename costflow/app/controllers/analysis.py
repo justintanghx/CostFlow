@@ -3798,6 +3798,15 @@ class AnalysisMixin(FinancialLedgerMixin, SupplierRecodeMixin, IndependentViewsM
         model = self._v2_dyn_grid.grid_model()
         all_rows = model.rows() if model is not None else []
         sel = sorted({ix.row() for ix in self._v2_dyn_grid.selectionModel().selectedIndexes()})
+        cloud_mode = self._v2_cloud_authority_active()
+        headers_by_id = {}
+        for row in all_rows:
+            raw = row.raw_cells or {}
+            if str(raw.get("row_kind") or "") == "line":
+                continue
+            header_id = str(raw.get("id") or raw.get("row_key") or "").strip()
+            if header_id:
+                headers_by_id[header_id] = row
         cids: list[str] = []
         clabels: dict[str, str] = {}
         cprojs: dict[str, str] = {}
@@ -3805,14 +3814,24 @@ class AnalysisMixin(FinancialLedgerMixin, SupplierRecodeMixin, IndependentViewsM
         for i in sel:
             if 0 <= i < len(all_rows):
                 r = all_rows[i]
-                cid = str(r.raw_cells.get("contract_id") or "")
+                raw = r.raw_cells or {}
+                cid = str(
+                    raw.get("contract_id")
+                    if str(raw.get("row_kind") or "") == "line"
+                    else raw.get("id") or raw.get("contract_id") or raw.get("row_key") or ""
+                ).strip()
                 if cid:
+                    header = headers_by_id.get(cid)
+                    if cloud_mode and header is None:
+                        QMessageBox.warning(self, _ui_t("master.delete.title"), _ui_t("status.cloud.selected_row_version_missing"))
+                        return
                     cids.append(cid)
-                    crow_ids[cid] = str(r.row_id)
+                    crow_ids[cid] = str(header.row_id if header is not None else r.row_id)
+                    source = header if header is not None else r
                     clabels[cid] = str(
-                        r.cells.get("contract_name") or r.raw_cells.get("contract_name") or cid
+                        source.cells.get("contract_name") or source.raw_cells.get("contract_name") or cid
                     )
-                    cprojs[cid] = str(r.raw_cells.get("project_id") or "")
+                    cprojs[cid] = str(source.raw_cells.get("project_id") or "")
         cids = [c for c in dict.fromkeys(cids) if c]
         if not cids:
             QMessageBox.information(self, _ui_t("master.delete.title"), _ui_t("ui.chrome.please_select_the_contract_row_to_delete_first"))
@@ -3822,7 +3841,7 @@ class AnalysisMixin(FinancialLedgerMixin, SupplierRecodeMixin, IndependentViewsM
             != QMessageBox.StandardButton.Yes
         ):
             return
-        if self._v2_cloud_authority_active():
+        if cloud_mode:
             actions = []
             for cid in cids:
                 row_id = crow_ids[cid]
@@ -3854,7 +3873,8 @@ class AnalysisMixin(FinancialLedgerMixin, SupplierRecodeMixin, IndependentViewsM
                         },
                     }
                 )
-            self._v2_submit_authoritative_action_batch(actions)
+            if not self._v2_submit_authoritative_action_batch(actions):
+                QMessageBox.warning(self, _ui_t("master.delete.title"), _ui_t("status.cloud.business_actions_rejected"))
             return
         dao = ContractLedgerDAO(self._costflow_db)
         try:

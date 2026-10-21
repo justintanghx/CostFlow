@@ -240,7 +240,7 @@ def test_incomplete_or_ambiguous_group_proof_never_issues_an_editor_session(page
         started = h.start(client)
         state = parse_qs(urlsplit(started["authorization_url"]).query)["state"][0]
         response = client.get("/auth/lark/callback", params={"state": state, "code": "code"})
-        assert response.status_code == 401
+        assert response.status_code == 503
         assert not h.store.sessions
 
 
@@ -255,7 +255,7 @@ def test_later_missing_page_or_cursor_cycle_rejects_an_earlier_positive_match():
                 h.chat_pages["next"] = next_page
             started = h.start(client)
             state = parse_qs(urlsplit(started["authorization_url"]).query)["state"][0]
-            assert client.get("/auth/lark/callback", params={"state": state, "code": "code"}).status_code == 401
+            assert client.get("/auth/lark/callback", params={"state": state, "code": "code"}).status_code == 503
             assert not h.store.sessions
 
 
@@ -279,10 +279,9 @@ def test_unavailable_group_authority_denies_without_treating_it_as_nonmembership
         h.chat_code = {"bot_removed": 232011, "app_disabled": 232034}.get(kind, 0)
         h.chat_timeout = kind == "timeout"
         response = client.get("/auth/me", headers=headers(receipt))
-        assert response.status_code == (503 if kind in {"timeout", "rate_limit"} else 401)
+        assert response.status_code == 503
         h.chat_status, h.chat_code, h.chat_timeout = 200, 0, False
-        if kind not in {"timeout", "rate_limit"}:
-            assert client.get("/auth/me", headers=headers(receipt)).status_code == 401
+        assert client.get("/auth/me", headers=headers(receipt)).status_code == 200
 
 
 def test_group_policy_and_target_changes_invalidate_equal_role_sessions():
@@ -307,8 +306,40 @@ def test_group_total_changes_and_page_budget_never_count_as_complete():
             h.chat_pages = pages
             started = h.start(client)
             state = parse_qs(urlsplit(started["authorization_url"]).query)["state"][0]
-            assert client.get("/auth/lark/callback", params={"state": state, "code": "code"}).status_code == 401
+            assert client.get("/auth/lark/callback", params={"state": state, "code": "code"}).status_code == 503
             assert not h.store.sessions
+
+
+def test_active_lark_sessions_roll_past_one_hour_without_reviving_idle_or_revoked_sessions():
+    h = Harness(editor_policy=chat_policy())
+    with h.client() as client:
+        first = h.finish(client, h.start(client))
+        second = h.finish(client, h.start(client))
+        for minute in (30, 60, 90):
+            h.now = 1000.0 + minute * 60
+            assert client.get("/auth/me", headers=headers(first)).status_code == 200
+            assert client.get("/auth/me", headers=headers(second)).status_code == 200
+        h.now += 3601
+        assert client.get("/auth/me", headers=headers(first)).status_code == 401
+        assert client.get("/auth/me", headers=headers(second)).status_code == 401
+
+
+def test_transient_group_pagination_change_denies_request_without_revoking_either_device():
+    h = Harness(editor_policy=chat_policy())
+    with h.client() as client:
+        first = h.finish(client, h.start(client))
+        second = h.finish(client, h.start(client))
+        h.chat_pages = {
+            "": {"items": [member("employee-open-id")], "member_total": 2,
+                 "has_more": True, "page_token": "next"},
+            "next": {"items": [member("other")], "member_total": 3,
+                     "has_more": False},
+        }
+        assert client.get("/auth/me", headers=headers(first)).status_code == 503
+        assert all(not row["revoked"] for row in h.store.sessions.values())
+        h.chat_pages["next"]["member_total"] = 2
+        assert client.get("/auth/me", headers=headers(first)).status_code == 200
+        assert client.get("/auth/me", headers=headers(second)).status_code == 200
 
 
 def test_complete_group_proof_has_an_overall_deadline(monkeypatch):
@@ -354,7 +385,7 @@ def test_department_failure_does_not_fall_back_to_available_group():
     with h.client() as client:
         started = h.start(client)
         state = parse_qs(urlsplit(started["authorization_url"]).query)["state"][0]
-        assert client.get("/auth/lark/callback", params={"state": state, "code": "code"}).status_code == 401
+        assert client.get("/auth/lark/callback", params={"state": state, "code": "code"}).status_code == 503
         assert not any("/im/v1/chats/" in call.url.path for call in h.calls)
 
 
@@ -481,7 +512,7 @@ def test_cost_policy_rejects_missing_or_unverified_employee_departments(departme
         started = h.start(client)
         state = parse_qs(urlsplit(started["authorization_url"]).query)["state"][0]
         response = client.get("/auth/lark/callback", params={"state": state, "code": "code"})
-        assert response.status_code == 401
+        assert response.status_code == 503
         assert not h.store.sessions
 
 
@@ -494,19 +525,20 @@ def test_cost_policy_rejects_missing_or_unverified_employee_departments(departme
         {"status": {}},
     ],
 )
-def test_unproven_cost_department_revokes_existing_sessions(change):
+def test_unproven_cost_department_denies_without_revoking_unless_explicitly_deleted(change):
     h = Harness(cost_policy=cost_policy())
     with h.client() as client:
         first = h.finish(client, h.start(client))
         second = h.finish(client, h.start(client))
         original = h.cost_department
         h.cost_department = {**original, **change}
-        assert client.get("/auth/me", headers=headers(first)).status_code == 401
+        deleted = change.get("status", {}).get("is_deleted") is True
+        assert client.get("/auth/me", headers=headers(first)).status_code == (401 if deleted else 503)
         h.cost_department = original
-        assert client.get("/auth/me", headers=headers(second)).status_code == 401
+        assert client.get("/auth/me", headers=headers(second)).status_code == (401 if deleted else 200)
 
 
-def test_cost_policy_directory_outage_denies_and_lost_scope_revokes():
+def test_cost_policy_directory_outage_denies_without_revoking_unproven_scope():
     h = Harness(cost_policy=cost_policy())
     with h.client() as client:
         receipt = h.finish(client, h.start(client))
@@ -515,9 +547,9 @@ def test_cost_policy_directory_outage_denies_and_lost_scope_revokes():
         h.cost_department_status = 200
         assert client.get("/auth/me", headers=headers(receipt)).status_code == 200
         h.cost_department_status = 403
-        assert client.get("/auth/me", headers=headers(receipt)).status_code == 401
+        assert client.get("/auth/me", headers=headers(receipt)).status_code == 503
         h.cost_department_status = 200
-        assert client.get("/auth/me", headers=headers(receipt)).status_code == 401
+        assert client.get("/auth/me", headers=headers(receipt)).status_code == 200
 
 
 def test_cost_membership_change_requires_new_signin_without_old_editor_authority():
@@ -792,18 +824,19 @@ def test_exact_multi_department_grant_reuses_existing_role_and_preserves_stable_
         ("is_frozen", None),
     ],
 )
-def test_inactive_or_unknown_employee_status_revokes_all_live_sessions(flag, value):
+def test_inactive_employee_revokes_but_incomplete_status_keeps_sessions_for_retry(flag, value):
     h = Harness((grant("dept-a"),))
     with h.client() as client:
         first = h.finish(client, h.start(client))
         second = h.finish(client, h.start(client))
         h.employee_status[flag] = value
-        assert client.get("/auth/me", headers=headers(first)).status_code == 401
-        h.employee_status[flag] = not value
-        assert client.get("/auth/me", headers=headers(second)).status_code == 401
+        incomplete = value is None
+        assert client.get("/auth/me", headers=headers(first)).status_code == (503 if incomplete else 401)
+        h.employee_status[flag] = True if flag == "is_activated" else False
+        assert client.get("/auth/me", headers=headers(second)).status_code == (200 if incomplete else 401)
 
 
-def test_directory_outage_denies_every_request_and_scope_loss_revokes_sessions():
+def test_directory_outage_denies_every_request_without_revoking_unproven_scope():
     h = Harness((grant("dept-a"),))
     with h.client() as client:
         receipt = h.finish(client, h.start(client))
@@ -812,9 +845,9 @@ def test_directory_outage_denies_every_request_and_scope_loss_revokes_sessions()
         h.directory_status = 200
         assert client.get("/auth/me", headers=headers(receipt)).status_code == 200
         h.directory_status = 403
-        assert client.get("/auth/me", headers=headers(receipt)).status_code == 401
+        assert client.get("/auth/me", headers=headers(receipt)).status_code == 503
         h.directory_status = 200
-        assert client.get("/auth/me", headers=headers(receipt)).status_code == 401
+        assert client.get("/auth/me", headers=headers(receipt)).status_code == 200
 
 
 def test_tenant_mismatch_state_expiry_cancellation_and_extra_client_claims_fail_closed():

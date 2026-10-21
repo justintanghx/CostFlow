@@ -20,6 +20,8 @@ from PyQt6.QtWidgets import QApplication, QWidget
 
 from costflow.services.i18n import t
 from costflow.services.permission_contract import ACTION_EDIT_BUSINESS
+from costflow.views.grid import Grid, GridRow
+from costflow.views.grid_columns import ViewMode
 
 _controller_path = Path(__file__).parents[1] / "costflow/app/controllers/authority_access.py"
 _spec = importlib.util.spec_from_file_location("permission_controller_under_test", _controller_path)
@@ -155,6 +157,56 @@ class PermissionRefreshLifecycleTests(unittest.TestCase):
         self.window._v2_master_delete_selected()
         self.assertEqual(self.window.deleted, 1, self.warnings)
         self.assertEqual(self.warnings, [])
+
+    def test_background_permission_refresh_does_not_reset_selected_contract(self):
+        self.login()
+        grid = Grid()
+        self.addCleanup(grid.close)
+        grid.set_view_mode(ViewMode.CONTRACT_LEDGER)
+        row = GridRow(
+            row_id="contract-1", record_id=-1, level=0, is_group=False,
+            cells={"contract_name": "Test contract"},
+            raw_cells={"id": "contract-1", "row_kind": "contract"},
+        )
+        grid.set_rows([row])
+        self.window._v2_dyn_grid = grid
+        grid.selectRow(0)
+        self.assertTrue(grid.selectionModel().selectedIndexes())
+        self.window._v2_repaint_current_authoritative_view = lambda: (grid.set_rows([row]), True)[1]
+
+        self.window._v2_prefetch_business_permissions(force=True)
+        self.complete(revision="revision-1")
+
+        selected = grid.selectionModel().selectedIndexes()
+        self.assertTrue(selected, "An unchanged lease refresh must not cancel the user's selection")
+        self.assertEqual(grid.grid_model().rows()[selected[0].row()].row_id, "contract-1")
+
+    def test_initial_permission_completion_resumes_selected_delete_after_repaint(self):
+        grid = Grid()
+        self.addCleanup(grid.close)
+        grid.set_view_mode(ViewMode.CONTRACT_LEDGER)
+        row = GridRow(
+            row_id="contract-1", record_id=-1, level=0, is_group=False,
+            cells={"contract_name": "Test contract"},
+            raw_cells={"id": "contract-1", "row_kind": "contract"},
+        )
+        grid.set_rows([row])
+        self.window._v2_dyn_grid = grid
+        grid.selectRow(0)
+        self.window._v2_repaint_current_authoritative_view = lambda: (grid.set_rows([row]), True)[1]
+        self.window._v2_master_delete_selected()
+        self.assertEqual(self.window.deleted, 0)
+        binding = self.window._v2_edit_intent_binding()
+
+        self.complete()
+        self.assertTrue(grid.selectionModel().selectedIndexes())
+        self.assertEqual(binding, self.window._v2_edit_intent_binding())
+        for delay, callback in tuple(self.timers):
+            if delay == 0:
+                callback()
+
+        self.assertEqual(self.window.deleted, 1)
+        self.assertTrue(grid.selectionModel().selectedIndexes())
 
     def test_initial_delete_waits_without_modal_then_resumes_same_selection(self):
         self.window._v2_master_delete_selected()

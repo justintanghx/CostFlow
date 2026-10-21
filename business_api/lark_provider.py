@@ -301,10 +301,14 @@ class LarkProvider:
             if response.status_code in {408, 429} or response.status_code >= 500:
                 raise lark_error("lark_unavailable", unavailable=True)
             if response.status_code != 200:
-                raise lark_error("lark_proof_rejected")
+                if path.endswith("/oauth/token"):
+                    raise lark_error("lark_proof_rejected")
+                raise lark_error("lark_proof_indeterminate", unavailable=True)
             data = response.json()
             if not isinstance(data, dict) or data.get("code", 0) != 0 or data.get("error"):
-                raise lark_error("lark_proof_rejected")
+                if path.endswith("/oauth/token"):
+                    raise lark_error("lark_proof_rejected")
+                raise lark_error("lark_proof_indeterminate", unavailable=True)
             return data
         except (httpx.HTTPError, ValueError, TypeError):
             # Provider bodies, URLs, codes and tokens must never become user/log messages.
@@ -355,7 +359,7 @@ class LarkProvider:
         )
         access = tenant.get("tenant_access_token")
         if not isinstance(access, str) or not access:
-            raise lark_error("lark_directory_unavailable")
+            raise lark_error("lark_directory_unavailable", unavailable=True)
         result = await self._json(
             "GET",
             "/open-apis/contact/v3/users/" + quote(identity.open_id, safe=""),
@@ -365,26 +369,28 @@ class LarkProvider:
         data = result.get("data")
         user = data.get("user") if isinstance(data, dict) else None
         if not isinstance(user, dict) or user.get("open_id") != identity.open_id:
-            raise lark_error("lark_directory_incomplete")
+            raise lark_error("lark_directory_incomplete", unavailable=True)
         status = user.get("status")
         if (
             not isinstance(status, dict)
-            or status.get("is_activated") is not True
-            or any(
-                status.get(flag) is not False
-                for flag in ("is_frozen", "is_resigned", "is_exited", "is_unjoin")
-            )
+            or type(status.get("is_activated")) is not bool
+            or any(type(status.get(flag)) is not bool
+                   for flag in ("is_frozen", "is_resigned", "is_exited", "is_unjoin"))
+        ):
+            raise lark_error("lark_directory_incomplete", unavailable=True)
+        if status["is_activated"] is False or any(
+            status[flag] is True for flag in ("is_frozen", "is_resigned", "is_exited", "is_unjoin")
         ):
             raise lark_error("lark_employee_inactive_or_unknown")
         departments = user.get("department_ids", [])
         if not isinstance(departments, list) or any(
             not isinstance(value, str) or not value for value in departments
         ):
-            raise lark_error("lark_directory_incomplete")
+            raise lark_error("lark_directory_incomplete", unavailable=True)
         policy = self.settings.active_policy
         if policy is not None:
             if not departments:
-                raise lark_error("lark_directory_incomplete")
+                raise lark_error("lark_directory_incomplete", unavailable=True)
         group_editor = None
         if isinstance(policy, ChatMemberPolicy):
             group_editor = await self._chat_member(identity, access, policy)
@@ -397,6 +403,11 @@ class LarkProvider:
             )
             data = result.get("data")
             department = data.get("department") if isinstance(data, dict) else None
+            if (isinstance(department, dict)
+                    and department.get("open_department_id") == policy.cost_department_id
+                    and isinstance(department.get("status"), dict)
+                    and department["status"].get("is_deleted") is True):
+                raise lark_error("lark_membership_or_permissions_changed")
             if (
                 not isinstance(department, dict)
                 or department.get("open_department_id") != policy.cost_department_id
@@ -404,7 +415,7 @@ class LarkProvider:
                 or not isinstance(department.get("status"), dict)
                 or department["status"].get("is_deleted") is not False
             ):
-                raise lark_error("lark_directory_incomplete")
+                raise lark_error("lark_directory_incomplete", unavailable=True)
         return LarkEmployee(
             identity, tuple(sorted(set(departments))), str(user.get("name") or ""), group_editor
         )
@@ -434,11 +445,11 @@ class LarkProvider:
                         or not 0 <= data["member_total"] <= 10000
                         or data.get("trigger_security_conf_limit", False) is not False
                     ):
-                        raise lark_error("lark_proof_rejected")
+                        raise lark_error("lark_proof_indeterminate", unavailable=True)
                     if expected_total is None:
                         expected_total = data["member_total"]
                     if expected_total != data["member_total"]:
-                        raise lark_error("lark_proof_rejected")
+                        raise lark_error("lark_proof_indeterminate", unavailable=True)
                     for member in data["items"]:
                         if (
                             not isinstance(member, dict)
@@ -449,21 +460,21 @@ class LarkProvider:
                             or not member["tenant_key"]
                             or member["member_id"] in members
                         ):
-                            raise lark_error("lark_proof_rejected")
+                            raise lark_error("lark_proof_indeterminate", unavailable=True)
                         members.add(member["member_id"])
                         if (member["tenant_key"] == policy.tenant_key
                                 and member["member_id"] == identity.open_id):
                             eligible = True
                     if len(members) > expected_total:
-                        raise lark_error("lark_proof_rejected")
+                        raise lark_error("lark_proof_indeterminate", unavailable=True)
                     if not data["has_more"]:
                         if len(members) != expected_total:
-                            raise lark_error("lark_proof_rejected")
+                            raise lark_error("lark_proof_indeterminate", unavailable=True)
                         return eligible
                     cursor = data.get("page_token")
                     if not data["items"] or not isinstance(cursor, str) or not cursor or cursor in cursors:
-                        raise lark_error("lark_proof_rejected")
+                        raise lark_error("lark_proof_indeterminate", unavailable=True)
                     cursors.add(cursor)
-                raise lark_error("lark_proof_rejected")
+                raise lark_error("lark_proof_indeterminate", unavailable=True)
         except TimeoutError:
             raise lark_error("lark_unavailable", unavailable=True) from None

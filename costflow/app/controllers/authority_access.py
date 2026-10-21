@@ -274,8 +274,22 @@ class AuthorityAccessMixin:
             )
             return
         loaded_at = time.monotonic()
-        previous_ledger_revision = (self.__dict__.get("_v2_permission_snapshot_binding") or {}).get("permission_revision")
+        previous_snapshot = self.__dict__.get("_v2_permission_snapshot")
+        previous_binding = self.__dict__.get("_v2_permission_snapshot_binding") or {}
+        previous_ledger_revision = previous_binding.get("permission_revision")
         next_ledger_revision = tuple(sorted((str(key), str(value)) for key, value in versions.items()))
+        def decisions(snapshot):
+            return tuple(sorted(
+                (str(key), bool(getattr(value, "allowed", False)), str(getattr(value, "reason", "")))
+                for key, value in (getattr(snapshot, "decisions", None) or {}).items()
+            ))
+
+        same_authority = (
+            previous_snapshot is not None
+            and previous_binding.get("request_identity") == request
+            and previous_ledger_revision == next_ledger_revision
+            and decisions(previous_snapshot) == decisions(result)
+        )
         reset_ledger = getattr(self, "_v2_reset_financial_ledger", None)
         if previous_ledger_revision != next_ledger_revision and callable(reset_ledger):
             reset_ledger()
@@ -298,16 +312,11 @@ class AuthorityAccessMixin:
             int(self._V2_PERMISSION_SNAPSHOT_REFRESH_SECONDS * 1000),
             lambda: self._v2_refresh_permission_snapshot(generation),
         )
-        repaint = getattr(self, "_v2_repaint_current_authoritative_view", None)
-        self._v2_permission_repaint_active = True
-        try:
-            repainted = bool(callable(repaint) and repaint())
-        finally:
-            self._v2_permission_repaint_active = False
-        if not repainted:
-            refresh = getattr(self, "_v2_refresh_grid", None)
-            if callable(refresh):
-                refresh()
+        # A normal 15-second lease renewal changes only its expiry. Rebuilding
+        # the unchanged grid here resets Qt selection and can close an active
+        # dropdown before commitData, so the user's edit never reaches HTTP.
+        if not same_authority:
+            self._v2_repaint_permission_view_preserving_selection()
         self._v2_resume_pending_edit_authorization()
         pending = self.__dict__.pop("_v2_pending_import_authorization", None)
         if not isinstance(pending, tuple) or len(pending) != 4:
@@ -330,6 +339,57 @@ class AuthorityAccessMixin:
             on_allowed()
 
         QTimer.singleShot(0, resume_import)
+
+    def _v2_repaint_permission_view_preserving_selection(self) -> None:
+        """Keep a pending user action bound to the same rows across a permission repaint."""
+        from PyQt6.QtCore import QItemSelection, QItemSelectionModel, QItemSelectionRange
+
+        grid = self.__dict__.get("_v2_dyn_grid")
+        model = grid.grid_model() if grid is not None else None
+        selection = grid.selectionModel() if grid is not None else None
+        ranges = []
+        current = None
+        if model is not None and selection is not None:
+            rows = model.rows()
+            for item in selection.selection():
+                if 0 <= item.top() <= item.bottom() < len(rows):
+                    ranges.append((
+                        item.top(), item.bottom(), item.left(), item.right(),
+                        tuple(row.row_id for row in rows[item.top():item.bottom() + 1]),
+                    ))
+            index = grid.currentIndex()
+            if index.isValid() and 0 <= index.row() < len(rows):
+                current = (index.row(), index.column(), rows[index.row()].row_id)
+        vertical = grid.verticalScrollBar().value() if grid is not None else None
+        horizontal = grid.horizontalScrollBar().value() if grid is not None else None
+
+        repaint = getattr(self, "_v2_repaint_current_authoritative_view", None)
+        self._v2_permission_repaint_active = True
+        try:
+            repainted = bool(callable(repaint) and repaint())
+            if not repainted:
+                refresh = getattr(self, "_v2_refresh_grid", None)
+                if callable(refresh):
+                    refresh()
+            if model is not None and selection is not None and grid.grid_model() is model:
+                rows = model.rows()
+                restored = QItemSelection()
+                for top, bottom, left, right, selected_ids in ranges:
+                    if (bottom < len(rows) and right < len(model.columns())
+                            and tuple(row.row_id for row in rows[top:bottom + 1]) == selected_ids):
+                        restored.append(QItemSelectionRange(model.index(top, left), model.index(bottom, right)))
+                if current is not None:
+                    row, column, row_id = current
+                    if row < len(rows) and rows[row].row_id == row_id and column < len(model.columns()):
+                        selection.setCurrentIndex(
+                            model.index(row, column), QItemSelectionModel.SelectionFlag.NoUpdate,
+                        )
+                if restored:
+                    selection.select(restored, QItemSelectionModel.SelectionFlag.ClearAndSelect)
+                grid.verticalScrollBar().setValue(vertical)
+                grid.horizontalScrollBar().setValue(horizontal)
+        finally:
+            self._v2_permission_repaint_active = False
 
     def _v2_on_permission_snapshot_failed(self, generation: int, error) -> None:
         guard = self.__dict__.get("_v2_permission_snapshot_guard")

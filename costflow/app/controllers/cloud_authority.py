@@ -7834,12 +7834,17 @@ class CloudAuthorityMixin:
         metadata = self.__dict__.get("_v2_cloud_row_metadata") or {}
         row_meta = metadata.get(str(metadata_row_id or entity_id))
         needs_parent = entity_type == "split_row" and operation == "insert" and bool((payload or {}).get("parent_row_id"))
-        if (not create or needs_parent) and not row_meta:
-            self._v2_publish_cloud_empty_state(
-                getattr(self, "_v2_view_mode", ViewMode.FLOW),
-                _semantic_cloud_message("status.cloud.row_version_missing"),
-            )
-            return True
+        if (not create or needs_parent) and (
+            not row_meta or row_meta.get("row_revision") in (None, "")
+        ):
+            message_key = "status.cloud.selected_row_version_missing"
+            self._v2_cloud_last_mutation_error = {"message_key": message_key}
+            hint = getattr(self, "lbl_table_hint", None)
+            if hint is not None:
+                hint.setText(_semantic_cloud_message(message_key))
+                hint.setStyleSheet("color: #b3261e; font-weight: bold;")
+            # Reject before enqueueing, but retain the last verified rows.
+            return False
         factory = self.__dict__.get("_v2_cloud_mutation_factory")
         if factory is None:
             from costflow.services.cloud_runtime import MutationCommand
@@ -7864,8 +7869,7 @@ class CloudAuthorityMixin:
             "kwargs": kwargs,
             "proposed_value": dict(payload or {}),
         }
-        self._v2_dispatch_authoritative_mutation(factory(**kwargs))
-        return True
+        return self._v2_dispatch_authoritative_mutation(factory(**kwargs))
 
     def _v2_cloud_row_payload(self, row_id: str) -> dict[str, Any]:
         """Return raw values from the currently verified row, never a local DAO."""
@@ -7914,6 +7918,21 @@ class CloudAuthorityMixin:
             factory = MutationCommand
         metadata = self.__dict__.get("_v2_cloud_row_metadata") or {}
         commands = []
+
+        def reject_missing_version() -> bool:
+            message_key = "status.cloud.selected_row_version_missing"
+            self._v2_cloud_last_mutation_error = {"message_key": message_key}
+            message = _semantic_cloud_message(message_key)
+            hint = getattr(self, "lbl_table_hint", None)
+            if hint is not None:
+                hint.setText(message)
+                hint.setStyleSheet("color: #b3261e; font-weight: bold;")
+            banner = getattr(self, "_v2_set_data_state_banner", None)
+            if callable(banner):
+                banner(message, tone="error")
+            # A stale row must not erase the verified grid or report success.
+            return False
+
         for action in actions:
             create = bool(action.get("create"))
             entity_id = str(action.get("entity_id") or "")
@@ -7922,11 +7941,7 @@ class CloudAuthorityMixin:
             if mutation_dialog is not None and not row_meta:
                 return False
             if not create and not row_meta:
-                self._v2_publish_cloud_empty_state(
-                    getattr(self, "_v2_view_mode", ViewMode.FLOW),
-                    _semantic_cloud_message("status.cloud.selected_row_version_missing"),
-                )
-                return True
+                return reject_missing_version()
             expected_revision = (
                 "0"
                 if create
@@ -7935,11 +7950,7 @@ class CloudAuthorityMixin:
             if expected_revision in (None, ""):
                 if mutation_dialog is not None:
                     return False
-                self._v2_publish_cloud_empty_state(
-                    getattr(self, "_v2_view_mode", ViewMode.FLOW),
-                    _semantic_cloud_message("status.cloud.selected_row_version_missing"),
-                )
-                return True
+                return reject_missing_version()
             operation_id = uuid.uuid4().hex
             commands.append(
                 factory(
@@ -9820,9 +9831,6 @@ def _is_terminal_cloud_session_error(error: object) -> bool:
         "lark_session_invalid_or_expired",
         "lark_membership_or_permissions_changed",
         "lark_employee_inactive_or_unknown",
-        "lark_directory_incomplete",
-        "lark_directory_unavailable",
-        "lark_proof_rejected",
         "lark_tenant_or_identity_rejected",
     }
 

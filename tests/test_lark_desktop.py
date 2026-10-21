@@ -235,6 +235,8 @@ def test_lark_status_changes_close_existing_desktop_authority():
     )
     assert _is_terminal_cloud_session_error(SimpleNamespace(code="lark_session_invalid_or_expired"))
     assert not _is_terminal_cloud_session_error(SimpleNamespace(code="lark_unavailable"))
+    assert not _is_terminal_cloud_session_error(SimpleNamespace(code="lark_proof_indeterminate"))
+    assert not _is_terminal_cloud_session_error(SimpleNamespace(code="lark_directory_incomplete"))
     assert is_temporary_session_failure(SimpleNamespace(code="lark_unavailable"))
 
 
