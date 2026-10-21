@@ -7609,7 +7609,20 @@ class CloudAuthorityMixin:
             "leaf_edit_contract": leaf_contract,
             "leaf_edit_binding": self._v2_leaf_edit_binding() if leaf_contract else None,
         }
-        self._v2_dispatch_authoritative_mutation(command)
+        if not self._v2_dispatch_authoritative_mutation(command):
+            # setData already painted the proposal. A pre-dispatch rejection
+            # sent nothing, so retire that optimistic value and its semantic
+            # edit token; otherwise an identical retry becomes a local no-op.
+            context = self._v2_cloud_mutation_context
+            if refresh_dialog is None:
+                self._v2_patch_cloud_grid_field(
+                    row_id, col_key, context["old_raw_value"],
+                    semantic_value=old_value,
+                )
+            else:
+                self._v2_refresh_scoped_dialog_after_mutation({"context": context})
+            self._v2_cloud_mutation_context = {}
+            self._v2_restore_cloud_mutation_failure_hint()
         return True
 
     def _v2_submit_authoritative_cell_edits(self, changes, *, dialog=None):
@@ -7957,6 +7970,7 @@ class CloudAuthorityMixin:
         personal_history = self.__dict__.get("_v2_undo_stack")
         history_gate = getattr(personal_history, "blocks_new_edits", None)
         if (callable(history_gate) and history_gate()) or getattr(personal_history, "pending", None):
+            self._v2_cloud_last_mutation_error = {"message_key": "undo_history.resolve_pending"}
             hint = getattr(self, "lbl_table_hint", None)
             if hint is not None:
                 hint.setText(t("undo_history.resolve_pending"))
@@ -7972,6 +7986,7 @@ class CloudAuthorityMixin:
             self.__dict__.get("_v2_cloud_loading_scope") is not None
             or str(self.__dict__.get("_v2_cloud_publication_error") or "")
         )):
+            self._v2_cloud_last_mutation_error = {"message_key": "status.cloud.edit_rejected_incomplete"}
             hint = getattr(self, "lbl_table_hint", None)
             if hint is not None:
                 hint.setText(t("status.cloud.edit_rejected_incomplete"))
@@ -7980,6 +7995,7 @@ class CloudAuthorityMixin:
         queue = self.__dict__.setdefault("_v2_cloud_mutation_queue", [])
         active = self.__dict__.get("_v2_cloud_active_mutation")
         if mutation_context.get("leaf_edit_contract") and (active is not None or queue):
+            self._v2_cloud_last_mutation_error = {"message_key": "status.cloud.edit_rejected_incomplete"}
             return False
         if active is None and not queue:
             self._v2_cloud_last_mutation_error = ""
@@ -8215,12 +8231,14 @@ class CloudAuthorityMixin:
         raw_value,
         *,
         related_row_ids=(),
+        semantic_value=None,
     ) -> bool:
         """Patch one confirmed grid field without changing projection identity."""
 
         grid = getattr(self, "_v2_dyn_grid", None)
         model = grid.grid_model() if grid is not None else None
         rows = model.rows() if model is not None else ()
+        amount_fields = {column.key for column in model.columns() if column.is_amount} if model is not None else set()
         targets = {str(row_id)} | {
             str(candidate) for candidate in related_row_ids if str(candidate)
         }
@@ -8233,10 +8251,11 @@ class CloudAuthorityMixin:
                     raw_value,
                     field_key=str(field_key),
                     source_values=raw_cells,
-                    is_amount=str(field_key) in {"split_amount", "flow_amount"},
+                    is_amount=str(field_key) in amount_fields,
                 ),
             }
-            semantic_values = {**row.semantic_edit_values, str(field_key): raw_value}
+            semantic_values = {**row.semantic_edit_values, str(field_key):
+                               raw_value if semantic_value is None else semantic_value}
             return replace(
                 row,
                 cells=cells,

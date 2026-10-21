@@ -1,4 +1,4 @@
-# CostFlow 2.4.7 four-issue integration candidate
+# CostFlow 2.4.7 six-issue integration candidate
 
 Status: product-source candidate; not yet a signed or published 2.4.7 release.
 The published 2.4.6 assets remain immutable and form the intended upgrade baseline.
@@ -11,7 +11,9 @@ shadow and green/black animated panel from product baseline
 that baseline is retained alongside password sign-in and the update entry.
 The later visual experiments are excluded. This integrated candidate also carries
 the source-refresh generation protocol, amount receipt/navigation correction,
-manual amount protection, and a short-lived permission-refresh lease fix.
+manual amount protection, a short-lived permission-refresh lease fix, and a
+shared edit-dispatch rejection fix for amount, subject pending cost, and
+contract assignment edits.
 
 International Lark authorization opens in the system browser. The server verifies
 company identity and permissions, and the desktop verifies the issued session
@@ -51,11 +53,14 @@ Lark/configuration checks, isolated Qt/client interaction checks, real server
 OAuth/session/logout verification and the user's successful desktop-login report.
 Those results are not a new-client real sign-in, signed build or installation
 test. The generation candidate has isolated real-PostgreSQL and two-HTTP-client
-tests, but no installed two-computer reproduction; the permission fix has isolated
-Qt/controller regression evidence. None of these results proves live service
-activation or production migration.
+tests, but no installed two-computer reproduction; the permission and shared
+edit-dispatch fixes have isolated Qt/controller regression evidence. The shared
+fix restores the verified old value and permits a retry when an edit was rejected
+before any request entered the mutation queue. It does not prove that every
+reported production edit failed for that reason. None of these results proves
+live service activation or production migration.
 
-The urgent four-issue scope uses fresh, truthfully bounded targeted evidence in
+The urgent six-issue scope uses fresh, truthfully bounded targeted evidence in
 place of a new full product Gate. Before publication, bind the final integrated
 commit/tree, corresponding locked build, approved signer, signed asset hashes,
 isolated installation and startup, and the 2.4.6-to-2.4.7 upgrade. Verify the
