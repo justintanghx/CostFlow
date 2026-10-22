@@ -1133,6 +1133,11 @@ class PostgresBusinessRepository:
         result = await commit_batch(self, body, user=user, operation_id=operation_id, diagnostics_id=diagnostics_id)
         return await delivered_mutation_result(self._pool, result)
 
+    async def mutation_receipt(self, request, *, user):
+        from .mutation_receipts import read_mutation_receipt
+
+        return await read_mutation_receipt(self, request, user=user)
+
     async def _commit_mutation_in_transaction(
         self,
         cur,

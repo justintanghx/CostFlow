@@ -291,6 +291,8 @@ def test_only_own_active_window_can_queue_behind_an_in_flight_edit(qtbot, tmp_pa
 
 @pytest.mark.parametrize("cleared_before_callback", [False, True])
 def test_claim_collision_retains_the_unsent_edit_in_its_window_queue(qtbot, tmp_path, cleared_before_callback):
+    from dataclasses import replace
+
     from costflow.app.controllers.cloud_authority import CloudAuthorityMixin
     from costflow.services.pending_edit import (
         PendingEditInProgress,
@@ -305,6 +307,11 @@ def test_claim_collision_retains_the_unsent_edit_in_its_window_queue(qtbot, tmp_
     window, history = _window(qtbot, tmp_path, server)
     window._v2_undo_stack = history
     first, second = _commands()
+    # Distinct user intents no longer share one global slot. An attempted reuse
+    # of the same identity for another payload must still be stopped before HTTP.
+    second = replace(second, entity_id=first.entity_id, idempotency_key=first.idempotency_key,
+                     client_mutation_id=first.client_mutation_id,
+                     payload={**first.payload, "new_value": "different intent with same key"})
     entry = {"command": second, "context": {}}
     window._v2_take_active_mutation = lambda generation: entry
     history.store.claim(("org", "alice"), pending_edit_request((first,)))

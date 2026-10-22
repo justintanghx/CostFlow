@@ -696,20 +696,25 @@ class GridModel(QAbstractTableModel):
         if self._rows and self._cols:
             self.dataChanged.emit(self.index(0, 0), self.index(len(self._rows) - 1, len(self._cols) - 1), [])
 
-    def set_pending_editable_cells(self, cells, *, leaf_busy=False, retry_cells=()) -> None:
+    def set_pending_editable_cells(self, cells, *, leaf_busy=False, retry_cells=(), blocked_cells=()) -> None:
         """Apply the controller's exact ACK-bound exceptions to the busy fence."""
         cells = set(cells)
         retry_cells = set(retry_cells)
+        blocked_cells = set(blocked_cells)
         if (cells == self._pending_editable_cells and bool(leaf_busy) == self._pending_leaf_edit_busy
-                and retry_cells == self._pending_retry_cells):
+                and retry_cells == self._pending_retry_cells
+                and blocked_cells == getattr(self, "_pending_blocked_cells", set())):
             return
         self._pending_editable_cells = cells
         self._pending_leaf_edit_busy = bool(leaf_busy)
         self._pending_retry_cells = retry_cells
+        self._pending_blocked_cells = blocked_cells
         if self._rows and self._cols:
             self.dataChanged.emit(self.index(0, 0), self.index(len(self._rows) - 1, len(self._cols) - 1), [])
 
     def _cell_editable(self, col: GridColumn, row: GridRow) -> bool:
+        if (row.row_id, col.key) in getattr(self, "_pending_blocked_cells", ()):
+            return False
         if self._pending_leaf_edit_busy and col.key in {"recognized_cost_code", "remark"}:
             return False
         if self._business_read_only and (row.row_id, col.key) not in self._pending_editable_cells:

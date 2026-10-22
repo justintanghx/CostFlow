@@ -233,6 +233,13 @@ class MutationResult:
 
 
 @dataclass(frozen=True)
+class MutationConfirmation:
+    """A committed revision, never an authoritative snapshot or delivery cursor."""
+
+    revision: str
+
+
+@dataclass(frozen=True)
 class RecoverableMutation:
     audit_id: str
     operation_id: str
@@ -315,6 +322,8 @@ class CloudRuntime(Protocol):
 
     def get_edit_history(self, *, expected_user_id: str = "") -> dict[str, Any]: ...
 
+    def get_mutation_receipt(self, request: dict[str, Any], *, expected_user_id: str = "") -> dict[str, Any]: ...
+
     def move_edit_history(self, request: dict[str, Any], *, expected_user_id: str = "") -> dict[str, Any]: ...
 
     def list_recoverable_mutations(
@@ -349,6 +358,8 @@ class CloudRuntimeAdapter(Protocol):
     def submit_mutations(self, commands: tuple[MutationCommand, ...], *, expected_user_id: str = "") -> tuple[MutationResult, ...]: ...
 
     def get_edit_history(self, *, expected_user_id: str = "") -> dict[str, Any]: ...
+
+    def get_mutation_receipt(self, request: dict[str, Any], *, expected_user_id: str = "") -> dict[str, Any]: ...
 
     def move_edit_history(self, request: dict[str, Any], *, expected_user_id: str = "") -> dict[str, Any]: ...
 
@@ -2794,6 +2805,19 @@ class HttpCloudRuntime:
             raise CloudRuntimeAuthError("account changed while loading personal history", code="account_changed")
         return result
 
+    def get_mutation_receipt(self, request: dict[str, Any], *, expected_user_id: str = "") -> dict[str, Any]:
+        ready = self.ensure_session_ready()
+        _require_edit_user(ready, expected_user_id)
+        from .pending_edit import edit_commands
+
+        edit_commands(request)
+        result = self._adapter.get_mutation_receipt(request, expected_user_id=ready.user_id)
+        if self.ensure_session_ready().user_id != ready.user_id:
+            raise CloudRuntimeAuthError("account changed while confirming an edit", code="account_changed")
+        if result["state"] == "committed":
+            self._mark_all_scopes_invalidated()
+        return result
+
     def submit_mutations(self, commands: tuple[MutationCommand, ...], *, expected_user_id: str = "") -> tuple[MutationResult, ...]:
         ready = self.ensure_session_ready()
         _require_edit_user(ready, expected_user_id)
@@ -3516,6 +3540,27 @@ class HttpxCloudRuntimeAdapter:
 
     def get_edit_history(self, *, expected_user_id: str = "") -> dict[str, Any]:
         return self._request("GET", "/edit-history", expected_user_id=expected_user_id)
+
+    def get_mutation_receipt(self, request: dict[str, Any], *, expected_user_id: str = "") -> dict[str, Any]:
+        from .pending_edit import edit_commands
+
+        commands = edit_commands(request)
+        payload = self._request("POST", "/mutations/receipt", json_body=dict(request), expected_user_id=expected_user_id)
+        if payload.get("idempotency_key") != request["idempotency_key"]:
+            raise SnapshotVerificationError("mutation receipt identity mismatch")
+        confirmations = payload.get("confirmations")
+        if payload.get("state") == "unknown" and confirmations == []:
+            return {"state": "unknown", "results": ()}
+        if payload.get("state") != "committed" or not isinstance(confirmations, list) or len(confirmations) != len(commands):
+            raise SnapshotVerificationError("mutation receipt omitted exact confirmations")
+        results = []
+        for command, item in zip(commands, confirmations, strict=True):
+            if (not isinstance(item, dict) or item.get("idempotency_key") != command.idempotency_key
+                    or item.get("client_mutation_id") != command.client_mutation_id
+                    or not str(item.get("revision") or "").isdecimal() or int(item["revision"]) < 1):
+                raise SnapshotVerificationError("mutation receipt command identity mismatch")
+            results.append(MutationConfirmation(revision=str(item["revision"])))
+        return {"state": "committed", "results": tuple(results)}
 
     def move_edit_history(self, request: dict[str, Any], *, expected_user_id: str = "") -> dict[str, Any]:
         return self._request("POST", "/edit-history/move", json_body=dict(request),

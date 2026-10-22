@@ -138,6 +138,19 @@ class MutationBatchRequest(BaseModel):
         return self
 
 
+class MutationReceiptRequest(MutationBatchRequest):
+    """Read-only confirmation of an exact original interactive request."""
+
+    kind: Literal["mutation_single", "mutation_batch"]
+
+    @model_validator(mode="after")
+    def single_command(self):
+        if self.kind == "mutation_single" and (len(self.commands) != 1
+                or self.idempotency_key != self.commands[0].idempotency_key):
+            raise ValueError("single receipt requires the exact original identity")
+        return self
+
+
 class QueuedJob(BaseModel):
     job_id: str
     job_type: str

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from copy import deepcopy
 
 from PyQt6 import sip
 from PyQt6.QtCore import QObject, QTimer, pyqtSignal
@@ -31,6 +32,11 @@ class PersonalEditHistory(QObject):
         self.pending = None
         self.worker = None
         self.refresh_again = False
+        self.receipt_retry_ms = 1000
+        self.drafts_available = False
+        self.block_reason = None
+        self.retry_after_read = None
+        self.worker_moving = False
         from costflow.app.controllers.edit_history_location import EditHistoryLocator
 
         self.locator = EditHistoryLocator(self)
@@ -65,35 +71,49 @@ class PersonalEditHistory(QObject):
         self.history = {"revision": 0, "undo": [], "redo": []}
         self.pending = None
         self.local.clear()
+        self.drafts_available = False
+        self.block_reason = None
+        self.retry_after_read = None
         self._notify()
 
     def request_refresh(self):
         self.timer.start()
 
     def blocks_new_edits(self):
-        """Check shared recovery state before dispatch, including during startup."""
+        return self.blocks_command(None)
+
+    def blocks_command(self, command):
+        """Keep history moves ordered without making old forward uncertainty a global edit lock."""
+        self.block_reason = None
         scope = self._scope()
         if scope is None:
             return False
         if not all(scope[:2]):
+            self.block_reason = {"message_key": "status.cloud.snapshot_edit_rejected", "code": "history_identity_not_ready"}
             return True
         try:
-            pending = self.store.read(scope[:2])
+            requests = self.store.read_all(scope[:2])
         except Exception:
             self._hint(t("undo_history.load_failed"))
+            self.block_reason = {"message_key": "undo_history.load_failed", "code": "pending_store_unavailable"}
             return True
-        if pending is not None:
-            if self._owns_active_forward_edit(pending):
-                self.pending = None
-                return False
-            self.pending = pending
+        pending = tuple(request for request in requests if not self._owns_active_forward_edit(request))
+        if pending:
+            self.pending = pending[0]
+            self.request_refresh()
+            if command is not None:
+                from costflow.services.pending_edit import pending_requests_conflict
+
+                commands = tuple(command) if isinstance(command, (tuple, list)) else (command,)
+                if all(request.get("kind") in FORWARD_EDIT_KINDS for request in pending):
+                    incoming = pending_edit_request(commands)
+                    if not any(pending_requests_conflict(request, incoming) for request in pending):
+                        return False
             self._hint(t("undo_history.resolve_pending"))
-            self.request_refresh()
+            self.block_reason = {"message_key": "undo_history.resolve_pending", "code": "pending_request"}
             return True
-        if self.pending and self.worker is None:
-            self.pending = None
-            self.request_refresh()
-        return bool(self.pending)
+        self.pending = None
+        return False
 
     def _owns_active_forward_edit(self, pending):
         """Only this window may queue behind its own still-running request."""
@@ -116,11 +136,34 @@ class PersonalEditHistory(QObject):
         runtime = self.window.__dict__["_v2_cloud_runtime"]
         if not callable(getattr(runtime, "get_edit_history", None)):
             return
-        self._run(scope, lambda: {"history": runtime.get_edit_history(expected_user_id=scope[1]), "pending": self.store.read(scope[:2])})
+        try:
+            active = next((request for request in self.store.read_all(scope[:2]) if self._owns_active_forward_edit(request)), None)
+        except Exception:
+            self.identity = None
+            self._hint(t("undo_history.load_failed"))
+            self._notify()
+            return
+
+        def load():
+            from costflow.services.pending_edit import reconcile_pending_edits
+
+            commands, results, checked = reconcile_pending_edits(runtime, self.store, scope[:2], active=active)
+            try:
+                loaded, error = runtime.get_edit_history(expected_user_id=scope[1]), None
+            except Exception as exc:
+                if not commands:
+                    raise
+                loaded, error = None, exc
+            return {"history": loaded, "history_error": error, "pending": self.store.read(scope[:2]),
+                    "confirmed_commands": commands, "confirmed_results": results, "receipt_checked": checked,
+                    "drafts_available": bool(self.store.drafts(scope[:2]))}
+
+        self._run(scope, load)
 
     def _run(self, scope, operation, *, moving=False):
         worker = EditHistoryWorker(operation, self.window)
         self.worker = worker
+        self.worker_moving = moving
         self.window._v2_edit_history_worker = worker
         self._notify()
 
@@ -148,11 +191,13 @@ class PersonalEditHistory(QObject):
                 if worker.result.get("history") is not None:
                     self.history = worker.result["history"]
                 self.pending = worker.result.get("pending")
+                if "drafts_available" in worker.result:
+                    self.drafts_available = worker.result["drafts_available"]
                 if self.pending and self._owns_active_forward_edit(self.pending):
                     self.pending = None
                 if self.pending:
                     self._hint(t("undo_history.resolve_pending"))
-                if moving and worker.result.get("applied", True):
+                if (moving or worker.result.get("confirmed_commands")) and worker.result.get("applied", True):
                     confirmed = worker.result.get("confirmed_commands")
                     if confirmed:
                         recovered = self.window.__dict__.get("_v2_cloud_pending_retry_entry") or {}
@@ -162,6 +207,9 @@ class PersonalEditHistory(QObject):
                             recovered = {"command": confirmed, "context": {}}
                         else:
                             self.window.__dict__.pop("_v2_cloud_pending_retry_entry", None)
+                        save_draft = getattr(self.window, "_v2_save_edit_draft", None)
+                        if callable(save_draft):
+                            save_draft(recovered, "accepted", remove=True)
                         rebase = getattr(self.window, "_v2_rebase_queued_entity_mutations", None)
                         if callable(rebase):
                             rebase(recovered, worker.result["confirmed_results"])
@@ -221,9 +269,25 @@ class PersonalEditHistory(QObject):
                     self._hint(t("undo_history.load_failed"))
             self._notify()
             worker.deleteLater()
+            retry = self.retry_after_read
+            self.retry_after_read = None
+            if (retry is not None and valid and not moving and worker.error is None
+                    and retry == (self._scope(), self.pending) and self._available()):
+                # Continue only the exact retry explicitly selected by the user
+                # while this read was busy. A confirmed/changed request, account
+                # switch, failed read, or reset cancels that selection.
+                self.setIndex(-1)
+                return
             if self.refresh_again:
                 self.refresh_again = False
                 self.request_refresh()
+            elif (valid and worker.error is None and self.pending
+                    and self.pending.get("kind") in FORWARD_EDIT_KINDS
+                    and callable(getattr(self.window.__dict__.get("_v2_cloud_runtime"), "get_mutation_receipt", None))):
+                self.timer.start(self.receipt_retry_ms)
+                self.receipt_retry_ms = min(30000, self.receipt_retry_ms * 2)
+            elif not self.pending:
+                self.receipt_retry_ms = 1000
 
         worker.finished.connect(finished)
         worker.start()
@@ -294,6 +358,8 @@ class PersonalEditHistory(QObject):
     def canUndo(self):
         if self._scope() is None:
             return self.local.canUndo()
+        if self.drafts_available and not self.window.__dict__.get("_v2_cloud_session_loss_applied"):
+            return True
         if self.identity != self._scope():
             return bool(self.worker is None and not self.window.__dict__.get("_v2_cloud_session_loss_applied"))
         return bool(self._available() and (self.pending and self.pending.get("direction", "undo") == "undo"
@@ -336,7 +402,25 @@ class PersonalEditHistory(QObject):
 
     def undo(self):
         if not self._text_edit("undo"):
+            queue = self.window.__dict__.get("_v2_cloud_mutation_queue") or ()
+            if queue:
+                from costflow.services.queued_edits import draft_record
+
+                if not self.window._v2_cancel_queued_edit(draft_record(queue[-1], "queued")["id"]):
+                    self.show_drafts()
+                self._notify()
+                return
+            if self.drafts_available and not self.history["undo"] and not self.pending:
+                self.show_drafts()
+                return
             self.setIndex(self.index() - 1)
+
+    def show_drafts(self):
+        if self._scope() is None or self.window.__dict__.get("_v2_cloud_session_loss_applied"):
+            return
+        from costflow.views.queued_edits_dialog import QueuedEditsDialog
+
+        QueuedEditsDialog(self).exec()
 
     def redo(self):
         if not self._text_edit("redo"):
@@ -350,6 +434,8 @@ class PersonalEditHistory(QObject):
             self.request_refresh()
             return
         if not self._available():
+            if self.worker is not None and not self.worker_moving and self.pending:
+                self.retry_after_read = (self._scope(), deepcopy(self.pending))
             self._hint(t("undo_history.wait"))
             return
         if self.pending:

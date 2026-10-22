@@ -887,13 +887,31 @@ class CloudAuthorityMixin:
                 or self.__dict__.get("_v2_cloud_session_loss_applied")
                 or self.__dict__.get("_v2_cloud_fail_closed_reason")
                 or retained
-                or dict((self.__dict__.get("_v2_cloud_active_mutation") or {}).get("context") or {}).get("leaf_edit_contract")
             ))
         exceptions = getattr(model, "set_pending_editable_cells", None)
         if callable(exceptions):
             cells = self._v2_pending_leaf_edit_cells(model)
-            exceptions(cells, leaf_busy=self.__dict__.get("_v2_cloud_active_mutation") is not None,
-                       retry_cells=cells if retained else ())
+            exceptions(cells, retry_cells=cells if retained else (),
+                       blocked_cells=self._v2_busy_automatic_sibling_cells(model))
+
+    def _v2_busy_automatic_sibling_cells(self, model):
+        """Only an automatic sibling needs a new published materialization revision."""
+        entries = [self.__dict__.get("_v2_cloud_active_mutation") or {},
+                   *(self.__dict__.get("_v2_cloud_mutation_queue") or ())]
+        contracts = [(entry.get("context") or {}).get("leaf_edit_contract") for entry in entries]
+        if self.__dict__.get("_v2_cloud_leaf_edit_binding") == self._v2_leaf_edit_binding():
+            contracts.extend((self.__dict__.get("_v2_cloud_leaf_edit_acks") or {}).values())
+        contracts = [contract for contract in contracts if contract and contract["automatic"]]
+        if not contracts:
+            return set()
+        blocked = set()
+        for row in model.rows() if model is not None else ():
+            for field in ("recognized_cost_code", "remark"):
+                contract = self._v2_leaf_edit_contract(row, field)
+                if contract and any((contract["source"], contract["record_id"]) == (busy["source"], busy["record_id"])
+                        and contract["identity"][:2] != busy["identity"][:2] for busy in contracts):
+                    blocked.add((row.row_id, field))
+        return blocked
 
     def _v2_leaf_edit_binding(self):
         snapshot = self.__dict__.get("_v2_cloud_snapshot")
@@ -981,7 +999,7 @@ class CloudAuthorityMixin:
                 or self.__dict__.get("_v2_cloud_leaf_edit_pending_generation") != state.current_generation(snapshot.scope)
                 or not self.__dict__.get("_v2_cloud_showing_last_known")
                 or any(self.__dict__.get(key) for key in (
-                    "_v2_cloud_loading_scope", "_v2_cloud_active_mutation", "_v2_cloud_mutation_queue",
+                    "_v2_cloud_loading_scope",
                     "_v2_cloud_last_mutation_error", "_v2_cloud_fail_closed_reason", "_v2_cloud_session_loss_applied",
                     "_v2_cloud_sse_unavailable_reason", "_v2_presence_unavailable_reason"))
                 or getattr(history, "pending", None) or callable(history_gate) and history_gate()):
@@ -1091,8 +1109,8 @@ class CloudAuthorityMixin:
         if (contract is not None and getattr(event, "client_mutation_id", "")
                 and event.client_mutation_id == getattr(command, "client_mutation_id", None)
                 and (event.entity_type, event.entity_id, event.field_key) == contract["identity"]):
-            # Busy remains locked. The eventual ACK must confirm this event's
-            # exact revision and sequence before any operation is trusted. Its
+            # The eventual ACK must confirm this event's exact revision and
+            # sequence before its outcome/revision is trusted. Its
             # full-row hash differs from this verified privacy-restricted signal.
             context["leaf_edit_observed_event"] = event
             context.pop("unconfirmed_operation", None)
@@ -1167,7 +1185,11 @@ class CloudAuthorityMixin:
         context = active if active.get("leaf_edit_contract") else failed if failed.get("retain_leaf_input") else {}
         if context.get("leaf_edit_binding") != self._v2_leaf_edit_binding():
             context = {}
-        if not acks and not context:
+        contexts = [context, *((entry.get("context") or {}) for entry in self.__dict__.get("_v2_cloud_mutation_queue") or ())]
+        contexts = {item["leaf_edit_contract"]["identity"]: item for item in contexts
+                    if item.get("leaf_edit_contract") and item.get("leaf_edit_binding") == self._v2_leaf_edit_binding()}
+        if not acks and not contexts:
+            self._v2_overlay_queued_edit_values()
             return
         column_positions = {column.key: index for index, column in enumerate(model.columns())}
         covered = set()
@@ -1176,6 +1198,7 @@ class CloudAuthorityMixin:
                 contract = self._v2_leaf_edit_contract(row, field)
                 if contract is None:
                     continue
+                context = contexts.get(contract["identity"], {})
                 ack = acks.get(contract["identity"])
                 if ack is not None and (ack["source"], ack["record_id"]) != (contract["source"], contract["record_id"]):
                     ack = None
@@ -1210,6 +1233,103 @@ class CloudAuthorityMixin:
                             Qt.ItemDataRole.EditRole, model.SEMANTIC_EDIT_ROLE])
         for identity in covered:
             acks.pop(identity, None)
+        self._v2_overlay_queued_edit_values()
+
+    def _v2_overlay_queued_edit_values(self):
+        """A newer unsent value wins over receipts; match stable server identities."""
+        from PyQt6.QtCore import Qt
+
+        from costflow.services.queued_edits import command_identity
+
+        grid = getattr(self, "_v2_dyn_grid", None)
+        model = grid.grid_model() if grid is not None else None
+        if model is None:
+            return
+        metadata = self.__dict__.get("_v2_cloud_row_metadata") or {}
+        columns = {column.key: (position, column) for position, column in enumerate(model.columns())}
+        pending = {}
+        for entry in [self.__dict__.get("_v2_cloud_active_mutation") or {},
+                      *(self.__dict__.get("_v2_cloud_mutation_queue") or ())]:
+            command, context = entry.get("command"), entry.get("context") or {}
+            if command is None or isinstance(command, (tuple, list)) or not context.get("field_key"):
+                continue
+            pending[command_identity(command)] = context
+        if not pending:
+            return
+        for row_position, row in enumerate(model.rows()):
+            for field, descriptor in (metadata.get(row.row_id, {}).get("field_mutations") or {}).items():
+                key = (descriptor.get("entity_type"), descriptor.get("entity_id"), descriptor.get("field_key"))
+                context = pending.get(key)
+                if context is None:
+                    continue
+                # The row id is presentation-local; the mutation target is stable.
+                value = context.get("proposed_value")
+                if field not in columns:
+                    continue
+                column_position, column = columns[field]
+                display = _display_value(value, field_key=field, source_values=row.raw_cells, is_amount=column.is_amount)
+                source = (row.raw_cells.get("__cloud_dropdown_sources") or {}).get(field)
+                if isinstance(source, _SharedDropdownCandidatePayload):
+                    display = source.display_label(str(value))
+                if (row.cells.get(field), row.semantic_edit_values.get(field)) != (display, value):
+                    row.cells[field], row.semantic_edit_values[field] = display, value
+                    index = model.index(row_position, column_position)
+                    model.dataChanged.emit(index, index, [Qt.ItemDataRole.DisplayRole, Qt.ItemDataRole.EditRole,
+                                                         model.SEMANTIC_EDIT_ROLE])
+
+    def _v2_save_edit_draft(self, entry, status, *, replaced=None, remove=False):
+        from costflow.services.queued_edits import draft_record
+
+        history = self.__dict__.get("_v2_undo_stack")
+        store = getattr(history, "store", None)
+        if not callable(getattr(store, "save_draft", None)):
+            return True
+        identity = (str(self.__dict__.get("_v2_cloud_org_id") or ""),
+                    str(self.__dict__.get("_v2_cloud_account_id") or ""))
+        try:
+            record = draft_record(entry, status)
+            if remove:
+                # A read-only reconciliation can confirm several original
+                # requests together. Batch drafts use their first command ID.
+                for command in record["commands"]:
+                    store.remove_draft(identity, command["idempotency_key"])
+            else:
+                store.save_draft(identity, record, replaced_id=draft_record(replaced, "queued")["id"] if replaced else None)
+                history.drafts_available = True
+            notify = getattr(history, "_notify", None)
+            if callable(notify):
+                notify()
+            return True
+        except Exception as error:
+            log_exception(error, context="cloud_authority.local_edit_draft")
+            self._v2_cloud_last_mutation_error = {"message_key": "status.cloud.draft_store_failed"}
+            self._v2_restore_cloud_mutation_failure_hint()
+            return False
+
+    def _v2_cancel_queued_edit(self, draft_id):
+        queue = self.__dict__.get("_v2_cloud_mutation_queue") or []
+        from costflow.services.queued_edits import command_identity, draft_record
+
+        entry = next((item for item in queue if draft_record(item, "queued")["id"] == draft_id), None)
+        if entry is None or isinstance(entry["command"], (tuple, list)):
+            return False
+        if not self._v2_save_edit_draft(entry, "cancelled", remove=True):
+            return False
+        queue.remove(entry)
+        context = entry.get("context") or {}
+        identity = command_identity(entry["command"])
+        grid = getattr(self, "_v2_dyn_grid", None)
+        model = grid.grid_model() if grid is not None else None
+        metadata = self.__dict__.get("_v2_cloud_row_metadata") or {}
+        for row in model.rows() if model is not None else ():
+            for field, descriptor in (metadata.get(row.row_id, {}).get("field_mutations") or {}).items():
+                if identity == (descriptor.get("entity_type"), descriptor.get("entity_id"), descriptor.get("field_key")):
+                    value = row.raw_cells.get(field, context.get("old_raw_value", context.get("old_value")))
+                    self._v2_patch_cloud_grid_field(row.row_id, field, value, semantic_value=value)
+        self._v2_overlay_leaf_edit_values()
+        self._v2_update_cloud_grid_editability()
+        self._v2_update_cloud_mutation_pending_hint()
+        return True
 
     def _v2_update_transient_read_only_state(self) -> str:
         """Keep freshness confirmation distinct from a failed cloud connection."""
@@ -7980,9 +8100,13 @@ class CloudAuthorityMixin:
             return False
         personal_history = self.__dict__.get("_v2_undo_stack")
         history_gate = getattr(personal_history, "blocks_new_edits", None)
-        if (callable(history_gate) and history_gate()) or getattr(personal_history, "pending", None):
-            self._v2_cloud_last_mutation_error = {"message_key": "undo_history.resolve_pending"}
-            message = t("undo_history.resolve_pending")
+        scoped_history_gate = getattr(personal_history, "blocks_command", None)
+        blocked = scoped_history_gate(command) if callable(scoped_history_gate) else (
+            callable(history_gate) and history_gate() or getattr(personal_history, "pending", None))
+        if blocked:
+            reason = getattr(personal_history, "block_reason", None) or {"message_key": "undo_history.resolve_pending"}
+            self._v2_cloud_last_mutation_error = dict(reason)
+            message = t(reason["message_key"])
             hint = getattr(self, "lbl_table_hint", None)
             if hint is not None:
                 hint.setText(message)
@@ -8010,26 +8134,38 @@ class CloudAuthorityMixin:
             return False
         queue = self.__dict__.setdefault("_v2_cloud_mutation_queue", [])
         active = self.__dict__.get("_v2_cloud_active_mutation")
-        if mutation_context.get("leaf_edit_contract") and (active is not None or queue):
-            self._v2_cloud_last_mutation_error = {"message_key": "status.cloud.edit_rejected_incomplete"}
+        from costflow.services.queued_edits import MAX_WAITING_EDITS, replacement_index
+
+        entry = {"command": command, "context": mutation_context}
+        replacing = replacement_index(queue, entry)
+        if replacing is None and len(queue) >= MAX_WAITING_EDITS:
+            self._v2_cloud_last_mutation_error = {"message_key": "status.cloud.queue_full"}
+            return False
+        previous = queue[replacing] if replacing is not None else None
+        if previous:
+            for key in ("old_value", "old_raw_value"):
+                mutation_context[key] = previous.get("context", {}).get(key)
+        if not self._v2_save_edit_draft(entry, "queued", replaced=previous):
             return False
         if active is None and not queue:
             self._v2_cloud_last_mutation_error = ""
             self._v2_cloud_last_mutation_diagnostics_raw = ""
-        queue.append(
-            {
-                "command": command,
-                "context": mutation_context,
-            }
-        )
+        if replacing is None:
+            queue.append(entry)
+        else:
+            queue[replacing] = entry
         if active is None:
             self._v2_start_next_authoritative_mutation()
         else:
             self._v2_update_cloud_mutation_pending_hint()
+        self._v2_update_cloud_grid_editability()
         return True
 
     def _v2_start_next_authoritative_mutation(self) -> None:
         if self.__dict__.get("_v2_cloud_active_mutation") is not None:
+            return
+        if (self.__dict__.get("_v2_cloud_session_loss_applied")
+                or (self.__dict__.get("_v2_cloud_mutation_context") or {}).get("retain_leaf_input")):
             return
         runtime = self._v2_cloud_runtime_instance()
         queue = self.__dict__.setdefault("_v2_cloud_mutation_queue", [])
@@ -8037,9 +8173,14 @@ class CloudAuthorityMixin:
             return
         personal_history = self.__dict__.get("_v2_undo_stack")
         history_gate = getattr(personal_history, "blocks_new_edits", None)
-        if callable(history_gate) and history_gate():
+        scoped_history_gate = getattr(personal_history, "blocks_command", None)
+        if (scoped_history_gate(queue[0]["command"]) if callable(scoped_history_gate)
+                else callable(history_gate) and history_gate()):
             return
-        entry = queue.pop(0)
+        entry = queue[0]
+        if not self._v2_save_edit_draft(entry, "inflight"):
+            return
+        queue.pop(0)
         self._v2_cloud_mutation_generation = (
             int(self.__dict__.get("_v2_cloud_mutation_generation") or 0) + 1
         )
@@ -8100,6 +8241,7 @@ class CloudAuthorityMixin:
         refresh: bool = True,
         preserve_verified_surface: bool = False,
     ) -> None:
+        self._v2_overlay_queued_edit_values()
         if self.__dict__.get("_v2_cloud_mutation_queue"):
             self._v2_start_next_authoritative_mutation()
             return
@@ -8535,6 +8677,7 @@ class CloudAuthorityMixin:
             )
         self._v2_cloud_mutation_queue = independent
         for candidate in (entry, *dependent):
+            self._v2_save_edit_draft(candidate, "review")
             context = (
                 dict(candidate.get("context") or {})
                 if isinstance(candidate, dict)
@@ -8635,29 +8778,36 @@ class CloudAuthorityMixin:
         )
         preference_mode = self._v2_apply_completed_cloud_preference(entry, result)
         if self._v2_apply_committed_flow_display(result) or self._v2_request_committed_project_display(result):
+            self._v2_save_edit_draft(entry, "accepted", remove=True)
             self._v2_rebase_queued_entity_mutations(entry, result)
             self._v2_refresh_scoped_dialog_after_mutation(entry)
             self._v2_continue_authoritative_mutations(refresh=False)
             return
         amount_applied = self._v2_apply_completed_amount_mutation(entry, result)
         if amount_applied == "retired":
+            self._v2_save_edit_draft(entry, "accepted", remove=True)
             self._v2_continue_authoritative_mutations(preserve_verified_surface=True)
             return
         if amount_applied is not None:
             if amount_applied:
+                self._v2_save_edit_draft(entry, "accepted", remove=True)
                 self._v2_rebase_queued_entity_mutations(entry, result)
                 self._v2_refresh_scoped_dialog_after_mutation(entry)
             else:
+                self._v2_save_edit_draft(entry, "review")
                 self._v2_restore_invalid_amount_ack(entry)
             self._v2_continue_authoritative_mutations(refresh=False)
             return
         leaf_applied = self._v2_accept_leaf_edit_ack(entry, result)
         if leaf_applied == "retired":
+            self._v2_save_edit_draft(entry, "accepted", remove=True)
             self._v2_continue_authoritative_mutations(preserve_verified_surface=True)
             return
         if leaf_applied is False:
+            self._v2_save_edit_draft(entry, "review")
             self._v2_retain_failed_leaf_input(entry, {"message_key": "status.cloud.error.mutation_failed"})
             return
+        self._v2_save_edit_draft(entry, "accepted", remove=True)
         self._v2_rebase_queued_entity_mutations(entry, result)
         self._v2_refresh_scoped_dialog_after_mutation(entry)
         if is_preference_mutation:
@@ -8680,6 +8830,10 @@ class CloudAuthorityMixin:
         entry = self._v2_take_active_mutation(generation)
         if entry is None:
             return
+        from costflow.services.pending_edit import DEFINITIVE_REJECTION_STATUSES
+
+        self._v2_save_edit_draft(entry, "failed" if getattr(error, "status_code", None)
+                                 in DEFINITIVE_REJECTION_STATUSES else "uncertain")
         if (entry.get("context") or {}).get("leaf_edit_contract") is not None:
             self._v2_cloud_leaf_edit_acks = {}
             self._v2_cloud_leaf_edit_pending_generation = None
@@ -8702,7 +8856,9 @@ class CloudAuthorityMixin:
                 personal_history.request_refresh()
             self._v2_cloud_last_mutation_error = ""
             return
-        if callable(history_gate) and history_gate():
+        scoped_history_gate = getattr(personal_history, "blocks_command", None)
+        if (scoped_history_gate(entry.get("command")) if callable(scoped_history_gate)
+                else callable(history_gate) and history_gate()):
             self._v2_cloud_pending_retry_entry = entry
             self._v2_notify_mutation_dialog(entry, "pending")
             personal_history.request_refresh()

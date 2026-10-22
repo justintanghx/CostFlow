@@ -102,6 +102,9 @@ class UndoHistoryMenu(QMenu):
         act = QWidgetAction(self)
         act.setDefaultWidget(self._content)
         self.addAction(act)
+        show_drafts = getattr(stack, "show_drafts", None)
+        if callable(show_drafts):
+            self.addAction(t("drafts.title"), show_drafts)
         self._location_menu = self.addMenu(t("undo_history.locate")) if callable(getattr(stack, "locate_action", None)) else None
         self.aboutToShow.connect(self._populate)
         refresh = getattr(stack, "refresh", None)

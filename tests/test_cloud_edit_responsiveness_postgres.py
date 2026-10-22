@@ -51,7 +51,7 @@ postgres_dsn = _postgres_dsn
 pytestmark = pytest.mark.parametrize("postgres_dsn", ["production_occ"], indirect=True)
 
 
-def _cold_desktop_readback(connection, base_url, root, supplier_row_id, contract_id):
+def _cold_desktop_readback(connection, base_url, root, supplier_row_id, contract_id, recovery_database=None):
     """Start a separate source GUI process with no shared window or cache."""
     from tests.conftest import _silence_dialogs
 
@@ -64,20 +64,34 @@ def _cold_desktop_readback(connection, base_url, root, supplier_row_id, contract
     window = next(fixture)
     runtime = None
     try:
-        api = BusinessApiClient(base_url=base_url, token_provider=lambda: "desktop-b",
-            actor_session_id_provider=lambda: "session-desktop-b", version_provider=lambda: "2.4.7",
+        account = "desktop-a" if recovery_database else "desktop-b"
+        session = f"cold-session-{account}"
+        if recovery_database:
+            import shutil
+
+            shutil.copy2(recovery_database, window._v2_undo_stack.store.path)
+        api = BusinessApiClient(base_url=base_url, token_provider=lambda: account,
+            actor_session_id_provider=lambda: session, version_provider=lambda: "2.4.8",
             diagnostics_enabled=False)
         patch.setattr("costflow.services.business_api_read_models.build_business_api_client_from_cloud", lambda *_: api)
-        window.session = SimpleNamespace(user_id="desktop-b")
+        window.session = SimpleNamespace(user_id=account)
         window._costflow_cloud = SimpleNamespace(is_configured=True, is_logged_in=True,
-            session_id=lambda: "session-desktop-b")
-        adapter = HttpxCloudRuntimeAdapter(base_url=base_url, token_provider=lambda: "desktop-b",
-            session_id_provider=lambda: "session-desktop-b",
-            session_registrar=lambda: SessionReady("desktop-b", "session-desktop-b", True),
+            session_id=lambda: session)
+        adapter = HttpxCloudRuntimeAdapter(base_url=base_url, token_provider=lambda: account,
+            session_id_provider=lambda: session,
+            session_registrar=lambda: SessionReady(account, session, True),
             client=httpx.Client(trust_env=False))
         runtime = HttpCloudRuntime(adapter, cache=VerifiedSnapshotStore(root / "cache.sqlite", protector=_Protector()))
-        window._v2_configure_cloud_runtime(runtime, account_id="desktop-b", org_id="local", project_id="project-1",
+        window._v2_configure_cloud_runtime(runtime, account_id=account, org_id="local", project_id="project-1",
             authorized_project_ids=("project-1", "project-2"), scope_factory=CloudScope, mutation_factory=MutationCommand)
+        if recovery_database:
+            history = window._v2_undo_stack
+            history.refresh()
+            assert _wait_until(app, lambda: history.identity is not None and history.worker is None
+                and history.pending is None, timeout=15)
+            assert history.store.read_all(("local", account)) == ()
+            connection.send({"status": "passed", "pid": os.getpid(), "recovery": "read-confirmed-after-cold-start"})
+            return
         window._v2_view_mode = ViewMode.COST_CODE
         window._v2_flow_group_by_cost_code = False
         window.show()
@@ -241,7 +255,7 @@ def test_two_desktops_edit_code_and_amount_without_waiting_for_other_project(
                         result = submit(command, **kwargs)
                         if not first_ack_held.is_set():
                             first_ack_held.set()
-                            assert release_first_ack.wait(10), "first ACK was not released"
+                            assert release_first_ack.wait(40), "first ACK was not released after cold recovery check"
                         return result
                     monkeypatch.setattr(adapter, "submit_mutation", hold_first_ack)
                     scope_changed = window._v2_on_cloud_scope_changed
@@ -287,7 +301,10 @@ def test_two_desktops_edit_code_and_amount_without_waiting_for_other_project(
             heartbeat.start()
             started = time.perf_counter()
             acknowledgments = []
-            assert models[0].setData(cell(0, 0, "remark"), "first leaf note")
+            assert windows[0]._v2_undo_stack.store.read_all(("local", "desktop-a")) == ()
+            # The reported failure is the first code edit after startup, not
+            # a code edit preceded by a successful remark mutation.
+            assert models[0].setData(cell(0, 0), "01-01-0020")
             # Hold the real HTTP result until the same committed edit arrives
             # through SSE. It must not launch a competing read which its ACK
             # would invalidate midway through snapshot verification.
@@ -295,13 +312,40 @@ def test_two_desktops_edit_code_and_amount_without_waiting_for_other_project(
             assert windows[0]._v2_cloud_active_mutation is not None
             assert windows[0]._v2_cloud_snapshot_worker is None
             assert windows[0]._v2_cloud_loading_scope is None
-            assert not models[0].flags(cell(0, 0)) & Qt.ItemFlag.ItemIsEditable
+            assert models[0].flags(cell(0, 0)) & Qt.ItemFlag.ItemIsEditable
             assert windows[0]._v2_cloud_snapshot.payload == original_payloads[0]
+            # A separate desktop process opens the pre-ACK encrypted journal,
+            # rotates its session, and confirms that exact real commit through
+            # HTTP. It must not submit the original write a second time.
+            spawn = multiprocessing.get_context("spawn")
+            receive, send = spawn.Pipe(duplex=False)
+            cold_recovery = spawn.Process(target=_cold_desktop_readback, args=(send, base_url,
+                str(tmp_path / "cold-recovery"), None, None, str(windows[0]._v2_undo_stack.store.path)))
+            cold_recovery.start()
+            send.close()
+            try:
+                assert _wait_until(qapp, receive.poll, timeout=30), "Cold pending recovery produced no result"
+                recovery_result = receive.recv()
+                assert recovery_result["status"] == "passed", recovery_result
+                cold_recovery.join(timeout=10)
+                assert cold_recovery.exitcode == 0
+                assert len(mutation_requests) == 1, "cold recovery replayed the original write"
+                record_property("cold_pending_recovery", recovery_result)
+            finally:
+                if cold_recovery.is_alive():
+                    cold_recovery.terminate()
+                    cold_recovery.join(timeout=5)
+                receive.close()
+            assert models[0].setData(cell(0, 0, "remark"), "first leaf note")
+            assert len(windows[0]._v2_cloud_mutation_queue) == 1
             release_first_ack.set()
             assert _wait_until(qapp, lambda: windows[0]._v2_cloud_active_mutation is None
-                and bool(windows[0]._v2_cloud_leaf_edit_acks)
+                and not windows[0]._v2_cloud_mutation_queue
+                and len(windows[0]._v2_cloud_leaf_edit_acks) == 2
                 and bool(models[0].flags(cell(0, 0)) & Qt.ItemFlag.ItemIsEditable), timeout=10), (
                     windows[0]._v2_cloud_last_mutation_error, windows[0]._v2_cloud_page_unavailable_reason)
+            assert len(mutation_requests) == 2 and all(status == 200 for _, status in mutation_requests)
+            record_property("first_start_code_then_queued_remark", "two real HTTP commits")
             assert models[0].data(cell(0, 0, "remark")) == "first leaf note"
             for index, value in enumerate(("01-01-0020", "75")):
                 before = time.perf_counter()
@@ -441,10 +485,22 @@ def test_two_desktops_edit_code_and_amount_without_waiting_for_other_project(
             assert _wait_until(qapp, history._available, timeout=5), (
                 history.identity, history._scope(), bool(history.worker),
                 bool(windows[0]._v2_cloud_mutation_worker))
+            retry_observations = []
+            show_error = history._show_error
+            def capture_retry_error(error):
+                retry_observations.append((type(error).__name__, str(error), getattr(error, "code", None)))
+                show_error(error)
+            monkeypatch.setattr(history, "_show_error", capture_retry_error)
+            set_index = history.setIndex
+            def capture_retry_click(target):
+                retry_observations.append(("click", target, history._available(), bool(history.worker),
+                                           history.identity == history._scope()))
+                set_index(target)
+            monkeypatch.setattr(history, "setIndex", capture_retry_click)
             menu._content._list.itemClicked.emit(menu._content._list.item(0))
             assert _wait_until(qapp, lambda: history.worker is None and history.pending is None, timeout=15), (
                 bool(history.pending), bool(history.worker), windows[0].lbl_table_hint.text(),
-                [(key, status) for key, status in mutation_requests if key == retry_key])
+                [(key, status) for key, status in mutation_requests if key == retry_key], retry_observations)
             assert [(key, status) for key, status in mutation_requests if key == retry_key] == [
                 (retry_key, 500), (retry_key, 200)]
             assert _wait_until(qapp, lambda: windows[0]._v2_cloud_active_mutation is None

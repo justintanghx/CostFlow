@@ -61,6 +61,7 @@ from .models import (
     MutationCommitResponse,
     MutationDryRunRequest,
     MutationDryRunResponse,
+    MutationReceiptRequest,
     PasswordChangeRequest,
     ProjectMappingsBatchRequest,
     QueueStatus,
@@ -2366,6 +2367,23 @@ def create_app(
         except RevisionConflict as exc:
             raise HTTPException(409, detail={"code": "edit_history_conflict",
                                             "message": "a selected record changed; nothing was restored"}) from exc
+
+    @app.post("/mutations/receipt")
+    async def read_mutation_receipt(
+        body: MutationReceiptRequest, user: UserContext = Depends(_require_user),
+    ) -> dict:
+        # This endpoint does not enter the mutation, permission-write, history,
+        # event publication, or job queues. Same-user receipt identity survives
+        # a new device/session; current project read scope still applies.
+        for command in body.commands:
+            _require_project_access(list(_job_project_ids(command)), user)
+        read = getattr(app.state.repository, "mutation_receipt", None)
+        if not callable(read):
+            raise HTTPException(503, detail={"code": "mutation_receipt_unavailable"})
+        try:
+            return await read(body, user=user)
+        except MutationRejected as exc:
+            raise HTTPException(exc.status_code, detail={"code": exc.code, "message": exc.message}) from exc
 
     @app.post("/mutations/batch")
     async def commit_mutation_batch(
