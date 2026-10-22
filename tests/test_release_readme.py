@@ -30,7 +30,9 @@ class ReleaseReadmeTests(unittest.TestCase):
                 "<!-- highlights:start -->\n<!-- highlights:end -->\n",
                 encoding="utf-8",
             )
-        (self.root / "docs/assets/costflow-overview.svg").write_text("<svg/>", encoding="utf-8")
+        for path in docs.REVIEW_PATHS:
+            if path.endswith(".svg"):
+                (self.root / path).write_text("<svg/>", encoding="utf-8")
         self.git("init", "-q")
         self.git("config", "user.email", "example@example.invalid")
         self.git("config", "user.name", "Synthetic Test")

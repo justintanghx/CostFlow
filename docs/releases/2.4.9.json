@@ -27,8 +27,12 @@
     "costflow/services/velopack_bridge.py"
   ],
   "review_sha256": {
-    "README.md": "79b6d5320388d55e51b76e1c85f6ff45134604613e9918fb6383f80945dcf839",
-    "README.zh-CN.md": "5b3c116a8e2b2ad67c1932b0cc475cb8f1c3acb3fcfd4d439abf6364029f5ce0",
-    "docs/assets/costflow-overview.svg": "f497534ff25f17c004afca0532481057989dc83ad63f72f0443fb2741a2c7b39"
+    "README.md": "a5e3007a8977eeb450ceb738e724b5ec92a6b989bbfebe5949539ac811e7f08e",
+    "README.zh-CN.md": "e0095df3bcfa17571f1bb29c5b08a0a37888b172dc5ff3baba3e8be40cf58025",
+    "docs/assets/costflow-overview.svg": "f497534ff25f17c004afca0532481057989dc83ad63f72f0443fb2741a2c7b39",
+    "docs/assets/costflow-workflow-en.svg": "18aaba6e2d99283f5e6562b4c39cdbea58aa7686d23d607eb38502db32f6e53f",
+    "docs/assets/costflow-workflow-zh.svg": "380a156d1184a26c1c07a37668aa39700131cad220a7146d9e94bde4c5a62f51",
+    "docs/assets/costflow-architecture-en.svg": "e3f32a306143579e3f0aef804bc22a1fa56c3a81106ae860f0a2dee4713eb857",
+    "docs/assets/costflow-architecture-zh.svg": "9ab738593b74235b40f376fc0daa0fc3a53326e23b9739fb094798e69c54f233"
   }
 }

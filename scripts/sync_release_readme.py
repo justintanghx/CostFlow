@@ -22,7 +22,14 @@ CHANNEL = "https://costflow-1443255891.cos.ap-shanghai.myqcloud.com/costflow/vel
 FEED_URL = f"{CHANNEL}/releases.win.json"
 STATE_PATH = "docs/releases/published.json"
 READMES = {"en": "README.md", "zh-CN": "README.zh-CN.md"}
-REVIEW_PATHS = (*READMES.values(), "docs/assets/costflow-overview.svg")
+REVIEW_PATHS = (
+    *READMES.values(),
+    "docs/assets/costflow-overview.svg",
+    "docs/assets/costflow-workflow-en.svg",
+    "docs/assets/costflow-workflow-zh.svg",
+    "docs/assets/costflow-architecture-en.svg",
+    "docs/assets/costflow-architecture-zh.svg",
+)
 VERSION = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\Z")
 
 

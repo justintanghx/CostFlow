@@ -20,16 +20,7 @@ Built for residential developers, construction project managers, cost managers, 
 
 CostFlow brings exported Lark and Ramp records into a shared cost workbench. Teams can trace a summary back to its source, review uncertain classifications, and compare costs across projects, cost codes, contracts, suppliers, and time.
 
-```mermaid
-flowchart LR
-    B["Project budgets"] --> C["Contract commitments"]
-    C --> A["Approval records"]
-    A --> P["Payment records"]
-    B & C & A & P --> W["CostFlow X · shared cost workbench"]
-    W --> T["Track dynamic cost"]
-    W --> V["Analyze across dimensions"]
-    W --> R["Reconcile and trace differences"]
-```
+![Budget-to-payment cost review workflow](docs/assets/costflow-workflow-en.svg)
 
 Approval and payment records come from connected source data; CostFlow supports their cost review and reconciliation. Approval execution and payment processing remain in the originating systems.
 
@@ -54,15 +45,7 @@ Approval and payment records come from connected source data; CostFlow supports 
 
 ## Desktop interaction, shared data authority
 
-```mermaid
-flowchart TB
-    S["Lark / Ramp exports"] --> D["Windows desktop · Python / PyQt6"]
-    D -->|"Authenticated HTTPS · imports and typed edits"| API["Business API · FastAPI"]
-    API --> DB[("PostgreSQL · shared business records")]
-    J["Background workers · calculation and publication"] <--> DB
-    API -->|"Verified snapshots · change notifications"| D
-    D --- L["Device-local cache, settings and downloads"]
-```
+![Desktop, Business API, shared database and background workers](docs/assets/costflow-architecture-en.svg)
 
 The server owns shared business records, permissions, and financial publications. The desktop presents verified results and submits scoped changes. A retained verified cache can support read-only viewing during a temporary refresh failure; shared editing requires current server authority.
 

@@ -33,8 +33,8 @@ or application source was changed to make those histories agree.
    account names, real project amounts, or internal infrastructure details.
 2. After that review, run `python scripts/sync_release_readme.py --review-digests`
    and place its result in the review's `review_sha256`. These hashes cover each
-   complete README body outside the generated blocks, including its Mermaid
-   diagrams, plus the SVG. They detect unreviewed drift; they do not evaluate
+   complete README body outside the generated blocks, including its diagram
+   references, plus all five repository SVGs. They detect unreviewed drift; they do not evaluate
    product truth. Update the review if a body or diagram changes.
 3. `scripts/release.ps1 -ReleasePhase Build` now checks generated-file consistency
    and the candidate's feature/art review **before** entering existing build gates.
