@@ -110,9 +110,10 @@ rollback, update, or user-entry assertions merely to make a gate pass.
 - Do not overwrite external assets. On uncertain external state, read back first.
 - Release documentation: before Build, review `docs/releases/<version>.json`
   against the candidate and bind the English/Chinese README bodies and diagrams.
-  Finalization requires a separate `--readme-checkout` and generates homepage
-  release blocks only after real feed/tag publication. Publish that documentation
-  commit as the final release-maintenance step; see
+  Finalization requires a separate `--readme-checkout` based on current `main`.
+  After feed/tag publication, its Python publisher verifies the remote package
+  hash, imports reviewed copy from the release tag, then fast-forwards `main`
+  with a documentation commit or opens a draft PR if protected; see
   [`docs/README_RELEASE_MAINTENANCE.md`](docs/README_RELEASE_MAINTENANCE.md).
 
 ## 7. Completion report

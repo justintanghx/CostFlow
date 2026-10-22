@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import subprocess
@@ -11,6 +12,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
+from scripts import publish_release_readme as publisher
 from scripts import release_226_finalize as finalizer
 from scripts import sync_release_readme as docs
 
@@ -39,9 +41,12 @@ class ReleaseReadmeTests(unittest.TestCase):
         self.add_release("2.4.9")
 
     def git(self, *args):
-        return subprocess.run(
-            ["git", *args], cwd=self.root, check=True, capture_output=True, text=True
-        ).stdout.strip()
+        result = subprocess.run(
+            ["git", *args], cwd=self.root, check=False, capture_output=True, text=True
+        )
+        if result.returncode:
+            raise RuntimeError(f"git {args[0]} failed: {result.stderr.strip()}")
+        return result.stdout.strip()
 
     def add_release(self, version, *, source_version=None):
         (self.root / "costflow/__init__.py").write_text(
@@ -151,7 +156,7 @@ class ReleaseReadmeTests(unittest.TestCase):
 
     def test_apply_generates_documentation_after_product_finalization(self):
         (self.root / "scripts").mkdir()
-        (self.root / "scripts/sync_release_readme.py").write_text("# synthetic generator")
+        (self.root / "scripts/publish_release_readme.py").write_text("# synthetic publisher")
         events = []
 
         def finalize(**kwargs):
@@ -160,19 +165,125 @@ class ReleaseReadmeTests(unittest.TestCase):
 
         def generate(args, **kwargs):
             events.append("generate")
-            self.assertEqual(args[-3:], ["--refresh", "--expected-version", "2.4.9"])
+            self.assertEqual(args[-3:], ["--apply", "--expected-version", "2.4.9"])
             self.assertEqual(kwargs["cwd"], self.root.resolve())
             return subprocess.CompletedProcess(args, 0)
 
         with (
             patch.object(finalizer, "RELEASE_VERSION", "2.4.9"),
             patch.object(finalizer, "finalize_git_github", side_effect=finalize),
+            patch.object(docs, "load_review", return_value={}),
             patch.object(finalizer.subprocess, "run", side_effect=generate),
             redirect_stdout(io.StringIO()),
         ):
             args = [*self.finalizer_args(), "--readme-checkout", str(self.root)]
             self.assertEqual(finalizer.main(args), 0)
         self.assertEqual(events, ["finalize", "generate"])
+
+    def test_tagged_editorial_import_leaves_product_source_on_main(self):
+        base = self.git("rev-parse", "HEAD")
+        path = self.root / "README.md"
+        path.write_text(path.read_text(encoding="utf-8") + "Released wording\n", encoding="utf-8")
+        self.add_release("2.4.10")
+        self.git("add", "docs/releases/2.4.10.json")
+        self.git("commit", "-qm", "review synthetic release")
+        self.git("tag", "-f", "v2.4.10")
+        self.git("switch", "-qc", "docs", base)
+        self.git("update-ref", "refs/remotes/origin/main", base)
+        changed = publisher.stage_tagged_editorial(self.root, "2.4.10", apply=True)
+        self.assertIn("README.md", changed)
+        self.assertIn("docs/releases/2.4.10.json", changed)
+        self.assertIn("Released wording", path.read_text(encoding="utf-8"))
+        self.assertIn('"2.4.9"', (self.root / "costflow/__init__.py").read_text())
+        docs.load_review(self.root, "2.4.10")
+
+    def test_tagged_editorial_import_rejects_main_conflict(self):
+        base = self.git("rev-parse", "HEAD")
+        path = self.root / "README.md"
+        path.write_text(path.read_text(encoding="utf-8") + "Release wording\n", encoding="utf-8")
+        self.add_release("2.4.10")
+        self.git("add", "docs/releases/2.4.10.json")
+        self.git("commit", "-qm", "review synthetic release")
+        self.git("tag", "-f", "v2.4.10")
+        self.git("switch", "-qc", "docs", base)
+        path.write_text(path.read_text(encoding="utf-8") + "Main wording\n", encoding="utf-8")
+        self.git("add", "README.md")
+        self.git("commit", "-qm", "Concurrent main edit")
+        self.git("update-ref", "refs/remotes/origin/main", self.git("rev-parse", "HEAD"))
+        with self.assertRaisesRegex(ValueError, "both changed README.md"):
+            publisher.stage_tagged_editorial(self.root, "2.4.10", apply=True)
+        self.assertIn("Main wording", path.read_text(encoding="utf-8"))
+
+    def test_future_release_publication_dry_run_has_no_remote_write(self):
+        old = docs.state_from_feed(self.root, self.feed(), "2.4.9")
+        docs.update(self.root, old, check=False)
+        self.git("add", ".")
+        self.git("commit", "-qm", "Published synthetic homepage")
+        self.git("branch", "-M", "main")
+        main_commit = self.git("rev-parse", "HEAD")
+        self.git("update-ref", "refs/remotes/origin/main", main_commit)
+        self.git("switch", "-qc", "release")
+        path = self.root / "README.md"
+        path.write_text(path.read_text(encoding="utf-8") + "Release wording\n", encoding="utf-8")
+        self.add_release("2.4.10")
+        self.git("add", "docs/releases/2.4.10.json")
+        self.git("commit", "-qm", "Reviewed synthetic release")
+        self.git("tag", "-f", "v2.4.10")
+        self.git("switch", "main")
+
+        real_git = publisher.git
+
+        def local_git(root, *args, **kwargs):
+            if args[0] == "fetch":
+                return subprocess.CompletedProcess(args, 0, stdout="", stderr="")
+            return real_git(root, *args, **kwargs)
+
+        def local_ref(root, ref):
+            if ref == "refs/heads/main":
+                ref = "refs/remotes/origin/main"
+            return self.git("rev-parse", ref)
+
+        with (
+            patch.object(publisher, "verified_origin"),
+            patch.object(publisher, "git", side_effect=local_git),
+            patch.object(publisher, "remote_ref", side_effect=local_ref),
+            patch.object(docs, "read_official_feed", return_value=self.feed("2.4.10")),
+            patch.object(docs, "verify_installer"),
+            redirect_stdout(io.StringIO()),
+        ):
+            result = publisher.publish(self.root, "2.4.10", apply=False)
+        self.assertEqual(result, "dry_run")
+        self.assertEqual(self.git("rev-parse", "HEAD"), main_commit)
+        self.assertEqual(self.git("rev-parse", "refs/remotes/origin/main"), main_commit)
+        self.assertIn("2.4.9", path.read_text(encoding="utf-8"))
+        self.assertEqual(self.git("status", "--porcelain"), "")
+
+    def test_full_package_remote_readback_checks_feed_hash(self):
+        body = b"synthetic package bytes"
+        digest = hashlib.sha256(body).hexdigest()
+        state = {
+            "version": "2.4.9",
+            "full_package": {
+                "name": f"CostFlow-2.4.9-{digest[:12]}-full.nupkg",
+                "sha256": digest,
+                "size": len(body),
+            },
+        }
+        url = f"{docs.CHANNEL}/{state['full_package']['name']}"
+
+        def response(content):
+            item = io.BytesIO(content)
+            item.status = 200
+            item.url = url
+            return item
+
+        with patch.object(docs.urllib.request, "urlopen", return_value=response(body)):
+            docs.verify_full_package(state)
+        with (
+            patch.object(docs.urllib.request, "urlopen", return_value=response(body[:-1] + b"X")),
+            self.assertRaisesRegex(ValueError, "SHA-256"),
+        ):
+            docs.verify_full_package(state)
 
 
 if __name__ == "__main__":

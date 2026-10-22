@@ -177,6 +177,32 @@ def verify_installer(version: str) -> None:
             raise ValueError("official Full Setup is unavailable")
 
 
+def verify_full_package(state: dict) -> None:
+    """Read back the published package bytes against the feed's SHA-256/size."""
+    asset = state["full_package"]
+    name = asset["name"]
+    expected_hash = asset["sha256"]
+    if (
+        re.fullmatch(rf"CostFlow-{re.escape(state['version'])}-[0-9a-f]{{12}}-full\.nupkg", name)
+        is None
+        or not name.startswith(f"CostFlow-{state['version']}-{expected_hash[:12]}")
+    ):
+        raise ValueError("full package filename does not bind its feed SHA-256")
+    url = f"{CHANNEL}/{name}"
+    digest = hashlib.sha256()
+    size = 0
+    with urllib.request.urlopen(url, timeout=60) as response:
+        if response.status != 200 or response.url != url:
+            raise ValueError("published full package readback failed")
+        while chunk := response.read(1024 * 1024):
+            size += len(chunk)
+            if size > asset["size"]:
+                raise ValueError("published full package exceeds feed size")
+            digest.update(chunk)
+    if size != asset["size"] or digest.hexdigest() != expected_hash:
+        raise ValueError("published full package size or SHA-256 differs from feed")
+
+
 def render(root: Path, state: dict, *, review_body: bool = True) -> dict[str, str]:
     version = state["version"]
     review = load_review(root, version, verify_body=review_body)

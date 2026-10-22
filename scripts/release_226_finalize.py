@@ -835,15 +835,15 @@ def main(argv: Sequence[str] | None = None) -> int:
             args.readme_checkout = args.readme_checkout.resolve()
             if args.readme_checkout == args.checkout.resolve():
                 raise ValueError("README worktree must be separate from the frozen source checkout")
-            if not (args.readme_checkout / "scripts" / "sync_release_readme.py").is_file():
-                raise ValueError("README worktree must contain the release documentation generator")
+            if not (args.readme_checkout / "scripts" / "publish_release_readme.py").is_file():
+                raise ValueError("README worktree must contain the release documentation publisher")
             # Review before any external effect; generation waits for the real
             # feed/tag readbacks below. Never manufacture published features.
             try:
                 from scripts.sync_release_readme import load_review
             except ImportError:
                 from sync_release_readme import load_review
-            load_review(args.readme_checkout, RELEASE_VERSION)
+            load_review(args.checkout, RELEASE_VERSION)
         result = finalize_git_github(
             prepared_manifest_path=args.prepared,
             feed_readback_path=args.feed_readback,
@@ -863,20 +863,21 @@ def main(argv: Sequence[str] | None = None) -> int:
         readme_result = subprocess.run(
             [
                 os.sys.executable,
-                str(args.readme_checkout / "scripts" / "sync_release_readme.py"),
-                "--refresh", "--expected-version", RELEASE_VERSION,
+                str(args.readme_checkout / "scripts" / "publish_release_readme.py"),
+                "--apply", "--expected-version", RELEASE_VERSION,
             ],
             cwd=args.readme_checkout,
             check=False,
         )
         if readme_result.returncode:
             print(
-                "Product finalization completed; homepage generation failed. "
-                "Repair documentation and rerun the Documentation phase; do not republish assets.",
+                "Product finalization completed; homepage publication stopped. "
+                "Inspect main/PR state, repair only documentation and rerun Documentation; "
+                "do not republish assets.",
                 file=os.sys.stderr,
             )
             return 1
-        print("Homepage files generated; review, commit and publish the separate documentation change.")
+        print("Homepage publisher completed; inspect its published or draft-PR result.")
     return 0
 
 

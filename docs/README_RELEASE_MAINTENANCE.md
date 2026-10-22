@@ -40,36 +40,54 @@ or application source was changed to make those histories agree.
    and the candidate's feature/art review **before** entering existing build gates.
    Candidate notes do not advance the homepage to an unreleased version.
 4. Follow the existing build, signature, deployment, feed-last, canary, and
-   source/tag/Release readback procedure. Prepare a **separate linked worktree**
-   based on the exact final candidate for the documentation commit. Pass it as
-   `--readme-checkout <path>` to `scripts/release_226_finalize.py --apply ...`.
-   The finalizer validates its review before external effects and automatically
-   generates the homepage files only after product finalization succeeds.
-5. Review and commit the generated English/Chinese blocks and `published.json`
-   from that documentation worktree, then publish through the normal repository
-   flow. The generator does not commit/push or bypass branch protection. Confirm
-   the default-branch homepage displays the version before calling maintenance
-   complete. This final documentation commit is separate from the immutable tag.
+   source/tag/Release readback procedure. Prepare a **separate clean linked
+   worktree from current `main`** for the documentation publisher. The release
+   source may be on a hotfix branch; the publisher imports **only** reviewed
+   README, SVG and per-version review files from its accepted tag. It rejects
+   overlapping, different edits made on `main` since the release branch split.
+5. Pass this worktree as `--readme-checkout <path>` to the release finalizer's
+   apply command. After product finalization, the Python publisher checks the
+   live feed, tagged application version, remote tag, official installer and
+   downloaded full package SHA-256/size. It then generates both README blocks,
+   commits only allowed documentation paths with `[skip ci]`, and attempts a
+   normal fast-forward push to `main`. Concurrent changes stop the push. If
+   branch protection rejects it, the publisher pushes a documentation branch
+   and opens a **draft PR**. A PR is pending review, so the homepage is not
+   updated until it is merged. Read the publisher's final `published`,
+   `already_published`, or `draft_pr:<url>` result and confirm the homepage.
+
+The finalizer in this repository is version-locked to its original release. The
+next release owner must carry the Build review and post-finalization Python
+publisher invocation into that release's actual source branch/finalizer. Merely
+having these scripts on `main` does not hook a different release branch. This
+docs-only maintenance commit does not merge any unreleased product branch.
+Bring current `main` documentation into that release branch before its tag; if
+its reviewed README or diagrams diverge from newer `main` edits, reconcile and
+review them before publication rather than overwriting the homepage.
 
 If a release uses an authorized recovery/manual finalization path, the same
 post-publication step is available independently in the documentation worktree:
 
 ```powershell
-# Example only: replace <published-version> with the actual accepted release.
-git fetch origin main --tags
-powershell -File scripts/release.ps1 -ReleasePhase Documentation -Version <published-version>
-python scripts/sync_release_readme.py --check --expected-version <published-version>
+# In a clean, separate worktree from main, after release publication/readbacks:
+python scripts/publish_release_readme.py --expected-version <published-version>
+python scripts/publish_release_readme.py --apply --expected-version <published-version>
 ```
 
-The Documentation phase makes only read-only HTTP requests and local file writes.
-It never signs, uploads, rewrites tags, changes credentials, or starts Actions.
+The first command is a remote read-only dry run (apart from a local Git fetch);
+the second performs the bounded documentation publication. `release.ps1`
+`Documentation` delegates to the same apply path where script execution is
+permitted. Neither path signs, uploads release assets, rewrites tags or changes
+credentials. Before committing, the publisher inspects workflow event triggers
+and refuses events that `[skip ci]` would not suppress. No Actions are dispatched.
 Missing reviews/tags, version disagreement, unavailable installer, body/diagram
-drift, stale generated blocks, duplicate latest packages, and version downgrades
-stop with a nonzero exit. The full output is validated before any file is written.
-Running the same accepted release again makes no content changes.
+drift, stale generated blocks, duplicate latest packages, full-package hash
+mismatch, concurrent `main` edits, and version downgrades stop with a nonzero
+exit. Running an already published accepted version makes no remote write.
 
-If post-finalization generation fails, product finalization has already completed.
-Keep its evidence, fix only the documentation issue, and rerun Documentation.
+If post-finalization publication fails, product finalization has already completed.
+Keep its evidence, inspect the current main/PR state, fix only the documentation
+issue, and rerun the Python publisher.
 Do not re-upload packages or rewrite release history to repair the homepage.
 
 ## Focused verification
@@ -77,6 +95,7 @@ Do not re-upload packages or rewrite release history to repair the homepage.
 ```powershell
 python -m unittest discover -s tests -p test_release_readme.py -v
 python scripts/sync_release_readme.py --check
+python scripts/publish_release_readme.py --expected-version 2.4.9
 ```
 
 These checks need only Python's standard library and Git; they do not run product

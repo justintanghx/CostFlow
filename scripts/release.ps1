@@ -121,8 +121,8 @@ Set-Location $repoRoot
 # Documentation runs in its own worktree after publication; never alter signed
 # bytes or the frozen source candidate to update a homepage version.
 if ($ReleasePhase -eq "Documentation") {
-    python scripts\sync_release_readme.py --refresh --expected-version $Version
-    if ($LASTEXITCODE -ne 0) { throw "published README generation failed" }
+    python scripts\publish_release_readme.py --apply --expected-version $Version
+    if ($LASTEXITCODE -ne 0) { throw "published README publication failed" }
     return
 }
 if ($ReleasePhase -eq "Build") {
