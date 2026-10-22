@@ -89,9 +89,6 @@ def build_menus(window, parent) -> list:
     m_exp.addSeparator()
     add(m_exp, _t("menu.export.sel_xlsx", "Export selected projects (Excel)"), "export.selected.xlsx")
     add(m_exp, _t("menu.export.sel_csv", "Export selected projects (CSV)"), "export.selected.csv")
-    m_exp.addSeparator()
-    add(m_exp, _t("menu.export.all_xlsx", "Export all projects (Excel)"), "export.all.xlsx")
-    add(m_exp, _t("menu.export.all_csv", "Export all projects (CSV)"), "export.all.csv")
 
     m_tools = panel_action(_t("menu.tools", "Tools"), "_v2_open_tools_panel",
                            action_id="panels.tools.open")

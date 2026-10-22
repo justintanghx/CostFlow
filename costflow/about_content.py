@@ -9,7 +9,7 @@ owner 2026-06-16 定稿: 软件名 CostFlow_X / 创建人 汤怀鑫 / 当前版�
 
 from __future__ import annotations
 
-APP_NAME = "CostFlow_X"
+APP_NAME = "CostFlow X"
 CREATOR = "汤怀鑫"
 COMPANY = "汤怀鑫·Cost工作室"  # owner 2026-06-25: 公司/工作室署名
 COPYRIGHT = "Copyright © 2026 汤怀鑫·Cost工作室. 保留所有权利。"
@@ -274,30 +274,26 @@ def _esc(text: str) -> str:
     return str(text).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
-def about_html(is_english: bool = False, version_label: str = "V26") -> str:
-    """Render the short, user-facing Software Information panel."""
-    data = EN if is_english else ZH
-    version_lbl = _esc(data["version_label"])  # type: ignore[index]
-    purpose = (
-        "Organize, analyze, and review project costs."
-        if is_english
-        else "整理、分析和查看项目成本。"
-    )
-    developer = "Developer" if is_english else "开发者"
-    separator = ": " if is_english else "："
-    copyright_text = (
-        f"Copyright © 2026 {COMPANY}. All rights reserved."
-        if is_english
-        else COPYRIGHT
+def about_html(is_english: bool = False, version_label: str | None = None) -> str:
+    """Render the owner's bilingual product introduction with the actual version."""
+    if version_label is None:
+        from costflow import __version__
+
+        version_label = __version__
+    version_title = "Version" if is_english else "版本"
+    paragraphs = (
+        ("Cost management for California residential development and construction.",
+         "Integrates project budgets, contracts, approvals, and payments to support cost tracking, multidimensional analysis, and reconciliation.",
+         "© 2026 Huaixin Tang · Cost Studio. All rights reserved.")
+        if is_english else
+        ("专注于美国加州住宅开发与建造的项目成本管理。",
+         "整合项目预算、合同、审批及付款数据，支持动态成本追踪、多维度分析与成本核对。",
+         "© 2026 汤怀鑫 · Cost工作室。保留所有权利。")
     )
     return (
         "<div style='margin:8px'>"
         f"<h2 style='margin:0 0 6px 0'>{_esc(APP_NAME)}</h2>"
-        f"<p style='color:#5f6368;margin:0 0 18px 0'>"
-        f"{version_lbl} {_esc(version_label)}</p>"
-        f"<p style='font-size:14px;margin:0 0 22px 0'>{_esc(purpose)}</p>"
-        f"<p style='margin:0'>{_esc(developer)}{separator}{_esc(CREATOR)}</p>"
-        f"<p style='color:#9aa0a6;font-size:11px;margin-top:12px'>"
-        f"{_esc(copyright_text)}</p>"
-        "</div>"
+        f"<p style='color:#5f6368;margin:0 0 18px 0'>{version_title} {_esc(version_label)}</p>"
+        + "".join(f"<p>{_esc(text)}</p>" for text in paragraphs)
+        + "</div>"
     )

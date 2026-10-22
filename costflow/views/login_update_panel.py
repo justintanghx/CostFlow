@@ -54,6 +54,7 @@ class LoginUpdatePanel(QWidget):
         self._worker = None
         self._check_warning = False
         self._closed = False
+        self._status_key, self._status_values, self._status_cached, self._status_failure = "login.update.checking", {}, False, None
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(6)
@@ -80,6 +81,24 @@ class LoginUpdatePanel(QWidget):
         buttons.addWidget(self.btn_installer)
         layout.addLayout(buttons)
 
+    def _set_status(self, key, *, cached=False, failure=None, **values):
+        self._status_key, self._status_values = key, values
+        self._status_cached, self._status_failure = cached, failure
+        self.retranslate()
+
+    def retranslate(self):
+        self.btn_retry.setText(t("common.retry" if self._check_warning else "ui.update.check.title"))
+        self.btn_update.setText(t("update.action.update_now"))
+        self.btn_installer.setText(t("login.update.download_installer"))
+        message = t(self._status_key).format(**self._status_values)
+        if self._status_cached:
+            message = t("login.update.cached").format(status=message)
+        if self._status_failure is not None:
+            from costflow.services.update_apply import update_failure_message
+
+            message += "\n" + update_failure_message(self._status_failure)
+        self.status.setText(message)
+
     def showEvent(self, event):
         super().showEvent(event)
         if not self._checked:
@@ -97,7 +116,7 @@ class LoginUpdatePanel(QWidget):
 
         self._checking = True
         self._check_warning = False
-        self.status.setText(t("login.update.checking"))
+        self._set_status("login.update.checking")
         self.btn_retry.setEnabled(False)
         self._availability()
         checker = UpdateCheckService(self.current_version, resolve_manifest_url(self._db), db=self._db)
@@ -127,23 +146,21 @@ class LoginUpdatePanel(QWidget):
         self.btn_installer.setVisible(self._required or available or self._check_warning)
         self.btn_installer.setEnabled(bool(self.installer_url()))
         key = "login.update.required" if self._required else "login.update.available" if available else "login.update.current"
-        message = t(key).format(version=getattr(info, "latest_version", "") or self.current_version)
         if self._server_requires_update and not available:
-            message = t("login.update.server_required")
-        if self._check_warning:
-            message = t("login.update.cached").format(status=message)
-        self.status.setText(message)
+            key = "login.update.server_required"
+        self._set_status(key, version=getattr(info, "latest_version", "") or self.current_version, cached=self._check_warning)
         self._availability()
 
     def _check_failed(self, _message):
         if self._closed:
             return
         self._checking = False
+        self._check_warning = True
         self.btn_retry.setEnabled(True)
         self.btn_retry.setText(t("common.retry"))
         self.btn_installer.show()
         self.btn_installer.setEnabled(bool(self.installer_url()))
-        self.status.setText(t("login.update.check_failed" if self.installer_url() else "login.update.latest_unknown"))
+        self._set_status("login.update.check_failed" if self.installer_url() else "login.update.latest_unknown")
         # A remembered mandatory decision survives a failed retry. Otherwise
         # the authentication API still enforces its own supported-version floor.
         self._availability()
@@ -151,7 +168,7 @@ class LoginUpdatePanel(QWidget):
     def require_update(self):
         self._server_requires_update = True
         self._required = True
-        self.status.setText(t("login.update.server_required"))
+        self._set_status("login.update.server_required")
         self.btn_installer.show()
         self._availability()
         self.check()
@@ -172,10 +189,10 @@ class LoginUpdatePanel(QWidget):
     def open_installer(self):
         url = self.installer_url()
         if not url:
-            self.status.setText(t("login.update.latest_unknown"))
+            self._set_status("login.update.latest_unknown")
             return
         if not QDesktopServices.openUrl(QUrl(url)):
-            self.status.setText(t("login.update.browser_failed").format(url=url))
+            self._set_status("login.update.browser_failed", url=url)
 
     def download(self):
         if self._downloading or self._info is None:
@@ -189,7 +206,7 @@ class LoginUpdatePanel(QWidget):
         self._availability()
         self.btn_update.setEnabled(False)
         self.btn_retry.setEnabled(False)
-        self.status.setText(t("ui.update.download.in_progress"))
+        self._set_status("ui.update.download.in_progress")
         self.progress.setRange(0, 0)
         self.progress.show()
         worker = UpdateDownloadWorker(self._info, self)
@@ -208,12 +225,12 @@ class LoginUpdatePanel(QWidget):
     def _downloaded(self, payload):
         if self._closed:
             return
-        self.status.setText(t("ui.update.install.in_progress"))
+        self._set_status("ui.update.install.in_progress")
         self.progress.setRange(0, 0)
         try:
             if callable(self.prepare_update) and not self.prepare_update():
                 self._download_failed(None)
-                self.status.setText(t("login.update.wait_for_work"))
+                self._set_status("login.update.wait_for_work")
                 return
             if self._worker.is_velopack:
                 from costflow.services.velopack_bridge import vp_spawn_apply
@@ -245,14 +262,12 @@ class LoginUpdatePanel(QWidget):
         self.btn_retry.setEnabled(True)
         self.btn_installer.show()
         self.btn_installer.setEnabled(bool(self.installer_url()))
-        from costflow.services.update_apply import update_failure_message
-
         values = dict(failure) if isinstance(failure, dict) else {}
         diagnostic = str(values.get("diagnostics_id") or "")
         safe_failure = {"reason_code": str(values.get("reason_code") or "unexpected")}
         if re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}", diagnostic):
             safe_failure["diagnostics_id"] = diagnostic
-        self.status.setText(t("login.update.download_failed") + "\n" + update_failure_message(safe_failure))
+        self._set_status("login.update.download_failed", failure=safe_failure)
         self._availability()
 
     def cancel(self):

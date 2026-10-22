@@ -111,15 +111,14 @@ class AnalysisMixin(FinancialLedgerMixin, SupplierRecodeMixin, IndependentViewsM
         return bar
 
     def _v2_apply_saved_language(self) -> None:
-        """启动时按 SettingsDAO 存的 ui_language 设界面语言(req#4); 缺省中文。"""
+        """Apply the shared login/application language and one-time English default."""
         db = getattr(self, "_costflow_db", None)
         if db is None:
             return
         try:
-            from costflow.db import SettingsDAO
-            from costflow.services.i18n import set_language
+            from costflow.services.ui_language_preferences import apply_saved_language
 
-            set_language(SettingsDAO(db).get("ui_language", "zh") or "zh")
+            apply_saved_language(db)
         except Exception as e:  # noqa: BLE001
             print(f"_v2_apply_saved_language warning: {e}")
 
@@ -131,9 +130,9 @@ class AnalysisMixin(FinancialLedgerMixin, SupplierRecodeMixin, IndependentViewsM
         db = getattr(self, "_costflow_db", None)
         if db is not None:
             try:
-                from costflow.db import SettingsDAO
+                from costflow.services.ui_language_preferences import save_language
 
-                SettingsDAO(db).set("ui_language", lang)
+                save_language(db, lang)
             except Exception as e:  # noqa: BLE001
                 print(f"_v2_toggle_language warning: {e}")
         self._v2_retranslate_ui()
