@@ -1278,6 +1278,8 @@ async def apply_cost_code_override_mutation(
             "unsupported_cost_code_level",
             "pending cost is editable only on standard level 1, 2, or 3 headers",
         )
+    if field_key == "unincurred" and authoritative_level not in {1, 2}:
+        raise MutationRejected(400, "unsupported_cost_code_level", "pending cost is editable only on level 1 or 2 headers")
 
     value = _stringify(body.payload.get("new_value"))
     restore_auto = body.payload.get("restore_auto") is True

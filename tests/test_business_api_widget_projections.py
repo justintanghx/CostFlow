@@ -592,10 +592,10 @@ def test_budget_and_report_widget_actions_are_in_normalized_contract() -> None:
     }
 
 
-def test_project_budget_widget_keeps_source_total_but_publishes_detail_authority() -> None:
+def test_project_budget_widget_preserves_source_authority_and_diagnostic_detail() -> None:
     financial = {
         "budget_diagnostics": {"p1": {"version_id": "v1", "rows": [{"row_index": 7}]}},
-        "metrics": {"budget_amount": 1200.0},
+        "metrics": {"budget_amount": 1000.0},
         "warnings": [
             {
                 "code": "budget.declared_total_mismatch",
@@ -626,14 +626,15 @@ def test_project_budget_widget_keeps_source_total_but_publishes_detail_authority
     )
 
     widget = normalized["presentation"]["widget_payload"]
-    assert widget["summary"]["budget_amount"] == 1200.0
+    assert widget["summary"]["budget_amount"] == 1000.0
     assert widget["summary"]["source_declared_budget_amount"] == 1000.0
     assert widget["summary"]["budget_total_difference"] == 200.0
     assert widget["summary"]["budget_warnings"] == financial["warnings"]
     current = widget["current_version"]
     assert current["budget_amount"] == 1000.0
     assert current["source_declared_budget_amount"] == 1000.0
-    assert current["authoritative_budget_amount"] == 1200.0
+    assert current["authoritative_budget_amount"] == 1000.0
+    assert current["calculated_detail_budget_amount"] == 1200.0
     assert current["budget_total_difference"] == 200.0
     assert current["budget_contribution_diagnostics"]["rows"] == [{"row_index": 7}]
 
@@ -642,7 +643,7 @@ def test_budget_widget_never_attaches_another_versions_diagnostics():
     from business_api.widget_projections import project_budget_widget_payload
 
     widget = project_budget_widget_payload({
-        "project_id": "p1", "versions": [{"project_id": "p1", "version_id": "v2"}],
+        "project_id": "p1", "versions": [{"project_id": "p1", "version_id": "v2", "is_current": 1}],
         "financial_contract": {"budget_diagnostics": {"p1": {"version_id": "v1", "rows": []}}},
     })
     assert "budget_contribution_diagnostics" not in widget["current_version"]

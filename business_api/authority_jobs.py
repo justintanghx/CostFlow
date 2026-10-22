@@ -11,6 +11,7 @@ from typing import Any
 
 from costflow.project_map import ProjectIndex, ProjectResolver, make_project
 from costflow.services.contract_matching import LeafKey, LedgerContract, match_contracts
+from costflow.services.project_facts import COST_CODE_FINANCIAL_FACT_SCHEMA_VERSION
 
 from .currency import BASE_CURRENCY
 from .flow_leaf_projection import source_record_scope
@@ -703,6 +704,8 @@ async def capture_cost_report_snapshot(
             raise ValueError(
                 f"authoritative P1 financial profile is unavailable for {project_id!r}"
             )
+        if values.get("financial_by_cost_code_schema_version") != COST_CODE_FINANCIAL_FACT_SCHEMA_VERSION:
+            raise ValueError("source-authoritative financial facts must be rebuilt before report capture")
         budget_version_id = _text(values.get("budget_version_id"))
         if not budget_version_id:
             raise ValueError(

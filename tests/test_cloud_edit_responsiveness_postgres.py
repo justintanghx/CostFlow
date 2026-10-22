@@ -51,7 +51,8 @@ postgres_dsn = _postgres_dsn
 pytestmark = pytest.mark.parametrize("postgres_dsn", ["production_occ"], indirect=True)
 
 
-def _cold_desktop_readback(connection, base_url, root, supplier_row_id, contract_id, recovery_database=None):
+def _cold_desktop_readback(connection, base_url, root, supplier_row_id, contract_id, recovery_database=None,
+                           project_expectations=None):
     """Start a separate source GUI process with no shared window or cache."""
     from tests.conftest import _silence_dialogs
 
@@ -84,6 +85,22 @@ def _cold_desktop_readback(connection, base_url, root, supplier_row_id, contract
         runtime = HttpCloudRuntime(adapter, cache=VerifiedSnapshotStore(root / "cache.sqlite", protector=_Protector()))
         window._v2_configure_cloud_runtime(runtime, account_id=account, org_id="local", project_id="project-1",
             authorized_project_ids=("project-1", "project-2"), scope_factory=CloudScope, mutation_factory=MutationCommand)
+        if project_expectations:
+            from tests.project_fields_acceptance import assert_project_values
+
+            window._v2_view_mode = ViewMode.PROJECT_INFO
+            assert window._v2_request_authoritative_view()
+            for mode in (ViewMode.PROJECT_INFO, ViewMode.COST_SUMMARY):
+                if mode == ViewMode.COST_SUMMARY:
+                    window._v2_on_view_mode_changed(mode)
+                assert _wait_until(app, lambda mode=mode: window._v2_cloud_snapshot is not None
+                    and window._v2_cloud_snapshot.scope.view_key == mode.value
+                    and window._v2_cloud_loading_scope is None, timeout=30)
+                values = next(row["values"] for row in window._v2_cloud_snapshot.payload["rows"]
+                              if row["row_key"] == "project-1")
+                assert_project_values(values, project_expectations[mode.value])
+            connection.send({"status": "passed", "pid": os.getpid(), "views": list(project_expectations)})
+            return
         if recovery_database:
             history = window._v2_undo_stack
             history.refresh()
@@ -98,7 +115,7 @@ def _cold_desktop_readback(connection, base_url, root, supplier_row_id, contract
         assert window._v2_request_authoritative_view()
         assert _wait_until(app, lambda: window._v2_cloud_snapshot is not None
             and window._v2_cloud_loading_scope is None, timeout=20)
-        pending = window._v2_cloud_row_payload("scope:01-01-0020")["subject_unincurred_dynamic_cost"]
+        pending = window._v2_cloud_row_payload("scope:01-01-0000")["subject_unincurred_dynamic_cost"]
         assert float(str(pending).replace(",", "")) == 125
         assert window._v2_cloud_row_payload(supplier_row_id)["recognized_vendor_name"] == "Alternate supplier"
         window._v2_on_view_mode_changed(ViewMode.CONTRACT_LEDGER)
@@ -120,8 +137,9 @@ def _cold_desktop_readback(connection, base_url, root, supplier_row_id, contract
         connection.close()
 
 
+@pytest.mark.parametrize("acceptance_lane", ["flow", "project_fields"])
 def test_two_desktops_edit_code_and_amount_without_waiting_for_other_project(
-        postgres_dsn, monkeypatch, loaded_window, qapp, tmp_path, sample_source_bundle, record_property):
+        postgres_dsn, monkeypatch, loaded_window, qapp, tmp_path, sample_source_bundle, record_property, acceptance_lane):
     monkeypatch.setenv("BUSINESS_PROJECT_PUBLICATION_MODE", DEFERRED_PUBLICATION_MODE)
     users = {key: UserContext(user_id=key, role="super_admin") for key in ("desktop-a", "desktop-b")}
 
@@ -185,6 +203,17 @@ def test_two_desktops_edit_code_and_amount_without_waiting_for_other_project(
                 "('local','01-01-0010','Original',3),('local','01-01-0020','Changed',3)")
             await conn.execute("insert into cloud_vendor_master(org_id,vendor_id,vendor_name) values "
                 "('local','vendor-a','Acme'),('local','vendor-b','Alternate supplier')")
+            if acceptance_lane == "project_fields":
+                from business_api.models import MutationDryRunRequest
+                from business_api.postgres_mutations import apply_typed_mutation
+
+                async with conn.cursor() as cur:
+                    for view in ("project_info", "cost_summary"):
+                        await apply_typed_mutation(cur, MutationDryRunRequest(operation="upsert",
+                            entity_type="custom_column", entity_id=f"{view}:custom_release249_text",
+                            client_mutation_id=uuid.uuid4().hex,
+                            payload={"view_key": view, "column_key": "custom_release249_text",
+                                     "label": "Synthetic custom note", "value_type": "text"}), users["desktop-a"])
             await conn.execute("insert into business_contract_rollup_outputs(output_revision,job_id,job_type,row_count) "
                                "values(1,'desktop-contracts','recalculate_contract_rollups',0)")
             await conn.execute("insert into business_projection_revisions(projection_key,revision) "
@@ -284,6 +313,37 @@ def test_two_desktops_edit_code_and_amount_without_waiting_for_other_project(
                 assert window._v2_cloud_change_worker.isRunning()
                 assert _wait_until(qapp, lambda window=window:
                     window._v2_permission_snapshot_state == "ready", timeout=10)
+
+            if acceptance_lane == "project_fields":
+                from tests.project_fields_acceptance import accept_project_fields
+
+                release_first_ack.set()
+                async def project_worker():
+                    while not worker_stop.is_set():
+                        result = await repository.run_queued_compute_jobs(max_jobs=1)
+                        assert not result.failed, result.model_dump()
+                        await asyncio.sleep(.01)
+                worker_future = asyncio.run_coroutine_threadsafe(project_worker(), loop)
+                expected = accept_project_fields(windows, runtimes, qapp, repository, run, record_property)
+                spawn = multiprocessing.get_context("spawn")
+                receive, send = spawn.Pipe(duplex=False)
+                cold = spawn.Process(target=_cold_desktop_readback, args=(send, base_url,
+                    str(tmp_path / "cold-project-fields"), None, None, None, expected))
+                cold.start()
+                send.close()
+                try:
+                    assert _wait_until(qapp, receive.poll, timeout=50), "Cold project-fields GUI produced no result"
+                    result = receive.recv()
+                    assert result["status"] == "passed", result
+                    cold.join(timeout=15)
+                    assert cold.exitcode == 0
+                    record_property("cold_project_fields_readback", result)
+                finally:
+                    if cold.is_alive():
+                        cold.terminate()
+                        cold.join(timeout=5)
+                    receive.close()
+                return
 
             originals = [window._v2_cloud_snapshot for window in windows]
             original_payloads = [copy.deepcopy(snapshot.payload) for snapshot in originals]
@@ -452,7 +512,7 @@ def test_two_desktops_edit_code_and_amount_without_waiting_for_other_project(
             # desktop -> HTTP -> database -> job -> independent-reader chain.
             pending_field = "subject_unincurred_dynamic_cost"
             model = models[0]
-            pending_rows = [row for row in model.rows() if row.row_id == "scope:01-01-0020"
+            pending_rows = [row for row in model.rows() if row.row_id == "scope:01-01-0000"
                             and pending_field in (row.editable_override or ())]
             assert len(pending_rows) == 1, "The target subject pending-cost header is not editable"
             pending_row = pending_rows[0]

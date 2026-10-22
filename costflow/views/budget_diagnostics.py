@@ -1,6 +1,7 @@
 """Source-bound budget contribution inspection; never guesses erroneous cells."""
 
 from PyQt6.QtCore import Qt, pyqtSignal
+from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
@@ -26,6 +27,8 @@ class BudgetDiagnosticsDialog(QDialog):
             calculated=diagnostics.get("calculated_total", 0),
             difference=diagnostics.get("difference", 0)), self)
         summary.setWordWrap(True)
+        if abs(float(diagnostics.get("difference") or 0)) >= 0.01 or diagnostics.get("parent_differences"):
+            summary.setStyleSheet("color: #b3261e;")
         layout.addWidget(summary)
         self.tree = QTreeWidget(self)
         self.tree.setHeaderLabels([t("budget.diagnostics.source"), t("budget.diagnostics.amount"),
@@ -36,6 +39,8 @@ class BudgetDiagnosticsDialog(QDialog):
             parent_item = self._source_item(differences, item["source"])
             parent_item.setText(2, f'{item["calculated_total"]:,.2f}')
             parent_item.setText(3, f'{item["difference"]:+,.2f}')
+            for column in range(4):
+                parent_item.setForeground(column, QColor("#b3261e"))
             for child in item["children"]:
                 self._source_item(parent_item, child)
         if not differences.childCount():

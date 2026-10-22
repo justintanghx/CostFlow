@@ -440,7 +440,7 @@ class EditingMixin:
             if not rid.startswith("cc-"):
                 return
             code = rid[3:]
-            if code_level(code) not in {1, 2, 3}:
+            if code_level(code) not in {1, 2}:
                 return
             model = self._v2_dyn_grid.grid_model()
             by_code = {}
@@ -472,7 +472,7 @@ class EditingMixin:
                 locked = (getattr(row, "raw_cells", None) or {}).get(
                     "pending_override_value"
                 )
-                if locked is not None and str(locked).strip() != "":
+                if code_level(current_code) in {1, 2} and locked is not None and str(locked).strip() != "":
                     pending_overrides[current_code] = locked
 
             pending_overrides[code] = new_ov
@@ -699,7 +699,7 @@ class EditingMixin:
         try:
             from costflow.cost_rollup import code_level
 
-            if code_level(rid[3:]) not in {1, 2, 3}:
+            if code_level(rid[3:]) not in {1, 2}:
                 return False
             return bool(self._v2_active_scope_single_project_id())
         except Exception:
@@ -720,7 +720,7 @@ class EditingMixin:
                 if not getattr(row, "is_group", False) or code_level(code) not in {1, 2, 3}:
                     continue
                 key = "subject_unincurred_dynamic_cost"
-                if editable:
+                if editable and code_level(code) in {1, 2}:
                     row.readonly_override.discard(key)
                     row.editable_override.add(key)
                     if row.tooltips.get(key) == tooltip:
@@ -728,7 +728,9 @@ class EditingMixin:
                 else:
                     row.editable_override.discard(key)
                     row.readonly_override.add(key)
-                    row.tooltips[key] = tooltip
+                    row.tooltips[key] = (
+                        _ui_t("ui.edit.pending.level_required") if code_level(code) == 3 else tooltip
+                    )
         except Exception as e:
             print(f"_v2_apply_cost_code_pending_edit_scope warning: {e}")
 
@@ -744,11 +746,10 @@ class EditingMixin:
             getattr(self, "_v2_last_cost_code_override_error", "")
             or "single_project_required"
         )
-        message_key = (
-            "ui.edit.pending.single_project_required"
-            if reason == "single_project_required"
-            else "ui.edit.pending.save_failed"
-        )
+        message_key = {
+            "single_project_required": "ui.edit.pending.single_project_required",
+            "level_required": "ui.edit.pending.level_required",
+        }.get(reason, "ui.edit.pending.save_failed")
         try:
             QMessageBox.warning(
                 self,
@@ -877,7 +878,12 @@ class EditingMixin:
             }:
                 if not self._v2_cost_code_override_edit_allowed(row_id, col_key):
                     if str(col_key) == "subject_unincurred_dynamic_cost":
-                        self._v2_last_cost_code_override_error = "single_project_required"
+                        from costflow.cost_rollup import code_level
+
+                        self._v2_last_cost_code_override_error = (
+                            "level_required" if str(row_id).startswith("cc-")
+                            and code_level(str(row_id)[3:]) == 3 else "single_project_required"
+                        )
                         self._v2_reject_cost_code_override_edit(
                             row_id, col_key, prev_value
                         )

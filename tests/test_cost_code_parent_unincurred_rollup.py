@@ -71,13 +71,13 @@ class ParentUnincurredRollupTest(unittest.TestCase):
     def _headers(self):
         return {r.raw_cells.get("cc_code"): r for r in self._rows() if r.is_group}
 
-    def test_leaf_pending_and_dynamic_use_leaf_scope(self):
+    def test_leaf_forecast_is_blank_and_dynamic_keeps_incurred(self):
         by = self._headers()
         self.assertEqual(_amt(by["06-11-0010"].cells["subject_incurred_dynamic_cost"]), 100.0)
-        self.assertEqual(_amt(by["06-11-0010"].cells["subject_unincurred_dynamic_cost"]), 900.0)
-        self.assertEqual(_amt(by["06-11-0010"].cells["subject_dynamic_cost"]), 1000.0)
-        self.assertEqual(_amt(by["06-11-0020"].cells["subject_unincurred_dynamic_cost"]), 450.0)
-        self.assertEqual(_amt(by["06-11-0020"].cells["subject_dynamic_cost"]), 500.0)
+        self.assertEqual(by["06-11-0010"].cells["subject_unincurred_dynamic_cost"], "")
+        self.assertEqual(_amt(by["06-11-0010"].cells["subject_dynamic_cost"]), 100.0)
+        self.assertEqual(by["06-11-0020"].cells["subject_unincurred_dynamic_cost"], "")
+        self.assertEqual(_amt(by["06-11-0020"].cells["subject_dynamic_cost"]), 50.0)
 
     def test_l2_parent_displays_its_complete_scope(self):
         l2 = self._headers()["06-11-0000"]
@@ -208,7 +208,7 @@ class SharedBudgetEnvelopeRegressionTest(unittest.TestCase):
         headers = {row.raw_cells.get("cc_code"): row for row in rows if row.is_group}
 
         expected = {
-            "01-10-0010": (1200.0, 800.0, 2000.0),
+            "01-10-0010": (1200.0, 0.0, 1200.0),
             "01-10-0000": (1500.0, 500.0, 2000.0),
             "01-00-0000": (1900.0, 100.0, 2000.0),
         }

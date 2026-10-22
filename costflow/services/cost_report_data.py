@@ -143,11 +143,20 @@ def summary_analysis(budget: float, dynamic: float, *, has_budget: bool = True) 
 def aggregate_budget_by_fee_category(snapshot: dict) -> dict:
     """预算按冻结费用类别合计，只汇总不重叠的 own 预算事实。"""
     out = {cat: 0.0 for cat in FEE_CATEGORIES}
-    for c in (snapshot or {}).get("codes", []) or []:
+    from costflow.cost_rollup import budget_frontier_codes
+
+    codes = (snapshot or {}).get("codes", []) or []
+    frontier = (
+        budget_frontier_codes(c.get("code") for c in codes if c.get("has_budget"))
+        if int((snapshot or {}).get("schema") or 0) >= 6
+        else {c.get("code") for c in codes}
+    )
+    for c in codes:
         cat = str(c.get("fee_category") or "") or classify_fee_category(
             str(c.get("code") or ""), str(c.get("desc") or ""), 0.0
         )
-        out[cat] = out.get(cat, 0.0) + _f(c.get("budget"))
+        if c.get("code") in frontier:
+            out[cat] = out.get(cat, 0.0) + _f(c.get("budget"))
     return {k: round(v, 2) for k, v in out.items()}
 
 
@@ -227,7 +236,7 @@ def code_hierarchy_rows(
             else source.get("budget_display", source.get("budget"))
         )
         _un, overrun, surplus, d = three.get(code, (None, None, None, 0.0))
-        show_variance = level == 1
+        show_variance = level in {1, 2}
         return {
             "level": level,
             "code": code,
@@ -269,6 +278,13 @@ def aggregate_by_l1(snapshot: dict, desc_by_code: dict | None = None) -> dict:
     desc_by_code = desc_by_code or {}
     # 一级动态取快照已冻结的层级口径，报告不另行重算。
     three = _level_three_cols(snapshot)
+    from costflow.cost_rollup import budget_scope_values
+
+    codes = (snapshot or {}).get("codes", []) or []
+    budgets = budget_scope_values(
+        {c["code"]: _f(c.get("budget")) for c in codes if c.get("code")},
+        declared_codes=(c["code"] for c in codes if c.get("code") and c.get("has_budget")),
+    )
     out: dict = {}
     for c in (snapshot or {}).get("codes", []) or []:
         l1 = l1_of(c.get("code"))
@@ -278,7 +294,10 @@ def aggregate_by_l1(snapshot: dict, desc_by_code: dict | None = None) -> dict:
             l1,
             {"desc": str(desc_by_code.get(l1, "") or ""), "budget": 0.0, "incurred": 0.0},
         )
-        o["budget"] += _f(c.get("budget"))
+        if int((snapshot or {}).get("schema") or 0) >= 6:
+            o["budget"] = budgets.get(l1, {}).get("budget", 0.0)
+        else:
+            o["budget"] += _f(c.get("budget"))
         o["incurred"] += _f(c.get("incurred"))
     for l1, o in out.items():
         o["budget"] = round(o["budget"], 2)

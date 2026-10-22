@@ -224,6 +224,8 @@ def project_budget_widget_payload(native: Mapping[str, Any]) -> dict[str, Any]:
         row_project_id = _text(row.get("project_id"))
         if not row_project_id:
             continue
+        if not row.get("is_current") or row.get("is_deleted"):
+            continue
         prior = current_by_project.get(row_project_id)
         if prior is None or (bool(row.get("is_current")) and not bool(prior.get("is_current"))):
             current_by_project[row_project_id] = row
@@ -275,12 +277,12 @@ def project_budget_widget_payload(native: Mapping[str, Any]) -> dict[str, Any]:
             else declared
         )
         row["source_declared_budget_amount"] = declared
-        row["authoritative_budget_amount"] = calculated
+        row["authoritative_budget_amount"] = declared
+        row["calculated_detail_budget_amount"] = calculated
         row["budget_total_difference"] = calculated - declared
     authoritative_budget = (
         _float(contract_metrics.get("budget_amount"))
-        if "budget_amount" in contract_metrics
-        else source_declared_budget
+        if "budget_amount" in contract_metrics else source_declared_budget
     )
     return {
         "schema_version": "project_budget_widget.v1",
@@ -294,7 +296,7 @@ def project_budget_widget_payload(native: Mapping[str, Any]) -> dict[str, Any]:
         "summary": {
             "budget_amount": authoritative_budget,
             "source_declared_budget_amount": source_declared_budget,
-            "budget_total_difference": authoritative_budget - source_declared_budget,
+            "budget_total_difference": sum(_float(item.get("difference")) for item in budget_warnings),
             "budget_warnings": budget_warnings,
             "source_file_name": _text((current or {}).get("source_file_name")),
             "source_sheet_name": _text((current or {}).get("source_sheet_name")),

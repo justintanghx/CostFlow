@@ -777,6 +777,7 @@ class GridModel(QAbstractTableModel):
         mode: Optional[ViewMode] = None,
         hidden_keys: Optional[Set[str]] = None,
         runtime_columns: Optional[Sequence[GridColumn]] = None,
+        authoritative_columns: Sequence[GridColumn] | None = None,
     ) -> None:
         """Apply columns and rows in one reset to avoid Qt relayout storms."""
         self._remember_collapsed_row_ids()
@@ -790,7 +791,8 @@ class GridModel(QAbstractTableModel):
         elif mode is not None:
             self._mode = mode
             self._hidden_keys = set(hidden_keys or ())
-            self._cols = visible_columns(mode, self._hidden_keys)
+            self._cols = (list(authoritative_columns) if authoritative_columns is not None
+                          else visible_columns(mode, self._hidden_keys))
             self._matrix_mode = False
         self._rows = list(rows)
         self._reindex_flat_rows()
@@ -3342,6 +3344,7 @@ class Grid(QTableView):
         footer: GridRow | None = None,
         frozen_count: int | None = None,
         collapsed_groups: set[str] | None = None,
+        columns: Sequence[GridColumn] | None = None,
     ) -> None:
         """Atomically publish a cloud snapshot without legacy layout storms.
 
@@ -3350,7 +3353,7 @@ class Grid(QTableView):
         it never computes a second financial total.
         """
         frozen_scroll_anchor = self._capture_frozen_scroll_anchor()
-        target_columns = visible_columns(mode, set(hidden_keys or ()))
+        target_columns = list(columns) if columns is not None else visible_columns(mode, set(hidden_keys or ()))
         target_frozen_count = (
             self._frozen_count if frozen_count is None else int(frozen_count)
         )
@@ -3361,18 +3364,24 @@ class Grid(QTableView):
         target_keys = [column.key for column in target_columns]
         current_keys = [column.key for column in self._model._cols]
         footer_keys = [column.key for column in self._footer_model._cols]
-        if self._footer_model._mode != mode or footer_keys != target_keys:
+        if (self._footer_model._mode != mode or footer_keys != target_keys
+                or columns is not None and self._footer_model._cols != target_columns):
             # The pinned footer is a second model over the same presentation
             # contract.  Switching only the main model leaves the footer on
             # the previous view's keys, so verified totals exist in GridRow
             # but render as an empty/misaligned band (and frozen painting then
             # repeats that stale schema).  Rebind the footer before publishing
             # its row so both surfaces resolve identical canonical keys.
-            self._footer_model.set_view_mode(mode, set(hidden_keys or ()))
+            if columns is None:
+                self._footer_model.set_view_mode(mode, set(hidden_keys or ()))
+            else:
+                self._footer_model.set_state(rows=self._footer_model.rows(), mode=mode,
+                    hidden_keys=set(hidden_keys or ()), authoritative_columns=columns)
         same_schema = (
             not self._model.matrix_mode()
             and self._model._mode == mode
             and current_keys == target_keys
+            and (columns is None or self._model._cols == target_columns)
         )
         current_rows = self._model._rows
         same_flat_rows = (
@@ -3441,6 +3450,7 @@ class Grid(QTableView):
                     rows=rows,
                     mode=mode,
                     hidden_keys=set(hidden_keys or ()),
+                    authoritative_columns=columns,
                 )
                 self._header.set_columns(self._model.columns())
                 self._frozen_header.set_columns(self._model.columns())

@@ -52,6 +52,7 @@ from costflow.services.runtime_presentation import (
     contract_award_status_translation_key,
 )
 from costflow.services.ui_responsiveness import UiEventLoopGapProbe
+from costflow.views.cloud_directory_columns import directory_columns
 from costflow.views.grid import GridRow
 from costflow.views.grid_columns import ViewMode, visible_columns
 from costflow.workers.cloud_runtime_worker import (
@@ -461,6 +462,10 @@ def _budget_allocation_warning_message(display) -> str:
             count=len(warnings)
         )
     warning = warnings[0]
+    if abs(float(warning.get("difference") or 0.0)) <= 0.01 and warning.get("parent_difference_count"):
+        return t("status.cloud.budget_parent_mismatch").format(
+            count=warning["parent_difference_count"]
+        )
     return t("status.cloud.budget_detail_mismatch").format(
         declared=float(warning.get("source_declared_total") or 0.0),
         calculated=float(warning.get("calculated_detail_total") or 0.0),
@@ -4266,6 +4271,7 @@ class CloudAuthorityMixin:
                 self._v2_dyn_grid.apply_authoritative_rows(
                     rows=display_rows,
                     mode=mode,
+                    columns=directory_columns(snapshot, mode, getattr(self, "_v2_hidden_keys", set())),
                     hidden_keys=getattr(self, "_v2_hidden_keys", set()),
                     flat_layout=display_flat_layout,
                     footer=footer,
@@ -7005,6 +7011,7 @@ class CloudAuthorityMixin:
             grid.apply_authoritative_rows(
                 rows=display_rows,
                 mode=mode,
+                columns=directory_columns(snapshot, mode, getattr(self, "_v2_hidden_keys", set())),
                 hidden_keys=getattr(self, "_v2_hidden_keys", set()),
                 flat_layout=flat_layout,
                 footer=footer,
@@ -7047,6 +7054,9 @@ class CloudAuthorityMixin:
         from costflow.services.flow_row_store import FlowEditBindings, FlowValueDict
 
         context = prepared_context or _capture_cloud_grid_context(self, mode, hidden_keys=hidden_keys)
+        custom_columns = directory_columns(snapshot, mode, context.hidden_keys)
+        if custom_columns is not None:
+            context = replace(context, columns=tuple(custom_columns))
         columns = context.columns
         all_keys = {column.key for column in columns}
         display_keys = ({column.key for column in visible_columns(mode, set())}

@@ -218,7 +218,8 @@ def calculate_p1_project_financial_facts(
     """Apply the exact P1 cost-code hierarchy before producing project totals."""
 
     from costflow.cost_rollup import (
-        budget_leaf_codes,
+        budget_frontier_codes,
+        budget_scope_values,
         code_level,
         hierarchy_rollup,
         sum_three_cols,
@@ -252,10 +253,7 @@ def calculate_p1_project_financial_facts(
     total_only_budget = bool(project_budget) and not has_canonical_budget
 
     all_codes = set(own_budget) | set(own_incurred) | set(own_paid) | set(own_contract)
-    budget_leaves = budget_leaf_codes(
-        {code: float(value) for code, value in own_budget.items()},
-        declared_codes=own_budget.keys(),
-    )
+    budget_frontier = budget_frontier_codes(own_budget)
     rolled_incurred = hierarchy_rollup(
         {
             code: {"incurred": float(own_incurred.get(code, ZERO))}
@@ -263,22 +261,8 @@ def calculate_p1_project_financial_facts(
         },
         target_codes=all_codes,
     )
-    rolled_budget = hierarchy_rollup(
-        {
-            code: {
-                "budget": (
-                    float(own_budget.get(code, ZERO)) if code in budget_leaves else 0.0
-                )
-            }
-            for code in all_codes
-        },
-        target_codes=all_codes,
-    )
-    rolled_budget_presence = hierarchy_rollup(
-        {
-            code: {"present": 1.0 if code in budget_leaves else 0.0}
-            for code in all_codes
-        },
+    rolled_budget = budget_scope_values(
+        {code: float(value) for code, value in own_budget.items()},
         target_codes=all_codes,
     )
     rolled_paid = hierarchy_rollup(
@@ -302,7 +286,7 @@ def calculate_p1_project_financial_facts(
     }
     budget_presence_values = {
         code: bool(values.get("present", 0.0))
-        for code, values in rolled_budget_presence.items()
+        for code, values in rolled_budget.items()
     }
     paid_values = {
         code: values.get("paid", 0.0)
@@ -358,14 +342,17 @@ def calculate_p1_project_financial_facts(
             "cost_code": code,
             "level": code_level(code),
             "own_budget_amount": float(
-                _money(own_budget.get(code, ZERO) if code in budget_leaves else ZERO)
+                _money(own_budget.get(code, ZERO) if code in budget_frontier else ZERO)
             ),
-            "has_own_budget": code in budget_leaves,
+            "has_own_budget": code in budget_frontier,
+            "source_budget_amount": float(_money(own_budget[code])) if code in own_budget else None,
+            "has_source_budget": code in own_budget,
             "own_incurred_amount": float(_money(own_incurred.get(code, ZERO))),
             "own_paid_amount": float(_money(own_paid.get(code, ZERO))),
             "own_contract_amount": float(_money(own_contract.get(code, ZERO))),
             "budget_amount": float(_money(budget_values.get(code))),
-            "has_budget": bool(rolled_budget_presence.get(code, {}).get("present", 0.0)),
+            "has_budget": bool(rolled_budget.get(code, {}).get("present", 0.0)),
+            "budget_is_source_value": code in own_budget,
             "incurred_amount": float(_money(incurred_values.get(code))),
             "paid_amount": float(_money(paid_values.get(code))),
             "contract_amount": float(_money(contract_values.get(code))),
@@ -375,14 +362,14 @@ def calculate_p1_project_financial_facts(
             "budget_overrun": (
                 None
                 if total_only_budget
-                or code_level(code) != 1
+                or code_level(code) not in {1, 2}
                 or level_values[code][1] is None
                 else float(_money(level_values[code][1]))
             ),
             "budget_surplus": (
                 None
                 if total_only_budget
-                or code_level(code) != 1
+                or code_level(code) not in {1, 2}
                 or level_values[code][2] is None
                 else float(_money(level_values[code][2]))
             ),

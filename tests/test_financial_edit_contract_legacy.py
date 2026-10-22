@@ -23,14 +23,13 @@ def test_formula_financial_columns_are_not_column_editable() -> None:
     assert COLUMN_BY_KEY["summary_pending_cost"].editable is False
 
 
-def test_cost_code_override_service_retains_independent_l1_l2_l3_pending_overrides(
+def test_cost_code_override_service_retains_l1_l2_locks_and_inactive_l3_history(
     tmp_path,
 ) -> None:
     db = open_db(str(tmp_path / "override-contract.db"))
     service = CostCodeOverrideService(db)
     try:
-        # Formula-incurred history remains audit-only, while pending overrides
-        # on every standard subject level remain active inputs.
+        # Formula-incurred and L3 pending history remain audit-only.
         service.dao.upsert("local", "P1", "01-00-0000", "incurred", override_value="999")
         service.dao.upsert("local", "P1", "01-10-0000", "unincurred", override_value="888")
         assert service.snapshot_overrides_for_project("P1") == {
@@ -54,27 +53,33 @@ def test_cost_code_override_service_retains_independent_l1_l2_l3_pending_overrid
             all_descendants=["02-10-0000", "02-10-0010"],
         ) == []
         assert service.set_leaf("P1", "02-10-0000", "unincurred", "600") == []
-        # Numeric zero is a real L3 manual forecast, not a clear.
-        assert service.set_leaf("P1", "02-10-0010", "unincurred", "0") == []
+        service.dao.upsert("local", "P1", "02-10-0010", "unincurred", override_value="99999")
+        historical = service.dao.get("local", "P1", "02-10-0010", "unincurred")
+        with pytest.raises(ValueError, match="standard L1/L2"):
+            service.set_leaf("P1", "02-10-0010", "unincurred", "0")
+        with pytest.raises(ValueError, match="standard L1/L2"):
+            service.clear("P1", "02-10-0010", "unincurred")
 
         snapshot = service.snapshot_overrides_for_project("P1")
         assert snapshot["cc-02-00-0000"]["subject_unincurred_dynamic_cost"] == "150"
         assert snapshot["cc-02-10-0000"]["subject_unincurred_dynamic_cost"] == "600"
-        assert snapshot["cc-02-10-0010"]["subject_unincurred_dynamic_cost"] == "0"
+        assert "cc-02-10-0010" not in snapshot
 
         # Clearing creates an active zero lock on only that cell.  Ancestor and
         # descendant locks remain independent.
         assert service.set_leaf("P1", "02-10-0000", "unincurred", "") == []
         assert service.get("P1", "02-10-0000", "unincurred") == "0"
         assert service.get("P1", "02-00-0000", "unincurred") == "150"
-        assert service.get("P1", "02-10-0010", "unincurred") == "0"
+        assert service.get("P1", "02-10-0010", "unincurred") is None
+        assert service.dao.get("local", "P1", "02-10-0010", "unincurred") == historical
+        assert historical in service.export_project("P1")
         stored = service.dao.get("local", "P1", "02-10-0000", "unincurred")
         assert stored is not None
         assert stored["override_value"] == "0"
         assert int(stored["is_deleted"]) == 0
         assert stored["deleted_at"] is None
 
-        with pytest.raises(ValueError, match="standard L1/L2/L3"):
+        with pytest.raises(ValueError, match="standard L1/L2"):
             service.set_leaf("P1", "02", "unincurred", "10")
     finally:
         db.close()
@@ -87,7 +92,7 @@ def test_cost_code_override_service_rejects_non_numeric_and_non_finite_pending(
     service = CostCodeOverrideService(db)
     try:
         with pytest.raises(ValueError, match="numeric"):
-            service.set_leaf("P1", "01-10-0010", "unincurred", "abc")
+            service.set_leaf("P1", "01-10-0000", "unincurred", "abc")
         with pytest.raises(ValueError, match="finite"):
             service.set_leaf("P1", "01-10-0000", "unincurred", "NaN")
         with pytest.raises(ValueError, match="finite"):
@@ -155,10 +160,9 @@ def test_repeated_ui_clear_of_zero_lock_is_a_true_noop(tmp_path) -> None:
     (
         ("01-00-0000", "150"),
         ("01-10-0000", "500"),
-        ("01-10-0010", "800"),
     ),
 )
-def test_total_only_cost_summary_applies_any_level_pending_lock(
+def test_total_only_cost_summary_applies_l1_l2_pending_lock(
     tmp_path,
     override_code: str,
     override_value: str,
@@ -268,7 +272,7 @@ def test_sqlite_business_repository_rejects_project_pending_amount(tmp_path) -> 
         repository.db.close()
 
 
-def test_sqlite_business_repository_commits_l1_l2_l3_pending_overrides(tmp_path) -> None:
+def test_sqlite_business_repository_commits_l1_l2_and_preserves_l3_history(tmp_path) -> None:
     repository = SQLiteBusinessRepository(str(tmp_path / "cost-code-bridge.db"))
     try:
         MasterDataMirrorDAO(repository.db).upsert_project(
@@ -288,6 +292,9 @@ def test_sqlite_business_repository_commits_l1_l2_l3_pending_overrides(tmp_path)
                 (code, description, level, "1", "1"),
             )
 
+        service = CostCodeOverrideService(repository.db)
+        service.dao.upsert("local", "P1", "01-10-0010", "unincurred", override_value="0")
+
         async def _commit_all() -> None:
             impact = ImpactGraph().resolve("upsert", "cost_code_override")
             user = UserContext(user_id="editor", project_ids=["P1"])
@@ -295,7 +302,6 @@ def test_sqlite_business_repository_commits_l1_l2_l3_pending_overrides(tmp_path)
                 (
                     ("01-00-0000", 1, "150"),
                     ("01-10-0000", 2, "600"),
-                    ("01-10-0010", 3, "0"),
                 ),
                 start=1,
             ):
@@ -324,6 +330,18 @@ def test_sqlite_business_repository_commits_l1_l2_l3_pending_overrides(tmp_path)
                 assert response.revision == 1
 
         asyncio.run(_commit_all())
+        with pytest.raises(MutationRejected) as rejected:
+            repository._apply_cost_code_override(
+                MutationDryRunRequest(
+                    operation="upsert", entity_type="cost_code_override",
+                    entity_id="P1:01-10-0010:unincurred", base_revision=1,
+                    payload={"project_id": "P1", "cost_code": "01-10-0010",
+                             "field_key": "unincurred", "cost_code_level": 3,
+                             "new_value": "888"},
+                    client_mutation_id="reject-l3", idempotency_key="reject-l3",
+                ), user=UserContext(user_id="editor", project_ids=["P1"]),
+            )
+        assert rejected.value.code == "unsupported_cost_code_level"
         rows = repository.db.fetchall(
             """
             SELECT cost_code, override_value, revision, is_deleted
@@ -417,7 +435,6 @@ def test_local_controller_routes_only_standard_cost_code_header_pending_writes()
     for row_id, value in (
         ("cc-01-00-0000", "150"),
         ("cc-01-10-0000", "600"),
-        ("cc-01-10-0010", "0"),
     ):
         window._v2_apply_cell_edit(
             row_id,
@@ -429,7 +446,6 @@ def test_local_controller_routes_only_standard_cost_code_header_pending_writes()
     assert [call[1] for call in calls if call[0] == "code"] == [
         "cc-01-00-0000",
         "cc-01-10-0000",
-        "cc-01-10-0010",
     ]
     assert not any(call[0] == "legacy" for call in calls)
 

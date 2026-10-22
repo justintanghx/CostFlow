@@ -9,6 +9,7 @@ from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from .currency import BASE_CURRENCY, normalize_currency
+from .project_facts import COST_CODE_FINANCIAL_FACT_SCHEMA_VERSION
 
 SCHEMA_VERSION = "financial_contract.v1"
 
@@ -52,6 +53,12 @@ def build_financial_contract(
         # The catalog counter can advance for an unrelated project. Financial
         # identity advances only when this project's authoritative values do.
         revision = _int(values.get("financial_output_revision", row.get("output_revision")))
+        fact_schema = values.get("financial_by_cost_code_schema_version")
+        if fact_schema is not None and fact_schema != COST_CODE_FINANCIAL_FACT_SCHEMA_VERSION:
+            raise FinancialConsistencyError(
+                "current financial facts use an obsolete budget policy; rebuild required",
+                evidence={"metric": "budget_authority_policy", "project_id": project_id},
+            )
         if not project_id:
             raise FinancialConsistencyError(
                 "financial rollup row has no project identity",
@@ -109,7 +116,8 @@ def build_financial_contract(
                 values.get("budget_cost_code_allocation_total")
             )
             difference = calculated_total - declared_total
-            if abs(difference) > Decimal("0.01"):
+            parent_difference_count = len(diagnostics.get("parent_differences") or ())
+            if abs(difference) > Decimal("0.01") or parent_difference_count:
                 budget_warnings.append(
                     {
                         "code": "budget.declared_total_mismatch",
@@ -117,6 +125,7 @@ def build_financial_contract(
                         "source_declared_total": _float(declared_total),
                         "calculated_detail_total": _float(calculated_total),
                         "difference": _float(difference),
+                        "parent_difference_count": parent_difference_count,
                     }
                 )
         by_project[project_id] = {

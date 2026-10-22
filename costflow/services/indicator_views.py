@@ -229,7 +229,7 @@ def rollup_subject_amounts(own_amounts: dict, desc_by_code: dict | None = None) 
 
     指标矩阵(建面/基准单方)owner 2026-06-12 拍板「全码表 + 缩进 + 父级显求和小计」(像科目视角)。
     口径与科目视角 ``_build_cost_code_view`` 完全一致: 已发生只从每码 own 原子向上求和；预算先
-    去掉父子重复的小计预算，再向上展示；L1/L2/L3 分别按自己的完整卷起范围计算待发生与动态成本。
+    保留来源各级预算，缺少来源值的范围才派生检查值；L1/L2/L3 分别按自己的范围计算待发生与动态成本。
     三层结果范围重叠，不得相加。输入中的历史待发生和历史动态成本均不参与计算。
     父级行(层级小计)自动出现——即便字典里父级本期无 own 数据。
 
@@ -237,7 +237,7 @@ def rollup_subject_amounts(own_amounts: dict, desc_by_code: dict | None = None) 
     (subject_amounts_by_code 输出, 已 scoped 单项目); ``desc_by_code`` 给纯父级补中文描述。
     返回 ``{code: {budget, incurred, unincurred, dynamic, has_budget, desc, fee_category}}``。纯函数。
     """
-    from ..cost_rollup import budget_leaf_codes, hierarchy_rollup, three_cols_by_level
+    from ..cost_rollup import budget_scope_values, hierarchy_rollup, three_cols_by_level
 
     own_amounts = own_amounts or {}
     desc_by_code = desc_by_code or {}
@@ -254,23 +254,16 @@ def rollup_subject_amounts(own_amounts: dict, desc_by_code: dict | None = None) 
         for code, values in own_amounts.items()
         if bool(values.get("has_budget", float(values.get("budget") or 0.0) != 0.0))
     }
-    budget_codes = budget_leaf_codes(
-        budget_by_code,
-        declared_codes=declared_budget_codes,
-    )
     target_codes = set(own_incurred) | set(budget_by_code)
     rolled_incurred = hierarchy_rollup(
         own_incurred,
         target_codes=target_codes,
         columns=("incurred",),
     )
-    rolled_budget = hierarchy_rollup(
-        {
-            code: {"budget": budget_by_code.get(code, 0.0), "present": 1.0}
-            for code in budget_codes
-        },
+    rolled_budget = budget_scope_values(
+        budget_by_code,
+        declared_codes=declared_budget_codes,
         target_codes=target_codes,
-        columns=("budget", "present"),
     )
     incurred_by_code = {
         code: float(values.get("incurred") or 0.0)
@@ -309,7 +302,7 @@ def rollup_subject_amounts(own_amounts: dict, desc_by_code: dict | None = None) 
         out[code] = {
             "budget": budget,
             "incurred": incurred,
-            "unincurred": round(float(unincurred or 0.0), 2),
+            "unincurred": None if unincurred is None else round(float(unincurred), 2),
             "unincurred_display": unincurred,
             "overrun_display": overrun,
             "surplus_display": surplus,

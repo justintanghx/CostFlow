@@ -13,7 +13,7 @@ from costflow.services.i18n import t_for_language as _ui_t_for_language
 from .. import ui_colors
 from ..constants import UNCATEGORIZED_COST_CODE_BUCKET_ID
 from ..cost_rollup import (
-    budget_leaf_codes,
+    budget_frontier_codes,
     code_ancestors,
     code_level,
     hierarchy_rollup,
@@ -139,7 +139,7 @@ def build_payment_rows(
     - **预算金额保持 own 不卷**(owner 锁定「预算不参与层级汇总」, 与科目视角父级行同口径)。
     - 行带 ``cost_code_level`` 供 widget 左上角「行」折叠; Code 列按层级缩进显出树形。
     - 末行 = 合计行(``cost_code_level=0`` 永不参与折叠): 各月/已付款/动态 = Σ 各码 own;
-      预算 = 叶子去重和(``budget_leaf_codes``, 防父子小计双计)。
+      预算优先用来源项目汇总；缺汇总时只作非重叠范围检查，不把父子相加。
 
     ``amounts_by_code`` = ``subject_amounts_by_code`` 该项目输出(``{code:{budget,dynamic,desc}}``),
     给预算/动态两列(科目视角口径, 跨视图一致); 缺省则两列空。
@@ -221,8 +221,8 @@ def build_payment_rows(
             if lvl in {1, 2, 3} and "budget_display" in _ainfo
             else budget_own.get(code, 0.0)
         )
-        _ovr_disp = _ainfo.get("overrun_display") if lvl == 1 else None
-        _sur_disp = _ainfo.get("surplus_display") if lvl == 1 else None
+        _ovr_disp = _ainfo.get("overrun_display") if lvl in {1, 2} else None
+        _sur_disp = _ainfo.get("surplus_display") if lvl in {1, 2} else None
         if code == UNCATEGORIZED_COST_CODE_BUCKET_ID:
             code_display = _ui_t_for_language("bucket.cost_code.uncategorized", lang)
             code_matched = True
@@ -257,7 +257,10 @@ def build_payment_rows(
             row.cell_backgrounds["pay_code"] = ui_colors.RECOGNITION_UNMATCHED
         rows.append(row)
     if rows:  # 底部合计行(永不折叠): 各列 Σ own; 预算叶子去重和。
-        leaves = budget_leaf_codes(budget_own)
+        leaves = budget_frontier_codes(
+            code for code, values in (amounts_by_code or {}).items()
+            if values.get("has_budget", bool(budget_own.get(code)))
+        )
         # owner 2026-06-24 大改造: 旧 #7 总额级 max(已发生总, 预算总) 退役。新铁律: 合计 = Σ 叶子 own。
         # 已发生/动态 = Σ 叶子 own(amounts_by_code); 预算 = budget_leaf_codes 去重和(或 Excel 锚 budget_total)。
         # 超支/结余 = Σ 叶子 own (None-aware: 全 None 显空白)。owner 默许合计可能 != max(已发生,预算)。

@@ -316,10 +316,10 @@ def payment_financial_values(rows, *, project_ids, dictionaries):
                     "budget_surplus",
                 )
             )
-            has_level_value = has_level_value or bool(fact.get("has_own_budget"))
+            has_level_value = has_level_value or bool(fact.get("has_own_budget")) or bool(fact.get("has_budget"))
             if code in parent_codes and not has_level_value:
                 continue
-            pending_override = fact.get("pending_override_value")
+            pending_override = fact.get("pending_override_value") if fact_level in {1, 2} else None
             budget = _float(fact.get("own_budget_amount"))
             has_own_budget = (
                 bool(fact.get("has_own_budget"))
@@ -327,7 +327,7 @@ def payment_financial_values(rows, *, project_ids, dictionaries):
                 else bool(budget)
             )
             incurred = _float(fact.get("own_incurred_amount"))
-            pending_display = _optional_float(fact.get("pending_amount"))
+            pending_display = _optional_float(fact.get("pending_amount")) if fact_level in {1, 2} else None
             # Persisted scope facts are authoritative.  ``unincurred`` and
             # ``dynamic`` are only the non-overlapping ownership shape used by
             # legacy consumers: pending belongs to L1 once, while L2/L3 expose
@@ -340,17 +340,21 @@ def payment_financial_values(rows, *, project_ids, dictionaries):
             description = _text(dictionaries.get(code, {}).get("description"))
             project_amounts[_p1_payment_code(code)] = {
                 "budget": budget,
+                "budget_display": _float(fact.get("budget_amount")),
+                "has_budget_display": bool(fact.get("has_budget")),
+                "source_budget_amount": fact.get("source_budget_amount"),
+                "has_source_budget": bool(fact.get("has_source_budget")),
                 "incurred": incurred,
-                "unincurred": unincurred,
+                "unincurred": unincurred if fact_level in {1, 2} else None,
                 "unincurred_display": pending_display,
                 "overrun_display": (
                     _optional_float(fact.get("budget_overrun"))
-                    if fact_level == 1
+                    if fact_level in {1, 2}
                     else None
                 ),
                 "surplus_display": (
                     _optional_float(fact.get("budget_surplus"))
-                    if fact_level == 1
+                    if fact_level in {1, 2}
                     else None
                 ),
                 "dynamic_display": _float(fact.get("dynamic_amount")),

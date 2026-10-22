@@ -1235,6 +1235,8 @@ def _cost_code_header_mutations(
         # Dynamic remains a formula; the free-text pending note is independent.
         fields.pop("subject_unincurred_dynamic_cost", None)
         fields.pop("subject_incurred_dynamic_cost", None)
+    if level not in {1, 2}:
+        fields.pop("subject_unincurred_dynamic_cost", None)
     return {
         column: _descriptor(
             entity_type="cost_code_override",

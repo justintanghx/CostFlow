@@ -6169,7 +6169,7 @@ class AnalysisMixin(FinancialLedgerMixin, SupplierRecodeMixin, IndependentViewsM
         subject_incurred_dynamic_cost, subject_unincurred_remark}。返回 True 表示已落新表;
         False 表示项目 scope 不唯一无法归属, 调用方应回退到 ``_v2_save_analysis_override``。
 
-        L1/L2/L3 均走单节点 ``set_leaf`` 写入；清空待发生会把当前节点持久化为
+        L1/L2 均走单节点 ``set_leaf`` 写入；清空待发生会把当前节点持久化为
         数字 ``0`` 的人工锁（页面仍显示为空），不会恢复默认公式。
         控制器不枚举或删除祖先/后代锁，向上重算由共享科目计算函数负责。
         """
@@ -6195,6 +6195,12 @@ class AnalysisMixin(FinancialLedgerMixin, SupplierRecodeMixin, IndependentViewsM
             if not fk:
                 self._v2_last_cost_code_override_error = "unsupported_field"
                 return False
+            if fk == "unincurred":
+                from costflow.cost_rollup import code_level
+
+                if code_level(cost_code) not in {1, 2}:
+                    self._v2_last_cost_code_override_error = "level_required"
+                    return False
             project_id = self._v2_active_scope_single_project_id()
             if not project_id:
                 self._v2_last_cost_code_override_error = "single_project_required"

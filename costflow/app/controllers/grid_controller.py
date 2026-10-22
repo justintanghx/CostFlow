@@ -1663,10 +1663,12 @@ class GridMixin:
         from costflow.services.cost_snapshot import build_cost_snapshot
 
         budget_version_id = ""
+        source_budget_total = None
         try:
             ver = ProjectBudgetVersionDAO(db).current_for_project("local", pid)
             if ver is not None:
-                budget_version_id = str(ver["id"])
+                budget_version_id = str(ver["version_id"])
+                source_budget_total = ver["budget_amount"]
         except Exception as e:  # noqa: BLE001
             print(f"snapshot budget version warning: {e}")
         author = self._v2_current_author()
@@ -1678,6 +1680,7 @@ class GridMixin:
             budget_version_id,
             author,
             str(time.time()),
+            source_budget_total=source_budget_total,
         )
         sid = CostSnapshotDAO(db).create_snapshot(
             "local",
@@ -1821,7 +1824,13 @@ class GridMixin:
                 }
                 for code, a in (amounts or {}).items()
             }
-            return patch_snapshot_budget(snapshot, budget_amounts)
+            from costflow.db import ProjectBudgetVersionDAO
+
+            version = ProjectBudgetVersionDAO(self._costflow_db).get_version("local", pid, str(version_id))
+            return patch_snapshot_budget(
+                snapshot, budget_amounts,
+                source_budget_total=version["budget_amount"] if version is not None else None,
+            )
         except Exception as e:  # noqa: BLE001 — 失败退回快照定格预算
             print(f"_v2_patch_snapshot_budget_for_version warning: {e}")
             return snapshot

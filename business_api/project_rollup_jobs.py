@@ -277,6 +277,7 @@ def project_financial_detail_values(project_id, facts, budget_allocation, budget
     values["budget_cost_code_allocation_state"] = budget_allocation.state
     values["budget_cost_code_allocation_strategy"] = budget_allocation.strategy
     values["budget_source_declared_total"] = budget_allocation.source_declared_total
+    values["budget_authority_policy"] = "source_preserved_v1"
     values["budget_cost_code_allocation_total"] = budget_allocation.allocated_total
     values["budget_cost_code_allocation_missing_requirements"] = list(
         budget_allocation.missing_requirements
@@ -771,7 +772,7 @@ def _compute_project_financial_variants(inputs, flow_variants):
             effective_override_codes = {
                 str(code)
                 for code, fields in overrides_by_project.get(project_id, {}).items()
-                if code_level(str(code)) in {1, 2, 3}
+                if code_level(str(code)) in {1, 2}
                 and fields.get("unincurred") is not None
                 and fields["unincurred"].get("value") is not None
                 and str(fields["unincurred"].get("value")).strip()
@@ -929,7 +930,7 @@ def _apply_p1_cost_code_overrides(
             None if pending_override is None else pending_override.get("value")
         )
         if (
-            code_level(code) in {1, 2, 3}
+            code_level(code) in {1, 2}
             and pending_value is not None
             and str(pending_value).strip()
         ):
@@ -1049,7 +1050,7 @@ def _apply_p1_cost_code_overrides(
                 ),
                 "pending_override_value": (
                     None
-                    if pending_override is None
+                    if pending_override is None or level not in {1, 2}
                     else pending_override["value"]
                 ),
                 "pending_override_revision": (

@@ -221,8 +221,8 @@ def hierarchy_rollup(
     ``target_codes`` 额外要出现在结果里的码（如字典里存在但本期无数据的父级码, 用于科目视角
     显示其层级小计行）; 结果码集合 = ``own_by_code`` 的码 ∪ ``target_codes``。
     ``columns`` 限定参与求和的列; 省略则取 ``own_by_code`` 中出现过的全部列。
-    **纯函数, 无 Qt 依赖。原始重复预算不能直接传入；预算必须先经
-    ``budget_leaf_codes`` 去重为互不重复的 own 贡献后再卷动。**"""
+    **纯函数, 无 Qt 依赖。只能卷互不重叠的贡献；来源预算显示应使用
+    ``budget_scope_values``，不能用本函数的子项和覆盖来源父项。**"""
     if columns is None:
         cols: Set[str] = set()
         for vals in own_by_code.values():
@@ -248,12 +248,59 @@ def hierarchy_rollup(
     return rolled
 
 
+def budget_scope_values(
+    budget_by_code: dict[str, float],
+    *,
+    declared_codes: Iterable[str] | None = None,
+    target_codes: Iterable[str] = (),
+) -> dict[str, dict[str, float]]:
+    """Preserve each entered scope; derive only scopes without a source amount.
+
+    Descendant values never replace an entered parent (zero included). For a
+    missing scope, sum the nearest entered descendants once, stopping at each
+    entered parent. ``source_present`` distinguishes these derived displays
+    from source values. This function does not determine a project total.
+    """
+    declared = set(budget_by_code if declared_codes is None else declared_codes)
+    declared = {str(code) for code in declared if str(code)}
+    targets = set(target_codes) | set(budget_by_code) | declared
+    for code in tuple(targets):
+        targets.update(code_ancestors(code))
+    result = {}
+    for code in targets:
+        if code in declared:
+            result[code] = {"budget": round(to_float(budget_by_code.get(code)), 2),
+                            "present": 1.0, "source_present": 1.0}
+            continue
+        descendants = {
+            child for child in declared if code in code_ancestors(child)
+        }
+        frontier = {
+            child for child in descendants
+            if not (set(code_ancestors(child)) & descendants)
+        }
+        result[code] = {
+            "budget": round(sum(to_float(budget_by_code.get(child)) for child in frontier), 2),
+            "present": float(bool(frontier)), "source_present": 0.0,
+        }
+    return result
+
+
+def budget_frontier_codes(declared_codes: Iterable[str]) -> set[str]:
+    """Return nearest entered scopes for a non-overlapping derived aggregate.
+
+    This is not a replacement for a workbook's explicit project summary.
+    """
+    declared = {str(code) for code in declared_codes if str(code)}
+    return {code for code in declared if not (set(code_ancestors(code)) & declared)}
+
+
 def budget_leaf_codes(
     budget_by_code: dict[str, float],
     *,
     declared_codes: Iterable[str] | None = None,
 ) -> set[str]:
-    """返回「应计入预算合计的码」——每条预算只在其**最细层级**算一次, 防小计行与明细行预算翻倍。
+    """返回最细明细检查码；仅用于差异诊断及冻结历史兼容，不决定当前来源预算。
 
     owner 2026-06-12: 各项目预算编制标准不一(预算可能只挂在叶子、或挂在父级独立一笔、或父级是
     下级明细的小计行)。为对各种结构都不重复计, 规则 = 一个有预算的码被计入 **iff 它没有任何
@@ -382,15 +429,18 @@ def three_cols_by_level(
     budget_presence_by_code: dict[str, object] | None = None,
     unincurred_override_by_code: Optional[Dict[str, object]] = None,
     target_codes: Optional[Iterable[str]] = None,
+    legacy_third_level: bool = False,
 ) -> Dict[str, Tuple[Optional[float], Optional[float], Optional[float], float]]:
     """Return the authoritative subject-level forecast and variance tuple.
 
-    Inputs are already-rolled incurred and de-duplicated budget values.  L1,
-    L2, and L3 each describe their *own complete scope*: pending is calculated from
+    Inputs are already-rolled incurred and source-preserving budget values. L1
+    and L2 each describe their *own complete scope*: pending is calculated from
     that row's rolled budget and rolled incurred, so direct costs attached at
     either parent level consume the same budget envelope.  Parent and child
     results overlap and must never be summed together; project/footer totals
-    take L1 once.
+    take L1 once. L3 returns null pending/overrun/surplus and never propagates
+    historical pending locks. Its other financial fields retain their rules.
+    ``legacy_third_level`` is only for frozen pre-v4 report normalization.
 
     Overrun and surplus use the net balance at each level. Manual pending values are
     sticky scope locks.  Their delta from the default scope formula propagates
@@ -425,7 +475,10 @@ def three_cols_by_level(
             return bool(_bud(c))
         return bool(budget_presence.get(c, False))
 
-    standard_codes = {c for c in codes if code_level(c) in {1, 2, 3}}
+    # Legacy L3 evaluation is used only when normalizing frozen pre-v4 reports.
+    # Current calculations must not parse or cascade a historical L3 override.
+    active_levels = {1, 2, 3} if legacy_third_level else {1, 2}
+    standard_codes = {c for c in codes if code_level(c) in active_levels}
     children_by_code: dict[str, list[str]] = {c: [] for c in standard_codes}
     for child in standard_codes:
         ancestors = code_ancestors(child)
@@ -463,7 +516,7 @@ def three_cols_by_level(
     for c in codes:
         lvl = code_level(c)
         inc = _inc(c)
-        if lvl in {1, 2, 3}:
+        if lvl in active_levels:
             un = effective_pending[c]
             _same_un, over, sur = compute_three_cols(
                 inc,
@@ -484,14 +537,14 @@ def pending_override_mismatch_codes(
 ) -> set[str]:
     """Return manually locked L1/L2 codes that disagree with direct children.
 
-    Direct children are the highest non-overlapping comparison scope: L1 uses
-    L2 and L2 uses L3. Zero/blank child values do not participate, so an
+    Direct active children are the non-overlapping comparison scope: L1 uses
+    L2; L3 is inactive. Zero/blank child values do not participate, so an
     explicit zero lock remains distinct from a missing lock while still leaving
     an empty-looking row out of the comparison.
     """
 
     standard_codes = {
-        str(code) for code in pending_by_code if code_level(str(code)) in {1, 2, 3}
+        str(code) for code in pending_by_code if code_level(str(code)) in {1, 2}
     }
     children_by_code: dict[str, list[str]] = {code: [] for code in standard_codes}
     for child in standard_codes:

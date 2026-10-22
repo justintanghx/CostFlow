@@ -1,6 +1,6 @@
 """Project-scoped cost-code pending override persistence.
 
-L1, L2, and L3 pending values are independent sticky locks.  A write changes
+L1 and L2 pending values are independent sticky locks.  A write changes
 only its target node; ancestor and descendant locks remain stored so the
 shared calculator can propagate a child delta upward until it reaches a
 manually locked parent.  Clearing a pending-cost cell stores an explicit zero
@@ -41,7 +41,7 @@ _MIGRATED_FLAG_PREFIX = "cost_code_override_migrated_"
 def _effective_override_field(cost_code: str, field_key: str) -> bool:
     """Whether a historical row may participate in current calculations."""
     if field_key == "unincurred":
-        return code_level(cost_code) in {1, 2, 3}
+        return code_level(cost_code) in {1, 2}
     if field_key == "unincurred_remark":
         return True
     return False
@@ -50,9 +50,9 @@ def _effective_override_field(cost_code: str, field_key: str) -> bool:
 def _validate_writable_override(cost_code: str, field_key: str) -> None:
     if field_key == "incurred":
         raise ValueError("incurred is a formula output and is not editable")
-    if field_key == "unincurred" and code_level(cost_code) not in {1, 2, 3}:
+    if field_key == "unincurred" and code_level(cost_code) not in {1, 2}:
         raise ValueError(
-            "pending cost is editable only on a standard L1/L2/L3 cost-code row"
+            "pending cost is editable only on a standard L1/L2 cost-code row"
         )
     if field_key not in {"unincurred", "unincurred_remark"}:
         raise ValueError(f"unsupported cost-code override field: {field_key}")
@@ -494,7 +494,10 @@ class CostCodeOverrideService:
                 if (
                     not fk
                     or val in (None, "")
-                    or not _effective_override_field(code, fk)
+                    # Preserve historical L3 locks during migration without
+                    # exposing them as effective current calculation inputs.
+                    or not (_effective_override_field(code, fk)
+                            or (fk == "unincurred" and code_level(code) == 3))
                 ):
                     continue
                 try:
