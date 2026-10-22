@@ -65,7 +65,7 @@ param(
     [switch]$FullSetup,
     [switch]$DryRun,
 
-    [ValidateSet("PreFreeze", "Build", "ControlledRelease", "PrepareAndPromote", "PostPromoteFloor", "Finalize", "Terminal")]
+    [ValidateSet("PreFreeze", "Build", "ControlledRelease", "PrepareAndPromote", "PostPromoteFloor", "Finalize", "Terminal", "Documentation")]
     [string]$ReleasePhase = "Build",
 
     [string]$PlanComplianceEvidence = "",
@@ -117,6 +117,19 @@ $requestedReleaseVersion = [version]$Version
 $productRecoveryRelease = $requestedReleaseVersion -ge [version]"2.2.3"
 $repoRoot = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Definition)
 Set-Location $repoRoot
+
+# Documentation runs in its own worktree after publication; never alter signed
+# bytes or the frozen source candidate to update a homepage version.
+if ($ReleasePhase -eq "Documentation") {
+    python scripts\sync_release_readme.py --refresh --expected-version $Version
+    if ($LASTEXITCODE -ne 0) { throw "published README generation failed" }
+    return
+}
+if ($ReleasePhase -eq "Build") {
+    python scripts\sync_release_readme.py --check --review-version $Version
+    if ($LASTEXITCODE -ne 0) { throw "README feature/diagram review is required before Build" }
+}
+
 $env:PATH = $env:PATH + ";$env:USERPROFILE\.dotnet\tools"
 $requiredDeltaBaselineVersion = "2.2.1"
 $requiredDeltaBaselineBytes = 173251001

@@ -817,6 +817,10 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--checkout", type=Path, required=True)
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--repository")
+    parser.add_argument(
+        "--readme-checkout", type=Path,
+        help="separate linked documentation worktree; required for apply",
+    )
     parser.add_argument("--apply", action="store_true")
     parser.add_argument("--confirm")
     return parser
@@ -825,6 +829,21 @@ def _parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     try:
+        if args.apply:
+            if args.readme_checkout is None:
+                raise ValueError("apply requires --readme-checkout for homepage generation")
+            args.readme_checkout = args.readme_checkout.resolve()
+            if args.readme_checkout == args.checkout.resolve():
+                raise ValueError("README worktree must be separate from the frozen source checkout")
+            if not (args.readme_checkout / "scripts" / "sync_release_readme.py").is_file():
+                raise ValueError("README worktree must contain the release documentation generator")
+            # Review before any external effect; generation waits for the real
+            # feed/tag readbacks below. Never manufacture published features.
+            try:
+                from scripts.sync_release_readme import load_review
+            except ImportError:
+                from sync_release_readme import load_review
+            load_review(args.readme_checkout, RELEASE_VERSION)
         result = finalize_git_github(
             prepared_manifest_path=args.prepared,
             feed_readback_path=args.feed_readback,
@@ -836,10 +855,28 @@ def main(argv: Sequence[str] | None = None) -> int:
             apply=args.apply,
             confirmation=args.confirm,
         )
-    except ValueError as exc:
+    except (ValueError, OSError) as exc:
         print(f"release finalization failed: {exc}", file=os.sys.stderr)
         return 1
     print(json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True))
+    if args.apply:
+        readme_result = subprocess.run(
+            [
+                os.sys.executable,
+                str(args.readme_checkout / "scripts" / "sync_release_readme.py"),
+                "--refresh", "--expected-version", RELEASE_VERSION,
+            ],
+            cwd=args.readme_checkout,
+            check=False,
+        )
+        if readme_result.returncode:
+            print(
+                "Product finalization completed; homepage generation failed. "
+                "Repair documentation and rerun the Documentation phase; do not republish assets.",
+                file=os.sys.stderr,
+            )
+            return 1
+        print("Homepage files generated; review, commit and publish the separate documentation change.")
     return 0
 
 

@@ -1,0 +1,34 @@
+{
+  "version": "2.4.9",
+  "highlights": {
+    "en": [
+      "Project budgets, contract attribution, and dynamic cost views in one cost workbench.",
+      "Lark and Ramp source imports with review of changes before confirmation.",
+      "Cost Summary, Contract Ledger, Payment Timeline, and ledger reconciliation views.",
+      "Shared server-backed records, scoped permissions, conflict checks, and change history.",
+      "Organization-enabled Lark sign-in and full/delta desktop update delivery."
+    ],
+    "zh-CN": [
+      "在同一成本工作台中查看项目预算、合同归属及动态成本。",
+      "支持 Lark、Ramp 来源导入，并在确认前审阅来源变化。",
+      "提供成本汇总、合同台账、付款时间线及台账核对视角。",
+      "共享记录以服务端为准，保留范围权限、冲突检查及修改历史。",
+      "支持组织启用的 Lark 登录及完整包／差量包桌面更新。"
+    ]
+  },
+  "source_paths": [
+    "costflow/app/controllers/cloud_authority.py",
+    "costflow/services/project_budget_workbook.py",
+    "costflow/services/contract_ledger_import.py",
+    "costflow/app/controllers/financial_ledger.py",
+    "costflow/views/financial_ledger_dialog.py",
+    "business_api/lark_source_reconciliation.py",
+    "business_api/auth.py",
+    "costflow/services/velopack_bridge.py"
+  ],
+  "review_sha256": {
+    "README.md": "79b6d5320388d55e51b76e1c85f6ff45134604613e9918fb6383f80945dcf839",
+    "README.zh-CN.md": "5b3c116a8e2b2ad67c1932b0cc475cb8f1c3acb3fcfd4d439abf6364029f5ce0",
+    "docs/assets/costflow-overview.svg": "f497534ff25f17c004afca0532481057989dc83ad63f72f0443fb2741a2c7b39"
+  }
+}

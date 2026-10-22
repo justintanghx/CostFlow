@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="380" viewBox="0 0 1280 380" role="img" aria-labelledby="title desc">
+  <title id="title">CostFlow X</title>
+  <desc id="desc">Cost management for California residential development and construction. Budgets, contracts, approvals and payments connect to cost tracking, analysis and reconciliation.</desc>
+  <rect width="1280" height="380" rx="20" fill="#102b2a"/>
+  <path d="M900 0v380M1080 0v380M0 292h1280" stroke="#264140" stroke-width="1"/>
+  <path d="M995 104l85-56 85 56v125h-170zM1055 229v-77h49v77" fill="none" stroke="#54716a" stroke-width="2"/>
+  <path d="M903 163l49-34 49 34v66h-98z" fill="none" stroke="#54716a" stroke-width="2"/>
+  <rect x="48" y="48" width="7" height="52" rx="3" fill="#b5e1b8"/>
+  <g font-family="Segoe UI, Arial, sans-serif">
+    <text x="76" y="89" fill="#ffffff" font-size="45" font-weight="600">CostFlow X</text>
+    <text x="48" y="145" fill="#c3d7cd" font-size="22">Cost management for California</text>
+    <text x="48" y="176" fill="#c3d7cd" font-size="22">residential development and construction.</text>
+    <text x="48" y="240" fill="#b5e1b8" font-size="15" letter-spacing="2">PROJECT COST WORKBENCH</text>
+    <g font-size="19" fill="#ffffff">
+      <text x="48" y="343">Budgets</text><text x="254" y="343">Contracts</text>
+      <text x="471" y="343">Approvals</text><text x="693" y="343">Payments</text>
+    </g>
+    <g fill="#9cc9b1" font-size="24"><text x="184" y="344">→</text><text x="402" y="344">→</text><text x="622" y="344">→</text></g>
+    <text x="946" y="333" fill="#c3d7cd" font-size="16">Track · Analyze</text>
+    <text x="946" y="358" fill="#c3d7cd" font-size="16">Reconcile</text>
+  </g>
+</svg>

@@ -108,6 +108,12 @@ rollback, update, or user-entry assertions merely to make a gate pass.
 - Production must not be the first real process, psycopg, migration, background
   job, or rollback execution environment.
 - Do not overwrite external assets. On uncertain external state, read back first.
+- Release documentation: before Build, review `docs/releases/<version>.json`
+  against the candidate and bind the English/Chinese README bodies and diagrams.
+  Finalization requires a separate `--readme-checkout` and generates homepage
+  release blocks only after real feed/tag publication. Publish that documentation
+  commit as the final release-maintenance step; see
+  [`docs/README_RELEASE_MAINTENANCE.md`](docs/README_RELEASE_MAINTENANCE.md).
 
 ## 7. Completion report
 
