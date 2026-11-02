@@ -156,9 +156,17 @@ def test_recognized_code_edit_replaces_one_published_detail(postgres_dsn, source
                 # Later valid topology changes must not undo the proof recorded
                 # during materialization and make the old alias active again.
                 current = (await read("select * from split_rows where row_id=%s", (target["row_id"],)))[0]
+                with pytest.raises(ValueError, match="split amount provenance is server-owned"):
+                    MutationDryRunRequest(operation="update", entity_type="split_row", entity_id=target["row_id"],
+                        revision_scope="row", expected_revision=current["revision"], client_mutation_id=uuid.uuid4().hex,
+                        payload={**current, "sort_order": 17, "project_id": "project-1"})
                 reorder = MutationDryRunRequest(operation="update", entity_type="split_row", entity_id=target["row_id"],
                     revision_scope="row", expected_revision=current["revision"], client_mutation_id=uuid.uuid4().hex,
-                    payload={**current, "sort_order": 17, "project_id": "project-1"})
+                    payload={**{key: current[key] for key in (
+                        "record_id", "parent_row_id", "level", "project_name", "cost_code",
+                        "split_amount", "split_basis", "warning_flags", "recognized_project_state",
+                        "recognized_project_name", "recognized_cost_code", "recognized_cost_code_state",
+                        "recognized_cost_code_desc")}, "sort_order": 17, "project_id": "project-1"})
                 await repo.commit_mutation(reorder, user=user, impact=impact.resolve("update", "split_row"),
                     operation_id=reorder.client_mutation_id, diagnostics_id="code-move-reorder")
                 result = await repo.run_queued_compute_jobs(max_jobs=20)
