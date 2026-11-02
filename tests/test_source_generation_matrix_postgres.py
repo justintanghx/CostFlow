@@ -1,6 +1,7 @@
 """Bounded real PG/API matrices. Synthetic auth, no desktop or production I/O."""
 import asyncio
 import json
+import selectors
 import socket
 import threading
 import time
@@ -155,6 +156,7 @@ def test_api_real_session_binding_and_foreign_scope_reject_without_changes(postg
 @pytest.mark.parametrize("postgres_dsn", ["086_production_occ"], indirect=True)
 def test_capability_is_absent_until_real_schema_is_ready(postgres_dsn):
     from fastapi.testclient import TestClient
+
     from business_api.source_refresh import FEATURE
 
     with TestClient(_app(postgres_dsn), backend_options={"loop_factory": asyncio.SelectorEventLoop}) as http:
@@ -256,7 +258,15 @@ def _tcp_response_loss(app):
     sock.bind(("127.0.0.1", 0))
     sock.listen(32)
     server = uvicorn.Server(uvicorn.Config(DropOnce(), log_level="critical", access_log=False))
-    thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
+    def serve():
+        loop = asyncio.SelectorEventLoop(selectors.SelectSelector())
+        asyncio.set_event_loop(loop)
+        try:
+            loop.run_until_complete(server.serve(sockets=[sock]))
+        finally:
+            loop.close()
+
+    thread = threading.Thread(target=serve, daemon=True)
     thread.start()
     deadline = time.monotonic() + 5
     while not server.started and thread.is_alive() and time.monotonic() < deadline:
@@ -296,7 +306,9 @@ def test_tcp_lost_commit_response_recovers_same_receipt_without_duplicate_writes
 @pytest.mark.parametrize("coordinated,money", [(False, False), (False, True), (True, False), (True, True)])
 def test_two_switch_matrix_preserves_manual_and_refreshes_note_only_amounts(postgres_dsn, monkeypatch, coordinated, money):
     from decimal import Decimal
+
     from fastapi.testclient import TestClient
+
     from business_api.authority_jobs import recalculate_contract_rollups
     from business_api.impact import ImpactGraph
     from business_api.models import MutationDryRunRequest, UserContext

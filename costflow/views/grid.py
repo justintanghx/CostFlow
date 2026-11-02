@@ -715,7 +715,8 @@ class GridModel(QAbstractTableModel):
     def _cell_editable(self, col: GridColumn, row: GridRow) -> bool:
         if (row.row_id, col.key) in getattr(self, "_pending_blocked_cells", ()):
             return False
-        if self._pending_leaf_edit_busy and col.key in {"recognized_cost_code", "remark"}:
+        if (self._pending_leaf_edit_busy and col.key in {"recognized_cost_code", "remark"}
+                and (row.row_id, col.key) not in self._pending_editable_cells):
             return False
         if self._business_read_only and (row.row_id, col.key) not in self._pending_editable_cells:
             return False

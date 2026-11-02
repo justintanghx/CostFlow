@@ -907,6 +907,27 @@ class CloudAuthorityMixin:
         exceptions = getattr(model, "set_pending_editable_cells", None)
         if callable(exceptions):
             cells = self._v2_pending_leaf_edit_cells(model)
+            if leaf_busy:
+                cells = set()
+            pending_context = (active or {}).get("context") or {}
+            pending_contract = pending_context.get("leaf_edit_contract")
+            if (model is not None and pending_contract
+                    and pending_context.get("leaf_edit_observed_event") is not None
+                    and pending_context.get("leaf_edit_binding") == self._v2_leaf_edit_binding()
+                    and not any(self.__dict__.get(key) for key in (
+                        "_v2_cloud_loading_scope", "_v2_cloud_showing_last_known",
+                        "_v2_cloud_publication_error", "_v2_cloud_fail_closed_reason",
+                        "_v2_cloud_session_loss_applied", "_v2_cloud_sse_unavailable_reason",
+                        "_v2_presence_unavailable_reason"))):
+                # Only the exact leaf whose validated own SSE arrived may queue
+                # another field behind its held ACK. Other leaves stay fenced.
+                for row in model.rows():
+                    for field in ("recognized_cost_code", "remark"):
+                        contract = self._v2_leaf_edit_contract(row, field)
+                        if (contract and contract["identity"][:2] == pending_contract["identity"][:2]
+                                and (contract["source"], contract["record_id"])
+                                == (pending_contract["source"], pending_contract["record_id"])):
+                            cells.add((row.row_id, field))
             exceptions(cells, leaf_busy=leaf_busy, retry_cells=cells if retained else (),
                        blocked_cells=self._v2_busy_automatic_sibling_cells(model))
 
@@ -1130,6 +1151,7 @@ class CloudAuthorityMixin:
             # full-row hash differs from this verified privacy-restricted signal.
             context["leaf_edit_observed_event"] = event
             context.pop("unconfirmed_operation", None)
+            self._v2_update_cloud_grid_editability()
             return True
         return False
 
