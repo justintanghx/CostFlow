@@ -49,7 +49,9 @@ and machine-replacement rules live in
 4. User actions must not fail silently. Failures and stale/no-op branches need
    visible state plus sanitized identifiers and counts.
 5. During implementation run focused checks only. Run the retained full product
-   gate once on the final candidate.
+   gate once on the final candidate. The explicitly approved standard-name
+   release may instead use the fixed standard-names scope in the same scripts;
+   it includes unresolved relevant cases and never claims whole-product passage.
 6. Before a planned shutdown or overnight boundary, commit and push completed
    work to its task branch; never leave the only copy dirty on C or D.
 

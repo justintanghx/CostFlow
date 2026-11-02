@@ -106,6 +106,9 @@ param(
     [string]$SignerThumbprint = "",
     [string]$CaCerPath = "C:\CostFlowSigningCerts\costflow_ca.cer",
     [string]$CosPrefix = "costflow/velopack",
+    [ValidateSet("full", "standard-names")]
+    [string]$ValidationScope = "full",
+
     [switch]$ProductOwnerGateWaiver,
     [switch]$ControlledProductRecovery,
     [switch]$ControlledDeltaRecovery,
@@ -259,6 +262,23 @@ function Invoke-ProductRecoveryBuild {
     }
     if (-not $ProductOwnerGateWaiver) {
         $gate = Get-Content -LiteralPath $FullGateEvidence -Raw | ConvertFrom-Json
+        $actualScope = if ($gate.validation_scope) { [string]$gate.validation_scope } else { "full" }
+        if ($actualScope -ne $ValidationScope) { throw "Gate scope does not match explicit Build scope" }
+        if ($ValidationScope -eq "standard-names") {
+            $expectedScopeHash = (& python scripts/phase7s_pytest_lanes.py --scope-definition-hash).Trim()
+            if ($LASTEXITCODE -ne 0 -or $gate.scope_definition_sha256 -ne $expectedScopeHash) {
+                throw "standard-name scope definition mismatch"
+            }
+            $selectionPath = [string]$gate.scope_selection.path
+            if (-not (Test-Path -LiteralPath $selectionPath -PathType Leaf) -or
+                (Get-Sha256 $selectionPath).ToLower() -ne ([string]$gate.scope_selection.sha256).ToLower()) {
+                throw "standard-name scope selection is missing or changed"
+            }
+            $selection = Get-Content -LiteralPath $selectionPath -Raw | ConvertFrom-Json
+            if ($selection.scope -ne "standard-names" -or $selection.definition_sha256 -ne $expectedScopeHash) {
+                throw "standard-name selection authority mismatch"
+            }
+        }
         $gatingSections = @($gate.sections | Where-Object { $_.gating -eq $true })
         if (
             $gate.schema -ne "costflow.quality_gate.v2" -or
@@ -293,6 +313,16 @@ function Invoke-ProductRecoveryBuild {
             throw "retained quality Gate PostgreSQL summary is missing or changed"
         }
         $pytestSummary = Get-Content -LiteralPath $pytestSummaryPath -Raw | ConvertFrom-Json
+        if ($ValidationScope -eq "standard-names") {
+            $buildEnvironmentHash = (& python scripts/phase7s_pytest_lanes.py --environment-hash).Trim()
+            if ($LASTEXITCODE -ne 0 -or $pytestSummary.environment_sha256 -ne $buildEnvironmentHash -or
+                $pytestSummary.validation_scope -ne "standard-names" -or
+                $pytestSummary.scope_definition_sha256 -ne $expectedScopeHash -or
+                $pytestSummary.scope_selection_sha256 -ne $gate.scope_selection.sha256 -or
+                (@($pytestSummary.selected) -join ",") -ne "a,b,c") {
+                throw "standard-name lane receipt does not bind the complete approved selection"
+            }
+        }
         $laneC = @($pytestSummary.lanes | Where-Object { $_.lane -eq "C" })
         if (
             $pytestSummary.postgres_binding_mode -ne "explicit_dsn" -or
@@ -522,7 +552,9 @@ function Invoke-ProductRecoveryBuild {
             }
         } else {
             [ordered]@{
-                status = "passed"
+                status = if ($ValidationScope -eq "full") { "passed" } else { "passed_standard_name_scope" }
+                validation_scope = $ValidationScope
+                whole_product_qualified = ($ValidationScope -eq "full")
                 path = [System.IO.Path]::GetFullPath($FullGateEvidence)
                 sha256 = Get-Sha256 $FullGateEvidence
             }

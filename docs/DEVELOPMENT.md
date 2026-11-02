@@ -4518,3 +4518,19 @@ publication fence, with zeroes for catalog projects without rows. Organization
 FLOW may also contain unrecognized-project rows, so the count map is not a
 replacement for its complete row count. Incremental and fresh snapshots must
 agree on their complete context and content root, including this evidence.
+
+
+### Approved standard-name release verification scope
+
+The default remains the full product Gate. For the explicitly approved standard-name
+release, use the existing check.ps1 with -ValidationScope standard-names. The original
+lane runner freezes exact selected and excluded cases before execution. Name import,
+identity/navigation, display, review, shared editing/permission/SSE, history, real
+PostgreSQL recovery and update compatibility remain required; unresolved original
+cases are retained. An excluded case is not reported as passing or as a proven
+baseline failure. Compile, maintained-test Ruff, touched-source Ruff, generated-doc
+checks, exact clean commit/tree and real-PG no-skip requirements remain. Build must
+explicitly request the same scope and validate its hash-bound selection. This scope
+is not a waiver or whole-product qualification, and does not authorize installation,
+publication, server deployment or production writes. Signing and upgrade/rollback
+checks remain separate mandatory artifact stages after validation results are reported.

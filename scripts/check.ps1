@@ -6,6 +6,8 @@
 [CmdletBinding()]
 param(
   [string]$EvidenceDir = "",
+  [ValidateSet("full", "standard-names")]
+  [string]$ValidationScope = "full",
   [switch]$RequirePostgres,
   [switch]$AllowMissingPostgres,
   [string]$RuffBaseRef = "",
@@ -16,6 +18,12 @@ param(
 $ErrorActionPreference = "Stop"
 $repoRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot ".."))
 Set-Location $repoRoot
+$initialCommit = (git rev-parse HEAD).Trim().ToLower()
+$initialTree = (git rev-parse 'HEAD^{tree}').Trim().ToLower()
+$initialDirty = @(git status --porcelain)
+if ($LASTEXITCODE -ne 0 -or $initialDirty.Count -ne 0) {
+  throw "quality Gate requires fixed clean source before execution"
+}
 
 if (-not $EvidenceDir) {
   $EvidenceDir = Join-Path (
@@ -150,6 +158,7 @@ $pytestEvidenceRoot = Join-Path $evidenceRoot "pytest-lanes"
 $pytestArgs = @(
   "scripts/phase7s_pytest_lanes.py",
   "--lane", "all",
+  "--scope", $ValidationScope,
   "--evidence-dir", $pytestEvidenceRoot,
   "--workers", "$Workers"
 )
@@ -243,8 +252,15 @@ $sourceTree = (git rev-parse 'HEAD^{tree}').Trim().ToLower()
 if ($LASTEXITCODE -ne 0) {
   throw "unable to resolve quality Gate source commit/tree"
 }
+if ($sourceCommit -ne $initialCommit -or $sourceTree -ne $initialTree -or $trackedDirty.Count -ne 0) {
+  throw "source changed during quality Gate; no qualification receipt emitted"
+}
 $receipt = [ordered]@{
   schema = "costflow.quality_gate.v2"
+  validation_scope = $ValidationScope
+  whole_product_qualified = ($ValidationScope -eq "full" -and $aggregateExit -eq 0)
+  scope_selection = Observed-File (Join-Path $pytestEvidenceRoot "scope-selection.json")
+  scope_definition_sha256 = if ($null -ne $laneSummary) { [string]$laneSummary.scope_definition_sha256 } else { "" }
   terminal_status = if ($aggregateExit -eq 0) { "passed" } else { "failed" }
   aggregate_exit_code = $aggregateExit
   postgres_required = [bool]$RequirePostgres
