@@ -4377,6 +4377,9 @@ class GridMixin:
             self._v2_set_home_view_mode(mode.value)
         except Exception as e:
             if self._v2_cloud_authority_active():
+                # Even setup failures before the normal assignment must fence
+                # old-view callbacks and agree with the requested error surface.
+                self._v2_view_mode = mode
                 self._v2_publish_cloud_empty_state(
                     mode,
                     _ui_error_message(

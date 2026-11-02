@@ -2033,47 +2033,47 @@ _Grid rendering, matrix mode and column-state behavior for the main window.._
 | method | `GridMixin._v2_on_footer_warm_done `(private)`` | 4266 | 承诺已发生缓存暖好(界面线程槽): 仍最新且仍在需锚视角 → 重刷(行走缓存秒回, 锚现命中暖缓存补正)。 |
 | method | `GridMixin._v2_on_footer_warm_failed `(private)`` | 4279 |  |
 | method | `GridMixin._v2_on_view_mode_changed `(private)`` | 4283 | Switch between 流程视角 / 科目视角 / 供应商视角 等. ``mode`` is a |
-| method | `GridMixin._v2_update_flow_group_cost_button `(private)`` | 4390 |  |
-| method | `GridMixin._v2_on_flow_group_cost_toggled `(private)`` | 4405 |  |
-| method | `GridMixin._v2_update_hide_columns_button `(private)`` | 4420 | 「一键隐藏非关键列」按钮已被「列显示」按钮取代(条 11); 此处保持安全 no-op |
-| method | `GridMixin._v2_update_split_page_button `(private)`` | 4434 | Show the split-row workbench menu only for FLOW authority. |
-| method | `GridMixin._v2_vendor_scope_by_id `(private)`` | 4452 | {vendor_id → 承包范围} 供供应商视角(R3)。仅该视角时查库。 |
-| method | `GridMixin._v2_update_master_edit_buttons `(private)`` | 4468 | 主数据编辑按钮(新增/删除/从Excel导入)只在可编辑主数据视角显示, 且按视角给出 |
-| method | `GridMixin._v2_update_metric_mode_button `(private)`` | 4556 |  |
-| method | `GridMixin._v2_on_metric_mode_toggled `(private)`` | 4561 |  |
-| method | `GridMixin._v2_update_subject_group_buttons `(private)`` | 4575 |  |
-| method | `GridMixin._v2_column_keys_for_group `(private)`` | 4579 |  |
-| method | `GridMixin._v2_current_column_group_id `(private)`` | 4590 |  |
-| method | `GridMixin._v2_on_group_toggle `(private)`` | 4604 | 处理 Excel 风格列组 +/- 折叠/展开。 |
-| method | `GridMixin._v2_apply_grid_column_state_only `(private)`` | 4661 | Apply hidden/frozen/collapsed column state without rebuilding rows. |
-| method | `GridMixin._v2_collapsed_groups_for_mode `(private)`` | 4756 |  |
-| method | `GridMixin._v2_persist_collapsed_groups `(private)`` | 4763 |  |
-| method | `GridMixin._v2_persist_group_display_state `(private)`` | 4779 | Persist one column-group click only in the device presentation cache. |
-| method | `GridMixin._v2_wire_cost_code_levels `(private)`` | 4786 | 加载上次各视图的 行/列 级别 + 用户自定义列集(右键配置), 并给主网格接持久化钩子。 |
-| method | `GridMixin._v2_persist_cost_code_levels `(private)`` | 4804 | 用户点左上角行/列按钮或改列集配置时, 存各视图最新 级别+列集(重开 app/换机 恢复)。 |
-| method | `GridMixin._v2_view_uses_main_grid `(private)`` | 4812 | 当前视角是否走主 grid(self._v2_dyn_grid)。 |
-| method | `GridMixin._v2_freeze_target `(private)`` | 4829 | 冻结按钮当前作用对象: 'grid'(主表格视图) / 'metrics'(指标分析自带冻结) / None(本视图不支持)。 |
-| method | `GridMixin._v2_freeze_at_current `(private)`` | 4846 |  |
-| method | `GridMixin._v2_unfreeze `(private)`` | 4854 |  |
-| method | `GridMixin._v2_toggle_freeze `(private)`` | 4862 | 条 3: 一个按钮切换冻结/取消冻结。已冻结(>0 列)则取消, 否则冻结到当前列。 |
-| method | `GridMixin._v2_update_freeze_status `(private)`` | 4877 |  |
-| method | `GridMixin._v2_apply_frozen_count_for_mode `(private)`` | 4903 |  |
-| method | `GridMixin._v2_remember_frozen_count_for_mode `(private)`` | 4911 |  |
-| method | `GridMixin._v2_persist_frozen_counts `(private)`` | 4920 |  |
-| method | `GridMixin._v2_local_display_pref_set `(private)`` | 4933 | Persist a device-local presentation preference without cloud I/O. |
-| method | `GridMixin._v2_local_display_pref_get `(private)`` | 4946 | Read a device-local presentation preference without cloud I/O. |
-| method | `GridMixin._v2_display_pref_set `(private)`` | 4959 | Persist a device-local display preference without cloud I/O. |
-| method | `GridMixin._v2_display_pref_get `(private)`` | 4963 | Read a device-local display preference without cloud I/O. |
-| method | `GridMixin._v2_remember_header_state_for_mode `(private)`` | 4967 |  |
-| method | `GridMixin._v2_load_header_state_for_mode `(private)`` | 4976 |  |
-| method | `GridMixin._v2_open_column_dialog `(private)`` | 4985 | Open the column-show/hide dialog (Batch B4). |
-| method | `GridMixin._v2_apply_business_api_source_read_only `(private)`` | 5019 | Prevent edits while the rendered source snapshot is stale. |
-| method | `GridMixin._v2_default_hidden_keys_for_mode `(private)`` | 5030 |  |
-| method | `GridMixin._v2_hidden_keys_for_mode `(private)`` | 5069 |  |
-| method | `GridMixin._v2_remember_hidden_keys_for_mode `(private)`` | 5099 |  |
-| method | `GridMixin._v2_persist_hidden_keys `(private)`` | 5105 | Persist hidden columns as device-local presentation state. |
-| method | `GridMixin._v2_update_metrics_scope_button `(private)`` | 5117 | Metrics scope button text follows the current UI language. |
-| method | `GridMixin._v2_adjust_project_mapping `(private)`` | 5139 |  |
+| method | `GridMixin._v2_update_flow_group_cost_button `(private)`` | 4393 |  |
+| method | `GridMixin._v2_on_flow_group_cost_toggled `(private)`` | 4408 |  |
+| method | `GridMixin._v2_update_hide_columns_button `(private)`` | 4423 | 「一键隐藏非关键列」按钮已被「列显示」按钮取代(条 11); 此处保持安全 no-op |
+| method | `GridMixin._v2_update_split_page_button `(private)`` | 4437 | Show the split-row workbench menu only for FLOW authority. |
+| method | `GridMixin._v2_vendor_scope_by_id `(private)`` | 4455 | {vendor_id → 承包范围} 供供应商视角(R3)。仅该视角时查库。 |
+| method | `GridMixin._v2_update_master_edit_buttons `(private)`` | 4471 | 主数据编辑按钮(新增/删除/从Excel导入)只在可编辑主数据视角显示, 且按视角给出 |
+| method | `GridMixin._v2_update_metric_mode_button `(private)`` | 4559 |  |
+| method | `GridMixin._v2_on_metric_mode_toggled `(private)`` | 4564 |  |
+| method | `GridMixin._v2_update_subject_group_buttons `(private)`` | 4578 |  |
+| method | `GridMixin._v2_column_keys_for_group `(private)`` | 4582 |  |
+| method | `GridMixin._v2_current_column_group_id `(private)`` | 4593 |  |
+| method | `GridMixin._v2_on_group_toggle `(private)`` | 4607 | 处理 Excel 风格列组 +/- 折叠/展开。 |
+| method | `GridMixin._v2_apply_grid_column_state_only `(private)`` | 4664 | Apply hidden/frozen/collapsed column state without rebuilding rows. |
+| method | `GridMixin._v2_collapsed_groups_for_mode `(private)`` | 4759 |  |
+| method | `GridMixin._v2_persist_collapsed_groups `(private)`` | 4766 |  |
+| method | `GridMixin._v2_persist_group_display_state `(private)`` | 4782 | Persist one column-group click only in the device presentation cache. |
+| method | `GridMixin._v2_wire_cost_code_levels `(private)`` | 4789 | 加载上次各视图的 行/列 级别 + 用户自定义列集(右键配置), 并给主网格接持久化钩子。 |
+| method | `GridMixin._v2_persist_cost_code_levels `(private)`` | 4807 | 用户点左上角行/列按钮或改列集配置时, 存各视图最新 级别+列集(重开 app/换机 恢复)。 |
+| method | `GridMixin._v2_view_uses_main_grid `(private)`` | 4815 | 当前视角是否走主 grid(self._v2_dyn_grid)。 |
+| method | `GridMixin._v2_freeze_target `(private)`` | 4832 | 冻结按钮当前作用对象: 'grid'(主表格视图) / 'metrics'(指标分析自带冻结) / None(本视图不支持)。 |
+| method | `GridMixin._v2_freeze_at_current `(private)`` | 4849 |  |
+| method | `GridMixin._v2_unfreeze `(private)`` | 4857 |  |
+| method | `GridMixin._v2_toggle_freeze `(private)`` | 4865 | 条 3: 一个按钮切换冻结/取消冻结。已冻结(>0 列)则取消, 否则冻结到当前列。 |
+| method | `GridMixin._v2_update_freeze_status `(private)`` | 4880 |  |
+| method | `GridMixin._v2_apply_frozen_count_for_mode `(private)`` | 4906 |  |
+| method | `GridMixin._v2_remember_frozen_count_for_mode `(private)`` | 4914 |  |
+| method | `GridMixin._v2_persist_frozen_counts `(private)`` | 4923 |  |
+| method | `GridMixin._v2_local_display_pref_set `(private)`` | 4936 | Persist a device-local presentation preference without cloud I/O. |
+| method | `GridMixin._v2_local_display_pref_get `(private)`` | 4949 | Read a device-local presentation preference without cloud I/O. |
+| method | `GridMixin._v2_display_pref_set `(private)`` | 4962 | Persist a device-local display preference without cloud I/O. |
+| method | `GridMixin._v2_display_pref_get `(private)`` | 4966 | Read a device-local display preference without cloud I/O. |
+| method | `GridMixin._v2_remember_header_state_for_mode `(private)`` | 4970 |  |
+| method | `GridMixin._v2_load_header_state_for_mode `(private)`` | 4979 |  |
+| method | `GridMixin._v2_open_column_dialog `(private)`` | 4988 | Open the column-show/hide dialog (Batch B4). |
+| method | `GridMixin._v2_apply_business_api_source_read_only `(private)`` | 5022 | Prevent edits while the rendered source snapshot is stale. |
+| method | `GridMixin._v2_default_hidden_keys_for_mode `(private)`` | 5033 |  |
+| method | `GridMixin._v2_hidden_keys_for_mode `(private)`` | 5072 |  |
+| method | `GridMixin._v2_remember_hidden_keys_for_mode `(private)`` | 5102 |  |
+| method | `GridMixin._v2_persist_hidden_keys `(private)`` | 5108 | Persist hidden columns as device-local presentation state. |
+| method | `GridMixin._v2_update_metrics_scope_button `(private)`` | 5120 | Metrics scope button text follows the current UI language. |
+| method | `GridMixin._v2_adjust_project_mapping `(private)`` | 5142 |  |
 
 ### `costflow/app/controllers/grid_interaction.py`
 

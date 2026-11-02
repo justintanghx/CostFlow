@@ -5619,7 +5619,7 @@ def test_returning_to_verified_scope_keeps_its_rows_during_manifest_revalidation
     )
 
 
-@pytest.mark.parametrize("deferred", ["normal", "history", "draft", "setup-error"])
+@pytest.mark.parametrize("deferred", ["normal", "history", "draft", "setup-error", "early-setup-error"])
 def test_supplier_navigation_replaces_project_info_table_with_supplier_columns(
     loaded_window, qapp, monkeypatch, deferred
 ) -> None:
@@ -5656,6 +5656,7 @@ def test_supplier_navigation_replaces_project_info_table_with_supplier_columns(
     assert window._v2_dyn_grid.grid_model()._mode == ViewMode.PROJECT_INFO
 
     original_loader = window._v2_load_header_state_for_mode
+    original_remember = window._v2_remember_header_state_for_mode
     history = window._v2_undo_stack
     if deferred == "history":
         runtime.get_edit_history = lambda **_kwargs: {"revision": 1, "undo": [], "redo": []}
@@ -5665,15 +5666,18 @@ def test_supplier_navigation_replaces_project_info_table_with_supplier_columns(
         monkeypatch.setattr(history, "blocks_new_edits", lambda: True)
     elif deferred == "draft":
         window._v2_cloud_mutation_context = {"retain_leaf_input": True}
-    elif deferred == "setup-error":
-        def fail_header(_mode):
+    elif deferred in {"setup-error", "early-setup-error"}:
+        def fail_header(*_args):
             raise RuntimeError("synthetic view setup failure")
-        monkeypatch.setattr(window, "_v2_load_header_state_for_mode", fail_header)
+        method = ("_v2_load_header_state_for_mode" if deferred == "setup-error"
+                  else "_v2_remember_header_state_for_mode")
+        monkeypatch.setattr(window, method, fail_header)
 
     window._nav_apply(None, "supplier")
 
     if deferred != "normal":
         model = window._v2_dyn_grid.grid_model()
+        assert window._v2_view_mode == ViewMode.SUPPLIER
         assert model._mode == ViewMode.SUPPLIER
         assert model.rows() == []
         assert [column.key for column in model.columns()] == [
@@ -5682,7 +5686,7 @@ def test_supplier_navigation_replaces_project_info_table_with_supplier_columns(
         ]
         assert window._v2_cloud_snapshot is None
         assert window._v2_content_title.text() == t("view.supplier")
-        if deferred == "setup-error":
+        if deferred in {"setup-error", "early-setup-error"}:
             assert window.lbl_table_hint.text()
             assert "synthetic view setup failure" not in window.lbl_table_hint.text()
         assert runtime.mutations == []
@@ -5695,6 +5699,7 @@ def test_supplier_navigation_replaces_project_info_table_with_supplier_columns(
             window._v2_cloud_mutation_context = {}
         else:
             monkeypatch.setattr(window, "_v2_load_header_state_for_mode", original_loader)
+            monkeypatch.setattr(window, "_v2_remember_header_state_for_mode", original_remember)
         if deferred != "history":
             window._v2_refresh_grid()
 
