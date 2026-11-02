@@ -8,6 +8,7 @@ Source candidate; signed build and installed-client acceptance remain unverified
 - Preserve the original preview, confirmation, cancellation and background computation lifecycle. Follow verified effective project identities while retaining an open edit and account boundaries.
 - Parameterize the original local release build's current/previous versions; preserve historical defaults, exact baseline hashes, signing and quality-gate checks. Signed installation and real-client acceptance remain separate steps.
 - Match the original server's Project Info contract: display the business project number without substituting an internal identity, and accept an empty business number. Update the existing footer when the current cloud view is verified, loading or unavailable, without claiming that all source data was refreshed or hiding source-refresh failures.
+- Restore the original pending leaf-edit fence through cloud acknowledgement, while retaining queued non-leaf fields, independent revisions and failed-input retries.
 
 ## 2.4.8
 

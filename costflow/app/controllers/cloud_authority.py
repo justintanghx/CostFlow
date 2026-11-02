@@ -887,6 +887,13 @@ class CloudAuthorityMixin:
         setter = getattr(model, "set_business_read_only", None)
         context = self.__dict__.get("_v2_cloud_mutation_context") or {}
         retained = context.get("retain_leaf_input") and context.get("leaf_edit_binding") == self._v2_leaf_edit_binding()
+        active = self.__dict__.get("_v2_cloud_active_mutation")
+        queued = self.__dict__.get("_v2_cloud_mutation_queue") or ()
+        leaf_busy = bool(active or queued)
+        leaf_read_only = any(
+            (entry.get("context") or {}).get("leaf_edit_contract")
+            for entry in (active or {}, *queued)
+        )
         if callable(setter):
             setter(self._v2_cloud_authority_active() and bool(
                 self.__dict__.get("_v2_cloud_showing_last_known")
@@ -895,11 +902,12 @@ class CloudAuthorityMixin:
                 or self.__dict__.get("_v2_cloud_session_loss_applied")
                 or self.__dict__.get("_v2_cloud_fail_closed_reason")
                 or retained
+                or leaf_read_only
             ))
         exceptions = getattr(model, "set_pending_editable_cells", None)
         if callable(exceptions):
             cells = self._v2_pending_leaf_edit_cells(model)
-            exceptions(cells, retry_cells=cells if retained else (),
+            exceptions(cells, leaf_busy=leaf_busy, retry_cells=cells if retained else (),
                        blocked_cells=self._v2_busy_automatic_sibling_cells(model))
 
     def _v2_busy_automatic_sibling_cells(self, model):

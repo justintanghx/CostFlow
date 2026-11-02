@@ -7149,6 +7149,14 @@ def test_cross_client_flow_amount_delta_repaints_group_and_footer_without_blank_
         }
     }
     row["editable_fields"] = ["flow_amount"]
+    if root_delta in {"ack_after_sse", "ack_after_sse_error"}:
+        row["editable_fields"].append("remark")
+        row["field_revisions"]["remark"] = 1
+        row["field_mutations"]["remark"] = {
+            "operation": "update", "entity_type": "split_row", "entity_id": "split-row-1",
+            "field_key": "remark", "revision_scope": "row", "expected_revision": 1,
+            "payload": {"row_id": "split-row-1", "project_id": "project", "field_key": "remark"},
+        }
     initial_hash = canonical_flow_content_hash(payload["rows"])
     logical_hash = canonical_content_hash(
         {
@@ -7373,7 +7381,13 @@ def test_cross_client_flow_amount_delta_repaints_group_and_footer_without_blank_
                 _generation=old_generation, cancel=lambda: cancelled.append(True))
             window._v2_cloud_loading_scope = scope
     if root_delta in {"ack_after_sse", "ack_after_sse_error"}:
-        window._v2_cloud_active_mutation = {"generation": 23, "context": {"leaf_edit_contract": {"field_key": "remark"}}}
+        leaf = model.rows()[model.row_for_id("split-row-1")]
+        contract = window._v2_leaf_edit_contract(leaf, "remark")
+        assert contract is not None
+        assert contract["identity"] == ("split_row", "split-row-1", "remark")
+        assert contract["source"] == ("speed_lark", "record-1")
+        assert contract["record_id"] == 7 and contract["revision"] == 1
+        window._v2_cloud_active_mutation = {"generation": 23, "context": {"leaf_edit_contract": contract}}
         window._v2_update_cloud_grid_editability()
         assert model._pending_leaf_edit_busy and model._business_read_only
         window._v2_on_cloud_scope_changed(17, scope, event)
@@ -12809,8 +12823,13 @@ def test_exact_value_cloud_edit_is_visible_noop_without_mutation(
 
 
 def test_cloud_mutation_failure_remains_visible_after_authoritative_refresh(
-    loaded_window, qapp
+    loaded_window, qapp, request
 ) -> None:
+    from costflow.services import i18n
+
+    previous_language = i18n.current_language()
+    request.addfinalizer(lambda: i18n.set_language(previous_language))
+    i18n.set_language("zh")
     window = loaded_window
     scope = _Scope("acct", "org", "project", "flow")
     runtime = _FailingMutationRuntime({"flow": _editable_flow_envelope(scope)})

@@ -58,6 +58,9 @@ numbers with internal identities. A rejected project catalog preserves the last
 verified directory and reports a visible failure; an unchanged background catalog
 does not reload the current view. The existing cloud footer follows the current
 view's verified/loading/unavailable state without asserting a source refresh.
+Pending leaf edits drive the existing Grid busy state through acknowledgement;
+other fields retain the original queue and independent revision checks, and
+failed leaf inputs remain available through the original retry path.
 The retained Gate and signed build/install qualification remain separate.
 
 The staged, disabled-by-default international Lark sign-in contract is documented
