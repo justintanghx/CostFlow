@@ -44,13 +44,18 @@ LANE_ORDER = ("a", "b", "c")
 STANDARD_NAME_MODULES = (
     "tests/test_ai_cost_analysis_batch.py",
     "tests/test_ai_cost_single_flow.py",
+    "tests/test_amount_ack_navigation.py",
     "tests/test_analysis_projection_read_model.py",
+    "tests/test_atomic_mutation_worker.py",
     "tests/test_authoritative_link_opening.py",
     "tests/test_auto_source_capture.py",
+    "tests/test_business_api_client.py",
     "tests/test_business_api_import_boundaries.py",
     "tests/test_business_api_source_imports.py",
+    "tests/test_business_api_session_boundary.py",
     "tests/test_business_api_widget_projections.py",
     "tests/test_business_import_lifecycle_ui.py",
+    "tests/test_cached_readonly_editing.py",
     "tests/test_cell_audit_unify.py",
     "tests/test_cloud_edit_responsiveness_postgres.py",
     "tests/test_cloud_login_session_ready.py",
@@ -64,15 +69,18 @@ STANDARD_NAME_MODULES = (
     "tests/test_download_index_record.py",
     "tests/test_edit_permission_gate.py",
     "tests/test_edit_request_identity.py",
+    "tests/test_edit_history_postgres.py",
     "tests/test_export_wysiwyg_fix.py",
     "tests/test_file_import_goldens.py",
     "tests/test_financial_ledger_payment_dialog.py",
     "tests/test_financial_view_consistency.py",
+    "tests/test_first_party_network_proxy.py",
     "tests/test_flow_projection_desktop_authority.py",
     "tests/test_flow_projection_jobs.py",
     "tests/test_flow_projection_master_change.py",
     "tests/test_flow_projection_read_model.py",
     "tests/test_force_update_gate.py",
+    "tests/test_grid_clipboard.py",
     "tests/test_lark_all_projects.py",
     "tests/test_lark_parent_identity.py",
     "tests/test_lark_parent_identity_postgres.py",
@@ -100,6 +108,10 @@ STANDARD_NAME_MODULES = (
     "tests/test_p3_ui_interactions.py",
     "tests/test_pending_contract_publication_postgres.py",
     "tests/test_pending_cost_edit.py",
+    "tests/test_pending_edit_authorization.py",
+    "tests/test_pending_receipt_reconciliation_ui.py",
+    "tests/test_permission_refresh_lifecycle.py",
+    "tests/test_personal_edit_history_ui.py",
     "tests/test_phase9_business_api_deploy.py",
     "tests/test_phase9_business_api_smoke.py",
     "tests/test_postgres_import_lifecycle.py",
@@ -110,6 +122,7 @@ STANDARD_NAME_MODULES = (
     "tests/test_project_mapping_read_model.py",
     "tests/test_project_row_navigation.py",
     "tests/test_publication_flow_identity_postgres.py",
+    "tests/test_qt_authority_lifecycle.py",
     "tests/test_quality_gate_selection.py",
     "tests/test_raw_file_import_client.py",
     "tests/test_recognized_code_leaf_postgres.py",
@@ -172,13 +185,41 @@ STANDARD_NAME_UNRESOLVED_CASES = (
     "tests/test_undo_redo_history.py::test_override_service_snapshot_restore_roundtrip",
 )
 VALIDATION_SCOPES = ("full", "standard-names")
+# Reviewed at the case boundary: retain shared transport/authority/paste tests,
+# exclude only these independent branches. Historical failures remain retained.
+STANDARD_NAME_EXCLUDED_CASES = {
+    "tests/test_first_party_network_proxy.py::test_cloud_session_transports_ignore_environment_proxy":
+        "Independent unchanged CloudClient/SDK transport; the Business API direct TLS/proxy case is retained.",
+    "tests/test_business_api_client.py::test_business_api_client_posts_and_reads_report_snapshots":
+        "Unchanged standalone report snapshot routes; shared authentication, request transport, writes and errors remain retained.",
+    "tests/test_business_api_client.py::test_business_api_client_lists_report_snapshots":
+        "Unchanged standalone report listing route; shared request/authentication/query behavior remains retained.",
+    "tests/test_grid_clipboard.py::test_copy_selection_serializes_visual_merge_once_in_html_and_text":
+        "Copy-only serialization does not enter the changed editability/queue branch; atomic paste remains retained.",
+    "tests/test_grid_clipboard.py::test_copy_selection_handles_multiple_merge_groups_and_partial_cross_column_selection":
+        "Copy-only selection serialization; the original paste/edit admission case remains retained.",
+    "tests/test_qt_authority_lifecycle.py::test_cloud_double_click_opens_only_verified_row_payload":
+        "Unchanged link opening branch; current-session, permission, mapping-dialog and worker lifecycle cases remain retained.",
+    "tests/test_qt_authority_lifecycle.py::test_cloud_double_click_missing_verified_link_is_visible_and_never_reads_local":
+        "Unchanged missing-link presentation branch; shared authority and lifecycle cases remain retained.",
+}
 
 
 def scope_selects(nodeid: str) -> bool:
-    return (
-        nodeid.split("::", 1)[0] in STANDARD_NAME_MODULES
-        or nodeid in STANDARD_NAME_UNRESOLVED_CASES
-    )
+    if nodeid in STANDARD_NAME_UNRESOLVED_CASES:
+        return True
+    if nodeid.split("[", 1)[0] in STANDARD_NAME_EXCLUDED_CASES:
+        return False
+    return nodeid.split("::", 1)[0] in STANDARD_NAME_MODULES
+
+
+def scope_exclusion_reason(nodeid: str) -> str:
+    reviewed = STANDARD_NAME_EXCLUDED_CASES.get(nodeid.split("[", 1)[0])
+    if reviewed:
+        return reviewed + " Not executed; no baseline-pass claim."
+    if nodeid.startswith("tests/test_nav_hover_cascade.py::"):
+        return "Unchanged hover menus override catalogue parsing, so do not exercise the new stable-UID/owner catalogue branch. No baseline-pass claim."
+    return "Outside the fixed name/shared-dependency selection; grouped branch evidence remains in the retained review audit. Not executed; no baseline-pass claim."
 
 
 def environment_identity() -> dict[str, Any]:
@@ -200,7 +241,7 @@ def environment_hash() -> str:
 
 def scope_definition_hash() -> str:
     definition = json.dumps(
-        [STANDARD_NAME_MODULES, STANDARD_NAME_UNRESOLVED_CASES],
+        [STANDARD_NAME_MODULES, STANDARD_NAME_UNRESOLVED_CASES, STANDARD_NAME_EXCLUDED_CASES],
         separators=(",", ":"),
     ).encode()
     return hashlib.sha256(definition).hexdigest()
@@ -242,7 +283,7 @@ def collect_scope(repo: Path, evidence_dir: Path) -> dict[str, Any]:
             "excluded": [
                 {
                     "nodeid": node,
-                    "reason": "Unchanged test outside fixed name/shared-dependency and modified-test coverage; no unclosed historical failure for this case. Not executed; no baseline-pass claim.",
+                    "reason": scope_exclusion_reason(node),
                 }
                 for node in nodes
                 if not scope_selects(node)

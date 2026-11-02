@@ -911,7 +911,7 @@ class CloudAuthorityMixin:
             ack.get("unconfirmed_operation")
             for ack in (self.__dict__.get("_v2_cloud_leaf_edit_acks") or {}).values()
         )
-        leaf_fenced = bool(entries) and not plain_remark_queue
+        leaf_fenced = bool(entries)
         leaf_read_only = leaf_fenced and any(
             (entry.get("context") or {}).get("leaf_edit_contract") for entry in entries
         )
@@ -930,9 +930,15 @@ class CloudAuthorityMixin:
             cells = self._v2_pending_leaf_edit_cells(model)
             if leaf_fenced:
                 cells = set()
+            if plain_remark_queue and model is not None:
+                # Keep the global fence; only verified leaf remark cells may queue.
+                for row in model.rows():
+                    if self._v2_leaf_edit_contract(row, "remark") is not None:
+                        cells.add((row.row_id, "remark"))
             pending_context = (active or {}).get("context") or {}
             pending_contract = pending_context.get("leaf_edit_contract")
             if (model is not None and pending_contract
+                    and not pending_context.get("unconfirmed_operation")
                     and pending_context.get("leaf_edit_observed_event") is not None
                     and pending_context.get("leaf_edit_binding") == self._v2_leaf_edit_binding()
                     and not any(self.__dict__.get(key) for key in (

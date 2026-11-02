@@ -77,6 +77,26 @@ def test_standard_name_scope_retains_shared_and_unresolved_cases():
         "tests/test_budget_double_count.py::CodeBudgetOwnPureTest::test_line_item_anchor_with_qty_price_adds_breakdowns"
     )
     assert not lanes.scope_selects("tests/test_unrelated_new_domain.py::test_other")
+    for node in (
+        "tests/test_amount_ack_navigation.py::test_explicit_permission_rejection_never_replaces_verified_amount",
+        "tests/test_atomic_mutation_worker.py::test_worker_refuses_nonatomic_fallback_before_any_child_is_sent",
+        "tests/test_cached_readonly_editing.py::test_stale_grid_cannot_edit_or_set_data_and_fresh_read_restores_metadata",
+        "tests/test_pending_edit_authorization.py::test_edit_resumes_once_only_for_original_intent[session]",
+        "tests/test_pending_receipt_reconciliation_ui.py::test_committed_forward_request_is_confirmed_read_only_after_restart",
+        "tests/test_business_api_session_boundary.py::test_business_api_terminal_auth_error_announces_session_loss_once",
+        "tests/test_qt_authority_lifecycle.py::test_mapping_session_boundary_aborts_and_invalidates_open_dialog",
+        "tests/test_personal_edit_history_ui.py::test_completed_history_callback_does_not_access_destroyed_owner",
+        "tests/test_edit_history_postgres.py::test_split_history_restores_automatic_inputs_and_refreshes_before_next_edit",
+        "tests/test_first_party_network_proxy.py::test_business_login_uses_same_direct_tls_policy",
+        "tests/test_grid_clipboard.py::test_code_paste_uses_visible_rows_and_one_cloud_batch[flow]",
+        "tests/test_business_api_client.py::test_project_directory_review_methods_keep_the_original_authenticated_http_contract",
+    ):
+        assert lanes.scope_selects(node), node
+    assert all(lanes.scope_selects(node) for node in lanes.STANDARD_NAME_UNRESOLVED_CASES)
+    for node, reason in lanes.STANDARD_NAME_EXCLUDED_CASES.items():
+        assert not lanes.scope_selects(node), node
+        assert reason in lanes.scope_exclusion_reason(node)
+    assert "hover" in lanes.scope_exclusion_reason("tests/test_nav_hover_cascade.py::test_menu")
     assert len(lanes.scope_definition_hash()) == 64
 
 

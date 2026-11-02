@@ -3,6 +3,7 @@
 import copy
 import time
 
+import pytest
 from PyQt6.QtCore import Qt
 from test_cloud_view_authority import _pending_leaf_edit_window, _wait_until
 
@@ -30,6 +31,14 @@ def test_input_continues_while_one_http_request_is_waiting(loaded_window, qapp):
     try:
         assert model.setData(cell("leaf-a", "remark"), "first")
         assert _wait_until(qapp, lambda: len(runtime.mutations) == 1)
+        assert model._business_read_only and model._pending_leaf_edit_busy
+        assert all(field == "remark" for _, field in model._pending_editable_cells)
+        for field, value in (("recognized_cost_code", "02-00-0000"),
+                             ("recognized_project_name", "Another project"),
+                             ("split_amount", "20")):
+            assert not model.flags(cell("leaf-b", field)) & Qt.ItemFlag.ItemIsEditable
+            assert not model.setData(cell("leaf-b", field), value)
+        assert not window._v2_cloud_mutation_queue
         assert model.flags(cell("leaf-b", "remark")) & Qt.ItemFlag.ItemIsEditable
         assert not model.flags(cell("leaf-a-sibling", "remark")) & Qt.ItemFlag.ItemIsEditable
         started = time.monotonic()
@@ -97,7 +106,8 @@ def test_same_leaf_queue_rebases_and_old_ack_cannot_replace_latest_input(loaded_
         runtime.release.set()
 
 
-def test_remark_queue_fences_unconfirmed_owner_history(loaded_window, qapp):
+@pytest.mark.parametrize("after_own_signal", [False, True])
+def test_remark_queue_fences_unconfirmed_owner_history(loaded_window, qapp, after_own_signal):
     from costflow.services.cloud_runtime import ChangeEvent, canonical_content_hash
 
     window = loaded_window
@@ -107,13 +117,28 @@ def test_remark_queue_fences_unconfirmed_owner_history(loaded_window, qapp):
         assert model.setData(cell("leaf-a", "remark"), "first")
         assert _wait_until(qapp, lambda: len(runtime.mutations) == 1)
         window._v2_cloud_change_scope = scope
-        history = {"revision": 1}
+        if after_own_signal:
+            signal = {"row_id": "leaf-a", "revision": 2, "is_deleted": False,
+                      "invalidation": {"global": False, "project_ids": ["project"]}}
+            window._v2_on_cloud_scope_changed(
+                window._v2_cloud_change_generation, scope,
+                ChangeEvent(sequence=8, scope=scope, revision="2",
+                            content_hash=canonical_content_hash(signal),
+                            event_type="business-change", payload=signal, actor_id="acct",
+                            operation_id="own-operation",
+                            client_mutation_id=runtime.mutations[-1].client_mutation_id,
+                            entity_type="split_row", entity_id="leaf-a", field_key="remark"),
+            )
+            assert model.flags(cell("leaf-a", "remark")) & Qt.ItemFlag.ItemIsEditable
+        history = {"revision": 2 if after_own_signal else 1}
         window._v2_on_cloud_scope_changed(
             window._v2_cloud_change_generation, scope,
-            ChangeEvent(sequence=7, scope=scope, revision="1",
+            ChangeEvent(sequence=9 if after_own_signal else 7, scope=scope,
+                        revision=str(history["revision"]),
                         content_hash=canonical_content_hash(history),
                         event_type="business-change", payload=history, actor_id="acct",
-                        operation_id="own-operation", entity_type="edit_history",
+                        operation_id="unpaired-operation" if after_own_signal else "own-operation",
+                        entity_type="edit_history",
                         entity_id="acct", field_key=""),
         )
         assert not model.setData(cell("leaf-b", "remark"), "unconfirmed other leaf")
