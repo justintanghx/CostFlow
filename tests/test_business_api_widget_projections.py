@@ -965,7 +965,12 @@ def test_other_unmatched_cost_code_cells_preserve_raw_identity_and_show_yellow(
     assert row["cell_backgrounds"][field] == ui_colors.RECOGNITION_UNMATCHED
 
 
-def test_remaining_editable_snapshots_publish_authoritative_ui_values() -> None:
+def test_remaining_editable_snapshots_publish_authoritative_ui_values(request) -> None:
+    from costflow.services import i18n
+
+    previous_language = i18n.current_language()
+    request.addfinalizer(lambda: i18n.set_language(previous_language))
+    i18n.set_language("zh")
     project_values = {
         "project_id": "project-1",
         "project_number": "P-001",

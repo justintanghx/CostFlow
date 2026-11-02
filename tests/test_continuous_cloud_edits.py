@@ -95,3 +95,29 @@ def test_same_leaf_queue_rebases_and_old_ack_cannot_replace_latest_input(loaded_
         assert "one" not in seen and "two" not in seen
     finally:
         runtime.release.set()
+
+
+def test_remark_queue_fences_unconfirmed_owner_history(loaded_window, qapp):
+    from costflow.services.cloud_runtime import ChangeEvent, canonical_content_hash
+
+    window = loaded_window
+    runtime, scope, model, cell, _wait_pending = _pending_leaf_edit_window(window, qapp)
+    runtime.release.clear()
+    try:
+        assert model.setData(cell("leaf-a", "remark"), "first")
+        assert _wait_until(qapp, lambda: len(runtime.mutations) == 1)
+        window._v2_cloud_change_scope = scope
+        history = {"revision": 1}
+        window._v2_on_cloud_scope_changed(
+            window._v2_cloud_change_generation, scope,
+            ChangeEvent(sequence=7, scope=scope, revision="1",
+                        content_hash=canonical_content_hash(history),
+                        event_type="business-change", payload=history, actor_id="acct",
+                        operation_id="own-operation", entity_type="edit_history",
+                        entity_id="acct", field_key=""),
+        )
+        assert not model.setData(cell("leaf-b", "remark"), "unconfirmed other leaf")
+        assert not model.setData(cell("leaf-a", "remark"), "unconfirmed own leaf")
+        assert not window._v2_cloud_mutation_queue
+    finally:
+        runtime.release.set()

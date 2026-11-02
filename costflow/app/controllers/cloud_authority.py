@@ -889,10 +889,31 @@ class CloudAuthorityMixin:
         retained = context.get("retain_leaf_input") and context.get("leaf_edit_binding") == self._v2_leaf_edit_binding()
         active = self.__dict__.get("_v2_cloud_active_mutation")
         queued = self.__dict__.get("_v2_cloud_mutation_queue") or ()
-        leaf_busy = bool(active or queued)
-        leaf_read_only = any(
-            (entry.get("context") or {}).get("leaf_edit_contract")
-            for entry in (active or {}, *queued)
+        entries = tuple(entry for entry in (active or {}, *queued) if entry)
+        history = self.__dict__.get("_v2_undo_stack")
+        history_gate = getattr(history, "blocks_new_edits", None)
+        # Preserve the original plain-remark proposal queue before server proof.
+        # Classification/amount commands and unconfirmed events keep the fence.
+        plain_remark_queue = bool(active) and all(
+            ((entry.get("context") or {}).get("leaf_edit_contract") or {}).get("field_key") == "remark"
+            and (entry.get("context") or {}).get("leaf_edit_binding") == self._v2_leaf_edit_binding()
+            and not (entry.get("context") or {}).get("unconfirmed_operation")
+            and (entry.get("context") or {}).get("leaf_edit_observed_event") is None
+            for entry in entries
+        ) and not any(self.__dict__.get(key) for key in (
+            "_v2_cloud_loading_scope", "_v2_cloud_showing_last_known",
+            "_v2_cloud_publication_error", "_v2_cloud_fail_closed_reason",
+            "_v2_cloud_session_loss_applied", "_v2_cloud_sse_unavailable_reason",
+            "_v2_presence_unavailable_reason",
+        )) and not getattr(history, "pending", None) and not (
+            callable(history_gate) and history_gate()
+        ) and not any(
+            ack.get("unconfirmed_operation")
+            for ack in (self.__dict__.get("_v2_cloud_leaf_edit_acks") or {}).values()
+        )
+        leaf_fenced = bool(entries) and not plain_remark_queue
+        leaf_read_only = leaf_fenced and any(
+            (entry.get("context") or {}).get("leaf_edit_contract") for entry in entries
         )
         if callable(setter):
             setter(self._v2_cloud_authority_active() and bool(
@@ -907,7 +928,7 @@ class CloudAuthorityMixin:
         exceptions = getattr(model, "set_pending_editable_cells", None)
         if callable(exceptions):
             cells = self._v2_pending_leaf_edit_cells(model)
-            if leaf_busy:
+            if leaf_fenced:
                 cells = set()
             pending_context = (active or {}).get("context") or {}
             pending_contract = pending_context.get("leaf_edit_contract")
@@ -928,7 +949,7 @@ class CloudAuthorityMixin:
                                 and (contract["source"], contract["record_id"])
                                 == (pending_contract["source"], pending_contract["record_id"])):
                             cells.add((row.row_id, field))
-            exceptions(cells, leaf_busy=leaf_busy, retry_cells=cells if retained else (),
+            exceptions(cells, leaf_busy=leaf_fenced, retry_cells=cells if retained else (),
                        blocked_cells=self._v2_busy_automatic_sibling_cells(model))
 
     def _v2_busy_automatic_sibling_cells(self, model):
@@ -5445,8 +5466,10 @@ class CloudAuthorityMixin:
                 if callable(refresh_source_status):
                     refresh_source_status(force=True)
         if str(getattr(event, "entity_type", "") or "") in {"source_metadata", "edit_history"}:
-            if any(ack.get("unconfirmed_operation") for ack in acks.values()):
+            unconfirmed_ack = any(ack.get("unconfirmed_operation") for ack in acks.values())
+            if unconfirmed_ack or (active.get("context") or {}).get("unconfirmed_operation"):
                 self._v2_update_cloud_grid_editability()
+            if unconfirmed_ack:
                 # An isolated history wake-up also converges through the
                 # existing verified snapshot retry; no indefinite input fence.
                 self._v2_schedule_cloud_read_recovery(scope, state.current_generation(scope))
