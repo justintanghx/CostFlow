@@ -264,7 +264,12 @@ def _fetchall(query: str, _params: tuple[Any, ...]) -> list[dict[str, Any]]:
     raise AssertionError(normalized)
 
 
-def test_payment_and_metrics_widgets_are_complete_cloud_payloads() -> None:
+def test_payment_and_metrics_widgets_are_complete_cloud_payloads(request) -> None:
+    from costflow.services import i18n
+
+    previous_language = i18n.current_language()
+    request.addfinalizer(lambda: i18n.set_language(previous_language))
+    i18n.set_language("zh")
     payment = payment_widget_payload(_fetchall, org_id="local", project_ids=("p1",))
     metrics = metrics_widget_payload(
         _fetchall,
@@ -286,7 +291,10 @@ def test_payment_and_metrics_widgets_are_complete_cloud_payloads() -> None:
 
     assert payment["schema_version"] == "payment_widget.v1"
     assert payment["amounts_by_project"]["p1"]["01-100"]["budget"] == 5000.0
-    assert payment["budget_total_by_project"] == {"p1": 5000.0}
+    assert payment["budget_total_by_project"] == {"p1": 5500.0}
+    assert payment["budget_total_by_project"]["p1"] - sum(
+        item["budget"] for item in payment["amounts_by_project"]["p1"].values()
+    ) == 500.0, "The source total and allocated code detail retain their distinct grains"
     assert set(payment["timelines_by_granularity"]) == {
         "month",
         "week",
