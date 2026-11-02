@@ -51,6 +51,15 @@ Qt/HTTP/PostgreSQL evidence is separate from the historical 2.4.7 full Gate.
 Migration 089 and the new signed build/install checks remain release prerequisites;
 long-offline Lark device refresh is outside this patch.
 
+The 2.4.10 candidate adds API project-name review to the original Project Info
+import entry, follows verified effective project identities, and accepts the
+server's current Project Info presentation contract without replacing business
+numbers with internal identities. A rejected project catalog preserves the last
+verified directory and reports a visible failure; an unchanged background catalog
+does not reload the current view. The existing cloud footer follows the current
+view's verified/loading/unavailable state without asserting a source refresh.
+The retained Gate and signed build/install qualification remain separate.
+
 The staged, disabled-by-default international Lark sign-in contract is documented
 in [LARK_LOGIN.md](LARK_LOGIN.md). It separates verified employee identity from
 department business authorization, preserves password login and existing session

@@ -26,7 +26,7 @@ def test_project_double_click_commits_view_and_secondary_selection(loaded_window
     scope = _Scope("acct", "org", "P1", "cost_code")
     catalog_scope = _Scope("acct", "org", "__org__", "project_info")
     payload = _payload(catalog_scope, rows=[_row("project:P1", entity_type="project_profile",
-        entity_id="P1", values={"project_info_project_id": "P1",
+        entity_id="P1", values={"project_uid": "P1", "project_info_project_id": "P1",
         "project_info_project_name": "Project One", "project_info_project_type": "SFH",
         "project_info_cost_owner": "Owner"})], presentation={"metadata": {"project_ids": ["P1"]}})
     runtime = _Runtime({"cost_code": _envelope(scope), "project_info": _Envelope(

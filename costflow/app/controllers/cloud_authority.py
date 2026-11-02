@@ -2249,7 +2249,15 @@ class CloudAuthorityMixin:
             self._v2_finish_navigation_catalog_failure(exc)
             return
         aliases = self.__dict__.get("_v2_cloud_project_owner_aliases") or {}
-        self._v2_request_authoritative_view(restore_cached_surface=False)
+        owner_binding = self.__dict__.get("_v2_cloud_project_owner_binding") or ""
+        current_ids = {
+            self.__dict__.get("_v2_cloud_project_id"),
+            *(self.__dict__.get("_v2_cloud_selected_project_ids") or ()),
+            *(self.__dict__.get("_v2_metrics_scope_pids") or ()),
+        }
+        if (owner_binding != (self.__dict__.get("_v2_cloud_active_owner_binding") or "")
+                or any(aliases.get(pid, pid) != pid for pid in current_ids)):
+            self._v2_request_authoritative_view(restore_cached_surface=False)
         complete_branch = getattr(self, "_nav_complete_pending_dynamic_branch", None)
         if callable(complete_branch):
             complete_branch()
@@ -4305,7 +4313,25 @@ class CloudAuthorityMixin:
         ):
             accept_catalog = getattr(self, "_nav_accept_cloud_catalog", None)
             if callable(accept_catalog):
-                accept_catalog(rows, snapshot)
+                owner_keys = (
+                    "_v2_cloud_project_catalog_ids", "_v2_cloud_project_owner_aliases",
+                    "_v2_cloud_project_owner_binding", "_v2_cloud_project_owner_context",
+                    "_nav_cloud_project_catalog", "_nav_cloud_project_catalog_revision",
+                )
+                old_owner_state = {key: self.__dict__.get(key) for key in owner_keys}
+                try:
+                    accept_catalog(rows, snapshot)
+                except Exception as exc:  # noqa: BLE001 - reject the whole catalog candidate
+                    self.__dict__.update(old_owner_state)
+                    state.discard(scope, generation)
+                    self._v2_publish_cloud_candidate_error(
+                        mode,
+                        _ui_error_message(
+                            "status.cloud.data_unavailable", exc,
+                            context="cloud_authority.project_catalog.snapshot",
+                        ),
+                    )
+                    return
             refresh_scoped = getattr(
                 self,
                 "_v2_refresh_scoped_workbench_authority",

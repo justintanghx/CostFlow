@@ -1,6 +1,8 @@
 # CostFlow_X 版本演进
 
-## 2.4.10 — source candidate
+## 2.4.10
+
+Source candidate; signed build and installed-client acceptance remain unverified.
 
 - Add the original Project Info import entry for reviewing API project names, with complete previous/standard names, explicit existing/new decisions, and inactive historical entries shown without confirmation controls.
 - Preserve the original preview, confirmation, cancellation and background computation lifecycle. Follow verified effective project identities while retaining an open edit and account boundaries.

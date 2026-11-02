@@ -225,10 +225,12 @@ def test_project_info_toolbar_import_preserves_project_and_area_choice(
         "zh": {
             "project_info_import_project": "导入项目",
             "project_info_import_area": "导入面积",
+            "project_info_import_api_review": "API名称待核对",
         },
         "en": {
             "project_info_import_project": "Import Project",
             "project_info_import_area": "Import Area",
+            "project_info_import_api_review": "Review API project names",
         },
     }
     try:

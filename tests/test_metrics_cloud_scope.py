@@ -49,7 +49,7 @@ class MetricsRuntime(_Runtime):
         if scope.view_key == "project_info":
             catalog = getattr(self, "catalog", CATALOG)
             payload = _payload(scope, rows=[_row("project:" + pid, entity_type="project_profile", entity_id=pid,
-                values={"project_info_project_id": pid, "project_info_project_name": item["project_name"],
+                values={"project_uid": pid, "project_info_project_id": pid, "project_info_project_name": item["project_name"],
                 "project_info_project_type": item["project_type"], "project_info_cost_owner": item["cost_owner"]})
                 for pid, item in catalog.items()], presentation={"metadata": {"project_ids": list(catalog)}})
         elif scope.view_key == "metrics":

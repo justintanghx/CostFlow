@@ -11396,6 +11396,49 @@ def test_clipboard_entry_collects_cells_before_one_cloud_commit(loaded_window, q
     assert _wait_until(qapp, lambda: not any(worker.isRunning() for worker in window._v2_cloud_workers))
 
 
+def test_project_catalog_identity_failure_preserves_owner_state_and_rejects_surface(
+    loaded_window, qapp,
+) -> None:
+    window = loaded_window
+    scope = _Scope("acct", "org", "__org__", "project_info")
+    payload = _payload(
+        scope,
+        rows=[_row("project:P1", entity_type="project_profile", entity_id="P1",
+                   values={"project_uid": "P1", "project_id": "P1",
+                           "project_info_project_id": "BUSINESS-101",
+                           "project_info_project_name": "Project One"})],
+        presentation={"metadata": {"project_ids": ["P1"]}},
+    )
+    runtime = _Runtime({"project_info": _Envelope(
+        _Manifest(scope, "catalog:valid", _hash(payload), 10), payload)})
+    window._v2_configure_cloud_runtime(
+        runtime, account_id="acct", org_id="org", project_id="__org__",
+        authorized_project_ids=("P1", "P2"), scope_factory=_Scope,
+    )
+    window._v2_view_mode = ViewMode.PROJECT_INFO
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None)
+    owner_keys = (
+        "_v2_cloud_project_catalog_ids", "_v2_cloud_project_owner_aliases",
+        "_v2_cloud_project_owner_binding", "_v2_cloud_project_owner_context",
+        "_nav_cloud_project_catalog", "_nav_cloud_project_catalog_revision",
+    )
+    previous = {key: copy.deepcopy(window.__dict__.get(key)) for key in owner_keys}
+    invalid = copy.deepcopy(payload)
+    invalid["presentation"]["metadata"]["project_ids"] = ["P2"]
+    runtime.envelopes["project_info"] = _Envelope(
+        _Manifest(scope, "catalog:invalid", _hash(invalid), 11), invalid)
+
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(qapp, lambda: window.__dict__.get(
+        "_v2_cloud_snapshot_state_descriptor", {}).get("state") == "semantic_error")
+    assert {key: window.__dict__.get(key) for key in owner_keys} == previous
+    assert window._v2_cloud_snapshot is None
+    assert not window._v2_dyn_grid.grid_model().rows()
+    assert window._v2_cloud_publication_error
+    assert not runtime.mutations
+
+
 def test_cloud_project_delete_uses_project_master_revision(loaded_window, qapp) -> None:
     window = loaded_window
     scope = _Scope("acct", "org", "__org__", "project_info")
@@ -11420,6 +11463,7 @@ def test_cloud_project_delete_uses_project_master_revision(loaded_window, qapp) 
                 },
             )
         ],
+        presentation={"metadata": {"project_ids": ["P1"]}},
     )
     runtime = _Runtime(
         {"project_info": _Envelope(_Manifest(scope, "projects-r1", _hash(payload), 10), payload)}
@@ -13328,6 +13372,7 @@ def test_navigation_catalog_load_is_background_atomic_and_reopens_pending_picker
                 entity_type="project_profile",
                 entity_id="P1",
                 values={
+                    "project_uid": "P1",
                     "project_info_project_id": "P1",
                     "project_info_project_name": "Project One",
                     "project_info_project_type": "SFH",
