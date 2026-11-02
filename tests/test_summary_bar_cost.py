@@ -4,9 +4,23 @@ from __future__ import annotations
 
 import re
 
+import pytest
+
 from costflow.services.i18n import set_language
 
 CJK_RE = re.compile(r"[\u4e00-\u9fff]")
+
+
+@pytest.fixture(autouse=True)
+def _explicit_chinese_labels():
+    from costflow.services.i18n import current_language
+
+    previous = current_language()
+    set_language("zh")
+    try:
+        yield
+    finally:
+        set_language(previous)
 
 
 def _footer_row():

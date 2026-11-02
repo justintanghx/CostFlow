@@ -1100,10 +1100,11 @@ def test_budget_source_mismatch_is_preserved_and_localized_for_the_ui() -> None:
     try:
         set_language("zh")
         assert "源表总计 1,000.00" in _budget_allocation_warning_message(display)
-        assert "明细合计 1,200.00" in _budget_allocation_warning_message(display)
+        assert "明细检查值 1,200.00" in _budget_allocation_warning_message(display)
         set_language("en")
         assert "source total 1,000.00" in _budget_allocation_warning_message(display)
-        assert "detail-row total 1,200.00" in _budget_allocation_warning_message(display)
+        assert "detail check 1,200.00" in _budget_allocation_warning_message(display)
+        assert "parent and child values remain unchanged without balancing" in _budget_allocation_warning_message(display)
     finally:
         set_language(previous)
 

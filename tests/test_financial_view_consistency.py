@@ -156,8 +156,10 @@ def test_financial_contract_preserves_budget_total_mismatch_as_warning() -> None
         }
     )
 
+    source_values = dict(row["values"])
     contract = build_financial_contract([row], scope_key="P-1")
 
+    assert row["values"] == source_values
     assert contract["metrics"]["budget_amount"] == 1200.0
     assert contract["warnings"] == [
         {
@@ -166,6 +168,7 @@ def test_financial_contract_preserves_budget_total_mismatch_as_warning() -> None
             "source_declared_total": 1000.0,
             "calculated_detail_total": 1200.0,
             "difference": 200.0,
+            "parent_difference_count": 0,
         }
     ]
 

@@ -5,7 +5,21 @@
 只对项目信息/供应商有意义。其它视角(流程等)隐藏这些按钮。
 """
 
+import pytest
+
 from costflow.views.grid_columns import ViewMode
+
+
+@pytest.fixture(autouse=True)
+def _explicit_chinese_labels():
+    from costflow.services.i18n import current_language, set_language
+
+    previous = current_language()
+    set_language("zh")
+    try:
+        yield
+    finally:
+        set_language(previous)
 
 
 def _btns(w):
