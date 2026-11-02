@@ -5625,6 +5625,7 @@ def test_supplier_navigation_replaces_project_info_table_with_supplier_columns(
 ) -> None:
     """The real global navigation must switch the table as well as its title."""
     window = loaded_window
+    fixture_script_dir = window.script_dir()
     project = _Scope("acct", "org", "__org__", "project_info")
     supplier = _Scope("acct", "org", "__org__", "supplier")
     project_payload = _payload(project, rows=[_row("project-row", values={
@@ -5658,6 +5659,7 @@ def test_supplier_navigation_replaces_project_info_table_with_supplier_columns(
     original_loader = window._v2_load_header_state_for_mode
     original_remember = window._v2_remember_header_state_for_mode
     history = window._v2_undo_stack
+    original_history_block = history.blocks_new_edits
     if deferred == "history":
         runtime.get_edit_history = lambda **_kwargs: {"revision": 1, "undo": [], "redo": []}
         history.request_refresh()
@@ -5692,7 +5694,8 @@ def test_supplier_navigation_replaces_project_info_table_with_supplier_columns(
         assert runtime.mutations == []
         if deferred == "history":
             assert window._v2_undo_stack is history
-            monkeypatch.undo()
+            monkeypatch.setattr(history, "blocks_new_edits", original_history_block)
+            assert window.script_dir() == fixture_script_dir
             history.changed.emit()
         elif deferred == "draft":
             assert window._v2_cloud_mutation_context == {"retain_leaf_input": True}
