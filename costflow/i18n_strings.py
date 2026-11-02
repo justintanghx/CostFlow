@@ -4724,6 +4724,7 @@ DYNAMIC_UI_TEMPLATES: dict[str, dict[str, str]] = {
     "scope_file.open_failed.message": {"zh": "无法打开文件:\n{error}", "en": "Unable to open the file:\n{error}"},
     "search.no_matches": {"zh": "没有找到匹配内容。", "en": "No matching content was found."},
     "status.cloud.not_refreshed": {"zh": "尚未刷新云端数据", "en": "Cloud data has not been refreshed"},
+    "status.cloud.current_view_verified": {"zh": "当前视图的云端数据已核验", "en": "Cloud data for the current view is verified"},
     "status.download.manual_link_sent": {"zh": "已手动发送下载链接，程序继续操作", "en": "Download link sent manually; CostFlow is continuing"},
     "status.source.timestamp_unavailable": {"zh": "暂时无法获取服务器刷新时间，保留上次成功记录", "en": "Server refresh time unavailable; last successful time retained"},
     "status.source.conflict": {"zh": "存在来源冲突", "en": "Source conflicts retained"},

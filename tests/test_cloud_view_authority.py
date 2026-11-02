@@ -5458,6 +5458,44 @@ def _wait_until(qapp, predicate, timeout: float = 3.0) -> bool:
     return bool(predicate())
 
 
+@pytest.mark.parametrize("view_key", ["flow", "supplier", "project_info"])
+def test_authoritative_view_updates_initial_footer_without_claiming_source_refresh(
+    loaded_window, qapp, view_key,
+) -> None:
+    window = loaded_window
+    scope = _Scope("acct", "org", "project", view_key)
+    runtime = _BlockingSnapshotRuntime({view_key: _envelope(scope)})
+    window._v2_configure_cloud_runtime(
+        runtime, account_id="acct", org_id="org", project_id="project",
+        authorized_project_ids=("project",), scope_factory=_Scope,
+    )
+    window._v2_view_mode = ViewMode(view_key)
+    window.__dict__.pop("_v2_refresh_overall_ui_state", None)
+    window.lbl_excel_status.setText(t("status.cloud.not_refreshed"))
+    try:
+        assert window._v2_request_authoritative_view()
+        assert runtime.snapshot_started.wait(1.0)
+        assert window.lbl_excel_status.text() == t("status.cloud.loading_snapshot")
+    finally:
+        runtime.release_snapshot.set()
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None, timeout=8.0)
+    assert window.lbl_excel_status.text() == t("status.cloud.current_view_verified")
+    assert not runtime.mutations and not runtime.jobs
+
+    # A stale prior generation must not overwrite the currently visible status.
+    generation = window._v2_cloud_authority_state.current_generation(scope)
+    window._v2_on_authoritative_view_failed(generation - 1, scope, RuntimeError("retired"))
+    assert window.lbl_excel_status.text() == t("status.cloud.current_view_verified")
+    window._v2_publish_cloud_candidate_error(ViewMode(view_key), "candidate rejected")
+    assert window.lbl_excel_status.text() == t("status.cloud.data_unavailable_generic")
+
+    # Preserve an actual source-refresh failure; view readiness is not source success.
+    window._v2_refresh_overall_ui_state = {"kind": "failed"}
+    window.lbl_excel_status.setText(t("refresh.sources.failed"))
+    window._v2_publish_cloud_empty_state(ViewMode(view_key), "waiting", tone="loading")
+    assert window.lbl_excel_status.text() == t("refresh.sources.failed")
+
+
 def test_snapshot_refresh_hides_previous_revision_until_atomic_publish(loaded_window, qapp) -> None:
     window = loaded_window
     window._v2_flow_group_by_cost_code = False
@@ -10689,6 +10727,7 @@ def test_publication_wait_and_connection_failure_have_distinct_readonly_copy(
     from costflow.services.cloud_runtime import HttpxCloudRuntimeAdapter
 
     window = loaded_window
+    window.__dict__.pop("_v2_refresh_overall_ui_state", None)
     window._v2_flow_group_by_cost_code = False
     scope = _Scope("acct", "org", "project", "flow")
     runtime = _Runtime({"flow": _envelope(scope, marker="verified-cache")})
@@ -10711,6 +10750,7 @@ def test_publication_wait_and_connection_failure_have_distinct_readonly_copy(
         timer = window._v2_cloud_read_recovery_timer
         assert timer.isActive()
         timer.stop()
+        assert window.lbl_excel_status.text() == t("status.cloud.last_known_readonly")
     assert window._v2_cloud_snapshot is cached
     assert window._v2_dyn_grid.grid_model().rows()[0].raw_cells["marker"] == "verified-cache"
     assert window._v2_dyn_grid.grid_model()._business_read_only
@@ -10727,6 +10767,7 @@ def test_publication_wait_and_connection_failure_have_distinct_readonly_copy(
     assert _wait_until(qapp, lambda: window.__dict__.get("_v2_cloud_loading_scope") is None)
     assert not window._v2_cloud_showing_last_known
     assert not window._v2_dyn_grid.grid_model()._business_read_only
+    assert window.lbl_excel_status.text() == t("status.cloud.current_view_verified")
 
 
 @pytest.mark.parametrize("code", ["runtime_snapshot_pending", "runtime_transfer_pending"])

@@ -9,6 +9,44 @@ from collections.abc import Iterable
 import pytest
 
 
+@pytest.mark.parametrize("number", ["", "MAN-1"])
+def test_project_info_business_number_contract_retains_uid_and_scope(tmp_path, number):
+    from costflow.services.cloud_runtime import (
+        HttpCloudRuntime,
+        SnapshotVerificationError,
+        VerifiedSnapshotStore,
+    )
+    from costflow.services.runtime_presentation import (
+        normalize_runtime_presentation_row,
+        presentation_contract_payload,
+    )
+
+    contract = presentation_contract_payload("project_info")
+    assert contract["field_aliases"]["project_info_project_id"] == ["project_number"]
+    assert contract["nonempty_fields"] == ["project_info_project_name"]
+    _, values = normalize_runtime_presentation_row(
+        "project_info", row_key="p1", raw={}, values={
+            "id": "p1", "project_id": "p1", "project_uid": "p1",
+            "project_number": number, "project_name": "1031 Example Drive, Example City",
+        })
+    assert values["project_info_project_id"] == number
+    assert values["project_id"] == values["project_uid"] == "p1"
+    scope = _scope(view_key="project_info")
+    payload = _ui_payload([values], view_key="project_info")
+    manifest = _manifest("project_info:r1", payload, 1, scope=scope)
+    store = VerifiedSnapshotStore(tmp_path / "project.sqlite", protector=_Protector())
+    runtime = HttpCloudRuntime(_Adapter([manifest], [_envelope(manifest, payload)]), cache=store)
+    assert runtime.load_authoritative_snapshot(scope).payload == payload
+    assert store.load(manifest) is not None
+
+    payload["presentation"]["metadata"]["project_id"] = "other"
+    wrong = _manifest("project_info:r2", payload, 2, scope=scope)
+    runtime = HttpCloudRuntime(_Adapter([wrong], [_envelope(wrong, payload)]), cache=store)
+    with pytest.raises(SnapshotVerificationError, match="project identity"):
+        runtime.load_authoritative_snapshot(scope)
+    assert store.load(wrong) is None
+
+
 def test_canonical_bytes_preserve_complete_json_contract():
     from costflow.services.cloud_runtime import _canonical_json_bytes
 

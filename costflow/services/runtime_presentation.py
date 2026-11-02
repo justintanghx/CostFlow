@@ -317,7 +317,7 @@ _COST_REPORT_WIDGET_FIELDS = (
 
 _FIELD_ALIASES = {
     "project_info": (
-        ("project_info_project_id", ("project_number", "project_id")),
+        ("project_info_project_id", ("project_number",)),
         ("project_info_project_name", ("project_name",)),
         ("project_info_cost_owner", ("project_cost_owner", "cost_owner")),
         ("project_info_latest_progress", ("project_latest_progress", "latest_progress")),
@@ -396,10 +396,7 @@ VIEW_PRESENTATION_CONTRACTS = MappingProxyType(
                 _PROJECT_INFO_FIELDS,
                 field_aliases=_FIELD_ALIASES["project_info"],
                 empty_policy="catalog_empty_only",
-                nonempty_fields=(
-                    "project_info_project_id",
-                    "project_info_project_name",
-                ),
+                nonempty_fields=("project_info_project_name",),
                 project_name_fields=("project_info_project_name",),
             ),
             ViewPresentationContract(
@@ -1030,6 +1027,11 @@ def normalize_runtime_presentation_row(
                     continue
                 normalized_values[canonical] = candidate
                 break
+    if clean_view == "project_info":
+        if "project_number" in normalized_values:
+            normalized_values["project_info_project_id"] = normalized_values["project_number"] or ""
+        else:
+            normalized_values.setdefault("project_info_project_id", "")
     if clean_view in {"cost_code", "flow"}:
         # ``attachment`` is the released wire name for the authoritative URL,
         # but the visible cell is deliberately rendered as a localized

@@ -3556,6 +3556,18 @@ class CloudAuthorityMixin:
             QTimer.singleShot(0, dialog.search_all)
         return True
 
+    def _v2_set_cloud_view_footer_status(self, message_key: str) -> None:
+        """Describe this view without claiming that source data was recaptured."""
+        self._v2_cloud_view_footer_message_key = message_key
+        if self.__dict__.get("_v2_refresh_overall_ui_state"):
+            # The existing source-refresh lifecycle owns its progress/failures.
+            return
+        label = getattr(self, "lbl_excel_status", None)
+        if label is not None:
+            label.setText(t(message_key))
+            label.setToolTip("")
+            label.setStyleSheet("")
+
     def _v2_request_authoritative_view(
         self,
         mode: ViewMode | None = None,
@@ -3696,6 +3708,7 @@ class CloudAuthorityMixin:
             and self.__dict__.get("_v2_cloud_flow_resume_load_all")
         )
         resume_action = self.__dict__.get("_v2_cloud_flow_resume_action")
+        self._v2_set_cloud_view_footer_status("status.cloud.loading_snapshot")
         if not preserve_verified_surface:
             self._v2_cloud_snapshot_state_descriptor = {
                 "state": "loading",
@@ -4030,6 +4043,7 @@ class CloudAuthorityMixin:
         self._v2_cloud_snapshot_worker = worker
         self._v2_cloud_loading_scope = scope
         self._v2_cloud_showing_last_known = True
+        self._v2_set_cloud_view_footer_status("status.cloud.last_known_readonly")
         self._v2_cloud_page_unavailable_reason = {"message_key": "status.cloud.last_known_readonly"}
         self._v2_update_transient_read_only_state()
         self._v2_set_data_state_banner(t("status.cloud.last_known_readonly"), tone="warning")
@@ -4478,6 +4492,11 @@ class CloudAuthorityMixin:
                 == str(getattr(snapshot, "full_content_hash", "") or "")
             )
         self._v2_publish_cloud_financial_surfaces(display)
+        if not local_repaint:
+            self._v2_set_cloud_view_footer_status(
+                "status.cloud.data_unavailable_generic"
+                if incomplete_message else "status.cloud.current_view_verified"
+            )
         budget_warning_message = _budget_allocation_warning_message(display)
         budget_warning_identity = _budget_allocation_warning_identity(display, scope)
         budget_warning_dismissed = self._v2_data_state_warning_is_dismissed(
@@ -6352,6 +6371,7 @@ class CloudAuthorityMixin:
             self._v2_cloud_snapshot_worker = None
             self._v2_cloud_loading_scope = None
             self._v2_cloud_showing_last_known = True
+            self._v2_set_cloud_view_footer_status("status.cloud.last_known_readonly")
             message_key = "status.cloud.last_known_readonly"
             if not _is_cloud_transport_failure(error) and getattr(error, "status_code", 0) >= 500:
                 pending = getattr(error, "code", "") in {"runtime_snapshot_pending", "runtime_transfer_pending"}
@@ -6566,6 +6586,11 @@ class CloudAuthorityMixin:
         *,
         tone: str = "error",
     ) -> None:
+        self._v2_set_cloud_view_footer_status(
+            "status.cloud.loading_snapshot" if tone == "loading"
+            else "status.cloud.current_view_verified" if tone == "empty"
+            else "status.cloud.data_unavailable_generic"
+        )
         if tone != "loading":
             self.__dict__.pop("_nav_pending_authoritative_cascade", None)
         self._v2_clear_cloud_publication_state(mode)
@@ -7418,6 +7443,9 @@ class CloudAuthorityMixin:
         those values and repaint the current model only.
         """
 
+        footer_key = self.__dict__.get("_v2_cloud_view_footer_message_key")
+        if footer_key:
+            self._v2_set_cloud_view_footer_status(footer_key)
         mode = getattr(self, "_v2_view_mode", None)
         if not isinstance(mode, ViewMode):
             return
