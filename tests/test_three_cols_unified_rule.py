@@ -446,7 +446,9 @@ class SnapshotTest(unittest.TestCase):
         }
         upgraded = upgrade_snapshot_in_place(legacy)
         self.assertTrue(upgraded.get("schema_upgraded_at_read"))
-        self.assertEqual(upgraded["schema"], SNAPSHOT_SCHEMA)
+        # Pre-v4 history retains its former formula in schema5, rather than
+        # being relabelled as a new schema7 snapshot (BUDGET_SOURCE_AUTHORITY).
+        self.assertEqual(upgraded["schema"], 5)
         by = {c["code"]: c for c in upgraded["codes"]}
         self.assertEqual(by["09-00-0000"]["unincurred"], 700.0)
         self.assertEqual(by["09-02-0000"]["unincurred"], 700.0)
