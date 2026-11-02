@@ -1641,7 +1641,13 @@ def test_cost_code_footer_prefers_numeric_own_fact_over_x_slash_y_display() -> N
 def test_cloud_header_filter_binds_cards_to_filtered_rows_and_keeps_fixed_scope_summary(
     loaded_window,
     qapp,
+    request,
 ) -> None:
+    from costflow.services import i18n
+
+    test_language_before = i18n.current_language()
+    request.addfinalizer(lambda: i18n.set_language(test_language_before))
+    i18n.set_language("zh")
     window = loaded_window
     scope = _Scope("acct", "org", "project", "cost_summary")
     financial_contract = _financial_contract(
@@ -5614,8 +5620,13 @@ def test_returning_to_verified_scope_keeps_its_rows_during_manifest_revalidation
 
 
 def test_real_view_switch_entry_routes_all_modes_without_local_presenter(
-    loaded_window, qapp, monkeypatch
+    loaded_window, qapp, monkeypatch, request
 ) -> None:
+    from costflow.services import i18n
+
+    test_language_before = i18n.current_language()
+    request.addfinalizer(lambda: i18n.set_language(test_language_before))
+    i18n.set_language("zh")
     window = loaded_window
     window._v2_flow_group_by_cost_code = False
     scopes = [_Scope("acct", "org", "project", mode.value) for mode in ViewMode]
@@ -10035,10 +10046,13 @@ def test_cloud_flow_summary_omits_totals_when_verified_contract_is_missing() -> 
 
 
 def test_incomplete_authoritative_view_clears_stale_rows_and_explains_reason(
-    loaded_window, qapp
+    loaded_window, qapp, request
 ) -> None:
     from costflow.services.i18n import current_language, set_language
 
+    test_language_before = current_language()
+    request.addfinalizer(lambda: set_language(test_language_before))
+    set_language("zh")
     window = loaded_window
     scope = _Scope("acct", "org", "project", "project_info")
     runtime = _Runtime({"project_info": _envelope(scope)})
@@ -10152,8 +10166,13 @@ def test_language_toggle_retranslates_empty_nonterminal_authoritative_state(
 
 
 def test_verified_empty_authoritative_view_is_distinct_from_incomplete(
-    loaded_window, qapp
+    loaded_window, qapp, request
 ) -> None:
+    from costflow.services import i18n
+
+    test_language_before = i18n.current_language()
+    request.addfinalizer(lambda: i18n.set_language(test_language_before))
+    i18n.set_language("zh")
     window = loaded_window
     scope = _Scope("acct", "org", "project", "off_process_cost")
     payload = _payload(scope, rows=[])
@@ -11954,8 +11973,13 @@ def test_authoritative_user_entry_repaints_published_rows_after_event_loop_turn(
 
 
 def test_rapid_cloud_edits_are_serial_exactly_once_and_refresh_after_queue_drain(
-    loaded_window, qapp
+    loaded_window, qapp, request
 ) -> None:
+    from costflow.services import i18n
+
+    test_language_before = i18n.current_language()
+    request.addfinalizer(lambda: i18n.set_language(test_language_before))
+    i18n.set_language("zh")
     window = loaded_window
     scope = _Scope("acct", "org", "project", "flow")
     runtime = _BlockingMutationRuntime({"flow": _editable_flow_envelope(scope)})
@@ -13515,7 +13539,12 @@ def test_navigation_catalog_failure_preserves_verified_catalog_and_current_scope
     assert tuple(row.row_id for row in window._v2_dyn_grid.grid_model().rows()) == original_rows
 
 
-def test_listener_gap_revalidates_once_without_infinite_resubscribe(loaded_window, qapp) -> None:
+def test_listener_gap_revalidates_once_without_infinite_resubscribe(loaded_window, qapp, request) -> None:
+    from costflow.services import i18n
+
+    test_language_before = i18n.current_language()
+    request.addfinalizer(lambda: i18n.set_language(test_language_before))
+    i18n.set_language("zh")
     window = loaded_window
     scope = _Scope("acct", "org", "project", "flow")
     runtime = _FailingOnceStreamingRuntime({"flow": _envelope(scope)})
