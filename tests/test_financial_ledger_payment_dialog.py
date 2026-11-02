@@ -1,6 +1,7 @@
 import json
 from copy import deepcopy
 
+import pytest
 from PyQt6.QtWidgets import QInputDialog, QMessageBox
 
 from costflow.services.financial_ledger_adjustments import review_payments
@@ -62,7 +63,8 @@ def test_payment_actions_cannot_change_a_frozen_uncertain_command(qtbot, monkeyp
     assert dialog.current_draft() == initial and dialog.draft["accounting_command"] == command
 
 
-def test_permission_refresh_preserves_pending_receipt_but_not_revoked_authority(qtbot, monkeypatch):
+@pytest.mark.parametrize("lease_current", [True, False])
+def test_permission_refresh_preserves_pending_receipt_but_not_revoked_authority(qtbot, monkeypatch, lease_current):
     import threading
     import time
     from types import SimpleNamespace
@@ -92,7 +94,7 @@ def test_permission_refresh_preserves_pending_receipt_but_not_revoked_authority(
     window = Window()
     qtbot.addWidget(window)
     snapshot = _permission_snapshot()
-    _bind_permission_snapshot(window, snapshot, expires_at=time.monotonic()+30)
+    _bind_permission_snapshot(window, snapshot, expires_at=time.monotonic() + (30 if lease_current else -1))
     identity = window._v2_financial_ledger_identity()
     entered, release = threading.Event(), threading.Event()
     def load(*_a, **_k):
@@ -109,7 +111,9 @@ def test_permission_refresh_preserves_pending_receipt_but_not_revoked_authority(
         # Consecutive SSE events request a refresh without repeating scopes.
         assert window._v2_prefetch_business_permissions(force=True)
         assert window._v2_permission_snapshot_request[1] == ("project-7",)
-        assert not window._v2_permission_decision("edit_business", scope={"project_id": "project-7"}).allowed
+        # Refresh retains only an already valid same-session lease. An
+        # expired lease fails closed while the same pending receipt survives.
+        assert window._v2_permission_decision("edit_business", scope={"project_id": "project-7"}).allowed is lease_current
         assert window._v2_financial_ledger_identity() == identity
     finally:
         release.set()

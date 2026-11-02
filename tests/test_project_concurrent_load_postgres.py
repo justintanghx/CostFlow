@@ -417,9 +417,9 @@ async def _acceptance(dsn):
             # row lock. Its prepared data must roll back with no half output.
             cancel_key = uuid.uuid4().hex
             cancel_command = {"operation": "upsert", "entity_type": "cost_code_override",
-                "entity_id": "project-4:01-01-0010:unincurred", "base_revision": 0,
+                "entity_id": "project-4:01-01-0000:unincurred", "base_revision": 0,
                 "client_mutation_id": cancel_key,
-                "payload": {"project_id": "project-4", "cost_code": "01-01-0010", "cost_code_level": 3,
+                "payload": {"project_id": "project-4", "cost_code": "01-01-0000", "cost_code_level": 2,
                             "field_key": "unincurred", "new_value": "17"}}
             mutation = await client.post("/mutations", headers=headers(4, cancel_key), json=cancel_command)
             assert mutation.status_code == 200, mutation.text

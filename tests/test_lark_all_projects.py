@@ -100,7 +100,10 @@ def test_group_or_employee_proof_loss_denies_before_catalog_lookup(monkeypatch, 
         async def forbidden(org_id):
             pytest.fail("catalog read happened before rejecting identity/group proof")
         monkeypatch.setattr(h.store, "active_project_ids", forbidden)
-        assert client.get("/auth/me", headers=headers(receipt)).status_code == 401
+        response = client.get("/auth/me", headers=headers(receipt))
+        # An incomplete directory proof is unavailable, not a proven loss of
+        # membership. Both paths must deny before any project catalog lookup.
+        assert response.status_code == (503 if change == "incomplete" else 401)
 
 
 def test_verified_nonmember_never_reads_editor_catalog(monkeypatch):

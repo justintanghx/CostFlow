@@ -55,7 +55,11 @@ def test_pending_blank_contract_and_amount_publish_and_reject_stale_write(postgr
                 first, updated = await _snapshot(client, headers)
                 assert row(updated, 'scope:01-51-0000')['values']['subject_unincurred_dynamic_cost'] == ''
                 assert row(updated, 'scope:01-51-0000')['values']['subject_dynamic_cost'] == ''
-                assert row(updated, 'scope:01-51-0013')['values']['subject_unincurred_dynamic_cost'] == '6,080.00'
+                # Clearing L2 retains its child's source budget. L3 pending is
+                # intentionally unavailable, rather than a second forecast.
+                child = row(updated, 'scope:01-51-0013')
+                assert child['values']['bg_amount'] == '6,080.00'
+                assert child['values']['subject_unincurred_dynamic_cost'] == ''
                 assert row(updated, 'scope:01-52-0000')['values']['subject_unincurred_dynamic_cost'] == '1,470.00'
                 second, independent = await _snapshot(client, headers)
                 assert second['content_hash'] == first['content_hash'] and independent == updated

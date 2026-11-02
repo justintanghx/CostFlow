@@ -262,12 +262,23 @@ def test_note_and_amount_batch_uses_financial_path_and_updates_client(postgres_d
         repository, provider, app, headers = await _start(postgres_dsn)
         try:
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://test") as client:
-                _, before = await _snapshot(client, headers)
+                body_before, before = await _snapshot(client, headers)
+                # L3 pending history is inactive. Keep its API rejection in
+                # this real transaction test before exercising a legal L2
+                # note + amount publication.
+                invalid = _command("cost_code_override", "project-1:01-01-0010:unincurred",
+                                   "unincurred", "25", cost_code="01-01-0010", cost_code_level=3)
+                rejected = await client.post("/mutations",
+                    headers={**headers, "Idempotency-Key": invalid["client_mutation_id"]}, json=invalid)
+                assert rejected.status_code == 400, rejected.text
+                assert rejected.json()["code"] == "unsupported_cost_code_level", rejected.text
+                unchanged, _ = await _snapshot(client, headers)
+                assert unchanged["content_hash"] == body_before["content_hash"]
                 batch = {"idempotency_key": uuid.uuid4().hex, "commands": [
-                    _command("cost_code_override", "project-1:01-01-0010:unincurred_remark", "unincurred_remark",
-                             "Mixed note", cost_code="01-01-0010", cost_code_level=3),
-                    _command("cost_code_override", "project-1:01-01-0010:unincurred", "unincurred",
-                             "25", cost_code="01-01-0010", cost_code_level=3)]}
+                    _command("cost_code_override", "project-1:01-01-0000:unincurred_remark", "unincurred_remark",
+                             "Mixed note", cost_code="01-01-0000", cost_code_level=2),
+                    _command("cost_code_override", "project-1:01-01-0000:unincurred", "unincurred",
+                             "25", cost_code="01-01-0000", cost_code_level=2)]}
                 response = await client.post("/mutations/batch",
                     headers={**headers, "Idempotency-Key": batch["idempotency_key"]}, json=batch)
                 assert response.status_code == 200, response.text

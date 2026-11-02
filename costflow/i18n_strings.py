@@ -31,7 +31,7 @@ VIEW_NAMES: dict[str, dict[str, str]] = {
     "contract.allocation.choice": {"zh": "科目 {code}｜本行分配 {amount}｜合同总额减全部分配 {difference}", "en": "Code {code} | Line allocation {amount} | Contract total less all allocations {difference}"},
     "contract.allocation.unclassified": {"zh": "未分类", "en": "Unclassified"},
     "budget.diagnostics.title": {"zh": "查看预算贡献与差异", "en": "Inspect budget contributions and differences"},
-    "budget.diagnostics.summary": {"zh": "来源权威总额 {declared:,.2f}；明细检查值 {calculated:,.2f}；差额 {difference:+,.2f}。父项、子项和总额均保留原值，差异不自动平账。展开查看明细，双击来源跳转。", "en": "Authoritative source total {declared:,.2f}; detail check {calculated:,.2f}; difference {difference:+,.2f}. Parent, child and project values are preserved without balancing. Expand details; double-click a source to locate it."},
+    "budget.diagnostics.summary": {"zh": "来源总额 {declared:,.2f}；明细检查值 {calculated:,.2f}；差额 {difference:+,.2f}。父项、子项和总额均保留原值，差异不自动平账。展开查看明细，双击来源跳转。", "en": "Source total {declared:,.2f}; detail check {calculated:,.2f}; difference {difference:+,.2f}. Parent, child and project values are preserved without balancing. Expand details; double-click a source to locate it."},
     "budget.diagnostics.source": {"zh": "版本、工作表与源行", "en": "Version, sheet and source row"},
     "budget.diagnostics.amount": {"zh": "原金额", "en": "Source amount"},
     "budget.diagnostics.detail": {"zh": "子项金额 / 贡献状态", "en": "Detail amount / contribution"},
