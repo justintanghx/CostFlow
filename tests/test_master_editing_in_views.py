@@ -2232,6 +2232,7 @@ def test_project_budget_sheet_edit_uses_business_api_authority_when_flag_enabled
 
     from PyQt6.QtWidgets import QMessageBox
 
+    from costflow.cost_code import CostCodeEntry, CostCodeIndex
     from costflow.db import ProjectBudgetVersionDAO, SettingsDAO
     from costflow.master_data_sync import LOCAL_ORG_ID
     from costflow.services import business_api_read_models as read_models
@@ -2239,6 +2240,11 @@ def test_project_budget_sheet_edit_uses_business_api_authority_when_flag_enabled
 
     window = loaded_window
     db = _seed_project_budget_history(window)
+    # The seeded budget uses Framing; keep its automatic recognition valid in
+    # this fixture's dictionary when the raw cell edit triggers re-recognition.
+    monkeypatch.setattr(window, "_costflow_cost_codes", CostCodeIndex([
+        CostCodeEntry("01-00-0010", "Framing", desc_zh="Framing", level=3),
+    ]))
     SettingsDAO(db).set(read_models.SETTING_BUSINESS_API_READ_MODELS, "1")
 
     commits = []
