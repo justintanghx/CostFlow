@@ -51,7 +51,7 @@ Qt/HTTP/PostgreSQL evidence is separate from the historical 2.4.7 full Gate.
 Migration 089 and the new signed build/install checks remain release prerequisites;
 long-offline Lark device refresh is outside this patch.
 
-The 2.4.10 candidate adds API project-name review to the original Project Info
+The 2.4.11 candidate adds API project-name review to the original Project Info
 import entry, follows verified effective project identities, and accepts the
 server's current Project Info presentation contract without replacing business
 numbers with internal identities. A rejected project catalog preserves the last

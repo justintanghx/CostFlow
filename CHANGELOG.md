@@ -1,5 +1,13 @@
 # CostFlow_X 版本演进
 
+## 2.4.11
+
+Source candidate; release verification, signed build and installed-client acceptance remain pending.
+
+- Prevent a deferred Project Info-to-Suppliers switch from retaining the project table under the supplier heading. Preserve pending edits, history guards and the verified per-scope cache; load the supplier table after the original guard resolves.
+- Show a sanitized navigation setup error and keep its requested view identity consistent, including failures before normal view assignment, so old-view callbacks cannot repaint the wrong table.
+- Synchronize the existing current-client release fixtures and candidate documentation with 2.4.11; retain the independently frozen server release and historical upgrade examples.
+
 ## 2.4.10
 
 Source candidate; signed build and installed-client acceptance remain unverified.
