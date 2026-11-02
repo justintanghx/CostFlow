@@ -11770,6 +11770,7 @@ def test_cloud_collector_completions_queue_while_import_dialog_is_active(
             SOURCE_PAYMENT_LARK,
             "business_api:source_transactions",
             r"C:\\tmp\\payment.xlsx",
+            None,
         )
     ]
     assert SOURCE_PAYMENT_LARK in window.refresh_pending

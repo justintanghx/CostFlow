@@ -202,14 +202,20 @@ def test_create_source_refresh_worker_uses_flow_api_adapter_when_enabled(
 
     window = loaded_window
     captured = []
+    capture_calls = []
+    capture_context = object()
 
     class _FakeAdapter:
         def __init__(self, *_args, **_kwargs):
             pass
 
+        def begin_capture(self, *, source_key, download_root):
+            capture_calls.append((source_key, download_root))
+            return capture_context
+
     class _FakeWorker:
-        def __init__(self, script_dir, *, import_adapter=None, defer_import=False):
-            captured.append((script_dir, import_adapter, defer_import))
+        def __init__(self, script_dir, *, import_adapter=None, defer_import=False, capture_factory=None):
+            captured.append((script_dir, import_adapter, defer_import, capture_factory))
 
     monkeypatch.setattr(
         "costflow.services.business_api_read_models.business_api_read_models_enabled",
@@ -228,9 +234,15 @@ def test_create_source_refresh_worker_uses_flow_api_adapter_when_enabled(
     window._create_source_refresh_worker(SOURCE_RAMP)
 
     assert len(captured) == 3
-    assert all(script_dir == window.script_dir() for script_dir, _adapter, _defer in captured)
-    assert all(adapter is None for _script_dir, adapter, _defer in captured)
-    assert all(defer is True for _script_dir, _adapter, defer in captured)
+    assert all(script_dir == window.script_dir() for script_dir, _adapter, _defer, _factory in captured)
+    assert all(adapter is None for _script_dir, adapter, _defer, _factory in captured)
+    assert all(defer is True for _script_dir, _adapter, defer, _factory in captured)
+    for item in captured[:2]:
+        assert callable(item[3])
+        assert item[3]() is capture_context
+    assert captured[2][3] is None
+    assert capture_calls == [(SOURCE_SPEED_LARK, window.script_dir()),
+                             (SOURCE_PAYMENT_LARK, window.script_dir())]
 
 
 def test_analysis_online_source_import_method_is_retired(loaded_window):
