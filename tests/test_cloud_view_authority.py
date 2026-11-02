@@ -6608,8 +6608,13 @@ def test_cloud_flow_local_grouping_counts_multi_code_rows_once(
 
 
 def test_grid_cell_edit_entry_submits_cloud_mutation_and_never_writes_local_business_state(
-    loaded_window, qapp, monkeypatch
+    loaded_window, qapp, monkeypatch, request
 ) -> None:
+    from costflow.services import i18n
+
+    previous_language = i18n.current_language()
+    request.addfinalizer(lambda: i18n.set_language(previous_language))
+    i18n.set_language("zh")
     window = loaded_window
     scope = _Scope("acct", "org", "project", "flow")
     runtime = _Runtime({"flow": _editable_flow_envelope(scope)})

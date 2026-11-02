@@ -74,8 +74,12 @@ def test_enter_readonly_helper_sets_reason(main_window):
     assert "2.1.4" in window._costflow_readonly_reason
 
 
-def test_readonly_title_and_reason_retranslate_from_structured_state(main_window):
-    from costflow.services.i18n import set_language
+def test_readonly_title_and_reason_retranslate_from_structured_state(main_window, request):
+    from costflow.services.i18n import current_language, set_language
+
+    previous_language = current_language()
+    request.addfinalizer(lambda: set_language(previous_language))
+    set_language("zh")
 
     window = main_window
     window._v2_enter_readonly_old_version("2.0.0", "2.1.4")
@@ -88,5 +92,5 @@ def test_readonly_title_and_reason_retranslate_from_structured_state(main_window
             "Current version: 2.0.0; the server requires at least 2.1.4."
         )
     finally:
-        set_language("zh")
+        set_language(previous_language)
         window._v2_retranslate_ui()

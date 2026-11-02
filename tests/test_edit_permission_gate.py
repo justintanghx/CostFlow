@@ -313,15 +313,20 @@ def test_real_cell_edit_permission_pending_denied_and_error_are_async_fail_close
     loaded_window,
     monkeypatch,
     qapp,
+    request,
 ):
     """The visible cell-edit entry never blocks or consults local permissions."""
     from PyQt6.QtCore import QTimer
     from PyQt6.QtWidgets import QMessageBox
 
     from costflow.db import SettingsDAO
-    from costflow.services import business_api_read_models
+    from costflow.services import business_api_read_models, i18n
     from costflow.services.permission_contract import RULE_OVERRIDABLE_ACTIONS
     from costflow.services.permissions import PermissionService
+
+    previous_language = i18n.current_language()
+    request.addfinalizer(lambda: i18n.set_language(previous_language))
+    i18n.set_language("zh")
 
     window = loaded_window
     SettingsDAO(window._costflow_db).set("cloud.business_api_read_models", "1")
