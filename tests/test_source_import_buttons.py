@@ -11,6 +11,16 @@ import pytest
 from costflow.services import i18n
 
 
+@pytest.fixture(autouse=True)
+def _isolated_test_language():
+    previous = i18n.current_language()
+    i18n.set_language("zh")
+    try:
+        yield
+    finally:
+        i18n.set_language(previous)
+
+
 def test_startup_dialog_per_source_import_buttons(qapp):
     from PyQt6.QtWidgets import QPushButton
 

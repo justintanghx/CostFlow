@@ -317,10 +317,16 @@ class PermissionRefreshLifecycleTests(unittest.TestCase):
         self.assertEqual(self.warnings[-1][1], t("permission.version_readonly"))
 
     def test_native_qt_timeout_reaches_terminal_state(self):
+        from PyQt6.QtCore import QCoreApplication
+
         self.window._V2_PERMISSION_SNAPSHOT_TIMEOUT_SECONDS = 0.001
         with patch.object(QTimer, "singleShot", _qt_single_shot):
-            self.window._v2_prefetch_business_permissions()
+            self.assertTrue(self.window._v2_prefetch_business_permissions())
             QTest.qWait(30)
+            # Under parallel load qWait may return after its deadline before
+            # dispatching an already due timer. Deliver that event turn without
+            # extending either the controller timeout or the original wait.
+            QCoreApplication.processEvents()
         self.assertEqual(self.window._v2_permission_snapshot_state, "unavailable")
 
 
